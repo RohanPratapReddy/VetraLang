@@ -1,7 +1,7 @@
 $lang: 6;
 # socket.vtra : virtio-vsock stream sockets between the host (context 2) and one guest, over descriptor chains: the 44 byte packet header, connections opened
-# from either side, and the credit rules in both directions. No AF_VSOCK or vhost socket is opened: the caller moves the chains. Everything a guest can make
-# grow is bounded.
+# from either side, the credit rules in both directions, and the event queue with its transport reset. No AF_VSOCK or vhost socket is opened: the caller moves
+# the chains. Everything a guest can make grow is bounded.
 $import: ./errors;
 $import: ./split;
 $import: ./block;
@@ -16,6 +16,8 @@ $const: uint64 VIRTIO_VSOCK_BUF_ALLOC <- 65536;
 $const: uint64 VIRTIO_VSOCK_MAX_CONNECTIONS <- 64;
 $const: uint64 VIRTIO_VSOCK_MAX_PENDING <- 128;
 $const: uint64 VIRTIO_VSOCK_FIRST_HOST_PORT <- 1024;
+$const: uint64 VIRTIO_VSOCK_EVENT_SIZE <- 4;
+$const: uint64 VIRTIO_VSOCK_EVENT_TRANSPORT_RESET <- 0;
 $const: uint64 VSOCK_TYPE_STREAM <- 1;
 $const: uint64 VSOCK_OP_REQUEST <- 1;
 $const: uint64 VSOCK_OP_RESPONSE <- 2;
@@ -95,12 +97,14 @@ $struct: VirtioVsockDevice {
     uint64 waiting;
     uint64 next_id;
     uint64 next_port;
+    # a transport reset the guest has not received on the event queue
+    bool reset_pending;
 }
 
 # contexts 0, 1 and 2 are taken, 0xFFFFFFFF means any
 $fn: VirtioVsockDevice_new(guest_cid: uint64) -> Result[VirtioVsockDevice, VirtioFault] {
     $if (guest_cid <= VIRTIO_VSOCK_HOST_CID || guest_cid >= 0xFFFFFFFF) { $ret Result[VirtioVsockDevice, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, guest_cid)); }
-    $ret Result[VirtioVsockDevice, VirtioFault]::Ok(VirtioVsockDevice { guest_cid: guest_cid, listening: [], connections: [], accepted: [], pending: [], first: 0, waiting: 0, next_id: 1, next_port: VIRTIO_VSOCK_FIRST_HOST_PORT });
+    $ret Result[VirtioVsockDevice, VirtioFault]::Ok(VirtioVsockDevice { guest_cid: guest_cid, listening: [], connections: [], accepted: [], pending: [], first: 0, waiting: 0, next_id: 1, next_port: VIRTIO_VSOCK_FIRST_HOST_PORT, reset_pending: false });
 }
 
 # the configuration space: the guest context
@@ -281,6 +285,34 @@ $fn: VirtioVsockDevice_receive(d: &mut VirtioVsockDevice, chain: &DescriptorChai
     d.first <- (at + 1) % VIRTIO_VSOCK_MAX_PENDING;
     d.waiting <- d.waiting - 1;
     $ret Result[uint32, VirtioFault]::Ok(n as uint32);
+}
+
+# The transport was reset, as after a migration: every connection is gone without a packet, waiting packets are dropped, the guest may have another context,
+# and an event tells it. Listening ports stay.
+$fn: VirtioVsockDevice_reset_transport(d: &mut VirtioVsockDevice, guest_cid: uint64) -> Result[bool, VirtioFault] {
+    $if (guest_cid <= VIRTIO_VSOCK_HOST_CID || guest_cid >= 0xFFFFFFFF) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, guest_cid)); }
+    $var: uint64 i <- 0;
+    $while (i < d.connections.len()) { vsock_close_slot(d, i); i <- i + 1; }
+    $while (d.waiting > 0) {
+        $var: uint64 at <- d.first;
+        d.pending[at].bytes <- [];
+        d.first <- (at + 1) % VIRTIO_VSOCK_MAX_PENDING;
+        d.waiting <- d.waiting - 1;
+    }
+    d.guest_cid <- guest_cid;
+    d.reset_pending <- true;
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# one chain of the event queue: the waiting transport reset (a 4 byte identifier, 0); the used length, 0 when there is no event
+$fn: VirtioVsockDevice_event(d: &mut VirtioVsockDevice, chain: &DescriptorChain, mem: &mut GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $if (chain.total_readable != 0 || chain.total_writable < VIRTIO_VSOCK_EVENT_SIZE) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64)); }
+    $if (!d.reset_pending) { $ret Result[uint32, VirtioFault]::Ok(0); }
+    $var: $list[uint8] event <- [];
+    virt_push_le(&mut event, VIRTIO_VSOCK_EVENT_SIZE, VIRTIO_VSOCK_EVENT_TRANSPORT_RESET);
+    virtio_scatter(mem, &chain.writable, 0, &event)?;
+    d.reset_pending <- false;
+    $ret Result[uint32, VirtioFault]::Ok(VIRTIO_VSOCK_EVENT_SIZE as uint32);
 }
 
 # opens a connection to a port of the guest; it is usable once the guest answered

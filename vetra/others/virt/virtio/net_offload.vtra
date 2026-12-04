@@ -1,0 +1,334 @@
+$lang: 6;
+# net_offload.vtra : the offload features of virtio-net done in software, since no host interface is opened: on transmit the checksum the guest left to the
+# device and the segmentation of a large TCP frame (IPv4 or IPv6 without extension headers, at most one VLAN tag), on receive the header a host passes for a
+# guest that accepts partial checksums or large frames, and frames spread over several receive buffers (VIRTIO_NET_F_MRG_RXBUF). What was not negotiated is
+# refused. UDP segmentation and explicit congestion notification are not offered.
+$import: ./errors;
+$import: ./split;
+$import: ./block;
+$import: ./net;
+$import: ./net_control;
+$import: ../memory/guest;
+$import: ../common/bytes;
+
+$const: uint64 VIRTIO_NET_F_CSUM <- 0;
+$const: uint64 VIRTIO_NET_F_GUEST_CSUM <- 1;
+$const: uint64 VIRTIO_NET_F_MTU <- 3;
+$const: uint64 VIRTIO_NET_F_GUEST_TSO4 <- 7;
+$const: uint64 VIRTIO_NET_F_GUEST_TSO6 <- 8;
+$const: uint64 VIRTIO_NET_F_HOST_TSO4 <- 11;
+$const: uint64 VIRTIO_NET_F_HOST_TSO6 <- 12;
+$const: uint64 VIRTIO_NET_F_MRG_RXBUF <- 15;
+$const: uint64 VIRTIO_NET_HDR_F_NEEDS_CSUM <- 1;
+$const: uint64 VIRTIO_NET_HDR_F_DATA_VALID <- 2;
+$const: uint64 VIRTIO_NET_HDR_GSO_NONE <- 0;
+$const: uint64 VIRTIO_NET_HDR_GSO_TCPV4 <- 1;
+$const: uint64 VIRTIO_NET_HDR_GSO_TCPV6 <- 4;
+# segments one large frame may become, and what one poll takes
+$const: uint64 VIRTIO_NET_MAX_SEGMENTS <- 1024;
+$const: uint64 VIRTIO_NET_MAX_BATCH <- 256;
+$const: uint64 VIRTIO_NET_BATCH_BYTES <- 4194304;
+
+$struct: VirtioNetFrame {
+    $list[uint8] bytes;
+}
+
+# the frames of one poll of the transmit queue; `refused` chains were consumed without a frame
+$struct: VirtioNetBatch {
+    $list[VirtioNetFrame] frames;
+    uint64 chains;
+    uint64 refused;
+}
+
+$struct: NetTcpLayout {
+    bool ipv6;
+    uint64 l3;
+    uint64 l4;
+    uint64 payload;
+}
+
+$fn: net_has(features: uint64, feature: uint64) -> bool {
+    $ret ((features >&s feature) & 1) != 0;
+}
+
+$fn: net_bit(feature: uint64) -> uint64 {
+    $ret (1 as uint64) <&s feature;
+}
+
+# the network feature bits the device can honour; the common bits are the transport's
+$fn: VirtioNetDevice_offered_features() -> uint64 {
+    $ret net_bit(VIRTIO_NET_F_CSUM) | net_bit(VIRTIO_NET_F_GUEST_CSUM) | net_bit(VIRTIO_NET_F_MTU) | net_bit(VIRTIO_NET_F_MAC) | net_bit(VIRTIO_NET_F_GUEST_TSO4) | net_bit(VIRTIO_NET_F_GUEST_TSO6) | net_bit(VIRTIO_NET_F_HOST_TSO4) | net_bit(VIRTIO_NET_F_HOST_TSO6) | net_bit(VIRTIO_NET_F_MRG_RXBUF) | net_bit(VIRTIO_NET_F_STATUS) | net_bit(VIRTIO_NET_F_CTRL_VQ) | net_bit(VIRTIO_NET_F_CTRL_RX) | net_bit(VIRTIO_NET_F_CTRL_VLAN) | net_bit(VIRTIO_NET_F_GUEST_ANNOUNCE) | net_bit(VIRTIO_NET_F_MQ) | net_bit(VIRTIO_NET_F_CTRL_MAC_ADDR);
+}
+
+# whether a set of network features holds what each of them requires
+$fn: VirtioNetDevice_features_valid(features: uint64) -> bool {
+    $if ((net_has(features, VIRTIO_NET_F_HOST_TSO4) || net_has(features, VIRTIO_NET_F_HOST_TSO6)) && !net_has(features, VIRTIO_NET_F_CSUM)) { $ret false; }
+    $if ((net_has(features, VIRTIO_NET_F_GUEST_TSO4) || net_has(features, VIRTIO_NET_F_GUEST_TSO6)) && !net_has(features, VIRTIO_NET_F_GUEST_CSUM)) { $ret false; }
+    $if (net_has(features, VIRTIO_NET_F_CTRL_VQ)) { $ret true; }
+    $ret !net_has(features, VIRTIO_NET_F_CTRL_RX) && !net_has(features, VIRTIO_NET_F_CTRL_VLAN) && !net_has(features, VIRTIO_NET_F_GUEST_ANNOUNCE) && !net_has(features, VIRTIO_NET_F_MQ) && !net_has(features, VIRTIO_NET_F_CTRL_MAC_ADDR);
+}
+
+# the configuration space with the number of queue pairs and the largest transmission unit behind the address and status
+$fn: VirtioNetDevice_config_extended(d: &VirtioNetDevice, max_pairs: uint64, mtu: uint64) -> Result[$list[uint8], VirtioFault] {
+    $if (max_pairs == 0 || max_pairs > 32768 || mtu < 68 || mtu > 65535) { $ret Result[$list[uint8], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, mtu)); }
+    $var: $list[uint8] out <- VirtioNetDevice_config(d);
+    virt_push_le(&mut out, 2, max_pairs);
+    virt_push_le(&mut out, 2, mtu);
+    $ret Result[$list[uint8], VirtioFault]::Ok(out);
+}
+
+$fn: net_get16(data: &$list[uint8], at: uint64) -> uint64 {
+    $ret ((data[at] as uint64) <&s 8) | (data[at + 1] as uint64);
+}
+
+$fn: net_set16(data: &mut $list[uint8], at: uint64, v: uint64) -> void {
+    data[at] <- ((v >&s 8) & 255) as uint8;
+    data[at + 1] <- (v & 255) as uint8;
+}
+
+# the sum of the big endian words of [from, to), an odd last byte as the high half of a word
+$fn: net_sum(data: &$list[uint8], from: uint64, to: uint64, initial: uint64) -> uint64 {
+    $var: uint64 s <- initial;
+    $var: uint64 i <- from;
+    $while (i + 1 < to) { s <- s + net_get16(data, i); i <- i + 2; }
+    $if (i < to) { s <- s + ((data[i] as uint64) <&s 8); }
+    $ret s;
+}
+
+# the one's complement checksum of a sum
+$fn: net_checksum(sum: uint64) -> uint64 {
+    $var: uint64 s <- sum;
+    $while ((s >&s 16) != 0) { s <- (s & 0xFFFF) + (s >&s 16); }
+    $ret s ^ 0xFFFF;
+}
+
+# a transport checksum of zero is written as its other form, which UDP does not read as "none"
+$fn: net_transport_checksum(sum: uint64) -> uint64 {
+    $var: uint64 c <- net_checksum(sum);
+    $if (c == 0) { $ret 0xFFFF; }
+    $ret c;
+}
+
+# the checksum the guest left to the device: from `start` to the end, over the partial sum already in the field, stored at start + offset
+$fn: net_complete_checksum(frame: &mut $list[uint8], start: uint64, offset: uint64) -> bool {
+    $if (start < VIRTIO_NET_MIN_FRAME || !virt_fits(frame.len(), start, offset + 2)) { $ret false; }
+    $var: uint64 end <- frame.len();
+    $var: uint64 c <- net_transport_checksum(net_sum(frame, start, end, 0));
+    net_set16(frame, start + offset, c);
+    $ret true;
+}
+
+# where the headers of a TCP frame of the wanted internet protocol lie
+$fn: net_tcp_layout(frame: &$list[uint8], ipv6: bool) -> Option[NetTcpLayout] {
+    $var: uint64 len <- frame.len();
+    $var: uint64 l3 <- VIRTIO_NET_MIN_FRAME;
+    $if (len < l3) { $ret Option[NetTcpLayout]::None; }
+    $var: uint64 ethertype <- net_get16(frame, 12);
+    $if (ethertype == 0x8100) {
+        l3 <- 18;
+        $if (len < l3) { $ret Option[NetTcpLayout]::None; }
+        ethertype <- net_get16(frame, 16);
+    }
+    $var: uint64 l4 <- 0;
+    $if (ipv6) {
+        $if (ethertype != 0x86DD || !virt_fits(len, l3, 40) || (frame[l3] >&s 4) != 6 || frame[l3 + 6] != 6) { $ret Option[NetTcpLayout]::None; }
+        l4 <- l3 + 40;
+    } $else {
+        $if (ethertype != 0x0800 || !virt_fits(len, l3, 20) || (frame[l3] >&s 4) != 4 || frame[l3 + 9] != 6) { $ret Option[NetTcpLayout]::None; }
+        $var: uint64 header <- ((frame[l3] & 15) as uint64) * 4;
+        # a fragment has no whole transport header to repeat
+        $if (header < 20 || (net_get16(frame, l3 + 6) & 0x3FFF) != 0) { $ret Option[NetTcpLayout]::None; }
+        l4 <- l3 + header;
+    }
+    $if (!virt_fits(len, l4, 20)) { $ret Option[NetTcpLayout]::None; }
+    $var: uint64 data <- ((frame[l4 + 12] >&s 4) as uint64) * 4;
+    $if (data < 20 || !virt_fits(len, l4, data)) { $ret Option[NetTcpLayout]::None; }
+    $ret Option[NetTcpLayout]::Some(NetTcpLayout { ipv6: ipv6, l3: l3, l4: l4, payload: l4 + data });
+}
+
+# segment `k` of `count`: the headers repeated with their lengths, identification, sequence number, flags and checksums, and its share of the payload
+$fn: net_segment(frame: &$list[uint8], at: &NetTcpLayout, size: uint64, k: uint64, count: uint64) -> $list[uint8] {
+    $var: uint64 from <- at.payload + k * size;
+    $var: uint64 n <- frame.len() - from;
+    $if (n > size) { n <- size; }
+    $var: $list[uint8] out <- virt_slice_copy(frame, 0, at.payload);
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(frame[from + i]); i <- i + 1; }
+    $var: uint64 l3 <- at.l3;
+    $var: uint64 l4 <- at.l4;
+    $var: uint64 end <- out.len();
+    $var: uint64 pseudo <- 6 + (end - l4);
+    $if (at.ipv6) {
+        net_set16(&mut out, l3 + 4, end - l3 - 40);
+        pseudo <- net_sum(&out, l3 + 8, l3 + 40, pseudo);
+    } $else {
+        net_set16(&mut out, l3 + 2, end - l3);
+        $var: uint64 id <- (net_get16(&out, l3 + 4) + k) & 0xFFFF;
+        net_set16(&mut out, l3 + 4, id);
+        net_set16(&mut out, l3 + 10, 0);
+        $var: uint64 header <- net_checksum(net_sum(&out, l3, l4, 0));
+        net_set16(&mut out, l3 + 10, header);
+        pseudo <- net_sum(&out, l3 + 12, l3 + 20, pseudo);
+    }
+    $var: uint64 sequence <- ((net_get16(&out, l4 + 4) <&s 16) | net_get16(&out, l4 + 6)) + k * size;
+    net_set16(&mut out, l4 + 4, (sequence >&s 16) & 0xFFFF);
+    net_set16(&mut out, l4 + 6, sequence & 0xFFFF);
+    # the end of the stream and the push belong to the last segment, the reduced window answer to the first
+    $var: uint8 flags <- out[l4 + 13];
+    $if (k + 1 < count) { flags <- flags & 0xF6; }
+    $if (k > 0) { flags <- flags & 0x7F; }
+    out[l4 + 13] <- flags;
+    net_set16(&mut out, l4 + 16, 0);
+    $var: uint64 c <- net_transport_checksum(net_sum(&out, l4, end, pseudo));
+    net_set16(&mut out, l4 + 16, c);
+    $ret out;
+}
+
+$fn: net_frames_refused(code: VirtioError, at: uint64) -> Result[$list[VirtioNetFrame], VirtioFault] {
+    $ret Result[$list[VirtioNetFrame], VirtioFault]::Err(virtio_fault(code, at));
+}
+
+# the frames a transmitted frame and its header become
+$fn: net_transmit_frames(features: uint64, h: &VirtioNetHeader, frame: $list[uint8]) -> Result[$list[VirtioNetFrame], VirtioFault] {
+    $var: uint64 flags <- h.flags as uint64;
+    $var: uint64 gso <- h.gso_type as uint64;
+    $var: bool needs <- flags == VIRTIO_NET_HDR_F_NEEDS_CSUM;
+    $if ((flags != 0 && !needs) || (needs && !net_has(features, VIRTIO_NET_F_CSUM))) { $ret net_frames_refused(VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST, flags); }
+    $var: $list[VirtioNetFrame] out <- [];
+    $if (gso == VIRTIO_NET_HDR_GSO_NONE) {
+        $if (needs && !net_complete_checksum(&mut frame, h.csum_start as uint64, h.csum_offset as uint64)) { $ret net_frames_refused(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, h.csum_start as uint64); }
+        out.push(VirtioNetFrame { bytes: frame });
+        $ret Result[$list[VirtioNetFrame], VirtioFault]::Ok(out);
+    }
+    $var: bool offered <- (gso == VIRTIO_NET_HDR_GSO_TCPV4 && net_has(features, VIRTIO_NET_F_HOST_TSO4)) || (gso == VIRTIO_NET_HDR_GSO_TCPV6 && net_has(features, VIRTIO_NET_F_HOST_TSO6));
+    $if (!offered) { $ret net_frames_refused(VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST, gso); }
+    $var: uint64 size <- h.gso_size as uint64;
+    $var: Option[NetTcpLayout] found <- net_tcp_layout(&frame, gso == VIRTIO_NET_HDR_GSO_TCPV6);
+    $if (!needs || size == 0 || found.is_none()) { $ret net_frames_refused(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, size); }
+    $var: NetTcpLayout at <- found.unwrap();
+    $if (h.csum_start as uint64 != at.l4 || h.csum_offset != 16 || at.payload == frame.len()) { $ret net_frames_refused(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, at.l4); }
+    $var: uint64 count <- (frame.len() - at.payload + size - 1) // size;
+    $var: uint64 largest <- frame.len() - at.payload;
+    $if (size < largest) { largest <- size; }
+    # the internet protocol length of a segment is a 16 bit field
+    $if (count > VIRTIO_NET_MAX_SEGMENTS || at.payload - at.l3 + largest > 65535) { $ret net_frames_refused(VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST, count); }
+    $var: uint64 k <- 0;
+    $while (k < count) { out.push(VirtioNetFrame { bytes: net_segment(&frame, &at, size, k, count) }); k <- k + 1; }
+    $ret Result[$list[VirtioNetFrame], VirtioFault]::Ok(out);
+}
+
+# one transmit chain under the negotiated features: the frames ready for a host without offloads
+$fn: VirtioNetDevice_transmit_offload(d: &mut VirtioNetDevice, features: uint64, chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[$list[VirtioNetFrame], VirtioFault] {
+    $if (chain.total_writable != 0 || chain.total_readable < VIRTIO_NET_HDR_SIZE + VIRTIO_NET_MIN_FRAME || chain.total_readable > VIRTIO_NET_HDR_SIZE + VIRTIO_NET_MAX_FRAME) {
+        $ret net_frames_refused(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64);
+    }
+    $var: $list[uint8] head <- virtio_gather(mem, &chain.readable, 0, VIRTIO_NET_HDR_SIZE)?;
+    $var: VirtioNetHeader h <- VirtioNetHeader_decode(&head)?;
+    $var: $list[uint8] frame <- virtio_gather(mem, &chain.readable, VIRTIO_NET_HDR_SIZE, chain.total_readable - VIRTIO_NET_HDR_SIZE)?;
+    $var: $list[VirtioNetFrame] out <- net_transmit_frames(features, &h, frame)?;
+    d.tx_packets <- d.tx_packets + out.len();
+    $ret Result[$list[VirtioNetFrame], VirtioFault]::Ok(out);
+}
+
+# Takes up to `budget` chains from the transmit queue and gives each back with used length 0. A chain whose request is refused is consumed and counted. The
+# caller asks SplitVirtqueue_should_notify once afterwards.
+$fn: VirtioNetDevice_tx_poll(d: &mut VirtioNetDevice, features: uint64, q: &mut SplitVirtqueue, mem: &mut GuestMemoryMap, budget: uint64) -> Result[VirtioNetBatch, VirtioFault] {
+    $var: VirtioNetBatch out <- VirtioNetBatch { frames: [], chains: 0, refused: 0 };
+    $var: uint64 bytes <- 0;
+    $while (out.chains < budget && out.chains < VIRTIO_NET_MAX_BATCH && bytes < VIRTIO_NET_BATCH_BYTES) {
+        $var: Option[DescriptorChain] next <- SplitVirtqueue_pop(q, mem)?;
+        $if (next.is_none()) { $break; }
+        $var: DescriptorChain chain <- next.unwrap();
+        $var: Result[$list[VirtioNetFrame], VirtioFault] sent <- VirtioNetDevice_transmit_offload(d, features, &chain, mem);
+        $if (sent.is_err()) {
+            out.refused <- out.refused + 1;
+        } $else {
+            $var: $list[VirtioNetFrame] frames <- sent.unwrap();
+            $var: uint64 i <- 0;
+            $while (i < frames.len()) {
+                bytes <- bytes + frames[i].bytes.len();
+                out.frames.push(VirtioNetFrame { bytes: frames[i].bytes.clone() });
+                i <- i + 1;
+            }
+        }
+        SplitVirtqueue_push_used(q, mem, chain.head, 0)?;
+        out.chains <- out.chains + 1;
+    }
+    $ret Result[VirtioNetBatch, VirtioFault]::Ok(out);
+}
+
+# whether a host may hand the guest this header with this frame under the negotiated features
+$fn: net_receive_header_allowed(features: uint64, h: &VirtioNetHeader, len: uint64) -> bool {
+    $var: uint64 flags <- h.flags as uint64;
+    $var: uint64 gso <- h.gso_type as uint64;
+    $if (flags > 3 || (flags != 0 && !net_has(features, VIRTIO_NET_F_GUEST_CSUM))) { $ret false; }
+    $var: bool needs <- (flags & VIRTIO_NET_HDR_F_NEEDS_CSUM) != 0;
+    $if (needs && !virt_fits(len, h.csum_start as uint64, h.csum_offset as uint64 + 2)) { $ret false; }
+    $if (gso == VIRTIO_NET_HDR_GSO_NONE) { $ret true; }
+    $if (!needs || h.gso_size == 0) { $ret false; }
+    $ret (gso == VIRTIO_NET_HDR_GSO_TCPV4 && net_has(features, VIRTIO_NET_F_GUEST_TSO4)) || (gso == VIRTIO_NET_HDR_GSO_TCPV6 && net_has(features, VIRTIO_NET_F_GUEST_TSO6));
+}
+
+# leaves the chains popped since the saved position available again
+$fn: net_unpop(q: &mut SplitVirtqueue, last: uint16, in_flight: uint16) -> void {
+    q.last_avail_idx <- last;
+    q.in_flight <- in_flight;
+}
+
+# Writes the header and the frame into one receive buffer or, with merged buffers, into as many as they need, and gives those back used; the header counts
+# them. Answers false, counts a drop and takes no buffer when the posted ones do not hold the frame.
+$fn: VirtioNetDevice_receive_offload(d: &mut VirtioNetDevice, features: uint64, q: &mut SplitVirtqueue, mem: &mut GuestMemoryMap, header: &VirtioNetHeader, frame: &$list[uint8]) -> Result[bool, VirtioFault] {
+    $if (frame.len() < VIRTIO_NET_MIN_FRAME || frame.len() > VIRTIO_NET_MAX_FRAME) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, frame.len())); }
+    $if (!net_receive_header_allowed(features, header, frame.len())) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST, header.gso_type as uint64)); }
+    $if (!d.link_up) { d.rx_dropped <- d.rx_dropped + 1; $ret Result[bool, VirtioFault]::Ok(false); }
+    $var: uint16 last <- q.last_avail_idx;
+    $var: uint16 in_flight <- q.in_flight;
+    $var: uint64 need <- VIRTIO_NET_HDR_SIZE + frame.len();
+    $var: uint64 have <- 0;
+    $var: $list[DescriptorChain] chains <- [];
+    $while (have < need) {
+        $var: Result[Option[DescriptorChain], VirtioFault] popped <- SplitVirtqueue_pop(q, mem);
+        $if (popped.is_err()) { net_unpop(q, last, in_flight); $ret Result[bool, VirtioFault]::Err(popped.unwrap_err()); }
+        $var: Option[DescriptorChain] next <- popped.unwrap();
+        $if (next.is_none()) { $break; }
+        $var: DescriptorChain chain <- next.unwrap();
+        $if (chain.total_readable != 0 || chain.total_writable == 0 || (chains.len() == 0 && chain.total_writable < VIRTIO_NET_HDR_SIZE)) {
+            net_unpop(q, last, in_flight);
+            $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64));
+        }
+        have <- have + chain.total_writable;
+        chains.push(chain);
+        $if (!net_has(features, VIRTIO_NET_F_MRG_RXBUF)) { $break; }
+    }
+    $if (have < need) {
+        net_unpop(q, last, in_flight);
+        d.rx_dropped <- d.rx_dropped + 1;
+        $ret Result[bool, VirtioFault]::Ok(false);
+    }
+    $var: VirtioNetHeader h <- VirtioNetHeader {
+        flags: header.flags, gso_type: header.gso_type, hdr_len: header.hdr_len, gso_size: header.gso_size, csum_start: header.csum_start,
+        csum_offset: header.csum_offset, num_buffers: chains.len() as uint16
+    };
+    $var: $list[uint8] data <- VirtioNetHeader_encode(&h);
+    $var: uint64 i <- 0;
+    $while (i < frame.len()) { data.push(frame[i]); i <- i + 1; }
+    $var: uint64 done <- 0;
+    i <- 0;
+    $while (i < chains.len()) {
+        $var: uint64 n <- data.len() - done;
+        $if (chains[i].total_writable < n) { n <- chains[i].total_writable; }
+        $var: $list[uint8] part <- virt_slice_copy(&data, done, n);
+        virtio_scatter(mem, &chains[i].writable, 0, &part)?;
+        SplitVirtqueue_push_used(q, mem, chains[i].head, n as uint32)?;
+        done <- done + n;
+        i <- i + 1;
+    }
+    d.rx_packets <- d.rx_packets + 1;
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# receive of a complete frame: nothing is left for the guest to do
+$fn: VirtioNetDevice_rx_inject(d: &mut VirtioNetDevice, features: uint64, q: &mut SplitVirtqueue, mem: &mut GuestMemoryMap, frame: &$list[uint8]) -> Result[bool, VirtioFault] {
+    $var: VirtioNetHeader none <- VirtioNetHeader { flags: 0, gso_type: 0, hdr_len: 0, gso_size: 0, csum_start: 0, csum_offset: 0, num_buffers: 0 };
+    $ret VirtioNetDevice_receive_offload(d, features, q, mem, &none, frame);
+}

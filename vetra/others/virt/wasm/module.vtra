@@ -8,13 +8,19 @@ $const: uint64 WASM_I32 <- 0x7F;
 $const: uint64 WASM_I64 <- 0x7E;
 $const: uint64 WASM_F32 <- 0x7D;
 $const: uint64 WASM_F64 <- 0x7C;
+# reference types. A reference is a word: 0 is null, otherwise the function index or the host's identifier plus one.
+$const: uint64 WASM_FUNCREF <- 0x70;
+$const: uint64 WASM_EXTERNREF <- 0x6F;
 $const: uint64 WASM_MAX_PAGES <- 65536;
 $const: uint64 WASM_MAX_LOCALS <- 50000;
+# elements of all tables together
 $const: uint64 WASM_MAX_TABLE <- 65536;
+$const: uint64 WASM_MAX_TABLES <- 16;
 $const: uint64 WASM_MAX_IMAGE <- 16777216;
 $const: uint64 WASM_MAX_ENTRIES <- 10000;
 $const: uint64 WASM_MAX_TOTAL_LOCALS <- 1000000;
 $const: uint64 WASM_MAX_PARAMS <- 1000;
+$const: uint64 WASM_MAX_RESULTS <- 1000;
 
 $struct: FuncType {
     $list[uint8] params;
@@ -23,6 +29,12 @@ $struct: FuncType {
 
 $struct: WasmLimits {
     bool present;
+    uint64 minimum;
+    uint64 maximum;
+}
+
+$struct: WasmTable {
+    uint8 kind;
     uint64 minimum;
     uint64 maximum;
 }
@@ -43,12 +55,14 @@ $const: uint64 WASM_SEGMENT_ACTIVE <- 0;
 $const: uint64 WASM_SEGMENT_PASSIVE <- 1;
 $const: uint64 WASM_SEGMENT_DECLARATIVE <- 2;
 
-# a data or element segment; only an active one has an offset
+# a data or element segment; only an active one has a table and an offset. A data segment holds bytes, an element segment references of type `kind`.
 $struct: WasmSegment {
     uint64 mode;
+    uint64 table;
     uint64 offset;
+    uint8 kind;
     $list[uint8] bytes;
-    $list[uint64] functions;
+    $list[uint64] refs;
 }
 
 $struct: WasmBody {
@@ -69,7 +83,7 @@ $struct: WasmModule {
     $list[FuncType] types;
     $list[WasmImport] imports;
     $list[uint64] functions;
-    WasmLimits table;
+    $list[WasmTable] tables;
     WasmLimits memory;
     $list[WasmGlobal] globals;
     $list[WasmExport] exports;
@@ -80,6 +94,8 @@ $struct: WasmModule {
     uint64 total_locals;
     # the data count section, which memory.init and data.drop need
     Option[uint64] data_count;
+    # 1 for each function that an element segment, an export or a global names: only those may be taken by ref.func
+    $list[uint8] declared;
 }
 
 $fn: wasm_unsupported(at: uint64) -> WasmFault {
@@ -90,8 +106,16 @@ $fn: wasm_type_error(at: uint64) -> WasmFault {
     $ret wasm_fault(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, at);
 }
 
+$fn: wasm_limit_error(at: uint64) -> WasmFault {
+    $ret wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, at);
+}
+
+$fn: wasm_is_reference_type(t: uint64) -> bool {
+    $ret t == WASM_FUNCREF || t == WASM_EXTERNREF;
+}
+
 $fn: wasm_is_value_type(t: uint64) -> bool {
-    $ret t == WASM_I32 || t == WASM_I64 || t == WASM_F32 || t == WASM_F64;
+    $ret t == WASM_I32 || t == WASM_I64 || t == WASM_F32 || t == WASM_F64 || wasm_is_reference_type(t);
 }
 
 $fn: wasm_function_count(m: &WasmModule) -> uint64 {
@@ -107,7 +131,14 @@ $fn: wasm_type_of(m: &WasmModule, index: uint64) -> uint64 {
 $fn: wasm_valtype(d: &$list[uint8], c: &mut WasmCursor) -> Result[uint8, WasmFault] {
     $var: uint64 t <- wasm_u8(d, c)?;
     $if (wasm_is_value_type(t)) { $ret Result[uint8, WasmFault]::Ok(t as uint8); }
-    $if (t == 0x7B || t == 0x70 || t == 0x6F) { $ret Result[uint8, WasmFault]::Err(wasm_unsupported(c.pos - 1)); }
+    # vectors
+    $if (t == 0x7B) { $ret Result[uint8, WasmFault]::Err(wasm_unsupported(c.pos - 1)); }
+    $ret Result[uint8, WasmFault]::Err(wasm_malformed(c.pos - 1));
+}
+
+$fn: wasm_reftype(d: &$list[uint8], c: &mut WasmCursor) -> Result[uint8, WasmFault] {
+    $var: uint64 t <- wasm_u8(d, c)?;
+    $if (wasm_is_reference_type(t)) { $ret Result[uint8, WasmFault]::Ok(t as uint8); }
     $ret Result[uint8, WasmFault]::Err(wasm_malformed(c.pos - 1));
 }
 
@@ -137,18 +168,36 @@ $fn: wasm_fixed(d: &$list[uint8], c: &mut WasmCursor, n: uint64) -> Result[uint6
     $ret Result[uint64, WasmFault]::Ok(v);
 }
 
-# a constant expression: one constant of the wanted type, then end
-$fn: wasm_constant(d: &$list[uint8], c: &mut WasmCursor, want: uint64) -> Result[uint64, WasmFault] {
+# a constant expression: one constant, ref.null or ref.func of the wanted type, then end. `functions` is the size of the function index space.
+$fn: wasm_constant(d: &$list[uint8], c: &mut WasmCursor, want: uint64, functions: uint64) -> Result[uint64, WasmFault] {
     $var: uint64 op <- wasm_u8(d, c)?;
     $var: uint64 v <- 0;
     $if (op == 0x41 && want == WASM_I32) { v <- wasm_sleb(d, c, 32)?; }
     $else if (op == 0x42 && want == WASM_I64) { v <- wasm_sleb(d, c, 64)?; }
     $else if (op == 0x43 && want == WASM_F32) { v <- wasm_fixed(d, c, 4)?; }
     $else if (op == 0x44 && want == WASM_F64) { v <- wasm_fixed(d, c, 8)?; }
-    $else { $ret Result[uint64, WasmFault]::Err(wasm_unsupported(c.pos - 1)); }
+    $else if (op == 0xD0 && wasm_is_reference_type(want)) {
+        $var: uint8 t <- wasm_reftype(d, c)?;
+        $if (t as uint64 != want) { $ret Result[uint64, WasmFault]::Err(wasm_type_error(c.pos)); }
+    } $else if (op == 0xD2 && want == WASM_FUNCREF) {
+        $var: uint64 f <- wasm_u32(d, c)?;
+        $if (f >= functions) { $ret Result[uint64, WasmFault]::Err(wasm_type_error(c.pos)); }
+        v <- f + 1;
+    } $else { $ret Result[uint64, WasmFault]::Err(wasm_unsupported(c.pos - 1)); }
     $var: uint64 stop <- wasm_u8(d, c)?;
     $if (stop != 0x0B) { $ret Result[uint64, WasmFault]::Err(wasm_unsupported(c.pos - 1)); }
     $ret Result[uint64, WasmFault]::Ok(v);
+}
+
+$fn: wasm_table_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor) -> Result[bool, WasmFault] {
+    $var: uint8 kind <- wasm_reftype(d, c)?;
+    $var: WasmLimits l <- wasm_limits(d, c, 0xFFFFFFFF)?;
+    $var: uint64 total <- l.minimum;
+    $var: uint64 i <- 0;
+    $while (i < m.tables.len()) { total <- total + m.tables[i].minimum; i <- i + 1; }
+    $if (m.tables.len() >= WASM_MAX_TABLES || total > WASM_MAX_TABLE) { $ret Result[bool, WasmFault]::Err(wasm_limit_error(c.pos)); }
+    m.tables.push(WasmTable { kind: kind, minimum: l.minimum, maximum: l.maximum });
+    $ret Result[bool, WasmFault]::Ok(true);
 }
 
 # one entry of the vector of section `id`
@@ -157,20 +206,16 @@ $fn: wasm_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor, id: ui
         $var: uint64 form <- wasm_u8(d, c)?;
         $if (form != 0x60) { $ret Result[bool, WasmFault]::Err(wasm_malformed(c.pos - 1)); }
         $var: $list[uint8] p <- wasm_valtypes(d, c)?;
-        # every function of a type copies its parameters when it is checked, and a few bytes name the same type many times
-        $if (p.len() > WASM_MAX_PARAMS) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, c.pos)); }
         $var: $list[uint8] r <- wasm_valtypes(d, c)?;
-        $if (r.len() > 1) { $ret Result[bool, WasmFault]::Err(wasm_unsupported(c.pos)); }
+        # every function of a type copies its parameters and results when it is checked, and a few bytes name the same type many times
+        $if (p.len() > WASM_MAX_PARAMS || r.len() > WASM_MAX_RESULTS) { $ret Result[bool, WasmFault]::Err(wasm_limit_error(c.pos)); }
         m.types.push(FuncType { params: p, results: r });
     } $else if (id == 3) {
         $var: uint64 t <- wasm_u32(d, c)?;
         $if (t >= m.types.len()) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
         m.functions.push(t);
     } $else if (id == 4) {
-        $var: uint64 kind <- wasm_u8(d, c)?;
-        $if (kind != 0x70 || m.table.present) { $ret Result[bool, WasmFault]::Err(wasm_unsupported(c.pos - 1)); }
-        m.table <- wasm_limits(d, c, 0xFFFFFFFF)?;
-        $if (m.table.minimum > WASM_MAX_TABLE) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, c.pos)); }
+        wasm_table_entry(m, d, c)?;
     } $else if (id == 5) {
         $if (m.memory.present) { $ret Result[bool, WasmFault]::Err(wasm_unsupported(c.pos)); }
         m.memory <- wasm_limits(d, c, WASM_MAX_PAGES)?;
@@ -178,7 +223,7 @@ $fn: wasm_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor, id: ui
         $var: uint8 t <- wasm_valtype(d, c)?;
         $var: uint64 mutability <- wasm_u8(d, c)?;
         $if (mutability > 1) { $ret Result[bool, WasmFault]::Err(wasm_malformed(c.pos - 1)); }
-        $var: uint64 v <- wasm_constant(d, c, t as uint64)?;
+        $var: uint64 v <- wasm_constant(d, c, t as uint64, wasm_function_count(m))?;
         m.globals.push(WasmGlobal { kind: t, writable: mutability == 1, initial: v });
     } $else if (id == 7) {
         wasm_export_entry(m, d, c)?;
@@ -196,7 +241,7 @@ $fn: wasm_export_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor)
     $var: str name <- wasm_name(d, c)?;
     $var: uint64 kind <- wasm_u8(d, c)?;
     $var: uint64 index <- wasm_u32(d, c)?;
-    $var: bool known <- (kind == 0 && index < wasm_function_count(m)) || (kind == 1 && index == 0 && m.table.present) || (kind == 2 && index == 0 && m.memory.present) || (kind == 3 && index < m.globals.len());
+    $var: bool known <- (kind == 0 && index < wasm_function_count(m)) || (kind == 1 && index < m.tables.len()) || (kind == 2 && index == 0 && m.memory.present) || (kind == 3 && index < m.globals.len());
     $if (!known) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
     $var: uint64 k <- 0;
     $while (k < m.exports.len()) {
@@ -207,36 +252,48 @@ $fn: wasm_export_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor)
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-# forms 0 to 3 name functions by index; the forms of expressions (4 to 7) belong to reference types
+# Forms 0 to 7: bit 0 makes the segment passive or, with bit 1, declarative; without bit 0, bit 1 names the table. Bit 2 gives the elements as constant
+# expressions of a reference type, otherwise they are function indices.
 $fn: wasm_element_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor) -> Result[bool, WasmFault] {
     $var: uint64 form <- wasm_u32(d, c)?;
-    $if (form > 3) { $ret Result[bool, WasmFault]::Err(wasm_unsupported(c.pos)); }
+    $if (form > 7) { $ret Result[bool, WasmFault]::Err(wasm_malformed(c.pos)); }
     $var: uint64 mode <- WASM_SEGMENT_ACTIVE;
+    $if ((form & 1) != 0) {
+        mode <- WASM_SEGMENT_PASSIVE;
+        $if ((form & 2) != 0) { mode <- WASM_SEGMENT_DECLARATIVE; }
+    }
+    $var: uint64 table <- 0;
     $var: uint64 offset <- 0;
-    $if (form == 1) { mode <- WASM_SEGMENT_PASSIVE; }
-    $if (form == 3) { mode <- WASM_SEGMENT_DECLARATIVE; }
     $if (mode == WASM_SEGMENT_ACTIVE) {
-        # form 2 names the table, of which there is one
-        $var: uint64 table <- 0;
-        $if (form == 2) { table <- wasm_u32(d, c)?; }
-        $if (table != 0 || !m.table.present) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
-        offset <- wasm_constant(d, c, WASM_I32)?;
+        $if ((form & 2) != 0) { table <- wasm_u32(d, c)?; }
+        $if (table >= m.tables.len()) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
+        offset <- wasm_constant(d, c, WASM_I32, 0)?;
     }
-    # the kind of element, which only functions have here
-    $if (form != 0) {
-        $var: uint64 kind <- wasm_u8(d, c)?;
-        $if (kind != 0) { $ret Result[bool, WasmFault]::Err(wasm_unsupported(c.pos - 1)); }
+    $var: uint8 kind <- WASM_FUNCREF as uint8;
+    $if ((form & 3) != 0) {
+        $if ((form & 4) != 0) {
+            kind <- wasm_reftype(d, c)?;
+        } $else {
+            # the element kind byte, which only functions have
+            $var: uint64 elements <- wasm_u8(d, c)?;
+            $if (elements != 0) { $ret Result[bool, WasmFault]::Err(wasm_unsupported(c.pos - 1)); }
+        }
     }
+    $if (mode == WASM_SEGMENT_ACTIVE && m.tables[table].kind != kind) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
     $var: uint64 count <- wasm_count(d, c)?;
-    $var: $list[uint64] fs <- [];
+    $var: $list[uint64] refs <- [];
     $var: uint64 k <- 0;
     $while (k < count) {
-        $var: uint64 f <- wasm_u32(d, c)?;
-        $if (f >= wasm_function_count(m)) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
-        fs.push(f);
+        $if ((form & 4) != 0) {
+            refs.push(wasm_constant(d, c, kind as uint64, wasm_function_count(m))?);
+        } $else {
+            $var: uint64 f <- wasm_u32(d, c)?;
+            $if (f >= wasm_function_count(m)) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
+            refs.push(f + 1);
+        }
         k <- k + 1;
     }
-    m.elements.push(WasmSegment { mode: mode, offset: offset, bytes: [], functions: fs });
+    m.elements.push(WasmSegment { mode: mode, table: table, offset: offset, kind: kind, bytes: [], refs: refs });
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
@@ -249,13 +306,13 @@ $fn: wasm_code_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor) -
     $while (g < groups) {
         $var: uint64 count <- wasm_u32(d, &mut b)?;
         $var: uint8 t <- wasm_valtype(d, &mut b)?;
-        $if (count > WASM_MAX_LOCALS - locals.len()) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, b.pos)); }
+        $if (count > WASM_MAX_LOCALS - locals.len()) { $ret Result[bool, WasmFault]::Err(wasm_limit_error(b.pos)); }
         $var: uint64 k <- 0;
         $while (k < count) { locals.push(t); k <- k + 1; }
         g <- g + 1;
     }
     # a few bytes declare many locals, so the module as a whole is bounded too
-    $if (locals.len() > WASM_MAX_TOTAL_LOCALS - m.total_locals) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, b.pos)); }
+    $if (locals.len() > WASM_MAX_TOTAL_LOCALS - m.total_locals) { $ret Result[bool, WasmFault]::Err(wasm_limit_error(b.pos)); }
     m.total_locals <- m.total_locals + locals.len();
     m.bodies.push(WasmBody { locals: locals, from: b.pos, to: b.end });
     c.pos <- b.end;
@@ -274,10 +331,10 @@ $fn: wasm_data_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor) -
         $var: uint64 memory <- 0;
         $if (form == 2) { memory <- wasm_u32(d, c)?; }
         $if (memory != 0 || !m.memory.present) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
-        offset <- wasm_constant(d, c, WASM_I32)?;
+        offset <- wasm_constant(d, c, WASM_I32, 0)?;
     }
     $var: uint64 count <- wasm_count(d, c)?;
-    m.data.push(WasmSegment { mode: mode, offset: offset, bytes: virt_slice_copy(d, c.pos, count), functions: [] });
+    m.data.push(WasmSegment { mode: mode, table: 0, offset: offset, kind: 0, bytes: virt_slice_copy(d, c.pos, count), refs: [] });
     c.pos <- c.pos + count;
     $ret Result[bool, WasmFault]::Ok(true);
 }
@@ -298,7 +355,7 @@ $fn: wasm_import_entry(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor)
 $fn: wasm_section(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor, id: uint64) -> Result[bool, WasmFault] {
     $if (id == 2) {
         $var: uint64 imports <- wasm_count(d, c)?;
-        $if (imports > WASM_MAX_ENTRIES) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, imports)); }
+        $if (imports > WASM_MAX_ENTRIES) { $ret Result[bool, WasmFault]::Err(wasm_limit_error(imports)); }
         $var: uint64 i <- 0;
         $while (i < imports) { wasm_import_entry(m, d, c)?; i <- i + 1; }
     } $else if (id == 8) {
@@ -309,7 +366,7 @@ $fn: wasm_section(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor, id: 
         m.start <- Option[uint64]::Some(f);
     } $else {
         $var: uint64 n <- wasm_count(d, c)?;
-        $if (n > WASM_MAX_ENTRIES) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, n)); }
+        $if (n > WASM_MAX_ENTRIES) { $ret Result[bool, WasmFault]::Err(wasm_limit_error(n)); }
         $var: uint64 i <- 0;
         $while (i < n) { wasm_entry(m, d, c, id)?; i <- i + 1; }
     }
@@ -324,13 +381,39 @@ $fn: wasm_section_rank(id: uint64) -> uint64 {
     $ret id;
 }
 
+$fn: wasm_declare(m: &mut WasmModule, reference: uint64) -> void {
+    $if (reference != 0) { m.declared[reference - 1] <- 1; }
+}
+
+# the functions that exports, element segments and globals name
+$fn: wasm_collect_declared(m: &mut WasmModule) -> void {
+    $var: uint64 i <- 0;
+    $while (i < wasm_function_count(m)) { m.declared.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < m.exports.len()) {
+        $if (m.exports[i].kind == 0) { $var: uint64 f <- m.exports[i].index; wasm_declare(m, f + 1); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < m.globals.len()) {
+        $if (m.globals[i].kind as uint64 == WASM_FUNCREF) { $var: uint64 r <- m.globals[i].initial; wasm_declare(m, r); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < m.elements.len()) {
+        $var: uint64 k <- 0;
+        $while (m.elements[i].kind as uint64 == WASM_FUNCREF && k < m.elements[i].refs.len()) { $var: uint64 r <- m.elements[i].refs[k]; wasm_declare(m, r); k <- k + 1; }
+        i <- i + 1;
+    }
+}
+
 # decodes the sections; custom sections are skipped
 $fn: wasm_decode(image: $list[uint8]) -> Result[WasmModule, WasmFault] {
     $var: WasmModule m <- WasmModule {
-        image: image, types: [], imports: [], functions: [], table: WasmLimits { present: false, minimum: 0, maximum: 0 },
-        memory: WasmLimits { present: false, minimum: 0, maximum: 0 }, globals: [], exports: [], start: Option[uint64]::None, elements: [], bodies: [], data: [], total_locals: 0, data_count: Option[uint64]::None
+        image: image, types: [], imports: [], functions: [], tables: [],
+        memory: WasmLimits { present: false, minimum: 0, maximum: 0 }, globals: [], exports: [], start: Option[uint64]::None, elements: [], bodies: [], data: [], total_locals: 0, data_count: Option[uint64]::None, declared: []
     };
-    $if (image.len() > WASM_MAX_IMAGE) { $ret Result[WasmModule, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, image.len())); }
+    $if (image.len() > WASM_MAX_IMAGE) { $ret Result[WasmModule, WasmFault]::Err(wasm_limit_error(image.len())); }
     $if (image.len() < 8 || virt_get_le(&image, 0, 4) != 0x6D736100 || virt_get_le(&image, 4, 4) != 1) {
         $ret Result[WasmModule, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_INVALID_MAGIC_OR_VERSION, 0));
     }
@@ -360,5 +443,6 @@ $fn: wasm_decode(image: $list[uint8]) -> Result[WasmModule, WasmFault] {
         Option::Some(n) => { $if (n != m.data.len()) { $ret Result[WasmModule, WasmFault]::Err(wasm_malformed(c.pos)); } }
         Option::None => { }
     }
+    wasm_collect_declared(&mut m);
     $ret Result[WasmModule, WasmFault]::Ok(m);
 }

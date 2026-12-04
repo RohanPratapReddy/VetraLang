@@ -1,0 +1,243 @@
+$lang: 6;
+# console_ports.vtra : virtio-console with VIRTIO_CONSOLE_F_MULTIPORT (virtio 1.2 section 5.3): ports added and removed by the host, the control queues and
+# their handshake, and one receive and transmit queue per port. Port 0 uses queues 0 and 1, the control queues are 2 and 3, port n above 0 uses 2n+2 and
+# 2n+3. A control message is 8 bytes (port, event, value), a resize is followed by columns and rows, a name by its bytes. Everything is bounded: a control
+# chain that would need more room for replies than is left is refused unread, so the driver keeps it.
+$import: ./errors;
+$import: ./split;
+$import: ./block;
+$import: ./console;
+$import: ../memory/guest;
+$import: ../common/bytes;
+
+$const: uint64 VIRTIO_CONSOLE_F_MULTIPORT <- 1;
+$const: uint64 VIRTIO_CONSOLE_DEVICE_READY <- 0;
+$const: uint64 VIRTIO_CONSOLE_DEVICE_ADD <- 1;
+$const: uint64 VIRTIO_CONSOLE_DEVICE_REMOVE <- 2;
+$const: uint64 VIRTIO_CONSOLE_PORT_READY <- 3;
+$const: uint64 VIRTIO_CONSOLE_CONSOLE_PORT <- 4;
+$const: uint64 VIRTIO_CONSOLE_RESIZE <- 5;
+$const: uint64 VIRTIO_CONSOLE_PORT_OPEN <- 6;
+$const: uint64 VIRTIO_CONSOLE_PORT_NAME <- 7;
+$const: uint64 VIRTIO_CONSOLE_CONTROL_SIZE <- 8;
+$const: uint64 VIRTIO_CONSOLE_MAX_PORTS <- 32;
+$const: uint64 VIRTIO_CONSOLE_MAX_NAME <- 255;
+# control messages waiting for receive buffers
+$const: uint64 VIRTIO_CONSOLE_MAX_MESSAGES <- 256;
+
+$struct: VirtioConsolePort {
+    uint64 id;
+    str name;
+    bool console;
+    bool host_open;
+    # the guest has set the port up, and has opened it
+    bool guest_ready;
+    bool guest_open;
+    VirtioConsoleDevice data;
+}
+
+$struct: VirtioConsoleMessage {
+    $list[uint8] bytes;
+}
+
+$struct: VirtioConsolePorts {
+    uint16 cols;
+    uint16 rows;
+    uint64 max_ports;
+    bool driver_ready;
+    $list[VirtioConsolePort] ports;
+    $list[VirtioConsoleMessage] pending;
+}
+
+$fn: console_ports_refused(code: VirtioError, at: uint64) -> Result[bool, VirtioFault] {
+    $ret Result[bool, VirtioFault]::Err(virtio_fault(code, at));
+}
+
+$fn: VirtioConsolePorts_new(cols: uint16, rows: uint16, max_ports: uint64) -> Result[VirtioConsolePorts, VirtioFault] {
+    $if (max_ports == 0 || max_ports > VIRTIO_CONSOLE_MAX_PORTS) { $ret Result[VirtioConsolePorts, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, max_ports)); }
+    $ret Result[VirtioConsolePorts, VirtioFault]::Ok(VirtioConsolePorts { cols: cols, rows: rows, max_ports: max_ports, driver_ready: false, ports: [], pending: [] });
+}
+
+# the configuration space: columns, rows, the number of ports and the emergency write word, which is not offered
+$fn: VirtioConsolePorts_config(d: &VirtioConsolePorts) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    virt_push_le(&mut out, 2, d.cols as uint64);
+    virt_push_le(&mut out, 2, d.rows as uint64);
+    virt_push_le(&mut out, 4, d.max_ports);
+    virt_push_le(&mut out, 4, 0);
+    $ret out;
+}
+
+# the receive queue of a port; its transmit queue is the next one
+$fn: VirtioConsolePorts_receive_queue(id: uint64) -> uint64 {
+    $if (id == 0) { $ret 0; }
+    $ret 2 * id + 2;
+}
+
+# the place of a port in the list, or the number of ports
+$fn: console_port_find(d: &VirtioConsolePorts, id: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < d.ports.len() && d.ports[i].id != id) { i <- i + 1; }
+    $ret i;
+}
+
+$fn: console_port_at(d: &VirtioConsolePorts, id: uint64) -> Result[uint64, VirtioFault] {
+    $var: uint64 at <- console_port_find(d, id);
+    $if (at == d.ports.len()) { $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_BACKEND_IO_ERROR, id)); }
+    $ret Result[uint64, VirtioFault]::Ok(at);
+}
+
+# whether `n` more control messages fit
+$fn: console_room(d: &VirtioConsolePorts, n: uint64) -> Result[bool, VirtioFault] {
+    $if (n > VIRTIO_CONSOLE_MAX_MESSAGES - d.pending.len()) { $ret console_ports_refused(VirtioError::ERR_VIRTIO_QUEUE_FULL, d.pending.len()); }
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+$fn: console_message(id: uint64, event: uint64, value: uint64) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    virt_push_le(&mut out, 4, id);
+    virt_push_le(&mut out, 2, event);
+    virt_push_le(&mut out, 2, value);
+    $ret out;
+}
+
+$fn: console_send(d: &mut VirtioConsolePorts, id: uint64, event: uint64, value: uint64) -> void {
+    d.pending.push(VirtioConsoleMessage { bytes: console_message(id, event, value) });
+}
+
+# adds a port; a ready driver is told
+$fn: VirtioConsolePorts_add(d: &mut VirtioConsolePorts, id: uint64, name: str, console: bool) -> Result[bool, VirtioFault] {
+    $if (id >= d.max_ports || console_port_find(d, id) != d.ports.len() || name.length > VIRTIO_CONSOLE_MAX_NAME) { $ret console_ports_refused(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, id); }
+    $if (d.driver_ready) { console_room(d, 1)?; console_send(d, id, VIRTIO_CONSOLE_DEVICE_ADD, 1); }
+    d.ports.push(VirtioConsolePort { id: id, name: name, console: console, host_open: false, guest_ready: false, guest_open: false, data: VirtioConsoleDevice_new(d.cols, d.rows) });
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# removes a port with the bytes waiting on it
+$fn: VirtioConsolePorts_remove(d: &mut VirtioConsolePorts, id: uint64) -> Result[bool, VirtioFault] {
+    $var: uint64 at <- console_port_at(d, id)?;
+    $if (d.driver_ready) { console_room(d, 1)?; console_send(d, id, VIRTIO_CONSOLE_DEVICE_REMOVE, 1); }
+    $var: $list[VirtioConsolePort] rest <- [];
+    $while (d.ports.len() > at + 1) { $var: VirtioConsolePort p <- d.ports[d.ports.len() - 1]; d.ports.pop(); rest.push(p); }
+    d.ports.pop();
+    $while (rest.len() > 0) { $var: VirtioConsolePort p <- rest[rest.len() - 1]; rest.pop(); d.ports.push(p); }
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# whether the host end of a port is connected
+$fn: VirtioConsolePorts_set_open(d: &mut VirtioConsolePorts, id: uint64, open: bool) -> Result[bool, VirtioFault] {
+    $var: uint64 at <- console_port_at(d, id)?;
+    $if (d.ports[at].host_open != open && d.ports[at].guest_ready) {
+        console_room(d, 1)?;
+        $var: uint64 value <- 0;
+        $if (open) { value <- 1; }
+        console_send(d, id, VIRTIO_CONSOLE_PORT_OPEN, value);
+    }
+    d.ports[at].host_open <- open;
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# the size of a console port, sent as the control message followed by columns and rows
+$fn: VirtioConsolePorts_resize(d: &mut VirtioConsolePorts, id: uint64, cols: uint16, rows: uint16) -> Result[bool, VirtioFault] {
+    $var: uint64 at <- console_port_at(d, id)?;
+    $if (!d.ports[at].console) { $ret console_ports_refused(VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST, id); }
+    $if (d.ports[at].guest_ready) {
+        console_room(d, 1)?;
+        $var: $list[uint8] bytes <- console_message(id, VIRTIO_CONSOLE_RESIZE, 0);
+        virt_push_le(&mut bytes, 2, cols as uint64);
+        virt_push_le(&mut bytes, 2, rows as uint64);
+        d.pending.push(VirtioConsoleMessage { bytes: bytes });
+    }
+    d.ports[at].data.cols <- cols;
+    d.ports[at].data.rows <- rows;
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# the driver says whether it is ready; a ready one is told of every port, and sets each up again
+$fn: console_device_ready(d: &mut VirtioConsolePorts, ready: bool) -> void {
+    d.driver_ready <- ready;
+    d.pending <- [];
+    $var: uint64 i <- 0;
+    $while (i < d.ports.len()) {
+        d.ports[i].guest_ready <- false;
+        d.ports[i].guest_open <- false;
+        $if (ready) { $var: uint64 id <- d.ports[i].id; console_send(d, id, VIRTIO_CONSOLE_DEVICE_ADD, 1); }
+        i <- i + 1;
+    }
+}
+
+# the driver has set a port up: it learns what the port is, its name and whether the host end is connected
+$fn: console_port_ready(d: &mut VirtioConsolePorts, at: uint64, ready: bool) -> void {
+    d.ports[at].guest_ready <- ready;
+    $if (!ready) { d.ports[at].guest_open <- false; $ret; }
+    $var: uint64 id <- d.ports[at].id;
+    $if (d.ports[at].console) { console_send(d, id, VIRTIO_CONSOLE_CONSOLE_PORT, 1); }
+    $if (d.ports[at].name.length != 0) {
+        $var: $list[uint8] bytes <- console_message(id, VIRTIO_CONSOLE_PORT_NAME, 1);
+        $var: uint64 i <- 0;
+        $while (i < d.ports[at].name.length) { bytes.push(d.ports[at].name.byte_at(i)); i <- i + 1; }
+        d.pending.push(VirtioConsoleMessage { bytes: bytes });
+    }
+    $if (d.ports[at].host_open) { console_send(d, id, VIRTIO_CONSOLE_PORT_OPEN, 1); }
+}
+
+# one chain of the control transmit queue (3). Events the device does not know and ports it does not have are ignored. The used length is 0.
+$fn: VirtioConsolePorts_control_transmit(d: &mut VirtioConsolePorts, chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $if (chain.total_writable != 0 || chain.total_readable != VIRTIO_CONSOLE_CONTROL_SIZE) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64)); }
+    $var: $list[uint8] data <- virtio_gather(mem, &chain.readable, 0, VIRTIO_CONSOLE_CONTROL_SIZE)?;
+    $var: uint64 id <- virt_get_le(&data, 0, 4);
+    $var: uint64 event <- virt_get_le(&data, 4, 2);
+    $var: uint64 value <- virt_get_le(&data, 6, 2);
+    $if (event == VIRTIO_CONSOLE_DEVICE_READY) {
+        console_device_ready(d, value == 1);
+    } $else if (d.driver_ready && console_port_find(d, id) != d.ports.len()) {
+        $var: uint64 at <- console_port_find(d, id);
+        $if (event == VIRTIO_CONSOLE_PORT_READY) {
+            console_room(d, 3)?;
+            console_port_ready(d, at, value == 1);
+        } $else if (event == VIRTIO_CONSOLE_PORT_OPEN && d.ports[at].guest_ready) {
+            d.ports[at].guest_open <- value != 0;
+        }
+    }
+    $ret Result[uint32, VirtioFault]::Ok(0);
+}
+
+# one chain of the control receive queue (2): the oldest waiting message; the used length, 0 when nothing waits. A chain too small for it leaves it waiting.
+$fn: VirtioConsolePorts_control_receive(d: &mut VirtioConsolePorts, chain: &DescriptorChain, mem: &mut GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $if (chain.total_readable != 0 || chain.total_writable == 0) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64)); }
+    $if (d.pending.len() == 0) { $ret Result[uint32, VirtioFault]::Ok(0); }
+    $var: uint64 n <- d.pending[0].bytes.len();
+    $if (chain.total_writable < n) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, chain.head as uint64)); }
+    virtio_scatter(mem, &chain.writable, 0, &d.pending[0].bytes)?;
+    $var: $list[VirtioConsoleMessage] rest <- [];
+    $var: uint64 i <- 1;
+    $while (i < d.pending.len()) { rest.push(VirtioConsoleMessage { bytes: d.pending[i].bytes.clone() }); i <- i + 1; }
+    d.pending <- rest;
+    $ret Result[uint32, VirtioFault]::Ok(n as uint32);
+}
+
+# one chain of a port's transmit queue; a port the guest has not set up takes nothing
+$fn: VirtioConsolePorts_transmit(d: &mut VirtioConsolePorts, id: uint64, chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $var: uint64 at <- console_port_at(d, id)?;
+    $if (!d.ports[at].guest_ready) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_UNSUPPORTED_REQUEST, id)); }
+    $ret VirtioConsoleDevice_transmit(&mut d.ports[at].data, chain, mem);
+}
+
+# one chain of a port's receive queue; the used length, 0 while nothing waits or the guest has not opened the port
+$fn: VirtioConsolePorts_receive(d: &mut VirtioConsolePorts, id: uint64, chain: &DescriptorChain, mem: &mut GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $var: uint64 at <- console_port_at(d, id)?;
+    $if (!d.ports[at].guest_open) { $ret Result[uint32, VirtioFault]::Ok(0); }
+    $ret VirtioConsoleDevice_receive(&mut d.ports[at].data, chain, mem);
+}
+
+# queues bytes for a port's guest end; refused as a whole when they do not fit
+$fn: VirtioConsolePorts_host_write(d: &mut VirtioConsolePorts, id: uint64, bytes: &$list[uint8]) -> Result[bool, VirtioFault] {
+    $var: uint64 at <- console_port_at(d, id)?;
+    $ret VirtioConsoleDevice_host_write(&mut d.ports[at].data, bytes);
+}
+
+# what the guest wrote to a port so far
+$fn: VirtioConsolePorts_take_output(d: &mut VirtioConsolePorts, id: uint64) -> Result[$list[uint8], VirtioFault] {
+    $var: uint64 at <- console_port_at(d, id)?;
+    $ret Result[$list[uint8], VirtioFault]::Ok(VirtioConsoleDevice_take_output(&mut d.ports[at].data));
+}

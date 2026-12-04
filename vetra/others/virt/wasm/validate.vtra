@@ -6,8 +6,13 @@ $import: ./binary;
 $import: ./module;
 
 $const: uint64 WASM_UNKNOWN <- 0;
+# a block signature is 0 (nothing), a value type (one result) or this plus the index of a function type
+$const: uint64 WASM_BLOCK_TYPE <- 256;
+# values moved for blocks, calls and branches of types with many parameters or results, over a module: a few bytes name a long type again and again
+$const: uint64 WASM_MAX_ARITY_WORK <- 4000000;
 
-# op is the binary opcode. a: immediate, offset or branch target. b: operand height of a branch, or the natural width of an access. c: values a branch keeps.
+# op is the binary opcode. a: immediate, offset, index or branch target. b: operand height of a branch, the natural width of an access or a second index.
+# c: values a branch keeps.
 $struct: Instr {
     uint64 op;
     uint64 a;
@@ -27,11 +32,12 @@ $struct: CompiledFunction {
     $list[uint8] locals;
     $list[Instr] code;
     $list[BranchTarget] table;
+    uint64 arity_work;
 }
 
 $struct: ControlFrame {
     uint64 op;
-    uint64 result;
+    uint64 sig;
     uint64 height;
     uint64 start;
     bool unreachable;
@@ -46,6 +52,24 @@ $struct: Checker {
     $list[ControlFrame] controls;
     CompiledFunction out;
     uint64 at;
+}
+
+# the number of parameters or results of a block signature
+$fn: wasm_arity(m: &WasmModule, sig: uint64, results: bool) -> uint64 {
+    $if (sig >= WASM_BLOCK_TYPE) {
+        $if (results) { $ret m.types[sig - WASM_BLOCK_TYPE].results.len(); }
+        $ret m.types[sig - WASM_BLOCK_TYPE].params.len();
+    }
+    $if (results && sig != 0) { $ret 1; }
+    $ret 0;
+}
+
+$fn: wasm_type_at(m: &WasmModule, sig: uint64, results: bool, i: uint64) -> uint64 {
+    $if (sig >= WASM_BLOCK_TYPE) {
+        $if (results) { $ret m.types[sig - WASM_BLOCK_TYPE].results[i] as uint64; }
+        $ret m.types[sig - WASM_BLOCK_TYPE].params[i] as uint64;
+    }
+    $ret sig;
 }
 
 $fn: check_push(k: &mut Checker, t: uint64) -> void {
@@ -67,6 +91,30 @@ $fn: check_pop(k: &mut Checker, want: uint64) -> Result[uint64, WasmFault] {
     $ret Result[uint64, WasmFault]::Ok(got);
 }
 
+$fn: check_charge(k: &mut Checker, n: uint64) -> Result[bool, WasmFault] {
+    $if (n > 1) {
+        k.out.arity_work <- k.out.arity_work + n;
+        $if (k.out.arity_work > WASM_MAX_ARITY_WORK) { $ret Result[bool, WasmFault]::Err(wasm_limit_error(k.at)); }
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# pops the parameters or results of a signature, the last one first
+$fn: check_pop_all(k: &mut Checker, m: &WasmModule, sig: uint64, results: bool) -> Result[bool, WasmFault] {
+    $var: uint64 i <- wasm_arity(m, sig, results);
+    check_charge(k, i)?;
+    $while (i > 0) { i <- i - 1; check_pop(k, wasm_type_at(m, sig, results, i))?; }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+$fn: check_push_all(k: &mut Checker, m: &WasmModule, sig: uint64, results: bool) -> Result[bool, WasmFault] {
+    $var: uint64 n <- wasm_arity(m, sig, results);
+    check_charge(k, n)?;
+    $var: uint64 i <- 0;
+    $while (i < n) { check_push(k, wasm_type_at(m, sig, results, i)); i <- i + 1; }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
 $fn: check_op(k: &mut Checker, input: uint64, count: uint64, output: uint64) -> Result[bool, WasmFault] {
     $var: uint64 i <- 0;
     $while (i < count) { check_pop(k, input)?; i <- i + 1; }
@@ -78,9 +126,10 @@ $fn: check_emit(k: &mut Checker, op: uint64, a: uint64, b: uint64, c: uint64) ->
     k.out.code.push(Instr { op: op, a: a, b: b, c: c });
 }
 
-$fn: check_open(k: &mut Checker, op: uint64, result: uint64) -> void {
+# opens a frame over the operands present; the caller puts the frame's parameters on it
+$fn: check_open(k: &mut Checker, op: uint64, sig: uint64) -> void {
     k.controls.push(ControlFrame {
-        op: op, result: result, height: k.values.len(), start: k.out.code.len(), unreachable: false, if_at: 0, has_else: false, patches: [], table_patches: []
+        op: op, sig: sig, height: k.values.len(), start: k.out.code.len(), unreachable: false, if_at: 0, has_else: false, patches: [], table_patches: []
     });
 }
 
@@ -90,75 +139,130 @@ $fn: check_dead(k: &mut Checker) -> void {
     k.controls[top].unreachable <- true;
 }
 
-# the type a branch to `depth` carries (a loop is entered again at its start with none)
+# the position of the frame a branch to `depth` means
 $fn: check_label(k: &Checker, depth: uint64) -> Result[uint64, WasmFault] {
     $if (depth >= k.controls.len()) { $ret Result[uint64, WasmFault]::Err(wasm_type_error(k.at)); }
-    $var: uint64 i <- k.controls.len() - 1 - depth;
-    $if (k.controls[i].op == 0x03) { $ret Result[uint64, WasmFault]::Ok(WASM_UNKNOWN); }
-    $ret Result[uint64, WasmFault]::Ok(k.controls[i].result);
+    $ret Result[uint64, WasmFault]::Ok(k.controls.len() - 1 - depth);
 }
 
-$fn: check_keep(k: &Checker, i: uint64) -> uint64 {
-    $if (k.controls[i].op != 0x03 && k.controls[i].result != WASM_UNKNOWN) { $ret 1; }
-    $ret 0;
+# a branch carries the results of its frame, to a loop, which is entered again at its start, the parameters
+$fn: check_keep(k: &Checker, m: &WasmModule, i: uint64) -> uint64 {
+    $ret wasm_arity(m, k.controls[i].sig, k.controls[i].op != 0x03);
+}
+
+# pops what a branch to frame i carries and puts the same operands back
+$fn: check_label_operands(k: &mut Checker, m: &WasmModule, i: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 sig <- k.controls[i].sig;
+    $var: bool results <- k.controls[i].op != 0x03;
+    $var: uint64 n <- wasm_arity(m, sig, results);
+    check_charge(k, n)?;
+    $var: $list[uint64] taken <- [];
+    $var: uint64 j <- n;
+    $while (j > 0) {
+        j <- j - 1;
+        # below an unconditional branch there may be nothing to put back
+        $var: bool present <- k.values.len() > k.controls[k.controls.len() - 1].height;
+        $var: uint64 got <- check_pop(k, wasm_type_at(m, sig, results, j))?;
+        $if (present) { taken.push(got); }
+    }
+    j <- taken.len();
+    $while (j > 0) { j <- j - 1; $var: uint64 t <- taken[j]; check_push(k, t); }
+    $ret Result[bool, WasmFault]::Ok(true);
 }
 
 # emits a branch; the target of a forward branch is filled in at the end of its frame
-$fn: check_branch(k: &mut Checker, op: uint64, depth: uint64) -> void {
-    $var: uint64 i <- k.controls.len() - 1 - depth;
-    $var: uint64 keep <- check_keep(k, i);
+$fn: check_branch(k: &mut Checker, m: &WasmModule, op: uint64, i: uint64) -> void {
+    $var: uint64 keep <- check_keep(k, m, i);
     $if (k.controls[i].op != 0x03) { k.controls[i].patches.push(k.out.code.len()); }
     check_emit(k, op, k.controls[i].start, k.controls[i].height, keep);
 }
 
-$fn: check_table_entry(k: &mut Checker, depth: uint64) -> void {
-    $var: uint64 i <- k.controls.len() - 1 - depth;
-    $var: uint64 keep <- check_keep(k, i);
+$fn: check_table_entry(k: &mut Checker, m: &WasmModule, i: uint64) -> void {
+    $var: uint64 keep <- check_keep(k, m, i);
     $if (k.controls[i].op != 0x03) { k.controls[i].table_patches.push(k.out.table.len()); }
     k.out.table.push(BranchTarget { target: k.controls[i].start, height: k.controls[i].height, keep: keep });
 }
 
-# at the end of a frame the operand stack holds exactly the result of the frame
-$fn: check_frame_end(k: &mut Checker) -> Result[bool, WasmFault] {
+# at the end of a frame the operand stack holds exactly the results of the frame
+$fn: check_frame_end(k: &mut Checker, m: &WasmModule) -> Result[bool, WasmFault] {
     $var: uint64 top <- k.controls.len() - 1;
-    $if (k.controls[top].result != WASM_UNKNOWN) { check_pop(k, k.controls[top].result)?; }
+    $var: uint64 sig <- k.controls[top].sig;
+    check_pop_all(k, m, sig, true)?;
     $if (k.values.len() != k.controls[top].height) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-$fn: check_end(k: &mut Checker) -> Result[bool, WasmFault] {
-    check_frame_end(k)?;
+# whether a signature has the same results as parameters
+$fn: check_passes_through(k: &mut Checker, m: &WasmModule, sig: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 n <- wasm_arity(m, sig, false);
+    check_charge(k, n)?;
+    $var: bool same <- n == wasm_arity(m, sig, true);
+    $var: uint64 i <- 0;
+    $while (same && i < n) { same <- wasm_type_at(m, sig, false, i) == wasm_type_at(m, sig, true, i); i <- i + 1; }
+    $ret Result[bool, WasmFault]::Ok(same);
+}
+
+$fn: check_end(k: &mut Checker, m: &WasmModule) -> Result[bool, WasmFault] {
+    check_frame_end(k, m)?;
     $var: ControlFrame f <- k.controls[k.controls.len() - 1];
-    # an if without else cannot produce a value
-    $if (f.op == 0x04 && !f.has_else && f.result != WASM_UNKNOWN) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+    # an if without else hands its parameters on as its results
+    $if (f.op == 0x04 && !f.has_else) {
+        $var: bool same <- check_passes_through(k, m, f.sig)?;
+        $if (!same) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+    }
     $var: uint64 here <- k.out.code.len();
     $if (f.op == 0x04 && !f.has_else) { k.out.code[f.if_at].a <- here; }
     $var: uint64 i <- 0;
     $while (i < f.patches.len()) { k.out.code[f.patches[i]].a <- here; i <- i + 1; }
     i <- 0;
     $while (i < f.table_patches.len()) { k.out.table[f.table_patches[i]].target <- here; i <- i + 1; }
+    $var: uint64 sig <- f.sig;
     k.controls.pop();
-    $if (f.result != WASM_UNKNOWN) { check_push(k, f.result); }
+    # the end of the function leaves nothing to check against
+    $if (k.controls.len() > 0) { check_push_all(k, m, sig, true)?; }
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-$fn: check_blocktype(d: &$list[uint8], c: &mut WasmCursor) -> Result[uint64, WasmFault] {
-    $var: uint64 t <- wasm_peek(d, c)?;
-    $if (t == 0x40) { c.pos <- c.pos + 1; $ret Result[uint64, WasmFault]::Ok(WASM_UNKNOWN); }
-    $var: uint8 v <- wasm_valtype(d, c)?;
-    $ret Result[uint64, WasmFault]::Ok(v as uint64);
+$fn: check_blocktype(m: &WasmModule, c: &mut WasmCursor) -> Result[uint64, WasmFault] {
+    $var: uint64 t <- wasm_peek(&m.image, c)?;
+    $if (t == 0x40) { c.pos <- c.pos + 1; $ret Result[uint64, WasmFault]::Ok(0); }
+    $if (wasm_is_value_type(t) || t == 0x7B) {
+        $var: uint8 v <- wasm_valtype(&m.image, c)?;
+        $ret Result[uint64, WasmFault]::Ok(v as uint64);
+    }
+    # otherwise a type index, written as a signed number of 33 bits
+    $var: uint64 index <- wasm_sleb(&m.image, c, 33)?;
+    $if ((index >&s 32) != 0) { $ret Result[uint64, WasmFault]::Err(wasm_malformed(c.pos)); }
+    $if (index >= m.types.len()) { $ret Result[uint64, WasmFault]::Err(wasm_type_error(c.pos)); }
+    $ret Result[uint64, WasmFault]::Ok(WASM_BLOCK_TYPE + index);
 }
 
-$fn: check_else(k: &mut Checker) -> Result[bool, WasmFault] {
+# block (0x02), loop (0x03) and if (0x04): the parameters move from the enclosing frame into the new one
+$fn: check_block(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 sig <- check_blocktype(m, c)?;
+    $if (op == 0x04) { check_pop(k, WASM_I32)?; }
+    check_pop_all(k, m, sig, false)?;
+    check_open(k, op, sig);
+    check_push_all(k, m, sig, false)?;
+    $if (op == 0x04) {
+        k.controls[k.controls.len() - 1].if_at <- k.out.code.len();
+        check_emit(k, op, 0, 0, 0);
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+$fn: check_else(k: &mut Checker, m: &WasmModule) -> Result[bool, WasmFault] {
     $var: uint64 top <- k.controls.len() - 1;
     $if (k.controls[top].op != 0x04 || k.controls[top].has_else) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
-    check_frame_end(k)?;
+    check_frame_end(k, m)?;
     k.controls[top].patches.push(k.out.code.len());
-    $var: uint64 keep <- check_keep(k, top);
+    $var: uint64 keep <- wasm_arity(m, k.controls[top].sig, true);
     check_emit(k, 0x0C, 0, k.controls[top].height, keep);
     k.out.code[k.controls[top].if_at].a <- k.out.code.len();
     k.controls[top].has_else <- true;
     k.controls[top].unreachable <- false;
+    $var: uint64 sig <- k.controls[top].sig;
+    check_push_all(k, m, sig, false)?;
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
@@ -168,38 +272,40 @@ $fn: check_branch_table(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor) -> 
     $var: uint64 i <- 0;
     $while (i <= n) { depths.push(wasm_u32(&m.image, c)?); i <- i + 1; }
     check_pop(k, WASM_I32)?;
-    $var: uint64 t <- check_label(k, depths[n])?;
+    $var: uint64 last <- check_label(k, depths[n])?;
+    $var: uint64 arity <- check_keep(k, m, last);
     $var: uint64 first <- k.out.table.len();
     i <- 0;
     $while (i <= n) {
-        $var: uint64 other <- check_label(k, depths[i])?;
-        $if (other != t) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
-        check_table_entry(k, depths[i]);
+        $var: uint64 frame <- check_label(k, depths[i])?;
+        $if (check_keep(k, m, frame) != arity) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        check_label_operands(k, m, frame)?;
+        check_table_entry(k, m, frame);
         i <- i + 1;
     }
-    $if (t != WASM_UNKNOWN) { check_pop(k, t)?; }
     check_emit(k, 0x0E, first, n, 0);
     check_dead(k);
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
+# call (0x10) and call_indirect (0x11), which names the type and then the table
 $fn: check_call(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: uint64) -> Result[bool, WasmFault] {
     $var: uint64 index <- wasm_u32(&m.image, c)?;
     $var: uint64 type_index <- 0;
+    $var: uint64 table <- 0;
     $if (op == 0x10) {
         $if (index >= wasm_function_count(m)) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
         type_index <- wasm_type_of(m, index);
     } $else {
-        $var: uint64 table <- wasm_u8(&m.image, c)?;
-        $if (table != 0 || !m.table.present || index >= m.types.len()) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        table <- wasm_u32(&m.image, c)?;
+        $if (table >= m.tables.len() || index >= m.types.len()) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        $if (m.tables[table].kind as uint64 != WASM_FUNCREF) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
         type_index <- index;
         check_pop(k, WASM_I32)?;
     }
-    $var: FuncType t <- m.types[type_index];
-    $var: uint64 i <- t.params.len();
-    $while (i > 0) { i <- i - 1; check_pop(k, t.params[i] as uint64)?; }
-    $if (t.results.len() == 1) { check_push(k, t.results[0] as uint64); }
-    check_emit(k, op, index, 0, 0);
+    check_pop_all(k, m, WASM_BLOCK_TYPE + type_index, false)?;
+    check_push_all(k, m, WASM_BLOCK_TYPE + type_index, true)?;
+    check_emit(k, op, index, table, 0);
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
@@ -207,35 +313,94 @@ $fn: check_control(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: uint
     $if (op == 0x00) {
         check_emit(k, op, 0, 0, 0);
         check_dead(k);
-    } $else if (op == 0x02 || op == 0x03) {
-        $var: uint64 t <- check_blocktype(&m.image, c)?;
-        check_open(k, op, t);
-    } $else if (op == 0x04) {
-        $var: uint64 t <- check_blocktype(&m.image, c)?;
-        check_pop(k, WASM_I32)?;
-        check_open(k, op, t);
-        k.controls[k.controls.len() - 1].if_at <- k.out.code.len();
-        check_emit(k, op, 0, 0, 0);
+    } $else if (op >= 0x02 && op <= 0x04) {
+        check_block(k, m, c, op)?;
     } $else if (op == 0x05) {
-        check_else(k)?;
+        check_else(k, m)?;
     } $else if (op == 0x0B) {
-        check_end(k)?;
+        check_end(k, m)?;
     } $else if (op == 0x0C || op == 0x0D) {
         $var: uint64 depth <- wasm_u32(&m.image, c)?;
         $if (op == 0x0D) { check_pop(k, WASM_I32)?; }
-        $var: uint64 t <- check_label(k, depth)?;
-        $if (t != WASM_UNKNOWN) { check_pop(k, t)?; check_push(k, t); }
-        check_branch(k, op, depth);
+        $var: uint64 frame <- check_label(k, depth)?;
+        $var: uint64 sig <- k.controls[frame].sig;
+        $var: bool results <- k.controls[frame].op != 0x03;
+        # br_if goes on with the operands the label names
+        check_pop_all(k, m, sig, results)?;
+        check_push_all(k, m, sig, results)?;
+        check_branch(k, m, op, frame);
         $if (op == 0x0C) { check_dead(k); }
     } $else if (op == 0x0E) {
         check_branch_table(k, m, c)?;
     } $else if (op == 0x0F) {
-        $var: uint64 t <- k.controls[0].result;
-        $if (t != WASM_UNKNOWN) { check_pop(k, t)?; check_push(k, t); }
+        $var: uint64 sig <- k.controls[0].sig;
+        check_pop_all(k, m, sig, true)?;
         check_emit(k, op, 0, 0, 0);
         check_dead(k);
     } $else if (op == 0x10 || op == 0x11) {
         check_call(k, m, c, op)?;
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# drop, select without a type (numbers only) and select with one
+$fn: check_parametric(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: uint64) -> Result[bool, WasmFault] {
+    $if (op == 0x1A) {
+        check_pop(k, WASM_UNKNOWN)?;
+        check_emit(k, op, 0, 0, 0);
+        $ret Result[bool, WasmFault]::Ok(true);
+    }
+    $var: uint64 want <- WASM_UNKNOWN;
+    $if (op == 0x1C) {
+        $var: uint64 n <- wasm_u32(&m.image, c)?;
+        $if (n != 1) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        $var: uint8 t <- wasm_valtype(&m.image, c)?;
+        want <- t as uint64;
+    }
+    check_pop(k, WASM_I32)?;
+    $var: uint64 a <- check_pop(k, want)?;
+    $var: uint64 b <- check_pop(k, a)?;
+    $if (op == 0x1B && wasm_is_reference_type(b)) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+    check_push(k, b);
+    check_emit(k, 0x1B, 0, 0, 0);
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+$fn: check_table_index(k: &Checker, m: &WasmModule, c: &mut WasmCursor) -> Result[uint64, WasmFault] {
+    $var: uint64 index <- wasm_u32(&m.image, c)?;
+    $if (index >= m.tables.len()) { $ret Result[uint64, WasmFault]::Err(wasm_type_error(k.at)); }
+    $ret Result[uint64, WasmFault]::Ok(index);
+}
+
+# table.get (0x25), table.set (0x26), ref.null (0xD0), ref.is_null (0xD1) and ref.func (0xD2). The references are plain words, so null and a function are
+# kept as constants and the null test as a comparison with zero.
+$fn: check_reference(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: uint64) -> Result[bool, WasmFault] {
+    $if (op == 0x25 || op == 0x26) {
+        $var: uint64 table <- check_table_index(k, m, c)?;
+        $var: uint64 kind <- m.tables[table].kind as uint64;
+        $if (op == 0x25) {
+            check_pop(k, WASM_I32)?;
+            check_push(k, kind);
+        } $else {
+            check_pop(k, kind)?;
+            check_pop(k, WASM_I32)?;
+        }
+        check_emit(k, op, table, 0, 0);
+    } $else if (op == 0xD0) {
+        $var: uint8 t <- wasm_reftype(&m.image, c)?;
+        check_push(k, t as uint64);
+        check_emit(k, 0x42, 0, 0, 0);
+    } $else if (op == 0xD1) {
+        $var: uint64 got <- check_pop(k, WASM_UNKNOWN)?;
+        $if (got != WASM_UNKNOWN && !wasm_is_reference_type(got)) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        check_push(k, WASM_I32);
+        check_emit(k, 0x50, 0, 0, 0);
+    } $else {
+        $var: uint64 f <- wasm_u32(&m.image, c)?;
+        $if (f >= wasm_function_count(m)) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        $if (m.declared[f] == 0) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        check_push(k, WASM_FUNCREF);
+        check_emit(k, 0x42, f + 1, 0, 0);
     }
     $ret Result[bool, WasmFault]::Ok(true);
 }
@@ -368,41 +533,73 @@ $fn: check_element_index(k: &Checker, m: &WasmModule, c: &mut WasmCursor) -> Res
     $ret Result[uint64, WasmFault]::Ok(index);
 }
 
-# the instructions behind the 0xFC prefix: saturating truncation (0 to 7), the bulk memory instructions (memory.init 8, data.drop 9, memory.copy 10,
-# memory.fill 11, table.init 12, elem.drop 13, table.copy 14). They are kept as 0xFC00 plus the number, a segment index in `a`. table.grow, table.size and
-# table.fill (15 to 17) belong to reference types and are refused with the other numbers.
-$fn: check_prefixed(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor) -> Result[bool, WasmFault] {
-    $var: uint64 sub <- wasm_u32(&m.image, c)?;
+$fn: check_three_i32(k: &mut Checker) -> Result[bool, WasmFault] {
+    check_pop(k, WASM_I32)?;
+    check_pop(k, WASM_I32)?;
+    check_pop(k, WASM_I32)?;
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# memory.init (8), data.drop (9), memory.copy (10) and memory.fill (11)
+$fn: check_bulk_memory(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, sub: uint64) -> Result[bool, WasmFault] {
     $var: uint64 segment <- 0;
-    $if (sub <= 7) {
-        $var: uint64 plain <- wasm_truncation_opcode(sub);
-        check_op(k, wasm_conversion_source(plain), 1, wasm_conversion_result(plain))?;
-    } $else if (sub == 8 || sub == 10 || sub == 11) {
-        $if (sub == 8) { segment <- check_data_index(k, m, c)?; }
+    $if (sub == 8 || sub == 9) { segment <- check_data_index(k, m, c)?; }
+    $if (sub != 9) {
         # each names memory zero, memory.copy twice
         $var: uint64 zero <- wasm_u8(&m.image, c)?;
         $if (sub == 10) { zero <- zero | wasm_u8(&m.image, c)?; }
         $if (!m.memory.present || zero != 0) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
-        check_pop(k, WASM_I32)?;
-        check_pop(k, WASM_I32)?;
-        check_pop(k, WASM_I32)?;
-    } $else if (sub == 9) {
-        segment <- check_data_index(k, m, c)?;
-    } $else if (sub == 12 || sub == 14) {
-        $if (sub == 12) { segment <- check_element_index(k, m, c)?; }
-        # table zero, named twice by table.copy
-        $var: uint64 table <- wasm_u32(&m.image, c)?;
-        $if (sub == 14) { table <- table | wasm_u32(&m.image, c)?; }
-        $if (!m.table.present || table != 0) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
-        check_pop(k, WASM_I32)?;
-        check_pop(k, WASM_I32)?;
-        check_pop(k, WASM_I32)?;
-    } $else if (sub == 13) {
-        segment <- check_element_index(k, m, c)?;
-    } $else {
-        $ret Result[bool, WasmFault]::Err(wasm_unsupported(k.at));
+        check_three_i32(k)?;
     }
     check_emit(k, 0xFC00 + sub, segment, 0, 0);
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# table.init (12), elem.drop (13), table.copy (14), table.grow (15), table.size (16) and table.fill (17). table.init and elem.drop name a segment first;
+# table.copy names the destination and then the source.
+$fn: check_bulk_table(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, sub: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 first <- 0;
+    $var: uint64 second <- 0;
+    $if (sub == 13) {
+        first <- check_element_index(k, m, c)?;
+    } $else if (sub == 12) {
+        first <- check_element_index(k, m, c)?;
+        second <- check_table_index(k, m, c)?;
+        $if (m.elements[first].kind != m.tables[second].kind) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        check_three_i32(k)?;
+    } $else if (sub == 14) {
+        first <- check_table_index(k, m, c)?;
+        second <- check_table_index(k, m, c)?;
+        $if (m.tables[first].kind != m.tables[second].kind) { $ret Result[bool, WasmFault]::Err(wasm_type_error(k.at)); }
+        check_three_i32(k)?;
+    } $else {
+        first <- check_table_index(k, m, c)?;
+        $var: uint64 kind <- m.tables[first].kind as uint64;
+        $if (sub == 15) {
+            check_pop(k, WASM_I32)?;
+            check_pop(k, kind)?;
+            check_push(k, WASM_I32);
+        } $else if (sub == 16) {
+            check_push(k, WASM_I32);
+        } $else {
+            check_pop(k, WASM_I32)?;
+            check_pop(k, kind)?;
+            check_pop(k, WASM_I32)?;
+        }
+    }
+    check_emit(k, 0xFC00 + sub, first, second, 0);
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# the instructions behind the 0xFC prefix, kept as 0xFC00 plus their number: saturating truncation (0 to 7), bulk memory and the table instructions
+$fn: check_prefixed(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor) -> Result[bool, WasmFault] {
+    $var: uint64 sub <- wasm_u32(&m.image, c)?;
+    $if (sub >= 8 && sub <= 11) { $ret check_bulk_memory(k, m, c, sub); }
+    $if (sub >= 12 && sub <= 17) { $ret check_bulk_table(k, m, c, sub); }
+    $if (sub > 17) { $ret Result[bool, WasmFault]::Err(wasm_unsupported(k.at)); }
+    $var: uint64 plain <- wasm_truncation_opcode(sub);
+    check_op(k, wasm_conversion_source(plain), 1, wasm_conversion_result(plain))?;
+    check_emit(k, 0xFC00 + sub, 0, 0, 0);
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
@@ -418,37 +615,26 @@ $fn: check_instruction(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: 
         $ret Result[bool, WasmFault]::Ok(true);
     }
     $if (op <= 0x05 || (op >= 0x0B && op <= 0x11)) { $ret check_control(k, m, c, op); }
-    $if (op == 0x1A) {
-        check_pop(k, WASM_UNKNOWN)?;
-        check_emit(k, op, 0, 0, 0);
-        $ret Result[bool, WasmFault]::Ok(true);
-    }
-    $if (op == 0x1B) {
-        check_pop(k, WASM_I32)?;
-        $var: uint64 a <- check_pop(k, WASM_UNKNOWN)?;
-        $var: uint64 b <- check_pop(k, a)?;
-        check_push(k, b);
-        check_emit(k, op, 0, 0, 0);
-        $ret Result[bool, WasmFault]::Ok(true);
-    }
+    $if (op >= 0x1A && op <= 0x1C) { $ret check_parametric(k, m, c, op); }
     $if (op >= 0x20 && op <= 0x24) { $ret check_variable(k, m, c, op); }
+    $if (op == 0x25 || op == 0x26 || (op >= 0xD0 && op <= 0xD2)) { $ret check_reference(k, m, c, op); }
     $if (wasm_access_width(op) != 0 || op == 0x3F || op == 0x40) { $ret check_memory(k, m, c, op); }
     $ret check_numeric(k, m, c, op);
 }
 
 # `index` counts the functions the module defines itself
 $fn: wasm_check_function(m: &WasmModule, index: uint64) -> Result[CompiledFunction, WasmFault] {
-    $var: FuncType t <- m.types[m.functions[index]];
+    $var: uint64 type_index <- m.functions[index];
+    $var: FuncType t <- m.types[type_index];
     $var: WasmBody body <- m.bodies[index];
     $var: $list[uint8] locals <- [];
     $var: uint64 i <- 0;
     $while (i < t.params.len()) { locals.push(t.params[i]); i <- i + 1; }
     i <- 0;
     $while (i < body.locals.len()) { locals.push(body.locals[i]); i <- i + 1; }
-    $var: Checker k <- Checker { values: [], controls: [], out: CompiledFunction { params: t.params, results: t.results, locals: locals, code: [], table: [] }, at: body.from };
-    $var: uint64 result <- WASM_UNKNOWN;
-    $if (t.results.len() == 1) { result <- t.results[0] as uint64; }
-    check_open(&mut k, 0x02, result);
+    $var: Checker k <- Checker { values: [], controls: [], out: CompiledFunction { params: t.params, results: t.results, locals: locals, code: [], table: [], arity_work: 0 }, at: body.from };
+    # the body's frame has the function's results; its parameters are locals, not operands
+    check_open(&mut k, 0x02, WASM_BLOCK_TYPE + type_index);
     $var: WasmCursor c <- WasmCursor { pos: body.from, end: body.to };
     $while (k.controls.len() > 0) {
         k.at <- c.pos;

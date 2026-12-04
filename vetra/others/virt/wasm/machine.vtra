@@ -30,12 +30,19 @@ $struct: WasmFrame {
     uint64 operands;
 }
 
+# a table at run time: references of one type, 0 for null
+$struct: WasmTableState {
+    uint8 kind;
+    uint64 maximum;
+    $list[uint64] slots;
+}
+
 $struct: WasmInstance {
     WasmModule module;
     $list[CompiledFunction] functions;
     $list[uint8] memory;
     $list[uint64] globals;
-    $list[uint64] table;
+    $list[WasmTableState] tables;
     # 1 for each data and element segment that was dropped, which then has no content
     $list[uint8] dropped_data;
     $list[uint8] dropped_elements;
@@ -68,12 +75,16 @@ $fn: wasm_pop(inst: &mut WasmInstance) -> uint64 {
     $ret v;
 }
 
-# keeps the top `keep` (0 or 1) operands and cuts the stack back to `height`
-$fn: wasm_unwind(inst: &mut WasmInstance, height: uint64, keep: uint64) -> void {
-    $var: uint64 kept <- 0;
-    $if (keep == 1) { kept <- inst.stack[inst.stack.len() - 1]; }
-    $while (inst.stack.len() > height) { inst.stack.pop(); }
-    $if (keep == 1) { inst.stack.push(kept); }
+# keeps the top `keep` operands and cuts the stack back to `height` below them. Moving more than one value costs fuel.
+$fn: wasm_unwind(inst: &mut WasmInstance, height: uint64, keep: uint64, at: uint64) -> Result[bool, WasmFault] {
+    $if (keep > 1) { wasm_charge(inst, keep - 1, at)?; }
+    $var: uint64 from <- inst.stack.len() - keep;
+    $if (from > height) {
+        $var: uint64 i <- 0;
+        $while (i < keep) { $var: uint64 v <- inst.stack[from + i]; inst.stack[height + i] <- v; i <- i + 1; }
+        $while (inst.stack.len() > height + keep) { inst.stack.pop(); }
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
 }
 
 $fn: wasm_sign_extend(v: uint64, bits: uint64) -> uint64 {
@@ -269,38 +280,88 @@ $fn: wasm_memory_init(inst: &mut WasmInstance, segment: uint64, at: uint64) -> R
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-# table.init (12) takes functions of element segment `segment`, table.copy (14) slots of the table itself. A table slot holds the function index plus one.
-$fn: wasm_table_move(inst: &mut WasmInstance, sub: uint64, segment: uint64, at: uint64) -> Result[bool, WasmFault] {
-    $var: uint64 n <- wasm_pop(inst);
-    $var: uint64 from <- wasm_pop(inst);
-    $var: uint64 to <- wasm_pop(inst);
-    $var: uint64 size <- inst.table.len();
-    $if (sub == 12) {
-        size <- 0;
-        $if (inst.dropped_elements[segment] == 0) { size <- inst.module.elements[segment].functions.len(); }
-    }
-    $if (!virt_fits(size, from, n) || !virt_fits(inst.table.len(), to, n)) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, to); }
-    wasm_charge(inst, n // 64, at)?;
-    $var: uint64 i <- 0;
-    $if (sub == 12) {
-        $while (i < n) { $var: uint64 f <- inst.module.elements[segment].functions[from + i]; inst.table[to + i] <- f + 1; i <- i + 1; }
-    } $else if (to <= from) {
-        $while (i < n) { $var: uint64 v <- inst.table[from + i]; inst.table[to + i] <- v; i <- i + 1; }
+# table.get (0x25) and table.set (0x26) of table `table`
+$fn: wasm_table_access(inst: &mut WasmInstance, op: uint64, table: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 value <- 0;
+    $if (op == 0x26) { value <- wasm_pop(inst); }
+    $var: uint64 slot <- wasm_pop(inst);
+    $if (slot >= inst.tables[table].slots.len()) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, slot); }
+    $if (op == 0x26) {
+        inst.tables[table].slots[slot] <- value;
     } $else {
-        i <- n;
-        $while (i > 0) { i <- i - 1; $var: uint64 v <- inst.table[from + i]; inst.table[to + i] <- v; }
+        $var: uint64 v <- inst.tables[table].slots[slot];
+        inst.stack.push(v);
     }
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-# the instructions kept as 0xFC00 plus their number: saturating truncation and the bulk memory instructions. A range outside the memory, the table or a
-# segment traps before anything is written; what is moved costs fuel.
-$fn: wasm_prefixed(inst: &mut WasmInstance, op: uint64, segment: uint64, at: uint64) -> Result[bool, WasmFault] {
+# table.init (12) takes references of element segment `first` into table `second`; table.copy (14) takes slots of table `second` into table `first`
+$fn: wasm_table_move(inst: &mut WasmInstance, sub: uint64, first: uint64, second: uint64, at: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 n <- wasm_pop(inst);
+    $var: uint64 from <- wasm_pop(inst);
+    $var: uint64 to <- wasm_pop(inst);
+    $var: uint64 target <- first;
+    $var: uint64 size <- 0;
+    $if (sub == 12) {
+        target <- second;
+        $if (inst.dropped_elements[first] == 0) { size <- inst.module.elements[first].refs.len(); }
+    } $else {
+        size <- inst.tables[second].slots.len();
+    }
+    $if (!virt_fits(size, from, n) || !virt_fits(inst.tables[target].slots.len(), to, n)) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, to); }
+    wasm_charge(inst, n // 64, at)?;
+    $var: uint64 i <- 0;
+    $if (sub == 12) {
+        $while (i < n) { $var: uint64 v <- inst.module.elements[first].refs[from + i]; inst.tables[target].slots[to + i] <- v; i <- i + 1; }
+    } $else if (to <= from) {
+        $while (i < n) { $var: uint64 v <- inst.tables[second].slots[from + i]; inst.tables[target].slots[to + i] <- v; i <- i + 1; }
+    } $else {
+        # the ranges may overlap within one table: from the end
+        i <- n;
+        $while (i > 0) { i <- i - 1; $var: uint64 v <- inst.tables[second].slots[from + i]; inst.tables[target].slots[to + i] <- v; }
+    }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# table.grow (15): the previous size, or the i32 value -1 when the table's maximum or the limit over all tables does not allow it
+$fn: wasm_table_grow(inst: &mut WasmInstance, table: uint64, at: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 n <- wasm_pop(inst);
+    $var: uint64 value <- wasm_pop(inst);
+    $var: uint64 old <- inst.tables[table].slots.len();
+    $var: uint64 total <- 0;
+    $var: uint64 i <- 0;
+    $while (i < inst.tables.len()) { total <- total + inst.tables[i].slots.len(); i <- i + 1; }
+    $if (n > WASM_MAX_TABLE - total || n > inst.tables[table].maximum - old) { inst.stack.push(0xFFFFFFFF); $ret Result[bool, WasmFault]::Ok(true); }
+    wasm_charge(inst, n // 64, at)?;
+    i <- 0;
+    $while (i < n) { inst.tables[table].slots.push(value); i <- i + 1; }
+    inst.stack.push(old);
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# table.fill (17)
+$fn: wasm_table_fill(inst: &mut WasmInstance, table: uint64, at: uint64) -> Result[bool, WasmFault] {
+    $var: uint64 n <- wasm_pop(inst);
+    $var: uint64 value <- wasm_pop(inst);
+    $var: uint64 to <- wasm_pop(inst);
+    $if (!virt_fits(inst.tables[table].slots.len(), to, n)) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, to); }
+    wasm_charge(inst, n // 64, at)?;
+    $var: uint64 i <- 0;
+    $while (i < n) { inst.tables[table].slots[to + i] <- value; i <- i + 1; }
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# the instructions kept as 0xFC00 plus their number: saturating truncation, bulk memory and the table instructions. `first` and `second` are their indices.
+# A range outside the memory, a table or a segment traps before anything is written; what is moved costs fuel.
+$fn: wasm_prefixed(inst: &mut WasmInstance, op: uint64, first: uint64, second: uint64, at: uint64) -> Result[bool, WasmFault] {
     $var: uint64 sub <- op - 0xFC00;
-    $if (sub == 8) { $ret wasm_memory_init(inst, segment, at); }
-    $if (sub == 9) { inst.dropped_data[segment] <- 1; $ret Result[bool, WasmFault]::Ok(true); }
-    $if (sub == 12 || sub == 14) { $ret wasm_table_move(inst, sub, segment, at); }
-    $if (sub == 13) { inst.dropped_elements[segment] <- 1; $ret Result[bool, WasmFault]::Ok(true); }
+    $if (sub == 8) { $ret wasm_memory_init(inst, first, at); }
+    $if (sub == 9) { inst.dropped_data[first] <- 1; $ret Result[bool, WasmFault]::Ok(true); }
+    $if (sub == 12 || sub == 14) { $ret wasm_table_move(inst, sub, first, second, at); }
+    $if (sub == 13) { inst.dropped_elements[first] <- 1; $ret Result[bool, WasmFault]::Ok(true); }
+    $if (sub == 15) { $ret wasm_table_grow(inst, first, at); }
+    $if (sub == 16) { inst.stack.push(inst.tables[first].slots.len()); $ret Result[bool, WasmFault]::Ok(true); }
+    $if (sub == 17) { $ret wasm_table_fill(inst, first, at); }
     $if (sub <= 7) {
         $var: uint64 a <- wasm_pop(inst);
         $var: uint64 width <- 32;
@@ -329,13 +390,13 @@ $fn: wasm_prefixed(inst: &mut WasmInstance, op: uint64, segment: uint64, at: uin
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-# the function a table slot calls, checked against the expected type
-$fn: wasm_indirect(inst: &mut WasmInstance, type_index: uint64) -> Result[uint64, WasmFault] {
+# the function a slot of a table of functions calls, checked against the expected type
+$fn: wasm_indirect(inst: &mut WasmInstance, type_index: uint64, table: uint64) -> Result[uint64, WasmFault] {
     $var: uint64 slot <- wasm_pop(inst);
     $var: Result[uint64, WasmFault] fault <- Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, slot));
-    $if (slot >= inst.table.len()) { $ret fault; }
-    $if (inst.table[slot] == 0) { $ret fault; }
-    $var: uint64 callee <- inst.table[slot] - 1;
+    $if (slot >= inst.tables[table].slots.len()) { $ret fault; }
+    $if (inst.tables[table].slots[slot] == 0) { $ret fault; }
+    $var: uint64 callee <- inst.tables[table].slots[slot] - 1;
     $var: FuncType want <- inst.module.types[type_index];
     $var: FuncType have <- inst.module.types[wasm_type_of(&inst.module, callee)];
     $if (!virt_bytes_equal(&want.params, &have.params) || !virt_bytes_equal(&want.results, &have.results)) { $ret fault; }
@@ -384,9 +445,16 @@ $fn: wasm_call_host(inst: &mut WasmInstance, index: uint64) -> Result[bool, Wasm
     $if (f.results.len() == 1) {
         $var: uint64 kind <- f.results[0] as uint64;
         $if (kind == WASM_I32 || kind == WASM_F32) { value <- value & 0xFFFFFFFF; }
+        # a reference to a function the module does not have would be called later
+        $if (!wasm_word_valid(inst, kind, value)) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_HOST_FUNCTION_TRAP, index); }
         inst.stack.push(value);
     }
     $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# whether a word from outside may stand for a value of type `kind`: only function references are restricted, to null and the functions of the module
+$fn: wasm_word_valid(inst: &WasmInstance, kind: uint64, value: uint64) -> bool {
+    $ret kind != WASM_FUNCREF || value <= wasm_function_count(&inst.module);
 }
 
 # starts a call of the defined function `index`; its parameters are on top of the stack
@@ -404,15 +472,13 @@ $fn: wasm_enter(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFaul
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-# ends the top call: its parameters, locals and operands are replaced by its result
-$fn: wasm_leave(inst: &mut WasmInstance) -> void {
+# ends the top call: its parameters, locals and operands are replaced by its results
+$fn: wasm_leave(inst: &mut WasmInstance) -> Result[bool, WasmFault] {
     $var: WasmFrame frame <- inst.frames[inst.frames.len() - 1];
-    $var: CompiledFunction f <- inst.functions[frame.index];
-    $var: uint64 kept <- 0;
-    $if (f.results.len() == 1) { kept <- inst.stack[inst.stack.len() - 1]; }
-    $while (inst.stack.len() > frame.base) { inst.stack.pop(); }
-    $if (f.results.len() == 1) { inst.stack.push(kept); }
+    $var: uint64 n <- inst.functions[frame.index].results.len();
+    wasm_unwind(inst, frame.base, n, frame.index)?;
     inst.frames.pop();
+    $ret Result[bool, WasmFault]::Ok(true);
 }
 
 # runs the top call until it calls (the answer is the function called plus one) or ends (0)
@@ -433,19 +499,19 @@ $fn: wasm_resume(inst: &mut WasmInstance) -> Result[uint64, WasmFault] {
         pc <- pc + 1;
         $if (op == 0x00) { $ret wasm_stop(VirtWasmError::ERR_VIRT_WASM_UNREACHABLE_EXECUTED, index); }
         $else if (op == 0x04) { $var: uint64 cond <- wasm_pop(inst); $if (cond == 0) { pc <- ins.a; } }
-        $else if (op == 0x0C) { wasm_unwind(inst, operands + ins.b, ins.c); pc <- ins.a; }
-        $else if (op == 0x0D) { $var: uint64 cond <- wasm_pop(inst); $if (cond != 0) { wasm_unwind(inst, operands + ins.b, ins.c); pc <- ins.a; } }
+        $else if (op == 0x0C) { wasm_unwind(inst, operands + ins.b, ins.c, index)?; pc <- ins.a; }
+        $else if (op == 0x0D) { $var: uint64 cond <- wasm_pop(inst); $if (cond != 0) { wasm_unwind(inst, operands + ins.b, ins.c, index)?; pc <- ins.a; } }
         $else if (op == 0x0E) {
             $var: uint64 pick <- wasm_pop(inst);
             $if (pick > ins.b) { pick <- ins.b; }
             $var: BranchTarget t <- f.table[ins.a + pick];
-            wasm_unwind(inst, operands + t.height, t.keep);
+            wasm_unwind(inst, operands + t.height, t.keep, index)?;
             pc <- t.target;
         }
         $else if (op == 0x0F) { pc <- f.code.len(); }
         $else if (op == 0x10 || op == 0x11) {
             $var: uint64 callee <- ins.a;
-            $if (op == 0x11) { callee <- wasm_indirect(inst, ins.a)?; }
+            $if (op == 0x11) { callee <- wasm_indirect(inst, ins.a, ins.b)?; }
             inst.frames[top].pc <- pc;
             $ret Result[uint64, WasmFault]::Ok(callee + 1);
         }
@@ -456,21 +522,22 @@ $fn: wasm_resume(inst: &mut WasmInstance) -> Result[uint64, WasmFault] {
             $if (cond == 0) { wasm_pop(inst); inst.stack.push(second); }
         }
         $else if (op >= 0x20 && op <= 0x24) { wasm_variable_op(inst, op, ins.a, base); }
+        $else if (op == 0x25 || op == 0x26) { wasm_table_access(inst, op, ins.a)?; }
         $else if (op >= 0x28 && op <= 0x40) { wasm_memory_op(inst, op, ins.a, ins.b)?; }
         $else if (op >= 0x41 && op <= 0x44) { inst.stack.push(ins.a); }
-        $else if (op >= 0xFC00) { wasm_prefixed(inst, op, ins.a, index)?; }
+        $else if (op >= 0xFC00) { wasm_prefixed(inst, op, ins.a, ins.b, index)?; }
         $else { wasm_numeric(inst, op, index)?; }
     }
     $ret Result[uint64, WasmFault]::Ok(0);
 }
 
-# calls function `index`; its parameters are on top of the stack and are replaced by its result
+# calls function `index`; its parameters are on top of the stack and are replaced by its results
 $fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
     $if (index < inst.module.imports.len()) { $ret wasm_call_host(inst, index); }
     wasm_enter(inst, index)?;
     $while (inst.frames.len() > 0) {
         $var: uint64 next <- wasm_resume(inst)?;
-        $if (next == 0) { wasm_leave(inst); }
+        $if (next == 0) { wasm_leave(inst)?; }
         $else if (next - 1 < inst.module.imports.len()) { wasm_call_host(inst, next - 1)?; }
         $else { wasm_enter(inst, next - 1)?; }
     }
@@ -491,11 +558,18 @@ $fn: wasm_check_module(m: &WasmModule) -> Result[$list[CompiledFunction], WasmFa
     $var: uint64 i <- 0;
     $while (i < m.imports.len()) {
         $var: FuncType t <- m.types[m.imports[i].type_index];
-        out.push(CompiledFunction { params: t.params.clone(), results: t.results.clone(), locals: [], code: [], table: [] });
+        out.push(CompiledFunction { params: t.params.clone(), results: t.results.clone(), locals: [], code: [], table: [], arity_work: 0 });
         i <- i + 1;
     }
     i <- 0;
-    $while (i < m.functions.len()) { out.push(wasm_check_function(m, i)?); i <- i + 1; }
+    $var: uint64 arity_work <- 0;
+    $while (i < m.functions.len()) {
+        $var: CompiledFunction f <- wasm_check_function(m, i)?;
+        arity_work <- arity_work + f.arity_work;
+        $if (arity_work > WASM_MAX_ARITY_WORK) { $ret Result[$list[CompiledFunction], WasmFault]::Err(wasm_limit_error(i)); }
+        out.push(f);
+        i <- i + 1;
+    }
     $ret Result[$list[CompiledFunction], WasmFault]::Ok(out);
 }
 
@@ -511,7 +585,7 @@ $fn: wasm_place_segments(inst: &mut WasmInstance) -> Result[bool, WasmFault] {
     $var: uint64 i <- 0;
     $while (i < inst.module.elements.len()) {
         $var: WasmSegment s <- inst.module.elements[i];
-        $if (s.mode == WASM_SEGMENT_ACTIVE && !virt_fits(inst.table.len(), s.offset, s.functions.len())) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, i); }
+        $if (s.mode == WASM_SEGMENT_ACTIVE && !virt_fits(inst.tables[s.table].slots.len(), s.offset, s.refs.len())) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_TABLE_ACCESS_FAULT, i); }
         i <- i + 1;
     }
     i <- 0;
@@ -524,7 +598,7 @@ $fn: wasm_place_segments(inst: &mut WasmInstance) -> Result[bool, WasmFault] {
     $while (i < inst.module.elements.len()) {
         $var: WasmSegment s <- inst.module.elements[i];
         $var: uint64 k <- 0;
-        $while (s.mode == WASM_SEGMENT_ACTIVE && k < s.functions.len()) { inst.table[s.offset + k] <- s.functions[k] + 1; k <- k + 1; }
+        $while (s.mode == WASM_SEGMENT_ACTIVE && k < s.refs.len()) { inst.tables[s.table].slots[s.offset + k] <- s.refs[k]; k <- k + 1; }
         $var: uint8 gone <- 0;
         $if (s.mode != WASM_SEGMENT_PASSIVE) { gone <- 1; }
         inst.dropped_elements.push(gone);
@@ -589,7 +663,7 @@ $fn: WasmInstance_link(image: $list[uint8], limits: ResourceLimits, linker: &Lin
         fixed_unix_ns: linker.config.fixed_unix_ns, random_seed: linker.config.random_seed, max_output: linker.config.max_output
     };
     $var: WasmInstance inst <- WasmInstance {
-        module: m, functions: functions, memory: [], globals: [], table: [], dropped_data: [], dropped_elements: [], stack: [], limits: limits, fuel: 0, frames: [],
+        module: m, functions: functions, memory: [], globals: [], tables: [], dropped_data: [], dropped_elements: [], stack: [], limits: limits, fuel: 0, frames: [],
         bound_wasi: [], bound_host: [], hosts: [], wasi: WasiState_new(config)
     };
     wasm_bind_imports(&mut inst, linker)?;
@@ -601,7 +675,14 @@ $fn: WasmInstance_link(image: $list[uint8], limits: ResourceLimits, linker: &Lin
     $var: uint64 i <- 0;
     $while (i < inst.module.globals.len()) { $var: uint64 v <- inst.module.globals[i].initial; inst.globals.push(v); i <- i + 1; }
     i <- 0;
-    $while (inst.module.table.present && i < inst.module.table.minimum) { inst.table.push(0); i <- i + 1; }
+    $while (i < inst.module.tables.len()) {
+        $var: WasmTable t <- inst.module.tables[i];
+        $var: $list[uint64] slots <- [];
+        $var: uint64 k <- 0;
+        $while (k < t.minimum) { slots.push(0); k <- k + 1; }
+        inst.tables.push(WasmTableState { kind: t.kind, maximum: t.maximum, slots: slots });
+        i <- i + 1;
+    }
     wasm_place_segments(&mut inst)?;
     $match: inst.module.start {
         Option::Some(f) => { wasm_run(&mut inst, f)?; }
@@ -633,27 +714,46 @@ $fn: WasmInstance_exit_code(inst: &WasmInstance) -> Option[uint64] {
     $ret inst.wasi.exit_code;
 }
 
-# calls an exported function with raw argument words (an i32 argument is taken modulo 2^32); the result word, or 0 for a function without result
-$fn: WasmInstance_call(inst: &mut WasmInstance, name: str, args: &$list[uint64]) -> Result[uint64, WasmFault] {
+# the function index an export names
+$fn: wasm_exported_function(inst: &WasmInstance, name: str) -> Result[uint64, WasmFault] {
     $var: uint64 i <- 0;
     $while (i < inst.module.exports.len()) {
         $var: WasmExport e <- inst.module.exports[i];
-        $if (e.kind == 0 && e.name == name) {
-            $var: CompiledFunction f <- inst.functions[e.index];
-            $if (args.len() != f.params.len()) { $ret Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, e.index)); }
-            $while (inst.stack.len() > 0) { inst.stack.pop(); }
-            $var: uint64 k <- 0;
-            $while (k < args.len()) {
-                $var: uint64 v <- args[k];
-                $if (f.params[k] as uint64 == WASM_I32 || f.params[k] as uint64 == WASM_F32) { v <- v & 0xFFFFFFFF; }
-                inst.stack.push(v);
-                k <- k + 1;
-            }
-            wasm_run(inst, e.index)?;
-            $if (f.results.len() == 1) { $var: uint64 r <- inst.stack[0]; $ret Result[uint64, WasmFault]::Ok(r); }
-            $ret Result[uint64, WasmFault]::Ok(0);
-        }
+        $if (e.kind == 0 && e.name == name) { $ret Result[uint64, WasmFault]::Ok(e.index); }
         i <- i + 1;
     }
     $ret Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_EXPORT_NOT_FOUND, 0));
+}
+
+# Calls an exported function with raw argument words (an i32 argument is taken modulo 2^32, a function reference must be null or name a function of the
+# module) and answers its result words in order.
+$fn: WasmInstance_invoke(inst: &mut WasmInstance, name: str, args: &$list[uint64]) -> Result[$list[uint64], WasmFault] {
+    $var: uint64 index <- wasm_exported_function(inst, name)?;
+    $var: Result[$list[uint64], WasmFault] refused <- Result[$list[uint64], WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, index));
+    $var: CompiledFunction f <- inst.functions[index];
+    $if (args.len() != f.params.len()) { $ret refused; }
+    $while (inst.stack.len() > 0) { inst.stack.pop(); }
+    $var: uint64 k <- 0;
+    $while (k < args.len()) {
+        $var: uint64 v <- args[k];
+        $var: uint64 kind <- f.params[k] as uint64;
+        $if (kind == WASM_I32 || kind == WASM_F32) { v <- v & 0xFFFFFFFF; }
+        $if (!wasm_word_valid(inst, kind, v)) { $ret refused; }
+        inst.stack.push(v);
+        k <- k + 1;
+    }
+    wasm_run(inst, index)?;
+    $var: $list[uint64] out <- [];
+    k <- 0;
+    $while (k < f.results.len()) { $var: uint64 r <- inst.stack[k]; out.push(r); k <- k + 1; }
+    $ret Result[$list[uint64], WasmFault]::Ok(out);
+}
+
+# WasmInstance_invoke for a function of at most one result: the result word, or 0 for a function without one. One of more results is refused.
+$fn: WasmInstance_call(inst: &mut WasmInstance, name: str, args: &$list[uint64]) -> Result[uint64, WasmFault] {
+    $var: uint64 index <- wasm_exported_function(inst, name)?;
+    $if (inst.functions[index].results.len() > 1) { $ret wasm_stop(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, index); }
+    $var: $list[uint64] out <- WasmInstance_invoke(inst, name, args)?;
+    $if (out.len() == 1) { $var: uint64 r <- out[0]; $ret Result[uint64, WasmFault]::Ok(r); }
+    $ret Result[uint64, WasmFault]::Ok(0);
 }
