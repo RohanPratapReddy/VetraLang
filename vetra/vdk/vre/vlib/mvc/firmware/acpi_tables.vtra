@@ -98,6 +98,8 @@ $struct: AcpiInterruptEntry {
     uint64 interrupt;
     uint64 flags;
     uint64 address;
+    # where in the table the entry begins
+    uint64 offset;
 }
 
 $fn: acpi_interrupts_head(&mut Span s, &AcpiTable t, &mut uint64 local_address, &mut uint64 flags) -> bool {
@@ -133,6 +135,7 @@ $fn: acpi_interrupts_next(&mut Span s, &AcpiTable t, &mut uint64 cursor, &mut Ac
     e.interrupt <- 0;
     e.flags <- 0;
     e.address <- 0;
+    e.offset <- at;
     $if (e.type == ACPI_PROCESSOR) {
         e.processor <- span_u8(&mut *s, at + 2) as uint64;
         e.identifier <- span_u8(&mut *s, at + 3) as uint64;

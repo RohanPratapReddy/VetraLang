@@ -1,0 +1,83 @@
+$lang: 6;
+# mvc toolkit, drivers: message signalled interrupts of a PCI function, in both forms: reading the capability, giving it an address and
+# data, and the entries of the table form. Offsets and bits as in linux/pci_regs.h. at is the offset pci_capability answered. Which address
+# and data reach which processor is the platform's (arch/x86_64/local_controller on a PC); mapping the table and reserving vectors are the
+# program's. Tested against an imitation; no device has been programmed.
+$import: ../hardware/bus;
+$import: pci;
+
+$const: uint64 PCI_MESSAGE_ENABLE <- 0x0001;
+$const: uint64 PCI_MESSAGE_WIDE <- 0x0080;
+$const: uint64 PCI_MESSAGE_MASKS <- 0x0100;
+$const: uint64 PCI_TABLE_MASK_ALL <- 0x4000;
+$const: uint64 PCI_TABLE_ENABLE <- 0x8000;
+$const: uint64 PCI_TABLE_ENTRY <- 16;
+
+$struct: PciMessage { uint64 at; uint64 most; bool wide; bool maskable; }
+# the table and the pending bits each lie in the region of an address register, at an offset
+$struct: PciMessageTable { uint64 at; uint64 entries; uint64 region; uint64 offset; uint64 pending_region; uint64 pending_offset; }
+
+$fn: pci_message_read(&mut RegisterBus window, &PciFunction f, uint64 at, &mut PciMessage m) -> bool {
+    $if (at < 64 || at > 244 || (at & 3) != 0) { $ret false; }
+    $var: uint64 control <- pci_read(&mut *window, f, at + 2, 2);
+    $var: uint64 shift <- (control >&s 1) & 7;
+    $if (shift > 5) { $ret false; }
+    m.at <- at;
+    m.most <- (1 as uint64) <&s shift;
+    m.wide <- (control & PCI_MESSAGE_WIDE) != 0;
+    m.maskable <- (control & PCI_MESSAGE_MASKS) != 0;
+    $ret bus_good(&*window);
+}
+# gives the function one address and data for 1 <&s shift messages, whose numbers it puts into the low bits of the data, and enables it.
+# False for more messages than offered, data with those bits set, or an address that does not fit
+$fn: pci_message_enable(&mut RegisterBus window, &PciFunction f, &PciMessage m, uint64 address, uint64 data, uint64 shift) -> bool {
+    $if (shift > 5 || ((1 as uint64) <&s shift) > m.most || data > 0xFFFF || (data & (((1 as uint64) <&s shift) - 1)) != 0) { $ret false; }
+    $if ((address & 3) != 0 || (!m.wide && (address >&s 32) != 0)) { $ret false; }
+    $var: uint64 control <- pci_read(&mut *window, f, m.at + 2, 2) & ~(PCI_MESSAGE_ENABLE | 0x70);
+    pci_write(&mut *window, f, m.at + 2, 2, control);
+    pci_write(&mut *window, f, m.at + 4, 4, address & 0xFFFFFFFF);
+    $if (m.wide) {
+        pci_write(&mut *window, f, m.at + 8, 4, address >&s 32);
+        pci_write(&mut *window, f, m.at + 12, 2, data);
+    } $else {
+        pci_write(&mut *window, f, m.at + 8, 2, data);
+    }
+    $ret pci_write(&mut *window, f, m.at + 2, 2, control | (shift <&s 4) | PCI_MESSAGE_ENABLE) && bus_good(&*window);
+}
+$fn: pci_message_disable(&mut RegisterBus window, &PciFunction f, &PciMessage m) -> bool {
+    $var: uint64 control <- pci_read(&mut *window, f, m.at + 2, 2);
+    $ret pci_write(&mut *window, f, m.at + 2, 2, control & ~PCI_MESSAGE_ENABLE);
+}
+
+$fn: pci_table_read(&mut RegisterBus window, &PciFunction f, uint64 at, &mut PciMessageTable t) -> bool {
+    $if (at < 64 || at > 244 || (at & 3) != 0) { $ret false; }
+    $var: uint64 control <- pci_read(&mut *window, f, at + 2, 2);
+    $var: uint64 table <- pci_read(&mut *window, f, at + 4, 4);
+    $var: uint64 pending <- pci_read(&mut *window, f, at + 8, 4);
+    t.at <- at;
+    t.entries <- (control & 0x7FF) + 1;
+    t.region <- table & 7;
+    t.offset <- table & 0xFFFFFFF8;
+    t.pending_region <- pending & 7;
+    t.pending_offset <- pending & 0xFFFFFFF8;
+    $ret bus_good(&*window) && t.region < 6 && t.pending_region < 6;
+}
+# switches the table form on or off; with all_masked no entry sends until that is taken back
+$fn: pci_table_control(&mut RegisterBus window, &PciFunction f, &PciMessageTable t, bool enabled, bool all_masked) -> bool {
+    $var: uint64 control <- pci_read(&mut *window, f, t.at + 2, 2) & ~(PCI_TABLE_ENABLE | PCI_TABLE_MASK_ALL);
+    $if (enabled) { control <- control | PCI_TABLE_ENABLE; }
+    $if (all_masked) { control <- control | PCI_TABLE_MASK_ALL; }
+    $ret pci_write(&mut *window, f, t.at + 2, 2, control) && bus_good(&*window);
+}
+# writes entry number n, over a bus whose offset 0 is the start of the table: masked first, then address and data, then the mask wanted
+$fn: pci_table_entry(&mut RegisterBus table, uint64 entries, uint64 n, uint64 address, uint64 data, bool masked) -> bool {
+    $if (n >= entries || entries > 2048 || (address & 3) != 0 || data > 0xFFFFFFFF) { $ret false; }
+    $var: uint64 at <- n * PCI_TABLE_ENTRY;
+    $var: uint64 control <- bus_read(&mut *table, at + 12, 4);
+    bus_write(&mut *table, at + 12, 4, control | 1);
+    bus_write(&mut *table, at, 4, address & 0xFFFFFFFF);
+    bus_write(&mut *table, at + 4, 4, address >&s 32);
+    bus_write(&mut *table, at + 8, 4, data);
+    $if (!masked) { bus_write(&mut *table, at + 12, 4, control & 0xFFFFFFFE); }
+    $ret bus_good(&*table);
+}

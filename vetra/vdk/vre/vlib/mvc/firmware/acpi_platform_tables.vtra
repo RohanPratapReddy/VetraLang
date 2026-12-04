@@ -1,0 +1,143 @@
+$lang: 6;
+# mvc toolkit, firmware: further ACPI content over spans of bytes that are not trusted: the fixed description table, and the entries of the
+# interrupt controller table that describe ARM64 and RISC-V machines. Layouts as in the kernel headers (acpi/actbl.h, actbl2.h). The table
+# header has to have been answered good by acpi_table_read for the same span; an entry is named by the offset acpi_interrupts_next gave.
+# No byte code is run and no register is touched. Plain logic for every profile.
+$import: ../core/span;
+$import: acpi_tables;
+
+$const: uint64 ACPI_ARM_PROCESSOR <- 11;
+$const: uint64 ACPI_ARM_DISTRIBUTOR <- 12;
+$const: uint64 ACPI_ARM_REDISTRIBUTOR <- 14;
+$const: uint64 ACPI_ARM_TRANSLATOR <- 15;
+$const: uint64 ACPI_RISCV_CONTROLLER <- 24;
+# flags of the fixed table
+$const: uint64 ACPI_FIXED_TIMER_WIDE <- 0x100;
+$const: uint64 ACPI_FIXED_HAS_RESET <- 0x400;
+$const: uint64 ACPI_FIXED_REDUCED <- 0x100000;
+# where a register lies
+$const: uint64 ACPI_SPACE_MEMORY <- 0;
+$const: uint64 ACPI_SPACE_PORTS <- 1;
+$const: uint64 ACPI_SPACE_CONFIGURATION <- 2;
+
+$struct: AcpiPlace { uint64 space; uint64 width; uint64 shift; uint64 access; uint64 address; }
+$struct: AcpiFixed {
+    # the firmware control table and the byte code table, from the wide fields where they are there and set
+    uint64 firmware_control;
+    uint64 code_table;
+    uint64 line;
+    uint64 command_port;
+    uint64 enable_value;
+    uint64 event_block;
+    uint64 control_block;
+    uint64 timer_port;
+    uint64 boot_flags;
+    uint64 arm_boot_flags;
+    uint64 flags;
+    bool has_reset;
+    AcpiPlace reset;
+    uint64 reset_value;
+}
+$struct: AcpiArmProcessor { uint64 interface_number; uint64 processor; uint64 flags; uint64 interface_address; uint64 redistributor; uint64 affinity; }
+$struct: AcpiArmController { uint64 identifier; uint64 address; uint64 length; uint64 first_interrupt; uint64 version; }
+$struct: AcpiRiscvController { uint64 flags; uint64 hart; uint64 processor; uint64 external; uint64 message_address; uint64 message_length; }
+
+$fn: acpi_place_read(&mut Span s, uint64 at, &mut AcpiPlace p) -> void {
+    p.space <- span_u8(&mut *s, at) as uint64;
+    p.width <- span_u8(&mut *s, at + 1) as uint64;
+    p.shift <- span_u8(&mut *s, at + 2) as uint64;
+    p.access <- span_u8(&mut *s, at + 3) as uint64;
+    p.address <- span_le64(&mut *s, at + 4);
+}
+# a table of the first revision (116 bytes) is read as far as it goes
+$fn: acpi_fixed_read(&mut Span s, &AcpiTable t, &mut AcpiFixed f) -> bool {
+    $if (t.signature != ACPI_FIXED || t.length < 116) { $ret false; }
+    f.firmware_control <- span_le32(&mut *s, 36) as uint64;
+    f.code_table <- span_le32(&mut *s, 40) as uint64;
+    f.line <- span_le16(&mut *s, 46) as uint64;
+    f.command_port <- span_le32(&mut *s, 48) as uint64;
+    f.enable_value <- span_u8(&mut *s, 52) as uint64;
+    f.event_block <- span_le32(&mut *s, 56) as uint64;
+    f.control_block <- span_le32(&mut *s, 64) as uint64;
+    f.timer_port <- span_le32(&mut *s, 76) as uint64;
+    f.boot_flags <- span_le16(&mut *s, 109) as uint64;
+    f.flags <- span_le32(&mut *s, 112) as uint64;
+    f.arm_boot_flags <- 0;
+    f.has_reset <- false;
+    f.reset.space <- 0;
+    f.reset.width <- 0;
+    f.reset.shift <- 0;
+    f.reset.access <- 0;
+    f.reset.address <- 0;
+    f.reset_value <- 0;
+    $if (t.length >= 129 && (f.flags & ACPI_FIXED_HAS_RESET) != 0) {
+        acpi_place_read(&mut *s, 116, &mut f.reset);
+        f.reset_value <- span_u8(&mut *s, 128) as uint64;
+        f.has_reset <- f.reset.address != 0;
+    }
+    $if (t.length >= 131) { f.arm_boot_flags <- span_le16(&mut *s, 129) as uint64; }
+    $if (t.length >= 140) {
+        $var: uint64 wide <- span_le64(&mut *s, 132);
+        $if (wide != 0) { f.firmware_control <- wide; }
+    }
+    $if (t.length >= 148) {
+        $var: uint64 wide <- span_le64(&mut *s, 140);
+        $if (wide != 0) { f.code_table <- wide; }
+    }
+    $ret span_good(&*s);
+}
+# the length of an entry at the offset if it is of the type and at least this long, else 0
+$fn: acpi_platform_entry(&mut Span s, &AcpiTable t, uint64 at, uint64 type, uint64 least) -> uint64 {
+    $if (t.signature != ACPI_INTERRUPTS || at < 44 || at > t.length || t.length - at < 2) { $ret 0; }
+    $if (span_u8(&mut *s, at) as uint64 != type) { $ret 0; }
+    $var: uint64 length <- span_u8(&mut *s, at + 1) as uint64;
+    $if (length < least || length > t.length - at) { $ret 0; }
+    $ret length;
+}
+# later revisions made this entry longer; the fields read here are in its first 76 bytes
+$fn: acpi_arm_processor(&mut Span s, &AcpiTable t, uint64 at, &mut AcpiArmProcessor p) -> bool {
+    $if (acpi_platform_entry(&mut *s, t, at, ACPI_ARM_PROCESSOR, 76) == 0) { $ret false; }
+    p.interface_number <- span_le32(&mut *s, at + 4) as uint64;
+    p.processor <- span_le32(&mut *s, at + 8) as uint64;
+    p.flags <- span_le32(&mut *s, at + 12) as uint64;
+    p.interface_address <- span_le64(&mut *s, at + 32);
+    p.redistributor <- span_le64(&mut *s, at + 60);
+    p.affinity <- span_le64(&mut *s, at + 68);
+    $ret span_good(&*s);
+}
+# a distributor, a range of redistributors or a translation service; what an entry does not have is 0
+$fn: acpi_arm_controller(&mut Span s, &AcpiTable t, uint64 at, &mut AcpiArmController c) -> bool {
+    c.identifier <- 0;
+    c.address <- 0;
+    c.length <- 0;
+    c.first_interrupt <- 0;
+    c.version <- 0;
+    $if (acpi_platform_entry(&mut *s, t, at, ACPI_ARM_DISTRIBUTOR, 24) != 0) {
+        c.identifier <- span_le32(&mut *s, at + 4) as uint64;
+        c.address <- span_le64(&mut *s, at + 8);
+        c.first_interrupt <- span_le32(&mut *s, at + 16) as uint64;
+        c.version <- span_u8(&mut *s, at + 20) as uint64;
+        $ret span_good(&*s);
+    }
+    $if (acpi_platform_entry(&mut *s, t, at, ACPI_ARM_REDISTRIBUTOR, 16) != 0) {
+        c.address <- span_le64(&mut *s, at + 4);
+        c.length <- span_le32(&mut *s, at + 12) as uint64;
+        $ret span_good(&*s);
+    }
+    $if (acpi_platform_entry(&mut *s, t, at, ACPI_ARM_TRANSLATOR, 20) != 0) {
+        c.identifier <- span_le32(&mut *s, at + 4) as uint64;
+        c.address <- span_le64(&mut *s, at + 8);
+        $ret span_good(&*s);
+    }
+    $ret false;
+}
+$fn: acpi_riscv_controller(&mut Span s, &AcpiTable t, uint64 at, &mut AcpiRiscvController c) -> bool {
+    $if (acpi_platform_entry(&mut *s, t, at, ACPI_RISCV_CONTROLLER, 36) == 0) { $ret false; }
+    c.flags <- span_le32(&mut *s, at + 4) as uint64;
+    c.hart <- span_le64(&mut *s, at + 8);
+    c.processor <- span_le32(&mut *s, at + 16) as uint64;
+    c.external <- span_le32(&mut *s, at + 20) as uint64;
+    c.message_address <- span_le64(&mut *s, at + 24);
+    c.message_length <- span_le32(&mut *s, at + 32) as uint64;
+    $ret span_good(&*s);
+}

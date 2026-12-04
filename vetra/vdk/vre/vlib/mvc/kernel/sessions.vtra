@@ -1,0 +1,62 @@
+$lang: 6;
+# mvc toolkit, kernel: the rules of sessions, process groups, stopped and continued statuses and of who may signal whom, over the records of
+# processes, as setsid and setpgid (kernel/sys.c) and check_kill_permission (kernel/signal.c) of Linux v6.12 decide them. Controlling
+# terminals and what a security module adds are not here. Plain logic for every profile.
+$import: processes;
+
+# options of a wait (linux/wait.h)
+$const: uint64 PROCESS_WAIT_DOES_NOT_WAIT <- 1;
+$const: uint64 PROCESS_WAIT_STOPPED <- 2;
+$const: uint64 PROCESS_WAIT_CONTINUED <- 8;
+$const: int64 PROCESS_SIGNAL_HIGHEST <- 64;
+$const: int64 PROCESS_SIGNAL_CONTINUE <- 18;
+
+$struct: ProcessIdentity { int64 process; int64 session; uint64 user; uint64 effective; uint64 saved; bool may_signal_any; }
+
+# the group whose number is wanted: the session it lies in, or -1 when no record is in such a group
+$fn: process_group_session(*ProcessRecord records, uint64 count, int64 wanted) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (records[i].state != PROCESS_FREE && records[i].group == wanted) { $ret records[i].session; }
+        i += 1;
+    }
+    $ret -1;
+}
+# makes the process of record number caller the leader of a new session and group: the number of the session, or PROCESS_NOT_ALLOWED when
+# it leads one already or a group bears its number
+$fn: process_new_session(*ProcessRecord records, uint64 count, uint64 caller) -> int64 {
+    $if (caller >= count || records[caller].state != PROCESS_LIVE) { $ret PROCESS_NONE; }
+    $var: int64 id <- records[caller].id;
+    $if (records[caller].session == id || process_group_session(records, count, id) >= 0) { $ret PROCESS_NOT_ALLOWED; }
+    records[caller].session <- id;
+    records[caller].group <- id;
+    $ret id;
+}
+# a change of group with the rules of sessions: the process of record number target is to join the group wanted, asked by the process of
+# record number caller. 0 when allowed, or the error to answer
+$fn: process_join_check(*ProcessRecord records, uint64 count, uint64 caller, uint64 target, int64 wanted) -> int64 {
+    $if (wanted <= 0) { $ret PROCESS_REFUSED; }
+    $if (caller >= count || target >= count || records[target].state != PROCESS_LIVE) { $ret PROCESS_NONE; }
+    $if (target != caller) {
+        $if (records[target].parent != records[caller].id) { $ret PROCESS_NONE; }
+        $if (records[target].session != records[caller].session) { $ret PROCESS_NOT_ALLOWED; }
+        $if (records[target].executed) { $ret PROCESS_HAS_EXECUTED; }
+    }
+    $if (records[target].session == records[target].id) { $ret PROCESS_NOT_ALLOWED; }
+    $if (wanted != records[target].id && process_group_session(records, count, wanted) != records[caller].session) { $ret PROCESS_NOT_ALLOWED; }
+    $ret PROCESS_GOOD;
+}
+# whether a program may send the signal number (0 asks only about permission): 0, PROCESS_REFUSED for no signal, PROCESS_NOT_ALLOWED
+$fn: process_signal_allowed(&ProcessIdentity sender, &ProcessIdentity target, int64 number) -> int64 {
+    $if (number < 0 || number > PROCESS_SIGNAL_HIGHEST) { $ret PROCESS_REFUSED; }
+    $if (sender.process == target.process || sender.may_signal_any) { $ret PROCESS_GOOD; }
+    $if (sender.effective == target.saved || sender.effective == target.user || sender.user == target.saved || sender.user == target.user) { $ret PROCESS_GOOD; }
+    $if (number == PROCESS_SIGNAL_CONTINUE && sender.session == target.session) { $ret PROCESS_GOOD; }
+    $ret PROCESS_NOT_ALLOWED;
+}
+# the statuses a wait answers for a child that stopped by a signal, or continued
+$fn: process_status_of_stop(int64 number) -> int64 { $ret (number & 255) * 256 + 0x7F; }
+$fn: process_status_of_continue() -> int64 { $ret 0xFFFF; }
+$fn: process_status_stopped(int64 status) -> bool { $ret (status & 0xFF) == 0x7F; }
+$fn: process_status_continued(int64 status) -> bool { $ret status == 0xFFFF; }
+$fn: process_status_killed(int64 status) -> bool { $ret status != 0xFFFF && (status & 127) != 0 && (status & 127) != 127; }

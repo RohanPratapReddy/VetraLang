@@ -53,6 +53,16 @@ $fn: wide_register(uint64 offset) -> uint64 {
     $if (offset >= LOCAL_WINDOW || (offset & 15) != 0 || offset == LOCAL_COMMAND_HIGH) { $ret 0; }
     $ret WIDE_REGISTERS + (offset >&s 4);
 }
+# the address and data of a message signalled interrupt that reaches one processor with a fixed vector, edge triggered (the fields of
+# asm/msi.h). 0 for a processor above 255, which needs interrupt remapping, or a vector below 16
+$fn: local_message_address(uint64 processor) -> uint64 {
+    $if (processor > 255) { $ret 0; }
+    $ret 0xFEE00000 | (processor <&s 12);
+}
+$fn: local_message_data(uint64 vector) -> uint64 {
+    $if (vector < 16 || vector > 255) { $ret 0; }
+    $ret vector;
+}
 # the low word of an interrupt command: vector, one way of delivery and any of SEND_LOGICAL, SEND_ASSERT, SEND_LEVEL and a shorthand.
 # False for what is no such word: a fixed vector below 16, or bits of another kind
 $fn: local_command_compose(uint64 vector, uint64 delivery, uint64 bits, &mut uint64 word) -> bool {
