@@ -12,8 +12,18 @@ $fn: ty_instance_of(ptr cx, int64 t, ptr name) -> bool {
 $fn: ty_is_slice(ptr cx, int64 t) -> bool { $ret ty_instance_of(cx, t, "$slice"); }
 $fn: ty_first_arg(ptr cx, int64 t) -> int64 { $ret rd(rd(ty_rec(cx, t), 112) as ptr, 0); }
 
+$const: int64 C_SLICEBASE <- 1488;
+# the prelude's $slice, remembered: it is asked for at every slice type, and a search through the imports walks every type of every module
+$fn: slice_base(ptr cx) -> int64 {
+    $if (rd(cx, C_SLICEBASE) > 0) { $ret rd(cx, C_SLICEBASE); }
+    $if (rd(cx, P_PRELUDE) >= 0) {
+        $var: int64 p <- ty_find_mod(cx, "$slice", 6, rd(cx, P_PRELUDE));
+        $if (p >= 0) { wr(cx, C_SLICEBASE, p); $ret p; }
+    }
+    $ret ty_find_named(cx, "$slice", 6);
+}
 $fn: ty_slice(ptr cx, int64 elem, int64 at) -> int64 {
-    $var: int64 g <- ty_find_named(cx, "$slice", 6);
+    $var: int64 g <- slice_base(cx);
     $if (g < 0 || elem == T_ERR) { $ret T_ERR; }
     $var: ptr args <- arena_alloc(cx, 64);
     wr(args, 0, elem);

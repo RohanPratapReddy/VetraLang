@@ -32,7 +32,7 @@
 | Importable compiler sources (translation audit) | fixed | `--compiler-library` with `--seed-dialect` and `--entry`; `tests/vetrac/compl/library_check.py` |
 | Registry rows of the translation audit | fixed | pending rows recorded: `lang_id` 33, tool id 52, slot `E1-2600..2699`; no registry words minted |
 | `x as int` for a float outside the range: [datatypes 14.1](../conventions/datatypes,buffers,registers-and-containers.md) says it saturates, the compiler traps (as VBF `fptosi`) | open document conflict | the compiler is unchanged; `saturating_cast[T](x)` saturates |
-| Compile time of large library imports | partly | `$std::container` 20 s to 9.5 s (hashed function lookup, one walk per module in the re-export search, faster scanning, passes skip modules that never spell their word). Name lookups walk only the imports of the asking module and the constants of one name: 200 modules imported with `$export: $all;` 7.7 s to 1.1 s, 40000 constants 24 s to 3 s, the standard library facade check from about 1000 s (measured by the service libraries pass) to 93 s (measured here); the back end has no inlining yet |
+| Compile time of large library imports | partly | `$std::container` 20 s to 9.5 s (hashed function lookup, one walk per module in the re-export search, faster scanning, passes skip modules that never spell their word). Name lookups walk only the imports of the asking module and the constants of one name: 200 modules imported with `$export: $all;` 7.7 s to 1.1 s, 40000 constants 24 s to 3 s, the standard library facade check from about 1000 s (measured by the service libraries pass) to 63 s (measured here; the prelude's slice type is remembered); the back end has no inlining yet |
 | A `$match` nested in an earlier arm made a later arm bind from the inner scrutinee: wild read or segmentation fault (memory safety; naming and directory report) | fixed | the scrutinee of the outer match is put back after each arm list; `lang/match_nested`. Binaries built by earlier compilers from such code are wrong and must be rebuilt; a text scan of `vetra/` found one candidate, `_base/algorithm/iterator/extras.vtra`; the compiler sources have none |
 | Constant time (language level 4): `$const_time`, `$secret` on parameters and locals, `$declassify`, `ct_select`, `ct_mask_eq`, `ct_mask_lt`, `ct_mask_nonzero`, `secure_zero(p, n)` | fixed, with limits | `lang/const_time`, `lang/err_ct_*`. `$secret` struct fields are refused. Timing is not measured and the passes are not audited. All 94 units of `stdlib/crypto` compile once two library faults are removed: `aes/key_wrap.vtra` line 23 and `authentication/challenge_response.vtra` line 101 pass secrets to functions that are not `$const_time` |
 | A module whose global initializers hold addresses while no instruction names pool data failed the canonical verifier ("a data blob is not referenced"; translation report) | fixed | the pool blob is written only when something names it, and a blob named by an earlier blob counts as used; the `trl_pool_anchor` work-around of `translational` can be removed by its owner |
@@ -81,6 +81,25 @@
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
 
 Library sources reported, not edited: `_base/ucf/ucf.vtra` imports standard library modules that do not exist (`core::value_container`, `core::hash::digest`, ...); `_base/stdio/direct/terminal.vtra` calls `io_is_tty` without importing `console`; `_base/stdio/scan.vtra` and `_base/crypto/os_entropy.vtra` use `-w`, which is no operator (`-%` is).
+
+## Bypass and sync tags in `vetrac/kernels` (outside `vmem`)
+
+No tag was added. Two facts, each checked on 2026-12-04, apply to every kernel:
+
+* **Bypass.** The compiler gate is `refuse` by default, also for sources of the tree: a valid tag then stops the build (E1-2409), and `--bypass=permit` needs
+  `--bypass-level` and `--bypass-manifest`. A tag in a kernel would therefore break every program and test that imports it until each of those builds passes the three
+  options. Code generation inside a region drops only the index and slice bounds, overflow and container checks; raw loads and stores have no check to drop.
+  **Waiting for the owner:** whether kernel consumers are to be built with a permit gate and a manifest.
+* **Sync.** No kernel here uses `$spawn`, `$async`, `$await`, routines, `$yld`, `$select` or channels, so a region would be accepted and generate nothing.
+
+| Kernel | Indexing sites (approximate; where a bounds bypass could apply) | Raw memory words | Tags |
+| :--- | :--- | :--- | :--- |
+| `callback`, `combin`, `crypto`, `elementary`, `isa_encode`, `modular`, `numerical`, `reduce`, `sets` | 0 | 1 to 144 each | none: nothing for a bypass to remove |
+| `priority/__vctrl__` | about 2250 | 7 | none: gate (above) |
+| `priority/__pipeline__` | about 1590 | 0 | none: gate (above) |
+| `priority/__vetragot__`, `priority/__vmmu__` | 11 each | about 2650 and 940 | none: gate (above); the code works on raw memory |
+| `priority/__tc__` and the files directly in `priority` | 2 each | 0 | none |
+| the other `priority` kernels (`__agce__`, `__autograd__`, `__boot__`, `__cachee__`, `__comp__`, `__dbe__`, `__dbg__`, `__dsae__`, `__exec__`, `__hw__`, `__maoe__`, `__mesh__`, `__mk__`, `__nete__`, `__vm__`) | 0 | at most 1 | none |
 
 ## Why library compiling stopped
 The compiler reserves a large virtual arena at start (`ARENA_VIRTUAL` is 8 GiB in `compl/common/base.vtra`, plus a further reservation reported at 4 GiB). Agents had been
