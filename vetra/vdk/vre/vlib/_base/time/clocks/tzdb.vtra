@@ -374,12 +374,12 @@ $fn:"tzdb_load"(str name, &uint64 slot) -> int64 {
     $var: str prefix <- "/usr/share/zoneinfo/";
     *slot <- 0;
     $if (!tzd_name_ok(name)) { $ret TIME_E_TZ_UNKNOWN; }
-    $while (atomic_compare_exchange_u64(tzd_lock, 0, 1) != 0) { $sys_call(24); }
+    $while (atomic_compare_exchange_u64(&tzd_lock[0], 0, 1) != 0) { $sys_call(24); }
     at <- tzd_slot_of(name);
-    $if (at >= 0) { *slot <- at as uint64; atomic_store_u64(tzd_lock, 0); $ret 0; }
+    $if (at >= 0) { *slot <- at as uint64; atomic_store_u64(&tzd_lock[0], 0); $ret 0; }
     s <- 0;
     $while (s < TZ_SLOTS && tzd_meta[s].used != 0) { s += 1; }
-    $if (s == TZ_SLOTS) { atomic_store_u64(tzd_lock, 0); $ret TIME_E_TZ_UNKNOWN; }
+    $if (s == TZ_SLOTS) { atomic_store_u64(&tzd_lock[0], 0); $ret TIME_E_TZ_UNKNOWN; }
     i <- 0;
     $while (i < prefix.len) { tzd_path[i] <- prefix[i]; i += 1; }
     n <- prefix.len;
@@ -387,18 +387,18 @@ $fn:"tzdb_load"(str name, &uint64 slot) -> int64 {
     $while (i < name.len) { tzd_path[n + i] <- name[i]; i += 1; }
     tzd_path[n + name.len] <- 0;
     fd <- io_open(tzd_path[0:n + name.len], IO_O_RDONLY | IO_O_CLOEXEC, 0);
-    $if (fd < 0) { atomic_store_u64(tzd_lock, 0); $ret TIME_E_TZ_UNKNOWN; }
+    $if (fd < 0) { atomic_store_u64(&tzd_lock[0], 0); $ret TIME_E_TZ_UNKNOWN; }
     st <- io_read_to_end(fd, tzd_file[0:32768], &got);
     io_close(fd);
-    $if (st < 0) { atomic_store_u64(tzd_lock, 0); $ret TIME_E_TZ_CORRUPT; }
+    $if (st < 0) { atomic_store_u64(&tzd_lock[0], 0); $ret TIME_E_TZ_CORRUPT; }
     st <- tzd_parse(s, tzd_file[0:got]);
-    $if (st < 0) { atomic_store_u64(tzd_lock, 0); $ret st; }
+    $if (st < 0) { atomic_store_u64(&tzd_lock[0], 0); $ret st; }
     i <- 0;
     $while (i < name.len) { tzd_meta[s].name[i] <- name[i]; i += 1; }
     tzd_meta[s].name_len <- name.len;
     tzd_meta[s].used <- 1;
     *slot <- s;
-    atomic_store_u64(tzd_lock, 0);
+    atomic_store_u64(&tzd_lock[0], 0);
     $ret 0;
 }
 

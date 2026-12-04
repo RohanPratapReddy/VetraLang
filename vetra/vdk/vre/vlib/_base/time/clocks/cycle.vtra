@@ -20,12 +20,12 @@ $struct:TscSnapshot { uint64 tsc0; uint64 ns0; uint64 mult; uint64 shift; }
 
 $static: uint64 time_tsc_cached_hz;
 
-$fn:"time_read_tsc"() -> uint64 { $ret cpu_rdtsc(); }
+$fn:"time_read_tsc"() -> uint64 { $ret __rdtsc__() as uint64; }
 
 $fn:"time_read_tsc_ordered"() -> uint64 {
     $var: uint64 v <- 0;
     fence_load();
-    v <- cpu_rdtsc();
+    v <- __rdtsc__() as uint64;
     fence_load();
     $ret v;
 }

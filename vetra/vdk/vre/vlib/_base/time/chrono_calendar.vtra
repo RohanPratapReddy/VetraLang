@@ -29,26 +29,26 @@ $fn: _tim_cal_weekday_from_u8(w: uint8) -> Weekday {
 }
 
 $impl: Weekday {
-    $mtd: to_u8() -> uint8 { $ret $cslf as uint8; }
+    $mtd: to_u8() -> uint8 { $ret (*$cslf) as uint8; }
 
     $mtd: succ() -> Weekday {
-        $var: uint8 v <- $cslf as uint8;
+        $var: uint8 v <- (*$cslf) as uint8;
         $if (v >= 7) { $ret Weekday::Monday; }
         $ret _tim_cal_weekday_from_u8(v + 1);
     }
 
     $mtd: pred() -> Weekday {
-        $var: uint8 v <- $cslf as uint8;
+        $var: uint8 v <- (*$cslf) as uint8;
         $if (v <= 1) { $ret Weekday::Sunday; }
         $ret _tim_cal_weekday_from_u8(v - 1);
     }
 
     $mtd: num_days_from_monday() -> uint8 {
-        $ret ($cslf as uint8) - 1;
+        $ret ((*$cslf) as uint8) - 1;
     }
 
     $mtd: num_days_from_sunday() -> uint8 {
-        $ret ($cslf as uint8) % 7;
+        $ret ((*$cslf) as uint8) % 7;
     }
 }
 
@@ -190,9 +190,9 @@ $impl: CivilTime {
     }
 
     $mtd: nanos_of_day() -> uint64 {
-        $var: uint64 secs <- (($cslf.hour as uint64) * 3600)
-            + (($cslf.minute as uint64) * 60)
-            + ($cslf.second as uint64);
+        $var: uint64 secs <- (($cslf.hour as uint64) * 3600) +
+            (($cslf.minute as uint64) * 60) +
+            ($cslf.second as uint64);
         $ret secs * TIME_NS_PER_SEC + ($cslf.nanosecond as uint64);
     }
 }
@@ -231,9 +231,9 @@ $impl: DateTime {
 
     $mtd: to_unix_secs() -> int64 {
         $var: int64 days <- $cslf.date.to_unix_days();
-        $var: int64 sod <- (($cslf.time.hour as int64) * 3600)
-            + (($cslf.time.minute as int64) * 60)
-            + ($cslf.time.second as int64);
+        $var: int64 sod <- (($cslf.time.hour as int64) * 3600) +
+            (($cslf.time.minute as int64) * 60) +
+            ($cslf.time.second as int64);
         $var: int64 off <- ($cslf.offset_minutes as int64) * 60;
         $ret days * TIME_SECS_PER_DAY + sod - off;
     }
@@ -250,7 +250,7 @@ $impl: IsoWeek {
         $var: Weekday wd <- d.weekday();
         $var: int64 jan1 <- time_days_from_civil(d.year, 1, 1);
         $var: int64 doy <- d.to_unix_days() - jan1 + 1;
-        $var: int64 wnum <- (doy - (wd.to_u8() as int64) + 10) / 7;
+        $var: int64 wnum <- (doy - ((wd as uint8) as int64) + 10) / 7;
         $var: int32 iy <- d.year;
         $if (wnum < 1) {
             iy <- d.year - 1;
@@ -259,7 +259,7 @@ $impl: IsoWeek {
         } $elif (wnum == 53) {
             $var: int64 dec31 <- time_days_from_civil(d.year, 12, 31);
             $var: CivilDate dec31_d <- time_civil_from_days(dec31);
-            $if (dec31_d.weekday().to_u8() < 4) {
+            $if ((dec31_d.weekday() as uint8) < 4) {
                 iy <- d.year + 1;
                 wnum <- 1;
             }
@@ -293,49 +293,69 @@ $impl: MonthCalendar {
     }
 
     $mtd: week_rows() -> uint8 {
-        $var: uint8 lead <- $cslf.first_weekday.num_days_from_monday();
+        $var: uint8 lead <- ($cslf.first_weekday as uint8) - 1;
         $var: uint8 total <- lead + $cslf.days_count;
         $ret (total + 6) / 7;
     }
 }
 
-$fn: _tim_cal_pad2(v: uint8) -> str {
-    $if (v < 10) { $ret "0" + (v as str); }
-    $ret v as str;
+# writes the decimal digits of v, at least width of them, at out[at..] and returns the next position; the caller has sized out
+$fn: _tim_cal_put_digits(out: &[uint8], at: uint64, v: uint64, width: uint64) -> uint64 {
+    $var: uint64 n <- 1;
+    $var: uint64 t <- v;
+    $while (t >= 10) { t <- t / 10; n <- n + 1; }
+    $if (n < width) { n <- width; }
+    t <- v;
+    $var: uint64 i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        out[at + i] <- (48 + (t % 10)) as uint8;
+        t <- t / 10;
+    }
+    $ret at + n;
 }
 
-$fn: _tim_cal_pad4(v: int32) -> str {
-    $var: int32 av <- v;
-    $var: str pfx <- "";
-    $if (av < 0) {
-        av <- -av;
-        pfx <- "-";
-    }
-    $if (av < 10) { $ret pfx + "000" + (av as str); }
-    $if (av < 100) { $ret pfx + "00" + (av as str); }
-    $if (av < 1000) { $ret pfx + "0" + (av as str); }
-    $ret pfx + (av as str);
+$fn: _tim_cal_put_byte(out: &[uint8], at: uint64, c: uint8) -> uint64 {
+    out[at] <- c;
+    $ret at + 1;
 }
 
-$fn: time_format_iso8601(dt: DateTime) -> str {
-    $var: str base <- _tim_cal_pad4(dt.date.year) + "-"
-        + _tim_cal_pad2(dt.date.month) + "-"
-        + _tim_cal_pad2(dt.date.day) + "T"
-        + _tim_cal_pad2(dt.time.hour) + ":"
-        + _tim_cal_pad2(dt.time.minute) + ":"
-        + _tim_cal_pad2(dt.time.second);
-    $if (dt.offset_minutes == 0) {
-        $ret base + "Z";
+# "YYYY-MM-DDTHH:MM:SS" followed by "Z" or "+HH:MM" into out; the number of bytes written, or the negated
+# TIME_PARSE_MISMATCH code when out is shorter than the longest form (32 bytes)
+$fn: time_format_iso8601(dt: DateTime, out: &[uint8]) -> int64 {
+    $if (out.len < 32) { $ret 0 - (time_error_code(TimeError::ERR_TIME_PARSE_MISMATCH) as int64); }
+    $var: uint64 at <- 0;
+    $var: int64 year <- dt.date.year as int64;
+    $if (year < 0) {
+        at <- _tim_cal_put_byte(out, at, 45);
+        year <- 0 - year;
     }
-    $var: int16 off <- dt.offset_minutes;
-    $var: str sign <- "+";
+    at <- _tim_cal_put_digits(out, at, year as uint64, 4);
+    at <- _tim_cal_put_byte(out, at, 45);
+    at <- _tim_cal_put_digits(out, at, dt.date.month as uint64, 2);
+    at <- _tim_cal_put_byte(out, at, 45);
+    at <- _tim_cal_put_digits(out, at, dt.date.day as uint64, 2);
+    at <- _tim_cal_put_byte(out, at, 84);
+    at <- _tim_cal_put_digits(out, at, dt.time.hour as uint64, 2);
+    at <- _tim_cal_put_byte(out, at, 58);
+    at <- _tim_cal_put_digits(out, at, dt.time.minute as uint64, 2);
+    at <- _tim_cal_put_byte(out, at, 58);
+    at <- _tim_cal_put_digits(out, at, dt.time.second as uint64, 2);
+    $var: int64 off <- dt.offset_minutes as int64;
+    $if (off == 0) {
+        at <- _tim_cal_put_byte(out, at, 90);
+        $ret at as int64;
+    }
     $if (off < 0) {
-        sign <- "-";
-        off <- -off;
+        at <- _tim_cal_put_byte(out, at, 45);
+        off <- 0 - off;
+    } $else {
+        at <- _tim_cal_put_byte(out, at, 43);
     }
-    $var: uint8 oh <- (off / 60) as uint8;
-    $var: uint8 om <- (off % 60) as uint8;
-    $ret base + sign + _tim_cal_pad2(oh) + ":" + _tim_cal_pad2(om);
+    at <- _tim_cal_put_digits(out, at, (off / 60) as uint64, 2);
+    at <- _tim_cal_put_byte(out, at, 58);
+    at <- _tim_cal_put_digits(out, at, (off % 60) as uint64, 2);
+    $ret at as int64;
 }
 
 $fn: _tim_cal_parse_digits(bytes: $list[uint8], start: uint64, count: uint64) -> Option[int32] {
@@ -423,9 +443,10 @@ $fn: time_chrono_calendar_smoke_test() -> bool {
     $var: bool parse_ok <- false;
     $match: time_parse_iso8601(iso) {
         Result[DateTime, TimeError]::Ok(dt) => {
-            $var: str formatted <- time_format_iso8601(dt);
+            $var: Arr[uint8:32] formatted;
+            $var: int64 flen <- time_format_iso8601(dt, formatted[0:32]);
             parse_ok <- dt.date.year == 2026 && dt.date.month == 11 && dt.date.day == 24
-                && formatted == "2026-11-24T02:30:00Z";
+                && flen == 20 && formatted[0:20] == "2026-11-24T02:30:00Z";
         },
         Result[DateTime, TimeError]::Err(_) => { parse_ok <- false; }
     }
