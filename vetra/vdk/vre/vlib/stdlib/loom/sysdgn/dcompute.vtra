@@ -26,9 +26,9 @@ $fn:"sd_replay_check"(uint64 now_ms, uint64 ts_ms) -> int64 {
 # L3 frame header (10 bytes): 0x53 0x57, version 1, flags, header length u16 big endian, body length u32 big endian
 $fn:"sd_frame_write"(&[uint8] out, uint64 flags, uint64 hdr_len, uint64 body_len) -> int64 {
     $if (out.len() < 10 || hdr_len > 65535 || body_len > 4294967295) { $ret ERR_SD_BAD_ARGUMENT; }
-    out[0] <- 0x53; out[1] <- 0x57; out[2] <- 1; out[3] <- flags & 0xFF;
-    out[4] <- (hdr_len // 256) & 0xFF; out[5] <- hdr_len & 0xFF;
-    out[6] <- (body_len // 16777216) & 0xFF; out[7] <- (body_len // 65536) & 0xFF; out[8] <- (body_len // 256) & 0xFF; out[9] <- body_len & 0xFF;
+    out[0] <- 0x53; out[1] <- 0x57; out[2] <- 1; out[3] <- (flags & 0xFF) as uint8;
+    out[4] <- ((hdr_len // 256) & 0xFF) as uint8; out[5] <- (hdr_len & 0xFF) as uint8;
+    out[6] <- ((body_len // 16777216) & 0xFF) as uint8; out[7] <- ((body_len // 65536) & 0xFF) as uint8; out[8] <- ((body_len // 256) & 0xFF) as uint8; out[9] <- (body_len & 0xFF) as uint8;
     $ret SD_OK;
 }
 # parse: out = [flags, hdr_len, body_len]

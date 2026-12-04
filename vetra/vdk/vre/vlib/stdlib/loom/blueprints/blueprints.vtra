@@ -3,7 +3,7 @@ $lang: 6;
 #   loom_bp_count, loom_bp_name / loom_bp_fn (b) -> &[uint8]
 #   loom_bp_module_count / loom_bp_module (b, i), loom_bp_step_count / loom_bp_step (b, i)
 #   loom_bp_run(b, exec, &failed) -> int64   runs steps in order through exec(b, i), stops at the first non zero status (the `?` of the document)
-#   loom_bp_run_async (async): waits for the gate, then loom_bp_run; a cancelled gate returns ERR_LOOM_CANCELLED
+#   loom_bp_run_gated(b, &gate, exec, &waiting): loom_bp_run when the gate is open; a cancelled gate returns ERR_LOOM_CANCELLED
 $import: ../errors;
 
 $fn:"loom_bp_count"() -> uint64 { $ret 4; }
@@ -86,12 +86,12 @@ $fn:"loom_bp_run"(uint64 b, fn(uint64, uint64) -> int64 exec, &uint64 failed) ->
 }
 
 $struct: LoomBpGate { uint64 open; uint64 cancel; }
-$fn:"poll"(&LoomBpGate g) -> int64 { $if (g.open != 0 || g.cancel != 0) { $ret 1; } $ret 0; }
-
-$async $fn:"loom_bp_run_async"(uint64 b, LoomBpGate gate, fn(uint64, uint64) -> int64 exec) -> int64 {
+# runs the blueprint when the gate is open: a cancelled gate returns ERR_LOOM_CANCELLED; while the gate is shut
+# nothing runs, *waiting is true and the status is 0 (the caller asks again)
+$fn:"loom_bp_run_gated"(uint64 b, &LoomBpGate gate, fn(uint64, uint64) -> int64 exec, &bool waiting) -> int64 {
     $var: uint64 failed <- 0;
-    $var: LoomBpGate g <- gate;
-    $await g;
-    $if (g.cancel != 0) { $ret ERR_LOOM_CANCELLED; }
+    *waiting <- false;
+    $if (gate.cancel != 0) { $ret ERR_LOOM_CANCELLED; }
+    $if (gate.open == 0) { *waiting <- true; $ret 0; }
     $ret loom_bp_run(b, exec, &failed);
 }
