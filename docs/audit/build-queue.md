@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| command | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (tenth pass 54504a731); feature switch options after the compiler defines them; `vcmd` unit tests wait for the owner; forward `vtest --shared-folder` and rerun the matrix |
-| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`current` link, da56d5314); `PATH` links and own executable path open |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (eight files committed, embedding 30fcee6c5); vendor roots blocked on design, compiler tiers and module linking open; `wasm_test.vtra` waits for the owner |
-| 6 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (library plan A and B done: flush at exit 5c901e9e2, signing memory 503f2d2b8); 67 records with one reference field, 44 filled through init |
-| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Rust arrays 72b21c1e8); Go slices and heap, wider C++, Java, Rust, LLVM `fma` and wide integers |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (vmake limits 1e03c8e42, test folders 1ccde55b0); `vtest` default `auto` after folders are proven; `$vetrac_version`, `$bench`, coverage wait for the compiler |
-| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (twelfth pass 452fa84f5: VF-56 high and VF-57 to VF-59 sent to the compiler) |
-| 10 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (VF-55 fixed 04f619115, catalog expression search a77558d58); `gst` and `ag` only partly exercised |
+| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`current` link, da56d5314); `PATH` links and own executable path open |
+| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (eight files committed, embedding 30fcee6c5); vendor roots blocked on design, compiler tiers and module linking open; `wasm_test.vtra` waits for the owner |
+| 5 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (library plan A and B done: flush at exit 5c901e9e2, signing memory 503f2d2b8); 67 records with one reference field, 44 filled through init |
+| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Rust arrays 72b21c1e8); Go slices and heap, wider C++, Java, Rust, LLVM `fma` and wide integers |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (vmake limits 1e03c8e42, test folders 1ccde55b0); `vtest` default `auto` after folders are proven; `$vetrac_version`, `$bench`, coverage wait for the compiler |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (twelfth pass 452fa84f5: VF-56 high and VF-57 to VF-59 sent to the compiler) |
+| 9 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (VF-55 fixed 04f619115, catalog expression search a77558d58); `gst` and `ag` only partly exercised |
+| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (fork flush 6bae297c5, property list writer a25ffe356); serve loop reaper collects children it did not create |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
