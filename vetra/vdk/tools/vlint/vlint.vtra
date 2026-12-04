@@ -2,8 +2,11 @@ $lang: 6;
 # ============================================================================
 # vlint: the static lints of docs/platform/vdk/9 Section 4 that can be decided on the units of a source without types.
 #   vlint [--deny-warnings] [--allow=<rule>] [--warn=<rule>] [--deny=<rule>] [--forbid=<rule>] [--message-format=short|json]
-#         [--list-rules] [--explain=<rule>] <file or folder>...
-# Exit: 0, 1 a file that cannot be scanned, 2 usage, 9 a denied lint fired. --fix is not built: the tool never writes.
+#         [--fix [--allow-dirty]] [--list-rules] [--explain=<rule>] <file or folder>...
+# --fix rewrites legacy spellings of statements (E0811) where the unit that follows shows that a statement is meant, never inside $asm; no
+# other rule has a fix. No version control program is run, so whether a working tree is clean is not known: in one, --fix asks for
+# --allow-dirty. Without --fix the tool never writes.
+# Exit: 0, 1 a file that cannot be scanned or written, 2 usage or a refused --fix, 9 a denied lint fired.
 # ============================================================================
 
 $import: ../tool_support/host_io::*;
@@ -27,6 +30,10 @@ $struct: Lint {
     uint64 warnings;
     uint64 denied;
     uint64 broken;
+    uint64 fix;
+    # the units of the file at hand that --fix rewrites, and how many were rewritten so far
+    $list[int64] edits;
+    uint64 fixed;
 }
 
 $fn: rule_name(r: uint64) -> str {
@@ -91,9 +98,22 @@ $fn: starts_statement(f: &mut VfFmt, i: int64) -> bool {
     $ret p < 0 || su_is(f, p, "{") || su_is(f, p, "}") || su_is(f, p, ";");
 }
 
+# a legacy spelling is reported, or noted for rewriting when --fix is given and the rewrite cannot change what the text means.
+# (The body of $asm is one unit of the scanner, so the instructions inside it are never seen here.)
+$fn: legacy(l: &mut Lint, f: &mut VfFmt, s: &Source, i: int64, message: str) -> void {
+    $if (l.fix == 1 && l.level[RL_LEGACY] != LV_ALLOW) {
+        $var: int64 n <- su_next(f, i);
+        $if (su_is(f, i, "$return") || su_is(f, n, ";") || (n < su_count(f) && (su_kind(f, n) == VF_K_WORD || su_kind(f, n) == VF_K_NUM || su_kind(f, n) == VF_K_STR))) {
+            l.edits.push(i);
+            $ret;
+        }
+    }
+    report(l, s, i, RL_LEGACY, message);
+}
+
 $fn: check_legacy(l: &mut Lint, f: &mut VfFmt, s: &Source, i: int64) -> void {
     $if (su_is(f, i, "$return")) {
-        report(l, s, i, RL_LEGACY, "$return is a legacy spelling of $ret");
+        legacy(l, f, s, i, "$return is a legacy spelling of $ret");
         $ret;
     }
     $if (!(su_is(f, i, "ret") || su_is(f, i, "yld") || su_is(f, i, "yield")) || !starts_statement(f, i)) {
@@ -103,7 +123,45 @@ $fn: check_legacy(l: &mut Lint, f: &mut VfFmt, s: &Source, i: int64) -> void {
     $if (su_is(f, n, "<-") || su_is(f, n, ".") || su_is(f, n, "(") || su_is(f, n, "[") || su_is(f, n, "::")) {
         $ret;
     }
-    report(l, s, i, RL_LEGACY, su_text(f, i) + " is a legacy spelling");
+    legacy(l, f, s, i, su_text(f, i) + " is a legacy spelling");
+}
+
+# writes the file again with the noted units replaced, all other bytes as they were
+$fn: rewrite(l: &mut Lint, f: &mut VfFmt, path: str) -> void {
+    $var: $list[uint8] made <- [];
+    $var: uint64 from <- 0;
+    $var: uint64 k <- 0;
+    $while (k < l.edits.len()) {
+        $var: int64 i <- l.edits[k];
+        k <- k + 1;
+        $while (from < f.start[i as uint64] as uint64) {
+            made.push(f.src[from]);
+            from <- from + 1;
+        }
+        $if (su_is(f, i, "yld") || su_is(f, i, "yield")) {
+            h_push_str(&mut made, "$yield");
+        } $else {
+            h_push_str(&mut made, "$ret");
+        }
+        from <- f.stop[i as uint64] as uint64;
+    }
+    $var: $list[uint8] original <- [];
+    $if (h_read_file(path, SU_MAX_SOURCE, &mut original) != H_READ_OK) {
+        h_err(path + ": error: the file cannot be read again\n");
+        l.broken <- l.broken + 1;
+        $ret;
+    }
+    $while (from < original.len()) {
+        made.push(original[from]);
+        from <- from + 1;
+    }
+    $if (!h_write_atomic(path, &made, h_stat(path).mode as int64)) {
+        h_err(path + ": error: the file cannot be written\n");
+        l.broken <- l.broken + 1;
+        $ret;
+    }
+    l.fixed <- l.fixed + l.edits.len();
+    h_out(path + ": " + str_from_u64(l.edits.len()) + " legacy spellings rewritten\n");
 }
 
 $fn: check_unreachable(l: &mut Lint, f: &mut VfFmt, s: &Source, i: int64) -> void {
@@ -227,6 +285,54 @@ $fn: lint_file(l: &mut Lint, path: str) -> void {
         }
         i <- i + 1;
     }
+    $if (l.edits.len() > 0) {
+        rewrite(l, &mut f, path);
+    }
+}
+
+# whether a folder at or above the path holds a version control folder
+$fn: versioned(path: str) -> bool {
+    $var: str whole <- path;
+    $if (!path.starts_with("/")) {
+        $var: Arr[uint8:4096] here;
+        $var: int64 got <- $sys_call(79, &here[0], 4096);
+        $if (got <= 1) {
+            $ret true;
+        }
+        $var: $list[uint8] bytes <- [];
+        $var: uint64 k <- 0;
+        $while (k + 1 < got as uint64) {
+            bytes.push(here[k]);
+            k <- k + 1;
+        }
+        whole <- h_str_range(&bytes, 0, bytes.len()) + "/" + path;
+    }
+    $var: $list[str] parts <- h_split(whole, 47);
+    $var: $list[str] kept <- [];
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i] == "..") {
+            $if (kept.len() > 0) {
+                kept.pop();
+            }
+        } $elif (parts[i].length > 0 && !(parts[i] == ".")) {
+            kept.push(parts[i]);
+        }
+        i <- i + 1;
+    }
+    $var: str at <- "";
+    $if (h_stat("/.git").kind != H_MISSING) {
+        $ret true;
+    }
+    i <- 0;
+    $while (i < kept.len()) {
+        at <- at + "/" + kept[i];
+        $if (h_stat(at + "/.git").kind != H_MISSING) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
 }
 
 # lints one file in a child; the counts come back through the shared page
@@ -237,6 +343,7 @@ $fn: lint_apart(l: &mut Lint, path: str, page: ptr) -> void {
         store_i64(page, l.warnings as int64);
         store_i64(page + 8, l.denied as int64);
         store_i64(page + 16, l.broken as int64);
+        store_i64(page + 24, l.fixed as int64);
         $sys_exit(0);
     }
     $if (h_wait(child) != 0) {
@@ -247,13 +354,14 @@ $fn: lint_apart(l: &mut Lint, path: str, page: ptr) -> void {
     l.warnings <- load_i64(page) as uint64;
     l.denied <- load_i64(page + 8) as uint64;
     l.broken <- load_i64(page + 16) as uint64;
+    l.fixed <- load_i64(page + 24) as uint64;
 }
 
 $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vlint: " + why + "\n");
     }
-    h_err("usage: vlint [--deny-warnings] [--allow|--warn|--deny|--forbid=<rule>] [--message-format=short|json] [--list-rules] [--explain=<rule>] <file or folder>...\n");
+    h_err("usage: vlint [--deny-warnings] [--allow|--warn|--deny|--forbid=<rule>] [--message-format=short|json] [--fix [--allow-dirty]] [--list-rules] [--explain=<rule>] <file or folder>...\n");
     $ret 2;
 }
 # a level given on the command line; forbid cannot be lowered again
@@ -276,9 +384,11 @@ $fn: set_level(l: &mut Lint, name: str, level: uint64) -> bool {
 $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[uint64] levels <- [LV_WARN, LV_WARN, LV_WARN, LV_WARN];
-    $var: Lint l <- Lint { level: levels, json: 0, warnings: 0, denied: 0, broken: 0 };
+    $var: $list[int64] edits <- [];
+    $var: Lint l <- Lint { level: levels, json: 0, warnings: 0, denied: 0, broken: 0, fix: 0, edits: edits, fixed: 0 };
     $var: $list[str] inputs <- [];
     $var: bool deny_all <- false;
+    $var: bool allow_dirty <- false;
     $var: uint64 i <- 1;
     $while (i < args.len()) {
         $var: str a <- args[i];
@@ -303,7 +413,11 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             value <- a.slice(eq as uint64 + 1, a.length);
         }
         $var: bool ok <- true;
-        $if (key == "--deny-warnings") {
+        $if (a == "--fix") {
+            l.fix <- 1;
+        } $elif (a == "--allow-dirty") {
+            allow_dirty <- true;
+        } $elif (key == "--deny-warnings") {
             deny_all <- true;
         } $elif (key == "--allow") {
             ok <- set_level(&mut l, value, LV_ALLOW);
@@ -342,6 +456,17 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $while (i < inputs.len()) {
         $if (!su_sources(inputs[i], 0, &mut files)) {
             $ret usage("cannot read " + inputs[i]);
+        }
+        i <- i + 1;
+    }
+    $if (allow_dirty && l.fix == 0) {
+        $ret usage("--allow-dirty belongs to --fix");
+    }
+    i <- 0;
+    $while (l.fix == 1 && !allow_dirty && i < files.len()) {
+        $if (versioned(files[i])) {
+            h_err("vlint: ERR_CLI_DIRTY_TREE_REFUSED: " + files[i] + " lies in a version controlled tree, which may hold changes; nothing was written (give --allow-dirty)\n");
+            $ret 2;
         }
         i <- i + 1;
     }

@@ -19,7 +19,7 @@ Build all tools: `sh vetra/vdk/tools/tool_support/build_tools.sh <compiler> <out
 | :--- | :--- | :--- |
 | `var` | create, list, verify, extract, digest of deterministic ustar archives; bounded; links, devices, duplicates and leaving paths refused; extraction into a new folder only | `tests/vdk/tools/var/archive.vtra` |
 | `vpackage` | new, init, check, add, remove, update (raises locked registry versions within the compatibility class, all or named, with `--dry-run`; a bound elsewhere in the graph refuses and writes nothing; `--precise=VERSION` pins one name, also downwards, to a published version that is not withdrawn and that every requirement of its class admits; `--aggressive` also raises what the raised packages require; `--breaking` rewrites direct requirements of the default registry written as one text to the newest release of a later class, and puts the manifest back when that cannot be resolved; its dry run lists the rewrites without resolving them), sync, tree, verify, publish, snapshot (with an optional end), yank, unyank, search, info over folder registries; minimal version selection, lock file, checksum and Ed25519 signature before unpacking; `add` and `remove` change one dependency in the manifest text, synchronise, and put the old manifest back when that fails; no network; no program of a package is run | `tests/vdk/tools/vpackage/commands.vtra`, `snapshots.vtra`, `index_trust.vtra`, `frame.vtra` |
-| `vlint` | legacy spellings, unreachable code, unused variable, naming; levels allow, warn, deny, forbid; never writes | `tests/vdk/tools/source/lint.vtra` |
+| `vlint` | legacy spellings, unreachable code, unused variable, naming; levels allow, warn, deny, forbid; writes only under `--fix`, which rewrites legacy spellings where the following unit shows that a statement is meant, and asks for `--allow-dirty` inside a version controlled tree (no version control program is run, so cleanliness is not known) | `tests/vdk/tools/source/lint.vtra` |
 | `vetradoc` | Markdown or JSON of declarations with their comments and doc strings | `tests/vdk/tools/source/documentation.vtra` |
 | `vmake` | build files: Phase-0 controls (jobs, arch, prof, hash `sha256`, default target, artifact folder, strict only as false), `$mk_var`, `$mk_env`, `$mk_allow_env`, `$mk_include`, `$mk_phony`, `$mk_target`, `$mk_pattern`, `$mk_toolchain`, `$mk_clean`; parallel rules; `$mk_pre` and `$mk_post`; staleness by content; no shell; outputs renamed only when all exist; cycles and leaving paths refused | `tests/vdk/tools/vmake/build.vtra`, `no_shell.vtra`, `sandbox.vtra`, `workers.vtra` |
 | `vdigest` | SHA-256 and CRC-32C of files, `<artifact>.sha256` record and check, byte comparison (exit seven) | `tests/vdk/tools/vdigest/commands.vtra` |
@@ -55,7 +55,7 @@ The tests of these tools are Vetra code (`tests/vdk/tools/{support,source,var,vd
 - Page five: the strict sandbox, `$vetrac_version`, `$linker` and `$assembler` of a toolchain, `$mk_verify`, `$mk_var_lazy`, pools, depfiles, restat, remote cache, watch, touch, `compile_commands`, timings, Phase-0 controls other than those listed. All are refused.
 - Page six: `--breaking` for record form dependencies and workspaces, audit, login, owner, network registries, features, workspaces; `add` takes registry dependencies only (a path dependency is written by hand).
 - Page eight: benchmarks, fuzzing, doctests, coverage, other test attributes, fixtures, parallel runs, machine readable reports.
-- Page nine: HTML documentation and doctests; lints that need types; automatic fixes.
+- Page nine: HTML documentation and doctests; lints that need types; fixes of other rules; `fixits` in JSON diagnostics. `vetra lint --fix` is still not forwarded by the command line.
 - Page two: the single `vetra` front that dispatches to these tools (command line item).
 - `vetrap`: nothing; it needs the held profiler and disassembler.
 
@@ -69,5 +69,5 @@ The earlier eight failures are fixed. Sources that put `//` or `/*` comments whe
 1. Package: `vetra pkg` forwards add, remove, update (with `--dry-run`, `--precise`, `--aggressive`, `--breaking`), sync, search, info, yank and unyank; `snapshot` has no word in `docs/cli` and none was added. Keep network commands refused.
 2. Verify the library YAML unit; then accept block YAML manifests.
 3. `vmake`: `$mk_verify`, pools, depfiles, restat; `$vetrac_version` once a compiler reports a version.
-4. HTML output and doctests (`vetradoc`, `vtest`), automatic fix of legacy spellings (`vlint`), benchmarks and fuzzing.
+4. HTML output and doctests (`vetradoc`, `vtest`), benchmarks and fuzzing.
 5. Image tools, linker, `vetrap` and the debugger after the compiler is complete and the object layout is fixed.
