@@ -8,9 +8,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
-| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
-| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
+| system | system libraries: library plan A and B, then own list | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
+| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
+| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
-| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
-| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options; forward the new `vtest` options and rerun the matrix (key lines changed, 8f4ceab12) |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; stopped by the owner mid pass: 8 files under `vetra/others/virt` hold uncommitted, unverified edits to finish first |
-| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go strings and structures, LLVM atomics and fixed point division, 3b294e724); Go slices wait on a heap |
-| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (codec and crypto forms done, 5490ae4fb); `_conversions` own faults; zlib, gzip, bzip2, Zstandard users |
-| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (trust patterns ed02ebac8, build pools, test reports, 8f4ceab12) |
-| 10 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (security fixed form 73efd326d, math solvers cb002aeda); complex math, router, `grad` rows and index, `gst`, `ag`; owner decision 2026-12-04: engines compile with `compl` |
+| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options; forward the new `vtest` options and rerun the matrix (key lines changed, 8f4ceab12) |
+| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; stopped by the owner mid pass: 8 files under `vetra/others/virt` hold uncommitted, unverified edits to finish first |
+| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go strings and structures, LLVM atomics and fixed point division, 3b294e724); Go slices wait on a heap |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (trust patterns ed02ebac8, build pools, test reports, 8f4ceab12) |
+| 7 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (security fixed form 73efd326d, math solvers cb002aeda); complex math, router, `grad` rows and index, `gst`, `ag`; owner decision 2026-12-04: engines compile with `compl` |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-55 open: a session can be copied past revocation, engines and compiler) |
+| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (69b897826) |
+| 10 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (links and removals, fb84b7687) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -34,6 +34,7 @@ Items with new owner decisions come first.
 | A | debugger and executor | `docs/platform/vvm` pages 1 to 15 and 36 to 39, `docs/cli/vetra-debug-execute-and-checkpoint-cli.md`, `docs/engines/{debug,execution,interpreter}-engine.md` | `vdk/vre/vvm`, `vdk/tools/vdb` |
 | B | rest of the virtual machine | `docs/platform/vvm` compression, compute and memory, model pages | `vdk/vre/vvm` |
 | C | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` |
+| D | library plan phases C to G | [library-plan.md](library-plan.md) | all libraries |
 
 A starts first when the compiler is complete. The engines item covers `vdk/engines` only, not the virtual machine.
 
@@ -249,6 +250,10 @@ Checked by the vulnerability pass (2026-12-04): confirmed in scratch for `mkdir`
 
 All engines compile with `compl`; `mvc` support is no longer required of them. They stay minimal. This replaces the earlier requirement that `mvc` compile the engines (the section below is kept as history). `mvc` keeps refusing `$secret` and `$const_time`. Existing `mvc` builds of engines need not be broken or removed on purpose. Lookups were not named in this decision.
 
+### Owner: library plan and minimal kernels (2026-12-04)
+
+[library-plan.md](library-plan.md): phases A and B now (system libraries; the compiler pass has the exit hook). Before phase C the compiler pass makes the kernels and `vmem` minimal under a kernel profile of `compl`; the earlier same day request to build them with `mvc` is withdrawn. Found by the `mvc` pass before stopping: `compl` writes only finished programs (or a VBF container), so `compl` and `mvc` objects cannot be linked at build time.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
@@ -370,7 +375,10 @@ All engines compile with `compl`; `mvc` support is no longer required of them. T
 - Next pieces (335d3ac14, 06b3f1163, df7677f62, 0f5489a3f, b0ac1d471): uncompressed Brotli stream writer (layout accepted by the installed reference decoder), property list writer and data value reader, consistent hashing ring with virtual nodes, binary document walk and validation, kept log levels from a configuration text. Their tests under `tests/vdk/stdlib` pass in both profiles (uncommitted).
 - Later (8c493450f, c52315f2b, 2ac38167b): YAML block scalars that are a sequence item, stand on their own line or are the whole document were kept as the text `|` or `>`; fixed, `yaml_block_scalar_test` failed before and passes. Binary documents write time, floating and byte values and read floating ones; property list dates are read and written.
 - `_base/uda/{_functional,_dimensional_analysis}` import `$stdlib::math::advanced_math::{base,float}` (and parts) and `$stdlib::math::signals`, which do not exist. Not services work: `services.vcf` hands `design_advanced_math` and `design_signals` to the structures owner (`_base/container/math/complex`, `vndi`), and the `_functional` header derives those packages from `docs/adv-math-calc`, which ledger rule 7 keeps out.
-- Unbuilt: compressing Brotli encoder, piecewise decoding, large window; parts of address translation and edge ingress; binary property lists and real values, the rest of the XML path language; columnar array format, XML transform, offset table builder, logging outputs, formats and filters; `network_authentication_ticket`; missing and partial rows.
+- Recheck after 57cf10aa9 and dedd4800f: the family facades and the seven folders no parent lists pass `--lib --check --integer-slash --library-copies`; `stdlib` has no `clone()` call (VF-54).
+- One body each (bc47ccb60): `Sha256Hasher` wraps `_base/crypto/hash/digest/sha256`; the challenge response HMAC and PBKDF2 use `_base/crypto/fixed/mac_derive`, whose start, finish, wipe and one shot forms are now `$const_time`. The BLAKE2b class no longer traps in development builds (`crypto_classes` exited 133 there before). Not moved: the stdlib X25519 (same outputs over 400 inputs, but the fixed form takes 73 ms an operation against 29 ms, release; its ladder bit is the one marked `$secret`, the stdlib one is not), ChaCha20 and its AEADs (in place use and detached tags; the generator shares the core), the HMAC over every hash.
+- 5459a5515: reader of the binary property list form; its test passes in both profiles (uncommitted).
+- Unbuilt: compressing Brotli encoder, piecewise decoding, large window; parts of address translation and edge ingress; a binary property list writer, XML real values, the rest of the XML path language; columnar array format, XML transform, offset table builder, logging outputs, formats and filters; `network_authentication_ticket`; missing and partial rows.
 
 ### N: naming and directory (`.dmp/.audit/build-vndi-progress.md`)
 - State of 2026-12-04: accepted as a program source; removals in the file store are signed (file 21, SS9) and a listing now reports a vanished name; a page a provider marks partial stays partial (it was reported complete); record attributes of a directory renamed to legal descriptions (`vetra-record...`, they could never be read before). The directory protocol, a registry in a second program, schema enforcement and name lookup over both loopback versions now run against our own test processes. All naming tests pass in both profiles (uncommitted). 32 rows partial, 1 absent (a runtime duty).
