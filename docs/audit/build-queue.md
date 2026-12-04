@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
+| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (seventh pass 38fe4eee8); `vcmd` unit tests wait for the owner; wire the new workspace tables, `pkg add --workspace-dep` and manifest lint levels (24db7b6ec) |
-| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (6d25d8e10) |
-| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (workspace manifests, docstring lint, 24db7b6ec) |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (whiteouts, bulk memory, network control queue, e1024825d); `enclave` facade checks wait for the owner |
-| 7 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 7: findings fixed, five more packages; `compression`, `security`, `pipe`, `re`, `math` rest) |
-| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index anchors, sessions, larger archives, 5a2e200bb); `.rpm`, `.pkg`, `.msi`, add-on installation, archive streaming |
-| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (c0c3df4ed: stream writer, property lists, hashing ring, document reader, log levels) |
-| 10 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal spectrum, toolbox and adaptive units, 05ec43bc5) |
+| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (6d25d8e10) |
+| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (workspace manifests, docstring lint, 24db7b6ec) |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (whiteouts, bulk memory, network control queue, e1024825d); `enclave` facade checks wait for the owner |
+| 6 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 7: findings fixed, five more packages; `compression`, `security`, `pipe`, `re`, `math` rest) |
+| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index anchors, sessions, larger archives, 5a2e200bb); `.rpm`, `.pkg`, `.msi`, add-on installation, archive streaming |
+| 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (c0c3df4ed: stream writer, property lists, hashing ring, document reader, log levels) |
+| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal spectrum, toolbox and adaptive units, 05ec43bc5) |
+| 10 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (ninth pass 4a8c5d7c9: rows VF-49 to VF-53) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -363,6 +363,7 @@ See `minimal-systems-compiler.md`, "Codec and crypto units". Checksums and LZ4 a
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
 - `mvc` and the crypto units: the fixed forms asked of the system libraries carry `$secret` and `$const_time`, which `mvc` refuses (a9e9a84e9). Accepting them unchecked is little work, but a build made only with `mvc` would prove nothing about timing. Recommended: keep refusing until `mvc` checks them.
 - Runtime archive limit: raised from the confirmed 64 MiB to 512 MiB unpacked and 256 MiB a file (5a2e200bb), not streaming: an 80 MB library took about 10 minutes and 1.3 GB of memory. Recommended: keep the new limit and queue streaming.
 - Precedence of `as`: `compl` applies it before unary operators, the conventions table (level marked proposed, R2-A4-05) and `mvc` after, so `~x as uint64` can differ silently. Recommended: first refuse a unary operator before `as` without parentheses, migrate the tree, then adopt the table.
