@@ -65,7 +65,7 @@ $impl: SiPrefix {
     }
 
     # Decode from signed 8-bit serial discriminant; rejects values outside [-16, 15]
-    $static $fn: "from_int8"(v: int8) -> Option[SiPrefix] {
+    $fn: "from_int8"(v: int8) -> Option[SiPrefix] {
         $match: v {
             -16 => { $ret Option[SiPrefix]::Some(SiPrefix::PICOQUECTO); },
             -15 => { $ret Option[SiPrefix]::Some(SiPrefix::NANOQUECTO); },
@@ -104,7 +104,7 @@ $impl: SiPrefix {
     }
 
     # Sign-extend low 5 bits (raw & 0x1F) into signed int8 [-16, 15] and decode
-    $static $fn: "from_bits5"(raw: uint8) -> SiPrefix {
+    $fn: "from_bits5"(raw: uint8) -> SiPrefix {
         $var: uint8 b <- raw & 0x1F;
         $var: int8 s <- (b & 0x10) != 0 ? ((b | 0xE0) as int8) : (b as int8);
         $match: s {
@@ -398,7 +398,7 @@ $impl: IecBinaryPrefix {
     }
 
     # Decode from uint8 index [0, 10]
-    $static $fn: "from_uint8"(v: uint8) -> Option[IecBinaryPrefix] {
+    $fn: "from_uint8"(v: uint8) -> Option[IecBinaryPrefix] {
         $match: v {
             0  => { $ret Option[IecBinaryPrefix]::Some(IecBinaryPrefix::BASE);  },
             1  => { $ret Option[IecBinaryPrefix]::Some(IecBinaryPrefix::KIBI);  },
@@ -416,7 +416,7 @@ $impl: IecBinaryPrefix {
     }
 
     # Decode from low 4 bits (raw & 0x0F); rejects reserved codes 11..15
-    $static $fn: "from_bits4"(raw: uint8) -> Option[IecBinaryPrefix] {
+    $fn: "from_bits4"(raw: uint8) -> Option[IecBinaryPrefix] {
         $ret IecBinaryPrefix::from_uint8(raw & 0x0F);
     }
 

@@ -20,7 +20,7 @@ $lang: 6;
 # ============================================================================
 
 $import: ../../../../engines/pipe;
-$import: $stdlib::core::fs;
+$import: ../fs/native/files;
 
 # ============================================================================
 # SECTION 1: LIBRARY ERROR ENUM (E9670..E9689 + E1-967000000..007) & ENUMS
@@ -345,21 +345,27 @@ $cls: ($name <- "FlowchartGraph") {
 
     # ASYNC: $handle[Result[FlowchartGraph, FlowchartLibError]] in spec
     $mtd: "load_mmd_file"(path: str) -> Result[FlowchartGraph, FlowchartLibError] {
-        $var: Result[str, FsError] f_res <- fs_read_string(path);
-        $match: f_res {
-            Result[str, FsError]::Ok(txt) => {
-                $var: Result[FlowchartGraph, FlowchartError] p_res <- $cslf.from_mermaid(txt);
-                $match: p_res {
-                    Result[FlowchartGraph, FlowchartError]::Ok(g) => {
-                        $ret Result[FlowchartGraph, FlowchartLibError]::Ok(g);
-                    },
-                    Result[FlowchartGraph, FlowchartError]::Err(_) => {
-                        $ret Result[FlowchartGraph, FlowchartLibError]::Err(FlowchartLibError::ERR_FCL_COMPILE_FAILED);
-                    }
-                }
+        # a diagram of up to 65536 bytes of UTF-8; the mapping is kept after a successful read, since the graph may keep views of the text
+        $var: int64 m <- $sys_mmap(65536);
+        $if (m < 0 && m > 0 - 4096) {
+            $ret Result[FlowchartGraph, FlowchartLibError]::Err(FlowchartLibError::ERR_FCL_RENDER_IO);
+        }
+        $var: uint64 n <- 0;
+        $var: int64 st <- 0;
+        $unsafe { st <- fs_read_string(path, $slice(m as ptr, 65536), &n); }
+        $if (st < 0) {
+            $sys_call(11, m, 65536);
+            $ret Result[FlowchartGraph, FlowchartLibError]::Err(FlowchartLibError::ERR_FCL_RENDER_IO);
+        }
+        $var: str txt <- "";
+        $unsafe { txt <- $slice(m as ptr, n); }
+        $var: Result[FlowchartGraph, FlowchartError] p_res <- $cslf.from_mermaid(txt);
+        $match: p_res {
+            Result[FlowchartGraph, FlowchartError]::Ok(g) => {
+                $ret Result[FlowchartGraph, FlowchartLibError]::Ok(g);
             },
-            Result[str, FsError]::Err(_) => {
-                $ret Result[FlowchartGraph, FlowchartLibError]::Err(FlowchartLibError::ERR_FCL_RENDER_IO);
+            Result[FlowchartGraph, FlowchartError]::Err(_) => {
+                $ret Result[FlowchartGraph, FlowchartLibError]::Err(FlowchartLibError::ERR_FCL_COMPILE_FAILED);
             }
         }
     }
