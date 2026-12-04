@@ -71,7 +71,7 @@ $fn: llf_put_value(ptr f, int64 t, int64 at, int64 v, int64 off) -> void {
     $if (llt_is_aggregate(m, t)) { llf_copy_bytes(f, at, v, llt_size(m, t, off)); $ret; }
     $var: int64 ty <- llt_mach(m, t, off);
     # a member of an odd width is written in its canonical form, in the next machine width
-    llt_layout(m, t, off, 1);
+    llt_size(m, t, off);
     $if (ty == T_BOOL) { v <- em_cast(f, T_U8, T_BOOL, v); ty <- T_U8; }
     em_emit(f, VO_STORE, ty, at, v, 0);
 }
@@ -80,7 +80,7 @@ $fn: llf_get_value(ptr f, int64 t, int64 at, int64 off) -> int64 {
     $var: ptr m <- llf_m(f);
     $if (llt_is_aggregate(m, t)) { $ret llf_taken(f, t, at, off); }
     $var: int64 ty <- llt_mach(m, t, off);
-    llt_layout(m, t, off, 1);
+    llt_size(m, t, off);
     $if (ty == T_BOOL) { $ret em_low_bit(f, T_U8, em_def(f, VO_LOAD, T_U8, at, 0, 0)); }
     # the bytes may come from memory that other code wrote: the form of an odd width is restored
     $ret llf_narrow(f, ty, llt_odd(m, t), em_def(f, VO_LOAD, ty, at, 0, 0));
@@ -114,7 +114,7 @@ $fn: llf_literal(ptr f, int64 t, int64 base, int64 at, int64 depth) -> void {
             where <- llt_member_offset(m, t, i, off);
         } $else {
             want <- rd(r, 16);
-            where <- i * llt_stride(m, want, off);
+            where <- i * llt_size(m, want, off);
         }
         $if (!llt_same(m, et, want, 0)) { llv_error(l, LE_INVALID, "an element of another type near"); }
         $if (llt_is_aggregate(m, want)) {
@@ -167,7 +167,7 @@ $fn: llf_member_path(ptr f, int64 t, ptr at) -> int64 {
             t <- rd(rd(r, 24) as ptr, k * 8);
         } $else $if (rd(r, 0) == LY_ARRAY) {
             $if (k < 0 || k >= rd(r, 8)) { llv_error(l, LE_INVALID, "an element index out of range, near"); }
-            where <- where + k * llt_stride(m, rd(r, 16), off);
+            where <- where + k * llt_size(m, rd(r, 16), off);
             t <- rd(r, 16);
         } $else { llv_error(l, LE_INVALID, "an index into a type without members, near"); }
         steps <- steps + 1;

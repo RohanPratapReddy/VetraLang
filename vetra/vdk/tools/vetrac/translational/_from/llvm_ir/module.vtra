@@ -135,6 +135,8 @@ $fn: llm_constant(ptr m, int64 t, int64 at, int64 depth) -> void {
         $var: int64 v <- 0;
         $if (llv_eat_word(l, "true")) { v <- 1; } $else $if (llv_eat_word(l, "false")) { v <- 0; }
         $else { v <- llv_integer(m, llt_width(m, t)); }
+        # the bytes of an odd width hold zeros above the width
+        $if (llt_odd(m, t) != 0) { v <- v & (0x7FFFFFFFFFFFFFFF >&s (63 - llt_odd(m, t))); }
         llm_put(m, at, v, llt_size(m, t, llv_off(l)));
         $ret;
     }

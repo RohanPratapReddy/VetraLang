@@ -90,6 +90,11 @@ $fn: cs_prelude(ptr e) -> void {
     cs_line(e, "static inline void vx_store2(u a, u v) { *(volatile vx_a2 *)a = (uint16_t)v; }");
     cs_line(e, "static inline void vx_store4(u a, u v) { *(volatile vx_a4 *)a = (uint32_t)v; }");
     cs_line(e, "static inline void vx_store8(u a, u v) { *(volatile vx_a8 *)a = v; }");
+    # atomic accesses are to naturally aligned objects, as the processor needs for them to be atomic
+    cs_line(e, "typedef uint32_t vx_s4 __attribute__((may_alias));");
+    cs_line(e, "typedef uint64_t vx_s8 __attribute__((may_alias));");
+    cs_line(e, "static inline u vx_exchange_if4(u a, u want, u next) { uint32_t found = (uint32_t)want; __atomic_compare_exchange_n((vx_s4 *)a, &found, (uint32_t)next, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return found; }");
+    cs_line(e, "static inline u vx_exchange_if8(u a, u want, u next) { uint64_t found = want; __atomic_compare_exchange_n((vx_s8 *)a, &found, next, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); return found; }");
     cs_line(e, "static inline float vx_rootf(float x) { float r; __asm__(\"sqrtss %1, %0\" : \"=x\"(r) : \"x\"(x)); return r; }");
     cs_line(e, "static inline double vx_root(double x) { double r; __asm__(\"sqrtsd %1, %0\" : \"=x\"(r) : \"x\"(x)); return r; }");
     cs_line(e, "static inline void vx_copy(u d, u s, u n) { volatile unsigned char *x = (void *)d; const volatile unsigned char *y = (void *)s; for (u i = 0; i < n; i++) x[i] = y[i]; }");

@@ -1,6 +1,7 @@
 # ============================================================================
-# LLVM IR integer intrinsics: arithmetic that reports overflow, saturating addition and subtraction, bit counting, byte order reversal and
-# funnel shifts, for integer widths up to 64. The intermediate form has no operation for any of them: they are built from ordinary ones.
+# LLVM IR integer intrinsics: arithmetic that reports overflow, saturating addition, subtraction and left shift, bit counting, bit and byte
+# order reversal and funnel shifts, for integer widths up to 64. The intermediate form has no operation for any of them: they are built from
+# ordinary ones.
 # ============================================================================
 $const: int64 LLN_ADD_OVERFLOW <- 1;
 $const: int64 LLN_SUB_OVERFLOW <- 2;
@@ -13,6 +14,8 @@ $const: int64 LLN_TRAILING_ZEROS <- 8;
 $const: int64 LLN_BYTES_REVERSED <- 9;
 $const: int64 LLN_FUNNEL_LEFT <- 10;
 $const: int64 LLN_FUNNEL_RIGHT <- 11;
+$const: int64 LLN_BITS_REVERSED <- 12;
+$const: int64 LLN_SHIFT_SATURATING <- 13;
 
 # the kind of an integer intrinsic, 0 for any other name; signed_out receives 1 for the signed forms
 $fn: llf_integer_intrinsic_kind(ptr name, int64 len, ptr signed_out) -> int64 {
@@ -21,6 +24,9 @@ $fn: llf_integer_intrinsic_kind(ptr name, int64 len, ptr signed_out) -> int64 {
     $if (llf_prefix(name, len, "llvm.ctlz.i")) { $ret LLN_LEADING_ZEROS; }
     $if (llf_prefix(name, len, "llvm.cttz.i")) { $ret LLN_TRAILING_ZEROS; }
     $if (llf_prefix(name, len, "llvm.bswap.i")) { $ret LLN_BYTES_REVERSED; }
+    $if (llf_prefix(name, len, "llvm.bitreverse.i")) { $ret LLN_BITS_REVERSED; }
+    $if (llf_prefix(name, len, "llvm.sshl.sat.i")) { wr(signed_out, 0, 1); $ret LLN_SHIFT_SATURATING; }
+    $if (llf_prefix(name, len, "llvm.ushl.sat.i")) { $ret LLN_SHIFT_SATURATING; }
     $if (llf_prefix(name, len, "llvm.fshl.i")) { $ret LLN_FUNNEL_LEFT; }
     $if (llf_prefix(name, len, "llvm.fshr.i")) { $ret LLN_FUNNEL_RIGHT; }
     $if (llf_prefix(name, len, "llvm.sadd.with.overflow.i")) { wr(signed_out, 0, 1); $ret LLN_ADD_OVERFLOW; }
@@ -115,9 +121,10 @@ $fn: llf_checked(ptr f, int64 kind, int64 signed_form, int64 ty, int64 width, in
     wr(out, 0, leaves);
     $ret result;
 }
-# addition or subtraction that stops at the end of the range
+# addition, subtraction or left shift that stops at the end of the range
 $fn: llf_saturating(ptr f, int64 kind, int64 signed_form, int64 ty, int64 width, int64 odd, int64 a, int64 b) -> int64 {
     $var: int64 end <- 0;
+    $var: bool upward <- kind != LLN_SUB_SATURATING;
     $if (signed_form == 1) {
         # a signed result that leaves the range does so on the side of the first operand
         $var: int64 most <- 0x7FFFFFFFFFFFFFFF >&s (64 - width);
@@ -125,8 +132,19 @@ $fn: llf_saturating(ptr f, int64 kind, int64 signed_form, int64 ty, int64 width,
         $var: int64 low <- em_const(f, ty, 0 - most - 1);
         $var: int64 below <- em_cmp(f, VO_LT, T_I64, llf_extended(f, ty, odd, 1, a), em_const(f, T_I64, 0));
         end <- em_choose(f, ty, below, low, high);
-    } $else $if (kind == LLN_ADD_SATURATING) { end <- llf_narrow(f, ty, odd, em_const(f, ty, 0 - 1)); }
+    } $else $if (upward) { end <- llf_narrow(f, ty, odd, em_const(f, ty, 0 - 1)); }
     $else { end <- em_const(f, ty, 0); }
+    $if (kind == LLN_SHIFT_SATURATING) {
+        # the shift leaves the range when shifting back does not give the value (an amount of the width or more is poison in the source)
+        $var: int64 x <- llf_extended(f, ty, odd, signed_form, a);
+        $var: int64 amount <- llf_extended(f, ty, odd, 0, b);
+        $var: int64 shifted <- llf_shortened(f, ty, odd, T_I64, em_def(f, VO_SHL, T_I64, x, amount, 0));
+        $var: int64 back <- llf_extended(f, ty, odd, signed_form, shifted);
+        $if (signed_form == 1) { back <- em_def(f, VO_SHR, T_I64, back, amount, 0); }
+        $else { back <- em_cast(f, T_I64, T_U64, llf_both(f, VO_SHR, em_cast(f, T_U64, T_I64, back), em_cast(f, T_U64, T_I64, amount))); }
+        $var: int64 lost <- em_cmp(f, VO_NE, T_I64, back, x);
+        $ret em_choose(f, ty, lost, end, shifted);
+    }
     $var: int64 checked <- LLN_ADD_OVERFLOW;
     $if (kind == LLN_SUB_SATURATING) { checked <- LLN_SUB_OVERFLOW; }
     $var: ptr out <- arena_alloc(em_cx(f), 8);
@@ -166,6 +184,21 @@ $fn: llf_bytes_reversed(ptr f, int64 width, int64 v) -> int64 {
     }
     $ret r;
 }
+# neighbouring bits, pairs and halves of bytes change places, then the eight bytes do; the width is at the top afterwards
+$fn: llf_bits_reversed(ptr f, int64 width, int64 v) -> int64 {
+    $var: int64 by <- 1;
+    $var: int64 mask <- 0x5555555555555555;
+    $while (by < 8) {
+        $var: int64 chosen <- llf_word(f, mask);
+        $var: int64 down <- llf_both(f, VO_AND, llf_right(f, v, by), chosen);
+        v <- llf_both(f, VO_OR, down, llf_both(f, VO_SHL, llf_both(f, VO_AND, v, chosen), llf_word(f, by)));
+        $if (by == 1) { mask <- 0x3333333333333333; } $else { mask <- 0x0F0F0F0F0F0F0F0F; }
+        by <- by * 2;
+    }
+    v <- llf_bytes_reversed(f, 64, v);
+    $if (width == 64) { $ret v; }
+    $ret llf_right(f, v, 64 - width);
+}
 # the pair (a, b) shifted by the amount modulo the width: left keeps the upper half, right the lower one
 $fn: llf_funnel(ptr f, bool left, int64 width, int64 a, int64 b, int64 amount) -> int64 {
     $var: int64 by <- llf_both(f, VO_REM, amount, llf_word(f, width));
@@ -174,6 +207,30 @@ $fn: llf_funnel(ptr f, bool left, int64 width, int64 a, int64 b, int64 amount) -
     # the other half is moved in two steps: one of them alone would be a shift by the whole width
     $if (left) { $ret llf_both(f, VO_OR, llf_both(f, VO_SHL, a, by), llf_both(f, VO_SHR, llf_both(f, VO_SHR, b, one), rest)); }
     $ret llf_both(f, VO_OR, llf_both(f, VO_SHL, llf_both(f, VO_SHL, a, one), rest), llf_both(f, VO_SHR, b, by));
+}
+
+# ---- odd widths in memory ----
+# an integer of an odd width is stored in as few bytes as hold it (the bits above the width are zero when written, ignored when read), so it
+# is read and written byte for byte, whatever the alignment
+$fn: llf_odd_load(ptr f, int64 ty, int64 width, int64 at) -> int64 {
+    $var: int64 r <- llf_word(f, 0);
+    $var: int64 i <- 0;
+    $while (i < (width + 7) // 8) {
+        $var: int64 place <- llf_place_of(f, at, i);
+        $var: int64 byte <- em_cast(f, T_U64, T_U8, em_def(f, VO_LOAD, T_U8, place, 0, 0));
+        r <- llf_both(f, VO_OR, r, llf_both(f, VO_SHL, byte, llf_word(f, 8 * i)));
+        i <- i + 1;
+    }
+    $ret llf_shortened(f, ty, width, T_U64, r);
+}
+$fn: llf_odd_store(ptr f, int64 ty, int64 width, int64 at, int64 v) -> void {
+    $var: int64 x <- llf_unsigned_word(f, ty, width, v);
+    $var: int64 i <- 0;
+    $while (i < (width + 7) // 8) {
+        $var: int64 byte <- em_cast(f, T_U8, T_U64, llf_right(f, x, 8 * i));
+        em_emit(f, VO_STORE, T_U8, llf_place_of(f, at, i), byte, 0);
+        i <- i + 1;
+    }
 }
 
 # the member types of the result of an overflow intrinsic: the integer and one bit
@@ -199,7 +256,7 @@ $fn: llf_integer_intrinsic(ptr f, int64 kind, int64 signed_form, int64 off, int6
     # the number of arguments, and how many of them are values of the type (the others are flags)
     $var: int64 want <- 2;
     $var: int64 values <- 2;
-    $if (kind == LLN_ONES || kind == LLN_BYTES_REVERSED) { want <- 1; values <- 1; }
+    $if (kind == LLN_ONES || kind == LLN_BYTES_REVERSED || kind == LLN_BITS_REVERSED) { want <- 1; values <- 1; }
     $if (kind == LLN_LEADING_ZEROS || kind == LLN_TRAILING_ZEROS) { values <- 1; }
     $if (kind == LLN_FUNNEL_LEFT || kind == LLN_FUNNEL_RIGHT) { want <- 3; values <- 3; }
     llf_arity(f, n, want);
@@ -220,12 +277,13 @@ $fn: llf_integer_intrinsic(ptr f, int64 kind, int64 signed_form, int64 off, int6
         llf_put_value(f, LY_ID_I1, llf_place_of(f, object, llt_member_offset(m, rett, 1, off)), rd(out, 0), off);
         $ret object;
     }
-    $if (kind == LLN_ADD_SATURATING || kind == LLN_SUB_SATURATING) { $ret llf_saturating(f, kind, signed_form, ty, width, odd, a, b); }
+    $if (kind == LLN_ADD_SATURATING || kind == LLN_SUB_SATURATING || kind == LLN_SHIFT_SATURATING) { $ret llf_saturating(f, kind, signed_form, ty, width, odd, a, b); }
     $var: int64 x <- llf_unsigned_word(f, ty, odd, a);
     $var: int64 r <- 0;
     $if (kind == LLN_ONES) { r <- llf_ones(f, x); }
     $else $if (kind == LLN_LEADING_ZEROS) { r <- llf_leading_zeros(f, width, x); }
     $else $if (kind == LLN_TRAILING_ZEROS) { r <- llf_trailing_zeros(f, width, x); }
+    $else $if (kind == LLN_BITS_REVERSED) { r <- llf_bits_reversed(f, width, x); }
     $else $if (kind == LLN_BYTES_REVERSED) {
         $if (width != 16 && width != 32 && width != 64) { llv_error(l, LE_TYPE, "a byte order reversal of this width, near"); }
         r <- llf_bytes_reversed(f, width, x);

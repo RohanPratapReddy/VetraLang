@@ -89,6 +89,38 @@ $fn: cs_system_call(ptr e, int64 dst, int64 count, int64 number) -> void {
     cs_line(e, ");");
 }
 $fn: cs_label(ptr e, int64 n) -> void { cs_sn(e, "L", n, ""); }
+# an object of the access width at the address in argument 0, followed by the text
+$fn: cs_atomic_place(ptr e, int64 bytes, ptr then) -> void {
+    cs_sn(e, "(vx_s", bytes, " *)");
+    cs_t(e, rd(rd(e, CS_ARGS) as ptr, 0));
+    cs_s(e, then);
+}
+# the operations 1 load, 2 store, 3 fetch and add, 4 exchange, 5 compare and exchange (gives the value found), 6 full barrier, 7 time stamp
+# counter, 8 spin hint, all sequentially consistent as the back end's; the 128 bit forms are refused
+$fn: cs_atomic(ptr e, int64 ty, int64 dst, int64 count, int64 kind) -> void {
+    $if (kind < 1 || kind > 8) { cs_refuse(e, "a 128 bit atomic operation has no rule in the C emitter yet"); }
+    $var: int64 want <- 2;
+    $if (kind == 1) { want <- 1; } $else $if (kind == 5) { want <- 3; } $else $if (kind > 5) { want <- 0; }
+    $if (count != want) { cs_invalid(e, "an atomic operation with another number of arguments"); }
+    $var: int64 bytes <- 4;
+    $if (ty == T_U64) { bytes <- 8; }
+    $var: ptr args <- rd(e, CS_ARGS) as ptr;
+    $if (kind == 6) { cs_line(e, "  __atomic_thread_fence(__ATOMIC_SEQ_CST);"); $ret; }
+    $if (kind == 8) { cs_line(e, "  __builtin_ia32_pause();"); $ret; }
+    $if (kind == 7) { cs_def(e, dst); cs_line(e, "__builtin_ia32_rdtsc();"); $ret; }
+    $if (kind == 2) {
+        cs_s(e, "  __atomic_store_n("); cs_atomic_place(e, bytes, ", "); cs_t(e, rd(args, 8)); cs_line(e, ", __ATOMIC_SEQ_CST);");
+        $ret;
+    }
+    cs_def(e, dst);
+    $if (kind == 1) { cs_s(e, "__atomic_load_n("); cs_atomic_place(e, bytes, ", __ATOMIC_SEQ_CST);\n"); $ret; }
+    $if (kind == 5) {
+        cs_sn(e, "vx_exchange_if", bytes, "("); cs_t(e, rd(args, 0)); cs_s(e, ", "); cs_t(e, rd(args, 8)); cs_s(e, ", "); cs_t(e, rd(args, 16)); cs_line(e, ");");
+        $ret;
+    }
+    $if (kind == 3) { cs_s(e, "__atomic_fetch_add("); } $else { cs_s(e, "__atomic_exchange_n("); }
+    cs_atomic_place(e, bytes, ", "); cs_t(e, rd(args, 8)); cs_line(e, ", __ATOMIC_SEQ_CST);");
+}
 $fn: cs_instruction(ptr e, ptr r, int64 slots, int64 room) -> void {
     $var: ptr cx <- cs_cx(e);
     $var: int64 op <- rd(r, 0);
@@ -233,7 +265,7 @@ $fn: cs_instruction(ptr e, ptr r, int64 slots, int64 room) -> void {
         cs_floating(e, ty, a); cs_line(e, "));");
         $ret;
     }
-    $if (op == VO_ATOMIC) { cs_refuse(e, "an atomic operation has no rule in the C emitter yet"); }
+    $if (op == VO_ATOMIC) { cs_atomic(e, ty, dst, b, imm); $ret; }
     $if (op == VO_SIMD || op == VO_SIMDMASK) { cs_refuse(e, "a vector operation has no rule in the C emitter yet"); }
     $if (op == VO_TRY || op == VO_TRYEND || op == VO_THROW || op == VO_CATCH || op == VO_LAND || op == VO_JUMPREC) { cs_refuse(e, "exception handling has no rule in the C emitter yet"); }
     cs_refuse(e, "an operation of the intermediate form has no rule in the C emitter");

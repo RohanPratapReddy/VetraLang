@@ -251,6 +251,7 @@ VF-46 and the device tree bound are fixed (191e4a654); the pass sees nothing els
 - Pass of 2026-12-04: VF-28 fixed (`mktemp -d`); LLVM IR odd integer widths (as values) and `llvm.trap`. The compiler's translation writer items are not done.
 - Following pass of 2026-12-04: LLVM IR aggregate values and under aligned accesses; every compiled LLVM sample is now lowered.
 - Later pass of 2026-12-04: integer `/` migrated to `//` in the translation sources (non-negative operands); LLVM IR aggregate parameters, merges and selections, overflow and saturating arithmetic, bit counting, byte reversal and funnel shifts.
+- Next pass of 2026-12-04: LLVM IR odd integer widths in memory, `bitreverse`, saturating left shifts; atomic operations (not the 128 bit ones) in the C emitter; no unary operator of the translation sources meets `as` without parentheses (text search, nothing to change).
 
 ### T: development tools (`development-tools.md`)
 - Following pass of 2026-12-04 (57fe79a4b, ca8a06092, 348e8868a): integer `//` in the tools and their tests (every tool checks clean with `--integer-slash`); `vlint --fix` for legacy spellings; `vtest --doc`. Open: HTML documents and `vetradoc --test`, block YAML manifests, `$mk_verify`, `$vetrac_version`, benchmarks, fuzzing, coverage; the command line forwards neither `lint --fix` nor `test --doc`.

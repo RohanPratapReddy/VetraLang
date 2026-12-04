@@ -93,7 +93,7 @@ The input is the textual MIR that `rustc` prints with `-C panic=abort`; the comp
 | :--- | :--- |
 | Module: `source_filename`, x86-64 Linux triple, the one data layout string | supported; any other target or layout refused |
 | Integer types `i1 i8 i16 i32 i64`, `float`, `double`, `ptr` (address space 0) | supported |
-| Other integer widths from 2 to 63 bits | supported as values (held sign extended in the next machine type) and as members of aggregates, laid out in the next machine width; refused as a load, store, allocation, address step or global of their own, in the signature of a function visible outside the module and as the result of a floating conversion |
+| Other integer widths from 2 to 63 bits | supported as values (held sign extended in the next machine type) and in memory (laid out in the next machine width; a load or store moves the fewest bytes that hold the width, with zeros above it); refused in the signature of a function visible outside the module and as the result of a floating conversion |
 | Integer widths above 64 bits, other floating formats, vectors, other address spaces | refused |
 | Arrays, structures, packed structures, named types | supported in memory, in address computation and as values |
 | Aggregate values: `load`, `store`, `extractvalue`, `insertvalue`, constants, `phi`, `select`, parameters and results of direct and indirect calls | supported: a value is an object of the frame, an argument is copied by the callee, a result is written into an object of the caller; refused as parameter or result of a function visible outside the module, and as the result of an intrinsic other than the overflow checks |
@@ -114,7 +114,7 @@ The input is the textual MIR that `rustc` prints with `-C panic=abort`; the comp
 | `invoke`, `landingpad`, `resume`, funclets, `indirectbr`, `callbr`, `va_arg`, `cmpxchg`, `atomicrmw`, `fence`, `addrspacecast` | refused |
 | Intrinsics: `lifetime.*`, `dbg.*`, `assume`, `donothing`, noalias scope (dropped); `expect*`, `smax smin umax umin abs`, `sqrt` f32/f64, `fmuladd` f32/f64 (not fused), `memcpy`, `memmove` and `memset` with any 32 or 64 bit length (a short constant length is written out or uses the block operation of the intermediate form, every other one is a byte loop; a move runs downwards when the destination lies above the source) | supported; volatile refused |
 | `llvm.trap` | the program sends itself the signal of an illegal instruction (status 132 as native) |
-| `{s,u}{add,sub,mul}.with.overflow`, `{s,u}{add,sub}.sat`, `ctpop`, `ctlz`, `cttz`, `bswap` (16, 32, 64), `fshl`, `fshr`, on integers of 2 to 64 bits | supported, built from ordinary operations (`llvm_ir/intrinsics.vtra`); saturating shifts and multiplications, `bitreverse` and the vector forms refused |
+| `{s,u}{add,sub,mul}.with.overflow`, `{s,u}{add,sub,shl}.sat`, `ctpop`, `ctlz`, `cttz`, `bitreverse`, `bswap` (16, 32, 64), `fshl`, `fshr`, on integers of 2 to 64 bits | supported, built from ordinary operations (`llvm_ir/intrinsics.vtra`); fixed point multiplications and divisions and the vector forms refused |
 | Every other intrinsic, `llvm.debugtrap` and `llvm.fma` included | refused |
 | `byval` arguments | supported: the caller copies the object (up to 262144 bytes) into its frame; a direct call must agree with the definition; `byref`, `preallocated`, `inalloca` refused |
 | Parameter and function attributes | closed list of ignorable ones; `strictfp`, `naked`, `returns_twice`, unknown ones refused |
@@ -133,7 +133,8 @@ The container is verified by the compiler's core verifier, every function is bro
 | :--- | :--- |
 | Integer, floating, memory, branch, call (direct and through pointers) and system call operations; pool, data image and their relocations; the program entry | emitted |
 | Containers without the portable core sections | refused |
-| Atomics, vector operations, exception handling (which `defer`, drops and routines of the compiler use) | refused by name |
+| Atomic load, store, add, exchange, compare and exchange of 32 and 64 bits, full barrier, time stamp counter, spin hint | emitted as the compiler built-ins of C, sequentially consistent; checked in one thread only (the emitter refuses thread creation) |
+| 128 bit atomics, vector operations, exception handling (which `defer`, drops and routines of the compiler use) | refused (the programs with 128 bit atomics have no core sections) |
 | Foreign functions and assembly bodies; system calls that create a process or thread or change state of the C runtime | refused by name |
 | Other target languages; structured control flow, names, DCVBF aided forms and the emission tables of engine Part 25 | not started: the output is `goto` code over numbered temporaries |
 
@@ -151,11 +152,11 @@ Compiler used: a private copy of the stable build, which compiled the compiler s
 | :--- | :--- | :--- |
 | `c_accepted`, `c_refused` | 14 and 25 checks passed | C samples: status as native, recovery byte for byte; refused sources, damaged and foreign trees |
 | `cpp_accepted`, `cpp_refused` | 2 and 11 passed | two C++ samples, eleven refused sources |
-| `llvm_accepted`, `llvm_refused` | 40 and 31 passed | modules at `-O0`, `-Os`, `-O3` from the C samples plus hand written modules (odd widths, `llvm.trap`, aggregate values and their parameters, merges and selections, under aligned accesses, integer intrinsics), recovery, refused languages; refused modules. Every recorded sample is lowered. Modules printed by clang from a sample of the integer built-ins at three levels were also lowered and matched the native status, in scratch only (not recorded) |
+| `llvm_accepted`, `llvm_refused` | 41 and 31 passed | modules at `-O0`, `-Os`, `-O3` from the C samples plus hand written modules (odd widths as values and in memory, `llvm.trap`, aggregate values and their parameters, merges and selections, under aligned accesses, integer intrinsics), recovery, refused languages; refused modules. Every recorded sample is lowered. Modules printed by clang from samples of the integer built-ins and of bit fields at three levels were also lowered and matched the native status, in scratch only (not recorded) |
 | `java_accepted`, `java_refused` | 6 and 11 passed | three classes against the recorded behaviour of `java`, recovery refused; ten refused classes, 300 damaged class files without a crash |
 | `rust_accepted`, `rust_refused` | 8 and 9 passed | four programs (two abort on a failed check), recovery; eight refused dumps, 300 damaged dumps without a crash |
 | `emit_samples` | 33 passed | emitted C of the accepted C, C++, Java and Rust samples at `-O0` and `-O2` against the back end; 200 damaged modules without a crash |
-| `emit_programs_*` (seven files) | 418 passed, 18 refused by name (printed, not failures) | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
+| `emit_programs_*` (seven files) | 412 passed, 17 refused by name (printed, not failures; the set of programs is the compiler's and changes) | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
 
 The router library was compiled with the same compiler and its smoke test returned true (an earlier pass).
 
@@ -177,10 +178,10 @@ Damaged inputs that were still accepted were not judged for meaning.
 ## Resume list
 
 1. Go (Vetra reader and checker), JavaScript and TypeScript (Vetra reader and runtime model), Python (provider and runtime model), Ruby (reader; no toolchain here): all refused by the program today.
-2. VBF to source: C only. Open: atomics, exception handling, vectors, foreign functions in the C emitter; other targets; structured output; the emission tables of engine Part 25.
+2. VBF to source: C only. Open: exception handling, vectors, 128 bit atomics, foreign functions in the C emitter; other targets; structured output; the emission tables of engine Part 25.
 3. Rust: structures and tuples across calls, arrays with bounds checks, references, enumerations and `match` on them; generics need either substitution or the exporter of the full profile.
 4. Java: arrays, objects and fields, virtual calls, exceptions, strings; a collector decision comes first.
 5. C and C++: methods, constructors and destructors, base classes, templates (the tree holds instantiations), variadic functions, `new` and `delete`; the rest of the C diagnostics band; source maps; external calls after the compiler writes foreign imports.
-6. LLVM IR: odd integer widths in memory, widths above 64 bits, the remaining intrinsics (saturating shifts and multiplications, `bitreverse`, `fma`), atomics, source maps.
+6. LLVM IR: widths above 64 bits, the remaining intrinsics (fixed point arithmetic, `fma`), atomics, source maps.
 7. Word form: section, type, constant, data and entity words; a decoder that rebuilds the byte form and compares.
 8. Registry rows and compiler changes: Sections 8 and 9 of the scheme page.

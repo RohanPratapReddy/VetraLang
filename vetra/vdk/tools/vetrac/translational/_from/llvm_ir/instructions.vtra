@@ -263,6 +263,11 @@ $fn: llf_load(ptr f, ptr out_type) -> int64 {
     $var: int64 ty <- llt_mach(m, t, off);
     llv_expect_punct(l, 44);
     $var: int64 p <- llf_pointer_operand(f);
+    $if (llt_odd(m, t) != 0) {
+        llf_alignment(f, llt_align(m, t, off));
+        wr(out_type, 0, t);
+        $ret llf_odd_load(f, ty, llt_odd(m, t), p);
+    }
     # an under aligned object is moved byte for byte into an aligned one and read there
     $if (llf_alignment(f, llt_align(m, t, off))) { p <- llf_taken(f, t, p, off); }
     wr(out_type, 0, t);
@@ -289,6 +294,7 @@ $fn: llf_store(ptr f) -> void {
     llv_expect_punct(l, 44);
     $var: int64 p <- llf_pointer_operand(f);
     $var: bool under <- llf_alignment(f, llt_align(m, t, off));
+    $if (llt_odd(m, t) != 0) { llf_odd_store(f, ty, llt_odd(m, t), p, v); $ret; }
     $if (ty == T_BOOL) { v <- em_cast(f, T_U8, T_BOOL, v); ty <- T_U8; }
     # an under aligned object is written in an aligned one and moved there byte for byte
     $var: int64 target <- p;
