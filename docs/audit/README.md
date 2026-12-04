@@ -11,6 +11,7 @@ name matches) and have not been recounted. **The libraries are not complete and 
 | [translational-lowering.md](translational-lowering.md) | lowering of other languages into VBF and DCVBF: coverage and resume list |
 | [docs-and-data.md](docs-and-data.md) | design documents, ledger, math workbooks, work that is not in git |
 | [syscall-common-operations.md](syscall-common-operations.md) | system calls that do the same job across Linux, the BSD family, macOS and Windows NT, with kernel neutral names |
+| [library-plan.md](library-plan.md) | plan for all libraries: one operating system layer with Vetra above it, flush at exit, phases and decisions |
 | [next-steps.md](next-steps.md) | ordered plan and open decisions |
 | [minimal-systems-compiler.md](minimal-systems-compiler.md) | `mvc`: state, limits, gaps for the engines, verification, resume list |
 | [notes/](notes/) | raw progress notes and the missing-name list, as written by the builders (dated snapshots) |
