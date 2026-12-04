@@ -22,8 +22,9 @@ $const: uint64 WASI_MAX_RANDOM <- 65536;
 $const: uint64 WASI_MAX_STRINGS <- 4096;
 $const: uint64 WASI_MAX_OUTPUT <- 16777216;
 
-# deterministic: the realtime clock reads fixed_unix_ns, the monotonic clock counts the calls made to it, and random bytes are SHA-256 over the seed and a
-# counter (the document names a ChaCha20 stream). Otherwise both come from the kernel.
+# By default the clocks and the random bytes come from the kernel. A host that wants runs to repeat sets deterministic itself: then the realtime clock reads
+# fixed_unix_ns, the monotonic clock counts the calls made to it, and random bytes are SHA-256 over random_seed and a counter (the document names a ChaCha20
+# stream). Those bytes can be computed by anyone who knows the seed and must never become keys.
 $struct: WasiConfig {
     $list[str] args;
     $list[str] env;
@@ -52,7 +53,7 @@ $struct: WasiReply {
 }
 
 $fn: WasiConfig_default() -> WasiConfig {
-    $ret WasiConfig { args: [], env: [], stdin: [], deterministic: true, fixed_unix_ns: 0, random_seed: 0, max_output: 65536 };
+    $ret WasiConfig { args: [], env: [], stdin: [], deterministic: false, fixed_unix_ns: 0, random_seed: 0, max_output: 65536 };
 }
 
 $fn: wasi_strings_valid(list: &$list[str], pairs: bool) -> bool {

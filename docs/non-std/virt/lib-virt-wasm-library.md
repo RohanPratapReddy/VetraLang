@@ -202,7 +202,7 @@ $struct: WasiConfig {
     string stderr_sink;
     bool allow_network;                 # false: all sock_*/wasi:sockets calls fail with ERR_VIRT_WASM_WASI_CAPABILITY_DENIED
     $list[string] allowed_hosts;        # "host:port" allowlist for outbound connections when allow_network
-    bool deterministic;                 # fixed clocks (monotonic starts at 0, realtime = fixed_unix_ns) and seeded random_get
+    bool deterministic;                 # off by default; switched on explicitly: fixed clocks (monotonic starts at 0, realtime = fixed_unix_ns) and seeded, predictable random_get
     u64 fixed_unix_ns;
     u64 random_seed;
     bool inherit_env;
