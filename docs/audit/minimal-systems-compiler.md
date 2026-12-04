@@ -252,6 +252,38 @@ After the lookups and regex pass:
 * Math engines still use `str`. The ones tried with the new lookups compile under `compl` (`ntt`, `ode`, `integral`);
   `calculus/grad/cn.vtra` fails on `str` methods that `compl` does not know.
 
+### Non-math engines in the form `mvc` builds (pass 6, 2026-12-04)
+
+`distributed`, `swarm_dcompute`, `system_mesh`, `agent_orch`, `agent_graph`, `database` and `tensor` are rewritten in place: no
+other tracked file imported them. Free functions over structures in storage of the caller, status values in place of `Result`
+and `Option`, fixed capacities (stated in each `types.vtra` or beside the structure; what would pass one is refused). All seven
+build into one program with `mvc` and with `compl`; `agent_graph` and `tensor` need `--float=scalar` under `mvc`. Tests:
+`tests/vdk/engines/<package>/mvc/` (not committed).
+
+Copies made because `mvc` cannot read the shared unit: the lease transition table (`stdlib/loom/sysdgn/dcompute` uses slices), a
+CRC32C step (`_base/crypto/non_crypto_hash`) and a sorted key array in place of the generic `BPlusTree`. `tensor` uses the
+elementary functions and the Jacobi solver of `engines/math/plain`, so its matrices are at most 4096 elements and eigenvalues
+are of side 64 at most.
+
+Not rewritten: `cache`, `network`, `testing`, `compilation`, `compression`, `dsa`, `security` (each depends on a `vlib` unit
+that uses lists, generics or `Result`), `pipe` and the old surface of `re`.
+
+`pipe` and old `re`: the missing `$stdlib` modules are only the first failure. With those import lines removed and the
+`$if:` and `$while:` forms parenthesized in a scratch copy, `compl` still refuses both parsers (`str` methods, `match` on other
+than integers, `/` between integers, slices), and `re` also refuses through `_base/container/stmac` (borrow conflicts). Neither
+becomes buildable without a replacement backend as `engines/re/linear` is for matching; the import lines are unchanged.
+
+Gaps met, as minimal cases (`mvc` not edited):
+
+| Case | `mvc` says | `compl` | Needed by |
+| :--- | :--- | :--- | :--- |
+| `$fn: first(b: &[uint8]) -> uint8 { $ret b[0]; }` | `expected_type` (no slices) | accepts | `stdlib/loom/sysdgn/dcompute` |
+| `$import: ./other::{ helper };` | `unsupported_construct`: this import form | accepts | every `vlib` unit imported selectively |
+| `$fn: set(a: &mut Arr[uint8:4]) -> void { a[0] <- 1; }` | `aggregate_value` (an array is not indexed through a reference; wrap it in a `$struct`) | accepts | code that passes a bare array |
+
+The other way round: `&s.field[0] as ptr` is accepted by `mvc` and refused by `compl` ("pointers convert only to and from 64-bit
+integers").
+
 ### Math in the new form: measurement (2026-12-04, owner decision: rewrite without `str`, lists, `Result`, `Option`, `$impl`)
 
 Written beside the old code, built by `mvc` and `compl`, which keeps the old engines working until they switch:

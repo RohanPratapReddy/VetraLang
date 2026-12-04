@@ -59,6 +59,10 @@ The fourteen packages added by f83282bf (all rows but `pipe` and `re`) went from
 4,055 lines. Supporting changes in `vlib`: `_base/encoding/cache_policies` (S3-FIFO, ARC, W-TinyLFU), copy on write in the
 paged block table of `cache_store`, and `HierarchicalTimerWheel` rewritten as a cascading wheel.
 
+Since 2026-12-04 `distributed`, `swarm_dcompute`, `system_mesh`, `agent_orch`, `agent_graph`, `database` and `tensor` are in
+the form `mvc` builds, with fixed capacities; their line counts above are from before (`minimal-systems-compiler.md`,
+"Non-math engines in the form `mvc` builds").
+
 A script resolved all 7,827 relative `$import` paths under `vetra` and `tests`: none is unresolved. Resolution of paths and
 names is not a type check.
 
