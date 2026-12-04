@@ -5,6 +5,7 @@
 # state counts panics, runs the hook, and detects a panic inside the hook or while unwinding.
 $import: ./enums;
 $import: ./core;
+$import: ./process_end;
 
 # ---- DeferStack ($defer, $defer_on_ok, $defer_on_err, $defer_on_exit) ------------------------------------------------------------------------
 
@@ -93,11 +94,23 @@ $static: uint64 errs_at_exit_count;
 $static: Arr[$fn():32] errs_quick_exit_table;
 $static: uint64 errs_quick_exit_count;
 
-# at_exit(handler) -> status (capacity 32, ERR_ERRORS_CHAIN_TOO_DEEP when full)
+# set while the handlers wait for the end of the process
+$static: bool errs_end_armed;
+
+$fn:"errs_run_at_end"() {
+    errs_end_armed <- false;
+    at_exit_run();
+    $ret;
+}
+
+# at_exit(handler) -> status (capacity 32, ERR_ERRORS_CHAIN_TOO_DEEP when full or when the runtime takes no more hooks). The handlers run when main
+# returns and in exit_process, newest first; not after quick_exit_process, abort, a panic or a trap.
 $fn:"at_exit"($fn() handler) -> int64 {
     $if (errs_at_exit_count >= AT_EXIT_CAPACITY) {
         $ret ERRS_E_CHAIN_TOO_DEEP;
     }
+    $if (!errs_end_armed) { errs_end_armed <- errs_end_hook(errs_run_at_end); }
+    $if (!errs_end_armed) { $ret ERRS_E_CHAIN_TOO_DEEP; }
     errs_at_exit_table[errs_at_exit_count] <- handler;
     errs_at_exit_count += 1;
     $ret ERRS_OK;
@@ -133,10 +146,11 @@ $fn:"quick_exit_run"() -> uint64 {
     $ret n;
 }
 
-# exit_process(status): runs the registered at-exit handlers (LIFO), then ends the process with status truncated to 0..255
+# exit_process(status): runs the registered at-exit handlers (LIFO) and the other end of process work (buffered output), then ends the process with
+# status truncated to 0..255
 $fn:"exit_process"(int32 status) {
     at_exit_run();
-    $sys_exit((status as int64) & 0xFF);
+    process_exit((status as int64) & 0xFF);
     $ret;
 }
 

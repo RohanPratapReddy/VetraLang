@@ -1,5 +1,6 @@
 $lang: 6;
-# process.vtra : program termination, assertions, signals and the locale of doc sections 3.2 and 3.4 over the one intrinsic that ends a process ($sys_exit).
+# process.vtra : program termination, assertions, signals and the locale of doc sections 3.2 and 3.4. c_exit ends through the runtime's process_exit, so
+# buffered output is written; c_quick_exit, c_abort and c_raise end with the raw call. The c_atexit hooks also run when main returns.
 #   c_atexit($fn() hook) -> int64, c_at_quick_exit($fn() hook) -> int64     0, or 0 - 12 (ENOMEM) when the 32 slots of the kind are used (C11: at least 32)
 #   c_exit(int32 code) -> never returns   runs the c_atexit hooks last registered first (a hook that registers one makes it run next), then ends the
 #   c_quick_exit(int32 code)              runs only the c_at_quick_exit hooks, then ends the process
@@ -21,10 +22,31 @@ $static: Arr[$fn(int32):65] clib_handlers;
 $static: Arr[uint8:65] clib_handler_set;
 $static: uint64 clib_locale_utf8;
 
+# set while the c_atexit hooks wait for the end of the process
+$static: bool clib_end_armed;
+
+$fn:"clib_run_exit_hooks"() {
+    $var: $fn() hook <- clib_exit_hooks[0];
+    $while (clib_exit_count > 0) {
+        clib_exit_count -= 1;
+        hook <- clib_exit_hooks[clib_exit_count];
+        hook();
+    }
+    $ret;
+}
+
+$fn:"clib_run_at_end"() {
+    clib_end_armed <- false;
+    clib_run_exit_hooks();
+    $ret;
+}
+
 $fn:"c_atexit"($fn() hook) -> int64 {
     $if (clib_exit_count >= CLIB_HOOK_MAX) {
         $ret 0 - 12;
     }
+    $if (!clib_end_armed) { clib_end_armed <- at_exit(clib_run_at_end); }
+    $if (!clib_end_armed) { $ret 0 - 12; }
     clib_exit_hooks[clib_exit_count] <- hook;
     clib_exit_count += 1;
     $ret 0;
@@ -40,13 +62,8 @@ $fn:"c_at_quick_exit"($fn() hook) -> int64 {
 }
 
 $fn:"c_exit"(int32 code) {
-    $var: $fn() hook <- clib_exit_hooks[0];
-    $while (clib_exit_count > 0) {
-        clib_exit_count -= 1;
-        hook <- clib_exit_hooks[clib_exit_count];
-        hook();
-    }
-    $sys_exit(code as int64);
+    clib_run_exit_hooks();
+    process_exit(code as int64);
     $ret;
 }
 

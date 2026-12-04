@@ -179,8 +179,12 @@ $fn:"host_process_is_alive"(uint64 pid, uint64 start_ticks) -> bool {
     $if (proc_host_start_ticks(pid, &t) != 0) { $ret false; }
     $ret start_ticks == 0 || start_ticks == t;
 }
-# exit_group: the process ends at once with code & 255 (no unwinding is done here: the caller flushes what it owns first)
-$fn:"process_info_api_exit"(int64 code) -> int64 { $ret proc_sys_exit_now(code & 255); }
+# the process ends with code & 255 after the end of process work (buffered output, registered hooks). No unwinding is done here. A forked child that
+# must not run what it inherited from its parent uses proc_sys_exit_now.
+$fn:"process_info_api_exit"(int64 code) -> int64 {
+    process_exit(code & 255);
+    $ret code;
+}
 # abort: the default action of SIGABRT (the handler is reset first) ends the process by the signal
 $fn:"process_info_api_abort"() -> int64 {
     $var: Arr[uint64:4] act;

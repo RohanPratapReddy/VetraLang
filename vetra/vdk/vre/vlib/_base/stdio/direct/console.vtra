@@ -3,8 +3,13 @@ $lang: 6;
 # readers, the printf family over the typed argument pack of strings_format (doc 2.3, 8.8, 9), and the terminal queries.
 #
 # stdout is LineBuffered (64 KiB) on a terminal and BlockBuffered otherwise (chosen at the first use through ioctl TCGETS, doc 9.3; io_set_buffer_mode picks the mode explicitly) and stderr Unbuffered.
-# Reading stdin while it is tied flushes stdout first (doc 8.2). Nothing is flushed at process end yet: a program that
-# writes through these streams has to call io_flush_all() before main returns or the process exits, or what is still buffered is lost.
+# Reading stdin while it is tied flushes stdout first (doc 8.2).
+# The first write that leaves bytes in a buffer registers an end of process hook, so both streams are written out when main returns and in process_exit (the
+# library exit functions go through it); a program calls nothing. A flush that fails there is reported in one line on standard error and the process ends with
+# status 120. Nothing runs after a panic, a trap, a signal or a raw $sys_exit: what is buffered then is lost, because the buffers cannot be trusted after a
+# crash. Standard error is unbuffered by default and a terminal's stdout is written at each line feed, so those are already out; a program that must not lose
+# redirected output across a crash flushes, or picks line or no buffering. A fork copies pending bytes: flush before forking.
+# Only these two streams are finished at exit: a BufWriter, CFile or OStream lives in the caller's storage, which may be gone by then; close or flush it.
 # The names of the design page (print, println, flush and relatives) are in printing.vtra.
 #   io_print(str s) -> int64, io_println(str s) -> int64, io_eprint(str s) -> int64, io_eprintln(str s) -> int64, io_print_u64(uint64 v) -> int64, io_print_i64(int64 v) -> int64
 #   io_puts(str s) -> int64 (adds the line feed), io_putchar(uint64 byte) -> int64, io_write_stream(int64 fd, str data) -> int64
@@ -83,6 +88,36 @@ $fn:"io_pending"(int64 fd) -> uint64 {
     $ret 0;
 }
 
+# the end of process hook: writes out what both buffers still hold. A write after it (from a hook that runs later) registers it again.
+$static: bool io_exit_hooked <- false;
+
+$fn:"io_exit_flush"() {
+    $var: uint64 out_left <- io_out_len;
+    $var: uint64 err_left <- io_err_len;
+    $var: bool lost <- false;
+    io_exit_hooked <- false;
+    $if (out_left > 0) {
+        $if (io_write_all(1, io_out_buf[0:out_left]) < 0) { lost <- true; }
+        io_out_len <- 0;
+    }
+    $if (err_left > 0) {
+        $if (io_write_all(2, io_err_buf[0:err_left]) < 0) { lost <- true; }
+        io_err_len <- 0;
+    }
+    $if (lost) {
+        $var: str note <- "stdio: buffered output could not be written at the end of the process\n";
+        io_write_all(2, note);
+        process_exit(120);
+    }
+    $ret;
+}
+
+# true when the hook is in place; false only when the hook table is full
+$fn:"io_exit_arm"() -> bool {
+    $if (!io_exit_hooked) { io_exit_hooked <- at_exit(io_exit_flush); }
+    $ret io_exit_hooked;
+}
+
 $fn:"io_has_newline"(str data) -> bool {
     $var: uint64 i <- 0;
     $while (i < data.len) {
@@ -136,7 +171,8 @@ $fn:"io_write_stream"(int64 fd, str data) -> int64 {
         $while (i < data.len) { io_err_buf[len + i] <- data[i]; i += 1; }
         io_err_len <- len + data.len;
     }
-    $if (mode == 1 && io_has_newline(data)) {
+    # without a hook nothing may stay behind
+    $if (!io_exit_arm() || (mode == 1 && io_has_newline(data))) {
         st <- io_flush_stream(fd);
         $if (st < 0) { $ret st; }
     }
