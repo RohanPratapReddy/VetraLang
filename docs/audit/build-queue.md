@@ -17,10 +17,10 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 1 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | regroup the `vre` folders (owner: "regroup"), then R list |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
 | 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
 | 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 | 7 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
@@ -150,6 +150,12 @@ State after the first toolkit pass (10b3fc0cf to 0ccc58632): built and tested on
 Next passes, in the plan's order: file system (index nodes, virtual file system, block layer, ext2 with hostile images); virtual memory regions with translation invalidation, wait queues and futex, message queues, semaphores, preemptive scheduling; local sockets and the network path; firmware tables; per architecture pieces and more drivers; ARM64 and RISC-V; boot. Noted for the virtual memory pass: `space_unmap` of the `mvc` kernel library does not forget the cached translation itself.
 
 First toolkit pass (last a55d5517a): core, memory, hardware, several kernel blocks, serial and PCI, supervision logic; 364 tests reported passing; hardware unproven. `mvc` resumed on the file system, virtual memory, synchronisation and sockets.
+
+### `vre` regroup, owner approved (2026-12-04): "regroup"
+
+- Groups: `foundation/` (layout, files, module_catalog, modules), `settings/` (config, policy, profiles), `delivery/` (install, distribution, integrity), `operation/` (launcher, hosting, diagnostics, conformance, registry). `vlib/`, `vvm/` and `vpi.vtra` stay.
+- Each group gets a `vpi.vtra`; modules stay nested (`$vre::settings::config`).
+- About 285 import lines (197 under `vetra/`, 88 in `tests/`), `vetra/vdk/tools/vcmd/build_front.sh`, two test scripts and the pages naming these paths. `git mv`, Write and Edit only; compile every moved module and runtime test; the move is one commit; untracked tests stay uncommitted.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
