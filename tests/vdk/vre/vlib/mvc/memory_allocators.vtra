@@ -15,9 +15,9 @@ $fn: all_zero(ptr at, uint64 count) -> bool {
     $ret true;
 }
 $fn: arena_checks() -> void {
-    $var: uint64 base <- &storage[0] as uint64;
+    $var: uint64 base <- (&storage[0]) as uint64;
     $var: Arena a;
-    expect(arena_start(&mut a, &storage[0] as ptr, 256), 1);
+    expect(arena_start(&mut a, (&storage[0]) as ptr, 256), 1);
     $var: ptr first <- arena_take(&mut a, 10, 1);
     $var: ptr second <- arena_take(&mut a, 16, 16);
     expect(first as uint64 == base && second as uint64 >= base + 10 && (second as uint64 & 15) == 0 && all_zero(second, 16), 2);
@@ -34,10 +34,10 @@ $fn: arena_checks() -> void {
     expect(arena_take(&mut a, 0, 1) as uint64 == 0 && arena_take(&mut a, 1, 3) as uint64 == 0 && arena_take(&mut a, 1, 0) as uint64 == 0, 6);
     expect(arena_take(&mut a, 0xFFFFFFFFFFFFFFFF, 1) as uint64 == 0 && arena_take(&mut a, 8, 0x8000000000000000) as uint64 == 0, 7);
     expect(!arena_start(&mut a, 0 as ptr, 8) && arena_take(&mut a, 1, 1) as uint64 == 0, 8);
-    expect(!arena_start(&mut a, &storage[0] as ptr, 0xFFFFFFFFFFFFFFFF) && arena_take(&mut a, 1, 1) as uint64 == 0, 9);
+    expect(!arena_start(&mut a, (&storage[0]) as ptr, 0xFFFFFFFFFFFFFFFF) && arena_take(&mut a, 1, 1) as uint64 == 0, 9);
 }
 $fn: pool_checks() -> void {
-    $var: ptr base <- &storage[0] as ptr;
+    $var: ptr base <- (&storage[0]) as ptr;
     $var: Pool p;
     expect(pool_start(&mut p, base, 1024, 60, &words[0], 2) && p.block == 64 && pool_free(&p) == 16, 20);
     $var: Arr[ptr:16] taken;

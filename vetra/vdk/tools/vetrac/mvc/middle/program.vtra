@@ -9,7 +9,8 @@ $const: int64 DT_BYTES <- 24;
 $const: int64 DT_ADDRESSES <- 32;
 $const: int64 DT_ATTR <- 40;
 $const: int64 DT_CONSTANT <- 48;
-$const: int64 DT_RECORD <- 56;
+$const: int64 DT_AT <- 56;
+$const: int64 DT_RECORD <- 64;
 # an address in static data: offset, kind (1: symbol name, 2: string number), value
 $const: int64 DA_OFFSET <- 0;
 $const: int64 DA_KIND <- 8;
@@ -195,6 +196,7 @@ $fn: emit_global(ptr cx, ptr g) -> void {
     $var: ptr t <- rdp(g, G_TYPE);
     $var: ptr d <- alloc(cx, DT_RECORD);
     wrp(d, DT_NAME, sym_text(cx, rd(decl, N_A)));
+    wrp(d, DT_AT, rdp(decl, N_TOK));
     wr(d, DT_SIZE, ty_size(t));
     $var: ptr held <- enter_module(cx, decl);
     $var: int64 align <- ty_align(t);
@@ -283,7 +285,7 @@ $fn: lower_function(ptr cx, ptr g) -> void {
         $ret;
     }
     $var: ptr name <- sym_text(cx, rd(decl, N_A));
-    $if (foreign_file(cx, at)) { foreign_add(cx, name); $ret; }
+    $if (foreign_file(cx, at) || privileged_function(cx, at, name)) { foreign_add(cx, name); $ret; }
     $if (str_eq(name, "main") && rd(cx, X_PROFILE) == PROFILE_USER) { check_main(cx, at, t); }
     $if (rd(t, TY_ABI) != 0) { check_win64(cx, at, name, bits); }
     $var: ptr f <- alloc(cx, IF_BYTES);

@@ -8,7 +8,7 @@ $struct: TestSigner { Arr[uint8:32] secret_scalar; Arr[uint8:32] prefix; Arr[uin
 
 $fn: signer_from_seed(*TestSigner s, *uint8 seed) -> void {
     $var: Arr[uint8:64] h;
-    digest_of(seed as ptr, 32, true, &h[0] as ptr);
+    digest_of(seed as ptr, 32, true, (&h[0]) as ptr);
     h[0] <- h[0] & 248;
     h[31] <- (h[31] & 127) | 64;
     $var: int64 i <- 0;
@@ -29,10 +29,10 @@ $fn: signer_sign(*TestSigner s, ptr prefix, uint64 prefix_length, ptr message, u
     $var: Digest d;
     $var: Arr[uint8:64] wide;
     digest_start(&d, true);
-    digest_add(&d, &s.prefix[0] as ptr, 32);
+    digest_add(&d, (&s.prefix[0]) as ptr, 32);
     digest_add(&d, prefix, prefix_length);
     digest_add(&d, message, length);
-    digest_finish(&d, &wide[0] as ptr);
+    digest_finish(&d, (&wide[0]) as ptr);
     $var: Arr[uint8:32] nonce;
     scalar_of_digest(&nonce[0], &wide[0]);
     $var: Point base;
@@ -42,10 +42,10 @@ $fn: signer_sign(*TestSigner s, ptr prefix, uint64 prefix_length, ptr message, u
     point_bytes(out, &r);
     digest_start(&d, true);
     digest_add(&d, out as ptr, 32);
-    digest_add(&d, &s.public[0] as ptr, 32);
+    digest_add(&d, (&s.public[0]) as ptr, 32);
     digest_add(&d, prefix, prefix_length);
     digest_add(&d, message, length);
-    digest_finish(&d, &wide[0] as ptr);
+    digest_finish(&d, (&wide[0]) as ptr);
     $var: Arr[uint8:32] challenge;
     scalar_of_digest(&challenge[0], &wide[0]);
     $var: Arr[int64:65] x <- [0; 65];

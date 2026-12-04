@@ -21,7 +21,7 @@ $fn: local_checks() -> void {
     $var: RegisterBus b;
     $var: uint64 word <- 0;
     $var: uint64 value <- 0;
-    expect(mmio_start(&mut b, &page[0] as uint64, LOCAL_WINDOW), 1);
+    expect(mmio_start(&mut b, (&page[0]) as uint64, LOCAL_WINDOW), 1);
     expect(!local_enable(&mut b, 0x20) && !local_enable(&mut b, 0x1FF) && local_enable(&mut b, 0xFF) && word_at(LOCAL_SPURIOUS) == 0x1FF, 2);
     page[LOCAL_IDENTIFIER // 8] <- 0x07000000;
     expect(local_identifier(&mut b) == 7, 3);
@@ -79,7 +79,7 @@ $fn: line_checks() -> void {
 $var: Arr[uint64:64] timer_page;
 $fn: timer_checks() -> void {
     $var: RegisterBus b;
-    expect(mmio_start(&mut b, &timer_page[0] as uint64, 512), 40);
+    expect(mmio_start(&mut b, (&timer_page[0]) as uint64, 512), 40);
     timer_page[0] <- ((69841279 as uint64) <&s 32) | 0x8086A201;
     expect(event_timer_period(&mut b) == 69841279, 41);
     timer_page[0] <- (100000001 as uint64) <&s 32;
@@ -121,7 +121,7 @@ $fn: picture_checks() -> void {
     colour_place_set(&mut green, 8, 8);
     colour_place_set(&mut blue, 0, 8);
     $var: Picture p;
-    $var: ptr memory <- &pixels[0] as ptr;
+    $var: ptr memory <- (&pixels[0]) as ptr;
     # 4 by 4 pixels of 4 bytes, rows of 24 bytes
     expect(!picture_start(&mut p, memory, 80, 4, 4, 24, 4, &red, &green, &blue) && p.width == 0, 80);
     expect(!picture_start(&mut p, memory, 128, 7, 4, 24, 4, &red, &green, &blue) && !picture_start(&mut p, memory, 128, 4, 4, 24, 2, &red, &green, &blue), 81);
@@ -152,18 +152,18 @@ $fn: part(uint64 i, uint64 address, uint64 length, bool writes_it) -> void {
 }
 # the device reports one chain: element number n of the used ring and the new index
 $fn: device_finishes(uint64 n, uint64 head, uint64 length, uint64 index) -> void {
-    $var: uint64 at <- &finished[0] as uint64 + 4 + 8 * (n & 3);
+    $var: uint64 at <- (&finished[0]) as uint64 + 4 + 8 * (n & 3);
     $unsafe {
         write_volatile(at as *uint32, head as uint32);
         write_volatile((at + 4) as *uint32, length as uint32);
-        write_volatile((&finished[0] as uint64 + 2) as *uint16, index as uint16);
+        write_volatile(((&finished[0]) as uint64 + 2) as *uint16, index as uint16);
     }
 }
 $fn: queue_checks() -> void {
     $var: VirtQueue q;
-    expect(!virtqueue_start(&mut q, &table[0] as ptr, &offered[0] as ptr, &finished[0] as ptr, 3, &records[0]) && !virtqueue_start(&mut q, &table[1] as ptr, &offered[0] as ptr, &finished[0] as ptr, 4, &records[0]), 100);
+    expect(!virtqueue_start(&mut q, (&table[0]) as ptr, (&offered[0]) as ptr, (&finished[0]) as ptr, 3, &records[0]) && !virtqueue_start(&mut q, (&table[1]) as ptr, (&offered[0]) as ptr, (&finished[0]) as ptr, 4, &records[0]), 100);
     expect(virtqueue_descriptor_bytes(4) == 64 && virtqueue_available_bytes(4) == 14 && virtqueue_used_bytes(4) == 38, 101);
-    expect(virtqueue_start(&mut q, &table[0] as ptr, &offered[0] as ptr, &finished[0] as ptr, 4, &records[0]), 102);
+    expect(virtqueue_start(&mut q, (&table[0]) as ptr, (&offered[0]) as ptr, (&finished[0]) as ptr, 4, &records[0]), 102);
     part(0, 0x1000, 16, false);
     part(1, 0x2000, 512, true);
     part(2, 0x3000, 1, true);
@@ -187,7 +187,7 @@ $fn: queue_checks() -> void {
     device_finishes(2, q.free_head, 0, 3);
     expect(virtqueue_take(&mut q, &mut written) == VIRTQUEUE_BROKEN && virtqueue_take(&mut q, &mut written) == VIRTQUEUE_BROKEN && virtqueue_give(&mut q, &parts[0], 1) == VIRTQUEUE_BROKEN, 113);
     # an index that runs ahead of what is out
-    expect(virtqueue_start(&mut q, &table[0] as ptr, &offered[0] as ptr, &finished[0] as ptr, 4, &records[0]) && virtqueue_give(&mut q, &parts[0], 1) == 0, 114);
+    expect(virtqueue_start(&mut q, (&table[0]) as ptr, (&offered[0]) as ptr, (&finished[0]) as ptr, 4, &records[0]) && virtqueue_give(&mut q, &parts[0], 1) == 0, 114);
     device_finishes(0, 0, 0, 2);
     expect(virtqueue_take(&mut q, &mut written) == VIRTQUEUE_BROKEN, 115);
 }

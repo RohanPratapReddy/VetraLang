@@ -131,9 +131,9 @@ $fn: areas_add(&mut AreaList l, uint64 start, uint64 length, uint64 rights, uint
         # a full list still takes a range that only lengthens the area before it
         $if (i == 0) { $ret AREA_FULL; }
         $var: Area wanted;
-        area_set(&wanted as *Area, start, start + length, rights, kind, backing);
+        area_set((&wanted) as *Area, start, start + length, rights, kind, backing);
         $var: bool same <- false;
-        $unsafe { same <- areas_joinable(&l.areas[i - 1], &wanted as *Area); }
+        $unsafe { same <- areas_joinable(&l.areas[i - 1], (&wanted) as *Area); }
         $if (!same) { $ret AREA_FULL; }
         l.areas[i - 1].end <- start + length;
         areas_join(&mut *l, i - 1, i - 1);

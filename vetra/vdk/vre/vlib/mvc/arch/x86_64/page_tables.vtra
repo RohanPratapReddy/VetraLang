@@ -150,7 +150,7 @@ $fn: table_leaf(uint64 root, uint64 virtual, *uint64 size) -> *uint64 {
 # become empty stay. False, recording nothing, when there is no mapping that starts there
 $fn: table_unmap(uint64 root, uint64 virtual, &mut Stale stale) -> bool {
     $var: uint64 size <- 0;
-    $var: *uint64 entry <- table_leaf(root, virtual, &size as *uint64);
+    $var: *uint64 entry <- table_leaf(root, virtual, (&size) as *uint64);
     $if (entry == 0 as *uint64) { $ret false; }
     *entry <- 0;
     stale_note(&mut *stale, virtual);
@@ -160,7 +160,7 @@ $fn: table_unmap(uint64 root, uint64 virtual, &mut Stale stale) -> bool {
 # size. The page is recorded as stale when its entry changed
 $fn: table_protect(uint64 root, uint64 virtual, uint64 rights, &mut Stale stale) -> bool {
     $var: uint64 size <- 0;
-    $var: *uint64 entry <- table_leaf(root, virtual, &size as *uint64);
+    $var: *uint64 entry <- table_leaf(root, virtual, (&size) as *uint64);
     $if (entry == 0 as *uint64) { $ret false; }
     $var: uint64 changed <- (*entry & ~(TABLE_WRITE | TABLE_NO_EXECUTE)) | (rights & (TABLE_WRITE | TABLE_NO_EXECUTE));
     $if (changed != *entry) {

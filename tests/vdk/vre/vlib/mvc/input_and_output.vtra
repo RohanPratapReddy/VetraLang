@@ -16,8 +16,8 @@ $var: Arr[uint8:64] a;
 $var: Arr[uint8:64] b;
 $fn: rings() -> void { $unsafe {
     $var: ByteRing r;
-    expect(!byte_ring_start(&mut r, 0 as ptr, 8) && !byte_ring_start(&mut r, &storage[0] as ptr, 0) && byte_ring_put(&mut r, &a[0] as ptr, 4) == 0 && byte_ring_take(&mut r, &b[0] as ptr, 4) == 0, 1);
-    expect(byte_ring_start(&mut r, &storage[0] as ptr, 8) && byte_ring_room(&r) == 8, 2);
+    expect(!byte_ring_start(&mut r, 0 as ptr, 8) && !byte_ring_start(&mut r, (&storage[0]) as ptr, 0) && byte_ring_put(&mut r, (&a[0]) as ptr, 4) == 0 && byte_ring_take(&mut r, (&b[0]) as ptr, 4) == 0, 1);
+    expect(byte_ring_start(&mut r, (&storage[0]) as ptr, 8) && byte_ring_room(&r) == 8, 2);
     $var: uint64 next <- 0;
     $var: uint64 seen <- 0;
     $var: uint64 round <- 0;
@@ -26,10 +26,10 @@ $fn: rings() -> void { $unsafe {
         $var: uint64 i <- 0;
         $while (i < want) { a[i] <- ((next + i) % 251) as uint8; i += 1; }
         $var: uint64 room <- byte_ring_room(&r);
-        $var: uint64 put <- byte_ring_put(&mut r, &a[0] as ptr, want);
+        $var: uint64 put <- byte_ring_put(&mut r, (&a[0]) as ptr, want);
         expect((put == want && want <= room) || (put == room && want > room), 3);
         next += put;
-        $var: uint64 got <- byte_ring_take(&mut r, &b[0] as ptr, round % 7);
+        $var: uint64 got <- byte_ring_take(&mut r, (&b[0]) as ptr, round % 7);
         i <- 0;
         $while (i < got) { expect(b[i] == ((seen + i) % 251) as uint8, 4); i += 1; }
         seen += got;
@@ -39,14 +39,14 @@ $fn: rings() -> void { $unsafe {
 } }
 $fn: pipes() -> void { $unsafe {
     $var: PipeState p;
-    expect(!pipe_state_start(&mut p, &storage[0] as ptr, 0) && pipe_state_start(&mut p, &storage[0] as ptr, 8), 6);
-    expect(pipe_state_give(&mut p, "x", 1) == PIPE_BROKEN && pipe_state_take(&mut p, &b[0] as ptr, 1) == 0, 7);
+    expect(!pipe_state_start(&mut p, (&storage[0]) as ptr, 0) && pipe_state_start(&mut p, (&storage[0]) as ptr, 8), 6);
+    expect(pipe_state_give(&mut p, "x", 1) == PIPE_BROKEN && pipe_state_take(&mut p, (&b[0]) as ptr, 1) == 0, 7);
     p.readers <- 1;
     p.writers <- 1;
-    expect(pipe_state_take(&mut p, &b[0] as ptr, 1) == PIPE_NOT_NOW && pipe_state_take(&mut p, &b[0] as ptr, 0) == 0, 8);
+    expect(pipe_state_take(&mut p, (&b[0]) as ptr, 1) == PIPE_NOT_NOW && pipe_state_take(&mut p, (&b[0]) as ptr, 0) == 0, 8);
     expect(pipe_state_give(&mut p, "abcdefghij", 10) == 8 && pipe_state_give(&mut p, "k", 1) == PIPE_NOT_NOW && pipe_state_give(&mut p, "k", 0) == 0, 9);
     p.writers <- 0;
-    expect(pipe_state_take(&mut p, &b[0] as ptr, 64) == 8 && b[0] == 97 && b[7] == 104 && pipe_state_take(&mut p, &b[0] as ptr, 64) == 0, 10);
+    expect(pipe_state_take(&mut p, (&b[0]) as ptr, 64) == 8 && b[0] == 97 && b[7] == 104 && pipe_state_take(&mut p, (&b[0]) as ptr, 64) == 0, 10);
 } }
 
 $var: Arr[OpenFile:2] open_files;

@@ -18,18 +18,18 @@ $var: Arr[Sleeper:4] sleepers;
 $var: Arr[uint64:8] woken;
 $fn: waiting() -> void {
     $var: WaitSet w;
-    expect(!waits_start(&mut w, &sleepers[0] as *Sleeper, 0) && waits_start(&mut w, &sleepers[0] as *Sleeper, 4), 1);
+    expect(!waits_start(&mut w, (&sleepers[0]) as *Sleeper, 0) && waits_start(&mut w, (&sleepers[0]) as *Sleeper, 4), 1);
     expect(waits_add(&mut w, 10, 1, 0x100, 0, 0) == WAITS_REFUSED, 2);
     expect(waits_add(&mut w, 10, 1, 0x100, 1, 0) == WAITS_GOOD && waits_add(&mut w, 11, 1, 0x100, 2, 50) == WAITS_GOOD, 3);
     expect(waits_add(&mut w, 12, 1, 0x100, 3, 40) == WAITS_GOOD && waits_add(&mut w, 13, 2, 0x100, 1, 0) == WAITS_GOOD, 4);
     expect(waits_add(&mut w, 14, 1, 0x100, 1, 0) == WAITS_FULL && waits_add(&mut w, 10, 3, 0, 1, 0) == WAITS_REFUSED, 5);
-    expect(waits_next_deadline(&w) == 40 && waits_expire(&mut w, 39, &woken[0] as *uint64, 8) == 0, 6);
+    expect(waits_next_deadline(&w) == 40 && waits_expire(&mut w, 39, (&woken[0]) as *uint64, 8) == 0, 6);
     # bit 2 reaches 11 and 12, oldest first, one at a time
-    expect(waits_wake(&mut w, 1, 0x100, 2, 1, &woken[0] as *uint64, 8) == 1 && woken[0] == 11, 7);
+    expect(waits_wake(&mut w, 1, 0x100, 2, 1, (&woken[0]) as *uint64, 8) == 1 && woken[0] == 11, 7);
     # 10 and 12 move behind 13 under the other key
     expect(waits_move(&mut w, 1, 0x100, 2, 0x100, 9) == 2 && waits_move(&mut w, 2, 0x100, 2, 0x100, 9) == 0, 8);
-    expect(waits_wake(&mut w, 2, 0x100, WAITS_ANY_BIT, 8, &woken[0] as *uint64, 2) == 2 && woken[0] == 13 && woken[1] == 10, 9);
-    expect(waits_expire(&mut w, 40, &woken[0] as *uint64, 8) == 1 && woken[0] == 12 && w.count == 0 && !waits_cancel(&mut w, 12), 10);
+    expect(waits_wake(&mut w, 2, 0x100, WAITS_ANY_BIT, 8, (&woken[0]) as *uint64, 2) == 2 && woken[0] == 13 && woken[1] == 10, 9);
+    expect(waits_expire(&mut w, 40, (&woken[0]) as *uint64, 8) == 1 && woken[0] == 12 && w.count == 0 && !waits_cancel(&mut w, 12), 10);
     expect(waits_add(&mut w, 15, 1, 8, 1, 0) == WAITS_GOOD && waits_cancel(&mut w, 15) && waits_next_deadline(&w) == 0, 11);
 }
 
@@ -45,7 +45,7 @@ $fn: waiting_on_words() -> void {
     expect(futex_decode(FUTEX_OP_WAIT_BITS | FUTEX_CLOCK_OF_DAY, &mut o) && o.clock_of_day && !o.private, 21);
     expect(!futex_decode(2, &mut o) && !futex_decode(5, &mut o) && !futex_decode(512, &mut o), 22);
     # a view of one page of this program stands for the program's page
-    $var: uint64 base <- (&program_pages[0] as uint64 + 4095) & ~(4095 as uint64);
+    $var: uint64 base <- ((&program_pages[0]) as uint64 + 4095) & ~(4095 as uint64);
     $var: *uint32 view <- base as *uint32;
     view[3] <- 77;
     view[1023] <- 78;
@@ -58,11 +58,11 @@ $fn: waiting_on_words() -> void {
     expect(futex_read(&u, PROGRAM_LOW + 4096, &mut value) == FUTEX_BAD_ADDRESS && futex_read(&u, 0, &mut value) == FUTEX_BAD_ADDRESS, 27);
     expect(futex_read(&u, 0xFFFFFFFFFFFFFFFC, &mut value) == FUTEX_BAD_ADDRESS, 28);
     $var: WaitSet w;
-    expect(waits_start(&mut w, &sleepers[0] as *Sleeper, 4), 29);
+    expect(waits_start(&mut w, (&sleepers[0]) as *Sleeper, 4), 29);
     expect(futex_enter(&mut w, &u, 1, 5, PROGRAM_LOW + 12, 76, WAITS_ANY_BIT, 0) == FUTEX_CHANGED && w.count == 0, 30);
     expect(futex_enter(&mut w, &u, 1, 5, PROGRAM_LOW + 12, 77, 0, 0) == FUTEX_REFUSED, 31);
     expect(futex_enter(&mut w, &u, 1, 5, PROGRAM_LOW + 12, 77, WAITS_ANY_BIT, 0) == FUTEX_GOOD && w.count == 1, 32);
-    expect(waits_wake(&mut w, 5, PROGRAM_LOW + 12, WAITS_ANY_BIT, 1, &woken[0] as *uint64, 8) == 1 && woken[0] == 1, 33);
+    expect(waits_wake(&mut w, 5, PROGRAM_LOW + 12, WAITS_ANY_BIT, 1, (&woken[0]) as *uint64, 8) == 1 && woken[0] == 1, 33);
 }
 
 $fn: counts_and_owners() -> void {
@@ -82,29 +82,29 @@ $var: Arr[uint8:8] message;
 $fn: send(&mut MessageBox q, uint8 mark, uint64 length, uint64 priority) -> int64 {
     $var: int64 i <- 0;
     $while (i < 8) { message[i] <- mark; i += 1; }
-    $ret messages_put(&mut *q, &message[0] as ptr, length, priority);
+    $ret messages_put(&mut *q, (&message[0]) as ptr, length, priority);
 }
 $fn: messages() -> void {
     $var: MessageBox q;
-    expect(!messages_start(&mut q, &records[0] as *MessageRecord, &box_data[0] as ptr, 23, 3, 8), 50);
-    expect(!messages_start(&mut q, &records[0] as *MessageRecord, &box_data[0] as ptr, 24, 0x2000000000000000, 8), 51);
-    expect(messages_start(&mut q, &records[0] as *MessageRecord, &box_data[0] as ptr, 24, 3, 8), 52);
+    expect(!messages_start(&mut q, (&records[0]) as *MessageRecord, (&box_data[0]) as ptr, 23, 3, 8), 50);
+    expect(!messages_start(&mut q, (&records[0]) as *MessageRecord, (&box_data[0]) as ptr, 24, 0x2000000000000000, 8), 51);
+    expect(messages_start(&mut q, (&records[0]) as *MessageRecord, (&box_data[0]) as ptr, 24, 3, 8), 52);
     expect(send(&mut q, 1, 9, 0) == MESSAGE_WRONG_SIZE && send(&mut q, 1, 1, 32768) == MESSAGE_REFUSED, 53);
     expect(send(&mut q, 1, 8, 5) == 0 && send(&mut q, 2, 3, 9) == 0 && send(&mut q, 3, 0, 5) == 0 && send(&mut q, 4, 1, 1) == MESSAGE_NOT_NOW, 54);
     $var: Arr[uint8:8] out;
     $var: uint64 priority <- 0;
-    expect(messages_take(&mut q, &out[0] as ptr, 7, &mut priority) == MESSAGE_WRONG_SIZE, 55);
-    expect(messages_take(&mut q, &out[0] as ptr, 8, &mut priority) == 3 && priority == 9 && out[2] == 2, 56);
+    expect(messages_take(&mut q, (&out[0]) as ptr, 7, &mut priority) == MESSAGE_WRONG_SIZE, 55);
+    expect(messages_take(&mut q, (&out[0]) as ptr, 8, &mut priority) == 3 && priority == 9 && out[2] == 2, 56);
     expect(send(&mut q, 5, 2, 5) == 0, 57);
-    expect(messages_take(&mut q, &out[0] as ptr, 8, &mut priority) == 8 && out[7] == 1, 58);
-    expect(messages_take(&mut q, &out[0] as ptr, 8, &mut priority) == 0, 59);
-    expect(messages_take(&mut q, &out[0] as ptr, 8, &mut priority) == 2 && out[1] == 5 && messages_take(&mut q, &out[0] as ptr, 8, &mut priority) == MESSAGE_NOT_NOW, 60);
+    expect(messages_take(&mut q, (&out[0]) as ptr, 8, &mut priority) == 8 && out[7] == 1, 58);
+    expect(messages_take(&mut q, (&out[0]) as ptr, 8, &mut priority) == 0, 59);
+    expect(messages_take(&mut q, (&out[0]) as ptr, 8, &mut priority) == 2 && out[1] == 5 && messages_take(&mut q, (&out[0]) as ptr, 8, &mut priority) == MESSAGE_NOT_NOW, 60);
 }
 
 $var: Arr[uint8:16] pipe_bytes;
 $fn: named_pipes() -> void {
     $var: PipeState p;
-    expect(pipe_state_start(&mut p, &pipe_bytes[0] as ptr, 16), 70);
+    expect(pipe_state_start(&mut p, (&pipe_bytes[0]) as ptr, 16), 70);
     $var: uint64 reader <- 0;
     $var: uint64 writer <- 0;
     expect(pipe_state_open(&mut p, false, false, true, &mut reader) == PIPE_REFUSED && pipe_state_open(&mut p, false, true, false, &mut writer) == PIPE_NO_READER && p.writers == 0, 71);
@@ -147,7 +147,7 @@ $fn: listed_best() -> int64 {
 }
 $fn: running_order() -> void {
     $var: RunQueue q;
-    expect(run_start(&mut q, &nodes[0] as *RunNode, TASKS as uint64), 80);
+    expect(run_start(&mut q, (&nodes[0]) as *RunNode, TASKS as uint64), 80);
     expect(run_take(&mut q) == -1 && run_best_level(&q) == -1 && !run_add(&mut q, TASKS as uint64, 0, false) && !run_add(&mut q, 0, 64, false), 81);
     $var: int64 round <- 0;
     $while (round < 40000) {

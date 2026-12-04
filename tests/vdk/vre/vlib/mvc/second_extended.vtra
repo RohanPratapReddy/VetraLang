@@ -17,7 +17,7 @@ $fn: put(uint64 at, uint64 count, uint64 value) -> void { $unsafe {
     $var: uint64 i <- 0;
     $while (i < count) { image[at + i] <- ((value >&s (8 * i)) & 255) as uint8; i += 1; }
 } }
-$fn: text_at(uint64 at, ptr text, uint64 count) -> void { $unsafe { region_move(&image[0] as ptr + at as int64, text, count); } }
+$fn: text_at(uint64 at, ptr text, uint64 count) -> void { $unsafe { region_move((&image[0]) as ptr + at as int64, text, count); } }
 # one directory record; answers where the next begins
 $fn: record(uint64 at, uint64 inode, uint64 length, ptr name, uint64 count) -> uint64 {
     put(at, 4, inode);
@@ -76,7 +76,7 @@ $fn: build() -> void {
 
 # ---- what a program composes from the pieces -------------------------------------------------------------------------------------------
 $var: ExtendedLayout layout;
-$fn: bytes_at(uint64 offset) -> ptr { $unsafe { $ret &image[0] as ptr + offset as int64; } }
+$fn: bytes_at(uint64 offset) -> ptr { $unsafe { $ret (&image[0]) as ptr + offset as int64; } }
 $fn: open_image() -> int64 { $unsafe { $ret extended_parse_superblock(bytes_at(1024), SIZE, &mut layout); } }
 $fn: read_inode(uint64 number, *ExtendedInode out) -> int64 { $unsafe {
     $var: uint64 group <- extended_group_at(&layout, number);
@@ -88,7 +88,7 @@ $fn: read_inode(uint64 number, *ExtendedInode out) -> int64 { $unsafe {
 $fn: block_of(*ExtendedInode n, uint64 index) -> int64 { $unsafe {
     $var: ExtendedPath path;
     $if (!extended_path(&layout, index, &mut path)) { $ret NODES_DAMAGED; }
-    $var: int64 number <- extended_pointer(&layout, &n.map[0] as ptr, path.top);
+    $var: int64 number <- extended_pointer(&layout, (&n.map[0]) as ptr, path.top);
     $var: uint64 level <- 0;
     $while (level < path.depth && number > 0) {
         number <- extended_pointer(&layout, bytes_at(number as uint64 * layout.block), path.slots[level]);
@@ -118,14 +118,14 @@ $fn: reading() -> void { $unsafe {
     expect(find(9, "hello", 5) == 11 && find(9, "big", 3) == 12 && find(9, ".", 1) == 2 && find(9, "hell", 4) == NODES_MISSING && find(9, "fast", 4) == 14, 3);
     expect(read_inode(11, &node) == 0 && node.size == 5 && block_of(&node, 0) == 11 && region_equal(bytes_at(11 * 1024), "world", 5), 4);
     expect(read_inode(12, &node) == 0 && block_of(&node, 0) == 12 && block_of(&node, 1) == 0 && block_of(&node, 12) == 14 && block_of(&node, 13) == 0 && block_of(&node, 268) == 17 && block_of(&node, 269) == 0, 5);
-    expect(read_inode(14, &node) == 0 && extended_short_link(&layout, &node) && region_equal(&node.map[0] as ptr, "hello", 5), 6);
+    expect(read_inode(14, &node) == 0 && extended_short_link(&layout, &node) && region_equal((&node.map[0]) as ptr, "hello", 5), 6);
     $var: ExtendedPath p;
     expect(extended_path(&layout, 11, &mut p) && p.depth == 0 && p.top == 11 && extended_path(&layout, 12 + 255, &mut p) && p.depth == 1 && p.slots[0] == 255 && extended_path(&layout, 268, &mut p) && p.depth == 2 && p.top == 13 && p.slots[0] == 0 && p.slots[1] == 0, 7);
     expect(extended_path(&layout, 12 + 256 + 65536 + 257, &mut p) && p.depth == 3 && p.top == 14 && p.slots[0] == 0 && p.slots[1] == 1 && p.slots[2] == 1, 8);
     expect(extended_path(&layout, 12 + 256 + 65536 + 16777215, &mut p) && !extended_path(&layout, 12 + 256 + 65536 + 16777216, &mut p), 9);
     expect(read_inode(0, &node) == NODES_DAMAGED && read_inode(33, &node) == NODES_DAMAGED && read_inode(13, &node) == NODES_DAMAGED, 10);
 } }
-$fn: restore() -> void { $unsafe { region_move(&image[0] as ptr, &pristine[0] as ptr, SIZE); } }
+$fn: restore() -> void { $unsafe { region_move((&image[0]) as ptr, (&pristine[0]) as ptr, SIZE); } }
 # changes one field and answers what opening says
 $fn: opened_with(uint64 at, uint64 count, uint64 value) -> int64 {
     restore();
@@ -207,7 +207,7 @@ $fn: damaged() -> void { $unsafe {
 } }
 $fn: main(int64 argc, ptr argv) -> int64 {
     build();
-    $unsafe { region_move(&pristine[0] as ptr, &image[0] as ptr, SIZE); }
+    $unsafe { region_move((&pristine[0]) as ptr, (&image[0]) as ptr, SIZE); }
     reading();
     refusals();
     damaged();

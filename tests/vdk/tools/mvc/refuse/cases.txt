@@ -2209,7 +2209,7 @@ $var: &[uint8] g;
 === slice_copied | aggregate_value |
 $fn: f(s: &[uint8]) -> void { $var: x <- s; }
 === slice_address | not_addressable |
-$fn: f(s: &[uint8]) -> ptr { $ret &s as ptr; }
+$fn: f(s: &[uint8]) -> ptr { $ret (&s) as ptr; }
 === slice_from_pointer | type_mismatch |
 $fn: f(s: &[uint8]) -> void { }
 $fn: g(p: ptr) -> void { f(p); }
@@ -2277,3 +2277,25 @@ $export: { go };
 $static $var: uint32 g <- 5;
 === wrapping_of_float | bad_operand | --float=scalar
 $fn: go() -> void { $var: float64 x <- wrapping_add(1.5, 2.5); }
+=== port_write_user | profile_refused |
+$import: core/ports;
+$fn: go() -> void { port_write_byte(1, 2); }
+=== port_read_user | profile_refused |
+$import: core/ports;
+$fn: go() -> uint8 { $ret port_read_byte(1); }
+=== interrupts_off_user | profile_refused |
+$import: core/ports;
+$fn: go() -> void { interrupts_disable(); }
+=== interrupts_on_address_user | profile_refused |
+$import: core/ports;
+$fn: go() -> ptr { $ret interrupts_enable as ptr; }
+=== halt_in_variable_user | profile_refused |
+$import: core/ports;
+$var: $fn() -> void stop <- processor_halt;
+$fn: go() -> void { stop(); }
+=== interrupt_table_load_user | profile_refused |
+$import: core/interrupts;
+$fn: go() -> void { interrupt_load(); }
+=== ports_through_library_user | profile_refused |
+$import: core::{ processor_halt };
+$fn: go() -> void { processor_halt(); }

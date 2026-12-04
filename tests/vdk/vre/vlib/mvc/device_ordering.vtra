@@ -28,7 +28,7 @@ $fn: completions() -> void {
     express_queue_start(&mut q, 2);
     express_queue_submitted(&mut q);
     $var: uint64 at <- 0;
-    $unsafe { at <- &ring[0] as *uint64 as ptr as uint64; }
+    $unsafe { at <- (&ring[0]) as *uint64 as ptr as uint64; }
     $unsafe { ring[0] <- 0x1234; ring[1] <- 0x0000000900010001; }
     c.command <- 77;
     expect(!express_completion_poll(&q, at, &mut c) && c.command == 77, 1);
@@ -68,7 +68,7 @@ $fn: tree_with_name(uint64 length) -> int64 {
     $while (i < length) { $unsafe { blob[84 + i] <- 'n' as uint8; } i += 1; }
     $var: Span s;
     $var: DeviceTree t;
-    $unsafe { span_start(&mut s, &blob[0] as *uint8 as ptr, 400); }
+    $unsafe { span_start(&mut s, (&blob[0]) as *uint8 as ptr, 400); }
     $ret tree_open(&mut s, &mut t);
 }
 

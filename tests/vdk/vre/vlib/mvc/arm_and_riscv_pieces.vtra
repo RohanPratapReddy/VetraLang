@@ -54,7 +54,7 @@ $var: Arr[uint64:8] own_page;
 $fn: arm_controller_checks() -> void {
     $var: RegisterBus shared;
     $var: RegisterBus own;
-    expect(mmio_start(&mut shared, &shared_page[0] as uint64, 25600) && mmio_start(&mut own, &own_page[0] as uint64, 64), 30);
+    expect(mmio_start(&mut shared, (&shared_page[0]) as uint64, 25600) && mmio_start(&mut own, (&own_page[0]) as uint64, 64), 30);
     shared_page[0] <- (1 as uint64) <&s 32;
     expect(controller_lines(&mut shared) == 64, 31);
     expect(controller_enable(&mut shared, 40) && shared_page[32] == 0x10000000000 && controller_disable(&mut shared, 3) && shared_page[48] == 8 && !controller_enable(&mut shared, 1020), 32);
@@ -101,7 +101,7 @@ $fn: riscv_controller_checks() -> void {
     $var: RegisterBus p;
     $var: RegisterBus c;
     $var: RegisterBus a;
-    expect(mmio_start(&mut p, &platform_page[0] as uint64, 2105344) && mmio_start(&mut c, &core_page[0] as uint64, 49152) && mmio_start(&mut a, &advanced_page[0] as uint64, 32768), 70);
+    expect(mmio_start(&mut p, (&platform_page[0]) as uint64, 2105344) && mmio_start(&mut c, (&core_page[0]) as uint64, 49152) && mmio_start(&mut a, (&advanced_page[0]) as uint64, 32768), 70);
     expect(platform_priority(&mut p, 3, 7) && platform_page[1] == 0x700000000 && !platform_priority(&mut p, 0, 1) && !platform_priority(&mut p, 1024, 1), 71);
     expect(platform_enable(&mut p, 1, 35, true) && platform_page[1040] == 0x800000000 && platform_enable(&mut p, 1, 35, false) && platform_page[1040] == 0, 72);
     expect(platform_threshold(&mut p, 1, 2) && platform_page[262656] == 2, 73);

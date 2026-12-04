@@ -36,10 +36,10 @@ $fn: ask(*uint8 given, uint64 n) -> int64 {
     $var: SealRequest q;
     $var: uint64 p <- 0;
     $while (p < SEAL_PARTS) { q.parts[p].data <- 0 as ptr; q.parts[p].length <- 0; p += 1; }
-    q.parts[SEAL_PART_KERNEL].data <- &body[0] as ptr;
+    q.parts[SEAL_PART_KERNEL].data <- (&body[0]) as ptr;
     q.parts[SEAL_PART_KERNEL].length <- 300;
-    $if (give_files) { q.parts[SEAL_PART_FILES].data <- &extra_files[0] as ptr; q.parts[SEAL_PART_FILES].length <- 120; }
-    $if (give_command) { q.parts[SEAL_PART_COMMAND].data <- &line[0] as ptr; q.parts[SEAL_PART_COMMAND].length <- 40; }
+    $if (give_files) { q.parts[SEAL_PART_FILES].data <- (&extra_files[0]) as ptr; q.parts[SEAL_PART_FILES].length <- 120; }
+    $if (give_command) { q.parts[SEAL_PART_COMMAND].data <- (&line[0]) as ptr; q.parts[SEAL_PART_COMMAND].length <- 40; }
     facts.verified <- false;
     q.container <- guarded_copy(given, n);
     q.container_length <- n;
@@ -54,7 +54,7 @@ $fn: good_file() -> int64 {
     fresh();
     $if (answer() != SEAL_GOOD || facts.release_counter != 7) { $ret 1; }
     $var: Arr[uint8:32] digest;
-    digest_of(&body[0] as ptr, 300, false, &digest[0] as ptr);
+    digest_of((&body[0]) as ptr, 300, false, (&digest[0]) as ptr);
     $if (!same_bytes_of(&digest[0], &facts.kernel_digest[0], 32) || !facts.verified) { $ret 2; }
     # an unknown entry that is not critical, and the determinism flag, are allowed
     spec.extra <- 0x8001;

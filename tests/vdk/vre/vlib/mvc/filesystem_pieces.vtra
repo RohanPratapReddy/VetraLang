@@ -17,13 +17,13 @@ $var: bool broken;
 $fn: disk_read(ptr context, uint64 number, ptr into) -> int64 {
     $if (broken) { $ret 1; }
     reads += 1;
-    $unsafe { region_move(into, &disk[0] as ptr + (number * 512) as int64, 512); }
+    $unsafe { region_move(into, (&disk[0]) as ptr + (number * 512) as int64, 512); }
     $ret 0;
 }
 $fn: disk_write(ptr context, uint64 number, ptr from) -> int64 {
     $if (broken) { $ret 1; }
     writes += 1;
-    $unsafe { region_move(&disk[0] as ptr + (number * 512) as int64, from, 512); }
+    $unsafe { region_move((&disk[0]) as ptr + (number * 512) as int64, from, 512); }
     $ret 0;
 }
 $var: Arr[CacheSlot:2] cache_slots;
@@ -37,9 +37,9 @@ $fn: cache_checks() -> void { $unsafe {
     device.size <- 513;
     device.count <- 8;
     device.writable <- true;
-    expect(!block_cache_start(&c, &device, &cache_slots[0], &cache_blocks[0] as ptr, 2), 1);
+    expect(!block_cache_start(&c, &device, &cache_slots[0], (&cache_blocks[0]) as ptr, 2), 1);
     device.size <- 512;
-    expect(block_cache_start(&c, &device, &cache_slots[0], &cache_blocks[0] as ptr, 2), 2);
+    expect(block_cache_start(&c, &device, &cache_slots[0], (&cache_blocks[0]) as ptr, 2), 2);
     $var: uint64 i <- 0;
     $while (i < 4096) { disk[i] <- (i // 512) as uint8; i += 1; }
     expect(block_cache_take(&c, 8) == BLOCK_REFUSED && block_cache_release(&c, 0, false) == BLOCK_REFUSED, 3);
@@ -59,12 +59,12 @@ $fn: cache_checks() -> void { $unsafe {
     expect(block_cache_flush(&c) == 0 && writes == 2 && block_cache_flush(&c) == 0 && writes == 2, 9);
     device.writable <- false;
     d <- block_cache_take(&c, 6);
-    expect(block_cache_release(&c, d, true) == BLOCK_READ_ONLY && block_device_write(&device, 0, &cache_blocks[0] as ptr) == BLOCK_READ_ONLY, 10);
+    expect(block_cache_release(&c, d, true) == BLOCK_READ_ONLY && block_device_write(&device, 0, (&cache_blocks[0]) as ptr) == BLOCK_READ_ONLY, 10);
     $var: Arr[uint8:512] room;
     $var: Arr[uint8:8] got;
     device.writable <- true;
-    expect(block_device_bytes(&device, &room[0] as ptr, 1020, 8, &got[0] as ptr) == 0 && got[3] == 1 && got[4] == 2, 11);
-    expect(block_device_bytes(&device, &room[0] as ptr, 4090, 7, &got[0] as ptr) == BLOCK_REFUSED && block_device_bytes(&device, &room[0] as ptr, 0xFFFFFFFFFFFFFFFF, 2, &got[0] as ptr) == BLOCK_REFUSED, 12);
+    expect(block_device_bytes(&device, (&room[0]) as ptr, 1020, 8, (&got[0]) as ptr) == 0 && got[3] == 1 && got[4] == 2, 11);
+    expect(block_device_bytes(&device, (&room[0]) as ptr, 4090, 7, (&got[0]) as ptr) == BLOCK_REFUSED && block_device_bytes(&device, (&room[0]) as ptr, 0xFFFFFFFFFFFFFFFF, 2, (&got[0]) as ptr) == BLOCK_REFUSED, 12);
 } }
 
 $fn: permissions() -> void {
@@ -108,8 +108,8 @@ $fn: paths() -> void { $unsafe {
     expect(path_next(path, 15, &mut at, &mut name) && name.start == 2 && name.length == 3 && path_next(path, 15, &mut at, &mut name) && name.start == 6, 41);
     expect(path_next(path, 15, &mut at, &mut name) && name.length == 1 && path_next(path, 15, &mut at, &mut name) && name.start == 12 && !path_next(path, 15, &mut at, &mut name) && at == 15, 42);
     expect(path_last(path, 15, &mut name) && name.start == 12 && name.length == 1 && !path_last("///", 3, &mut name) && !path_last("", 0, &mut name) && path_last("ab", 2, &mut name) && name.start == 0, 43);
-    expect(path_splice("to", 2, "/rest", 5, &room[0] as ptr, 64) == 7 && room[0] == 116 && room[2] == 47 && room[6] == 116, 44);
-    expect(path_splice("", 0, "/x", 2, &room[0] as ptr, 64) == -1 && path_splice("to", 2, "/rest", 5, &room[0] as ptr, 6) == -1 && path_splice("t\x00", 2, "", 0, &room[0] as ptr, 64) == -1 && path_splice("t", 4096, "", 0, &room[0] as ptr, 64) == -1 && path_splice("t", 1, "r", 0xFFFFFFFFFFFFFFFF, &room[0] as ptr, 64) == -1, 45);
+    expect(path_splice("to", 2, "/rest", 5, (&room[0]) as ptr, 64) == 7 && room[0] == 116 && room[2] == 47 && room[6] == 116, 44);
+    expect(path_splice("", 0, "/x", 2, (&room[0]) as ptr, 64) == -1 && path_splice("to", 2, "/rest", 5, (&room[0]) as ptr, 6) == -1 && path_splice("t\x00", 2, "", 0, (&room[0]) as ptr, 64) == -1 && path_splice("t", 4096, "", 0, (&room[0]) as ptr, 64) == -1 && path_splice("t", 1, "r", 0xFFFFFFFFFFFFFFFF, (&room[0]) as ptr, 64) == -1, 45);
 } }
 $fn: main(int64 argc, ptr argv) -> int64 {
     cache_checks();

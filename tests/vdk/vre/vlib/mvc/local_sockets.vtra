@@ -19,11 +19,11 @@ $fn: named(&mut LocalAddress a, uint8 mark, bool abstract_name) -> void {
     $if (abstract_name) { raw[2] <- 0; raw[3] <- mark; n <- 4; }
     $else { raw[2] <- mark; }
     $var: Span s;
-    span_start(&mut s, &raw[0] as ptr, n);
+    span_start(&mut s, (&raw[0]) as ptr, n);
     expect(local_address_read(&mut s, a) == 0, 1);
 }
 $fn: read_raw(uint64 n, &mut LocalAddress a) -> int64 {
-    $var: *uint8 copy <- guarded_copy(&raw[0] as *uint8, n);
+    $var: *uint8 copy <- guarded_copy((&raw[0]) as *uint8, n);
     $var: Span s;
     span_start(&mut s, copy as ptr, n);
     $ret local_address_read(&mut s, a);
@@ -49,7 +49,7 @@ $fn: addresses() -> void {
 $var: Arr[LocalSocket:6] table;
 $fn: connections() -> void {
     $var: LocalSockets t;
-    expect(!sockets_start(&mut t, &table[0] as *LocalSocket, 0) && sockets_start(&mut t, &table[0] as *LocalSocket, 6), 20);
+    expect(!sockets_start(&mut t, (&table[0]) as *LocalSocket, 0) && sockets_start(&mut t, (&table[0]) as *LocalSocket, 6), 20);
     $var: LocalAddress a;
     $var: LocalAddress p;
     named(&mut a, 97, true);
@@ -104,7 +104,7 @@ $fn: hangs_together(&LocalSockets t) -> bool {
 }
 $fn: by_chance() -> void {
     $var: LocalSockets t;
-    expect(sockets_start(&mut t, &table[0] as *LocalSocket, 6), 40);
+    expect(sockets_start(&mut t, (&table[0]) as *LocalSocket, 6), 40);
     $var: int64 round <- 0;
     $var: int64 accepted <- 0;
     $while (round < 40000) {

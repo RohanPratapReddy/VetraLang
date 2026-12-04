@@ -22,7 +22,7 @@ $fn: clear() -> void {
     $while (i < 512) { wire[i] <- 0; i += 1; }
 }
 $fn: put(int64 at, uint8 value) -> void { wire[at] <- value; }
-$fn: over(&mut Span s, uint64 length) -> void { span_start(s, &wire[0] as ptr, length); }
+$fn: over(&mut Span s, uint64 length) -> void { span_start(s, (&wire[0]) as ptr, length); }
 # the checksum written the long way: all words added in 64 bits, folded at the end
 $fn: plain_sum(uint64 start, int64 from, int64 count) -> uint64 {
     $var: uint64 sum <- start;
@@ -57,7 +57,7 @@ $fn: published() -> void {
     # written again it gives the same twenty bytes
     $var: Arr[uint8:20] again;
     $var: Span o;
-    span_start(&mut o, &again[0] as ptr, 20);
+    span_start(&mut o, (&again[0]) as ptr, 20);
     expect(internet_write(&mut o, &h) == 20, 5);
     $var: int64 i <- 0;
     $while (i < 20) { expect(again[i] == wire[i], 6); i += 1; }
@@ -114,7 +114,7 @@ $fn: frames_and_neighbours() -> void {
     $var: Arr[Neighbour:2] table;
     table[0].expires <- 0;
     table[1].expires <- 0;
-    $var: *Neighbour n <- &table[0] as *Neighbour;
+    $var: *Neighbour n <- (&table[0]) as *Neighbour;
     $var: uint64 hardware <- 0;
     expect(neighbours_learn(n, 2, 1, 11, 100) && neighbours_learn(n, 2, 2, 22, 200) && !neighbours_learn(n, 2, 3, 33, 0) && !neighbours_learn(n, 0, 3, 33, 5), 36);
     expect(neighbours_find(n, 2, 1, 99, &mut hardware) && hardware == 11 && !neighbours_find(n, 2, 1, 100, &mut hardware), 37);
@@ -125,7 +125,7 @@ $fn: frames_and_neighbours() -> void {
     routes[0].network <- 0; routes[0].bits <- 0;
     routes[1].network <- 0x0A000000; routes[1].bits <- 8;
     routes[2].network <- 0x0A010000; routes[2].bits <- 16;
-    $var: *Route t <- &routes[0] as *Route;
+    $var: *Route t <- (&routes[0]) as *Route;
     expect(routes_find(t, 3, 0x0A010203) == 2 && routes_find(t, 3, 0x0A020203) == 1 && routes_find(t, 3, 0x0B000000) == 0, 40);
     routes[0].bits <- 33;
     expect(routes_find(t, 3, 0x0B000000) == -1 && internet_prefix_matches(5, 5, 32) && !internet_prefix_matches(5, 4, 32), 41);
@@ -235,7 +235,7 @@ $fn: damage() -> void {
         $var: int64 i <- 0;
         $while (i < 80) { wire[i] <- chance(256) as uint8; i += 1; }
         $if (chance(2) == 0) { wire[0] <- 0x45; wire[2] <- 0; wire[3] <- chance(90) as uint8; }
-        $var: *uint8 copy <- guarded_copy(&wire[0] as *uint8, n);
+        $var: *uint8 copy <- guarded_copy((&wire[0]) as *uint8, n);
         $var: Span s;
         span_start(&mut s, copy as ptr, n);
         read_all(&mut s);

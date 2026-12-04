@@ -43,7 +43,7 @@ $fn: gpt_fill() -> void {
 }
 $fn: read_header(&mut GuidTable t, uint64 expected, uint64 disk) -> int64 {
     $var: Span s;
-    $unsafe { span_start(&mut s, &header[0] as ptr, 512); }
+    $unsafe { span_start(&mut s, (&header[0]) as ptr, 512); }
     $ret guid_table_read(&mut s, expected, 512, disk, t);
 }
 # the header with one word changed and its checksum made right again
@@ -52,7 +52,7 @@ $fn: changed(uint64 word, uint64 value) -> int64 {
     header[word] <- value;
     header[2] <- 0;
     $var: Span s;
-    $unsafe { span_start(&mut s, &header[0] as ptr, 512); }
+    $unsafe { span_start(&mut s, (&header[0]) as ptr, 512); }
     header[2] <- partition_check(&mut s, 0, 92, 16, 4);
     $var: GuidTable t;
     $var: int64 answer <- read_header(&mut t, 1, 2048);
@@ -65,7 +65,7 @@ $fn: guid_checks() -> void {
     expect(read_header(&mut t, 1, 2048) == PARTITION_FOUND, 1);
     expect(t.own_sector == 1 && t.other_sector == 2047 && t.first_usable == 34 && t.last_usable == 2014 && t.entries == 128 && t.entry_bytes == 128 && guid_entries_length(&t) == 16384, 2);
     $var: Span s;
-    $unsafe { span_start(&mut s, &entries[0] as ptr, 16384); }
+    $unsafe { span_start(&mut s, (&entries[0]) as ptr, 16384); }
     expect(guid_entries_good(&t, &mut s), 3);
     $var: GuidPartition p;
     expect(guid_partition(&t, &mut s, 0, &mut p) == PARTITION_FOUND && p.first == 40 && p.last == 139 && p.kind_low == 0x477284830fc63daf && p.name_offset == 56 && span_little(&mut s, p.name_offset, 2) == 102, 4);
@@ -75,7 +75,7 @@ $fn: guid_checks() -> void {
     expect(!guid_entries_good(&t, &mut s) && guid_partition(&t, &mut s, 0, &mut p) == PARTITION_DAMAGED, 7);
     entries[5] <- 39;
     expect(guid_partition(&t, &mut s, 0, &mut p) == PARTITION_DAMAGED, 8);
-    $unsafe { span_start(&mut s, &entries[0] as ptr, 16383); }
+    $unsafe { span_start(&mut s, (&entries[0]) as ptr, 16383); }
     expect(!guid_entries_good(&t, &mut s), 9);
     # a changed byte without its checksum, the wrong sector, a disk that is too small
     header[6] <- 0x7dd;
@@ -91,7 +91,7 @@ $fn: guid_checks() -> void {
 $fn: put(uint64 at, uint64 value, uint64 count) -> void {
     $var: uint64 i <- 0;
     $while (i < count) {
-        $unsafe { store_u8(&record[0] as ptr + (at + i) as int64, ((value >&s (8 * i)) & 255) as uint8); }
+        $unsafe { store_u8((&record[0]) as ptr + (at + i) as int64, ((value >&s (8 * i)) & 255) as uint8); }
         i += 1;
     }
 }
@@ -101,7 +101,7 @@ $fn: record_checks() -> void {
     put(466, 0x82, 1); put(470, 200, 4); put(474, 40, 4);
     put(510, 0xAA55, 2);
     $var: Span s;
-    $unsafe { span_start(&mut s, &record[0] as ptr, 512); }
+    $unsafe { span_start(&mut s, (&record[0]) as ptr, 512); }
     $var: RecordPartition p;
     expect(record_table_present(&mut s), 30);
     expect(record_partition(&mut s, 0, 2048, &mut p) == PARTITION_FOUND && p.active && p.kind == 0x83 && p.first == 8 && p.sectors == 100, 31);

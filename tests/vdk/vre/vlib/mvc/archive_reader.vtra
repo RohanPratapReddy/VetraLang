@@ -206,22 +206,22 @@ $fn: shell(ptr line) -> int64 {
 }
 # what the host's tool writes, in its format with and without checksums and in its old one
 $fn: host_tool() -> void {
-    $if (!file_write("init", &content[0] as ptr, 4001) || !file_write("other", &content[0] as ptr, 5)) { check(false, "no files for the host tool", ""); $ret; }
+    $if (!file_write("init", (&content[0]) as ptr, 4001) || !file_write("other", (&content[0]) as ptr, 5)) { check(false, "no files for the host tool", ""); $ret; }
     $if (shell("printf 'other\\ninit\\n' | /usr/bin/cpio -o -H newc > host.cpio") != 0) { check(false, "the host tool fails", ""); $ret; }
     $var: int64 n <- file_read("host.cpio");
     $if (n <= 0 || n > 65536) { check(false, "the size of the host's archive", ""); $ret; }
-    bytes_copy(&good[0] as ptr, file_bytes(), n);
+    bytes_copy((&good[0]) as ptr, file_bytes(), n);
     expect(find(&good[0], n as uint64, "init"), ARCHIVE_GOOD, "the host's archive");
     check(same_content(&good[0], 4001), "init of the host's archive", "");
     expect(find(&good[0], n as uint64, "other"), ARCHIVE_GOOD, "the other file of the host's archive");
     check(out.length == 5, "its length", "");
     $if (shell("printf 'init\\n' | /usr/bin/cpio -o -H crc > host.cpio") != 0) { check(false, "the host tool fails with checksums", ""); $ret; }
     n <- file_read("host.cpio");
-    bytes_copy(&good[0] as ptr, file_bytes(), n);
+    bytes_copy((&good[0]) as ptr, file_bytes(), n);
     expect(find(&good[0], n as uint64, "init"), ARCHIVE_BAD_HEADER, "the host's archive with checksums");
     $if (shell("printf 'init\\n' | /usr/bin/cpio -o -H odc > host.cpio") != 0) { check(false, "the host tool fails in the old format", ""); $ret; }
     n <- file_read("host.cpio");
-    bytes_copy(&good[0] as ptr, file_bytes(), n);
+    bytes_copy((&good[0]) as ptr, file_bytes(), n);
     expect(find(&good[0], n as uint64, "init"), ARCHIVE_BAD_HEADER, "the host's old format");
 }
 $fn: main() -> int64 {

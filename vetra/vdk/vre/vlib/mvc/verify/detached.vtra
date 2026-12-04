@@ -291,7 +291,7 @@ $fn: seal_files(*SealView v, *SealRequest q, *SealFacts facts) -> int64 {
         $if (at != 0) {
             $if (seal_read(c, at + 8, 8) != q.parts[p].length) { $ret SEAL_MANIFEST_MISMATCH; }
             $var: Arr[uint8:32] digest;
-            digest_of(data, q.parts[p].length, false, &digest[0] as ptr);
+            digest_of(data, q.parts[p].length, false, (&digest[0]) as ptr);
             $if (!same_bytes_of(&digest[0], &c[at + 24], 32)) { $ret SEAL_MANIFEST_MISMATCH; }
             $if (p == SEAL_PART_KERNEL) {
                 $var: uint64 k <- 0;
@@ -327,7 +327,7 @@ $fn: seal_check_detached(*SealRequest q, *SealFacts facts) -> int64 {
     $var: uint64 s <- v.signature_at;
     $var: *uint8 c <- v.c;
     $if (seal_read(c, s, 2) != 112 || c[s + 2] != 1 || c[s + 3] != 1 || seal_read(c, s + 4, 4) != 0 || !seal_zeros(c, s + 104, s + 112)) { $ret SEAL_CONTAINER_INVALID; }
-    $if (!signature_verify(&c[s + 8], &c[s + 40], "vetra-seal/v1/manifest" as ptr, 23, &c[64] as ptr, v.manifest_length)) { $ret SEAL_SIGNATURE_INVALID; }
+    $if (!signature_verify(&c[s + 8], &c[s + 40], "vetra-seal/v1/manifest" as ptr, 23, (&c[64]) as ptr, v.manifest_length)) { $ret SEAL_SIGNATURE_INVALID; }
     # V6: trust comes from the key built into the caller, never from the file
     $if (!same_bytes_of(&c[s + 8], q.trusted_key, 32) || !seal_same_product(&v, q.product)) { $ret SEAL_UNTRUSTED_SIGNER; }
     # V8

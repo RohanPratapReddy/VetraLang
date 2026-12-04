@@ -16,7 +16,7 @@ $fn: range(uint64 n, uint64 start, uint64 length, uint32 kind) -> void {
     ranges[n].base <- start;
     ranges[n].length <- length;
     ranges[n].kind <- kind;
-    record.memory_ranges <- &ranges[0] as uint64;
+    record.memory_ranges <- (&ranges[0]) as uint64;
     record.memory_count <- n + 1;
 }
 $fn: largest() -> bool { $ret handover_largest_free(&record, 0x100000, 0x100000000, &base, &pages); }
@@ -55,10 +55,10 @@ $fn: convert(uint64 count) -> bool {
     record.magic <- HANDOVER_MAGIC;
     record.version <- HANDOVER_VERSION;
     record.size <- $sizeof(Handover) as uint32;
-    record.memory_ranges <- &ranges[0] as uint64;
+    record.memory_ranges <- (&ranges[0]) as uint64;
     record.kernel_physical <- 0x200000;
     record.kernel_length <- 0x3000;
-    $ret uefi_ranges(&map[0] as uint64, count * $sizeof(MemoryDescriptor) as uint64, $sizeof(MemoryDescriptor) as uint64, &record);
+    $ret uefi_ranges((&map[0]) as uint64, count * $sizeof(MemoryDescriptor) as uint64, $sizeof(MemoryDescriptor) as uint64, &record);
 }
 $fn: is(uint64 n, uint64 start, uint64 length, uint32 kind) -> bool { $ret n < record.memory_count && ranges[n].base == start && ranges[n].length == length && ranges[n].kind == kind; }
 $fn: memory_map() -> int64 {
@@ -87,7 +87,7 @@ $fn: memory_map() -> int64 {
     descriptor(1, 7, 0x300000, 0x10000000001);
     $if (convert(2)) { $ret 19; }
     # sizes that make no sense
-    $if (uefi_ranges(&map[0] as uint64, 40, 32, &record) || uefi_ranges(&map[0] as uint64, 41, 40, &record) || uefi_ranges(&map[0] as uint64, 0, 40, &record)) { $ret 20; }
+    $if (uefi_ranges((&map[0]) as uint64, 40, 32, &record) || uefi_ranges((&map[0]) as uint64, 41, 40, &record) || uefi_ranges((&map[0]) as uint64, 0, 40, &record)) { $ret 20; }
     # a changed record no longer passes
     $if (!convert(1)) { $ret 21; }
     record.magic <- HANDOVER_MAGIC + 1;

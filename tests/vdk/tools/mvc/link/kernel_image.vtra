@@ -21,7 +21,7 @@ $fn: page_fault(ptr frame, uint64 code) -> void { $if (!fault_dispatch(FAULT_PAG
 $fn: user_program() -> void { $loop { } }
 $fn: idle(ptr argument) -> void { enter_user(user_program as uint64, argument as uint64, 0x23, 0x1B); }
 $fn: kernel_main() -> void {
-    frames_init(&frames, &pool[0] as uint64, 64, &pool_words[0]);
+    frames_init(&frames, (&pool[0]) as uint64, 64, &pool_words[0]);
     space_init(&space, &frames, 0);
     space_map(&space, 0x200000, 0x200000, PAGE_WRITE);
     space_activate(&space);
@@ -30,7 +30,7 @@ $fn: kernel_main() -> void {
     fault_register(FAULT_PAGE, on_page);
     interrupt_set(14, page_fault as uint64, 8);
     interrupt_load();
-    system_install(on_system, &system_stack[0] as uint64 + 16384, 8, 0x13);
+    system_install(on_system, (&system_stack[0]) as uint64 + 16384, 8, 0x13);
     scheduler_init(&scheduler);
     scheduler_add(&scheduler, &first, &first_stack[0], 16384, 0, idle, heap_allocate(&heap, 64));
     scheduler_run(&scheduler);

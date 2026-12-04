@@ -43,18 +43,18 @@ $fn: directories() -> void { $unsafe {
     $var: int64 rounds <- 0;
     $loop {
         $var: uint8 kind <- 0;
-        $var: int64 r <- folder_next(&mut reader, &name[0] as ptr, 16, &mut kind);
+        $var: int64 r <- folder_next(&mut reader, (&name[0]) as ptr, 16, &mut kind);
         $if (r == -ERROR_RANGE) { too_long += 1; $continue; }
         $if (r != 1) { expect(r == 0, 16); $break; }
-        $if (kind == FOLDER_ENTRY_FILE) { files += 1; expect(text_equal(&name[0] as ptr, "two"), 17); }
-        $if (kind == FOLDER_ENTRY_FOLDER) { folders += 1; expect(text_equal(&name[0] as ptr, "inner"), 18); }
+        $if (kind == FOLDER_ENTRY_FILE) { files += 1; expect(text_equal((&name[0]) as ptr, "two"), 17); }
+        $if (kind == FOLDER_ENTRY_FOLDER) { folders += 1; expect(text_equal((&name[0]) as ptr, "inner"), 18); }
         rounds += 1;
         $if (rounds > 10) { $break; }
     }
     expect(files == 1 && folders == 1 && too_long == 1, 19);
     $var: uint8 kind <- 0;
-    expect(folder_next(&mut reader, &name[0] as ptr, 0, &mut kind) == -ERROR_INVALID, 20);
-    expect(folder_close(&mut reader) == 0 && folder_close(&mut reader) == -ERROR_BAD_HANDLE && folder_next(&mut reader, &name[0] as ptr, 16, &mut kind) == -ERROR_BAD_HANDLE, 21);
+    expect(folder_next(&mut reader, (&name[0]) as ptr, 0, &mut kind) == -ERROR_INVALID, 20);
+    expect(folder_close(&mut reader) == 0 && folder_close(&mut reader) == -ERROR_BAD_HANDLE && folder_next(&mut reader, (&name[0]) as ptr, 16, &mut kind) == -ERROR_BAD_HANDLE, 21);
     expect(file_remove("folder_under_test/two") == 0 && file_remove("folder_under_test/longer_name_than_the_room_given") == 0 && folder_remove("folder_under_test/inner") == 0 && folder_remove("folder_under_test") == 0, 22);
 } }
 $fn: main(int64 argc, ptr argv) -> int64 {

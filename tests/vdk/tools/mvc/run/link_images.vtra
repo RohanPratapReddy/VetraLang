@@ -8,20 +8,20 @@ $import: parts/tools;
 $var: Arr[uint8:4194304] image;
 $var: int64 image_bytes;
 
-$fn: word16(int64 at) -> int64 { $ret load_u16(&image[at] as ptr) as int64; }
-$fn: word32(int64 at) -> int64 { $ret load_u32(&image[at] as ptr) as int64; }
-$fn: word64(int64 at) -> int64 { $ret load_i64(&image[at] as ptr); }
+$fn: word16(int64 at) -> int64 { $ret load_u16((&image[at]) as ptr) as int64; }
+$fn: word32(int64 at) -> int64 { $ret load_u32((&image[at]) as ptr) as int64; }
+$fn: word64(int64 at) -> int64 { $ret load_i64((&image[at]) as ptr); }
 $fn: take_image(ptr path) -> bool {
     image_bytes <- file_read(path);
     $if (image_bytes < 64) { $ret false; }
-    bytes_copy(&image[0] as ptr, file_bytes(), image_bytes);
-    $ret bytes_equal(&image[1] as ptr, "ELF", 3);
+    bytes_copy((&image[0]) as ptr, file_bytes(), image_bytes);
+    $ret bytes_equal((&image[1]) as ptr, "ELF", 3);
 }
 $fn: section_header(int64 k) -> int64 { $ret word64(40) + k * word16(58); }
 $fn: section_count() -> int64 { $ret word16(60); }
 $fn: section_name(int64 k) -> ptr {
     $var: int64 names <- word64(section_header(word16(62)) + 24);
-    $ret &image[names + word32(section_header(k))] as ptr;
+    $ret (&image[names + word32(section_header(k))]) as ptr;
 }
 # whether a section of the name holds program bytes at the address
 $fn: section_at(ptr name, int64 address) -> bool {
@@ -42,7 +42,7 @@ $fn: symbol(ptr name) -> int64 {
             $var: int64 at <- word64(h + 24);
             $var: int64 end <- at + word64(h + 32);
             $while (at < end) {
-                $if (text_equal(&image[names + word32(at)] as ptr, name)) { $ret at; }
+                $if (text_equal((&image[names + word32(at)]) as ptr, name)) { $ret at; }
                 at += 24;
             }
         }
@@ -142,9 +142,9 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     booted(mvc, links, "--profile=kernel", "--entry=start", "kernel_image.vtra", "kernel.elf", true);
     $var: int64 n <- object_of(mvc, links, "first.o");
     $if (n > 0) {
-        bytes_copy(&image[0] as ptr, file_bytes(), n);
+        bytes_copy((&image[0]) as ptr, file_bytes(), n);
         check(word16(16) == 1, "not a relocatable object:", "first.o");
-        check(object_of(mvc, links, "second.o") == n && bytes_equal(&image[0] as ptr, file_bytes(), n), "two builds differ:", "image.vtra");
+        check(object_of(mvc, links, "second.o") == n && bytes_equal((&image[0]) as ptr, file_bytes(), n), "two builds differ:", "image.vtra");
     }
     $if (test_failures != 0) { $ret 1; }
     $ret 0;

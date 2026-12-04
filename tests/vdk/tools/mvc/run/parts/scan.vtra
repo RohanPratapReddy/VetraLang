@@ -47,14 +47,14 @@ $fn: scalar_line(int64 n) -> bool {
     $while (end < n && line[end] != 32) { end += 1; }
     $var: int64 k <- 0;
     $while (k < 20) {
-        $if (end - start == text_length(scalar_name(k)) && bytes_equal(&line[start] as ptr, scalar_name(k), end - start)) { $ret true; }
+        $if (end - start == text_length(scalar_name(k)) && bytes_equal((&line[start]) as ptr, scalar_name(k), end - start)) { $ret true; }
         k += 1;
     }
     $ret false;
 }
 $fn: judge(int64 n) -> void {
     lines_read += 1;
-    $var: ptr at <- &line[0] as ptr;
+    $var: ptr at <- (&line[0]) as ptr;
     $if (holds(at, n, "%xmm") || holds(at, n, "%ymm") || holds(at, n, "%zmm") || holds(at, n, "%mm") || holds(at, n, "%st")) {
         vector_lines += 1;
         $if (holds(at, n, "%ymm") || holds(at, n, "%zmm") || holds(at, n, "%mm") || (holds(at, n, "%xmm") && !scalar_line(n))) { wide_lines += 1; }
@@ -62,7 +62,7 @@ $fn: judge(int64 n) -> void {
     # "-0x8(%rsp)"
     $var: int64 i <- 0;
     $while (i + 6 <= n) {
-        $if (bytes_equal(&line[i] as ptr, "(%rsp", 5)) {
+        $if (bytes_equal((&line[i]) as ptr, "(%rsp", 5)) {
             $var: int64 k <- i - 1;
             $while (k >= 0 && line[k] != 32 && line[k] != 44) {
                 $if (line[k] == 45) { below_stack_lines += 1; $break; }
@@ -82,7 +82,7 @@ $fn: scan_file(ptr path) -> bool {
     $if (file < 0) { $ret false; }
     $var: int64 used <- 0;
     $loop {
-        $var: int64 got <- handle_read(file, &piece[0] as ptr, 65536);
+        $var: int64 got <- handle_read(file, (&piece[0]) as ptr, 65536);
         $if (got <= 0) { $break; }
         $var: int64 i <- 0;
         $while (i < got) {

@@ -82,11 +82,11 @@ $fn: piece(int64 k) -> ptr {
 $fn: splice(int64 i, int64 j, ptr source, int64 n, int64 count) -> void {
     $var: int64 tail <- length - j;
     $if (n > 0 && count > (TEXT_SPACE - i - tail) // n) { count <- (TEXT_SPACE - i - tail) // n; }
-    bytes_copy(&moved[0] as ptr, &text[j] as ptr, tail);
+    bytes_copy((&moved[0]) as ptr, (&text[j]) as ptr, tail);
     $var: int64 at <- i;
     $var: int64 k <- 0;
-    $while (k < count) { bytes_copy(&text[at] as ptr, source, n); at += n; k += 1; }
-    bytes_copy(&text[at] as ptr, &moved[0] as ptr, tail);
+    $while (k < count) { bytes_copy((&text[at]) as ptr, source, n); at += n; k += 1; }
+    bytes_copy((&text[at]) as ptr, (&moved[0]) as ptr, tail);
     length <- at + tail;
 }
 $var: Arr[uint8:65536] part;
@@ -102,14 +102,14 @@ $fn: damage_once() -> void {
     $else $if (how == 2) { splice(i, j, p, text_length(p), 1); }
     $else $if (how == 3) { length <- i; }
     $else $if (how == 4) {
-        bytes_copy(&part[0] as ptr, &text[i] as ptr, j - i);
-        splice(i, j, &part[0] as ptr, j - i, 2 + pick(4));
+        bytes_copy((&part[0]) as ptr, (&text[i]) as ptr, j - i);
+        splice(i, j, (&part[0]) as ptr, j - i, 2 + pick(4));
     } $else $if (how == 5) {
         $var: int64 a <- pick(length);
         $var: int64 n <- 1 + pick(200);
         $if (a + n > length) { n <- length - a; }
-        bytes_copy(&part[0] as ptr, &text[a] as ptr, n);
-        splice(i, i, &part[0] as ptr, n, 1);
+        bytes_copy((&part[0]) as ptr, (&text[a]) as ptr, n);
+        splice(i, i, (&part[0]) as ptr, n, 1);
     } $else $if (how == 6) { text[i] <- pick(256) as uint8; }
     $else {
         $var: int64 times <- 50;
@@ -172,7 +172,7 @@ $fn: one(ptr mvc, int64 number) -> void {
         $var: bool assembler <- holds(said, n, "Error:") || holds(said, n, "error: ");
         $if (made >= 0) { problem <- "a file was left after a refusal"; }
         $else $if (!holds(said, n, "error[") && !holds(said, n, "mvc:")) { problem <- "refused without a reason"; }
-        $else $if (assembler && !holds(&text[0] as ptr, length, "$asm")) { problem <- "the assembler refused what mvc accepted"; }
+        $else $if (assembler && !holds((&text[0]) as ptr, length, "$asm")) { problem <- "the assembler refused what mvc accepted"; }
     } $else { problem <- "ended by a signal, in time, or with an unknown status"; }
     $if (problem as int64 == 0) { $ret; }
     print("case ");
@@ -183,7 +183,7 @@ $fn: one(ptr mvc, int64 number) -> void {
     print_line(problem);
     $if (n > 600) { store_u8(said + 600, 0); }
     print_line(said);
-    file_write(joined("failure_", seed_name(number % SEEDS)), &text[0] as ptr, length);
+    file_write(joined("failure_", seed_name(number % SEEDS)), (&text[0]) as ptr, length);
     test_failures += 1;
 }
 $fn: main(int64 argc, ptr argv) -> int64 {
@@ -197,7 +197,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $if (!take_seed(folder, root, pick(SEEDS))) { $ret 1; }
         $var: int64 rounds <- 1 + pick(5);
         $while (rounds > 0) { damage_once(); rounds -= 1; }
-        $if (!file_write("damaged.vtra", &text[0] as ptr, length)) { print_line("cannot write the damaged source"); $ret 2; }
+        $if (!file_write("damaged.vtra", (&text[0]) as ptr, length)) { print_line("cannot write the damaged source"); $ret 2; }
         one(mvc, k);
         word_used <- mark;
         $if (test_failures >= 5) { $break; }

@@ -4,6 +4,19 @@ $lang: 6;
 
 $const: int64 X_FOREIGN <- 440;
 
+# whether the function of the library executes a port or interrupt instruction while a user program is built. Such functions are left out
+# as the ones of another target are, so that a program may still import the files that hold them: every function of core/ports (port
+# input and output, halting, interrupts on and off), the loading of the interrupt table, and the leaving for user level by an interrupt
+# return
+$fn: privileged_function(ptr cx, ptr at, ptr name) -> bool {
+    $if (rd(cx, X_PROFILE) != PROFILE_USER || !in_library(cx, at)) { $ret false; }
+    $var: ptr root <- join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/");
+    $var: ptr rest <- rdp(rdp(at, TK_FILE), F_PATH) + str_len(root);
+    $if (str_eq(rest, "core/ports.vtra")) { $ret true; }
+    $if (str_eq(rest, "core/interrupts.vtra")) { $ret str_eq(name, "interrupt_load"); }
+    $ret str_eq(rest, "kernel/privilege.vtra") && str_eq(name, "enter_user");
+}
+
 # whether the token lies in a library file that holds x86_64 instructions, tables or system call numbers while another target is built
 $fn: foreign_file(ptr cx, ptr at) -> bool {
     $if (rd(cx, X_TARGET) == TARGET_X86_64 || !in_library(cx, at)) { $ret false; }
@@ -36,8 +49,17 @@ $fn: foreign_reference(ptr cx, ptr f) -> ptr {
     }
     $ret 0 as ptr;
 }
-$fn: foreign_refused(ptr cx, ptr user, ptr name) -> void {
+$fn: foreign_refused(ptr cx, ptr at, ptr user, ptr name) -> void {
     $var: ptr b <- buf_new(cx, 256);
+    # on x86_64 the only functions a user program lacks are the privileged ones and those that reach them
+    $if (rd(cx, X_TARGET) == TARGET_X86_64) {
+        buf_str(cx, b, user);
+        buf_str(cx, b, " reaches ");
+        buf_str(cx, b, name);
+        buf_str(cx, b, ", which executes a port or interrupt instruction of the library (or calls a function that does): not part of the user profile");
+        buf_byte(cx, b, 0);
+        fail(cx, at, "profile_refused", buf_data(b));
+    }
     buf_str(cx, b, "error[unsupported_target]: ");
     buf_str(cx, b, user);
     buf_str(cx, b, " uses ");
@@ -60,12 +82,31 @@ $fn: foreign_prune(ptr cx) -> void {
             $var: ptr name <- foreign_reference(cx, f);
             $if (name as int64 == 0) { list_push(cx, kept, f as int64); }
             $else {
-                $if (rd(f, IF_LIBRARY) == 0) { foreign_refused(cx, rdp(f, IF_NAME), name); }
+                $if (rd(f, IF_LIBRARY) == 0) { foreign_refused(cx, rdp(f, IF_AT), rdp(f, IF_NAME), name); }
                 foreign_add(cx, rdp(f, IF_NAME));
                 changed <- true;
             }
             i <- i + 1;
         }
         wrp(cx, X_FUNCTIONS, kept);
+    }
+    foreign_data(cx);
+}
+# a variable of the program must not hold the address of a left out function either
+$fn: foreign_data(ptr cx) -> void {
+    $var: ptr list <- rdp(cx, X_DATA);
+    $var: int64 i <- 0;
+    $while (i < list_len(list)) {
+        $var: ptr d <- list_get(list, i) as ptr;
+        $var: ptr addresses <- rdp(d, DT_ADDRESSES);
+        $var: int64 k <- 0;
+        $while (k < list_len(addresses)) {
+            $var: ptr a <- list_get(addresses, k) as ptr;
+            $if (rd(a, DA_KIND) == 1 && !in_library(cx, rdp(d, DT_AT)) && foreign_name(cx, rdp(a, DA_VALUE))) {
+                foreign_refused(cx, rdp(d, DT_AT), rdp(d, DT_NAME), rdp(a, DA_VALUE));
+            }
+            k <- k + 1;
+        }
+        i <- i + 1;
     }
 }

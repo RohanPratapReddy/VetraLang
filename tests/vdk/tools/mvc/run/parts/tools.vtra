@@ -38,7 +38,7 @@ $fn: joined(ptr a, ptr b) -> ptr {
     $var: int64 n <- text_length(a);
     $var: int64 m <- text_length(b);
     $if (word_used + n + m + 1 > WORD_SPACE) { print_line("the tests ran out of text space"); process_leave(3); }
-    $var: ptr r <- &word_space[word_used] as ptr;
+    $var: ptr r <- (&word_space[word_used]) as ptr;
     bytes_copy(r, a, n);
     bytes_copy(r + n, b, m);
     store_u8(r + n + m, 0);
@@ -66,7 +66,7 @@ $fn: command_run(ptr into) -> int64 {
                 $sys_call(33, file, 2);
             }
         }
-        process_execute(command_words[0] as ptr, &command_words[0] as ptr, command_environment as ptr);
+        process_execute(command_words[0] as ptr, (&command_words[0]) as ptr, command_environment as ptr);
         process_leave(127);
     }
     $if (child < 0) { $ret 126; }
@@ -78,7 +78,7 @@ $fn: file_read(ptr path) -> int64 {
     $if (file < 0) { $ret file; }
     $var: int64 used <- 0;
     $while (used < FILE_SPACE - 1) {
-        $var: int64 got <- handle_read(file, &file_space[used] as ptr, FILE_SPACE - 1 - used);
+        $var: int64 got <- handle_read(file, (&file_space[used]) as ptr, FILE_SPACE - 1 - used);
         $if (got <= 0) { $break; }
         used += got;
     }
@@ -86,7 +86,7 @@ $fn: file_read(ptr path) -> int64 {
     file_space[used] <- 0;
     $ret used;
 }
-$fn: file_bytes() -> ptr { $ret &file_space[0] as ptr; }
+$fn: file_bytes() -> ptr { $ret (&file_space[0]) as ptr; }
 $fn: file_write(ptr path, ptr bytes, int64 n) -> bool {
     $var: int64 file <- handle_open(path, OPEN_WRITE);
     $if (file < 0) { $ret false; }

@@ -320,8 +320,11 @@ and the other unary operators (level 2) bind tighter than `as` (level 3), so `&s
 reads it; the level of `as` is still marked proposed (R2-A4-05). `compl` applies `as` to the operand first, and not only after `&`:
 probed with the published `compl`, `~x as uint64` of a zero `uint8` is all ones (255 under the table) and `-x as int64` of a `uint8`
 200 builds and gives -200, while `*r as int64` of a reference `r` is refused. The first two differ **silently** between the
-compilers. Until `compl` follows the table (its owner's change), shared sources write the parentheses: `(&x) as ptr`,
-`(~x) as uint64`, `(*r) as int64`; both read those alike.
+compilers. Owner decision of 2026-12-04: `compl` first refuses a unary operator before `as` without parentheses, the tree is migrated,
+then the table is adopted. Shared sources write the parentheses: `(&x) as ptr`, `(~x) as uint64`, `(*r) as int64`; both read those alike.
+The `mvc` compiler and library sources, `vlib/mvc`, `tests/vdk/tools/mvc/`, `tests/vdk/tools/boot/` and `tests/vdk/vre/vlib/mvc/` were
+migrated with the `mvc` meaning kept; a copy of `mvc` that fails on a bare unary operand of `as` then parsed all 656 files and refusal
+cases of those folders without a hit.
 
 #### Codec and crypto units (2026-12-04)
 
@@ -579,9 +582,30 @@ of their number (10,000 about 3 to 12 s, 100,000 not finished in 60 s). Names ar
 parameters in 1.5 s, fields in 0.7 s, match arms in 7.6 s, and 10,000 of each in 0.1 to 1.2 s. A borrow checked function still holds at most
 1024 variables.
 
-Left open: the user profile still accepts `-T`, which its column of the profile table
-refuses (the removed first user program used it), and a user program can import the core library's instructions (port access and interrupt masking
-fault outside ring 0).
+**The user profile** (owner decisions of 2026-12-04):
+
+| | firmware | kernel | user |
+| :--- | :--- | :--- | :--- |
+| Core language, constants, static data | yes | yes | yes |
+| Inline assembly, volatile, sections, interrupts | yes | yes | refused |
+| Linker script (`-T`, `--entry`) | yes | yes | yes |
+| Port and interrupt instructions of the core and kernel library | yes | yes | refused |
+| Function pointers, atomics, barriers, bypass and sync tags | pointers only | yes | yes |
+| Dynamic memory, standard streams, handles, threads | refused | kernel heap only | yes |
+
+* `-T` is accepted in the user profile (`run/toolchain`, `placed_user`, links and runs a program with `run/fixtures/user_placed.ld`).
+* Refused with `profile_refused`, naming the function: every function of `core/ports`, `interrupt_load` of `core/interrupts` and
+  `enter_user` of `kernel/privilege`, when a user program calls it, takes its address, stores its address in static data, or reaches it
+  through another library function. Importing those files without reaching such a function stays allowed (the interrupt table helpers
+  build and run). `$import: core;` and `$import: kernel;` as a whole, and every toolkit file with `$asm`, were refused before and are.
+  Cases `*_user` of `refuse/cases.txt`, `run/privileged_files_in_user_programs`.
+* **Cannot be refused**: what an `$asm` text does. The compiler does not read it. A user program's own `$asm` is refused, but the `$asm`
+  of files under the library folder is trusted, and `--library=DIR` chooses that folder; objects and archives given to the linker are not
+  inspected, and bytes written as data in trusted `$asm` can encode any instruction. The processor, not the compiler, keeps a user
+  program out of ring 0 instructions.
+* Still reachable and privileged, but neither port nor interrupt, so outside the decision: `processor_units_off` and
+  `processor_units_off_machine` of `core/units` (writes of `cr0` and `cr4`) and `page_fault_address` of `kernel/faults` (read of `cr2`).
+  They fault outside ring 0. Recommendation: refuse them the same way.
 
 | Check | Result |
 | :--- | :--- |

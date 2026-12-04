@@ -40,7 +40,7 @@ $fn: segment_checks() -> int64 {
 }
 $fn: task_checks() -> int64 {
     $if ($sizeof(TaskState) != 104 || offsetof(TaskState, level_stacks) != 4 || offsetof(TaskState, interrupt_stacks) != 36 || offsetof(TaskState, port_map_base) != 102) { $ret 10; }
-    $var: *uint8 bytes <- &task as *uint8;
+    $var: *uint8 bytes <- (&task) as *uint8;
     $var: uint64 i <- 0;
     $while (i < 104) { bytes[i] <- 0xA5; i += 1; }
     task_clear(&task);
@@ -147,7 +147,7 @@ $fn: host_agrees() -> int64 {
     $if (file < 0) { $ret 80; }
     $var: uint64 n <- 0;
     $while (n < 16384) {
-        $var: int64 got <- host_call(0, file as uint64, &processor_list[n] as uint64, 16384 - n);
+        $var: int64 got <- host_call(0, file as uint64, (&processor_list[n]) as uint64, 16384 - n);
         $if (got <= 0) { $break; }
         n += got as uint64;
     }

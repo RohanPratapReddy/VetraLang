@@ -43,8 +43,8 @@ $fn: shows(ptr tool, ptr option, ptr path, ptr piece_wanted) -> bool {
 $fn: same_bytes(ptr first, ptr second) -> bool {
     $var: int64 n <- file_read(first);
     $if (n <= 0 || n > 1048576) { $ret false; }
-    bytes_copy(&kept[0] as ptr, file_bytes(), n);
-    $ret file_read(second) == n && bytes_equal(&kept[0] as ptr, file_bytes(), n);
+    bytes_copy((&kept[0]) as ptr, file_bytes(), n);
+    $ret file_read(second) == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n);
 }
 $fn: section_bytes(ptr from, ptr section, ptr to) -> bool {
     command_start("/usr/bin/objcopy");
@@ -68,8 +68,8 @@ $fn: self_contained(ptr mvc, ptr target, ptr source, ptr plain, ptr debugged) ->
 $fn: same_code(ptr plain, ptr debugged) -> void {
     $var: int64 n <- read_with("/usr/bin/readelf", "--hex-dump=.text", plain);
     $if (n <= 0 || n > 1048576) { check(false, "no code in", plain); $ret; }
-    bytes_copy(&kept[0] as ptr, file_bytes(), n);
-    check(read_with("/usr/bin/readelf", "--hex-dump=.text", debugged) == n && bytes_equal(&kept[0] as ptr, file_bytes(), n), "-g changes the code of", debugged);
+    bytes_copy((&kept[0]) as ptr, file_bytes(), n);
+    check(read_with("/usr/bin/readelf", "--hex-dump=.text", debugged) == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "-g changes the code of", debugged);
 }
 $fn: probes(ptr mvc, ptr target, ptr source) -> void {
     $if (build(mvc, "--profile=kernel", target, "-S", "", source, "plain.s")) {
@@ -175,6 +175,15 @@ $fn: hosted(ptr mvc) -> void {
     check(command_run("log.txt") == 0, "a user program built with --gc-sections and -g", "does not run");
     check(!shows("/usr/bin/nm", "-n", "hosted", "unused_function"), "unused code is left in", "hosted");
 }
+# a user program may be placed by a linker script of its own
+$fn: placed_user(ptr mvc, ptr folder) -> void {
+    $var: ptr text <- "$lang: 6;\n$fn: placed() -> int64 { $ret 42; }\n$fn: main() -> int64 { $if ((placed as uint64) < 0x7000000 || (placed as uint64) >= 0x8000000) { $ret 1; } $ret placed() - 42; }\n";
+    $if (!file_write("placed.vtra", text, text_length(text))) { check(false, "cannot write", "placed.vtra"); $ret; }
+    $var: ptr script <- joined(folder, "/fixtures/user_placed.ld");
+    $if (!build(mvc, "-T", script, "", "", "placed.vtra", "placed")) { $ret; }
+    command_start("./placed");
+    check(command_run("log.txt") == 0, "a user program placed by a linker script", "does not run");
+}
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
     $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
@@ -191,6 +200,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     boot_outputs(mvc, folder);
     firmware_objects(mvc);
     hosted(mvc);
+    placed_user(mvc, folder);
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

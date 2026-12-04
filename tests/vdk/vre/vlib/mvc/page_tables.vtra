@@ -29,7 +29,7 @@ $fn: translate(ptr context, uint64 page, bool writing) -> uint64 {
     $ret physical;
 }
 $fn: pool_start(uint64 pages) -> void {
-    pool.base <- (&arena[0] as uint64 + 4095) & ~(4095 as uint64);
+    pool.base <- ((&arena[0]) as uint64 + 4095) & ~(4095 as uint64);
     pool.pages <- pages;
     pool.used <- 0;
 }
@@ -87,7 +87,7 @@ $fn: hostile() -> int64 {
     $if (!fresh() || !give(0, false) || !give(1, true) || !give(3, true)) { $ret 20; }
     $if (!reads(LOW, 8192) || !reads(LOW + 4095, 2) || !reads(LOW + 3 * 4096, 4096)) { $ret 21; }
     # the kernel, memory the kernel reaches, nothing, the far side of the hole in the address space
-    $if (reads(0xFFFFFFFF80000000, 1) || reads(&secret[0] as uint64, 8) || reads(root, 8) || reads(0, 1) || reads(0, 0)) { $ret 22; }
+    $if (reads(0xFFFFFFFF80000000, 1) || reads((&secret[0]) as uint64, 8) || reads(root, 8) || reads(0, 1) || reads(0, 0)) { $ret 22; }
     $if (reads(0x0000800000000000, 1) || reads(0x8000000000000000, 1) || reads(0xFFFFFFFFFFFFFFFF, 1) || reads(0xFFFF7F8000000000, 1)) { $ret 23; }
     # the same numbers with other upper bits
     $if (reads(LOW | 0x8000000000000000, 1) || reads(LOW | 0x0001000000000000, 1) || reads(LOW & 0xFFFFFFFF, 1)) { $ret 24; }
@@ -133,7 +133,7 @@ $fn: copies() -> int64 { $unsafe {
     $if (!fresh() || !give(2, false) || !give(5, true) || !give(1, true) || !give(3, true)) { $ret 40; }
     $var: uint64 i <- 0;
     $while (i < 16384) { copy[i] <- 0xEE; i += 1; }
-    $if (user_copy_in(&program, &copy[0] as ptr, LOW + 4096 + 100, 3 * 4096 - 100) != 0) { $ret 41; }
+    $if (user_copy_in(&program, (&copy[0]) as ptr, LOW + 4096 + 100, 3 * 4096 - 100) != 0) { $ret 41; }
     i <- 0;
     $while (i < 3 * 4096 - 100) {
         $var: uint64 at <- 4096 + 100 + i;
@@ -143,8 +143,8 @@ $fn: copies() -> int64 { $unsafe {
     $if (copy[3 * 4096 - 100] != 0xEE) { $ret 43; }
     # a range that is not all the program's copies nothing
     copy[0] <- 0xEE;
-    $if (user_copy_in(&program, &copy[0] as ptr, LOW + 3 * 4096, 4097) != USER_BAD_ADDRESS || copy[0] != 0xEE) { $ret 44; }
-    $if (user_copy_out(&program, LOW + 2 * 4096, &copy[0] as ptr, 4) != USER_BAD_ADDRESS) { $ret 45; }
+    $if (user_copy_in(&program, (&copy[0]) as ptr, LOW + 3 * 4096, 4097) != USER_BAD_ADDRESS || copy[0] != 0xEE) { $ret 44; }
+    $if (user_copy_out(&program, LOW + 2 * 4096, (&copy[0]) as ptr, 4) != USER_BAD_ADDRESS) { $ret 45; }
     $ret 0;
 } }
 $fn: random() -> int64 {

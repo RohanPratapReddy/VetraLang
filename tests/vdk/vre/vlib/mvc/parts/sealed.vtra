@@ -87,8 +87,8 @@ $fn: seal_reference(*SealSpec s, *uint8 to, uint64 at, uint64 id, *uint8 file, u
     seal_put(to, at + 6, 2, s.section_flags);
     seal_put(to, at + 8, 8, length + longer);
     seal_put(to, at + 16, 8, length + longer);
-    digest_of(file as ptr, length, false, &to[at + 24] as ptr);
-    digest_of(file as ptr, length, false, &to[at + 56] as ptr);
+    digest_of(file as ptr, length, false, (&to[at + 24]) as ptr);
+    digest_of(file as ptr, length, false, (&to[at + 56]) as ptr);
     $ret at + 104;
 }
 # its entry in the section table
@@ -151,7 +151,7 @@ $fn: seal_make(*SealSpec s, *TestSigner signer, *uint8 file, uint64 length, *uin
     to[signature + 3] <- 1;
     i <- 0;
     $while (i < 32) { to[signature + 8 + i] <- signer.public[i]; i += 1; }
-    signer_sign(signer, "vetra-seal/v1/manifest" as ptr, 23, &to[64] as ptr, manifest, &to[signature + 40]);
+    signer_sign(signer, "vetra-seal/v1/manifest" as ptr, 23, (&to[64]) as ptr, manifest, &to[signature + 40]);
     $var: uint64 row <- seal_row(s, to, table, s.kernel_id, length + s.longer);
     $if (s.files_length != 0) { row <- seal_row(s, to, row, s.files_id, s.files_length); }
     $if (s.command_length != 0) { row <- seal_row(s, to, row, s.command_id, s.command_length); }

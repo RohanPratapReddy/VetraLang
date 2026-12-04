@@ -10,7 +10,7 @@ $var: Arr[uint8:262144] source;
 $var: int64 length;
 $fn: put(ptr t) -> void {
     $var: int64 n <- text_length(t);
-    bytes_copy(&source[length] as ptr, t, n);
+    bytes_copy((&source[length]) as ptr, t, n);
     length += n;
 }
 $fn: put_number(int64 v) -> void {
@@ -65,7 +65,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (root as int64 == 0) { print_line("VETRA_ROOT is needed"); $ret 2; }
     $var: ptr mvc <- joined(root, "/bin/mvc");
     write_source();
-    $if (!file_write("wide.vtra", &source[0] as ptr, length)) { $ret 2; }
+    $if (!file_write("wide.vtra", (&source[0]) as ptr, length)) { $ret 2; }
     $if (build(mvc, "--target=x86_64", "--link", "wide")) {
         command_start("./wide");
         check(command_run("log.txt") == 0, "the arguments of the wide call", "on x86_64");

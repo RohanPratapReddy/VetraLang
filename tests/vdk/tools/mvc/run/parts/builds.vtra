@@ -11,7 +11,7 @@ $fn: source_start() -> void { source_length <- 0; add("$lang: 6;\n"); }
 $fn: add(ptr text) -> void {
     $var: int64 n <- text_length(text);
     $if (source_length + n > SOURCE_SPACE) { print_line("a generated source is too long"); process_leave(3); }
-    bytes_copy(&source_text[source_length] as ptr, text, n);
+    bytes_copy((&source_text[source_length]) as ptr, text, n);
     source_length += n;
 }
 $fn: add_times(ptr text, int64 times) -> void {
@@ -29,11 +29,11 @@ $fn: add_number(int64 value) -> void {
         $if (rest == 0) { $break; }
         at -= 1;
     }
-    add(&digits[at] as ptr);
+    add((&digits[at]) as ptr);
 }
 # builds the source with up to two further words; 0 an object was made, 1 refused with the named diagnostic, 2 anything else (reported)
 $fn: build_outcome(ptr first, ptr second, ptr diagnostic) -> int64 {
-    $if (!file_write("generated.vtra", &source_text[0] as ptr, source_length)) { print_line("cannot write a generated source"); process_leave(3); }
+    $if (!file_write("generated.vtra", (&source_text[0]) as ptr, source_length)) { print_line("cannot write a generated source"); process_leave(3); }
     file_remove("generated.o");
     command_start("/usr/bin/timeout");
     command_word("120");

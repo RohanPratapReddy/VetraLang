@@ -94,11 +94,11 @@ $fn: graceful(int64 number) -> void {
     $if (child == 0) {
         $if (termination_watch() != 0) { process_leave(1); }
         $var: uint8 ready <- 1;
-        $sys_write(ends[1] as int64, &ready as ptr, 1);
+        $sys_write(ends[1] as int64, (&ready) as ptr, 1);
         process_leave(40 + termination_wait());
     }
     $var: uint8 got <- 0;
-    expect(child > 0 && $sys_read(ends[0] as int64, &got as ptr, 1) == 1, 51);
+    expect(child > 0 && $sys_read(ends[0] as int64, (&got) as ptr, 1) == 1, 51);
     expect(signal_send(child, number) == 0 && process_wait(child) == 40 + number, 52);
     $sys_close(ends[0] as int64);
     $sys_close(ends[1] as int64);

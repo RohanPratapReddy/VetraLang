@@ -10,7 +10,7 @@ $import: parts/agreement;
 
 $var: Arr[uint8:64] answer;
 $fn: digest_is(ptr text, uint64 n, bool wide, ptr want) -> bool {
-    digest_of(text, n, wide, &answer[0] as ptr);
+    digest_of(text, n, wide, (&answer[0]) as ptr);
     $ret hex_is(&answer[0], want);
 }
 $var: Arr[uint8:1000] letters;
@@ -29,15 +29,15 @@ $fn: published_digests() -> int64 {
     $var: Digest d;
     digest_start(&d, false);
     i <- 0;
-    $while (i < 1000) { digest_add(&d, &letters[0] as ptr, 1000); i += 1; }
-    digest_finish(&d, &answer[0] as ptr);
+    $while (i < 1000) { digest_add(&d, (&letters[0]) as ptr, 1000); i += 1; }
+    digest_finish(&d, (&answer[0]) as ptr);
     $if (!hex_is(&answer[0], "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")) { $ret 7; }
     $ret 0;
 }
 $var: Arr[uint8:32] key;
 $var: Arr[uint8:64] signature;
 $var: Arr[uint8:32] body;
-$fn: verifies(uint64 length) -> bool { $ret signature_verify(&key[0], &signature[0], 0 as ptr, 0, &body[0] as ptr, length); }
+$fn: verifies(uint64 length) -> bool { $ret signature_verify(&key[0], &signature[0], 0 as ptr, 0, (&body[0]) as ptr, length); }
 $fn: published_case(ptr key_text, ptr body_text, ptr signature_text) -> bool {
     hex_read(&key[0], key_text);
     $var: uint64 n <- hex_read(&body[0], body_text);

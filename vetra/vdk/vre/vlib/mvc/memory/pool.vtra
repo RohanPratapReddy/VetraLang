@@ -33,14 +33,14 @@ $fn: pool_start(&mut Pool p, ptr storage, uint64 storage_bytes, uint64 block, *u
     $if (count == 0 || count > 0x40000000) { $ret false; }
     p.block <- size;
     p.count <- count;
-    bitmap_init(&p.map as *Bitmap, map_words, count as int64);
+    bitmap_init((&p.map) as *Bitmap, map_words, count as int64);
     $ret true;
 }
 # a block of zeroes, or the null pointer when all are taken
 $fn: pool_take(&mut Pool p) -> ptr {
-    $var: int64 i <- bitmap_find_clear(&p.map as *Bitmap, 0, 1);
+    $var: int64 i <- bitmap_find_clear((&p.map) as *Bitmap, 0, 1);
     $if (i < 0) { $ret 0 as ptr; }
-    bitmap_set(&p.map as *Bitmap, i);
+    bitmap_set((&p.map) as *Bitmap, i);
     p.taken += 1;
     $var: ptr at <- (p.base + i as uint64 * p.block) as ptr;
     region_fill(at, 0, p.block);
@@ -52,8 +52,8 @@ $fn: pool_give(&mut Pool p, ptr block) -> bool {
     $var: uint64 offset <- at - p.base;
     $if (offset % p.block != 0 || offset // p.block >= p.count) { $ret false; }
     $var: int64 i <- (offset // p.block) as int64;
-    $if (!bitmap_test(&p.map as *Bitmap, i)) { $ret false; }
-    bitmap_clear(&p.map as *Bitmap, i);
+    $if (!bitmap_test((&p.map) as *Bitmap, i)) { $ret false; }
+    bitmap_clear((&p.map) as *Bitmap, i);
     p.taken -= 1;
     $ret true;
 }

@@ -18,10 +18,10 @@ $fn: agreement_digests(bool wide, *uint8 out) -> void {
     $var: uint64 length <- 0;
     $while (length <= 300) {
         agreement_pattern(length);
-        digest_of(&agreement_message[0] as ptr, length, wide, &agreement_collected[length * size] as ptr);
+        digest_of((&agreement_message[0]) as ptr, length, wide, (&agreement_collected[length * size]) as ptr);
         length += 1;
     }
-    digest_of(&agreement_collected[0] as ptr, 301 * size, wide, out as ptr);
+    digest_of((&agreement_collected[0]) as ptr, 301 * size, wide, out as ptr);
 }
 # 25 signatures of messages of 0, 13, ... bytes: each must verify and must not with one bit changed; out receives the digest of them all.
 # Answers the number of the first wrong one, or 0.
@@ -33,13 +33,13 @@ $fn: agreement_signatures(*uint8 out) -> int64 {
         $var: uint64 length <- n * 13;
         agreement_pattern(length);
         $var: *uint8 sig <- &agreement_collected[n * 64];
-        signer_sign(&s, 0 as ptr, 0, &agreement_message[0] as ptr, length, sig);
-        $if (!signature_verify(&s.public[0], sig, 0 as ptr, 0, &agreement_message[0] as ptr, length)) { $ret n as int64 + 1; }
+        signer_sign(&s, 0 as ptr, 0, (&agreement_message[0]) as ptr, length, sig);
+        $if (!signature_verify(&s.public[0], sig, 0 as ptr, 0, (&agreement_message[0]) as ptr, length)) { $ret n as int64 + 1; }
         sig[n * 5 % 64] <- sig[n * 5 % 64] ^ 4;
-        $if (signature_verify(&s.public[0], sig, 0 as ptr, 0, &agreement_message[0] as ptr, length)) { $ret n as int64 + 101; }
+        $if (signature_verify(&s.public[0], sig, 0 as ptr, 0, (&agreement_message[0]) as ptr, length)) { $ret n as int64 + 101; }
         sig[n * 5 % 64] <- sig[n * 5 % 64] ^ 4;
         n += 1;
     }
-    digest_of(&agreement_collected[0] as ptr, 25 * 64, false, out as ptr);
+    digest_of((&agreement_collected[0]) as ptr, 25 * 64, false, out as ptr);
     $ret 0;
 }

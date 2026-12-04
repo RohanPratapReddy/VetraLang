@@ -25,7 +25,7 @@ $fn: record_write(ptr context, uint64 offset, int64 width, uint64 value) -> void
 }
 $fn: mapped_checks() -> void {
     $var: RegisterBus b;
-    expect(mmio_start(&mut b, &window[0] as uint64, 64), 1);
+    expect(mmio_start(&mut b, (&window[0]) as uint64, 64), 1);
     expect(bus_write32(&mut b, 4, 0x11223344) && window[0] == 0x1122334400000000 && bus_read32(&mut b, 4) == 0x11223344, 2);
     expect(bus_write8(&mut b, 8, 0xAB) && bus_write16(&mut b, 10, 0xCDEF) && window[1] == 0xCDEF00AB && bus_read16(&mut b, 10) == 0xCDEF && bus_read8(&mut b, 11) == 0xCD, 3);
     expect(bus_write(&mut b, 56, 8, 5) && bus_read(&mut b, 56, 8) == 5 && bus_good(&b), 4);
@@ -34,7 +34,7 @@ $fn: mapped_checks() -> void {
     b.bad <- false;
     expect(!bus_write32(&mut b, 62, 1) && !bus_write32(&mut b, 2, 1) && !bus_write(&mut b, 0, 3, 1) && !bus_write(&mut b, 0, 0, 1) && !bus_write(&mut b, 0, 16, 1), 6);
     expect(bus_read8(&mut b, 0xFFFFFFFFFFFFFFFF) == 0xFF && bus_read(&mut b, 0xFFFFFFFFFFFFFFF8, 8) == 0xFFFFFFFFFFFFFFFF && window[0] == 0x1122334400000000, 7);
-    expect(!mmio_start(&mut b, 0, 64) && !mmio_start(&mut b, &window[0] as uint64 + 4, 8) && !mmio_start(&mut b, 0xFFFFFFFFFFFFFFF8, 64) && !bus_write8(&mut b, 0, 1), 8);
+    expect(!mmio_start(&mut b, 0, 64) && !mmio_start(&mut b, (&window[0]) as uint64 + 4, 8) && !mmio_start(&mut b, 0xFFFFFFFFFFFFFFF8, 64) && !bus_write8(&mut b, 0, 1), 8);
 }
 $fn: imitation_checks() -> void {
     $var: RegisterBus b;

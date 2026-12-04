@@ -45,31 +45,31 @@ $fn: copies() -> void {
     store_u8((behind[0] + 4095) as ptr, 65);
     store_u8(behind[1] as ptr, 66);
     asked <- 0;
-    expect(user_copy_in(&u, &mine[0] as ptr, LOW + 4095, 2) == 0 && mine[0] == 65 && mine[1] == 66, 5);
+    expect(user_copy_in(&u, (&mine[0]) as ptr, LOW + 4095, 2) == 0 && mine[0] == 65 && mine[1] == 66, 5);
     # writing into a page that may only be read moves nothing, not even into the writable page before it
     mine[0] <- 90;
     mine[1] <- 91;
-    expect(user_copy_out(&u, LOW + 4095, &mine[0] as ptr, 2) == USER_BAD_ADDRESS && load_u8((behind[0] + 4095) as ptr) == 65, 6);
-    expect(user_copy_out(&u, LOW + 8192, &mine[0] as ptr, 2) == 0 && load_u8(behind[2] as ptr) == 90, 7);
+    expect(user_copy_out(&u, LOW + 4095, (&mine[0]) as ptr, 2) == USER_BAD_ADDRESS && load_u8((behind[0] + 4095) as ptr) == 65, 6);
+    expect(user_copy_out(&u, LOW + 8192, (&mine[0]) as ptr, 2) == 0 && load_u8(behind[2] as ptr) == 90, 7);
     # a range running into a page that is not there
     mine[0] <- 7;
-    expect(user_copy_in(&u, &mine[0] as ptr, LOW, 12289) == USER_BAD_ADDRESS && mine[0] == 7 && user_copy_in(&u, &mine[0] as ptr, LOW, 12288) == 0, 8);
-    expect(user_copy_in(&u, &mine[0] as ptr, 0xFFFFFFFFFFFFFFFF, 2) == USER_BAD_ADDRESS && user_copy_in(&u, &mine[0] as ptr, 0, 0) == USER_BAD_ADDRESS && user_copy_in(&u, &mine[0] as ptr, LOW + 5, 0) == 0, 9);
+    expect(user_copy_in(&u, (&mine[0]) as ptr, LOW, 12289) == USER_BAD_ADDRESS && mine[0] == 7 && user_copy_in(&u, (&mine[0]) as ptr, LOW, 12288) == 0, 8);
+    expect(user_copy_in(&u, (&mine[0]) as ptr, 0xFFFFFFFFFFFFFFFF, 2) == USER_BAD_ADDRESS && user_copy_in(&u, (&mine[0]) as ptr, 0, 0) == USER_BAD_ADDRESS && user_copy_in(&u, (&mine[0]) as ptr, LOW + 5, 0) == 0, 9);
     $var: uint64 n <- 99;
     store_u8((behind[0] + 4094) as ptr, 104);
     store_u8((behind[0] + 4095) as ptr, 105);
     store_u8(behind[1] as ptr, 0);
-    expect(user_text_in(&u, &mine[0] as ptr, 8, LOW + 4094, &mut n) == 0 && n == 2 && mine[0] == 104 && mine[1] == 105 && mine[2] == 0, 10);
-    expect(user_text_in(&u, &mine[0] as ptr, 2, LOW + 4094, &mut n) == USER_TOO_LONG && n == 0 && mine[0] == 0, 11);
-    expect(user_text_in(&u, &mine[0] as ptr, 0, LOW + 4094, &mut n) == USER_TOO_LONG, 12);
+    expect(user_text_in(&u, (&mine[0]) as ptr, 8, LOW + 4094, &mut n) == 0 && n == 2 && mine[0] == 104 && mine[1] == 105 && mine[2] == 0, 10);
+    expect(user_text_in(&u, (&mine[0]) as ptr, 2, LOW + 4094, &mut n) == USER_TOO_LONG && n == 0 && mine[0] == 0, 11);
+    expect(user_text_in(&u, (&mine[0]) as ptr, 0, LOW + 4094, &mut n) == USER_TOO_LONG, 12);
     # no end before the page that is missing, and none before the end of the range
     $var: uint64 i <- 0;
     $while (i < 4096) { store_u8((behind[2] + i) as ptr, 1); i += 1; }
-    expect(user_text_in(&u, &mine[0] as ptr, 12288, LOW + 8192, &mut n) == USER_BAD_ADDRESS && mine[0] == 0, 13);
+    expect(user_text_in(&u, (&mine[0]) as ptr, 12288, LOW + 8192, &mut n) == USER_BAD_ADDRESS && mine[0] == 0, 13);
     rights[3] <- 1;
     i <- 0;
     $while (i < 4096) { store_u8((behind[3] + i) as ptr, 1); i += 1; }
-    expect(user_text_in(&u, &mine[0] as ptr, 12288, LOW + 8192, &mut n) == USER_BAD_ADDRESS && mine[0] == 0, 14);
+    expect(user_text_in(&u, (&mine[0]) as ptr, 12288, LOW + 8192, &mut n) == USER_BAD_ADDRESS && mine[0] == 0, 14);
 }
 $fn: add_two(ptr context, *uint64 words) -> int64 { $ret (words[0] + words[1]) as int64; }
 $var: Arr[SystemCall:64] calls;
