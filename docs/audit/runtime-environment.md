@@ -4,7 +4,11 @@ Code: `vetra/vdk/vre/<folder>` with a `vpi.vtra` facade each and `vetra/vdk/vre/
 
 ## State on 2026-12-04
 
-Checked with a private copy of the stable compiler (build of 00:04) on a scratch export of commit 9c7291db0 with the changes of this pass laid over it: the top facade (through an importing program), `launcher/program.vtra` and `registry/program.vtra` compile, and the eighteen runtime tests below pass. The working tree itself did not compile at 01:53: another session was in the middle of changing `_base/crypto/hash` (type mismatches in `digest/sha256.vtra` and at its use in `integrity/digest.vtra`). Check `integrity/digest.vtra` again once that change is committed.
+Checked with a private copy of the stable compiler (build of 02:25, which releases some lists itself) on a scratch export of commit 2b78ea919 with the change to `integrity/digest.vtra` laid over it: `launcher/program.vtra` and `registry/program.vtra` compile, and the eighteen runtime tests below pass. `integrity/digest.vtra` now passes the hash state as `&mut`, as the library requires since 213db27c5. Release signatures still agree with the nine signatures of another implementation under the strict verification.
+
+Nothing persisted or signed depends on hash table order (hash tables are seeded per process since 938492a19): no hash table is used by the runtime folders or by the library files they import, registry rows and modules are sorted, and the registry file's name hash is unseeded. Two processes gave the same digests for a release list, its signature, a runtime archive and a registry file built from a fixture tree, and two assemblies of `vetra` refused with the same lines.
+
+X.509 certificates are not used by the runtime: trust is a list of Ed25519 keys.
 
 | Test (`tests/vdk/vre` unless stated) | Result |
 | :--- | :--- |
@@ -20,7 +24,7 @@ Changes of this pass:
 
 - Every string the language makes takes its own pages and is not given back, and lists are not released at scope end (VF-19). The tree scan of `registry` now reads lines and names into reused buffers and releases each file, directory listing sorts in place, and path walking returns its parts. Registry assembly over `vetra` peaks at 0.24 GB (it was 3.5 GB on this tree) with the same result.
 - `archive_cycle` wrote through a shared reference, which the compiler now refuses; the test was corrected.
-- VF-01 and VF-18 regression tests (`install_conf`, `release_trust`) pass. The owner confirmed the release label.
+- VF-01 and VF-18 regression tests (`install_conf`, `release_trust`) pass.
 - VF-18 is fixed (f1c5103c1) and its regression test passes.
 - A `$drop` of a call now defers the call to the end of the scope. The places that relied on it running where written were repaired.
 - `distribution/artifacts.vtra` packs the shipped module bundle, the native libraries of one target and a device add-on from a runtime tree. It is compiled, tested and committed. The archives carry no signature and nothing installs them.
@@ -83,7 +87,7 @@ Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOC
 - page four: the dependency column breaks its own section eight (eight upward layer edges; twenty modules on or behind eager cycles), so conformance requirement four fails for every tree until the table is corrected
 - page four: lazy count in section 2.2 differs from the table; the table has more rows than the matrix of page eight
 - page five section 13.1: the example `engine: { jit: tiered }` contradicts the boolean key
-- chosen here (the owner confirmed the label `vetra-seal/v1/release` on 2026-12-04; the other choices are still to be confirmed): the release signature covers `vetra-seal/v1/release`, a zero byte and the digest of the release list; an optional `RELEASE_COUNTER` line of the signed `release` file carries the rollback counter; `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives are limited to 64 MiB unpacked
+- chosen here and confirmed by the owner on 2026-12-04: the release signature covers `vetra-seal/v1/release`, a zero byte and the digest of the release list; an optional `RELEASE_COUNTER` line of the signed `release` file carries the rollback counter; `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives are limited to 64 MiB unpacked
 
 ## Next
 

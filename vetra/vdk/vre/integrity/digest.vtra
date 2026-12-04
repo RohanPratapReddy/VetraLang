@@ -5,7 +5,7 @@ $import: ../../vlib/vndi/foundation;
 
 $fn: vre_digest_bytes(&$list[uint8] data) -> $list[uint8] {
     $var: Sha256 state;
-    hash_sha256_init(&state);
+    hash_sha256_init(&mut state);
     $var: Arr[uint8:4096] chunk;
     $var: uint64 done <- 0;
     $while (done < data.len()) {
@@ -13,11 +13,11 @@ $fn: vre_digest_bytes(&$list[uint8] data) -> $list[uint8] {
         $if (n > 4096) { n <- 4096; }
         $var: uint64 i <- 0;
         $while (i < n) { chunk[i] <- data[done + i]; i <- i + 1; }
-        hash_sha256_update(&state, chunk[0:n]);
+        hash_sha256_update(&mut state, chunk[0:n]);
         done <- done + n;
     }
     $var: Arr[uint8:32] raw;
-    hash_sha256_finish(&state, raw[0:32]);
+    hash_sha256_finish(&mut state, raw[0:32]);
     $var: $list[uint8] out;
     $var: uint64 k <- 0;
     $while (k < 32) { out.push(raw[k]); k <- k + 1; }
