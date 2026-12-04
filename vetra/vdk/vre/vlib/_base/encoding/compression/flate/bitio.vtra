@@ -1,34 +1,33 @@
 $lang: 6;
-# bitio.vtra : bit level readers and writers over caller buffers (no allocation).
+# bitio.vtra : bit level readers and writers over caller buffers (no allocation). The structures keep positions only; every call that
+# touches bytes takes the slice, which must be the one the position refers to.
 #
 # Reader, least significant bit first (DEFLATE, LZ4 style bit fields, zstd forward streams):
-#   $struct:CompBits { data pos buf cnt pad }
-#   compress_bits_init(&CompBits b, &[uint8] data, uint64 start)
-#   compress_bits_need(&CompBits b, uint64 n)         make at least n (<= 56) bits available; bytes past the end read as zero and count in pad
-#   compress_bits_get(&CompBits b, uint64 n) -> uint64   consume n bits (n <= 32)
-#   compress_bits_peek(&CompBits b, uint64 n) -> uint64
-#   compress_bits_drop(&CompBits b, uint64 n)
-#   compress_bits_align(&CompBits b)                   drop the bits up to the next byte boundary
-#   compress_bits_truncated(&CompBits b) -> bool       true when bits beyond the end of the data have been consumed
-#   compress_bits_bytepos(&CompBits b) -> uint64       index of the next unread byte (after align)
+#   $struct:CompBits { pos buf cnt pad }
+#   compress_bits_init(&mut CompBits b, uint64 start)
+#   compress_bits_need(&mut CompBits b, &[uint8] data, uint64 n)        make at least n (<= 56) bits available; bytes past the end read as zero and count in pad
+#   compress_bits_get(&mut CompBits b, &[uint8] data, uint64 n) -> uint64    consume n bits (n <= 32)
+#   compress_bits_peek(&mut CompBits b, &[uint8] data, uint64 n) -> uint64
+#   compress_bits_drop(&mut CompBits b, uint64 n)
+#   compress_bits_align(&mut CompBits b)                   drop the bits up to the next byte boundary
+#   compress_bits_truncated(&CompBits b) -> bool           true when bits beyond the end of the data have been consumed
+#   compress_bits_bytepos(&CompBits b) -> uint64           index of the next unread byte (after align)
 # Writer, least significant bit first:
-#   $struct:CompBitOut { dst pos buf cnt over }
-#   compress_bitout_init(&CompBitOut w, &[uint8] dst, uint64 start)
-#   compress_bitout_put(&CompBitOut w, uint64 value, uint64 n)       n <= 32; sets w.over instead of writing past the end
-#   compress_bitout_align(&CompBitOut w)                zero pad to a byte boundary
-#   compress_bitout_bytes(&CompBitOut w, &[uint8] src)  whole bytes (the writer must be aligned)
+#   $struct:CompBitOut { pos buf cnt over }
+#   compress_bitout_init(&mut CompBitOut w, uint64 start)
+#   compress_bitout_put(&mut CompBitOut w, &mut [uint8] dst, uint64 value, uint64 n)     n <= 32; sets w.over instead of writing past the end
+#   compress_bitout_align(&mut CompBitOut w, &mut [uint8] dst)                zero pad to a byte boundary
+#   compress_bitout_bytes(&mut CompBitOut w, &mut [uint8] dst, &[uint8] src)  whole bytes (the writer must be aligned)
 # Reader, most significant bit first (bzip2): $struct:CompBitsMsb with compress_msb_init, compress_msb_get, compress_msb_truncated.
 
 $struct:CompBits {
-    &[uint8] data;
     uint64 pos;
     uint64 buf;
     uint64 cnt;
     uint64 pad;
 }
 
-$fn:"compress_bits_init"(&CompBits b, &[uint8] data, uint64 start) {
-    b.data <- data;
+$fn:"compress_bits_init"(&mut CompBits b, uint64 start) {
     b.pos <- start;
     b.buf <- 0;
     b.cnt <- 0;
@@ -36,10 +35,10 @@ $fn:"compress_bits_init"(&CompBits b, &[uint8] data, uint64 start) {
     $ret;
 }
 
-$fn:"compress_bits_need"(&CompBits b, uint64 n) {
+$fn:"compress_bits_need"(&mut CompBits b, &[uint8] data, uint64 n) {
     $while (b.cnt < n) {
-        $if (b.pos < b.data.len) {
-            b.buf <- b.buf | ((b.data[b.pos] as uint64) <&s b.cnt);
+        $if (b.pos < data.len()) {
+            b.buf <- b.buf | ((data[b.pos] as uint64) <&s b.cnt);
             b.pos += 1;
         } $else {
             b.pad += 8;
@@ -49,29 +48,30 @@ $fn:"compress_bits_need"(&CompBits b, uint64 n) {
     $ret;
 }
 
-$fn:"compress_bits_peek"(&CompBits b, uint64 n) -> uint64 {
-    compress_bits_need(b, n);
+$fn:"compress_bits_peek"(&mut CompBits b, &[uint8] data, uint64 n) -> uint64 {
+    compress_bits_need(b, data, n);
     $ret b.buf & ((1 <&s n) - 1);
 }
 
-$fn:"compress_bits_drop"(&CompBits b, uint64 n) {
+$fn:"compress_bits_drop"(&mut CompBits b, uint64 n) {
     b.buf <- b.buf >&s n;
     b.cnt -= n;
     $ret;
 }
 
-$fn:"compress_bits_get"(&CompBits b, uint64 n) -> uint64 {
+$fn:"compress_bits_get"(&mut CompBits b, &[uint8] data, uint64 n) -> uint64 {
     $var: uint64 v <- 0;
     $if (n == 0) { $ret 0; }
-    compress_bits_need(b, n);
+    compress_bits_need(b, data, n);
     v <- b.buf & ((1 <&s n) - 1);
     b.buf <- b.buf >&s n;
     b.cnt -= n;
     $ret v;
 }
 
-$fn:"compress_bits_align"(&CompBits b) {
-    compress_bits_drop(b, b.cnt % 8);
+$fn:"compress_bits_align"(&mut CompBits b) {
+    $var: uint64 rest <- b.cnt % 8;
+    compress_bits_drop(b, rest);
     $ret;
 }
 
@@ -88,15 +88,13 @@ $fn:"compress_bits_bytepos"(&CompBits b) -> uint64 {
 }
 
 $struct:CompBitOut {
-    &[uint8] dst;
     uint64 pos;
     uint64 buf;
     uint64 cnt;
     uint64 over;
 }
 
-$fn:"compress_bitout_init"(&CompBitOut w, &[uint8] dst, uint64 start) {
-    w.dst <- dst;
+$fn:"compress_bitout_init"(&mut CompBitOut w, uint64 start) {
     w.pos <- start;
     w.buf <- 0;
     w.cnt <- 0;
@@ -104,12 +102,12 @@ $fn:"compress_bitout_init"(&CompBitOut w, &[uint8] dst, uint64 start) {
     $ret;
 }
 
-$fn:"compress_bitout_put"(&CompBitOut w, uint64 value, uint64 n) {
+$fn:"compress_bitout_put"(&mut CompBitOut w, &mut [uint8] dst, uint64 value, uint64 n) {
     w.buf <- w.buf | ((value & ((1 <&s n) - 1)) <&s w.cnt);
     w.cnt += n;
     $while (w.cnt >= 8) {
-        $if (w.pos < w.dst.len) {
-            w.dst[w.pos] <- (w.buf & 255) as uint8;
+        $if (w.pos < dst.len()) {
+            dst[w.pos] <- (w.buf & 255) as uint8;
         } $else {
             w.over <- 1;
         }
@@ -120,18 +118,20 @@ $fn:"compress_bitout_put"(&CompBitOut w, uint64 value, uint64 n) {
     $ret;
 }
 
-$fn:"compress_bitout_align"(&CompBitOut w) {
+$fn:"compress_bitout_align"(&mut CompBitOut w, &mut [uint8] dst) {
+    $var: uint64 fill <- 0;
     $if (w.cnt > 0) {
-        compress_bitout_put(w, 0, 8 - w.cnt);
+        fill <- 8 - w.cnt;
+        compress_bitout_put(w, dst, 0, fill);
     }
     $ret;
 }
 
-$fn:"compress_bitout_bytes"(&CompBitOut w, &[uint8] src) {
+$fn:"compress_bitout_bytes"(&mut CompBitOut w, &mut [uint8] dst, &[uint8] src) {
     $var: uint64 i <- 0;
-    $while (i < src.len) {
-        $if (w.pos < w.dst.len) {
-            w.dst[w.pos] <- src[i];
+    $while (i < src.len()) {
+        $if (w.pos < dst.len()) {
+            dst[w.pos] <- src[i];
         } $else {
             w.over <- 1;
         }
@@ -142,15 +142,13 @@ $fn:"compress_bitout_bytes"(&CompBitOut w, &[uint8] src) {
 }
 
 $struct:CompBitsMsb {
-    &[uint8] data;
     uint64 pos;
     uint64 buf;
     uint64 cnt;
     uint64 pad;
 }
 
-$fn:"compress_msb_init"(&CompBitsMsb b, &[uint8] data, uint64 start) {
-    b.data <- data;
+$fn:"compress_msb_init"(&mut CompBitsMsb b, uint64 start) {
     b.pos <- start;
     b.buf <- 0;
     b.cnt <- 0;
@@ -158,14 +156,14 @@ $fn:"compress_msb_init"(&CompBitsMsb b, &[uint8] data, uint64 start) {
     $ret;
 }
 
-# compress_msb_get(b, n) -> the next n (<= 32) bits, first bit most significant
-$fn:"compress_msb_get"(&CompBitsMsb b, uint64 n) -> uint64 {
+# compress_msb_get(b, data, n) -> the next n (<= 32) bits, first bit most significant
+$fn:"compress_msb_get"(&mut CompBitsMsb b, &[uint8] data, uint64 n) -> uint64 {
     $var: uint64 v <- 0;
     $if (n == 0) { $ret 0; }
     $while (b.cnt < n) {
-        b.buf <- ((b.buf <&s 8) & 0xFFFFFFFFFFFF) ;
-        $if (b.pos < b.data.len) {
-            b.buf <- b.buf | (b.data[b.pos] as uint64);
+        b.buf <- ((b.buf <&s 8) & 0xFFFFFFFFFFFF);
+        $if (b.pos < data.len()) {
+            b.buf <- b.buf | (data[b.pos] as uint64);
             b.pos += 1;
         } $else {
             b.pad += 8;

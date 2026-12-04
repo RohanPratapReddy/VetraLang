@@ -28,7 +28,7 @@ $struct:CompBz {
 }
 
 # decodes one block into z.tt (low byte = symbol) and returns the number of symbols in *nblock; status 0 or an error
-$fn:"compress_bz_block"(&CompBz z, &CompBitsMsb b, uint64 bsize, &uint64 nblock, &uint64 origptr) -> int64 {
+$fn:"compress_bz_block"(&CompBz z, &mut CompBitsMsb b, &[uint8] src, uint64 bsize, &uint64 nblock, &uint64 origptr) -> int64 {
     $var: uint64 used16 <- 0;
     $var: uint64 nin <- 0;
     $var: uint64 i <- 0;
@@ -52,13 +52,13 @@ $fn:"compress_bz_block"(&CompBz z, &CompBitsMsb b, uint64 bsize, &uint64 nblock,
     $var: uint64 idx <- 0;
     $var: uint64 maxl <- 0;
     $var: Arr[CompHuff:6] hdummy;
-    z.rnd <- compress_msb_get(b, 1);
-    *origptr <- compress_msb_get(b, 24);
-    used16 <- compress_msb_get(b, 16);
+    z.rnd <- compress_msb_get(b, src, 1);
+    *origptr <- compress_msb_get(b, src, 24);
+    used16 <- compress_msb_get(b, src, 16);
     i <- 0;
     $while (i < 16) {
         $if (((used16 >&s (15 - i)) & 1) != 0) {
-            t <- compress_msb_get(b, 16);
+            t <- compress_msb_get(b, src, 16);
             j <- 0;
             $while (j < 16) {
                 $if (((t >&s (15 - j)) & 1) != 0) { z.seq[nin] <- (i * 16 + j) as uint8; nin += 1; }
@@ -70,16 +70,16 @@ $fn:"compress_bz_block"(&CompBz z, &CompBitsMsb b, uint64 bsize, &uint64 nblock,
     $if (compress_msb_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
     $if (nin == 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
     alpha <- nin + 2;
-    ngroups <- compress_msb_get(b, 3);
+    ngroups <- compress_msb_get(b, src, 3);
     $if (ngroups < 2 || ngroups > 6) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-    nsel <- compress_msb_get(b, 15);
+    nsel <- compress_msb_get(b, src, 15);
     $if (nsel < 1) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
     i <- 0;
     $while (i < ngroups) { z.selmtf[i] <- i as uint8; i += 1; }
     i <- 0;
     $while (i < nsel) {
         j <- 0;
-        $while (compress_msb_get(b, 1) != 0) {
+        $while (compress_msb_get(b, src, 1) != 0) {
             j += 1;
             $if (j >= ngroups) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
             $if (compress_msb_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
@@ -93,19 +93,19 @@ $fn:"compress_bz_block"(&CompBz z, &CompBitsMsb b, uint64 bsize, &uint64 nblock,
     $if (compress_msb_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
     i <- 0;
     $while (i < ngroups) {
-        cur <- compress_msb_get(b, 5);
+        cur <- compress_msb_get(b, src, 5);
         j <- 0;
         $while (j < alpha) {
             $while (true) {
                 $if (cur < 1 || cur > 20) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-                $if (compress_msb_get(b, 1) == 0) { $break; }
-                $if (compress_msb_get(b, 1) == 0) { cur += 1; } $else { cur -= 1; }
+                $if (compress_msb_get(b, src, 1) == 0) { $break; }
+                $if (compress_msb_get(b, src, 1) == 0) { cur += 1; } $else { cur -= 1; }
                 $if (compress_msb_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
             }
             z.lens[j] <- cur as uint8;
             j += 1;
         }
-        st <- compress_huff_build(&z.hd[i], z.lens[0:alpha], alpha);
+        st <- compress_huff_build(&mut z.hd[i], z.lens[0:alpha], alpha);
         i += 1;
     }
     $if (compress_msb_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
@@ -128,7 +128,7 @@ $fn:"compress_bz_block"(&CompBz z, &CompBitsMsb b, uint64 bsize, &uint64 nblock,
             gsel += 1;
         }
         gcount -= 1;
-        sym <- compress_huff_decode_msb(b, &z.hd[idx]);
+        sym <- compress_huff_decode_msb(b, src, &z.hd[idx]);
         $if (compress_msb_truncated(b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
         $if (sym < 0) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
         $if (sym <= 1) {
@@ -197,21 +197,21 @@ $fn:"compress_bzip_two_decompress_mode"(&CompBz z, &[uint8] src, &[uint8] dst, u
         level <- (src[at + 3] as uint64) - 0x30;
         $if (level < 1 || level > 9) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
         bsize <- level * 100000;
-        compress_msb_init(&b, src, at + 4);
+        compress_msb_init(&mut b, at + 4);
         comb <- 0;
         $while (true) {
-            m1 <- compress_msb_get(&b, 24);
-            m2 <- compress_msb_get(&b, 24);
+            m1 <- compress_msb_get(&mut b, src, 24);
+            m2 <- compress_msb_get(&mut b, src, 24);
             $if (compress_msb_truncated(&b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
             $if (m1 == 0x177245 && m2 == 0x385090) {
-                want <- compress_msb_get(&b, 32);
+                want <- compress_msb_get(&mut b, src, 32);
                 $if (compress_msb_truncated(&b)) { $ret ERR_COMP_TRUNCATED_STREAM; }
                 $if (want != comb) { $ret ERR_COMP_CHECKSUM_MISMATCH; }
                 $break;
             }
             $if (m1 != 0x314159 || m2 != 0x265359) { $ret ERR_COMP_CORRUPT_HEADER_OR_MAGIC; }
-            want <- compress_msb_get(&b, 32);
-            st <- compress_bz_block(z, &b, bsize, &nb, &orig);
+            want <- compress_msb_get(&mut b, src, 32);
+            st <- compress_bz_block(z, &mut b, src, bsize, &nb, &orig);
             $if (st != 0) { $ret st; }
             # inverse BWT: cumulative counts, then the successor vector in the high 24 bits
             sum <- 0;

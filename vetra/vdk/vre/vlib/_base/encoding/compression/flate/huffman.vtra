@@ -3,16 +3,16 @@ $lang: 6;
 #
 # Decoder (canonical, counts and sorted symbols; code lengths 1..15):
 #   $struct:CompHuff { count[16] symbol[320] }
-#   compress_huff_build(&CompHuff h, &[uint8] lengths, uint64 n) -> int64
+#   compress_huff_build(&mut CompHuff h, &[uint8] lengths, uint64 n) -> int64
 #         0 complete code; > 0 incomplete (the number of unused code space units); < 0 over subscribed (the tables are still filled in the canonical order,
 #         which is what the bzip2 decoder relies on). Symbols with length 0 are unused.
-#   compress_huff_decode_lsb(&CompBits b, &CompHuff h) -> int64     symbol, or -1 when no code matches (bits packed first bit most significant, read from an LSB stream)
-#   compress_huff_decode_msb(&CompBitsMsb b, &CompHuff h) -> int64
+#   compress_huff_decode_lsb(&mut CompBits b, &[uint8] data, &CompHuff h) -> int64     symbol, or -1 when no code matches (bits packed first bit most significant, read from an LSB stream)
+#   compress_huff_decode_msb(&mut CompBitsMsb b, &[uint8] data, &CompHuff h) -> int64
 # Encoder side:
-#   compress_huff_lengths(&[uint64] freq, uint64 n, uint64 maxlen, &[uint8] lens)
+#   compress_huff_lengths(&[uint64] freq, uint64 n, uint64 maxlen, &mut [uint8] lens)
 #         length limited code lengths from frequencies (optimal Huffman, then the length limit is enforced by the JPEG counting rule);
 #         symbols with frequency 0 get length 0; a single used symbol gets length 1; maxlen at most 15 (bzip2 uses 17 through the wide variant maxlen <= 20)
-#   compress_huff_codes(&[uint8] lens, uint64 n, &[uint32] codes)   canonical codes (MSB-first values) of the lengths
+#   compress_huff_codes(&[uint8] lens, uint64 n, &mut [uint32] codes)   canonical codes (MSB-first values) of the lengths
 #   compress_reverse_bits(uint64 v, uint64 n) -> uint64
 
 $import: ./bitio;
@@ -22,7 +22,7 @@ $struct:CompHuff {
     Arr[uint16:320] symbol;
 }
 
-$fn:"compress_huff_build"(&CompHuff h, &[uint8] lengths, uint64 n) -> int64 {
+$fn:"compress_huff_build"(&mut CompHuff h, &[uint8] lengths, uint64 n) -> int64 {
     $var: Arr[uint16:24] offs;
     $var: uint64 i <- 0;
     $var: int64 left <- 1;
@@ -59,14 +59,14 @@ $fn:"compress_huff_build"(&CompHuff h, &[uint8] lengths, uint64 n) -> int64 {
     $ret left;
 }
 
-$fn:"compress_huff_decode_lsb"(&CompBits b, &CompHuff h) -> int64 {
+$fn:"compress_huff_decode_lsb"(&mut CompBits b, &[uint8] data, &CompHuff h) -> int64 {
     $var: uint64 code <- 0;
     $var: uint64 first <- 0;
     $var: uint64 index <- 0;
     $var: uint64 len <- 1;
     $var: uint64 count <- 0;
     $var: uint64 bits <- 0;
-    compress_bits_need(b, 20);
+    compress_bits_need(b, data, 20);
     bits <- b.buf;
     $while (len <= 15) {
         code <- code | (bits & 1);
@@ -85,14 +85,14 @@ $fn:"compress_huff_decode_lsb"(&CompBits b, &CompHuff h) -> int64 {
     $ret -1;
 }
 
-$fn:"compress_huff_decode_msb"(&CompBitsMsb b, &CompHuff h) -> int64 {
+$fn:"compress_huff_decode_msb"(&mut CompBitsMsb b, &[uint8] data, &CompHuff h) -> int64 {
     $var: uint64 code <- 0;
     $var: uint64 first <- 0;
     $var: uint64 index <- 0;
     $var: uint64 len <- 1;
     $var: uint64 count <- 0;
     $while (len <= 20) {
-        code <- code | compress_msb_get(b, 1);
+        code <- code | compress_msb_get(b, data, 1);
         count <- h.count[len] as uint64;
         $if (code < first + count) {
             $ret h.symbol[index + (code - first)] as int64;
@@ -118,7 +118,7 @@ $fn:"compress_reverse_bits"(uint64 v, uint64 n) -> uint64 {
     $ret r;
 }
 
-$fn:"compress_huff_codes"(&[uint8] lens, uint64 n, &[uint32] codes) {
+$fn:"compress_huff_codes"(&[uint8] lens, uint64 n, &mut [uint32] codes) {
     $var: Arr[uint32:24] next;
     $var: Arr[uint32:24] cnt;
     $var: uint64 i <- 0;
@@ -148,7 +148,7 @@ $fn:"compress_huff_codes"(&[uint8] lens, uint64 n, &[uint32] codes) {
 }
 
 # Optimal code lengths. Nodes: leaves 0..m-1 in ascending weight order, internal nodes appended; two queue merge.
-$fn:"compress_huff_lengths"(&[uint64] freq, uint64 n, uint64 maxlen, &[uint8] lens) {
+$fn:"compress_huff_lengths"(&[uint64] freq, uint64 n, uint64 maxlen, &mut [uint8] lens) {
     $var: Arr[uint16:320] order;
     $var: Arr[uint64:640] w;
     $var: Arr[uint16:640] parent;

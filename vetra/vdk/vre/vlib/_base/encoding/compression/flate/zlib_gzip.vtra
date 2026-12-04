@@ -1,16 +1,16 @@
 $lang: 6;
 # zlib_gzip.vtra : the RFC 1950 zlib and RFC 1952 gzip containers around the DEFLATE parts, and the wbits dispatcher of the document (3.3).
 #
-#   compress_zlib_compress(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, &uint64 out_len) -> int64          header 78 xx, Adler-32 trailer
-#   compress_zlib_decompress(&[uint8] src, &[uint8] dst, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64
+#   compress_zlib_compress(&mut CompDeflate ws, &[uint8] src, &mut [uint8] dst, int64 level, &mut uint64 out_len) -> int64      header 78 xx, Adler-32 trailer
+#   compress_zlib_decompress(&[uint8] src, &mut [uint8] dst, &[uint8] dict, uint64 max_out, &mut uint64 in_end, &mut uint64 out_len) -> int64
 #         header validated (method 8, window <= 32 KiB, FCHECK), FDICT needs dict whose Adler-32 equals DICTID (ERR_COMP_DICTIONARY_MISMATCH),
 #         the Adler-32 trailer is verified (ERR_COMP_CHECKSUM_MISMATCH); *in_end is the index after the trailer (unused data starts there)
-#   compress_gzip_compress(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, uint64 mtime, &uint64 out_len) -> int64   one member, OS 255
-#   compress_gzip_decompress(&[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64
+#   compress_gzip_compress(&mut CompDeflate ws, &[uint8] src, &mut [uint8] dst, int64 level, uint64 mtime, &mut uint64 out_len) -> int64   one member, OS 255
+#   compress_gzip_decompress(&[uint8] src, &mut [uint8] dst, uint64 max_out, &mut uint64 out_len) -> int64
 #         every member is decoded and appended (RFC 1952 section 2.2); FEXTRA, FNAME, FCOMMENT and FHCRC are parsed; trailing zero bytes are accepted,
 #         any other trailing byte sequence that is not a member is ERR_COMP_CORRUPT_HEADER_OR_MAGIC; CRC-32 and ISIZE are verified
-#   compress_gzip_member(&[uint8] src, uint64 start, &[uint8] dst, uint64 dst_at, uint64 max_out, &uint64 in_end, &uint64 out_end) -> int64     one member
-#   compress_inflate_wbits(&[uint8] src, &[uint8] dst, int64 wbits, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64
+#   compress_gzip_member(&[uint8] src, uint64 start, &mut [uint8] dst, uint64 dst_at, uint64 max_out, &mut uint64 in_end, &mut uint64 out_end) -> int64     one member
+#   compress_inflate_wbits(&[uint8] src, &mut [uint8] dst, int64 wbits, &[uint8] dict, uint64 max_out, &mut uint64 in_end, &mut uint64 out_len) -> int64
 #         -15..-8 raw DEFLATE, 8..15 zlib, 24..31 gzip, 40..47 zlib or gzip by the first bytes; anything else ERR_COMP_INVALID_LEVEL_OR_WBITS
 $import: ../errors;
 $import: ../support/checksum;
@@ -18,7 +18,7 @@ $import: ./bitio;
 $import: ./inflate;
 $import: ./deflate;
 
-$fn:"compress_zlib_compress"(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, &uint64 out_len) -> int64 {
+$fn:"compress_zlib_compress"(&mut CompDeflate ws, &[uint8] src, &mut [uint8] dst, int64 level, &mut uint64 out_len) -> int64 {
     $var: uint64 flevel <- 2;
     $var: uint64 flg <- 0;
     $var: uint64 body <- 0;
@@ -35,7 +35,7 @@ $fn:"compress_zlib_compress"(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 
     flg <- flg + (31 - ((0x7800 + flg) % 31)) % 31;
     dst[0] <- 0x78;
     dst[1] <- flg as uint8;
-    st <- compress_deflate_raw(ws, src, dst[2:dst.len], level, COMP_DEFLATE_DEFAULT, &body);
+    st <- compress_deflate_raw(ws, src, &mut dst[2:dst.len], level, COMP_DEFLATE_DEFAULT, &mut body);
     $if (st != 0) { $ret st; }
     $if (2 + body + 4 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
     ad <- compress_adler32(1, src);
@@ -47,7 +47,7 @@ $fn:"compress_zlib_compress"(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 
     $ret 0;
 }
 
-$fn:"compress_zlib_decompress"(&[uint8] src, &[uint8] dst, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64 {
+$fn:"compress_zlib_decompress"(&[uint8] src, &mut [uint8] dst, &[uint8] dict, uint64 max_out, &mut uint64 in_end, &mut uint64 out_len) -> int64 {
     $var: uint64 cmf <- 0;
     $var: uint64 flg <- 0;
     $var: uint64 at <- 2;
@@ -68,9 +68,9 @@ $fn:"compress_zlib_decompress"(&[uint8] src, &[uint8] dst, &[uint8] dict, uint64
         did <- ((src[2] as uint64) <&s 24) | ((src[3] as uint64) <&s 16) | ((src[4] as uint64) <&s 8) | (src[5] as uint64);
         $if (dict.len == 0 || compress_adler32(1, dict) != did) { $ret ERR_COMP_DICTIONARY_MISMATCH; }
         at <- 6;
-        st <- compress_inflate_raw(src, at, dst, dict, max_out, &e, &ol);
+        st <- compress_inflate_raw(src, at, dst, dict, max_out, &mut e, &mut ol);
     } $else {
-        st <- compress_inflate_raw(src, at, dst, "", max_out, &e, &ol);
+        st <- compress_inflate_raw(src, at, dst, src[0:0], max_out, &mut e, &mut ol);
     }
     $if (st != 0) { $ret st; }
     $if (e + 4 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
@@ -82,7 +82,7 @@ $fn:"compress_zlib_decompress"(&[uint8] src, &[uint8] dst, &[uint8] dict, uint64
     $ret 0;
 }
 
-$fn:"compress_gzip_compress"(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 level, uint64 mtime, &uint64 out_len) -> int64 {
+$fn:"compress_gzip_compress"(&mut CompDeflate ws, &[uint8] src, &mut [uint8] dst, int64 level, uint64 mtime, &mut uint64 out_len) -> int64 {
     $var: uint64 body <- 0;
     $var: uint64 c <- 0;
     $var: uint64 xfl <- 0;
@@ -98,7 +98,7 @@ $fn:"compress_gzip_compress"(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 
     dst[6] <- ((mtime >&s 16) & 255) as uint8; dst[7] <- ((mtime >&s 24) & 255) as uint8;
     dst[8] <- xfl as uint8;
     dst[9] <- 255;
-    st <- compress_deflate_raw(ws, src, dst[10:dst.len], level, COMP_DEFLATE_DEFAULT, &body);
+    st <- compress_deflate_raw(ws, src, &mut dst[10:dst.len], level, COMP_DEFLATE_DEFAULT, &mut body);
     $if (st != 0) { $ret st; }
     $if (10 + body + 8 > dst.len) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
     c <- compress_crc32(0, src);
@@ -110,7 +110,7 @@ $fn:"compress_gzip_compress"(&CompDeflate ws, &[uint8] src, &[uint8] dst, int64 
     $ret 0;
 }
 
-$fn:"compress_gzip_member"(&[uint8] src, uint64 start, &[uint8] dst, uint64 dst_at, uint64 max_out, &uint64 in_end, &uint64 out_end) -> int64 {
+$fn:"compress_gzip_member"(&[uint8] src, uint64 start, &mut [uint8] dst, uint64 dst_at, uint64 max_out, &mut uint64 in_end, &mut uint64 out_end) -> int64 {
     $var: uint64 flg <- 0;
     $var: uint64 at <- start + 10;
     $var: uint64 xlen <- 0;
@@ -159,7 +159,7 @@ $fn:"compress_gzip_member"(&[uint8] src, uint64 start, &[uint8] dst, uint64 dst_
         $if (dst_at >= max_out) { lim <- 0; } $else { lim <- max_out - dst_at; }
         $if (dst_at >= max_out) { $ret ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED; }
     }
-    st <- compress_inflate_raw(src, at, dst[dst_at:dst.len], "", lim, &e, &ol);
+    st <- compress_inflate_raw(src, at, &mut dst[dst_at:dst.len], src[0:0], lim, &mut e, &mut ol);
     $if (st != 0) { $ret st; }
     $if (e + 8 > src.len) { $ret ERR_COMP_TRUNCATED_STREAM; }
     crc <- (src[e] as uint64) | ((src[e + 1] as uint64) <&s 8) | ((src[e + 2] as uint64) <&s 16) | ((src[e + 3] as uint64) <&s 24);
@@ -171,17 +171,19 @@ $fn:"compress_gzip_member"(&[uint8] src, uint64 start, &[uint8] dst, uint64 dst_
     $ret 0;
 }
 
-$fn:"compress_gzip_decompress"(&[uint8] src, &[uint8] dst, uint64 max_out, &uint64 out_len) -> int64 {
+$fn:"compress_gzip_decompress"(&[uint8] src, &mut [uint8] dst, uint64 max_out, &mut uint64 out_len) -> int64 {
     $var: uint64 at <- 0;
     $var: uint64 oe <- 0;
+    $var: uint64 next <- 0;
     $var: uint64 ie <- 0;
     $var: uint64 k <- 0;
     $var: int64 st <- 0;
     *out_len <- 0;
     $if (src.len == 0) { $ret ERR_COMP_TRUNCATED_STREAM; }
     $while (true) {
-        st <- compress_gzip_member(src, at, dst, oe, max_out, &ie, &oe);
+        st <- compress_gzip_member(src, at, dst, oe, max_out, &mut ie, &mut next);
         $if (st != 0) { $ret st; }
+        oe <- next;
         at <- ie;
         $if (at >= src.len) { $break; }
         $if (src[at] == 0) {
@@ -195,7 +197,7 @@ $fn:"compress_gzip_decompress"(&[uint8] src, &[uint8] dst, uint64 max_out, &uint
     $ret 0;
 }
 
-$fn:"compress_inflate_wbits"(&[uint8] src, &[uint8] dst, int64 wbits, &[uint8] dict, uint64 max_out, &uint64 in_end, &uint64 out_len) -> int64 {
+$fn:"compress_inflate_wbits"(&[uint8] src, &mut [uint8] dst, int64 wbits, &[uint8] dict, uint64 max_out, &mut uint64 in_end, &mut uint64 out_len) -> int64 {
     $var: int64 w <- wbits;
     $var: uint64 e <- 0;
     $var: uint64 ol <- 0;
@@ -210,7 +212,7 @@ $fn:"compress_inflate_wbits"(&[uint8] src, &[uint8] dst, int64 wbits, &[uint8] d
         $ret compress_zlib_decompress(src, dst, dict, max_out, in_end, out_len);
     }
     $if (w >= 24 && w <= 31) {
-        st <- compress_gzip_decompress(src, dst, max_out, &ol);
+        st <- compress_gzip_decompress(src, dst, max_out, &mut ol);
         *out_len <- ol;
         *in_end <- src.len;
         $ret st;

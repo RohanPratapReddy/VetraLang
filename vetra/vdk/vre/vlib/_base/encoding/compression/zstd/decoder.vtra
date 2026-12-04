@@ -165,8 +165,8 @@ $fn:"compress_zs_fse_read"(&CompZstd z, &[uint8] data, uint64 at, uint64 maxsym,
     $var: uint64 v <- 0;
     $var: uint64 used <- 0;
     $var: uint64 k <- 0;
-    compress_bits_init(&b, data[at:data.len], 0);
-    acc <- compress_bits_get(&b, 4) + 5;
+    compress_bits_init(&mut b, 0);
+    acc <- compress_bits_get(&mut b, data[at:data.len], 4) + 5;
     $if (acc > maxlog) { $ret 0; }
     remaining <- (1 <&s acc) + 1;
     threshold <- 1 <&s acc;
@@ -174,7 +174,7 @@ $fn:"compress_zs_fse_read"(&CompZstd z, &[uint8] data, uint64 at, uint64 maxsym,
     $while (remaining > 1 && sym <= maxsym) {
         $if (prev0) {
             $while (true) {
-                r <- compress_bits_get(&b, 2);
+                r <- compress_bits_get(&mut b, data[at:data.len], 2);
                 k <- 0;
                 $while (k < r) {
                     $if (sym > maxsym) { $ret 0; }
@@ -188,13 +188,13 @@ $fn:"compress_zs_fse_read"(&CompZstd z, &[uint8] data, uint64 at, uint64 maxsym,
             $if (sym > maxsym) { $break; }
         }
         mx <- (2 * threshold - 1) - remaining;
-        low <- compress_bits_peek(&b, nbits - 1);
+        low <- compress_bits_peek(&mut b, data[at:data.len], nbits - 1);
         $if (low < mx) {
             count <- low as int64;
-            compress_bits_drop(&b, nbits - 1);
+            compress_bits_drop(&mut b, nbits - 1);
         } $else {
-            v <- compress_bits_peek(&b, nbits);
-            compress_bits_drop(&b, nbits);
+            v <- compress_bits_peek(&mut b, data[at:data.len], nbits);
+            compress_bits_drop(&mut b, nbits);
             count <- v as int64;
             $if (v >= threshold) { count <- (v - mx) as int64; }
         }
