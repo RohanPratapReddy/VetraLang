@@ -1,0 +1,209 @@
+$lang: 6;
+# ============================================================================
+# engines/pipe/graph/print
+# ============================================================================
+# Writes a chart as Mermaid, in a canonical form that ./read reads back to the same chart, or as Graphviz DOT, into a
+# byte array of the caller. OutputFull when it does not fit; written is then 0.
+$import: ./types;
+$import: ./build;
+$import: ./verify;
+
+$struct: FlowSink {
+    uint64 length;
+    bool   full;
+}
+
+$fn: flow_put(out: &mut [uint8], s: &mut FlowSink, byte: uint8) -> void {
+    $if (s.length >= out.len()) { s.full <- true; $ret; }
+    out[s.length] <- byte;
+    s.length <- s.length + 1;
+}
+
+$fn: flow_put_word(out: &mut [uint8], s: &mut FlowSink, word: ptr, length: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        flow_put(out, s, flow_byte(word, length, i) as uint8);
+        i <- i + 1;
+    }
+}
+
+# a range of the graph's text; with escape a backslash is doubled
+$fn: flow_put_text(out: &mut [uint8], s: &mut FlowSink, g: &FlowGraph, at: uint64, length: uint64, escape: bool) -> void {
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: uint8 c <- g.text[at + i];
+        $if (escape && c == 92) { flow_put(out, s, 92); }
+        flow_put(out, s, c);
+        i <- i + 1;
+    }
+}
+
+$fn: flow_put_repeat(out: &mut [uint8], s: &mut FlowSink, c: uint8, count: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < count) { flow_put(out, s, c); i <- i + 1; }
+}
+
+$fn: flow_put_number(out: &mut [uint8], s: &mut FlowSink, value: uint64) -> void {
+    $if (value >= 10) { flow_put_number(out, s, value // 10); }
+    flow_put(out, s, 48 + ((value % 10) as uint8));
+}
+
+$fn: flow_put_open(out: &mut [uint8], s: &mut FlowSink, form: FlowForm) -> void {
+    $if (form == FlowForm::Rect) { flow_put_word(out, s, "[", 1); }
+    $else $if (form == FlowForm::Rounded) { flow_put_word(out, s, "(", 1); }
+    $else $if (form == FlowForm::Stadium) { flow_put_word(out, s, "([", 2); }
+    $else $if (form == FlowForm::Subroutine) { flow_put_word(out, s, "[[", 2); }
+    $else $if (form == FlowForm::Cylinder) { flow_put_word(out, s, "[(", 2); }
+    $else $if (form == FlowForm::Circle) { flow_put_word(out, s, "((", 2); }
+    $else $if (form == FlowForm::DoubleCircle) { flow_put_word(out, s, "(((", 3); }
+    $else $if (form == FlowForm::Diamond) { flow_put_word(out, s, "{", 1); }
+    $else { flow_put_word(out, s, "{{", 2); }
+}
+
+$fn: flow_put_close(out: &mut [uint8], s: &mut FlowSink, form: FlowForm) -> void {
+    $if (form == FlowForm::Rect) { flow_put_word(out, s, "]", 1); }
+    $else $if (form == FlowForm::Rounded) { flow_put_word(out, s, ")", 1); }
+    $else $if (form == FlowForm::Stadium) { flow_put_word(out, s, "])", 2); }
+    $else $if (form == FlowForm::Subroutine) { flow_put_word(out, s, "]]", 2); }
+    $else $if (form == FlowForm::Cylinder) { flow_put_word(out, s, ")]", 2); }
+    $else $if (form == FlowForm::Circle) { flow_put_word(out, s, "))", 2); }
+    $else $if (form == FlowForm::DoubleCircle) { flow_put_word(out, s, ")))", 3); }
+    $else $if (form == FlowForm::Diamond) { flow_put_word(out, s, "}", 1); }
+    $else { flow_put_word(out, s, "}}", 2); }
+}
+
+$fn: flow_put_link(out: &mut [uint8], s: &mut FlowSink, g: &FlowGraph, e: uint64) -> void {
+    $var: uint64 span <- g.edges[e].span;
+    $var: bool arrow <- g.edges[e].arrow;
+    $var: FlowStroke stroke <- g.edges[e].stroke;
+    $if (stroke == FlowStroke::Invisible) { flow_put_repeat(out, s, 126, span + 2); $ret; }
+    $if (stroke == FlowStroke::Dotted) {
+        flow_put(out, s, 45);
+        flow_put_repeat(out, s, 46, span);
+        flow_put(out, s, 45);
+    } $else {
+        $var: uint8 c <- 45;
+        $if (stroke == FlowStroke::Thick) { c <- 61; }
+        $var: uint64 n <- span + 2;
+        $if (arrow) { n <- span + 1; }
+        flow_put_repeat(out, s, c, n);
+    }
+    $if (arrow) { flow_put(out, s, 62); }
+}
+
+$fn: flow_finish(s: &FlowSink, written: &mut uint64) -> FlowStatus {
+    $if (s.full) { *written <- 0; $ret FlowStatus::OutputFull; }
+    *written <- s.length;
+    $ret FlowStatus::Ok;
+}
+
+# Every node is written in declaration order before the edges, so that reading keeps the order.
+$fn: flow_to_mermaid(g: &FlowGraph, out: &mut [uint8], written: &mut uint64) -> FlowStatus {
+    *written <- 0;
+    $if (!flow_sound(g)) { $ret FlowStatus::PortMismatch; }
+    $var: FlowSink s;
+    s.length <- 0;
+    s.full <- false;
+    flow_put_word(out, &mut s, "flowchart ", 10);
+    $if (g.side == FlowSide::TopDown) { flow_put_word(out, &mut s, "TD\n", 3); }
+    $else $if (g.side == FlowSide::BottomUp) { flow_put_word(out, &mut s, "BT\n", 3); }
+    $else $if (g.side == FlowSide::LeftRight) { flow_put_word(out, &mut s, "LR\n", 3); }
+    $else { flow_put_word(out, &mut s, "RL\n", 3); }
+    $var: uint64 n <- 0;
+    $while (n < g.node_count) {
+        flow_put_word(out, &mut s, "    ", 4);
+        flow_put_text(out, &mut s, g, g.nodes[n].id_at, g.nodes[n].id_length, false);
+        $if (g.nodes[n].declared) {
+            flow_put_open(out, &mut s, g.nodes[n].form);
+            flow_put(out, &mut s, 34);
+            flow_put_text(out, &mut s, g, g.nodes[n].label_at, g.nodes[n].label_length, false);
+            flow_put(out, &mut s, 34);
+            flow_put_close(out, &mut s, g.nodes[n].form);
+        }
+        flow_put(out, &mut s, 10);
+        n <- n + 1;
+    }
+    $var: uint64 e <- 0;
+    $while (e < g.edge_count) {
+        $var: uint64 from <- g.edges[e].from;
+        $var: uint64 to <- g.edges[e].to;
+        flow_put_word(out, &mut s, "    ", 4);
+        flow_put_text(out, &mut s, g, g.nodes[from].id_at, g.nodes[from].id_length, false);
+        flow_put(out, &mut s, 32);
+        flow_put_link(out, &mut s, g, e);
+        $if (g.edges[e].label_length != 0) {
+            flow_put_word(out, &mut s, "|\"", 2);
+            flow_put_text(out, &mut s, g, g.edges[e].label_at, g.edges[e].label_length, false);
+            flow_put_word(out, &mut s, "\"|", 2);
+        }
+        flow_put(out, &mut s, 32);
+        flow_put_text(out, &mut s, g, g.nodes[to].id_at, g.nodes[to].id_length, false);
+        flow_put(out, &mut s, 10);
+        e <- e + 1;
+    }
+    $ret flow_finish(&s, written);
+}
+
+$fn: flow_put_shape(out: &mut [uint8], s: &mut FlowSink, form: FlowForm) -> void {
+    $if (form == FlowForm::Rect) { flow_put_word(out, s, "box", 3); }
+    $else $if (form == FlowForm::Rounded || form == FlowForm::Stadium) { flow_put_word(out, s, "box, style=rounded", 18); }
+    $else $if (form == FlowForm::Subroutine) { flow_put_word(out, s, "box, peripheries=2", 18); }
+    $else $if (form == FlowForm::Cylinder) { flow_put_word(out, s, "cylinder", 8); }
+    $else $if (form == FlowForm::Circle) { flow_put_word(out, s, "circle", 6); }
+    $else $if (form == FlowForm::DoubleCircle) { flow_put_word(out, s, "doublecircle", 12); }
+    $else $if (form == FlowForm::Diamond) { flow_put_word(out, s, "diamond", 7); }
+    $else { flow_put_word(out, s, "hexagon", 7); }
+}
+
+$fn: flow_put_quoted(out: &mut [uint8], s: &mut FlowSink, g: &FlowGraph, at: uint64, length: uint64) -> void {
+    flow_put(out, s, 34);
+    flow_put_text(out, s, g, at, length, true);
+    flow_put(out, s, 34);
+}
+
+$fn: flow_to_dot(g: &FlowGraph, out: &mut [uint8], written: &mut uint64) -> FlowStatus {
+    *written <- 0;
+    $if (!flow_sound(g)) { $ret FlowStatus::PortMismatch; }
+    $var: FlowSink s;
+    s.length <- 0;
+    s.full <- false;
+    flow_put_word(out, &mut s, "digraph flow {\n    rankdir=", 27);
+    $if (g.side == FlowSide::TopDown) { flow_put_word(out, &mut s, "TB;\n", 4); }
+    $else $if (g.side == FlowSide::BottomUp) { flow_put_word(out, &mut s, "BT;\n", 4); }
+    $else $if (g.side == FlowSide::LeftRight) { flow_put_word(out, &mut s, "LR;\n", 4); }
+    $else { flow_put_word(out, &mut s, "RL;\n", 4); }
+    $var: uint64 n <- 0;
+    $while (n < g.node_count) {
+        flow_put_word(out, &mut s, "    ", 4);
+        flow_put_quoted(out, &mut s, g, g.nodes[n].id_at, g.nodes[n].id_length);
+        flow_put_word(out, &mut s, " [label=", 8);
+        flow_put_quoted(out, &mut s, g, g.nodes[n].label_at, g.nodes[n].label_length);
+        flow_put_word(out, &mut s, ", shape=", 8);
+        flow_put_shape(out, &mut s, g.nodes[n].form);
+        flow_put_word(out, &mut s, "];\n", 3);
+        n <- n + 1;
+    }
+    $var: uint64 e <- 0;
+    $while (e < g.edge_count) {
+        $var: uint64 from <- g.edges[e].from;
+        $var: uint64 to <- g.edges[e].to;
+        flow_put_word(out, &mut s, "    ", 4);
+        flow_put_quoted(out, &mut s, g, g.nodes[from].id_at, g.nodes[from].id_length);
+        flow_put_word(out, &mut s, " -> ", 4);
+        flow_put_quoted(out, &mut s, g, g.nodes[to].id_at, g.nodes[to].id_length);
+        flow_put_word(out, &mut s, " [minlen=", 9);
+        flow_put_number(out, &mut s, g.edges[e].span);
+        $if (g.edges[e].label_length != 0) {
+            flow_put_word(out, &mut s, ", label=", 8);
+            flow_put_quoted(out, &mut s, g, g.edges[e].label_at, g.edges[e].label_length);
+        }
+        $if (g.edges[e].stroke == FlowStroke::Dotted) { flow_put_word(out, &mut s, ", style=dashed", 14); }
+        $if (g.edges[e].stroke == FlowStroke::Thick) { flow_put_word(out, &mut s, ", style=bold", 12); }
+        $if (g.edges[e].stroke == FlowStroke::Invisible) { flow_put_word(out, &mut s, ", style=invis", 13); }
+        $if (!g.edges[e].arrow) { flow_put_word(out, &mut s, ", arrowhead=none", 16); }
+        flow_put_word(out, &mut s, "];\n", 3);
+        e <- e + 1;
+    }
+    flow_put_word(out, &mut s, "}\n", 2);
+    $ret flow_finish(&s, written);
+}

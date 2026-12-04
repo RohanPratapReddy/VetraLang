@@ -72,6 +72,17 @@ $fn: rxl_follow(p: &RxlProgram, s: &RxlText, w: &mut RxlScratch, list: int64, pc
 
 # searches data[start..length); 1 found (m filled), 0 none, a negative number for a program or start that cannot be run
 $fn: rxl_search(p: &RxlProgram, data: ptr, length: int64, start: int64, w: &mut RxlScratch, m: &mut RxlMatch) -> int32 {
+    $var: bool anchored <- (p.flags & RXL_ANCHORED) != 0;
+    $ret rxl_run(p, data, length, start, anchored, false, w, m);
+}
+
+# whether the pattern matches all of data: the first match in priority order that begins at 0 and ends at the end
+$fn: rxl_full_match(p: &RxlProgram, data: ptr, length: int64, w: &mut RxlScratch, m: &mut RxlMatch) -> int32 {
+    $ret rxl_run(p, data, length, 0, true, true, w, m);
+}
+
+# anchored: only a match that begins at start; whole: only one that ends at length
+$fn: rxl_run(p: &RxlProgram, data: ptr, length: int64, start: int64, anchored: bool, whole: bool, w: &mut RxlScratch, m: &mut RxlMatch) -> int32 {
     m.groups <- 0;
     $if (p.length <= 0 || length < 0 || start < 0 || start > length) { $ret -1; }
     $var: RxlText s;
@@ -90,7 +101,7 @@ $fn: rxl_search(p: &RxlProgram, data: ptr, length: int64, start: int64, w: &mut 
     $var: int32 found <- 0;
     $var: int64 at <- start;
     $while (at <= length) {
-        $if (found == 0 && (at == start || (p.flags & RXL_ANCHORED) == 0)) {
+        $if (found == 0 && (at == start || !anchored)) {
             # a new attempt starts here with the lowest priority
             w.generation <- generation_here;
             i <- 0;
@@ -101,7 +112,7 @@ $fn: rxl_search(p: &RxlProgram, data: ptr, length: int64, start: int64, w: &mut 
             rxl_follow(p, &s, w, current, 0, at);
         }
         $if (w.count[current] == 0) {
-            $if (found != 0 || (p.flags & RXL_ANCHORED) != 0) { $break; }
+            $if (found != 0 || anchored) { $break; }
             at <- at + 1;
             generation_here <- generation_here + 1;
             $continue;
@@ -117,7 +128,7 @@ $fn: rxl_search(p: &RxlProgram, data: ptr, length: int64, start: int64, w: &mut 
             $var: int64 pc <- w.pc[key];
             $var: int64 base <- key * RXL_SLOT_MAX;
             $var: int32 op <- p.op[pc];
-            $if (op == RxlOp::Found as int32) {
+            $if (op == RxlOp::Found as int32 && (!whole || at == s.length)) {
                 i <- 0;
                 $while (i < RXL_SLOT_MAX) {
                     m.slot[i] <- w.slots[base + i];

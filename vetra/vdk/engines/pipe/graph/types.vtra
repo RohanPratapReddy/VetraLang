@@ -1,0 +1,88 @@
+$lang: 6;
+# ============================================================================
+# engines/pipe/graph/types
+# ============================================================================
+# A flowchart as nodes and edges in storage of the caller. Status values carry the codes of FlowchartError of
+# docs/engines/flowchart-parser-engine.md. Fixed capacities: a chart that would pass one is refused.
+
+$enum: FlowStatus : uint32 {
+    Ok <- 0,
+    AmbiguousToken <- 9270,
+    UnclosedShape <- 9271,
+    UnguardedCycle <- 9272,
+    PortMismatch <- 9275,
+    DuplicateNode <- 9277,
+    UnknownShape <- 9278,
+    NoEntry <- 9280,
+    InputTooLarge <- 9281,
+    InvalidUtf8 <- 9284,
+    Unsupported <- 9287,
+    OutputFull <- 9289,
+    DecisionNotExhaustive <- 927000001
+}
+
+$enum: FlowSide : uint8 {
+    TopDown <- 0,
+    BottomUp <- 1,
+    LeftRight <- 2,
+    RightLeft <- 3
+}
+
+$enum: FlowForm : uint8 {
+    Rect <- 0,
+    Rounded <- 1,
+    Stadium <- 2,
+    Subroutine <- 3,
+    Cylinder <- 4,
+    Circle <- 5,
+    DoubleCircle <- 6,
+    Diamond <- 7,
+    Hexagon <- 8
+}
+
+$enum: FlowStroke : uint8 {
+    Solid <- 0,
+    Dotted <- 1,
+    Thick <- 2,
+    Invisible <- 3
+}
+
+$const: uint64 FLOW_SOURCE_CAPACITY <- 65536;
+$const: uint64 FLOW_NODE_CAPACITY <- 256;
+$const: uint64 FLOW_EDGE_CAPACITY <- 1024;
+$const: uint64 FLOW_TEXT_CAPACITY <- 16384;
+$const: uint64 FLOW_GROUP_CAPACITY <- 32;
+$const: uint64 FLOW_SPAN_LIMIT <- 64;
+$const: uint64 FLOW_NONE <- 18446744073709551615;
+
+# Texts are ranges of FlowGraph.text. A node that was only mentioned has the form Rect and its id as its label.
+$struct: FlowGraphNode {
+    uint64   id_at;
+    uint64   id_length;
+    uint64   label_at;
+    uint64   label_length;
+    FlowForm form;
+    bool     declared;
+}
+
+# span is the number of ranks the edge asks for; arrow is false for an open link.
+$struct: FlowGraphEdge {
+    uint64     from;
+    uint64     to;
+    uint64     label_at;
+    uint64     label_length;
+    uint64     span;
+    FlowStroke stroke;
+    bool       arrow;
+}
+
+$struct: FlowGraph {
+    FlowSide                  side;
+    uint64                    node_count;
+    uint64                    edge_count;
+    uint64                    text_length;
+    uint64                    error_line;      # line of the last refusal of the reader, from 1
+    Arr[FlowGraphNode:256]    nodes;
+    Arr[FlowGraphEdge:1024]   edges;
+    Arr[uint8:16384]          text;
+}

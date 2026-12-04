@@ -1,0 +1,256 @@
+$lang: 6;
+# ============================================================================
+# engines/pipe/graph/verify
+# ============================================================================
+# Structure of a chart over its visible edges: entries and exits, reachability, strongly connected components (Tarjan,
+# without recursion), the canonical topological order (declaration order among those that are ready) and longest path
+# ranks. flow_check_runnable applies the rules a chart must meet to be lowered into something that runs.
+$import: ./types;
+$import: ./build;
+
+$struct: FlowReport {
+    uint64 entries;               # nodes that no visible edge enters
+    uint64 entry;                 # the first of them, FLOW_NONE if none
+    uint64 exits;                 # nodes that no visible edge leaves
+    uint64 unreachable;           # nodes no path from an entry reaches
+    uint64 cycles;                # components that hold a cycle
+    uint64 undecided;             # decisions without two or more out edges of distinct labels
+    uint64 ordered;               # nodes in order; all of them exactly when there is no cycle
+}
+
+$struct: FlowAnalysis {
+    Arr[uint64:256] component;    # equal for two nodes exactly when each reaches the other
+    Arr[uint64:256] order;
+    Arr[uint64:256] rank;         # set for the ordered nodes
+    Arr[bool:256]   reached;
+}
+
+$fn: flow_visible(g: &FlowGraph, e: uint64) -> bool { $ret g.edges[e].stroke != FlowStroke::Invisible; }
+
+# the first visible edge at or after edge from that leaves node, or edge_count
+$fn: flow_next_out(g: &FlowGraph, node: uint64, from: uint64) -> uint64 {
+    $var: uint64 e <- from;
+    $while (e < g.edge_count) {
+        $if (g.edges[e].from == node && flow_visible(g, e)) { $ret e; }
+        e <- e + 1;
+    }
+    $ret e;
+}
+
+$struct: FlowSearch {
+    uint64          next_index;
+    uint64          held;
+    uint64          depth;
+    Arr[uint64:256] index;        # 0 is unvisited
+    Arr[uint64:256] low;
+    Arr[bool:256]   waiting;
+    Arr[uint64:256] stack;
+    Arr[uint64:256] path;
+    Arr[uint64:256] cursor;
+}
+
+$fn: flow_enter(s: &mut FlowSearch, node: uint64) -> void {
+    s.next_index <- s.next_index + 1;
+    s.index[node] <- s.next_index;
+    s.low[node] <- s.next_index;
+    s.waiting[node] <- true;
+    s.stack[s.held] <- node;
+    s.held <- s.held + 1;
+    s.path[s.depth] <- node;
+    s.cursor[s.depth] <- 0;
+    s.depth <- s.depth + 1;
+}
+
+# Takes the component of root off the stack and returns whether it holds a cycle.
+$fn: flow_close(g: &FlowGraph, s: &mut FlowSearch, a: &mut FlowAnalysis, root: uint64) -> bool {
+    $var: uint64 size <- 0;
+    $var: uint64 node <- FLOW_NONE;
+    $while (node != root) {
+        s.held <- s.held - 1;
+        node <- s.stack[s.held];
+        s.waiting[node] <- false;
+        a.component[node] <- root;
+        size <- size + 1;
+    }
+    $if (size > 1) { $ret true; }
+    $var: uint64 e <- flow_next_out(g, root, 0);
+    $while (e < g.edge_count) {
+        $if (g.edges[e].to == root) { $ret true; }
+        e <- flow_next_out(g, root, e + 1);
+    }
+    $ret false;
+}
+
+$fn: flow_components(g: &FlowGraph, a: &mut FlowAnalysis) -> uint64 {
+    $var: FlowSearch s;
+    s.next_index <- 0;
+    s.held <- 0;
+    s.depth <- 0;
+    $var: uint64 i <- 0;
+    $while (i < g.node_count) { s.index[i] <- 0; s.waiting[i] <- false; i <- i + 1; }
+    $var: uint64 cycles <- 0;
+    $var: uint64 start <- 0;
+    $while (start < g.node_count) {
+        $if (s.index[start] == 0) { flow_enter(&mut s, start); }
+        $while (s.depth > 0) {
+            $var: uint64 top <- s.depth - 1;
+            $var: uint64 node <- s.path[top];
+            $var: uint64 e <- flow_next_out(g, node, s.cursor[top]);
+            $if (e < g.edge_count) {
+                s.cursor[top] <- e + 1;
+                $var: uint64 to <- g.edges[e].to;
+                $if (s.index[to] == 0) { flow_enter(&mut s, to); }
+                $else $if (s.waiting[to] && s.index[to] < s.low[node]) { s.low[node] <- s.index[to]; }
+            } $else {
+                s.depth <- top;
+                $if (top > 0) {
+                    $var: uint64 up <- s.path[top - 1];
+                    $if (s.low[node] < s.low[up]) { s.low[up] <- s.low[node]; }
+                }
+                $if (s.low[node] == s.index[node]) {
+                    $if (flow_close(g, &mut s, a, node)) { cycles <- cycles + 1; }
+                }
+            }
+        }
+        start <- start + 1;
+    }
+    $ret cycles;
+}
+
+$fn: flow_order(g: &FlowGraph, a: &mut FlowAnalysis) -> uint64 {
+    $var: Arr[uint64:256] pending <- [0; 256];
+    $var: Arr[bool:256] placed <- [false; 256];
+    $var: uint64 e <- 0;
+    $while (e < g.edge_count) {
+        $if (flow_visible(g, e)) { pending[g.edges[e].to] <- pending[g.edges[e].to] + 1; }
+        e <- e + 1;
+    }
+    $var: uint64 i <- 0;
+    $while (i < g.node_count) { a.rank[i] <- 0; i <- i + 1; }
+    $var: uint64 count <- 0;
+    $while (count < g.node_count) {
+        $var: uint64 n <- 0;
+        $while (n < g.node_count && (placed[n] || pending[n] != 0)) { n <- n + 1; }
+        $if (n == g.node_count) { $ret count; }
+        placed[n] <- true;
+        a.order[count] <- n;
+        count <- count + 1;
+        e <- flow_next_out(g, n, 0);
+        $while (e < g.edge_count) {
+            $var: uint64 to <- g.edges[e].to;
+            pending[to] <- pending[to] - 1;
+            $if (a.rank[n] + g.edges[e].span > a.rank[to]) { a.rank[to] <- a.rank[n] + g.edges[e].span; }
+            e <- flow_next_out(g, n, e + 1);
+        }
+    }
+    $ret count;
+}
+
+$fn: flow_same_label(g: &FlowGraph, a: uint64, b: uint64) -> bool {
+    $if (g.edges[a].label_length != g.edges[b].label_length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < g.edges[a].label_length) {
+        $if (g.text[g.edges[a].label_at + i] != g.text[g.edges[b].label_at + i]) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# every out edge labelled, the labels distinct, and at least two of them (rule FLW-VAL-20)
+$fn: flow_decided(g: &FlowGraph, node: uint64) -> bool {
+    $var: uint64 count <- 0;
+    $var: uint64 e <- flow_next_out(g, node, 0);
+    $while (e < g.edge_count) {
+        $if (g.edges[e].label_length == 0) { $ret false; }
+        $var: uint64 other <- flow_next_out(g, node, e + 1);
+        $while (other < g.edge_count) {
+            $if (flow_same_label(g, e, other)) { $ret false; }
+            other <- flow_next_out(g, node, other + 1);
+        }
+        count <- count + 1;
+        e <- flow_next_out(g, node, e + 1);
+    }
+    $ret count >= 2;
+}
+
+# A graph whose counts or edge ends are out of range is refused; one made by ./build or ./read never is.
+$fn: flow_sound(g: &FlowGraph) -> bool {
+    $if (g.node_count > FLOW_NODE_CAPACITY || g.edge_count > FLOW_EDGE_CAPACITY || g.text_length > FLOW_TEXT_CAPACITY) { $ret false; }
+    $var: uint64 e <- 0;
+    $while (e < g.edge_count) {
+        $if (g.edges[e].from >= g.node_count || g.edges[e].to >= g.node_count) { $ret false; }
+        $if (g.edges[e].span == 0 || g.edges[e].span > FLOW_SPAN_LIMIT) { $ret false; }
+        $if (g.edges[e].label_length > g.text_length || g.edges[e].label_at > g.text_length - g.edges[e].label_length) { $ret false; }
+        e <- e + 1;
+    }
+    $var: uint64 n <- 0;
+    $while (n < g.node_count) {
+        $if (g.nodes[n].id_length > g.text_length || g.nodes[n].id_at > g.text_length - g.nodes[n].id_length) { $ret false; }
+        $if (g.nodes[n].label_length > g.text_length || g.nodes[n].label_at > g.text_length - g.nodes[n].label_length) { $ret false; }
+        n <- n + 1;
+    }
+    $ret true;
+}
+
+$fn: flow_analyze(g: &FlowGraph, a: &mut FlowAnalysis, out: &mut FlowReport) -> FlowStatus {
+    out.entries <- 0;
+    out.entry <- FLOW_NONE;
+    out.exits <- 0;
+    out.unreachable <- 0;
+    out.cycles <- 0;
+    out.undecided <- 0;
+    out.ordered <- 0;
+    $if (!flow_sound(g)) { $ret FlowStatus::PortMismatch; }
+    $var: Arr[bool:256] entered <- [false; 256];
+    $var: uint64 e <- 0;
+    $while (e < g.edge_count) {
+        $if (flow_visible(g, e)) { entered[g.edges[e].to] <- true; }
+        e <- e + 1;
+    }
+    $var: Arr[uint64:256] work;
+    $var: uint64 held <- 0;
+    $var: uint64 n <- 0;
+    $while (n < g.node_count) {
+        a.reached[n] <- !entered[n];
+        $if (!entered[n]) {
+            $if (out.entry == FLOW_NONE) { out.entry <- n; }
+            out.entries <- out.entries + 1;
+            work[held] <- n;
+            held <- held + 1;
+        }
+        $if (flow_next_out(g, n, 0) == g.edge_count) { out.exits <- out.exits + 1; }
+        $if (g.nodes[n].form == FlowForm::Diamond) {
+            $if (!flow_decided(g, n)) { out.undecided <- out.undecided + 1; }
+        }
+        n <- n + 1;
+    }
+    $var: uint64 head <- 0;
+    $while (head < held) {
+        e <- flow_next_out(g, work[head], 0);
+        $while (e < g.edge_count) {
+            $var: uint64 to <- g.edges[e].to;
+            $if (!a.reached[to]) {
+                a.reached[to] <- true;
+                work[held] <- to;
+                held <- held + 1;
+            }
+            e <- flow_next_out(g, work[head], e + 1);
+        }
+        head <- head + 1;
+    }
+    out.unreachable <- g.node_count - held;
+    out.cycles <- flow_components(g, a);
+    out.ordered <- flow_order(g, a);
+    $ret FlowStatus::Ok;
+}
+
+# What lowering needs: one entry, no cycle (the dialect that is read has no way to bound one) and every decision with
+# labelled, distinct arms. Unreachable nodes are a warning and stay in the report.
+$fn: flow_check_runnable(g: &FlowGraph, a: &mut FlowAnalysis, out: &mut FlowReport) -> FlowStatus {
+    $var: FlowStatus e <- flow_analyze(g, a, out);
+    $if (e != FlowStatus::Ok) { $ret e; }
+    $if (out.cycles != 0) { $ret FlowStatus::UnguardedCycle; }
+    $if (out.entries != 1) { $ret FlowStatus::NoEntry; }
+    $if (out.undecided != 0) { $ret FlowStatus::DecisionNotExhaustive; }
+    $ret FlowStatus::Ok;
+}
