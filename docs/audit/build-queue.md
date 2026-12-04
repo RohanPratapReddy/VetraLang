@@ -73,7 +73,9 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - 11 `docs/std/math` documents still largely unbuilt; 187 `calculus/grad` uses of `MATH_HUGE_F64` (grad is not regenerated); math self test case 10. The owner's math questions are untouched.
 
 ### `mvc`
-- VF-27 (medium): function prologues do not probe large frames while thread stacks have one guard page.
+- Narrow pass of 2026-12-04 (74d42aaaa): `mvc` has no unblocked work in this queue or in `minimal-systems-compiler.md`. What is left there needs the owner (user library for ARM64 and RISC-V, `$bypass` manifest, structures by value, engine gaps, the loader's key), the hosting site (the `cross` job, `boot trial`), an emulator or hardware.
+- Not taken in that pass: VP-MVC-02 to VP-MVC-04 in `docs/vulnerability-prevention/mvc.md` read "not checked" with owner `mvc`; they can be checked on this host.
+- VF-27 is fixed for `mvc` (`minimal-systems-compiler.md`, "Large frames"); the ARM64 and RISC-V probes have not run.
 
 ### `mvc`: owner requirements of 2026-12-04 (done, 33d23c827, 011988bed)
 
@@ -127,7 +129,9 @@ Done: probes in firmware and kernel code only by `--stack-probe`, `--gc-sections
 
 Built in `vetra/vdk/boot/` (the page, sections 6, 9 and 14): verification, ELF reader, record, loader and kernel; second pass: memory above 4 GiB mapped, initial files, command line and frame buffer, serial port from the signed command line, kernel descriptor tables with fault reports, first system calls, a separate loader without verification kept out of releases, and a manually started emulator workflow (`boot-trial.yml`, never run). Tests under `tests/vdk/tools/mvc/boot/` and `tests/vdk/tools/boot/`. Nothing was booted. The readings of the detached signature are accepted as recommendations (`docs/platform/seal/3-container-format.md`, section 8.4).
 
-Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8.4). For the owner: the loader's public key (it ships with zeros and refuses every kernel); starting `boot trial`, which the hosting site offers only once it is on the default branch; then hardware. Third pass: one user program with its own memory and checked addresses (hosted hostile pointer tests), the first user program (run on the build host only), setup of the old interrupt controller pair and interval timer (encodings tested, unproven). For a later pass, once something has run: the local and input output controllers, timer calibration, an archive of initial files, more programs and scheduling, drivers.
+Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8.4). For the owner: the loader's public key (it ships with zeros and refuses every kernel); starting `boot trial`, which the hosting site offers only once it is on the default branch; then hardware. Third pass: one user program with its own memory and checked addresses (hosted hostile pointer tests), the first user program (run on the build host only), setup of the old interrupt controller pair and interval timer (encodings tested, unproven). For a later pass, once something has run: the local and input output controllers, timer calibration, more programs and scheduling, drivers.
+
+Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under the signature, hostile input tests); VF-41 fixed (the loader refuses on an unreadable or foreign release counter and on a counter it cannot store); VF-43 fixed in the loader's tables (no entry both writable and runnable, SMEP and SMAP switched on where the processor reports them; the switch is unproven, and `vulnerability-fixes.md` still has to record both). Hosted tests only; nothing booted.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).

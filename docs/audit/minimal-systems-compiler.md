@@ -160,7 +160,7 @@ No debugger was attached to anything: none is installed here; the sections were 
 
 ## Boot code written with `mvc`
 
-`vetra/vdk/boot/` (UEFI loaders, verification, first kernel; `docs/platform/boot/1-machine-boot.md`, section 14) is `mvc` code. No change of the compiler was needed. Met while writing it: `a[i] as int64 < b` is read as the start of a generic type and needs parentheses; a `@naked` function takes `$asm` without `$unsafe` around it; a `$const` cannot hold a `ptr` to a text; a hosted test in the `kernel` profile linked with `--link` has to supply its own `_start`; the UEFI application is large for its source (about 150 KiB of code), as expected from checked arithmetic without optimisation. A user profile program links at `0x00007F8000000000` with a script of its own and needs nothing beyond argument words on its stack. Tests: `tests/vdk/tools/mvc/boot/` (10), `tests/vdk/tools/boot/library_agreement.vtra` (`compl`, both profiles). Checked on 2026-12-04 after the boot work: the mvc suite (323 passed, 0 failed) and the bootstrap with fixed point from the seed and from the published `compl`; the `compl` test layer showed the same seven failures with the seed built `compl` and with the one grown from `mvc` (`assign_target_after_call` and six `err_` diagnostics), which belong to `compl`.
+`vetra/vdk/boot/` (UEFI loaders, verification, first kernel; `docs/platform/boot/1-machine-boot.md`, section 14) is `mvc` code. No change of the compiler was needed. Met while writing it: `a[i] as int64 < b` is read as the start of a generic type and needs parentheses; a `@naked` function takes `$asm` without `$unsafe` around it; a `$const` cannot hold a `ptr` to a text; a hosted test in the `kernel` profile linked with `--link` has to supply its own `_start`; the UEFI application is large for its source (about 150 KiB of code), as expected from checked arithmetic without optimisation. A user profile program links at `0x00007F8000000000` with a script of its own and needs nothing beyond argument words on its stack. Tests: `tests/vdk/tools/mvc/boot/` (11), `tests/vdk/tools/boot/library_agreement.vtra` (`compl`, both profiles). Checked on 2026-12-04 after the boot work: the mvc suite (323 passed, 0 failed) and the bootstrap with fixed point from the seed and from the published `compl`; the `compl` test layer showed the same seven failures with the seed built `compl` and with the one grown from `mvc` (`assign_target_after_call` and six `err_` diagnostics), which belong to `compl`.
 
 ## Large frames (VF-27)
 
@@ -414,7 +414,22 @@ images are not part of the job.
 | the same programs for ARM64 and RISC-V 64, C halves built to the calling convention in use | 38 of 38 assemble and `llvm-jitlink --noexec` resolves them |
 
 Not run: anything for ARM64 or RISC-V, any freestanding image (so `processor_units_off` has never executed), `differential.py`, `traps.py` and
-`fuzz.py`.
+`fuzz.py` (the last three were run later, below).
+
+### Scripts run again after the boot work
+
+2026-12-04, x86-64, `mvc` as committed in `74d42aaaa` and built by the stable compiler. `traps.py` and `differential.py` write floating point and
+do not pass `--float=scalar`, so as they stand every case is refused with `floating_disabled`; they and `subset.sh` were run through a wrapper
+that adds the switch to `build`.
+
+| Check | Result |
+| :--- | :--- |
+| the test step of `testing.yml` restricted to `tests/vdk/tools/mvc/` and `tests/vdk/tools/boot/` | 327 passed, 0 failed, 22 helper files, 10 files under `compare` and `link` left to their own tests |
+| `traps.py` | 23,533 cases, 0 failed |
+| `differential.py`, checks on | 1500 programs, 72,000 compared calls: 0 differences |
+| `differential.py`, checks off | 200 programs, 9,600 compared calls: 0 differences |
+| `fuzz.py` (without the wrapper) | seed 7: 1500 cases (76 accepted), 0 failed; seed 1234: 5000 cases (262 accepted), 0 failed |
+| `subset.sh` | 227 runnable, 53 built by both (6 in the relaxed dialect), 52 agree; `shifts` differs by design, as before |
 
 ## Not tested on this host
 
