@@ -25,14 +25,14 @@ $struct: BitSet {
 $impl: BitSet {
     $fn: new(n: uint32) -> BitSet {
         $var: $list[uint64] w <- [];
-        $var: uint64 k <- ((n as uint64) + 63) / 64;
+        $var: uint64 k <- ((n as uint64) + 63) // 64;
         $var: uint64 i <- 0;
         $while (i < k) { w.push(0); i <- i + 1; }
         $ret BitSet { words: w, n: n };
     }
 
-    $mtd: set(i: uint32) -> void { $cslf.words[(i / 64) as uint64] <- $cslf.words[(i / 64) as uint64] | (1 <&s ((i % 64) as uint64)); }
-    $mtd: get(i: uint32) -> bool { $ret (($cslf.words[(i / 64) as uint64] >&s ((i % 64) as uint64)) & 1) == 1; }
+    $mtd: set(i: uint32) -> void { $cslf.words[(i // 64) as uint64] <- $cslf.words[(i // 64) as uint64] | (1 <&s ((i % 64) as uint64)); }
+    $mtd: get(i: uint32) -> bool { $ret (($cslf.words[(i // 64) as uint64] >&s ((i % 64) as uint64)) & 1) == 1; }
 
     $mtd: and_with(o: BitSet) -> BitSet {
         $var: BitSet r <- BitSet::new($cslf.n);
@@ -251,7 +251,7 @@ $fn: gst_residuals(tree: &GradShadowTree, act: &Activity, recompute_threshold: u
                 rs.nodes.push(node);
                 rs.kinds.push(k2);
                 $var: uint64 b <- node_bytes(tree, node);
-                $if (k2 == 4) { b <- (node_elems(tree.rank[node as uint64]) + 7) / 8; }
+                $if (k2 == 4) { b <- (node_elems(tree.rank[node as uint64]) + 7) // 8; }
                 rs.bytes <- rs.bytes + b;
                 tree.hot[node as uint64].flags <- tree.hot[node as uint64].flags | (GstFlag::Residual as uint16);
             }
@@ -360,7 +360,7 @@ $fn: binom(n: uint64, k: uint64) -> uint64 {
     $if (n - k < kk) { kk <- n - k; }
     $var: uint64 r <- 1;
     $var: uint64 i <- 1;
-    $while (i <= kk) { r <- r * (n - kk + i) / i; i <- i + 1; }
+    $while (i <= kk) { r <- r * (n - kk + i) // i; i <- i + 1; }
     $ret r;
 }
 
@@ -411,7 +411,7 @@ $struct: MethodCtx {
 
 $fn: ceil_div(a: uint64, b: uint64) -> uint64 {
     $if (b == 0) { $ret a; }
-    $ret (a + b - 1) / b;
+    $ret (a + b - 1) // b;
 }
 
 $fn: choose_method(c: MethodCtx) -> uint8 {
@@ -567,7 +567,7 @@ $fn: kernel_lanes(p: KernelProfile) -> uint32 {
     $if (p.isa == 3) { width <- 512; }
     $var: uint32 eb <- p.elem_bytes as uint32;
     $if (eb == 2) { eb <- 4; }
-    $ret width / (eb * 8);
+    $ret width // (eb * 8);
 }
 
 $struct: KernelDesc {

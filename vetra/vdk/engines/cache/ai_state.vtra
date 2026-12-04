@@ -97,7 +97,7 @@ $impl: PagedSequence {
     $mtd: crop_tail(t: &mut PagedKvBlockTable, new_tokens: uint64) -> Result[void, CacheEngineError] {
         $var: uint64 per <- t.block_size_tokens as uint64;
         $if (per == 0 || new_tokens > $cslf.tokens) { $ret Result[void, CacheEngineError]::Err(CacheEngineError::RopeSlice); }
-        $var: uint64 keep <- (new_tokens + per - 1) / per;
+        $var: uint64 keep <- (new_tokens + per - 1) // per;
         $while ($cslf.blocks.len() > keep) {
             t.free_block($cslf.blocks[$cslf.blocks.len() - 1]);
             $cslf.blocks.pop();

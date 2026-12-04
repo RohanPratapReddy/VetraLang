@@ -1116,7 +1116,7 @@ $struct: ShardRange {
 # ZeRO-1 shards optimizer state; ZeRO-2 adds gradients; ZeRO-3 / FSDP adds parameters
 $fn: zero_partition(n_params: uint64, ranks: uint32) -> $list[ShardRange] {
     $var: $list[ShardRange] out <- [];
-    $var: uint64 per <- (n_params + (ranks as uint64) - 1) / (ranks as uint64);
+    $var: uint64 per <- (n_params + (ranks as uint64) - 1) // (ranks as uint64);
     $var: uint32 r <- 0;
     $while (r < ranks) {
         $var: uint64 lo <- (r as uint64) * per;
@@ -1130,7 +1130,7 @@ $fn: zero_partition(n_params: uint64, ranks: uint32) -> $list[ShardRange] {
 }
 
 $fn: zero_state_bytes(stage: uint8, n_params: uint64, bytes_per_state: uint64, ranks: uint32) -> uint64 {
-    $var: uint64 per <- (n_params + (ranks as uint64) - 1) / (ranks as uint64);
+    $var: uint64 per <- (n_params + (ranks as uint64) - 1) // (ranks as uint64);
     $if (stage >= 1) { $ret per * bytes_per_state; }
     $ret n_params * bytes_per_state;
 }

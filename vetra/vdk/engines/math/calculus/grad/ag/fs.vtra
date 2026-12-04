@@ -87,7 +87,7 @@ $impl: RateLimiter {
     # high pressure shrinks the refill so backward launches are metered before CUDA-OOM fragmentation
     $mtd: tick() -> void {
         $var: uint32 r <- $cslf.refill_per_tick;
-        $if ($cslf.vram_pressure == 2) { r <- r / 2; }
+        $if ($cslf.vram_pressure == 2) { r <- r // 2; }
         $if ($cslf.vram_pressure >= 3) { r <- 0; }
         $cslf.tokens <- $cslf.tokens + r;
         $if ($cslf.tokens > $cslf.capacity) { $cslf.tokens <- $cslf.capacity; }
@@ -101,7 +101,7 @@ $impl: RateLimiter {
 
     $mtd: set_pressure(used_bytes: uint64, total_bytes: uint64) -> void {
         $if (total_bytes == 0) { $ret; }
-        $var: uint64 pct <- used_bytes * 100 / total_bytes;
+        $var: uint64 pct <- used_bytes * 100 // total_bytes;
         $if (pct >= 95) { $cslf.vram_pressure <- 3; } $else $if (pct >= 85) { $cslf.vram_pressure <- 2; } $else $if (pct >= 70) { $cslf.vram_pressure <- 1; } $else { $cslf.vram_pressure <- 0; }
     }
 }

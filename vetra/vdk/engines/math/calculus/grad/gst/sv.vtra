@@ -28,7 +28,7 @@ $struct: DepMatrix {
 
 $impl: DepMatrix {
     $fn: new(n_nodes: uint32, n_in: uint32) -> DepMatrix {
-        $var: uint32 w <- (n_in + 63) / 64;
+        $var: uint32 w <- (n_in + 63) // 64;
         $if (w == 0) { w <- 1; }
         $var: $list[uint64] b <- [];
         $var: uint64 i <- 0;
@@ -38,12 +38,12 @@ $impl: DepMatrix {
     }
 
     $mtd: set(node: uint32, input: uint32) -> void {
-        $var: uint64 k <- (node as uint64) * ($cslf.words_per_node as uint64) + ((input / 64) as uint64);
+        $var: uint64 k <- (node as uint64) * ($cslf.words_per_node as uint64) + ((input // 64) as uint64);
         $cslf.bits[k] <- $cslf.bits[k] | (1 <&s ((input % 64) as uint64));
     }
 
     $mtd: get(node: uint32, input: uint32) -> bool {
-        $var: uint64 k <- (node as uint64) * ($cslf.words_per_node as uint64) + ((input / 64) as uint64);
+        $var: uint64 k <- (node as uint64) * ($cslf.words_per_node as uint64) + ((input // 64) as uint64);
         $ret (($cslf.bits[k] >&s ((input % 64) as uint64)) & 1) == 1;
     }
 
