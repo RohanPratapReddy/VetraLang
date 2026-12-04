@@ -30,10 +30,12 @@ $const: int64 MODEL_HIGH <- 2;
 $fn: emit_assembly(ptr cx) -> ptr {
     wrp(cx, X_OUT, buf_new(cx, 1048576));
     $var: int64 target <- rd(cx, X_TARGET);
+    debug_start(cx);
     $if (target == TARGET_X86_64) { x86_emit(cx); }
     $else $if (target == TARGET_ARM64) { arm_emit(cx); }
     $else $if (target == TARGET_RISCV64) { rv_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
+    debug_finish(cx);
     $ret rdp(cx, X_OUT);
 }
 $fn: remove_file(ptr path) -> void { $sys_call(87, path); }
@@ -94,6 +96,21 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $if (rd(cf, CF_LINKER) == 0) { die("there is no linker for this target on this host; give one with --ld=PATH or build an object with -c"); }
     $var: ptr l <- command_list(cx, rdp(cf, CF_LINKER));
     $if (rd(cf, CF_FORMAT) == FORMAT_EFI) {
+        # the PE emulation cannot drop sections of an ELF object (references are lost): a relocatable ELF link drops them first
+        $var: ptr stripped <- 0 as ptr;
+        $if (rd(cx, X_SECTIONS) != 0) {
+            stripped <- join_text(cx, output, ".mvc.gc.o");
+            $var: ptr first <- command_list(cx, rdp(cf, CF_LINKER));
+            add_word(cx, first, "-r");
+            add_word(cx, first, "--gc-sections");
+            add_word(cx, first, "-e");
+            add_word(cx, first, rdp(cf, CF_ENTRY));
+            add_word(cx, first, "-o");
+            add_word(cx, first, stripped);
+            add_word(cx, first, object);
+            $if (!run_tool(cx, first, "dropping unused sections")) { remove_partial(cx, stripped); $ret false; }
+            object <- stripped;
+        }
         # the PE emulation of the GNU linker reads the ELF object, writes PE32+ and lists the addresses held in data in .reloc, so that
         # the firmware can load the image anywhere; no time stamp, so that the same source gives the same bytes
         add_word(cx, l, "-m");
@@ -106,10 +123,17 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
         add_word(cx, l, "-o");
         add_word(cx, l, output);
         add_word(cx, l, object);
-        $ret run_tool(cx, l, "linking");
+        $var: bool linked <- run_tool(cx, l, "linking");
+        $if (stripped as int64 != 0) { remove_file(stripped); }
+        $ret linked;
     }
     # the loaded bytes of the image alone, from the lowest address of the script on: no headers, no symbols, no zeroed memory at the end
-    $if (rd(cf, CF_FORMAT) == FORMAT_BINARY) { add_word(cx, l, "--oformat=binary"); }
+    # The linker drops no section when it writes bytes itself (--gc-sections would be ignored in silence): then it writes the ELF image and
+    # objcopy takes the bytes out of it, which gives the same file.
+    $var: ptr whole <- output;
+    $var: bool converted <- rd(cf, CF_FORMAT) == FORMAT_BINARY && rd(cx, X_SECTIONS) != 0;
+    $if (converted) { output <- join_text(cx, whole, ".mvc.elf"); }
+    $if (rd(cf, CF_FORMAT) == FORMAT_BINARY && !converted) { add_word(cx, l, "--oformat=binary"); }
     $if (rd(cf, CF_PIC) != 0) {
         # an image that can be placed anywhere: no relocation in the code; addresses held in data stay as relative relocations
         add_word(cx, l, "-pie");
@@ -118,6 +142,7 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
         add_word(cx, l, "text");
     } $else { add_word(cx, l, "-static"); }
     add_word(cx, l, "--build-id=none");
+    $if (rd(cx, X_SECTIONS) != 0) { add_word(cx, l, "--gc-sections"); }
     $if (rd(cf, CF_MODEL) != 0 && rd(cf, CF_SCRIPT) == 0) {
         $if (rd(cx, X_TARGET) != TARGET_X86_64) { die("error[code_model]: an image for this target is placed by a linker script (-T)"); }
         $if (rd(cf, CF_MODEL) == MODEL_HIGH) { add_word(cx, l, "-Ttext-segment=0xffffffff80000000"); }
@@ -130,6 +155,8 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $if (rd(cf, CF_ENTRY) != 0) {
         add_word(cx, l, "-e");
         add_word(cx, l, rdp(cf, CF_ENTRY));
+        # an entry that is defined nowhere is an error: the linker alone would warn and use some other address
+        add_word(cx, l, join_text(cx, "--require-defined=", rdp(cf, CF_ENTRY)));
     }
     add_word(cx, l, "-o");
     add_word(cx, l, output);
@@ -137,7 +164,19 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $var: ptr more <- rdp(cf, CF_OBJECTS);
     $var: int64 i <- 0;
     $while (i < list_len(more)) { add_word(cx, l, list_get(more, i) as ptr); i <- i + 1; }
-    $ret run_tool(cx, l, "linking");
+    $var: bool linked <- run_tool(cx, l, "linking");
+    $if (!converted) { $ret linked; }
+    $if (linked) {
+        $var: ptr copy <- command_list(cx, "/usr/bin/objcopy");
+        add_word(cx, copy, "-O");
+        add_word(cx, copy, "binary");
+        add_word(cx, copy, output);
+        add_word(cx, copy, whole);
+        linked <- run_tool(cx, copy, "taking the bytes out of the image");
+        $if (!linked) { remove_partial(cx, whole); }
+    }
+    remove_file(output);
+    $ret linked;
 }
 $fn: data_holds_addresses(ptr cx) -> bool {
     $var: ptr list <- rdp(cx, X_DATA);

@@ -20,6 +20,9 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --bypass=refuse|permit  bypass tags (default refuse)\n");
     put_str(fd, "  --sync=honor|refuse     sync tags (default honor)\n");
     put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
+    put_str(fd, "  --gc-sections           a section for each function and variable; the link drops the unused ones\n");
+    put_str(fd, "  --stack-probe           probe large frames in firmware and kernel code too (user programs always do)\n");
+    put_str(fd, "  -g                      debug information: line table and functions (DWARF); the code does not change\n");
     put_str(fd, "  --library=DIR           library root\n");
     put_str(fd, "  --as=PATH --ld=PATH --clang=PATH\n");
 }
@@ -75,6 +78,9 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--code-model=low")) { wr(cf, CF_MODEL, MODEL_LOW); }
         $else $if (str_eq(w, "--code-model=high")) { wr(cf, CF_MODEL, MODEL_HIGH); }
         $else $if (str_eq(w, "--pic")) { wr(cf, CF_PIC, 1); }
+        $else $if (str_eq(w, "--gc-sections")) { wr(cx, X_SECTIONS, 1); }
+        $else $if (str_eq(w, "--stack-probe")) { wr(cx, X_PROBE, 1); }
+        $else $if (str_eq(w, "-g")) { wr(cx, X_DEBUG, 1); }
         $else $if (str_eq(w, "--format=elf")) { wr(cf, CF_FORMAT, 0); }
         $else $if (str_eq(w, "--format=efi")) { wr(cf, CF_FORMAT, FORMAT_EFI); }
         $else $if (str_eq(w, "--format=binary")) { wr(cf, CF_FORMAT, FORMAT_BINARY); }
@@ -112,6 +118,7 @@ $fn: check_format(ptr cx, ptr cf) -> void {
     wr(cf, CF_KIND, OUTPUT_PROGRAM);
     $if (format == FORMAT_BINARY) {
         $if (rd(cf, CF_SCRIPT) == 0) { die("error[output_format]: a flat binary is placed by a linker script (-T), which also puts the entry first"); }
+        $if (rd(cx, X_SECTIONS) != 0 && rd(cx, X_TARGET) != TARGET_X86_64) { die("error[output_format]: --gc-sections with --format=binary needs the host objcopy, which reads x86_64 images only"); }
         $ret;
     }
     $if (rd(cx, X_TARGET) != TARGET_X86_64) { die("error[output_format]: .efi images are written for x86_64 only"); }

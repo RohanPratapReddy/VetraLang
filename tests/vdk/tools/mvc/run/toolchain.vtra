@@ -1,0 +1,196 @@
+$lang: 6;
+# status: 0
+# What a freestanding build needs from the tool chain, read from objects and images: no support library and no stack protector, probes only
+# by --stack-probe, any entry symbol, unused sections dropped by --gc-sections, and -g that adds debug sections without changing the code.
+# Nothing freestanding is run. Needs /usr/bin/as, ld, nm, objcopy, objdump and readelf, and clang for the other processors.
+$import: user;
+$import: parts/tools;
+
+$var: Arr[uint8:1048576] kept;
+
+$fn: show_log() -> void { $var: int64 n <- file_read("log.txt"); $if (n > 0) { print(file_bytes()); } }
+$fn: succeeds(ptr what) -> bool {
+    $if (command_run("log.txt") == 0) { $ret true; }
+    show_log();
+    check(false, "failed:", what);
+    $ret false;
+}
+# "mvc build" with up to four options; an empty option is left out
+$fn: build(ptr mvc, ptr a, ptr b, ptr c, ptr d, ptr source, ptr output) -> bool {
+    command_start(mvc);
+    command_word("build");
+    $if (text_length(a) != 0) { command_word(a); }
+    $if (text_length(b) != 0) { command_word(b); }
+    $if (text_length(c) != 0) { command_word(c); }
+    $if (text_length(d) != 0) { command_word(d); }
+    command_word(source);
+    command_word("-o");
+    command_word(output);
+    $ret succeeds(output);
+}
+# the output of a tool on a file, left in the file buffer; answers its length
+$fn: read_with(ptr tool, ptr option, ptr path) -> int64 {
+    command_start(tool);
+    command_word(option);
+    command_word(path);
+    $if (command_run("read.txt") != 0) { check(false, "cannot read", path); $ret 0; }
+    $ret file_read("read.txt");
+}
+$fn: shows(ptr tool, ptr option, ptr path, ptr piece_wanted) -> bool {
+    $var: int64 n <- read_with(tool, option, path);
+    $ret n > 0 && holds(file_bytes(), n, piece_wanted);
+}
+$fn: same_bytes(ptr first, ptr second) -> bool {
+    $var: int64 n <- file_read(first);
+    $if (n <= 0 || n > 1048576) { $ret false; }
+    bytes_copy(&kept[0] as ptr, file_bytes(), n);
+    $ret file_read(second) == n && bytes_equal(&kept[0] as ptr, file_bytes(), n);
+}
+$fn: section_bytes(ptr from, ptr section, ptr to) -> bool {
+    command_start("/usr/bin/objcopy");
+    command_word("-O");
+    command_word("binary");
+    $if (text_length(section) != 0) { command_word(section); }
+    command_word(from);
+    command_word(to);
+    $ret succeeds(to);
+}
+# a freestanding object needs nothing from outside: no support library, no handler of a stack protector
+$fn: self_contained(ptr mvc, ptr target, ptr source, ptr plain, ptr debugged) -> void {
+    $if (!build(mvc, "--profile=kernel", target, "-c", "", source, plain)) { $ret; }
+    check(read_with("/usr/bin/nm", "-u", plain) == 0, "undefined symbols in", plain);
+    $if (!build(mvc, "--profile=kernel", target, "-c", "-g", source, debugged)) { $ret; }
+    check(read_with("/usr/bin/nm", "-u", debugged) == 0, "undefined symbols in", debugged);
+    check(shows("/usr/bin/readelf", "-SW", debugged, ".debug_line") && shows("/usr/bin/readelf", "-sW", debugged, "kmain"), "no line table or symbol in", debugged);
+    same_code(plain, debugged);
+}
+# readelf shows the bytes of the code section of an object of any processor
+$fn: same_code(ptr plain, ptr debugged) -> void {
+    $var: int64 n <- read_with("/usr/bin/readelf", "--hex-dump=.text", plain);
+    $if (n <= 0 || n > 1048576) { check(false, "no code in", plain); $ret; }
+    bytes_copy(&kept[0] as ptr, file_bytes(), n);
+    check(read_with("/usr/bin/readelf", "--hex-dump=.text", debugged) == n && bytes_equal(&kept[0] as ptr, file_bytes(), n), "-g changes the code of", debugged);
+}
+$fn: probes(ptr mvc, ptr target, ptr source) -> void {
+    $if (build(mvc, "--profile=kernel", target, "-S", "", source, "plain.s")) {
+        $var: int64 n <- file_read("plain.s");
+        check(n > 0 && !holds(file_bytes(), n, "\n88:"), "a probe without --stack-probe for", target);
+        check(!holds(file_bytes(), n, "stack_chk") && !holds(file_bytes(), n, "%fs:") && !holds(file_bytes(), n, "chkstk") && !holds(file_bytes(), n, "memcpy"), "a protector or a library call for", target);
+    }
+    $if (build(mvc, "--profile=kernel", target, "-S", "--stack-probe", source, "probed.s")) {
+        $var: int64 n <- file_read("probed.s");
+        check(n > 0 && holds(file_bytes(), n, "\n88:"), "no probe with --stack-probe for", target);
+    }
+}
+$fn: images(ptr mvc, ptr source) -> void {
+    # any symbol is the entry; no main is asked for
+    $if (!build(mvc, "--profile=kernel", "--entry=kmain", "", "", source, "whole.elf")) { $ret; }
+    check(shows("/usr/bin/nm", "-n", "whole.elf", "unused_function"), "the unused function is missing without --gc-sections from", "whole.elf");
+    $if (!build(mvc, "--profile=kernel", "--entry=kmain", "--gc-sections", "", source, "small.elf")) { $ret; }
+    $var: int64 n <- read_with("/usr/bin/nm", "-n", "small.elf");
+    check(!holds(file_bytes(), n, "unused_function") && !holds(file_bytes(), n, "unused_word"), "unused sections are left in", "small.elf");
+    check(holds(file_bytes(), n, "vector_table") && holds(file_bytes(), n, "kmain") && holds(file_bytes(), n, "large_frame"), "used or @used names are gone from", "small.elf");
+    $if (!build(mvc, "--profile=kernel", "--entry=kmain", "-g", "", source, "debug.elf")) { $ret; }
+    check(shows("/usr/bin/objdump", "--dwarf=decodedline", "debug.elf", "toolchain.vtra"), "no source lines in", "debug.elf");
+    check(shows("/usr/bin/objdump", "--dwarf=info", "debug.elf", "large_frame"), "no function entry in", "debug.elf");
+    $if (section_bytes("whole.elf", "", "whole.bin") && section_bytes("debug.elf", "", "debug.bin")) {
+        check(same_bytes("whole.bin", "debug.bin"), "-g changes the loaded bytes of", "debug.elf");
+    }
+    command_start(mvc);
+    command_word("build");
+    command_word("--profile=kernel");
+    command_word("--entry=_start");
+    command_word(source);
+    command_word("-o");
+    command_word("missing.elf");
+    check(command_run("log.txt") != 0 && file_read("missing.elf") < 0, "an entry that is defined nowhere is accepted:", "_start");
+}
+$fn: boot_outputs(ptr mvc, ptr folder) -> void {
+    $var: ptr source <- joined(folder, "/parts/efi_app.vtra");
+    $if (build(mvc, "--profile=firmware", "--format=efi", "--gc-sections", "", source, "small.efi")
+         && build(mvc, "--profile=firmware", "--format=efi", "--gc-sections", "-g", source, "debug.efi")) {
+        check(!shows("/usr/bin/nm", "-n", "small.efi", "unused_helper") && shows("/usr/bin/nm", "-n", "small.efi", "efi_main"), "unused code is left in", "small.efi");
+        check(shows("/usr/bin/objdump", "-h", "small.efi", ".reloc") && shows("/usr/bin/objdump", "-h", "debug.efi", ".debug_line"), "sections missing from", "debug.efi");
+        check(file_read("small.efi.mvc.gc.o") < 0, "an intermediate file is left beside", "small.efi");
+        $if (section_bytes("small.efi", "--only-section=.text", "plain.text") && section_bytes("debug.efi", "--only-section=.text", "debugged.text")) {
+            check(same_bytes("plain.text", "debugged.text"), "-g changes the code of", "debug.efi");
+        }
+    }
+    $var: ptr stage <- joined(folder, "/parts/flat_stage.vtra");
+    $var: ptr script <- joined(folder, "/fixtures/flat.ld");
+    command_start(mvc);
+    command_word("build");
+    command_word("--profile=firmware");
+    command_word("--format=binary");
+    command_word("-T");
+    command_word(script);
+    command_word(stage);
+    command_word("-o");
+    command_word("whole.stage");
+    $if (!succeeds("whole.stage")) { $ret; }
+    command_start(mvc);
+    command_word("build");
+    command_word("--profile=firmware");
+    command_word("--format=binary");
+    command_word("--gc-sections");
+    command_word("-g");
+    command_word("-T");
+    command_word(script);
+    command_word(stage);
+    command_word("-o");
+    command_word("small.stage");
+    $if (!succeeds("small.stage")) { $ret; }
+    command_start(mvc);
+    command_word("build");
+    command_word("--profile=firmware");
+    command_word("--target=arm64");
+    command_word("--format=binary");
+    command_word("--gc-sections");
+    command_word("-T");
+    command_word(script);
+    command_word(stage);
+    command_word("-o");
+    command_word("other.stage");
+    check(command_run("log.txt") != 0, "--gc-sections with a flat binary of another processor is accepted:", "other.stage");
+    $var: int64 refusal <- file_read("log.txt");
+    check(refusal > 0 && holds(file_bytes(), refusal, "error[output_format]"), "the refusal has no name:", "other.stage");
+    $var: int64 whole <- file_read("whole.stage");
+    $var: int64 small <- file_read("small.stage");
+    check(small > 0 && small < whole, "--gc-sections does not shorten", "small.stage");
+    check(load_u8(file_bytes()) == 0xFA, "the entry is not first in", "small.stage");
+    check(file_read("small.stage.mvc.elf") < 0, "an intermediate file is left beside", "small.stage");
+}
+$fn: firmware_objects(ptr mvc) -> void {
+    $var: ptr text <- "$lang: 6;\n$var: Arr[uint64:900] block;\n$fn: reset_work(uint64 a, uint64 b) -> uint64 { $var: Arr[uint64:900] local <- [0; 900]; local[b] <- a // b; $ret local[a] + block[b] + a % b; }\n";
+    $if (!file_write("bare.vtra", text, text_length(text))) { check(false, "cannot write", "bare.vtra"); $ret; }
+    $if (build(mvc, "--profile=firmware", "--target=x86_64", "-c", "-g", "bare.vtra", "bare.x86_64.o")) { check(read_with("/usr/bin/nm", "-u", "bare.x86_64.o") == 0, "undefined symbols in a firmware object for", "x86_64"); }
+    $if (build(mvc, "--profile=firmware", "--target=arm64", "-c", "-g", "bare.vtra", "bare.arm64.o")) { check(read_with("/usr/bin/nm", "-u", "bare.arm64.o") == 0, "undefined symbols in a firmware object for", "arm64"); }
+    $if (build(mvc, "--profile=firmware", "--target=riscv64", "-c", "-g", "bare.vtra", "bare.riscv64.o")) { check(read_with("/usr/bin/nm", "-u", "bare.riscv64.o") == 0, "undefined symbols in a firmware object for", "riscv64"); }
+}
+$fn: hosted(ptr mvc) -> void {
+    $var: ptr text <- "$lang: 6;\n$import: user;\n$var: uint64 counter;\n$var: uint64 unused_word <- 4;\n$fn: unused_function() -> uint64 { $ret unused_word; }\n$fn: main() -> int32 { counter <- 41; print_line(\"hosted\"); $if (counter + 1 != 42) { $ret 1; } $ret 0; }\n";
+    $if (!file_write("hosted.vtra", text, text_length(text))) { check(false, "cannot write", "hosted.vtra"); $ret; }
+    $if (!build(mvc, "--gc-sections", "-g", "", "", "hosted.vtra", "hosted")) { $ret; }
+    command_start("./hosted");
+    check(command_run("log.txt") == 0, "a user program built with --gc-sections and -g", "does not run");
+    check(!shows("/usr/bin/nm", "-n", "hosted", "unused_function"), "unused code is left in", "hosted");
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr source <- joined(folder, "/parts/toolchain.vtra");
+    self_contained(mvc, "--target=x86_64", source, "k.x86_64.o", "g.x86_64.o");
+    self_contained(mvc, "--target=arm64", source, "k.arm64.o", "g.arm64.o");
+    self_contained(mvc, "--target=riscv64", source, "k.riscv64.o", "g.riscv64.o");
+    probes(mvc, "--target=x86_64", source);
+    probes(mvc, "--target=arm64", source);
+    probes(mvc, "--target=riscv64", source);
+    images(mvc, source);
+    boot_outputs(mvc, folder);
+    firmware_objects(mvc);
+    hosted(mvc);
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

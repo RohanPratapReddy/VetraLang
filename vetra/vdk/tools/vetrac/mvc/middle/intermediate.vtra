@@ -3,14 +3,15 @@ $lang: 6;
 # frame. A back end loads the operands of one instruction, computes and stores the result, so no value is held in a register between
 # instructions: volatile and atomic accesses are never reordered or removed.
 
-# instruction: operation, result temporary, three operands, width word
+# instruction: operation, result temporary, three operands, width word, source token (used by -g only)
 $const: int64 IR_OP <- 0;
 $const: int64 IR_D <- 8;
 $const: int64 IR_A <- 16;
 $const: int64 IR_B <- 24;
 $const: int64 IR_C <- 32;
 $const: int64 IR_W <- 40;
-$const: int64 IR_BYTES <- 48;
+$const: int64 IR_AT <- 48;
+$const: int64 IR_BYTES <- 56;
 
 $const: int64 IR_CONST <- 1;
 $const: int64 IR_LOCAL <- 2;
@@ -105,7 +106,8 @@ $const: int64 IF_ATTR <- 32;
 $const: int64 IF_SAVED <- 40;
 $const: int64 IF_ERRORCODE <- 48;
 $const: int64 IF_LIBRARY <- 56;
-$const: int64 IF_BYTES <- 64;
+$const: int64 IF_AT <- 64;
+$const: int64 IF_BYTES <- 72;
 
 # context slots of the output program
 $const: int64 X_FUNCTIONS <- 208;
@@ -130,6 +132,7 @@ $fn: ir_emit(ptr cx, ptr at, int64 op, int64 d, int64 a, int64 b, int64 c, int64
     wr(i, IR_B, b);
     wr(i, IR_C, c);
     wr(i, IR_W, w);
+    wrp(i, IR_AT, at);
     wr(code, B_LEN, buf_len(code) + IR_BYTES);
 }
 $fn: ir_temp(ptr cx, ptr at) -> int64 {

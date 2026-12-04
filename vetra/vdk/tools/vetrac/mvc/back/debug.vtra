@@ -1,0 +1,180 @@
+$lang: 6;
+# mvc: debug information by -g. The line table is left to the assembler (.file and .loc, which add no byte to a loaded section); mvc writes
+# one DWARF 4 compilation unit beside it that names the functions and their address ranges. Types and variables are not described.
+
+# the files named so far, the functions written so far (pairs of function and number), and the last place looked up
+$const: int64 X_DEBUG <- 472;
+$const: int64 X_DEBUG_FILES <- 480;
+$const: int64 X_DEBUG_FUNCTIONS <- 488;
+$const: int64 X_DEBUG_PLACE <- 496;
+$const: int64 DP_FILE <- 0;
+$const: int64 DP_OFFSET <- 8;
+$const: int64 DP_LINE <- 16;
+$const: int64 DP_WRITTEN_FILE <- 24;
+$const: int64 DP_WRITTEN_LINE <- 32;
+$const: int64 DP_BYTES <- 40;
+
+$fn: debug_start(ptr cx) -> void {
+    wrp(cx, X_DEBUG_FILES, list_new(cx));
+    wrp(cx, X_DEBUG_FUNCTIONS, list_new(cx));
+    wrp(cx, X_DEBUG_PLACE, alloc(cx, DP_BYTES));
+}
+$fn: debug_quoted(ptr cx, ptr text) -> void {
+    $var: int64 i <- 0;
+    out_byte(cx, 34);
+    $while (byte_at(text, i) != 0) {
+        $if (byte_at(text, i) == 34 || byte_at(text, i) == 92) { out_byte(cx, 92); }
+        out_byte(cx, byte_at(text, i));
+        i <- i + 1;
+    }
+    out_byte(cx, 34);
+}
+# the number of a source file in the line table, from 1; a new file is declared to the assembler
+$fn: debug_file(ptr cx, ptr f) -> int64 {
+    $var: ptr files <- rdp(cx, X_DEBUG_FILES);
+    $var: int64 i <- 0;
+    $while (i < list_len(files)) {
+        $if (list_get(files, i) == f as int64) { $ret i + 1; }
+        i <- i + 1;
+    }
+    list_push(cx, files, f as int64);
+    out_text(cx, "    .file ");
+    out_number(cx, i + 1);
+    out_byte(cx, 32);
+    debug_quoted(cx, rdp(f, F_PATH));
+    out_byte(cx, 10);
+    $ret i + 1;
+}
+# the line of a token, counted from the last place looked up in the same file
+$fn: debug_line_of(ptr cx, ptr tok) -> int64 {
+    $var: ptr place <- rdp(cx, X_DEBUG_PLACE);
+    $var: ptr f <- rdp(tok, TK_FILE);
+    $var: ptr data <- rdp(f, F_DATA);
+    $var: int64 want <- rd(tok, TK_OFF);
+    $if (rdp(place, DP_FILE) as int64 != f as int64) {
+        wrp(place, DP_FILE, f);
+        wr(place, DP_OFFSET, 0);
+        wr(place, DP_LINE, 1);
+    }
+    $var: int64 at <- rd(place, DP_OFFSET);
+    $var: int64 line <- rd(place, DP_LINE);
+    $while (at < want) { $if (byte_at(data, at) == 10) { line <- line + 1; } at <- at + 1; }
+    $while (at > want) { at <- at - 1; $if (byte_at(data, at) == 10) { line <- line - 1; } }
+    wr(place, DP_OFFSET, at);
+    wr(place, DP_LINE, line);
+    $ret line;
+}
+# the instructions that follow belong to the line of this token
+$fn: debug_location(ptr cx, ptr tok) -> void {
+    $if (rd(cx, X_DEBUG) == 0 || tok as int64 == 0) { $ret; }
+    $if (rdp(tok, TK_FILE) as int64 == 0) { $ret; }
+    $var: int64 file <- debug_file(cx, rdp(tok, TK_FILE));
+    $var: int64 line <- debug_line_of(cx, tok);
+    $var: ptr place <- rdp(cx, X_DEBUG_PLACE);
+    $if (rd(place, DP_WRITTEN_FILE) == file && rd(place, DP_WRITTEN_LINE) == line) { $ret; }
+    wr(place, DP_WRITTEN_FILE, file);
+    wr(place, DP_WRITTEN_LINE, line);
+    out_text(cx, "    .loc ");
+    out_number(cx, file);
+    out_byte(cx, 32);
+    out_number(cx, line);
+    out_line(cx, " 0");
+}
+$fn: debug_function_begin(ptr cx, ptr f, int64 index) -> void {
+    $if (rd(cx, X_DEBUG) == 0) { $ret; }
+    out_with(cx, ".Ldbg_start", index, ":");
+    list_push(cx, rdp(cx, X_DEBUG_FUNCTIONS), f as int64);
+    list_push(cx, rdp(cx, X_DEBUG_FUNCTIONS), index);
+    wr(rdp(cx, X_DEBUG_PLACE), DP_WRITTEN_LINE, 0);
+    debug_location(cx, rdp(f, IF_AT));
+}
+$fn: debug_function_end(ptr cx, int64 index) -> void {
+    $if (rd(cx, X_DEBUG) == 0) { $ret; }
+    out_with(cx, ".Ldbg_end", index, ":");
+}
+# the code mvc adds by itself (entry stub, trap blocks) has no source line
+$fn: debug_no_line(ptr cx) -> void {
+    $if (rd(cx, X_DEBUG) == 0 || list_len(rdp(cx, X_DEBUG_FILES)) == 0) { $ret; }
+    wr(rdp(cx, X_DEBUG_PLACE), DP_WRITTEN_LINE, 0);
+    out_line(cx, "    .loc 1 0 0");
+}
+$fn: debug_uleb_pairs(ptr cx, int64 name, int64 form) -> void {
+    out_text(cx, "    .uleb128 ");
+    out_number(cx, name);
+    out_with(cx, ", ", form, "");
+}
+$fn: debug_numbered(ptr cx, ptr before, int64 index) -> void { out_with(cx, before, index, ""); }
+# the compilation unit: abbreviations, the unit with one entry for each function, the ranges, and the start of the line table
+$fn: debug_finish(ptr cx) -> void {
+    $if (rd(cx, X_DEBUG) == 0) { $ret; }
+    $var: ptr functions <- rdp(cx, X_DEBUG_FUNCTIONS);
+    $if (list_len(functions) == 0) { $ret; }
+    out_line(cx, "    .section .debug_abbrev,\"\",%progbits");
+    out_line(cx, ".Ldbg_abbrev:");
+    # 1: compile unit with children; producer, language, name (strings and a half word), low pc, ranges and line table
+    out_line(cx, "    .uleb128 1, 17");
+    out_line(cx, "    .byte 1");
+    debug_uleb_pairs(cx, 37, 8);
+    debug_uleb_pairs(cx, 19, 5);
+    debug_uleb_pairs(cx, 3, 8);
+    debug_uleb_pairs(cx, 17, 1);
+    debug_uleb_pairs(cx, 85, 23);
+    debug_uleb_pairs(cx, 16, 23);
+    out_line(cx, "    .byte 0, 0");
+    # 2: subprogram without children; external, name, file, line, low pc and size
+    out_line(cx, "    .uleb128 2, 46");
+    out_line(cx, "    .byte 0");
+    debug_uleb_pairs(cx, 63, 12);
+    debug_uleb_pairs(cx, 3, 8);
+    debug_uleb_pairs(cx, 58, 6);
+    debug_uleb_pairs(cx, 59, 6);
+    debug_uleb_pairs(cx, 17, 1);
+    debug_uleb_pairs(cx, 18, 6);
+    out_line(cx, "    .byte 0, 0, 0");
+    out_line(cx, "    .section .debug_info,\"\",%progbits");
+    out_line(cx, "    .4byte .Ldbg_info_end - .Ldbg_info_begin");
+    out_line(cx, ".Ldbg_info_begin:");
+    out_line(cx, "    .2byte 4");
+    out_line(cx, "    .4byte .Ldbg_abbrev");
+    out_line(cx, "    .byte 8");
+    out_line(cx, "    .uleb128 1");
+    out_line(cx, "    .asciz \"mvc\"");
+    out_line(cx, "    .2byte 12");
+    out_text(cx, "    .asciz ");
+    debug_quoted(cx, rdp(list_get(rdp(cx, X_DEBUG_FILES), 0) as ptr, F_PATH));
+    out_byte(cx, 10);
+    out_line(cx, "    .8byte 0");
+    out_line(cx, "    .4byte .Ldbg_ranges");
+    out_line(cx, "    .4byte .Ldbg_lines");
+    $var: int64 i <- 0;
+    $while (i < list_len(functions)) {
+        $var: ptr f <- list_get(functions, i) as ptr;
+        $var: int64 index <- list_get(functions, i + 1);
+        $var: ptr tok <- rdp(f, IF_AT);
+        out_line(cx, "    .uleb128 2");
+        out_line(cx, "    .byte 1");
+        out_text(cx, "    .asciz ");
+        debug_quoted(cx, rdp(f, IF_NAME));
+        out_byte(cx, 10);
+        debug_numbered(cx, "    .4byte ", debug_file(cx, rdp(tok, TK_FILE)));
+        debug_numbered(cx, "    .4byte ", debug_line_of(cx, tok));
+        debug_numbered(cx, "    .8byte .Ldbg_start", index);
+        out_text(cx, "    .4byte .Ldbg_end");
+        out_number(cx, index);
+        out_with(cx, " - .Ldbg_start", index, "");
+        i <- i + 2;
+    }
+    out_line(cx, "    .byte 0");
+    out_line(cx, ".Ldbg_info_end:");
+    out_line(cx, "    .section .debug_ranges,\"\",%progbits");
+    out_line(cx, ".Ldbg_ranges:");
+    i <- 0;
+    $while (i < list_len(functions)) {
+        debug_numbered(cx, "    .8byte .Ldbg_start", list_get(functions, i + 1));
+        debug_numbered(cx, "    .8byte .Ldbg_end", list_get(functions, i + 1));
+        i <- i + 2;
+    }
+    out_line(cx, "    .8byte 0, 0");
+    out_line(cx, "    .section .debug_line,\"\",%progbits");
+    out_line(cx, ".Ldbg_lines:");
+}

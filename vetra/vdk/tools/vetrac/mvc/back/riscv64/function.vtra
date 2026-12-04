@@ -31,6 +31,7 @@ $fn: rv_function(ptr cx, ptr f, int64 index) -> void {
     out_line(cx, "    .p2align 4");
     out_named(cx, "    .type \"", name, "\",%function");
     out_named(cx, "\"", name, "\":");
+    debug_function_begin(cx, f, index);
     $var: ptr code <- rdp(f, IF_CODE);
     $if ((bits & ATTR_NAKED) != 0) {
         $var: int64 off <- 0;
@@ -61,6 +62,7 @@ $fn: rv_function(ptr cx, ptr f, int64 index) -> void {
         rv_stack(cx, rd(rf, RF_FRAME), true);
         $var: int64 off <- 0;
         $while (off < buf_len(code)) {
+            debug_location(cx, rdp(buf_data(code) + off, IR_AT));
             rv_instruction(cx, rf, buf_data(code) + off);
             off <- off + IR_BYTES;
         }
@@ -77,6 +79,7 @@ $fn: rv_function(ptr cx, ptr f, int64 index) -> void {
             $if (rd(cx, X_PROFILE) == PROFILE_FIRMWARE) { out_line(cx, "    mret"); } $else { out_line(cx, "    sret"); }
         } $else { out_line(cx, "    ret"); }
     }
+    debug_function_end(cx, index);
     out_text(cx, "    .size \"");
     out_text(cx, name);
     out_named(cx, "\", .-\"", name, "\"");
@@ -160,6 +163,7 @@ $fn: rv_emit(ptr cx) -> void {
     $var: ptr fs <- rdp(cx, X_FUNCTIONS);
     $var: int64 i <- 0;
     $while (i < list_len(fs)) { rv_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    debug_no_line(cx);
     rv_entry(cx);
     rv_traps(cx);
     out_data(cx, ".quad");

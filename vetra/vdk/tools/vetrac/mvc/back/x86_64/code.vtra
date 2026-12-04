@@ -563,7 +563,7 @@ $fn: x_win64_locations(ptr cx, ptr widths, ptr out) -> ptr {
 # collected arguments are pairs (temporary, width word)
 # moves the stack pointer down; r11 counts the pages of a large block (it carries no argument)
 $fn: x_reserve(ptr cx, int64 bytes) -> void {
-    $if (bytes > PROBE_LIMIT) {
+    $if (bytes > PROBE_LIMIT && stack_probed(cx)) {
         out_with(cx, "    movl $", bytes // PROBE_PAGE, ", %r11d");
         out_line(cx, "88:");
         out_with(cx, "    subq $", PROBE_PAGE, ", %rsp");

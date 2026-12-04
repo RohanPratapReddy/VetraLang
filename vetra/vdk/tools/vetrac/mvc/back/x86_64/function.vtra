@@ -51,6 +51,7 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
     out_line(cx, "    .p2align 4");
     out_named(cx, "    .type ", name, ",%function");
     out_named(cx, "", name, ":");
+    debug_function_begin(cx, f, index);
     $var: ptr code <- rdp(f, IF_CODE);
     $if ((bits & ATTR_NAKED) != 0) {
         $var: int64 off <- 0;
@@ -101,6 +102,7 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
         $if (interrupt) { out_line(cx, "    cld"); }
         $var: int64 off <- 0;
         $while (off < buf_len(code)) {
+            debug_location(cx, rdp(buf_data(code) + off, IR_AT));
             x_instruction(cx, xf, buf_data(code) + off);
             off <- off + IR_BYTES;
         }
@@ -125,6 +127,7 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
             out_line(cx, "    iretq");
         } $else { out_line(cx, "    ret"); }
     }
+    debug_function_end(cx, index);
     out_text(cx, "    .size ");
     out_text(cx, name);
     out_named(cx, ", .-", name, "");
@@ -210,6 +213,7 @@ $fn: x86_emit(ptr cx) -> void {
     $var: int64 i <- 0;
     x_instruction_set(cx);
     $while (i < list_len(fs)) { x_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    debug_no_line(cx);
     x_entry(cx);
     x_traps(cx);
     out_data(cx, ".quad");

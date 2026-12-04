@@ -1,0 +1,34 @@
+$lang: 6;
+# a freestanding program for toolchain.vtra: its own entry name, no main, used and unused functions and variables, one table the linker has to
+# keep, a frame of several pages, and operations a compiler might hand to a support library (wide copies, zeroing, division, atomics).
+$struct: Wide { Arr[uint64:600] words; }
+@used
+$var: uint64 vector_table <- 5;
+$var: uint64 counter;
+$var: uint64 table <- 3;
+$var: ptr where <- &table;
+$var: uint64 unused_word <- 9;
+$var: Wide first;
+$var: Wide second;
+
+$fn: unused_function() -> uint64 { $ret unused_word; }
+$fn: divided(uint64 a, uint64 b, int64 c, int64 d) -> uint64 {
+    $ret a // b + a % b + (c // d) as uint64 + (c % d) as uint64 + a * b;
+}
+$fn: large_frame(uint64 at) -> uint64 {
+    $var: Arr[uint64:600] copy <- [0; 600];
+    $var: uint64 i <- 0;
+    # a copy loop: nothing may turn it into a call
+    $while (i < 600) { copy[i] <- first.words[i]; second.words[i] <- copy[i]; i <- i + 1; }
+    copy[at] <- 7;
+    $var: uint32 small <- 1;
+    $var: uint8 byte <- 1;
+    atomic_fetch_add(&small, 2, MemoryOrder::SeqCst);
+    atomic_fetch_add(&byte, 2, MemoryOrder::SeqCst);
+    atomic_compare_exchange(&small, 3, 4, MemoryOrder::SeqCst);
+    $ret copy[at] + second.words[at] + small as uint64 + byte as uint64;
+}
+$fn: kmain() -> uint64 {
+    counter <- counter + large_frame(counter) + divided(counter, table, -9, 4);
+    $ret counter + (where as uint64);
+}

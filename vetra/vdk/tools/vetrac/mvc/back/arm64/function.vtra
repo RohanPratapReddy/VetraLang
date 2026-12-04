@@ -31,6 +31,7 @@ $fn: arm_function(ptr cx, ptr f, int64 index) -> void {
     out_line(cx, "    .p2align 4");
     out_named(cx, "    .type \"", name, "\",%function");
     out_named(cx, "\"", name, "\":");
+    debug_function_begin(cx, f, index);
     $var: ptr code <- rdp(f, IF_CODE);
     $if ((bits & ATTR_NAKED) != 0) {
         $var: int64 off <- 0;
@@ -59,6 +60,7 @@ $fn: arm_function(ptr cx, ptr f, int64 index) -> void {
         arm_reserve(cx, rd(af, AF_FRAME));
         $var: int64 off <- 0;
         $while (off < buf_len(code)) {
+            debug_location(cx, rdp(buf_data(code) + off, IR_AT));
             arm_instruction(cx, af, buf_data(code) + off);
             off <- off + IR_BYTES;
         }
@@ -72,6 +74,7 @@ $fn: arm_function(ptr cx, ptr f, int64 index) -> void {
             out_line(cx, "    eret");
         } $else { out_line(cx, "    ret"); }
     }
+    debug_function_end(cx, index);
     out_text(cx, "    .size \"");
     out_text(cx, name);
     out_named(cx, "\", .-\"", name, "\"");
@@ -162,6 +165,7 @@ $fn: arm_emit(ptr cx) -> void {
     $var: int64 i <- 0;
     arm_instruction_set(cx);
     $while (i < list_len(fs)) { arm_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    debug_no_line(cx);
     arm_entry(cx);
     arm_traps(cx);
     out_data(cx, ".quad");
