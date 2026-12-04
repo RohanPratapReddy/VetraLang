@@ -9,7 +9,8 @@ $import: ./wasi;
 $import: ./host;
 $import: ../common/bytes;
 
-# ceilings no caller limit may pass: calls recurse on the native stack, and the operand stack and memory are host lists
+# ceilings no caller limit may pass: the call frames, the operand stack and memory are host lists. A guest call is an entry in the frame list, not a call of
+# this program, so the native stack does not grow with the guest's depth.
 $const: uint64 WASM_DEPTH_CEILING <- 1024;
 $const: uint64 WASM_PAGE_CEILING <- 4096;
 $const: uint64 WASM_STACK_CEILING <- 1048576;
@@ -21,6 +22,14 @@ $struct: ResourceLimits {
     uint64 max_stack;
 }
 
+# an active call: the function, where it goes on, and where its parameters and its operands start on the operand stack
+$struct: WasmFrame {
+    uint64 index;
+    uint64 pc;
+    uint64 base;
+    uint64 operands;
+}
+
 $struct: WasmInstance {
     WasmModule module;
     $list[CompiledFunction] functions;
@@ -30,7 +39,7 @@ $struct: WasmInstance {
     $list[uint64] stack;
     ResourceLimits limits;
     uint64 fuel;
-    uint64 depth;
+    $list[WasmFrame] frames;
     # for each import: the wasi function number, or 0 and the position in hosts
     $list[uint64] bound_wasi;
     $list[uint64] bound_host;
@@ -44,6 +53,10 @@ $fn: ResourceLimits_default() -> ResourceLimits {
 
 $fn: wasm_trap(code: VirtWasmError, at: uint64) -> Result[bool, WasmFault] {
     $ret Result[bool, WasmFault]::Err(wasm_fault(code, at));
+}
+
+$fn: wasm_stop(code: VirtWasmError, at: uint64) -> Result[uint64, WasmFault] {
+    $ret Result[uint64, WasmFault]::Err(wasm_fault(code, at));
 }
 
 $fn: wasm_pop(inst: &mut WasmInstance) -> uint64 {
@@ -299,10 +312,9 @@ $fn: wasm_call_host(inst: &mut WasmInstance, index: uint64) -> Result[bool, Wasm
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
-# calls function `index`; its parameters are on top of the stack and are replaced by its result
-$fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
-    $if (index < inst.module.imports.len()) { $ret wasm_call_host(inst, index); }
-    $if (inst.depth >= inst.limits.max_depth || inst.depth >= WASM_DEPTH_CEILING) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
+# starts a call of the defined function `index`; its parameters are on top of the stack
+$fn: wasm_enter(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
+    $if (inst.frames.len() >= inst.limits.max_depth || inst.frames.len() >= WASM_DEPTH_CEILING) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
     $var: CompiledFunction f <- inst.functions[index];
     $var: uint64 base <- inst.stack.len() - f.params.len();
     $var: uint64 i <- f.params.len();
@@ -311,17 +323,38 @@ $fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFa
     $if (inst.fuel < f.locals.len() - i) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED, index); }
     inst.fuel <- inst.fuel - (f.locals.len() - i);
     $while (i < f.locals.len()) { inst.stack.push(0); i <- i + 1; }
-    $var: uint64 operands <- inst.stack.len();
-    inst.depth <- inst.depth + 1;
-    $var: uint64 pc <- 0;
+    inst.frames.push(WasmFrame { index: index, pc: 0, base: base, operands: inst.stack.len() });
+    $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# ends the top call: its parameters, locals and operands are replaced by its result
+$fn: wasm_leave(inst: &mut WasmInstance) -> void {
+    $var: WasmFrame frame <- inst.frames[inst.frames.len() - 1];
+    $var: CompiledFunction f <- inst.functions[frame.index];
+    $var: uint64 kept <- 0;
+    $if (f.results.len() == 1) { kept <- inst.stack[inst.stack.len() - 1]; }
+    $while (inst.stack.len() > frame.base) { inst.stack.pop(); }
+    $if (f.results.len() == 1) { inst.stack.push(kept); }
+    inst.frames.pop();
+}
+
+# runs the top call until it calls (the answer is the function called plus one) or ends (0)
+$fn: wasm_resume(inst: &mut WasmInstance) -> Result[uint64, WasmFault] {
+    $var: uint64 top <- inst.frames.len() - 1;
+    $var: WasmFrame frame <- inst.frames[top];
+    $var: uint64 index <- frame.index;
+    $var: uint64 base <- frame.base;
+    $var: uint64 operands <- frame.operands;
+    $var: uint64 pc <- frame.pc;
+    $var: CompiledFunction f <- inst.functions[index];
     $while (pc < f.code.len()) {
-        $if (inst.fuel == 0) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED, index); }
+        $if (inst.fuel == 0) { $ret wasm_stop(VirtWasmError::ERR_VIRT_WASM_FUEL_EXHAUSTED, index); }
         inst.fuel <- inst.fuel - 1;
-        $if (inst.stack.len() >= inst.limits.max_stack) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
+        $if (inst.stack.len() >= inst.limits.max_stack) { $ret wasm_stop(VirtWasmError::ERR_VIRT_WASM_CALL_STACK_OVERFLOW, index); }
         $var: Instr ins <- f.code[pc];
         $var: uint64 op <- ins.op;
         pc <- pc + 1;
-        $if (op == 0x00) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_UNREACHABLE_EXECUTED, index); }
+        $if (op == 0x00) { $ret wasm_stop(VirtWasmError::ERR_VIRT_WASM_UNREACHABLE_EXECUTED, index); }
         $else if (op == 0x04) { $var: uint64 cond <- wasm_pop(inst); $if (cond == 0) { pc <- ins.a; } }
         $else if (op == 0x0C) { wasm_unwind(inst, operands + ins.b, ins.c); pc <- ins.a; }
         $else if (op == 0x0D) { $var: uint64 cond <- wasm_pop(inst); $if (cond != 0) { wasm_unwind(inst, operands + ins.b, ins.c); pc <- ins.a; } }
@@ -333,10 +366,11 @@ $fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFa
             pc <- t.target;
         }
         $else if (op == 0x0F) { pc <- f.code.len(); }
-        $else if (op == 0x10) { wasm_execute(inst, ins.a)?; }
-        $else if (op == 0x11) {
-            $var: uint64 callee <- wasm_indirect(inst, ins.a)?;
-            wasm_execute(inst, callee)?;
+        $else if (op == 0x10 || op == 0x11) {
+            $var: uint64 callee <- ins.a;
+            $if (op == 0x11) { callee <- wasm_indirect(inst, ins.a)?; }
+            inst.frames[top].pc <- pc;
+            $ret Result[uint64, WasmFault]::Ok(callee + 1);
         }
         $else if (op == 0x1A) { wasm_pop(inst); }
         $else if (op == 0x1B) {
@@ -349,16 +383,25 @@ $fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFa
         $else if (op >= 0x41 && op <= 0x44) { inst.stack.push(ins.a); }
         $else { wasm_numeric(inst, op, index)?; }
     }
-    $var: uint64 kept <- 0;
-    $if (f.results.len() == 1) { kept <- inst.stack[inst.stack.len() - 1]; }
-    $while (inst.stack.len() > base) { inst.stack.pop(); }
-    $if (f.results.len() == 1) { inst.stack.push(kept); }
-    inst.depth <- inst.depth - 1;
+    $ret Result[uint64, WasmFault]::Ok(0);
+}
+
+# calls function `index`; its parameters are on top of the stack and are replaced by its result
+$fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
+    $if (index < inst.module.imports.len()) { $ret wasm_call_host(inst, index); }
+    wasm_enter(inst, index)?;
+    $while (inst.frames.len() > 0) {
+        $var: uint64 next <- wasm_resume(inst)?;
+        $if (next == 0) { wasm_leave(inst); }
+        $else if (next - 1 < inst.module.imports.len()) { wasm_call_host(inst, next - 1)?; }
+        $else { wasm_enter(inst, next - 1)?; }
+    }
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
 $fn: wasm_run(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
-    inst.depth <- 0;
+    # a trap leaves frames behind
+    $while (inst.frames.len() > 0) { inst.frames.pop(); }
     inst.fuel <- inst.limits.fuel;
     $ret wasm_execute(inst, index);
 }
@@ -461,7 +504,7 @@ $fn: WasmInstance_link(image: $list[uint8], limits: ResourceLimits, linker: &Lin
         fixed_unix_ns: linker.config.fixed_unix_ns, random_seed: linker.config.random_seed, max_output: linker.config.max_output
     };
     $var: WasmInstance inst <- WasmInstance {
-        module: m, functions: functions, memory: [], globals: [], table: [], stack: [], limits: limits, fuel: 0, depth: 0,
+        module: m, functions: functions, memory: [], globals: [], table: [], stack: [], limits: limits, fuel: 0, frames: [],
         bound_wasi: [], bound_host: [], hosts: [], wasi: WasiState_new(config)
     };
     wasm_bind_imports(&mut inst, linker)?;
