@@ -1,0 +1,414 @@
+$lang: 6;
+# Optimal linear phase filters of docs/std/math/std-signals-library.md with even symmetry: least weighted squared
+# error and least largest weighted error (by exchange of extremal frequencies) over bands of constant desired gain.
+$import: ../kernel/real;
+$import: ./finite;
+
+$const: float64 _OP_PI <- 3.141592653589793;
+$const: uint64 _OP_MOST_TAPS <- 512;
+$const: uint64 _OP_MOST_SQUARES_TAPS <- 256;
+$const: uint64 _OP_MOST_ROUNDS <- 60;
+
+$struct: DesignBand {
+    float64 low;
+    float64 high;
+    float64 gain;
+    float64 weight;
+}
+
+$struct: EqualRippleTaps {
+    $list[float64] taps;
+    float64 ripple;             # the largest weighted error on the design grid; between grid points it can be a few
+                                # percent more at a density of 16, less than one percent at 128
+    uint64 rounds;
+}
+
+# bands must rise without overlap inside zero to half the rate; an even count of taps has a zero at half the rate
+$fn: _op_valid(count: uint64, bands: &$list[DesignBand], rate: float64) -> Result[bool, ShapeFault] {
+    $if (count < 3 || count > _OP_MOST_TAPS || bands.len() == 0 || !(rate > 0.0)) { $ret Result[bool, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 last <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < bands.len()) {
+        $var: DesignBand b <- bands[i];
+        $if (!(b.low >= last && b.high > b.low && 2.0 * b.high <= rate && b.weight > 0.0 && r_is_finite(b.gain))) {
+            $ret Result[bool, ShapeFault]::Err(ShapeFault::InvalidArgument);
+        }
+        $if (count % 2 == 0 && 2.0 * b.high == rate && b.gain != 0.0) { $ret Result[bool, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        last <- b.high;
+        i <- i + 1;
+    }
+    $ret Result[bool, ShapeFault]::Ok(true);
+}
+
+# the cosine frequency of the k-th amplitude term
+$fn: _op_harmonic(k: uint64, count: uint64) -> float64 {
+    $if (count % 2 == 1) { $ret k as float64; }
+    $ret (k as float64) + 0.5;
+}
+
+# the integral of cos(g w) from a to b
+$fn: _op_integral(g: float64, a: float64, b: float64) -> float64 {
+    $if (g == 0.0) { $ret b - a; }
+    $ret (r_sin(g * b) - r_sin(g * a)) / g;
+}
+
+# the taps whose amplitude is the sum of terms[k] * cos(harmonic k * w)
+$fn: _op_taps(terms: &$list[float64], count: uint64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 n <- 0;
+    $while (n < count) { out.push(0.0); n <- n + 1; }
+    $var: uint64 k <- 0;
+    $while (k < terms.len()) {
+        $if (count % 2 == 1) {
+            $var: uint64 middle <- count // 2;
+            $if (k == 0) {
+                out[middle] <- terms[0];
+            } $else {
+                out[middle - k] <- terms[k] / 2.0;
+                out[middle + k] <- terms[k] / 2.0;
+            }
+        } $else {
+            out[count // 2 - 1 - k] <- terms[k] / 2.0;
+            out[count // 2 + k] <- terms[k] / 2.0;
+        }
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+# long filters with wide unconstrained gaps make the normal equations too ill conditioned and are refused
+$fn: least_squares_taps(count: uint64, bands: &$list[DesignBand], rate: float64) -> Result[$list[float64], ShapeFault] {
+    $var: Result[bool, ShapeFault] ok <- _op_valid(count, bands, rate);
+    $if (ok.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(ok.unwrap_err()); }
+    $if (count > _OP_MOST_SQUARES_TAPS) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 n <- (count + 1) // 2;
+    $var: $list[float64] q <- [];
+    $var: $list[float64] right <- [];
+    $var: uint64 i <- 0;
+    $while (i < n * n) { q.push(0.0); i <- i + 1; }
+    i <- 0;
+    $while (i < n) { right.push(0.0); i <- i + 1; }
+    $var: uint64 b <- 0;
+    $while (b < bands.len()) {
+        $var: DesignBand band <- bands[b];
+        $var: float64 from <- 2.0 * _OP_PI * band.low / rate;
+        $var: float64 to <- 2.0 * _OP_PI * band.high / rate;
+        i <- 0;
+        $while (i < n) {
+            $var: float64 fi <- _op_harmonic(i, count);
+            right[i] <- right[i] + band.weight * band.gain * _op_integral(fi, from, to);
+            $var: uint64 j <- 0;
+            $while (j <= i) {
+                $var: float64 fj <- _op_harmonic(j, count);
+                q[i * n + j] <- q[i * n + j] + band.weight * (_op_integral(fi - fj, from, to) + _op_integral(fi + fj, from, to)) / 2.0;
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        b <- b + 1;
+    }
+    # factor the lower triangle in place, then substitute forward and back
+    i <- 0;
+    $while (i < n) {
+        $var: float64 before <- q[i * n + i];
+        $var: uint64 j <- 0;
+        $while (j <= i) {
+            $var: float64 v <- q[i * n + j];
+            $var: uint64 k <- 0;
+            $while (k < j) { v <- v - q[i * n + k] * q[j * n + k]; k <- k + 1; }
+            $if (j < i) {
+                q[i * n + j] <- v / q[j * n + j];
+            } $else {
+                $if (!(v > 0.0000000000001 * before)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+                q[i * n + i] <- r_sqrt(v);
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: float64 v <- right[i];
+        $var: uint64 k <- 0;
+        $while (k < i) { v <- v - q[i * n + k] * right[k]; k <- k + 1; }
+        right[i] <- v / q[i * n + i];
+        i <- i + 1;
+    }
+    i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: float64 v <- right[i];
+        $var: uint64 k <- i + 1;
+        $while (k < n) { v <- v - q[k * n + i] * right[k]; k <- k + 1; }
+        right[i] <- v / q[i * n + i];
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(_op_taps(&right, count));
+}
+
+# ---------------------------------------------------------------- exchange
+
+$struct: _OpGrid {
+    $list[float64] w;           # frequency in radians per sample
+    $list[float64] x;           # cosine of the frequency
+    $list[float64] gain;        # desired value of the polynomial part
+    $list[float64] weight;
+    $list[uint64] band;
+}
+
+$fn: _op_grid(count: uint64, bands: &$list[DesignBand], rate: float64, spacing: float64) -> _OpGrid {
+    $var: $list[float64] at <- [];
+    $var: $list[float64] x <- [];
+    $var: $list[float64] gain <- [];
+    $var: $list[float64] weight <- [];
+    $var: $list[uint64] band <- [];
+    $var: uint64 b <- 0;
+    $while (b < bands.len()) {
+        $var: DesignBand here <- bands[b];
+        $var: float64 from <- 2.0 * _OP_PI * here.low / rate;
+        $var: float64 to <- 2.0 * _OP_PI * here.high / rate;
+        # an even count has the fixed factor cos(w / 2), which vanishes at half the rate
+        $if (count % 2 == 0 && to > _OP_PI - spacing) { to <- _OP_PI - spacing; }
+        $if (to > from) {
+            $var: uint64 steps <- r_ceil((to - from) / spacing) as uint64;
+            $var: uint64 i <- 0;
+            $while (i <= steps) {
+                $var: float64 w <- from + (to - from) * (i as float64) / (steps as float64);
+                $var: float64 factor <- 1.0;
+                $if (count % 2 == 0) { factor <- r_cos(w / 2.0); }
+                at.push(w);
+                x.push(r_cos(w));
+                gain.push(here.gain / factor);
+                weight.push(here.weight * factor);
+                band.push(b);
+                i <- i + 1;
+            }
+        }
+        b <- b + 1;
+    }
+    $ret _OpGrid { w: at, x: x, gain: gain, weight: weight, band: band };
+}
+
+# the amplitude terms that level the weighted error over the final extremal frequencies, solved directly in the cosine
+# basis: sampling the interpolating polynomial inside the gaps between bands loses digits for small ripples
+$fn: _op_terms(g: &_OpGrid, picks: &$list[uint64], count: uint64) -> Result[$list[float64], ShapeFault] {
+    $var: uint64 n <- picks.len();
+    $var: uint64 wide <- n + 1;
+    $var: $list[float64] m <- [];
+    $var: float64 sign <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 w <- g.w[picks[i]];
+        $var: float64 factor <- 1.0;
+        $if (count % 2 == 0) { factor <- r_cos(w / 2.0); }
+        $var: uint64 k <- 0;
+        $while (k + 1 < n) { m.push(r_cos(_op_harmonic(k, count) * w)); k <- k + 1; }
+        m.push(sign * factor / g.weight[picks[i]]);
+        m.push(factor * g.gain[picks[i]]);
+        sign <- -sign;
+        i <- i + 1;
+    }
+    # elimination with row exchange
+    $var: uint64 c <- 0;
+    $while (c < n) {
+        $var: uint64 best <- c;
+        i <- c + 1;
+        $while (i < n) {
+            $if (r_abs(m[i * wide + c]) > r_abs(m[best * wide + c])) { best <- i; }
+            i <- i + 1;
+        }
+        $if (!(r_abs(m[best * wide + c]) > 0.0)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        $var: uint64 k <- c;
+        $while (best != c && k < wide) {
+            $var: float64 held <- m[c * wide + k];
+            m[c * wide + k] <- m[best * wide + k];
+            m[best * wide + k] <- held;
+            k <- k + 1;
+        }
+        i <- c + 1;
+        $while (i < n) {
+            $var: float64 part <- m[i * wide + c] / m[c * wide + c];
+            k <- c;
+            $while (k < wide) { m[i * wide + k] <- m[i * wide + k] - part * m[c * wide + k]; k <- k + 1; }
+            i <- i + 1;
+        }
+        c <- c + 1;
+    }
+    $var: $list[float64] solved <- [];
+    i <- 0;
+    $while (i < n) { solved.push(0.0); i <- i + 1; }
+    i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: float64 v <- m[i * wide + n];
+        $var: uint64 k <- i + 1;
+        $while (k < n) { v <- v - m[i * wide + k] * solved[k]; k <- k + 1; }
+        solved[i] <- v / m[i * wide + i];
+    }
+    # the last unknown is the level
+    solved.pop();
+    $ret Result[$list[float64], ShapeFault]::Ok(solved);
+}
+
+# the polynomial through the extremal points that levels the weighted error
+$struct: _OpFit {
+    $list[float64] at;
+    $list[float64] values;
+    $list[float64] weights;     # barycentric
+    float64 level;
+}
+
+$fn: _op_fit(g: &_OpGrid, picks: &$list[uint64]) -> Result[_OpFit, ShapeFault] {
+    $var: uint64 n <- picks.len();
+    $var: $list[float64] b <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 product <- 1.0;
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $if (j != i) { product <- product * 2.0 * (g.x[picks[i]] - g.x[picks[j]]); }
+            j <- j + 1;
+        }
+        $if (product == 0.0 || !r_is_finite(product)) { $ret Result[_OpFit, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        b.push(1.0 / product);
+        i <- i + 1;
+    }
+    $var: float64 above <- 0.0;
+    $var: float64 below <- 0.0;
+    $var: float64 sign <- 1.0;
+    i <- 0;
+    $while (i < n) {
+        above <- above + b[i] * g.gain[picks[i]];
+        below <- below + sign * b[i] / g.weight[picks[i]];
+        sign <- -sign;
+        i <- i + 1;
+    }
+    $if (below == 0.0) { $ret Result[_OpFit, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: float64 level <- above / below;
+    $var: $list[float64] at <- [];
+    $var: $list[float64] values <- [];
+    $var: $list[float64] weights <- [];
+    sign <- 1.0;
+    i <- 0;
+    $while (i + 1 < n) {
+        at.push(g.x[picks[i]]);
+        values.push(g.gain[picks[i]] - sign * level / g.weight[picks[i]]);
+        weights.push(b[i] * 2.0 * (g.x[picks[i]] - g.x[picks[n - 1]]));
+        sign <- -sign;
+        i <- i + 1;
+    }
+    $ret Result[_OpFit, ShapeFault]::Ok(_OpFit { at: at, values: values, weights: weights, level: level });
+}
+
+$fn: _op_value(f: &_OpFit, x: float64) -> float64 {
+    $var: float64 above <- 0.0;
+    $var: float64 below <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < f.at.len()) {
+        $if (x == f.at[i]) { $ret f.values[i]; }
+        $var: float64 part <- f.weights[i] / (x - f.at[i]);
+        above <- above + part * f.values[i];
+        below <- below + part;
+        i <- i + 1;
+    }
+    $ret above / below;
+}
+
+# the alternating extrema of the error, trimmed to wanted points; fewer than wanted gives a shorter list
+$fn: _op_extremals(g: &_OpGrid, error: &$list[float64], wanted: uint64) -> $list[uint64] {
+    $var: $list[uint64] found <- [];
+    $var: uint64 n <- error.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 e <- error[i];
+        $var: bool left <- i == 0 || g.band[i - 1] != g.band[i];
+        $var: bool right <- i + 1 == n || g.band[i + 1] != g.band[i];
+        $var: bool peak <- false;
+        $if (e > 0.0) {
+            peak <- (left || e >= error[i - 1]) && (right || e > error[i + 1]);
+        } $elif (e < 0.0) {
+            peak <- (left || e <= error[i - 1]) && (right || e < error[i + 1]);
+        }
+        $if (peak) {
+            $if (found.len() > 0 && (error[found[found.len() - 1]] > 0.0) == (e > 0.0)) {
+                $if (r_abs(e) > r_abs(error[found[found.len() - 1]])) { found[found.len() - 1] <- i; }
+            } $else {
+                found.push(i);
+            }
+        }
+        i <- i + 1;
+    }
+    $while (found.len() > wanted) {
+        $var: uint64 last <- found.len() - 1;
+        $var: uint64 drop <- 0;
+        $var: uint64 also <- found.len();
+        $if (found.len() == wanted + 1) {
+            $if (r_abs(error[found[last]]) < r_abs(error[found[0]])) { drop <- last; }
+        } $else {
+            i <- 1;
+            $while (i <= last) {
+                $if (r_abs(error[found[i]]) < r_abs(error[found[drop]])) { drop <- i; }
+                i <- i + 1;
+            }
+            # an inner point leaves with its smaller neighbour, which keeps the signs alternating
+            $if (drop > 0 && drop < last) {
+                also <- drop - 1;
+                $if (r_abs(error[found[drop + 1]]) < r_abs(error[found[drop - 1]])) { also <- drop + 1; }
+            }
+        }
+        $var: $list[uint64] kept <- [];
+        i <- 0;
+        $while (i <= last) {
+            $if (i != drop && i != also) { kept.push(found[i]); }
+            i <- i + 1;
+        }
+        found <- kept.clone();
+    }
+    $ret found;
+}
+
+# stops when the extremal errors agree to one part in a million; a request that does not reach that is refused
+$fn: equal_ripple_taps(count: uint64, bands: &$list[DesignBand], rate: float64, density: uint64) -> Result[EqualRippleTaps, ShapeFault] {
+    $var: Result[bool, ShapeFault] ok <- _op_valid(count, bands, rate);
+    $if (ok.is_err()) { $ret Result[EqualRippleTaps, ShapeFault]::Err(ok.unwrap_err()); }
+    $if (density < 4 || density > 256) { $ret Result[EqualRippleTaps, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 terms <- (count + 1) // 2;
+    $var: uint64 wanted <- terms + 1;
+    $var: float64 spacing <- _OP_PI / ((density * terms) as float64);
+    $var: _OpGrid g <- _op_grid(count, bands, rate, spacing);
+    $if (g.x.len() < wanted) { $ret Result[EqualRippleTaps, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: $list[uint64] picks <- [];
+    $var: uint64 i <- 0;
+    $while (i < wanted) { picks.push(i * (g.x.len() - 1) // (wanted - 1)); i <- i + 1; }
+    $var: uint64 round <- 1;
+    $while (round <= _OP_MOST_ROUNDS) {
+        $var: Result[_OpFit, ShapeFault] done <- _op_fit(&g, &picks);
+        $if (done.is_err()) { $ret Result[EqualRippleTaps, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        $var: _OpFit fit <- done.unwrap();
+        $var: $list[float64] error <- [];
+        i <- 0;
+        $while (i < g.x.len()) { error.push(g.weight[i] * (g.gain[i] - _op_value(&fit, g.x[i]))); i <- i + 1; }
+        $var: $list[uint64] next <- _op_extremals(&g, &error, wanted);
+        $if (next.len() < wanted) { $ret Result[EqualRippleTaps, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        $var: float64 most <- 0.0;
+        $var: float64 least <- r_inf();
+        i <- 0;
+        $while (i < wanted) {
+            $var: float64 size <- r_abs(error[next[i]]);
+            most <- r_max(most, size);
+            least <- r_min(least, size);
+            i <- i + 1;
+        }
+        $if (most - least <= 0.000001 * most) {
+            $var: Result[$list[float64], ShapeFault] solved <- _op_terms(&g, &next, count);
+            $if (solved.is_err()) { $ret Result[EqualRippleTaps, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+            $var: $list[float64] amplitude <- solved.unwrap().clone();
+            $var: $list[float64] taps <- _op_taps(&amplitude, count);
+            $ret Result[EqualRippleTaps, ShapeFault]::Ok(EqualRippleTaps { taps: taps, ripple: most, rounds: round });
+        }
+        picks <- next.clone();
+        round <- round + 1;
+    }
+    $ret Result[EqualRippleTaps, ShapeFault]::Err(ShapeFault::SpecInfeasible);
+}
+
+$export: $all;

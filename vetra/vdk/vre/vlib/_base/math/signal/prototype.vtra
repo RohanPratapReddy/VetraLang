@@ -1,0 +1,606 @@
+$lang: 6;
+# Recursive filter synthesis of docs/std/math/std-signals-library.md from analog pole zero prototypes: maximally flat,
+# equal ripple in the pass band, equal ripple in the stop band, elliptic and constant delay; the low, high, band pass
+# and band stop frequency mappings; the bilinear map with prewarped edges; pairing into second order sections.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+$import: ./recursive;
+
+$const: float64 _PZ_PI <- 3.141592653589793;
+$const: uint64 _PZ_HIGHEST_ORDER <- 48;
+$const: uint64 _PZ_HIGHEST_DELAY_ORDER <- 20;
+
+$struct: PoleZero {
+    $list[Cplx] zeros;
+    $list[Cplx] poles;
+    float64 gain;
+}
+
+# cutoff of the prototype is one radian per second: the three decibel point (maximally flat), the end of the pass band
+# ripple (equal ripple, elliptic) or the start of the stop band (inverse ripple)
+$enum: FilterFamily { MaximallyFlat, EqualRipple, InverseRipple, Elliptic, ConstantDelay }
+
+$enum: BandShape { LowPass, HighPass, BandPass, BandStop }
+
+# which property of a constant delay prototype is one: the delay at zero frequency, the asymptote of the phase or the
+# frequency of three decibels
+$enum: DelayScaling { UnitDelay, UnitPhase, UnitMagnitude }
+
+# ---------------------------------------------------------------- elliptic functions
+
+$fn: _pz_mean(a: float64, b: float64) -> float64 {
+    $var: float64 x <- a;
+    $var: float64 y <- b;
+    $var: uint64 i <- 0;
+    $while (i < 64 && r_abs(x - y) > 0.000000000000001 * x) {
+        $var: float64 m <- (x + y) / 2.0;
+        y <- r_sqrt(x * y);
+        x <- m;
+        i <- i + 1;
+    }
+    $ret (x + y) / 2.0;
+}
+
+# the complete integral of the first kind, given the complement one minus the parameter
+$fn: _pz_quarter(complement: float64) -> float64 { $ret _PZ_PI / (2.0 * _pz_mean(1.0, r_sqrt(complement))); }
+
+# the symmetric integral of the first kind by repeated duplication
+$fn: _pz_symmetric(x0: float64, y0: float64, z0: float64) -> float64 {
+    $var: float64 x <- x0;
+    $var: float64 y <- y0;
+    $var: float64 z <- z0;
+    $var: uint64 i <- 0;
+    $while (i < 64) {
+        $var: float64 mean <- (x + y + z) / 3.0;
+        $if (r_max(r_abs(x - mean), r_max(r_abs(y - mean), r_abs(z - mean))) < 0.001 * mean) {
+            $var: float64 dx <- 1.0 - x / mean;
+            $var: float64 dy <- 1.0 - y / mean;
+            $var: float64 dz <- -dx - dy;
+            $var: float64 e2 <- dx * dy - dz * dz;
+            $var: float64 e3 <- dx * dy * dz;
+            $ret (1.0 - e2 / 10.0 + e3 / 14.0 + e2 * e2 / 24.0 - 3.0 * e2 * e3 / 44.0) / r_sqrt(mean);
+        }
+        $var: float64 sx <- r_sqrt(x);
+        $var: float64 sy <- r_sqrt(y);
+        $var: float64 sz <- r_sqrt(z);
+        $var: float64 step <- sx * sy + sx * sz + sy * sz;
+        x <- (x + step) / 4.0;
+        y <- (y + step) / 4.0;
+        z <- (z + step) / 4.0;
+        i <- i + 1;
+    }
+    $ret 1.0 / r_sqrt((x + y + z) / 3.0);
+}
+
+$struct: _PzElliptic {
+    float64 sn;
+    float64 cn;
+    float64 dn;
+}
+
+# the elliptic sine, cosine and delta of u for a parameter m strictly between zero and one with complement mc
+$fn: _pz_jacobi(u: float64, m: float64, mc: float64) -> _PzElliptic {
+    $var: $list[float64] a <- [1.0];
+    $var: $list[float64] c <- [r_sqrt(m)];
+    $var: float64 b <- r_sqrt(mc);
+    $var: uint64 n <- 0;
+    $var: float64 power <- 1.0;
+    $while (n < 24 && r_abs(c[n] / a[n]) > 0.0000000000000002) {
+        $var: float64 here <- a[n];
+        a.push((here + b) / 2.0);
+        c.push((here - b) / 2.0);
+        b <- r_sqrt(here * b);
+        power <- power * 2.0;
+        n <- n + 1;
+    }
+    $var: float64 phi <- power * a[n] * u;
+    $while (n > 0) {
+        phi <- (r_asin(c[n] / a[n] * r_sin(phi)) + phi) / 2.0;
+        n <- n - 1;
+    }
+    $var: float64 s <- r_sin(phi);
+    $var: float64 k <- r_cos(phi);
+    $ret _PzElliptic { sn: s, cn: k, dn: r_sqrt(k * k + mc * s * s) };
+}
+
+# the parameter for which the filter of this order has the ripple parameter m1, through the nome
+$fn: _pz_degree(order: uint64, m1: float64) -> float64 {
+    $var: float64 nome1 <- r_exp(-_PZ_PI * _pz_quarter(m1) / _pz_quarter(1.0 - m1));
+    $var: float64 q <- r_pow(nome1, 1.0 / (order as float64));
+    $var: float64 above <- 0.0;
+    $var: float64 below <- 1.0;
+    $var: uint64 k <- 0;
+    $while (k <= 7) {
+        above <- above + r_pow_int(q, (k * (k + 1)) as int64);
+        k <- k + 1;
+    }
+    k <- 1;
+    $while (k <= 8) {
+        below <- below + 2.0 * r_pow_int(q, (k * k) as int64);
+        k <- k + 1;
+    }
+    $ret 16.0 * q * r_pow_int(above / below, 4);
+}
+
+# ---------------------------------------------------------------- prototypes
+
+# the product of the negated values, one for an empty list
+$fn: _pz_negated_product(x: &$list[Cplx]) -> Cplx {
+    $var: Cplx total <- cx_one();
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { total <- cx_mul(total, cx_neg(x[i])); i <- i + 1; }
+    $ret total;
+}
+
+# the gain giving a response of one at zero frequency
+$fn: _pz_unit_gain(zeros: &$list[Cplx], poles: &$list[Cplx]) -> float64 {
+    $ret cx_div(_pz_negated_product(poles), _pz_negated_product(zeros)).re;
+}
+
+# the angle (2 k + 1) pi / (2 n) of the k-th pole of an upper half
+$fn: _pz_angle(k: uint64, order: uint64) -> float64 { $ret _PZ_PI * ((2 * k + 1) as float64) / (2.0 * (order as float64)); }
+
+# poles on an ellipse with half axes across and along; both one for the maximally flat circle
+$fn: _pz_ellipse(order: uint64, across: float64, along: float64) -> $list[Cplx] {
+    $var: $list[Cplx] out <- [];
+    $var: uint64 k <- 0;
+    $while (k < order // 2) {
+        $var: float64 a <- _pz_angle(k, order);
+        out.push(cx(-across * r_sin(a), along * r_cos(a)));
+        out.push(cx(-across * r_sin(a), -along * r_cos(a)));
+        k <- k + 1;
+    }
+    $if (order % 2 == 1) { out.push(cx(-across, 0.0)); }
+    $ret out;
+}
+
+$fn: _pz_inverse_ripple(order: uint64, depth: float64) -> PoleZero {
+    $var: float64 size <- 1.0 / r_sqrt(r_pow(10.0, depth / 10.0) - 1.0);
+    $var: float64 spread <- r_asinh(1.0 / size) / (order as float64);
+    $var: $list[Cplx] inner <- _pz_ellipse(order, r_sinh(spread), r_cosh(spread));
+    $var: $list[Cplx] poles <- [];
+    $var: uint64 i <- 0;
+    $while (i < inner.len()) { poles.push(cx_inv(inner[i])); i <- i + 1; }
+    $var: $list[Cplx] zeros <- [];
+    $var: uint64 k <- 0;
+    $while (k < order // 2) {
+        $var: float64 at <- 1.0 / r_cos(_pz_angle(k, order));
+        zeros.push(cx(0.0, at));
+        zeros.push(cx(0.0, -at));
+        k <- k + 1;
+    }
+    $var: float64 gain <- _pz_unit_gain(&zeros, &poles);
+    $ret PoleZero { zeros: zeros, poles: poles, gain: gain };
+}
+
+$fn: _pz_elliptic(order: uint64, ripple: float64, depth: float64) -> Result[PoleZero, FilterFault] {
+    $var: float64 eps2 <- r_pow(10.0, ripple / 10.0) - 1.0;
+    $if (order == 1) {
+        $var: float64 p <- r_sqrt(1.0 / eps2);
+        $var: $list[Cplx] none <- [];
+        $var: $list[Cplx] one <- [cx(-p, 0.0)];
+        $ret Result[PoleZero, FilterFault]::Ok(PoleZero { zeros: none, poles: one, gain: p });
+    }
+    $var: float64 m1 <- eps2 / (r_pow(10.0, depth / 10.0) - 1.0);
+    $if (!(m1 > 0.0000000000000000000001)) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: float64 m <- _pz_degree(order, m1);
+    $if (!(m > 0.0 && m < 1.0)) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: float64 quarter <- _pz_quarter(1.0 - m);
+    # the incomplete integral of parameter one less m1 at the angle whose tangent is one over the ripple size
+    $var: float64 w2 <- 1.0 / eps2;
+    $var: float64 sine2 <- w2 / (1.0 + w2);
+    $var: float64 cosine2 <- 1.0 / (1.0 + w2);
+    $var: float64 reach <- r_sqrt(sine2) * _pz_symmetric(cosine2, cosine2 + m1 * sine2, 1.0);
+    $var: float64 shift <- quarter * reach / ((order as float64) * _pz_quarter(1.0 - m1));
+    $var: _PzElliptic v <- _pz_jacobi(shift, 1.0 - m, m);
+    $var: $list[Cplx] zeros <- [];
+    $var: $list[Cplx] poles <- [];
+    $var: uint64 j <- 1 - order % 2;
+    $while (j < order) {
+        $var: float64 s <- 0.0;
+        $var: float64 c <- 1.0;
+        $var: float64 d <- 1.0;
+        $if (j > 0) {
+            $var: _PzElliptic u <- _pz_jacobi((j as float64) * quarter / (order as float64), m, 1.0 - m);
+            s <- u.sn;
+            c <- u.cn;
+            d <- u.dn;
+        }
+        $var: float64 below <- 1.0 - d * v.sn * d * v.sn;
+        $var: float64 re <- -c * d * v.sn * v.cn / below;
+        $var: float64 im <- -s * v.dn / below;
+        $if (j == 0) {
+            poles.push(cx(re, 0.0));
+        } $else {
+            poles.push(cx(re, im));
+            poles.push(cx(re, -im));
+            $var: float64 at <- 1.0 / (r_sqrt(m) * s);
+            zeros.push(cx(0.0, at));
+            zeros.push(cx(0.0, -at));
+        }
+        j <- j + 2;
+    }
+    $var: float64 gain <- _pz_unit_gain(&zeros, &poles);
+    $if (order % 2 == 0) { gain <- gain / r_sqrt(1.0 + eps2); }
+    $ret Result[PoleZero, FilterFault]::Ok(PoleZero { zeros: zeros, poles: poles, gain: gain });
+}
+
+# all roots of the monic polynomial with coefficients c[0] .. c[n-1] below the leading one, by simultaneous iteration
+$fn: _pz_roots(c: &$list[float64]) -> $list[Cplx] {
+    $var: uint64 n <- c.len();
+    $var: $list[Cplx] x <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { x.push(cx_polar(1.2, 2.0 * _PZ_PI * (i as float64) / (n as float64) + 0.4)); i <- i + 1; }
+    $var: uint64 round <- 0;
+    $var: float64 moved <- 1.0;
+    $while (round < 300 && moved > 0.000000000000001) {
+        moved <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            $var: Cplx value <- cx_one();
+            $var: Cplx slope <- cx_zero();
+            $var: uint64 k <- n;
+            $while (k > 0) {
+                k <- k - 1;
+                slope <- cx_add(cx_mul(slope, x[i]), value);
+                value <- cx_add(cx_mul(value, x[i]), cx_real(c[k]));
+            }
+            $if (cx_abs(value) > 0.0) {
+                $var: Cplx ratio <- cx_div(value, slope);
+                $var: Cplx others <- cx_zero();
+                k <- 0;
+                $while (k < n) {
+                    $if (k != i) { others <- cx_add(others, cx_inv(cx_sub(x[i], x[k]))); }
+                    k <- k + 1;
+                }
+                $var: Cplx step <- cx_div(ratio, cx_sub(cx_one(), cx_mul(ratio, others)));
+                x[i] <- cx_sub(x[i], step);
+                moved <- r_max(moved, cx_abs(step));
+            }
+            i <- i + 1;
+        }
+        round <- round + 1;
+    }
+    $ret x;
+}
+
+$fn: constant_delay_prototype(order: uint64, scaling: DelayScaling) -> Result[PoleZero, FilterFault] {
+    $if (order == 0 || order > _PZ_HIGHEST_DELAY_ORDER) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::InvalidArgument); }
+    # coefficients of the reverse delay polynomial from the leading one downwards
+    $var: $list[float64] a <- [];
+    $var: uint64 i <- 0;
+    $while (i <= order) { a.push(1.0); i <- i + 1; }
+    $var: uint64 k <- order;
+    $while (k > 0) {
+        k <- k - 1;
+        a[k] <- a[k + 1] * (((2 * order - k) * (k + 1)) as float64) / ((2 * (order - k)) as float64);
+    }
+    $var: float64 radius <- r_pow(a[0], 1.0 / (order as float64));
+    $var: $list[float64] c <- [];
+    k <- 0;
+    $while (k < order) { c.push(a[k] / r_pow_int(radius, (order - k) as int64)); k <- k + 1; }
+    $var: $list[Cplx] found <- _pz_roots(&c);
+    # keep the upper half and the real root, and mirror, so that the set is exactly closed under conjugation
+    $var: $list[Cplx] poles <- [];
+    k <- 0;
+    $while (k < found.len()) {
+        $var: Cplx p <- cx_scale(found[k], radius);
+        $if (r_abs(p.im) < 0.0000001 * radius) {
+            poles.push(cx(p.re, 0.0));
+        } $elif (p.im > 0.0) {
+            poles.push(p);
+            poles.push(cx_conj(p));
+        }
+        k <- k + 1;
+    }
+    $if (poles.len() != order) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: float64 scale <- 1.0;
+    $match: scaling {
+        DelayScaling::UnitDelay => {},
+        DelayScaling::UnitPhase => { scale <- 1.0 / radius; },
+        DelayScaling::UnitMagnitude => {
+            $var: float64 low <- 0.0;
+            $var: float64 high <- 2.0 * radius + 2.0;
+            $var: uint64 round <- 0;
+            $while (round < 100) {
+                $var: float64 middle <- (low + high) / 2.0;
+                $var: float64 power <- 1.0;
+                k <- 0;
+                $while (k < order) {
+                    $var: float64 away <- cx_abs(cx_sub(cx(0.0, middle), poles[k]));
+                    $var: float64 at <- cx_abs(poles[k]);
+                    power <- power * (at / away) * (at / away);
+                    k <- k + 1;
+                }
+                $if (power > 0.5) { low <- middle; } $else { high <- middle; }
+                round <- round + 1;
+            }
+            scale <- 1.0 / low;
+        },
+    }
+    k <- 0;
+    $while (k < order) { poles[k] <- cx_scale(poles[k], scale); k <- k + 1; }
+    $var: $list[Cplx] none <- [];
+    $var: float64 gain <- _pz_unit_gain(&none, &poles);
+    $ret Result[PoleZero, FilterFault]::Ok(PoleZero { zeros: none, poles: poles, gain: gain });
+}
+
+# ripple is the pass band loss and depth the least stop band loss, both in decibels; each family reads the ones it has
+$fn: analog_prototype(family: FilterFamily, order: uint64, ripple: float64, depth: float64) -> Result[PoleZero, FilterFault] {
+    $if (order == 0 || order > _PZ_HIGHEST_ORDER) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $match: family {
+        FilterFamily::MaximallyFlat => {
+            $var: $list[Cplx] poles <- _pz_ellipse(order, 1.0, 1.0);
+            $var: $list[Cplx] none <- [];
+            $ret Result[PoleZero, FilterFault]::Ok(PoleZero { zeros: none, poles: poles, gain: 1.0 });
+        },
+        FilterFamily::EqualRipple => {
+            $if (!(ripple > 0.0 && ripple < 100.0)) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::InvalidArgument); }
+            $var: float64 eps <- r_sqrt(r_pow(10.0, ripple / 10.0) - 1.0);
+            $var: float64 spread <- r_asinh(1.0 / eps) / (order as float64);
+            $var: $list[Cplx] poles <- _pz_ellipse(order, r_sinh(spread), r_cosh(spread));
+            $var: $list[Cplx] none <- [];
+            $var: float64 gain <- _pz_unit_gain(&none, &poles);
+            $if (order % 2 == 0) { gain <- gain / r_sqrt(1.0 + eps * eps); }
+            $ret Result[PoleZero, FilterFault]::Ok(PoleZero { zeros: none, poles: poles, gain: gain });
+        },
+        FilterFamily::InverseRipple => {
+            $if (!(depth > 0.0 && depth < 400.0)) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::InvalidArgument); }
+            $ret Result[PoleZero, FilterFault]::Ok(_pz_inverse_ripple(order, depth));
+        },
+        FilterFamily::Elliptic => {
+            $if (!(ripple > 0.0 && depth > ripple && depth < 400.0)) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::InvalidArgument); }
+            $ret _pz_elliptic(order, ripple, depth);
+        },
+        FilterFamily::ConstantDelay => { $ret constant_delay_prototype(order, DelayScaling::UnitMagnitude); },
+    }
+}
+
+# the smallest elliptic order for a low or high pass requirement
+$fn: elliptic_order(pass_edge: float64, stop_edge: float64, pass_loss: float64, stop_loss: float64, rate: float64) -> Result[uint64, FilterFault] {
+    $if (!(rate > 0.0 && pass_edge > 0.0 && stop_edge > 0.0 && 2.0 * pass_edge < rate && 2.0 * stop_edge < rate && pass_loss > 0.0)) {
+        $ret Result[uint64, FilterFault]::Err(FilterFault::InvalidArgument);
+    }
+    $if (pass_edge == stop_edge || !(stop_loss > pass_loss)) { $ret Result[uint64, FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: float64 k <- r_tan(_PZ_PI * pass_edge / rate) / r_tan(_PZ_PI * stop_edge / rate);
+    $if (stop_edge < pass_edge) { k <- 1.0 / k; }
+    $var: float64 m <- k * k;
+    $var: float64 m1 <- (r_pow(10.0, pass_loss / 10.0) - 1.0) / (r_pow(10.0, stop_loss / 10.0) - 1.0);
+    $var: float64 estimate <- _pz_quarter(1.0 - m) * _pz_quarter(m1) / (_pz_quarter(m) * _pz_quarter(1.0 - m1));
+    $if (!(estimate <= (_PZ_HIGHEST_ORDER as float64))) { $ret Result[uint64, FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: uint64 order <- r_ceil(estimate) as uint64;
+    $if (order == 0) { order <- 1; }
+    $ret Result[uint64, FilterFault]::Ok(order);
+}
+
+# ---------------------------------------------------------------- mappings
+
+# s becomes s / edge
+$fn: map_to_low_pass(f: &PoleZero, edge: float64) -> PoleZero {
+    $var: $list[Cplx] zeros <- [];
+    $var: $list[Cplx] poles <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.zeros.len()) { zeros.push(cx_scale(f.zeros[i], edge)); i <- i + 1; }
+    i <- 0;
+    $while (i < f.poles.len()) { poles.push(cx_scale(f.poles[i], edge)); i <- i + 1; }
+    $var: float64 gain <- f.gain * r_pow_int(edge, (f.poles.len() - f.zeros.len()) as int64);
+    $ret PoleZero { zeros: zeros, poles: poles, gain: gain };
+}
+
+# s becomes edge / s
+$fn: map_to_high_pass(f: &PoleZero, edge: float64) -> PoleZero {
+    $var: $list[Cplx] zeros <- [];
+    $var: $list[Cplx] poles <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.zeros.len()) { zeros.push(cx_div(cx_real(edge), f.zeros[i])); i <- i + 1; }
+    i <- f.zeros.len();
+    $while (i < f.poles.len()) { zeros.push(cx_zero()); i <- i + 1; }
+    i <- 0;
+    $while (i < f.poles.len()) { poles.push(cx_div(cx_real(edge), f.poles[i])); i <- i + 1; }
+    $var: float64 gain <- f.gain * cx_div(_pz_negated_product(&f.zeros), _pz_negated_product(&f.poles)).re;
+    $ret PoleZero { zeros: zeros, poles: poles, gain: gain };
+}
+
+# both solutions s of s * s - 2 half * s + centre * centre = 0 for each half
+$fn: _pz_split(halves: &$list[Cplx], centre: float64) -> $list[Cplx] {
+    $var: $list[Cplx] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < halves.len()) {
+        $var: Cplx h <- halves[i];
+        $var: Cplx root <- cx_sqrt(cx_sub(cx_mul(h, h), cx_real(centre * centre)));
+        out.push(cx_add(h, root));
+        out.push(cx_sub(h, root));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# centre is the geometric middle of the band and width its extent, in radians per second
+$fn: map_to_band_pass(f: &PoleZero, centre: float64, width: float64) -> PoleZero {
+    $var: PoleZero wide <- map_to_low_pass(f, width / 2.0);
+    $var: $list[Cplx] zeros <- _pz_split(&wide.zeros, centre);
+    $var: $list[Cplx] poles <- _pz_split(&wide.poles, centre);
+    $var: uint64 i <- f.zeros.len();
+    $while (i < f.poles.len()) { zeros.push(cx_zero()); i <- i + 1; }
+    $var: float64 gain <- f.gain * r_pow_int(width, (f.poles.len() - f.zeros.len()) as int64);
+    $ret PoleZero { zeros: zeros, poles: poles, gain: gain };
+}
+
+$fn: map_to_band_stop(f: &PoleZero, centre: float64, width: float64) -> PoleZero {
+    $var: $list[Cplx] inner_zeros <- [];
+    $var: $list[Cplx] inner_poles <- [];
+    $var: uint64 i <- 0;
+    $while (i < f.zeros.len()) { inner_zeros.push(cx_div(cx_real(width / 2.0), f.zeros[i])); i <- i + 1; }
+    i <- 0;
+    $while (i < f.poles.len()) { inner_poles.push(cx_div(cx_real(width / 2.0), f.poles[i])); i <- i + 1; }
+    $var: $list[Cplx] zeros <- _pz_split(&inner_zeros, centre);
+    $var: $list[Cplx] poles <- _pz_split(&inner_poles, centre);
+    i <- f.zeros.len();
+    $while (i < f.poles.len()) {
+        zeros.push(cx(0.0, centre));
+        zeros.push(cx(0.0, -centre));
+        i <- i + 1;
+    }
+    $var: float64 gain <- f.gain * cx_div(_pz_negated_product(&f.zeros), _pz_negated_product(&f.poles)).re;
+    $ret PoleZero { zeros: zeros, poles: poles, gain: gain };
+}
+
+# s = (z - 1) / (z + 1); analog frequencies are the tangents of half the digital ones. Zeros at infinity go to minus one.
+$fn: map_bilinear(f: &PoleZero) -> PoleZero {
+    $var: $list[Cplx] zeros <- [];
+    $var: $list[Cplx] poles <- [];
+    $var: Cplx above <- cx_one();
+    $var: Cplx below <- cx_one();
+    $var: uint64 i <- 0;
+    $while (i < f.zeros.len()) {
+        zeros.push(cx_div(cx_add(cx_one(), f.zeros[i]), cx_sub(cx_one(), f.zeros[i])));
+        above <- cx_mul(above, cx_sub(cx_one(), f.zeros[i]));
+        i <- i + 1;
+    }
+    i <- f.zeros.len();
+    $while (i < f.poles.len()) { zeros.push(cx(-1.0, 0.0)); i <- i + 1; }
+    i <- 0;
+    $while (i < f.poles.len()) {
+        poles.push(cx_div(cx_add(cx_one(), f.poles[i]), cx_sub(cx_one(), f.poles[i])));
+        below <- cx_mul(below, cx_sub(cx_one(), f.poles[i]));
+        i <- i + 1;
+    }
+    $ret PoleZero { zeros: zeros, poles: poles, gain: f.gain * cx_div(above, below).re };
+}
+
+# ---------------------------------------------------------------- sections
+
+# one or two roots belonging to one section
+$struct: _PzGroup {
+    Cplx first;
+    Cplx second;
+    bool pair;
+}
+
+# conjugate pairs, then the real roots joined smallest with largest; a single one is left over for an odd count
+$fn: _pz_groups(roots: &$list[Cplx]) -> Result[$list[_PzGroup], FilterFault] {
+    $var: $list[_PzGroup] out <- [];
+    $var: $list[float64] reals <- [];
+    $var: uint64 upper <- 0;
+    $var: uint64 i <- 0;
+    $while (i < roots.len()) {
+        $var: Cplx r <- roots[i];
+        $if (r_abs(r.im) <= 0.000000001 * (1.0 + cx_abs(r))) {
+            $var: uint64 at <- reals.len();
+            reals.push(r.re);
+            $while (at > 0 && reals[at - 1] > r.re) { reals[at] <- reals[at - 1]; at <- at - 1; }
+            reals[at] <- r.re;
+        } $elif (r.im > 0.0) {
+            out.push(_PzGroup { first: r, second: cx_conj(r), pair: true });
+            upper <- upper + 1;
+        }
+        i <- i + 1;
+    }
+    $if (2 * upper + reals.len() != roots.len()) { $ret Result[$list[_PzGroup], FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: uint64 low <- 0;
+    $var: uint64 high <- reals.len();
+    $while (high - low >= 2) {
+        out.push(_PzGroup { first: cx_real(reals[low]), second: cx_real(reals[high - 1]), pair: true });
+        low <- low + 1;
+        high <- high - 1;
+    }
+    $if (high > low) { out.push(_PzGroup { first: cx_real(reals[low]), second: cx_zero(), pair: false }); }
+    $ret Result[$list[_PzGroup], FilterFault]::Ok(out);
+}
+
+$fn: _pz_clearance(g: _PzGroup) -> float64 {
+    $var: float64 d <- r_abs(1.0 - cx_abs(g.first));
+    $if (g.pair) { d <- r_min(d, r_abs(1.0 - cx_abs(g.second))); }
+    $ret d;
+}
+
+# pairs the poles nearest the unit circle first with their nearest zeros and runs those sections last
+$fn: sections_from_roots(f: &PoleZero) -> Result[SectionCascade, FilterFault] {
+    $if (f.poles.len() == 0 || f.poles.len() != f.zeros.len()) { $ret Result[SectionCascade, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: Result[$list[_PzGroup], FilterFault] below <- _pz_groups(&f.poles);
+    $var: Result[$list[_PzGroup], FilterFault] above <- _pz_groups(&f.zeros);
+    $if (below.is_err() || above.is_err()) { $ret Result[SectionCascade, FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: $list[_PzGroup] poles <- below.unwrap().clone();
+    $var: $list[_PzGroup] zeros <- above.unwrap().clone();
+    $if (poles.len() != zeros.len()) { $ret Result[SectionCascade, FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: uint64 i <- 1;
+    $while (i < poles.len()) {
+        $var: _PzGroup g <- poles[i];
+        $var: uint64 at <- i;
+        $while (at > 0 && _pz_clearance(poles[at - 1]) > _pz_clearance(g)) { poles[at] <- poles[at - 1]; at <- at - 1; }
+        poles[at] <- g;
+        i <- i + 1;
+    }
+    $var: $list[bool] taken <- [];
+    i <- 0;
+    $while (i < zeros.len()) { taken.push(false); i <- i + 1; }
+    $var: $list[FilterSection] found <- [];
+    i <- 0;
+    $while (i < poles.len()) {
+        $var: _PzGroup p <- poles[i];
+        $var: uint64 best <- zeros.len();
+        $var: float64 nearest <- r_inf();
+        $var: uint64 j <- 0;
+        $while (j < zeros.len()) {
+            $if (!taken[j] && zeros[j].pair == p.pair) {
+                $var: float64 away <- cx_abs(cx_sub(zeros[j].first, p.first));
+                $if (best == zeros.len() || away < nearest) { best <- j; nearest <- away; }
+            }
+            j <- j + 1;
+        }
+        $if (best == zeros.len()) { $ret Result[SectionCascade, FilterFault]::Err(FilterFault::SpecInfeasible); }
+        taken[best] <- true;
+        $var: _PzGroup z <- zeros[best];
+        $var: FilterSection s <- FilterSection { b0: 1.0, b1: -z.first.re, b2: 0.0, a1: -p.first.re, a2: 0.0 };
+        $if (p.pair) {
+            s <- FilterSection { b0: 1.0, b1: -cx_add(z.first, z.second).re, b2: cx_mul(z.first, z.second).re,
+                                 a1: -cx_add(p.first, p.second).re, a2: cx_mul(p.first, p.second).re };
+        }
+        found.push(s);
+        i <- i + 1;
+    }
+    $var: $list[FilterSection] sections <- [];
+    i <- found.len();
+    $while (i > 0) { i <- i - 1; sections.push(found[i]); }
+    $var: SectionCascade out <- SectionCascade { sections: sections, gain: f.gain };
+    $if (!cascade_is_stable(&out)) { $ret Result[SectionCascade, FilterFault]::Err(FilterFault::Unstable); }
+    $ret Result[SectionCascade, FilterFault]::Ok(out);
+}
+
+# ---------------------------------------------------------------- digital designs
+
+# the edge of a low or high pass is low; the band shapes use low and high
+$struct: FilterRequest {
+    FilterFamily family;
+    BandShape shape;
+    uint64 order;               # of the prototype; the band shapes have twice as many poles
+    float64 ripple;
+    float64 depth;
+    float64 low;
+    float64 high;
+    float64 rate;
+}
+
+$fn: design_filter(want: &FilterRequest) -> Result[SectionCascade, FilterFault] {
+    $var: bool banded <- want.shape == BandShape::BandPass || want.shape == BandShape::BandStop;
+    $if (!(want.rate > 0.0 && want.low > 0.0 && 2.0 * want.low < want.rate)) { $ret Result[SectionCascade, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $if (banded && !(want.high > want.low && 2.0 * want.high < want.rate)) { $ret Result[SectionCascade, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: Result[PoleZero, FilterFault] start <- analog_prototype(want.family, want.order, want.ripple, want.depth);
+    $if (start.is_err()) { $ret Result[SectionCascade, FilterFault]::Err(start.unwrap_err()); }
+    $var: PoleZero proto <- start.unwrap();
+    $var: float64 first <- r_tan(_PZ_PI * want.low / want.rate);
+    $var: float64 second <- first;
+    $if (banded) { second <- r_tan(_PZ_PI * want.high / want.rate); }
+    $var: float64 centre <- r_sqrt(first * second);
+    $var: PoleZero mapped <- map_to_low_pass(&proto, first);
+    $match: want.shape {
+        BandShape::LowPass => {},
+        BandShape::HighPass => { mapped <- map_to_high_pass(&proto, first); },
+        BandShape::BandPass => { mapped <- map_to_band_pass(&proto, centre, second - first); },
+        BandShape::BandStop => { mapped <- map_to_band_stop(&proto, centre, second - first); },
+    }
+    $var: PoleZero digital <- map_bilinear(&mapped);
+    $ret sections_from_roots(&digital);
+}
+
+$export: $all;
