@@ -156,7 +156,7 @@ Isolation model (testing document Section 1.7):
 | control flow | per-test `$routine`; panic or trap unwinds only that routine (`$recover` boundary) |
 | heap and `$vmem` | per-test arena freed in bulk when the test ends; end-of-test leak check compares live-allocation tables |
 | global mutable state | `$static` mutable items are test-local copies unless declared `$shared_test_state`; violation is `ERR_TEST_SHARED_STATE` |
-| environment variables, cwd | snapshotted at test start and restored |
+| environment variables, cwd | snapshotted at test start and restored; `vtest` as built starts every test in a new empty working folder, removed after it, with only `VETRA_TEST_SOURCE_FOLDER`, `VETRA_TEST_START_FOLDER` and `TMPDIR` in its environment (`--shared-folder` runs in the starting folder) |
 | clock and entropy | injectable; every `$test_concurrent` and `--sched-fuzz` run uses virtual time |
 | processes and ports | `@serial(group)`; ports bind to `:0` (`$std::testing::free_port()`) |
 | failure propagation | a test failure never aborts the runner; exit is the numerically smallest class |
