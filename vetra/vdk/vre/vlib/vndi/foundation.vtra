@@ -5596,6 +5596,46 @@ $fn: vndi_watch_request_copy(&watch_request r) -> watch_request {
 
 $struct: binding_snapshot { composite_name name; value_kind kind; Option[record_value] record <- None; Option[attribute_set] attributes <- None; binding_version version; provenance origin; }
 
+$fn: vndi_fault_copy(&naming_fault f) -> naming_fault {
+    $var: naming_fault c;
+    c.code <- f.code;
+    c.has_resolved <- f.has_resolved;
+    c.resolved_parts <- vndi_strings_copy(&f.resolved_parts);
+    c.remaining_parts <- vndi_strings_copy(&f.remaining_parts);
+    c.library_status <- f.library_status;
+    c.provider_status <- f.provider_status;
+    $match (f.remote_text) { Some(t) => { $var: untrusted_text held; held.content <- vndi_bytes_copy(&t.content); c.remote_text <- Some(held); } None => { } }
+    c.referrals <- vndi_urls_copy(&f.referrals);
+    c.mount <- f.mount;
+    c.line <- f.line;
+    c.change_index <- f.change_index;
+    c.attempts <- f.attempts;
+    $ret c;
+}
+
+$fn: vndi_cause_copy(&Option[naming_fault] f) -> Option[naming_fault] {
+    $var: Option[naming_fault] c <- None;
+    $match (f) { Some(x) => { c <- Some(vndi_fault_copy(&x)); } None => { } }
+    $ret c;
+}
+
+$fn: vndi_cursor_copy(&Option[cursor] a) -> Option[cursor] {
+    $var: Option[cursor] c <- None;
+    $match (a) { Some(x) => { $var: cursor held; held.token <- vndi_bytes_copy(&x.token); c <- Some(held); } None => { } }
+    $ret c;
+}
+
+$fn: vndi_snapshot_copy(&binding_snapshot s) -> binding_snapshot {
+    $var: binding_snapshot c;
+    c.name <- s.name.copy();
+    c.kind <- s.kind;
+    $match (s.record) { Some(r) => { c.record <- Some(vndi_record_copy(&r)); } None => { } }
+    $match (s.attributes) { Some(a) => { c.attributes <- Some(a.copy()); } None => { } }
+    c.version <- s.version;
+    c.origin <- s.origin;
+    $ret c;
+}
+
 $struct: naming_event {
     event_kind kind;
     uint64 sequence;
@@ -5603,4 +5643,15 @@ $struct: naming_event {
     Option[binding_snapshot] after <- None;
     Option[naming_fault] cause <- None;
     Option[resume_token] resume <- None;
+}
+
+$fn: vndi_event_copy(&naming_event e) -> naming_event {
+    $var: naming_event c;
+    c.kind <- e.kind;
+    c.sequence <- e.sequence;
+    $match (e.before) { Some(s) => { c.before <- Some(vndi_snapshot_copy(&s)); } None => { } }
+    $match (e.after) { Some(s) => { c.after <- Some(vndi_snapshot_copy(&s)); } None => { } }
+    c.cause <- vndi_cause_copy(&e.cause);
+    $match (e.resume) { Some(t) => { $var: resume_token held; held.opaque_bytes <- vndi_bytes_copy(&t.opaque_bytes); c.resume <- Some(held); } None => { } }
+    $ret c;
 }

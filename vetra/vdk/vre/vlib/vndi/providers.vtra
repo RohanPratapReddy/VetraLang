@@ -1579,6 +1579,55 @@ $async $fn: vndi_file_lock(&file_connection c, &call_budget budget) -> Result[in
     $ret Ok(d);
 }
 
+# the signed statements of removals, one file per name in a folder of the root whose own name is no encoded component,
+# so nothing lists or binds it. They outlive the folder of the context the name was in
+$fn: vndi_removal_leaf(&composite_name name) -> str {
+    $var: $list[uint8] d <- vndi_digest_of_text(name.to_text());
+    $ret "r" + vndi_hex(&d);
+}
+
+$fn: vndi_file_keep_removal(&file_connection c, &composite_name name, &signed_envelope e) -> Result[bool, naming_fault] {
+    $var: int64 made <- vndi_file_call_text(vndi_os_mkdirat, c.root, ".removals", 448);
+    $if (made != 0 && made != vndi_errno_exist) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE)); }
+    $var: int64 d <- vndi_open_contained(c.root, ".removals", vndi_open_read | vndi_open_directory, 0);
+    $if (d < 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE)); }
+    $var: $list[uint8] body;
+    vndi_pack_blob(&mut body, &e.statement);
+    vndi_pack_blob(&mut body, &e.signature);
+    $var: $list[uint8] out;
+    vndi_pack_struct(&mut out, &body);
+    $var: Result[bool, naming_fault] stored <- vndi_file_store(d, vndi_removal_leaf(name), &out);
+    vndi_close_descriptor(d);
+    $ret stored;
+}
+
+$fn: vndi_removal_unpack(&$list[uint8] source) -> Result[signed_envelope, naming_fault] {
+    $var: pack_reader outer <- vndi_pack_open(source);
+    $var: pack_reader body <- outer.group()?;
+    outer.require_finished()?;
+    $var: signed_envelope e;
+    e.statement <- body.blob(vndi_limit_record_bytes)?;
+    e.signature <- body.blob(64)?;
+    body.require_finished()?;
+    $ret Ok(e);
+}
+
+$fn: vndi_file_removal(&file_connection c, &composite_name name) -> Result[Option[signed_envelope], naming_fault] {
+    $var: int64 folder <- vndi_open_contained(c.root, ".removals", vndi_open_read | vndi_open_directory, 0);
+    $if (folder == vndi_errno_noent) { $ret Ok(None); }
+    $if (folder < 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED)); }
+    $var: int64 d <- vndi_open_contained(folder, vndi_removal_leaf(name), vndi_open_read | vndi_open_nonblock, 0);
+    vndi_close_descriptor(folder);
+    $if (d == vndi_errno_noent) { $ret Ok(None); }
+    $if (d < 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED)); }
+    $var: Result[$list[uint8], naming_fault] content <- vndi_read_descriptor(d, 262144);
+    vndi_close_descriptor(d);
+    $match (content) {
+        Ok(bytes) => { $var: signed_envelope e <- vndi_removal_unpack(&bytes)?; $ret Ok(Some(e)); }
+        Err(f) => { $ret Err(f); }
+    }
+}
+
 $fn: vndi_file_apply(&file_connection c, &mutation m, int64 holder) -> Result[mutation_result, naming_fault] {
     $var: str leaf <- vndi_file_encode(m.name.parts[m.name.parts.len() - 1])?;
     $var: Option[provider_entry] current <- vndi_file_read_at(holder, leaf)?;
@@ -1657,8 +1706,11 @@ $fn: vndi_file_apply(&file_connection c, &mutation m, int64 holder) -> Result[mu
             $ret Ok(out);
         }
         m.expect.test(true, e.version)?;
+        # a removal is a write like any other: its signed statement is kept before anything disappears
+        $if (m.envelope.statement.len() == 0 || m.envelope.signature.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
         $if (e.value.kind != value_kind::context_kind) {
             $if (m.operation == vndi_mutate_destroy_context) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NOT_CONTEXT)); }
+            vndi_file_keep_removal(c, &m.name, &m.envelope)?;
             $if (vndi_file_call_text(vndi_os_unlinkat, holder, leaf, 0) != 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SERVICE_UNAVAILABLE)); }
         } $else {
             $var: int64 inner <- vndi_open_contained(holder, leaf, vndi_open_read | vndi_open_directory, 0);
@@ -1666,9 +1718,11 @@ $fn: vndi_file_apply(&file_connection c, &mutation m, int64 holder) -> Result[mu
             $var: Result[$list[str], naming_fault] listed <- vndi_file_children(inner);
             $var: bool empty <- false;
             $match (listed) { Ok(l) => { empty <- l.len() == 0; } Err(f) => { vndi_close_descriptor(inner); $ret Err(f); } }
-            $if (empty) { vndi_file_call_text(vndi_os_unlinkat, inner, "context", 0); vndi_file_call_text(vndi_os_unlinkat, inner, "temporary", 0); }
+            $if (!empty) { vndi_close_descriptor(inner); $ret Err(vndi_fail(vndi_error::ERR_VNDI_CONTEXT_NOT_EMPTY)); }
+            $match (vndi_file_keep_removal(c, &m.name, &m.envelope)) { Ok(_) => { } Err(f) => { vndi_close_descriptor(inner); $ret Err(f); } }
+            vndi_file_call_text(vndi_os_unlinkat, inner, "context", 0);
+            vndi_file_call_text(vndi_os_unlinkat, inner, "temporary", 0);
             vndi_close_descriptor(inner);
-            $if (!empty) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_CONTEXT_NOT_EMPTY)); }
             # remove directory
             $if (vndi_file_call_text(vndi_os_unlinkat, holder, leaf, 512) != 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_OUTCOME_UNKNOWN)); }
         }
@@ -2571,9 +2625,16 @@ $fn: vndi_registry_bind(&mut registry_table t, &registry_caller who, &composite_
     $if (record.encoded.len() > vndi_limit_record_bytes) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
     $if (envelope.statement.len() == 0 || envelope.signature.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
     $if (vndi_registry_find(t, name).is_some()) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ALREADY_BOUND)); }
+    # contexts below a zone are implied by the names bound under them, so a first bind may be at any depth. A name is
+    # either bound or a context: nothing is bound under a binding, and a name with bindings under it is not bound
     $var: uint64 mine <- 0;
     $var: uint64 i <- 0;
-    $while (i < t.rows.len()) { $if (t.rows[i].owner == who.program_identity) { mine <- mine + 1; } i <- i + 1; }
+    $while (i < t.rows.len()) {
+        $if (name.starts_with(&t.rows[i].name)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_NOT_CONTEXT)); }
+        $if (t.rows[i].name.starts_with(name)) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_ALREADY_BOUND)); }
+        $if (t.rows[i].owner == who.program_identity) { mine <- mine + 1; }
+        i <- i + 1;
+    }
     $if (t.rows.len() as uint64 >= vndi_registry_bindings || mine >= vndi_registry_bindings_per_program) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
     $var: registry_row r;
     r.name <- name.copy();

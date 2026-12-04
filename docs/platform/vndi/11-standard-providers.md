@@ -46,7 +46,7 @@ Names running services on **one host**. It stores service references and records
 | url | `registry:///` (host default) or `registry://label/`; local socket only; no network listener in version 1 (**R17-VNDI-08**) |
 | server | a host daemon speaking the broker messages of file 10; who starts it and its socket path are **R17-VNDI-09** |
 | identity | the peer credential of the socket; no passwords |
-| zones | first component is a privilege zone (file 13 Section 5): `runtime`, `system`, `application/<program identity>`, `shared`. The zones exist even while empty; below them a context exists only while a name is bound under it |
+| zones | first component is a privilege zone (file 13 Section 5): `runtime`, `system`, `application/<program identity>`, `shared`. The zones exist even while empty; below them a context exists only while a name is bound under it. A first bind may be at any depth: no operation creates a context; nothing is bound under a binding (`ERR_VNDI_NOT_CONTEXT`) and a name with bindings under it is not bound (`ERR_VNDI_ALREADY_BOUND`) |
 | lease | every binding of a service has a lease, default 30 s, range 5 s to 3600 s, renewed by the owner; expiry removes the binding and emits `removed` |
 | ownership | only the owner (or an administrator) rebinds or unbinds; a second owner binding the name gets `ERR_VNDI_ALREADY_BOUND` |
 | limits | 10000 bindings per host, 64 KiB per record, 1000 per program identity |
@@ -72,6 +72,8 @@ An expired lease reports `ERR_VNDI_LEASE_EXPIRED` to its owner.
 | write | write to a temporary file, flush, atomic rename; version = generation stored in the container, worked out from the signed statement (file 21 Section 6.4); compare-and-set under an advisory lock file |
 | crash | a leftover temporary file is ignored and removed by the next writer |
 | records | records, links, contexts and all attributes are signed, name bound and verified at every read; a store without such statements is refused (file 21 Section 6.4, with the migration) |
+| removals | signed and kept under `.removals` in the root (file 21, rule SS9) |
+| search pages | the store is asked again for what verification and the filter took out of a page, at most 16 times; a page that is still short carries the cursor |
 
 The Java file system provider returns `java.io.File` objects for entries; this provider returns records only. Reading arbitrary files is the job of the file system library, not of naming.
 
