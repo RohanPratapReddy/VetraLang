@@ -101,8 +101,9 @@ use `$stmac` or `$state`.
 | 2 | a kernel profile in `compl` that refuses disabled features with a clear message, applied to the kernels folder only |
 | 3 | rewrite the kernels to fit, smallest first, behaviour unchanged, Vetra tests before and after |
 
-Not named by the owner and therefore still allowed until decided: state machines, asynchronous routines, plain static methods, generics.
-Borrow checking and memory safety stay on.
+Owner decision on the features not named at first (2026-12-04, recommendations accepted): state machines, asynchronous routines and plain
+methods on structs stay allowed (no inheritance, no dynamic dispatch); generics are allowed only for fixed size vector, matrix and tensor
+code. Borrow checking and memory safety stay on.
 
 ## Owner decisions (accepted recommendations, 2026-12-04)
 
