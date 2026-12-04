@@ -239,6 +239,10 @@ Done by the coordinating session: `syscall-common-operations.md` (74 jobs on all
 
 `mkdir` on this host is uutils 0.10.0 and two concurrent calls on one name can apparently both succeed (seen as a flaky pool test; fixed there with the shell's noclobber). Any script that uses `mkdir` as a lock is suspect: for the vulnerability pass.
 
+### Owner decision: test runner stays serial (2026-12-04)
+
+`vtest` runs one test at a time by default until each test gets its own working folder; page 8 of `docs/platform/vdk` says so. A folder per test, then `auto`, is open work for development tools.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
@@ -435,7 +439,6 @@ Done by the coordinating session: `syscall-common-operations.md` (74 jobs on all
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
-- `vtest` runs one test at a time by default although page 8 says `auto`: tests of a run share the working folder. Recommended: keep one at a time until each test gets its own folder, and say so in the page.
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
 - Integer `/`, stage two: after the compiler's stage one (c88184eeb), `vlib`, engines, lookups, translational, `mvc` sources, `vcmd`, development tools, runtime programs and `others/virt` still need migrating (`compl --lib --check --integer-slash` lists places) before `/` can give a float.

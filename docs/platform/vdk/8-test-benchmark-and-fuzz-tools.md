@@ -63,7 +63,7 @@ vetra test [filter] [--all] [--vmem-ecc-inject] [--ckpt-roundtrip] [--coverage] 
 | `--list` | off | print discovered `$test`, `$bench`, `$fuzz` ids, run nothing |
 | `--ignored`, `--include-ignored` | off | run only, or also, ignored tests |
 | `--shuffle`, `--seed` | off, random | deterministic schedule permutation of test order; the seed is always printed |
-| `--test-threads` | `auto` | concurrent `$routine` test workers; `1` forces serial |
+| `--test-threads` | `1` (serial) until each test gets its own working folder, then `auto` (owner decision, 2026-12-04) | concurrent `$routine` test workers; `1` forces serial |
 | `--timeout` | `60s` per test | cooperative cancellation through `CancelToken`, then forced teardown; a timeout is a failure (`4`) |
 | `--vmem-ecc-inject` | off | inject single-bit and double-bit ECC faults into `$vmem` pages (`E8312`) to exercise scrubbers |
 | `--ckpt-roundtrip` | off | save and restore a checkpoint after every `$stmac` transition and compare state (`E8314`) |
