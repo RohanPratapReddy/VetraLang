@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
+| translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
@@ -19,15 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 5 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | `mem`, `os`, `sys`, `diag` rewrite; `container/byte`; imports |
-| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (regroup done, VP-VRE-09 fixed) |
-| 11 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | all 1334 `stdlib` files accepted; L list unbuilt items; integer `/` migration |
+| 3 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 4 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | `mem`, `os`, `sys`, `diag` rewrite; `container/byte`; imports |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (regroup done, VP-VRE-09 fixed) |
+| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | all 1334 `stdlib` files accepted; L list unbuilt items; integer `/` migration |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -167,6 +166,10 @@ Scope rule applied to what was built (second pass): `kernel/shutdown` and the su
 
 - Recompile `vetra/others/virt/enclave/chains.vtra` against the stricter certificate checks of VF-42 (virtualization pass).
 - `_base`: `mem`, `os`, `sys`, `diag` pointer style rewrite; `container/byte`; `uda`, `pipe`, `re` imports. System libraries goes to the end of the queue.
+
+### `mvc` stopped (2026-12-04)
+
+After the fourth toolkit pass (804ad3f2d) the pass recommended stopping: what remains is low value or needs a machine or emulator that only the owner starts. Applied under the standing instruction; it resumes for a named checklist row, new `mvc` work, or the owner's answer on `-T` and port or interrupt instructions.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
