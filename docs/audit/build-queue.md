@@ -25,7 +25,7 @@ Items with new owner decisions come first.
 | 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 | 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
 | 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 9 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 9 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
 | 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
 | 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
 
@@ -93,7 +93,6 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 
 ### K: installation key limits (second pass ended 2026-12-04, partly open; `installation-key.md`)
 - Done in the second pass: password commands work in both profiles; new protection uses Argon2id 46 MiB, 1 pass (keys protected earlier stay readable); VF-20 fixed.
-- `vetra` does not forward the key words: the change in `vdk/tools/vcmd` was denied by the permission check; waits for the owner.
 - Hybrid suite 2 is not wired into `vetrac/encrypt` writer, parser, trust store or commands (waits for the owner); hybrid certificates undefined.
 - Stronger Argon2 parameters wait for faster generated code.
 - Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
@@ -174,7 +173,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Engines findings: engines item. VF-10 (X25519 branches on secrets) and library cryptography: system and service items.
 
 ## Owner decisions of 2026-12-04 ("follow recommended" for the questions asked with a recommendation)
-- `vetra` forwards the key words (`vcmd`): approved, with the file tools; sent to the running command line pass.
+- `vetra` forwards the key words (`vcmd`): approved; done 2026-12-04 by the coordinating session.
 - The two refused test runs: approved after the files are read. `wasm_test.vtra`: run 2026-12-04 by the coordinating session (release passes, development exhausts the stack). Compiler regression programs of `tests/vetrac/compl/lang`: next vulnerability pass.
 - Sealing: move `vetrac/encrypt` to the full language, after a review of the library cryptography it needs (front end build change in `vcmd`).
 - Naming: sign attributes and contexts (design page first, then format and code).

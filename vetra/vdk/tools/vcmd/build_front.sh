@@ -88,6 +88,7 @@ optional() {
 }
 optional vtra_lower env TMPDIR="$work" COMPL_SOURCE="$compl_src" sh "$tools/vetrac/translational/_from/build_lowering.sh" "$libexec/vtra_lower" "$compl_bin"
 optional vre "$compl_bin" "$tools/../vre/launcher/program.vtra" -o "$libexec/vre"
+optional vetra_key "$compl_bin" --profile=release "$tools/vetrac/seal/program.vtra" -o "$libexec/vetra_key"
 optional mvc env MVC_STAGE=first TMPDIR="$work" sh "$tools/vetrac/mvc/build_mvc.sh" "$libexec/mvc" "$compl_bin"
 
 # the records that `vetra version` and `vetra explain` read

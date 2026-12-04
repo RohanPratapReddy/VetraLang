@@ -11,7 +11,7 @@ State on 2026-12-04. Code: [`vetra/vdk/tools/vcmd`](../../vetra/vdk/tools/vcmd/)
 | `vetra`, `vetrac` | the dispatcher (`vcmd/matrix`); `vetrac` accepts the compiler words only |
 | `vetra_libexec/compl`, `vetra_core` | the seed unit (compiler, seal units, `vcmd/front`); as `compl` it is the compiler, otherwise the seal and key words |
 | `vetra_libexec/` `var vpackage vfmt vlint vetradoc vtest vmake vdigest` | the development tools (`tool_support/build_tools.sh`) |
-| `vetra_libexec/` `vtra_lower vre mvc` | optional; a failed build is reported and the command that needs it refuses; `VETRA_FRONT_SKIP="vre mvc"` leaves them out |
+| `vetra_libexec/` `vtra_lower vre vetra_key mvc` | optional; a failed build is reported and the command that needs it refuses; `VETRA_FRONT_SKIP="vre mvc"` leaves them out |
 | `vetra_libexec/` `build_stamp`, `explain_catalogue` | commit and date; the codes `vetra explain` knows, taken from the documents |
 
 With a fourth argument (a unit with its own `main`) only the seed unit is built, as before. `COMPL_SOURCE=DIR` takes the compiler sources from another folder. `build_compl.sh` was not changed.
@@ -35,6 +35,7 @@ The installation is not relocatable: the compiler inside it reads `prelude.vtra`
 | `translate ... -o x.vbf` | `vtra_lower` (llvm, c, cpp, java, rust) |
 | `vbf verify/lower/diff --level=bytes`, `dcvbf inspect/verify/strip-recovery` | compiler and `vdigest` |
 | `seal verify/inspect`, `keys fingerprint`, `inspect` of a sealed container | `vetra_core` |
+| `keys init/status/renew/strip/public/protect/unprotect/sign/verify` | the installation key tool `vetra_key`, words unchanged (see [`installation-key.md`](installation-key.md); its `--root` defaults to `/opt/vetra`); `--json` and `--seal` are refused. Owner approved 2026-12-04 |
 | `vre`, `runtime verify`, `mvc` | forwarded to the installed product |
 | `image sha256/crc32c`, `tools`, `env`, `explain`, `completions`, `version`, help | built |
 
@@ -46,7 +47,7 @@ Refused, and nothing is done:
 | `debug`, `profile` | `E1-923000004`, `E1-923000005`, exit 1 | virtual machine |
 | `checkpoint`, `load_from`, `cache --clean-ckpt-expired` | `E9252` or `E9248`, exit 6 | virtual machine |
 | `vvm`, `asm`, `image verify/dis/canon/finalize/fuzz` | `E9262` or `E9231`, exit 2 | virtual machine |
-| signing, decryption and key words: `seal` of a file, `keys init/trust`, `vc issue/csr/revoke/import/vrl`, `dcvbf emit/decompile/rewrap/approve`, `--seed`, `emit-dcvbf`, any scope on `compile/build/check/test/make/pkg publish` | `E7652`, exit 1 (`keys export-private`: 2) | password hashing in the library, a key store |
+| signing, decryption and key words: `seal` of a file, `keys trust`, `vc issue/csr/revoke/import/vrl`, `dcvbf emit/decompile/rewrap/approve`, `--seed`, `emit-dcvbf`, any scope on `compile/build/check/test/make/pkg publish` | `E7652`, exit 1 (`keys export-private`: 2) | password hashing in the library, a key store |
 | `emit-ir`, `emit-asm`, `link`, `bench`, `fuzz`, `bootstrap`, `metadata`, `repl`, `install`, `uninstall` | `E9231` or the emit code | not built |
 | `vc verify/show/export/list`, `vbf inspect/dis/asm/canon/strip/hash/link/patch/upgrade`, `pkg update/audit/why/outdated/vendor/fetch/owner/login/logout/cache/facades`, `runtime install/list/use/remove` | `E9231`, exit 2 | not built |
 

@@ -98,7 +98,7 @@ Format: [`../platform/seal/2-cryptographic-design.md`](../platform/seal/2-crypto
 
 ## 7. Open
 
-1. `vetra` (`vcmd`) does not forward the key words to `vetra_key`. The attempt to add it was refused by the session's permission check and was not retried; it needs the owner's approval.
+1. Done 2026-12-04 with the owner's approval: `vetra keys init/status/renew/strip/public/protect/unprotect/sign/verify` forwards to `vetra_key`. Checked on a built installation with a throwaway key: absent, init, status, sign, verify, tampered file refused, `--json` and `--seal` refused, strip. `protect` and `unprotect` were not tried through `vetra`.
 2. Argon2 is still slow in this compiler, which limits the parameters (section 2.1).
 3. Sealing does not use the installation key yet: wiring suite 2 into `vetrac/encrypt` waits for the owner (section 6). No operating system key store is used.
 4. A zone file that lists no transition up to now gives the offset of its last listed one; the rule text at its end is not read. This only affects the record.

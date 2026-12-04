@@ -1,8 +1,9 @@
 $lang: 6;
 # ============================================================================
 # protect: seal, keys, vc, dcvbf, vbf and inspect. Sealed containers are verified and inspected by the helper `vetra_core` (the seal units
-# of vetrac/encrypt, which also hold every refusal of vetra seal and vetra keys). Module checks run in the compiler. Nothing here signs,
-# decrypts or handles a private key: those words refuse until their backends are real.
+# of vetrac/encrypt, which also hold every refusal of vetra seal and vetra keys). Module checks run in the compiler. The words of the
+# installation key are handed to the helper `vetra_key` (vetrac/seal). Nothing here itself signs, decrypts or reads a private key; the
+# other signing and key words refuse until their backends are real.
 # ============================================================================
 
 $import: ../../tool_support/host_io::*;
@@ -14,7 +15,12 @@ $import: ./compile::*;
 
 $const: uint64 ARTIFACT_LIMIT <- 268435456;
 
-# seal and keys: the remaining words are given to the seal units unchanged. Of the flags before the command word, -C, --json and --seal
+# the words of `vetra keys` that belong to the installation key
+$fn: installation_key_word(word: str) -> bool {
+    $ret word == "init" || word == "status" || word == "renew" || word == "strip" || word == "public" || word == "protect" || word == "unprotect" || word == "sign" || word == "verify";
+}
+
+# seal and keys: the installation key words go to `vetra_key` unchanged (its --root, --keys and --password-file included); the remaining words are given to the seal units unchanged. Of the flags before the command word, -C, --json and --seal
 # are honoured; any other one is refused.
 $fn: seal_forward(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
     $var: uint64 i <- 0;
@@ -34,6 +40,13 @@ $fn: seal_forward(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
     $var: int64 status <- installation_policy(c, &mut p);
     $if (status != ST_OK) {
         $ret status;
+    }
+    $if (word == "keys" && args.len() > 0 && installation_key_word(args[0])) {
+        $if (c.json == 1 || c.seal_given == 1) {
+            $ret bad_flag(c, "--json and --seal are not honoured by keys " + args[0]);
+        }
+        c.passthrough <- 1;
+        $ret run_tool(c, "vetra_key", args, false);
     }
     $var: $list[str] full <- [word];
     $if (p.present == 1 && word == "seal" && args.len() > 0 && args[0] == "verify") {
