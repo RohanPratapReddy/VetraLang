@@ -10,6 +10,8 @@ $import: ../run/parts/tools;
 $import: ../run/parts/scan;
 $import: parts/imitation;
 $import: parts/sealed;
+$import: parts/archive_writer;
+$import: parts/table_walk;
 $import: ../../../../../vetra/vdk/boot/kernel/program;
 
 $var: Arr[uint8:131072] kernel;
@@ -126,6 +128,7 @@ $fn: first_kernel(ptr mvc, ptr source, ptr script) -> bool {
     check(disassembly_holds("kernel.elf", "on_page", "iretq", "<fault_stop>"), "the shape of", "on_page");
     check(contains_anywhere("kernel.elf", "sysretq") && contains_anywhere("kernel.elf", "wrmsr") && contains_anywhere("kernel.elf", "int3"), "the system call entry and the asked fault in", "kernel.elf");
     check(disassembly_holds("kernel.elf", "on_tick", "iretq", "<line_finish>"), "the shape of", "on_tick");
+    check(contains_anywhere("kernel.elf", "cpuid") && contains_anywhere("kernel.elf", "mov    %rax,%cr4") && contains_anywhere("kernel.elf", "clac"), "the processor protections in", "kernel.elf");
     check(contains_anywhere("kernel.elf", "<enter_user>") && contains_anywhere("kernel.elf", "mov    %rdi,%cr3") && contains_anywhere("kernel.elf", "out    %al,(%dx)") && contains_anywhere("kernel.elf", "sti"), "the way into the first program in", "kernel.elf");
     $var: int64 n <- file_read("kernel.elf");
     $if (n <= 0 || n > 131072) { check(false, "the size of", "kernel.elf"); $ret false; }
@@ -159,7 +162,7 @@ $fn: first_kernel(ptr mvc, ptr source, ptr script) -> bool {
     check(load_u8(h.kernel_physical as ptr) == 0xFA, "the first loaded byte is not cli:", "kernel.elf");
     $ret true;
 }
-$var: Arr[uint8:524288] program_file;
+$var: Arr[uint8:525312] program_archive;
 $var: Arr[uint8:300000] program_pages;
 $var: UserProgram made;
 # the kernel with the first user program as its initial files, through the loader's logic, and the program's memory then made in the very
@@ -176,23 +179,43 @@ $fn: first_program(ptr mvc, ptr source, ptr script, uint64 kernel_length) -> voi
     check(scan_binary("first.elf") && vector_lines == 0, "vector registers in", "first.elf");
     $var: int64 n <- file_read("first.elf");
     $if (n <= 0 || n > 524288) { check(false, "the size of", "first.elf"); $ret; }
-    bytes_copy(&program_file[0] as ptr, file_bytes(), n);
+    $var: ArchiveWriter writer;
+    writer_start(&writer, &program_archive[0]);
+    writer_add(&writer, "init", 0x81ED, file_bytes() as *uint8, n as uint64);
+    $var: uint64 packed <- writer_end(&writer);
     seal_usual(&spec);
-    spec.files <- &program_file[0];
-    spec.files_length <- n as uint64;
+    spec.files <- &program_archive[0];
+    spec.files_length <- packed;
     $var: uint64 length <- seal_make(&spec, &signer, &kernel[0], kernel_length, &container[0]);
+    # the signature covers every byte of the archive: a header, a name, the program and the zeros at the end
+    $var: Arr[uint64:4] places <- [0, 110, 124 + 20, 0];
+    places[3] <- packed - 1;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        imitation_start(&kernel[0], kernel_length, &container[0], length);
+        program_archive[places[i]] <- program_archive[places[i]] ^ 1;
+        fake.initial <- &program_archive[0];
+        fake.initial_length <- packed;
+        $var: uint64 refused <- loader_run(IMAGE_TOKEN as ptr, &system_table, &plan);
+        program_archive[places[i]] <- program_archive[places[i]] ^ 1;
+        check(refused != EFI_GOOD && fake.jumps == 0, "a changed archive is taken", "");
+        i += 1;
+    }
     imitation_start(&kernel[0], kernel_length, &container[0], length);
-    fake.initial <- &program_file[0];
-    fake.initial_length <- n as uint64;
+    fake.initial <- &program_archive[0];
+    fake.initial_length <- packed;
     $var: uint64 status <- loader_run(IMAGE_TOKEN as ptr, &system_table, &plan);
-    $if (status != EFI_GOOD || fake.jumps != 1) { check(false, "the loader does not take", "first.elf as the initial files"); $ret; }
+    $if (status != EFI_GOOD || fake.jumps != 1) { check(false, "the loader does not take", "the archive as the initial files"); $ret; }
     $var: *Handover h <- fake.jump_record as *Handover;
-    check(h.files_length == n as uint64, "the length of the initial files", "");
+    check(h.files_length == packed, "the length of the initial files", "");
+    # the tables for the real kernel: nothing both written and run, nothing run but its code and the code that switches
+    walk(fake.jump_table);
+    check(walk_both == 0 && walk_user == 0 && walk_runs_only(KERNEL_LOWEST, (parsed.segments[0].length + 4095) // 4096, plan.jump as uint64, 256), "the rights of the tables for", "kernel.elf");
     $var: TablePool pool;
     pool.base <- (&program_pages[0] as uint64 + 4095) & ~(4095 as uint64);
     pool.pages <- 72;
     pool.used <- 0;
-    $var: int64 result <- program_load(&pool, fake.jump_table, h.files_base as *uint8, h.files_length, &made);
+    $var: int64 result <- program_from_archive(&pool, fake.jump_table, h.files_base as *uint8, h.files_length, &made);
     $if (result != PROGRAM_GOOD) { check(false, "the kernel refuses the program:", program_error_name(&made, result)); $ret; }
     $var: uint64 physical <- 0;
     check(space_user_page(made.root, made.entry, false, &physical) && !space_user_page(made.root, KERNEL_LOWEST, false, &physical) && !space_user_page(made.root, 0x100000, false, &physical), "what the program may reach", "");

@@ -2,8 +2,8 @@ $lang: 6;
 # the first kernel (built with --profile=kernel and kernel.ld). The loader enters kernel_start with interrupts off, in 64 bit mode, under
 # its page tables, with the address of the hand over record in rdi. There is no startup code (B9): the entry sets its own stack, the loader
 # has already zeroed what the file does not hold, and the image is linked at fixed addresses, so nothing is relocated. It switches the
-# vector and floating units off, checks the record, loads its own descriptor tables with a handler for every vector, prepares the system
-# call entry, sets up the interrupt pair and the timer, and, when the boot files hold a first program, gives it memory of its own and enters
+# vector and floating units off, checks the record, loads its own descriptor tables with a handler for every vector, switches on the
+# processor's protections against its own use of a program's pages where they are reported, prepares the system call entry, sets up the interrupt pair and the timer, and, when the boot files hold a first program, gives it memory of its own and enters
 # it at user level; the program's end is the end. It says how far it came on the serial port when the command line configures one. There is
 # no second program, scheduler or driver. None of it has ever run.
 $import: core/units;
@@ -17,6 +17,7 @@ $import: ../loader/tables;
 $import: descriptors;
 $import: faults;
 $import: serial;
+$import: protect;
 $import: calls;
 $import: memory;
 $import: program;
@@ -76,6 +77,14 @@ $fn: kernel_tables() -> void {
     gate_pointer.base <- &gate_table[0] as uint64;
     descriptors_activate(&segment_pointer as ptr, &gate_pointer as ptr);
 }
+$fn: kernel_protections() -> void {
+    $var: uint64 bits <- protect_ask();
+    protect_switch(bits);
+    $if ((bits & PROTECT_RUNNING) != 0) { kernel_say("kernel: the processor keeps the kernel from running a program's pages\x0D\x0A"); }
+    $else { kernel_say("kernel: the processor reports no protection against running a program's pages\x0D\x0A"); }
+    $if ((bits & PROTECT_ACCESS) != 0) { kernel_say("kernel: the processor keeps the kernel from reading a program's pages\x0D\x0A"); }
+    $else { kernel_say("kernel: the processor reports no protection against reading a program's pages\x0D\x0A"); }
+}
 $fn: kernel_system_call(uint64 number, uint64 first, uint64 second, uint64 third, uint64 fourth, uint64 fifth) -> int64 {
     $var: int64 result <- call_dispatch(&kernel_calls, number, first, second, third);
     # with one program and nothing to switch to, its end is the end
@@ -108,7 +117,7 @@ $fn: kernel_root() -> uint64 {
 $fn: kernel_first_program(*Handover h) -> void {
     $if (h.files_length == 0) { kernel_say("kernel: no first program\x0D\x0A"); $ret; }
     $if (!memory_pool(h, &kernel_pool)) { kernel_say("kernel: ERR_PROGRAM_NO_MEMORY\x0D\x0A"); $ret; }
-    $var: int64 result <- program_load(&kernel_pool, kernel_root(), h.files_base as *uint8, h.files_length, &first_program);
+    $var: int64 result <- program_from_archive(&kernel_pool, kernel_root(), h.files_base as *uint8, h.files_length, &first_program);
     $if (result != PROGRAM_GOOD) {
         kernel_say("kernel: ");
         kernel_say(program_error_name(&first_program, result));
@@ -135,6 +144,7 @@ $fn: kernel_main(uint64 record) -> void {
     kernel_say("vetra kernel: hand over record accepted\x0D\x0A");
     kernel_tables();
     kernel_say("vetra kernel: descriptor tables loaded\x0D\x0A");
+    kernel_protections();
     kernel_calls.output <- kernel_output;
     kernel_calls.root <- 0;
     system_install(kernel_system_call, &call_stack[0] as uint64 + STACK_BYTES as uint64, SELECTOR_KERNEL_CODE, SELECTOR_USER_BASE);

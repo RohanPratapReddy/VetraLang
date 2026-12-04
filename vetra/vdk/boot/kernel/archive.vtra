@@ -1,0 +1,158 @@
+$lang: 6;
+# the first kernel: the archive of the initial files (B8), in the cpio format "newc", which the usual host tool writes (cpio -o -H newc).
+# Each entry is a header of 110 characters ("070701" and thirteen numbers of eight hexadecimal digits), the name with a closing zero,
+# padding to a multiple of four, the content, and padding again; an entry named TRAILER!!! closes the archive, and only zeros follow it.
+# The loader has checked the signature over the whole archive; the reader trusts nothing in it all the same. It reads the whole archive
+# before it answers, so that an archive that is wrong anywhere gives nothing. Plain memory work, run by a hosted test.
+
+$const: int64 ARCHIVE_GOOD <- 0;
+$const: int64 ARCHIVE_CUT_SHORT <- 1;
+$const: int64 ARCHIVE_BAD_HEADER <- 2;
+$const: int64 ARCHIVE_BAD_NAME <- 3;
+$const: int64 ARCHIVE_BAD_PADDING <- 4;
+$const: int64 ARCHIVE_BAD_END <- 5;
+$const: int64 ARCHIVE_TOO_MANY <- 6;
+$const: int64 ARCHIVE_TWICE <- 7;
+$const: int64 ARCHIVE_NOT_A_FILE <- 8;
+$const: int64 ARCHIVE_NO_SUCH_FILE <- 9;
+
+$const: uint64 ARCHIVE_HEADER <- 110;
+# with the closing zero
+$const: uint64 ARCHIVE_NAME_LIMIT <- 256;
+$const: uint64 ARCHIVE_ENTRIES <- 1024;
+# the numbers of a header, in their order
+$const: uint64 ARCHIVE_MODE <- 1;
+$const: uint64 ARCHIVE_SIZE <- 6;
+$const: uint64 ARCHIVE_NAME_SIZE <- 11;
+$const: uint64 ARCHIVE_CHECK <- 12;
+$const: uint64 ARCHIVE_KIND <- 0xF000;
+$const: uint64 ARCHIVE_REGULAR <- 0x8000;
+
+# where the content of a file lies inside the archive
+$struct: ArchiveFile { uint64 offset; uint64 length; }
+$struct: ArchiveEntry {
+    Arr[uint64:13] numbers;
+    uint64 name;
+    # without the closing zero
+    uint64 name_length;
+    uint64 content;
+    uint64 next;
+}
+
+$fn: archive_error_name(int64 code) -> ptr {
+    $if (code == ARCHIVE_GOOD) { $ret "ARCHIVE_OK"; }
+    $if (code == ARCHIVE_CUT_SHORT) { $ret "ERR_ARCHIVE_CUT_SHORT"; }
+    $if (code == ARCHIVE_BAD_HEADER) { $ret "ERR_ARCHIVE_BAD_HEADER"; }
+    $if (code == ARCHIVE_BAD_NAME) { $ret "ERR_ARCHIVE_BAD_NAME"; }
+    $if (code == ARCHIVE_BAD_PADDING) { $ret "ERR_ARCHIVE_BAD_PADDING"; }
+    $if (code == ARCHIVE_BAD_END) { $ret "ERR_ARCHIVE_BAD_END"; }
+    $if (code == ARCHIVE_TOO_MANY) { $ret "ERR_ARCHIVE_TOO_MANY_FILES"; }
+    $if (code == ARCHIVE_TWICE) { $ret "ERR_ARCHIVE_NAME_TWICE"; }
+    $if (code == ARCHIVE_NOT_A_FILE) { $ret "ERR_ARCHIVE_NOT_A_FILE"; }
+    $ret "ERR_ARCHIVE_NO_SUCH_FILE";
+}
+# one number of eight hexadecimal digits
+$fn: archive_number(*uint8 data, uint64 at, *uint64 out) -> bool {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $var: uint8 c <- data[at + i];
+        $var: uint64 digit <- 0;
+        $if (c >= '0' && c <= '9') { digit <- (c - '0') as uint64; }
+        $elif (c >= 'a' && c <= 'f') { digit <- (c - 'a') as uint64 + 10; }
+        $elif (c >= 'A' && c <= 'F') { digit <- (c - 'A') as uint64 + 10; }
+        $else { $ret false; }
+        v <- v * 16 + digit;
+        i += 1;
+    }
+    *out <- v;
+    $ret true;
+}
+# the zeros from at up to the next multiple of four, which have to lie inside the archive
+$fn: archive_padding(*uint8 data, uint64 n, uint64 at, *uint64 next) -> int64 {
+    $var: uint64 end <- (at + 3) & ~(3 as uint64);
+    $if (end > n) { $ret ARCHIVE_CUT_SHORT; }
+    $while (at < end) {
+        $if (data[at] != 0) { $ret ARCHIVE_BAD_PADDING; }
+        at += 1;
+    }
+    *next <- end;
+    $ret ARCHIVE_GOOD;
+}
+# the entry that begins at at, a multiple of four no greater than n
+$fn: archive_entry(*uint8 data, uint64 n, uint64 at, *ArchiveEntry e) -> int64 {
+    $if (n - at < ARCHIVE_HEADER) { $ret ARCHIVE_CUT_SHORT; }
+    $var: ptr magic <- "070701";
+    $var: uint64 i <- 0;
+    $while (i < 6) {
+        $if (data[at + i] != load_u8(magic + i as int64)) { $ret ARCHIVE_BAD_HEADER; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < 13) {
+        $if (!archive_number(data, at + 6 + i * 8, &e.numbers[i])) { $ret ARCHIVE_BAD_HEADER; }
+        i += 1;
+    }
+    # this format carries no checksum
+    $if (e.numbers[ARCHIVE_CHECK] != 0) { $ret ARCHIVE_BAD_HEADER; }
+    $var: uint64 named <- e.numbers[ARCHIVE_NAME_SIZE];
+    $if (named < 2 || named > ARCHIVE_NAME_LIMIT) { $ret ARCHIVE_BAD_NAME; }
+    e.name <- at + ARCHIVE_HEADER;
+    e.name_length <- named - 1;
+    $if (named > n - e.name) { $ret ARCHIVE_CUT_SHORT; }
+    i <- 0;
+    $while (i < named) {
+        $if ((data[e.name + i] == 0) != (i == named - 1)) { $ret ARCHIVE_BAD_NAME; }
+        i += 1;
+    }
+    $var: int64 r <- archive_padding(data, n, e.name + named, &e.content);
+    $if (r != ARCHIVE_GOOD) { $ret r; }
+    $if (e.numbers[ARCHIVE_SIZE] > n - e.content) { $ret ARCHIVE_CUT_SHORT; }
+    $ret archive_padding(data, n, e.content + e.numbers[ARCHIVE_SIZE], &e.next);
+}
+$fn: archive_named(*uint8 data, *ArchiveEntry e, ptr name) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < e.name_length) {
+        $if (load_u8(name + i as int64) != data[e.name + i]) { $ret false; }
+        i += 1;
+    }
+    $ret load_u8(name + i as int64) == 0;
+}
+# finds the one regular file of this name in the archive of n bytes
+$fn: archive_find(*uint8 data, uint64 n, ptr name, *ArchiveFile out) -> int64 {
+    out.offset <- 0;
+    out.length <- 0;
+    $var: ArchiveEntry e;
+    $var: ArchiveFile found;
+    $var: uint64 finds <- 0;
+    $var: uint64 mode <- 0;
+    $var: uint64 files <- 0;
+    $var: uint64 at <- 0;
+    $while (true) {
+        $var: int64 r <- archive_entry(data, n, at, &e);
+        $if (r != ARCHIVE_GOOD) { $ret r; }
+        at <- e.next;
+        $if (archive_named(data, &e, "TRAILER!!!")) {
+            $if (e.numbers[ARCHIVE_SIZE] != 0) { $ret ARCHIVE_BAD_END; }
+            $break;
+        }
+        $if (files == ARCHIVE_ENTRIES) { $ret ARCHIVE_TOO_MANY; }
+        files += 1;
+        $if (archive_named(data, &e, name)) {
+            finds += 1;
+            mode <- e.numbers[ARCHIVE_MODE];
+            found.offset <- e.content;
+            found.length <- e.numbers[ARCHIVE_SIZE];
+        }
+    }
+    $while (at < n) {
+        $if (data[at] != 0) { $ret ARCHIVE_BAD_END; }
+        at += 1;
+    }
+    $if (finds == 0) { $ret ARCHIVE_NO_SUCH_FILE; }
+    $if (finds != 1) { $ret ARCHIVE_TWICE; }
+    $if ((mode & ARCHIVE_KIND) != ARCHIVE_REGULAR) { $ret ARCHIVE_NOT_A_FILE; }
+    out.offset <- found.offset;
+    out.length <- found.length;
+    $ret ARCHIVE_GOOD;
+}

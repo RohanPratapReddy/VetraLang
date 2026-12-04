@@ -1,9 +1,10 @@
 $lang: 6;
-# the first kernel: making the memory of the first program from its file, a 64 bit ELF executable linked into the user region (user/user.ld).
-# The loader has checked the file's signature together with the other boot files; the reader checks every field all the same. Plain memory
-# work, run by a hosted test.
+# the first kernel: making the memory of the first program, the file "init" of the initial archive (archive.vtra), a 64 bit ELF executable
+# linked into the user region (user/user.ld). The loader has checked the signature of the archive together with the other boot files; the
+# readers check every field all the same. Plain memory work, run by a hosted test.
 $import: ../loader/executable;
 $import: ../loader/tables;
+$import: archive;
 $import: space;
 
 $const: int64 PROGRAM_GOOD <- 0;
@@ -11,6 +12,7 @@ $const: int64 PROGRAM_BAD_FILE <- 1;
 $const: int64 PROGRAM_OUTSIDE_USER_SPACE <- 2;
 $const: int64 PROGRAM_NO_MEMORY <- 3;
 $const: int64 PROGRAM_SPACE_IN_USE <- 4;
+$const: int64 PROGRAM_BAD_ARCHIVE <- 5;
 # what is left free above the stack pointer a program starts with: no arguments, no settings and an empty auxiliary list, all zero
 $const: uint64 PROGRAM_STACK_HEAD <- 64;
 
@@ -18,7 +20,7 @@ $struct: UserProgram {
     uint64 root;
     uint64 entry;
     uint64 stack;
-    # the code of the reader when the file is bad
+    # the code of the reader when the file or the archive is bad
     int64 file_error;
 }
 
@@ -27,6 +29,7 @@ $fn: program_error_name(*UserProgram p, int64 code) -> ptr {
     $if (code == PROGRAM_BAD_FILE) { $ret image_error_name(p.file_error); }
     $if (code == PROGRAM_OUTSIDE_USER_SPACE) { $ret "ERR_PROGRAM_OUTSIDE_USER_SPACE"; }
     $if (code == PROGRAM_NO_MEMORY) { $ret "ERR_PROGRAM_NO_MEMORY"; }
+    $if (code == PROGRAM_BAD_ARCHIVE) { $ret archive_error_name(p.file_error); }
     $ret "ERR_PROGRAM_SPACE_IN_USE";
 }
 $fn: program_segment(*TablePool pool, uint64 root, *uint8 file, *Segment s) -> bool {
@@ -73,4 +76,14 @@ $fn: program_load(*TablePool pool, uint64 kernel_root, *uint8 file, uint64 n, *U
     p.entry <- image.entry;
     p.stack <- USER_HIGH - PROGRAM_STACK_HEAD;
     $ret PROGRAM_GOOD;
+}
+# the first program of the initial archive of n bytes
+$fn: program_from_archive(*TablePool pool, uint64 kernel_root, *uint8 data, uint64 n, *UserProgram p) -> int64 {
+    p.root <- 0;
+    p.entry <- 0;
+    p.stack <- 0;
+    $var: ArchiveFile found;
+    p.file_error <- archive_find(data, n, "init", &found);
+    $if (p.file_error != ARCHIVE_GOOD) { $ret PROGRAM_BAD_ARCHIVE; }
+    $ret program_load(pool, kernel_root, (data as uint64 + found.offset) as *uint8, found.length, p);
 }

@@ -2,7 +2,7 @@ $lang: 6;
 # status: 0
 # Makes the files of a trial boot, signed with a key that exists only while this program runs: its seed comes from the system's random
 # source and is written nowhere. With VETRA_BOOT_TRIAL naming a folder that holds a built kernel.elf and first.elf (the first user
-# program, signed as the initial files), it writes there the public key as
+# program, put into the initial archive as the file init and signed with it), it writes there the public key as
 # trusted_key.vtra (to be built into a throwaway copy of the loader) and three sets of boot files: good, changed (a kernel altered after
 # signing) and fault (signed, with a command line that asks the kernel for one breakpoint). The trial workflow uses it that way. Without
 # the setting it does the same in a folder of its own with a made up kernel and checks every set with the loader's own verification. Exit
@@ -11,6 +11,8 @@ $import: user;
 $import: ../run/parts/tools;
 $import: parts/sealed;
 $import: parts/image;
+$import: parts/archive_writer;
+$import: ../../../../../vetra/vdk/boot/kernel/archive;
 
 $var: TestSigner signer;
 $var: Arr[uint8:32] seed;
@@ -18,6 +20,7 @@ $var: Arr[uint8:1048576] kernel;
 $var: uint64 kernel_length;
 $var: Arr[uint8:524288] initial;
 $var: uint64 initial_length;
+$var: Arr[uint8:523264] program;
 $var: Arr[uint8:64] command;
 $var: Arr[uint8:4096] container;
 $var: Arr[uint8:1024] key_text;
@@ -113,6 +116,13 @@ $fn: set_check(ptr folder) -> int64 {
     $var: SealFacts facts;
     $ret seal_check_detached(&q, &facts);
 }
+# the initial archive with the program of n bytes as init
+$fn: pack(uint64 n) -> void {
+    $var: ArchiveWriter writer;
+    writer_start(&writer, &initial[0]);
+    writer_add(&writer, "init", 0x81ED, &program[0], n);
+    initial_length <- writer_end(&writer);
+}
 $fn: self_check() -> int64 {
     # a made up kernel of two pages
     image_make(&kernel[0]);
@@ -120,14 +130,18 @@ $fn: self_check() -> int64 {
     $var: uint64 i <- IMAGE_LENGTH;
     $while (i < kernel_length) { kernel[i] <- ((i * 3 + 7) & 255) as uint8; i += 1; }
     # a made up first program
-    initial_length <- 512;
     i <- 0;
-    $while (i < initial_length) { initial[i] <- ((i * 29 + 1) & 255) as uint8; i += 1; }
+    $while (i < 300) { program[i] <- ((i * 29 + 1) & 255) as uint8; i += 1; }
+    pack(300);
     folder_make("trial_self");
     $var: int64 r <- produce("trial_self");
     $if (r != 0) { $ret r; }
     $if (set_check("trial_self/good") != SEAL_GOOD || set_check("trial_self/fault") != SEAL_GOOD) { $ret 20; }
     $if (set_check("trial_self/changed") != SEAL_MANIFEST_MISMATCH) { $ret 21; }
+    # the initial files are an archive the kernel's reader takes
+    $var: ArchiveFile found;
+    $var: int64 packed <- file_read("trial_self/good/initial.bin");
+    $if (packed <= 0 || archive_find(file_bytes() as *uint8, packed as uint64, "init", &found) != ARCHIVE_GOOD || found.length != 300) { $ret 24; }
     $var: int64 n <- file_read("trial_self/trusted_key.vtra");
     $if (n <= 0 || !holds(file_bytes(), n, "loader_trusted_key <- [0x")) { $ret 22; }
     # two runs, two keys
@@ -145,9 +159,9 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     bytes_copy(&kernel[0] as ptr, file_bytes(), n);
     kernel_length <- n as uint64;
     n <- file_read(joined(folder, "/first.elf"));
-    $if (n <= 0 || n > 524288) { print_line("no first.elf in the trial folder"); $ret 2; }
-    bytes_copy(&initial[0] as ptr, file_bytes(), n);
-    initial_length <- n as uint64;
+    $if (n <= 0 || n > 523264) { print_line("no first.elf in the trial folder"); $ret 2; }
+    bytes_copy(&program[0] as ptr, file_bytes(), n);
+    pack(n as uint64);
     $var: int64 r <- produce(folder);
     $if (r != 0) { print_line("the trial files were not written"); }
     $ret r;

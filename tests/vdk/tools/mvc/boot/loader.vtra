@@ -5,6 +5,7 @@ $lang: 6;
 # function that records what it was given. No firmware and no emulator takes part. Exit status 0, or the number of the first wrong answer.
 $import: user;
 $import: parts/imitation;
+$import: parts/table_walk;
 $import: ../../../../../vetra/vdk/boot/loader/trusted_key;
 $import: ../../../../../vetra/vdk/boot/development/accept;
 $import: parts/image;
@@ -139,7 +140,15 @@ $fn: kernel_checks(*Handover h) -> int64 {
     $if (!translate(root, IMAGE_BASE + 0x4FFF) || found_physical != h.kernel_physical + 0x4FFF || (found_entry & 2) == 0 || (found_entry & no_execute) == 0) { $ret 23; }
     $if (translate(root, IMAGE_BASE + 0x5000) || translate(root, IMAGE_BASE - 4096)) { $ret 24; }
     # the first four GiB one to one
-    $if (!translate(root, fake.jump_record) || found_physical != fake.jump_record || !translate(root, 0xFFFFFFF8) || found_physical != 0xFFFFFFF8) { $ret 25; }
+    $if (!translate(root, fake.jump_record) || found_physical != fake.jump_record || (found_entry & 2) == 0 || (found_entry & no_execute) == 0) { $ret 25; }
+    $if (!translate(root, 0xFFFFFFF8) || found_physical != 0xFFFFFFF8 || (found_entry & 2) == 0 || (found_entry & no_execute) == 0) { $ret 15; }
+    # the kernel through its second address: nothing run, code and constants not written
+    $if (!translate(root, h.kernel_physical) || (found_entry & 2) != 0 || (found_entry & no_execute) == 0) { $ret 16; }
+    $if (!translate(root, h.kernel_physical + 0x1000) || (found_entry & 2) != 0 || !translate(root, h.kernel_physical + 0x4000) || (found_entry & 2) == 0 || (found_entry & no_execute) == 0) { $ret 17; }
+    # in the whole of the tables: nothing both written and run, nothing open to a program, and nothing run but the kernel's code and the code that switches
+    walk(root);
+    $if (walk_both != 0 || walk_user != 0) { $ret 18; }
+    $if (!walk_runs_only(IMAGE_BASE, 1, plan.jump as uint64, 256)) { $ret 19; }
     # above them what the map names and nothing else: one to one, written, not run
     $if (!translate(root, 0x100000000) || found_physical != 0x100000000 || (found_entry & 2) == 0 || (found_entry & no_execute) == 0) { $ret 26; }
     $if (!translate(root, 0x13FFFFFF8) || found_physical != 0x13FFFFFF8 || translate(root, 0x140000000)) { $ret 28; }
@@ -176,9 +185,9 @@ $fn: refusals() -> int64 {
     fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 8; boot();
     $if (!refused("ERR_SEAL_ROLLBACK")) { $ret 34; }
     fresh(); fake.counter_status <- EFI_GOOD; fake.counter_size <- 4; boot();
-    $if (!refused("ERR_SEAL_ROLLBACK")) { $ret 35; }
+    $if (!refused("ERR_LOADER_COUNTER_FOREIGN") || status != EFI_SECURITY_VIOLATION) { $ret 35; }
     fresh(); fake.counter_status <- EFI_GOOD; fake.counter_size <- 16; boot();
-    $if (!refused("ERR_SEAL_ROLLBACK")) { $ret 36; }
+    $if (!refused("ERR_LOADER_COUNTER_FOREIGN")) { $ret 36; }
     fresh(); fake.container_length <- 0; boot();
     $if (!refused("ERR_SEAL_CONTAINER_INVALID") || status != EFI_SECURITY_VIOLATION) { $ret 37; }
     fresh(); fake.container_length <- container_length - 1; boot();
@@ -356,14 +365,109 @@ $fn: development() -> int64 {
     $if (!refused("ERR_IMAGE_NOT_A_KERNEL")) { $ret 134; }
     $ret 0;
 }
+# the release counter is believed only as the loader writes it, and a release whose counter cannot be kept is not started
+$fn: release_counter() -> int64 {
+    # a variable with other rights than the loader's, one a running system could have written among them, whatever it holds
+    $var: Arr[uint32:8] rights <- [0, 1, 2, 7, 6, 0x23, 0x43, 0xFFFFFFFF];
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 1; fake.counter_attributes <- rights[i]; boot();
+        $if (!refused("ERR_LOADER_COUNTER_FOREIGN") || status != EFI_SECURITY_VIOLATION) { $ret 140; }
+        i += 1;
+    }
+    # every failing read but "not found": no variables at all, a device error, a refusal of the platform, anything else
+    $var: Arr[uint64:5] answers <- [0x8000000000000003, 0x8000000000000007, 0x800000000000001A, 0x8000000000000001, 0x8000000000000002];
+    i <- 0;
+    $while (i < 5) {
+        fresh(); fake.counter_status <- answers[i]; boot();
+        $if (!refused("ERR_LOADER_COUNTER_UNREADABLE") || status != EFI_SECURITY_VIOLATION) { $ret 141; }
+        i += 1;
+    }
+    # the first release of a machine: no variable yet, then one with the loader's rights
+    fresh(); boot();
+    $if (status != EFI_GOOD || fake.jumps != 1 || fake.stores != 1 || fake.stored != 7 || fake.store_attributes != 3) { $ret 142; }
+    # a newer release and a store that fails: nothing is started and the firmware is not left
+    fresh(); fake.store_status <- 0x8000000000000009; boot();
+    $if (!refused("ERR_LOADER_COUNTER_NOT_STORED") || status != EFI_SECURITY_VIOLATION) { $ret 143; }
+    fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 3; fake.store_status <- 0x8000000000000008; boot();
+    $if (!refused("ERR_LOADER_COUNTER_NOT_STORED")) { $ret 144; }
+    # a firmware that says it stored and did not
+    fresh(); fake.store_lost <- true; boot();
+    $if (status != EFI_SECURITY_VIOLATION || fake.jumps != 0 || fake.left != 0 || !shown("ERR_LOADER_COUNTER_NOT_STORED")) { $ret 145; }
+    fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 3; fake.store_lost <- true; boot();
+    $if (status != EFI_SECURITY_VIOLATION || fake.jumps != 0 || fake.left != 0 || !shown("ERR_LOADER_COUNTER_NOT_STORED")) { $ret 146; }
+    $ret 0;
+}
+$var: Arr[uint8:98 * 4096] table_space;
+$var: Executable made;
+$fn: segment_set(uint64 n, uint64 address, uint64 length, uint32 permissions) -> void {
+    made.segments[n].address <- address;
+    made.segments[n].length <- length;
+    made.segments[n].permissions <- permissions;
+}
+# tables for a kernel at physical entered from jump, from a pool of the size the loader reckons with, or one page less than they took
+$fn: build_made(uint64 physical, uint64 jump, uint64 pages) -> uint64 {
+    $var: TablePool pool;
+    pool.base <- (&table_space[0] as uint64 + 4095) & ~(4095 as uint64);
+    pool.pages <- pages;
+    pool.used <- 0;
+    $var: uint64 root <- tables_build(&pool, &made, physical, jump, 256);
+    table_pages_used <- pool.used;
+    $ret root;
+}
+$var: uint64 table_pages_used;
+# the rights of the tables themselves, for kernels and switching code at awkward places
+$fn: table_rights() -> int64 {
+    made.low <- IMAGE_BASE;
+    made.count <- 3;
+    segment_set(0, IMAGE_BASE, 0x2800, 5);
+    segment_set(1, IMAGE_BASE + 0x4000, 0x10, 4);
+    segment_set(2, IMAGE_BASE + 0x5000, 0x1800, 6);
+    made.high <- IMAGE_BASE + 0x7000;
+    # the kernel and the switching code both across a border of 2 MiB
+    $var: uint64 physical <- 0x1FE000;
+    $var: uint64 jump <- 0x5FFFF0;
+    $var: uint64 root <- build_made(physical, jump, TABLE_PAGES + tables_split_pages(0x7000));
+    $if (root == 0) { $ret 150; }
+    walk(root);
+    $if (walk_both != 0 || walk_user != 0 || !walk_runs_only(IMAGE_BASE, 3, jump, 256)) { $ret 151; }
+    # the switching code: run, not written
+    $if (!translate(root, jump) || found_physical != jump || (found_entry & 2) != 0 || !translate(root, jump + 255) || (found_entry & 2) != 0) { $ret 152; }
+    # the kernel through its second address: code, the gap, constants not written; data written; nothing run
+    $var: Arr[uint64:7] written <- [0, 0, 0, 0, 0, 2, 2];
+    $var: uint64 i <- 0;
+    $while (i < 7) {
+        $if (!translate(root, physical + i * 4096) || found_physical != physical + i * 4096 || (found_entry & 2) != written[i] || (found_entry & 0x8000000000000000) == 0) { $ret 153; }
+        i += 1;
+    }
+    # around it, and far from it: written, not run
+    $var: Arr[uint64:6] around <- [0, 0x1FD000, 0x205000, 0x5FE000, 0x601000, 0xFFFFF000];
+    i <- 0;
+    $while (i < 6) {
+        $if (!translate(root, around[i]) || found_physical != around[i] || (found_entry & 2) == 0 || (found_entry & 0x8000000000000000) == 0) { $ret 154; }
+        i += 1;
+    }
+    $var: uint64 used <- table_pages_used;
+    $if (build_made(physical, jump, used) == 0 || build_made(physical, jump, used - 1) != 0) { $ret 155; }
+    # the largest kernel, badly placed, stays inside what the loader reckons with
+    made.count <- 1;
+    segment_set(0, IMAGE_BASE, KERNEL_SPAN_LIMIT, 5);
+    made.high <- IMAGE_BASE + KERNEL_SPAN_LIMIT;
+    root <- build_made(0x1FF000, 0x7FFFFF0, TABLE_PAGES + tables_split_pages(KERNEL_SPAN_LIMIT));
+    $if (root == 0) { $ret 156; }
+    walk(root);
+    $if (walk_both != 0 || walk_user != 0 || walk_run_count != KERNEL_SPAN_LIMIT // 4096 + 2) { $ret 157; }
+    $ret 0;
+}
 $fn: allowed() -> int64 {
     # the map changed once between asking and leaving
     fresh(); fake.exit_failures <- 1; boot();
     $if (status != EFI_GOOD || fake.jumps != 1 || fake.exit_calls != 2) { $ret 50; }
     fresh(); fake.random_present <- false; boot();
     $if (status != EFI_GOOD || fake.jumps != 1 || !shown("no entropy from the firmware") || (fake.jump_record as *Handover).entropy_present != 0 || (fake.jump_record as *Handover).entropy[5] != 0) { $ret 51; }
-    fresh(); fake.counter_status <- EFI_UNSUPPORTED; boot();
-    $if (status != EFI_GOOD || fake.jumps != 1 || fake.stores != 0 || !shown("rollback: no storage, not checked")) { $ret 52; }
+    # nothing to store when the stored counter is the release's own: a store that would fail is not asked
+    fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 7; fake.store_status <- EFI_UNSUPPORTED; boot();
+    $if (status != EFI_GOOD || fake.jumps != 1 || fake.stores != 0) { $ret 52; }
     fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 7; fake.secure_state <- 1; boot();
     $if (status != EFI_GOOD || fake.jumps != 1 || fake.stores != 0 || !shown("platform secure boot: on")) { $ret 53; }
     fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 3; fake.secure_state <- 2; boot();
@@ -390,6 +494,8 @@ $fn: main() -> int32 {
     $if (r == 0) { r <- good_boot(); }
     $if (r == 0) { r <- refusals(); }
     $if (r == 0) { r <- allowed(); }
+    $if (r == 0) { r <- release_counter(); }
+    $if (r == 0) { r <- table_rights(); }
     $if (r == 0) { r <- further_files(); }
     $if (r == 0) { r <- frame_buffers(); }
     $if (r == 0) { r <- high_memory(); }

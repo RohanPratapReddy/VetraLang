@@ -21,6 +21,10 @@ $struct: Imitation {
     uint64 counter_status;
     uint64 counter_size;
     uint64 counter;
+    uint32 counter_attributes;
+    # storing the counter: the status answered, and a firmware that says yes and keeps nothing
+    uint64 store_status;
+    bool store_lost;
     bool random_present;
     *uint8 kernel;
     uint64 kernel_length;
@@ -252,15 +256,23 @@ $fn: fake_get(*uint16 name, ptr guid, *uint32 attributes, *uint64 size, ptr into
     $if (*size < fake.counter_size) { *size <- fake.counter_size; $ret EFI_BUFFER_TOO_SMALL; }
     store_u64(into, fake.counter);
     *size <- fake.counter_size;
+    *attributes <- fake.counter_attributes;
     $ret EFI_GOOD;
 }
 @abi("win64")
 $fn: fake_set(*uint16 name, ptr guid, uint32 attributes, uint64 size, ptr from) -> uint64 {
     late();
     $if (!wide_is(name, "VetraReleaseCounter") || size != 8) { $ret EFI_LOAD_ERROR; }
+    $if (fake.store_status != EFI_GOOD) { $ret fake.store_status; }
     fake.stored <- load_u64(from);
     fake.stores <- fake.stores + 1;
     fake.store_attributes <- attributes;
+    $if (!fake.store_lost) {
+        fake.counter_status <- EFI_GOOD;
+        fake.counter <- fake.stored;
+        fake.counter_size <- 8;
+        fake.counter_attributes <- attributes;
+    }
     $ret EFI_GOOD;
 }
 $fn: fake_jump(uint64 table, uint64 entry, uint64 record) -> void {
@@ -279,6 +291,9 @@ $fn: imitation_start(*uint8 kernel, uint64 kernel_length, *uint8 container, uint
     fake.counter_status <- EFI_NOT_FOUND;
     fake.counter_size <- 8;
     fake.counter <- 0;
+    fake.counter_attributes <- 3;
+    fake.store_status <- EFI_GOOD;
+    fake.store_lost <- false;
     fake.random_present <- true;
     fake.kernel <- kernel;
     fake.kernel_length <- kernel_length;
