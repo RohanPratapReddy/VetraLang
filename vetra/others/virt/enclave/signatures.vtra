@@ -1,0 +1,113 @@
+$lang: 6;
+# signatures.vtra : the ECDSA signatures inside evidence, checked against a key the caller already holds: the provisioning certification key of an Intel platform
+# (P-256) or the chip endorsement key of an AMD one (P-384), as bare points. NOTHING HERE ESTABLISHES TRUST: the key is taken as given, no certificate chain,
+# revocation list, security version or quoting enclave identity is examined, and AttestationClient_verify_evidence goes on refusing. Verification is that of the
+# system libraries; every input is public.
+$import: ./errors;
+$import: ./evidence;
+$import: ../common/bytes;
+$import: ../../../vdk/vre/vlib/_base/crypto/hash/digest/sha256;
+$import: ../../../vdk/vre/vlib/_base/crypto/hash/digest/sha512;
+$import: ../../../vdk/vre/vlib/stdlib/crypto/primitives/curve/nist;
+
+$const: uint64 ENCLAVE_CERT_TYPE_QE_REPORT <- 6;
+$const: uint64 ENCLAVE_MAX_QUOTE_BYTES <- 1048576;
+
+$fn: signature_refusal(at: uint64) -> Result[bool, EnclaveFault] {
+    $ret Result[bool, EnclaveFault]::Err(enclave_fault(EnclaveError::ERR_ENCLAVE_QUOTE_SIGNATURE_INVALID, at));
+}
+
+$fn: signature_sha256(data: &$list[uint8]) -> $list[uint8] {
+    $var: Arr[uint8:32] out;
+    hash_sha256_digest(data[0:data.len()], out[0:32]);
+    $var: $list[uint8] d <- [];
+    $var: uint64 i <- 0;
+    $while (i < 32) { d.push(out[i]); i <- i + 1; }
+    $ret d;
+}
+
+# a P-256 signature (r then s, big endian) of the SHA-256 of `message` under the point X || Y
+$fn: signature_p256(key: &$list[uint8], message: &$list[uint8], signature: &$list[uint8]) -> bool {
+    $if (key.len() != 64 || signature.len() != 64) { $ret false; }
+    $var: $list[uint8] d <- signature_sha256(message);
+    $ret ecdsa_p256_verify(key[0:64], d[0:32], signature[0:64]) == 0;
+}
+
+# the quoting enclave's report, its signature by the platform key, and what it says about the attestation key: report data = SHA-256(key || authentication data)
+# followed by zeros. `at` is where the report starts in the signature data; the answer is the offset after the authentication data.
+$fn: signature_qe_report(data: &$list[uint8], at: uint64, attestation_key: &$list[uint8], platform_key: &$list[uint8]) -> Result[uint64, EnclaveFault] {
+    $var: Result[uint64, EnclaveFault] bad <- Result[uint64, EnclaveFault]::Err(enclave_fault(EnclaveError::ERR_ENCLAVE_QUOTE_SIGNATURE_INVALID, at));
+    $if (!virt_fits(data.len(), at, SGX_REPORT_BODY_BYTES + 64 + 2)) { $ret bad; }
+    $var: $list[uint8] report <- virt_slice_copy(data, at, SGX_REPORT_BODY_BYTES);
+    $var: $list[uint8] signature <- virt_slice_copy(data, at + SGX_REPORT_BODY_BYTES, 64);
+    $if (!signature_p256(platform_key, &report, &signature)) { $ret bad; }
+    $var: uint64 auth_at <- at + SGX_REPORT_BODY_BYTES + 64;
+    $var: uint64 n <- virt_get_le(data, auth_at, 2);
+    $if (!virt_fits(data.len(), auth_at + 2, n)) { $ret bad; }
+    $var: $list[uint8] bound <- attestation_key.clone();
+    $var: uint64 i <- 0;
+    $while (i < n) { bound.push(data[auth_at + 2 + i]); i <- i + 1; }
+    $var: $list[uint8] want <- signature_sha256(&bound);
+    i <- 0;
+    $while (i < 64) {
+        $var: uint8 w <- 0;
+        $if (i < 32) { w <- want[i]; }
+        $if (report[320 + i] != w) { $ret bad; }
+        i <- i + 1;
+    }
+    $ret Result[uint64, EnclaveFault]::Ok(auth_at + 2 + n);
+}
+
+# a type, a 32 bit size and exactly the rest
+$fn: signature_certification(data: &$list[uint8], at: uint64) -> Option[uint64] {
+    $if (!virt_fits(data.len(), at, 6)) { $ret Option[uint64]::None; }
+    $if (virt_get_le(data, at + 2, 4) != data.len() - at - 6) { $ret Option[uint64]::None; }
+    $ret Option[uint64]::Some(virt_get_le(data, at, 2));
+}
+
+# an SGX version 3 or TDX version 4 quote: the attestation key signed header and report body, the platform key signed the quoting enclave's report, and that
+# report names the attestation key. Only ECDSA with P-256 attestation keys (type 2).
+$fn: enclave_check_intel_signatures(raw: &$list[uint8], platform_key: &$list[uint8]) -> Result[bool, EnclaveFault] {
+    $if (raw.len() > ENCLAVE_MAX_QUOTE_BYTES || raw.len() < ENCLAVE_QUOTE_HEADER_BYTES) { $ret signature_refusal(0); }
+    $var: bool tdx <- virt_get_le(raw, 0, 2) == 4;
+    $var: Result[AttestationQuote, EnclaveFault] parsed <- enclave_parse_sgx_quote(raw);
+    $if (tdx) { parsed <- enclave_parse_tdx_quote(raw); }
+    $var: AttestationQuote q <- parsed?;
+    $if (virt_get_le(raw, 2, 2) != 2 || q.signature.len() < 128) { $ret signature_refusal(2); }
+    $var: $list[uint8] quote_signature <- virt_slice_copy(&q.signature, 0, 64);
+    $var: $list[uint8] attestation_key <- virt_slice_copy(&q.signature, 64, 64);
+    $if (!signature_p256(&attestation_key, &q.signed_bytes, &quote_signature)) { $ret signature_refusal(ENCLAVE_QUOTE_HEADER_BYTES); }
+    $var: $list[uint8] rest <- virt_slice_copy(&q.signature, 128, q.signature.len() - 128);
+    $if (tdx) {
+        # the report, its signature and the rest are one certification data entry of type 6
+        $var: Option[uint64] kind <- signature_certification(&rest, 0);
+        $if (kind.is_none()) { $ret signature_refusal(128); }
+        $if (kind.unwrap() != ENCLAVE_CERT_TYPE_QE_REPORT) { $ret signature_refusal(128); }
+        $var: $list[uint8] inner <- virt_slice_copy(&rest, 6, rest.len() - 6);
+        rest <- inner;
+    }
+    $var: uint64 after <- signature_qe_report(&rest, 0, &attestation_key, platform_key)?;
+    # the certificates that would vouch for the platform key follow; they are measured, not judged
+    $if (signature_certification(&rest, after).is_none()) { $ret signature_refusal(after); }
+    $ret Result[bool, EnclaveFault]::Ok(true);
+}
+
+# 48 bytes big endian out of a 72 byte little endian field whose upper bytes are zero
+$fn: signature_snp_number(field: &$list[uint8], at: uint64, out: &mut $list[uint8]) -> bool {
+    $var: uint64 i <- 48;
+    $while (i < 72) { $if (field[at + i] != 0) { $ret false; } i <- i + 1; }
+    i <- 48;
+    $while (i > 0) { i <- i - 1; out.push(field[at + i]); }
+    $ret true;
+}
+
+# an AMD SEV-SNP report signed with ECDSA P-384 over its first 0x2A0 bytes
+$fn: enclave_check_snp_signature(raw: &$list[uint8], chip_key: &$list[uint8]) -> Result[bool, EnclaveFault] {
+    $var: AttestationQuote q <- enclave_parse_snp_report(raw)?;
+    $var: $list[uint8] signature <- [];
+    $if (chip_key.len() != 96 || !signature_snp_number(&q.signature, 0, &mut signature) || !signature_snp_number(&q.signature, 72, &mut signature)) { $ret signature_refusal(0x2A0); }
+    $var: Arr[uint8:48] d;
+    hash_sha384_digest(q.signed_bytes[0:q.signed_bytes.len()], d[0:48]);
+    $if (ecdsa_p384_verify(chip_key[0:96], d[0:48], signature[0:96]) != 0) { $ret signature_refusal(0x2A0); }
+    $ret Result[bool, EnclaveFault]::Ok(true);
+}
