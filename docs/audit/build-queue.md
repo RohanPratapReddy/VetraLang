@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
-| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
+| translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,16 +18,16 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 4 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
-| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 8 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list: emit the row kernels into `vlib` (folder now free) and regenerate the old kernels with one argument layout per row |
-| 10 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 11 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 4 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 7 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list: emit the row kernels into `vlib` (folder now free) and regenerate the old kernels with one argument layout per row |
+| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 10 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 11 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -176,7 +176,7 @@ Done: probes in firmware and kernel code only by `--stack-probe`, `--gc-sections
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed. The hybrid ML-KEM exchange has a round trip test only (its parts match openssl); FROST has no RFC 9591 vector run.
 
-### X: translation (`translational-lowering.md`)
+### X: translation (running; `translational-lowering.md`)
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
@@ -194,7 +194,8 @@ Done: probes in firmware and kernel code only by `--stack-probe`, `--gc-sections
 - TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
 - Pass 2 (5ff4dc20b): VF-14 fixed in `vpackage`; VF-13 scopes and opt-in signed index added. Open: unchecked without an index key, no snapshot expiry, `vetra pkg` does not forward `snapshot/yank/unyank/search/info`; old Python checks under `tests/` need porting to Vetra.
 
-### R: runtime environment (running; `runtime-environment.md`)
+### R: runtime environment (`runtime-environment.md`)
+- Later pass of 2026-12-04: `integrity/digest.vtra` adjusted and re-checked; 18 runtime tests reported passing; nothing persisted depends on table order. Older "Library faults" and 3.7 GB lines below are stale. Open: registry collisions (compiler), items waiting on the VM and sealing.
 - Pass of 2026-12-04 (later): 18 runtime tests reported passing on a committed export; registry assembly memory 3.5 GB to 0.24 GB. Re-check `vre/integrity/digest.vtra` after the system libraries hash changes land. `vdk/lookups/errors.vrg` is behind the tree (engines and lookups item). `vre` already reads `conf/policy/seal.yml` under the runtime home (bears on VF-35).
 - Pass of 2026-12-03: distribution units compiled, tested and committed (the older bullet asking for it is done), signer finding closed, registry updated for the compiler move rules; 18 runtime tests reported passing. Open: items waiting on the virtual machine and on sealing; error registry assembly (duplicate names and codes); `vulnerability-fixes.md` VF-18 remark and VF-01 row are stale (vulnerability item).
 - Waits on the virtual machine: run and dry run, image and `.vlib` verification, boot image, instances, agent interface, conformance levels, non-Vetra hosting and value marshalling.
