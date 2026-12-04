@@ -1273,7 +1273,7 @@ $impl: HppcIntObjectHashMap[V] {
             $var: Option[V] old <- $cslf.zero_val;
             $if (!$cslf.has_zero_key) { $cslf.count_len <- $cslf.count_len + 1; }
             $cslf.has_zero_key <- true;
-            $cslf.zero_val <- Option::Some(v);
+            $cslf.zero_val <- Option[V]::Some(v);
             $ret old;
         }
         $var: uint64 mask <- $cslf.keys.len() - 1;
@@ -1282,14 +1282,14 @@ $impl: HppcIntObjectHashMap[V] {
         $while (step < $cslf.keys.len()) {
             $if (!$cslf.used[slot]) {
                 $cslf.keys[slot] <- k;
-                $cslf.vals[slot] <- Option::Some(v);
+                $cslf.vals[slot] <- Option[V]::Some(v);
                 $cslf.used[slot] <- true;
                 $cslf.count_len <- $cslf.count_len + 1;
                 $ret Option[V]::None;
             }
             $if ($cslf.keys[slot] == k) {
                 $var: Option[V] old <- $cslf.vals[slot];
-                $cslf.vals[slot] <- Option::Some(v);
+                $cslf.vals[slot] <- Option[V]::Some(v);
                 $ret old;
             }
             slot <- (slot + 1) & mask;
