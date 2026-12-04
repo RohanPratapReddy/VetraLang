@@ -72,16 +72,17 @@ $struct:IpcHandler {
     uint64 used;
     Arr[uint8:96] name;
     uint64 name_len;
-    $fn(&uint8, &ControlRequest, &ControlResponse, &[uint8]) -> int64 run;
-    &uint8 context;
+    $fn(&uint8, &ControlRequest, &mut ControlResponse, &mut [uint8]) -> int64 run;
+    ptr context;
 }
 
+# the validator and the handler contexts are held as addresses: the caller keeps what they name alive as long as the broker
 $struct:MultiLaneIpcBroker {
     Arr[uint8:100] directory;
     uint64 directory_len;
     Arr[IpcLane:16] lanes;
     Arr[IpcHandler:64] handlers;
-    &TicketValidator validator;
+    ptr validator;
     bool has_validator;
 }
 
@@ -129,7 +130,7 @@ $fn:"MultiLaneIpcBroker_new"(&MultiLaneIpcBroker b, &[uint8] socket_directory) -
 }
 
 $fn:"MultiLaneIpcBroker_set_validator"(&MultiLaneIpcBroker b, &TicketValidator v) {
-    b.validator <- v;
+    b.validator <- v as ptr;
     b.has_validator <- true;
     $ret;
 }
@@ -298,7 +299,7 @@ $fn:"MultiLaneIpcBroker_lane_stats"(&MultiLaneIpcBroker b, &[uint8] name, &LaneS
     $ret true;
 }
 
-$fn:"MultiLaneIpcBroker_register_handler"(&MultiLaneIpcBroker b, &[uint8] operation, $fn(&uint8, &ControlRequest, &ControlResponse, &[uint8]) -> int64 run, &uint8 context) -> int64 {
+$fn:"MultiLaneIpcBroker_register_handler"(&MultiLaneIpcBroker b, &[uint8] operation, $fn(&uint8, &ControlRequest, &mut ControlResponse, &mut [uint8]) -> int64 run, &uint8 context) -> int64 {
     $var: uint64 i <- 0;
     $var: uint64 slot <- IPC_HANDLERS;
     $if (operation.len == 0 || operation.len > 96) { $ret IPC_E_INVALID_CONFIG; }
@@ -310,7 +311,7 @@ $fn:"MultiLaneIpcBroker_register_handler"(&MultiLaneIpcBroker b, &[uint8] operat
     $if (slot == IPC_HANDLERS) { $ret IPC_E_BACKPRESSURE_FULL; }
     b.handlers[slot].name_len <- ipc_copy(b.handlers[slot].name[0:96], 0, operation);
     b.handlers[slot].run <- run;
-    b.handlers[slot].context <- context;
+    b.handlers[slot].context <- context as ptr;
     b.handlers[slot].used <- 1;
     $ret 0;
 }
@@ -395,7 +396,7 @@ $fn:"ipc_check_ticket"(&MultiLaneIpcBroker b, &[uint8] body, &PeerIdentity peer,
     $var: ControlRequest request;
     $var: uint64 n <- 0;
     $var: int64 r <- 0;
-    $var: &TicketValidator v <- b.validator;
+    $var: &TicketValidator v <- b.validator as &TicketValidator;
     $if (body.len < 2) { $ret IPC_E_TICKET_SIGNATURE_INVALID; }
     n <- ipc_get_u16(body, 0);
     $if (2 + n > body.len || ipc_ticket_decode(body[2:2 + n], &ticket) != n as int64) { $ret IPC_E_TICKET_SIGNATURE_INVALID; }
@@ -488,7 +489,7 @@ $fn:"MultiLaneIpcBroker_serve_one"(&MultiLaneIpcBroker b, &[uint8] lane_name, &I
     reply.payload <- x.response[0:0];
     limit <- sync_deadline(ext.deadline_ms as uint64 * 1000000);
     lane.stats.inflight <- 1;
-    r <- b.handlers[i].run(b.handlers[i].context, &request, &reply, x.response);
+    $unsafe { r <- b.handlers[i].run(b.handlers[i].context as &uint8, &request, &mut reply, x.response); }
     lane.stats.inflight <- 0;
     $if (ext.frame_type == FrameType::Event as uint8) { $ret ext.frame_type as int64; }
     $if (r < 0) { r <- ipc_reply_status(lane, c, &ext, header.sequence_number, 500, "handler failed", x, deadline); }
