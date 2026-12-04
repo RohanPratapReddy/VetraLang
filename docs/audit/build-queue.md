@@ -159,6 +159,11 @@ Scope rule applied to what was built (second pass): `kernel/shutdown` and the su
 - Each group gets a `vpi.vtra`; modules stay nested (`$vre::settings::config`).
 - About 285 import lines (197 under `vetra/`, 88 in `tests/`), `vetra/vdk/tools/vcmd/build_front.sh`, two test scripts and the pages naming these paths. `git mv`, Write and Edit only; compile every moved module and runtime test; the move is one commit; untracked tests stay uncommitted.
 
+### Open after the system libraries pass (2026-12-04)
+
+- Recompile `vetra/others/virt/enclave/chains.vtra` against the stricter certificate checks of VF-42 (virtualization pass).
+- `_base`: `mem`, `os`, `sys`, `diag` pointer style rewrite; `container/byte`; `uda`, `pipe`, `re` imports. System libraries goes to the end of the queue.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
@@ -322,6 +327,7 @@ Scope rule applied to what was built (second pass): `kernel/shutdown` and the su
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- Integer `/`, stage two: after the compiler's stage one (c88184eeb), `vlib`, engines, lookups, translational, `mvc` sources, `vcmd`, development tools, runtime programs and `others/virt` still need migrating (`compl --lib --check --integer-slash` lists places) before `/` can give a float.
 - `mvc`: the user profile accepts `-T` (the profile table refuses it; the removed first user program used it) and a user program can import port and interrupt instructions. Recommended: allow `-T` and say so in the table; refuse port and interrupt instructions in the user profile.
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do. The owner described booting on 2026-12-04 (reset vector, firmware, bootloader, kernel, userspace); a design page for that chain, with recommendations and the role of `__boot__`, is with the running `mvc` pass.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
