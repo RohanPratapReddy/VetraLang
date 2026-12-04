@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
-| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
+| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,16 +18,16 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 5 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 9 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list: emit the row kernels into `vlib` (folder now free) and regenerate the old kernels with one argument layout per row |
-| 11 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 2 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 4 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 8 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list: emit the row kernels into `vlib` (folder now free) and regenerate the old kernels with one argument layout per row |
+| 10 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 11 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -156,7 +156,7 @@ Done: `@abi("win64")`, `--format=efi`, `--format=binary` (`minimal-systems-compi
 - Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 
-### Y: system libraries (running; pass ended 2026-12-04; resume list at the top of `system.vcf`)
+### Y: system libraries (pass ended 2026-12-04; resume list at the top of `system.vcf`)
 - Later pass of 2026-12-04 (5dec705cd, fb5e234f8, 9f6cc6575, bee6b4fa7): the 56,333 folder-only ledger rewrites are reverted (ledger still uncommitted); the SipHash rounds of `_base/crypto` no longer trap in development builds; certificates and revocation lists verify with ECDSA P-256 and P-384 and RSA 2048 to 4096 bits, PKCS#1 v1.5 or PSS (`x509_verify_issued`, `x509_crl_verify_issued`, `x509_chain_verify`; chains of the AMD and Intel shapes made with openssl pass), so virtualization can build quote chain checks (vendor roots, collateral and real quotes are not covered, and the TLS leaf stays Ed25519); modular add and subtract wipe their temporaries.
 - Pass of 2026-12-04 (213db27c5, b71f02bb2): directly written `&T` parameters of `_base/crypto` and `stdlib/crypto` are `&mut T`; text is a hash key; SHA-2 finishes, HKDF, PBKDF2, the stdlib field product and the Edwards group operations wipe their states; `ed25519_verify_strict` refuses a small order key or `R` (`ed25519_verify` is unchanged; the sealing port can call the strict form); the four generated tests were rewritten with the file tools; the `algorithm`, `encoding` and `vetra_net` facades compile. 213db27c5 also took two half edited `stdlib/db/orm` error files of the service libraries pass by mistake.
 - VF-10: the X25519 and Ed25519 ladder bits of `_base/crypto` are `$secret`; the release code of the swap has one conditional branch, on the loop counter. The field arithmetic is not `$const_time`; no timing measurement.
@@ -188,7 +188,7 @@ Done: `@abi("win64")`, `--format=efi`, `--format=binary` (`minimal-systems-compi
 - TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
 - Pass 2 (5ff4dc20b): VF-14 fixed in `vpackage`; VF-13 scopes and opt-in signed index added. Open: unchecked without an index key, no snapshot expiry, `vetra pkg` does not forward `snapshot/yank/unyank/search/info`; old Python checks under `tests/` need porting to Vetra.
 
-### R: runtime environment (`runtime-environment.md`)
+### R: runtime environment (running; `runtime-environment.md`)
 - Pass of 2026-12-04 (later): 18 runtime tests reported passing on a committed export; registry assembly memory 3.5 GB to 0.24 GB. Re-check `vre/integrity/digest.vtra` after the system libraries hash changes land. `vdk/lookups/errors.vrg` is behind the tree (engines and lookups item). `vre` already reads `conf/policy/seal.yml` under the runtime home (bears on VF-35).
 - Pass of 2026-12-03: distribution units compiled, tested and committed (the older bullet asking for it is done), signer finding closed, registry updated for the compiler move rules; 18 runtime tests reported passing. Open: items waiting on the virtual machine and on sealing; error registry assembly (duplicate names and codes); `vulnerability-fixes.md` VF-18 remark and VF-01 row are stale (vulnerability item).
 - Waits on the virtual machine: run and dry run, image and `.vlib` verification, boot image, instances, agent interface, conformance levels, non-Vetra hosting and value marshalling.
@@ -265,7 +265,7 @@ Done: `@abi("win64")`, `--format=efi`, `--format=binary` (`minimal-systems-compi
 - Math: the old generated kernels number arguments differently from the listed order (155 rows) and use different variables in the two cells (255 rows); regenerate them in one layout per row, with the list free files (engines and lookups).
 - `mvc`: `--float=scalar` is accepted in the user profile only (`mvc`).
 - WebAssembly: one `deterministic` switch stays for clocks and random bytes. The other choices the passes made and marked as theirs (`mvc` types, runtime release layout, virtualization) stand.
-- Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (system libraries pass).
+- Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do. The owner described booting on 2026-12-04 (reset vector, firmware, bootloader, kernel, userspace); a design page for that chain, with recommendations and the role of `__boot__`, is with the running `mvc` pass.
