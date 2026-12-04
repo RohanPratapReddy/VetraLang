@@ -74,7 +74,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - 11 `docs/std/math` documents still largely unbuilt; 187 `calculus/grad` uses of `MATH_HUGE_F64` (grad is not regenerated); math self test case 10. The owner's math questions are untouched.
 
 ### `mvc`
-- Narrow pass of 2026-12-04 (74d42aaaa): `mvc` has no unblocked work in this queue or in `minimal-systems-compiler.md`. What is left there needs the owner (user library for ARM64 and RISC-V, `$bypass` manifest, structures by value, engine gaps, the loader's key), the hosting site (the `cross` job, `boot trial`), an emulator or hardware.
+- Narrow pass of 2026-12-04 (74d42aaaa): `mvc` has no unblocked work in this queue or in `minimal-systems-compiler.md`. What is left there needs the owner (user library for ARM64 and RISC-V, `$bypass` manifest, structures by value, engine gaps), the hosting site (the `cross` job), an emulator or hardware.
 - VP-MVC-02 to VP-MVC-04 checked and fixed (01bbb6961; `minimal-systems-compiler.md`, "Tags, source limits and profiles"); VF-41 and VF-43 recorded as fixed in `vulnerability-fixes.md`.
 - VP-MVC-05 met on x86-64 (b0a5000fd) and the compile time that grew with the square of the locals, parameters, fields or match arms fixed (ce9520be9). Still open and doable on this host: VP-MVC-01 (full review of ARM64 and RISC-V instruction selection by reading and assembling; not started). For the owner: the user profile accepts `-T` and port and interrupt instructions.
 - VF-27 is fixed for `mvc` (`minimal-systems-compiler.md`, "Large frames"); the ARM64 and RISC-V probes have not run.
@@ -125,15 +125,9 @@ Done: `@abi("win64")`, `--format=efi`, `--format=binary` (`minimal-systems-compi
 
 Done: probes in firmware and kernel code only by `--stack-probe`, `--gc-sections`, `-g` (lines and functions; no types or variables), an absent `--entry` is refused; protectors and library calls never existed (`minimal-systems-compiler.md`, "Tool chain requirements of the owner"). No debugger attached, no image started.
 
-### `mvc`: boot build (three passes ended 2026-12-04, built as far as hosted tests reach; nothing booted)
+### `mvc`: boot build (built 2026-12-04, removed the same day on the owner's instruction)
 
-`docs/platform/boot/1-machine-boot.md`, recommendations B1 to B16 accepted under the standing instruction: loader pieces (SHA-256, Ed25519 verification, ELF reader, detached signature check), hand over record, UEFI loader tested against an imitation system table, first kernel entry. Emulator and hardware runs (B16) are started by the owner only.
-
-Built in `vetra/vdk/boot/` (the page, sections 6, 9 and 14): verification, ELF reader, record, loader and kernel; second pass: memory above 4 GiB mapped, initial files, command line and frame buffer, serial port from the signed command line, kernel descriptor tables with fault reports, first system calls, a separate loader without verification kept out of releases, and a manually started emulator workflow (`boot-trial.yml`, never run). Tests under `tests/vdk/tools/mvc/boot/` and `tests/vdk/tools/boot/`. Nothing was booted. The readings of the detached signature are accepted as recommendations (`docs/platform/seal/3-container-format.md`, section 8.4).
-
-Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8.4). For the owner: the loader's public key (it ships with zeros and refuses every kernel); starting `boot trial`, which the hosting site offers only once it is on the default branch; then hardware. Third pass: one user program with its own memory and checked addresses (hosted hostile pointer tests), the first user program (run on the build host only), setup of the old interrupt controller pair and interval timer (encodings tested, unproven). For a later pass, once something has run: the local and input output controllers, timer calibration, more programs and scheduling, drivers.
-
-Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under the signature, hostile input tests); VF-41 fixed (the loader refuses on an unreadable or foreign release counter and on a counter it cannot store); VF-43 fixed in the loader's tables (no entry both writable and runnable, SMEP and SMAP switched on where the processor reports them; the switch is unproven, and `vulnerability-fixes.md` still has to record both). Hosted tests only; nothing booted.
+A UEFI loader, a development loader, a first kernel, a first user program, their linker scripts, tests and a manually started emulator workflow had been built as far as hosted tests reach (nothing booted). All of it is removed: `vetra/vdk/boot/`, `tests/vdk/tools/mvc/boot/`, `.github/workflows/boot-trial.yml`, and the development loader lines of `release.yml`; the history up to 7c9b28f16 holds it. The reusable helpers and their tests moved into the `mvc` toolkit first (7c9b28f16). `docs/platform/boot/1-machine-boot.md` is now a design reference stating that no such software ships. Still open, for the sealing item: writing a `.vsig` (`docs/platform/seal/3-container-format.md`, section 8.4).
 
 ### `mvc`: development toolkit library, owner requirement (2026-12-04, with the running `mvc` pass)
 
@@ -321,7 +315,7 @@ Scope rule applied to what was built (second pass): `kernel/shutdown` and the su
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
-- `mvc`: the user profile accepts `-T` (the profile table refuses it, the boot user program needs it) and a user program can import port and interrupt instructions. Recommended: allow `-T` and say so in the table; refuse port and interrupt instructions in the user profile.
+- `mvc`: the user profile accepts `-T` (the profile table refuses it; the removed first user program used it) and a user program can import port and interrupt instructions. Recommended: allow `-T` and say so in the table; refuse port and interrupt instructions in the user profile.
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do. The owner described booting on 2026-12-04 (reset vector, firmware, bootloader, kernel, userspace); a design page for that chain, with recommendations and the role of `__boot__`, is with the running `mvc` pass.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).

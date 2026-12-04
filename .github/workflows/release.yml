@@ -70,8 +70,6 @@ jobs:
           sudo tar -C /opt --no-same-owner -xzf toolchain/vetra-toolchain-*.tar.gz
           sudo chown -R "$(id -u):$(id -g)" "$VETRA_ROOT"
           cp -a vetra docs tools README.md LICENSE NOTICE "$VETRA_ROOT/"
-          # the boot loader that verifies nothing is for work on a kernel and is part of no release
-          rm -rf "$VETRA_ROOT/vetra/vdk/boot/development"
           sudo sysctl -w vm.overcommit_memory=1
 
       - name: Build the development tools
@@ -127,8 +125,6 @@ jobs:
           found=$(find "$VETRA_ROOT" \( -name '*.private' -o -path '*/vetrac/seal/key' \) -print)
           text=$(grep -rIl -x -e '-----BEGIN VETRA PRIVATE KEY-----' "$VETRA_ROOT" || true)
           if [ -n "$found$text" ]; then echo "::error title=key material in the package::$found $text"; exit 1; fi
-          unverified=$(find "$VETRA_ROOT" \( -path '*/vdk/boot/development' -o -name 'loader_unverified*' \) -print)
-          if [ -n "$unverified" ]; then echo "::error title=unverified loader in the package::$unverified"; exit 1; fi
           mkdir -p out
           name="${TAG}-x86_64-linux.tar.gz"
           tar -C /opt --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -cf - vetra | gzip -n > "out/$name"

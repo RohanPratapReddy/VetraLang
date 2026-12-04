@@ -42,7 +42,7 @@ Each line is a recommendation that applies under the owner's standing instructio
 | Device registers | drivers take a register bus: a record of read and write functions and a context. Ready implementations: memory mapped (volatile, bounds and alignment checked) and, on x86-64, ports. Tests supply imitations | side effects of registers can be imitated in a hosted test; costs one indirect call per access |
 | Memory | allocators only over storage the caller names; no hidden allocation anywhere | firmware has no heap; the same allocator serves all profiles |
 | Failure | functions answer `bool` or a named status constant; a state that must not continue calls `panic`, which reports through a function held in a record of the caller and halts | no exceptions, no output assumed |
-| `vetra/vdk/boot` | removed on the owner's instruction (2026-12-04); its reusable helpers move into the toolkit first, each once | the owner: "we are just building helpers and developer toolkits not actual kernels or bootloader" |
+| `vetra/vdk/boot` | removed on the owner's instruction (2026-12-04) after its reusable helpers moved into the toolkit; the history up to 7c9b28f16 holds it | the owner: "we are just building helpers and developer toolkits not actual kernels or bootloader" |
 | New `mvc` features | none until a module cannot be written without one; none so far | the compiler stays minimal |
 | The user side of the operating system API | is the `mvc` user library (processes, threads, memory, files, streams, pipes, shared memory, readiness, signals); the toolkit holds the kernel side | assembly is admitted in user programs only inside that library, and the calls exist there already |
 | Module variables | a module variable is passed as `&mut` only inside `$unsafe` (the borrow check); kernels keep their tables behind a raw pointer or open `$unsafe` where they hand them over | `mvc`'s rule |
@@ -57,13 +57,13 @@ Each line is a recommendation that applies under the owner's standing instructio
 The owner's list of what the toolkit must include, one row per item and sub part. States: **planned** (no code); **built** (compiles with `mvc`,
 logic not exercised); **tested** (logic run on the build host, against imitations or with real Linux calls on the test's own processes and files);
 every effect on hardware is **unproven**, including where the logic is tested. "toolkit" is this folder; "mvc libraries" are the compiler's own
-`core`, `kernel` and `user` libraries; "boot" is `vetra/vdk/boot`.
+`core`, `kernel` and `user` libraries.
 
 | Item | Sub part | State | Where | Missing |
 | :--- | :--- | :--- | :--- | :--- |
-| Bootloader | UEFI loader, signature and hash verification, executable reader, hand over record | tested, unproven | boot `loader`, `verify`, `shared` | move into toolkit `boot/`; the owner's loader key; ARM64 and RISC-V; nothing booted |
+| Bootloader | hash and signature checks, executable and archive readers, hand over record and command line, filling from UEFI answers, UEFI layouts | tested against made up input; UEFI layouts unproven | `verify/`, `formats/`, `handover/`, `firmware/uefi_tables` | disk and partition layouts; ARM64 and RISC-V firmware interfaces |
 | Bootloader | firmware tables (ACPI, device tree, SMBIOS) | planned | `firmware/` | all |
-| Kernels | first kernel (entry, descriptor tables, fault reports, first calls, one program) | tested, unproven | boot `kernel` | a kernel composed from the toolkit |
+| Kernels | descriptor tables, fault names, protection bits, page tables | tested encodings, unproven | `arch/x86_64/` | vector and entry helpers, per processor data |
 | PIDs | numbers: choosing a free one, numbers held by groups | tested | `kernel/processes` | sessions, thread numbers |
 | Processes | rules of parents and children, statuses, what a wait and a signal select, groups, orphans | tested | `kernel/processes` | helpers for address spaces, files and registers behind fork and exec; stops; sessions; permission to signal |
 | Processes | user side: fork, execute, wait | tested | mvc libraries `user/process` | spawn with files and signals set up |
@@ -71,13 +71,13 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | Threads | kernel tasks, semaphores, task mutex | tested (without privilege) | mvc libraries `kernel/scheduler`, `waiting` | threads inside a process, several processors |
 | Scheduler | cooperative tasks: ready, yield, block, wake | tested (without privilege) | mvc libraries `kernel/scheduler` | preemption by timer, priorities and fairness, time accounting, several processors |
 | System calls | table with Linux numbers, unknown calls, claims | tested | `kernel/system_calls` | calls bound to processes, files and signals |
-| System calls | checked copies of program addresses | tested | `kernel/user_memory`; boot `kernel/space` | page faults while copying; several processors |
-| System calls | entry and exit | built, unproven (x86_64) | mvc libraries `kernel/privilege`; boot `kernel` | ARM64, RISC-V |
-| Virtual memory | frames, heap, map, translate, unmap (x86_64 tables) | tested (without privilege) | mvc libraries `kernel/frames`, `heap`, `paging` | regions per process, permission changes, page faults, demand paging, copy on write, mapping calls, swapping; ARM64 and RISC-V table encodings |
+| System calls | checked copies of program addresses | tested | `kernel/user_memory`, `arch/x86_64/page_tables` | page faults while copying; several processors |
+| System calls | entry and exit | built, unproven (x86_64) | mvc libraries `kernel/privilege` | ARM64, RISC-V |
+| Virtual memory | frames, heap, map, translate, unmap; table pools, large pages, one to one ranges, program pages (x86_64) | tested (without privilege) | mvc libraries `kernel/frames`, `heap`, `paging`; `arch/x86_64/page_tables` | regions per process, permission changes, page faults, demand paging, copy on write, swapping; ARM64 and RISC-V table encodings |
 | Translation lookaside buffer | forgetting one page, reloading the root (x86_64) | built, unproven | mvc libraries `kernel/paging` | `space_unmap` does not forget the page itself: the caller has to; invalidation tied to every unmapping and permission change, address space identifiers, shootdown across processors; ARM64 and RISC-V |
 | Interrupts | registration, masking, nesting limit, stuck lines, deferred work | tested | `kernel/interrupt_lines`, `deferred` | priorities |
-| Interrupts | vector tables and entry (x86_64); old controller pair and timer | tested encodings, unproven | mvc libraries `core/interrupts`; boot `kernel/lines` | local and input output APIC, GIC, PLIC and APLIC, vectors on ARM64 and RISC-V |
-| Privilege rings | segments and task state segment (x86_64) | tested encodings, unproven | boot `kernel/descriptors` | stacks per processor and for faults; in the toolkit |
+| Interrupts | vector tables and entry (x86_64); old controller pair and timer writes | tested encodings, unproven | mvc libraries `core/interrupts`; `arch/x86_64/legacy_interrupts` | local and input output APIC, GIC, PLIC and APLIC, vectors on ARM64 and RISC-V |
+| Privilege rings | segments and task state segment (x86_64), SMEP and SMAP | tested encodings, unproven | `arch/x86_64/descriptors`, `protections` | per processor data |
 | Privilege rings | into a program and back, checked return registers | tested checks; transitions unproven | mvc libraries `kernel/privilege`; `arch/x86_64/user_return` | ARM64 exception levels and RISC-V privilege modes |
 | I/O | register bus, memory mapped registers | tested, unproven | `hardware/bus`, `mmio` | port bus, barriers per architecture |
 | I/O | transfer segment lists and rings for devices | tested, unproven | `hardware/transfer` | address translation for devices (IOMMU), cache rules |
@@ -118,8 +118,8 @@ builds the facades for their profiles and targets.
 | `kernel/interrupt_lines`, `kernel/deferred` | registration, nested masking, nesting limit, stuck lines, deferred work | built (`kernel_interrupts`); entry stubs and vector tables are those of the `mvc` core library on x86_64, other architectures planned |
 | `kernel/user_memory`, `kernel/system_calls` | checks and copies of program addresses, system call table with Linux numbers and error values | built (`kernel_calls`); entry and exit on x86_64 are `system_install` of the `mvc` kernel library, other architectures planned |
 | `kernel/` (rest) | virtual memory regions, translation invalidation, time, kernel wait queues | planned |
-| `arch/x86_64/user_return` | the registers a return from a handler may bring back | built (`kernel_calls`) |
-| `arch/x86_64/` (rest) | control and model specific registers, processor identification, descriptor and task tables, port bus, local and input output interrupt controllers | planned |
+| `arch/x86_64/` | return registers, page tables, descriptors and task state, vector names, old interrupt controllers and timer, protection bits | built (`kernel_calls`, `page_tables`, `processor_tables`) |
+| `arch/x86_64/` (rest) | control and model specific registers, processor identification, port bus, local and input output interrupt controllers | planned |
 | `arch/arm64/`, `arch/riscv64/` | system registers, barriers, generic and platform interrupt controllers, timers, translation table encodings, system call entry | planned |
 | `kernel/byte_ring`, `pipes`, `files` | ring of bytes, pipe state, descriptor table | built (`input_and_output`) |
 | `kernel/processes`, `services/rules` | process rules; service rules | built (`processes_and_services`) |
@@ -128,21 +128,19 @@ builds the facades for their profiles and targets.
 | `drivers/` | driver matching, 16550 serial registers, PCI configuration space | built (`drivers_serial_and_pci`) |
 | `mvc` user library `clock`, `directory` | clocks, sleeping, reading directories, renaming, saving | built (`tests/vdk/tools/mvc/run/library_clock_and_directories`) |
 | `drivers/` (rest) | interrupt controllers, timers, keyboard, frame buffer, block devices | planned |
-| `firmware/` | ACPI tables, flattened device tree, SMBIOS | planned |
-| `boot/` | hand over record, executable reader and verification, once moved from `vetra/vdk/boot` | planned |
+| `firmware/` | UEFI layouts built (x86_64); ACPI tables, flattened device tree, SMBIOS planned | built (`handover_record`) in part |
+| `verify/`, `formats/`, `handover/` | digests, Ed25519 and detached signature checks; executable and archive readers; hand over record, command line, filling from UEFI answers | built (`signature_vectors`, `sealed_file`, `executable_file`, `archive_reader`, `handover_record`) |
 | `mvc` user library `signal` | handlers with the way back from them, masks, sending to one process, waiting for a request to terminate | built, x86_64 Linux (`tests/vdk/tools/mvc/run/library_signals`, real signals to the test's own processes) |
 | `mvc` user library, still missing | sockets, message queues, file metadata, signal information records | planned |
 
 ## Order of the pieces
 
 Done: `core/`, `memory/`, `hardware/` bus and transfer lists; signals on both sides; interrupt lines and deferred work; user memory and system
-call table; pipes and descriptor table; process and service rules; driver matching, serial, PCI; user clocks and directories; `filesystem/`.
-All as helpers under the scope rule.
+call table; pipes and descriptor table; process and service rules; driver matching, serial, PCI; user clocks and directories; `filesystem/`;
+the boot helpers (`verify/`, `formats/`, `handover/`, UEFI layouts, x86_64 tables). All as helpers under the scope rule.
 
-1. Helpers moved out of `vetra/vdk/boot`, then its removal.
-2. `kernel/`: virtual memory region helpers with translation invalidation; wait queue, futex, message queue, semaphore and scheduling structures.
-3. `communication/` and `network/`: address, header and packet layouts and checks.
-4. `firmware/`: ACPI, then the device tree.
-5. `arch/x86_64/`, then interrupt controllers and timers as drivers; keyboard, frame buffer, block devices.
-6. `arch/arm64/`, `arch/riscv64/`.
-7. `boot/`.
+1. `kernel/`: virtual memory region helpers with translation invalidation; wait queue, futex, message queue, semaphore and scheduling structures.
+2. `communication/` and `network/`: address, header and packet layouts and checks.
+3. `firmware/`: ACPI, then the device tree.
+4. `arch/x86_64/`, then register helpers for interrupt controllers, timers, keyboard, frame buffer and block devices.
+5. `arch/arm64/`, `arch/riscv64/`.
