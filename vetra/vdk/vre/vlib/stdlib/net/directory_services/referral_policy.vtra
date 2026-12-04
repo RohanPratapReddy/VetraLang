@@ -35,7 +35,7 @@ $fn:"referral_trail_init"(&ReferralTrail t) {
 # 64 bit FNV-1a over the case folded url (a visited marker, not a security hash)
 $fn:"referral_url_mark"(&[uint8] url) -> uint64 {
     $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0;
-    $while (i < url.len()) { h <- (h ^ (naming_lower(url[i]) as uint64)) * 1099511628211; i += 1; }
+    $while (i < url.len()) { h <- wrapping_mul(h ^ (naming_lower(url[i]) as uint64), 1099511628211); i += 1; }
     $ret h;
 }
 $fn:"referral_trail_visit"(&ReferralTrail t, &[uint8] url) -> int64 {

@@ -50,7 +50,7 @@ $struct: HcPool { Arr[uint64:4] key; Arr[uint64:4] state; Arr[uint64:4] uses; }
 $fn:"hc_pool_init"(&HcPool p) { $var: uint64 i <- 0; $while (i < 4) { p.key[i] <- 0; p.state[i] <- 0; p.uses[i] <- 0; i += 1; } }
 $fn:"hc_pool_key"(&[uint8] origin) -> uint64 {
     $var: uint64 h <- 14695981039346656037; $var: uint64 i <- 0;
-    $while (i < origin.len()) { h <- (h ^ (origin[i] as uint64)) * 1099511628211; i += 1; }
+    $while (i < origin.len()) { h <- wrapping_mul(h ^ (origin[i] as uint64), 1099511628211); i += 1; }
     $ret h;
 }
 $fn:"hc_pool_take"(&HcPool p, uint64 key, &uint64 slot) -> int64 {

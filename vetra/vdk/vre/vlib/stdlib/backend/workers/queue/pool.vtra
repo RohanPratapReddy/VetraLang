@@ -7,7 +7,7 @@ $lang: 6;
 #   bwk_pool_stop(&BwkPool p, bool drain) -> int64      drain true: the workers first finish every ready task whose backoff time has come and every task in flight; then all threads are joined. 0.
 #   bwk_pool_processed(&BwkPool p) -> uint64 (handler runs that returned 0), bwk_pool_failed(&BwkPool p) -> uint64 (runs that returned non zero)
 # One worker takes the queue lock only around reserve, ack and nack; the handler runs outside it.
-$import: ../../../../_base/concurrency/execution;
+$import: ../../../../_base/concurrency/execution/threads;
 $import: ../../../../_base/sync/primitives/base;
 $import: ../errors;
 $import: ../base;
@@ -26,7 +26,7 @@ $struct:BwkPool {
 }
 
 $fn:"bwk_pool_worker"(uint64 arg) -> int64 {
-    $var: &BwkPool p <- arg as &BwkPool;
+    $var: &BwkPool p <- (arg as ptr as &BwkPool);
     $var: Arr[uint8:4096] buf; $var: uint64 len <- 0; $var: uint64 id <- 0; $var: uint64 attempt <- 0; $var: uint64 retry <- 0;
     $var: int64 r <- 0; $var: uint64 st <- 0;
     $loop {

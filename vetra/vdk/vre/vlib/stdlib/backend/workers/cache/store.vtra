@@ -11,7 +11,6 @@ $lang: 6;
 #         a hit returns the value; otherwise the loader (given a 512 byte buffer, sets its length, answers 0) runs exactly once while other callers for any key wait and then find the value; its failure is
 #         ERR_WORKERS_SINGLEFLIGHT_LOADER_FAILED for the caller that ran it and nothing is cached (the next caller tries again). The cache lock is held while the loader runs.
 #   bwk_cache_stats(&BwkCache c, &uint64 hits, &uint64 misses, &uint64 loads)
-$import: ../../../../_base/concurrency/execution;
 $import: ../../../../_base/sync/primitives/base;
 $import: ../errors;
 $import: ../base;
@@ -60,7 +59,7 @@ $fn:"bwk_cache_put_locked"(&BwkCache c, &[uint8] key, &[uint8] value, uint64 ttl
         i += 1;
     }
     c.slots[s].ntags <- nt; c.slots[s].live <- 1; c.slots[s].key_h <- kh; c.slots[s].expires_ms <- now_ms + ttl_ms;
-    c.tick += 1; c.slots[s].used <- c.tick; c.slots[s].len() <- value.len();
+    c.tick += 1; c.slots[s].used <- c.tick; c.slots[s].len <- value.len();
     bwk_copy(c.slots[s].val[0:512], 0, value);
     $ret 0;
 }
@@ -73,9 +72,10 @@ $fn:"bwk_cache_get_locked"(&BwkCache c, &[uint8] key, uint64 now_ms, &[uint8] ou
     $var: uint64 s <- bwk_cache_find(c, bwk_fnv(key));
     $if (s == 32) { c.misses += 1; $ret ERR_WORKERS_UNKNOWN_TASK; }
     $if (c.slots[s].expires_ms <= now_ms) { c.slots[s].live <- 0; c.misses += 1; $ret ERR_WORKERS_RESULT_EXPIRED; }
-    $if (c.slots[s].len() > out.len()) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
-    bwk_copy(out, 0, c.slots[s].val[0:c.slots[s].len()]);
-    *len <- c.slots[s].len(); c.tick += 1; c.slots[s].used <- c.tick; c.hits += 1;
+    $if (c.slots[s].len > out.len()) { $ret ERR_WORKERS_TASK_SERIALIZATION_FAILED; }
+    bwk_copy(out, 0, c.slots[s].val[0:c.slots[s].len]);
+    *len <- c.slots[s].len;
+c.tick += 1; c.slots[s].used <- c.tick; c.hits += 1;
     $ret 0;
 }
 $fn:"bwk_cache_get"(&BwkCache c, &[uint8] key, uint64 now_ms, &[uint8] out, &uint64 len) -> int64 {
