@@ -98,7 +98,7 @@ The Java file system provider returns `java.io.File` objects for entries; this p
 | :--- | :--- |
 | url | `ldap://host:port/`, `ldaps://host:port/`; `options.base` is the distinguished name of the mount root |
 | names | each composite component is one relative distinguished name `type=value`, escaped on translation |
-| value | an entry is a directory context; its record, if bound by VNDI, is stored in attributes `vetra_record_schema` and `vetra_record` (binary); their registered object identifiers are **R17-VNDI-12**. Entries without them have attributes only and `lookup` returns a context |
+| value | an entry is a directory context; its record, if bound by VNDI, is stored in attributes `vetra-record-schema` and `vetra-record` (binary), signed in `vetra-record-statement` and `vetra-record-signature` (attribute descriptions allow no underscore); their registered object identifiers are **R17-VNDI-12**. Entries without them have attributes only and `lookup` returns a context |
 | operations | bind: add; unbind: delete; modify_attributes: modify; rename: modify DN; compare; search |
 | transport security | `ldaps`, or `ldap` with StartTLS before any bind; cleartext only by policy |
 | connection | pooled per mount and principal; reconnect with backoff; a connection never changes principal |

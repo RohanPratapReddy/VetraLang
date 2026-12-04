@@ -168,7 +168,7 @@ $struct: directory_schema { $list[attribute_type] attributes; $list[object_class
 | Rule | Statement |
 | :--- | :--- |
 | K1 | a directory schema describes entries; it is distinct from the **binding schema** of a record (file 6) |
-| K2 | memory and file providers may enforce a frozen directory schema: violations are `ERR_VNDI_SCHEMA_VIOLATION` |
+| K2 | memory and file providers may enforce a frozen directory schema: violations are `ERR_VNDI_SCHEMA_VIOLATION`; an entry that has attributes cannot be changed into one without them |
 | K3 | schema text received from a server is parsed strictly and bounded; unknown definitions are skipped and counted, never executed |
 | K4 | editing a server schema is not part of VNDI 1 (**R17-VNDI-04**) |
 | K5 | providers without schema return `ERR_VNDI_OPERATION_UNSUPPORTED` |

@@ -1372,6 +1372,54 @@ $fn: vndi_check_absence(&mut session_state st, uint64 mount, &composite_name nam
     }
 }
 
+# the same for a page of a file store: a name directly under the listed context that has a mark, falls within the
+# names the page covers and is not on it needs the signed removal too. after is the provider position the page started
+# from.
+$fn: vndi_check_listed(&mut session_state st, uint64 mount, &composite_name folder, &$list[uint8] after, &provider_page p) -> Result[bool, naming_fault] {
+    $if (st.mounts[mount].entry.url.kind != naming_scheme::file_scheme) { $ret Ok(true); }
+    # a page that is not the last one covers the names up to its own last one
+    $var: bool bounded <- p.state != completeness::complete;
+    $if (bounded && p.entries.len() == 0) { $ret Ok(true); }
+    $var: str kept <- st.environment.policy.trust_state_file;
+    $if (kept.len() > 0) {
+        $var: int64 held <- vndi_trust_lock(kept)?;
+        $var: Result[bool, naming_fault] loaded <- vndi_trust_load(st);
+        vndi_close_descriptor(held);
+        loaded?;
+    }
+    $var: str low <- "";
+    $if (after.len() > 0) { low <- vndi_list_str(after); }
+    $var: str high <- "";
+    $if (bounded) { high <- p.entries[p.entries.len() - 1].name.parts[0]; }
+    $var: str identity <- st.mounts[mount].entry.identity;
+    $var: $list[composite_name] missing;
+    $var: uint64 i <- 0;
+    $while (i < st.trust.len()) {
+        $if (st.trust[i].mount_identity == identity) {
+            $match (composite_name::parse(st.trust[i].full_name)) {
+                Err(_) => { }
+                Ok(n) => {
+                    $if (n.parts.len() == folder.parts.len() + 1) {
+                        $var: bool under <- true;
+                        $var: uint64 k <- 0;
+                        $while (k < folder.parts.len()) { $if (n.parts[k] != folder.parts[k]) { under <- false; } k <- k + 1; }
+                        $var: str leaf <- n.parts[folder.parts.len()];
+                        $if (after.len() > 0 && !vndi_str_before(low, leaf)) { under <- false; }
+                        $if (bounded && vndi_str_before(high, leaf)) { under <- false; }
+                        $var: uint64 e <- 0;
+                        $while (under && e < p.entries.len()) { $if (p.entries[e].name.parts[0] == leaf) { under <- false; } e <- e + 1; }
+                        $if (under) { missing.push(n.copy()); }
+                    }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < missing.len()) { vndi_check_absence(st, mount, &missing[i])?; i <- i + 1; }
+    $ret Ok(true);
+}
+
 # ----------------------------------------------------------------------------
 # cache (requirement PI10): only data of providers with a time to live, keyed by mount, grant and name; never shared
 # between grants, never holding secrets
@@ -2227,7 +2275,14 @@ $async $fn: vndi_list_bindings(&context c, &composite_name name, &page_request p
             i <- i + 1;
         }
     }
-    $if (p.state == completeness::more) {
+    # a name that vanished without a signed removal is not silently absent from the page (rule SS9)
+    $match (vndi_check_listed(st, r.mount, &target, &after, &p)) { Ok(_) => { } Err(f) => { out.state <- completeness::partial; out.cause <- Some(f); } }
+    # what the provider left out makes this page partial too, whether or not another page follows
+    $if (p.state == completeness::partial) {
+        out.state <- completeness::partial;
+        $if (p.cause.is_some()) { out.cause <- vndi_cause_copy(&p.cause); }
+    }
+    $if (p.state != completeness::complete && p.next.len() > 0) {
         out.next <- Some(vndi_cursor_make(st, request, &p.next));
         $if (out.state != completeness::partial) { out.state <- completeness::more; }
     }
@@ -2415,7 +2470,7 @@ $async $fn: vndi_run_search(&context c, &composite_name base, &search_request re
     out.state <- reached;
     out.cause <- provider_cause;
     $match (refusal) { Some(f) => { out.state <- completeness::partial; out.cause <- Some(f); } None => { } }
-    $if (reached == completeness::more) { out.next <- Some(vndi_cursor_make(st, mark, &resume)); }
+    $if (reached != completeness::complete && resume.len() > 0) { out.next <- Some(vndi_cursor_make(st, mark, &resume)); }
     $ret Ok(out);
 }
 
@@ -3780,6 +3835,8 @@ $async $fn: vndi_watch_scan(&mut watch w, &call_budget budget) -> Result[$list[p
             out.push(r);
             i <- i + 1;
         }
+        # an incomplete listing says nothing about what is missing from it, so it is no snapshot
+        $if (p.state == completeness::partial) { $match (p.cause) { Some(f) => { $ret Err(vndi_fault_copy(&f)); } None => { $ret Err(vndi_fail(vndi_error::ERR_VNDI_PARTIAL_RESULT)); } } }
         $if (p.state != completeness::more) { $break; }
         after <- vndi_bytes_copy(&p.next);
     }

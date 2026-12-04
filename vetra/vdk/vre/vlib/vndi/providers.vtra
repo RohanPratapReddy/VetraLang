@@ -567,9 +567,10 @@ $fn: vndi_memory_replace(&mut memory_store s, uint64 node, &provider_entry next)
     $ret Ok(raised);
 }
 
-$fn: vndi_memory_validate(&memory_store s, &attribute_set attributes) -> Result[bool, naming_fault] {
+$fn: vndi_memory_validate(&memory_store s, &attribute_set attributes, bool described) -> Result[bool, naming_fault] {
     attributes.check()?;
-    $if (s.enforce_schema && attributes.count() > 0) { $ret s.rules.validate_entry(attributes); }
+    # an entry that has attributes cannot leave the schema by losing all of them
+    $if (s.enforce_schema && (described || attributes.count() > 0)) { $ret s.rules.validate_entry(attributes); }
     $ret Ok(true);
 }
 
@@ -622,7 +623,7 @@ $fn: vndi_memory_mutate(&mut memory_store s, &mutation m) -> Result[mutation_res
                 None => { e.value <- vndi_value_of_context(); }
             }
         }
-        $match (m.attributes) { Some(a) => { vndi_memory_validate(s, &a)?; e.attributes <- a.copy(); } None => { } }
+        $match (m.attributes) { Some(a) => { vndi_memory_validate(s, &a, false)?; e.attributes <- a.copy(); } None => { } }
         $var: uint64 fresh <- vndi_memory_insert(s, holder, label, &e)?;
         out.version <- s.nodes[fresh].entry.version;
         $var: provider_entry after <- vndi_entry_copy(&s.nodes[fresh].entry);
@@ -639,7 +640,7 @@ $fn: vndi_memory_mutate(&mut memory_store s, &mutation m) -> Result[mutation_res
             e <- vndi_entry_copy(&s.nodes[node].entry);
         } $else { e.value <- vndi_value_of_context(); }
         $match (m.record) { Some(r) => { e.value <- vndi_value_of_record(&r); e.envelope <- vndi_envelope_copy(&m.envelope); } None => { } }
-        $if (m.update.kind == vndi_update_replace_all) { vndi_memory_validate(s, &m.update.replacement)?; e.attributes <- m.update.replacement.copy(); }
+        $if (m.update.kind == vndi_update_replace_all) { vndi_memory_validate(s, &m.update.replacement, e.attributes.count() > 0)?; e.attributes <- m.update.replacement.copy(); }
         $if (!bound) {
             $var: uint64 fresh <- vndi_memory_insert(s, holder, label, &e)?;
             out.version <- s.nodes[fresh].entry.version;
@@ -703,7 +704,7 @@ $fn: vndi_memory_mutate(&mut memory_store s, &mutation m) -> Result[mutation_res
         m.expect.test(true, s.nodes[node].entry.version)?;
         $var: provider_entry e <- vndi_entry_copy(&s.nodes[node].entry);
         e.attributes <- vndi_apply_changes(&e.attributes, &m.changes)?;
-        vndi_memory_validate(s, &e.attributes)?;
+        vndi_memory_validate(s, &e.attributes, s.nodes[node].entry.attributes.count() > 0)?;
         $var: provider_entry before <- vndi_entry_copy(&s.nodes[node].entry);
         out.version <- vndi_memory_replace(s, node, &e)?;
         $var: provider_entry after <- vndi_entry_copy(&s.nodes[node].entry);
@@ -2459,8 +2460,9 @@ $fn: vndi_ldap_provider_entry(&composite_name relative, &attribute_set attribute
     e.name <- relative.copy();
     e.value <- vndi_value_of_context();
     e.attributes <- attributes.copy();
-    $var: Option[$list[uint8]] schema <- vndi_first_value(attributes, "vetra_record_schema");
-    $var: Option[$list[uint8]] encoded <- vndi_first_value(attributes, "vetra_record");
+    # the names are directory attribute descriptions (letters, digits and hyphens only)
+    $var: Option[$list[uint8]] schema <- vndi_first_value(attributes, "vetra-record-schema");
+    $var: Option[$list[uint8]] encoded <- vndi_first_value(attributes, "vetra-record");
     $if (schema.is_none() && encoded.is_none()) { $ret Ok(e); }
     $if (schema.is_none() || encoded.is_none()) { $ret Err(vndi_pack_refuse()); }
     $var: $list[uint8] s <- schema.unwrap();
@@ -2475,8 +2477,8 @@ $fn: vndi_ldap_provider_entry(&composite_name relative, &attribute_set attribute
     r.schema_version <- version.unwrap() as uint32;
     r.encoded <- encoded.unwrap();
     e.value <- vndi_value_of_record(&r);
-    $match (vndi_first_value(attributes, "vetra_record_statement")) { Some(x) => { e.envelope.statement <- x; } None => { } }
-    $match (vndi_first_value(attributes, "vetra_record_signature")) { Some(x) => { e.envelope.signature <- x; } None => { } }
+    $match (vndi_first_value(attributes, "vetra-record-statement")) { Some(x) => { e.envelope.statement <- x; } None => { } }
+    $match (vndi_first_value(attributes, "vetra-record-signature")) { Some(x) => { e.envelope.signature <- x; } None => { } }
     # a directory keeps no version of its own; the session compares this one with the statement it verifies
     $if (e.envelope.statement.len() > 0) { e.version <- vndi_signed_version(&e.envelope.statement)?; }
     $ret Ok(e);
@@ -2522,7 +2524,8 @@ $async $fn: vndi_ldap_page(&ldap_connection c, &composite_name base, uint64 scop
         }
         i <- i + 1;
     }
-    $if (got.cookie.len() > 0) { out.next <- vndi_bytes_copy(&got.cookie); out.state <- completeness::more; }
+    # a following page does not make good what this one left out
+    $if (got.cookie.len() > 0) { out.next <- vndi_bytes_copy(&got.cookie); $if (out.state != completeness::partial) { out.state <- completeness::more; } }
     $if (got.cut) { out.state <- completeness::partial; out.cause <- Some(vndi_fail(vndi_error::ERR_VNDI_SIZE_LIMIT)); }
     $if (got.referred) {
         out.state <- completeness::partial;

@@ -309,12 +309,8 @@ $fn: vndi_taken[T](&mut $list[T] from) -> $list[T] {
     $ret out;
 }
 
-$fn: vndi_bytes_copy(&$list[uint8] a) -> $list[uint8] {
-    $var: $list[uint8] out;
-    $var: uint64 i <- 0;
-    $while (i < a.len()) { out.push(a[i]); i <- i + 1; }
-    $ret out;
-}
+# bytes hold no storage of their own, so the clone of the list is a whole copy, and much cheaper than pushing
+$fn: vndi_bytes_copy(&$list[uint8] a) -> $list[uint8] { $ret a.clone(); }
 
 $fn: vndi_bytes_slice(&$list[uint8] a, uint64 at, uint64 count) -> $list[uint8] {
     $var: $list[uint8] out;
