@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 | tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
+| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 
 ## Queued, in order
 Items with new owner decisions come first. Installation key limits is passed over while its open points wait on the owner and GitHub.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list; `plain_kernels.vtra` needs `# flags: --float=scalar` |
-| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 11 | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 10 | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 11 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -97,7 +97,7 @@ Must be absent:
 - Classes, inheritance and run time type information.
 
 
-### E: engines and lookups on `mvc` (`engines-audit.md`)
+### E: engines and lookups on `mvc` (running; `engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
 - Lookups: change the generators under `tools/` and regenerate where a file is generated; never modify `derivatives.xlsx`, add no workbooks or sheets.
@@ -114,7 +114,7 @@ Must be absent:
 - Pass 3 (2026-12-04, measurement for the owner's rewrite decision): number theory and recurrence kernels, FFT family, guarded derivatives and quadrature (`math/plain`) and the number theory catalog searches (`math/discrete/math/number-theory/plain.vtra`) built by `mvc` and `compl`; answers match the old kernels bit for bit. Old code stays until importers move. Effort and the generator question: `minimal-systems-compiler.md`, "Math in the new form". For the owner: row kernels in `vlib/_base/math` take lists, so no engine solves under `mvc` until the generator emits them in the new form (changes `vlib`). The math self test shows only case 10; `catalog_reciprocal.vtra` passes since 3fb7b17a8.
 - For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
-### V: virtualization (running; `virtualization.md`)
+### V: virtualization (`virtualization.md`)
 - Pass of 2026-12-04: VF-30 and VF-32 fixed, quote signature checks (`enclave/signatures.vtra`, only on test built quotes); `wasm_test.vtra` passes in both profiles. Open: VF-31 (owner); Zstandard workspace shared per process; certificate chains and collateral (system libraries: X.509 knows only Ed25519); layer extraction; more WebAssembly and virtio.
 - VF-30 (WebAssembly interpreter recursion exhausts the host stack: execute iteratively; routine stacks hold about 32 guest levels), VF-31 (WASI random deterministic with seed 0 by default; owner question), VF-32 (deep layer paths expensive).
 - Pass of 2026-12-04: WebAssembly floating point, imports and host free WASI, virtio PCI and devices, error predicates, container layer formats; 74 files compile. Open: development build stack exhaustion in `wasm_test.vtra` (release passes); layer extraction; quote verification can now use `curve/nist.vtra`; for the owner: WASI random uses SHA-256 not ChaCha20, host functions are plain pointers, absolute symlink targets in layers are refused, no MSI-X vectors.
@@ -235,6 +235,7 @@ Must be absent:
 - VF-38 (library part): `_base/container` hash tables take a per process seed from the operating system random source; order and timing may differ between runs (structures and mathematics).
 
 ## For the owner
+- VF-31 (done, ade98686c): the single `deterministic` switch covers clocks as well as random bytes, so clocks now come from the host by default. Separate switches? (recommended: no)
 - `mvc`: restrict `--float=scalar` to the user profile? (recommended: yes)
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
