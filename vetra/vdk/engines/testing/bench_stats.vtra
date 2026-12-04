@@ -4,103 +4,205 @@ $lang: 6;
 # ============================================================================
 # Benchmark statistics of docs/engines/testing-and-benchmarking.md Section 2.3: quartiles, Tukey outlier classes,
 # bootstrap percentile interval of the median, and change detection that needs both a significant Mann-Whitney U test
-# and a relative change above the noise threshold. Samples are times, lower is better.
+# and a relative change above the noise threshold. Samples are times, lower is better. A call works on the first count
+# elements of the arrays it is given, in working storage of the caller; a sample that is not a finite number is refused.
 $import: ./types;
-$import: ../../vre/vlib/_base/algorithm/core::{ AlgoError };
-$import: ../../vre/vlib/_base/algorithm/sort/efficient::{ pdqsort_f64 };
-$import: ../../vre/vlib/_base/algorithm/ecosystem/java_algo_ecosystem_ext::{ commons_mann_whitney_u, CommonsMannWhitneyResult };
-$import: ../../vre/vlib/_base/container/ds/core::{ SplitMix64Hasher };
-$import: ../../vre/vlib/_base/math/kernel/real::{ r_erfc, r_sqrt };
+$import: ../math/plain/elem;
 
 $const: float64 BENCH_SIGNIFICANCE <- 0.01;
 $const: float64 BENCH_SQRT_TWO <- 1.4142135623730951;
+$const: float64 BENCH_SQRT_PI <- 1.772453850905516;
 
-$fn: bench_sorted(samples: &$list[float64]) -> $list[float64] {
-    $var: $list[float64] s <- [];
+$struct: BenchWork {
+    Arr[float64:4096]  first;
+    Arr[float64:4096]  second;
+    Arr[float64:10000] medians;
+}
+
+$fn: bench_sift(s: &mut [float64], count: uint64, node: uint64) -> void {
+    $var: uint64 at <- node;
+    $while (at < count // 2) {
+        $var: uint64 child <- 2 * at + 1;
+        $if (child + 1 < count && s[child + 1] > s[child]) { child <- child + 1; }
+        $if (s[at] >= s[child]) { $ret; }
+        $var: float64 t <- s[at];
+        s[at] <- s[child];
+        s[child] <- t;
+        at <- child;
+    }
+}
+
+# Heap sort of the first count elements, ascending; none of them is a NaN.
+$fn: bench_sort(s: &mut [float64], count: uint64) -> void {
+    $var: uint64 i <- count // 2;
+    $while (i > 0) {
+        i <- i - 1;
+        bench_sift(s, count, i);
+    }
+    $var: uint64 left <- count;
+    $while (left > 1) {
+        left <- left - 1;
+        $var: float64 t <- s[0];
+        s[0] <- s[left];
+        s[left] <- t;
+        bench_sift(s, left, 0);
+    }
+}
+
+# Copies the first count samples into out and sorts them; refused unless between least and the capacity, all finite.
+$fn: bench_sorted(samples: &[float64], count: uint64, least: uint64, out: &mut [float64]) -> TestEngineError {
+    $if (count > samples.len() || count > out.len()) { $ret TestEngineError::CapacityReached; }
+    $if (count < least) { $ret TestEngineError::TooFewSamples; }
     $var: uint64 i <- 0;
-    $while (i < samples.len()) { s.push(samples[i]); i <- i + 1; }
-    pdqsort_f64(&mut s);
-    $ret s;
+    $while (i < count) {
+        $if (!plain_is_finite(samples[i])) { $ret TestEngineError::InvalidArgument; }
+        out[i] <- samples[i];
+        i <- i + 1;
+    }
+    bench_sort(out, count);
+    $ret TestEngineError::Ok;
 }
 
-# Linear interpolation between the closest ranks; `q` in [0, 1]; the list is sorted and not empty.
-$fn: bench_quantile(sorted: &$list[float64], q: float64) -> float64 {
-    $var: float64 pos <- q * ((sorted.len() - 1) as float64);
-    $var: uint64 lo <- pos as uint64;
-    $if (lo + 1 >= sorted.len()) { $ret sorted[sorted.len() - 1]; }
-    $var: float64 frac <- pos - (lo as float64);
-    $ret sorted[lo] + frac * (sorted[lo + 1] - sorted[lo]);
+# Linear interpolation between the closest ranks; q in [0, 1]; the first count elements are sorted and count is not 0.
+$fn: bench_quantile(sorted: &[float64], count: uint64, q: float64) -> float64 {
+    $var: float64 pos <- q * ((count - 1) as float64);
+    $var: uint64 low <- pos as uint64;
+    $if (low + 1 >= count) { $ret sorted[count - 1]; }
+    $var: float64 part <- pos - (low as float64);
+    $ret sorted[low] + part * (sorted[low + 1] - sorted[low]);
 }
 
-$fn: bench_summarize(samples: &$list[float64]) -> Result[BenchSummary, TestEngineError] {
-    $var: uint64 n <- samples.len();
-    $if (n < 2) { $ret Result[BenchSummary, TestEngineError]::Err(TestEngineError::TooFewSamples); }
-    $var: $list[float64] s <- bench_sorted(samples);
+$fn: bench_summarize(samples: &[float64], count: uint64, work: &mut BenchWork, out: &mut BenchSummary) -> TestEngineError {
+    $var: TestEngineError e <- bench_sorted(samples, count, 2, &mut work.first);
+    $if (e != TestEngineError::Ok) { $ret e; }
     $var: float64 sum <- 0.0;
     $var: uint64 i <- 0;
-    $while (i < n) { sum <- sum + s[i]; i <- i + 1; }
-    $var: float64 mean <- sum / (n as float64);
-    $var: float64 sq <- 0.0;
+    $while (i < count) { sum <- sum + work.first[i]; i <- i + 1; }
+    $var: float64 mean <- sum / (count as float64);
+    $var: float64 squares <- 0.0;
     i <- 0;
-    $while (i < n) { sq <- sq + (s[i] - mean) * (s[i] - mean); i <- i + 1; }
-    $var: float64 q_first <- bench_quantile(&s, 0.25);
-    $var: float64 q_third <- bench_quantile(&s, 0.75);
-    $var: float64 iqr <- q_third - q_first;
+    $while (i < count) { squares <- squares + (work.first[i] - mean) * (work.first[i] - mean); i <- i + 1; }
+    $var: float64 q_first <- bench_quantile(&work.first, count, 0.25);
+    $var: float64 q_third <- bench_quantile(&work.first, count, 0.75);
+    $var: float64 spread <- q_third - q_first;
     $var: uint64 mild <- 0;
     $var: uint64 severe <- 0;
     i <- 0;
-    $while (i < n) {
-        $if (s[i] < q_first - 3.0 * iqr || s[i] > q_third + 3.0 * iqr) { severe <- severe + 1; }
-        $else { $if (s[i] < q_first - 1.5 * iqr || s[i] > q_third + 1.5 * iqr) { mild <- mild + 1; } }
+    $while (i < count) {
+        $var: float64 v <- work.first[i];
+        $if (v < q_first - 3.0 * spread || v > q_third + 3.0 * spread) { severe <- severe + 1; }
+        $else { $if (v < q_first - 1.5 * spread || v > q_third + 1.5 * spread) { mild <- mild + 1; } }
         i <- i + 1;
     }
-    $ret Result[BenchSummary, TestEngineError]::Ok(BenchSummary {
-        samples: n, minimum: s[0], maximum: s[n - 1], mean: mean, std_dev: r_sqrt(sq / ((n - 1) as float64)),
-        q_first: q_first, median: bench_quantile(&s, 0.5), q_third: q_third, mild_outliers: mild, severe_outliers: severe });
+    out.samples <- count;
+    out.minimum <- work.first[0];
+    out.maximum <- work.first[count - 1];
+    out.mean <- mean;
+    out.std_dev <- plain_sqrt(squares / ((count - 1) as float64));
+    out.q_first <- q_first;
+    out.median <- bench_quantile(&work.first, count, 0.5);
+    out.q_third <- q_third;
+    out.mild_outliers <- mild;
+    out.severe_outliers <- severe;
+    $ret TestEngineError::Ok;
+}
+
+# the splitmix64 sequence of SplitMix64Hasher of _base/container/ds/core
+$fn: bench_draw(state: &mut uint64) -> uint64 {
+    $var: uint64 next <- *state +% 0x9E3779B97F4A7C15;
+    *state <- next;
+    $var: uint64 z <- next;
+    z <- (z ^ (z >&s 30)) *% 0xBF58476D1CE4E5B9;
+    z <- (z ^ (z >&s 27)) *% 0x94D049BB133111EB;
+    $ret z ^ (z >&s 31);
 }
 
 # Percentile bootstrap interval of the median at confidence 1 - 2 * tail (tail 0.025 gives 95 percent). The same seed
 # gives the same interval.
-$fn: bench_bootstrap_median(samples: &$list[float64], resamples: uint64, tail: float64, seed: uint64) -> Result[ConfidenceInterval, TestEngineError] {
-    $var: uint64 n <- samples.len();
-    $if (n < 2) { $ret Result[ConfidenceInterval, TestEngineError]::Err(TestEngineError::TooFewSamples); }
-    $if (resamples < 100 || !(tail > 0.0 && tail < 0.5)) { $ret Result[ConfidenceInterval, TestEngineError]::Err(TestEngineError::InvalidArgument); }
-    $var: SplitMix64Hasher rng <- SplitMix64Hasher::new(seed);
-    $var: $list[float64] medians <- [];
+$fn: bench_bootstrap_median(samples: &[float64], count: uint64, resamples: uint64, tail: float64, seed: uint64, work: &mut BenchWork, out: &mut ConfidenceInterval) -> TestEngineError {
+    $var: TestEngineError e <- bench_sorted(samples, count, 2, &mut work.first);
+    $if (e != TestEngineError::Ok) { $ret e; }
+    $if (resamples < 100 || !(tail > 0.0 && tail < 0.5)) { $ret TestEngineError::InvalidArgument; }
+    $if (resamples > BENCH_RESAMPLE_CAPACITY) { $ret TestEngineError::CapacityReached; }
+    $var: uint64 state <- seed;
     $var: uint64 r <- 0;
     $while (r < resamples) {
-        $var: $list[float64] draw <- [];
         $var: uint64 i <- 0;
-        $while (i < n) { draw.push(samples[rng.next_u64() % n]); i <- i + 1; }
-        pdqsort_f64(&mut draw);
-        medians.push(bench_quantile(&draw, 0.5));
+        $while (i < count) {
+            work.second[i] <- samples[bench_draw(&mut state) % count];
+            i <- i + 1;
+        }
+        bench_sort(&mut work.second, count);
+        work.medians[r] <- bench_quantile(&work.second, count, 0.5);
         r <- r + 1;
     }
-    pdqsort_f64(&mut medians);
-    $ret Result[ConfidenceInterval, TestEngineError]::Ok(ConfidenceInterval { low: bench_quantile(&medians, tail), high: bench_quantile(&medians, 1.0 - tail) });
+    bench_sort(&mut work.medians, resamples);
+    out.low <- bench_quantile(&work.medians, resamples, tail);
+    out.high <- bench_quantile(&work.medians, resamples, 1.0 - tail);
+    $ret TestEngineError::Ok;
 }
+
+# The complementary error function of an argument that is not negative: a series of positive terms below 2 and a
+# continued fraction from there, which keeps relative accuracy in the tail.
+$fn: bench_erfc(x: float64) -> float64 {
+    $if (x < 2.0) {
+        $var: float64 term <- x;
+        $var: float64 sum <- x;
+        $var: uint64 n <- 1;
+        $while (n < 60) {
+            term <- term * 2.0 * x * x / ((2 * n + 1) as float64);
+            sum <- sum + term;
+            n <- n + 1;
+        }
+        $ret 1.0 - 2.0 * plain_exp(-x * x) * sum / BENCH_SQRT_PI;
+    }
+    $var: float64 f <- 0.0;
+    $var: uint64 k <- 80;
+    $while (k > 0) {
+        f <- ((k as float64) * 0.5) / (x + f);
+        k <- k - 1;
+    }
+    $ret plain_exp(-x * x) / (BENCH_SQRT_PI * (x + f));
+}
+
+# The standard score of the U statistic of xs against ys, both sorted: pairs in which x is larger count one, equal
+# pairs a half.
+$fn: bench_u_score(xs: &[float64], nx: uint64, ys: &[float64], ny: uint64) -> float64 {
+    $var: float64 u <- 0.0;
+    $var: uint64 below <- 0;
+    $var: uint64 up_to <- 0;
+    $var: uint64 i <- 0;
+    $while (i < nx) {
+        $while (below < ny && bench_less_at(ys, below, xs[i])) { below <- below + 1; }
+        $while (up_to < ny && bench_not_above_at(ys, up_to, xs[i])) { up_to <- up_to + 1; }
+        u <- u + (below as float64) + 0.5 * ((up_to - below) as float64);
+        i <- i + 1;
+    }
+    $var: float64 x <- nx as float64;
+    $var: float64 y <- ny as float64;
+    $var: float64 deviation <- plain_sqrt(x * y * (x + y + 1.0) / 12.0);
+    $ret (u - 0.5 * x * y) / deviation;
+}
+
+$fn: bench_less_at(s: &[float64], at: uint64, v: float64) -> bool { $ret s[at] < v; }
+
+$fn: bench_not_above_at(s: &[float64], at: uint64, v: float64) -> bool { $ret s[at] <= v; }
 
 # At least eight samples on each side are required for the normal approximation of the U statistic.
-$fn: bench_compare(baseline: &$list[float64], current: &$list[float64], noise_threshold: float64) -> Result[BenchComparison, TestEngineError] {
-    $if (baseline.len() < 8 || current.len() < 8) { $ret Result[BenchComparison, TestEngineError]::Err(TestEngineError::TooFewSamples); }
-    $var: $list[float64] b <- bench_sorted(baseline);
-    $var: $list[float64] c <- bench_sorted(current);
-    $var: float64 base <- bench_quantile(&b, 0.5);
-    $if (!(base > 0.0) || noise_threshold < 0.0) { $ret Result[BenchComparison, TestEngineError]::Err(TestEngineError::InvalidArgument); }
-    $var: float64 rel <- (bench_quantile(&c, 0.5) - base) / base;
-    $match: commons_mann_whitney_u(&c, &b) {
-        Result[CommonsMannWhitneyResult, AlgoError]::Ok(u) => {
-            $var: float64 z <- u.z_score;
-            $if (z < 0.0) { z <- -z; }
-            $var: float64 p <- r_erfc(z / BENCH_SQRT_TWO);
-            $var: BenchChange ch <- BenchChange::Unchanged;
-            $if (p < BENCH_SIGNIFICANCE && rel > noise_threshold) { ch <- BenchChange::Regression; }
-            $if (p < BENCH_SIGNIFICANCE && rel < -noise_threshold) { ch <- BenchChange::Improvement; }
-            $ret Result[BenchComparison, TestEngineError]::Ok(BenchComparison { change: ch, relative_change: rel, p_value: p });
-        },
-        Result[CommonsMannWhitneyResult, AlgoError]::Err(_) => {}
-    }
-    $ret Result[BenchComparison, TestEngineError]::Err(TestEngineError::InvalidArgument);
+$fn: bench_compare(baseline: &[float64], baseline_count: uint64, current: &[float64], current_count: uint64, noise_threshold: float64, work: &mut BenchWork, out: &mut BenchComparison) -> TestEngineError {
+    $var: TestEngineError e <- bench_sorted(baseline, baseline_count, 8, &mut work.first);
+    $if (e != TestEngineError::Ok) { $ret e; }
+    e <- bench_sorted(current, current_count, 8, &mut work.second);
+    $if (e != TestEngineError::Ok) { $ret e; }
+    $var: float64 base <- bench_quantile(&work.first, baseline_count, 0.5);
+    $if (!(base > 0.0) || !(noise_threshold >= 0.0)) { $ret TestEngineError::InvalidArgument; }
+    $var: float64 relative <- (bench_quantile(&work.second, current_count, 0.5) - base) / base;
+    $var: float64 z <- bench_u_score(&work.second, current_count, &work.first, baseline_count);
+    $var: float64 p <- bench_erfc(plain_abs(z) / BENCH_SQRT_TWO);
+    out.change <- BenchChange::Unchanged;
+    $if (p < BENCH_SIGNIFICANCE && relative > noise_threshold) { out.change <- BenchChange::Regression; }
+    $if (p < BENCH_SIGNIFICANCE && relative < -noise_threshold) { out.change <- BenchChange::Improvement; }
+    out.relative_change <- relative;
+    out.p_value <- p;
+    $ret TestEngineError::Ok;
 }
-
-$export: $all;

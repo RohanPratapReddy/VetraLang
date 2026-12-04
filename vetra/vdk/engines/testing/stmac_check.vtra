@@ -4,90 +4,111 @@ $lang: 6;
 # ============================================================================
 # Checks on a state machine given as its declared edges (design document Section 5.2): reachability from the initial
 # state, determinism (one edge for each state and event), and which declared edges a test run has taken. Guards are not
-# modelled.
+# modelled. The model lives in storage of the caller.
 $import: ./types;
 
 $struct: StmacModel {
-    uint32            states;
-    uint32            initial;
-    $list[StmacEdge]  edges;
-    $list[bool]       taken;
+    uint32               states;
+    uint32               initial;
+    uint64               edge_count;
+    Arr[StmacEdge:1024]  edges;
+    Arr[bool:1024]       taken;
 }
 
-$impl: StmacModel {
-    $fn: new(states: uint32, initial: uint32) -> Result[StmacModel, TestEngineError] {
-        $if (states == 0 || initial >= states) { $ret Result[StmacModel, TestEngineError]::Err(TestEngineError::StateOutOfRange); }
-        $ret Result[StmacModel, TestEngineError]::Ok(StmacModel { states: states, initial: initial, edges: [], taken: [] });
-    }
-
-    $mtd: declare(from: uint32, to: uint32, event: uint32) -> Result[void, TestEngineError] {
-        $if (from >= $cslf.states || to >= $cslf.states) { $ret Result[void, TestEngineError]::Err(TestEngineError::StateOutOfRange); }
-        $cslf.edges.push(StmacEdge { from: from, to: to, event: event });
-        $cslf.taken.push(false);
-        $ret Result[void, TestEngineError]::Ok(void);
-    }
-
-    $mtd: deterministic() -> bool {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.edges.len()) {
-            $var: uint64 j <- i + 1;
-            $while (j < $cslf.edges.len()) {
-                $if ($cslf.edges[i].from == $cslf.edges[j].from && $cslf.edges[i].event == $cslf.edges[j].event) { $ret false; }
-                j <- j + 1;
-            }
-            i <- i + 1;
-        }
-        $ret true;
-    }
-
-    # States that no path of declared edges reaches from the initial state.
-    $mtd: unreachable_states() -> $list[uint32] {
-        $var: $list[bool] seen <- [];
-        $var: uint32 s <- 0;
-        $while (s < $cslf.states) { seen.push(false); s <- s + 1; }
-        $var: $list[uint32] work <- [$cslf.initial];
-        seen[$cslf.initial as uint64] <- true;
-        $var: uint64 head <- 0;
-        $while (head < work.len()) {
-            $var: uint64 i <- 0;
-            $while (i < $cslf.edges.len()) {
-                $var: StmacEdge e <- $cslf.edges[i];
-                $if (e.from == work[head] && !seen[e.to as uint64]) { seen[e.to as uint64] <- true; work.push(e.to); }
-                i <- i + 1;
-            }
-            head <- head + 1;
-        }
-        $var: $list[uint32] out <- [];
-        s <- 0;
-        $while (s < $cslf.states) {
-            $if (!seen[s as uint64]) { out.push(s); }
-            s <- s + 1;
-        }
-        $ret out;
-    }
-
-    # Records a transition seen in a run; a transition that was never declared is an error.
-    $mtd: observe(from: uint32, to: uint32, event: uint32) -> Result[void, TestEngineError] {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.edges.len()) {
-            $if ($cslf.edges[i].from == from && $cslf.edges[i].to == to && $cslf.edges[i].event == event) {
-                $cslf.taken[i] <- true;
-                $ret Result[void, TestEngineError]::Ok(void);
-            }
-            i <- i + 1;
-        }
-        $ret Result[void, TestEngineError]::Err(TestEngineError::UndeclaredTransition);
-    }
-
-    $mtd: uncovered_edges() -> $list[StmacEdge] {
-        $var: $list[StmacEdge] out <- [];
-        $var: uint64 i <- 0;
-        $while (i < $cslf.edges.len()) {
-            $if (!$cslf.taken[i]) { out.push($cslf.edges[i]); }
-            i <- i + 1;
-        }
-        $ret out;
-    }
+$fn: stmac_init(m: &mut StmacModel, states: uint32, initial: uint32) -> TestEngineError {
+    m.states <- 0;
+    m.initial <- 0;
+    m.edge_count <- 0;
+    $if (states == 0 || initial >= states) { $ret TestEngineError::StateOutOfRange; }
+    $if (states > STMAC_STATE_CAPACITY) { $ret TestEngineError::CapacityReached; }
+    m.states <- states;
+    m.initial <- initial;
+    $ret TestEngineError::Ok;
 }
 
-$export: $all;
+$fn: stmac_declare(m: &mut StmacModel, from: uint32, to: uint32, event: uint32) -> TestEngineError {
+    $if (from >= m.states || to >= m.states) { $ret TestEngineError::StateOutOfRange; }
+    $var: uint64 at <- m.edge_count;
+    $if (at >= STMAC_EDGE_CAPACITY) { $ret TestEngineError::CapacityReached; }
+    m.edges[at].from <- from;
+    m.edges[at].to <- to;
+    m.edges[at].event <- event;
+    m.taken[at] <- false;
+    m.edge_count <- at + 1;
+    $ret TestEngineError::Ok;
+}
+
+$fn: stmac_deterministic(m: &StmacModel) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < m.edge_count) {
+        $var: uint64 j <- i + 1;
+        $while (j < m.edge_count) {
+            $if (m.edges[i].from == m.edges[j].from && m.edges[i].event == m.edges[j].event) { $ret false; }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# Returns how many states no path of declared edges reaches from the initial state, and writes them, ascending, to out
+# as far as it has room.
+$fn: stmac_unreachable(m: &StmacModel, out: &mut [uint32]) -> uint64 {
+    $if (m.states == 0) { $ret 0; }
+    $var: Arr[bool:256] seen <- [false; 256];
+    $var: Arr[uint32:256] work;
+    work[0] <- m.initial;
+    seen[m.initial as uint64] <- true;
+    $var: uint64 held <- 1;
+    $var: uint64 head <- 0;
+    $while (head < held) {
+        $var: uint64 i <- 0;
+        $while (i < m.edge_count) {
+            $var: uint32 to <- m.edges[i].to;
+            $if (m.edges[i].from == work[head] && !seen[to as uint64]) {
+                seen[to as uint64] <- true;
+                work[held] <- to;
+                held <- held + 1;
+            }
+            i <- i + 1;
+        }
+        head <- head + 1;
+    }
+    $var: uint64 missing <- 0;
+    $var: uint32 s <- 0;
+    $while (s < m.states) {
+        $if (!seen[s as uint64]) {
+            $if (missing < out.len()) { out[missing] <- s; }
+            missing <- missing + 1;
+        }
+        s <- s + 1;
+    }
+    $ret missing;
+}
+
+# Records a transition seen in a run; a transition that was never declared is an error.
+$fn: stmac_observe(m: &mut StmacModel, from: uint32, to: uint32, event: uint32) -> TestEngineError {
+    $var: uint64 i <- 0;
+    $while (i < m.edge_count) {
+        $if (m.edges[i].from == from && m.edges[i].to == to && m.edges[i].event == event) {
+            m.taken[i] <- true;
+            $ret TestEngineError::Ok;
+        }
+        i <- i + 1;
+    }
+    $ret TestEngineError::UndeclaredTransition;
+}
+
+# Returns how many declared edges no run has taken, and writes their positions in m.edges to out as far as it has room.
+$fn: stmac_uncovered(m: &StmacModel, out: &mut [uint64]) -> uint64 {
+    $var: uint64 missing <- 0;
+    $var: uint64 i <- 0;
+    $while (i < m.edge_count) {
+        $if (!m.taken[i]) {
+            $if (missing < out.len()) { out[missing] <- i; }
+            missing <- missing + 1;
+        }
+        i <- i + 1;
+    }
+    $ret missing;
+}

@@ -2,14 +2,15 @@ $lang: 6;
 # ============================================================================
 # engines/testing/types
 # ============================================================================
-# Error bands E9202..E9229
+# Error bands E9202..E9229. Fixed capacities: an input that would pass one is refused.
 
 $enum: TestEngineError : uint16 {
     Ok <- 0,
     TooFewSamples <- 9202,
     InvalidArgument <- 9203,
     StateOutOfRange <- 9204,
-    UndeclaredTransition <- 9205
+    UndeclaredTransition <- 9205,
+    CapacityReached <- 9206
 }
 
 $enum: BenchChange : uint8 {
@@ -17,6 +18,11 @@ $enum: BenchChange : uint8 {
     Regression <- 1,
     Improvement <- 2
 }
+
+$const: uint64 BENCH_SAMPLE_CAPACITY <- 4096;
+$const: uint64 BENCH_RESAMPLE_CAPACITY <- 10000;
+$const: uint32 STMAC_STATE_CAPACITY <- 256;
+$const: uint64 STMAC_EDGE_CAPACITY <- 1024;
 
 $struct: BenchSummary {
     uint64  samples;
@@ -47,5 +53,3 @@ $struct: StmacEdge {
     uint32 to;
     uint32 event;
 }
-
-$export: $all;
