@@ -1,0 +1,158 @@
+$lang: 6;
+# document_reader.vtra : walks the binary document form (BSON) in a buffer that may be hostile. Status 0,
+# ERR_EXT_WIRE_FORMAT_INVALID for a length, name or value that does not hold together, ERR_EXT_UNSUPPORTED for a kind
+# of element not listed here (deprecated kinds, regular expression, code, minimum and maximum keys) or nesting past 32.
+#   es_bson_validate(&[uint8] b, &mut uint64 total) -> int64       the whole document at the start of b, nested ones too
+#   es_bson_next(&[uint8] b, uint64 start, &mut uint64 cursor, &mut EsElement element, &mut bool more) -> int64
+#       cursor is 0 before the first element; more is false at the end of the document that begins at start
+#   es_bson_integer(&[uint8] b, &EsElement element, &mut int64 value) -> bool    kinds int32, int64 and date time
+# Offsets of an element count from the start of b. For text they cover the bytes without length and closing zero; for
+# a nested document or array they cover it whole, so value_at serves as the start of a further walk. Text and names are
+# not checked for being UTF-8; floating values are given as their eight bytes.
+
+$import: ./errors;
+
+$const: uint64 ES_BSON_DOUBLE <- 1;
+$const: uint64 ES_BSON_TEXT <- 2;
+$const: uint64 ES_BSON_DOCUMENT <- 3;
+$const: uint64 ES_BSON_ARRAY <- 4;
+$const: uint64 ES_BSON_BINARY <- 5;
+$const: uint64 ES_BSON_IDENTIFIER <- 7;
+$const: uint64 ES_BSON_BOOLEAN <- 8;
+$const: uint64 ES_BSON_DATE_TIME <- 9;
+$const: uint64 ES_BSON_NULL <- 10;
+$const: uint64 ES_BSON_INT32 <- 16;
+$const: uint64 ES_BSON_TIMESTAMP <- 17;
+$const: uint64 ES_BSON_INT64 <- 18;
+$const: uint64 ES_BSON_DECIMAL <- 19;
+$const: uint64 ES_BSON_DEPTH <- 32;
+
+$struct: EsElement {
+    uint64 kind;
+    uint64 subtype;
+    uint64 name_at;
+    uint64 name_length;
+    uint64 value_at;
+    uint64 value_length;
+}
+
+$fn: _es_little(b: &[uint8], at: uint64, count: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- count;
+    $while (i > 0) { i -= 1; v <- v * 256 + (b[at + i] as uint64); }
+    $ret v;
+}
+
+# the length of the document at start that must end at or before limit; 0 when it does not hold together
+$fn: _es_document_length(b: &[uint8], start: uint64, limit: uint64) -> uint64 {
+    $if (limit > b.len() || start > limit || limit - start < 5) { $ret 0; }
+    $var: uint64 n <- _es_little(b, start, 4);
+    $if (n < 5 || n > limit - start || b[start + n - 1] != 0) { $ret 0; }
+    $ret n;
+}
+
+$pub $fn: es_bson_next(b: &[uint8], start: uint64, cursor: &mut uint64, element: &mut EsElement, more: &mut bool) -> int64 {
+    *more <- false;
+    $var: uint64 total <- _es_document_length(b, start, b.len());
+    $if (total == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $var: uint64 end <- start + total - 1;
+    $var: uint64 at <- *cursor;
+    $if (at == 0) { at <- start + 4; }
+    $if (at < start + 4 || at > end) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $if (at == end) { *cursor <- end; $ret 0; }
+    $var: uint64 kind <- b[at] as uint64;
+    at += 1;
+    $var: uint64 name_at <- at;
+    $while (at < end && b[at] != 0) { at += 1; }
+    $if (at >= end) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $var: uint64 name_length <- at - name_at;
+    at += 1;
+    $var: uint64 left <- end - at;
+    $var: uint64 value_at <- at;
+    $var: uint64 value_length <- 0;
+    $var: uint64 used <- 0;
+    $var: uint64 subtype <- 0;
+    $if (kind == ES_BSON_DOUBLE || kind == ES_BSON_DATE_TIME || kind == ES_BSON_TIMESTAMP || kind == ES_BSON_INT64) { value_length <- 8; used <- 8; }
+    $elif (kind == ES_BSON_INT32) { value_length <- 4; used <- 4; }
+    $elif (kind == ES_BSON_BOOLEAN) { value_length <- 1; used <- 1; }
+    $elif (kind == ES_BSON_NULL) { used <- 0; }
+    $elif (kind == ES_BSON_IDENTIFIER) { value_length <- 12; used <- 12; }
+    $elif (kind == ES_BSON_DECIMAL) { value_length <- 16; used <- 16; }
+    $elif (kind == ES_BSON_TEXT) {
+        $if (left < 5) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        $var: uint64 n <- _es_little(b, at, 4);
+        $if (n == 0 || n > left - 4 || b[at + 4 + n - 1] != 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        value_at <- at + 4; value_length <- n - 1; used <- 4 + n;
+    }
+    $elif (kind == ES_BSON_BINARY) {
+        $if (left < 5) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        $var: uint64 n <- _es_little(b, at, 4);
+        $if (n > left - 5) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        subtype <- b[at + 4] as uint64; value_at <- at + 5; value_length <- n; used <- 5 + n;
+    }
+    $elif (kind == ES_BSON_DOCUMENT || kind == ES_BSON_ARRAY) {
+        $var: uint64 n <- _es_document_length(b, at, end);
+        $if (n == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+        value_length <- n; used <- n;
+    }
+    $else { $ret ERR_EXT_UNSUPPORTED; }
+    $if (used > left) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $if (kind == ES_BSON_BOOLEAN && b[at] > 1) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    element.kind <- kind;
+    element.subtype <- subtype;
+    element.name_at <- name_at;
+    element.name_length <- name_length;
+    element.value_at <- value_at;
+    element.value_length <- value_length;
+    *cursor <- at + used;
+    *more <- true;
+    $ret 0;
+}
+
+$pub $fn: es_bson_validate(b: &[uint8], total: &mut uint64) -> int64 {
+    *total <- 0;
+    $var: uint64 n <- _es_document_length(b, 0, b.len());
+    $if (n == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $var: Arr[uint64:32] starts;
+    $var: Arr[uint64:32] cursors;
+    $var: uint64 depth <- 1;
+    $var: EsElement element;
+    $var: bool more <- false;
+    $while (depth > 0) {
+        $var: uint64 cursor <- cursors[depth - 1];
+        $var: int64 status <- es_bson_next(b, starts[depth - 1], &mut cursor, &mut element, &mut more);
+        $if (status != 0) { $ret status; }
+        cursors[depth - 1] <- cursor;
+        $if (!more) { depth -= 1; }
+        $elif (element.kind == ES_BSON_DOCUMENT || element.kind == ES_BSON_ARRAY) {
+            $if (depth >= ES_BSON_DEPTH) { $ret ERR_EXT_UNSUPPORTED; }
+            starts[depth] <- element.value_at;
+            cursors[depth] <- 0;
+            depth += 1;
+        }
+    }
+    *total <- n;
+    $ret 0;
+}
+
+$pub $fn: es_bson_integer(b: &[uint8], element: &EsElement, value: &mut int64) -> bool {
+    *value <- 0;
+    $var: uint64 n <- element.value_length;
+    $if (element.value_at > b.len() || n > b.len() - element.value_at) { $ret false; }
+    $if (element.kind == ES_BSON_INT32 && n == 4) {
+        $var: int64 v <- _es_little(b, element.value_at, 4) as int64;
+        $if (v >= 2147483648) { v <- v - 4294967296; }
+        *value <- v;
+        $ret true;
+    }
+    $if ((element.kind == ES_BSON_INT64 || element.kind == ES_BSON_DATE_TIME) && n == 8) {
+        $var: uint64 bits <- _es_little(b, element.value_at, 8);
+        # two's complement without a cast of a value past the signed range
+        $if (bits <= 0x7FFFFFFFFFFFFFFF) { *value <- bits as int64; }
+        $else { *value <- 0 - ((0xFFFFFFFFFFFFFFFF - bits) as int64) - 1; }
+        $ret true;
+    }
+    $ret false;
+}
+
+$export: $all;
