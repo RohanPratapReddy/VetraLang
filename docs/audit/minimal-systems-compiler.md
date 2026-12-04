@@ -446,8 +446,12 @@ What failed and was fixed:
 * Profiles: the firmware profile imported the kernel library (heap, frames, scheduler). Imports now follow the layer: the kernel library is
   refused in firmware, the user library outside the user profile (`user::bytes` included).
 
-Left open: the time of the checks for duplicate locals, parameters, fields and match arms grows with the square of their number (10,000
-about 3 s, 20,000 about 11 s, 100,000 not finished in 60 s). The user profile still accepts `-T`, which its column of the profile table
+Fixed later the same day (ce9520be9): the time of the checks for duplicate locals, parameters, fields and match arms grew with the square
+of their number (10,000 about 3 to 12 s, 100,000 not finished in 60 s). Names are now found through maps: 100,000 locals build in 4.4 s,
+parameters in 1.5 s, fields in 0.7 s, match arms in 7.6 s, and 10,000 of each in 0.1 to 1.2 s. A borrow checked function still holds at most
+1024 variables.
+
+Left open: the user profile still accepts `-T`, which its column of the profile table
 refuses and `vetra/vdk/boot/user` uses, and a user program can import the core library's instructions (port access and interrupt masking
 fault outside ring 0).
 
