@@ -1,8 +1,33 @@
 $lang: 6;
-# process_end.vtra : the way from this package into the runtime's end of process hooks. It stands alone because handling.vtra has an at_exit of its own,
-# which would hide the runtime's.
+# process_end.vtra : what the handler registries of the libraries share: the way into the runtime's end of process hooks (it stands alone because
+# handling.vtra has an at_exit of its own, which would hide the runtime's), and the lock and owner of a registry.
+#   errs_end_hook(run) -> bool                       true when run will be called at the end of the process (return of main or process_exit)
+#   errs_process_id() -> uint64
+#   errs_registry_lock(&uint64 word), errs_registry_unlock(&uint64 word)
+# A lock word holds 0 or the process whose thread holds it. A value of another process is a lock that fork copied: nobody holds it here.
+$import: ../../sync/primitives/base/word_ops;
 
-# errs_end_hook(run) -> true when run will be called at the end of the process (return of main or process_exit)
 $fn:"errs_end_hook"($fn() run) -> bool {
     $ret at_exit(run);
+}
+
+$fn:"errs_process_id"() -> uint64 {
+    $ret $sys_call(39) as uint64;
+}
+
+$fn:"errs_registry_lock"(&uint64 word) {
+    $var: &uint8 at <- word as ptr as &uint8;
+    $var: uint64 me <- errs_process_id();
+    $var: uint64 seen <- 0;
+    $loop {
+        seen <- atomic_load_u64(at);
+        $if (seen != me && atomic_compare_exchange_u64(at, seen, me) == seen) { $break; }
+        $sys_call(24);
+    }
+    $ret;
+}
+
+$fn:"errs_registry_unlock"(&uint64 word) {
+    atomic_store_u64(word as ptr as &uint8, 0);
+    $ret;
 }

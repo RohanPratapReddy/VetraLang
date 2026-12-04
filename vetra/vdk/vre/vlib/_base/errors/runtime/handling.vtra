@@ -94,53 +94,101 @@ $static: uint64 errs_at_exit_count;
 $static: Arr[$fn():32] errs_quick_exit_table;
 $static: uint64 errs_quick_exit_count;
 
+# Both registries are used under one lock, which is never held while a handler runs, so that threads may register while another one ends the
+# process. As with the runtime's hooks, a handler belongs to the process that registered it: a forked child runs none of those it inherited.
+$static: uint64 errs_registry_word;
+$static: uint64 errs_registry_owner;
 # set while the handlers wait for the end of the process
 $static: bool errs_end_armed;
 
+# takes the lock; in a forked child the inherited handlers are dropped first
+$fn:"errs_registry_enter"() {
+    errs_registry_lock(&errs_registry_word);
+    $var: uint64 me <- errs_process_id();
+    $if (errs_registry_owner != me) {
+        errs_registry_owner <- me;
+        errs_at_exit_count <- 0;
+        errs_quick_exit_count <- 0;
+        errs_end_armed <- false;
+    }
+    $ret;
+}
+
+$fn:"errs_registry_leave"() {
+    errs_registry_unlock(&errs_registry_word);
+    $ret;
+}
+
+# runs the at-exit handlers, newest first; at_end: this is the runtime's hook, so the next registration has to ask for a new one
+$fn:"errs_drain"(bool at_end) -> uint64 {
+    $var: uint64 n <- 0;
+    $loop {
+        errs_registry_enter();
+        $if (errs_at_exit_count == 0) {
+            $if (at_end) { errs_end_armed <- false; }
+            errs_registry_leave();
+            $break;
+        }
+        errs_at_exit_count -= 1;
+        $var: $fn() handler <- errs_at_exit_table[errs_at_exit_count];
+        errs_registry_leave();
+        handler();
+        n += 1;
+    }
+    $ret n;
+}
+
 $fn:"errs_run_at_end"() {
-    errs_end_armed <- false;
-    at_exit_run();
+    errs_drain(true);
     $ret;
 }
 
 # at_exit(handler) -> status (capacity 32, ERR_ERRORS_CHAIN_TOO_DEEP when full or when the runtime takes no more hooks). The handlers run when main
 # returns and in exit_process, newest first; not after quick_exit_process, abort, a panic or a trap.
 $fn:"at_exit"($fn() handler) -> int64 {
-    $if (errs_at_exit_count >= AT_EXIT_CAPACITY) {
-        $ret ERRS_E_CHAIN_TOO_DEEP;
+    $var: int64 status <- ERRS_OK;
+    errs_registry_enter();
+    $if (errs_at_exit_count < AT_EXIT_CAPACITY && !errs_end_armed) { errs_end_armed <- errs_end_hook(errs_run_at_end); }
+    $if (errs_at_exit_count >= AT_EXIT_CAPACITY || !errs_end_armed) {
+        status <- ERRS_E_CHAIN_TOO_DEEP;
+    } $else {
+        errs_at_exit_table[errs_at_exit_count] <- handler;
+        errs_at_exit_count += 1;
     }
-    $if (!errs_end_armed) { errs_end_armed <- errs_end_hook(errs_run_at_end); }
-    $if (!errs_end_armed) { $ret ERRS_E_CHAIN_TOO_DEEP; }
-    errs_at_exit_table[errs_at_exit_count] <- handler;
-    errs_at_exit_count += 1;
-    $ret ERRS_OK;
+    errs_registry_leave();
+    $ret status;
 }
 
 $fn:"at_quick_exit"($fn() handler) -> int64 {
+    $var: int64 status <- ERRS_OK;
+    errs_registry_enter();
     $if (errs_quick_exit_count >= AT_EXIT_CAPACITY) {
-        $ret ERRS_E_CHAIN_TOO_DEEP;
+        status <- ERRS_E_CHAIN_TOO_DEEP;
+    } $else {
+        errs_quick_exit_table[errs_quick_exit_count] <- handler;
+        errs_quick_exit_count += 1;
     }
-    errs_quick_exit_table[errs_quick_exit_count] <- handler;
-    errs_quick_exit_count += 1;
-    $ret ERRS_OK;
+    errs_registry_leave();
+    $ret status;
 }
 
 # at_exit_run() -> the number of handlers run, newest first; the registry is empty afterwards
 $fn:"at_exit_run"() -> uint64 {
-    $var: uint64 n <- 0;
-    $while (errs_at_exit_count > 0) {
-        errs_at_exit_count -= 1;
-        errs_at_exit_table[errs_at_exit_count]();
-        n += 1;
-    }
-    $ret n;
+    $ret errs_drain(false);
 }
 
 $fn:"quick_exit_run"() -> uint64 {
     $var: uint64 n <- 0;
-    $while (errs_quick_exit_count > 0) {
+    $loop {
+        errs_registry_enter();
+        $if (errs_quick_exit_count == 0) {
+            errs_registry_leave();
+            $break;
+        }
         errs_quick_exit_count -= 1;
-        errs_quick_exit_table[errs_quick_exit_count]();
+        $var: $fn() handler <- errs_quick_exit_table[errs_quick_exit_count];
+        errs_registry_leave();
+        handler();
         n += 1;
     }
     $ret n;

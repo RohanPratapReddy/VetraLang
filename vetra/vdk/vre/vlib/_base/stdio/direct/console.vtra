@@ -8,7 +8,8 @@ $lang: 6;
 # library exit functions go through it); a program calls nothing. A flush that fails there is reported in one line on standard error and the process ends with
 # status 120. Nothing runs after a panic, a trap, a signal or a raw $sys_exit: what is buffered then is lost, because the buffers cannot be trusted after a
 # crash. Standard error is unbuffered by default and a terminal's stdout is written at each line feed, so those are already out; a program that must not lose
-# redirected output across a crash flushes, or picks line or no buffering. A fork copies pending bytes: flush before forking.
+# redirected output across a crash flushes, or picks line or no buffering. A fork copies pending bytes: flush before forking. A forked child that writes
+# registers a hook of its own. The two buffers are not safe for writes from several threads at once.
 # Only these two streams are finished at exit: a BufWriter, CFile or OStream lives in the caller's storage, which may be gone by then; close or flush it.
 # The names of the design page (print, println, flush and relatives) are in printing.vtra.
 #   io_print(str s) -> int64, io_println(str s) -> int64, io_eprint(str s) -> int64, io_eprintln(str s) -> int64, io_print_u64(uint64 v) -> int64, io_print_i64(int64 v) -> int64
@@ -89,13 +90,14 @@ $fn:"io_pending"(int64 fd) -> uint64 {
 }
 
 # the end of process hook: writes out what both buffers still hold. A write after it (from a hook that runs later) registers it again.
-$static: bool io_exit_hooked <- false;
+# the process that holds the hook, 0 none: a forked child runs no hook it inherited, so its first buffered write registers its own
+$static: uint64 io_exit_owner <- 0;
 
 $fn:"io_exit_flush"() {
     $var: uint64 out_left <- io_out_len;
     $var: uint64 err_left <- io_err_len;
     $var: bool lost <- false;
-    io_exit_hooked <- false;
+    io_exit_owner <- 0;
     $if (out_left > 0) {
         $if (io_write_all(1, io_out_buf[0:out_left]) < 0) { lost <- true; }
         io_out_len <- 0;
@@ -114,8 +116,12 @@ $fn:"io_exit_flush"() {
 
 # true when the hook is in place; false only when the hook table is full
 $fn:"io_exit_arm"() -> bool {
-    $if (!io_exit_hooked) { io_exit_hooked <- at_exit(io_exit_flush); }
-    $ret io_exit_hooked;
+    $var: uint64 me <- $sys_call(39) as uint64;
+    $if (io_exit_owner != me) {
+        $if (!at_exit(io_exit_flush)) { $ret false; }
+        io_exit_owner <- me;
+    }
+    $ret true;
 }
 
 $fn:"io_has_newline"(str data) -> bool {
