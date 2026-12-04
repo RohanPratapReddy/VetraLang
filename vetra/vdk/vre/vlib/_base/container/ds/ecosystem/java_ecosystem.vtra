@@ -2360,7 +2360,7 @@ $struct: FastutilInt2IntOpenHashMap {
 
 $impl: FastutilInt2IntOpenHashMap {
     $fn: new(expected: uint64 = 16, default_ret: int64 = 0) -> FastutilInt2IntOpenHashMap {
-        $var: uint64 cap <- dsa_next_pow2_u64((expected * 4) / 3 + 1);
+        $var: uint64 cap <- dsa_next_pow2_u64((expected * 4) // 3 + 1);
         $if (cap < 16) { cap <- 16; }
         $var: $list[int64] ks <- [];
         $var: $list[int64] vs <- [];
@@ -2368,7 +2368,7 @@ $impl: FastutilInt2IntOpenHashMap {
         $while (i < cap) { ks.push(0); vs.push(default_ret); i <- i + 1; }
         $ret FastutilInt2IntOpenHashMap {
             keys: ks, vals: vs, contains_null_key: false, null_val: default_ret,
-            mask: cap - 1, n: cap, max_fill: (cap * 3) / 4, size_len: 0, default_ret_val: default_ret
+            mask: cap - 1, n: cap, max_fill: (cap * 3) // 4, size_len: 0, default_ret_val: default_ret
         };
     }
 
@@ -2399,7 +2399,7 @@ $impl: FastutilInt2IntOpenHashMap {
         $cslf.vals <- nv;
         $cslf.n <- cap;
         $cslf.mask <- nmask;
-        $cslf.max_fill <- (cap * 3) / 4;
+        $cslf.max_fill <- (cap * 3) // 4;
     }
 
     $mtd: _find_pos(k: int64) -> uint64 {
@@ -2521,7 +2521,7 @@ $struct: FastutilLong2ObjectOpenHashMap[V] {
 
 $impl: FastutilLong2ObjectOpenHashMap[V] {
     $fn: new(expected: uint64 = 16) -> FastutilLong2ObjectOpenHashMap[V] {
-        $var: uint64 cap <- dsa_next_pow2_u64((expected * 4) / 3 + 1);
+        $var: uint64 cap <- dsa_next_pow2_u64((expected * 4) // 3 + 1);
         $if (cap < 16) { cap <- 16; }
         $var: $list[int64] ks <- [];
         $var: $list[Option[V]] vs <- [];
@@ -2529,7 +2529,7 @@ $impl: FastutilLong2ObjectOpenHashMap[V] {
         $while (i < cap) { ks.push(0); vs.push(Option[V]::None); i <- i + 1; }
         $ret FastutilLong2ObjectOpenHashMap[V] {
             keys: ks, vals: vs, contains_null_key: false, null_val: Option[V]::None,
-            mask: cap - 1, n: cap, max_fill: (cap * 3) / 4, size_len: 0
+            mask: cap - 1, n: cap, max_fill: (cap * 3) // 4, size_len: 0
         };
     }
 
@@ -2560,7 +2560,7 @@ $impl: FastutilLong2ObjectOpenHashMap[V] {
         $cslf.vals <- nv;
         $cslf.n <- cap;
         $cslf.mask <- nmask;
-        $cslf.max_fill <- (cap * 3) / 4;
+        $cslf.max_fill <- (cap * 3) // 4;
     }
 
     $mtd: _shift_keys(pos_in: uint64) -> void {
@@ -3194,7 +3194,7 @@ $impl: AgronaOneToOneRingBuffer {
         $if (msg_type_id <= 0) { $ret false; }
         $var: uint64 rec_len <- 8 + payload.len();
         $var: uint64 aligned <- _ej_align8(rec_len);
-        $if (aligned > ($cslf.data_cap / 2)) { $ret false; }
+        $if (aligned > ($cslf.data_cap // 2)) { $ret false; }
         $var: uint64 mask <- $cslf.data_cap - 1;
         $var: uint64 tail_idx <- $cslf.tail_pos & mask;
         $var: uint64 to_end <- $cslf.data_cap - tail_idx;
@@ -3268,7 +3268,7 @@ $impl: AgronaManyToOneRingBuffer {
         $if (msg_type_id <= 0) { $ret Option[uint64]::None; }
         $var: uint64 rec_len <- 8 + msg_len;
         $var: uint64 aligned <- _ej_align8(rec_len);
-        $if (aligned > ($cslf.data_cap / 2)) { $ret Option[uint64]::None; }
+        $if (aligned > ($cslf.data_cap // 2)) { $ret Option[uint64]::None; }
         $var: uint64 mask <- $cslf.data_cap - 1;
         $var: uint64 tail_idx <- $cslf.tail_pos & mask;
         $var: uint64 to_end <- $cslf.data_cap - tail_idx;
@@ -3494,10 +3494,10 @@ $impl: CaffeineWindowTinyLfuCache[K, V] {
     $fn: new(max_cap: uint64 = 100) -> CaffeineWindowTinyLfuCache[K, V] {
         $var: uint64 cap <- max_cap;
         $if (cap < 4) { cap <- 4; }
-        $var: uint64 wcap <- cap / 100;
+        $var: uint64 wcap <- cap // 100;
         $if (wcap < 1) { wcap <- 1; }
         $var: uint64 mcap <- cap - wcap;
-        $var: uint64 pcap <- (mcap * 8) / 10;
+        $var: uint64 pcap <- (mcap * 8) // 10;
         $var: uint64 sw <- dsa_next_pow2_u64(cap * 4);
         $if (sw < 16) { sw <- 16; }
         $var: $list[uint8] sk <- [];

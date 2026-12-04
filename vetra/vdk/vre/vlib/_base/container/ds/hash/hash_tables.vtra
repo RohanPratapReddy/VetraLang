@@ -1286,7 +1286,7 @@ $impl: SwissTable[K, V, H] {
         seed: uint64 = dsa_process_seed()
     ) -> SwissTable[K, V, H] {
         $var: uint64 cp <- _ht_normalize_pow2(cap, _HT_SWISS_GROUP_SZ);
-        $var: uint64 ng <- cp / _HT_SWISS_GROUP_SZ;
+        $var: uint64 ng <- cp // _HT_SWISS_GROUP_SZ;
         $var: $list[uint8] c <- [];
         $var: $list[_SwissSlot[K, V]] s <- [];
         $var: uint64 i <- 0;
@@ -1322,7 +1322,7 @@ $impl: SwissTable[K, V, H] {
 
     $mtd: rehash(new_cap: uint64) -> Result[void, DataStructureError] {
         $var: uint64 cp <- _ht_normalize_pow2(new_cap, _HT_SWISS_GROUP_SZ);
-        $var: uint64 ng <- cp / _HT_SWISS_GROUP_SZ;
+        $var: uint64 ng <- cp // _HT_SWISS_GROUP_SZ;
         $var: uint64 gmask <- ng - 1;
         $var: $list[uint8] old_ctrl <- $cslf.ctrl;
         $var: $list[_SwissSlot[K, V]] old_slots <- $cslf.slots;
@@ -1503,7 +1503,7 @@ $impl: SwissTable[K, V, H] {
             Option[uint64]::None => { $ret Option[V]::None; },
             Option[uint64]::Some(pos) => {
                 $var: Option[V] old <- $cslf.slots[pos].value;
-                $var: uint64 base <- (pos / _HT_SWISS_GROUP_SZ) * _HT_SWISS_GROUP_SZ;
+                $var: uint64 base <- (pos // _HT_SWISS_GROUP_SZ) * _HT_SWISS_GROUP_SZ;
                 $var: bool group_has_empty <- false;
                 $var: uint64 k <- 0;
                 $while (k < _HT_SWISS_GROUP_SZ) {

@@ -307,7 +307,7 @@ $impl: BboltBucketTree {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.buckets[bid].keys.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if (_sgo_str_cmp($cslf.buckets[bid].keys[mid], key) < 0) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -398,7 +398,7 @@ $impl: BboltFreeList {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.free_ids.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.free_ids[mid] < pid) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $if (lo < $cslf.free_ids.len() && $cslf.free_ids[lo] == pid) { $ret; }
@@ -509,7 +509,7 @@ $impl: PebbleMemTable {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.keys.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if (_sgo_str_cmp($cslf.keys[mid], k) < 0) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -682,7 +682,7 @@ $impl: PromLabelSet {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.names.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if (_sgo_str_cmp($cslf.names[mid], name) < 0) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -1450,7 +1450,7 @@ $impl: K8sDelayingQueue {
     $mtd: _sift_up(idx_in: uint64) -> void {
         $var: uint64 i <- idx_in;
         $while (i > 0) {
-            $var: uint64 p <- (i - 1) / 2;
+            $var: uint64 p <- (i - 1) // 2;
             $if ($cslf.heap_ready_at[i] < $cslf.heap_ready_at[p]) {
                 $var: uint64 tr <- $cslf.heap_ready_at[i];
                 $var: str ti <- $cslf.heap_items[i];
@@ -1647,7 +1647,7 @@ $impl: EtcdLeaseQueue {
     $mtd: _up(idx_in: uint64) -> void {
         $var: uint64 i <- idx_in;
         $while (i > 0) {
-            $var: uint64 p <- (i - 1) / 2;
+            $var: uint64 p <- (i - 1) // 2;
             $if ($cslf.heap_exp[i] < $cslf.heap_exp[p]) { $cslf._swap(i, p); i <- p; } $else { $ret; }
         }
     }
@@ -1785,7 +1785,7 @@ $impl: ValyalaByteBufferPool {
         }
         $cslf.default_size <- (64 as uint64) <&s def_idx;
         # Max size covers 95th percentile bucket
-        $var: uint64 target <- (total * 95) / 100;
+        $var: uint64 target <- (total * 95) // 100;
         $var: uint64 acc <- 0;
         $var: uint64 max_idx <- def_idx;
         i <- 0;
@@ -1867,7 +1867,7 @@ $impl: CockroachIntervalBTree {
         $cslf._recalc_page_max(pi);
 
         $if ($cslf.pages[pi].starts.len() > $cslf.page_cap) {
-            $var: uint64 mid <- $cslf.pages[pi].starts.len() / 2;
+            $var: uint64 mid <- $cslf.pages[pi].starts.len() // 2;
             $var: _SgoCrIvPage rp <- _SgoCrIvPage { starts: [], ends: [], vals: [], max_end: 0 };
             $var: uint64 k <- mid;
             $while (k < $cslf.pages[pi].starts.len()) {
@@ -2193,7 +2193,7 @@ $impl: GoTinyLfu {
             $while (i < $cslf.sketch.len()) { $cslf.sketch[i] <- $cslf.sketch[i] >&s 1; i <- i + 1; }
             i <- 0;
             $while (i < $cslf.doorkeeper.len()) { $cslf.doorkeeper[i] <- 0; i <- i + 1; }
-            $cslf.samples <- $cslf.samples / 2;
+            $cslf.samples <- $cslf.samples // 2;
         }
         $var: uint64 b1 <- _sgo_mix64(k, 0x11) % $cslf.dk_bits;
         $var: uint64 b2 <- _sgo_mix64(k, 0x22) % $cslf.dk_bits;
@@ -2264,7 +2264,7 @@ $struct: GoCuckooFilter {
 
 $impl: GoCuckooFilter {
     $fn: new(capacity: uint64 = 128, seed: uint64 = 0x9E3779B97F4A7C15) -> GoCuckooFilter {
-        $var: uint64 nb <- dsa_next_pow2_u64((capacity + 3) / 4);
+        $var: uint64 nb <- dsa_next_pow2_u64((capacity + 3) // 4);
         $if (nb < 16) { nb <- 16; }
         $var: $list[_SgoCuckooBucket] b <- [];
         $var: uint64 i <- 0;
@@ -2592,7 +2592,7 @@ $impl: GoHdrHistogram {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.bucket_lo.len();
         $while (lo + 1 < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.bucket_lo[mid] <= val) { lo <- mid; } $else { hi <- mid; }
         }
         $ret lo;
@@ -2620,7 +2620,7 @@ $impl: GoHdrHistogram {
         $while (i < $cslf.counts.len()) {
             acc <- acc + $cslf.counts[i];
             $if (acc >= target) {
-                $var: uint64 mid <- ($cslf.bucket_lo[i] + $cslf.bucket_hi[i] - 1) / 2;
+                $var: uint64 mid <- ($cslf.bucket_lo[i] + $cslf.bucket_hi[i] - 1) // 2;
                 $if (mid < $cslf.min_v) { mid <- $cslf.min_v; }
                 $if (mid > $cslf.max_v) { mid <- $cslf.max_v; }
                 $ret mid;
@@ -2689,7 +2689,7 @@ $impl: GoBPlusTree[K, V] {
         $cslf.size_len <- $cslf.size_len + 1;
 
         $if ($cslf.nodes[leaf].keys.len() <= $cslf.max_keys) { $ret Option[V]::None; }
-        $var: uint64 mid <- $cslf.nodes[leaf].keys.len() / 2;
+        $var: uint64 mid <- $cslf.nodes[leaf].keys.len() // 2;
         $var: uint64 rleaf <- $cslf.nodes.len();
         $cslf.nodes.push(_SgoBpNode[K, V] {
             keys: [], vals: [], children: [], is_leaf: true, next_leaf: $cslf.nodes[leaf].next_leaf
@@ -2725,7 +2725,7 @@ $impl: GoBPlusTree[K, V] {
             $cslf.nodes[par].keys[ipos] <- up_key;
             $cslf.nodes[par].children[ipos + 1] <- right_child;
             $if ($cslf.nodes[par].keys.len() <= $cslf.max_keys) { $ret Option[V]::None; }
-            $var: uint64 pmid <- $cslf.nodes[par].keys.len() / 2;
+            $var: uint64 pmid <- $cslf.nodes[par].keys.len() // 2;
             $var: K prom <- $cslf.nodes[par].keys[pmid];
             $var: uint64 rint <- $cslf.nodes.len();
             $cslf.nodes.push(_SgoBpNode[K, V] {
@@ -2962,7 +2962,7 @@ $impl: GoSegmentTree {
             $cslf.tree[v] <- _SgoSegNode { sum_v: x, min_v: x, max_v: x, lazy: 0 };
             $ret;
         }
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $cslf._build(2 * v, tl, tm, xs);
         $cslf._build((2 * v) + 1, tm + 1, tr, xs);
         $cslf._pull(v);
@@ -2977,7 +2977,7 @@ $impl: GoSegmentTree {
 
     $mtd: _push(v: uint64, tl: uint64, tr: uint64) -> void {
         $if ($cslf.tree[v].lazy != 0) {
-            $var: uint64 tm <- tl + ((tr - tl) / 2);
+            $var: uint64 tm <- tl + ((tr - tl) // 2);
             $var: int64 d <- $cslf.tree[v].lazy;
             $cslf._apply(2 * v, tl, tm, d);
             $cslf._apply((2 * v) + 1, tm + 1, tr, d);
@@ -2989,7 +2989,7 @@ $impl: GoSegmentTree {
         $if (l > r) { $ret; }
         $if (l == tl && r == tr) { $cslf._apply(v, tl, tr, d); $ret; }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $if (l <= tm) {
             $var: uint64 rr <- r;
             $if (tm < rr) { rr <- tm; }
@@ -3012,7 +3012,7 @@ $impl: GoSegmentTree {
         $if (l > r) { $ret 0; }
         $if (l == tl && r == tr) { $ret $cslf.tree[v].sum_v; }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $var: int64 acc <- 0;
         $if (l <= tm) {
             $var: uint64 rr <- r;
@@ -3030,7 +3030,7 @@ $impl: GoSegmentTree {
     $mtd: _qmin(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64) -> int64 {
         $if (l == tl && r == tr) { $ret $cslf.tree[v].min_v; }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $var: bool has <- false;
         $var: int64 best <- 0;
         $if (l <= tm) {
@@ -3051,7 +3051,7 @@ $impl: GoSegmentTree {
     $mtd: _qmax(v: uint64, tl: uint64, tr: uint64, l: uint64, r: uint64) -> int64 {
         $if (l == tl && r == tr) { $ret $cslf.tree[v].max_v; }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $var: bool has <- false;
         $var: int64 best <- 0;
         $if (l <= tm) {

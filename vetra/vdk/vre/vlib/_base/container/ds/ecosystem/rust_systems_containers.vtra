@@ -729,7 +729,7 @@ $impl: RustHeaplessBinaryHeap[T, N] {
     $mtd: _up(idx_in: uint64) -> void {
         $var: uint64 i <- idx_in;
         $while (i > 0) {
-            $var: uint64 p <- (i - 1) / 2;
+            $var: uint64 p <- (i - 1) // 2;
             $if ($cslf.data[i] > $cslf.data[p]) {
                 $var: T tmp <- $cslf.data[i];
                 $cslf.data[i] <- $cslf.data[p];
@@ -1216,7 +1216,7 @@ $struct: RustcBitSet {
 
 $impl: RustcBitSet {
     $fn: new_empty(domain_size: uint64) -> RustcBitSet {
-        $var: uint64 nw <- (domain_size + 63) / 64;
+        $var: uint64 nw <- (domain_size + 63) // 64;
         $var: $list[uint64] ws <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { ws.push(0); i <- i + 1; }
@@ -1664,7 +1664,7 @@ $struct: RustcWorkQueue {
 
 $impl: RustcWorkQueue {
     $fn: new(domain_size: uint64) -> RustcWorkQueue {
-        $var: uint64 nw <- (domain_size + 63) / 64;
+        $var: uint64 nw <- (domain_size + 63) // 64;
         $var: $list[uint64] bits <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { bits.push(0); i <- i + 1; }
@@ -1747,7 +1747,7 @@ $struct: ArrowBooleanBuffer {
 
 $impl: ArrowBooleanBuffer {
     $fn: new(bit_len: uint64) -> ArrowBooleanBuffer {
-        $var: uint64 nw <- (bit_len + 63) / 64;
+        $var: uint64 nw <- (bit_len + 63) // 64;
         $var: $list[uint64] ws <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { ws.push(0); i <- i + 1; }
@@ -1857,7 +1857,7 @@ $struct: TantivyBitSet {
 
 $impl: TantivyBitSet {
     $fn: with_max_value(max_doc: uint64) -> TantivyBitSet {
-        $var: uint64 nw <- (max_doc + 63) / 64;
+        $var: uint64 nw <- (max_doc + 63) // 64;
         $var: $list[uint64] ws <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { ws.push(0); i <- i + 1; }
@@ -1936,7 +1936,7 @@ $impl: TantivySkipList {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.last_docs.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.last_docs[mid] < target_doc) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $if (lo >= $cslf.last_docs.len()) { $ret Option[(uint32, uint64, uint32)]::None; }
@@ -1947,7 +1947,7 @@ $impl: TantivySkipList {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.last_docs.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.last_docs[mid] < target_doc) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $while (lo < $cslf.last_docs.len()) {
@@ -2067,7 +2067,7 @@ $impl: RustHdrHistogram {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.bucket_lo.len();
         $while (lo + 1 < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.bucket_lo[mid] <= val) { lo <- mid; } $else { hi <- mid; }
         }
         $ret lo;
@@ -2095,7 +2095,7 @@ $impl: RustHdrHistogram {
         $while (i < $cslf.counts.len()) {
             acc <- acc + $cslf.counts[i];
             $if (acc >= target) {
-                $var: uint64 mid <- ($cslf.bucket_lo[i] + $cslf.bucket_hi[i] - 1) / 2;
+                $var: uint64 mid <- ($cslf.bucket_lo[i] + $cslf.bucket_hi[i] - 1) // 2;
                 $if (mid < $cslf.min_v) { mid <- $cslf.min_v; }
                 $if (mid > $cslf.max_v) { mid <- $cslf.max_v; }
                 $ret mid;
@@ -2308,7 +2308,7 @@ $struct: RustCuckooFilter {
 
 $impl: RustCuckooFilter {
     $fn: new(capacity: uint64 = 128, seed: uint64 = 0x9E3779B97F4A7C15) -> RustCuckooFilter {
-        $var: uint64 nb <- dsa_next_pow2_u64((capacity + 3) / 4);
+        $var: uint64 nb <- dsa_next_pow2_u64((capacity + 3) // 4);
         $if (nb < 16) { nb <- 16; }
         $var: $list[_SrsCfBucket] b <- [];
         $var: uint64 i <- 0;
@@ -2445,7 +2445,7 @@ $impl: RustXor8Filter {
             i <- i + 1;
         }
         $var: uint64 n <- keys.len();
-        $var: uint64 blen <- ((n * 123) / 300) + 12;
+        $var: uint64 blen <- ((n * 123) // 300) + 12;
         $if (blen < 12) { blen <- 12; }
         $var: uint64 total_slots <- blen * 3;
 
@@ -2558,7 +2558,7 @@ $impl: RustRibbonFilter {
             i <- i + 1;
         }
         $var: uint64 n <- keys.len();
-        $var: uint64 num_slots <- ((n * 15) / 10) + 64;
+        $var: uint64 num_slots <- ((n * 15) // 10) + 64;
         $if (num_slots < 128) { num_slots <- 128; }
         $var: uint64 num_starts <- num_slots - 64 + 1;
 

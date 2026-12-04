@@ -9,7 +9,7 @@ $fn: _heap_raise[T](xs: &mut $list[T], start: uint64, first: Fn(T, T) -> bool) -
     $var: uint64 i <- start;
     $var: T item <- xs[i];
     $while (i > 0) {
-        $var: uint64 p <- (i - 1) / 2;
+        $var: uint64 p <- (i - 1) // 2;
         $if (!first(item, xs[p])) { $break; }
         xs[i] <- xs[p];
         i <- p;
@@ -20,7 +20,7 @@ $fn: _heap_raise[T](xs: &mut $list[T], start: uint64, first: Fn(T, T) -> bool) -
 $fn: _heap_lower[T](xs: &mut $list[T], start: uint64, count: uint64, first: Fn(T, T) -> bool) -> uint64 {
     $var: uint64 i <- start;
     $var: T item <- xs[i];
-    $while (i < count / 2) {
+    $while (i < count // 2) {
         $var: uint64 c <- i * 2 + 1;
         $if (c + 1 < count && first(xs[c + 1], xs[c])) { c <- c + 1; }
         $if (!first(xs[c], item)) { $break; }
@@ -31,7 +31,7 @@ $fn: _heap_lower[T](xs: &mut $list[T], start: uint64, count: uint64, first: Fn(T
     $ret i;
 }
 $fn: list_heapify[T](xs: &mut $list[T], first: Fn(T, T) -> bool) -> void {
-    $var: uint64 i <- xs.len() / 2;
+    $var: uint64 i <- xs.len() // 2;
     $while (i > 0) { i <- i - 1; _heap_lower[T](xs, i, xs.len(), first); }
 }
 $fn: list_heap_push[T](xs: &mut $list[T], value: T, first: Fn(T, T) -> bool) -> void {
@@ -76,7 +76,7 @@ $fn: list_heap_remove_at[T](xs: &mut $list[T], index: uint64, first: Fn(T, T) ->
 }
 $fn: list_is_heap[T](xs: &$list[T], first: Fn(T, T) -> bool) -> bool {
     $var: uint64 i <- 1;
-    $while (i < xs.len()) { $if (first(xs[i], xs[(i - 1) / 2])) { $ret false; } i <- i + 1; }
+    $while (i < xs.len()) { $if (first(xs[i], xs[(i - 1) // 2])) { $ret false; } i <- i + 1; }
     $ret true;
 }
 

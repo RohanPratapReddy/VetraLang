@@ -28,11 +28,11 @@ $fn: iter_binomial_count(n: uint64, k: uint64) -> Option[uint64] {
     $while (i <= r) {
         $var: uint64 factor <- n - r + i;
         # acc * factor / i is exact; divide first to delay overflow
-        $var: uint64 q <- acc / i;
+        $var: uint64 q <- acc // i;
         $var: uint64 rem <- acc % i;
-        $if (q > 0xFFFFFFFFFFFFFFFF / factor) { $ret Option[uint64]::None; }
+        $if (q > 0xFFFFFFFFFFFFFFFF // factor) { $ret Option[uint64]::None; }
         $var: uint64 head <- q * factor;
-        $var: uint64 tail <- (rem * factor) / i;
+        $var: uint64 tail <- (rem * factor) // i;
         $if (head > 0xFFFFFFFFFFFFFFFF - tail) { $ret Option[uint64]::None; }
         acc <- head + tail;
         i <- i + 1;
@@ -52,7 +52,7 @@ $fn: iter_arrangement_count(n: uint64, k: uint64) -> Option[uint64] {
     $var: uint64 acc <- 1;
     $var: uint64 i <- 0;
     $while (i < k) {
-        $if (acc > 0xFFFFFFFFFFFFFFFF / (n - i)) { $ret Option[uint64]::None; }
+        $if (acc > 0xFFFFFFFFFFFFFFFF // (n - i)) { $ret Option[uint64]::None; }
         acc <- acc * (n - i);
         i <- i + 1;
     }
@@ -276,7 +276,7 @@ $fn: iter_nth_product[T](pools: &$list[$list[T]], index: uint64) -> Result[$list
         i <- i - 1;
         $if (pools[i].len() == 0) { $ret Result[$list[T], SeqError]::Err(SeqError::Empty); }
         rev.push(pools[i][rest % pools[i].len()]);
-        rest <- rest / pools[i].len();
+        rest <- rest // pools[i].len();
     }
     $if (rest != 0) { $ret Result[$list[T], SeqError]::Err(SeqError::OutOfRange); }
     seq_reverse_range[T](&mut rev, 0, rev.len());
@@ -307,8 +307,8 @@ $fn: iter_nth_permutation[T](xs: &$list[T], k: uint64, index: uint64) -> Result[
     $var: uint64 block <- total.unwrap();
     $var: uint64 i <- 0;
     $while (i < k) {
-        block <- block / (n - i);
-        $var: uint64 at <- rest / block;
+        block <- block // (n - i);
+        $var: uint64 at <- rest // block;
         rest <- rest % block;
         out.push(pool[at]);
         $var: uint64 j <- at;

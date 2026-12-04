@@ -2423,7 +2423,7 @@ $fn: faiss_kmeans_lloyd_1d(
     $var: $list[float64] centroids <- [];
     $var: uint64 c <- 0;
     $while (c < k) {
-        $var: uint64 idx <- ((2 * c + 1) * n) / (2 * k);
+        $var: uint64 idx <- ((2 * c + 1) * n) // (2 * k);
         $if (idx >= n) { idx <- n - 1; }
         centroids.push(sorted[idx]);
         c <- c + 1;
@@ -2549,7 +2549,7 @@ $fn: faiss_pq_codebook_assign(
     $if ((n_vecs == 0) || (dim == 0) || (m_sub == 0) || (k_sub == 0) || ((dim % m_sub) != 0)) {
         $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: uint64 sub_dim <- dim / m_sub;
+    $var: uint64 sub_dim <- dim // m_sub;
     $if ((vecs.len() != n_vecs * dim) || (codebooks.len() != m_sub * k_sub * sub_dim)) {
         $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
@@ -3099,7 +3099,7 @@ $fn: zstd_fse_norm_counts(
     s <- 0;
     $while (s < m) {
         $if ((freqs[s] > 0) && (norm[s] == 0)) {
-            $var: uint64 p <- (freqs[s] * still_to_dist) / rem_total;
+            $var: uint64 p <- (freqs[s] * still_to_dist) // rem_total;
             $if (p == 0) { p <- 1; }
             norm[s] <- p as int64;
             assigned_slots <- assigned_slots + p;

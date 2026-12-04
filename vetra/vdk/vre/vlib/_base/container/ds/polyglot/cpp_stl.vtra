@@ -126,8 +126,8 @@ $impl: CDynamicBuffer[T] {
         $if ($cslf.size_len == 0) { $ret Option[T]::None; }
         $cslf.size_len <- $cslf.size_len - 1;
         $var: T out <- $cslf.items[$cslf.size_len];
-        $if ($cslf.size_len > 0 && $cslf.size_len <= ($cslf.cap_len / 4) && $cslf.cap_len > 8) {
-            $cslf.cap_len <- $cslf.cap_len / 2;
+        $if ($cslf.size_len > 0 && $cslf.size_len <= ($cslf.cap_len // 4) && $cslf.cap_len > 8) {
+            $cslf.cap_len <- $cslf.cap_len // 2;
         }
         $ret Option[T]::Some(out);
     }
@@ -1662,7 +1662,7 @@ $struct: StlBitSet[N] {
 
 $impl: StlBitSet[N] {
     $fn: new() -> StlBitSet[N] {
-        $var: uint64 nw <- (N + 63) / 64;
+        $var: uint64 nw <- (N + 63) // 64;
         $var: $list[uint64] w <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { w.push(0); i <- i + 1; }

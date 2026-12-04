@@ -1127,7 +1127,7 @@ $struct: LlvmBitVector {
 
 $impl: LlvmBitVector {
     $fn: new(nbits: uint64 = 0, init_val: bool = false) -> LlvmBitVector {
-        $var: uint64 nw <- (nbits + 63) / 64;
+        $var: uint64 nw <- (nbits + 63) // 64;
         $var: uint64 fill <- 0;
         $if (init_val) { fill <- 0xFFFFFFFFFFFFFFFF; }
         $var: $list[uint64] ws <- [];
@@ -1150,7 +1150,7 @@ $impl: LlvmBitVector {
 
     $mtd: resize(new_bits: uint64, val: bool = false) -> void {
         $var: uint64 old_bits <- $cslf.num_bits;
-        $var: uint64 nw <- (new_bits + 63) / 64;
+        $var: uint64 nw <- (new_bits + 63) // 64;
         $var: uint64 fill <- 0;
         $if (val) { fill <- 0xFFFFFFFFFFFFFFFF; }
         $while ($cslf.words.len() < nw) { $cslf.words.push(fill); }
@@ -1158,7 +1158,7 @@ $impl: LlvmBitVector {
         $cslf.num_bits <- new_bits;
         $if (val && new_bits > old_bits) {
             $var: uint64 i <- old_bits;
-            $var: uint64 boundary <- _scp_min_u64(new_bits, ((old_bits + 63) / 64) * 64);
+            $var: uint64 boundary <- _scp_min_u64(new_bits, ((old_bits + 63) // 64) * 64);
             $while (i < boundary) {
                 $cslf.words[i >&s 6] <- $cslf.words[i >&s 6] | ((1 as uint64) <&s (i & 63));
                 i <- i + 1;
@@ -3522,7 +3522,7 @@ $struct: LinuxBitmap {
 
 $impl: LinuxBitmap {
     $fn: new(nbits: uint64) -> LinuxBitmap {
-        $var: uint64 nw <- (nbits + 63) / 64;
+        $var: uint64 nw <- (nbits + 63) // 64;
         $var: $list[uint64] ws <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { ws.push(0); i <- i + 1; }
@@ -4112,7 +4112,7 @@ $impl: LevelDbLruCache[K, V] {
     $fn: new(total_capacity: uint64, num_shards: uint64 = 4) -> LevelDbLruCache[K, V] {
         $var: uint64 ns <- dsa_next_pow2_u64(num_shards);
         $if (ns < 1) { ns <- 1; }
-        $var: uint64 per_shard <- (total_capacity + ns - 1) / ns;
+        $var: uint64 per_shard <- (total_capacity + ns - 1) // ns;
         $var: $list[_ScpLruShard[K, V]] sh <- [];
         $var: uint64 i <- 0;
         $while (i < ns) { sh.push(_ScpLruShard[K, V]::new(per_shard)); i <- i + 1; }
@@ -4179,7 +4179,7 @@ $impl: LevelDbBloomFilterPolicy {
     $mtd: create_filter(keys: &$list[$list[uint8]]) -> void {
         $var: uint64 bits <- keys.len() * ($cslf.bits_per_key as uint64);
         $if (bits < 64) { bits <- 64; }
-        $var: uint64 nbytes <- (bits + 7) / 8;
+        $var: uint64 nbytes <- (bits + 7) // 8;
         $cslf.total_bits <- nbytes * 8;
         $var: $list[uint8] buf <- [];
         $var: uint64 i <- 0;
@@ -4231,7 +4231,7 @@ $struct: SdslBitVector {
 
 $impl: SdslBitVector {
     $fn: new(n_bits: uint64 = 0) -> SdslBitVector {
-        $var: uint64 nw <- (n_bits + 63) / 64;
+        $var: uint64 nw <- (n_bits + 63) // 64;
         $var: $list[uint64] ws <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { ws.push(0); i <- i + 1; }
@@ -4241,7 +4241,7 @@ $impl: SdslBitVector {
     $mtd: size() -> uint64 { $ret $cslf.n_bits; }
 
     $mtd: resize(new_bits: uint64) -> void {
-        $var: uint64 nw <- (new_bits + 63) / 64;
+        $var: uint64 nw <- (new_bits + 63) // 64;
         $while ($cslf.words.len() < nw) { $cslf.words.push(0); }
         $while ($cslf.words.len() > nw) { $cslf.words.pop(); }
         $cslf.n_bits <- new_bits;
@@ -4402,7 +4402,7 @@ $impl: SdslSelectSupportMcl {
     $mtd: select(k: uint64) -> Option[uint64] {
         $if (k == 0 || k > $cslf.ones_total) { $ret Option[uint64]::None; }
         $var: uint64 target_zero_based <- k - 1;
-        $var: uint64 smp_idx <- target_zero_based / $cslf.sample_step;
+        $var: uint64 smp_idx <- target_zero_based // $cslf.sample_step;
         $var: uint64 start_pos <- $cslf.samples[smp_idx];
         $var: uint64 rem_ones <- target_zero_based - smp_idx * $cslf.sample_step;
         $var: uint64 wi <- start_pos >&s 6;
@@ -4615,7 +4615,7 @@ $impl: SdslCsaSada {
         $var: uint64 i <- 0;
         $while (i < total) { sa.push(i); i <- i + 1; }
         # Insertion/shell sort of suffix indices (handles any byte alphabet including 0x00)
-        $var: uint64 gap <- total / 2;
+        $var: uint64 gap <- total // 2;
         $while (gap > 0) {
             i <- gap;
             $while (i < total) {
@@ -4628,7 +4628,7 @@ $impl: SdslCsaSada {
                 sa[j] <- cur;
                 i <- i + 1;
             }
-            gap <- gap / 2;
+            gap <- gap // 2;
         }
         $var: $list[uint64] isa <- [];
         i <- 0;
@@ -4674,8 +4674,8 @@ $impl: SdslCsaSada {
         $while (i < total) {
             $if ((i % sr) == 0) { sa_smp.push(sa[i]); }
             $if ((sa[i] % sr) == 0) {
-                $while (isa_smp.len() <= (sa[i] / sr)) { isa_smp.push(0); }
-                isa_smp[sa[i] / sr] <- i;
+                $while (isa_smp.len() <= (sa[i] // sr)) { isa_smp.push(0); }
+                isa_smp[sa[i] // sr] <- i;
             }
             i <- i + 1;
         }
@@ -4729,7 +4729,7 @@ $impl: SdslCsaSada {
             i <- $cslf._lf(i);
             steps <- steps + 1;
         }
-        $ret ($cslf.sa_samples[i / $cslf.sample_rate] + steps) % $cslf.n_text;
+        $ret ($cslf.sa_samples[i // $cslf.sample_rate] + steps) % $cslf.n_text;
     }
 
     $mtd: locate(pat: &$list[uint8]) -> $list[uint64] {
@@ -4760,8 +4760,8 @@ $impl: SdslCsaSada {
         $var: $list[uint8] out <- [];
         $if (from >= $cslf.n_text - 1 || len_out == 0) { $ret out; }
         $var: uint64 max_len <- _scp_min_u64(len_out, ($cslf.n_text - 1) - from);
-        $var: uint64 base_sample_pos <- (from / $cslf.sample_rate) * $cslf.sample_rate;
-        $var: uint64 sa_i <- $cslf.isa_samples[from / $cslf.sample_rate];
+        $var: uint64 base_sample_pos <- (from // $cslf.sample_rate) * $cslf.sample_rate;
+        $var: uint64 sa_i <- $cslf.isa_samples[from // $cslf.sample_rate];
         $var: uint64 skip <- from - base_sample_pos;
         $while (skip > 0) {
             sa_i <- $cslf.psi[sa_i];
@@ -5291,7 +5291,7 @@ $impl: DuckDbValidityMask {
 
     $mtd: _ensure_allocated() -> void {
         $if (!$cslf.all_valid_fast) { $ret; }
-        $var: uint64 nw <- ($cslf.row_count + 63) / 64;
+        $var: uint64 nw <- ($cslf.row_count + 63) // 64;
         $var: uint64 i <- 0;
         $while (i < nw) {
             $cslf.masks.push(0xFFFFFFFFFFFFFFFF);

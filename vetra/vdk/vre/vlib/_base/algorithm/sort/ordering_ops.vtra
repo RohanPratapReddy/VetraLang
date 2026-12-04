@@ -16,7 +16,7 @@ $fn: shellsort[T](data: &mut $list[T]) -> void {
     $var: $list[uint64] gaps <- $list[uint64]::new();
     gaps.push(1); gaps.push(4); gaps.push(10); gaps.push(23); gaps.push(57); gaps.push(132); gaps.push(301); gaps.push(701); gaps.push(1750);
     $var: uint64 g <- 3937;
-    $while (g < data.len()) { gaps.push(g); g <- g * 9 / 4; }
+    $while (g < data.len()) { gaps.push(g); g <- g * 9 // 4; }
     $var: uint64 k <- gaps.len();
     $while (k > 0) {
         k <- k - 1;
@@ -103,7 +103,7 @@ $fn: _median_pivot[T](data: &mut $list[T], lo: uint64, hi: uint64) -> T {
             $while (j > lo && data[j] < data[j - 1]) { list_exchange[T](data, j, j - 1); j <- j - 1; }
             i <- i + 1;
         }
-        $ret data[lo + (hi - lo) / 2];
+        $ret data[lo + (hi - lo) // 2];
     }
     $var: $list[T] medians <- $list[T]::new();
     $var: uint64 s <- lo;
@@ -113,7 +113,7 @@ $fn: _median_pivot[T](data: &mut $list[T], lo: uint64, hi: uint64) -> T {
         medians.push(_median_pivot[T](data, s, e));
         s <- e;
     }
-    $var: uint64 half <- medians.len() / 2;
+    $var: uint64 half <- medians.len() // 2;
     $ret _select_worst_case[T](&mut medians, 0, medians.len(), half);
 }
 $fn: _select_worst_case[T](data: &mut $list[T], from: uint64, to: uint64, k: uint64) -> T {

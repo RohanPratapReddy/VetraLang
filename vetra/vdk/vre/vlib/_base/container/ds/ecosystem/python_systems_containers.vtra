@@ -1152,7 +1152,7 @@ $impl: TorchSparseCsrTensor {
         $var: uint64 lo <- $cslf.crow_indices[r];
         $var: uint64 hi <- $cslf.crow_indices[r + 1];
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $var: uint64 mc <- $cslf.col_indices[mid];
             $if (mc == c) { $ret $cslf.values[mid]; }
             $if (mc < c) { lo <- mid + 1; } $else { hi <- mid; }
@@ -1861,7 +1861,7 @@ $impl: PyIndexedGzipIndex {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.uncomp_offsets.len();
         $while (lo + 1 < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.uncomp_offsets[mid] <= uncomp_target) { lo <- mid; } $else { hi <- mid; }
         }
         $ret Option[(uint64, uint64)]::Some(($cslf.comp_offsets[lo], $cslf.uncomp_offsets[lo]));
@@ -1963,7 +1963,7 @@ $struct: PyCuckooFilter {
 
 $impl: PyCuckooFilter {
     $fn: new(capacity: uint64 = 128, seed: uint64 = 0x9E3779B97F4A7C15) -> PyCuckooFilter {
-        $var: uint64 nb <- dsa_next_pow2_u64((capacity + 3) / 4);
+        $var: uint64 nb <- dsa_next_pow2_u64((capacity + 3) // 4);
         $if (nb < 16) { nb <- 16; }
         $var: $list[_SpyCfBucket] b <- [];
         $var: uint64 i <- 0;
@@ -2311,7 +2311,7 @@ $impl: PyHdrHistogram {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.bucket_lo.len();
         $while (lo + 1 < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.bucket_lo[mid] <= val) { lo <- mid; } $else { hi <- mid; }
         }
         $ret lo;
@@ -2340,7 +2340,7 @@ $impl: PyHdrHistogram {
         $while (i < $cslf.counts.len()) {
             acc <- acc + $cslf.counts[i];
             $if (acc >= target) {
-                $var: uint64 mid <- ($cslf.bucket_lo[i] + $cslf.bucket_hi[i] - 1) / 2;
+                $var: uint64 mid <- ($cslf.bucket_lo[i] + $cslf.bucket_hi[i] - 1) // 2;
                 $if (mid < $cslf.min_v) { mid <- $cslf.min_v; }
                 $if (mid > $cslf.max_v) { mid <- $cslf.max_v; }
                 $ret mid;

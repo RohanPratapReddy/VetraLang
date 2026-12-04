@@ -807,7 +807,7 @@ $impl: HeavyLightDecomp {
         $cslf.seg_sum[idx] <- val;
         $cslf.seg_max[idx] <- val;
         $while (idx > 1) {
-            idx <- idx / 2;
+            idx <- idx // 2;
             $cslf.seg_sum[idx] <- $cslf.seg_sum[2 * idx] + $cslf.seg_sum[2 * idx + 1];
             $cslf.seg_max[idx] <- algo_max_f64($cslf.seg_max[2 * idx], $cslf.seg_max[2 * idx + 1]);
         }
@@ -820,8 +820,8 @@ $impl: HeavyLightDecomp {
         $while (l < r) {
             $if ((l & 1) == 1) { res <- res + $cslf.seg_sum[l]; l <- l + 1; }
             $if ((r & 1) == 1) { r <- r - 1; res <- res + $cslf.seg_sum[r]; }
-            l <- l / 2;
-            r <- r / 2;
+            l <- l // 2;
+            r <- r // 2;
         }
         $ret res;
     }
@@ -833,8 +833,8 @@ $impl: HeavyLightDecomp {
         $while (l < r) {
             $if ((l & 1) == 1) { res <- algo_max_f64(res, $cslf.seg_max[l]); l <- l + 1; }
             $if ((r & 1) == 1) { r <- r - 1; res <- algo_max_f64(res, $cslf.seg_max[r]); }
-            l <- l / 2;
-            r <- r / 2;
+            l <- l // 2;
+            r <- r // 2;
         }
         $ret res;
     }
@@ -1192,7 +1192,7 @@ $fn: euler_tour_rmq_lca(n: uint64, edges: &$list[AlgoEdge], root: uint64, querie
     $var: uint64 m <- euler.len();
     $var: $list[uint64] lg2 <- _cc_fill_u64(m + 1, 0);
     $var: uint64 i <- 2;
-    $while (i <= m) { lg2[i] <- lg2[i / 2] + 1; i <- i + 1; }
+    $while (i <= m) { lg2[i] <- lg2[i // 2] + 1; i <- i + 1; }
     $var: uint64 kmax <- lg2[m] + 1;
     $var: $list[uint64] st <- _cc_fill_u64(kmax * m, 0);
     i <- 0;
@@ -1200,7 +1200,7 @@ $fn: euler_tour_rmq_lca(n: uint64, edges: &$list[AlgoEdge], root: uint64, querie
     $var: uint64 k <- 1;
     $while (k < kmax) {
         $var: uint64 span <- 1 <&s k;
-        $var: uint64 half <- span / 2;
+        $var: uint64 half <- span // 2;
         i <- 0;
         $while (i + span <= m) {
             $var: uint64 a <- st[(k - 1) * m + i];
@@ -2397,7 +2397,7 @@ $fn: transitivity(n: uint64, edges: &$list[AlgoEdge]) -> float64 {
     $while (u < n) {
         sum_t <- sum_t + tris[u];
         $var: uint64 d <- adj[u].len();
-        $if (d >= 2) { sum_triads <- sum_triads + (d * (d - 1)) / 2; }
+        $if (d >= 2) { sum_triads <- sum_triads + (d * (d - 1)) // 2; }
         u <- u + 1;
     }
     $if (sum_triads == 0) { $ret 0.0; }
@@ -3289,12 +3289,12 @@ $fn: partition_quality(n: uint64, edges: &$list[AlgoEdge], communities: &$list[$
     $if (tot_e > 0) { cov <- (intra_e as float64) / (tot_e as float64); }
     $var: uint64 intra_non_e <- 0;
     $var: uint64 inter_e <- tot_e - intra_e;
-    $var: uint64 total_pairs <- (n * (n - 1)) / 2;
+    $var: uint64 total_pairs <- (n * (n - 1)) // 2;
     $var: uint64 intra_pairs <- 0;
     ci <- 0;
     $while (ci < communities.len()) {
         $var: uint64 s <- communities[ci].len();
-        $if (s >= 2) { intra_pairs <- intra_pairs + (s * (s - 1)) / 2; }
+        $if (s >= 2) { intra_pairs <- intra_pairs + (s * (s - 1)) // 2; }
         ci <- ci + 1;
     }
     $var: uint64 inter_pairs <- total_pairs - intra_pairs;
@@ -3942,7 +3942,7 @@ $fn: kernighan_lin_bisection(n: uint64, edges: &$list[AlgoEdge], max_iter: uint3
         $var: uint64 t <- perm[i]; perm[i] <- perm[j]; perm[j] <- t;
         i <- i + 1;
     }
-    $var: uint64 half <- n / 2;
+    $var: uint64 half <- n // 2;
     $var: $list[bool] side <- _cc_fill_bool(n, false);
     i <- half;
     $while (i < n) { side[perm[i]] <- true; i <- i + 1; }
@@ -4624,8 +4624,8 @@ $fn: equitable_color(n: uint64, edges: &$list[AlgoEdge], num_colors: uint32) -> 
     $var: $list[uint64] cnt <- _cc_fill_u64(num_colors as uint64, 0);
     i <- 0;
     $while (i < n) { cnt[col[i] as uint64] <- cnt[col[i] as uint64] + 1; i <- i + 1; }
-    $var: uint64 lo_lim <- n / (num_colors as uint64);
-    $var: uint64 hi_lim <- (n + (num_colors as uint64) - 1) / (num_colors as uint64);
+    $var: uint64 lo_lim <- n // (num_colors as uint64);
+    $var: uint64 hi_lim <- (n + (num_colors as uint64) - 1) // (num_colors as uint64);
 
     # Rebalance color classes so max_cnt - min_cnt <= 1
     $var: uint64 guard <- 0;
@@ -4901,7 +4901,7 @@ $fn: _cc_has_kuratowski_subdiv(n: uint64, adj_in: &$list[$list[uint64]]) -> bool
         }
         v <- v + 1;
     }
-    $var: uint64 act_e <- act_e2 / 2;
+    $var: uint64 act_e <- act_e2 // 2;
     $if (act_n >= 5 && act_e > 3 * act_n - 6) { $ret true; }
     $if (act_n == 5 && act_e == 10) { $ret true; }
     $if (act_n == 6 && act_e == 9) {
@@ -4920,7 +4920,7 @@ $fn: _cc_demoucron_planar(n: uint64, adj: &$list[$list[uint64]]) -> bool {
     $var: uint64 e2 <- 0;
     $var: uint64 u <- 0;
     $while (u < n) { e2 <- e2 + adj[u].len(); u <- u + 1; }
-    $var: uint64 m <- e2 / 2;
+    $var: uint64 m <- e2 // 2;
     $if (m > 3 * n - 6) { $ret false; }
     $if (_cc_has_kuratowski_subdiv(n, adj)) { $ret false; }
     # Check K5 or K3,3 induced/minor obstruction directly when vertex/edge count permits
@@ -6367,7 +6367,7 @@ $fn: hamiltonian_path_tournament(n: uint64, edges: &$list[AlgoEdge]) -> Result[$
         $var: uint64 lo <- 0;
         $var: uint64 hi <- path.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + (hi - lo) / 2;
+            $var: uint64 mid <- lo + (hi - lo) // 2;
             $if (adj[v * n + path[mid]]) { hi <- mid; }
             $else { lo <- mid + 1; }
         }

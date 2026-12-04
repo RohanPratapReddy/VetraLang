@@ -669,7 +669,7 @@ $impl: RTree {
     $fn: new(max_entries_per_node: uint32, split: uint8) -> RTree {
         $var: uint32 mx <- max_entries_per_node;
         $if (mx < 4) { mx <- 4; }
-        $var: uint32 mn <- (mx * 4) / 10;
+        $var: uint32 mn <- (mx * 4) // 10;
         $if (mn < 2) { mn <- 2; }
         $var: $list[_RtNode] ns <- [];
         ns.push(_RtNode {
@@ -709,10 +709,10 @@ $impl: RTree {
             a <- a + 1;
         }
         $var: uint64 m <- rt.max_entries as uint64;
-        $var: uint64 num_leaves <- (n + m - 1) / m;
+        $var: uint64 num_leaves <- (n + m - 1) // m;
         $var: uint64 slices <- _ro_sqrt_f64(num_leaves as float64) as uint64;
         $if (slices < 1) { slices <- 1; }
-        $var: uint64 slice_cap <- ((n + slices - 1) / slices);
+        $var: uint64 slice_cap <- ((n + slices - 1) // slices);
         $var: uint64 s_start <- 0;
         $while (s_start < n) {
             $var: uint64 s_end <- s_start + slice_cap;
@@ -2383,7 +2383,7 @@ $fn: mo_offline_queries(arr: &$list[int64], q_lefts: &$list[uint64], q_rights: &
             $ret Result[$list[uint64], AlgoError]::Err(AlgoError::ERR_ALGO_RANGE_OUT_OF_BOUNDS);
         }
         qs.push(_MoQueryItem {
-            l: q_lefts[i], r: q_rights[i], orig_idx: i, block: q_lefts[i] / block_sz
+            l: q_lefts[i], r: q_rights[i], orig_idx: i, block: q_lefts[i] // block_sz
         });
         i <- i + 1;
     }

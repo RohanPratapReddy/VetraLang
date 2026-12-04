@@ -1469,7 +1469,7 @@ $fn: gnm_random_graph(n: uint64, m: uint64, directed: bool, seed: uint64) -> Res
         $if (m > 0) { $ret Result[(uint64, $list[AlgoEdge]), GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_PARAM_RANGE); }
         $ret Result[(uint64, $list[AlgoEdge]), GraphAlgoError]::Ok((n, []));
     }
-    $var: uint64 max_m <- (n * (n - 1)) / 2;
+    $var: uint64 max_m <- (n * (n - 1)) // 2;
     $if (directed) { max_m <- n * (n - 1); }
     $if (m > max_m) {
         $ret Result[(uint64, $list[AlgoEdge]), GraphAlgoError]::Err(GraphAlgoError::ERR_GALGO_PARAM_RANGE);
@@ -1578,7 +1578,7 @@ $fn: watts_strogatz_graph(n: uint64, k_ring: uint64, p_rewire: float64, seed: ui
     $var: $list[$list[uint64]] adj <- [];
     $var: uint64 i <- 0;
     $while (i < n) { adj.push([]); i <- i + 1; }
-    $var: uint64 half <- k_ring / 2;
+    $var: uint64 half <- k_ring // 2;
     $var: uint64 u <- 0;
     $while (u < n) {
         $var: uint64 j <- 1;
@@ -1945,7 +1945,7 @@ $fn: lfr_benchmark_graph(n: uint64, tau1: float64, tau2: float64, mu: float64, a
     $var: float64 avg_d <- 4.0;
     $match: average_degree { Option[float64]::Some(d) => { avg_d <- algo_clamp_f64(d, 2.0, (n - 1) as float64); }, Option[float64]::None => {} }
     $var: AlgoRng rng <- AlgoRng::new(seed);
-    $var: uint64 num_c <- algo_max_u64(2, n / 6);
+    $var: uint64 num_c <- algo_max_u64(2, n // 6);
     $var: $list[uint64] comm_of <- _gt_fill_u64(n, 0);
     $var: $list[$list[uint64]] comms <- [];
     $var: uint64 c <- 0;

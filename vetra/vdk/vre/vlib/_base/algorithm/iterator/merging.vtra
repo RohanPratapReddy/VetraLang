@@ -81,7 +81,7 @@ $fn: iter_merge_many_by[T](rows: &$list[$list[T]], less: Fn(T, T) -> bool) -> $i
     $var: $list[uint64] heap <- $list[uint64]::new();
     $var: uint64 i <- 0;
     $while (i < rows.len()) { pos.push(0); $if (rows[i].len() > 0) { heap.push(i); } i <- i + 1; }
-    i <- heap.len() / 2;
+    i <- heap.len() // 2;
     $while (i > 0) { i <- i - 1; _merge_sift_down[T](&mut heap, rows, &pos, i, lt); }
     $while (heap.len() > 0) {
         $var: uint64 top <- heap[0];
@@ -112,7 +112,7 @@ $fn: _merge_extremes[T](src: $iter[T], k: uint64, less: Fn(T, T) -> bool, revers
             $var: uint64 lo <- 0;
             $var: uint64 hi <- best.len();
             $while (lo < hi) {
-                $var: uint64 mid <- lo + (hi - lo) / 2;
+                $var: uint64 mid <- lo + (hi - lo) // 2;
                 $var: bool before <- false;
                 $if (reverse) { before <- less(best[mid], v); } $else { before <- less(v, best[mid]); }
                 $if (before) { hi <- mid; } $else { lo <- mid + 1; }

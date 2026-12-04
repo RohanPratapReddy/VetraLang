@@ -81,7 +81,7 @@ $fn: _text_put_number(out: &mut $list[uint8], value: uint64) -> void {
     $var: uint64 v <- value;
     $loop {
         reversed.push('0' + ((v % 10) as uint8));
-        v <- v / 10;
+        v <- v // 10;
         $if (v == 0) { $break; }
     }
     $var: uint64 i <- reversed.len();
@@ -294,9 +294,9 @@ $fn: text_byte_size(count: uint64, binary: bool) -> $list[uint8] {
     }
     $var: uint64 unit <- step;
     $var: uint64 level <- 0;
-    $while (level < 5 && count / unit >= step) { unit <- unit * step; level <- level + 1; }
-    $var: uint64 whole <- count / unit;
-    $var: uint64 tenth <- ((count % unit) * 10 + unit / 2) / unit;
+    $while (level < 5 && count // unit >= step) { unit <- unit * step; level <- level + 1; }
+    $var: uint64 whole <- count // unit;
+    $var: uint64 tenth <- ((count % unit) * 10 + unit // 2) // unit;
     $if (tenth == 10) { tenth <- 0; whole <- whole + 1; }
     $if (whole == step && level < 5) { whole <- 1; level <- level + 1; }
     _text_put_number(&mut out, whole);

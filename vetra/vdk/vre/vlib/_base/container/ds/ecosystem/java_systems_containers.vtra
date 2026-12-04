@@ -465,7 +465,7 @@ $struct: ChronicleOffHeapMap[K, V] {
 $impl: ChronicleOffHeapMap[K, V] {
     $fn: new(entries_hint: uint64 = 64, num_segments: uint64 = 4) -> ChronicleOffHeapMap[K, V] {
         $var: uint64 ns <- dsa_next_pow2_u64(_sjv_max_u64(num_segments, 1));
-        $var: uint64 per_seg <- _sjv_max_u64((entries_hint * 2) / ns, 8);
+        $var: uint64 per_seg <- _sjv_max_u64((entries_hint * 2) // ns, 8);
         $var: $list[_SjvChSeg[K, V]] segs <- [];
         $var: uint64 i <- 0;
         $while (i < ns) { segs.push(_SjvChSeg[K, V]::new(per_seg)); i <- i + 1; }
@@ -709,7 +709,7 @@ $impl: TroveTIntArrayList {
 
     $mtd: sort() -> void {
         $var: uint64 n <- $cslf.data.len();
-        $var: uint64 gap <- n / 2;
+        $var: uint64 gap <- n // 2;
         $while (gap > 0) {
             $var: uint64 i <- gap;
             $while (i < n) {
@@ -722,7 +722,7 @@ $impl: TroveTIntArrayList {
                 $cslf.data[j] <- cur;
                 i <- i + 1;
             }
-            gap <- gap / 2;
+            gap <- gap // 2;
         }
     }
 
@@ -799,7 +799,7 @@ $impl: TroveTLongArrayList {
 
     $mtd: sort() -> void {
         $var: uint64 n <- $cslf.data.len();
-        $var: uint64 gap <- n / 2;
+        $var: uint64 gap <- n // 2;
         $while (gap > 0) {
             $var: uint64 i <- gap;
             $while (i < n) {
@@ -812,7 +812,7 @@ $impl: TroveTLongArrayList {
                 $cslf.data[j] <- cur;
                 i <- i + 1;
             }
-            gap <- gap / 2;
+            gap <- gap // 2;
         }
     }
 
@@ -2159,7 +2159,7 @@ $impl: NettyHashedWheelTimerBucket {
     $mtd: schedule_timeout(delay_ticks: uint64, task_id: uint64) -> uint64 {
         $var: uint64 wheel_sz <- $cslf.bucket_heads.len();
         $var: uint64 target_tick <- $cslf.current_tick + delay_ticks;
-        $var: uint64 rounds <- delay_ticks / wheel_sz;
+        $var: uint64 rounds <- delay_ticks // wheel_sz;
         $var: uint64 bidx <- target_tick & $cslf.wheel_mask;
         $var: uint64 old_head <- $cslf.bucket_heads[bidx];
         $var: uint64 hi <- $cslf.pool.len();
@@ -2273,7 +2273,7 @@ $impl: LuceneBytesRefArray {
         $var: $list[uint64] ord <- [];
         $var: uint64 i <- 0;
         $while (i < n) { ord.push(i); i <- i + 1; }
-        $var: uint64 gap <- n / 2;
+        $var: uint64 gap <- n // 2;
         $while (gap > 0) {
             i <- gap;
             $while (i < n) {
@@ -2286,7 +2286,7 @@ $impl: LuceneBytesRefArray {
                 ord[j] <- cur;
                 i <- i + 1;
             }
-            gap <- gap / 2;
+            gap <- gap // 2;
         }
         $ret ord;
     }
@@ -2305,7 +2305,7 @@ $struct: LuceneFixedBitSet {
 
 $impl: LuceneFixedBitSet {
     $fn: new(num_bits: uint64) -> LuceneFixedBitSet {
-        $var: uint64 nw <- (num_bits + 63) / 64;
+        $var: uint64 nw <- (num_bits + 63) // 64;
         $var: $list[uint64] ws <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { ws.push(0); i <- i + 1; }
@@ -2428,7 +2428,7 @@ $struct: LuceneSparseFixedBitSet {
 
 $impl: LuceneSparseFixedBitSet {
     $fn: new(length: uint64) -> LuceneSparseFixedBitSet {
-        $var: uint64 nblk <- (length + 4095) / 4096;
+        $var: uint64 nblk <- (length + 4095) // 4096;
         $var: $list[_SjvSparseBlk] bl <- [];
         $var: uint64 i <- 0;
         $while (i < nblk) {
@@ -2941,7 +2941,7 @@ $impl: LucenePackedInts {
         $var: uint64 mask <- 0xFFFFFFFFFFFFFFFF;
         $if (b < 64) { mask <- ((1 as uint64) <&s b) - 1; }
         $var: uint64 total_bits <- value_count * (b as uint64);
-        $var: uint64 nw <- (total_bits + 63) / 64;
+        $var: uint64 nw <- (total_bits + 63) // 64;
         $var: $list[uint64] bl <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { bl.push(0); i <- i + 1; }
@@ -3242,7 +3242,7 @@ $impl: CassandraBloomFilter {
         $if (p >= 1.0) { p <- 0.5; }
         $var: float64 m_f <- (0.0 - (n as float64) * _sjv_ln(p)) / (_SJV_LN2 * _SJV_LN2);
         $var: uint64 m <- _sjv_max_u64(_sjv_ceil_u64(m_f), 64);
-        $var: uint64 nw <- (m + 63) / 64;
+        $var: uint64 nw <- (m + 63) // 64;
         m <- nw * 64;
         $var: uint32 k <- ((((m as float64) / (n as float64)) * _SJV_LN2) + 0.5) as uint32;
         $if (k < 1) { k <- 1; }
@@ -3608,7 +3608,7 @@ $impl: DataSketchesKllFloats {
 
     $mtd: _sort_level(lvl: uint64) -> void {
         $var: uint64 n <- $cslf.levels[lvl].items.len();
-        $var: uint64 gap <- n / 2;
+        $var: uint64 gap <- n // 2;
         $while (gap > 0) {
             $var: uint64 i <- gap;
             $while (i < n) {
@@ -3621,7 +3621,7 @@ $impl: DataSketchesKllFloats {
                 $cslf.levels[lvl].items[j] <- cur;
                 i <- i + 1;
             }
-            gap <- gap / 2;
+            gap <- gap // 2;
         }
     }
 
@@ -3879,7 +3879,7 @@ $impl: DataSketchesFrequentItems[T] {
             i <- i + 1;
         }
         $cslf.entries.push(_SjvFreqEntry[T] { item: item, count: weight });
-        $var: uint64 active_limit <- ($cslf.max_map_size * 3) / 4;
+        $var: uint64 active_limit <- ($cslf.max_map_size * 3) // 4;
         $if (active_limit < 2) { active_limit <- 2; }
         $if ($cslf.entries.len() > active_limit) {
             $cslf._purge();

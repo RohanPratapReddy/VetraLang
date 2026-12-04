@@ -182,7 +182,7 @@ $fn: _cext_heap_push(h: &mut $list[_CextHeapNode], node: _CextHeapNode) -> void 
     h.push(node);
     $var: uint64 idx <- h.len() - 1;
     $while (idx > 0) {
-        $var: uint64 p <- (idx - 1) / 2;
+        $var: uint64 p <- (idx - 1) // 2;
         $if (h[p].key <= h[idx].key) { $break; }
         $var: _CextHeapNode tmp <- h[p];
         h[p] <- h[idx];
@@ -469,7 +469,7 @@ $fn: bgl_kruskal_mst(n: uint64, edges: &$list[AlgoEdge]) -> Result[BglMstResult,
         i <- i + 1;
     }
     # Insertion/shell sort by weight
-    $var: uint64 gap <- sorted.len() / 2;
+    $var: uint64 gap <- sorted.len() // 2;
     $while (gap > 0) {
         i <- gap;
         $while (i < sorted.len()) {
@@ -482,7 +482,7 @@ $fn: bgl_kruskal_mst(n: uint64, edges: &$list[AlgoEdge]) -> Result[BglMstResult,
             sorted[j] <- tmp;
             i <- i + 1;
         }
-        gap <- gap / 2;
+        gap <- gap // 2;
     }
     $var: $list[uint64] parent <- [];
     $var: $list[uint64] rank <- [];
@@ -1377,7 +1377,7 @@ $fn: _cext_fft_core(data: &$list[GslComplex], inverse: bool) -> Result[$list[Gsl
         $var: float64 ang <- dir * _CEXT_TAU / (len as float64);
         $var: float64 wlen_re <- _cext_cos(ang);
         $var: float64 wlen_im <- _cext_sin(ang);
-        $var: uint64 half <- len / 2;
+        $var: uint64 half <- len // 2;
         i <- 0;
         $while (i < n) {
             $var: float64 w_re <- 1.0;
@@ -1769,7 +1769,7 @@ $fn: boost_block_indirect_sort(xs: &mut $list[int64], block_size: uint64 = 64) -
     $var: uint64 bs <- block_size;
     $if (bs < 8) { bs <- 8; }
     # Sort fixed-size blocks and k-way merge via min-heap
-    $var: uint64 num_blocks <- (n + bs - 1) / bs;
+    $var: uint64 num_blocks <- (n + bs - 1) // bs;
     $var: $list[uint64] starts <- [];
     $var: $list[uint64] ends <- [];
     $var: uint64 b <- 0;
@@ -1826,7 +1826,7 @@ $fn: _cext_pdq_sift_down(xs: &mut $list[int64], base: uint64, len: uint64, root_
 $fn: _cext_pdq_heapsort(xs: &mut $list[int64], lo: uint64, hi: uint64) -> void {
     $var: uint64 len <- hi - lo;
     $if (len < 2) { $ret; }
-    $var: uint64 start <- len / 2;
+    $var: uint64 start <- len // 2;
     $while (start > 0) {
         start <- start - 1;
         _cext_pdq_sift_down(xs, lo, len, start);
@@ -1850,7 +1850,7 @@ $fn: _cext_pdq_loop(xs: &mut $list[int64], lo_in: uint64, hi_in: uint64, bad_all
             _cext_pdq_heapsort(xs, lo, hi);
             $ret;
         }
-        $var: uint64 mid <- lo + (hi - lo) / 2;
+        $var: uint64 mid <- lo + (hi - lo) // 2;
         $var: uint64 last <- hi - 1;
         # Median-of-three pivot selection
         $if (xs[mid] < xs[lo]) { $var: int64 t <- xs[lo]; xs[lo] <- xs[mid]; xs[mid] <- t; }
@@ -1874,7 +1874,7 @@ $fn: _cext_pdq_loop(xs: &mut $list[int64], lo_in: uint64, hi_in: uint64, bad_all
         }
         $var: uint64 left_sz <- i - lo;
         $var: uint64 right_sz <- hi - i;
-        $var: uint64 thresh <- (hi - lo) / 8;
+        $var: uint64 thresh <- (hi - lo) // 8;
         $if ((left_sz < thresh) || (right_sz < thresh)) {
             bad_allowed <- bad_allowed - 1;
         }
@@ -2001,7 +2001,7 @@ $fn: absl_c_binary_search(xs: &$list[int64], target: int64) -> bool {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- xs.len();
     $while (lo < hi) {
-        $var: uint64 mid <- lo + (hi - lo) / 2;
+        $var: uint64 mid <- lo + (hi - lo) // 2;
         $if (xs[mid] == target) { $ret true; }
         $if (xs[mid] < target) {
             lo <- mid + 1;

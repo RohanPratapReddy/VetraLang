@@ -416,9 +416,9 @@ $fn: _pgb_sudoku_dfs(
     $var: uint64 idx <- 0;
     $while (idx < 81) {
         $if (board[idx] == 0) {
-            $var: uint64 r <- idx / 9;
+            $var: uint64 r <- idx // 9;
             $var: uint64 c <- idx % 9;
-            $var: uint64 b <- (r / 3) * 3 + (c / 3);
+            $var: uint64 b <- (r // 3) * 3 + (c // 3);
             $var: uint16 used <- row_m[r] | col_m[c] | box_m[b];
             $var: uint16 cands <- 0x1FF & (~used);
             $var: uint64 cnt <- _pgb_popcnt16(cands);
@@ -435,9 +435,9 @@ $fn: _pgb_sudoku_dfs(
 
     $if (best_idx == ALGO_NIL_U64) { $ret true; }
 
-    $var: uint64 r <- best_idx / 9;
+    $var: uint64 r <- best_idx // 9;
     $var: uint64 c <- best_idx % 9;
-    $var: uint64 b <- (r / 3) * 3 + (c / 3);
+    $var: uint64 b <- (r // 3) * 3 + (c // 3);
     $var: uint64 d <- 0;
     $while (d < 9) {
         $var: uint16 bit <- (1 <&s d) as uint16;
@@ -472,9 +472,9 @@ $fn: sudoku_solve_9x9(board: &mut $list[uint8]) -> Result[bool, AlgoError] {
             $ret Result[bool, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
         }
         $if (v > 0) {
-            $var: uint64 r <- idx / 9;
+            $var: uint64 r <- idx // 9;
             $var: uint64 c <- idx % 9;
-            $var: uint64 b <- (r / 3) * 3 + (c / 3);
+            $var: uint64 b <- (r // 3) * 3 + (c // 3);
             $var: uint16 bit <- (1 <&s ((v - 1) as uint64)) as uint16;
             $if (((row_m[r] | col_m[c] | box_m[b]) & bit) != 0) {
                 $ret Result[bool, AlgoError]::Ok(false);
@@ -601,9 +601,9 @@ $fn: _pgb_manhattan(board: &$list[uint8], n_side: uint64) -> uint64 {
         $var: uint64 v <- board[idx] as uint64;
         $if (v != 0) {
             $var: uint64 goal <- v - 1;
-            $var: uint64 r1 <- idx / n_side;
+            $var: uint64 r1 <- idx // n_side;
             $var: uint64 c1 <- idx % n_side;
-            $var: uint64 r2 <- goal / n_side;
+            $var: uint64 r2 <- goal // n_side;
             $var: uint64 c2 <- goal % n_side;
             $var: uint64 dr <- $if (r1 >= r2) { r1 - r2 } $else { r2 - r1 };
             $var: uint64 dc <- $if (c1 >= c2) { c1 - c2 } $else { c2 - c1 };
@@ -632,7 +632,7 @@ $fn: _pgb_ida_dfs(
     }
     $if (h == 0) { $ret true; }
 
-    $var: uint64 zr <- zero_pos / n_side;
+    $var: uint64 zr <- zero_pos // n_side;
     $var: uint64 zc <- zero_pos % n_side;
     # Directions: 0=Up, 1=Down, 2=Left, 3=Right
     $var: uint8 dir <- 0;
@@ -653,7 +653,7 @@ $fn: _pgb_ida_dfs(
             $var: uint64 nxt_pos <- nr * n_side + nc;
             $var: uint8 tile <- board[nxt_pos];
             $var: uint64 goal <- (tile as uint64) - 1;
-            $var: uint64 gr <- goal / n_side;
+            $var: uint64 gr <- goal // n_side;
             $var: uint64 gc <- goal % n_side;
             $var: uint64 old_d <- ($if (nr >= gr) { nr - gr } $else { gr - nr }) + ($if (nc >= gc) { nc - gc } $else { gc - nc });
             $var: uint64 new_d <- ($if (zr >= gr) { zr - gr } $else { gr - zr }) + ($if (zc >= gc) { zc - gc } $else { gc - zc });
@@ -710,7 +710,7 @@ $fn: ida_star_sliding_grid(start_flat: &$list[uint8], n_side: uint64) -> Result[
         }
         i <- i + 1;
     }
-    $var: uint64 zero_row_from_bottom <- n_side - (zero_pos / n_side);
+    $var: uint64 zero_row_from_bottom <- n_side - (zero_pos // n_side);
     $if ((n_side % 2) == 1) {
         $if ((inv % 2) != 0) {
             $ret Result[Option[$list[uint8]], AlgoError]::Ok(Option[$list[uint8]]::None);

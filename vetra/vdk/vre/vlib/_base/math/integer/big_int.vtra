@@ -175,7 +175,7 @@ $fn: big_multiply(a: &BigInt, b: &BigInt) -> BigInt {
 
 $fn: _mag_shift_left(a: &$list[uint64], bits: uint64) -> $list[uint64] {
     $if (a.len() == 0) { $ret _mag_zeros(0); }
-    $var: $list[uint64] out <- _mag_zeros(bits / 32);
+    $var: $list[uint64] out <- _mag_zeros(bits // 32);
     $var: uint64 s <- bits % 32;
     $var: uint64 carry <- 0;
     $var: uint64 i <- 0;
@@ -191,7 +191,7 @@ $fn: _mag_shift_left(a: &$list[uint64], bits: uint64) -> $list[uint64] {
 
 $fn: _mag_shift_right(a: &$list[uint64], bits: uint64) -> $list[uint64] {
     $var: $list[uint64] out <- [];
-    $var: uint64 skip <- bits / 32;
+    $var: uint64 skip <- bits // 32;
     $var: uint64 s <- bits % 32;
     $var: uint64 i <- skip;
     $while (i < a.len()) {
@@ -204,12 +204,12 @@ $fn: _mag_shift_right(a: &$list[uint64], bits: uint64) -> $list[uint64] {
 }
 
 $fn: big_shift_left(a: &BigInt, bits: uint64) -> Result[BigInt, BigFault] {
-    $if (bits / 32 >= _BIG_MAX_LIMBS) { $ret Result[BigInt, BigFault]::Err(BigFault::TooLarge); }
+    $if (bits // 32 >= _BIG_MAX_LIMBS) { $ret Result[BigInt, BigFault]::Err(BigFault::TooLarge); }
     $ret Result[BigInt, BigFault]::Ok(_big_make(_mag_shift_left(&a.limbs, bits), a.negative));
 }
 
 $fn: _mag_any_low_bits(a: &$list[uint64], bits: uint64) -> bool {
-    $var: uint64 whole <- bits / 32;
+    $var: uint64 whole <- bits // 32;
     $var: uint64 i <- 0;
     $while (i < whole && i < a.len()) {
         $if (a[i] != 0) { $ret true; }
@@ -237,7 +237,7 @@ $fn: _mag_div_limb(a: &$list[uint64], d: uint64, quotient: &mut $list[uint64]) -
     $while (i > 0) {
         i <- i - 1;
         $var: uint64 cur <- (rem <&s 32) | a[i];
-        quotient[i] <- cur / d;
+        quotient[i] <- cur // d;
         rem <- cur % d;
     }
     $ret rem;
@@ -264,7 +264,7 @@ $fn: _mag_div_long(a: &$list[uint64], b: &$list[uint64], quotient: &mut $list[ui
     $while (j > 0) {
         j <- j - 1;
         $var: uint64 top <- (u[j + n] <&s 32) | u[j + n - 1];
-        $var: uint64 guess <- top / v[n - 1];
+        $var: uint64 guess <- top // v[n - 1];
         $var: uint64 rest <- top % v[n - 1];
         $while (guess >= _BIG_RADIX || guess * v[n - 2] > ((rest <&s 32) | u[j + n - 2])) {
             guess <- guess - 1;
@@ -370,8 +370,8 @@ $fn: big_bit_length(a: &BigInt) -> uint64 {
 
 # a bit of the magnitude
 $fn: big_test_bit(a: &BigInt, index: uint64) -> bool {
-    $if (index / 32 >= a.limbs.len()) { $ret false; }
-    $ret ((a.limbs[index / 32] >&s (index % 32)) & 1) == 1;
+    $if (index // 32 >= a.limbs.len()) { $ret false; }
+    $ret ((a.limbs[index // 32] >&s (index % 32)) & 1) == 1;
 }
 
 $fn: big_count_ones(a: &BigInt) -> uint64 {
@@ -476,7 +476,7 @@ $fn: big_integer_sqrt(a: &BigInt) -> Result[BigInt, BigFault] {
     $if (a.negative) { $ret Result[BigInt, BigFault]::Err(BigFault::NegativeOperand); }
     $if (big_is_zero(a)) { $ret Result[BigInt, BigFault]::Ok(big_zero()); }
     $var: $list[uint64] seed <- [1];
-    $var: BigInt x <- _big_make(_mag_shift_left(&seed, (big_bit_length(a) + 1) / 2), false);
+    $var: BigInt x <- _big_make(_mag_shift_left(&seed, (big_bit_length(a) + 1) // 2), false);
     $loop {
         $match: big_divide(a, &x) {
             Result[BigDivision, BigFault]::Err(e) => { $ret Result[BigInt, BigFault]::Err(e); },
@@ -502,7 +502,7 @@ $fn: _big_product_range(low: uint64, high: uint64) -> BigInt {
         }
         $ret acc;
     }
-    $var: uint64 mid <- low + (high - low) / 2;
+    $var: uint64 mid <- low + (high - low) // 2;
     $var: BigInt left <- _big_product_range(low, mid);
     $var: BigInt right <- _big_product_range(mid + 1, high);
     $ret big_multiply(&left, &right);

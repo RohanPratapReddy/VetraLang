@@ -103,7 +103,7 @@ $impl: StaticCsrGraph[V, E] {
         $var: uint64 lo <- $cslf.row_ptr[u];
         $var: uint64 hi <- $cslf.row_ptr[u + 1];
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $var: uint64 col <- $cslf.col_idx[mid];
             $if (col == v) { $ret true; }
             $if (col < v) { lo <- mid + 1; }
@@ -274,7 +274,7 @@ $struct: AdjacencyMatrixGraph[V, W] {
 
 $impl: AdjacencyMatrixGraph[V, W] {
     $fn: new(n: uint64, directed: bool) -> AdjacencyMatrixGraph[V, W] {
-        $var: uint64 wpr <- (n + 63) / 64;
+        $var: uint64 wpr <- (n + 63) // 64;
         $if (wpr == 0 && n > 0) { wpr <- 1; }
         $var: $list[Option[V]] vdata <- [];
         $var: uint64 i <- 0;
@@ -311,13 +311,13 @@ $impl: AdjacencyMatrixGraph[V, W] {
     }
 
     $mtd: _set_bit(u: uint64, v: uint64) -> void {
-        $var: uint64 w_idx <- u * $cslf.words_per_row + (v / 64);
+        $var: uint64 w_idx <- u * $cslf.words_per_row + (v // 64);
         $var: uint64 bit <- 1 <&s (v % 64);
         $cslf.bitset[w_idx] <- $cslf.bitset[w_idx] | bit;
     }
 
     $mtd: _clear_bit(u: uint64, v: uint64) -> void {
-        $var: uint64 w_idx <- u * $cslf.words_per_row + (v / 64);
+        $var: uint64 w_idx <- u * $cslf.words_per_row + (v // 64);
         $var: uint64 bit <- 1 <&s (v % 64);
         $cslf.bitset[w_idx] <- $cslf.bitset[w_idx] & (~bit);
     }
@@ -337,7 +337,7 @@ $impl: AdjacencyMatrixGraph[V, W] {
 
     $mtd: has_edge(u: uint64, v: uint64) -> bool {
         $if (u >= $cslf.n || v >= $cslf.n) { $ret false; }
-        $var: uint64 w_idx <- u * $cslf.words_per_row + (v / 64);
+        $var: uint64 w_idx <- u * $cslf.words_per_row + (v // 64);
         $ret (($cslf.bitset[w_idx] >&s (v % 64)) & 1) != 0;
     }
 
@@ -445,7 +445,7 @@ $impl: EdgeListGraph[V, W] {
 
     $mtd: _merge_sort(lo: uint64, hi: uint64) -> void {
         $if (hi - lo <= 1) { $ret; }
-        $var: uint64 mid <- lo + ((hi - lo) / 2);
+        $var: uint64 mid <- lo + ((hi - lo) // 2);
         $cslf._merge_sort(lo, mid);
         $cslf._merge_sort(mid, hi);
         $var: $list[EdgeEntry[W]] tmp <- [];

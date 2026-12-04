@@ -1974,14 +1974,14 @@ $fn: rust_num_lcm_i64(a_in: int64, b_in: int64) -> int64 {
     $var: int64 a <- algo_abs_i64(a_in);
     $var: int64 b <- algo_abs_i64(b_in);
     $var: int64 g <- rust_num_gcd_i64(a, b);
-    $ret (a / g) * b;
+    $ret div_trunc(a, g) * b;
 }
 
 $fn: rust_num_div_floor(a: int64, b: int64) -> Result[int64, AlgoError] {
     $if (b == 0) {
         $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: int64 q <- a / b;
+    $var: int64 q <- div_trunc(a, b);
     $var: int64 r <- a % b;
     $if (r != 0 && ((a < 0) != (b < 0))) {
         q <- q - 1;
@@ -1993,7 +1993,7 @@ $fn: rust_num_div_ceil(a: int64, b: int64) -> Result[int64, AlgoError] {
     $if (b == 0) {
         $ret Result[int64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: int64 q <- a / b;
+    $var: int64 q <- div_trunc(a, b);
     $var: int64 r <- a % b;
     $if (r != 0 && ((a < 0) == (b < 0))) {
         q <- q + 1;
@@ -2013,7 +2013,7 @@ $fn: _rse_pow_le_u64(base: uint64, exp: uint32, limit: uint64) -> bool {
     $var: uint64 acc <- 1;
     $var: uint32 e <- 0;
     $while (e < exp) {
-        $if (acc > limit / base) { $ret false; }
+        $if (acc > limit // base) { $ret false; }
         acc <- acc * base;
         e <- e + 1;
     }
@@ -2072,10 +2072,10 @@ $fn: rust_num_binomial(n: uint64, k_in: uint64) -> uint64 {
         $var: uint64 num <- n - k + i;
         $var: uint64 den <- i;
         $var: uint64 g1 <- _rse_gcd_u64(num, den);
-        num <- num / g1;
-        den <- den / g1;
+        num <- num // g1;
+        den <- den // g1;
         $var: uint64 g2 <- _rse_gcd_u64(res, den);
-        res <- (res / g2) * num;
+        res <- (res // g2) * num;
         i <- i + 1;
     }
     $ret res;

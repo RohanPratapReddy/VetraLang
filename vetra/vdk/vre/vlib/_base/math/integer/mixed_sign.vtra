@@ -127,7 +127,7 @@ $fn: int_lowest_bit_position(x: uint64) -> Option[uint64] { $ret int_highest_bit
 $fn: int_checked_divide_exact(a: int64, b: int64) -> Option[int64] {
     $if (b == 0 || (a == _MS_LOWEST && b == -1)) { $ret Option[int64]::None; }
     $if (a % b != 0) { $ret Option[int64]::None; }
-    $ret Option[int64]::Some(a / b);
+    $ret Option[int64]::Some(div_trunc(a, b));
 }
 
 # shifts that refuse to drop a set bit
@@ -190,7 +190,7 @@ $struct: SignedPair { int64 value; bool overflowed; }
 $fn: int_overflowing_divide(a: int64, b: int64) -> Option[SignedPair] {
     $if (b == 0) { $ret Option[SignedPair]::None; }
     $if (a == _MS_LOWEST && b == -1) { $ret Option[SignedPair]::Some(SignedPair { value: a, overflowed: true }); }
-    $ret Option[SignedPair]::Some(SignedPair { value: a / b, overflowed: false });
+    $ret Option[SignedPair]::Some(SignedPair { value: div_trunc(a, b), overflowed: false });
 }
 
 $fn: int_overflowing_remainder(a: int64, b: int64) -> Option[SignedPair] {
@@ -208,12 +208,12 @@ $fn: int_overflowing_power(base: uint64, exponent: uint64) -> WordOverflow {
     $var: bool square_over <- false;
     $while (left > 0) {
         $if ((left & 1) != 0) {
-            $if (square_over || (square != 0 && out > _MS_WORD / square)) { over <- true; }
+            $if (square_over || (square != 0 && out > _MS_WORD // square)) { over <- true; }
             out <- out *% square;
         }
         left <- left >&s 1;
         $if (left > 0) {
-            $if (square != 0 && square > _MS_WORD / square) { square_over <- true; }
+            $if (square != 0 && square > _MS_WORD // square) { square_over <- true; }
             square <- square *% square;
         }
     }

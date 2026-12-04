@@ -473,10 +473,10 @@ $fn: guava_math_binomial(n: uint64, k_in: uint64) -> Result[uint64, AlgoError] {
         $var: uint64 num <- n - k + i;
         $var: uint64 den <- i;
         $var: uint64 g <- _je_gcd_u64(res, den);
-        $var: uint64 r1 <- res / g;
-        $var: uint64 d1 <- den / g;
-        $var: uint64 num1 <- num / d1;
-        $if (num1 != 0 && r1 > (_JE_U64_MAX / num1)) {
+        $var: uint64 r1 <- res // g;
+        $var: uint64 d1 <- den // g;
+        $var: uint64 num1 <- num // d1;
+        $if (num1 != 0 && r1 > (_JE_U64_MAX // num1)) {
             $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
         }
         res <- r1 * num1;
@@ -516,7 +516,7 @@ $fn: guava_math_sqrt_floor(x: uint64) -> uint64 {
     $var: uint64 ans <- 1;
     $while (lo <= hi) {
         $var: uint64 mid <- lo + ((hi - lo) >&s 1);
-        $if (mid <= x / mid) {
+        $if (mid <= x // mid) {
             ans <- mid;
             lo <- mid + 1;
         } $else {
@@ -551,7 +551,7 @@ $fn: guava_math_saturated_mul(a: int64, b: int64) -> int64 {
     $var: uint64 ub <- algo_abs_i64(b) as uint64;
     $var: uint64 limit <- 9223372036854775807;
     $if (neg) { limit <- 9223372036854775808; }
-    $if (ua > (limit / ub)) {
+    $if (ua > (limit // ub)) {
         $if (neg) { $ret i64_min; }
         $ret i64_max;
     }
@@ -743,7 +743,7 @@ $fn: _je_factor_rec(n: uint64, out: &mut $list[uint64]) -> void {
     }
     $var: uint64 d <- _je_pollard_rho(n);
     _je_factor_rec(d, out);
-    _je_factor_rec(n / d, out);
+    _je_factor_rec(n // d, out);
 }
 
 $fn: commons_math_prime_factors(n_in: uint64) -> Result[$list[uint64], AlgoError] {
@@ -754,11 +754,11 @@ $fn: commons_math_prime_factors(n_in: uint64) -> Result[$list[uint64], AlgoError
     $if (n_in == 1) { $ret Result[$list[uint64], AlgoError]::Ok(out); }
     $var: uint64 n <- n_in;
     $while ((n & 1) == 0) { out.push(2); n <- n >&s 1; }
-    $while ((n % 3) == 0) { out.push(3); n <- n / 3; }
+    $while ((n % 3) == 0) { out.push(3); n <- n // 3; }
     $var: uint64 f <- 5;
-    $while (f <= 100000 && f <= (n / f)) {
-        $while ((n % f) == 0) { out.push(f); n <- n / f; }
-        $while ((n % (f + 2)) == 0) { out.push(f + 2); n <- n / (f + 2); }
+    $while (f <= 100000 && f <= (n // f)) {
+        $while ((n % f) == 0) { out.push(f); n <- n // f; }
+        $while ((n % (f + 2)) == 0) { out.push(f + 2); n <- n // (f + 2); }
         f <- f + 6;
     }
     $if (n > 1) {
@@ -808,7 +808,7 @@ $fn: commons_math_stirling_s2(n: uint64, k: uint64) -> Result[uint64, AlgoError]
         j <- lim;
         $while (j >= 1) {
             $var: uint64 a <- dp[j];
-            $if (a > (_JE_U64_MAX / j)) {
+            $if (a > (_JE_U64_MAX // j)) {
                 $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
             }
             $var: uint64 prod <- j * a;
@@ -855,7 +855,7 @@ $fn: commons_math_catalan_number(n: uint64) -> Result[uint64, AlgoError] {
         Result[uint64, AlgoError]::Ok(v) => { bin <- v; },
         Result[uint64, AlgoError]::Err(e) => { $ret Result[uint64, AlgoError]::Err(e); }
     }
-    $ret Result[uint64, AlgoError]::Ok(bin / (n + 1));
+    $ret Result[uint64, AlgoError]::Ok(bin // (n + 1));
 }
 
 $fn: commons_math_descriptive_stats(xs: &$list[float64]) -> Result[JavaDescriptiveStats, AlgoError] {

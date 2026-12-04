@@ -162,7 +162,7 @@ $fn: knapsack_01(weights: &$list[uint64], values: &$list[uint64], capacity: uint
     $while (w < stride) { dp.push(0); w <- w + 1; }
 
     $var: uint64 total_bits <- n * stride;
-    $var: uint64 nwords <- (total_bits + 63) / 64;
+    $var: uint64 nwords <- (total_bits + 63) // 64;
     $var: $list[uint64] take_bits <- [];
     $var: uint64 wi <- 0;
     $while (wi < nwords) { take_bits.push(0); wi <- wi + 1; }
@@ -285,7 +285,7 @@ $fn: subset_sum(items: &$list[uint64], target: uint64) -> Option[$list[uint64]] 
     $var: uint64 n <- items.len();
     $if (n == 0) { $ret Option[$list[uint64]]::None; }
 
-    $var: uint64 nwords <- (target / 64) + 1;
+    $var: uint64 nwords <- (target // 64) + 1;
     $var: $list[uint64] reachable <- [];
     $var: uint64 w <- 0;
     $while (w < nwords) { reachable.push(0); w <- w + 1; }
@@ -358,7 +358,7 @@ $fn: partition_equal_subset(nums: &$list[uint64]) -> bool {
     $var: uint64 i <- 0;
     $while (i < nums.len()) { total <- total + nums[i]; i <- i + 1; }
     $if ((total % 2) != 0) { $ret false; }
-    $match: subset_sum(nums, total / 2) {
+    $match: subset_sum(nums, total // 2) {
         Option[$list[uint64]]::Some(_) => { $ret true; },
         Option[$list[uint64]]::None => { $ret false; }
     }
@@ -639,12 +639,12 @@ $fn: binomial(n: uint64, k_in: uint64) -> Result[uint64, AlgoError] {
         $var: uint64 num <- n - k + i;
         $var: uint64 den <- i;
         $var: uint64 g1 <- _pdp_gcd_u64(num, den);
-        num <- num / g1;
-        den <- den / g1;
+        num <- num // g1;
+        den <- den // g1;
         $var: uint64 g2 <- _pdp_gcd_u64(res, den);
-        res <- res / g2;
-        den <- den / g2;
-        $if (num > 0 && res > (ALGO_NIL_U64 / num)) {
+        res <- res // g2;
+        den <- den // g2;
+        $if (num > 0 && res > (ALGO_NIL_U64 // num)) {
             $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
         }
         res <- res * num;
@@ -672,7 +672,7 @@ $fn: permutations_k_u64(n: uint64, k: uint64) -> Result[uint64, AlgoError] {
     $var: uint64 i <- 0;
     $while (i < k) {
         $var: uint64 factor <- n - i;
-        $if (factor > 0 && acc > (ALGO_NIL_U64 / factor)) {
+        $if (factor > 0 && acc > (ALGO_NIL_U64 // factor)) {
             $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
         }
         acc <- acc * factor;

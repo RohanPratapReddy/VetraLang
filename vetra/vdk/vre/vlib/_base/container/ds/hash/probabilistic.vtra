@@ -116,7 +116,7 @@ $impl: BloomFilter[T] {
         $var: uint32 k <- (k_f + 0.5) as uint32;
         $if (k < 1) { k <- 1; }
         $if (k > 32) { k <- 32; }
-        $var: uint64 num_words <- (m + 63) / 64;
+        $var: uint64 num_words <- (m + 63) // 64;
         $var: $list[uint64] w <- [];
         $var: uint64 i <- 0;
         $while (i < num_words) {
@@ -221,7 +221,7 @@ $impl: CountingBloomFilter[T] {
         $var: uint32 k <- ((((m as float64) / (n_est as float64)) * _PROB_LN2) + 0.5) as uint32;
         $if (k < 1) { k <- 1; }
         $if (k > 32) { k <- 32; }
-        $var: uint64 nbytes <- (m + 1) / 2;
+        $var: uint64 nbytes <- (m + 1) // 2;
         $var: $list[uint8] c <- [];
         $var: uint64 i <- 0;
         $while (i < nbytes) {
@@ -342,7 +342,7 @@ $impl: CuckooFilter[T] {
         hash_fn: Fn(T) -> uint64,
         seed: uint64 = 0x9E3779B97F4A7C15
     ) -> CuckooFilter[T] {
-        $var: uint64 needed_buckets <- (capacity + 3) / 4;
+        $var: uint64 needed_buckets <- (capacity + 3) // 4;
         $if (needed_buckets < 16) { needed_buckets <- 16; }
         $var: uint64 nb <- dsa_next_pow2_u64(needed_buckets);
         $var: $list[_CfBucket] b <- [];

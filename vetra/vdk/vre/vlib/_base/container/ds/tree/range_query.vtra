@@ -243,7 +243,7 @@ $impl: SegmentTree[T, Monoid] {
     }
 
     $mtd: _push(v: uint64, tl: uint64, tr: uint64) -> void {
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $var: uint64 l <- 2 * v;
         $var: uint64 r <- 2 * v + 1;
         $if ($cslf.tree[v].has_add) {
@@ -277,7 +277,7 @@ $impl: SegmentTree[T, Monoid] {
             };
             $ret;
         }
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $cslf._build_rec(2 * v, tl, tm, values);
         $cslf._build_rec(2 * v + 1, tm + 1, tr, values);
         $cslf._pull(v);
@@ -313,7 +313,7 @@ $impl: SegmentTree[T, Monoid] {
             $ret;
         }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $if (idx <= tm) {
             $cslf._update_point_rec(2 * v, tl, tm, idx, val);
         } $else {
@@ -337,7 +337,7 @@ $impl: SegmentTree[T, Monoid] {
             $ret;
         }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $cslf._update_range_rec(2 * v, tl, tm, l, r, delta);
         $cslf._update_range_rec(2 * v + 1, tm + 1, tr, l, r, delta);
         $cslf._pull(v);
@@ -358,7 +358,7 @@ $impl: SegmentTree[T, Monoid] {
             $ret;
         }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $cslf._chmin_rec(2 * v, tl, tm, l, r, cap_val);
         $cslf._chmin_rec(2 * v + 1, tm + 1, tr, l, r, cap_val);
         $cslf._pull(v);
@@ -379,7 +379,7 @@ $impl: SegmentTree[T, Monoid] {
             $ret;
         }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $cslf._chmax_rec(2 * v, tl, tm, l, r, floor_val);
         $cslf._chmax_rec(2 * v + 1, tm + 1, tr, l, r, floor_val);
         $cslf._pull(v);
@@ -397,7 +397,7 @@ $impl: SegmentTree[T, Monoid] {
         $if (l > tr || r < tl) { $ret Option[T]::None; }
         $if (l <= tl && tr <= r) { $ret Option[T]::Some($cslf.tree[v].sum_val); }
         $cslf._push(v, tl, tr);
-        $var: uint64 tm <- tl + ((tr - tl) / 2);
+        $var: uint64 tm <- tl + ((tr - tl) // 2);
         $var: Option[T] lo_res <- $cslf._query_rec(2 * v, tl, tm, l, r);
         $var: Option[T] hi_res <- $cslf._query_rec(2 * v + 1, tm + 1, tr, l, r);
         $match: lo_res {
@@ -804,7 +804,7 @@ $impl: RangeTree[K, D] {
 
     $mtd: _build_rec(pts_x: &$list[$list[K]], lo: uint64, hi: uint64) -> uint64 {
         $if (lo >= hi) { $ret DSA_NIL_U64; }
-        $var: uint64 mid <- lo + ((hi - lo) / 2);
+        $var: uint64 mid <- lo + ((hi - lo) // 2);
         $var: $list[$list[K]] ys <- [];
         $var: uint64 i <- lo;
         $while (i < hi) {
@@ -871,7 +871,7 @@ $impl: RangeTree[K, D] {
         $var: K ymin <- mins[1];
         $var: K ymax <- maxs[1];
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.nodes[node_idx].y_sorted[mid][1] < ymin) {
                 lo <- mid + 1;
             } $else {

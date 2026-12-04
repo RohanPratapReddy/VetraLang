@@ -56,7 +56,7 @@ $impl: GoExtContainerHeap {
     $mtd: _up(j_in: uint64) -> void {
         $var: uint64 j <- j_in;
         $while (j > 0) {
-            $var: uint64 p <- (j - 1) / 2;
+            $var: uint64 p <- (j - 1) // 2;
             $if ($cslf.data[j] < $cslf.data[p]) {
                 $var: int64 t <- $cslf.data[j];
                 $cslf.data[j] <- $cslf.data[p];
@@ -372,7 +372,7 @@ $impl: GoogleBTree {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.keys.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.keys[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -467,7 +467,7 @@ $impl: TidwallExtBTree {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.keys.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.keys[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -967,7 +967,7 @@ $struct: GoWorkivaBitArray {
 
 $impl: GoWorkivaBitArray {
     $fn: new(cap_bits: uint64) -> GoWorkivaBitArray {
-        $var: uint64 nw <- (cap_bits + 63) / 64;
+        $var: uint64 nw <- (cap_bits + 63) // 64;
         $var: $list[uint64] ws <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { ws.push(0); i <- i + 1; }
@@ -976,17 +976,17 @@ $impl: GoWorkivaBitArray {
 
     $mtd: set_bit(k: uint64) -> void {
         $if (k >= $cslf.cap_bits) { $ret; }
-        $cslf.words[k / 64] <- $cslf.words[k / 64] | ((1 as uint64) <&s (k % 64));
+        $cslf.words[k // 64] <- $cslf.words[k // 64] | ((1 as uint64) <&s (k % 64));
     }
 
     $mtd: clear_bit(k: uint64) -> void {
         $if (k >= $cslf.cap_bits) { $ret; }
-        $cslf.words[k / 64] <- $cslf.words[k / 64] & (~((1 as uint64) <&s (k % 64)));
+        $cslf.words[k // 64] <- $cslf.words[k // 64] & (~((1 as uint64) <&s (k % 64)));
     }
 
     $mtd: get_bit(k: uint64) -> bool {
         $if (k >= $cslf.cap_bits) { $ret false; }
-        $ret (($cslf.words[k / 64] >&s (k % 64)) & 1) == 1;
+        $ret (($cslf.words[k // 64] >&s (k % 64)) & 1) == 1;
     }
 
     $mtd: popcount() -> uint64 {
@@ -1411,13 +1411,13 @@ $impl: GoKelindarBitmap {
     }
 
     $mtd: set(bit: uint64) -> void {
-        $var: uint64 wi <- bit / 64;
+        $var: uint64 wi <- bit // 64;
         $while ($cslf.words.len() <= wi) { $cslf.words.push(0); }
         $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) <&s (bit % 64));
     }
 
     $mtd: contains(bit: uint64) -> bool {
-        $var: uint64 wi <- bit / 64;
+        $var: uint64 wi <- bit // 64;
         $if (wi >= $cslf.words.len()) { $ret false; }
         $ret (($cslf.words[wi] >&s (bit % 64)) & 1) == 1;
     }

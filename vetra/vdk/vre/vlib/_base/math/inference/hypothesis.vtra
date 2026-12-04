@@ -99,7 +99,7 @@ $fn: test_independence(table: &$list[float64], rows: uint64, columns: uint64) ->
     i <- 0;
     $while (i < table.len()) {
         $if (!(table[i] >= 0.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
-        row_total[i / columns] <- row_total[i / columns] + table[i];
+        row_total[i // columns] <- row_total[i // columns] + table[i];
         column_total[i % columns] <- column_total[i % columns] + table[i];
         total <- total + table[i];
         i <- i + 1;
@@ -107,7 +107,7 @@ $fn: test_independence(table: &$list[float64], rows: uint64, columns: uint64) ->
     $var: float64 acc <- 0.0;
     i <- 0;
     $while (i < table.len()) {
-        $var: float64 e <- row_total[i / columns] * column_total[i % columns] / total;
+        $var: float64 e <- row_total[i // columns] * column_total[i % columns] / total;
         $if (!(e > 0.0)) { $ret Result[TestOutcome, StatFault]::Err(StatFault::InvalidArgument); }
         acc <- acc + (table[i] - e) * (table[i] - e) / e;
         i <- i + 1;

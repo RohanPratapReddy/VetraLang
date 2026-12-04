@@ -159,7 +159,7 @@ $impl: RustBumpArena {
     $mtd: alloc_bytes(n: uint64, align: uint64 = 8) -> Option[uint64] {
         $var: uint64 al <- align;
         $if (al == 0) { al <- 1; }
-        $var: uint64 aligned <- (($cslf.offset + al - 1) / al) * al;
+        $var: uint64 aligned <- (($cslf.offset + al - 1) // al) * al;
         $if ((aligned + n) > $cslf.buf.len()) { $ret Option[uint64]::None; }
         $cslf.offset <- aligned + n;
         $cslf.alloc_count <- $cslf.alloc_count + 1;
@@ -407,7 +407,7 @@ $impl: RustSccTreeIndex {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.keys.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.keys[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -490,7 +490,7 @@ $impl: RustCrossbeamSkipMap {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.keys.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.keys[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -536,7 +536,7 @@ $impl: RustCrossbeamSkipSet {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.keys.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $if ($cslf.keys[mid] < k) { lo <- mid + 1; } $else { hi <- mid; }
         }
         $ret lo;
@@ -730,7 +730,7 @@ $struct: RustFixedBitSet {
 
 $impl: RustFixedBitSet {
     $fn: with_capacity(bits: uint64) -> RustFixedBitSet {
-        $var: uint64 nw <- (bits + 63) / 64;
+        $var: uint64 nw <- (bits + 63) // 64;
         $var: $list[uint64] ws <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { ws.push(0); i <- i + 1; }
@@ -739,12 +739,12 @@ $impl: RustFixedBitSet {
 
     $mtd: insert(bit: uint64) -> void {
         $if (bit >= $cslf.bit_len) { $ret; }
-        $cslf.words[bit / 64] <- $cslf.words[bit / 64] | ((1 as uint64) <&s (bit % 64));
+        $cslf.words[bit // 64] <- $cslf.words[bit // 64] | ((1 as uint64) <&s (bit % 64));
     }
 
     $mtd: contains(bit: uint64) -> bool {
         $if (bit >= $cslf.bit_len) { $ret false; }
-        $ret (($cslf.words[bit / 64] >&s (bit % 64)) & 1) == 1;
+        $ret (($cslf.words[bit // 64] >&s (bit % 64)) & 1) == 1;
     }
 
     $mtd: count_ones() -> uint64 {
@@ -770,12 +770,12 @@ $impl: RustHiBitSet {
     }
 
     $mtd: add(id: uint64) -> bool {
-        $var: uint64 w0 <- id / 64;
+        $var: uint64 w0 <- id // 64;
         $while ($cslf.l0.len() <= w0) { $cslf.l0.push(0); }
         $var: uint64 mask <- (1 as uint64) <&s (id % 64);
         $var: bool existed <- ($cslf.l0[w0] & mask) != 0;
         $cslf.l0[w0] <- $cslf.l0[w0] | mask;
-        $var: uint64 w1 <- w0 / 64;
+        $var: uint64 w1 <- w0 // 64;
         $while ($cslf.l1.len() <= w1) { $cslf.l1.push(0); }
         $cslf.l1[w1] <- $cslf.l1[w1] | ((1 as uint64) <&s (w0 % 64));
         $cslf.l2 <- $cslf.l2 | ((1 as uint64) <&s (w1 % 64));
@@ -783,7 +783,7 @@ $impl: RustHiBitSet {
     }
 
     $mtd: contains(id: uint64) -> bool {
-        $var: uint64 w0 <- id / 64;
+        $var: uint64 w0 <- id // 64;
         $if (w0 >= $cslf.l0.len()) { $ret false; }
         $ret (($cslf.l0[w0] >&s (id % 64)) & 1) == 1;
     }

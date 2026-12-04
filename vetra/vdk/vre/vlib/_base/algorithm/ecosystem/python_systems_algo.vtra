@@ -419,8 +419,8 @@ $fn: _spya_gcd_u64(a: uint64, b: uint64) -> uint64 {
 $fn: _spya_lcm_u64(a: uint64, b: uint64) -> Result[uint64, AlgoError] {
     $if ((a == 0) || (b == 0)) { $ret Result[uint64, AlgoError]::Ok(0); }
     $var: uint64 g <- _spya_gcd_u64(a, b);
-    $var: uint64 red <- a / g;
-    $if (red > (0xFFFFFFFFFFFFFFFF / b)) {
+    $var: uint64 red <- a // g;
+    $if (red > (0xFFFFFFFFFFFFFFFF // b)) {
         $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
     }
     $ret Result[uint64, AlgoError]::Ok(red * b);
@@ -529,7 +529,7 @@ $fn: _spya_factorize_rec(n: uint64, out: &mut $list[uint64]) -> void {
         $var: uint64 p <- small[i];
         $if ((n % p) == 0) {
             out.push(p);
-            _spya_factorize_rec(n / p, out);
+            _spya_factorize_rec(n // p, out);
             $ret;
         }
         i <- i + 1;
@@ -541,7 +541,7 @@ $fn: _spya_factorize_rec(n: uint64, out: &mut $list[uint64]) -> void {
         seed <- seed + 1;
     }
     _spya_factorize_rec(d, out);
-    _spya_factorize_rec(n / d, out);
+    _spya_factorize_rec(n // d, out);
 }
 
 $fn: _spya_prime_factors_sorted(n: uint64) -> $list[uint64] {
@@ -1512,9 +1512,9 @@ $fn: statsmodels_huber_robust_fit(x_mat: &$list[$list[float64]], y: &$list[float
             i <- i + 1;
         }
         $var: $list[float64] sorted_abs <- _spya_sort_f64_copy(&abs_resids);
-        $var: float64 mad <- sorted_abs[n / 2];
+        $var: float64 mad <- sorted_abs[n // 2];
         $if ((n % 2) == 0) {
-            mad <- 0.5 * (sorted_abs[n / 2 - 1] + sorted_abs[n / 2]);
+            mad <- 0.5 * (sorted_abs[n // 2 - 1] + sorted_abs[n // 2]);
         }
         $var: float64 scale <- 1.4826 * mad;
         $if (scale <= 1.0e-10) { $break; }
@@ -1582,7 +1582,7 @@ $fn: sympy_primorial(n: uint64, nth: bool) -> Result[uint64, AlgoError] {
         $var: uint64 count <- 0;
         $var: uint64 p <- 2;
         $while (count < n) {
-            $if (prod > (0xFFFFFFFFFFFFFFFF / p)) {
+            $if (prod > (0xFFFFFFFFFFFFFFFF // p)) {
                 $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
             }
             prod <- prod * p;
@@ -1596,7 +1596,7 @@ $fn: sympy_primorial(n: uint64, nth: bool) -> Result[uint64, AlgoError] {
     $var: uint64 prod <- 1;
     $var: uint64 p <- 2;
     $while (p <= n) {
-        $if (prod > (0xFFFFFFFFFFFFFFFF / p)) {
+        $if (prod > (0xFFFFFFFFFFFFFFFF // p)) {
             $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
         }
         prod <- prod * p;
@@ -1613,7 +1613,7 @@ $fn: sympy_totient(n: uint64) -> Result[uint64, AlgoError] {
     $var: uint64 i <- 0;
     $while (i < facs.len()) {
         $var: uint64 p <- facs[i];
-        res <- (res / p) * (p - 1);
+        res <- (res // p) * (p - 1);
         $while ((i < facs.len()) && (facs[i] == p)) { i <- i + 1; }
     }
     $ret Result[uint64, AlgoError]::Ok(res);
@@ -1634,7 +1634,7 @@ $fn: sympy_reduced_totient_carmichael(n: uint64) -> Result[uint64, AlgoError] {
             pe <- pe * p;
             i <- i + 1;
         }
-        $var: uint64 lam_pe <- (pe / p) * (p - 1);
+        $var: uint64 lam_pe <- (pe // p) * (p - 1);
         $if ((p == 2) && (e >= 3)) {
             lam_pe <- lam_pe >&s 1;
         }
@@ -1681,7 +1681,7 @@ $fn: sympy_divisor_sigma(n: uint64, k: uint64) -> Result[uint64, AlgoError] {
         $var: uint64 pk <- 1;
         $var: uint64 j <- 0;
         $while (j < k) {
-            $if (pk > (0xFFFFFFFFFFFFFFFF / p)) {
+            $if (pk > (0xFFFFFFFFFFFFFFFF // p)) {
                 $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
             }
             pk <- pk * p;
@@ -1691,7 +1691,7 @@ $fn: sympy_divisor_sigma(n: uint64, k: uint64) -> Result[uint64, AlgoError] {
         $var: uint64 cur_pow <- 1;
         j <- 1;
         $while (j <= e) {
-            $if (cur_pow > (0xFFFFFFFFFFFFFFFF / pk)) {
+            $if (cur_pow > (0xFFFFFFFFFFFFFFFF // pk)) {
                 $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
             }
             cur_pow <- cur_pow * pk;
@@ -1701,7 +1701,7 @@ $fn: sympy_divisor_sigma(n: uint64, k: uint64) -> Result[uint64, AlgoError] {
             sum_term <- sum_term + cur_pow;
             j <- j + 1;
         }
-        $if (ans > (0xFFFFFFFFFFFFFFFF / sum_term)) {
+        $if (ans > (0xFFFFFFFFFFFFFFFF // sum_term)) {
             $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
         }
         ans <- ans * sum_term;
@@ -1814,15 +1814,15 @@ $fn: sympy_catalan_n(n: uint64) -> Result[uint64, AlgoError] {
         $var: uint64 num <- 2 * (2 * i + 1);
         $var: uint64 den <- i + 2;
         $var: uint64 g <- _spya_gcd_u64(num, den);
-        $var: uint64 num_r <- num / g;
-        $var: uint64 den_r <- den / g;
+        $var: uint64 num_r <- num // g;
+        $var: uint64 den_r <- den // g;
         $var: uint64 g2 <- _spya_gcd_u64(c, den_r);
-        $var: uint64 c_red <- c / g2;
-        $var: uint64 den_final <- den_r / g2;
-        $if (c_red > (0xFFFFFFFFFFFFFFFF / num_r)) {
+        $var: uint64 c_red <- c // g2;
+        $var: uint64 den_final <- den_r // g2;
+        $if (c_red > (0xFFFFFFFFFFFFFFFF // num_r)) {
             $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
         }
-        c <- (c_red * num_r) / den_final;
+        c <- (c_red * num_r) // den_final;
         i <- i + 1;
     }
     $ret Result[uint64, AlgoError]::Ok(c);
@@ -1836,10 +1836,10 @@ $fn: sympy_partition_count_p(n: uint64) -> Result[uint64, AlgoError] {
         $var: uint64 acc <- 0;
         $var: uint64 k <- 1;
         $while (true) {
-            $var: uint64 g1 <- (k * (3 * k - 1)) / 2;
+            $var: uint64 g1 <- (k * (3 * k - 1)) // 2;
             $if (g1 > m) { $break; }
             $var: uint64 term1 <- dp[m - g1];
-            $var: uint64 g2 <- (k * (3 * k + 1)) / 2;
+            $var: uint64 g2 <- (k * (3 * k + 1)) // 2;
             $var: bool add_sign <- (k % 2) == 1;
             $if (add_sign) {
                 $if (acc > (0xFFFFFFFFFFFFFFFF - term1)) {
@@ -1876,7 +1876,7 @@ $fn: sympy_derangements_count(n: uint64) -> Result[uint64, AlgoError] {
     $var: uint64 i <- 2;
     $while (i <= n) {
         $var: uint64 sum <- d0 + d1;
-        $if (sum > (0xFFFFFFFFFFFFFFFF / (i - 1))) {
+        $if (sum > (0xFFFFFFFFFFFFFFFF // (i - 1))) {
             $ret Result[uint64, AlgoError]::Err(AlgoError::ERR_ALGO_PATH_COST_OVERFLOW);
         }
         $var: uint64 d2 <- (i - 1) * sum;

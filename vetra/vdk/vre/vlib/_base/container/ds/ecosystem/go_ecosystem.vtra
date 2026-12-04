@@ -1180,7 +1180,7 @@ $struct: GodsBTree[K, V] {
 
 $impl: GodsBTree[K, V] {
     $fn: new(order: uint64 = 4) -> GodsBTree[K, V] {
-        $var: uint64 t <- order / 2;
+        $var: uint64 t <- order // 2;
         $if (t < 2) { t <- 2; }
         $var: _GoEcoBtNode[K, V] r <- _GoEcoBtNode[K, V] { keys: [], vals: [], children: [], leaf: true };
         $ret GodsBTree[K, V] { nodes: [r], root: 0, min_deg: t, count_len: 0 };
@@ -1595,7 +1595,7 @@ $struct: TidwallBTreeMap[K, V] {
 
 $impl: TidwallBTreeMap[K, V] {
     $fn: new(degree: uint64 = 16) -> TidwallBTreeMap[K, V] {
-        $var: uint64 t <- degree / 2;
+        $var: uint64 t <- degree // 2;
         $if (t < 2) { t <- 2; }
         $var: _GoEcoTidNode[K, V] r <- _GoEcoTidNode[K, V] {
             keys: [], vals: [], children: [], count: 0, leaf: true
@@ -1939,7 +1939,7 @@ $impl: TidwallRTree2D[T] {
                 $cslf.nodes[nid].entries[j] <- cur;
                 i <- i + 1;
             }
-            $var: uint64 mid <- n / 2;
+            $var: uint64 mid <- n // 2;
             $var: $list[_GoEcoRtEntry[T]] right_e <- [];
             $var: uint64 k <- mid;
             $while (k < n) { right_e.push($cslf.nodes[nid].entries[k]); k <- k + 1; }
@@ -1952,7 +1952,7 @@ $impl: TidwallRTree2D[T] {
             $ret sib;
         }
         $var: uint64 nc <- $cslf.nodes[nid].children.len();
-        $var: uint64 midc <- nc / 2;
+        $var: uint64 midc <- nc // 2;
         $var: $list[uint64] right_c <- [];
         $var: uint64 k <- midc;
         $while (k < nc) { right_c.push($cslf.nodes[nid].children[k]); k <- k + 1; }
@@ -2234,9 +2234,9 @@ $impl: HashicorpTwoQueueCache[K, V] {
     $fn: new(size: uint64) -> HashicorpTwoQueueCache[K, V] {
         $var: uint64 s <- size;
         $if (s < 2) { s <- 2; }
-        $var: uint64 rsz <- s / 4;
+        $var: uint64 rsz <- s // 4;
         $if (rsz < 1) { rsz <- 1; }
-        $var: uint64 gsz <- s / 2;
+        $var: uint64 gsz <- s // 2;
         $if (gsz < 1) { gsz <- 1; }
         $ret HashicorpTwoQueueCache[K, V] {
             recent: HashicorpLruCache[K, V]::new(s),
@@ -2372,7 +2372,7 @@ $impl: HashicorpArcCache[K, V] {
         $if ($cslf.b1.contains(k)) {
             $var: uint64 delta <- 1;
             $if ($cslf.b1.len() < $cslf.b2.len() && $cslf.b1.len() > 0) {
-                delta <- $cslf.b2.len() / $cslf.b1.len();
+                delta <- $cslf.b2.len() // $cslf.b1.len();
             }
             $cslf.p <- $cslf.p + delta;
             $if ($cslf.p > $cslf.cap_limit) { $cslf.p <- $cslf.cap_limit; }
@@ -2384,7 +2384,7 @@ $impl: HashicorpArcCache[K, V] {
         $if ($cslf.b2.contains(k)) {
             $var: uint64 delta <- 1;
             $if ($cslf.b2.len() < $cslf.b1.len() && $cslf.b2.len() > 0) {
-                delta <- $cslf.b1.len() / $cslf.b2.len();
+                delta <- $cslf.b1.len() // $cslf.b2.len();
             }
             $if (delta >= $cslf.p) { $cslf.p <- 0; } $else { $cslf.p <- $cslf.p - delta; }
             $if ($cslf.len() >= $cslf.cap_limit) { $cslf._replace(true); }
@@ -2424,7 +2424,7 @@ $struct: GoBitSet {
 
 $impl: GoBitSet {
     $fn: new(nbits: uint64 = 64) -> GoBitSet {
-        $var: uint64 nw <- (nbits + 63) / 64;
+        $var: uint64 nw <- (nbits + 63) // 64;
         $var: $list[uint64] ws <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { ws.push(0); i <- i + 1; }

@@ -58,7 +58,7 @@ $fn: iter_window_max[T](xs: &$list[T], width: uint64) -> $iter[T] { $for v in _w
 $fn: _median_insert(sorted: &mut $list[float64], v: float64) -> void {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- sorted.len();
-    $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if (sorted[mid] < v) { lo <- mid + 1; } $else { hi <- mid; } }
+    $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) // 2; $if (sorted[mid] < v) { lo <- mid + 1; } $else { hi <- mid; } }
     sorted.push(v);
     $var: uint64 j <- sorted.len() - 1;
     $while (j > lo) { sorted[j] <- sorted[j - 1]; j <- j - 1; }
@@ -67,7 +67,7 @@ $fn: _median_insert(sorted: &mut $list[float64], v: float64) -> void {
 $fn: _median_remove(sorted: &mut $list[float64], v: float64) -> void {
     $var: uint64 lo <- 0;
     $var: uint64 hi <- sorted.len();
-    $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if (sorted[mid] < v) { lo <- mid + 1; } $else { hi <- mid; } }
+    $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) // 2; $if (sorted[mid] < v) { lo <- mid + 1; } $else { hi <- mid; } }
     $var: uint64 j <- lo;
     $while (j + 1 < sorted.len()) { sorted[j] <- sorted[j + 1]; j <- j + 1; }
     sorted.pop();
@@ -84,8 +84,8 @@ $fn: iter_running_median(src: $iter[float64], width: uint64) -> $iter[float64] {
         }
         _median_insert(&mut sorted, v);
         $var: uint64 n <- sorted.len();
-        $if ((n & 1) == 1) { $yld sorted[n / 2]; }
-        $else { $yld sorted[n / 2 - 1] * 0.5 + sorted[n / 2] * 0.5; }
+        $if ((n & 1) == 1) { $yld sorted[n // 2]; }
+        $else { $yld sorted[n // 2 - 1] * 0.5 + sorted[n // 2] * 0.5; }
     }
 }
 $fn: iter_dot[T](a: &$list[T], b: &$list[T]) -> Result[T, SeqError] {
@@ -161,11 +161,11 @@ $fn: iter_multinomial(counts: &$list[uint64]) -> Option[uint64] {
         $while (j <= counts[i]) {
             total <- total + 1;
             # acc * total / j stays an integer at every step
-            $var: uint64 q <- acc / j;
+            $var: uint64 q <- acc // j;
             $var: uint64 rem <- acc % j;
-            $if (q > 0xFFFFFFFFFFFFFFFF / total) { $ret Option[uint64]::None; }
+            $if (q > 0xFFFFFFFFFFFFFFFF // total) { $ret Option[uint64]::None; }
             $var: uint64 head <- q * total;
-            $var: uint64 tail <- (rem * total) / j;
+            $var: uint64 tail <- (rem * total) // j;
             $if (head > 0xFFFFFFFFFFFFFFFF - tail) { $ret Option[uint64]::None; }
             acc <- head + tail;
             j <- j + 1;

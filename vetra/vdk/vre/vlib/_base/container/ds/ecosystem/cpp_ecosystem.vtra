@@ -813,7 +813,7 @@ $impl: _EcSwissCore[K, V] {
     $fn: with_capacity(cap: uint64) -> _EcSwissCore[K, V] {
         $var: uint64 cp <- dsa_next_pow2_u64(cap);
         $if (cp < _EC_SWISS_GROUP_SZ) { cp <- _EC_SWISS_GROUP_SZ; }
-        $var: uint64 ng <- cp / _EC_SWISS_GROUP_SZ;
+        $var: uint64 ng <- cp // _EC_SWISS_GROUP_SZ;
         $var: $list[uint8] ct <- [];
         $var: $list[_EcSwissSlot[K, V]] sl <- [];
         $var: uint64 i <- 0;
@@ -831,7 +831,7 @@ $impl: _EcSwissCore[K, V] {
     $mtd: rehash(new_cap: uint64) -> void {
         $var: uint64 cp <- dsa_next_pow2_u64(new_cap);
         $if (cp < _EC_SWISS_GROUP_SZ) { cp <- _EC_SWISS_GROUP_SZ; }
-        $var: uint64 ng <- cp / _EC_SWISS_GROUP_SZ;
+        $var: uint64 ng <- cp // _EC_SWISS_GROUP_SZ;
         $var: uint64 gmask <- ng - 1;
         $var: $list[uint8] old_ctrl <- $cslf.ctrl;
         $var: $list[_EcSwissSlot[K, V]] old_slots <- $cslf.slots;
@@ -1597,7 +1597,7 @@ $impl: BoostDevVector[T] {
         $var: $list[Option[T]] arr <- [];
         $var: uint64 i <- 0;
         $while (i < c) { arr.push(Option[T]::None); i <- i + 1; }
-        $var: uint64 mid <- c / 2;
+        $var: uint64 mid <- c // 2;
         $ret BoostDevVector[T] { buf: arr, front_idx: mid, back_idx: mid, cap_len: c };
     }
 
@@ -1614,7 +1614,7 @@ $impl: BoostDevVector[T] {
         $var: $list[Option[T]] nb <- [];
         $var: uint64 i <- 0;
         $while (i < nc) { nb.push(Option[T]::None); i <- i + 1; }
-        $var: uint64 new_front <- (nc - n) / 2;
+        $var: uint64 new_front <- (nc - n) // 2;
         i <- 0;
         $while (i < n) {
             nb[new_front + i] <- $cslf.buf[$cslf.front_idx + i];
@@ -1816,8 +1816,8 @@ $impl: BoostCircularBufferSpaceOptimized[T] {
         $cslf.ring[$cslf.head] <- Option[T]::None;
         $cslf.head <- ($cslf.head + 1) % cur_cap;
         $cslf.count_len <- $cslf.count_len - 1;
-        $if ($cslf.count_len <= (cur_cap / 4) && cur_cap > $cslf.min_cap) {
-            $var: uint64 nc <- cur_cap / 2;
+        $if ($cslf.count_len <= (cur_cap // 4) && cur_cap > $cslf.min_cap) {
+            $var: uint64 nc <- cur_cap // 2;
             $if (nc < $cslf.min_cap) { nc <- $cslf.min_cap; }
             $cslf._resize_ring(nc);
         }
@@ -2207,7 +2207,7 @@ $struct: BoostDynamicBitset {
 
 $impl: BoostDynamicBitset {
     $fn: new(num_bits: uint64 = 0, init_val: bool = false) -> BoostDynamicBitset {
-        $var: uint64 nw <- (num_bits + 63) / 64;
+        $var: uint64 nw <- (num_bits + 63) // 64;
         $var: $list[uint64] w <- [];
         $var: uint64 fill_word <- 0;
         $if (init_val) { fill_word <- 0xFFFFFFFFFFFFFFFF; }
@@ -2228,7 +2228,7 @@ $impl: BoostDynamicBitset {
     }
 
     $mtd: resize(new_bits: uint64, val: bool = false) -> void {
-        $var: uint64 nw <- (new_bits + 63) / 64;
+        $var: uint64 nw <- (new_bits + 63) // 64;
         $var: uint64 old_len <- $cslf.bit_len;
         $while ($cslf.words.len() < nw) { $cslf.words.push(0); }
         $while ($cslf.words.len() > nw) { $cslf.words.pop(); }
@@ -2402,7 +2402,7 @@ $impl: BoostDaryHeap[T] {
     $mtd: _sift_up(idx_in: uint64) -> void {
         $var: uint64 idx <- idx_in;
         $while (idx > 0) {
-            $var: uint64 p <- (idx - 1) / $cslf.arity;
+            $var: uint64 p <- (idx - 1) // $cslf.arity;
             $if ($cslf._better($cslf.heap[idx].val, $cslf.heap[p].val)) {
                 $cslf._swap(idx, p);
                 idx <- p;
@@ -3035,7 +3035,7 @@ $impl: AbslFlatHashMap[K, V] {
     $mtd: erase(k: K) -> bool { $ret $cslf.core.erase(k); }
     $mtd: rehash(new_cap: uint64) -> void { $cslf.core.rehash(new_cap); }
     $mtd: reserve(n: uint64) -> void {
-        $var: uint64 need <- ((n * 8) + 6) / 7;
+        $var: uint64 need <- ((n * 8) + 6) // 7;
         $if (need > $cslf.core.cap_pow2) { $cslf.core.rehash(need); }
     }
     $mtd: clear() -> void { $cslf.core <- _EcSwissCore[K, V]::with_capacity(16); }
@@ -5142,7 +5142,7 @@ $impl: KlibKhash[K, V] {
         $while (i < nb) { fl.push(0); ks.push(Option[K]::None); vs.push(Option[V]::None); i <- i + 1; }
         $ret KlibKhash[K, V] {
             flags: fl, keys: ks, vals: vs, n_bk: nb, size_len: 0, n_occupied: 0,
-            upper_bound: (nb * 77) / 100, hasher: SplitMix64Hasher::for_table()
+            upper_bound: (nb * 77) // 100, hasher: SplitMix64Hasher::for_table()
         };
     }
 
@@ -5184,7 +5184,7 @@ $impl: KlibKhash[K, V] {
         $cslf.vals <- nv;
         $cslf.n_bk <- nb;
         $cslf.n_occupied <- $cslf.size_len;
-        $cslf.upper_bound <- (nb * 77) / 100;
+        $cslf.upper_bound <- (nb * 77) // 100;
     }
 
     $mtd: put(k: K, v: V) -> uint8 {

@@ -837,7 +837,7 @@ $impl: PiecewiseF64 {
         $if (last_dim != ($cslf.dims as uint64)) {
             $ret Result[$list[float64], PiecewiseError]::Err(PiecewiseError::E_PW_DIM_MISMATCH);
         }
-        $var: uint64 m_points <- data.len() / last_dim;
+        $var: uint64 m_points <- data.len() // last_dim;
         $ret $cslf.eval_points(data, m_points);
     }
 
@@ -1105,9 +1105,9 @@ $fn: pw_from_smooth_bnb(box: &PwBoxD, grad_lo: &$list[float64], grad_hi: &$list[
 
     $var: PiecewiseF64 pw <- PiecewiseF64::new(PiecewiseMode::KdTreeBox, d as uint32);
     $if (all_certified || (box.hi[split_dim] - box.lo[split_dim]) <= eps) {
-        $var: PwBoxD b <- *box;
-        b.sign_mask <- sign_mask;
-        b.monotonic_certified <- all_certified;
+        $var: PwBoxD b <- PwBoxD {
+            lo: box.lo.clone(), hi: box.hi.clone(), sign_mask: sign_mask, monotonic_certified: all_certified
+        };
         pw.boxes.push(b);
         pw.arms.push(PiecewiseArm::constant(0.0, 0));
         pw.sign_masks.push(sign_mask);

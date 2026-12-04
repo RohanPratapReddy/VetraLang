@@ -163,7 +163,7 @@ $fn: stats_median_observed(values: &$list[float64], upper: bool) -> Result[float
     $match: _stats_sorted(values) {
         Result[$list[float64], StatFault]::Err(e) => { $ret Result[float64, StatFault]::Err(e); },
         Result[$list[float64], StatFault]::Ok(s) => {
-            $var: uint64 at <- s.len() / 2;
+            $var: uint64 at <- s.len() // 2;
             $if (s.len() % 2 == 0 && !upper) { at <- at - 1; }
             $ret Result[float64, StatFault]::Ok(s[at]);
         },
@@ -176,7 +176,7 @@ $fn: stats_median_grouped(values: &$list[float64], width: float64) -> Result[flo
     $match: _stats_sorted(values) {
         Result[$list[float64], StatFault]::Err(e) => { $ret Result[float64, StatFault]::Err(e); },
         Result[$list[float64], StatFault]::Ok(s) => {
-            $var: float64 middle <- s[s.len() / 2];
+            $var: float64 middle <- s[s.len() // 2];
             $var: uint64 below <- 0;
             $while (below < s.len() && s[below] < middle) { below <- below + 1; }
             $var: uint64 end <- below;

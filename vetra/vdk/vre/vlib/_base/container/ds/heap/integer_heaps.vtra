@@ -206,7 +206,7 @@ $impl: VanEmdeBoasTree[U] {
 
     $mtd: _alloc_node(u: uint64) -> uint64 {
         $var: uint8 bits <- _ih_bit_width(u);
-        $var: uint8 lo_bits <- bits / 2;
+        $var: uint8 lo_bits <- bits // 2;
         $var: uint64 lo_mask <- (1 <&s lo_bits) - 1;
         $var: uint64 idx <- $cslf.nodes.len();
         $cslf.nodes.push(_VebNode {
@@ -546,7 +546,7 @@ $impl: XFastTrie[U] {
         $var: uint8 best_lvl <- 0;
         $var: uint64 best_node <- $cslf.root_node;
         $while (lo <= hi) {
-            $var: uint8 mid <- lo + ((hi - lo) / 2);
+            $var: uint8 mid <- lo + ((hi - lo) // 2);
             $var: uint64 pref <- $cslf._prefix_at(x, mid);
             $match: $cslf.levels[mid].get(pref) {
                 Option[uint64]::Some(nidx) => {
@@ -853,7 +853,7 @@ $impl: YFastTrie[U] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- n;
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $var: uint64 v <- $cslf.buckets[bid].keys[mid];
             $if (v == x) { $ret true; }
             $if (v < x) { lo <- mid + 1; } $else { hi <- mid; }
@@ -866,7 +866,7 @@ $impl: YFastTrie[U] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- n;
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $var: uint64 v <- $cslf.buckets[bid].keys[mid];
             $if (v == x) { $ret false; }
             $if (v < x) { lo <- mid + 1; } $else { hi <- mid; }
@@ -886,7 +886,7 @@ $impl: YFastTrie[U] {
         $var: uint64 hi <- n;
         $var: uint64 found <- DSA_NIL_U64;
         $while (lo < hi) {
-            $var: uint64 mid <- lo + ((hi - lo) / 2);
+            $var: uint64 mid <- lo + ((hi - lo) // 2);
             $var: uint64 v <- $cslf.buckets[bid].keys[mid];
             $if (v == x) {
                 found <- mid;
@@ -908,7 +908,7 @@ $impl: YFastTrie[U] {
 
     $mtd: _split_bucket(bid: uint64) -> void {
         $var: uint64 n <- $cslf.buckets[bid].keys.len();
-        $var: uint64 mid <- n / 2;
+        $var: uint64 mid <- n // 2;
         $var: $list[uint64] lk <- [];
         $var: $list[uint64] rk <- [];
         $var: uint64 i <- 0;
@@ -1028,7 +1028,7 @@ $impl: YFastTrie[U] {
                         $var: uint64 lo <- 0;
                         $var: uint64 hi <- n;
                         $while (lo < hi) {
-                            $var: uint64 mid <- lo + ((hi - lo) / 2);
+                            $var: uint64 mid <- lo + ((hi - lo) // 2);
                             $if ($cslf.buckets[bid].keys[mid] <= x) { lo <- mid + 1; } $else { hi <- mid; }
                         }
                         $if (lo < n) { $ret Option[uint64]::Some($cslf.buckets[bid].keys[lo]); }
@@ -1055,7 +1055,7 @@ $impl: YFastTrie[U] {
                         $var: uint64 lo <- 0;
                         $var: uint64 hi <- n;
                         $while (lo < hi) {
-                            $var: uint64 mid <- lo + ((hi - lo) / 2);
+                            $var: uint64 mid <- lo + ((hi - lo) // 2);
                             $if ($cslf.buckets[bid].keys[mid] < x) { lo <- mid + 1; } $else { hi <- mid; }
                         }
                         $if (lo > 0) {

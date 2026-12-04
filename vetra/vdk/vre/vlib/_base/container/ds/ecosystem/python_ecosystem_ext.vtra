@@ -814,8 +814,8 @@ $impl: ScipyBsrMatrix {
     }
 
     $mtd: get(r: uint64, c: uint64) -> float64 {
-        $var: uint64 br <- r / $cslf.block_r;
-        $var: uint64 bc <- c / $cslf.block_c;
+        $var: uint64 br <- r // $cslf.block_r;
+        $var: uint64 bc <- c // $cslf.block_c;
         $var: uint64 lr <- r % $cslf.block_r;
         $var: uint64 lc <- c % $cslf.block_c;
         $var: uint64 i <- 0;
@@ -1012,11 +1012,11 @@ $impl: PdRangeIndex {
 
     $mtd: len() -> uint64 {
         $if ($cslf.step > 0 && $cslf.start < $cslf.stop) {
-            $ret ((($cslf.stop - $cslf.start - 1) / $cslf.step) + 1) as uint64;
+            $ret (div_trunc($cslf.stop - $cslf.start - 1, $cslf.step) + 1) as uint64;
         }
         $if ($cslf.step < 0 && $cslf.start > $cslf.stop) {
             $var: int64 neg_step <- 0 - $cslf.step;
-            $ret ((($cslf.start - $cslf.stop - 1) / neg_step) + 1) as uint64;
+            $ret (div_trunc($cslf.start - $cslf.stop - 1, neg_step) + 1) as uint64;
         }
         $ret 0;
     }
@@ -1223,7 +1223,7 @@ $struct: ArrowBitBuffer {
 
 $impl: ArrowBitBuffer {
     $fn: new(bit_len: uint64) -> ArrowBitBuffer {
-        $var: uint64 nw <- (bit_len + 63) / 64;
+        $var: uint64 nw <- (bit_len + 63) // 64;
         $var: $list[uint64] w <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { w.push(0); i <- i + 1; }
@@ -1232,21 +1232,21 @@ $impl: ArrowBitBuffer {
 
     $mtd: set_bit(idx: uint64) -> void {
         $if (idx >= $cslf.bit_len) { $ret; }
-        $var: uint64 wi <- idx / 64;
+        $var: uint64 wi <- idx // 64;
         $var: uint64 bi <- idx % 64;
         $cslf.words[wi] <- $cslf.words[wi] | ((1 as uint64) <&s bi);
     }
 
     $mtd: clear_bit(idx: uint64) -> void {
         $if (idx >= $cslf.bit_len) { $ret; }
-        $var: uint64 wi <- idx / 64;
+        $var: uint64 wi <- idx // 64;
         $var: uint64 bi <- idx % 64;
         $cslf.words[wi] <- $cslf.words[wi] & (~((1 as uint64) <&s bi));
     }
 
     $mtd: get_bit(idx: uint64) -> bool {
         $if (idx >= $cslf.bit_len) { $ret false; }
-        $var: uint64 wi <- idx / 64;
+        $var: uint64 wi <- idx // 64;
         $var: uint64 bi <- idx % 64;
         $ret (($cslf.words[wi] >&s bi) & 1) == 1;
     }
@@ -1320,7 +1320,7 @@ $impl: PyHeapDict {
     $mtd: _sift_up(idx: uint64) -> void {
         $var: uint64 i <- idx;
         $while (i > 0) {
-            $var: uint64 p <- (i - 1) / 2;
+            $var: uint64 p <- (i - 1) // 2;
             $if ($cslf.prios[i] < $cslf.prios[p]) {
                 $cslf._swap(i, p);
                 i <- p;
@@ -1725,7 +1725,7 @@ $struct: PyScalableBloomFilter {
 
 $impl: PyScalableBloomFilter {
     $fn: _make_slice(bit_cap: uint64, item_cap: uint64, seed: uint64) -> _PyBloomSlice {
-        $var: uint64 nw <- (bit_cap + 63) / 64;
+        $var: uint64 nw <- (bit_cap + 63) // 64;
         $var: $list[uint64] w <- [];
         $var: uint64 i <- 0;
         $while (i < nw) { w.push(0); i <- i + 1; }
@@ -1751,7 +1751,7 @@ $impl: PyScalableBloomFilter {
         $var: uint64 k <- 0;
         $while (k < 4) {
             $var: uint64 bit <- (a +% (k *% b)) % $cslf.slices[last].bit_cap;
-            $cslf.slices[last].words[bit / 64] <- $cslf.slices[last].words[bit / 64] | ((1 as uint64) <&s (bit % 64));
+            $cslf.slices[last].words[bit // 64] <- $cslf.slices[last].words[bit // 64] | ((1 as uint64) <&s (bit % 64));
             k <- k + 1;
         }
         $cslf.slices[last].count <- $cslf.slices[last].count + 1;
@@ -1768,7 +1768,7 @@ $impl: PyScalableBloomFilter {
             $var: uint64 k <- 0;
             $while (k < 4) {
                 $var: uint64 bit <- (a +% (k *% b)) % $cslf.slices[si].bit_cap;
-                $if ((($cslf.slices[si].words[bit / 64] >&s (bit % 64)) & 1) == 0) { all_set <- false; }
+                $if ((($cslf.slices[si].words[bit // 64] >&s (bit % 64)) & 1) == 0) { all_set <- false; }
                 k <- k + 1;
             }
             $if (all_set) { $ret true; }

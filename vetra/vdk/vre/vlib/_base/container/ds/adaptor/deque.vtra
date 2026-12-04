@@ -43,7 +43,7 @@ $impl: ChunkedDeque[T] {
             free_blocks: [],
             map_head: 0,
             active_blocks: 1,
-            start_offset: _DEQUE_BLOCK_SIZE / 2,
+            start_offset: _DEQUE_BLOCK_SIZE // 2,
             total_len: 0
         };
     }
@@ -116,7 +116,7 @@ $impl: ChunkedDeque[T] {
 
     $mtd: push_back(val: T) -> void {
         $var: uint64 abs_pos <- $cslf.start_offset + $cslf.total_len;
-        $var: uint64 blk_off <- abs_pos / _DEQUE_BLOCK_SIZE;
+        $var: uint64 blk_off <- abs_pos // _DEQUE_BLOCK_SIZE;
         $var: uint64 elem_off <- abs_pos % _DEQUE_BLOCK_SIZE;
         $if (blk_off >= $cslf.active_blocks) {
             $if ($cslf.active_blocks == $cslf.block_map.len()) {
@@ -145,7 +145,7 @@ $impl: ChunkedDeque[T] {
         $cslf.start_offset <- $cslf.start_offset + 1;
         $cslf.total_len <- $cslf.total_len - 1;
         $if ($cslf.total_len == 0) {
-            $cslf.start_offset <- _DEQUE_BLOCK_SIZE / 2;
+            $cslf.start_offset <- _DEQUE_BLOCK_SIZE // 2;
         } $elif ($cslf.start_offset == _DEQUE_BLOCK_SIZE) {
             $cslf.free_blocks.push(bid);
             $cslf.map_head <- ($cslf.map_head + 1) % $cslf.block_map.len();
@@ -160,7 +160,7 @@ $impl: ChunkedDeque[T] {
             $ret Option[T]::None;
         }
         $var: uint64 last_abs <- $cslf.start_offset + $cslf.total_len - 1;
-        $var: uint64 blk_off <- last_abs / _DEQUE_BLOCK_SIZE;
+        $var: uint64 blk_off <- last_abs // _DEQUE_BLOCK_SIZE;
         $var: uint64 elem_off <- last_abs % _DEQUE_BLOCK_SIZE;
         $var: uint64 dir_idx <- ($cslf.map_head + blk_off) % $cslf.block_map.len();
         $var: uint64 bid <- $cslf.block_map[dir_idx];
@@ -168,7 +168,7 @@ $impl: ChunkedDeque[T] {
         $cslf.blocks[bid].slots[elem_off] <- Option[T]::None;
         $cslf.total_len <- $cslf.total_len - 1;
         $if ($cslf.total_len == 0) {
-            $cslf.start_offset <- _DEQUE_BLOCK_SIZE / 2;
+            $cslf.start_offset <- _DEQUE_BLOCK_SIZE // 2;
         } $elif (elem_off == 0 && $cslf.active_blocks > 1) {
             $cslf.free_blocks.push(bid);
             $cslf.active_blocks <- $cslf.active_blocks - 1;
@@ -189,7 +189,7 @@ $impl: ChunkedDeque[T] {
             $ret Option[T]::None;
         }
         $var: uint64 last_abs <- $cslf.start_offset + $cslf.total_len - 1;
-        $var: uint64 blk_off <- last_abs / _DEQUE_BLOCK_SIZE;
+        $var: uint64 blk_off <- last_abs // _DEQUE_BLOCK_SIZE;
         $var: uint64 elem_off <- last_abs % _DEQUE_BLOCK_SIZE;
         $var: uint64 dir_idx <- ($cslf.map_head + blk_off) % $cslf.block_map.len();
         $var: uint64 bid <- $cslf.block_map[dir_idx];
@@ -201,7 +201,7 @@ $impl: ChunkedDeque[T] {
             $ret Result[T, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
         $var: uint64 abs_pos <- $cslf.start_offset + idx;
-        $var: uint64 blk_off <- abs_pos / _DEQUE_BLOCK_SIZE;
+        $var: uint64 blk_off <- abs_pos // _DEQUE_BLOCK_SIZE;
         $var: uint64 elem_off <- abs_pos % _DEQUE_BLOCK_SIZE;
         $var: uint64 dir_idx <- ($cslf.map_head + blk_off) % $cslf.block_map.len();
         $var: uint64 bid <- $cslf.block_map[dir_idx];
@@ -216,7 +216,7 @@ $impl: ChunkedDeque[T] {
             $ret Result[void, DataStructureError]::Err(DataStructureError::ERR_DATA_STRUCTURE_OUT_OF_RANGE);
         }
         $var: uint64 abs_pos <- $cslf.start_offset + idx;
-        $var: uint64 blk_off <- abs_pos / _DEQUE_BLOCK_SIZE;
+        $var: uint64 blk_off <- abs_pos // _DEQUE_BLOCK_SIZE;
         $var: uint64 elem_off <- abs_pos % _DEQUE_BLOCK_SIZE;
         $var: uint64 dir_idx <- ($cslf.map_head + blk_off) % $cslf.block_map.len();
         $var: uint64 bid <- $cslf.block_map[dir_idx];
@@ -236,7 +236,7 @@ $impl: ChunkedDeque[T] {
             $cslf.push_back(val);
             $ret Result[void, DataStructureError]::Ok(void);
         }
-        $if (pos <= ($cslf.total_len / 2)) {
+        $if (pos <= ($cslf.total_len // 2)) {
             $match: $cslf.front() {
                 Option[T]::Some(f) => { $cslf.push_front(f); },
                 Option[T]::None => { $cslf.push_front(val); $ret Result[void, DataStructureError]::Ok(void); }
@@ -278,7 +278,7 @@ $impl: ChunkedDeque[T] {
             $cslf.pop_back();
             $ret Result[T, DataStructureError]::Ok(removed);
         }
-        $if (pos < ($cslf.total_len / 2)) {
+        $if (pos < ($cslf.total_len // 2)) {
             $var: uint64 i <- pos;
             $while (i > 0) {
                 $match: $cslf.at(i - 1) {

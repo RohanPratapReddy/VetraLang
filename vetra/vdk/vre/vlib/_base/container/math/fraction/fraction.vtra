@@ -50,7 +50,7 @@ $fn: frac_gcd(a: uint64, b: uint64) -> uint64 {
 $fn: frac_lcm(a: uint64, b: uint64) -> uint64 {
     $if (a == 0 || b == 0) { $ret 0; }
     $var: uint64 g <- frac_gcd(a, b);
-    $ret (a / g) * b;
+    $ret (a // g) * b;
 }
 
 $fn: _u64_pow(base: uint64, exp: uint32) -> uint64 {
@@ -117,7 +117,7 @@ $cls: ($name <- "Frac64") {
             $ret Result[Frac64, FracFailure]::Ok(Frac64 { sign: false, num: 0, denom: 1 });
         }
         $var: uint64 g <- frac_gcd(num, denom);
-        $ret Result[Frac64, FracFailure]::Ok(Frac64 { sign: sign, num: num / g, denom: denom / g });
+        $ret Result[Frac64, FracFailure]::Ok(Frac64 { sign: sign, num: num // g, denom: denom // g });
     }
 
     $mtd: from_signed(n: int64, d: int64) -> Result[Frac64, FracFailure] {
@@ -170,7 +170,7 @@ $cls: ($name <- "Frac64") {
             $if (q2 > md) {
                 # Semiconvergent bound
                 $if (q1 > 0 && q0 <= md) {
-                    $var: uint64 k <- (md - q0) / q1;
+                    $var: uint64 k <- (md - q0) // q1;
                     $var: uint64 ps <- k * p1 + p0;
                     $var: uint64 qs <- k * q1 + q0;
                     $var: float64 err_s <- (ps as float64) / (qs as float64) - ax;
@@ -283,7 +283,7 @@ $cls: ($name <- "Frac64") {
         $var: uint64 n <- $cslf.num;
         $var: uint64 d <- $cslf.denom;
         $while (true) {
-            $var: uint64 a <- n / d;
+            $var: uint64 a <- n // d;
             $var: uint64 q2 <- q0 + a * q1;
             $if (q2 > max_denom) { $break; }
             $var: uint64 p2 <- p0 + a * p1;
@@ -294,7 +294,7 @@ $cls: ($name <- "Frac64") {
             n <- d;
             d <- r;
         }
-        $var: uint64 k <- (max_denom - q0) / q1;
+        $var: uint64 k <- (max_denom - q0) // q1;
         $var: uint64 b1_num <- p0 + k * p1;
         $var: uint64 b1_den <- q0 + k * q1;
         # Compare |this - b1| vs |this - (p1/q1)| using exact cross products
@@ -316,8 +316,8 @@ $cls: ($name <- "Frac64") {
         }
         $var: uint64 g <- frac_gcd($cslf.num, $cslf.denom);
         $if (g > 1) {
-            $cslf.num <- $cslf.num / g;
-            $cslf.denom <- $cslf.denom / g;
+            $cslf.num <- $cslf.num // g;
+            $cslf.denom <- $cslf.denom // g;
         }
     }
 
@@ -348,7 +348,7 @@ $cls: ($name <- "Frac64") {
     }
 
     $mtd: to_mixed() -> FracMixed {
-        $var: uint64 q <- $cslf.num / $cslf.denom;
+        $var: uint64 q <- $cslf.num // $cslf.denom;
         $var: uint64 r <- $cslf.num % $cslf.denom;
         $ret FracMixed { sign: $cslf.sign, whole: q, rem_num: r, rem_denom: $cslf.denom };
     }
@@ -364,8 +364,8 @@ $cls: ($name <- "Frac64") {
         $if ($cslf.num == 0) { $ret other; }
         $if (other.num == 0) { $ret *$cslf; }
         $var: uint64 d <- frac_gcd($cslf.denom, other.denom);
-        $var: uint64 a_scaled <- $cslf.num * (other.denom / d);
-        $var: uint64 b_scaled <- other.num * ($cslf.denom / d);
+        $var: uint64 a_scaled <- $cslf.num * (other.denom // d);
+        $var: uint64 b_scaled <- other.num * ($cslf.denom // d);
         $var: bool res_sign <- false;
         $var: uint64 res_mag <- 0;
         $if ($cslf.sign == other.sign) {
@@ -380,8 +380,8 @@ $cls: ($name <- "Frac64") {
         }
         $if (res_mag == 0) { $ret Frac64 { sign: false, num: 0, denom: 1 }; }
         $var: uint64 g <- frac_gcd(res_mag, d);
-        $var: uint64 final_num <- res_mag / g;
-        $var: uint64 final_den <- ($cslf.denom / d) * (other.denom / g);
+        $var: uint64 final_num <- res_mag // g;
+        $var: uint64 final_den <- ($cslf.denom // d) * (other.denom // g);
         $ret Frac64 { sign: res_sign, num: final_num, denom: final_den };
     }
 
@@ -393,8 +393,8 @@ $cls: ($name <- "Frac64") {
         $if ($cslf.num == 0 || other.num == 0) { $ret Frac64 { sign: false, num: 0, denom: 1 }; }
         $var: uint64 g1 <- frac_gcd($cslf.num, other.denom);
         $var: uint64 g2 <- frac_gcd(other.num, $cslf.denom);
-        $var: uint64 rn <- ($cslf.num / g1) * (other.num / g2);
-        $var: uint64 rd <- ($cslf.denom / g2) * (other.denom / g1);
+        $var: uint64 rn <- ($cslf.num // g1) * (other.num // g2);
+        $var: uint64 rd <- ($cslf.denom // g2) * (other.denom // g1);
         $ret Frac64 { sign: ($cslf.sign != other.sign), num: rn, denom: rd };
     }
 
@@ -478,13 +478,13 @@ $cls: ($name <- "Frac64") {
 
     # --- Exact Rounding to Integer ---
     $mtd: trunc() -> int64 {
-        $var: int64 q <- ($cslf.num / $cslf.denom) as int64;
+        $var: int64 q <- ($cslf.num // $cslf.denom) as int64;
         $if ($cslf.sign) { $ret -q; }
         $ret q;
     }
 
     $mtd: floor() -> int64 {
-        $var: uint64 q <- $cslf.num / $cslf.denom;
+        $var: uint64 q <- $cslf.num // $cslf.denom;
         $var: uint64 r <- $cslf.num % $cslf.denom;
         $if (!$cslf.sign) { $ret q as int64; }
         $if (r == 0) { $ret -(q as int64); }
@@ -492,7 +492,7 @@ $cls: ($name <- "Frac64") {
     }
 
     $mtd: ceil() -> int64 {
-        $var: uint64 q <- $cslf.num / $cslf.denom;
+        $var: uint64 q <- $cslf.num // $cslf.denom;
         $var: uint64 r <- $cslf.num % $cslf.denom;
         $if ($cslf.sign) { $ret -(q as int64); }
         $if (r == 0) { $ret q as int64; }
@@ -500,7 +500,7 @@ $cls: ($name <- "Frac64") {
     }
 
     $mtd: round_half_even() -> int64 {
-        $var: uint64 q <- $cslf.num / $cslf.denom;
+        $var: uint64 q <- $cslf.num // $cslf.denom;
         $var: uint64 r <- $cslf.num % $cslf.denom;
         $var: uint64 twice_r <- r * 2;
         $var: uint64 mag <- q;

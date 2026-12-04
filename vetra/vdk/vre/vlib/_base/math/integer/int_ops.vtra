@@ -86,7 +86,7 @@ $fn: int_saturating_absolute(a: int64) -> int64 {
 $fn: int_saturating_divide(a: int64, b: int64) -> Option[int64] {
     $if (b == 0) { $ret Option[int64]::None; }
     $if (a == _INT_LOWEST && b == -1) { $ret Option[int64]::Some(_INT_HIGHEST); }
-    $ret Option[int64]::Some(a / b);
+    $ret Option[int64]::Some(div_trunc(a, b));
 }
 
 $fn: int_saturating_power(base: uint64, exponent: uint64) -> uint64 {
@@ -123,7 +123,7 @@ $fn: int_logarithm(value: uint64, base: uint64) -> Option[uint64] {
     $if (value == 0 || base < 2) { $ret Option[uint64]::None; }
     $var: uint64 v <- value;
     $var: uint64 k <- 0;
-    $while (v >= base) { v <- v / base; k <- k + 1; }
+    $while (v >= base) { v <- v // base; k <- k + 1; }
     $ret Option[uint64]::Some(k);
 }
 

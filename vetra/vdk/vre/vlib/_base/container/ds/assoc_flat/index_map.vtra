@@ -221,7 +221,7 @@ $impl: IndexedMap[K, V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.keys.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + (hi - lo) / 2;
+            $var: uint64 mid <- lo + (hi - lo) // 2;
             $if ($cslf.keys[mid] < key) { lo <- mid + 1; }
             $else $if (key < $cslf.keys[mid]) { hi <- mid; }
             $else { $ret Result[uint64, uint64]::Ok(mid); }
@@ -232,7 +232,7 @@ $impl: IndexedMap[K, V] {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.keys.len();
         $while (lo < hi) {
-            $var: uint64 mid <- lo + (hi - lo) / 2;
+            $var: uint64 mid <- lo + (hi - lo) // 2;
             $var: int64 c <- probe($cslf.keys[mid], $cslf.values[mid]);
             $if (c < 0) { lo <- mid + 1; }
             $else $if (c > 0) { hi <- mid; }
@@ -243,7 +243,7 @@ $impl: IndexedMap[K, V] {
     $mtd: partition_point(pred: Fn(K, V) -> bool) -> uint64 {
         $var: uint64 lo <- 0;
         $var: uint64 hi <- $cslf.keys.len();
-        $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) / 2; $if (pred($cslf.keys[mid], $cslf.values[mid])) { lo <- mid + 1; } $else { hi <- mid; } }
+        $while (lo < hi) { $var: uint64 mid <- lo + (hi - lo) // 2; $if (pred($cslf.keys[mid], $cslf.values[mid])) { lo <- mid + 1; } $else { hi <- mid; } }
         $ret lo;
     }
     # puts a new entry where the key order wants it in a sorted map; an existing key only changes its value

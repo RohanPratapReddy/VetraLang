@@ -514,7 +514,7 @@ $fn: lucene_block_max_wand_threshold(
     $if ((n == 0) || (block_size == 0) || (top_k == 0)) {
         $ret Result[$list[LuceneScoredDoc], AlgoError]::Err(AlgoError::ERR_ALGO_INVALID_ARGUMENT);
     }
-    $var: uint64 expected_blocks <- (n + block_size - 1) / block_size;
+    $var: uint64 expected_blocks <- (n + block_size - 1) // block_size;
     $if (block_max_scores.len() != expected_blocks) {
         $ret Result[$list[LuceneScoredDoc], AlgoError]::Err(AlgoError::ERR_ALGO_DIMENSION_MISMATCH);
     }
@@ -2093,7 +2093,7 @@ $fn: calcite_histogram_equi_depth(
     $var: $list[float64] bounds <- [];
     $var: uint64 b <- 0;
     $while (b <= num_buckets) {
-        $var: uint64 idx <- (b * (n - 1)) / num_buckets;
+        $var: uint64 idx <- (b * (n - 1)) // num_buckets;
         bounds.push(sorted_vals[idx]);
         b <- b + 1;
     }
@@ -2318,7 +2318,7 @@ $fn: netty_hpack_huffman_len(bytes: &$list[uint8]) -> uint64 {
         total_bits <- total_bits + (bits_tbl[bytes[i] as uint64] as uint64);
         i <- i + 1;
     }
-    $ret (total_bits + 7) / 8;
+    $ret (total_bits + 7) // 8;
 }
 
 # ============================================================================

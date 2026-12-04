@@ -128,6 +128,17 @@ $fn: _ten_exp(x: float64) -> float64 {
 # SECTION 2: N-D TENSOR CONTAINER ($cls: TensorF64)
 # ============================================================================
 
+# a tensor with its own lists, so that nothing written into one value reaches another
+$fn: _ten_copy(t: &TensorF64) -> TensorF64 {
+    $ret TensorF64 {
+        desc: TensorViewDesc {
+            rank: t.desc.rank, shape: t.desc.shape.clone(), strides: t.desc.strides.clone(), offset: t.desc.offset,
+            dtype: t.desc.dtype, tier: t.desc.tier, is_diagconv: t.desc.is_diagconv, diag_axis: t.desc.diag_axis
+        },
+        storage: t.storage.clone()
+    };
+}
+
 $cls: ($name <- "TensorF64") {
     TensorViewDesc desc;
     $list[float64] storage;
@@ -207,7 +218,9 @@ $cls: ($name <- "TensorF64") {
         $ret Result[bool, AlgebraFailure]::Ok(true);
     }
 
-    # --- Zero-Copy Views: permute, transpose, reshape, squeeze, unsqueeze, flip, $diagconv (§4.3) ---
+    # --- Views: permute, transpose, reshape, squeeze, unsqueeze, flip, $diagconv (§4.3) ---
+    # Only the descriptor is recomputed. The elements are copied, because two values may not share a list; the
+    # views that share storage with their source are not built.
     $mtd: permute(axes: &$list[uint64]) -> Result[TensorF64, AlgebraFailure] {
         $if (axes.len() != $cslf.desc.rank) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "permute axes length != rank"));
@@ -228,7 +241,7 @@ $cls: ($name <- "TensorF64") {
             nstrides.push($cslf.desc.strides[ax]);
             i <- i + 1;
         }
-        $var: TensorF64 out <- *$cslf;
+        $var: TensorF64 out <- _ten_copy($cslf);
         out.desc.shape <- nshape;
         out.desc.strides <- nstrides;
         $ret Result[TensorF64, AlgebraFailure]::Ok(out);
@@ -238,7 +251,7 @@ $cls: ($name <- "TensorF64") {
         $if (tensor_shape_numel(&new_shape) != $cslf.numel()) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_RESHAPE_SIZE_MISMATCH, "reshape element count mismatch"));
         }
-        $var: TensorF64 out <- *$cslf;
+        $var: TensorF64 out <- _ten_copy($cslf);
         out.desc.rank <- new_shape.len();
         out.desc.strides <- tensor_compute_row_major_strides(&new_shape);
         out.desc.shape <- new_shape;
@@ -264,7 +277,7 @@ $cls: ($name <- "TensorF64") {
             }
             i <- i + 1;
         }
-        $var: TensorF64 out <- *$cslf;
+        $var: TensorF64 out <- _ten_copy($cslf);
         out.desc.rank <- nshape.len();
         out.desc.shape <- nshape;
         out.desc.strides <- nstrides;
@@ -285,7 +298,7 @@ $cls: ($name <- "TensorF64") {
             }
             i <- i + 1;
         }
-        $var: TensorF64 out <- *$cslf;
+        $var: TensorF64 out <- _ten_copy($cslf);
         out.desc.rank <- nshape.len();
         out.desc.shape <- nshape;
         out.desc.strides <- nstrides;
@@ -296,8 +309,7 @@ $cls: ($name <- "TensorF64") {
         $if (axis >= $cslf.desc.rank) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "flip axis out of range"));
         }
-        $var: TensorF64 out <- *$cslf;
-        out.desc.strides <- $cslf.desc.strides.clone();
+        $var: TensorF64 out <- _ten_copy($cslf);
         $if (out.desc.shape[axis] > 0) {
             $var: int64 shift <- ((out.desc.shape[axis] - 1) as int64) * out.desc.strides[axis];
             out.desc.offset <- ((out.desc.offset as int64) + shift) as uint64;
@@ -306,7 +318,7 @@ $cls: ($name <- "TensorF64") {
         $ret Result[TensorF64, AlgebraFailure]::Ok(out);
     }
 
-    # Zero-memory virtual diagonal conversion ($diagconv, Delta_Bytes = 0, §4.2.3)
+    # Virtual diagonal conversion ($diagconv, §4.2.3): the added axis has stride zero and needs no elements of its own
     $mtd: diagconv(axis: uint64) -> Result[TensorF64, AlgebraFailure] {
         $if (axis >= $cslf.desc.rank) {
             $ret Result[TensorF64, AlgebraFailure]::Err(algebra_err_ext(ContainerAlgebraError::ERR_TENSOR_AXIS_OUT_OF_RANGE, "diagconv axis out of range"));
@@ -323,7 +335,7 @@ $cls: ($name <- "TensorF64") {
             }
             i <- i + 1;
         }
-        $var: TensorF64 out <- *$cslf;
+        $var: TensorF64 out <- _ten_copy($cslf);
         out.desc.rank <- nshape.len();
         out.desc.shape <- nshape;
         out.desc.strides <- nstrides;
@@ -375,16 +387,14 @@ $cls: ($name <- "TensorF64") {
     }
 
     $mtd: scale(alpha: float64) -> TensorF64 {
-        $var: TensorF64 out <- *$cslf;
-        out.storage <- $cslf.storage.clone();
+        $var: TensorF64 out <- _ten_copy($cslf);
         $var: uint64 i <- 0;
         $while (i < out.storage.len()) { out.storage[i] <- out.storage[i] * alpha; i <- i + 1; }
         $ret out;
     }
 
     $mtd: exp_elem() -> TensorF64 {
-        $var: TensorF64 out <- *$cslf;
-        out.storage <- $cslf.storage.clone();
+        $var: TensorF64 out <- _ten_copy($cslf);
         $var: uint64 i <- 0;
         $while (i < out.storage.len()) { out.storage[i] <- _ten_exp(out.storage[i]); i <- i + 1; }
         $ret out;

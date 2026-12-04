@@ -110,7 +110,7 @@ $impl: RingDeque[T] {
     # shifts whichever side of the position is shorter
     $mtd: insert(index: uint64, value: T) -> bool {
         $if (index > $cslf.count) { $ret false; }
-        $if (index < $cslf.count / 2) {
+        $if (index < $cslf.count // 2) {
             $cslf.push_front(value);
             $var: uint64 i <- 0;
             $while (i < index) { $cslf.slots[$cslf._physical(i)] <- $cslf.slots[$cslf._physical(i + 1)]; i <- i + 1; }
@@ -125,7 +125,7 @@ $impl: RingDeque[T] {
     $mtd: remove(index: uint64) -> Option[T] {
         $if (index >= $cslf.count) { $ret Option[T]::None; }
         $var: T v <- $cslf.slots[$cslf._physical(index)];
-        $if (index < $cslf.count / 2) {
+        $if (index < $cslf.count // 2) {
             $var: uint64 i <- index;
             $while (i > 0) { $cslf.slots[$cslf._physical(i)] <- $cslf.slots[$cslf._physical(i - 1)]; i <- i - 1; }
             $cslf.pop_front();

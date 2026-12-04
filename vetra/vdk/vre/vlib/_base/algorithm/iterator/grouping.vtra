@@ -261,7 +261,7 @@ $fn: iter_divide[T](src: $iter[T], parts: uint64) -> $list[$list[T]] {
     $var: $list[$list[T]] out <- $list[$list[T]]::new();
     $if (parts == 0) { $ret out; }
     $var: $list[T] all <- iter_collect[T](src);
-    $var: uint64 base <- all.len() / parts;
+    $var: uint64 base <- all.len() // parts;
     $var: uint64 extra <- all.len() % parts;
     $var: uint64 at <- 0;
     $var: uint64 i <- 0;
@@ -288,7 +288,7 @@ $fn: iter_distribute[T](src: $iter[T], hands: uint64) -> $list[$list[T]] {
 $fn: iter_chunked_even[T](src: $iter[T], size: uint64) -> $list[$list[T]] {
     $var: $list[T] all <- iter_collect[T](src);
     $if (size == 0 || all.len() == 0) { $ret $list[$list[T]]::new(); }
-    $var: uint64 parts <- (all.len() + size - 1) / size;
+    $var: uint64 parts <- (all.len() + size - 1) // size;
     $ret iter_divide[T](iter_over[T](&all), parts);
 }
 # every contiguous slice of positive length, ordered by start and then end
