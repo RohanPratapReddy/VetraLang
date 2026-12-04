@@ -1,0 +1,110 @@
+$lang: 6;
+# document_writer.vtra : writes the binary document form (BSON) into a caller buffer. Status 0, ERR_EXT_WIRE_FORMAT_INVALID for a
+# member name that holds a zero byte or is too long, ERR_EXT_CONVERSION_INCOMPATIBLE when the buffer or a size limit is exceeded.
+# A call that fails writes nothing and leaves the position where it was.
+#   es_bson_open(&mut out, &mut at, &mut start)                 begins the outermost document
+#   es_bson_nest(&mut out, &mut at, name, as_array, &mut start) begins a member document or array
+#   es_bson_put_int32 / es_bson_put_int64 / es_bson_put_boolean / es_bson_put_null / es_bson_put_text
+#   es_bson_close(&mut out, &mut at, start)                     ends the document begun at start; inner ones first
+$import: ./errors;
+
+$const: uint64 ES_DOCUMENT_BYTE_LIMIT <- 16777216;
+$const: uint64 ES_DOCUMENT_NAME_LIMIT <- 1024;
+
+$fn: es_document_room(capacity: uint64, at: uint64, need: uint64) -> bool { $ret at <= capacity && need <= capacity - at; }
+
+$fn: es_document_store(out: &mut [uint8], at: uint64, value: uint64, count: uint64) {
+    $var: uint64 rest <- value;
+    $var: uint64 i <- 0;
+    $while (i < count) { out[at + i] <- (rest % 256) as uint8; rest <- rest // 256; i += 1; }
+    $ret;
+}
+
+# kind byte and member name, once the whole element is known to fit
+$fn: es_document_member(out: &mut [uint8], at: &mut uint64, kind: uint8, name: str, value_length: uint64) -> int64 {
+    $var: uint64 n <- name.len();
+    $if (n > ES_DOCUMENT_NAME_LIMIT) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $var: uint64 i <- 0;
+    $while (i < n) { $if (name.byte_at(i) == 0) { $ret ERR_EXT_WIRE_FORMAT_INVALID; } i += 1; }
+    $if (value_length > ES_DOCUMENT_BYTE_LIMIT || !es_document_room(out.len(), *at, n + 2 + value_length)) { $ret ERR_EXT_CONVERSION_INCOMPATIBLE; }
+    $var: uint64 p <- *at;
+    out[p] <- kind;
+    i <- 0;
+    $while (i < n) { out[p + 1 + i] <- name.byte_at(i); i += 1; }
+    out[p + 1 + n] <- 0;
+    *at <- p + n + 2;
+    $ret 0;
+}
+
+$fn: es_bson_open(out: &mut [uint8], at: &mut uint64, start: &mut uint64) -> int64 {
+    $if (!es_document_room(out.len(), *at, 4)) { $ret ERR_EXT_CONVERSION_INCOMPATIBLE; }
+    *start <- *at;
+    es_document_store(out, *at, 0, 4);
+    *at <- *at + 4;
+    $ret 0;
+}
+
+$fn: es_bson_nest(out: &mut [uint8], at: &mut uint64, name: str, as_array: bool, start: &mut uint64) -> int64 {
+    $var: uint8 kind <- 3;
+    $if (as_array) { kind <- 4; }
+    $var: int64 status <- es_document_member(out, at, kind, name, 4);
+    $if (status != 0) { $ret status; }
+    $ret es_bson_open(out, at, start);
+}
+
+$fn: es_bson_put_scalar(out: &mut [uint8], at: &mut uint64, kind: uint8, name: str, value: uint64, count: uint64) -> int64 {
+    $var: int64 status <- es_document_member(out, at, kind, name, count);
+    $if (status != 0) { $ret status; }
+    es_document_store(out, *at, value, count);
+    *at <- *at + count;
+    $ret 0;
+}
+
+$fn: es_bson_put_int32(out: &mut [uint8], at: &mut uint64, name: str, value: int32) -> int64 {
+    $var: int64 wide <- value as int64;
+    $if (wide < 0) { wide <- wide + 4294967296; }
+    $ret es_bson_put_scalar(out, at, 16, name, wide as uint64, 4);
+}
+
+$fn: es_bson_put_int64(out: &mut [uint8], at: &mut uint64, name: str, value: int64) -> int64 {
+    # two's complement without a cast of a negative value
+    $var: uint64 bits <- 0;
+    $if (value >= 0) { bits <- value as uint64; } $else { bits <- 0xFFFFFFFFFFFFFFFF - ((0 - (value + 1)) as uint64); }
+    $ret es_bson_put_scalar(out, at, 18, name, bits, 8);
+}
+
+$fn: es_bson_put_boolean(out: &mut [uint8], at: &mut uint64, name: str, value: bool) -> int64 {
+    $var: uint64 bits <- 0;
+    $if (value) { bits <- 1; }
+    $ret es_bson_put_scalar(out, at, 8, name, bits, 1);
+}
+
+$fn: es_bson_put_null(out: &mut [uint8], at: &mut uint64, name: str) -> int64 {
+    $ret es_bson_put_scalar(out, at, 10, name, 0, 0);
+}
+
+# text is the bytes of the value; it may hold zero bytes and is not checked for being UTF-8
+$fn: es_bson_put_text(out: &mut [uint8], at: &mut uint64, name: str, text: &[uint8]) -> int64 {
+    $var: uint64 n <- text.len();
+    $if (n >= ES_DOCUMENT_BYTE_LIMIT) { $ret ERR_EXT_CONVERSION_INCOMPATIBLE; }
+    $var: int64 status <- es_document_member(out, at, 2, name, n + 5);
+    $if (status != 0) { $ret status; }
+    $var: uint64 p <- *at;
+    es_document_store(out, p, n + 1, 4);
+    $var: uint64 i <- 0;
+    $while (i < n) { out[p + 4 + i] <- text[i]; i += 1; }
+    out[p + 4 + n] <- 0;
+    *at <- p + n + 5;
+    $ret 0;
+}
+
+$fn: es_bson_close(out: &mut [uint8], at: &mut uint64, start: uint64) -> int64 {
+    $if (start > *at || *at - start < 4) { $ret ERR_EXT_WIRE_FORMAT_INVALID; }
+    $if (!es_document_room(out.len(), *at, 1) || *at - start >= ES_DOCUMENT_BYTE_LIMIT) { $ret ERR_EXT_CONVERSION_INCOMPATIBLE; }
+    out[*at] <- 0;
+    *at <- *at + 1;
+    es_document_store(out, start, *at - start, 4);
+    $ret 0;
+}
+
+$export: $all;
