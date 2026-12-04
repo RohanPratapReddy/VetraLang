@@ -1,7 +1,7 @@
 # ============================================================================
 # LLVM IR integer intrinsics: arithmetic that reports overflow, saturating addition, subtraction and left shift, bit counting, bit and byte
-# order reversal and funnel shifts, for integer widths up to 64, and fixed point multiplication up to 32 bits. The intermediate form has no
-# operation for any of them: they are built from ordinary ones.
+# order reversal and funnel shifts, for integer widths up to 64, and fixed point multiplication and division up to 32 bits. The intermediate
+# form has no operation for any of them: they are built from ordinary ones.
 # ============================================================================
 $const: int64 LLN_ADD_OVERFLOW <- 1;
 $const: int64 LLN_SUB_OVERFLOW <- 2;
@@ -18,6 +18,8 @@ $const: int64 LLN_BITS_REVERSED <- 12;
 $const: int64 LLN_SHIFT_SATURATING <- 13;
 $const: int64 LLN_FIXED_PRODUCT <- 14;
 $const: int64 LLN_FIXED_PRODUCT_SATURATING <- 15;
+$const: int64 LLN_FIXED_QUOTIENT <- 16;
+$const: int64 LLN_FIXED_QUOTIENT_SATURATING <- 17;
 
 # the kind of an integer intrinsic, 0 for any other name; signed_out receives 1 for the signed forms
 $fn: llf_integer_intrinsic_kind(ptr name, int64 len, ptr signed_out) -> int64 {
@@ -26,6 +28,10 @@ $fn: llf_integer_intrinsic_kind(ptr name, int64 len, ptr signed_out) -> int64 {
     $if (llf_prefix(name, len, "llvm.umul.fix.i")) { $ret LLN_FIXED_PRODUCT; }
     $if (llf_prefix(name, len, "llvm.smul.fix.sat.i")) { wr(signed_out, 0, 1); $ret LLN_FIXED_PRODUCT_SATURATING; }
     $if (llf_prefix(name, len, "llvm.umul.fix.sat.i")) { $ret LLN_FIXED_PRODUCT_SATURATING; }
+    $if (llf_prefix(name, len, "llvm.sdiv.fix.i")) { wr(signed_out, 0, 1); $ret LLN_FIXED_QUOTIENT; }
+    $if (llf_prefix(name, len, "llvm.udiv.fix.i")) { $ret LLN_FIXED_QUOTIENT; }
+    $if (llf_prefix(name, len, "llvm.sdiv.fix.sat.i")) { wr(signed_out, 0, 1); $ret LLN_FIXED_QUOTIENT_SATURATING; }
+    $if (llf_prefix(name, len, "llvm.udiv.fix.sat.i")) { $ret LLN_FIXED_QUOTIENT_SATURATING; }
     $if (llf_prefix(name, len, "llvm.ctpop.i")) { $ret LLN_ONES; }
     $if (llf_prefix(name, len, "llvm.ctlz.i")) { $ret LLN_LEADING_ZEROS; }
     $if (llf_prefix(name, len, "llvm.cttz.i")) { $ret LLN_TRAILING_ZEROS; }
@@ -259,16 +265,43 @@ $fn: llf_fixed_product(ptr f, bool saturating, int64 signed_form, int64 ty, int6
     $var: int64 product <- em_def(f, VO_MUL, w, x, y, 0);
     $var: int64 by <- em_const(f, w, scale);
     $var: int64 r <- em_def(f, VO_SHR, w, product, by, 0);
-    $if (saturating) {
-        $var: int64 most <- 0x7FFFFFFFFFFFFFFF >&s (64 - width);
-        $if (signed_form == 0) { most <- 0x7FFFFFFFFFFFFFFF >&s (63 - width); }
-        $var: int64 high <- em_const(f, w, most);
-        r <- em_choose(f, w, em_cmp(f, VO_GT, w, r, high), high, r);
-        $if (signed_form == 1) {
-            $var: int64 low <- em_const(f, w, 0 - most - 1);
-            r <- em_choose(f, w, em_cmp(f, VO_LT, w, r, low), low, r);
-        }
+    $if (saturating) { r <- llf_clamped(f, signed_form, w, width, r); }
+    $ret llf_shortened(f, ty, odd, w, r);
+}
+# the value r of the type w held within the range of an integer of the width
+$fn: llf_clamped(ptr f, int64 signed_form, int64 w, int64 width, int64 r) -> int64 {
+    $var: int64 most <- 0x7FFFFFFFFFFFFFFF >&s (64 - width);
+    $if (signed_form == 0) { most <- 0x7FFFFFFFFFFFFFFF >&s (63 - width); }
+    $var: int64 high <- em_const(f, w, most);
+    $var: int64 held <- em_choose(f, w, em_cmp(f, VO_GT, w, r, high), high, r);
+    $if (signed_form == 1) {
+        $var: int64 low <- em_const(f, w, 0 - most - 1);
+        held <- em_choose(f, w, em_cmp(f, VO_LT, w, held, low), low, held);
     }
+    $ret held;
+}
+# the quotient of two fixed point numbers: the dividend scaled up, the result rounded towards minus infinity (the source allows either
+# direction); a zero divisor traps as in an ordinary division. The scaled dividend of at most 32 bits fits 64 bits.
+$fn: llf_fixed_quotient(ptr f, bool saturating, int64 signed_form, int64 ty, int64 width, int64 odd, int64 a, int64 b, int64 scale) -> int64 {
+    $var: int64 w <- T_U64;
+    $var: int64 x <- 0;
+    $var: int64 y <- 0;
+    $if (signed_form == 1) { w <- T_I64; x <- llf_extended(f, ty, odd, 1, a); y <- llf_extended(f, ty, odd, 1, b); }
+    $else { x <- llf_unsigned_word(f, ty, odd, a); y <- llf_unsigned_word(f, ty, odd, b); }
+    $var: int64 by <- em_const(f, w, scale);
+    $var: int64 scaled <- em_def(f, VO_SHL, w, x, by, 0);
+    $var: int64 r <- em_def(f, VO_DIV, w, scaled, y, 0);
+    $if (signed_form == 1) {
+        # one less when the division was not exact and the operands differ in sign
+        $var: int64 rest <- em_def(f, VO_REM, w, scaled, y, REM_TRUNC);
+        $var: int64 zero <- em_const(f, w, 0);
+        $var: int64 sign <- em_def(f, VO_XOR, w, rest, y, 0);
+        $var: int64 one <- em_const(f, w, 1);
+        $var: int64 lower <- em_def(f, VO_SUB, w, r, one, 0);
+        $var: int64 adjusted <- em_choose(f, w, em_cmp(f, VO_LT, w, sign, zero), lower, r);
+        r <- em_choose(f, w, em_cmp(f, VO_NE, w, rest, zero), adjusted, r);
+    }
+    $if (saturating) { r <- llf_clamped(f, signed_form, w, width, r); }
     $ret llf_shortened(f, ty, odd, w, r);
 }
 $fn: llf_integer_intrinsic(ptr f, int64 kind, int64 signed_form, int64 off, int64 rett, ptr vals, ptr types, ptr known, int64 n) -> int64 {
@@ -288,7 +321,7 @@ $fn: llf_integer_intrinsic(ptr f, int64 kind, int64 signed_form, int64 off, int6
     $if (kind == LLN_ONES || kind == LLN_BYTES_REVERSED || kind == LLN_BITS_REVERSED) { want <- 1; values <- 1; }
     $if (kind == LLN_LEADING_ZEROS || kind == LLN_TRAILING_ZEROS) { values <- 1; }
     $if (kind == LLN_FUNNEL_LEFT || kind == LLN_FUNNEL_RIGHT) { want <- 3; values <- 3; }
-    $var: bool fixed <- kind == LLN_FIXED_PRODUCT || kind == LLN_FIXED_PRODUCT_SATURATING;
+    $var: bool fixed <- kind >= LLN_FIXED_PRODUCT && kind <= LLN_FIXED_QUOTIENT_SATURATING;
     $if (fixed) { want <- 3; }
     llf_arity(f, n, want);
     $var: int64 i <- 0;
@@ -305,6 +338,7 @@ $fn: llf_integer_intrinsic(ptr f, int64 kind, int64 signed_form, int64 off, int6
         $if (signed_form == 1) { most <- width - 1; }
         $if (width > 32) { llv_error(l, LE_TYPE, "fixed point arithmetic above 32 bits, near"); }
         $if (rd(known, 2 * 16) != 1 || scale < 0 || scale > most) { llv_error(l, LE_CALL_TYPE, "a fixed point scale that is not a constant within the width, near"); }
+        $if (kind >= LLN_FIXED_QUOTIENT) { $ret llf_fixed_quotient(f, kind == LLN_FIXED_QUOTIENT_SATURATING, signed_form, ty, width, odd, a, b, scale); }
         $ret llf_fixed_product(f, kind == LLN_FIXED_PRODUCT_SATURATING, signed_form, ty, width, odd, a, b, scale);
     }
     $if (overflow) {
