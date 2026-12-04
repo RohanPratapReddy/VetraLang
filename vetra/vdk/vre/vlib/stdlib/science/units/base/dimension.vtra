@@ -8,10 +8,10 @@ $const: int64 UN_DD <- 12;
 
 $buf[int64:9] un_dtmp;
 
-$fn:"un_dim_clear"(&[int64] q) { $var: int64 i <- 0; $while (i < 8) { q[4 + i] <- 0; i <- i + 1; } q[12] <- 1; $ret; }
+$fn:"un_dim_clear"(&[int64] q) { $var: uint64 i <- 0; $while (i < 8) { q[4 + i] <- 0; i <- i + 1; } q[12] <- 1; $ret; }
 
 $fn:"un_dim_norm"(&[int64] q) -> int64 {
-    $var: int64 g <- 0; $var: int64 i <- 0;
+    $var: int64 g <- 0; $var: uint64 i <- 0;
     $if (q[12] == 0) { $ret ERR_UNIT_BAD_ARGUMENT; }
     $if (q[12] < 0) {
         $if (q[12] == UN_MIN_I64) { $ret ERR_UNIT_OVERFLOW; }
@@ -25,20 +25,20 @@ $fn:"un_dim_norm"(&[int64] q) -> int64 {
 }
 
 $fn:"un_dim_eq"(&[int64] a, &[int64] b) -> bool {
-    $var: int64 i <- 4;
+    $var: uint64 i <- 4;
     $while (i <= 12) { $if (a[i] != b[i]) { $ret false; } i <- i + 1; }
     $ret true;
 }
 
 $fn:"un_dim_is_zero"(&[int64] a) -> bool {
-    $var: int64 i <- 4;
+    $var: uint64 i <- 4;
     $while (i < 12) { $if (a[i] != 0) { $ret false; } i <- i + 1; }
     $ret true;
 }
 
 # out = a + sign * b (sign 1: product of quantities, -1: quotient)
 $fn:"un_dim_combine"(&[int64] a, &[int64] b, int64 sign, &[int64] out) -> int64 {
-    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 dd <- 0;
+    $var: uint64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 dd <- 0;
     $while (i < 8) {
         $if (un_mul(a[4 + i], b[12], &x) != 0) { $ret ERR_UNIT_OVERFLOW; }
         $if (un_mul(b[4 + i], a[12], &y) != 0) { $ret ERR_UNIT_OVERFLOW; }
@@ -55,7 +55,7 @@ $fn:"un_dim_combine"(&[int64] a, &[int64] b, int64 sign, &[int64] out) -> int64 
 
 # out = a * (p / r), r > 0
 $fn:"un_dim_power"(&[int64] a, int64 p, int64 r, &[int64] out) -> int64 {
-    $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 dd <- 0;
+    $var: uint64 i <- 0; $var: int64 x <- 0; $var: int64 dd <- 0;
     $if (r <= 0) { $ret ERR_UNIT_BAD_ARGUMENT; }
     $while (i < 8) { $if (un_mul(a[4 + i], p, &x) != 0) { $ret ERR_UNIT_OVERFLOW; } un_dtmp[i] <- x; i <- i + 1; }
     $if (un_mul(a[12], r, &dd) != 0) { $ret ERR_UNIT_OVERFLOW; }
@@ -69,7 +69,7 @@ $fn:"un_dim_pack"(&[int64] a) -> int64 {
     $var: int64 i <- 0; $var: int64 p <- 0; $var: int64 v <- 0;
     $if (a[12] != 1) { $ret -1; }
     $while (i < 8) {
-        v <- a[4 + i] + 16;
+        v <- a[(4 + i) as uint64] + 16;
         $if (v < 0 || v > 31) { $ret -1; }
         p <- p | (v <&s (8 * i));
         i <- i + 1;
@@ -79,7 +79,7 @@ $fn:"un_dim_pack"(&[int64] a) -> int64 {
 
 $fn:"un_dim_unpack"(int64 p, &[int64] q) {
     $var: int64 i <- 0;
-    $while (i < 8) { q[4 + i] <- ((p >&s (8 * i)) & 255) - 16; i <- i + 1; }
+    $while (i < 8) { q[(4 + i) as uint64] <- ((p >&s (8 * i)) & 255) - 16; i <- i + 1; }
     q[12] <- 1;
     $ret;
 }
