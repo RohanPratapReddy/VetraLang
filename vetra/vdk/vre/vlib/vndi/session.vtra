@@ -2218,6 +2218,8 @@ $async $fn: vndi_run_search(&context c, &composite_name base, &search_request re
                 $if (request.matching) { keep <- vndi_matches_wanted(&p.entries[i].attributes, &request.wanted); }
                 $else { keep <- vndi_filter_matches(&request.query, &p.entries[i].attributes, &no_rules, &mut steps)?; }
             }
+            # a search for matching values says nothing about secrets to a caller who may not read them, whoever did the matching
+            $if (keep && request.matching && !secret && request.wanted.has_secret()) { keep <- false; }
             $if (keep && request.controls.with_value && p.entries[i].value.kind == value_kind::record_kind) { e.record <- Some(vndi_record_copy(&p.entries[i].value.record)); }
             $if (keep) { out.entries.push(e); }
         }

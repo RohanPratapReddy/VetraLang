@@ -173,9 +173,41 @@ $fn:"sql_paren_query"(&SqlCtx c, uint64 n) {
     $ret;
 }
 
+# function names and cast types are written into the statement as they are given, also in strict mode, so only text of that shape passes
+$fn:"sql_word_byte"(uint64 ch) -> bool {
+    $ret (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '.';
+}
+
+$fn:"sql_func_name_ok"(&[uint8] name) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < name.len()) {
+        $if (!sql_word_byte(name[i] as uint64)) { $ret false; }
+        i += 1;
+    }
+    $ret name.len() > 0;
+}
+
+# words, spaces and "[]", and parentheses one level deep with commas only inside them: nothing that leaves the CAST
+$fn:"sql_type_text_ok"(&[uint8] type) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 depth <- 0;
+    $var: uint64 ch <- 0;
+    $while (i < type.len()) {
+        ch <- type[i] as uint64;
+        $if (ch == '(') { $if (depth != 0) { $ret false; } depth <- 1; }
+        $else $if (ch == ')') { $if (depth != 1) { $ret false; } depth <- 0; }
+        $else $if (ch == ',') { $if (depth != 1) { $ret false; } }
+        $else $if (ch == '[') { $if (i + 1 >= type.len() || type[i + 1] != ']') { $ret false; } i += 1; }
+        $else $if (ch != ' ' && !sql_word_byte(ch)) { $ret false; }
+        i += 1;
+    }
+    $ret type.len() > 0 && depth == 0;
+}
+
 $fn:"sql_func_text"(&SqlCtx c, uint64 n) {
     $var: &[uint8] name <- c.ast.nodes[n].s;
     $var: uint64 args <- c.ast.nodes[n].a;
+    $if (!sql_func_name_ok(name)) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
     $if (name == "now" && c.ast.nodes[args].n == 0) {
         $if (c.dialect == DB_SQLITE || c.dialect == DB_ORACLE) { sql_s(c, "CURRENT_TIMESTAMP"); $ret; }
         $if (c.dialect == DB_MSSQL) { sql_s(c, "getdate()"); $ret; }
@@ -322,7 +354,10 @@ $fn:"sql_expr"(&SqlCtx c, uint64 n) {
         sql_expr_p(c, c.ast.nodes[n].b, 5); sql_s(c, " AND "); sql_expr_p(c, c.ast.nodes[n].c, 5);
     }
     $else $if (k == SQL_ALIAS) { sql_expr(c, c.ast.nodes[n].a); sql_s(c, " AS "); sql_w_ident(c, c.ast.nodes[n].s); }
-    $else $if (k == SQL_CAST) { sql_s(c, "CAST("); sql_expr(c, c.ast.nodes[n].a); sql_s(c, " AS "); sql_s(c, c.ast.nodes[n].s); sql_b(c, ')'); }
+    $else $if (k == SQL_CAST) {
+        $if (!sql_type_text_ok(c.ast.nodes[n].s)) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); }
+        $else { sql_s(c, "CAST("); sql_expr(c, c.ast.nodes[n].a); sql_s(c, " AS "); sql_s(c, c.ast.nodes[n].s); sql_b(c, ')'); }
+    }
     $else $if (k == SQL_CASE) {
         sql_s(c, "CASE");
         i <- c.ast.nodes[c.ast.nodes[n].a].a;
