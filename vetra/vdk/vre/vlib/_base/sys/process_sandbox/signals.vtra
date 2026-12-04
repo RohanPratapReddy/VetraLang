@@ -28,11 +28,15 @@ $struct:DrainPolicy {
     bool kill_process_group;
 }
 
+# the table and the quota controller are held as addresses: the caller keeps them alive as long as the arbiter
 $struct:ProcessSignalArbiter {
-    &UniversalProcessTable table;
-    &QuotaController quota;
+    ptr table;
+    ptr quota;
     bool has_quota;
 }
+
+$fn:"sys_proc_arbiter_table"(&ProcessSignalArbiter a) -> &UniversalProcessTable { $ret a.table as &UniversalProcessTable; }
+$fn:"sys_proc_arbiter_quota"(&ProcessSignalArbiter a) -> &QuotaController { $ret a.quota as &QuotaController; }
 
 $fn:"DrainPolicy_default"(&DrainPolicy p) {
     p.grace_ms <- 10000;
@@ -42,20 +46,20 @@ $fn:"DrainPolicy_default"(&DrainPolicy p) {
 }
 
 $fn:"ProcessSignalArbiter_new"(&ProcessSignalArbiter a, &UniversalProcessTable table) {
-    a.table <- table;
+    a.table <- table as ptr;
     a.has_quota <- false;
     $ret;
 }
 
 $fn:"ProcessSignalArbiter_set_quota"(&ProcessSignalArbiter a, &QuotaController quota) {
-    a.quota <- quota;
+    a.quota <- quota as ptr;
     a.has_quota <- true;
     $ret;
 }
 
 # sends sig through the row's process descriptor
 $fn:"sys_proc_deliver"(&ProcessSignalArbiter a, uint64 process_id, uint64 sig, &bool delivered) -> int64 {
-    $var: &UniversalProcessTable t <- a.table;
+    $var: &UniversalProcessTable t <- sys_proc_arbiter_table(a);
     $var: int64 i <- 0;
     $var: int64 r <- 0;
     *delivered <- false;
@@ -77,12 +81,12 @@ $fn:"ProcessSignalArbiter_dispatch_signal"(&ProcessSignalArbiter a, &TaskSignalE
     $var: ExtendedQuota reduced;
     $var: int64 r <- 0;
     *delivered <- false;
-    $if (!UniversalProcessTable_get_process(a.table, sig.target_process_id, &d)) { $ret SYS_PROC_E_NOT_FOUND; }
+    $if (!UniversalProcessTable_get_process(sys_proc_arbiter_table(a), sig.target_process_id, &d)) { $ret SYS_PROC_E_NOT_FOUND; }
     $if (sig.signal_kind == TASK_SIG_GRACEFUL_DRAIN) { $ret sys_proc_deliver(a, sig.target_process_id, 15, delivered); }
     $if (sig.signal_kind == TASK_SIG_PREEMPT_YIELD) {
         r <- sys_proc_deliver(a, sig.target_process_id, 10, delivered);
         $if (r < 0 || !*delivered || !a.has_quota) { $ret r; }
-        $ret sys_quota_write_limit(a.quota, sig.target_process_id, "cpu.weight", 1);
+        $ret sys_quota_write_limit(sys_proc_arbiter_quota(a), sig.target_process_id, "cpu.weight", 1);
     }
     $if (sig.signal_kind == TASK_SIG_QUOTA_THROTTLE) {
         $if (!a.has_quota) { $ret SYS_PROC_E_UNSUPPORTED; }
@@ -91,12 +95,12 @@ $fn:"ProcessSignalArbiter_dispatch_signal"(&ProcessSignalArbiter a, &TaskSignalE
         reduced.base.max_ram_bytes <- d.quota.base.max_ram_bytes;
         $if (reduced.ram_soft_bytes == 0) { reduced.ram_soft_bytes <- d.quota.base.max_ram_bytes; }
         reduced.ram_soft_bytes <- reduced.ram_soft_bytes // 2;
-        r <- QuotaController_update(a.quota, sig.target_process_id, &reduced);
+        r <- QuotaController_update(sys_proc_arbiter_quota(a), sig.target_process_id, &reduced);
         $if (r == 0) { *delivered <- true; }
         $ret r;
     }
     $if (sig.signal_kind == TASK_SIG_FORCE_KILL) {
-        $if (a.has_quota && QuotaController_kill(a.quota, sig.target_process_id) == 0) { *delivered <- true; $ret 0; }
+        $if (a.has_quota && QuotaController_kill(sys_proc_arbiter_quota(a), sig.target_process_id) == 0) { *delivered <- true; $ret 0; }
         $ret sys_proc_deliver(a, sig.target_process_id, 9, delivered);
     }
     $ret SYS_PROC_E_POLICY_INVALID;
@@ -109,14 +113,14 @@ $fn:"sys_proc_drain_one"(&ProcessSignalArbiter a, uint64 process_id, &DrainPolic
     $var: uint32 grace <- policy.grace_ms;
     $if (r < 0) { $ret r; }
     $if (grace == 0) { grace <- 1; }
-    r <- UniversalProcessTable_wait(a.table, process_id, grace, out);
+    r <- UniversalProcessTable_wait(sys_proc_arbiter_table(a), process_id, grace, out);
     $if (r != SYS_PROC_E_TIMEOUT) { $ret r; }
-    $if (a.has_quota && policy.kill_process_group && QuotaController_kill(a.quota, process_id) == 0) { delivered <- true; }
+    $if (a.has_quota && policy.kill_process_group && QuotaController_kill(sys_proc_arbiter_quota(a), process_id) == 0) { delivered <- true; }
     $else {
         r <- sys_proc_deliver(a, process_id, 9, &delivered);
         $if (r < 0) { $ret r; }
     }
-    r <- UniversalProcessTable_wait(a.table, process_id, SYS_PROC_KILL_REAP_MS, out);
+    r <- UniversalProcessTable_wait(sys_proc_arbiter_table(a), process_id, SYS_PROC_KILL_REAP_MS, out);
     $if (r == SYS_PROC_E_TIMEOUT) { $ret SYS_PROC_E_DRAIN_TIMEOUT; }
     $ret r;
 }
@@ -130,10 +134,10 @@ $fn:"sys_proc_drain_tree"(&ProcessSignalArbiter a, uint64 process_id, &DrainPoli
     $var: uint64 i <- 0;
     $var: int64 r <- 0;
     $if (depth > SYS_PROC_DRAIN_DEPTH) { $ret SYS_PROC_E_INTERNAL; }
-    n <- UniversalProcessTable_children(a.table, process_id, ids[0:32]);
+    n <- UniversalProcessTable_children(sys_proc_arbiter_table(a), process_id, ids[0:32]);
     $if (n > 32) { $ret SYS_PROC_E_INTERNAL; }
     $while (i < n) {
-        $if (UniversalProcessTable_get_process(a.table, ids[i], &d) && d.state < PROC_ROW_TERMINATED && d.os_pid != 0) {
+        $if (UniversalProcessTable_get_process(sys_proc_arbiter_table(a), ids[i], &d) && d.state < PROC_ROW_TERMINATED && d.os_pid != 0) {
             r <- sys_proc_drain_tree(a, ids[i], policy, depth + 1, &child);
             $if (r < 0) { $ret r; }
         }
@@ -154,7 +158,7 @@ $fn:"ProcessSignalArbiter_drain_and_preempt"(&ProcessSignalArbiter a, uint64 pro
     $if (r < 0) { $ret r; }
     DrainPolicy_default(&policy);
     policy.grace_ms <- grace_ms;
-    r <- UniversalProcessTable_wait(a.table, process_id, policy.preempt_ms, out);
+    r <- UniversalProcessTable_wait(sys_proc_arbiter_table(a), process_id, policy.preempt_ms, out);
     $if (r != SYS_PROC_E_TIMEOUT) { $ret r; }
     $ret ProcessSignalArbiter_drain(a, process_id, &policy, out);
 }
@@ -173,9 +177,9 @@ $fn:"ProcessSignalArbiter_drain_node"(&ProcessSignalArbiter a, &[uint8] node_id,
     $var: int64 r <- 0;
     sys_proc_filter_all(&f, empty[0:1]);
     f.node_id <- node_id;
-    n <- UniversalProcessTable_query(a.table, &f, ids[0:256]);
+    n <- UniversalProcessTable_query(sys_proc_arbiter_table(a), &f, ids[0:256]);
     $while (i < n && i < 256) {
-        $if (UniversalProcessTable_get_process(a.table, ids[i], &d) && d.state < PROC_ROW_TERMINATED && d.os_pid != 0) {
+        $if (UniversalProcessTable_get_process(sys_proc_arbiter_table(a), ids[i], &d) && d.state < PROC_ROW_TERMINATED && d.os_pid != 0) {
             r <- sys_proc_drain_one(a, ids[i], policy, &status);
             $if (r < 0) { $if (failure == 0) { failure <- r; } } $else { count += 1; }
         }
