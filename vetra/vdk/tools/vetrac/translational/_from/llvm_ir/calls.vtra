@@ -12,7 +12,7 @@ $fn: llf_copy_of(ptr f, int64 t, int64 source, int64 off) -> int64 {
     $var: int64 bytes <- llt_size(m, t, off);
     $if (bytes == 0) { $ret source; }
     $if (bytes > 262144) { trl_fail(tl, off, TE_COUNT, "an object passed by copy above 262144 bytes"); }
-    $var: int64 words <- (bytes + 15) / 16 * 2;
+    $var: int64 words <- (bytes + 15) // 16 * 2;
     $var: int64 first <- vir_new_region(em_cx(f), words);
     $if (first < 0) { trl_fail(tl, off, TE_COUNT, "the function needs too many stack slots for an argument passed by copy"); }
     $var: int64 copy <- em_def(f, VO_LEASLOT, T_PTR, 0, words, first);
@@ -108,7 +108,7 @@ $fn: llf_arguments(ptr f, ptr vals, ptr types, ptr known, ptr copies) -> int64 {
         $if (llv_kind(l) == LK_INT) { wr(known, n * 16, 1); $var: int64 save <- rd(l, LL_POS); wr(known, n * 16 + 8, llv_integer(m, 64)); wr(l, LL_POS, save); }
         $if (llv_is_word(l, "false")) { wr(known, n * 16, 1); wr(known, n * 16 + 8, 0); }
         $if (llv_is_word(l, "true")) { wr(known, n * 16, 1); wr(known, n * 16 + 8, 1); }
-        $var: int64 value <- llf_operand(f, t, 0);
+        $var: int64 value <- llf_value(f, t);
         $if (copied != 0) {
             $if (llt_mach(m, t, here) != T_PTR) { llv_error(l, LE_ABI, "a copy of an argument that is not a pointer, near"); }
             value <- llf_copy_of(f, copied - 1, value, here);
@@ -139,6 +139,11 @@ $fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
     $var: ptr known <- arena_alloc(cx, MAX_PARAMS * 16);
     $var: ptr copies <- arena_alloc(cx, MAX_PARAMS * 8);
     $var: int64 n <- llf_arguments(f, vals, types, known, copies);
+    $var: ptr signed_out <- arena_alloc(cx, 8);
+    $var: int64 integer <- llf_integer_intrinsic_kind(name, len, signed_out);
+    $if (integer != 0) { $ret llf_integer_intrinsic(f, integer, rd(signed_out, 0), off, rett, vals, types, n); }
+    # the other intrinsics give a value of a machine type or none
+    $if (llt_is_aggregate(m, rett)) { trl_report(tl, off, LE_INTRINSIC, "an intrinsic without a lowering:", name, len); }
     $var: int64 rt <- llt_mach(m, rett, off);
     $var: int64 a <- 0;
     $var: int64 b <- 0;
@@ -191,7 +196,7 @@ $fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
             $ret 0;
         }
         $if (bytes == 0) { $ret 0; }
-        $var: int64 words <- (bytes + 15) / 16 * 2;
+        $var: int64 words <- (bytes + 15) // 16 * 2;
         $var: int64 first <- vir_new_region(em_cx(f), words);
         $if (first < 0) { trl_report(tl, off, TE_COUNT, "the function needs too many stack slots for", name, len); }
         $var: int64 keep <- em_def(f, VO_LEASLOT, T_PTR, 0, words, first);
@@ -233,7 +238,7 @@ $fn: llf_pass(ptr f, int64 object, ptr vals, ptr types, int64 n, int64 off) -> i
     $var: int64 first <- 0;
     $if (object != 0) { em_emit(f, VO_ARG, T_PTR, object, 0, 0); first <- 1; }
     $var: int64 i <- 0;
-    $while (i < n) { em_emit(f, VO_ARG, llt_mach(llf_m(f), rd(types, i * 8), off), rd(vals, i * 8), 0, first + i); i <- i + 1; }
+    $while (i < n) { em_emit(f, VO_ARG, llf_result_or_address(llf_m(f), rd(types, i * 8), off), rd(vals, i * 8), 0, first + i); i <- i + 1; }
     $ret first + n;
 }
 # a call through a pointer: the type of the function is what the call itself states
@@ -304,7 +309,12 @@ $fn: llf_call(ptr f, ptr out_type) -> int64 {
         $if (n != rd(r, 48) || !same) { trl_report(tl, off, LE_CALL_TYPE, "a call that does not match the definition of", name, len); }
         $var: int64 i <- 0;
         $while (i < n) {
-            $if (llt_mach(m, rd(types, i * 8), off) != llt_mach(m, rd(rd(r, 64) as ptr, i * 8), off)) { trl_report(tl, off, LE_CALL_TYPE, "an argument that does not match the definition of", name, len); }
+            $var: int64 given <- rd(types, i * 8);
+            $var: int64 taken <- rd(rd(r, 64) as ptr, i * 8);
+            $var: bool alike <- false;
+            $if (llt_is_aggregate(m, taken)) { alike <- llt_same(m, given, taken, 0); }
+            $else { alike <- !llt_is_aggregate(m, given) && llt_mach(m, given, off) == llt_mach(m, taken, off); }
+            $if (!alike) { trl_report(tl, off, LE_CALL_TYPE, "an argument that does not match the definition of", name, len); }
             # the call and the definition agree on which arguments are copies, and on their size
             $var: int64 here <- rd(copies, i * 8);
             $var: int64 there <- rd(rd(r, 64) as ptr, (n + i) * 8);

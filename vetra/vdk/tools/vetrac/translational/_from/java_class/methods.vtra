@@ -83,8 +83,8 @@ $fn: jv_local_use(ptr f, int64 pc, ptr index) -> int64 {
         $if (op >= 54) { k <- op - 54; }
         $ret jv_kind(k);
     }
-    $if (op >= 26 && op <= 41) { wr(index, 0, (op - 26) % 4); $ret jv_kind((op - 26) / 4); }
-    $if (op >= 59 && op <= 74) { wr(index, 0, (op - 59) % 4); $ret jv_kind((op - 59) / 4); }
+    $if (op >= 26 && op <= 41) { wr(index, 0, (op - 26) % 4); $ret jv_kind((op - 26) // 4); }
+    $if (op >= 59 && op <= 74) { wr(index, 0, (op - 59) % 4); $ret jv_kind((op - 59) // 4); }
     $if (op == 132) { wr(index, 0, jv_be(code + 1, n)); $ret T_I32; }
     $ret 0 - 1;
 }
@@ -327,7 +327,7 @@ $fn: jv_instruction(ptr f, int64 pc, int64 len) -> bool {
     $if (op == 130 || op == 131) { jv_binary(f, VO_XOR, jv_kind(op - 130)); $ret false; }
     $if (op >= 133 && op <= 144) {
         # from: int, long, float, double in groups of three; to: the other three in the same order
-        $var: int64 from <- (op - 133) / 3;
+        $var: int64 from <- (op - 133) // 3;
         $var: int64 to <- (op - 133) % 3;
         $if (to >= from) { to <- to + 1; }
         jv_convert(f, jv_kind(from), jv_kind(to));

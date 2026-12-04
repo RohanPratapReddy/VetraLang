@@ -311,7 +311,7 @@ $fn: llf_alloca(ptr f) -> int64 {
         $var: int64 it <- llt_parse(m, 0);
         $if (!llt_is_int(m, it)) { llv_error(l, LE_TYPE, "an element count that is not an integer, near"); }
         $var: int64 count <- llv_integer(m, llt_width(m, it));
-        $if (count < 0 || (size > 0 && count > LLV_MAX_OBJECT / size)) { llv_error(l, TE_COUNT, "a stack object above the size limit, near"); }
+        $if (count < 0 || (size > 0 && count > LLV_MAX_OBJECT // size)) { llv_error(l, TE_COUNT, "a stack object above the size limit, near"); }
         size <- size * count;
     }
     $if (llv_is_punct(l, 44) && rd(llv_tok(l, 1), 0) == LK_WORD) {
@@ -325,7 +325,7 @@ $fn: llf_alloca(ptr f) -> int64 {
     $if (llv_is_punct(l, 44) && rd(llv_tok(l, 1), 0) == LK_WORD) { llv_error(l, TE_UNSUPPORTED, "a stack allocation of variable size or of another address space, near"); }
     $if (al > 16) { llv_error(l, TE_UNSUPPORTED, "a stack object aligned above 16 bytes, near"); }
     $if (size > 262144) { llv_error(l, TE_COUNT, "a stack object above 262144 bytes, near"); }
-    $var: int64 n <- (size + 7) / 8;
+    $var: int64 n <- (size + 7) // 8;
     $if (n < 1) { n <- 1; }
     $if (al > 8 && n < 2) { n <- 2; }
     $var: int64 first <- vir_new_region(em_cx(f), n);
@@ -350,12 +350,16 @@ $fn: llf_select(ptr f, ptr out_type) -> int64 {
     $var: int64 c <- llf_operand(f, ct, 0);
     llv_expect_punct(l, 44);
     $var: int64 t <- llt_parse(m, 0);
-    $var: int64 a <- llf_operand(f, t, 0);
+    $var: int64 a <- llf_value(f, t);
     llv_expect_punct(l, 44);
     $var: int64 t2 <- llt_parse(m, 0);
-    $var: int64 ty <- llt_mach(m, t, llv_off(l));
-    $if (llt_mach(m, t2, llv_off(l)) != ty) { llv_error(l, LE_INVALID, "a selection between two types, near"); }
-    $var: int64 b <- llf_operand(f, t2, 0);
+    $var: int64 off <- llv_off(l);
+    $var: bool whole <- llt_is_aggregate(m, t);
+    $if (whole) { $if (!llt_same(m, t, t2, 0)) { llv_error(l, LE_INVALID, "a selection between two types, near"); } }
+    $else $if (llt_is_aggregate(m, t2) || llt_mach(m, t2, off) != llt_mach(m, t, off)) { llv_error(l, LE_INVALID, "a selection between two types, near"); }
+    $var: int64 b <- llf_value(f, t2);
     wr(out_type, 0, t);
-    $ret em_choose(f, ty, c, a, b);
+    # an aggregate: the address is chosen, then the chosen object is copied into one of the selection's own
+    $if (whole) { $ret llf_taken(f, t, em_choose(f, T_PTR, c, a, b), off); }
+    $ret em_choose(f, llt_mach(m, t, off), c, a, b);
 }

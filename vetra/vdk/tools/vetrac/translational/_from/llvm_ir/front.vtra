@@ -58,7 +58,8 @@ $fn: llv_lower(ptr tl, ptr vis_out) -> int64 {
             $while (k < np) {
                 $var: int64 t <- rd(rd(r, 64) as ptr, k * 8);
                 $if (t < 0) { trl_report(tl, off, TE_UNSUPPORTED, "a metadata parameter on", rd(r, 8) as ptr, rd(r, 16)); }
-                trl_param(tl, fi, k + hidden, llt_mach(m, t, off));
+                $if (llt_is_aggregate(m, t) && exported != 0) { trl_report(tl, off, LE_TYPE, "an aggregate parameter of a function visible outside:", rd(r, 8) as ptr, rd(r, 16)); }
+                trl_param(tl, fi, k + hidden, llf_result_or_address(m, t, off));
                 k <- k + 1;
             }
         }

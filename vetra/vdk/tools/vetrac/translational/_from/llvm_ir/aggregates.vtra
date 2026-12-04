@@ -1,8 +1,9 @@
 # ============================================================================
 # LLVM IR aggregate values: structures and arrays used as values. Such a value is the address of a private object in the frame that holds its
 # bytes; each instruction that makes one has an object of its own, and no instruction changes the object of another. A function with an
-# aggregate result receives, before its parameters, the address of the object that its result is written to. Merges, selections and
-# parameters of aggregate type are refused (their types have no machine type).
+# aggregate result receives, before its parameters, the address of the object that its result is written to. An aggregate parameter is
+# passed as the address of the caller's object, and the callee copies it into an object of its own before anything else. A selection makes
+# a new object. A merge has two objects: each edge fills the first, and the block copies it into the second, which holds the value.
 # ============================================================================
 $const: int64 LLV_MAX_NESTING <- 16;
 
@@ -25,16 +26,31 @@ $fn: llt_same(ptr m, int64 a, int64 b, int64 depth) -> bool {
     }
     $ret true;
 }
+# the stack slots that an object of type t takes
+$fn: llf_words(ptr f, int64 t, int64 off) -> int64 {
+    $var: int64 bytes <- llt_size(llf_m(f), t, off);
+    $if (bytes > 262144) { trl_fail(rd(llf_m(f), LM_TL) as ptr, off, TE_COUNT, "an aggregate value above 262144 bytes"); }
+    $var: int64 words <- (bytes + 15) // 16 * 2;
+    $if (words < 2) { words <- 2; }
+    $ret words;
+}
+$fn: llf_region(ptr f, int64 words, int64 off) -> int64 {
+    $var: int64 first <- vir_new_region(em_cx(f), words);
+    $if (first < 0) { trl_fail(rd(llf_m(f), LM_TL) as ptr, off, TE_COUNT, "the function needs too many stack slots for aggregate values"); }
+    $ret first;
+}
+$fn: llf_region_address(ptr f, int64 first, int64 words) -> int64 { $ret em_def(f, VO_LEASLOT, T_PTR, 0, words, first); }
 # a new object of the frame for a value of type t
 $fn: llf_object(ptr f, int64 t, int64 off) -> int64 {
-    $var: ptr tl <- rd(llf_m(f), LM_TL) as ptr;
-    $var: int64 bytes <- llt_size(llf_m(f), t, off);
-    $if (bytes > 262144) { trl_fail(tl, off, TE_COUNT, "an aggregate value above 262144 bytes"); }
-    $var: int64 words <- (bytes + 15) / 16 * 2;
-    $if (words < 2) { words <- 2; }
-    $var: int64 first <- vir_new_region(em_cx(f), words);
-    $if (first < 0) { trl_fail(tl, off, TE_COUNT, "the function needs too many stack slots for aggregate values"); }
-    $ret em_def(f, VO_LEASLOT, T_PTR, 0, words, first);
+    $var: int64 words <- llf_words(f, t, off);
+    $ret llf_region_address(f, llf_region(f, words, off), words);
+}
+# the machine type that stands for a value of type t where it is handed over: an aggregate goes as the address of its object
+$fn: llf_result_or_address(ptr m, int64 t, int64 off) -> int64 { $if (llt_is_aggregate(m, t)) { $ret T_PTR; } $ret llt_mach(m, t, off); }
+# an operand of type t, of either kind
+$fn: llf_value(ptr f, int64 t) -> int64 {
+    $if (llt_is_aggregate(llf_m(f), t)) { $ret llf_aggregate_operand(f, t); }
+    $ret llf_operand(f, t, 0);
 }
 $fn: llf_place_of(ptr f, int64 base, int64 at) -> int64 {
     $if (at == 0) { $ret base; }
@@ -54,7 +70,8 @@ $fn: llf_put_value(ptr f, int64 t, int64 at, int64 v, int64 off) -> void {
     $var: ptr m <- llf_m(f);
     $if (llt_is_aggregate(m, t)) { llf_copy_bytes(f, at, v, llt_size(m, t, off)); $ret; }
     $var: int64 ty <- llt_mach(m, t, off);
-    llt_size(m, t, off);
+    # a member of an odd width is written in its canonical form, in the next machine width
+    llt_layout(m, t, off, 1);
     $if (ty == T_BOOL) { v <- em_cast(f, T_U8, T_BOOL, v); ty <- T_U8; }
     em_emit(f, VO_STORE, ty, at, v, 0);
 }
@@ -63,9 +80,10 @@ $fn: llf_get_value(ptr f, int64 t, int64 at, int64 off) -> int64 {
     $var: ptr m <- llf_m(f);
     $if (llt_is_aggregate(m, t)) { $ret llf_taken(f, t, at, off); }
     $var: int64 ty <- llt_mach(m, t, off);
-    llt_size(m, t, off);
+    llt_layout(m, t, off, 1);
     $if (ty == T_BOOL) { $ret em_low_bit(f, T_U8, em_def(f, VO_LOAD, T_U8, at, 0, 0)); }
-    $ret em_def(f, VO_LOAD, ty, at, 0, 0);
+    # the bytes may come from memory that other code wrote: the form of an odd width is restored
+    $ret llf_narrow(f, ty, llt_odd(m, t), em_def(f, VO_LOAD, ty, at, 0, 0));
 }
 # writes the elements of a constant `{ ... }`, `<{ ... }>` or `[ ... ]` into the cleared object at base
 $fn: llf_literal(ptr f, int64 t, int64 base, int64 at, int64 depth) -> void {
@@ -96,7 +114,7 @@ $fn: llf_literal(ptr f, int64 t, int64 base, int64 at, int64 depth) -> void {
             where <- llt_member_offset(m, t, i, off);
         } $else {
             want <- rd(r, 16);
-            where <- i * llt_size(m, want, off);
+            where <- i * llt_stride(m, want, off);
         }
         $if (!llt_same(m, et, want, 0)) { llv_error(l, LE_INVALID, "an element of another type near"); }
         $if (llt_is_aggregate(m, want)) {
@@ -149,7 +167,7 @@ $fn: llf_member_path(ptr f, int64 t, ptr at) -> int64 {
             t <- rd(rd(r, 24) as ptr, k * 8);
         } $else $if (rd(r, 0) == LY_ARRAY) {
             $if (k < 0 || k >= rd(r, 8)) { llv_error(l, LE_INVALID, "an element index out of range, near"); }
-            where <- where + k * llt_size(m, rd(r, 16), off);
+            where <- where + k * llt_stride(m, rd(r, 16), off);
             t <- rd(r, 16);
         } $else { llv_error(l, LE_INVALID, "an index into a type without members, near"); }
         steps <- steps + 1;

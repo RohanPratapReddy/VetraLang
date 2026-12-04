@@ -7,7 +7,7 @@ $fn: cf_temporary(ptr f, int64 t) -> int64 {
     $var: int64 size <- ct_size(f, t);
     $if (rd(ct_rec(f, t), 16) > 16) { cf_refuse(f, "an object aligned above 16 bytes", "temporary"); }
     $if (size > 262144) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "a local object above 262144 bytes"); }
-    $var: int64 n <- (size + 15) / 16 * 2;
+    $var: int64 n <- (size + 15) // 16 * 2;
     $if (n < 2) { n <- 2; }
     $var: int64 first <- vir_new_region(cf_cx(f), n);
     $if (first < 0) { trl_fail(cf_tl(f), rd(f, CF_AT), TE_COUNT, "the function needs too many stack slots"); }

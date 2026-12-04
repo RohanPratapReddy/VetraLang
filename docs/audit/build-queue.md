@@ -237,6 +237,7 @@ After the fourth toolkit pass (804ad3f2d) the pass recommended stopping: what re
 - Later pass: the shell runners are replaced by Vetra tests in `tests/vdk/tools/translational` (uncommitted; provider output and native statuses are recorded fixtures; `emit_*` need `clang`, `emit_programs_*` need `tests/vetrac/compl/lang`). LLVM IR: `byval` and block operations of any length added.
 - Pass of 2026-12-04: VF-28 fixed (`mktemp -d`); LLVM IR odd integer widths (as values) and `llvm.trap`. The compiler's translation writer items are not done.
 - Following pass of 2026-12-04: LLVM IR aggregate values and under aligned accesses; every compiled LLVM sample is now lowered.
+- Later pass of 2026-12-04: integer `/` migrated to `//` in the translation sources (non-negative operands); LLVM IR aggregate parameters, merges and selections, overflow and saturating arithmetic, bit counting, byte reversal and funnel shifts.
 
 ### T: development tools (`development-tools.md`)
 - Later pass of 2026-12-04 (bf4e3e9d5, 8c63b523a, 6f788051b and the archive commit): package signatures verified by the library inside `vpackage` (no verifier program); `pkg update --aggressive` and `--breaking`; `vmake` parallel rules, `$mk_pre`, `$mk_post`, `$mk_toolchain`; package archives are Zstandard frames. The matrix runner had 332 passes and the 10 expected failures of the skipped helpers. Open: block YAML manifests (library unit unverified), `$mk_verify`, `$vetrac_version`, HTML documents, doctests, lint autofix.

@@ -163,7 +163,7 @@ $fn: cs_instruction(ptr e, ptr r, int64 slots, int64 room) -> void {
     $if (op == VO_LNOT) { cs_def(e, dst); cs_t(e, a); cs_line(e, " ^ 1;"); $ret; }
     $if (op == VO_BITCAST) { cs_def(e, dst); cs_open(e, ty); cs_t(e, a); cs_close(e, ty); $ret; }
     $if (op == VO_LOAD) {
-        $var: int64 w <- ty_bits(ty) / 8;
+        $var: int64 w <- ty_bits(ty) // 8;
         cs_def(e, dst);
         $var: bool extend <- ty_is_signed(ty) && w < 8;
         $if (extend) { cs_s(e, "vx_norm("); }
@@ -172,7 +172,7 @@ $fn: cs_instruction(ptr e, ptr r, int64 slots, int64 room) -> void {
         cs_line(e, ";");
         $ret;
     }
-    $if (op == VO_STORE) { cs_sn(e, "  vx_store", ty_bits(ty) / 8, "("); cs_t(e, a); cs_s(e, ", "); cs_t(e, b); cs_line(e, ");"); $ret; }
+    $if (op == VO_STORE) { cs_sn(e, "  vx_store", ty_bits(ty) // 8, "("); cs_t(e, a); cs_s(e, ", "); cs_t(e, b); cs_line(e, ");"); $ret; }
     $if (op == VO_ARG) {
         $if (imm < 0 || imm >= MAX_PARAMS) { cs_invalid(e, "an argument position out of range"); }
         wr(rd(e, CS_ARGS) as ptr, imm * 8, a);

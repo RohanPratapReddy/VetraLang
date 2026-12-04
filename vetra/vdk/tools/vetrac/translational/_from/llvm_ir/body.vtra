@@ -1,14 +1,16 @@
 # ============================================================================
 # LLVM IR function bodies. First pass: blocks, successors and phi nodes. Second pass: blocks in reverse postorder (every definition is emitted
 # before its uses, unreachable blocks are left out); a phi node is a stack slot that each predecessor edge fills and the block reads once.
+# A merge of an aggregate type has two objects in place of the slot (aggregates.vtra): the merges of one block do not read each other's.
 # ============================================================================
 $const: int64 LLV_MAX_BLOCKS <- 16384;
 $const: int64 LLV_MAX_EDGES <- 65536;
 $const: int64 LLV_MAX_PHIS <- 16384;
 # block record (64 bytes): 0 name, 8 length, 16 first token, 24 first edge, 32 edge count, 40 intermediate label, 48 visited, 56 first phi | count <<32
 $const: int64 BK_REC <- 64;
-# phi record (48 bytes): 0 slot, 8 type, 16 name, 24 name length, 32 token of the first incoming pair, 40 name offset
-$const: int64 PH_REC <- 48;
+# phi record (64 bytes): 0 slot (aggregate: first slot of the object that the edges fill), 8 type, 16 name, 24 name length, 32 token of
+# the first incoming pair, 40 name offset, 48 first slot of the object that holds an aggregate value, 56 slots of each of the two objects
+$const: int64 PH_REC <- 64;
 
 $fn: llf_block(ptr f, int64 i) -> ptr { $ret (rd(f, FS_BLOCKS) + i * BK_REC) as ptr; }
 $fn: llf_phi(ptr f, int64 i) -> ptr { $ret (rd(f, FS_PHIS) + i * PH_REC) as ptr; }
@@ -83,7 +85,11 @@ $fn: llf_scan(ptr f, ptr entry_name, int64 entry_len) -> void {
             $var: int64 n <- rd(f, FS_NPHIS);
             $if (n >= LLV_MAX_PHIS) { llv_error(l, TE_COUNT, "too many merges near"); }
             $var: ptr p <- llf_phi(f, n);
-            wr(p, 0, em_slot(f, llt_mach(m, t, llv_off(l)))); wr(p, 8, t); wr(p, 16, res as int64); wr(p, 24, reslen); wr(p, 32, rd(l, LL_POS)); wr(p, 40, resoff);
+            wr(p, 8, t); wr(p, 16, res as int64); wr(p, 24, reslen); wr(p, 32, rd(l, LL_POS)); wr(p, 40, resoff);
+            $if (llt_is_aggregate(m, t)) {
+                $var: int64 words <- llf_words(f, t, resoff);
+                wr(p, 0, llf_region(f, words, resoff)); wr(p, 48, llf_region(f, words, resoff)); wr(p, 56, words);
+            } $else { wr(p, 0, em_slot(f, llt_mach(m, t, llv_off(l)))); wr(p, 48, 0); wr(p, 56, 0); }
             wr(f, FS_NPHIS, n + 1);
             wr(llf_block(f, cur), 56, (rd(llf_block(f, cur), 56) & 0xFFFFFFFF) | ((((rd(llf_block(f, cur), 56) >&s 32) + 1)) <&s 32));
             llf_skip_instruction(l);
@@ -178,7 +184,7 @@ $fn: llf_edge_copies(ptr f, int64 t) -> void {
             wr(l, LL_POS, after - 2);
             $if (llv_kind(l) == LK_LOCAL && llv_len(l) == rd(me, 8) && mem_eq(llv_text(l), rd(me, 0) as ptr, rd(me, 8))) {
                 wr(l, LL_POS, start + 1);
-                wr(vals, i * 8, llf_operand(f, rd(p, 8), 0));
+                wr(vals, i * 8, llf_value(f, rd(p, 8)));
                 llv_expect_punct(l, 44);
                 found <- 1;
                 $break;
@@ -192,7 +198,8 @@ $fn: llf_edge_copies(ptr f, int64 t) -> void {
     i <- 0;
     $while (i < n) {
         $var: ptr p <- llf_phi(f, first + i);
-        em_store_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0), rd(vals, i * 8));
+        $if (llt_is_aggregate(m, rd(p, 8))) { llf_copy_bytes(f, llf_region_address(f, rd(p, 0), rd(p, 56)), rd(vals, i * 8), llt_size(m, rd(p, 8), rd(p, 40))); }
+        $else { em_store_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0), rd(vals, i * 8)); }
         i <- i + 1;
     }
     wr(l, LL_POS, save);
@@ -348,7 +355,11 @@ $fn: llf_lower_block(ptr f, int64 b) -> void {
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr p <- llf_phi(f, first + i);
-        $var: int64 v <- em_load_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0));
+        $var: int64 v <- 0;
+        $if (llt_is_aggregate(m, rd(p, 8))) {
+            v <- llf_region_address(f, rd(p, 48), rd(p, 56));
+            llf_copy_bytes(f, v, llf_region_address(f, rd(p, 0), rd(p, 56)), llt_size(m, rd(p, 8), rd(p, 40)));
+        } $else { v <- em_load_slot(f, llt_mach(m, rd(p, 8), rd(p, 40)), rd(p, 0)); }
         llf_define_value(f, rd(p, 16) as ptr, rd(p, 24), rd(p, 40), rd(p, 8), v);
         i <- i + 1;
     }
@@ -390,7 +401,7 @@ $fn: llf_function(ptr m, int64 g) -> void {
     $if (cap > 1048576) { trl_report(tl, rd(rec, 88), TE_COUNT, "a function body above the size limit:", rd(rec, 8) as ptr, rd(rec, 16)); }
     $var: ptr f <- arena_alloc(cx, FS_SIZE);
     wr(f, FS_M, m as int64); wr(f, FS_L, l as int64); wr(f, FS_CX, cx as int64); wr(f, FS_RET, rd(rec, 32)); wr(f, EM_TL, tl as int64);
-    wr(f, FS_VNAMES, nt_new(cx, cap) as int64); wr(f, FS_VALS, arena_alloc(cx, cap / 2 * 16) as int64); wr(f, FS_VCAP, cap / 2);
+    wr(f, FS_VNAMES, nt_new(cx, cap) as int64); wr(f, FS_VALS, arena_alloc(cx, cap // 2 * 16) as int64); wr(f, FS_VCAP, cap // 2);
     wr(f, FS_BNAMES, nt_new(cx, LLV_MAX_BLOCKS * 2) as int64); wr(f, FS_BLOCKS, arena_alloc(cx, LLV_MAX_BLOCKS * BK_REC) as int64);
     wr(f, FS_SUCC, arena_alloc(cx, LLV_MAX_EDGES * 8) as int64); wr(f, FS_PHIS, arena_alloc(cx, LLV_MAX_PHIS * PH_REC) as int64);
     # the parameters; unnamed values are numbered in order of appearance
@@ -407,7 +418,9 @@ $fn: llf_function(ptr m, int64 g) -> void {
         $var: int64 len <- 0;
         $if (at >= 0) { wr(l, LL_POS, at); name <- llv_text(l); len <- llv_len(l); $if (trl_isdigit(load_u8(name))) { numbered <- numbered + 1; } }
         $else { name <- llf_number_name(cx, numbered); len <- str_len(name); numbered <- numbered + 1; }
-        llf_define_value(f, name, len, rd(rec, 88), t, em_load_slot(f, llt_mach(m, t, rd(rec, 88)), k + hidden));
+        $var: int64 given <- em_load_slot(f, llf_result_or_address(m, t, rd(rec, 88)), k + hidden);
+        $if (llt_is_aggregate(m, t)) { given <- llf_taken(f, t, given, rd(rec, 88)); }
+        llf_define_value(f, name, len, rd(rec, 88), t, given);
         k <- k + 1;
     }
     $var: ptr entry <- llf_number_name(cx, numbered);
@@ -426,7 +439,7 @@ $fn: llf_number_name(ptr cx, int64 n) -> ptr {
     $var: ptr rev <- arena_alloc(cx, 24);
     $var: int64 k <- 0;
     $var: int64 v <- n;
-    $loop { store_u8(rev + k, (48 + v % 10) as uint8); k <- k + 1; v <- v / 10; $if (v == 0) { $break; } }
+    $loop { store_u8(rev + k, (48 + v % 10) as uint8); k <- k + 1; v <- v // 10; $if (v == 0) { $break; } }
     $var: int64 i <- 0;
     $while (i < k) { store_u8(b + i, load_u8(rev + k - 1 - i) as uint8); i <- i + 1; }
     store_u8(b + k, 0);

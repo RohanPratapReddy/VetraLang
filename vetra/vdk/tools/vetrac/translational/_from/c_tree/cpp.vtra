@@ -102,7 +102,7 @@ $fn: cf_construct(ptr f, ptr node) -> int64 {
     $if (!ct_is_aggregate(f, t)) { cf_refuse(f, "a construction of this type", "constructor"); }
     $if (cf_children(node) == 0) {
         $var: int64 a <- cf_temporary(f, t);
-        em_emit(f, VO_MEMZERO, 0, a, 0, (ct_size(f, t) + 15) / 16 * 16);
+        em_emit(f, VO_MEMZERO, 0, a, 0, (ct_size(f, t) + 15) // 16 * 16);
         $ret a;
     }
     $if (cf_children(node) != 1) { cf_refuse(f, "a construction with several arguments", "constructor"); }
@@ -149,7 +149,7 @@ $fn: cf_cpp_value(ptr f, ptr node, ptr k, int64 n, ptr handled) -> int64 {
         $var: int64 t <- ct_of(f, node);
         ct_complete(f, t, 0);
         $var: int64 a <- cf_temporary(f, t);
-        em_emit(f, VO_MEMZERO, 0, a, 0, (ct_size(f, t) + 15) / 16 * 16);
+        em_emit(f, VO_MEMZERO, 0, a, 0, (ct_size(f, t) + 15) // 16 * 16);
         cf_local_value(f, t, node, a, 0, 0);
         $if (ct_is_aggregate(f, t)) { $ret a; }
         $ret cf_load(f, a, t);

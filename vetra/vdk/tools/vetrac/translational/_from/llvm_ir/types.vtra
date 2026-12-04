@@ -169,8 +169,12 @@ $fn: llt_layout(ptr m, int64 t, int64 off, int64 depth) -> void {
     $var: int64 al <- 1;
     $if (k == LY_INT) {
         $var: int64 w <- rd(r, 8);
-        $if (w != 1 && w != 8 && w != 16 && w != 32 && w != 64) { trl_fail(tl, off, LE_TYPE, "an integer width other than 1, 8, 16, 32 or 64"); }
-        size <- (w + 7) / 8; al <- size;
+        $if (w > 64) { llt_refuse_width(m, off); }
+        # an odd width takes the bytes of the next machine width, as the data layout of the target says; only a member of an aggregate
+        # value may have it (llt_size refuses it on its own)
+        size <- 1;
+        $while (size * 8 < w) { size <- size * 2; }
+        al <- size;
     }
     $else $if (k == LY_FLOAT) { size <- 4; al <- 4; }
     $else $if (k == LY_DOUBLE || k == LY_PTR) { size <- 8; al <- 8; }
@@ -178,7 +182,7 @@ $fn: llt_layout(ptr m, int64 t, int64 off, int64 depth) -> void {
         llt_layout(m, rd(r, 16), off, depth + 1);
         $var: ptr e <- llt_rec(m, rd(r, 16));
         al <- rd(e, 48);
-        $if (rd(e, 40) > 0 && rd(r, 8) > LLV_MAX_OBJECT / rd(e, 40)) { trl_fail(tl, off, TE_COUNT, "a type above the size limit"); }
+        $if (rd(e, 40) > 0 && rd(r, 8) > LLV_MAX_OBJECT // rd(e, 40)) { trl_fail(tl, off, TE_COUNT, "a type above the size limit"); }
         size <- rd(r, 8) * rd(e, 40);
     }
     $else $if (k == LY_STRUCT) {
@@ -197,8 +201,19 @@ $fn: llt_layout(ptr m, int64 t, int64 off, int64 depth) -> void {
     $else { trl_fail(tl, off, LE_TYPE, "a type without a size (void or opaque) is used by value"); }
     wr(r, 40, size); wr(r, 48, al);
 }
-$fn: llt_size(ptr m, int64 t, int64 off) -> int64 { llt_layout(m, t, off, 0); $ret rd(llt_rec(m, t), 40); }
-$fn: llt_align(ptr m, int64 t, int64 off) -> int64 { llt_layout(m, t, off, 0); $ret rd(llt_rec(m, t), 48); }
+$fn: llt_refuse_width(ptr m, int64 off) -> void { trl_fail(rd(m, LM_TL) as ptr, off, LE_TYPE, "an integer width other than 1, 8, 16, 32 or 64"); }
+$fn: llt_size(ptr m, int64 t, int64 off) -> int64 {
+    $if (llt_odd(m, t) != 0) { llt_refuse_width(m, off); }
+    llt_layout(m, t, off, 0);
+    $ret rd(llt_rec(m, t), 40);
+}
+# the distance between two elements of type t inside an aggregate value, where an odd width is allowed
+$fn: llt_stride(ptr m, int64 t, int64 off) -> int64 { llt_layout(m, t, off, 1); $ret rd(llt_rec(m, t), 40); }
+$fn: llt_align(ptr m, int64 t, int64 off) -> int64 {
+    $if (llt_odd(m, t) != 0) { llt_refuse_width(m, off); }
+    llt_layout(m, t, off, 0);
+    $ret rd(llt_rec(m, t), 48);
+}
 # the byte offset of member i of a structure
 $fn: llt_member_offset(ptr m, int64 t, int64 i, int64 off) -> int64 {
     llt_layout(m, t, off, 0);
