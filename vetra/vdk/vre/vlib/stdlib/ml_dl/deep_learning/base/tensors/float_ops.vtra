@@ -14,10 +14,10 @@ $lang: 6;
 $import: ./core;
 $const: int64 ERR_DLC_LEN_MISMATCH <- 6003;
 
-$fn:"dlc_f64_bits"(float64 x) -> uint64 { $var: float64 t <- x; $ret *(&t as &uint64); }
-$fn:"dlc_bits_f64"(uint64 b) -> float64 { $var: uint64 t <- b; $ret *(&t as &float64); }
-$fn:"dlc_f32_bits"(float32 x) -> uint64 { $var: float32 t <- x; $ret (*(&t as &uint32)) as uint64; }
-$fn:"dlc_bits_f32"(uint64 b) -> float32 { $var: uint32 t <- b as uint32; $ret *(&t as &float32); }
+$fn:"dlc_f64_bits"(float64 x) -> uint64 { $var: float64 t <- x; $var: &uint64 p <- (&t) as &uint64; $ret *p; }
+$fn:"dlc_bits_f64"(uint64 b) -> float64 { $var: uint64 t <- b; $var: &float64 p <- (&t) as &float64; $ret *p; }
+$fn:"dlc_f32_bits"(float32 x) -> uint64 { $var: float32 t <- x; $var: &uint32 p <- (&t) as &uint32; $var: uint32 v <- *p; $ret v as uint64; }
+$fn:"dlc_bits_f32"(uint64 b) -> float32 { $var: uint32 t <- b as uint32; $var: &float32 p <- (&t) as &float32; $ret *p; }
 
 $fn:"dlc_small_encode"(float64 x, uint64 ebits, uint64 mbits, uint64 bias, uint64 has_inf) -> uint64 {
     $var: uint64 b <- dlc_f64_bits(x);
