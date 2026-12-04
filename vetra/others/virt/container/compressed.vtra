@@ -1,0 +1,51 @@
+$lang: 6;
+# compressed.vtra : gzip and Zstandard layers. The bytes as stored are checked against their record first, then unpacked within a limit by the decoders of the
+# system libraries, and the result is checked against the diff_id. The Zstandard workspace is one per process: one unpacking at a time.
+$import: ./errors;
+$import: ./image;
+$import: ./layer;
+$import: ../../../vdk/vre/vlib/_base/encoding/compression/errors;
+$import: ../../../vdk/vre/vlib/_base/encoding/compression/flate/zlib_gzip;
+$import: ../../../vdk/vre/vlib/_base/encoding/compression/zstd/decoder;
+
+$const: uint64 CONTAINER_MAX_UNPACKED_BYTES <- 1073741824;
+
+$enum: LayerCompression : uint8 { None = 0, Gzip = 1, Zstd = 2 }
+
+$static: CompZstd container_zstd_workspace;
+
+# by the first bytes: a gzip member, a Zstandard frame, anything else is taken as not compressed
+$fn: container_layer_compression(data: &$list[uint8]) -> LayerCompression {
+    $if (data.len() >= 2 && data[0] == 0x1F && data[1] == 0x8B) { $ret LayerCompression::Gzip; }
+    $if (data.len() >= 4 && data[0] == 0x28 && data[1] == 0xB5 && data[2] == 0x2F && data[3] == 0xFD) { $ret LayerCompression::Zstd; }
+    $ret LayerCompression::None;
+}
+
+# the uncompressed tar of a stored layer: `stored` describes the bytes as they are, diff_id the result, max_unpacked bounds it
+$fn: container_unpack_layer(stored: &ImageLayer, data: &$list[uint8], diff_id: str, max_unpacked: uint64) -> Result[$list[uint8], ContainerFault] {
+    $if (max_unpacked == 0 || max_unpacked > CONTAINER_MAX_UNPACKED_BYTES || data.len() == 0 || data.len() > CONTAINER_MAX_UNPACKED_BYTES || !container_valid_digest(diff_id)) {
+        $ret Result[$list[uint8], ContainerFault]::Err(image_fault("layer limits"));
+    }
+    container_verify_layer(stored, data)?;
+    $var: LayerCompression kind <- container_layer_compression(data);
+    $if (kind == LayerCompression::None) { $ret Result[$list[uint8], ContainerFault]::Err(image_fault("layer compression")); }
+    $var: uint64 room <- data.len() * 4;
+    $if (room < 65536) { room <- 65536; }
+    $loop {
+        $if (room > max_unpacked) { room <- max_unpacked; }
+        $var: $list[uint8] out <- [];
+        $while (out.len() < room) { out.push(0); }
+        $var: uint64 n <- 0;
+        $var: int64 status <- 0;
+        $if (kind == LayerCompression::Gzip) { status <- compress_gzip_decompress(data[0:data.len()], out[0:room], room, &n); }
+        $else { status <- compress_zstd_decompress(&container_zstd_workspace, data[0:data.len()], out[0:room], room, &n); }
+        $if (status == 0) {
+            $while (out.len() > n) { out.pop(); }
+            $if (container_sha256_digest(&out) != diff_id) { $ret Result[$list[uint8], ContainerFault]::Err(image_fault("layer diff_id")); }
+            $ret Result[$list[uint8], ContainerFault]::Ok(out);
+        }
+        $if ((status != ERR_COMP_DST_BUFFER_TOO_SMALL && status != ERR_COMP_DECOMPRESSION_LIMIT_EXCEEDED) || room == max_unpacked) { $break; }
+        room <- room * 2;
+    }
+    $ret Result[$list[uint8], ContainerFault]::Err(image_fault("layer compression"));
+}
