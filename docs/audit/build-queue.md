@@ -378,6 +378,7 @@ The standard library YAML reader treats a `|` or `>` that is a sequence item, or
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- Bypass tags in the kernels (a4d3add8f; `compiler-and-kernels.md`): none added. The compiler refuses a tag by default, so one would break every build importing that kernel unless it passes a permit option, a level and a manifest; a tag drops index, slice, overflow and container checks. Sync tags would generate nothing in these kernels. Recommended: leave the kernels untagged.
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
 - `mvc` and the crypto units: the fixed forms asked of the system libraries carry `$secret` and `$const_time`, which `mvc` refuses (a9e9a84e9). Accepting them unchecked is little work, but a build made only with `mvc` would prove nothing about timing. Recommended: keep refusing until `mvc` checks them.
