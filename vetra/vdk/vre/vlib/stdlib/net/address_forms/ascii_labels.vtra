@@ -10,11 +10,11 @@ $const: uint64 LABEL_LIMIT <- 63;
 
 $fn: label_adapt(delta_in: uint64, points: uint64, first: bool) -> uint64 {
     $var: uint64 delta <- delta_in;
-    $if (first) { delta <- delta / 700; } $else { delta <- delta / 2; }
-    delta <- delta + delta / points;
+    $if (first) { delta <- delta // 700; } $else { delta <- delta // 2; }
+    delta <- delta + delta // points;
     $var: uint64 k <- 0;
-    $while (delta > 455) { delta <- delta / 35; k <- k + LABEL_BASE; }
-    $ret k + (36 * delta) / (delta + 38);
+    $while (delta > 455) { delta <- delta // 35; k <- k + LABEL_BASE; }
+    $ret k + (36 * delta) // (delta + 38);
 }
 
 $fn: label_digit(value: uint64) -> uint8 {
@@ -70,7 +70,7 @@ $fn: label_encode(points: &$list[uint32]) -> Result[$list[uint8], AddressFormErr
                     $var: uint64 t <- label_threshold(k, bias);
                     $if (q < t) { $break; }
                     out.push(label_digit(t + (q - t) % (LABEL_BASE - t)));
-                    q <- (q - t) / (LABEL_BASE - t);
+                    q <- (q - t) // (LABEL_BASE - t);
                     k <- k + LABEL_BASE;
                 }
                 out.push(label_digit(q));
@@ -142,7 +142,7 @@ $fn: label_decode(label: &[uint8]) -> Result[$list[uint32], AddressFormError] {
         }
         $var: uint64 count <- out.len() + 1;
         bias <- label_adapt(index - before, count, before == 0);
-        next <- next + index / count;
+        next <- next + index // count;
         index <- index % count;
         $if (next < 128 || next > 0x10FFFF || (next >= 0xD800 && next <= 0xDFFF) || count > LABEL_LIMIT) { $ret Err(AddressFormError::ERR_FORM_RANGE); }
         out.push(0);

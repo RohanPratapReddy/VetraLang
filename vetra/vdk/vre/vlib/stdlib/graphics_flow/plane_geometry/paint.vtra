@@ -31,7 +31,7 @@ $enum: PaintRule : uint8 {
 }
 
 $fn: paint_channel(s: uint64, d: uint64, ws: uint64, wd: uint64, total: uint64) -> uint8 {
-    $ret ((s * ws + d * wd + total / 2) / total) as uint8;
+    $ret ((s * ws + d * wd + total // 2) // total) as uint8;
 }
 
 # the twelve Porter and Duff rules
@@ -58,7 +58,7 @@ $fn: paint_composite(source: PaintColor, target: PaintColor, rule: PaintRule) ->
     $var: uint64 wd <- da * fd;
     $var: uint64 total <- ws + wd;
     $if (total == 0) { $ret PaintColor { red: 0, green: 0, blue: 0, alpha: 0 }; }
-    $var: uint64 alpha <- (total + 127) / 255;
+    $var: uint64 alpha <- (total + 127) // 255;
     $if (alpha > 255) { alpha <- 255; }
     $ret PaintColor {
         red: paint_channel(source.red as uint64, target.red as uint64, ws, wd, total),

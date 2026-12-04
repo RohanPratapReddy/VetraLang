@@ -35,11 +35,11 @@ $fn: reshape_gap() -> float64 {
 
 # one long row for every cell that is not a gap
 $fn: reshape_to_long(cells: &$list[float64], rows: uint64, columns: uint64) -> Result[$list[LongRow], ReshapeError] {
-    $if (columns == 0 || cells.len() % columns != 0 || cells.len() / columns != rows) { $ret Err(ReshapeError::ERR_RESHAPE_SHAPE); }
+    $if (columns == 0 || cells.len() % columns != 0 || cells.len() // columns != rows) { $ret Err(ReshapeError::ERR_RESHAPE_SHAPE); }
     $var: $list[LongRow] out <- [];
     $var: uint64 i <- 0;
     $while (i < cells.len()) {
-        $if (cells[i] == cells[i]) { out.push(LongRow { row: i / columns, column: i % columns, value: cells[i] }); }
+        $if (cells[i] == cells[i]) { out.push(LongRow { row: i // columns, column: i % columns, value: cells[i] }); }
         i <- i + 1;
     }
     $ret Ok(out);
@@ -47,7 +47,7 @@ $fn: reshape_to_long(cells: &$list[float64], rows: uint64, columns: uint64) -> R
 
 # cells not named by any long row are gaps; naming a cell twice is an error
 $fn: reshape_to_wide(long_rows: &$list[LongRow], rows: uint64, columns: uint64) -> Result[$list[float64], ReshapeError] {
-    $if (rows == 0 || columns == 0 || rows > 100000000 / columns) { $ret Err(ReshapeError::ERR_RESHAPE_LIMIT); }
+    $if (rows == 0 || columns == 0 || rows > 100000000 // columns) { $ret Err(ReshapeError::ERR_RESHAPE_LIMIT); }
     $var: $list[float64] cells <- [];
     $var: $list[bool] seen <- [];
     $var: uint64 i <- 0;
@@ -104,7 +104,7 @@ $fn: reshape_level_of(levels: &$list[int64], value: int64) -> uint64 {
     $var: uint64 low <- 0;
     $var: uint64 high <- levels.len();
     $while (low < high) {
-        $var: uint64 middle <- low + (high - low) / 2;
+        $var: uint64 middle <- low + (high - low) // 2;
         $if (levels[middle] < value) { low <- middle + 1; } $else { high <- middle; }
     }
     $ret low;
@@ -134,7 +134,7 @@ $fn: reshape_code_categories(values: &$list[int64], level_limit: uint64) -> Resu
 # counts of code pairs, row_levels by column_levels, stored row after row
 $fn: reshape_cross_tabulate(first: &$list[uint64], second: &$list[uint64], row_levels: uint64, column_levels: uint64) -> Result[$list[uint64], ReshapeError] {
     $if (first.len() != second.len()) { $ret Err(ReshapeError::ERR_RESHAPE_SHAPE); }
-    $if (row_levels == 0 || column_levels == 0 || row_levels > 100000000 / column_levels) { $ret Err(ReshapeError::ERR_RESHAPE_LIMIT); }
+    $if (row_levels == 0 || column_levels == 0 || row_levels > 100000000 // column_levels) { $ret Err(ReshapeError::ERR_RESHAPE_LIMIT); }
     $var: $list[uint64] counts <- [];
     $var: uint64 i <- 0;
     $while (i < row_levels * column_levels) { counts.push(0); i <- i + 1; }

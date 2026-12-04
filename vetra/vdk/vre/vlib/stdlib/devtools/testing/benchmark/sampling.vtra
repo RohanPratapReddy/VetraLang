@@ -18,7 +18,7 @@ $pub $trait: BenchmarkTarget {
 
 $pub $fn: benchmark_sample[H: BenchmarkTarget](target: &H, warmup: uint64, samples: uint64, iterations: uint64, out: &[uint64]) -> int64 {
     $if (samples < 1 || samples > 64) { $ret ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT; }
-    $if (iterations == 0 || iterations > BENCHMARK_CALL_LIMIT / samples || warmup > BENCHMARK_CALL_LIMIT) { $ret ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT; }
+    $if (iterations == 0 || iterations > BENCHMARK_CALL_LIMIT // samples || warmup > BENCHMARK_CALL_LIMIT) { $ret ERR_BENCHMARK_BENCHMARK_BAD_SAMPLE_COUNT; }
     $var: uint64 i <- 0;
     $var: int64 status <- 0;
     $while (i < warmup) {
@@ -38,7 +38,7 @@ $pub $fn: benchmark_sample[H: BenchmarkTarget](target: &H, warmup: uint64, sampl
         }
         $var: uint64 end <- target.now_nanoseconds();
         $if (end < begin) { $ret ERR_BENCHMARK_BENCHMARK_BAD_METRIC; }
-        taken[sample] <- (end - begin) / iterations;
+        taken[sample] <- (end - begin) // iterations;
         sample += 1;
     }
     $ret benchmark_stats(taken[0:64], samples, out);

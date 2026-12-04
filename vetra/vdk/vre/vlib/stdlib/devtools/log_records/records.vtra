@@ -112,8 +112,8 @@ $fn: record_integer_field(r: &mut LogRecord, key: str, value: int64) -> Result[b
     $var: uint64 magnitude <- value as uint64;
     $if (value < 0) { r.body.push(45); magnitude <- 0 -% magnitude; }
     $var: uint64 scale <- 1;
-    $while (magnitude / scale >= 10) { scale <- scale * 10; }
-    $while (scale > 0) { r.body.push((48 + (magnitude / scale) % 10) as uint8); scale <- scale / 10; }
+    $while (magnitude // scale >= 10) { scale <- scale * 10; }
+    $while (scale > 0) { r.body.push((48 + (magnitude // scale) % 10) as uint8); scale <- scale // 10; }
     $ret Ok(true);
 }
 
@@ -145,7 +145,7 @@ $fn: record_limiter(burst: uint64, interval: uint64, now: uint64) -> Result[LogL
 # true when the record may be written; otherwise it is counted in suppressed. A clock that goes backwards refills nothing.
 $fn: record_admit(l: &mut LogLimiter, now: uint64) -> bool {
     $if (now > l.stamp) {
-        $var: uint64 gained <- (now - l.stamp) / l.interval;
+        $var: uint64 gained <- (now - l.stamp) // l.interval;
         $if (gained >= l.burst - l.tokens) { l.tokens <- l.burst; l.stamp <- now; }
         $else { l.tokens <- l.tokens + gained; l.stamp <- l.stamp + gained * l.interval; }
     }

@@ -36,9 +36,9 @@ $fn: sound_compand(sample: int16, law: CompandingLaw) -> uint8 {
         },
         CompandingLaw::ALaw => {
             mask <- 0xD5;
-            value <- value / 8;
+            value <- div_trunc(value, 8);
             $if ((sample as int32) < 0) {
-                value <- (-(sample as int32) - 1) / 8;
+                value <- (-(sample as int32) - 1) // 8;
                 mask <- 0x55;
             }
             $var: int32 segment <- sound_segment(value, 31);
@@ -124,7 +124,7 @@ $fn: sound_mix_to_one(samples: &$list[int16], channels: uint64) -> Result[$list[
         $var: int64 sum <- 0;
         $var: uint64 c <- 0;
         $while (c < channels) { sum <- sum + (samples[i + c] as int64); c <- c + 1; }
-        out.push((sum / (channels as int64)) as int16);
+        out.push(div_trunc(sum, channels as int64) as int16);
         i <- i + channels;
     }
     $ret Ok(out);

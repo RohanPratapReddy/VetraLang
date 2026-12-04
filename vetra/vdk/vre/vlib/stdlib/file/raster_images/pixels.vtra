@@ -110,7 +110,7 @@ $fn: raster_gray(image: &RasterImage) -> Result[RasterImage, RasterError] {
     $while (i < image.width * image.height) {
         $var: uint64 at <- i * image.channels;
         $if (image.channels == 1) { out.samples[i] <- image.samples[at]; }
-        $else { out.samples[i] <- ((77 * (image.samples[at] as uint64) + 150 * (image.samples[at + 1] as uint64) + 29 * (image.samples[at + 2] as uint64) + 128) / 256) as uint8; }
+        $else { out.samples[i] <- ((77 * (image.samples[at] as uint64) + 150 * (image.samples[at + 1] as uint64) + 29 * (image.samples[at + 2] as uint64) + 128) // 256) as uint8; }
         i <- i + 1;
     }
     $ret Ok(out);
@@ -127,7 +127,7 @@ $fn: raster_convolve(image: &RasterImage, kernel: &$list[int64], side: uint64, d
         k <- k + 1;
     }
     $var: RasterImage out <- raster_new(image.width, image.height, image.channels)?;
-    $var: uint64 half <- side / 2;
+    $var: uint64 half <- side // 2;
     $var: uint64 y <- 0;
     $while (y < image.height) {
         $var: uint64 x <- 0;
@@ -150,7 +150,7 @@ $fn: raster_convolve(image: &RasterImage, kernel: &$list[int64], side: uint64, d
                     }
                     j <- j + 1;
                 }
-                $var: int64 value <- sum / divisor + bias;
+                $var: int64 value <- div_trunc(sum, divisor) + bias;
                 $if (value < 0) { value <- 0; }
                 $if (value > 255) { value <- 255; }
                 out.samples[(y * image.width + x) * image.channels + c] <- value as uint8;
