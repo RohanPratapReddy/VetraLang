@@ -2,7 +2,9 @@ $lang: 6;
 # ============================================================================
 # vmake: the command line of the build driver (vetra make).
 #   vmake [TARGET...] [KEY=VALUE...] [-f <file.vtramk>] [-C <folder>] [-j <n|auto>] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild]
-#         [--clean] [--dump-dag=dot|json] [--sandbox=on|off]
+#         [--clean] [--dump-dag=dot|json] [--sandbox=on|off] [--checker=<path>]
+# $mk_verify: true runs `vetra check` in the build folder before any rule (--checker= names the vetra program; by default the one of the
+# installation, above the helper folder). -n only names the check, -q and --clean do not run it. The check is not confined by --sandbox.
 # With -j (or __mk_jobs__) above one, rules that declare $mk_parallel_safe: true run beside each other; every other rule runs alone.
 # --sandbox=on refuses every socket to the rules (sandbox.vtra) and runs nothing where that cannot be arranged; files are not confined, so
 # strict is refused. Without the flag there is no sandbox.
@@ -54,15 +56,37 @@ $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vmake: " + why + "\n");
     }
-    h_err("usage: vmake [TARGET...] [KEY=VALUE...] [-f F.vtramk] [-C DIR] [-j N|auto] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild] [--clean] [--dump-dag=dot|json] [--sandbox=on|off]\n");
+    h_err("usage: vmake [TARGET...] [KEY=VALUE...] [-f F.vtramk] [-C DIR] [-j N|auto] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild] [--clean] [--dump-dag=dot|json] [--sandbox=on|off] [--checker=PATH]\n");
     $ret 2;
 }
 $fn: fail(fault: str) -> int64 {
     h_err("vmake: " + fault + "\n");
-    $if (fault.starts_with("ERR_CLI_RULE") || fault.starts_with("ERR_CLI_DEPENDS") || fault.starts_with("ERR_CLI_OUTPUT") || fault.starts_with("ERR_MK_018") || fault.starts_with("ERR_MK_021")) {
+    $if (fault.starts_with("ERR_MK_008: vetra check") || fault.starts_with("ERR_CLI_RULE") ||fault.starts_with("ERR_CLI_DEPENDS") || fault.starts_with("ERR_CLI_OUTPUT") || fault.starts_with("ERR_MK_018") || fault.starts_with("ERR_MK_021")) {
         $ret 1;
     }
     $ret 3;
+}
+
+# $mk_verify: `vetra check` in the build folder, under the environment of this program. The program is the one named by --checker=, else the
+# vetra of the installation, which lies above the folder of the helpers; without one nothing is built. "" or ERR_MK_008
+$fn: verify(argc: int64, argv: ptr, checker: str) -> str {
+    $var: str program <- checker;
+    $if (program.length == 0) {
+        $var: str helpers <- h_program_folder();
+        $if (helpers.length > 0) {
+            program <- h_join(h_parent(helpers), "vetra");
+        }
+    }
+    # access(2) with X_OK: the program may be reached through a link
+    $if (program.length == 0 || $sys_call(21, h_cstr(program), 1) != 0) {
+        $ret "ERR_MK_008: vetra check cannot be run: no vetra program (name it with --checker=); nothing was built";
+    }
+    $var: $list[str] words <- [program, "check"];
+    $var: $list[str] environment <- h_environment(argc, argv);
+    $if (h_run_env(&words, &environment, "", 0) != 0) {
+        $ret "ERR_MK_008: vetra check failed; no rule was run";
+    }
+    $ret "";
 }
 
 # the build file of the folder: build.vtramk, VetraMakefile.vtramk, or the only *.vtramk
@@ -176,6 +200,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[Setting] given <- [];
     $var: $list[str] host <- [];
     $var: Options o <- Options { given: given, host: host, always: 0, dry: 0, question: 0, keep: 0, silent: 0, explain: 0, sandbox: 0, jobs: 1 };
+    $var: str checker <- "";
     $var: uint64 i <- 1;
     $while (i < args.len()) {
         $var: str a <- args[i];
@@ -211,6 +236,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             c.clean <- 1;
         } $elif (a == "--dump-dag=dot" || a == "--dump-dag=json") {
             c.dump <- a.slice(11, a.length);
+        } $elif (a.starts_with("--checker=") && a.length > 10) {
+            checker <- a.slice(10, a.length);
         } $elif (a == "--sandbox=off") {
             o.sandbox <- 0;
         } $elif (a == "--sandbox=on") {
@@ -303,6 +330,16 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     fault <- gr_toolchain(&mut b, &o);
     $if (fault.length > 0) {
         $ret fail(fault);
+    }
+    $if (b.verify == 1 && o.question == 0) {
+        $if (o.dry == 1) {
+            h_out("vetra check\n");
+        } $else {
+            fault <- verify(argc, argv, checker);
+            $if (fault.length > 0) {
+                $ret fail(fault);
+            }
+        }
     }
     $var: Tally t <- Tally { ran: 0, fresh: 0, stale: 0, failed: 0 };
     fault <- gr_run(&b, &o, &mut g, &mut t);

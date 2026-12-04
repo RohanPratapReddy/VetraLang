@@ -58,6 +58,8 @@ $struct: Build {
     $list[Setting] toolchain;
     str compiler;
     str toolchain_id;
+    # 1 : $mk_verify: true, vetra check passes before any rule runs
+    uint64 verify;
 }
 
 $struct: Cursor {
@@ -80,7 +82,7 @@ $fn: mk_new() -> Build {
     $var: $list[str] cleanup <- [];
     $var: $list[str] files <- [];
     $var: $list[Setting] toolchain <- [];
-    $ret Build { phase: phase, vars: vars, environment: environment, allow: allow, phony: phony, rules: rules, cleanup: cleanup, files: files, started: 0, toolchain: toolchain, compiler: "", toolchain_id: "" };
+    $ret Build { phase: phase, vars: vars, environment: environment, allow: allow, phony: phony, rules: rules, cleanup: cleanup, files: files, started: 0, toolchain: toolchain, compiler: "", toolchain_id: "", verify: 0 };
 }
 $fn: mk_has(list: &$list[str], text: str) -> bool {
     $var: uint64 i <- 0;
@@ -590,6 +592,14 @@ $fn: mk_load(path: str, b: &mut Build, depth: uint64) -> str {
             fault <- mk_value(&mut c, &mut f, &mut v);
             $if (fault.length == 0) {
                 mk_set(&mut b.vars, name, v);
+            }
+        } $elif (w == "$mk_verify") {
+            $var: str asked <- mk_word(&mut c, &mut f);
+            $if (asked == "true") {
+                # a fragment can ask for the check, none can withdraw it
+                b.verify <- 1;
+            } $elif (!(asked == "false")) {
+                fault <- mk_where(&c, &mut f) + ": $mk_verify: true; or false";
             }
         } $elif (w == "$mk_phony") {
             fault <- mk_text_list(&mut c, &mut f, &mut b.phony);
