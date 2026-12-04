@@ -5440,21 +5440,33 @@ $fn: parse_expr(ptr cx) -> void {
     }
 }
 
-# "as" and the unary operators: whether the value just read ends in an unparenthesised cast
-$const: int64 C_CASTTAIL <- 1504;
-# "-x as T" and its like read differently by the documented precedence table, so a unary operator over a cast needs parentheses
-$fn: unary_cast_check(ptr cx, int64 at) -> void {
-    $if (rd(cx, C_CASTTAIL) == 1 && (rd(cx, C_FLAGS) & F_SEED) == 0) { diag_emit(cx, E_BAD_OPERAND, at, "a unary operator before \"as\" needs parentheses: (op x) as T or op (x as T)"); }
-    wr(cx, C_CASTTAIL, 0);
+# the unary operators bind tighter than "as": "-x as T" is "(-x) as T". C_NOCAST is set while the operand of a prefix operator is read, so that its
+# postfix chain leaves "as" to the operator; C_OPERAND tells the primary being read that it is such an operand
+$const: int64 C_NOCAST <- 1504;
+$const: int64 C_OPERAND <- 1512;
+$fn: at_prefix_operator(ptr cx) -> bool {
+    $ret tok_is_op(cx, op1(45)) || tok_is_op(cx, op1(38)) || tok_is_op(cx, op1(42)) || tok_is_op(cx, op2(42, 42)) || tok_is_op(cx, op1(126)) || tok_is_op(cx, op1(33));
 }
+$fn: at_cast(ptr cx) -> bool { $ret (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")) || at_word(cx, "$as"); }
 $fn: parse_unary(ptr cx) -> void {
     $if (at_word(cx, "$move")) { parse_move(cx, rd(cx, P_WANT)); $ret; }
     $var: int64 at <- rd(cx, L_START);
     $if (at_await(cx)) { parse_await(cx); $ret; }
     $if (at_word(cx, "$spawn") || tok_is_op(cx, op2(126, 62))) { lex_next(cx); spawn_expr(cx); $ret; }
     $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine")) { spawn_expr(cx); $ret; }
+    $if (!at_prefix_operator(cx)) { parse_postfix(cx); $ret; }
+    $var: int64 outer <- rd(cx, C_NOCAST);
+    $var: int64 stop <- rd(cx, C_NOTRY);
+    wr(cx, C_NOCAST, 1);
+    parse_prefix(cx, at);
+    wr(cx, C_NOCAST, outer);
+    # the casts that follow apply to the result of the outermost operator
+    $if (outer == 0 && at_cast(cx)) { postfix_tail(cx, stop); }
+}
+# one prefix operator and its operand
+$fn: parse_prefix(ptr cx, int64 at) -> void {
     $if (tok_is_op(cx, op1(45))) {
-        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
+        lex_next(cx); parse_unary(cx);
         $var: int64 t <- rd(cx, P_T);
         $if (t == T_ERR) { $ret; }
         $if (t == T_FLIT) { $var: int64 nb <- rd(cx, P_BIG); p_set(cx, 0, T_FLIT, rd(cx, P_V) ^ (1 <&s 63)); wr(cx, P_BIG, nb ^ (1 <&s 31)); $ret; }
@@ -5503,7 +5515,6 @@ $fn: parse_unary(ptr cx) -> void {
         # the whole variable taken as "&mut" while a reference to an element behind its fields is held
         $if (m == 1 && own_whole_root(cx) >= 0 && bor_shape(cx, own_whole_root(cx))) { diag_emit(cx, E_BORROW, at, "the variable is already borrowed"); }
         parse_unary(cx);
-        unary_cast_check(cx, at);
         $var: int64 t0 <- rd(cx, P_T);
         $if (t0 == T_ERR) { $ret; }
         # a slice is already a borrowed view, unless a reference to the slice variable itself is expected
@@ -5524,19 +5535,19 @@ $fn: parse_unary(ptr cx) -> void {
         $ret;
     }
     $if (tok_is_op(cx, op1(42))) {
-        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
+        lex_next(cx); parse_unary(cx);
         deref_current(cx);
         $ret;
     }
     $if (tok_is_op(cx, op2(42, 42))) {
         # "**p" as a prefix is two dereferences
-        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
+        lex_next(cx); parse_unary(cx);
         deref_current(cx);
         deref_current(cx);
         $ret;
     }
     $if (tok_is_op(cx, op1(126))) {
-        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
+        lex_next(cx); parse_unary(cx);
         $var: int64 t2 <- rd(cx, P_T);
         $if (t2 == T_ERR) { $ret; }
         $if (!(ty_is_int(t2) || t2 == T_ILIT)) { p_fail(cx, E_BAD_OPERAND, "~ needs an integer"); $ret; }
@@ -5553,14 +5564,13 @@ $fn: parse_unary(ptr cx) -> void {
         $ret;
     }
     $if (tok_is_op(cx, op1(33))) {
-        lex_next(cx); parse_unary(cx); unary_cast_check(cx, at);
+        lex_next(cx); parse_unary(cx);
         $if (rd(cx, P_T) == T_ERR) { $ret; }
         $if (!coerce(cx, T_BOOL)) { $ret; }
         $if (rd(cx, P_K) == 0) { p_const(cx, T_BOOL, 1 - rd(cx, P_V)); $ret; }
         p_set(cx, 1, T_BOOL, vir_def(cx, VO_LNOT | ((T_BOOL) <&s 8), T_BOOL, rd(cx, P_V), 0, 0));
         $ret;
     }
-    parse_postfix(cx);
 }
 
 # the current value, a reference, becomes the value it refers to
@@ -5635,15 +5645,18 @@ $fn: parse_call_indirect(ptr cx) -> void {
 $fn: parse_postfix(ptr cx) -> void {
     $var: int64 stop <- rd(cx, C_NOTRY);
     wr(cx, C_NOTRY, 0);
+    $var: int64 operand <- rd(cx, C_NOCAST);
+    wr(cx, C_NOCAST, 0);
+    wr(cx, C_OPERAND, operand);
     parse_primary(cx);
-    postfix_tail(cx, stop);
+    postfix_chain(cx, stop, operand);
 }
-# the operators that follow a value; stop 1 leaves "?" in place
-$fn: postfix_tail(ptr cx, int64 stop) -> void {
-    $var: int64 casted <- 0;
+$fn: postfix_tail(ptr cx, int64 stop) -> void { postfix_chain(cx, stop, 0); }
+# the operators that follow a value; stop 1 leaves "?" in place, operand 1 leaves "as" to the prefix operator before the value
+$fn: postfix_chain(ptr cx, int64 stop, int64 operand) -> void {
     $loop {
-        $if ((rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")) || at_word(cx, "$as")) {
-            casted <- 1;
+        $if (at_cast(cx)) {
+            $if (operand == 1) { $break; }
             lex_next(cx);
             $var: int64 cat <- rd(cx, L_START);
             $var: int64 to <- parse_type(cx);
@@ -5656,8 +5669,6 @@ $fn: postfix_tail(ptr cx, int64 stop) -> void {
         $if (tok_is_op(cx, op1(91))) { parse_index(cx); $continue; }
         $break;
     }
-    # written last, so it describes this chain and not the expressions inside it
-    wr(cx, C_CASTTAIL, casted);
 }
 
 # address of base + a constant byte offset
@@ -7061,7 +7072,7 @@ $fn: parse_primary(ptr cx) -> void {
         $var: int64 rty0 <- rd(cr0, 16);
         p_set(cx, 1, rty0, vir_def(cx, VO_LDLOC | (rty0 <&s 8), rty0, 0, 0, rd(cr0, 24)));
         # "$cslf as T" in an implementation for an enum without payloads converts the value, not the reference
-        $if (ty_is_ref(cx, rty0) && ty_is_enum(cx, ty_pointee(cx, rty0)) && (at_word(cx, "$as") || (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")))) { enum_ref_load(cx, ty_pointee(cx, rty0)); $ret; }
+        $if (ty_is_ref(cx, rty0) && ty_is_enum(cx, ty_pointee(cx, rty0)) && rd(cx, C_OPERAND) == 0 && at_cast(cx)) { enum_ref_load(cx, ty_pointee(cx, rty0)); $ret; }
         # in a constructor "$cslf" where a value of the class is expected is the object itself (it is copied out)
         $if (rd(cx, P_MTD) == 2 && want >= T_USER && ty_is_ref(cx, rty0) && ty_pointee(cx, rty0) == want && !tok_is_op(cx, op1(46))) { p_set(cx, 2, want, rd(cx, P_V)); }
         $ret;
