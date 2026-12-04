@@ -1,0 +1,152 @@
+$lang: 6;
+# extraction.vtra : writes a verified, listed layer into a directory as ordinary files. Every name is walked from the directory's descriptor one component at a
+# time without following symbolic links, so nothing is written outside it, also when it already holds links. Nothing existing is overwritten or removed: a file
+# or link whose name is taken refuses the layer. Files get mode 0644, or 0755 when the entry has an execute bit; directories 0755 (both under the caller's file
+# creation mask); owners, times and other mode bits are not applied. Symbolic links are made last. Layers with whiteouts or opaque markers are refused: applying
+# them removes lower content or needs overlay marks. After a refusal for any other reason the directory holds part of the layer and is the caller's to discard.
+$import: ./errors;
+$import: ./image;
+$import: ./layer;
+$import: ./listing;
+$import: ../common/text;
+$import: ../common/bytes;
+$import: ../../../vdk/vre/vlib/vndi/foundation;
+
+# the host call gate of vndi does not list these two, so they are made here, always relative to descriptors opened above
+$const: int64 CONTAINER_OS_LINKAT <- 265;
+$const: int64 CONTAINER_OS_SYMLINKAT <- 266;
+$const: int64 CONTAINER_FILE_MODE <- 420;
+$const: int64 CONTAINER_EXECUTABLE_MODE <- 493;
+
+$fn: extraction_refusal(detail: str) -> Result[uint64, ContainerFault] {
+    $ret Result[uint64, ContainerFault]::Err(image_fault(detail));
+}
+
+# the descriptor of the directory that holds the last component of `path` (a validated entry name), missing directories made on the way; negative on failure.
+# `leaf` receives the last component. The caller closes the descriptor.
+$fn: extraction_holder(root: int64, path: str, leaf: &mut str) -> int64 {
+    $var: $list[str] parts <- virt_split(path, 47);
+    $var: int64 d <- vndi_open_at(root, ".", vndi_open_directory | vndi_open_nofollow, 0);
+    $var: uint64 i <- 0;
+    $while (i + 1 < parts.len() && d >= 0) {
+        $var: int64 next <- vndi_errno_inval;
+        $if (extraction_make_directory(d, parts[i])) { next <- vndi_open_at(d, parts[i], vndi_open_directory | vndi_open_nofollow, 0); }
+        vndi_close_descriptor(d);
+        d <- next;
+        i <- i + 1;
+    }
+    *leaf <- parts[parts.len() - 1];
+    $ret d;
+}
+
+# true when the name was made or was taken already; what it is then is seen when it is opened as a directory
+$fn: extraction_make_directory(d: int64, name: str) -> bool {
+    $var: ptr c <- vndi_c_text(name);
+    $if (c as uint64 == 0) { $ret false; }
+    $var: int64 r <- vndi_os_call(vndi_os_mkdirat, d, c as int64, CONTAINER_EXECUTABLE_MODE, 0, 0);
+    vndi_c_release(c, name.len());
+    $ret r == 0 || r == vndi_errno_exist;
+}
+
+$fn: extraction_directory(root: int64, path: str) -> bool {
+    $var: str leaf <- "";
+    $var: int64 d <- extraction_holder(root, path, &mut leaf);
+    $if (d < 0) { $ret false; }
+    $var: int64 made <- vndi_errno_inval;
+    $if (extraction_make_directory(d, leaf)) { made <- vndi_open_at(d, leaf, vndi_open_directory | vndi_open_nofollow, 0); }
+    vndi_close_descriptor(d);
+    $if (made < 0) { $ret false; }
+    vndi_close_descriptor(made);
+    $ret true;
+}
+
+$fn: extraction_file(root: int64, path: str, content: &$list[uint8], mode: int64) -> bool {
+    $var: str leaf <- "";
+    $var: int64 d <- extraction_holder(root, path, &mut leaf);
+    $if (d < 0) { $ret false; }
+    $var: int64 f <- vndi_open_at(d, leaf, vndi_open_write | vndi_open_create | vndi_open_exclusive | vndi_open_nofollow, mode);
+    vndi_close_descriptor(d);
+    $if (f < 0) { $ret false; }
+    $var: bool ok <- vndi_write_descriptor(f, content);
+    vndi_close_descriptor(f);
+    $ret ok;
+}
+
+# a hard link to the file `target` of the tree; neither name is followed when it is a symbolic link
+$fn: extraction_hard_link(root: int64, path: str, target: str) -> bool {
+    $var: str from <- "";
+    $var: int64 a <- extraction_holder(root, target, &mut from);
+    $if (a < 0) { $ret false; }
+    $var: str leaf <- "";
+    $var: int64 b <- extraction_holder(root, path, &mut leaf);
+    $if (b < 0) { vndi_close_descriptor(a); $ret false; }
+    $var: ptr cf <- vndi_c_text(from);
+    $var: ptr cl <- vndi_c_text(leaf);
+    $var: int64 r <- vndi_errno_inval;
+    $if (cf as uint64 != 0 && cl as uint64 != 0) { r <- $sys_call(CONTAINER_OS_LINKAT, a, cf, b, cl, 0); }
+    vndi_c_release(cf, from.len());
+    vndi_c_release(cl, leaf.len());
+    vndi_close_descriptor(a);
+    vndi_close_descriptor(b);
+    $ret r == 0;
+}
+
+$fn: extraction_symbolic_link(root: int64, path: str, target: str) -> bool {
+    $var: str leaf <- "";
+    $var: int64 d <- extraction_holder(root, path, &mut leaf);
+    $if (d < 0) { $ret false; }
+    $var: ptr ct <- vndi_c_text(target);
+    $var: ptr cl <- vndi_c_text(leaf);
+    $var: int64 r <- vndi_errno_inval;
+    $if (ct as uint64 != 0 && cl as uint64 != 0) { r <- $sys_call(CONTAINER_OS_SYMLINKAT, ct, d, cl); }
+    vndi_c_release(ct, target.len());
+    vndi_c_release(cl, leaf.len());
+    vndi_close_descriptor(d);
+    $ret r == 0;
+}
+
+# directories and files in the order of the layer, then hard links, then symbolic links
+$fn: extraction_write(root: int64, listing: &LayerListing, data: &$list[uint8]) -> Result[uint64, ContainerFault] {
+    $var: uint64 i <- 0;
+    $while (i < listing.entries.len()) {
+        $var: str path <- listing.entries[i].path;
+        $var: LayerContent c <- listing.contents[i];
+        $if (c.kind == LAYER_CONTENT_DIRECTORY) {
+            $if (!extraction_directory(root, path)) { $ret extraction_refusal("extract directory: " + path); }
+        } $else if (c.kind == LAYER_CONTENT_FILE) {
+            $var: $list[uint8] bytes <- virt_slice_copy(data, c.offset, c.size);
+            $var: int64 mode <- CONTAINER_FILE_MODE;
+            $if (c.executable) { mode <- CONTAINER_EXECUTABLE_MODE; }
+            $if (!extraction_file(root, path, &bytes, mode)) { $ret extraction_refusal("extract file: " + path); }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < listing.links.len()) {
+        $if (listing.links[i].hard && !extraction_hard_link(root, listing.links[i].path, listing.links[i].target)) { $ret extraction_refusal("extract link: " + listing.links[i].path); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < listing.links.len()) {
+        $if (!listing.links[i].hard && !extraction_symbolic_link(root, listing.links[i].path, listing.links[i].target)) { $ret extraction_refusal("extract link: " + listing.links[i].path); }
+        i <- i + 1;
+    }
+    $ret Result[uint64, ContainerFault]::Ok(listing.entries.len());
+}
+
+# verifies and lists the uncompressed tar, then writes it into `directory`, which exists and is not itself a symbolic link. The answer is the number of entries.
+# Nothing is written when the layer is refused by its digest, its listing or a whiteout.
+$fn: container_extract_layer(layer: &ImageLayer, data: &$list[uint8], directory: str, max_entries: uint64) -> Result[uint64, ContainerFault] {
+    $var: LayerListing listing <- container_list_layer(layer, data, max_entries)?;
+    $var: uint64 i <- 0;
+    $while (i < listing.entries.len()) {
+        $if (listing.entries[i].kind != LayerEntryKind::Plain) { $ret extraction_refusal("extract whiteout: " + listing.entries[i].path); }
+        i <- i + 1;
+    }
+    $if (directory.len() == 0 || virt_has_nul(directory)) { $ret extraction_refusal("extract directory: " + directory); }
+    $var: int64 root <- vndi_open_at(vndi_at_working_directory, directory, vndi_open_directory | vndi_open_nofollow, 0);
+    $if (root < 0) { $ret extraction_refusal("extract directory: " + directory); }
+    $var: Result[uint64, ContainerFault] r <- extraction_write(root, &listing, data);
+    vndi_close_descriptor(root);
+    $ret r;
+}

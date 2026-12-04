@@ -26,8 +26,22 @@ $struct: LayerLink {
     str target;
 }
 
+$const: uint64 LAYER_CONTENT_FILE <- 0;
+$const: uint64 LAYER_CONTENT_DIRECTORY <- 1;
+$const: uint64 LAYER_CONTENT_LINK <- 2;
+
+# what an entry holds: for a file the bytes at `offset` of the tar and whether any execute bit is set
+$struct: LayerContent {
+    uint64 kind;
+    uint64 offset;
+    uint64 size;
+    bool executable;
+}
+
 $struct: LayerListing {
     $list[LayerEntry] entries;
+    # one per entry, in the same order
+    $list[LayerContent] contents;
     $list[LayerLink] links;
 }
 
@@ -221,6 +235,7 @@ $fn: container_list_layer(layer: &ImageLayer, data: &$list[uint8], max_entries: 
     }
     container_verify_layer(layer, data)?;
     $var: $list[LayerEntry] files <- [];
+    $var: $list[LayerContent] contents <- [];
     $var: $list[LayerLink] links <- [];
     # by entry name, whether the latest entry of that name is a regular file or a hard link
     $var: $dict[str, bool] named_files;
@@ -283,9 +298,19 @@ $fn: container_list_layer(layer: &ImageLayer, data: &$list[uint8], max_entries: 
             links.push(LayerLink { hard: ty == 49, path: entry.path, target: target });
         }
         named_files.put(entry.path, regular);
+        $var: LayerContent content <- LayerContent { kind: LAYER_CONTENT_FILE, offset: 0, size: 0, executable: false };
+        $if (link) { content.kind <- LAYER_CONTENT_LINK; }
+        $else if (ty == 53) { content.kind <- LAYER_CONTENT_DIRECTORY; }
+        $else {
+            $if (e.data_off > data.len() || e.size > data.len() - e.data_off) { $ret Result[LayerListing, ContainerFault]::Err(listing_refusal("layer archive")); }
+            content.offset <- e.data_off;
+            content.size <- e.size;
+            content.executable <- (e.mode & 73) != 0;
+        }
+        contents.push(content);
         files.push(entry);
     }
     $if (p.any) { $ret Result[LayerListing, ContainerFault]::Err(listing_refusal("layer extended header")); }
     listing_judge(&files, &links)?;
-    $ret Result[LayerListing, ContainerFault]::Ok(LayerListing { entries: files, links: links });
+    $ret Result[LayerListing, ContainerFault]::Ok(LayerListing { entries: files, contents: contents, links: links });
 }
