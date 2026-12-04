@@ -278,8 +278,8 @@ $fn:"pty_run"(&[uint8] argv_lines, &[uint8] cap, &uint64 caplen, bool copy_stdin
         i <- 0;
         $while (i < 16) { pfd[i] <- 0; i += 1; }
         # entry 0: standard input (fd -1 once closed or when not copied), entry 1: the master; events POLLIN = 1
-        $if (stdin_open) { pty_pollfd(&pfd[0], 0, 1); } $else { pty_pollfd(&pfd[0], 0 - 1, 0); }
-        pty_pollfd(&pfd[8], master, 1);
+        $if (stdin_open) { pty_pollfd(pfd[0:8], 0, 1); } $else { pty_pollfd(pfd[0:8], 0 - 1, 0); }
+        pty_pollfd(pfd[8:16], master, 1);
         r <- os_sys_poll(&pfd[0], 2, 0 - 1);
         $if (r == 0 - 4) { $continue; }
         $if (r < 0) { $break; }
@@ -308,7 +308,7 @@ $fn:"pty_run"(&[uint8] argv_lines, &[uint8] cap, &uint64 caplen, bool copy_stdin
     }
     # the child is gone: take what the line discipline still holds for the master
     $loop {
-        pty_pollfd(&pfd[8], master, 1);
+        pty_pollfd(pfd[8:16], master, 1);
         $if (os_sys_poll(&pfd[8], 1, 0) <= 0) { $break; }
         $if (pfd[14] == 0 && pfd[15] == 0) { $break; }
         w <- os_sys_read(master, pty_copy_buffer[0:4096]);
@@ -325,9 +325,9 @@ $fn:"pty_run"(&[uint8] argv_lines, &[uint8] cap, &uint64 caplen, bool copy_stdin
     $ret 0;
 }
 # poll record: int32 fd, int16 events, int16 revents
-$fn:"pty_pollfd"(&uint8 rec, int64 fd, uint64 events) {
-    *(rec + 0) <- (fd & 0xFF) as uint8; *(rec + 1) <- ((fd >&s 8) & 0xFF) as uint8; *(rec + 2) <- ((fd >&s 16) & 0xFF) as uint8; *(rec + 3) <- ((fd >&s 24) & 0xFF) as uint8;
-    *(rec + 4) <- events as uint8; *(rec + 5) <- 0; *(rec + 6) <- 0; *(rec + 7) <- 0;
+$fn:"pty_pollfd"(&mut [uint8] rec, int64 fd, uint64 events) {
+    rec[0] <- (fd & 0xFF) as uint8; rec[1] <- ((fd >&s 8) & 0xFF) as uint8; rec[2] <- ((fd >&s 16) & 0xFF) as uint8; rec[3] <- ((fd >&s 24) & 0xFF) as uint8;
+    rec[4] <- events as uint8; rec[5] <- 0; rec[6] <- 0; rec[7] <- 0;
     $ret;
 }
 $fn:"pty_spawn"(&[uint8] argv_lines) -> int64 {

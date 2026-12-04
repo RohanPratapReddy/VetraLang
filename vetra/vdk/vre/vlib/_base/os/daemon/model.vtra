@@ -68,8 +68,8 @@ $fn:"watchdog_loop_advance"(&WatchdogLoop w, uint64 now_us) -> int64 {
     $if (w.pings >= w.wanted) { w.async_state <- -1; w.value <- w.pings; $ret 1; }
     $ret 0;
 }
-$fn:"poll"(&WatchdogLoop w) -> int64 { $ret watchdog_loop_advance(w, w.last + w.interval_us); }
-$fn:"take"(&WatchdogLoop w) -> uint64 { $ret w.value; }
+$fn:"watchdog_loop_poll"(&WatchdogLoop w) -> int64 { $ret watchdog_loop_advance(w, w.last + w.interval_us); }
+$fn:"watchdog_loop_take"(&WatchdogLoop w) -> uint64 { $ret w.value; }
 
 # signal bus: handler closures per signal slot; reload / terminate / usr1 / usr2
 $struct: SignalBus { Arr[fn(uint64) -> uint64:8] h; uint64 set; uint64 delivered; uint64 blocked; bool terminating; }
@@ -116,8 +116,8 @@ $fn:"drain_future_advance"(&DrainFuture d, uint64 now_ms, uint64 finished) -> in
     $if (daemon_drain_expired(d.started, now_ms, d.timeout)) { d.async_state <- -1; d.value <- ERR_DAEMON_DRAIN_TIMEOUT as uint64; $ret 1; }
     $ret 0;
 }
-$fn:"poll"(&DrainFuture d) -> int64 { $ret drain_future_advance(d, d.now, 0); }
-$fn:"take"(&DrainFuture d) -> uint64 { $ret d.value; }
+$fn:"drain_future_poll"(&DrainFuture d) -> int64 { $ret drain_future_advance(d, d.now, 0); }
+$fn:"drain_future_take"(&DrainFuture d) -> uint64 { $ret d.value; }
 
 # log sinks: a bounded ring of lines with a rotating size cap
 $struct: LogSink { Arr[uint64:16] len; uint64 count; uint64 bytes; uint64 cap; uint64 rotations; uint64 flushed; }
