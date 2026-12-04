@@ -44,14 +44,21 @@ $fn: llv_lower(ptr tl, ptr vis_out) -> int64 {
                 $while (i < np) { $if (rd(rd(r, 64) as ptr, i * 8) >= 0) { odd <- odd + llt_odd(m, rd(rd(r, 64) as ptr, i * 8)); } i <- i + 1; }
                 $if (odd != 0) { trl_report(tl, off, LE_TYPE, "an integer width other than 1, 8, 16, 32 or 64 in the signature of a function visible outside:", rd(r, 8) as ptr, rd(r, 16)); }
             }
-            $var: int64 fi <- trl_declare(tl, name, len, off, llt_mach(m, rd(r, 32), off), np);
+            # an aggregate result is written through a first parameter of the module's own, which no outside caller would give
+            $var: int64 hidden <- 0;
+            $if (llt_is_aggregate(m, rd(r, 32))) {
+                $if (exported != 0) { trl_report(tl, off, LE_TYPE, "an aggregate result of a function visible outside:", rd(r, 8) as ptr, rd(r, 16)); }
+                hidden <- 1;
+            }
+            $var: int64 fi <- trl_declare(tl, name, len, off, llf_result_form(m, rd(r, 32), off), np + hidden);
             wr(r, 24, fi);
             store_u8(vis + fi, exported as uint8);
+            $if (hidden == 1) { trl_param(tl, fi, 0, T_PTR); }
             $var: int64 k <- 0;
             $while (k < np) {
                 $var: int64 t <- rd(rd(r, 64) as ptr, k * 8);
                 $if (t < 0) { trl_report(tl, off, TE_UNSUPPORTED, "a metadata parameter on", rd(r, 8) as ptr, rd(r, 16)); }
-                trl_param(tl, fi, k, llt_mach(m, t, off));
+                trl_param(tl, fi, k + hidden, llt_mach(m, t, off));
                 k <- k + 1;
             }
         }

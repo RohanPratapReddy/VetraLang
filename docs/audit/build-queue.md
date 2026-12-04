@@ -185,6 +185,7 @@ Built in `vetra/vdk/boot/` (the page, sections 9 and 14): verification, ELF read
 - Pass of 2026-12-03 (a376d2f24): VBF back to C built (`vtra_lower emit-c`), pool blob fault fixed. The first bullets above on those two are done.
 - Later pass: the shell runners are replaced by Vetra tests in `tests/vdk/tools/translational` (uncommitted; provider output and native statuses are recorded fixtures; `emit_*` need `clang`, `emit_programs_*` need `tests/vetrac/compl/lang`). LLVM IR: `byval` and block operations of any length added.
 - Pass of 2026-12-04: VF-28 fixed (`mktemp -d`); LLVM IR odd integer widths (as values) and `llvm.trap`. The compiler's translation writer items are not done.
+- Following pass of 2026-12-04: LLVM IR aggregate values and under aligned accesses; every compiled LLVM sample is now lowered.
 
 ### T: development tools (`development-tools.md`)
 - Pass of 2026-12-04 (b24be4411, b2b8cb0e1, bfad8353b): VF-13 default refusal (`index unsigned` opts out); `pkg update --precise`. The matrix runner had 329 passes and 10 failures in translate, keys, mvc and vre lines whose helpers were not built; its two `keys` lines without `--root` were removed.

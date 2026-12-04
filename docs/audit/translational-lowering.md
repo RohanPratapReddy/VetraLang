@@ -95,7 +95,8 @@ The input is the textual MIR that `rustc` prints with `-C panic=abort`; the comp
 | Integer types `i1 i8 i16 i32 i64`, `float`, `double`, `ptr` (address space 0) | supported |
 | Other integer widths from 2 to 63 bits | supported as values (held sign extended in the next machine type); refused in memory, in the signature of a function visible outside the module and as the result of a floating conversion |
 | Integer widths above 64 bits, other floating formats, vectors, other address spaces | refused |
-| Arrays, structures, packed structures, named types | supported in memory and address computation; refused as first class values (`extractvalue`, `insertvalue`, aggregate results and parameters) |
+| Arrays, structures, packed structures, named types | supported in memory, in address computation and as values |
+| Aggregate values: `load`, `store`, `extractvalue`, `insertvalue`, constants, results of direct and indirect calls | supported: a value is an object of the frame, a result is written into an object of the caller; refused as parameters, merges and selections, and as the result of a function visible outside the module or of an intrinsic |
 | Global variables with integer, floating, `null`, byte string, array, structure, zero initialisers; alignment up to 16 | supported |
 | Addresses of variables and functions in initialisers (also through a constant `getelementptr`) | supported as data relocations; external symbols and addresses outside the variable refused |
 | Thread local, comdat, alias, ifunc, sections, `llvm.global_ctors` | refused |
@@ -106,7 +107,7 @@ The input is the textual MIR that `rustc` prints with `-C panic=abort`; the comp
 | `frem` | refused |
 | `icmp` (all predicates), `fcmp` (all sixteen) | supported |
 | `trunc zext sext bitcast ptrtoint inttoptr fpext fptrunc sitofp uitofp fptosi fptoui` | supported; floating to integer saturates, not-a-number gives zero (poison must not trap) |
-| `load`, `store`, naturally aligned | supported; under-aligned, volatile, atomic refused |
+| `load`, `store` | supported; an under aligned access goes through an aligned object, byte for byte; volatile and atomic refused |
 | `alloca` in the entry block, constant size up to 262144 bytes, alignment up to 16 | supported (cleared); others refused |
 | `getelementptr`, also as a constant expression; constant `ptrtoint`, `inttoptr`, `bitcast` | supported; other constant expressions refused |
 | `br`, `switch` (up to 1024 cases), `ret`, `unreachable`, `phi`, `select`, `freeze` | supported; unreachable blocks omitted |
@@ -149,11 +150,11 @@ Compiler used: a private copy of the stable build, which compiled the compiler s
 | :--- | :--- | :--- |
 | `c_accepted`, `c_refused` | 14 and 25 checks passed | C samples: status as native, recovery byte for byte; refused sources, damaged and foreign trees |
 | `cpp_accepted`, `cpp_refused` | 2 and 11 passed | two C++ samples, eleven refused sources |
-| `llvm_accepted`, `llvm_refused` | 36 and 28 passed | modules at `-O0`, `-Os`, `-O3` from the C samples plus hand written modules (odd widths, `llvm.trap`), recovery, refused languages; refused modules. One module is an expected refusal (`name.refusal`): an aggregate value (`structure_values` at `-O0`) |
+| `llvm_accepted`, `llvm_refused` | 38 and 30 passed | modules at `-O0`, `-Os`, `-O3` from the C samples plus hand written modules (odd widths, `llvm.trap`, aggregate values, under aligned accesses), recovery, refused languages; refused modules. Every compiled sample is lowered |
 | `java_accepted`, `java_refused` | 6 and 11 passed | three classes against the recorded behaviour of `java`, recovery refused; ten refused classes, 300 damaged class files without a crash |
 | `rust_accepted`, `rust_refused` | 8 and 9 passed | four programs (two abort on a failed check), recovery; eight refused dumps, 300 damaged dumps without a crash |
 | `emit_samples` | 33 passed | emitted C of the accepted C, C++, Java and Rust samples at `-O0` and `-O2` against the back end; 200 damaged modules without a crash |
-| `emit_programs_*` (seven files) | 380 passed, 18 refused by name (printed, not failures) | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
+| `emit_programs_*` (seven files) | 396 passed, 18 refused by name (printed, not failures) | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
 
 The router library was compiled with the same compiler and its smoke test returned true.
 
@@ -177,6 +178,6 @@ Damaged inputs that were still accepted were not judged for meaning.
 3. Rust: structures and tuples across calls, arrays with bounds checks, references, enumerations and `match` on them; generics need either substitution or the exporter of the full profile.
 4. Java: arrays, objects and fields, virtual calls, exceptions, strings; a collector decision comes first.
 5. C and C++: methods, constructors and destructors, base classes, templates (the tree holds instantiations), variadic functions, `new` and `delete`; the rest of the C diagnostics band; source maps; external calls after the compiler writes foreign imports.
-6. LLVM IR: aggregate values (the only refusal left among the compiled samples), odd integer widths in memory, widths above 64 bits, atomics, source maps.
+6. LLVM IR: aggregate parameters, merges and selections, intrinsics with aggregate results (the overflow checks), odd integer widths in memory, widths above 64 bits, atomics, source maps.
 7. Word form: section, type, constant, data and entity words; a decoder that rebuilds the byte form and compares.
 8. Registry rows and compiler changes: Sections 8 and 9 of the scheme page.

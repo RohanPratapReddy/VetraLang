@@ -1,0 +1,201 @@
+# ============================================================================
+# LLVM IR aggregate values: structures and arrays used as values. Such a value is the address of a private object in the frame that holds its
+# bytes; each instruction that makes one has an object of its own, and no instruction changes the object of another. A function with an
+# aggregate result receives, before its parameters, the address of the object that its result is written to. Merges, selections and
+# parameters of aggregate type are refused (their types have no machine type).
+# ============================================================================
+$const: int64 LLV_MAX_NESTING <- 16;
+
+$fn: llt_is_aggregate(ptr m, int64 t) -> bool { $ret rd(llt_rec(m, t), 0) == LY_STRUCT || rd(llt_rec(m, t), 0) == LY_ARRAY; }
+# whether two types are the same: a literal type is written anew at each use
+$fn: llt_same(ptr m, int64 a, int64 b, int64 depth) -> bool {
+    $if (a == b) { $ret true; }
+    $if (depth > LLV_MAX_NESTING) { $ret false; }
+    $var: ptr x <- llt_rec(m, a);
+    $var: ptr y <- llt_rec(m, b);
+    $if (rd(x, 0) != rd(y, 0)) { $ret false; }
+    $if (rd(x, 0) == LY_INT) { $ret rd(x, 8) == rd(y, 8); }
+    $if (rd(x, 0) == LY_ARRAY) { $ret rd(x, 8) == rd(y, 8) && llt_same(m, rd(x, 16), rd(y, 16), depth + 1); }
+    $if (rd(x, 0) != LY_STRUCT) { $ret true; }
+    $if (rd(x, 32) != rd(y, 32) || rd(x, 56) != rd(y, 56)) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < rd(x, 32)) {
+        $if (!llt_same(m, rd(rd(x, 24) as ptr, i * 8), rd(rd(y, 24) as ptr, i * 8), depth + 1)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# a new object of the frame for a value of type t
+$fn: llf_object(ptr f, int64 t, int64 off) -> int64 {
+    $var: ptr tl <- rd(llf_m(f), LM_TL) as ptr;
+    $var: int64 bytes <- llt_size(llf_m(f), t, off);
+    $if (bytes > 262144) { trl_fail(tl, off, TE_COUNT, "an aggregate value above 262144 bytes"); }
+    $var: int64 words <- (bytes + 15) / 16 * 2;
+    $if (words < 2) { words <- 2; }
+    $var: int64 first <- vir_new_region(em_cx(f), words);
+    $if (first < 0) { trl_fail(tl, off, TE_COUNT, "the function needs too many stack slots for aggregate values"); }
+    $ret em_def(f, VO_LEASLOT, T_PTR, 0, words, first);
+}
+$fn: llf_place_of(ptr f, int64 base, int64 at) -> int64 {
+    $if (at == 0) { $ret base; }
+    $ret em_offset(f, base, em_const(f, T_I64, at));
+}
+$fn: llf_copy_bytes(ptr f, int64 to, int64 from, int64 bytes) -> void {
+    $if (bytes > 0) { em_emit(f, VO_MEMCPY, 0, to, from, bytes); }
+}
+# a copy of an aggregate that lies at source, as a value of its own
+$fn: llf_taken(ptr f, int64 t, int64 source, int64 off) -> int64 {
+    $var: int64 p <- llf_object(f, t, off);
+    llf_copy_bytes(f, p, source, llt_size(llf_m(f), t, off));
+    $ret p;
+}
+# writes the value v of type t to the address at
+$fn: llf_put_value(ptr f, int64 t, int64 at, int64 v, int64 off) -> void {
+    $var: ptr m <- llf_m(f);
+    $if (llt_is_aggregate(m, t)) { llf_copy_bytes(f, at, v, llt_size(m, t, off)); $ret; }
+    $var: int64 ty <- llt_mach(m, t, off);
+    llt_size(m, t, off);
+    $if (ty == T_BOOL) { v <- em_cast(f, T_U8, T_BOOL, v); ty <- T_U8; }
+    em_emit(f, VO_STORE, ty, at, v, 0);
+}
+# the value of type t at the address at
+$fn: llf_get_value(ptr f, int64 t, int64 at, int64 off) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $if (llt_is_aggregate(m, t)) { $ret llf_taken(f, t, at, off); }
+    $var: int64 ty <- llt_mach(m, t, off);
+    llt_size(m, t, off);
+    $if (ty == T_BOOL) { $ret em_low_bit(f, T_U8, em_def(f, VO_LOAD, T_U8, at, 0, 0)); }
+    $ret em_def(f, VO_LOAD, ty, at, 0, 0);
+}
+# writes the elements of a constant `{ ... }`, `<{ ... }>` or `[ ... ]` into the cleared object at base
+$fn: llf_literal(ptr f, int64 t, int64 base, int64 at, int64 depth) -> void {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $if (depth > LLV_MAX_NESTING) { llv_error(l, TE_NESTING, "an aggregate constant nested too deeply, near"); }
+    $var: ptr r <- llt_rec(m, t);
+    $var: bool structure <- rd(r, 0) == LY_STRUCT;
+    $var: bool packed <- false;
+    $var: int64 closing <- 93;
+    $var: int64 count <- rd(r, 8);
+    $if (structure) {
+        packed <- llv_eat_punct(l, 60);
+        llv_expect_punct(l, 123);
+        closing <- 125;
+        count <- rd(r, 32);
+    } $else { llv_expect_punct(l, 91); }
+    $if (count > 1024) { llv_error(l, TE_COUNT, "an aggregate constant of more than 1024 elements, near"); }
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $if (i > 0) { llv_expect_punct(l, 44); }
+        $var: int64 off <- llv_off(l);
+        $var: int64 et <- llt_parse(m, 0);
+        $var: int64 want <- 0;
+        $var: int64 where <- 0;
+        $if (structure) {
+            want <- rd(rd(r, 24) as ptr, i * 8);
+            where <- llt_member_offset(m, t, i, off);
+        } $else {
+            want <- rd(r, 16);
+            where <- i * llt_size(m, want, off);
+        }
+        $if (!llt_same(m, et, want, 0)) { llv_error(l, LE_INVALID, "an element of another type near"); }
+        $if (llt_is_aggregate(m, want)) {
+            $if (llv_eat_word(l, "zeroinitializer") || llv_eat_word(l, "undef") || llv_eat_word(l, "poison")) { }
+            $else { llf_literal(f, want, base, at + where, depth + 1); }
+        } $else {
+            $var: int64 v <- llf_operand(f, want, 0);
+            llf_put_value(f, want, llf_place_of(f, base, at + where), v, off);
+        }
+        i <- i + 1;
+    }
+    llv_expect_punct(l, closing);
+    $if (packed) { llv_expect_punct(l, 62); }
+}
+# an operand of the aggregate type t: the address of the object that holds it
+$fn: llf_aggregate_operand(ptr f, int64 t) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $var: int64 off <- llv_off(l);
+    $if (llv_kind(l) == LK_LOCAL) {
+        $var: int64 v <- nt_get(rd(f, FS_VNAMES) as ptr, llv_text(l), llv_len(l));
+        $if (v < 0) { llv_error(l, LE_INVALID, "a value used where no definition reaches:"); }
+        $var: ptr r <- (rd(f, FS_VALS) + v * 16) as ptr;
+        $if (!llt_same(m, rd(r, 8), t, 0)) { llv_error(l, LE_INVALID, "a value used with another type:"); }
+        llv_advance(l);
+        $ret rd(r, 0);
+    }
+    $var: int64 p <- llf_object(f, t, off);
+    $var: int64 bytes <- llt_size(m, t, off);
+    $if (bytes > 0) { em_emit(f, VO_MEMZERO, 0, p, 0, bytes); }
+    $if (llv_eat_word(l, "zeroinitializer") || llv_eat_word(l, "undef") || llv_eat_word(l, "poison")) { $ret p; }
+    $if (!llv_is_punct(l, 123) && !llv_is_punct(l, 91) && !llv_is_punct(l, 60)) { llv_error(l, LE_CONSTANT, "an aggregate constant outside the supported forms:"); }
+    llf_literal(f, t, p, 0, 0);
+    $ret p;
+}
+# the indices of `extractvalue` and `insertvalue` after the operands: the offset of the member goes to at, its type is returned
+$fn: llf_member_path(ptr f, int64 t, ptr at) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $var: int64 where <- 0;
+    $var: int64 steps <- 0;
+    $while (llv_is_punct(l, 44) && rd(llv_tok(l, 1), 0) == LK_INT) {
+        llv_advance(l);
+        $var: int64 off <- llv_off(l);
+        $var: int64 k <- llv_number(l);
+        $var: ptr r <- llt_rec(m, t);
+        $if (rd(r, 0) == LY_STRUCT) {
+            $if (k < 0 || k >= rd(r, 32)) { llv_error(l, LE_INVALID, "a member index out of range, near"); }
+            where <- where + llt_member_offset(m, t, k, off);
+            t <- rd(rd(r, 24) as ptr, k * 8);
+        } $else $if (rd(r, 0) == LY_ARRAY) {
+            $if (k < 0 || k >= rd(r, 8)) { llv_error(l, LE_INVALID, "an element index out of range, near"); }
+            where <- where + k * llt_size(m, rd(r, 16), off);
+            t <- rd(r, 16);
+        } $else { llv_error(l, LE_INVALID, "an index into a type without members, near"); }
+        steps <- steps + 1;
+    }
+    $if (steps == 0) { llv_error(l, LE_INVALID, "a member index is expected, near"); }
+    wr(at, 0, where);
+    $ret t;
+}
+# the aggregate operand of an instruction, with its type
+$fn: llf_aggregate_typed(ptr f, ptr out_type) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $var: int64 t <- llt_parse(m, 0);
+    $if (!llt_is_aggregate(m, t)) { llv_error(l, LE_TYPE, "an aggregate type is expected, near"); }
+    wr(out_type, 0, t);
+    $ret llf_aggregate_operand(f, t);
+}
+# `extractvalue T value, index...`: the cursor is after the word
+$fn: llf_extract(ptr f, ptr out_type) -> int64 {
+    $var: ptr cx <- em_cx(f);
+    $var: int64 off <- llv_off(llf_l(f));
+    $var: ptr whole <- arena_alloc(cx, 8);
+    $var: ptr at <- arena_alloc(cx, 8);
+    $var: int64 p <- llf_aggregate_typed(f, whole);
+    $var: int64 t <- llf_member_path(f, rd(whole, 0), at);
+    wr(out_type, 0, t);
+    $ret llf_get_value(f, t, llf_place_of(f, p, rd(at, 0)), off);
+}
+# `insertvalue T value, U element, index...`: a new object with the element replaced
+$fn: llf_insert(ptr f, ptr out_type) -> int64 {
+    $var: ptr m <- llf_m(f);
+    $var: ptr l <- llf_l(f);
+    $var: ptr cx <- em_cx(f);
+    $var: int64 off <- llv_off(l);
+    $var: ptr whole <- arena_alloc(cx, 8);
+    $var: ptr at <- arena_alloc(cx, 8);
+    $var: int64 source <- llf_aggregate_typed(f, whole);
+    $var: int64 t <- rd(whole, 0);
+    llv_expect_punct(l, 44);
+    $var: int64 et <- llt_parse(m, 0);
+    $var: int64 v <- 0;
+    $if (llt_is_aggregate(m, et)) { v <- llf_aggregate_operand(f, et); } $else { v <- llf_operand(f, et, 0); }
+    $var: int64 member <- llf_member_path(f, t, at);
+    $if (!llt_same(m, member, et, 0)) { llv_error(l, LE_INVALID, "an element of another type, near"); }
+    $var: int64 p <- llf_taken(f, t, source, off);
+    llf_put_value(f, et, llf_place_of(f, p, rd(at, 0)), v, off);
+    wr(out_type, 0, t);
+    $ret p;
+}

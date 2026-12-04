@@ -230,14 +230,15 @@ $fn: llf_float_compare(ptr f) -> int64 {
     $ret 0;
 }
 
-# the optional `, align N` of a memory access: an access below the natural alignment of its type is refused
-$fn: llf_alignment(ptr f, int64 natural) -> void {
+# the optional `, align N` of a memory access; true when it lies below the natural alignment of the type
+$fn: llf_alignment(ptr f, int64 natural) -> bool {
     $var: ptr l <- llf_l(f);
     $if (llv_is_punct(l, 44) && rd(llv_tok(l, 1), 0) == LK_WORD) {
         llv_advance(l);
         llv_expect_word(l, "align");
-        $if (llv_number(l) < natural) { llv_error(l, TE_UNSUPPORTED, "a memory access below the natural alignment of its type, near"); }
+        $ret llv_number(l) < natural;
     }
+    $ret false;
 }
 $fn: llf_pointer_operand(ptr f) -> int64 {
     $var: ptr l <- llf_l(f);
@@ -252,10 +253,18 @@ $fn: llf_load(ptr f, ptr out_type) -> int64 {
     $if (llv_is_word(l, "volatile")) { llv_error(l, LE_VOLATILE, "a volatile access:"); }
     $var: int64 off <- llv_off(l);
     $var: int64 t <- llt_parse(m, 0);
+    $if (llt_is_aggregate(m, t)) {
+        llv_expect_punct(l, 44);
+        $var: int64 source <- llf_pointer_operand(f);
+        llf_alignment(f, llt_align(m, t, off));
+        wr(out_type, 0, t);
+        $ret llf_taken(f, t, source, off);
+    }
     $var: int64 ty <- llt_mach(m, t, off);
     llv_expect_punct(l, 44);
     $var: int64 p <- llf_pointer_operand(f);
-    llf_alignment(f, llt_align(m, t, off));
+    # an under aligned object is moved byte for byte into an aligned one and read there
+    $if (llf_alignment(f, llt_align(m, t, off))) { p <- llf_taken(f, t, p, off); }
     wr(out_type, 0, t);
     $if (ty == T_BOOL) { $ret em_low_bit(f, T_U8, em_def(f, VO_LOAD, T_U8, p, 0, 0)); }
     $ret em_def(f, VO_LOAD, ty, p, 0, 0);
@@ -267,13 +276,25 @@ $fn: llf_store(ptr f) -> void {
     $if (llv_is_word(l, "volatile")) { llv_error(l, LE_VOLATILE, "a volatile access:"); }
     $var: int64 off <- llv_off(l);
     $var: int64 t <- llt_parse(m, 0);
+    $if (llt_is_aggregate(m, t)) {
+        $var: int64 whole <- llf_aggregate_operand(f, t);
+        llv_expect_punct(l, 44);
+        $var: int64 to <- llf_pointer_operand(f);
+        llf_alignment(f, llt_align(m, t, off));
+        llf_copy_bytes(f, to, whole, llt_size(m, t, off));
+        $ret;
+    }
     $var: int64 ty <- llt_mach(m, t, off);
     $var: int64 v <- llf_operand(f, t, 0);
     llv_expect_punct(l, 44);
     $var: int64 p <- llf_pointer_operand(f);
-    llf_alignment(f, llt_align(m, t, off));
+    $var: bool under <- llf_alignment(f, llt_align(m, t, off));
     $if (ty == T_BOOL) { v <- em_cast(f, T_U8, T_BOOL, v); ty <- T_U8; }
-    em_emit(f, VO_STORE, ty, p, v, 0);
+    # an under aligned object is written in an aligned one and moved there byte for byte
+    $var: int64 target <- p;
+    $if (under) { target <- llf_object(f, t, off); }
+    em_emit(f, VO_STORE, ty, target, v, 0);
+    $if (under) { llf_copy_bytes(f, p, target, llt_size(m, t, off)); }
 }
 # a stack object of the entry block: a region of 8 byte slots, cleared (the content of a fresh object is undefined in the source)
 $fn: llf_alloca(ptr f) -> int64 {

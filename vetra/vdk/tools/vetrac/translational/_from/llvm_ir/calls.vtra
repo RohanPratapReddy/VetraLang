@@ -226,6 +226,16 @@ $fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
 }
 
 # `call`: the cursor is after the word. out_type receives the result type. Returns the result temporary, or 0 when there is no result.
+# the machine type that a call of this result type gives back: an aggregate is written into an object of the caller instead
+$fn: llf_result_form(ptr m, int64 rett, int64 off) -> int64 { $if (llt_is_aggregate(m, rett)) { $ret T_VOID; } $ret llt_mach(m, rett, off); }
+# the arguments of a call, in order, behind the address of an aggregate result when there is one; returns their count
+$fn: llf_pass(ptr f, int64 object, ptr vals, ptr types, int64 n, int64 off) -> int64 {
+    $var: int64 first <- 0;
+    $if (object != 0) { em_emit(f, VO_ARG, T_PTR, object, 0, 0); first <- 1; }
+    $var: int64 i <- 0;
+    $while (i < n) { em_emit(f, VO_ARG, llt_mach(llf_m(f), rd(types, i * 8), off), rd(vals, i * 8), 0, first + i); i <- i + 1; }
+    $ret first + n;
+}
 # a call through a pointer: the type of the function is what the call itself states
 $fn: llf_indirect(ptr f, int64 rett) -> int64 {
     $var: ptr m <- llf_m(f);
@@ -238,12 +248,14 @@ $fn: llf_indirect(ptr f, int64 rett) -> int64 {
     $var: ptr known <- arena_alloc(cx, MAX_PARAMS * 16);
     $var: ptr copies <- arena_alloc(cx, MAX_PARAMS * 8);
     $var: int64 n <- llf_arguments(f, vals, types, known, copies);
-    $var: int64 rt <- llt_mach(m, rett, off);
-    $var: int64 i <- 0;
-    $while (i < n) { em_emit(f, VO_ARG, llt_mach(m, rd(types, i * 8), off), rd(vals, i * 8), 0, i); i <- i + 1; }
-    $var: int64 d <- em_def(f, VO_CALLI, rt, target, n, 0);
+    $var: int64 rt <- llf_result_form(m, rett, off);
+    $var: int64 object <- 0;
+    $if (llt_is_aggregate(m, rett)) { object <- llf_object(f, rett, off); }
+    $var: int64 passed <- llf_pass(f, object, vals, types, n, off);
+    $var: int64 d <- em_def(f, VO_CALLI, rt, target, passed, 0);
     llm_attributes(m);
     $if (llv_is_punct(l, 91)) { llv_error(l, LE_BUNDLE, "an operand bundle, starting at"); }
+    $if (object != 0) { $ret object; }
     $if (rt == T_VOID) { $ret 0; }
     $ret d;
 }
@@ -285,8 +297,11 @@ $fn: llf_call(ptr f, ptr out_type) -> int64 {
         $var: ptr known <- arena_alloc(cx, MAX_PARAMS * 16);
         $var: ptr copies <- arena_alloc(cx, MAX_PARAMS * 8);
         $var: int64 n <- llf_arguments(f, vals, types, known, copies);
-        $var: int64 rt <- llt_mach(m, rett, off);
-        $if (n != rd(r, 48) || rt != llt_mach(m, rd(r, 32), off)) { trl_report(tl, off, LE_CALL_TYPE, "a call that does not match the definition of", name, len); }
+        $var: int64 rt <- llf_result_form(m, rett, off);
+        $var: bool same <- false;
+        $if (llt_is_aggregate(m, rett)) { same <- llt_same(m, rett, rd(r, 32), 0); }
+        $else { same <- !llt_is_aggregate(m, rd(r, 32)) && rt == llt_mach(m, rd(r, 32), off); }
+        $if (n != rd(r, 48) || !same) { trl_report(tl, off, LE_CALL_TYPE, "a call that does not match the definition of", name, len); }
         $var: int64 i <- 0;
         $while (i < n) {
             $if (llt_mach(m, rd(types, i * 8), off) != llt_mach(m, rd(rd(r, 64) as ptr, i * 8), off)) { trl_report(tl, off, LE_CALL_TYPE, "an argument that does not match the definition of", name, len); }
@@ -296,10 +311,12 @@ $fn: llf_call(ptr f, ptr out_type) -> int64 {
             $if ((here == 0) != (there == 0) || (here != 0 && llt_size(m, here - 1, off) != llt_size(m, there - 1, off))) { trl_report(tl, off, LE_ABI, "a call whose copied arguments differ from the definition of", name, len); }
             i <- i + 1;
         }
-        i <- 0;
-        $while (i < n) { em_emit(f, VO_ARG, llt_mach(m, rd(types, i * 8), off), rd(vals, i * 8), 0, i); i <- i + 1; }
-        $var: int64 d <- em_def(f, VO_CALL, rt, 0, n, rd(r, 24));
+        $var: int64 object <- 0;
+        $if (llt_is_aggregate(m, rett)) { object <- llf_object(f, rett, off); }
+        $var: int64 passed <- llf_pass(f, object, vals, types, n, off);
+        $var: int64 d <- em_def(f, VO_CALL, rt, 0, passed, rd(r, 24));
         $if (rt != T_VOID) { result <- d; }
+        $if (object != 0) { result <- object; }
     }
     llm_attributes(m);
     $if (llv_is_punct(l, 91)) { llv_error(l, LE_BUNDLE, "an operand bundle, starting at"); }

@@ -41,7 +41,6 @@ $fn: llf_refused_operation(ptr f) -> void {
     $if (llv_is_word(l, "indirectbr") || llv_is_word(l, "callbr")) { llv_error(l, TE_UNSUPPORTED, "a computed branch:"); }
     $if (llv_is_word(l, "cmpxchg") || llv_is_word(l, "atomicrmw") || llv_is_word(l, "fence")) { llv_error(l, LE_ATOMIC, "an atomic operation:"); }
     $if (llv_is_word(l, "va_arg")) { llv_error(l, TE_UNSUPPORTED, "a variable argument read:"); }
-    $if (llv_is_word(l, "extractvalue") || llv_is_word(l, "insertvalue")) { llv_error(l, LE_TYPE, "an operation on an aggregate value:"); }
     $if (llv_is_word(l, "extractelement") || llv_is_word(l, "insertelement") || llv_is_word(l, "shufflevector")) { llv_error(l, LE_VECTOR, "a vector operation:"); }
     $if (llv_is_word(l, "addrspacecast")) { llv_error(l, LE_ADDRESS_SPACE, "a conversion between address spaces:"); }
     $if (llv_is_word(l, "frem")) { llv_error(l, TE_UNSUPPORTED, "a floating remainder:"); }
@@ -220,7 +219,15 @@ $fn: llf_terminator(ptr f) -> bool {
     $var: ptr m <- llf_m(f);
     $if (llv_eat_word(l, "ret")) {
         $var: int64 t <- llt_parse(m, 0);
-        $if (llt_mach(m, t, llv_off(l)) != llt_mach(m, rd(f, FS_RET), llv_off(l))) { llv_error(l, LE_INVALID, "a returned value of another type, near"); }
+        $if (llt_is_aggregate(m, t)) {
+            $if (!llt_same(m, t, rd(f, FS_RET), 0)) { llv_error(l, LE_INVALID, "a returned value of another type, near"); }
+            $var: int64 off <- llv_off(l);
+            $var: int64 whole <- llf_aggregate_operand(f, t);
+            llf_copy_bytes(f, rd(f, FS_OUT), whole, llt_size(m, t, off));
+            em_emit(f, VO_RET, T_VOID, 0, 0, 0);
+            $ret true;
+        }
+        $if (llt_is_aggregate(m, rd(f, FS_RET)) || llt_mach(m, t, llv_off(l)) != llt_mach(m, rd(f, FS_RET), llv_off(l))) { llv_error(l, LE_INVALID, "a returned value of another type, near"); }
         $if (t == LY_ID_VOID) { em_emit(f, VO_RET, T_VOID, 0, 0, 0); }
         $else { em_emit(f, VO_RET, llt_mach(m, t, llv_off(l)), llf_operand(f, t, 0), 0, 0); }
         $ret true;
@@ -314,6 +321,8 @@ $fn: llf_instruction(ptr f) -> void {
         v <- llf_element_pointer(f, 0, false); t <- LY_ID_PTR;
     }
     $else $if (llv_eat_word(l, "select")) { v <- llf_select(f, type_out); t <- rd(type_out, 0); }
+    $else $if (llv_eat_word(l, "extractvalue")) { v <- llf_extract(f, type_out); t <- rd(type_out, 0); }
+    $else $if (llv_eat_word(l, "insertvalue")) { v <- llf_insert(f, type_out); t <- rd(type_out, 0); }
     $else $if (llv_is_word(l, "call") || llv_is_word(l, "tail") || llv_is_word(l, "musttail") || llv_is_word(l, "notail")) {
         $if (!llv_eat_word(l, "call")) { llv_advance(l); llv_expect_word(l, "call"); }
         v <- llf_call(f, type_out); t <- rd(type_out, 0);
@@ -387,6 +396,10 @@ $fn: llf_function(ptr m, int64 g) -> void {
     # the parameters; unnamed values are numbered in order of appearance
     $var: int64 numbered <- 0;
     $var: int64 k <- 0;
+    # the address for an aggregate result comes before the parameters
+    $var: int64 hidden <- 0;
+    wr(f, FS_OUT, 0);
+    $if (llt_is_aggregate(m, rd(rec, 32))) { hidden <- 1; wr(f, FS_OUT, em_load_slot(f, T_PTR, 0)); }
     $while (k < rd(rec, 48)) {
         $var: int64 t <- rd(rd(rec, 64) as ptr, k * 8);
         $var: int64 at <- rd(rd(rec, 80) as ptr, k * 8);
@@ -394,7 +407,7 @@ $fn: llf_function(ptr m, int64 g) -> void {
         $var: int64 len <- 0;
         $if (at >= 0) { wr(l, LL_POS, at); name <- llv_text(l); len <- llv_len(l); $if (trl_isdigit(load_u8(name))) { numbered <- numbered + 1; } }
         $else { name <- llf_number_name(cx, numbered); len <- str_len(name); numbered <- numbered + 1; }
-        llf_define_value(f, name, len, rd(rec, 88), t, em_load_slot(f, llt_mach(m, t, rd(rec, 88)), k));
+        llf_define_value(f, name, len, rd(rec, 88), t, em_load_slot(f, llt_mach(m, t, rd(rec, 88)), k + hidden));
         k <- k + 1;
     }
     $var: ptr entry <- llf_number_name(cx, numbered);
