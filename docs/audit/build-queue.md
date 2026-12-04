@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | sealing | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
+| vulnerability | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns |
 
 ## Queued, in order
 Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 2 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 3 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 9 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 1 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 2 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 8 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 11 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -164,7 +164,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 - Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
-### P: vulnerability prevention (third pass ended 2026-12-03; `vulnerability-fixes.md`, findings VF-01 to VF-29)
+### P: vulnerability prevention (running; third pass ended 2026-12-03; `vulnerability-fixes.md`, findings VF-01 to VF-29)
 - Third pass: VF-07, VF-11 (compiler too), VF-21, VF-23 recorded fixed; new VF-24 (naming attributes unsigned, owner), VF-25 and VF-26 (directory replies, fixed in this pass), VF-27 (large frames are not probed against one guard page; compiler and `mvc`), VF-28 (translation scratch folders; translation), VF-29 (open parts of the shared reference rule; compiler, system libraries). Compiler item also: binding the payload of `Ok` on a `Result[void, E]` fails with a malformed module diagnostic. Tests left uncommitted: `tests/vulnerability/{engines/key_ownership,vndi/directory_replies,virt/wasm_parameter_limit}.vtra`. The two refused test runs were not run.
 - Open now: VF-12, VF-20, VF-24, VF-27, VF-28, VF-29 and the open parts of VF-02 to VF-04, VF-10, VF-13, VF-17 to VF-19, VF-21 (page wording).
 - Not checked yet: virtual machine, executor, interpreter, debugger, most libraries, other network clients, kernels beyond `__boot__`, sealing beyond the key tool, curve tools, the rest of the command matrix, cgroup, enclave, sandbox, hypervisor and container configuration code, seed, translation front ends beyond LLVM IR, most engines, lookups, ARM64 and RISC-V instruction selection in full; no fuzzing campaign.
