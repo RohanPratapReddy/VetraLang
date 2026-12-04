@@ -4,6 +4,7 @@ $lang: 6;
 # computed once), then put to strong probable prime rounds with fixed small prime bases, in Montgomery form.
 $import: ../../../vre/vlib/stdlib/crypto/primitives/number;
 $import: ../../../vre/vlib/_base/crypto/hash/bytes;
+$import: ../../../vre/vlib/stdlib/crypto/core/secret;
 
 $const: uint64 SEAL_PRIME_LIMBS <- 4;
 $const: uint64 SEAL_PRIME_TRIAL_BOUND <- 2000;
@@ -208,6 +209,7 @@ $fn:"seal_prime_rounds"(&[uint64] n) -> bool {
     $var: uint64 rounds <- 0;
     $var: uint64 base <- 2;
     $var: uint64 i <- 0;
+    $var: bool prime <- true;
     $var: uint64 borrow <- seal_prime_shift(odd[0:4], n, 1, true);
     $if (borrow != 0) { $ret false; }
     $while ((odd[0] & 1) == 0) {
@@ -220,14 +222,20 @@ $fn:"seal_prime_rounds"(&[uint64] n) -> bool {
         twos += 1;
     }
     seal_modulus_start(&m, n);
-    $while (rounds < SEAL_PRIME_ROUNDS) {
+    $while (prime && rounds < SEAL_PRIME_ROUNDS) {
         $if (seal_prime_small(base)) {
-            $if (!seal_prime_round(&m, odd[0:4], twos, base)) { $ret false; }
+            prime <- seal_prime_round(&m, odd[0:4], twos, base);
             rounds += 1;
         }
         base += 1;
     }
-    $ret true;
+    # the number tested may be one of the primes of a key
+    secure_zero_u64(odd[0:4]);
+    secure_zero_u64(m.n[0:4]);
+    secure_zero_u64(m.one[0:4]);
+    secure_zero_u64(m.square[0:4]);
+    secure_zero_u64(m.minus[0:4]);
+    $ret prime;
 }
 
 $fn:"seal_prime_test"(&[uint64] n) -> bool {
@@ -253,17 +261,18 @@ $fn:"seal_prime_nearest"(&[uint64] out, &[uint64] n) -> int64 {
     $var: SealSieve s;
     $var: Arr[uint64:4] candidate;
     $var: uint64 distance <- 0;
+    $var: int64 st <- SEAL_PRIME_EXHAUSTED;
     seal_sieve_start(&s, n);
-    $while (distance <= SEAL_PRIME_REACH) {
+    $while (st != SEAL_PRIME_OK && distance <= SEAL_PRIME_REACH) {
         $if (seal_prime_candidate(&s, candidate[0:4], n, distance, true)) {
-            bn_copy(out, candidate[0:4]);
-            $ret SEAL_PRIME_OK;
-        }
-        $if (seal_prime_candidate(&s, candidate[0:4], n, distance, false)) {
-            bn_copy(out, candidate[0:4]);
-            $ret SEAL_PRIME_OK;
+            st <- SEAL_PRIME_OK;
+        } $elif (seal_prime_candidate(&s, candidate[0:4], n, distance, false)) {
+            st <- SEAL_PRIME_OK;
         }
         distance += 1;
     }
-    $ret SEAL_PRIME_EXHAUSTED;
+    $if (st == SEAL_PRIME_OK) { bn_copy(out, candidate[0:4]); }
+    secure_zero_u64(candidate[0:4]);
+    secure_zero_u64(s.rest[0:320]);
+    $ret st;
 }

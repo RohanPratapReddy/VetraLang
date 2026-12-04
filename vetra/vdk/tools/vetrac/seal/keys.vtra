@@ -28,11 +28,14 @@ $const: int64 SEAL_KEY_FOREIGN <- 7;
 $const: int64 SEAL_KEY_REFUSED <- 8;
 $const: int64 SEAL_KEY_LOCKED <- 9;
 $const: int64 SEAL_KEY_PASSWORD <- 10;
+$const: int64 SEAL_KEY_EXPOSED <- 11;
 
-$fn:"seal_nibble"(uint8 c) -> uint64 {
-    $if (c >= 48 && c <= 57) { $ret (c - 48) as uint64; }
-    $if (c >= 97 && c <= 102) { $ret (c - 87) as uint64; }
-    $ret 16;
+# the value of a lower case hex character, 16 for any other byte; without a branch, because the digits of a seed are secret
+$const_time $fn:"seal_nibble"(uint8 c) -> uint64 {
+    $var: uint64 x <- c as uint64;
+    $var: uint64 digit <- wrapping_sub(0, (wrapping_sub(x, 58) >&s 63) & (wrapping_sub(47, x) >&s 63));
+    $var: uint64 letter <- wrapping_sub(0, (wrapping_sub(x, 103) >&s 63) & (wrapping_sub(96, x) >&s 63));
+    $ret (wrapping_sub(x, 48) & digit) | (wrapping_sub(x, 87) & letter) | (16 & ((digit | letter) ^ 0xFFFFFFFFFFFFFFFF));
 }
 
 # the value of the line "name=<hex>" must be exactly out.len() bytes
@@ -54,14 +57,38 @@ $fn:"seal_field"(&[uint8] text, str name, &[uint8] out) -> bool {
     at <- at + name.len() + 1;
     $if (at + out.len() * 2 >= text.len()) { $ret false; }
     i <- 0;
+    $var: uint64 bad <- 0;
     $while (i < out.len()) {
         high <- seal_nibble(text[at + i * 2]);
         low <- seal_nibble(text[at + i * 2 + 1]);
-        $if (high > 15 || low > 15) { $ret false; }
-        out[i] <- (high * 16 + low) as uint8;
+        bad |= (high | low) & 16;
+        out[i] <- ((high & 15) * 16 + (low & 15)) as uint8;
         i += 1;
     }
-    $ret text[at + out.len() * 2] == 10;
+    $ret bad == 0 && text[at + out.len() * 2] == 10;
+}
+
+# whether some line of text starts with lead; with whole, whether some line is exactly lead
+$fn:"seal_line"(&[uint8] text, str lead, bool whole) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (at < text.len()) {
+        i <- 0;
+        $while (i < lead.len() && at + i < text.len() && (text[at + i] as uint64) == (lead.byte_at(i) as uint64)) { i += 1; }
+        $if (i == lead.len()) {
+            $if (!whole) { $ret true; }
+            $if (at + i < text.len() && text[at + i] == 10) { $ret true; }
+        }
+        $while (at < text.len() && text[at] != 10) { at += 1; }
+        at += 1;
+    }
+    $ret false;
+}
+
+# the line that names a parameter set of protection
+$fn:"seal_protection_line"(uint64 set) -> str {
+    $if (set == SEAL_LOCK_FIRST) { $ret "protection=argon2id memory_kib=19456 passes=2 lanes=1, xchacha20-poly1305"; }
+    $ret "protection=argon2id memory_kib=47104 passes=1 lanes=1, xchacha20-poly1305";
 }
 
 $fn:"seal_field_line"(&SealRecord r, &[uint8] out, str name, &[uint8] value) {
@@ -141,8 +168,9 @@ $fn:"seal_private_store"(str folder, &[uint8] id, &[uint8] environment, &[uint8]
     } $else {
         $if (rng_os_fill(salt[0:16]) != 0 || rng_os_fill(nonce[0:24]) != 0) { $ret SEAL_KEY_ENTROPY; }
         size <- seal_key_bound(id, environment, salt[0:16], bound[0:160]);
-        $if (!seal_lock_seed(password, salt[0:16], nonce[0:24], bound[0:size], seed, sealed[0:32], tag[0:16], false)) { $ret SEAL_KEY_REFUSED; }
-        seal_record_text(&p, text[0:1024], "protection=argon2id memory_kib=19456 passes=2 lanes=1, xchacha20-poly1305\n");
+        $if (!seal_lock_seed(SEAL_LOCK_STRONG, password, salt[0:16], nonce[0:24], bound[0:size], seed, sealed[0:32], tag[0:16], false)) { $ret SEAL_KEY_REFUSED; }
+        seal_record_text(&p, text[0:1024], seal_protection_line(SEAL_LOCK_STRONG));
+        seal_record_text(&p, text[0:1024], "\n");
         seal_field_line(&p, text[0:1024], "salt", salt[0:16]);
         seal_field_line(&p, text[0:1024], "nonce", nonce[0:24]);
         seal_field_line(&p, text[0:1024], "sealed", sealed[0:32]);
@@ -154,8 +182,9 @@ $fn:"seal_private_store"(str folder, &[uint8] id, &[uint8] environment, &[uint8]
     $ret st;
 }
 
-# reads the private file, checks that it belongs here and gives the seed. locked is set for a protected file: with an empty password the
-# status is then SEAL_KEY_LOCKED, with a wrong one SEAL_KEY_PASSWORD
+# reads the private file, checks that it belongs here and is private to its owner, and gives the seed. locked is set unless the file is
+# plainly an unprotected key (a readable seed and no line of protection), so that a damaged protected file is never taken for an
+# unprotected one. With an empty password a protected key gives SEAL_KEY_LOCKED, with a wrong one SEAL_KEY_PASSWORD
 $fn:"seal_key_open"(str folder, &[uint8] password, &[uint8] seed, &bool locked) -> int64 {
     $var: Arr[uint8:4096] path;
     $var: Arr[uint8:1024] text;
@@ -169,33 +198,45 @@ $fn:"seal_key_open"(str folder, &[uint8] password, &[uint8] seed, &bool locked) 
     $var: Arr[uint8:160] bound;
     $var: uint64 i <- 0;
     $var: uint64 size <- 0;
+    $var: uint64 set <- SEAL_LOCK_NONE;
+    $var: bool exposed <- false;
+    $var: bool marked <- false;
+    $var: bool seeded <- false;
     $var: int64 st <- SEAL_KEY_OK;
     *locked <- false;
     $if (!seal_path(path[0:4096], folder, "install_key.private")) { $ret SEAL_KEY_FILE; }
     $if (!seal_exists_path(path[0:4096])) { $ret SEAL_KEY_ABSENT; }
-    $var: int64 n <- seal_load(path[0:4096], text[0:1024]);
-    $if (n <= 0) { $ret SEAL_KEY_FILE; }
+    $var: int64 n <- seal_load_secret(path[0:4096], text[0:1024], false, &exposed);
+    $if (n <= 0) {
+        # nothing is known about the file
+        *locked <- true;
+        $if (n == -2) { $ret SEAL_KEY_EXPOSED; }
+        $ret SEAL_KEY_FILE;
+    }
     $var: uint64 length <- n as uint64;
-    *locked <- seal_field(text[0:length], "sealed", sealed[0:32]);
+    marked <- seal_line(text[0:length], "protection=", false) || seal_line(text[0:length], "salt=", false)
+        || seal_line(text[0:length], "nonce=", false) || seal_line(text[0:length], "sealed=", false) || seal_line(text[0:length], "tag=", false);
+    seeded <- seal_field(text[0:length], "seed", seed);
+    *locked <- marked || !seeded;
     $if (!seal_field(text[0:length], "environment", stored[0:64])) { st <- SEAL_KEY_DAMAGED; }
-    $if (st == SEAL_KEY_OK) {
-        $if (*locked) {
-            $if (!seal_field(text[0:length], "key_id", id[0:32]) || !seal_field(text[0:length], "salt", salt[0:16])
-                || !seal_field(text[0:length], "nonce", nonce[0:24]) || !seal_field(text[0:length], "tag", tag[0:16])) { st <- SEAL_KEY_DAMAGED; }
-        } $else {
-            $if (!seal_field(text[0:length], "seed", seed)) { st <- SEAL_KEY_DAMAGED; }
-        }
+    $if (st == SEAL_KEY_OK && *locked) {
+        $if (seal_line(text[0:length], seal_protection_line(SEAL_LOCK_FIRST), true)) { set <- SEAL_LOCK_FIRST; }
+        $if (seal_line(text[0:length], seal_protection_line(SEAL_LOCK_STRONG), true)) { set <- SEAL_LOCK_STRONG; }
+        $if (seeded || set == SEAL_LOCK_NONE || !seal_field(text[0:length], "key_id", id[0:32]) || !seal_field(text[0:length], "salt", salt[0:16])
+            || !seal_field(text[0:length], "nonce", nonce[0:24]) || !seal_field(text[0:length], "sealed", sealed[0:32])
+            || !seal_field(text[0:length], "tag", tag[0:16])) { st <- SEAL_KEY_DAMAGED; }
     }
     $if (st == SEAL_KEY_OK && !seal_environment(folder, present[0:64])) { st <- SEAL_KEY_FILE; }
     $if (st == SEAL_KEY_OK) {
         $while (i < 64) { $if (stored[i] != present[i]) { st <- SEAL_KEY_ELSEWHERE; } i += 1; }
     }
+    $if (st == SEAL_KEY_OK && exposed) { st <- SEAL_KEY_EXPOSED; }
     $if (st == SEAL_KEY_OK && *locked) {
         $if (password.len() == 0) {
             st <- SEAL_KEY_LOCKED;
         } $else {
             size <- seal_key_bound(id[0:32], stored[0:64], salt[0:16], bound[0:160]);
-            $if (!seal_lock_seed(password, salt[0:16], nonce[0:24], bound[0:size], seed, sealed[0:32], tag[0:16], true)) { st <- SEAL_KEY_PASSWORD; }
+            $if (!seal_lock_seed(set, password, salt[0:16], nonce[0:24], bound[0:size], seed, sealed[0:32], tag[0:16], true)) { st <- SEAL_KEY_PASSWORD; }
         }
     }
     $if (st != SEAL_KEY_OK) { secure_zero_u8(seed); }
@@ -333,7 +374,10 @@ $fn:"seal_key_create_protected"(str root, str folder, str version, &[uint8] inde
     $var: SealRecord r;
     $var: int64 st <- SEAL_KEY_OK;
     $if (!seal_record_build(root, version, index, record[0:8192], &r)) { $ret SEAL_KEY_FILE; }
-    $if (rng_os_fill(random[0:64]) != 0) { $ret SEAL_KEY_ENTROPY; }
+    $if (rng_os_fill(random[0:64]) != 0) {
+        secure_zero_u8(random[0:64]);
+        $ret SEAL_KEY_ENTROPY;
+    }
     $if (seal_recipe_seed(record[0:r.used], random[0:64], first[0:32], second[0:32], seed[0:32]) != SEAL_RECIPE_OK) { st <- SEAL_KEY_REFUSED; }
     $if (st == SEAL_KEY_OK && pq_mldsa_keygen(SEAL_LEVEL, seed[0:32], public_key[0:2592], secret_key[0:4896]) != 0) { st <- SEAL_KEY_REFUSED; }
     $if (st == SEAL_KEY_OK && !seal_key_id(public_key[0:2592], id)) { st <- SEAL_KEY_REFUSED; }

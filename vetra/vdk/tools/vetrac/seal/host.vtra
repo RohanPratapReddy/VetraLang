@@ -1,6 +1,7 @@
 $lang: 6;
 # host.vtra : files, clock, time zone and the marks of the environment an installation key belongs to (Linux system calls).
 $import: ../../../vre/vlib/stdlib/crypto/primitives/hash;
+$import: ../../../vre/vlib/stdlib/crypto/core/secret;
 $import: ./recipe;
 
 $const: uint64 SEAL_PATH_CEILING <- 4096;
@@ -48,6 +49,45 @@ $fn:"seal_load"(&[uint8] path, &[uint8] out) -> int64 {
     }
     seal_close(fd);
     $if (n < 0 || used == out.len()) { $ret -1; }
+    $ret used as int64;
+}
+
+# reads a file that holds a secret. The name must be a regular file, not a link; kind and permissions are taken from the open file, so
+# they belong to the bytes read. exposed is set when group or others have any permission, or when the owner is neither the effective user
+# nor, with root_too, root. The length; -1 when it is absent, unreadable or longer than out.len() - 1; -2 for a link or another kind of
+# file. out is wiped whenever no length is returned
+$fn:"seal_load_secret"(&[uint8] path, &[uint8] out, bool root_too, &bool exposed) -> int64 {
+    $var: Arr[uint8:144] state;
+    $var: uint64 used <- 0;
+    $var: int64 n <- 0;
+    *exposed <- false;
+    # read only, no link, no waiting on a pipe, not inherited
+    $var: int64 fd <- $sys_call(2, path.ptr, 2048 | 131072 | 524288, 0);
+    $if (fd == -40) { $ret -2; }
+    $if (fd < 0) { $ret -1; }
+    $if ($sys_call(5, fd, (&state) as ptr, 0) != 0) {
+        seal_close(fd);
+        $ret -1;
+    }
+    $var: uint64 mode <- seal_little(state[0:144], 24, 4);
+    $var: uint64 owner <- seal_little(state[0:144], 28, 4);
+    $var: int64 self <- $sys_call(107, 0, 0, 0);
+    $if ((mode & 0xF000) != 0x8000) {
+        seal_close(fd);
+        $ret -2;
+    }
+    *exposed <- (mode & 63) != 0 || (owner != self as uint64 && !(root_too && owner == 0));
+    $while (used < out.len()) {
+        n <- $sys_call(0, fd, out.ptr + used, out.len() - used);
+        $if (n == -4) { $continue; }
+        $if (n <= 0) { $break; }
+        used += n as uint64;
+    }
+    seal_close(fd);
+    $if (n < 0 || used == out.len()) {
+        secure_zero_u8(out);
+        $ret -1;
+    }
     $ret used as int64;
 }
 

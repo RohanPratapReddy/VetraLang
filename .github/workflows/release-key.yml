@@ -121,6 +121,12 @@ jobs:
           expect 0 "$tool" verify library.vtra --public=shared.public
           expect 0 "$tool" unprotect --root="$work/one" --password-file=password
 
+          # a private key file that others can read is not used and not replaced
+          chmod 644 $folder/install_key.private
+          expect 11 "$tool" sign library.vtra --root="$work/one"
+          expect 11 "$tool" init --root="$work/one"
+          chmod 600 $folder/install_key.private
+
           # a copy of an installation never signs with the key it was copied with
           cp -a one two
           expect 2 "$tool" status --root="$work/two"

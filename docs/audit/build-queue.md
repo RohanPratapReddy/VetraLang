@@ -88,10 +88,11 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
-### K: installation key limits (running; pass ended 2026-12-03, ac8eae127 3a931da44 8e769fdd3; `installation-key.md`)
+### K: installation key limits (second pass ended 2026-12-04, partly open; `installation-key.md`)
+- Done in the second pass: password commands work in both profiles; new protection uses Argon2id 46 MiB, 1 pass (keys protected earlier stay readable); VF-20 fixed.
 - `vetra` does not forward the key words: the change in `vdk/tools/vcmd` was denied by the permission check; waits for the owner.
-- Password commands trap in development builds until `argon2_gb` wraps (system libraries); parameters (19 MiB, 2 passes) can rise only with a faster Argon2.
-- Hybrid suite 2 is not wired into `vetrac/encrypt` writer, parser, trust store or commands; hybrid certificates undefined.
+- Hybrid suite 2 is not wired into `vetrac/encrypt` writer, parser, trust store or commands (waits for the owner); hybrid certificates undefined.
+- Stronger Argon2 parameters wait for faster generated code.
 - Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 

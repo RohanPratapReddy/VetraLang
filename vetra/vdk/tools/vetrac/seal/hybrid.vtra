@@ -86,11 +86,17 @@ $fn:"seal_hybrid_message"(uint64 role, &[uint8] record, &[uint8] manifest, &[uin
     $ret at;
 }
 
-# whether record is a well formed hybrid record whose two signatures both verify. It does not decide whether the signer is trusted
+# whether record is a well formed hybrid record whose two signatures both verify; for a role other than the publisher, publisher must be
+# a publisher record whose signatures verify over the same manifest. It does not decide whether either signer is trusted
 $fn:"seal_hybrid_verify"(&[uint8] record, &[uint8] manifest, &[uint8] publisher, &[uint8] work) -> bool {
     $var: Arr[uint8:32] context;
     $var: uint64 i <- 0;
     $if (record.len() != SEAL_HYBRID_RECORD) { $ret false; }
+    $if (record[2] as uint64 != SEAL_ROLE_PUBLISHER) {
+        $if (publisher.len() != SEAL_HYBRID_RECORD) { $ret false; }
+        $if (publisher[2] as uint64 != SEAL_ROLE_PUBLISHER) { $ret false; }
+        $if (!seal_hybrid_verify(publisher, manifest, publisher[0:0], work)) { $ret false; }
+    }
     # length, algorithm, no certificate, reserved and padding bytes zero
     $if ((record[0] as uint64) + (record[1] as uint64) * 256 != SEAL_HYBRID_RECORD) { $ret false; }
     $if (record[3] as uint64 != SEAL_HYBRID_ALGORITHM) { $ret false; }

@@ -72,9 +72,11 @@ $fn:"seal_record_number"(&SealRecord r, &[uint8] out, uint64 value, uint64 width
     $ret;
 }
 
-$fn:"seal_hex_digit"(uint64 v) -> uint8 {
-    $if (v < 10) { $ret (48 + v) as uint8; }
-    $ret (87 + v) as uint8;
+# the character of a value below 16, without a branch: digits of a seed are secret
+$const_time $fn:"seal_hex_digit"(uint64 v) -> uint8 {
+    $var: uint64 d <- v & 15;
+    $var: uint64 letter <- wrapping_sub(9, d) >&s 63;
+    $ret (48 + d + letter * 39) as uint8;
 }
 
 $fn:"seal_record_hex"(&SealRecord r, &[uint8] out, &[uint8] bytes) {
@@ -163,10 +165,10 @@ $fn:"seal_recipe_prime"(&[uint8] half, &[uint8] out) -> int64 {
     $var: int64 st <- bn_from_be(n[0:4], half);
     $if (st != 0) { $ret SEAL_RECIPE_INPUT; }
     st <- seal_prime_nearest(p[0:4], n[0:4]);
-    $if (st != 0) { $ret SEAL_RECIPE_PRIME; }
-    bn_to_be(out, p[0:4]);
+    $if (st == 0) { bn_to_be(out, p[0:4]); }
     secure_zero_u64(n[0:4]);
     secure_zero_u64(p[0:4]);
+    $if (st != 0) { $ret SEAL_RECIPE_PRIME; }
     $ret SEAL_RECIPE_OK;
 }
 

@@ -24,20 +24,17 @@ $fn:"seal_ask_line"(&[uint8] data, uint64 n, &[uint8] out) -> int64 {
     $ret i as int64;
 }
 
-# the password in a file whose permissions give nothing to group and others
+# the password in a regular file (not a link) of the user or of root on which group and others have no permission
 $fn:"seal_ask_file"(str file, &[uint8] out) -> int64 {
     $var: Arr[uint8:4096] path;
-    $var: Arr[uint8:144] state;
     $var: Arr[uint8:512] data;
+    $var: bool exposed <- false;
+    $var: int64 length <- SEAL_ASK_NONE;
     $if (!seal_path(path[0:4096], file, "")) { $ret SEAL_ASK_NONE; }
-    $if ($sys_call(4, (&path) as ptr, (&state) as ptr, 0, 0, 0) != 0) { $ret SEAL_ASK_NONE; }
-    # a regular file (type 8) with no group or other permission
-    $var: uint64 mode <- seal_little(state[0:144], 24, 4);
-    $if ((mode & 0xF000) != 0x8000 || (mode & 63) != 0) { $ret SEAL_ASK_NONE; }
-    $var: int64 n <- seal_load(path[0:4096], data[0:512]);
-    $if (n <= 0) { $ret SEAL_ASK_NONE; }
-    $var: int64 length <- seal_ask_line(data[0:512], n as uint64, out);
+    $var: int64 n <- seal_load_secret(path[0:4096], data[0:512], true, &exposed);
+    $if (n > 0 && !exposed) { length <- seal_ask_line(data[0:512], n as uint64, out); }
     secure_zero_u8(data[0:512]);
+    $if (length == SEAL_ASK_NONE) { secure_zero_u8(out); }
     $ret length;
 }
 
@@ -69,6 +66,7 @@ $fn:"seal_ask_terminal"(str prompt, &[uint8] out) -> int64 {
     }
     secure_zero_u8(data[0:512]);
     seal_close(fd);
+    $if (length == SEAL_ASK_NONE) { secure_zero_u8(out); }
     $ret length;
 }
 
@@ -98,6 +96,9 @@ $fn:"seal_ask_new"(str file, &[uint8] out) -> int64 {
             secure_zero_u8(again[0:256]);
         }
     }
-    $if (length < SEAL_LOCK_SHORTEST as int64) { $ret SEAL_ASK_NONE; }
+    $if (length < SEAL_LOCK_SHORTEST as int64) {
+        secure_zero_u8(out);
+        $ret SEAL_ASK_NONE;
+    }
     $ret length;
 }

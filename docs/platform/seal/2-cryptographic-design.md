@@ -87,7 +87,7 @@ Suite `2` is suite 1 with one difference: signature id `2`, **Ed25519 and ML-DSA
 | countersignature message | `M = "vetra-seal/v2/cosig\0" \|\| role \|\| ed_public \|\| pq_public \|\| manifest \|\| publisher_ed_signature \|\| publisher_pq_signature` (the keys of the countersigner) |
 | Ed25519 | pure, over `M`; strict: canonical `S`, no small order `A` or `R` |
 | ML-DSA | pure ML-DSA-87 over `M` with context `vetra-seal/v2/hybrid`, hedged |
-| acceptance | **both** signatures verify; there is no mode that accepts one of them |
+| acceptance | **both** signatures verify; there is no mode that accepts one of them. A countersignature is accepted only when the publisher record it names also verifies over the same manifest; the verifier checks this itself |
 | release | a signer releases a record only after it verifies |
 
 **Suite 1 is not weakened.** A suite 1 container is verified exactly as before. A suite 2 signature cannot be moved into a suite 1 container: the Ed25519 message has another tag and covers a manifest that names suite 2. A verifier that does not implement suite 2 rejects it and never falls back to the Ed25519 half. The Ed25519 key of an installation seed is never published or trusted as a suite 1 key.

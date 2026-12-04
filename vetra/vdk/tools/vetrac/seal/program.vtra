@@ -12,9 +12,10 @@ $lang: 6;
 #                     check a signature against a public key you obtained from its owner; compare the printed identifier with theirs
 # Options: --root=DIR (the installation, default /opt/vetra), --keys=DIR (default ROOT/vetra/vdk/tools/vetrac/seal/key),
 #          --download-index=32 hex digits (default: random)
-#          --password-file=FILE (unattended use: the password is its first line; group and others must have no permission on it)
+#          --password-file=FILE (unattended use: the password is its first line; a plain file, not a link, of the user or root, on which
+#          group and others have no permission)
 # Exit status: 0 done, 1 absent, 2 made elsewhere or wrong usage, 3 damaged, 4 file, 6 no entropy, 7 another signer, 8 refused,
-#              9 password needed, 10 wrong password.
+#              9 password needed, 10 wrong password, 11 private key file not private to its owner.
 $import: ../../../vre/vlib/stdlib/crypto/primitives/number;
 $import: ./recipe;
 $import: ./host;
@@ -73,6 +74,7 @@ $fn: explain(int64 st) -> int64 {
     $if (st == SEAL_KEY_REFUSED) { say(2, "vetra_key: refused: the signature does not verify or the key cannot be made\n"); }
     $if (st == SEAL_KEY_LOCKED) { say(2, "vetra_key: the key is protected: type its password at a terminal or give --password-file=FILE\n"); }
     $if (st == SEAL_KEY_PASSWORD) { say(2, "vetra_key: wrong password, or the protected key file was changed\n"); }
+    $if (st == SEAL_KEY_EXPOSED) { say(2, "vetra_key: refused: the private key file must be a plain file of yours that group and others cannot access (chmod 600), or renew it\n"); }
     $ret st;
 }
 
@@ -122,24 +124,28 @@ $fn: ensure(str root, str folder, &[uint8] index, bool force, str password_file,
     $if (st == SEAL_KEY_OK && !force) { $ret SEAL_KEY_OK; }
     $if (st == SEAL_KEY_LOCKED && !force) {
         length <- seal_ask_password(password_file, password[0:256]);
-        $if (length <= 0) { $ret SEAL_KEY_LOCKED; }
-        st <- seal_key_open(folder, password[0:length as uint64], seed, &locked);
+        $if (length > 0) { st <- seal_key_open(folder, password[0:length as uint64], seed, &locked); }
         secure_zero_u8(password[0:256]);
         $ret st;
     }
     $if (st == SEAL_KEY_FILE) { $ret st; }
     $if (st == SEAL_KEY_ELSEWHERE) { say(2, "vetra_key: the key here was made elsewhere and is replaced\n"); }
-    $if (st == SEAL_KEY_DAMAGED && !force) { $ret st; }
+    $if ((st == SEAL_KEY_DAMAGED || st == SEAL_KEY_EXPOSED) && !force) { $ret st; }
     length <- 0;
+    st <- SEAL_KEY_OK;
+    # a key that is not plainly unprotected is only replaced by a protected one
     $if (locked) {
         length <- seal_ask_new(password_file, password[0:256]);
         $if (length <= 0) {
-            say(2, "vetra_key: the key here is protected; its successor needs a password of at least 8 characters\n");
-            $ret SEAL_KEY_LOCKED;
+            say(2, "vetra_key: the key here is or may be protected; its successor needs a password of at least 8 characters\n");
+            st <- SEAL_KEY_LOCKED;
+            length <- 0;
         }
     }
-    $if (!seal_key_retire(folder)) { $ret SEAL_KEY_FILE; }
-    st <- seal_key_create_protected(root, folder, version_of(root, label[0:64]), index, password[0:length as uint64], id[0:32]);
+    $if (st == SEAL_KEY_OK && !seal_key_retire(folder)) { st <- SEAL_KEY_FILE; }
+    $if (st == SEAL_KEY_OK) {
+        st <- seal_key_create_protected(root, folder, version_of(root, label[0:64]), index, password[0:length as uint64], id[0:32]);
+    }
     $if (st == SEAL_KEY_OK) {
         say_id("new key ", id[0:32]);
         st <- seal_key_open(folder, password[0:length as uint64], seed, &locked);
@@ -165,14 +171,18 @@ $fn: change_protection(str folder, bool protect, str password_file) -> int64 {
         length <- seal_ask_new(password_file, password[0:256]);
         $if (length <= 0) {
             say(2, "vetra_key: no password of at least 8 characters was given\n");
-            $ret 2;
+            st <- 2;
+        } $else {
+            st <- seal_key_protect(folder, password[0:0], password[0:length as uint64]);
         }
-        st <- seal_key_protect(folder, password[0:0], password[0:length as uint64]);
     } $else {
         $if (!locked) { $ret 0; }
         length <- seal_ask_password(password_file, password[0:256]);
-        $if (length <= 0) { $ret SEAL_KEY_LOCKED; }
-        st <- seal_key_protect(folder, password[0:length as uint64], password[0:0]);
+        $if (length <= 0) {
+            st <- SEAL_KEY_LOCKED;
+        } $else {
+            st <- seal_key_protect(folder, password[0:length as uint64], password[0:0]);
+        }
     }
     secure_zero_u8(password[0:256]);
     $ret st;

@@ -26,15 +26,24 @@ Default folder: `<root>/vetra/vdk/tools/vetrac/seal/key` (`--root`, default `/op
 | `retired_<id>.public` | 0644 | public keys replaced earlier |
 | `FILE.vetra_signature` | 0644 | identifier, SHA-512 of the file, ML-DSA-87 signature over a label and that digest, context `vetra-seal/v1/file` |
 
-`vetra_key init`, `status`, `renew`, `strip`, `public`, `protect`, `unprotect`, `sign FILE`, `verify FILE --public=KEYFILE [--signature=SIGFILE]`. Exit status: 0 done, 1 absent, 2 made elsewhere or wrong usage, 3 damaged, 4 file, 6 no entropy, 7 another signer, 8 refused, 9 password needed, 10 wrong password.
+`vetra_key init`, `status`, `renew`, `strip`, `public`, `protect`, `unprotect`, `sign FILE`, `verify FILE --public=KEYFILE [--signature=SIGFILE]`. Exit status: 0 done, 1 absent, 2 made elsewhere or wrong usage, 3 damaged, 4 file, 6 no entropy, 7 another signer, 8 refused, 9 password needed, 10 wrong password, 11 private key file not private to its owner.
+
+The private key file is used only when it is a regular file (not a link) owned by the effective user with no permission for group and others; owner and mode are read from the open file. Otherwise `sign`, `init`, `status` and `protect` refuse (11) and nothing is replaced: restore the mode, or `renew` or `strip`. A copy that is also in another environment is replaced as usual.
 
 ## 2.1 Password on the private key
 
-`protect` stores the seed encrypted: Argon2id (19 MiB, 2 passes, 1 lane, the floor of the library's policy) and XChaCha20-Poly1305, bound to the key identifier, the environment digest and the salt. The parameters are fixed in the program. Before every derivation the library's Argon2id is run on the vector of RFC 9106 section 5.3; a different result means nothing is derived.
+`protect` stores the seed encrypted: Argon2id and XChaCha20-Poly1305, bound to the key identifier, the environment digest and the salt. The file names one of the parameter sets fixed in the program; any other value is refused.
 
-`sign` asks for the password at the controlling terminal without echo. Unattended use: `--password-file=FILE`, a regular file on which group and others have no permission; its first line is the password (8 to 256 bytes). A password is never read from the command line or the environment. `status`, `public` and `verify` need none. A protected key that is replaced (copy, `renew`) gets a protected successor: without a new password nothing is removed or made. `strip` removes the key and its protection. A forgotten password cannot be recovered: `renew` then needs a new password and makes a new key.
+| Set | Memory | Passes | Lanes | One derivation here | Use |
+| :--- | --: | --: | --: | --: | :--- |
+| strong | 46 MiB (47104 KiB) | 1 | 1 | about 3.0 s | every new protection |
+| first | 19 MiB (19456 KiB) | 2 | 1 | about 2.5 s | keys protected earlier stay readable; `unprotect` then `protect` moves them |
 
-One derivation takes about 5 seconds here in the release profile.
+Measured with a release build on this host under load: 46 MiB with 2 passes takes 5.6 s, 64 MiB with 2 passes 8.1 s, 64 MiB with 3 passes and 4 lanes (run one after another) 11.7 s; those were judged too slow for every signature. Before every derivation the library's Argon2id is run on the vector of RFC 9106 section 5.3; a different result means nothing is derived.
+
+`sign` asks for the password at the controlling terminal without echo. Unattended use: `--password-file=FILE`, a regular file (not a link) of the user or of root on which group and others have no permission; kind, owner and mode are read from the open file; its first line is the password (8 to 256 bytes). A password is never read from the command line or the environment. `status`, `public` and `verify` need none. A protected key that is replaced (copy, `renew`) gets a protected successor: without a new password nothing is removed or made. The same holds for `renew` of any private file that is not plainly an unprotected key, such as a damaged one. `strip` removes the key and its protection. A forgotten password cannot be recovered: `renew` then needs a new password and makes a new key.
+
+Password commands work in both build profiles.
 
 `verify` trusts the public key file it is given: obtain it from its owner and compare the printed identifier with theirs.
 
@@ -81,7 +90,7 @@ Install a release, then `K=/opt/vetra/bin/vetra_key`.
 
 ## 5. Verification (this host)
 
-Public key identical to OpenSSL 3.5 for the same seed; OpenSSL accepts `vetra_key` signatures and `vetra_key` accepts OpenSSL signatures; changed files and other signers are refused; a copied installation gets a new key while the original keeps its own; `strip` leaves no private key. Primes and seeds equal the known answers; making a key takes about half a second (release). `keys_test`, `recipe_test` and `clone_marks_test` pass; Argon2d, Argon2i and Argon2id give the RFC 9106 tags (release); passwords typed at a pseudo terminal work, and Ctrl-C, a mismatch, no terminal and a readable password file are refused. `hybrid_test` passes in both profiles; its Ed25519 half and signer identifier equal values computed with OpenSSL. Not run: any container, a virtual machine move, WSL, the workflows on GitHub.
+Public key identical to OpenSSL 3.5 for the same seed; OpenSSL accepts `vetra_key` signatures and `vetra_key` accepts OpenSSL signatures; changed files and other signers are refused; a copied installation gets a new key while the original keeps its own; `strip` leaves no private key. Primes and seeds equal the known answers; making a key takes about half a second (release). `recipe_test`, `keys_test`, `clone_marks_test`, `lock_test`, `key_file_test` and `hybrid_test` pass in both build profiles; Argon2d, Argon2i and Argon2id give the RFC 9106 tags; the Ed25519 half and signer identifier of `hybrid_test` equal values computed with OpenSSL. A key protected by the previous build is signed with by this one. A linked password file, a readable private key file and `renew` of a damaged protected key without a password are refused. Passwords typed at a pseudo terminal were tried with the previous build: they work, and Ctrl-C and a mismatch are refused. The hex digits of a seed are converted by functions the compiler checks as constant time; the generated machine code was not inspected, and the library's signature code was not reviewed for timing. Not run: any container, a virtual machine move, WSL, the workflows on GitHub.
 
 ## 6. Hybrid signatures (suite 2)
 
@@ -90,7 +99,6 @@ Format: [`../platform/seal/2-cryptographic-design.md`](../platform/seal/2-crypto
 ## 7. Open
 
 1. `vetra` (`vcmd`) does not forward the key words to `vetra_key`. The attempt to add it was refused by the session's permission check and was not retried; it needs the owner's approval.
-2. Password protection traps in **development builds**: `argon2_gb` (`stdlib/crypto/primitives/hash/argon_kdf.vtra`) adds and multiplies with checked arithmetic and needs wrapping operations (system libraries). `lock_test` passes in release only. The workflows build release.
-3. Argon2 is slow here, so the parameters are at the policy floor; raise them when the library is faster.
-4. Sealing does not use the installation key yet (section 6); no operating system key store is used.
-5. A zone file that lists no transition up to now gives the offset of its last listed one; the rule text at its end is not read. This only affects the record.
+2. Argon2 is still slow in this compiler, which limits the parameters (section 2.1).
+3. Sealing does not use the installation key yet: wiring suite 2 into `vetrac/encrypt` waits for the owner (section 6). No operating system key store is used.
+4. A zone file that lists no transition up to now gives the offset of its last listed one; the rule text at its end is not read. This only affects the record.
