@@ -5,6 +5,8 @@ $lang: 6;
 #         in this process (fork_per_conn 0: sequential, state shared) or in a child process (fork_per_conn 1: a slow client never blocks the others; middleware state is then per connection process).
 #         At the stop request the state moves to draining, the loop waits for the children up to drain_timeout_ms and the state becomes stopped. Result 0, ERR_BACKEND_DRAIN_TIMEOUT when children outlived the drain.
 #         More than max_conns concurrent connection processes are answered 503 (ERR_BACKEND_OVERLOADED) and counted in s.rejected.
+#         Standard output and error are flushed before each fork, so a child holds none of the parent's pending bytes. A child flushes what it wrote and ends with the raw system call (status 120 when the
+#         flush fails): no end of process hook runs in it, neither the parent's nor one the handler registered there. Buffered streams the handler keeps itself are for the handler to close.
 #   bke_serve_connection(&BkeServer s, &NetSocket c, &BkeStack stack, $fn(&BkeCtx) -> int64 handler) -> int64
 #         the keep-alive loop of one accepted connection: reads the head with the header deadline (slowloris: 408 and close when the head is not complete in header_timeout_ms from its first byte; an idle connection
 #         is closed after idle_timeout_ms without a byte), applies the Host policy (allowed_hosts, 421), the limits (431, 413 before reading the body, 100-continue after the check), reads the body at least at
@@ -13,6 +15,7 @@ $lang: 6;
 #   One server per process: the buffers of the connection loop are module level.
 $import: ../../../net/transport;
 $import: ../../../../_base/os/services;
+$import: ../../../../_base/stdio/direct/console;
 $import: ../errors;
 $import: ../core;
 $import: ../message;
@@ -333,7 +336,15 @@ $fn:"bke_reap"(&BkeServer s, bool block) {
     $ret;
 }
 
-$fn:"bke_serve"(&BkeServer s, &BkeStack stack, $fn(&BkeCtx) -> int64 handler, uint64 max_conns) -> int64 {
+# the end of a connection process: its own output is written; the raw call leaves the hooks inherited from the parent alone
+$fn:"bke_end_connection_process"() {
+    $var: int64 code <- 0;
+    $if (io_flush_all() < 0) { code <- 120; }
+    os_sys_exit(code);
+    $ret;
+}
+
+$fn:"bke_serve"(&BkeServer s,&BkeStack stack, $fn(&BkeCtx) -> int64 handler, uint64 max_conns) -> int64 {
     $var: NetSocket cs;
     $var: Arr[uint8:16] pf;
     $var: int64 r <- 0;
@@ -377,11 +388,13 @@ $fn:"bke_serve"(&BkeServer s, &BkeStack stack, $fn(&BkeCtx) -> int64 handler, ui
                     net_socket_close(&cs);
                     $continue;
                 }
+                # a flush that fails here leaves the bytes with the parent, which reports it at its own end
+                io_flush_all();
                 pid <- os_sys_fork();
                 $if (pid == 0) {
                     net_socket_close(&s.lsock);
                     bke_serve_connection(s, &cs, stack, handler);
-                    os_sys_exit(0);
+                    bke_end_connection_process();
                 }
                 $if (pid > 0) { s.children += 1; }
                 net_socket_close(&cs);
