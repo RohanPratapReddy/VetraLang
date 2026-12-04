@@ -19,10 +19,10 @@ $fn:"bounded_ring_new"(&uint8 ring, uint64 capacity) -> int64 {
         $ret SSYNC_E_UNALIGNED;
     }
     atomic_store_u64(ring, 0);
-    atomic_store_u64(ring + 64, 0);
-    atomic_store_u64(ring + 128, capacity - 1);
+    atomic_store_u64(atomic_at(ring, 64), 0);
+    atomic_store_u64(atomic_at(ring, 128), capacity - 1);
     $while (i < capacity) {
-        atomic_store_u64(ring + RING_HEADER + i * 16, i);
+        atomic_store_u64(atomic_at(ring, RING_HEADER + i * 16), i);
         i <- i + 1;
     }
     $ret SSYNC_OK;
@@ -30,7 +30,7 @@ $fn:"bounded_ring_new"(&uint8 ring, uint64 capacity) -> int64 {
 
 # bounded_ring_try_push -> ring_status code: ok, ring_full, bound_exceeded (at most RING_RETRY_MAX claim attempts)
 $fn:"bounded_ring_try_push"(&uint8 ring, uint64 value) -> int64 {
-    $var: uint64 mask <- atomic_load_relaxed_u64(ring + 128);
+    $var: uint64 mask <- atomic_load_relaxed_u64(atomic_at(ring, 128));
     $var: uint64 pos <- atomic_load_relaxed_u64(ring);
     $var: uint64 tries <- 0;
     $var: &uint8 cell <- ring;
@@ -38,13 +38,13 @@ $fn:"bounded_ring_try_push"(&uint8 ring, uint64 value) -> int64 {
     $var: int64 dif <- 0;
     $var: uint64 old <- 0;
     $while (tries < RING_RETRY_MAX) {
-        cell <- ring + RING_HEADER + (pos & mask) * 16;
+        cell <- atomic_at(ring, RING_HEADER + (pos & mask) * 16);
         seq <- atomic_load_acquire_u64(cell);
         dif <- (seq - pos) as int64;
         $if (dif == 0) {
             old <- atomic_compare_exchange_u64(ring, pos, pos + 1);
             $if (old == pos) {
-                atomic_store_relaxed_u64(cell + 8, value);
+                atomic_store_relaxed_u64(atomic_at(cell, 8), value);
                 atomic_store_release_u64(cell, pos + 1);
                 $ret ring_status::ok as int64;
             }
@@ -62,21 +62,21 @@ $fn:"bounded_ring_try_push"(&uint8 ring, uint64 value) -> int64 {
 
 # bounded_ring_try_pop(ring, &value) -> ring_status code: ok, ring_empty, slot_not_ready (a producer claimed the cell and has not published), bound_exceeded
 $fn:"bounded_ring_try_pop"(&uint8 ring, &uint64 value) -> int64 {
-    $var: uint64 mask <- atomic_load_relaxed_u64(ring + 128);
-    $var: uint64 pos <- atomic_load_relaxed_u64(ring + 64);
+    $var: uint64 mask <- atomic_load_relaxed_u64(atomic_at(ring, 128));
+    $var: uint64 pos <- atomic_load_relaxed_u64(atomic_at(ring, 64));
     $var: uint64 tries <- 0;
     $var: &uint8 cell <- ring;
     $var: uint64 seq <- 0;
     $var: int64 dif <- 0;
     $var: uint64 old <- 0;
     $while (tries < RING_RETRY_MAX) {
-        cell <- ring + RING_HEADER + (pos & mask) * 16;
+        cell <- atomic_at(ring, RING_HEADER + (pos & mask) * 16);
         seq <- atomic_load_acquire_u64(cell);
         dif <- (seq - (pos + 1)) as int64;
         $if (dif == 0) {
-            old <- atomic_compare_exchange_u64(ring + 64, pos, pos + 1);
+            old <- atomic_compare_exchange_u64(atomic_at(ring, 64), pos, pos + 1);
             $if (old == pos) {
-                *value <- atomic_load_relaxed_u64(cell + 8);
+                *value <- atomic_load_relaxed_u64(atomic_at(cell, 8));
                 atomic_store_release_u64(cell, pos + mask + 1);
                 $ret ring_status::ok as int64;
             }
@@ -88,7 +88,7 @@ $fn:"bounded_ring_try_pop"(&uint8 ring, &uint64 value) -> int64 {
                 }
                 $ret ring_status::ring_empty as int64;
             }
-            pos <- atomic_load_relaxed_u64(ring + 64);
+            pos <- atomic_load_relaxed_u64(atomic_at(ring, 64));
         }
         tries <- tries + 1;
     }
@@ -96,7 +96,7 @@ $fn:"bounded_ring_try_pop"(&uint8 ring, &uint64 value) -> int64 {
 }
 
 $fn:"bounded_ring_depth_hint"(&uint8 ring) -> uint64 {
-    $var: uint64 head <- atomic_load_u64(ring + 64);
+    $var: uint64 head <- atomic_load_u64(atomic_at(ring, 64));
     $var: uint64 tail <- atomic_load_u64(ring);
     $if (tail < head) {
         $ret 0;
@@ -110,29 +110,29 @@ $fn:"spsc_ring_new"(&uint8 ring, uint64 capacity) -> int64 {
         $ret SSYNC_E_UNALIGNED;
     }
     atomic_store_u64(ring, 0);
-    atomic_store_u64(ring + 64, 0);
-    atomic_store_u64(ring + 128, capacity - 1);
+    atomic_store_u64(atomic_at(ring, 64), 0);
+    atomic_store_u64(atomic_at(ring, 128), capacity - 1);
     $ret SSYNC_OK;
 }
 $fn:"spsc_ring_push"(&uint8 ring, uint64 value) -> int64 {
-    $var: uint64 mask <- atomic_load_relaxed_u64(ring + 128);
-    $var: uint64 tail <- atomic_load_relaxed_u64(ring + 64);
+    $var: uint64 mask <- atomic_load_relaxed_u64(atomic_at(ring, 128));
+    $var: uint64 tail <- atomic_load_relaxed_u64(atomic_at(ring, 64));
     $var: uint64 head <- atomic_load_acquire_u64(ring);
     $if (tail - head > mask) {
         $ret ring_status::ring_full as int64;
     }
-    atomic_store_relaxed_u64(ring + RING_HEADER + (tail & mask) * 8, value);
-    atomic_store_release_u64(ring + 64, tail + 1);
+    atomic_store_relaxed_u64(atomic_at(ring, RING_HEADER + (tail & mask) * 8), value);
+    atomic_store_release_u64(atomic_at(ring, 64), tail + 1);
     $ret ring_status::ok as int64;
 }
 $fn:"spsc_ring_pop"(&uint8 ring, &uint64 value) -> int64 {
-    $var: uint64 mask <- atomic_load_relaxed_u64(ring + 128);
+    $var: uint64 mask <- atomic_load_relaxed_u64(atomic_at(ring, 128));
     $var: uint64 head <- atomic_load_relaxed_u64(ring);
-    $var: uint64 tail <- atomic_load_acquire_u64(ring + 64);
+    $var: uint64 tail <- atomic_load_acquire_u64(atomic_at(ring, 64));
     $if (head == tail) {
         $ret ring_status::ring_empty as int64;
     }
-    *value <- atomic_load_relaxed_u64(ring + RING_HEADER + (head & mask) * 8);
+    *value <- atomic_load_relaxed_u64(atomic_at(ring, RING_HEADER + (head & mask) * 8));
     atomic_store_release_u64(ring, head + 1);
     $ret ring_status::ok as int64;
 }
@@ -173,8 +173,8 @@ $fn:"inbox_reverse"(uint64 list) -> uint64 {
     $var: uint64 prev <- 0;
     $var: uint64 next <- 0;
     $while (list != 0) {
-        next <- load_i64(list as &uint8) as uint64;
-        store_i64(list as &uint8, prev as int64);
+        next <- atomic_load_relaxed_u64(list as ptr as &uint8);
+        atomic_store_relaxed_u64(list as ptr as &uint8, prev);
         prev <- list;
         list <- next;
     }
@@ -190,7 +190,7 @@ $fn:"tagged_stack_push"(&uint8 head, &uint8 table, uint64 stride, uint64 index) 
     $var: uint64 cur <- atomic_load_acquire_u64(head);
     $var: uint64 old <- 0;
     $while (tries < GATE_RETRY_MAX) {
-        atomic_store_u32(table + index * stride, tagged_index(cur));
+        atomic_store_u32(atomic_at(table, index * stride), tagged_index(cur));
         old <- atomic_compare_exchange_u64(head, cur, tagged_pack(index, tagged_generation(cur) + 1));
         $if (old == cur) {
             $ret SSYNC_OK;
@@ -211,7 +211,7 @@ $fn:"tagged_stack_pop"(&uint8 head, &uint8 table, uint64 stride, &uint64 index) 
         $if (top == TSTACK_NIL) {
             $ret SSYNC_E_RING_EMPTY;
         }
-        old <- atomic_compare_exchange_u64(head, cur, tagged_pack(atomic_load_u32(table + top * stride), tagged_generation(cur) + 1));
+        old <- atomic_compare_exchange_u64(head, cur, tagged_pack(atomic_load_u32(atomic_at(table, top * stride)), tagged_generation(cur) + 1));
         $if (old == cur) {
             *index <- top;
             $ret SSYNC_OK;

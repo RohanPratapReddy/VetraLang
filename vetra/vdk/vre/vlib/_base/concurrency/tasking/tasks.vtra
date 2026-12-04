@@ -21,7 +21,7 @@ $struct:AsyncTask { Promise result; $fn(uint64) -> int64 work; uint64 arg; uint6
 $fn:"AsyncTask_run"(uint64 record) -> int64 {
     $var: &AsyncTask t <- record as &AsyncTask;
     $var: int64 r <- 0;
-    $if (atomic_compare_exchange_u64(&t.started as &uint8, 0, 1) != 0) { $ret 0; }
+    $if (atomic_compare_exchange_u64((&t.started) as &uint8, 0, 1) != 0) { $ret 0; }
     r <- t.work(t.arg);
     $if (r < 0) { Promise_reject(&t.result, r); } $else { Promise_fulfill(&t.result, r); }
     $ret 0;
@@ -33,12 +33,12 @@ $fn:"AsyncTask_spawn"(&ConcPool pool, &AsyncTask t, $fn(uint64) -> int64 work, u
     $ret conc_pool_submit(pool, &AsyncTask_run, t as uint64);
 }
 
-$fn:"AsyncTask_cancel_requested"(&AsyncTask t) -> bool { $ret atomic_load_u64(&t.cancel as &uint8) != 0; }
+$fn:"AsyncTask_cancel_requested"(&AsyncTask t) -> bool { $ret atomic_load_u64((&t.cancel) as &uint8) != 0; }
 
 $fn:"AsyncTask_cancel"(&AsyncTask t) -> int64 {
-    atomic_store_u64(&t.cancel as &uint8, 1);
+    atomic_store_u64((&t.cancel) as &uint8, 1);
     # claiming the start flag keeps the pool from running it; the record is still referenced by the queue until a worker drops it
-    $if (atomic_compare_exchange_u64(&t.started as &uint8, 0, 2) == 0) { $ret Promise_cancel(&t.result); }
+    $if (atomic_compare_exchange_u64((&t.started) as &uint8, 0, 2) == 0) { $ret Promise_cancel(&t.result); }
     $ret CONC_OK;
 }
 

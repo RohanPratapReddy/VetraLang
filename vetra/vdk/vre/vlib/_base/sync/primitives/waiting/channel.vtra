@@ -15,7 +15,7 @@ $struct:Channel {
     Mutex lock;
     Condvar readable;
     Condvar writable;
-    &uint64 items;
+    &[uint64] items;
     uint64 capacity;
     uint64 head;
     uint64 count;
@@ -31,14 +31,14 @@ $buf[uint8:64] channel_activity;
 $buf[uint8:64] channel_turn;
 
 $fn:"channel_announce"() {
-    atomic_fetch_add_u32(channel_activity, 1);
-    sync_futex_wake(channel_activity, 0x7FFFFFFF);
+    atomic_fetch_add_u32(&channel_activity[0], 1);
+    sync_futex_wake(&channel_activity[0], 0x7FFFFFFF);
     $ret;
 }
 
 $fn:"Channel_init"(&Channel c, &[uint64] storage) {
     c.lock <- Mutex_new(); c.readable <- Condvar_new(); c.writable <- Condvar_new();
-    c.items <- storage.ptr as &uint64; c.capacity <- storage.len;
+    c.items <- storage; c.capacity <- storage.len;
     c.head <- 0; c.count <- 0; c.closed <- 0; c.receivers <- 0; c.handoff <- 0; c.handoff_full <- 0; c.taken <- 0;
     $ret;
 }
@@ -183,9 +183,9 @@ $fn:"Channel_select_recv"(&[&Channel] set, &uint64 item, &uint64 which, uint64 t
     $var: int64 st <- 0;
     $var: uint64 slice <- 0;
     $if (set.len == 0) { $ret SYNC_E_PARTY_COUNT; }
-    start <- (atomic_fetch_add_u32(channel_turn, 1) as uint64) % set.len;
+    start <- (atomic_fetch_add_u32(&channel_turn[0], 1) as uint64) % set.len;
     $loop {
-        seen <- atomic_load_u32(channel_activity);
+        seen <- atomic_load_u32(&channel_activity[0]);
         closed <- 0;
         i <- 0;
         $while (i < set.len) {
@@ -200,7 +200,7 @@ $fn:"Channel_select_recv"(&[&Channel] set, &uint64 item, &uint64 which, uint64 t
         # a rendezvous sender waits for a receiver it cannot see here, so the sleep is bounded
         slice <- sync_remaining_ns(deadline);
         $if (slice == 0 || slice > 1000000) { slice <- 1000000; }
-        sync_futex_wait(channel_activity, seen, slice);
+        sync_futex_wait(&channel_activity[0], seen, slice);
     }
     $ret SYNC_OK;
 }

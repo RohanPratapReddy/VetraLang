@@ -59,19 +59,19 @@ $fn:"generation_current"(&uint8 word) -> uint64 { $ret atomic_load_u64(word); }
 $fn:"percpu_stride"(uint64 slot_bytes) -> uint64 {
     $ret ((slot_bytes + CACHE_LINE_PAD - 1) // CACHE_LINE_PAD) * CACHE_LINE_PAD;
 }
-$fn:"percpu_slot"(&uint8 base, uint64 cpu, uint64 stride) -> &uint8 { $ret base + cpu * stride; }
+$fn:"percpu_slot"(&uint8 base, uint64 cpu, uint64 stride) -> &uint8 { $ret atomic_at(base, cpu * stride); }
 $fn:"percpu_bytes"(uint64 ncpu, uint64 slot_bytes) -> uint64 { $ret ncpu * percpu_stride(slot_bytes); }
 
 # striped_counter over ncpu line sized slots: add touches the slot of cpu (modulo ncpu), sum is an O(ncpu) racy snapshot
 $fn:"striped_add"(&uint8 base, uint64 ncpu, uint64 cpu, uint64 delta) {
-    atomic_fetch_add_u64(base + (cpu % ncpu) * CACHE_LINE_PAD, delta);
+    atomic_fetch_add_u64(atomic_at(base, (cpu % ncpu) * CACHE_LINE_PAD), delta);
     $ret;
 }
 $fn:"striped_sum"(&uint8 base, uint64 ncpu) -> uint64 {
     $var: uint64 i <- 0;
     $var: uint64 total <- 0;
     $while (i < ncpu) {
-        total <- total + atomic_load_u64(base + i * CACHE_LINE_PAD);
+        total <- total + atomic_load_u64(atomic_at(base, i * CACHE_LINE_PAD));
         i <- i + 1;
     }
     $ret total;

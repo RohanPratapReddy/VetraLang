@@ -27,7 +27,7 @@ $fn:"HazardDomain_init"(&HazardDomain d) {
 $fn:"HazardDomain_acquire"(&HazardDomain d, &uint64 slot) -> int64 {
     $var: uint64 i <- 0;
     $while (i < HAZARD_SLOTS) {
-        $if (atomic_compare_exchange_u64(&d.owner[i] as &uint8, 0, sync_gettid()) == 0) { *slot <- i; $ret SYNC_OK; }
+        $if (atomic_compare_exchange_u64((&d.owner[i]) as &uint8, 0, sync_gettid()) == 0) { *slot <- i; $ret SYNC_OK; }
         i += 1;
     }
     $ret SYNC_E_HAZARD;
@@ -37,7 +37,7 @@ $fn:"HazardDomain_protect"(&HazardDomain d, uint64 slot, &uint64 source) -> uint
     $var: uint64 seen <- atomic_load_acquire_u64(source as &uint8);
     $var: uint64 again <- 0;
     $loop {
-        atomic_exchange_u64(&d.published[slot % HAZARD_SLOTS] as &uint8, seen);
+        atomic_exchange_u64((&d.published[slot % HAZARD_SLOTS]) as &uint8, seen);
         again <- atomic_load_acquire_u64(source as &uint8);
         $if (again == seen) { $break; }
         seen <- again;
@@ -45,11 +45,11 @@ $fn:"HazardDomain_protect"(&HazardDomain d, uint64 slot, &uint64 source) -> uint
     $ret seen;
 }
 
-$fn:"HazardDomain_clear"(&HazardDomain d, uint64 slot) { atomic_store_release_u64(&d.published[slot % HAZARD_SLOTS] as &uint8, 0); $ret; }
+$fn:"HazardDomain_clear"(&HazardDomain d, uint64 slot) { atomic_store_release_u64((&d.published[slot % HAZARD_SLOTS]) as &uint8, 0); $ret; }
 
 $fn:"HazardDomain_release"(&HazardDomain d, uint64 slot) {
     HazardDomain_clear(d, slot);
-    atomic_store_release_u64(&d.owner[slot % HAZARD_SLOTS] as &uint8, 0);
+    atomic_store_release_u64((&d.owner[slot % HAZARD_SLOTS]) as &uint8, 0);
     $ret;
 }
 
@@ -74,7 +74,7 @@ $fn:"HazardDomain_collect"(&HazardDomain d, &[uint64] freeable) -> uint64 {
         held <- false;
         j <- 0;
         $while (j < HAZARD_SLOTS) {
-            $if (atomic_load_acquire_u64(&d.published[j] as &uint8) == d.retired[i]) { held <- true; $break; }
+            $if (atomic_load_acquire_u64((&d.published[j]) as &uint8) == d.retired[i]) { held <- true; $break; }
             j += 1;
         }
         $if (!held && out < freeable.len) { freeable[out] <- d.retired[i]; out += 1; }
@@ -103,7 +103,7 @@ $fn:"GraceDomain_enter"(&GraceDomain g, &uint64 slot) -> int64 {
     $var: uint64 at <- 0;
     $while (i < GRACE_SLOTS) {
         at <- (start + i) % GRACE_SLOTS;
-        $if (atomic_compare_exchange_u64(&g.readers[at] as &uint8, 0, atomic_load_acquire_u64(&g.epoch as &uint8)) == 0) {
+        $if (atomic_compare_exchange_u64((&g.readers[at]) as &uint8, 0, atomic_load_acquire_u64((&g.epoch) as &uint8)) == 0) {
             memory_fence(MemoryOrder::SeqCst);
             *slot <- at;
             $ret SYNC_OK;
@@ -113,7 +113,7 @@ $fn:"GraceDomain_enter"(&GraceDomain g, &uint64 slot) -> int64 {
     $ret SYNC_E_CAPACITY;
 }
 
-$fn:"GraceDomain_leave"(&GraceDomain g, uint64 slot) { atomic_store_release_u64(&g.readers[slot % GRACE_SLOTS] as &uint8, 0); $ret; }
+$fn:"GraceDomain_leave"(&GraceDomain g, uint64 slot) { atomic_store_release_u64((&g.readers[slot % GRACE_SLOTS]) as &uint8, 0); $ret; }
 
 $fn:"GraceDomain_synchronize"(&GraceDomain g, uint64 timeout_ns) -> int64 {
     $var: uint64 deadline <- sync_deadline(timeout_ns);
@@ -122,11 +122,11 @@ $fn:"GraceDomain_synchronize"(&GraceDomain g, uint64 timeout_ns) -> int64 {
     $var: uint64 e <- 0;
     $var: int64 st <- SYNC_OK;
     Mutex_lock(&g.writer);
-    target <- atomic_fetch_add_u64(&g.epoch as &uint8, 1) + 1;
+    target <- atomic_fetch_add_u64((&g.epoch) as &uint8, 1) + 1;
     memory_fence(MemoryOrder::SeqCst);
     $while (i < GRACE_SLOTS && st == SYNC_OK) {
         $loop {
-            e <- atomic_load_acquire_u64(&g.readers[i] as &uint8);
+            e <- atomic_load_acquire_u64((&g.readers[i]) as &uint8);
             $if (e == 0 || e >= target) { $break; }
             $if (sync_expired(deadline)) { st <- SYNC_E_WAIT_TIMEOUT; $break; }
             sync_yield();

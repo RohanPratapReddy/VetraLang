@@ -20,7 +20,7 @@ $fn:"ThreadSlots_find"(&ThreadSlots t, uint64 me) -> uint64 {
     $var: uint64 at <- 0;
     $while (i < THREAD_SLOT_COUNT) {
         at <- (me + i) % THREAD_SLOT_COUNT;
-        $if (atomic_load_u64(&t.owner[at] as &uint8) == me) { $ret at; }
+        $if (atomic_load_u64((&t.owner[at]) as &uint8) == me) { $ret at; }
         i += 1;
     }
     $ret THREAD_SLOT_COUNT;
@@ -33,7 +33,7 @@ $fn:"ThreadSlots_set"(&ThreadSlots t, uint64 value) -> int64 {
     $if (at < THREAD_SLOT_COUNT) { t.value[at] <- value; $ret SYNC_OK; }
     $while (i < THREAD_SLOT_COUNT) {
         at <- (me + i) % THREAD_SLOT_COUNT;
-        $if (atomic_compare_exchange_u64(&t.owner[at] as &uint8, 0, me) == 0) { t.value[at] <- value; $ret SYNC_OK; }
+        $if (atomic_compare_exchange_u64((&t.owner[at]) as &uint8, 0, me) == 0) { t.value[at] <- value; $ret SYNC_OK; }
         i += 1;
     }
     $ret SYNC_E_CAPACITY;
@@ -50,6 +50,6 @@ $fn:"ThreadSlots_clear"(&ThreadSlots t) -> bool {
     $var: uint64 at <- ThreadSlots_find(t, sync_gettid());
     $if (at == THREAD_SLOT_COUNT) { $ret false; }
     t.value[at] <- 0;
-    atomic_store_release_u64(&t.owner[at] as &uint8, 0);
+    atomic_store_release_u64((&t.owner[at]) as &uint8, 0);
     $ret true;
 }

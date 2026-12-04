@@ -12,7 +12,7 @@ $fn:"latch_cell_bytes"(uint64 words) -> uint64 { $ret 8 + words * 16; }
 $fn:"seq_copy_in"(&uint8 dst, &uint8 src, uint64 words) {
     $var: uint64 i <- 0;
     $while (i < words) {
-        atomic_store_relaxed_u64(dst + i * 8, atomic_load_relaxed_u64(src + i * 8));
+        atomic_store_relaxed_u64(atomic_at(dst, i * 8), atomic_load_relaxed_u64(atomic_at(src, i * 8)));
         i <- i + 1;
     }
     $ret;
@@ -38,7 +38,7 @@ $fn:"seq_write_begin_once"(&uint8 cell, &uint64 token) -> int64 {
 }
 # seq_write_end: copies the payload, then release-stores the next even sequence
 $fn:"seq_write_end"(&uint8 cell, uint64 token, &uint8 src, uint64 words) {
-    seq_copy_in(cell + 8, src, words);
+    seq_copy_in(atomic_at(cell, 8), src, words);
     atomic_store_release_u64(cell, token + 1);
     $ret;
 }
@@ -52,7 +52,7 @@ $fn:"seq_read_bounded"(&uint8 cell, uint64 budget, &uint8 dst, uint64 words) -> 
     $while (tries < budget) {
         s1 <- atomic_load_acquire_u64(cell);
         $if ((s1 & 1) == 0) {
-            seq_copy_in(dst, cell + 8, words);
+            seq_copy_in(dst, atomic_at(cell, 8), words);
             fence_load();
             $if (atomic_load_relaxed_u64(cell) == s1) {
                 $ret SSYNC_OK;
@@ -68,9 +68,9 @@ $fn:"seq_read_bounded"(&uint8 cell, uint64 budget, &uint8 dst, uint64 words) -> 
 $fn:"latch_write"(&uint8 cell, &uint8 src, uint64 words) {
     $var: uint64 s <- atomic_load_relaxed_u64(cell);
     atomic_store_u64(cell, s + 1);
-    seq_copy_in(cell + 8, src, words);
+    seq_copy_in(atomic_at(cell, 8), src, words);
     atomic_store_u64(cell, s + 2);
-    seq_copy_in(cell + 8 + words * 8, src, words);
+    seq_copy_in(atomic_at(cell, 8 + words * 8), src, words);
     $ret;
 }
 $fn:"latch_read_bounded"(&uint8 cell, uint64 budget, &uint8 dst, uint64 words) -> int64 {
@@ -81,7 +81,7 @@ $fn:"latch_read_bounded"(&uint8 cell, uint64 budget, &uint8 dst, uint64 words) -
     }
     $while (tries < budget) {
         s1 <- atomic_load_acquire_u64(cell);
-        seq_copy_in(dst, cell + 8 + (s1 & 1) * words * 8, words);
+        seq_copy_in(dst, atomic_at(cell, 8 + (s1 & 1) * words * 8), words);
         fence_load();
         $if (atomic_load_relaxed_u64(cell) == s1) {
             $ret SSYNC_OK;

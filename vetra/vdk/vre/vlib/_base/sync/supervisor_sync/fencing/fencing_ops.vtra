@@ -7,7 +7,7 @@ $import: ../errors;
 $fn:"fencing_init"(&uint8 f) -> int64 {
     $if (((f as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
     atomic_store_u64(f, 0);
-    atomic_store_u64(f + 8, 0);
+    atomic_store_u64(atomic_at(f, 8), 0);
     $ret SSYNC_OK;
 }
 $fn:"fencing_newer"(uint64 a, uint64 b) -> bool { $ret ((a - b) as int64) > 0; }
@@ -27,14 +27,14 @@ $fn:"fencing_accept"(&uint8 f, uint64 token) -> int64 {
     $var: uint64 cur <- 0;
     $if (((f as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
     $if (token == 0) { $ret SSYNC_E_FENCE_STALE; }
-    cur <- atomic_load_acquire_u64(f + 8);
+    cur <- atomic_load_acquire_u64(atomic_at(f, 8));
     $while (tries < GATE_RETRY_MAX) {
         $if (cur != 0 && fencing_newer(cur, token)) { $ret SSYNC_E_FENCE_STALE; }
         $if (cur == token) { $ret SSYNC_OK; }
-        $if (atomic_compare_exchange_u64(f + 8, cur, token) == cur) { $ret SSYNC_OK; }
-        cur <- atomic_load_acquire_u64(f + 8);
+        $if (atomic_compare_exchange_u64(atomic_at(f, 8), cur, token) == cur) { $ret SSYNC_OK; }
+        cur <- atomic_load_acquire_u64(atomic_at(f, 8));
         tries <- tries + 1;
     }
     $ret SSYNC_E_BOUND;
 }
-$fn:"fencing_high_mark"(&uint8 f) -> uint64 { $ret atomic_load_u64(f + 8); }
+$fn:"fencing_high_mark"(&uint8 f) -> uint64 { $ret atomic_load_u64(atomic_at(f, 8)); }

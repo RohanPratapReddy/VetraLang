@@ -95,15 +95,15 @@ $fn:"AbortSignal_init"(&AbortSignal a, uint64 timeout_ns) {
 }
 
 $fn:"AbortSignal_abort"(&AbortSignal a, uint64 reason) -> bool {
-    $if (atomic_compare_exchange_u64(&a.aborted as &uint8, 0, 1) != 0) { $ret false; }
+    $if (atomic_compare_exchange_u64((&a.aborted) as &uint8, 0, 1) != 0) { $ret false; }
     a.reason <- reason;
     Emitter_emit(&a.listeners, 0, reason);
     $ret true;
 }
 
 $fn:"AbortSignal_aborted"(&AbortSignal a) -> bool {
-    $if (atomic_load_u64(&a.aborted as &uint8) == 0 && sync_expired(a.deadline)) { AbortSignal_abort(a, ABORT_TIMED_OUT); }
-    $ret atomic_load_u64(&a.aborted as &uint8) != 0;
+    $if (atomic_load_u64((&a.aborted) as &uint8) == 0 && sync_expired(a.deadline)) { AbortSignal_abort(a, ABORT_TIMED_OUT); }
+    $ret atomic_load_u64((&a.aborted) as &uint8) != 0;
 }
 
 $fn:"AbortSignal_reason"(&AbortSignal a) -> uint64 { $ret a.reason; }

@@ -97,8 +97,8 @@ $const: uint64 WIDE_CELL_BYTES <- 24;
 $fn:"gate_has_double_word"() -> bool { $ret false; }
 $fn:"gate_wide_init"(&uint8 word, uint64 lo, uint64 hi) -> int64 {
     $if (((word as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
-    atomic_store_u64(word + 8, lo);
-    atomic_store_u64(word + 16, hi);
+    atomic_store_u64(atomic_at(word, 8), lo);
+    atomic_store_u64(atomic_at(word, 16), hi);
     atomic_store_u64(word, 0);
     $ret SSYNC_OK;
 }
@@ -127,8 +127,8 @@ $fn:"gate_wide_load"(&uint8 word, &uint64 lo, &uint64 hi) -> int64 {
     $while (tries < SEQ_RETRY_MAX) {
         g1 <- atomic_load_acquire_u64(word);
         $if ((g1 & 1) == 0) {
-            a <- atomic_load_u64(word + 8);
-            b <- atomic_load_u64(word + 16);
+            a <- atomic_load_u64(atomic_at(word, 8));
+            b <- atomic_load_u64(atomic_at(word, 16));
             fence_load();
             $if (atomic_load_u64(word) == g1) { *lo <- a; *hi <- b; $ret SSYNC_OK; }
         }
@@ -145,13 +145,13 @@ $fn:"gate_cas_once_wide"(&uint8 word, &uint8 expected, &uint8 desired, &uint8 ob
     $if (((word as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
     st <- gate_wide_enter(word);
     $if (st != SSYNC_OK) { $ret st; }
-    lo <- atomic_load_u64(word + 8);
-    hi <- atomic_load_u64(word + 16);
+    lo <- atomic_load_u64(atomic_at(word, 8));
+    hi <- atomic_load_u64(atomic_at(word, 16));
     atomic_store_u64(observed, lo);
-    atomic_store_u64(observed + 8, hi);
-    $if (lo == atomic_load_u64(expected) && hi == atomic_load_u64(expected + 8)) {
-        atomic_store_u64(word + 8, atomic_load_u64(desired));
-        atomic_store_u64(word + 16, atomic_load_u64(desired + 8));
+    atomic_store_u64(atomic_at(observed, 8), hi);
+    $if (lo == atomic_load_u64(expected) && hi == atomic_load_u64(atomic_at(expected, 8))) {
+        atomic_store_u64(atomic_at(word, 8), atomic_load_u64(desired));
+        atomic_store_u64(atomic_at(word, 16), atomic_load_u64(atomic_at(desired, 8)));
         gate_wide_leave(word);
         $ret gate_outcome::committed as int64;
     }
@@ -164,18 +164,18 @@ $fn:"tagged_cas_once"(&uint8 word, &uint8 expected, uint64 desired_pointer, &uin
     $var: uint64 p <- 0;
     $var: uint64 g <- 0;
     $var: uint64 ep <- atomic_load_u64(expected);
-    $var: uint64 eg <- atomic_load_u64(expected + 8);
+    $var: uint64 eg <- atomic_load_u64(atomic_at(expected, 8));
     $var: int64 st <- 0;
     $if (((word as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
     st <- gate_wide_enter(word);
     $if (st != SSYNC_OK) { $ret st; }
-    p <- atomic_load_u64(word + 8);
-    g <- atomic_load_u64(word + 16);
+    p <- atomic_load_u64(atomic_at(word, 8));
+    g <- atomic_load_u64(atomic_at(word, 16));
     atomic_store_u64(observed, p);
-    atomic_store_u64(observed + 8, g);
+    atomic_store_u64(atomic_at(observed, 8), g);
     $if (p == ep && g == eg) {
-        atomic_store_u64(word + 8, desired_pointer);
-        atomic_store_u64(word + 16, g + 1);
+        atomic_store_u64(atomic_at(word, 8), desired_pointer);
+        atomic_store_u64(atomic_at(word, 16), g + 1);
         gate_wide_leave(word);
         $ret gate_outcome::committed as int64;
     }

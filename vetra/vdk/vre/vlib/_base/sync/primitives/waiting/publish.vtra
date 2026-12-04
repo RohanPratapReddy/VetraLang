@@ -10,11 +10,11 @@ $lang: 6;
 #     LatestValue_close(&LatestValue v)
 $import: ../base;
 
-$struct:Broadcast { Mutex lock; Condvar arrived; &uint64 items; uint64 capacity; uint64 next; uint64 closed; }
+$struct:Broadcast { Mutex lock; Condvar arrived; &[uint64] items; uint64 capacity; uint64 next; uint64 closed; }
 
 $fn:"Broadcast_init"(&Broadcast b, &[uint64] storage) -> int64 {
     $if (storage.len == 0) { $ret SYNC_E_CAPACITY; }
-    b.lock <- Mutex_new(); b.arrived <- Condvar_new(); b.items <- storage.ptr as &uint64; b.capacity <- storage.len; b.next <- 0; b.closed <- 0;
+    b.lock <- Mutex_new(); b.arrived <- Condvar_new(); b.items <- storage; b.capacity <- storage.len; b.next <- 0; b.closed <- 0;
     $ret SYNC_OK;
 }
 
