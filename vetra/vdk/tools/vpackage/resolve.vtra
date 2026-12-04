@@ -50,6 +50,9 @@ $struct: Resolution {
     # the keys of the reader, and the lines of pkg.seen
     Trust trust;
     $list[str] seen;
+    # pkg update: the names whose floors are raised, or all names
+    $list[str] raise;
+    uint64 raise_all;
 }
 
 $fn: rs_no_record() -> Record {
@@ -62,7 +65,18 @@ $fn: rs_new() -> Resolution {
     $var: $list[Registry] r <- [];
     $var: $list[Locked] l <- [];
     $var: $list[str] s <- [];
-    $ret Resolution { packages: p, visited: v, registries: r, locked: l, trust: rg_trust_new("", ""), seen: s };
+    $var: $list[str] up <- [];
+    $ret Resolution { packages: p, visited: v, registries: r, locked: l, trust: rg_trust_new("", ""), seen: s, raise: up, raise_all: 0 };
+}
+$fn: rs_raised(res: &Resolution, name: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < res.raise.len()) {
+        $if (res.raise[i] == name) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret res.raise_all == 1;
 }
 $fn: rs_registry_folder(res: &Resolution, name: str) -> str {
     $var: uint64 i <- 0;
@@ -133,6 +147,8 @@ $fn: rs_pick(res: &mut Resolution, d: Dependency, out: &mut Record) -> str {
         }
         i <- i + 1;
     }
+    # a raised name takes the greatest release that this requirement admits instead of the smallest
+    $var: bool raised <- rs_raised(res, d.name);
     $var: int64 best <- 0 - 1;
     i <- 0;
     $while (i < records.len()) {
@@ -150,8 +166,18 @@ $fn: rs_pick(res: &mut Resolution, d: Dependency, out: &mut Record) -> str {
         $if (fits && records[i].yanked == 1 && rs_locked(res, d.name, v.text) < 0) {
             fits <- false;
         }
-        $if (fits && (best < 0 || ver_compare(v, records[best as uint64].version) < 0)) {
-            best <- i as int64;
+        $if (raised) {
+            fits <- fits && v.pre.length == 0 && req_matches(&req, v);
+        }
+        $if (fits) {
+            $if (best < 0) {
+                best <- i as int64;
+            } $else {
+                $var: int64 order <- ver_compare(v, records[best as uint64].version);
+                $if ((raised && order > 0) || (!raised && order < 0)) {
+                    best <- i as int64;
+                }
+            }
         }
         i <- i + 1;
     }

@@ -38,6 +38,8 @@ $struct: Trust {
     $list[str] index_keys;
     $list[str] index_scopes;
     str scratch;
+    # 1 : a snapshot that states no end is refused
+    uint64 index_ends;
 }
 
 $fn: rg_trust_new(verifier: str, scratch: str) -> Trust {
@@ -45,7 +47,7 @@ $fn: rg_trust_new(verifier: str, scratch: str) -> Trust {
     $var: $list[str] scopes <- [];
     $var: $list[str] index_keys <- [];
     $var: $list[str] index_scopes <- [];
-    $ret Trust { verifier: verifier, keys: keys, scopes: scopes, index_keys: index_keys, index_scopes: index_scopes, scratch: scratch };
+    $ret Trust { verifier: verifier, keys: keys, scopes: scopes, index_keys: index_keys, index_scopes: index_scopes, scratch: scratch, index_ends: 0 };
 }
 
 # whether a scope covers a package name: a pattern is the name itself, or a beginning followed by "*"
@@ -314,6 +316,7 @@ $fn: rg_check_signature(trust: &Trust, r: &Record) -> str {
 # the trusted keys, one a line; empty lines and lines that start with "#" are passed over
 #   ed25519 <64 hex digits> [pattern ...]          a key that signs records, of the names that the patterns cover (none: every name)
 #   index ed25519 <64 hex digits> [pattern ...]    a key that signs index snapshots; with one such line every index read must be signed
+#   index ends                                     every snapshot must state an end ("until"), so that a frozen mirror cannot stay unnoticed
 $fn: rg_load_trust(path: str, trust: &mut Trust) -> str {
     $var: $list[uint8] text <- [];
     $if (h_read_file(path, 65536, &mut text) != H_READ_OK) {
@@ -325,6 +328,10 @@ $fn: rg_load_trust(path: str, trust: &mut Trust) -> str {
         $var: str l <- lines[i];
         i <- i + 1;
         $if (l.length == 0 || l.starts_with("#")) {
+            $continue;
+        }
+        $if (l == "index ends") {
+            trust.index_ends <- 1;
             $continue;
         }
         $var: bool index <- l.starts_with("index ");
@@ -362,6 +369,9 @@ $fn: rg_load_trust(path: str, trust: &mut Trust) -> str {
             trust.keys.push(l.slice(8, 72));
             trust.scopes.push(scope);
         }
+    }
+    $if (trust.index_ends == 1 && trust.index_keys.len() == 0) {
+        $ret "'index ends' without an index key asks for nothing that can be checked";
     }
     $ret "";
 }
@@ -455,6 +465,9 @@ $fn: rg_load_trusted(folder: str, label: str, name: str, trust: &Trust, seen: &m
         fault <- rg_read_snapshot(folder, name, &mut s);
         $if (fault.length > 0) {
             $ret fault;
+        }
+        $if (s.until == 0 && trust.index_ends == 1) {
+            $ret "ERR_PKG_010: the snapshot of " + name + " states no end, and the trust file asks for one";
         }
         $if (s.until > 0 && h_now() >= s.until) {
             $ret "ERR_PKG_010: the snapshot of " + name + " has expired";
