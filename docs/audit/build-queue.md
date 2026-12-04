@@ -9,25 +9,25 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
-| mvc | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` job |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
+| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 
 ## Queued, in order
 Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 2 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 3 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 5 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 9 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 11 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 1 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 2 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 8 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 10 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 11 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -122,7 +122,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Pass of 2026-12-03 (a376d2f24): VBF back to C built (`vtra_lower emit-c`), pool blob fault fixed. The first bullets above on those two are done.
 - Later pass: the shell runners are replaced by Vetra tests in `tests/vdk/tools/translational` (uncommitted; provider output and native statuses are recorded fixtures; `emit_*` need `clang`, `emit_programs_*` need `tests/vetrac/compl/lang`). LLVM IR: `byval` and block operations of any length added.
 
-### T: development tools (`development-tools.md`)
+### T: development tools (running; `development-tools.md`)
 - Pass of 2026-12-03 (42d29e83e): `vpackage add` and `remove`, signed snapshot end (`--until`), the old Python checks replaced by uncommitted Vetra tests. Open: VF-13 residuals; `update`; verification of library Ed25519, zstd and YAML; `vmake` parallel rules and hooks; docs, lint, benchmark and fuzz tools; `vcmd` not rebuilt after `h_now` was added to `host_io`; the VF-13 finding row (vulnerability item).
 - Assembler, disassembler, image canon, rehash, verify and fuzz, linker: wait on the virtual machine set, a `.vobj` layout and a compiler that writes objects.
 - `vmake`: parallel rules, sandbox, `$mk_pre`, `$mk_post`, `$mk_toolchain`, `$mk_verify`, watch, remote cache and other refused constructs.
