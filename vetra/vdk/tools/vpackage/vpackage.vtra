@@ -30,6 +30,7 @@ $lang: 6;
 # such a key covers it, unless the trust file opts out with the line "index unsigned". sync records accepted snapshots in pkg.seen beside
 # pkg.lock; keep that file, it is what refuses an older index. Signatures are verified in this program by the standard library; neither the
 # environment nor the command line chooses a verifier (--verifier=, which earlier callers passed, is accepted and has no effect).
+# A manifest in the block form is read by every word; add, remove, add --workspace-dep and update --breaking rewrite only the JSON form.
 # Options: --project=<folder>  --registry=[<name>=]<folder>  --trust=<file>  --cache=<folder>
 # Exit: 0 done, 2 usage, 3 manifest, resolution or lock, 8 registry, signature, checksum or archive.
 # ============================================================================
@@ -44,6 +45,8 @@ $import: ./manifest::*;
 $import: ./registry::*;
 $import: ./resolve::*;
 $import: ./version::*;
+
+$const: str VP_BLOCK_EDIT <- "ERR_PKG_001: the manifest is in the block form, which is read but not rewritten; edit it by hand";
 
 $struct: Options {
     str project;
@@ -423,6 +426,9 @@ $fn: vp_add_shared(o: &Options, spec: str) -> str {
     $if (h_stat(path).kind != H_FILE || h_read_file(path, MF_MAX_BYTES, &mut old) != H_READ_OK) {
         $ret "ERR_PKG_001: cannot read " + path;
     }
+    $if (mf_is_block(&old)) {
+        $ret VP_BLOCK_EDIT;
+    }
     $var: Shared before <- mf_shared_none();
     $var: $list[Dependency] declared <- [];
     $var: str fault <- mf_workspace(&old, &mut before, &mut declared);
@@ -514,6 +520,9 @@ $fn: vp_change(o: &Options, command: str, spec: str) -> str {
     $if (h_stat(path).kind != H_FILE || h_read_file(path, MF_MAX_BYTES, &mut old) != H_READ_OK) {
         $ret "ERR_PKG_001: cannot read " + path;
     }
+    $if (mf_is_block(&old)) {
+        $ret VP_BLOCK_EDIT;
+    }
     $var: Manifest before <- mf_empty();
     $var: str fault <- mf_parse_at(folder, &old, &mut before);
     $if (fault.length > 0) {
@@ -583,6 +592,9 @@ $fn: vp_breaking(o: &Options) -> str {
     $var: $list[uint8] old <- [];
     $if (h_stat(path).kind != H_FILE || h_read_file(path, MF_MAX_BYTES, &mut old) != H_READ_OK) {
         $ret "ERR_PKG_001: cannot read " + path;
+    }
+    $if (mf_is_block(&old)) {
+        $ret VP_BLOCK_EDIT;
     }
     $var: Manifest m <- mf_empty();
     $var: str fault <- mf_parse_at(o.project, &old, &mut m);

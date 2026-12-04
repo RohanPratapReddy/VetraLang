@@ -1,7 +1,7 @@
 $lang: 6;
 # ============================================================================
-# manifest: registrar.pkg.yml in its JSON form. The manifest is a YAML 1.2 document and every JSON text is one; the block form is refused
-# until the YAML reader of the standard library builds. The scanner is the strict JSON scanner of the library.
+# manifest: registrar.pkg.yml, a YAML 1.2 document, in its JSON form or in the block form (blockform.vtra turns the latter into the
+# former). The scanner is the strict JSON scanner of the library.
 # Unknown keys are refused (ERR_PKG_002); keys of the convention that this tool cannot honour yet are refused rather than ignored.
 #
 # Workspace inheritance: a root states $workspace_dependencies, $workspace_package and $workspace_lints under $workspace. A member takes a
@@ -13,6 +13,7 @@ $lang: 6;
 $import: ../../vre/vlib/_base/encoding/codec/failures::*;
 $import: ../../vre/vlib/_base/encoding/codec/json::*;
 $import: ../tool_support/host_io::*;
+$import: ./blockform::*;
 $import: ./version::*;
 
 $const: uint64 MF_MAX_BYTES <- 1048576;
@@ -122,6 +123,19 @@ $fn: tree_read(src: &$list[uint8], tree: &mut Tree) -> str {
     }
     $ret "";
 }
+# the tree of a manifest in either form
+$fn: mf_tree(src: &$list[uint8], tree: &mut Tree) -> str {
+    $if (!mf_is_block(src)) {
+        $ret tree_read(src, tree);
+    }
+    $var: $list[uint8] json <- [];
+    $var: str fault <- bf_json(src, &mut json);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $ret tree_read(&json, tree);
+}
+
 # the value of a key of an object, or -1
 $fn: tree_get(tree: &Tree, node: uint64, key: str) -> int64 {
     $var: uint64 i <- 0;
@@ -640,7 +654,7 @@ $fn: mf_shared_package(tree: &Tree, node: uint64) -> str {
 # reads the manifest of a workspace root and checks its three tables; the dependencies of $workspace_dependencies are appended to declared.
 # The folders of $members are not looked at here.
 $fn: mf_workspace(src: &$list[uint8], shared: &mut Shared, declared: &mut $list[Dependency]) -> str {
-    $var: str fault <- tree_read(src, &mut shared.tree);
+    $var: str fault <- mf_tree(src, &mut shared.tree);
     $if (fault.length > 0) {
         $ret "ERR_PKG_001: " + fault;
     }
@@ -876,7 +890,7 @@ $fn: mf_empty() -> Manifest {
 $fn: mf_parse_at(folder: str, src: &$list[uint8], m: &mut Manifest) -> str {
     $var: $list[TreeNode] nodes <- [];
     $var: Tree tree <- Tree { nodes: nodes };
-    $var: str fault <- tree_read(src, &mut tree);
+    $var: str fault <- mf_tree(src, &mut tree);
     $if (fault.length > 0) {
         $ret "ERR_PKG_001: " + fault;
     }

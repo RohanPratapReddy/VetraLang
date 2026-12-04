@@ -1,0 +1,62 @@
+$lang: 6;
+# ============================================================================
+# blockform: a manifest written as a YAML block document, turned into its JSON text for the strict manifest reader. The reader is the
+# YAML subset of the standard library: one document, no anchors, aliases, tags or merge keys, quoted and plain scalars on one line.
+# Storage is fixed, so a document of any content costs a bounded amount of work.
+# ============================================================================
+
+$import: ../../vre/vlib/_base/encoding/serialization_marshal;
+$import: ../../vre/vlib/stdlib/file/yaml_toml_ini/tree;
+$import: ../../vre/vlib/stdlib/file/yaml_toml_ini/yaml;
+$import: ../tool_support/host_io::*;
+
+$static: Arr[SerNode:32768] bf_nodes;
+$static: Arr[uint64:65536] bf_lines;
+$static: Arr[uint8:2097152] bf_arena;
+$static: Arr[uint8:2097152] bf_made;
+
+# whether the manifest is written in the block form: anything whose first byte that is no blank does not open a JSON object
+$fn: mf_is_block(src: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < src.len()) {
+        $var: uint8 c <- src[i];
+        $if (c != 32 && c != 9 && c != 10 && c != 13) {
+            $ret c != 123;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# the JSON text of a block document, appended to out; "" or the reason of the refusal
+$fn: bf_json(src: &$list[uint8], out: &mut $list[uint8]) -> str {
+    $var: SerDoc d;
+    $var: SerError e;
+    ser_doc_init(&d, bf_nodes[0:32768], bf_arena[0:2097152], 64);
+    $var: int64 status <- cfg_yaml_parse(&d, bf_lines[0:65536], &src[0..src.len()], &e);
+    $if (status != CFG_OK) {
+        $var: str what <- "not the block form this reader takes";
+        $if (status == ERR_CFG_YAML_DUPLICATE_KEY) {
+            what <- "a key appears twice";
+        } $elif (status == ERR_CFG_YAML_UNSAFE_TAG) {
+            what <- "tags are refused";
+        } $elif (status == ERR_CFG_UNSUPPORTED_FEATURE) {
+            what <- "anchors, aliases, merge keys and complex keys are refused";
+        } $elif (status == ERR_CFG_LIMIT_EXCEEDED) {
+            what <- "the document is too large";
+        }
+        $ret what + " (offset " + str_from_u64(e.offset) + ")";
+    }
+    $var: int64 n <- ser_json_write(&d, bf_made[0:2097152], &e);
+    $if (n <= 0) {
+        $ret "a value of the document has no JSON form, or the document is too large";
+    }
+    $var: uint64 i <- 0;
+    $while (i < n as uint64) {
+        out.push(bf_made[i]);
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$export: $all;
