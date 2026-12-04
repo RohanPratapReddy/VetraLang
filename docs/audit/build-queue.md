@@ -9,8 +9,8 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
-| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
+| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,16 +18,16 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | `math`, `ml_dl`, `science` refusals (76 files), then L list |
-| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
-| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | record VF-41 and VF-43 as fixed (74d42aaaa), then P list |
-| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 11 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
+| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 7 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | record VF-41 and VF-43 as fixed (74d42aaaa), then P list |
+| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 11 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -197,7 +197,7 @@ Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under
 - Pass of 2026-12-04: VF-28 fixed (`mktemp -d`); LLVM IR odd integer widths (as values) and `llvm.trap`. The compiler's translation writer items are not done.
 - Following pass of 2026-12-04: LLVM IR aggregate values and under aligned accesses; every compiled LLVM sample is now lowered.
 
-### T: development tools (running; `development-tools.md`)
+### T: development tools (`development-tools.md`)
 - Later pass of 2026-12-04 (bf4e3e9d5, 8c63b523a, 6f788051b and the archive commit): package signatures verified by the library inside `vpackage` (no verifier program); `pkg update --aggressive` and `--breaking`; `vmake` parallel rules, `$mk_pre`, `$mk_post`, `$mk_toolchain`; package archives are Zstandard frames. The matrix runner had 332 passes and the 10 expected failures of the skipped helpers. Open: block YAML manifests (library unit unverified), `$mk_verify`, `$vetrac_version`, HTML documents, doctests, lint autofix.
 - Pass of 2026-12-04 (b24be4411, b2b8cb0e1, bfad8353b): VF-13 default refusal (`index unsigned` opts out); `pkg update --precise`. The matrix runner had 329 passes and 10 failures in translate, keys, mvc and vre lines whose helpers were not built; its two `keys` lines without `--root` were removed.
 - Pass of 2026-12-04 (e6bee2341, 9c7291db0): `vpackage update`, trust line `index ends`; `vetra pkg` does not forward `update` or `snapshot` (command line). VF-13 default refusal needs an owner decision.
@@ -220,7 +220,7 @@ Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
 - Pass of 2026-12-03 (VF-18 fixed, `$drop` repairs): first compile and commit `vre/distribution/artifacts.vtra` with the changed `archive.vtra`, `vpi.vtra` and its test (never compiled); rerun the 17 tests on the newer compiler; update `runtime-environment.md`; mark VF-18 fixed in `vulnerability-fixes.md`.
 
-### L: service libraries (resume list at the top of `services.vcf`)
+### L: service libraries (running; resume list at the top of `services.vcf`)
 - Passes of 2026-12-03 (c742824bc, a82fb72be, 77bf0b65d, 046ceb6c9, 9e7bc11d1 and the dialog fix after it): VF-15 fixed; XML path, property list reader, console and benchmark pieces; the `file`, `devtools`, `net` and `net/transport` facades compile. Waits on transport, hub and session models are now stepped functions (the old `$await` on a polled struct is gone). Tests under `tests/vdk/stdlib` and `tests/vulnerability/stdlib` pass in both profiles (uncommitted).
 - Pass of 2026-12-04: error kinds returned as statuses are `int64` (`ERR_DB_*`, `ERR_DF_*`, `ERR_NOSQL_*`, `ERR_ORM_*`, `ERR_SQL_BUILDER_*`); the `db` and `loom` facades compile; render contexts are made with `sql_ctx_new`. Commit 213db27c5 (system libraries) carried the two ORM error files half edited; repaired and compiled. New tests pass in both profiles (uncommitted).
 - Next pass of 2026-12-04: the `backend` and `backend/workers` facades compile (dependency container, certificate renewal, worker pool, cache, snapshot). Queue snapshots are bounded before use, oversized renewal replies are refused, and seven byte hashes now wrap instead of trapping in development builds.
