@@ -93,7 +93,8 @@ The input is the textual MIR that `rustc` prints with `-C panic=abort`; the comp
 | :--- | :--- |
 | Module: `source_filename`, x86-64 Linux triple, the one data layout string | supported; any other target or layout refused |
 | Integer types `i1 i8 i16 i32 i64`, `float`, `double`, `ptr` (address space 0) | supported |
-| Other integer widths, other floating formats, vectors, other address spaces | refused |
+| Other integer widths from 2 to 63 bits | supported as values (held sign extended in the next machine type); refused in memory, in the signature of a function visible outside the module and as the result of a floating conversion |
+| Integer widths above 64 bits, other floating formats, vectors, other address spaces | refused |
 | Arrays, structures, packed structures, named types | supported in memory and address computation; refused as first class values (`extractvalue`, `insertvalue`, aggregate results and parameters) |
 | Global variables with integer, floating, `null`, byte string, array, structure, zero initialisers; alignment up to 16 | supported |
 | Addresses of variables and functions in initialisers (also through a constant `getelementptr`) | supported as data relocations; external symbols and addresses outside the variable refused |
@@ -111,7 +112,8 @@ The input is the textual MIR that `rustc` prints with `-C panic=abort`; the comp
 | `br`, `switch` (up to 1024 cases), `ret`, `unreachable`, `phi`, `select`, `freeze` | supported; unreachable blocks omitted |
 | `invoke`, `landingpad`, `resume`, funclets, `indirectbr`, `callbr`, `va_arg`, `cmpxchg`, `atomicrmw`, `fence`, `addrspacecast` | refused |
 | Intrinsics: `lifetime.*`, `dbg.*`, `assume`, `donothing`, noalias scope (dropped); `expect*`, `smax smin umax umin abs`, `sqrt` f32/f64, `fmuladd` f32/f64 (not fused), `memcpy`, `memmove` and `memset` with any 32 or 64 bit length (a short constant length is written out or uses the block operation of the intermediate form, every other one is a byte loop; a move runs downwards when the destination lies above the source) | supported; volatile refused |
-| Every other intrinsic, `llvm.trap` and `llvm.fma` included | refused |
+| `llvm.trap` | the program sends itself the signal of an illegal instruction (status 132 as native) |
+| Every other intrinsic, `llvm.debugtrap` and `llvm.fma` included | refused |
 | `byval` arguments | supported: the caller copies the object (up to 262144 bytes) into its frame; a direct call must agree with the definition; `byref`, `preallocated`, `inalloca` refused |
 | Parameter and function attributes | closed list of ignorable ones; `strictfp`, `naked`, `returns_twice`, unknown ones refused |
 | Metadata, debug records, attribute group bodies | passed over without validation (only the behaviour changing words are looked for in groups) |
@@ -147,11 +149,11 @@ Compiler used: a private copy of the stable build, which compiled the compiler s
 | :--- | :--- | :--- |
 | `c_accepted`, `c_refused` | 14 and 25 checks passed | C samples: status as native, recovery byte for byte; refused sources, damaged and foreign trees |
 | `cpp_accepted`, `cpp_refused` | 2 and 11 passed | two C++ samples, eleven refused sources |
-| `llvm_accepted`, `llvm_refused` | 34 and 26 passed | modules at `-O0`, `-Os`, `-O3` from the C samples plus one hand written module, recovery, refused languages; refused modules. Three modules are expected refusals (`name.refusal`): odd integer widths (`jumps` at `-Os`, `-O3`), an aggregate value (`structure_values` at `-O0`) |
+| `llvm_accepted`, `llvm_refused` | 36 and 28 passed | modules at `-O0`, `-Os`, `-O3` from the C samples plus hand written modules (odd widths, `llvm.trap`), recovery, refused languages; refused modules. One module is an expected refusal (`name.refusal`): an aggregate value (`structure_values` at `-O0`) |
 | `java_accepted`, `java_refused` | 6 and 11 passed | three classes against the recorded behaviour of `java`, recovery refused; ten refused classes, 300 damaged class files without a crash |
 | `rust_accepted`, `rust_refused` | 8 and 9 passed | four programs (two abort on a failed check), recovery; eight refused dumps, 300 damaged dumps without a crash |
 | `emit_samples` | 33 passed | emitted C of the accepted C, C++, Java and Rust samples at `-O0` and `-O2` against the back end; 200 damaged modules without a crash |
-| `emit_programs_*` (six files) | 364 passed; refusals by name are printed and not counted as failures | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
+| `emit_programs_*` (seven files) | 380 passed, 18 refused by name (printed, not failures) | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
 
 The router library was compiled with the same compiler and its smoke test returned true.
 
@@ -175,6 +177,6 @@ Damaged inputs that were still accepted were not judged for meaning.
 3. Rust: structures and tuples across calls, arrays with bounds checks, references, enumerations and `match` on them; generics need either substitution or the exporter of the full profile.
 4. Java: arrays, objects and fields, virtual calls, exceptions, strings; a collector decision comes first.
 5. C and C++: methods, constructors and destructors, base classes, templates (the tree holds instantiations), variadic functions, `new` and `delete`; the rest of the C diagnostics band; source maps; external calls after the compiler writes foreign imports.
-6. LLVM IR: other integer widths, `llvm.trap`, aggregate values, atomics, source maps.
+6. LLVM IR: aggregate values (the only refusal left among the compiled samples), odd integer widths in memory, widths above 64 bits, atomics, source maps.
 7. Word form: section, type, constant, data and entity words; a decoder that rebuilds the byte form and compares.
 8. Registry rows and compiler changes: Sections 8 and 9 of the scheme page.

@@ -164,7 +164,19 @@ $fn: llf_intrinsic(ptr f, ptr name, int64 len, int64 off, int64 rett) -> int64 {
         $if (!llt_is_int(m, rett) || rt == T_BOOL) { llv_error(l, LE_TYPE, "an absolute value on this type, near"); }
         $var: int64 zero <- em_const(f, rt, 0);
         $var: int64 c <- em_cmp(f, VO_LT, rt, a, zero);
-        $ret em_choose(f, rt, c, em_def(f, VO_SUB, rt, zero, a, 0), a);
+        $ret em_choose(f, rt, c, llf_narrow(f, rt, llt_odd(m, rett), em_def(f, VO_SUB, rt, zero, a, 0)), a);
+    }
+    # the program ends as the trapping instruction ends it: by the signal for an illegal instruction (4), sent to itself
+    $if (name_is(name, len, "llvm.trap")) {
+        llf_arity(f, n, 0);
+        $var: int64 zero <- em_const(f, T_I64, 0);
+        $var: int64 k <- 0;
+        $while (k < 6) { em_emit(f, VO_ARG, T_I64, zero, 0, k); k <- k + 1; }
+        $var: int64 pid <- em_def(f, VO_SYSCALL, T_I64, 0, 6, 39);
+        jv_syscall(f, 62, pid, em_const(f, T_I64, 4), em_const(f, T_I64, 0));
+        em_emit(f, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE);
+        em_place(f, em_label(f));
+        $ret 0;
     }
     # fmuladd leaves fusing to the implementation: the product and the sum are rounded separately here (the fused llvm.fma is refused)
     $if (name_is(name, len, "llvm.fmuladd.f32") || name_is(name, len, "llvm.fmuladd.f64")) { llf_arity(f, n, 3); $ret em_def(f, VO_ADD, rt, em_def(f, VO_MUL, rt, a, b, 0), rd(vals, 16), 0); }

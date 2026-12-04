@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
-| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
+| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
+| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 
 ## Queued, in order
 Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 7 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 9 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 10 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
-| 11 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 5 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 6 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 7 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 8 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 9 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 11 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -101,7 +101,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 
-### Y: system libraries (pass ended 2026-12-03; resume list at the top of `system.vcf`)
+### Y: system libraries (running; pass ended 2026-12-03; resume list at the top of `system.vcf`)
 - From compiler batch 2 (dc25112f0): `&x` is accepted as `&mut T` in the toolchain tree, so output parameters can move one signature at a time; add `$impl: KeyHash for str` in `_base/container/ds/core` (now supported).
 - Tests cleanup: `tests/vulnerability/crypto/{aead_token_otp,aes_vectors,frost_hybrid_roundtrip,key_conversion}.vtra` were generated with shell tools against the rule; rewrite with the file tools or drop before committing.
 - Writing through `&T`: `vlib` still uses `&T` as output parameters (about 114 functions and 540 call sites in `_base/crypto` and `stdlib/crypto`); only `_base/crypto/hash/structures` filters and sketches are moved to `&mut T`. `&x` is not accepted where `&mut T` is expected, so every call site changes with its function. The rule does not cover slices (a string literal is accepted as `&mut [uint8]`).
@@ -115,14 +115,15 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed. The hybrid ML-KEM exchange has a round trip test only (its parts match openssl); FROST has no RFC 9591 vector run.
 
 ### X: translation (running; `translational-lowering.md`)
-- VF-28 (low): two translation scripts use a predictable scratch folder name.
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
 - Pass of 2026-12-03 (a376d2f24): VBF back to C built (`vtra_lower emit-c`), pool blob fault fixed. The first bullets above on those two are done.
 - Later pass: the shell runners are replaced by Vetra tests in `tests/vdk/tools/translational` (uncommitted; provider output and native statuses are recorded fixtures; `emit_*` need `clang`, `emit_programs_*` need `tests/vetrac/compl/lang`). LLVM IR: `byval` and block operations of any length added.
+- Pass of 2026-12-04: VF-28 fixed (`mktemp -d`); LLVM IR odd integer widths (as values) and `llvm.trap`. The compiler's translation writer items are not done.
 
-### T: development tools (running; `development-tools.md`)
+### T: development tools (`development-tools.md`)
+- Pass of 2026-12-04 (e6bee2341, 9c7291db0): `vpackage update`, trust line `index ends`; `vetra pkg` does not forward `update` or `snapshot` (command line). VF-13 default refusal needs an owner decision.
 - Pass of 2026-12-03 (42d29e83e): `vpackage add` and `remove`, signed snapshot end (`--until`), the old Python checks replaced by uncommitted Vetra tests. Open: VF-13 residuals; `update`; verification of library Ed25519, zstd and YAML; `vmake` parallel rules and hooks; docs, lint, benchmark and fuzz tools; `vcmd` not rebuilt after `h_now` was added to `host_io`; the VF-13 finding row (vulnerability item).
 - Assembler, disassembler, image canon, rehash, verify and fuzz, linker: wait on the virtual machine set, a `.vobj` layout and a compiler that writes objects.
 - `vmake`: parallel rules, sandbox, `$mk_pre`, `$mk_post`, `$mk_toolchain`, `$mk_verify`, watch, remote cache and other refused constructs.
@@ -130,7 +131,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - TOML, YAML, zstd and Ed25519 library units unverified here, so those work-arounds remain.
 - Pass 2 (5ff4dc20b): VF-14 fixed in `vpackage`; VF-13 scopes and opt-in signed index added. Open: unchecked without an index key, no snapshot expiry, `vetra pkg` does not forward `snapshot/yank/unyank/search/info`; old Python checks under `tests/` need porting to Vetra.
 
-### R: runtime environment (running; `runtime-environment.md`)
+### R: runtime environment (`runtime-environment.md`)
+- Pass of 2026-12-04 (later): 18 runtime tests reported passing on a committed export; registry assembly memory 3.5 GB to 0.24 GB. Re-check `vre/integrity/digest.vtra` after the system libraries hash changes land. `vdk/lookups/errors.vrg` is behind the tree (engines and lookups item). `vre` already reads `conf/policy/seal.yml` under the runtime home (bears on VF-35).
 - Pass of 2026-12-03: distribution units compiled, tested and committed (the older bullet asking for it is done), signer finding closed, registry updated for the compiler move rules; 18 runtime tests reported passing. Open: items waiting on the virtual machine and on sealing; error registry assembly (duplicate names and codes); `vulnerability-fixes.md` VF-18 remark and VF-01 row are stale (vulnerability item).
 - Waits on the virtual machine: run and dry run, image and `.vlib` verification, boot image, instances, agent interface, conformance levels, non-Vetra hosting and value marshalling.
 - Waits on sealing: rematerialisation, sealed input, `.vsig` signatures, revocation feed lists, seal policy floor and ceiling.
@@ -139,7 +141,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
 - Pass of 2026-12-03 (VF-18 fixed, `$drop` repairs): first compile and commit `vre/distribution/artifacts.vtra` with the changed `archive.vtra`, `vpi.vtra` and its test (never compiled); rerun the 17 tests on the newer compiler; update `runtime-environment.md`; mark VF-18 fixed in `vulnerability-fixes.md`.
 
-### L: service libraries (resume list at the top of `services.vcf`)
+### L: service libraries (running; resume list at the top of `services.vcf`)
 - Passes of 2026-12-03 (c742824bc, a82fb72be, 77bf0b65d, 046ceb6c9, 9e7bc11d1 and the dialog fix after it): VF-15 fixed; XML path, property list reader, console and benchmark pieces; the `file`, `devtools`, `net` and `net/transport` facades compile. Waits on transport, hub and session models are now stepped functions (the old `$await` on a polled struct is gone). Tests under `tests/vdk/stdlib` and `tests/vulnerability/stdlib` pass in both profiles (uncommitted).
 - Facades still refused: `db/vpi` (`db/core` returns the `uint64` `ERR_DB_*` constants as `int64`, about 70 sites: decide the constant type), `backend/vpi` (through `db/core`), `loom/vpi` (`loom/blueprints` `$await` without a `$handle`, `loom/sysdgn` narrowing).
 - At the last whole check (without `crypto`, before these fixes) 293 `stdlib` files were refused (939 accepted); not re-run. Not rechecked since: `ml_dl`, `science`, `math/linalg`, `linalg_float`, `matrix_tensor`, `numerics`, `backend/workers/{cache/store,queue/snapshot}`, `db/nosql/{collection,container}`.
@@ -194,6 +196,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Tests: clean up `tests/` and commit the Vetra tests once the running passes stop writing there.
 
 ## For the owner
+- VF-13: refuse a missing or replayed package index by default (opt out by an explicit trust file line)? Trust files with record keys only would then fail.
 - `/opt/vetra` holds a throwaway installation key that a seal test run created by accident on 2026-12-04 01:33 UTC (three files, nothing else): remove it?
 - VF-34: until `vetra keys` passes the installation root, key words without `--root` use `/opt/vetra`.
 - Engines: may the generator `gen_adv_math.py` emit the row kernels in `vlib/_base/math` in the new list free form (beside the old form until importers move)? Without it no engine can solve a request under `mvc`. Fixed capacities of the rewritten units (4096 elements) acceptable?

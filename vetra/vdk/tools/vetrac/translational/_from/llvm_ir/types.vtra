@@ -222,6 +222,14 @@ $fn: llt_is_scalar(ptr m, int64 t) -> bool {
 $fn: llt_is_int(ptr m, int64 t) -> bool { $ret rd(llt_rec(m, t), 0) == LY_INT; }
 $fn: llt_is_fp(ptr m, int64 t) -> bool { $ret rd(llt_rec(m, t), 0) == LY_FLOAT || rd(llt_rec(m, t), 0) == LY_DOUBLE; }
 $fn: llt_width(ptr m, int64 t) -> int64 { $ret rd(llt_rec(m, t), 8); }
+# the width of an integer type that no machine type has exactly (2 to 63 bits, not 8, 16 or 32), else 0. A value of such a type is held in
+# the next wider machine type with its sign bit copied into the bits above it; it has no layout in memory.
+$fn: llt_odd(ptr m, int64 t) -> int64 {
+    $if (rd(llt_rec(m, t), 0) != LY_INT) { $ret 0; }
+    $var: int64 w <- rd(llt_rec(m, t), 8);
+    $if (w == 1 || w == 8 || w == 16 || w == 32 || w >= 64) { $ret 0; }
+    $ret w;
+}
 # the machine type of the compiler for a value of LLVM type t; refuses types that no value may have here
 $fn: llt_mach(ptr m, int64 t, int64 off) -> int64 {
     $var: int64 k <- rd(llt_rec(m, t), 0);
@@ -231,8 +239,8 @@ $fn: llt_mach(ptr m, int64 t, int64 off) -> int64 {
     $if (k == LY_DOUBLE) { $ret T_F64; }
     $if (k == LY_INT) {
         $var: int64 w <- rd(llt_rec(m, t), 8);
-        $if (w == 1) { $ret T_BOOL; } $if (w == 8) { $ret T_I8; } $if (w == 16) { $ret T_I16; } $if (w == 32) { $ret T_I32; } $if (w == 64) { $ret T_I64; }
-        trl_fail(rd(m, LM_TL) as ptr, off, LE_TYPE, "a value of an integer width other than 1, 8, 16, 32 or 64");
+        $if (w == 1) { $ret T_BOOL; } $if (w <= 8) { $ret T_I8; } $if (w <= 16) { $ret T_I16; } $if (w <= 32) { $ret T_I32; } $if (w <= 64) { $ret T_I64; }
+        trl_fail(rd(m, LM_TL) as ptr, off, LE_TYPE, "a value of an integer width above 64 bits");
     }
     trl_fail(rd(m, LM_TL) as ptr, off, LE_TYPE, "a first class value of an aggregate or opaque type");
     $ret 0;

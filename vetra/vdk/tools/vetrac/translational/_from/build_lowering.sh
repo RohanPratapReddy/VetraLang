@@ -9,8 +9,11 @@ SRC=$(cd "${COMPL_SOURCE:-$HERE/../../compl}" && pwd)
 OUT=${1:?usage: build_lowering.sh <output> [compiler]}
 CC=${2:-$SRC/compl}
 [ -x "$CC" ] || { echo "build_lowering: no compiler at $CC" >&2; exit 2; }
-W=${TMPDIR:-/root/.tmp}/lowering_build_$$
-mkdir -p "$W"; trap 'rm -rf "$W"' EXIT
+B=${TMPDIR:-/root/.tmp}
+mkdir -p "$B"
+# a folder that mktemp makes itself, under an unpredictable name and for this user only: one prepared by somebody else is never used
+W=$(mktemp -d "$B/lowering_build.XXXXXXXXXX") || { echo "build_lowering: no scratch folder under $B" >&2; exit 2; }
+trap 'rm -rf "$W"' EXIT
 : > "$W/compiler.vtra"
 sed -n -E 's/^\$module: ([^;]+);[[:space:]]*#[[:space:]]*(both|full)[[:space:]]*$/\1/p' "$SRC/vpi.vtra" | while read -r p; do
   cat "$SRC/$p" >> "$W/compiler.vtra"; printf '\n' >> "$W/compiler.vtra"

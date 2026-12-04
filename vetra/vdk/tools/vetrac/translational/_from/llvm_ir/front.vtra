@@ -37,6 +37,13 @@ $fn: llv_lower(ptr tl, ptr vis_out) -> int64 {
             $var: int64 len <- rd(r, 16);
             $var: int64 exported <- rd(r, 56);
             $if (name_is(name, len, "main")) { llv_check_entry(m, r); start <- g; name <- "main.lowered_body"; len <- 17; exported <- 0; }
+            # a caller outside the module could not keep the form in which odd widths are held
+            $if (exported != 0) {
+                $var: int64 odd <- llt_odd(m, rd(r, 32));
+                $var: int64 i <- 0;
+                $while (i < np) { $if (rd(rd(r, 64) as ptr, i * 8) >= 0) { odd <- odd + llt_odd(m, rd(rd(r, 64) as ptr, i * 8)); } i <- i + 1; }
+                $if (odd != 0) { trl_report(tl, off, LE_TYPE, "an integer width other than 1, 8, 16, 32 or 64 in the signature of a function visible outside:", rd(r, 8) as ptr, rd(r, 16)); }
+            }
             $var: int64 fi <- trl_declare(tl, name, len, off, llt_mach(m, rd(r, 32), off), np);
             wr(r, 24, fi);
             store_u8(vis + fi, exported as uint8);
