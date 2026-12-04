@@ -109,6 +109,14 @@ No new language features; backend and link output only.
 - Raw flat binary output at a fixed address, headers stripped (`objcopy` acceptable).
 - Pointers, structures, volatile, inline assembly, linker scripts and freestanding mode: as present; verify.
 
+### `mvc`: toolchain requirements of the owner (2026-12-04, with the running `mvc` pass)
+
+- Freestanding output: no stack protectors and no stack probes by default (no thread local storage, no host handlers). Hosted large frame probing (VF-27) stays.
+- Freestanding builtins: no hidden `libgcc` or `compiler-rt` calls; missing instructions are inlined or served by a small routine of `mvc`'s own.
+- Custom entry point: any symbol; no forced `main`.
+- Separate sections for functions and globals, so unused ones can be stripped (`--gc-sections`).
+- DWARF debug information by switch, without changing generated code.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
