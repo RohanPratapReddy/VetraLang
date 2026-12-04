@@ -50,8 +50,8 @@ $fn:"platform_system_alias"(&[uint8] system, &[uint8] release, &[uint8] out_syst
         $while (i < release.len && release[i] >= '0' && release[i] <= '9') { major <- major * 10 + (release[i] - '0'); i += 1; }
         $if (major >= 5) {
             a <- platform_put(out_system, 0, "Solaris"); $if (a < 0) { $ret -1; }
-            $if (major - 3 >= 10) { $if (out_release.len < 2) { $ret -1; } out_release[0] <- '0' + (major - 3) // 10; out_release[1] <- '0' + (major - 3) % 10; b <- 2; }
-            $else { $if (out_release.len < 1) { $ret -1; } out_release[0] <- '0' + (major - 3); b <- 1; }
+            $if (major - 3 >= 10) { $if (out_release.len < 2) { $ret -1; } out_release[0] <- '0' + ((major - 3) // 10) as uint8; out_release[1] <- '0' + ((major - 3) % 10) as uint8; b <- 2; }
+            $else { $if (out_release.len < 1) { $ret -1; } out_release[0] <- '0' + (major - 3) as uint8; b <- 1; }
             b <- platform_put(out_release, b as uint64, release[i:release.len]); $if (b < 0) { $ret -1; }
             $ret (a <&s 32) | b;
         }

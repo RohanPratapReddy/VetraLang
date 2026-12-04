@@ -377,7 +377,7 @@ $fn:"create_junction"(str src, str dst) -> int64 {
     $var: uint64 total <- 0;
     $var: int64 h <- 0;
     $var: int64 r <- 0;
-    $var: Arr[uint32:1] ret;
+    $var: Arr[uint32:1] returned;
     $if (src.len < 3 || src[1] != ':' || (src[2] != '\\' && src[2] != '/') || 4 + src.len > 2000) { $ret 0 - 14727; }
     r <- win_wide(dst, wdst[0:2048], &n);
     $if (r < 0) { $ret r; }
@@ -406,8 +406,8 @@ $fn:"create_junction"(str src, str dst) -> int64 {
     $while (i < print_n) { buf[16 + sub_n + 2 + i] <- wprint[i]; i += 1; }
     h <- win_handle_result(win_invoke(WA_CREATE_FILE, wdst.ptr as uint64, 0x40000000, 0, 0, 3, 0x02200000, 0, 0), false);
     $if (h < 0) { $ret h; }
-    ret[0] <- 0;
-    r <- win_bool_result(win_invoke(WA_DEVICE_IO_CONTROL, h as uint64, 0x900A4, buf.ptr as uint64, total, 0, 0, (&ret[0]) as uint64, 0));
+    returned[0] <- 0;
+    r <- win_bool_result(win_invoke(WA_DEVICE_IO_CONTROL, h as uint64, 0x900A4, buf.ptr as uint64, total, 0, 0, (&returned[0]) as uint64, 0));
     win_invoke(WA_CLOSE_HANDLE, h as uint64, 0, 0, 0, 0, 0, 0, 0);
     $ret r;
 }

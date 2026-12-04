@@ -81,8 +81,7 @@ $fn:"proc_host_set_affinity"(int64 pid, &[uint64] mask) -> int64 {
     $if (mask.len == 0 || mask.len > 4) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
     $while (i < 4) { $if (i < mask.len) { proc_host_put_u64(raw[0:32], i * 8, mask[i]); any |= mask[i]; } $else { proc_host_put_u64(raw[0:32], i * 8, 0); } i += 1; }
     $if (any == 0) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
-    i <- proc_host_status_aff(proc_sys_sched_setaffinity(pid, 32, &raw[0]));
-    $ret i as int64;
+    $ret proc_host_status_aff(proc_sys_sched_setaffinity(pid, 32, &raw[0]));
 }
 $fn:"proc_host_status_aff"(int64 r) -> int64 {
     $if (r == 0 - 22) { $ret 0 - ERR_PROC_INVALID_AFFINITY_MASK; }
