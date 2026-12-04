@@ -14,18 +14,16 @@ $import: ../../../vdk/vre/vlib/stdlib/file/archive_bundle/tar;
 
 $const: uint64 CONTAINER_MAX_LAYER_LINKS <- 4096;
 $const: uint64 CONTAINER_MAX_EXTENDED_BYTES <- 65536;
-# bounds the work of comparing every entry with every link
-$const: uint64 CONTAINER_MAX_LINK_CHECKS <- 16777216;
+# bytes of directory names a layer may make the link rules build and look up, and parts of one link target
+$const: uint64 CONTAINER_MAX_LINK_WORK <- 268435456;
+$const: uint64 CONTAINER_MAX_TARGET_PARTS <- 256;
+# a path and a target of 4096 bytes each, joined
+$const: uint64 LISTING_WALK_BYTES <- 8448;
 
 $struct: LayerLink {
     bool hard;
     str path;
     str target;
-}
-
-$struct: LayerFile {
-    LayerEntry entry;
-    bool regular;
 }
 
 $struct: LayerListing {
@@ -127,80 +125,93 @@ $fn: listing_extension(p: &mut LayerPending, data: &$list[uint8], h: uint64) -> 
     $ret Result[uint64, ContainerFault]::Ok(next);
 }
 
-# the target of a symbolic link at `path`, as the layer names it resolves to; "" for the layer root
-$fn: listing_resolve(path: str, target: str, links: &$list[LayerLink]) -> Option[str] {
-    $if (target.length == 0 || target.starts_with("/")) { $ret Option[str]::None; }
-    $var: $list[str] stack <- virt_split(path, 47);
-    stack.pop();
-    $var: $list[str] parts <- virt_split(target, 47);
+# counts the bytes of a name about to be built and looked up; false once the layer has asked for too much
+$fn: listing_charge(work: &mut uint64, bytes: uint64) -> bool {
+    $if (bytes > CONTAINER_MAX_LINK_WORK - *work) { $ret false; }
+    *work <- *work + bytes;
+    $ret true;
+}
+
+# appends a name to the walked path held in `here`; its length afterwards
+$fn: listing_step(here: &mut str, length: uint64, part: str) -> uint64 {
+    $var: uint64 at <- length;
+    $if (at > 0) { store_u8(here.data + at, 47); at <- at + 1; }
     $var: uint64 i <- 0;
-    $while (i < parts.len()) {
-        $if (parts[i] == "..") {
-            $if (stack.len() == 0) { $ret Option[str]::None; }
-            stack.pop();
-        } $else if (parts[i].length != 0 && parts[i] != ".") {
-            stack.push(parts[i]);
-        }
-        # a link followed in the middle of a target could lead anywhere
-        $if (i + 1 < parts.len() && listing_is_symlink(links, listing_join(&stack))) { $ret Option[str]::None; }
+    $while (i < part.length) { store_u8(here.data + at + i, part.byte_at(i)); i <- i + 1; }
+    $ret at + part.length;
+}
+
+# does the target of a symbolic link at `path` stay inside the layer without passing through another of its links. `here` is room for LISTING_WALK_BYTES that
+# is written over: the path walked so far is built in it and looked up without making a new string at every step.
+$fn: listing_target_stays(path: str, target: str, symlinks: &$dict[str, uint64], here: &mut str, work: &mut uint64) -> bool {
+    $if (target.length == 0 || target.length > 4096 || path.length > 4096 || target.starts_with("/")) { $ret false; }
+    $var: $list[str] from <- virt_split(path, 47);
+    $var: $list[str] parts <- virt_split(target, 47);
+    $if (parts.len() > CONTAINER_MAX_TARGET_PARTS) { $ret false; }
+    # the length of the walked path after each directory entered
+    $var: $list[uint64] lengths <- [];
+    $var: uint64 length <- 0;
+    $var: uint64 i <- 0;
+    $while (i + 1 < from.len()) {
+        length <- listing_step(here, length, from[i]);
+        lengths.push(length);
         i <- i + 1;
     }
-    $ret Option[str]::Some(listing_join(&stack));
+    i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i] == "..") {
+            $if (lengths.len() == 0) { $ret false; }
+            lengths.pop();
+            length <- 0;
+            $if (lengths.len() > 0) { length <- lengths[lengths.len() - 1]; }
+        } $else if (parts[i].length != 0 && parts[i] != ".") {
+            $if (lengths.len() >= CONTAINER_MAX_PATH_DEPTH) { $ret false; }
+            length <- listing_step(here, length, parts[i]);
+            lengths.push(length);
+        }
+        # a link followed in the middle of a target could lead anywhere
+        $if (i + 1 < parts.len() && length > 0) {
+            here.length <- length;
+            $if (!listing_charge(work, length) || symlinks.contains(*here)) { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret true;
 }
 
-$fn: listing_join(parts: &$list[str]) -> str {
-    $var: str out <- "";
+# entries and links against each other; the symbolic links are looked up by name, and the work of building names is bounded
+$fn: listing_judge(files: &$list[LayerEntry], links: &$list[LayerLink]) -> Result[bool, ContainerFault] {
+    # for each symbolic link name, the number of entries that bear it
+    $var: $dict[str, uint64] symlinks;
     $var: uint64 i <- 0;
-    $while (i < parts.len()) { out <- image_join(out, parts[i]); i <- i + 1; }
-    $ret out;
-}
-
-$fn: listing_is_symlink(links: &$list[LayerLink], path: str) -> bool {
-    $var: uint64 i <- 0;
-    $while (i < links.len()) { $if (!links[i].hard && links[i].path == path) { $ret true; } i <- i + 1; }
-    $ret false;
-}
-
-# is a regular file or a hard link listed before position `before`
-$fn: listing_regular_before(files: &$list[LayerFile], before: uint64, path: str) -> bool {
-    $var: uint64 i <- 0;
-    $while (i < before) { $if (files[i].regular && files[i].entry.path == path) { $ret true; } i <- i + 1; }
-    $ret false;
-}
-
-$fn: listing_judge(files: &$list[LayerFile], links: &$list[LayerLink]) -> Result[bool, ContainerFault] {
-    $if (links.len() > 0 && files.len() > CONTAINER_MAX_LINK_CHECKS // links.len()) { $ret Result[bool, ContainerFault]::Err(listing_refusal("layer limits")); }
-    $var: uint64 i <- 0;
+    $while (i < links.len()) { $if (!links[i].hard) { symlinks.put(links[i].path, 0); } i <- i + 1; }
+    $if (symlinks.len() == 0) { $ret Result[bool, ContainerFault]::Ok(true); }
+    $var: uint64 work <- 0;
+    $var: str here <- str_alloc(LISTING_WALK_BYTES);
+    i <- 0;
     $while (i < files.len()) {
-        $var: str path <- files[i].entry.path;
-        $var: $list[str] parts <- virt_split(path, 47);
-        $var: str prefix <- "";
+        $var: str path <- files[i].path;
         $var: uint64 k <- 0;
-        $while (k + 1 < parts.len()) {
-            prefix <- image_join(prefix, parts[k]);
-            $if (listing_is_symlink(links, prefix)) { $ret Result[bool, ContainerFault]::Err(listing_refusal("entry beneath a link: " + path)); }
+        $while (k < path.length) {
+            $if (path.byte_at(k) == 47) {
+                $if (!listing_charge(&mut work, k)) { $ret Result[bool, ContainerFault]::Err(listing_refusal("layer limits")); }
+                $if (symlinks.contains(path.slice(0, k))) { $ret Result[bool, ContainerFault]::Err(listing_refusal("entry beneath a link: " + path)); }
+            }
             k <- k + 1;
         }
+        $if (symlinks.contains(path)) { symlinks.put(path, symlinks.get_or_default(path, 0) + 1); }
         i <- i + 1;
     }
     i <- 0;
     $while (i < links.len()) {
         $var: LayerLink l <- links[i];
         $if (!l.hard) {
-            $if (listing_uses(files, l.path) != 1) { $ret Result[bool, ContainerFault]::Err(listing_refusal("name of a link used twice: " + l.path)); }
-            $if (listing_resolve(l.path, l.target, links).is_none()) { $ret Result[bool, ContainerFault]::Err(listing_refusal("link target: " + l.path)); }
+            $if (symlinks.get_or_default(l.path, 0) != 1) { $ret Result[bool, ContainerFault]::Err(listing_refusal("name of a link used twice: " + l.path)); }
+            $if (!listing_target_stays(l.path, l.target, &symlinks, &mut here, &mut work)) { $ret Result[bool, ContainerFault]::Err(listing_refusal("link target: " + l.path)); }
         }
         i <- i + 1;
     }
     $ret Result[bool, ContainerFault]::Ok(true);
-}
-
-# the number of entries that name `path`
-$fn: listing_uses(files: &$list[LayerFile], path: str) -> uint64 {
-    $var: uint64 n <- 0;
-    $var: uint64 i <- 0;
-    $while (i < files.len()) { $if (files[i].entry.path == path) { n <- n + 1; } i <- i + 1; }
-    $ret n;
 }
 
 # verifies the bytes of an uncompressed tar, then lists its entries and links
@@ -209,8 +220,10 @@ $fn: container_list_layer(layer: &ImageLayer, data: &$list[uint8], max_entries: 
         $ret Result[LayerListing, ContainerFault]::Err(listing_refusal("layer limits"));
     }
     container_verify_layer(layer, data)?;
-    $var: $list[LayerFile] files <- [];
+    $var: $list[LayerEntry] files <- [];
     $var: $list[LayerLink] links <- [];
+    # by entry name, whether the latest entry of that name is a regular file or a hard link
+    $var: $dict[str, bool] named_files;
     $var: TarReader r;
     arc_tar_open(&r, data[0:data.len()], max_entries, data.len());
     r.allow_links <- 1;
@@ -261,7 +274,7 @@ $fn: container_list_layer(layer: &ImageLayer, data: &$list[uint8], max_entries: 
             }
             $if (ty == 49) {
                 $var: LayerEntry named <- container_layer_entry(target)?;
-                $if (named.kind != LayerEntryKind::Plain || files.len() > CONTAINER_MAX_LINK_CHECKS // (links.len() + 1) || !listing_regular_before(&files, files.len(), named.path)) {
+                $if (named.kind != LayerEntryKind::Plain || !named_files.get_or_default(named.path, false)) {
                     $ret Result[LayerListing, ContainerFault]::Err(listing_refusal("hard link target: " + entry.path));
                 }
                 target <- named.path;
@@ -269,12 +282,10 @@ $fn: container_list_layer(layer: &ImageLayer, data: &$list[uint8], max_entries: 
             }
             links.push(LayerLink { hard: ty == 49, path: entry.path, target: target });
         }
-        files.push(LayerFile { entry: entry, regular: regular });
+        named_files.put(entry.path, regular);
+        files.push(entry);
     }
     $if (p.any) { $ret Result[LayerListing, ContainerFault]::Err(listing_refusal("layer extended header")); }
     listing_judge(&files, &links)?;
-    $var: $list[LayerEntry] entries <- [];
-    $var: uint64 i <- 0;
-    $while (i < files.len()) { entries.push(files[i].entry); i <- i + 1; }
-    $ret Result[LayerListing, ContainerFault]::Ok(LayerListing { entries: entries, links: links });
+    $ret Result[LayerListing, ContainerFault]::Ok(LayerListing { entries: files, links: links });
 }

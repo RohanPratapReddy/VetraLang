@@ -6,6 +6,8 @@ $import: ../sandbox/policy;
 $import: ../common/text;
 
 $const: uint64 OVERLAY_DATA_LIMIT <- 4096;
+# names of one layer entry path; deeper entries are refused, so that work over the prefixes of a path stays small
+$const: uint64 CONTAINER_MAX_PATH_DEPTH <- 128;
 
 $struct: ImageReference {
     str registry;
@@ -132,17 +134,17 @@ $fn: container_layer_entry(name: str) -> Result[LayerEntry, ContainerFault] {
     $if (n.ends_with("/")) { n <- n.slice(0, n.length - 1); }
     $if (n.length == 0 || n.length > 4096 || virt_has_nul(n)) { $ret bad; }
     $var: $list[str] parts <- virt_split(n, 47);
-    $var: str dir <- "";
+    $if (parts.len() > CONTAINER_MAX_PATH_DEPTH) { $ret bad; }
     $var: uint64 i <- 0;
     $while (i < parts.len()) {
         $if (parts[i].length == 0 || parts[i] == "." || parts[i] == "..") { $ret bad; }
-        $if (i + 1 < parts.len()) {
-            $if (parts[i].starts_with(".wh.")) { $ret bad; }
-            dir <- image_join(dir, parts[i]);
-        }
+        $if (i + 1 < parts.len() && parts[i].starts_with(".wh.")) { $ret bad; }
         i <- i + 1;
     }
     $var: str leaf <- parts[parts.len() - 1];
+    # a part of the name itself: joining it name by name would build every prefix anew
+    $var: str dir <- "";
+    $if (parts.len() > 1) { dir <- n.slice(0, n.length - leaf.length - 1); }
     $if (leaf == ".wh..wh..opq") { $ret Result[LayerEntry, ContainerFault]::Ok(LayerEntry { kind: LayerEntryKind::Opaque, path: dir }); }
     $if (leaf.starts_with(".wh.")) {
         $var: str gone <- leaf.slice(4, leaf.length);
@@ -164,7 +166,7 @@ $fn: container_overlay_data(lower: &$list[str], upper: str, work: str) -> Result
     $var: str out <- "lowerdir=";
     $var: uint64 i <- 0;
     $while (i < lower.len()) {
-        $if (!image_overlay_directory(lower[i])) { $ret bad; }
+        $if (!image_overlay_directory(lower[i]) || out.length >= OVERLAY_DATA_LIMIT) { $ret bad; }
         $if (i > 0) { out <- out + ":"; }
         out <- out + lower[i];
         i <- i + 1;
