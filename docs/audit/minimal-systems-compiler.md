@@ -97,6 +97,8 @@ either target has been executed: this host has no emulator. Treat both back ends
 * `$asm`: inputs in `x0..x5` or `a0..a5`, the output from `x0` or `a0`. Blocks for other targets are left out, but a function whose `$asm` blocks are
   all for other targets is refused (`unsupported_target`, on every target): give a block for the build target, an empty one when nothing is
   needed, or put `@cfg` on the function. A `@naked` function with no block for the target is refused the same way.
+* A 2 byte atomic on RISC-V works on the aligned word around it; on an odd address it stops with an undefined instruction, since the value
+  could cross the word.
 * Named system calls use the Linux generic numbers (`$sys_open` and `$sys_mkdir` become the calls relative to the current folder); `$sys_time` is
   refused. A number written in `$sys_call` is the program's own.
 * Libraries: `core/memory`, `registers`, `ring`, `bitmap`, `timer` and the plain parts of the kernel library build. `core/ports`,

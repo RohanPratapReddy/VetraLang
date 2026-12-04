@@ -501,6 +501,13 @@ $fn: rv_narrow_place(ptr cx, int64 n) -> void {
     out_line(cx, "    andi t3, t0, -4");
     out_line(cx, "    andi t4, t0, 3");
     out_line(cx, "    slli t4, t4, 3");
+    $if (n == 2) {
+        # a two byte value on an odd address may cross the word: stop, as the other targets fault on it or keep it whole
+        out_line(cx, "    andi t5, t0, 1");
+        out_line(cx, "    beqz t5, 87f");
+        out_line(cx, "    unimp");
+        out_line(cx, "87:");
+    }
     $if (n == 1) { out_line(cx, "    li t5, 255"); } $else { out_line(cx, "    li t5, 65535"); }
 }
 $fn: rv_narrow_operand(ptr cx, ptr reg) -> void {
