@@ -1,0 +1,178 @@
+$lang: 6;
+# writer.vtra : writes the XML text form of a property list into a caller buffer, one value after another. Values:
+# dictionary, array, string, integer, boolean, data (written as base 64). No real, date or binary form. The first
+# failure stays: every later call answers it and plist_write_end reports it, so a partial text is never accepted.
+# Status XML_OK, ERR_PLIST_SHAPE (a key or value where none may stand, nesting past 64, a control character) or
+# ERR_XML_HTML_SIZE_LIMIT (the buffer is full). Text is not checked for being UTF-8.
+#   plist_write_begin(&mut PlistWriter w, &mut [uint8] out)
+#   plist_write_open(w, out, bool as_dictionary)    plist_write_close(w, out)
+#   plist_write_key(w, out, key)    plist_write_string(w, out, text)    plist_write_integer(w, out, int64)
+#   plist_write_boolean(w, out, bool)    plist_write_data(w, out, bytes)
+#   plist_write_end(w, out, &mut uint64 length)     one complete value must have been written
+
+$import: ../xml_html/common;
+$import: ./reader;
+
+$const: uint64 PLIST_WRITE_DEPTH <- 64;
+
+$struct: PlistWriter {
+    uint64 at;
+    uint64 depth;
+    uint64 values;
+    bool key_given;
+    int64 failed;
+    Arr[uint8:64] kinds;
+}
+
+$fn: _plw_put(w: &mut PlistWriter, out: &mut [uint8], c: uint8) {
+    $if (w.failed != XML_OK) { $ret; }
+    $if (w.at >= out.len()) { w.failed <- ERR_XML_HTML_SIZE_LIMIT; $ret; }
+    out[w.at] <- c;
+    w.at <- w.at + 1;
+    $ret;
+}
+
+$fn: _plw_raw(w: &mut PlistWriter, out: &mut [uint8], text: &[uint8]) {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) { _plw_put(w, out, text[i]); i += 1; }
+    $ret;
+}
+
+$fn: _plw_escaped(w: &mut PlistWriter, out: &mut [uint8], text: &[uint8]) {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        $var: uint8 c <- text[i];
+        $if (c == '&') { _plw_raw(w, out, "&amp;"); }
+        $elif (c == '<') { _plw_raw(w, out, "&lt;"); }
+        $elif (c == '>') { _plw_raw(w, out, "&gt;"); }
+        $elif (c == '\r') { _plw_raw(w, out, "&#13;"); }
+        $elif (c < 32 && c != '\t' && c != '\n') { $if (w.failed == XML_OK) { w.failed <- ERR_PLIST_SHAPE; } }
+        $else { _plw_put(w, out, c); }
+        i += 1;
+    }
+    $ret;
+}
+
+$fn: _plw_in_dictionary(w: &PlistWriter) -> bool { $ret w.depth > 0 && w.kinds[w.depth - 1] == 1; }
+
+# takes the place of the next value
+$fn: _plw_value(w: &mut PlistWriter) -> bool {
+    $if (w.failed != XML_OK) { $ret false; }
+    $if (w.depth == 0) {
+        $if (w.values != 0) { w.failed <- ERR_PLIST_SHAPE; $ret false; }
+        w.values <- 1;
+    } $elif (_plw_in_dictionary(w)) {
+        $if (!w.key_given) { w.failed <- ERR_PLIST_SHAPE; $ret false; }
+        w.key_given <- false;
+    }
+    $ret true;
+}
+
+$fn: _plw_element(w: &mut PlistWriter, out: &mut [uint8], name: &[uint8], text: &[uint8]) {
+    _plw_put(w, out, '<'); _plw_raw(w, out, name); _plw_put(w, out, '>');
+    _plw_escaped(w, out, text);
+    _plw_raw(w, out, "</"); _plw_raw(w, out, name); _plw_raw(w, out, ">\n");
+    $ret;
+}
+
+$pub $fn: plist_write_begin(w: &mut PlistWriter, out: &mut [uint8]) -> int64 {
+    w.at <- 0; w.depth <- 0; w.values <- 0; w.key_given <- false; w.failed <- XML_OK;
+    _plw_raw(w, out, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n");
+    $ret w.failed;
+}
+
+$pub $fn: plist_write_open(w: &mut PlistWriter, out: &mut [uint8], as_dictionary: bool) -> int64 {
+    $if (!_plw_value(w)) { $ret w.failed; }
+    $if (w.depth >= PLIST_WRITE_DEPTH) { w.failed <- ERR_PLIST_SHAPE; $ret w.failed; }
+    $if (as_dictionary) { w.kinds[w.depth] <- 1; _plw_raw(w, out, "<dict>\n"); }
+    $else { w.kinds[w.depth] <- 2; _plw_raw(w, out, "<array>\n"); }
+    w.depth <- w.depth + 1;
+    $ret w.failed;
+}
+
+$pub $fn: plist_write_close(w: &mut PlistWriter, out: &mut [uint8]) -> int64 {
+    $if (w.failed != XML_OK) { $ret w.failed; }
+    $if (w.depth == 0 || w.key_given) { w.failed <- ERR_PLIST_SHAPE; $ret w.failed; }
+    $if (_plw_in_dictionary(w)) { _plw_raw(w, out, "</dict>\n"); } $else { _plw_raw(w, out, "</array>\n"); }
+    w.depth <- w.depth - 1;
+    $ret w.failed;
+}
+
+$pub $fn: plist_write_key(w: &mut PlistWriter, out: &mut [uint8], key: &[uint8]) -> int64 {
+    $if (w.failed != XML_OK) { $ret w.failed; }
+    $if (!_plw_in_dictionary(w) || w.key_given) { w.failed <- ERR_PLIST_SHAPE; $ret w.failed; }
+    w.key_given <- true;
+    _plw_element(w, out, "key", key);
+    $ret w.failed;
+}
+
+$pub $fn: plist_write_string(w: &mut PlistWriter, out: &mut [uint8], text: &[uint8]) -> int64 {
+    $if (!_plw_value(w)) { $ret w.failed; }
+    _plw_element(w, out, "string", text);
+    $ret w.failed;
+}
+
+$pub $fn: plist_write_integer(w: &mut PlistWriter, out: &mut [uint8], value: int64) -> int64 {
+    $if (!_plw_value(w)) { $ret w.failed; }
+    # digits are taken from the value held below zero, where the range reaches one further
+    $var: Arr[uint8:20] digits;
+    $var: int64 rest <- value;
+    $if (rest > 0) { rest <- 0 - rest; }
+    $var: uint64 n <- 0;
+    $loop {
+        digits[n] <- (48 - rem_trunc(rest, 10)) as uint8;
+        n += 1;
+        rest <- div_trunc(rest, 10);
+        $if (rest == 0) { $break; }
+    }
+    _plw_raw(w, out, "<integer>");
+    $if (value < 0) { _plw_put(w, out, '-'); }
+    $while (n > 0) { n -= 1; _plw_put(w, out, digits[n]); }
+    _plw_raw(w, out, "</integer>\n");
+    $ret w.failed;
+}
+
+$pub $fn: plist_write_boolean(w: &mut PlistWriter, out: &mut [uint8], value: bool) -> int64 {
+    $if (!_plw_value(w)) { $ret w.failed; }
+    $if (value) { _plw_raw(w, out, "<true/>\n"); } $else { _plw_raw(w, out, "<false/>\n"); }
+    $ret w.failed;
+}
+
+$fn: _plw_digit(value: uint64) -> uint8 {
+    $if (value < 26) { $ret (65 + value) as uint8; }
+    $if (value < 52) { $ret (71 + value) as uint8; }
+    $if (value < 62) { $ret (value - 4) as uint8; }
+    $if (value == 62) { $ret '+'; }
+    $ret '/';
+}
+
+$pub $fn: plist_write_data(w: &mut PlistWriter, out: &mut [uint8], bytes: &[uint8]) -> int64 {
+    $if (!_plw_value(w)) { $ret w.failed; }
+    _plw_raw(w, out, "<data>");
+    $var: uint64 i <- 0;
+    $var: uint64 n <- bytes.len();
+    $while (i < n && w.failed == XML_OK) {
+        $var: uint64 left <- n - i;
+        $var: uint64 group <- (bytes[i] as uint64) * 65536;
+        $if (left > 1) { group += (bytes[i + 1] as uint64) * 256; }
+        $if (left > 2) { group += bytes[i + 2] as uint64; }
+        _plw_put(w, out, _plw_digit(group // 262144));
+        _plw_put(w, out, _plw_digit((group // 4096) % 64));
+        $if (left > 1) { _plw_put(w, out, _plw_digit((group // 64) % 64)); } $else { _plw_put(w, out, '='); }
+        $if (left > 2) { _plw_put(w, out, _plw_digit(group % 64)); } $else { _plw_put(w, out, '='); }
+        $if (left > 3) { i += 3; } $else { i <- n; }
+    }
+    _plw_raw(w, out, "</data>\n");
+    $ret w.failed;
+}
+
+$pub $fn: plist_write_end(w: &mut PlistWriter, out: &mut [uint8], length: &mut uint64) -> int64 {
+    *length <- 0;
+    $if (w.failed != XML_OK) { $ret w.failed; }
+    $if (w.depth != 0 || w.values != 1) { w.failed <- ERR_PLIST_SHAPE; $ret w.failed; }
+    _plw_raw(w, out, "</plist>\n");
+    $if (w.failed == XML_OK) { *length <- w.at; }
+    $ret w.failed;
+}
+
+$export: $all;

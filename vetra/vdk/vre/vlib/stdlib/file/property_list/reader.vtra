@@ -1,8 +1,9 @@
 $lang: 6;
 # reader.vtra : the XML text form of a property list, over a tree the caller parsed with xml_parse in strict mode
 # (no entity of a document type is ever read there). plist_check validates the whole shape once; the accessors are
-# for a tree that passed it. Values: dictionary, array, string, integer, real, boolean, date, data. Real, date and
-# data are given as their text only. No writer, no binary form.
+# for a tree that passed it. Values: dictionary, array, string, integer, real, boolean, date, data. Real and date
+# are given as their text only. No binary form; writer.vtra writes the text form.
+#   plist_data(&XDoc d, uint64 node, &mut [uint8] out, &mut uint64 length) -> bool   the bytes of a data value
 #   plist_check(&XDoc d, &uint64 value) -> int64        0 and the node of the top value, else ERR_PLIST_SHAPE
 #   plist_kind(&XDoc d, uint64 node) -> uint64          PLIST_*; PLIST_NONE for anything else
 #   plist_lookup(&XDoc d, uint64 dictionary, &[uint8] key) -> uint64     the value; 0 when the key is absent or repeated
@@ -211,6 +212,66 @@ $pub $fn: plist_integer(d: &XDoc, node: uint64, value: &int64) -> bool {
         total <- 0 - total;
     }
     *value <- total;
+    $ret true;
+}
+
+$fn: _plist_sextet(c: uint8) -> uint64 {
+    $if (c >= 'A' && c <= 'Z') { $ret (c - 'A') as uint64; }
+    $if (c >= 'a' && c <= 'z') { $ret (c - 'a') as uint64 + 26; }
+    $if (c >= '0' && c <= '9') { $ret (c - '0') as uint64 + 52; }
+    $if (c == '+') { $ret 62; }
+    $if (c == '/') { $ret 63; }
+    $ret 64;
+}
+
+# The bytes of a data value: base 64 in whole groups of four with its padding, white space anywhere between. False
+# for anything else, for padding bits that are not zero, and when out is too small (length is then 0).
+$pub $fn: plist_data(d: &XDoc, node: uint64, out: &mut [uint8], length: &mut uint64) -> bool {
+    *length <- 0;
+    $if (plist_kind(d, node) != PLIST_DATA) { $ret false; }
+    $var: uint64 group <- 0;
+    $var: uint64 held <- 0;
+    $var: uint64 padding <- 0;
+    $var: uint64 n <- 0;
+    $var: bool ended <- false;
+    $var: uint64 c <- d.nodes[node].first;
+    $while (c != 0) {
+        $if (d.nodes[c].kind == XML_TEXT || d.nodes[c].kind == XML_CDATA) {
+            $var: &[uint8] text <- xml_text_of(d, c);
+            $var: uint64 i <- 0;
+            $while (i < text.len()) {
+                $var: uint8 b <- text[i];
+                i += 1;
+                $if (b == ' ' || b == '\n' || b == '\t' || b == '\r') { $continue; }
+                $if (ended) { $ret false; }
+                $var: uint64 six <- 0;
+                $if (b == '=') {
+                    $if (held < 2) { $ret false; }
+                    padding += 1;
+                } $else {
+                    six <- _plist_sextet(b);
+                    $if (six == 64 || padding != 0) { $ret false; }
+                }
+                group <- group * 64 + six;
+                held += 1;
+                $if (held == 4) {
+                    $var: uint64 count <- 3 - padding;
+                    $if ((padding == 1 && (group // 64) % 4 != 0) || (padding == 2 && (group // 4096) % 16 != 0)) { $ret false; }
+                    $if (count > out.len() - n) { $ret false; }
+                    out[n] <- (group // 65536) as uint8;
+                    $if (count > 1) { out[n + 1] <- ((group // 256) % 256) as uint8; }
+                    $if (count > 2) { out[n + 2] <- (group % 256) as uint8; }
+                    n += count;
+                    ended <- padding != 0;
+                    group <- 0;
+                    held <- 0;
+                }
+            }
+        }
+        c <- d.nodes[c].next;
+    }
+    $if (held != 0) { $ret false; }
+    *length <- n;
     $ret true;
 }
 
