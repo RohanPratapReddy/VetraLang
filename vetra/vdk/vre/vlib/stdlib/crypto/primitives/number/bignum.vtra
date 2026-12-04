@@ -267,6 +267,8 @@ $fn:"bn_mod_add"(&[uint64] out, &[uint64] a, &[uint64] b, &[uint64] m) {
     $var: uint64 borrow <- bn_sbb(d[0:n], s[0:n], m);
     # keep the difference when the sum overflowed or the subtraction did not borrow
     ct_select_limbs_u64(carry | ct_choice_not(borrow), out, d[0:n], s[0:n]);
+    secure_zero_u64(s[0:n]);
+    secure_zero_u64(d[0:n]);
     $ret;
 }
 
@@ -277,6 +279,8 @@ $fn:"bn_mod_sub"(&[uint64] out, &[uint64] a, &[uint64] b, &[uint64] m) {
     $var: uint64 borrow <- bn_sbb(d[0:n], a, b);
     bn_adc(e[0:n], d[0:n], m);
     ct_select_limbs_u64(borrow, out, e[0:n], d[0:n]);
+    secure_zero_u64(d[0:n]);
+    secure_zero_u64(e[0:n]);
     $ret;
 }
 
