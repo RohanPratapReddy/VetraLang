@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
+| system | system libraries: library plan B, signing memory, then own list | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | system libraries: finish library plan B, next free slot (exit hook landed 4a0c564b6) | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | stdio flush wiring and exit, trap and file tests (A done ffaf2a3ee, `print` family 1d2f0365c); then Y list; signing memory grew (780 MB against 170 MB for ten Ed25519 signatures, likely 305bdbad0 or bc47ccb60) |
-| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (trust patterns ed02ebac8, build pools, test reports, 8f4ceab12) |
-| 5 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (security fixed form 73efd326d, math solvers cb002aeda); complex math, router, `grad` rows and index, `gst`, `ag`; owner decision 2026-12-04: engines compile with `compl` |
-| 6 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-55 open: a session can be copied past revocation, engines and compiler) |
-| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (69b897826) |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (links and removals, fb84b7687) |
-| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (tenth pass 54504a731); feature switch options after the compiler defines them; `vcmd` unit tests wait for the owner |
-| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`current` link, da56d5314); `PATH` links and own executable path open |
+| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (trust patterns ed02ebac8, build pools, test reports, 8f4ceab12) |
+| 4 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (security fixed form 73efd326d, math solvers cb002aeda); complex math, router, `grad` rows and index, `gst`, `ag`; owner decision 2026-12-04: engines compile with `compl` |
+| 5 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-55 open: a session can be copied past revocation, engines and compiler) |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (69b897826) |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (links and removals, fb84b7687) |
+| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (tenth pass 54504a731); feature switch options after the compiler defines them; `vcmd` unit tests wait for the owner |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`current` link, da56d5314); `PATH` links and own executable path open |
+| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (eight files committed, embedding 30fcee6c5); vendor roots blocked on design, compiler tiers and module linking open; `wasm_test.vtra` waits for the owner |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
