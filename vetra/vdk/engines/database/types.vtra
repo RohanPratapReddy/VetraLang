@@ -2,7 +2,7 @@ $lang: 6;
 # ============================================================================
 # engines/database/types
 # ============================================================================
-# Error band E8560..E8579
+# Error band E8560..E8579. Fixed capacities: whatever would pass one is refused with CapacityReached.
 
 $enum: DbError : uint16 {
     Ok <- 0,
@@ -13,7 +13,8 @@ $enum: DbError : uint16 {
     PageCorrupt <- 8565,
     PageFull <- 8566,
     InvalidArgument <- 8567,
-    SnapshotTooOld <- 8568
+    SnapshotTooOld <- 8568,
+    CapacityReached <- 8569
 }
 
 $enum: TxnState : uint8 {
@@ -44,14 +45,29 @@ $enum: WalRecordType : uint8 {
     Compensation <- 11
 }
 
+$const: uint64 WAL_PAYLOAD_CAPACITY <- 1024;
+$const: uint64 WAL_LOG_CAPACITY <- 65536;
+
 $struct: WalRecord {
-    WalRecordType rec_type;
-    uint8         flags;
-    uint64        txid;
-    uint64        lsn;
-    uint64        prev_lsn;
-    uint64        page_id;
-    $list[uint8]  payload;
+    WalRecordType   rec_type;
+    uint8           flags;
+    uint64          txid;
+    uint64          lsn;
+    uint64          prev_lsn;
+    uint64          page_id;
+    uint64          payload_length;
+    Arr[uint8:1024] payload;
 }
 
-$export: $all;
+# One step of the CRC32C (Castagnoli, reflected) of a byte stream: start from 0xFFFFFFFF and invert the result. A copy
+# of the checksum of _base/crypto/non_crypto_hash, which mvc cannot read.
+$fn: db_crc_byte(crc: uint32, value: uint8) -> uint32 {
+    $var: uint32 c <- crc ^ (value as uint32);
+    $var: uint32 bit <- 0;
+    $while (bit < 8) {
+        $if ((c & 1) != 0) { c <- (c >&s 1) ^ 0x82F63B78; }
+        $else { c <- c >&s 1; }
+        bit <- bit + 1;
+    }
+    $ret c;
+}

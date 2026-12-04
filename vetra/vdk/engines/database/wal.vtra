@@ -3,131 +3,131 @@ $lang: 6;
 # engines/database/wal
 # ============================================================================
 # Write ahead log records in the layout of docs/engines/database-engine.md Section 8.2: a 40 byte little endian
-# header, the payload and a CRC32C of both. The log is a byte stream in memory; writing it to storage is the caller's
-# job, which reports the durable position back with mark_durable.
+# header, the payload and a CRC32C of both. The log is a byte stream in memory of the caller, at most WAL_LOG_CAPACITY
+# bytes; writing it to storage is the caller's job, which reports the durable position back with wal_mark_durable.
 $import: ./types;
-$import: ../../vre/vlib/_base/crypto/core::{ crypto_load32_le, crypto_load64_le, crypto_push32_le };
-$import: ../../vre/vlib/_base/crypto/non_crypto_hash::{ Crc32Castagnoli };
 
 $const: uint64 WAL_HEADER_BYTES <- 40;
 $const: uint64 WAL_OVERHEAD_BYTES <- 44;
-$const: uint64 WAL_MAX_RECORD_BYTES <- 0x1000000;
 $const: uint64 WAL_NO_LSN <- 18446744073709551615;
 $const: uint8 WAL_FLAG_LAST <- 2;
 
-$fn: wal_push64(out: &mut $list[uint8], v: uint64) -> void {
-    crypto_push32_le(out, (v & 0xFFFFFFFF) as uint32);
-    crypto_push32_le(out, (v >&s 32) as uint32);
+$struct: WalLog {
+    uint64           length;
+    uint64           durable_lsn;       # every record that ends at or before this position is on storage
+    Arr[uint8:65536] bytes;
 }
 
-$fn: wal_encode(r: WalRecord) -> $list[uint8] {
-    $var: $list[uint8] out <- [];
-    crypto_push32_le(&mut out, (WAL_OVERHEAD_BYTES + r.payload.len()) as uint32);
-    out.push(r.rec_type as uint8);
-    out.push(r.flags);
-    out.push(0);
-    out.push(0);
-    wal_push64(&mut out, r.txid);
-    wal_push64(&mut out, r.lsn);
-    wal_push64(&mut out, r.prev_lsn);
-    wal_push64(&mut out, r.page_id);
+$fn: wal_init(log: &mut WalLog) -> void {
+    log.length <- 0;
+    log.durable_lsn <- 0;
+}
+
+# The caller keeps at + count within the capacity.
+$fn: wal_get_le(log: &WalLog, at: uint64, count: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- count;
+    $while (i > 0) {
+        i <- i - 1;
+        v <- (v <&s 8) | (log.bytes[at + i] as uint64);
+    }
+    $ret v;
+}
+
+$fn: wal_put_le(log: &mut WalLog, at: uint64, count: uint64, value: uint64) -> void {
     $var: uint64 i <- 0;
-    $while (i < r.payload.len()) { out.push(r.payload[i]); i <- i + 1; }
-    $var: uint32 crc <- Crc32Castagnoli::compute(&out);
-    crypto_push32_le(&mut out, crc);
-    $ret out;
+    $while (i < count) {
+        log.bytes[at + i] <- ((value >&s (8 * i)) & 0xFF) as uint8;
+        i <- i + 1;
+    }
 }
 
-# 0 is not a record type.
-$fn: wal_type_of(code: uint8) -> Option[WalRecordType] {
-    $if (code == 1) { $ret Option[WalRecordType]::Some(WalRecordType::Insert); }
-    $if (code == 2) { $ret Option[WalRecordType]::Some(WalRecordType::Update); }
-    $if (code == 3) { $ret Option[WalRecordType]::Some(WalRecordType::Delete); }
-    $if (code == 4) { $ret Option[WalRecordType]::Some(WalRecordType::BtreeSplit); }
-    $if (code == 5) { $ret Option[WalRecordType]::Some(WalRecordType::FullPageImage); }
-    $if (code == 6) { $ret Option[WalRecordType]::Some(WalRecordType::Commit); }
-    $if (code == 7) { $ret Option[WalRecordType]::Some(WalRecordType::Abort); }
-    $if (code == 8) { $ret Option[WalRecordType]::Some(WalRecordType::Prepare); }
-    $if (code == 9) { $ret Option[WalRecordType]::Some(WalRecordType::CheckpointBegin); }
-    $if (code == 10) { $ret Option[WalRecordType]::Some(WalRecordType::CheckpointEnd); }
-    $if (code == 11) { $ret Option[WalRecordType]::Some(WalRecordType::Compensation); }
-    $ret Option[WalRecordType]::None;
+$fn: wal_checksum(log: &WalLog, at: uint64, count: uint64) -> uint32 {
+    $var: uint32 crc <- 0xFFFFFFFF;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        crc <- db_crc_byte(crc, log.bytes[at + i]);
+        i <- i + 1;
+    }
+    $ret crc ^ 0xFFFFFFFF;
+}
+
+# 0 and codes past 11 are not record types.
+$fn: wal_type_of(code: uint8, out: &mut WalRecordType) -> bool {
+    $if (code == 1) { *out <- WalRecordType::Insert; $ret true; }
+    $if (code == 2) { *out <- WalRecordType::Update; $ret true; }
+    $if (code == 3) { *out <- WalRecordType::Delete; $ret true; }
+    $if (code == 4) { *out <- WalRecordType::BtreeSplit; $ret true; }
+    $if (code == 5) { *out <- WalRecordType::FullPageImage; $ret true; }
+    $if (code == 6) { *out <- WalRecordType::Commit; $ret true; }
+    $if (code == 7) { *out <- WalRecordType::Abort; $ret true; }
+    $if (code == 8) { *out <- WalRecordType::Prepare; $ret true; }
+    $if (code == 9) { *out <- WalRecordType::CheckpointBegin; $ret true; }
+    $if (code == 10) { *out <- WalRecordType::CheckpointEnd; $ret true; }
+    $if (code == 11) { *out <- WalRecordType::Compensation; $ret true; }
+    $ret false;
+}
+
+# Appends the record; its lsn field is replaced by its position in the stream, which lsn receives.
+$fn: wal_append(log: &mut WalLog, r: &WalRecord, lsn: &mut uint64) -> DbError {
+    $var: uint64 n <- r.payload_length;
+    $if (n > WAL_PAYLOAD_CAPACITY || WAL_OVERHEAD_BYTES + n > WAL_LOG_CAPACITY - log.length) { $ret DbError::CapacityReached; }
+    $var: uint64 at <- log.length;
+    wal_put_le(log, at, 4, WAL_OVERHEAD_BYTES + n);
+    log.bytes[at + 4] <- r.rec_type as uint8;
+    log.bytes[at + 5] <- r.flags;
+    log.bytes[at + 6] <- 0;
+    log.bytes[at + 7] <- 0;
+    wal_put_le(log, at + 8, 8, r.txid);
+    wal_put_le(log, at + 16, 8, at);
+    wal_put_le(log, at + 24, 8, r.prev_lsn);
+    wal_put_le(log, at + 32, 8, r.page_id);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        log.bytes[at + WAL_HEADER_BYTES + i] <- r.payload[i];
+        i <- i + 1;
+    }
+    $var: uint32 crc <- wal_checksum(log, at, WAL_HEADER_BYTES + n);
+    wal_put_le(log, at + WAL_HEADER_BYTES + n, 4, crc as uint64);
+    log.length <- at + WAL_OVERHEAD_BYTES + n;
+    *lsn <- at;
+    $ret DbError::Ok;
 }
 
 # Decodes the record that starts at byte `at`. A short, oversized or checksum failing record is WalCorrupt.
-$fn: wal_decode(log: &$list[uint8], at: uint64) -> Result[WalRecord, DbError] {
-    $if (at > log.len() || log.len() - at < WAL_OVERHEAD_BYTES) { $ret Result[WalRecord, DbError]::Err(DbError::WalCorrupt); }
-    $var: uint64 total <- crypto_load32_le(log, at) as uint64;
-    $if (total < WAL_OVERHEAD_BYTES || total > WAL_MAX_RECORD_BYTES || total > log.len() - at) {
-        $ret Result[WalRecord, DbError]::Err(DbError::WalCorrupt);
-    }
-    $var: $list[uint8] body <- [];
+$fn: wal_decode(log: &WalLog, at: uint64, out: &mut WalRecord) -> DbError {
+    $if (log.length > WAL_LOG_CAPACITY || at > log.length || log.length - at < WAL_OVERHEAD_BYTES) { $ret DbError::WalCorrupt; }
+    $var: uint64 total <- wal_get_le(log, at, 4);
+    $if (total < WAL_OVERHEAD_BYTES || total > WAL_OVERHEAD_BYTES + WAL_PAYLOAD_CAPACITY || total > log.length - at) { $ret DbError::WalCorrupt; }
+    $if (wal_checksum(log, at, total - 4) as uint64 != wal_get_le(log, at + total - 4, 4)) { $ret DbError::WalCorrupt; }
+    $var: WalRecordType kind <- WalRecordType::Insert;
+    $if (!wal_type_of(log.bytes[at + 4], &mut kind)) { $ret DbError::WalCorrupt; }
+    out.rec_type <- kind;
+    out.flags <- log.bytes[at + 5];
+    out.txid <- wal_get_le(log, at + 8, 8);
+    out.lsn <- wal_get_le(log, at + 16, 8);
+    out.prev_lsn <- wal_get_le(log, at + 24, 8);
+    out.page_id <- wal_get_le(log, at + 32, 8);
+    out.payload_length <- total - WAL_OVERHEAD_BYTES;
     $var: uint64 i <- 0;
-    $while (i < total - 4) { body.push(log[at + i]); i <- i + 1; }
-    $if (Crc32Castagnoli::compute(&body) != crypto_load32_le(log, at + total - 4)) { $ret Result[WalRecord, DbError]::Err(DbError::WalCorrupt); }
-    $var: $list[uint8] payload <- [];
-    i <- WAL_HEADER_BYTES;
-    $while (i < total - 4) { payload.push(body[i]); i <- i + 1; }
-    $match: wal_type_of(body[4]) {
-        Option[WalRecordType]::Some(t) => {
-            $ret Result[WalRecord, DbError]::Ok(WalRecord { rec_type: t, flags: body[5], txid: crypto_load64_le(&body, 8),
-                lsn: crypto_load64_le(&body, 16), prev_lsn: crypto_load64_le(&body, 24), page_id: crypto_load64_le(&body, 32), payload: payload });
-        },
-        Option[WalRecordType]::None => { $ret Result[WalRecord, DbError]::Err(DbError::WalCorrupt); }
+    $while (i < total - WAL_OVERHEAD_BYTES) {
+        out.payload[i] <- log.bytes[at + WAL_HEADER_BYTES + i];
+        i <- i + 1;
     }
+    $ret DbError::Ok;
 }
 
-$struct: WalLog {
-    $list[uint8] bytes;
-    uint64       durable_lsn;       # every record that ends at or before this position is on storage
+# Walks the readable prefix of a log: at starts at 0 and moves past each record read. False ends the prefix: the end of
+# the log, a torn or damaged record, or a record whose stored lsn is not its position.
+$fn: wal_next(log: &WalLog, at: &mut uint64, out: &mut WalRecord) -> bool {
+    $var: uint64 here <- *at;
+    $if (wal_decode(log, here, out) != DbError::Ok || out.lsn != here) { $ret false; }
+    *at <- here + WAL_OVERHEAD_BYTES + out.payload_length;
+    $ret true;
 }
 
-$impl: WalLog {
-    $fn: new() -> WalLog { $ret WalLog { bytes: [], durable_lsn: 0 }; }
-
-    # The record's lsn is replaced by its position in the stream, which is returned.
-    $mtd: append(r: WalRecord) -> uint64 {
-        $var: WalRecord rec <- r;
-        $var: uint64 lsn <- $cslf.bytes.len();
-        rec.lsn <- lsn;
-        $var: $list[uint8] enc <- wal_encode(rec);
-        $var: uint64 i <- 0;
-        $while (i < enc.len()) { $cslf.bytes.push(enc[i]); i <- i + 1; }
-        $ret lsn;
-    }
-
-    $mtd: end_lsn() -> uint64 { $ret $cslf.bytes.len(); }
-
-    $mtd: mark_durable(lsn: uint64) -> DbError {
-        $if (lsn > $cslf.bytes.len() || lsn < $cslf.durable_lsn) { $ret DbError::InvalidArgument; }
-        $cslf.durable_lsn <- lsn;
-        $ret DbError::Ok;
-    }
+$fn: wal_mark_durable(log: &mut WalLog, lsn: uint64) -> DbError {
+    $if (lsn > log.length || lsn < log.durable_lsn) { $ret DbError::InvalidArgument; }
+    log.durable_lsn <- lsn;
+    $ret DbError::Ok;
 }
-
-# The readable prefix of a log: records in order up to the first torn or damaged one. A record whose stored lsn is not
-# its position also ends the prefix.
-$struct: WalScan {
-    $list[WalRecord] records;
-    uint64           valid_bytes;
-}
-
-$fn: wal_scan(log: &$list[uint8]) -> WalScan {
-    $var: WalScan s <- WalScan { records: [], valid_bytes: 0 };
-    $var: bool more <- true;
-    $while (more && s.valid_bytes < log.len()) {
-        $match: wal_decode(log, s.valid_bytes) {
-            Result[WalRecord, DbError]::Ok(r) => {
-                $if (r.lsn != s.valid_bytes) { more <- false; }
-                $else {
-                    s.valid_bytes <- s.valid_bytes + WAL_OVERHEAD_BYTES + r.payload.len();
-                    s.records.push(r);
-                }
-            },
-            Result[WalRecord, DbError]::Err(_) => { more <- false; }
-        }
-    }
-    $ret s;
-}
-
-$export: $all;
