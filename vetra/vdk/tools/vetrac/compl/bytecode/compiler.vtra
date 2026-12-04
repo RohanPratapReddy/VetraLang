@@ -2776,6 +2776,10 @@ $const: int64 C_CLOS <- 3360;
 $const: int64 C_NCLOS <- 3368;
 $const: int64 C_SAWLT <- 3376;
 $const: int64 C_OWNDECL <- 3384;
+# list variables of the function being compiled that may be released automatically: the table and the number of entries (region, type, address, first instruction, still private)
+$const: int64 C_LREL <- 1392;
+$const: int64 C_NLREL <- 1416;
+$const: int64 LREL_MAX <- 256;
 $const: int64 OWN_EV_MAX <- 65536;
 $const: int64 OWN_EV_REC <- 48;
 $const: int64 OWN_USE <- 0;
@@ -9335,13 +9339,18 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: int64 raddr <- 0;
     $var: int64 decl_bslot <- 0 - 1;
     $var: int64 decl_bmut <- 0;
+    # the first instruction of the declaration, and whether its initial value is nothing that has another name
+    $var: int64 lrec <- 0;
+    $var: bool lfresh <- false;
     $if (ty != T_ERR && ty_is_aggr(cx, ty) && ty_need(cx, ty, at)) {
         $var: int64 nsl <- (ty_size_of(cx, ty) + 7) / 8;
         $if (nsl < 1) { nsl <- 1; }
         region <- vir_new_region(cx, nsl);
+        lrec <- rd(cx, V_COUNT);
         raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, region);
         $if (accept_op(cx, op2(60, 45)) || (owned != 0 && accept_op(cx, op1(61)))) {
             $if (slk == 2) { own_mut_slice_check(cx); }
+            lfresh <- lrel_literal(cx);
             from <- own_whole(cx);
             $var: bool dplace <- own_place(cx);
             $var: int64 dat <- rd(cx, L_START);
@@ -9350,6 +9359,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
             own_place_check(cx, dplace, ty, dat);
             $if (rd(cx, P_T) != T_ERR && coerce(cx, ty)) { vir_emit(cx, VO_MEMCPY, 0, raddr, mat(cx), ty_size_of(cx, ty)); }
         } $else {
+            lfresh <- true;
             $if (is_const == 1) { diag_emit(cx, E_EXPECTED, at, "an initial value for a constant"); }
             unset_check(cx, ty, at);
             vir_emit(cx, VO_MEMZERO, 0, raddr, 0, ty_size_of(cx, ty));
@@ -9381,6 +9391,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         $if (slk == 1) { wr(loc_rec(cx, li), LOC_SHSLICE, 1); }
         $if (secret == 1 && ty != T_ERR) { sec_mark(cx, rd(cx, P_FN), slot, sec_kind(cx, ty)); }
         $if (region >= 0 && ty >= T_USER && is_const == 0) { drop_register(cx, ty, region); }
+        $if (region >= 0 && ty >= T_USER && is_const == 0 && lfresh) { lrel_note(cx, region, ty, raddr, lrec); }
         $if (val != 0 && ty != T_ERR && region < 0) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, val, 0, slot); }
         $if (decl_bslot >= 0 && ty != T_ERR && ty_is_ref(cx, ty)) { bor_add(cx, slot, decl_bslot, decl_bmut); }
         $if (from >= 0) { own_event(cx, OWN_MOVE, from, at); }
@@ -10345,6 +10356,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     wr(fr, 32, 2);
     $var: int64 ev0 <- rd(cx, C_OWN_NEV);
     $var: int64 c0 <- rd(cx, C_NCLOS);
+    $var: int64 lr0 <- rd(cx, C_NLREL);
     $var: int64 mark <- vir_begin(cx, fi);
     $var: int64 keep_ops <- rd(cx, P_OPSP);
     $var: int64 keep_loops <- rd(cx, P_LOOPD);
@@ -10413,6 +10425,8 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     $if (rd(cx, C_ERRORS) == err0) { sec_check(cx, fi); }
     $if (rd(cx, C_ERRORS) == err0) { own_check(cx, fi, ev0, c0); }
     wr(cx, C_OWN_NEV, ev0); wr(cx, C_NCLOS, c0);
+    $if (rd(cx, C_ERRORS) == err0) { lrel_apply(cx, lr0); }
+    wr(cx, C_NLREL, lr0);
     $if (rd(cx, C_ERRORS) == err0) {
         $if (vir_verify(cx, fi) == 0) { vbf_add_function(cx, fi); }
     }
