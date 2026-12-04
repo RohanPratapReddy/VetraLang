@@ -60,7 +60,7 @@ $fn:"cont_image_parse"(&[uint8] s, &ImageRef r) -> int64 {
     $if (!reg || r.registry_len == 0) { i <- start; $while (i < end && s[i] != 47) { i += 1; } $if (i == end) { r.implicit_library <- true; } }
     $ret CONT_OK;
 }
-# Kubernetes quantity -> thousandths of a unit: "500m" 500, "2" 2000, "1.5" 1500, "1k" 1000000, "1Ki" 1024000, "1Gi" 1073741824000; suffixes m k M G T P E Ki Mi Gi Ti Pi Ei
+# Kubernetes quantity -> thousandths of a unit: "500m" 500, "2" 2000, "1.5" 1500, "1k" 1000000, "1Ki" 1024000, "1Gi" 1073741824000; suffixes m k M G T Ki Mi Gi Ti (P, E, Pi and Ei are refused); a value that does not fit int64 is CONT_ERR_RANGE
 $fn:"cont_quantity_milli"(&[uint8] q, &int64 out) -> int64 {
     $var: uint64 i <- 0; $var: int64 whole <- 0; $var: int64 frac <- 0; $var: uint64 fd <- 0; $var: uint64 dig <- 0; $var: int64 mul <- 1000; $var: int64 div <- 1; $var: uint64 sl <- 0;
     $var: int64 base <- 0; $var: uint64 e <- 0;
@@ -87,7 +87,7 @@ $fn:"cont_quantity_milli"(&[uint8] q, &int64 out) -> int64 {
         $if (!(q[i] == 75 || q[i] == 77 || q[i] == 71 || q[i] == 84)) { $ret CONT_ERR_SYNTAX; }
     }
     $if (sl > 2) { $ret CONT_ERR_SYNTAX; }
-    $if (whole > 9000000000000 // (mul // 1000 + 1)) { $ret CONT_ERR_RANGE; }
+    $if (whole > 9223372036854775807 // mul - 1) { $ret CONT_ERR_RANGE; }
     *out <- whole * mul + (frac * mul) // 1000;
     $ret CONT_OK;
 }
