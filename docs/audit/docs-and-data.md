@@ -17,6 +17,9 @@
 | compiler edits in progress | uncommitted until the compiler agent commits them |
 
 ## Ledger caveats
+Done 2026-12-04 (owner decision): the 56,333 rows named below are back on their committed `vetra_module`; 51,783 ledger rows keep a new one. The ledger stays
+uncommitted. The 13 files as they were before are in `/root/vetra_backups/ledger-2026-12-04/` on the original machine.
+
 The uncommitted ledger edits set a new `vetra_module` on 108,116 rows: 233 verified by name, 26,793 by package or overlap evidence, 81,090 by family folder only (56,333 of
 those point to folders that define none of the old names; reverting those was recommended). The new library is not the old one moved: 1,046 of 35,042 names carry over.
 
