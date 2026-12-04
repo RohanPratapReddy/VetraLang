@@ -247,6 +247,30 @@ $struct: S { void v; }
 $enum: E { }
 === enum_twice | duplicate_definition | 
 $enum: E { A, A }
+=== local_twice_in_block | duplicate_definition |
+$fn: go() -> void { $var: int64 a; $var: int64 b; $var: int64 a; }
+=== parameter_twice | duplicate_definition |
+$fn: go(int64 a, int64 b, int64 a) -> void { }
+=== field_twice | duplicate_definition |
+$struct: S { int64 a; int64 b; int8 a; }
+$fn: go() -> void { $var: S s; }
+=== variant_unknown | unknown_name |
+$enum: E { A }
+$fn: go() -> void { $var: E e <- E::B; }
+=== field_unknown | unknown_field |
+$struct: S { int64 a; }
+$fn: go() -> void { $var: S s; s.b <- 1; }
+=== name_after_its_block | unknown_name |
+$fn: go(bool x) -> int64 { $if (x) { $var: int64 inner <- 1; } $ret inner; }
+=== name_of_another_function | unknown_name |
+$fn: first() -> void { $var: int64 only_here <- 1; }
+$fn: go() -> int64 { $ret only_here; }
+=== parameter_of_another_function | unknown_name |
+$fn: first(int64 only_there) -> void { }
+$fn: go() -> int64 { $ret only_there; }
+=== local_in_constant | unknown_name |
+$fn: go() -> int64 { $var: int64 local_word <- 1; $ret outside; }
+$const: int64 outside <- local_word;
 === enum_range | constant_out_of_range | 
 $enum: E: uint8 { A <- 256 }
 === byte_overflow | constant_out_of_range |

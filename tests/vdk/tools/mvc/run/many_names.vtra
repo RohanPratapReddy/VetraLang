@@ -1,0 +1,111 @@
+$lang: 6;
+# status: 0
+# one function or type with very many locals, parameters, fields, variants or match arms: each source builds well inside the time limit of a
+# build, which a lookup that walks all earlier names would pass. The meaning of names is checked where it runs.
+$import: user;
+$import: parts/tools;
+$import: parts/builds;
+
+$const: int64 MANY <- 100000;
+
+# prefix, the number, suffix, for every number below count
+$fn: numbered(ptr prefix, ptr suffix, int64 count) -> void {
+    $var: int64 k <- 0;
+    $while (k < count) { add(prefix); add_number(k); add(suffix); k += 1; }
+}
+
+# a module constant that is first needed while a function with a local of the same name is being lowered
+$const: int64 shared <- 7;
+$const: int64 twice_shared <- shared * 2;
+$fn: nested(int64 given) -> int64 {
+    $var: int64 shared <- 100;
+    $var: int64 total <- twice_shared;
+    $if (given > 0) {
+        $var: int64 shared <- 1000;
+        $var: int64 inner <- shared;
+        total += inner;
+    }
+    $if (given > 0) {
+        $var: int64 inner <- shared;
+        total += inner;
+    }
+    $ret total + shared;
+}
+$struct: Pair { int64 first; int64 second; }
+$enum: Side { Left <- 3, Right, Middle <- 9 }
+$fn: side_number(Side s) -> int64 {
+    $match s {
+        Side::Left => { $ret 1; }
+        Side::Right => { $ret 2; }
+        Side::Middle => { $ret 3; }
+    }
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (!builds_ready(argc, argv)) { $ret 2; }
+    check(nested(1) == 1214, "names in nested blocks", "nested");
+    $var: Pair p;
+    p.second <- 5;
+    p.first <- 4;
+    check(p.first * 10 + p.second == 45, "fields by name", "pair");
+    check(side_number(Side::Right) == 2 && Side::Middle as int64 == 9 && Side::Right as int64 == 4, "variants by name", "side");
+
+    source_start();
+    add("$fn: go() -> void {\n");
+    numbered("$var: int64 v", " <- 1;\n", MANY);
+    numbered("v0 += v", ";\n", 1000);
+    add("}\n");
+    built("locals", 0 as ptr);
+
+    source_start();
+    add("$fn: f(");
+    numbered("int64 p", ", ", MANY);
+    add("int64 last) -> void {}\n$fn: go() -> void { f(");
+    add_times("1, ", MANY);
+    add("2); }\n");
+    built("parameters and arguments", 0 as ptr);
+
+    source_start();
+    add("$struct: S { ");
+    numbered("int64 p", "; ", MANY);
+    add("}\n$fn: go() -> void {\n$var: S x;\n");
+    numbered("x.p", " <- 1;\n", MANY);
+    add("}\n");
+    built("fields", 0 as ptr);
+
+    source_start();
+    add("$enum: E { ");
+    numbered("V", ", ", MANY);
+    add("Last }\n$fn: go(E e) -> void {\n$match e {\n");
+    numbered("E::V", " => {}\n", MANY);
+    add("E::Last => {}\n}\n}\n");
+    built("variants and match arms", 0 as ptr);
+
+    source_start();
+    add("$fn: go() -> void {\n");
+    numbered("$var: int64 v", " <- 1;\n", 20000);
+    add("$var: int64 v7 <- 2;\n}\n");
+    refused("a local twice among many", 0 as ptr, "duplicate_definition");
+
+    source_start();
+    add("$struct: S { ");
+    numbered("int64 p", "; ", 20000);
+    add("int8 p7; }\n$fn: go() -> void { $var: S x; }\n");
+    refused("a field twice among many", 0 as ptr, "duplicate_definition");
+
+    source_start();
+    add("$fn: go(int64 n) -> void {\n$match n {\n");
+    numbered("", " => {}\n", 20000);
+    add("19000 => {}\n_ => {}\n}\n}\n");
+    refused("a pattern twice among many", 0 as ptr, "duplicate_pattern");
+
+    source_start();
+    add("$enum: E { ");
+    numbered("V", ", ", 20000);
+    add("Last }\n$fn: go(E e) -> void {\n$match e {\n");
+    numbered("E::V", " => {}\n", 20000);
+    add("}\n}\n");
+    refused("one variant of many not matched", 0 as ptr, "non_exhaustive_match");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

@@ -17,7 +17,9 @@ $const: int64 TY_RETURN <- 72;
 $const: int64 TY_STATE <- 80;
 $const: int64 TY_DECL <- 88;
 $const: int64 TY_POINTER <- 96;
-$const: int64 TY_BYTES <- 104;
+# a map from a field name to the field record, or from a variant name to its place in TY_FIELDS
+$const: int64 TY_INDEX <- 104;
+$const: int64 TY_BYTES <- 112;
 
 $const: int64 K_VOID <- 1;
 $const: int64 K_INT <- 2;
@@ -357,6 +359,7 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
     $var: ptr attrs <- rdp(decl, N_ATTR);
     $var: bool packed <- attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_PACKED) != 0;
     $var: ptr fields <- list_new(cx);
+    $var: ptr names <- map_new(cx);
     $var: int64 offset <- 0;
     $var: int64 size <- 0;
     $var: int64 align <- 1;
@@ -368,12 +371,9 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
         $if (packed) { a <- 1; }
         $var: int64 forced <- attribute_alignment(cx, rdp(f, N_ATTR));
         $if (forced > a) { a <- forced; }
-        $var: int64 i <- 0;
-        $while (i < list_len(fields)) {
-            $if (rd(list_get(fields, i) as ptr, FD_SYM) == rd(f, N_A)) { fail_name(cx, rdp(f, N_TOK), "duplicate_definition", "this field is already defined", rd(f, N_A)); }
-            i <- i + 1;
-        }
+        $if (map_find(names, rd(f, N_A)) as int64 != 0) { fail_name(cx, rdp(f, N_TOK), "duplicate_definition", "this field is already defined", rd(f, N_A)); }
         $var: ptr fd <- alloc(cx, FD_BYTES);
+        map_put(cx, names, rd(f, N_A), fd as int64);
         wr(fd, FD_SYM, rd(f, N_A));
         wrp(fd, FD_TYPE, ft);
         $if (ty_kind(t) == K_UNION) {
@@ -392,20 +392,16 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
     $var: int64 forced <- attribute_alignment(cx, attrs);
     $if (forced > align) { align <- forced; }
     wrp(t, TY_FIELDS, fields);
+    wrp(t, TY_INDEX, names);
     wr(t, TY_ALIGN, align);
     wr(t, TY_SIZE, round_up(size, align));
     wr(t, TY_STATE, 2);
     ascend(cx);
 }
 $fn: find_field(ptr t, int64 sym) -> ptr {
-    $var: ptr fields <- rdp(t, TY_FIELDS);
-    $var: int64 i <- 0;
-    $while (i < list_len(fields)) {
-        $var: ptr fd <- list_get(fields, i) as ptr;
-        $if (rd(fd, FD_SYM) == sym) { $ret fd; }
-        i <- i + 1;
-    }
-    $ret 0 as ptr;
+    $var: ptr found <- map_find(rdp(t, TY_INDEX), sym);
+    $if (found as int64 == 0) { $ret 0 as ptr; }
+    $ret rdp(found, 0);
 }
 
 # an enum: its variants are constants of the enum type, stored as pairs (name, value)
@@ -420,17 +416,15 @@ $fn: resolve_enum(ptr cx, ptr g) -> void {
         $if (!ty_is_int(base)) { fail(cx, rdp(decl, N_TOK), "bad_enum", "the underlying type of an enum is an integer type"); }
     }
     $var: ptr variants <- list_new(cx);
+    $var: ptr names <- map_new(cx);
     $var: int64 next <- 0;
     $var: int64 largest <- 0;
     $var: bool negative <- false;
     $var: ptr v <- rdp(decl, N_C);
     $while (v as int64 != 0) {
         $if (rd(v, N_C) != 0) { next <- constant_integer(cx, rdp(v, N_C)); }
-        $var: int64 i <- 0;
-        $while (i < list_len(variants)) {
-            $if (list_get(variants, i) == rd(v, N_A)) { fail_name(cx, rdp(v, N_TOK), "duplicate_definition", "this variant is already defined", rd(v, N_A)); }
-            i <- i + 2;
-        }
+        $if (map_find(names, rd(v, N_A)) as int64 != 0) { fail_name(cx, rdp(v, N_TOK), "duplicate_definition", "this variant is already defined", rd(v, N_A)); }
+        map_put(cx, names, rd(v, N_A), list_len(variants));
         $if (next < 0) { negative <- true; }
         $if (next > largest) { largest <- next; }
         $if (base as int64 != 0 && !fits(base, next, 0)) { fail(cx, rdp(v, N_TOK), "constant_out_of_range", "the value does not fit the underlying type"); }
@@ -450,6 +444,7 @@ $fn: resolve_enum(ptr cx, ptr g) -> void {
     wr(t, TY_SIZE, ty_size(base));
     wr(t, TY_ALIGN, ty_align(base));
     wrp(t, TY_FIELDS, variants);
+    wrp(t, TY_INDEX, names);
     wr(g, G_STATE, 2);
 }
 

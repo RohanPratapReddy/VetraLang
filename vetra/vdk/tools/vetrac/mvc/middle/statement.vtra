@@ -33,16 +33,29 @@ $fn: frame_space(ptr cx, ptr at, int64 size, int64 align) -> int64 {
 }
 $fn: local_add(ptr cx, ptr at, int64 sym, ptr t) -> ptr {
     $var: ptr s <- rdp(cx, X_SCOPE);
-    $var: int64 i <- rd(cx, X_BLOCK);
-    $while (i < list_len(s)) {
-        $if (rd(list_get(s, i) as ptr, LC_SYM) == sym && !seed(cx)) { fail_name(cx, at, "duplicate_definition", "this name is already defined in this block", sym); }
-        i <- i + 1;
-    }
+    $var: ptr covered_entry <- local_find(cx, sym);
+    $if (covered_entry as int64 != 0 && rd(covered_entry, LC_INDEX) >= rd(cx, X_BLOCK) && !seed(cx)) { fail_name(cx, at, "duplicate_definition", "this name is already defined in this block", sym); }
+    $var: ptr heads <- rdp(cx, X_LOCAL_HEADS);
     $var: ptr l <- alloc(cx, LC_BYTES);
     wr(l, LC_SYM, sym);
     wrp(l, LC_TYPE, t);
+    wrp(l, LC_OWNER, s);
+    wr(l, LC_INDEX, list_len(s));
+    wrp(l, LC_SHADOWED, rdp(heads, sym * 8));
+    wrp(heads, sym * 8, l);
     list_push(cx, s, l as int64);
     $ret l;
+}
+# forgets the names of the current scope from place n on
+$fn: scope_cut(ptr cx, int64 n) -> void {
+    $var: ptr s <- rdp(cx, X_SCOPE);
+    $var: int64 i <- list_len(s) - 1;
+    $while (i >= n) {
+        $var: ptr l <- list_get(s, i) as ptr;
+        wrp(rdp(cx, X_LOCAL_HEADS), rd(l, LC_SYM) * 8, rdp(l, LC_SHADOWED));
+        i <- i - 1;
+    }
+    list_cut(s, n);
 }
 $fn: local_address(ptr cx, ptr at, int64 offset) -> int64 { $ret ir_value(cx, at, IR_LOCAL, offset, 0, 0, 8); }
 
@@ -198,7 +211,7 @@ $fn: lower_block(ptr cx, ptr n) -> bool {
         $if (lower_statement(cx, s)) { ends <- true; }
         s <- rdp(s, N_NEXT);
     }
-    list_cut(rdp(cx, X_SCOPE), names);
+    scope_cut(cx, names);
     wr(cx, X_BLOCK, block);
     wr(cx, X_LOCALS_NEXT, space);
     $ret ends;
@@ -211,7 +224,7 @@ $fn: lower_branch(ptr cx, ptr n) -> bool {
     $var: int64 space <- rd(cx, X_LOCALS_NEXT);
     wr(cx, X_BLOCK, names);
     $var: bool ends <- lower_statement(cx, n);
-    list_cut(rdp(cx, X_SCOPE), names);
+    scope_cut(cx, names);
     wr(cx, X_BLOCK, block);
     wr(cx, X_LOCALS_NEXT, space);
     $ret ends;
@@ -277,11 +290,7 @@ $fn: lower_return(ptr cx, ptr n) -> void {
 }
 
 # ---- match ------------------------------------------------------------------------------------------------------------------------------
-$fn: covered(ptr seen, int64 v) -> bool {
-    $var: int64 i <- 0;
-    $while (i < list_len(seen)) { $if (list_get(seen, i) == v) { $ret true; } i <- i + 1; }
-    $ret false;
-}
+$fn: covered(ptr seen, int64 v) -> bool { $ret map_find(seen, v) as int64 != 0; }
 # whether the patterns seen name every value of t
 $fn: exhaustive(ptr t, ptr seen) -> bool {
     $if (ty_kind(t) == K_BOOL) { $ret covered(seen, 0) && covered(seen, 1); }
@@ -302,7 +311,7 @@ $fn: lower_match(ptr cx, ptr n) -> bool {
     $var: int64 held <- frame_space(cx, at, 8, 8);
     $var: int64 subject <- load_value(cx, at, v);
     ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, held), subject, 0, 8);
-    $var: ptr seen <- list_new(cx);
+    $var: ptr seen <- map_new(cx);
     $var: int64 end <- ir_label(cx);
     $var: bool wildcard <- false;
     $var: bool ends <- true;
@@ -320,7 +329,7 @@ $fn: lower_match(ptr cx, ptr n) -> bool {
                 $var: ptr p <- constant_value(cx, rdp(item, N_A), t);
                 $var: int64 pv <- rd(p, VL_V);
                 $if (covered(seen, pv)) { fail(cx, rdp(item, N_TOK), "duplicate_pattern", "this value is already matched"); }
-                list_push(cx, seen, pv);
+                map_put(cx, seen, pv, 1);
                 $var: int64 s <- ir_value(cx, here, IR_LOAD, local_address(cx, here, held), 0, 0, 8);
                 $var: int64 same <- ir_value(cx, here, IR_COMPARE, s, ir_constant(cx, here, pv), C_EQ, 8);
                 ir_emit(cx, here, IR_JUMP_NOT_ZERO, 0, same, 0, body, 0);

@@ -31,7 +31,13 @@ $const: int64 LC_OFFSET <- 16;
 $const: int64 LC_CONST <- 24;
 $const: int64 LC_VALUE <- 32;
 $const: int64 LC_BIG <- 40;
-$const: int64 LC_BYTES <- 48;
+$const: int64 LC_BYTES <- 72;
+# the scope the name belongs to, its place there, and the entry of the same name it covers
+$const: int64 LC_OWNER <- 48;
+$const: int64 LC_INDEX <- 56;
+$const: int64 LC_SHADOWED <- 64;
+# for every symbol the innermost entry of that name, so that a lookup does not walk the scope
+$const: int64 X_LOCAL_HEADS <- 512;
 
 $fn: smallest_integer() -> int64 { $ret 0 - 9223372036854775807 - 1; }
 
@@ -468,14 +474,10 @@ $fn: unary(ptr cx, ptr n, ptr want) -> ptr {
 
 # ---- names, fields and elements ---------------------------------------------------------------------------------------------------------
 $fn: local_find(ptr cx, int64 sym) -> ptr {
-    $var: ptr s <- rdp(cx, X_SCOPE);
-    $var: int64 i <- list_len(s) - 1;
-    $while (i >= 0) {
-        $var: ptr l <- list_get(s, i) as ptr;
-        $if (rd(l, LC_SYM) == sym) { $ret l; }
-        i <- i - 1;
-    }
-    $ret 0 as ptr;
+    $var: ptr l <- rdp(rdp(cx, X_LOCAL_HEADS), sym * 8);
+    # an entry of another scope lies below everything of the current one: the function whose names a module level declaration must not see
+    $if (l as int64 == 0 || rdp(l, LC_OWNER) as int64 != rdp(cx, X_SCOPE) as int64) { $ret 0 as ptr; }
+    $ret l;
 }
 $fn: symbol_address(ptr cx, ptr at, int64 sym) -> int64 { $ret ir_value(cx, at, IR_SYMBOL, sym_text(cx, sym) as int64, 0, 0, 8); }
 $fn: lower_name(ptr cx, ptr n) -> ptr {
@@ -510,14 +512,9 @@ $fn: enum_variant(ptr cx, ptr n) -> ptr {
     $if (g as int64 == 0 || rd(g, G_KIND) != GK_TYPE || ty_kind(rdp(g, G_TYPE)) != K_ENUM) { fail_name(cx, at, "unsupported_construct", "paths name enum variants only; this is not an enum", rd(n, N_A)); }
     $if (rd(g, G_STATE) != 2) { resolve_enum(cx, g); }
     $var: ptr t <- rdp(g, G_TYPE);
-    $var: ptr variants <- rdp(t, TY_FIELDS);
-    $var: int64 i <- 0;
-    $while (i < list_len(variants)) {
-        $if (list_get(variants, i) == rd(n, N_B)) { $ret constant(cx, t, list_get(variants, i + 1), 0); }
-        i <- i + 2;
-    }
-    fail_name(cx, at, "unknown_name", "the enum has no such variant", rd(n, N_B));
-    $ret 0 as ptr;
+    $var: ptr place <- map_find(rdp(t, TY_INDEX), rd(n, N_B));
+    $if (place as int64 == 0) { fail_name(cx, at, "unknown_name", "the enum has no such variant", rd(n, N_B)); }
+    $ret constant(cx, t, list_get(rdp(t, TY_FIELDS), rd(place, 0) + 1), 0);
 }
 $fn: lower_field(ptr cx, ptr n) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);

@@ -152,6 +152,61 @@ $fn: list_push(ptr cx, ptr l, int64 v) -> void {
     wr(l, B_LEN, rd(l, B_LEN) + 8);
 }
 $fn: list_get(ptr l, int64 i) -> int64 { $ret rd(rdp(l, B_DATA), i * 8); }
+
+# a map from words to words, for lookups that must not grow with the number of names: open addressing, at most half full; a slot holds a
+# taken mark, the key and the value
+$const: int64 M_MASK <- 0;
+$const: int64 M_COUNT <- 8;
+$const: int64 M_SLOTS <- 16;
+$const: int64 M_BYTES <- 24;
+$const: int64 M_SLOT <- 24;
+
+$fn: map_new(ptr cx) -> ptr {
+    $var: ptr m <- alloc(cx, M_BYTES);
+    wr(m, M_MASK, 15);
+    wrp(m, M_SLOTS, alloc(cx, 16 * M_SLOT));
+    $ret m;
+}
+# the slot that holds key, or the free one where it belongs
+$fn: map_slot(ptr m, int64 key) -> ptr {
+    $var: int64 mask <- rd(m, M_MASK);
+    $var: uint64 bits <- key as uint64;
+    $var: uint64 x <- (bits ^ (bits >&s 31)) *% 2685821657736338717;
+    $var: int64 i <- ((x ^ (x >&s 29)) & (mask as uint64)) as int64;
+    $loop {
+        $var: ptr s <- rdp(m, M_SLOTS) + i * M_SLOT;
+        $if (rd(s, 0) == 0 || rd(s, 8) == key) { $ret s; }
+        i <- (i + 1) & mask;
+    }
+}
+# where the value of key is kept, or the null pointer
+$fn: map_find(ptr m, int64 key) -> ptr {
+    $var: ptr s <- map_slot(m, key);
+    $if (rd(s, 0) == 0) { $ret 0 as ptr; }
+    $ret s + 16;
+}
+$fn: map_put(ptr cx, ptr m, int64 key, int64 value) -> void {
+    $if ((rd(m, M_COUNT) + 1) * 2 > rd(m, M_MASK) + 1) {
+        $var: int64 slots <- rd(m, M_MASK) + 1;
+        $var: ptr old <- rdp(m, M_SLOTS);
+        wr(m, M_MASK, slots * 2 - 1);
+        wrp(m, M_SLOTS, alloc(cx, slots * 2 * M_SLOT));
+        $var: int64 i <- 0;
+        $while (i < slots) {
+            $var: ptr from <- old + i * M_SLOT;
+            $if (rd(from, 0) != 0) {
+                $var: ptr to <- map_slot(m, rd(from, 8));
+                wr(to, 0, 1);
+                wr(to, 8, rd(from, 8));
+                wr(to, 16, rd(from, 16));
+            }
+            i <- i + 1;
+        }
+    }
+    $var: ptr s <- map_slot(m, key);
+    $if (rd(s, 0) == 0) { wr(s, 0, 1); wr(s, 8, key); wr(m, M_COUNT, rd(m, M_COUNT) + 1); }
+    wr(s, 16, value);
+}
 $fn: list_set(ptr l, int64 i, int64 v) -> void { wr(rdp(l, B_DATA), i * 8, v); }
 $fn: list_cut(ptr l, int64 n) -> void { wr(l, B_LEN, n * 8); }
 

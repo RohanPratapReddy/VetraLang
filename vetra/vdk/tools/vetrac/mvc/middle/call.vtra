@@ -16,15 +16,16 @@ $fn: argument(ptr call, int64 k) -> ptr {
 $fn: need_arguments(ptr cx, ptr call, int64 want) -> void {
     $if (argument_count(rdp(call, N_B)) != want) { fail(cx, rdp(call, N_TOK), "argument_count", "wrong number of arguments"); }
 }
-# argument k converted to type t, as a temporary
-$fn: argument_as(ptr cx, ptr call, int64 k, ptr t) -> int64 {
-    $var: ptr a <- argument(call, k);
+# the expression a converted to type t, as a temporary
+$fn: expression_as(ptr cx, ptr a, ptr t) -> int64 {
     $var: ptr at <- rdp(a, N_TOK);
     $ret load_value(cx, at, convert(cx, at, lower(cx, a, t), t));
 }
+# argument k converted to type t. argument(call, k) walks the list: a call of unbounded length walks its items instead
+$fn: argument_as(ptr cx, ptr call, int64 k, ptr t) -> int64 { $ret expression_as(cx, argument(call, k), t); }
 # argument k as a machine word: integers, pointers and bools
-$fn: argument_word(ptr cx, ptr call, int64 k) -> int64 {
-    $var: ptr a <- argument(call, k);
+$fn: argument_word(ptr cx, ptr call, int64 k) -> int64 { $ret expression_word(cx, argument(call, k)); }
+$fn: expression_word(ptr cx, ptr a) -> int64 {
     $var: ptr at <- rdp(a, N_TOK);
     $var: ptr v <- lower(cx, a, 0 as ptr);
     $if (floating_kind(type_of(v))) { fail_types(cx, at, "type_mismatch", "an integer or pointer is needed here", type_of(v), 0 as ptr); }
@@ -49,10 +50,12 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     $var: ptr temps <- list_new(cx);
     $var: ptr widths <- list_new(cx);
     $var: int64 k <- 0;
+    $var: ptr item <- rdp(n, N_B);
     $while (k < list_len(params)) {
         $var: ptr p <- list_get(params, k) as ptr;
-        list_push(cx, temps, argument_as(cx, n, k, p));
+        list_push(cx, temps, expression_as(cx, rdp(item, N_A), p));
         list_push(cx, widths, width_of(p));
+        item <- rdp(item, N_NEXT);
         k <- k + 1;
     }
     emit_arguments_as(cx, at, temps, widths);
@@ -307,8 +310,8 @@ $fn: seed_word(ptr cx, ptr n, ptr name) -> ptr {
     $if (count < 1) { fail(cx, at, "argument_count", "call_ptr takes an address"); }
     $var: int64 target <- argument_word(cx, n, 0);
     $var: ptr temps <- list_new(cx);
-    $var: int64 k <- 1;
-    $while (k < count) { list_push(cx, temps, argument_word(cx, n, k)); k <- k + 1; }
+    $var: ptr item <- rdp(rdp(n, N_B), N_NEXT);
+    $while (item as int64 != 0) { list_push(cx, temps, expression_word(cx, rdp(item, N_A))); item <- rdp(item, N_NEXT); }
     emit_arguments(cx, at, temps);
     $ret temporary(cx, t_i64(cx), ir_value(cx, at, IR_CALL, 0, target, list_len(temps), 8));
 }
@@ -326,8 +329,8 @@ $fn: undefined_call(ptr cx, ptr n, int64 sym) -> ptr {
     }
     $var: int64 count <- argument_count(rdp(n, N_B));
     $var: ptr temps <- list_new(cx);
-    $var: int64 k <- 0;
-    $while (k < count) { list_push(cx, temps, argument_word(cx, n, k)); k <- k + 1; }
+    $var: ptr item <- rdp(n, N_B);
+    $while (item as int64 != 0) { list_push(cx, temps, expression_word(cx, rdp(item, N_A))); item <- rdp(item, N_NEXT); }
     emit_arguments(cx, at, temps);
     $ret temporary(cx, t_i64(cx), ir_value(cx, at, IR_CALL, sym_text(cx, sym) as int64, 0, count, 8));
 }

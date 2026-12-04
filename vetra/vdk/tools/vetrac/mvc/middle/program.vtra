@@ -50,6 +50,7 @@ $fn: enter_module(ptr cx, ptr decl) -> ptr {
     $ret held;
 }
 $fn: leave_module(ptr cx, ptr held) -> void {
+    scope_cut(cx, 0);
     wr(cx, X_SCOPE, rd(held, 0));
     wr(cx, X_DROPS, rd(held, 8));
     wr(cx, X_UNSAFE, rd(held, 16));
@@ -357,6 +358,7 @@ $fn: program_init(ptr cx) -> void {
     wrp(cx, X_STRINGS, list_new(cx));
     wrp(cx, X_DATA, list_new(cx));
     wrp(cx, X_SCOPE, list_new(cx));
+    wrp(cx, X_LOCAL_HEADS, alloc(cx, SYM_MAX * 8));
     wrp(cx, X_UNDEFINED, list_new(cx));
     wrp(cx, X_FOREIGN, list_new(cx));
 }
