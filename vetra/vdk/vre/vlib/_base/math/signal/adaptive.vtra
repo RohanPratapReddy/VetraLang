@@ -1,0 +1,117 @@
+$lang: 6;
+# Adaptive filters of docs/std/math/std-signals-library.md: least mean squares, its form normalized by the input
+# energy and recursive least squares, each adapting a tapped delay line towards a desired signal from rest.
+$import: ../kernel/real;
+$import: ./finite;
+
+$const: uint64 _AD_MOST_TAPS <- 4096;
+$const: uint64 _AD_MOST_TAPS_RECURSIVE <- 512;
+
+$struct: Adaptation {
+    $list[float64] output;
+    $list[float64] errors;      # desired less output, before the update of that sample
+    $list[float64] weights;     # after the last sample; weight 0 multiplies the newest input
+}
+
+$fn: _ad_zeros(n: uint64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(0.0); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _ad_shift(line: &mut $list[float64], value: float64) -> void {
+    $var: uint64 i <- line.len() - 1;
+    $while (i > 0) { line[i] <- line[i - 1]; i <- i - 1; }
+    line[0] <- value;
+}
+
+$fn: _ad_gradient(x: &$list[float64], desired: &$list[float64], taps: uint64, step: float64, floor: float64, normalized: bool) -> Result[Adaptation, ShapeFault] {
+    $if (taps == 0 || taps > _AD_MOST_TAPS || x.len() != desired.len() || !(step > 0.0)) { $ret Result[Adaptation, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] w <- _ad_zeros(taps);
+    $var: $list[float64] line <- _ad_zeros(taps);
+    $var: $list[float64] output <- [];
+    $var: $list[float64] errors <- [];
+    $var: uint64 n <- 0;
+    $while (n < x.len()) {
+        _ad_shift(&mut line, x[n]);
+        $var: float64 y <- 0.0;
+        $var: float64 energy <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < taps) { y <- y + w[i] * line[i]; energy <- energy + line[i] * line[i]; i <- i + 1; }
+        $var: float64 e <- desired[n] - y;
+        $var: float64 rate <- step;
+        $if (normalized) { rate <- step / (floor + energy); }
+        i <- 0;
+        $while (i < taps) { w[i] <- w[i] + rate * e * line[i]; i <- i + 1; }
+        $if (!r_is_finite(e)) { $ret Result[Adaptation, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        output.push(y);
+        errors.push(e);
+        n <- n + 1;
+    }
+    $ret Result[Adaptation, ShapeFault]::Ok(Adaptation { output: output, errors: errors, weights: w });
+}
+
+# a run whose error stops being finite, from too large a step, is refused
+$fn: least_mean_squares(x: &$list[float64], desired: &$list[float64], taps: uint64, step: float64) -> Result[Adaptation, ShapeFault] {
+    $ret _ad_gradient(x, desired, taps, step, 0.0, false);
+}
+
+# step between zero and two; floor keeps the division defined while the delay line is silent
+$fn: normalized_least_mean_squares(x: &$list[float64], desired: &$list[float64], taps: uint64, step: float64, floor: float64) -> Result[Adaptation, ShapeFault] {
+    $if (!(step < 2.0) || !(floor > 0.0)) { $ret Result[Adaptation, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $ret _ad_gradient(x, desired, taps, step, floor, true);
+}
+
+# forgetting in (0, 1]; the inverse correlation starts as the identity divided by regularization
+$fn: recursive_least_squares(x: &$list[float64], desired: &$list[float64], taps: uint64, forgetting: float64, regularization: float64) -> Result[Adaptation, ShapeFault] {
+    $if (taps == 0 || taps > _AD_MOST_TAPS_RECURSIVE || x.len() != desired.len() || !(forgetting > 0.0 && forgetting <= 1.0) || !(regularization > 0.0)) {
+        $ret Result[Adaptation, ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: $list[float64] w <- _ad_zeros(taps);
+    $var: $list[float64] line <- _ad_zeros(taps);
+    $var: $list[float64] p <- _ad_zeros(taps * taps);
+    $var: uint64 i <- 0;
+    $while (i < taps) { p[i * taps + i] <- 1.0 / regularization; i <- i + 1; }
+    $var: $list[float64] output <- [];
+    $var: $list[float64] errors <- [];
+    $var: uint64 n <- 0;
+    $while (n < x.len()) {
+        _ad_shift(&mut line, x[n]);
+        $var: $list[float64] pu <- _ad_zeros(taps);
+        $var: float64 y <- 0.0;
+        $var: float64 below <- forgetting;
+        i <- 0;
+        $while (i < taps) {
+            $var: float64 acc <- 0.0;
+            $var: uint64 j <- 0;
+            $while (j < taps) { acc <- acc + p[i * taps + j] * line[j]; j <- j + 1; }
+            pu[i] <- acc;
+            below <- below + line[i] * acc;
+            y <- y + w[i] * line[i];
+            i <- i + 1;
+        }
+        $var: float64 e <- desired[n] - y;
+        $if (!r_is_finite(e) || !(below > 0.0)) { $ret Result[Adaptation, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        i <- 0;
+        $while (i < taps) { w[i] <- w[i] + pu[i] / below * e; i <- i + 1; }
+        # the update is written once for each pair, which keeps the matrix symmetric
+        i <- 0;
+        $while (i < taps) {
+            $var: uint64 j <- i;
+            $while (j < taps) {
+                $var: float64 v <- (p[i * taps + j] - pu[i] * pu[j] / below) / forgetting;
+                p[i * taps + j] <- v;
+                p[j * taps + i] <- v;
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        output.push(y);
+        errors.push(e);
+        n <- n + 1;
+    }
+    $ret Result[Adaptation, ShapeFault]::Ok(Adaptation { output: output, errors: errors, weights: w });
+}
+
+$export: $all;

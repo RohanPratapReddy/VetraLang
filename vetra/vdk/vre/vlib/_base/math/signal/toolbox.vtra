@@ -1,0 +1,530 @@
+$lang: 6;
+# Signal utilities of docs/std/math/std-signals-library.md: polynomial trend removal and polynomial smoothing, phase
+# unwrapping, peak picking with prominences and widths, relative extrema, vector strength, autoregressive models and
+# cubic and quadratic basis spline coefficients.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+$import: ./finite;
+
+$const: float64 _TB_PI <- 3.141592653589793;
+$const: uint64 _TB_HIGHEST_DEGREE <- 16;
+
+# ---------------------------------------------------------------- polynomials orthogonal over the sample positions
+
+# values of one orthogonal polynomial at every position, and its value and derivatives at one chosen point
+$struct: _TbPoly {
+    $list[float64] at_samples;
+    $list[float64] at_point;
+    float64 norm;
+}
+
+# the polynomials of degree 0 up to degree over positions 0 .. count - 1 measured from the middle and scaled by half
+# the span; point is in sample positions, derivatives counts how many derivatives are carried at the point
+$fn: _tb_basis(count: uint64, degree: uint64, point: float64, derivatives: uint64) -> $list[_TbPoly] {
+    $var: float64 middle <- ((count - 1) as float64) / 2.0;
+    $var: float64 half <- middle;
+    $if (half == 0.0) { half <- 1.0; }
+    $var: float64 here <- (point - middle) / half;
+    $var: $list[float64] t <- [];
+    $var: uint64 i <- 0;
+    $while (i < count) { t.push(((i as float64) - middle) / half); i <- i + 1; }
+    $var: $list[_TbPoly] out <- [];
+    $var: $list[float64] before <- [];
+    $var: $list[float64] now <- [];
+    $var: $list[float64] before_point <- [];
+    $var: $list[float64] now_point <- [];
+    i <- 0;
+    $while (i < count) { before.push(0.0); now.push(1.0); i <- i + 1; }
+    i <- 0;
+    $while (i <= derivatives) {
+        before_point.push(0.0);
+        $if (i == 0) { now_point.push(1.0); } $else { now_point.push(0.0); }
+        i <- i + 1;
+    }
+    $var: float64 norm_before <- 0.0;
+    $var: uint64 k <- 0;
+    $while (k <= degree) {
+        $var: float64 norm <- 0.0;
+        $var: float64 weighted <- 0.0;
+        i <- 0;
+        $while (i < count) {
+            norm <- norm + now[i] * now[i];
+            weighted <- weighted + t[i] * now[i] * now[i];
+            i <- i + 1;
+        }
+        out.push(_TbPoly { at_samples: now.clone(), at_point: now_point.clone(), norm: norm });
+        $var: float64 shift <- weighted / norm;
+        $var: float64 back <- 0.0;
+        $if (k > 0) { back <- norm / norm_before; }
+        $var: $list[float64] next <- [];
+        i <- 0;
+        $while (i < count) { next.push((t[i] - shift) * now[i] - back * before[i]); i <- i + 1; }
+        $var: $list[float64] next_point <- [];
+        i <- 0;
+        $while (i <= derivatives) {
+            $var: float64 v <- (here - shift) * now_point[i] - back * before_point[i];
+            $if (i > 0) { v <- v + (i as float64) * now_point[i - 1]; }
+            next_point.push(v);
+            i <- i + 1;
+        }
+        before <- now.clone();
+        now <- next.clone();
+        before_point <- now_point.clone();
+        now_point <- next_point.clone();
+        norm_before <- norm;
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+# the input less its least squares polynomial of the given degree; degree zero removes the mean
+$fn: remove_trend(x: &$list[float64], degree: uint64) -> Result[$list[float64], ShapeFault] {
+    $if (degree > _TB_HIGHEST_DEGREE || x.len() <= degree) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[_TbPoly] basis <- _tb_basis(x.len(), degree, 0.0, 0);
+    $var: $list[float64] rest <- x.clone();
+    $var: uint64 k <- 0;
+    $while (k < basis.len()) {
+        $var: $list[float64] p <- basis[k].at_samples.clone();
+        $var: float64 above <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < rest.len()) { above <- above + rest[i] * p[i]; i <- i + 1; }
+        $var: float64 part <- above / basis[k].norm;
+        i <- 0;
+        $while (i < rest.len()) { rest[i] <- rest[i] - part * p[i]; i <- i + 1; }
+        k <- k + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(rest);
+}
+
+# weights that, summed against width consecutive samples, give the derivative of the given order, at position point
+# among them, of their least squares polynomial; spacing is the distance between samples
+$fn: smoothing_weights(width: uint64, degree: uint64, derivative: uint64, point: uint64, spacing: float64) -> Result[$list[float64], ShapeFault] {
+    $if (degree > _TB_HIGHEST_DEGREE || width <= degree || width > 100000 || point >= width || derivative > _TB_HIGHEST_DEGREE || !(spacing > 0.0)) {
+        $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: $list[_TbPoly] basis <- _tb_basis(width, degree, point as float64, derivative);
+    $var: float64 half <- ((width - 1) as float64) / 2.0;
+    $if (half == 0.0) { half <- 1.0; }
+    $var: float64 scale <- 1.0 / r_pow_int(half * spacing, derivative as int64);
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < width) { out.push(0.0); i <- i + 1; }
+    $var: uint64 k <- 0;
+    $while (k < basis.len()) {
+        $var: $list[float64] p <- basis[k].at_samples.clone();
+        $var: $list[float64] q <- basis[k].at_point.clone();
+        $var: float64 part <- q[derivative] / basis[k].norm * scale;
+        i <- 0;
+        $while (i < width) { out[i] <- out[i] + part * p[i]; i <- i + 1; }
+        k <- k + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# sliding polynomial least squares; the first and last half width samples come from the polynomial of the first and
+# the last full window
+$fn: polynomial_smooth(x: &$list[float64], width: uint64, degree: uint64, derivative: uint64, spacing: float64) -> Result[$list[float64], ShapeFault] {
+    $if (width % 2 == 0 || width > x.len()) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 half <- width // 2;
+    $var: Result[$list[float64], ShapeFault] middle <- smoothing_weights(width, degree, derivative, half, spacing);
+    $if (middle.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] w <- middle.unwrap().clone();
+    $var: $list[float64] out <- [];
+    $var: uint64 n <- 0;
+    $while (n < x.len()) {
+        $var: uint64 first <- 0;
+        $if (n > half) { first <- n - half; }
+        $if (first + width > x.len()) { first <- x.len() - width; }
+        $var: uint64 point <- n - first;
+        $var: $list[float64] use <- w.clone();
+        $if (point != half) { use <- smoothing_weights(width, degree, derivative, point, spacing).unwrap().clone(); }
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < width) { acc <- acc + use[i] * x[first + i]; i <- i + 1; }
+        out.push(acc);
+        n <- n + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# ---------------------------------------------------------------- phase
+
+# adds whole turns so that no step between neighbours exceeds half a turn; steps smaller than jump are kept
+$fn: unwrap_angles(phase: &$list[float64], jump: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: float64 turn <- 2.0 * _TB_PI;
+    $var: float64 carried <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < phase.len()) {
+        $if (i > 0) {
+            $var: float64 step <- phase[i] - phase[i - 1];
+            $var: float64 wrapped <- step + _TB_PI - turn * r_floor((step + _TB_PI) / turn) - _TB_PI;
+            $if (wrapped == -_TB_PI && step > 0.0) { wrapped <- _TB_PI; }
+            $if (!(r_abs(step) < jump)) { carried <- carried + wrapped - step; }
+        }
+        out.push(phase[i] + carried);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# ---------------------------------------------------------------- peaks
+
+# conditions of a peak; peak_conditions gives values that admit every peak
+$struct: PeakConditions {
+    float64 height_min;
+    float64 height_max;
+    float64 threshold_min;      # drop to both direct neighbours
+    uint64 distance;            # least number of samples between kept peaks, zero for any
+    float64 prominence_min;
+    float64 width_min;          # at half the prominence
+}
+
+$fn: peak_conditions() -> PeakConditions {
+    $ret PeakConditions { height_min: -r_inf(), height_max: r_inf(), threshold_min: -r_inf(), distance: 0, prominence_min: -r_inf(), width_min: -r_inf() };
+}
+
+$struct: Prominence {
+    float64 value;
+    uint64 left_base;
+    uint64 right_base;
+}
+
+$struct: PeakWidth {
+    float64 width;
+    float64 height;             # the level at which the width is measured
+    float64 left;               # interpolated positions of the crossings
+    float64 right;
+}
+
+$struct: Peaks {
+    $list[uint64] positions;
+    $list[float64] heights;
+    $list[float64] prominences;
+    $list[float64] widths;
+}
+
+# every local maximum away from the ends; a flat top reports its middle sample, rounded to the left
+$fn: local_maxima(x: &$list[float64]) -> $list[uint64] {
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 1;
+    $while (i + 1 < x.len()) {
+        $if (x[i - 1] < x[i]) {
+            $var: uint64 end <- i;
+            $while (end + 1 < x.len() && x[end + 1] == x[i]) { end <- end + 1; }
+            $if (end + 1 < x.len() && x[end + 1] < x[i]) { out.push((i + end) // 2); }
+            i <- end;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# the height above the higher of the two lowest points reached before a taller sample on either side
+$fn: peak_prominence(x: &$list[float64], peak: uint64) -> Result[Prominence, ShapeFault] {
+    $if (peak >= x.len()) { $ret Result[Prominence, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 top <- x[peak];
+    $var: float64 left <- top;
+    $var: uint64 left_at <- peak;
+    $var: uint64 i <- peak;
+    $while (i > 0 && x[i - 1] <= top) {
+        i <- i - 1;
+        $if (x[i] < left) { left <- x[i]; left_at <- i; }
+    }
+    $var: float64 right <- top;
+    $var: uint64 right_at <- peak;
+    i <- peak;
+    $while (i + 1 < x.len() && x[i + 1] <= top) {
+        i <- i + 1;
+        $if (x[i] < right) { right <- x[i]; right_at <- i; }
+    }
+    $ret Result[Prominence, ShapeFault]::Ok(Prominence { value: top - r_max(left, right), left_base: left_at, right_base: right_at });
+}
+
+# the width at the level lying fraction of the prominence below the peak
+$fn: peak_width(x: &$list[float64], peak: uint64, fraction: float64) -> Result[PeakWidth, ShapeFault] {
+    $if (!(fraction >= 0.0)) { $ret Result[PeakWidth, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: Result[Prominence, ShapeFault] found <- peak_prominence(x, peak);
+    $if (found.is_err()) { $ret Result[PeakWidth, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: Prominence p <- found.unwrap();
+    $var: float64 level <- x[peak] - p.value * fraction;
+    $var: uint64 i <- peak;
+    $while (i > p.left_base && x[i] > level) { i <- i - 1; }
+    $var: float64 left <- i as float64;
+    $if (x[i] < level) { left <- left + (level - x[i]) / (x[i + 1] - x[i]); }
+    i <- peak;
+    $while (i < p.right_base && x[i] > level) { i <- i + 1; }
+    $var: float64 right <- i as float64;
+    $if (x[i] < level) { right <- right - (level - x[i]) / (x[i - 1] - x[i]); }
+    $ret Result[PeakWidth, ShapeFault]::Ok(PeakWidth { width: right - left, height: level, left: left, right: right });
+}
+
+# keeps the tallest peaks first and drops every other peak closer than distance to a kept one
+$fn: _tb_spaced(x: &$list[float64], peaks: &$list[uint64], distance: uint64) -> $list[uint64] {
+    $var: $list[uint64] order <- [];
+    $var: uint64 i <- 0;
+    $while (i < peaks.len()) {
+        $var: uint64 at <- order.len();
+        order.push(i);
+        $while (at > 0 && x[peaks[order[at - 1]]] <= x[peaks[i]]) { order[at] <- order[at - 1]; at <- at - 1; }
+        order[at] <- i;
+        i <- i + 1;
+    }
+    $var: $list[bool] kept <- [];
+    i <- 0;
+    $while (i < peaks.len()) { kept.push(true); i <- i + 1; }
+    i <- 0;
+    $while (i < order.len()) {
+        $var: uint64 j <- order[i];
+        $if (kept[j]) {
+            $var: uint64 k <- j;
+            $while (k > 0 && peaks[j] - peaks[k - 1] < distance) { k <- k - 1; kept[k] <- false; }
+            k <- j + 1;
+            $while (k < peaks.len() && peaks[k] - peaks[j] < distance) { kept[k] <- false; k <- k + 1; }
+        }
+        i <- i + 1;
+    }
+    $var: $list[uint64] out <- [];
+    i <- 0;
+    $while (i < peaks.len()) {
+        $if (kept[i]) { out.push(peaks[i]); }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# the peaks meeting the conditions, applied in the order height, threshold, distance, prominence, width
+$fn: find_peaks(x: &$list[float64], want: &PeakConditions) -> Peaks {
+    $var: $list[uint64] all <- local_maxima(x);
+    $var: $list[uint64] tall <- [];
+    $var: uint64 i <- 0;
+    $while (i < all.len()) {
+        $var: uint64 p <- all[i];
+        $if (x[p] >= want.height_min && x[p] <= want.height_max && r_min(x[p] - x[p - 1], x[p] - x[p + 1]) >= want.threshold_min) { tall.push(p); }
+        i <- i + 1;
+    }
+    $if (want.distance > 1) { tall <- _tb_spaced(x, &tall, want.distance).clone(); }
+    $var: $list[uint64] positions <- [];
+    $var: $list[float64] heights <- [];
+    $var: $list[float64] prominences <- [];
+    $var: $list[float64] widths <- [];
+    i <- 0;
+    $while (i < tall.len()) {
+        $var: uint64 p <- tall[i];
+        $var: Prominence high <- peak_prominence(x, p).unwrap();
+        $var: PeakWidth wide <- peak_width(x, p, 0.5).unwrap();
+        $if (high.value >= want.prominence_min && wide.width >= want.width_min) {
+            positions.push(p);
+            heights.push(x[p]);
+            prominences.push(high.value);
+            widths.push(wide.width);
+        }
+        i <- i + 1;
+    }
+    $ret Peaks { positions: positions, heights: heights, prominences: prominences, widths: widths };
+}
+
+# positions strictly above (or below) every sample within reach on both sides; the ends never qualify
+$fn: relative_extrema(x: &$list[float64], reach: uint64, maxima: bool) -> Result[$list[uint64], ShapeFault] {
+    $if (reach == 0) { $ret Result[$list[uint64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[uint64] out <- [];
+    $var: uint64 i <- 1;
+    $while (i + 1 < x.len()) {
+        $var: bool holds <- true;
+        $var: uint64 k <- 1;
+        $while (holds && k <= reach && k < x.len()) {
+            $var: uint64 below <- 0;
+            $if (i > k) { below <- i - k; }
+            $var: uint64 above <- x.len() - 1;
+            $if (k < x.len() - 1 - i) { above <- i + k; }
+            $if (maxima) {
+                holds <- x[i] > x[below] && x[i] > x[above];
+            } $else {
+                holds <- x[i] < x[below] && x[i] < x[above];
+            }
+            k <- k + 1;
+        }
+        $if (holds) { out.push(i); }
+        i <- i + 1;
+    }
+    $ret Result[$list[uint64], ShapeFault]::Ok(out);
+}
+
+$struct: VectorStrength {
+    float64 strength;           # one when every event falls at the same phase
+    float64 phase;              # the mean phase in radians
+}
+
+$fn: vector_strength(events: &$list[float64], period: float64) -> Result[VectorStrength, ShapeFault] {
+    $if (events.len() == 0 || !(period > 0.0)) { $ret Result[VectorStrength, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 c <- 0.0;
+    $var: float64 s <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < events.len()) {
+        $var: float64 a <- 2.0 * _TB_PI * events[i] / period;
+        c <- c + r_cos(a);
+        s <- s + r_sin(a);
+        i <- i + 1;
+    }
+    $ret Result[VectorStrength, ShapeFault]::Ok(VectorStrength { strength: r_hypot(c, s) / (events.len() as float64), phase: r_angle(s, c) });
+}
+
+# ---------------------------------------------------------------- autoregressive models
+
+# the predictor 1 + a1 z^-1 + .. + ap z^-p, its reflection coefficients and the remaining error power
+$struct: Autoregression {
+    $list[float64] coefficients;
+    $list[float64] reflections;
+    float64 error_power;
+}
+
+# replaces a of length m by the predictor of one order more with reflection k
+$fn: _tb_raise(a: &$list[float64], k: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.len()) {
+        $var: float64 v <- a[i];
+        $if (i > 0) { v <- v + k * a[a.len() - i]; }
+        out.push(v);
+        i <- i + 1;
+    }
+    out.push(k);
+    $ret out;
+}
+
+# solves the normal equations for the autocorrelation r[0 .. order]
+$fn: autoregression_from_correlation(r: &$list[float64], order: uint64) -> Result[Autoregression, ShapeFault] {
+    $if (r.len() <= order || !(r[0] > 0.0)) { $ret Result[Autoregression, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] a <- [1.0];
+    $var: $list[float64] reflections <- [];
+    $var: float64 power <- r[0];
+    $var: uint64 m <- 1;
+    $while (m <= order) {
+        $var: float64 acc <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < m) { acc <- acc + a[i] * r[m - i]; i <- i + 1; }
+        $var: float64 k <- -acc / power;
+        $if (!(r_abs(k) < 1.0)) { $ret Result[Autoregression, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        a <- _tb_raise(&a, k).clone();
+        reflections.push(k);
+        power <- power * (1.0 - k * k);
+        m <- m + 1;
+    }
+    $ret Result[Autoregression, ShapeFault]::Ok(Autoregression { coefficients: a, reflections: reflections, error_power: power });
+}
+
+# the maximum entropy estimate from the samples: each reflection minimizes the forward and backward error together
+$fn: autoregression_from_samples(x: &$list[float64], order: uint64) -> Result[Autoregression, ShapeFault] {
+    $if (x.len() <= order) { $ret Result[Autoregression, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 power <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { power <- power + x[i] * x[i]; i <- i + 1; }
+    power <- power / (x.len() as float64);
+    $if (!(power > 0.0)) { $ret Result[Autoregression, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] forward <- x.clone();
+    $var: $list[float64] backward <- x.clone();
+    $var: $list[float64] a <- [1.0];
+    $var: $list[float64] reflections <- [];
+    $var: uint64 m <- 1;
+    $while (m <= order) {
+        $var: float64 above <- 0.0;
+        $var: float64 below <- 0.0;
+        i <- m;
+        $while (i < x.len()) {
+            above <- above + forward[i] * backward[i - 1];
+            below <- below + forward[i] * forward[i] + backward[i - 1] * backward[i - 1];
+            i <- i + 1;
+        }
+        $if (!(below > 0.0)) { $ret Result[Autoregression, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        $var: float64 k <- -2.0 * above / below;
+        i <- x.len() - 1;
+        $while (i >= m) {
+            $var: float64 f <- forward[i];
+            $var: float64 b <- backward[i - 1];
+            forward[i] <- f + k * b;
+            backward[i] <- b + k * f;
+            i <- i - 1;
+        }
+        a <- _tb_raise(&a, k).clone();
+        reflections.push(k);
+        power <- power * (1.0 - k * k);
+        m <- m + 1;
+    }
+    $ret Result[Autoregression, ShapeFault]::Ok(Autoregression { coefficients: a, reflections: reflections, error_power: power });
+}
+
+# the two sided power spectral density of the model at a frequency
+$fn: autoregression_density(model: &Autoregression, frequency: float64, rate: float64) -> Result[float64, ShapeFault] {
+    $if (!(rate > 0.0)) { $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 w <- 2.0 * _TB_PI * frequency / rate;
+    $var: Cplx total <- cx_zero();
+    $var: uint64 i <- 0;
+    $while (i < model.coefficients.len()) {
+        total <- cx_add(total, cx_polar(model.coefficients[i], -w * (i as float64)));
+        i <- i + 1;
+    }
+    $ret Result[float64, ShapeFault]::Ok(model.error_power / (rate * cx_norm_sq(total)));
+}
+
+# ---------------------------------------------------------------- basis splines
+
+# the position reflected into 0 .. count - 1 about the end samples
+$fn: _tb_mirror(i: int64, count: uint64) -> uint64 {
+    $if (count == 1) { $ret 0; }
+    $var: int64 period <- 2 * ((count - 1) as int64);
+    $var: int64 p <- i % period;
+    $if (p < 0) { p <- p + period; }
+    $if (p >= (count as int64)) { p <- period - p; }
+    $ret p as uint64;
+}
+
+# solves (c[k-1] + weight c[k] + c[k+1]) / (weight + 2) = s[k] with mirrored ends
+$fn: _tb_spline_solve(samples: &$list[float64], weight: float64) -> $list[float64] {
+    $var: uint64 n <- samples.len();
+    $if (n < 2) { $ret samples.clone(); }
+    $var: $list[float64] upper <- [];
+    $var: $list[float64] right <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 low <- 1.0;
+        $var: float64 up <- 1.0;
+        $if (i == 0) { low <- 0.0; up <- 2.0; }
+        $if (i == n - 1) { low <- 2.0; up <- 0.0; }
+        $var: float64 pivot <- weight;
+        $var: float64 value <- samples[i] * (weight + 2.0);
+        $if (i > 0) {
+            pivot <- pivot - low * upper[i - 1];
+            value <- value - low * right[i - 1];
+        }
+        upper.push(up / pivot);
+        right.push(value / pivot);
+        i <- i + 1;
+    }
+    i <- n - 1;
+    $while (i > 0) {
+        i <- i - 1;
+        right[i] <- right[i] - upper[i] * right[i + 1];
+    }
+    $ret right;
+}
+
+$fn: cubic_spline_coefficients(samples: &$list[float64]) -> $list[float64] { $ret _tb_spline_solve(samples, 4.0); }
+
+$fn: quadratic_spline_coefficients(samples: &$list[float64]) -> $list[float64] { $ret _tb_spline_solve(samples, 6.0); }
+
+# the cubic spline of the coefficients at a position inside the record
+$fn: cubic_spline_value(coefficients: &$list[float64], position: float64) -> Result[float64, ShapeFault] {
+    $if (coefficients.len() == 0 || !(position >= 0.0) || !(position <= ((coefficients.len() - 1) as float64))) {
+        $ret Result[float64, ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: int64 base <- r_floor(position) as int64;
+    $var: float64 u <- position - (base as float64);
+    $var: float64 v <- 1.0 - u;
+    $var: float64 acc <- v * v * v / 6.0 * coefficients[_tb_mirror(base - 1, coefficients.len())];
+    acc <- acc + (2.0 / 3.0 - u * u + u * u * u / 2.0) * coefficients[_tb_mirror(base, coefficients.len())];
+    acc <- acc + (2.0 / 3.0 - v * v + v * v * v / 2.0) * coefficients[_tb_mirror(base + 1, coefficients.len())];
+    acc <- acc + u * u * u / 6.0 * coefficients[_tb_mirror(base + 2, coefficients.len())];
+    $ret Result[float64, ShapeFault]::Ok(acc);
+}
+
+$export: $all;

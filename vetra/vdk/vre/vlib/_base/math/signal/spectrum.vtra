@@ -1,0 +1,289 @@
+$lang: 6;
+# Spectrum estimation of docs/std/math/std-signals-library.md: transforms of any length through the radix two
+# transform and the chirp identity, one sided periodograms, averaging over overlapped segments, cross spectra and
+# coherence, and the analytic signal with its envelope and instantaneous frequency.
+$import: ../kernel/real;
+$import: ../../algorithm/math_nt/linalg_numerical::{fft_cooley_tukey, ifft_cooley_tukey};
+$import: ./finite;
+$import: ./toolbox;
+
+$const: float64 _SP_PI <- 3.141592653589793;
+$const: uint64 _SP_LONGEST <- 16777216;
+
+$struct: ComplexSeries {
+    $list[float64] re;
+    $list[float64] im;
+}
+
+$fn: _sp_zeros(n: uint64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(0.0); i <- i + 1; }
+    $ret out;
+}
+
+# the transform of a length that is not a power of two as a convolution with a chirp; sign is minus one forward
+$fn: _sp_chirp(re: &$list[float64], im: &$list[float64], sign: float64) -> Result[ComplexSeries, ShapeFault] {
+    $var: uint64 n <- re.len();
+    $var: uint64 m <- 1;
+    $while (m < 2 * n - 1) { m <- 2 * m; }
+    $var: $list[float64] wr <- [];
+    $var: $list[float64] wi <- [];
+    $var: uint64 square <- 0;
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        # square holds k * k reduced modulo two n, which keeps the angle small
+        $var: float64 a <- sign * _SP_PI * (square as float64) / (n as float64);
+        wr.push(r_cos(a));
+        wi.push(r_sin(a));
+        square <- (square + 2 * k + 1) % (2 * n);
+        k <- k + 1;
+    }
+    $var: $list[float64] ar <- _sp_zeros(m);
+    $var: $list[float64] ai <- _sp_zeros(m);
+    $var: $list[float64] br <- _sp_zeros(m);
+    $var: $list[float64] bi <- _sp_zeros(m);
+    k <- 0;
+    $while (k < n) {
+        ar[k] <- re[k] * wr[k] - im[k] * wi[k];
+        ai[k] <- re[k] * wi[k] + im[k] * wr[k];
+        br[k] <- wr[k];
+        bi[k] <- -wi[k];
+        $if (k > 0) { br[m - k] <- wr[k]; bi[m - k] <- -wi[k]; }
+        k <- k + 1;
+    }
+    $if (fft_cooley_tukey(&mut ar, &mut ai).is_err() || fft_cooley_tukey(&mut br, &mut bi).is_err()) {
+        $ret Result[ComplexSeries, ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    k <- 0;
+    $while (k < m) {
+        $var: float64 x <- ar[k] * br[k] - ai[k] * bi[k];
+        $var: float64 y <- ar[k] * bi[k] + ai[k] * br[k];
+        ar[k] <- x;
+        ai[k] <- y;
+        k <- k + 1;
+    }
+    $if (ifft_cooley_tukey(&mut ar, &mut ai).is_err()) { $ret Result[ComplexSeries, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] or <- [];
+    $var: $list[float64] oi <- [];
+    k <- 0;
+    $while (k < n) {
+        or.push(ar[k] * wr[k] - ai[k] * wi[k]);
+        oi.push(ar[k] * wi[k] + ai[k] * wr[k]);
+        k <- k + 1;
+    }
+    $ret Result[ComplexSeries, ShapeFault]::Ok(ComplexSeries { re: or, im: oi });
+}
+
+# the discrete Fourier transform of any length; the inverse divides by the length. Values must be finite.
+$fn: series_transform(re: &$list[float64], im: &$list[float64], inverse: bool) -> Result[ComplexSeries, ShapeFault] {
+    $var: uint64 n <- re.len();
+    $if (n == 0 || n != im.len() || n > _SP_LONGEST) { $ret Result[ComplexSeries, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!r_is_finite(re[i]) || !r_is_finite(im[i])) { $ret Result[ComplexSeries, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+        i <- i + 1;
+    }
+    $if ((n & (n - 1)) == 0) {
+        $var: $list[float64] or <- re.clone();
+        $var: $list[float64] oi <- im.clone();
+        $var: bool bad <- false;
+        $if (inverse) { bad <- ifft_cooley_tukey(&mut or, &mut oi).is_err(); } $else { bad <- fft_cooley_tukey(&mut or, &mut oi).is_err(); }
+        $if (bad) { $ret Result[ComplexSeries, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+        $ret Result[ComplexSeries, ShapeFault]::Ok(ComplexSeries { re: or, im: oi });
+    }
+    $var: float64 sign <- -1.0;
+    $if (inverse) { sign <- 1.0; }
+    $var: Result[ComplexSeries, ShapeFault] done <- _sp_chirp(re, im, sign);
+    $if (done.is_err() || !inverse) { $ret done; }
+    $var: ComplexSeries s <- done.unwrap();
+    $var: $list[float64] or <- s.re.clone();
+    $var: $list[float64] oi <- s.im.clone();
+    i <- 0;
+    $while (i < n) {
+        or[i] <- or[i] / (n as float64);
+        oi[i] <- oi[i] / (n as float64);
+        i <- i + 1;
+    }
+    $ret Result[ComplexSeries, ShapeFault]::Ok(ComplexSeries { re: or, im: oi });
+}
+
+# density: power for each unit of frequency. Strength: a sine of amplitude a reads a * a / 2 at its bin.
+$enum: SpectrumScaling { Density, Strength }
+
+$enum: SegmentTrend { Keep, Mean, Line }
+
+$struct: SpectrumPlan {
+    float64 rate;
+    uint64 overlap;             # samples shared by neighbouring segments
+    SegmentTrend trend;
+    SpectrumScaling scaling;
+}
+
+# one sided values at the frequencies from zero to half the rate
+$struct: PowerSpectrum {
+    $list[float64] frequencies;
+    $list[float64] values;
+    uint64 segments;
+}
+
+$struct: CrossSpectrum {
+    $list[float64] frequencies;
+    $list[float64] re;
+    $list[float64] im;
+    uint64 segments;
+}
+
+$fn: _sp_segment(x: &$list[float64], from: uint64, window: &$list[float64], trend: SegmentTrend) -> Result[ComplexSeries, ShapeFault] {
+    $var: $list[float64] part <- [];
+    $var: uint64 i <- 0;
+    $while (i < window.len()) { part.push(x[from + i]); i <- i + 1; }
+    $match: trend {
+        SegmentTrend::Keep => {},
+        SegmentTrend::Mean => { part <- remove_trend(&part, 0).unwrap().clone(); },
+        SegmentTrend::Line => {
+            $if (part.len() < 2) { $ret Result[ComplexSeries, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+            part <- remove_trend(&part, 1).unwrap().clone();
+        },
+    }
+    i <- 0;
+    $while (i < window.len()) { part[i] <- part[i] * window[i]; i <- i + 1; }
+    $var: $list[float64] none <- _sp_zeros(window.len());
+    $ret series_transform(&part, &none, false);
+}
+
+# the average over segments of the length of the window of conj(X) Y; segments that would pass the end are left out
+$fn: averaged_cross_spectrum(x: &$list[float64], y: &$list[float64], window: &$list[float64], plan: &SpectrumPlan) -> Result[CrossSpectrum, ShapeFault] {
+    $var: uint64 width <- window.len();
+    $if (width == 0 || x.len() != y.len() || x.len() < width || plan.overlap >= width || !(plan.rate > 0.0)) {
+        $ret Result[CrossSpectrum, ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: float64 sum <- 0.0;
+    $var: float64 squares <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < width) { sum <- sum + window[i]; squares <- squares + window[i] * window[i]; i <- i + 1; }
+    $var: float64 scale <- 0.0;
+    $match: plan.scaling {
+        SpectrumScaling::Density => { scale <- plan.rate * squares; },
+        SpectrumScaling::Strength => { scale <- sum * sum; },
+    }
+    $if (!(scale > 0.0)) { $ret Result[CrossSpectrum, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 bins <- width // 2 + 1;
+    $var: $list[float64] re <- _sp_zeros(bins);
+    $var: $list[float64] im <- _sp_zeros(bins);
+    $var: uint64 count <- 0;
+    $var: uint64 from <- 0;
+    $while (from + width <= x.len()) {
+        $var: Result[ComplexSeries, ShapeFault] first <- _sp_segment(x, from, window, plan.trend);
+        $var: Result[ComplexSeries, ShapeFault] second <- _sp_segment(y, from, window, plan.trend);
+        $if (first.is_err() || second.is_err()) { $ret Result[CrossSpectrum, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+        $var: ComplexSeries a <- first.unwrap();
+        $var: ComplexSeries b <- second.unwrap();
+        i <- 0;
+        $while (i < bins) {
+            re[i] <- re[i] + a.re[i] * b.re[i] + a.im[i] * b.im[i];
+            im[i] <- im[i] + a.re[i] * b.im[i] - a.im[i] * b.re[i];
+            i <- i + 1;
+        }
+        count <- count + 1;
+        from <- from + (width - plan.overlap);
+    }
+    $var: $list[float64] frequencies <- [];
+    i <- 0;
+    $while (i < bins) {
+        # the bins other than zero and half the rate stand for their negative frequencies too
+        $var: float64 sides <- 2.0;
+        $if (i == 0 || 2 * i == width) { sides <- 1.0; }
+        re[i] <- re[i] * sides / (scale * (count as float64));
+        im[i] <- im[i] * sides / (scale * (count as float64));
+        frequencies.push((i as float64) * plan.rate / (width as float64));
+        i <- i + 1;
+    }
+    $ret Result[CrossSpectrum, ShapeFault]::Ok(CrossSpectrum { frequencies: frequencies, re: re, im: im, segments: count });
+}
+
+$fn: averaged_spectrum(x: &$list[float64], window: &$list[float64], plan: &SpectrumPlan) -> Result[PowerSpectrum, ShapeFault] {
+    $var: Result[CrossSpectrum, ShapeFault] done <- averaged_cross_spectrum(x, x, window, plan);
+    $if (done.is_err()) { $ret Result[PowerSpectrum, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: CrossSpectrum s <- done.unwrap();
+    $ret Result[PowerSpectrum, ShapeFault]::Ok(PowerSpectrum { frequencies: s.frequencies.clone(), values: s.re.clone(), segments: s.segments });
+}
+
+# the periodogram of the whole record under a window of the same length
+$fn: windowed_periodogram(x: &$list[float64], window: &$list[float64], rate: float64, scaling: SpectrumScaling) -> Result[PowerSpectrum, ShapeFault] {
+    $if (x.len() != window.len()) { $ret Result[PowerSpectrum, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: SpectrumPlan plan <- SpectrumPlan { rate: rate, overlap: 0, trend: SegmentTrend::Keep, scaling: scaling };
+    $ret averaged_spectrum(x, window, &plan);
+}
+
+# squared magnitude of the cross spectrum over the product of the two spectra, zero where either vanishes. One segment
+# would give one everywhere, so at least two are required.
+$fn: spectral_coherence(x: &$list[float64], y: &$list[float64], window: &$list[float64], plan: &SpectrumPlan) -> Result[PowerSpectrum, ShapeFault] {
+    $var: Result[CrossSpectrum, ShapeFault] xy <- averaged_cross_spectrum(x, y, window, plan);
+    $var: Result[PowerSpectrum, ShapeFault] xx <- averaged_spectrum(x, window, plan);
+    $var: Result[PowerSpectrum, ShapeFault] yy <- averaged_spectrum(y, window, plan);
+    $if (xy.is_err() || xx.is_err() || yy.is_err()) { $ret Result[PowerSpectrum, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: CrossSpectrum c <- xy.unwrap();
+    $var: PowerSpectrum a <- xx.unwrap();
+    $var: PowerSpectrum b <- yy.unwrap();
+    $if (c.segments < 2) { $ret Result[PowerSpectrum, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: $list[float64] values <- [];
+    $var: uint64 i <- 0;
+    $while (i < a.values.len()) {
+        $var: float64 below <- a.values[i] * b.values[i];
+        $var: float64 v <- 0.0;
+        $if (below > 0.0) { v <- (c.re[i] * c.re[i] + c.im[i] * c.im[i]) / below; }
+        values.push(r_min(v, 1.0));
+        i <- i + 1;
+    }
+    $ret Result[PowerSpectrum, ShapeFault]::Ok(PowerSpectrum { frequencies: a.frequencies.clone(), values: values, segments: c.segments });
+}
+
+# the signal whose real part is x and whose spectrum has no negative frequencies
+$fn: analytic_signal(x: &$list[float64]) -> Result[ComplexSeries, ShapeFault] {
+    $var: uint64 n <- x.len();
+    $var: $list[float64] none <- _sp_zeros(n);
+    $var: Result[ComplexSeries, ShapeFault] forward <- series_transform(x, &none, false);
+    $if (forward.is_err()) { $ret forward; }
+    $var: ComplexSeries s <- forward.unwrap();
+    $var: $list[float64] re <- s.re.clone();
+    $var: $list[float64] im <- s.im.clone();
+    $var: uint64 k <- 1;
+    $while (k < n) {
+        $var: float64 gain <- 0.0;
+        $if (2 * k < n) { gain <- 2.0; }
+        $if (2 * k == n) { gain <- 1.0; }
+        re[k] <- re[k] * gain;
+        im[k] <- im[k] * gain;
+        k <- k + 1;
+    }
+    $ret series_transform(&re, &im, true);
+}
+
+$fn: signal_envelope(x: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $var: Result[ComplexSeries, ShapeFault] done <- analytic_signal(x);
+    $if (done.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: ComplexSeries s <- done.unwrap();
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.re.len()) { out.push(r_hypot(s.re[i], s.im[i])); i <- i + 1; }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# the frequency between each pair of neighbouring samples, one value fewer than the input
+$fn: instantaneous_frequency(x: &$list[float64], rate: float64) -> Result[$list[float64], ShapeFault] {
+    $if (!(rate > 0.0)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: Result[ComplexSeries, ShapeFault] done <- analytic_signal(x);
+    $if (done.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: ComplexSeries s <- done.unwrap();
+    $var: $list[float64] angles <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.re.len()) { angles.push(r_angle(s.im[i], s.re[i])); i <- i + 1; }
+    $var: $list[float64] turned <- unwrap_angles(&angles, _SP_PI);
+    $var: $list[float64] out <- [];
+    i <- 1;
+    $while (i < turned.len()) { out.push((turned[i] - turned[i - 1]) * rate / (2.0 * _SP_PI)); i <- i + 1; }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+$export: $all;
