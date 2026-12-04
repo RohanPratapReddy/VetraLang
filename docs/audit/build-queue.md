@@ -17,12 +17,12 @@ Items with new owner decisions come first. Installation key limits is passed ove
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 3 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 5 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 6 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 1 | `mvc`: no AVX/SIMD, systems feature checklist (owner, 2026-12-04), commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 5 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 6 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
 | 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
 | 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
 | 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
@@ -67,6 +67,31 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 
 ### `mvc`
 - VF-27 (medium): function prologues do not probe large frames while thread stacks have one guard page.
+
+### `mvc`: owner requirements of 2026-12-04
+
+Check every line against `mvc` as built, add what is missing, remove or keep disabled what must be absent, and cover each with a Vetra test. Add the requirements to `minimal-systems-compiler.md`.
+
+- Actively disable all AVX and SIMD: no vector instruction in compiler output, run time, startup code or assembly seed on any target; verify by scanning the output. Freestanding startup leaves vector units disabled in the control registers.
+- Hardware floating point and SIMD are off by default and need an explicit switch. At present x86-64 floating operations use SSE (`float80` uses x87), so floating code is refused without the switch; the switch allows scalar floating point only. ARM64 uses general registers only and RISC-V an integer ABI by default.
+
+Must be present:
+- `$sizeof`, `$alignof` and `offsetof` at compile time.
+- Unmangled `$extern` symbols, usable for assembly routines and linker script addresses.
+- Byte level reinterpretation of any structure or memory region (bitcast, byte pointers).
+- x86-64: no red zone (a switch, and never used in freestanding output).
+- `memcpy`, `memset`, `memcmp` can be supplied by the program in freestanding mode and are never turned into calls to themselves.
+- Conditional compilation, for architecture specific code.
+- Code model and position independence switches: low physical addresses, higher half kernel, position independent code.
+
+Must be absent:
+- Garbage collection and hidden reference counting.
+- Exceptions and stack unwinding, unwinding tables.
+- Implicit heap allocation by any language feature.
+- Hardware floating point or SIMD by default.
+- Forced host startup (`crt0`, C library), a forced `main(argc, argv)` entry, host libraries linked automatically.
+- Classes, inheritance and run time type information.
+
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
