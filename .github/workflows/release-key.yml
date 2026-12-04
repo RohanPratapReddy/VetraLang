@@ -32,7 +32,8 @@ jobs:
       - name: No key is stored in the repository
         run: |
           found=$(git ls-files | grep -E '\.private$|/vetrac/seal/key/' || true)
-          text=$(git grep -l -x -e '-----BEGIN VETRA PRIVATE KEY-----' || true)
+          # git grep ends with 1 when nothing matches; any other failure fails the step
+          text=$(git grep -l -e '^-----BEGIN VETRA PRIVATE KEY-----$') || [ $? = 1 ]
           if [ -n "$found$text" ]; then echo "::error title=private key in the repository::$found $text"; exit 1; fi
 
       - name: Prepare the install root
