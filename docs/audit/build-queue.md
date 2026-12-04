@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
+| sealing | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` |
 
 ## Queued, in order
 Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 3 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 5 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 11 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 1 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 2 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 3 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 4 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 10 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, key forwarding in `vdk/tools/vcmd`, `.github/workflows/release-key.yml` | K list |
+| 11 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -81,7 +81,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Pass 2 (6ddcf098a and later): VF-07 fixed (copied keys, session performs the operations); every math package compiles with `compl` (`cn.vtra`, autograd, shadow tree); the math self test runs to the end with only the expected case 10 in development and release builds; its catalog case is `catalog_reciprocal.vtra` and stops at load on the undefined externals of `_base/math/calculus/grad/bd.vtra` (`gs_abs_2` first; `vlib`). Open: `engines/pipe` and old `engines/re` need rewrites, `_base/pipe` and `_base/re` with them; `dsa`, `testing`, `network`, `swarm_dcompute` stop on `vlib` errors; math engines on `mvc` need the owner's decision on `str`, lists, `Result` and `$impl`; `gen_adv_math.py` change not run. For the compiler: methods of an `$impl` for an imported structure are not found (`E11200`). Tests uncommitted under `tests/vdk/engines/{math,security,re}` and `tests/vdk/lookups`.
 - For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
-### V: virtualization (running; `virtualization.md`)
+### V: virtualization (`virtualization.md`)
+- Pass of 2026-12-04: WebAssembly floating point, imports and host free WASI, virtio PCI and devices, error predicates, container layer formats; 74 files compile. Open: development build stack exhaustion in `wasm_test.vtra` (release passes); layer extraction; quote verification can now use `curve/nist.vtra`; for the owner: WASI random uses SHA-256 not ChaCha20, host functions are plain pointers, absolute symlink targets in layers are refused, no MSI-X vectors.
 - Pass of 2026-12-03 (c68b8c805): cgroup faults follow the new quota statuses, enclave encoding recorded in the design page (the older bullet below asking for it is done), 57 files compile, tests pass except `wasm_test.vtra`, which was not run (waits for the owner). Quote verification blocked: no ECDSA P-256 or P-384 verification under `vlib` (system libraries).
 - Real cgroup hierarchies, kernel seccomp loading, KVM, enclaves untested; evidence parsers never checked against real quotes; quote verification and sealing unbuilt.
 - Tar reader refuses links, devices and extended headers, so most real images; compressed layers and extraction unbuilt; WASI, wasm imports and floats, other virtio devices unbuilt.
@@ -146,7 +147,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Refused for lack of a facility: ldaps, StartTLS, authenticated binds, password modify, remote writes, referrals, encrypted mounts, runtime configuration.
 - Ed25519 and SHA-512 pass known answers; no independent review or constant time claim. Stored version numbers are outside the signed statement, so a writer can alter a version undetected.
 
-### S: sealing (`seal-and-cli.md`)
+### S: sealing (running; `seal-and-cli.md`)
 - Certificate chains and the trust file are tested and connected to `vetra seal verify`; lists that widen those of a higher authority are refused. Last run: 58 library, 103 certificate and trust file, 79 command checks passed.
 - Key store, signing, decryption, rewrap, `keys init` wait on a decision on moving sealing to the full language (library cryptography compiles; unreviewed) and on a key store the design accepts. Library: `argon2_gb` traps in development builds.
 - Stored release counters, list epochs, installation trust file need the installation key and a byte format for the signed digest; V9 (runtime version and lowering feature source), V14 (negative vector 11), V15; rematerialisation and cache. Command line work is in list C.
@@ -171,7 +172,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 
 ## Owner decisions of 2026-12-04 ("follow recommended" for the questions asked with a recommendation)
 - `vetra` forwards the key words (`vcmd`): approved, with the file tools; sent to the running command line pass.
-- The two refused test runs: approved after the files are read. `wasm_test.vtra`: sent to the running virtualization pass. Compiler regression programs of `tests/vetrac/compl/lang`: next vulnerability pass.
+- The two refused test runs: approved after the files are read. `wasm_test.vtra`: run 2026-12-04 by the coordinating session (release passes, development exhausts the stack). Compiler regression programs of `tests/vetrac/compl/lang`: next vulnerability pass.
 - Sealing: move `vetrac/encrypt` to the full language, after a review of the library cryptography it needs (front end build change in `vcmd`).
 - Naming: sign attributes and contexts (design page first, then format and code).
 - Runtime: the release signature label `vetra-seal/v1/release` stays.
