@@ -1030,12 +1030,15 @@ $impl: TernarySearchTree[Char, V] {
             $var: Ordering ord <- $cslf.cmp_ch(c, $cslf.nodes[cur].ch);
             $if (ord == Ordering::Less) {
                 $if ($cslf.nodes[cur].lo == DSA_NIL_U64) {
-                    $cslf.nodes[cur].lo <- $cslf._alloc_node(c);
+                    # the call grows the list, so the element is addressed after it returns
+                    $var: uint64 grown <- $cslf._alloc_node(c);
+                    $cslf.nodes[cur].lo <- grown;
                 }
                 cur <- $cslf.nodes[cur].lo;
             } $elif (ord == Ordering::Greater) {
                 $if ($cslf.nodes[cur].hi == DSA_NIL_U64) {
-                    $cslf.nodes[cur].hi <- $cslf._alloc_node(c);
+                    $var: uint64 grown <- $cslf._alloc_node(c);
+                    $cslf.nodes[cur].hi <- grown;
                 }
                 cur <- $cslf.nodes[cur].hi;
             } $else {
@@ -1053,7 +1056,8 @@ $impl: TernarySearchTree[Char, V] {
                 }
                 pos <- pos + 1;
                 $if ($cslf.nodes[cur].eq == DSA_NIL_U64) {
-                    $cslf.nodes[cur].eq <- $cslf._alloc_node($cslf.encode_ch(key.byte_at(pos)));
+                    $var: uint64 grown <- $cslf._alloc_node($cslf.encode_ch(key.byte_at(pos)));
+                    $cslf.nodes[cur].eq <- grown;
                 }
                 cur <- $cslf.nodes[cur].eq;
             }

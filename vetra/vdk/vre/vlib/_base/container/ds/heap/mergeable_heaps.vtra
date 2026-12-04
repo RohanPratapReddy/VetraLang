@@ -282,8 +282,10 @@ $impl: BinomialHeap[T, Cmp] {
         $cslf.handle_to_node.push(nw);
         $cslf.nodes[nw].degree <- other.nodes[src_idx].degree;
         $cslf.nodes[nw].parent <- parent_idx;
-        $cslf.nodes[nw].child <- $cslf._clone_from(other, other.nodes[src_idx].child, nw);
-        $cslf.nodes[nw].sibling <- $cslf._clone_from(other, other.nodes[src_idx].sibling, parent_idx);
+        $var: uint64 grown_a <- $cslf._clone_from(other, other.nodes[src_idx].child, nw);
+        $cslf.nodes[nw].child <- grown_a;
+        $var: uint64 grown_b <- $cslf._clone_from(other, other.nodes[src_idx].sibling, parent_idx);
+        $cslf.nodes[nw].sibling <- grown_b;
         $ret nw;
     }
 
@@ -586,7 +588,8 @@ $impl: FibonacciHeap[T, Cmp] {
             $cslf.nodes[nw].degree <- other.nodes[cur].degree;
             $cslf.nodes[nw].mark <- other.nodes[cur].mark;
             $cslf.nodes[nw].parent <- parent_idx;
-            $cslf.nodes[nw].child <- $cslf._clone_ring(other, other.nodes[cur].child, nw);
+            $var: uint64 grown <- $cslf._clone_ring(other, other.nodes[cur].child, nw);
+            $cslf.nodes[nw].child <- grown;
             cloned.push(nw);
             cur <- other.nodes[cur].right;
         }
@@ -793,8 +796,10 @@ $impl: PairingHeap[T, Cmp] {
         $var: uint64 nw <- $cslf._alloc_node(other.nodes[idx].key, hid);
         $cslf.handle_to_node.push(nw);
         $cslf.nodes[nw].prev <- prev_idx;
-        $cslf.nodes[nw].child <- $cslf._clone_sub(other, other.nodes[idx].child, nw);
-        $cslf.nodes[nw].sibling <- $cslf._clone_sub(other, other.nodes[idx].sibling, nw);
+        $var: uint64 grown_a <- $cslf._clone_sub(other, other.nodes[idx].child, nw);
+        $cslf.nodes[nw].child <- grown_a;
+        $var: uint64 grown_b <- $cslf._clone_sub(other, other.nodes[idx].sibling, nw);
+        $cslf.nodes[nw].sibling <- grown_b;
         $ret nw;
     }
 
@@ -899,8 +904,10 @@ $impl: LeftistHeap[T, Cmp] {
         $if (idx == DSA_NIL_U64) { $ret DSA_NIL_U64; }
         $var: uint64 nw <- $cslf._alloc_node(other.nodes[idx].key);
         $cslf.nodes[nw].npl <- other.nodes[idx].npl;
-        $cslf.nodes[nw].left <- $cslf._clone_sub(other, other.nodes[idx].left);
-        $cslf.nodes[nw].right <- $cslf._clone_sub(other, other.nodes[idx].right);
+        $var: uint64 grown_a <- $cslf._clone_sub(other, other.nodes[idx].left);
+        $cslf.nodes[nw].left <- grown_a;
+        $var: uint64 grown_b <- $cslf._clone_sub(other, other.nodes[idx].right);
+        $cslf.nodes[nw].right <- grown_b;
         $ret nw;
     }
 
@@ -998,8 +1005,10 @@ $impl: SkewHeap[T, Cmp] {
     $mtd: _clone_sub(other: &SkewHeap[T, Cmp], idx: uint64) -> uint64 {
         $if (idx == DSA_NIL_U64) { $ret DSA_NIL_U64; }
         $var: uint64 nw <- $cslf._alloc_node(other.nodes[idx].key);
-        $cslf.nodes[nw].left <- $cslf._clone_sub(other, other.nodes[idx].left);
-        $cslf.nodes[nw].right <- $cslf._clone_sub(other, other.nodes[idx].right);
+        $var: uint64 grown_a <- $cslf._clone_sub(other, other.nodes[idx].left);
+        $cslf.nodes[nw].left <- grown_a;
+        $var: uint64 grown_b <- $cslf._clone_sub(other, other.nodes[idx].right);
+        $cslf.nodes[nw].right <- grown_b;
         $ret nw;
     }
 
@@ -1266,8 +1275,10 @@ $impl: SoftHeap[T, Eps] {
         $if (src_idx == DSA_NIL_U64) { $ret DSA_NIL_U64; }
         $var: (uint64, uint64) its <- $cslf._clone_items(other, other.nodes[src_idx].list_head);
         $var: uint64 nw <- $cslf._alloc_node(other.nodes[src_idx].ckey, other.nodes[src_idx].rank, its.0, its.1);
-        $cslf.nodes[nw].left <- $cslf._clone_node_tree(other, other.nodes[src_idx].left);
-        $cslf.nodes[nw].right <- $cslf._clone_node_tree(other, other.nodes[src_idx].right);
+        $var: uint64 grown_a <- $cslf._clone_node_tree(other, other.nodes[src_idx].left);
+        $cslf.nodes[nw].left <- grown_a;
+        $var: uint64 grown_b <- $cslf._clone_node_tree(other, other.nodes[src_idx].right);
+        $cslf.nodes[nw].right <- grown_b;
         $ret nw;
     }
 

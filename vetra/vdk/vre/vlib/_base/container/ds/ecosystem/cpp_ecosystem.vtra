@@ -2570,8 +2570,10 @@ $impl: BoostSkewHeap[T] {
     $mtd: _clone_sub(other: &BoostSkewHeap[T], idx: uint64) -> uint64 {
         $if (idx == DSA_NIL_U64) { $ret DSA_NIL_U64; }
         $var: uint64 nw <- $cslf._alloc(other.nodes[idx].key);
-        $cslf.nodes[nw].left <- $cslf._clone_sub(other, other.nodes[idx].left);
-        $cslf.nodes[nw].right <- $cslf._clone_sub(other, other.nodes[idx].right);
+        $var: uint64 grown_a <- $cslf._clone_sub(other, other.nodes[idx].left);
+        $cslf.nodes[nw].left <- grown_a;
+        $var: uint64 grown_b <- $cslf._clone_sub(other, other.nodes[idx].right);
+        $cslf.nodes[nw].right <- grown_b;
         $ret nw;
     }
 
@@ -4565,9 +4567,11 @@ $impl: GLibGTree[K, V] {
             $ret $cslf._alloc(k, v);
         }
         $if (k < $cslf.nodes[cur].key) {
-            $cslf.nodes[cur].left <- $cslf._ins_rec($cslf.nodes[cur].left, k, v);
+            $var: uint64 grown <- $cslf._ins_rec($cslf.nodes[cur].left, k, v);
+            $cslf.nodes[cur].left <- grown;
         } $elif (k > $cslf.nodes[cur].key) {
-            $cslf.nodes[cur].right <- $cslf._ins_rec($cslf.nodes[cur].right, k, v);
+            $var: uint64 grown <- $cslf._ins_rec($cslf.nodes[cur].right, k, v);
+            $cslf.nodes[cur].right <- grown;
         } $else {
             $cslf.nodes[cur].val <- v;
             $ret cur;
@@ -4848,9 +4852,11 @@ $impl: GLibGSequence[T] {
         }
         $var: uint64 lsz <- $cslf._sz($cslf.nodes[cur].left);
         $if (pos <= lsz) {
-            $cslf.nodes[cur].left <- $cslf._ins_pos($cslf.nodes[cur].left, pos, val);
+            $var: uint64 grown <- $cslf._ins_pos($cslf.nodes[cur].left, pos, val);
+            $cslf.nodes[cur].left <- grown;
         } $else {
-            $cslf.nodes[cur].right <- $cslf._ins_pos($cslf.nodes[cur].right, pos - lsz - 1, val);
+            $var: uint64 grown <- $cslf._ins_pos($cslf.nodes[cur].right, pos - lsz - 1, val);
+            $cslf.nodes[cur].right <- grown;
         }
         $ret $cslf._rebal(cur);
     }

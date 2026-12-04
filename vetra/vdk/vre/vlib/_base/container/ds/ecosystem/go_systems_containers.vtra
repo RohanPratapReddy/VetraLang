@@ -1580,9 +1580,11 @@ $impl: EtcdIntervalTree {
             $ret nid;
         }
         $if (lo < $cslf.nodes[node].lo || (lo == $cslf.nodes[node].lo && hi < $cslf.nodes[node].hi)) {
-            $cslf.nodes[node].left <- $cslf._insert_rec($cslf.nodes[node].left, lo, hi, val);
+            $var: uint64 grown <- $cslf._insert_rec($cslf.nodes[node].left, lo, hi, val);
+            $cslf.nodes[node].left <- grown;
         } $else {
-            $cslf.nodes[node].right <- $cslf._insert_rec($cslf.nodes[node].right, lo, hi, val);
+            $var: uint64 grown <- $cslf._insert_rec($cslf.nodes[node].right, lo, hi, val);
+            $cslf.nodes[node].right <- grown;
         }
         $cslf._update(node);
         $var: int32 bf <- $cslf._h($cslf.nodes[node].left) - $cslf._h($cslf.nodes[node].right);
