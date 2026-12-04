@@ -62,10 +62,10 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | Item | Sub part | State | Where | Missing |
 | :--- | :--- | :--- | :--- | :--- |
 | Bootloader | hash and signature checks, executable and archive readers, hand over record and command line, filling from UEFI answers, UEFI layouts | tested against made up input; UEFI layouts unproven | `verify/`, `formats/`, `handover/`, `firmware/uefi_tables` | ARM64 and RISC-V firmware interfaces |
-| Bootloader | firmware tables: ACPI root pointer, table headers, root tables, interrupt controller and PCI configuration tables; flattened device tree | tested against tables built by the test, and damaged ones | `firmware/acpi_tables`, `device_tree` | other ACPI tables (fixed, timers, ARM64 and RISC-V entries), SMBIOS |
+| Bootloader | firmware tables: ACPI root pointer, table headers, root tables, interrupt controller and PCI configuration tables; flattened device tree | tested against tables built by the test, and damaged ones | `firmware/acpi_tables`, `acpi_platform_tables` (fixed table, ARM64 and RISC-V entries), `system_description` (SMBIOS), `device_tree` | other ACPI tables (timers) |
 | Kernels | descriptor tables, fault names, protection bits, page tables, control and model specific registers, processor identification | tested encodings; identification run on the host; privileged moves unproven | `arch/x86_64/` | vector and entry helpers, per processor data |
-| PIDs | numbers: choosing a free one, numbers held by groups | tested | `kernel/processes` | sessions, thread numbers |
-| Processes | rules of parents and children, statuses, what a wait and a signal select, groups, orphans | tested | `kernel/processes` | helpers for address spaces, files and registers behind fork and exec; stops; sessions; permission to signal |
+| PIDs | numbers: choosing a free one, numbers held by groups | tested | `kernel/processes` | thread numbers |
+| Processes | rules of parents and children, statuses, what a wait and a signal select, groups, orphans | tested | `kernel/processes`, `sessions` (sessions, joining a group, permission to signal, stopped and continued statuses) | helpers for address spaces, files and registers behind fork and exec; controlling terminals |
 | Processes | user side: fork, execute, wait | tested | mvc libraries `user/process` | spawn with files and signals set up |
 | Threads | user threads, joined once | tested | mvc libraries `user/thread` | detach, thread signals, thread local storage |
 | Threads | kernel tasks, semaphores, task mutex | tested (without privilege) | mvc libraries `kernel/scheduler`, `waiting` | threads inside a process, several processors |
@@ -82,7 +82,7 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | Translation lookaside buffer | `invlpg`, `invpcid`, control register 3 and its identifier values (x86_64) | encodings tested by disassembly and header values; unproven | `arch/x86_64/translation_registers`; `arch/arm64/system_registers`; `arch/riscv64/status_registers` | |
 | Interrupts | registration, masking, nesting limit, stuck lines, deferred work | tested | `kernel/interrupt_lines`, `deferred` | priorities |
 | Interrupts | vector tables and entry (x86_64); old controller pair and timer writes | tested encodings, unproven | mvc libraries `core/interrupts`; `arch/x86_64/legacy_interrupts` | |
-| Interrupts | local and line controllers (x86_64 APIC): registers, commands, line entries, timer start | tested over memory and imitations, unproven | `arch/x86_64/local_controller`, `io_controller` | message signalled interrupts |
+| Interrupts | local and line controllers (x86_64 APIC): registers, commands, line entries, timer start | tested over memory and imitations, unproven | `arch/x86_64/local_controller`, `io_controller`; `drivers/pci_messages` | interrupt remapping |
 | Interrupts | general controller (ARM64 GIC), platform, core and advanced controllers (RISC-V); syndrome and cause reading, vector places, return checks | tested over memory, unproven | `arch/arm64/general_controller`, `exceptions`; `arch/riscv64/platform_controllers`, `traps` | interrupt translation service; message controller |
 | Privilege rings | segments and task state segment (x86_64), SMEP and SMAP | tested encodings, unproven | `arch/x86_64/descriptors`, `protections` | per processor data |
 | Privilege rings | into a program and back, checked return registers | tested checks; transitions unproven | mvc libraries `kernel/privilege`; `arch/x86_64/user_return` | changing exception level below EL1; RISC-V machine mode entry |
@@ -100,11 +100,13 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | IPC | message queue store with priorities; counting permits and owned locks | tested | `kernel/message_boxes`, `permits` | named queues, notification; priority inheritance |
 | IPC | shared memory | user side tested; kernel planned | mvc libraries `user/channel` | named objects, kernel mapping |
 | IPC | futex style waiting: wait sets keyed by address with bits, requeue, time limits; checked read of the program's word; user side lock | tested | `kernel/wait_sets`, `futex`; mvc libraries `user/lock` | priority inheritance operations; several processors |
-| IPC | local sockets: address as handed over, states of binding, listening, backlog, accepting, pairs, closing | tested | `communication/local_addresses`, `local_sockets` | passing descriptors and credentials; shutting one direction; user side wrappers in the `mvc` user library |
-| Comms | Ethernet with one tag, address resolution and neighbour table, IPv4 header, forwarding step and route choice, ICMP, UDP, TCP segment, options and window arithmetic; checksums | tested against published and own sums and damaged input; never on a wire | `network/` | putting fragments together; IPv6; connection states and timers; network socket records; a virtio network queue layout |
+| IPC | local sockets: address as handed over, states of binding, listening, backlog, accepting, pairs, closing | tested | `communication/local_addresses`, `local_sockets`, `control_messages`; `kernel/files` (holding and receiving passed open files) | user side wrappers in the `mvc` user library |
+| Comms | Ethernet with one tag, address resolution and neighbour table, IPv4 header, forwarding step and route choice, ICMP, UDP, TCP segment, options and window arithmetic; checksums | tested against published and own sums and damaged input; never on a wire | `network/` | network socket records; a virtio network queue layout |
+| Comms | IPv6 header, extension walk and control messages; fragment reassembly; TCP connection states and retransmission timer | tested between records of the test, never against another implementation | `network/wide_internet_headers`, `fragments`, `connections`, `retransmission` | neighbour discovery; congestion control; out of order data |
 | Drivers | matching drivers to devices | tested | `drivers/binding` | resource records |
-| Drivers | 16550 serial registers and single operations, PCI configuration space | tested against imitations, unproven | `drivers/serial`, `pci` | message signalled interrupts, bridges |
-| Drivers | event timer registers and tick arithmetic, keyboard scan bytes, picture in memory, virtio split queue | tested against imitations, unproven | `drivers/event_timer`, `keyboard`, `frame_buffer`, `virtio_queue` | disk controllers; virtio features and packed queues |
+| Drivers | 16550 serial registers and single operations, PCI configuration space | tested against imitations, unproven | `drivers/serial`, `pci`, `pci_messages` | bridges |
+| Drivers | event timer registers and tick arithmetic, keyboard scan bytes, picture in memory, virtio split queue | tested against imitations, unproven | `drivers/event_timer`, `keyboard`, `frame_buffer`, `virtio_queue` | virtio feature agreement and packed queues |
+| Drivers | disk controller structures: virtio block requests; NVM Express commands, completions, queue counting, data pointers, identify data; SATA AHCI headers, frames, scatter entries, identify data | tested over bytes, unproven | `drivers/virtio_block`, `nvm_express`, `sata_controller` | start and reset sequences; chained page lists; native command queueing |
 | Daemons | start rules and limits, needs, steps of stopping with SIGTERM then SIGKILL, deadlines | tested | `services/rules`, `core/deadline` | readiness report formats; the daemon is the program's |
 | SIGTERM and SIGKILL | kernel signal state; SIGKILL and SIGSTOP cannot be caught or masked; delivery to numbers and groups | tested | `kernel/signals`, `processes` | building the handler frame in the program's memory |
 | SIGTERM and SIGKILL | user side: handlers, masks, sending, waiting for a request to end | tested with real signals to own processes | mvc libraries `user/signal` | information records |
@@ -133,15 +135,15 @@ builds the facades for their profiles and targets.
 | `arch/arm64/trap_entry`, `arch/riscv64/hart_entry` | trap frames, entry and return, context switch | built (`entry_frames`); instructions assembled only |
 | `arch/arm64/`, `arch/riscv64/` (rest) | per processor records, firmware interfaces of ARM64 | planned |
 | `kernel/byte_ring`, `pipes`, `files` | ring of bytes, pipe state, descriptor table | built (`input_and_output`) |
-| `kernel/processes`, `services/rules` | process rules; service rules | built (`processes_and_services`) |
+| `kernel/processes`, `sessions`, `services/rules` | process and session rules; service rules | built (`processes_and_services`, `platform_description_and_sessions`) |
 | `filesystem/` | block device and cache, index node types and permissions, paths, second extended layouts and checks, partition tables | built (`filesystem_pieces`, `second_extended`, `partition_tables`) |
-| `communication/`, `network/` | local socket addresses and states; Ethernet, address resolution, IPv4, ICMP, UDP and TCP headers, checksums, neighbour table, route choice | built, every profile (`local_sockets`, `network_headers`) |
+| `communication/`, `network/` | local socket addresses, states and control messages; Ethernet, address resolution, IPv4 and IPv6, ICMP, UDP and TCP headers, checksums, neighbour table, route choice, fragments, connection states | built, every profile (`local_sockets`, `passing_over_sockets`, `network_headers`, `wide_headers_and_fragments`, `connection_states`) |
 | `hardware/transfer` | segment lists and descriptor ring order for devices | built (`input_and_output`) |
 | `drivers/` | driver matching, 16550 serial registers, PCI configuration space | built (`drivers_serial_and_pci`) |
 | `mvc` user library `clock`, `directory` | clocks, sleeping, reading directories, renaming, saving | built (`tests/vdk/tools/mvc/run/library_clock_and_directories`) |
 | `drivers/` devices | event timer, keyboard, frame buffer (every profile); virtio split queue (kernel and firmware, imported by itself) | built (`controllers_and_devices`) |
-| `drivers/` (rest) | disk controllers | planned |
-| `firmware/` | UEFI layouts (x86_64); ACPI tables and flattened device tree (every target); SMBIOS planned | built (`handover_record`, `firmware_tables`) |
+| `drivers/` disks and messages | virtio block, NVM Express, SATA AHCI structures; message signalled interrupts | built, every profile (`disk_controller_structures`, `platform_description_and_sessions`) |
+| `firmware/` | UEFI layouts (x86_64); ACPI tables, SMBIOS and flattened device tree (every target) | built (`handover_record`, `firmware_tables`, `platform_description_and_sessions`) |
 | `verify/`, `formats/`, `handover/` | digests, Ed25519 and detached signature checks; executable and archive readers; hand over record, command line, filling from UEFI answers | built (`signature_vectors`, `sealed_file`, `executable_file`, `archive_reader`, `handover_record`) |
 | `mvc` user library `signal` | handlers with the way back from them, masks, sending to one process, waiting for a request to terminate | built, x86_64 Linux (`tests/vdk/tools/mvc/run/library_signals`, real signals to the test's own processes) |
 | `mvc` user library, still missing | sockets, message queues, file metadata, signal information records | planned |
@@ -152,6 +154,8 @@ Besides the headers of the build host: platform controller and core block offset
 specification), input output APIC window (`io_apic.c`), ARM64 translation control fields (`pgtable-hwdef.h`), GUID partition table layouts
 (`block/partitions/efi.h`), keyboard replies and prefixes (`atkbd.c`), event timer period limit (`asm/hpet.h`). Unverified against any text read:
 the keyboard echo reply, the pause key sequence and the shift codes around extended keys (`drivers/keyboard`).
+The later additions name their sources in their headers; the NVM Express identify offsets and command layouts are those of the build host's
+`linux/nvme.h`. The IPv6, TCP and timer rules follow the texts of RFC 8200, 4443, 9293 and 6298.
 
 ## Order of the pieces
 
