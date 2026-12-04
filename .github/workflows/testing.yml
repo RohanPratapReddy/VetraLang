@@ -15,6 +15,11 @@
 #   a folder named mvc               its tests are compiled with mvc; header lines `# flags:`, `# status:`, `# stderr:` are read,
 #                                    and mvc/refuse/cases.txt holds refusal cases (`=== name | diagnostic | flags`, then the source).
 #                                    mvc/compare and mvc/link need C objects or scripts and are reported as not run.
+#
+# The job "mvc on ARM64 and RISC-V 64" builds the mvc tests that need no x86_64 library for those targets and runs them under qemu-user,
+# which it installs on the runner. It takes the run tests it names and the C comparisons portable, frame_guard and traps (mvc halves in
+# mvc/compare, C halves in mvc/run/fixtures). The mvc user library is x86_64 only: the programs end with a status and write through raw
+# system calls.
 name: testing
 
 on:
@@ -214,6 +219,106 @@ jobs:
             echo "## Vetra tests"
             echo "Passed: $passed. Failed: $failed. Helper files: $helpers. Not run: $skipped."
             if [ -s "$work/failures" ]; then echo '```'; head -200 "$work/failures"; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          [ "$passed" -gt 0 ] || { echo "no test ran"; exit 1; }
+          [ "$failed" -eq 0 ]
+
+  cross:
+    name: mvc on ARM64 and RISC-V 64 under emulation
+    if: github.event_name != 'pull_request' || github.head_ref == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the user mode emulator and a linker for the targets (on the runner only)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user clang lld
+          qemu-aarch64 --version | head -1
+          qemu-riscv64 --version | head -1
+          ld.lld --version
+
+      - name: Prepare the install root
+        run: |
+          sudo mkdir -p "$VETRA_ROOT"
+          sudo chown "$(id -u):$(id -g)" "$VETRA_ROOT"
+          cp -a vetra "$VETRA_ROOT/"
+          if [ -d tests ]; then cp -a tests "$VETRA_ROOT/"; fi
+          mkdir -p "$VETRA_ROOT/bin"
+          sudo sysctl -w vm.overcommit_memory=1
+
+      - name: Bootstrap mvc from the assembly seed
+        run: |
+          export TMPDIR="$RUNNER_TEMP/mvc"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/vetrac/mvc/build_mvc.sh" "$VETRA_ROOT/bin/mvc"
+
+      - name: Build the portable tests for ARM64 and RISC-V 64 and run them
+        shell: bash
+        env:
+          TARGETS: arm64 riscv64
+        run: |
+          set +e
+          set -u
+          mvc="$VETRA_ROOT/bin/mvc"
+          tests="$VETRA_ROOT/tests/vdk/tools/mvc"
+          [ -d "$tests/run" ] || { echo "::error title=no tests::the mvc tests are not in this checkout"; exit 1; }
+          work=$(mktemp -d "$RUNNER_TEMP/cross.XXXXXX") || exit 1
+          export TMPDIR="$work"
+          passed=0; failed=0
+          : > "$work/failures"
+          fail() { failed=$((failed + 1)); echo "FAIL $1"; echo "$1" >> "$work/failures"; }
+          header() { sed -n "s/^# $1: *//p" "$2" | head -1; }
+
+          # execute <label> <program> <source> : runs the program under the emulator of the target and judges it by the headers of the source
+          execute() {
+            local label=$1 program=$2 src=$3 want status message
+            want=$(header status "$src"); want=${want:-0}
+            (cd "$work" && timeout 300 "${emulator[@]}" "$program") < /dev/null > "$work/stdout" 2> "$work/stderr"; status=$?
+            if [ "$status" != "$want" ]; then fail "$label: exit $status, wanted $want"; tail -20 "$work/stdout" "$work/stderr"; return; fi
+            if [ -f "${src%.vtra}.out" ] && ! cmp -s "$work/stdout" "${src%.vtra}.out"; then fail "$label: output differs"; return; fi
+            message=$(header stderr "$src")
+            if [ -n "$message" ] && ! grep -qF -- "$message" "$work/stderr"; then fail "$label: missing message $message"; return; fi
+            passed=$((passed + 1))
+            echo "ok $label"
+          }
+
+          for target in $TARGETS; do
+            case "$target" in
+              arm64) emulator=(qemu-aarch64); triple=aarch64-unknown-linux-gnu; cflags=(-mno-outline-atomics); linker=$(command -v ld.lld) ;;
+              riscv64) emulator=(qemu-riscv64); triple=riscv64-unknown-linux-gnu; cflags=(-march=rv64gc -mabi=lp64d -mno-relax -mcmodel=medany); linker=$(command -v ld.lld) ;;
+              x86_64) emulator=(env); triple=x86_64-unknown-linux-gnu; cflags=(); linker=/usr/bin/ld ;;
+              *) fail "unknown target $target"; continue ;;
+            esac
+
+            for name in borrow_valid bypass integers large_frames layouts local_alignment synchronous trap_conversion trap_divide trap_forged trap_index trap_overflow trap_shift unchecked wrapping_constants; do
+              src="$tests/run/$name.vtra"
+              [ -f "$src" ] || { fail "$target $name: the test is missing"; continue; }
+              read -r -a extra <<< "$(header flags "$src")"
+              if ! (cd "$tests/run" && timeout 300 "$mvc" build "--target=$target" "--ld=$linker" "${extra[@]}" "$src" -o "$work/$target.$name") > "$work/log" 2>&1; then
+                fail "$target $name: does not build"; head -10 "$work/log"; continue
+              fi
+              execute "$target $name" "$work/$target.$name" "$src"
+            done
+
+            for name in portable frame_guard traps; do
+              src="$tests/compare/$name.vtra"
+              [ -f "$src" ] || { fail "$target $name: the test is missing"; continue; }
+              if ! clang "--target=$triple" "${cflags[@]}" -O1 -ffp-contract=off -ffreestanding -fno-pic -fno-stack-protector -Wall -c "$tests/run/fixtures/$name.c" -o "$work/$target.$name.c.o" > "$work/log" 2>&1; then
+                fail "$target $name: clang failed"; head -10 "$work/log"; continue
+              fi
+              if ! timeout 300 "$mvc" build "--target=$target" "--ld=$linker" "$src" "$work/$target.$name.c.o" -o "$work/$target.$name" > "$work/log" 2>&1; then
+                fail "$target $name: does not build"; head -10 "$work/log"; continue
+              fi
+              execute "$target $name" "$work/$target.$name" "$src"
+            done
+          done
+
+          echo "cross tests: passed $passed, failed $failed"
+          {
+            echo "## mvc under emulation ($TARGETS)"
+            echo "Passed: $passed. Failed: $failed."
+            if [ -s "$work/failures" ]; then echo '```'; cat "$work/failures"; echo '```'; fi
           } >> "$GITHUB_STEP_SUMMARY"
           [ "$passed" -gt 0 ] || { echo "no test ran"; exit 1; }
           [ "$failed" -eq 0 ]

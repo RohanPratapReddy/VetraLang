@@ -359,6 +359,17 @@ $fn: rv_numbered(ptr cx, ptr letters, int64 k) -> ptr {
     $ret buf_data(b);
 }
 $fn: rv_stack(ptr cx, int64 bytes, bool allocate) -> void {
+    $if (allocate && bytes > PROBE_LIMIT) {
+        # t6 counts the pages and t5 holds a page (neither carries an argument)
+        rv_constant(cx, "t6", bytes // PROBE_PAGE);
+        rv_constant(cx, "t5", PROBE_PAGE);
+        out_line(cx, "88:");
+        out_line(cx, "    sub sp, sp, t5");
+        out_line(cx, "    ld zero, 0(sp)");
+        out_line(cx, "    addi t6, t6, -1");
+        out_line(cx, "    bnez t6, 88b");
+        bytes <- bytes % PROBE_PAGE;
+    }
     $if (bytes == 0) { $ret; }
     $if (bytes <= 2047) {
         $if (allocate) { out_with(cx, "    addi sp, sp, -", bytes, ""); } $else { out_with(cx, "    addi sp, sp, ", bytes, ""); }

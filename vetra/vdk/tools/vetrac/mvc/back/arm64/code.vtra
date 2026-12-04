@@ -378,6 +378,19 @@ $fn: arm_stack(ptr cx, ptr op, int64 bytes) -> void {
     arm_constant(cx, "x16", bytes);
     arm_two(cx, "", op, " sp, sp, x16");
 }
+# moves the stack pointer down; x16 counts the pages of a large block (it carries no argument)
+$fn: arm_reserve(ptr cx, int64 bytes) -> void {
+    $if (bytes > PROBE_LIMIT) {
+        arm_constant(cx, "x16", bytes // PROBE_PAGE);
+        out_line(cx, "88:");
+        out_with(cx, "    sub sp, sp, #", PROBE_PAGE, "");
+        out_line(cx, "    ldr xzr, [sp]");
+        out_line(cx, "    subs x16, x16, #1");
+        out_line(cx, "    b.ne 88b");
+        bytes <- bytes % PROBE_PAGE;
+    }
+    arm_stack(cx, "    sub", bytes);
+}
 # collected arguments are pairs (temporary, width word)
 $fn: arm_call(ptr cx, ptr af, int64 d, ptr name, int64 target, int64 w) -> void {
     $var: ptr args <- rdp(af, AF_ARGUMENTS);
@@ -387,7 +400,7 @@ $fn: arm_call(ptr cx, ptr af, int64 d, ptr name, int64 target, int64 w) -> void 
     $var: ptr out <- alloc(cx, 8);
     $var: ptr places <- register_places(cx, widths, false, out);
     $var: int64 stack <- rd(out, 0);
-    arm_stack(cx, "    sub", stack);
+    arm_reserve(cx, stack);
     i <- 0;
     $while (i < list_len(places)) {
         $var: int64 place <- list_get(places, i);

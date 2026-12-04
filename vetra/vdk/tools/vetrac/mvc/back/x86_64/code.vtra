@@ -541,6 +541,19 @@ $fn: x_locations(ptr cx, ptr widths, ptr out) -> ptr {
     $ret r;
 }
 # collected arguments are pairs (temporary, width word)
+# moves the stack pointer down; r11 counts the pages of a large block (it carries no argument)
+$fn: x_reserve(ptr cx, int64 bytes) -> void {
+    $if (bytes > PROBE_LIMIT) {
+        out_with(cx, "    movl $", bytes // PROBE_PAGE, ", %r11d");
+        out_line(cx, "88:");
+        out_with(cx, "    subq $", PROBE_PAGE, ", %rsp");
+        out_line(cx, "    cmpq %rax, (%rsp)");
+        out_line(cx, "    decl %r11d");
+        out_line(cx, "    jnz 88b");
+        bytes <- bytes % PROBE_PAGE;
+    }
+    $if (bytes != 0) { out_with(cx, "    subq $", bytes, ", %rsp"); }
+}
 $fn: x_call(ptr cx, ptr xf, int64 d, ptr name, int64 target, int64 w) -> void {
     $var: ptr args <- rdp(xf, XF_ARGUMENTS);
     $var: ptr widths <- list_new(cx);
@@ -549,7 +562,7 @@ $fn: x_call(ptr cx, ptr xf, int64 d, ptr name, int64 target, int64 w) -> void {
     $var: ptr out <- alloc(cx, 8);
     $var: ptr places <- x_locations(cx, widths, out);
     $var: int64 stack <- rd(out, 0);
-    $if (stack != 0) { out_with(cx, "    subq $", stack, ", %rsp"); }
+    x_reserve(cx, stack);
     i <- 0;
     $while (i < list_len(places)) {
         $var: int64 place <- list_get(places, i);

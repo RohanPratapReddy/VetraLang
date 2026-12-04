@@ -10,6 +10,12 @@ $const: int64 LOC_VECTOR <- 2;
 $const: int64 LOC_STACK <- 3;
 $const: int64 LOC_UNIT <- 0x100000000;
 
+# Thread stacks end in one guard page. A block of stack larger than PROBE_LIMIT bytes is therefore taken a page at a time and each page is
+# read on the way down, so that the first access beyond the stack lands in the guard and faults. Blocks are multiples of 16 bytes: the limit
+# leaves room for the frame record a callee stores below the block.
+$const: int64 PROBE_PAGE <- 4096;
+$const: int64 PROBE_LIMIT <- 4080;
+
 $fn: size_of_width(int64 w) -> int64 { $ret w & 255; }
 $fn: signed_width(int64 w) -> bool { $ret (w & W_SIGNED) != 0; }
 $fn: float_width(int64 w) -> bool { $ret (w & W_FLOAT) != 0; }

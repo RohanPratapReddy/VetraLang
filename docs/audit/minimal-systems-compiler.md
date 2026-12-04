@@ -99,6 +99,13 @@ either target has been executed: this host has no emulator. Treat both back ends
   Global data of those files is still emitted.
 * `float80` and `float128` are refused.
 
+## Large frames (VF-27)
+
+On all three targets a block of more than 4080 bytes taken from the stack (a function's frame, or the area for the arguments of a call that go on
+the stack) is taken 4096 bytes at a time and each step is read, then the remainder. The frame record above it is the write that keeps the distance
+between two touched words under a page. The counter is `r11`, `x16`, or `t6` with `t5`: no argument travels in them and interrupt entries have
+saved them before. `@naked` functions and the text of `$asm` blocks are not probed.
+
 ## Engines and lookups: what mvc lacks
 
 Counted by name matches over `vetra/vdk/engines` (342 files, 43,987 lines) and `vetra/vdk/lookups` (531 files, 560,596 lines, 60 MB) on 2026-12-03.
@@ -279,6 +286,28 @@ Same day, on top of `32856fc56`; mvc built by the published compl and then by it
 Not checked: the behaviour of any emitted ARM64 or RISC-V instruction. Selection was reviewed by reading; assembling shows only that it is legal.
 The differential, trap and fuzz scripts were not run again for x86-64 because its output did not change.
 
+### Large frames and the emulator job
+
+2026-12-04.
+
+| Check | Result |
+| :--- | :--- |
+| mvc built by the published compl, then by itself; the whole chain from the assembly seed on a copy of the tree | both reach the fixpoint |
+| `run_tests.sh` with the new tests | 276 passed, 0 failed |
+| `compare/frame_guard.vtra` (four ways of running into the end of a 16 KiB stack with one guard page) | passes; built with mvc of the commit before the probes, three of the four write below the guard (45,080, 4,120 and 27,832 bytes) |
+| `run/large_frames.vtra` (checks on and off), `run/wide_call.vtra` (700 arguments, more than a page of them on the stack) | pass on x86-64 |
+| `compare/portable.vtra` (calls both ways, layouts, globals, atomics of every size, four processes sharing counters) | passes on x86-64 |
+| `compare/traps.vtra` (the integer part of `traps.py`: 20,446 cases, 4,221 of them trapping) | passes on x86-64 |
+| the script of the workflow's emulator job with `TARGETS=x86_64`, no emulator, `/usr/bin/ld` | 18 of 18 |
+| the same programs for ARM64 and RISC-V 64: 15 run tests and 3 comparisons each, C halves built with clang | 36 of 36 assemble and `llvm-jitlink --noexec` resolves them; `-mcmodel=medany` is needed for the RISC-V C halves |
+
+The job `cross` of `.github/workflows/testing.yml` installs `qemu-user`, `clang` and `lld` on the runner, builds those programs for both targets
+and runs them. It has never run: this host has neither the emulator nor `ld.lld`, so no ARM64 or RISC-V program has been linked or executed, and
+the workflow starts only for `main`, a pull request into it, or by hand. The job fails when the tests are not in the checkout; they are not
+committed yet. Neither target has a user library: the programs end with a status, write through named `$sys_` calls or the C halves' own system
+calls, and nothing that needs the x86-64 user library (threads, files, the scheduler) is run there. Interrupt entry, `$asm`, firmware and kernel
+images are not part of the job.
+
 ## Not tested on this host
 
 * No image was ever booted (no emulator): firmware and kernel images are linked and inspected with `readelf`, `nm` and `objdump` only.
@@ -288,8 +317,8 @@ The differential, trap and fuzz scripts were not run again for x86-64 because it
 
 ## Resume list
 
-1. Run the ARM64 and RISC-V back ends on an emulator or machine: the run tests (they use the x86-64 user library for output, so a small
-   target library or `$sys_call` printing is needed first), the calls to and from C, atomics, and interrupt entry.
+1. Commit the Vetra tests, let the workflow's emulator job run and fix what it finds; interrupt entry still needs a system emulator or a
+   machine.
 2. A user library for ARM64 and RISC-V 64, if the owner wants hosted programs there.
 3. A `$bypass` manifest; structures by value, if the owner wants them.
 4. Run the firmware and kernel libraries under an emulator on a machine that has one.
@@ -298,10 +327,10 @@ The differential, trap and fuzz scripts were not run again for x86-64 because it
 
 The workflow runner reads `run/` and `refuse/cases.txt`. The comparison with C, the linked images and the damaged input are now Vetra tests there
 (`run/compare_c.vtra` with C halves in `run/fixtures/`, `run/link_images.vtra`, `run/cross_targets.vtra`, `run/damaged_input.vtra`; they need
-clang, `ld` and `objdump`). Not rewritten in Vetra: `differential.py` (random programs against clang) and `traps.py` (every trap in generated
-programs, against exact arithmetic wider than 64 bits; `run/trap_edges.vtra` covers the edges), `subset.sh` (the compl test programs against
-compl), `bootstrap.sh` (the workflow has its own bootstrap steps). These, the `link/*.sh` scripts, `fuzz.py` and `run_tests.sh` are kept; being
-shell and Python they cannot be committed under `tests/`.
+clang, `ld` and `objdump`). The integer cases of `traps.py` are `compare/traps.vtra` with their exact arithmetic in C; its `float80` cases are
+not ported. Not rewritten in Vetra: `differential.py` (random programs against clang), `subset.sh` (the compl test programs against compl),
+`bootstrap.sh` (the workflow has its own bootstrap steps). These, `traps.py`, the `link/*.sh` scripts, `fuzz.py` and `run_tests.sh` are kept;
+being shell and Python they cannot be committed under `tests/`.
 
 ## Borrow check
 
