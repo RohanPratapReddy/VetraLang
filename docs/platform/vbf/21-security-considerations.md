@@ -185,6 +185,8 @@ The lowering pipeline (instruction selection, register allocation, emission, lin
 
 A native import declares its capability class; the verifier's `native` check rejects classes the session does not grant, and the call is checked again at call time ([`../vvm/8-native-interface-and-system-call-bridge.md`](../vvm/8-native-interface-and-system-call-bridge.md) Section 4). VBF has no raw system call, no inline machine code and no instruction that bypasses the import table, so the set of host services a module can request is **exactly** its import table (the `NATIVE` entries of `IMPI`), which a policy can inspect before lowering.
 
+> Implementation status (`compl`): the statement above is the design. The intermediate code that `compl` writes and reads back with `--from-vbf` admits raw loads, stores, copies and system calls, and its verifier checks only that a module is well formed. Such a module is **trusted native code**: building it grants it everything a program of the user may do, and the import table does not bound it. Where the origin matters, the module is verified against a signature (the seal tools) before it is given to the compiler; `compl` does not ask for one.
+
 In the **Unified 64-Bit (8-Byte) Word Framing**, classifier `0x80` (User Custom IRQs) is strictly confined to `R3<->R3` user-space dispatch. Any `0x80 -> 0x01` chaining into Ring-0<->3 Fast-Ctrl (`__pipeline__`/`__vetragot__`/`__vctrl__`) crosses the Ring-3/Ring-0 privilege boundary and is gated by verifier capability checks and `__vctrl__` mediation: untrusted `0x80` words cannot forge `0x01` kernel signals, syscalls, `SIGTERM`, or wave descriptors. Reserved classifiers (`0x05–0x1F`) are rejected fail-closed at verification.
 
 # 12. Recommendations
