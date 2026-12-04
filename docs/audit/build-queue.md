@@ -9,7 +9,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
-| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
 ## Queued, in order
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (c0c3df4ed: stream writer, property lists, hashing ring, document reader, log levels) |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal spectrum, toolbox and adaptive units, 05ec43bc5) |
-| 5 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (ninth pass 4a8c5d7c9: rows VF-49 to VF-53) |
-| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eighth pass 075d4e76f: workspace tables, lint levels); `vcmd` unit tests wait for the owner; from development tools (1a4f111b0): drop the lint name translation, root `$lints`, block manifests through `mf_tree`, `doc --format=html` |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (ninth resume 1a4f111b0: lint names, HTML documents, `$mk_verify`, block manifests) |
-| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
-| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
+| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal spectrum, toolbox and adaptive units, 05ec43bc5) |
+| 4 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (ninth pass 4a8c5d7c9: rows VF-49 to VF-53) |
+| 5 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
+| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eighth pass 075d4e76f: workspace tables, lint levels); `vcmd` unit tests wait for the owner; from development tools (1a4f111b0): drop the lint name translation, root `$lints`, block manifests through `mf_tree`, `doc --format=html` |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (ninth resume 1a4f111b0: lint names, HTML documents, `$mk_verify`, block manifests) |
+| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
+| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
+| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -191,6 +191,10 @@ See `minimal-systems-compiler.md`, "Codec and crypto units". Checksums and LZ4 a
 ### YAML reader finding (development tools, read only, not run)
 
 The standard library YAML reader treats a `|` or `>` that is a sequence item, or stands on its own line, as plain text. For the library passes.
+
+### Derivative catalog finding (engines pass 8)
+
+The expression index gave no answer for `normal_cdf_wrt_mu(x)` (rule 111) and for none of the 4726 inputs of `grad_placeholder_rows.csv`, old and new search alike; head and name searches work. Cause not found; the table contents have no generator.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
@@ -380,6 +384,7 @@ The standard library YAML reader treats a `|` or `>` that is a sequence item, or
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- Pipe and pattern matching (665bdddfd): `_base/pipe` now offers only compile, render and translate of a Mermaid subset; `_base/re/re` only count, split and replace (grep, pattern cache, pattern sets and the Python names, none of which compiled, are gone). The old `engines/{pipe,re}/parser.vtra` are imported by nothing; deleting them waits for the owner (recommended: delete, history keeps them).
 - Bypass tags in the kernels (a4d3add8f; `compiler-and-kernels.md`): none added. The compiler refuses a tag by default, so one would break every build importing that kernel unless it passes a permit option, a level and a manifest; a tag drops index, slice, overflow and container checks. Sync tags would generate nothing in these kernels. Recommended: leave the kernels untagged.
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
