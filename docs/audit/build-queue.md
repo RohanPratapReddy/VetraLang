@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
-| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
+| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,16 +18,16 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
-| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | VF-42 (certificate extensions and revocation lists), then Y list |
-| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
-| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 11 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 5 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | VF-42 (certificate extensions and revocation lists), then Y list |
+| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
+| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 10 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -148,7 +148,7 @@ Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8
 - Pass 5 (2026-12-04): list free row kernels emitted into `vlib/_base/math` (61 files, 19.7 MB) and a shell `plain.vtra` in each of the 60 generated engines; all build with `mvc`, and under `compl` the shells answer every row as the old engines do apart from 565 listed fail closed cases. Argument order fault of the old generated kernels fixed by regeneration (292 rows, `tools/adv_math_gen/relayout_rows.csv`); `gen_lookups.py` repaired so that it reproduces the committed lookups. Open: `core` and `router` rest, numeric routes after a table miss in the shells, `calculus/grad`, `pipe`, old `re`.
 - For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
-### V: virtualization (`virtualization.md`)
+### V: virtualization (running; `virtualization.md`)
 - Pass of 2026-12-04: VF-30 and VF-32 fixed, quote signature checks (`enclave/signatures.vtra`, only on test built quotes); `wasm_test.vtra` passes in both profiles. Open: VF-31 (owner); Zstandard workspace shared per process; certificate chains and collateral (system libraries: X.509 knows only Ed25519); layer extraction; more WebAssembly and virtio.
 - VF-30 (WebAssembly interpreter recursion exhausts the host stack: execute iteratively; routine stacks hold about 32 guest levels), VF-31 (WASI random deterministic with seed 0 by default; owner question), VF-32 (deep layer paths expensive).
 - Pass of 2026-12-04: WebAssembly floating point, imports and host free WASI, virtio PCI and devices, error predicates, container layer formats; 74 files compile. Open: development build stack exhaustion in `wasm_test.vtra` (release passes); layer extraction; quote verification can now use `curve/nist.vtra`; for the owner: WASI random uses SHA-256 not ChaCha20, host functions are plain pointers, absolute symlink targets in layers are refused, no MSI-X vectors.
@@ -236,7 +236,7 @@ Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
 - Compiler: `vc_narrowing` does not hold a child authority's `name_permit` or `product_prefixes` to its issuer's (VF-11, still open for the compiler's certificate commands).
 
-### C: `vetra` command line (running; resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
+### C: `vetra` command line (resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
 - Pass of 2026-12-04 (fifth): `test` at a workspace root runs over members (`-p`, `--all`, else default members); `pkg add`/`remove` inside a member edit it under the root lock (`vpackage --edit`); shell matrix runner 339 of 339 with all helpers built. Open: installation not relocatable; strict sandbox; `fmt`/`lint`/`doc` over members; the remaining `$workspace` keys; `run_matrix_tests.sh` has no Vetra replacement.
 - Pass of 2026-12-04 (fourth): VF-34 (command line part) and VF-35 fixed after the owner's decision: `vetra keys` adds the root of its own installation or refuses; the seal policy is read from `<runtime-home>/conf/policy` and a file left in `bin/conf/policy` stops the command. `pkg update`, one workspace lock (`vpackage --member`), `test` takes profiles (`vtest --profile/-O`). Open: `strip` on an absent key folder (installation key); `pkg snapshot` has no documented word; installation not relocatable; strict sandbox; `run_matrix_tests.sh` has no Vetra replacement.
 - VF-34: `vetra keys` does not pass its installation root to `vetra_key` (default `/opt/vetra`), and `strip` succeeds on an absent key folder. VF-35: the seal policy is read from `bin/conf/policy` in the release layout, the architecture page says `<runtime-home>/conf/policy` (owner question).
