@@ -9,7 +9,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
-| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
 ## Queued, in order
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal spectrum, toolbox and adaptive units, 05ec43bc5) |
-| 4 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (ninth pass 4a8c5d7c9: rows VF-49 to VF-53) |
-| 5 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eighth pass 075d4e76f: workspace tables, lint levels); `vcmd` unit tests wait for the owner; from development tools (1a4f111b0): drop the lint name translation, root `$lints`, block manifests through `mf_tree`, `doc --format=html` |
-| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (ninth resume 1a4f111b0: lint names, HTML documents, `$mk_verify`, block manifests) |
-| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
-| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
-| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
+| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (ninth pass 4a8c5d7c9: rows VF-49 to VF-53) |
+| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eighth pass 075d4e76f: workspace tables, lint levels); `vcmd` unit tests wait for the owner; from development tools (1a4f111b0): drop the lint name translation, root `$lints`, block manifests through `mf_tree`, `doc --format=html` |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (ninth resume 1a4f111b0: lint names, HTML documents, `$mk_verify`, block manifests) |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
+| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
+| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -386,6 +386,7 @@ The expression index gave no answer for `normal_cdf_wrt_mu(x)` (rule 111) and fo
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- `_base/uda` imports math packages that do not exist (`advanced_math::{base,float}`, `signals`); its header takes them from `docs/adv-math-calc`, which rule 7 of the ledger README keeps out. Build them or drop the imports? Structures is assessing what existing units cover.
 - Pipe and pattern matching (665bdddfd): `_base/pipe` now offers only compile, render and translate of a Mermaid subset; `_base/re/re` only count, split and replace (grep, pattern cache, pattern sets and the Python names, none of which compiled, are gone). The old `engines/{pipe,re}/parser.vtra` are imported by nothing; deleting them waits for the owner (recommended: delete, history keeps them).
 - Bypass tags in the kernels (a4d3add8f; `compiler-and-kernels.md`): none added. The compiler refuses a tag by default, so one would break every build importing that kernel unless it passes a permit option, a level and a manifest; a tag drops index, slice, overflow and container checks. Sync tags would generate nothing in these kernels. Recommended: leave the kernels untagged.
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
