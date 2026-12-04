@@ -1,0 +1,67 @@
+$lang: 6;
+# mvc toolkit, operations: identity and the system. Changing identity or settings, restarting and tracing the kernel need rights and act on
+# the real machine through a real trap: try a program over an imitation table first. See operation_table for results. For every profile.
+$import: operation_table;
+
+$const: int64 CREDENTIAL_USER <- 0;
+$const: int64 CREDENTIAL_EFFECTIVE_USER <- 1;
+$const: int64 CREDENTIAL_GROUP <- 2;
+$const: int64 CREDENTIAL_EFFECTIVE_GROUP <- 3;
+$const: int64 CREDENTIAL_GROUP_LIST <- 4;
+# one identifier, or for the list at most count group numbers (32 bit) into list: how many there are (count 0 only asks)
+$fn: operation_credential_query(&Operations t, int64 what, uint64 count, *uint32 list) -> int64 {
+    $if (what == CREDENTIAL_USER) { $ret operation_perform(t, JOB_CREDENTIAL_QUERY, CALL_USER_ID, 0, 0, 0, 0, 0, 0); }
+    $if (what == CREDENTIAL_EFFECTIVE_USER) { $ret operation_perform(t, JOB_CREDENTIAL_QUERY, CALL_EFFECTIVE_USER_ID, 0, 0, 0, 0, 0, 0); }
+    $if (what == CREDENTIAL_GROUP) { $ret operation_perform(t, JOB_CREDENTIAL_QUERY, CALL_GROUP_ID, 0, 0, 0, 0, 0, 0); }
+    $if (what == CREDENTIAL_EFFECTIVE_GROUP) { $ret operation_perform(t, JOB_CREDENTIAL_QUERY, CALL_EFFECTIVE_GROUP_ID, 0, 0, 0, 0, 0, 0); }
+    $if (what == CREDENTIAL_GROUP_LIST) { $ret operation_perform(t, JOB_CREDENTIAL_QUERY, CALL_GROUP_LIST, count, list as ptr as uint64, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}
+$const: int64 CREDENTIAL_SET_USER <- 0;
+$const: int64 CREDENTIAL_SET_GROUP <- 1;
+$const: int64 CREDENTIAL_SET_GROUP_LIST <- 2;
+$const: int64 CREDENTIAL_SET_ALL_USERS <- 3;
+$const: int64 CREDENTIAL_SET_ALL_GROUPS <- 4;
+# USER and GROUP: first. GROUP_LIST: first is the count, list the numbers. ALL: real, effective and saved, all ones to keep one
+$fn: operation_credential_change(&Operations t, int64 what, uint64 first, uint64 second, uint64 third, *uint32 list) -> int64 {
+    $if (what == CREDENTIAL_SET_USER) { $ret operation_perform(t, JOB_CREDENTIAL_CHANGE, CALL_USER_SET, first, 0, 0, 0, 0, 0); }
+    $if (what == CREDENTIAL_SET_GROUP) { $ret operation_perform(t, JOB_CREDENTIAL_CHANGE, CALL_GROUP_ID_SET, first, 0, 0, 0, 0, 0); }
+    $if (what == CREDENTIAL_SET_GROUP_LIST) { $ret operation_perform(t, JOB_CREDENTIAL_CHANGE, CALL_GROUP_LIST_SET, first, list as ptr as uint64, 0, 0, 0, 0); }
+    $if (what == CREDENTIAL_SET_ALL_USERS) { $ret operation_perform(t, JOB_CREDENTIAL_CHANGE, CALL_USER_ALL_SET, first, second, third, 0, 0, 0); }
+    $if (what == CREDENTIAL_SET_ALL_GROUPS) { $ret operation_perform(t, JOB_CREDENTIAL_CHANGE, CALL_GROUP_ALL_SET, first, second, third, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}
+$const: int64 SYSTEM_NAMES <- 0;
+$const: int64 SYSTEM_STATE <- 1;
+# fills record: OperationNames, or OperationState
+$fn: operation_system_information_query(&Operations t, int64 what, ptr record) -> int64 {
+    $if (what == SYSTEM_NAMES) { $ret operation_perform(t, JOB_SYSTEM_INFORMATION_QUERY, CALL_SYSTEM_NAMES, record as uint64, 0, 0, 0, 0, 0); }
+    $if (what == SYSTEM_STATE) { $ret operation_perform(t, JOB_SYSTEM_INFORMATION_QUERY, CALL_SYSTEM_STATE, record as uint64, 0, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}
+$const: int64 SETTING_HOST_NAME <- 0;
+$const: int64 SETTING_DOMAIN_NAME <- 1;
+# needs rights; the other settings of Linux are files, written with the file operations
+$fn: operation_system_setting_change(&Operations t, int64 what, ptr text, uint64 length) -> int64 {
+    $if (length > 64) { $ret OPERATION_BAD_ARGUMENT; }
+    $if (what == SETTING_HOST_NAME) { $ret operation_perform(t, JOB_SYSTEM_SETTING_CHANGE, CALL_HOST_NAME_SET, text as uint64, length, 0, 0, 0, 0); }
+    $if (what == SETTING_DOMAIN_NAME) { $ret operation_perform(t, JOB_SYSTEM_SETTING_CHANGE, CALL_DOMAIN_NAME_SET, text as uint64, length, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}
+$const: uint64 RESTART_MACHINE <- 0x01234567;
+$const: uint64 RESTART_HALT <- 0xCDEF0123;
+$const: uint64 RESTART_POWER_OFF <- 0x4321FEDC;
+# needs rights and does not come back when it works. Nothing is flushed first: that is the caller's. Only the three ways above are taken
+$fn: operation_machine_restart(&Operations t, uint64 way) -> int64 {
+    $if (way != RESTART_MACHINE && way != RESTART_HALT && way != RESTART_POWER_OFF) { $ret OPERATION_BAD_ARGUMENT; }
+    $ret operation_perform(t, JOB_MACHINE_RESTART, CALL_RESTART, 0xFEE1DEAD, 672274793, way, 0, 0, 0);
+}
+$const: int64 TRACE_OPEN_COUNTER <- 0;
+$const: int64 TRACE_PROGRAM_COMMAND <- 1;
+# OPEN_COUNTER (perf_event_open): record is the attributes; first the process, second the processor, third the group handle, fourth flags.
+# PROGRAM_COMMAND (bpf): first the command, record the attributes, second their size
+$fn: operation_kernel_event_trace(&Operations t, int64 action, ptr record, int64 first, int64 second, int64 third, uint64 fourth) -> int64 {
+    $if (action == TRACE_OPEN_COUNTER) { $ret operation_perform(t, JOB_KERNEL_EVENT_TRACE, CALL_TRACE_EVENTS, record as uint64, first as uint64, second as uint64, third as uint64, fourth, 0); }
+    $if (action == TRACE_PROGRAM_COMMAND) { $ret operation_perform(t, JOB_KERNEL_EVENT_TRACE, CALL_TRACE_PROGRAM, first as uint64, record as uint64, second as uint64, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}

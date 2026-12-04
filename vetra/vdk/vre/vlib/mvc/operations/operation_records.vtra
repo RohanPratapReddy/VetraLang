@@ -1,0 +1,93 @@
+$lang: 6;
+# mvc toolkit, operations: the records of Linux on 64 bit targets that the operations take and fill. Sizes and places were compared with the
+# headers of the build host for x86_64; ARM64 and RISC-V 64 use the same except the event of an event queue (see operation_table). Other
+# kernels have records of their own: a program on them passes theirs. For every profile.
+
+$struct: OperationTime { int64 seconds; int64 nanoseconds; }
+# one piece of a transfer into or out of several buffers
+$struct: OperationPiece { ptr base; uint64 length; }
+# one object waited for by operation_readiness_wait_many
+$struct: OperationPoll { int32 handle; uint16 wanted; uint16 found; }
+$const: uint16 OPERATION_POLL_READABLE <- 0x1;
+$const: uint16 OPERATION_POLL_WRITABLE <- 0x4;
+$const: uint16 OPERATION_POLL_HUNG_UP <- 0x10;
+$struct: OperationLimit { uint64 current; uint64 most; }
+$struct: OperationStamp { int64 seconds; uint32 nanoseconds; uint32 reserved; }
+# the facts of a file (the record of statx, 256 bytes)
+$struct: OperationFileFacts {
+    uint32 mask;
+    uint32 block_size;
+    uint64 attributes;
+    uint32 links;
+    uint32 owner;
+    uint32 group;
+    uint16 mode;
+    uint16 reserved_after_mode;
+    uint64 node;
+    uint64 size;
+    uint64 blocks;
+    uint64 attributes_known;
+    OperationStamp accessed;
+    OperationStamp born;
+    OperationStamp changed;
+    OperationStamp modified;
+    uint32 device_major;
+    uint32 device_minor;
+    uint32 volume_major;
+    uint32 volume_minor;
+    Arr[uint64:14] reserved;
+}
+$const: uint32 OPERATION_FACTS_BASIC <- 0x7FF;
+# the facts of a mounted file system (statfs, 120 bytes)
+$struct: OperationVolumeFacts {
+    int64 kind;
+    int64 block_size;
+    uint64 blocks;
+    uint64 blocks_free;
+    uint64 blocks_available;
+    uint64 files;
+    uint64 files_free;
+    uint64 identity;
+    int64 name_length;
+    int64 fragment_size;
+    int64 flags;
+    Arr[int64:4] reserved;
+}
+# processor time and memory used (rusage, 144 bytes); the two times are seconds and microseconds
+$struct: OperationUsage {
+    int64 user_seconds;
+    int64 user_microseconds;
+    int64 system_seconds;
+    int64 system_microseconds;
+    int64 largest_resident;
+    Arr[int64:13] counts;
+}
+# kernel, host and machine names (utsname, 390 bytes), each ended by a zero byte
+$struct: OperationNames {
+    Arr[uint8:65] kernel;
+    Arr[uint8:65] host;
+    Arr[uint8:65] release;
+    Arr[uint8:65] version;
+    Arr[uint8:65] machine;
+    Arr[uint8:65] domain;
+}
+# the state of the machine (sysinfo, 112 bytes)
+$struct: OperationState {
+    int64 uptime_seconds;
+    Arr[uint64:3] load;
+    uint64 memory_total;
+    uint64 memory_free;
+    uint64 memory_shared;
+    uint64 memory_buffers;
+    uint64 swap_total;
+    uint64 swap_free;
+    uint16 processes;
+    uint16 reserved_after_processes;
+    uint32 reserved_before_high;
+    uint64 high_total;
+    uint64 high_free;
+    uint32 memory_unit;
+    uint32 reserved_at_end;
+}
+$struct: OperationTimerSetting { OperationTime interval; OperationTime next; }
+$struct: OperationSemaphoreStep { uint16 index; int16 change; int16 flags; }

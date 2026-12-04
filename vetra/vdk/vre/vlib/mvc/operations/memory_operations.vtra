@@ -1,0 +1,65 @@
+$lang: 6;
+# mvc toolkit, operations: memory. Protection bits, mapping flags and advice are the kernel's own. Shared memory is the System V form that
+# the six kernels of the comparison list; a program that wants a named or handle based form replaces the job. See operation_table for
+# results. For every profile.
+$import: operation_table;
+
+# Linux values for the common cases
+$const: uint64 OPERATION_MEMORY_READ <- 1;
+$const: uint64 OPERATION_MEMORY_WRITE <- 2;
+$const: uint64 OPERATION_MEMORY_EXECUTE <- 4;
+$const: uint64 OPERATION_MAP_SHARED <- 1;
+$const: uint64 OPERATION_MAP_PRIVATE <- 2;
+$const: uint64 OPERATION_MAP_FIXED <- 0x10;
+$const: uint64 OPERATION_MAP_ANONYMOUS <- 0x20;
+
+# the address of the new region. handle -1 with an anonymous flag for memory not backed by a file
+$fn: operation_memory_region_obtain(&Operations t, ptr address, uint64 length, uint64 protection, uint64 flags, int64 handle, uint64 offset) -> int64 {
+    $if (length == 0) { $ret OPERATION_BAD_ARGUMENT; }
+    $ret operation_perform(t, JOB_MEMORY_REGION_OBTAIN, CALL_MAP, address as uint64, length, protection, flags, handle as uint64, offset);
+}
+$fn: operation_memory_region_release(&Operations t, ptr address, uint64 length) -> int64 {
+    $ret operation_perform(t, JOB_MEMORY_REGION_RELEASE, CALL_UNMAP, address as uint64, length, 0, 0, 0, 0);
+}
+$fn: operation_memory_protection_set(&Operations t, ptr address, uint64 length, uint64 protection) -> int64 {
+    $ret operation_perform(t, JOB_MEMORY_PROTECTION_SET, CALL_PROTECT, address as uint64, length, protection, 0, 0, 0);
+}
+# keeps the pages resident. With a null address and length 0: every page of the process, flags saying which
+$fn: operation_memory_pin(&Operations t, ptr address, uint64 length, uint64 flags) -> int64 {
+    $if (address as uint64 == 0 && length == 0) { $ret operation_perform(t, JOB_MEMORY_PIN, CALL_LOCK_ALL, flags, 0, 0, 0, 0, 0); }
+    $if (flags != 0) { $ret operation_perform(t, JOB_MEMORY_PIN, CALL_LOCK_PAGES_FLAGS, address as uint64, length, flags, 0, 0, 0); }
+    $ret operation_perform(t, JOB_MEMORY_PIN, CALL_LOCK_PAGES, address as uint64, length, 0, 0, 0, 0);
+}
+$fn: operation_memory_unpin(&Operations t, ptr address, uint64 length) -> int64 {
+    $if (address as uint64 == 0 && length == 0) { $ret operation_perform(t, JOB_MEMORY_UNPIN, CALL_UNLOCK_ALL, 0, 0, 0, 0, 0, 0); }
+    $ret operation_perform(t, JOB_MEMORY_UNPIN, CALL_UNLOCK_PAGES, address as uint64, length, 0, 0, 0, 0);
+}
+$fn: operation_mapped_memory_flush(&Operations t, ptr address, uint64 length, uint64 flags) -> int64 {
+    $ret operation_perform(t, JOB_MAPPED_MEMORY_FLUSH, CALL_MAPPED_FLUSH, address as uint64, length, flags, 0, 0, 0);
+}
+$fn: operation_memory_usage_advise(&Operations t, ptr address, uint64 length, uint64 advice) -> int64 {
+    $ret operation_perform(t, JOB_MEMORY_USAGE_ADVISE, CALL_ADVISE, address as uint64, length, advice, 0, 0, 0);
+}
+# the identifier of a shared region. key 0 makes a private one; flags hold the permission bits and the create bits of the kernel
+$fn: operation_shared_memory_create(&Operations t, uint64 key, uint64 size, uint64 flags) -> int64 {
+    $ret operation_perform(t, JOB_SHARED_MEMORY_CREATE, CALL_SHARED_CREATE, key, size, flags, 0, 0, 0);
+}
+# removes the identifier; the memory goes when the last attachment has gone. Belongs to the job of creating
+$fn: operation_shared_memory_remove(&Operations t, int64 identifier) -> int64 {
+    $ret operation_perform(t, JOB_SHARED_MEMORY_CREATE, CALL_SHARED_CONTROL, identifier as uint64, 0, 0, 0, 0, 0);
+}
+# the address at which the region now lies
+$fn: operation_shared_memory_attach(&Operations t, int64 identifier, ptr address, uint64 flags) -> int64 {
+    $ret operation_perform(t, JOB_SHARED_MEMORY_ATTACH, CALL_SHARED_ATTACH, identifier as uint64, address as uint64, flags, 0, 0, 0);
+}
+$fn: operation_shared_memory_detach(&Operations t, ptr address) -> int64 {
+    $ret operation_perform(t, JOB_SHARED_MEMORY_DETACH, CALL_SHARED_DETACH, address as uint64, 0, 0, 0, 0, 0);
+}
+$const: int64 PAGING_START <- 0;
+$const: int64 PAGING_STOP <- 1;
+# needs rights: starts or stops paging to the file or device at path
+$fn: operation_paging_space_add(&Operations t, int64 action, ptr path, uint64 flags) -> int64 {
+    $if (action == PAGING_START) { $ret operation_perform(t, JOB_PAGING_SPACE_ADD, CALL_PAGING_ADD, path as uint64, flags, 0, 0, 0, 0); }
+    $if (action == PAGING_STOP) { $ret operation_perform(t, JOB_PAGING_SPACE_ADD, CALL_PAGING_REMOVE, path as uint64, 0, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}

@@ -1,0 +1,275 @@
+$lang: 6;
+# status: 0
+# The memory, process, thread, synchronisation, event, time, identity and information operations of the toolkit with real Linux calls
+# (x86_64). Only this process and children and threads it starts are signalled, waited for, limited or reprioritised; the shared memory,
+# semaphore and message queue it makes are private ones and are removed on every way out. The clock is only read, paging space, settings,
+# identities, quotas, tracing and restarting are not asked and are locked twice (parts/guarded_operations). Exit status 0, or the number of
+# the first wrong answer.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/operations/vpi;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/operations/linux_threads;
+$import: parts/guarded_operations;
+
+$var: Operations table;
+$var: uint32 word;
+$var: int64 seen_thread;
+$var: OperationNames names;
+$var: OperationState state;
+$var: OperationUsage usage;
+$var: Arr[uint8:512] room;
+
+$fn: memory(&Operations t) -> int64 {
+    $unsafe {
+    $var: int64 at <- operation_memory_region_obtain(t, 0 as ptr, 8192, 3, OPERATION_MAP_PRIVATE | OPERATION_MAP_ANONYMOUS, -1, 0);
+    $if (operation_failed(at)) { $ret 10; }
+    $var: ptr p <- at as ptr;
+    store_u64(p, 41);
+    $if (operation_memory_protection_set(t, p, 8192, OPERATION_MEMORY_READ) != 0 || load_u64(p) != 41) { $ret 11; }
+    $if (operation_memory_protection_set(t, p, 8192, 3) != 0) { $ret 12; }
+    $if (operation_memory_pin(t, p, 4096, 0) != 0 || operation_memory_unpin(t, p, 4096) != 0 || operation_memory_pin(t, p, 4096, 1) != 0 || operation_memory_unpin(t, 0 as ptr, 0) != 0) { $ret 13; }
+    $if (operation_mapped_memory_flush(t, p, 8192, 4) != 0) { $ret 14; }
+    # thrown away pages of anonymous memory read as zero again
+    $if (operation_memory_usage_advise(t, p, 8192, 4) != 0 || load_u64(p) != 0) { $ret 15; }
+    $if (operation_memory_region_release(t, p, 8192) != 0) { $ret 16; }
+    }
+    $ret 0;
+}
+$fn: shared(&Operations t) -> int64 {
+    $unsafe {
+    $var: int64 id <- operation_shared_memory_create(t, 0, 4096, 0x180);
+    $if (id < 0) { $ret 20; }
+    $var: int64 first <- operation_shared_memory_attach(t, id, 0 as ptr, 0);
+    $var: int64 second <- operation_shared_memory_attach(t, id, 0 as ptr, 0);
+    $var: int64 gone <- operation_shared_memory_remove(t, id);
+    $if (gone != 0) { $ret 21; }
+    $if (operation_failed(first) || operation_failed(second) || first == second) { $ret 22; }
+    store_u64(first as ptr, 77);
+    $if (load_u64(second as ptr) != 77) { $ret 23; }
+    $if (operation_shared_memory_detach(t, first as ptr) != 0 || operation_shared_memory_detach(t, second as ptr) != 0) { $ret 24; }
+    }
+    $ret 0;
+}
+# waits for a child of this process and answers the status word, or -1
+$fn: status_of(&Operations t, int64 child) -> int64 {
+    $var: int32 status <- 0;
+    $var: *int32 at;
+    $unsafe { at <- (&status) as ptr as *int32; }
+    $if (operation_child_process_wait(t, child, at, 0, 0 as ptr) != child) { $ret -1; }
+    $ret status as int64;
+}
+$fn: long_sleep(&Operations t) -> void {
+    $var: OperationTime time;
+    time.seconds <- 20;
+    time.nanoseconds <- 0;
+    $unsafe { operation_timed_sleep(t, CLOCK_STEADY, false, (&time) as ptr as *OperationTime, 0 as ptr as *OperationTime); }
+}
+# what the child checks about itself: its parent, its priority, a lowered limit, its group
+$fn: child_checks(&Operations t, int64 parent) -> int64 {
+    $unsafe {
+    $var: int64 own <- operation_process_information_query(t, PROCESS_OWN_NUMBER);
+    $if (operation_process_information_query(t, PROCESS_PARENT_NUMBER) != parent || own <= 1) { $ret 1; }
+    $if (operation_process_priority_set(t, PRIORITY_CHANGE, 0, 0, 5) != 0 || operation_linux_niceness(operation_process_priority_set(t, PRIORITY_READ, 0, 0, 0)) != 5) { $ret 2; }
+    $var: OperationLimit old;
+    $var: OperationLimit fresh;
+    $var: *OperationLimit none <- 0 as ptr as *OperationLimit;
+    $if (operation_process_limit_set(t, 0, 7, none, (&old) as ptr as *OperationLimit) != 0 || old.current < 16) { $ret 3; }
+    fresh.current <- old.current - 1;
+    fresh.most <- old.most;
+    $if (operation_process_limit_set(t, 0, 7, (&fresh) as ptr as *OperationLimit, none) != 0) { $ret 4; }
+    $if (operation_process_limit_set(t, 0, 7, none, (&old) as ptr as *OperationLimit) != 0 || old.current != fresh.current) { $ret 5; }
+    $if (operation_process_group_control(t, GROUP_CHANGE, 0, 0) != 0 || operation_process_group_control(t, GROUP_READ, 0, 0) != own) { $ret 6; }
+    # who leads a group cannot start a session
+    $if (operation_process_group_control(t, GROUP_SESSION_CREATE, 0, 0) != -1) { $ret 7; }
+    }
+    $ret 0;
+}
+$fn: processes(&Operations t) -> int64 {
+    $unsafe {
+    $var: int64 parent <- operation_process_information_query(t, PROCESS_OWN_NUMBER);
+    $var: int64 child <- operation_process_create(t);
+    $if (child == 0) { operation_process_exit(t, child_checks(t, parent)); }
+    $if (child < 0) { $ret 30; }
+    $var: int64 s <- status_of(t, child);
+    $if (s != 0) { $ret 31; }
+    child <- operation_process_create(t);
+    $if (child == 0) {
+        $if (operation_process_group_control(t, GROUP_SESSION_CREATE, 0, 0) != operation_process_information_query(t, PROCESS_OWN_NUMBER)) { operation_process_exit(t, 1); }
+        operation_process_exit(t, 7);
+    }
+    $if (child < 0 || status_of(t, child) != 7 * 256) { $ret 32; }
+    child <- operation_process_create(t);
+    $if (child == 0) {
+        $var: Arr[uint64:2] arguments <- [0; 2];
+        $var: Arr[uint64:1] environment <- [0; 1];
+        arguments[0] <- "/bin/true" as ptr as uint64;
+        operation_program_start(t, "/bin/true" as ptr, (&arguments[0]) as ptr, (&environment[0]) as ptr);
+        operation_process_exit(t, 9);
+    }
+    $if (child < 0 || status_of(t, child) != 0) { $ret 33; }
+    # signals go to a child of this process and nowhere else
+    child <- operation_process_create(t);
+    $if (child == 0) { long_sleep(t); operation_process_exit(t, 0); }
+    $if (child <= 1) { $ret 34; }
+    $var: int64 asked <- operation_process_terminate(t, child, 0);
+    $var: int64 sent <- operation_process_terminate(t, child, 9);
+    $if (asked != 0 || sent != 0 || (status_of(t, child) & 0x7F) != 9) { $ret 35; }
+    child <- operation_process_create(t);
+    $if (child == 0) { long_sleep(t); operation_process_exit(t, 0); }
+    $if (child <= 1) { $ret 36; }
+    $if (operation_thread_interrupt(t, child, child, 9) != 0 || (status_of(t, child) & 0x7F) != 9) { $ret 37; }
+    $if (operation_process_usage_query(t, 0, (&usage) as ptr) != 0 || usage.largest_resident <= 0) { $ret 38; }
+    }
+    $ret 0;
+}
+$fn: worker(ptr argument) -> void {
+    $unsafe {
+    $var: *Operations t <- argument as *Operations;
+    atomic_store(&seen_thread, operation_thread_identity_query(&*t), MemoryOrder::SeqCst);
+    operation_thread_name_set(&*t, "operations" as ptr);
+    atomic_store(&word, 1, MemoryOrder::SeqCst);
+    operation_wake_on_address(&*t, &word, 1, false);
+    operation_thread_exit(&*t, 0);
+    # not reached
+    atomic_store(&seen_thread, -1, MemoryOrder::SeqCst);
+    }
+}
+$fn: threads(&mut Operations t) -> int64 {
+    $unsafe {
+    $var: Thread claim;
+    $if (!linux_threads_install(&mut *t)) { $ret 40; }
+    atomic_store(&word, 0, MemoryOrder::SeqCst);
+    $if (operation_thread_create(&*t, worker, t as ptr, (&claim) as ptr) != 0) { $ret 41; }
+    $var: int64 round <- 0;
+    $var: OperationTime limit;
+    limit.seconds <- 1;
+    limit.nanoseconds <- 0;
+    $while (atomic_load(&word, MemoryOrder::SeqCst) == 0 && round < 20) {
+        operation_wait_on_address(&*t, &word, 0, (&limit) as ptr as *OperationTime, false);
+        round += 1;
+    }
+    $if (thread_join(&claim) != 0) { $ret 42; }
+    $var: int64 other <- atomic_load(&seen_thread, MemoryOrder::SeqCst);
+    $if (other <= 0 || other == operation_thread_identity_query(&*t)) { $ret 43; }
+    $if (operation_thread_yield(&*t) != 0) { $ret 44; }
+    # the word holds 1: not what is expected, then expected with nobody to wake the sleeper
+    $if (operation_wait_on_address(&*t, &word, 0, (&limit) as ptr as *OperationTime, false) != -11) { $ret 45; }
+    limit.seconds <- 0;
+    limit.nanoseconds <- 1000000;
+    $if (operation_wait_on_address(&*t, &word, 1, (&limit) as ptr as *OperationTime, false) != -110 || operation_wake_on_address(&*t, &word, 1, false) != 0) { $ret 46; }
+    $if (operation_execution_context_resume(&*t, 0 as ptr) != OPERATION_NOT_SUPPORTED) { $ret 47; }
+    }
+    $ret 0;
+}
+$fn: semaphore_steps(&Operations t, int64 id) -> int64 {
+    $if (operation_counting_semaphore_control(t, SEMAPHORE_VALUE_SET, id, 2, 0) != 0 || operation_counting_semaphore_control(t, SEMAPHORE_VALUE_READ, id, 0, 0) != 2) { $ret 51; }
+    $if (operation_counting_semaphore_control(t, SEMAPHORE_VALUE_CHANGE, id, -2, 0x800) != 0 || operation_counting_semaphore_control(t, SEMAPHORE_VALUE_CHANGE, id, -1, 0x800) != -11) { $ret 52; }
+    $if (operation_counting_semaphore_control(t, SEMAPHORE_VALUE_CHANGE, id, 1, 0) != 0 || operation_counting_semaphore_control(t, SEMAPHORE_VALUE_READ, id, 0, 0) != 1) { $ret 53; }
+    $ret 0;
+}
+$fn: queue_steps(&Operations t, int64 id) -> int64 {
+    $unsafe {
+    $var: Arr[uint64:4] out <- [0; 4];
+    $var: Arr[uint64:4] back <- [0; 4];
+    out[0] <- 3;
+    out[1] <- 0x1122334455667788;
+    $if (operation_message_queue_transfer(t, QUEUE_PUT, id, (&out[0]) as ptr, 8, 0, 0) != 0) { $ret 56; }
+    $if (operation_message_queue_transfer(t, QUEUE_TAKE, id, (&back[0]) as ptr, 24, 3, 0x800) != 8 || back[0] != 3 || back[1] != out[1]) { $ret 57; }
+    $if (operation_message_queue_transfer(t, QUEUE_TAKE, id, (&back[0]) as ptr, 24, 0, 0x800) != -42) { $ret 58; }
+    }
+    $ret 0;
+}
+$fn: communication(&Operations t) -> int64 {
+    $var: int64 id <- operation_counting_semaphore_control(t, SEMAPHORE_MAKE, 0, 0, 0x180);
+    $if (id < 0) { $ret 50; }
+    $var: int64 r <- semaphore_steps(t, id);
+    $if (operation_counting_semaphore_control(t, SEMAPHORE_DISCARD, id, 0, 0) != 0) { $ret 54; }
+    $if (r != 0) { $ret r; }
+    id <- operation_message_queue_transfer(t, QUEUE_MAKE, 0, 0 as ptr, 0, 0, 0x180);
+    $if (id < 0) { $ret 55; }
+    r <- queue_steps(t, id);
+    $if (operation_message_queue_transfer(t, QUEUE_DISCARD, id, 0 as ptr, 0, 0, 0) != 0) { $ret 59; }
+    $ret r;
+}
+$fn: events(&Operations t) -> int64 {
+    $unsafe {
+    $var: Arr[int32:2] ends;
+    $if (operation_byte_pipe_create(t, (&ends[0]) as ptr as *int32, 0) != 0) { $ret 60; }
+    $var: OperationPoll wait;
+    wait.handle <- ends[0];
+    wait.wanted <- OPERATION_POLL_READABLE;
+    wait.found <- 0;
+    $var: OperationTime now;
+    now.seconds <- 0;
+    now.nanoseconds <- 0;
+    $var: *OperationPoll w <- (&wait) as ptr as *OperationPoll;
+    $var: *OperationTime n <- (&now) as ptr as *OperationTime;
+    $if (operation_readiness_wait_many(t, w, 1, n) != 0) { $ret 61; }
+    $var: int64 queue <- operation_event_queue_create(t, 0x80000);
+    $if (queue < 0 || operation_event_queue_change(t, queue, EVENT_SOURCE_ADD, ends[0] as int64, EVENT_READABLE, 0x1234567890) != 0) { $ret 62; }
+    $var: ptr records <- (&room[0]) as ptr;
+    $if (operation_event_queue_wait(t, queue, records, 4, 0) != 0) { $ret 63; }
+    $if (operation_stream_write(t, ends[1] as int64, "x" as ptr, 1, OPERATION_AT_POSITION) != 1) { $ret 64; }
+    $if (operation_readiness_wait_many(t, w, 1, n) != 1 || (wait.found & OPERATION_POLL_READABLE) == 0) { $ret 65; }
+    $if (operation_event_queue_wait(t, queue, records, 4, 1000) != 1 || operation_event_events(t, records, 0) != EVENT_READABLE || operation_event_data(t, records, 0) != 0x1234567890) { $ret 66; }
+    $if (operation_event_queue_change(t, queue, EVENT_SOURCE_REMOVE, ends[0] as int64, 0, 0) != 0 || operation_event_queue_wait(t, queue, records, 4, 0) != 0) { $ret 67; }
+    operation_handle_close(t, queue);
+    operation_handle_close(t, ends[0] as int64);
+    operation_handle_close(t, ends[1] as int64);
+    }
+    $ret 0;
+}
+$fn: time(&Operations t) -> int64 {
+    $unsafe {
+    $var: OperationTime before;
+    $var: OperationTime after;
+    $var: OperationTime pause;
+    $var: *OperationTime none <- 0 as ptr as *OperationTime;
+    $if (operation_clock_read(t, CLOCK_STEADY, (&before) as ptr as *OperationTime) != 0) { $ret 70; }
+    pause.seconds <- 0;
+    pause.nanoseconds <- 2000000;
+    $if (operation_timed_sleep(t, CLOCK_STEADY, false, (&pause) as ptr as *OperationTime, none) != 0) { $ret 71; }
+    $if (operation_clock_read(t, CLOCK_STEADY, (&after) as ptr as *OperationTime) != 0) { $ret 72; }
+    $if ((after.seconds - before.seconds) * 1000000000 + after.nanoseconds - before.nanoseconds < 2000000) { $ret 73; }
+    $var: OperationTimerSetting setting;
+    $var: OperationTimerSetting looked;
+    $var: *OperationTimerSetting no_setting <- 0 as ptr as *OperationTimerSetting;
+    $var: int64 timer <- operation_timer_control(t, TIMER_MAKE, CLOCK_STEADY as int64, 0, no_setting, no_setting);
+    $if (timer < 0) { $ret 74; }
+    setting.interval.seconds <- 0;
+    setting.interval.nanoseconds <- 0;
+    setting.next.seconds <- 0;
+    setting.next.nanoseconds <- 1000000;
+    $if (operation_timer_control(t, TIMER_ARM, timer, 0, (&setting) as ptr as *OperationTimerSetting, no_setting) != 0) { $ret 75; }
+    $var: uint64 fired <- 0;
+    $if (operation_stream_read(t, timer, (&fired) as ptr, 8, OPERATION_AT_POSITION) != 8 || fired != 1) { $ret 76; }
+    $if (operation_timer_control(t, TIMER_LOOK, timer, 0, no_setting, (&looked) as ptr as *OperationTimerSetting) != 0 || looked.next.nanoseconds != 0) { $ret 77; }
+    operation_handle_close(t, timer);
+    }
+    $ret 0;
+}
+$fn: identity(&Operations t) -> int64 {
+    $unsafe {
+    $var: *uint32 none <- 0 as ptr as *uint32;
+    $if (operation_credential_query(t, CREDENTIAL_USER, 0, none) < 0 || operation_credential_query(t, CREDENTIAL_EFFECTIVE_USER, 0, none) < 0) { $ret 80; }
+    $if (operation_credential_query(t, CREDENTIAL_GROUP, 0, none) < 0 || operation_credential_query(t, CREDENTIAL_EFFECTIVE_GROUP, 0, none) < 0) { $ret 81; }
+    $if (operation_credential_query(t, CREDENTIAL_GROUP_LIST, 0, none) < 0) { $ret 82; }
+    $if (operation_system_information_query(t, SYSTEM_NAMES, (&names) as ptr) != 0 || names.kernel[0] != 76 || names.kernel[1] != 105 || names.kernel[2] != 110) { $ret 83; }
+    $if (operation_system_information_query(t, SYSTEM_STATE, (&state) as ptr) != 0 || state.uptime_seconds <= 0 || state.memory_total == 0 || state.memory_unit == 0) { $ret 84; }
+    }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $unsafe {
+    guarded_operations_start(&mut table);
+    $var: int64 r <- memory(&table);
+    $if (r == 0) { r <- shared(&table); }
+    $if (r == 0) { r <- processes(&table); }
+    $if (r == 0) { r <- threads(&mut table); }
+    $if (r == 0) { r <- communication(&table); }
+    $if (r == 0) { r <- events(&table); }
+    $if (r == 0) { r <- time(&table); }
+    $if (r == 0) { r <- identity(&table); }
+    $if (r == 0 && atomic_load(&forbidden_requests, MemoryOrder::SeqCst) != 0) { r <- 99; }
+    $ret r;
+    }
+}

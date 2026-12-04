@@ -1,0 +1,338 @@
+$lang: 6;
+# status: 0
+# The seventy four system operations of the toolkit over an imitation trap that only notes what it is asked: the job, the call, the number of
+# the Linux x86_64 table and the arguments of every operation; the generic table; the tables of other kernels (never run anywhere); changed
+# numbers, replaced jobs and what is refused. This program holds no trap into the kernel (linux_trap is not imported and no system call is
+# written), so nothing here can restart the machine, set a clock, add paging space or change a setting. Exit status 0, or the number of the
+# first wrong answer.
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/operations/vpi;
+
+$struct: Seen { int64 count; int64 job; int64 call; int64 number; Arr[uint64:6] argument; }
+$var: Seen seen;
+$var: Operations table;
+$var: Arr[uint8:512] room;
+$var: Arr[uint32:4] word_room;
+$var: int64 failure;
+$var: int64 step;
+
+$fn: noting_trap(ptr context, *SystemCall r) -> int64 {
+    seen.count += 1;
+    seen.job <- r.job;
+    seen.call <- r.call;
+    seen.number <- r.number;
+    $var: int64 i <- 0;
+    $while (i < 6) { seen.argument[i] <- r.argument[i]; i += 1; }
+    $ret 7;
+}
+$fn: wrong() -> void { $if (failure == 0) { failure <- step; } }
+# the last operation answered 7 and asked for this job, call and number with these first three arguments
+$fn: asked(int64 result, int64 job, int64 number, uint64 first, uint64 second, uint64 third) -> void {
+    step += 1;
+    $if (result != 7 || seen.job != job || seen.number != number || seen.argument[0] != first || seen.argument[1] != second || seen.argument[2] != third) { wrong(); }
+    $unsafe { $if (operations_number(&table, seen.call) != number) { wrong(); } }
+}
+$fn: rest(uint64 fourth, uint64 fifth, uint64 sixth) -> void {
+    $if (seen.argument[3] != fourth || seen.argument[4] != fifth || seen.argument[5] != sixth) { wrong(); }
+}
+# the last operation was refused with this result and the trap was not asked
+$fn: refused(int64 result, int64 wanted, int64 before) -> void {
+    step += 1;
+    $if (result != wanted || seen.count != before) { wrong(); }
+}
+$fn: at() -> uint64 { $unsafe { $ret (&room[0]) as ptr as uint64; } }
+$fn: words() -> uint64 { $unsafe { $ret (&word_room[0]) as ptr as uint64; } }
+$fn: place() -> ptr { $ret at() as ptr; }
+
+$fn: files() -> void {
+    $unsafe {
+    $var: uint64 here <- (-100 as int64) as uint64;
+    $var: ptr p <- place();
+    asked(operation_file_open(&table, operation_current_directory(&table), p, 2, 0x1A4), JOB_FILE_OPEN, 257, here, at(), 2);
+    rest(0x1A4, 0, 0);
+    asked(operation_handle_close(&table, 5), JOB_HANDLE_CLOSE, 3, 5, 0, 0);
+    asked(operation_stream_read(&table, 5, p, 9, OPERATION_AT_POSITION), JOB_STREAM_READ, 0, 5, at(), 9);
+    asked(operation_stream_read(&table, 5, p, 9, 100), JOB_STREAM_READ, 17, 5, at(), 9);
+    rest(100, 0, 0);
+    asked(operation_stream_read_pieces(&table, 5, at() as ptr as *OperationPiece, 2, OPERATION_AT_POSITION), JOB_STREAM_READ, 19, 5, at(), 2);
+    asked(operation_stream_read_pieces(&table, 5, at() as ptr as *OperationPiece, 2, 4), JOB_STREAM_READ, 295, 5, at(), 2);
+    asked(operation_stream_write(&table, 6, p, 3, OPERATION_AT_POSITION), JOB_STREAM_WRITE, 1, 6, at(), 3);
+    asked(operation_stream_write(&table, 6, p, 3, 0), JOB_STREAM_WRITE, 18, 6, at(), 3);
+    asked(operation_stream_write_pieces(&table, 6, at() as ptr as *OperationPiece, 2, OPERATION_AT_POSITION), JOB_STREAM_WRITE, 20, 6, at(), 2);
+    asked(operation_stream_write_pieces(&table, 6, at() as ptr as *OperationPiece, 2, 8), JOB_STREAM_WRITE, 296, 6, at(), 2);
+    asked(operation_file_position_set(&table, 5, 10, 2), JOB_FILE_POSITION_SET, 8, 5, 10, 2);
+    asked(operation_file_information_query(&table, 4, p, 0x100, 0x7FF, p), JOB_FILE_INFORMATION_QUERY, 332, 4, at(), 0x100);
+    rest(0x7FF, at(), 0);
+    asked(operation_file_times_set(&table, 4, p, at() as ptr as *OperationTime, 0), JOB_FILE_TIMES_SET, 280, 4, at(), at());
+    asked(operation_file_length_set(&table, 5, 4096), JOB_FILE_LENGTH_SET, 77, 5, 4096, 0);
+    asked(operation_file_remove(&table, 4, p), JOB_FILE_REMOVE, 263, 4, at(), 0);
+    asked(operation_file_rename(&table, 4, p, 8, p, 0), JOB_FILE_RENAME, 264, 4, at(), 8);
+    rest(at(), 0, 0);
+    asked(operation_file_rename(&table, 4, p, 8, p, 1), JOB_FILE_RENAME, 316, 4, at(), 8);
+    rest(at(), 1, 0);
+    asked(operation_file_hard_link_create(&table, 4, p, 8, p, 0), JOB_FILE_HARD_LINK_CREATE, 265, 4, at(), 8);
+    asked(operation_symbolic_link_create(&table, p, 4, p), JOB_SYMBOLIC_LINK_CREATE, 266, at(), 4, at());
+    asked(operation_symbolic_link_read(&table, 4, p, p, 64), JOB_SYMBOLIC_LINK_READ, 267, 4, at(), at());
+    rest(64, 0, 0);
+    asked(operation_directory_create(&table, 4, p, 0x1ED), JOB_DIRECTORY_CREATE, 258, 4, at(), 0x1ED);
+    asked(operation_directory_remove(&table, 4, p), JOB_DIRECTORY_REMOVE, 263, 4, at(), 0x200);
+    asked(operation_directory_entries_read(&table, 5, p, 512), JOB_DIRECTORY_ENTRIES_READ, 217, 5, at(), 512);
+    asked(operation_file_data_flush(&table, 5, false), JOB_FILE_DATA_FLUSH, 74, 5, 0, 0);
+    asked(operation_file_data_flush(&table, 5, true), JOB_FILE_DATA_FLUSH, 75, 5, 0, 0);
+    asked(operation_storage_flush_all(&table, -1), JOB_STORAGE_FLUSH_ALL, 162, 0, 0, 0);
+    asked(operation_storage_flush_all(&table, 5), JOB_STORAGE_FLUSH_ALL, 306, 5, 0, 0);
+    asked(operation_file_lock_control(&table, 5, 2), JOB_FILE_LOCK_CONTROL, 73, 5, 2, 0);
+    asked(operation_handle_property_control(&table, 5, 3, 4), JOB_HANDLE_PROPERTY_CONTROL, 72, 5, 3, 4);
+    asked(operation_device_request(&table, 5, 0x5401, 9), JOB_DEVICE_REQUEST, 16, 5, 0x5401, 9);
+    asked(operation_handle_duplicate(&table, 5, -1, 0), JOB_HANDLE_DUPLICATE, 32, 5, 0, 0);
+    asked(operation_handle_duplicate(&table, 5, 9, 0), JOB_HANDLE_DUPLICATE, 33, 5, 9, 0);
+    asked(operation_handle_duplicate(&table, 5, 9, 0x80000), JOB_HANDLE_DUPLICATE, 292, 5, 9, 0x80000);
+    asked(operation_byte_pipe_create(&table, words() as ptr as *int32, 0), JOB_BYTE_PIPE_CREATE, 293, words(), 0, 0);
+    asked(operation_volume_information_query(&table, 5, p), JOB_VOLUME_INFORMATION_QUERY, 138, 5, at(), 0);
+    asked(operation_storage_quota_control(&table, 1, p, 2, p), JOB_STORAGE_QUOTA_CONTROL, 179, 1, at(), 2);
+    asked(operation_file_change_watch(&table, WATCH_QUEUE_CREATE, 0, p, 0x800), JOB_FILE_CHANGE_WATCH, 294, 0x800, 0, 0);
+    asked(operation_file_change_watch(&table, WATCH_PATH_ADD, 5, p, 0x100), JOB_FILE_CHANGE_WATCH, 254, 5, at(), 0x100);
+    asked(operation_file_change_watch(&table, WATCH_PATH_REMOVE, 5, p, 1), JOB_FILE_CHANGE_WATCH, 255, 5, 1, 0);
+    asked(operation_access_right_check(&table, 4, p, 4, 0), JOB_ACCESS_RIGHT_CHECK, 269, 4, at(), 4);
+    asked(operation_access_right_check(&table, 4, p, 4, 0x200), JOB_ACCESS_RIGHT_CHECK, 439, 4, at(), 4);
+    rest(0x200, 0, 0);
+    asked(operation_access_rule_change(&table, RULE_MODE, 4, p, 0x180, 0, 0), JOB_ACCESS_RULE_CHANGE, 268, 4, at(), 0x180);
+    asked(operation_access_rule_change(&table, RULE_MODE, 4, p, 0x180, 0, 0x100), JOB_ACCESS_RULE_CHANGE, 452, 4, at(), 0x180);
+    asked(operation_access_rule_change(&table, RULE_OWNER, 4, p, 10, 11, 0x100), JOB_ACCESS_RULE_CHANGE, 260, 4, at(), 10);
+    rest(11, 0x100, 0);
+    }
+}
+$fn: memory_and_processes() -> void {
+    $unsafe {
+    $var: ptr p <- place();
+    $var: uint64 none <- (-1 as int64) as uint64;
+    asked(operation_memory_region_obtain(&table, p, 4096, 3, 0x22, -1, 0), JOB_MEMORY_REGION_OBTAIN, 9, at(), 4096, 3);
+    rest(0x22, none, 0);
+    asked(operation_memory_region_release(&table, p, 4096), JOB_MEMORY_REGION_RELEASE, 11, at(), 4096, 0);
+    asked(operation_memory_protection_set(&table, p, 4096, 1), JOB_MEMORY_PROTECTION_SET, 10, at(), 4096, 1);
+    asked(operation_memory_pin(&table, p, 4096, 0), JOB_MEMORY_PIN, 149, at(), 4096, 0);
+    asked(operation_memory_pin(&table, p, 4096, 1), JOB_MEMORY_PIN, 325, at(), 4096, 1);
+    asked(operation_memory_pin(&table, 0 as ptr, 0, 3), JOB_MEMORY_PIN, 151, 3, 0, 0);
+    asked(operation_memory_unpin(&table, p, 4096), JOB_MEMORY_UNPIN, 150, at(), 4096, 0);
+    asked(operation_memory_unpin(&table, 0 as ptr, 0), JOB_MEMORY_UNPIN, 152, 0, 0, 0);
+    asked(operation_mapped_memory_flush(&table, p, 4096, 4), JOB_MAPPED_MEMORY_FLUSH, 26, at(), 4096, 4);
+    asked(operation_memory_usage_advise(&table, p, 4096, 4), JOB_MEMORY_USAGE_ADVISE, 28, at(), 4096, 4);
+    asked(operation_shared_memory_create(&table, 0, 4096, 0x380), JOB_SHARED_MEMORY_CREATE, 29, 0, 4096, 0x380);
+    asked(operation_shared_memory_remove(&table, 12), JOB_SHARED_MEMORY_CREATE, 31, 12, 0, 0);
+    asked(operation_shared_memory_attach(&table, 12, 0 as ptr, 0), JOB_SHARED_MEMORY_ATTACH, 30, 12, 0, 0);
+    asked(operation_shared_memory_detach(&table, p), JOB_SHARED_MEMORY_DETACH, 67, at(), 0, 0);
+    asked(operation_paging_space_add(&table, PAGING_START, p, 2), JOB_PAGING_SPACE_ADD, 167, at(), 2, 0);
+    asked(operation_paging_space_add(&table, PAGING_STOP, p, 0), JOB_PAGING_SPACE_ADD, 168, at(), 0, 0);
+    asked(operation_process_create(&table), JOB_PROCESS_CREATE, 57, 0, 0, 0);
+    asked(operation_program_start(&table, p, p, p), JOB_PROGRAM_START, 59, at(), at(), at());
+    asked(operation_process_exit(&table, 3), JOB_PROCESS_EXIT, 231, 3, 0, 0);
+    asked(operation_process_terminate(&table, 40, 15), JOB_PROCESS_TERMINATE, 62, 40, 15, 0);
+    asked(operation_child_process_wait(&table, 40, words() as ptr as *int32, 1, p), JOB_CHILD_PROCESS_WAIT, 61, 40, words(), 1);
+    rest(at(), 0, 0);
+    asked(operation_process_information_query(&table, PROCESS_OWN_NUMBER), JOB_PROCESS_INFORMATION_QUERY, 39, 0, 0, 0);
+    asked(operation_process_information_query(&table, PROCESS_PARENT_NUMBER), JOB_PROCESS_INFORMATION_QUERY, 110, 0, 0, 0);
+    asked(operation_process_priority_set(&table, PRIORITY_CHANGE, 0, 40, 5), JOB_PROCESS_PRIORITY_SET, 141, 0, 40, 5);
+    asked(operation_process_priority_set(&table, PRIORITY_READ, 0, 40, 0), JOB_PROCESS_PRIORITY_SET, 140, 0, 40, 0);
+    asked(operation_process_limit_set(&table, 40, 7, at() as ptr as *OperationLimit, 0 as ptr as *OperationLimit), JOB_PROCESS_LIMIT_SET, 302, 40, 7, at());
+    asked(operation_process_usage_query(&table, -1, p), JOB_PROCESS_USAGE_QUERY, 98, none, at(), 0);
+    asked(operation_process_group_control(&table, GROUP_CHANGE, 40, 41), JOB_PROCESS_GROUP_CONTROL, 109, 40, 41, 0);
+    asked(operation_process_group_control(&table, GROUP_READ, 40, 0), JOB_PROCESS_GROUP_CONTROL, 121, 40, 0, 0);
+    asked(operation_process_group_control(&table, GROUP_SESSION_CREATE, 0, 0), JOB_PROCESS_GROUP_CONTROL, 112, 0, 0, 0);
+    asked(operation_process_debug_control(&table, 16, 40, 1, 2), JOB_PROCESS_DEBUG_CONTROL, 101, 16, 40, 1);
+    rest(2, 0, 0);
+    }
+}
+$fn: no_work(ptr argument) -> void { }
+$fn: threads_events_and_system() -> void {
+    $unsafe {
+    $var: ptr p <- place();
+    $var: *uint32 w <- words() as ptr as *uint32;
+    asked(operation_thread_exit(&table, 0), JOB_THREAD_EXIT, 60, 0, 0, 0);
+    asked(operation_thread_identity_query(&table), JOB_THREAD_IDENTITY_QUERY, 186, 0, 0, 0);
+    asked(operation_thread_interrupt(&table, 40, 41, 10), JOB_THREAD_INTERRUPT, 234, 40, 41, 10);
+    asked(operation_thread_yield(&table), JOB_THREAD_YIELD, 24, 0, 0, 0);
+    asked(operation_thread_name_set(&table, p), JOB_THREAD_NAME_SET, 157, 15, at(), 0);
+    asked(operation_wait_on_address(&table, w, 3, at() as ptr as *OperationTime, false), JOB_WAIT_ON_ADDRESS, 202, words(), 128, 3);
+    rest(at(), 0, 0);
+    asked(operation_wake_on_address(&table, w, 5, true), JOB_WAKE_ON_ADDRESS, 202, words(), 1, 5);
+    asked(operation_counting_semaphore_control(&table, SEMAPHORE_MAKE, 0, 0, 0x380), JOB_COUNTING_SEMAPHORE_CONTROL, 64, 0, 1, 0x380);
+    asked(operation_counting_semaphore_control(&table, SEMAPHORE_VALUE_SET, 3, 4, 0), JOB_COUNTING_SEMAPHORE_CONTROL, 66, 3, 0, 16);
+    rest(4, 0, 0);
+    asked(operation_counting_semaphore_control(&table, SEMAPHORE_VALUE_READ, 3, 0, 0), JOB_COUNTING_SEMAPHORE_CONTROL, 66, 3, 0, 12);
+    asked(operation_counting_semaphore_control(&table, SEMAPHORE_DISCARD, 3, 0, 0), JOB_COUNTING_SEMAPHORE_CONTROL, 66, 3, 0, 0);
+    step += 1;
+    $if (operation_counting_semaphore_control(&table, SEMAPHORE_VALUE_CHANGE, 3, -1, 0x800) != 7 || seen.number != 65 || seen.argument[0] != 3 || seen.argument[1] == 0 || seen.argument[2] != 1) { wrong(); }
+    asked(operation_message_queue_transfer(&table, QUEUE_MAKE, 0, 0 as ptr, 0, 0, 0x380), JOB_MESSAGE_QUEUE_TRANSFER, 68, 0, 0x380, 0);
+    asked(operation_message_queue_transfer(&table, QUEUE_PUT, 3, p, 8, 0, 0), JOB_MESSAGE_QUEUE_TRANSFER, 69, 3, at(), 8);
+    asked(operation_message_queue_transfer(&table, QUEUE_TAKE, 3, p, 8, 2, 0x800), JOB_MESSAGE_QUEUE_TRANSFER, 70, 3, at(), 8);
+    rest(2, 0x800, 0);
+    asked(operation_message_queue_transfer(&table, QUEUE_DISCARD, 3, 0 as ptr, 0, 0, 0), JOB_MESSAGE_QUEUE_TRANSFER, 71, 3, 0, 0);
+    asked(operation_readiness_wait_many(&table, at() as ptr as *OperationPoll, 2, 0 as ptr as *OperationTime), JOB_READINESS_WAIT_MANY, 271, at(), 2, 0);
+    rest(0, 8, 0);
+    asked(operation_event_queue_wait(&table, 6, p, 4, 10), JOB_READINESS_WAIT_MANY, 281, 6, at(), 4);
+    rest(10, 0, 8);
+    asked(operation_event_queue_create(&table, 0x80000), JOB_EVENT_QUEUE_CREATE, 291, 0x80000, 0, 0);
+    step += 1;
+    $if (operation_event_queue_change(&table, 6, EVENT_SOURCE_ADD, 7, EVENT_READABLE, 99) != 7 || seen.job != JOB_EVENT_QUEUE_CHANGE || seen.number != 233 || seen.argument[0] != 6 || seen.argument[1] != 1 || seen.argument[2] != 7 || seen.argument[3] == 0) { wrong(); }
+    asked(operation_clock_read(&table, CLOCK_STEADY, at() as ptr as *OperationTime), JOB_CLOCK_READ, 228, 1, at(), 0);
+    $var: *OperationTime moment <- at() as ptr as *OperationTime;
+    moment.seconds <- 1;
+    moment.nanoseconds <- 2;
+    asked(operation_clock_set(&table, CLOCK_OF_THE_DAY, moment), JOB_CLOCK_SET, 227, 0, at(), 0);
+    asked(operation_timed_sleep(&table, CLOCK_STEADY, true, moment, moment), JOB_TIMED_SLEEP, 230, 1, 1, at());
+    rest(at(), 0, 0);
+    $var: *OperationTimerSetting setting <- at() as ptr as *OperationTimerSetting;
+    $var: *OperationTimerSetting nothing <- 0 as ptr as *OperationTimerSetting;
+    asked(operation_timer_control(&table, TIMER_MAKE, 1, 0x80000, nothing, nothing), JOB_TIMER_CONTROL, 283, 1, 0x80000, 0);
+    asked(operation_timer_control(&table, TIMER_ARM, 6, 0, setting, nothing), JOB_TIMER_CONTROL, 286, 6, 0, at());
+    asked(operation_timer_control(&table, TIMER_LOOK, 6, 0, nothing, setting), JOB_TIMER_CONTROL, 287, 6, at(), 0);
+    $var: *uint32 list <- words() as ptr as *uint32;
+    asked(operation_credential_query(&table, CREDENTIAL_USER, 0, list), JOB_CREDENTIAL_QUERY, 102, 0, 0, 0);
+    asked(operation_credential_query(&table, CREDENTIAL_EFFECTIVE_USER, 0, list), JOB_CREDENTIAL_QUERY, 107, 0, 0, 0);
+    asked(operation_credential_query(&table, CREDENTIAL_GROUP, 0, list), JOB_CREDENTIAL_QUERY, 104, 0, 0, 0);
+    asked(operation_credential_query(&table, CREDENTIAL_EFFECTIVE_GROUP, 0, list), JOB_CREDENTIAL_QUERY, 108, 0, 0, 0);
+    asked(operation_credential_query(&table, CREDENTIAL_GROUP_LIST, 4, list), JOB_CREDENTIAL_QUERY, 115, 4, words(), 0);
+    asked(operation_credential_change(&table, CREDENTIAL_SET_USER, 9, 0, 0, list), JOB_CREDENTIAL_CHANGE, 105, 9, 0, 0);
+    asked(operation_credential_change(&table, CREDENTIAL_SET_GROUP, 9, 0, 0, list), JOB_CREDENTIAL_CHANGE, 106, 9, 0, 0);
+    asked(operation_credential_change(&table, CREDENTIAL_SET_GROUP_LIST, 4, 0, 0, list), JOB_CREDENTIAL_CHANGE, 116, 4, words(), 0);
+    asked(operation_credential_change(&table, CREDENTIAL_SET_ALL_USERS, 1, 2, 3, list), JOB_CREDENTIAL_CHANGE, 117, 1, 2, 3);
+    asked(operation_credential_change(&table, CREDENTIAL_SET_ALL_GROUPS, 1, 2, 3, list), JOB_CREDENTIAL_CHANGE, 119, 1, 2, 3);
+    asked(operation_system_information_query(&table, SYSTEM_NAMES, p), JOB_SYSTEM_INFORMATION_QUERY, 63, at(), 0, 0);
+    asked(operation_system_information_query(&table, SYSTEM_STATE, p), JOB_SYSTEM_INFORMATION_QUERY, 99, at(), 0, 0);
+    asked(operation_system_setting_change(&table, SETTING_HOST_NAME, p, 4), JOB_SYSTEM_SETTING_CHANGE, 170, at(), 4, 0);
+    asked(operation_system_setting_change(&table, SETTING_DOMAIN_NAME, p, 4), JOB_SYSTEM_SETTING_CHANGE, 171, at(), 4, 0);
+    asked(operation_machine_restart(&table, RESTART_POWER_OFF), JOB_MACHINE_RESTART, 169, 0xFEE1DEAD, 672274793, 0x4321FEDC);
+    asked(operation_kernel_event_trace(&table, TRACE_OPEN_COUNTER, p, 1, 2, 3, 4), JOB_KERNEL_EVENT_TRACE, 298, at(), 1, 2);
+    rest(3, 4, 0);
+    asked(operation_kernel_event_trace(&table, TRACE_PROGRAM_COMMAND, p, 5, 64, 0, 0), JOB_KERNEL_EVENT_TRACE, 321, 5, at(), 64);
+    }
+}
+$fn: refusals() -> void {
+    $unsafe {
+    $var: ptr p <- place();
+    $var: int64 n <- seen.count;
+    refused(operation_stream_read(&table, 5, p, 9, -2), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_handle_duplicate(&table, 5, -1, 1), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_file_change_watch(&table, 9, 0, p, 0), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_access_rule_change(&table, 9, 4, p, 0, 0, 0), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_memory_region_obtain(&table, p, 0, 3, 0x22, -1, 0), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_paging_space_add(&table, 5, p, 0), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_process_terminate(&table, 0, 15), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_process_terminate(&table, -1, 9), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_process_debug_control(&table, 16, -1, 0, 0), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_thread_interrupt(&table, 40, 0, 9), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_process_group_control(&table, GROUP_CHANGE, -1, 0), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_counting_semaphore_control(&table, SEMAPHORE_VALUE_CHANGE, 3, 40000, 0), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_machine_restart(&table, 0), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_system_setting_change(&table, SETTING_HOST_NAME, p, 65), OPERATION_BAD_ARGUMENT, n);
+    refused(operation_event_queue_change(&table, 6, 9, 7, 1, 0), OPERATION_BAD_ARGUMENT, n);
+    # no safe default
+    refused(operation_thread_create(&table, no_work, p, p), OPERATION_NOT_SUPPORTED, n);
+    refused(operation_execution_context_resume(&table, p), OPERATION_NOT_SUPPORTED, n);
+    }
+}
+# answers with the first argument and a number of its own, kept in its context
+$fn: own_handler(ptr context, *SystemCall r) -> int64 { $ret r.argument[0] as int64 + load_u64(context) as int64; }
+# changes one argument and hands the request on to the trap of the table
+$fn: passing_handler(ptr context, *SystemCall r) -> int64 {
+    r.argument[1] <- r.argument[1] + 1;
+    $unsafe { $ret operations_pass(context as ptr as *Operations, r); }
+}
+$var: uint64 own_number;
+$fn: changes() -> void {
+    $unsafe {
+    $var: ptr p <- place();
+    # a changed number
+    step += 1;
+    $if (!operations_number_set(&mut table, CALL_YIELD, 4000) || operations_number_set(&mut table, OPERATION_CALLS, 1)) { wrong(); }
+    asked(operation_thread_yield(&table), JOB_THREAD_YIELD, 4000, 0, 0, 0);
+    $var: int64 n <- seen.count;
+    operations_number_set(&mut table, CALL_YIELD, OPERATION_NO_NUMBER);
+    refused(operation_thread_yield(&table), OPERATION_NOT_SUPPORTED, n);
+    # a replaced job: the table is not asked, also for the jobs without a default and for arguments the default refuses
+    own_number <- 1000;
+    $var: ptr own <- (&own_number) as ptr;
+    step += 1;
+    $if (!operations_replace(&mut table, JOB_THREAD_YIELD, own_handler, own) || !operations_replace(&mut table, JOB_EXECUTION_CONTEXT_RESUME, own_handler, own) || !operations_replace(&mut table, JOB_PROCESS_TERMINATE, own_handler, own) || operations_replace(&mut table, OPERATION_JOBS, own_handler, own)) { wrong(); }
+    refused(operation_thread_yield(&table), 1000, n);
+    refused(operation_execution_context_resume(&table, 5 as ptr), 1005, n);
+    refused(operation_process_terminate(&table, -7, 15), 993, n);
+    step += 1;
+    $if (!operations_restore(&mut table, JOB_PROCESS_TERMINATE) || operations_replaced(&table, JOB_PROCESS_TERMINATE)) { wrong(); }
+    refused(operation_process_terminate(&table, -7, 15), OPERATION_BAD_ARGUMENT, n);
+    # a replacement that passes on
+    $var: ptr whole <- (&table) as ptr;
+    operations_replace(&mut table, JOB_FILE_LENGTH_SET, passing_handler, whole);
+    asked(operation_file_length_set(&table, 5, 10), JOB_FILE_LENGTH_SET, 77, 5, 11, 0);
+    operations_restore(&mut table, JOB_FILE_LENGTH_SET);
+    step += 1;
+    $if (!operation_failed(OPERATION_NOT_SUPPORTED) || !operation_failed(-2) || operation_failed(0) || operation_failed(-5000) || operation_error_number(-2) != 2 || operation_error_number(OPERATION_NOT_SUPPORTED) != 0) { wrong(); }
+    }
+}
+# the generic table: what ARM64 and RISC-V lack goes another way
+$fn: generic_table() -> void {
+    $unsafe {
+    linux_numbers_generic(&mut table);
+    $var: ptr p <- place();
+    asked(operation_file_open(&table, 4, p, 0, 0), JOB_FILE_OPEN, 56, 4, at(), 0);
+    asked(operation_file_rename(&table, 4, p, 4, p, 0), JOB_FILE_RENAME, 276, 4, at(), 4);
+    asked(operation_handle_duplicate(&table, 5, 9, 0), JOB_HANDLE_DUPLICATE, 24, 5, 9, 0);
+    asked(operation_process_create(&table), JOB_PROCESS_CREATE, 220, 17, 0, 0);
+    asked(operation_process_priority_set(&table, PRIORITY_CHANGE, 0, 1, 2), JOB_PROCESS_PRIORITY_SET, 140, 0, 1, 2);
+    step += 1;
+    $if (table.event_record_bytes != 16) { wrong(); }
+    }
+}
+# the tables of other kernels, never run on any of them: a few calls of each, and what stays without a number
+$fn: other_tables() -> void {
+    $unsafe {
+    $var: ptr p <- place();
+    $var: uint64 here <- (-100 as int64) as uint64;
+    # new numbers leave replaced jobs replaced: the ones of the checks before are taken back
+    operations_restore(&mut table, JOB_THREAD_YIELD);
+    operations_restore(&mut table, JOB_EXECUTION_CONTEXT_RESUME);
+    freebsd_numbers(&mut table);
+    asked(operation_file_open(&table, operation_current_directory(&table), p, 0, 0), JOB_FILE_OPEN, 499, here, at(), 0);
+    asked(operation_directory_remove(&table, 4, p), JOB_DIRECTORY_REMOVE, 503, 4, at(), 0x800);
+    asked(operation_handle_close(&table, 5), JOB_HANDLE_CLOSE, 6, 5, 0, 0);
+    asked(operation_handle_duplicate(&table, 5, 9, 0), JOB_HANDLE_DUPLICATE, 90, 5, 9, 0);
+    $var: int64 n <- seen.count;
+    refused(operation_process_create(&table), OPERATION_NOT_SUPPORTED, n);
+    refused(operation_file_rename(&table, 4, p, 4, p, 1), OPERATION_NOT_SUPPORTED, n);
+    refused(operation_machine_restart(&table, RESTART_MACHINE), OPERATION_NOT_SUPPORTED, n);
+    netbsd_numbers(&mut table);
+    asked(operation_file_open(&table, 4, p, 0, 0), JOB_FILE_OPEN, 468, 4, at(), 0);
+    asked(operation_directory_entries_read(&table, 5, p, 64), JOB_DIRECTORY_ENTRIES_READ, 390, 5, at(), 64);
+    n <- seen.count;
+    refused(operation_file_position_set(&table, 5, 0, 0), OPERATION_NOT_SUPPORTED, n);
+    openbsd_numbers(&mut table);
+    asked(operation_file_open(&table, 4, p, 0, 0), JOB_FILE_OPEN, 321, 4, at(), 0);
+    asked(operation_directory_remove(&table, 4, p), JOB_DIRECTORY_REMOVE, 325, 4, at(), 0x08);
+    asked(operation_file_position_set(&table, 5, 8, 0), JOB_FILE_POSITION_SET, 166, 5, 8, 0);
+    n <- seen.count;
+    refused(operation_file_data_flush(&table, 5, true), OPERATION_NOT_SUPPORTED, n);
+    macos_numbers(&mut table);
+    asked(operation_file_open(&table, operation_current_directory(&table), p, 0, 0), JOB_FILE_OPEN, 463, (-2 as int64) as uint64, at(), 0);
+    asked(operation_handle_close(&table, 5), JOB_HANDLE_CLOSE, 6, 5, 0, 0);
+    n <- seen.count;
+    refused(operation_process_terminate(&table, 100, 15), OPERATION_NOT_SUPPORTED, n);
+    refused(operation_thread_yield(&table), OPERATION_NOT_SUPPORTED, n);
+    }
+}
+$fn: main() -> int64 {
+    $unsafe {
+    operations_start(&mut table, noting_trap, 0 as ptr);
+    $var: int64 n <- seen.count;
+    # an empty table supports nothing
+    refused(operation_handle_close(&table, 1), OPERATION_NOT_SUPPORTED, n);
+    linux_numbers_x86_64(&mut table);
+    files();
+    memory_and_processes();
+    threads_events_and_system();
+    refusals();
+    changes();
+    linux_numbers_x86_64(&mut table);
+    generic_table();
+    other_tables();
+    }
+    $ret failure;
+}

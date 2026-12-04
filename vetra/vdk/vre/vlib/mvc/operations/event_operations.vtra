@@ -1,0 +1,74 @@
+$lang: 6;
+# mvc toolkit, operations: events and time. Event queues are those of Linux (epoll), with the record of the target: the table says how long
+# one is, and the functions below write and read it. See operation_table for results. For every profile.
+$import: operation_table;
+$import: operation_records;
+
+# waits until one of the records has something, at most the relative limit (null: without limit): how many have. The limit is not changed
+$fn: operation_readiness_wait_many(&Operations t, *OperationPoll records, uint64 count, *OperationTime limit) -> int64 {
+    $var: OperationTime left;
+    $var: uint64 at <- 0;
+    $if (limit as uint64 != 0) {
+        left.seconds <- limit.seconds;
+        left.nanoseconds <- limit.nanoseconds;
+        $unsafe { at <- (&left) as ptr as uint64; }
+    }
+    $ret operation_perform(t, JOB_READINESS_WAIT_MANY, CALL_POLL, records as ptr as uint64, count, at, 0, 8, 0);
+}
+$fn: operation_event_queue_create(&Operations t, uint64 flags) -> int64 {
+    $ret operation_perform(t, JOB_EVENT_QUEUE_CREATE, CALL_EVENT_CREATE, flags, 0, 0, 0, 0, 0);
+}
+$const: uint64 EVENT_SOURCE_ADD <- 1;
+$const: uint64 EVENT_SOURCE_REMOVE <- 2;
+$const: uint64 EVENT_SOURCE_CHANGE <- 3;
+$const: uint32 EVENT_READABLE <- 0x1;
+$const: uint32 EVENT_WRITABLE <- 0x4;
+# record index of an array of event records: the events, and the word of the program that came with the source
+$fn: operation_event_offset(&Operations t, uint64 index) -> uint64 { $ret index * t.event_record_bytes; }
+$fn: operation_event_events(&Operations t, ptr records, uint64 index) -> uint32 { $ret load_u32((records as uint64 + operation_event_offset(t, index)) as ptr); }
+$fn: operation_event_data(&Operations t, ptr records, uint64 index) -> uint64 {
+    $ret load_u64((records as uint64 + operation_event_offset(t, index) + t.event_record_bytes - 8) as ptr);
+}
+$fn: operation_event_queue_change(&Operations t, int64 queue, uint64 action, int64 handle, uint32 events, uint64 data) -> int64 {
+    $if (action < EVENT_SOURCE_ADD || action > EVENT_SOURCE_CHANGE || (t.event_record_bytes != 12 && t.event_record_bytes != 16)) { $ret OPERATION_BAD_ARGUMENT; }
+    $var: Arr[uint64:2] record <- [0; 2];
+    $var: uint64 at <- 0;
+    $unsafe {
+        at <- (&record[0]) as ptr as uint64;
+        store_u32(at as ptr, events);
+        store_u64((at + t.event_record_bytes - 8) as ptr, data);
+    }
+    $ret operation_perform(t, JOB_EVENT_QUEUE_CHANGE, CALL_EVENT_CHANGE, queue as uint64, action, handle as uint64, at, 0, 0);
+}
+# waits on an event queue and fills at most count records: how many. milliseconds -1: without limit. Belongs to the job of waiting
+$fn: operation_event_queue_wait(&Operations t, int64 queue, ptr records, uint64 count, int64 milliseconds) -> int64 {
+    $ret operation_perform(t, JOB_READINESS_WAIT_MANY, CALL_EVENT_WAIT, queue as uint64, records as uint64, count, milliseconds as uint64, 0, 8);
+}
+# clocks of Linux
+$const: uint64 CLOCK_OF_THE_DAY <- 0;
+$const: uint64 CLOCK_STEADY <- 1;
+$fn: operation_clock_read(&Operations t, uint64 clock, *OperationTime into) -> int64 {
+    $ret operation_perform(t, JOB_CLOCK_READ, CALL_CLOCK_READ, clock, into as ptr as uint64, 0, 0, 0, 0);
+}
+# needs rights
+$fn: operation_clock_set(&Operations t, uint64 clock, *OperationTime to) -> int64 {
+    $if (to.nanoseconds < 0 || to.nanoseconds > 999999999) { $ret OPERATION_BAD_ARGUMENT; }
+    $ret operation_perform(t, JOB_CLOCK_SET, CALL_CLOCK_SET, clock, to as ptr as uint64, 0, 0, 0, 0);
+}
+# sleeps for the time, or until it when absolute. A relative sleep that was interrupted leaves what is missing in remaining (may be null)
+$fn: operation_timed_sleep(&Operations t, uint64 clock, bool absolute, *OperationTime time, *OperationTime remaining) -> int64 {
+    $var: uint64 flags <- 0;
+    $if (absolute) { flags <- 1; }
+    $ret operation_perform(t, JOB_TIMED_SLEEP, CALL_SLEEP, clock, flags, time as ptr as uint64, remaining as ptr as uint64, 0, 0);
+}
+$const: int64 TIMER_MAKE <- 0;
+$const: int64 TIMER_ARM <- 1;
+$const: int64 TIMER_LOOK <- 2;
+# a timer that is a handle (timerfd). MAKE: handle is the clock, flags those of the kernel; the handle of the timer, which becomes readable
+# when it fires. ARM: sets fresh, old may be null. LOOK: the setting into old
+$fn: operation_timer_control(&Operations t, int64 action, int64 handle, uint64 flags, *OperationTimerSetting fresh, *OperationTimerSetting old) -> int64 {
+    $if (action == TIMER_MAKE) { $ret operation_perform(t, JOB_TIMER_CONTROL, CALL_TIMER_CREATE, handle as uint64, flags, 0, 0, 0, 0); }
+    $if (action == TIMER_ARM) { $ret operation_perform(t, JOB_TIMER_CONTROL, CALL_TIMER_SET, handle as uint64, flags, fresh as ptr as uint64, old as ptr as uint64, 0, 0); }
+    $if (action == TIMER_LOOK) { $ret operation_perform(t, JOB_TIMER_CONTROL, CALL_TIMER_READ, handle as uint64, old as ptr as uint64, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}

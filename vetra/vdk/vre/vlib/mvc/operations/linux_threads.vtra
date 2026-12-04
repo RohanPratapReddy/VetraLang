@@ -1,0 +1,14 @@
+$lang: 6;
+# mvc toolkit, operations: starting a thread on Linux x86_64 through the threads of the mvc user library, as the replacement of that job. The
+# claim storage of operation_thread_create is a Thread of that library, and thread_join of the library waits for it. For the user profile on
+# x86_64 only.
+$import: user;
+$import: operation_table;
+
+$fn: linux_thread_handler(ptr context, *SystemCall request) -> int64 {
+    $if (request.job != JOB_THREAD_CREATE || request.argument[0] == 0 || request.argument[2] == 0) { $ret OPERATION_BAD_ARGUMENT; }
+    $var: *Thread claim <- request.argument[2] as ptr as *Thread;
+    $var: $fn(ptr) entry <- request.argument[0] as ptr as $fn(ptr);
+    $ret thread_start(claim, entry, request.argument[1] as ptr);
+}
+$fn: linux_threads_install(&mut Operations t) -> bool { $ret operations_replace(t, JOB_THREAD_CREATE, linux_thread_handler, 0 as ptr); }

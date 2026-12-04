@@ -1,0 +1,25 @@
+$lang: 6;
+# mvc toolkit, operations: the trap of a Linux user program and the table that goes with it. x86_64 runs on the build host; ARM64 and
+# RISC-V 64 are compiled only. Every number of the table is live after linux_operations_start, those that restart the machine or set its
+# clock among them: a program that only tries something out uses an imitation trap instead, or takes numbers away. For the user profile.
+$import: operation_table;
+$import: linux_numbers;
+
+$fn: linux_trap(ptr context, *SystemCall request) -> int64 {
+    $ret $sys_call(request.number, request.argument[0], request.argument[1], request.argument[2], request.argument[3], request.argument[4], request.argument[5]);
+}
+@cfg(target_arch = "x86_64")
+$fn: linux_operations_start(&mut Operations t) -> void {
+    operations_start(&mut *t, linux_trap, 0 as ptr);
+    linux_numbers_x86_64(&mut *t);
+}
+@cfg(target_arch = "aarch64")
+$fn: linux_operations_start(&mut Operations t) -> void {
+    operations_start(&mut *t, linux_trap, 0 as ptr);
+    linux_numbers_generic(&mut *t);
+}
+@cfg(target_arch = "riscv64")
+$fn: linux_operations_start(&mut Operations t) -> void {
+    operations_start(&mut *t, linux_trap, 0 as ptr);
+    linux_numbers_generic(&mut *t);
+}

@@ -1,0 +1,148 @@
+$lang: 6;
+# status: 0
+# The file and byte stream operations of the toolkit with real Linux calls (x86_64), on files this test makes in a folder of its own under the
+# working folder, and on its own pipes. Nothing of the host outside that folder is changed; storage quotas are not asked. Exit status 0, or
+# the number of the first wrong answer.
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/operations/vpi;
+$import: parts/guarded_operations;
+
+$var: Arr[uint8:4096] room;
+$var: OperationFileFacts facts;
+$var: OperationVolumeFacts volume;
+
+$const: uint64 OPEN_FOLDER <- 0x10000;
+$const: uint64 OPEN_NEW <- 0x42;
+$const: uint64 EMPTY_PATH <- 0x1000;
+$const: uint64 NO_FOLLOW <- 0x100;
+
+$fn: same(ptr a, ptr b, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (load_u8(a + i) != load_u8(b + i)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn: facts_of(&Operations t, int64 folder, ptr name) -> bool {
+    $unsafe { $ret operation_file_information_query(t, folder, name, NO_FOLLOW, OPERATION_FACTS_BASIC as uint64, (&facts) as ptr) == 0; }
+}
+$fn: transfers(&Operations t, int64 file) -> int64 {
+    $unsafe {
+    $var: ptr b <- (&room[0]) as ptr;
+    $if (operation_stream_write(t, file, "hello world" as ptr, 11, OPERATION_AT_POSITION) != 11) { $ret 10; }
+    $if (operation_stream_write(t, file, "WORLD" as ptr, 5, 6) != 5) { $ret 11; }
+    $var: Arr[OperationPiece:2] pieces;
+    pieces[0].base <- "ab" as ptr;
+    pieces[0].length <- 2;
+    pieces[1].base <- "cd" as ptr;
+    pieces[1].length <- 2;
+    $if (operation_stream_write_pieces(t, file, (&pieces[0]) as ptr as *OperationPiece, 2, OPERATION_AT_POSITION) != 4) { $ret 12; }
+    $if (operation_stream_write_pieces(t, file, (&pieces[0]) as ptr as *OperationPiece, 2, 15) != 4) { $ret 13; }
+    $if (operation_stream_read(t, file, b, 64, 0) != 19 || !same(b, "hello WORLDabcdabcd" as ptr, 19)) { $ret 14; }
+    $if (operation_file_position_set(t, file, 6, 0) != 6 || operation_stream_read(t, file, b, 5, OPERATION_AT_POSITION) != 5 || !same(b, "WORLD" as ptr, 5)) { $ret 15; }
+    pieces[0].base <- b + 100;
+    pieces[1].base <- b + 200;
+    $if (operation_stream_read_pieces(t, file, (&pieces[0]) as ptr as *OperationPiece, 2, 0) != 4 || !same(b + 100, "he" as ptr, 2) || !same(b + 200, "ll" as ptr, 2)) { $ret 16; }
+    $if (operation_file_position_set(t, file, 0, 0) != 0 || operation_stream_read_pieces(t, file, (&pieces[0]) as ptr as *OperationPiece, 2, OPERATION_AT_POSITION) != 4) { $ret 17; }
+    $if (operation_file_data_flush(t, file, false) != 0 || operation_file_data_flush(t, file, true) != 0) { $ret 18; }
+    }
+    $ret 0;
+}
+$fn: names(&Operations t, int64 folder, int64 file) -> int64 {
+    $unsafe {
+    $var: ptr b <- (&room[0]) as ptr;
+    $if (!facts_of(t, folder, "one" as ptr) || facts.size != 19 || (facts.mode & 0x1FF) != 0x180 || facts.links != 1) { $ret 20; }
+    $var: Arr[OperationTime:2] times;
+    times[0].seconds <- 1000000;
+    times[0].nanoseconds <- 0;
+    times[1].seconds <- 2000000;
+    times[1].nanoseconds <- 5;
+    $if (operation_file_times_set(t, folder, "one" as ptr, (&times[0]) as ptr as *OperationTime, 0) != 0) { $ret 21; }
+    $if (!facts_of(t, folder, "one" as ptr) || facts.accessed.seconds != 1000000 || facts.modified.seconds != 2000000 || facts.modified.nanoseconds != 5) { $ret 22; }
+    $if (operation_file_length_set(t, file, 4) != 0 || !facts_of(t, folder, "one" as ptr) || facts.size != 4) { $ret 23; }
+    $if (operation_file_rename(t, folder, "one" as ptr, folder, "two" as ptr, 0) != 0 || facts_of(t, folder, "one" as ptr)) { $ret 24; }
+    $var: int64 other <- operation_file_open(t, folder, "one" as ptr, OPEN_NEW, 0x180);
+    $if (other < 0 || operation_handle_close(t, other) != 0) { $ret 25; }
+    # not to replace what is there
+    $if (operation_file_rename(t, folder, "one" as ptr, folder, "two" as ptr, 1) != -17 || operation_file_remove(t, folder, "one" as ptr) != 0) { $ret 26; }
+    $if (operation_file_hard_link_create(t, folder, "two" as ptr, folder, "three" as ptr, 0) != 0 || !facts_of(t, folder, "three" as ptr) || facts.links != 2) { $ret 27; }
+    $if (operation_symbolic_link_create(t, "two" as ptr, folder, "pointer" as ptr) != 0) { $ret 28; }
+    $if (operation_symbolic_link_read(t, folder, "pointer" as ptr, b, 64) != 3 || !same(b, "two" as ptr, 3)) { $ret 29; }
+    $if (operation_directory_create(t, folder, "inner" as ptr, 0x1C0) != 0 || operation_directory_entries_read(t, folder, b, 4096) <= 0) { $ret 30; }
+    $if (operation_directory_remove(t, folder, "inner" as ptr) != 0 || operation_directory_remove(t, folder, "inner" as ptr) != -2) { $ret 31; }
+    $if (operation_access_right_check(t, folder, "two" as ptr, 4, 0) != 0 || operation_access_right_check(t, folder, "two" as ptr, 4, 0x200) != 0 || operation_access_right_check(t, folder, "absent" as ptr, 0, 0) != -2) { $ret 32; }
+    $if (operation_access_rule_change(t, RULE_MODE, folder, "two" as ptr, 0x100, 0, 0) != 0 || !facts_of(t, folder, "two" as ptr) || (facts.mode & 0x1FF) != 0x100) { $ret 33; }
+    $if (operation_access_rule_change(t, RULE_MODE, folder, "two" as ptr, 0x180, 0, NO_FOLLOW) != 0 || !facts_of(t, folder, "two" as ptr) || (facts.mode & 0x1FF) != 0x180) { $ret 34; }
+    # both kept
+    $if (operation_access_rule_change(t, RULE_OWNER, folder, "two" as ptr, 0xFFFFFFFF, 0xFFFFFFFF, 0) != 0) { $ret 35; }
+    $if (operation_volume_information_query(t, folder, (&volume) as ptr) != 0 || volume.block_size <= 0 || volume.name_length <= 0) { $ret 36; }
+    $if (operation_storage_flush_all(t, folder) != 0) { $ret 37; }
+    }
+    $ret 0;
+}
+$fn: handles(&Operations t, int64 folder, int64 file) -> int64 {
+    $unsafe {
+    $var: ptr b <- (&room[0]) as ptr;
+    $var: int64 second <- operation_file_open(t, folder, "two" as ptr, 0, 0);
+    $if (second < 0) { $ret 40; }
+    $if (operation_file_lock_control(t, file, 2) != 0 || operation_file_lock_control(t, second, 6) != -11 || operation_file_lock_control(t, file, 8) != 0 || operation_file_lock_control(t, second, 6) != 0) { $ret 41; }
+    $if (operation_handle_close(t, second) != 0 || operation_handle_close(t, second) != -9) { $ret 42; }
+    $if (operation_handle_property_control(t, file, 2, 1) != 0 || operation_handle_property_control(t, file, 1, 0) != 1) { $ret 43; }
+    $var: int64 copy <- operation_handle_duplicate(t, file, -1, 0);
+    $if (copy < 0 || operation_handle_close(t, copy) != 0) { $ret 44; }
+    $if (operation_handle_duplicate(t, file, 100, 0) != 100 || operation_handle_close(t, 100) != 0) { $ret 45; }
+    $if (operation_handle_duplicate(t, file, 101, 0x80000) != 101 || operation_handle_property_control(t, 101, 1, 0) != 1 || operation_handle_close(t, 101) != 0) { $ret 46; }
+    $var: Arr[int32:2] ends;
+    $if (operation_byte_pipe_create(t, (&ends[0]) as ptr as *int32, 0) != 0) { $ret 47; }
+    $if (operation_stream_write(t, ends[1] as int64, "abc" as ptr, 3, OPERATION_AT_POSITION) != 3) { $ret 48; }
+    $var: int32 waiting <- 0;
+    $if (operation_device_request(t, ends[0] as int64, 0x541B, (&waiting) as ptr as uint64) != 0 || waiting != 3) { $ret 49; }
+    $if (operation_stream_read(t, ends[0] as int64, b, 8, OPERATION_AT_POSITION) != 3 || !same(b, "abc" as ptr, 3)) { $ret 50; }
+    $if (operation_handle_close(t, ends[0] as int64) != 0 || operation_handle_close(t, ends[1] as int64) != 0) { $ret 51; }
+    $var: int64 queue <- operation_file_change_watch(t, WATCH_QUEUE_CREATE, 0, 0 as ptr, 0x800);
+    $if (queue < 0) { $ret 52; }
+    $var: int64 watch <- operation_file_change_watch(t, WATCH_PATH_ADD, queue, "operations_folder" as ptr, 0x100);
+    $if (watch < 0) { $ret 53; }
+    $var: int64 made <- operation_file_open(t, folder, "seen" as ptr, OPEN_NEW, 0x180);
+    $if (made < 0 || operation_handle_close(t, made) != 0) { $ret 54; }
+    $if (operation_stream_read(t, queue, b, 4096, OPERATION_AT_POSITION) < 16 || load_u32(b) as int64 != watch) { $ret 55; }
+    $if (operation_file_change_watch(t, WATCH_PATH_REMOVE, queue, 0 as ptr, watch as uint64) != 0 || operation_handle_close(t, queue) != 0) { $ret 56; }
+    }
+    $ret 0;
+}
+# removes what a run may have left; the answers do not matter
+$fn: sweep(&Operations t) -> void {
+    $var: int64 folder <- operation_file_open(t, operation_current_directory(t), "operations_folder" as ptr, OPEN_FOLDER, 0);
+    $if (folder < 0) { $ret; }
+    operation_file_remove(t, folder, "one" as ptr);
+    operation_file_remove(t, folder, "two" as ptr);
+    operation_file_remove(t, folder, "three" as ptr);
+    operation_file_remove(t, folder, "pointer" as ptr);
+    operation_file_remove(t, folder, "seen" as ptr);
+    operation_directory_remove(t, folder, "inner" as ptr);
+    operation_handle_close(t, folder);
+    operation_directory_remove(t, operation_current_directory(t), "operations_folder" as ptr);
+}
+$fn: work(&Operations t) -> int64 {
+    $var: int64 here <- operation_current_directory(t);
+    $if (operation_directory_create(t, here, "operations_folder" as ptr, 0x1C0) != 0) { $ret 1; }
+    $var: int64 folder <- operation_file_open(t, here, "operations_folder" as ptr, OPEN_FOLDER, 0);
+    $if (folder < 0) { $ret 2; }
+    $var: int64 file <- operation_file_open(t, folder, "one" as ptr, OPEN_NEW, 0x180);
+    $if (file < 0) { $ret 3; }
+    $var: int64 r <- transfers(t, file);
+    $if (r == 0) { r <- names(t, folder, file); }
+    $if (r == 0) { r <- handles(t, folder, file); }
+    operation_handle_close(t, file);
+    operation_handle_close(t, folder);
+    $ret r;
+}
+$fn: main() -> int64 {
+    $var: Operations table;
+    guarded_operations_start(&mut table);
+    sweep(&table);
+    $var: int64 r <- work(&table);
+    sweep(&table);
+    $if (r == 0 && atomic_load(&forbidden_requests, MemoryOrder::SeqCst) != 0) { r <- 99; }
+    $ret r;
+}

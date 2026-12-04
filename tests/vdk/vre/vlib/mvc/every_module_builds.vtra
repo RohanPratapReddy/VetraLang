@@ -122,6 +122,14 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     facade("kernel/files.vtra", FOR_KERNEL | FOR_FIRMWARE | FOR_USER);
     facade("kernel/processes.vtra", FOR_KERNEL | FOR_FIRMWARE | FOR_USER);
     facade("services/vpi.vtra", FOR_KERNEL | FOR_FIRMWARE | FOR_USER);
+    facade("operations/vpi.vtra", FOR_KERNEL | FOR_FIRMWARE | FOR_USER);
+    # the trap of a Linux program: user programs of the three targets, nowhere else
+    one("operations/linux_trap.vtra", "--profile=user", "--target=x86_64", true);
+    one("operations/linux_trap.vtra", "--profile=user", "--target=arm64", true);
+    one("operations/linux_trap.vtra", "--profile=user", "--target=riscv64", true);
+    one("operations/linux_trap.vtra", "--profile=kernel", "--target=x86_64", false);
+    one("operations/linux_threads.vtra", "--profile=user", "--target=x86_64", true);
+    one("operations/linux_threads.vtra", "--profile=user", "--target=arm64", false);
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

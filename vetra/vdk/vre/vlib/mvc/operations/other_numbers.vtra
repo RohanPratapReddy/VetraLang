@@ -1,0 +1,218 @@
+$lang: 6;
+# mvc toolkit, operations: numbers of other kernels. NEVER RUN: no program built with these has run on these kernels. The numbers were taken
+# from the call lists of each kernel (their syscalls master files, as collected on the build host), and only where the signature in the list
+# takes the arguments the operations lay out; every other call stays without a number and its operation answers "not supported". Left out in
+# particular: forms with a padding argument (NetBSD positions and offsets, mapping), a different return convention (process creation, one
+# handle pipes, reading a priority, the timed sleep of FreeBSD and NetBSD, which from general knowledge answers its error as a positive
+# result), different arguments (restart, settings, tracing of the kernel, semaphore control, paging space) and records much longer than
+# those of Linux (mounted file systems). Flags, commands, requests, clocks and records are the kernel's own.
+# These kernels report an error by the carry flag with a positive number: the trap of the program has to answer its negative. macOS and
+# OpenBSD support the system library, not the raw call; on x86_64 a macOS trap adds the class 0x2000000 to the number. The handle of the
+# working folder and the flag that removes a folder are from general knowledge of these kernels, not from the lists.
+# Windows service numbers change between builds: there is no table for it. A program starts an empty table and replaces the jobs it needs.
+# For every profile.
+$import: operation_table;
+
+$fn: other_values(&mut Operations t, int64 current_directory, uint64 remove_directory_flag) -> void {
+    $var: int64 call <- 0;
+    $while (call < OPERATION_CALLS) {
+        t.number[call] <- OPERATION_NO_NUMBER;
+        call += 1;
+    }
+    t.current_directory <- current_directory;
+    t.remove_directory_flag <- remove_directory_flag;
+}
+# what the BSD kernels and macOS number alike
+$fn: shared_numbers(&mut Operations t) -> void {
+    t.number[CALL_CLOSE] <- 6;
+    t.number[CALL_READ] <- 3;
+    t.number[CALL_WRITE] <- 4;
+    t.number[CALL_READ_PIECES] <- 120;
+    t.number[CALL_WRITE_PIECES] <- 121;
+    t.number[CALL_FLUSH] <- 95;
+    t.number[CALL_FLUSH_ALL] <- 36;
+    t.number[CALL_FILE_LOCK] <- 131;
+    t.number[CALL_HANDLE_CONTROL] <- 92;
+    t.number[CALL_DEVICE_REQUEST] <- 54;
+    t.number[CALL_DUPLICATE] <- 41;
+    t.number[CALL_DUPLICATE_ONTO] <- 90;
+    t.number[CALL_UNMAP] <- 73;
+    t.number[CALL_PROTECT] <- 74;
+    t.number[CALL_LOCK_PAGES] <- 203;
+    t.number[CALL_UNLOCK_PAGES] <- 204;
+    t.number[CALL_ADVISE] <- 75;
+    t.number[CALL_EXECUTE] <- 59;
+    t.number[CALL_PROCESS_EXIT] <- 1;
+    t.number[CALL_PROCESS_ID] <- 20;
+    t.number[CALL_PARENT_ID] <- 39;
+    t.number[CALL_PRIORITY_SET] <- 96;
+    t.number[CALL_GROUP_SET] <- 82;
+    t.number[CALL_SESSION_CREATE] <- 147;
+    t.number[CALL_TRACE_PROCESS] <- 26;
+    t.number[CALL_USER_ID] <- 24;
+    t.number[CALL_EFFECTIVE_USER_ID] <- 25;
+    t.number[CALL_GROUP_ID] <- 47;
+    t.number[CALL_EFFECTIVE_GROUP_ID] <- 43;
+    t.number[CALL_USER_SET] <- 23;
+    t.number[CALL_GROUP_ID_SET] <- 181;
+}
+# the six calls on files named under a folder handle, in the order open, remove, rename, link, symbolic link, read link
+$fn: folder_numbers(&mut Operations t, int64 open, int64 remove, int64 rename, int64 link, int64 symbolic, int64 read) -> void {
+    t.number[CALL_OPEN_AT] <- open;
+    t.number[CALL_REMOVE_AT] <- remove;
+    t.number[CALL_RENAME_AT] <- rename;
+    t.number[CALL_LINK_AT] <- link;
+    t.number[CALL_SYMBOLIC_LINK_AT] <- symbolic;
+    t.number[CALL_LINK_READ_AT] <- read;
+}
+# the folder call and the three on rights; the forms with and without flags are one call here
+$fn: right_numbers(&mut Operations t, int64 folder, int64 access, int64 mode, int64 owner) -> void {
+    t.number[CALL_DIRECTORY_CREATE_AT] <- folder;
+    t.number[CALL_ACCESS_AT] <- access;
+    t.number[CALL_ACCESS_AT_FLAGS] <- access;
+    t.number[CALL_MODE_AT] <- mode;
+    t.number[CALL_MODE_AT_FLAGS] <- mode;
+    t.number[CALL_OWNER_AT] <- owner;
+}
+$fn: shared_memory_numbers(&mut Operations t, int64 create, int64 attach, int64 detach, int64 control) -> void {
+    t.number[CALL_SHARED_CREATE] <- create;
+    t.number[CALL_SHARED_ATTACH] <- attach;
+    t.number[CALL_SHARED_DETACH] <- detach;
+    t.number[CALL_SHARED_CONTROL] <- control;
+}
+$fn: message_numbers(&mut Operations t, int64 create, int64 send, int64 receive, int64 control) -> void {
+    t.number[CALL_QUEUE_CREATE] <- create;
+    t.number[CALL_QUEUE_SEND] <- send;
+    t.number[CALL_QUEUE_RECEIVE] <- receive;
+    t.number[CALL_QUEUE_CONTROL] <- control;
+}
+$fn: freebsd_numbers(&mut Operations t) -> void {
+    other_values(&mut *t, -100, 0x800);
+    shared_numbers(&mut *t);
+    folder_numbers(&mut *t, 499, 503, 501, 495, 502, 500);
+    right_numbers(&mut *t, 496, 489, 490, 491);
+    shared_memory_numbers(&mut *t, 231, 228, 230, 512);
+    message_numbers(&mut *t, 225, 226, 227, 511);
+    t.number[CALL_READ_AT] <- 475;
+    t.number[CALL_WRITE_AT] <- 476;
+    t.number[CALL_READ_PIECES_AT] <- 289;
+    t.number[CALL_WRITE_PIECES_AT] <- 290;
+    t.number[CALL_POSITION] <- 478;
+    t.number[CALL_FILE_TIMES] <- 547;
+    t.number[CALL_FILE_LENGTH] <- 480;
+    t.number[CALL_DIRECTORY_ENTRIES] <- 554;
+    t.number[CALL_FLUSH_DATA] <- 550;
+    t.number[CALL_PIPE] <- 542;
+    t.number[CALL_MAP] <- 477;
+    t.number[CALL_LOCK_ALL] <- 324;
+    t.number[CALL_UNLOCK_ALL] <- 325;
+    t.number[CALL_MAPPED_FLUSH] <- 65;
+    t.number[CALL_PROCESS_SIGNAL] <- 37;
+    t.number[CALL_CHILD_WAIT] <- 7;
+    t.number[CALL_USAGE] <- 117;
+    t.number[CALL_GROUP_GET] <- 207;
+    t.number[CALL_YIELD] <- 331;
+    t.number[CALL_SEMAPHORE_CREATE] <- 221;
+    t.number[CALL_SEMAPHORE_CHANGE] <- 222;
+    t.number[CALL_POLL] <- 545;
+    t.number[CALL_CLOCK_READ] <- 232;
+    t.number[CALL_CLOCK_SET] <- 233;
+    t.number[CALL_GROUP_LIST] <- 595;
+    t.number[CALL_GROUP_LIST_SET] <- 596;
+    t.number[CALL_USER_ALL_SET] <- 311;
+    t.number[CALL_GROUP_ALL_SET] <- 312;
+}
+$fn: netbsd_numbers(&mut Operations t) -> void {
+    other_values(&mut *t, -100, 0x800);
+    shared_numbers(&mut *t);
+    folder_numbers(&mut *t, 468, 471, 458, 457, 470, 469);
+    right_numbers(&mut *t, 461, 462, 463, 464);
+    shared_memory_numbers(&mut *t, 231, 228, 230, 443);
+    message_numbers(&mut *t, 225, 226, 227, 444);
+    t.number[CALL_FILE_TIMES] <- 467;
+    t.number[CALL_DIRECTORY_ENTRIES] <- 390;
+    t.number[CALL_FLUSH_DATA] <- 241;
+    t.number[CALL_DUPLICATE_ONTO_FLAGS] <- 505;
+    t.number[CALL_PIPE] <- 453;
+    t.number[CALL_LOCK_ALL] <- 242;
+    t.number[CALL_UNLOCK_ALL] <- 243;
+    t.number[CALL_MAPPED_FLUSH] <- 277;
+    t.number[CALL_PROCESS_SIGNAL] <- 37;
+    t.number[CALL_CHILD_WAIT] <- 449;
+    t.number[CALL_USAGE] <- 445;
+    t.number[CALL_GROUP_GET] <- 207;
+    t.number[CALL_THREAD_ID] <- 311;
+    t.number[CALL_YIELD] <- 350;
+    t.number[CALL_SEMAPHORE_CREATE] <- 221;
+    t.number[CALL_SEMAPHORE_CHANGE] <- 222;
+    t.number[CALL_POLL] <- 437;
+    t.number[CALL_CLOCK_READ] <- 427;
+    t.number[CALL_CLOCK_SET] <- 428;
+    t.number[CALL_GROUP_LIST] <- 79;
+    t.number[CALL_GROUP_LIST_SET] <- 80;
+}
+$fn: openbsd_numbers(&mut Operations t) -> void {
+    other_values(&mut *t, -100, 0x08);
+    shared_numbers(&mut *t);
+    folder_numbers(&mut *t, 321, 325, 323, 317, 324, 322);
+    right_numbers(&mut *t, 318, 313, 314, 315);
+    shared_memory_numbers(&mut *t, 289, 228, 230, 296);
+    message_numbers(&mut *t, 225, 226, 227, 297);
+    t.number[CALL_READ_AT] <- 169;
+    t.number[CALL_WRITE_AT] <- 170;
+    t.number[CALL_READ_PIECES_AT] <- 171;
+    t.number[CALL_WRITE_PIECES_AT] <- 172;
+    t.number[CALL_POSITION] <- 166;
+    t.number[CALL_FILE_TIMES] <- 84;
+    t.number[CALL_FILE_LENGTH] <- 168;
+    t.number[CALL_DIRECTORY_ENTRIES] <- 99;
+    t.number[CALL_DUPLICATE_ONTO_FLAGS] <- 102;
+    t.number[CALL_PIPE] <- 101;
+    t.number[CALL_MAP] <- 49;
+    t.number[CALL_LOCK_ALL] <- 271;
+    t.number[CALL_UNLOCK_ALL] <- 272;
+    t.number[CALL_MAPPED_FLUSH] <- 256;
+    t.number[CALL_PROCESS_SIGNAL] <- 122;
+    t.number[CALL_CHILD_WAIT] <- 11;
+    t.number[CALL_USAGE] <- 19;
+    t.number[CALL_GROUP_GET] <- 207;
+    t.number[CALL_THREAD_ID] <- 299;
+    t.number[CALL_YIELD] <- 298;
+    t.number[CALL_SEMAPHORE_CREATE] <- 221;
+    t.number[CALL_SEMAPHORE_CHANGE] <- 290;
+    t.number[CALL_POLL] <- 109;
+    t.number[CALL_CLOCK_READ] <- 87;
+    t.number[CALL_CLOCK_SET] <- 88;
+    t.number[CALL_GROUP_LIST] <- 79;
+    t.number[CALL_GROUP_LIST_SET] <- 80;
+    t.number[CALL_USER_ALL_SET] <- 282;
+    t.number[CALL_GROUP_ALL_SET] <- 284;
+}
+# the BSD calls of macOS, without the class that the x86_64 trap adds
+$fn: macos_numbers(&mut Operations t) -> void {
+    other_values(&mut *t, -2, 0x80);
+    shared_numbers(&mut *t);
+    folder_numbers(&mut *t, 463, 472, 465, 471, 474, 473);
+    right_numbers(&mut *t, 475, 466, 467, 468);
+    shared_memory_numbers(&mut *t, 265, 262, 264, 263);
+    message_numbers(&mut *t, 259, 260, 261, 258);
+    t.number[CALL_READ_AT] <- 153;
+    t.number[CALL_WRITE_AT] <- 154;
+    t.number[CALL_READ_PIECES_AT] <- 540;
+    t.number[CALL_WRITE_PIECES_AT] <- 541;
+    t.number[CALL_POSITION] <- 199;
+    t.number[CALL_FILE_LENGTH] <- 201;
+    t.number[CALL_FLUSH_DATA] <- 187;
+    t.number[CALL_MAP] <- 197;
+    # unlocking all takes an argument here that the others do not have: left without a number
+    t.number[CALL_LOCK_ALL] <- 324;
+    t.number[CALL_MAPPED_FLUSH] <- 65;
+    t.number[CALL_CHILD_WAIT] <- 7;
+    t.number[CALL_USAGE] <- 117;
+    t.number[CALL_GROUP_GET] <- 151;
+    t.number[CALL_THREAD_ID] <- 372;
+    t.number[CALL_SEMAPHORE_CREATE] <- 255;
+    t.number[CALL_SEMAPHORE_CHANGE] <- 256;
+    t.number[CALL_GROUP_LIST] <- 79;
+    t.number[CALL_GROUP_LIST_SET] <- 80;
+}

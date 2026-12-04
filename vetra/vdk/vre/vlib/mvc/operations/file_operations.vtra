@@ -1,0 +1,155 @@
+$lang: 6;
+# mvc toolkit, operations: files and byte streams. Argument orders are those of Linux, in the form with a folder handle where there is one;
+# operations_start and the number tables of other kernels set the values that differ. Flags, modes, commands and records are the kernel's own
+# and pass through unchanged. Buffers belong to the caller. See operation_table for results. For every profile.
+$import: operation_table;
+$import: operation_records;
+
+# the folder handle that stands for the working folder
+$fn: operation_current_directory(&Operations t) -> int64 { $ret t.current_directory; }
+
+# open or create a file: the new handle
+$fn: operation_file_open(&Operations t, int64 directory, ptr path, uint64 flags, uint64 mode) -> int64 {
+    $ret operation_perform(t, JOB_FILE_OPEN, CALL_OPEN_AT, directory as uint64, path as uint64, flags, mode, 0, 0);
+}
+$fn: operation_handle_close(&Operations t, int64 handle) -> int64 {
+    $ret operation_perform(t, JOB_HANDLE_CLOSE, CALL_CLOSE, handle as uint64, 0, 0, 0, 0, 0);
+}
+# the bytes read, 0 at the end; offset is OPERATION_AT_POSITION or a place in the file
+$fn: operation_stream_read(&Operations t, int64 handle, ptr buffer, uint64 length, int64 offset) -> int64 {
+    $if (offset < OPERATION_AT_POSITION) { $ret OPERATION_BAD_ARGUMENT; }
+    $if (offset == OPERATION_AT_POSITION) { $ret operation_perform(t, JOB_STREAM_READ, CALL_READ, handle as uint64, buffer as uint64, length, 0, 0, 0); }
+    $ret operation_perform(t, JOB_STREAM_READ, CALL_READ_AT, handle as uint64, buffer as uint64, length, offset as uint64, 0, 0);
+}
+$fn: operation_stream_read_pieces(&Operations t, int64 handle, *OperationPiece pieces, uint64 count, int64 offset) -> int64 {
+    $if (offset < OPERATION_AT_POSITION) { $ret OPERATION_BAD_ARGUMENT; }
+    $if (offset == OPERATION_AT_POSITION) { $ret operation_perform(t, JOB_STREAM_READ, CALL_READ_PIECES, handle as uint64, pieces as ptr as uint64, count, 0, 0, 0); }
+    $ret operation_perform(t, JOB_STREAM_READ, CALL_READ_PIECES_AT, handle as uint64, pieces as ptr as uint64, count, offset as uint64, 0, 0);
+}
+# the bytes written, which may be fewer than asked
+$fn: operation_stream_write(&Operations t, int64 handle, ptr buffer, uint64 length, int64 offset) -> int64 {
+    $if (offset < OPERATION_AT_POSITION) { $ret OPERATION_BAD_ARGUMENT; }
+    $if (offset == OPERATION_AT_POSITION) { $ret operation_perform(t, JOB_STREAM_WRITE, CALL_WRITE, handle as uint64, buffer as uint64, length, 0, 0, 0); }
+    $ret operation_perform(t, JOB_STREAM_WRITE, CALL_WRITE_AT, handle as uint64, buffer as uint64, length, offset as uint64, 0, 0);
+}
+$fn: operation_stream_write_pieces(&Operations t, int64 handle, *OperationPiece pieces, uint64 count, int64 offset) -> int64 {
+    $if (offset < OPERATION_AT_POSITION) { $ret OPERATION_BAD_ARGUMENT; }
+    $if (offset == OPERATION_AT_POSITION) { $ret operation_perform(t, JOB_STREAM_WRITE, CALL_WRITE_PIECES, handle as uint64, pieces as ptr as uint64, count, 0, 0, 0); }
+    $ret operation_perform(t, JOB_STREAM_WRITE, CALL_WRITE_PIECES_AT, handle as uint64, pieces as ptr as uint64, count, offset as uint64, 0, 0);
+}
+# from: 0 the start, 1 the position, 2 the end. The new position
+$fn: operation_file_position_set(&Operations t, int64 handle, int64 offset, int64 from) -> int64 {
+    $ret operation_perform(t, JOB_FILE_POSITION_SET, CALL_POSITION, handle as uint64, offset as uint64, from as uint64, 0, 0, 0);
+}
+# fills record (OperationFileFacts on Linux). With an empty path and the flag 0x1000 the facts of the handle given as directory
+$fn: operation_file_information_query(&Operations t, int64 directory, ptr path, uint64 flags, uint64 mask, ptr record) -> int64 {
+    $ret operation_perform(t, JOB_FILE_INFORMATION_QUERY, CALL_FILE_FACTS, directory as uint64, path as uint64, flags, mask, record as uint64, 0);
+}
+# times: the time of access and the time of change of content, or the null pointer for now
+$fn: operation_file_times_set(&Operations t, int64 directory, ptr path, *OperationTime times, uint64 flags) -> int64 {
+    $ret operation_perform(t, JOB_FILE_TIMES_SET, CALL_FILE_TIMES, directory as uint64, path as uint64, times as ptr as uint64, flags, 0, 0);
+}
+$fn: operation_file_length_set(&Operations t, int64 handle, uint64 length) -> int64 {
+    $ret operation_perform(t, JOB_FILE_LENGTH_SET, CALL_FILE_LENGTH, handle as uint64, length, 0, 0, 0, 0);
+}
+$fn: operation_file_remove(&Operations t, int64 directory, ptr path) -> int64 {
+    $ret operation_perform(t, JOB_FILE_REMOVE, CALL_REMOVE_AT, directory as uint64, path as uint64, 0, 0, 0, 0);
+}
+# flags 0 replaces what has the new name; other flags need a kernel that knows them
+$fn: operation_file_rename(&Operations t, int64 from_directory, ptr from, int64 to_directory, ptr to, uint64 flags) -> int64 {
+    $var: int64 call <- CALL_RENAME_AT_FLAGS;
+    $if (flags == 0 && operations_number(t, CALL_RENAME_AT) >= 0) { call <- CALL_RENAME_AT; }
+    $ret operation_perform(t, JOB_FILE_RENAME, call, from_directory as uint64, from as uint64, to_directory as uint64, to as uint64, flags, 0);
+}
+$fn: operation_file_hard_link_create(&Operations t, int64 from_directory, ptr from, int64 to_directory, ptr to, uint64 flags) -> int64 {
+    $ret operation_perform(t, JOB_FILE_HARD_LINK_CREATE, CALL_LINK_AT, from_directory as uint64, from as uint64, to_directory as uint64, to as uint64, flags, 0);
+}
+# a link at path (under directory) that names target
+$fn: operation_symbolic_link_create(&Operations t, ptr target, int64 directory, ptr path) -> int64 {
+    $ret operation_perform(t, JOB_SYMBOLIC_LINK_CREATE, CALL_SYMBOLIC_LINK_AT, target as uint64, directory as uint64, path as uint64, 0, 0, 0);
+}
+# the bytes of the named path put into buffer, without a zero byte; a result equal to length means it may be cut
+$fn: operation_symbolic_link_read(&Operations t, int64 directory, ptr path, ptr buffer, uint64 length) -> int64 {
+    $ret operation_perform(t, JOB_SYMBOLIC_LINK_READ, CALL_LINK_READ_AT, directory as uint64, path as uint64, buffer as uint64, length, 0, 0);
+}
+$fn: operation_directory_create(&Operations t, int64 directory, ptr path, uint64 mode) -> int64 {
+    $ret operation_perform(t, JOB_DIRECTORY_CREATE, CALL_DIRECTORY_CREATE_AT, directory as uint64, path as uint64, mode, 0, 0, 0);
+}
+$fn: operation_directory_remove(&Operations t, int64 directory, ptr path) -> int64 {
+    $ret operation_perform(t, JOB_DIRECTORY_REMOVE, CALL_REMOVE_AT, directory as uint64, path as uint64, t.remove_directory_flag, 0, 0, 0);
+}
+# the bytes of the kernel's entry records put into buffer, 0 at the end. The fourth argument is null (getdirentries of FreeBSD takes it)
+$fn: operation_directory_entries_read(&Operations t, int64 handle, ptr buffer, uint64 length) -> int64 {
+    $ret operation_perform(t, JOB_DIRECTORY_ENTRIES_READ, CALL_DIRECTORY_ENTRIES, handle as uint64, buffer as uint64, length, 0, 0, 0);
+}
+# data_only leaves out the facts of the file that are not needed to read it back
+$fn: operation_file_data_flush(&Operations t, int64 handle, bool data_only) -> int64 {
+    $var: int64 call <- CALL_FLUSH;
+    $if (data_only) { call <- CALL_FLUSH_DATA; }
+    $ret operation_perform(t, JOB_FILE_DATA_FLUSH, call, handle as uint64, 0, 0, 0, 0, 0);
+}
+# the file system that holds handle, or with a negative handle every file system
+$fn: operation_storage_flush_all(&Operations t, int64 handle) -> int64 {
+    $if (handle < 0) { $ret operation_perform(t, JOB_STORAGE_FLUSH_ALL, CALL_FLUSH_ALL, 0, 0, 0, 0, 0, 0); }
+    $ret operation_perform(t, JOB_STORAGE_FLUSH_ALL, CALL_FLUSH_VOLUME, handle as uint64, 0, 0, 0, 0, 0);
+}
+# a lock of the whole file: how is 1 shared, 2 exclusive, 8 release, with 4 added not to wait. Ranges are commands of
+# operation_handle_property_control
+$fn: operation_file_lock_control(&Operations t, int64 handle, uint64 how) -> int64 {
+    $ret operation_perform(t, JOB_FILE_LOCK_CONTROL, CALL_FILE_LOCK, handle as uint64, how, 0, 0, 0, 0);
+}
+$fn: operation_handle_property_control(&Operations t, int64 handle, uint64 command, uint64 argument) -> int64 {
+    $ret operation_perform(t, JOB_HANDLE_PROPERTY_CONTROL, CALL_HANDLE_CONTROL, handle as uint64, command, argument, 0, 0, 0);
+}
+$fn: operation_device_request(&Operations t, int64 handle, uint64 request, uint64 argument) -> int64 {
+    $ret operation_perform(t, JOB_DEVICE_REQUEST, CALL_DEVICE_REQUEST, handle as uint64, request, argument, 0, 0, 0);
+}
+# a second handle to the same object. wanted -1: the lowest free one (flags 0); otherwise that number, which is closed first when in use
+$fn: operation_handle_duplicate(&Operations t, int64 handle, int64 wanted, uint64 flags) -> int64 {
+    $if (wanted < -1 || (wanted == -1 && flags != 0)) { $ret OPERATION_BAD_ARGUMENT; }
+    $if (wanted == -1) { $ret operation_perform(t, JOB_HANDLE_DUPLICATE, CALL_DUPLICATE, handle as uint64, 0, 0, 0, 0, 0); }
+    $var: int64 call <- CALL_DUPLICATE_ONTO_FLAGS;
+    $if (flags == 0 && operations_number(t, CALL_DUPLICATE_ONTO) >= 0) { call <- CALL_DUPLICATE_ONTO; }
+    $ret operation_perform(t, JOB_HANDLE_DUPLICATE, call, handle as uint64, wanted as uint64, flags, 0, 0, 0);
+}
+# ends takes the reading and the writing handle
+$fn: operation_byte_pipe_create(&Operations t, *int32 ends, uint64 flags) -> int64 {
+    $ret operation_perform(t, JOB_BYTE_PIPE_CREATE, CALL_PIPE, ends as ptr as uint64, flags, 0, 0, 0, 0);
+}
+# fills record (OperationVolumeFacts on Linux) for the file system that holds handle
+$fn: operation_volume_information_query(&Operations t, int64 handle, ptr record) -> int64 {
+    $ret operation_perform(t, JOB_VOLUME_INFORMATION_QUERY, CALL_VOLUME_FACTS, handle as uint64, record as uint64, 0, 0, 0, 0);
+}
+# needs rights; command, device path, identifier and record are those of the kernel's quota call
+$fn: operation_storage_quota_control(&Operations t, uint64 command, ptr device, uint64 identifier, ptr record) -> int64 {
+    $ret operation_perform(t, JOB_STORAGE_QUOTA_CONTROL, CALL_QUOTA, command, device as uint64, identifier, record as uint64, 0, 0);
+}
+$const: int64 WATCH_QUEUE_CREATE <- 0;
+$const: int64 WATCH_PATH_ADD <- 1;
+$const: int64 WATCH_PATH_REMOVE <- 2;
+# create: a queue of changes (value: flags), its handle. add: watch path for the changes in the mask value, a watch number. remove: value is
+# that number. The changes are read from the handle as the kernel's records
+$fn: operation_file_change_watch(&Operations t, int64 action, int64 handle, ptr path, uint64 value) -> int64 {
+    $if (action == WATCH_QUEUE_CREATE) { $ret operation_perform(t, JOB_FILE_CHANGE_WATCH, CALL_WATCH_START, value, 0, 0, 0, 0, 0); }
+    $if (action == WATCH_PATH_ADD) { $ret operation_perform(t, JOB_FILE_CHANGE_WATCH, CALL_WATCH_ADD, handle as uint64, path as uint64, value, 0, 0, 0); }
+    $if (action == WATCH_PATH_REMOVE) { $ret operation_perform(t, JOB_FILE_CHANGE_WATCH, CALL_WATCH_REMOVE, handle as uint64, value, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}
+# 0 when the access in mode (4 read, 2 write, 1 execute, 0 existence) would be allowed
+$fn: operation_access_right_check(&Operations t, int64 directory, ptr path, uint64 mode, uint64 flags) -> int64 {
+    $var: int64 call <- CALL_ACCESS_AT;
+    $if (flags != 0) { call <- CALL_ACCESS_AT_FLAGS; }
+    $ret operation_perform(t, JOB_ACCESS_RIGHT_CHECK, call, directory as uint64, path as uint64, mode, flags, 0, 0);
+}
+$const: int64 RULE_MODE <- 0;
+$const: int64 RULE_OWNER <- 1;
+# RULE_MODE: value is the permission bits. RULE_OWNER: value is the owner and group the group, each all ones to keep it
+$fn: operation_access_rule_change(&Operations t, int64 action, int64 directory, ptr path, uint64 value, uint64 group, uint64 flags) -> int64 {
+    $if (action == RULE_MODE) {
+        $var: int64 call <- CALL_MODE_AT;
+        $if (flags != 0) { call <- CALL_MODE_AT_FLAGS; }
+        $ret operation_perform(t, JOB_ACCESS_RULE_CHANGE, call, directory as uint64, path as uint64, value, flags, 0, 0);
+    }
+    $if (action == RULE_OWNER) { $ret operation_perform(t, JOB_ACCESS_RULE_CHANGE, CALL_OWNER_AT, directory as uint64, path as uint64, value, group, flags, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}

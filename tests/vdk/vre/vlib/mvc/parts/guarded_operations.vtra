@@ -1,0 +1,38 @@
+$lang: 6;
+# A Linux operations table for tests that make real calls: every job that restarts the machine, sets a clock, adds paging space, changes a
+# setting, an identity or a quota, or traces the kernel or a process is taken away twice, as a replacement that only counts the attempt and
+# by removing its numbers. The tests that use this file do not call those jobs at all; this is the second lock.
+$import: ../../../../../../vetra/vdk/vre/vlib/mvc/operations/vpi;
+$import: ../../../../../../vetra/vdk/vre/vlib/mvc/operations/linux_trap;
+
+$var: int64 forbidden_requests;
+
+$fn: forbidden_handler(ptr context, *SystemCall request) -> int64 {
+    atomic_fetch_add(&forbidden_requests, 1, MemoryOrder::SeqCst);
+    $ret OPERATION_NOT_SUPPORTED;
+}
+$fn: forbid_job(&mut Operations t, int64 job) -> void { operations_replace(&mut *t, job, forbidden_handler, 0 as ptr); }
+$fn: forbid_calls(&mut Operations t, int64 first, int64 last) -> void {
+    $var: int64 call <- first;
+    $while (call <= last) {
+        operations_number_set(&mut *t, call, OPERATION_NO_NUMBER);
+        call += 1;
+    }
+}
+$fn: guarded_operations_start(&mut Operations t) -> void {
+    linux_operations_start(&mut *t);
+    forbid_job(&mut *t, JOB_CLOCK_SET);
+    forbid_job(&mut *t, JOB_PAGING_SPACE_ADD);
+    forbid_job(&mut *t, JOB_SYSTEM_SETTING_CHANGE);
+    forbid_job(&mut *t, JOB_CREDENTIAL_CHANGE);
+    forbid_job(&mut *t, JOB_MACHINE_RESTART);
+    forbid_job(&mut *t, JOB_KERNEL_EVENT_TRACE);
+    forbid_job(&mut *t, JOB_STORAGE_QUOTA_CONTROL);
+    forbid_job(&mut *t, JOB_PROCESS_DEBUG_CONTROL);
+    forbid_calls(&mut *t, CALL_CLOCK_SET, CALL_CLOCK_SET);
+    forbid_calls(&mut *t, CALL_PAGING_ADD, CALL_PAGING_REMOVE);
+    forbid_calls(&mut *t, CALL_USER_SET, CALL_GROUP_ALL_SET);
+    forbid_calls(&mut *t, CALL_HOST_NAME_SET, CALL_TRACE_PROGRAM);
+    forbid_calls(&mut *t, CALL_QUOTA, CALL_QUOTA);
+    forbid_calls(&mut *t, CALL_TRACE_PROCESS, CALL_TRACE_PROCESS);
+}

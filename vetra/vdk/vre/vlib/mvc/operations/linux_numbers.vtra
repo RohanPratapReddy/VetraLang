@@ -1,0 +1,146 @@
+$lang: 6;
+# mvc toolkit, operations: the call numbers of Linux. x86_64 has its own table; ARM64 and RISC-V 64 share the generic one. Both were compared
+# with the headers of the build host (asm/unistd_64.h, asm-generic/unistd.h). Calls under the x86_64 table run on the build host as far as the
+# tests of the toolkit reach; the generic table is compiled only. A call the target does not have stays without a number, and the operations
+# take another one where there is one. For every profile.
+$import: operation_table;
+
+$fn: linux_number(&mut Operations t, bool generic, int64 call, int64 x86_64_number, int64 generic_number) -> void {
+    $if (generic) { t.number[call] <- generic_number; } $else { t.number[call] <- x86_64_number; }
+}
+$fn: linux_numbers_of_files(&mut Operations t, bool generic) -> void {
+    linux_number(&mut *t, generic, CALL_OPEN_AT, 257, 56);
+    linux_number(&mut *t, generic, CALL_CLOSE, 3, 57);
+    linux_number(&mut *t, generic, CALL_READ, 0, 63);
+    linux_number(&mut *t, generic, CALL_READ_AT, 17, 67);
+    linux_number(&mut *t, generic, CALL_READ_PIECES, 19, 65);
+    linux_number(&mut *t, generic, CALL_READ_PIECES_AT, 295, 69);
+    linux_number(&mut *t, generic, CALL_WRITE, 1, 64);
+    linux_number(&mut *t, generic, CALL_WRITE_AT, 18, 68);
+    linux_number(&mut *t, generic, CALL_WRITE_PIECES, 20, 66);
+    linux_number(&mut *t, generic, CALL_WRITE_PIECES_AT, 296, 70);
+    linux_number(&mut *t, generic, CALL_POSITION, 8, 62);
+    linux_number(&mut *t, generic, CALL_FILE_FACTS, 332, 291);
+    linux_number(&mut *t, generic, CALL_FILE_TIMES, 280, 88);
+    linux_number(&mut *t, generic, CALL_FILE_LENGTH, 77, 46);
+    linux_number(&mut *t, generic, CALL_REMOVE_AT, 263, 35);
+    # RISC-V has no renameat: the generic table leaves it out and renaming goes through renameat2
+    linux_number(&mut *t, generic, CALL_RENAME_AT, 264, OPERATION_NO_NUMBER);
+    linux_number(&mut *t, generic, CALL_RENAME_AT_FLAGS, 316, 276);
+    linux_number(&mut *t, generic, CALL_LINK_AT, 265, 37);
+    linux_number(&mut *t, generic, CALL_SYMBOLIC_LINK_AT, 266, 36);
+    linux_number(&mut *t, generic, CALL_LINK_READ_AT, 267, 78);
+    linux_number(&mut *t, generic, CALL_DIRECTORY_CREATE_AT, 258, 34);
+    linux_number(&mut *t, generic, CALL_DIRECTORY_ENTRIES, 217, 61);
+    linux_number(&mut *t, generic, CALL_FLUSH, 74, 82);
+    linux_number(&mut *t, generic, CALL_FLUSH_DATA, 75, 83);
+    linux_number(&mut *t, generic, CALL_FLUSH_ALL, 162, 81);
+    linux_number(&mut *t, generic, CALL_FLUSH_VOLUME, 306, 267);
+    linux_number(&mut *t, generic, CALL_FILE_LOCK, 73, 32);
+    linux_number(&mut *t, generic, CALL_HANDLE_CONTROL, 72, 25);
+    linux_number(&mut *t, generic, CALL_DEVICE_REQUEST, 16, 29);
+    linux_number(&mut *t, generic, CALL_DUPLICATE, 32, 23);
+    linux_number(&mut *t, generic, CALL_DUPLICATE_ONTO, 33, OPERATION_NO_NUMBER);
+    linux_number(&mut *t, generic, CALL_DUPLICATE_ONTO_FLAGS, 292, 24);
+    linux_number(&mut *t, generic, CALL_PIPE, 293, 59);
+    linux_number(&mut *t, generic, CALL_VOLUME_FACTS, 138, 44);
+    linux_number(&mut *t, generic, CALL_QUOTA, 179, 60);
+    linux_number(&mut *t, generic, CALL_WATCH_START, 294, 26);
+    linux_number(&mut *t, generic, CALL_WATCH_ADD, 254, 27);
+    linux_number(&mut *t, generic, CALL_WATCH_REMOVE, 255, 28);
+    linux_number(&mut *t, generic, CALL_ACCESS_AT, 269, 48);
+    linux_number(&mut *t, generic, CALL_ACCESS_AT_FLAGS, 439, 439);
+    linux_number(&mut *t, generic, CALL_MODE_AT, 268, 53);
+    linux_number(&mut *t, generic, CALL_MODE_AT_FLAGS, 452, 452);
+    linux_number(&mut *t, generic, CALL_OWNER_AT, 260, 54);
+}
+$fn: linux_numbers_of_memory_and_processes(&mut Operations t, bool generic) -> void {
+    linux_number(&mut *t, generic, CALL_MAP, 9, 222);
+    linux_number(&mut *t, generic, CALL_UNMAP, 11, 215);
+    linux_number(&mut *t, generic, CALL_PROTECT, 10, 226);
+    linux_number(&mut *t, generic, CALL_LOCK_PAGES, 149, 228);
+    linux_number(&mut *t, generic, CALL_LOCK_PAGES_FLAGS, 325, 284);
+    linux_number(&mut *t, generic, CALL_LOCK_ALL, 151, 230);
+    linux_number(&mut *t, generic, CALL_UNLOCK_PAGES, 150, 229);
+    linux_number(&mut *t, generic, CALL_UNLOCK_ALL, 152, 231);
+    linux_number(&mut *t, generic, CALL_MAPPED_FLUSH, 26, 227);
+    linux_number(&mut *t, generic, CALL_ADVISE, 28, 233);
+    linux_number(&mut *t, generic, CALL_SHARED_CREATE, 29, 194);
+    linux_number(&mut *t, generic, CALL_SHARED_ATTACH, 30, 196);
+    linux_number(&mut *t, generic, CALL_SHARED_DETACH, 67, 197);
+    linux_number(&mut *t, generic, CALL_SHARED_CONTROL, 31, 195);
+    linux_number(&mut *t, generic, CALL_PAGING_ADD, 167, 224);
+    linux_number(&mut *t, generic, CALL_PAGING_REMOVE, 168, 225);
+    # ARM64 and RISC-V have no fork: a process is made with clone
+    linux_number(&mut *t, generic, CALL_FORK, 57, OPERATION_NO_NUMBER);
+    linux_number(&mut *t, generic, CALL_CLONE, 56, 220);
+    linux_number(&mut *t, generic, CALL_EXECUTE, 59, 221);
+    linux_number(&mut *t, generic, CALL_PROCESS_EXIT, 231, 94);
+    linux_number(&mut *t, generic, CALL_PROCESS_SIGNAL, 62, 129);
+    linux_number(&mut *t, generic, CALL_CHILD_WAIT, 61, 260);
+    linux_number(&mut *t, generic, CALL_PROCESS_ID, 39, 172);
+    linux_number(&mut *t, generic, CALL_PARENT_ID, 110, 173);
+    linux_number(&mut *t, generic, CALL_PRIORITY_SET, 141, 140);
+    linux_number(&mut *t, generic, CALL_PRIORITY_GET, 140, 141);
+    linux_number(&mut *t, generic, CALL_LIMIT, 302, 261);
+    linux_number(&mut *t, generic, CALL_USAGE, 98, 165);
+    linux_number(&mut *t, generic, CALL_GROUP_SET, 109, 154);
+    linux_number(&mut *t, generic, CALL_GROUP_GET, 121, 155);
+    linux_number(&mut *t, generic, CALL_SESSION_CREATE, 112, 157);
+    linux_number(&mut *t, generic, CALL_TRACE_PROCESS, 101, 117);
+}
+$fn: linux_numbers_of_threads_events_and_system(&mut Operations t, bool generic) -> void {
+    linux_number(&mut *t, generic, CALL_THREAD_EXIT, 60, 93);
+    linux_number(&mut *t, generic, CALL_THREAD_ID, 186, 178);
+    linux_number(&mut *t, generic, CALL_THREAD_SIGNAL, 234, 131);
+    linux_number(&mut *t, generic, CALL_YIELD, 24, 124);
+    linux_number(&mut *t, generic, CALL_THREAD_CONTROL, 157, 167);
+    linux_number(&mut *t, generic, CALL_ADDRESS_WAIT, 202, 98);
+    linux_number(&mut *t, generic, CALL_ADDRESS_WAKE, 202, 98);
+    linux_number(&mut *t, generic, CALL_SEMAPHORE_CREATE, 64, 190);
+    linux_number(&mut *t, generic, CALL_SEMAPHORE_CHANGE, 65, 193);
+    linux_number(&mut *t, generic, CALL_SEMAPHORE_CONTROL, 66, 191);
+    linux_number(&mut *t, generic, CALL_QUEUE_CREATE, 68, 186);
+    linux_number(&mut *t, generic, CALL_QUEUE_SEND, 69, 189);
+    linux_number(&mut *t, generic, CALL_QUEUE_RECEIVE, 70, 188);
+    linux_number(&mut *t, generic, CALL_QUEUE_CONTROL, 71, 187);
+    linux_number(&mut *t, generic, CALL_POLL, 271, 73);
+    linux_number(&mut *t, generic, CALL_EVENT_CREATE, 291, 20);
+    linux_number(&mut *t, generic, CALL_EVENT_CHANGE, 233, 21);
+    linux_number(&mut *t, generic, CALL_EVENT_WAIT, 281, 22);
+    linux_number(&mut *t, generic, CALL_CLOCK_READ, 228, 113);
+    linux_number(&mut *t, generic, CALL_CLOCK_SET, 227, 112);
+    linux_number(&mut *t, generic, CALL_SLEEP, 230, 115);
+    linux_number(&mut *t, generic, CALL_TIMER_CREATE, 283, 85);
+    linux_number(&mut *t, generic, CALL_TIMER_SET, 286, 86);
+    linux_number(&mut *t, generic, CALL_TIMER_READ, 287, 87);
+    linux_number(&mut *t, generic, CALL_USER_ID, 102, 174);
+    linux_number(&mut *t, generic, CALL_EFFECTIVE_USER_ID, 107, 175);
+    linux_number(&mut *t, generic, CALL_GROUP_ID, 104, 176);
+    linux_number(&mut *t, generic, CALL_EFFECTIVE_GROUP_ID, 108, 177);
+    linux_number(&mut *t, generic, CALL_GROUP_LIST, 115, 158);
+    linux_number(&mut *t, generic, CALL_USER_SET, 105, 146);
+    linux_number(&mut *t, generic, CALL_GROUP_ID_SET, 106, 144);
+    linux_number(&mut *t, generic, CALL_GROUP_LIST_SET, 116, 159);
+    linux_number(&mut *t, generic, CALL_USER_ALL_SET, 117, 147);
+    linux_number(&mut *t, generic, CALL_GROUP_ALL_SET, 119, 149);
+    linux_number(&mut *t, generic, CALL_SYSTEM_NAMES, 63, 160);
+    linux_number(&mut *t, generic, CALL_SYSTEM_STATE, 99, 179);
+    linux_number(&mut *t, generic, CALL_HOST_NAME_SET, 170, 161);
+    linux_number(&mut *t, generic, CALL_DOMAIN_NAME_SET, 171, 162);
+    linux_number(&mut *t, generic, CALL_RESTART, 169, 142);
+    linux_number(&mut *t, generic, CALL_TRACE_EVENTS, 298, 241);
+    linux_number(&mut *t, generic, CALL_TRACE_PROGRAM, 321, 280);
+}
+$fn: linux_numbers_fill(&mut Operations t, bool generic) -> void {
+    t.current_directory <- -100;
+    t.remove_directory_flag <- 0x200;
+    $if (generic) { t.event_record_bytes <- EVENT_RECORD_ALIGNED as uint64; } $else { t.event_record_bytes <- EVENT_RECORD_PACKED as uint64; }
+    linux_numbers_of_files(&mut *t, generic);
+    linux_numbers_of_memory_and_processes(&mut *t, generic);
+    linux_numbers_of_threads_events_and_system(&mut *t, generic);
+}
+# the table of Linux on x86_64
+$fn: linux_numbers_x86_64(&mut Operations t) -> void { linux_numbers_fill(&mut *t, false); }
+# the table of Linux on ARM64 and RISC-V 64
+$fn: linux_numbers_generic(&mut Operations t) -> void { linux_numbers_fill(&mut *t, true); }

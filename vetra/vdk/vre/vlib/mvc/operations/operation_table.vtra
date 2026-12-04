@@ -1,0 +1,318 @@
+$lang: 6;
+# mvc toolkit, operations: the replaceable table behind the seventy four system operations. An operation checks what it can, lays its
+# arguments out as one SystemCall and hands that to the table: to the replacement of its job when the program has set one, otherwise to the
+# trap of the table with the number the table holds for that call. Nothing here enters a kernel by itself, so this builds for every profile
+# and target; linux_trap holds the trap of a Linux user program. A program changes behaviour without editing these files: another number
+# (operations_number_set), another trap (operations_start), or its own handling of one job (operations_replace). For every profile.
+#
+# Results are one int64. Zero or more is the answer of the kernel. From -4095 to -1 it is the negated error number of the kernel (a trap of a
+# kernel that reports errors otherwise has to turn them into this). OPERATION_NOT_SUPPORTED: the table holds no number for the call, or the
+# job has no safe default. OPERATION_BAD_ARGUMENT: refused before anything was asked.
+
+$const: int64 OPERATION_NOT_SUPPORTED <- -4096;
+$const: int64 OPERATION_BAD_ARGUMENT <- -4097;
+# no number
+$const: int64 OPERATION_NO_NUMBER <- -1;
+# the offset of a transfer that goes on from the position of the handle
+$const: int64 OPERATION_AT_POSITION <- -1;
+
+# ---- jobs ---------------------------------------------------------------------------------------------------------------------------------
+$const: int64 JOB_FILE_OPEN <- 0;
+$const: int64 JOB_HANDLE_CLOSE <- 1;
+$const: int64 JOB_STREAM_READ <- 2;
+$const: int64 JOB_STREAM_WRITE <- 3;
+$const: int64 JOB_FILE_POSITION_SET <- 4;
+$const: int64 JOB_FILE_INFORMATION_QUERY <- 5;
+$const: int64 JOB_FILE_TIMES_SET <- 6;
+$const: int64 JOB_FILE_LENGTH_SET <- 7;
+$const: int64 JOB_FILE_REMOVE <- 8;
+$const: int64 JOB_FILE_RENAME <- 9;
+$const: int64 JOB_FILE_HARD_LINK_CREATE <- 10;
+$const: int64 JOB_SYMBOLIC_LINK_CREATE <- 11;
+$const: int64 JOB_SYMBOLIC_LINK_READ <- 12;
+$const: int64 JOB_DIRECTORY_CREATE <- 13;
+$const: int64 JOB_DIRECTORY_REMOVE <- 14;
+$const: int64 JOB_DIRECTORY_ENTRIES_READ <- 15;
+$const: int64 JOB_FILE_DATA_FLUSH <- 16;
+$const: int64 JOB_STORAGE_FLUSH_ALL <- 17;
+$const: int64 JOB_FILE_LOCK_CONTROL <- 18;
+$const: int64 JOB_HANDLE_PROPERTY_CONTROL <- 19;
+$const: int64 JOB_DEVICE_REQUEST <- 20;
+$const: int64 JOB_HANDLE_DUPLICATE <- 21;
+$const: int64 JOB_BYTE_PIPE_CREATE <- 22;
+$const: int64 JOB_VOLUME_INFORMATION_QUERY <- 23;
+$const: int64 JOB_STORAGE_QUOTA_CONTROL <- 24;
+$const: int64 JOB_FILE_CHANGE_WATCH <- 25;
+$const: int64 JOB_ACCESS_RIGHT_CHECK <- 26;
+$const: int64 JOB_ACCESS_RULE_CHANGE <- 27;
+$const: int64 JOB_MEMORY_REGION_OBTAIN <- 28;
+$const: int64 JOB_MEMORY_REGION_RELEASE <- 29;
+$const: int64 JOB_MEMORY_PROTECTION_SET <- 30;
+$const: int64 JOB_MEMORY_PIN <- 31;
+$const: int64 JOB_MEMORY_UNPIN <- 32;
+$const: int64 JOB_MAPPED_MEMORY_FLUSH <- 33;
+$const: int64 JOB_MEMORY_USAGE_ADVISE <- 34;
+$const: int64 JOB_SHARED_MEMORY_CREATE <- 35;
+$const: int64 JOB_SHARED_MEMORY_ATTACH <- 36;
+$const: int64 JOB_SHARED_MEMORY_DETACH <- 37;
+$const: int64 JOB_PAGING_SPACE_ADD <- 38;
+$const: int64 JOB_PROCESS_CREATE <- 39;
+$const: int64 JOB_PROGRAM_START <- 40;
+$const: int64 JOB_PROCESS_EXIT <- 41;
+$const: int64 JOB_PROCESS_TERMINATE <- 42;
+$const: int64 JOB_CHILD_PROCESS_WAIT <- 43;
+$const: int64 JOB_PROCESS_INFORMATION_QUERY <- 44;
+$const: int64 JOB_PROCESS_PRIORITY_SET <- 45;
+$const: int64 JOB_PROCESS_LIMIT_SET <- 46;
+$const: int64 JOB_PROCESS_USAGE_QUERY <- 47;
+$const: int64 JOB_PROCESS_GROUP_CONTROL <- 48;
+$const: int64 JOB_PROCESS_DEBUG_CONTROL <- 49;
+$const: int64 JOB_THREAD_CREATE <- 50;
+$const: int64 JOB_THREAD_EXIT <- 51;
+$const: int64 JOB_THREAD_IDENTITY_QUERY <- 52;
+$const: int64 JOB_THREAD_INTERRUPT <- 53;
+$const: int64 JOB_THREAD_YIELD <- 54;
+$const: int64 JOB_THREAD_NAME_SET <- 55;
+$const: int64 JOB_WAIT_ON_ADDRESS <- 56;
+$const: int64 JOB_WAKE_ON_ADDRESS <- 57;
+$const: int64 JOB_COUNTING_SEMAPHORE_CONTROL <- 58;
+$const: int64 JOB_MESSAGE_QUEUE_TRANSFER <- 59;
+$const: int64 JOB_EXECUTION_CONTEXT_RESUME <- 60;
+$const: int64 JOB_READINESS_WAIT_MANY <- 61;
+$const: int64 JOB_EVENT_QUEUE_CREATE <- 62;
+$const: int64 JOB_EVENT_QUEUE_CHANGE <- 63;
+$const: int64 JOB_CLOCK_READ <- 64;
+$const: int64 JOB_CLOCK_SET <- 65;
+$const: int64 JOB_TIMED_SLEEP <- 66;
+$const: int64 JOB_TIMER_CONTROL <- 67;
+$const: int64 JOB_CREDENTIAL_QUERY <- 68;
+$const: int64 JOB_CREDENTIAL_CHANGE <- 69;
+$const: int64 JOB_SYSTEM_INFORMATION_QUERY <- 70;
+$const: int64 JOB_SYSTEM_SETTING_CHANGE <- 71;
+$const: int64 JOB_MACHINE_RESTART <- 72;
+$const: int64 JOB_KERNEL_EVENT_TRACE <- 73;
+$const: int64 OPERATION_JOBS <- 74;
+
+# ---- calls: one entry of the number table each. A job uses one or several ----------------------------------------------------------------
+$const: int64 CALL_OPEN_AT <- 0;
+$const: int64 CALL_CLOSE <- 1;
+$const: int64 CALL_READ <- 2;
+$const: int64 CALL_READ_AT <- 3;
+$const: int64 CALL_READ_PIECES <- 4;
+$const: int64 CALL_READ_PIECES_AT <- 5;
+$const: int64 CALL_WRITE <- 6;
+$const: int64 CALL_WRITE_AT <- 7;
+$const: int64 CALL_WRITE_PIECES <- 8;
+$const: int64 CALL_WRITE_PIECES_AT <- 9;
+$const: int64 CALL_POSITION <- 10;
+$const: int64 CALL_FILE_FACTS <- 11;
+$const: int64 CALL_FILE_TIMES <- 12;
+$const: int64 CALL_FILE_LENGTH <- 13;
+$const: int64 CALL_REMOVE_AT <- 14;
+$const: int64 CALL_RENAME_AT <- 15;
+$const: int64 CALL_RENAME_AT_FLAGS <- 16;
+$const: int64 CALL_LINK_AT <- 17;
+$const: int64 CALL_SYMBOLIC_LINK_AT <- 18;
+$const: int64 CALL_LINK_READ_AT <- 19;
+$const: int64 CALL_DIRECTORY_CREATE_AT <- 20;
+$const: int64 CALL_DIRECTORY_ENTRIES <- 21;
+$const: int64 CALL_FLUSH <- 22;
+$const: int64 CALL_FLUSH_DATA <- 23;
+$const: int64 CALL_FLUSH_ALL <- 24;
+$const: int64 CALL_FLUSH_VOLUME <- 25;
+$const: int64 CALL_FILE_LOCK <- 26;
+$const: int64 CALL_HANDLE_CONTROL <- 27;
+$const: int64 CALL_DEVICE_REQUEST <- 28;
+$const: int64 CALL_DUPLICATE <- 29;
+$const: int64 CALL_DUPLICATE_ONTO <- 30;
+$const: int64 CALL_DUPLICATE_ONTO_FLAGS <- 31;
+$const: int64 CALL_PIPE <- 32;
+$const: int64 CALL_VOLUME_FACTS <- 33;
+$const: int64 CALL_QUOTA <- 34;
+$const: int64 CALL_WATCH_START <- 35;
+$const: int64 CALL_WATCH_ADD <- 36;
+$const: int64 CALL_WATCH_REMOVE <- 37;
+$const: int64 CALL_ACCESS_AT <- 38;
+$const: int64 CALL_ACCESS_AT_FLAGS <- 39;
+$const: int64 CALL_MODE_AT <- 40;
+$const: int64 CALL_MODE_AT_FLAGS <- 41;
+$const: int64 CALL_OWNER_AT <- 42;
+$const: int64 CALL_MAP <- 43;
+$const: int64 CALL_UNMAP <- 44;
+$const: int64 CALL_PROTECT <- 45;
+$const: int64 CALL_LOCK_PAGES <- 46;
+$const: int64 CALL_LOCK_PAGES_FLAGS <- 47;
+$const: int64 CALL_LOCK_ALL <- 48;
+$const: int64 CALL_UNLOCK_PAGES <- 49;
+$const: int64 CALL_UNLOCK_ALL <- 50;
+$const: int64 CALL_MAPPED_FLUSH <- 51;
+$const: int64 CALL_ADVISE <- 52;
+$const: int64 CALL_SHARED_CREATE <- 53;
+$const: int64 CALL_SHARED_ATTACH <- 54;
+$const: int64 CALL_SHARED_DETACH <- 55;
+$const: int64 CALL_SHARED_CONTROL <- 56;
+$const: int64 CALL_PAGING_ADD <- 57;
+$const: int64 CALL_PAGING_REMOVE <- 58;
+$const: int64 CALL_FORK <- 59;
+$const: int64 CALL_CLONE <- 60;
+$const: int64 CALL_EXECUTE <- 61;
+$const: int64 CALL_PROCESS_EXIT <- 62;
+$const: int64 CALL_PROCESS_SIGNAL <- 63;
+$const: int64 CALL_CHILD_WAIT <- 64;
+$const: int64 CALL_PROCESS_ID <- 65;
+$const: int64 CALL_PARENT_ID <- 66;
+$const: int64 CALL_PRIORITY_SET <- 67;
+$const: int64 CALL_PRIORITY_GET <- 68;
+$const: int64 CALL_LIMIT <- 69;
+$const: int64 CALL_USAGE <- 70;
+$const: int64 CALL_GROUP_SET <- 71;
+$const: int64 CALL_GROUP_GET <- 72;
+$const: int64 CALL_SESSION_CREATE <- 73;
+$const: int64 CALL_TRACE_PROCESS <- 74;
+$const: int64 CALL_THREAD_EXIT <- 75;
+$const: int64 CALL_THREAD_ID <- 76;
+$const: int64 CALL_THREAD_SIGNAL <- 77;
+$const: int64 CALL_YIELD <- 78;
+$const: int64 CALL_THREAD_CONTROL <- 79;
+$const: int64 CALL_ADDRESS_WAIT <- 80;
+$const: int64 CALL_ADDRESS_WAKE <- 81;
+$const: int64 CALL_SEMAPHORE_CREATE <- 82;
+$const: int64 CALL_SEMAPHORE_CHANGE <- 83;
+$const: int64 CALL_SEMAPHORE_CONTROL <- 84;
+$const: int64 CALL_QUEUE_CREATE <- 85;
+$const: int64 CALL_QUEUE_SEND <- 86;
+$const: int64 CALL_QUEUE_RECEIVE <- 87;
+$const: int64 CALL_QUEUE_CONTROL <- 88;
+$const: int64 CALL_POLL <- 89;
+$const: int64 CALL_EVENT_CREATE <- 90;
+$const: int64 CALL_EVENT_CHANGE <- 91;
+$const: int64 CALL_EVENT_WAIT <- 92;
+$const: int64 CALL_CLOCK_READ <- 93;
+$const: int64 CALL_CLOCK_SET <- 94;
+$const: int64 CALL_SLEEP <- 95;
+$const: int64 CALL_TIMER_CREATE <- 96;
+$const: int64 CALL_TIMER_SET <- 97;
+$const: int64 CALL_TIMER_READ <- 98;
+$const: int64 CALL_USER_ID <- 99;
+$const: int64 CALL_EFFECTIVE_USER_ID <- 100;
+$const: int64 CALL_GROUP_ID <- 101;
+$const: int64 CALL_EFFECTIVE_GROUP_ID <- 102;
+$const: int64 CALL_GROUP_LIST <- 103;
+$const: int64 CALL_USER_SET <- 104;
+$const: int64 CALL_GROUP_ID_SET <- 105;
+$const: int64 CALL_GROUP_LIST_SET <- 106;
+$const: int64 CALL_USER_ALL_SET <- 107;
+$const: int64 CALL_GROUP_ALL_SET <- 108;
+$const: int64 CALL_SYSTEM_NAMES <- 109;
+$const: int64 CALL_SYSTEM_STATE <- 110;
+$const: int64 CALL_HOST_NAME_SET <- 111;
+$const: int64 CALL_DOMAIN_NAME_SET <- 112;
+$const: int64 CALL_RESTART <- 113;
+$const: int64 CALL_TRACE_EVENTS <- 114;
+$const: int64 CALL_TRACE_PROGRAM <- 115;
+$const: int64 OPERATION_CALLS <- 116;
+
+# the layout of the one record of Linux that differs between the targets: the event of an event queue
+$const: int64 EVENT_RECORD_PACKED <- 12;
+$const: int64 EVENT_RECORD_ALIGNED <- 16;
+
+# one request as it is handed to a trap or a replacement: the job, the call it uses, the number of the table and the arguments in the order of
+# the kernel. An address among the arguments is that of storage which lives until the call has returned
+$struct: SystemCall {
+    int64 job;
+    int64 call;
+    int64 number;
+    Arr[uint64:6] argument;
+}
+
+$struct: Operations {
+    $fn(ptr, *SystemCall) -> int64 trap;
+    ptr context;
+    # values of the kernel that the operations put among the arguments
+    int64 current_directory;
+    uint64 remove_directory_flag;
+    uint64 event_record_bytes;
+    Arr[int64:OPERATION_CALLS] number;
+    # the replacement of a job, or 0
+    Arr[uint64:OPERATION_JOBS] replacement;
+    Arr[ptr:OPERATION_JOBS] replacement_context;
+}
+
+# an empty table over a trap: no numbers, no replacements, the values of Linux
+$fn: operations_start(&mut Operations t, $fn(ptr, *SystemCall) -> int64 trap, ptr context) -> void {
+    t.trap <- trap;
+    t.context <- context;
+    t.current_directory <- -100;
+    t.remove_directory_flag <- 0x200;
+    t.event_record_bytes <- EVENT_RECORD_PACKED as uint64;
+    $var: int64 i <- 0;
+    $while (i < OPERATION_CALLS) {
+        t.number[i] <- OPERATION_NO_NUMBER;
+        i += 1;
+    }
+    i <- 0;
+    $while (i < OPERATION_JOBS) {
+        t.replacement[i] <- 0;
+        t.replacement_context[i] <- 0 as ptr;
+        i += 1;
+    }
+}
+$fn: operations_number_set(&mut Operations t, int64 call, int64 number) -> bool {
+    $if (call < 0 || call >= OPERATION_CALLS) { $ret false; }
+    t.number[call] <- number;
+    $ret true;
+}
+$fn: operations_number(&Operations t, int64 call) -> int64 {
+    $if (call < 0 || call >= OPERATION_CALLS) { $ret OPERATION_NO_NUMBER; }
+    $ret t.number[call];
+}
+# from now on handler answers every request of the job, with its own context; the number table and the trap are not asked
+$fn: operations_replace(&mut Operations t, int64 job, $fn(ptr, *SystemCall) -> int64 handler, ptr context) -> bool {
+    $if (job < 0 || job >= OPERATION_JOBS) { $ret false; }
+    t.replacement[job] <- handler as ptr as uint64;
+    t.replacement_context[job] <- context;
+    $ret true;
+}
+$fn: operations_restore(&mut Operations t, int64 job) -> bool {
+    $if (job < 0 || job >= OPERATION_JOBS) { $ret false; }
+    t.replacement[job] <- 0;
+    t.replacement_context[job] <- 0 as ptr;
+    $ret true;
+}
+$fn: operations_replaced(&Operations t, int64 job) -> bool { $ret job >= 0 && job < OPERATION_JOBS && t.replacement[job] != 0; }
+# hands a request to the trap of the table, for a replacement that only changes or observes it. The number is looked up again for the call
+$fn: operations_pass(&Operations t, *SystemCall request) -> int64 {
+    $var: int64 number <- operations_number(t, request.call);
+    $if (number < 0) { $ret OPERATION_NOT_SUPPORTED; }
+    request.number <- number;
+    $ret t.trap(t.context, request);
+}
+# what every operation ends in
+$fn: operation_perform(&Operations t, int64 job, int64 call, uint64 first, uint64 second, uint64 third, uint64 fourth, uint64 fifth, uint64 sixth) -> int64 {
+    $if (job < 0 || job >= OPERATION_JOBS) { $ret OPERATION_BAD_ARGUMENT; }
+    $var: SystemCall request;
+    request.job <- job;
+    request.call <- call;
+    request.number <- operations_number(t, call);
+    request.argument[0] <- first;
+    request.argument[1] <- second;
+    request.argument[2] <- third;
+    request.argument[3] <- fourth;
+    request.argument[4] <- fifth;
+    request.argument[5] <- sixth;
+    $var: *SystemCall handed;
+    $unsafe { handed <- (&request) as ptr as *SystemCall; }
+    $if (t.replacement[job] != 0) {
+        $var: $fn(ptr, *SystemCall) -> int64 handler <- t.replacement[job] as ptr as $fn(ptr, *SystemCall) -> int64;
+        $ret handler(t.replacement_context[job], handed);
+    }
+    $if (request.number < 0) { $ret OPERATION_NOT_SUPPORTED; }
+    $ret t.trap(t.context, handed);
+}
+
+$fn: operation_failed(int64 result) -> bool { $ret result < 0 && result >= OPERATION_BAD_ARGUMENT; }
+# the error number of the kernel behind a result, or 0
+$fn: operation_error_number(int64 result) -> int64 {
+    $if (result < 0 && result > OPERATION_NOT_SUPPORTED) { $ret -result; }
+    $ret 0;
+}

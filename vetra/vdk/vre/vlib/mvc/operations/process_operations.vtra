@@ -1,0 +1,74 @@
+$lang: 6;
+# mvc toolkit, operations: processes. Process numbers of zero and below name groups or every process in the calls that signal and trace:
+# the defaults refuse them; a program that means a group replaces the job. See operation_table for results. For every profile.
+$import: operation_table;
+$import: operation_records;
+
+# the signal a child made with clone sends its parent
+$const: uint64 OPERATION_CHILD_SIGNAL <- 17;
+
+# in the new process 0, in the old one the number of the new one. The new process is a copy; memory, handles and signals as the kernel copies
+$fn: operation_process_create(&Operations t) -> int64 {
+    $if (operations_number(t, CALL_FORK) >= 0) { $ret operation_perform(t, JOB_PROCESS_CREATE, CALL_FORK, 0, 0, 0, 0, 0, 0); }
+    $ret operation_perform(t, JOB_PROCESS_CREATE, CALL_CLONE, OPERATION_CHILD_SIGNAL, 0, 0, 0, 0, 0);
+}
+# replaces the program of the process; returns only when that failed. arguments and environment: addresses ended by a null one
+$fn: operation_program_start(&Operations t, ptr path, ptr arguments, ptr environment) -> int64 {
+    $ret operation_perform(t, JOB_PROGRAM_START, CALL_EXECUTE, path as uint64, arguments as uint64, environment as uint64, 0, 0, 0);
+}
+# ends the process with every thread of it; returns only when the table could not do it
+$fn: operation_process_exit(&Operations t, int64 status) -> int64 {
+    $ret operation_perform(t, JOB_PROCESS_EXIT, CALL_PROCESS_EXIT, status as uint64, 0, 0, 0, 0, 0);
+}
+# sends the signal to one process (0 only asks whether it may be sent)
+$fn: operation_process_terminate(&Operations t, int64 process, int64 signal) -> int64 {
+    $if ((process <= 0 || signal < 0) && !operations_replaced(t, JOB_PROCESS_TERMINATE)) { $ret OPERATION_BAD_ARGUMENT; }
+    $ret operation_perform(t, JOB_PROCESS_TERMINATE, CALL_PROCESS_SIGNAL, process as uint64, signal as uint64, 0, 0, 0, 0);
+}
+# the number of the child that ended (0 with the option not to wait and none ended); status and usage may be null
+$fn: operation_child_process_wait(&Operations t, int64 process, *int32 status, uint64 options, ptr usage) -> int64 {
+    $ret operation_perform(t, JOB_CHILD_PROCESS_WAIT, CALL_CHILD_WAIT, process as uint64, status as ptr as uint64, options, usage as uint64, 0, 0);
+}
+$const: int64 PROCESS_OWN_NUMBER <- 0;
+$const: int64 PROCESS_PARENT_NUMBER <- 1;
+$fn: operation_process_information_query(&Operations t, int64 what) -> int64 {
+    $if (what == PROCESS_OWN_NUMBER) { $ret operation_perform(t, JOB_PROCESS_INFORMATION_QUERY, CALL_PROCESS_ID, 0, 0, 0, 0, 0, 0); }
+    $if (what == PROCESS_PARENT_NUMBER) { $ret operation_perform(t, JOB_PROCESS_INFORMATION_QUERY, CALL_PARENT_ID, 0, 0, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}
+$const: int64 PRIORITY_CHANGE <- 0;
+$const: int64 PRIORITY_READ <- 1;
+# which: 0 a process, 1 a group, 2 a user; who 0 is the caller. READ answers as the kernel does: Linux gives 20 less the niceness
+$fn: operation_process_priority_set(&Operations t, int64 action, uint64 which, uint64 who, int64 niceness) -> int64 {
+    $if (action == PRIORITY_CHANGE) { $ret operation_perform(t, JOB_PROCESS_PRIORITY_SET, CALL_PRIORITY_SET, which, who, niceness as uint64, 0, 0, 0); }
+    $if (action == PRIORITY_READ) { $ret operation_perform(t, JOB_PROCESS_PRIORITY_SET, CALL_PRIORITY_GET, which, who, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}
+# the niceness behind a result of PRIORITY_READ on Linux
+$fn: operation_linux_niceness(int64 result) -> int64 { $ret 20 - result; }
+# process 0 is the caller; fresh and old may be null to only read or only set
+$fn: operation_process_limit_set(&Operations t, int64 process, uint64 resource, *OperationLimit fresh, *OperationLimit old) -> int64 {
+    $if (process < 0) { $ret OPERATION_BAD_ARGUMENT; }
+    $ret operation_perform(t, JOB_PROCESS_LIMIT_SET, CALL_LIMIT, process as uint64, resource, fresh as ptr as uint64, old as ptr as uint64, 0, 0);
+}
+# who: 0 the process, -1 its waited for children, 1 the calling thread. Fills record (OperationUsage on Linux)
+$fn: operation_process_usage_query(&Operations t, int64 who, ptr record) -> int64 {
+    $ret operation_perform(t, JOB_PROCESS_USAGE_QUERY, CALL_USAGE, who as uint64, record as uint64, 0, 0, 0, 0);
+}
+$const: int64 GROUP_CHANGE <- 0;
+$const: int64 GROUP_READ <- 1;
+$const: int64 GROUP_SESSION_CREATE <- 2;
+# CHANGE: puts process into group (0 stands for the caller, group 0 for the number of the process). READ: the group of process.
+# SESSION_CREATE: the caller leads a new session
+$fn: operation_process_group_control(&Operations t, int64 action, int64 process, int64 group) -> int64 {
+    $if (process < 0 || group < 0) { $ret OPERATION_BAD_ARGUMENT; }
+    $if (action == GROUP_CHANGE) { $ret operation_perform(t, JOB_PROCESS_GROUP_CONTROL, CALL_GROUP_SET, process as uint64, group as uint64, 0, 0, 0, 0); }
+    $if (action == GROUP_READ) { $ret operation_perform(t, JOB_PROCESS_GROUP_CONTROL, CALL_GROUP_GET, process as uint64, 0, 0, 0, 0, 0); }
+    $if (action == GROUP_SESSION_CREATE) { $ret operation_perform(t, JOB_PROCESS_GROUP_CONTROL, CALL_SESSION_CREATE, 0, 0, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}
+# the trace call of the kernel: request, process, address, data pass through. Request 0 (being traced by the parent) names no process
+$fn: operation_process_debug_control(&Operations t, uint64 request, int64 process, uint64 address, uint64 data) -> int64 {
+    $if (request != 0 && process <= 0 && !operations_replaced(t, JOB_PROCESS_DEBUG_CONTROL)) { $ret OPERATION_BAD_ARGUMENT; }
+    $ret operation_perform(t, JOB_PROCESS_DEBUG_CONTROL, CALL_TRACE_PROCESS, request, process as uint64, address, data, 0, 0);
+}

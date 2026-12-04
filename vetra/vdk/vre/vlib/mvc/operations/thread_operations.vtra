@@ -1,0 +1,88 @@
+$lang: 6;
+# mvc toolkit, operations: threads and synchronisation. Starting a thread needs code that runs on the new stack, and returning into an
+# interrupted context needs the frame the kernel made: neither is a plain call, so both answer "not supported" until the program replaces the
+# job (linux_threads does it for starting threads on x86_64). Semaphores and message stores are the System V forms. See operation_table for
+# results. For every profile.
+$import: operation_table;
+$import: operation_records;
+
+# a replacement receives: the entry, its argument, and storage of the caller for the claim on the thread
+$fn: operation_thread_create(&Operations t, $fn(ptr) entry, ptr argument, ptr claim) -> int64 {
+    $ret operation_perform(t, JOB_THREAD_CREATE, OPERATION_NO_NUMBER, entry as ptr as uint64, argument as uint64, claim as uint64, 0, 0, 0);
+}
+# ends the calling thread alone; returns only when the table could not do it
+$fn: operation_thread_exit(&Operations t, int64 status) -> int64 {
+    $ret operation_perform(t, JOB_THREAD_EXIT, CALL_THREAD_EXIT, status as uint64, 0, 0, 0, 0, 0);
+}
+$fn: operation_thread_identity_query(&Operations t) -> int64 {
+    $ret operation_perform(t, JOB_THREAD_IDENTITY_QUERY, CALL_THREAD_ID, 0, 0, 0, 0, 0, 0);
+}
+# sends the signal to one thread of a process
+$fn: operation_thread_interrupt(&Operations t, int64 process, int64 thread, int64 signal) -> int64 {
+    $if ((process <= 0 || thread <= 0 || signal < 0) && !operations_replaced(t, JOB_THREAD_INTERRUPT)) { $ret OPERATION_BAD_ARGUMENT; }
+    $ret operation_perform(t, JOB_THREAD_INTERRUPT, CALL_THREAD_SIGNAL, process as uint64, thread as uint64, signal as uint64, 0, 0, 0);
+}
+$fn: operation_thread_yield(&Operations t) -> int64 {
+    $ret operation_perform(t, JOB_THREAD_YIELD, CALL_YIELD, 0, 0, 0, 0, 0, 0);
+}
+# names the calling thread; Linux keeps 15 bytes and a zero byte
+$fn: operation_thread_name_set(&Operations t, ptr name) -> int64 {
+    $ret operation_perform(t, JOB_THREAD_NAME_SET, CALL_THREAD_CONTROL, 15, name as uint64, 0, 0, 0, 0);
+}
+# the two forms of the futex call of Linux: the word is private to the process unless shared
+$const: uint64 FUTEX_WAIT_WORD <- 0;
+$const: uint64 FUTEX_WAKE_WORD <- 1;
+$const: uint64 FUTEX_PRIVATE_WORD <- 128;
+# sleeps while the word holds expected, at most the relative time limit (null: without limit). An error when it did not hold it
+$fn: operation_wait_on_address(&Operations t, *uint32 word, uint32 expected, *OperationTime limit, bool shared) -> int64 {
+    $var: uint64 how <- FUTEX_WAIT_WORD;
+    $if (!shared) { how <- how | FUTEX_PRIVATE_WORD; }
+    $ret operation_perform(t, JOB_WAIT_ON_ADDRESS, CALL_ADDRESS_WAIT, word as ptr as uint64, how, expected as uint64, limit as ptr as uint64, 0, 0);
+}
+# wakes at most count sleepers of the word: how many were woken
+$fn: operation_wake_on_address(&Operations t, *uint32 word, uint32 count, bool shared) -> int64 {
+    $var: uint64 how <- FUTEX_WAKE_WORD;
+    $if (!shared) { how <- how | FUTEX_PRIVATE_WORD; }
+    $ret operation_perform(t, JOB_WAKE_ON_ADDRESS, CALL_ADDRESS_WAKE, word as ptr as uint64, how, count as uint64, 0, 0, 0);
+}
+$const: int64 SEMAPHORE_MAKE <- 0;
+$const: int64 SEMAPHORE_VALUE_SET <- 1;
+$const: int64 SEMAPHORE_VALUE_CHANGE <- 2;
+$const: int64 SEMAPHORE_VALUE_READ <- 3;
+$const: int64 SEMAPHORE_DISCARD <- 4;
+$const: uint64 SEMAPHORE_COMMAND_REMOVE <- 0;
+$const: uint64 SEMAPHORE_COMMAND_READ <- 12;
+$const: uint64 SEMAPHORE_COMMAND_SET <- 16;
+# one counting semaphore. MAKE: identifier is a key (0 private), flags the permission and create bits; the identifier of the semaphore.
+# SET: value. CHANGE: adds value; a change that would go below 0 waits, or fails at once with the flag 0x800. READ: the count. DISCARD
+$fn: operation_counting_semaphore_control(&Operations t, int64 action, int64 identifier, int64 value, uint64 flags) -> int64 {
+    $if (action == SEMAPHORE_MAKE) { $ret operation_perform(t, JOB_COUNTING_SEMAPHORE_CONTROL, CALL_SEMAPHORE_CREATE, identifier as uint64, 1, flags, 0, 0, 0); }
+    $if (action == SEMAPHORE_VALUE_SET) { $ret operation_perform(t, JOB_COUNTING_SEMAPHORE_CONTROL, CALL_SEMAPHORE_CONTROL, identifier as uint64, 0, SEMAPHORE_COMMAND_SET, value as uint64, 0, 0); }
+    $if (action == SEMAPHORE_VALUE_READ) { $ret operation_perform(t, JOB_COUNTING_SEMAPHORE_CONTROL, CALL_SEMAPHORE_CONTROL, identifier as uint64, 0, SEMAPHORE_COMMAND_READ, 0, 0, 0); }
+    $if (action == SEMAPHORE_DISCARD) { $ret operation_perform(t, JOB_COUNTING_SEMAPHORE_CONTROL, CALL_SEMAPHORE_CONTROL, identifier as uint64, 0, SEMAPHORE_COMMAND_REMOVE, 0, 0, 0); }
+    $if (action != SEMAPHORE_VALUE_CHANGE || value < -32768 || value > 32767 || flags > 0x7FFF) { $ret OPERATION_BAD_ARGUMENT; }
+    $var: OperationSemaphoreStep step;
+    step.index <- 0;
+    step.change <- value as int16;
+    step.flags <- flags as int16;
+    $var: uint64 at <- 0;
+    $unsafe { at <- (&step) as ptr as uint64; }
+    $ret operation_perform(t, JOB_COUNTING_SEMAPHORE_CONTROL, CALL_SEMAPHORE_CHANGE, identifier as uint64, at, 1, 0, 0, 0);
+}
+$const: int64 QUEUE_MAKE <- 0;
+$const: int64 QUEUE_PUT <- 1;
+$const: int64 QUEUE_TAKE <- 2;
+$const: int64 QUEUE_DISCARD <- 3;
+# whole messages. MAKE: identifier is a key (0 private); the identifier of the queue. PUT and TAKE: message is a 64 bit kind (above 0)
+# followed by the bytes, size counts the bytes without the kind; TAKE selects by kind (0 any) and answers the bytes taken. DISCARD
+$fn: operation_message_queue_transfer(&Operations t, int64 action, int64 identifier, ptr message, uint64 size, int64 kind, uint64 flags) -> int64 {
+    $if (action == QUEUE_MAKE) { $ret operation_perform(t, JOB_MESSAGE_QUEUE_TRANSFER, CALL_QUEUE_CREATE, identifier as uint64, flags, 0, 0, 0, 0); }
+    $if (action == QUEUE_PUT) { $ret operation_perform(t, JOB_MESSAGE_QUEUE_TRANSFER, CALL_QUEUE_SEND, identifier as uint64, message as uint64, size, flags, 0, 0); }
+    $if (action == QUEUE_TAKE) { $ret operation_perform(t, JOB_MESSAGE_QUEUE_TRANSFER, CALL_QUEUE_RECEIVE, identifier as uint64, message as uint64, size, kind as uint64, flags, 0); }
+    $if (action == QUEUE_DISCARD) { $ret operation_perform(t, JOB_MESSAGE_QUEUE_TRANSFER, CALL_QUEUE_CONTROL, identifier as uint64, 0, 0, 0, 0, 0); }
+    $ret OPERATION_BAD_ARGUMENT;
+}
+# no default: a replacement receives the context
+$fn: operation_execution_context_resume(&Operations t, ptr context) -> int64 {
+    $ret operation_perform(t, JOB_EXECUTION_CONTEXT_RESUME, OPERATION_NO_NUMBER, context as uint64, 0, 0, 0, 0, 0);
+}
