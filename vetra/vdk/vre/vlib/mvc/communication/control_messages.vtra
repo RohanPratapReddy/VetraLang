@@ -1,0 +1,100 @@
+$lang: 6;
+# mvc toolkit, communication: the control messages that travel beside the bytes of a socket, in the 64 bit layout of Linux (linux/socket.h:
+# a header of length, level and type, data padded to 8), read from bytes that are not trusted and written into bytes of the caller, with the
+# messages that pass descriptors and credentials. Which open files the descriptor numbers stand for is looked up in the sender's table
+# (kernel/files); the rule for claiming credentials is that of scm_check_creds in Linux v6.12 (net/core/scm.c). Plain logic for every
+# profile.
+$import: ../core/span;
+
+$const: uint64 CONTROL_MESSAGE_HEADER <- 16;
+# SOL_SOCKET of asm-generic/socket.h
+$const: uint64 CONTROL_LEVEL_SOCKET <- 1;
+$const: uint64 CONTROL_DESCRIPTORS <- 1;
+$const: uint64 CONTROL_CREDENTIALS <- 2;
+$const: uint64 CONTROL_DESCRIPTORS_MOST <- 253;
+$const: uint64 CONTROL_CREDENTIALS_BYTES <- 12;
+
+$const: int64 CONTROL_END <- 0;
+$const: int64 CONTROL_FOUND <- 1;
+$const: int64 CONTROL_BAD <- -22;
+
+# data is the offset of the length bytes of data in the span
+$struct: ControlMessage { uint64 level; uint64 type; uint64 data; uint64 length; }
+$struct: LocalCredentials { uint64 process; uint64 user; uint64 group; }
+# who is sending: its process, the real, effective and saved identities, and what it may claim beyond them
+$struct: Claimant { uint64 process; Arr[uint64:3] users; Arr[uint64:3] groups; bool any_process; bool any_user; bool any_group; }
+
+$fn: control_aligned(uint64 n) -> uint64 { $ret (n + 7) & 0xFFFFFFFFFFFFFFF8; }
+# the bytes a message with this much data takes up, padding included
+$fn: control_space(uint64 length) -> uint64 { $ret CONTROL_MESSAGE_HEADER + control_aligned(length); }
+
+# the message at the offset at, which moves on to the next. Bytes too few for a header end the list
+$fn: control_next(&mut Span s, &mut uint64 at, &mut ControlMessage m) -> int64 {
+    $var: uint64 whole <- span_length(&*s);
+    $if (*at >= whole || whole - *at < CONTROL_MESSAGE_HEADER) { $ret CONTROL_END; }
+    $var: uint64 length <- span_le64(&mut *s, *at);
+    $if (length < CONTROL_MESSAGE_HEADER || length > whole - *at) { $ret CONTROL_BAD; }
+    m.level <- span_le32(&mut *s, *at + 8) as uint64;
+    m.type <- span_le32(&mut *s, *at + 12) as uint64;
+    m.data <- *at + CONTROL_MESSAGE_HEADER;
+    m.length <- length - CONTROL_MESSAGE_HEADER;
+    $var: uint64 step <- control_aligned(length);
+    $if (step > whole - *at) { *at <- whole; }
+    $else { *at <- *at + step; }
+    $ret CONTROL_FOUND;
+}
+# writes the header of a message with length bytes of data at the offset at, which moves behind its padding, and answers the offset of the
+# data (padding cleared), or 0 when it does not fit
+$fn: control_put(&mut Span s, &mut uint64 at, uint64 level, uint64 type, uint64 length) -> uint64 {
+    $if (level > 0xFFFFFFFF || type > 0xFFFFFFFF || length > 0x10000 || (*at & 7) != 0) { $ret 0; }
+    $var: uint64 space <- control_space(length);
+    $if (!span_fits(&mut *s, *at, space)) { $ret 0; }
+    span_put_little(&mut *s, *at, 8, CONTROL_MESSAGE_HEADER + length);
+    span_put_little(&mut *s, *at + 8, 4, level);
+    span_put_little(&mut *s, *at + 12, 4, type);
+    $var: uint64 data <- *at + CONTROL_MESSAGE_HEADER;
+    $var: uint64 i <- 0;
+    $while (i < space - CONTROL_MESSAGE_HEADER) {
+        span_put_little(&mut *s, data + i, 1, 0);
+        i += 1;
+    }
+    *at <- *at + space;
+    $ret data;
+}
+# how many descriptors a message passes, or CONTROL_BAD when it is no such message or passes too many. Trailing bytes short of a
+# descriptor are not counted, as in Linux
+$fn: control_descriptor_count(&ControlMessage m) -> int64 {
+    $if (m.level != CONTROL_LEVEL_SOCKET || m.type != CONTROL_DESCRIPTORS || m.length // 4 > CONTROL_DESCRIPTORS_MOST) { $ret CONTROL_BAD; }
+    $ret (m.length // 4) as int64;
+}
+# the descriptor number n of such a message; -1 outside it
+$fn: control_descriptor(&mut Span s, &ControlMessage m, uint64 n) -> int64 {
+    $if (n >= m.length // 4) { $ret -1; }
+    $var: uint64 value <- span_le32(&mut *s, m.data + n * 4) as uint64;
+    $if (value >= 0x80000000) { $ret -1; }
+    $ret value as int64;
+}
+$fn: control_credentials_read(&mut Span s, &ControlMessage m, &mut LocalCredentials c) -> bool {
+    $if (m.level != CONTROL_LEVEL_SOCKET || m.type != CONTROL_CREDENTIALS || m.length != CONTROL_CREDENTIALS_BYTES) { $ret false; }
+    c.process <- span_le32(&mut *s, m.data) as uint64;
+    c.user <- span_le32(&mut *s, m.data + 4) as uint64;
+    c.group <- span_le32(&mut *s, m.data + 8) as uint64;
+    $ret span_good(&*s);
+}
+$fn: control_credentials_put(&mut Span s, &mut uint64 at, &LocalCredentials c) -> bool {
+    $if (c.process > 0xFFFFFFFF || c.user > 0xFFFFFFFF || c.group > 0xFFFFFFFF) { $ret false; }
+    $var: uint64 data <- control_put(&mut *s, at, CONTROL_LEVEL_SOCKET, CONTROL_CREDENTIALS, CONTROL_CREDENTIALS_BYTES);
+    $if (data == 0) { $ret false; }
+    span_put_little(&mut *s, data, 4, c.process);
+    span_put_little(&mut *s, data + 4, 4, c.user);
+    span_put_little(&mut *s, data + 8, 4, c.group);
+    $ret true;
+}
+# whether the sender may put these credentials into a message. An identity of all ones is never one
+$fn: credentials_may_claim(&Claimant who, &LocalCredentials claimed) -> bool {
+    $if (claimed.user >= 0xFFFFFFFF || claimed.group >= 0xFFFFFFFF) { $ret false; }
+    $if (claimed.process != who.process && !who.any_process) { $ret false; }
+    $var: bool user <- who.any_user || claimed.user == who.users[0] || claimed.user == who.users[1] || claimed.user == who.users[2];
+    $var: bool group <- who.any_group || claimed.group == who.groups[0] || claimed.group == who.groups[1] || claimed.group == who.groups[2];
+    $ret user && group;
+}

@@ -1,0 +1,129 @@
+$lang: 6;
+# status: 0
+# toolkit helpers for local sockets: control messages in the layout of Linux, passing descriptors from one table to another over the same
+# open files, claiming and reading credentials, and shutting one direction of a connection down.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/span;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/communication/local_addresses;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/communication/control_messages;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/communication/local_sockets;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/files;
+
+$var: int32 wrong;
+$var: Arr[uint8:128] bytes;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+$fn: view(&mut Span s, uint64 count) -> void { $unsafe { span_start(s, &bytes[0] as *uint8 as ptr, count); } }
+
+$fn: messages() -> void {
+    $var: Span s;
+    $var: uint64 at <- 0;
+    $var: ControlMessage m;
+    $var: LocalCredentials c;
+    $var: LocalCredentials back;
+    view(&mut s, 128);
+    # CMSG_LEN and CMSG_SPACE of three descriptors
+    expect(control_space(12) == 32, 1);
+    $var: uint64 data <- control_put(&mut s, &mut at, CONTROL_LEVEL_SOCKET, CONTROL_DESCRIPTORS, 12);
+    expect(data == 16 && at == 32, 2);
+    span_put_little(&mut s, 16, 4, 3);
+    span_put_little(&mut s, 20, 4, 7);
+    span_put_little(&mut s, 24, 4, 0xFFFFFFFF);
+    c.process <- 41; c.user <- 1000; c.group <- 100;
+    expect(control_credentials_put(&mut s, &mut at, &c) && at == 64 && bytes[32] == 28, 3);
+    view(&mut s, 60);
+    at <- 0;
+    expect(control_next(&mut s, &mut at, &mut m) == CONTROL_FOUND && control_descriptor_count(&m) == 3 && control_descriptor(&mut s, &m, 0) == 3 && control_descriptor(&mut s, &m, 1) == 7 && control_descriptor(&mut s, &m, 2) == -1 && control_descriptor(&mut s, &m, 3) == -1, 4);
+    expect(control_next(&mut s, &mut at, &mut m) == CONTROL_FOUND && control_descriptor_count(&m) == CONTROL_BAD && control_credentials_read(&mut s, &m, &mut back) && back.process == 41 && back.user == 1000 && back.group == 100, 5);
+    expect(control_next(&mut s, &mut at, &mut m) == CONTROL_END && at == 60, 6);
+    bytes[0] <- 15;
+    at <- 0;
+    expect(control_next(&mut s, &mut at, &mut m) == CONTROL_BAD, 7);
+    bytes[0] <- 61;
+    expect(control_next(&mut s, &mut at, &mut m) == CONTROL_BAD, 8);
+    at <- 4;
+    expect(control_put(&mut s, &mut at, 1, 1, 4) == 0, 9);
+    at <- 56;
+    expect(control_put(&mut s, &mut at, 1, 1, 4) == 0 && at == 56, 10);
+
+    $var: Claimant who;
+    who.process <- 41; who.users[0] <- 1000; who.users[1] <- 1001; who.users[2] <- 1002; who.groups[0] <- 100; who.groups[1] <- 100; who.groups[2] <- 5;
+    who.any_process <- false; who.any_user <- false; who.any_group <- false;
+    expect(credentials_may_claim(&who, &c), 11);
+    c.user <- 1002; c.group <- 5;
+    expect(credentials_may_claim(&who, &c), 12);
+    c.user <- 0;
+    expect(!credentials_may_claim(&who, &c), 13);
+    who.any_user <- true;
+    expect(credentials_may_claim(&who, &c), 14);
+    c.process <- 1;
+    expect(!credentials_may_claim(&who, &c), 15);
+}
+
+$fn: nothing_read(ptr context, ptr data, uint64 count) -> int64 { $ret 0; }
+$fn: nothing_close(ptr context) -> void { }
+$var: FileKind kind;
+$var: Arr[OpenFile:4] open_files;
+$var: Arr[int64:4] first_slots;
+$var: Arr[int64:2] second_slots;
+
+$fn: passing() -> void {
+    $var: DescriptorTable a;
+    $var: DescriptorTable b;
+    $var: Arr[int64:3] numbers;
+    $var: Arr[int64:3] held;
+    $var: *OpenFile last;
+    $unsafe {
+        kind.read <- nothing_read; kind.write <- nothing_read; kind.close <- nothing_close;
+        expect(files_start(&mut a, &mut open_files[0], 4, &mut first_slots[0], 4) && files_start_beside(&mut b, &a, &mut second_slots[0], 2), 20);
+        expect(files_open(&mut a, &kind, 11 as ptr, FILE_READS) == 0 && files_open(&mut a, &kind, 12 as ptr, FILE_WRITES) == 1, 21);
+    }
+    numbers[0] <- 1; numbers[1] <- 0; numbers[2] <- 3;
+    $unsafe { expect(files_hold(&mut a, &mut numbers[0], 3, &mut held[0]) == FILE_NO_DESCRIPTOR, 22); }
+    $unsafe { expect(files_hold(&mut a, &mut numbers[0], 2, &mut held[0]) == 0 && held[0] == 1 && held[1] == 0, 23); }
+    # the sender may close while the message travels
+    expect(files_close(&mut a, 1, &mut last) == 0, 24);
+    expect(files_receive(&mut b, held[0]) == 0 && files_find(&b, 0).context as uint64 == 12, 25);
+    expect(files_open(&mut b, &kind, 13 as ptr, FILE_READS) == 1, 26);
+    expect(files_receive(&mut b, held[1]) == FILE_TOO_MANY, 27);
+    expect(files_discard(&mut b, held[1], &mut last) == 0 && files_close(&mut a, 0, &mut last) == 1 && last.context as uint64 == 11, 28);
+    expect(files_discard(&mut b, held[1], &mut last) == FILE_REFUSED && files_receive(&mut b, -1) == FILE_REFUSED && files_receive(&mut b, 4) == FILE_REFUSED, 29);
+}
+
+$var: Arr[LocalSocket:6] records;
+$fn: shutting() -> void {
+    $var: LocalSockets t;
+    $var: LocalAddress name;
+    $var: LocalCredentials server;
+    $var: LocalCredentials client;
+    $var: LocalCredentials seen;
+    $unsafe { expect(sockets_start(&mut t, &mut records[0], 6), 40); }
+    name.kind <- LOCAL_PATH; name.length <- 1; name.name[0] <- 's' as uint8;
+    server.process <- 7; server.user <- 0; server.group <- 0;
+    client.process <- 8; client.user <- 1000; client.group <- 100;
+    $var: int64 listener <- socket_open(&mut t, SOCKET_STREAM);
+    $var: int64 caller <- socket_open(&mut t, SOCKET_STREAM);
+    socket_own(&mut t, listener as uint64, &server);
+    socket_own(&mut t, caller as uint64, &client);
+    socket_bind(&mut t, listener as uint64, &name);
+    socket_listen(&mut t, listener as uint64, 2);
+    expect(socket_peer_credentials(&t, caller as uint64, &mut seen) == SOCKET_NOT_CONNECTED, 41);
+    socket_connect(&mut t, caller as uint64, &name);
+    $var: int64 end <- socket_accept(&mut t, listener as uint64);
+    expect(end >= 0, 42);
+    expect(socket_peer_credentials(&t, end as uint64, &mut seen) == 0 && seen.process == 8 && seen.user == 1000, 43);
+    expect(socket_peer_credentials(&t, caller as uint64, &mut seen) == 0 && seen.process == 7 && seen.user == 0, 44);
+    expect(socket_sending(&mut t, caller as uint64) == end && !socket_receive_ended(&t, end as uint64), 45);
+    expect(socket_shutdown(&mut t, caller as uint64, SOCKET_SHUT_SEND) == 0 && socket_shutdown(&mut t, caller as uint64, 3) == SOCKET_REFUSED_ARGUMENT, 46);
+    expect(socket_sending(&mut t, caller as uint64) == SOCKET_BROKEN_PIPE && socket_receive_ended(&t, end as uint64) && !socket_receive_ended(&t, caller as uint64) && socket_sending(&mut t, end as uint64) == caller, 47);
+    socket_shutdown(&mut t, caller as uint64, SOCKET_SHUT_RECEIVE);
+    expect(socket_sending(&mut t, end as uint64) == SOCKET_BROKEN_PIPE && socket_receive_ended(&t, caller as uint64), 48);
+    socket_close(&mut t, caller as uint64);
+    expect(socket_sending(&mut t, end as uint64) == SOCKET_BROKEN_PIPE && socket_peer_credentials(&t, end as uint64, &mut seen) == 0 && seen.process == 8, 49);
+}
+
+$fn: main() -> int32 {
+    messages();
+    passing();
+    shutting();
+    $ret wrong;
+}

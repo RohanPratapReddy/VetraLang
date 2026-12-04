@@ -50,6 +50,19 @@ $fn: files_start(&mut DescriptorTable t, *OpenFile files, uint64 file_count, *in
     $while (i < slot_count) { slots[i] <- -1; i += 1; }
     $ret true;
 }
+# a further table with numbers of its own over the open files of another, for passing descriptors between the two
+$fn: files_start_beside(&mut DescriptorTable t, &DescriptorTable other, *int64 slots, uint64 slot_count) -> bool {
+    t.files <- other.files;
+    t.slots <- slots;
+    t.file_count <- 0;
+    t.slot_count <- 0;
+    $if (other.file_count == 0 || slots as ptr as uint64 == 0 || slot_count == 0 || slot_count > FILE_TABLE_MOST) { $ret false; }
+    t.file_count <- other.file_count;
+    t.slot_count <- slot_count;
+    $var: uint64 i <- 0;
+    $while (i < slot_count) { slots[i] <- -1; i += 1; }
+    $ret true;
+}
 $fn: files_free_slot(&DescriptorTable t) -> int64 {
     $var: uint64 i <- 0;
     $while (i < t.slot_count) {
@@ -107,6 +120,42 @@ $fn: files_close(&mut DescriptorTable t, int64 descriptor, &mut *OpenFile last) 
     $var: *OpenFile f <- files_find(&*t, descriptor);
     $if (f as ptr as uint64 == 0) { $ret FILE_NO_DESCRIPTOR; }
     t.slots[descriptor] <- -1;
+    f.references -= 1;
+    $if (f.references != 0) { $ret 0; }
+    *last <- f;
+    $ret 1;
+}
+# passing descriptors: takes a reference on the open file behind each of count numbers and writes into held which open files they are, to
+# travel with a message. All or none: FILE_NO_DESCRIPTOR leaves everything as it was
+$fn: files_hold(&mut DescriptorTable t, *int64 numbers, uint64 count, *int64 held) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (files_find(&*t, numbers[i]) as ptr as uint64 == 0) { $ret FILE_NO_DESCRIPTOR; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < count) {
+        $var: int64 which <- t.slots[numbers[i]];
+        t.files[which].references += 1;
+        held[i] <- which;
+        i += 1;
+    }
+    $ret 0;
+}
+$fn: files_held_good(&DescriptorTable t, int64 which) -> bool { $ret which >= 0 && (which as uint64) < t.file_count && t.files[which].references != 0; }
+# the receiver's new number for a held open file, which takes the reference over; FILE_TOO_MANY leaves it held
+$fn: files_receive(&mut DescriptorTable t, int64 which) -> int64 {
+    $if (!files_held_good(&*t, which)) { $ret FILE_REFUSED; }
+    $var: int64 slot <- files_free_slot(&*t);
+    $if (slot < 0) { $ret slot; }
+    t.slots[slot] <- which;
+    $ret slot;
+}
+# gives up a held reference that nobody receives; answers as files_close does
+$fn: files_discard(&mut DescriptorTable t, int64 which, &mut *OpenFile last) -> int64 {
+    *last <- 0 as ptr as *OpenFile;
+    $if (!files_held_good(&*t, which)) { $ret FILE_REFUSED; }
+    $var: *OpenFile f <- &t.files[which];
     f.references -= 1;
     $if (f.references != 0) { $ret 0; }
     *last <- f;

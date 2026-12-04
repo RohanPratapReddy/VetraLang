@@ -5,6 +5,7 @@ $lang: 6;
 # a message box for datagrams); waiting is done with a wait set; whether a caller may reach a name is the program's check. Not for use by
 # two processors at once without a lock. Plain logic for every profile.
 $import: local_addresses;
+$import: control_messages;
 
 $const: uint64 SOCKET_STREAM <- 1;
 $const: uint64 SOCKET_DATAGRAM <- 2;
@@ -21,6 +22,11 @@ $const: uint64 SOCKET_PEER_GONE <- 5;
 
 $const: int64 SOCKET_NOT_NOW <- -11;
 $const: int64 SOCKET_FULL <- -12;
+$const: int64 SOCKET_BROKEN_PIPE <- -32;
+# the ways of shutting a connection down, numbered as in sys/socket.h
+$const: uint64 SOCKET_SHUT_RECEIVE <- 0;
+$const: uint64 SOCKET_SHUT_SEND <- 1;
+$const: uint64 SOCKET_SHUT_BOTH <- 2;
 $const: int64 SOCKET_REFUSED_ARGUMENT <- -22;
 $const: int64 SOCKET_WRONG_TYPE <- -91;
 $const: int64 SOCKET_NOT_SUPPORTED <- -95;
@@ -42,6 +48,11 @@ $struct: LocalSocket {
     uint64 order;
     # a connect that was in a backlog when the listener closed
     bool refused;
+    bool no_receive;
+    bool no_send;
+    # who owns this end, as the program set it, and who owned the other end when the two were joined
+    LocalCredentials owner;
+    LocalCredentials joined;
 }
 $struct: LocalSockets { *LocalSocket sockets; uint64 count; uint64 order; }
 
@@ -74,6 +85,14 @@ $fn: socket_open(&mut LocalSockets t, uint64 type) -> int64 {
             t.sockets[i].waiting <- 0;
             t.sockets[i].order <- 0;
             t.sockets[i].refused <- false;
+            t.sockets[i].no_receive <- false;
+            t.sockets[i].no_send <- false;
+            t.sockets[i].owner.process <- 0;
+            t.sockets[i].owner.user <- 0xFFFFFFFF;
+            t.sockets[i].owner.group <- 0xFFFFFFFF;
+            t.sockets[i].joined.process <- 0;
+            t.sockets[i].joined.user <- 0xFFFFFFFF;
+            t.sockets[i].joined.group <- 0xFFFFFFFF;
             $ret i as int64;
         }
         i += 1;
@@ -147,6 +166,12 @@ $fn: socket_join(&mut LocalSockets t, uint64 a, uint64 b) -> void {
     t.sockets[a].peer <- b;
     t.sockets[b].state <- SOCKET_CONNECTED;
     t.sockets[b].peer <- a;
+    t.sockets[a].joined.process <- t.sockets[b].owner.process;
+    t.sockets[a].joined.user <- t.sockets[b].owner.user;
+    t.sockets[a].joined.group <- t.sockets[b].owner.group;
+    t.sockets[b].joined.process <- t.sockets[a].owner.process;
+    t.sockets[b].joined.user <- t.sockets[a].owner.user;
+    t.sockets[b].joined.group <- t.sockets[a].owner.group;
 }
 # takes the longest waiting connect of the listener: the number of the new socket at the listener's end, SOCKET_NOT_NOW when nobody waits,
 # SOCKET_FULL when no socket is free (the connect keeps waiting)
@@ -166,6 +191,9 @@ $fn: socket_accept(&mut LocalSockets t, uint64 listener) -> int64 {
     $var: uint64 type <- t.sockets[listener].type;
     $var: int64 made <- socket_open(&mut *t, type);
     $if (made < 0) { $ret made; }
+    t.sockets[made].owner.process <- t.sockets[listener].owner.process;
+    t.sockets[made].owner.user <- t.sockets[listener].owner.user;
+    t.sockets[made].owner.group <- t.sockets[listener].owner.group;
     socket_join(&mut *t, first as uint64, made as uint64);
     t.sockets[listener].waiting <- t.sockets[listener].waiting - 1;
     $ret made;
@@ -186,6 +214,49 @@ $fn: socket_peer(&mut LocalSockets t, uint64 i) -> int64 {
     $if (t.sockets[i].state == SOCKET_CONNECTING) { $ret SOCKET_NOT_NOW; }
     $if (t.sockets[i].refused) { t.sockets[i].refused <- false; $ret SOCKET_REFUSED; }
     $ret SOCKET_NOT_CONNECTED;
+}
+# records who owns this end; set before connecting, listening or pairing
+$fn: socket_own(&mut LocalSockets t, uint64 i, &LocalCredentials who) -> bool {
+    $if (!socket_used(&*t, i)) { $ret false; }
+    t.sockets[i].owner.process <- who.process;
+    t.sockets[i].owner.user <- who.user;
+    t.sockets[i].owner.group <- who.group;
+    $ret true;
+}
+# who owned the other end of a stream or packet connection when it was made; it stays after that end has closed
+$fn: socket_peer_credentials(&LocalSockets t, uint64 i, &mut LocalCredentials who) -> int64 {
+    $if (!socket_used(t, i)) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $if (t.sockets[i].type == SOCKET_DATAGRAM && t.sockets[i].joined.user == 0xFFFFFFFF) { $ret SOCKET_NOT_CONNECTED; }
+    $if (t.sockets[i].state != SOCKET_CONNECTED && t.sockets[i].state != SOCKET_PEER_GONE) { $ret SOCKET_NOT_CONNECTED; }
+    who.process <- t.sockets[i].joined.process;
+    who.user <- t.sockets[i].joined.user;
+    who.group <- t.sockets[i].joined.group;
+    $ret 0;
+}
+# shuts down receiving, sending or both on this end; what was shut stays shut. The program wakes whoever waits on either end
+$fn: socket_shutdown(&mut LocalSockets t, uint64 i, uint64 how) -> int64 {
+    $if (!socket_used(&*t, i) || how > SOCKET_SHUT_BOTH) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $if (how != SOCKET_SHUT_SEND) { t.sockets[i].no_receive <- true; }
+    $if (how != SOCKET_SHUT_RECEIVE) { t.sockets[i].no_send <- true; }
+    $ret 0;
+}
+# where bytes sent from this end go: the other end, SOCKET_BROKEN_PIPE when this end no longer sends or the other no longer receives, or
+# what socket_peer answers
+$fn: socket_sending(&mut LocalSockets t, uint64 i) -> int64 {
+    $if (!socket_used(&*t, i)) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $if (t.sockets[i].no_send) { $ret SOCKET_BROKEN_PIPE; }
+    $if (t.sockets[i].state == SOCKET_PEER_GONE) { $ret SOCKET_BROKEN_PIPE; }
+    $var: int64 to <- socket_peer(&mut *t, i);
+    $if (to >= 0 && t.sockets[to].no_receive) { $ret SOCKET_BROKEN_PIPE; }
+    $ret to;
+}
+# whether nothing further will arrive at this end once what is already there has been read
+$fn: socket_receive_ended(&LocalSockets t, uint64 i) -> bool {
+    $if (!socket_used(t, i)) { $ret true; }
+    $if (t.sockets[i].no_receive || t.sockets[i].state == SOCKET_PEER_GONE) { $ret true; }
+    $if (t.sockets[i].state != SOCKET_CONNECTED || t.sockets[i].type == SOCKET_DATAGRAM) { $ret false; }
+    $var: uint64 other <- t.sockets[i].peer;
+    $ret t.sockets[other].no_send;
 }
 # frees the socket. Connects waiting at a closed listener go back to open and are marked refused; the other end of a connection learns that
 # this one is gone; datagram sockets that sent here are no longer connected
