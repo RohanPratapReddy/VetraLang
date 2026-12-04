@@ -1,0 +1,210 @@
+$lang: 6;
+# The guarded limit of ../core/numeric_calculus for mvc and compl: numeric evidence about lim num, or num / den, at a
+# finite point. The status numbers are those of LimitStatus in ../core/types.
+$import: ./elem;
+
+$enum: PlainLimitStatus : uint8 {
+    Exists <- 0,
+    LeftRightDisagree <- 1,
+    DivergesPosInf <- 2,
+    DivergesNegInf <- 3,
+    Oscillatory <- 4,
+    Undetermined <- 5
+}
+
+# Exists, the divergence statuses and LeftRightDisagree are evidence, not proof
+$struct: PlainFnLimit {
+    float64 value;
+    float64 left_val;
+    float64 right_val;
+    float64 err_bound;
+    PlainLimitStatus status;
+}
+
+# tag: 0 converged, 1 to plus infinity, 2 to minus infinity, 3 oscillating, 4 unknown
+$struct: PlainApproach {
+    uint8 tag;
+    float64 val;
+    float64 err;
+}
+
+$const: uint64 PLAIN_APPROACH <- 34;
+$const: uint64 PLAIN_APPROACH_TABLE <- 136;
+
+$fn: plain_approach_set(out: &mut PlainApproach, tag: uint8, val: float64, err: float64) -> void {
+    out.tag <- tag;
+    out.val <- val;
+    out.err <- err;
+}
+
+$fn: plain_limit_eval(num: $fn(float64) -> float64, den: $fn(float64) -> float64, quotient: bool, x: float64) -> float64 {
+    $var: float64 n <- num(x);
+    $if (!quotient) { $ret n; }
+    $var: float64 d <- den(x);
+    $if (d == 0.0) { $ret plain_nan(); }
+    $ret n / d;
+}
+
+$fn: plain_limit_side(num: $fn(float64) -> float64, den: $fn(float64) -> float64, quotient: bool, x0: float64, sg: float64, tol: float64, out: &mut PlainApproach) -> void {
+    $var: Arr[float64:PLAIN_APPROACH] hs;
+    $var: Arr[float64:PLAIN_APPROACH] v;
+    $var: float64 step <- 0.0913;
+    $var: uint64 n <- 0;
+    $while (n < PLAIN_APPROACH) {
+        $var: float64 x <- x0 + sg * step;
+        $if (x == x0) { $break; }
+        $var: float64 y <- plain_limit_eval(num, den, quotient, x);
+        $if (y != y) { plain_approach_set(out, 4, 0.0, 0.0); $ret; }
+        hs[n] <- plain_abs(x - x0);
+        v[n] <- y;
+        step <- step * 0.5;
+        n <- n + 1;
+    }
+    $if (n < 12) { plain_approach_set(out, 4, 0.0, 0.0); $ret; }
+
+    # divergence: one sign, growing magnitude, increments that do not decay
+    $var: bool grow <- true;
+    $var: bool steady <- true;
+    $var: float64 last_d <- 0.0;
+    $var: uint64 k <- n - 10;
+    $while (k < n) {
+        $if (!(plain_abs(v[k]) > plain_abs(v[k - 1]) && v[k] * v[k - 1] > 0.0)) { grow <- false; }
+        $var: float64 d <- plain_abs(v[k] - v[k - 1]);
+        $if (d < 0.99 * last_d) { steady <- false; }
+        last_d <- d;
+        k <- k + 1;
+    }
+    $if (grow && steady) {
+        $if (v[n - 1] > 0.0) { plain_approach_set(out, 1, v[n - 1], 0.0); $ret; }
+        plain_approach_set(out, 2, v[n - 1], 0.0);
+        $ret;
+    }
+    k <- 0;
+    $while (k < n) {
+        $if (!plain_is_finite(v[k])) { plain_approach_set(out, 4, 0.0, 0.0); $ret; }
+        k <- k + 1;
+    }
+
+    # Neville table, four columns per level, stored flat
+    $var: Arr[float64:PLAIN_APPROACH_TABLE] col;
+    k <- 0;
+    $while (k < n) {
+        col[k * 4] <- v[k];
+        $var: uint64 j <- 1;
+        $while (j < 4) {
+            $if (j <= k) {
+                $var: float64 cur <- col[k * 4 + j - 1];
+                $var: float64 old <- col[(k - 1) * 4 + j - 1];
+                col[k * 4 + j] <- cur + (cur - old) * hs[k] / (hs[k - j] - hs[k]);
+            } $else {
+                col[k * 4 + j] <- v[k];
+            }
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+
+    # the earliest level that settles (deeper levels are where cancellation lives), confirmed closer to the point and
+    # off the ladder with a loose tolerance
+    k <- 5;
+    $while (k + 6 < n) {
+        # among the columns that settle at this level, the one with the smallest change
+        $var: uint64 best <- 4;
+        $var: float64 score <- PLAIN_HUGE;
+        $var: uint64 j <- 0;
+        $while (j < 4) {
+            $var: float64 p <- col[k * 4 + j];
+            $var: float64 q <- col[(k - 1) * 4 + j];
+            $var: float64 w <- col[(k - 2) * 4 + j];
+            $var: float64 m <- plain_max(plain_abs(p), 1.0);
+            $if (plain_abs(p - q) <= tol * m && plain_abs(q - w) <= 4.0 * tol * m) {
+                $var: float64 change <- plain_max(plain_abs(p - q), plain_abs(p - w));
+                $if (change < score) { score <- change; best <- j; }
+            }
+            j <- j + 1;
+        }
+        $if (best < 4) {
+            $var: float64 a <- col[k * 4 + best];
+            $var: float64 b <- col[(k - 1) * 4 + best];
+            $var: float64 c <- col[(k - 2) * 4 + best];
+            $var: float64 sc <- plain_max(plain_abs(a), 1.0);
+            $var: float64 loose <- 1000.0 * tol * sc + 4.0 * plain_abs(v[k] - a);
+            $var: bool ok <- true;
+            $var: uint64 i <- 0;
+            $while (i < 10 && ok) {
+                $var: float64 t <- hs[k] / 8.0;
+                $if (i == 1) { t <- hs[k] / 64.0; }
+                $if (i > 1) {
+                    $var: float64 frac <- ((i - 1) as float64) * 0.6180339887498949;
+                    frac <- frac - plain_floor(frac);
+                    t <- hs[k] * (frac * 0.9 + 0.05);
+                }
+                $var: float64 y <- plain_limit_eval(num, den, quotient, x0 + sg * t);
+                $if (!(plain_abs(y - a) <= loose)) { ok <- false; }
+                i <- i + 1;
+            }
+            $if (ok) {
+                plain_approach_set(out, 0, a, plain_max(plain_abs(a - b), plain_abs(a - c)));
+                $ret;
+            }
+        }
+        k <- k + 1;
+    }
+
+    $var: float64 lo <- v[n - 1];
+    $var: float64 hi <- v[n - 1];
+    $var: float64 big <- 0.0;
+    $var: bool turns <- false;
+    k <- n - 12;
+    $while (k < n) {
+        lo <- plain_min(lo, v[k]);
+        hi <- plain_max(hi, v[k]);
+        big <- plain_max(big, plain_abs(v[k]));
+        $if (k + 2 < n) {
+            $if ((v[k + 2] - v[k + 1]) * (v[k + 1] - v[k]) < 0.0) { turns <- true; }
+        }
+        k <- k + 1;
+    }
+    $if (turns && hi - lo > 0.1 * plain_max(big, 1.0)) { plain_approach_set(out, 3, 0.0, hi - lo); $ret; }
+    plain_approach_set(out, 4, 0.0, hi - lo);
+}
+
+$fn: plain_fn_limit_set(out: &mut PlainFnLimit, status: PlainLimitStatus, value: float64, err: float64, left: float64, right: float64) -> void {
+    out.status <- status;
+    out.value <- value;
+    out.err_bound <- err;
+    out.left_val <- left;
+    out.right_val <- right;
+}
+
+$fn: plain_fn_limit_none(out: &mut PlainFnLimit, status: PlainLimitStatus, left: float64, right: float64) -> void {
+    plain_fn_limit_set(out, status, plain_nan(), PLAIN_HUGE, left, right);
+}
+
+# lim num, or num / den when quotient is set, at a finite x0; tol <= 0 selects 1e-6
+$fn: plain_fn_limit(num: $fn(float64) -> float64, den: $fn(float64) -> float64, quotient: bool, x0: float64, tol: float64, out: &mut PlainFnLimit) -> void {
+    $var: float64 t <- tol;
+    $if (t <= 0.0) { t <- 0.000001; }
+    $var: PlainApproach l;
+    $var: PlainApproach r;
+    plain_limit_side(num, den, quotient, x0, -1.0, t, &mut l);
+    plain_limit_side(num, den, quotient, x0, 1.0, t, &mut r);
+    $var: float64 lv <- l.val;
+    $var: float64 rv <- r.val;
+    $if (l.tag == 0 && r.tag == 0) {
+        $var: float64 gap <- plain_abs(lv - rv);
+        $var: float64 band <- t * plain_max(plain_max(plain_abs(lv), plain_abs(rv)), 1.0) + l.err + r.err;
+        $if (gap <= 10.0 * band) {
+            plain_fn_limit_set(out, PlainLimitStatus::Exists, 0.5 * (lv + rv), plain_max(gap, l.err + r.err), lv, rv);
+            $ret;
+        }
+        $if (gap > 100.0 * band) { plain_fn_limit_none(out, PlainLimitStatus::LeftRightDisagree, lv, rv); $ret; }
+        plain_fn_limit_none(out, PlainLimitStatus::Undetermined, lv, rv);
+        $ret;
+    }
+    $if (l.tag == 1 && r.tag == 1) { plain_fn_limit_none(out, PlainLimitStatus::DivergesPosInf, lv, rv); $ret; }
+    $if (l.tag == 2 && r.tag == 2) { plain_fn_limit_none(out, PlainLimitStatus::DivergesNegInf, lv, rv); $ret; }
+    $if (l.tag <= 2 && r.tag <= 2) { plain_fn_limit_none(out, PlainLimitStatus::LeftRightDisagree, lv, rv); $ret; }
+    $if (l.tag == 3 || r.tag == 3) { plain_fn_limit_none(out, PlainLimitStatus::Oscillatory, lv, rv); $ret; }
+    plain_fn_limit_none(out, PlainLimitStatus::Undetermined, lv, rv);
+}

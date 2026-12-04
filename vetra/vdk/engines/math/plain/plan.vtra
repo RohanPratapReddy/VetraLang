@@ -5,6 +5,7 @@ $import: ./text;
 
 $enum: PlainPlanStatus : uint8 {
     SolvedClosedForm <- 0,
+    SolvedNumeric <- 1,
     SymbolicOnly <- 4,
     Unsupported <- 5,
     Undetermined <- 7
@@ -12,6 +13,8 @@ $enum: PlainPlanStatus : uint8 {
 
 $enum: PlainStamp : uint8 {
     Unverified <- 0,
+    NumericSpotChecked <- 2,
+    FallbackNumeric <- 5,
     CatalogUnchecked <- 6
 }
 
@@ -22,6 +25,7 @@ $struct: PlainPlan {
     bool is_expr_sheet;
     bool is_numeric;
     float64 value;
+    float64 err_bound;        # an estimate, set by the numeric routes
     ptr text;
     uint64 text_length;
 }
@@ -33,8 +37,17 @@ $fn: plain_plan_clear(plan: &mut PlainPlan) -> void {
     plan.is_expr_sheet <- false;
     plan.is_numeric <- false;
     plan.value <- 0.0;
+    plan.err_bound <- 0.0;
     plan.text <- "";
     plan.text_length <- 0;
+}
+
+# a numeric route that ran and has no value
+$fn: plain_plan_undetermined(plan: &mut PlainPlan) -> void {
+    $var: float64 zero <- 0.0;
+    plan.status <- PlainPlanStatus::Undetermined;
+    plan.value <- zero / zero;
+    plan.err_bound <- 1000000000000000000000000000000.0;
 }
 
 # a computed cell: finite values answer, anything else is undetermined
