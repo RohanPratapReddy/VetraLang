@@ -281,6 +281,10 @@ into an engine), `pipe` and the old surface of `re`. `compl` builds every engine
 than integers, `/` between integers, slices), and `re` also refuses through `_base/container/stmac` (borrow conflicts). Neither
 becomes buildable without a replacement backend as `engines/re/linear` is for matching; the import lines are unchanged.
 
+Pass 9 (2026-12-04): `pipe` and `re` were replaced in pass 8. `compression` is rewritten over the fixed form codecs and built by
+`mvc` and `compl`. `security` is rewritten in the fixed form over `_base/crypto/fixed` (keys are arrays in structures of the
+caller, results are status values) and built by `compl` only; the blockers are under "Codec and crypto units".
+
 Gaps met, as minimal cases (`mvc` not edited):
 
 | Case | `mvc` says | `compl` | Needed by |
@@ -368,6 +372,21 @@ shape); XChaCha20-Poly1305 seal and open; X25519; random bytes from the system. 
 and `$const_time` (`hash/bytes`, `sha256`), which `mvc` refuses. Accepting them in `mvc` as marks it does not check is little work, but
 then a build by `mvc` alone proves nothing about timing; until decided they stay refused.
 
+**Security engine on `mvc` (pass 9).** The fixed forms exist (`305bdbad0`) and the engine uses them. What `mvc` refuses is all in
+`_base/crypto`, nothing in the engine:
+
+| Unit | Stops `mvc` |
+| :--- | :--- |
+| `fixed/wipe_compare` | `$const_time`, `$secret`, `$declassify` (`crypto_bytes_equal`); `secure_zero` (`crypto_bytes_wipe`) |
+| `hash/bytes`, `hash/digest/sha256` | `$const_time`, `$secret`; `secure_zero` in `sha256` |
+| `fixed/mac_derive` | `$const_time`, `$secret` (`crypto_hmac_sha256_key`); `secure_zero` |
+| `fixed/curve` | `$const_time`, `$secret` (`crypto_gf_cswap`, the ladder bit); `secure_zero` |
+| `fixed/aead` | `secure_zero`, and `wipe_compare` |
+| `os_entropy` | `wipe_compare` |
+
+Checked in a scratch copy: with the marks removed and the wipes replaced or dropped, `mvc` builds the engine with its test, which
+passes. Owner decision needed as above, and for `secure_zero` (a wipe the compiler may not remove).
+
 ### Math in the new form: measurement (2026-12-04, owner decision: rewrite without `str`, lists, `Result`, `Option`, `$impl`)
 
 Written beside the old code, built by `mvc` and `compl`, which keeps the old engines working until they switch:
@@ -437,9 +456,12 @@ Written beside the old code, built by `mvc` and `compl`, which keeps the old eng
   4096 terms and a packed rational above 32 values. `calculus/grad/plain.vtra` (hand written) holds the derivative catalog searches
   and the gradient route; its row kernels and texts are not emitted. Built by both compilers (`mvc/plain_routes.vtra`,
   `mvc/grad_plain_catalog.vtra`; the catalog one takes `mvc` 35 s and 2.7 GB).
-* Not in this form: the rest of `core` (complex functions and complex step, Romberg and Filon quadrature, differential equations,
-  boundary value and heat solvers, residues, divergence and curl, bracketing root solvers, the numeric inverse Laplace and inverse z,
-  Filon Fourier) and the pipelines of `router/handoff` over them.
+* Real valued solvers (pass 9): `plain/solve.vtra` (Ridders and Brent, Romberg and Filon quadrature, Runge-Kutta, Dormand-Prince
+  and backward differences, shooting, Crank-Nicolson heat, Gaver-Stehfest, divergence and curl). Bit for bit under `compl`
+  (`solve_matches_core.vtra`), known answers under `mvc` and `compl` (`mvc/plain_solve.vtra`).
+* Not in this form: what of `core` takes complex callbacks or lists beyond the above (complex functions and complex step, residues,
+  Talbot and the other complex plane Laplace inversions, inverse z, Filon Fourier, partial fraction classes) and the pipelines of
+  `router/handoff` that are not among the numeric routes above.
 * The expression index of the derivative catalog does not answer for the input text of rule 111, `normal_cdf_wrt_mu(x)`, and none of
   the 4726 inputs listed in `tools/adv_math_gen/grad_placeholder_rows.csv` was found in it by a script that hashes as `grad/hs` does.
   Head and canonical name searches answer. Cause not determined: the grad tables have no generator for their contents.

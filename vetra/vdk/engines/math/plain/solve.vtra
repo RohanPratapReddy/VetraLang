@@ -1,0 +1,577 @@
+$lang: 6;
+# Real valued solvers of ../core for mvc and compl: bracketing root finders, Romberg and Filon quadrature, ordinary
+# differential equations, the shooting method, the one dimensional heat equation, Gaver-Stehfest inversion, divergence
+# and curl. Results are filled through a reference; a vector the caller gives is changed in place. The solvers of
+# complex functions (residues, Talbot and Z inversion, complex step differences) are not here.
+$import: ./elem;
+$import: ./calculus;
+
+$struct: PlainRoot {
+    float64 root;
+    float64 residual;
+    uint64 iters;
+    bool converged;
+}
+
+$struct: PlainOde {
+    float64 y_final;
+    float64 err_bound;
+    uint64 steps;
+    bool converged;
+}
+
+# rows and columns of the Romberg table
+$const: uint64 PLAIN_ROMBERG_ORDER <- 12;
+$const: uint64 PLAIN_ROMBERG_CELLS <- 144;
+
+# natural logarithm, answering what that of vlib stdlib/math/core answers
+$fn: plain_ln(x: float64) -> float64 {
+    $if (x != x) { $ret x; }
+    $if (x < 0.0) { $ret plain_nan(); }
+    $if (x == 0.0) { $ret -plain_inf(); }
+    $if (!plain_is_finite(x)) { $ret x; }
+    $var: float64 v <- x;
+    $var: int64 k <- 0;
+    $while (v >= 2.0) { v <- v * 0.5; k <- k + 1; }
+    $while (v < 0.5) { v <- v * 2.0; k <- k - 1; }
+    $var: float64 y <- (v - 1.0) / (v + 1.0);
+    $var: float64 y2 <- y * y;
+    $var: float64 term <- y;
+    $var: float64 sum <- 0.0;
+    $var: uint64 n <- 0;
+    $while (n < 28) {
+        $var: float64 denom <- (2 * n + 1) as float64;
+        sum <- sum + term / denom;
+        term <- term * y2;
+        $if (plain_abs(term) < PLAIN_EPS) { n <- 28; } $else { n <- n + 1; }
+    }
+    $ret 2.0 * sum + (k as float64) * PLAIN_LN2;
+}
+
+$fn: plain_int_power(base: float64, n: int64) -> float64 {
+    $var: float64 r <- 1.0;
+    $var: float64 b <- base;
+    $var: int64 e <- n;
+    $if (e < 0) { e <- 0 - e; }
+    $while (e > 0) {
+        $if ((e % 2) == 1) { r <- r * b; }
+        b <- b * b;
+        e <- e // 2;
+    }
+    $if (n < 0) { $ret 1.0 / r; }
+    $ret r;
+}
+
+$fn: plain_root_set(out: &mut PlainRoot, root: float64, residual: float64, iters: uint64, converged: bool) -> void {
+    out.root <- root;
+    out.residual <- residual;
+    out.iters <- iters;
+    out.converged <- converged;
+}
+
+$fn: plain_solve_ridders(f: $fn(float64) -> float64, a: float64, b: float64, tol: float64, max_iter: uint64, out: &mut PlainRoot) -> void {
+    $var: float64 x1 <- a;
+    $var: float64 x2 <- b;
+    $var: float64 fl <- f(x1);
+    $var: float64 fh <- f(x2);
+    $if (fl == 0.0) { plain_root_set(out, x1, 0.0, 0, true); $ret; }
+    $if (fh == 0.0) { plain_root_set(out, x2, 0.0, 0, true); $ret; }
+    $if ((fl > 0.0 && fh > 0.0) || (fl < 0.0 && fh < 0.0)) {
+        plain_root_set(out, 0.5 * (a + b), plain_abs(fl), 0, false);
+        $ret;
+    }
+    $var: float64 ans <- 0.5 * (a + b);
+    $var: uint64 it <- 0;
+    $while (it < max_iter) {
+        $var: float64 xm <- 0.5 * (x1 + x2);
+        $var: float64 fm <- f(xm);
+        $var: float64 s <- plain_sqrt(fm * fm - fl * fh);
+        $if (s == 0.0) { plain_root_set(out, xm, plain_abs(fm), it, true); $ret; }
+        $var: float64 sign_v <- 1.0;
+        $if (fl < fh) { sign_v <- -1.0; }
+        $var: float64 xnew <- xm + (xm - x1) * (sign_v * fm / s);
+        $if (plain_abs(xnew - ans) <= tol) { plain_root_set(out, xnew, plain_abs(f(xnew)), it + 1, true); $ret; }
+        ans <- xnew;
+        $var: float64 fnew <- f(ans);
+        $if (fnew == 0.0) { plain_root_set(out, ans, 0.0, it + 1, true); $ret; }
+        $if ((fm > 0.0 && fnew < 0.0) || (fm < 0.0 && fnew > 0.0)) {
+            x1 <- xm; fl <- fm; x2 <- ans; fh <- fnew;
+        } $else {
+            $if ((fl > 0.0 && fnew < 0.0) || (fl < 0.0 && fnew > 0.0)) {
+                x2 <- ans; fh <- fnew;
+            } $else {
+                x1 <- ans; fl <- fnew;
+            }
+        }
+        $if (plain_abs(x2 - x1) <= tol) { plain_root_set(out, ans, plain_abs(fnew), it + 1, true); $ret; }
+        it <- it + 1;
+    }
+    plain_root_set(out, ans, plain_abs(f(ans)), max_iter, false);
+}
+
+$fn: plain_solve_brent(f: $fn(float64) -> float64, a_in: float64, b_in: float64, tol: float64, max_iter: uint64, out: &mut PlainRoot) -> void {
+    $var: float64 a <- a_in;
+    $var: float64 b <- b_in;
+    $var: float64 fa <- f(a);
+    $var: float64 fb <- f(b);
+    $if ((fa > 0.0 && fb > 0.0) || (fa < 0.0 && fb < 0.0)) {
+        plain_root_set(out, 0.5 * (a + b), plain_abs(fa), 0, false);
+        $ret;
+    }
+    $var: float64 c <- a;
+    $var: float64 fc <- fa;
+    $var: float64 d <- b - a;
+    $var: float64 e <- d;
+    $var: uint64 it <- 0;
+    $while (it < max_iter) {
+        $if ((fb > 0.0 && fc > 0.0) || (fb < 0.0 && fc < 0.0)) {
+            c <- a; fc <- fa; d <- b - a; e <- d;
+        }
+        $if (plain_abs(fc) < plain_abs(fb)) {
+            a <- b; b <- c; c <- a;
+            fa <- fb; fb <- fc; fc <- fa;
+        }
+        $var: float64 tol1 <- 2.0 * PLAIN_EPS * plain_abs(b) + 0.5 * tol;
+        $var: float64 xm <- 0.5 * (c - b);
+        $if (plain_abs(xm) <= tol1 || fb == 0.0) { plain_root_set(out, b, plain_abs(fb), it, true); $ret; }
+        $if (plain_abs(e) >= tol1 && plain_abs(fa) > plain_abs(fb)) {
+            $var: float64 s <- fb / fa;
+            $var: float64 p <- 0.0;
+            $var: float64 q <- 0.0;
+            $if (a == c) {
+                p <- 2.0 * xm * s;
+                q <- 1.0 - s;
+            } $else {
+                $var: float64 q1 <- fa / fc;
+                $var: float64 r1 <- fb / fc;
+                p <- s * (2.0 * xm * q1 * (q1 - r1) - (b - a) * (r1 - 1.0));
+                q <- (q1 - 1.0) * (r1 - 1.0) * (s - 1.0);
+            }
+            $if (p > 0.0) { q <- 0.0 - q; }
+            p <- plain_abs(p);
+            $var: float64 min1 <- 3.0 * xm * q - plain_abs(tol1 * q);
+            $var: float64 min2 <- plain_abs(e * q);
+            $var: float64 min_v <- min1;
+            $if (min2 < min1) { min_v <- min2; }
+            $if (2.0 * p < min_v) {
+                e <- d; d <- p / q;
+            } $else {
+                d <- xm; e <- d;
+            }
+        } $else {
+            d <- xm; e <- d;
+        }
+        a <- b; fa <- fb;
+        $if (plain_abs(d) > tol1) { b <- b + d; }
+        $else {
+            $if (xm >= 0.0) { b <- b + tol1; }
+            $else { b <- b - tol1; }
+        }
+        fb <- f(b);
+        it <- it + 1;
+    }
+    plain_root_set(out, b, plain_abs(fb), max_iter, false);
+}
+
+$fn: plain_quad_romberg(f: $fn(float64) -> float64, a: float64, b: float64, max_order: uint64, tol: float64, out: &mut PlainQuad) -> void {
+    $var: uint64 m <- max_order;
+    $if (m < 2) { m <- 2; }
+    $if (m > PLAIN_ROMBERG_ORDER) { m <- PLAIN_ROMBERG_ORDER; }
+    $var: Arr[float64:PLAIN_ROMBERG_CELLS] t;
+    $var: uint64 i <- 0;
+    $while (i < PLAIN_ROMBERG_CELLS) { t[i] <- 0.0; i <- i + 1; }
+    $var: float64 h <- b - a;
+    t[0] <- 0.5 * h * (f(a) + f(b));
+    $var: uint64 evals <- 2;
+    $var: uint64 n_panels <- 1;
+    i <- 1;
+    $while (i < m) {
+        h <- h * 0.5;
+        $var: float64 sum <- 0.0;
+        $var: uint64 k <- 1;
+        $while (k <= n_panels) {
+            sum <- sum + f(a + ((2 * k - 1) as float64) * h);
+            evals <- evals + 1;
+            k <- k + 1;
+        }
+        t[i * m] <- 0.5 * t[(i - 1) * m] + h * sum;
+        $var: float64 fac <- 4.0;
+        $var: uint64 j <- 1;
+        $while (j <= i) {
+            t[i * m + j] <- t[i * m + j - 1] + (t[i * m + j - 1] - t[(i - 1) * m + j - 1]) / (fac - 1.0);
+            fac <- fac * 4.0;
+            j <- j + 1;
+        }
+        $var: float64 err <- plain_abs(t[i * m + i] - t[(i - 1) * m + (i - 1)]);
+        $if (err <= tol && i >= 2) { plain_quad_set(out, t[i * m + i], err, evals, true); $ret; }
+        n_panels <- n_panels * 2;
+        i <- i + 1;
+    }
+    $var: float64 last <- t[(m - 1) * m + (m - 1)];
+    plain_quad_set(out, last, plain_abs(last - t[(m - 2) * m + (m - 2)]), evals, false);
+}
+
+# the integral of f(x) cos(omega x), or of f(x) sin(omega x) when sine is true
+$fn: plain_filon(f: $fn(float64) -> float64, a: float64, b: float64, omega: float64, n_panels: uint64, sine: bool) -> float64 {
+    $var: uint64 n <- n_panels;
+    $if ((n % 2) == 1) { n <- n + 1; }
+    $if (n < 2) { n <- 2; }
+    $var: float64 h <- (b - a) / (n as float64);
+    $var: float64 th <- omega * h;
+    $var: float64 s <- plain_sin(th);
+    $var: float64 c <- plain_cos(th);
+    $var: float64 th2 <- th * th;
+    $var: float64 th3 <- th2 * th;
+    # limit of the coefficients for a small angle: 0, 2/3, 4/3 (composite Simpson on the product)
+    $var: float64 alpha <- 0.0;
+    $var: float64 beta <- 2.0 / 3.0;
+    $var: float64 gamma <- 4.0 / 3.0;
+    $if (plain_abs(th) >= 0.01) {
+        alpha <- (th2 + th * s * c - 2.0 * s * s) / th3;
+        beta <- (2.0 * (th * (1.0 + c * c) - 2.0 * s * c)) / th3;
+        gamma <- (4.0 * (s - th * c)) / th3;
+    }
+    $var: float64 at_a <- 0.0;
+    $var: float64 at_b <- 0.0;
+    $if (sine) { at_a <- f(a) * plain_sin(omega * a); at_b <- f(b) * plain_sin(omega * b); }
+    $else { at_a <- f(a) * plain_cos(omega * a); at_b <- f(b) * plain_cos(omega * b); }
+    $var: float64 even <- 0.5 * (at_a + at_b);
+    $var: float64 odd <- 0.0;
+    $var: uint64 i <- 1;
+    $while (i < n) {
+        $var: float64 x <- a + (i as float64) * h;
+        $var: float64 v <- 0.0;
+        $if (sine) { v <- f(x) * plain_sin(omega * x); }
+        $else { v <- f(x) * plain_cos(omega * x); }
+        $if ((i % 2) == 0) { even <- even + v; }
+        $else { odd <- odd + v; }
+        i <- i + 1;
+    }
+    $var: float64 ends <- 0.0;
+    $if (sine) { ends <- f(a) * plain_cos(omega * a) - f(b) * plain_cos(omega * b); }
+    $else { ends <- f(b) * plain_sin(omega * b) - f(a) * plain_sin(omega * a); }
+    $ret h * (alpha * ends + beta * even + gamma * odd);
+}
+
+$fn: plain_ode_set(out: &mut PlainOde, y: float64, err: float64, steps: uint64, converged: bool) -> void {
+    out.y_final <- y;
+    out.err_bound <- err;
+    out.steps <- steps;
+    out.converged <- converged;
+}
+
+$fn: plain_runge_kutta_value(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64) -> float64 {
+    $var: float64 h <- (t1 - t0) / (n_steps as float64);
+    $var: float64 t <- t0;
+    $var: float64 y <- y0;
+    $var: uint64 i <- 0;
+    $while (i < n_steps) {
+        $var: float64 k1 <- f(t, y);
+        $var: float64 k2 <- f(t + 0.5 * h, y + 0.5 * h * k1);
+        $var: float64 k3 <- f(t + 0.5 * h, y + 0.5 * h * k2);
+        $var: float64 k4 <- f(t + h, y + h * k3);
+        y <- y + (h / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4);
+        t <- t + h;
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+# classical fourth order; err_bound is the step doubling estimate of the global error of the finer run
+$fn: plain_ode_runge_kutta(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64, out: &mut PlainOde) -> void {
+    $if (n_steps == 0) { plain_ode_set(out, y0, PLAIN_HUGE, 0, false); $ret; }
+    $var: float64 coarse <- plain_runge_kutta_value(f, t0, y0, t1, n_steps);
+    $var: float64 y <- plain_runge_kutta_value(f, t0, y0, t1, 2 * n_steps);
+    $var: float64 err <- plain_abs(y - coarse) / 15.0;
+    $var: bool ok <- plain_is_finite(y) && err <= 0.000001 * (1.0 + plain_abs(y));
+    plain_ode_set(out, y, err, 2 * n_steps, ok);
+}
+
+# Dormand-Prince, forwards or backwards. A step that fails the error test is never accepted. converged is false on step
+# underflow, blow up or an exhausted budget; y_final is then the last accepted value, not the value at t1.
+$fn: plain_ode_dormand_prince(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, tol: float64, max_steps: uint64, out: &mut PlainOde) -> void {
+    $if (t1 == t0) { plain_ode_set(out, y0, 0.0, 0, true); $ret; }
+    $var: float64 rtol <- tol;
+    $if (rtol <= 0.0) { rtol <- 0.00000001; }
+    $var: float64 atol <- rtol * 0.001;
+    $var: float64 dir <- 1.0;
+    $if (t1 < t0) { dir <- -1.0; }
+    $var: float64 span <- plain_abs(t1 - t0);
+    $var: float64 t <- t0;
+    $var: float64 y <- y0;
+    $var: float64 h <- (t1 - t0) * 0.05;
+    $var: uint64 steps <- 0;
+    $var: float64 sum_err <- 0.0;
+    $while (steps < max_steps) {
+        steps <- steps + 1;
+        $var: bool last <- dir * (t + h - t1) >= 0.0;
+        $if (last) { h <- t1 - t; }
+        $var: float64 k1 <- f(t, y);
+        $var: float64 k2 <- f(t + (1.0/5.0)*h, y + (1.0/5.0)*h*k1);
+        $var: float64 k3 <- f(t + (3.0/10.0)*h, y + h*((3.0/40.0)*k1 + (9.0/40.0)*k2));
+        $var: float64 k4 <- f(t + (4.0/5.0)*h, y + h*((44.0/45.0)*k1 - (56.0/15.0)*k2 + (32.0/9.0)*k3));
+        $var: float64 k5 <- f(t + (8.0/9.0)*h, y + h*((19372.0/6561.0)*k1 - (25360.0/2187.0)*k2 + (64448.0/6561.0)*k3 - (212.0/729.0)*k4));
+        $var: float64 k6 <- f(t + h, y + h*((9017.0/3168.0)*k1 - (355.0/33.0)*k2 + (46732.0/5247.0)*k3 + (49.0/176.0)*k4 - (5103.0/18656.0)*k5));
+        $var: float64 y5 <- y + h*((35.0/384.0)*k1 + (500.0/1113.0)*k3 + (125.0/192.0)*k4 - (2187.0/6784.0)*k5 + (11.0/84.0)*k6);
+        $var: float64 k7 <- f(t + h, y5);
+        $var: float64 y4 <- y + h*((5179.0/57600.0)*k1 + (7571.0/16695.0)*k3 + (393.0/640.0)*k4 - (92097.0/339200.0)*k5 + (187.0/2100.0)*k6 + (1.0/40.0)*k7);
+        $var: float64 err <- plain_abs(y5 - y4);
+        $var: float64 scale <- atol + rtol * plain_max(plain_abs(y), plain_abs(y5));
+        $var: bool usable <- plain_is_finite(y5) && plain_is_finite(err);
+        $if (usable && err <= scale) {
+            $if (last) { t <- t1; }
+            $else { t <- t + h; }
+            y <- y5;
+            sum_err <- sum_err + err;
+            $if (last) { plain_ode_set(out, y, sum_err, steps, true); $ret; }
+        }
+        $var: float64 fac <- 4.0;
+        $if (!usable) { fac <- 0.2; }
+        $else {
+            $if (err > 0.0) {
+                # the fifth root of the ratio of the allowed to the estimated error; the ratio is positive
+                $var: float64 ratio <- scale / err;
+                $var: float64 root <- 1.0;
+                $if (ratio != 1.0) { root <- plain_exp(0.2 * plain_ln(ratio)); }
+                fac <- 0.9 * root;
+                $if (fac < 0.2) { fac <- 0.2; }
+                $if (fac > 4.0) { fac <- 4.0; }
+            }
+        }
+        h <- h * fac;
+        $if (plain_abs(h) <= 8.0 * PLAIN_EPS * plain_max(plain_abs(t), span)) { $break; }
+        $if (plain_abs(y) > PLAIN_HUGE * PLAIN_HUGE) { $break; }
+    }
+    plain_ode_set(out, y, PLAIN_HUGE, steps, false);
+}
+
+$fn: plain_backward_euler_run(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64, out: &mut PlainOde) -> void {
+    $var: float64 h <- (t1 - t0) / (n_steps as float64);
+    $var: bool ok <- true;
+    $var: float64 t <- t0;
+    $var: float64 y <- y0;
+    $var: uint64 i <- 0;
+    $while (i < n_steps) {
+        $var: float64 tn <- t + h;
+        $var: float64 yn <- y + h * f(t, y);
+        $var: uint64 it <- 0;
+        $var: bool settled <- false;
+        $while (it < 20) {
+            $var: float64 fn_v <- f(tn, yn);
+            $var: float64 df_dy <- (f(tn, yn + 1.0e-6) - fn_v) / 1.0e-6;
+            $var: float64 g <- yn - y - h * fn_v;
+            $var: float64 dg <- 1.0 - h * df_dy;
+            $if (plain_abs(dg) < 1.0e-14) { $break; }
+            $var: float64 step <- g / dg;
+            yn <- yn - step;
+            $if (plain_abs(step) <= 0.0000000001 * (1.0 + plain_abs(yn))) { settled <- true; $break; }
+            it <- it + 1;
+        }
+        y <- yn;
+        t <- tn;
+        ok <- ok && settled && plain_is_finite(yn);
+        i <- i + 1;
+    }
+    plain_ode_set(out, y, PLAIN_HUGE, n_steps, ok);
+}
+
+# second order backward differences, started with one backward Euler step
+$fn: plain_backward_second_run(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64, out: &mut PlainOde) -> void {
+    $if (n_steps < 2) { plain_backward_euler_run(f, t0, y0, t1, n_steps, out); $ret; }
+    $var: float64 h <- (t1 - t0) / (n_steps as float64);
+    $var: float64 y_prev <- y0;
+    $var: PlainOde start;
+    plain_backward_euler_run(f, t0, y0, t0 + h, 1, &mut start);
+    $var: float64 y_curr <- start.y_final;
+    $var: bool ok <- start.converged;
+    $var: float64 t <- t0 + h;
+    $var: uint64 i <- 1;
+    $while (i < n_steps) {
+        $var: float64 tn <- t + h;
+        $var: float64 yn <- y_curr;
+        $var: uint64 it <- 0;
+        $var: bool settled <- false;
+        $while (it < 20) {
+            $var: float64 fn_v <- f(tn, yn);
+            $var: float64 df_dy <- (f(tn, yn + 1.0e-6) - fn_v) / 1.0e-6;
+            $var: float64 g <- yn - (4.0/3.0)*y_curr + (1.0/3.0)*y_prev - (2.0/3.0)*h*fn_v;
+            $var: float64 dg <- 1.0 - (2.0/3.0)*h*df_dy;
+            $if (plain_abs(dg) < 1.0e-14) { $break; }
+            $var: float64 step <- g / dg;
+            yn <- yn - step;
+            $if (plain_abs(step) <= 0.0000000001 * (1.0 + plain_abs(yn))) { settled <- true; $break; }
+            it <- it + 1;
+        }
+        y_prev <- y_curr;
+        y_curr <- yn;
+        t <- tn;
+        ok <- ok && settled && plain_is_finite(yn);
+        i <- i + 1;
+    }
+    plain_ode_set(out, y_curr, PLAIN_HUGE, n_steps, ok);
+}
+
+# Fixed step, first order, or second when second is true. err_bound is the difference to a run with twice the steps;
+# converged requires every Newton solve to settle and that difference to stay within one percent.
+$fn: plain_ode_backward(f: $fn(float64, float64) -> float64, t0: float64, y0: float64, t1: float64, n_steps: uint64, second: bool, out: &mut PlainOde) -> void {
+    $if (n_steps == 0) { plain_ode_set(out, y0, PLAIN_HUGE, 0, false); $ret; }
+    $var: PlainOde a;
+    $var: PlainOde b;
+    $if (second) {
+        plain_backward_second_run(f, t0, y0, t1, n_steps, &mut a);
+        plain_backward_second_run(f, t0, y0, t1, 2 * n_steps, &mut b);
+    } $else {
+        plain_backward_euler_run(f, t0, y0, t1, n_steps, &mut a);
+        plain_backward_euler_run(f, t0, y0, t1, 2 * n_steps, &mut b);
+    }
+    $var: float64 err <- plain_abs(b.y_final - a.y_final);
+    $var: bool ok <- a.converged && b.converged && err <= 0.01 * (1.0 + plain_abs(b.y_final));
+    plain_ode_set(out, b.y_final, err, 2 * n_steps, ok);
+}
+
+$fn: plain_shoot(f2: $fn(float64, float64, float64) -> float64, a: float64, alpha: float64, b: float64, slope: float64, n_steps: uint64) -> float64 {
+    $var: float64 h <- (b - a) / (n_steps as float64);
+    $var: float64 x <- a;
+    $var: float64 y <- alpha;
+    $var: float64 v <- slope;
+    $var: uint64 i <- 0;
+    $while (i < n_steps) {
+        $var: float64 k1y <- v;
+        $var: float64 k1v <- f2(x, y, v);
+        $var: float64 k2y <- v + 0.5 * h * k1v;
+        $var: float64 k2v <- f2(x + 0.5 * h, y + 0.5 * h * k1y, k2y);
+        $var: float64 k3y <- v + 0.5 * h * k2v;
+        $var: float64 k3v <- f2(x + 0.5 * h, y + 0.5 * h * k2y, k3y);
+        $var: float64 k4y <- v + h * k3v;
+        $var: float64 k4v <- f2(x + h, y + h * k3y, k4y);
+        y <- y + (h / 6.0) * (k1y + 2.0 * k2y + 2.0 * k3y + k4y);
+        v <- v + (h / 6.0) * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
+        x <- x + h;
+        i <- i + 1;
+    }
+    $ret y;
+}
+
+# boundary value problem y(a) = alpha, y(b) = beta. On success y_final holds the initial slope that was found.
+$fn: plain_bvp_shooting(f2: $fn(float64, float64, float64) -> float64, a: float64, alpha: float64, b: float64, beta: float64, s_lo: float64, s_hi: float64, tol: float64, out: &mut PlainOde) -> void {
+    $var: float64 lo <- s_lo;
+    $var: float64 hi <- s_hi;
+    $var: float64 flo <- plain_shoot(f2, a, alpha, b, lo, 64) - beta;
+    $var: float64 fhi <- plain_shoot(f2, a, alpha, b, hi, 64) - beta;
+    # without a sign change there is no bracket: report failure instead of bisecting
+    $if (!plain_is_finite(flo) || !plain_is_finite(fhi) || flo * fhi > 0.0) { plain_ode_set(out, plain_nan(), PLAIN_HUGE, 0, false); $ret; }
+    $var: uint64 it <- 0;
+    $while (it < 50) {
+        $var: float64 mid <- 0.5 * (lo + hi);
+        $var: float64 fmid <- plain_shoot(f2, a, alpha, b, mid, 64) - beta;
+        $if (plain_abs(fmid) <= tol) { plain_ode_set(out, mid, plain_abs(fmid), it + 1, true); $ret; }
+        $if ((flo < 0.0 && fmid < 0.0) || (flo > 0.0 && fmid > 0.0)) {
+            lo <- mid;
+            flo <- fmid;
+        } $else {
+            hi <- mid;
+        }
+        it <- it + 1;
+    }
+    plain_ode_set(out, 0.5 * (lo + hi), tol, 50, false);
+}
+
+# Crank-Nicolson steps of the heat equation on u in place, both ends held. cp and dp are work space of at least
+# u.len() - 2 values; false, with u untouched, when they are shorter. Fewer than three points are left as they are.
+$fn: plain_heat_crank_nicolson(u: &mut [float64], alpha: float64, dx: float64, dt: float64, n_steps: uint64, cp: &mut [float64], dp: &mut [float64]) -> bool {
+    $var: uint64 n <- u.len();
+    $if (n < 3) { $ret true; }
+    $var: uint64 m <- n - 2;
+    $if (cp.len() < m || dp.len() < m) { $ret false; }
+    $var: float64 r <- alpha * dt / (2.0 * dx * dx);
+    $var: uint64 step <- 0;
+    $while (step < n_steps) {
+        $var: float64 diag <- 1.0 + 2.0 * r;
+        $var: float64 sub <- 0.0 - r;
+        $var: float64 sup <- 0.0 - r;
+        $var: float64 rhs0 <- r * u[0] + (1.0 - 2.0 * r) * u[1] + r * u[2] + r * u[0];
+        $if (m == 1) { rhs0 <- rhs0 + r * u[n - 1]; }
+        cp[0] <- sup / diag;
+        dp[0] <- rhs0 / diag;
+        $var: uint64 i <- 1;
+        $while (i < m) {
+            $var: uint64 idx <- i + 1;
+            $var: float64 rhs <- r * u[idx - 1] + (1.0 - 2.0 * r) * u[idx] + r * u[idx + 1];
+            $if (i == m - 1) { rhs <- rhs + r * u[n - 1]; }
+            $var: float64 denom <- diag - sub * cp[i - 1];
+            cp[i] <- sup / denom;
+            dp[i] <- (rhs - sub * dp[i - 1]) / denom;
+            i <- i + 1;
+        }
+        u[n - 2] <- dp[m - 1];
+        $var: int64 back <- (m as int64) - 2;
+        $while (back >= 0) {
+            $var: uint64 bi <- back as uint64;
+            u[bi + 1] <- dp[bi] - cp[bi] * u[bi + 2];
+            back <- back - 1;
+        }
+        step <- step + 1;
+    }
+    $ret true;
+}
+
+$fn: plain_factorial(n: uint64) -> float64 {
+    $var: float64 r <- 1.0;
+    $var: uint64 i <- 2;
+    $while (i <= n) { r <- r * (i as float64); i <- i + 1; }
+    $ret r;
+}
+
+# Gaver-Stehfest inversion of a Laplace transform given on the real axis, of even order 2 to 18
+$fn: plain_inv_laplace_stehfest(transform: $fn(float64) -> float64, t: float64, n: uint64) -> float64 {
+    $if (!(t > 0.0) || (n % 2) != 0 || n < 2 || n > 18) { $ret plain_nan(); }
+    $var: uint64 half <- n // 2;
+    $var: float64 a <- PLAIN_LN2 / t;
+    $var: float64 sum <- 0.0;
+    $var: uint64 k <- 1;
+    $while (k <= n) {
+        $var: float64 w <- 0.0;
+        $var: uint64 j <- (k + 1) // 2;
+        $var: uint64 top <- k;
+        $if (top > half) { top <- half; }
+        $while (j <= top) {
+            w <- w + plain_int_power(j as float64, half as int64) * plain_factorial(2 * j) /
+                (plain_factorial(half - j) * plain_factorial(j) * plain_factorial(j - 1) * plain_factorial(k - j) * plain_factorial(2 * j - k));
+            j <- j + 1;
+        }
+        $if (((k + half) % 2) == 1) { w <- 0.0 - w; }
+        sum <- sum + w * transform((k as float64) * a);
+        k <- k + 1;
+    }
+    $ret a * sum;
+}
+
+# Real axis inversion cannot see where the singularities are; the gap between orders 10 and 12 is its only warning.
+# converged false means undetermined.
+$fn: plain_inv_laplace_stehfest_checked(transform: $fn(float64) -> float64, t: float64, tol: float64, out: &mut PlainQuad) -> void {
+    $var: float64 want <- tol;
+    $if (want <= 0.0) { want <- 0.01; }
+    $var: float64 a <- plain_inv_laplace_stehfest(transform, t, 10);
+    $var: float64 b <- plain_inv_laplace_stehfest(transform, t, 12);
+    $var: float64 gap <- plain_abs(a - b);
+    $if (plain_is_finite(b) && gap <= want * plain_max(plain_abs(b), 0.01)) { plain_quad_set(out, b, gap, 22, true); $ret; }
+    plain_quad_set(out, plain_nan(), gap, 22, false);
+}
+
+$fn: plain_divergence(fx: $fn(float64, float64, float64) -> float64, fy: $fn(float64, float64, float64) -> float64, fz: $fn(float64, float64, float64) -> float64, x: float64, y: float64, z: float64, h: float64) -> float64 {
+    $var: float64 dfx <- (fx(x + h, y, z) - fx(x - h, y, z)) / (2.0 * h);
+    $var: float64 dfy <- (fy(x, y + h, z) - fy(x, y - h, z)) / (2.0 * h);
+    $var: float64 dfz <- (fz(x, y, z + h) - fz(x, y, z - h)) / (2.0 * h);
+    $ret dfx + dfy + dfz;
+}
+
+# the three components into out; false when out is shorter
+$fn: plain_curl(fx: $fn(float64, float64, float64) -> float64, fy: $fn(float64, float64, float64) -> float64, fz: $fn(float64, float64, float64) -> float64, x: float64, y: float64, z: float64, h: float64, out: &mut [float64]) -> bool {
+    $if (out.len() < 3) { $ret false; }
+    out[0] <- (fz(x, y + h, z) - fz(x, y - h, z)) / (2.0 * h) - (fy(x, y, z + h) - fy(x, y, z - h)) / (2.0 * h);
+    out[1] <- (fx(x, y, z + h) - fx(x, y, z - h)) / (2.0 * h) - (fz(x + h, y, z) - fz(x - h, y, z)) / (2.0 * h);
+    out[2] <- (fy(x + h, y, z) - fy(x - h, y, z)) / (2.0 * h) - (fx(x, y + h, z) - fx(x, y - h, z)) / (2.0 * h);
+    $ret true;
+}
+
+$export: $all;
