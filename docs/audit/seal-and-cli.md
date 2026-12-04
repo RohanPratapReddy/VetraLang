@@ -55,6 +55,44 @@ Not established: constant time behaviour of the generated machine code.
 **Not used:** `_base/crypto/ciphers_signatures_rng.vtra` (VF-10 open there), `argon_kdf.vtra` in development builds (traps), anything for
 certificates (the libraries have no certificate checker). ML-DSA (`advanced_schemes/lattice_sign`) was not part of this review.
 
+## Full language port (2026-12-04)
+
+Owner decision of 2026-12-04: `vetrac/encrypt` moves to the full language. The new packages lie beside the seed units, in
+`vetrac/encrypt/typed`, and the facade `vetrac/encrypt/vpi.vtra` does not list them: `vetra` still runs the seed units. Suite 1 formats are
+unchanged.
+
+| Package under `vetrac/encrypt/typed` | Content |
+| :--- | :--- |
+| `foundation` | `SealError` codes and the reason slot, bounded little endian access, UTF-8 check |
+| `container` | V1 to V3 over a byte slice; the parsed view holds range checked offsets |
+| `envelope` | strict Ed25519 (the library verifier plus the small order refusal for key and signature point), signed messages, key id, sections, recipient wraps (an all zero shared secret is refused) |
+| `policy` | pinned keys, revocation lists, certificates, narrowing, path validation for the signing scope, the attached chain |
+| `pipeline` | V4 to V8 and V10 (`vseal_verify`, `vseal_verify_chained`), V11 to V13 |
+| `producer` | plan and assembly of a container in memory, random values from the kernel |
+
+Callers own every buffer: `work` for signed messages, `evidence` for supplied certificates and lists (its first 65536 bytes receive the
+attached certificate).
+
+Checked with a private copy of `compl_stable`, release and development builds, both tests uncommitted in `tests/vdk/tools/seal`:
+- `typed_container_answers.vtra`: 58 of 58. The same questions and expected bytes as `seal_known_answers.vtra`, worked example and negative
+  vectors included. About 2.5 minutes a run.
+- `typed_chain_answers.vtra`: 47 of 47. Root and organization certificate vectors of document 20, and the chain, narrowing and whole
+  verification cases of `seal_trust_answers.vtra` that need no trust file. The officer vector and its recovery constraint case are not
+  repeated (a constraint of another kind stands for it).
+- `library_primitive_answers.vtra`: the answers behind the review above.
+
+Differences from the seed units, all on the refusing side: a certificate time with the top bit set is refused; the `enc_key` constraint
+must be 32 bytes; certificate and revocation list signatures are verified strictly; a revocation list that cannot be used refuses the
+chain. The refusal reason of a chain names the failing rule instead of one general sentence.
+
+Not ported yet: the trust file (`policy/store_syntax`, `policy/store`; the typed packages read none), the `seal` and `keys` commands and a
+program with a main. So the 103 and 79 check suites still run against the seed units only.
+
+Front end build change, needed once a program exists (not made; `vcmd` belongs to the command line work): build
+`vetrac/encrypt/typed/program.vtra` with `--profile=release` into `vetra_libexec` as `vetra_key` is built, but not as an optional helper,
+and let the words `seal`, `keys` and sealed `inspect` start it instead of the seed units; then drop the `seal` facade lines and the seed
+units.
+
 ## Verified (2026-12-03, private copy of `compl_stable` of 21:21, one process at a time)
 
 - The front end unit (compiler parts plus the seal and front units) builds with `build_front.sh`. The test runner builds the whole
@@ -134,9 +172,9 @@ None of the removed files compiled with the current compiler, and no file outsid
 
 ## Resume order
 
-1. Decide how sealing reaches the library cryptography: move the seal units to the full language (needs a review of that cryptography,
-   including VF-10, and a new build of the front end), or keep suite 1 in the seed dialect. Suite 2, password protection and the
-   installation key are reachable only from the full language.
+1. Finish the full language port (section above): trust file, commands and program, then the 103 and 79 check questions against it, then
+   the front end build change. After that suite 2: review `advanced_schemes/lattice_sign` (ML-DSA) first, then accept suite 2 records
+   (document 3, `sig_alg` 2, no certificates) in the parser, writer and trust, using `vetrac/seal/hybrid.vtra`.
 2. A key store the design accepts (an operating system store, or the file vault with its passphrase held there), then `vetra seal`,
    `rewrap`, `keys init`. The library's Argon2id still traps in development builds: `argon2_gb` in
    `stdlib/crypto/primitives/hash/argon_kdf.vtra` needs wrapping addition and multiplication (`lock_test` passes in release, exits 133 in

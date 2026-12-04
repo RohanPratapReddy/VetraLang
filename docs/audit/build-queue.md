@@ -151,7 +151,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 
 ### S: sealing (running; `seal-and-cli.md`)
 - Certificate chains and the trust file are tested and connected to `vetra seal verify`; lists that widen those of a higher authority are refused. Last run: 58 library, 103 certificate and trust file, 79 command checks passed.
-- Key store, signing, decryption, rewrap, `keys init` wait on a decision on moving sealing to the full language (library cryptography compiles; unreviewed) and on a key store the design accepts. Library: `argon2_gb` traps in development builds.
+- Move to the full language (decided 2026-12-04): library review done; parser, envelope, pinned trust, revocation lists, certificate chains, verification, opening and assembly ported in `vetrac/encrypt/typed` (58 and 47 checks). Open: trust file, commands and program, then the front end switch (needs `vcmd`), then suite 2 after an ML-DSA review.
+- Key store, signing, decryption, rewrap, `keys init` also wait on a key store the design accepts. Library: `argon2_gb` traps in development builds; SHA-2 finish and `hkdf_expand` leave keyed state.
 - Stored release counters, list epochs, installation trust file need the installation key and a byte format for the signed digest; V9 (runtime version and lowering feature source), V14 (negative vector 11), V15; rematerialisation and cache. Command line work is in list C.
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
 - Compiler: `vc_narrowing` does not hold a child authority's `name_permit` or `product_prefixes` to its issuer's (VF-11, still open for the compiler's certificate commands).
