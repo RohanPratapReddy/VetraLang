@@ -67,7 +67,7 @@ Choices for the owner: `char8` unsigned (chosen); `float80` on x86-64 only (chos
 * One flat namespace for all modules; a source file named like an imported module resolves to itself.
 * No `$bypass` manifest file (`--bypass=permit` or `refuse` only).
 * Structures are not passed or returned by value and there are no structure literals.
-* No floating constant folding. Floating operations are refused inside an `@interrupt` function, but functions it calls are not checked.
+* No floating constant folding.
 * Clobber lists of `$asm` save registers on x86-64 only (on the other targets a clobbered preserved register is refused), and the text of an
   assembly block is opaque to mvc: its errors come from the assembler.
 * `~` of a literal in an unsigned context is refused (`x & ~15` with `uint64 x`): write the mask (stricter than compl).
@@ -81,7 +81,7 @@ statement; 1 MiB of locals per function; arrays of at most 268,435,456 bytes of 
 
 ## ARM64 and RISC-V 64
 
-`--target=arm64` (or `aarch64`) and `--target=riscv64` (RV64IMAC, `lp64`; with `--float=scalar` RV64GC, `lp64d`). mvc writes assembly;
+`--target=arm64` (or `aarch64`) and `--target=riscv64` (RV64IMAC, `lp64`; a user program built with `--float=scalar` is RV64GC, `lp64d`). mvc writes assembly;
 `/usr/bin/clang` assembles it (`--clang=PATH`).
 There is no default linker for these targets: `-S` and `-c` work, a linked program needs `--ld=PATH`, and `mvc run` refuses. Nothing produced for
 either target has been executed: this host has no emulator. Treat both back ends as untested code until a machine or emulator has run them.
@@ -92,7 +92,7 @@ either target has been executed: this host has no emulator. Treat both back ends
 * Calls follow AAPCS64 and the RISC-V `lp64` or `lp64d` convention (floating values beyond `fa7` take integer registers; 32 bit values are sign
   extended, and narrow results are extended again after every call on RISC-V).
 * `@interrupt` saves the caller saved integer registers and ends with `eret`, or with `mret` (firmware) or `sret` (kernel). The error code
-  parameter and floating operations are refused. Where the vector table points and how a cause is read is left to `$asm`.
+  parameter is refused. Where the vector table points and how a cause is read is left to `$asm`.
 * `$asm`: inputs in `x0..x5` or `a0..a5`, the output from `x0` or `a0`; blocks for other targets are skipped. A `@naked` function with no block
   for the target is refused (`unsupported_target`, on every target).
 * Named system calls use the Linux generic numbers (`$sys_open` and `$sys_mkdir` become the calls relative to the current folder); `$sys_time` is
@@ -113,7 +113,7 @@ instructions in `$asm` and saves and restores that state.
 | Requirement | State | Test (`tests/vdk/tools/mvc/`) |
 | :--- | :--- | :--- |
 | No vector instruction in compiler output, run time, startup or seed | Met on x86-64 by scanning disassembly: `mvc` itself, user programs with the user library and `_start`, the kernel library, scalar floating programs, and the assembly seed (which assembles with `-march=generic64+no87+nommx+nosse`, so it needed no change). The generated text tells the assembler to refuse them (`.arch .nosse` and the like; `.arch armv8-a+nofp+nosimd`; RISC-V by `-march`); a `$asm` block lifts that for its own text only. On ARM64 and RISC-V the evidence is that assembler check, not a scan. The one change in generated code: the sequentially consistent fence is `lock orq $0, (%rsp)`, because `mfence` belongs to SSE2 | `run/vectors_absent` |
-| Floating point and SIMD off by default; explicit switch; scalar only | `--float=scalar`. Without it a floating type or literal is `floating_disabled`; x86-64 and ARM64 use general registers, RISC-V the integer calling convention, so C objects linked there must be built to match. Allowed in every profile | `refuse/cases.txt` (`floating_off_*`, `vector_*`), `run/vectors_absent` |
+| Floating point and SIMD off by default; explicit switch; scalar only | `--float=scalar`. Without it a floating type or literal is `floating_disabled`; x86-64 and ARM64 use general registers, RISC-V the integer calling convention, so C objects linked there must be built to match. Accepted in the user profile only (owner decision of 2026-12-04): firmware and kernel profiles refuse the switch (`profile_refused`), so they have no floating point, in `@interrupt` functions or anywhere else | `refuse/cases.txt` (`floating_off_*`, `float_switch_*`, `vector_*`), `run/vectors_absent` |
 | Startup leaves vector units disabled | `mvc` emits no startup in the firmware and kernel profiles, so this is a library call the program's startup makes first: `core` `processor_units_off(keep_scalar)` (`processor_units_off_machine` for RISC-V machine mode). x86-64: `CR4.OSXSAVE`, and without scalar `CR0.EM`, `CR4.OSFXSR`, `CR4.OSXMMEXCPT`. ARM64: `CPACR_EL1` `ZEN` and `FPEN`; scalar floating point and Advanced SIMD share `FPEN`, so keeping one keeps the other; EL2 and EL3 are not touched. RISC-V: the `VS` and `FS` fields. Never executed | `run/systems_requirements` (the instructions are in the image or assembly) |
 | `$sizeof`, `$alignof`, `offsetof` at compile time | `$sizeof` and `$alignof` existed; `offsetof` added beside `offset_of` | `run/layout_bytes` |
 | Unmangled `$extern` symbols | existed | `run/systems_requirements` (assembly routines both ways, a linker script address) |
@@ -128,9 +128,9 @@ Limits: the text of a `$asm` block is not inspected, and `.byte` can encode anyt
 `-S` text for RISC-V carries no restriction of its own (the assembler's `-march` does). The compilers built on the way to mvc by the seed chain
 before mvc builds itself are compl's output and are not covered.
 
-What switching floating point off breaks: nothing in `mvc` itself or in the `compl` core. Programs with floating code now need the switch:
-`tests/vdk/engines/math/mvc/plain_kernels.vtra` (package `engines/math/plain`) fails without a `# flags: --float=scalar` line, which the
-engines work has to add; `plain_catalog.vtra` builds without it.
+What switching floating point off breaks: nothing in `mvc` itself or in the `compl` core. Programs with floating code need the switch and are
+user programs: the plain math packages (`mvc/plain_kernels.vtra` and `plain_linear.vtra` carry the flag and pass; `plain_catalog.vtra` needs
+none) and the generated row kernels of `tools/adv_math_gen/gen_plain.py`. Nothing found needs floating point in firmware or kernel code.
 
 ## Large frames (VF-27)
 

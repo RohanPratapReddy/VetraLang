@@ -6,7 +6,7 @@ $lang: 6;
 $import: user;
 $import: parts/tools;
 
-$const: int64 SOURCES <- 8;
+$const: int64 SOURCES <- 9;
 $var: Arr[uint8:4194304] kept;
 
 $fn: source_name(int64 k) -> ptr {
@@ -17,6 +17,7 @@ $fn: source_name(int64 k) -> ptr {
     $if (k == 4) { $ret "synchronous.vtra"; }
     $if (k == 5) { $ret "local_alignment.vtra"; }
     $if (k == 6) { $ret "trap_conversion.vtra"; }
+    $if (k == 7) { $ret "parts/cross_floating.vtra"; }
     $ret "parts/cross_words.vtra";
 }
 $fn: build(ptr mvc, ptr target, ptr checks, ptr profile, ptr source, ptr output) -> int64 {
@@ -26,7 +27,8 @@ $fn: build(ptr mvc, ptr target, ptr checks, ptr profile, ptr source, ptr output)
     command_word(checks);
     command_word(profile);
     command_word("--bypass=permit");
-    command_word("--float=scalar");
+    # only user programs may use floating point
+    $if (text_equal(profile, "--profile=user")) { command_word("--float=scalar"); }
     command_word("-c");
     command_word(source);
     command_word("-o");

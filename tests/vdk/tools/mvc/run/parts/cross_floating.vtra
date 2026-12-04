@@ -1,0 +1,17 @@
+$lang: 6;
+# floating conversions and many mixed arguments for the ARM64 and RISC-V back ends, in the user profile. Compiled only.
+$fn: floating(float64 d, float32 f, uint64 u, int64 i, int8 b) -> int64 {
+    $var: float64 x <- d * 2.0 + f as float64 - u as float64 / 3.0;
+    $var: float32 y <- f + i as float32 + b as float32;
+    $var: bool order <- x < 1.0 || x <= 2.0 || x > 3.0 || x >= 4.0 || x == 5.0 || x != 6.0 || y < f;
+    $var: int64 n <- x as int64 + y as int32 as int64 + (x as uint64) as int64 + (y as uint8) as int64 + (-x) as int64 + (-y) as int64;
+    $if (order) { n <- n +% 1; }
+    $ret n;
+}
+$fn: mixed(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h, int32 i, uint32 j, float32 k, float64 l, float64 m, float64 n, float64 o, float64 p, float64 q, float64 r, float64 s, float32 t, int8 u) -> int64 {
+    $var: float64 sum <- k as float64 + l + m + n + o + p + q + r + s + t as float64;
+    $ret a as int64 + b as int64 + c as int64 + d as int64 + e as int64 + f as int64 + g + h as int64 + i as int64 + j as int64 + u as int64 + sum as int64;
+}
+$fn: entry() -> int64 {
+    $ret mixed(-1, 2, -3, 4, -5, 0xFFFFFFFF, 7, 8, -9, 0xFFFFFFFE, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, -11) + floating(1.5, 2.5, 3, -4, -5);
+}

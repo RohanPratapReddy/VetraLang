@@ -12,7 +12,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64\n");
     put_str(fd, "  --seed-dialect          the relaxed conversions of the first stage dialect; checks off\n");
     put_str(fd, "  --checks=on|off         overflow, shift and index checks (default on)\n");
-    put_str(fd, "  --float=off|scalar      floating point (default off); scalar operations only, never vector instructions\n");
+    put_str(fd, "  --float=off|scalar      floating point (default off; user profile only); scalar operations, never vector instructions\n");
     put_str(fd, "  --red-zone=off          the x86_64 red zone is never used, so no other value exists\n");
     put_str(fd, "  --code-model=low|high   firmware and kernel images linked without a script: at 1 MiB or in the highest 2 GiB\n");
     put_str(fd, "  --pic                   link a position independent image\n");
@@ -93,6 +93,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         }
     }
     wr(cf, CF_KIND, kind);
+    $if (rd(cx, X_FLOAT) != 0 && rd(cx, X_PROFILE) != PROFILE_USER) { die("error[profile_refused]: --float=scalar is accepted in the user profile only; firmware and kernel programs have no floating point"); }
     $if (rd(cf, CF_MODEL) != 0 && rd(cx, X_PROFILE) == PROFILE_USER) { command_error("a code model places firmware and kernel images; a user program has none to choose", "--code-model"); }
     $if (rd(cf, CF_MODEL) != 0 && rd(cf, CF_PIC) != 0) { command_error("a position independent image has no fixed place", "--code-model with --pic"); }
 }
