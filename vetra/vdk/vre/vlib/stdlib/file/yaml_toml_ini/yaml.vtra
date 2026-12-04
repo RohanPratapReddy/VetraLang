@@ -364,7 +364,11 @@ $fn:"y_block_scalar"(&YamlP p, uint64 parent, uint64 hs, uint64 he) -> uint64 {
     $var: uint64 last_text <- 0;
     $while (i < he) {
         $if (p.src[i] == '-') { chomp <- 1; } $else $if (p.src[i] == '+') { chomp <- 2; }
-        $else $if (p.src[i] >= '1' && p.src[i] <= '9') { bi <- parent + (p.src[i] - '0') as uint64; }
+        $else $if (p.src[i] >= '1' && p.src[i] <= '9') {
+            # the whole document stands one column before the first
+            $if (parent == 0xFFFFFFFF) { bi <- (p.src[i] - '0') as uint64 - 1; }
+            $else { bi <- parent + (p.src[i] - '0') as uint64; }
+        }
         $else { $ret y_err(p, ERR_CFG_YAML_SYNTAX, i); }
         i += 1;
     }
@@ -412,6 +416,8 @@ $fn:"y_block"(&YamlP p, uint64 parent, uint64 depth) -> uint64 {
     s <- y_cs(p, li); e <- y_content_end(p, s, y_end(p, li));
     $if (p.src[s] == '-' && (s + 1 >= e || p.src[s + 1] == ' ')) { $ret y_seq(p, ind, depth); }
     $if (p.src[s] == '?' && (s + 1 >= e || p.src[s + 1] == ' ')) { $ret y_err(p, ERR_CFG_UNSUPPORTED_FEATURE, s); }
+    # a block scalar that is a sequence item, stands on its own line or is the whole document
+    $if (p.src[s] == '|' || p.src[s] == '>') { p.li += 1; $ret y_block_scalar(p, parent, s, e); }
     colon <- y_key_colon(p, s, e);
     $if (colon < e) { $ret y_map(p, ind, depth); }
     p.li += 1;
