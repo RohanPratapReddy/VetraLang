@@ -25,7 +25,9 @@ $lang: 6;
 #   vpackage snapshot <name> [--until=<seconds>] [--key=<hex> --signature=<hex>]   signs the index of a package (printed first, written when
 #                                                      the signature holds); --until (seconds since 1970) makes it expire
 #   vpackage yank <name> <version>   unyank <name> <version>   withdraws a version of the folder registry, or takes that back
-#   vpackage search <text>   info <name>                        listings of the folder registry; they verify nothing
+#   vpackage search <text>   info <name>                        listings of the folder registry; with --trust they verify indexes and
+#                                                      record signatures as sync does, without it they verify nothing and say so
+# add without a requirement and update --breaking propose a release only from an index and a record that the trust file accepts.
 # A trust file may restrict a key to names and names the keys of the index (registry.vtra). An index is read only when a snapshot signed by
 # such a key covers it, unless the trust file opts out with the line "index unsigned". sync records accepted snapshots in pkg.seen beside
 # pkg.lock; keep that file, it is what refuses an older index. Signatures are verified in this program by the standard library; neither the
@@ -273,6 +275,19 @@ $fn: vp_write_seen(o: &Options, seen: &$list[str], before: str) -> str {
     $ret "";
 }
 
+# the trust file of --trust (none: a trust that reads nothing) and the snapshots that pkg.seen holds, which a question never writes
+$fn: vp_trusted(o: &Options, trust: &mut Trust, seen: &mut $list[str]) -> str {
+    *trust <- rg_trust_new();
+    $if (o.trust.length > 0) {
+        $var: str fault <- rg_load_trust(o.trust, trust);
+        $if (fault.length > 0) {
+            $ret "ERR_PKG_010: " + fault;
+        }
+    }
+    $var: str before <- "";
+    $ret vp_read_seen(o, seen, &mut before);
+}
+
 # the commands of a folder registry that take names
 $fn: vp_registry_command(o: &Options, command: str) -> str {
     $var: Resolution res <- rs_new();
@@ -287,11 +302,21 @@ $fn: vp_registry_command(o: &Options, command: str) -> str {
     $if (command == "snapshot") {
         $ret mn_snapshot(folder, o.words[1], o.until, o.key, o.signature);
     }
-    $if (command == "search") {
-        $ret mn_search(folder, o.words[1]);
-    }
-    $if (command == "info") {
-        $ret mn_info(folder, o.words[1]);
+    $if (command == "search" || command == "info") {
+        $var: Trust trust <- rg_trust_new();
+        $var: $list[str] seen <- [];
+        fault <- vp_trusted(o, &mut trust, &mut seen);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $var: uint64 checked <- 0;
+        $if (o.trust.length > 0) {
+            checked <- 1;
+        }
+        $if (command == "search") {
+            $ret mn_search(folder, o.words[1], checked, &trust, &mut seen);
+        }
+        $ret mn_info(folder, o.words[1], checked, &trust, &mut seen);
     }
     $ret mn_yank(folder, o.words[1], o.words[2], command == "yank");
 }
@@ -359,7 +384,7 @@ $fn: vp_report_update(o: &Options, res: &Resolution) -> str {
     $ret "";
 }
 
-# the greatest published release of a name that is not withdrawn; the listing is only a proposal, sync verifies what is then selected
+# the greatest published release of a name that is not withdrawn, proposed only from an index and a record that the trust file accepts
 $fn: vp_newest(o: &Options, name: str, requirement: &mut str) -> str {
     $var: Resolution res <- rs_new();
     $var: str fault <- vp_registries(o, &mut res);
@@ -370,8 +395,14 @@ $fn: vp_newest(o: &Options, name: str, requirement: &mut str) -> str {
     $if (folder.length == 0) {
         $ret "ERR_PKG_009: add without a requirement needs --registry=<folder>";
     }
+    $var: Trust trust <- rg_trust_new();
+    $var: $list[str] seen <- [];
+    fault <- vp_trusted(o, &mut trust, &mut seen);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
     $var: $list[Record] records <- [];
-    fault <- rg_load(folder, name, &mut records);
+    fault <- rg_load_trusted(folder, "default", name, &trust, &mut seen, &mut records);
     $if (fault.length > 0) {
         $ret fault;
     }
@@ -385,6 +416,10 @@ $fn: vp_newest(o: &Options, name: str, requirement: &mut str) -> str {
     }
     $if (best < 0) {
         $ret "ERR_PKG_005: no release of " + name + " is published";
+    }
+    fault <- rg_check_signature(&trust, &records[best as uint64]);
+    $if (fault.length > 0) {
+        $ret fault;
     }
     $var: Version v <- records[best as uint64].version;
     *requirement <- "^" + str_from_u64(v.major) + "." + str_from_u64(v.minor) + "." + str_from_u64(v.patch);
@@ -1001,6 +1036,9 @@ $fn: vp_publish(o: &Options) -> str {
         $ret "cannot write the index";
     }
     h_out("published " + m.name + " " + m.version + " " + checksum + "\n");
+    $if (h_stat(rg_snapshot_path(folder, m.name)).kind != H_MISSING) {
+        h_out(m.name + ": the signed snapshot of its index is stale until a new one is signed (vpackage snapshot " + m.name + ")\n");
+    }
     $ret "";
 }
 

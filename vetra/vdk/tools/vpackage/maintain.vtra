@@ -139,17 +139,42 @@ $fn: mn_yank(folder: str, name: str, version: str, withdrawn: bool) -> str {
     $ret "";
 }
 
-# the versions of a package as the index states them; no signature is checked by a listing
-$fn: mn_info(folder: str, name: str) -> str {
+# the records of a package for a listing. With checked, the index is read like for sync and the signature of every record must hold;
+# without it nothing is verified
+$fn: mn_records(folder: str, name: str, checked: uint64, trust: &Trust, seen: &mut $list[str], records: &mut $list[Record]) -> str {
+    $if (checked == 0) {
+        $ret rg_load(folder, name, records);
+    }
+    $var: str fault <- rg_load_trusted(folder, "default", name, trust, seen, records);
+    $var: uint64 i <- 0;
+    $while (fault.length == 0 && i < records.len()) {
+        fault <- rg_check_signature(trust, &records[i]);
+        i <- i + 1;
+    }
+    $ret fault;
+}
+
+$fn: mn_heading(checked: uint64, trust: &Trust) -> str {
+    $if (checked == 0) {
+        $ret "listing of the index (nothing verified; --trust=<file> verifies it)\n";
+    }
+    $if (trust.index_keys.len() == 0) {
+        $ret "listing of the index (record signatures verified; the index is unsigned)\n";
+    }
+    $ret "listing of the index (index and record signatures verified)\n";
+}
+
+# the versions of a package as the index states them
+$fn: mn_info(folder: str, name: str, checked: uint64, trust: &Trust, seen: &mut $list[str]) -> str {
     $if (!mf_name_ok(name)) {
         $ret "ERR_PKG_003: not a package name: " + name;
     }
     $var: $list[Record] records <- [];
-    $var: str fault <- rg_load(folder, name, &mut records);
+    $var: str fault <- mn_records(folder, name, checked, trust, seen, &mut records);
     $if (fault.length > 0) {
         $ret fault;
     }
-    h_out("listing of the index (nothing verified)\n");
+    h_out(mn_heading(checked, trust));
     $var: uint64 i <- 0;
     $while (i < records.len()) {
         $var: str mark <- "";
@@ -195,21 +220,34 @@ $fn: mn_walk(folder: str, depth: uint64, text: str, found: &mut $list[str]) -> s
     $ret "";
 }
 
-# the packages of the registry whose name holds text
-$fn: mn_search(folder: str, text: str) -> str {
+# the packages of the registry whose name holds text. With checked, a name is listed only when its index passes; the others are named on
+# the error stream and the first refusal is returned
+$fn: mn_search(folder: str, text: str, checked: uint64, trust: &Trust, seen: &mut $list[str]) -> str {
     $var: $list[str] found <- [];
     $var: str fault <- mn_walk(h_join(folder, "index"), 0, text, &mut found);
     $if (fault.length > 0) {
         $ret fault;
     }
     h_sort(&mut found);
-    h_out("listing of the index (nothing verified)\n");
+    h_out(mn_heading(checked, trust));
+    $var: str first <- "";
     $var: uint64 i <- 0;
     $while (i < found.len()) {
-        h_out(found[i] + "\n");
+        $var: str refusal <- "";
+        $if (checked == 1) {
+            $var: $list[Record] records <- [];
+            refusal <- mn_records(folder, found[i], checked, trust, seen, &mut records);
+        }
+        $if (refusal.length == 0) {
+            h_out(found[i] + "\n");
+        } $elif (first.length == 0) {
+            first <- refusal;
+        } $else {
+            h_err("vpackage: " + refusal + "\n");
+        }
         i <- i + 1;
     }
-    $ret "";
+    $ret first;
 }
 
 $export: $all;
