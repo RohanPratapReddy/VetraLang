@@ -132,14 +132,34 @@ $fn: vre_provisional(str comment) -> bool {
         || low.contains("provisional e") || low.contains("provisional band") || low.contains("until the registry allots") || low.contains("until the registry owner allots");
 }
 
+# Every string takes its own pages from the system and is not given back, so a scan of a large tree reads each line and each name into a buffer
+# that is used again, and copies only what it keeps. Fills *held with the bytes [first, past) of line, growing its storage when needed.
+$fn: vre_reuse(&mut str held, str line, uint64 first, uint64 past) -> void {
+    $var: str r <- *held;
+    $if (r.capacity < past - first) { r <- str_alloc((past - first) * 2 + 64); }
+    $var: uint64 i <- first;
+    $while (i < past) { store_u8(r.data + (i - first), line.byte_at(i)); i <- i + 1; }
+    r.length <- past - first;
+    *held <- r;
+}
+
+# the place of the next "$const:" at or after from, line.len() when there is none
+$fn: vre_const_at(str line, uint64 from) -> uint64 {
+    $var: uint64 i <- from;
+    $while (i + 7 <= line.len()) {
+        $if (line.byte_at(i) == 36 && vre_matches_at(line, i, "$const:")) { $ret i; }
+        i <- i + 1;
+    }
+    $ret line.len();
+}
+
 # every constant declaration of one code line
-$fn: vre_scan_code(str module, str file, uint64 number, str line, &mut VreScan s) -> void {
+$fn: vre_scan_code(str module, str file, uint64 number, str line, &mut str held, &mut VreScan s) -> void {
     $var: uint64 from <- 0;
     $while (from < line.len()) {
-        $var: str rest <- vndi_sub(line, from, line.len());
-        $var: int64 hit <- rest.find("$const:");
-        $if (hit < 0) { $ret; }
-        $var: uint64 at <- from + hit as uint64 + 7;
+        $var: uint64 hit <- vre_const_at(line, from);
+        $if (hit == line.len()) { $ret; }
+        $var: uint64 at <- hit + 7;
         from <- at;
         $while (at < line.len() && vre_space(line.byte_at(at))) { at <- at + 1; }
         $var: uint64 type_at <- at;
@@ -149,7 +169,7 @@ $fn: vre_scan_code(str module, str file, uint64 number, str line, &mut VreScan s
         $var: uint64 name_at <- at;
         $while (at < line.len() && vre_word(line.byte_at(at))) { at <- at + 1; }
         $if (at == name_at) { $continue; }
-        $var: str name <- vndi_sub(line, name_at, at);
+        $var: uint64 name_end <- at;
         $while (at < line.len() && vre_space(line.byte_at(at))) { at <- at + 1; }
         $if (!vre_matches_at(line, at, "<-")) { $continue; }
         at <- at + 2;
@@ -157,6 +177,8 @@ $fn: vre_scan_code(str module, str file, uint64 number, str line, &mut VreScan s
         $while (at < line.len() && line.byte_at(at) != 59) { at <- at + 1; }
         $if (at >= line.len()) { $continue; }
         from <- at + 1;
+        vre_reuse(held, line, name_at, name_end);
+        $var: str name <- *held;
         $if (!vre_error_name(name)) { $continue; }
         $var: str value <- vndi_trim(vndi_sub(line, value_at, at));
         $var: uint64 v <- 0;
@@ -195,7 +217,35 @@ $fn: vre_line_has_const(&$list[uint8] text, uint64 from, uint64 to) -> bool {
     $ret false;
 }
 
-$fn: vre_scan_file(str module, str file, &$list[uint8] text, &mut VreScan s) -> void {
+# whether the line holds the lower case word in either case; every wording that vre_provisional knows holds one of three words
+$fn: vre_line_has_word(&$list[uint8] text, uint64 from, uint64 to, str word) -> bool {
+    $var: uint64 i <- from;
+    $while (i + word.len() <= to) {
+        $var: uint64 k <- 0;
+        $while (k < word.len()) {
+            $var: uint8 c <- text[i + k];
+            $if (c >= 65 && c <= 90) { c <- c + 32; }
+            $if (c != word.byte_at(k)) { $break; }
+            k <- k + 1;
+        }
+        $if (k == word.len()) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# copies the line [from, to) of the text into the reused buffer
+$fn: vre_line_into(&mut str held, &$list[uint8] text, uint64 from, uint64 to) -> void {
+    $var: str r <- *held;
+    $if (r.capacity < to - from) { r <- str_alloc((to - from) * 2 + 4096); }
+    $var: uint64 i <- from;
+    $while (i < to) { store_u8(r.data + (i - from), text[i]); i <- i + 1; }
+    r.length <- to - from;
+    *held <- r;
+}
+
+# line and name are buffers that the caller keeps from file to file
+$fn: vre_scan_file(str module, str file, &$list[uint8] text, &mut str line, &mut str name, &mut VreScan s) -> void {
     $var: uint64 before <- s.constants.len();
     $var: uint64 pass <- 1;
     $while (pass <= 2) {
@@ -206,9 +256,11 @@ $fn: vre_scan_file(str module, str file, &$list[uint8] text, &mut VreScan s) -> 
             $var: uint64 k <- from;
             $while (k < to && vre_space(text[k])) { k <- k + 1; }
             $var: bool comment <- k < to && text[k] == 35;
-            $if (pass == 1 && comment && vre_line_has_band(text, k, to)) { vre_scan_comment(module, vre_line_str(text, from, to), s); }
-            $if (pass == 1 && !comment && vre_line_has_const(text, k, to)) { vre_scan_code(module, file, number, vre_line_str(text, from, to), s); }
-            $if (pass == 2 && comment && vre_provisional(vre_line_str(text, from, to))) { s.wording.push(vre_place(file, number, "")); }
+            $if (pass == 1 && comment && vre_line_has_band(text, k, to)) { vre_line_into(line, text, from, to); vre_scan_comment(module, *line, s); }
+            $if (pass == 1 && !comment && vre_line_has_const(text, k, to)) { vre_line_into(line, text, from, to); vre_scan_code(module, file, number, *line, name, s); }
+            $if (pass == 2 && comment && (vre_line_has_word(text, k, to, "local") || vre_line_has_word(text, k, to, "provisional") || vre_line_has_word(text, k, to, "allot"))) {
+                $if (vre_provisional(vre_line_str(text, from, to))) { s.wording.push(vre_place(file, number, "")); }
+            }
             number <- number + 1;
             from <- to + 1;
         }
@@ -225,9 +277,8 @@ $fn: vre_module_of(str file, &$list[str] packages) -> str {
     $while (cut > 0) {
         cut <- cut - 1;
         $if (file.byte_at(cut) != 47) { $continue; }
-        $var: str folder <- vndi_sub(file, 0, cut);
         $var: uint64 p <- 0;
-        $while (p < packages.len()) { $if (packages[p] == folder) { $ret folder; } p <- p + 1; }
+        $while (p < packages.len()) { $if (packages[p].len() == cut && file.starts_with(packages[p])) { $ret packages[p]; } p <- p + 1; }
     }
     $ret vndi_sub(file, 0, file.len() - 5);
 }
@@ -243,11 +294,15 @@ $fn: vre_scan_tree(int64 root, &mut VreScan s) -> bool {
         i <- i + 1;
     }
     i <- 0;
+    $var: str line <- "";
+    $var: str name <- "";
     $while (i < all.len()) {
         $if (all[i].ends_with(".vtra")) {
             $var: $list[uint8] text;
             $if (!vre_at_load(root, all[i], 16777216, &mut text)) { $ret false; }
-            vre_scan_file(vre_module_of(all[i], &packages), all[i], &text, s);
+            vre_scan_file(vre_module_of(all[i], &packages), all[i], &text, &mut line, &mut name, s);
+            # lists are not released at scope end, and a source tree holds more text than should stay resident
+            text.release();
         }
         i <- i + 1;
     }

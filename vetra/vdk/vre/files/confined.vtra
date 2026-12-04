@@ -21,8 +21,13 @@ $fn: vre_text_join(str a, str b) -> str {
     $while (i < a.len()) { out.push(a.byte_at(i)); i <- i + 1; }
     i <- 0;
     $while (i < b.len()) { out.push(b.byte_at(i)); i <- i + 1; }
-    $ret vndi_list_str(&out);
+    $var: str joined <- vndi_list_str(&out);
+    out.release();
+    $ret joined;
 }
+
+# gives back the storage of a string made here and not handed on (strings are not released by the language)
+$fn: vre_text_drop(str s) -> void { $if (s.capacity > 0) { $sys_munmap(s.data, s.capacity as int64); } }
 
 # byte order of two texts
 $fn: vre_str_before(str a, str b) -> bool {
@@ -70,7 +75,9 @@ $fn: vre_at_holder(int64 root, str rel, &mut str leaf) -> int64 {
     $var: uint64 i <- 0;
     $while (i < rel.len() && d >= 0) {
         $if (rel.byte_at(i) == 47) {
-            $var: int64 next <- vndi_open_at(d, vndi_sub(rel, start, i), vndi_open_directory | vndi_open_nofollow, 0);
+            $var: str part <- vndi_sub(rel, start, i);
+            $var: int64 next <- vndi_open_at(d, part, vndi_open_directory | vndi_open_nofollow, 0);
+            vre_text_drop(part);
             vndi_close_descriptor(d);
             d <- next;
             start <- i + 1;
@@ -86,6 +93,7 @@ $fn: vre_at_open(int64 root, str rel, int64 flags, int64 mode) -> int64 {
     $var: int64 d <- vre_at_holder(root, rel, &mut leaf);
     $if (d < 0) { $ret d; }
     $var: int64 f <- vndi_open_at(d, leaf, flags | vndi_open_nofollow, mode);
+    vre_text_drop(leaf);
     vndi_close_descriptor(d);
     $ret f;
 }
@@ -203,17 +211,13 @@ $fn: vre_at_list(int64 root, str rel, &mut $list[str] out) -> bool {
             $var: uint64 k <- at + 19;
             $while (k < at + length && buffer[k] != 0) { raw.push(buffer[k]); k <- k + 1; }
             $var: str name <- vndi_list_str(&raw);
+            raw.release();
             $if (name != "." && name != "..") {
-                $var: $list[str] next;
-                $var: bool placed <- false;
-                $var: uint64 j <- 0;
-                $while (j < names.len()) {
-                    $if (!placed && vre_str_before(name, names[j])) { next.push(name); placed <- true; }
-                    next.push(names[j]);
-                    j <- j + 1;
-                }
-                $if (!placed) { next.push(name); }
-                names <- next;
+                # sorted in place: a list built anew for every entry would never be given back
+                names.push(name);
+                $var: uint64 j <- names.len() - 1;
+                $while (j > 0 && vre_str_before(name, names[j - 1])) { names[j] <- names[j - 1]; j <- j - 1; }
+                names[j] <- name;
                 $if (names.len() > VRE_TREE_ENTRIES) { ok <- false; }
             }
             at <- at + length;
