@@ -146,6 +146,7 @@ builds the facades for their profiles and targets.
 | `firmware/` | UEFI layouts (x86_64); ACPI tables, SMBIOS and flattened device tree (every target) | built (`handover_record`, `firmware_tables`, `platform_description_and_sessions`) |
 | `verify/`, `formats/`, `handover/` | digests, Ed25519 and detached signature checks; executable and archive readers; hand over record, command line, filling from UEFI answers | built (`signature_vectors`, `sealed_file`, `executable_file`, `archive_reader`, `handover_record`) |
 | `mvc` user library `signal` | handlers with the way back from them, masks, sending to one process, waiting for a request to terminate | built, x86_64 Linux (`tests/vdk/tools/mvc/run/library_signals`, real signals to the test's own processes) |
+| `operations/` | one function for each of 74 system jobs over a replaceable table; Linux numbers, other kernels never run ([`25-mvc-system-operations.md`](25-mvc-system-operations.md)) | built; x86-64 Linux calls run (`system_operations_files`, `system_operations_running`, `system_operations_imitation`), other targets compiled only |
 | `mvc` user library, still missing | sockets, message queues, file metadata, signal information records | planned |
 
 ## Values checked against published text (2026-12-04)

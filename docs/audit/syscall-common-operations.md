@@ -26,6 +26,14 @@ A comparison of the system call lists in `/root/projects/.docs/` (outside this r
 * macOS names are shown without the `sys_` prefix that some entries carry in the source list.
 * Generic names are `snake_case`, say what is done, and use no kernel's own vocabulary.
 
+## Corrections made when the toolkit was built
+
+The `mvc` functions for the 74 jobs ([`../platform/vdk/25-mvc-system-operations.md`](../platform/vdk/25-mvc-system-operations.md)) compared signatures
+for the calls they number. Changed here: `timed_sleep` on NetBSD also has `clock_nanosleep`; `memory_usage_advise` marks `posix_fadvise` of FreeBSD as
+rough (advice about a file); `clock_read` on macOS no longer names `mach_timebase_info_trap` (from general knowledge it answers the ratio of the time
+base and reads no clock). Rows that name a direct call still differ in arguments: process creation returns two values outside Linux, NetBSD pads file
+positions, `kill` of macOS and semaphore control take other arguments.
+
 ## Jobs served on all six kernels
 
 ### Files and byte streams
@@ -71,7 +79,7 @@ A comparison of the system call lists in `/root/projects/.docs/` (outside this r
 | `memory_pin` | keep pages resident | `mlock` `mlock2` `mlockall` | `mlock` `mlockall` | `mlock` `mlockall` | `mlock` `mlockall` | `mlock` `mlockall` | `NtLockVirtualMemory` |
 | `memory_unpin` | allow pages to be paged out again | `munlock` `munlockall` | `munlock` `munlockall` | `munlock` `munlockall` | `munlock` `munlockall` | `munlock` `munlockall` | `NtUnlockVirtualMemory` |
 | `mapped_memory_flush` | write changed mapped pages to their file | `msync` | `msync` | `msync` | `msync` | `msync` | `NtFlushVirtualMemory` |
-| `memory_usage_advise` | tell the kernel how pages will be used | `madvise` | `madvise` `posix_fadvise` | `madvise` | `madvise` | `madvise` | ≈ `NtSetInformationVirtualMemory` |
+| `memory_usage_advise` | tell the kernel how pages will be used | `madvise` | `madvise` ≈ `posix_fadvise` | `madvise` | `madvise` | `madvise` | ≈ `NtSetInformationVirtualMemory` |
 | `shared_memory_create` | make memory that processes can share | `shmget` `memfd_create` | `shmget` `shm_open2` | `shmget` `memfd_create` | `shmget` | `shmget` `shm_open` | `NtCreateSection` `NtOpenSection` |
 | `shared_memory_attach` | map shared memory into a process | `shmat` `mmap` | `shmat` `mmap` | `shmat` `mmap` | `shmat` `mmap` | `shmat` `mmap` | `NtMapViewOfSection` `NtMapViewOfSectionEx` |
 | `shared_memory_detach` | unmap shared memory | `shmdt` `munmap` | `shmdt` `munmap` | `shmdt` `munmap` | `shmdt` `munmap` | `shmdt` `munmap` | `NtUnmapViewOfSection` `NtUnmapViewOfSectionEx` |
@@ -116,9 +124,9 @@ A comparison of the system call lists in `/root/projects/.docs/` (outside this r
 | `readiness_wait_many` | wait until one of many objects is ready | `poll` `ppoll` `select` `epoll_wait` | `poll` `ppoll` `select` `kevent` | `poll` `pollts` `select` `kevent` | `poll` `ppoll` `select` `kevent` | `poll` `select` `kevent` `kevent_qos` | `NtWaitForMultipleObjects` `NtRemoveIoCompletionEx` |
 | `event_queue_create` | make a queue that collects events | `epoll_create` `epoll_create1` | `kqueue` | `kqueue` `kqueue1` | `kqueue` `kqueue1` | `kqueue` | `NtCreateIoCompletion` |
 | `event_queue_change` | add or remove sources of such a queue | `epoll_ctl` | `kevent` | `kevent` | `kevent` | `kevent` | ≈ `NtAssociateWaitCompletionPacket` ≈ `NtSetInformationFile` |
-| `clock_read` | read a clock | `clock_gettime` `gettimeofday` `time` | `clock_gettime` `gettimeofday` | `clock_gettime` `gettimeofday` | `clock_gettime` `gettimeofday` | `gettimeofday` `mach_timebase_info_trap` | `NtQuerySystemTime` `NtQueryPerformanceCounter` |
+| `clock_read` | read a clock | `clock_gettime` `gettimeofday` `time` | `clock_gettime` `gettimeofday` | `clock_gettime` `gettimeofday` | `clock_gettime` `gettimeofday` | `gettimeofday` | `NtQuerySystemTime` `NtQueryPerformanceCounter` |
 | `clock_set` | set the system clock | `clock_settime` `settimeofday` | `clock_settime` `settimeofday` | `clock_settime` `settimeofday` | `clock_settime` `settimeofday` | `settimeofday` | `NtSetSystemTime` |
-| `timed_sleep` | sleep for or until a time | `nanosleep` `clock_nanosleep` | `nanosleep` `clock_nanosleep` | `nanosleep` | `nanosleep` | `clock_sleep_trap` `mach_wait_until_trap` | `NtDelayExecution` |
+| `timed_sleep` | sleep for or until a time | `nanosleep` `clock_nanosleep` | `nanosleep` `clock_nanosleep` | `nanosleep` `clock_nanosleep` | `nanosleep` | `clock_sleep_trap` `mach_wait_until_trap` | `NtDelayExecution` |
 | `timer_control` | create and arm a timer | `timer_create` `timer_settime` `timerfd_create` `setitimer` | `ktimer_create` `ktimer_settime` `setitimer` | `timer_create` `timer_settime` `setitimer` | `setitimer` | `setitimer` `mk_timer_create_trap` `mk_timer_arm_trap` | `NtCreateTimer` `NtSetTimer` `NtCreateTimer2` |
 
 ### Identity and system
