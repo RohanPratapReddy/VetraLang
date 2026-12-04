@@ -2,8 +2,8 @@ $lang: 6;
 # acme.vtra : ACME certificate renewal (RFC 8555) with the http-01 challenge, flattened JWS (RFC 7515) signed with a caller supplied signer, JWK thumbprint (RFC 7638, key type OKP of RFC 8037).
 # The network is behind a transport function of the caller (so that the same flow runs over a test authority, plain HTTP or an HTTPS client) and the signature is behind a signer function.
 #   $struct:BkeAcmeReply { status nonce nonce_len location location_len body_len }   what the transport returns: HTTP status, Replay-Nonce, Location, and the body length written to the buffer it was given
-#   transport: $fn(uint64 method, &[uint8] url, &[uint8] body, &[uint8] out, &BkeAcmeReply r) -> int64    method 0 GET, 1 POST (application/jose+json), 2 HEAD; 0 or an ERR_ status
-#   signer:    $fn(&[uint8] message, &[uint8] sig, &uint64 sig_len) -> int64                               the signature of the JWS signing input with the account key
+#   transport: $fn(uint64 method, &[uint8] url, &[uint8] body, &mut [uint8] out, &mut BkeAcmeReply r) -> int64    method 0 GET, 1 POST (application/jose+json), 2 HEAD; 0 or an ERR_ status
+#   signer:    $fn(&[uint8] message, &mut [uint8] sig, &mut uint64 sig_len) -> int64                        the signature of the JWS signing input with the account key
 #   $struct:BkeAcme { directory alg jwk_x thumbprint signer transport sleeper kid nonce account_url order_url finalize_url ... }   bke_acme_init(&BkeAcme a, &[uint8] directory_url, &[uint8] alg, &[uint8] jwk_json, $fn signer, $fn transport)
 #   bke_acme_set_sleeper(&BkeAcme a, $fn(uint64) -> int64 sleeper)
 #   bke_acme_jwk_ed25519(&[uint8] x_base64url, &[uint8] out, &uint64 len) -> int64     {"crv":"Ed25519","kty":"OKP","x":"..."} in the canonical member order of RFC 7638
@@ -55,8 +55,8 @@ $struct:BkeAcme {
     &[uint8] jwk;
     Arr[uint8:64] thumb;
     uint64 thumb_len;
-    $fn(&[uint8], &[uint8], &uint64) -> int64 signer;
-    $fn(uint64, &[uint8], &[uint8], &[uint8], &BkeAcmeReply) -> int64 transport;
+    $fn(&[uint8], &mut [uint8], &mut uint64) -> int64 signer;
+    $fn(uint64, &[uint8], &[uint8], &mut [uint8], &mut BkeAcmeReply) -> int64 transport;
     $fn(uint64) -> int64 sleeper;
     uint64 own_sleeper;
     Arr[uint8:512] kid;
@@ -75,7 +75,7 @@ $struct:BkeAcme {
     uint64 new_order_len;
 }
 
-$fn:"bke_acme_init"(&BkeAcme a, &[uint8] directory, &[uint8] alg, &[uint8] jwk, $fn(&[uint8], &[uint8], &uint64) -> int64 signer, $fn(uint64, &[uint8], &[uint8], &[uint8], &BkeAcmeReply) -> int64 transport) {
+$fn:"bke_acme_init"(&BkeAcme a, &[uint8] directory, &[uint8] alg, &[uint8] jwk, $fn(&[uint8], &mut [uint8], &mut uint64) -> int64 signer, $fn(uint64, &[uint8], &[uint8], &mut [uint8], &mut BkeAcmeReply) -> int64 transport) {
     a.directory <- directory; a.alg <- alg; a.jwk <- jwk; a.signer <- signer; a.transport <- transport; a.own_sleeper <- 0;
     a.thumb_len <- 0; a.kid_len <- 0; a.nonce_len <- 0; a.order_len <- 0; a.finalize_len <- 0;
     bke_acme_thumbprint(jwk, a.thumb[0:64], &a.thumb_len);
