@@ -1,0 +1,153 @@
+$lang: 6;
+# level_configuration.vtra : which records to keep, read from a small configuration text. One rule a line,
+# `name = level`; a line may be empty or a comment from "#". A name is `root` or dotted parts of letters, digits, "_"
+# and "-"; a rule holds for that logger and those below it, the longest rule winning. Levels: debug, info, warning,
+# error, critical, off. Without a root rule the root keeps warning and above. The text only names levels: nothing in
+# it names code to load or to run.
+#   log_levels_parse(&[uint8] text, &mut LogLevels levels, &mut uint64 line) -> uint64
+#       LOG_LEVELS_OK, or the reason with the number of the line (from 1); a refused text leaves no rules
+#   log_level_of(&[uint8] text, &LogLevels levels, &[uint8] logger) -> uint64        the level kept for the logger
+#   log_level_admits(&[uint8] text, &LogLevels levels, &[uint8] logger, uint64 level) -> bool
+# The rules point into the text, which the caller keeps unchanged.
+
+$const: uint64 LOG_LEVEL_DEBUG <- 1;
+$const: uint64 LOG_LEVEL_INFO <- 2;
+$const: uint64 LOG_LEVEL_WARNING <- 3;
+$const: uint64 LOG_LEVEL_ERROR <- 4;
+$const: uint64 LOG_LEVEL_CRITICAL <- 5;
+$const: uint64 LOG_LEVEL_OFF <- 6;
+
+$const: uint64 LOG_LEVELS_OK <- 0;
+$const: uint64 LOG_LEVELS_SYNTAX <- 1;
+$const: uint64 LOG_LEVELS_UNKNOWN_LEVEL <- 2;
+$const: uint64 LOG_LEVELS_REPEATED <- 3;
+$const: uint64 LOG_LEVELS_LIMIT <- 4;
+
+$const: uint64 LOG_LEVELS_MOST_RULES <- 64;
+$const: uint64 LOG_LEVELS_MOST_TEXT <- 65536;
+$const: uint64 LOG_LEVELS_MOST_NAME <- 128;
+
+$struct: LogRule { uint64 name_at; uint64 name_length; uint64 level; }
+
+$struct: LogLevels {
+    uint64 count;
+    uint64 root;
+    bool root_given;
+    Arr[LogRule:64] rules;
+}
+
+$fn: _log_name_byte(c: uint8) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+$fn: _log_blank(c: uint8) -> bool { $ret c == ' ' || c == '\t' || c == '\r'; }
+
+$fn: _log_span_is(text: &[uint8], at: uint64, length: uint64, word: &[uint8]) -> bool {
+    $if (length != word.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < length) { $if (text[at + i] != word[i]) { $ret false; } i += 1; }
+    $ret true;
+}
+
+$fn: _log_level_word(text: &[uint8], at: uint64, length: uint64) -> uint64 {
+    $if (_log_span_is(text, at, length, "debug")) { $ret LOG_LEVEL_DEBUG; }
+    $if (_log_span_is(text, at, length, "info")) { $ret LOG_LEVEL_INFO; }
+    $if (_log_span_is(text, at, length, "warning")) { $ret LOG_LEVEL_WARNING; }
+    $if (_log_span_is(text, at, length, "error")) { $ret LOG_LEVEL_ERROR; }
+    $if (_log_span_is(text, at, length, "critical")) { $ret LOG_LEVEL_CRITICAL; }
+    $if (_log_span_is(text, at, length, "off")) { $ret LOG_LEVEL_OFF; }
+    $ret 0;
+}
+
+# one line between from and end; adds at most one rule
+$fn: _log_line(text: &[uint8], from: uint64, end: uint64, levels: &mut LogLevels) -> uint64 {
+    $var: uint64 at <- from;
+    $while (at < end && _log_blank(text[at])) { at += 1; }
+    $if (at == end || text[at] == '#') { $ret LOG_LEVELS_OK; }
+    $var: uint64 name_at <- at;
+    $var: bool part <- false;
+    $while (at < end && (_log_name_byte(text[at]) || text[at] == '.')) {
+        $if (text[at] == '.') { $if (!part) { $ret LOG_LEVELS_SYNTAX; } part <- false; }
+        $else { part <- true; }
+        at += 1;
+    }
+    $var: uint64 name_length <- at - name_at;
+    $if (!part) { $ret LOG_LEVELS_SYNTAX; }
+    $if (name_length > LOG_LEVELS_MOST_NAME) { $ret LOG_LEVELS_LIMIT; }
+    $while (at < end && _log_blank(text[at])) { at += 1; }
+    $if (at == end || text[at] != '=') { $ret LOG_LEVELS_SYNTAX; }
+    at += 1;
+    $while (at < end && _log_blank(text[at])) { at += 1; }
+    $var: uint64 word_at <- at;
+    $while (at < end && _log_name_byte(text[at])) { at += 1; }
+    $var: uint64 word_length <- at - word_at;
+    $while (at < end && _log_blank(text[at])) { at += 1; }
+    $if (word_length == 0 || (at < end && text[at] != '#')) { $ret LOG_LEVELS_SYNTAX; }
+    $var: uint64 level <- _log_level_word(text, word_at, word_length);
+    $if (level == 0) { $ret LOG_LEVELS_UNKNOWN_LEVEL; }
+    $if (_log_span_is(text, name_at, name_length, "root")) {
+        $if (levels.root_given) { $ret LOG_LEVELS_REPEATED; }
+        levels.root_given <- true;
+        levels.root <- level;
+        $ret LOG_LEVELS_OK;
+    }
+    $var: uint64 i <- 0;
+    $while (i < levels.count) {
+        $if (_log_span_is(text, name_at, name_length, text[levels.rules[i].name_at:levels.rules[i].name_at + levels.rules[i].name_length])) { $ret LOG_LEVELS_REPEATED; }
+        i += 1;
+    }
+    $if (levels.count >= LOG_LEVELS_MOST_RULES) { $ret LOG_LEVELS_LIMIT; }
+    levels.rules[levels.count].name_at <- name_at;
+    levels.rules[levels.count].name_length <- name_length;
+    levels.rules[levels.count].level <- level;
+    levels.count <- levels.count + 1;
+    $ret LOG_LEVELS_OK;
+}
+
+$pub $fn: log_levels_parse(text: &[uint8], levels: &mut LogLevels, line: &mut uint64) -> uint64 {
+    levels.count <- 0;
+    levels.root <- LOG_LEVEL_WARNING;
+    levels.root_given <- false;
+    *line <- 0;
+    $if (text.len() > LOG_LEVELS_MOST_TEXT) { $ret LOG_LEVELS_LIMIT; }
+    $var: uint64 from <- 0;
+    $var: uint64 number <- 0;
+    $while (from < text.len()) {
+        $var: uint64 end <- from;
+        $while (end < text.len() && text[end] != '\n') { end += 1; }
+        number += 1;
+        $var: uint64 status <- _log_line(text, from, end, levels);
+        $if (status != LOG_LEVELS_OK) {
+            levels.count <- 0;
+            levels.root <- LOG_LEVEL_WARNING;
+            levels.root_given <- false;
+            *line <- number;
+            $ret status;
+        }
+        from <- end + 1;
+    }
+    $ret LOG_LEVELS_OK;
+}
+
+$pub $fn: log_level_of(text: &[uint8], levels: &LogLevels, logger: &[uint8]) -> uint64 {
+    $var: uint64 best <- 0;
+    $var: uint64 level <- levels.root;
+    $var: uint64 i <- 0;
+    $while (i < levels.count) {
+        $var: uint64 at <- levels.rules[i].name_at;
+        $var: uint64 n <- levels.rules[i].name_length;
+        $if (n > best && n <= logger.len() && (n == logger.len() || logger[n] == '.') && _log_span_is(text, at, n, logger[0:n])) {
+            best <- n;
+            level <- levels.rules[i].level;
+        }
+        i += 1;
+    }
+    $ret level;
+}
+
+$pub $fn: log_level_admits(text: &[uint8], levels: &LogLevels, logger: &[uint8], level: uint64) -> bool {
+    $var: uint64 kept <- log_level_of(text, levels, logger);
+    $ret kept != LOG_LEVEL_OFF && level >= kept && level < LOG_LEVEL_OFF;
+}
+
+$export: $all;
