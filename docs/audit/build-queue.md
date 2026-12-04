@@ -53,15 +53,17 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
-### M: structures and mathematics (running; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
-- Engines are blocked by `algorithm/sort/efficient.vtra` and 43 errors in `probabilistic.vtra` (engines pass 2).
-- From the compiler pass: no built in `Hash`; trait impls for scalar types now work, so containers calling `key.hash()` can use a library trait.
-- Pass of 2026-12-03 (278532a9e; replaces the older counts below): 166 of 200 files compile, 34 fail; math containers check; development profile traps in the shared hashers fixed. Open: generic key hashing needs compiler support or hash functions in constructors; `sort/efficient`, `container/byte`, unqualified `Option`/`Result`, named functions as callables; about 100 more lines may trap in development builds; `docs/std/math` surfaces unbuilt.
-- Two permission denials; the owner approved both actions (2026-12-03). Regenerated catalogs and generator committed (b0656b679) after 73 of 73 files passed `--lib --check` and the `x ln x` helper test passed in dev and release.
-- `threads.vtra` line 38 fixed (uncommitted); E11202 remains at lines 44, 47, 66, 75 and blocks `algorithm/parallel`: handed to the running system libraries item.
-- `_base/algorithm` and `_base/container`: 121 of 199 files pass `--lib --check`; 78 fail.
+### M: structures and mathematics (pass ended 2026-12-04, partly open; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+- Pass of 2026-12-04 (c83187aae; replaces earlier counts): of the 200 files under `_base/{algorithm,container}` and the `_base/math` facade, 191 pass `--lib --check`; 9 fail (4 units and 5 facades above them).
+- Blockers cleared: `algorithm/sort/efficient.vtra` and `container/ds/hash/probabilistic.vtra` check, and engine packages `dsa` and `testing` check. `network` now stops in its own `crawl_frontier.vtra:30` (E11202 fn), and `_base/encoding` in `cache_policies.vtra:302` (E11202 fn); both are outside this item.
+- Generic keys hash through the library trait `KeyHash` (`container/ds/core`), implemented for integers and `bool`. Compiler gap: a trait impl for `str` is refused (E11217) and `str` has no built in hash, so text keys do not work in generic containers; floats have no impl by choice.
+- Catalog derivative layers declare no foreign functions; a row without an implementation returns not-a-number (3fb7b17a8).
+- Open units: `container/byte` (old `$let` and `$as` syntax throughout); `adaptor/stack_queue` (enum value as a const generic argument, line 707, unsupported by the compiler); `cpp_systems_containers` and `java_systems_containers` (unqualified `Option` variants in generic bodies that their smoke tests instantiate, about 150 sites, errors appear in waves; list `pop()` results assigned as plain values may remain in other unchecked generic bodies).
+- Development profile traps: plain `+` and `*` replaced by wrapping forms in the hash, mixer, random seed and SHA-256 code found by searching for large constants and named hash functions. Overflow that depends on input size elsewhere (products, factorials, polynomial accumulators) is not reviewed.
+- Tests, uncommitted, pass in the development profile: `tests/vdk/vre/structures_{arithmetic,containers,catalogs}.vtra`. They cover a small part of these areas; most changed hash code has no test of its values.
+- Two permission denials on 2026-12-03; the owner approved both actions.
 - `stdlib/numerics` generators multiply with plain `*` and trap in the dev profile (service libraries).
-- 11 `docs/std/math` documents still largely unbuilt; 187 `calculus/grad` uses of `MATH_HUGE_F64` (grad is not regenerated); unresolved catalog externals (`gs_a_1`); math self test case 10; `structures.vcf` compile status stale.
+- 11 `docs/std/math` documents still largely unbuilt; 187 `calculus/grad` uses of `MATH_HUGE_F64` (grad is not regenerated); math self test case 10. The owner's math questions are untouched.
 
 ### `mvc`
 - VF-27 (medium): function prologues do not probe large frames while thread stacks have one guard page.
