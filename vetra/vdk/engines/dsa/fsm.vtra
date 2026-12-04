@@ -2,8 +2,8 @@ $lang: 6;
 # ============================================================================
 # engines/dsa/fsm
 # ============================================================================
-# The transition graph of DsaEngineExecutionFSM (design document Section 5). An event that has no edge from the current
-# state moves the machine to Fault. Completed is final.
+# The transition graph of the execution state machine (design document Section 5). An event that has no edge from the
+# current state moves the machine to Fault. Completed is final.
 $import: ./types;
 
 $struct: DsaEngineExecutionFSM {
@@ -16,65 +16,67 @@ $struct: DsaEngineExecutionFSM {
     DsaError     fault;
 }
 
-$impl: DsaEngineExecutionFSM {
-    $fn: new(timeout_ns: uint64) -> DsaEngineExecutionFSM {
-        $ret DsaEngineExecutionFSM { state: DsaExecState::Idle, task_id: 0, yields: 0, items_processed: 0, parked_at_ns: 0, timeout_ns: timeout_ns, fault: DsaError::Ok };
-    }
-
-    $mtd: fail(e: DsaError) -> DsaError {
-        $cslf.state <- DsaExecState::Fault;
-        $cslf.fault <- e;
-        $ret e;
-    }
-
-    $mtd: go(next: DsaExecState) -> DsaError {
-        $cslf.state <- next;
-        $ret DsaError::Ok;
-    }
-
-    # `arg` is the task id for SubmitCompute, the clock in nanoseconds for ParkAsync and IntrResume, and the number of
-    # processed items for Complete; other events ignore it.
-    $mtd: fire(ev: DsaEvent, arg: uint64) -> DsaError {
-        $var: DsaExecState s <- $cslf.state;
-        $if (s == DsaExecState::Completed) { $ret DsaError::InvalidEvent; }
-        $if (ev == DsaEvent::Abort) { $ret $cslf.fail(DsaError::Aborted); }
-        $if (ev == DsaEvent::Reset) {
-            $cslf.fault <- DsaError::Ok;
-            $cslf.yields <- 0;
-            $ret $cslf.go(DsaExecState::Idle);
-        }
-        $if (s == DsaExecState::Idle) {
-            $if (ev == DsaEvent::SubmitCompute) { $cslf.task_id <- arg; $cslf.yields <- 0; $ret $cslf.go(DsaExecState::ComputeExecuting); }
-            $if (ev == DsaEvent::NeedSlabGrow) { $ret $cslf.go(DsaExecState::SlabAllocating); }
-        }
-        $if (s == DsaExecState::ComputeExecuting) {
-            $if (ev == DsaEvent::NeedSlabGrow) { $ret $cslf.go(DsaExecState::SlabAllocating); }
-            $if (ev == DsaEvent::RebalanceRequired) { $ret $cslf.go(DsaExecState::RehashOrRebalance); }
-            $if (ev == DsaEvent::FanoutParallel) { $ret $cslf.go(DsaExecState::ParallelStealing); }
-            $if (ev == DsaEvent::ParkAsync) { $cslf.parked_at_ns <- arg; $ret $cslf.go(DsaExecState::AsyncWaiting); }
-            $if (ev == DsaEvent::YieldQuantum) { $cslf.yields <- $cslf.yields + 1; $ret DsaError::Ok; }
-            $if (ev == DsaEvent::Complete) { $cslf.items_processed <- arg; $ret $cslf.go(DsaExecState::Completed); }
-        }
-        $if (s == DsaExecState::SlabAllocating) {
-            $if (ev == DsaEvent::SlabCommitted) { $ret $cslf.go(DsaExecState::ComputeExecuting); }
-            $if (ev == DsaEvent::SlabFailed) { $ret $cslf.fail(DsaError::SlabCommitFailed); }
-        }
-        $if (s == DsaExecState::RehashOrRebalance && ev == DsaEvent::SlabCommitted) { $ret $cslf.go(DsaExecState::ComputeExecuting); }
-        $if (s == DsaExecState::ParallelStealing && ev == DsaEvent::IntrResume) { $ret $cslf.go(DsaExecState::ComputeExecuting); }
-        $if (s == DsaExecState::AsyncWaiting && ev == DsaEvent::IntrResume) {
-            $if (arg >= $cslf.parked_at_ns && arg - $cslf.parked_at_ns > $cslf.timeout_ns) { $ret $cslf.fail(DsaError::AsyncTimeout); }
-            $ret $cslf.go(DsaExecState::ComputeExecuting);
-        }
-        $ret $cslf.fail(DsaError::InvalidEvent);
-    }
-
-    # Called by the owner of the clock; faults a wait that is over its limit.
-    $mtd: check_timeout(now_ns: uint64) -> DsaError {
-        $if ($cslf.state == DsaExecState::AsyncWaiting && now_ns >= $cslf.parked_at_ns && now_ns - $cslf.parked_at_ns > $cslf.timeout_ns) {
-            $ret $cslf.fail(DsaError::AsyncTimeout);
-        }
-        $ret DsaError::Ok;
-    }
+$fn: dsa_fsm_init(m: &mut DsaEngineExecutionFSM, timeout_ns: uint64) -> void {
+    m.state <- DsaExecState::Idle;
+    m.task_id <- 0;
+    m.yields <- 0;
+    m.items_processed <- 0;
+    m.parked_at_ns <- 0;
+    m.timeout_ns <- timeout_ns;
+    m.fault <- DsaError::Ok;
 }
 
-$export: $all;
+$fn: dsa_fsm_fail(m: &mut DsaEngineExecutionFSM, e: DsaError) -> DsaError {
+    m.state <- DsaExecState::Fault;
+    m.fault <- e;
+    $ret e;
+}
+
+$fn: dsa_fsm_go(m: &mut DsaEngineExecutionFSM, next: DsaExecState) -> DsaError {
+    m.state <- next;
+    $ret DsaError::Ok;
+}
+
+# arg is the task id for SubmitCompute, the clock in nanoseconds for ParkAsync and IntrResume, and the number of
+# processed items for Complete; other events ignore it.
+$fn: dsa_fsm_fire(m: &mut DsaEngineExecutionFSM, ev: DsaEvent, arg: uint64) -> DsaError {
+    $var: DsaExecState s <- m.state;
+    $if (s == DsaExecState::Completed) { $ret DsaError::InvalidEvent; }
+    $if (ev == DsaEvent::Abort) { $ret dsa_fsm_fail(m, DsaError::Aborted); }
+    $if (ev == DsaEvent::Reset) {
+        m.fault <- DsaError::Ok;
+        m.yields <- 0;
+        $ret dsa_fsm_go(m, DsaExecState::Idle);
+    }
+    $if (s == DsaExecState::Idle) {
+        $if (ev == DsaEvent::SubmitCompute) { m.task_id <- arg; m.yields <- 0; $ret dsa_fsm_go(m, DsaExecState::ComputeExecuting); }
+        $if (ev == DsaEvent::NeedSlabGrow) { $ret dsa_fsm_go(m, DsaExecState::SlabAllocating); }
+    }
+    $if (s == DsaExecState::ComputeExecuting) {
+        $if (ev == DsaEvent::NeedSlabGrow) { $ret dsa_fsm_go(m, DsaExecState::SlabAllocating); }
+        $if (ev == DsaEvent::RebalanceRequired) { $ret dsa_fsm_go(m, DsaExecState::RehashOrRebalance); }
+        $if (ev == DsaEvent::FanoutParallel) { $ret dsa_fsm_go(m, DsaExecState::ParallelStealing); }
+        $if (ev == DsaEvent::ParkAsync) { m.parked_at_ns <- arg; $ret dsa_fsm_go(m, DsaExecState::AsyncWaiting); }
+        $if (ev == DsaEvent::YieldQuantum) { m.yields <- m.yields +% 1; $ret DsaError::Ok; }
+        $if (ev == DsaEvent::Complete) { m.items_processed <- arg; $ret dsa_fsm_go(m, DsaExecState::Completed); }
+    }
+    $if (s == DsaExecState::SlabAllocating) {
+        $if (ev == DsaEvent::SlabCommitted) { $ret dsa_fsm_go(m, DsaExecState::ComputeExecuting); }
+        $if (ev == DsaEvent::SlabFailed) { $ret dsa_fsm_fail(m, DsaError::SlabCommitFailed); }
+    }
+    $if (s == DsaExecState::RehashOrRebalance && ev == DsaEvent::SlabCommitted) { $ret dsa_fsm_go(m, DsaExecState::ComputeExecuting); }
+    $if (s == DsaExecState::ParallelStealing && ev == DsaEvent::IntrResume) { $ret dsa_fsm_go(m, DsaExecState::ComputeExecuting); }
+    $if (s == DsaExecState::AsyncWaiting && ev == DsaEvent::IntrResume) {
+        $if (arg >= m.parked_at_ns && arg - m.parked_at_ns > m.timeout_ns) { $ret dsa_fsm_fail(m, DsaError::AsyncTimeout); }
+        $ret dsa_fsm_go(m, DsaExecState::ComputeExecuting);
+    }
+    $ret dsa_fsm_fail(m, DsaError::InvalidEvent);
+}
+
+# Called by the owner of the clock; faults a wait that is over its limit.
+$fn: dsa_fsm_check_timeout(m: &mut DsaEngineExecutionFSM, now_ns: uint64) -> DsaError {
+    $if (m.state == DsaExecState::AsyncWaiting && now_ns >= m.parked_at_ns && now_ns - m.parked_at_ns > m.timeout_ns) {
+        $ret dsa_fsm_fail(m, DsaError::AsyncTimeout);
+    }
+    $ret DsaError::Ok;
+}

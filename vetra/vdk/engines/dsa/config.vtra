@@ -16,17 +16,15 @@ $struct: DsaEngineConfig {
 }
 
 # Defaults of the design document, Section 3.2. The hash seed must be supplied by the caller from the entropy pool.
-$fn: dsa_default_config(hash_seed: uint64) -> DsaEngineConfig {
-    $ret DsaEngineConfig {
-        slab_page_bytes: 65536,
-        pointer_chase_cutoff: 4096,
-        insertion_sort_cutoff: 32,
-        robin_hood_load_factor: 0.75,
-        hash_seed: hash_seed,
-        d_ary_heap_fanout: 4,
-        yield_step_quantum: 16384,
-        async_timeout_ns: 30000000000
-    };
+$fn: dsa_default_config(c: &mut DsaEngineConfig, hash_seed: uint64) -> void {
+    c.slab_page_bytes <- 65536;
+    c.pointer_chase_cutoff <- 4096;
+    c.insertion_sort_cutoff <- 32;
+    c.robin_hood_load_factor <- 0.75;
+    c.hash_seed <- hash_seed;
+    c.d_ary_heap_fanout <- 4;
+    c.yield_step_quantum <- 16384;
+    c.async_timeout_ns <- 30000000000;
 }
 
 $fn: dsa_check_config(c: &DsaEngineConfig) -> DsaError {
@@ -35,5 +33,3 @@ $fn: dsa_check_config(c: &DsaEngineConfig) -> DsaError {
     $if (!(c.robin_hood_load_factor > 0.0 && c.robin_hood_load_factor < 1.0)) { $ret DsaError::InvalidConfig; }
     $ret DsaError::Ok;
 }
-
-$export: $all;

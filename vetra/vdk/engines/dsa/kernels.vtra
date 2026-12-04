@@ -1,0 +1,155 @@
+$lang: 6;
+# ============================================================================
+# engines/dsa/kernels
+# ============================================================================
+# Insertion sort, heap sort, an introspective quicksort and quickselect, and binary search on int64. A range is
+# [low, high) of the array. Quicksort and quickselect fall back to heap sort after twice the logarithm of the length,
+# so the worst case stays n log n, and the sort keeps its pending ranges in a fixed array instead of recursing.
+
+$fn: dsa_swap(s: &mut [int64], a: uint64, b: uint64) -> void {
+    $var: int64 t <- s[a];
+    s[a] <- s[b];
+    s[b] <- t;
+}
+
+$fn: dsa_insertion_sort(s: &mut [int64], low: uint64, high: uint64) -> void {
+    $var: uint64 i <- low + 1;
+    $while (i < high) {
+        $var: int64 v <- s[i];
+        $var: uint64 j <- i;
+        $while (j > low && s[j - 1] > v) {
+            s[j] <- s[j - 1];
+            j <- j - 1;
+        }
+        s[j] <- v;
+        i <- i + 1;
+    }
+}
+
+# Restores the max heap of count elements based at low, from node down.
+$fn: dsa_sift_down(s: &mut [int64], low: uint64, count: uint64, node: uint64) -> void {
+    $var: uint64 at <- node;
+    $while (at < count // 2) {
+        $var: uint64 child <- 2 * at + 1;
+        $if (child + 1 < count && s[low + child + 1] > s[low + child]) { child <- child + 1; }
+        $if (s[low + at] >= s[low + child]) { $ret; }
+        dsa_swap(s, low + at, low + child);
+        at <- child;
+    }
+}
+
+$fn: dsa_heap_sort(s: &mut [int64], low: uint64, high: uint64) -> void {
+    $var: uint64 count <- high - low;
+    $var: uint64 i <- count // 2;
+    $while (i > 0) {
+        i <- i - 1;
+        dsa_sift_down(s, low, count, i);
+    }
+    $while (count > 1) {
+        count <- count - 1;
+        dsa_swap(s, low, low + count);
+        dsa_sift_down(s, low, count, 0);
+    }
+}
+
+# Splits [low, high), at least three long, around the median of its first, middle and last element. Returns the
+# place p with low < p < high such that nothing before p is larger than anything from p on.
+$fn: dsa_partition(s: &mut [int64], low: uint64, high: uint64) -> uint64 {
+    $var: uint64 mid <- low + (high - low) // 2;
+    $var: uint64 last <- high - 1;
+    $if (s[mid] < s[low]) { dsa_swap(s, mid, low); }
+    $if (s[last] < s[low]) { dsa_swap(s, last, low); }
+    $if (s[last] < s[mid]) { dsa_swap(s, last, mid); }
+    $var: int64 pivot <- s[mid];
+    $var: uint64 i <- low;
+    $var: uint64 j <- last;
+    $while (true) {
+        i <- i + 1;
+        $while (s[i] < pivot) { i <- i + 1; }
+        j <- j - 1;
+        $while (s[j] > pivot) { j <- j - 1; }
+        $if (i >= j) { $ret i; }
+        dsa_swap(s, i, j);
+    }
+    $ret mid;
+}
+
+$fn: dsa_depth_limit(count: uint64) -> uint64 {
+    $var: uint64 n <- count;
+    $var: uint64 d <- 0;
+    $while (n > 1) { n <- n // 2; d <- d + 2; }
+    $ret d;
+}
+
+$struct: DsaPending {
+    uint64 low;
+    uint64 high;
+    uint64 depth;
+}
+
+# Sorts the first count elements; count is within the array.
+$fn: dsa_intro_sort(s: &mut [int64], count: uint64) -> void {
+    $var: Arr[DsaPending:64] pending;
+    $var: uint64 held <- 0;
+    $var: uint64 low <- 0;
+    $var: uint64 high <- count;
+    $var: uint64 depth <- dsa_depth_limit(count);
+    $while (true) {
+        $while (high - low > 16) {
+            $if (depth == 0) {
+                dsa_heap_sort(s, low, high);
+                low <- high;
+            } $else {
+                depth <- depth - 1;
+                $var: uint64 p <- dsa_partition(s, low, high);
+                # the larger side waits, so at most 64 ranges are ever pending
+                $if (p - low > high - p) {
+                    pending[held].low <- low;
+                    pending[held].high <- p;
+                    low <- p;
+                } $else {
+                    pending[held].low <- p;
+                    pending[held].high <- high;
+                    high <- p;
+                }
+                pending[held].depth <- depth;
+                held <- held + 1;
+            }
+        }
+        $if (high > low) { dsa_insertion_sort(s, low, high); }
+        $if (held == 0) { $ret; }
+        held <- held - 1;
+        low <- pending[held].low;
+        high <- pending[held].high;
+        depth <- pending[held].depth;
+    }
+}
+
+# k < count, count within the array.
+$fn: dsa_intro_select(s: &mut [int64], count: uint64, k: uint64) -> int64 {
+    $var: uint64 low <- 0;
+    $var: uint64 high <- count;
+    $var: uint64 depth <- dsa_depth_limit(count);
+    $while (high - low > 16) {
+        $if (depth == 0) {
+            dsa_heap_sort(s, low, high);
+            $ret s[k];
+        }
+        depth <- depth - 1;
+        $var: uint64 p <- dsa_partition(s, low, high);
+        $if (k < p) { high <- p; } $else { low <- p; }
+    }
+    dsa_insertion_sort(s, low, high);
+    $ret s[k];
+}
+
+# The first place among the first count elements, ascending, that is not below target.
+$fn: dsa_lower_bound(s: &[int64], count: uint64, target: int64) -> uint64 {
+    $var: uint64 low <- 0;
+    $var: uint64 high <- count;
+    $while (low < high) {
+        $var: uint64 mid <- low + (high - low) // 2;
+        $if (s[mid] < target) { low <- mid + 1; } $else { high <- mid; }
+    }
+    $ret low;
+}

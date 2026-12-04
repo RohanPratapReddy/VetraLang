@@ -2,60 +2,65 @@ $lang: 6;
 # ============================================================================
 # engines/dsa/dispatch
 # ============================================================================
-# Chooses a kernel of _base/algorithm from the size and order of the input (design document Sections 4.1 and 4.2).
-# The kernels themselves are not repeated here.
+# Chooses how to sort, search and select from the size and order of the input (design document Sections 4.1 and 4.2).
+# mvc cannot read the kernels of _base/algorithm, so the ones used here are in ./kernels. A call works on the first
+# count elements of the array it is given and refuses a count past its end.
 $import: ./types;
 $import: ./config;
-$import: ../../vre/vlib/_base/algorithm/core::{ AlgoError };
-$import: ../../vre/vlib/_base/algorithm/sort/vpi::{ insertion_sort_i64, pdqsort_i64 };
-$import: ../../vre/vlib/_base/algorithm/search/vpi::{ linear_search_i64, lower_bound_i64, introselect_i64 };
+$import: ./kernels;
 
 $enum: DsaSortTier : uint8 {
     AlreadySorted <- 0,
     Insertion <- 1,
-    PatternDefeatingQuick <- 2
+    IntroQuick <- 2
 }
 
-$fn: dsa_is_sorted_i64(s: &$list[int64]) -> bool {
+# False for a count past the end.
+$fn: dsa_is_sorted_i64(s: &[int64], count: uint64) -> bool {
+    $if (count > s.len()) { $ret false; }
     $var: uint64 i <- 1;
-    $while (i < s.len()) {
+    $while (i < count) {
         $if (s[i - 1] > s[i]) { $ret false; }
         i <- i + 1;
     }
     $ret true;
 }
 
-$fn: dsa_sort_tier(s: &$list[int64], c: &DsaEngineConfig) -> DsaSortTier {
-    $if (dsa_is_sorted_i64(s)) { $ret DsaSortTier::AlreadySorted; }
-    $if (s.len() <= c.insertion_sort_cutoff) { $ret DsaSortTier::Insertion; }
-    $ret DsaSortTier::PatternDefeatingQuick;
-}
-
-# Sorts in place and returns the tier that did the work.
-$fn: dsa_sort_i64(s: &mut $list[int64], c: &DsaEngineConfig) -> DsaSortTier {
-    $var: DsaSortTier t <- dsa_sort_tier(s, c);
-    $if (t == DsaSortTier::Insertion) { insertion_sort_i64(s); }
-    $if (t == DsaSortTier::PatternDefeatingQuick) { pdqsort_i64(s); }
-    $ret t;
-}
-
-# Index of one occurrence of `target`. `sorted` is a promise of the caller that the list is in ascending order.
-$fn: dsa_find_i64(s: &$list[int64], target: int64, sorted: bool, c: &DsaEngineConfig) -> Option[uint64] {
-    $if (!sorted || s.len() <= c.insertion_sort_cutoff) { $ret linear_search_i64(s, target); }
-    $var: uint64 at <- lower_bound_i64(s, target);
-    $if (at < s.len() && s[at] == target) { $ret Option[uint64]::Some(at); }
-    $ret Option[uint64]::None;
-}
-
-# k-th smallest element, counting from zero. Reorders the list.
-$fn: dsa_select_i64(s: &mut $list[int64], k: uint64) -> Result[int64, DsaError] {
-    $if (s.len() == 0) { $ret Result[int64, DsaError]::Err(DsaError::EmptyContainer); }
-    $if (k >= s.len()) { $ret Result[int64, DsaError]::Err(DsaError::OutOfBounds); }
-    $match: introselect_i64(s, k) {
-        Result[int64, AlgoError]::Ok(v) => { $ret Result[int64, DsaError]::Ok(v); },
-        Result[int64, AlgoError]::Err(_) => {}
+# Sorts the first count elements in place; tier receives the way it was done.
+$fn: dsa_sort_i64(s: &mut [int64], count: uint64, c: &DsaEngineConfig, tier: &mut DsaSortTier) -> DsaError {
+    $if (count > s.len()) { $ret DsaError::OutOfBounds; }
+    $if (dsa_is_sorted_i64(s, count)) { *tier <- DsaSortTier::AlreadySorted; $ret DsaError::Ok; }
+    $if (count <= c.insertion_sort_cutoff) {
+        dsa_insertion_sort(s, 0, count);
+        *tier <- DsaSortTier::Insertion;
+        $ret DsaError::Ok;
     }
-    $ret Result[int64, DsaError]::Err(DsaError::OutOfBounds);
+    dsa_intro_sort(s, count);
+    *tier <- DsaSortTier::IntroQuick;
+    $ret DsaError::Ok;
 }
 
-$export: $all;
+# at receives the index of one occurrence of target. sorted is a promise of the caller that the elements ascend.
+$fn: dsa_find_i64(s: &[int64], count: uint64, target: int64, sorted: bool, c: &DsaEngineConfig, at: &mut uint64) -> DsaError {
+    $if (count > s.len()) { $ret DsaError::OutOfBounds; }
+    $if (!sorted || count <= c.insertion_sort_cutoff) {
+        $var: uint64 i <- 0;
+        $while (i < count) {
+            $if (s[i] == target) { *at <- i; $ret DsaError::Ok; }
+            i <- i + 1;
+        }
+        $ret DsaError::NotFound;
+    }
+    $var: uint64 low <- dsa_lower_bound(s, count, target);
+    $if (low < count && s[low] == target) { *at <- low; $ret DsaError::Ok; }
+    $ret DsaError::NotFound;
+}
+
+# value receives the k-th smallest of the first count elements, counting from zero. Reorders them.
+$fn: dsa_select_i64(s: &mut [int64], count: uint64, k: uint64, value: &mut int64) -> DsaError {
+    $if (count > s.len()) { $ret DsaError::OutOfBounds; }
+    $if (count == 0) { $ret DsaError::EmptyContainer; }
+    $if (k >= count) { $ret DsaError::OutOfBounds; }
+    *value <- dsa_intro_select(s, count, k);
+    $ret DsaError::Ok;
+}
