@@ -1,0 +1,166 @@
+$lang: 6;
+# mvc toolkit, arm64: the pieces between an exception and a program's own handler: the saved frame, a table of the sixteen vectors that
+# saves it and calls the handler, the way back, switching between kernel stacks, and reading the system call convention out of a frame.
+# The handler of a processor is found through TPIDR_EL1, which points to the program's ArmProcessor. The vectors run on the kernel's stack
+# pointer: a frame lies just below where it stood, and a program is entered by resuming a frame placed at the top of the stack its next
+# exception shall use. A fault inside a handler nests on the same stack; a bad stack pointer cannot be recovered here. Floating registers
+# are not saved. The instructions exist in builds for arm64 only; they have been assembled and never run.
+
+# 37 words; the vectors keep 304 bytes, a multiple of 16
+$struct: ArmTrapFrame {
+    Arr[uint64:31] x;
+    uint64 stack;
+    uint64 address;
+    uint64 state;
+    uint64 syndrome;
+    uint64 fault;
+    # which of the sixteen vectors was entered
+    uint64 vector;
+    uint64 unused;
+}
+$const: uint64 ARM_FRAME_BYTES <- 304;
+$struct: ArmProcessor { $fn(ptr) -> void handler; }
+
+# the number of a system call, its arguments (0 to 5) and its answer, in the Linux convention. The saved address already points past the call
+$fn: arm_call_number(&ArmTrapFrame f) -> uint64 { $ret f.x[8]; }
+$fn: arm_call_argument(&ArmTrapFrame f, uint64 n) -> uint64 {
+    $if (n > 5) { $ret 0; }
+    $ret f.x[n];
+}
+$fn: arm_call_answer(&mut ArmTrapFrame f, uint64 value) -> void { f.x[0] <- value; }
+
+# the registers a switch between kernel stacks keeps: x19 to x30 and the stack pointer
+$struct: ArmContext { Arr[uint64:12] kept; uint64 stack; }
+# prepares a context that starts at entry on a stack ending at top, which has to be a multiple of 16. entry must never return
+$fn: arm_context_start(&mut ArmContext c, uint64 entry, uint64 top) -> bool {
+    $if (entry == 0 || (entry & 3) != 0 || top == 0 || (top & 15) != 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < 12) { c.kept[i] <- 0; i += 1; }
+    c.kept[11] <- entry;
+    c.stack <- top;
+    $ret true;
+}
+
+@cfg(target_arch = "aarch64")
+@naked
+$fn: arm_context_switch(*ArmContext from, *ArmContext to) -> void {
+    $asm: ($target <- "arm64") {
+        stp x19, x20, [x0]
+        stp x21, x22, [x0, #16]
+        stp x23, x24, [x0, #32]
+        stp x25, x26, [x0, #48]
+        stp x27, x28, [x0, #64]
+        stp x29, x30, [x0, #80]
+        mov x9, sp
+        str x9, [x0, #96]
+        ldp x19, x20, [x1]
+        ldp x21, x22, [x1, #16]
+        ldp x23, x24, [x1, #32]
+        ldp x25, x26, [x1, #48]
+        ldp x27, x28, [x1, #64]
+        ldp x29, x30, [x1, #80]
+        ldr x9, [x1, #96]
+        mov sp, x9
+        ret
+    }
+}
+# leaves the kernel through a frame: loads every register from it and returns from the exception. Does not come back
+@cfg(target_arch = "aarch64")
+@naked
+$fn: arm_trap_resume(*ArmTrapFrame frame) -> void {
+    $asm: ($target <- "arm64") {
+        mov sp, x0
+        ldp x1, x2, [sp, #256]
+        msr elr_el1, x1
+        msr spsr_el1, x2
+        ldp x30, x1, [sp, #240]
+        msr sp_el0, x1
+        ldp x2, x3, [sp, #16]
+        ldp x4, x5, [sp, #32]
+        ldp x6, x7, [sp, #48]
+        ldp x8, x9, [sp, #64]
+        ldp x10, x11, [sp, #80]
+        ldp x12, x13, [sp, #96]
+        ldp x14, x15, [sp, #112]
+        ldp x16, x17, [sp, #128]
+        ldp x18, x19, [sp, #144]
+        ldp x20, x21, [sp, #160]
+        ldp x22, x23, [sp, #176]
+        ldp x24, x25, [sp, #192]
+        ldp x26, x27, [sp, #208]
+        ldp x28, x29, [sp, #224]
+        ldp x0, x1, [sp]
+        add sp, sp, #304
+        eret
+    }
+}
+# the address of the vector table, on a multiple of 2048, for arm_vector_base_write. The handler gets the address of the ArmTrapFrame
+@cfg(target_arch = "aarch64")
+$fn: arm_trap_vectors() -> uint64 {
+    $var: uint64 table <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- table) {
+        adr x0, 5f
+        b 6f
+        .balign 2048
+    5:
+        .irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+        .balign 128
+        sub sp, sp, #304
+        stp x0, x1, [sp]
+        mov x0, #\n
+        b 7f
+        .endr
+    7:
+        stp x2, x3, [sp, #16]
+        stp x4, x5, [sp, #32]
+        stp x6, x7, [sp, #48]
+        stp x8, x9, [sp, #64]
+        stp x10, x11, [sp, #80]
+        stp x12, x13, [sp, #96]
+        stp x14, x15, [sp, #112]
+        stp x16, x17, [sp, #128]
+        stp x18, x19, [sp, #144]
+        stp x20, x21, [sp, #160]
+        stp x22, x23, [sp, #176]
+        stp x24, x25, [sp, #192]
+        stp x26, x27, [sp, #208]
+        stp x28, x29, [sp, #224]
+        mrs x1, sp_el0
+        stp x30, x1, [sp, #240]
+        mrs x1, elr_el1
+        mrs x2, spsr_el1
+        stp x1, x2, [sp, #256]
+        mrs x1, esr_el1
+        mrs x2, far_el1
+        stp x1, x2, [sp, #272]
+        str x0, [sp, #288]
+        mrs x1, tpidr_el1
+        ldr x1, [x1]
+        mov x0, sp
+        blr x1
+        ldp x1, x2, [sp, #256]
+        msr elr_el1, x1
+        msr spsr_el1, x2
+        ldp x30, x1, [sp, #240]
+        msr sp_el0, x1
+        ldp x2, x3, [sp, #16]
+        ldp x4, x5, [sp, #32]
+        ldp x6, x7, [sp, #48]
+        ldp x8, x9, [sp, #64]
+        ldp x10, x11, [sp, #80]
+        ldp x12, x13, [sp, #96]
+        ldp x14, x15, [sp, #112]
+        ldp x16, x17, [sp, #128]
+        ldp x18, x19, [sp, #144]
+        ldp x20, x21, [sp, #160]
+        ldp x22, x23, [sp, #176]
+        ldp x24, x25, [sp, #192]
+        ldp x26, x27, [sp, #208]
+        ldp x28, x29, [sp, #224]
+        ldp x0, x1, [sp]
+        add sp, sp, #304
+        eret
+    6:
+    } }
+    $ret table;
+}

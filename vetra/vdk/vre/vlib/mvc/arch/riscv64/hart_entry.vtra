@@ -1,0 +1,156 @@
+$lang: 6;
+# mvc toolkit, riscv64: the pieces between a trap in supervisor mode and a program's own handler: the entry block of a hart with the saved
+# registers, entry code that fills it and calls the handler on the kernel stack named there, the way back, switching between kernel
+# stacks, and reading the system call convention out of a block. While code outside a handler runs, sscratch holds the address of the block
+# (riscv_trap_resume leaves it so; a kernel that has not resumed yet writes it with riscv_scratch_write). While a handler runs it holds 0,
+# and a trap then stops with an undefined instruction: handlers keep interrupts off and must not fault. The handler runs with the global
+# and thread pointers of whoever trapped: a kernel that uses either links without relaxation and loads its own. Floating registers are
+# not saved. The instructions exist in builds for riscv64 only; they have been assembled and never run.
+
+# register xN lies in x[N - 1]
+$struct: RiscvEntry {
+    ptr handler;
+    uint64 kernel_stack;
+    Arr[uint64:31] x;
+    uint64 address;
+    uint64 status;
+    uint64 cause;
+    uint64 value;
+}
+# handler is the address of a $fn(ptr) -> void, which gets the address of the block; kernel_stack is the top of its stack, a multiple of 16
+$fn: riscv_entry_start(&mut RiscvEntry e, ptr handler, uint64 kernel_stack) -> bool {
+    $if (handler as uint64 == 0 || kernel_stack == 0 || (kernel_stack & 15) != 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < 31) { e.x[i] <- 0; i += 1; }
+    e.handler <- handler;
+    e.kernel_stack <- kernel_stack;
+    e.address <- 0;
+    e.status <- 0;
+    e.cause <- 0;
+    e.value <- 0;
+    $ret true;
+}
+# the number of a system call, its arguments (0 to 5) and its answer, in the Linux convention
+$fn: riscv_call_number(&RiscvEntry e) -> uint64 { $ret e.x[16]; }
+$fn: riscv_call_argument(&RiscvEntry e, uint64 n) -> uint64 {
+    $if (n > 5) { $ret 0; }
+    $ret e.x[9 + n];
+}
+# stores the answer and moves the saved address past the call instruction
+$fn: riscv_call_answer(&mut RiscvEntry e, uint64 value) -> void {
+    e.x[9] <- value;
+    e.address <- e.address +% 4;
+}
+
+# the registers a switch between kernel stacks keeps: the return address, the stack pointer and s0 to s11
+$struct: RiscvContext { uint64 resume; uint64 stack; Arr[uint64:12] kept; }
+# prepares a context that starts at entry on a stack ending at top, which has to be a multiple of 16. entry must never return
+$fn: riscv_context_start(&mut RiscvContext c, uint64 entry, uint64 top) -> bool {
+    $if (entry == 0 || (entry & 1) != 0 || top == 0 || (top & 15) != 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < 12) { c.kept[i] <- 0; i += 1; }
+    c.resume <- entry;
+    c.stack <- top;
+    $ret true;
+}
+
+@cfg(target_arch = "riscv64")
+@naked
+$fn: riscv_context_switch(*RiscvContext from, *RiscvContext to) -> void {
+    $asm: ($target <- "riscv64") {
+        sd ra, 0(a0)
+        sd sp, 8(a0)
+        sd s0, 16(a0)
+        sd s1, 24(a0)
+        sd s2, 32(a0)
+        sd s3, 40(a0)
+        sd s4, 48(a0)
+        sd s5, 56(a0)
+        sd s6, 64(a0)
+        sd s7, 72(a0)
+        sd s8, 80(a0)
+        sd s9, 88(a0)
+        sd s10, 96(a0)
+        sd s11, 104(a0)
+        ld ra, 0(a1)
+        ld sp, 8(a1)
+        ld s0, 16(a1)
+        ld s1, 24(a1)
+        ld s2, 32(a1)
+        ld s3, 40(a1)
+        ld s4, 48(a1)
+        ld s5, 56(a1)
+        ld s6, 64(a1)
+        ld s7, 72(a1)
+        ld s8, 80(a1)
+        ld s9, 88(a1)
+        ld s10, 96(a1)
+        ld s11, 104(a1)
+        ret
+    }
+}
+# leaves the kernel through a block: loads every register from it, puts its address into sscratch and returns from the trap. Does not come back
+@cfg(target_arch = "riscv64")
+@naked
+$fn: riscv_trap_resume(*RiscvEntry block) -> void {
+    $asm: ($target <- "riscv64") {
+        mv t6, a0
+        ld t5, 264(t6)
+        csrw sepc, t5
+        ld t5, 272(t6)
+        csrw sstatus, t5
+        csrw sscratch, t6
+        .irp n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+        ld x\n, (8 + 8 * \n)(t6)
+        .endr
+        ld t6, 256(t6)
+        sret
+    }
+}
+# the address of the entry code, on a multiple of 4, for stvec in direct mode (riscv_vector_value)
+@cfg(target_arch = "riscv64")
+$fn: riscv_trap_code() -> uint64 {
+    $var: uint64 code <- 0;
+    $unsafe { $asm: ($target <- "riscv64", $out <- code) {
+        la a0, 5f
+        j 6f
+        .balign 4
+    5:
+        csrrw t6, sscratch, t6
+        bnez t6, 7f
+        csrrw t6, sscratch, t6
+        unimp
+    7:
+        .irp n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+        sd x\n, (8 + 8 * \n)(t6)
+        .endr
+        csrrw t5, sscratch, zero
+        sd t5, 256(t6)
+        csrr t5, sepc
+        sd t5, 264(t6)
+        csrr t5, sstatus
+        sd t5, 272(t6)
+        csrr t5, scause
+        sd t5, 280(t6)
+        csrr t5, stval
+        sd t5, 288(t6)
+        mv s1, t6
+        ld sp, 8(s1)
+        mv a0, s1
+        ld t0, 0(s1)
+        jalr t0
+        mv t6, s1
+        ld t5, 264(t6)
+        csrw sepc, t5
+        ld t5, 272(t6)
+        csrw sstatus, t5
+        csrw sscratch, t6
+        .irp n, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30
+        ld x\n, (8 + 8 * \n)(t6)
+        .endr
+        ld t6, 256(t6)
+        sret
+    6:
+    } }
+    $ret code;
+}

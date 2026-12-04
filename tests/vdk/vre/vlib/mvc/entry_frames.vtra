@@ -1,0 +1,41 @@
+$lang: 6;
+# status: 0
+# toolkit entry helpers of arm64 and riscv64 that are plain logic, run on the build host: the places in the saved frames that the entry
+# instructions use as numbers, the system call convention and the preparation of contexts. The instructions are only assembled
+# (every_module_builds) and never run.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/arm64/trap_entry;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/riscv64/hart_entry;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+$fn: arm_checks() -> void {
+    expect(offsetof(ArmTrapFrame, stack) == 248 && offsetof(ArmTrapFrame, address) == 256 && offsetof(ArmTrapFrame, state) == 264 && offsetof(ArmTrapFrame, syndrome) == 272 && offsetof(ArmTrapFrame, fault) == 280 && offsetof(ArmTrapFrame, vector) == 288, 1);
+    expect($sizeof(ArmTrapFrame) as uint64 == ARM_FRAME_BYTES && offsetof(ArmContext, stack) == 96 && $sizeof(ArmContext) == 104, 2);
+    $var: ArmTrapFrame f;
+    f.x[8] <- 64; f.x[0] <- 1; f.x[5] <- 6; f.x[6] <- 7;
+    expect(arm_call_number(&f) == 64 && arm_call_argument(&f, 0) == 1 && arm_call_argument(&f, 5) == 6 && arm_call_argument(&f, 6) == 0, 3);
+    arm_call_answer(&mut f, 99);
+    expect(f.x[0] == 99, 4);
+    $var: ArmContext c;
+    expect(arm_context_start(&mut c, 0x1000, 0x8000) && c.kept[11] == 0x1000 && c.stack == 0x8000 && c.kept[0] == 0, 5);
+    expect(!arm_context_start(&mut c, 0x1002, 0x8000) && !arm_context_start(&mut c, 0x1000, 0x8008) && !arm_context_start(&mut c, 0, 0x8000), 6);
+}
+$fn: riscv_checks() -> void {
+    expect(offsetof(RiscvEntry, kernel_stack) == 8 && offsetof(RiscvEntry, x) == 16 && offsetof(RiscvEntry, address) == 264 && offsetof(RiscvEntry, status) == 272 && offsetof(RiscvEntry, cause) == 280 && offsetof(RiscvEntry, value) == 288, 20);
+    expect(offsetof(RiscvContext, kept) == 16 && $sizeof(RiscvContext) == 112, 21);
+    $var: RiscvEntry e;
+    expect(riscv_entry_start(&mut e, 0x4000 as ptr, 0x9000) && e.kernel_stack == 0x9000 && !riscv_entry_start(&mut e, 0 as ptr, 0x9000) && !riscv_entry_start(&mut e, 0x4000 as ptr, 0x9004), 22);
+    e.x[16] <- 93; e.x[9] <- 3; e.x[14] <- 8; e.address <- 0x100;
+    expect(riscv_call_number(&e) == 93 && riscv_call_argument(&e, 0) == 3 && riscv_call_argument(&e, 5) == 8 && riscv_call_argument(&e, 6) == 0, 23);
+    riscv_call_answer(&mut e, 5);
+    expect(e.x[9] == 5 && e.address == 0x104, 24);
+    $var: RiscvContext c;
+    expect(riscv_context_start(&mut c, 0x1002, 0x8000) && c.resume == 0x1002 && c.stack == 0x8000 && !riscv_context_start(&mut c, 0x1001, 0x8000) && !riscv_context_start(&mut c, 0x1000, 0x8001), 25);
+}
+$fn: main() -> int32 {
+    arm_checks();
+    riscv_checks();
+    $ret wrong;
+}

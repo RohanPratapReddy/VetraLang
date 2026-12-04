@@ -73,18 +73,19 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | Scheduler | pieces of a preemptive scheduler: priority run queues, time slices, preemption question, weighted fair arithmetic | tested | `kernel/run_queues` | timer and context switch are the program's; accounting records; several processors |
 | System calls | table with Linux numbers, unknown calls, claims | tested | `kernel/system_calls` | calls bound to processes, files and signals |
 | System calls | checked copies of program addresses | tested | `kernel/user_memory`, `arch/x86_64/page_tables` | page faults while copying; several processors |
-| System calls | entry and exit | built, unproven (x86_64) | mvc libraries `kernel/privilege` | ARM64, RISC-V |
+| System calls | entry and exit | built, unproven (x86_64) | mvc libraries `kernel/privilege` | |
+| System calls | saved frames, vector table and trap entry, the way back, context switch, call convention (ARM64, RISC-V) | frame places tested; instructions assembled only | `arch/arm64/trap_entry`, `arch/riscv64/hart_entry` | floating registers; nested traps on RISC-V |
 | Virtual memory | frames, heap, map, translate, unmap; table pools, large pages, one to one ranges, program pages, unmapping and permission changes (x86_64) | tested (without privilege) | mvc libraries `kernel/frames`, `heap`, `paging`; `arch/x86_64/page_tables`; encodings in `arch/arm64/table_descriptors`, `arch/riscv64/table_entries` | freeing empty tables; walking and mapping helpers for ARM64 and RISC-V |
 | Virtual memory | areas of an address space: add, remove, protect, free gap, answer to a fault | tested against a table of pages | `memory/areas` | helpers for demand paging, copy on write and swapping |
 | Translation lookaside buffer | record of stale pages demanded by unmapping and permission changes; removal in the `mvc` library names what forgets the page | tested | `memory/translation`; `arch/x86_64/page_tables`; mvc libraries `kernel/paging` | |
 | Translation lookaside buffer | address space identifiers in rounds; shootdown record over atomics | tested on one processor | `memory/translation`, `memory/shootdown` | never run between processors; keeping running spaces across a round is the program's |
 | Translation lookaside buffer | `invlpg`, `invpcid`, control register 3 and its identifier values (x86_64) | encodings tested by disassembly and header values; unproven | `arch/x86_64/translation_registers`; `arch/arm64/system_registers`; `arch/riscv64/status_registers` | |
 | Interrupts | registration, masking, nesting limit, stuck lines, deferred work | tested | `kernel/interrupt_lines`, `deferred` | priorities |
-| Interrupts | vector tables and entry (x86_64); old controller pair and timer writes | tested encodings, unproven | mvc libraries `core/interrupts`; `arch/x86_64/legacy_interrupts` | entry code on ARM64 and RISC-V |
+| Interrupts | vector tables and entry (x86_64); old controller pair and timer writes | tested encodings, unproven | mvc libraries `core/interrupts`; `arch/x86_64/legacy_interrupts` | |
 | Interrupts | local and line controllers (x86_64 APIC): registers, commands, line entries, timer start | tested over memory and imitations, unproven | `arch/x86_64/local_controller`, `io_controller` | message signalled interrupts |
-| Interrupts | general controller (ARM64 GIC), platform, core and advanced controllers (RISC-V); syndrome and cause reading, vector places, return checks | tested over memory, unproven; offsets of the platform and core blocks are from their specifications, not headers | `arch/arm64/general_controller`, `exceptions`; `arch/riscv64/platform_controllers`, `traps` | entry code; interrupt translation service; message controller |
+| Interrupts | general controller (ARM64 GIC), platform, core and advanced controllers (RISC-V); syndrome and cause reading, vector places, return checks | tested over memory, unproven | `arch/arm64/general_controller`, `exceptions`; `arch/riscv64/platform_controllers`, `traps` | interrupt translation service; message controller |
 | Privilege rings | segments and task state segment (x86_64), SMEP and SMAP | tested encodings, unproven | `arch/x86_64/descriptors`, `protections` | per processor data |
-| Privilege rings | into a program and back, checked return registers | tested checks; transitions unproven | mvc libraries `kernel/privilege`; `arch/x86_64/user_return` | ARM64 exception levels and RISC-V privilege modes |
+| Privilege rings | into a program and back, checked return registers | tested checks; transitions unproven | mvc libraries `kernel/privilege`; `arch/x86_64/user_return` | changing exception level below EL1; RISC-V machine mode entry |
 | I/O | register bus, memory mapped registers, port bus (x86_64) | bus tested, ports unproven | `hardware/bus`, `mmio`; `arch/x86_64/port_bus` | barriers per architecture |
 | I/O | transfer segment lists and rings for devices | tested, unproven | `hardware/transfer` | address translation for devices (IOMMU), cache rules |
 | I/O | byte ring, descriptor table of open files | tested | `kernel/byte_ring`, `files` | readiness of many files, request queues, positions |
@@ -129,7 +130,8 @@ builds the facades for their profiles and targets.
 | `arch/x86_64/` registers | control and model specific registers, processor identification, port bus, local and line interrupt controllers | built, kernel and firmware (`controllers_and_devices`) |
 | `arch/arm64/` | translation table descriptors and control values, syndromes, vector places, general controller, system registers, barriers, invalidation, virtual timer | built, every profile (`arm_and_riscv_pieces`); instructions assembled only |
 | `arch/riscv64/` | page table entries, causes, trap vector and return checks, platform, core and advanced controllers, status registers, fences, firmware calls | built, every profile (`arm_and_riscv_pieces`); instructions assembled only |
-| `arch/arm64/`, `arch/riscv64/` (rest) | entry and exit code, per processor records, firmware interfaces of ARM64 | planned |
+| `arch/arm64/trap_entry`, `arch/riscv64/hart_entry` | trap frames, entry and return, context switch | built (`entry_frames`); instructions assembled only |
+| `arch/arm64/`, `arch/riscv64/` (rest) | per processor records, firmware interfaces of ARM64 | planned |
 | `kernel/byte_ring`, `pipes`, `files` | ring of bytes, pipe state, descriptor table | built (`input_and_output`) |
 | `kernel/processes`, `services/rules` | process rules; service rules | built (`processes_and_services`) |
 | `filesystem/` | block device and cache, index node types and permissions, paths, second extended layouts and checks, partition tables | built (`filesystem_pieces`, `second_extended`, `partition_tables`) |
@@ -143,6 +145,13 @@ builds the facades for their profiles and targets.
 | `verify/`, `formats/`, `handover/` | digests, Ed25519 and detached signature checks; executable and archive readers; hand over record, command line, filling from UEFI answers | built (`signature_vectors`, `sealed_file`, `executable_file`, `archive_reader`, `handover_record`) |
 | `mvc` user library `signal` | handlers with the way back from them, masks, sending to one process, waiting for a request to terminate | built, x86_64 Linux (`tests/vdk/tools/mvc/run/library_signals`, real signals to the test's own processes) |
 | `mvc` user library, still missing | sockets, message queues, file metadata, signal information records | planned |
+
+## Values checked against published text (2026-12-04)
+
+Besides the headers of the build host: platform controller and core block offsets (Linux v6.12 `irq-sifive-plic.c`, `timer-clint.c`, the PLIC
+specification), input output APIC window (`io_apic.c`), ARM64 translation control fields (`pgtable-hwdef.h`), GUID partition table layouts
+(`block/partitions/efi.h`), keyboard replies and prefixes (`atkbd.c`), event timer period limit (`asm/hpet.h`). Unverified against any text read:
+the keyboard echo reply, the pause key sequence and the shift codes around extended keys (`drivers/keyboard`).
 
 ## Order of the pieces
 
