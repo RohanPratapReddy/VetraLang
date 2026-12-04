@@ -9,10 +9,10 @@ $import: ../vectors_matrices/intmat;
 
 $fn:"ten_numel"(&[int64] shape, int64 nd, &int64 out) -> int64 {
     $var: int64 i <- 0; $var: int64 n <- 1;
-    $if (nd < 0 || shape.len() < nd) { $ret ADV_E_LENGTH; }
+    $if (nd < 0 || (shape.len() as int64) < nd) { $ret ADV_E_LENGTH; }
     $while (i < nd) {
-        $if (shape[i] < 0) { $ret ADV_E_SHAPE; }
-        $if (math_checked_mul_i64(n, shape[i], &n) != 0) { $ret ADV_E_OVERFLOW; }
+        $if (shape[i as uint64] < 0) { $ret ADV_E_SHAPE; }
+        $if (math_checked_mul_i64(n, shape[i as uint64], &n) != 0) { $ret ADV_E_OVERFLOW; }
         i <- i + 1;
     }
     *out <- n;
@@ -21,28 +21,28 @@ $fn:"ten_numel"(&[int64] shape, int64 nd, &int64 out) -> int64 {
 
 $fn:"ten_strides_c"(&[int64] shape, int64 nd, &[int64] out) -> int64 {
     $var: int64 i <- nd - 1; $var: int64 s <- 1;
-    $if (nd < 0 || shape.len() < nd || out.len() < nd) { $ret ADV_E_LENGTH; }
-    $while (i >= 0) { out[i] <- s; s <- s * shape[i]; i <- i - 1; }
+    $if (nd < 0 || (shape.len() as int64) < nd || (out.len() as int64) < nd) { $ret ADV_E_LENGTH; }
+    $while (i >= 0) { out[i as uint64] <- s; s <- s * shape[i as uint64]; i <- i - 1; }
     $ret ADV_OK;
 }
 
 $fn:"ten_strides_f"(&[int64] shape, int64 nd, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 s <- 1;
-    $if (nd < 0 || shape.len() < nd || out.len() < nd) { $ret ADV_E_LENGTH; }
-    $while (i < nd) { out[i] <- s; s <- s * shape[i]; i <- i + 1; }
+    $if (nd < 0 || (shape.len() as int64) < nd || (out.len() as int64) < nd) { $ret ADV_E_LENGTH; }
+    $while (i < nd) { out[i as uint64] <- s; s <- s * shape[i as uint64]; i <- i + 1; }
     $ret ADV_OK;
 }
 
 $fn:"ten_broadcast"(&[int64] sa, int64 na, &[int64] sb, int64 nb, &[int64] out, &int64 nout) -> int64 {
     $var: int64 n <- na; $var: int64 i <- 0; $var: int64 x <- 0; $var: int64 y <- 0;
     $if (nb > n) { n <- nb; }
-    $if (out.len() < n) { $ret ADV_E_LENGTH; }
+    $if ((out.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $while (i < n) {
         x <- 1; y <- 1;
-        $if (i < na) { x <- sa[na - 1 - i]; }
-        $if (i < nb) { y <- sb[nb - 1 - i]; }
-        $if (x == y || y == 1) { out[n - 1 - i] <- x; }
-        $else { $if (x == 1) { out[n - 1 - i] <- y; } $else { $ret ADV_E_SHAPE; } }
+        $if (i < na) { x <- sa[(na - 1 - i) as uint64]; }
+        $if (i < nb) { y <- sb[(nb - 1 - i) as uint64]; }
+        $if (x == y || y == 1) { out[(n - 1 - i) as uint64] <- x; }
+        $else { $if (x == 1) { out[(n - 1 - i) as uint64] <- y; } $else { $ret ADV_E_SHAPE; } }
         i <- i + 1;
     }
     *nout <- n;
@@ -51,10 +51,11 @@ $fn:"ten_broadcast"(&[int64] sa, int64 na, &[int64] sb, int64 nb, &[int64] out, 
 
 $fn:"ten_ravel"(&[int64] idx, &[int64] shape, int64 nd, &int64 out) -> int64 {
     $var: int64 i <- 0; $var: int64 f <- 0;
-    $if (nd < 0 || idx.len() < nd || shape.len() < nd) { $ret ADV_E_LENGTH; }
+    $if (nd < 0 || (idx.len() as int64) < nd || (shape.len() as int64) < nd) { $ret ADV_E_LENGTH; }
     $while (i < nd) {
-        $if (idx[i] < 0 || idx[i] >= shape[i]) { $ret ADV_E_ARGUMENT; }
-        f <- f * shape[i] + idx[i];
+        $var: uint64 u <- i as uint64;
+        $if (idx[u] < 0 || idx[u] >= shape[u]) { $ret ADV_E_ARGUMENT; }
+        f <- f * shape[u] + idx[u];
         i <- i + 1;
     }
     *out <- f;
@@ -63,10 +64,11 @@ $fn:"ten_ravel"(&[int64] idx, &[int64] shape, int64 nd, &int64 out) -> int64 {
 
 $fn:"ten_unravel"(int64 flat, &[int64] shape, int64 nd, &[int64] idx) -> int64 {
     $var: int64 i <- nd - 1; $var: int64 f <- flat;
-    $if (nd < 0 || flat < 0 || shape.len() < nd || idx.len() < nd) { $ret ADV_E_LENGTH; }
+    $if (nd < 0 || flat < 0 || (shape.len() as int64) < nd || (idx.len() as int64) < nd) { $ret ADV_E_LENGTH; }
     $while (i >= 0) {
-        $if (shape[i] <= 0) { $ret ADV_E_SHAPE; }
-        idx[i] <- f % shape[i]; f <- f // shape[i]; i <- i - 1;
+        $var: uint64 u <- i as uint64;
+        $if (shape[u] <= 0) { $ret ADV_E_SHAPE; }
+        idx[u] <- f % shape[u]; f <- f // shape[u]; i <- i - 1;
     }
     $if (f != 0) { $ret ADV_E_ARGUMENT; }
     $ret ADV_OK;
@@ -75,9 +77,9 @@ $fn:"ten_unravel"(int64 flat, &[int64] shape, int64 nd, &[int64] idx) -> int64 {
 $fn:"ten_is_permutation"(&[int64] perm, int64 nd) -> bool {
     $var: int64 i <- 0; $var: int64 j <- 0;
     $while (i < nd) {
-        $if (perm[i] < 0 || perm[i] >= nd) { $ret false; }
+        $if (perm[i as uint64] < 0 || perm[i as uint64] >= nd) { $ret false; }
         j <- i + 1;
-        $while (j < nd) { $if (perm[i] == perm[j]) { $ret false; } j <- j + 1; }
+        $while (j < nd) { $if (perm[i as uint64] == perm[j as uint64]) { $ret false; } j <- j + 1; }
         i <- i + 1;
     }
     $ret true;
@@ -85,26 +87,27 @@ $fn:"ten_is_permutation"(&[int64] perm, int64 nd) -> bool {
 
 $fn:"ten_permute"(&[int64] shape, &[int64] perm, int64 nd, &[int64] out) -> int64 {
     $var: int64 i <- 0;
-    $if (nd < 0 || shape.len() < nd || perm.len() < nd || out.len() < nd) { $ret ADV_E_LENGTH; }
+    $if (nd < 0 || (shape.len() as int64) < nd || (perm.len() as int64) < nd || (out.len() as int64) < nd) { $ret ADV_E_LENGTH; }
     $if (!ten_is_permutation(perm, nd)) { $ret ADV_E_ARGUMENT; }
-    $while (i < nd) { out[i] <- shape[perm[i]]; i <- i + 1; }
+    $while (i < nd) { out[i as uint64] <- shape[perm[i as uint64] as uint64]; i <- i + 1; }
     $ret ADV_OK;
 }
 
 $fn:"ten_sum_axis"(&[int64] a, &[int64] shape, int64 nd, int64 axis, &[int64] out) -> int64 {
-    $var: int64 outer <- 1; $var: int64 inner <- 1; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 acc <- 0;
+    $var: int64 outer <- 1; $var: int64 inner <- 1; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 acc <- 0; $var: int64 ext <- 0;
     $if (axis < 0 || axis >= nd) { $ret ADV_E_ARGUMENT; }
-    $while (i < axis) { outer <- outer * shape[i]; i <- i + 1; }
-    i <- axis + 1; $while (i < nd) { inner <- inner * shape[i]; i <- i + 1; }
-    $if (a.len() < outer * shape[axis] * inner || out.len() < outer * inner) { $ret ADV_E_LENGTH; }
+    $while (i < axis) { outer <- outer * shape[i as uint64]; i <- i + 1; }
+    i <- axis + 1; $while (i < nd) { inner <- inner * shape[i as uint64]; i <- i + 1; }
+    ext <- shape[axis as uint64];
+    $if ((a.len() as int64) < outer * ext * inner || (out.len() as int64) < outer * inner) { $ret ADV_E_LENGTH; }
     i <- 0;
     $while (i < outer) { j <- 0; $while (j < inner) {
         acc <- 0; k <- 0;
-        $while (k < shape[axis]) {
-            $if (math_checked_add_i64(acc, a[(i * shape[axis] + k) * inner + j], &acc) != 0) { $ret ADV_E_OVERFLOW; }
+        $while (k < ext) {
+            $if (math_checked_add_i64(acc, a[((i * ext + k) * inner + j) as uint64], &acc) != 0) { $ret ADV_E_OVERFLOW; }
             k <- k + 1;
         }
-        out[i * inner + j] <- acc;
+        out[(i * inner + j) as uint64] <- acc;
         j <- j + 1; } i <- i + 1; }
     $ret ADV_OK;
 }
@@ -119,7 +122,7 @@ $fn:"ten_reshape_ok"(&[int64] sa, int64 na, &[int64] sb, int64 nb) -> bool {
 
 $fn:"ten_squeeze"(&[int64] shape, int64 nd, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 n <- 0;
-    $while (i < nd) { $if (shape[i] != 1) { out[n] <- shape[i]; n <- n + 1; } i <- i + 1; }
+    $while (i < nd) { $if (shape[i as uint64] != 1) { out[n as uint64] <- shape[i as uint64]; n <- n + 1; } i <- i + 1; }
     $ret n;
 }
 
@@ -129,17 +132,18 @@ $fn:"ten_transpose_nd"(&[int64] a, &[int64] shape, int64 nd, &[int64] perm, &[in
     $var: int64 sh2 <- 0;
     $if (ten_numel(shape, nd, &total) != 0) { $ret ADV_E_SHAPE; }
     $if (!ten_is_permutation(perm, nd)) { $ret ADV_E_ARGUMENT; }
-    $if (a.len() < total || out.len() < total || idx.len() < nd || st.len() < nd) { $ret ADV_E_LENGTH; }
-    i <- nd - 1; $while (i >= 0) { st[i] <- s; s <- s * shape[i]; i <- i - 1; }
+    $if ((a.len() as int64) < total || (out.len() as int64) < total || (idx.len() as int64) < nd || (st.len() as int64) < nd) { $ret ADV_E_LENGTH; }
+    i <- nd - 1; $while (i >= 0) { st[i as uint64] <- s; s <- s * shape[i as uint64]; i <- i - 1; }
     f <- 0;
     $while (f < total) {
         src <- 0; i <- nd - 1; sh2 <- f;
         $while (i >= 0) {
-            src <- src + (sh2 % shape[perm[i]]) * st[perm[i]];
-            sh2 <- sh2 // shape[perm[i]];
+            $var: uint64 p <- perm[i as uint64] as uint64;
+            src <- src + (sh2 % shape[p]) * st[p];
+            sh2 <- sh2 // shape[p];
             i <- i - 1;
         }
-        out[f] <- a[src];
+        out[f as uint64] <- a[src as uint64];
         f <- f + 1;
     }
     $ret ADV_OK;
