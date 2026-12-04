@@ -1351,6 +1351,14 @@ $fn: vndi_verify_removal(&mut session_state st, &mount_entry m, &composite_name 
 # the store was rolled back or something was taken out of it
 $fn: vndi_check_absence(&mut session_state st, uint64 mount, &composite_name name) -> Result[bool, naming_fault] {
     $if (st.mounts[mount].entry.url.kind != naming_scheme::file_scheme) { $ret Ok(false); }
+    # marks that others kept since this session last looked count here as they do for a statement
+    $var: str kept <- st.environment.policy.trust_state_file;
+    $if (kept.len() > 0) {
+        $var: int64 held <- vndi_trust_lock(kept)?;
+        $var: Result[bool, naming_fault] loaded <- vndi_trust_load(st);
+        vndi_close_descriptor(held);
+        loaded?;
+    }
     $if (vndi_trust_find(st, st.mounts[mount].entry.identity, name.to_text(), 0).is_none()) { $ret Ok(false); }
     $var: provider_connection x <- vndi_mount_connection(st, mount)?;
     $match (x.files) {

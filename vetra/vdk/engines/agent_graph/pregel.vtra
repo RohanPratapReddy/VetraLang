@@ -69,6 +69,8 @@ $fn: pregel_init(r: &mut PregelRun, vertices: uint64, max_steps: uint64) -> Agen
 
 $fn: pregel_require_approval(r: &mut PregelRun, v: uint32) -> AgentGraphError {
     $if ((v as uint64) >= r.vertex_count) { $ret AgentGraphError::UnknownVertex; }
+    # an approval given before the vertex asked for one does not count
+    $if (!r.vertices[v as uint64].needs_approval) { r.vertices[v as uint64].approved <- false; }
     r.vertices[v as uint64].needs_approval <- true;
     $ret AgentGraphError::Ok;
 }
@@ -177,8 +179,11 @@ $fn: pregel_restore(r: &mut PregelRun, superstep: uint64) -> AgentGraphError {
     $while (i < r.vertex_count) {
         r.vertices[i].value <- r.checkpoints[c].vertices[i].value;
         r.vertices[i].halted <- r.checkpoints[c].vertices[i].halted;
-        r.vertices[i].needs_approval <- r.checkpoints[c].vertices[i].needs_approval;
-        r.vertices[i].approved <- r.checkpoints[c].vertices[i].approved;
+        # a requirement of approval is not rolled back; one made after the checkpoint holds, with the approval it has now
+        $if (!r.vertices[i].needs_approval || r.checkpoints[c].vertices[i].needs_approval) {
+            r.vertices[i].needs_approval <- r.checkpoints[c].vertices[i].needs_approval;
+            r.vertices[i].approved <- r.checkpoints[c].vertices[i].approved;
+        }
         i <- i + 1;
     }
     r.inbox_count <- r.checkpoints[c].message_count;
@@ -187,6 +192,9 @@ $fn: pregel_restore(r: &mut PregelRun, superstep: uint64) -> AgentGraphError {
         r.inbox[i].from <- r.checkpoints[c].inbox[i].from;
         r.inbox[i].to <- r.checkpoints[c].inbox[i].to;
         r.inbox[i].value <- r.checkpoints[c].inbox[i].value;
+        # an approval carried over does not cover messages that the restored superstep delivers again
+        $var: uint64 t <- r.inbox[i].to as uint64;
+        $if (!r.checkpoints[c].vertices[t].needs_approval) { r.vertices[t].approved <- false; }
         i <- i + 1;
     }
     r.outbox_count <- 0;

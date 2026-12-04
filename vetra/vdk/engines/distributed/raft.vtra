@@ -105,9 +105,11 @@ $fn: raft_start_election(n: &mut RaftNode, out: &mut VoteRequest) -> void {
 
 # A vote is granted once per term and only to a candidate whose log is at least as up to date.
 $fn: raft_on_vote_request(n: &mut RaftNode, r: &VoteRequest, out: &mut VoteReply) -> void {
-    raft_observe_term(n, r.term);
+    # a sender outside the peer set changes nothing, its term included
+    $var: bool member <- raft_peer_slot(n, r.candidate) < n.peer_count;
+    $if (member) { raft_observe_term(n, r.term); }
     $var: bool grant <- false;
-    $if (r.term == n.current_term && raft_peer_slot(n, r.candidate) < n.peer_count) {
+    $if (member && r.term == n.current_term) {
         $var: uint64 mine <- raft_term_at(n, n.log_length);
         $var: bool up_to_date <- r.last_term > mine || (r.last_term == mine && r.last_index >= n.log_length);
         $if (up_to_date && (n.voted_for == RAFT_NO_VOTE || n.voted_for == (r.candidate as int64))) {
@@ -203,9 +205,11 @@ $fn: raft_answer(n: &RaftNode, out: &mut AppendReply, success: bool, matched: ui
 
 # A message is untrusted: a count past its array or entries past the end of the log are refused.
 $fn: raft_on_append(n: &mut RaftNode, r: &AppendRequest, out: &mut AppendReply) -> void {
+    raft_answer(n, out, false, 0);
+    $if (raft_peer_slot(n, r.leader) == n.peer_count) { $ret; }
     raft_observe_term(n, r.term);
     raft_answer(n, out, false, 0);
-    $if (r.term < n.current_term || raft_peer_slot(n, r.leader) == n.peer_count) { $ret; }
+    $if (r.term < n.current_term) { $ret; }
     n.role <- RaftRole::Follower;
     $if (r.prev_index > n.log_length || raft_term_at(n, r.prev_index) != r.prev_term) { $ret; }
     $if (r.count > RAFT_BATCH_CAPACITY || r.count > RAFT_LOG_CAPACITY - r.prev_index) { $ret; }
