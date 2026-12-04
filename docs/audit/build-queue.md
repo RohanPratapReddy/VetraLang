@@ -10,24 +10,24 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
-| vulnerability | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns |
+| mvc | `mvc`: no AVX/SIMD, systems feature checklist (owner, 2026-12-04), commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
 
 ## Queued, in order
 Items with new owner decisions come first. Installation key limits is passed over while its open points wait on the owner and GitHub.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `mvc`: no AVX/SIMD, systems feature checklist (owner, 2026-12-04), commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
-| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 5 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 6 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 10 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 11 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 1 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 2 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 3 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 5 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 11 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -68,7 +68,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 ### `mvc`
 - VF-27 (medium): function prologues do not probe large frames while thread stacks have one guard page.
 
-### `mvc`: owner requirements of 2026-12-04
+### `mvc`: owner requirements of 2026-12-04 (running)
 
 Check every line against `mvc` as built, add what is missing, remove or keep disabled what must be absent, and cover each with a Vetra test. Add the requirements to `minimal-systems-compiler.md`.
 
@@ -201,7 +201,7 @@ Must be absent:
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 - Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
-### P: vulnerability prevention (running; fifth pass ended 2026-12-04; `vulnerability-fixes.md`, findings VF-01 to VF-39)
+### P: vulnerability prevention (fifth pass ended 2026-12-04; `vulnerability-fixes.md`, findings VF-01 to VF-39)
 - Fifth pass: VF-24, VF-27, VF-28, VF-30 and VF-32 stand as fixed (read); rows VF-10, VF-13, VF-17, VF-19, VF-29, VF-31, VF-34, VF-35 brought up to date. New: VF-36 (list release pass counts no returns in its size bound; compiler), VF-37 (naming: search by value told secrets; fixed), VF-38 (dictionary hash not seeded; compiler, structures), VF-39 (ORM function names and cast types unchecked in strict mode; fixed). VF-29 also open: a `&[T]` slice copied into a `[T]` variable or parameter can be written (compiler). Uncommitted tests `tests/vulnerability/{vndi/secret_matching,stdlib/sql_names}.vtra`. `tests/vdk/vndi/signed_entries.vtra` stopped at loading its policy from this session's scratch folder (naming). The compiler regression programs and `wasm_test.vtra` stay refused to this session.
 - Open now: VF-12, VF-31, VF-34 to VF-36, VF-38 and the open parts of VF-02 to VF-04, VF-10, VF-13, VF-17, VF-19, VF-21 (page wording), VF-29.
 - Fourth pass: new VF-30 (WebAssembly guest recursion exhausts the host stack: development frame 8336 bytes, release 7968, times 1024 calls; virtualization), VF-31 (guest random bytes deterministic by default; virtualization), VF-32 (layer listing cost with deep paths; virtualization), VF-33 (a manifest could turn `dev` into `release`; fixed), VF-34 (`vetra keys` does not name its installation and `strip` reports success on an absent folder; command line, installation key), VF-35 (seal policy read from `bin/conf/policy` in the release layout, documents say the runtime home; command line, owner). `compl` fixes of VF-27 and VF-29 checked. New uncommitted test `tests/vulnerability/vcmd/profile_builtin.vtra`. The compiler regression programs were again not run: the refusal given to the vulnerability session stands for it, so the owner's approval needs another session or the owner.
