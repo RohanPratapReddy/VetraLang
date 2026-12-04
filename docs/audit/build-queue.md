@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
+| mvc | `mvc`: system operation toolkit | `docs/audit/syscall-common-operations.md` | `vlib/mvc`, `vdk/tools/vetrac/mvc` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 
@@ -17,17 +17,17 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `mvc`: system operation toolkit (owner, 2026-12-04) | `docs/audit/syscall-common-operations.md` | `vlib/mvc`, `vdk/tools/vetrac/mvc` | helpers for the 74 jobs common to all kernels, replaceable by users; takes the next free slot |
-| 2 | development tools: trust file patterns (owner, 2026-12-04) | `docs/platform/vdk` tool pages | `vdk/tools` | a trust file key line without name patterns is refused (VF-13); then the T list |
-| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 5 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
-| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
-| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
-| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (tenth pass 2df40f80e: VF-54, shallow clone accepted in library sources) |
-| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
-| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
-| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options |
+| 1 | development tools: trust file patterns (owner, 2026-12-04) | `docs/platform/vdk` tool pages | `vdk/tools` | a trust file key line without name patterns is refused (VF-13); then the T list |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
+| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
+| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
+| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (tenth pass 2df40f80e: VF-54, shallow clone accepted in library sources) |
+| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
+| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options |
+| 11 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; stopped by the owner mid pass: 8 files under `vetra/others/virt` hold uncommitted, unverified edits to finish first |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
