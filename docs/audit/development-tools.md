@@ -70,7 +70,7 @@ SHA-256, CRC-32C and Ed25519 are used. Ed25519 was checked with `tests/vulnerabi
 The earlier eight failures are fixed. Sources that put `//` or `/*` comments where a statement begins (the seed tests, the held debugger sources, some of `vre/vlib`) are refused. `--write` over the repository has still not been run and stays the owner's decision; the corpus check covered `vdk` only.
 
 ## Resume list
-1. For the command line (`vcmd`, not edited here): the translation of lint names in `mn_rule` can go, since `vlint` takes names, ids and tags (dropping it also stops the spellings `l_unused_var`, `l_naming`, `l_unreachable_code` and `e0811` that no document has); the root top list of `mn_workspace` needs `$lints`, read with `mf_own_lints` after `mf_workspace`; its manifest tree is read with `tree_read`, which should become `mf_tree` so that block manifests are read; `doc --format=html [--theme=]` can be forwarded to `vetradoc` with `--output=`; whether compiler lints named in `$lints` become compiler flags is the command line's. `snapshot` has no word in `docs/cli`; keep network commands refused.
+1. For the command line (`vcmd`): the points handed over (lint names, rooted `$lints`, block manifests, `doc` in HTML) are done, see [`command-line.md`](command-line.md); compiler lints named in `$lints` are not wired, as `docs/cli` does not settle it. `snapshot` has no word in `docs/cli`; keep network commands refused.
 2. `vmake`: pools, depfiles, restat; `$vetrac_version` once a compiler reports a version.
 3. Benchmarks, fuzzing and coverage once the compiler has the items and the instrumentation.
 4. Image tools, linker, `vetrap` and the debugger after the compiler is complete and the object layout is fixed.

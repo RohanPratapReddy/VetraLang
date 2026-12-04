@@ -243,7 +243,12 @@ $fn: common_arguments(c: &mut Ctx, u: &mut Unit, mode: uint64, out: &mut $list[s
     }
     $var: Plan plan <- Plan { base: "", level: "", deterministic: 0 };
     $var: str above <- "";
-    $var: str fault <- mn_profile(mn_profile_root(c.root, &mut above), selected, &mut plan);
+    $var: str owner <- mn_profile_root(c.root, &mut above);
+    $var: str unread <- mn_unread(owner);
+    $if (unread.length > 0) {
+        $ret fail(c, "ERR_CLI_MANIFEST_INVALID", unread);
+    }
+    $var: str fault <- mn_profile(owner, selected, &mut plan);
     $if (fault.length > 0) {
         $ret bad_flag(c, "--profile " + selected + ": " + fault);
     }
@@ -267,28 +272,7 @@ $fn: common_arguments(c: &mut Ctx, u: &mut Unit, mode: uint64, out: &mut $list[s
 
 # "$name" of the manifest of the workspace; empty when it is not a plain package name
 $fn: package_name(root: str) -> str {
-    $var: $list[uint8] data <- [];
-    $if (h_read_file(h_join(root, "registrar.pkg.yml"), CONFIG_LIMIT * 16, &mut data) != H_READ_OK) {
-        $ret "";
-    }
-    $var: str text <- h_str_range(&data, 0, data.len());
-    $var: int64 at <- text.find("\"$name\"");
-    $if (at < 0) {
-        $ret "";
-    }
-    $var: uint64 i <- at as uint64 + 7;
-    $while (i < text.length && (text.byte_at(i) == 32 || text.byte_at(i) == 58 || text.byte_at(i) == 10 || text.byte_at(i) == 9 || text.byte_at(i) == 13)) {
-        i <- i + 1;
-    }
-    $if (i >= text.length || text.byte_at(i) != 34) {
-        $ret "";
-    }
-    i <- i + 1;
-    $var: uint64 from <- i;
-    $while (i < text.length && text.byte_at(i) != 34) {
-        i <- i + 1;
-    }
-    $var: str name <- text.slice(from, i);
+    $var: str name <- mn_package_name(root);
     $if (!name_valid(name)) {
         $ret "";
     }

@@ -2,7 +2,7 @@ $lang: 6;
 # ============================================================================
 # manifests: what `vetra` itself takes from registrar.pkg.yml: the build profiles of $profiles (docs/cli architecture document, Section
 # 1.1.2; docs/conventions, modules and package manager, Section 1.2.4) and the members of a $workspace (Section 3.2 there). The manifest is
-# read in its JSON form by the scanner of the package tool. A setting or workspace key that cannot be honoured is refused.
+# read in its JSON or block form by the reader of the package tool. A setting or workspace key that cannot be honoured is refused.
 # ============================================================================
 
 $import: ../../../vre/vlib/_base/encoding/codec/json::*;
@@ -17,7 +17,8 @@ $const: uint64 MN_FAULT <- 2;
 $const: uint64 MN_MEMBERS <- 128;
 $const: uint64 MN_ENTRIES <- 4096;
 
-# reads the manifest of a folder. MN_ABSENT: there is none, or it is not the JSON form and never names $profiles or $workspace
+# reads the manifest of a folder, in the JSON or the block form. MN_ABSENT: there is none, or it cannot be read as a map and never names
+# $profiles or $workspace
 $fn: mn_read(folder: str, tree: &mut Tree, fault: &mut str) -> uint64 {
     $var: str path <- h_join(folder, "registrar.pkg.yml");
     $if (h_stat(path).kind == H_MISSING) {
@@ -28,16 +29,47 @@ $fn: mn_read(folder: str, tree: &mut Tree, fault: &mut str) -> uint64 {
         *fault <- path + ": not a readable regular file";
         $ret MN_FAULT;
     }
-    $var: str why <- tree_read(&data, tree);
+    $var: str why <- mf_tree(&data, tree);
     $if (why.length == 0 && tree.nodes[0].kind == JSON_BEGIN_OBJECT) {
         $ret MN_READ;
     }
     $var: str text <- h_str_range(&data, 0, data.len());
     $if (text.contains("$profiles") || text.contains("$workspace") || text.contains("$members")) {
-        *fault <- path + ": profiles and workspaces are read from the JSON form of the manifest only";
+        $if (why.length == 0) {
+            why <- "the manifest is not a map";
+        }
+        *fault <- path + ": " + why;
         $ret MN_FAULT;
     }
     $ret MN_ABSENT;
+}
+
+# why the manifest of the root cannot be read, when it matters; "" else
+$fn: mn_unread(root: str) -> str {
+    $if (root.length == 0) {
+        $ret "";
+    }
+    $var: Tree tree <- mn_new();
+    $var: str fault <- "";
+    $if (mn_read(root, &mut tree, &mut fault) == MN_FAULT) {
+        $ret fault;
+    }
+    $ret "";
+}
+
+# "$name" of $package of the manifest in folder; "" when it cannot be read
+$fn: mn_package_name(folder: str) -> str {
+    $var: Tree tree <- mn_new();
+    $var: str fault <- "";
+    $if (mn_read(folder, &mut tree, &mut fault) != MN_READ) {
+        $ret "";
+    }
+    $var: int64 pkg <- tree_get(&tree, 0, "$package");
+    $var: str name <- "";
+    $if (pkg < 0 || tree.nodes[pkg as uint64].kind != JSON_BEGIN_OBJECT || !tree_string(&tree, pkg as uint64, "$name", &mut name)) {
+        $ret "";
+    }
+    $ret name;
 }
 
 $fn: mn_new() -> Tree {
@@ -442,25 +474,8 @@ $fn: mn_shared_tables(root: str) -> str {
     $ret mf_workspace(&data, &mut shared, &mut declared);
 }
 
-# the rule of the linter for a name of $lints, which is written in lower case: the name the conventions give the lint, or the code of the
-# rule in lower case. Another name is passed on as it is, and the linter refuses it.
-$fn: mn_rule(name: str) -> str {
-    $if (name == "e0811") {
-        $ret "E0811";
-    }
-    $if (name == "unreachable_code" || name == "l_unreachable_code") {
-        $ret "L_UNREACHABLE_CODE";
-    }
-    $if (name == "unused_variables" || name == "l_unused_var") {
-        $ret "L_UNUSED_VAR";
-    }
-    $if (name == "non_snake_case" || name == "l_naming") {
-        $ret "L_NAMING";
-    }
-    $ret name;
-}
-
-# the --<level>=<rule> words of $lints of the manifest in folder, levels taken from its workspace included; "" or why they cannot be read
+# the --<level>=<rule> words of $lints of the manifest in folder, levels taken from its workspace included; at a workspace root those it
+# states for its own package. The linter judges the names. "" or why they cannot be read
 $fn: mn_lints(folder: str, out: &mut $list[str]) -> str {
     $var: str path <- h_join(folder, "registrar.pkg.yml");
     $if (h_stat(path).kind == H_MISSING) {
@@ -470,37 +485,57 @@ $fn: mn_lints(folder: str, out: &mut $list[str]) -> str {
     $if (h_read_file(path, MF_MAX_BYTES, &mut data) != H_READ_OK) {
         $ret path + ": not a readable regular file";
     }
-    $var: str text <- h_str_range(&data, 0, data.len());
-    $if (!text.contains("$lints")) {
+    $var: Tree tree <- mn_new();
+    $var: str unread <- mf_tree(&data, &mut tree);
+    $if (unread.length > 0) {
+        $var: str text <- h_str_range(&data, 0, data.len());
+        $if (text.contains("$lints")) {
+            $ret path + ": " + unread;
+        }
+        $ret "";
+    }
+    $if (tree.nodes[0].kind != JSON_BEGIN_OBJECT || tree_get(&tree, 0, "$lints") < 0) {
         $ret "";
     }
     $var: Manifest m <- mf_empty();
-    $var: str fault <- mf_load(folder, &mut m);
+    $var: str fault <- "";
+    $if (tree_get(&tree, 0, "$workspace") >= 0) {
+        $var: Shared shared <- mf_shared_none();
+        $var: $list[Dependency] declared <- [];
+        fault <- mf_workspace(&data, &mut shared, &mut declared);
+        $if (fault.length == 0) {
+            fault <- mf_own_lints(&shared, &mut m);
+        }
+    } $else {
+        fault <- mf_load(folder, &mut m);
+    }
     $if (fault.length > 0) {
         $ret path + ": " + fault;
     }
     $var: uint64 i <- 0;
     $while (i < m.lint_rules.len()) {
-        out.push("--" + m.lint_levels[i] + "=" + mn_rule(m.lint_rules[i]));
+        out.push("--" + m.lint_levels[i] + "=" + m.lint_rules[i]);
         i <- i + 1;
     }
     $ret "";
 }
 
-# the member folder of the workspace at root that holds the file, the deepest one; "" when no member below the root does
+# the folder of the package of the workspace at root that holds the file, the deepest one, the root itself when it is a rooted one; "" when
+# no package does
 $fn: mn_owner(root: str, w: &Workspace, file: str) -> str {
     $var: str whole <- mf_absolute(file);
     $var: str best <- "";
     $var: uint64 deepest <- 0;
     $var: uint64 i <- 0;
     $while (i < w.paths.len()) {
+        $var: str folder <- root;
         $if (w.paths[i] != ".") {
-            $var: str folder <- h_join(root, w.paths[i]);
-            $var: str at <- mf_absolute(folder);
-            $if ((whole == at || whole.starts_with(at + "/")) && at.length > deepest) {
-                best <- folder;
-                deepest <- at.length;
-            }
+            folder <- h_join(root, w.paths[i]);
+        }
+        $var: str at <- mf_absolute(folder);
+        $if ((whole == at || whole.starts_with(at + "/")) && at.length > deepest) {
+            best <- folder;
+            deepest <- at.length;
         }
         i <- i + 1;
     }
@@ -528,7 +563,7 @@ $fn: mn_workspace(root: str, is: &mut bool, w: &mut Workspace) -> str {
         $ret "";
     }
     *is <- true;
-    $var: $list[str] top <- ["$workspace", "$package", "$profiles"];
+    $var: $list[str] top <- ["$workspace", "$package", "$profiles", "$lints"];
     fault <- mf_only(&tree, 0, &top, "a workspace root");
     $if (fault.length > 0) {
         $ret fault;
@@ -542,12 +577,10 @@ $fn: mn_workspace(root: str, is: &mut bool, w: &mut Workspace) -> str {
     $if (fault.length > 0) {
         $ret fault;
     }
-    # the tables that members take values from are checked even when no member takes any
-    $if (tree_get(&tree, n, "$workspace_dependencies") >= 0 || tree_get(&tree, n, "$workspace_package") >= 0 || tree_get(&tree, n, "$workspace_lints") >= 0) {
-        fault <- mn_shared_tables(root);
-        $if (fault.length > 0) {
-            $ret fault;
-        }
+    # the tables that members take values from, and the root's own $lints, are checked even when nothing takes them
+    fault <- mn_shared_tables(root);
+    $if (fault.length > 0) {
+        $ret fault;
     }
     $var: $list[str] members <- [];
     $var: $list[str] excluded <- [];

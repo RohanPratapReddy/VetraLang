@@ -355,7 +355,7 @@ $fn: manifest_levels(c: &mut Ctx, folder: str, levels: &mut $list[str]) -> int64
 }
 
 # the sources under the $lints of their packages. Elsewhere that is the package here; at a workspace root every file takes the levels of the
-# member that holds it, with one run of the linter for each set of levels.
+# member that holds it (a rooted root is one), with one run of the linter for each set of levels.
 $fn: lint_sources(c: &mut Ctx, words: &$list[str], inputs: &$list[str]) -> int64 {
     $var: bool is <- false;
     $var: Workspace w <- mn_workspace_new();
@@ -369,14 +369,16 @@ $fn: lint_sources(c: &mut Ctx, words: &$list[str], inputs: &$list[str]) -> int64
     $var: bool stated <- false;
     $var: uint64 i <- 0;
     $while (is && i < w.paths.len()) {
+        $var: str folder <- c.root;
         $if (w.paths[i] != ".") {
-            $var: $list[str] found <- [];
-            $var: int64 status <- manifest_levels(c, h_join(c.root, w.paths[i]), &mut found);
-            $if (status != ST_OK) {
-                $ret status;
-            }
-            stated <- stated || found.len() > 0;
+            folder <- h_join(c.root, w.paths[i]);
         }
+        $var: $list[str] found <- [];
+        $var: int64 status <- manifest_levels(c, folder, &mut found);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        stated <- stated || found.len() > 0;
         i <- i + 1;
     }
     $if (!stated) {
@@ -478,6 +480,7 @@ $fn: lint_sources(c: &mut Ctx, words: &$list[str], inputs: &$list[str]) -> int64
 $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: str format <- "";
     $var: str output <- "";
+    $var: str theme <- "";
     $var: bool private <- false;
     $var: bool testing <- false;
     $var: $list[str] inputs <- [];
@@ -487,6 +490,9 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $var: int64 got <- string_flag(c, args, &mut i, "--format", "--format", &mut format);
         $if (got == 0) {
             got <- string_flag(c, args, &mut i, "--output", "--output", &mut output);
+        }
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--theme", "--theme", &mut theme);
         }
         $if (got == 1) {
             $continue;
@@ -501,7 +507,7 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             private <- private;
         } $elif (a == "--test") {
             testing <- true;
-        } $elif (a == "--open" || a == "--theme" || a.starts_with("--theme=")) {
+        } $elif (a == "--open") {
             $ret unbuilt_flag(c, a);
         } $else {
             got <- global_flag(c, args, &mut i);
@@ -527,8 +533,8 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $if (c.seal.length > 0) {
             $ret sealing_refused(c, "vetra doc --test", "a protection scope is on and sources cannot be verified yet");
         }
-        $if (format.length > 0 || output.length > 0 || private) {
-            $ret bad_flag(c, "--test runs the doctests and writes no documentation: no --format, --output or --document-private-items");
+        $if (format.length > 0 || output.length > 0 || theme.length > 0 || private) {
+            $ret bad_flag(c, "--test runs the doctests and writes no documentation: no --format, --theme, --output or --document-private-items");
         }
         $if (inputs.len() == 0) {
             status <- default_sources(c, false, &mut inputs);
@@ -554,11 +560,17 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if (c.seal.length > 0) {
         warn(c, "W_CLI_SEAL_IGNORED", "vetra doc has no seal behaviour");
     }
-    $if (format == "html" || format == "") {
-        $ret bad_flag(c, "HTML documentation is not built: pass --format=md or --format=json");
+    $if (format.length == 0) {
+        format <- "html";
     }
-    $if (format != "md" && format != "json") {
+    $if (format != "html" && format != "md" && format != "json") {
         $ret bad_flag(c, "--format takes html, md or json");
+    }
+    $if (theme.length > 0 && !(theme == "light" || theme == "dark" || theme == "auto")) {
+        $ret bad_flag(c, "--theme takes light, dark or auto");
+    }
+    $if (theme.length > 0 && format != "html") {
+        $ret bad_flag(c, "--theme belongs to --format=html");
     }
     $var: bool packaged <- inputs.len() == 0;
     $if (packaged) {
@@ -571,6 +583,9 @@ $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $ret no_sources(c, "doc");
     }
     $var: $list[str] full <- ["--format=" + format];
+    $if (theme.length > 0) {
+        full.push("--theme=" + theme);
+    }
     $if (private) {
         full.push("--document-private-items");
     }
@@ -611,7 +626,12 @@ $fn: test_profile_words(c: &mut Ctx, out: &mut $list[str]) -> int64 {
     }
     $var: Plan plan <- Plan { base: "", level: "", deterministic: 0 };
     $var: str above <- "";
-    $var: str fault <- mn_test_profile(mn_profile_root(c.root, &mut above), selected, &mut plan);
+    $var: str owner <- mn_profile_root(c.root, &mut above);
+    $var: str unread <- mn_unread(owner);
+    $if (unread.length > 0) {
+        $ret fail(c, "ERR_CLI_MANIFEST_INVALID", unread);
+    }
+    $var: str fault <- mn_test_profile(owner, selected, &mut plan);
     $if (fault.length > 0) {
         $ret bad_flag(c, "--profile " + selected + ": " + fault);
     }

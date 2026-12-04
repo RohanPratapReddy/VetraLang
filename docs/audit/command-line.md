@@ -33,9 +33,10 @@ The installation is not relocatable: the compiler inside it reads `prelude.vtra`
 | `pkg update [<name>...] [--dry-run] [--aggressive\|--breaking]`, `pkg update <name> --precise=<ver>` | `vpackage update`: raises locked registry versions within the compatibility class (with `--aggressive` also what the raised packages require), pins one name to a version that its requirements admit, or with `--breaking` rewrites requirements to a later class; `--locked` and `--frozen` allow `--dry-run` only. `pkg snapshot` has no word in `docs/cli` and none was added (`vpackage snapshot` is run directly) |
 | `pkg search <text>`, `pkg info <name>`, `pkg yank <name>@<version> [--undo]` | `vpackage` on a folder registry (`--registry=<folder>`), no manifest needed; listings verify nothing; `--limit` and `info <name>@<version>` are refused |
 | `clean`, `cache --list-translate/--clean-translate` | built in the dispatcher |
-| `fmt`, `lint`, `doc` (`md`, `json`), `test` | `vfmt`, `vlint`, `vetradoc`, `vtest` |
+| `fmt`, `lint`, `doc` (`html`, the default, `md`, `json`), `test` | `vfmt`, `vlint`, `vetradoc`, `vtest`; `doc --theme=light\|dark\|auto` goes with `html`; `--open` is refused |
+| manifests | the dispatcher reads `registrar.pkg.yml` in the JSON or the YAML block form, with the reader of `vpackage` |
 | `lint --fix [--allow-dirty]` | `vlint`: rewrites legacy statement spellings; a named link is refused; inside a version controlled tree `--allow-dirty` is needed (`ERR_CLI_DIRTY_TREE_REFUSED`, exit 2) |
-| lint levels | `lint` passes `$lints` of the manifest, inherited ones included, before `lint.level.<rule>` of the configuration and the command line, which have the last word. At a workspace root each file takes the levels of the member that holds it, with one run of `vlint` for each set of levels; `--json` is refused when the sets differ. A name is the one the conventions give the lint (`unreachable_code`, `unused_variables`, `non_snake_case`) or a rule code of `vlint` in lower case (`e0811`, `l_unused_var`); any other name is refused by `vlint` (exit 2) |
+| lint levels | `lint` passes `$lints` of the manifest, inherited ones included, before `lint.level.<rule>` of the configuration and the command line, which have the last word. At a workspace root each file takes the levels of the member that holds it (a rooted root states its own with `$lints`), with one run of `vlint` for each set of levels; `--json` is refused when the sets differ. `vlint` judges the names: the lint names of the conventions; a lint it does not check may be `allow` or `warn` (noted), and `deny` or an unknown name is refused (exit 2). The legacy statement audit `E0811` cannot be written in a manifest, whose names are lower case. Levels are not passed to compiles: `docs/cli` gives them no word for it and the compiler has no lint flags |
 | `test --doc`, `doc --test` | `vtest --doc` on the `vetra` fences of docstrings; a failed one is exit 4 under `test`, 11 under `doc`. Both are refused under a protection scope. `doc --test` writes no documentation and takes no `--format` or `--output` |
 | `translate ... -o x.vbf` | `vtra_lower` (llvm, c, cpp, java, rust) |
 | `vbf verify/lower/diff --level=bytes`, `dcvbf inspect/verify/strip-recovery` | compiler and `vdigest` |
@@ -74,7 +75,7 @@ Refused, and nothing is done:
 ## 4. Differences from the documents
 
 - External subcommands `vetra-<word>` are taken from `vetra_libexec` only, never from `PATH`.
-- `doc` has no HTML form, so `--format=md` or `json` is required; `translate` writes modules, not `.vtra` source.
+- `doc` writes one self contained HTML page unless `--format` says otherwise; `translate` writes modules, not `.vtra` source.
 - `make` refuses `--profile` and `--target` (they would not reach the build file).
 - `--json`: records come from the dispatcher (and from `vlint`, `vfmt`); other tools keep their text diagnostics, moved to the standard error, followed by the summary record. `--sarif` is refused.
 - `vetra mvc` is not in `docs/cli`. Its words reach `mvc` unchanged (apart from `--json`, `--config` and `-C` handling of the dispatcher), so `--float=scalar`, `--format=efi|binary` and `-g` of `mvc` need nothing here. No documented `compile` word was mapped onto them.
@@ -84,7 +85,15 @@ Refused, and nothing is done:
 
 Checked on 2026-12-04. Compiler: a private copy of the stable compiler. Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `vtra_lower`, `vre`, `vetra_key` and `mvc` built.
 
-Latest pass (workspace tables, `pkg add --workspace-dep`, lint levels of manifests; compiler of 17:49):
+Latest pass (block manifests, rooted `$lints`, lint names left to `vlint`, `doc` in HTML; compiler of 19:36):
+
+| Run | Result |
+| :--- | :--- |
+| `tests/vdk/tools/vcmd/run_matrix_tests.sh`, with new cases for the HTML page and themes, a rooted workspace, block manifests and lints that are not built | 420 passed, 0 failed |
+| `compl --integer-slash --check` of the dispatcher | clean |
+| `$test` files under `tests/vdk/tools/vcmd/` | not run (the owner decides) |
+
+The pass before that (workspace tables, `pkg add --workspace-dep`, lint levels of manifests; compiler of 17:49):
 
 | Run | Result |
 | :--- | :--- |
@@ -127,8 +136,8 @@ Not covered by a test: `translate` of C, C++, Java and Rust; `completions --inst
 ## 6. Open, resume here
 
 1. End to end tests of the matrix as Vetra tests: a `.vtra` test cannot yet build an installation; the shell runner has to be replaced. A replacement under `tests/vdk/tools/vcmd/` could not be run while those tests wait for the owner.
-2. Workspaces: `$shared_settings` has no stated order against profiles; `test` takes no `--exclude`; the root of a rooted workspace cannot state `$lints` of its own; compiler lints named in `$lints` are not passed to a compile, and `vlint` refuses them; `run` starts nothing in any case. Profiles: the other keys need compiler switches.
-3. Registries over a network, `--sanitize`, LTO, other targets, SARIF, HTML documentation, coverage, `check --fix`: not built.
+2. Workspaces: `$shared_settings` has no stated order against profiles; `test` takes no `--exclude`; compiler lints named in `$lints` have no effect on a compile; `run` starts nothing in any case. Profiles: the other keys need compiler switches.
+3. Registries over a network, `--sanitize`, LTO, other targets, SARIF, `doc --open`, coverage, `check --fix`: not built.
 4. Sandbox: `--sandbox=strict` (confining reads), `__mk_shell_sandbox__`/`$allow_net`; what `vmake` still refuses is listed in [`development-tools.md`](development-tools.md). Without `--sandbox=on`, `make` runs rules unconfined; `test` always does.
 5. Outputs are checked before the helper writes them; someone who can write in the output folder could still swap in a link between the two.
 6. Installation: not relocatable. The compiler takes the trusted tree (raw memory without `$unsafe`) from the place of its prelude, so moving the prelude into the installation also needs the libraries installed there and a decision on what is trusted (owner, with the compiler and the runtime install). The build has no version number. `COMPL_SOURCE` has to hold `vfmt` beside `vetrac` (the compiler facade lists `../../vfmt/format.vtra`).
