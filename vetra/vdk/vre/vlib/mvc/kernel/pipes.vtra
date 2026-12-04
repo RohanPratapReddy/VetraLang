@@ -13,12 +13,52 @@ $struct: PipeState {
     ByteRing ring;
     uint64 readers;
     uint64 writers;
+    # how often each side was ever opened: an opener that waits sees a partner that has come and gone again
+    uint64 reader_opens;
+    uint64 writer_opens;
 }
+
+# nobody reads and the writer would not wait
+$const: int64 PIPE_NO_READER <- -6;
+$const: int64 PIPE_REFUSED <- -22;
 
 $fn: pipe_state_start(&mut PipeState p, ptr storage, uint64 capacity) -> bool {
     p.readers <- 0;
     p.writers <- 0;
+    p.reader_opens <- 0;
+    p.writer_opens <- 0;
     $ret byte_ring_start(&mut p.ring, storage, capacity);
+}
+# opening an end of a named pipe (FIFO), after the rules of Linux. 0: the end is open and may be used. PIPE_NOT_NOW: it is counted, and the
+# caller waits until pipe_state_met answers for the value put into seen (and closes the end again when it gives up). PIPE_NO_READER: a
+# writer that does not wait found no reader, and nothing is counted. PIPE_REFUSED for neither side
+$fn: pipe_state_open(&mut PipeState p, bool reading, bool writing, bool waits, &mut uint64 seen) -> int64 {
+    *seen <- 0;
+    $if (!reading && !writing) { $ret PIPE_REFUSED; }
+    $if (writing && !reading && !waits && p.readers == 0) { $ret PIPE_NO_READER; }
+    $if (reading) { p.readers <- p.readers + 1; p.reader_opens <- p.reader_opens + 1; }
+    $if (writing) { p.writers <- p.writers + 1; p.writer_opens <- p.writer_opens + 1; }
+    $if ((reading && writing) || !waits) { $ret 0; }
+    $if (reading) {
+        *seen <- p.writer_opens;
+        $if (p.writers != 0) { $ret 0; }
+    } $else {
+        *seen <- p.reader_opens;
+        $if (p.readers != 0) { $ret 0; }
+    }
+    $ret PIPE_NOT_NOW;
+}
+# whether the other side has come since pipe_state_open answered PIPE_NOT_NOW; reading says which side the waiting opener is
+$fn: pipe_state_met(&PipeState p, bool reading, uint64 seen) -> bool {
+    $if (reading) { $ret p.writers != 0 || p.writer_opens != seen; }
+    $ret p.readers != 0 || p.reader_opens != seen;
+}
+# false, changing nothing, when an end that is not open would be closed
+$fn: pipe_state_close(&mut PipeState p, bool reading, bool writing) -> bool {
+    $if ((reading && p.readers == 0) || (writing && p.writers == 0)) { $ret false; }
+    $if (reading) { p.readers <- p.readers - 1; }
+    $if (writing) { p.writers <- p.writers - 1; }
+    $ret true;
 }
 # one attempt: the bytes taken, 0 at the end (nothing there and no writer), or PIPE_NOT_NOW
 $fn: pipe_state_take(&mut PipeState p, ptr into, uint64 count) -> int64 {

@@ -1,0 +1,231 @@
+$lang: 6;
+# mvc toolkit, memory: the areas of an address space as a sorted list over storage of the caller: which ranges of pages exist, with what
+# rights, of what kind and over what backing. Adding, removing and changing rights of a range cut areas where the range starts or ends
+# inside one, and join neighbours that have become one again. A request that cannot be done whole changes nothing. This is the record only:
+# no page table is touched here, so after taking an area or a right away the caller changes its tables and drops cached translations.
+# Rights, kinds and backing words are the caller's own. Not for use by two processors at once without a lock. Plain logic.
+$import: ../core/bits;
+
+$const: uint64 AREA_PAGE <- 4096;
+$const: int64 AREA_GOOD <- 0;
+$const: int64 AREA_BAD_ADDRESS <- -14;
+$const: int64 AREA_NOT_ALLOWED <- -13;
+$const: int64 AREA_FULL <- -12;
+$const: int64 AREA_TAKEN <- -17;
+$const: int64 AREA_REFUSED <- -22;
+$const: uint64 AREA_NO_BACKING <- 0xFFFFFFFFFFFFFFFF;
+
+# from start to the first address after it; backing is the offset of the first page in whatever stands behind the area, or AREA_NO_BACKING
+$struct: Area { uint64 start; uint64 end; uint64 rights; uint64 kind; uint64 backing; }
+$struct: AreaList { *Area areas; uint64 capacity; uint64 count; uint64 low; uint64 high; }
+
+# false, with a list that admits nothing, for storage that is not there, a range of no pages or bounds that are not on a page
+$fn: areas_start(&mut AreaList l, *Area areas, uint64 capacity, uint64 low, uint64 high) -> bool {
+    l.areas <- areas;
+    l.capacity <- 0;
+    l.count <- 0;
+    l.low <- 0;
+    l.high <- 0;
+    $if (areas as ptr as uint64 == 0 || capacity == 0 || low >= high || ((low | high) & (AREA_PAGE - 1)) != 0) { $ret false; }
+    l.capacity <- capacity;
+    l.low <- low;
+    l.high <- high;
+    $ret true;
+}
+# the first area that ends above address: the one that holds it, or the next one, or count
+$fn: areas_at_or_after(&AreaList l, uint64 address) -> uint64 {
+    $var: uint64 from <- 0;
+    $var: uint64 to <- l.count;
+    $while (from < to) {
+        $var: uint64 middle <- from + (to - from) // 2;
+        $if (l.areas[middle].end <= address) { from <- middle + 1; }
+        $else { to <- middle; }
+    }
+    $ret from;
+}
+# the number of the area that holds address, or -1
+$fn: areas_find(&AreaList l, uint64 address) -> int64 {
+    $var: uint64 i <- areas_at_or_after(l, address);
+    $if (i >= l.count || l.areas[i].start > address) { $ret -1; }
+    $ret i as int64;
+}
+# whether the range is one of whole pages inside the bounds of the list; no sum that could wrap is formed
+$fn: areas_range_good(&AreaList l, uint64 start, uint64 length) -> bool {
+    $if (length == 0 || ((start | length) & (AREA_PAGE - 1)) != 0) { $ret false; }
+    $ret start >= l.low && start < l.high && length <= l.high - start;
+}
+# the lowest start on a multiple of align (a power of two of at least a page) where length bytes lie free; false when there is none
+$fn: areas_gap(&AreaList l, uint64 length, uint64 align, &mut uint64 out) -> bool {
+    $if (length == 0 || (length & (AREA_PAGE - 1)) != 0 || align < AREA_PAGE || !bits_power_of_two(align)) { $ret false; }
+    $var: uint64 at <- 0;
+    $if (!bits_align_up(l.low, align, &mut at)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i <= l.count) {
+        $var: uint64 limit <- l.high;
+        $if (i < l.count) { limit <- l.areas[i].start; }
+        $if (at <= limit && length <= limit - at) { *out <- at; $ret true; }
+        $if (i == l.count) { $break; }
+        $if (l.areas[i].end > at) {
+            $var: uint64 next <- 0;
+            $if (!bits_align_up(l.areas[i].end, align, &mut next)) { $ret false; }
+            at <- next;
+        }
+        i += 1;
+    }
+    $ret false;
+}
+$fn: area_set(*Area a, uint64 start, uint64 end, uint64 rights, uint64 kind, uint64 backing) -> void {
+    a.start <- start;
+    a.end <- end;
+    a.rights <- rights;
+    a.kind <- kind;
+    a.backing <- backing;
+}
+$fn: area_copy(*Area to, *Area from) -> void { area_set(to, from.start, from.end, from.rights, from.kind, from.backing); }
+# opens one free place before number at; the caller has seen that there is room
+$fn: areas_open(&mut AreaList l, uint64 at) -> void {
+    $var: uint64 i <- l.count;
+    $while (i > at) {
+        $unsafe { area_copy(&l.areas[i], &l.areas[i - 1]); }
+        i -= 1;
+    }
+    l.count <- l.count + 1;
+}
+$fn: areas_close(&mut AreaList l, uint64 at, uint64 many) -> void {
+    $var: uint64 i <- at;
+    $while (i + many < l.count) {
+        $unsafe { area_copy(&l.areas[i], &l.areas[i + many]); }
+        i += 1;
+    }
+    l.count <- l.count - many;
+}
+# whether the second of two areas continues the first: touching, of the same rights and kind, and over backing that runs on
+$fn: areas_joinable(*Area first, *Area second) -> bool {
+    $if (first.end != second.start || first.rights != second.rights || first.kind != second.kind) { $ret false; }
+    $if (first.backing == AREA_NO_BACKING || second.backing == AREA_NO_BACKING) { $ret first.backing == second.backing; }
+    $ret first.backing +% (first.end - first.start) == second.backing;
+}
+# joins the areas from number from up to number to with their neighbours where they continue each other
+$fn: areas_join(&mut AreaList l, uint64 from, uint64 to) -> void {
+    $var: uint64 i <- 0;
+    $if (from > 0) { i <- from - 1; }
+    $var: uint64 last <- to;
+    $while (i + 1 < l.count && i < last + 1) {
+        $var: bool same <- false;
+        $unsafe { same <- areas_joinable(&l.areas[i], &l.areas[i + 1]); }
+        $if (same) {
+            l.areas[i].end <- l.areas[i + 1].end;
+            areas_close(&mut *l, i + 1, 1);
+            $if (last > 0) { last -= 1; }
+        } $else {
+            i += 1;
+        }
+    }
+}
+# a new area over a free range: AREA_GOOD, AREA_REFUSED for a bad range, AREA_TAKEN when it touches an area, AREA_FULL
+$fn: areas_add(&mut AreaList l, uint64 start, uint64 length, uint64 rights, uint64 kind, uint64 backing) -> int64 {
+    $if (!areas_range_good(&*l, start, length)) { $ret AREA_REFUSED; }
+    $var: uint64 i <- areas_at_or_after(&*l, start);
+    $if (i < l.count && l.areas[i].start < start + length) { $ret AREA_TAKEN; }
+    $if (l.count >= l.capacity) {
+        # a full list still takes a range that only lengthens the area before it
+        $if (i == 0) { $ret AREA_FULL; }
+        $var: Area wanted;
+        area_set(&wanted as *Area, start, start + length, rights, kind, backing);
+        $var: bool same <- false;
+        $unsafe { same <- areas_joinable(&l.areas[i - 1], &wanted as *Area); }
+        $if (!same) { $ret AREA_FULL; }
+        l.areas[i - 1].end <- start + length;
+        areas_join(&mut *l, i - 1, i - 1);
+        $ret AREA_GOOD;
+    }
+    areas_open(&mut *l, i);
+    $unsafe { area_set(&l.areas[i], start, start + length, rights, kind, backing); }
+    areas_join(&mut *l, i, i);
+    $ret AREA_GOOD;
+}
+# cuts area number at in two at the address, which lies strictly inside it; the caller has seen that there is room
+$fn: areas_cut(&mut AreaList l, uint64 at, uint64 address) -> void {
+    areas_open(&mut *l, at + 1);
+    $var: uint64 backing <- l.areas[at].backing;
+    $if (backing != AREA_NO_BACKING) { backing <- backing +% (address - l.areas[at].start); }
+    $unsafe { area_set(&l.areas[at + 1], address, l.areas[at].end, l.areas[at].rights, l.areas[at].kind, backing); }
+    l.areas[at].end <- address;
+}
+# how many places the cuts at the two ends of the range need
+$fn: areas_cuts_needed(&AreaList l, uint64 start, uint64 end) -> uint64 {
+    $var: uint64 needed <- 0;
+    $var: int64 i <- areas_find(l, start);
+    $if (i >= 0 && l.areas[i].start < start) { needed += 1; }
+    $var: int64 j <- areas_find(l, end);
+    $if (j >= 0 && l.areas[j].start < end) { needed += 1; }
+    $ret needed;
+}
+# cuts at both ends, so that every area lies wholly inside or outside the range; answers the number of the first inside
+$fn: areas_isolate(&mut AreaList l, uint64 start, uint64 end) -> uint64 {
+    $var: int64 i <- areas_find(&*l, start);
+    $if (i >= 0 && l.areas[i].start < start) { areas_cut(&mut *l, i as uint64, start); }
+    $var: int64 j <- areas_find(&*l, end);
+    $if (j >= 0 && l.areas[j].start < end) { areas_cut(&mut *l, j as uint64, end); }
+    $ret areas_at_or_after(&*l, start);
+}
+# takes everything in the range away; holes in it are no fault. AREA_FULL when taking the middle out of an area needs a place that is not there
+$fn: areas_remove(&mut AreaList l, uint64 start, uint64 length) -> int64 {
+    $if (!areas_range_good(&*l, start, length)) { $ret AREA_REFUSED; }
+    $var: uint64 end <- start + length;
+    $var: int64 i <- areas_find(&*l, start);
+    # only a hole in the middle of one area needs a new place: any other cut leaves a part that goes away at once
+    $if (i >= 0 && l.areas[i].start < start && l.areas[i].end > end && l.count >= l.capacity) { $ret AREA_FULL; }
+    $if (i >= 0 && l.areas[i].start < start) {
+        $if (l.areas[i].end > end) {
+            areas_cut(&mut *l, i as uint64, start);
+        } $else {
+            l.areas[i].end <- start;
+        }
+    }
+    $var: uint64 first <- areas_at_or_after(&*l, start);
+    $var: uint64 many <- 0;
+    $while (first + many < l.count && l.areas[first + many].end <= end) { many += 1; }
+    $if (many > 0) { areas_close(&mut *l, first, many); }
+    $if (first < l.count && l.areas[first].start < end) {
+        $var: uint64 gone <- end - l.areas[first].start;
+        $if (l.areas[first].backing != AREA_NO_BACKING) { l.areas[first].backing <- l.areas[first].backing +% gone; }
+        l.areas[first].start <- end;
+    }
+    $ret AREA_GOOD;
+}
+# whether areas cover every page of the range without a hole
+$fn: areas_covered(&AreaList l, uint64 start, uint64 length) -> bool {
+    $if (!areas_range_good(l, start, length)) { $ret false; }
+    $var: uint64 at <- start;
+    $var: uint64 i <- areas_at_or_after(l, start);
+    $while (i < l.count && l.areas[i].start <= at) {
+        at <- l.areas[i].end;
+        $if (at >= start + length) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+# gives the whole range these rights. AREA_BAD_ADDRESS when a page of it has no area, AREA_FULL when the cuts do not fit
+$fn: areas_protect(&mut AreaList l, uint64 start, uint64 length, uint64 rights) -> int64 {
+    $if (!areas_range_good(&*l, start, length)) { $ret AREA_REFUSED; }
+    $if (!areas_covered(&*l, start, length)) { $ret AREA_BAD_ADDRESS; }
+    $var: uint64 end <- start + length;
+    $if (areas_cuts_needed(&*l, start, end) > l.capacity - l.count) { $ret AREA_FULL; }
+    $var: uint64 first <- areas_isolate(&mut *l, start, end);
+    $var: uint64 i <- first;
+    $while (i < l.count && l.areas[i].start < end) {
+        l.areas[i].rights <- rights;
+        i += 1;
+    }
+    areas_join(&mut *l, first, i);
+    $ret AREA_GOOD;
+}
+# what a fault at address that asks for the rights in wanted should be answered: AREA_GOOD when an area grants all of them (the caller then
+# supplies the page), AREA_BAD_ADDRESS outside every area, AREA_NOT_ALLOWED when the area does not grant them
+$fn: areas_fault(&AreaList l, uint64 address, uint64 wanted) -> int64 {
+    $var: int64 i <- areas_find(l, address);
+    $if (i < 0) { $ret AREA_BAD_ADDRESS; }
+    $if ((l.areas[i].rights & wanted) != wanted) { $ret AREA_NOT_ALLOWED; }
+    $ret AREA_GOOD;
+}

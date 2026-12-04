@@ -1,0 +1,101 @@
+$lang: 6;
+# mvc toolkit, memory: what a change of page tables leaves behind in translation lookaside buffers, and the records that get rid of it.
+# Stale collects the pages of one address space whose cached translation has to go; the table helpers of the toolkit ask for such a record
+# when they take away or change a mapping. SpaceIdentifiers gives out address space identifiers (PCID, ASID) in rounds. Asking other
+# processors to drop translations is memory/shootdown. No instruction is run here: the program passes its own functions. For every profile.
+
+$const: int64 STALE_MOST <- 16;
+$const: uint64 STALE_PAGE <- 4096;
+
+$struct: Stale { uint64 space; Arr[uint64:STALE_MOST] pages; int64 count; bool whole; }
+
+# space is the caller's word for the address space: an identifier or the address of its root table
+$fn: stale_start(&mut Stale s, uint64 space) -> void {
+    s.space <- space;
+    s.count <- 0;
+    s.whole <- false;
+}
+$fn: stale_empty(&Stale s) -> bool { $ret !s.whole && s.count == 0; }
+$fn: stale_note_all(&mut Stale s) -> void {
+    s.count <- 0;
+    s.whole <- true;
+}
+# one page; when more pages come than the record holds, it asks for the whole space
+$fn: stale_note(&mut Stale s, uint64 address) -> void {
+    $if (s.whole) { $ret; }
+    $var: uint64 page <- address & ~(STALE_PAGE - 1);
+    $var: int64 i <- 0;
+    $while (i < s.count) {
+        $if (s.pages[i] == page) { $ret; }
+        i += 1;
+    }
+    $if (s.count >= STALE_MOST) { stale_note_all(&mut *s); $ret; }
+    s.pages[s.count] <- page;
+    s.count <- s.count + 1;
+}
+# calls whole(space) once, or page(space, address) for every page noted, and leaves the record empty
+$fn: stale_forget(&mut Stale s, $fn(uint64, uint64) page, $fn(uint64) whole) -> void {
+    $if (s.whole) {
+        whole(s.space);
+    } $else {
+        $var: int64 i <- 0;
+        $while (i < s.count && i < STALE_MOST) {
+            page(s.space, s.pages[i]);
+            i += 1;
+        }
+    }
+    s.count <- 0;
+    s.whole <- false;
+}
+
+# ---- address space identifiers ----
+# Numbers 1 to limit - 1 are given out in turn; 0 is left to the kernel. When they are used up a new round begins: every tag of an earlier
+# round stops being current, and a processor drops all it has cached before it uses a number of the new round. With more than one processor
+# the caller sees to it that none keeps running under a tag of the old round across that change.
+$const: int64 IDENTIFIER_KEPT <- 0;
+$const: int64 IDENTIFIER_NEW <- 1;
+$const: int64 IDENTIFIER_NEW_ROUND <- 2;
+
+# round 0 means that the space has none
+$struct: IdentifierTag { uint64 number; uint64 round; }
+$struct: SpaceIdentifiers { uint64 limit; uint64 next; uint64 round; }
+$struct: IdentifierSeen { uint64 round; }
+
+# limit is how many numbers the processor distinguishes: 4096 for the process context identifiers of x86_64, 256 or 65536 on ARM64, up to
+# 65536 on RISC-V. False, giving nothing out, outside 2 to 65536
+$fn: identifiers_start(&mut SpaceIdentifiers ids, uint64 limit) -> bool {
+    ids.limit <- 0;
+    ids.next <- 1;
+    ids.round <- 1;
+    $if (limit < 2 || limit > 65536) { $ret false; }
+    ids.limit <- limit;
+    $ret true;
+}
+$fn: identifiers_current(&SpaceIdentifiers ids, &IdentifierTag tag) -> bool { $ret tag.round == ids.round; }
+# a current tag is kept; otherwise it gets a number. -1, leaving the tag, when the identifiers were not started
+$fn: identifiers_give(&mut SpaceIdentifiers ids, &mut IdentifierTag tag) -> int64 {
+    $if (ids.limit == 0) { $ret -1; }
+    $if (tag.round == ids.round) { $ret IDENTIFIER_KEPT; }
+    $var: int64 answer <- IDENTIFIER_NEW;
+    $if (ids.next >= ids.limit) {
+        ids.next <- 1;
+        ids.round <- ids.round + 1;
+        answer <- IDENTIFIER_NEW_ROUND;
+    }
+    tag.number <- ids.next;
+    tag.round <- ids.round;
+    ids.next <- ids.next + 1;
+    $ret answer;
+}
+# for a space that ends or whose cached translations can no longer be trusted: its number is not given out again before the next round
+$fn: identifiers_drop(&mut IdentifierTag tag) -> void {
+    tag.number <- 0;
+    tag.round <- 0;
+}
+# whether this processor has to drop everything cached before it runs under a current tag; the answer yes is recorded as done, so the
+# caller does it at once
+$fn: identifiers_flush_due(&SpaceIdentifiers ids, &mut IdentifierSeen seen) -> bool {
+    $if (seen.round == ids.round) { $ret false; }
+    seen.round <- ids.round;
+    $ret true;
+}

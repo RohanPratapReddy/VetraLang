@@ -1,0 +1,81 @@
+$lang: 6;
+# mvc toolkit, kernel: the store of a message queue over storage of the caller: whole messages of bounded size with a priority, taken out
+# highest priority first and in order of arrival within one priority, with the limits and error values of the message queues of Linux. Each
+# function is one attempt; waiting is done with a wait set. Not for use by two processors at once without a lock. Plain logic.
+$import: ../core/bits;
+$import: ../core/region;
+
+$const: uint64 MESSAGE_PRIORITIES <- 32768;
+$const: int64 MESSAGE_NOT_NOW <- -11;
+$const: int64 MESSAGE_REFUSED <- -22;
+$const: int64 MESSAGE_WRONG_SIZE <- -90;
+
+$struct: MessageRecord { uint64 length; uint64 priority; uint64 order; bool used; }
+$struct: MessageBox { *MessageRecord records; uint64 data; uint64 capacity; uint64 size; uint64 count; uint64 order; }
+
+# capacity messages of at most size bytes each; records holds capacity records and data data_bytes bytes. False when they do not fit
+$fn: messages_start(&mut MessageBox q, *MessageRecord records, ptr data, uint64 data_bytes, uint64 capacity, uint64 size) -> bool {
+    q.records <- records;
+    q.data <- data as uint64;
+    q.capacity <- 0;
+    q.size <- 0;
+    q.count <- 0;
+    q.order <- 0;
+    $var: uint64 needed <- 0;
+    $var: uint64 end <- 0;
+    $if (records as ptr as uint64 == 0 || data as uint64 == 0 || capacity == 0 || size == 0) { $ret false; }
+    $if (!bits_multiply(capacity, size, &mut needed) || needed > data_bytes || !bits_add(data as uint64, needed, &mut end)) { $ret false; }
+    q.capacity <- capacity;
+    q.size <- size;
+    $var: uint64 i <- 0;
+    $while (i < capacity) {
+        records[i].used <- false;
+        i += 1;
+    }
+    $ret true;
+}
+# one attempt to put a copy of length bytes in: 0, MESSAGE_REFUSED for a priority too high, MESSAGE_WRONG_SIZE, MESSAGE_NOT_NOW when full
+$fn: messages_put(&mut MessageBox q, ptr from, uint64 length, uint64 priority) -> int64 {
+    $if (priority >= MESSAGE_PRIORITIES) { $ret MESSAGE_REFUSED; }
+    $if (length > q.size || q.size == 0) { $ret MESSAGE_WRONG_SIZE; }
+    $var: uint64 i <- 0;
+    $while (i < q.capacity) {
+        $if (!q.records[i].used) {
+            q.order <- q.order + 1;
+            q.records[i].length <- length;
+            q.records[i].priority <- priority;
+            q.records[i].order <- q.order;
+            q.records[i].used <- true;
+            q.count <- q.count + 1;
+            region_move((q.data + i * q.size) as ptr, from, length);
+            $ret 0;
+        }
+        i += 1;
+    }
+    $ret MESSAGE_NOT_NOW;
+}
+# the record that is taken next, or -1
+$fn: messages_next(&MessageBox q) -> int64 {
+    $var: int64 best <- -1;
+    $var: uint64 i <- 0;
+    $while (i < q.capacity) {
+        $if (q.records[i].used) {
+            $if (best < 0 || q.records[i].priority > q.records[best].priority || (q.records[i].priority == q.records[best].priority && q.records[i].order < q.records[best].order)) { best <- i as int64; }
+        }
+        i += 1;
+    }
+    $ret best;
+}
+# one attempt to take the next message: its length, with its bytes in into and its priority in priority. room has to hold the largest message
+# of the box, whatever the next one is: MESSAGE_WRONG_SIZE otherwise. MESSAGE_NOT_NOW when the box is empty
+$fn: messages_take(&mut MessageBox q, ptr into, uint64 room, &mut uint64 priority) -> int64 {
+    $if (room < q.size || q.size == 0) { $ret MESSAGE_WRONG_SIZE; }
+    $var: int64 i <- messages_next(&*q);
+    $if (i < 0) { $ret MESSAGE_NOT_NOW; }
+    $var: uint64 length <- q.records[i].length;
+    region_move(into, (q.data + i as uint64 * q.size) as ptr, length);
+    *priority <- q.records[i].priority;
+    q.records[i].used <- false;
+    q.count <- q.count - 1;
+    $ret length as int64;
+}

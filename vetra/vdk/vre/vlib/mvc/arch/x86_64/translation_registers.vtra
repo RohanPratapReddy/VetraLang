@@ -1,0 +1,58 @@
+$lang: 6;
+# mvc toolkit, x86_64: the values and instructions that concern the translation lookaside buffer: the value of control register 3 with a
+# process context identifier, the descriptor of INVPCID and its types, the bits of control register 4 and of the processor's feature
+# words, and the instructions themselves. The values are those of the kernel headers (asm/processor-flags.h, asm/invpcid.h,
+# asm/cpufeatures.h). The instructions need privilege and have never been run; the encoding functions are plain logic.
+
+$const: uint64 TRANSLATION_ONE_ADDRESS <- 0;
+$const: uint64 TRANSLATION_ONE_CONTEXT <- 1;
+$const: uint64 TRANSLATION_EVERYTHING <- 2;
+# every context, keeping global pages
+$const: uint64 TRANSLATION_ALL_CONTEXTS <- 3;
+
+$const: uint64 TRANSLATION_IDENTIFIERS <- 4096;
+# control register 3: loading with this bit keeps what is cached under the identifier
+$const: uint64 TRANSLATION_ROOT_KEEP <- 0x8000000000000000;
+$const: uint64 TRANSLATION_CONTROL4_GLOBAL <- 0x80;
+$const: uint64 TRANSLATION_CONTROL4_IDENTIFIERS <- 0x20000;
+# feature words: leaf 1, register ECX; leaf 7 sub leaf 0, register EBX
+$const: uint64 TRANSLATION_HAS_IDENTIFIERS <- 0x20000;
+$const: uint64 TRANSLATION_HAS_INVPCID <- 0x400;
+
+$struct: TranslationDescriptor { uint64 identifier; uint64 address; }
+
+$fn: translation_has_identifiers(uint64 leaf1_ecx) -> bool { $ret (leaf1_ecx & TRANSLATION_HAS_IDENTIFIERS) != 0; }
+$fn: translation_has_invpcid(uint64 leaf7_ebx) -> bool { $ret (leaf7_ebx & TRANSLATION_HAS_INVPCID) != 0; }
+# the value for control register 3: the root table, the identifier in the low 12 bits and, with keep, the bit that spares what is cached.
+# Identifiers may be used only with the bit of control register 4 set. 0 for a root not on a page or beyond 52 bits, or an identifier too large
+$fn: translation_root_value(uint64 table, uint64 identifier, bool keep) -> uint64 {
+    $if (table == 0 || (table & ~(0x000FFFFFFFFFF000 as uint64)) != 0 || identifier >= TRANSLATION_IDENTIFIERS) { $ret 0; }
+    $var: uint64 value <- table | identifier;
+    $if (keep) { value <- value | TRANSLATION_ROOT_KEEP; }
+    $ret value;
+}
+# false, with the descriptor untouched, for what the instruction would fault on: an unknown type, an identifier too large, and for one
+# address an address that is not canonical
+$fn: translation_describe(&mut TranslationDescriptor d, uint64 type, uint64 identifier, uint64 address) -> bool {
+    $if (type > TRANSLATION_ALL_CONTEXTS || identifier >= TRANSLATION_IDENTIFIERS) { $ret false; }
+    $var: uint64 top <- address >&s 47;
+    $if (type == TRANSLATION_ONE_ADDRESS && top != 0 && top != 0x1FFFF) { $ret false; }
+    d.identifier <- identifier;
+    d.address <- address;
+    $ret true;
+}
+# The instructions exist only in a build for x86_64: elsewhere a block for another target would be left out without a word.
+# drops the translation of one page under the current identifier, global ones too
+@cfg(target_arch = "x86_64")
+$fn: translation_forget_page(uint64 address) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (address)) { invlpg [rdi] } }
+}
+@cfg(target_arch = "x86_64")
+$fn: translation_load_root(uint64 value) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (value)) { mov cr3, rdi } }
+}
+# only where translation_has_invpcid answers so
+@cfg(target_arch = "x86_64")
+$fn: translation_invalidate(uint64 type, *TranslationDescriptor d) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (type, d)) { invpcid rdi, [rsi] } }
+}

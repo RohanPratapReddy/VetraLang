@@ -1,0 +1,54 @@
+$lang: 6;
+# mvc toolkit, kernel: the counts behind a counting semaphore and a lock with an owner. Each function is one attempt and answers; a program
+# that has to wait does so with a wait set and tries again. Not for use by two processors at once without a lock. Plain logic.
+
+$const: int64 PERMITS_GOOD <- 0;
+# not now: the caller may wait
+$const: int64 PERMITS_NOT_NOW <- -11;
+$const: int64 PERMITS_REFUSED <- -22;
+# the count would pass its limit
+$const: int64 PERMITS_TOO_MANY <- -75;
+$const: int64 OWNED_NOT_OWNER <- -1;
+# the owner asks again for what it holds
+$const: int64 OWNED_DEADLOCK <- -35;
+
+$struct: Permits { uint64 free; uint64 limit; }
+
+$fn: permits_start(&mut Permits p, uint64 free, uint64 limit) -> bool {
+    p.free <- 0;
+    p.limit <- 0;
+    $if (limit == 0 || free > limit) { $ret false; }
+    p.free <- free;
+    p.limit <- limit;
+    $ret true;
+}
+# all of count or nothing
+$fn: permits_try_take(&mut Permits p, uint64 count) -> int64 {
+    $if (count == 0 || count > p.limit) { $ret PERMITS_REFUSED; }
+    $if (count > p.free) { $ret PERMITS_NOT_NOW; }
+    p.free <- p.free - count;
+    $ret PERMITS_GOOD;
+}
+$fn: permits_give(&mut Permits p, uint64 count) -> int64 {
+    $if (count == 0) { $ret PERMITS_REFUSED; }
+    $if (count > p.limit - p.free) { $ret PERMITS_TOO_MANY; }
+    p.free <- p.free + count;
+    $ret PERMITS_GOOD;
+}
+
+# owner is a task number other than 0; 0 means free
+$struct: OwnedLock { uint64 owner; }
+
+$fn: owned_start(&mut OwnedLock l) -> void { l.owner <- 0; }
+$fn: owned_try(&mut OwnedLock l, uint64 task) -> int64 {
+    $if (task == 0) { $ret PERMITS_REFUSED; }
+    $if (l.owner == task) { $ret OWNED_DEADLOCK; }
+    $if (l.owner != 0) { $ret PERMITS_NOT_NOW; }
+    l.owner <- task;
+    $ret PERMITS_GOOD;
+}
+$fn: owned_release(&mut OwnedLock l, uint64 task) -> int64 {
+    $if (task == 0 || l.owner != task) { $ret OWNED_NOT_OWNER; }
+    l.owner <- 0;
+    $ret PERMITS_GOOD;
+}

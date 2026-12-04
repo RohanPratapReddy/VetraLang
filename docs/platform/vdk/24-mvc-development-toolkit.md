@@ -69,12 +69,16 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | Processes | user side: fork, execute, wait | tested | mvc libraries `user/process` | spawn with files and signals set up |
 | Threads | user threads, joined once | tested | mvc libraries `user/thread` | detach, thread signals, thread local storage |
 | Threads | kernel tasks, semaphores, task mutex | tested (without privilege) | mvc libraries `kernel/scheduler`, `waiting` | threads inside a process, several processors |
-| Scheduler | cooperative tasks: ready, yield, block, wake | tested (without privilege) | mvc libraries `kernel/scheduler` | preemption by timer, priorities and fairness, time accounting, several processors |
+| Scheduler | cooperative tasks: ready, yield, block, wake | tested (without privilege) | mvc libraries `kernel/scheduler` | several processors |
+| Scheduler | pieces of a preemptive scheduler: priority run queues, time slices, preemption question, weighted fair arithmetic | tested | `kernel/run_queues` | timer and context switch are the program's; accounting records; several processors |
 | System calls | table with Linux numbers, unknown calls, claims | tested | `kernel/system_calls` | calls bound to processes, files and signals |
 | System calls | checked copies of program addresses | tested | `kernel/user_memory`, `arch/x86_64/page_tables` | page faults while copying; several processors |
 | System calls | entry and exit | built, unproven (x86_64) | mvc libraries `kernel/privilege` | ARM64, RISC-V |
-| Virtual memory | frames, heap, map, translate, unmap; table pools, large pages, one to one ranges, program pages (x86_64) | tested (without privilege) | mvc libraries `kernel/frames`, `heap`, `paging`; `arch/x86_64/page_tables` | regions per process, permission changes, page faults, demand paging, copy on write, swapping; ARM64 and RISC-V table encodings |
-| Translation lookaside buffer | forgetting one page, reloading the root (x86_64) | built, unproven | mvc libraries `kernel/paging` | `space_unmap` does not forget the page itself: the caller has to; invalidation tied to every unmapping and permission change, address space identifiers, shootdown across processors; ARM64 and RISC-V |
+| Virtual memory | frames, heap, map, translate, unmap; table pools, large pages, one to one ranges, program pages, unmapping and permission changes (x86_64) | tested (without privilege) | mvc libraries `kernel/frames`, `heap`, `paging`; `arch/x86_64/page_tables` | freeing empty tables; ARM64 and RISC-V table encodings |
+| Virtual memory | areas of an address space: add, remove, protect, free gap, answer to a fault | tested against a table of pages | `memory/areas` | helpers for demand paging, copy on write and swapping |
+| Translation lookaside buffer | record of stale pages demanded by unmapping and permission changes; removal in the `mvc` library names what forgets the page | tested | `memory/translation`; `arch/x86_64/page_tables`; mvc libraries `kernel/paging` | |
+| Translation lookaside buffer | address space identifiers in rounds; shootdown record over atomics | tested on one processor | `memory/translation`, `memory/shootdown` | never run between processors; keeping running spaces across a round is the program's |
+| Translation lookaside buffer | `invlpg`, `invpcid`, control register 3 and its identifier values (x86_64) | encodings tested by disassembly and header values; unproven | `arch/x86_64/translation_registers` | ARM64 and RISC-V |
 | Interrupts | registration, masking, nesting limit, stuck lines, deferred work | tested | `kernel/interrupt_lines`, `deferred` | priorities |
 | Interrupts | vector tables and entry (x86_64); old controller pair and timer writes | tested encodings, unproven | mvc libraries `core/interrupts`; `arch/x86_64/legacy_interrupts` | local and input output APIC, GIC, PLIC and APLIC, vectors on ARM64 and RISC-V |
 | Privilege rings | segments and task state segment (x86_64), SMEP and SMAP | tested encodings, unproven | `arch/x86_64/descriptors`, `protections` | per processor data |
@@ -88,10 +92,10 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | File system | second extended layouts and checks, hostile images; reads `mke2fs` images | tested | `filesystem/second_extended` | helpers for writing (bitmaps, new inodes and records) |
 | File system | user side: files, directories, renaming, saving | tested | mvc libraries `user/handle`, `directory` | metadata, links, permissions |
 | IPC | pipes | tested | `kernel/pipes`; mvc libraries `user/channel` | |
-| IPC | FIFOs | planned | `communication/` | all |
-| IPC | message queues, semaphores | planned (kernel tasks have semaphores) | `communication/` | queues; semaphores between processes |
+| IPC | FIFOs: opening and closing the ends, then a pipe | tested | `kernel/pipes` | names in a file system are the program's |
+| IPC | message queue store with priorities; counting permits and owned locks | tested | `kernel/message_boxes`, `permits` | named queues, notification; priority inheritance |
 | IPC | shared memory | user side tested; kernel planned | mvc libraries `user/channel` | named objects, kernel mapping |
-| IPC | futex style waiting | user side tested; kernel planned | mvc libraries `user/lock` | kernel wait queues keyed by address, time limits |
+| IPC | futex style waiting: wait sets keyed by address with bits, requeue, time limits; checked read of the program's word; user side lock | tested | `kernel/wait_sets`, `futex`; mvc libraries `user/lock` | priority inheritance operations; several processors |
 | IPC | local sockets | planned | `communication/` | both sides |
 | Comms | network sockets and the network path | planned (recommendation: frame, ARP, IPv4, UDP, then a virtio network driver, TCP last; parsers first with hostile input) | `network/` | all |
 | Drivers | matching drivers to devices | tested | `drivers/binding` | resource records |
@@ -111,13 +115,14 @@ builds the facades for their profiles and targets.
 | Folder or module | Contents | State |
 | :--- | :--- | :--- |
 | `core/` | bit fields, alignment, byte order, checked arithmetic, moving and filling ranges, spans, text into caller storage, panic, deadlines | built: all but panic for every profile, panic for firmware and kernel on the three targets (`core_values`, `register_bus`, `kernel_signals`) |
-| `memory/` | arena and fixed block pool over caller storage | built, every profile (`memory_allocators`) |
+| `memory/` | arena and fixed block pool over caller storage; areas of an address space; stale translations and identifiers; shootdown (kernel and user profiles) | built (`memory_allocators`, `memory_areas`) |
 | `hardware/` | register bus, memory mapped windows | built, firmware and kernel (`register_bus`); no device reached |
 | `hardware/` | port bus | planned |
 | `kernel/signals` | signal state per process (posting, masks, order, handlers, stop and continue, copies) | built (`kernel_signals`); helpers for the handler frame are planned |
 | `kernel/interrupt_lines`, `kernel/deferred` | registration, nested masking, nesting limit, stuck lines, deferred work | built (`kernel_interrupts`); entry stubs and vector tables are those of the `mvc` core library on x86_64, other architectures planned |
 | `kernel/user_memory`, `kernel/system_calls` | checks and copies of program addresses, system call table with Linux numbers and error values | built (`kernel_calls`); entry and exit on x86_64 are `system_install` of the `mvc` kernel library, other architectures planned |
-| `kernel/` (rest) | virtual memory regions, translation invalidation, time, kernel wait queues | planned |
+| `kernel/wait_sets`, `futex`, `permits`, `message_boxes`, `run_queues` | waiting, futex pieces, permits and owned locks, message store, run queues | built (`kernel_waiting`) |
+| `kernel/` (rest) | time keeping, per processor records | planned |
 | `arch/x86_64/` | return registers, page tables, descriptors and task state, vector names, old interrupt controllers and timer, protection bits | built (`kernel_calls`, `page_tables`, `processor_tables`) |
 | `arch/x86_64/` (rest) | control and model specific registers, processor identification, port bus, local and input output interrupt controllers | planned |
 | `arch/arm64/`, `arch/riscv64/` | system registers, barriers, generic and platform interrupt controllers, timers, translation table encodings, system call entry | planned |
@@ -137,10 +142,12 @@ builds the facades for their profiles and targets.
 
 Done: `core/`, `memory/`, `hardware/` bus and transfer lists; signals on both sides; interrupt lines and deferred work; user memory and system
 call table; pipes and descriptor table; process and service rules; driver matching, serial, PCI; user clocks and directories; `filesystem/`;
-the boot helpers (`verify/`, `formats/`, `handover/`, UEFI layouts, x86_64 tables). All as helpers under the scope rule.
+the boot helpers (`verify/`, `formats/`, `handover/`, UEFI layouts, x86_64 tables); areas of address spaces, translation invalidation, waiting, message and scheduling structures. All as helpers under the scope rule.
 
-1. `kernel/`: virtual memory region helpers with translation invalidation; wait queue, futex, message queue, semaphore and scheduling structures.
-2. `communication/` and `network/`: address, header and packet layouts and checks.
-3. `firmware/`: ACPI, then the device tree.
-4. `arch/x86_64/`, then register helpers for interrupt controllers, timers, keyboard, frame buffer and block devices.
-5. `arch/arm64/`, `arch/riscv64/`.
+Found while building: an `$asm` block that names another target is left out of the build without a message, so a function made of one does nothing
+there. The toolkit puts `@cfg` on such functions. The `mvc` libraries `kernel/paging`, `core/ports` and others do not yet.
+
+1. `communication/` and `network/`: address, header and packet layouts and checks.
+2. `firmware/`: ACPI, then the device tree.
+3. `arch/x86_64/`, then register helpers for interrupt controllers, timers, keyboard, frame buffer and block devices.
+4. `arch/arm64/`, `arch/riscv64/`.

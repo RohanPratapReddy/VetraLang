@@ -1,7 +1,9 @@
 $lang: 6;
 # mvc toolkit, x86_64: building and reading 4 level page tables from a pool of pages the caller owns below an address it can reach one to
 # one: mappings of 4 KiB and 2 MiB, ranges one to one, and mappings and checked walks for pages open to a program. Nothing is activated and
-# no translation is forgotten here: after taking a right away the caller has to invalidate. Plain memory work, run over a test's own memory.
+# no translation is forgotten here: taking away or changing a mapping asks for a record of what is stale, which the caller then applies
+# (memory/translation). Plain memory work, run over a test's own memory.
+$import: ../../memory/translation;
 
 $const: uint64 TABLE_PRESENT <- 1;
 $const: uint64 TABLE_WRITE <- 2;
@@ -118,5 +120,52 @@ $fn: table_user_page(uint64 root, uint64 low, uint64 high, uint64 address, bool 
         shift -= 9;
     }
     *physical <- table | (address & 4095);
+    $ret true;
+}
+# the present entry that maps virtual, of a page of 4 KiB or of 2 MiB, whose size is put into size; the null pointer when nothing does or
+# virtual is not the start of that page
+$fn: table_leaf(uint64 root, uint64 virtual, *uint64 size) -> *uint64 {
+    $var: uint64 top <- virtual >&s 47;
+    $if (root == 0 || (top != 0 && top != 0x1FFFF)) { $ret 0 as *uint64; }
+    $var: uint64 table <- root;
+    $var: int64 shift <- 39;
+    $while (shift >= 12) {
+        $var: *uint64 words <- table as *uint64;
+        $var: uint64 index <- (virtual >&s shift) & 511;
+        $var: uint64 entry <- words[index];
+        $if ((entry & TABLE_PRESENT) == 0) { $ret 0 as *uint64; }
+        $if (shift == 12 || (shift == 21 && (entry & TABLE_LARGE) != 0)) {
+            $if ((virtual & (((1 as uint64) <&s shift) - 1)) != 0) { $ret 0 as *uint64; }
+            *size <- (1 as uint64) <&s shift;
+            $ret &words[index];
+        }
+        # pages of 1 GiB are not made by these helpers and are left alone
+        $if ((entry & TABLE_LARGE) != 0) { $ret 0 as *uint64; }
+        table <- entry & TABLE_ADDRESS;
+        shift -= 9;
+    }
+    $ret 0 as *uint64;
+}
+# takes the mapping at virtual away and records its page as stale. A large page is stale as a whole through its first address. Tables that
+# become empty stay. False, recording nothing, when there is no mapping that starts there
+$fn: table_unmap(uint64 root, uint64 virtual, &mut Stale stale) -> bool {
+    $var: uint64 size <- 0;
+    $var: *uint64 entry <- table_leaf(root, virtual, &size as *uint64);
+    $if (entry == 0 as *uint64) { $ret false; }
+    *entry <- 0;
+    stale_note(&mut *stale, virtual);
+    $ret true;
+}
+# gives the mapping at virtual other rights (TABLE_WRITE, TABLE_NO_EXECUTE), keeping where it leads, whether it is open to a program and its
+# size. The page is recorded as stale when its entry changed
+$fn: table_protect(uint64 root, uint64 virtual, uint64 rights, &mut Stale stale) -> bool {
+    $var: uint64 size <- 0;
+    $var: *uint64 entry <- table_leaf(root, virtual, &size as *uint64);
+    $if (entry == 0 as *uint64) { $ret false; }
+    $var: uint64 changed <- (*entry & ~(TABLE_WRITE | TABLE_NO_EXECUTE)) | (rights & (TABLE_WRITE | TABLE_NO_EXECUTE));
+    $if (changed != *entry) {
+        *entry <- changed;
+        stale_note(&mut *stale, virtual);
+    }
     $ret true;
 }

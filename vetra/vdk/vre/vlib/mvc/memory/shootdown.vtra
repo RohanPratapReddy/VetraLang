@@ -1,0 +1,60 @@
+$lang: 6;
+# mvc toolkit, memory: the record one processor uses to ask others to drop translations and to learn that they have. One request at a
+# time, for processors 0 to 63: the asker begins it with what is stale and the processors to ask, then interrupts them with its own means;
+# each asked processor reads the request, drops the translations and says done; when all have, the asker ends it and may reuse the memory
+# the translations led to, not before. No interrupt is sent and no instruction is run here. It uses atomics, which the firmware profile
+# does not have, so it is not part of the memory facade: import it by itself, from a kernel or user program. Run hosted on one processor
+# only, never between processors.
+$import: translation;
+
+$struct: Shootdown { uint32 busy; uint64 waiting; Stale request; }
+
+$fn: shootdown_start(*Shootdown s) -> void {
+    atomic_store(&s.waiting, 0, MemoryOrder::Relaxed);
+    atomic_store(&s.busy, 0, MemoryOrder::Release);
+}
+$fn: shootdown_copy(*Stale to, *Stale from) -> void {
+    to.space <- from.space;
+    to.whole <- from.whole;
+    to.count <- from.count;
+    $var: int64 i <- 0;
+    $while (i < STALE_MOST) {
+        to.pages[i] <- from.pages[i];
+        i += 1;
+    }
+}
+# false while another request is not ended: the caller waits, serving requests asked of itself meanwhile, and tries again. targets has one
+# bit for each processor to ask and must not hold the asker's own
+$fn: shootdown_begin(*Shootdown s, *Stale what, uint64 targets) -> bool {
+    $if (atomic_compare_exchange(&s.busy, 0, 1, MemoryOrder::SeqCst) != 0) { $ret false; }
+    shootdown_copy(&s.request, what);
+    atomic_store(&s.waiting, targets, MemoryOrder::SeqCst);
+    $ret true;
+}
+$fn: shootdown_asked(*Shootdown s, uint64 processor) -> bool {
+    $if (processor > 63) { $ret false; }
+    $ret (atomic_load(&s.waiting, MemoryOrder::Acquire) & ((1 as uint64) <&s processor)) != 0;
+}
+# copies the request out for a processor that is asked; false, with nothing copied, for one that is not
+$fn: shootdown_read(*Shootdown s, uint64 processor, *Stale out) -> bool {
+    $if (!shootdown_asked(s, processor)) { $ret false; }
+    shootdown_copy(out, &s.request);
+    $ret true;
+}
+# this processor has dropped the translations; false when it was not asked
+$fn: shootdown_done(*Shootdown s, uint64 processor) -> bool {
+    $if (processor > 63) { $ret false; }
+    $var: uint64 bit <- (1 as uint64) <&s processor;
+    $loop {
+        $var: uint64 now <- atomic_load(&s.waiting, MemoryOrder::Acquire);
+        $if ((now & bit) == 0) { $ret false; }
+        $if (atomic_compare_exchange(&s.waiting, now, now & ~bit, MemoryOrder::SeqCst) == now) { $ret true; }
+    }
+}
+$fn: shootdown_finished(*Shootdown s) -> bool { $ret atomic_load(&s.waiting, MemoryOrder::Acquire) == 0; }
+# frees the record for the next request; false while processors have not answered or when no request is open
+$fn: shootdown_end(*Shootdown s) -> bool {
+    $if (atomic_load(&s.busy, MemoryOrder::Acquire) == 0 || !shootdown_finished(s)) { $ret false; }
+    atomic_store(&s.busy, 0, MemoryOrder::Release);
+    $ret true;
+}

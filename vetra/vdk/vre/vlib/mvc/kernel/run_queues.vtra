@@ -1,0 +1,115 @@
+$lang: 6;
+# mvc toolkit, kernel: what a preemptive scheduler of the program composes. A run queue holds the numbers of ready tasks in 64 levels of
+# priority, 0 the most urgent, each level in order of arrival, over nodes of the caller indexed by task number; time slices and the question
+# whether the running task has to give way; and the arithmetic of weighted fair sharing. There is no timer, no switching of context and no
+# loop here. Not for use by two processors at once without a lock. Plain logic.
+$import: ../core/bits;
+
+$const: uint64 RUN_LEVELS <- 64;
+$const: uint32 RUN_NONE <- 0xFFFFFFFF;
+# the weight of an ordinary task in the fair arithmetic
+$const: uint64 FAIR_UNIT <- 1024;
+
+$struct: RunNode { uint32 next; uint32 previous; uint32 level; bool queued; }
+$struct: RunQueue { *RunNode nodes; uint64 capacity; uint64 count; uint64 ready; Arr[uint32:RUN_LEVELS] first; Arr[uint32:RUN_LEVELS] last; }
+
+$fn: run_start(&mut RunQueue q, *RunNode nodes, uint64 capacity) -> bool {
+    q.nodes <- nodes;
+    q.capacity <- 0;
+    q.count <- 0;
+    q.ready <- 0;
+    $var: uint64 i <- 0;
+    $while (i < RUN_LEVELS) {
+        q.first[i] <- RUN_NONE;
+        q.last[i] <- RUN_NONE;
+        i += 1;
+    }
+    $if (nodes as ptr as uint64 == 0 || capacity == 0 || capacity >= 0xFFFFFFFF) { $ret false; }
+    q.capacity <- capacity;
+    i <- 0;
+    $while (i < capacity) {
+        nodes[i].queued <- false;
+        i += 1;
+    }
+    $ret true;
+}
+# at the end of its level, or at the front for a task that was preempted before its slice ran out. False for a number outside the nodes, a
+# level that is not there or a task that is queued already
+$fn: run_add(&mut RunQueue q, uint64 task, uint64 level, bool at_front) -> bool {
+    $if (task >= q.capacity || level >= RUN_LEVELS || q.nodes[task].queued) { $ret false; }
+    $var: uint32 me <- task as uint32;
+    q.nodes[task].level <- level as uint32;
+    q.nodes[task].queued <- true;
+    q.nodes[task].next <- RUN_NONE;
+    q.nodes[task].previous <- RUN_NONE;
+    $if (q.first[level] == RUN_NONE) {
+        q.first[level] <- me;
+        q.last[level] <- me;
+    } $else $if (at_front) {
+        q.nodes[task].next <- q.first[level];
+        q.nodes[q.first[level]].previous <- me;
+        q.first[level] <- me;
+    } $else {
+        q.nodes[task].previous <- q.last[level];
+        q.nodes[q.last[level]].next <- me;
+        q.last[level] <- me;
+    }
+    q.ready <- q.ready | ((1 as uint64) <&s level);
+    q.count <- q.count + 1;
+    $ret true;
+}
+$fn: run_remove(&mut RunQueue q, uint64 task) -> bool {
+    $if (task >= q.capacity || !q.nodes[task].queued) { $ret false; }
+    $var: uint32 level <- q.nodes[task].level;
+    $var: uint32 next <- q.nodes[task].next;
+    $var: uint32 previous <- q.nodes[task].previous;
+    $if (previous == RUN_NONE) { q.first[level] <- next; }
+    $else { q.nodes[previous].next <- next; }
+    $if (next == RUN_NONE) { q.last[level] <- previous; }
+    $else { q.nodes[next].previous <- previous; }
+    $if (q.first[level] == RUN_NONE) { q.ready <- q.ready & ~((1 as uint64) <&s (level as uint64)); }
+    q.nodes[task].queued <- false;
+    q.count <- q.count - 1;
+    $ret true;
+}
+# the most urgent level that has a task, or -1
+$fn: run_best_level(&RunQueue q) -> int64 { $ret bits_lowest(q.ready); }
+# takes the task that runs next out of the queue, or -1
+$fn: run_take(&mut RunQueue q) -> int64 {
+    $var: int64 level <- bits_lowest(q.ready);
+    $if (level < 0) { $ret -1; }
+    $var: uint32 task <- q.first[level];
+    run_remove(&mut *q, task as uint64);
+    $ret task as int64;
+}
+
+$struct: TimeSlice { uint64 length; uint64 left; }
+
+$fn: slice_start(&mut TimeSlice s, uint64 length) -> bool {
+    s.length <- length;
+    s.left <- length;
+    $ret length != 0;
+}
+# takes ran units from the slice; true when it ran out, and the slice is full again for the next turn
+$fn: slice_charge(&mut TimeSlice s, uint64 ran) -> bool {
+    $if (ran < s.left) { s.left <- s.left - ran; $ret false; }
+    s.left <- s.length;
+    $ret true;
+}
+# whether the task running at level has to give way: to a more urgent one at once, to one as urgent when its slice is used up
+$fn: run_preempts(&RunQueue q, uint64 level, bool used_up) -> bool {
+    $var: int64 best <- bits_lowest(q.ready);
+    $if (best < 0) { $ret false; }
+    $if ((best as uint64) < level) { $ret true; }
+    $ret used_up && best as uint64 == level;
+}
+# adds to a virtual run time what running for ran units means at this weight: less for a heavier task. It stops at the largest value. A
+# scheduler of fair shares runs the ready task with the smallest virtual time. False for a weight of 0
+$fn: fair_charge(&mut uint64 time, uint64 ran, uint64 weight) -> bool {
+    $if (weight == 0) { $ret false; }
+    $var: uint64 scaled <- 0;
+    $var: uint64 sum <- 0;
+    $if (!bits_multiply(ran, FAIR_UNIT, &mut scaled) || !bits_add(*time, scaled // weight, &mut sum)) { sum <- 0xFFFFFFFFFFFFFFFF; }
+    *time <- sum;
+    $ret true;
+}

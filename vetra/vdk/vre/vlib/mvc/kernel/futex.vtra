@@ -1,0 +1,63 @@
+$lang: 6;
+# mvc toolkit, kernel: the parts of waiting on a word of a program (futex), with the operation numbers of linux/futex.h: taking the
+# operation word apart, checking the address, reading the word through the checked copy and comparing it, then entering the waiter into a
+# wait set. The program's kernel holds the lock of the key from the read until the waiter is entered, and takes the same lock to wake.
+# Waking and requeueing are waits_wake and waits_move on the same key. Sleeping is not done here. Plain logic.
+$import: user_memory;
+$import: wait_sets;
+
+$const: uint64 FUTEX_OP_WAIT <- 0;
+$const: uint64 FUTEX_OP_WAKE <- 1;
+$const: uint64 FUTEX_OP_REQUEUE <- 3;
+$const: uint64 FUTEX_OP_COMPARE_REQUEUE <- 4;
+$const: uint64 FUTEX_OP_WAIT_BITS <- 9;
+$const: uint64 FUTEX_OP_WAKE_BITS <- 10;
+$const: uint64 FUTEX_PRIVATE <- 128;
+$const: uint64 FUTEX_CLOCK_OF_DAY <- 256;
+
+$const: int64 FUTEX_GOOD <- 0;
+# the word no longer holds the expected value
+$const: int64 FUTEX_CHANGED <- -11;
+$const: int64 FUTEX_BAD_ADDRESS <- -14;
+$const: int64 FUTEX_REFUSED <- -22;
+
+$struct: FutexOperation { uint64 command; bool private; bool clock_of_day; }
+
+# false for a command these helpers do not know and for bits that mean nothing
+$fn: futex_decode(uint64 word, &mut FutexOperation out) -> bool {
+    $var: uint64 command <- word & ~(FUTEX_PRIVATE | FUTEX_CLOCK_OF_DAY);
+    $if (command != FUTEX_OP_WAIT && command != FUTEX_OP_WAKE && command != FUTEX_OP_REQUEUE && command != FUTEX_OP_COMPARE_REQUEUE && command != FUTEX_OP_WAIT_BITS && command != FUTEX_OP_WAKE_BITS) { $ret false; }
+    out.command <- command;
+    out.private <- (word & FUTEX_PRIVATE) != 0;
+    out.clock_of_day <- (word & FUTEX_CLOCK_OF_DAY) != 0;
+    $ret true;
+}
+# the word of the program at address, which has to be a multiple of 4: FUTEX_GOOD with the value, FUTEX_REFUSED, FUTEX_BAD_ADDRESS
+$fn: futex_read(&UserSpace u, uint64 address, &mut uint32 value) -> int64 {
+    $if ((address & 3) != 0) { $ret FUTEX_REFUSED; }
+    $var: Arr[uint32:1] word;
+    word[0] <- 0;
+    $var: ptr at;
+    $unsafe { at <- &word[0] as ptr; }
+    $if (user_copy_in(u, at, address, 4) != 0) { $ret FUTEX_BAD_ADDRESS; }
+    *value <- word[0];
+    $ret FUTEX_GOOD;
+}
+# for the commands that compare first (wait, compare and requeue): FUTEX_CHANGED when the word differs from expected
+$fn: futex_expect(&UserSpace u, uint64 address, uint32 expected) -> int64 {
+    $var: uint32 value <- 0;
+    $var: int64 status <- futex_read(u, address, &mut value);
+    $if (status != FUTEX_GOOD) { $ret status; }
+    $if (value != expected) { $ret FUTEX_CHANGED; }
+    $ret FUTEX_GOOD;
+}
+# the key of a private word is its address space and address. For a word shared between spaces the caller passes as space and address what
+# names the memory behind it, so that every mapping of it meets under one key
+# enters task as a waiter when the word still holds expected: FUTEX_GOOD (the caller now stops the task), FUTEX_CHANGED, FUTEX_BAD_ADDRESS,
+# FUTEX_REFUSED for a bad address or bit set, or the answer of the wait set when it is full
+$fn: futex_enter(&mut WaitSet w, &UserSpace u, uint64 task, uint64 space, uint64 address, uint32 expected, uint64 bits, uint64 deadline) -> int64 {
+    $if (bits == 0 || bits > WAITS_ANY_BIT) { $ret FUTEX_REFUSED; }
+    $var: int64 status <- futex_expect(u, address, expected);
+    $if (status != FUTEX_GOOD) { $ret status; }
+    $ret waits_add(&mut *w, task, space, address, bits, deadline);
+}

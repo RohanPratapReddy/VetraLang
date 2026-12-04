@@ -1,0 +1,134 @@
+$lang: 6;
+# mvc toolkit, kernel: the record of who waits for what, over slots of the caller. A waiter stands under a key of two words (an address
+# space and an address, or an object and an event), with a set of bits that a wake has to share and an optional deadline. Waking picks the
+# longest waiting first and answers the task numbers; stopping and resuming tasks is the program's. Testing the condition and adding the
+# waiter have to happen under the same lock as the change that wakes, or a wake is lost. Not for use by two processors at once without
+# that lock. Plain logic.
+
+$const: int64 WAITS_GOOD <- 0;
+$const: int64 WAITS_FULL <- -12;
+$const: int64 WAITS_REFUSED <- -22;
+$const: uint64 WAITS_ANY_BIT <- 0xFFFFFFFF;
+
+$struct: Sleeper { uint64 task; uint64 space; uint64 address; uint64 bits; uint64 deadline; uint64 order; bool waiting; }
+$struct: WaitSet { *Sleeper slots; uint64 capacity; uint64 count; uint64 order; }
+
+$fn: waits_start(&mut WaitSet w, *Sleeper slots, uint64 capacity) -> bool {
+    w.slots <- slots;
+    w.capacity <- 0;
+    w.count <- 0;
+    w.order <- 0;
+    $if (slots as ptr as uint64 == 0 || capacity == 0) { $ret false; }
+    w.capacity <- capacity;
+    $var: uint64 i <- 0;
+    $while (i < capacity) {
+        slots[i].waiting <- false;
+        i += 1;
+    }
+    $ret true;
+}
+# the slot of a waiting task, or -1
+$fn: waits_of(&WaitSet w, uint64 task) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < w.capacity) {
+        $if (w.slots[i].waiting && w.slots[i].task == task) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+# deadline 0 means none. WAITS_REFUSED for a waiter no wake could reach (no bit) and for a task that waits already; WAITS_FULL
+$fn: waits_add(&mut WaitSet w, uint64 task, uint64 space, uint64 address, uint64 bits, uint64 deadline) -> int64 {
+    $if (bits == 0 || waits_of(&*w, task) >= 0) { $ret WAITS_REFUSED; }
+    $var: uint64 i <- 0;
+    $while (i < w.capacity) {
+        $if (!w.slots[i].waiting) {
+            w.order <- w.order + 1;
+            w.slots[i].task <- task;
+            w.slots[i].space <- space;
+            w.slots[i].address <- address;
+            w.slots[i].bits <- bits;
+            w.slots[i].deadline <- deadline;
+            w.slots[i].order <- w.order;
+            w.slots[i].waiting <- true;
+            w.count <- w.count + 1;
+            $ret WAITS_GOOD;
+        }
+        i += 1;
+    }
+    $ret WAITS_FULL;
+}
+# the slot of the longest waiting task under the key that shares a bit, or -1
+$fn: waits_oldest(&WaitSet w, uint64 space, uint64 address, uint64 bits) -> int64 {
+    $var: int64 best <- -1;
+    $var: uint64 i <- 0;
+    $while (i < w.capacity) {
+        $if (w.slots[i].waiting && w.slots[i].space == space && w.slots[i].address == address && (w.slots[i].bits & bits) != 0) {
+            $if (best < 0 || w.slots[i].order < w.slots[best].order) { best <- i as int64; }
+        }
+        i += 1;
+    }
+    $ret best;
+}
+$fn: waits_leave(&mut WaitSet w, int64 slot) -> void {
+    w.slots[slot].waiting <- false;
+    w.count <- w.count - 1;
+}
+# takes up to count waiters under the key that share a bit out of the set, oldest first, and writes their task numbers into woken, which
+# holds room numbers. Answers how many
+$fn: waits_wake(&mut WaitSet w, uint64 space, uint64 address, uint64 bits, uint64 count, *uint64 woken, uint64 room) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (n < count && n < room) {
+        $var: int64 i <- waits_oldest(&*w, space, address, bits);
+        $if (i < 0) { $break; }
+        woken[n] <- w.slots[i].task;
+        waits_leave(&mut *w, i);
+        n += 1;
+    }
+    $ret n;
+}
+# moves up to count waiters from one key to another without waking them; they queue behind those already there. Answers how many
+$fn: waits_move(&mut WaitSet w, uint64 space, uint64 address, uint64 new_space, uint64 new_address, uint64 count) -> uint64 {
+    $if (space == new_space && address == new_address) { $ret 0; }
+    $var: uint64 n <- 0;
+    $while (n < count) {
+        $var: int64 i <- waits_oldest(&*w, space, address, WAITS_ANY_BIT);
+        $if (i < 0) { $break; }
+        w.order <- w.order + 1;
+        w.slots[i].space <- new_space;
+        w.slots[i].address <- new_address;
+        w.slots[i].order <- w.order;
+        n += 1;
+    }
+    $ret n;
+}
+# for a task that is ended or interrupted by a signal: false when it was not waiting
+$fn: waits_cancel(&mut WaitSet w, uint64 task) -> bool {
+    $var: int64 i <- waits_of(&*w, task);
+    $if (i < 0) { $ret false; }
+    waits_leave(&mut *w, i);
+    $ret true;
+}
+# takes out up to room waiters whose deadline has come at now and writes their task numbers into expired
+$fn: waits_expire(&mut WaitSet w, uint64 now, *uint64 expired, uint64 room) -> uint64 {
+    $var: uint64 n <- 0;
+    $var: uint64 i <- 0;
+    $while (i < w.capacity && n < room) {
+        $if (w.slots[i].waiting && w.slots[i].deadline != 0 && now >= w.slots[i].deadline) {
+            expired[n] <- w.slots[i].task;
+            waits_leave(&mut *w, i as int64);
+            n += 1;
+        }
+        i += 1;
+    }
+    $ret n;
+}
+# the nearest deadline of any waiter, or 0 when none has one
+$fn: waits_next_deadline(&WaitSet w) -> uint64 {
+    $var: uint64 best <- 0;
+    $var: uint64 i <- 0;
+    $while (i < w.capacity) {
+        $if (w.slots[i].waiting && w.slots[i].deadline != 0 && (best == 0 || w.slots[i].deadline < best)) { best <- w.slots[i].deadline; }
+        i += 1;
+    }
+    $ret best;
+}
