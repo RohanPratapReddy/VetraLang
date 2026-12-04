@@ -1,0 +1,410 @@
+$lang: 6;
+# Polynomial roots, dense linear algebra and series acceleration for mvc and compl. Same steps as the kernels of
+# core/numeric_algebra, over fixed capacity vectors; a failure is the answer false and the output is then empty.
+# Matrices are stored by rows, so a side is at most 64.
+$import: ./elem;
+$import: ./transforms;
+
+$const: uint64 PLAIN_SIDE <- 64;
+
+$fn: plain_hypot(x: float64, y: float64) -> float64 {
+    $var: float64 ax <- plain_abs(x);
+    $var: float64 ay <- plain_abs(y);
+    $if ((ax == ax && !plain_is_finite(ax)) || (ay == ay && !plain_is_finite(ay))) { $ret plain_inf(); }
+    $if (ax == 0.0) { $ret ay; }
+    $if (ay == 0.0) { $ret ax; }
+    $if (ax < ay) {
+        $var: float64 r <- ax / ay;
+        $ret ay * plain_sqrt(1.0 + r * r);
+    }
+    $var: float64 q <- ay / ax;
+    $ret ax * plain_sqrt(1.0 + q * q);
+}
+
+$struct: PlainPoint {
+    float64 re;
+    float64 im;
+}
+
+# the polynomial c.at[0] + c.at[1] z + ... at re + i im
+$fn: plain_poly_at(c: &PlainSeq, re: float64, im: float64, out: &mut PlainPoint) -> void {
+    $var: uint64 n <- c.len;
+    $var: float64 ar <- 0.0;
+    $var: float64 ai <- 0.0;
+    $if (n > 0) {
+        ar <- c.at[n - 1];
+        $var: uint64 i <- n - 1;
+        $while (i > 0) {
+            i <- i - 1;
+            $var: float64 nr <- ar * re - ai * im;
+            $var: float64 ni <- ar * im + ai * re;
+            ar <- nr + c.at[i];
+            ai <- ni + 0.0;
+        }
+    }
+    out.re <- ar;
+    out.im <- ai;
+}
+
+$fn: plain_poly_slope_at(c: &PlainSeq, re: float64, im: float64, out: &mut PlainPoint) -> void {
+    $var: uint64 n <- c.len;
+    $var: float64 ar <- 0.0;
+    $var: float64 ai <- 0.0;
+    $if (n > 1) {
+        ar <- ((n - 1) as float64) * c.at[n - 1];
+        $var: uint64 i <- n - 1;
+        $while (i > 1) {
+            i <- i - 1;
+            $var: float64 nr <- ar * re - ai * im;
+            $var: float64 ni <- ar * im + ai * re;
+            ar <- nr + (i as float64) * c.at[i];
+            ai <- ni + 0.0;
+        }
+    }
+    out.re <- ar;
+    out.im <- ai;
+}
+
+$fn: plain_quotient(ar: float64, ai: float64, br: float64, bi: float64, out: &mut PlainPoint) -> void {
+    $var: float64 d <- br * br + bi * bi;
+    $if (d == 0.0) { out.re <- plain_nan(); out.im <- plain_nan(); $ret; }
+    out.re <- (ar * br + ai * bi) / d;
+    out.im <- (ai * br - ar * bi) / d;
+}
+
+# all roots by the Aberth-Ehrlich iteration. false when there is no root to find or when a point is not a root of a
+# polynomial close to the given one.
+$fn: plain_poly_roots(c: &PlainSeq, max_iter: uint64, roots: &mut PlainSignal) -> bool {
+    roots.len <- 0;
+    $var: uint64 n <- c.len;
+    $if (n <= 1 || n > PLAIN_CAP) { $ret false; }
+    $var: uint64 deg <- n - 1;
+    $var: float64 rad <- 1.0 + plain_abs(c.at[0]) / (plain_abs(c.at[deg]) + 0.000000000001);
+    $if (rad > 10.0) { rad <- 10.0; }
+    $var: uint64 k <- 0;
+    $while (k < deg) {
+        $var: float64 ang <- (2.0 * PLAIN_PI * (k as float64)) / (deg as float64) + 0.37;
+        roots.re[k] <- rad * plain_cos(ang);
+        roots.im[k] <- rad * plain_sin(ang);
+        k <- k + 1;
+    }
+    $var: PlainPoint value;
+    $var: PlainPoint slope;
+    $var: PlainPoint ratio;
+    $var: PlainPoint term;
+    $var: PlainPoint step;
+    $var: uint64 it <- 0;
+    $while (it < max_iter) {
+        $var: float64 largest <- 0.0;
+        k <- 0;
+        $while (k < deg) {
+            $var: float64 zr <- roots.re[k];
+            $var: float64 zi <- roots.im[k];
+            plain_poly_at(c, zr, zi, &mut value);
+            plain_poly_slope_at(c, zr, zi, &mut slope);
+            $if (plain_hypot(slope.re, slope.im) > 0.000000000000001) {
+                plain_quotient(value.re, value.im, slope.re, slope.im, &mut ratio);
+                $var: float64 sr <- 0.0;
+                $var: float64 si <- 0.0;
+                $var: uint64 j <- 0;
+                $while (j < deg) {
+                    $if (j != k) {
+                        plain_quotient(1.0, 0.0, zr - roots.re[j], zi - roots.im[j], &mut term);
+                        sr <- sr + term.re;
+                        si <- si + term.im;
+                    }
+                    j <- j + 1;
+                }
+                $var: float64 dr <- 1.0 - (ratio.re * sr - ratio.im * si);
+                $var: float64 di <- 0.0 - (ratio.re * si + ratio.im * sr);
+                $if (plain_hypot(dr, di) > 0.000000000000001) {
+                    plain_quotient(ratio.re, ratio.im, dr, di, &mut step);
+                    roots.re[k] <- zr - step.re;
+                    roots.im[k] <- zi - step.im;
+                    $var: float64 size <- plain_hypot(step.re, step.im);
+                    $if (size > largest) { largest <- size; }
+                }
+            }
+            k <- k + 1;
+        }
+        $if (largest < 0.000000000001) { $break; }
+        it <- it + 1;
+    }
+    k <- 0;
+    $while (k < deg) {
+        $var: float64 mag <- 0.0;
+        $var: float64 power <- 1.0;
+        $var: float64 az <- plain_hypot(roots.re[k], roots.im[k]);
+        $var: uint64 m <- 0;
+        $while (m < n) {
+            mag <- mag + plain_abs(c.at[m]) * power;
+            power <- power * az;
+            m <- m + 1;
+        }
+        plain_poly_at(c, roots.re[k], roots.im[k], &mut value);
+        $if (!(plain_hypot(value.re, value.im) <= 0.00000001 * mag)) { $ret false; }
+        k <- k + 1;
+    }
+    roots.len <- deg;
+    $ret true;
+}
+
+$fn: plain_matrix_fits(a: &PlainSeq, n: uint64) -> bool {
+    $ret n <= PLAIN_SIDE && a.len >= n * n;
+}
+
+# solves a x = b by elimination with row exchanges; false when a is singular to working precision
+$fn: plain_solve_dense(a_in: &PlainSeq, b_in: &PlainSeq, n: uint64, x: &mut PlainSeq) -> bool {
+    x.len <- 0;
+    $if (!plain_matrix_fits(a_in, n) || b_in.len < n) { $ret false; }
+    $var: PlainSeq a;
+    $var: PlainSeq b;
+    $var: uint64 i <- 0;
+    $var: float64 scale <- 0.0;
+    $while (i < n * n) {
+        a.at[i] <- a_in.at[i];
+        scale <- plain_max(scale, plain_abs(a_in.at[i]));
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) { b.at[i] <- b_in.at[i]; i <- i + 1; }
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        $var: uint64 piv <- k;
+        $var: float64 best <- plain_abs(a.at[k * n + k]);
+        i <- k + 1;
+        $while (i < n) {
+            $var: float64 v <- plain_abs(a.at[i * n + k]);
+            $if (v > best) { best <- v; piv <- i; }
+            i <- i + 1;
+        }
+        $if (!(best > 0.0000000000001 * scale)) { $ret false; }
+        $if (piv != k) {
+            $var: uint64 j <- k;
+            $while (j < n) {
+                $var: float64 tmp <- a.at[k * n + j];
+                a.at[k * n + j] <- a.at[piv * n + j];
+                a.at[piv * n + j] <- tmp;
+                j <- j + 1;
+            }
+            $var: float64 tb <- b.at[k];
+            b.at[k] <- b.at[piv];
+            b.at[piv] <- tb;
+        }
+        i <- k + 1;
+        $while (i < n) {
+            $var: float64 fac <- a.at[i * n + k] / a.at[k * n + k];
+            $var: uint64 j <- k + 1;
+            $while (j < n) {
+                a.at[i * n + j] <- a.at[i * n + j] - fac * a.at[k * n + j];
+                j <- j + 1;
+            }
+            b.at[i] <- b.at[i] - fac * b.at[k];
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: float64 sum <- b.at[i];
+        $var: uint64 j <- i + 1;
+        $while (j < n) { sum <- sum - a.at[i * n + j] * x.at[j]; j <- j + 1; }
+        x.at[i] <- sum / a.at[i * n + i];
+    }
+    x.len <- n;
+    $ret true;
+}
+
+# conjugate gradient; false when a is found not to be positive definite or the residual stays above tol
+$fn: plain_solve_gradient(a: &PlainSeq, b: &PlainSeq, n: uint64, tol: float64, max_iter: uint64, x: &mut PlainSeq) -> bool {
+    x.len <- 0;
+    $if (!plain_matrix_fits(a, n) || b.len < n) { $ret false; }
+    $var: Arr[float64:PLAIN_SIDE] r;
+    $var: Arr[float64:PLAIN_SIDE] p;
+    $var: Arr[float64:PLAIN_SIDE] ap;
+    $var: uint64 i <- 0;
+    $var: float64 rsold <- 0.0;
+    $while (i < n) {
+        x.at[i] <- 0.0;
+        r[i] <- b.at[i];
+        p[i] <- b.at[i];
+        rsold <- rsold + r[i] * r[i];
+        i <- i + 1;
+    }
+    $var: uint64 it <- 0;
+    $while (it < max_iter) {
+        $if (plain_sqrt(rsold) <= tol) { $break; }
+        $var: float64 pap <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            $var: float64 s <- 0.0;
+            $var: uint64 j <- 0;
+            $while (j < n) { s <- s + a.at[i * n + j] * p[j]; j <- j + 1; }
+            ap[i] <- s;
+            pap <- pap + p[i] * s;
+            i <- i + 1;
+        }
+        $if (!(pap > 0.0)) { $ret false; }
+        $var: float64 alpha <- rsold / pap;
+        $var: float64 rsnew <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            x.at[i] <- x.at[i] + alpha * p[i];
+            r[i] <- r[i] - alpha * ap[i];
+            rsnew <- rsnew + r[i] * r[i];
+            i <- i + 1;
+        }
+        $var: float64 beta <- rsnew / rsold;
+        i <- 0;
+        $while (i < n) { p[i] <- r[i] + beta * p[i]; i <- i + 1; }
+        rsold <- rsnew;
+        it <- it + 1;
+    }
+    $if (!(plain_sqrt(rsold) <= tol)) { $ret false; }
+    x.len <- n;
+    $ret true;
+}
+
+# eigenvalues of a symmetric matrix by Jacobi rotations; false when the rotations do not reach a diagonal matrix
+$fn: plain_symmetric_eigenvalues(a_in: &PlainSeq, n: uint64, max_sweeps: uint64, eigs: &mut PlainSeq) -> bool {
+    eigs.len <- 0;
+    $if (!plain_matrix_fits(a_in, n)) { $ret false; }
+    $var: PlainSeq a;
+    $var: uint64 i <- 0;
+    $while (i < n * n) { a.at[i] <- a_in.at[i]; i <- i + 1; }
+    $var: uint64 sweep <- 0;
+    $var: bool done <- false;
+    $while (sweep < max_sweeps * n * n) {
+        $var: uint64 p <- 0;
+        $var: uint64 q <- 1;
+        $var: float64 off <- 0.0;
+        i <- 0;
+        $while (i < n) {
+            $var: uint64 j <- i + 1;
+            $while (j < n) {
+                $var: float64 v <- plain_abs(a.at[i * n + j]);
+                $if (v > off) { off <- v; p <- i; q <- j; }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $if (off < 0.000000000001) { done <- true; $break; }
+        $var: float64 app <- a.at[p * n + p];
+        $var: float64 aqq <- a.at[q * n + q];
+        $var: float64 apq <- a.at[p * n + q];
+        $var: float64 tau <- (aqq - app) / (2.0 * apq);
+        $var: float64 t <- 1.0 / (plain_abs(tau) + plain_sqrt(1.0 + tau * tau));
+        $if (tau < 0.0) { t <- 0.0 - t; }
+        $var: float64 c <- 1.0 / plain_sqrt(1.0 + t * t);
+        $var: float64 s <- t * c;
+        a.at[p * n + p] <- app - t * apq;
+        a.at[q * n + q] <- aqq + t * apq;
+        a.at[p * n + q] <- 0.0;
+        a.at[q * n + p] <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < n) {
+            $if (k != p && k != q) {
+                $var: float64 akp <- a.at[k * n + p];
+                $var: float64 akq <- a.at[k * n + q];
+                a.at[k * n + p] <- c * akp - s * akq;
+                a.at[p * n + k] <- a.at[k * n + p];
+                a.at[k * n + q] <- s * akp + c * akq;
+                a.at[q * n + k] <- a.at[k * n + q];
+            }
+            k <- k + 1;
+        }
+        sweep <- sweep + 1;
+    }
+    $if (!done) { $ret false; }
+    i <- 0;
+    $while (i < n) { eigs.at[i] <- a.at[i * n + i]; i <- i + 1; }
+    eigs.len <- n;
+    $ret true;
+}
+
+$struct: PlainLimit {
+    float64 value;
+    float64 err_bound;
+    bool converged;
+}
+
+$fn: plain_limit_set(out: &mut PlainLimit, value: float64, err: float64, converged: bool) -> void {
+    out.value <- value;
+    out.err_bound <- err;
+    out.converged <- converged;
+}
+
+# one epsilon table over the first count partial sums; 0 < count <= s.len < PLAIN_CAP
+$fn: plain_epsilon_table(s: &PlainSeq, count: uint64, out: &mut PlainLimit) -> void {
+    $var: PlainSeq prev;
+    $var: PlainSeq cur;
+    $var: PlainSeq nxt;
+    $var: uint64 i <- 0;
+    $while (i < count) { prev.at[i] <- 0.0; cur.at[i] <- s.at[i]; i <- i + 1; }
+    prev.at[count] <- 0.0;
+    cur.len <- count;
+    $var: float64 val <- s.at[count - 1];
+    $var: float64 err <- PLAIN_HUGE;
+    $var: float64 last <- s.at[count - 1];
+    $var: uint64 k <- 1;
+    $while (k < count) {
+        $var: uint64 made <- 0;
+        $var: bool stop <- false;
+        i <- 0;
+        $while (i < count - k) {
+            $var: float64 d <- cur.at[i + 1] - cur.at[i];
+            $if (plain_abs(d) <= 2.0 * PLAIN_EPS * plain_max(plain_abs(cur.at[i + 1]), plain_abs(cur.at[i]))) { stop <- true; $break; }
+            nxt.at[made] <- prev.at[i + 1] + 1.0 / d;
+            made <- made + 1;
+            i <- i + 1;
+        }
+        $if (stop || made == 0) { $break; }
+        i <- 0;
+        $while (i < cur.len) { prev.at[i] <- cur.at[i]; i <- i + 1; }
+        i <- 0;
+        $while (i < made) { cur.at[i] <- nxt.at[i]; i <- i + 1; }
+        cur.len <- made;
+        $if ((k % 2) == 0) {
+            $var: float64 c <- cur.at[made - 1];
+            $if (!plain_is_finite(c)) { $break; }
+            $var: float64 diff <- plain_abs(c - last);
+            $var: float64 spread <- 0.0;
+            $var: float64 mag <- plain_max(plain_abs(c), 1.0);
+            $if (made >= 2) {
+                i <- 1;
+                $while (i < made) { spread <- plain_max(spread, plain_abs(cur.at[i] - cur.at[i - 1])); i <- i + 1; }
+                $if (spread <= 64.0 * PLAIN_EPS * mag) { plain_limit_set(out, c, spread, true); $ret; }
+            }
+            $if (diff < err) { err <- diff; val <- c; }
+            last <- c;
+            $if (diff <= 16.0 * PLAIN_EPS * mag) { $break; }
+        }
+        k <- k + 1;
+    }
+    plain_limit_set(out, val, err, false);
+}
+
+# the limit of the partial sums s; converged only when two lengths agree and the terms do not grow
+$fn: plain_series_limit(s: &PlainSeq, out: &mut PlainLimit) -> void {
+    $var: uint64 n <- s.len;
+    plain_limit_set(out, plain_nan(), PLAIN_HUGE, false);
+    $if (n < 5 || n >= PLAIN_CAP) { $ret; }
+    $var: float64 sc <- plain_max(plain_abs(s.at[n - 1]), 1.0);
+    $var: float64 d_last <- plain_abs(s.at[n - 1] - s.at[n - 2]);
+    $var: float64 d_mid <- plain_abs(s.at[n // 2] - s.at[n // 2 - 1]);
+    $if (d_last > d_mid * 1.0000001 && d_last > 0.000000000001 * sc) { $ret; }
+    $if (d_last <= 4.0 * PLAIN_EPS * sc && plain_abs(s.at[n - 2] - s.at[n - 3]) <= 4.0 * PLAIN_EPS * sc) {
+        plain_limit_set(out, s.at[n - 1], d_last, true);
+        $ret;
+    }
+    $var: PlainLimit full;
+    $var: PlainLimit shorter;
+    plain_epsilon_table(s, n, &mut full);
+    plain_epsilon_table(s, n - 2, &mut shorter);
+    $var: float64 gap <- plain_abs(full.value - shorter.value);
+    $var: float64 err <- gap;
+    $if (!full.converged) { err <- plain_max(gap, full.err_bound); }
+    $var: bool ok <- plain_is_finite(full.value) && err <= 0.000000001 * plain_max(plain_abs(full.value), 1.0);
+    plain_limit_set(out, full.value, err, ok);
+}

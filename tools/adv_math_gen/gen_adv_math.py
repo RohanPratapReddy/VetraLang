@@ -1037,6 +1037,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--only", action="append", help="Relative workbook dir (e.g. calculus/integral)")
     ap.add_argument("--domain", help="Filter by top-level domain (calculus, discrete, math, transforms)")
+    ap.add_argument("--plain-root", help="Write only the row kernels in the form mvc also builds (gen_plain.py) under this folder")
     args = ap.parse_args()
 
     workbooks = sorted(
@@ -1054,6 +1055,11 @@ def main():
             continue
         assert rel_dir in SLUG_MAP, f"Missing SLUG_MAP entry for {rel_dir}"
         selected.append((rel_dir, p))
+
+    if args.plain_root:
+        import gen_plain
+        gen_plain.generate(args.plain_root, selected)
+        return
 
     stats = []
     for rel_dir, p in selected:
