@@ -5,142 +5,192 @@ $lang: 6;
 # Bulk synchronous supersteps over a vertex set. During a superstep the caller runs every runnable vertex: reads its
 # messages, sets its value, sends messages and may vote to halt. The barrier delivers the sent messages, wakes their
 # targets and saves a checkpoint that restore returns to. A vertex marked for approval pauses the barrier before it
-# receives work until the caller approves it. Checkpoints are kept in memory.
+# receives work until the caller approves it. Checkpoints are kept in the run, which lives in storage of the caller.
 $import: ./types;
 
 $struct: PregelRun {
     PregelState             state;
     uint64                  superstep;
     uint64                  max_steps;
-    $list[GraphVertex]      vertices;
-    $list[GraphMessage]     inbox;        # delivered, readable in this superstep
-    $list[GraphMessage]     outbox;       # sent, delivered at the barrier
-    $list[PregelCheckpoint] checkpoints;
+    uint64                  vertex_count;
+    uint64                  inbox_count;       # delivered, readable in this superstep
+    uint64                  outbox_count;      # sent, delivered at the barrier
+    Arr[GraphVertex:64]     vertices;
+    Arr[GraphMessage:256]   inbox;
+    Arr[GraphMessage:256]   outbox;
+    Arr[PregelCheckpoint:16] checkpoints;      # superstep s lives at s modulo the capacity
 }
 
-$impl: PregelRun {
-    $fn: new(n_vertices: uint64, max_steps: uint64) -> PregelRun {
-        $var: $list[GraphVertex] vs <- [];
-        $var: uint64 i <- 0;
-        $while (i < n_vertices) { vs.push(GraphVertex { value: 0, halted: false, needs_approval: false, approved: false }); i <- i + 1; }
-        $var: PregelRun r <- PregelRun { state: PregelState::Superstep, superstep: 0, max_steps: max_steps, vertices: vs, inbox: [], outbox: [], checkpoints: [] };
-        r.save();
-        $ret r;
+$fn: pregel_save(r: &mut PregelRun) -> void {
+    $var: uint64 c <- r.superstep % PREGEL_CHECKPOINT_CAPACITY;
+    r.checkpoints[c].used <- true;
+    r.checkpoints[c].superstep <- r.superstep;
+    $var: uint64 i <- 0;
+    $while (i < r.vertex_count) {
+        r.checkpoints[c].vertices[i].value <- r.vertices[i].value;
+        r.checkpoints[c].vertices[i].halted <- r.vertices[i].halted;
+        r.checkpoints[c].vertices[i].needs_approval <- r.vertices[i].needs_approval;
+        r.checkpoints[c].vertices[i].approved <- r.vertices[i].approved;
+        i <- i + 1;
     }
-
-    $mtd: save() -> void {
-        $var: $list[GraphVertex] vs <- [];
-        $var: uint64 i <- 0;
-        $while (i < $cslf.vertices.len()) { vs.push($cslf.vertices[i]); i <- i + 1; }
-        $var: $list[GraphMessage] ms <- [];
-        i <- 0;
-        $while (i < $cslf.inbox.len()) { ms.push($cslf.inbox[i]); i <- i + 1; }
-        $cslf.checkpoints.push(PregelCheckpoint { superstep: $cslf.superstep, vertices: vs, inbox: ms });
+    i <- 0;
+    $while (i < r.inbox_count) {
+        r.checkpoints[c].inbox[i].from <- r.inbox[i].from;
+        r.checkpoints[c].inbox[i].to <- r.inbox[i].to;
+        r.checkpoints[c].inbox[i].value <- r.inbox[i].value;
+        i <- i + 1;
     }
-
-    $mtd: require_approval(v: uint32) -> AgentGraphError {
-        $if ((v as uint64) >= $cslf.vertices.len()) { $ret AgentGraphError::UnknownVertex; }
-        $cslf.vertices[v as uint64].needs_approval <- true;
-        $ret AgentGraphError::Ok;
-    }
-
-    # True when the vertex has work in the current superstep.
-    $mtd: runnable(v: uint32) -> bool {
-        $if ($cslf.state != PregelState::Superstep || (v as uint64) >= $cslf.vertices.len()) { $ret false; }
-        $var: GraphVertex x <- $cslf.vertices[v as uint64];
-        $ret !x.halted && (!x.needs_approval || x.approved);
-    }
-
-    $mtd: messages_for(v: uint32) -> $list[GraphMessage] {
-        $var: $list[GraphMessage] out <- [];
-        $var: uint64 i <- 0;
-        $while (i < $cslf.inbox.len()) {
-            $if ($cslf.inbox[i].to == v) { out.push($cslf.inbox[i]); }
-            i <- i + 1;
-        }
-        $ret out;
-    }
-
-    $mtd: set_value(v: uint32, value: int64) -> AgentGraphError {
-        $if (!$cslf.runnable(v)) { $ret AgentGraphError::NotRunning; }
-        $cslf.vertices[v as uint64].value <- value;
-        $ret AgentGraphError::Ok;
-    }
-
-    $mtd: send(from: uint32, to: uint32, value: int64) -> AgentGraphError {
-        $if (!$cslf.runnable(from)) { $ret AgentGraphError::NotRunning; }
-        $if ((to as uint64) >= $cslf.vertices.len()) { $ret AgentGraphError::UnknownVertex; }
-        $cslf.outbox.push(GraphMessage { from: from, to: to, value: value });
-        $ret AgentGraphError::Ok;
-    }
-
-    $mtd: vote_halt(v: uint32) -> AgentGraphError {
-        $if (!$cslf.runnable(v)) { $ret AgentGraphError::NotRunning; }
-        $cslf.vertices[v as uint64].halted <- true;
-        $ret AgentGraphError::Ok;
-    }
-
-    $mtd: waiting_for_approval() -> bool {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.vertices.len()) {
-            $var: GraphVertex x <- $cslf.vertices[i];
-            $if (!x.halted && x.needs_approval && !x.approved) { $ret true; }
-            i <- i + 1;
-        }
-        $ret false;
-    }
-
-    # Ends the superstep. The run completes when every vertex has halted and no message is under way.
-    $mtd: barrier() -> AgentGraphError {
-        $if ($cslf.state != PregelState::Superstep) { $ret AgentGraphError::NotRunning; }
-        $if ($cslf.superstep >= $cslf.max_steps) { $ret AgentGraphError::MaxSuperstepsExceeded; }
-        $cslf.inbox <- $cslf.outbox;
-        $cslf.outbox <- [];
-        $var: uint64 i <- 0;
-        $while (i < $cslf.inbox.len()) {
-            $var: uint64 t <- $cslf.inbox[i].to as uint64;
-            $cslf.vertices[t].halted <- false;
-            $cslf.vertices[t].approved <- false;
-            i <- i + 1;
-        }
-        $cslf.superstep <- $cslf.superstep + 1;
-        $cslf.save();
-        $var: bool active <- false;
-        i <- 0;
-        $while (i < $cslf.vertices.len()) {
-            $if (!$cslf.vertices[i].halted) { active <- true; }
-            i <- i + 1;
-        }
-        $if (!active) { $cslf.state <- PregelState::Completed; $ret AgentGraphError::Ok; }
-        $if ($cslf.waiting_for_approval()) { $cslf.state <- PregelState::HitlInterrupt; $ret AgentGraphError::HitlPaused; }
-        $ret AgentGraphError::Ok;
-    }
-
-    $mtd: approve(v: uint32) -> AgentGraphError {
-        $if ($cslf.state != PregelState::HitlInterrupt) { $ret AgentGraphError::NotRunning; }
-        $if ((v as uint64) >= $cslf.vertices.len()) { $ret AgentGraphError::UnknownVertex; }
-        $cslf.vertices[v as uint64].approved <- true;
-        $if (!$cslf.waiting_for_approval()) { $cslf.state <- PregelState::Superstep; }
-        $ret AgentGraphError::Ok;
-    }
-
-    # Returns to the start of an earlier superstep and forgets the later checkpoints.
-    $mtd: restore(superstep: uint64) -> AgentGraphError {
-        $if (superstep >= $cslf.checkpoints.len()) { $ret AgentGraphError::CheckpointMissing; }
-        $while ($cslf.checkpoints.len() > superstep + 1) { $cslf.checkpoints.pop(); }
-        $var: PregelCheckpoint c <- $cslf.checkpoints[superstep];
-        $cslf.superstep <- c.superstep;
-        $cslf.vertices <- [];
-        $var: uint64 i <- 0;
-        $while (i < c.vertices.len()) { $cslf.vertices.push(c.vertices[i]); i <- i + 1; }
-        $cslf.inbox <- [];
-        i <- 0;
-        $while (i < c.inbox.len()) { $cslf.inbox.push(c.inbox[i]); i <- i + 1; }
-        $cslf.outbox <- [];
-        $cslf.state <- PregelState::Superstep;
-        $if ($cslf.waiting_for_approval()) { $cslf.state <- PregelState::HitlInterrupt; }
-        $ret AgentGraphError::Ok;
-    }
+    r.checkpoints[c].message_count <- r.inbox_count;
 }
 
-$export: $all;
+$fn: pregel_init(r: &mut PregelRun, vertices: uint64, max_steps: uint64) -> AgentGraphError {
+    r.state <- PregelState::Completed;
+    r.superstep <- 0;
+    r.max_steps <- max_steps;
+    r.vertex_count <- 0;
+    r.inbox_count <- 0;
+    r.outbox_count <- 0;
+    $var: uint64 i <- 0;
+    $while (i < PREGEL_CHECKPOINT_CAPACITY) { r.checkpoints[i].used <- false; i <- i + 1; }
+    $if (vertices > PREGEL_VERTEX_CAPACITY) { $ret AgentGraphError::CapacityReached; }
+    i <- 0;
+    $while (i < vertices) {
+        r.vertices[i].value <- 0;
+        r.vertices[i].halted <- false;
+        r.vertices[i].needs_approval <- false;
+        r.vertices[i].approved <- false;
+        i <- i + 1;
+    }
+    r.vertex_count <- vertices;
+    r.state <- PregelState::Superstep;
+    pregel_save(r);
+    $ret AgentGraphError::Ok;
+}
+
+$fn: pregel_require_approval(r: &mut PregelRun, v: uint32) -> AgentGraphError {
+    $if ((v as uint64) >= r.vertex_count) { $ret AgentGraphError::UnknownVertex; }
+    r.vertices[v as uint64].needs_approval <- true;
+    $ret AgentGraphError::Ok;
+}
+
+# True when the vertex has work in the current superstep.
+$fn: pregel_runnable(r: &PregelRun, v: uint32) -> bool {
+    $var: uint64 at <- v as uint64;
+    $if (r.state != PregelState::Superstep || at >= r.vertex_count) { $ret false; }
+    $ret !r.vertices[at].halted && (!r.vertices[at].needs_approval || r.vertices[at].approved);
+}
+
+# The messages of vertex v in order of arrival: cursor starts at 0 and false ends the list.
+$fn: pregel_next_message(r: &PregelRun, v: uint32, cursor: &mut uint64, from: &mut uint32, value: &mut int64) -> bool {
+    $var: uint64 i <- *cursor;
+    $while (i < r.inbox_count) {
+        $if (r.inbox[i].to == v) {
+            *from <- r.inbox[i].from;
+            *value <- r.inbox[i].value;
+            *cursor <- i + 1;
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    *cursor <- i;
+    $ret false;
+}
+
+$fn: pregel_set_value(r: &mut PregelRun, v: uint32, value: int64) -> AgentGraphError {
+    $if (!pregel_runnable(r, v)) { $ret AgentGraphError::NotRunning; }
+    r.vertices[v as uint64].value <- value;
+    $ret AgentGraphError::Ok;
+}
+
+$fn: pregel_send(r: &mut PregelRun, from: uint32, to: uint32, value: int64) -> AgentGraphError {
+    $if (!pregel_runnable(r, from)) { $ret AgentGraphError::NotRunning; }
+    $if ((to as uint64) >= r.vertex_count) { $ret AgentGraphError::UnknownVertex; }
+    $var: uint64 at <- r.outbox_count;
+    $if (at >= PREGEL_MESSAGE_CAPACITY) { $ret AgentGraphError::CapacityReached; }
+    r.outbox[at].from <- from;
+    r.outbox[at].to <- to;
+    r.outbox[at].value <- value;
+    r.outbox_count <- at + 1;
+    $ret AgentGraphError::Ok;
+}
+
+$fn: pregel_vote_halt(r: &mut PregelRun, v: uint32) -> AgentGraphError {
+    $if (!pregel_runnable(r, v)) { $ret AgentGraphError::NotRunning; }
+    r.vertices[v as uint64].halted <- true;
+    $ret AgentGraphError::Ok;
+}
+
+$fn: pregel_waiting_for_approval(r: &PregelRun) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < r.vertex_count) {
+        $if (!r.vertices[i].halted && r.vertices[i].needs_approval && !r.vertices[i].approved) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# Ends the superstep. The run completes when every vertex has halted and no message is under way.
+$fn: pregel_barrier(r: &mut PregelRun) -> AgentGraphError {
+    $if (r.state != PregelState::Superstep) { $ret AgentGraphError::NotRunning; }
+    $if (r.superstep >= r.max_steps) { $ret AgentGraphError::MaxSuperstepsExceeded; }
+    $var: uint64 i <- 0;
+    $while (i < r.outbox_count) {
+        r.inbox[i].from <- r.outbox[i].from;
+        r.inbox[i].to <- r.outbox[i].to;
+        r.inbox[i].value <- r.outbox[i].value;
+        $var: uint64 t <- r.outbox[i].to as uint64;
+        r.vertices[t].halted <- false;
+        r.vertices[t].approved <- false;
+        i <- i + 1;
+    }
+    r.inbox_count <- r.outbox_count;
+    r.outbox_count <- 0;
+    r.superstep <- r.superstep + 1;
+    pregel_save(r);
+    $var: bool active <- false;
+    i <- 0;
+    $while (i < r.vertex_count) {
+        $if (!r.vertices[i].halted) { active <- true; }
+        i <- i + 1;
+    }
+    $if (!active) { r.state <- PregelState::Completed; $ret AgentGraphError::Ok; }
+    $if (pregel_waiting_for_approval(r)) { r.state <- PregelState::HitlInterrupt; $ret AgentGraphError::HitlPaused; }
+    $ret AgentGraphError::Ok;
+}
+
+$fn: pregel_approve(r: &mut PregelRun, v: uint32) -> AgentGraphError {
+    $if (r.state != PregelState::HitlInterrupt) { $ret AgentGraphError::NotRunning; }
+    $if ((v as uint64) >= r.vertex_count) { $ret AgentGraphError::UnknownVertex; }
+    r.vertices[v as uint64].approved <- true;
+    $if (!pregel_waiting_for_approval(r)) { r.state <- PregelState::Superstep; }
+    $ret AgentGraphError::Ok;
+}
+
+# Returns to the start of an earlier superstep whose checkpoint is still held; the later ones are forgotten.
+$fn: pregel_restore(r: &mut PregelRun, superstep: uint64) -> AgentGraphError {
+    $var: uint64 c <- superstep % PREGEL_CHECKPOINT_CAPACITY;
+    $if (superstep > r.superstep || !r.checkpoints[c].used || r.checkpoints[c].superstep != superstep) {
+        $ret AgentGraphError::CheckpointMissing;
+    }
+    r.superstep <- superstep;
+    $var: uint64 i <- 0;
+    $while (i < r.vertex_count) {
+        r.vertices[i].value <- r.checkpoints[c].vertices[i].value;
+        r.vertices[i].halted <- r.checkpoints[c].vertices[i].halted;
+        r.vertices[i].needs_approval <- r.checkpoints[c].vertices[i].needs_approval;
+        r.vertices[i].approved <- r.checkpoints[c].vertices[i].approved;
+        i <- i + 1;
+    }
+    r.inbox_count <- r.checkpoints[c].message_count;
+    i <- 0;
+    $while (i < r.inbox_count) {
+        r.inbox[i].from <- r.checkpoints[c].inbox[i].from;
+        r.inbox[i].to <- r.checkpoints[c].inbox[i].to;
+        r.inbox[i].value <- r.checkpoints[c].inbox[i].value;
+        i <- i + 1;
+    }
+    r.outbox_count <- 0;
+    r.state <- PregelState::Superstep;
+    $if (pregel_waiting_for_approval(r)) { r.state <- PregelState::HitlInterrupt; }
+    $ret AgentGraphError::Ok;
+}

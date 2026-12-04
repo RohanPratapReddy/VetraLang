@@ -2,7 +2,10 @@ $lang: 6;
 # ============================================================================
 # engines/agent_graph/rank_fusion
 # ============================================================================
-# Reciprocal rank fusion of two or more rankings.
+# Reciprocal rank fusion of two or more rankings, over at most RRF_ITEM_CAPACITY distinct items. Needs floating point:
+# mvc builds it with --float=scalar.
+
+$const: uint64 RRF_ITEM_CAPACITY <- 256;
 
 $fn: rrf_score(rank_bm25: uint64, rank_dense: uint64, k_const: float64) -> float64 {
     $ret (1.0 / (k_const + (rank_bm25 as float64))) + (1.0 / (k_const + (rank_dense as float64)));
@@ -13,35 +16,45 @@ $struct: RankedItem {
     float64 score;
 }
 
-# Each ranking lists item ids best first; rank positions start at 1. Result: descending score, ties by id.
-$fn: rrf_fuse(rankings: &$list[$list[uint64]], k_const: float64) -> $list[RankedItem] {
-    $var: $list[RankedItem] out <- [];
-    $var: uint64 r <- 0;
-    $while (r < rankings.len()) {
-        $var: uint64 p <- 0;
-        $while (p < rankings[r].len()) {
-            $var: uint64 id <- rankings[r][p];
-            $var: float64 add <- 1.0 / (k_const + ((p + 1) as float64));
-            $var: uint64 i <- 0;
-            $while (i < out.len() && out[i].id != id) { i <- i + 1; }
-            $if (i == out.len()) { out.push(RankedItem { id: id, score: add }); }
-            $else { out[i].score <- out[i].score + add; }
-            p <- p + 1;
-        }
-        r <- r + 1;
-    }
-    $var: uint64 a <- 1;
-    $while (a < out.len()) {
-        $var: RankedItem key <- out[a];
-        $var: uint64 b <- a;
-        $while (b > 0 && (out[b - 1].score < key.score || (out[b - 1].score == key.score && out[b - 1].id > key.id))) {
-            out[b] <- out[b - 1];
-            b <- b - 1;
-        }
-        out[b] <- key;
-        a <- a + 1;
-    }
-    $ret out;
+$struct: RankFusion {
+    uint64             count;
+    Arr[RankedItem:256] items;
 }
 
-$export: $all;
+$fn: rrf_init(f: &mut RankFusion) -> void { f.count <- 0; }
+
+# Adds the item that one ranking lists at position (best first, from 1). False when a further item does not fit.
+$fn: rrf_add(f: &mut RankFusion, id: uint64, position: uint64, k_const: float64) -> bool {
+    $var: float64 add <- 1.0 / (k_const + (position as float64));
+    $var: uint64 i <- 0;
+    $while (i < f.count && f.items[i].id != id) { i <- i + 1; }
+    $if (i < f.count) { f.items[i].score <- f.items[i].score + add; $ret true; }
+    $if (i >= RRF_ITEM_CAPACITY) { $ret false; }
+    f.items[i].id <- id;
+    f.items[i].score <- add;
+    f.count <- i + 1;
+    $ret true;
+}
+
+# Descending score, ties by id.
+$fn: rrf_sort(f: &mut RankFusion) -> void {
+    $var: uint64 a <- 1;
+    $while (a < f.count) {
+        $var: uint64 id <- f.items[a].id;
+        $var: float64 score <- f.items[a].score;
+        $var: uint64 b <- a;
+        $var: bool moving <- true;
+        $while (moving && b > 0) {
+            $if (f.items[b - 1].score < score || (f.items[b - 1].score == score && f.items[b - 1].id > id)) {
+                f.items[b].id <- f.items[b - 1].id;
+                f.items[b].score <- f.items[b - 1].score;
+                b <- b - 1;
+            } $else {
+                moving <- false;
+            }
+        }
+        f.items[b].id <- id;
+        f.items[b].score <- score;
+        a <- a + 1;
+    }
+}

@@ -2,7 +2,8 @@ $lang: 6;
 # ============================================================================
 # engines/agent_graph/types
 # ============================================================================
-# Error band E14700..E14799
+# Error band E14700..E14799. Fixed capacities: PREGEL_VERTEX_CAPACITY vertices, PREGEL_MESSAGE_CAPACITY messages in one
+# superstep and the checkpoints of the last PREGEL_CHECKPOINT_CAPACITY superstep starts.
 
 $enum: AgentGraphError : uint16 {
     Ok <- 0,
@@ -10,7 +11,8 @@ $enum: AgentGraphError : uint16 {
     CheckpointMissing <- 14701,
     HitlPaused <- 14702,
     UnknownVertex <- 14703,
-    NotRunning <- 14704
+    NotRunning <- 14704,
+    CapacityReached <- 14705
 }
 
 $enum: PregelState : uint8 {
@@ -18,6 +20,10 @@ $enum: PregelState : uint8 {
     HitlInterrupt <- 1,
     Completed <- 2
 }
+
+$const: uint64 PREGEL_VERTEX_CAPACITY <- 64;
+$const: uint64 PREGEL_MESSAGE_CAPACITY <- 256;
+$const: uint64 PREGEL_CHECKPOINT_CAPACITY <- 16;
 
 $struct: GraphMessage {
     uint32 from;
@@ -33,9 +39,9 @@ $struct: GraphVertex {
 }
 
 $struct: PregelCheckpoint {
-    uint64              superstep;
-    $list[GraphVertex]  vertices;
-    $list[GraphMessage] inbox;
+    bool                 used;
+    uint64               superstep;
+    uint64               message_count;
+    Arr[GraphVertex:64]  vertices;
+    Arr[GraphMessage:256] inbox;
 }
-
-$export: $all;

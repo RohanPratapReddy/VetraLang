@@ -2,6 +2,7 @@ $lang: 6;
 # ============================================================================
 # engines/agent_orch/types
 # ============================================================================
+# Fixed capacities: a plan of REWOO_TASK_CAPACITY tasks with REWOO_DEPENDENCY_CAPACITY dependencies each.
 
 $enum: HybridOrchState : uint8 {
     Init <- 0,
@@ -35,14 +36,17 @@ $enum: OrchError : uint16 {
     NotReady <- 4,
     InvalidEvent <- 5,
     CapabilityDenied <- 6,
-    StepBudgetSpent <- 7
+    StepBudgetSpent <- 7,
+    CapacityReached <- 8
 }
+
+$const: uint64 REWOO_TASK_CAPACITY <- 128;
+$const: uint64 REWOO_DEPENDENCY_CAPACITY <- 16;
 
 $struct: RewooTask {
-    uint32        task_id;
-    $list[uint32] deps;       # task ids
-    uint32        wave;
-    TaskStatus    status;
+    uint32         task_id;
+    uint32         wave;
+    TaskStatus     status;
+    uint64         dependency_count;
+    Arr[uint32:16] deps;       # task ids
 }
-
-$export: $all;

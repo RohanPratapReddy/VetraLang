@@ -8,126 +8,141 @@ $lang: 6;
 $import: ./types;
 
 $struct: RewooPlan {
-    $list[RewooTask] tasks;
+    uint64            count;
+    Arr[RewooTask:128] tasks;
 }
 
-$impl: RewooPlan {
-    $fn: new() -> RewooPlan { $ret RewooPlan { tasks: [] }; }
+$fn: rewoo_init(p: &mut RewooPlan) -> void { p.count <- 0; }
 
-    $mtd: index_of(id: uint32) -> uint64 {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.tasks.len()) {
-            $if ($cslf.tasks[i].task_id == id) { $ret i; }
-            i <- i + 1;
-        }
-        $ret $cslf.tasks.len();
+# count when no task has this id
+$fn: rewoo_index(p: &RewooPlan, id: uint32) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $if (p.tasks[i].task_id == id) { $ret i; }
+        i <- i + 1;
     }
+    $ret p.count;
+}
 
-    $mtd: add(id: uint32, deps: $list[uint32]) -> OrchError {
-        $if ($cslf.index_of(id) < $cslf.tasks.len()) { $ret OrchError::DuplicateTask; }
-        $cslf.tasks.push(RewooTask { task_id: id, deps: deps, wave: 0, status: TaskStatus::Waiting });
-        $ret OrchError::Ok;
-    }
+$fn: rewoo_add(p: &mut RewooPlan, id: uint32) -> OrchError {
+    $if (rewoo_index(p, id) < p.count) { $ret OrchError::DuplicateTask; }
+    $if (p.count >= REWOO_TASK_CAPACITY) { $ret OrchError::CapacityReached; }
+    $var: uint64 at <- p.count;
+    p.tasks[at].task_id <- id;
+    p.tasks[at].wave <- 0;
+    p.tasks[at].status <- TaskStatus::Waiting;
+    p.tasks[at].dependency_count <- 0;
+    p.count <- at + 1;
+    $ret OrchError::Ok;
+}
 
-    # Assigns every task the wave after the latest of its dependencies, in any declaration order, and returns the
-    # number of waves.
-    $mtd: assign_waves() -> Result[uint32, OrchError] {
-        $var: $list[bool] placed <- [];
-        $var: uint64 i <- 0;
-        $while (i < $cslf.tasks.len()) {
-            $var: uint64 d <- 0;
-            $while (d < $cslf.tasks[i].deps.len()) {
-                $if ($cslf.index_of($cslf.tasks[i].deps[d]) == $cslf.tasks.len()) { $ret Result[uint32, OrchError]::Err(OrchError::UnknownDependency); }
-                d <- d + 1;
-            }
-            placed.push(false);
-            i <- i + 1;
-        }
-        $var: uint64 done <- 0;
-        $var: uint32 waves <- 0;
-        $while (done < $cslf.tasks.len()) {
-            # the tasks whose dependencies were all placed in earlier waves
-            $var: $list[uint64] now <- [];
-            i <- 0;
-            $while (i < $cslf.tasks.len()) {
-                $if (!placed[i]) {
-                    $var: bool free <- true;
-                    $var: uint64 d <- 0;
-                    $while (d < $cslf.tasks[i].deps.len()) {
-                        $if (!placed[$cslf.index_of($cslf.tasks[i].deps[d])]) { free <- false; }
-                        d <- d + 1;
-                    }
-                    $if (free) { now.push(i); }
-                }
-                i <- i + 1;
-            }
-            $if (now.len() == 0) { $ret Result[uint32, OrchError]::Err(OrchError::DependencyCycle); }
-            i <- 0;
-            $while (i < now.len()) { placed[now[i]] <- true; $cslf.tasks[now[i]].wave <- waves; i <- i + 1; }
-            done <- done + now.len();
-            waves <- waves + 1;
-        }
-        $ret Result[uint32, OrchError]::Ok(waves);
-    }
+# Makes task id wait for task on; the other task may be declared later.
+$fn: rewoo_depend(p: &mut RewooPlan, id: uint32, on: uint32) -> OrchError {
+    $var: uint64 at <- rewoo_index(p, id);
+    $if (at == p.count) { $ret OrchError::UnknownDependency; }
+    $var: uint64 d <- p.tasks[at].dependency_count;
+    $if (d >= REWOO_DEPENDENCY_CAPACITY) { $ret OrchError::CapacityReached; }
+    p.tasks[at].deps[d] <- on;
+    p.tasks[at].dependency_count <- d + 1;
+    $ret OrchError::Ok;
+}
 
-    $mtd: is_ready(at: uint64) -> bool {
-        $if ($cslf.tasks[at].status != TaskStatus::Waiting) { $ret false; }
+# Assigns every task the wave after the latest of its dependencies, in any declaration order; waves receives the number
+# of waves.
+$fn: rewoo_assign_waves(p: &mut RewooPlan, waves: &mut uint32) -> OrchError {
+    $var: Arr[uint32:128] placed;     # 0: not placed, else the wave plus one
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
         $var: uint64 d <- 0;
-        $while (d < $cslf.tasks[at].deps.len()) {
-            $var: uint64 j <- $cslf.index_of($cslf.tasks[at].deps[d]);
-            $if (j == $cslf.tasks.len() || $cslf.tasks[j].status != TaskStatus::Succeeded) { $ret false; }
+        $while (d < p.tasks[i].dependency_count) {
+            $if (rewoo_index(p, p.tasks[i].deps[d]) == p.count) { $ret OrchError::UnknownDependency; }
             d <- d + 1;
         }
-        $ret true;
+        placed[i] <- 0;
+        i <- i + 1;
     }
-
-    # Ids of the tasks that can run now, all of which may run in parallel.
-    $mtd: ready() -> $list[uint32] {
-        $var: $list[uint32] out <- [];
-        $var: uint64 i <- 0;
-        $while (i < $cslf.tasks.len()) {
-            $if ($cslf.is_ready(i)) { out.push($cslf.tasks[i].task_id); }
-            i <- i + 1;
-        }
-        $ret out;
-    }
-
-    # Records the outcome of a ready task; a failure skips everything that depends on it.
-    $mtd: report(id: uint32, succeeded: bool) -> OrchError {
-        $var: uint64 at <- $cslf.index_of(id);
-        $if (at == $cslf.tasks.len() || !$cslf.is_ready(at)) { $ret OrchError::NotReady; }
-        $if (succeeded) { $cslf.tasks[at].status <- TaskStatus::Succeeded; $ret OrchError::Ok; }
-        $cslf.tasks[at].status <- TaskStatus::Failed;
-        $var: bool changed <- true;
-        $while (changed) {
-            changed <- false;
-            $var: uint64 i <- 0;
-            $while (i < $cslf.tasks.len()) {
-                $if ($cslf.tasks[i].status == TaskStatus::Waiting) {
-                    $var: uint64 d <- 0;
-                    $while (d < $cslf.tasks[i].deps.len()) {
-                        $var: uint64 j <- $cslf.index_of($cslf.tasks[i].deps[d]);
-                        $if (j < $cslf.tasks.len() && ($cslf.tasks[j].status == TaskStatus::Failed || $cslf.tasks[j].status == TaskStatus::Skipped)) {
-                            $cslf.tasks[i].status <- TaskStatus::Skipped;
-                            changed <- true;
-                        }
-                        d <- d + 1;
-                    }
+    $var: uint64 done <- 0;
+    $var: uint32 wave <- 0;
+    $while (done < p.count) {
+        # the tasks whose dependencies were all placed in earlier waves
+        $var: uint64 found <- 0;
+        i <- 0;
+        $while (i < p.count) {
+            $if (placed[i] == 0) {
+                $var: bool free <- true;
+                $var: uint64 d <- 0;
+                $while (d < p.tasks[i].dependency_count) {
+                    $var: uint64 j <- rewoo_index(p, p.tasks[i].deps[d]);
+                    $if (placed[j] == 0 || placed[j] > wave) { free <- false; }
+                    d <- d + 1;
                 }
-                i <- i + 1;
+                $if (free) {
+                    placed[i] <- wave + 1;
+                    p.tasks[i].wave <- wave;
+                    found <- found + 1;
+                }
             }
-        }
-        $ret OrchError::Ok;
-    }
-
-    $mtd: finished() -> bool {
-        $var: uint64 i <- 0;
-        $while (i < $cslf.tasks.len()) {
-            $if ($cslf.tasks[i].status == TaskStatus::Waiting) { $ret false; }
             i <- i + 1;
         }
-        $ret true;
+        $if (found == 0) { $ret OrchError::DependencyCycle; }
+        done <- done + found;
+        wave <- wave + 1;
     }
+    *waves <- wave;
+    $ret OrchError::Ok;
+}
+
+# True when the task waits and every dependency has succeeded; tasks that are ready together may run in parallel.
+$fn: rewoo_is_ready(p: &RewooPlan, at: uint64) -> bool {
+    $if (at >= p.count || p.tasks[at].status != TaskStatus::Waiting) { $ret false; }
+    $var: uint64 d <- 0;
+    $while (d < p.tasks[at].dependency_count) {
+        $var: uint64 j <- rewoo_index(p, p.tasks[at].deps[d]);
+        $if (j == p.count || p.tasks[j].status != TaskStatus::Succeeded) { $ret false; }
+        d <- d + 1;
+    }
+    $ret true;
+}
+
+# True when a dependency of the task has failed or was skipped.
+$fn: rewoo_is_doomed(p: &RewooPlan, at: uint64) -> bool {
+    $var: uint64 d <- 0;
+    $while (d < p.tasks[at].dependency_count) {
+        $var: uint64 j <- rewoo_index(p, p.tasks[at].deps[d]);
+        $if (j < p.count && (p.tasks[j].status == TaskStatus::Failed || p.tasks[j].status == TaskStatus::Skipped)) { $ret true; }
+        d <- d + 1;
+    }
+    $ret false;
+}
+
+# Records the outcome of a ready task; a failure skips everything that depends on it.
+$fn: rewoo_report(p: &mut RewooPlan, id: uint32, succeeded: bool) -> OrchError {
+    $var: uint64 at <- rewoo_index(p, id);
+    $if (!rewoo_is_ready(p, at)) { $ret OrchError::NotReady; }
+    $if (succeeded) { p.tasks[at].status <- TaskStatus::Succeeded; $ret OrchError::Ok; }
+    p.tasks[at].status <- TaskStatus::Failed;
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: uint64 i <- 0;
+        $while (i < p.count) {
+            $if (p.tasks[i].status == TaskStatus::Waiting && rewoo_is_doomed(p, i)) {
+                p.tasks[i].status <- TaskStatus::Skipped;
+                changed <- true;
+            }
+            i <- i + 1;
+        }
+    }
+    $ret OrchError::Ok;
+}
+
+$fn: rewoo_finished(p: &RewooPlan) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $if (p.tasks[i].status == TaskStatus::Waiting) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
 }
 
 # A policy check only: it grants or refuses a step; it does not confine code.
@@ -136,19 +151,18 @@ $struct: CodeActGuard {
     uint64 steps_left;
 }
 
-$impl: CodeActGuard {
-    $fn: new(caps: uint64, max_steps: uint64) -> CodeActGuard {
-        $ret CodeActGuard { allowed_caps_mask: caps, steps_left: max_steps };
-    }
+$fn: codeact_init(g: &mut CodeActGuard, caps: uint64, max_steps: uint64) -> void {
+    g.allowed_caps_mask <- caps;
+    g.steps_left <- max_steps;
+}
 
-    $mtd: check_cap(cap_bits: uint64) -> bool { $ret ($cslf.allowed_caps_mask & cap_bits) == cap_bits; }
+$fn: codeact_check(g: &CodeActGuard, cap_bits: uint64) -> bool { $ret (g.allowed_caps_mask & cap_bits) == cap_bits; }
 
-    $mtd: admit_step(cap_bits: uint64) -> OrchError {
-        $if (!$cslf.check_cap(cap_bits)) { $ret OrchError::CapabilityDenied; }
-        $if ($cslf.steps_left == 0) { $ret OrchError::StepBudgetSpent; }
-        $cslf.steps_left <- $cslf.steps_left - 1;
-        $ret OrchError::Ok;
-    }
+$fn: codeact_admit_step(g: &mut CodeActGuard, cap_bits: uint64) -> OrchError {
+    $if ((g.allowed_caps_mask & cap_bits) != cap_bits) { $ret OrchError::CapabilityDenied; }
+    $if (g.steps_left == 0) { $ret OrchError::StepBudgetSpent; }
+    g.steps_left <- g.steps_left - 1;
+    $ret OrchError::Ok;
 }
 
 $struct: HybridSkeletonBrainOrchestratorFSM {
@@ -156,28 +170,25 @@ $struct: HybridSkeletonBrainOrchestratorFSM {
     uint64          llm_calls;       # calls the caller has reported
 }
 
-$impl: HybridSkeletonBrainOrchestratorFSM {
-    $fn: new() -> HybridSkeletonBrainOrchestratorFSM {
-        $ret HybridSkeletonBrainOrchestratorFSM { state: HybridOrchState::Init, llm_calls: 0 };
-    }
-
-    $mtd: note_model_call() -> void { $cslf.llm_calls <- $cslf.llm_calls + 1; }
-
-    # WavesFinished is accepted only for a plan whose tasks all have an outcome.
-    $mtd: fire(ev: OrchEvent, plan: &RewooPlan) -> OrchError {
-        $var: HybridOrchState s <- $cslf.state;
-        $if (s == HybridOrchState::Done || s == HybridOrchState::Failed) { $ret OrchError::InvalidEvent; }
-        $if (ev == OrchEvent::Abort) { $cslf.state <- HybridOrchState::Failed; $ret OrchError::Ok; }
-        $if (s == HybridOrchState::Init && ev == OrchEvent::Start) { $cslf.state <- HybridOrchState::Planning; $ret OrchError::Ok; }
-        $if (s == HybridOrchState::Planning && ev == OrchEvent::PlanAccepted) { $cslf.state <- HybridOrchState::WaveExecuting; $ret OrchError::Ok; }
-        $if (s == HybridOrchState::WaveExecuting && ev == OrchEvent::WavesFinished) {
-            $if (!plan.finished()) { $ret OrchError::NotReady; }
-            $cslf.state <- HybridOrchState::Synthesizing;
-            $ret OrchError::Ok;
-        }
-        $if (s == HybridOrchState::Synthesizing && ev == OrchEvent::AnswerReady) { $cslf.state <- HybridOrchState::Done; $ret OrchError::Ok; }
-        $ret OrchError::InvalidEvent;
-    }
+$fn: orch_init(m: &mut HybridSkeletonBrainOrchestratorFSM) -> void {
+    m.state <- HybridOrchState::Init;
+    m.llm_calls <- 0;
 }
 
-$export: $all;
+$fn: orch_note_model_call(m: &mut HybridSkeletonBrainOrchestratorFSM) -> void { m.llm_calls <- m.llm_calls + 1; }
+
+# WavesFinished is accepted only for a plan whose tasks all have an outcome.
+$fn: orch_fire(m: &mut HybridSkeletonBrainOrchestratorFSM, ev: OrchEvent, plan: &RewooPlan) -> OrchError {
+    $var: HybridOrchState s <- m.state;
+    $if (s == HybridOrchState::Done || s == HybridOrchState::Failed) { $ret OrchError::InvalidEvent; }
+    $if (ev == OrchEvent::Abort) { m.state <- HybridOrchState::Failed; $ret OrchError::Ok; }
+    $if (s == HybridOrchState::Init && ev == OrchEvent::Start) { m.state <- HybridOrchState::Planning; $ret OrchError::Ok; }
+    $if (s == HybridOrchState::Planning && ev == OrchEvent::PlanAccepted) { m.state <- HybridOrchState::WaveExecuting; $ret OrchError::Ok; }
+    $if (s == HybridOrchState::WaveExecuting && ev == OrchEvent::WavesFinished) {
+        $if (!rewoo_finished(plan)) { $ret OrchError::NotReady; }
+        m.state <- HybridOrchState::Synthesizing;
+        $ret OrchError::Ok;
+    }
+    $if (s == HybridOrchState::Synthesizing && ev == OrchEvent::AnswerReady) { m.state <- HybridOrchState::Done; $ret OrchError::Ok; }
+    $ret OrchError::InvalidEvent;
+}
