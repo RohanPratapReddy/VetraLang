@@ -46,7 +46,7 @@ $fn:"nskv_tick"(&NsKv kv, uint64 now) { $if (now > kv.now) { kv.now <- now; } $r
 $fn:"nskv_find"(&NsKv kv, &[uint8] key) -> int64 {
     $var: uint64 i <- 0;
     $while (i < kv.n) {
-        $if (nskv_alive(kv, i) && kv.arena[kv.ents[i].koff:kv.ents[i].koff + kv.ents[i].klen] == key) { $ret i as int64; }
+        $if (nskv_alive(kv, i) && dbs_eq(kv.arena[kv.ents[i].koff:kv.ents[i].koff + kv.ents[i].klen], key)) { $ret i as int64; }
         i += 1;
     }
     $ret -1;
@@ -163,14 +163,14 @@ $fn:"nskv_ttl"(&NsKv kv, &[uint8] key) -> int64 {
 $fn:"nskv_lock"(&NsKv kv, &[uint8] name, &[uint8] token, uint64 ttl) -> int64 {
     $var: uint64 found <- 0;
     $var: &[uint8] cur <- nskv_get(kv, name, &found);
-    $if (found == 1) { $if (cur == token) { $ret nskv_set(kv, name, token, ttl); } $ret ERR_NOSQL_LOCK_NOT_OWNED; }
+    $if (found == 1) { $if (dbs_eq(cur, token)) { $ret nskv_set(kv, name, token, ttl); } $ret ERR_NOSQL_LOCK_NOT_OWNED; }
     $ret nskv_set(kv, name, token, ttl);
 }
 
 $fn:"nskv_unlock"(&NsKv kv, &[uint8] name, &[uint8] token) -> int64 {
     $var: uint64 found <- 0;
     $var: &[uint8] cur <- nskv_get(kv, name, &found);
-    $if (found == 0 || cur != token) { $ret ERR_NOSQL_LOCK_NOT_OWNED; }
+    $if (found == 0 || !dbs_eq(cur, token)) { $ret ERR_NOSQL_LOCK_NOT_OWNED; }
     nskv_del(kv, name);
     $ret 0;
 }

@@ -1,10 +1,10 @@
 $lang: 6;
 # errors.vtra : error constants of the db family and the SQLSTATE map (doc sections 5B and 8.4).
 #   DbErrorKind band 8030 .. 8049 (ERR_DB_*); PEP 249 classes 8001 .. 8010 (DB_ERR_*)
-#   db_error_name(uint64 kind) -> &[uint8]        the constant's name, empty for an unknown code
+#   db_error_name(int64 kind) -> &[uint8]         the constant's name, empty for an unknown code
 #   db_sqlstate_class(&[uint8] state) -> uint64   the PEP 249 class code (DB_ERR_*) of a five character SQLSTATE; 0 for success classes
 #   db_sqlstate_kind(&[uint8] state) -> uint64    the DbErrorKind of a SQLSTATE (specific states first, then the class); 0 for success
-#   db_error_retryable(uint64 kind) -> bool       serialization failure, deadlock, pool timeout, operational drop
+#   db_error_retryable(int64 kind) -> bool        serialization failure, deadlock, pool timeout, operational drop
 
 $const: uint64 DB_ERR_ERROR <- 8001;
 $const: uint64 DB_ERR_WARNING <- 8002;
@@ -17,26 +17,27 @@ $const: uint64 DB_ERR_INTERNAL <- 8008;
 $const: uint64 DB_ERR_PROGRAMMING <- 8009;
 $const: uint64 DB_ERR_NOT_SUPPORTED <- 8010;
 
-$const: uint64 ERR_DB_CONNECTION_FAILED <- 8030;
-$const: uint64 ERR_DB_OPERATIONAL <- 8031;
-$const: uint64 ERR_DB_INTEGRITY <- 8032;
-$const: uint64 ERR_DB_DATA <- 8033;
-$const: uint64 ERR_DB_PROGRAMMING <- 8034;
-$const: uint64 ERR_DB_POOL_TIMEOUT <- 8035;
-$const: uint64 ERR_DB_SERIALIZATION_FAILURE <- 8036;
-$const: uint64 ERR_DB_DEADLOCK_DETECTED <- 8037;
-$const: uint64 ERR_DB_QUERY_CANCELED <- 8038;
-$const: uint64 ERR_DB_TLS_REQUIRED <- 8039;
-$const: uint64 ERR_DB_PROTOCOL_VIOLATION <- 8040;
-$const: uint64 ERR_DB_CURSOR_CLOSED <- 8041;
-$const: uint64 ERR_DB_NOT_IN_TRANSACTION <- 8042;
-$const: uint64 ERR_DB_COPY_ABORTED <- 8043;
-$const: uint64 ERR_DB_TWO_STEP_COMMIT_FAILED <- 8044;
-$const: uint64 ERR_DB_DRIVER_UNAVAILABLE <- 8045;
-$const: uint64 ERR_DB_PIPELINE_ABORTED <- 8046;
-$const: uint64 ERR_DB_NOTIFY_OVERFLOW <- 8047;
+# the kinds are statuses (int64, returned as they are); the PEP 249 classes above are values (uint64)
+$const: int64 ERR_DB_CONNECTION_FAILED <- 8030;
+$const: int64 ERR_DB_OPERATIONAL <- 8031;
+$const: int64 ERR_DB_INTEGRITY <- 8032;
+$const: int64 ERR_DB_DATA <- 8033;
+$const: int64 ERR_DB_PROGRAMMING <- 8034;
+$const: int64 ERR_DB_POOL_TIMEOUT <- 8035;
+$const: int64 ERR_DB_SERIALIZATION_FAILURE <- 8036;
+$const: int64 ERR_DB_DEADLOCK_DETECTED <- 8037;
+$const: int64 ERR_DB_QUERY_CANCELED <- 8038;
+$const: int64 ERR_DB_TLS_REQUIRED <- 8039;
+$const: int64 ERR_DB_PROTOCOL_VIOLATION <- 8040;
+$const: int64 ERR_DB_CURSOR_CLOSED <- 8041;
+$const: int64 ERR_DB_NOT_IN_TRANSACTION <- 8042;
+$const: int64 ERR_DB_COPY_ABORTED <- 8043;
+$const: int64 ERR_DB_TWO_STEP_COMMIT_FAILED <- 8044;
+$const: int64 ERR_DB_DRIVER_UNAVAILABLE <- 8045;
+$const: int64 ERR_DB_PIPELINE_ABORTED <- 8046;
+$const: int64 ERR_DB_NOTIFY_OVERFLOW <- 8047;
 
-$fn:"db_error_name"(uint64 kind) -> &[uint8] {
+$fn:"db_error_name"(int64 kind) -> &[uint8] {
     $switch (kind) {
         $case 8030: { $ret "ERR_DB_CONNECTION_FAILED"; }
         $case 8031: { $ret "ERR_DB_OPERATIONAL"; }
@@ -82,7 +83,7 @@ $fn:"db_sqlstate_class"(&[uint8] st) -> uint64 {
     $ret DB_ERR_DATABASE;
 }
 
-$fn:"db_sqlstate_kind"(&[uint8] st) -> uint64 {
+$fn:"db_sqlstate_kind"(&[uint8] st) -> int64 {
     $var: uint64 cl <- 0;
     $if (st.len() != 5) { $ret ERR_DB_PROTOCOL_VIOLATION; }
     $if (st == "40001") { $ret ERR_DB_SERIALIZATION_FAILURE; }
@@ -102,6 +103,6 @@ $fn:"db_sqlstate_kind"(&[uint8] st) -> uint64 {
     $ret ERR_DB_OPERATIONAL;
 }
 
-$fn:"db_error_retryable"(uint64 kind) -> bool {
+$fn:"db_error_retryable"(int64 kind) -> bool {
     $ret kind == ERR_DB_SERIALIZATION_FAILURE || kind == ERR_DB_DEADLOCK_DETECTED || kind == ERR_DB_POOL_TIMEOUT || kind == ERR_DB_OPERATIONAL;
 }

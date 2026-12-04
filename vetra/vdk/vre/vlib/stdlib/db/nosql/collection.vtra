@@ -50,7 +50,7 @@ $fn:"ns_coll_init"(&NsColl c, &[uint8] arena, &[NsDoc] docs, &[SerNode] nodes, &
     $ret;
 }
 
-$fn:"ns_doc"(&NsColl c, uint64 i) -> &[uint8] { $ret c.arena[c.docs[i].off:c.docs[i].off + c.docs[i].len()]; }
+$fn:"ns_doc"(&NsColl c, uint64 i) -> &[uint8] { $ret c.arena[c.docs[i].off:c.docs[i].off + c.docs[i].len]; }
 $fn:"ns_live"(&NsColl c, uint64 i) -> bool { $ret i < c.ndocs && c.docs[i].live != 0; }
 
 # region 0 is the first half of the scratch, region 1 the second half
@@ -138,14 +138,14 @@ $fn:"ns_insert"(&NsColl c, &[uint8] json, &uint64 id) -> int64 {
         nb_str(&w, json[start:json.len()]);
     }
     $if (w.fail != 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
-    c.docs[c.ndocs].off <- c.apos; c.docs[c.ndocs].len() <- w.pos; c.docs[c.ndocs].live <- 1;
+    c.docs[c.ndocs].off <- c.apos; c.docs[c.ndocs].len <- w.pos; c.docs[c.ndocs].live <- 1;
     c.apos += w.pos; c.ndocs += 1; c.live += 1;
     $if (idn != 0 && nd.nodes[idn].kind == SER_INT && nd.nodes[idn].a >= c.next_id) { c.next_id <- nd.nodes[idn].a + 1; }
     $ret 0;
 }
 
 # next free document id counter is advanced when a numeric _id above it is inserted explicitly
-$fn:"ns_matches"(&NsColl c, &SerDoc qd, uint64 i, &uint64 err) -> bool {
+$fn:"ns_matches"(&NsColl c, &SerDoc qd, uint64 i, &int64 err) -> bool {
     $var: SerDoc dd;
     $var: NsQ m;
     $var: bool hit <- false;
@@ -159,7 +159,7 @@ $fn:"ns_matches"(&NsColl c, &SerDoc qd, uint64 i, &uint64 err) -> bool {
 $fn:"ns_find"(&NsColl c, &[uint8] query, &[uint64] out, &uint64 n) -> int64 {
     $var: SerDoc qd;
     $var: uint64 i <- 0;
-    $var: uint64 err <- 0;
+    $var: int64 err <- 0;
     *n <- 0;
     $if (ns_parse(c, &qd, 0, query) != 0 || qd.nodes[qd.root].kind != SER_MAP) { $ret ERR_NOSQL_INVALID_QUERY; }
     $while (i < c.ndocs) {
@@ -167,7 +167,7 @@ $fn:"ns_find"(&NsColl c, &[uint8] query, &[uint64] out, &uint64 n) -> int64 {
             $if (*n >= out.len()) { $ret ERR_NOSQL_INVALID_QUERY; }
             out[*n] <- i; *n += 1;
         }
-        $if (err != 0) { $ret err as int64; }
+        $if (err != 0) { $ret err; }
         i += 1;
     }
     $ret 0;
@@ -176,12 +176,12 @@ $fn:"ns_find"(&NsColl c, &[uint8] query, &[uint64] out, &uint64 n) -> int64 {
 $fn:"ns_count"(&NsColl c, &[uint8] query, &uint64 n) -> int64 {
     $var: SerDoc qd;
     $var: uint64 i <- 0;
-    $var: uint64 err <- 0;
+    $var: int64 err <- 0;
     *n <- 0;
     $if (ns_parse(c, &qd, 0, query) != 0 || qd.nodes[qd.root].kind != SER_MAP) { $ret ERR_NOSQL_INVALID_QUERY; }
     $while (i < c.ndocs) {
         $if (c.docs[i].live != 0 && ns_matches(c, &qd, i, &err)) { *n += 1; }
-        $if (err != 0) { $ret err as int64; }
+        $if (err != 0) { $ret err; }
         i += 1;
     }
     $ret 0;
@@ -190,7 +190,7 @@ $fn:"ns_count"(&NsColl c, &[uint8] query, &uint64 n) -> int64 {
 $fn:"ns_delete"(&NsColl c, &[uint8] query, uint64 many, &uint64 deleted) -> int64 {
     $var: SerDoc qd;
     $var: uint64 i <- 0;
-    $var: uint64 err <- 0;
+    $var: int64 err <- 0;
     *deleted <- 0;
     $if (ns_parse(c, &qd, 0, query) != 0 || qd.nodes[qd.root].kind != SER_MAP) { $ret ERR_NOSQL_INVALID_QUERY; }
     $while (i < c.ndocs) {
@@ -198,7 +198,7 @@ $fn:"ns_delete"(&NsColl c, &[uint8] query, uint64 many, &uint64 deleted) -> int6
             c.docs[i].live <- 0; c.live -= 1; *deleted += 1;
             $if (many == 0) { $break; }
         }
-        $if (err != 0) { $ret err as int64; }
+        $if (err != 0) { $ret err; }
         i += 1;
     }
     $ret 0;
@@ -439,11 +439,11 @@ $fn:"ns_update"(&NsColl c, &[uint8] query, &[uint8] update, uint64 many, &uint64
                 st <- ns_build_update(&dd, &ud, mode as uint64, &w);
                 $if (st != 0) { $ret st; }
                 $if (w.fail != 0 || c.ndocs == 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
-                c.docs[i].off <- c.apos; c.docs[i].len() <- w.pos; c.apos += w.pos;
+                c.docs[i].off <- c.apos; c.docs[i].len <- w.pos; c.apos += w.pos;
                 *modified += 1;
                 $if (many == 0) { $break; }
             }
-            $if (m.err != 0) { $ret m.err as int64; }
+            $if (m.err != 0) { $ret m.err; }
         }
         i += 1;
     }
@@ -460,7 +460,7 @@ $fn:"ns_project"(&NsColl c, uint64 i, &[uint8] fields, &DbSink out) -> int64 {
     $var: &[uint8] name <- "";
     $var: uint64 j <- 0;
     $if (ns_parse(c, &dd, 1, ns_doc(c, i)) != 0) { $ret ERR_NOSQL_INVALID_DOCUMENT; }
-    w.b <- out.buf[out.len():out.buf.len()]; w.pos <- 0; w.fail <- 0;
+    w.b <- out.buf[out.len:out.buf.len()]; w.pos <- 0; w.fail <- 0;
     nb_byte(&w, '{');
     v <- ns_map_get(&dd, dd.root, "_id");
     $if (v != 0) { nb_str(&w, "\"_id\":"); nb_node(&w, &dd, v); first <- 0; }
@@ -469,7 +469,7 @@ $fn:"ns_project"(&NsColl c, uint64 i, &[uint8] fields, &DbSink out) -> int64 {
         $if (p == fields.len() || fields[p] == ',') {
             name <- fields[start:p];
             v <- ns_map_get(&dd, dd.root, name);
-            $if (v != 0 && name != "_id") {
+            $if (v != 0 && !dbs_eq(name, "_id")) {
                 $if (first == 0) { nb_byte(&w, ','); }
                 first <- 0;
                 nb_byte(&w, '"'); nb_str(&w, name); nb_str(&w, "\":");
@@ -481,7 +481,7 @@ $fn:"ns_project"(&NsColl c, uint64 i, &[uint8] fields, &DbSink out) -> int64 {
     }
     nb_byte(&w, '}');
     $if (w.fail != 0) { out.over <- 1; $ret ERR_NOSQL_INVALID_DOCUMENT; }
-    out.len() += w.pos;
+    out.len += w.pos;
     $ret 0;
 }
 
@@ -494,9 +494,9 @@ $fn:"ns_compact"(&NsColl c) {
     $var: uint64 len <- 0;
     $while (i < c.ndocs) {
         $if (c.docs[i].live != 0) {
-            off <- c.docs[i].off; len <- c.docs[i].len();
+            off <- c.docs[i].off; len <- c.docs[i].len;
             $if (off != pos) { j <- 0; $while (j < len) { c.arena[pos + j] <- c.arena[off + j]; j += 1; } }
-            c.docs[k].off <- pos; c.docs[k].len() <- len; c.docs[k].live <- 1;
+            c.docs[k].off <- pos; c.docs[k].len <- len; c.docs[k].live <- 1;
             pos += len; k += 1;
         }
         i += 1;

@@ -10,7 +10,7 @@ $lang: 6;
 #   db_txn_sql(&DbSink s, uint64 dialect, uint64 op, &[uint8] name)   statement text; ops DBT_OP_BEGIN 0, COMMIT 1, ROLLBACK 2, SAVEPOINT 3, RELEASE 4, ROLLBACK_TO 5 (empty text where the dialect has none)
 #   db_isolation_sql(&DbSink s, uint64 level) -> int64   levels DB_ISO_READ_UNCOMMITTED 0, READ_COMMITTED 1, REPEATABLE_READ 2, SERIALIZABLE 3; ERR_DB_PROGRAMMING otherwise
 #   $struct:DbPool { max idle busy total created waits }   db_pool_init(&DbPool p, uint64 max), db_pool_acquire -> 0 or ERR_DB_POOL_TIMEOUT, db_pool_release(&DbPool p, uint64 broken)
-#   db_retry_delay(uint64 attempt, uint64 base, uint64 cap) -> uint64     min(cap, base << attempt); db_retry_ok(uint64 kind, uint64 attempt, uint64 max) -> bool
+#   db_retry_delay(uint64 attempt, uint64 base, uint64 cap) -> uint64     min(cap, base << attempt); db_retry_ok(int64 kind, uint64 attempt, uint64 max) -> bool
 
 $const: uint64 DBT_IDLE <- 0;
 $const: uint64 DBT_ACTIVE <- 1;
@@ -187,6 +187,6 @@ $fn:"db_retry_delay"(uint64 attempt, uint64 base, uint64 cap) -> uint64 {
     $ret d;
 }
 
-$fn:"db_retry_ok"(uint64 kind, uint64 attempt, uint64 max) -> bool {
+$fn:"db_retry_ok"(int64 kind, uint64 attempt, uint64 max) -> bool {
     $ret attempt < max && db_error_retryable(kind);
 }

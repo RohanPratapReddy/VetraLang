@@ -55,7 +55,7 @@ $fn:"df_frame_init"(&DfFrame f, &DfStore st, &[DfCol] cols) { f.st <- st; f.cols
 
 $fn:"df_col_index"(&DfFrame f, &[uint8] name) -> int64 {
     $var: uint64 i <- 0;
-    $while (i < f.ncols) { $if (f.cols[i].name == name) { $ret i as int64; } i += 1; }
+    $while (i < f.ncols) { $if (dbs_eq(f.cols[i].name, name)) { $ret i as int64; } i += 1; }
     $ret -1;
 }
 
@@ -302,7 +302,7 @@ $fn:"df_cell_width"(&DfFrame f, uint64 c, uint64 r) -> uint64 {
     $if (df_is_null(f, c, r)) { $ret 4; }
     $if (f.cols[c].dtype == DF_STR) { $ret df_get_str(f, c, r).len(); }
     dbs_init(&s, tmp[0:32]); dbs_i64(&s, df_get_int(f, c, r));
-    $ret s.len();
+    $ret s.len;
 }
 
 $fn:"df_cell_put"(&DfFrame f, uint64 c, uint64 r, &DbSink out) {
@@ -325,7 +325,7 @@ $fn:"df_to_table"(&DfFrame f, &DbSink out, uint64 max_rows) {
     $if (max_rows != 0 && shown > max_rows) { shown <- max_rows; }
     $var: DbSink cnt;
     $var: Arr[uint8:24] tmp;
-    dbs_init(&cnt, tmp[0:24]); dbs_u64(&cnt, f.nrows); iw <- cnt.len();
+    dbs_init(&cnt, tmp[0:24]); dbs_u64(&cnt, f.nrows); iw <- cnt.len;
     $if (f.ncols > 16) { $ret; }
     c <- 0;
     $while (c < f.ncols) {
@@ -340,7 +340,7 @@ $fn:"df_to_table"(&DfFrame f, &DbSink out, uint64 max_rows) {
     r <- 0;
     $while (r < shown) {
         dbs_init(&cnt, tmp[0:24]); dbs_u64(&cnt, r);
-        df_pad(out, iw - cnt.len()); dbs_u64(out, r);
+        df_pad(out, iw - cnt.len); dbs_u64(out, r);
         c <- 0;
         $while (c < f.ncols) { dbs_str(out, "  "); df_pad(out, w[c] - df_cell_width(f, c, r)); df_cell_put(f, c, r, out); c += 1; }
         dbs_byte(out, 10); r += 1;

@@ -11,15 +11,16 @@ $lang: 6;
 
 $import: ../../../_base/encoding/serialization_marshal;
 $import: ./errors;
+$import: ../core;
 
 $struct:NsQ {
     &SerDoc d;
     &SerDoc q;
-    uint64 err;
+    int64 err;
 }
 
 $fn:"ns_text_is"(&SerDoc d, uint64 n, &[uint8] k) -> bool {
-    $ret d.nodes[n].kind == SER_STR && ser_text(d, n) == k;
+    $ret d.nodes[n].kind == SER_STR && dbs_eq(ser_text(d, n), k);
 }
 
 $fn:"ns_map_get"(&SerDoc d, uint64 map, &[uint8] key) -> uint64 {
@@ -122,7 +123,7 @@ $fn:"ns_eq"(&SerDoc da, uint64 a, &SerDoc db, uint64 b) -> bool {
     $if (ns_is_num(da, a) && ns_is_num(db, b)) { $ret ns_num_cmp(da, a, db, b) == 0; }
     $if (ka != kb) { $ret false; }
     $if (ka == SER_NULL || ka == SER_TRUE || ka == SER_FALSE) { $ret true; }
-    $if (ka == SER_STR || ka == SER_NUMTEXT || ka == SER_BYTES) { $ret ser_text(da, a) == ser_text(db, b); }
+    $if (ka == SER_STR || ka == SER_NUMTEXT || ka == SER_BYTES) { $ret dbs_eq(ser_text(da, a), ser_text(db, b)); }
     $if (ka == SER_ARRAY || ka == SER_MAP) {
         $if (da.nodes[a].a != db.nodes[b].a) { $ret false; }
         x <- da.nodes[a].first; y <- db.nodes[b].first;

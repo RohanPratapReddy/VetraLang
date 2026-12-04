@@ -98,12 +98,12 @@ $fn:"dbpg_param_count"(&[uint8] sql) -> int64 {
 $fn:"dbpg_val_text"(&DbVal v, &[uint8] out, &uint64 o) -> bool {
     $var: DbSink s;
     $var: uint64 i <- 0;
-    $if (v.kind == DBV_INT) { dbs_init(&s, out[*o:out.len()]); dbs_i64(&s, v.i); $if (s.over == 1) { $ret false; } *o += s.len(); $ret true; }
+    $if (v.kind == DBV_INT) { dbs_init(&s, out[*o:out.len()]); dbs_i64(&s, v.i); $if (s.over == 1) { $ret false; } *o += s.len; $ret true; }
     $if (v.kind == DBV_BOOL) { $if (v.i != 0) { $ret dbpg_put(out, o, "t"); } $ret dbpg_put(out, o, "f"); }
     $if (v.kind == DBV_BYTES) {
         $if (!dbpg_put(out, o, "\\x")) { $ret false; }
         dbs_init(&s, out[*o:out.len()]); dbs_hex(&s, v.s); $if (s.over == 1) { $ret false; }
-        *o += s.len(); $ret true;
+        *o += s.len; $ret true;
     }
     $ret dbpg_put(out, o, v.s);
 }
@@ -202,7 +202,7 @@ $fn:"dbpg_error"(&[uint8] body, &[uint8] state) -> int64 {
         p <- e + 1;
     }
     $if (p >= body.len() || !found) { $ret ERR_DB_PROTOCOL_VIOLATION; }
-    $ret db_sqlstate_kind(state[0:5]) as int64;
+    $ret db_sqlstate_kind(state[0:5]);
 }
 
 $fn:"dbpg_ready_status"(&[uint8] body) -> int64 {

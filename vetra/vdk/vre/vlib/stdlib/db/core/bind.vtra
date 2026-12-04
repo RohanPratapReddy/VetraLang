@@ -146,7 +146,7 @@ $fn:"db_bind_rewrite"(&[uint8] sql, uint64 from, uint64 to, &DbSink out, &[DbPhR
         $if (per_occurrence == 0) {
             k <- 0;
             $while (k < n) {
-                $if (refs[k].pos == pos && refs[k].name == ph.name) { idx <- k + 1; $break; }
+                $if (refs[k].pos == pos && dbs_eq(refs[k].name, ph.name)) { idx <- k + 1; $break; }
                 k += 1;
             }
         }
@@ -182,7 +182,7 @@ $fn:"db_bind_values"(&[DbPhRef] refs, uint64 nrefs, &[DbParam] params, &[DbVal] 
         } $else {
             found <- 0; j <- 0;
             $while (j < params.len()) {
-                $if (params[j].name == refs[k].name) { found <- 1; $break; }
+                $if (dbs_eq(params[j].name, refs[k].name)) { found <- 1; $break; }
                 j += 1;
             }
             $if (found == 0) { $ret ERR_DB_PROGRAMMING; }
@@ -215,7 +215,7 @@ $fn:"db_inline"(&[uint8] sql, uint64 from, uint64 dialect, &[DbParam] params, &D
             $if (j >= params.len()) { $ret ERR_DB_PROGRAMMING; }
         } $else {
             found <- 0; j <- 0;
-            $while (j < params.len()) { $if (params[j].name == ph.name) { found <- 1; $break; } j += 1; }
+            $while (j < params.len()) { $if (dbs_eq(params[j].name, ph.name)) { found <- 1; $break; } j += 1; }
             $if (found == 0) { $ret ERR_DB_PROGRAMMING; }
         }
         st <- dbv_write_literal(out, dialect, &params[j].val);
