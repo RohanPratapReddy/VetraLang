@@ -1,0 +1,285 @@
+$lang: 6;
+# ============================================================================
+# plain (calculus/grad), hand written
+# ============================================================================
+# The catalog searches of ./hs, ./cn and ./rs for mvc and compl: texts are a pointer and a length, records and ranges
+# are filled through a reference. The row kernels and result texts of this catalog are not emitted in this form, so a
+# search says which row answers and nothing evaluates it here. Numbers come from grad_plain_numeric.
+$import: ../../plain/route;
+$import: ../../../../lookups/math/calculus/grad/vpi;
+
+$const: uint64 GRAD_PLAIN_BASIS <- 14695981039346656037;
+$const: uint64 GRAD_PLAIN_PRIME <- 1099511628211;
+# bytes of the longest name looked for; a longer one is in no catalog
+$const: uint64 GRAD_PLAIN_NAME_MAX <- 128;
+
+$fn: grad_plain_byte(data: ptr, length: uint64, at: uint64) -> uint8 {
+    $if (at >= length) { $ret 0; }
+    $var: uint8 b <- 0;
+    $unsafe { b <- load_u8(data + (at as int64)); }
+    $ret b;
+}
+
+# tag: 1 rule expression, 2 expression-sheet expression, 3 head name, 4 canonical symbol name; spaces are ignored
+$fn: grad_plain_seed(tag: uint8) -> uint64 { $ret (GRAD_PLAIN_BASIS ^ (tag as uint64)) *% GRAD_PLAIN_PRIME; }
+
+$fn: grad_plain_mix(h: uint64, b: uint8) -> uint64 {
+    $if (b == 32) { $ret h; }
+    $ret (h ^ (b as uint64)) *% GRAD_PLAIN_PRIME;
+}
+
+$fn: grad_plain_hash(tag: uint8, data: ptr, length: uint64) -> uint64 {
+    $var: uint64 h <- grad_plain_seed(tag);
+    $var: uint64 i <- 0;
+    $while (i < length) { h <- grad_plain_mix(h, grad_plain_byte(data, length, i)); i <- i + 1; }
+    $if (h == 0) { $ret 1; }
+    $ret h;
+}
+
+$fn: grad_plain_second(k: uint64, seed: uint64) -> uint64 { $ret (k >&s 32) ^ ((k >&s 17) *% seed); }
+
+# the rule id, or 0x80000000 | expression id, of the first row with this expression text; 0 when absent
+$fn: grad_plain_find(sheet: uint8, data: ptr, length: uint64) -> uint32 {
+    $var: uint8 tag <- 1;
+    $if (sheet == 1) { tag <- 2; }
+    $var: uint64 k <- grad_plain_hash(tag, data, length);
+    $var: uint64 i <- k & GRAD_EK_MASK;
+    $if (grad_a_ekk1(i) == k) { $ret grad_a_ekr1(i); }
+    i <- grad_plain_second(k, GRAD_EK_SEED) & GRAD_EK_MASK;
+    $if (grad_a_ekk2(i) == k) { $ret grad_a_ekr2(i); }
+    $ret 0;
+}
+
+# the next row sharing the expression text; 0 at the end
+$fn: grad_plain_next(gid: uint32) -> uint32 {
+    $var: uint64 id <- (gid & 2147483647) as uint64;
+    $if ((gid & 2147483648) == 0) { $ret grad_a_rnx(id); }
+    $var: uint32 nx <- grad_a_xnx(id);
+    $if (nx == 0) { $ret 0; }
+    $ret 2147483648 | nx;
+}
+
+# kinds: 0 numeric function, 1 text carrier; fi and di index the function or text table
+$struct: GradPlainRow {
+    uint8 sheet;
+    uint32 id;
+    uint8 kf;
+    uint8 kd;
+    uint32 fi;
+    uint32 di;
+    uint32 pn;
+    uint32 head;
+}
+
+$fn: grad_plain_row(gid: uint32, out: &mut GradPlainRow) -> void {
+    $var: uint64 id <- (gid & 2147483647) as uint64;
+    out.id <- gid & 2147483647;
+    $if ((gid & 2147483648) == 0) {
+        $var: uint8 kk <- grad_a_rkk(id);
+        out.sheet <- 0;
+        out.kf <- kk & 15;
+        out.kd <- kk >&s 4;
+        out.fi <- grad_a_rfi(id);
+        out.di <- grad_a_rdi(id);
+        out.pn <- grad_a_rpn(id);
+        out.head <- grad_a_rhd(id);
+        $ret;
+    }
+    $var: uint8 kx <- grad_a_xkk(id);
+    out.sheet <- 1;
+    out.kf <- kx & 15;
+    out.kd <- kx >&s 4;
+    out.fi <- grad_a_xfi(id);
+    out.di <- grad_a_xdi(id);
+    out.pn <- grad_a_xpn(id);
+    out.head <- grad_a_xhd(id);
+}
+
+$struct: GradPlainRange {
+    uint64 lo;
+    uint64 hi;
+}
+
+$fn: grad_plain_range_set(out: &mut GradPlainRange, lo: uint64, hi: uint64) -> void {
+    out.lo <- lo;
+    out.hi <- hi;
+}
+
+# gids of a head name (outer function or operator), a range of grad_a_hdent
+$fn: grad_plain_head(data: ptr, length: uint64, out: &mut GradPlainRange) -> void {
+    grad_plain_range_set(out, 0, 0);
+    $var: uint64 k <- grad_plain_hash(3, data, length);
+    $var: uint64 i <- k & GRAD_HK_MASK;
+    $var: uint32 h <- 0;
+    $if (grad_a_hkk1(i) == k) { h <- grad_a_hkr1(i); }
+    $else {
+        i <- grad_plain_second(k, GRAD_HK_SEED) & GRAD_HK_MASK;
+        $if (grad_a_hkk2(i) == k) { h <- grad_a_hkr2(i); }
+    }
+    $if (h == 0) { $ret; }
+    grad_plain_range_set(out, grad_a_hdoff(h as uint64) as uint64, grad_a_hdoff(h as uint64 + 1) as uint64);
+}
+
+$struct: GradPlainName {
+    uint64 start;
+    uint64 length;
+    Arr[uint8:128] at;
+}
+
+$fn: grad_plain_name_set(n: &mut GradPlainName, data: ptr, length: uint64) -> void {
+    n.start <- 0;
+    n.length <- length;
+    $var: uint64 i <- 0;
+    $while (i < length) { n.at[i] <- grad_plain_byte(data, length, i); i <- i + 1; }
+}
+
+$fn: grad_plain_at(n: &GradPlainName, i: uint64) -> uint8 {
+    $if (i >= n.length) { $ret 0; }
+    $ret n.at[n.start + i];
+}
+
+$fn: grad_plain_matches(n: &GradPlainName, from: uint64, word: ptr, count: uint64) -> bool {
+    $if (from + count > n.length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (grad_plain_at(n, from + i) != grad_plain_byte(word, count, i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: grad_plain_is(n: &GradPlainName, word: ptr, count: uint64) -> bool {
+    $ret n.length == count && grad_plain_matches(n, 0, word, count);
+}
+
+$fn: grad_plain_cut_front(n: &mut GradPlainName, count: uint64) -> void {
+    n.start <- n.start + count;
+    n.length <- n.length - count;
+}
+
+$fn: grad_plain_cut_prefix(n: &mut GradPlainName, word: ptr, count: uint64) -> void {
+    $if (grad_plain_matches(n, 0, word, count)) { grad_plain_cut_front(n, count); }
+}
+
+$fn: grad_plain_ends(n: &GradPlainName, word: ptr, count: uint64) -> bool {
+    $if (count > n.length) { $ret false; }
+    $ret grad_plain_matches(n, n.length - count, word, count);
+}
+
+# is the name from position from on a trigonometric or hyperbolic head
+$fn: grad_plain_trig_from(n: &GradPlainName, from: uint64) -> bool {
+    $var: uint64 left <- n.length - from;
+    $if (left == 3) {
+        $if (grad_plain_matches(n, from, "sin", 3) || grad_plain_matches(n, from, "cos", 3) || grad_plain_matches(n, from, "tan", 3)) { $ret true; }
+        $ret grad_plain_matches(n, from, "sec", 3) || grad_plain_matches(n, from, "csc", 3) || grad_plain_matches(n, from, "cot", 3);
+    }
+    $if (left == 4) {
+        $if (grad_plain_matches(n, from, "sinh", 4) || grad_plain_matches(n, from, "cosh", 4) || grad_plain_matches(n, from, "tanh", 4)) { $ret true; }
+        $ret grad_plain_matches(n, from, "sech", 4) || grad_plain_matches(n, from, "csch", 4) || grad_plain_matches(n, from, "coth", 4);
+    }
+    $ret false;
+}
+
+$fn: grad_plain_alias_one(n: &mut GradPlainName, from: ptr, count: uint64, to: ptr, to_count: uint64) -> bool {
+    $if (!grad_plain_is(n, from, count)) { $ret false; }
+    grad_plain_name_set(n, to, to_count);
+    $ret true;
+}
+
+$fn: grad_plain_alias(n: &mut GradPlainName) -> void {
+    $if (grad_plain_alias_one(n, "log", 3, "ln", 2) || grad_plain_alias_one(n, "loge", 4, "ln", 2)) { $ret; }
+    $if (grad_plain_alias_one(n, "signum", 6, "sign", 4) || grad_plain_alias_one(n, "sgn", 3, "sign", 4)) { $ret; }
+    $if (grad_plain_alias_one(n, "fabs", 4, "abs", 3) || grad_plain_alias_one(n, "absolute", 8, "abs", 3)) { $ret; }
+    $if (grad_plain_alias_one(n, "power", 5, "pow", 3) || grad_plain_alias_one(n, "powf", 4, "pow", 3)) { $ret; }
+    $if (grad_plain_alias_one(n, "sqrtf", 5, "sqrt", 4) || grad_plain_alias_one(n, "tgamma", 6, "gamma", 5)) { $ret; }
+    $if (grad_plain_alias_one(n, "loggamma", 8, "lgamma", 6) || grad_plain_alias_one(n, "digamma", 7, "psi", 3)) { $ret; }
+    $if (grad_plain_alias_one(n, "arcsinh", 7, "asinh", 5) || grad_plain_alias_one(n, "arccosh", 7, "acosh", 5)) { $ret; }
+    $if (grad_plain_alias_one(n, "arctanh", 7, "atanh", 5) || grad_plain_alias_one(n, "binomial", 8, "binom", 5)) { $ret; }
+    $if (grad_plain_alias_one(n, "erfcx", 5, "erfc", 4)) { $ret; }
+}
+
+# The name the catalog was built with, as grad_canon of ./cn makes it. False when the name is longer than
+# GRAD_PLAIN_NAME_MAX.
+$fn: grad_plain_canon(data: ptr, length: uint64, n: &mut GradPlainName) -> bool {
+    n.start <- 0;
+    n.length <- 0;
+    $if (length > GRAD_PLAIN_NAME_MAX) { $ret false; }
+    grad_plain_name_set(n, data, length);
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $if (n.at[i] >= 65 && n.at[i] <= 90) { n.at[i] <- n.at[i] + 32; }
+        i <- i + 1;
+    }
+    $while (n.length > 0 && grad_plain_at(n, n.length - 1) == 39) { n.length <- n.length - 1; }
+    grad_plain_cut_prefix(n, "$", 1);
+    grad_plain_cut_prefix(n, "math_", 5);
+    grad_plain_cut_prefix(n, "std_", 4);
+    grad_plain_cut_prefix(n, "np_", 3);
+    grad_plain_cut_prefix(n, "gx_", 3);
+    grad_plain_cut_prefix(n, "gs_", 3);
+    grad_plain_cut_prefix(n, "math::", 6);
+    grad_plain_cut_prefix(n, "std::", 5);
+    grad_plain_cut_prefix(n, "numpy.", 6);
+    grad_plain_cut_prefix(n, "np.", 3);
+    grad_plain_cut_prefix(n, "scipy.", 6);
+    grad_plain_cut_prefix(n, "torch.", 6);
+    grad_plain_cut_prefix(n, "f.", 2);
+    $if (grad_plain_ends(n, "_f64", 4) || grad_plain_ends(n, "_f32", 4)) { n.length <- n.length - 4; }
+    $else $if (grad_plain_ends(n, "_f", 2)) { n.length <- n.length - 2; }
+    # arcsin to asin: the r and c go, the a stays
+    $if (grad_plain_matches(n, 0, "arc", 3) && grad_plain_trig_from(n, 3)) {
+        grad_plain_cut_front(n, 2);
+        n.at[n.start] <- 97;
+    }
+    # j_n and its like name a Bessel function
+    $if (n.length > 2 && grad_plain_at(n, 1) == 95) {
+        $var: uint8 h <- grad_plain_at(n, 0);
+        $if (h == 106) { grad_plain_name_set(n, "besselj", 7); }
+        $else $if (h == 121) { grad_plain_name_set(n, "bessely", 7); }
+        $else $if (h == 105) { grad_plain_name_set(n, "besseli", 7); }
+        $else $if (h == 107) { grad_plain_name_set(n, "besselk", 7); }
+    }
+    grad_plain_alias(n);
+    $ret true;
+}
+
+# symbol ids of a name after canonicalisation, a range of grad_a_cnsym
+$fn: grad_plain_symbols(data: ptr, length: uint64, out: &mut GradPlainRange) -> void {
+    grad_plain_range_set(out, 0, 0);
+    $var: GradPlainName n;
+    $if (!grad_plain_canon(data, length, &mut n)) { $ret; }
+    $var: uint64 k <- grad_plain_seed(4);
+    $var: uint64 j <- 0;
+    $while (j < n.length) { k <- grad_plain_mix(k, grad_plain_at(&n, j)); j <- j + 1; }
+    $if (k == 0) { k <- 1; }
+    $var: uint64 i <- k & GRAD_CK_MASK;
+    $var: uint32 g <- 0;
+    $if (grad_a_ckk1(i) == k) { g <- grad_a_ckr1(i); }
+    $else {
+        i <- grad_plain_second(k, GRAD_CK_SEED) & GRAD_CK_MASK;
+        $if (grad_a_ckk2(i) == k) { g <- grad_a_ckr2(i); }
+    }
+    $if (g == 0) { $ret; }
+    grad_plain_range_set(out, grad_a_cnoff(g as uint64) as uint64, grad_a_cnoff(g as uint64 + 1) as uint64);
+}
+
+# rows that use a symbol, a range of grad_a_rrvent (sheet 0) or grad_a_xrvent; an entry is (row <&s 2) | sides
+$fn: grad_plain_rows_using(sheet: uint8, sym: uint32, out: &mut GradPlainRange) -> void {
+    $var: uint64 s <- sym as uint64;
+    $if (sheet == 0) { grad_plain_range_set(out, grad_a_rrvoff(s) as uint64, grad_a_rrvoff(s + 1) as uint64); $ret; }
+    grad_plain_range_set(out, grad_a_xrvoff(s) as uint64, grad_a_xrvoff(s + 1) as uint64);
+}
+
+# symbols a side of a row uses (side 0 original, 1 derivative)
+$fn: grad_plain_links(sheet: uint8, id: uint32, side: uint8, out: &mut GradPlainRange) -> void {
+    $var: uint64 r <- id as uint64;
+    $if (sheet == 0 && side == 0) { grad_plain_range_set(out, grad_a_rlooff(r) as uint64, grad_a_rlooff(r + 1) as uint64); $ret; }
+    $if (sheet == 0) { grad_plain_range_set(out, grad_a_rldoff(r) as uint64, grad_a_rldoff(r + 1) as uint64); $ret; }
+    $if (side == 0) { grad_plain_range_set(out, grad_a_xlooff(r) as uint64, grad_a_xlooff(r + 1) as uint64); $ret; }
+    grad_plain_range_set(out, grad_a_xldoff(r) as uint64, grad_a_xldoff(r + 1) as uint64);
+}
+
+# fs[0] = f, differentiated at x where the one sided derivatives agree
+$fn: grad_plain_numeric(x: float64, tol: float64, p: &MpkArgs, fs: &MpkCalls, plan: &mut PlainPlan) -> void {
+    plain_route_grad(x, tol, p, fs, plan);
+}
