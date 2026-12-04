@@ -9,6 +9,7 @@ $import: ../../vre/vlib/_base/encoding/codec/json::*;
 $import: ../tool_support/digest::*;
 $import: ../tool_support/host_io::*;
 $import: ../var/archive::*;
+$import: ./frame::*;
 $import: ./manifest::*;
 $import: ./registry::*;
 $import: ./version::*;
@@ -727,17 +728,22 @@ $fn: rs_fetch(res: &Resolution, p: &Package, trust: &Trust, cache: str) -> str {
         }
         $ret "ERR_PKG_008: checksum mismatch of " + p.name + " " + p.version.text;
     }
-    fault <- rs_inner_manifest(&archive, p);
+    $var: $list[uint8] plain <- [];
+    fault <- fr_open(&archive, &mut plain);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    fault <- rs_inner_manifest(&plain, p);
     $if (fault.length > 0) {
         $ret fault;
     }
     $if (h_stat(base).kind == H_MISSING) {
-        fault <- var_extract(&archive, base);
+        fault <- var_extract(&plain, base);
         $if (fault.length > 0) {
             $ret "ERR_CLI_ARCHIVE_REJECTED: " + fault;
         }
     } $else {
-        $if (!rs_folder_matches(base, &archive)) {
+        $if (!rs_folder_matches(base, &plain)) {
             $ret "ERR_PKG_008: the cached folder " + base + " differs from its archive";
         }
     }

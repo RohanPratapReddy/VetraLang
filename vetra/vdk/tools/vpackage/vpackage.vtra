@@ -35,6 +35,7 @@ $import: ../tool_support/digest::*;
 $import: ../tool_support/host_io::*;
 $import: ../var/archive::*;
 $import: ./edit::*;
+$import: ./frame::*;
 $import: ./maintain::*;
 $import: ./manifest::*;
 $import: ./registry::*;
@@ -790,7 +791,8 @@ $fn: vp_verify(o: &Options) -> str {
             $if (h_read_file(base + ".vpkg", RG_MAX_ARCHIVE, &mut archive) != H_READ_OK) {
                 $ret "ERR_PKG_009: " + l.name + " " + l.version + " is not in the cache (run sync)";
             }
-            $if (!digest_same("sha256:" + digest_sha256(&archive), l.checksum) || !rs_folder_matches(base, &archive)) {
+            $var: $list[uint8] plain <- [];
+            $if (!digest_same("sha256:" + digest_sha256(&archive), l.checksum) || fr_open(&archive, &mut plain).length > 0 || !rs_folder_matches(base, &plain)) {
                 $ret "ERR_PKG_008: the cached " + l.name + " " + l.version + " differs from the lock";
             }
         }
@@ -839,12 +841,13 @@ $fn: vp_publish(o: &Options) -> str {
         $ret "ERR_PKG_009: publishing needs --registry=<folder>";
     }
     $var: $list[str] excludes <- rs_excluded();
-    $var: $list[uint8] archive <- [];
-    fault <- var_pack_tree(o.project, &excludes, &mut archive);
+    $var: $list[uint8] plain <- [];
+    fault <- var_pack_tree(o.project, &excludes, &mut plain);
     $if (fault.length > 0) {
         $ret "ERR_PKG_016: " + fault;
     }
-    $if (archive.len() > RG_MAX_ARCHIVE) {
+    $var: $list[uint8] archive <- [];
+    $if (plain.len() > RG_MAX_ARCHIVE || !fr_pack(&plain, &mut archive) || archive.len() > RG_MAX_ARCHIVE) {
         $ret "ERR_PKG_016: the archive is over 50 MiB";
     }
     $var: str checksum <- "sha256:" + digest_sha256(&archive);

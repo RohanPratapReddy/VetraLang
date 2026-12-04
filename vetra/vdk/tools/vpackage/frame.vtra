@@ -1,0 +1,75 @@
+$lang: 6;
+# frame: a package archive travels as one Zstandard frame around the ustar archive (the library's codec, vre/vlib). Checksum and signature
+# of a record are over the stored bytes; they are checked before anything is unpacked. An archive that is plain ustar is still read.
+
+$import: ../tool_support/host_io::*;
+$import: ../../vre/vlib/_base/encoding/compression/zstd/decoder;
+$import: ../../vre/vlib/_base/encoding/compression/zstd/encoder;
+
+# the largest archive, stored or unpacked
+$const: uint64 FR_MAX_PLAIN <- 52428800;
+$const: uint64 FR_MAX_STORED <- 52838432;
+$const: int64 FR_LEVEL <- 9;
+
+$static: CompZstd fr_workspace;
+$static: Arr[uint8:52838432] fr_stored;
+$static: Arr[uint8:52428800] fr_plain;
+
+# whether the bytes begin like a Zstandard frame
+$fn: fr_framed(bytes: &$list[uint8]) -> bool {
+    $ret bytes.len() >= 4 && bytes[0] == 40 && bytes[1] == 181 && bytes[2] == 47 && bytes[3] == 253;
+}
+
+# one frame with a content checksum around plain, appended to stored; false when plain is too large or the codec fails
+$fn: fr_pack(plain: &$list[uint8], stored: &mut $list[uint8]) -> bool {
+    $if (plain.len() > FR_MAX_PLAIN) {
+        $ret false;
+    }
+    $var: uint64 i <- 0;
+    $while (i < plain.len()) {
+        fr_plain[i] <- plain[i];
+        i <- i + 1;
+    }
+    $var: uint64 made <- 0;
+    $if (compress_zstd_compress(fr_plain[0:plain.len()], fr_stored[0:FR_MAX_STORED], FR_LEVEL, true, &mut made) != 0) {
+        $ret false;
+    }
+    i <- 0;
+    $while (i < made) {
+        stored.push(fr_stored[i]);
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# the ustar archive of stored bytes, appended to plain; "" or why it cannot be had. Nothing larger than FR_MAX_PLAIN is produced.
+$fn: fr_open(stored: &$list[uint8], plain: &mut $list[uint8]) -> str {
+    $var: uint64 i <- 0;
+    $if (!fr_framed(stored)) {
+        $while (i < stored.len()) {
+            plain.push(stored[i]);
+            i <- i + 1;
+        }
+        $ret "";
+    }
+    $if (stored.len() > FR_MAX_STORED) {
+        $ret "ERR_CLI_ARCHIVE_REJECTED: the archive is too large";
+    }
+    $while (i < stored.len()) {
+        fr_stored[i] <- stored[i];
+        i <- i + 1;
+    }
+    $var: uint64 made <- 0;
+    $var: int64 status <- compress_zstd_decompress(&mut fr_workspace, fr_stored[0:stored.len()], fr_plain[0:FR_MAX_PLAIN], FR_MAX_PLAIN, &mut made);
+    $if (status != 0) {
+        $ret "ERR_CLI_ARCHIVE_REJECTED: the compressed archive is damaged or unpacks to more than 50 MiB (status " + str_from_i64(status) + ")";
+    }
+    i <- 0;
+    $while (i < made) {
+        plain.push(fr_plain[i]);
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$export: $all;
