@@ -9,9 +9,9 @@ $import: ../../elementary/int_wide;
 
 $fn:"vmat_dot"(&[int64] a, &[int64] b, int64 n, &int64 out) -> int64 {
     $var: int64 i <- 0; $var: int64 acc <- 0; $var: int64 p <- 0;
-    $if (n < 0 || a.len() < n || b.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n < 0 || (a.len() as int64) < n || (b.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $while (i < n) {
-        $if (math_checked_mul_i64(a[i], b[i], &p) != 0) { $ret ADV_E_OVERFLOW; }
+        $if (math_checked_mul_i64(a[i as uint64], b[i as uint64], &p) != 0) { $ret ADV_E_OVERFLOW; }
         $if (math_checked_add_i64(acc, p, &acc) != 0) { $ret ADV_E_OVERFLOW; }
         i <- i + 1;
     }
@@ -21,18 +21,18 @@ $fn:"vmat_dot"(&[int64] a, &[int64] b, int64 n, &int64 out) -> int64 {
 
 $fn:"vmat_dot_fx"(&[int64] a, &[int64] b, int64 n, &int64 out) -> int64 {
     $var: int64 i <- 0; $var: int64 acc <- 0;
-    $if (n < 0 || a.len() < n || b.len() < n) { $ret ADV_E_LENGTH; }
-    $while (i < n) { acc <- acc + fx_mul(a[i], b[i]); i <- i + 1; }
+    $if (n < 0 || (a.len() as int64) < n || (b.len() as int64) < n) { $ret ADV_E_LENGTH; }
+    $while (i < n) { acc <- acc + fx_mul(a[i as uint64], b[i as uint64]); i <- i + 1; }
     *out <- acc;
     $ret ADV_OK;
 }
 
 $fn:"vmat_norm1"(&[int64] a, int64 n, &int64 out) -> int64 {
     $var: int64 i <- 0; $var: int64 acc <- 0;
-    $if (n < 0 || a.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n < 0 || (a.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $while (i < n) {
-        $if (a[i] == 0 - 9223372036854775807 - 1) { $ret ADV_E_OVERFLOW; }
-        $var: int64 v <- a[i];
+        $var: int64 v <- a[i as uint64];
+        $if (v == 0 - 9223372036854775807 - 1) { $ret ADV_E_OVERFLOW; }
         $if (v < 0) { v <- 0 - v; }
         $if (math_checked_add_i64(acc, v, &acc) != 0) { $ret ADV_E_OVERFLOW; }
         i <- i + 1;
@@ -43,9 +43,9 @@ $fn:"vmat_norm1"(&[int64] a, int64 n, &int64 out) -> int64 {
 
 $fn:"vmat_norm_inf"(&[int64] a, int64 n, &int64 out) -> int64 {
     $var: int64 i <- 0; $var: int64 best <- 0; $var: int64 v <- 0;
-    $if (n < 0 || a.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n < 0 || (a.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $while (i < n) {
-        v <- a[i];
+        v <- a[i as uint64];
         $if (v == 0 - 9223372036854775807 - 1) { $ret ADV_E_OVERFLOW; }
         $if (v < 0) { v <- 0 - v; }
         $if (v > best) { best <- v; }
@@ -65,19 +65,19 @@ $fn:"vmat_cross3"(&[int64] a, &[int64] b, &[int64] out) -> int64 {
 
 $fn:"vmat_identity"(&[int64] m, int64 n) -> int64 {
     $var: int64 i <- 0;
-    $if (n < 0 || m.len() < n * n) { $ret ADV_E_LENGTH; }
-    $while (i < n * n) { m[i] <- 0; i <- i + 1; }
+    $if (n < 0 || (m.len() as int64) < n * n) { $ret ADV_E_LENGTH; }
+    $while (i < n * n) { m[i as uint64] <- 0; i <- i + 1; }
     i <- 0;
-    $while (i < n) { m[i * n + i] <- 1; i <- i + 1; }
+    $while (i < n) { m[(i * n + i) as uint64] <- 1; i <- i + 1; }
     $ret ADV_OK;
 }
 
 $fn:"vmat_transpose"(&[int64] a, int64 r, int64 c, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0;
-    $if (r < 0 || c < 0 || a.len() < r * c || out.len() < r * c) { $ret ADV_E_LENGTH; }
+    $if (r < 0 || c < 0 || (a.len() as int64) < r * c || (out.len() as int64) < r * c) { $ret ADV_E_LENGTH; }
     $while (i < r) {
         j <- 0;
-        $while (j < c) { out[j * r + i] <- a[i * c + j]; j <- j + 1; }
+        $while (j < c) { out[(j * r + i) as uint64] <- a[(i * c + j) as uint64]; j <- j + 1; }
         i <- i + 1;
     }
     $ret ADV_OK;
@@ -85,17 +85,17 @@ $fn:"vmat_transpose"(&[int64] a, int64 r, int64 c, &[int64] out) -> int64 {
 
 $fn:"vmat_matmul"(&[int64] a, int64 r, int64 k, &[int64] b, int64 c, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 t <- 0; $var: int64 acc <- 0; $var: int64 p <- 0;
-    $if (r < 0 || k < 0 || c < 0 || a.len() < r * k || b.len() < k * c || out.len() < r * c) { $ret ADV_E_LENGTH; }
+    $if (r < 0 || k < 0 || c < 0 || (a.len() as int64) < r * k || (b.len() as int64) < k * c || (out.len() as int64) < r * c) { $ret ADV_E_LENGTH; }
     $while (i < r) {
         j <- 0;
         $while (j < c) {
             acc <- 0; t <- 0;
             $while (t < k) {
-                $if (math_checked_mul_i64(a[i * k + t], b[t * c + j], &p) != 0) { $ret ADV_E_OVERFLOW; }
+                $if (math_checked_mul_i64(a[(i * k + t) as uint64], b[(t * c + j) as uint64], &p) != 0) { $ret ADV_E_OVERFLOW; }
                 $if (math_checked_add_i64(acc, p, &acc) != 0) { $ret ADV_E_OVERFLOW; }
                 t <- t + 1;
             }
-            out[i * c + j] <- acc;
+            out[(i * c + j) as uint64] <- acc;
             j <- j + 1;
         }
         i <- i + 1;
@@ -105,13 +105,13 @@ $fn:"vmat_matmul"(&[int64] a, int64 r, int64 k, &[int64] b, int64 c, &[int64] ou
 
 $fn:"vmat_matmul_fx"(&[int64] a, int64 r, int64 k, &[int64] b, int64 c, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 t <- 0; $var: int64 acc <- 0;
-    $if (r < 0 || k < 0 || c < 0 || a.len() < r * k || b.len() < k * c || out.len() < r * c) { $ret ADV_E_LENGTH; }
+    $if (r < 0 || k < 0 || c < 0 || (a.len() as int64) < r * k || (b.len() as int64) < k * c || (out.len() as int64) < r * c) { $ret ADV_E_LENGTH; }
     $while (i < r) {
         j <- 0;
         $while (j < c) {
             acc <- 0; t <- 0;
-            $while (t < k) { acc <- acc + fx_mul(a[i * k + t], b[t * c + j]); t <- t + 1; }
-            out[i * c + j] <- acc;
+            $while (t < k) { acc <- acc + fx_mul(a[(i * k + t) as uint64], b[(t * c + j) as uint64]); t <- t + 1; }
+            out[(i * c + j) as uint64] <- acc;
             j <- j + 1;
         }
         i <- i + 1;
@@ -121,9 +121,9 @@ $fn:"vmat_matmul_fx"(&[int64] a, int64 r, int64 k, &[int64] b, int64 c, &[int64]
 
 $fn:"vmat_trace"(&[int64] a, int64 n, &int64 out) -> int64 {
     $var: int64 i <- 0; $var: int64 acc <- 0;
-    $if (n < 0 || a.len() < n * n) { $ret ADV_E_LENGTH; }
+    $if (n < 0 || (a.len() as int64) < n * n) { $ret ADV_E_LENGTH; }
     $while (i < n) {
-        $if (math_checked_add_i64(acc, a[i * n + i], &acc) != 0) { $ret ADV_E_OVERFLOW; }
+        $if (math_checked_add_i64(acc, a[(i * n + i) as uint64], &acc) != 0) { $ret ADV_E_OVERFLOW; }
         i <- i + 1;
     }
     *out <- acc;
@@ -133,18 +133,18 @@ $fn:"vmat_trace"(&[int64] a, int64 n, &int64 out) -> int64 {
 $fn:"vmat_matpow"(&[int64] a, int64 n, int64 e, &[int64] out, &[int64] s1, &[int64] s2) -> int64 {
     $var: int64 i <- 0; $var: int64 st <- 0; $var: int64 ex <- e;
     $if (e < 0) { $ret ADV_E_ARGUMENT; }
-    $if (n < 0 || a.len() < n * n || out.len() < n * n || s1.len() < n * n || s2.len() < n * n) { $ret ADV_E_LENGTH; }
+    $if (n < 0 || (a.len() as int64) < n * n || (out.len() as int64) < n * n || (s1.len() as int64) < n * n || (s2.len() as int64) < n * n) { $ret ADV_E_LENGTH; }
     vmat_identity(out, n);
-    $while (i < n * n) { s1[i] <- a[i]; i <- i + 1; }
+    $while (i < n * n) { s1[i as uint64] <- a[i as uint64]; i <- i + 1; }
     $while (ex > 0) {
         $if (ex % 2 == 1) {
             st <- vmat_matmul(out, n, n, s1, n, s2); $if (st != 0) { $ret st; }
-            i <- 0; $while (i < n * n) { out[i] <- s2[i]; i <- i + 1; }
+            i <- 0; $while (i < n * n) { out[i as uint64] <- s2[i as uint64]; i <- i + 1; }
         }
         ex <- ex // 2;
         $if (ex > 0) {
             st <- vmat_matmul(s1, n, n, s1, n, s2); $if (st != 0) { $ret st; }
-            i <- 0; $while (i < n * n) { s1[i] <- s2[i]; i <- i + 1; }
+            i <- 0; $while (i < n * n) { s1[i as uint64] <- s2[i as uint64]; i <- i + 1; }
         }
     }
     $ret ADV_OK;
@@ -152,28 +152,28 @@ $fn:"vmat_matpow"(&[int64] a, int64 n, int64 e, &[int64] out, &[int64] s1, &[int
 
 $fn:"vmat_kron"(&[int64] a, int64 ar, int64 ac, &[int64] b, int64 br, int64 bc, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 l <- 0; $var: int64 cols <- ac * bc;
-    $if (a.len() < ar * ac || b.len() < br * bc || out.len() < ar * br * cols) { $ret ADV_E_LENGTH; }
+    $if ((a.len() as int64) < ar * ac || (b.len() as int64) < br * bc || (out.len() as int64) < ar * br * cols) { $ret ADV_E_LENGTH; }
     $while (i < ar) { j <- 0; $while (j < ac) { k <- 0; $while (k < br) { l <- 0; $while (l < bc) {
-        out[(i * br + k) * cols + j * bc + l] <- a[i * ac + j] * b[k * bc + l];
+        out[((i * br + k) * cols + j * bc + l) as uint64] <- a[(i * ac + j) as uint64] * b[(k * bc + l) as uint64];
         l <- l + 1; } k <- k + 1; } j <- j + 1; } i <- i + 1; }
     $ret ADV_OK;
 }
 
 $fn:"vmat_toeplitz"(&[int64] col, &[int64] row, int64 n, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0;
-    $if (n < 0 || col.len() < n || row.len() < n || out.len() < n * n) { $ret ADV_E_LENGTH; }
+    $if (n < 0 || (col.len() as int64) < n || (row.len() as int64) < n || (out.len() as int64) < n * n) { $ret ADV_E_LENGTH; }
     $while (i < n) { j <- 0; $while (j < n) {
-        $if (i >= j) { out[i * n + j] <- col[i - j]; } $else { out[i * n + j] <- row[j - i]; }
+        $if (i >= j) { out[(i * n + j) as uint64] <- col[(i - j) as uint64]; } $else { out[(i * n + j) as uint64] <- row[(j - i) as uint64]; }
         j <- j + 1; } i <- i + 1; }
     $ret ADV_OK;
 }
 
 $fn:"vmat_vandermonde"(&[int64] x, int64 n, int64 cols, &[int64] out) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 p <- 1;
-    $if (n < 0 || cols < 0 || x.len() < n || out.len() < n * cols) { $ret ADV_E_LENGTH; }
+    $if (n < 0 || cols < 0 || (x.len() as int64) < n || (out.len() as int64) < n * cols) { $ret ADV_E_LENGTH; }
     $while (i < n) { j <- 0; p <- 1; $while (j < cols) {
-        out[i * cols + j] <- p;
-        $if (j + 1 < cols && math_checked_mul_i64(p, x[i], &p) != 0) { $ret ADV_E_OVERFLOW; }
+        out[(i * cols + j) as uint64] <- p;
+        $if (j + 1 < cols && math_checked_mul_i64(p, x[i as uint64], &p) != 0) { $ret ADV_E_OVERFLOW; }
         j <- j + 1; } i <- i + 1; }
     $ret ADV_OK;
 }
@@ -182,48 +182,48 @@ $fn:"vmat_vandermonde"(&[int64] x, int64 n, int64 cols, &[int64] out) -> int64 {
 $fn:"vmat_det"(&[int64] a, int64 n, &[int64] w, &int64 out) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 prev <- 1; $var: int64 sign <- 1;
     $var: int64 x <- 0; $var: int64 y <- 0; $var: int64 t <- 0;
-    $if (n < 0 || a.len() < n * n || w.len() < n * n) { $ret ADV_E_LENGTH; }
-    $while (i < n * n) { w[i] <- a[i]; i <- i + 1; }
+    $if (n < 0 || (a.len() as int64) < n * n || (w.len() as int64) < n * n) { $ret ADV_E_LENGTH; }
+    $while (i < n * n) { w[i as uint64] <- a[i as uint64]; i <- i + 1; }
     $if (n == 0) { *out <- 1; $ret ADV_OK; }
     k <- 0;
     $while (k < n - 1) {
-        $if (w[k * n + k] == 0) {
+        $if (w[(k * n + k) as uint64] == 0) {
             i <- k + 1;
-            $while (i < n && w[i * n + k] == 0) { i <- i + 1; }
+            $while (i < n && w[(i * n + k) as uint64] == 0) { i <- i + 1; }
             $if (i == n) { *out <- 0; $ret ADV_OK; }
             j <- 0;
-            $while (j < n) { t <- w[k * n + j]; w[k * n + j] <- w[i * n + j]; w[i * n + j] <- t; j <- j + 1; }
+            $while (j < n) { t <- w[(k * n + j) as uint64]; w[(k * n + j) as uint64] <- w[(i * n + j) as uint64]; w[(i * n + j) as uint64] <- t; j <- j + 1; }
             sign <- 0 - sign;
         }
         i <- k + 1;
         $while (i < n) {
             j <- k + 1;
             $while (j < n) {
-                $if (math_checked_mul_i64(w[i * n + j], w[k * n + k], &x) != 0) { $ret ADV_E_OVERFLOW; }
-                $if (math_checked_mul_i64(w[i * n + k], w[k * n + j], &y) != 0) { $ret ADV_E_OVERFLOW; }
+                $if (math_checked_mul_i64(w[(i * n + j) as uint64], w[(k * n + k) as uint64], &x) != 0) { $ret ADV_E_OVERFLOW; }
+                $if (math_checked_mul_i64(w[(i * n + k) as uint64], w[(k * n + j) as uint64], &y) != 0) { $ret ADV_E_OVERFLOW; }
                 $if (math_checked_sub_i64(x, y, &x) != 0) { $ret ADV_E_OVERFLOW; }
-                w[i * n + j] <- x // prev;
+                w[(i * n + j) as uint64] <- x // prev;
                 j <- j + 1;
             }
             i <- i + 1;
         }
-        prev <- w[k * n + k];
+        prev <- w[(k * n + k) as uint64];
         k <- k + 1;
     }
-    *out <- sign * w[(n - 1) * n + n - 1];
+    *out <- sign * w[((n - 1) * n + n - 1) as uint64];
     $ret ADV_OK;
 }
 
 $fn:"vmat_is_symmetric"(&[int64] a, int64 n) -> bool {
     $var: int64 i <- 0; $var: int64 j <- 0;
-    $while (i < n) { j <- i + 1; $while (j < n) { $if (a[i * n + j] != a[j * n + i]) { $ret false; } j <- j + 1; } i <- i + 1; }
+    $while (i < n) { j <- i + 1; $while (j < n) { $if (a[(i * n + j) as uint64] != a[(j * n + i) as uint64]) { $ret false; } j <- j + 1; } i <- i + 1; }
     $ret true;
 }
 
 $fn:"vmat_bandwidth"(&[int64] a, int64 n) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 b <- 0; $var: int64 d <- 0;
     $while (i < n) { j <- 0; $while (j < n) {
-        $if (a[i * n + j] != 0) { d <- i - j; $if (d < 0) { d <- 0 - d; } $if (d > b) { b <- d; } }
+        $if (a[(i * n + j) as uint64] != 0) { d <- i - j; $if (d < 0) { d <- 0 - d; } $if (d > b) { b <- d; } }
         j <- j + 1; } i <- i + 1; }
     $ret b;
 }
