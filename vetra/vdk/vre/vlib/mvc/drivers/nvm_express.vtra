@@ -1,0 +1,219 @@
+$lang: 6;
+# mvc toolkit, drivers: the structures of an NVM Express controller: registers and their fields, the 64 byte commands for reading, writing,
+# flushing, identifying and making queues, the 16 byte completions, the counting of a queue pair, the two data pointers with their list of
+# pages, and the identify data of controller and namespace. Layouts as in linux/nvme.h of the build host. Rings, lists and data are storage
+# of the caller, in little end order over spans; registers, doorbells, barriers, device addresses and waiting are the program's. Tested
+# against bytes built by hand; no controller has been driven. Plain logic for every profile.
+$import: ../core/span;
+
+$const: uint64 EXPRESS_CAPABILITIES <- 0x00;
+$const: uint64 EXPRESS_VERSION <- 0x08;
+$const: uint64 EXPRESS_MASK_SET <- 0x0C;
+$const: uint64 EXPRESS_MASK_CLEAR <- 0x10;
+$const: uint64 EXPRESS_CONFIGURATION <- 0x14;
+$const: uint64 EXPRESS_STATUS <- 0x1C;
+$const: uint64 EXPRESS_ADMIN_SIZES <- 0x24;
+$const: uint64 EXPRESS_ADMIN_SUBMISSION <- 0x28;
+$const: uint64 EXPRESS_ADMIN_COMPLETION <- 0x30;
+$const: uint64 EXPRESS_DOORBELLS <- 0x1000;
+$const: uint64 EXPRESS_ENABLE <- 1;
+$const: uint64 EXPRESS_READY <- 1;
+$const: uint64 EXPRESS_FATAL <- 2;
+
+$const: uint64 EXPRESS_COMMAND <- 64;
+$const: uint64 EXPRESS_COMPLETION <- 16;
+$const: uint64 EXPRESS_IDENTIFY_BYTES <- 4096;
+# commands of the admin queue
+$const: uint64 EXPRESS_CREATE_SUBMISSION <- 1;
+$const: uint64 EXPRESS_CREATE_COMPLETION <- 5;
+$const: uint64 EXPRESS_IDENTIFY <- 6;
+# commands of a data queue
+$const: uint64 EXPRESS_FLUSH <- 0;
+$const: uint64 EXPRESS_WRITE <- 1;
+$const: uint64 EXPRESS_READ <- 2;
+# what identify is asked for
+$const: uint64 EXPRESS_OF_NAMESPACE <- 0;
+$const: uint64 EXPRESS_OF_CONTROLLER <- 1;
+$const: uint64 EXPRESS_OF_ACTIVE_NAMESPACES <- 2;
+
+$struct: ExpressCapabilities { uint64 entries_most; uint64 ready_milliseconds; uint64 doorbell_stride; uint64 page_least; bool nvm_commands; }
+$struct: ExpressCompletion { uint64 result; uint64 submission_head; uint64 submission; uint64 command; bool phase; uint64 code; uint64 kind; bool never_again; }
+# the places of one submission and completion ring of the same number of entries
+$struct: ExpressQueue { uint64 entries; uint64 tail; uint64 head_seen; uint64 completion; bool phase; }
+$struct: ExpressNamespace { uint64 blocks; uint64 block_bytes; uint64 metadata_bytes; }
+# serial and model are 20 and 40 characters padded with spaces, at these offsets of the identify data
+$struct: ExpressController { uint64 serial; uint64 model; uint64 transfer_shift; uint64 namespaces; }
+
+$fn: express_capabilities(uint64 value, &mut ExpressCapabilities c) -> void {
+    c.entries_most <- (value & 0xFFFF) + 1;
+    c.ready_milliseconds <- ((value >&s 24) & 0xFF) * 500;
+    c.doorbell_stride <- 4 <&s ((value >&s 32) & 15);
+    c.page_least <- 4096 <&s ((value >&s 48) & 15);
+    c.nvm_commands <- ((value >&s 37) & 1) != 0;
+}
+# the configuration value that enables a controller with pages of 1 <&s page_shift bytes and the command sizes of the NVM command set; 0
+# for a page shift outside 12 to 27
+$fn: express_configuration(uint64 page_shift) -> uint64 {
+    $if (page_shift < 12 || page_shift > 27) { $ret 0; }
+    $ret EXPRESS_ENABLE | ((page_shift - 12) <&s 7) | (6 <&s 16) | (4 <&s 20);
+}
+$fn: express_admin_sizes(uint64 submissions, uint64 completions) -> uint64 {
+    $if (submissions < 2 || submissions > 4096 || completions < 2 || completions > 4096) { $ret 0; }
+    $ret (submissions - 1) | ((completions - 1) <&s 16);
+}
+# the register offset of the doorbell of a queue: the tail of its submission ring or the head of its completion ring
+$fn: express_doorbell(uint64 queue, bool completion, uint64 stride) -> uint64 {
+    $var: uint64 n <- queue * 2;
+    $if (completion) { n += 1; }
+    $ret EXPRESS_DOORBELLS + n * stride;
+}
+
+$fn: express_queue_start(&mut ExpressQueue q, uint64 entries) -> bool {
+    q.entries <- 0;
+    q.tail <- 0;
+    q.head_seen <- 0;
+    q.completion <- 0;
+    q.phase <- true;
+    $if (entries < 2 || entries > 65536) { $ret false; }
+    q.entries <- entries;
+    $ret true;
+}
+# the entry of the submission ring that the next command goes into, or -1 while the ring is full
+$fn: express_queue_slot(&ExpressQueue q) -> int64 {
+    $if (q.entries == 0 || (q.tail + 1) % q.entries == q.head_seen) { $ret -1; }
+    $ret q.tail as int64;
+}
+# after the command was written: moves the tail and answers the value for its doorbell
+$fn: express_queue_submitted(&mut ExpressQueue q) -> uint64 {
+    q.tail <- (q.tail + 1) % q.entries;
+    $ret q.tail;
+}
+# whether the completion at the head of the ring is new: its phase is the one expected
+$fn: express_queue_fresh(&ExpressQueue q, &ExpressCompletion c) -> bool { $ret c.phase == q.phase; }
+# takes a fresh completion and answers the value for the head doorbell; q.entries for a completion that names a place outside the ring,
+# which changes nothing
+$fn: express_queue_taken(&mut ExpressQueue q, &ExpressCompletion c) -> uint64 {
+    $if (c.submission_head >= q.entries) { $ret q.entries; }
+    q.head_seen <- c.submission_head;
+    q.completion <- q.completion + 1;
+    $if (q.completion == q.entries) {
+        q.completion <- 0;
+        q.phase <- !q.phase;
+    }
+    $ret q.completion;
+}
+$fn: express_completion_read(&mut Span s, uint64 offset, &mut ExpressCompletion c) -> bool {
+    $if (!span_fits(&mut *s, offset, EXPRESS_COMPLETION)) { $ret false; }
+    c.result <- span_le64(&mut *s, offset);
+    c.submission_head <- span_le16(&mut *s, offset + 8) as uint64;
+    c.submission <- span_le16(&mut *s, offset + 10) as uint64;
+    c.command <- span_le16(&mut *s, offset + 12) as uint64;
+    $var: uint64 status <- span_le16(&mut *s, offset + 14) as uint64;
+    c.phase <- (status & 1) != 0;
+    c.code <- (status >&s 1) & 0xFF;
+    c.kind <- (status >&s 9) & 7;
+    c.never_again <- (status & 0x8000) != 0;
+    $ret true;
+}
+
+# clears the 64 bytes and writes what every command has
+$fn: express_command_put(&mut Span out, uint64 opcode, uint64 command, uint64 namespace_number) -> bool {
+    $if (opcode > 255 || command > 65535 || namespace_number > 0xFFFFFFFF || !span_fits(&mut *out, 0, EXPRESS_COMMAND)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < EXPRESS_COMMAND) {
+        span_put_little(&mut *out, i, 8, 0);
+        i += 8;
+    }
+    span_put_little(&mut *out, 0, 1, opcode);
+    span_put_little(&mut *out, 2, 2, command);
+    span_put_little(&mut *out, 4, 4, namespace_number);
+    $ret true;
+}
+$fn: express_pointers_put(&mut Span out, uint64 first, uint64 second) -> void {
+    span_put_little(&mut *out, 24, 8, first);
+    span_put_little(&mut *out, 32, 8, second);
+}
+# a read or write of 1 to 65536 blocks from block on; the data pointers are set with express_pointers_put
+$fn: express_transfer_put(&mut Span out, bool write, uint64 command, uint64 namespace_number, uint64 block, uint64 blocks) -> bool {
+    $if (blocks == 0 || blocks > 65536 || namespace_number == 0) { $ret false; }
+    $var: uint64 opcode <- EXPRESS_READ;
+    $if (write) { opcode <- EXPRESS_WRITE; }
+    $if (!express_command_put(&mut *out, opcode, command, namespace_number)) { $ret false; }
+    span_put_little(&mut *out, 40, 8, block);
+    span_put_little(&mut *out, 48, 2, blocks - 1);
+    $ret true;
+}
+$fn: express_identify_put(&mut Span out, uint64 command, uint64 what, uint64 namespace_number, uint64 buffer) -> bool {
+    $if (what > 255 || (buffer & 4095) != 0 || !express_command_put(&mut *out, EXPRESS_IDENTIFY, command, namespace_number)) { $ret false; }
+    express_pointers_put(&mut *out, buffer, 0);
+    span_put_little(&mut *out, 40, 4, what);
+    $ret true;
+}
+# makes the completion ring of a data queue (physically in one piece); with interrupts, vector says which
+$fn: express_create_completion_put(&mut Span out, uint64 command, uint64 queue, uint64 entries, uint64 ring, bool interrupts, uint64 vector) -> bool {
+    $if (queue == 0 || queue > 65535 || entries < 2 || entries > 65536 || (ring & 4095) != 0 || vector > 65535) { $ret false; }
+    $if (!express_command_put(&mut *out, EXPRESS_CREATE_COMPLETION, command, 0)) { $ret false; }
+    express_pointers_put(&mut *out, ring, 0);
+    span_put_little(&mut *out, 40, 2, queue);
+    span_put_little(&mut *out, 42, 2, entries - 1);
+    $var: uint64 flags <- 1;
+    $if (interrupts) { flags <- 3; }
+    span_put_little(&mut *out, 44, 2, flags);
+    span_put_little(&mut *out, 46, 2, vector);
+    $ret true;
+}
+# makes the submission ring of a data queue, whose completions go to the completion ring of the queue named
+$fn: express_create_submission_put(&mut Span out, uint64 command, uint64 queue, uint64 entries, uint64 ring, uint64 completion) -> bool {
+    $if (queue == 0 || queue > 65535 || completion == 0 || completion > 65535 || entries < 2 || entries > 65536 || (ring & 4095) != 0) { $ret false; }
+    $if (!express_command_put(&mut *out, EXPRESS_CREATE_SUBMISSION, command, 0)) { $ret false; }
+    express_pointers_put(&mut *out, ring, 0);
+    span_put_little(&mut *out, 40, 2, queue);
+    span_put_little(&mut *out, 42, 2, entries - 1);
+    span_put_little(&mut *out, 44, 2, 1);
+    span_put_little(&mut *out, 46, 2, completion);
+    $ret true;
+}
+# the two data pointers for length bytes at the device address, which has to be a multiple of 4, with pages of page bytes. Up to two pages
+# need no list. For more, the addresses of the pages after the first are written into list (whose device address is list_at, on a page
+# boundary) and the second pointer names it. False when they do not fit one page of list: chaining lists is the program's
+$fn: express_data_pointers(&mut Span out, uint64 address, uint64 length, uint64 page, &mut Span list, uint64 list_at) -> bool {
+    $if (page < 4096 || (page & (page - 1)) != 0 || (address & 3) != 0 || length == 0 || length > 0x40000000 || address > 0x7FFFFFFFFFFFFFFF) { $ret false; }
+    $if (!span_fits(&mut *out, 0, EXPRESS_COMMAND)) { $ret false; }
+    $var: uint64 inside <- address & (page - 1);
+    $var: uint64 pages <- (inside + length + page - 1) // page;
+    $var: uint64 next <- address - inside + page;
+    $if (pages == 1) { express_pointers_put(&mut *out, address, 0); $ret true; }
+    $if (pages == 2) { express_pointers_put(&mut *out, address, next); $ret true; }
+    $if ((list_at & (page - 1)) != 0 || pages - 1 > page // 8 || !span_fits(&mut *list, 0, (pages - 1) * 8)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < pages - 1) {
+        span_put_little(&mut *list, i * 8, 8, next + i * page);
+        i += 1;
+    }
+    express_pointers_put(&mut *out, address, list_at);
+    $ret true;
+}
+
+$fn: express_controller_read(&mut Span s, &mut ExpressController c) -> bool {
+    $if (!span_fits(&mut *s, 0, EXPRESS_IDENTIFY_BYTES)) { $ret false; }
+    c.serial <- 4;
+    c.model <- 24;
+    c.transfer_shift <- span_u8(&mut *s, 77) as uint64;
+    c.namespaces <- span_le32(&mut *s, 516) as uint64;
+    $ret true;
+}
+# the size and block format in use of a namespace. False for a namespace that is not there or a format that makes no sense
+$fn: express_namespace_read(&mut Span s, &mut ExpressNamespace n) -> bool {
+    $if (!span_fits(&mut *s, 0, EXPRESS_IDENTIFY_BYTES)) { $ret false; }
+    n.blocks <- span_le64(&mut *s, 0);
+    $var: uint64 formats <- (span_u8(&mut *s, 25) as uint64) + 1;
+    $var: uint64 chosen <- span_u8(&mut *s, 26) as uint64;
+    $var: uint64 index <- chosen & 15;
+    $if (formats > 16) { index <- index | ((chosen & 0x60) >&s 1); }
+    $if (n.blocks == 0 || formats > 64 || index >= formats) { $ret false; }
+    n.metadata_bytes <- span_le16(&mut *s, 128 + index * 4) as uint64;
+    $var: uint64 shift <- span_u8(&mut *s, 128 + index * 4 + 2) as uint64;
+    $if (shift < 9 || shift > 31) { $ret false; }
+    n.block_bytes <- 1 <&s shift;
+    $ret true;
+}

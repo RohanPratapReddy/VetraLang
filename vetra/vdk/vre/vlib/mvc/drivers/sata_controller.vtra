@@ -1,0 +1,138 @@
+$lang: 6;
+# mvc toolkit, drivers: the structures of a SATA host controller of the AHCI kind and of the ATA commands it carries: register offsets, the
+# command header, the entries of the scatter table, the register frame from host to device, the signature of what is attached and the
+# identify data, over spans of the caller. Offsets and layouts compared with Linux v6.12 (drivers/ata/ahci.h, libahci.c, libata-sata.c,
+# libata-core.c, linux/ata.h). Registers, memory the device reads, barriers, device addresses and waiting are the program's. Tested against
+# bytes built by hand; no controller has been driven. Plain logic for every profile.
+$import: ../core/span;
+
+# registers of the controller
+$const: uint64 SATA_CAPABILITIES <- 0x00;
+$const: uint64 SATA_CONTROL <- 0x04;
+$const: uint64 SATA_INTERRUPTS <- 0x08;
+$const: uint64 SATA_PORTS_PRESENT <- 0x0C;
+$const: uint64 SATA_VERSION <- 0x10;
+$const: uint64 SATA_CONTROL_RESET <- 1;
+$const: uint64 SATA_CONTROL_INTERRUPTS <- 2;
+$const: uint64 SATA_CONTROL_ENABLE <- 0x80000000;
+# registers of a port, from sata_port_registers on
+$const: uint64 SATA_PORT_LIST <- 0x00;
+$const: uint64 SATA_PORT_RECEIVED <- 0x08;
+$const: uint64 SATA_PORT_INTERRUPTS <- 0x10;
+$const: uint64 SATA_PORT_MASK <- 0x14;
+$const: uint64 SATA_PORT_COMMAND <- 0x18;
+$const: uint64 SATA_PORT_TASK <- 0x20;
+$const: uint64 SATA_PORT_SIGNATURE <- 0x24;
+$const: uint64 SATA_PORT_LINK <- 0x28;
+$const: uint64 SATA_PORT_LINK_CONTROL <- 0x2C;
+$const: uint64 SATA_PORT_ERRORS <- 0x30;
+$const: uint64 SATA_PORT_ACTIVE <- 0x34;
+$const: uint64 SATA_PORT_ISSUE <- 0x38;
+$const: uint64 SATA_COMMAND_START <- 1;
+$const: uint64 SATA_COMMAND_RECEIVE <- 0x10;
+$const: uint64 SATA_COMMAND_RECEIVING <- 0x4000;
+$const: uint64 SATA_COMMAND_RUNNING <- 0x8000;
+$const: uint64 SATA_INTERRUPT_TASK_ERROR <- 0x40000000;
+$const: uint64 SATA_TASK_ERROR <- 0x01;
+$const: uint64 SATA_TASK_DATA_REQUEST <- 0x08;
+$const: uint64 SATA_TASK_BUSY <- 0x80;
+
+$const: uint64 SATA_COMMAND_HEADER <- 32;
+$const: uint64 SATA_COMMAND_SLOTS <- 32;
+# in a command table the frame comes first and the scatter table at this offset
+$const: uint64 SATA_TABLE_SCATTER <- 128;
+$const: uint64 SATA_SCATTER_ENTRY <- 16;
+$const: uint64 SATA_SCATTER_BYTES_MOST <- 0x400000;
+$const: uint64 SATA_FRAME <- 20;
+$const: uint64 SATA_FRAME_WORDS <- 5;
+$const: uint64 SATA_READ <- 0x25;
+$const: uint64 SATA_WRITE <- 0x35;
+$const: uint64 SATA_FLUSH <- 0xEA;
+$const: uint64 SATA_IDENTIFY <- 0xEC;
+$const: uint64 SATA_IDENTIFY_BYTES <- 512;
+
+$const: uint64 SATA_ATTACHED_DISK <- 1;
+$const: uint64 SATA_ATTACHED_PACKET <- 2;
+$const: uint64 SATA_ATTACHED_MULTIPLIER <- 3;
+$const: uint64 SATA_ATTACHED_ENCLOSURE <- 4;
+$const: uint64 SATA_ATTACHED_OTHER <- 5;
+
+# model is the offset of 40 characters whose pairs are swapped (read them with sata_identify_character)
+$struct: SataDisk { uint64 sectors; uint64 sector_bytes; uint64 model; bool long_addresses; }
+
+$fn: sata_port_registers(uint64 port) -> uint64 {
+    $if (port >= 32) { $ret 0; }
+    $ret 0x100 + port * 0x80;
+}
+# whether the link status says that a device is there and talks
+$fn: sata_link_up(uint64 status) -> bool { $ret (status & 15) == 3; }
+$fn: sata_attached(uint64 signature) -> uint64 {
+    $var: uint64 kind <- (signature >&s 16) & 0xFFFF;
+    $if (kind == 0) { $ret SATA_ATTACHED_DISK; }
+    $if (kind == 0xEB14) { $ret SATA_ATTACHED_PACKET; }
+    $if (kind == 0x9669) { $ret SATA_ATTACHED_MULTIPLIER; }
+    $if (kind == 0xC33C) { $ret SATA_ATTACHED_ENCLOSURE; }
+    $ret SATA_ATTACHED_OTHER;
+}
+# the header of one slot of the command list: the frame length, whether the data goes to the device, how many scatter entries and where the
+# command table lies (a multiple of 128)
+$fn: sata_header_put(&mut Span out, uint64 slot, bool write, uint64 entries, uint64 table) -> bool {
+    $if (slot >= SATA_COMMAND_SLOTS || entries > 65535 || (table & 127) != 0) { $ret false; }
+    $var: uint64 at <- slot * SATA_COMMAND_HEADER;
+    $if (!span_fits(&mut *out, at, SATA_COMMAND_HEADER)) { $ret false; }
+    $var: uint64 first <- SATA_FRAME_WORDS | (entries <&s 16);
+    $if (write) { first <- first | 0x40; }
+    span_put_little(&mut *out, at, 4, first);
+    span_put_little(&mut *out, at + 4, 4, 0);
+    span_put_little(&mut *out, at + 8, 8, table);
+    span_put_little(&mut *out, at + 16, 8, 0);
+    span_put_little(&mut *out, at + 24, 8, 0);
+    $ret true;
+}
+# how many bytes the controller says it moved for a slot
+$fn: sata_header_moved(&mut Span s, uint64 slot) -> uint64 {
+    $if (slot >= SATA_COMMAND_SLOTS) { $ret 0; }
+    $ret span_le32(&mut *s, slot * SATA_COMMAND_HEADER + 4) as uint64;
+}
+# entry number n of the scatter table inside a command table: an even device address and an even count of bytes up to 4 MiB
+$fn: sata_scatter_put(&mut Span table, uint64 n, uint64 address, uint64 bytes, bool interrupt) -> bool {
+    $if (n >= 65535 || (address & 1) != 0 || bytes == 0 || (bytes & 1) != 0 || bytes > SATA_SCATTER_BYTES_MOST) { $ret false; }
+    $var: uint64 at <- SATA_TABLE_SCATTER + n * SATA_SCATTER_ENTRY;
+    $if (!span_fits(&mut *table, at, SATA_SCATTER_ENTRY)) { $ret false; }
+    $var: uint64 last <- bytes - 1;
+    $if (interrupt) { last <- last | 0x80000000; }
+    span_put_little(&mut *table, at, 8, address);
+    span_put_little(&mut *table, at + 8, 4, 0);
+    span_put_little(&mut *table, at + 12, 4, last);
+    $ret true;
+}
+# the register frame of a command, at the start of a command table. sector has 48 bits; a count of 65536 sectors is written as 0
+$fn: sata_frame_put(&mut Span table, uint64 command, uint64 sector, uint64 count) -> bool {
+    $if (command > 255 || sector > 0xFFFFFFFFFFFF || count > 65536 || !span_fits(&mut *table, 0, SATA_FRAME)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < SATA_FRAME) { span_put_little(&mut *table, i, 1, 0); i += 1; }
+    span_put_little(&mut *table, 0, 1, 0x27);
+    span_put_little(&mut *table, 1, 1, 0x80);
+    span_put_little(&mut *table, 2, 1, command);
+    span_put_little(&mut *table, 4, 3, sector & 0xFFFFFF);
+    $if (command == SATA_READ || command == SATA_WRITE) { span_put_little(&mut *table, 7, 1, 0x40); }
+    span_put_little(&mut *table, 8, 3, sector >&s 24);
+    span_put_little(&mut *table, 12, 2, count & 0xFFFF);
+    $ret true;
+}
+$fn: sata_identify_word(&mut Span s, uint64 word) -> uint64 { $ret span_le16(&mut *s, word * 2) as uint64; }
+# character n of a text field of the identify data that starts at the offset field
+$fn: sata_identify_character(&mut Span s, uint64 field, uint64 n) -> uint8 { $ret span_u8(&mut *s, field + (n ^ 1)); }
+# the size of a disk from its identify data. False when the data names no size
+$fn: sata_disk_read(&mut Span s, &mut SataDisk d) -> bool {
+    $if (!span_fits(&mut *s, 0, SATA_IDENTIFY_BYTES)) { $ret false; }
+    $var: uint64 supported <- sata_identify_word(&mut *s, 83);
+    $var: uint64 wide <- span_le64(&mut *s, 200);
+    d.long_addresses <- (supported & 0xC000) == 0x4000 && (supported & 0x400) != 0 && wide != 0;
+    $if (d.long_addresses) { d.sectors <- wide & 0xFFFFFFFFFFFF; }
+    $else { d.sectors <- span_le32(&mut *s, 120) as uint64; }
+    d.sector_bytes <- SATA_IDENTIFY_BYTES;
+    $if ((sata_identify_word(&mut *s, 106) & 0xD000) == 0x5000) { d.sector_bytes <- (span_le32(&mut *s, 234) as uint64) * 2; }
+    d.model <- 54;
+    $ret d.sectors != 0 && d.sector_bytes >= 512 && d.sector_bytes <= 65536;
+}
