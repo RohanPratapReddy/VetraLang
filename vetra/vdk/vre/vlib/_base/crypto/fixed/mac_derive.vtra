@@ -46,7 +46,7 @@ $const_time $fn:"crypto_hmac_sha256_key"(&mut CryptoHmac256 h, $secret &[uint8] 
     $ret;
 }
 
-$fn:"crypto_hmac_sha256_copy"(&Sha256 from, &mut Sha256 to) {
+$const_time $fn:"crypto_hmac_sha256_copy"(&Sha256 from, &mut Sha256 to) {
     $var: uint64 i <- 0;
     $while (i < 8) { to.state[i] <- from.state[i]; i += 1; }
     i <- 0;
@@ -56,22 +56,22 @@ $fn:"crypto_hmac_sha256_copy"(&Sha256 from, &mut Sha256 to) {
     $ret;
 }
 
-$fn:"crypto_hmac_sha256_start"(&CryptoHmac256 h, &mut Sha256 s) {
+$const_time $fn:"crypto_hmac_sha256_start"(&CryptoHmac256 h, &mut Sha256 s) {
     crypto_hmac_sha256_copy(&h.inner, s);
     $ret;
 }
 
-$fn:"crypto_hmac_sha256_finish"(&CryptoHmac256 h, &mut Sha256 s, &mut [uint8] tag) {
-    $var: Arr[uint8:32] digest;
+$const_time $fn:"crypto_hmac_sha256_finish"(&CryptoHmac256 h, &mut Sha256 s, &mut [uint8] tag) {
+    $var: $secret Arr[uint8:32] digest;
     hash_sha256_finish(s, &mut digest[0:32]);
     crypto_hmac_sha256_copy(&h.outer, s);
     hash_sha256_update(s, digest[0:32]);
     hash_sha256_finish(s, tag);
-    crypto_bytes_wipe(&mut digest[0:32]);
+    secure_zero(digest[0:32].ptr, 32);
     $ret;
 }
 
-$fn:"crypto_hmac_sha256_wipe"(&mut CryptoHmac256 h) {
+$const_time $fn:"crypto_hmac_sha256_wipe"(&mut CryptoHmac256 h) {
     secure_zero(h.inner.state[0:8].ptr, 32);
     secure_zero(h.inner.buffer[0:64].ptr, 64);
     secure_zero(h.outer.state[0:8].ptr, 32);
@@ -83,7 +83,7 @@ $fn:"crypto_hmac_sha256_wipe"(&mut CryptoHmac256 h) {
     $ret;
 }
 
-$fn:"crypto_hmac_sha256"(&[uint8] key, &[uint8] msg, &mut [uint8] tag) {
+$const_time $fn:"crypto_hmac_sha256"($secret &[uint8] key, $secret &[uint8] msg, &mut [uint8] tag) {
     $var: CryptoHmac256 h;
     $var: Sha256 s;
     crypto_hmac_sha256_key(&mut h, key);

@@ -11,6 +11,7 @@ $import: ../core/ct;
 $import: ../core/codec;
 $import: ../core/secret;
 $import: ../../../_base/crypto/hash/digest/sha256;
+$import: ../../../_base/crypto/fixed/mac_derive;
 
 $const: int64 ERR_AUTH_MESSAGE <- 7900;
 $const: int64 ERR_AUTH_NONCE <- 7901;
@@ -52,82 +53,32 @@ $const_time $fn:"auth_secret_printable"($secret &[uint8] s) -> uint64 {
     $ret good;
 }
 
-# the two keyed SHA-256 states of HMAC (RFC 2104) for a secret key
-$const_time $fn:"auth_hmac_keys"($secret &[uint8] key, &Sha256 inner, &Sha256 outer) {
-    $var: $secret Arr[uint8:64] pad;
-    $var: $secret Arr[uint8:32] hashed;
-    $var: uint64 i <- 0;
-    $while (i < 64) { pad[i] <- 0; i += 1; }
-    i <- 0;
-    $if (key.len() > 64) {
-        hash_sha256_digest(key, hashed[0:32]);
-        $while (i < 32) { pad[i] <- hashed[i]; i += 1; }
-    } $else {
-        $while (i < key.len()) { pad[i] <- key[i]; i += 1; }
-    }
-    i <- 0;
-    $while (i < 64) { pad[i] <- pad[i] ^ 0x36; i += 1; }
-    hash_sha256_init(inner);
-    hash_sha256_update(inner, pad[0:64]);
-    i <- 0;
-    $while (i < 64) { pad[i] <- pad[i] ^ 0x36 ^ 0x5c; i += 1; }
-    hash_sha256_init(outer);
-    hash_sha256_update(outer, pad[0:64]);
-    secure_zero_u8(pad[0:64]);
-    secure_zero_u8(hashed[0:32]);
-    $ret;
-}
-
-$const_time $fn:"auth_state_wipe"(&Sha256 s) {
-    secure_zero_u32(s.state[0:8]);
-    secure_zero_u8(s.buffer[0:64]);
-    $ret;
-}
-
-# HMAC-SHA-256 of message under a secret key; out32 receives the 32 byte tag
+# HMAC-SHA-256 of message under a secret key (crypto/fixed/mac_derive of _base); out32 receives the 32 byte tag
 $const_time $fn:"auth_hmac_sha256"($secret &[uint8] key, $secret &[uint8] message, &[uint8] out32) {
-    $var: Sha256 inner;
-    $var: Sha256 outer;
-    $var: $secret Arr[uint8:32] half;
-    auth_hmac_keys(key, &inner, &outer);
-    hash_sha256_update(&inner, message);
-    hash_sha256_finish(&inner, half[0:32]);
-    hash_sha256_update(&outer, half[0:32]);
-    hash_sha256_finish(&outer, out32);
-    secure_zero_u8(half[0:32]);
-    auth_state_wipe(&inner);
-    auth_state_wipe(&outer);
+    crypto_hmac_sha256(key, message, out32);
     $ret;
 }
 
 # one block of PBKDF2-HMAC-SHA-256 (RFC 8018 section 5.2): 32 bytes, which is all that SCRAM derives. The salt and the round count are public.
 $const_time $fn:"auth_pbkdf2_sha256"($secret &[uint8] password, &[uint8] salt, uint64 rounds, &[uint8] out32) {
-    $var: Sha256 inner;
-    $var: Sha256 outer;
-    $var: Sha256 first;
-    $var: Sha256 second;
+    $var: CryptoHmac256 keyed;
+    $var: Sha256 work;
     $var: $secret Arr[uint8:32] u;
     $var: $secret Arr[uint8:32] sum;
     $var: Arr[uint8:4] block;
     $var: uint64 it <- 1;
     $var: uint64 j <- 0;
     block[0] <- 0; block[1] <- 0; block[2] <- 0; block[3] <- 1;
-    auth_hmac_keys(password, &inner, &outer);
-    first <- inner;
-    hash_sha256_update(&first, salt);
-    hash_sha256_update(&first, block[0:4]);
-    hash_sha256_finish(&first, u[0:32]);
-    second <- outer;
-    hash_sha256_update(&second, u[0:32]);
-    hash_sha256_finish(&second, u[0:32]);
+    crypto_hmac_sha256_key(&mut keyed, password);
+    crypto_hmac_sha256_start(&keyed, &mut work);
+    hash_sha256_update(&mut work, salt);
+    hash_sha256_update(&mut work, block[0:4]);
+    crypto_hmac_sha256_finish(&keyed, &mut work, u[0:32]);
     $while (j < 32) { sum[j] <- u[j]; j += 1; }
     $while (it < rounds) {
-        first <- inner;
-        hash_sha256_update(&first, u[0:32]);
-        hash_sha256_finish(&first, u[0:32]);
-        second <- outer;
-        hash_sha256_update(&second, u[0:32]);
-        hash_sha256_finish(&second, u[0:32]);
+        crypto_hmac_sha256_start(&keyed, &mut work);
+        hash_sha256_update(&mut work, u[0:32]);
+        crypto_hmac_sha256_finish(&keyed, &mut work, u[0:32]);
         j <- 0;
         $while (j < 32) { sum[j] <- sum[j] ^ u[j]; j += 1; }
         it += 1;
@@ -136,10 +87,7 @@ $const_time $fn:"auth_pbkdf2_sha256"($secret &[uint8] password, &[uint8] salt, u
     $while (j < 32) { out32[j] <- sum[j]; j += 1; }
     secure_zero_u8(u[0:32]);
     secure_zero_u8(sum[0:32]);
-    auth_state_wipe(&inner);
-    auth_state_wipe(&outer);
-    auth_state_wipe(&first);
-    auth_state_wipe(&second);
+    crypto_hmac_sha256_wipe(&mut keyed);
     $ret;
 }
 
