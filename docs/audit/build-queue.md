@@ -9,8 +9,8 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
-| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
+| mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,16 +18,16 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `--float=scalar` in the user profile only (owner), then `minimal-systems-compiler.md` |
-| 3 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list; ledger revert with a kept copy (owner) |
-| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 11 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 2 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list; ledger revert with a kept copy (owner) |
+| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 6 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 10 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list: emit the row kernels into `vlib` once structures is done |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -97,7 +97,7 @@ Must be absent:
 - Classes, inheritance and run time type information.
 
 
-### E: engines and lookups on `mvc` (running; `engines-audit.md`)
+### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
 - Lookups: change the generators under `tools/` and regenerate where a file is generated; never modify `derivatives.xlsx`, add no workbooks or sheets.
