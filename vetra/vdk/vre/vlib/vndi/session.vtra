@@ -1372,14 +1372,17 @@ $fn: vndi_check_absence(&mut session_state st, uint64 mount, &composite_name nam
     }
 }
 
-# the same for a page of a file store: a name directly under the listed context that has a mark, falls within the
-# names the page covers and is not on it needs the signed removal too. after is the provider position the page started
-# from.
-$fn: vndi_check_listed(&mut session_state st, uint64 mount, &composite_name folder, &$list[uint8] after, &provider_page p) -> Result[bool, naming_fault] {
+# the same for a page of a file store: a name below the listed or searched context that has a mark, falls within the
+# names the page covers and is not on it needs the signed removal too. A listing covers the names directly in the
+# context, a search of a subtree all below it. Names of the page are relative to the context, in the order of a walk
+# over sorted names; low is the position the page started from, without parts at the start, and a page that is not the
+# last one covers the names up to its own last one.
+$fn: vndi_check_covered(&mut session_state st, uint64 mount, &composite_name folder, bool deep, &composite_name low, &provider_page p) -> Result[bool, naming_fault] {
     $if (st.mounts[mount].entry.url.kind != naming_scheme::file_scheme) { $ret Ok(true); }
-    # a page that is not the last one covers the names up to its own last one
     $var: bool bounded <- p.state != completeness::complete;
     $if (bounded && p.entries.len() == 0) { $ret Ok(true); }
+    $var: composite_name high;
+    $if (bounded) { high <- p.entries[p.entries.len() - 1].name.copy(); }
     $var: str kept <- st.environment.policy.trust_state_file;
     $if (kept.len() > 0) {
         $var: int64 held <- vndi_trust_lock(kept)?;
@@ -1387,10 +1390,6 @@ $fn: vndi_check_listed(&mut session_state st, uint64 mount, &composite_name fold
         vndi_close_descriptor(held);
         loaded?;
     }
-    $var: str low <- "";
-    $if (after.len() > 0) { low <- vndi_list_str(after); }
-    $var: str high <- "";
-    $if (bounded) { high <- p.entries[p.entries.len() - 1].name.parts[0]; }
     $var: str identity <- st.mounts[mount].entry.identity;
     $var: $list[composite_name] missing;
     $var: uint64 i <- 0;
@@ -1399,15 +1398,17 @@ $fn: vndi_check_listed(&mut session_state st, uint64 mount, &composite_name fold
             $match (composite_name::parse(st.trust[i].full_name)) {
                 Err(_) => { }
                 Ok(n) => {
-                    $if (n.parts.len() == folder.parts.len() + 1) {
+                    $if (n.parts.len() == folder.parts.len() + 1 || (deep && n.parts.len() > folder.parts.len())) {
                         $var: bool under <- true;
                         $var: uint64 k <- 0;
                         $while (k < folder.parts.len()) { $if (n.parts[k] != folder.parts[k]) { under <- false; } k <- k + 1; }
-                        $var: str leaf <- n.parts[folder.parts.len()];
-                        $if (after.len() > 0 && !vndi_str_before(low, leaf)) { under <- false; }
-                        $if (bounded && vndi_str_before(high, leaf)) { under <- false; }
+                        $var: composite_name relative;
+                        k <- folder.parts.len();
+                        $while (k < n.parts.len()) { relative.parts.push(n.parts[k]); k <- k + 1; }
+                        $if (low.parts.len() > 0 && !vndi_path_before(low, &relative)) { under <- false; }
+                        $if (bounded && vndi_path_before(&high, &relative)) { under <- false; }
                         $var: uint64 e <- 0;
-                        $while (under && e < p.entries.len()) { $if (p.entries[e].name.parts[0] == leaf) { under <- false; } e <- e + 1; }
+                        $while (under && e < p.entries.len()) { $if (p.entries[e].name.equals(&relative)) { under <- false; } e <- e + 1; }
                         $if (under) { missing.push(n.copy()); }
                     }
                 }
@@ -2276,7 +2277,9 @@ $async $fn: vndi_list_bindings(&context c, &composite_name name, &page_request p
         }
     }
     # a name that vanished without a signed removal is not silently absent from the page (rule SS9)
-    $match (vndi_check_listed(st, r.mount, &target, &after, &p)) { Ok(_) => { } Err(f) => { out.state <- completeness::partial; out.cause <- Some(f); } }
+    $var: composite_name from;
+    $if (after.len() > 0) { from.parts.push(vndi_list_str(&after)); }
+    $match (vndi_check_covered(st, r.mount, &target, false, &from, &p)) { Ok(_) => { } Err(f) => { out.state <- completeness::partial; out.cause <- Some(f); } }
     # what the provider left out makes this page partial too, whether or not another page follows
     $if (p.state == completeness::partial) {
         out.state <- completeness::partial;
@@ -2460,6 +2463,12 @@ $async $fn: vndi_run_search(&context c, &composite_name base, &search_request re
         vndi_leave(st, r.mount, 0);
         $var: provider_page p <- got?;
         vndi_search_take(c, &r, &target, request, &p, budget.step_limit, &mut out, &mut refusal)?;
+        # a store hands over everything in scope, so a name with a mark that the page passes over vanished (rule SS9)
+        $if (store && request.controls.scope != search_scope::object) {
+            $var: composite_name from;
+            $if (after.len() > 0) { from <- composite_name::parse(vndi_list_str(&after))?; }
+            $match (vndi_check_covered(st, r.mount, &target, request.controls.scope == search_scope::subtree, &from, &p)) { Ok(_) => { } Err(f) => { refusal <- Some(f); } }
+        }
         reached <- p.state;
         provider_cause <- vndi_cause_copy(&p.cause);
         resume <- vndi_bytes_copy(&p.next);
@@ -3797,7 +3806,8 @@ $async $fn: vndi_watch_scan(&mut watch w, &call_budget budget) -> Result[$list[p
                 vndi_holder_judge(w, &mut holder);
             }
             Err(f) => {
-                $if (f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { $var: $list[poll_row] gone; w.holder <- gone; $ret Ok(out); }
+                # the watched context itself may only go with a signed removal
+                $if (f.code == vndi_error::ERR_VNDI_NAME_NOT_FOUND) { vndi_check_absence(st, w.mount, &w.target)?; $var: $list[poll_row] gone; w.holder <- gone; $ret Ok(out); }
                 $if (f.code != vndi_error::ERR_VNDI_INTEGRITY_REQUIRED) { $ret Err(f); }
                 holder.name <- w.target.copy();
                 holder.entry.value <- vndi_value_of_context();
@@ -4009,7 +4019,12 @@ $async $fn: vndi_watch_poll(&mut watch w, &operation_options opt) -> Result[bool
     i <- 0;
     $while (i < w.seen.len()) {
         # what is gone is reported with the verdict reached while it was there
-        $if (vndi_poll_find(&now, &w.seen[i].name).is_none()) { vndi_polled_event(w, event_kind::removed, Some(vndi_row_copy(&w.seen[i])), None); }
+        $if (vndi_poll_find(&now, &w.seen[i].name).is_none()) {
+            $var: poll_row gone <- vndi_row_copy(&w.seen[i]);
+            # one that vanished without a signed removal says so as the cause of the event, which then carries no content
+            $match (vndi_check_absence(st, w.mount, &w.seen[i].name)) { Ok(_) => { } Err(f) => { gone.refusal <- Some(f); } }
+            vndi_polled_event(w, event_kind::removed, Some(gone), None);
+        }
         i <- i + 1;
     }
     w.seen <- now;

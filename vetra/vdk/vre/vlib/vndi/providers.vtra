@@ -1229,8 +1229,6 @@ $async $fn: vndi_dns_attributes(&dns_connection c, &composite_name name, &attrib
 # and mount crossings. Component bytes are encoded into file names, so no component can form a path.
 # ----------------------------------------------------------------------------
 
-# beneath, no symbolic links, no magic links, no mount crossing
-$const: uint64 vndi_resolve_contained <- 15;
 $const: uint64 vndi_limit_directory_entries <- 65536;
 $const: uint64 vndi_limit_encoded_name <- 200;
 
@@ -1271,18 +1269,6 @@ $fn: vndi_file_decode(str encoded) -> Option[str] {
     $match (vndi_file_encode(s)) { Ok(again) => { $if (again != encoded) { $ret None; } } Err(_) => { $ret None; } }
     $match (vndi_check_component_bytes(s, identifier_profile::single_script)) { Ok(_) => { } Err(_) => { $ret None; } }
     $ret Some(s);
-}
-
-$fn: vndi_open_contained(int64 root, str path, int64 flags, int64 mode) -> int64 {
-    $var: ptr c <- vndi_c_text(path);
-    $if (c as uint64 == 0) { $ret vndi_errno_inval; }
-    $var: Arr[uint64:3] how;
-    how[0] <- (flags | vndi_open_close_on_exec) as uint64;
-    how[1] <- mode as uint64;
-    how[2] <- vndi_resolve_contained;
-    $var: int64 r <- vndi_os_call(vndi_os_openat_resolved, root, c as int64, (&how) as ptr as int64, 24, 0);
-    vndi_c_release(c, path.len());
-    $ret r;
 }
 
 $struct: file_connection { int64 root; str root_path; }
@@ -1756,8 +1742,25 @@ $async $fn: vndi_file_mutate(&file_connection c, &mutation m, &call_budget budge
         Ok(h) => { done <- vndi_file_apply(c, m, h); vndi_close_descriptor(h); }
         Err(f) => { done <- Err(f); }
     }
+    # a name that was bound again by a signed write no longer needs its removal. Kept, it would later excuse the loss of
+    # the newer entry to a reader that never saw that one
+    $match (done) {
+        Ok(_) => {
+            $if (m.envelope.statement.len() > 0 && (m.operation == vndi_mutate_bind || m.operation == vndi_mutate_rebind || m.operation == vndi_mutate_create_context || m.operation == vndi_mutate_bind_link)) { vndi_file_drop_removal(c, &m.name); }
+        }
+        Err(_) => { }
+    }
     vndi_close_descriptor(lock);
     $ret done;
+}
+
+# best effort: a statement that cannot be taken away only keeps the weaker answer it already gave
+$fn: vndi_file_drop_removal(&file_connection c, &composite_name name) -> void {
+    $var: int64 d <- vndi_open_contained(c.root, ".removals", vndi_open_read | vndi_open_directory, 0);
+    $if (d < 0) { $ret; }
+    $var: int64 gone <- vndi_file_call_text(vndi_os_unlinkat, d, vndi_removal_leaf(name), 0);
+    $if (gone == 0) { vndi_os_call(vndi_os_fsync, d, 0, 0, 0, 0); }
+    vndi_close_descriptor(d);
 }
 
 # search by walking contexts in path order; the cursor is the last relative path returned
