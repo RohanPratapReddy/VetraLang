@@ -1,0 +1,105 @@
+$lang: 6;
+# status: 0
+# toolkit core: bit and alignment helpers, byte order, checked arithmetic, spans over untrusted bytes and text into storage of the caller,
+# run as a user program
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/bits;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/span;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/text;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/region;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+$fn: same(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) == load_u8(b + i)) { $if (load_u8(a + i) == 0) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn: bit_checks() -> void {
+    expect(bits_mask(0) == 0 && bits_mask(-3) == 0 && bits_mask(1) == 1 && bits_mask(63) == 0x7FFFFFFFFFFFFFFF && bits_mask(64) == 0xFFFFFFFFFFFFFFFF && bits_mask(900) == 0xFFFFFFFFFFFFFFFF, 1);
+    expect(bits_extract(0xABCD, 4, 8) == 0xBC && bits_extract(0xFF, 64, 4) == 0 && bits_extract(0xFF, -1, 4) == 0 && bits_extract(0xFFFFFFFFFFFFFFFF, 60, 64) == 0xF, 2);
+    expect(bits_insert(0xFFFF, 4, 8, 0) == 0xF00F && bits_insert(0, 60, 8, 0xFF) == 0xF000000000000000 && bits_insert(5, 64, 8, 9) == 5, 3);
+    expect(bits_power_of_two(1) && bits_power_of_two(0x8000000000000000) && !bits_power_of_two(0) && !bits_power_of_two(6), 4);
+    expect(bits_count(0) == 0 && bits_count(0xF0F) == 8 && bits_lowest(0) == -1 && bits_lowest(1) == 0 && bits_lowest(0x8000000000000000) == 63, 5);
+    $var: uint64 out <- 7;
+    expect(!bits_add(0xFFFFFFFFFFFFFFFF, 1, &mut out) && out == 7 && bits_add(0xFFFFFFFFFFFFFFFE, 1, &mut out) && out == 0xFFFFFFFFFFFFFFFF, 6);
+    expect(!bits_multiply(0x100000000, 0x100000000, &mut out) && bits_multiply(0xFFFFFFFF, 0x100000000, &mut out) && out == 0xFFFFFFFF00000000 && bits_multiply(0, 0xFFFFFFFFFFFFFFFF, &mut out) && out == 0, 7);
+    expect(bits_range_inside(0, 4, 4) && bits_range_inside(4, 0, 4) && !bits_range_inside(1, 4, 4) && !bits_range_inside(0xFFFFFFFFFFFFFFFF, 2, 4) && !bits_range_inside(2, 0xFFFFFFFFFFFFFFFF, 4), 8);
+    expect(bits_align_down(0x1FFF, 0x1000) == 0x1000 && bits_align_down(9, 3) == 0 && bits_align_up(0x1001, 0x1000, &mut out) && out == 0x2000 && !bits_align_up(0xFFFFFFFFFFFFFFFF, 2, &mut out) && !bits_align_up(5, 0, &mut out), 9);
+    expect(bits_swap16(0x1234) == 0x3412 && bits_swap32(0x12345678) == 0x78563412 && bits_swap64(0x0102030405060708) == 0x0807060504030201, 10);
+}
+$var: Arr[uint8:16] bytes;
+$fn: span_checks() -> void {
+    $var: int64 i <- 0;
+    $while (i < 16) { bytes[i] <- (i + 1) as uint8; i += 1; }
+    $var: Span s;
+    span_start(&mut s, &bytes[0] as ptr, 12);
+    expect(span_u8(&mut s, 0) == 1 && span_le16(&mut s, 1) == 0x0302 && span_le32(&mut s, 0) == 0x04030201 && span_le64(&mut s, 4) == 0x0C0B0A0908070605, 20);
+    expect(span_be16(&mut s, 1) == 0x0203 && span_be32(&mut s, 8) == 0x090A0B0C && span_sum(&mut s, 0, 12) == 78 && span_good(&s), 21);
+    # one byte past the end, an offset that would wrap and an impossible count
+    expect(span_le32(&mut s, 9) == 0 && !span_good(&s), 22);
+    span_start(&mut s, &bytes[0] as ptr, 12);
+    expect(span_u8(&mut s, 0xFFFFFFFFFFFFFFFF) == 0 && !span_good(&s) && span_u8(&mut s, 0) == 1 && !span_good(&s), 23);
+    span_start(&mut s, &bytes[0] as ptr, 12);
+    expect(span_little(&mut s, 0, 9) == 0 && !span_good(&s), 24);
+    span_start(&mut s, &bytes[0] as ptr, 12);
+    expect(!span_put_little(&mut s, 10, 4, 0) && !span_good(&s) && bytes[10] == 11 && bytes[12] == 13, 25);
+    span_start(&mut s, &bytes[0] as ptr, 12);
+    expect(span_put_big(&mut s, 0, 4, 0xA1B2C3D4) && bytes[0] == 0xA1 && bytes[3] == 0xD4 && span_put_little(&mut s, 4, 2, 0xBEEF) && bytes[4] == 0xEF && bytes[5] == 0xBE && span_good(&s), 26);
+    $var: Span part;
+    expect(span_part(&mut s, 4, 8, &mut part) && span_length(&part) == 8 && span_u8(&mut part, 0) == 0xEF && span_good(&part), 27);
+    expect(!span_part(&mut s, 8, 5, &mut part) && !span_good(&part) && span_length(&part) == 0, 28);
+    span_start(&mut s, &bytes[0] as ptr, 12);
+    expect(span_equal(&mut s, 8, &bytes[8] as ptr, 4) && !span_equal(&mut s, 8, &bytes[0] as ptr, 4) && span_good(&s), 29);
+    span_start(&mut s, 0 as ptr, 4);
+    expect(!span_good(&s) && span_length(&s) == 0, 30);
+    span_start(&mut s, &bytes[0] as ptr, 0xFFFFFFFFFFFFFFFF);
+    expect(!span_good(&s) && span_u8(&mut s, 0) == 0, 31);
+}
+$var: Arr[uint8:40] room;
+$fn: text_checks() -> void {
+    $var: Text t;
+    text_start(&mut t, &room[0] as ptr, 40);
+    text_add(&mut t, "at ");
+    text_hex(&mut t, 0xBEEF, 8);
+    text_byte(&mut t, 32);
+    text_signed(&mut t, -9223372036854775807 - 1);
+    expect(text_whole(&t) && same(&room[0] as ptr, "at 0000beef -9223372036854775808"), 40);
+    text_unsigned(&mut t, 1234567890123);
+    expect(!text_whole(&t) && same(&room[0] as ptr, "at 0000beef -9223372036854775808"), 41);
+    text_add(&mut t, " and more words");
+    expect(t.length == 39 && room[39] == 0, 42);
+    text_start(&mut t, &room[0] as ptr, 40);
+    text_unsigned(&mut t, 18446744073709551615);
+    text_byte(&mut t, 47);
+    text_unsigned(&mut t, 0);
+    text_byte(&mut t, 47);
+    expect(text_whole(&t) && same(&room[0] as ptr, "18446744073709551615/0/"), 43);
+    # a width beyond the digits of a word is cut to twenty
+    text_start(&mut t, &room[0] as ptr, 40);
+    text_hex(&mut t, 5, 90);
+    expect(text_whole(&t) && same(&room[0] as ptr, "00000000000000000005"), 45);
+    room[0] <- 77;
+    text_start(&mut t, &room[0] as ptr, 0);
+    text_add(&mut t, "x");
+    expect(room[0] == 77 && !text_whole(&t), 44);
+}
+$fn: region_checks() -> void {
+    $var: int64 i <- 0;
+    $while (i < 16) { bytes[i] <- i as uint8; i += 1; }
+    region_move(&bytes[2] as ptr, &bytes[0] as ptr, 8);
+    expect(bytes[1] == 1 && bytes[2] == 0 && bytes[9] == 7 && bytes[10] == 10, 50);
+    region_move(&bytes[0] as ptr, &bytes[2] as ptr, 8);
+    expect(bytes[0] == 0 && bytes[7] == 7 && bytes[8] == 6, 51);
+    region_fill(&bytes[4] as ptr, 0xEE, 2);
+    region_fill(&bytes[0] as ptr, 1, 0);
+    expect(bytes[0] == 0 && bytes[3] == 3 && bytes[4] == 0xEE && bytes[5] == 0xEE && bytes[6] == 6, 52);
+    expect(region_equal(&bytes[4] as ptr, &bytes[5] as ptr, 1) && !region_equal(&bytes[0] as ptr, &bytes[1] as ptr, 2) && region_equal(&bytes[0] as ptr, &bytes[1] as ptr, 0), 53);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    region_checks();
+    bit_checks();
+    span_checks();
+    text_checks();
+    $ret wrong as int64;
+}

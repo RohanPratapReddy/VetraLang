@@ -1,0 +1,31 @@
+$lang: 6;
+# mvc toolkit, hardware: a register bus over memory mapped registers. Every access is volatile and of the width asked for. The window is the
+# caller's promise: the address has to be mapped, uncached where the device needs that, for as long as the bus is used. A hosted test runs
+# this over ordinary memory; no device has been reached with it.
+$import: ../core/bits;
+$import: bus;
+
+$fn: mmio_read(ptr base, uint64 offset, int64 width) -> uint64 {
+    $var: ptr at <- base + offset as int64;
+    $if (width == 1) { $ret read_volatile(at as *uint8) as uint64; }
+    $if (width == 2) { $ret read_volatile(at as *uint16) as uint64; }
+    $if (width == 4) { $ret read_volatile(at as *uint32) as uint64; }
+    $ret read_volatile(at as *uint64);
+}
+$fn: mmio_write(ptr base, uint64 offset, int64 width, uint64 value) -> void {
+    $var: ptr at <- base + offset as int64;
+    $if (width == 1) { write_volatile(at as *uint8, value as uint8); $ret; }
+    $if (width == 2) { write_volatile(at as *uint16, value as uint16); $ret; }
+    $if (width == 4) { write_volatile(at as *uint32, value as uint32); $ret; }
+    write_volatile(at as *uint64, value);
+}
+# false, with a bus that refuses everything, for an address that is zero or no multiple of 8, or a window that wraps
+$fn: mmio_start(&mut RegisterBus b, uint64 base, uint64 length) -> bool {
+    $var: uint64 end <- 0;
+    $if (base == 0 || (base & 7) != 0 || !bits_add(base, length, &mut end)) {
+        bus_start(b, mmio_read, mmio_write, 0 as ptr, 0);
+        $ret false;
+    }
+    bus_start(b, mmio_read, mmio_write, base as ptr, length);
+    $ret true;
+}

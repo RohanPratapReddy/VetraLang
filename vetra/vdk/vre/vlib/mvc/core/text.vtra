@@ -1,0 +1,66 @@
+$lang: 6;
+# mvc toolkit, core: text built in storage of the caller, with no allocation. The storage always holds a zero terminated text when it has any
+# room; what does not fit is dropped and the text is marked cut, so a number is never printed in part: it goes in whole or not at all.
+# Plain logic for every profile.
+
+$struct: Text { ptr to; uint64 capacity; uint64 length; bool cut; }
+
+# digits of a number are laid out here before they go in
+$const: int64 TEXT_NUMBER_ROOM <- 24;
+
+$fn: text_start(&mut Text t, ptr storage, uint64 capacity) -> void {
+    t.to <- storage;
+    t.capacity <- capacity;
+    t.length <- 0;
+    t.cut <- false;
+    $if (storage as uint64 == 0) { t.capacity <- 0; }
+    $if (t.capacity != 0) { store_u8(storage, 0); }
+}
+$fn: text_whole(&Text t) -> bool { $ret !t.cut; }
+$fn: text_room(&Text t) -> uint64 {
+    $if (t.capacity == 0) { $ret 0; }
+    $ret t.capacity - 1 - t.length;
+}
+$fn: text_bytes(&mut Text t, ptr bytes, uint64 count) -> void {
+    $var: uint64 take <- count;
+    $if (take > text_room(&*t)) { take <- text_room(&*t); t.cut <- true; }
+    $var: uint64 i <- 0;
+    $while (i < take) { store_u8(t.to + (t.length + i) as int64, load_u8(bytes + i as int64)); i += 1; }
+    t.length += take;
+    $if (t.capacity != 0) { store_u8(t.to + t.length as int64, 0); }
+}
+$fn: text_byte(&mut Text t, uint8 value) -> void {
+    $var: uint8 one <- value;
+    text_bytes(t, &one as ptr, 1);
+}
+# a zero terminated text
+$fn: text_add(&mut Text t, ptr words) -> void {
+    $var: uint64 n <- 0;
+    $while (load_u8(words + n as int64) != 0) { n += 1; }
+    text_bytes(t, words, n);
+}
+# value in base 10 or 16 with at least width digits (at most 20), after an optional sign
+$fn: text_number(&mut Text t, uint64 value, uint64 base, int64 width, bool negative) -> void {
+    $var: Arr[uint8:TEXT_NUMBER_ROOM] digits;
+    $var: int64 at <- TEXT_NUMBER_ROOM;
+    $var: uint64 rest <- value;
+    $var: int64 made <- 0;
+    $loop {
+        $var: uint64 d <- rest % base;
+        rest <- rest // base;
+        at -= 1;
+        $if (d < 10) { digits[at] <- (48 + d) as uint8; } $else { digits[at] <- (87 + d) as uint8; }
+        made += 1;
+        $if (rest == 0 && (made >= width || made >= 20)) { $break; }
+    }
+    $if (negative) { at -= 1; digits[at] <- 45; }
+    $var: uint64 count <- (TEXT_NUMBER_ROOM - at) as uint64;
+    $if (count > text_room(&*t)) { t.cut <- true; $ret; }
+    text_bytes(t, &digits[at] as ptr, count);
+}
+$fn: text_unsigned(&mut Text t, uint64 value) -> void { text_number(t, value, 10, 1, false); }
+$fn: text_signed(&mut Text t, int64 value) -> void {
+    $if (value < 0) { text_number(t, 0 -% (value as uint64), 10, 1, true); } $else { text_number(t, value as uint64, 10, 1, false); }
+}
+# hexadecimal with at least width digits, without a prefix
+$fn: text_hex(&mut Text t, uint64 value, int64 width) -> void { text_number(t, value, 16, width, false); }

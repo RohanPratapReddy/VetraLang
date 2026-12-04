@@ -1,0 +1,23 @@
+$lang: 6;
+# mvc toolkit, core: filling, moving and comparing ranges of bytes. The copy and fill of the mvc core library carry the names of those of the
+# user library, so the two cannot be in one program; these can be in any. region_move also serves ranges that overlap. The caller promises
+# that the ranges exist. Plain logic for every profile.
+
+$fn: region_fill(ptr target, uint8 value, uint64 count) -> void {
+    $var: uint64 i <- 0;
+    $while (i < count) { store_u8(target + i as int64, value); i += 1; }
+}
+$fn: region_move(ptr target, ptr source, uint64 count) -> void {
+    $if (target as uint64 <= source as uint64) {
+        $var: uint64 i <- 0;
+        $while (i < count) { store_u8(target + i as int64, load_u8(source + i as int64)); i += 1; }
+    } $else {
+        $var: uint64 i <- count;
+        $while (i > 0) { i -= 1; store_u8(target + i as int64, load_u8(source + i as int64)); }
+    }
+}
+$fn: region_equal(ptr a, ptr b, uint64 count) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < count) { $if (load_u8(a + i as int64) != load_u8(b + i as int64)) { $ret false; } i += 1; }
+    $ret true;
+}

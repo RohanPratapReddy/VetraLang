@@ -1,0 +1,38 @@
+$lang: 6;
+# mvc toolkit, memory: an arena over storage of the caller. Pieces are taken one after the other and given back together, down to a mark.
+# Nothing outside the storage is touched and nothing is allocated anywhere else. Not for use by two processors at once without a lock.
+# Plain logic.
+$import: ../core/bits;
+$import: ../core/region;
+
+$struct: Arena { uint64 base; uint64 length; uint64 used; }
+
+# false, with an arena that gives nothing, for storage that is not there or reaches past the end of the address space
+$fn: arena_start(&mut Arena a, ptr storage, uint64 length) -> bool {
+    a.base <- storage as uint64;
+    a.length <- 0;
+    a.used <- 0;
+    $var: uint64 end <- 0;
+    $if (storage as uint64 == 0 || !bits_add(storage as uint64, length, &mut end)) { $ret false; }
+    a.length <- length;
+    $ret true;
+}
+# count bytes of zeroes on a multiple of align (a power of two), or the null pointer; a refused request changes nothing
+$fn: arena_take(&mut Arena a, uint64 count, uint64 align) -> ptr {
+    $if (count == 0) { $ret 0 as ptr; }
+    $var: uint64 start <- 0;
+    $if (!bits_align_up(a.base + a.used, align, &mut start)) { $ret 0 as ptr; }
+    $var: uint64 offset <- start - a.base;
+    $if (!bits_range_inside(offset, count, a.length)) { $ret 0 as ptr; }
+    a.used <- offset + count;
+    region_fill(start as ptr, 0, count);
+    $ret start as ptr;
+}
+$fn: arena_mark(&Arena a) -> uint64 { $ret a.used; }
+# gives back everything taken since the mark; false for a mark above what is taken
+$fn: arena_return(&mut Arena a, uint64 mark) -> bool {
+    $if (mark > a.used) { $ret false; }
+    a.used <- mark;
+    $ret true;
+}
+$fn: arena_left(&Arena a) -> uint64 { $ret a.length - a.used; }

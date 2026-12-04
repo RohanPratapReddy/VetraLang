@@ -1,0 +1,64 @@
+$lang: 6;
+# mvc toolkit, hardware: a register bus, the one way a driver of the toolkit reaches the registers of its device: two functions and a context.
+# Behind it stand memory mapped registers (mmio.vtra), input and output ports (arch/x86_64/port_bus.vtra) or, in a hosted test, an imitation
+# that behaves like the device. Every access is checked: width 1, 2, 4 or 8, an offset that is a multiple of the width and lies inside the
+# window. A refused read answers all ones, as absent hardware does, a refused write does nothing, and both mark the bus.
+# A driver is called from one place at a time; nothing here locks.
+
+$struct: RegisterBus {
+    $fn(ptr, uint64, int64) -> uint64 read;
+    $fn(ptr, uint64, int64, uint64) -> void write;
+    ptr context;
+    uint64 length;
+    bool bad;
+}
+
+$fn: bus_start(&mut RegisterBus b, $fn(ptr, uint64, int64) -> uint64 read, $fn(ptr, uint64, int64, uint64) -> void write, ptr context, uint64 length) -> void {
+    b.read <- read;
+    b.write <- write;
+    b.context <- context;
+    b.length <- length;
+    b.bad <- false;
+}
+$fn: bus_copy(&mut RegisterBus to, &RegisterBus from) -> void {
+    to.read <- from.read;
+    to.write <- from.write;
+    to.context <- from.context;
+    to.length <- from.length;
+    to.bad <- from.bad;
+}
+$fn: bus_good(&RegisterBus b) -> bool { $ret !b.bad; }
+# the largest value of a register of width bytes
+$fn: bus_ones(int64 width) -> uint64 {
+    $if (width >= 8 || width < 1) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret ((1 as uint64) <&s (8 * width) as uint64) - 1;
+}
+$fn: bus_admits(&RegisterBus b, uint64 offset, int64 width) -> bool {
+    $if (width != 1 && width != 2 && width != 4 && width != 8) { $ret false; }
+    $ret offset % (width as uint64) == 0 && width as uint64 <= b.length && offset <= b.length - width as uint64;
+}
+$fn: bus_read(&mut RegisterBus b, uint64 offset, int64 width) -> uint64 {
+    $if (!bus_admits(&*b, offset, width)) { b.bad <- true; $ret bus_ones(width); }
+    $ret b.read(b.context, offset, width) & bus_ones(width);
+}
+$fn: bus_write(&mut RegisterBus b, uint64 offset, int64 width, uint64 value) -> bool {
+    $if (!bus_admits(&*b, offset, width)) { b.bad <- true; $ret false; }
+    b.write(b.context, offset, width, value & bus_ones(width));
+    $ret true;
+}
+$fn: bus_read8(&mut RegisterBus b, uint64 offset) -> uint8 { $ret bus_read(b, offset, 1) as uint8; }
+$fn: bus_read16(&mut RegisterBus b, uint64 offset) -> uint16 { $ret bus_read(b, offset, 2) as uint16; }
+$fn: bus_read32(&mut RegisterBus b, uint64 offset) -> uint32 { $ret bus_read(b, offset, 4) as uint32; }
+$fn: bus_write8(&mut RegisterBus b, uint64 offset, uint8 value) -> bool { $ret bus_write(b, offset, 1, value as uint64); }
+$fn: bus_write16(&mut RegisterBus b, uint64 offset, uint16 value) -> bool { $ret bus_write(b, offset, 2, value as uint64); }
+$fn: bus_write32(&mut RegisterBus b, uint64 offset, uint32 value) -> bool { $ret bus_write(b, offset, 4, value as uint64); }
+# reads until the masked bits equal wanted; false when the attempts run out or the access is refused
+$fn: bus_wait(&mut RegisterBus b, uint64 offset, int64 width, uint64 mask, uint64 wanted, uint64 attempts) -> bool {
+    $if (!bus_admits(&*b, offset, width)) { b.bad <- true; $ret false; }
+    $var: uint64 n <- 0;
+    $while (n < attempts) {
+        $if ((bus_read(&mut *b, offset, width) & mask) == wanted) { $ret true; }
+        n += 1;
+    }
+    $ret false;
+}

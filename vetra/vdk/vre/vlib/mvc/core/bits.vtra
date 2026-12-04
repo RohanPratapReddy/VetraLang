@@ -1,0 +1,73 @@
+$lang: 6;
+# mvc toolkit, core: bit fields, alignment, byte order and arithmetic that answers instead of trapping. Plain logic for every profile.
+
+# the low width bits set; none for width below 1, all from 64
+$fn: bits_mask(int64 width) -> uint64 {
+    $if (width <= 0) { $ret 0; }
+    $if (width >= 64) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret ((1 as uint64) <&s (width as uint64)) -% 1;
+}
+# the width bits of value from bit low on; 0 for a position outside the word
+$fn: bits_extract(uint64 value, int64 low, int64 width) -> uint64 {
+    $if (low < 0 || low >= 64) { $ret 0; }
+    $ret (value >&s (low as uint64)) & bits_mask(width);
+}
+# value with the width bits from bit low on replaced by those of field; unchanged for a position outside the word
+$fn: bits_insert(uint64 value, int64 low, int64 width, uint64 field) -> uint64 {
+    $if (low < 0 || low >= 64) { $ret value; }
+    $var: uint64 mask <- bits_mask(width) <&s (low as uint64);
+    $ret (value & ~mask) | ((field <&s (low as uint64)) & mask);
+}
+$fn: bits_power_of_two(uint64 value) -> bool { $ret value != 0 && (value & (value -% 1)) == 0; }
+# the number of set bits
+$fn: bits_count(uint64 value) -> int64 {
+    $var: uint64 rest <- value;
+    $var: int64 n <- 0;
+    $while (rest != 0) { rest <- rest & (rest -% 1); n += 1; }
+    $ret n;
+}
+# the position of the lowest set bit, or -1
+$fn: bits_lowest(uint64 value) -> int64 {
+    $if (value == 0) { $ret -1; }
+    $var: int64 at <- 0;
+    $while (((value >&s (at as uint64)) & 1) == 0) { at += 1; }
+    $ret at;
+}
+
+# a + b into out; false, with out untouched, when the sum does not fit
+$fn: bits_add(uint64 a, uint64 b, &mut uint64 out) -> bool {
+    $var: uint64 sum <- a +% b;
+    $if (sum < a) { $ret false; }
+    *out <- sum;
+    $ret true;
+}
+$fn: bits_multiply(uint64 a, uint64 b, &mut uint64 out) -> bool {
+    $if (a != 0 && b > (0xFFFFFFFFFFFFFFFF as uint64) // a) { $ret false; }
+    *out <- a *% b;
+    $ret true;
+}
+# whether the range of length from start lies inside the first limit units; no sum that could wrap is formed
+$fn: bits_range_inside(uint64 start, uint64 length, uint64 limit) -> bool { $ret length <= limit && start <= limit - length; }
+# to the multiple of align at or below value; align has to be a power of two, anything else answers 0
+$fn: bits_align_down(uint64 value, uint64 align) -> uint64 {
+    $if (!bits_power_of_two(align)) { $ret 0; }
+    $ret value & ~(align - 1);
+}
+# to the multiple of align at or above value; false for an align that is no power of two or a result that does not fit
+$fn: bits_align_up(uint64 value, uint64 align, &mut uint64 out) -> bool {
+    $if (!bits_power_of_two(align)) { $ret false; }
+    $var: uint64 up <- value +% (align - 1);
+    $if (up < value) { $ret false; }
+    *out <- up & ~(align - 1);
+    $ret true;
+}
+
+$fn: bits_swap16(uint16 value) -> uint16 { $ret ((((value as uint64) <&s 8) | ((value as uint64) >&s 8)) & 0xFFFF) as uint16; }
+$fn: bits_swap32(uint32 value) -> uint32 {
+    $var: uint64 v <- value as uint64;
+    $ret (((v >&s 24) | ((v >&s 8) & 0xFF00) | ((v <&s 8) & 0xFF0000) | ((v <&s 24) & 0xFF000000)) & 0xFFFFFFFF) as uint32;
+}
+$fn: bits_swap64(uint64 value) -> uint64 {
+    $var: uint64 high <- bits_swap32((value & 0xFFFFFFFF) as uint32) as uint64;
+    $ret (high <&s 32) | (bits_swap32((value >&s 32) as uint32) as uint64);
+}

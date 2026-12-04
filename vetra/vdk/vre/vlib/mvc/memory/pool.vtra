@@ -1,0 +1,60 @@
+$lang: 6;
+# mvc toolkit, memory: blocks of one size over storage of the caller, with the record of what is taken in words of the caller, outside the
+# blocks, so that a wrong write into a block cannot corrupt it. Giving back a pointer that is not a taken block of the pool is refused:
+# outside, between two blocks, or given back before. Not for use by two processors at once without a lock. Plain logic.
+$import: ../core/bits;
+$import: ../core/region;
+$import: core/bitmap;
+
+$struct: Pool {
+    uint64 base;
+    uint64 block;
+    uint64 count;
+    uint64 taken;
+    Bitmap map;
+}
+
+# storage of storage_bytes bytes cut into blocks of block bytes (rounded up to a multiple of 8); map_words words of 64 bits record the
+# blocks, and no more blocks are made than they can record. False for storage that is not there or not on a multiple of 8, for blocks of no
+# size and when not one block comes out
+$fn: pool_start(&mut Pool p, ptr storage, uint64 storage_bytes, uint64 block, *uint64 map_words, uint64 map_count) -> bool {
+    p.base <- storage as uint64;
+    p.block <- 0;
+    p.count <- 0;
+    p.taken <- 0;
+    # a refused start leaves a pool with no block, whatever it held before
+    p.map.bits <- 0;
+    $var: uint64 size <- 0;
+    $var: uint64 end <- 0;
+    $if (storage as uint64 == 0 || (storage as uint64 & 7) != 0 || map_words as uint64 == 0 || block == 0) { $ret false; }
+    $if (!bits_align_up(block, 8, &mut size) || !bits_add(storage as uint64, storage_bytes, &mut end)) { $ret false; }
+    $var: uint64 count <- storage_bytes // size;
+    $if (map_count < 0x1000000 && count > map_count * 64) { count <- map_count * 64; }
+    $if (count == 0 || count > 0x40000000) { $ret false; }
+    p.block <- size;
+    p.count <- count;
+    bitmap_init(&p.map as *Bitmap, map_words, count as int64);
+    $ret true;
+}
+# a block of zeroes, or the null pointer when all are taken
+$fn: pool_take(&mut Pool p) -> ptr {
+    $var: int64 i <- bitmap_find_clear(&p.map as *Bitmap, 0, 1);
+    $if (i < 0) { $ret 0 as ptr; }
+    bitmap_set(&p.map as *Bitmap, i);
+    p.taken += 1;
+    $var: ptr at <- (p.base + i as uint64 * p.block) as ptr;
+    region_fill(at, 0, p.block);
+    $ret at;
+}
+$fn: pool_give(&mut Pool p, ptr block) -> bool {
+    $var: uint64 at <- block as uint64;
+    $if (p.count == 0 || at < p.base) { $ret false; }
+    $var: uint64 offset <- at - p.base;
+    $if (offset % p.block != 0 || offset // p.block >= p.count) { $ret false; }
+    $var: int64 i <- (offset // p.block) as int64;
+    $if (!bitmap_test(&p.map as *Bitmap, i)) { $ret false; }
+    bitmap_clear(&p.map as *Bitmap, i);
+    p.taken -= 1;
+    $ret true;
+}
+$fn: pool_free(&Pool p) -> uint64 { $ret p.count - p.taken; }

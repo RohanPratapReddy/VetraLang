@@ -1,0 +1,66 @@
+$lang: 6;
+# status: 0
+# toolkit memory: the arena and the pool of blocks over storage of the caller, with every request they have to refuse, run as a user program
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/memory/vpi;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+$var: Arr[uint64:128] storage;
+$var: Arr[uint64:2] words;
+
+$fn: all_zero(ptr at, uint64 count) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < count) { $if (load_u8(at + i as int64) != 0) { $ret false; } i += 1; }
+    $ret true;
+}
+$fn: arena_checks() -> void {
+    $var: uint64 base <- &storage[0] as uint64;
+    $var: Arena a;
+    expect(arena_start(&mut a, &storage[0] as ptr, 256), 1);
+    $var: ptr first <- arena_take(&mut a, 10, 1);
+    $var: ptr second <- arena_take(&mut a, 16, 16);
+    expect(first as uint64 == base && second as uint64 >= base + 10 && (second as uint64 & 15) == 0 && all_zero(second, 16), 2);
+    $var: uint64 mark <- arena_mark(&a);
+    store_u8(second, 9);
+    $var: uint64 rest <- arena_left(&a);
+    $var: ptr third <- arena_take(&mut a, rest, 1);
+    expect(third as uint64 != 0 && arena_left(&a) == 0 && arena_take(&mut a, 1, 1) as uint64 == 0, 3);
+    store_u8(third, 5);
+    expect(arena_return(&mut a, mark) && !arena_return(&mut a, mark + 1), 4);
+    $var: ptr again <- arena_take(&mut a, 1, 1);
+    expect(again as uint64 == third as uint64 && load_u8(again) == 0 && load_u8(second) == 9, 5);
+    # no size, an alignment that is none, and sizes that would wrap
+    expect(arena_take(&mut a, 0, 1) as uint64 == 0 && arena_take(&mut a, 1, 3) as uint64 == 0 && arena_take(&mut a, 1, 0) as uint64 == 0, 6);
+    expect(arena_take(&mut a, 0xFFFFFFFFFFFFFFFF, 1) as uint64 == 0 && arena_take(&mut a, 8, 0x8000000000000000) as uint64 == 0, 7);
+    expect(!arena_start(&mut a, 0 as ptr, 8) && arena_take(&mut a, 1, 1) as uint64 == 0, 8);
+    expect(!arena_start(&mut a, &storage[0] as ptr, 0xFFFFFFFFFFFFFFFF) && arena_take(&mut a, 1, 1) as uint64 == 0, 9);
+}
+$fn: pool_checks() -> void {
+    $var: ptr base <- &storage[0] as ptr;
+    $var: Pool p;
+    expect(pool_start(&mut p, base, 1024, 60, &words[0], 2) && p.block == 64 && pool_free(&p) == 16, 20);
+    $var: Arr[ptr:16] taken;
+    $var: int64 i <- 0;
+    $while (i < 16) {
+        taken[i] <- pool_take(&mut p);
+        expect(taken[i] as uint64 == base as uint64 + i as uint64 * 64 && all_zero(taken[i], 64), 21);
+        store_u8(taken[i], 255);
+        i += 1;
+    }
+    expect(pool_take(&mut p) as uint64 == 0 && pool_free(&p) == 0, 22);
+    expect(pool_give(&mut p, taken[7]) && !pool_give(&mut p, taken[7]), 23);
+    expect(!pool_give(&mut p, taken[3] + 8) && !pool_give(&mut p, base + 1024) && !pool_give(&mut p, base - 64) && !pool_give(&mut p, 0 as ptr), 24);
+    $var: ptr back <- pool_take(&mut p);
+    expect(back as uint64 == taken[7] as uint64 && load_u8(back) == 0 && pool_free(&p) == 0, 25);
+    # one word of the record covers sixty four blocks, however large the storage
+    expect(pool_start(&mut p, base, 1024, 8, &words[0], 1) && pool_free(&p) == 64, 26);
+    expect(!pool_start(&mut p, base + 4, 1000, 8, &words[0], 1) && pool_take(&mut p) as uint64 == 0 && !pool_give(&mut p, base), 27);
+    expect(!pool_start(&mut p, base, 1024, 0, &words[0], 1) && !pool_start(&mut p, base, 7, 8, &words[0], 1) && !pool_start(&mut p, base, 1024, 8, &words[0], 0), 28);
+    expect(!pool_start(&mut p, base, 1024, 0xFFFFFFFFFFFFFFFF, &words[0], 1) && !pool_start(&mut p, 0 as ptr, 1024, 8, &words[0], 1), 29);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    arena_checks();
+    pool_checks();
+    $ret wrong as int64;
+}

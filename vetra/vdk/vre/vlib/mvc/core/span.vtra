@@ -1,0 +1,100 @@
+$lang: 6;
+# mvc toolkit, core: a span over bytes that are not trusted (tables of the firmware, packets, memory a device writes). Every access names an
+# offset and is checked against the length. A read outside answers 0 and marks the span bad, a write outside does nothing and marks it: a
+# reader asks span_good once after a series of accesses. The mark stays. Bytes are read one at a time, so no offset has to be aligned.
+# Plain logic for every profile. The storage behind a span is the caller's promise: the span cannot know whether it is as long as it says.
+$import: bits;
+
+$struct: Span { ptr data; uint64 length; bool bad; }
+
+$fn: span_start(&mut Span s, ptr data, uint64 length) -> void {
+    s.data <- data;
+    s.length <- length;
+    s.bad <- false;
+    # a length that no object has, or storage that is not there, gives a span with nothing in it
+    $if (length > 0x7FFFFFFFFFFFFFFF || (data as uint64 == 0 && length != 0)) { s.length <- 0; s.bad <- true; }
+}
+$fn: span_good(&Span s) -> bool { $ret !s.bad; }
+$fn: span_length(&Span s) -> uint64 { $ret s.length; }
+# whether count bytes from offset on lie inside; marks the span when they do not
+$fn: span_fits(&mut Span s, uint64 offset, uint64 count) -> bool {
+    $if (bits_range_inside(offset, count, s.length)) { $ret true; }
+    s.bad <- true;
+    $ret false;
+}
+# count bytes from offset on as a little endian word; count is 1 to 8
+$fn: span_little(&mut Span s, uint64 offset, uint64 count) -> uint64 {
+    $if (count < 1 || count > 8 || !span_fits(&mut *s, offset, count)) { s.bad <- true; $ret 0; }
+    $var: uint64 value <- 0;
+    $var: uint64 i <- count;
+    $while (i > 0) {
+        i -= 1;
+        value <- (value <&s 8) | (load_u8(s.data + (offset + i) as int64) as uint64);
+    }
+    $ret value;
+}
+$fn: span_big(&mut Span s, uint64 offset, uint64 count) -> uint64 {
+    $if (count < 1 || count > 8 || !span_fits(&mut *s, offset, count)) { s.bad <- true; $ret 0; }
+    $var: uint64 value <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        value <- (value <&s 8) | (load_u8(s.data + (offset + i) as int64) as uint64);
+        i += 1;
+    }
+    $ret value;
+}
+$fn: span_u8(&mut Span s, uint64 offset) -> uint8 { $ret span_little(s, offset, 1) as uint8; }
+$fn: span_le16(&mut Span s, uint64 offset) -> uint16 { $ret span_little(s, offset, 2) as uint16; }
+$fn: span_le32(&mut Span s, uint64 offset) -> uint32 { $ret span_little(s, offset, 4) as uint32; }
+$fn: span_le64(&mut Span s, uint64 offset) -> uint64 { $ret span_little(s, offset, 8); }
+$fn: span_be16(&mut Span s, uint64 offset) -> uint16 { $ret span_big(s, offset, 2) as uint16; }
+$fn: span_be32(&mut Span s, uint64 offset) -> uint32 { $ret span_big(s, offset, 4) as uint32; }
+$fn: span_be64(&mut Span s, uint64 offset) -> uint64 { $ret span_big(s, offset, 8); }
+
+$fn: span_put_little(&mut Span s, uint64 offset, uint64 count, uint64 value) -> bool {
+    $if (count < 1 || count > 8 || !span_fits(&mut *s, offset, count)) { s.bad <- true; $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        store_u8(s.data + (offset + i) as int64, ((value >&s (8 * i)) & 255) as uint8);
+        i += 1;
+    }
+    $ret true;
+}
+$fn: span_put_big(&mut Span s, uint64 offset, uint64 count, uint64 value) -> bool {
+    $if (count < 1 || count > 8 || !span_fits(&mut *s, offset, count)) { s.bad <- true; $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        store_u8(s.data + (offset + i) as int64, ((value >&s (8 * (count - 1 - i))) & 255) as uint8);
+        i += 1;
+    }
+    $ret true;
+}
+
+# part becomes the count bytes from offset on; an empty bad span when they are not all there
+$fn: span_part(&mut Span s, uint64 offset, uint64 count, &mut Span part) -> bool {
+    $if (!span_fits(&mut *s, offset, count)) {
+        span_start(part, 0 as ptr, 0);
+        part.bad <- true;
+        $ret false;
+    }
+    span_start(part, s.data + offset as int64, count);
+    $ret true;
+}
+# whether the count bytes from offset on equal those at wanted
+$fn: span_equal(&mut Span s, uint64 offset, ptr wanted, uint64 count) -> bool {
+    $if (!span_fits(&mut *s, offset, count)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (load_u8(s.data + (offset + i) as int64) != load_u8(wanted + i as int64)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+# the sum of the count bytes from offset on, taken in 8 bits, as the checksums of firmware tables are; 0 with the span marked outside
+$fn: span_sum(&mut Span s, uint64 offset, uint64 count) -> uint8 {
+    $if (!span_fits(&mut *s, offset, count)) { $ret 0; }
+    $var: uint8 sum <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) { sum <- sum +% load_u8(s.data + (offset + i) as int64); i += 1; }
+    $ret sum;
+}

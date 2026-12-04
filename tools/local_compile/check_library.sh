@@ -10,7 +10,8 @@ export OUTDIR="$TMPDIR/library_check"
 cd "$ROOT" || exit 1
 [ $# -gt 0 ] || set -- vetra/vdk/vre/vlib vetra/vdk/tools/vetrac/kernels
 rm -rf "$OUTDIR"; mkdir -p "$OUTDIR/logs"
-find "$@" -type f -name '*.vtra' | sort | xargs -r -P "${JOBS:-1}" -I{} sh -c '
+# vlib/mvc is the library of the mvc compiler: only mvc reads it (tests/vdk/vre/vlib/mvc)
+find "$@" -type f -name '*.vtra' -not -path '*vdk/vre/vlib/mvc/*' | sort | xargs -r -P "${JOBS:-1}" -I{} sh -c '
   f=$1
   key=$(printf %s "$f" | tr / _)
   log="$OUTDIR/logs/$key.log"

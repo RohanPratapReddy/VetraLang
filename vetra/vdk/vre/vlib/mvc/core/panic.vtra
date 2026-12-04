@@ -1,0 +1,45 @@
+$lang: 6;
+# mvc toolkit, core: what happens when a program must not go on. The program registers a function that reports the message (a serial port,
+# the frame buffer); panic calls it once and stands still. A panic while one is being reported goes straight to the standstill. The
+# standstill is assembly, so this module is for the firmware and kernel profiles. It has never run on a machine; a hosted test registers a
+# sink that ends the process.
+
+$var: $fn(ptr) panic_sink;
+$var: bool panic_has_sink;
+$var: bool panic_reporting;
+
+$fn: panic_register($fn(ptr) sink) -> void {
+    panic_sink <- sink;
+    panic_has_sink <- true;
+}
+
+@cfg(target_arch = "x86_64")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "x86_64") {
+        cli
+        hlt
+    } } }
+}
+@cfg(target_arch = "aarch64")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "aarch64") {
+        msr daifset, #15
+        wfi
+    } } }
+}
+@cfg(target_arch = "riscv64")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "riscv64") {
+        wfi
+    } } }
+}
+
+$fn: panic(ptr message) -> void {
+    $if (panic_has_sink && !panic_reporting) {
+        panic_reporting <- true;
+        panic_sink(message);
+    }
+    panic_stand();
+}
+# panic with the message unless the condition holds; the toolkit's own checks of the caller use it
+$fn: panic_unless(bool holds, ptr message) -> void { $if (!holds) { panic(message); } }

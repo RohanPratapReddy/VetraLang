@@ -1,0 +1,65 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# toolkit hardware: the register bus and memory mapped registers over ordinary memory, and the standstill of a panic reached through its
+# registered report, which here ends the process. No device is reached.
+$import: parts/host;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/vpi;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/hardware/vpi;
+
+$var: Arr[uint64:8] window;
+$var: Arr[uint64:4] seen;
+
+# an imitation that records the last access
+$fn: record_read(ptr context, uint64 offset, int64 width) -> uint64 {
+    seen[0] <- offset;
+    seen[1] <- width as uint64;
+    seen[2] += 1;
+    $ret 0xFFFFFFFFFFFFFFFF;
+}
+$fn: record_write(ptr context, uint64 offset, int64 width, uint64 value) -> void {
+    seen[0] <- offset;
+    seen[1] <- width as uint64;
+    seen[2] += 1;
+    seen[3] <- value;
+}
+$fn: mapped_checks() -> void {
+    $var: RegisterBus b;
+    expect(mmio_start(&mut b, &window[0] as uint64, 64), 1);
+    expect(bus_write32(&mut b, 4, 0x11223344) && window[0] == 0x1122334400000000 && bus_read32(&mut b, 4) == 0x11223344, 2);
+    expect(bus_write8(&mut b, 8, 0xAB) && bus_write16(&mut b, 10, 0xCDEF) && window[1] == 0xCDEF00AB && bus_read16(&mut b, 10) == 0xCDEF && bus_read8(&mut b, 11) == 0xCD, 3);
+    expect(bus_write(&mut b, 56, 8, 5) && bus_read(&mut b, 56, 8) == 5 && bus_good(&b), 4);
+    # past the window, across its end, not on a multiple, widths that do not exist, offsets that would wrap
+    expect(bus_read32(&mut b, 64) == 0xFFFFFFFF && !bus_good(&b), 5);
+    b.bad <- false;
+    expect(!bus_write32(&mut b, 62, 1) && !bus_write32(&mut b, 2, 1) && !bus_write(&mut b, 0, 3, 1) && !bus_write(&mut b, 0, 0, 1) && !bus_write(&mut b, 0, 16, 1), 6);
+    expect(bus_read8(&mut b, 0xFFFFFFFFFFFFFFFF) == 0xFF && bus_read(&mut b, 0xFFFFFFFFFFFFFFF8, 8) == 0xFFFFFFFFFFFFFFFF && window[0] == 0x1122334400000000, 7);
+    expect(!mmio_start(&mut b, 0, 64) && !mmio_start(&mut b, &window[0] as uint64 + 4, 8) && !mmio_start(&mut b, 0xFFFFFFFFFFFFFFF8, 64) && !bus_write8(&mut b, 0, 1), 8);
+}
+$fn: imitation_checks() -> void {
+    $var: RegisterBus b;
+    bus_start(&mut b, record_read, record_write, 0 as ptr, 8);
+    expect(bus_read8(&mut b, 7) == 0xFF && seen[0] == 7 && seen[1] == 1 && seen[2] == 1, 20);
+    expect(bus_write(&mut b, 2, 2, 0x12345678) && seen[3] == 0x5678 && seen[2] == 2, 21);
+    # a refused access never reaches the device
+    expect(!bus_write32(&mut b, 8, 1) && bus_read32(&mut b, 6) == 0xFFFFFFFF && seen[2] == 2, 22);
+    $var: RegisterBus c;
+    bus_copy(&mut c, &b);
+    expect(!bus_good(&c) && c.length == 8, 23);
+    c.bad <- false;
+    expect(bus_wait(&mut c, 0, 1, 0x80, 0x80, 3) && seen[2] == 3 && !bus_wait(&mut c, 0, 1, 0xFF, 0, 5) && seen[2] == 8 && bus_good(&c), 24);
+    expect(!bus_wait(&mut c, 8, 1, 0, 0, 5) && !bus_good(&c) && seen[2] == 8, 25);
+}
+$fn: reported(ptr message) -> void {
+    expect(host_same(message, "the end"), 40);
+    # a second panic from inside the report goes to the standstill without calling the report again
+    host_leave(host_wrong);
+}
+$fn: main() -> int32 {
+    mapped_checks();
+    imitation_checks();
+    panic_register(reported);
+    panic_unless(true, "not this one");
+    panic_unless(false, "the end");
+    $ret 99;
+}
