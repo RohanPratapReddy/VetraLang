@@ -539,6 +539,37 @@ ref_var <&-> source;   # ref_var binds memory address reference of source
 source <-&> ref_var;   # ref_var binds memory address reference of source
 ```
 
+### Reinterpretation of bits: `<*&>`, `<&*>`, `bitcast<T>(x)`
+
+> The owner asked for these two operators (2026-12-04) and gave no meaning; the meaning below was proposed by the compiler pass and is open to change.
+
+```vetra fragment
+a <*&> b;                 # a receives the bits of b, read as the type of a
+a <&*> b;                 # the mirror: b receives the bits of a, read as the type of b
+w <- bitcast<uint64>(d);  # the same as an expression; "$bitcast" and "bitcast[T]" are accepted
+```
+
+| Rule | Detail |
+| :--- | :--- |
+| A copy | the target has its own storage afterwards; nothing is aliased, so the borrow rules are those of an ordinary assignment (the target is borrowed exclusively for the statement) |
+| Types | integers, floats, and structures and fixed arrays made of them without unused bytes, on both sides; a `bool` may be read but not made. References, pointers, enumerations, text and containers are refused |
+| Size | the two types have the same size, otherwise the program is refused; a literal has no size and is refused |
+| Where | statements and `$var` declarations (`<*&>`); `bitcast` in any expression; not in constants |
+| Secrets | a value that depends on a secret stays secret |
+
+The fast inverse square root, written in C as `i = * ( long * ) &y;` and `y = * ( float * ) &i;`. C `long` has 8 bytes on the 64 bit hosts and a `float` 4, so the integer here is `int32`:
+
+```vetra
+$fn: inverse_sqrt(float32 number) -> float32 {
+    $var: float32 half <- number * 0.5f32;
+    $var: float32 y <- number;
+    $var: int32 i <*&> y;
+    i <- 0x5f3759df - (i >&s 1);
+    y <*&> i;
+    $ret y * (1.5f32 - half * y * y);
+}
+```
+
 ## 6.3. Dynamic Memory Allocation Primitives
 
 ```vetra

@@ -596,6 +596,8 @@ Low-level pointer semantics, cross-referencing address operators, and hardware b
 | `<==>`              | Memory Primitive | both left and right `var`s are pointers to each other                           |
 | `<&->`              | Memory Primitive | left `var` address ref to right `var`                                           |
 | `<-&>`              | Memory Primitive | right `var` address ref to left `var`                                           |
+| `<*&>`              | Memory Primitive | left `var` receives the bits of the right value (copy, same size plain data)    |
+| `<&*>`              | Memory Primitive | right `var` receives the bits of the left value (the mirror)                    |
 | `BUF[type:size]`    | Memory Primitive | buffer of specified type and size (e.g., BUF[LIFO:1000] for a buffer of 1000)   |
 | `Arr[dtype:size]`   | Memory Primitive | Array of specified dtype and size (e.g., Arr[int:100] for an Array of Size 100) |
 

@@ -546,6 +546,8 @@ Arr[int32:2, 2] matrix <--- [[1, 2], [3, 4]];
 | `<==>` | Mutual Pointers | Both left and right variables are mutual pointers referencing each other |
 | `<&->` | Left Address Reference | Left variable holds an address reference binding to the right variable |
 | `<-&>` | Right Address Reference | Right variable holds an address reference binding to the left variable |
+| `<*&>` | Bits into Left | Left receives a copy of the bits of the right value, read as the type of the left; same size plain data only ([`operations.md`](operations.md), "Reinterpretation of bits"; meaning proposed, the owner gave none) |
+| `<&*>` | Bits into Right | The mirror of `<*&>` |
 
 ```vetra fragment
 int64 target_node = 999;
