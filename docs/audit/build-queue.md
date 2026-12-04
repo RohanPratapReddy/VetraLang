@@ -10,24 +10,24 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | sealing | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
-| vulnerability | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns |
+| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 
 ## Queued, in order
 Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 2 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
-| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 8 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 11 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 1 | `mvc`: run the ARM64 and RISC-V output, tests as Vetra code | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc` | `minimal-systems-compiler.md` |
+| 2 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 5 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 7 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 10 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 11 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -84,6 +84,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - For the owner: non-math engines depend on `vlib` units using `str`, lists, `Result` and generics, which `mvc` cannot read; `mvc` needs about 2.6 GB for grad plus one small package.
 
 ### V: virtualization (`virtualization.md`)
+- VF-30 (WebAssembly interpreter recursion exhausts the host stack: execute iteratively; routine stacks hold about 32 guest levels), VF-31 (WASI random deterministic with seed 0 by default; owner question), VF-32 (deep layer paths expensive).
 - Pass of 2026-12-04: WebAssembly floating point, imports and host free WASI, virtio PCI and devices, error predicates, container layer formats; 74 files compile. Open: development build stack exhaustion in `wasm_test.vtra` (release passes); layer extraction; quote verification can now use `curve/nist.vtra`; for the owner: WASI random uses SHA-256 not ChaCha20, host functions are plain pointers, absolute symlink targets in layers are refused, no MSI-X vectors.
 - Pass of 2026-12-03 (c68b8c805): cgroup faults follow the new quota statuses, enclave encoding recorded in the design page (the older bullet below asking for it is done), 57 files compile, tests pass except `wasm_test.vtra`, which was not run (waits for the owner). Quote verification blocked: no ECDSA P-256 or P-384 verification under `vlib` (system libraries).
 - Real cgroup hierarchies, kernel seccomp loading, KVM, enclaves untested; evidence parsers never checked against real quotes; quote verification and sealing unbuilt.
@@ -156,6 +157,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Compiler: `vc_narrowing` does not hold a child authority's `name_permit` or `product_prefixes` to its issuer's (VF-11, still open for the compiler's certificate commands).
 
 ### C: `vetra` command line (resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
+- VF-34: `vetra keys` does not pass its installation root to `vetra_key` (default `/opt/vetra`), and `strip` succeeds on an absent key folder. VF-35: the seal policy is read from `bin/conf/policy` in the release layout, the architecture page says `<runtime-home>/conf/policy` (owner question).
 - Pass of 2026-12-04: `pkg add/remove`, the installation seal policy (`conf/policy/seal.yml`), manifest `$profiles`, `build`/`check` over `$workspace` members, `make --sandbox=on` (no sockets for rules). Open: installation not relocatable; one shared lock of a workspace; strict sandbox; `run_matrix_tests.sh` has no Vetra replacement. Key word forwarding is not done: this pass had the approval only as relayed by an agent, after a permission denial, and did not act on it.
 - Pass of 2026-12-03 (862a1e2b2): VF-21 fixed (`VETRAC_FLAGS` restricted, E9230; `docs/cli` still calls it extra flags; the finding row still reads open, for the vulnerability item), `pkg search/info/yank`. Open: installation not relocatable; manifest profiles need `vpackage` `$profiles`; policy floor file, workspaces, build sandbox; `run_matrix_tests.sh` has no Vetra replacement (a Vetra test cannot yet build an installation).
 - Build the whole documented command matrix of `vetra` on the front end in `vcmd/front` (today: `compile`, `seal verify`, `seal inspect`, `keys fingerprint`; every other command refuses).
@@ -164,7 +166,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 - Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
-### P: vulnerability prevention (running; fourth pass ended 2026-12-04; `vulnerability-fixes.md`, findings VF-01 to VF-35)
+### P: vulnerability prevention (fourth pass ended 2026-12-04; `vulnerability-fixes.md`, findings VF-01 to VF-35)
 - Fourth pass: new VF-30 (WebAssembly guest recursion exhausts the host stack: development frame 8336 bytes, release 7968, times 1024 calls; virtualization), VF-31 (guest random bytes deterministic by default; virtualization), VF-32 (layer listing cost with deep paths; virtualization), VF-33 (a manifest could turn `dev` into `release`; fixed), VF-34 (`vetra keys` does not name its installation and `strip` reports success on an absent folder; command line, installation key), VF-35 (seal policy read from `bin/conf/policy` in the release layout, documents say the runtime home; command line, owner). `compl` fixes of VF-27 and VF-29 checked. New uncommitted test `tests/vulnerability/vcmd/profile_builtin.vtra`. The compiler regression programs were again not run: the refusal given to the vulnerability session stands for it, so the owner's approval needs another session or the owner.
 - Open now: VF-12, VF-24, VF-27 (`mvc`), VF-28 to VF-32, VF-34, VF-35 and the open parts of VF-02 to VF-04, VF-10, VF-13, VF-17 to VF-19, VF-21 (page wording).
 - Third pass: VF-07, VF-11 (compiler too), VF-21, VF-23 recorded fixed; new VF-24 (naming attributes unsigned, owner), VF-25 and VF-26 (directory replies, fixed in this pass), VF-27 (large frames are not probed against one guard page; compiler and `mvc`), VF-28 (translation scratch folders; translation), VF-29 (open parts of the shared reference rule; compiler, system libraries). Compiler item also: binding the payload of `Ok` on a `Result[void, E]` fails with a malformed module diagnostic. Tests left uncommitted: `tests/vulnerability/{engines/key_ownership,vndi/directory_replies,virt/wasm_parameter_limit}.vtra`. The two refused test runs were not run.
@@ -185,6 +187,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Tests: clean up `tests/` and commit the Vetra tests once the running passes stop writing there.
 
 ## For the owner
+- VF-31: may guest randomness in WASI be deterministic by default?
+- VF-35: where should the installation seal policy live?
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
