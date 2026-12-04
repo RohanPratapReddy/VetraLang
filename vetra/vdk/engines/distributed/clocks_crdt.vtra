@@ -2,7 +2,7 @@ $lang: 6;
 # ============================================================================
 # engines/distributed/clocks_crdt
 # ============================================================================
-# Lamport clock and the positive negative counter CRDT.
+# Lamport clock and the positive negative counter CRDT. A value from a peer that arithmetic could not hold is refused.
 $import: ./types;
 
 $struct: LamportClock {
@@ -11,15 +11,22 @@ $struct: LamportClock {
 
 $fn: lamport_init(c: &mut LamportClock) -> void { c.counter <- 0; }
 
-$fn: lamport_tick(c: &mut LamportClock) -> uint64 {
+# now receives the new time. A clock at the last time stays there.
+$fn: lamport_tick(c: &mut LamportClock, now: &mut uint64) -> DistError {
+    $if (c.counter == LAMPORT_LAST) { $ret DistError::ValueOutOfRange; }
     c.counter <- c.counter + 1;
-    $ret c.counter;
+    *now <- c.counter;
+    $ret DistError::Ok;
 }
 
-$fn: lamport_receive(c: &mut LamportClock, remote: uint64) -> uint64 {
+# Moves past the later of the local time and the received one; a received time with nothing after it is refused and
+# leaves the clock as it was.
+$fn: lamport_receive(c: &mut LamportClock, remote: uint64, now: &mut uint64) -> DistError {
+    $if (remote == LAMPORT_LAST || c.counter == LAMPORT_LAST) { $ret DistError::ValueOutOfRange; }
     $if (remote > c.counter) { c.counter <- remote; }
     c.counter <- c.counter + 1;
-    $ret c.counter;
+    *now <- c.counter;
+    $ret DistError::Ok;
 }
 
 $struct: PNCounter {
@@ -38,20 +45,22 @@ $fn: pn_init(c: &mut PNCounter, nodes: uint64) -> DistError {
 }
 
 $fn: pn_increment(c: &mut PNCounter, node: uint64, delta: uint64) -> DistError {
-    $if (node >= c.nodes) { $ret DistError::UnknownPeer; }
+    $if (node >= c.nodes || node >= PN_NODE_CAPACITY) { $ret DistError::UnknownPeer; }
+    $if (delta > 18446744073709551615 - c.pos[node]) { $ret DistError::ValueOutOfRange; }
     c.pos[node] <- c.pos[node] + delta;
     $ret DistError::Ok;
 }
 
 $fn: pn_decrement(c: &mut PNCounter, node: uint64, delta: uint64) -> DistError {
-    $if (node >= c.nodes) { $ret DistError::UnknownPeer; }
+    $if (node >= c.nodes || node >= PN_NODE_CAPACITY) { $ret DistError::UnknownPeer; }
+    $if (delta > 18446744073709551615 - c.neg[node]) { $ret DistError::ValueOutOfRange; }
     c.neg[node] <- c.neg[node] + delta;
     $ret DistError::Ok;
 }
 
 # Join of two replicas: the larger count per node. Merging is commutative, associative and idempotent.
 $fn: pn_merge(c: &mut PNCounter, other: &PNCounter) -> DistError {
-    $if (other.nodes != c.nodes) { $ret DistError::SizeMismatch; }
+    $if (other.nodes != c.nodes || c.nodes > PN_NODE_CAPACITY) { $ret DistError::SizeMismatch; }
     $var: uint64 i <- 0;
     $while (i < c.nodes) {
         $if (other.pos[i] > c.pos[i]) { c.pos[i] <- other.pos[i]; }
@@ -61,12 +70,44 @@ $fn: pn_merge(c: &mut PNCounter, other: &PNCounter) -> DistError {
     $ret DistError::Ok;
 }
 
-$fn: pn_value(c: &PNCounter) -> int64 {
-    $var: int64 s <- 0;
+# value receives the increments less the decrements. The totals are kept in two words each, so that only a result that
+# int64 cannot hold is refused.
+$fn: pn_value(c: &PNCounter, value: &mut int64) -> DistError {
+    $if (c.nodes > PN_NODE_CAPACITY) { $ret DistError::SizeMismatch; }
+    $var: uint64 up <- 0;
+    $var: uint64 up_high <- 0;
+    $var: uint64 down <- 0;
+    $var: uint64 down_high <- 0;
     $var: uint64 i <- 0;
     $while (i < c.nodes) {
-        s <- s + (c.pos[i] as int64) - (c.neg[i] as int64);
+        up <- up +% c.pos[i];
+        $if (up < c.pos[i]) { up_high <- up_high + 1; }
+        down <- down +% c.neg[i];
+        $if (down < c.neg[i]) { down_high <- down_high + 1; }
         i <- i + 1;
     }
-    $ret s;
+    $var: bool below <- up_high < down_high || (up_high == down_high && up < down);
+    $var: uint64 large <- up;
+    $var: uint64 large_high <- up_high;
+    $var: uint64 small <- down;
+    $var: uint64 small_high <- down_high;
+    $if (below) {
+        large <- down;
+        large_high <- down_high;
+        small <- up;
+        small_high <- up_high;
+    }
+    $var: uint64 borrow <- 0;
+    $if (large < small) { borrow <- 1; }
+    $var: uint64 size <- large -% small;
+    $if (large_high - small_high != borrow) { $ret DistError::ValueOutOfRange; }
+    $if (!below) {
+        $if (size > 9223372036854775807) { $ret DistError::ValueOutOfRange; }
+        *value <- size as int64;
+        $ret DistError::Ok;
+    }
+    $if (size > 9223372036854775808) { $ret DistError::ValueOutOfRange; }
+    $var: int64 nearly <- (size - 1) as int64;
+    *value <- (-nearly) - 1;
+    $ret DistError::Ok;
 }

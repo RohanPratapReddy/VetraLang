@@ -122,9 +122,11 @@ $fn: lease_claim(l: &mut DComputeTaskLease, node: uint64, electorate: uint64) ->
     $ret LeaseError::Ok;
 }
 
-$fn: lease_vote(l: &mut DComputeTaskLease, voter: uint64, proposed_epoch: uint64) -> LeaseError {
+$fn: lease_vote(l: &mut DComputeTaskLease, voter: uint64, candidate: uint64, proposed_epoch: uint64) -> LeaseError {
     $if (l.state != LeaseState::LeaseElecting || l.candidate == 0) { $ret LeaseError::InvalidTransition; }
     $if (proposed_epoch != l.epoch + 1) { $ret LeaseError::FencedEpoch; }
+    # a vote names whom it is for: a delayed one does not count for the next candidate of the same epoch
+    $if (candidate != l.candidate) { $ret LeaseError::WrongCandidate; }
     $var: uint64 i <- 0;
     $while (i < l.voter_count) {
         $if (l.voters[i] == voter) { $ret LeaseError::DuplicateVote; }

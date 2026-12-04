@@ -12,6 +12,8 @@ $import: ./types;
 $import: ./wal;
 
 $const: uint64 MVCC_LIVE <- 18446744073709551615;
+# neither a transaction id nor a commit timestamp; MVCC_LIVE as an end timestamp means the version is current
+$const: uint64 MVCC_RESERVED <- 18446744073709551615;
 $const: uint64 MVCC_KEY_CAPACITY <- 1024;
 $const: uint64 MVCC_VERSION_CAPACITY <- 4096;
 $const: uint64 MVCC_SET_CAPACITY <- 256;
@@ -62,14 +64,19 @@ $fn: mvcc_init(db: &mut MvccStore) -> void {
     db.next_txid <- 1;
 }
 
-$fn: mvcc_begin(db: &mut MvccStore, t: &mut Txn, level: Isolation) -> void {
-    t.id <- db.next_txid;
-    db.next_txid <- db.next_txid + 1;
-    t.state <- TxnState::Active;
+# Refused, with the transaction aborted, when no transaction id is left.
+$fn: mvcc_begin(db: &mut MvccStore, t: &mut Txn, level: Isolation) -> DbError {
+    t.id <- 0;
+    t.state <- TxnState::Aborted;
     t.level <- level;
     t.snapshot_ts <- db.clock;
     t.read_count <- 0;
     t.write_count <- 0;
+    $if (db.next_txid >= MVCC_RESERVED) { $ret DbError::CapacityReached; }
+    t.id <- db.next_txid;
+    db.next_txid <- db.next_txid + 1;
+    t.state <- TxnState::Active;
+    $ret DbError::Ok;
 }
 
 # write_count when the transaction has not written the key
@@ -269,7 +276,7 @@ $fn: mvcc_commit(db: &mut MvccStore, t: &mut Txn, log: &mut WalLog, position: &m
         t.write_count <- 0;
         $ret DbError::TxnConflict;
     }
-    $if (!mvcc_has_room(db, t, log)) { $ret DbError::CapacityReached; }
+    $if (db.clock >= MVCC_RESERVED - 1 || !mvcc_has_room(db, t, log)) { $ret DbError::CapacityReached; }
     $var: WalRecord r;
     r.flags <- 0;
     r.txid <- t.id;
@@ -347,11 +354,12 @@ $fn: mvcc_recover(db: &mut MvccStore, log: &WalLog) -> DbError {
     $var: WalRecord done;
     $var: uint64 at <- 0;
     $while (wal_next(log, &mut at, &mut done)) {
+        $if (done.txid >= MVCC_RESERVED) { $ret DbError::WalCorrupt; }
         $if (done.txid >= db.next_txid) { db.next_txid <- done.txid + 1; }
         $if (done.rec_type == WalRecordType::Commit) {
             $if (done.payload_length != 8) { $ret DbError::WalCorrupt; }
             $var: uint64 ts <- mvcc_word(&done, 0);
-            $if (ts <= db.clock) { $ret DbError::WalCorrupt; }
+            $if (ts <= db.clock || ts >= MVCC_RESERVED) { $ret DbError::WalCorrupt; }
             $var: DbError redone <- mvcc_redo(db, log, &done, ts);
             $if (redone != DbError::Ok) { $ret redone; }
             db.clock <- ts;
