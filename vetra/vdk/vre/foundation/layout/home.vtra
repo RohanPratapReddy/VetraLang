@@ -41,8 +41,16 @@ $fn: vre_home_current(str toolchain) -> str {
     $ret vre_text_join(vre_text_join(toolchain, "/runtimes/"), version);
 }
 
-# the parent of the directory that holds the binary: <home>/bin/vre gives <home>; "" when the path names no such place
+# a location that does not depend on the current directory: an absolute path as given, "" for everything else
+$fn: vre_absolute_or_none(str path) -> str {
+    $if (path.starts_with("/")) { $ret path; }
+    $ret "";
+}
+
+# the parent of the directory that holds the binary: <home>/bin/vre gives <home>; "" when the path names no such place. The name comes from the caller
+# of the program, so a relative one would pick a home below the current directory and is not used.
 $fn: vre_home_of_binary(str binary) -> str {
+    $if (!binary.starts_with("/")) { $ret ""; }
     $var: uint64 n <- binary.len();
     $var: uint64 seen <- 0;
     $while (n > 0 && seen < 2) {

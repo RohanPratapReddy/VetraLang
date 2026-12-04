@@ -24,6 +24,7 @@ $struct: VreHost {
     str arguments;
     str binary;
     str system_home;
+    # the workspace the launch goes through, whose .vetra/config.yml is the project layer; "" without one, which the current directory never is
     str directory;
     bool superuser;
     uint64 cgroup_memory;
@@ -148,7 +149,7 @@ $fn: vre_load_configuration(&mut VreContext c, &VreHost host) -> int64 {
     }
     $var: $list[uint8] user;
     $var: $list[uint8] project;
-    $var: str toolchain <- vre_kv(host.environment, "VETRA_HOME");
+    $var: str toolchain <- vre_absolute_or_none(vre_kv(host.environment, "VETRA_HOME"));
     $if (toolchain.len() > 0) {
         $var: int64 st <- vre_layer_file(c, toolchain, "config.yml", strict, &mut user);
         $if (st != VRE_OK) { $ret st; }
@@ -220,9 +221,18 @@ $fn: vre_context_home(&mut VreContext c, &VreHost host) -> int64 {
     $var: $list[str] candidates;
     $var: bool flagged <- vre_arg_given(&c.args, "runtime-home");
     candidates.push(vndi_str_copy(vre_arg(&c.args, "runtime-home")));
-    candidates.push(vre_kv(host.environment, "VETRA_RUNTIME_HOME"));
+    # a relative home is a choice only the command line may make, not VETRA_RUNTIME_OPTIONS
+    $if (flagged && !candidates[0].starts_with("/") && vre_kv(host.environment, "VETRA_RUNTIME_OPTIONS").contains("--runtime-home")) {
+        $ret vre_fail_at(c, "VETRA_RUNTIME_OPTIONS names a relative runtime home", VRE_E_BAD_FLAG);
+    }
+    # locations named by the environment count only when absolute: a relative one would be searched below the current directory
+    $var: str named <- vre_kv(host.environment, "VETRA_RUNTIME_HOME");
+    $if (named.len() > 0 && !named.starts_with("/")) { c.warnings.push("VETRA_RUNTIME_HOME is not an absolute path and is ignored"); }
+    candidates.push(vre_absolute_or_none(vre_kv(host.environment, "VETRA_RUNTIME_HOME")));
     candidates.push(vre_home_of_binary(host.binary));
-    $var: str toolchain <- vre_kv(host.environment, "VETRA_HOME");
+    $var: str toolchain_named <- vre_kv(host.environment, "VETRA_HOME");
+    $if (toolchain_named.len() > 0 && !toolchain_named.starts_with("/")) { c.warnings.push("VETRA_HOME is not an absolute path and is ignored"); }
+    $var: str toolchain <- vre_absolute_or_none(vre_kv(host.environment, "VETRA_HOME"));
     $if (toolchain.len() > 0) { candidates.push(vre_home_current(toolchain)); } $else { candidates.push(""); }
     candidates.push(host.system_home);
     $var: VreHome home;
