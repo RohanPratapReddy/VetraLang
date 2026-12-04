@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
-| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
+| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 4 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | `mem`, `os`, `sys`, `diag` rewrite; `container/byte`; imports |
-| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (regroup done, VP-VRE-09 fixed) |
-| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | all 1334 `stdlib` files accepted; L list unbuilt items; integer `/` migration |
+| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 4 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | `mem`, `os`, `sys`, `diag` rewrite; `container/byte`; imports |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (regroup done, VP-VRE-09 fixed) |
+| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | all 1334 `stdlib` files accepted; L list unbuilt items; integer `/` migration |
+| 10 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (seventh pass 3dc0de15f: program source and integer `/` done; the 66 ownership errors and the providers copy item are fixed) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
