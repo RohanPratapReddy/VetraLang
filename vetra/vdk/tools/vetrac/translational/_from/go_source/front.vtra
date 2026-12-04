@@ -1,0 +1,206 @@
+# ============================================================================
+# Go source: one file of package main. A first pass reads the imports, the constants and the signatures of the functions; a second pass
+# lowers the bodies. The reader and the type checker are this front end's own: the Go toolchain is not run. Everything outside the subset is
+# refused. Differences that remain: the text of a run time failure is only the start of the one Go prints, and the stack is the stack of the
+# process (it does not grow as a goroutine stack does).
+# ============================================================================
+$fn: gof_check_free(ptr f, ptr p, int64 n, int64 off) -> void {
+    $if (gof_reserved(p, n) || name_is(p, n, "_")) { trl_report(gof_tl(f), off, TE_UNSUPPORTED, "a declaration that hides a predeclared name:", p, n); }
+    $if (gof_find_function(f, p, n) >= 0 || gof_find_constant(f, p, n) >= 0) { trl_report(gof_tl(f), off, TE_INVALID, "a name declared twice:", p, n); }
+}
+# `import "os"` or a group of such lines
+$fn: gof_import_line(ptr f) -> void {
+    $if (gof_kind(f) != GK_TEXT) { gof_refuse(f, "an import of this form, near"); }
+    $if (!name_is(gof_text(f), gof_length(f), "\"os\"")) { gof_refuse(f, "an import of a package other than os:"); }
+    $if (rd(f, GF_OS_IMPORT) != 0) { gof_invalid(f, "an import that appears twice:"); }
+    wr(f, GF_OS_IMPORT, gof_offset(f));
+    gof_advance(f);
+}
+$fn: gof_imports(ptr f) -> void {
+    $while (gof_eat_word(f, "import")) {
+        $if (gof_eat(f, "(")) {
+            $while (!gof_eat(f, ")")) {
+                gof_import_line(f);
+                $if (!gof_eat(f, ";")) { gof_expect(f, ")"); $break; }
+            }
+        } $else {
+            gof_import_line(f);
+        }
+        gof_expect(f, ";");
+    }
+}
+$fn: gof_constant_line(ptr f) -> void {
+    $var: ptr name <- arena_alloc(gof_cx(f), 16);
+    $var: int64 off <- gof_identifier(f, name);
+    gof_check_free(f, rd(name, 0) as ptr, rd(name, 8), off);
+    $if (gof_is(f, ",")) { gof_refuse(f, "several constants in one line, near"); }
+    $var: int64 t <- 0;
+    $if (!gof_is(f, "=") && !gof_is(f, ";") && !gof_is(f, ")")) { t <- gof_type(f); $if (t >= GT_ARRAYS) { gof_invalid(f, "a constant of an array type, near"); } }
+    $if (!gof_eat(f, "=")) { gof_refuse(f, "a constant that repeats the line before it, near"); }
+    $var: int64 at <- gof_offset(f);
+    $var: ptr x <- gof_expression(f);
+    $if (rd(x, 8) != 1) { gof_fail_at(f, at, TE_INVALID, "a value that is not constant"); }
+    $if (t != 0) { x <- gof_as(f, x, t, at); }
+    $var: int64 n <- rd(f, GF_NCONSTS);
+    $if (n >= GO_MAX_CONSTANTS) { gof_fail_at(f, off, TE_COUNT, "more constants than a file may have"); }
+    $var: ptr r <- (rd(f, GF_CONSTS) + n * 32) as ptr;
+    wr(r, 0, rd(name, 0)); wr(r, 8, rd(name, 8)); wr(r, 16, rd(x, 0)); wr(r, 24, rd(x, 16));
+    wr(f, GF_NCONSTS, n + 1);
+}
+$fn: gof_constant_declaration(ptr f) -> void {
+    $if (!gof_eat(f, "(")) { gof_constant_line(f); $ret; }
+    $while (!gof_eat(f, ")")) {
+        gof_constant_line(f);
+        $if (!gof_eat(f, ";")) { gof_expect(f, ")"); $break; }
+    }
+}
+# `func name(parameters) result { ... }`: the signature is read, the body is passed over
+$fn: gof_signature(ptr f) -> void {
+    $var: ptr cx <- gof_cx(f);
+    $if (gof_is(f, "(")) { gof_refuse(f, "a method, near"); }
+    $var: ptr name <- arena_alloc(cx, 16);
+    $var: int64 off <- gof_identifier(f, name);
+    $var: ptr p <- rd(name, 0) as ptr;
+    $var: int64 n <- rd(name, 8);
+    gof_check_free(f, p, n, off);
+    $if (name_is(p, n, "init")) { gof_fail_at(f, off, TE_UNSUPPORTED, "a package initialisation function"); }
+    $if (gof_is(f, "[")) { gof_refuse(f, "a generic function, near"); }
+    $var: ptr params <- perm_alloc(cx, MAX_PARAMS * 32 + 32);
+    $var: int64 np <- 0;
+    $var: int64 untyped <- 0;
+    gof_expect(f, "(");
+    $while (!gof_eat(f, ")")) {
+        $if (np >= MAX_PARAMS) { gof_fail_at(f, off, TE_UNSUPPORTED, "more parameters than a function may have"); }
+        $var: ptr one <- params + np * 32;
+        wr(one, 16, gof_identifier(f, one));
+        $var: ptr q <- rd(one, 0) as ptr;
+        $var: int64 len <- rd(one, 8);
+        $if (gof_reserved(q, len)) { trl_report(gof_tl(f), rd(one, 16), TE_UNSUPPORTED, "a parameter without a name, or one that hides a predeclared name:", q, len); }
+        np <- np + 1;
+        $if (gof_eat(f, ",")) { $continue; }
+        $if (gof_is(f, ")")) { gof_refuse(f, "a parameter without a name, near"); }
+        $if (gof_is(f, "...")) { gof_refuse(f, "a variadic parameter, near"); }
+        $var: int64 t <- gof_type(f);
+        $while (untyped < np) { wr(params + untyped * 32, 24, t); untyped <- untyped + 1; }
+        $if (!gof_eat(f, ",")) { gof_expect(f, ")"); $break; }
+    }
+    $if (untyped != np) { gof_fail_at(f, off, TE_INVALID, "parameters without a type"); }
+    $var: int64 result <- GT_NONE;
+    $if (gof_is(f, "(")) { gof_refuse(f, "a list of results, near"); }
+    $if (!gof_is(f, "{")) {
+        $if (gof_is(f, ";")) { gof_refuse(f, "a function without a body, near"); }
+        result <- gof_type(f);
+        $if (result >= GT_ARRAYS) { gof_refuse(f, "an array result, near"); }
+    }
+    $if (!gof_is(f, "{")) { gof_syntax(f, "the body of the function is expected, near"); }
+    $var: int64 body <- rd(f, GF_POS);
+    $var: int64 depth <- 0;
+    $loop {
+        $if (gof_kind(f) == GK_END) { gof_syntax(f, "an unfinished function body"); }
+        $if (gof_eat(f, "{")) { depth <- depth + 1; }
+        $else $if (gof_eat(f, "}")) { depth <- depth - 1; $if (depth == 0) { $break; } }
+        $else { gof_advance(f); }
+    }
+    $if (name_is(p, n, "main") && (np != 0 || result != GT_NONE)) { gof_fail_at(f, off, TE_INVALID, "a main function with parameters or a result"); }
+    $var: int64 i <- rd(f, GF_NFNS);
+    $if (i >= GO_MAX_FUNCTIONS) { gof_fail_at(f, off, TE_COUNT, "more functions than a file may have"); }
+    $var: ptr r <- gof_function_record(f, i);
+    wr(r, 0, p as int64); wr(r, 8, n); wr(r, 16, 0); wr(r, 24, np); wr(r, 32, params as int64); wr(r, 40, result); wr(r, 48, body); wr(r, 56, off);
+    wr(f, GF_NFNS, i + 1);
+}
+$fn: gof_items(ptr f) -> void {
+    $if (!gof_eat_word(f, "package")) { gof_syntax(f, "the package clause is expected, near"); }
+    $if (!gof_eat_word(f, "main")) { gof_refuse(f, "a package other than main:"); }
+    gof_expect(f, ";");
+    gof_imports(f);
+    $while (gof_kind(f) != GK_END) {
+        $if (gof_eat_word(f, "const")) { gof_constant_declaration(f); }
+        $else $if (gof_eat_word(f, "func")) { gof_signature(f); }
+        $else { gof_refuse(f, "a declaration other than const and func:"); }
+        $if (gof_kind(f) != GK_END) { gof_expect(f, ";"); }
+    }
+}
+$fn: gof_body(ptr f, ptr r) -> void {
+    $var: ptr tl <- gof_tl(f);
+    $var: int64 fi <- rd(r, 16);
+    $var: int64 mark <- trl_body_begin(tl, fi);
+    wr(f, GF_POS, rd(r, 48));
+    wr(f, GF_BODY, 1);
+    wr(f, GF_NLOCALS, 0);
+    wr(f, GF_SCOPE, 1);
+    wr(f, GF_RESULT, rd(r, 40));
+    wr(f, GF_BREAK, 0);
+    wr(f, GF_LOOP, 0);
+    wr(f, GF_DEPTH, 0);
+    $var: ptr params <- rd(r, 32) as ptr;
+    $var: int64 k <- 0;
+    $while (k < rd(r, 24)) {
+        $var: ptr one <- params + k * 32;
+        $var: ptr p <- rd(one, 0) as ptr;
+        $var: int64 len <- rd(one, 8);
+        $var: int64 t <- rd(one, 24);
+        $if (!name_is(p, len, "_")) {
+            $var: int64 slot <- k;
+            $if (t >= GT_ARRAYS) {
+                # an array is passed by value: the caller gives its address and the function takes a copy
+                slot <- gof_region(f, t);
+                gof_copy(f, t, gof_region_address(f, t, slot), em_load_slot(f, T_PTR, k));
+            }
+            $var: int64 v <- gof_declare_local(f, p, len, rd(one, 16), t, slot);
+            wr(gof_local(f, v), 32, 1);
+        }
+        k <- k + 1;
+    }
+    gof_expect(f, "{");
+    $var: bool terminating <- gof_statements(f);
+    gof_close_scope(f);
+    $if (rd(r, 40) != GT_NONE && !terminating) { gof_invalid(f, "a function with a result that can reach its end, near"); }
+    gof_expect(f, "}");
+    $if (rd(r, 40) == GT_NONE) { em_emit(f, VO_RET, T_VOID, 0, 0, 0); }
+    $else { em_emit(f, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE); }
+    wr(f, GF_BODY, 0);
+    trl_body_end(tl, fi, mark);
+}
+# lowers the file; vis_out receives the address of one byte per function. Returns the entry function.
+$fn: go_lower(ptr tl, ptr vis_out) -> int64 {
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    $var: ptr f <- perm_alloc(cx, GF_SIZE);
+    mem_zero(f, GF_SIZE);
+    wr(f, EM_TL, tl as int64); wr(f, EM_CX, cx as int64);
+    wr(f, GF_FNS, perm_alloc(cx, GO_MAX_FUNCTIONS * GN_REC) as int64);
+    wr(f, GF_CONSTS, perm_alloc(cx, GO_MAX_CONSTANTS * 32) as int64);
+    wr(f, GF_LOCALS, perm_alloc(cx, GO_MAX_LOCALS * GL_REC) as int64);
+    wr(f, GF_ARRAYS, perm_alloc(cx, GO_MAX_ARRAY_TYPES * 24) as int64);
+    gof_lex(f);
+    gof_items(f);
+    $var: ptr vis <- perm_alloc(cx, TRL_MAX_FUNCTIONS + 8);
+    $var: int64 start <- 0 - 1;
+    $var: int64 i <- 0;
+    $while (i < rd(f, GF_NFNS)) {
+        $var: ptr r <- gof_function_record(f, i);
+        $var: ptr name <- rd(r, 0) as ptr;
+        $var: int64 n <- rd(r, 8);
+        $var: bool is_main <- name_is(name, n, "main");
+        $if (is_main) { name <- "main.lowered_body"; n <- 17; start <- i; }
+        $var: int64 fi <- trl_declare(tl, name, n, rd(r, 56), gof_mach(rd(r, 40)), rd(r, 24));
+        wr(r, 16, fi);
+        store_u8(vis + fi, 0);
+        $var: int64 k <- 0;
+        $while (k < rd(r, 24)) { trl_param(tl, fi, k, gof_mach(rd((rd(r, 32) + k * 32) as ptr, 24))); k <- k + 1; }
+        i <- i + 1;
+    }
+    $if (start < 0) { trl_fail(tl, 0 - 1, TE_INVALID, "package main has no function main"); }
+    i <- 0;
+    $while (i < rd(f, GF_NFNS)) { gof_body(f, gof_function_record(f, i)); i <- i + 1; }
+    $if (rd(f, GF_OS_IMPORT) != 0 && rd(f, GF_OS_USED) == 0) { trl_fail(tl, rd(f, GF_OS_IMPORT), TE_INVALID, "an import that is not used"); }
+    $var: int64 entry <- trl_declare(tl, "main", 4, 0, T_I64, 2);
+    trl_param(tl, entry, 0, T_I64);
+    trl_param(tl, entry, 1, T_PTR);
+    $var: int64 mark <- trl_body_begin(tl, entry);
+    em_def(f, VO_CALL, T_VOID, 0, 0, rd(gof_function_record(f, start), 16));
+    em_emit(f, VO_RET, T_I64, em_const(f, T_I64, 0), 0, 0);
+    trl_body_end(tl, entry, mark);
+    store_u8(vis + entry, 1);
+    wr(vis_out, 0, vis as int64);
+    $ret entry;
+}

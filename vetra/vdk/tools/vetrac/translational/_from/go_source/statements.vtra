@@ -1,0 +1,682 @@
+# ============================================================================
+# Go source: statements. Each statement function says whether the statement is terminating in the sense of the language (a function with a
+# result must end in one). Code that follows a jump or a return goes into a block that is never entered.
+# ============================================================================
+$const: int64 GO_MAX_LIST <- 64;
+$const: int64 GO_MAX_CASES <- 512;
+# target of an assignment (24 bytes): 0 kind, 8 variable or address temporary, 16 type
+$const: int64 GA_BLANK <- 0;
+$const: int64 GA_VARIABLE <- 1;
+$const: int64 GA_ELEMENT <- 2;
+
+# ---- looking ahead ----
+# whether the `{` that is k tokens ahead opens a composite literal of an array type (`]T{`)
+$fn: gof_literal_brace(ptr f, int64 k) -> bool {
+    $if (k < 2 || !gof_is_at(f, k - 2, "]")) { $ret false; }
+    $var: ptr t <- gof_ahead(f, k - 1);
+    $ret rd(t, 0) == GK_NAME && gof_predeclared(gof_source(f) + rd(t, 8), rd(t, 16)) != 0;
+}
+$fn: gof_assignment_at(ptr f, int64 k) -> bool {
+    $ret gof_is_at(f, k, "=") || gof_is_at(f, k, ":=") || gof_is_at(f, k, "+=") || gof_is_at(f, k, "-=") || gof_is_at(f, k, "*=") || gof_is_at(f, k, "/=")
+        || gof_is_at(f, k, "%=") || gof_is_at(f, k, "&=") || gof_is_at(f, k, "|=") || gof_is_at(f, k, "^=") || gof_is_at(f, k, "<<=") || gof_is_at(f, k, ">>=")
+        || gof_is_at(f, k, "&^=") || gof_is_at(f, k, "++") || gof_is_at(f, k, "--");
+}
+# looks from the cursor to the end of the simple statement (a `;` or the `{` of a block). what 0: the distance of the assignment operator;
+# what 1: of a `;` that ends it; what 2: of the word `range`; what 3: of the end itself. -1 when there is none.
+$fn: gof_look(ptr f, int64 what) -> int64 {
+    $var: int64 depth <- 0;
+    $var: int64 k <- 0;
+    $loop {
+        $var: ptr t <- gof_ahead(f, k);
+        $if (rd(t, 0) == GK_END) { $break; }
+        $if (depth == 0) {
+            $if (gof_is_at(f, k, ";")) { $if (what == 1 || what == 3) { $ret k; } $ret 0 - 1; }
+            $if (gof_is_at(f, k, "{") && !gof_literal_brace(f, k)) { $if (what == 3) { $ret k; } $ret 0 - 1; }
+            $if (what == 0 && gof_assignment_at(f, k)) { $ret k; }
+        }
+        $if (what == 2 && depth == 0 && gof_word_at(f, k, "range")) { $ret k; }
+        $if (gof_is_at(f, k, "(") || gof_is_at(f, k, "[") || gof_is_at(f, k, "{")) { depth <- depth + 1; }
+        $else $if (gof_is_at(f, k, ")") || gof_is_at(f, k, "]") || gof_is_at(f, k, "}")) {
+            $if (depth == 0) { $if (what == 3) { $ret k; } $ret 0 - 1; }
+            depth <- depth - 1;
+        }
+        k <- k + 1;
+    }
+    $ret 0 - 1;
+}
+# whether the tokens from `from` up to `to` ahead may contain a call
+$fn: gof_has_call(ptr f, int64 from, int64 to) -> bool {
+    $var: int64 k <- from + 1;
+    $while (k < to) {
+        $if (gof_is_at(f, k, "(")) {
+            $var: ptr t <- gof_ahead(f, k - 1);
+            $if (rd(t, 0) == GK_NAME || gof_is_at(f, k - 1, ")") || gof_is_at(f, k - 1, "]")) { $ret true; }
+        }
+        k <- k + 1;
+    }
+    $ret false;
+}
+$fn: gof_new_block(ptr f) -> void { em_place(f, em_label(f)); }
+
+# ---- assignments ----
+$fn: gof_target(ptr f) -> ptr {
+    $var: ptr r <- arena_alloc(gof_cx(f), 24);
+    $var: ptr name <- arena_alloc(gof_cx(f), 16);
+    $var: int64 off <- gof_identifier(f, name);
+    $var: ptr p <- rd(name, 0) as ptr;
+    $var: int64 n <- rd(name, 8);
+    $if (name_is(p, n, "_")) { wr(r, 0, GA_BLANK); $ret r; }
+    $var: int64 i <- gof_find_local(f, p, n);
+    $if (i < 0) {
+        $if (gof_find_constant(f, p, n) >= 0 || gof_find_function(f, p, n) >= 0) { trl_report(gof_tl(f), off, TE_INVALID, "an assignment to something that is not a variable:", p, n); }
+        trl_report(gof_tl(f), off, TE_UNSUPPORTED, "an assignment to a name that is not a local variable:", p, n);
+    }
+    $var: int64 t <- rd(gof_local(f, i), 16);
+    $if (!gof_is(f, "[")) {
+        $if (gof_is(f, ".")) { gof_refuse(f, "a selector, near"); }
+        wr(r, 0, GA_VARIABLE); wr(r, 8, i); wr(r, 16, t);
+        $ret r;
+    }
+    # an element: the array is used, and every index is evaluated here
+    wr(gof_local(f, i), 32, 1);
+    $var: int64 address <- gof_region_address(f, t, rd(gof_local(f, i), 24));
+    $if (t < GT_ARRAYS) { gof_invalid(f, "an index of a value that is not an array, near"); }
+    $while (gof_is(f, "[")) {
+        $var: int64 at <- gof_offset(f);
+        gof_advance(f);
+        $if (t < GT_ARRAYS) { gof_invalid(f, "an index of a value that is not an array, near"); }
+        $var: ptr index <- gof_expression(f);
+        gof_expect(f, "]");
+        address <- gof_element(f, at, t, address, index);
+        t <- rd(gof_array(f, t), 0);
+    }
+    $if (gof_is(f, ".")) { gof_refuse(f, "a selector, near"); }
+    wr(r, 0, GA_ELEMENT); wr(r, 8, address); wr(r, 16, t);
+    $ret r;
+}
+$fn: gof_put(ptr f, ptr target, int64 v) -> void {
+    $var: int64 kind <- rd(target, 0);
+    $if (kind == GA_VARIABLE) { gof_write_local(f, rd(target, 8), v); }
+    $else $if (kind == GA_ELEMENT) { gof_store(f, rd(target, 16), rd(target, 8), v); }
+}
+# a list of expressions; returns how many
+$fn: gof_values(ptr f, ptr values, ptr offsets) -> int64 {
+    $var: int64 n <- 0;
+    $loop {
+        $if (n >= GO_MAX_LIST) { gof_fail(f, TE_COUNT, "a list of more than 64 values, near"); }
+        wr(offsets, n * 8, gof_offset(f));
+        wr(values, n * 8, gof_expression(f) as int64);
+        n <- n + 1;
+        $if (!gof_eat(f, ",")) { $break; }
+    }
+    $ret n;
+}
+# an array value that is assigned together with others is copied first
+$fn: gof_detach(ptr f, ptr x) -> ptr {
+    $var: int64 t <- rd(x, 0);
+    $if (t < GT_ARRAYS) { $ret x; }
+    $var: int64 region <- gof_region(f, t);
+    gof_copy(f, t, gof_region_address(f, t, region), rd(x, 16));
+    $ret gof_computed(f, t, gof_region_address(f, t, region));
+}
+# `name, name := values`
+$fn: gof_define(ptr f, int64 at) -> void {
+    $var: ptr names <- arena_alloc(gof_cx(f), GO_MAX_LIST * 24);
+    $var: int64 n <- 0;
+    $loop {
+        $if (n >= GO_MAX_LIST) { gof_fail(f, TE_COUNT, "a list of more than 64 names, near"); }
+        $var: ptr name <- names + n * 24;
+        wr(name, 16, gof_identifier(f, name));
+        n <- n + 1;
+        $if (!gof_eat(f, ",")) { $break; }
+    }
+    gof_expect(f, ":=");
+    $var: ptr values <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: ptr offsets <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: int64 m <- gof_values(f, values, offsets);
+    $if (m != n) { gof_fail_at(f, at, TE_INVALID, "the numbers of names and values differ"); }
+    $var: ptr temps <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: ptr found <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: int64 fresh <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr name <- names + i * 24;
+        $var: ptr p <- rd(name, 0) as ptr;
+        $var: int64 len <- rd(name, 8);
+        $var: ptr x <- rd(values, i * 8) as ptr;
+        $var: int64 j <- 0;
+        $while (j < i) {
+            $if (!name_is(p, len, "_") && rd(names + j * 24, 8) == len && mem_eq(rd(names + j * 24, 0) as ptr, p, len)) { trl_report(gof_tl(f), rd(name, 16), TE_INVALID, "a name that appears twice on the left:", p, len); }
+            j <- j + 1;
+        }
+        $var: int64 old <- gof_find_local(f, p, len);
+        $if (old >= 0 && rd(gof_local(f, old), 48) != rd(f, GF_SCOPE)) { old <- 0 - 1; }
+        $if (name_is(p, len, "_")) { old <- 0 - 2; }
+        $else $if (old < 0) {
+            $if (gof_reserved(p, len)) { trl_report(gof_tl(f), rd(name, 16), TE_UNSUPPORTED, "a declaration that hides a predeclared name:", p, len); }
+            fresh <- fresh + 1;
+        }
+        $if (old >= 0) { x <- gof_as(f, x, rd(gof_local(f, old), 16), rd(offsets, i * 8)); }
+        $else $if (rd(x, 0) == GT_NONE) { gof_fail_at(f, rd(offsets, i * 8), TE_INVALID, "a call without a result used as a value"); }
+        $if (n > 1) { x <- gof_detach(f, x); }
+        wr(values, i * 8, x as int64);
+        wr(temps, i * 8, gof_temp(f, x));
+        wr(found, i * 8, old);
+        i <- i + 1;
+    }
+    $if (fresh == 0) { gof_fail_at(f, at, TE_INVALID, "`:=` that declares no new variable"); }
+    i <- 0;
+    $while (i < n) {
+        $var: ptr name <- names + i * 24;
+        $var: int64 old <- rd(found, i * 8);
+        $if (old == 0 - 1) {
+            $var: int64 t <- gof_default_type(rd(rd(values, i * 8) as ptr, 0));
+            old <- gof_declare_local(f, rd(name, 0) as ptr, rd(name, 8), rd(name, 16), t, 0 - 1);
+        }
+        $if (old >= 0) { gof_write_local(f, old, rd(temps, i * 8)); }
+        i <- i + 1;
+    }
+}
+# `target, target = values`
+$fn: gof_assign(ptr f, int64 op) -> void {
+    $var: int64 end <- gof_look(f, 3);
+    $if (end < 0) { end <- op + 1; }
+    $var: bool left_calls <- gof_has_call(f, 0, op);
+    $var: bool right_calls <- gof_has_call(f, op, end);
+    $if (left_calls && right_calls) { gof_refuse(f, "calls on both sides of an assignment, near"); }
+    $var: ptr targets <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: ptr values <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: ptr offsets <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: int64 start <- rd(f, GF_POS);
+    $var: int64 m <- 0;
+    $var: int64 stop <- 0;
+    # a call on the right runs before the indexes on the left are tested
+    $if (right_calls) {
+        wr(f, GF_POS, start + op + 1);
+        m <- gof_values(f, values, offsets);
+        stop <- rd(f, GF_POS);
+        wr(f, GF_POS, start);
+    }
+    $var: int64 n <- 0;
+    $loop {
+        $if (n >= GO_MAX_LIST) { gof_fail(f, TE_COUNT, "a list of more than 64 targets, near"); }
+        wr(targets, n * 8, gof_target(f) as int64);
+        n <- n + 1;
+        $if (!gof_eat(f, ",")) { $break; }
+    }
+    $if (rd(f, GF_POS) != start + op) { gof_refuse(f, "an assignment target of this form, near"); }
+    $if (right_calls) { wr(f, GF_POS, stop); } $else { gof_advance(f); m <- gof_values(f, values, offsets); }
+    $if (m != n) { gof_fail(f, TE_INVALID, "the numbers of targets and values differ, near"); }
+    $var: ptr temps <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr target <- rd(targets, i * 8) as ptr;
+        $var: ptr x <- rd(values, i * 8) as ptr;
+        $if (rd(target, 0) != GA_BLANK) { x <- gof_as(f, x, rd(target, 16), rd(offsets, i * 8)); }
+        $if (n > 1) { x <- gof_detach(f, x); }
+        wr(temps, i * 8, gof_temp(f, x));
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) { gof_put(f, rd(targets, i * 8) as ptr, rd(temps, i * 8)); i <- i + 1; }
+}
+# `target op= value`, `target++`, `target--`
+$fn: gof_compound(ptr f, int64 op) -> void {
+    $var: int64 end <- gof_look(f, 3);
+    $if (end < 0) { end <- op + 1; }
+    $var: bool left_calls <- gof_has_call(f, 0, op);
+    $var: bool right_calls <- gof_has_call(f, op, end);
+    $if (left_calls && right_calls) { gof_refuse(f, "calls on both sides of an assignment, near"); }
+    $var: int64 start <- rd(f, GF_POS);
+    $var: ptr sign <- gof_source(f) + rd(gof_ahead(f, op), 8);
+    $var: int64 length <- rd(gof_ahead(f, op), 16);
+    $var: int64 at <- rd(gof_ahead(f, op), 8);
+    $var: bool step <- gof_is_at(f, op, "++") || gof_is_at(f, op, "--");
+    $var: ptr y <- 0 as ptr;
+    $var: int64 stop <- start + op + 1;
+    $if (step) { y <- gof_constant(f, GT_NUMBER, 1); }
+    $else $if (right_calls) {
+        wr(f, GF_POS, start + op + 1);
+        y <- gof_expression(f);
+        stop <- rd(f, GF_POS);
+        wr(f, GF_POS, start);
+    }
+    $var: ptr target <- gof_target(f);
+    $if (rd(f, GF_POS) != start + op || rd(target, 0) == GA_BLANK) { gof_invalid(f, "a target that cannot be updated, near"); }
+    $if (!step && !right_calls) { gof_advance(f); y <- gof_expression(f); stop <- rd(f, GF_POS); }
+    wr(f, GF_POS, stop);
+    $var: ptr x <- 0 as ptr;
+    # an update counts as a use of the variable, as it does for the Go compiler
+    $if (rd(target, 0) == GA_VARIABLE) { x <- gof_read_local(f, rd(target, 8)); }
+    $else { x <- gof_load(f, rd(target, 16), rd(target, 8)); }
+    $var: ptr result <- 0 as ptr;
+    $if (step) { $var: ptr one <- "+"; $if (load_u8(sign) == 45) { one <- "-"; } result <- gof_binary(f, at, one, 1, x, y); }
+    $else { result <- gof_binary(f, at, sign, length - 1, x, y); }
+    gof_put(f, target, gof_temp(f, result));
+}
+
+# ---- calls as statements ----
+# panic("text")
+$fn: gof_panic_call(ptr f) -> void {
+    gof_advance(f);
+    gof_expect(f, "(");
+    $if (gof_kind(f) != GK_TEXT) { gof_refuse(f, "panic with anything but a string literal, near"); }
+    $var: int64 n <- gof_length(f) - 2;
+    $var: ptr text <- gof_text(f) + 1;
+    gof_advance(f);
+    gof_eat(f, ",");
+    gof_expect(f, ")");
+    $var: ptr line <- arena_alloc(gof_cx(f), n + 16);
+    mem_copy(line, "panic: ", 7);
+    mem_copy(line + 7, text, n);
+    store_u8(line + 7 + n, 10);
+    store_u8(line + 8 + n, 0);
+    $var: int64 i <- 0;
+    $while (i < n) { $if (load_u8(text + i) == 0) { gof_refuse(f, "a string with a zero byte, near"); } i <- i + 1; }
+    gof_panic(f, line);
+}
+# os.Exit(status)
+$fn: gof_exit_call(ptr f) -> void {
+    $if (rd(f, GF_OS_IMPORT) == 0) { gof_invalid(f, "a package that is not imported:"); }
+    wr(f, GF_OS_USED, 1);
+    gof_advance(f); gof_advance(f);
+    $if (!gof_eat_word(f, "Exit")) { gof_refuse(f, "a function of package os other than Exit:"); }
+    gof_expect(f, "(");
+    $var: int64 at <- gof_offset(f);
+    $var: ptr x <- gof_as(f, gof_expression(f), GT_INT, at);
+    gof_eat(f, ",");
+    gof_expect(f, ")");
+    gof_end_process(f, gof_temp(f, x));
+}
+
+# ---- one simple statement; returns whether it is terminating ----
+$fn: gof_simple(ptr f) -> bool {
+    $var: int64 op <- gof_look(f, 0);
+    $if (op >= 0) {
+        $if (gof_is_at(f, op, ":=")) { gof_define(f, gof_offset(f)); }
+        $else $if (gof_is_at(f, op, "=")) { gof_assign(f, op); }
+        $else $if (gof_is_at(f, op, "++") || gof_is_at(f, op, "--")) { gof_compound(f, op); gof_advance_over(f); }
+        $else { gof_compound(f, op); }
+        $ret false;
+    }
+    $if (gof_word(f, "panic") && gof_is_at(f, 1, "(")) { gof_panic_call(f); $ret true; }
+    $if (gof_word(f, "os") && gof_is_at(f, 1, ".") && gof_find_local(f, gof_text(f), 2) < 0) { gof_exit_call(f); $ret false; }
+    $if (gof_kind(f) == GK_NAME && gof_is_at(f, 1, "(")) {
+        $var: ptr p <- gof_text(f);
+        $var: int64 n <- gof_length(f);
+        $var: int64 i <- gof_find_function(f, p, n);
+        $if (i >= 0 && gof_find_local(f, p, n) < 0) {
+            $var: int64 off <- gof_offset(f);
+            gof_advance(f);
+            gof_call(f, i, off);
+            $if (!gof_is(f, ";") && !gof_is(f, "{") && !gof_is(f, "}")) { gof_refuse(f, "an expression that goes on after a call used as a statement:"); }
+            $ret false;
+        }
+    }
+    gof_refuse(f, "a statement of this form, near");
+    $ret false;
+}
+# passes the `++` or `--` that ends an update (the cursor stands on it)
+$fn: gof_advance_over(ptr f) -> void { $if (gof_is(f, "++") || gof_is(f, "--")) { gof_advance(f); } }
+
+# ---- declarations of variables ----
+$fn: gof_var_line(ptr f) -> void {
+    $var: ptr names <- arena_alloc(gof_cx(f), GO_MAX_LIST * 24);
+    $var: int64 n <- 0;
+    $loop {
+        $if (n >= GO_MAX_LIST) { gof_fail(f, TE_COUNT, "a list of more than 64 names, near"); }
+        $var: ptr name <- names + n * 24;
+        wr(name, 16, gof_identifier(f, name));
+        $if (gof_reserved(rd(name, 0) as ptr, rd(name, 8))) { trl_report(gof_tl(f), rd(name, 16), TE_UNSUPPORTED, "a declaration that hides a predeclared name:", rd(name, 0) as ptr, rd(name, 8)); }
+        n <- n + 1;
+        $if (!gof_eat(f, ",")) { $break; }
+    }
+    $var: int64 t <- 0;
+    $if (!gof_is(f, "=")) { t <- gof_type(f); }
+    $var: ptr temps <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: ptr types <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+    $var: bool initial <- gof_eat(f, "=");
+    $if (initial) {
+        $var: ptr values <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+        $var: ptr offsets <- arena_alloc(gof_cx(f), GO_MAX_LIST * 8);
+        $var: int64 m <- gof_values(f, values, offsets);
+        $if (m != n) { gof_invalid(f, "the numbers of names and values differ, near"); }
+        $var: int64 i <- 0;
+        $while (i < n) {
+            $var: ptr x <- rd(values, i * 8) as ptr;
+            $if (t != 0) { x <- gof_as(f, x, t, rd(offsets, i * 8)); }
+            $if (rd(x, 0) == GT_NONE) { gof_fail_at(f, rd(offsets, i * 8), TE_INVALID, "a call without a result used as a value"); }
+            $if (n > 1) { x <- gof_detach(f, x); }
+            wr(temps, i * 8, gof_temp(f, x));
+            wr(types, i * 8, gof_default_type(rd(x, 0)));
+            i <- i + 1;
+        }
+    }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr name <- names + i * 24;
+        $var: int64 of <- t;
+        $if (initial) { of <- rd(types, i * 8); }
+        $if (!name_is(rd(name, 0) as ptr, rd(name, 8), "_")) {
+            $var: int64 v <- gof_declare_local(f, rd(name, 0) as ptr, rd(name, 8), rd(name, 16), of, 0 - 1);
+            $if (initial) { gof_write_local(f, v, rd(temps, i * 8)); } $else { gof_zero_local(f, v); }
+        }
+        i <- i + 1;
+    }
+}
+$fn: gof_var(ptr f) -> void {
+    $if (!gof_eat(f, "(")) { gof_var_line(f); $ret; }
+    $while (!gof_eat(f, ")")) {
+        gof_var_line(f);
+        $if (!gof_eat(f, ";")) { gof_expect(f, ")"); $break; }
+    }
+}
+
+# ---- blocks and control ----
+$fn: gof_list_ends(ptr f) -> bool { $ret gof_is(f, "}") || gof_word(f, "case") || gof_word(f, "default") || gof_kind(f) == GK_END; }
+$fn: gof_statements(ptr f) -> bool {
+    $var: bool terminating <- false;
+    $while (!gof_list_ends(f)) {
+        $if (gof_eat(f, ";")) { $continue; }
+        terminating <- gof_statement(f);
+        $if (!gof_is(f, "}")) { gof_expect(f, ";"); }
+    }
+    $ret terminating;
+}
+$fn: gof_block(ptr f) -> bool {
+    gof_enter(f);
+    gof_expect(f, "{");
+    gof_open_scope(f);
+    $var: bool terminating <- gof_statements(f);
+    gof_close_scope(f);
+    gof_expect(f, "}");
+    gof_leave(f);
+    $ret terminating;
+}
+$fn: gof_condition(ptr f) -> int64 {
+    $var: int64 off <- gof_offset(f);
+    $var: ptr c <- gof_expression(f);
+    $if (rd(c, 0) != GT_BOOL) { gof_fail_at(f, off, TE_INVALID, "a condition that is not a truth value"); }
+    $ret gof_temp(f, c);
+}
+$fn: gof_if(ptr f) -> bool {
+    gof_enter(f);
+    gof_open_scope(f);
+    $if (gof_look(f, 1) >= 0) {
+        $if (!gof_is(f, ";")) { gof_simple(f); }
+        gof_expect(f, ";");
+    }
+    $var: int64 other <- em_label(f);
+    $var: int64 done <- em_label(f);
+    em_branch(f, VO_BRZ, gof_condition(f), other);
+    $var: bool first <- gof_block(f);
+    em_jump(f, done);
+    em_place(f, other);
+    $var: bool second <- false;
+    $if (gof_eat_word(f, "else")) {
+        $if (gof_eat_word(f, "if")) { second <- gof_if(f); }
+        $else { second <- gof_block(f); }
+    }
+    em_jump(f, done);
+    em_place(f, done);
+    gof_close_scope(f);
+    gof_leave(f);
+    $ret first && second;
+}
+# a record of the innermost statement that `break` leaves (16 bytes): 0 label, 8 whether used
+$fn: gof_breakable(ptr f) -> ptr {
+    $var: ptr r <- arena_alloc(gof_cx(f), 16);
+    wr(r, 0, em_label(f)); wr(r, 8, 0);
+    $ret r;
+}
+# the body of a loop, with its break and continue targets
+$fn: gof_loop_body(ptr f, ptr leave, int64 again) -> void {
+    $var: int64 outer <- rd(f, GF_BREAK);
+    $var: int64 loop_before <- rd(f, GF_LOOP);
+    wr(f, GF_BREAK, leave as int64);
+    wr(f, GF_LOOP, again + 1);
+    gof_block(f);
+    wr(f, GF_BREAK, outer);
+    wr(f, GF_LOOP, loop_before);
+}
+# `for k, v := range x` over an integer or an array, `for range x`
+$fn: gof_range(ptr f, int64 range_at) -> bool {
+    $var: ptr names <- arena_alloc(gof_cx(f), 48);
+    $var: int64 n <- 0;
+    $if (range_at > 0) {
+        $loop {
+            $if (n >= 2) { gof_invalid(f, "more than two range variables, near"); }
+            $var: ptr name <- names + n * 24;
+            wr(name, 16, gof_identifier(f, name));
+            $if (gof_reserved(rd(name, 0) as ptr, rd(name, 8))) { trl_report(gof_tl(f), rd(name, 16), TE_UNSUPPORTED, "a declaration that hides a predeclared name:", rd(name, 0) as ptr, rd(name, 8)); }
+            n <- n + 1;
+            $if (!gof_eat(f, ",")) { $break; }
+        }
+        $if (!gof_eat(f, ":=")) { gof_refuse(f, "a range clause that does not declare its variables, near"); }
+    }
+    $if (!gof_eat_word(f, "range")) { gof_syntax(f, "`range` is expected, near"); }
+    $var: int64 off <- gof_offset(f);
+    $var: bool plain <- gof_kind(f) == GK_NAME && gof_is_at(f, 1, "{");
+    $var: ptr x <- gof_expression(f);
+    $var: int64 xt <- rd(x, 0);
+    $var: int64 kt <- GT_INT;
+    $var: int64 bound <- 0;
+    $var: int64 elem <- 0;
+    $var: int64 copy <- 0;
+    $if (xt >= GT_ARRAYS) {
+        $if (n < 2 && !plain) { gof_fail_at(f, off, TE_UNSUPPORTED, "a range over the indexes of an array that is not a variable"); }
+        elem <- rd(gof_array(f, xt), 0);
+        bound <- em_const(f, T_I64, rd(gof_array(f, xt), 8));
+        # the loop ranges over the array as it was when the loop began
+        copy <- gof_region(f, xt);
+        gof_copy(f, xt, gof_region_address(f, xt, copy), rd(x, 16));
+    } $else {
+        $if (!gof_is_integer(xt)) { gof_fail_at(f, off, TE_UNSUPPORTED, "a range over a value that is neither an integer nor an array"); }
+        $if (n > 1) { gof_fail_at(f, off, TE_INVALID, "a second range variable over an integer"); }
+        kt <- gof_default_type(xt);
+        bound <- gof_temp(f, x);
+    }
+    $var: int64 m <- gof_mach(kt);
+    $var: int64 counter <- em_slot(f, m);
+    $var: int64 limit <- em_slot(f, m);
+    em_store_slot(f, m, limit, bound);
+    em_store_slot(f, m, counter, em_const(f, m, 0));
+    $var: int64 key <- 0 - 1;
+    $var: int64 value <- 0 - 1;
+    $if (n > 0 && !name_is(rd(names, 0) as ptr, rd(names, 8), "_")) { key <- gof_declare_local(f, rd(names, 0) as ptr, rd(names, 8), rd(names, 16), kt, 0 - 1); }
+    $if (n > 1 && !name_is(rd(names, 24) as ptr, rd(names, 32), "_")) { value <- gof_declare_local(f, rd(names, 24) as ptr, rd(names, 32), rd(names, 40), elem, 0 - 1); }
+    $var: ptr leave <- gof_breakable(f);
+    $var: int64 head <- em_label(f);
+    $var: int64 again <- em_label(f);
+    $var: int64 body <- em_label(f);
+    em_jump(f, head);
+    em_place(f, head);
+    $var: int64 now <- em_load_slot(f, m, counter);
+    $var: int64 end <- em_load_slot(f, m, limit);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_LT, m, now, end), rd(leave, 0));
+    $if (key >= 0) { gof_write_local(f, key, em_load_slot(f, m, counter)); }
+    $if (value >= 0) {
+        $var: int64 base <- gof_region_address(f, xt, copy);
+        $var: int64 size <- em_const(f, T_I64, gof_size(f, elem));
+        $var: int64 at_byte <- em_def(f, VO_MUL, T_I64, em_load_slot(f, m, counter), size, 0);
+        $var: ptr item <- gof_load(f, elem, em_offset(f, base, at_byte));
+        gof_write_local(f, value, rd(item, 16));
+    }
+    em_jump(f, body);
+    em_place(f, again);
+    $var: int64 one <- em_const(f, m, 1);
+    em_store_slot(f, m, counter, em_def(f, VO_ADD, m, em_load_slot(f, m, counter), one, 0));
+    em_jump(f, head);
+    em_place(f, body);
+    gof_loop_body(f, leave, again);
+    em_jump(f, again);
+    em_place(f, rd(leave, 0));
+    $ret false;
+}
+$fn: gof_for(ptr f) -> bool {
+    gof_enter(f);
+    gof_open_scope(f);
+    $var: int64 range_at <- gof_look(f, 2);
+    $var: bool terminating <- false;
+    $if (range_at >= 0) { terminating <- gof_range(f, range_at); }
+    $else {
+        $var: bool clauses <- gof_look(f, 1) >= 0;
+        $if (clauses) {
+            $if (!gof_is(f, ";")) { gof_simple(f); }
+            gof_expect(f, ";");
+        }
+        $var: ptr leave <- gof_breakable(f);
+        $var: int64 head <- em_label(f);
+        $var: int64 again <- em_label(f);
+        $var: int64 body <- em_label(f);
+        em_jump(f, head);
+        em_place(f, head);
+        $var: bool tested <- false;
+        $if (clauses) {
+            $if (!gof_is(f, ";")) { em_branch(f, VO_BRZ, gof_condition(f), rd(leave, 0)); tested <- true; }
+            gof_expect(f, ";");
+        } $else $if (!gof_is(f, "{")) {
+            em_branch(f, VO_BRZ, gof_condition(f), rd(leave, 0));
+            tested <- true;
+        }
+        em_jump(f, body);
+        em_place(f, again);
+        $if (clauses && !gof_is(f, "{")) {
+            $if (gof_look(f, 0) >= 0 && gof_is_at(f, gof_look(f, 0), ":=")) { gof_invalid(f, "a declaration after the condition of a loop:"); }
+            gof_simple(f);
+        }
+        em_jump(f, head);
+        em_place(f, body);
+        gof_loop_body(f, leave, again);
+        em_jump(f, again);
+        em_place(f, rd(leave, 0));
+        terminating <- !tested && rd(leave, 8) == 0;
+        # nothing arrives behind a loop that never ends
+        $if (terminating) { em_emit(f, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE); gof_new_block(f); }
+    }
+    gof_close_scope(f);
+    gof_leave(f);
+    $ret terminating;
+}
+$fn: gof_switch(ptr f) -> bool {
+    gof_enter(f);
+    gof_open_scope(f);
+    $if (gof_look(f, 1) >= 0) {
+        $if (!gof_is(f, ";")) { gof_simple(f); }
+        gof_expect(f, ";");
+    }
+    $var: ptr tag <- 0 as ptr;
+    $if (!gof_is(f, "{")) {
+        $var: int64 off <- gof_offset(f);
+        tag <- gof_expression(f);
+        $if (rd(tag, 0) == GT_NONE) { gof_fail_at(f, off, TE_INVALID, "a call without a result used as a value"); }
+        $if (rd(tag, 0) >= GT_ARRAYS) { gof_fail_at(f, off, TE_UNSUPPORTED, "a switch over an array"); }
+        $if (rd(tag, 8) == 1) { tag <- gof_checked(f, off, gof_default_type(rd(tag, 0)), rd(tag, 16)); }
+    }
+    gof_expect(f, "{");
+    $var: ptr leave <- gof_breakable(f);
+    $var: int64 outer <- rd(f, GF_BREAK);
+    wr(f, GF_BREAK, leave as int64);
+    $var: ptr seen <- arena_alloc(gof_cx(f), GO_MAX_CASES * 8);
+    $var: int64 nseen <- 0;
+    $var: int64 pending <- em_label(f);
+    $var: int64 otherwise <- 0 - 1;
+    $var: bool terminating <- true;
+    em_jump(f, pending);
+    $while (!gof_eat(f, "}")) {
+        $if (gof_eat(f, ";")) { $continue; }
+        $if (gof_eat_word(f, "case")) {
+            $var: int64 body <- em_label(f);
+            em_place(f, pending);
+            $loop {
+                $var: int64 off <- gof_offset(f);
+                $var: ptr c <- gof_expression(f);
+                $if (tag as int64 != 0) {
+                    $if (rd(c, 8) == 1) {
+                        c <- gof_as(f, c, rd(tag, 0), off);
+                        $var: int64 i <- 0;
+                        $while (i < nseen) { $if (rd(seen, i * 8) == rd(c, 16)) { gof_fail_at(f, off, TE_INVALID, "a case value that appears twice"); } i <- i + 1; }
+                        $if (nseen >= GO_MAX_CASES) { gof_fail_at(f, off, TE_COUNT, "more than 512 constant cases"); }
+                        wr(seen, nseen * 8, rd(c, 16));
+                        nseen <- nseen + 1;
+                    }
+                    c <- gof_binary(f, off, "==", 2, tag, c);
+                }
+                $if (rd(c, 0) != GT_BOOL) { gof_fail_at(f, off, TE_INVALID, "a case that is not a truth value"); }
+                em_branch(f, VO_BRNZ, gof_temp(f, c), body);
+                $if (!gof_eat(f, ",")) { $break; }
+            }
+            pending <- em_label(f);
+            em_jump(f, pending);
+            gof_expect(f, ":");
+            em_place(f, body);
+        } $else $if (gof_word(f, "default")) {
+            $if (otherwise >= 0) { gof_invalid(f, "a second default:"); }
+            gof_advance(f);
+            gof_expect(f, ":");
+            otherwise <- em_label(f);
+            em_place(f, otherwise);
+        } $else {
+            gof_syntax(f, "`case`, `default` or `}` is expected, near");
+        }
+        gof_open_scope(f);
+        $if (!gof_statements(f)) { terminating <- false; }
+        gof_close_scope(f);
+        em_jump(f, rd(leave, 0));
+    }
+    em_place(f, pending);
+    $if (otherwise >= 0) { em_jump(f, otherwise); } $else { em_jump(f, rd(leave, 0)); }
+    em_place(f, rd(leave, 0));
+    wr(f, GF_BREAK, outer);
+    terminating <- terminating && otherwise >= 0 && rd(leave, 8) == 0;
+    $if (terminating) { em_emit(f, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE); gof_new_block(f); }
+    gof_close_scope(f);
+    gof_leave(f);
+    $ret terminating;
+}
+$fn: gof_return(ptr f) -> void {
+    $var: int64 t <- rd(f, GF_RESULT);
+    $var: bool bare <- gof_is(f, ";") || gof_is(f, "}");
+    $if (t == GT_NONE) {
+        $if (!bare) { gof_invalid(f, "a result in a function that has none, near"); }
+        em_emit(f, VO_RET, T_VOID, 0, 0, 0);
+    } $else {
+        $if (bare) { gof_invalid(f, "a return without the result, near"); }
+        $var: int64 off <- gof_offset(f);
+        $var: ptr x <- gof_as(f, gof_expression(f), t, off);
+        $if (gof_is(f, ",")) { gof_invalid(f, "more results than the function has, near"); }
+        em_emit(f, VO_RET, gof_mach(t), gof_temp(f, x), 0, 0);
+    }
+    gof_new_block(f);
+}
+$fn: gof_statement(ptr f) -> bool {
+    $if (gof_is(f, "{")) { $ret gof_block(f); }
+    $if (gof_eat_word(f, "if")) { $ret gof_if(f); }
+    $if (gof_eat_word(f, "for")) { $ret gof_for(f); }
+    $if (gof_eat_word(f, "switch")) { $ret gof_switch(f); }
+    $if (gof_eat_word(f, "var")) { gof_var(f); $ret false; }
+    $if (gof_eat_word(f, "return")) { gof_return(f); $ret true; }
+    $if (gof_word(f, "break")) {
+        $var: ptr leave <- rd(f, GF_BREAK) as ptr;
+        $if (leave as int64 == 0) { gof_invalid(f, "a break outside a loop or switch:"); }
+        gof_advance(f);
+        $if (gof_kind(f) == GK_NAME) { gof_refuse(f, "a label:"); }
+        wr(leave, 8, 1);
+        em_jump(f, rd(leave, 0));
+        gof_new_block(f);
+        $ret false;
+    }
+    $if (gof_word(f, "continue")) {
+        $if (rd(f, GF_LOOP) == 0) { gof_invalid(f, "a continue outside a loop:"); }
+        gof_advance(f);
+        $if (gof_kind(f) == GK_NAME) { gof_refuse(f, "a label:"); }
+        em_jump(f, rd(f, GF_LOOP) - 1);
+        gof_new_block(f);
+        $ret false;
+    }
+    $if (gof_word(f, "go") || gof_word(f, "defer") || gof_word(f, "select") || gof_word(f, "goto") || gof_word(f, "fallthrough") || gof_word(f, "type") || gof_word(f, "const")) {
+        gof_refuse(f, "this statement is not lowered:");
+    }
+    $if (gof_kind(f) == GK_NAME && gof_is_at(f, 1, ":")) { gof_refuse(f, "a label:"); }
+    $ret gof_simple(f);
+}

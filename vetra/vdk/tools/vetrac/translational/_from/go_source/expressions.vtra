@@ -1,0 +1,551 @@
+# ============================================================================
+# Go source: expressions. They are read, type checked and lowered in one pass, operands from left to right. Constant expressions are
+# computed here; a result outside the signed 64 bit range is refused. Division tests the divisor, a variable shift count tests its sign and
+# its size, and every index tests its bounds: each failure ends the program as an unrecovered panic does.
+# ============================================================================
+$const: int64 GO_MOST <- 0x7FFFFFFFFFFFFFFF;
+
+$fn: gof_enter(ptr f) -> void { wr(f, GF_DEPTH, rd(f, GF_DEPTH) + 1); $if (rd(f, GF_DEPTH) > GO_MAX_NESTING) { gof_fail(f, TE_COUNT, "nesting deeper than 200, near"); } }
+$fn: gof_leave(ptr f) -> void { wr(f, GF_DEPTH, rd(f, GF_DEPTH) - 1); }
+
+$fn: gof_find_constant(ptr f, ptr name, int64 len) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < rd(f, GF_NCONSTS)) {
+        $var: ptr r <- (rd(f, GF_CONSTS) + i * 32) as ptr;
+        $if (rd(r, 8) == len && mem_eq(rd(r, 0) as ptr, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: gof_function_record(ptr f, int64 i) -> ptr { $ret (rd(f, GF_FNS) + i * GN_REC) as ptr; }
+$fn: gof_find_function(ptr f, ptr name, int64 len) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < rd(f, GF_NFNS)) {
+        $var: ptr r <- gof_function_record(f, i);
+        $if (rd(r, 8) == len && mem_eq(rd(r, 0) as ptr, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# the predeclared names: a declaration that hides one of them is refused
+$fn: gof_reserved(ptr p, int64 n) -> bool {
+    $ret gof_predeclared(p, n) != 0 || name_is(p, n, "true") || name_is(p, n, "false") || name_is(p, n, "len") || name_is(p, n, "panic")
+        || name_is(p, n, "nil") || name_is(p, n, "iota") || name_is(p, n, "os") || name_is(p, n, "append") || name_is(p, n, "cap")
+        || name_is(p, n, "new") || name_is(p, n, "make") || name_is(p, n, "print") || name_is(p, n, "println") || name_is(p, n, "copy");
+}
+
+# ---- types ----
+# whether a type starts at the cursor
+$fn: gof_type_here(ptr f) -> bool { $ret gof_is(f, "[") || (gof_kind(f) == GK_NAME && gof_predeclared(gof_text(f), gof_length(f)) != 0); }
+$fn: gof_array_length(ptr f) -> int64 {
+    $var: int64 off <- gof_offset(f);
+    $var: ptr x <- gof_expression(f);
+    $if (rd(x, 8) != 1 || !gof_is_integer(rd(x, 0)) || rd(x, 16) < 0) { gof_fail_at(f, off, TE_INVALID, "an array length that is not a constant of at least zero"); }
+    $ret rd(x, 16);
+}
+$fn: gof_type(ptr f) -> int64 {
+    gof_enter(f);
+    $var: int64 t <- 0;
+    $if (gof_eat(f, "[")) {
+        $if (gof_is(f, "]")) { gof_refuse(f, "a slice type, near"); }
+        $var: int64 len <- gof_array_length(f);
+        gof_expect(f, "]");
+        $var: int64 elem <- gof_type(f);
+        t <- gof_array_type(f, elem, len);
+    } $else {
+        $if (gof_kind(f) == GK_NAME) { t <- gof_predeclared(gof_text(f), gof_length(f)); }
+        $if (t == 0) { gof_refuse(f, "a type that is not lowered (integers, bool and arrays of these are), namely"); }
+        gof_advance(f);
+    }
+    gof_leave(f);
+    $ret t;
+}
+
+# ---- constant arithmetic over signed 64 bit numbers ----
+$fn: gof_too_large(ptr f, int64 off) -> void { gof_fail_at(f, off, TE_UNSUPPORTED, "a constant outside the range of a signed 64 bit integer"); }
+$fn: gof_add(ptr f, int64 off, int64 a, int64 b) -> int64 {
+    $if (b > 0) { $if (a > GO_MOST - b) { gof_too_large(f, off); } }
+    $else { $if (a < (0 - GO_MOST - 1) - b) { gof_too_large(f, off); } }
+    $ret a + b;
+}
+$fn: gof_subtract(ptr f, int64 off, int64 a, int64 b) -> int64 {
+    $if (b < 0) { $if (a > GO_MOST + b) { gof_too_large(f, off); } }
+    $else { $if (a < (0 - GO_MOST - 1) + b) { gof_too_large(f, off); } }
+    $ret a - b;
+}
+$fn: gof_multiply(ptr f, int64 off, int64 a, int64 b) -> int64 {
+    $if (a == 0 || b == 0) { $ret 0; }
+    $if (a == 1) { $ret b; }
+    $if (b == 1) { $ret a; }
+    $if (a < 0 - GO_MOST || b < 0 - GO_MOST) { gof_too_large(f, off); }
+    $var: int64 x <- a;
+    $var: int64 y <- b;
+    $if (x < 0) { x <- 0 - x; }
+    $if (y < 0) { y <- 0 - y; }
+    $if (y > GO_MOST // x) { gof_too_large(f, off); }
+    $ret a * b;
+}
+$fn: gof_shift_constant(ptr f, int64 off, bool left, int64 a, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $if (left) {
+        $if (a == 0) { $ret 0; }
+        $if (n > 63) { gof_too_large(f, off); }
+        $while (i < n) { a <- gof_multiply(f, off, a, 2); i <- i + 1; }
+        $ret a;
+    }
+    $var: bool negative <- a < 0;
+    $if (negative) { a <- 0 - 1 - a; }
+    $if (n > 63) { n <- 63; }
+    $while (i < n) { a <- a // 2; i <- i + 1; }
+    $if (negative) { $ret 0 - 1 - a; }
+    $ret a;
+}
+# the bits of all ones of a type, as the constant of that type
+$fn: gof_ones(int64 t) -> int64 {
+    $if (gof_signed(t) || gof_bits(t) == 64) { $ret 0 - 1; }
+    $ret GO_MOST >&s (63 - gof_bits(t));
+}
+# a typed constant result must be a value of its type
+$fn: gof_checked(ptr f, int64 off, int64 t, int64 v) -> ptr {
+    $if (!gof_fits(t, v)) { gof_fail_at(f, off, TE_INVALID, "a constant that its type cannot represent"); }
+    $ret gof_constant(f, t, v);
+}
+
+# ---- operators ----
+# precedence of the binary operator at the cursor, 0 when there is none
+$fn: gof_precedence(ptr f) -> int64 {
+    $if (gof_kind(f) != GK_OPERATOR) { $ret 0; }
+    $var: ptr p <- gof_text(f);
+    $var: int64 n <- gof_length(f);
+    $if (name_is(p, n, "||")) { $ret 1; }
+    $if (name_is(p, n, "&&")) { $ret 2; }
+    $if (name_is(p, n, "==") || name_is(p, n, "!=") || name_is(p, n, "<") || name_is(p, n, "<=") || name_is(p, n, ">") || name_is(p, n, ">=")) { $ret 3; }
+    $if (name_is(p, n, "+") || name_is(p, n, "-") || name_is(p, n, "|") || name_is(p, n, "^")) { $ret 4; }
+    $if (name_is(p, n, "*") || name_is(p, n, "/") || name_is(p, n, "%") || name_is(p, n, "<<") || name_is(p, n, ">>") || name_is(p, n, "&") || name_is(p, n, "&^")) { $ret 5; }
+    $ret 0;
+}
+# the comparison operation, 0 for any other operator
+$fn: gof_comparison(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "==")) { $ret VO_EQ; } $if (name_is(p, n, "!=")) { $ret VO_NE; } $if (name_is(p, n, "<")) { $ret VO_LT; }
+    $if (name_is(p, n, "<=")) { $ret VO_LE; } $if (name_is(p, n, ">")) { $ret VO_GT; } $if (name_is(p, n, ">=")) { $ret VO_GE; }
+    $ret 0;
+}
+# division and remainder of two values of type t
+$fn: gof_divide(ptr f, int64 t, bool remainder, ptr x, ptr y) -> int64 {
+    $var: int64 m <- gof_mach(t);
+    $var: int64 a <- gof_temp(f, x);
+    $var: int64 b <- gof_temp(f, y);
+    $var: int64 op <- VO_DIV;
+    $var: int64 mode <- 0;
+    $if (remainder) { op <- VO_REM; $if (gof_signed(t)) { mode <- REM_TRUNC; } }
+    $if (rd(y, 8) == 0) {
+        $var: int64 zero <- em_const(f, m, 0);
+        gof_require(f, em_cmp(f, VO_NE, m, b, zero), "panic: runtime error: integer divide by zero\n");
+    }
+    $if (!gof_signed(t) || (rd(y, 8) == 1 && rd(y, 16) != 0 - 1)) { $ret em_def(f, op, m, a, b, mode); }
+    # a divisor of minus one negates (the smallest value stays) and leaves no remainder
+    $var: int64 s <- em_slot(f, m);
+    $var: int64 plain <- em_label(f);
+    $var: int64 done <- em_label(f);
+    $var: int64 minus <- em_const(f, m, 0 - 1);
+    em_branch(f, VO_BRNZ, em_cmp(f, VO_NE, m, b, minus), plain);
+    $if (remainder) { em_store_slot(f, m, s, em_const(f, m, 0)); }
+    $else { $var: int64 zero2 <- em_const(f, m, 0); em_store_slot(f, m, s, em_def(f, VO_SUB, m, zero2, a, 0)); }
+    em_jump(f, done);
+    em_place(f, plain);
+    em_store_slot(f, m, s, em_def(f, op, m, a, b, mode));
+    em_jump(f, done);
+    em_place(f, done);
+    $ret em_load_slot(f, m, s);
+}
+# x << y or x >> y
+$fn: gof_shift(ptr f, int64 off, bool left, ptr x, ptr y) -> ptr {
+    $var: int64 t <- rd(x, 0);
+    $var: int64 ct <- rd(y, 0);
+    $if (!gof_is_integer(t) || !gof_is_integer(ct)) { gof_fail_at(f, off, TE_INVALID, "a shift of operands that are not integers"); }
+    $if (rd(y, 8) == 1 && rd(y, 16) < 0) { gof_fail_at(f, off, TE_INVALID, "a negative shift count"); }
+    $if (rd(x, 8) == 1 && rd(y, 8) == 1) {
+        $var: int64 v <- gof_shift_constant(f, off, left, rd(x, 16), rd(y, 16));
+        $ret gof_checked(f, off, t, v);
+    }
+    $if (gof_untyped(t)) { gof_fail_at(f, off, TE_UNSUPPORTED, "an untyped constant shifted by a variable (write the type of the constant)"); }
+    $var: int64 m <- gof_mach(t);
+    $var: int64 bits <- gof_bits(t);
+    $var: int64 a <- gof_temp(f, x);
+    $var: int64 op <- VO_SHL;
+    $if (!left) { op <- VO_SHR; }
+    $var: bool fill <- !left && gof_signed(t);
+    $if (rd(y, 8) == 1) {
+        $var: int64 n <- rd(y, 16);
+        $if (n >= bits) { $if (!fill) { $ret gof_computed(f, t, em_const(f, m, 0)); } n <- bits - 1; }
+        $var: int64 by <- em_const(f, m, n);
+        $ret gof_computed(f, t, em_def(f, op, m, a, by, 0));
+    }
+    $var: int64 w <- em_cast(f, T_I64, gof_mach(ct), gof_temp(f, y));
+    $if (gof_signed(ct)) {
+        $var: int64 zero <- em_const(f, T_I64, 0);
+        gof_require(f, em_cmp(f, VO_GE, T_I64, w, zero), "panic: runtime error: negative shift amount\n");
+    }
+    $var: int64 unsigned_count <- em_cast(f, T_U64, T_I64, w);
+    $var: int64 low <- em_cast(f, m, T_I64, w);
+    $var: int64 top <- em_const(f, m, bits - 1);
+    $var: int64 width <- em_const(f, T_U64, bits);
+    $var: int64 count <- em_choose(f, m, em_cmp(f, VO_LT, T_U64, unsigned_count, width), low, top);
+    $var: int64 shifted <- em_def(f, op, m, a, count, 0);
+    $if (fill) { $ret gof_computed(f, t, shifted); }
+    $var: int64 none <- em_const(f, m, 0);
+    $var: int64 again <- em_const(f, T_U64, bits);
+    $ret gof_computed(f, t, em_choose(f, m, em_cmp(f, VO_LT, T_U64, unsigned_count, again), shifted, none));
+}
+# an arithmetic, bit or comparison operator over x and y; p and n are its text
+$fn: gof_binary(ptr f, int64 off, ptr p, int64 n, ptr x, ptr y) -> ptr {
+    $if (name_is(p, n, "<<") || name_is(p, n, ">>")) { $ret gof_shift(f, off, name_is(p, n, "<<"), x, y); }
+    $var: int64 xt <- rd(x, 0);
+    $var: int64 yt <- rd(y, 0);
+    $if (xt == GT_NONE || yt == GT_NONE) { gof_fail_at(f, off, TE_INVALID, "a call without a result used as a value"); }
+    $var: int64 t <- xt;
+    $if (xt != yt) {
+        $if (gof_untyped(xt) && gof_untyped(yt)) { t <- GT_CHARACTER; }
+        $else $if (gof_untyped(xt) && rd(x, 8) == 1) { x <- gof_as(f, x, yt, off); t <- yt; }
+        $else $if (gof_untyped(yt) && rd(y, 8) == 1) { y <- gof_as(f, y, xt, off); }
+        $else { gof_fail_at(f, off, TE_INVALID, "mismatched types"); }
+    }
+    $var: bool both <- rd(x, 8) == 1 && rd(y, 8) == 1;
+    $var: int64 cmp <- gof_comparison(p, n);
+    $if (cmp != 0) {
+        $if (t >= GT_ARRAYS) { gof_fail_at(f, off, TE_UNSUPPORTED, "a comparison of arrays"); }
+        $if (t == GT_BOOL && cmp != VO_EQ && cmp != VO_NE) { gof_fail_at(f, off, TE_INVALID, "an ordering of truth values"); }
+        $if (both) {
+            $var: int64 a <- rd(x, 16);
+            $var: int64 b <- rd(y, 16);
+            $var: bool r <- a == b;
+            $if (cmp == VO_NE) { r <- a != b; } $if (cmp == VO_LT) { r <- a < b; } $if (cmp == VO_LE) { r <- a <= b; }
+            $if (cmp == VO_GT) { r <- a > b; } $if (cmp == VO_GE) { r <- a >= b; }
+            $ret gof_constant(f, GT_BOOL, r as int64);
+        }
+        $var: int64 a <- gof_temp(f, x);
+        $var: int64 b <- gof_temp(f, y);
+        $var: int64 m <- gof_mach(t);
+        $if (t == GT_BOOL) { a <- em_cast(f, T_U8, T_BOOL, a); b <- em_cast(f, T_U8, T_BOOL, b); m <- T_U8; }
+        $ret gof_computed(f, GT_BOOL, em_cmp(f, cmp, m, a, b));
+    }
+    $if (!gof_is_integer(t)) { gof_fail_at(f, off, TE_INVALID, "an operator that this type does not have"); }
+    $var: bool division <- name_is(p, n, "/") || name_is(p, n, "%");
+    $if (division && rd(y, 8) == 1 && rd(y, 16) == 0) { gof_fail_at(f, off, TE_INVALID, "division by the constant zero"); }
+    $if (both) {
+        $var: int64 a <- rd(x, 16);
+        $var: int64 b <- rd(y, 16);
+        $var: int64 v <- 0;
+        $if (name_is(p, n, "+")) { v <- gof_add(f, off, a, b); }
+        $else $if (name_is(p, n, "-")) { v <- gof_subtract(f, off, a, b); }
+        $else $if (name_is(p, n, "*")) { v <- gof_multiply(f, off, a, b); }
+        $else $if (division) {
+            $if (b == 0 - 1) { $if (name_is(p, n, "/")) { v <- gof_subtract(f, off, 0, a); } }
+            $else { $var: int64 q <- a // b; $if (name_is(p, n, "/")) { v <- q; } $else { v <- a - q * b; } }
+        }
+        $else $if (name_is(p, n, "&")) { v <- a & b; }
+        $else $if (name_is(p, n, "|")) { v <- a | b; }
+        $else $if (name_is(p, n, "^")) { v <- a ^ b; }
+        $else { v <- a & (0 - 1 - b); }
+        $ret gof_checked(f, off, t, v);
+    }
+    $var: int64 m <- gof_mach(t);
+    $if (division) { $ret gof_computed(f, t, gof_divide(f, t, name_is(p, n, "%"), x, y)); }
+    $var: int64 a <- gof_temp(f, x);
+    $var: int64 b <- gof_temp(f, y);
+    $var: int64 op <- VO_ADD;
+    $if (name_is(p, n, "-")) { op <- VO_SUB; }
+    $else $if (name_is(p, n, "*")) { op <- VO_MUL; }
+    $else $if (name_is(p, n, "&")) { op <- VO_AND; }
+    $else $if (name_is(p, n, "|")) { op <- VO_OR; }
+    $else $if (name_is(p, n, "^")) { op <- VO_XOR; }
+    $else $if (name_is(p, n, "&^")) { op <- VO_AND; $var: int64 ones <- em_const(f, m, gof_ones(t)); b <- em_def(f, VO_XOR, m, b, ones, 0); }
+    $ret gof_computed(f, t, em_def(f, op, m, a, b, 0));
+}
+# `&&` and `||`: the right operand is evaluated only when the left one does not decide
+$fn: gof_logical(ptr f, int64 off, bool and_form, ptr x, int64 level) -> ptr {
+    $if (rd(x, 0) != GT_BOOL) { gof_fail_at(f, off, TE_INVALID, "an operand that is not a truth value"); }
+    $if (rd(f, GF_BODY) == 0) {
+        $var: ptr y <- gof_climb(f, level + 1);
+        $if (rd(y, 0) != GT_BOOL || rd(y, 8) != 1 || rd(x, 8) != 1) { gof_fail_at(f, off, TE_INVALID, "a constant expression is expected"); }
+        $if (and_form) { $ret gof_constant(f, GT_BOOL, rd(x, 16) * rd(y, 16)); }
+        $ret gof_constant(f, GT_BOOL, rd(x, 16) | rd(y, 16));
+    }
+    $var: int64 s <- em_slot(f, T_BOOL);
+    $var: int64 decided <- em_label(f);
+    $var: int64 done <- em_label(f);
+    $var: int64 jump <- VO_BRZ;
+    $if (!and_form) { jump <- VO_BRNZ; }
+    em_branch(f, jump, gof_temp(f, x), decided);
+    $var: ptr y <- gof_climb(f, level + 1);
+    $if (rd(y, 0) != GT_BOOL) { gof_fail_at(f, off, TE_INVALID, "an operand that is not a truth value"); }
+    em_store_slot(f, T_BOOL, s, gof_temp(f, y));
+    em_jump(f, done);
+    em_place(f, decided);
+    em_store_slot(f, T_BOOL, s, em_const(f, T_BOOL, (!and_form) as int64));
+    em_jump(f, done);
+    em_place(f, done);
+    $var: ptr r <- gof_computed(f, GT_BOOL, em_load_slot(f, T_BOOL, s));
+    # both operands constant: the result is a constant (the code above is then unused)
+    $if (rd(x, 8) == 1 && rd(y, 8) == 1) {
+        $if (and_form) { $ret gof_constant(f, GT_BOOL, rd(x, 16) * rd(y, 16)); }
+        $ret gof_constant(f, GT_BOOL, rd(x, 16) | rd(y, 16));
+    }
+    $ret r;
+}
+$fn: gof_climb(ptr f, int64 least) -> ptr {
+    gof_enter(f);
+    $var: ptr x <- gof_unary(f);
+    $loop {
+        $var: int64 level <- gof_precedence(f);
+        $if (level == 0 || level < least) { $break; }
+        $var: ptr p <- gof_text(f);
+        $var: int64 n <- gof_length(f);
+        $var: int64 off <- gof_offset(f);
+        gof_advance(f);
+        $if (level <= 2) { x <- gof_logical(f, off, level == 2, x, level); }
+        $else { $var: ptr y <- gof_climb(f, level + 1); x <- gof_binary(f, off, p, n, x, y); }
+    }
+    gof_leave(f);
+    $ret x;
+}
+$fn: gof_expression(ptr f) -> ptr { $ret gof_climb(f, 1); }
+$fn: gof_unary(ptr f) -> ptr {
+    gof_enter(f);
+    $var: int64 off <- gof_offset(f);
+    $var: ptr r <- 0 as ptr;
+    $if (gof_eat(f, "!")) {
+        $var: ptr x <- gof_unary(f);
+        $if (rd(x, 0) != GT_BOOL) { gof_fail_at(f, off, TE_INVALID, "a negation of a value that is not a truth value"); }
+        $if (rd(x, 8) == 1) { r <- gof_constant(f, GT_BOOL, 1 - rd(x, 16)); } $else { r <- gof_computed(f, GT_BOOL, em_not(f, rd(x, 16))); }
+    } $else $if (gof_is(f, "-") || gof_is(f, "+") || gof_is(f, "^")) {
+        $var: bool minus <- gof_is(f, "-");
+        $var: bool flip <- gof_is(f, "^");
+        gof_advance(f);
+        $var: ptr x <- gof_unary(f);
+        $var: int64 t <- rd(x, 0);
+        $if (!gof_is_integer(t)) { gof_fail_at(f, off, TE_INVALID, "an operator that needs an integer"); }
+        $if (!minus && !flip) { r <- x; }
+        $else $if (rd(x, 8) == 1) {
+            $var: int64 v <- 0;
+            $if (minus) { v <- gof_subtract(f, off, 0, rd(x, 16)); }
+            $else $if (gof_signed(t)) { v <- 0 - 1 - rd(x, 16); }
+            $else $if (gof_bits(t) < 64) { v <- rd(x, 16) ^ gof_ones(t); }
+            $else { gof_too_large(f, off); }
+            r <- gof_checked(f, off, t, v);
+        } $else {
+            $var: int64 m <- gof_mach(t);
+            $if (minus) { $var: int64 zero <- em_const(f, m, 0); r <- gof_computed(f, t, em_def(f, VO_SUB, m, zero, rd(x, 16), 0)); }
+            $else { $var: int64 ones <- em_const(f, m, gof_ones(t)); r <- gof_computed(f, t, em_def(f, VO_XOR, m, rd(x, 16), ones, 0)); }
+        }
+    } $else $if (gof_is(f, "*") || gof_is(f, "&") || gof_is(f, "<-")) {
+        gof_refuse(f, "pointers and channels are not lowered, namely");
+    } $else {
+        r <- gof_postfix(f);
+    }
+    gof_leave(f);
+    $ret r;
+}
+
+# ---- operands ----
+# the address of element `index` of the array at base; returns the element type through the array type
+$fn: gof_element(ptr f, int64 off, int64 at, int64 base, ptr index) -> int64 {
+    $var: ptr a <- gof_array(f, at);
+    $var: int64 len <- rd(a, 8);
+    $var: int64 each <- gof_size(f, rd(a, 0));
+    $var: int64 it <- rd(index, 0);
+    $if (!gof_is_integer(it)) { gof_fail_at(f, off, TE_INVALID, "an index that is not an integer"); }
+    $if (rd(index, 8) == 1) {
+        $if (rd(index, 16) < 0 || rd(index, 16) >= len) { gof_fail_at(f, off, TE_INVALID, "a constant index out of range"); }
+        $var: int64 at_byte <- em_const(f, T_I64, rd(index, 16) * each);
+        $ret em_offset(f, base, at_byte);
+    }
+    $var: int64 w <- em_cast(f, T_I64, gof_mach(it), rd(index, 16));
+    $var: int64 u <- em_cast(f, T_U64, T_I64, w);
+    $var: int64 limit <- em_const(f, T_U64, len);
+    gof_require(f, em_cmp(f, VO_LT, T_U64, u, limit), "panic: runtime error: index out of range\n");
+    $var: int64 size <- em_const(f, T_I64, each);
+    $ret em_offset(f, base, em_def(f, VO_MUL, T_I64, w, size, 0));
+}
+$fn: gof_load(ptr f, int64 t, int64 address) -> ptr {
+    $if (t >= GT_ARRAYS) { $ret gof_computed(f, t, address); }
+    $if (t == GT_BOOL) { $ret gof_computed(f, t, em_low_bit(f, T_U8, em_def(f, VO_LOAD, T_U8, address, 0, 0))); }
+    $ret gof_computed(f, t, em_def(f, VO_LOAD, gof_mach(t), address, 0, 0));
+}
+$fn: gof_store(ptr f, int64 t, int64 address, int64 v) -> void {
+    $if (t >= GT_ARRAYS) { gof_copy(f, t, address, v); }
+    $else $if (t == GT_BOOL) { em_emit(f, VO_STORE, T_U8, address, em_cast(f, T_U8, T_BOOL, v), 0); }
+    $else { em_emit(f, VO_STORE, gof_mach(t), address, v, 0); }
+}
+# the elements of a composite literal of the array type t (the cursor is at `{`), written into a new object; returns its address
+$fn: gof_literal(ptr f, int64 t) -> int64 {
+    gof_enter(f);
+    $if (rd(f, GF_BODY) == 0) { gof_refuse(f, "an array outside a function, near"); }
+    $var: int64 elem <- rd(gof_array(f, t), 0);
+    $var: int64 len <- rd(gof_array(f, t), 8);
+    $var: int64 each <- gof_size(f, elem);
+    $var: int64 region <- gof_region(f, t);
+    $if (gof_size(f, t) > 0) { em_emit(f, VO_MEMZERO, 0, gof_region_address(f, t, region), 0, gof_size(f, t)); }
+    gof_expect(f, "{");
+    $var: int64 i <- 0;
+    $while (!gof_eat(f, "}")) {
+        $var: int64 off <- gof_offset(f);
+        $if (i >= len) { gof_invalid(f, "more elements than the array has, near"); }
+        $var: ptr x <- 0 as ptr;
+        $if (gof_is(f, "{")) {
+            $if (elem < GT_ARRAYS) { gof_invalid(f, "braces around an element that is not an array, near"); }
+            x <- gof_computed(f, elem, gof_literal(f, elem));
+        } $else {
+            x <- gof_as(f, gof_expression(f), elem, off);
+        }
+        $if (gof_is(f, ":")) { gof_refuse(f, "a keyed element, near"); }
+        $var: int64 v <- gof_temp(f, x);
+        $var: int64 at_byte <- em_const(f, T_I64, i * each);
+        gof_store(f, elem, em_offset(f, gof_region_address(f, t, region), at_byte), v);
+        i <- i + 1;
+        $if (!gof_eat(f, ",")) { gof_expect(f, "}"); $break; }
+    }
+    gof_leave(f);
+    $ret gof_region_address(f, t, region);
+}
+# `[N]T{...}` and `[...]T{...}`
+$fn: gof_array_literal(ptr f) -> ptr {
+    $if (gof_is_at(f, 1, "...")) {
+        gof_advance(f); gof_advance(f); gof_expect(f, "]");
+        $var: int64 elem <- gof_type(f);
+        # the length is the number of elements: count the commas of the literal
+        $if (!gof_is(f, "{")) { gof_syntax(f, "a composite literal is expected, near"); }
+        $var: int64 depth <- 0;
+        $var: int64 k <- 0;
+        $var: int64 count <- 0;
+        $var: bool filled <- false;
+        $loop {
+            $var: ptr t <- gof_ahead(f, k);
+            $if (rd(t, 0) == GK_END) { gof_syntax(f, "an unfinished composite literal, near"); }
+            $if (gof_is_at(f, k, "{") || gof_is_at(f, k, "(") || gof_is_at(f, k, "[")) { $if (depth == 1) { filled <- true; } depth <- depth + 1; }
+            $else $if (gof_is_at(f, k, "}") || gof_is_at(f, k, ")") || gof_is_at(f, k, "]")) { depth <- depth - 1; $if (depth == 0) { $break; } }
+            $else $if (depth == 1 && gof_is_at(f, k, ",")) { count <- count + 1; filled <- false; }
+            $else $if (depth == 1) { filled <- true; }
+            k <- k + 1;
+        }
+        $if (filled) { count <- count + 1; }
+        $var: int64 t <- gof_array_type(f, elem, count);
+        $ret gof_computed(f, t, gof_literal(f, t));
+    }
+    $var: int64 t <- gof_type(f);
+    $if (!gof_is(f, "{")) { gof_refuse(f, "a conversion to an array type, near"); }
+    $ret gof_computed(f, t, gof_literal(f, t));
+}
+# T(x): between integer types
+$fn: gof_conversion(ptr f, int64 t) -> ptr {
+    $var: int64 off <- gof_offset(f);
+    gof_expect(f, "(");
+    $var: ptr x <- gof_expression(f);
+    gof_eat(f, ",");
+    gof_expect(f, ")");
+    $var: int64 from <- rd(x, 0);
+    $if (t == GT_BOOL && from == GT_BOOL) { $if (rd(x, 8) == 1) { $ret gof_constant(f, t, rd(x, 16)); } $ret x; }
+    $if (!gof_is_integer(t) || !gof_is_integer(from)) { gof_fail_at(f, off, TE_UNSUPPORTED, "a conversion between these types"); }
+    $if (rd(x, 8) == 1) { $ret gof_checked(f, off, t, rd(x, 16)); }
+    $ret gof_computed(f, t, em_cast(f, gof_mach(t), gof_mach(from), rd(x, 16)));
+}
+# a call of a function of the file; the cursor is at `(`. The result has type GT_NONE when the function has none.
+$fn: gof_call(ptr f, int64 index, int64 off) -> ptr {
+    $if (rd(f, GF_BODY) == 0) { gof_refuse(f, "a call outside a function, near"); }
+    $var: ptr r <- gof_function_record(f, index);
+    $var: int64 np <- rd(r, 24);
+    $var: ptr params <- rd(r, 32) as ptr;
+    $var: ptr values <- arena_alloc(gof_cx(f), MAX_PARAMS * 8);
+    gof_expect(f, "(");
+    $var: int64 k <- 0;
+    $while (!gof_eat(f, ")")) {
+        $if (k >= np) { gof_fail_at(f, off, TE_INVALID, "too many arguments"); }
+        $var: int64 at <- gof_offset(f);
+        $var: ptr x <- gof_as(f, gof_expression(f), rd(params, k * 32 + 24), at);
+        wr(values, k * 8, gof_temp(f, x));
+        k <- k + 1;
+        $if (!gof_eat(f, ",")) { gof_expect(f, ")"); $break; }
+    }
+    $if (k != np) { gof_fail_at(f, off, TE_INVALID, "too few arguments"); }
+    k <- 0;
+    $while (k < np) { em_emit(f, VO_ARG, gof_mach(rd(params, k * 32 + 24)), rd(values, k * 8), 0, k); k <- k + 1; }
+    $var: int64 rt <- rd(r, 40);
+    $var: int64 result <- em_def(f, VO_CALL, gof_mach(rt), 0, np, rd(r, 16));
+    $ret gof_computed(f, rt, result);
+}
+# len(a) of an array variable: a constant, the variable is not evaluated
+$fn: gof_len(ptr f, int64 off) -> ptr {
+    gof_expect(f, "(");
+    $var: ptr name <- arena_alloc(gof_cx(f), 16);
+    gof_identifier(f, name);
+    $var: int64 i <- gof_find_local(f, rd(name, 0) as ptr, rd(name, 8));
+    $if (i < 0 || rd(gof_local(f, i), 16) < GT_ARRAYS || !gof_is(f, ")")) { gof_fail_at(f, off, TE_UNSUPPORTED, "len of anything but an array variable"); }
+    gof_advance(f);
+    wr(gof_local(f, i), 32, 1);
+    $ret gof_constant(f, GT_INT, rd(gof_array(f, rd(gof_local(f, i), 16)), 8));
+}
+$fn: gof_named(ptr f) -> ptr {
+    $var: ptr name <- arena_alloc(gof_cx(f), 16);
+    $var: int64 off <- gof_identifier(f, name);
+    $var: ptr p <- rd(name, 0) as ptr;
+    $var: int64 n <- rd(name, 8);
+    $var: int64 i <- gof_find_local(f, p, n);
+    $if (i >= 0) {
+        $if (rd(f, GF_BODY) == 0) { gof_fail_at(f, off, TE_INVALID, "a variable in a constant expression"); }
+        $ret gof_read_local(f, i);
+    }
+    i <- gof_find_constant(f, p, n);
+    $if (i >= 0) { $var: ptr r <- (rd(f, GF_CONSTS) + i * 32) as ptr; $ret gof_constant(f, rd(r, 16), rd(r, 24)); }
+    i <- gof_find_function(f, p, n);
+    $if (i >= 0) {
+        $if (!gof_is(f, "(")) { gof_fail_at(f, off, TE_UNSUPPORTED, "a function used as a value"); }
+        $ret gof_call(f, i, off);
+    }
+    $if (name_is(p, n, "true")) { $ret gof_constant(f, GT_BOOL, 1); }
+    $if (name_is(p, n, "false")) { $ret gof_constant(f, GT_BOOL, 0); }
+    $if (name_is(p, n, "len") && gof_is(f, "(")) { $ret gof_len(f, off); }
+    $var: int64 t <- gof_predeclared(p, n);
+    $if (t != 0 && gof_is(f, "(")) { $ret gof_conversion(f, t); }
+    trl_report(gof_tl(f), off, TE_UNSUPPORTED, "a name that is not declared before this use, or that this front end does not know:", p, n);
+    $ret 0 as ptr;
+}
+$fn: gof_operand(ptr f) -> ptr {
+    $var: int64 k <- gof_kind(f);
+    $if (k == GK_NUMBER || k == GK_RUNE) {
+        $var: int64 v <- rd(gof_ahead(f, 0), 24);
+        gof_advance(f);
+        $if (k == GK_RUNE) { $ret gof_constant(f, GT_CHARACTER, v); }
+        $ret gof_constant(f, GT_NUMBER, v);
+    }
+    $if (k == GK_TEXT) { gof_refuse(f, "a string value, namely"); }
+    $if (gof_eat(f, "(")) {
+        $var: ptr x <- gof_expression(f);
+        gof_expect(f, ")");
+        $ret x;
+    }
+    $if (gof_is(f, "[")) { $ret gof_array_literal(f); }
+    $if (gof_word(f, "func")) { gof_refuse(f, "a function literal, near"); }
+    $if (k != GK_NAME) { gof_syntax(f, "an expression is expected, near"); }
+    $ret gof_named(f);
+}
+$fn: gof_postfix(ptr f) -> ptr {
+    $var: ptr x <- gof_operand(f);
+    $loop {
+        $var: int64 off <- gof_offset(f);
+        $if (gof_eat(f, "[")) {
+            $var: int64 t <- rd(x, 0);
+            $if (t < GT_ARRAYS) { gof_fail_at(f, off, TE_UNSUPPORTED, "an index of a value that is not an array"); }
+            $var: ptr index <- gof_expression(f);
+            $if (gof_is(f, ":")) { gof_refuse(f, "a slice expression, near"); }
+            gof_expect(f, "]");
+            x <- gof_load(f, rd(gof_array(f, t), 0), gof_element(f, off, t, rd(x, 16), index));
+        } $else $if (gof_is(f, ".")) {
+            gof_refuse(f, "a selector, near");
+        } $else $if (gof_is(f, "(")) {
+            gof_refuse(f, "a call of a value, near");
+        } $else {
+            $break;
+        }
+    }
+    $ret x;
+}

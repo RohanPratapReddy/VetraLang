@@ -1,0 +1,216 @@
+# ============================================================================
+# Go source: types, values, constants and variables. A type is a number: a predeclared one, or GT_ARRAYS plus the index of an array type
+# (one number for each element type and length). A value is a record (24 bytes): 0 type, 8 whether constant, 16 the constant or the
+# temporary; an array value is the address of the object that holds it. Constants are signed 64 bit numbers: a constant that does not fit is
+# refused (the language allows more). `int` and `uint` are 64 bits and are types of their own.
+# ============================================================================
+$const: int64 GT_NONE <- 0;
+$const: int64 GT_INT <- 1;
+$const: int64 GT_INT8 <- 2;
+$const: int64 GT_INT16 <- 3;
+$const: int64 GT_INT32 <- 4;
+$const: int64 GT_INT64 <- 5;
+$const: int64 GT_UINT <- 6;
+$const: int64 GT_UINT8 <- 7;
+$const: int64 GT_UINT16 <- 8;
+$const: int64 GT_UINT32 <- 9;
+$const: int64 GT_UINT64 <- 10;
+$const: int64 GT_BOOL <- 11;
+# untyped integer and rune constants
+$const: int64 GT_NUMBER <- 12;
+$const: int64 GT_CHARACTER <- 13;
+$const: int64 GT_ARRAYS <- 100;
+$const: int64 GO_MAX_ARRAY_TYPES <- 512;
+$const: int64 GO_MAX_OBJECT <- 262144;
+$const: int64 GO_MAX_LOCALS <- 4096;
+# local record (56 bytes): 0 name, 8 length, 16 type, 24 slot (array: first slot of the region), 32 used, 40 offset, 48 scope depth
+$const: int64 GL_REC <- 56;
+
+$fn: gof_cx(ptr f) -> ptr { $ret em_cx(f); }
+$fn: gof_value(ptr f, int64 t, int64 constant, int64 v) -> ptr {
+    $var: ptr x <- arena_alloc(gof_cx(f), 24);
+    wr(x, 0, t); wr(x, 8, constant); wr(x, 16, v);
+    $ret x;
+}
+$fn: gof_constant(ptr f, int64 t, int64 v) -> ptr { $ret gof_value(f, t, 1, v); }
+$fn: gof_computed(ptr f, int64 t, int64 temp) -> ptr { $ret gof_value(f, t, 0, temp); }
+$fn: gof_is_integer(int64 t) -> bool { $ret (t >= GT_INT && t <= GT_UINT64) || t == GT_NUMBER || t == GT_CHARACTER; }
+$fn: gof_untyped(int64 t) -> bool { $ret t == GT_NUMBER || t == GT_CHARACTER; }
+$fn: gof_signed(int64 t) -> bool { $ret (t >= GT_INT && t <= GT_INT64) || gof_untyped(t); }
+$fn: gof_bits(int64 t) -> int64 {
+    $if (t == GT_INT8 || t == GT_UINT8) { $ret 8; }
+    $if (t == GT_INT16 || t == GT_UINT16) { $ret 16; }
+    $if (t == GT_INT32 || t == GT_UINT32 || t == GT_CHARACTER) { $ret 32; }
+    $ret 64;
+}
+$fn: gof_default_type(int64 t) -> int64 { $if (t == GT_NUMBER) { $ret GT_INT; } $if (t == GT_CHARACTER) { $ret GT_INT32; } $ret t; }
+# the machine type of a value; an array is held as an address
+$fn: gof_mach(int64 t) -> int64 {
+    $if (t == GT_NONE) { $ret T_VOID; }
+    $if (t >= GT_ARRAYS) { $ret T_PTR; }
+    $if (t == GT_BOOL) { $ret T_BOOL; }
+    $if (t == GT_INT8) { $ret T_I8; } $if (t == GT_INT16) { $ret T_I16; } $if (t == GT_INT32 || t == GT_CHARACTER) { $ret T_I32; }
+    $if (t == GT_UINT8) { $ret T_U8; } $if (t == GT_UINT16) { $ret T_U16; } $if (t == GT_UINT32) { $ret T_U32; }
+    $if (t == GT_UINT || t == GT_UINT64) { $ret T_U64; }
+    $ret T_I64;
+}
+$fn: gof_array(ptr f, int64 t) -> ptr { $ret (rd(f, GF_ARRAYS) + (t - GT_ARRAYS) * 24) as ptr; }
+$fn: gof_size(ptr f, int64 t) -> int64 {
+    $if (t >= GT_ARRAYS) { $ret rd(gof_array(f, t), 16); }
+    $if (t == GT_BOOL) { $ret 1; }
+    $ret gof_bits(t) // 8;
+}
+$fn: gof_array_type(ptr f, int64 elem, int64 len) -> int64 {
+    $var: int64 n <- rd(f, GF_NARRAYS);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- gof_array(f, GT_ARRAYS + i);
+        $if (rd(r, 0) == elem && rd(r, 8) == len) { $ret GT_ARRAYS + i; }
+        i <- i + 1;
+    }
+    $if (n >= GO_MAX_ARRAY_TYPES) { gof_fail(f, TE_COUNT, "too many array types, near"); }
+    $var: int64 each <- gof_size(f, elem);
+    $if (len > GO_MAX_OBJECT || (each > 0 && len > GO_MAX_OBJECT // each)) { gof_fail(f, TE_COUNT, "an array above 262144 bytes, near"); }
+    wr(f, GF_NARRAYS, n + 1);
+    $var: ptr r <- gof_array(f, GT_ARRAYS + n);
+    wr(r, 0, elem); wr(r, 8, len); wr(r, 16, len * each);
+    $ret GT_ARRAYS + n;
+}
+# the number of a predeclared type name, 0 for any other name
+$fn: gof_predeclared(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "int")) { $ret GT_INT; } $if (name_is(p, n, "int8")) { $ret GT_INT8; } $if (name_is(p, n, "int16")) { $ret GT_INT16; }
+    $if (name_is(p, n, "int32") || name_is(p, n, "rune")) { $ret GT_INT32; } $if (name_is(p, n, "int64")) { $ret GT_INT64; }
+    $if (name_is(p, n, "uint")) { $ret GT_UINT; } $if (name_is(p, n, "uint8") || name_is(p, n, "byte")) { $ret GT_UINT8; }
+    $if (name_is(p, n, "uint16")) { $ret GT_UINT16; } $if (name_is(p, n, "uint32")) { $ret GT_UINT32; } $if (name_is(p, n, "uint64")) { $ret GT_UINT64; }
+    $if (name_is(p, n, "bool")) { $ret GT_BOOL; }
+    $ret 0;
+}
+# whether the constant v is a value of the type
+$fn: gof_fits(int64 t, int64 v) -> bool {
+    $if (gof_untyped(t) || t == GT_BOOL) { $ret true; }
+    $var: int64 bits <- gof_bits(t);
+    $if (gof_signed(t)) {
+        $if (bits == 64) { $ret true; }
+        $var: int64 most <- 0x7FFFFFFFFFFFFFFF >&s (64 - bits);
+        $ret v >= 0 - most - 1 && v <= most;
+    }
+    $if (v < 0) { $ret false; }
+    $ret bits == 64 || v <= (0x7FFFFFFFFFFFFFFF >&s (63 - bits));
+}
+# the value x as a value of type t, where the language assigns it without a conversion
+$fn: gof_as(ptr f, ptr x, int64 t, int64 off) -> ptr {
+    $var: int64 from <- rd(x, 0);
+    $if (from == t) { $ret x; }
+    $if (rd(x, 8) == 1 && gof_untyped(from) && t < GT_ARRAYS && t != GT_BOOL && t != GT_NONE) {
+        $if (!gof_fits(t, rd(x, 16))) { gof_fail_at(f, off, TE_INVALID, "a constant that its type cannot represent"); }
+        $ret gof_constant(f, t, rd(x, 16));
+    }
+    $if (from == GT_NONE) { gof_fail_at(f, off, TE_INVALID, "a call without a result used as a value"); }
+    gof_fail_at(f, off, TE_INVALID, "mismatched types");
+    $ret x;
+}
+# the temporary that holds the value (an untyped constant takes its default type)
+$fn: gof_temp(ptr f, ptr x) -> int64 {
+    $if (rd(x, 0) == GT_NONE) { gof_invalid(f, "a call without a result used as a value, near"); }
+    $if (rd(x, 8) == 0) { $ret rd(x, 16); }
+    $if (rd(f, GF_BODY) == 0) { gof_invalid(f, "code outside a function, near"); }
+    $var: int64 t <- gof_default_type(rd(x, 0));
+    $if (!gof_fits(t, rd(x, 16))) { gof_invalid(f, "a constant that its type cannot represent, near"); }
+    $if (t == GT_BOOL) { $ret em_const(f, T_BOOL, rd(x, 16)); }
+    $ret em_const(f, gof_mach(t), rd(x, 16));
+}
+
+# ---- variables ----
+$fn: gof_local(ptr f, int64 i) -> ptr { $ret (rd(f, GF_LOCALS) + i * GL_REC) as ptr; }
+# the innermost variable of this name, or -1
+$fn: gof_find_local(ptr f, ptr name, int64 len) -> int64 {
+    $var: int64 i <- rd(f, GF_NLOCALS) - 1;
+    $while (i >= 0) {
+        $var: ptr r <- gof_local(f, i);
+        $if (rd(r, 8) == len && mem_eq(rd(r, 0) as ptr, name, len)) { $ret i; }
+        i <- i - 1;
+    }
+    $ret 0 - 1;
+}
+$fn: gof_words(ptr f, int64 t) -> int64 {
+    $var: int64 words <- (gof_size(f, t) + 15) // 16 * 2;
+    $if (words < 2) { words <- 2; }
+    $ret words;
+}
+$fn: gof_region(ptr f, int64 t) -> int64 {
+    $var: int64 first <- vir_new_region(gof_cx(f), gof_words(f, t));
+    $if (first < 0) { gof_fail(f, TE_COUNT, "the function needs too many stack slots, near"); }
+    $ret first;
+}
+$fn: gof_region_address(ptr f, int64 t, int64 first) -> int64 { $ret em_def(f, VO_LEASLOT, T_PTR, 0, gof_words(f, t), first); }
+$fn: gof_copy(ptr f, int64 t, int64 to, int64 from) -> void { $if (gof_size(f, t) > 0) { em_emit(f, VO_MEMCPY, 0, to, from, gof_size(f, t)); } }
+# a variable in the current scope; slot is a parameter slot, or -1 for a new one
+$fn: gof_declare_local(ptr f, ptr name, int64 len, int64 off, int64 t, int64 slot) -> int64 {
+    $var: int64 n <- rd(f, GF_NLOCALS);
+    $if (n >= GO_MAX_LOCALS) { gof_fail_at(f, off, TE_COUNT, "more variables than a function may have"); }
+    $var: int64 before <- gof_find_local(f, name, len);
+    $if (before >= 0 && rd(gof_local(f, before), 48) == rd(f, GF_SCOPE)) { trl_report(gof_tl(f), off, TE_INVALID, "a name declared twice in one scope:", name, len); }
+    $if (slot < 0) { $if (t >= GT_ARRAYS) { slot <- gof_region(f, t); } $else { slot <- em_slot(f, gof_mach(t)); } }
+    $var: ptr r <- gof_local(f, n);
+    wr(r, 0, name as int64); wr(r, 8, len); wr(r, 16, t); wr(r, 24, slot); wr(r, 32, 0); wr(r, 40, off); wr(r, 48, rd(f, GF_SCOPE));
+    wr(f, GF_NLOCALS, n + 1);
+    $ret n;
+}
+$fn: gof_read_local(ptr f, int64 i) -> ptr {
+    $var: ptr r <- gof_local(f, i);
+    $var: int64 t <- rd(r, 16);
+    wr(r, 32, 1);
+    $if (t >= GT_ARRAYS) { $ret gof_computed(f, t, gof_region_address(f, t, rd(r, 24))); }
+    $ret gof_computed(f, t, em_load_slot(f, gof_mach(t), rd(r, 24)));
+}
+# writes temporary v (an array: the address of the source) into the variable
+$fn: gof_write_local(ptr f, int64 i, int64 v) -> void {
+    $var: ptr r <- gof_local(f, i);
+    $var: int64 t <- rd(r, 16);
+    $if (t >= GT_ARRAYS) { gof_copy(f, t, gof_region_address(f, t, rd(r, 24)), v); }
+    $else { em_store_slot(f, gof_mach(t), rd(r, 24), v); }
+}
+# gives the variable the zero value of its type
+$fn: gof_zero_local(ptr f, int64 i) -> void {
+    $var: ptr r <- gof_local(f, i);
+    $var: int64 t <- rd(r, 16);
+    $if (t >= GT_ARRAYS) { $if (gof_size(f, t) > 0) { em_emit(f, VO_MEMZERO, 0, gof_region_address(f, t, rd(r, 24)), 0, gof_size(f, t)); } $ret; }
+    em_store_slot(f, gof_mach(t), rd(r, 24), em_const(f, gof_mach(t), 0));
+}
+$fn: gof_open_scope(ptr f) -> void { wr(f, GF_SCOPE, rd(f, GF_SCOPE) + 1); }
+# leaving a scope: a variable that was never read makes the program invalid
+$fn: gof_close_scope(ptr f) -> void {
+    $while (rd(f, GF_NLOCALS) > 0 && rd(gof_local(f, rd(f, GF_NLOCALS) - 1), 48) == rd(f, GF_SCOPE)) {
+        $var: ptr r <- gof_local(f, rd(f, GF_NLOCALS) - 1);
+        $if (rd(r, 32) == 0) { trl_report(gof_tl(f), rd(r, 40), TE_INVALID, "a variable that is declared and not used:", rd(r, 0) as ptr, rd(r, 8)); }
+        wr(f, GF_NLOCALS, rd(f, GF_NLOCALS) - 1);
+    }
+    wr(f, GF_SCOPE, rd(f, GF_SCOPE) - 1);
+}
+
+# ---- run time failures ----
+# the program ends as a Go program ends when nothing recovers a panic: a message on standard error and status 2. Only the start of the
+# message is that of the language's runtime (no index values, no goroutine trace). A new block follows, which is never entered.
+$fn: gof_end_process(ptr f, int64 status) -> void {
+    jv_syscall(f, 231, status, em_const(f, T_I64, 0), em_const(f, T_I64, 0));
+    em_emit(f, VO_TRAP, 0, 0, 0, TRAP_UNREACHABLE);
+    em_place(f, em_label(f));
+}
+$fn: gof_panic(ptr f, ptr line) -> void {
+    $var: int64 n <- str_len(line);
+    $var: int64 at <- str_pool_add(gof_cx(f), line, n);
+    $var: int64 text <- em_cast(f, T_I64, T_PTR, em_def(f, VO_STRADDR, T_PTR, 0, 0, at));
+    jv_syscall(f, 1, em_const(f, T_I64, 2), text, em_const(f, T_I64, n));
+    gof_end_process(f, em_const(f, T_I64, 2));
+}
+# panics unless the condition holds; the condition is the temporary made last
+$fn: gof_require(ptr f, int64 holds, ptr line) -> void {
+    $var: int64 fine <- em_label(f);
+    $var: int64 failed <- em_label(f);
+    em_branch(f, VO_BRZ, holds, failed);
+    em_jump(f, fine);
+    em_place(f, failed);
+    gof_panic(f, line);
+    em_jump(f, fine);
+    em_place(f, fine);
+}

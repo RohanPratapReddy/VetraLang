@@ -1,0 +1,278 @@
+# ============================================================================
+# Go source (base subset): the front end state, the diagnostics and the tokens. A semicolon is inserted at the end of a line after an
+# identifier, a literal, `break`, `continue`, `fallthrough`, `return`, `++`, `--`, `)`, `]` or `}`, as the language says.
+# ============================================================================
+# state: 0 tokens, 8 token count, 16 cursor, 24 function names, 32 function records, 40 constant names, 48 constant records, 56 locals,
+# 64 local count, 72 scope depth, 80 result type, 88 innermost breakable, 96 innermost loop, 104 function count, 112 compiler context,
+# 120 constant count, 128 translation block, 136 offset of the import of os (0: none), 144 whether os is used, 152 nesting depth,
+# 160 array type records, 168 array type count, 176 whether a function body is being lowered
+$const: int64 GF_TOKS <- 0;
+$const: int64 GF_NTOKS <- 8;
+$const: int64 GF_POS <- 16;
+$const: int64 GF_FNAMES <- 24;
+$const: int64 GF_FNS <- 32;
+$const: int64 GF_CNAMES <- 40;
+$const: int64 GF_CONSTS <- 48;
+$const: int64 GF_LOCALS <- 56;
+$const: int64 GF_NLOCALS <- 64;
+$const: int64 GF_SCOPE <- 72;
+$const: int64 GF_RESULT <- 80;
+$const: int64 GF_BREAK <- 88;
+$const: int64 GF_LOOP <- 96;
+$const: int64 GF_NFNS <- 104;
+$const: int64 GF_NCONSTS <- 120;
+$const: int64 GF_OS_IMPORT <- 136;
+$const: int64 GF_OS_USED <- 144;
+$const: int64 GF_DEPTH <- 152;
+$const: int64 GF_ARRAYS <- 160;
+$const: int64 GF_NARRAYS <- 168;
+$const: int64 GF_BODY <- 176;
+$const: int64 GF_SIZE <- 192;
+
+# function record (64 bytes): 0 name, 8 length, 16 function index, 24 parameter count, 32 parameters (name, length, offset, type: 32 bytes
+# each), 40 result type, 48 first token of the body, 56 offset of the name
+$const: int64 GN_REC <- 64;
+$const: int64 GO_MAX_FUNCTIONS <- 512;
+# constant record (32 bytes): 0 name, 8 length, 16 type, 24 value
+$const: int64 GO_MAX_CONSTANTS <- 2048;
+
+$const: int64 GO_MAX_INPUT <- 1048576;
+$const: int64 GO_MAX_TOKENS <- 262144;
+$const: int64 GO_MAX_NESTING <- 200;
+
+# token (32 bytes): 0 kind, 8 offset, 16 length, 24 value
+$const: int64 GK_END <- 0;
+$const: int64 GK_NAME <- 1;
+$const: int64 GK_NUMBER <- 2;
+$const: int64 GK_RUNE <- 3;
+$const: int64 GK_TEXT <- 4;
+$const: int64 GK_OPERATOR <- 5;
+# an inserted semicolon
+$const: int64 GK_BREAK <- 6;
+
+$fn: gof_tl(ptr f) -> ptr { $ret rd(f, EM_TL) as ptr; }
+$fn: gof_source(ptr f) -> ptr { $ret rd(gof_tl(f), TL_SRC) as ptr; }
+$fn: gof_token(ptr f, int64 i) -> ptr { $ret (rd(f, GF_TOKS) + i * 32) as ptr; }
+$fn: gof_ahead(ptr f, int64 k) -> ptr {
+    $var: int64 i <- rd(f, GF_POS) + k;
+    $if (i >= rd(f, GF_NTOKS)) { i <- rd(f, GF_NTOKS) - 1; }
+    $ret gof_token(f, i);
+}
+$fn: gof_kind(ptr f) -> int64 { $ret rd(gof_ahead(f, 0), 0); }
+$fn: gof_offset(ptr f) -> int64 { $ret rd(gof_ahead(f, 0), 8); }
+$fn: gof_text(ptr f) -> ptr { $ret gof_source(f) + gof_offset(f); }
+$fn: gof_length(ptr f) -> int64 { $ret rd(gof_ahead(f, 0), 16); }
+$fn: gof_advance(ptr f) -> void { $if (rd(f, GF_POS) + 1 < rd(f, GF_NTOKS)) { wr(f, GF_POS, rd(f, GF_POS) + 1); } }
+
+# ---- refusals: each names the token at the cursor ----
+$fn: gof_fail_at(ptr f, int64 off, int64 code, ptr msg) -> void { trl_fail(gof_tl(f), off, code, msg); }
+$fn: gof_fail(ptr f, int64 code, ptr msg) -> void {
+    $if (gof_kind(f) == GK_END || gof_kind(f) == GK_BREAK) { trl_fail(gof_tl(f), gof_offset(f), code, msg); }
+    trl_report(gof_tl(f), gof_offset(f), code, msg, gof_text(f), gof_length(f));
+}
+$fn: gof_syntax(ptr f, ptr msg) -> void { gof_fail(f, TE_SYNTAX, msg); }
+# the program is not valid Go
+$fn: gof_invalid(ptr f, ptr msg) -> void { gof_fail(f, TE_INVALID, msg); }
+$fn: gof_refuse(ptr f, ptr msg) -> void { gof_fail(f, TE_UNSUPPORTED, msg); }
+
+# whether token k ahead is this operator or punctuation; ";" also matches an inserted semicolon
+$fn: gof_is_at(ptr f, int64 k, ptr op) -> bool {
+    $var: ptr t <- gof_ahead(f, k);
+    $if (rd(t, 0) == GK_BREAK) { $ret name_is(op, str_len(op), ";"); }
+    $if (rd(t, 0) != GK_OPERATOR) { $ret false; }
+    $ret name_is(gof_source(f) + rd(t, 8), rd(t, 16), op);
+}
+$fn: gof_is(ptr f, ptr op) -> bool { $ret gof_is_at(f, 0, op); }
+$fn: gof_eat(ptr f, ptr op) -> bool { $if (gof_is(f, op)) { gof_advance(f); $ret true; } $ret false; }
+$fn: gof_expect(ptr f, ptr op) -> void {
+    $if (!gof_eat(f, op)) { trl_report(gof_tl(f), gof_offset(f), TE_SYNTAX, "another token is expected, namely", op, str_len(op)); }
+}
+$fn: gof_word_at(ptr f, int64 k, ptr word) -> bool {
+    $var: ptr t <- gof_ahead(f, k);
+    $ret rd(t, 0) == GK_NAME && name_is(gof_source(f) + rd(t, 8), rd(t, 16), word);
+}
+$fn: gof_word(ptr f, ptr word) -> bool { $ret gof_word_at(f, 0, word); }
+$fn: gof_eat_word(ptr f, ptr word) -> bool { $if (gof_word(f, word)) { gof_advance(f); $ret true; } $ret false; }
+$fn: gof_keyword(ptr p, int64 n) -> bool {
+    $ret name_is(p, n, "break") || name_is(p, n, "case") || name_is(p, n, "chan") || name_is(p, n, "const") || name_is(p, n, "continue")
+        || name_is(p, n, "default") || name_is(p, n, "defer") || name_is(p, n, "else") || name_is(p, n, "fallthrough") || name_is(p, n, "for")
+        || name_is(p, n, "func") || name_is(p, n, "go") || name_is(p, n, "goto") || name_is(p, n, "if") || name_is(p, n, "import")
+        || name_is(p, n, "interface") || name_is(p, n, "map") || name_is(p, n, "package") || name_is(p, n, "range") || name_is(p, n, "return")
+        || name_is(p, n, "select") || name_is(p, n, "struct") || name_is(p, n, "switch") || name_is(p, n, "type") || name_is(p, n, "var");
+}
+# an identifier that is not a keyword; the cursor passes it. out receives its text and length; returns its offset
+$fn: gof_identifier(ptr f, ptr out) -> int64 {
+    $if (gof_kind(f) != GK_NAME || gof_keyword(gof_text(f), gof_length(f))) { gof_syntax(f, "a name is expected, near"); }
+    wr(out, 0, gof_text(f) as int64);
+    wr(out, 8, gof_length(f));
+    $var: int64 off <- gof_offset(f);
+    gof_advance(f);
+    $ret off;
+}
+
+# ---- the tokens ----
+$fn: gof_letter(int64 c) -> bool { $ret (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95; }
+$fn: gof_push(ptr f, int64 kind, int64 off, int64 len, int64 value) -> void {
+    $var: int64 n <- rd(f, GF_NTOKS);
+    $if (n + 2 >= GO_MAX_TOKENS) { gof_fail_at(f, off, TE_COUNT, "more tokens than a file may have"); }
+    $var: ptr t <- gof_token(f, n);
+    wr(t, 0, kind); wr(t, 8, off); wr(t, 16, len); wr(t, 24, value);
+    wr(f, GF_NTOKS, n + 1);
+}
+# whether a semicolon follows the last token at the end of its line
+$fn: gof_ends_line(ptr f) -> bool {
+    $var: int64 n <- rd(f, GF_NTOKS);
+    $if (n == 0) { $ret false; }
+    $var: ptr t <- gof_token(f, n - 1);
+    $var: int64 k <- rd(t, 0);
+    $var: ptr p <- gof_source(f) + rd(t, 8);
+    $var: int64 len <- rd(t, 16);
+    $if (k == GK_NUMBER || k == GK_RUNE || k == GK_TEXT) { $ret true; }
+    $if (k == GK_NAME) { $ret !gof_keyword(p, len) || name_is(p, len, "break") || name_is(p, len, "continue") || name_is(p, len, "fallthrough") || name_is(p, len, "return"); }
+    $if (k != GK_OPERATOR) { $ret false; }
+    $ret name_is(p, len, "++") || name_is(p, len, "--") || name_is(p, len, ")") || name_is(p, len, "]") || name_is(p, len, "}");
+}
+$fn: gof_digit(int64 c) -> int64 {
+    $if (trl_isdigit(c)) { $ret c - 48; }
+    $if (c >= 97 && c <= 102) { $ret c - 87; }
+    $if (c >= 65 && c <= 70) { $ret c - 55; }
+    $ret 99;
+}
+# an integer literal at i; returns the position behind it
+$fn: gof_number(ptr f, ptr s, int64 n, int64 i) -> int64 {
+    $var: int64 start <- i;
+    $var: int64 base <- 10;
+    $if (load_u8(s + i) == 48 && i + 1 < n) {
+        $var: int64 c <- load_u8(s + i + 1) as int64;
+        $if (c == 120 || c == 88) { base <- 16; i <- i + 2; }
+        $else $if (c == 98 || c == 66) { base <- 2; i <- i + 2; }
+        $else $if (c == 111 || c == 79) { base <- 8; i <- i + 2; }
+        $else $if (trl_isdigit(c) || c == 95) { base <- 8; i <- i + 1; }
+    }
+    $var: int64 v <- 0;
+    $var: int64 digits <- 0;
+    $var: int64 under <- 0;
+    $while (i < n) {
+        $var: int64 c <- load_u8(s + i) as int64;
+        $if (c == 95) {
+            $if (under == 1) { gof_fail_at(f, start, TE_SYNTAX, "a malformed number"); }
+            under <- 1; i <- i + 1; $continue;
+        }
+        $var: int64 d <- gof_digit(c);
+        $if (d >= base) { $break; }
+        $if (v > (0x7FFFFFFFFFFFFFFF - d) // base) { gof_fail_at(f, start, TE_UNSUPPORTED, "an integer constant above the range of a signed 64 bit integer"); }
+        v <- v * base + d;
+        digits <- digits + 1;
+        under <- 0;
+        i <- i + 1;
+    }
+    $if (digits == 0 && !(base == 8 && load_u8(s + start + 1) != 111 && load_u8(s + start + 1) != 79)) { gof_fail_at(f, start, TE_SYNTAX, "a malformed number"); }
+    $if (under == 1) { gof_fail_at(f, start, TE_SYNTAX, "a malformed number"); }
+    $if (i < n && (gof_letter(load_u8(s + i) as int64) || trl_isdigit(load_u8(s + i) as int64) || (load_u8(s + i) == 46 && i + 1 < n && trl_isdigit(load_u8(s + i + 1) as int64)))) {
+        gof_fail_at(f, start, TE_UNSUPPORTED, "a number that is not an integer literal");
+    }
+    gof_push(f, GK_NUMBER, start, i - start, v);
+    $ret i;
+}
+# a rune literal at i (ASCII characters and the escapes of one byte); returns the position behind it
+$fn: gof_rune(ptr f, ptr s, int64 n, int64 i) -> int64 {
+    $var: int64 start <- i;
+    i <- i + 1;
+    $if (i >= n) { gof_fail_at(f, start, TE_SYNTAX, "an unfinished rune literal"); }
+    $var: int64 v <- load_u8(s + i) as int64;
+    $if (v == 39 || v == 10) { gof_fail_at(f, start, TE_SYNTAX, "a malformed rune literal"); }
+    $if (v >= 128) { gof_fail_at(f, start, TE_UNSUPPORTED, "a rune literal outside ASCII"); }
+    $if (v == 92) {
+        i <- i + 1;
+        $if (i >= n) { gof_fail_at(f, start, TE_SYNTAX, "an unfinished rune literal"); }
+        $var: int64 c <- load_u8(s + i) as int64;
+        $if (c == 110) { v <- 10; } $else $if (c == 116) { v <- 9; } $else $if (c == 114) { v <- 13; } $else $if (c == 97) { v <- 7; }
+        $else $if (c == 98) { v <- 8; } $else $if (c == 102) { v <- 12; } $else $if (c == 118) { v <- 11; } $else $if (c == 92) { v <- 92; }
+        $else $if (c == 39) { v <- 39; } $else { gof_fail_at(f, start, TE_UNSUPPORTED, "a rune escape of this form"); }
+    }
+    i <- i + 1;
+    $if (i >= n || load_u8(s + i) != 39) { gof_fail_at(f, start, TE_SYNTAX, "a malformed rune literal"); }
+    gof_push(f, GK_RUNE, start, i + 1 - start, v);
+    $ret i + 1;
+}
+# the length of the operator at i, longest first; 0 when there is none
+$fn: gof_operator(ptr s, int64 n, int64 i) -> int64 {
+    $var: int64 a <- load_u8(s + i) as int64;
+    $var: int64 b <- 0;
+    $var: int64 c <- 0;
+    $if (i + 1 < n) { b <- load_u8(s + i + 1) as int64; }
+    $if (i + 2 < n) { c <- load_u8(s + i + 2) as int64; }
+    # <<= >>= &^= ...
+    $if ((a == 60 && b == 60 && c == 61) || (a == 62 && b == 62 && c == 61) || (a == 38 && b == 94 && c == 61) || (a == 46 && b == 46 && c == 46)) { $ret 3; }
+    # := == != <= >= += -= *= /= %= &= |= ^=
+    $if (b == 61 && (a == 58 || a == 61 || a == 33 || a == 60 || a == 62 || a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94)) { $ret 2; }
+    # && || ++ -- << >> &^ <-
+    $if ((a == b && (a == 38 || a == 124 || a == 43 || a == 45 || a == 60 || a == 62)) || (a == 38 && b == 94) || (a == 60 && b == 45)) { $ret 2; }
+    $if (a == 43 || a == 45 || a == 42 || a == 47 || a == 37 || a == 38 || a == 124 || a == 94 || a == 60 || a == 62 || a == 61 || a == 33
+        || a == 40 || a == 41 || a == 91 || a == 93 || a == 123 || a == 125 || a == 44 || a == 59 || a == 46 || a == 58 || a == 126) { $ret 1; }
+    $ret 0;
+}
+$fn: gof_lex(ptr f) -> void {
+    $var: ptr tl <- gof_tl(f);
+    $var: ptr cx <- rd(tl, TL_CX) as ptr;
+    wr(f, GF_TOKS, perm_alloc(cx, GO_MAX_TOKENS * 32) as int64);
+    wr(f, GF_NTOKS, 0);
+    $var: ptr s <- gof_source(f);
+    $var: int64 n <- rd(tl, TL_LEN);
+    $var: int64 i <- 0;
+    # a byte order mark at the start is passed over
+    $if (n >= 3 && load_u8(s) == 239 && load_u8(s + 1) == 187 && load_u8(s + 2) == 191) { i <- 3; }
+    $while (i < n) {
+        $var: int64 c <- load_u8(s + i) as int64;
+        $if (c == 10) { $if (gof_ends_line(f)) { gof_push(f, GK_BREAK, i, 0, 0); } i <- i + 1; $continue; }
+        $if (c == 32 || c == 9 || c == 13) { i <- i + 1; $continue; }
+        $if (c == 47 && i + 1 < n && load_u8(s + i + 1) == 47) {
+            # a compiler directive changes the meaning of the program
+            $if (i + 4 < n && mem_eq(s + i + 2, "go:", 3)) { gof_fail_at(f, i, TE_UNSUPPORTED, "a compiler directive"); }
+            $if (i + 8 < n && mem_eq(s + i + 2, " +build", 7)) { gof_fail_at(f, i, TE_UNSUPPORTED, "a build constraint"); }
+            $while (i < n && load_u8(s + i) != 10) { i <- i + 1; }
+            $continue;
+        }
+        $if (c == 47 && i + 1 < n && load_u8(s + i + 1) == 42) {
+            $var: int64 start <- i;
+            $var: bool lines <- false;
+            i <- i + 2;
+            $loop {
+                $if (i + 1 >= n) { gof_fail_at(f, start, TE_SYNTAX, "an unfinished comment"); }
+                $if (load_u8(s + i) == 42 && load_u8(s + i + 1) == 47) { i <- i + 2; $break; }
+                $if (load_u8(s + i) == 10) { lines <- true; }
+                i <- i + 1;
+            }
+            $if (lines && gof_ends_line(f)) { gof_push(f, GK_BREAK, start, 0, 0); }
+            $continue;
+        }
+        $if (gof_letter(c)) {
+            $var: int64 start <- i;
+            $while (i < n && (gof_letter(load_u8(s + i) as int64) || trl_isdigit(load_u8(s + i) as int64))) { i <- i + 1; }
+            gof_push(f, GK_NAME, start, i - start, 0);
+            $continue;
+        }
+        $if (trl_isdigit(c)) { i <- gof_number(f, s, n, i); $continue; }
+        $if (c == 39) { i <- gof_rune(f, s, n, i); $continue; }
+        $if (c == 34) {
+            $var: int64 start <- i;
+            i <- i + 1;
+            $while (i < n && load_u8(s + i) != 34 && load_u8(s + i) != 10) {
+                $if (load_u8(s + i) == 92) { gof_fail_at(f, start, TE_UNSUPPORTED, "a string with an escape"); }
+                i <- i + 1;
+            }
+            $if (i >= n || load_u8(s + i) != 34) { gof_fail_at(f, start, TE_SYNTAX, "an unfinished string"); }
+            i <- i + 1;
+            gof_push(f, GK_TEXT, start, i - start, 0);
+            $continue;
+        }
+        $if (c >= 128) { gof_fail_at(f, i, TE_UNSUPPORTED, "a name or symbol outside ASCII"); }
+        $var: int64 len <- gof_operator(s, n, i);
+        $if (len == 0) { gof_fail_at(f, i, TE_SYNTAX, "a character that starts no token"); }
+        gof_push(f, GK_OPERATOR, i, len, 0);
+        i <- i + len;
+    }
+    $if (gof_ends_line(f)) { gof_push(f, GK_BREAK, n, 0, 0); }
+    gof_push(f, GK_END, n, 0, 0);
+    wr(f, GF_POS, 0);
+}
