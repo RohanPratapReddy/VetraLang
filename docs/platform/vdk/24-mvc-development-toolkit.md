@@ -86,7 +86,7 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | Interrupts | general controller (ARM64 GIC), platform, core and advanced controllers (RISC-V); syndrome and cause reading, vector places, return checks | tested over memory, unproven | `arch/arm64/general_controller`, `exceptions`; `arch/riscv64/platform_controllers`, `traps` | interrupt translation service; message controller |
 | Privilege rings | segments and task state segment (x86_64), SMEP and SMAP | tested encodings, unproven | `arch/x86_64/descriptors`, `protections` | per processor data |
 | Privilege rings | into a program and back, checked return registers | tested checks; transitions unproven | mvc libraries `kernel/privilege`; `arch/x86_64/user_return` | changing exception level below EL1; RISC-V machine mode entry |
-| I/O | register bus, memory mapped registers, port bus (x86_64) | bus tested, ports unproven | `hardware/bus`, `mmio`; `arch/x86_64/port_bus` | barriers per architecture |
+| I/O | register bus, memory mapped registers, port bus (x86_64) | bus tested, ports unproven | `hardware/bus`, `mmio`; `arch/x86_64/port_bus`; `hardware/barriers` (barriers between memory and devices, three targets, disassembly only) | cache maintenance for memory not coherent with a device |
 | I/O | transfer segment lists and rings for devices | tested, unproven | `hardware/transfer` | address translation for devices (IOMMU), cache rules |
 | I/O | byte ring, descriptor table of open files | tested | `kernel/byte_ring`, `files` | readiness of many files, request queues, positions |
 | Index nodes | node types, attributes, links count; second extended index nodes | tested | `filesystem/nodes`, `second_extended` | reference counted node cache helpers |

@@ -1,0 +1,81 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# the toolkit helpers that order accesses shared with a device, run over ordinary memory on the build host (the barrier instructions of
+# other targets are only built): polling a live completion ring of NVM Express, ringing a doorbell and notifying a virtio queue through an
+# imitation; and the bound on the names of a device tree.
+$import: parts/host;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/span;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/hardware/bus;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/hardware/barriers;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/drivers/nvm_express;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/drivers/nvm_express_ring;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/drivers/virtio_queue;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/firmware/device_tree;
+
+@align(16)
+$var: Arr[uint64:4] ring;
+$var: uint64 last_offset;
+$var: uint64 last_value;
+$fn: imitation_read(ptr context, uint64 offset, int64 width) -> uint64 { $ret 0; }
+$fn: imitation_write(ptr context, uint64 offset, int64 width, uint64 value) -> void {
+    $unsafe { last_offset <- offset; last_value <- value; }
+}
+
+$fn: completions() -> void {
+    $var: ExpressQueue q;
+    $var: ExpressCompletion c;
+    express_queue_start(&mut q, 2);
+    express_queue_submitted(&mut q);
+    $var: uint64 at <- 0;
+    $unsafe { at <- &ring[0] as *uint64 as ptr as uint64; }
+    $unsafe { ring[0] <- 0x1234; ring[1] <- 0x0000000900010001; }
+    c.command <- 77;
+    expect(!express_completion_poll(&q, at, &mut c) && c.command == 77, 1);
+    # status 5 with the phase set, command 9, queue 1, head 1
+    $unsafe { ring[1] <- 0x000B000900010001; }
+    expect(express_completion_poll(&q, at, &mut c), 2);
+    expect(c.result == 0x1234 && c.submission_head == 1 && c.submission == 1 && c.command == 9 && c.phase && c.code == 5, 3);
+    expect(!express_completion_poll(&q, at + 8, &mut c) && !express_completion_poll(&q, 0, &mut c), 4);
+    $var: RegisterBus window;
+    bus_start(&mut window, imitation_read, imitation_write, 0 as ptr, 8192);
+    expect(express_ring_doorbell(&mut window, 1, true, 4, 1), 5);
+    $unsafe { expect(last_offset == 0x100C && last_value == 1, 6); }
+    expect(virtqueue_notify(&mut window, 3), 7);
+    $unsafe { expect(last_offset == 0x50 && last_value == 3, 8); }
+    device_write_barrier();
+    device_read_barrier();
+    device_notify_barrier();
+    device_arrival_barrier();
+    device_full_barrier();
+}
+
+$var: Arr[uint8:512] blob;
+$fn: big(uint64 at, uint64 value) -> void {
+    $var: uint64 i <- 0;
+    $while (i < 4) { $unsafe { blob[at + i] <- ((value >&s (24 - 8 * i)) & 255) as uint8; } i += 1; }
+}
+# a tree with one property of the root whose name is length letters
+$fn: tree_with_name(uint64 length) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 512) { $unsafe { blob[i] <- 0; } i += 1; }
+    big(0, TREE_MAGIC); big(4, 400); big(8, 56); big(12, 80); big(16, 40); big(20, 17); big(24, 16); big(32, 300); big(36, 24);
+    big(56, TREE_NODE_BEGINS); big(64, TREE_PROPERTY); big(68, 0); big(72, 0); big(76, TREE_NODE_ENDS);
+    big(80, TREE_ENDS);
+    # the structure is 28 bytes and the names follow it
+    big(36, 28); big(12, 84);
+    i <- 0;
+    $while (i < length) { $unsafe { blob[84 + i] <- 'n' as uint8; } i += 1; }
+    $var: Span s;
+    $var: DeviceTree t;
+    $unsafe { span_start(&mut s, &blob[0] as *uint8 as ptr, 400); }
+    $ret tree_open(&mut s, &mut t);
+}
+
+$fn: main() -> int32 {
+    completions();
+    expect(tree_with_name(31) == TREE_GOOD, 20);
+    expect(tree_with_name(255) == TREE_GOOD, 21);
+    expect(tree_with_name(256) == TREE_BAD, 22);
+    $ret host_wrong;
+}

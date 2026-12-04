@@ -1,0 +1,31 @@
+$lang: 6;
+# mvc toolkit, drivers: the two places where the rings of an NVM Express controller need ordered access: reading a completion out of the
+# live ring, where the phase bit has to be seen before the other fields are read, and ringing a doorbell after commands were written. The
+# layouts and the counting are in nvm_express. For the kernel and firmware profiles, imported by itself. Tested over ordinary memory; no
+# controller has been driven.
+$import: ../hardware/bus;
+$import: ../hardware/barriers;
+$import: nvm_express;
+
+# the completion at the address entry of a live completion ring (a multiple of 16), if its phase is the one the queue expects: false, with
+# c unchanged, while it is not. The other fields are read only after the phase
+$fn: express_completion_poll(&ExpressQueue q, uint64 entry, &mut ExpressCompletion c) -> bool {
+    $if (entry == 0 || (entry & 15) != 0) { $ret false; }
+    $var: uint64 status <- 0;
+    $unsafe { status <- read_volatile((entry + 14) as *uint16) as uint64; }
+    $if (((status & 1) != 0) != q.phase) { $ret false; }
+    device_read_barrier();
+    $var: uint64 result <- 0;
+    $var: uint64 word <- 0;
+    $unsafe {
+        result <- read_volatile(entry as *uint64);
+        word <- read_volatile((entry + 8) as *uint64);
+    }
+    express_completion_fill(result, word, c);
+    $ret true;
+}
+# writes the value to a doorbell register after everything written to the rings before has been made visible
+$fn: express_ring_doorbell(&mut RegisterBus window, uint64 queue, bool completion, uint64 stride, uint64 value) -> bool {
+    device_notify_barrier();
+    $ret bus_write(window, express_doorbell(queue, completion, stride), 4, value);
+}

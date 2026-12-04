@@ -2,10 +2,15 @@ $lang: 6;
 # mvc toolkit, drivers: the split virtqueue of virtio over memory of the caller, from the driver's side: the sizes and places of its three
 # areas, free descriptors, putting a chain of buffers into the available ring and taking finished chains from the used ring. Layouts as in
 # linux/virtio_ring.h; the register offsets of the memory mapped form and the status bits as in linux/virtio_mmio.h and virtio_config.h.
-# What the device writes is not believed: a finished chain has to be one that was given out and not returned yet. Barriers between the
-# writes and the notification, feature negotiation and the device itself are the program's. For little end machines. Tested against an
-# imitation of a device; no device has used such a queue. The memory is shared with a device and so accessed volatile: for the kernel and
-# firmware profiles, imported by itself (not part of the drivers facade).
+# What the device writes is not believed: a finished chain has to be one that was given out and not returned yet. virtqueue_give makes the
+# descriptors and the ring entry visible before the index, virtqueue_take reads the index before what it stands for, and virtqueue_notify
+# rings the memory mapped form after the index (hardware/barriers); a program that rings another way, or reads the used flags to leave a
+# notification out, places device_notify_barrier or device_full_barrier itself. Memory not coherent with the device, feature negotiation and
+# the device itself are the program's. For little end machines. Tested against an imitation of a device; no device has used such a queue.
+# The memory is shared with a device and so accessed volatile: for the kernel and firmware profiles, imported by itself (not part of the
+# drivers facade).
+$import: ../hardware/bus;
+$import: ../hardware/barriers;
 
 $const: uint64 CHAIN_NEXT <- 1;
 $const: uint64 CHAIN_DEVICE_WRITES <- 2;
@@ -104,7 +109,7 @@ $fn: virtqueue_start(&mut VirtQueue q, ptr descriptors, ptr available, ptr used,
     $ret true;
 }
 # puts count buffers into the queue as one chain, those the device reads before those it writes: the number of the chain, which comes back
-# when the device is done, VIRTQUEUE_FULL or VIRTQUEUE_REFUSED. The caller then orders its writes and notifies the device
+# when the device is done, VIRTQUEUE_FULL or VIRTQUEUE_REFUSED. The caller then notifies the device (virtqueue_notify)
 $fn: virtqueue_give(&mut VirtQueue q, *DeviceBuffer buffers, uint64 count) -> int64 {
     $if (q.broken) { $ret VIRTQUEUE_BROKEN; }
     $if (count == 0 || count > q.size) { $ret VIRTQUEUE_REFUSED; }
@@ -147,8 +152,15 @@ $fn: virtqueue_give(&mut VirtQueue q, *DeviceBuffer buffers, uint64 count) -> in
     q.records[head].head <- true;
     virtqueue_set16(q.available + 4 + 2 * (q.next_available & (q.size - 1)), head);
     q.next_available <- (q.next_available + 1) & 0xFFFF;
+    # buffers, descriptors and ring entry are there before the index says so
+    device_write_barrier();
     virtqueue_set16(q.available + 2, q.next_available);
     $ret head as int64;
+}
+# tells a memory mapped device that queue number queue has new chains, after the index has been made visible
+$fn: virtqueue_notify(&mut RegisterBus window, uint32 queue) -> bool {
+    device_notify_barrier();
+    $ret bus_write32(window, VIRTIO_QUEUE_NOTIFY, queue);
 }
 # one finished chain: its number, with the bytes the device wrote in written, and its descriptors free again. VIRTQUEUE_EMPTY, or
 # VIRTQUEUE_BROKEN when the device names a chain that is not out, claims more bytes than the chain takes, or moves its index further than
@@ -159,6 +171,8 @@ $fn: virtqueue_take(&mut VirtQueue q, &mut uint64 written) -> int64 {
     $var: uint64 waiting <- (index +% 0x10000 -% q.seen_used) & 0xFFFF;
     $if (waiting == 0) { $ret VIRTQUEUE_EMPTY; }
     $if (waiting > q.size - q.free_count) { q.broken <- true; $ret VIRTQUEUE_BROKEN; }
+    # the element, and the buffers it hands back, are read only after the index
+    device_read_barrier();
     $var: uint64 element <- q.used + 4 + 8 * (q.seen_used & (q.size - 1));
     $var: uint64 head <- virtqueue_word32(element);
     $var: uint64 length <- virtqueue_word32(element + 4);

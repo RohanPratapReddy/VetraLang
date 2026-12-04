@@ -2,8 +2,9 @@ $lang: 6;
 # mvc toolkit, drivers: the structures of an NVM Express controller: registers and their fields, the 64 byte commands for reading, writing,
 # flushing, identifying and making queues, the 16 byte completions, the counting of a queue pair, the two data pointers with their list of
 # pages, and the identify data of controller and namespace. Layouts as in linux/nvme.h of the build host. Rings, lists and data are storage
-# of the caller, in little end order over spans; registers, doorbells, barriers, device addresses and waiting are the program's. Tested
-# against bytes built by hand; no controller has been driven. Plain logic for every profile.
+# of the caller, in little end order over spans; registers, device addresses and waiting are the program's. Writing commands into a live
+# ring needs device_notify_barrier of hardware/barriers before the doorbell; nvm_express_ring does that and polls a live completion ring.
+# Tested against bytes built by hand; no controller has been driven. Plain logic for every profile.
 $import: ../core/span;
 
 $const: uint64 EXPRESS_CAPABILITIES <- 0x00;
@@ -104,17 +105,25 @@ $fn: express_queue_taken(&mut ExpressQueue q, &ExpressCompletion c) -> uint64 {
     }
     $ret q.completion;
 }
-$fn: express_completion_read(&mut Span s, uint64 offset, &mut ExpressCompletion c) -> bool {
-    $if (!span_fits(&mut *s, offset, EXPRESS_COMPLETION)) { $ret false; }
-    c.result <- span_le64(&mut *s, offset);
-    c.submission_head <- span_le16(&mut *s, offset + 8) as uint64;
-    c.submission <- span_le16(&mut *s, offset + 10) as uint64;
-    c.command <- span_le16(&mut *s, offset + 12) as uint64;
-    $var: uint64 status <- span_le16(&mut *s, offset + 14) as uint64;
+# a completion from its two words of 64 bits
+$fn: express_completion_fill(uint64 result, uint64 word, &mut ExpressCompletion c) -> void {
+    c.result <- result;
+    c.submission_head <- word & 0xFFFF;
+    c.submission <- (word >&s 16) & 0xFFFF;
+    c.command <- (word >&s 32) & 0xFFFF;
+    $var: uint64 status <- word >&s 48;
     c.phase <- (status & 1) != 0;
     c.code <- (status >&s 1) & 0xFF;
     c.kind <- (status >&s 9) & 7;
     c.never_again <- (status & 0x8000) != 0;
+}
+# a completion from a span that holds still: a copy, or bytes of a test. A live ring is read with express_completion_poll of
+# nvm_express_ring, which orders the phase before the other fields
+$fn: express_completion_read(&mut Span s, uint64 offset, &mut ExpressCompletion c) -> bool {
+    $if (!span_fits(&mut *s, offset, EXPRESS_COMPLETION)) { $ret false; }
+    $var: uint64 result <- span_le64(&mut *s, offset);
+    $var: uint64 word <- span_le64(&mut *s, offset + 8);
+    express_completion_fill(result, word, c);
     $ret true;
 }
 
