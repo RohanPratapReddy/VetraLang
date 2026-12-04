@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (`container/byte` and integer `/` done, a7723c6a3) |
-| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (integer `/` done, 5f1030c5a) |
-| 5 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (seventh pass 8447ce499; VF-46 with `mvc`) |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (sixth pass 5034cba4d); `vcmd` unit tests wait for the owner; `tool_support/host_io.vtra:429` integer `/` (development tools) |
-| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (integer `/` done, `lint --fix`, `test --doc` in the tools; d739d4dc8) |
-| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (layer extraction built, 9060591cd); whiteouts open; `enclave` facade checks wait for the owner |
-| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`.zip` and Debian forms built, 79b59380f); `.rpm`, `.pkg`, `.msi` open |
-| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 6: seven packages rewritten; `pipe`, `re` need replacement backends) |
+| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (integer `/` done, 5f1030c5a) |
+| 4 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (seventh pass 8447ce499; VF-46 with `mvc`) |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (sixth pass 5034cba4d); `vcmd` unit tests wait for the owner; `tool_support/host_io.vtra:429` integer `/` (development tools) |
+| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (integer `/` done, `lint --fix`, `test --doc` in the tools; d739d4dc8) |
+| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (layer extraction built, 9060591cd); whiteouts open; `enclave` facade checks wait for the owner |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`.zip` and Debian forms built, 79b59380f); `.rpm`, `.pkg`, `.msi` open |
+| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 6: seven packages rewritten; `pipe`, `re` need replacement backends) |
+| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | integer `/` migrated (985cfac97); L list: Brotli encoder and the partial ledger rows |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
