@@ -266,8 +266,14 @@ CRC32C step (`_base/crypto/non_crypto_hash`) and a sorted key array in place of 
 elementary functions and the Jacobi solver of `engines/math/plain`, so its matrices are at most 4096 elements and eigenvalues
 are of side 64 at most.
 
-Not rewritten: `cache`, `network`, `testing`, `compilation`, `compression`, `dsa`, `security` (each depends on a `vlib` unit
-that uses lists, generics or `Result`), `pipe` and the old surface of `re`.
+Pass 7 (2026-12-04) adds `dsa`, `network`, `testing`, `compilation` and `cache`, with slice parameters where a call works on
+the caller's arrays. Each now holds its own copy of what it took from `vlib`: sort, select and search kernels; a cuckoo filter;
+a heap sort, the U statistic, the splitmix64 draw and `erfc` (with `exp` and `sqrt` of `math/plain`); a linear scan register
+assignment; a counted block table. All twelve rewritten packages and `re/linear` build into one program with both compilers.
+
+Not rewritten: `compression` (needs the DEFLATE, LZ4 and CRC32C codecs of `_base/encoding/compression`, which `mvc` stops at on
+`$switch` and `$static`) and `security` (needs the primitives of `_base/crypto`, `$pub` in its facade; they are not to be copied
+into an engine), `pipe` and the old surface of `re`. `compl` builds every engine facade but `pipe` and `re` into one program.
 
 `pipe` and old `re`: the missing `$stdlib` modules are only the first failure. With those import lines removed and the
 `$if:` and `$while:` forms parenthesized in a scratch copy, `compl` still refuses both parsers (`str` methods, `match` on other
