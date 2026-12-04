@@ -50,9 +50,9 @@ $fn:"thm_partition_two_level"(float64 gap, float64 kt, &float64 out) -> int64 {
 }
 # electrodynamics: one Yee step of the one dimensional FDTD (ez at integer, hy at half cells), courant number c, ends of ez fixed
 $fn:"edy_fdtd_step_float"(&[float64] ez, &[float64] hy, float64 c) -> int64 {
-    $var: int64 n <- ez.len();
-    $if (n < 3 || hy.len() != n || c <= 0.0 || c > 1.0) { $ret SCF_E_DOMAIN; }
-    $var: int64 i <- 0;
+    $var: uint64 n <- ez.len();
+    $if ((n < 3) || (hy.len() != n) || c <= 0.0 || c > 1.0) { $ret SCF_E_DOMAIN; }
+    $var: uint64 i <- 0;
     $while (i < n - 1) { hy[i] <- hy[i] + c * (ez[i + 1] - ez[i]); i <- i + 1; }
     i <- 1; $while (i < n - 1) { ez[i] <- ez[i] + c * (hy[i] - hy[i - 1]); i <- i + 1; }
     $ret SCF_OK;

@@ -9,21 +9,24 @@ $lang: 6;
 #   qtm_density_trace(d, rr, &tr) -> int64        trace of the real part (a valid density matrix keeps it at one)
 #   The local error per step is O(dt^5); the trace is preserved to rounding (the right hand side is traceless).
 $import: ./physics;
+# the unsigned form of a level count; counts below one give zero
+$fn:"qtm_levels"(int64 d) -> uint64 { $if (d < 1) { $ret 0; } $ret d as uint64; }
 # out = op(A) * op(B), op is the conjugate transpose when the flag is 1; out must not alias the inputs
 $fn:"qtm_cmm"(int64 d, &[float64] ar, &[float64] ai, int64 ta, &[float64] br, &[float64] bi, int64 tb, &[float64] orr, &[float64] oi) {
-    $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: float64 xr <- 0.0; $var: float64 xi <- 0.0; $var: float64 yr <- 0.0; $var: float64 yi <- 0.0;
+    $var: uint64 n <- qtm_levels(d);
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 k <- 0; $var: float64 xr <- 0.0; $var: float64 xi <- 0.0; $var: float64 yr <- 0.0; $var: float64 yi <- 0.0;
     $var: float64 sr <- 0.0; $var: float64 si <- 0.0;
-    $while (i < d) {
+    $while (i < n) {
         j <- 0;
-        $while (j < d) {
+        $while (j < n) {
             sr <- 0.0; si <- 0.0; k <- 0;
-            $while (k < d) {
-                $if (ta == 1) { xr <- ar[k * d + i]; xi <- 0.0 - ai[k * d + i]; } $else { xr <- ar[i * d + k]; xi <- ai[i * d + k]; }
-                $if (tb == 1) { yr <- br[j * d + k]; yi <- 0.0 - bi[j * d + k]; } $else { yr <- br[k * d + j]; yi <- bi[k * d + j]; }
+            $while (k < n) {
+                $if (ta == 1) { xr <- ar[k * n + i]; xi <- 0.0 - ai[k * n + i]; } $else { xr <- ar[i * n + k]; xi <- ai[i * n + k]; }
+                $if (tb == 1) { yr <- br[j * n + k]; yi <- 0.0 - bi[j * n + k]; } $else { yr <- br[k * n + j]; yi <- bi[k * n + j]; }
                 sr <- sr + xr * yr - xi * yi; si <- si + xr * yi + xi * yr;
                 k <- k + 1;
             }
-            orr[i * d + j] <- sr; oi[i * d + j] <- si;
+            orr[i * n + j] <- sr; oi[i * n + j] <- si;
             j <- j + 1;
         }
         i <- i + 1;
@@ -31,7 +34,7 @@ $fn:"qtm_cmm"(int64 d, &[float64] ar, &[float64] ai, int64 ta, &[float64] br, &[
 }
 # out = d rho / dt for the state (sr, si); scratch holds 6 d d float64
 $fn:"qtm_lindblad_rhs"(int64 d, &[float64] sr, &[float64] si, &[float64] hr, &[float64] hi, &[float64] lr, &[float64] li, &[float64] gamma, &[float64] outr, &[float64] outi, &[float64] sc) {
-    $var: int64 dd <- d * d; $var: int64 e <- 0; $var: int64 k <- 0; $var: float64 gm <- 0.0;
+    $var: uint64 dd <- qtm_levels(d) * qtm_levels(d); $var: uint64 e <- 0; $var: uint64 k <- 0; $var: float64 gm <- 0.0;
     $var: &[float64] ar <- sc[0:dd]; $var: &[float64] ai <- sc[dd:2 * dd]; $var: &[float64] br <- sc[2 * dd:3 * dd]; $var: &[float64] bi <- sc[3 * dd:4 * dd];
     $var: &[float64] cr <- sc[4 * dd:5 * dd]; $var: &[float64] ci <- sc[5 * dd:6 * dd];
     qtm_cmm(d, hr, hi, 0, sr, si, 0, ar, ai);
@@ -51,8 +54,9 @@ $fn:"qtm_lindblad_rhs"(int64 d, &[float64] sr, &[float64] si, &[float64] hr, &[f
     }
 }
 $fn:"qtm_lindblad_step"(int64 d, &[float64] rr, &[float64] ri, &[float64] hr, &[float64] hi, &[float64] lr, &[float64] li, &[float64] gamma, float64 dt, &[float64] work) -> int64 {
-    $var: int64 dd <- d * d; $var: int64 e <- 0; $var: int64 k <- 0;
-    $if (d < 1 || rr.len() != dd || ri.len() != dd || hr.len() != dd || hi.len() != dd || lr.len() != gamma.len() * dd || li.len() != gamma.len() * dd || work.len() < 16 * dd) { $ret SCF_E_LENGTH; }
+    $if (d < 1) { $ret SCF_E_LENGTH; }
+    $var: uint64 dd <- qtm_levels(d) * qtm_levels(d); $var: uint64 e <- 0; $var: uint64 k <- 0;
+    $if ((rr.len() != dd) || (ri.len() != dd) || (hr.len() != dd) || (hi.len() != dd) || (lr.len() != gamma.len() * dd) || (li.len() != gamma.len() * dd) || (work.len() < 16 * dd)) { $ret SCF_E_LENGTH; }
     $if (dt - dt != 0.0) { $ret SCF_E_DOMAIN; }
     $while (k < gamma.len()) { $if (!(gamma[k] >= 0.0)) { $ret SCF_E_DOMAIN; } k <- k + 1; }
     $var: &[float64] k1r <- work[0:dd]; $var: &[float64] k1i <- work[dd:2 * dd]; $var: &[float64] k2r <- work[2 * dd:3 * dd]; $var: &[float64] k2i <- work[3 * dd:4 * dd];
@@ -80,8 +84,8 @@ $fn:"qtm_lindblad_evolve"(int64 d, &[float64] rr, &[float64] ri, &[float64] hr, 
     $ret SCF_OK;
 }
 $fn:"qtm_density_trace"(int64 d, &[float64] rr, &float64 tr) -> int64 {
-    $var: int64 i <- 0; $var: float64 s <- 0.0;
-    $if (d < 1 || rr.len() != d * d) { $ret SCF_E_LENGTH; }
-    $while (i < d) { s <- s + rr[i * d + i]; i <- i + 1; }
+    $var: uint64 n <- qtm_levels(d); $var: uint64 i <- 0; $var: float64 s <- 0.0;
+    $if ((n < 1) || (rr.len() != n * n)) { $ret SCF_E_LENGTH; }
+    $while (i < n) { s <- s + rr[i * n + i]; i <- i + 1; }
     *tr <- s; $ret SCF_OK;
 }
