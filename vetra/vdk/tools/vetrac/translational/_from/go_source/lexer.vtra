@@ -5,7 +5,8 @@
 # state: 0 tokens, 8 token count, 16 cursor, 24 function names, 32 function records, 40 constant names, 48 constant records, 56 locals,
 # 64 local count, 72 scope depth, 80 result type, 88 innermost breakable, 96 innermost loop, 104 function count, 112 compiler context,
 # 120 constant count, 128 translation block, 136 offset of the import of os (0: none), 144 whether os is used, 152 nesting depth,
-# 160 array type records, 168 array type count, 176 whether a function body is being lowered
+# 160 object type records, 168 their count, 176 whether a function body is being lowered, 184 the string order function plus one,
+# 192 the rune decoding function plus one, 200 whether the header of a statement is being read
 $const: int64 GF_TOKS <- 0;
 $const: int64 GF_NTOKS <- 8;
 $const: int64 GF_POS <- 16;
@@ -27,7 +28,10 @@ $const: int64 GF_DEPTH <- 152;
 $const: int64 GF_ARRAYS <- 160;
 $const: int64 GF_NARRAYS <- 168;
 $const: int64 GF_BODY <- 176;
-$const: int64 GF_SIZE <- 192;
+$const: int64 GF_ORDER <- 184;
+$const: int64 GF_DECODE <- 192;
+$const: int64 GF_HEADER <- 200;
+$const: int64 GF_SIZE <- 224;
 
 # function record (64 bytes): 0 name, 8 length, 16 function index, 24 parameter count, 32 parameters (name, length, offset, type: 32 bytes
 # each), 40 result type, 48 first token of the body, 56 offset of the name
@@ -195,6 +199,78 @@ $fn: gof_rune(ptr f, ptr s, int64 n, int64 i) -> int64 {
     gof_push(f, GK_RUNE, start, i + 1 - start, v);
     $ret i + 1;
 }
+# the bytes of a string (16 bytes): 0 address, 8 length
+$fn: gof_bytes(ptr f, ptr data, int64 length) -> ptr {
+    $var: ptr r <- perm_alloc(rd(gof_tl(f), TL_CX) as ptr, 16);
+    wr(r, 0, data as int64); wr(r, 8, length);
+    $ret r;
+}
+# writes the UTF-8 form of a code point at `to`; returns its length
+$fn: gof_encode(ptr to, int64 v) -> int64 {
+    $if (v < 128) { store_u8(to, v as uint8); $ret 1; }
+    $if (v < 2048) { store_u8(to, (192 + v // 64) as uint8); store_u8(to + 1, (128 + (v & 63)) as uint8); $ret 2; }
+    $if (v < 65536) {
+        store_u8(to, (224 + v // 4096) as uint8); store_u8(to + 1, (128 + ((v // 64) & 63)) as uint8); store_u8(to + 2, (128 + (v & 63)) as uint8);
+        $ret 3;
+    }
+    store_u8(to, (240 + v // 262144) as uint8); store_u8(to + 1, (128 + ((v // 4096) & 63)) as uint8);
+    store_u8(to + 2, (128 + ((v // 64) & 63)) as uint8); store_u8(to + 3, (128 + (v & 63)) as uint8);
+    $ret 4;
+}
+# an interpreted or raw string at i; the token's value is the record of its bytes. Returns the position behind it.
+$fn: gof_string(ptr f, ptr s, int64 n, int64 i) -> int64 {
+    $var: int64 start <- i;
+    $var: bool raw <- load_u8(s + i) == 96;
+    i <- i + 1;
+    $var: int64 end <- i;
+    $while (end < n && load_u8(s + end) != load_u8(s + start)) {
+        $if (!raw && load_u8(s + end) == 10) { $break; }
+        $if (!raw && load_u8(s + end) == 92 && end + 1 < n && load_u8(s + end + 1) != 10) { end <- end + 1; }
+        end <- end + 1;
+    }
+    $if (end >= n || load_u8(s + end) != load_u8(s + start)) { gof_fail_at(f, start, TE_SYNTAX, "an unfinished string"); }
+    $var: ptr out <- perm_alloc(rd(gof_tl(f), TL_CX) as ptr, end - i + 8);
+    $var: int64 m <- 0;
+    $while (i < end) {
+        $var: int64 c <- load_u8(s + i) as int64;
+        i <- i + 1;
+        $if (raw) { $if (c != 13) { store_u8(out + m, c as uint8); m <- m + 1; } $continue; }
+        $if (c != 92) { store_u8(out + m, c as uint8); m <- m + 1; $continue; }
+        $var: int64 e <- load_u8(s + i) as int64;
+        i <- i + 1;
+        $var: int64 v <- 0 - 1;
+        $if (e == 110) { v <- 10; } $else $if (e == 116) { v <- 9; } $else $if (e == 114) { v <- 13; } $else $if (e == 97) { v <- 7; }
+        $else $if (e == 98) { v <- 8; } $else $if (e == 102) { v <- 12; } $else $if (e == 118) { v <- 11; } $else $if (e == 92) { v <- 92; }
+        $else $if (e == 34) { v <- 34; }
+        $if (v >= 0) { store_u8(out + m, v as uint8); m <- m + 1; $continue; }
+        # numbered escapes: \ooo and \xhh are one byte, \uhhhh and \Uhhhhhhhh a code point
+        $var: int64 digits <- 0;
+        $var: int64 base <- 16;
+        $if (e == 120) { digits <- 2; } $else $if (e == 117) { digits <- 4; } $else $if (e == 85) { digits <- 8; }
+        $else $if (e >= 48 && e <= 55) { digits <- 3; base <- 8; i <- i - 1; }
+        $else { gof_fail_at(f, start, TE_SYNTAX, "an unknown escape in a string"); }
+        $if (i + digits > end) { gof_fail_at(f, start, TE_SYNTAX, "an unfinished escape in a string"); }
+        v <- 0;
+        $var: int64 k <- 0;
+        $while (k < digits) {
+            $var: int64 d <- gof_digit(load_u8(s + i) as int64);
+            $if (d >= base) { gof_fail_at(f, start, TE_SYNTAX, "a malformed escape in a string"); }
+            v <- v * base + d;
+            i <- i + 1;
+            k <- k + 1;
+        }
+        $if (digits <= 3) {
+            $if (v > 255) { gof_fail_at(f, start, TE_SYNTAX, "an octal escape above one byte"); }
+            store_u8(out + m, v as uint8); m <- m + 1;
+        } $else {
+            $if (v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF)) { gof_fail_at(f, start, TE_SYNTAX, "an escape that is not a code point"); }
+            m <- m + gof_encode(out + m, v);
+        }
+    }
+    gof_push(f, GK_TEXT, start, end + 1 - start, gof_bytes(f, out, m) as int64);
+    $ret end + 1;
+}
+
 # the length of the operator at i, longest first; 0 when there is none
 $fn: gof_operator(ptr s, int64 n, int64 i) -> int64 {
     $var: int64 a <- load_u8(s + i) as int64;
@@ -254,18 +330,7 @@ $fn: gof_lex(ptr f) -> void {
         }
         $if (trl_isdigit(c)) { i <- gof_number(f, s, n, i); $continue; }
         $if (c == 39) { i <- gof_rune(f, s, n, i); $continue; }
-        $if (c == 34) {
-            $var: int64 start <- i;
-            i <- i + 1;
-            $while (i < n && load_u8(s + i) != 34 && load_u8(s + i) != 10) {
-                $if (load_u8(s + i) == 92) { gof_fail_at(f, start, TE_UNSUPPORTED, "a string with an escape"); }
-                i <- i + 1;
-            }
-            $if (i >= n || load_u8(s + i) != 34) { gof_fail_at(f, start, TE_SYNTAX, "an unfinished string"); }
-            i <- i + 1;
-            gof_push(f, GK_TEXT, start, i - start, 0);
-            $continue;
-        }
+        $if (c == 34 || c == 96) { i <- gof_string(f, s, n, i); $continue; }
         $if (c >= 128) { gof_fail_at(f, i, TE_UNSUPPORTED, "a name or symbol outside ASCII"); }
         $var: int64 len <- gof_operator(s, n, i);
         $if (len == 0) { gof_fail_at(f, i, TE_SYNTAX, "a character that starts no token"); }

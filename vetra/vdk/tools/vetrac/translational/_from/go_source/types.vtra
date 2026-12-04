@@ -1,8 +1,10 @@
 # ============================================================================
-# Go source: types, values, constants and variables. A type is a number: a predeclared one, or GT_ARRAYS plus the index of an array type
-# (one number for each element type and length). A value is a record (24 bytes): 0 type, 8 whether constant, 16 the constant or the
-# temporary; an array value is the address of the object that holds it. Constants are signed 64 bit numbers: a constant that does not fit is
-# refused (the language allows more). `int` and `uint` are 64 bits and are types of their own.
+# Go source: types, values, constants and variables. A type is a number: a predeclared one, or GT_ARRAYS plus the index of a type whose
+# values are objects: the string, arrays (one number for each element type and length) and the structures of the file. A value is a record
+# (24 bytes): 0 type, 8 whether constant, 16 the constant or the temporary; an object value is the address of the object that holds it. A
+# string object is the address of its bytes and their count. Number and truth constants are signed 64 bit numbers (a constant that does
+# not fit is refused, the language allows more); a string constant is the record of its bytes. `int` and `uint` are 64 bits and are types
+# of their own.
 # ============================================================================
 $const: int64 GT_NONE <- 0;
 $const: int64 GT_INT <- 1;
@@ -20,7 +22,16 @@ $const: int64 GT_BOOL <- 11;
 $const: int64 GT_NUMBER <- 12;
 $const: int64 GT_CHARACTER <- 13;
 $const: int64 GT_ARRAYS <- 100;
+# the string is the first object type
+$const: int64 GT_STRING <- 100;
 $const: int64 GO_MAX_ARRAY_TYPES <- 512;
+# object type record (64 bytes): 0 element type, 8 length (structure: number of fields), 16 size, 24 kind, 32 fields of a structure (name,
+# length, type, offset: 32 bytes each), 40 alignment, 48 name of a structure, 56 its length
+$const: int64 GY_REC <- 64;
+$const: int64 GY_ARRAY <- 0;
+$const: int64 GY_STRING <- 1;
+$const: int64 GY_STRUCT <- 2;
+$const: int64 GO_MAX_FIELDS <- 128;
 $const: int64 GO_MAX_OBJECT <- 262144;
 $const: int64 GO_MAX_LOCALS <- 4096;
 # local record (56 bytes): 0 name, 8 length, 16 type, 24 slot (array: first slot of the region), 32 used, 40 offset, 48 scope depth
@@ -54,27 +65,58 @@ $fn: gof_mach(int64 t) -> int64 {
     $if (t == GT_UINT || t == GT_UINT64) { $ret T_U64; }
     $ret T_I64;
 }
-$fn: gof_array(ptr f, int64 t) -> ptr { $ret (rd(f, GF_ARRAYS) + (t - GT_ARRAYS) * 24) as ptr; }
+$fn: gof_array(ptr f, int64 t) -> ptr { $ret (rd(f, GF_ARRAYS) + (t - GT_ARRAYS) * GY_REC) as ptr; }
+$fn: gof_is_array(ptr f, int64 t) -> bool { $ret t >= GT_ARRAYS && rd(gof_array(f, t), 24) == GY_ARRAY; }
+$fn: gof_is_struct(ptr f, int64 t) -> bool { $ret t >= GT_ARRAYS && rd(gof_array(f, t), 24) == GY_STRUCT; }
 $fn: gof_size(ptr f, int64 t) -> int64 {
     $if (t >= GT_ARRAYS) { $ret rd(gof_array(f, t), 16); }
     $if (t == GT_BOOL) { $ret 1; }
     $ret gof_bits(t) // 8;
 }
-$fn: gof_array_type(ptr f, int64 elem, int64 len) -> int64 {
+$fn: gof_align(ptr f, int64 t) -> int64 {
+    $if (t >= GT_ARRAYS) { $ret rd(gof_array(f, t), 40); }
+    $ret gof_size(f, t);
+}
+# a new object type
+$fn: gof_new_type(ptr f, int64 kind, int64 first, int64 len, int64 size, int64 align) -> int64 {
     $var: int64 n <- rd(f, GF_NARRAYS);
-    $var: int64 i <- 0;
-    $while (i < n) {
-        $var: ptr r <- gof_array(f, GT_ARRAYS + i);
-        $if (rd(r, 0) == elem && rd(r, 8) == len) { $ret GT_ARRAYS + i; }
-        i <- i + 1;
-    }
-    $if (n >= GO_MAX_ARRAY_TYPES) { gof_fail(f, TE_COUNT, "too many array types, near"); }
-    $var: int64 each <- gof_size(f, elem);
-    $if (len > GO_MAX_OBJECT || (each > 0 && len > GO_MAX_OBJECT // each)) { gof_fail(f, TE_COUNT, "an array above 262144 bytes, near"); }
+    $if (n >= GO_MAX_ARRAY_TYPES) { gof_fail(f, TE_COUNT, "too many array and structure types, near"); }
     wr(f, GF_NARRAYS, n + 1);
     $var: ptr r <- gof_array(f, GT_ARRAYS + n);
-    wr(r, 0, elem); wr(r, 8, len); wr(r, 16, len * each);
+    wr(r, 0, first); wr(r, 8, len); wr(r, 16, size); wr(r, 24, kind); wr(r, 32, 0); wr(r, 40, align);
     $ret GT_ARRAYS + n;
+}
+$fn: gof_array_type(ptr f, int64 elem, int64 len) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < rd(f, GF_NARRAYS)) {
+        $var: ptr r <- gof_array(f, GT_ARRAYS + i);
+        $if (rd(r, 24) == GY_ARRAY && rd(r, 0) == elem && rd(r, 8) == len) { $ret GT_ARRAYS + i; }
+        i <- i + 1;
+    }
+    $var: int64 each <- gof_size(f, elem);
+    $if (len > GO_MAX_OBJECT || (each > 0 && len > GO_MAX_OBJECT // each)) { gof_fail(f, TE_COUNT, "an array above 262144 bytes, near"); }
+    $ret gof_new_type(f, GY_ARRAY, elem, len, len * each, gof_align(f, elem));
+}
+# the structure type of this name, 0 when there is none
+$fn: gof_find_struct(ptr f, ptr name, int64 len) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < rd(f, GF_NARRAYS)) {
+        $var: ptr r <- gof_array(f, GT_ARRAYS + i);
+        $if (rd(r, 24) == GY_STRUCT && rd(r, 56) == len && mem_eq(rd(r, 48) as ptr, name, len)) { $ret GT_ARRAYS + i; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# the record of the field of this name in a structure type, or null
+$fn: gof_field(ptr f, int64 t, ptr name, int64 len) -> ptr {
+    $var: ptr r <- gof_array(f, t);
+    $var: int64 i <- 0;
+    $while (i < rd(r, 8)) {
+        $var: ptr one <- (rd(r, 32) + i * 32) as ptr;
+        $if (rd(one, 8) == len && mem_eq(rd(one, 0) as ptr, name, len)) { $ret one; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
 }
 # the number of a predeclared type name, 0 for any other name
 $fn: gof_predeclared(ptr p, int64 n) -> int64 {
@@ -83,11 +125,12 @@ $fn: gof_predeclared(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "uint")) { $ret GT_UINT; } $if (name_is(p, n, "uint8") || name_is(p, n, "byte")) { $ret GT_UINT8; }
     $if (name_is(p, n, "uint16")) { $ret GT_UINT16; } $if (name_is(p, n, "uint32")) { $ret GT_UINT32; } $if (name_is(p, n, "uint64")) { $ret GT_UINT64; }
     $if (name_is(p, n, "bool")) { $ret GT_BOOL; }
+    $if (name_is(p, n, "string")) { $ret GT_STRING; }
     $ret 0;
 }
 # whether the constant v is a value of the type
 $fn: gof_fits(int64 t, int64 v) -> bool {
-    $if (gof_untyped(t) || t == GT_BOOL) { $ret true; }
+    $if (gof_untyped(t) || t == GT_BOOL || t >= GT_ARRAYS) { $ret true; }
     $var: int64 bits <- gof_bits(t);
     $if (gof_signed(t)) {
         $if (bits == 64) { $ret true; }
@@ -114,10 +157,36 @@ $fn: gof_temp(ptr f, ptr x) -> int64 {
     $if (rd(x, 0) == GT_NONE) { gof_invalid(f, "a call without a result used as a value, near"); }
     $if (rd(x, 8) == 0) { $ret rd(x, 16); }
     $if (rd(f, GF_BODY) == 0) { gof_invalid(f, "code outside a function, near"); }
+    $if (rd(x, 0) == GT_STRING) { $ret gof_string_object(f, rd(x, 16) as ptr); }
     $var: int64 t <- gof_default_type(rd(x, 0));
     $if (!gof_fits(t, rd(x, 16))) { gof_invalid(f, "a constant that its type cannot represent, near"); }
     $if (t == GT_BOOL) { $ret em_const(f, T_BOOL, rd(x, 16)); }
     $ret em_const(f, gof_mach(t), rd(x, 16));
+}
+
+# ---- strings ----
+# the address of the eight bytes at offset `at` of an object
+$fn: gof_part(ptr f, int64 object, int64 at) -> int64 {
+    $if (at == 0) { $ret object; }
+    $var: int64 by <- em_const(f, T_I64, at);
+    $ret em_offset(f, object, by);
+}
+$fn: gof_string_data(ptr f, int64 object) -> int64 { $ret em_def(f, VO_LOAD, T_PTR, object, 0, 0); }
+$fn: gof_string_length(ptr f, int64 object) -> int64 { $ret em_def(f, VO_LOAD, T_I64, gof_part(f, object, 8), 0, 0); }
+# a new string object of the bytes at data
+$fn: gof_string_make(ptr f, int64 data, int64 length) -> int64 {
+    $var: int64 region <- gof_region(f, GT_STRING);
+    em_emit(f, VO_STORE, T_PTR, gof_region_address(f, GT_STRING, region), data, 0);
+    $var: int64 second <- gof_part(f, gof_region_address(f, GT_STRING, region), 8);
+    em_emit(f, VO_STORE, T_I64, second, length, 0);
+    $ret gof_region_address(f, GT_STRING, region);
+}
+# a string object of a constant: its bytes lie in the read-only pool
+$fn: gof_string_object(ptr f, ptr bytes) -> int64 {
+    $var: int64 n <- rd(bytes, 8);
+    $var: int64 at <- str_pool_add(gof_cx(f), rd(bytes, 0) as ptr, n);
+    $var: int64 data <- em_def(f, VO_STRADDR, T_PTR, 0, 0, at);
+    $ret gof_string_make(f, data, em_const(f, T_I64, n));
 }
 
 # ---- variables ----
@@ -148,6 +217,7 @@ $fn: gof_copy(ptr f, int64 t, int64 to, int64 from) -> void { $if (gof_size(f, t
 $fn: gof_declare_local(ptr f, ptr name, int64 len, int64 off, int64 t, int64 slot) -> int64 {
     $var: int64 n <- rd(f, GF_NLOCALS);
     $if (n >= GO_MAX_LOCALS) { gof_fail_at(f, off, TE_COUNT, "more variables than a function may have"); }
+    $if (gof_find_struct(f, name, len) != 0) { trl_report(gof_tl(f), off, TE_UNSUPPORTED, "a variable that hides a type name:", name, len); }
     $var: int64 before <- gof_find_local(f, name, len);
     $if (before >= 0 && rd(gof_local(f, before), 48) == rd(f, GF_SCOPE)) { trl_report(gof_tl(f), off, TE_INVALID, "a name declared twice in one scope:", name, len); }
     $if (slot < 0) { $if (t >= GT_ARRAYS) { slot <- gof_region(f, t); } $else { slot <- em_slot(f, gof_mach(t)); } }

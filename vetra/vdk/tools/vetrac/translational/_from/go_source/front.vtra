@@ -1,12 +1,69 @@
 # ============================================================================
-# Go source: one file of package main. A first pass reads the imports, the constants and the signatures of the functions; a second pass
-# lowers the bodies. The reader and the type checker are this front end's own: the Go toolchain is not run. Everything outside the subset is
+# Go source: one file of package main. A first pass reads the imports, the constants, the structure types and the signatures of the
+# functions, each of which may use what is declared before it; a second pass lowers the bodies. The reader and the type checker are this front end's own: the Go toolchain is not run. Everything outside the subset is
 # refused. Differences that remain: the text of a run time failure is only the start of the one Go prints, and the stack is the stack of the
 # process (it does not grow as a goroutine stack does).
 # ============================================================================
 $fn: gof_check_free(ptr f, ptr p, int64 n, int64 off) -> void {
     $if (gof_reserved(p, n) || name_is(p, n, "_")) { trl_report(gof_tl(f), off, TE_UNSUPPORTED, "a declaration that hides a predeclared name:", p, n); }
-    $if (gof_find_function(f, p, n) >= 0 || gof_find_constant(f, p, n) >= 0) { trl_report(gof_tl(f), off, TE_INVALID, "a name declared twice:", p, n); }
+    $if (gof_find_function(f, p, n) >= 0 || gof_find_constant(f, p, n) >= 0 || gof_find_struct(f, p, n) != 0) { trl_report(gof_tl(f), off, TE_INVALID, "a name declared twice:", p, n); }
+}
+# `type name struct { fields }`
+$fn: gof_type_line(ptr f) -> void {
+    $var: ptr cx <- gof_cx(f);
+    $var: ptr name <- arena_alloc(cx, 16);
+    $var: int64 off <- gof_identifier(f, name);
+    $var: ptr p <- rd(name, 0) as ptr;
+    $var: int64 n <- rd(name, 8);
+    gof_check_free(f, p, n, off);
+    $if (!gof_eat_word(f, "struct")) { gof_refuse(f, "a type declaration other than a structure, near"); }
+    gof_expect(f, "{");
+    $var: ptr fields <- perm_alloc(cx, GO_MAX_FIELDS * 32);
+    $var: int64 count <- 0;
+    $var: int64 untyped <- 0;
+    $var: int64 size <- 0;
+    $var: int64 align <- 1;
+    $while (!gof_eat(f, "}")) {
+        $if (count >= GO_MAX_FIELDS) { gof_fail_at(f, off, TE_COUNT, "a structure with more than 128 fields"); }
+        $var: ptr one <- fields + count * 32;
+        $var: int64 at <- gof_identifier(f, one);
+        $var: ptr q <- rd(one, 0) as ptr;
+        $var: int64 len <- rd(one, 8);
+        $if (name_is(q, len, "_")) { gof_fail_at(f, at, TE_UNSUPPORTED, "a blank field"); }
+        $var: int64 i <- 0;
+        $while (i < count) {
+            $if (rd(fields + i * 32, 8) == len && mem_eq(rd(fields + i * 32, 0) as ptr, q, len)) { trl_report(gof_tl(f), at, TE_INVALID, "a field declared twice:", q, len); }
+            i <- i + 1;
+        }
+        count <- count + 1;
+        $if (gof_eat(f, ",")) { $continue; }
+        $if (gof_is(f, ";") || gof_is(f, "}") || gof_is(f, ".")) { gof_refuse(f, "an embedded field, near"); }
+        $var: int64 t <- gof_type(f);
+        $if (gof_kind(f) == GK_TEXT) { gof_refuse(f, "a field tag, near"); }
+        $var: int64 a <- gof_align(f, t);
+        $if (a > align) { align <- a; }
+        $while (untyped < count) {
+            $var: ptr field <- fields + untyped * 32;
+            size <- (size + a - 1) // a * a;
+            wr(field, 16, t); wr(field, 24, size);
+            size <- size + gof_size(f, t);
+            $if (size > GO_MAX_OBJECT) { gof_fail_at(f, off, TE_COUNT, "a structure above 262144 bytes"); }
+            untyped <- untyped + 1;
+        }
+        $if (!gof_eat(f, ";")) { gof_expect(f, "}"); $break; }
+    }
+    $if (untyped != count) { gof_fail_at(f, off, TE_SYNTAX, "a field without a type"); }
+    size <- (size + align - 1) // align * align;
+    $var: int64 made <- gof_new_type(f, GY_STRUCT, 0, count, size, align);
+    $var: ptr r <- gof_array(f, made);
+    wr(r, 32, fields as int64); wr(r, 48, p as int64); wr(r, 56, n);
+}
+$fn: gof_type_declaration(ptr f) -> void {
+    $if (!gof_eat(f, "(")) { gof_type_line(f); $ret; }
+    $while (!gof_eat(f, ")")) {
+        gof_type_line(f);
+        $if (!gof_eat(f, ";")) { gof_expect(f, ")"); $break; }
+    }
 }
 # `import "os"` or a group of such lines
 $fn: gof_import_line(ptr f) -> void {
@@ -35,7 +92,7 @@ $fn: gof_constant_line(ptr f) -> void {
     gof_check_free(f, rd(name, 0) as ptr, rd(name, 8), off);
     $if (gof_is(f, ",")) { gof_refuse(f, "several constants in one line, near"); }
     $var: int64 t <- 0;
-    $if (!gof_is(f, "=") && !gof_is(f, ";") && !gof_is(f, ")")) { t <- gof_type(f); $if (t >= GT_ARRAYS) { gof_invalid(f, "a constant of an array type, near"); } }
+    $if (!gof_is(f, "=") && !gof_is(f, ";") && !gof_is(f, ")")) { t <- gof_type(f); $if (t >= GT_ARRAYS && t != GT_STRING) { gof_invalid(f, "a constant of a composite type, near"); } }
     $if (!gof_eat(f, "=")) { gof_refuse(f, "a constant that repeats the line before it, near"); }
     $var: int64 at <- gof_offset(f);
     $var: ptr x <- gof_expression(f);
@@ -90,7 +147,7 @@ $fn: gof_signature(ptr f) -> void {
     $if (!gof_is(f, "{")) {
         $if (gof_is(f, ";")) { gof_refuse(f, "a function without a body, near"); }
         result <- gof_type(f);
-        $if (result >= GT_ARRAYS) { gof_refuse(f, "an array result, near"); }
+        $if (result >= GT_ARRAYS && np >= MAX_PARAMS) { gof_fail_at(f, off, TE_UNSUPPORTED, "more parameters than a function with an object result may have"); }
     }
     $if (!gof_is(f, "{")) { gof_syntax(f, "the body of the function is expected, near"); }
     $var: int64 body <- rd(f, GF_POS);
@@ -116,7 +173,8 @@ $fn: gof_items(ptr f) -> void {
     $while (gof_kind(f) != GK_END) {
         $if (gof_eat_word(f, "const")) { gof_constant_declaration(f); }
         $else $if (gof_eat_word(f, "func")) { gof_signature(f); }
-        $else { gof_refuse(f, "a declaration other than const and func:"); }
+        $else $if (gof_eat_word(f, "type")) { gof_type_declaration(f); }
+        $else { gof_refuse(f, "a declaration other than const, type and func:"); }
         $if (gof_kind(f) != GK_END) { gof_expect(f, ";"); }
     }
 }
@@ -133,6 +191,9 @@ $fn: gof_body(ptr f, ptr r) -> void {
     wr(f, GF_LOOP, 0);
     wr(f, GF_DEPTH, 0);
     $var: ptr params <- rd(r, 32) as ptr;
+    wr(f, GF_HEADER, 0);
+    $var: int64 hidden <- 0;
+    $if (rd(r, 40) >= GT_ARRAYS) { hidden <- 1; }
     $var: int64 k <- 0;
     $while (k < rd(r, 24)) {
         $var: ptr one <- params + k * 32;
@@ -140,11 +201,11 @@ $fn: gof_body(ptr f, ptr r) -> void {
         $var: int64 len <- rd(one, 8);
         $var: int64 t <- rd(one, 24);
         $if (!name_is(p, len, "_")) {
-            $var: int64 slot <- k;
+            $var: int64 slot <- k + hidden;
             $if (t >= GT_ARRAYS) {
-                # an array is passed by value: the caller gives its address and the function takes a copy
+                # an object is passed by value: the caller gives its address and the function takes a copy
                 slot <- gof_region(f, t);
-                gof_copy(f, t, gof_region_address(f, t, slot), em_load_slot(f, T_PTR, k));
+                gof_copy(f, t, gof_region_address(f, t, slot), em_load_slot(f, T_PTR, k + hidden));
             }
             $var: int64 v <- gof_declare_local(f, p, len, rd(one, 16), t, slot);
             wr(gof_local(f, v), 32, 1);
@@ -170,7 +231,9 @@ $fn: go_lower(ptr tl, ptr vis_out) -> int64 {
     wr(f, GF_FNS, perm_alloc(cx, GO_MAX_FUNCTIONS * GN_REC) as int64);
     wr(f, GF_CONSTS, perm_alloc(cx, GO_MAX_CONSTANTS * 32) as int64);
     wr(f, GF_LOCALS, perm_alloc(cx, GO_MAX_LOCALS * GL_REC) as int64);
-    wr(f, GF_ARRAYS, perm_alloc(cx, GO_MAX_ARRAY_TYPES * 24) as int64);
+    wr(f, GF_ARRAYS, perm_alloc(cx, GO_MAX_ARRAY_TYPES * GY_REC) as int64);
+    # the first object type is the string
+    gof_new_type(f, GY_STRING, GT_UINT8, 0, 16, 8);
     gof_lex(f);
     gof_items(f);
     $var: ptr vis <- perm_alloc(cx, TRL_MAX_FUNCTIONS + 8);
@@ -182,16 +245,30 @@ $fn: go_lower(ptr tl, ptr vis_out) -> int64 {
         $var: int64 n <- rd(r, 8);
         $var: bool is_main <- name_is(name, n, "main");
         $if (is_main) { name <- "main.lowered_body"; n <- 17; start <- i; }
-        $var: int64 fi <- trl_declare(tl, name, n, rd(r, 56), gof_mach(rd(r, 40)), rd(r, 24));
+        $var: int64 hidden <- 0;
+        $var: int64 machine <- gof_mach(rd(r, 40));
+        $if (rd(r, 40) >= GT_ARRAYS) { hidden <- 1; machine <- T_VOID; }
+        $var: int64 fi <- trl_declare(tl, name, n, rd(r, 56), machine, rd(r, 24) + hidden);
         wr(r, 16, fi);
         store_u8(vis + fi, 0);
+        $if (hidden == 1) { trl_param(tl, fi, 0, T_PTR); }
         $var: int64 k <- 0;
-        $while (k < rd(r, 24)) { trl_param(tl, fi, k, gof_mach(rd((rd(r, 32) + k * 32) as ptr, 24))); k <- k + 1; }
+        $while (k < rd(r, 24)) { trl_param(tl, fi, k + hidden, gof_mach(rd((rd(r, 32) + k * 32) as ptr, 24))); k <- k + 1; }
         i <- i + 1;
     }
     $if (start < 0) { trl_fail(tl, 0 - 1, TE_INVALID, "package main has no function main"); }
     i <- 0;
     $while (i < rd(f, GF_NFNS)) { gof_body(f, gof_function_record(f, i)); i <- i + 1; }
+    # the functions that the bodies asked for, in the order of their declaration
+    wr(f, GF_BODY, 1);
+    $if (rd(f, GF_DECODE) != 0 && (rd(f, GF_ORDER) == 0 || rd(f, GF_DECODE) < rd(f, GF_ORDER))) {
+        gof_decode_body(f);
+        $if (rd(f, GF_ORDER) != 0) { gof_order_body(f); }
+    } $else {
+        $if (rd(f, GF_ORDER) != 0) { gof_order_body(f); }
+        $if (rd(f, GF_DECODE) != 0) { gof_decode_body(f); }
+    }
+    wr(f, GF_BODY, 0);
     $if (rd(f, GF_OS_IMPORT) != 0 && rd(f, GF_OS_USED) == 0) { trl_fail(tl, rd(f, GF_OS_IMPORT), TE_INVALID, "an import that is not used"); }
     $var: int64 entry <- trl_declare(tl, "main", 4, 0, T_I64, 2);
     trl_param(tl, entry, 0, T_I64);

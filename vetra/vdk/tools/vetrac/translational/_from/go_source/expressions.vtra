@@ -35,8 +35,16 @@ $fn: gof_reserved(ptr p, int64 n) -> bool {
 }
 
 # ---- types ----
-# whether a type starts at the cursor
-$fn: gof_type_here(ptr f) -> bool { $ret gof_is(f, "[") || (gof_kind(f) == GK_NAME && gof_predeclared(gof_text(f), gof_length(f)) != 0); }
+# a part of a statement header that is enclosed in brackets is read like any other expression
+$fn: gof_inside(ptr f) -> int64 { $var: int64 saved <- rd(f, GF_HEADER); wr(f, GF_HEADER, 0); $ret saved; }
+$fn: gof_outside(ptr f, int64 saved) -> void { wr(f, GF_HEADER, saved); }
+$fn: gof_header(ptr f) -> ptr {
+    $var: int64 saved <- rd(f, GF_HEADER);
+    wr(f, GF_HEADER, 1);
+    $var: ptr x <- gof_expression(f);
+    wr(f, GF_HEADER, saved);
+    $ret x;
+}
 $fn: gof_array_length(ptr f) -> int64 {
     $var: int64 off <- gof_offset(f);
     $var: ptr x <- gof_expression(f);
@@ -53,8 +61,11 @@ $fn: gof_type(ptr f) -> int64 {
         $var: int64 elem <- gof_type(f);
         t <- gof_array_type(f, elem, len);
     } $else {
-        $if (gof_kind(f) == GK_NAME) { t <- gof_predeclared(gof_text(f), gof_length(f)); }
-        $if (t == 0) { gof_refuse(f, "a type that is not lowered (integers, bool and arrays of these are), namely"); }
+        $if (gof_kind(f) == GK_NAME) {
+            t <- gof_predeclared(gof_text(f), gof_length(f));
+            $if (t == 0) { t <- gof_find_struct(f, gof_text(f), gof_length(f)); }
+        }
+        $if (t == 0) { gof_refuse(f, "a type that is not lowered (integers, bool, strings, arrays and structures declared before this are), namely"); }
         gof_advance(f);
     }
     gof_leave(f);
@@ -210,10 +221,11 @@ $fn: gof_binary(ptr f, int64 off, ptr p, int64 n, ptr x, ptr y) -> ptr {
         $else $if (gof_untyped(yt) && rd(y, 8) == 1) { y <- gof_as(f, y, xt, off); }
         $else { gof_fail_at(f, off, TE_INVALID, "mismatched types"); }
     }
+    $if (t == GT_STRING) { $ret gof_string_binary(f, off, p, n, x, y); }
     $var: bool both <- rd(x, 8) == 1 && rd(y, 8) == 1;
     $var: int64 cmp <- gof_comparison(p, n);
     $if (cmp != 0) {
-        $if (t >= GT_ARRAYS) { gof_fail_at(f, off, TE_UNSUPPORTED, "a comparison of arrays"); }
+        $if (t >= GT_ARRAYS) { gof_fail_at(f, off, TE_UNSUPPORTED, "a comparison of arrays or structures"); }
         $if (t == GT_BOOL && cmp != VO_EQ && cmp != VO_NE) { gof_fail_at(f, off, TE_INVALID, "an ordering of truth values"); }
         $if (both) {
             $var: int64 a <- rd(x, 16);
@@ -377,24 +389,72 @@ $fn: gof_store(ptr f, int64 t, int64 address, int64 v) -> void {
     $else $if (t == GT_BOOL) { em_emit(f, VO_STORE, T_U8, address, em_cast(f, T_U8, T_BOOL, v), 0); }
     $else { em_emit(f, VO_STORE, gof_mach(t), address, v, 0); }
 }
+# the fields of a composite literal of the structure type t (the cursor is at `{`), written into a new object; returns its address. The
+# fields are named (each at most once) or all are given in their order.
+$fn: gof_struct_literal(ptr f, int64 t) -> int64 {
+    $var: ptr r <- gof_array(f, t);
+    $var: int64 count <- rd(r, 8);
+    $var: int64 region <- gof_region(f, t);
+    $if (gof_size(f, t) > 0) { em_emit(f, VO_MEMZERO, 0, gof_region_address(f, t, region), 0, gof_size(f, t)); }
+    gof_expect(f, "{");
+    $var: int64 saved <- gof_inside(f);
+    $var: ptr seen <- arena_alloc(gof_cx(f), GO_MAX_FIELDS * 8);
+    $var: bool named <- gof_kind(f) == GK_NAME && gof_is_at(f, 1, ":");
+    $var: int64 i <- 0;
+    $while (!gof_eat(f, "}")) {
+        $var: ptr field <- 0 as ptr;
+        $if (named) {
+            $var: ptr name <- arena_alloc(gof_cx(f), 16);
+            $var: int64 at <- gof_identifier(f, name);
+            field <- gof_field(f, t, rd(name, 0) as ptr, rd(name, 8));
+            $if (field as int64 == 0) { trl_report(gof_tl(f), at, TE_INVALID, "a field that the structure does not have:", rd(name, 0) as ptr, rd(name, 8)); }
+            gof_expect(f, ":");
+        } $else {
+            $if (i >= count) { gof_invalid(f, "more values than the structure has fields, near"); }
+            field <- (rd(r, 32) + i * 32) as ptr;
+        }
+        $var: int64 index <- (field as int64 - rd(r, 32)) // 32;
+        $if (rd(seen, index * 8) != 0) { gof_invalid(f, "a field that is given twice, near"); }
+        wr(seen, index * 8, 1);
+        $var: int64 off <- gof_offset(f);
+        $var: ptr x <- gof_as(f, gof_expression(f), rd(field, 16), off);
+        $if (!named && gof_is(f, ":")) { gof_invalid(f, "values with and without field names, near"); }
+        $var: int64 v <- gof_temp(f, x);
+        gof_store(f, rd(field, 16), gof_part(f, gof_region_address(f, t, region), rd(field, 24)), v);
+        i <- i + 1;
+        $if (!gof_eat(f, ",")) { gof_expect(f, "}"); $break; }
+    }
+    $if (!named && i != 0 && i != count) { gof_invalid(f, "fewer values than the structure has fields, near"); }
+    gof_outside(f, saved);
+    $ret gof_region_address(f, t, region);
+}
+$fn: gof_composite(ptr f, int64 t) -> int64 {
+    $if (rd(f, GF_BODY) == 0) { gof_refuse(f, "a composite value outside a function, near"); }
+    gof_enter(f);
+    $var: int64 r <- 0;
+    $if (gof_is_struct(f, t)) { r <- gof_struct_literal(f, t); }
+    $else $if (gof_is_array(f, t)) { r <- gof_literal(f, t); }
+    $else { gof_invalid(f, "braces for a value of a type that has no composite literal, near"); }
+    gof_leave(f);
+    $ret r;
+}
 # the elements of a composite literal of the array type t (the cursor is at `{`), written into a new object; returns its address
 $fn: gof_literal(ptr f, int64 t) -> int64 {
-    gof_enter(f);
-    $if (rd(f, GF_BODY) == 0) { gof_refuse(f, "an array outside a function, near"); }
     $var: int64 elem <- rd(gof_array(f, t), 0);
     $var: int64 len <- rd(gof_array(f, t), 8);
     $var: int64 each <- gof_size(f, elem);
     $var: int64 region <- gof_region(f, t);
     $if (gof_size(f, t) > 0) { em_emit(f, VO_MEMZERO, 0, gof_region_address(f, t, region), 0, gof_size(f, t)); }
     gof_expect(f, "{");
+    $var: int64 saved <- gof_inside(f);
     $var: int64 i <- 0;
     $while (!gof_eat(f, "}")) {
         $var: int64 off <- gof_offset(f);
         $if (i >= len) { gof_invalid(f, "more elements than the array has, near"); }
         $var: ptr x <- 0 as ptr;
         $if (gof_is(f, "{")) {
-            $if (elem < GT_ARRAYS) { gof_invalid(f, "braces around an element that is not an array, near"); }
-            x <- gof_computed(f, elem, gof_literal(f, elem));
+            $if (elem < GT_ARRAYS) { gof_invalid(f, "braces around an element that is not composite, near"); }
+            x <- gof_computed(f, elem, gof_composite(f, elem));
         } $else {
             x <- gof_as(f, gof_expression(f), elem, off);
         }
@@ -405,7 +465,7 @@ $fn: gof_literal(ptr f, int64 t) -> int64 {
         i <- i + 1;
         $if (!gof_eat(f, ",")) { gof_expect(f, "}"); $break; }
     }
-    gof_leave(f);
+    gof_outside(f, saved);
     $ret gof_region_address(f, t, region);
 }
 # `[N]T{...}` and `[...]T{...}`
@@ -430,26 +490,30 @@ $fn: gof_array_literal(ptr f) -> ptr {
         }
         $if (filled) { count <- count + 1; }
         $var: int64 t <- gof_array_type(f, elem, count);
-        $ret gof_computed(f, t, gof_literal(f, t));
+        $ret gof_computed(f, t, gof_composite(f, t));
     }
     $var: int64 t <- gof_type(f);
     $if (!gof_is(f, "{")) { gof_refuse(f, "a conversion to an array type, near"); }
-    $ret gof_computed(f, t, gof_literal(f, t));
+    $ret gof_computed(f, t, gof_composite(f, t));
 }
-# T(x): between integer types
+# T(x): between integer types, and a type to itself for truth values and strings
 $fn: gof_conversion(ptr f, int64 t) -> ptr {
     $var: int64 off <- gof_offset(f);
     gof_expect(f, "(");
+    $var: int64 saved <- gof_inside(f);
     $var: ptr x <- gof_expression(f);
     gof_eat(f, ",");
     gof_expect(f, ")");
+    gof_outside(f, saved);
     $var: int64 from <- rd(x, 0);
+    $if (t == GT_STRING && from == GT_STRING) { $ret x; }
     $if (t == GT_BOOL && from == GT_BOOL) { $if (rd(x, 8) == 1) { $ret gof_constant(f, t, rd(x, 16)); } $ret x; }
     $if (!gof_is_integer(t) || !gof_is_integer(from)) { gof_fail_at(f, off, TE_UNSUPPORTED, "a conversion between these types"); }
     $if (rd(x, 8) == 1) { $ret gof_checked(f, off, t, rd(x, 16)); }
     $ret gof_computed(f, t, em_cast(f, gof_mach(t), gof_mach(from), rd(x, 16)));
 }
-# a call of a function of the file; the cursor is at `(`. The result has type GT_NONE when the function has none.
+# a call of a function of the file; the cursor is at `(`. The result has type GT_NONE when the function has none. An object result is
+# written by the function into an object of the caller, whose address is passed before the arguments.
 $fn: gof_call(ptr f, int64 index, int64 off) -> ptr {
     $if (rd(f, GF_BODY) == 0) { gof_refuse(f, "a call outside a function, near"); }
     $var: ptr r <- gof_function_record(f, index);
@@ -457,6 +521,7 @@ $fn: gof_call(ptr f, int64 index, int64 off) -> ptr {
     $var: ptr params <- rd(r, 32) as ptr;
     $var: ptr values <- arena_alloc(gof_cx(f), MAX_PARAMS * 8);
     gof_expect(f, "(");
+    $var: int64 saved <- gof_inside(f);
     $var: int64 k <- 0;
     $while (!gof_eat(f, ")")) {
         $if (k >= np) { gof_fail_at(f, off, TE_INVALID, "too many arguments"); }
@@ -466,23 +531,42 @@ $fn: gof_call(ptr f, int64 index, int64 off) -> ptr {
         k <- k + 1;
         $if (!gof_eat(f, ",")) { gof_expect(f, ")"); $break; }
     }
+    gof_outside(f, saved);
     $if (k != np) { gof_fail_at(f, off, TE_INVALID, "too few arguments"); }
-    k <- 0;
-    $while (k < np) { em_emit(f, VO_ARG, gof_mach(rd(params, k * 32 + 24)), rd(values, k * 8), 0, k); k <- k + 1; }
     $var: int64 rt <- rd(r, 40);
-    $var: int64 result <- em_def(f, VO_CALL, gof_mach(rt), 0, np, rd(r, 16));
+    $var: int64 hidden <- 0;
+    $var: int64 object <- 0;
+    $if (rt >= GT_ARRAYS) {
+        object <- gof_region_address(f, rt, gof_region(f, rt));
+        em_emit(f, VO_ARG, T_PTR, object, 0, 0);
+        hidden <- 1;
+    }
+    k <- 0;
+    $while (k < np) { em_emit(f, VO_ARG, gof_mach(rd(params, k * 32 + 24)), rd(values, k * 8), 0, k + hidden); k <- k + 1; }
+    $var: int64 machine <- gof_mach(rt);
+    $if (hidden == 1) { machine <- T_VOID; }
+    $var: int64 result <- em_def(f, VO_CALL, machine, 0, np + hidden, rd(r, 16));
+    $if (hidden == 1) { $ret gof_computed(f, rt, object); }
     $ret gof_computed(f, rt, result);
 }
-# len(a) of an array variable: a constant, the variable is not evaluated
+# len(a) of an array variable (a constant, the variable is not evaluated) and of a string
 $fn: gof_len(ptr f, int64 off) -> ptr {
     gof_expect(f, "(");
-    $var: ptr name <- arena_alloc(gof_cx(f), 16);
-    gof_identifier(f, name);
-    $var: int64 i <- gof_find_local(f, rd(name, 0) as ptr, rd(name, 8));
-    $if (i < 0 || rd(gof_local(f, i), 16) < GT_ARRAYS || !gof_is(f, ")")) { gof_fail_at(f, off, TE_UNSUPPORTED, "len of anything but an array variable"); }
-    gof_advance(f);
-    wr(gof_local(f, i), 32, 1);
-    $ret gof_constant(f, GT_INT, rd(gof_array(f, rd(gof_local(f, i), 16)), 8));
+    $if (gof_kind(f) == GK_NAME && gof_is_at(f, 1, ")")) {
+        $var: int64 i <- gof_find_local(f, gof_text(f), gof_length(f));
+        $if (i >= 0 && gof_is_array(f, rd(gof_local(f, i), 16))) {
+            gof_advance(f); gof_advance(f);
+            wr(gof_local(f, i), 32, 1);
+            $ret gof_constant(f, GT_INT, rd(gof_array(f, rd(gof_local(f, i), 16)), 8));
+        }
+    }
+    $var: int64 saved <- gof_inside(f);
+    $var: ptr x <- gof_expression(f);
+    gof_expect(f, ")");
+    gof_outside(f, saved);
+    $if (rd(x, 0) != GT_STRING) { gof_fail_at(f, off, TE_UNSUPPORTED, "len of anything but a string or an array variable"); }
+    $if (rd(x, 8) == 1) { $ret gof_constant(f, GT_INT, rd(rd(x, 16) as ptr, 8)); }
+    $ret gof_computed(f, GT_INT, gof_string_length(f, rd(x, 16)));
 }
 $fn: gof_named(ptr f) -> ptr {
     $var: ptr name <- arena_alloc(gof_cx(f), 16);
@@ -506,6 +590,11 @@ $fn: gof_named(ptr f) -> ptr {
     $if (name_is(p, n, "len") && gof_is(f, "(")) { $ret gof_len(f, off); }
     $var: int64 t <- gof_predeclared(p, n);
     $if (t != 0 && gof_is(f, "(")) { $ret gof_conversion(f, t); }
+    t <- gof_find_struct(f, p, n);
+    $if (t != 0 && gof_is(f, "{")) {
+        $if (rd(f, GF_HEADER) != 0) { gof_fail_at(f, off, TE_INVALID, "a structure literal in the header of a statement needs parentheses"); }
+        $ret gof_computed(f, t, gof_composite(f, t));
+    }
     trl_report(gof_tl(f), off, TE_UNSUPPORTED, "a name that is not declared before this use, or that this front end does not know:", p, n);
     $ret 0 as ptr;
 }
@@ -517,10 +606,16 @@ $fn: gof_operand(ptr f) -> ptr {
         $if (k == GK_RUNE) { $ret gof_constant(f, GT_CHARACTER, v); }
         $ret gof_constant(f, GT_NUMBER, v);
     }
-    $if (k == GK_TEXT) { gof_refuse(f, "a string value, namely"); }
+    $if (k == GK_TEXT) {
+        $var: int64 bytes <- rd(gof_ahead(f, 0), 24);
+        gof_advance(f);
+        $ret gof_constant(f, GT_STRING, bytes);
+    }
     $if (gof_eat(f, "(")) {
+        $var: int64 saved <- gof_inside(f);
         $var: ptr x <- gof_expression(f);
         gof_expect(f, ")");
+        gof_outside(f, saved);
         $ret x;
     }
     $if (gof_is(f, "[")) { $ret gof_array_literal(f); }
@@ -534,13 +629,22 @@ $fn: gof_postfix(ptr f) -> ptr {
         $var: int64 off <- gof_offset(f);
         $if (gof_eat(f, "[")) {
             $var: int64 t <- rd(x, 0);
-            $if (t < GT_ARRAYS) { gof_fail_at(f, off, TE_UNSUPPORTED, "an index of a value that is not an array"); }
+            $if (t == GT_STRING) { x <- gof_string_index(f, off, x); $continue; }
+            $if (!gof_is_array(f, t)) { gof_fail_at(f, off, TE_UNSUPPORTED, "an index of a value that is neither an array nor a string"); }
+            $var: int64 saved <- gof_inside(f);
             $var: ptr index <- gof_expression(f);
-            $if (gof_is(f, ":")) { gof_refuse(f, "a slice expression, near"); }
+            $if (gof_is(f, ":")) { gof_refuse(f, "a cut of an array (a slice), near"); }
             gof_expect(f, "]");
+            gof_outside(f, saved);
             x <- gof_load(f, rd(gof_array(f, t), 0), gof_element(f, off, t, rd(x, 16), index));
-        } $else $if (gof_is(f, ".")) {
-            gof_refuse(f, "a selector, near");
+        } $else $if (gof_eat(f, ".")) {
+            $var: int64 t <- rd(x, 0);
+            $if (!gof_is_struct(f, t)) { gof_refuse(f, "a selector on a value that is not a structure, near"); }
+            $var: ptr name <- arena_alloc(gof_cx(f), 16);
+            $var: int64 at <- gof_identifier(f, name);
+            $var: ptr field <- gof_field(f, t, rd(name, 0) as ptr, rd(name, 8));
+            $if (field as int64 == 0) { trl_report(gof_tl(f), at, TE_INVALID, "a field that the structure does not have:", rd(name, 0) as ptr, rd(name, 8)); }
+            x <- gof_load(f, rd(field, 16), gof_part(f, rd(x, 16), rd(field, 24)));
         } $else $if (gof_is(f, "(")) {
             gof_refuse(f, "a call of a value, near");
         } $else {

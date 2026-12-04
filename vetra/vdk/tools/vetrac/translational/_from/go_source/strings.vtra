@@ -1,0 +1,262 @@
+# ============================================================================
+# Go source: strings. A string is never written to; comparing, indexing, cutting and decoding need no allocation. Joining strings at run
+# time would need the collected heap and is refused; constant strings are joined here. The two loops a program needs (ordering two strings
+# and decoding a rune) are functions made in the module when they are used.
+# ============================================================================
+# the order of two constant strings: -1, 0 or 1
+$fn: gof_constant_order(ptr a, ptr b) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < rd(a, 8) && i < rd(b, 8)) {
+        $var: int64 x <- load_u8(rd(a, 0) as ptr + i) as int64;
+        $var: int64 y <- load_u8(rd(b, 0) as ptr + i) as int64;
+        $if (x != y) { $if (x < y) { $ret 0 - 1; } $ret 1; }
+        i <- i + 1;
+    }
+    $if (rd(a, 8) == rd(b, 8)) { $ret 0; }
+    $if (rd(a, 8) < rd(b, 8)) { $ret 0 - 1; }
+    $ret 1;
+}
+# the function of the module that orders two strings, declared at its first use
+$fn: gof_order_function(ptr f) -> int64 {
+    $if (rd(f, GF_ORDER) == 0) {
+        $var: int64 fi <- trl_declare(gof_tl(f), "go.string_order", 15, 0, T_I64, 2);
+        trl_param(gof_tl(f), fi, 0, T_PTR);
+        trl_param(gof_tl(f), fi, 1, T_PTR);
+        wr(f, GF_ORDER, fi + 1);
+    }
+    $ret rd(f, GF_ORDER) - 1;
+}
+$fn: gof_decode_function(ptr f) -> int64 {
+    $if (rd(f, GF_DECODE) == 0) {
+        $var: int64 fi <- trl_declare(gof_tl(f), "go.decode_rune", 14, 0, T_I64, 2);
+        trl_param(gof_tl(f), fi, 0, T_PTR);
+        trl_param(gof_tl(f), fi, 1, T_I64);
+        wr(f, GF_DECODE, fi + 1);
+    }
+    $ret rd(f, GF_DECODE) - 1;
+}
+$fn: gof_string_binary(ptr f, int64 off, ptr p, int64 n, ptr x, ptr y) -> ptr {
+    $var: int64 cmp <- gof_comparison(p, n);
+    $var: bool both <- rd(x, 8) == 1 && rd(y, 8) == 1;
+    $if (cmp == 0) {
+        $if (!name_is(p, n, "+")) { gof_fail_at(f, off, TE_INVALID, "an operator that strings do not have"); }
+        $if (!both) { gof_fail_at(f, off, TE_UNSUPPORTED, "joining strings at run time (it needs the collected heap)"); }
+        $var: ptr a <- rd(x, 16) as ptr;
+        $var: ptr b <- rd(y, 16) as ptr;
+        $var: int64 total <- rd(a, 8) + rd(b, 8);
+        $if (total > GO_MAX_OBJECT) { gof_fail_at(f, off, TE_COUNT, "a constant string above 262144 bytes"); }
+        $var: ptr out <- perm_alloc(gof_cx(f), total + 8);
+        mem_copy(out, rd(a, 0) as ptr, rd(a, 8));
+        mem_copy(out + rd(a, 8), rd(b, 0) as ptr, rd(b, 8));
+        $ret gof_constant(f, GT_STRING, gof_bytes(f, out, total) as int64);
+    }
+    $if (both) {
+        $var: int64 order <- gof_constant_order(rd(x, 16) as ptr, rd(y, 16) as ptr);
+        $var: bool r <- order == 0;
+        $if (cmp == VO_NE) { r <- order != 0; } $if (cmp == VO_LT) { r <- order < 0; } $if (cmp == VO_LE) { r <- order <= 0; }
+        $if (cmp == VO_GT) { r <- order > 0; } $if (cmp == VO_GE) { r <- order >= 0; }
+        $ret gof_constant(f, GT_BOOL, r as int64);
+    }
+    $var: int64 a <- gof_temp(f, x);
+    $var: int64 b <- gof_temp(f, y);
+    $var: int64 fi <- gof_order_function(f);
+    em_emit(f, VO_ARG, T_PTR, a, 0, 0);
+    em_emit(f, VO_ARG, T_PTR, b, 0, 1);
+    $var: int64 order <- em_def(f, VO_CALL, T_I64, 0, 2, fi);
+    $var: int64 zero <- em_const(f, T_I64, 0);
+    $ret gof_computed(f, GT_BOOL, em_cmp(f, cmp, T_I64, order, zero));
+}
+# an index or a bound of a cut, as a 64 bit number
+$fn: gof_position(ptr f, int64 off, ptr x) -> int64 {
+    $if (!gof_is_integer(rd(x, 0))) { gof_fail_at(f, off, TE_INVALID, "an index that is not an integer"); }
+    $if (rd(x, 8) == 1) {
+        $if (rd(x, 16) < 0) { gof_fail_at(f, off, TE_INVALID, "a negative constant index"); }
+        $ret em_const(f, T_I64, rd(x, 16));
+    }
+    $ret em_cast(f, T_I64, gof_mach(rd(x, 0)), rd(x, 16));
+}
+# fails with a panic unless low is at most high, both read as unsigned numbers
+$fn: gof_at_most(ptr f, int64 low, int64 high, ptr line) -> void {
+    $var: int64 a <- em_cast(f, T_U64, T_I64, low);
+    $var: int64 b <- em_cast(f, T_U64, T_I64, high);
+    gof_require(f, em_cmp(f, VO_LE, T_U64, a, b), line);
+}
+# `s[i]`, `s[low:high]`, `s[low:]`, `s[:high]`: the cursor is behind the `[`
+$fn: gof_string_index(ptr f, int64 off, ptr x) -> ptr {
+    $var: ptr low <- 0 as ptr;
+    $var: ptr high <- 0 as ptr;
+    $var: bool cut <- false;
+    $var: int64 saved <- rd(f, GF_HEADER);
+    wr(f, GF_HEADER, 0);
+    $var: int64 object <- gof_temp(f, x);
+    $if (!gof_is(f, ":")) { low <- gof_expression(f); }
+    $if (gof_eat(f, ":")) {
+        cut <- true;
+        $if (!gof_is(f, "]")) { high <- gof_expression(f); }
+        $if (gof_is(f, ":")) { gof_invalid(f, "a third bound in a cut of a string, near"); }
+    }
+    gof_expect(f, "]");
+    wr(f, GF_HEADER, saved);
+    $var: int64 known <- 0 - 1;
+    $if (rd(x, 8) == 1) { known <- rd(rd(x, 16) as ptr, 8); }
+    $if (!cut) {
+        $var: int64 i <- gof_position(f, off, low);
+        $if (rd(low, 8) == 1 && known >= 0 && rd(low, 16) >= known) { gof_fail_at(f, off, TE_INVALID, "a constant index out of range"); }
+        $var: int64 length <- gof_string_length(f, object);
+        $var: int64 u <- em_cast(f, T_U64, T_I64, i);
+        $var: int64 limit <- em_cast(f, T_U64, T_I64, length);
+        gof_require(f, em_cmp(f, VO_LT, T_U64, u, limit), "panic: runtime error: index out of range\n");
+        $var: int64 at <- em_offset(f, gof_string_data(f, object), i);
+        $ret gof_computed(f, GT_UINT8, em_def(f, VO_LOAD, T_U8, at, 0, 0));
+    }
+    $if (low as int64 != 0 && high as int64 != 0 && rd(low, 8) == 1 && rd(high, 8) == 1 && rd(low, 16) > rd(high, 16)) { gof_fail_at(f, off, TE_INVALID, "bounds of a cut in the wrong order"); }
+    $if (known >= 0 && ((low as int64 != 0 && rd(low, 8) == 1 && rd(low, 16) > known) || (high as int64 != 0 && rd(high, 8) == 1 && rd(high, 16) > known))) { gof_fail_at(f, off, TE_INVALID, "a constant bound out of range"); }
+    $var: int64 from <- 0;
+    $if (low as int64 != 0) { from <- gof_position(f, off, low); } $else { from <- em_const(f, T_I64, 0); }
+    $var: int64 to <- 0;
+    $if (high as int64 != 0) {
+        to <- gof_position(f, off, high);
+        $var: int64 length <- gof_string_length(f, object);
+        gof_at_most(f, to, length, "panic: runtime error: slice bounds out of range\n");
+    } $else {
+        to <- gof_string_length(f, object);
+    }
+    gof_at_most(f, from, to, "panic: runtime error: slice bounds out of range\n");
+    $var: int64 data <- em_offset(f, gof_string_data(f, object), from);
+    $var: int64 length <- em_def(f, VO_SUB, T_I64, to, from, 0);
+    $ret gof_computed(f, GT_STRING, gof_string_make(f, data, length));
+}
+
+# ---- the made functions --------------------------------------------------------------------------------------
+$fn: gof_made_return(ptr f, int64 v) -> void { em_emit(f, VO_RET, T_I64, v, 0, 0); }
+$fn: gof_order_body(ptr f) -> void {
+    $var: int64 fi <- rd(f, GF_ORDER) - 1;
+    $var: int64 mark <- trl_body_begin(gof_tl(f), fi);
+    $var: int64 index <- em_slot(f, T_I64);
+    $var: int64 shorter <- em_slot(f, T_I64);
+    $var: int64 la <- gof_string_length(f, em_load_slot(f, T_PTR, 0));
+    $var: int64 lb <- gof_string_length(f, em_load_slot(f, T_PTR, 1));
+    em_store_slot(f, T_I64, shorter, em_choose(f, T_I64, em_cmp(f, VO_LT, T_I64, la, lb), la, lb));
+    em_store_slot(f, T_I64, index, em_const(f, T_I64, 0));
+    $var: int64 head <- em_label(f);
+    $var: int64 tail <- em_label(f);
+    $var: int64 next <- em_label(f);
+    em_jump(f, head);
+    em_place(f, head);
+    $var: int64 i <- em_load_slot(f, T_I64, index);
+    $var: int64 n <- em_load_slot(f, T_I64, shorter);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_LT, T_I64, i, n), tail);
+    $var: int64 a <- em_def(f, VO_LOAD, T_U8, em_offset(f, gof_string_data(f, em_load_slot(f, T_PTR, 0)), i), 0, 0);
+    $var: int64 b <- em_def(f, VO_LOAD, T_U8, em_offset(f, gof_string_data(f, em_load_slot(f, T_PTR, 1)), i), 0, 0);
+    em_branch(f, VO_BRNZ, em_cmp(f, VO_EQ, T_U8, a, b), next);
+    $var: int64 below <- em_const(f, T_I64, 0 - 1);
+    $var: int64 above <- em_const(f, T_I64, 1);
+    gof_made_return(f, em_choose(f, T_I64, em_cmp(f, VO_LT, T_U8, a, b), below, above));
+    em_place(f, next);
+    $var: int64 one <- em_const(f, T_I64, 1);
+    em_store_slot(f, T_I64, index, em_def(f, VO_ADD, T_I64, em_load_slot(f, T_I64, index), one, 0));
+    em_jump(f, head);
+    em_place(f, tail);
+    $var: int64 x <- gof_string_length(f, em_load_slot(f, T_PTR, 0));
+    $var: int64 y <- gof_string_length(f, em_load_slot(f, T_PTR, 1));
+    $var: int64 same <- em_label(f);
+    em_branch(f, VO_BRNZ, em_cmp(f, VO_EQ, T_I64, x, y), same);
+    $var: int64 less <- em_const(f, T_I64, 0 - 1);
+    $var: int64 more <- em_const(f, T_I64, 1);
+    gof_made_return(f, em_choose(f, T_I64, em_cmp(f, VO_LT, T_I64, x, y), less, more));
+    em_place(f, same);
+    gof_made_return(f, em_const(f, T_I64, 0));
+    trl_body_end(gof_tl(f), fi, mark);
+}
+# goes to `other` unless low <= v <= high
+$fn: gof_within(ptr f, int64 v, int64 low, int64 high, int64 other) -> void {
+    $var: int64 a <- em_const(f, T_I64, low);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_GE, T_I64, v, a), other);
+    $var: int64 b <- em_const(f, T_I64, high);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_LE, T_I64, v, b), other);
+}
+$fn: gof_set(ptr f, int64 slot, int64 v) -> void { em_store_slot(f, T_I64, slot, em_const(f, T_I64, v)); }
+# stores `chosen` in the slot when v equals `special`, `usual` otherwise
+$fn: gof_set_when(ptr f, int64 slot, int64 v, int64 special, int64 chosen, int64 usual) -> void {
+    $var: int64 s <- em_const(f, T_I64, special);
+    $var: int64 yes <- em_const(f, T_I64, chosen);
+    $var: int64 no <- em_const(f, T_I64, usual);
+    em_store_slot(f, T_I64, slot, em_choose(f, T_I64, em_cmp(f, VO_EQ, T_I64, v, s), yes, no));
+}
+# the byte at position i of the string of the first parameter, as a 64 bit number
+$fn: gof_byte_at(ptr f, int64 i) -> int64 {
+    $var: int64 at <- em_offset(f, gof_string_data(f, em_load_slot(f, T_PTR, 0)), i);
+    $ret em_cast(f, T_I64, T_U8, em_def(f, VO_LOAD, T_U8, at, 0, 0));
+}
+# the rune that starts at the position (second parameter, below the length): its value plus its width times 2 to the 32. A byte sequence
+# that is not UTF-8 gives U+FFFD of width 1.
+$fn: gof_decode_body(ptr f) -> void {
+    $var: int64 fi <- rd(f, GF_DECODE) - 1;
+    $var: int64 mark <- trl_body_begin(gof_tl(f), fi);
+    $var: int64 need <- em_slot(f, T_I64);
+    $var: int64 value <- em_slot(f, T_I64);
+    $var: int64 low <- em_slot(f, T_I64);
+    $var: int64 high <- em_slot(f, T_I64);
+    $var: int64 k <- em_slot(f, T_I64);
+    $var: int64 bad <- em_label(f);
+    $var: int64 multi <- em_label(f);
+    $var: int64 three <- em_label(f);
+    $var: int64 four <- em_label(f);
+    $var: int64 follow <- em_label(f);
+    $var: int64 head <- em_label(f);
+    $var: int64 good <- em_label(f);
+    $var: int64 b0 <- gof_byte_at(f, em_load_slot(f, T_I64, 1));
+    $var: int64 ascii <- em_const(f, T_I64, 128);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_LT, T_I64, b0, ascii), multi);
+    $var: int64 one_wide <- em_const(f, T_I64, 4294967296);
+    gof_made_return(f, em_def(f, VO_ADD, T_I64, b0, one_wide, 0));
+    em_place(f, multi);
+    gof_within(f, b0, 0xC2, 0xDF, three);
+    gof_set(f, need, 2); gof_set(f, low, 0x80); gof_set(f, high, 0xBF);
+    $var: int64 base2 <- em_const(f, T_I64, 0xC0);
+    em_store_slot(f, T_I64, value, em_def(f, VO_SUB, T_I64, b0, base2, 0));
+    em_jump(f, follow);
+    em_place(f, three);
+    gof_within(f, b0, 0xE0, 0xEF, four);
+    gof_set(f, need, 3); gof_set_when(f, low, b0, 0xE0, 0xA0, 0x80); gof_set_when(f, high, b0, 0xED, 0x9F, 0xBF);
+    $var: int64 base3 <- em_const(f, T_I64, 0xE0);
+    em_store_slot(f, T_I64, value, em_def(f, VO_SUB, T_I64, b0, base3, 0));
+    em_jump(f, follow);
+    em_place(f, four);
+    gof_within(f, b0, 0xF0, 0xF4, bad);
+    gof_set(f, need, 4); gof_set_when(f, low, b0, 0xF0, 0x90, 0x80); gof_set_when(f, high, b0, 0xF4, 0x8F, 0xBF);
+    $var: int64 base4 <- em_const(f, T_I64, 0xF0);
+    em_store_slot(f, T_I64, value, em_def(f, VO_SUB, T_I64, b0, base4, 0));
+    em_jump(f, follow);
+    em_place(f, follow);
+    $var: int64 end <- em_def(f, VO_ADD, T_I64, em_load_slot(f, T_I64, 1), em_load_slot(f, T_I64, need), 0);
+    $var: int64 length <- gof_string_length(f, em_load_slot(f, T_PTR, 0));
+    em_branch(f, VO_BRZ, em_cmp(f, VO_LE, T_I64, end, length), bad);
+    gof_set(f, k, 1);
+    em_jump(f, head);
+    em_place(f, head);
+    $var: int64 now <- em_load_slot(f, T_I64, k);
+    $var: int64 all <- em_load_slot(f, T_I64, need);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_LT, T_I64, now, all), good);
+    $var: int64 b <- gof_byte_at(f, em_def(f, VO_ADD, T_I64, em_load_slot(f, T_I64, 1), em_load_slot(f, T_I64, k), 0));
+    $var: int64 least <- em_load_slot(f, T_I64, low);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_GE, T_I64, b, least), bad);
+    $var: int64 most <- em_load_slot(f, T_I64, high);
+    em_branch(f, VO_BRZ, em_cmp(f, VO_LE, T_I64, b, most), bad);
+    $var: int64 sixty_four <- em_const(f, T_I64, 64);
+    $var: int64 shifted <- em_def(f, VO_MUL, T_I64, em_load_slot(f, T_I64, value), sixty_four, 0);
+    $var: int64 marker <- em_const(f, T_I64, 0x80);
+    $var: int64 bits <- em_def(f, VO_SUB, T_I64, b, marker, 0);
+    em_store_slot(f, T_I64, value, em_def(f, VO_ADD, T_I64, shifted, bits, 0));
+    gof_set(f, low, 0x80); gof_set(f, high, 0xBF);
+    $var: int64 step <- em_const(f, T_I64, 1);
+    em_store_slot(f, T_I64, k, em_def(f, VO_ADD, T_I64, em_load_slot(f, T_I64, k), step, 0));
+    em_jump(f, head);
+    em_place(f, good);
+    $var: int64 unit <- em_const(f, T_I64, 4294967296);
+    $var: int64 wide <- em_def(f, VO_MUL, T_I64, em_load_slot(f, T_I64, need), unit, 0);
+    gof_made_return(f, em_def(f, VO_ADD, T_I64, em_load_slot(f, T_I64, value), wide, 0));
+    em_place(f, bad);
+    gof_made_return(f, em_const(f, T_I64, 0xFFFD + 4294967296));
+    trl_body_end(gof_tl(f), fi, mark);
+}

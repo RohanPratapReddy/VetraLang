@@ -10,11 +10,13 @@ $const: int64 GA_VARIABLE <- 1;
 $const: int64 GA_ELEMENT <- 2;
 
 # ---- looking ahead ----
-# whether the `{` that is k tokens ahead opens a composite literal of an array type (`]T{`)
+# whether the `{` that is k tokens ahead opens a composite literal: of an array type (`]T{`) or of a structure type of the file (`T{`)
 $fn: gof_literal_brace(ptr f, int64 k) -> bool {
-    $if (k < 2 || !gof_is_at(f, k - 2, "]")) { $ret false; }
+    $if (k < 1) { $ret false; }
     $var: ptr t <- gof_ahead(f, k - 1);
-    $ret rd(t, 0) == GK_NAME && gof_predeclared(gof_source(f) + rd(t, 8), rd(t, 16)) != 0;
+    $if (rd(t, 0) != GK_NAME) { $ret false; }
+    $if (gof_find_struct(f, gof_source(f) + rd(t, 8), rd(t, 16)) != 0) { $ret true; }
+    $ret k >= 2 && gof_is_at(f, k - 2, "]") && gof_predeclared(gof_source(f) + rd(t, 8), rd(t, 16)) != 0;
 }
 $fn: gof_assignment_at(ptr f, int64 k) -> bool {
     $ret gof_is_at(f, k, "=") || gof_is_at(f, k, ":=") || gof_is_at(f, k, "+=") || gof_is_at(f, k, "-=") || gof_is_at(f, k, "*=") || gof_is_at(f, k, "/=")
@@ -72,25 +74,36 @@ $fn: gof_target(ptr f) -> ptr {
         trl_report(gof_tl(f), off, TE_UNSUPPORTED, "an assignment to a name that is not a local variable:", p, n);
     }
     $var: int64 t <- rd(gof_local(f, i), 16);
-    $if (!gof_is(f, "[")) {
-        $if (gof_is(f, ".")) { gof_refuse(f, "a selector, near"); }
+    $if (!gof_is(f, "[") && !gof_is(f, ".")) {
         wr(r, 0, GA_VARIABLE); wr(r, 8, i); wr(r, 16, t);
         $ret r;
     }
-    # an element: the array is used, and every index is evaluated here
+    # an element or a field: the variable is used, and every index is evaluated here
     wr(gof_local(f, i), 32, 1);
+    $if (t < GT_ARRAYS) { gof_invalid(f, "a part of a value that has no parts, near"); }
     $var: int64 address <- gof_region_address(f, t, rd(gof_local(f, i), 24));
-    $if (t < GT_ARRAYS) { gof_invalid(f, "an index of a value that is not an array, near"); }
-    $while (gof_is(f, "[")) {
+    $while (gof_is(f, "[") || gof_is(f, ".")) {
         $var: int64 at <- gof_offset(f);
+        $if (gof_eat(f, ".")) {
+            $if (!gof_is_struct(f, t)) { gof_refuse(f, "a selector on a value that is not a structure, near"); }
+            $var: ptr field_name <- arena_alloc(gof_cx(f), 16);
+            gof_identifier(f, field_name);
+            $var: ptr field <- gof_field(f, t, rd(field_name, 0) as ptr, rd(field_name, 8));
+            $if (field as int64 == 0) { gof_fail_at(f, at, TE_INVALID, "a field that the structure does not have"); }
+            address <- gof_part(f, address, rd(field, 24));
+            t <- rd(field, 16);
+            $continue;
+        }
         gof_advance(f);
-        $if (t < GT_ARRAYS) { gof_invalid(f, "an index of a value that is not an array, near"); }
+        $if (t == GT_STRING) { gof_invalid(f, "an assignment into a string, near"); }
+        $if (!gof_is_array(f, t)) { gof_invalid(f, "an index of a value that is not an array, near"); }
+        $var: int64 saved <- gof_inside(f);
         $var: ptr index <- gof_expression(f);
         gof_expect(f, "]");
+        gof_outside(f, saved);
         address <- gof_element(f, at, t, address, index);
         t <- rd(gof_array(f, t), 0);
     }
-    $if (gof_is(f, ".")) { gof_refuse(f, "a selector, near"); }
     wr(r, 0, GA_ELEMENT); wr(r, 8, address); wr(r, 16, t);
     $ret r;
 }
@@ -114,7 +127,8 @@ $fn: gof_values(ptr f, ptr values, ptr offsets) -> int64 {
 # an array value that is assigned together with others is copied first
 $fn: gof_detach(ptr f, ptr x) -> ptr {
     $var: int64 t <- rd(x, 0);
-    $if (t < GT_ARRAYS) { $ret x; }
+    # a constant string gets an object of its own when its value is made
+    $if (t < GT_ARRAYS || rd(x, 8) == 1) { $ret x; }
     $var: int64 region <- gof_region(f, t);
     gof_copy(f, t, gof_region_address(f, t, region), rd(x, 16));
     $ret gof_computed(f, t, gof_region_address(f, t, region));
@@ -256,16 +270,19 @@ $fn: gof_compound(ptr f, int64 op) -> void {
 }
 
 # ---- calls as statements ----
-# panic("text")
+# panic("text"), also with a constant string
 $fn: gof_panic_call(ptr f) -> void {
     gof_advance(f);
     gof_expect(f, "(");
-    $if (gof_kind(f) != GK_TEXT) { gof_refuse(f, "panic with anything but a string literal, near"); }
-    $var: int64 n <- gof_length(f) - 2;
-    $var: ptr text <- gof_text(f) + 1;
-    gof_advance(f);
+    $var: int64 at <- gof_offset(f);
+    $var: int64 saved <- gof_inside(f);
+    $var: ptr x <- gof_expression(f);
     gof_eat(f, ",");
     gof_expect(f, ")");
+    gof_outside(f, saved);
+    $if (rd(x, 0) != GT_STRING || rd(x, 8) != 1) { gof_fail_at(f, at, TE_UNSUPPORTED, "panic with anything but a constant string"); }
+    $var: int64 n <- rd(rd(x, 16) as ptr, 8);
+    $var: ptr text <- rd(rd(x, 16) as ptr, 0) as ptr;
     $var: ptr line <- arena_alloc(gof_cx(f), n + 16);
     mem_copy(line, "panic: ", 7);
     mem_copy(line + 7, text, n);
@@ -393,9 +410,15 @@ $fn: gof_block(ptr f) -> bool {
     gof_leave(f);
     $ret terminating;
 }
+$fn: gof_header_statement(ptr f) -> void {
+    $var: int64 saved <- rd(f, GF_HEADER);
+    wr(f, GF_HEADER, 1);
+    gof_simple(f);
+    wr(f, GF_HEADER, saved);
+}
 $fn: gof_condition(ptr f) -> int64 {
     $var: int64 off <- gof_offset(f);
-    $var: ptr c <- gof_expression(f);
+    $var: ptr c <- gof_header(f);
     $if (rd(c, 0) != GT_BOOL) { gof_fail_at(f, off, TE_INVALID, "a condition that is not a truth value"); }
     $ret gof_temp(f, c);
 }
@@ -403,7 +426,7 @@ $fn: gof_if(ptr f) -> bool {
     gof_enter(f);
     gof_open_scope(f);
     $if (gof_look(f, 1) >= 0) {
-        $if (!gof_is(f, ";")) { gof_simple(f); }
+        $if (!gof_is(f, ";")) { gof_header_statement(f); }
         gof_expect(f, ";");
     }
     $var: int64 other <- em_label(f);
@@ -439,7 +462,49 @@ $fn: gof_loop_body(ptr f, ptr leave, int64 again) -> void {
     wr(f, GF_BREAK, outer);
     wr(f, GF_LOOP, loop_before);
 }
-# `for k, v := range x` over an integer or an array, `for range x`
+# the loop over the runes of a string, as it was when the loop began: the key is the position of the first byte, the value the rune
+$fn: gof_range_string(ptr f, ptr names, int64 n, int64 source) -> bool {
+    $var: int64 copy <- gof_region(f, GT_STRING);
+    gof_copy(f, GT_STRING, gof_region_address(f, GT_STRING, copy), source);
+    $var: int64 position <- em_slot(f, T_I64);
+    $var: int64 following <- em_slot(f, T_I64);
+    em_store_slot(f, T_I64, position, em_const(f, T_I64, 0));
+    $var: int64 key <- 0 - 1;
+    $var: int64 value <- 0 - 1;
+    $if (n > 0 && !name_is(rd(names, 0) as ptr, rd(names, 8), "_")) { key <- gof_declare_local(f, rd(names, 0) as ptr, rd(names, 8), rd(names, 16), GT_INT, 0 - 1); }
+    $if (n > 1 && !name_is(rd(names, 24) as ptr, rd(names, 32), "_")) { value <- gof_declare_local(f, rd(names, 24) as ptr, rd(names, 32), rd(names, 40), GT_INT32, 0 - 1); }
+    $var: int64 decode <- gof_decode_function(f);
+    $var: ptr leave <- gof_breakable(f);
+    $var: int64 head <- em_label(f);
+    $var: int64 again <- em_label(f);
+    $var: int64 body <- em_label(f);
+    em_jump(f, head);
+    em_place(f, head);
+    $var: int64 now <- em_load_slot(f, T_I64, position);
+    $var: int64 length <- gof_string_length(f, gof_region_address(f, GT_STRING, copy));
+    em_branch(f, VO_BRZ, em_cmp(f, VO_LT, T_I64, now, length), rd(leave, 0));
+    # the arguments are made first: nothing may stand between them and the call
+    $var: int64 whole <- gof_region_address(f, GT_STRING, copy);
+    $var: int64 from <- em_load_slot(f, T_I64, position);
+    em_emit(f, VO_ARG, T_PTR, whole, 0, 0);
+    em_emit(f, VO_ARG, T_I64, from, 0, 1);
+    $var: int64 both <- em_def(f, VO_CALL, T_I64, 0, 2, decode);
+    $var: int64 unit <- em_const(f, T_I64, 4294967296);
+    $var: int64 width <- em_def(f, VO_DIV, T_I64, both, unit, 0);
+    em_store_slot(f, T_I64, following, em_def(f, VO_ADD, T_I64, em_load_slot(f, T_I64, position), width, 0));
+    $if (key >= 0) { gof_write_local(f, key, em_load_slot(f, T_I64, position)); }
+    $if (value >= 0) { gof_write_local(f, value, em_cast(f, T_I32, T_I64, both)); }
+    em_jump(f, body);
+    em_place(f, again);
+    em_store_slot(f, T_I64, position, em_load_slot(f, T_I64, following));
+    em_jump(f, head);
+    em_place(f, body);
+    gof_loop_body(f, leave, again);
+    em_jump(f, again);
+    em_place(f, rd(leave, 0));
+    $ret false;
+}
+# `for k, v := range x` over an integer, a string or an array, `for range x`
 $fn: gof_range(ptr f, int64 range_at) -> bool {
     $var: ptr names <- arena_alloc(gof_cx(f), 48);
     $var: int64 n <- 0;
@@ -457,13 +522,15 @@ $fn: gof_range(ptr f, int64 range_at) -> bool {
     $if (!gof_eat_word(f, "range")) { gof_syntax(f, "`range` is expected, near"); }
     $var: int64 off <- gof_offset(f);
     $var: bool plain <- gof_kind(f) == GK_NAME && gof_is_at(f, 1, "{");
-    $var: ptr x <- gof_expression(f);
+    $var: ptr x <- gof_header(f);
     $var: int64 xt <- rd(x, 0);
+    $if (xt == GT_STRING) { $ret gof_range_string(f, names, n, gof_temp(f, x)); }
     $var: int64 kt <- GT_INT;
     $var: int64 bound <- 0;
     $var: int64 elem <- 0;
     $var: int64 copy <- 0;
     $if (xt >= GT_ARRAYS) {
+        $if (!gof_is_array(f, xt)) { gof_fail_at(f, off, TE_UNSUPPORTED, "a range over a structure"); }
         $if (n < 2 && !plain) { gof_fail_at(f, off, TE_UNSUPPORTED, "a range over the indexes of an array that is not a variable"); }
         elem <- rd(gof_array(f, xt), 0);
         bound <- em_const(f, T_I64, rd(gof_array(f, xt), 8));
@@ -522,7 +589,7 @@ $fn: gof_for(ptr f) -> bool {
     $else {
         $var: bool clauses <- gof_look(f, 1) >= 0;
         $if (clauses) {
-            $if (!gof_is(f, ";")) { gof_simple(f); }
+            $if (!gof_is(f, ";")) { gof_header_statement(f); }
             gof_expect(f, ";");
         }
         $var: ptr leave <- gof_breakable(f);
@@ -543,7 +610,7 @@ $fn: gof_for(ptr f) -> bool {
         em_place(f, again);
         $if (clauses && !gof_is(f, "{")) {
             $if (gof_look(f, 0) >= 0 && gof_is_at(f, gof_look(f, 0), ":=")) { gof_invalid(f, "a declaration after the condition of a loop:"); }
-            gof_simple(f);
+            gof_header_statement(f);
         }
         em_jump(f, head);
         em_place(f, body);
@@ -562,15 +629,15 @@ $fn: gof_switch(ptr f) -> bool {
     gof_enter(f);
     gof_open_scope(f);
     $if (gof_look(f, 1) >= 0) {
-        $if (!gof_is(f, ";")) { gof_simple(f); }
+        $if (!gof_is(f, ";")) { gof_header_statement(f); }
         gof_expect(f, ";");
     }
     $var: ptr tag <- 0 as ptr;
     $if (!gof_is(f, "{")) {
         $var: int64 off <- gof_offset(f);
-        tag <- gof_expression(f);
+        tag <- gof_header(f);
         $if (rd(tag, 0) == GT_NONE) { gof_fail_at(f, off, TE_INVALID, "a call without a result used as a value"); }
-        $if (rd(tag, 0) >= GT_ARRAYS) { gof_fail_at(f, off, TE_UNSUPPORTED, "a switch over an array"); }
+        $if (rd(tag, 0) >= GT_ARRAYS && rd(tag, 0) != GT_STRING) { gof_fail_at(f, off, TE_UNSUPPORTED, "a switch over an array or a structure"); }
         $if (rd(tag, 8) == 1) { tag <- gof_checked(f, off, gof_default_type(rd(tag, 0)), rd(tag, 16)); }
     }
     gof_expect(f, "{");
@@ -595,7 +662,12 @@ $fn: gof_switch(ptr f) -> bool {
                     $if (rd(c, 8) == 1) {
                         c <- gof_as(f, c, rd(tag, 0), off);
                         $var: int64 i <- 0;
-                        $while (i < nseen) { $if (rd(seen, i * 8) == rd(c, 16)) { gof_fail_at(f, off, TE_INVALID, "a case value that appears twice"); } i <- i + 1; }
+                        $while (i < nseen) {
+                            $var: bool equal <- rd(seen, i * 8) == rd(c, 16);
+                            $if (rd(c, 0) == GT_STRING) { equal <- gof_constant_order(rd(seen, i * 8) as ptr, rd(c, 16) as ptr) == 0; }
+                            $if (equal) { gof_fail_at(f, off, TE_INVALID, "a case value that appears twice"); }
+                            i <- i + 1;
+                        }
                         $if (nseen >= GO_MAX_CASES) { gof_fail_at(f, off, TE_COUNT, "more than 512 constant cases"); }
                         wr(seen, nseen * 8, rd(c, 16));
                         nseen <- nseen + 1;
@@ -645,7 +717,14 @@ $fn: gof_return(ptr f) -> void {
         $var: int64 off <- gof_offset(f);
         $var: ptr x <- gof_as(f, gof_expression(f), t, off);
         $if (gof_is(f, ",")) { gof_invalid(f, "more results than the function has, near"); }
-        em_emit(f, VO_RET, gof_mach(t), gof_temp(f, x), 0, 0);
+        $if (t >= GT_ARRAYS) {
+            # the object of the caller is the hidden first parameter
+            $var: int64 v <- gof_temp(f, x);
+            gof_copy(f, t, em_load_slot(f, T_PTR, 0), v);
+            em_emit(f, VO_RET, T_VOID, 0, 0, 0);
+        } $else {
+            em_emit(f, VO_RET, gof_mach(t), gof_temp(f, x), 0, 0);
+        }
     }
     gof_new_block(f);
 }
