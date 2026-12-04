@@ -1,0 +1,65 @@
+$lang: 6;
+# mvc toolkit, x86_64: a register bus over input and output ports. The context of the bus carries the first port. Ports are read and
+# written in 1, 2 or 4 bytes; 8 bytes are refused. The instructions need privilege and have never been run. Builds for x86_64 only: the
+# other targets have no ports.
+$import: ../../hardware/bus;
+
+# whether the window of length ports from base lies inside the 65536 ports
+$fn: port_window_good(uint64 base, uint64 length) -> bool { $ret length != 0 && base < 65536 && length <= 65536 - base; }
+
+@cfg(target_arch = "x86_64")
+$fn: port_bus_read(ptr context, uint64 offset, int64 width) -> uint64 {
+    $var: uint64 port <- context as uint64 + offset;
+    $var: uint64 value <- 0xFFFFFFFFFFFFFFFF;
+    $if (width == 1) {
+        $unsafe { $asm: ($target <- "x86_64", $in <- (port), $out <- value) {
+            mov rdx, rdi
+            xor eax, eax
+            in al, dx
+        } }
+    } $else $if (width == 2) {
+        $unsafe { $asm: ($target <- "x86_64", $in <- (port), $out <- value) {
+            mov rdx, rdi
+            xor eax, eax
+            in ax, dx
+        } }
+    } $else $if (width == 4) {
+        $unsafe { $asm: ($target <- "x86_64", $in <- (port), $out <- value) {
+            mov rdx, rdi
+            in eax, dx
+        } }
+    }
+    $ret value;
+}
+@cfg(target_arch = "x86_64")
+$fn: port_bus_write(ptr context, uint64 offset, int64 width, uint64 value) -> void {
+    $var: uint64 port <- context as uint64 + offset;
+    $if (width == 1) {
+        $unsafe { $asm: ($target <- "x86_64", $in <- (port, value)) {
+            mov rdx, rdi
+            mov rax, rsi
+            out dx, al
+        } }
+    } $else $if (width == 2) {
+        $unsafe { $asm: ($target <- "x86_64", $in <- (port, value)) {
+            mov rdx, rdi
+            mov rax, rsi
+            out dx, ax
+        } }
+    } $else $if (width == 4) {
+        $unsafe { $asm: ($target <- "x86_64", $in <- (port, value)) {
+            mov rdx, rdi
+            mov rax, rsi
+            out dx, eax
+        } }
+    }
+}
+# a bus of length ports from base; false, with a bus that refuses everything, outside the ports
+@cfg(target_arch = "x86_64")
+$fn: port_bus_start(&mut RegisterBus b, uint64 base, uint64 length) -> bool {
+    $var: bool good <- port_window_good(base, length);
+    $var: uint64 admitted <- 0;
+    $if (good) { admitted <- length; }
+    bus_start(b, port_bus_read, port_bus_write, base as ptr, admitted);
+    $ret good;
+}

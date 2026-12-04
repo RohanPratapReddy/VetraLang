@@ -1,0 +1,218 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# toolkit x86_64 and device helpers: the interrupt controllers over ordinary memory and an imitation, the event timer arithmetic, keyboard
+# bytes, a picture, a virtqueue whose device is played by the test, and the two processor instructions that need no privilege. No
+# controller, timer, keyboard, display or queue device is reached and no port is touched.
+$import: parts/host;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/vpi;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/hardware/vpi;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/drivers/vpi;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/drivers/virtio_queue;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/control_registers;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/port_bus;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/local_controller;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/io_controller;
+
+# ---- the local interrupt controller over memory ---------------------------------------------------------------------------------------
+$var: Arr[uint64:512] page;
+$fn: word_at(uint64 offset) -> uint64 { $ret (page[offset // 8] >&s (8 * (offset % 8))) & 0xFFFFFFFF; }
+$fn: local_checks() -> void {
+    $var: RegisterBus b;
+    $var: uint64 word <- 0;
+    $var: uint64 value <- 0;
+    expect(mmio_start(&mut b, &page[0] as uint64, LOCAL_WINDOW), 1);
+    expect(!local_enable(&mut b, 0x20) && !local_enable(&mut b, 0x1FF) && local_enable(&mut b, 0xFF) && word_at(LOCAL_SPURIOUS) == 0x1FF, 2);
+    page[LOCAL_IDENTIFIER // 8] <- 0x07000000;
+    expect(local_identifier(&mut b) == 7, 3);
+    # vector 65 is bit 1 of the third word of the in service registers
+    page[(LOCAL_IN_SERVICE + 32) // 8] <- 2;
+    expect(local_serving(&mut b, 65) && !local_serving(&mut b, 64) && !local_serving(&mut b, 300), 4);
+    expect(local_command_compose(0x40, SEND_FIXED, SEND_ASSERT, &mut word) && word == 0x4040, 5);
+    expect(local_command_compose(0, SEND_INITIALIZE, SEND_ASSERT | SEND_LEVEL, &mut word) && word == 0xC500, 6);
+    expect(!local_command_compose(3, SEND_FIXED, 0, &mut word) && !local_command_compose(256, SEND_FIXED, 0, &mut word) && !local_command_compose(40, 0x800, 0, &mut word) && !local_command_compose(40, 0, SEND_BUSY, &mut word), 7);
+    expect(local_send(&mut b, 3, 0x4040, 4) && word_at(LOCAL_COMMAND_HIGH) == 0x03000000 && word_at(LOCAL_COMMAND) == 0x4040, 8);
+    # an earlier command that is still on its way
+    page[LOCAL_COMMAND // 8] <- SEND_BUSY;
+    expect(!local_send(&mut b, 4, 0x4041, 4) && word_at(LOCAL_COMMAND) == SEND_BUSY && !local_send(&mut b, 256, 0x4041, 4), 9);
+    expect(local_timer_run(&mut b, 0x30, 16, 1000, true) && word_at(LOCAL_TIMER) == 0x20030 && word_at(LOCAL_TIMER_DIVIDE) == 3 && word_at(LOCAL_TIMER_START) == 1000, 10);
+    expect(!local_timer_run(&mut b, 0x30, 3, 1000, true) && !local_timer_run(&mut b, 5, 1, 1000, false) && !local_timer_run(&mut b, 0x30, 1, 0, false), 11);
+    expect(local_divide_value(1, &mut value) && value == 0xB && local_divide_value(128, &mut value) && value == 0xA && !local_divide_value(0, &mut value), 12);
+    expect(wide_register(LOCAL_END) == 0x80B && wide_register(LOCAL_COMMAND) == 0x830 && wide_register(LOCAL_COMMAND_HIGH) == 0 && wide_register(5) == 0 && wide_register(4096) == 0, 13);
+}
+
+# ---- the line controller as an imitation ---------------------------------------------------------------------------------------------------
+$var: Arr[uint64:64] line_registers;
+$var: uint64 selected;
+$var: Arr[uint64:8] writes;
+$var: uint64 write_count;
+$fn: lines_read(ptr context, uint64 offset, int64 width) -> uint64 {
+    $if (offset == LINES_DATA) { $ret line_registers[selected]; }
+    $ret selected;
+}
+$fn: lines_write(ptr context, uint64 offset, int64 width, uint64 value) -> void {
+    $if (offset == LINES_SELECT) { selected <- value & 63; $ret; }
+    line_registers[selected] <- value;
+    $if (write_count < 8) { writes[write_count] <- (selected <&s 32) | value; write_count += 1; }
+}
+$fn: line_checks() -> void {
+    $var: RegisterBus b;
+    bus_start(&mut b, lines_read, lines_write, 0 as ptr, 32);
+    line_registers[LINES_VERSION] <- 0x00170020;
+    expect(lines_count(&mut b) == 24, 20);
+    $var: LineEntry e;
+    e.vector <- 0x31; e.delivery <- 0; e.logical <- false; e.active_low <- true; e.level <- true; e.masked <- false; e.destination <- 2;
+    expect(lines_entry_write(&mut b, 5, &e), 21);
+    expect(write_count == 3 && writes[0] == 0x1A00010000 && writes[1] == 0x1B02000000 && writes[2] == 0x1A0000A031, 22);
+    $var: LineEntry back;
+    expect(lines_entry_read(&mut b, 5, &mut back) && back.vector == 0x31 && back.active_low && back.level && !back.masked && back.destination == 2, 23);
+    expect(!lines_entry_write(&mut b, 24, &e) && !lines_entry_read(&mut b, 24, &mut back), 24);
+    e.vector <- 5;
+    expect(!lines_entry_write(&mut b, 5, &e), 25);
+    e.vector <- 0x31; e.delivery <- 3;
+    expect(!lines_entry_write(&mut b, 5, &e) && write_count == 3, 26);
+    line_registers[LINES_VERSION] <- 0xFFFFFFFF;
+    expect(lines_count(&mut b) == 0, 27);
+}
+
+# ---- the event timer and the keyboard ---------------------------------------------------------------------------------------------------------
+$var: Arr[uint64:64] timer_page;
+$fn: timer_checks() -> void {
+    $var: RegisterBus b;
+    expect(mmio_start(&mut b, &timer_page[0] as uint64, 512), 40);
+    timer_page[0] <- ((69841279 as uint64) <&s 32) | 0x8086A201;
+    expect(event_timer_period(&mut b) == 69841279, 41);
+    timer_page[0] <- (100000001 as uint64) <&s 32;
+    expect(event_timer_period(&mut b) == 0, 42);
+    timer_page[EVENT_TIMER_COUNTER // 8] <- 0x1234567890;
+    $var: uint64 n <- 0;
+    expect(event_timer_count(&mut b, &mut n) && n == 0x1234567890, 43);
+    expect(ticks_to_nanoseconds(14318180, 69841279, &mut n) && n == 1000000004, 44);
+    expect(nanoseconds_to_ticks(1000000000, 100000000, &mut n) && n == 10000000 &&nanoseconds_to_ticks(1, 100000000, &mut n) && n == 1, 45);
+    expect(ticks_to_nanoseconds(0x7FFFFFFFFFFFFFFF, 1000000, &mut n) && n == 0x7FFFFFFFFFFFFFFF && !ticks_to_nanoseconds(0xFFFFFFFFFFFFFFFF, 100000000, &mut n) && !nanoseconds_to_ticks(1, 0, &mut n), 46);
+    expect(comparator_configuration(2) == 0x140 && comparator_value(2) == 0x148, 47);
+}
+$fn: key(&mut KeyDecoder d, uint64 byte, uint64 code, bool pressed) -> bool {
+    $var: KeyEvent e;
+    $var: int64 answer <- keys_feed(d, byte as uint8, &mut e);
+    $ret answer == KEY_EVENT && e.code == code && e.pressed == pressed;
+}
+$fn: quiet(&mut KeyDecoder d, uint64 byte) -> bool {
+    $var: KeyEvent e;
+    $ret keys_feed(d, byte as uint8, &mut e) == KEY_NOTHING;
+}
+$fn: keyboard_checks() -> void {
+    $var: KeyDecoder d;
+    keys_start(&mut d);
+    expect(key(&mut d, 0x1E, 0x1E, true) && key(&mut d, 0x9E, 0x1E, false), 60);
+    expect(quiet(&mut d, 0xE0) && key(&mut d, 0x48, 0xC8, true) && quiet(&mut d, 0xE0) && key(&mut d, 0xC8, 0xC8, false), 61);
+    expect(quiet(&mut d, 0xE0) && quiet(&mut d, 0x2A) && key(&mut d, 0x1E, 0x1E, true), 62);
+    expect(key(&mut d, 0xE1, KEY_PAUSE, true) && quiet(&mut d, 0x1D) && quiet(&mut d, 0x45) && quiet(&mut d, 0xE1) && quiet(&mut d, 0x9D) && quiet(&mut d, 0xC5) && key(&mut d, 0x01, 1, true), 63);
+    $var: KeyEvent e;
+    expect(quiet(&mut d, 0xFA) && quiet(&mut d, 0xE0) && keys_feed(&mut d, 0xFF, &mut e) == KEY_LOST && key(&mut d, 0x1E, 0x1E, true), 64);
+}
+
+# ---- the picture ---------------------------------------------------------------------------------------------------------------------------------
+$var: Arr[uint64:16] pixels;
+$fn: byte_at(uint64 offset) -> uint64 { $ret (pixels[offset // 8] >&s (8 * (offset % 8))) & 255; }
+$fn: picture_checks() -> void {
+    $var: ColourPlace red; $var: ColourPlace green; $var: ColourPlace blue;
+    colour_place_set(&mut red, 16, 8);
+    colour_place_set(&mut green, 8, 8);
+    colour_place_set(&mut blue, 0, 8);
+    $var: Picture p;
+    $var: ptr memory <- &pixels[0] as ptr;
+    # 4 by 4 pixels of 4 bytes, rows of 24 bytes
+    expect(!picture_start(&mut p, memory, 80, 4, 4, 24, 4, &red, &green, &blue) && p.width == 0, 80);
+    expect(!picture_start(&mut p, memory, 128, 7, 4, 24, 4, &red, &green, &blue) && !picture_start(&mut p, memory, 128, 4, 4, 24, 2, &red, &green, &blue), 81);
+    expect(picture_start(&mut p, memory, 88, 4, 4, 24, 4, &red, &green, &blue), 82);
+    expect(picture_colour(&p, 0x11, 0x22, 0x33) == 0x112233, 83);
+    expect(picture_put(&p, 1, 2, 0x112233) && byte_at(52) == 0x33 && byte_at(53) == 0x22 && byte_at(54) == 0x11 && !picture_put(&p, 4, 0, 1) && !picture_put(&p, 0, 4, 1), 84);
+    picture_fill(&p, 3, 3, 100, 100, 0xAABBCC);
+    expect(byte_at(84) == 0xCC && byte_at(86) == 0xAA && byte_at(88) == 0 && byte_at(80) == 0, 85);
+    picture_scroll(&p, 1, 0);
+    expect(byte_at(28) == 0x33 && byte_at(52) == 0 && byte_at(60) == 0xCC && byte_at(84) == 0, 86);
+    colour_place_set(&mut red, 11, 5);
+    colour_place_set(&mut green, 5, 6);
+    colour_place_set(&mut blue, 0, 5);
+    expect(picture_start(&mut p, memory, 128, 4, 4, 8, 2, &red, &green, &blue) && picture_colour(&p, 255, 255, 255) == 0xFFFF && picture_colour(&p, 8, 4, 8) == 0x0821, 87);
+}
+
+# ---- the virtqueue, with the test as its device ------------------------------------------------------------------------------------------------
+@align(16)
+$var: Arr[uint64:16] table;
+$var: Arr[uint64:4] offered;
+$var: Arr[uint64:8] finished;
+$var: Arr[ChainRecord:4] records;
+$var: Arr[DeviceBuffer:5] parts;
+$fn: part(uint64 i, uint64 address, uint64 length, bool writes_it) -> void {
+    parts[i].address <- address;
+    parts[i].length <- length;
+    parts[i].device_writes <- writes_it;
+}
+# the device reports one chain: element number n of the used ring and the new index
+$fn: device_finishes(uint64 n, uint64 head, uint64 length, uint64 index) -> void {
+    $var: uint64 at <- &finished[0] as uint64 + 4 + 8 * (n & 3);
+    $unsafe {
+        write_volatile(at as *uint32, head as uint32);
+        write_volatile((at + 4) as *uint32, length as uint32);
+        write_volatile((&finished[0] as uint64 + 2) as *uint16, index as uint16);
+    }
+}
+$fn: queue_checks() -> void {
+    $var: VirtQueue q;
+    expect(!virtqueue_start(&mut q, &table[0] as ptr, &offered[0] as ptr, &finished[0] as ptr, 3, &records[0]) && !virtqueue_start(&mut q, &table[1] as ptr, &offered[0] as ptr, &finished[0] as ptr, 4, &records[0]), 100);
+    expect(virtqueue_descriptor_bytes(4) == 64 && virtqueue_available_bytes(4) == 14 && virtqueue_used_bytes(4) == 38, 101);
+    expect(virtqueue_start(&mut q, &table[0] as ptr, &offered[0] as ptr, &finished[0] as ptr, 4, &records[0]), 102);
+    part(0, 0x1000, 16, false);
+    part(1, 0x2000, 512, true);
+    part(2, 0x3000, 1, true);
+    expect(virtqueue_give(&mut q, &parts[0], 3) == 0 && q.free_count == 1, 103);
+    expect(table[0] == 0x1000 && table[1] == 0x0001000100000010 && table[2] == 0x2000 && table[3] == 0x0002000300000200 && table[5] == 0x0000000200000001, 104);
+    expect((offered[0] & 0xFFFFFFFFFFFF) == 0x000000010000, 105);
+    expect(virtqueue_give(&mut q, &parts[0], 2) == VIRTQUEUE_FULL, 106);
+    # a buffer to read behind one to write, an empty buffer, more parts than the queue has
+    part(3, 0x4000, 4, false);
+    expect(virtqueue_give(&mut q, &parts[2], 2) == VIRTQUEUE_REFUSED && virtqueue_give(&mut q, &parts[0], 5) == VIRTQUEUE_REFUSED && virtqueue_give(&mut q, &parts[0], 0) == VIRTQUEUE_REFUSED, 107);
+    expect(virtqueue_give(&mut q, &parts[3], 1) == 3 && q.free_count == 0, 108);
+    $var: uint64 written <- 99;
+    expect(virtqueue_take(&mut q, &mut written) == VIRTQUEUE_EMPTY && written == 99, 109);
+    device_finishes(0, 3, 0, 1);
+    expect(virtqueue_take(&mut q, &mut written) == 3 && written == 0 && q.free_count == 1, 110);
+    device_finishes(1, 0, 513, 2);
+    expect(virtqueue_take(&mut q, &mut written) == 0 && written == 513 && q.free_count == 4, 111);
+    expect(virtqueue_give(&mut q, &parts[0], 3) >= 0, 112);
+    $var: uint64 head <- q.records[0].count;
+    # the device claims more bytes than the chain takes
+    device_finishes(2, q.free_head, 0, 3);
+    expect(virtqueue_take(&mut q, &mut written) == VIRTQUEUE_BROKEN && virtqueue_take(&mut q, &mut written) == VIRTQUEUE_BROKEN && virtqueue_give(&mut q, &parts[0], 1) == VIRTQUEUE_BROKEN, 113);
+    # an index that runs ahead of what is out
+    expect(virtqueue_start(&mut q, &table[0] as ptr, &offered[0] as ptr, &finished[0] as ptr, 4, &records[0]) && virtqueue_give(&mut q, &parts[0], 1) == 0, 114);
+    device_finishes(0, 0, 0, 2);
+    expect(virtqueue_take(&mut q, &mut written) == VIRTQUEUE_BROKEN, 115);
+}
+
+# ---- the processor -----------------------------------------------------------------------------------------------------------------------------------
+$fn: processor_checks() -> void {
+    $var: ProcessorAnswer answer;
+    processor_identify(0, 0, &answer);
+    expect(answer.a >= 1 && answer.b != 0, 130);
+    processor_identify(1, 0, &answer);
+    expect(processor_has_local_controller(&answer), 131);
+    processor_identify(0x80000001, 0, &answer);
+    expect(processor_has_long_mode(&answer) && processor_has_no_execute(&answer), 132);
+    $var: uint64 before <- processor_timestamp();
+    processor_wait_hint();
+    expect(processor_timestamp() > before, 133);
+    expect(port_window_good(0x3F8, 8) && !port_window_good(0xFFFF, 2) && !port_window_good(0x10000, 1) && !port_window_good(0, 0), 134);
+}
+$fn: main() -> int32 {
+    local_checks();
+    line_checks();
+    timer_checks();
+    keyboard_checks();
+    picture_checks();
+    queue_checks();
+    processor_checks();
+    $ret host_wrong;
+}

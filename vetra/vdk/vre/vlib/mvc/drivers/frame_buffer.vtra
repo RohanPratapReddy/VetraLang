@@ -1,0 +1,98 @@
+$lang: 6;
+# mvc toolkit, drivers: a picture in memory as firmware or a display device describes it: width, height, the bytes of a row, the bytes of
+# a pixel and where its three colours sit; putting pixels, filling rectangles and moving rows, all clipped to the picture. The program
+# says where the picture is and how long its memory is; nothing outside that is touched. Setting a mode and drawing characters are the
+# program's. Plain logic for every profile.
+
+$struct: ColourPlace { uint64 shift; uint64 bits; }
+$struct: Picture {
+    ptr memory;
+    uint64 length;
+    uint64 width;
+    uint64 height;
+    uint64 row;
+    uint64 pixel;
+    ColourPlace red;
+    ColourPlace green;
+    ColourPlace blue;
+}
+
+$fn: colour_place_set(&mut ColourPlace c, uint64 shift, uint64 bits) -> void {
+    c.shift <- shift;
+    c.bits <- bits;
+}
+$fn: colour_place_good(&ColourPlace c, uint64 pixel) -> bool { $ret c.bits >= 1 && c.bits <= 16 && c.shift < 8 * pixel && c.bits <= 8 * pixel - c.shift; }
+# pixel is 1 to 4 bytes. False, with a picture of no size, when the numbers do not fit each other or the memory
+$fn: picture_start(&mut Picture p, ptr memory, uint64 length, uint64 width, uint64 height, uint64 row, uint64 pixel, &ColourPlace red, &ColourPlace green, &ColourPlace blue) -> bool {
+    p.memory <- memory;
+    p.length <- length;
+    p.width <- 0;
+    p.height <- 0;
+    p.row <- row;
+    p.pixel <- pixel;
+    colour_place_set(&mut p.red, red.shift, red.bits);
+    colour_place_set(&mut p.green, green.shift, green.bits);
+    colour_place_set(&mut p.blue, blue.shift, blue.bits);
+    $if (memory as uint64 == 0 || pixel < 1 || pixel > 4 || width == 0 || height == 0 || width > 65536 || height > 65536 || row > 0x1000000) { $ret false; }
+    $if (width * pixel > row || (height - 1) * row + width * pixel > length) { $ret false; }
+    $if (!colour_place_good(red, pixel) || !colour_place_good(green, pixel) || !colour_place_good(blue, pixel)) { $ret false; }
+    p.width <- width;
+    p.height <- height;
+    $ret true;
+}
+# one part of 0 to 255 moved into a field of the given width
+$fn: colour_scale(uint64 part, uint64 bits) -> uint64 {
+    $if (bits <= 8) { $ret (part & 255) >&s (8 - bits); }
+    $ret ((part & 255) <&s (bits - 8)) | ((part & 255) >&s (16 - bits));
+}
+$fn: picture_colour(&Picture p, uint64 red, uint64 green, uint64 blue) -> uint64 {
+    $ret (colour_scale(red, p.red.bits) <&s p.red.shift) | (colour_scale(green, p.green.bits) <&s p.green.shift) | (colour_scale(blue, p.blue.bits) <&s p.blue.shift);
+}
+$fn: picture_byte(ptr memory, uint64 offset, uint64 value) -> void { store_u8(memory + offset as int64, (value & 255) as uint8); }
+# writes the colour at an offset that the caller has checked
+$fn: picture_store(&Picture p, uint64 offset, uint64 colour) -> void {
+    $var: uint64 i <- 0;
+    $while (i < p.pixel) {
+        picture_byte(p.memory, offset + i, colour >&s (8 * i));
+        i += 1;
+    }
+}
+$fn: picture_put(&Picture p, uint64 x, uint64 y, uint64 colour) -> bool {
+    $if (x >= p.width || y >= p.height) { $ret false; }
+    picture_store(p, y * p.row + x * p.pixel, colour);
+    $ret true;
+}
+# fills the part of the rectangle that lies inside the picture
+$fn: picture_fill(&Picture p, uint64 x, uint64 y, uint64 width, uint64 height, uint64 colour) -> void {
+    $if (x >= p.width || y >= p.height) { $ret; }
+    $var: uint64 w <- width;
+    $var: uint64 h <- height;
+    $if (w > p.width - x) { w <- p.width - x; }
+    $if (h > p.height - y) { h <- p.height - y; }
+    $var: uint64 j <- 0;
+    $while (j < h) {
+        $var: uint64 i <- 0;
+        $while (i < w) {
+            picture_store(p, (y + j) * p.row + (x + i) * p.pixel, colour);
+            i += 1;
+        }
+        j += 1;
+    }
+}
+# moves the whole picture up by lines rows and fills the rows that come free at the bottom
+$fn: picture_scroll(&Picture p, uint64 lines, uint64 colour) -> void {
+    $if (p.width == 0) { $ret; }
+    $var: uint64 up <- lines;
+    $if (up > p.height) { up <- p.height; }
+    $var: uint64 bytes <- p.width * p.pixel;
+    $var: uint64 y <- 0;
+    $while (y < p.height - up) {
+        $var: uint64 i <- 0;
+        $while (i < bytes) {
+            store_u8(p.memory + (y * p.row + i) as int64, load_u8(p.memory + ((y + up) * p.row + i) as int64));
+            i += 1;
+        }
+        y += 1;
+    }
+    picture_fill(p, 0, p.height - up, p.width, up, colour);
+}

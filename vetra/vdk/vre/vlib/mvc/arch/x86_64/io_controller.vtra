@@ -1,0 +1,79 @@
+$lang: 6;
+# mvc toolkit, x86_64: the interrupt controller for the lines of devices (I/O APIC) over a register bus of its window: a select register
+# at offset 0 and a data register at offset 16, as the datasheet of the 82093AA gives them (the kernel headers do not carry these
+# offsets). The entry layout is that of asm/io_apic.h. Mapping the window and choosing destinations are the program's. Tested against an
+# imitation; no controller has been programmed.
+$import: ../../hardware/bus;
+
+$const: uint64 LINES_SELECT <- 0x00;
+$const: uint64 LINES_DATA <- 0x10;
+$const: uint64 LINES_IDENTIFIER <- 0;
+$const: uint64 LINES_VERSION <- 1;
+$const: uint64 LINES_FIRST_ENTRY <- 0x10;
+
+$struct: LineEntry {
+    uint64 vector;
+    # 0 fixed, 1 lowest priority, 2 system management, 4 not maskable, 5 initialize, 7 external
+    uint64 delivery;
+    bool logical;
+    bool active_low;
+    bool level;
+    bool masked;
+    uint64 destination;
+}
+
+$fn: line_entry_good(&LineEntry e) -> bool {
+    $if (e.vector > 255 || e.destination > 255) { $ret false; }
+    $if (e.delivery == 3 || e.delivery == 6 || e.delivery > 7) { $ret false; }
+    $ret (e.delivery != 0 && e.delivery != 1) || e.vector >= 16;
+}
+# the 64 bits of an entry; false for one that line_entry_good refuses
+$fn: line_entry_encode(&LineEntry e, &mut uint64 word) -> bool {
+    $if (!line_entry_good(e)) { $ret false; }
+    $var: uint64 w <- e.vector | (e.delivery <&s 8) | (e.destination <&s 56);
+    $if (e.logical) { w <- w | 0x800; }
+    $if (e.active_low) { w <- w | 0x2000; }
+    $if (e.level) { w <- w | 0x8000; }
+    $if (e.masked) { w <- w | 0x10000; }
+    *word <- w;
+    $ret true;
+}
+$fn: line_entry_decode(uint64 word, &mut LineEntry e) -> void {
+    e.vector <- word & 255;
+    e.delivery <- (word >&s 8) & 7;
+    e.logical <- (word & 0x800) != 0;
+    e.active_low <- (word & 0x2000) != 0;
+    e.level <- (word & 0x8000) != 0;
+    e.masked <- (word & 0x10000) != 0;
+    e.destination <- word >&s 56;
+}
+$fn: lines_register_read(&mut RegisterBus b, uint64 which) -> uint64 {
+    bus_write32(&mut *b, LINES_SELECT, which as uint32);
+    $ret bus_read32(b, LINES_DATA) as uint64;
+}
+$fn: lines_register_write(&mut RegisterBus b, uint64 which, uint64 value) -> void {
+    bus_write32(&mut *b, LINES_SELECT, which as uint32);
+    bus_write32(b, LINES_DATA, (value & 0xFFFFFFFF) as uint32);
+}
+# how many lines the controller has, 0 for the all ones of absent hardware
+$fn: lines_count(&mut RegisterBus b) -> uint64 {
+    $var: uint64 version <- lines_register_read(b, LINES_VERSION);
+    $if (version == 0xFFFFFFFF) { $ret 0; }
+    $ret ((version >&s 16) & 255) + 1;
+}
+$fn: lines_entry_read(&mut RegisterBus b, uint64 line, &mut LineEntry e) -> bool {
+    $if (line >= lines_count(&mut *b)) { $ret false; }
+    $var: uint64 low <- lines_register_read(&mut *b, LINES_FIRST_ENTRY + 2 * line);
+    $var: uint64 high <- lines_register_read(b, LINES_FIRST_ENTRY + 2 * line + 1);
+    line_entry_decode(low | (high <&s 32), e);
+    $ret true;
+}
+# writes an entry so that no half written one can fire: masked first, then the high word, then the low word
+$fn: lines_entry_write(&mut RegisterBus b, uint64 line, &LineEntry e) -> bool {
+    $var: uint64 word <- 0;
+    $if (!line_entry_encode(e, &mut word) || line >= lines_count(&mut *b)) { $ret false; }
+    lines_register_write(&mut *b, LINES_FIRST_ENTRY + 2 * line, 0x10000);
+    lines_register_write(&mut *b, LINES_FIRST_ENTRY + 2 * line + 1, word >&s 32);
+    lines_register_write(b, LINES_FIRST_ENTRY + 2 * line, word);
+    $ret true;
+}

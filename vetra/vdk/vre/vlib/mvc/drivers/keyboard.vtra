@@ -1,0 +1,47 @@
+$lang: 6;
+# mvc toolkit, drivers: turning the bytes of a PC keyboard in scan code set 1 into key events: the extended prefix, release bit and the
+# long sequence of the pause key, one byte at a time, over a state of the caller. What a key code means (layouts, modifiers, characters)
+# is the program's. No keyboard has been read. Plain logic for every profile.
+
+$struct: KeyDecoder { bool extended; uint64 skip; }
+# code is 0 to 127, plus 128 for keys behind the extended prefix; the pause key comes as code KEY_PAUSE, pressed only
+$struct: KeyEvent { uint64 code; bool pressed; }
+
+$const: uint64 KEY_PAUSE <- 256;
+$const: int64 KEY_NOTHING <- 0;
+$const: int64 KEY_EVENT <- 1;
+# the keyboard reports an error or its buffer ran over
+$const: int64 KEY_LOST <- -1;
+
+$fn: keys_start(&mut KeyDecoder d) -> void {
+    d.extended <- false;
+    d.skip <- 0;
+}
+$fn: keys_feed(&mut KeyDecoder d, uint8 byte, &mut KeyEvent e) -> int64 {
+    $var: uint64 b <- byte as uint64;
+    $if (d.skip != 0) {
+        d.skip <- d.skip - 1;
+        $ret KEY_NOTHING;
+    }
+    $if (b == 0x00 || b == 0xFF) { d.extended <- false; $ret KEY_LOST; }
+    # replies of the keyboard, not keys
+    $if (b == 0xFA || b == 0xFE || b == 0xEE) { $ret KEY_NOTHING; }
+    $if (b == 0xE0) { d.extended <- true; $ret KEY_NOTHING; }
+    # E1 1D 45 E1 9D C5: the pause key, reported once, on its first byte
+    $if (b == 0xE1) {
+        d.extended <- false;
+        d.skip <- 5;
+        e.code <- KEY_PAUSE;
+        e.pressed <- true;
+        $ret KEY_EVENT;
+    }
+    e.code <- b & 0x7F;
+    e.pressed <- (b & 0x80) == 0;
+    $if (d.extended) {
+        d.extended <- false;
+        # the shift codes a keyboard puts around some extended keys mean nothing
+        $if (e.code == 0x2A || e.code == 0x36) { $ret KEY_NOTHING; }
+        e.code <- e.code + 128;
+    }
+    $ret KEY_EVENT;
+}

@@ -1,0 +1,108 @@
+$lang: 6;
+# mvc toolkit, x86_64: the local interrupt controller of a processor (local APIC) reached over a register bus of its 4096 byte page, and
+# the values for its wide form (x2APIC), whose registers are model specific registers. Offsets and bits as in the kernel header
+# asm/apicdef.h. Mapping the page, choosing vectors and starting other processors are the program's. Tested against an imitation; no
+# controller has been programmed.
+$import: ../../hardware/bus;
+
+$const: uint64 LOCAL_WINDOW <- 4096;
+$const: uint64 LOCAL_IDENTIFIER <- 0x20;
+$const: uint64 LOCAL_VERSION <- 0x30;
+$const: uint64 LOCAL_PRIORITY <- 0x80;
+$const: uint64 LOCAL_END <- 0xB0;
+$const: uint64 LOCAL_SPURIOUS <- 0xF0;
+$const: uint64 LOCAL_IN_SERVICE <- 0x100;
+$const: uint64 LOCAL_REQUESTED <- 0x200;
+$const: uint64 LOCAL_ERRORS <- 0x280;
+$const: uint64 LOCAL_COMMAND <- 0x300;
+$const: uint64 LOCAL_COMMAND_HIGH <- 0x310;
+$const: uint64 LOCAL_TIMER <- 0x320;
+$const: uint64 LOCAL_LINE0 <- 0x350;
+$const: uint64 LOCAL_LINE1 <- 0x360;
+$const: uint64 LOCAL_ERROR_ENTRY <- 0x370;
+$const: uint64 LOCAL_TIMER_START <- 0x380;
+$const: uint64 LOCAL_TIMER_NOW <- 0x390;
+$const: uint64 LOCAL_TIMER_DIVIDE <- 0x3E0;
+
+$const: uint64 LOCAL_ENABLE <- 0x100;
+$const: uint64 LOCAL_MASKED <- 0x10000;
+$const: uint64 LOCAL_PERIODIC <- 0x20000;
+$const: uint64 LOCAL_DEADLINE <- 0x40000;
+
+$const: uint64 SEND_FIXED <- 0x000;
+$const: uint64 SEND_NOT_MASKABLE <- 0x400;
+$const: uint64 SEND_INITIALIZE <- 0x500;
+$const: uint64 SEND_STARTUP <- 0x600;
+$const: uint64 SEND_LOGICAL <- 0x800;
+$const: uint64 SEND_BUSY <- 0x1000;
+$const: uint64 SEND_ASSERT <- 0x4000;
+$const: uint64 SEND_LEVEL <- 0x8000;
+$const: uint64 SEND_SELF <- 0x40000;
+$const: uint64 SEND_ALL <- 0x80000;
+$const: uint64 SEND_OTHERS <- 0xC0000;
+
+# the first model specific register of the wide form, and the enabling bits of the base register
+$const: uint64 WIDE_REGISTERS <- 0x800;
+$const: uint64 BASE_ENABLE <- 0x800;
+$const: uint64 BASE_WIDE <- 0x400;
+$const: uint64 BASE_FIRST_PROCESSOR <- 0x100;
+
+# the model specific register of an offset in the wide form; the interrupt command is one register of 64 bits there, at the offset of the
+# low word. 0 for an offset that has none
+$fn: wide_register(uint64 offset) -> uint64 {
+    $if (offset >= LOCAL_WINDOW || (offset & 15) != 0 || offset == LOCAL_COMMAND_HIGH) { $ret 0; }
+    $ret WIDE_REGISTERS + (offset >&s 4);
+}
+# the low word of an interrupt command: vector, one way of delivery and any of SEND_LOGICAL, SEND_ASSERT, SEND_LEVEL and a shorthand.
+# False for what is no such word: a fixed vector below 16, or bits of another kind
+$fn: local_command_compose(uint64 vector, uint64 delivery, uint64 bits, &mut uint64 word) -> bool {
+    $if (vector > 255 || (delivery & ~(0x700 as uint64)) != 0 || (bits & ~(SEND_LOGICAL | SEND_ASSERT | SEND_LEVEL | SEND_OTHERS)) != 0) { $ret false; }
+    $if (delivery == SEND_FIXED && vector < 16) { $ret false; }
+    *word <- vector | delivery | bits;
+    $ret true;
+}
+# the value of the divide register for a divisor of 1, 2, 4 up to 128; false otherwise
+$fn: local_divide_value(uint64 divisor, &mut uint64 value) -> bool {
+    $if (divisor == 1) { *value <- 0xB; $ret true; }
+    $if (divisor == 2) { *value <- 0x0; $ret true; }
+    $if (divisor == 4) { *value <- 0x1; $ret true; }
+    $if (divisor == 8) { *value <- 0x2; $ret true; }
+    $if (divisor == 16) { *value <- 0x3; $ret true; }
+    $if (divisor == 32) { *value <- 0x8; $ret true; }
+    $if (divisor == 64) { *value <- 0x9; $ret true; }
+    $if (divisor == 128) { *value <- 0xA; $ret true; }
+    $ret false;
+}
+$fn: local_identifier(&mut RegisterBus b) -> uint64 { $ret (bus_read32(b, LOCAL_IDENTIFIER) as uint64) >&s 24; }
+# software enable with the vector of spurious interrupts; false for a vector whose low four bits are not all set, as old parts require
+$fn: local_enable(&mut RegisterBus b, uint64 spurious) -> bool {
+    $if (spurious > 255 || (spurious & 15) != 15) { $ret false; }
+    $ret bus_write32(b, LOCAL_SPURIOUS, (LOCAL_ENABLE | spurious) as uint32);
+}
+$fn: local_end_of_interrupt(&mut RegisterBus b) -> void { bus_write32(b, LOCAL_END, 0); }
+# whether the vector is being served
+$fn: local_serving(&mut RegisterBus b, uint64 vector) -> bool {
+    $if (vector > 255) { $ret false; }
+    $var: uint64 offset <- LOCAL_IN_SERVICE + (vector // 32) * 16;
+    $ret ((bus_read32(b, offset) as uint64) & ((1 as uint64) <&s (vector % 32))) != 0;
+}
+# sends a command to the processor with the destination identifier (ignored with a shorthand): false, sending nothing, while an earlier
+# one is still on its way after attempts reads
+$fn: local_send(&mut RegisterBus b, uint64 destination, uint64 word, uint64 attempts) -> bool {
+    $if (destination > 255 || word > 0xFFFFFFFF) { $ret false; }
+    $if (!bus_wait(&mut *b, LOCAL_COMMAND, 4, SEND_BUSY, 0, attempts)) { $ret false; }
+    bus_write32(&mut *b, LOCAL_COMMAND_HIGH, (destination <&s 24) as uint32);
+    # writing the low word sends
+    $ret bus_write32(b, LOCAL_COMMAND, word as uint32);
+}
+# the timer counting down from count with the divisor, once or again and again, raising vector. count 0 is refused
+$fn: local_timer_run(&mut RegisterBus b, uint64 vector, uint64 divisor, uint64 count, bool again) -> bool {
+    $var: uint64 divide <- 0;
+    $if (vector < 16 || vector > 255 || count == 0 || count > 0xFFFFFFFF || !local_divide_value(divisor, &mut divide)) { $ret false; }
+    $var: uint64 entry <- vector;
+    $if (again) { entry <- entry | LOCAL_PERIODIC; }
+    bus_write32(&mut *b, LOCAL_TIMER_DIVIDE, divide as uint32);
+    bus_write32(&mut *b, LOCAL_TIMER, entry as uint32);
+    # writing the count starts it
+    $ret bus_write32(b, LOCAL_TIMER_START, count as uint32);
+}

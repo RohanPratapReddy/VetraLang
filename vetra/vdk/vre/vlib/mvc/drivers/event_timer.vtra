@@ -1,0 +1,63 @@
+$lang: 6;
+# mvc toolkit, drivers: the high precision event timer of PC platforms over a register bus of its window: its period, the counter, and
+# the arithmetic between ticks and nanoseconds. Offsets and bits as in the kernel header asm/hpet.h. Tested against an imitation; no
+# timer has been read.
+$import: ../hardware/bus;
+$import: ../core/bits;
+
+$const: uint64 EVENT_TIMER_IDENTIFIER <- 0x000;
+$const: uint64 EVENT_TIMER_PERIOD <- 0x004;
+$const: uint64 EVENT_TIMER_CONFIGURATION <- 0x010;
+$const: uint64 EVENT_TIMER_STATUS <- 0x020;
+$const: uint64 EVENT_TIMER_COUNTER <- 0x0F0;
+$const: uint64 EVENT_TIMER_RUNS <- 0x1;
+$const: uint64 EVENT_TIMER_REPLACES_OLD <- 0x2;
+$const: uint64 COMPARATOR_LEVEL <- 0x2;
+$const: uint64 COMPARATOR_ENABLED <- 0x4;
+$const: uint64 COMPARATOR_PERIODIC <- 0x8;
+# the longest period the specification allows, in femtoseconds
+$const: uint64 EVENT_TIMER_PERIOD_MOST <- 100000000;
+
+$fn: comparator_configuration(uint64 n) -> uint64 { $ret 0x100 + 0x20 * n; }
+$fn: comparator_value(uint64 n) -> uint64 { $ret 0x108 + 0x20 * n; }
+# the length of one tick in femtoseconds, 0 for a value no timer may report
+$fn: event_timer_period(&mut RegisterBus b) -> uint64 {
+    $var: uint64 period <- bus_read32(b, EVENT_TIMER_PERIOD) as uint64;
+    $if (period == 0 || period > EVENT_TIMER_PERIOD_MOST) { $ret 0; }
+    $ret period;
+}
+# the counter read as two halves, again while the high half changed in between; false when it never held still
+$fn: event_timer_count(&mut RegisterBus b, &mut uint64 count) -> bool {
+    $var: uint64 attempt <- 0;
+    $while (attempt < 4) {
+        $var: uint64 high <- bus_read32(&mut *b, EVENT_TIMER_COUNTER + 4) as uint64;
+        $var: uint64 low <- bus_read32(&mut *b, EVENT_TIMER_COUNTER) as uint64;
+        $if (bus_read32(&mut *b, EVENT_TIMER_COUNTER + 4) as uint64 == high) {
+            *count <- (high <&s 32) | low;
+            $ret true;
+        }
+        attempt += 1;
+    }
+    $ret false;
+}
+# ticks of period femtoseconds as nanoseconds; false when the result does not fit
+$fn: ticks_to_nanoseconds(uint64 ticks, uint64 period, &mut uint64 nanoseconds) -> bool {
+    $if (period == 0 || period > EVENT_TIMER_PERIOD_MOST) { $ret false; }
+    # whole millions of ticks and the rest apart, so that no product passes 64 bits before the division
+    $var: uint64 whole <- 0;
+    $var: uint64 sum <- 0;
+    $if (!bits_multiply(ticks // 1000000, period, &mut whole)) { $ret false; }
+    $if (!bits_add(whole, (ticks % 1000000) * period // 1000000, &mut sum)) { $ret false; }
+    *nanoseconds <- sum;
+    $ret true;
+}
+# the ticks that cover nanoseconds, rounded up
+$fn: nanoseconds_to_ticks(uint64 nanoseconds, uint64 period, &mut uint64 ticks) -> bool {
+    $if (period == 0 || period > EVENT_TIMER_PERIOD_MOST) { $ret false; }
+    $var: uint64 whole <- 0;
+    $var: uint64 sum <- 0;
+    $if (!bits_multiply(nanoseconds // period, 1000000, &mut whole)) { $ret false; }
+    $if (!bits_add(whole, ((nanoseconds % period) * 1000000 + period - 1) // period, &mut sum)) { $ret false; }
+    *ticks <- sum;
+    $ret true;
+}

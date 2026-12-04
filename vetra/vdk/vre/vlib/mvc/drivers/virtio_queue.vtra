@@ -1,0 +1,181 @@
+$lang: 6;
+# mvc toolkit, drivers: the split virtqueue of virtio over memory of the caller, from the driver's side: the sizes and places of its three
+# areas, free descriptors, putting a chain of buffers into the available ring and taking finished chains from the used ring. Layouts as in
+# linux/virtio_ring.h; the register offsets of the memory mapped form and the status bits as in linux/virtio_mmio.h and virtio_config.h.
+# What the device writes is not believed: a finished chain has to be one that was given out and not returned yet. Barriers between the
+# writes and the notification, feature negotiation and the device itself are the program's. For little end machines. Tested against an
+# imitation of a device; no device has used such a queue. The memory is shared with a device and so accessed volatile: for the kernel and
+# firmware profiles, imported by itself (not part of the drivers facade).
+
+$const: uint64 CHAIN_NEXT <- 1;
+$const: uint64 CHAIN_DEVICE_WRITES <- 2;
+$const: uint64 CHAIN_DESCRIPTOR_BYTES <- 16;
+$const: uint64 VIRTQUEUE_MOST <- 32768;
+
+$const: uint64 VIRTIO_MAGIC <- 0x000;
+$const: uint64 VIRTIO_VERSION <- 0x004;
+$const: uint64 VIRTIO_DEVICE <- 0x008;
+$const: uint64 VIRTIO_DEVICE_FEATURES <- 0x010;
+$const: uint64 VIRTIO_DEVICE_FEATURES_SELECT <- 0x014;
+$const: uint64 VIRTIO_DRIVER_FEATURES <- 0x020;
+$const: uint64 VIRTIO_DRIVER_FEATURES_SELECT <- 0x024;
+$const: uint64 VIRTIO_QUEUE_SELECT <- 0x030;
+$const: uint64 VIRTIO_QUEUE_LARGEST <- 0x034;
+$const: uint64 VIRTIO_QUEUE_SIZE <- 0x038;
+$const: uint64 VIRTIO_QUEUE_READY <- 0x044;
+$const: uint64 VIRTIO_QUEUE_NOTIFY <- 0x050;
+$const: uint64 VIRTIO_INTERRUPT_STATUS <- 0x060;
+$const: uint64 VIRTIO_INTERRUPT_ACKNOWLEDGE <- 0x064;
+$const: uint64 VIRTIO_STATUS <- 0x070;
+$const: uint64 VIRTIO_DESCRIPTORS_LOW <- 0x080;
+$const: uint64 VIRTIO_AVAILABLE_LOW <- 0x090;
+$const: uint64 VIRTIO_USED_LOW <- 0x0A0;
+$const: uint64 VIRTIO_SPECIFIC <- 0x100;
+$const: uint64 VIRTIO_STATUS_FOUND <- 1;
+$const: uint64 VIRTIO_STATUS_DRIVER <- 2;
+$const: uint64 VIRTIO_STATUS_RUNS <- 4;
+$const: uint64 VIRTIO_STATUS_FEATURES_AGREED <- 8;
+$const: uint64 VIRTIO_STATUS_NEEDS_RESET <- 64;
+$const: uint64 VIRTIO_STATUS_FAILED <- 128;
+
+$const: int64 VIRTQUEUE_EMPTY <- -11;
+$const: int64 VIRTQUEUE_FULL <- -12;
+$const: int64 VIRTQUEUE_REFUSED <- -22;
+# the device wrote what it may not; the queue is of no further use
+$const: int64 VIRTQUEUE_BROKEN <- -5;
+
+$struct: DeviceBuffer { uint64 address; uint64 length; bool device_writes; }
+# the driver's own record of each descriptor, outside the memory the device sees
+$struct: ChainRecord { uint64 next; uint64 count; uint64 writable; bool head; }
+$struct: VirtQueue {
+    uint64 descriptors;
+    uint64 available;
+    uint64 used;
+    uint64 size;
+    *ChainRecord records;
+    uint64 free_head;
+    uint64 free_count;
+    uint64 next_available;
+    uint64 seen_used;
+    bool broken;
+}
+
+$fn: virtqueue_descriptor_bytes(uint64 size) -> uint64 { $ret size * CHAIN_DESCRIPTOR_BYTES; }
+# flags, index, the ring and the event word
+$fn: virtqueue_available_bytes(uint64 size) -> uint64 { $ret 6 + 2 * size; }
+$fn: virtqueue_used_bytes(uint64 size) -> uint64 { $ret 6 + 8 * size; }
+$fn: virtqueue_size_good(uint64 size) -> bool { $ret size != 0 && size <= VIRTQUEUE_MOST && (size & (size - 1)) == 0; }
+
+$fn: virtqueue_word16(uint64 at) -> uint64 { $unsafe { $ret read_volatile(at as *uint16) as uint64; } }
+$fn: virtqueue_word32(uint64 at) -> uint64 { $unsafe { $ret read_volatile(at as *uint32) as uint64; } }
+$fn: virtqueue_set16(uint64 at, uint64 value) -> void { $unsafe { write_volatile(at as *uint16, (value & 0xFFFF) as uint16); } }
+$fn: virtqueue_set32(uint64 at, uint64 value) -> void { $unsafe { write_volatile(at as *uint32, (value & 0xFFFFFFFF) as uint32); } }
+$fn: virtqueue_set64(uint64 at, uint64 value) -> void { $unsafe { write_volatile(at as *uint64, value); } }
+
+# the three areas, on multiples of 16, 2 and 4, zeroed here; records holds one record for each of the size descriptors
+$fn: virtqueue_start(&mut VirtQueue q, ptr descriptors, ptr available, ptr used, uint64 size, *ChainRecord records) -> bool {
+    q.descriptors <- descriptors as uint64;
+    q.available <- available as uint64;
+    q.used <- used as uint64;
+    q.size <- 0;
+    q.records <- records;
+    q.free_head <- 0;
+    q.free_count <- 0;
+    q.next_available <- 0;
+    q.seen_used <- 0;
+    q.broken <- false;
+    $if (!virtqueue_size_good(size) || descriptors as uint64 == 0 || available as uint64 == 0 || used as uint64 == 0 || records as ptr as uint64 == 0) { $ret false; }
+    $if ((descriptors as uint64 & 15) != 0 || (available as uint64 & 1) != 0 || (used as uint64 & 3) != 0) { $ret false; }
+    q.size <- size;
+    q.free_count <- size;
+    $var: uint64 i <- 0;
+    $while (i < size) {
+        records[i].next <- i + 1;
+        records[i].head <- false;
+        virtqueue_set64(q.descriptors + i * 16, 0);
+        virtqueue_set64(q.descriptors + i * 16 + 8, 0);
+        virtqueue_set16(q.available + 4 + 2 * i, 0);
+        i += 1;
+    }
+    virtqueue_set16(q.available, 0);
+    virtqueue_set16(q.available + 2, 0);
+    virtqueue_set16(q.used, 0);
+    virtqueue_set16(q.used + 2, 0);
+    $ret true;
+}
+# puts count buffers into the queue as one chain, those the device reads before those it writes: the number of the chain, which comes back
+# when the device is done, VIRTQUEUE_FULL or VIRTQUEUE_REFUSED. The caller then orders its writes and notifies the device
+$fn: virtqueue_give(&mut VirtQueue q, *DeviceBuffer buffers, uint64 count) -> int64 {
+    $if (q.broken) { $ret VIRTQUEUE_BROKEN; }
+    $if (count == 0 || count > q.size) { $ret VIRTQUEUE_REFUSED; }
+    $var: uint64 writable <- 0;
+    $var: uint64 i <- 0;
+    $var: bool writing <- false;
+    $while (i < count) {
+        $if (buffers[i].length == 0 || buffers[i].length > 0xFFFFFFFF) { $ret VIRTQUEUE_REFUSED; }
+        $if (buffers[i].device_writes) {
+            writing <- true;
+            writable <- writable + buffers[i].length;
+            $if (writable > 0xFFFFFFFF) { $ret VIRTQUEUE_REFUSED; }
+        } $else $if (writing) {
+            $ret VIRTQUEUE_REFUSED;
+        }
+        i += 1;
+    }
+    $if (count > q.free_count) { $ret VIRTQUEUE_FULL; }
+    $var: uint64 head <- q.free_head;
+    $var: uint64 at <- head;
+    i <- 0;
+    $while (i < count) {
+        $var: uint64 d <- q.descriptors + at * 16;
+        $var: uint64 flags <- 0;
+        $if (buffers[i].device_writes) { flags <- CHAIN_DEVICE_WRITES; }
+        $if (i + 1 < count) { flags <- flags | CHAIN_NEXT; }
+        virtqueue_set64(d, buffers[i].address);
+        virtqueue_set32(d + 8, buffers[i].length);
+        virtqueue_set16(d + 12, flags);
+        $var: uint64 next <- q.records[at].next;
+        $if (i + 1 < count) { virtqueue_set16(d + 14, next); }
+        $else { virtqueue_set16(d + 14, 0); }
+        at <- next;
+        i += 1;
+    }
+    q.free_head <- at;
+    q.free_count <- q.free_count - count;
+    q.records[head].count <- count;
+    q.records[head].writable <- writable;
+    q.records[head].head <- true;
+    virtqueue_set16(q.available + 4 + 2 * (q.next_available & (q.size - 1)), head);
+    q.next_available <- (q.next_available + 1) & 0xFFFF;
+    virtqueue_set16(q.available + 2, q.next_available);
+    $ret head as int64;
+}
+# one finished chain: its number, with the bytes the device wrote in written, and its descriptors free again. VIRTQUEUE_EMPTY, or
+# VIRTQUEUE_BROKEN when the device names a chain that is not out, claims more bytes than the chain takes, or moves its index further than
+# chains are out
+$fn: virtqueue_take(&mut VirtQueue q, &mut uint64 written) -> int64 {
+    $if (q.broken) { $ret VIRTQUEUE_BROKEN; }
+    $var: uint64 index <- virtqueue_word16(q.used + 2);
+    $var: uint64 waiting <- (index +% 0x10000 -% q.seen_used) & 0xFFFF;
+    $if (waiting == 0) { $ret VIRTQUEUE_EMPTY; }
+    $if (waiting > q.size - q.free_count) { q.broken <- true; $ret VIRTQUEUE_BROKEN; }
+    $var: uint64 element <- q.used + 4 + 8 * (q.seen_used & (q.size - 1));
+    $var: uint64 head <- virtqueue_word32(element);
+    $var: uint64 length <- virtqueue_word32(element + 4);
+    $if (head >= q.size || !q.records[head].head || length > q.records[head].writable) { q.broken <- true; $ret VIRTQUEUE_BROKEN; }
+    # the chain is walked in the driver's own record, never in what the device could have changed
+    $var: uint64 count <- q.records[head].count;
+    $var: uint64 last <- head;
+    $var: uint64 i <- 1;
+    $while (i < count) {
+        last <- q.records[last].next;
+        i += 1;
+    }
+    q.records[last].next <- q.free_head;
+    q.free_head <- head;
+    q.free_count <- q.free_count + count;
+    q.records[head].head <- false;
+    q.seen_used <- (q.seen_used + 1) & 0xFFFF;
+    *written <- length;
+    $ret head as int64;
+}

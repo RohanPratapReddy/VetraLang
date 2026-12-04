@@ -1,0 +1,136 @@
+$lang: 6;
+# mvc toolkit, x86_64: names for the bits of the control registers and the extended feature register, numbers of model specific registers,
+# reading what the processor says about itself, and the instructions that move these registers. Values as in the kernel headers
+# (asm/processor-flags.h, asm/msr-index.h, asm/cpufeatures.h). Reading the identification, the time stamp and the wait hint need no
+# privilege and are run by a hosted test; the register moves need privilege and have never been run. The instructions exist in builds for
+# x86_64 only.
+
+$const: uint64 CONTROL0_PROTECTED <- 0x1;
+$const: uint64 CONTROL0_MONITOR <- 0x2;
+$const: uint64 CONTROL0_EMULATE <- 0x4;
+$const: uint64 CONTROL0_TASK_SWITCHED <- 0x8;
+$const: uint64 CONTROL0_NUMERIC_ERROR <- 0x20;
+$const: uint64 CONTROL0_WRITE_PROTECT <- 0x10000;
+$const: uint64 CONTROL0_ALIGNMENT <- 0x40000;
+$const: uint64 CONTROL0_NOT_WRITE_THROUGH <- 0x20000000;
+$const: uint64 CONTROL0_NO_CACHE <- 0x40000000;
+$const: uint64 CONTROL0_PAGING <- 0x80000000;
+
+$const: uint64 CONTROL4_LARGE_PAGES <- 0x10;
+$const: uint64 CONTROL4_WIDE_ADDRESSES <- 0x20;
+$const: uint64 CONTROL4_MACHINE_CHECK <- 0x40;
+$const: uint64 CONTROL4_GLOBAL_PAGES <- 0x80;
+$const: uint64 CONTROL4_SAVE_SCALAR <- 0x200;
+$const: uint64 CONTROL4_SCALAR_FAULTS <- 0x400;
+$const: uint64 CONTROL4_HIDE_TABLES <- 0x800;
+$const: uint64 CONTROL4_FIVE_LEVELS <- 0x1000;
+$const: uint64 CONTROL4_SEGMENT_BASES <- 0x10000;
+$const: uint64 CONTROL4_CONTEXT_IDENTIFIERS <- 0x20000;
+$const: uint64 CONTROL4_SAVE_EXTENDED <- 0x40000;
+$const: uint64 CONTROL4_EXECUTION_PREVENTION <- 0x100000;
+$const: uint64 CONTROL4_ACCESS_PREVENTION <- 0x200000;
+
+$const: uint64 EXTENDED_SYSTEM_CALL <- 0x1;
+$const: uint64 EXTENDED_LONG_ENABLE <- 0x100;
+$const: uint64 EXTENDED_LONG_ACTIVE <- 0x400;
+$const: uint64 EXTENDED_NO_EXECUTE <- 0x800;
+
+$const: uint64 MODEL_CONTROLLER_BASE <- 0x1B;
+$const: uint64 MODEL_PAGE_ATTRIBUTES <- 0x277;
+$const: uint64 MODEL_TIMER_DEADLINE <- 0x6E0;
+$const: uint64 MODEL_EXTENDED <- 0xC0000080;
+$const: uint64 MODEL_CALL_SELECTORS <- 0xC0000081;
+$const: uint64 MODEL_CALL_ENTRY <- 0xC0000082;
+$const: uint64 MODEL_CALL_MASK <- 0xC0000084;
+$const: uint64 MODEL_FS_BASE <- 0xC0000100;
+$const: uint64 MODEL_GS_BASE <- 0xC0000101;
+$const: uint64 MODEL_KERNEL_GS_BASE <- 0xC0000102;
+$const: uint64 MODEL_TIMESTAMP_EXTRA <- 0xC0000103;
+
+# the four registers of one answer of the identification instruction
+$struct: ProcessorAnswer { uint32 a; uint32 b; uint32 c; uint32 d; }
+
+# leaf 1: d bit 9, c bit 21 and c bit 24; leaf 0x80000001: d bits 20 and 29
+$fn: processor_has_local_controller(&ProcessorAnswer leaf1) -> bool { $ret (leaf1.d & 0x200) != 0; }
+$fn: processor_has_wide_controller(&ProcessorAnswer leaf1) -> bool { $ret (leaf1.c & 0x200000) != 0; }
+$fn: processor_has_timer_deadline(&ProcessorAnswer leaf1) -> bool { $ret (leaf1.c & 0x1000000) != 0; }
+$fn: processor_has_no_execute(&ProcessorAnswer extended1) -> bool { $ret (extended1.d & 0x100000) != 0; }
+$fn: processor_has_long_mode(&ProcessorAnswer extended1) -> bool { $ret (extended1.d & 0x20000000) != 0; }
+
+@cfg(target_arch = "x86_64")
+$fn: processor_identify(uint32 leaf, uint32 sub_leaf, *ProcessorAnswer answer) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (leaf, sub_leaf, answer), $clobber <- ("rbx")) {
+        mov r8, rdx
+        mov eax, edi
+        mov ecx, esi
+        cpuid
+        mov [r8], eax
+        mov [r8 + 4], ebx
+        mov [r8 + 8], ecx
+        mov [r8 + 12], edx
+    } }
+}
+@cfg(target_arch = "x86_64")
+$fn: processor_timestamp() -> uint64 {
+    $var: uint64 value <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- value) {
+        rdtsc
+        shl rdx, 32
+        or rax, rdx
+    } }
+    $ret value;
+}
+# the hint that this is a wait for another processor
+@cfg(target_arch = "x86_64")
+$fn: processor_wait_hint() -> void { $unsafe { $asm: ($target <- "x86_64") { pause } } }
+
+@cfg(target_arch = "x86_64")
+$fn: model_register_read(uint32 which) -> uint64 {
+    $var: uint64 value <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $in <- (which), $out <- value) {
+        mov ecx, edi
+        rdmsr
+        shl rdx, 32
+        or rax, rdx
+    } }
+    $ret value;
+}
+@cfg(target_arch = "x86_64")
+$fn: model_register_write(uint32 which, uint64 value) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (which, value)) {
+        mov ecx, edi
+        mov eax, esi
+        mov rdx, rsi
+        shr rdx, 32
+        wrmsr
+    } }
+}
+@cfg(target_arch = "x86_64")
+$fn: control_register0_read() -> uint64 {
+    $var: uint64 value <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- value) { mov rax, cr0 } }
+    $ret value;
+}
+@cfg(target_arch = "x86_64")
+$fn: control_register0_write(uint64 value) -> void { $unsafe { $asm: ($target <- "x86_64", $in <- (value)) { mov cr0, rdi } } }
+# the address a page fault was about
+@cfg(target_arch = "x86_64")
+$fn: control_register2_read() -> uint64 {
+    $var: uint64 value <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- value) { mov rax, cr2 } }
+    $ret value;
+}
+@cfg(target_arch = "x86_64")
+$fn: control_register3_read() -> uint64 {
+    $var: uint64 value <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- value) { mov rax, cr3 } }
+    $ret value;
+}
+@cfg(target_arch = "x86_64")
+$fn: control_register4_read() -> uint64 {
+    $var: uint64 value <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- value) { mov rax, cr4 } }
+    $ret value;
+}
+@cfg(target_arch = "x86_64")
+$fn: control_register4_write(uint64 value) -> void { $unsafe { $asm: ($target <- "x86_64", $in <- (value)) { mov cr4, rdi } } }
