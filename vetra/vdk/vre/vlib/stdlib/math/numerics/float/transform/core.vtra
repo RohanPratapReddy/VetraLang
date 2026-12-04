@@ -10,7 +10,7 @@ $fn:"tr_check_len"(int64 n, int64 a, int64 b) -> int64 {
     $ret ADV_OK;
 }
 $fn:"tr_dft"(&[float64] re, &[float64] im, int64 n, bool inverse) -> int64 {
-    $var: int64 st <- tr_check_len(n, re.len(), im.len());
+    $var: int64 st <- tr_check_len(n, re.len() as int64, im.len() as int64);
     $if (st != ADV_OK) { $ret st; }
     $var: float64 sg <- 0.0 - 1.0; $if (inverse) { sg <- 1.0; }
     $var: float64 w <- 6.283185307179586 / (n as float64);
@@ -20,13 +20,14 @@ $fn:"tr_dft"(&[float64] re, &[float64] im, int64 n, bool inverse) -> int64 {
         $while (j < n) {
             $var: float64 a <- sg * w * ((k * j % n) as float64);
             $var: float64 c <- num_cos(a); $var: float64 s <- num_sin(a);
-            sr <- sr + re[j] * c - im[j] * s; si <- si + re[j] * s + im[j] * c; j <- j + 1;
+            sr <- sr + re[j as uint64] * c - im[j as uint64] * s; si <- si + re[j as uint64] * s + im[j as uint64] * c; j <- j + 1;
         }
-        tr_sre[k] <- sr; tr_sim[k] <- si; k <- k + 1;
+        tr_sre[k as uint64] <- sr; tr_sim[k as uint64] <- si; k <- k + 1;
     }
     k <- 0;
     $while (k < n) {
-        $if (inverse) { re[k] <- tr_sre[k] / (n as float64); im[k] <- tr_sim[k] / (n as float64); } $else { re[k] <- tr_sre[k]; im[k] <- tr_sim[k]; }
+        $var: uint64 u <- k as uint64;
+        $if (inverse) { re[u] <- tr_sre[u] / (n as float64); im[u] <- tr_sim[u] / (n as float64); } $else { re[u] <- tr_sre[u]; im[u] <- tr_sim[u]; }
         k <- k + 1;
     }
     $ret ADV_OK;
@@ -37,19 +38,19 @@ $fn:"tr_dtfs_forward"(&[float64] re, &[float64] im, int64 n) -> int64 {
     $var: int64 st <- tr_dft(re, im, n, false);
     $var: int64 k <- 0;
     $if (st != ADV_OK) { $ret st; }
-    $while (k < n) { re[k] <- re[k] / (n as float64); im[k] <- im[k] / (n as float64); k <- k + 1; }
+    $while (k < n) { $var: uint64 u <- k as uint64; re[u] <- re[u] / (n as float64); im[u] <- im[u] / (n as float64); k <- k + 1; }
     $ret ADV_OK;
 }
 $fn:"tr_dtfs_inverse"(&[float64] re, &[float64] im, int64 n) -> int64 {
     $var: int64 st <- tr_dft(re, im, n, true);
     $var: int64 k <- 0;
     $if (st != ADV_OK) { $ret st; }
-    $while (k < n) { re[k] <- re[k] * (n as float64); im[k] <- im[k] * (n as float64); k <- k + 1; }
+    $while (k < n) { $var: uint64 u <- k as uint64; re[u] <- re[u] * (n as float64); im[u] <- im[u] * (n as float64); k <- k + 1; }
     $ret ADV_OK;
 }
 # radix two FFT, n a power of two; the inverse divides by n
 $fn:"tr_fft_core"(&[float64] re, &[float64] im, int64 n, bool inverse) -> int64 {
-    $var: int64 st <- tr_check_len(n, re.len(), im.len());
+    $var: int64 st <- tr_check_len(n, re.len() as int64, im.len() as int64);
     $if (st != ADV_OK) { $ret st; }
     $if ((n & (n - 1)) != 0) { $ret ADV_E_LENGTH; }
     $var: int64 i <- 1; $var: int64 j <- 0; $var: int64 bit <- 0;
@@ -57,7 +58,10 @@ $fn:"tr_fft_core"(&[float64] re, &[float64] im, int64 n, bool inverse) -> int64 
         bit <- n // 2;
         $while ((j & bit) != 0) { j <- j ^ bit; bit <- bit // 2; }
         j <- j ^ bit;
-        $if (i < j) { $var: float64 t <- re[i]; re[i] <- re[j]; re[j] <- t; t <- im[i]; im[i] <- im[j]; im[j] <- t; }
+        $if (i < j) {
+            $var: uint64 a <- i as uint64; $var: uint64 b <- j as uint64;
+            $var: float64 t <- re[a]; re[a] <- re[b]; re[b] <- t; t <- im[a]; im[a] <- im[b]; im[b] <- t;
+        }
         i <- i + 1;
     }
     $var: float64 sg <- 0.0 - 1.0; $if (inverse) { sg <- 1.0; }
@@ -69,7 +73,7 @@ $fn:"tr_fft_core"(&[float64] re, &[float64] im, int64 n, bool inverse) -> int64 
             $var: int64 k <- 0;
             $while (k < len // 2) {
                 $var: float64 wr <- num_cos(ang * (k as float64)); $var: float64 wi <- num_sin(ang * (k as float64));
-                $var: int64 p <- s + k; $var: int64 q <- s + k + len // 2;
+                $var: uint64 p <- (s + k) as uint64; $var: uint64 q <- (s + k + len // 2) as uint64;
                 $var: float64 xr <- re[q] * wr - im[q] * wi; $var: float64 xi <- re[q] * wi + im[q] * wr;
                 re[q] <- re[p] - xr; im[q] <- im[p] - xi; re[p] <- re[p] + xr; im[p] <- im[p] + xi;
                 k <- k + 1;
@@ -78,69 +82,72 @@ $fn:"tr_fft_core"(&[float64] re, &[float64] im, int64 n, bool inverse) -> int64 
         }
         len <- len * 2;
     }
-    $if (inverse) { $var: int64 m <- 0; $while (m < n) { re[m] <- re[m] / (n as float64); im[m] <- im[m] / (n as float64); m <- m + 1; } }
+    $if (inverse) { $var: int64 m <- 0; $while (m < n) { $var: uint64 u <- m as uint64; re[u] <- re[u] / (n as float64); im[u] <- im[u] / (n as float64); m <- m + 1; } }
     $ret ADV_OK;
 }
 $fn:"tr_fft"(&[float64] re, &[float64] im, int64 n) -> int64 { $ret tr_fft_core(re, im, n, false); }
 $fn:"tr_ifft"(&[float64] re, &[float64] im, int64 n) -> int64 { $ret tr_fft_core(re, im, n, true); }
 $fn:"tr_goertzel"(&[float64] x, int64 n, int64 k, &float64 power) -> int64 {
-    $if (n < 1 || x.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n < 1 || (x.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $var: float64 w <- 6.283185307179586 * (k as float64) / (n as float64);
     $var: float64 cw <- 2.0 * num_cos(w); $var: float64 s1 <- 0.0; $var: float64 s2 <- 0.0; $var: int64 i <- 0;
-    $while (i < n) { $var: float64 s0 <- x[i] + cw * s1 - s2; s2 <- s1; s1 <- s0; i <- i + 1; }
+    $while (i < n) { $var: float64 s0 <- x[i as uint64] + cw * s1 - s2; s2 <- s1; s1 <- s0; i <- i + 1; }
     *power <- s1 * s1 + s2 * s2 - cw * s1 * s2;
     $ret ADV_OK;
 }
 # DCT-II, its inverse (DCT-III scaled), DST-I-free direct forms and the discrete Hartley transform, all O(n^2)
 $fn:"tr_dct"(&[float64] x, &[float64] out, int64 n) -> int64 {
-    $if (n < 1 || x.len() < n || out.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n < 1 || (x.len() as int64) < n || (out.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $var: int64 k <- 0; $var: int64 j <- 0;
     $while (k < n) {
         $var: float64 s <- 0.0; j <- 0;
-        $while (j < n) { s <- s + x[j] * num_cos(3.141592653589793 * (k as float64) * ((2 * j + 1) as float64) / ((2 * n) as float64)); j <- j + 1; }
-        out[k] <- s; k <- k + 1;
+        $while (j < n) { s <- s + x[j as uint64] * num_cos(3.141592653589793 * (k as float64) * ((2 * j + 1) as float64) / ((2 * n) as float64)); j <- j + 1; }
+        out[k as uint64] <- s; k <- k + 1;
     }
     $ret ADV_OK;
 }
 $fn:"tr_idct"(&[float64] x, &[float64] out, int64 n) -> int64 {
-    $if (n < 1 || x.len() < n || out.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n < 1 || (x.len() as int64) < n || (out.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $var: int64 j <- 0; $var: int64 k <- 0;
     $while (j < n) {
         $var: float64 s <- x[0] * 0.5; k <- 1;
-        $while (k < n) { s <- s + x[k] * num_cos(3.141592653589793 * (k as float64) * ((2 * j + 1) as float64) / ((2 * n) as float64)); k <- k + 1; }
-        out[j] <- s * 2.0 / (n as float64); j <- j + 1;
+        $while (k < n) { s <- s + x[k as uint64] * num_cos(3.141592653589793 * (k as float64) * ((2 * j + 1) as float64) / ((2 * n) as float64)); k <- k + 1; }
+        out[j as uint64] <- s * 2.0 / (n as float64); j <- j + 1;
     }
     $ret ADV_OK;
 }
 $fn:"tr_dst"(&[float64] x, &[float64] out, int64 n) -> int64 {
-    $if (n < 1 || x.len() < n || out.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n < 1 || (x.len() as int64) < n || (out.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $var: int64 k <- 0; $var: int64 j <- 0;
     $while (k < n) {
         $var: float64 s <- 0.0; j <- 0;
-        $while (j < n) { s <- s + x[j] * num_sin(3.141592653589793 * ((k + 1) as float64) * ((2 * j + 1) as float64) / ((2 * n) as float64)); j <- j + 1; }
-        out[k] <- s; k <- k + 1;
+        $while (j < n) { s <- s + x[j as uint64] * num_sin(3.141592653589793 * ((k + 1) as float64) * ((2 * j + 1) as float64) / ((2 * n) as float64)); j <- j + 1; }
+        out[k as uint64] <- s; k <- k + 1;
     }
     $ret ADV_OK;
 }
 $fn:"tr_dht"(&[float64] x, &[float64] out, int64 n) -> int64 {
-    $if (n < 1 || x.len() < n || out.len() < n) { $ret ADV_E_LENGTH; }
+    $if (n < 1 || (x.len() as int64) < n || (out.len() as int64) < n) { $ret ADV_E_LENGTH; }
     $var: int64 k <- 0; $var: int64 j <- 0;
     $while (k < n) {
         $var: float64 s <- 0.0; j <- 0;
-        $while (j < n) { $var: float64 a <- 6.283185307179586 * ((k * j % n) as float64) / (n as float64); s <- s + x[j] * (num_cos(a) + num_sin(a)); j <- j + 1; }
-        out[k] <- s; k <- k + 1;
+        $while (j < n) { $var: float64 a <- 6.283185307179586 * ((k * j % n) as float64) / (n as float64); s <- s + x[j as uint64] * (num_cos(a) + num_sin(a)); j <- j + 1; }
+        out[k as uint64] <- s; k <- k + 1;
     }
     $ret ADV_OK;
 }
 # Walsh-Hadamard transform in natural order; the inverse divides by n
 $fn:"tr_fwht"(&[float64] x, int64 n) -> int64 {
-    $if (n < 1 || x.len() < n || (n & (n - 1)) != 0) { $ret ADV_E_LENGTH; }
+    $if (n < 1 || (x.len() as int64) < n || (n & (n - 1)) != 0) { $ret ADV_E_LENGTH; }
     $var: int64 h <- 1;
     $while (h < n) {
         $var: int64 i <- 0;
         $while (i < n) {
             $var: int64 j <- i;
-            $while (j < i + h) { $var: float64 a <- x[j]; $var: float64 b <- x[j + h]; x[j] <- a + b; x[j + h] <- a - b; j <- j + 1; }
+            $while (j < i + h) {
+                $var: uint64 p <- j as uint64; $var: uint64 q <- (j + h) as uint64;
+                $var: float64 a <- x[p]; $var: float64 b <- x[q]; x[p] <- a + b; x[q] <- a - b; j <- j + 1;
+            }
             i <- i + 2 * h;
         }
         h <- h * 2;
@@ -150,7 +157,7 @@ $fn:"tr_fwht"(&[float64] x, int64 n) -> int64 {
 $fn:"tr_ifwht"(&[float64] x, int64 n) -> int64 {
     $var: int64 st <- tr_fwht(x, n);
     $var: int64 i <- 0;
-    $if (st == ADV_OK) { $while (i < n) { x[i] <- x[i] / (n as float64); i <- i + 1; } }
+    $if (st == ADV_OK) { $while (i < n) { x[i as uint64] <- x[i as uint64] / (n as float64); i <- i + 1; } }
     $ret st;
 }
 $fn:"tr_prev_fast_len"(int64 n) -> int64 {
@@ -170,13 +177,13 @@ $fn:"tr_ntt_pow"(int64 b, int64 e) -> int64 {
     $ret r;
 }
 $fn:"tr_ntt_core"(&[int64] a, int64 n, bool inverse) -> int64 {
-    $if (n < 1 || n > 4096 || a.len() < n || (n & (n - 1)) != 0) { $ret ADV_E_LENGTH; }
+    $if (n < 1 || n > 4096 || (a.len() as int64) < n || (n & (n - 1)) != 0) { $ret ADV_E_LENGTH; }
     $var: int64 i <- 1; $var: int64 j <- 0; $var: int64 bit <- 0;
     $while (i < n) {
         bit <- n // 2;
         $while ((j & bit) != 0) { j <- j ^ bit; bit <- bit // 2; }
         j <- j ^ bit;
-        $if (i < j) { $var: int64 t <- a[i]; a[i] <- a[j]; a[j] <- t; }
+        $if (i < j) { $var: int64 t <- a[i as uint64]; a[i as uint64] <- a[j as uint64]; a[j as uint64] <- t; }
         i <- i + 1;
     }
     $var: int64 len <- 2;
@@ -187,15 +194,16 @@ $fn:"tr_ntt_core"(&[int64] a, int64 n, bool inverse) -> int64 {
         $while (s < n) {
             $var: int64 wk <- 1; $var: int64 k <- 0;
             $while (k < len // 2) {
-                $var: int64 u <- a[s + k]; $var: int64 v <- a[s + k + len // 2] * wk % 998244353;
-                a[s + k] <- (u + v) % 998244353; a[s + k + len // 2] <- (u - v + 998244353) % 998244353;
+                $var: uint64 p <- (s + k) as uint64; $var: uint64 q <- (s + k + len // 2) as uint64;
+                $var: int64 u <- a[p]; $var: int64 v <- a[q] * wk % 998244353;
+                a[p] <- (u + v) % 998244353; a[q] <- (u - v + 998244353) % 998244353;
                 wk <- wk * w % 998244353; k <- k + 1;
             }
             s <- s + len;
         }
         len <- len * 2;
     }
-    $if (inverse) { $var: int64 ni <- tr_ntt_pow(n, 998244351); $var: int64 m <- 0; $while (m < n) { a[m] <- a[m] * ni % 998244353; m <- m + 1; } }
+    $if (inverse) { $var: int64 ni <- tr_ntt_pow(n, 998244351); $var: int64 m <- 0; $while (m < n) { a[m as uint64] <- a[m as uint64] * ni % 998244353; m <- m + 1; } }
     $ret ADV_OK;
 }
 $fn:"tr_ntt"(&[int64] a, int64 n) -> int64 { $ret tr_ntt_core(a, n, false); }
