@@ -1,0 +1,67 @@
+$lang: 6;
+# trust.vtra : what the operator trusts for one verification. A key is never trusted because it is inside the container. Trust comes from
+# keys pinned by the operator.
+$import: ../foundation;
+$import: ../envelope;
+
+$const: uint64 VSEAL_ANCHOR_LIMIT <- 16;
+$const: uint64 VSEAL_REVOKED_LIMIT <- 1024;
+
+$struct: VsealTrust {
+    uint64 anchor_count;
+    uint64 revoked_count;
+    uint64 scopes;                  # scopes switched on by the operator (bit 0 internal, 1 share, 2 cross)
+    uint64 now;                     # verification time, Unix seconds
+    uint64 min_counter;             # lowest acceptable release counter
+    bool strict;                    # strict revocation asked for: fresh revocation data is required
+    uint64 fresh_lists;
+    uint64 stale_lists;             # accepted lists whose next update time has passed
+    Arr[uint8:512] anchors;         # 16 keys of 32 bytes
+    Arr[uint8:32768] revoked;       # 1024 keys
+}
+
+# empties the view; only the counts and settings matter, key bytes beyond a count are never read
+$fn: vseal_trust_clear(&mut VsealTrust t) {
+    t.anchor_count <- 0;
+    t.revoked_count <- 0;
+    t.scopes <- 0;
+    t.now <- 0;
+    t.min_counter <- 0;
+    t.strict <- false;
+    t.fresh_lists <- 0;
+    t.stale_lists <- 0;
+    $ret;
+}
+
+$fn: vseal_trust_anchor(&mut VsealTrust t, &[uint8] key) -> bool {
+    $if (t.anchor_count >= VSEAL_ANCHOR_LIMIT || !vseal_key_usable(key)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < 32) { t.anchors[t.anchor_count * 32 + i] <- key[i]; i += 1; }
+    t.anchor_count <- t.anchor_count + 1;
+    $ret true;
+}
+
+$fn: vseal_trust_revoke(&mut VsealTrust t, &[uint8] key) -> bool {
+    $if (t.revoked_count >= VSEAL_REVOKED_LIMIT || key.len() != 32) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < 32) { t.revoked[t.revoked_count * 32 + i] <- key[i]; i += 1; }
+    t.revoked_count <- t.revoked_count + 1;
+    $ret true;
+}
+
+$fn: vseal_key_listed(&[uint8] list, uint64 count, &[uint8] key) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (vseal_same(list, i * 32, key, 0, 32)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn: vseal_is_anchor(&VsealTrust t, &[uint8] key) -> bool {
+    $ret vseal_key_listed(t.anchors[0:512], t.anchor_count, key);
+}
+
+$fn: vseal_is_revoked(&VsealTrust t, &[uint8] key) -> bool {
+    $ret vseal_key_listed(t.revoked[0:32768], t.revoked_count, key);
+}

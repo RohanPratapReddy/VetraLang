@@ -1,0 +1,194 @@
+$lang: 6;
+# manifest.vtra : V3, the canonical manifest. One byte string per meaning: tags ascending and unique, fixed widths, unknown critical tags
+# refused, header mirrors equal.
+$import: ../foundation;
+$import: ./view;
+
+$fn: vseal_manifest_missing(&mut VsealWhy why) -> int64 {
+    $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "a required manifest field is missing");
+}
+
+# a 64 bit field whose top bit is clear
+$fn: vseal_manifest_number(&[uint8] f, uint64 at, uint64 len, &mut uint64 out) -> bool {
+    $if (len != 8) { $ret false; }
+    $var: uint64 value <- vseal_le64(f, at);
+    $if (vseal_beyond(value)) { $ret false; }
+    *out <- value;
+    $ret true;
+}
+
+# stores the value of one known tag; length rules only, cross field rules follow in vseal_manifest_cross
+$fn: vseal_manifest_field(&mut VsealView v, &[uint8] f, uint64 tag, uint64 at, uint64 len, &mut VsealWhy why) -> int64 {
+    $var: bool ok <- true;
+    $var: uint64 i <- 0;
+    $if (tag == 1) { ok <- len == 16; v.id_at <- at; }
+    $elif (tag == 2) { ok <- len == 2; $if (ok) { ok <- vseal_le16(f, at) == vseal_le16(f, v.base + 12); } }
+    $elif (tag == 3) { ok <- len == 2; $if (ok) { ok <- vseal_le16(f, at) == vseal_le16(f, v.base + 14); } }
+    $elif (tag == 4) { ok <- len >= 1 && len <= 256; $if (ok) { ok <- vseal_utf8_valid(f, at, len); } v.product_at <- at; v.product_len <- len; }
+    $elif (tag == 5) { ok <- len >= 1 && len <= 64; $if (ok) { ok <- vseal_utf8_valid(f, at, len); } v.version_at <- at; v.version_len <- len; }
+    $elif (tag == 6) { $var: uint64 n <- 0; ok <- vseal_manifest_number(f, at, len, &mut n); v.counter <- n; }
+    $elif (tag == 7) { $var: uint64 n <- 0; ok <- vseal_manifest_number(f, at, len, &mut n); v.signed_at <- n; }
+    $elif (tag == 8) { $var: uint64 n <- 0; ok <- vseal_manifest_number(f, at, len, &mut n); v.not_after <- n; }
+    $elif (tag == 9) { ok <- len == 1; $if (ok) { ok <- f[at] < 8; v.scopes <- f[at] as uint64; } }
+    $elif (tag == 10) { ok <- len == 5; $if (ok) { ok <- f[at] == 1 && f[at + 1] == 1 && f[at + 2] == 2 && f[at + 3] == 1 && f[at + 4] == 1; } }
+    $elif (tag == 11) { ok <- len == 1; $if (ok) { ok <- f[at] >= 12 && f[at] <= 24; v.seg_log <- f[at] as uint64; } }
+    $elif (tag == 12) { ok <- len == 32; v.commit_at <- at; }
+    $elif (tag == 13) { ok <- len >= 1 && len <= 1024; $if (ok) { ok <- vseal_utf8_valid(f, at, len); } v.toolchain_at <- at; }
+    $elif (tag == 14) { ok <- len == 32; }
+    $elif (tag == 15) { ok <- len >= 2; v.targets_at <- at; v.targets_len <- len; }
+    $elif (tag == 16) {
+        ok <- len >= 2;
+        $if (ok) {
+            i <- vseal_le16(f, at);
+            ok <- i == v.section_count && len == 2 + i * 104;
+        }
+        v.sections_at <- at + 2;
+    }
+    $elif (tag == 17) { ok <- len == 118; v.portable_at <- at; }
+    $elif (tag == 18) { ok <- len == 64; }
+    $elif (tag == 19) { ok <- len >= 2; $if (ok) { ok <- len == 2 + vseal_le16(f, at) * 34; } }
+    $elif (tag == 20) { ok <- len == 4; v.min_runtime_at <- at; }
+    $elif (tag == 21) { ok <- len == 2; v.interface_at <- at; }
+    $elif (tag == 23) { ok <- len == 74; v.facts_at <- at; }
+    $elif (tag < 32768) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "unknown critical manifest tag"); }
+    $if (!ok) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "malformed manifest field"); }
+    $ret VSEAL_OK;
+}
+
+$fn: vseal_manifest_targets(&VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    $var: uint64 base <- v.targets_at;
+    $var: uint64 len <- v.targets_len;
+    $var: uint64 count <- vseal_le16(f, base);
+    $if (count > 32) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "too many targets"); }
+    $var: uint64 at <- 2;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (len - at < 19) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "target entry cut short"); }
+        $var: uint64 e <- base + at;
+        $var: uint64 tl <- f[e + 18] as uint64;
+        $if (tl < 1 || tl > 128 || len - at - 19 < tl) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "target triple out of bounds"); }
+        $if (f[e + 2] < 1 || f[e + 2] > 6 || f[e + 3] < 1 || f[e + 3] > 4 || f[e + 4] < 1 || f[e + 4] > 4 || f[e + 5] != 1 || vseal_le16(f, e + 8) != 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "malformed target entry"); }
+        $if (!vseal_utf8_valid(f, e + 19, tl)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "target triple is not text"); }
+        at += 19 + tl;
+        i += 1;
+    }
+    $if (at != len) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "bytes after the last target"); }
+    $ret VSEAL_OK;
+}
+
+# true if the target index occurs in the (already checked) target list
+$fn: vseal_target_known(&VsealView v, &[uint8] f, uint64 index) -> bool {
+    $var: uint64 count <- vseal_le16(f, v.targets_at);
+    $var: uint64 at <- 2;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (vseal_le16(f, v.targets_at + at) == index) { $ret true; }
+        at += 19 + (f[v.targets_at + at + 18] as uint64);
+        i += 1;
+    }
+    $ret false;
+}
+
+$fn: vseal_find_section(&VsealView v, &[uint8] f, uint64 id) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < v.section_count) {
+        $if (vseal_le16(f, vseal_section_entry_at(v, i)) == id) { $ret i as int64; }
+        i += 1;
+    }
+    $ret -1;
+}
+
+$fn: vseal_manifest_section(&VsealView v, &[uint8] f, uint64 i, &mut VsealWhy why) -> int64 {
+    $var: uint64 e <- vseal_section_entry_at(v, i);
+    $var: uint64 id <- vseal_le16(f, e);
+    $var: uint64 kind <- vseal_le16(f, e + 2);
+    $var: uint64 target <- vseal_le16(f, e + 4);
+    $var: uint64 flags <- vseal_le16(f, e + 6);
+    $var: uint64 pt <- vseal_le64(f, e + 8);
+    $var: uint64 ct <- vseal_le64(f, e + 16);
+    $if (id == 0 || flags >= 32 || pt > 1099511627776 || ct > v.size) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "malformed section entry"); }
+    $if (kind == 8 || (flags & 2) != 0) { $ret vseal_fail(why, VSEAL_UNSUPPORTED_SUITE, "external sections are not supported"); }
+    $if (kind == 0 || (kind > 9 && kind < 32768) || (kind >= 32768 && (flags & 4) == 0)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "unknown section kind"); }
+    $if (target != 65535) { $if (!vseal_target_known(v, f, target)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "section names an unknown target"); } }
+    $var: uint64 k <- 0;
+    $while (k < i) {
+        $if (vseal_le16(f, vseal_section_entry_at(v, k)) == id) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "duplicate section id"); }
+        k += 1;
+    }
+    $if ((flags & 1) != 0) {
+        $if (ct != pt || !vseal_same(f, e + 24, f, e + 56, 32) || !vseal_zero_range(f, e + 88, e + 104)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "cleartext section entry is inconsistent"); }
+    } $else {
+        $if ((v.flags & VSEAL_FLAG_ENCRYPTED) == 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "encrypted section in an unencrypted container"); }
+        $if (pt > ct) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "stored length disagrees with the segment framing"); }
+        $if (ct != pt + 16 * vseal_segment_count(pt, v.seg_log)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "stored length disagrees with the segment framing"); }
+    }
+    $ret VSEAL_OK;
+}
+
+$fn: vseal_manifest_portable(&VsealView v, &[uint8] f, &mut uint64 payload, &mut VsealWhy why) -> int64 {
+    $var: uint64 p <- v.portable_at;
+    *payload <- 0;
+    $if (p == 0) { $ret VSEAL_OK; }
+    $var: uint64 kind <- f[p + 10] as uint64;
+    *payload <- kind;
+    $if (kind > 3 || f[p + 12] > 2 || f[p + 13] > 1) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "malformed portable payload facts"); }
+    $if (kind == 0) { $ret VSEAL_OK; }
+    $var: int64 at <- vseal_find_section(v, f, vseal_le16(f, p + 8));
+    $if (at < 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "portable payload section is missing"); }
+    $var: uint64 want <- 1;
+    $if (kind == 2) { want <- 3; }
+    $if (kind == 3) { want <- 9; }
+    $if (vseal_le16(f, vseal_section_entry_at(v, at as uint64) + 2) != want) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "portable payload section has the wrong kind"); }
+    $ret VSEAL_OK;
+}
+
+$fn: vseal_manifest_cross(&VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    $var: bool encrypted <- (v.flags & VSEAL_FLAG_ENCRYPTED) != 0;
+    $if (encrypted != (v.commit_at != 0)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "key commitment disagrees with the encryption flag"); }
+    $var: int64 r <- vseal_manifest_targets(v, f, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $var: uint64 i <- 0;
+    $while (i < v.section_count) {
+        r <- vseal_manifest_section(v, f, i, why);
+        $if (r != VSEAL_OK) { $ret r; }
+        i += 1;
+    }
+    $var: uint64 payload <- 0;
+    r <- vseal_manifest_portable(v, f, &mut payload, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $if ((payload == 1 || payload == 3) && v.toolchain_at == 0) { $ret vseal_manifest_missing(why); }
+    $if ((payload == 3) != (v.facts_at != 0)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "source recovery facts disagree with the payload kind"); }
+    $if (v.facts_at != 0) { $if (f[v.facts_at] > 1 || f[v.facts_at + 1] != 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "malformed source recovery facts"); } }
+    $if (((v.flags & VSEAL_FLAG_RECOVERY) != 0) != (payload == 3 && encrypted)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "recovery flag disagrees with the payload"); }
+    $if (v.interface_at != 0) {
+        $var: int64 at <- vseal_find_section(v, f, vseal_le16(f, v.interface_at));
+        $if (at < 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "interface reference names no section"); }
+        $var: uint64 e <- vseal_section_entry_at(v, at as uint64);
+        $if (vseal_le16(f, e + 2) != 7 || (vseal_le16(f, e + 6) & 1) == 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "interface reference is not a cleartext interface section"); }
+    }
+    $ret VSEAL_OK;
+}
+
+$fn: vseal_parse_manifest(&mut VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    $var: uint64 m <- vseal_manifest_at(v);
+    $var: uint64 n <- v.manifest_len;
+    $var: uint64 at <- 0;
+    $var: uint64 last <- 0;
+    $var: uint64 seen <- 0;
+    $while (at < n) {
+        $if (n - at < 6) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "manifest entry cut short"); }
+        $var: uint64 tag <- vseal_le16(f, m + at);
+        $var: uint64 len <- vseal_le32(f, m + at + 2);
+        $if (len > n - at - 6) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "manifest value out of bounds"); }
+        $if (tag <= last) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "manifest tags not ascending and unique"); }
+        last <- tag;
+        $var: int64 r <- vseal_manifest_field(v, f, tag, m + at + 6, len, why);
+        $if (r != VSEAL_OK) { $ret r; }
+        $if (tag < 32) { seen |= 1 <&s tag; }
+        at += 6 + len;
+    }
+    # tags 1 to 11, 15 and 16 are always required
+    $var: uint64 need <- 4094 | (1 <&s 15) | (1 <&s 16);
+    $if ((seen & need) != need) { $ret vseal_manifest_missing(why); }
+    $ret vseal_manifest_cross(v, f, why);
+}

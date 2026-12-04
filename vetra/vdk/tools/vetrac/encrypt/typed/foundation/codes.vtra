@@ -1,0 +1,61 @@
+$lang: 6;
+# codes.vtra : the seal error codes and the reason slot (docs/platform/seal, verification pipeline document, error enum). Reasons are
+# literals only, so no key or plaintext byte can reach them.
+
+$const: int64 VSEAL_OK <- 0;
+$const: int64 VSEAL_NOT_SEALED <- 7640;
+$const: int64 VSEAL_CONTAINER_INVALID <- 7641;
+$const: int64 VSEAL_UNSUPPORTED_SUITE <- 7642;
+$const: int64 VSEAL_SIGNATURE_INVALID <- 7643;
+$const: int64 VSEAL_UNTRUSTED_SIGNER <- 7644;
+$const: int64 VSEAL_SIGNER_REVOKED <- 7645;
+$const: int64 VSEAL_NO_RECIPIENT <- 7646;
+$const: int64 VSEAL_DECRYPT_FAILED <- 7647;
+$const: int64 VSEAL_MANIFEST_MISMATCH <- 7648;
+$const: int64 VSEAL_EXPIRED <- 7649;
+$const: int64 VSEAL_ROLLBACK <- 7650;
+$const: int64 VSEAL_SCOPE_DENIED <- 7651;
+$const: int64 VSEAL_KEYSTORE_UNAVAILABLE <- 7652;
+$const: int64 VSEAL_STAGING_UNPROTECTED <- 7653;
+$const: int64 VSEAL_REBUILD_FAILED <- 7654;
+$const: int64 VSEAL_GRANT_REQUIRED <- 7657;
+$const: int64 VSEAL_INTERNAL <- 7659;
+
+# the first failed rule: set is false until a sentence was stored
+$struct: VsealWhy {
+    str reason;
+    bool set;
+}
+
+$fn: vseal_why_clear(&mut VsealWhy why) {
+    why.reason <- "no detail";
+    why.set <- false;
+    $ret;
+}
+
+$fn: vseal_fail(&mut VsealWhy why, int64 code, str reason) -> int64 {
+    why.reason <- reason;
+    why.set <- true;
+    $ret code;
+}
+
+$fn: vseal_error_name(int64 code) -> str {
+    $if (code == VSEAL_OK) { $ret "OK"; }
+    $if (code == VSEAL_NOT_SEALED) { $ret "ERR_SEAL_NOT_SEALED"; }
+    $if (code == VSEAL_CONTAINER_INVALID) { $ret "ERR_SEAL_CONTAINER_INVALID"; }
+    $if (code == VSEAL_UNSUPPORTED_SUITE) { $ret "ERR_SEAL_UNSUPPORTED_SUITE"; }
+    $if (code == VSEAL_SIGNATURE_INVALID) { $ret "ERR_SEAL_SIGNATURE_INVALID"; }
+    $if (code == VSEAL_UNTRUSTED_SIGNER) { $ret "ERR_SEAL_UNTRUSTED_SIGNER"; }
+    $if (code == VSEAL_SIGNER_REVOKED) { $ret "ERR_SEAL_SIGNER_REVOKED"; }
+    $if (code == VSEAL_NO_RECIPIENT) { $ret "ERR_SEAL_NO_RECIPIENT"; }
+    $if (code == VSEAL_DECRYPT_FAILED) { $ret "ERR_SEAL_DECRYPT_FAILED"; }
+    $if (code == VSEAL_MANIFEST_MISMATCH) { $ret "ERR_SEAL_MANIFEST_MISMATCH"; }
+    $if (code == VSEAL_EXPIRED) { $ret "ERR_SEAL_EXPIRED"; }
+    $if (code == VSEAL_ROLLBACK) { $ret "ERR_SEAL_ROLLBACK"; }
+    $if (code == VSEAL_SCOPE_DENIED) { $ret "ERR_SEAL_SCOPE_DENIED"; }
+    $if (code == VSEAL_KEYSTORE_UNAVAILABLE) { $ret "ERR_SEAL_KEYSTORE_UNAVAILABLE"; }
+    $if (code == VSEAL_STAGING_UNPROTECTED) { $ret "ERR_SEAL_STAGING_UNPROTECTED"; }
+    $if (code == VSEAL_REBUILD_FAILED) { $ret "ERR_SEAL_REBUILD_FAILED"; }
+    $if (code == VSEAL_GRANT_REQUIRED) { $ret "ERR_SEAL_GRANT_REQUIRED"; }
+    $ret "ERR_SEAL_INTERNAL";
+}

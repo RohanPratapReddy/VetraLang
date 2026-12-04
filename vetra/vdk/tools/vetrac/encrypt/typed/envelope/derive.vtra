@@ -1,0 +1,57 @@
+$lang: 6;
+# derive.vtra : digests, key derivation, strict Ed25519 and the signed messages. Every primitive is the library's; the strict rule on top
+# of the library verifier (neither the key nor the point of the signature may be of small order) is applied here and nowhere skipped.
+$import: ../../../../../vre/vlib/stdlib/crypto/primitives/hash;
+$import: ../../../../../vre/vlib/stdlib/crypto/primitives/curve;
+$import: ../foundation;
+
+$fn: vseal_sha256(&[uint8] data, &[uint8] out) -> bool {
+    $ret hash_oneshot(HashAlg::Sha256, data, out) == 0;
+}
+
+# HKDF-SHA256; out.len() bytes
+$fn: vseal_expand(&[uint8] salt, &[uint8] ikm, &[uint8] info, &[uint8] out) -> bool {
+    $ret hkdf_derive(HashAlg::Sha256, salt, ikm, info, out) == 0;
+}
+
+# a public key that signing, trust and wrapping accept: canonical, on the curve and not of small order
+$fn: vseal_key_usable(&[uint8] public) -> bool {
+    $if (public.len() != 32) { $ret false; }
+    $ret ed25519_pk_is_valid(public) && !ed25519_is_small_order(public);
+}
+
+# strict verification: S below the group order (checked by the library), A and R canonical, on the curve and not of small order
+$fn: vseal_verify_strict(&[uint8] public, &[uint8] message, &[uint8] signature) -> bool {
+    $if (public.len() != 32 || signature.len() != 64) { $ret false; }
+    $if (!vseal_key_usable(public)) { $ret false; }
+    $if (!vseal_key_usable(signature[0:32])) { $ret false; }
+    $ret ed25519_verify(public, message, signature) == 0;
+}
+
+# "vetra-seal/v1/manifest\0" || manifest; returns the size, 0 if work is too small
+$fn: vseal_publisher_message(&[uint8] manifest, &[uint8] work) -> uint64 {
+    $if (work.len() < manifest.len() + 128) { $ret 0; }
+    $var: uint64 at <- vseal_put_domain(work, 0, "vetra-seal/v1/manifest");
+    $ret vseal_put_bytes(work, at, manifest);
+}
+
+# "vetra-seal/v1/cosig\0" || role || manifest || publisher signature
+$fn: vseal_cosign_message(uint64 role, &[uint8] manifest, &[uint8] publisher_signature, &[uint8] work) -> uint64 {
+    $if (work.len() < manifest.len() + 128 || publisher_signature.len() != 64) { $ret 0; }
+    $var: uint64 at <- vseal_put_domain(work, 0, "vetra-seal/v1/cosig");
+    work[at] <- role as uint8;
+    at <- vseal_put_bytes(work, at + 1, manifest);
+    $ret vseal_put_bytes(work, at, publisher_signature);
+}
+
+# the first 16 bytes of SHA-256("vetra-seal/v1/keyid\0" || key)
+$fn: vseal_key_id(&[uint8] public, &[uint8] out) -> bool {
+    $var: Arr[uint8:52] message;
+    $var: Arr[uint8:32] digest;
+    $if (public.len() != 32 || out.len() != 16) { $ret false; }
+    $var: uint64 at <- vseal_put_domain(message[0:52], 0, "vetra-seal/v1/keyid");
+    at <- vseal_put_bytes(message[0:52], at, public);
+    $if (!vseal_sha256(message[0:at], digest[0:32])) { $ret false; }
+    at <- vseal_put_bytes(out, 0, digest[0:16]);
+    $ret true;
+}

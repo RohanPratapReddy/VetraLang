@@ -1,0 +1,64 @@
+$lang: 6;
+# open.vtra : V11 to V13. Callers must have passed vseal_verify on the same bytes. The recipient is given as an Ed25519 seed held in
+# memory.
+$import: ../../../../../vre/vlib/stdlib/crypto/primitives/curve;
+$import: ../../../../../vre/vlib/stdlib/crypto/core/secret;
+$import: ../foundation;
+$import: ../container;
+$import: ../envelope;
+
+# V11 and V12: finds the wrap of this recipient, opens it and checks the key commitment. key receives the content key only on success.
+$fn: vseal_content_key(&VsealView v, &[uint8] f, &[uint8] seed, &[uint8] key, &mut VsealWhy why) -> int64 {
+    $var: Arr[uint8:32] public;
+    $var: Arr[uint8:16] id;
+    $var: Arr[uint8:32] candidate;
+    $var: Arr[uint8:32] commit;
+    $if (seed.len() != 32 || key.len() != 32) { $ret vseal_fail(why, VSEAL_INTERNAL, "bad key lengths"); }
+    secure_zero_u8(key);
+    $if (ed25519_public_key(seed, public[0:32]) != 0 || !vseal_key_id(public[0:32], id[0:16])) { $ret vseal_fail(why, VSEAL_INTERNAL, "the recipient key cannot be used"); }
+    $var: uint64 m <- vseal_manifest_at(v);
+    $var: int64 result <- VSEAL_NO_RECIPIENT;
+    $var: uint64 i <- 0;
+    $while (i < v.wrap_count && result != VSEAL_OK) {
+        $var: uint64 w <- vseal_wrap_at(v, i);
+        $if (vseal_same(f, w + 8, id[0:16], 0, 16)) {
+            result <- VSEAL_DECRYPT_FAILED;
+            $if (vseal_wrap_open(f[v.id_at:(v.id_at + 16)], f[m:(m + v.manifest_len)], seed, f[w:(w + 104)], candidate[0:32])) {
+                $if (vseal_key_commitment(f[v.id_at:(v.id_at + 16)], candidate[0:32], commit[0:32])) {
+                    $if (constant_time_compare(commit[0:32], f[v.commit_at:(v.commit_at + 32)])) {
+                        $var: uint64 ignored <- vseal_put_bytes(key, 0, candidate[0:32]);
+                        result <- VSEAL_OK;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    secure_zero_u8(candidate[0:32]);
+    $if (result == VSEAL_NO_RECIPIENT) { $ret vseal_fail(why, result, "no wrap record for this key"); }
+    $if (result != VSEAL_OK) { $ret vseal_fail(why, result, "the content key could not be opened"); }
+    $ret VSEAL_OK;
+}
+
+# V13 for the section at manifest index i. out must be exactly pt_len bytes long and is zero after any failure
+$fn: vseal_open_section(&VsealView v, &[uint8] f, uint64 i, &[uint8] key, &[uint8] out, &mut VsealWhy why) -> int64 {
+    $var: Arr[uint8:32] digest;
+    $if (i >= v.section_count) { $ret vseal_fail(why, VSEAL_INTERNAL, "no such section"); }
+    $var: uint64 e <- vseal_section_entry_at(v, i);
+    $var: uint64 flags <- vseal_le16(f, e + 6);
+    $if ((flags & 8) != 0) { $ret vseal_fail(why, VSEAL_GRANT_REQUIRED, "the section needs a grant and grants are not supported"); }
+    $var: uint64 plain <- vseal_le64(f, e + 8);
+    $var: uint64 stored <- vseal_le64(f, e + 16);
+    $var: uint64 d <- vseal_section_data_at(v, f, i);
+    $if (out.len() != plain) { $ret vseal_fail(why, VSEAL_INTERNAL, "the output length is not the section length"); }
+    $if ((flags & 1) != 0) {
+        $var: uint64 ignored <- vseal_put_bytes(out, 0, f[d:(d + plain)]);
+    } $else {
+        $if (!vseal_section_crypt(f[v.id_at:(v.id_at + 16)], key, f[e:(e + 104)], v.seg_log, f[d:(d + stored)], out, true)) { $ret vseal_fail(why, VSEAL_DECRYPT_FAILED, "a segment tag does not verify"); }
+    }
+    $if (!vseal_sha256(out, digest[0:32]) || !vseal_same(digest[0:32], 0, f, e + 24, 32)) {
+        secure_zero_u8(out);
+        $ret vseal_fail(why, VSEAL_MANIFEST_MISMATCH, "plaintext differs from the signed digest");
+    }
+    $ret VSEAL_OK;
+}

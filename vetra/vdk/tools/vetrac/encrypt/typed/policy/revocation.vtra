@@ -1,0 +1,90 @@
+$lang: 6;
+# revocation.vtra : the signed revocation list (docs/platform/seal, revocation document, list format). A list is accepted only from a key
+# that the operator pinned. Entries that revoke keys are applied. There is no stored epoch, so an older list of the same issuer cannot be
+# recognised.
+$import: ../foundation;
+$import: ../envelope;
+$import: ./trust;
+
+$struct: VsealList {
+    uint64 body_len;
+    Arr[uint64:6] at;               # offset of the value of tags 1 to 5 in the file
+    Arr[uint64:6] len;
+}
+
+$fn: vseal_list_refused(&mut VsealWhy why, str reason) -> int64 {
+    $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, reason);
+}
+
+# the frame and the body: tags ascending and unique, known fields of their exact widths
+$fn: vseal_list_parse(&mut VsealList l, &[uint8] d, &mut VsealWhy why) -> int64 {
+    $var: uint64 n <- d.len();
+    $var: uint64 i <- 0;
+    $while (i < 6) { l.at[i] <- 0; l.len[i] <- 0; i += 1; }
+    l.body_len <- 0;
+    $if (n < 16 + 68 || !vseal_text_is(d, 0, "VRLIST\r\n")) { $ret vseal_list_refused(why, "revocation data unavailable: not a revocation list"); }
+    $if (vseal_le16(d, 8) != 1) { $ret vseal_list_refused(why, "revocation data unavailable: unsupported list version"); }
+    $var: uint64 body <- vseal_le32(d, 12);
+    $if (body != n - 84 || body > 8388608) { $ret vseal_list_refused(why, "revocation data unavailable: list length"); }
+    $if (vseal_le16(d, 16 + body) != 1 || vseal_le16(d, 18 + body) != 64) { $ret vseal_list_refused(why, "revocation data unavailable: list signature algorithm"); }
+    $var: uint64 at <- 0;
+    $var: uint64 last <- 0;
+    $while (at < body) {
+        $if (body - at < 6) { $ret vseal_list_refused(why, "revocation data unavailable: list entry cut short"); }
+        $var: uint64 tag <- vseal_le16(d, 16 + at);
+        $var: uint64 len <- vseal_le32(d, 18 + at);
+        $if (len > body - at - 6 || tag <= last || (tag > 5 && tag < 32768)) { $ret vseal_list_refused(why, "revocation data unavailable: malformed list body"); }
+        last <- tag;
+        $if (tag >= 1 && tag <= 5) { l.at[tag] <- 16 + at + 6; l.len[tag] <- len; }
+        at += 6 + len;
+    }
+    $if (l.len[1] != 8 || l.len[2] != 8 || l.len[3] != 8 || l.len[4] != 32 || l.len[5] < 4) { $ret vseal_list_refused(why, "revocation data unavailable: list field missing"); }
+    l.body_len <- body;
+    $ret VSEAL_OK;
+}
+
+# the order of two entries by (kind, value): true if the entry at p comes strictly before the one at e
+$fn: vseal_list_ascending(&[uint8] d, uint64 p, uint64 e) -> bool {
+    $if (d[p] != d[e]) { $ret d[p] < d[e]; }
+    $var: uint64 k <- 0;
+    $while (k < 32) {
+        $if (d[p + 10 + k] != d[e + 10 + k]) { $ret d[p + 10 + k] < d[e + 10 + k]; }
+        k += 1;
+    }
+    $ret false;
+}
+
+$fn: vseal_list_entries(&VsealList l, &mut VsealTrust t, &[uint8] d, &mut VsealWhy why) -> int64 {
+    $var: uint64 base <- l.at[5];
+    $var: uint64 count <- vseal_le32(d, base);
+    $if (vseal_beyond(vseal_le64(d, l.at[3])) || count > 65535 || l.len[5] != 4 + count * 42) { $ret vseal_list_refused(why, "revocation data unavailable: list entry count"); }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 e <- base + 4 + i * 42;
+        $var: uint64 kind <- d[e] as uint64;
+        $if (kind < 1 || kind > 2 || d[e + 9] > 4) { $ret vseal_list_refused(why, "revocation data unavailable: malformed entry"); }
+        $if (i > 0) { $if (!vseal_list_ascending(d, e - 42, e)) { $ret vseal_list_refused(why, "revocation data unavailable: entries not sorted"); } }
+        $if (kind == 2) { $if (!vseal_trust_revoke(t, d[(e + 10):(e + 42)])) { $ret vseal_list_refused(why, "revocation data unavailable: too many revoked keys"); } }
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}
+
+# d is the file; on success the revoked keys are added to the trust view. work holds the signed message: d.len() bytes are enough
+$fn: vseal_load_revocation(&mut VsealTrust t, &[uint8] d, &[uint8] work, &mut VsealWhy why) -> int64 {
+    $var: VsealList l;
+    $var: int64 r <- vseal_list_parse(&mut l, d, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $var: uint64 body <- l.body_len;
+    $var: uint64 issuer <- l.at[4];
+    $if (!vseal_is_anchor(t, d[issuer:(issuer + 32)])) { $ret vseal_list_refused(why, "revocation data unavailable: list issuer is not trusted"); }
+    $if (work.len() < body + 64) { $ret vseal_fail(why, VSEAL_INTERNAL, "no room for the signed list message"); }
+    $var: uint64 at <- vseal_put_domain(work, 0, "vetra-seal/v1/revoke");
+    at <- vseal_put_bytes(work, at, d[16:(16 + body)]);
+    $if (!vseal_verify_strict(d[issuer:(issuer + 32)], work[0:at], d[(20 + body):(84 + body)])) { $ret vseal_list_refused(why, "revocation data unavailable: list signature"); }
+    r <- vseal_list_entries(&l, t, d, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $if (t.now <= vseal_le64(d, l.at[3])) { t.fresh_lists <- t.fresh_lists + 1; }
+    $else { t.stale_lists <- t.stale_lists + 1; }
+    $ret VSEAL_OK;
+}

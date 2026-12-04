@@ -1,0 +1,79 @@
+$lang: 6;
+# plan.vtra : the description of a container to be built. Texts are kept as bytes; section plaintexts lie one after another in a slice
+# given to the builder. The random values (container id, content key, ephemeral secrets, nonce prefixes) come in through the description
+# so that the design's worked example can be reproduced; vseal_draw_random fills them from the operating system and refuses on failure.
+$import: ../../../../../vre/vlib/_base/crypto/os_entropy;
+$import: ../../../../../vre/vlib/stdlib/crypto/core/secret;
+$import: ../foundation;
+
+$const: uint64 VSEAL_SECTION_DATA_LIMIT <- 268435456;
+$const: uint64 VSEAL_CERTIFICATE_LIMIT <- 65416;
+
+$struct: VsealPlan {
+    Arr[uint8:256] product;
+    uint64 product_len;
+    Arr[uint8:64] version;
+    uint64 version_len;
+    Arr[uint8:1024] toolchain;
+    uint64 toolchain_len;           # 0 = no toolchain id
+    Arr[uint8:8192] targets;        # the encoded target list (tag 15 value)
+    uint64 targets_len;
+    Arr[uint8:118] portable;
+    bool has_portable;
+    uint64 counter;
+    uint64 signed_at;
+    uint64 not_after;
+    uint64 scopes;
+    uint64 seg_log;
+    uint64 section_count;
+    Arr[uint64:64] section_id;
+    Arr[uint64:64] section_kind;
+    Arr[uint64:64] section_target;
+    Arr[uint64:64] section_len;
+    Arr[uint8:1024] nonce_prefixes; # 16 bytes per section
+    Arr[uint8:32] publisher_seed;
+    uint64 recipient_count;         # 0 = sign only, sections stay in clear
+    Arr[uint8:16] container_id;
+    Arr[uint8:32] content_key;
+}
+
+$fn: vseal_plan_clear(&mut VsealPlan p) {
+    p.product_len <- 0;
+    p.version_len <- 0;
+    p.toolchain_len <- 0;
+    p.targets_len <- 0;
+    p.has_portable <- false;
+    p.counter <- 0;
+    p.signed_at <- 0;
+    p.not_after <- 0;
+    p.scopes <- 0;
+    p.seg_log <- 16;
+    p.section_count <- 0;
+    p.recipient_count <- 0;
+    secure_zero_u8(p.publisher_seed[0:32]);
+    secure_zero_u8(p.content_key[0:32]);
+    secure_zero_u8(p.container_id[0:16]);
+    secure_zero_u8(p.nonce_prefixes[0:1024]);
+    $ret;
+}
+
+# wipes the secrets of a plan after use
+$fn: vseal_plan_wipe(&mut VsealPlan p) {
+    secure_zero_u8(p.publisher_seed[0:32]);
+    secure_zero_u8(p.content_key[0:32]);
+    $ret;
+}
+
+# draws the container id, the content key, one ephemeral secret per recipient and a nonce prefix per section
+$fn: vseal_draw_random(&mut VsealPlan p, &[uint8] ephemerals, &mut VsealWhy why) -> int64 {
+    $if (p.recipient_count > 4096 || p.section_count > 64 || ephemerals.len() < p.recipient_count * 32) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "record count out of bounds"); }
+    $var: bool good <- crypto_os_random(p.container_id[0:16]) == 0 && crypto_os_random(p.content_key[0:32]) == 0;
+    $var: uint64 i <- 0;
+    $while (good && i < p.recipient_count) {
+        good <- crypto_os_random(ephemerals[(i * 32):(i * 32 + 32)]) == 0;
+        i += 1;
+    }
+    $if (good && p.section_count > 0) { good <- crypto_os_random(p.nonce_prefixes[0:(p.section_count * 16)]) == 0; }
+    $if (!good) { $ret vseal_fail(why, VSEAL_INTERNAL, "the operating system gave no random bytes"); }
+    $ret VSEAL_OK;
+}

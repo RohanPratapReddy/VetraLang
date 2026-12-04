@@ -1,0 +1,91 @@
+$lang: 6;
+# records.vtra : V3, the signature table, the wrap table and the section table; then the whole V1 to V3 entry point.
+$import: ../foundation;
+$import: ./view;
+$import: ./layout;
+$import: ./manifest;
+
+$fn: vseal_parse_signatures(&mut VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    $var: uint64 t <- v.base + v.sig_off;
+    $var: uint64 len <- v.sig_len;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 publishers <- 0;
+    $while (i < v.sig_count) {
+        $if (len - at < 112) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "signature record cut short"); }
+        $var: uint64 e <- t + at;
+        $var: uint64 rec <- vseal_le16(f, e);
+        $var: uint64 cert <- vseal_le16(f, e + 104);
+        $var: uint64 role <- f[e + 2] as uint64;
+        $if (rec != 112 + vseal_round_up(cert, 8) || rec > len - at) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "signature record length"); }
+        $if (role < 1 || role > 4 || f[e + 3] != 1) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "signature record role or algorithm"); }
+        $if (!vseal_zero_range(f, e + 4, e + 8) || !vseal_zero_range(f, e + 106, e + 112) || !vseal_zero_range(f, e + 112 + cert, e + rec)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "reserved bytes of a signature record"); }
+        $if (role == 1) { publishers += 1; v.publisher_at <- e; }
+        at += rec;
+        i += 1;
+    }
+    $if (at != len || publishers != 1) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "signature table needs exactly one publisher record and no other bytes"); }
+    $ret VSEAL_OK;
+}
+
+$fn: vseal_parse_wraps(&VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < v.wrap_count) {
+        $var: uint64 e <- vseal_wrap_at(v, i);
+        $if (vseal_le16(f, e) != 104 || f[e + 2] != 1 || f[e + 3] > 1 || !vseal_zero_range(f, e + 4, e + 8)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "malformed wrap record"); }
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}
+
+# the offset in the file of the stored bytes of the section at manifest index i
+$fn: vseal_section_data_at(&VsealView v, &[uint8] f, uint64 i) -> uint64 {
+    $ret v.base + vseal_le64(f, v.table_of[i] + 8);
+}
+
+# the section table follows the manifest order of ids in any permutation; locators must agree with the manifest, sections must lie after
+# the metadata block, 64 byte aligned, without overlap, and every byte outside them must be zero
+$fn: vseal_parse_sections(&mut VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    $var: uint64 h <- v.base;
+    $var: uint64 len <- v.size;
+    $var: uint64 end <- v.meta_len;
+    $var: uint64 i <- 0;
+    $while (i < v.section_count) {
+        $var: uint64 t <- h + v.section_off + i * 32;
+        $var: int64 found <- vseal_find_section(v, f, vseal_le16(f, t));
+        $if (found < 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "section table names an unknown section"); }
+        $var: uint64 m <- found as uint64;
+        $if (v.table_of[m] != 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "section listed twice"); }
+        v.table_of[m] <- t;
+        $var: uint64 e <- vseal_section_entry_at(v, m);
+        $var: uint64 off <- vseal_le64(f, t + 8);
+        $var: uint64 stored <- vseal_le64(f, t + 16);
+        $var: uint64 segs <- 0;
+        $if ((vseal_le16(f, e + 6) & 1) == 0) { segs <- vseal_segment_count(vseal_le64(f, e + 8), v.seg_log); }
+        $if (!vseal_same(f, t, f, e, 8) || stored != vseal_le64(f, e + 16) || vseal_le32(f, t + 24) != segs || vseal_le32(f, t + 28) != 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "section table disagrees with the manifest"); }
+        # sections are stored in table order, so one running end proves that none overlap
+        $if (off < end || (off & 63) != 0 || off > len) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "section out of bounds or overlapping"); }
+        $if (stored > len - off) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "section out of bounds or overlapping"); }
+        $if (!vseal_zero_range(f, h + end, h + off)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "nonzero bytes between sections"); }
+        end <- off + stored;
+        i += 1;
+    }
+    $if (!vseal_zero_range(f, h + end, h + len)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "nonzero bytes before the trailer"); }
+    $ret VSEAL_OK;
+}
+
+# V1 to V3 over a whole file
+$fn: vseal_parse(&mut VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    vseal_view_clear(v);
+    $var: int64 r <- vseal_parse_frame(v, f, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_parse_header(v, f, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_parse_manifest(v, f, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_parse_signatures(v, f, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_parse_wraps(v, f, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $ret vseal_parse_sections(v, f, why);
+}

@@ -1,0 +1,278 @@
+$lang: 6;
+# assemble.vtra : builds a container from a plan and signs it. The result is parsed again by the reader before it is reported, so a
+# description that would give an invalid container is refused.
+$import: ../../../../../vre/vlib/stdlib/crypto/primitives/curve;
+$import: ../../../../../vre/vlib/stdlib/crypto/core/secret;
+$import: ../foundation;
+$import: ../container;
+$import: ../envelope;
+$import: ./plan;
+
+# the places of everything in the container being built
+$struct: VsealGeometry {
+    uint64 flags;
+    uint64 manifest_len;
+    uint64 entries_at;              # of the section entries inside the manifest
+    uint64 commit_at;               # of the key commitment inside the manifest, 0 when there is none
+    uint64 sig_off;
+    uint64 sig_size;
+    uint64 wrap_off;
+    uint64 section_off;
+    uint64 meta;
+    uint64 trailer;
+    Arr[uint64:64] data_off;        # of each section plaintext inside the input slice
+    Arr[uint64:64] off;             # of each stored section inside the container
+    Arr[uint64:64] stored;
+    Arr[uint64:64] segments;
+}
+
+$fn: vseal_plan_bounds(&VsealPlan p, &[uint8] data, &[uint8] certificate, &mut VsealWhy why) -> int64 {
+    $if (p.section_count > 64 || p.recipient_count > 4096 || p.seg_log < 12 || p.seg_log > 24) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "description out of bounds"); }
+    $if (p.product_len > 256 || p.version_len > 64) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "product or version too long"); }
+    $if (p.toolchain_len > 1024) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "toolchain id too long"); }
+    $if (p.targets_len < 2 || p.targets_len > 8192) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "target list out of bounds"); }
+    $if (certificate.len() > VSEAL_CERTIFICATE_LIMIT) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "certificate too large"); }
+    # the reader refuses these too; checked here so that no value is cut when it is written
+    $if (p.scopes > 7 || vseal_beyond(p.counter) || vseal_beyond(p.signed_at) || vseal_beyond(p.not_after)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "description value out of range"); }
+    $var: uint64 i <- 0;
+    $var: uint64 total <- 0;
+    $while (i < p.section_count) {
+        $if (p.section_len[i] > VSEAL_SECTION_DATA_LIMIT) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "section too large"); }
+        $if (p.section_id[i] > 65535 || p.section_kind[i] > 65535 || p.section_target[i] > 65535) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "description value out of range"); }
+        total += p.section_len[i];
+        i += 1;
+    }
+    $if (total > VSEAL_SECTION_DATA_LIMIT || total != data.len()) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "sections too large"); }
+    $ret VSEAL_OK;
+}
+
+$fn: vseal_tlv(&[uint8] out, uint64 at, uint64 tag, &[uint8] value) -> uint64 {
+    vseal_put_le(out, at, tag, 2);
+    vseal_put_le(out, at + 2, value.len(), 4);
+    $ret vseal_put_bytes(out, at + 6, value);
+}
+
+$fn: vseal_tlv_number(&[uint8] out, uint64 at, uint64 tag, uint64 value, uint64 width) -> uint64 {
+    vseal_put_le(out, at, tag, 2);
+    vseal_put_le(out, at + 2, width, 4);
+    vseal_put_le(out, at + 6, value, width);
+    $ret at + 6 + width;
+}
+
+# the manifest with the key commitment and the section entries still zero. m holds 20480 bytes
+$fn: vseal_build_manifest(&VsealPlan p, &mut VsealGeometry g, &[uint8] m) {
+    $var: Arr[uint8:32] zero;
+    $var: Arr[uint8:5] algorithms;
+    secure_zero_u8(zero[0:32]);
+    algorithms[0] <- 1; algorithms[1] <- 1; algorithms[2] <- 2; algorithms[3] <- 1; algorithms[4] <- 1;
+    $var: uint64 at <- vseal_tlv(m, 0, 1, p.container_id[0:16]);
+    at <- vseal_tlv_number(m, at, 2, 1, 2);
+    at <- vseal_tlv_number(m, at, 3, g.flags, 2);
+    at <- vseal_tlv(m, at, 4, p.product[0:p.product_len]);
+    at <- vseal_tlv(m, at, 5, p.version[0:p.version_len]);
+    at <- vseal_tlv_number(m, at, 6, p.counter, 8);
+    at <- vseal_tlv_number(m, at, 7, p.signed_at, 8);
+    at <- vseal_tlv_number(m, at, 8, p.not_after, 8);
+    at <- vseal_tlv_number(m, at, 9, p.scopes, 1);
+    at <- vseal_tlv(m, at, 10, algorithms[0:5]);
+    at <- vseal_tlv_number(m, at, 11, p.seg_log, 1);
+    g.commit_at <- 0;
+    $if ((g.flags & VSEAL_FLAG_ENCRYPTED) != 0) {
+        at <- vseal_tlv(m, at, 12, zero[0:32]);
+        g.commit_at <- at - 32;
+    }
+    $if (p.toolchain_len != 0) { at <- vseal_tlv(m, at, 13, p.toolchain[0:p.toolchain_len]); }
+    at <- vseal_tlv(m, at, 15, p.targets[0:p.targets_len]);
+    vseal_put_le(m, at, 16, 2);
+    vseal_put_le(m, at + 2, 2 + p.section_count * 104, 4);
+    vseal_put_le(m, at + 6, p.section_count, 2);
+    at += 8;
+    g.entries_at <- at;
+    $var: uint64 i <- 0;
+    $while (i < p.section_count * 104) { m[at + i] <- 0; i += 1; }
+    at += p.section_count * 104;
+    $if (p.has_portable) { at <- vseal_tlv(m, at, 17, p.portable[0:118]); }
+    g.manifest_len <- at;
+    $ret;
+}
+
+# stored lengths and every offset; the manifest length is already known
+$fn: vseal_plan_geometry(&VsealPlan p, &mut VsealGeometry g, uint64 certificate, &mut VsealWhy why) -> int64 {
+    $var: uint64 i <- 0;
+    $var: uint64 from <- 0;
+    g.sig_size <- 112 + vseal_round_up(certificate, 8);
+    g.sig_off <- 64 + vseal_round_up(g.manifest_len, 64);
+    g.wrap_off <- g.sig_off + vseal_round_up(g.sig_size, 64);
+    g.section_off <- g.wrap_off + vseal_round_up(p.recipient_count * 104, 64);
+    g.meta <- g.section_off + vseal_round_up(p.section_count * 32, 64);
+    $if (g.meta > VSEAL_META_LIMIT) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "metadata block too large"); }
+    $var: uint64 end <- g.meta;
+    $while (i < p.section_count) {
+        $var: uint64 plain <- p.section_len[i];
+        g.data_off[i] <- from;
+        from += plain;
+        g.segments[i] <- 0;
+        g.stored[i] <- plain;
+        $if (p.recipient_count > 0) {
+            g.segments[i] <- vseal_segment_count(plain, p.seg_log);
+            g.stored[i] <- plain + 16 * g.segments[i];
+        }
+        g.off[i] <- vseal_round_up(end, 64);
+        end <- g.off[i] + g.stored[i];
+        i += 1;
+    }
+    g.trailer <- vseal_round_up(end, 16);
+    $ret VSEAL_OK;
+}
+
+# encrypts or copies every section into the container and fills its manifest entry
+$fn: vseal_build_sections(&VsealPlan p, &VsealGeometry g, &[uint8] data, &[uint8] out, &[uint8] m) -> bool {
+    $var: Arr[uint8:104] entry;
+    $var: Arr[uint8:32] digest;
+    $var: uint64 i <- 0;
+    $var: bool good <- true;
+    $while (good && i < p.section_count) {
+        $var: uint64 plain <- p.section_len[i];
+        $var: uint64 from <- g.data_off[i];
+        $var: uint64 off <- g.off[i];
+        $var: uint64 stored <- g.stored[i];
+        secure_zero_u8(entry[0:104]);
+        vseal_put_le(entry[0:104], 0, p.section_id[i], 2);
+        vseal_put_le(entry[0:104], 2, p.section_kind[i], 2);
+        vseal_put_le(entry[0:104], 4, p.section_target[i], 2);
+        $var: uint64 flags <- 1;
+        $if (p.recipient_count > 0) {
+            flags <- 0;
+            # encrypted debug symbols are released only under a grant (container format, section kinds)
+            $if (p.section_kind[i] == 4) { flags <- 8; }
+        }
+        vseal_put_le(entry[0:104], 6, flags, 2);
+        vseal_put_le(entry[0:104], 8, plain, 8);
+        vseal_put_le(entry[0:104], 16, stored, 8);
+        good <- vseal_sha256(data[from:(from + plain)], digest[0:32]);
+        $var: uint64 ignored <- vseal_put_bytes(entry[0:104], 24, digest[0:32]);
+        $if (good && p.recipient_count > 0) {
+            ignored <- vseal_put_bytes(entry[0:104], 88, p.nonce_prefixes[(i * 16):(i * 16 + 16)]);
+            good <- vseal_section_crypt(p.container_id[0:16], p.content_key[0:32], entry[0:104], p.seg_log, data[from:(from + plain)], out[off:(off + stored)], false);
+        } $elif (good) {
+            ignored <- vseal_put_bytes(out, off, data[from:(from + plain)]);
+        }
+        good <- good && vseal_sha256(out[off:(off + stored)], digest[0:32]);
+        ignored <- vseal_put_bytes(entry[0:104], 56, digest[0:32]);
+        ignored <- vseal_put_bytes(m, g.entries_at + i * 104, entry[0:104]);
+        $var: uint64 t <- g.section_off + i * 32;
+        ignored <- vseal_put_bytes(out, t, entry[0:8]);
+        vseal_put_le(out, t + 8, off, 8);
+        vseal_put_le(out, t + 16, stored, 8);
+        vseal_put_le(out, t + 24, g.segments[i], 4);
+        i += 1;
+    }
+    $ret good;
+}
+
+$fn: vseal_write_header(&VsealPlan p, &VsealGeometry g, &[uint8] out) {
+    $var: uint64 at <- vseal_put_text(out, 0, "VSEAL\r\n\x1a");
+    vseal_put_le(out, 8, 1, 2);
+    vseal_put_le(out, 12, 1, 2);
+    vseal_put_le(out, 14, g.flags, 2);
+    vseal_put_le(out, 16, g.meta, 4);
+    vseal_put_le(out, 20, 64, 4);
+    vseal_put_le(out, 24, g.manifest_len, 4);
+    vseal_put_le(out, 28, g.sig_off, 4);
+    vseal_put_le(out, 32, g.sig_size, 4);
+    vseal_put_le(out, 36, g.wrap_off, 4);
+    vseal_put_le(out, 40, p.recipient_count * 104, 4);
+    vseal_put_le(out, 44, g.section_off, 4);
+    vseal_put_le(out, 48, p.section_count * 32, 4);
+    vseal_put_le(out, 52, 1, 2);
+    vseal_put_le(out, 54, p.recipient_count, 2);
+    vseal_put_le(out, 56, p.section_count, 2);
+    vseal_put_le(out, 60, vseal_crc32c(out, 0, 60), 4);
+    $ret;
+}
+
+# the publisher record: 112 bytes and the certificate padded to a multiple of eight. The record bytes are zero on entry
+$fn: vseal_write_signature(&VsealPlan p, &VsealGeometry g, &[uint8] manifest, &[uint8] certificate, &[uint8] out, &[uint8] work) -> bool {
+    $var: Arr[uint8:32] public;
+    $var: Arr[uint8:64] secret;
+    $var: Arr[uint8:64] signature;
+    $var: uint64 r <- g.sig_off;
+    vseal_put_le(out, r, g.sig_size, 2);
+    out[r + 2] <- 1;
+    out[r + 3] <- 1;
+    vseal_put_le(out, r + 104, certificate.len(), 2);
+    $var: uint64 ignored <- vseal_put_bytes(out, r + 112, certificate);
+    $var: uint64 n <- vseal_publisher_message(manifest, work);
+    $var: bool good <- n != 0 && ed25519_keypair(p.publisher_seed[0:32], secret[0:64], public[0:32]) == 0;
+    good <- good && ed25519_sign(secret[0:64], work[0:n], signature[0:64]) == 0;
+    secure_zero_u8(secret[0:64]);
+    $if (good) {
+        ignored <- vseal_put_bytes(out, r + 8, public[0:32]);
+        ignored <- vseal_put_bytes(out, r + 40, signature[0:64]);
+    }
+    $ret good;
+}
+
+$fn: vseal_write_trailer(&VsealGeometry g, &[uint8] out) {
+    $var: uint64 t <- g.trailer;
+    $var: uint64 at <- vseal_put_text(out, t, "VSEALTRL");
+    vseal_put_le(out, t + 16, t, 8);
+    vseal_put_le(out, t + 24, vseal_crc32c(out, t, t + 24), 4);
+    $ret;
+}
+
+$fn: vseal_build_wraps(&VsealPlan p, &VsealGeometry g, &[uint8] manifest, &[uint8] recipients, &[uint8] ephemerals, &[uint8] out) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < p.recipient_count) {
+        $var: uint64 w <- g.wrap_off + i * 104;
+        $if (!vseal_wrap_create(p.container_id[0:16], manifest, recipients[(i * 32):(i * 32 + 32)], p.content_key[0:32], ephemerals[(i * 32):(i * 32 + 32)], out[w:(w + 104)])) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# data: the section plaintexts one after another; recipients: 32 byte Ed25519 public keys; ephemerals: 32 secret bytes per recipient;
+# certificate: the publisher's certificate file or empty. out receives container and trailer (a standalone file) and length its size;
+# work holds the signed message: manifest length + 128 bytes (20608 is always enough). On any failure out is zero and length 0.
+$fn: vseal_assemble(&VsealPlan p, &[uint8] data, &[uint8] recipients, &[uint8] ephemerals, &[uint8] certificate, &[uint8] out, &[uint8] work, &mut uint64 length, &mut VsealWhy why) -> int64 {
+    $var: VsealGeometry g;
+    $var: Arr[uint8:20480] m;
+    $var: VsealView v;
+    *length <- 0;
+    $var: int64 r <- vseal_plan_bounds(p, data, certificate, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $if (recipients.len() != p.recipient_count * 32 || ephemerals.len() < p.recipient_count * 32) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "description out of bounds"); }
+    g.flags <- 0;
+    $if (p.recipient_count > 0) { g.flags <- VSEAL_FLAG_ENCRYPTED; }
+    vseal_build_manifest(p, &mut g, m[0:20480]);
+    r <- vseal_plan_geometry(p, &mut g, certificate.len(), why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $var: uint64 total <- g.trailer + VSEAL_TRAILER_SIZE;
+    $if (out.len() < total || work.len() < g.manifest_len + 128) { $ret vseal_fail(why, VSEAL_INTERNAL, "no room for the container"); }
+    secure_zero_u8(out);
+    $var: bool good <- true;
+    $if (g.commit_at != 0) { good <- vseal_key_commitment(p.container_id[0:16], p.content_key[0:32], m[g.commit_at:(g.commit_at + 32)]); }
+    good <- good && vseal_build_sections(p, &g, data, out, m[0:20480]);
+    $if (!good) {
+        secure_zero_u8(out);
+        $ret vseal_fail(why, VSEAL_INTERNAL, "a section could not be written");
+    }
+    vseal_write_header(p, &g, out);
+    $var: uint64 ignored <- vseal_put_bytes(out, 64, m[0:g.manifest_len]);
+    $if (!vseal_write_signature(p, &g, m[0:g.manifest_len], certificate, out, work)) {
+        secure_zero_u8(out);
+        $ret vseal_fail(why, VSEAL_INTERNAL, "the manifest could not be signed");
+    }
+    $if (!vseal_build_wraps(p, &g, m[0:g.manifest_len], recipients, ephemerals, out)) {
+        secure_zero_u8(out);
+        $ret vseal_fail(why, VSEAL_NO_RECIPIENT, "a recipient public key is not usable");
+    }
+    vseal_write_trailer(&g, out);
+    r <- vseal_parse(&mut v, out[0:total], why);
+    $if (r != VSEAL_OK) {
+        secure_zero_u8(out);
+        $ret r;
+    }
+    *length <- total;
+    $ret VSEAL_OK;
+}

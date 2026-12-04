@@ -1,0 +1,71 @@
+$lang: 6;
+# view.vtra : the parsed view of a container. Every position is an offset into the file slice that was parsed and was range checked
+# before it was stored; zero marks an absent field (nothing of a manifest lies at offset zero). The caller keeps the file unchanged while
+# the view is in use.
+
+$const: uint64 VSEAL_HEADER_SIZE <- 64;
+$const: uint64 VSEAL_TRAILER_SIZE <- 32;
+$const: uint64 VSEAL_META_LIMIT <- 1048576;
+$const: uint64 VSEAL_SECTION_LIMIT <- 64;
+$const: uint64 VSEAL_FLAG_ENCRYPTED <- 1;
+$const: uint64 VSEAL_FLAG_DETACHED <- 32;
+$const: uint64 VSEAL_FLAG_RECOVERY <- 64;
+
+$struct: VsealView {
+    uint64 base;                    # first byte of the container
+    uint64 size;                    # length from there to the start of the trailer
+    uint64 flags;
+    uint64 meta_len;
+    uint64 manifest_len;
+    uint64 sig_off;                 # table offsets are relative to base
+    uint64 sig_len;
+    uint64 wrap_off;
+    uint64 wrap_count;
+    uint64 section_off;
+    uint64 section_count;
+    uint64 sig_count;
+    uint64 recovery_count;
+    uint64 id_at;                   # offsets into the file from here
+    uint64 product_at;
+    uint64 product_len;
+    uint64 version_at;
+    uint64 version_len;
+    uint64 counter;
+    uint64 signed_at;
+    uint64 not_after;
+    uint64 scopes;
+    uint64 seg_log;
+    uint64 commit_at;
+    uint64 targets_at;
+    uint64 targets_len;
+    uint64 sections_at;             # first 104 byte section entry of the manifest
+    uint64 portable_at;
+    uint64 min_runtime_at;
+    uint64 facts_at;
+    uint64 toolchain_at;
+    uint64 interface_at;
+    uint64 publisher_at;            # the publisher signature record
+    Arr[uint64:64] table_of;        # offset of the table entry of manifest section i
+}
+
+$fn: vseal_view_clear(&mut VsealView v) {
+    v.base <- 0; v.size <- 0; v.flags <- 0; v.meta_len <- 0; v.manifest_len <- 0;
+    v.sig_off <- 0; v.sig_len <- 0; v.wrap_off <- 0; v.wrap_count <- 0;
+    v.section_off <- 0; v.section_count <- 0; v.sig_count <- 0; v.recovery_count <- 0;
+    v.id_at <- 0; v.product_at <- 0; v.product_len <- 0; v.version_at <- 0; v.version_len <- 0;
+    v.counter <- 0; v.signed_at <- 0; v.not_after <- 0; v.scopes <- 0; v.seg_log <- 0;
+    v.commit_at <- 0; v.targets_at <- 0; v.targets_len <- 0; v.sections_at <- 0;
+    v.portable_at <- 0; v.min_runtime_at <- 0; v.facts_at <- 0; v.toolchain_at <- 0; v.interface_at <- 0; v.publisher_at <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 64) { v.table_of[i] <- 0; i += 1; }
+    $ret;
+}
+
+$fn: vseal_manifest_at(&VsealView v) -> uint64 { $ret v.base + 64; }
+$fn: vseal_section_entry_at(&VsealView v, uint64 i) -> uint64 { $ret v.sections_at + i * 104; }
+$fn: vseal_wrap_at(&VsealView v, uint64 i) -> uint64 { $ret v.base + v.wrap_off + i * 104; }
+
+$fn: vseal_segment_count(uint64 plain_len, uint64 seg_log) -> uint64 {
+    $if (plain_len == 0) { $ret 1; }
+    $ret (plain_len + (1 <&s seg_log) - 1) >&s seg_log;
+}

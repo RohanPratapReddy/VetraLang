@@ -1,0 +1,76 @@
+$lang: 6;
+# sections.vtra : the section key, the key commitment and the segmented XChaCha20-Poly1305 of one section.
+$import: ../../../../../vre/vlib/stdlib/crypto/primitives/cipher;
+$import: ../../../../../vre/vlib/stdlib/crypto/core/secret;
+$import: ../foundation;
+$import: ../container;
+$import: ./derive;
+
+# info "vetra-seal/v1/section" || first four bytes of the manifest entry (id and kind), salt = container id
+$fn: vseal_section_key(&[uint8] container_id, &[uint8] content_key, &[uint8] entry, &[uint8] out) -> bool {
+    $var: Arr[uint8:32] info;
+    $var: uint64 at <- vseal_put_text(info[0:32], 0, "vetra-seal/v1/section");
+    at <- vseal_put_bytes(info[0:32], at, entry[0:4]);
+    $ret vseal_expand(container_id, content_key, info[0:at], out);
+}
+
+$fn: vseal_key_commitment(&[uint8] container_id, &[uint8] content_key, &[uint8] out) -> bool {
+    $var: Arr[uint8:32] info;
+    $var: uint64 at <- vseal_put_text(info[0:32], 0, "vetra-seal/v1/commit");
+    $ret vseal_expand(container_id, content_key, info[0:at], out);
+}
+
+# nonce = nonce prefix of the entry || le64(i); aad = "vetra-seal/v1/seg\0" || container id || section id || le64(i) || last || pt_len
+$fn: vseal_segment_labels(&[uint8] container_id, &[uint8] entry, uint64 i, uint64 last, &[uint8] nonce, &[uint8] aad) {
+    $var: uint64 at <- vseal_put_bytes(nonce, 0, entry[88:104]);
+    vseal_put_le(nonce, at, i, 8);
+    at <- vseal_put_domain(aad, 0, "vetra-seal/v1/seg");
+    at <- vseal_put_bytes(aad, at, container_id);
+    at <- vseal_put_bytes(aad, at, entry[0:2]);
+    vseal_put_le(aad, at, i, 8);
+    aad[at + 8] <- last as uint8;
+    at <- vseal_put_bytes(aad, at + 9, entry[8:16]);
+    $ret;
+}
+
+# encrypts or (with open) decrypts one section. entry is the 104 byte manifest entry. input is the whole plaintext or the whole stored
+# section, out the other one; both lengths must be exactly what the entry and the segment size give. False if anything fails, and out is
+# then zero.
+$fn: vseal_section_crypt(&[uint8] container_id, &[uint8] content_key, &[uint8] entry, uint64 seg_log, &[uint8] input, &[uint8] out, bool open) -> bool {
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:24] nonce;
+    $var: Arr[uint8:53] aad;
+    $var: Arr[uint8:16] tag;
+    $if (container_id.len() != 16 || content_key.len() != 32 || entry.len() != 104 || seg_log < 12 || seg_log > 24) {
+        secure_zero_u8(out);
+        $ret false;
+    }
+    $var: uint64 plain <- vseal_le64(entry, 8);
+    $var: uint64 size <- 1 <&s seg_log;
+    $var: uint64 count <- vseal_segment_count(plain, seg_log);
+    $var: uint64 stored <- plain + 16 * count;
+    $var: bool good <- input.len() == plain && out.len() == stored;
+    $if (open) { good <- input.len() == stored && out.len() == plain; }
+    good <- good && vseal_section_key(container_id, content_key, entry, key[0:32]);
+    $var: uint64 i <- 0;
+    $while (good && i < count) {
+        $var: uint64 n <- plain - i * size;
+        $if (n > size) { n <- size; }
+        $var: uint64 last <- 0;
+        $if (i == count - 1) { last <- 1; }
+        vseal_segment_labels(container_id, entry, i, last, nonce[0:24], aad[0:53]);
+        $var: uint64 clear <- i * size;
+        $var: uint64 shut <- i * (size + 16);
+        $if (open) {
+            $var: uint64 ignored <- vseal_put_bytes(tag[0:16], 0, input[(shut + n):(shut + n + 16)]);
+            good <- xchacha_poly_open(key[0:32], nonce[0:24], aad[0:53], input[shut:(shut + n)], tag[0:16], out[clear:(clear + n)]) == 0;
+        } $else {
+            good <- xchacha_poly_seal(key[0:32], nonce[0:24], aad[0:53], input[clear:(clear + n)], out[shut:(shut + n)], tag[0:16]) == 0;
+            $if (good) { $var: uint64 ignored <- vseal_put_bytes(out, shut + n, tag[0:16]); }
+        }
+        i += 1;
+    }
+    secure_zero_u8(key[0:32]);
+    $if (!good) { secure_zero_u8(out); }
+    $ret good;
+}

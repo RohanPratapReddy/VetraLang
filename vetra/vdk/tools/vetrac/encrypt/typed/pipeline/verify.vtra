@@ -1,0 +1,75 @@
+$lang: 6;
+# verify.vtra : V4 to V10 in the order of the design. The first failing check decides the error. Nothing is decrypted here.
+# A publisher record without a certificate needs its key pinned. A record with a certificate is refused: this package has no certificate
+# chain checker yet.
+$import: ../foundation;
+$import: ../container;
+$import: ../envelope;
+$import: ../policy;
+
+# V5: every signature record must verify strictly. work holds the signed message: manifest length + 128 bytes
+$fn: vseal_check_signatures(&VsealView v, &[uint8] f, &[uint8] work, &mut VsealWhy why) -> int64 {
+    $var: uint64 t <- v.base + v.sig_off;
+    $var: uint64 m <- vseal_manifest_at(v);
+    $var: uint64 p <- v.publisher_at;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $if (work.len() < v.manifest_len + 128) { $ret vseal_fail(why, VSEAL_INTERNAL, "no room for the signed message"); }
+    $while (i < v.sig_count) {
+        $var: uint64 e <- t + at;
+        $var: uint64 role <- f[e + 2] as uint64;
+        $var: uint64 n <- 0;
+        $if (role == 1) { n <- vseal_publisher_message(f[m:(m + v.manifest_len)], work); }
+        $else { n <- vseal_cosign_message(role, f[m:(m + v.manifest_len)], f[(p + 40):(p + 104)], work); }
+        $if (n == 0 || !vseal_verify_strict(f[(e + 8):(e + 40)], work[0:n], f[(e + 40):(e + 104)])) { $ret vseal_fail(why, VSEAL_SIGNATURE_INVALID, "a signature record does not verify"); }
+        at += vseal_le16(f, e);
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}
+
+# a pinned publisher key, without a certificate
+$fn: vseal_check_pinned(&VsealView v, &[uint8] f, &VsealTrust t, &mut VsealWhy why) -> int64 {
+    $var: uint64 p <- v.publisher_at;
+    $if (!vseal_is_anchor(t, f[(p + 8):(p + 40)])) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the publisher key is not trusted"); }
+    $if (vseal_is_revoked(t, f[(p + 8):(p + 40)])) { $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, "the publisher key is revoked"); }
+    $if (t.strict && t.fresh_lists == 0) { $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, "revocation data unavailable"); }
+    $ret VSEAL_OK;
+}
+
+# V6 to V8 for the publisher
+$fn: vseal_check_trust(&VsealView v, &[uint8] f, &VsealTrust t, &mut VsealWhy why) -> int64 {
+    $if (vseal_le16(f, v.publisher_at + 104) != 0) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "certificate chains cannot be checked here"); }
+    $var: int64 r <- vseal_check_pinned(v, f, t, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $if (v.counter < t.min_counter) { $ret vseal_fail(why, VSEAL_ROLLBACK, "release counter below the accepted minimum"); }
+    $if (v.not_after != 0 && t.now >= v.not_after) { $ret vseal_fail(why, VSEAL_EXPIRED, "the container has expired"); }
+    $ret VSEAL_OK;
+}
+
+# V10: the digest of every stored section
+$fn: vseal_check_stored(&VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    $var: Arr[uint8:32] digest;
+    $var: uint64 i <- 0;
+    $while (i < v.section_count) {
+        $var: uint64 e <- vseal_section_entry_at(v, i);
+        $var: uint64 d <- vseal_section_data_at(v, f, i);
+        $var: uint64 n <- vseal_le64(f, e + 16);
+        $if (!vseal_sha256(f[d:(d + n)], digest[0:32]) || !vseal_same(digest[0:32], 0, f, e + 56, 32)) { $ret vseal_fail(why, VSEAL_MANIFEST_MISMATCH, "stored section bytes differ from the signed digest"); }
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}
+
+# V1 to V8 and V10 over a whole file. v receives the parsed view. V9 (rebuild requirements) belongs to rematerialization, which does not
+# exist here. work holds signed messages: manifest length + 128 bytes (VSEAL_META_LIMIT + 128 is always enough)
+$fn: vseal_verify(&mut VsealView v, &[uint8] f, &VsealTrust t, &[uint8] work, &mut VsealWhy why) -> int64 {
+    $var: int64 r <- vseal_parse(v, f, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $if ((v.scopes & t.scopes) != t.scopes) { $ret vseal_fail(why, VSEAL_SCOPE_DENIED, "the container is not intended for a scope that is switched on"); }
+    r <- vseal_check_signatures(v, f, work, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_check_trust(v, f, t, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $ret vseal_check_stored(v, f, why);
+}

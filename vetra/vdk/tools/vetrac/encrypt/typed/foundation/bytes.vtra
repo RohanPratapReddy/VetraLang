@@ -1,0 +1,120 @@
+$lang: 6;
+# bytes.vtra : little endian reads and writes, zero ranges and strict text checks over byte slices. Every position given to these
+# functions was range checked by the caller; an access outside the slice stops the program.
+
+$fn: vseal_le16(&[uint8] d, uint64 at) -> uint64 {
+    $ret (d[at] as uint64) | ((d[at + 1] as uint64) <&s 8);
+}
+
+$fn: vseal_le32(&[uint8] d, uint64 at) -> uint64 {
+    $ret vseal_le16(d, at) | (vseal_le16(d, at + 2) <&s 16);
+}
+
+$fn: vseal_le64(&[uint8] d, uint64 at) -> uint64 {
+    $ret vseal_le32(d, at) | (vseal_le32(d, at + 4) <&s 32);
+}
+
+# a value whose top bit is set is refused by every caller of this rule
+$fn: vseal_beyond(uint64 value) -> bool {
+    $ret (value >&s 63) != 0;
+}
+
+$fn: vseal_put_le(&[uint8] out, uint64 at, uint64 value, uint64 width) {
+    $var: uint64 i <- 0;
+    $var: uint64 v <- value;
+    $while (i < width) {
+        out[at + i] <- (v & 255) as uint8;
+        v <- v >&s 8;
+        i += 1;
+    }
+    $ret;
+}
+
+$fn: vseal_put_bytes(&[uint8] out, uint64 at, &[uint8] data) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        out[at + i] <- data[i];
+        i += 1;
+    }
+    $ret at + data.len();
+}
+
+$fn: vseal_put_text(&[uint8] out, uint64 at, str text) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < text.len()) {
+        out[at + i] <- text.byte_at(i) as uint8;
+        i += 1;
+    }
+    $ret at + text.len();
+}
+
+# a domain string followed by its zero byte
+$fn: vseal_put_domain(&[uint8] out, uint64 at, str text) -> uint64 {
+    $var: uint64 end <- vseal_put_text(out, at, text);
+    out[end] <- 0;
+    $ret end + 1;
+}
+
+$fn: vseal_text_is(&[uint8] d, uint64 at, str text) -> bool {
+    $var: uint64 i <- 0;
+    $if (at > d.len() || text.len() > d.len() - at) { $ret false; }
+    $while (i < text.len()) {
+        $if (d[at + i] != text.byte_at(i) as uint8) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# every byte in [from, to) is zero; an empty or reversed range holds
+$fn: vseal_zero_range(&[uint8] d, uint64 from, uint64 to) -> bool {
+    $var: uint64 i <- from;
+    $var: uint64 acc <- 0;
+    $while (i < to) {
+        acc |= d[i] as uint64;
+        i += 1;
+    }
+    $ret acc == 0;
+}
+
+# public byte strings (identifiers, digests of stored bytes)
+$fn: vseal_same(&[uint8] d, uint64 at, &[uint8] e, uint64 from, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (d[at + i] != e[from + i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: vseal_round_up(uint64 n, uint64 a) -> uint64 {
+    $ret ((n + a - 1) // a) * a;
+}
+
+# UTF-8 without a zero byte: shortest forms only, no surrogates, nothing above U+10FFFF
+$fn: vseal_utf8_valid(&[uint8] d, uint64 at, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 c <- d[at + i] as uint64;
+        $var: uint64 more <- 0;
+        $var: uint64 low <- 128;
+        $var: uint64 high <- 191;
+        $if (c == 0) { $ret false; }
+        $if (c >= 128) {
+            $if (c >= 194 && c <= 223) { more <- 1; }
+            $elif (c >= 224 && c <= 239) { more <- 2; $if (c == 224) { low <- 160; } $if (c == 237) { high <- 159; } }
+            $elif (c >= 240 && c <= 244) { more <- 3; $if (c == 240) { low <- 144; } $if (c == 244) { high <- 143; } }
+            $else { $ret false; }
+        }
+        $if (more > n - i - 1) { $ret false; }
+        $var: uint64 k <- 1;
+        $while (k <= more) {
+            $var: uint64 b <- d[at + i + k] as uint64;
+            $if (b < low || b > high) { $ret false; }
+            low <- 128;
+            high <- 191;
+            k += 1;
+        }
+        i += 1 + more;
+    }
+    $ret true;
+}

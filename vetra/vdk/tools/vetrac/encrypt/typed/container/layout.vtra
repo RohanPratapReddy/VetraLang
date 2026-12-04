@@ -1,0 +1,85 @@
+$lang: 6;
+# layout.vtra : V1 and V2, the frame, the fixed header and the table geometry. Nothing is read before it was range checked and nothing
+# is reserved from a length that the container states; the largest metadata block is 1 MiB.
+$import: ../../../../../vre/vlib/_base/crypto/hash/checksum/crc;
+$import: ../foundation;
+$import: ./view;
+
+$fn: vseal_has_magic(&[uint8] f, uint64 at, uint64 n) -> bool {
+    $if (n < 8) { $ret false; }
+    $ret vseal_text_is(f, at, "VSEAL\r\n\x1a");
+}
+
+$fn: vseal_crc32c(&[uint8] f, uint64 from, uint64 to) -> uint64 {
+    $ret hash_crc_crc32c(f[from:to]);
+}
+
+# V1: frame. The container is found through the trailer at the end of the file (a host wrapper puts bytes before it).
+$fn: vseal_parse_frame(&mut VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    $var: uint64 n <- f.len();
+    $if (n < VSEAL_HEADER_SIZE + VSEAL_TRAILER_SIZE) {
+        $if (vseal_has_magic(f, 0, n)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "shorter than a header and a trailer"); }
+        $ret vseal_fail(why, VSEAL_NOT_SEALED, "no sealed container");
+    }
+    $var: uint64 at <- n - VSEAL_TRAILER_SIZE;
+    $if (!vseal_text_is(f, at, "VSEALTRL")) {
+        $if (vseal_has_magic(f, 0, n)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "trailer missing or not at the end"); }
+        $ret vseal_fail(why, VSEAL_NOT_SEALED, "no sealed container");
+    }
+    $if (vseal_crc32c(f, at, at + 24) != vseal_le32(f, at + 24) || vseal_le32(f, at + 28) != 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "trailer checksum or reserved bytes"); }
+    $var: uint64 off <- vseal_le64(f, at + 8);
+    $var: uint64 len <- vseal_le64(f, at + 16);
+    $if (off > at || len < VSEAL_HEADER_SIZE || len != at - off || (at & 15) != 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "trailer locators disagree with the file"); }
+    $if (vseal_has_magic(f, 0, n) && off != 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "trailer locators disagree with the file"); }
+    $if (!vseal_has_magic(f, off, len)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "bad container magic"); }
+    $if (vseal_crc32c(f, off, off + 60) != vseal_le32(f, off + 60)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "header checksum"); }
+    v.base <- off;
+    v.size <- len;
+    $ret VSEAL_OK;
+}
+
+# V2 (format and suite) and the table geometry of V3
+$fn: vseal_parse_header(&mut VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
+    $var: uint64 h <- v.base;
+    $var: uint64 len <- v.size;
+    $if (vseal_le16(f, h + 8) != 1) { $ret vseal_fail(why, VSEAL_UNSUPPORTED_SUITE, "unsupported container format"); }
+    $if (vseal_le16(f, h + 12) != 1) { $ret vseal_fail(why, VSEAL_UNSUPPORTED_SUITE, "unsupported algorithm suite"); }
+    $var: uint64 flags <- vseal_le16(f, h + 14);
+    $if (flags >= 128) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "reserved header flag set"); }
+    $if ((flags & VSEAL_FLAG_DETACHED) != 0) { $ret vseal_fail(why, VSEAL_UNSUPPORTED_SUITE, "detached containers are not supported"); }
+    $var: uint64 meta <- vseal_le32(f, h + 16);
+    $var: uint64 man_off <- vseal_le32(f, h + 20);
+    $var: uint64 man_len <- vseal_le32(f, h + 24);
+    $var: uint64 sig_off <- vseal_le32(f, h + 28);
+    $var: uint64 sig_len <- vseal_le32(f, h + 32);
+    $var: uint64 wrap_off <- vseal_le32(f, h + 36);
+    $var: uint64 wrap_len <- vseal_le32(f, h + 40);
+    $var: uint64 sect_off <- vseal_le32(f, h + 44);
+    $var: uint64 sect_len <- vseal_le32(f, h + 48);
+    $var: uint64 sig_count <- vseal_le16(f, h + 52);
+    $var: uint64 wraps <- vseal_le16(f, h + 54);
+    $var: uint64 sections <- vseal_le16(f, h + 56);
+    $var: uint64 recovery <- vseal_le16(f, h + 58);
+    $if (meta < 64 || meta > VSEAL_META_LIMIT || (meta & 63) != 0 || meta > len) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "metadata length out of bounds"); }
+    $if (sig_count < 1 || sig_count > 8 || wraps > 4096 || sections > VSEAL_SECTION_LIMIT || recovery > 1024) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "record count out of bounds"); }
+    $if (wrap_len != wraps * 104 || sect_len != sections * 32) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "table length disagrees with its count"); }
+    $if (((flags & VSEAL_FLAG_ENCRYPTED) != 0) != (wraps != 0)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "wrap records disagree with the encryption flag"); }
+    $if (recovery != 0 && (flags & VSEAL_FLAG_RECOVERY) == 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "recovery records without their flag"); }
+    $if (man_off != 64 || man_len > meta || sig_off > meta || sig_len > meta || wrap_off > meta || sect_off > meta) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "table offset out of bounds"); }
+    $if ((sig_off & 63) != 0 || (wrap_off & 63) != 0 || (sect_off & 63) != 0) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "table offset not aligned"); }
+    $var: uint64 wraps_end <- wrap_off + wrap_len + recovery * 128;
+    $if (man_off + man_len > sig_off || sig_off + sig_len > wrap_off || wraps_end > sect_off || sect_off + sect_len > meta) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "tables overlap or are out of order"); }
+    $if (!vseal_zero_range(f, h + man_off + man_len, h + sig_off) || !vseal_zero_range(f, h + sig_off + sig_len, h + wrap_off) || !vseal_zero_range(f, h + wraps_end, h + sect_off) || !vseal_zero_range(f, h + sect_off + sect_len, h + meta)) { $ret vseal_fail(why, VSEAL_CONTAINER_INVALID, "nonzero padding in the metadata block"); }
+    v.flags <- flags;
+    v.meta_len <- meta;
+    v.manifest_len <- man_len;
+    v.sig_off <- sig_off;
+    v.sig_len <- sig_len;
+    v.wrap_off <- wrap_off;
+    v.wrap_count <- wraps;
+    v.section_off <- sect_off;
+    v.section_count <- sections;
+    v.sig_count <- sig_count;
+    v.recovery_count <- recovery;
+    $ret VSEAL_OK;
+}
