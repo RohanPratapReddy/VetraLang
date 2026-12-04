@@ -1,0 +1,66 @@
+$lang: 6;
+# the first kernel, only as far as its entry (built with --profile=kernel and kernel.ld). The loader enters kernel_start with interrupts off,
+# in 64 bit mode, under its page tables, with the address of the hand over record in rdi. There is no startup code (B9): the entry sets its
+# own stack, the loader has already zeroed what the file does not hold, and the image is linked at fixed addresses, so nothing is relocated.
+# It switches the vector and floating units off, checks the record, says so on the serial port when the record names one, and halts. It has
+# no descriptor tables, interrupts, memory manager or user programs: until it loads its own, the processor still uses the tables of the
+# firmware. It has never been run.
+$import: core/units;
+$import: core/ports;
+$import: ../shared/handover;
+
+@align(16)
+$var: Arr[uint8:65536] kernel_stack;
+
+# 115200 bits per second, eight bits, no parity, no interrupts
+$fn: serial_start(uint16 port) -> void {
+    port_write_byte(port + 1, 0);
+    port_write_byte(port + 3, 0x80);
+    port_write_byte(port, 1);
+    port_write_byte(port + 1, 0);
+    port_write_byte(port + 3, 0x03);
+    port_write_byte(port + 2, 0xC7);
+    port_write_byte(port + 4, 0x03);
+}
+# gives up on a port that never takes the byte
+$fn: serial_write(uint16 port, ptr text) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(text + i) != 0) {
+        $var: int64 tries <- 0;
+        $while (tries < 100000 && (port_read_byte(port + 5) & 0x20) == 0) { tries += 1; }
+        port_write_byte(port, load_u8(text + i));
+        i += 1;
+    }
+}
+$fn: kernel_halt() -> void {
+    $while (true) {
+        $unsafe { $asm: ($target <- "x86_64") {
+            cli
+            hlt
+        } }
+    }
+}
+@used
+$fn: kernel_main(uint64 record) -> void {
+    processor_units_off(false);
+    $var: *Handover h <- record as *Handover;
+    $var: bool good <- handover_check(h);
+    # a record that fails the check is not trusted for the port either
+    $if (good && h.serial_port != 0 && h.serial_port < 0xFFF8) {
+        $var: uint16 port <- h.serial_port as uint16;
+        serial_start(port);
+        serial_write(port, "vetra kernel: hand over record accepted\x0D\x0A");
+    }
+    kernel_halt();
+}
+@naked @section(".entry")
+$fn: kernel_start() -> void {
+    $asm: ($target <- "x86_64") {
+        cli
+        cld
+        lea rsp, [rip + kernel_stack + 65536]
+        xor ebp, ebp
+        call kernel_main
+        ud2
+    }
+}

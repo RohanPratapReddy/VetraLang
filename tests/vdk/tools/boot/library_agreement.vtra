@@ -1,0 +1,78 @@
+$lang: 6;
+# the standard library and the boot verification code (tests/vdk/tools/mvc/boot/vectors.vtra) give the same answers: the same pseudo random
+# inputs are hashed and signed here with the library, and both sides must reach the digests written below.
+# Exit status 0, or the number of the first answer that differs.
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/curve;
+$import: ../../../../vetra/vdk/vre/vlib/stdlib/crypto/primitives/hash;
+
+$fn: nibble(uint64 c) -> uint64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+$fn: is(&[uint8] got, str want) -> bool {
+    $var: uint64 i <- 0;
+    $if (got.len() * 2 != want.len()) { $ret false; }
+    $while (i < got.len()) {
+        $if (got[i] as uint64 != ((nibble(want.byte_at(i * 2) as uint64) <&s 4) | nibble(want.byte_at(i * 2 + 1) as uint64))) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn: unhex(&mut [uint8] out, str text) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i * 2 + 1 < text.len()) {
+        out[i] <- ((nibble(text.byte_at(i * 2) as uint64) <&s 4) | nibble(text.byte_at(i * 2 + 1) as uint64)) as uint8;
+        i += 1;
+    }
+    $ret i;
+}
+$fn: pattern(&mut [uint8] message, uint64 length) {
+    $var: uint64 i <- 0;
+    $while (i < length) { message[i] <- ((i * 7 + length) & 255) as uint8; i += 1; }
+}
+$fn: digests(HashAlg alg, uint64 size, str want) -> bool {
+    $var: Arr[uint8:4096] message;
+    $var: Arr[uint8:19264] collected;
+    $var: Arr[uint8:64] one;
+    $var: uint64 length <- 0;
+    $while (length <= 300) {
+        pattern(message[0:4096], length);
+        $if (hash_oneshot(alg, message[0:length], one[0:size]) != 0) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < size) { collected[length * size + i] <- one[i]; i += 1; }
+        length += 1;
+    }
+    $if (hash_oneshot(alg, collected[0:301 * size], one[0:size]) != 0) { $ret false; }
+    $ret is(one[0:size], want);
+}
+$fn: signatures(str want) -> int64 {
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:64] secret;
+    $var: Arr[uint8:32] public;
+    $var: Arr[uint8:4096] message;
+    $var: Arr[uint8:1600] collected;
+    $var: Arr[uint8:64] signature;
+    $var: Arr[uint8:32] one;
+    unhex(seed[0:32], "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+    $if (ed25519_keypair(seed[0:32], secret[0:64], public[0:32]) != 0) { $ret 3; }
+    $var: uint64 n <- 0;
+    $while (n < 25) {
+        $var: uint64 length <- n * 13;
+        pattern(message[0:4096], length);
+        $if (ed25519_sign(secret[0:64], message[0:length], signature[0:64]) != 0) { $ret 4; }
+        $if (ed25519_verify_strict(public[0:32], message[0:length], signature[0:64]) != 0) { $ret 5; }
+        $var: uint64 i <- 0;
+        $while (i < 64) { collected[n * 64 + i] <- signature[i]; i += 1; }
+        # the bit the other side changes: refused here too
+        signature[n * 5 % 64] <- signature[n * 5 % 64] ^ 4;
+        $if (ed25519_verify_strict(public[0:32], message[0:length], signature[0:64]) == 0) { $ret 6; }
+        n += 1;
+    }
+    $if (hash_oneshot(HashAlg::Sha256, collected[0:1600], one[0:32]) != 0 || !is(one[0:32], want)) { $ret 7; }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $if (!digests(HashAlg::Sha256, 32, "60d63ff40b5558727a9b786ac0be9300f7ca58fd9ddd3b2f3681b369018a87dc")) { $ret 1; }
+    $if (!digests(HashAlg::Sha512, 64, "e1f2f7d5d8fc48db06ec2a0eed639593f549caffa40245747258761214a3ec07134903fde52ace6cfae161a82097ba01f33a97d48dd6a80d4521d96d7401357e")) { $ret 2; }
+    $ret signatures("ac7cc2dc23912ee00330b81243bb2fdbf287b2acd53cc46676af5d3b850d934a");
+}

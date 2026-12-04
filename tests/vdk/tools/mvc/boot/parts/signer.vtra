@@ -1,0 +1,61 @@
+$lang: 6;
+# signing, for tests only: the boot code verifies and never signs. The only key used is the secret key of the first Ed25519 test of
+# RFC 8032, which is public.
+$import: ../../../../../../vetra/vdk/boot/verify/signature;
+$import: hex;
+
+$struct: TestSigner { Arr[uint8:32] secret_scalar; Arr[uint8:32] prefix; Arr[uint8:32] public; }
+
+$fn: signer_from_seed(*TestSigner s, *uint8 seed) -> void {
+    $var: Arr[uint8:64] h;
+    digest_of(seed as ptr, 32, true, &h[0] as ptr);
+    h[0] <- h[0] & 248;
+    h[31] <- (h[31] & 127) | 64;
+    $var: int64 i <- 0;
+    $while (i < 32) { s.secret_scalar[i] <- h[i]; s.prefix[i] <- h[32 + i]; i += 1; }
+    $var: Point base;
+    point_base(&base);
+    $var: Point a;
+    point_times(&a, &base, &s.secret_scalar[0]);
+    point_bytes(&s.public[0], &a);
+}
+$fn: signer_published(*TestSigner s) -> void {
+    $var: Arr[uint8:32] seed;
+    hex_read(&seed[0], "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+    signer_from_seed(s, &seed[0]);
+}
+# 64 bytes of signature over prefix followed by message
+$fn: signer_sign(*TestSigner s, ptr prefix, uint64 prefix_length, ptr message, uint64 length, *uint8 out) -> void {
+    $var: Digest d;
+    $var: Arr[uint8:64] wide;
+    digest_start(&d, true);
+    digest_add(&d, &s.prefix[0] as ptr, 32);
+    digest_add(&d, prefix, prefix_length);
+    digest_add(&d, message, length);
+    digest_finish(&d, &wide[0] as ptr);
+    $var: Arr[uint8:32] nonce;
+    scalar_of_digest(&nonce[0], &wide[0]);
+    $var: Point base;
+    point_base(&base);
+    $var: Point r;
+    point_times(&r, &base, &nonce[0]);
+    point_bytes(out, &r);
+    digest_start(&d, true);
+    digest_add(&d, out as ptr, 32);
+    digest_add(&d, &s.public[0] as ptr, 32);
+    digest_add(&d, prefix, prefix_length);
+    digest_add(&d, message, length);
+    digest_finish(&d, &wide[0] as ptr);
+    $var: Arr[uint8:32] challenge;
+    scalar_of_digest(&challenge[0], &wide[0]);
+    $var: Arr[int64:65] x <- [0; 65];
+    $var: int64 i <- 0;
+    $while (i < 32) { x[i] <- nonce[i] as int64; i += 1; }
+    i <- 0;
+    $while (i < 32) {
+        $var: int64 j <- 0;
+        $while (j < 32) { x[i + j] <- x[i + j] + challenge[i] as int64 * s.secret_scalar[j] as int64; j += 1; }
+        i += 1;
+    }
+    scalar_reduce(&out[32], &x[0]);
+}

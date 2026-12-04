@@ -158,6 +158,10 @@ Not run: no firmware, no BIOS, no emulator has loaded any of these images.
 
 No debugger was attached to anything: none is installed here; the sections were read with `readelf`, `objdump` and `llvm-dwarfdump`.
 
+## Boot code written with `mvc`
+
+`vetra/vdk/boot/` (UEFI loader, verification, first kernel entry; `docs/platform/boot/1-machine-boot.md`, section 14) is `mvc` code. No change of the compiler was needed. Met while writing it: `a[i] as int64 < b` is read as the start of a generic type and needs parentheses; a `@naked` function takes `$asm` without `$unsafe` around it; the UEFI application is large for its source (about 130 KiB of code), as expected from checked arithmetic without optimisation. Tests: `tests/vdk/tools/mvc/boot/` (5), `tests/vdk/tools/boot/library_agreement.vtra` (`compl`, both profiles).
+
 ## Large frames (VF-27)
 
 In the user profile, and elsewhere with `--stack-probe`, on all three targets a block of more than 4080 bytes taken from the stack (a function's frame, or the area for the arguments of a call that go on

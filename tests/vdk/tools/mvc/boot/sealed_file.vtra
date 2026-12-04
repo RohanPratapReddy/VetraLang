@@ -1,0 +1,147 @@
+$lang: 6;
+# status: 0
+# The detached signature check of the boot loader (vetra/vdk/boot/verify/detached.vtra) against files made by the test itself and signed with
+# a published test key: every wrong part is refused with its error, every single changed byte and every shortened file is refused, and no
+# read goes past the end of the file. Exit status 0, or the number of the first wrong answer.
+# No packaging tool writes a detached container yet, so these files follow docs/platform/seal/3-container-format.md and nothing else.
+$import: user;
+$import: parts/sealed;
+$import: parts/guarded;
+
+$var: Arr[uint8:300] body;
+$var: Arr[uint8:4096] container;
+$var: uint64 container_length;
+$var: Arr[uint8:4096] work;
+$var: TestSigner signer;
+$var: SealSpec spec;
+$var: uint64 minimum;
+$var: Arr[uint8:32] trusted;
+$var: SealFacts facts;
+
+$fn: fresh() -> void {
+    seal_usual(&spec);
+    minimum <- 0;
+    $var: int64 i <- 0;
+    $while (i < 32) { trusted[i] <- signer.public[i]; i += 1; }
+}
+$fn: make() -> void { container_length <- seal_make(&spec, &signer, &body[0], 300, &container[0]); }
+$fn: ask(*uint8 given, uint64 n) -> int64 {
+    $var: SealRequest q;
+    q.file <- &body[0] as ptr;
+    q.file_length <- 300;
+    q.container <- guarded_copy(given, n);
+    q.container_length <- n;
+    q.trusted_key <- &trusted[0];
+    q.product <- "vetra.boot.kernel";
+    q.minimum_counter <- minimum;
+    $ret seal_check_detached(&q, &facts);
+}
+$fn: answer() -> int64 { make(); $ret ask(&container[0], container_length); }
+
+$fn: good_file() -> int64 {
+    fresh();
+    $if (answer() != SEAL_GOOD || facts.release_counter != 7) { $ret 1; }
+    $var: Arr[uint8:32] digest;
+    digest_of(&body[0] as ptr, 300, false, &digest[0] as ptr);
+    $if (!same_bytes_of(&digest[0], &facts.file_digest[0], 32)) { $ret 2; }
+    # an unknown entry that is not critical, and the determinism flag, are allowed
+    spec.extra <- 0x8001;
+    $if (answer() != SEAL_GOOD) { $ret 3; }
+    fresh(); spec.flags <- 40;
+    $if (answer() != SEAL_GOOD) { $ret 4; }
+    fresh(); minimum <- 7;
+    $if (answer() != SEAL_GOOD) { $ret 5; }
+    $ret 0;
+}
+$fn: refusals() -> int64 {
+    fresh(); spec.suite <- 2; $if (answer() != SEAL_UNSUPPORTED_SUITE) { $ret 10; }
+    fresh(); spec.flags <- 33; $if (answer() != SEAL_SCOPE_DENIED) { $ret 11; }
+    fresh(); spec.flags <- 0; $if (answer() != SEAL_SCOPE_DENIED) { $ret 12; }
+    fresh(); spec.flags <- 36; $if (answer() != SEAL_SCOPE_DENIED) { $ret 13; }
+    fresh(); spec.flags <- 160; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 14; }
+    fresh(); spec.extra <- 0x30; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 15; }
+    # a minimum runtime and declared semantics are requirements nobody here can meet
+    fresh(); spec.extra <- 20; $if (answer() != SEAL_REBUILD_FAILED) { $ret 16; }
+    fresh(); spec.extra <- 18; $if (answer() != SEAL_REBUILD_FAILED) { $ret 17; }
+    fresh(); spec.swapped <- true; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 18; }
+    fresh(); spec.not_after <- 4000000000; $if (answer() != SEAL_EXPIRED) { $ret 19; }
+    fresh(); minimum <- 8; $if (answer() != SEAL_ROLLBACK) { $ret 20; }
+    fresh(); spec.scopes <- 0; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 21; }
+    fresh(); spec.scopes <- 8; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 22; }
+    fresh(); spec.product <- "vetra.boot.kernels"; $if (answer() != SEAL_UNTRUSTED_SIGNER) { $ret 23; }
+    fresh(); spec.product <- "vetra.boot"; $if (answer() != SEAL_UNTRUSTED_SIGNER) { $ret 24; }
+    fresh(); spec.os <- 1; $if (answer() != SEAL_REBUILD_FAILED) { $ret 25; }
+    fresh(); spec.arch <- 2; $if (answer() != SEAL_REBUILD_FAILED) { $ret 26; }
+    fresh(); spec.kind <- 1; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 27; }
+    fresh(); spec.section_flags <- 1; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 28; }
+    fresh(); spec.longer <- 1; $if (answer() != SEAL_MANIFEST_MISMATCH) { $ret 29; }
+    fresh(); spec.records <- 2; $if (answer() != SEAL_CONTAINER_INVALID) { $ret 30; }
+    # another key trusted, and the thirty two zero bytes a loader without a key carries
+    fresh(); trusted[3] <- trusted[3] ^ 1; $if (answer() != SEAL_UNTRUSTED_SIGNER) { $ret 31; }
+    fresh();
+    $var: int64 i <- 0;
+    $while (i < 32) { trusted[i] <- 0; i += 1; }
+    $if (answer() != SEAL_UNTRUSTED_SIGNER) { $ret 32; }
+    # the file changed after signing
+    fresh(); make(); body[200] <- body[200] ^ 1;
+    $var: int64 r <- ask(&container[0], container_length);
+    body[200] <- body[200] ^ 1;
+    $if (r != SEAL_MANIFEST_MISMATCH) { $ret 33; }
+    $if (!text_same(seal_error_name(r), "ERR_SEAL_MANIFEST_MISMATCH")) { $ret 34; }
+    $ret 0;
+}
+$fn: text_same(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) == load_u8(b + i)) { $if (load_u8(a + i) == 0) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn: copy_work(uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { work[i] <- container[i]; i += 1; }
+}
+$fn: damaged() -> int64 {
+    fresh();
+    make();
+    # every byte of the file is covered by a check: one changed bit anywhere is refused
+    $var: uint64 i <- 0;
+    $while (i < container_length) {
+        copy_work(container_length);
+        work[i] <- work[i] ^ (1 as uint8 <&s (i % 8));
+        $if (ask(&work[0], container_length) == SEAL_GOOD) { $ret 40; }
+        i += 1;
+    }
+    i <- 0;
+    $while (i < container_length) {
+        $if (ask(&container[0], i) == SEAL_GOOD) { $ret 41; }
+        i += 1;
+    }
+    # several random bytes at once, with the two checksums put right so that the readers behind them are reached
+    $var: uint64 meta <- container_length - 32;
+    $var: int64 round <- 0;
+    $while (round < 800) {
+        copy_work(container_length);
+        $var: uint64 changes <- 1 + chance(3);
+        $while (changes != 0) {
+            $var: uint64 where <- chance(meta);
+            work[where] <- chance(256) as uint8;
+            changes <- changes - 1;
+        }
+        seal_put(&work[0], 60, 4, seal_checksum(&work[0], 0, 60) as uint64);
+        $if (ask(&work[0], container_length) == SEAL_GOOD) {
+            # the format's minor number and the header checksum are not signed: a higher minor is accepted by the format
+            i <- 0;
+            $while (i < container_length) { $if (work[i] != container[i] && i != 10 && i != 11 && !(i >= 60 && i < 64)) { $ret 42; } i += 1; }
+        }
+        round += 1;
+    }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    signer_published(&signer);
+    $var: int64 i <- 0;
+    $while (i < 300) { body[i] <- ((i * 5 + 1) & 255) as uint8; i += 1; }
+    $var: int64 r <- good_file();
+    $if (r == 0) { r <- refusals(); }
+    $if (r == 0) { r <- damaged(); }
+    $ret r as int32;
+}

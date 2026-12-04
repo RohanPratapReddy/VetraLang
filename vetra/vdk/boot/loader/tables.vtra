@@ -1,0 +1,80 @@
+$lang: 6;
+# boot loader: the page tables the kernel is entered with. The first 4 GiB are mapped one to one in 2 MiB pages (so that the loader, the
+# hand over record and these tables stay where they are), the kernel at its linked addresses in 4 KiB pages with the rights of its segments.
+# Tables are taken from a pool of zeroed pages the caller allocated below 4 GiB; nothing here is activated.
+$import: executable;
+
+$const: uint64 TABLE_PRESENT <- 1;
+$const: uint64 TABLE_WRITE <- 2;
+$const: uint64 TABLE_LARGE <- 0x80;
+$const: uint64 TABLE_NO_EXECUTE <- 0x8000000000000000;
+$const: uint64 TABLE_ADDRESS <- 0x000FFFFFFFFFF000;
+
+$struct: TablePool { uint64 base; uint64 pages; uint64 used; }
+
+# a zeroed page of the pool, or 0
+$fn: table_page(*TablePool pool) -> uint64 {
+    $if (pool.used >= pool.pages) { $ret 0; }
+    $var: uint64 page <- pool.base + pool.used * 4096;
+    pool.used <- pool.used + 1;
+    $var: *uint64 words <- page as *uint64;
+    $var: uint64 i <- 0;
+    $while (i < 512) { words[i] <- 0; i += 1; }
+    $ret page;
+}
+# the table below an entry, made when absent; 0 when the pool is empty or a large page is in the way
+$fn: table_below(*TablePool pool, uint64 table, uint64 index) -> uint64 {
+    $var: *uint64 words <- table as *uint64;
+    $if ((words[index] & TABLE_PRESENT) != 0) {
+        $if ((words[index] & TABLE_LARGE) != 0) { $ret 0; }
+        $ret words[index] & TABLE_ADDRESS;
+    }
+    $var: uint64 page <- table_page(pool);
+    $if (page != 0) { words[index] <- page | TABLE_PRESENT | TABLE_WRITE; }
+    $ret page;
+}
+# one mapping: 2 MiB when large, 4 KiB otherwise
+$fn: table_map(*TablePool pool, uint64 root, uint64 virtual, uint64 physical, uint64 rights, bool large) -> bool {
+    $var: uint64 third <- table_below(pool, root, (virtual >&s 39) & 511);
+    $if (third == 0) { $ret false; }
+    $var: uint64 second <- table_below(pool, third, (virtual >&s 30) & 511);
+    $if (second == 0) { $ret false; }
+    $var: *uint64 words <- second as *uint64;
+    $var: uint64 index <- (virtual >&s 21) & 511;
+    $if (large) {
+        $if ((words[index] & TABLE_PRESENT) != 0) { $ret false; }
+        words[index] <- physical | rights | TABLE_LARGE;
+        $ret true;
+    }
+    $var: uint64 first <- table_below(pool, second, index);
+    $if (first == 0) { $ret false; }
+    words <- first as *uint64;
+    index <- (virtual >&s 12) & 511;
+    $if ((words[index] & TABLE_PRESENT) != 0) { $ret false; }
+    words[index] <- physical | rights;
+    $ret true;
+}
+# the root table for a kernel whose loaded span lies at physical, or 0
+$fn: tables_build(*TablePool pool, *Executable image, uint64 physical) -> uint64 {
+    $var: uint64 root <- table_page(pool);
+    $if (root == 0) { $ret 0; }
+    $var: uint64 at <- 0;
+    $while (at < 0x100000000) {
+        $if (!table_map(pool, root, at, at, TABLE_PRESENT | TABLE_WRITE, true)) { $ret 0; }
+        at <- at + 0x200000;
+    }
+    $var: uint64 i <- 0;
+    $while (i < image.count) {
+        $var: *Segment s <- &image.segments[i];
+        $var: uint64 rights <- TABLE_PRESENT;
+        $if ((s.permissions & SEGMENT_WRITES) != 0) { rights <- rights | TABLE_WRITE; }
+        $if ((s.permissions & SEGMENT_RUNS) == 0) { rights <- rights | TABLE_NO_EXECUTE; }
+        $var: uint64 done <- 0;
+        $while (done < s.length) {
+            $if (!table_map(pool, root, s.address + done, physical + (s.address - image.low) + done, rights, false)) { $ret 0; }
+            done <- done + 4096;
+        }
+        i += 1;
+    }
+    $ret root;
+}

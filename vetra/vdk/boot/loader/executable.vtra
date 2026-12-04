@@ -1,0 +1,116 @@
+$lang: 6;
+# boot loader: reading the kernel file, a 64 bit little endian ELF executable for x86_64 built by mvc with a linker script. The input is not
+# trusted by this reader (the signature check comes first all the same): every offset is checked before it is read, no sum can overflow, and
+# what a kernel does not need is refused.
+
+$const: int64 IMAGE_GOOD <- 0;
+$const: int64 IMAGE_TOO_SHORT <- 1;
+$const: int64 IMAGE_NOT_A_KERNEL <- 2;
+$const: int64 IMAGE_BAD_TABLE <- 3;
+$const: int64 IMAGE_BAD_SEGMENT <- 4;
+$const: int64 IMAGE_BAD_ENTRY <- 5;
+$const: uint32 SEGMENT_RUNS <- 1;
+$const: uint32 SEGMENT_WRITES <- 2;
+$const: uint32 SEGMENT_READS <- 4;
+$const: uint64 SEGMENT_LIMIT <- 16;
+# no segment reaches into the last page of the address space
+$const: uint64 ADDRESS_TOP <- 0xFFFFFFFFFFFFF000;
+
+$fn: image_error_name(int64 code) -> ptr {
+    $if (code == IMAGE_GOOD) { $ret "IMAGE_OK"; }
+    $if (code == IMAGE_TOO_SHORT) { $ret "ERR_IMAGE_TOO_SHORT"; }
+    $if (code == IMAGE_NOT_A_KERNEL) { $ret "ERR_IMAGE_NOT_A_KERNEL"; }
+    $if (code == IMAGE_BAD_TABLE) { $ret "ERR_IMAGE_BAD_TABLE"; }
+    $if (code == IMAGE_BAD_SEGMENT) { $ret "ERR_IMAGE_BAD_SEGMENT"; }
+    $ret "ERR_IMAGE_BAD_ENTRY";
+}
+
+$struct: Segment {
+    uint64 file_offset;
+    uint64 file_length;
+    uint64 address;
+    uint64 length;
+    uint32 permissions;
+}
+# the loaded span runs from low to high, both on page boundaries
+$struct: Executable {
+    uint64 entry;
+    uint64 low;
+    uint64 high;
+    uint64 count;
+    Arr[Segment:16] segments;
+}
+
+$fn: image_read(*uint8 file, uint64 at, uint64 bytes) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- bytes;
+    $while (i != 0) { i <- i - 1; v <- (v <&s 8) | file[at + i] as uint64; }
+    $ret v;
+}
+$fn: image_segment(*uint8 file, uint64 n, uint64 header, uint64 lowest, uint64 span_limit, *Executable out) -> int64 {
+    $var: uint32 flags <- image_read(file, header + 4, 4) as uint32;
+    $var: uint64 offset <- image_read(file, header + 8, 8);
+    $var: uint64 address <- image_read(file, header + 16, 8);
+    $var: uint64 in_file <- image_read(file, header + 32, 8);
+    $var: uint64 in_memory <- image_read(file, header + 40, 8);
+    $if (in_file > in_memory) { $ret IMAGE_BAD_SEGMENT; }
+    # an empty entry loads nothing
+    $if (in_memory == 0) { $ret IMAGE_GOOD; }
+    $if (out.count == SEGMENT_LIMIT) { $ret IMAGE_BAD_SEGMENT; }
+    $if (offset > n || in_file > n - offset) { $ret IMAGE_TOO_SHORT; }
+    # nothing both written and run, and nothing that cannot be read
+    $if (flags > 7 || (flags & SEGMENT_READS) == 0 || ((flags & SEGMENT_WRITES) != 0 && (flags & SEGMENT_RUNS) != 0)) { $ret IMAGE_BAD_SEGMENT; }
+    $if ((address & 4095) != 0 || address < lowest || address > ADDRESS_TOP || in_memory > ADDRESS_TOP - address) { $ret IMAGE_BAD_SEGMENT; }
+    $var: uint64 end <- (address + in_memory + 4095) & ~(4095 as uint64);
+    # in rising order, no page shared
+    $if (out.count != 0 && address < out.high) { $ret IMAGE_BAD_SEGMENT; }
+    $if (out.count == 0) { out.low <- address; }
+    $if (end - out.low > span_limit) { $ret IMAGE_BAD_SEGMENT; }
+    out.high <- end;
+    $var: *Segment s <- &out.segments[out.count];
+    s.file_offset <- offset;
+    s.file_length <- in_file;
+    s.address <- address;
+    s.length <- in_memory;
+    s.permissions <- flags;
+    out.count <- out.count + 1;
+    $ret IMAGE_GOOD;
+}
+# addresses start at lowest or above, the loaded span is at most span_limit bytes
+$fn: image_parse(*uint8 file, uint64 n, uint64 lowest, uint64 span_limit, *Executable out) -> int64 {
+    out.count <- 0;
+    out.low <- 0;
+    out.high <- 0;
+    out.entry <- 0;
+    $if (n < 64) { $ret IMAGE_TOO_SHORT; }
+    # magic, 64 bit, little endian, version, an executable (type 2) for x86_64 (62)
+    $if (image_read(file, 0, 4) != 0x464C457F || file[4] != 2 || file[5] != 1 || file[6] != 1) { $ret IMAGE_NOT_A_KERNEL; }
+    $if (image_read(file, 16, 2) != 2 || image_read(file, 18, 2) != 62 || image_read(file, 20, 4) != 1 || image_read(file, 52, 2) != 64) { $ret IMAGE_NOT_A_KERNEL; }
+    $var: uint64 table <- image_read(file, 32, 8);
+    $var: uint64 each <- image_read(file, 54, 2);
+    $var: uint64 headers <- image_read(file, 56, 2);
+    $if (each != 56 || headers < 1 || headers > 32) { $ret IMAGE_BAD_TABLE; }
+    $if (table < 64 || table > n || headers * 56 > n - table) { $ret IMAGE_BAD_TABLE; }
+    $var: uint64 i <- 0;
+    $while (i < headers) {
+        $var: uint64 at <- table + i * 56;
+        $var: uint64 kind <- image_read(file, at, 4);
+        # dynamic linking, an interpreter and thread local storage are not part of a kernel; neither is a stack that runs code
+        $if (kind == 2 || kind == 3 || kind == 7) { $ret IMAGE_BAD_SEGMENT; }
+        $if (kind == 0x6474E551 && (image_read(file, at + 4, 4) & 1) != 0) { $ret IMAGE_BAD_SEGMENT; }
+        $if (kind == 1) {
+            $var: int64 r <- image_segment(file, n, at, lowest, span_limit, out);
+            $if (r != IMAGE_GOOD) { $ret r; }
+        }
+        i += 1;
+    }
+    $if (out.count == 0) { $ret IMAGE_BAD_SEGMENT; }
+    out.entry <- image_read(file, 24, 8);
+    i <- 0;
+    $while (i < out.count) {
+        $var: *Segment s <- &out.segments[i];
+        $if ((s.permissions & SEGMENT_RUNS) != 0 && out.entry >= s.address && out.entry - s.address < s.file_length) { $ret IMAGE_GOOD; }
+        i += 1;
+    }
+    $ret IMAGE_BAD_ENTRY;
+}

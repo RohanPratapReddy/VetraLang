@@ -1,0 +1,145 @@
+$lang: 6;
+# a detached signature file made by hand, with every part a test may want to get wrong; signed with the published test key
+$import: ../../../../../../vetra/vdk/boot/verify/detached;
+$import: signer;
+
+$struct: SealSpec {
+    uint64 suite;
+    uint64 flags;
+    uint64 counter;
+    uint64 not_after;
+    uint64 scopes;
+    ptr product;
+    uint64 os;
+    uint64 arch;
+    # an additional manifest entry of eight bytes, 0 for none
+    uint64 extra;
+    uint64 kind;
+    uint64 section_flags;
+    # added to the length the manifest names
+    uint64 longer;
+    uint64 records;
+    bool swapped;
+}
+$fn: seal_usual(*SealSpec s) -> void {
+    s.suite <- 1;
+    s.flags <- 32;
+    s.counter <- 7;
+    s.not_after <- 0;
+    s.scopes <- 1;
+    s.product <- "vetra.boot.kernel";
+    s.os <- 6;
+    s.arch <- 1;
+    s.extra <- 0;
+    s.kind <- 8;
+    s.section_flags <- 3;
+    s.longer <- 0;
+    s.records <- 1;
+    s.swapped <- false;
+}
+$fn: seal_put(*uint8 to, uint64 at, uint64 bytes, uint64 value) -> void {
+    $var: uint64 i <- 0;
+    $while (i < bytes) { to[at + i] <- ((value >&s (i * 8)) & 255) as uint8; i += 1; }
+}
+$fn: seal_copy(*uint8 to, uint64 at, ptr from, uint64 n) -> void {
+    $var: uint64 i <- 0;
+    $while (i < n) { to[at + i] <- load_u8(from + i as int64); i += 1; }
+}
+$fn: seal_head(*uint8 to, uint64 at, uint64 tag, uint64 n) -> uint64 {
+    seal_put(to, at, 2, tag);
+    seal_put(to, at + 2, 4, n);
+    $ret at + 6;
+}
+$fn: seal_number(*uint8 to, uint64 at, uint64 tag, uint64 n, uint64 value) -> uint64 {
+    at <- seal_head(to, at, tag, n);
+    seal_put(to, at, n, value);
+    $ret at + n;
+}
+$fn: seal_string(*uint8 to, uint64 at, uint64 tag, ptr text) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (load_u8(text + n as int64) != 0) { n += 1; }
+    at <- seal_head(to, at, tag, n);
+    seal_copy(to, at, text, n);
+    $ret at + n;
+}
+$fn: seal_round(uint64 at) -> uint64 { $ret (at + 63) & ~(63 as uint64); }
+# writes the signature file for the bytes into to (which holds 4096 zero or reusable bytes) and answers its length
+$fn: seal_make(*SealSpec s, *TestSigner signer, *uint8 file, uint64 length, *uint8 to) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < 4096) { to[i] <- 0; i += 1; }
+    $var: uint64 at <- 64;
+    at <- seal_head(to, at, 1, 16);
+    i <- 0;
+    $while (i < 16) { to[at + i] <- (i + 1) as uint8; i += 1; }
+    at <- at + 16;
+    at <- seal_number(to, at, 2, 2, s.suite);
+    at <- seal_number(to, at, 3, 2, s.flags);
+    at <- seal_string(to, at, 4, s.product);
+    # swapped writes entries five and six in the wrong order
+    $if (s.swapped) { at <- seal_number(to, at, 6, 8, s.counter); at <- seal_string(to, at, 5, "1.0.0"); }
+    $else { at <- seal_string(to, at, 5, "1.0.0"); at <- seal_number(to, at, 6, 8, s.counter); }
+    at <- seal_number(to, at, 7, 8, 1790000000);
+    at <- seal_number(to, at, 8, 8, s.not_after);
+    at <- seal_number(to, at, 9, 1, s.scopes);
+    at <- seal_number(to, at, 10, 5, 0x0101020101);
+    at <- seal_number(to, at, 11, 1, 16);
+    # one target
+    at <- seal_head(to, at, 15, 2 + 19 + 4);
+    seal_put(to, at, 2, 1);
+    seal_put(to, at + 2, 2, 1);
+    to[at + 4] <- s.os as uint8;
+    to[at + 5] <- s.arch as uint8;
+    to[at + 6] <- 2;
+    to[at + 7] <- 1;
+    seal_put(to, at + 8, 2, 1);
+    to[at + 20] <- 4;
+    seal_copy(to, at + 21, "bare", 4);
+    at <- at + 25;
+    # one section, an external reference to the file
+    at <- seal_head(to, at, 16, 106);
+    seal_put(to, at, 2, 1);
+    seal_put(to, at + 2, 2, 1);
+    seal_put(to, at + 4, 2, s.kind);
+    seal_put(to, at + 6, 2, 0xFFFF);
+    seal_put(to, at + 8, 2, s.section_flags);
+    seal_put(to, at + 10, 8, length + s.longer);
+    seal_put(to, at + 18, 8, length + s.longer);
+    digest_of(file as ptr, length, false, &to[at + 26] as ptr);
+    digest_of(file as ptr, length, false, &to[at + 58] as ptr);
+    at <- at + 106;
+    $if (s.extra != 0) { at <- seal_number(to, at, s.extra, 8, 0); }
+    $var: uint64 manifest <- at - 64;
+    $var: uint64 signature <- seal_round(at);
+    $var: uint64 table <- seal_round(signature + 112);
+    $var: uint64 meta <- seal_round(table + 32);
+    seal_put(to, signature, 2, 112);
+    to[signature + 2] <- 1;
+    to[signature + 3] <- 1;
+    i <- 0;
+    $while (i < 32) { to[signature + 8 + i] <- signer.public[i]; i += 1; }
+    signer_sign(signer, "vetra-seal/v1/manifest" as ptr, 23, &to[64] as ptr, manifest, &to[signature + 40]);
+    seal_put(to, table, 2, 1);
+    seal_put(to, table + 2, 2, s.kind);
+    seal_put(to, table + 4, 2, 0xFFFF);
+    seal_put(to, table + 6, 2, s.section_flags);
+    seal_put(to, table + 16, 8, length + s.longer);
+    seal_copy(to, 0, "VSEAL\x0D\x0A\x1A", 8);
+    seal_put(to, 8, 2, 1);
+    seal_put(to, 12, 2, s.suite);
+    seal_put(to, 14, 2, s.flags);
+    seal_put(to, 16, 4, meta);
+    seal_put(to, 20, 4, 64);
+    seal_put(to, 24, 4, manifest);
+    seal_put(to, 28, 4, signature);
+    seal_put(to, 32, 4, 112);
+    seal_put(to, 36, 4, table);
+    seal_put(to, 44, 4, table);
+    seal_put(to, 48, 4, 32);
+    seal_put(to, 52, 2, s.records);
+    seal_put(to, 56, 2, 1);
+    seal_put(to, 60, 4, seal_checksum(to, 0, 60) as uint64);
+    seal_copy(to, meta, "VSEALTRL", 8);
+    seal_put(to, meta + 16, 8, meta);
+    seal_put(to, meta + 24, 4, seal_checksum(to, meta, 24) as uint64);
+    $ret meta + 32;
+}

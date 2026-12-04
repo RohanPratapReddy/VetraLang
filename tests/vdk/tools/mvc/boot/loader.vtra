@@ -1,0 +1,205 @@
+$lang: 6;
+# status: 0
+# The logic of the UEFI loader (vetra/vdk/boot/loader/load.vtra), run whole against an imitation of the firmware (parts/imitation.vtra): a good
+# boot with the hand over record, the copied kernel and the page tables looked at, then every way it has to refuse. The jump is an ordinary
+# function that records what it was given. No firmware and no emulator takes part. Exit status 0, or the number of the first wrong answer.
+$import: user;
+$import: parts/imitation;
+$import: ../../../../../vetra/vdk/boot/loader/trusted_key;
+$import: parts/image;
+$import: parts/sealed;
+
+$var: Arr[uint8:IMAGE_LENGTH] kernel;
+$var: Arr[uint8:4096] container;
+$var: uint64 container_length;
+$var: Arr[uint8:32] key;
+$var: TestSigner signer;
+$var: SealSpec spec;
+$var: LoaderPlan plan;
+$var: uint64 status;
+
+$fn: sign() -> void { container_length <- seal_make(&spec, &signer, &kernel[0], IMAGE_LENGTH, &container[0]); }
+# a good kernel, signed, and a fresh firmware
+$fn: fresh() -> void {
+    image_make(&kernel[0]);
+    seal_usual(&spec);
+    sign();
+    $var: int64 i <- 0;
+    $while (i < 32) { key[i] <- signer.public[i]; i += 1; }
+    imitation_start(&kernel[0], IMAGE_LENGTH, &container[0], container_length);
+    plan.trusted_key <- &key[0];
+    plan.jump <- fake_jump;
+    plan.serial_port <- 0x3F8;
+}
+$fn: boot() -> void { status <- loader_run(IMAGE_TOKEN as ptr, &system_table, &plan); }
+# what the tables say about an address: the physical one and the rights, or false
+$var: uint64 found_physical;
+$var: uint64 found_entry;
+$fn: translate(uint64 root, uint64 address) -> bool {
+    $var: uint64 table <- root;
+    $var: int64 level <- 3;
+    $while (level >= 0) {
+        $var: int64 shift <- 12 + 9 * level;
+        $var: *uint64 words <- table as *uint64;
+        $var: uint64 entry <- words[(address >&s shift) & 511];
+        $if ((entry & 1) == 0) { $ret false; }
+        $if (level == 0 || (level == 1 && (entry & 0x80) != 0)) {
+            $var: uint64 inside <- (1 as uint64 <&s shift) - 1;
+            found_entry <- entry;
+            found_physical <- (entry & 0x000FFFFFFFFFF000 & ~inside) | (address & inside);
+            $ret true;
+        }
+        table <- entry & 0x000FFFFFFFFFF000;
+        level -= 1;
+    }
+    $ret false;
+}
+$fn: range_is(*Handover h, uint64 n, uint64 base, uint64 length, uint32 kind) -> bool {
+    $var: *MemoryRange r <- &(h.memory_ranges as *MemoryRange)[n];
+    $ret r.base == base && r.length == length && r.kind == kind;
+}
+$fn: record_checks(*Handover h) -> int64 {
+    $if (!handover_check(h) || h.magic != HANDOVER_MAGIC || h.version != 1 || h.size as uint64 != $sizeof(Handover) as uint64) { $ret 3; }
+    $if (h.kernel_virtual != IMAGE_BASE || h.kernel_length != 0x5000 || h.release_counter != 7 || h.verification != 1 || h.acpi_root != 0xE0000) { $ret 4; }
+    # what the loader does not supply is zero although the memory was not
+    $if (h.files_base != 0 || h.files_length != 0 || h.command_base != 0 || h.command_length != 0 || h.screen_base != 0 || h.screen_width != 0 || h.screen_height != 0 || h.screen_pitch != 0 || h.screen_format != 0 || h.serial_port != 0x3F8 || h.device_tree != 0) { $ret 5; }
+    $var: Arr[uint8:32] digest;
+    digest_of(&kernel[0] as ptr, IMAGE_LENGTH, false, &digest[0] as ptr);
+    $if (!same_bytes_of(&h.signer[0], &key[0], 32) || !same_bytes_of(&h.kernel_digest[0], &digest[0], 32)) { $ret 6; }
+    $if (h.entropy_present != 1 || h.entropy[0] != 9 || h.entropy[31] != 102) { $ret 7; }
+    # the firmware map, sorted, with the kernel cut out of the memory the loader asked for; the empty descriptor is gone
+    $var: uint64 start <- &arena[0] as uint64;
+    $var: uint64 before <- h.kernel_physical - start;
+    $if (h.memory_count != 8 || before == 0) { $ret 8; }
+    $if (!range_is(h, 0, 0, 0xA0000, RANGE_FREE) || !range_is(h, 1, 0x100000, 0x10000, RANGE_RECLAIMABLE)) { $ret 9; }
+    $if (!range_is(h, 2, start, before, RANGE_LOADER) || !range_is(h, 3, h.kernel_physical, 0x5000, RANGE_KERNEL)) { $ret 10; }
+    $if (!range_is(h, 4, h.kernel_physical + 0x5000, ARENA_PAGES * 4096 - before - 0x5000, RANGE_LOADER)) { $ret 11; }
+    $if (!range_is(h, 5, 0x40000000, 0x8000, RANGE_RECLAIMABLE) || !range_is(h, 6, 0xE0000000, 0x10000, RANGE_FIRMWARE) || !range_is(h, 7, 0xF0000000, 0x1000, RANGE_DEVICE)) { $ret 12; }
+    $ret 0;
+}
+$fn: kernel_checks(*Handover h) -> int64 {
+    $var: *uint8 loaded_at <- h.kernel_physical as *uint8;
+    $var: uint64 i <- 0;
+    $while (i < 0x5000) {
+        $var: uint8 want <- 0;
+        $if (i < 64) { want <- kernel[512 + i]; }
+        $if (i >= 0x1000 && i < 0x1040) { want <- kernel[576 + i - 0x1000]; }
+        $if (i >= 0x2000 && i < 0x2040) { want <- kernel[640 + i - 0x2000]; }
+        $if (loaded_at[i] != want) { $ret 20; }
+        i += 1;
+    }
+    $var: uint64 root <- fake.jump_table;
+    $var: uint64 no_execute <- 0x8000000000000000;
+    # code: present, not writable, runs
+    $if (!translate(root, IMAGE_BASE + 16) || found_physical != h.kernel_physical + 16 || (found_entry & 2) != 0 || (found_entry & no_execute) != 0) { $ret 21; }
+    # constants: neither written nor run
+    $if (!translate(root, IMAGE_BASE + 0x1000) || found_physical != h.kernel_physical + 0x1000 || (found_entry & 2) != 0 || (found_entry & no_execute) == 0) { $ret 22; }
+    # data to its last page: written, not run
+    $if (!translate(root, IMAGE_BASE + 0x4FFF) || found_physical != h.kernel_physical + 0x4FFF || (found_entry & 2) == 0 || (found_entry & no_execute) == 0) { $ret 23; }
+    $if (translate(root, IMAGE_BASE + 0x5000) || translate(root, IMAGE_BASE - 4096)) { $ret 24; }
+    # the first four GiB one to one, nothing above
+    $if (!translate(root, fake.jump_record) || found_physical != fake.jump_record || !translate(root, 0xFFFFFFF8) || found_physical != 0xFFFFFFF8) { $ret 25; }
+    $if (translate(root, 0x100000000)) { $ret 26; }
+    $ret 0;
+}
+$fn: good_boot() -> int64 {
+    fresh();
+    boot();
+    $if (status != EFI_GOOD || fake.jumps != 1 || fake.left != 1 || fake.exit_calls != 1 || fake.calls_after_leaving != 0 || fake.open_files != 0) { $ret 1; }
+    $if (fake.jump_entry != IMAGE_BASE + 16 || fake.stored != 7 || fake.stores != 1 || fake.store_attributes != 3) { $ret 2; }
+    $var: *Handover h <- fake.jump_record as *Handover;
+    $var: int64 r <- record_checks(h);
+    $if (r == 0) { r <- kernel_checks(h); }
+    $if (r != 0) { $ret r; }
+    $if (!shown("vetra boot loader\x0D\x0A") || !shown("platform secure boot: off") || !shown("kernel signature verified") || !shown("leaving the firmware") || shown("refused")) { $ret 27; }
+    $ret 0;
+}
+# nothing was started, the firmware was not left, the name of the failure is on the screen
+$fn: refused(ptr name) -> bool {
+    $ret status != EFI_GOOD && fake.jumps == 0 && fake.left == 0 && fake.stores == 0 && shown("boot refused: ") && shown(name);
+}
+$fn: refusals() -> int64 {
+    fresh(); kernel[600] <- kernel[600] ^ 1; boot();
+    $if (!refused("ERR_SEAL_MANIFEST_MISMATCH") || status != EFI_SECURITY_VIOLATION) { $ret 30; }
+    fresh(); container[70] <- container[70] ^ 1; boot();
+    $if (!refused("ERR_SEAL_SIGNATURE_INVALID")) { $ret 31; }
+    fresh(); key[0] <- key[0] ^ 1; boot();
+    $if (!refused("ERR_SEAL_UNTRUSTED_SIGNER")) { $ret 32; }
+    # the loader as it is in the repository carries no key and refuses everything
+    fresh(); plan.trusted_key <- &loader_trusted_key[0]; boot();
+    $if (!refused("ERR_SEAL_UNTRUSTED_SIGNER")) { $ret 33; }
+    fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 8; boot();
+    $if (!refused("ERR_SEAL_ROLLBACK")) { $ret 34; }
+    fresh(); fake.counter_status <- EFI_GOOD; fake.counter_size <- 4; boot();
+    $if (!refused("ERR_SEAL_ROLLBACK")) { $ret 35; }
+    fresh(); fake.counter_status <- EFI_GOOD; fake.counter_size <- 16; boot();
+    $if (!refused("ERR_SEAL_ROLLBACK")) { $ret 36; }
+    fresh(); fake.container_length <- 0; boot();
+    $if (!refused("ERR_SEAL_CONTAINER_INVALID") || status != EFI_SECURITY_VIOLATION) { $ret 37; }
+    fresh(); fake.container_length <- container_length - 1; boot();
+    $if (!refused("ERR_SEAL_CONTAINER_INVALID")) { $ret 38; }
+    fresh(); fake.kernel_length <- 0; boot();
+    $if (!refused("ERR_LOADER_NO_KERNEL")) { $ret 39; }
+    fresh(); fake.kernel_length <- IMAGE_LENGTH - 1; boot();
+    $if (!refused("ERR_SEAL_MANIFEST_MISMATCH")) { $ret 40; }
+    # properly signed, and still not a kernel
+    fresh(); kernel[0] <- 0; sign(); boot();
+    $if (!refused("ERR_IMAGE_NOT_A_KERNEL") || !shown("kernel signature verified")) { $ret 41; }
+    fresh(); put(&kernel[0], 24, 8, 0); sign(); boot();
+    $if (!refused("ERR_IMAGE_BAD_ENTRY")) { $ret 42; }
+    fresh(); plan.jump <- fake_jump; fake.exit_failures <- 2; boot();
+    $if (status == EFI_GOOD || fake.jumps != 0 || fake.left != 0 || fake.exit_calls != 2 || !shown("ERR_LOADER_CANNOT_LEAVE")) { $ret 43; }
+    # every allocation refused in turn, every read failing in turn
+    $var: uint64 n <- 0;
+    $while (n < 7) {
+        fresh(); fake.allocations_allowed <- n; boot();
+        $if (status == EFI_GOOD || fake.jumps != 0 || fake.left != 0 || !shown("boot refused: ")) { $ret 44; }
+        n += 1;
+    }
+    fresh(); fake.allocations_allowed <- 7; boot();
+    $if (status != EFI_GOOD || fake.jumps != 1) { $ret 45; }
+    fresh(); boot();
+    $var: uint64 reads <- fake.reads;
+    n <- 1;
+    $while (n <= reads) {
+        fresh(); fake.read_failure_at <- n; boot();
+        $if (status == EFI_GOOD || fake.jumps != 0 || fake.open_files != 0) { $ret 46; }
+        n += 1;
+    }
+    $if (reads < 8) { $ret 47; }
+    $ret 0;
+}
+$fn: allowed() -> int64 {
+    # the map changed once between asking and leaving
+    fresh(); fake.exit_failures <- 1; boot();
+    $if (status != EFI_GOOD || fake.jumps != 1 || fake.exit_calls != 2) { $ret 50; }
+    fresh(); fake.random_present <- false; boot();
+    $if (status != EFI_GOOD || fake.jumps != 1 || !shown("no entropy from the firmware") || (fake.jump_record as *Handover).entropy_present != 0 || (fake.jump_record as *Handover).entropy[5] != 0) { $ret 51; }
+    fresh(); fake.counter_status <- EFI_UNSUPPORTED; boot();
+    $if (status != EFI_GOOD || fake.jumps != 1 || fake.stores != 0 || !shown("rollback: no storage, not checked")) { $ret 52; }
+    fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 7; fake.secure_state <- 1; boot();
+    $if (status != EFI_GOOD || fake.jumps != 1 || fake.stores != 0 || !shown("platform secure boot: on")) { $ret 53; }
+    fresh(); fake.counter_status <- EFI_GOOD; fake.counter <- 3; fake.secure_state <- 2; boot();
+    $if (status != EFI_GOOD || fake.stored != 7 || !shown("platform secure boot: unknown")) { $ret 54; }
+    $ret 0;
+}
+# the places of the record and of the firmware structures, as both sides count on them
+$fn: places() -> int64 {
+    $if ($sizeof(Handover) != 248 || $sizeof(MemoryRange) != 24 ||offsetof(Handover, memory_ranges) != 16 || offsetof(Handover, kernel_physical) != 32 || offsetof(Handover, files_base) != 56) { $ret 60; }
+    $if (offsetof(Handover, screen_base) != 88 || offsetof(Handover, serial_port) != 112 || offsetof(Handover, entropy_present) != 136 || offsetof(Handover, release_counter) != 144 || offsetof(Handover, entropy) != 152 || offsetof(Handover, kernel_digest) != 216) { $ret 61; }
+    $if (offsetof(SystemTable, console_out) != 64 || offsetof(SystemTable, runtime) != 88 || offsetof(SystemTable, boot) != 96 || offsetof(SystemTable, configuration) != 112) { $ret 62; }
+    $if (offsetof(BootServices, allocate_pages) != 40 || offsetof(BootServices, memory_map) != 56 || offsetof(BootServices, handle_protocol) != 152 || offsetof(BootServices, exit_boot_services) != 232 || offsetof(BootServices, locate_protocol) != 320) { $ret 63; }
+    $if (offsetof(RuntimeServices, get_variable) != 72 || offsetof(RuntimeServices, set_variable) != 88 || offsetof(TextOutput, output_string) != 8) { $ret 64; }
+    $if (offsetof(LoadedImage, device) != 24 || offsetof(FileSystem, open_volume) != 8 || offsetof(RandomSource, random) != 8) { $ret 65; }
+    $if (offsetof(File, open) != 8 || offsetof(File, close) != 16 || offsetof(File, read) != 32 || offsetof(File, get_position) != 48 || offsetof(File, set_position) != 56) { $ret 66; }
+    $if (offsetof(MemoryDescriptor, physical) != 8 || offsetof(MemoryDescriptor, pages) != 24 || $sizeof(ConfigurationTable) != 24) { $ret 67; }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    signer_published(&signer);
+    $var: int64 r <- places();
+    $if (r == 0) { r <- good_boot(); }
+    $if (r == 0) { r <- refusals(); }
+    $if (r == 0) { r <- allowed(); }
+    $ret r as int32;
+}
