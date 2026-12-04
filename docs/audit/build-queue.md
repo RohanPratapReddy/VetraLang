@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
-| mvc | `mvc`: gaps found by the engines pass | `docs/audit/minimal-systems-compiler.md` | `vdk/tools/vetrac/mvc` |
+| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -19,15 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (seventh pass 3dc0de15f: program source and integer `/` done; the 66 ownership errors and the providers copy item are fixed) |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (`container/byte` and integer `/` done, a7723c6a3) |
-| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (integer `/` done, 5f1030c5a) |
-| 6 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (seventh pass 8447ce499; VF-46 with `mvc`) |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (sixth pass 5034cba4d); `vcmd` unit tests wait for the owner; `tool_support/host_io.vtra:429` integer `/` (development tools) |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (integer `/` done, `lint --fix`, `test --doc` in the tools; d739d4dc8) |
-| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (layer extraction built, 9060591cd); whiteouts open; `enclave` facade checks wait for the owner |
-| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`.zip` and Debian forms built, 79b59380f); `.rpm`, `.pkg`, `.msi` open |
-| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 6: seven packages rewritten; `pipe`, `re` need replacement backends) |
+| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (`container/byte` and integer `/` done, a7723c6a3) |
+| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (integer `/` done, 5f1030c5a) |
+| 5 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (seventh pass 8447ce499; VF-46 with `mvc`) |
+| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (sixth pass 5034cba4d); `vcmd` unit tests wait for the owner; `tool_support/host_io.vtra:429` integer `/` (development tools) |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (integer `/` done, `lint --fix`, `test --doc` in the tools; d739d4dc8) |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (layer extraction built, 9060591cd); whiteouts open; `enclave` facade checks wait for the owner |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`.zip` and Debian forms built, 79b59380f); `.rpm`, `.pkg`, `.msi` open |
+| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 6: seven packages rewritten; `pipe`, `re` need replacement backends) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -350,6 +349,7 @@ VF-46 and the device tree bound are fixed (191e4a654); the pass sees nothing els
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- Precedence of `as`: `compl` applies it before unary operators, the conventions table (level marked proposed, R2-A4-05) and `mvc` after, so `~x as uint64` can differ silently. Recommended: first refuse a unary operator before `as` without parentheses, migrate the tree, then adopt the table.
 - Integer `/`, stage two: after the compiler's stage one (c88184eeb), `vlib`, engines, lookups, translational, `mvc` sources, `vcmd`, development tools, runtime programs and `others/virt` still need migrating (`compl --lib --check --integer-slash` lists places) before `/` can give a float.
 - `mvc`: the user profile accepts `-T` (the profile table refuses it; the removed first user program used it) and a user program can import port and interrupt instructions. Recommended: allow `-T` and say so in the table; refuse port and interrupt instructions in the user profile.
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do. The owner described booting on 2026-12-04 (reset vector, firmware, bootloader, kernel, userspace); a design page for that chain, with recommendations and the role of `__boot__`, is with the running `mvc` pass.
