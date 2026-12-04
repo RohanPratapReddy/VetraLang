@@ -254,6 +254,20 @@ All engines compile with `compl`; `mvc` support is no longer required of them. T
 
 [library-plan.md](library-plan.md): phases A and B now (system libraries; the compiler pass has the exit hook). Before phase C the compiler pass makes the kernels and `vmem` minimal under a kernel profile of `compl`; the earlier same day request to build them with `mvc` is withdrawn. Found by the `mvc` pass before stopping: `compl` writes only finished programs (or a VBF container), so `compl` and `mvc` objects cannot be linked at build time.
 
+### Owner: python style front end and compiler feature switches (2026-12-04)
+
+Owner: a thin wrapper in the compiler so code can be written in a Python style (verbose, indentation, colons, Python conventions, including non type safe use as in Python); switches in the compiler and the command line to enable and disable this and all other features (exceptions, higher order containers, OOP and classes and so on).
+
+| Order | Work | Pass |
+| :--- | :--- | :--- |
+| 1 | exit hook (library plan B) | compiler |
+| 2 | feature switches in `compl`; the kernel profile is a preset of them | compiler |
+| 3 | design page, then python style syntax with static types and inference | compiler |
+| 4 | dynamic, python like values | compiler |
+| 5 | command line options for the switches | command line, after 2 |
+
+Defaults chosen by the coordinating session: the python switches are off by default and refused under the kernel profile; borrow checking and memory safety cannot be switched off.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
