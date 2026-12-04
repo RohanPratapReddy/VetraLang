@@ -1,0 +1,410 @@
+$lang: 6;
+# binary_reader.vtra : the binary form of a property list (version 00), read in place from the caller's bytes. Nothing
+# is allocated and every position is checked against the object area. Values: dictionary, array, string (plain ASCII
+# or UTF-16), integer (signed, up to 8 bytes), real, boolean, date, data. The null object, sets, unique identifiers
+# and 16 byte integers are refused. Objects may be shared: a caller that walks a tree should run plist_binary_check
+# first, which refuses cycles and nesting past 64, and should bound its own output, since a shared value can be
+# reached many times. No binary writer.
+#   plist_binary_open(data, &mut PlistBinary b) -> int64                      the header and the trailer
+#   plist_binary_value(data, b, object, &mut PlistValue v) -> int64           one object; b.top is the root
+#   plist_binary_item(data, b, array, index, &mut uint64 object) -> bool
+#   plist_binary_key(data, b, dictionary, index, &mut uint64 object) -> bool   plist_binary_member the same, for the value
+#   plist_binary_lookup(data, b, dictionary, key, &mut uint64 object) -> bool  false when the key is absent or repeated
+#   plist_binary_text(data, v, &mut [uint8] out, &mut uint64 length) -> bool   a string as UTF-8
+#   plist_binary_bytes(data, v, &mut [uint8] out, &mut uint64 length) -> bool  a data value
+#   plist_binary_check(data, b, &mut [uint8] marks) -> int64                  everything reachable from the root; marks needs one byte an object
+# Status XML_OK, ERR_PLIST_BINARY (the bytes are not such a list, or a value this reader refuses) or
+# ERR_XML_HTML_SIZE_LIMIT (marks is too small). A date is given in v.real as seconds since 1970, universal time.
+
+$import: ../xml_html/common;
+$import: ./reader;
+
+$const: int64 ERR_PLIST_BINARY <- 8655;
+$const: uint64 PLIST_BINARY_DEPTH <- 64;
+
+$struct: PlistBinary {
+    uint64 length;
+    uint64 objects;
+    uint64 top;
+    uint64 table;
+    uint64 offset_size;
+    uint64 ref_size;
+}
+
+# kind is a PLIST_ word of reader; at and count describe the payload: bytes of data or of a plain string, 16 bit units
+# of a wide string, elements of an array, pairs of a dictionary
+$struct: PlistValue {
+    uint64 kind;
+    uint64 at;
+    uint64 count;
+    int64 integer;
+    float64 real;
+    bool truth;
+    bool wide;
+}
+
+# size bytes at at, most significant first; the caller has checked the range and size is at most 8
+$fn: _plb_number(data: &[uint8], at: uint64, size: uint64) -> uint64 {
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < size) {
+        v <- (v <&s 8) | (data[at + i] as uint64);
+        i += 1;
+    }
+    $ret v;
+}
+
+$fn: _plb_signed(bits: uint64) -> int64 {
+    $var: uint64 held <- bits;
+    $var: &int64 view <- (&held) as &int64;
+    $ret *view;
+}
+
+$fn: _plb_float64(bits: uint64) -> float64 {
+    $var: uint64 held <- bits;
+    $var: &float64 view <- (&held) as &float64;
+    $ret *view;
+}
+
+$fn: _plb_float32(bits: uint64) -> float64 {
+    $var: uint32 held <- bits as uint32;
+    $var: &float32 view <- (&held) as &float32;
+    $var: float32 f <- *view;
+    $ret f as float64;
+}
+
+$pub $fn: plist_binary_open(data: &[uint8], b: &mut PlistBinary) -> int64 {
+    b.length <- 0;
+    b.objects <- 0;
+    b.top <- 0;
+    b.table <- 0;
+    b.offset_size <- 0;
+    b.ref_size <- 0;
+    $if (data.len() < 42) { $ret ERR_PLIST_BINARY; }
+    $var: str magic <- "bplist00";
+    $var: uint64 i <- 0;
+    $while (i < 8) {
+        $if (data[i] != magic[i]) { $ret ERR_PLIST_BINARY; }
+        i += 1;
+    }
+    $var: uint64 trailer <- data.len() - 32;
+    $var: uint64 offset_size <- data[trailer + 6] as uint64;
+    $var: uint64 ref_size <- data[trailer + 7] as uint64;
+    $var: uint64 objects <- _plb_number(data, trailer + 8, 8);
+    $var: uint64 top <- _plb_number(data, trailer + 16, 8);
+    $var: uint64 table <- _plb_number(data, trailer + 24, 8);
+    $if (offset_size < 1 || offset_size > 8 || ref_size < 1 || ref_size > 8) { $ret ERR_PLIST_BINARY; }
+    $if (table < 9 || table >= trailer) { $ret ERR_PLIST_BINARY; }
+    # the offset table fills the space up to the trailer exactly
+    $if ((trailer - table) % offset_size != 0 || objects != (trailer - table) // offset_size) { $ret ERR_PLIST_BINARY; }
+    $if (top >= objects) { $ret ERR_PLIST_BINARY; }
+    b.length <- data.len();
+    b.objects <- objects;
+    b.top <- top;
+    b.table <- table;
+    b.offset_size <- offset_size;
+    b.ref_size <- ref_size;
+    $ret XML_OK;
+}
+
+$fn: _plb_clear(v: &mut PlistValue) {
+    v.kind <- PLIST_NONE;
+    v.at <- 0;
+    v.count <- 0;
+    v.integer <- 0;
+    v.real <- 0.0;
+    v.truth <- false;
+    v.wide <- false;
+    $ret;
+}
+
+$pub $fn: plist_binary_value(data: &[uint8], b: &PlistBinary, object: uint64, v: &mut PlistValue) -> int64 {
+    _plb_clear(v);
+    $if (b.length != data.len() || object >= b.objects) { $ret ERR_PLIST_BINARY; }
+    $var: uint64 off <- _plb_number(data, b.table + object * b.offset_size, b.offset_size);
+    $var: uint64 end <- b.table;
+    $if (off < 8 || off >= end) { $ret ERR_PLIST_BINARY; }
+    $var: uint64 marker <- data[off] as uint64;
+    $var: uint64 high <- marker // 16;
+    $var: uint64 low <- marker % 16;
+    $var: uint64 p <- off + 1;
+    $if (marker == 8 || marker == 9) {
+        v.kind <- PLIST_BOOLEAN;
+        v.truth <- marker == 9;
+        $ret XML_OK;
+    }
+    $if (high == 1) {
+        $if (low > 3) { $ret ERR_PLIST_BINARY; }
+        $var: uint64 width <- (1 as uint64) <&s low;
+        $if (width > end - p) { $ret ERR_PLIST_BINARY; }
+        v.kind <- PLIST_INTEGER;
+        v.integer <- _plb_signed(_plb_number(data, p, width));
+        $ret XML_OK;
+    }
+    $if (high == 2) {
+        $if (marker == 0x22 && 4 <= end - p) { v.real <- _plb_float32(_plb_number(data, p, 4)); }
+        $elif (marker == 0x23 && 8 <= end - p) { v.real <- _plb_float64(_plb_number(data, p, 8)); }
+        $else { $ret ERR_PLIST_BINARY; }
+        v.kind <- PLIST_REAL;
+        $ret XML_OK;
+    }
+    $if (high == 3) {
+        $if (marker != 0x33 || 8 > end - p) { $ret ERR_PLIST_BINARY; }
+        v.kind <- PLIST_DATE;
+        # stored as seconds from the start of 2001
+        v.real <- _plb_float64(_plb_number(data, p, 8)) + 978307200.0;
+        $ret XML_OK;
+    }
+    $var: uint64 kind <- PLIST_NONE;
+    $var: uint64 unit <- 1;
+    $if (high == 4) { kind <- PLIST_DATA; }
+    $elif (high == 5) { kind <- PLIST_STRING; }
+    $elif (high == 6) { kind <- PLIST_STRING; unit <- 2; }
+    $elif (high == 10) { kind <- PLIST_ARRAY; unit <- b.ref_size; }
+    $elif (high == 13) { kind <- PLIST_DICTIONARY; unit <- 2 * b.ref_size; }
+    $else { $ret ERR_PLIST_BINARY; }
+    $var: uint64 count <- low;
+    $if (low == 15) {
+        # the count follows as an integer object
+        $if (p >= end) { $ret ERR_PLIST_BINARY; }
+        $var: uint64 m <- data[p] as uint64;
+        $if (m // 16 != 1 || m % 16 > 3) { $ret ERR_PLIST_BINARY; }
+        $var: uint64 width <- (1 as uint64) <&s (m % 16);
+        p += 1;
+        $if (width > end - p) { $ret ERR_PLIST_BINARY; }
+        count <- _plb_number(data, p, width);
+        p += width;
+    }
+    $if (count > (end - p) // unit) { $ret ERR_PLIST_BINARY; }
+    v.kind <- kind;
+    v.at <- p;
+    v.count <- count;
+    v.wide <- high == 6;
+    $ret XML_OK;
+}
+
+# the object number in reference slot slot of a container whose slots are known to lie inside the object area
+$fn: _plb_reference(data: &[uint8], b: &PlistBinary, v: &PlistValue, slot: uint64, object: &mut uint64) -> bool {
+    $var: uint64 n <- _plb_number(data, v.at + slot * b.ref_size, b.ref_size);
+    $if (n >= b.objects) { $ret false; }
+    *object <- n;
+    $ret true;
+}
+
+$pub $fn: plist_binary_item(data: &[uint8], b: &PlistBinary, array: uint64, index: uint64, object: &mut uint64) -> bool {
+    *object <- 0;
+    $var: PlistValue v;
+    $if (plist_binary_value(data, b, array, &mut v) != XML_OK || v.kind != PLIST_ARRAY || index >= v.count) { $ret false; }
+    $ret _plb_reference(data, b, &v, index, object);
+}
+
+$pub $fn: plist_binary_key(data: &[uint8], b: &PlistBinary, dictionary: uint64, index: uint64, object: &mut uint64) -> bool {
+    *object <- 0;
+    $var: PlistValue v;
+    $if (plist_binary_value(data, b, dictionary, &mut v) != XML_OK || v.kind != PLIST_DICTIONARY || index >= v.count) { $ret false; }
+    $ret _plb_reference(data, b, &v, index, object);
+}
+
+$pub $fn: plist_binary_member(data: &[uint8], b: &PlistBinary, dictionary: uint64, index: uint64, object: &mut uint64) -> bool {
+    *object <- 0;
+    $var: PlistValue v;
+    $if (plist_binary_value(data, b, dictionary, &mut v) != XML_OK || v.kind != PLIST_DICTIONARY || index >= v.count) { $ret false; }
+    $ret _plb_reference(data, b, &v, v.count + index, object);
+}
+
+# The UTF-8 bytes of the character of a string value that starts at unit *at, which moves past it. Returns the number
+# of bytes in into[0..4], or 0 for a byte above 127 in a plain string and for a surrogate without its partner.
+$fn: _plb_character(data: &[uint8], v: &PlistValue, at: &mut uint64, into: &mut [uint8]) -> uint64 {
+    $var: uint64 i <- *at;
+    $if (!v.wide) {
+        $var: uint8 c <- data[v.at + i];
+        $if (c > 127) { $ret 0; }
+        into[0] <- c;
+        *at <- i + 1;
+        $ret 1;
+    }
+    $var: uint64 code <- _plb_number(data, v.at + 2 * i, 2);
+    i += 1;
+    $if (code >= 0xDC00 && code <= 0xDFFF) { $ret 0; }
+    $if (code >= 0xD800 && code <= 0xDBFF) {
+        $if (i >= v.count) { $ret 0; }
+        $var: uint64 second <- _plb_number(data, v.at + 2 * i, 2);
+        $if (second < 0xDC00 || second > 0xDFFF) { $ret 0; }
+        code <- 0x10000 + (code - 0xD800) * 1024 + (second - 0xDC00);
+        i += 1;
+    }
+    *at <- i;
+    $if (code < 128) { into[0] <- code as uint8; $ret 1; }
+    $if (code < 2048) {
+        into[0] <- (192 + code // 64) as uint8;
+        into[1] <- (128 + code % 64) as uint8;
+        $ret 2;
+    }
+    $if (code < 65536) {
+        into[0] <- (224 + code // 4096) as uint8;
+        into[1] <- (128 + (code // 64) % 64) as uint8;
+        into[2] <- (128 + code % 64) as uint8;
+        $ret 3;
+    }
+    into[0] <- (240 + code // 262144) as uint8;
+    into[1] <- (128 + (code // 4096) % 64) as uint8;
+    into[2] <- (128 + (code // 64) % 64) as uint8;
+    into[3] <- (128 + code % 64) as uint8;
+    $ret 4;
+}
+
+# bytes a unit of a string value
+$fn: _plb_width(v: &PlistValue) -> uint64 {
+    $if (v.wide) { $ret 2; }
+    $ret 1;
+}
+
+$pub $fn: plist_binary_text(data: &[uint8], v: &PlistValue, out: &mut [uint8], length: &mut uint64) -> bool {
+    *length <- 0;
+    $if (v.kind != PLIST_STRING || v.at > data.len() || v.count > (data.len() - v.at) // _plb_width(v)) { $ret false; }
+    $var: Arr[uint8:4] one;
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $while (at < v.count) {
+        $var: uint64 k <- _plb_character(data, v, &mut at, &mut one[0:4]);
+        $if (k == 0 || k > out.len() - n) { $ret false; }
+        $var: uint64 i <- 0;
+        $while (i < k) { out[n + i] <- one[i]; i += 1; }
+        n += k;
+    }
+    *length <- n;
+    $ret true;
+}
+
+$pub $fn: plist_binary_bytes(data: &[uint8], v: &PlistValue, out: &mut [uint8], length: &mut uint64) -> bool {
+    *length <- 0;
+    $if (v.kind != PLIST_DATA || v.at > data.len() || v.count > data.len() - v.at || v.count > out.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < v.count) { out[i] <- data[v.at + i]; i += 1; }
+    *length <- v.count;
+    $ret true;
+}
+
+# whether a string value, as UTF-8, is exactly text; a null text (the second argument false) only checks the string
+$fn: _plb_text_matches(data: &[uint8], v: &PlistValue, text: &[uint8], compare: bool) -> bool {
+    $var: Arr[uint8:4] one;
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $while (at < v.count) {
+        $var: uint64 k <- _plb_character(data, v, &mut at, &mut one[0:4]);
+        $if (k == 0) { $ret false; }
+        $if (compare) {
+            $if (k > text.len() - n) { $ret false; }
+            $var: uint64 i <- 0;
+            $while (i < k) {
+                $if (one[i] != text[n + i]) { $ret false; }
+                i += 1;
+            }
+            n += k;
+        }
+    }
+    $ret !compare || n == text.len();
+}
+
+$pub $fn: plist_binary_lookup(data: &[uint8], b: &PlistBinary, dictionary: uint64, key: &[uint8], object: &mut uint64) -> bool {
+    *object <- 0;
+    $var: PlistValue v;
+    $if (plist_binary_value(data, b, dictionary, &mut v) != XML_OK || v.kind != PLIST_DICTIONARY) { $ret false; }
+    $var: PlistValue name;
+    $var: uint64 found <- 0;
+    $var: bool seen <- false;
+    $var: uint64 i <- 0;
+    $while (i < v.count) {
+        $var: uint64 k <- 0;
+        $if (!_plb_reference(data, b, &v, i, &mut k)) { $ret false; }
+        $if (plist_binary_value(data, b, k, &mut name) != XML_OK || name.kind != PLIST_STRING) { $ret false; }
+        $if (_plb_text_matches(data, &name, key, true)) {
+            $if (seen || !_plb_reference(data, b, &v, v.count + i, &mut found)) { $ret false; }
+            seen <- true;
+        }
+        i += 1;
+    }
+    $if (!seen) { $ret false; }
+    *object <- found;
+    $ret true;
+}
+
+# A mark is 0 for an object not yet seen, 255 for a container being walked, else the number of levels at and below it.
+$pub $fn: plist_binary_check(data: &[uint8], b: &PlistBinary, marks: &mut [uint8]) -> int64 {
+    $if (b.length != data.len() || b.objects == 0) { $ret ERR_PLIST_BINARY; }
+    $if (marks.len() < b.objects) { $ret ERR_XML_HTML_SIZE_LIMIT; }
+    $var: uint64 i <- 0;
+    $while (i < b.objects) { marks[i] <- 0; i += 1; }
+    $var: Arr[uint64:64] open;
+    $var: Arr[uint64:64] slot;
+    $var: Arr[uint64:64] height;
+    $var: uint64 depth <- 0;
+    # payload bytes walked: objects that do not overlap cannot hold more than the whole list
+    $var: uint64 budget <- data.len();
+    $var: uint64 next <- b.top;
+    $var: bool wanted_key <- false;
+    $var: bool have <- true;
+    $var: PlistValue v;
+    $while (have || depth > 0) {
+        $if (have) {
+            have <- false;
+            $var: uint64 below <- 1;
+            $if (marks[next] == 255) { $ret ERR_PLIST_BINARY; }
+            $if (marks[next] != 0 && !wanted_key) {
+                below <- marks[next] as uint64;
+            } $else {
+                $if (plist_binary_value(data, b, next, &mut v) != XML_OK) { $ret ERR_PLIST_BINARY; }
+                $if (wanted_key && v.kind != PLIST_STRING) { $ret ERR_PLIST_BINARY; }
+                $if (marks[next] == 0) {
+                    $var: uint64 unit <- 0;
+                    $if (v.kind == PLIST_STRING) { unit <- _plb_width(&v); }
+                    $elif (v.kind == PLIST_DATA) { unit <- 1; }
+                    $elif (v.kind == PLIST_ARRAY) { unit <- b.ref_size; }
+                    $elif (v.kind == PLIST_DICTIONARY) { unit <- 2 * b.ref_size; }
+                    $if (v.count * unit > budget) { $ret ERR_PLIST_BINARY; }
+                    budget -= v.count * unit;
+                    $if (v.kind == PLIST_STRING && !_plb_text_matches(data, &v, "", false)) { $ret ERR_PLIST_BINARY; }
+                    $if (v.kind == PLIST_ARRAY || v.kind == PLIST_DICTIONARY) {
+                        $if (depth >= PLIST_BINARY_DEPTH) { $ret ERR_PLIST_BINARY; }
+                        marks[next] <- 255;
+                        open[depth] <- next;
+                        slot[depth] <- 0;
+                        height[depth] <- 1;
+                        depth += 1;
+                        $continue;
+                    }
+                    marks[next] <- 1;
+                } $else {
+                    below <- marks[next] as uint64;
+                }
+            }
+            # a finished value counts into the container that holds it
+            $if (depth > 0) {
+                $if (depth + below > PLIST_BINARY_DEPTH) { $ret ERR_PLIST_BINARY; }
+                $if (below + 1 > height[depth - 1]) { height[depth - 1] <- below + 1; }
+            }
+            $continue;
+        }
+        $var: uint64 current <- open[depth - 1];
+        $if (plist_binary_value(data, b, current, &mut v) != XML_OK) { $ret ERR_PLIST_BINARY; }
+        $var: uint64 slots <- v.count;
+        $if (v.kind == PLIST_DICTIONARY) { slots <- 2 * v.count; }
+        $if (slot[depth - 1] < slots) {
+            $if (!_plb_reference(data, b, &v, slot[depth - 1], &mut next)) { $ret ERR_PLIST_BINARY; }
+            wanted_key <- v.kind == PLIST_DICTIONARY && slot[depth - 1] < v.count;
+            slot[depth - 1] <- slot[depth - 1] + 1;
+            have <- true;
+        } $else {
+            $var: uint64 levels <- height[depth - 1];
+            marks[current] <- levels as uint8;
+            depth -= 1;
+            $if (depth > 0) {
+                $if (depth + levels > PLIST_BINARY_DEPTH) { $ret ERR_PLIST_BINARY; }
+                $if (levels + 1 > height[depth - 1]) { height[depth - 1] <- levels + 1; }
+            }
+        }
+    }
+    $ret XML_OK;
+}
+
+$export: $all;
