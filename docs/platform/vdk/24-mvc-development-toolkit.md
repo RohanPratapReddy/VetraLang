@@ -61,7 +61,7 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 
 | Item | Sub part | State | Where | Missing |
 | :--- | :--- | :--- | :--- | :--- |
-| Bootloader | hash and signature checks, executable and archive readers, hand over record and command line, filling from UEFI answers, UEFI layouts | tested against made up input; UEFI layouts unproven | `verify/`, `formats/`, `handover/`, `firmware/uefi_tables` | disk and partition layouts; ARM64 and RISC-V firmware interfaces |
+| Bootloader | hash and signature checks, executable and archive readers, hand over record and command line, filling from UEFI answers, UEFI layouts | tested against made up input; UEFI layouts unproven | `verify/`, `formats/`, `handover/`, `firmware/uefi_tables` | ARM64 and RISC-V firmware interfaces |
 | Bootloader | firmware tables: ACPI root pointer, table headers, root tables, interrupt controller and PCI configuration tables; flattened device tree | tested against tables built by the test, and damaged ones | `firmware/acpi_tables`, `device_tree` | other ACPI tables (fixed, timers, ARM64 and RISC-V entries), SMBIOS |
 | Kernels | descriptor tables, fault names, protection bits, page tables, control and model specific registers, processor identification | tested encodings; identification run on the host; privileged moves unproven | `arch/x86_64/` | vector and entry helpers, per processor data |
 | PIDs | numbers: choosing a free one, numbers held by groups | tested | `kernel/processes` | sessions, thread numbers |
@@ -90,7 +90,8 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | I/O | byte ring, descriptor table of open files | tested | `kernel/byte_ring`, `files` | readiness of many files, request queues, positions |
 | Index nodes | node types, attributes, links count; second extended index nodes | tested | `filesystem/nodes`, `second_extended` | reference counted node cache helpers |
 | File system | permission checks, names and paths, symbolic link splicing | tested | `filesystem/nodes`, `paths` | mount table helpers; the name space itself is the program's |
-| File system | block device record and block cache | tested | `filesystem/block` | partition tables, request queues |
+| File system | block device record and block cache | tested | `filesystem/block` | request queues |
+| File system | master boot record and GUID partition table reading with checksums | tested against bytes written by `sfdisk` and damaged copies | `filesystem/partitions` | following extended partitions; writing tables |
 | File system | second extended layouts and checks, hostile images; reads `mke2fs` images | tested | `filesystem/second_extended` | helpers for writing (bitmaps, new inodes and records) |
 | File system | user side: files, directories, renaming, saving | tested | mvc libraries `user/handle`, `directory` | metadata, links, permissions |
 | IPC | pipes | tested | `kernel/pipes`; mvc libraries `user/channel` | |
@@ -131,7 +132,7 @@ builds the facades for their profiles and targets.
 | `arch/arm64/`, `arch/riscv64/` (rest) | entry and exit code, per processor records, firmware interfaces of ARM64 | planned |
 | `kernel/byte_ring`, `pipes`, `files` | ring of bytes, pipe state, descriptor table | built (`input_and_output`) |
 | `kernel/processes`, `services/rules` | process rules; service rules | built (`processes_and_services`) |
-| `filesystem/` | block device and cache, index node types and permissions, paths, second extended layouts and checks | built (`filesystem_pieces`, `second_extended`) |
+| `filesystem/` | block device and cache, index node types and permissions, paths, second extended layouts and checks, partition tables | built (`filesystem_pieces`, `second_extended`, `partition_tables`) |
 | `communication/`, `network/` | local socket addresses and states; Ethernet, address resolution, IPv4, ICMP, UDP and TCP headers, checksums, neighbour table, route choice | built, every profile (`local_sockets`, `network_headers`) |
 | `hardware/transfer` | segment lists and descriptor ring order for devices | built (`input_and_output`) |
 | `drivers/` | driver matching, 16550 serial registers, PCI configuration space | built (`drivers_serial_and_pci`) |

@@ -1,0 +1,151 @@
+$lang: 6;
+# mvc toolkit, file system: reading partition tables from sectors a program has read: the old master boot record table and the GUID
+# partition table with its checksums. Layouts as the UEFI specification gives them (chapter on the GUID partition table). Nothing a disk
+# says is believed: ranges have to lie on the disk and checksums have to hold. Following extended partitions, choosing between the two
+# copies of a GUID table and writing tables are the program's. Plain logic for every profile.
+$import: ../core/bits;
+$import: ../core/span;
+
+$const: int64 PARTITION_NONE <- 0;
+$const: int64 PARTITION_FOUND <- 1;
+$const: int64 PARTITION_NOT_A_TABLE <- -2;
+$const: int64 PARTITION_DAMAGED <- -5;
+$const: int64 PARTITION_REFUSED <- -22;
+
+$const: uint64 RECORD_PROTECTIVE <- 0xEE;
+$const: uint64 GUID_TABLE_SIGNATURE <- 0x5452415020494645;
+$const: uint64 GUID_HEADER_LEAST <- 92;
+# more entries than any tool writes are refused
+$const: uint64 GUID_ENTRIES_MOST <- 4096;
+
+# the checksum of the tables (the common reflected polynomial 0xEDB88320). Start with PARTITION_CHECK_START, add bytes, finish
+$const: uint64 PARTITION_CHECK_START <- 0xFFFFFFFF;
+$fn: partition_check_byte(uint64 state, uint64 byte) -> uint64 {
+    $var: uint64 c <- state ^ (byte & 255);
+    $var: uint64 k <- 0;
+    $while (k < 8) {
+        $if ((c & 1) != 0) { c <- (c >&s 1) ^ 0xEDB88320; }
+        $else { c <- c >&s 1; }
+        k += 1;
+    }
+    $ret c;
+}
+# count bytes from offset on, the bytes from skip to skip + skipped taken as zero
+$fn: partition_check(&mut Span s, uint64 offset, uint64 count, uint64 skip, uint64 skipped) -> uint64 {
+    $var: uint64 state <- PARTITION_CHECK_START;
+    $if (!span_fits(&mut *s, offset, count)) { $ret 0; }
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 byte <- 0;
+        $if (i < skip || i - skip >= skipped) { byte <- span_little(&mut *s, offset + i, 1); }
+        state <- partition_check_byte(state, byte);
+        i += 1;
+    }
+    $ret state ^ 0xFFFFFFFF;
+}
+
+# ---- the master boot record ----------------------------------------------------------------------------------------------------------------
+$struct: RecordPartition {
+    bool active;
+    uint64 kind;
+    uint64 first;
+    uint64 sectors;
+}
+$fn: record_table_present(&mut Span s) -> bool { $ret s.length >= 512 && span_little(s, 510, 2) == 0xAA55; }
+# entry number 0 to 3 on a disk of disk sectors: PARTITION_FOUND, PARTITION_NONE for an unused one, PARTITION_DAMAGED for a status byte
+# that is none or a range outside the disk. A protective entry may claim more than the disk has
+$fn: record_partition(&mut Span s, uint64 number, uint64 disk, &mut RecordPartition p) -> int64 {
+    $if (number > 3) { $ret PARTITION_REFUSED; }
+    $if (!record_table_present(&mut *s)) { $ret PARTITION_NOT_A_TABLE; }
+    $var: uint64 at <- 446 + 16 * number;
+    $var: uint64 status <- span_little(&mut *s, at, 1);
+    p.active <- status == 0x80;
+    p.kind <- span_little(&mut *s, at + 4, 1);
+    p.first <- span_little(&mut *s, at + 8, 4);
+    p.sectors <- span_little(s, at + 12, 4);
+    $if (status != 0 && status != 0x80) { $ret PARTITION_DAMAGED; }
+    $if (p.kind == 0) { $ret PARTITION_NONE; }
+    $if (p.first == 0 || p.sectors == 0 || p.first >= disk) { $ret PARTITION_DAMAGED; }
+    $if (p.kind != RECORD_PROTECTIVE && p.sectors > disk - p.first) { $ret PARTITION_DAMAGED; }
+    $ret PARTITION_FOUND;
+}
+
+# ---- the GUID partition table ------------------------------------------------------------------------------------------------------------------
+$struct: GuidTable {
+    uint64 own_sector;
+    uint64 other_sector;
+    uint64 first_usable;
+    uint64 last_usable;
+    uint64 disk_low;
+    uint64 disk_high;
+    uint64 entries_sector;
+    uint64 entries;
+    uint64 entry_bytes;
+    uint64 entries_check;
+}
+$struct: GuidPartition {
+    uint64 kind_low;
+    uint64 kind_high;
+    uint64 own_low;
+    uint64 own_high;
+    uint64 first;
+    uint64 last;
+    uint64 attributes;
+    # where the 72 bytes of the name (36 units of UTF-16) lie in the entry bytes
+    uint64 name_offset;
+}
+# the bytes the entries of a table take
+$fn: guid_entries_length(&GuidTable t) -> uint64 { $ret t.entries * t.entry_bytes; }
+# the header in a span over the sector number expected, of sector bytes, on a disk of disk sectors
+$fn: guid_table_read(&mut Span s, uint64 expected, uint64 sector, uint64 disk, &mut GuidTable t) -> int64 {
+    $if (sector < 512 || sector > 65536 || !bits_power_of_two(sector) || disk < 6 || disk > 0xFFFFFFFFFFFFFFFF // sector || s.length < sector) { $ret PARTITION_REFUSED; }
+    $if (span_little(&mut *s, 0, 8) != GUID_TABLE_SIGNATURE || span_little(&mut *s, 8, 4) != 0x10000) { $ret PARTITION_NOT_A_TABLE; }
+    $var: uint64 header <- span_little(&mut *s, 12, 4);
+    $if (header < GUID_HEADER_LEAST || header > sector) { $ret PARTITION_DAMAGED; }
+    $var: uint64 wanted <- span_little(&mut *s, 16, 4);
+    $if (partition_check(&mut *s, 0, header, 16, 4) != wanted) { $ret PARTITION_DAMAGED; }
+    t.own_sector <- span_little(&mut *s, 24, 8);
+    t.other_sector <- span_little(&mut *s, 32, 8);
+    t.first_usable <- span_little(&mut *s, 40, 8);
+    t.last_usable <- span_little(&mut *s, 48, 8);
+    t.disk_low <- span_little(&mut *s, 56, 8);
+    t.disk_high <- span_little(&mut *s, 64, 8);
+    t.entries_sector <- span_little(&mut *s, 72, 8);
+    t.entries <- span_little(&mut *s, 80, 4);
+    t.entry_bytes <- span_little(&mut *s, 84, 4);
+    t.entries_check <- span_little(s, 88, 4);
+    $if (t.own_sector != expected || t.other_sector >= disk || t.first_usable > t.last_usable || t.last_usable >= disk) { $ret PARTITION_DAMAGED; }
+    $if (t.entry_bytes < 128 || t.entry_bytes > 4096 || !bits_power_of_two(t.entry_bytes) || t.entries == 0 || t.entries > GUID_ENTRIES_MOST) { $ret PARTITION_DAMAGED; }
+    # the entries lie on the disk, outside the part given to partitions and off the header
+    $var: uint64 taken <- (t.entries * t.entry_bytes + sector - 1) // sector;
+    $if (t.entries_sector < 2 || t.entries_sector >= disk || taken > disk - t.entries_sector) { $ret PARTITION_DAMAGED; }
+    $if (t.entries_sector <= t.last_usable && t.first_usable < t.entries_sector + taken) { $ret PARTITION_DAMAGED; }
+    $if (t.own_sector >= t.entries_sector && t.own_sector - t.entries_sector < taken) { $ret PARTITION_DAMAGED; }
+    $if (t.own_sector >= t.first_usable && t.own_sector <= t.last_usable) { $ret PARTITION_DAMAGED; }
+    $ret PARTITION_FOUND;
+}
+# whether the span over the entries holds them and their checksum
+$fn: guid_entries_good(&GuidTable t, &mut Span s) -> bool {
+    $var: uint64 length <- t.entries * t.entry_bytes;
+    $if (length > s.length) { $ret false; }
+    $ret partition_check(s, 0, length, 0, 0) == t.entries_check;
+}
+# entry number of a span whose entries are good: PARTITION_NONE for an unused one, PARTITION_DAMAGED for a range outside the usable part
+$fn: guid_partition(&GuidTable t, &mut Span s, uint64 number, &mut GuidPartition p) -> int64 {
+    $if (number >= t.entries) { $ret PARTITION_REFUSED; }
+    $var: uint64 at <- number * t.entry_bytes;
+    $if (!span_fits(&mut *s, at, t.entry_bytes)) { $ret PARTITION_REFUSED; }
+    p.kind_low <- span_little(&mut *s, at, 8);
+    p.kind_high <- span_little(&mut *s, at + 8, 8);
+    p.own_low <- span_little(&mut *s, at + 16, 8);
+    p.own_high <- span_little(&mut *s, at + 24, 8);
+    p.first <- span_little(&mut *s, at + 32, 8);
+    p.last <- span_little(&mut *s, at + 40, 8);
+    p.attributes <- span_little(s, at + 48, 8);
+    p.name_offset <- at + 56;
+    $if (p.kind_low == 0 && p.kind_high == 0) { $ret PARTITION_NONE; }
+    $if (p.first > p.last || p.first < t.first_usable || p.last > t.last_usable) { $ret PARTITION_DAMAGED; }
+    $ret PARTITION_FOUND;
+}
+# whether two ranges of sectors, ends included, share one
+$fn: partitions_share(uint64 first, uint64 last, uint64 other_first, uint64 other_last) -> bool { $ret first <= other_last && other_first <= last; }
