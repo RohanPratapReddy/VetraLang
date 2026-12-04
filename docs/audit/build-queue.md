@@ -9,8 +9,8 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
-| translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,16 +18,16 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 4 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
-| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 7 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 11 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 2 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
+| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 6 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 10 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 11 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -178,7 +178,7 @@ Built in `vetra/vdk/boot/` (the page, sections 9 and 14): verification, ELF read
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed. The hybrid ML-KEM exchange has a round trip test only (its parts match openssl); FROST has no RFC 9591 vector run.
 
-### X: translation (running; `translational-lowering.md`)
+### X: translation (`translational-lowering.md`)
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
 - Compiler: pool blob writer fault, foreign records, external imports, word form writer, recovery records for binary inputs.
@@ -208,7 +208,7 @@ Built in `vetra/vdk/boot/` (the page, sections 9 and 14): verification, ELF read
 - Error registry cannot be assembled: `E_BUDGET_EXCEEDED` and `E_SHRINK_BLOCKED` have two numbers each; three codes have two names; scan peaks near 3.7 GB; generated tables differ from conventions 8.16.
 - Pass of 2026-12-03 (VF-18 fixed, `$drop` repairs): first compile and commit `vre/distribution/artifacts.vtra` with the changed `archive.vtra`, `vpi.vtra` and its test (never compiled); rerun the 17 tests on the newer compiler; update `runtime-environment.md`; mark VF-18 fixed in `vulnerability-fixes.md`.
 
-### L: service libraries (resume list at the top of `services.vcf`)
+### L: service libraries (running; resume list at the top of `services.vcf`)
 - Passes of 2026-12-03 (c742824bc, a82fb72be, 77bf0b65d, 046ceb6c9, 9e7bc11d1 and the dialog fix after it): VF-15 fixed; XML path, property list reader, console and benchmark pieces; the `file`, `devtools`, `net` and `net/transport` facades compile. Waits on transport, hub and session models are now stepped functions (the old `$await` on a polled struct is gone). Tests under `tests/vdk/stdlib` and `tests/vulnerability/stdlib` pass in both profiles (uncommitted).
 - Pass of 2026-12-04: error kinds returned as statuses are `int64` (`ERR_DB_*`, `ERR_DF_*`, `ERR_NOSQL_*`, `ERR_ORM_*`, `ERR_SQL_BUILDER_*`); the `db` and `loom` facades compile; render contexts are made with `sql_ctx_new`. Commit 213db27c5 (system libraries) carried the two ORM error files half edited; repaired and compiled. New tests pass in both profiles (uncommitted).
 - Still refused: `backend/vpi`, first at `backend/service/server/di.vtra` (function fields compared with 0: optional factory and disposer need presence flags; the field `override` may also need a new name), with more refusals possibly behind it.
