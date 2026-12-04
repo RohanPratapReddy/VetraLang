@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
-| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
+| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (ninth pass 4a8c5d7c9: rows VF-49 to VF-53) |
-| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
-| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eighth pass 075d4e76f: workspace tables, lint levels); `vcmd` unit tests wait for the owner; from development tools (1a4f111b0): drop the lint name translation, root `$lints`, block manifests through `mf_tree`, `doc --format=html` |
-| 6 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (ninth resume 1a4f111b0: lint names, HTML documents, `$mk_verify`, block manifests) |
-| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
-| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
-| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
-| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
+| 3 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
+| 4 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eighth pass 075d4e76f: workspace tables, lint levels); `vcmd` unit tests wait for the owner; from development tools (1a4f111b0): drop the lint name translation, root `$lints`, block manifests through `mf_tree`, `doc --format=html` |
+| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (ninth resume 1a4f111b0: lint names, HTML documents, `$mk_verify`, block manifests) |
+| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
+| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
+| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
+| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
+| 10 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
