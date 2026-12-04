@@ -232,10 +232,10 @@ Must be absent:
 - VF-31: WASI random is not predictable by default; the deterministic mode is switched on explicitly (virtualization).
 - VF-13: a missing or replayed package index is refused by default, with an explicit opt out line in the trust file (development tools).
 - Engines: `gen_adv_math.py` may emit the row kernels in `vlib/_base/math` in the list free form beside the old form; the fixed capacities are accepted (engines and lookups, after structures and mathematics).
+- VF-38 (library part): `_base/container` hash tables take a per process seed from the operating system random source; order and timing may differ between runs (structures and mathematics).
 
 ## For the owner
 - `mvc`: restrict `--float=scalar` to the user profile? (recommended: yes)
-- VF-38: may `_base/container` hash tables take a per process seed from the operating system random source? (recommended: yes)
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
