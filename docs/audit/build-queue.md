@@ -9,7 +9,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
-| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
+| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 
 ## Queued, in order
@@ -19,15 +19,15 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
-| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 6 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 11 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | `mem`, `os`, `sys`, `diag` rewrite; `container/byte`; imports |
+| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
+| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 5 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 6 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 10 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | `mem`, `os`, `sys`, `diag` rewrite; `container/byte`; imports |
+| 11 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (regroup done, VP-VRE-09 fixed) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
