@@ -16,10 +16,6 @@ $import: plane;
 $import: exec;
 $import: residency;
 
-$const: uint16 ERR_FORBIDDEN_VETRAGOT_ACCESS <- 8306;
-$const: uint16 ERR_GOT_EPOCH_EXPIRED         <- 8308;
-$const: uint16 ERR_GOT_TMR_CORRUPTION        <- 8312;
-
 $enum: GotDeltaMode : uint8 {
     OriginZeroDelta = 0,
     CompactPosDelta = 1,
@@ -118,7 +114,7 @@ $impl: VetraGotKernel {
     $fn: enforce_ring0_gate($cslf, caller_is_ring0: bool) -> Result[bool, uint16] {
         $if (!caller_is_ring0 || !$cslf.hardware_prot_none_pkru0 || !ring0_ok($cslf.table, $cslf.session)) {
             trap($cslf.table, E_FORBIDDEN_GOT);
-            $ret Result[bool, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS);
+            $ret Result[bool, uint16]::Err(E_FORBIDDEN_GOT as uint16);
         }
         $ret Result[bool, uint16]::Ok(true);
     }
@@ -127,7 +123,7 @@ $impl: VetraGotKernel {
 
     # a block of the unified memory for a tenant: returns the handle; the coordinates stay inside
     $fn: bind_block($cslf, tenant: uint64, tier: uint64, bytes: uint64, caller_is_ring0: bool) -> Result[uint64, uint16] {
-        $if (!caller_is_ring0) { $ret Result[uint64, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS); }
+        $if (!caller_is_ring0) { $ret Result[uint64, uint16]::Err(E_FORBIDDEN_GOT as uint16); }
         $var: ptr err <- padd($cslf.table, G_SCR_MISC + 720);
         $var: uint64 h <- got_bind($cslf.table, tenant, 0, tier, 0, bytes, 0, err);
         $if (h == 0) { $ret Result[uint64, uint16]::Err(gl64(err, 0) as uint16); }
@@ -136,8 +132,8 @@ $impl: VetraGotKernel {
 
     # the sealed ticket of a page of a handle in the current epoch (dead after the next rotation)
     $fn: resolve_page($cslf, handle: uint64, page: uint64, handle_epoch: uint64, caller_is_ring0: bool) -> Result[uint64, uint16] {
-        $if (!caller_is_ring0) { $ret Result[uint64, uint16]::Err(ERR_FORBIDDEN_VETRAGOT_ACCESS); }
-        $if (handle_epoch != got_epoch($cslf.table)) { trap($cslf.table, E_EPOCH_EXPIRED); $ret Result[uint64, uint16]::Err(ERR_GOT_EPOCH_EXPIRED); }
+        $if (!caller_is_ring0) { $ret Result[uint64, uint16]::Err(E_FORBIDDEN_GOT as uint16); }
+        $if (handle_epoch != got_epoch($cslf.table)) { trap($cslf.table, E_EPOCH_EXPIRED); $ret Result[uint64, uint16]::Err(E_EPOCH_EXPIRED as uint16); }
         $var: ptr out <- padd($cslf.table, G_SCR_MISC + 760);
         $var: uint64 r <- got_ticket($cslf.table, $cslf.session, handle, page, out);
         $if (r != E_NONE) { $ret Result[uint64, uint16]::Err(r as uint16); }
