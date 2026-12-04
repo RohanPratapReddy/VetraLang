@@ -760,7 +760,7 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             members.push(v);
             $continue;
         }
-        $if (a == "--list" || a == "--exact" || a == "--fail-fast" || a == "--no-fail-fast" || a == "--fail-if-empty" || a == "--nocapture" || a == "--ignored" || a == "--include-ignored" || a == "--shuffle" || a == "--doc") {
+        $if (a == "--list" || a == "--exact" || a == "--fail-fast" || a == "--no-fail-fast" || a == "--fail-if-empty" || a == "--nocapture" || a == "--ignored" || a == "--include-ignored" || a == "--shuffle" || a == "--shared-folder" || a == "--doc") {
             pass.push(a);
         } $elif (a == "--tap") {
             tap <- true;
@@ -883,6 +883,11 @@ $fn: run_tests(c: &mut Ctx, pass: &$list[str], inputs: &$list[str], filter: str)
         $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "the compiler (compl) is not part of this installation");
     }
     append(&mut full, pass);
+    # with --json the records of vtest are the records of the command, and the summary of vetra closes the stream; --list writes none
+    $var: bool records <- c.json == 1 && !listed(pass, "--list");
+    $if (records) {
+        full.push("--message-format=json");
+    }
     $var: uint64 k <- 0;
     $while (k < inputs.len()) {
         full.push(as_path(inputs[k]));
@@ -891,7 +896,87 @@ $fn: run_tests(c: &mut Ctx, pass: &$list[str], inputs: &$list[str], filter: str)
     $if (filter.length > 0) {
         full.push(filter);
     }
-    $ret run_tool(c, "vtest", &full, c.json == 1);
+    $ret run_tool(c, "vtest", &full, c.json == 1 && !records);
+}
+
+# check, with --fix: first the legacy spellings of the E0811 audit are rewritten in the named sources, else in those of the package, as
+# vetra lint --fix does it; then the sources are checked
+$fn: check_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool fix <- false;
+    $var: bool dirty <- false;
+    $var: $list[str] rest <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $if (args[i] == "--fix") {
+            fix <- true;
+        } $elif (args[i] == "--allow-dirty") {
+            dirty <- true;
+        } $else {
+            rest.push(args[i]);
+        }
+        i <- i + 1;
+    }
+    $if (!fix) {
+        $if (dirty) {
+            $ret bad_flag(c, "--allow-dirty belongs to --fix");
+        }
+        $ret compile_command(c, &rest, CM_CHECK);
+    }
+    $var: $list[str] full <- [];
+    $var: int64 status <- environment_flags(c, ctx_env(c, "VETRAC_FLAGS"), &mut full);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    append(&mut full, &rest);
+    $var: Unit u <- unit_new();
+    status <- parse_unit(c, &full, CM_CHECK, &mut u);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    # everything that would refuse the check is refused before a source is written
+    $if (c.seal.length > 0 || config_get(c, "seal.require").length > 0) {
+        $ret sealing_refused(c, "vetra check --fix", "a protection scope is on or required, and sources cannot be verified yet");
+    }
+    $if (u.output.length > 0 || u.from.length > 0 || u.all == 1 || u.member.length > 0 || u.excluded.len() > 0) {
+        $ret bad_flag(c, "--fix goes with named sources, or with the sources of the default members; it takes no output, module or selection");
+    }
+    $var: $list[str] inputs <- [];
+    append(&mut inputs, &u.inputs);
+    $if (inputs.len() == 0) {
+        status <- default_sources(c, true, &mut inputs);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+    }
+    $if (inputs.len() == 0) {
+        $ret no_sources(c, "check");
+    }
+    $var: $list[str] words <- ["--fix", "--allow=unreachable_code", "--allow=unused_variables", "--allow=non_snake_case"];
+    $if (dirty) {
+        words.push("--allow-dirty");
+    }
+    $var: uint64 k <- 0;
+    $while (k < inputs.len()) {
+        $if (h_stat(inputs[k]).kind == H_OTHER) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", inputs[k] + ": a link is never written through");
+        }
+        words.push(as_path(inputs[k]));
+        k <- k + 1;
+    }
+    # 9 is an audit finding that no rewrite settles; the check still runs and its fault comes first
+    $var: int64 fixed <- run_tool(c, "vlint", &words, c.json == 1);
+    $if (fixed != ST_OK && fixed != 9) {
+        $ret fixed;
+    }
+    status <- build_unit(c, &mut u, CM_CHECK);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $ret fixed;
 }
 
 # Translation lowers foreign input into a VBF module. The source form (-o name.vtra) of the command line document is not built.
