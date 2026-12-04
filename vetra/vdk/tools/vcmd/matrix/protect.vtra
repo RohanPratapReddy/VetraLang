@@ -8,6 +8,7 @@ $lang: 6;
 $import: ../../tool_support/host_io::*;
 $import: ./report::*;
 $import: ./install::*;
+$import: ./policy::*;
 $import: ./globals::*;
 $import: ./compile::*;
 
@@ -29,20 +30,111 @@ $fn: seal_forward(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
     $if (c.folder.length > 0 && $sys_call(80, h_cstr(c.folder)) != 0) {
         $ret bad_flag(c, "-C " + c.folder + ": cannot enter the folder");
     }
+    $var: Policy p <- policy_none();
+    $var: int64 status <- installation_policy(c, &mut p);
+    $if (status != ST_OK) {
+        $ret status;
+    }
     $var: $list[str] full <- [word];
-    i <- 0;
-    $while (i < args.len()) {
-        full.push(args[i]);
-        i <- i + 1;
+    $if (p.present == 1 && word == "seal" && args.len() > 0 && args[0] == "verify") {
+        status <- policy_verify_words(c, &p, args, &mut full);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+    } $else {
+        i <- 0;
+        $while (i < args.len()) {
+            full.push(args[i]);
+            i <- i + 1;
+        }
+        $if (c.seal_given == 1) {
+            full.push("--seal=" + c.seal);
+        }
     }
     $if (c.json == 1) {
         full.push("--json");
     }
-    $if (c.seal_given == 1) {
-        full.push("--seal=" + c.seal);
-    }
     c.passthrough <- 1;
     $ret run_tool(c, "vetra_core", &full, false);
+}
+
+# the words of `seal verify` under an installation policy: every --seal is taken out of them, the floor is joined to what it asked for (or to
+# VETRA_SEAL when it asked nothing) and one --seal is given back. A strict revocation policy adds the strict mode.
+$fn: policy_verify_words(c: &mut Ctx, p: &Policy, args: &$list[str], full: &mut $list[str]) -> int64 {
+    $var: str asked <- "";
+    $var: uint64 times <- c.seal_given;
+    $if (c.seal_given == 1) {
+        asked <- c.seal;
+    }
+    $var: $list[str] rest <- [];
+    $var: bool flags <- true;
+    $var: bool strict <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (a == "--") {
+            flags <- false;
+        }
+        $if (flags && (a == "--seal" || a.starts_with("--seal="))) {
+            $var: str v <- "";
+            $if (take_value(args, &mut i, "--seal", &mut v) != 1 || v.length == 0) {
+                $ret bad_flag(c, "--seal needs a value");
+            }
+            asked <- v;
+            times <- times + 1;
+            $continue;
+        }
+        $if (flags && p.strict_revocation == 1 && a.starts_with("--seal-revocation")) {
+            $if (a == "--seal-revocation=strict") {
+                strict <- true;
+            } $else {
+                $ret fail(c, "ERR_SEAL_SCOPE_DENIED", "the installation policy requires --seal-revocation=strict");
+            }
+        }
+        rest.push(a);
+        i <- i + 1;
+    }
+    $if (times > 1) {
+        $ret bad_flag(c, "--seal is given twice");
+    }
+    $if (times == 0) {
+        asked <- ctx_env(c, "VETRA_SEAL");
+    }
+    $if (p.allow_no_seal_flag == 0 && asked == "off") {
+        warn(c, "W_CLI_SEAL_POLICY_FLOOR", "the installation policy does not honour --seal=off");
+        asked <- "";
+        times <- 0;
+    }
+    $var: bool off <- asked == "off";
+    $if (off) {
+        asked <- "";
+    } $elif (asked.length > 0) {
+        asked <- scope_list(asked, "");
+        $if (asked.length == 0) {
+            $ret bad_flag(c, "--seal and VETRA_SEAL take off, or a comma list of internal, share and cross");
+        }
+    }
+    $var: str all <- "";
+    $var: int64 status <- apply_policy(c, p, asked, &mut all);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    full.push("verify");
+    $if (all.length > 0) {
+        full.push("--seal=" + all);
+    } $elif (off) {
+        full.push("--seal=off");
+    }
+    $if (p.strict_revocation == 1 && !strict) {
+        full.push("--seal-revocation=strict");
+    }
+    # the first word is verify itself
+    i <- 1;
+    $while (i < rest.len()) {
+        full.push(rest[i]);
+        i <- i + 1;
+    }
+    $ret ST_OK;
 }
 
 $fn: leading_bytes(path: str, out: &mut $list[uint8]) -> bool {

@@ -1,0 +1,89 @@
+$lang: 6;
+# ============================================================================
+# sandbox: what `--sandbox=on` adds to the declared environment of a rule, with nothing a user may not do for himself: the rule and all it
+# starts can open no socket (docs/cli makefile document, hermetic rules: network denied). The kernel holds this through a system call
+# filter; no namespace, mount, firewall rule or helper is used. Files are not confined, so this is no boundary against a hostile rule.
+# ============================================================================
+
+$import: ../tool_support/host_io::*;
+
+# one instruction of the filter: code, jump when true, jump when false, operand
+$fn: sb_put(at: ptr, index: uint64, code: int64, jt: int64, jf: int64, k: int64) -> void {
+    store_u32(at + index * 8, (code + jt * 65536 + jf * 16777216) as uint32);
+    store_u32(at + index * 8 + 4, k as uint32);
+}
+
+# confines the calling process and what it starts; false when the kernel does not allow every step. Only for a child about to run a rule:
+# it cannot be taken back, and it closes every descriptor above the three standard ones.
+$fn: sb_enter() -> bool {
+    # close_range, so that no open connection of the caller is inherited
+    $if ($sys_call(436, 3, 4294967295, 0) != 0) {
+        $ret false;
+    }
+    $var: int64 block <- $sys_mmap(4096);
+    $var: ptr prog <- block as ptr;
+    $var: ptr code <- (block as ptr) + 64;
+    # load the architecture; anything but x86_64 is ended, so no other system call table can be used
+    sb_put(code, 0, 32, 0, 0, 4);
+    sb_put(code, 1, 21, 1, 0, 3221225534);
+    sb_put(code, 2, 6, 0, 0, 2147483648);
+    # load the call number; the x32 numbers are refused as a whole
+    sb_put(code, 3, 32, 0, 0, 0);
+    sb_put(code, 4, 53, 6, 0, 1073741824);
+    # socket, ptrace, process_vm_writev, io_uring_setup, pidfd_getfd
+    sb_put(code, 5, 21, 5, 0, 41);
+    sb_put(code, 6, 21, 4, 0, 101);
+    sb_put(code, 7, 21, 3, 0, 311);
+    sb_put(code, 8, 21, 2, 0, 425);
+    sb_put(code, 9, 21, 1, 0, 438);
+    # allow, and the refusal with EPERM
+    sb_put(code, 10, 6, 0, 0, 2147418112);
+    sb_put(code, 11, 6, 0, 0, 327681);
+    store_i64(prog, 12);
+    store_i64(prog + 8, code as int64);
+    # PR_SET_NO_NEW_PRIVS, then SECCOMP_SET_MODE_FILTER
+    $if ($sys_call(157, 38, 1, 0, 0, 0) != 0) {
+        $ret false;
+    }
+    $ret $sys_call(317, 1, 0, prog) == 0;
+}
+
+# whether a rule can be confined here: a child confines itself and sees a socket refused
+$fn: sb_available() -> bool {
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $if (sb_enter() && $sys_call(41, 2, 1, 0) == 0 - 1) {
+            $sys_exit(0);
+        }
+        $sys_exit(1);
+    }
+    $ret h_wait(child) == 0;
+}
+
+# h_run_env for a confined rule: 126 when the child cannot confine itself, and then the program is not started
+$fn: sb_run(args: &$list[str], env: &$list[str]) -> int64 {
+    $var: int64 block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64);
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        store_i64((block as ptr) + i * 8, h_cstr(args[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64((block as ptr) + args.len() * 8, 0);
+    $var: ptr environment <- (block as ptr) + (args.len() + 1) * 8;
+    i <- 0;
+    $while (i < env.len()) {
+        store_i64(environment + i * 8, h_cstr(env[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64(environment + env.len() * 8, 0);
+    $var: ptr program <- h_cstr(args[0]);
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $if (!sb_enter()) {
+            $sys_exit(126);
+        }
+        $sys_call(59, program, block as ptr, environment);
+        $sys_exit(127);
+    }
+    $ret h_wait(child);
+}

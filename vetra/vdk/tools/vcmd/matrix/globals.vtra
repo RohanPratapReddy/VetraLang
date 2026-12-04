@@ -8,6 +8,8 @@ $lang: 6;
 $import: ../../tool_support/host_io::*;
 $import: ./report::*;
 $import: ./install::*;
+$import: ./policy::*;
+$import: ./manifests::*;
 
 $const: uint64 CONFIG_LIMIT <- 65536;
 
@@ -481,7 +483,58 @@ $fn: thread_value(t: str, zero: bool) -> bool {
     $ret n > 0 || (zero && n == 0);
 }
 
+# the seal policy of this installation: conf/policy/seal.yml beside the folder of the helpers. 0, or the exit status after a refusal
+$fn: installation_policy(c: &mut Ctx, p: &mut Policy) -> int64 {
+    $var: str install <- "";
+    $if (c.tools.length > 0) {
+        install <- h_parent(c.tools);
+    }
+    $var: str fault <- policy_load(install, p);
+    $if (fault.length > 0) {
+        $ret fail(c, "ERR_SEAL_SCOPE_DENIED", fault);
+    }
+    $ret ST_OK;
+}
+
+# adds the floor to what was asked for and holds the result below the ceiling
+$fn: apply_policy(c: &mut Ctx, p: &Policy, requested: str, out: &mut str) -> int64 {
+    $var: str fault <- policy_effective(p, requested, out);
+    $if (fault.length > 0) {
+        $ret fail(c, "ERR_SEAL_SCOPE_DENIED", fault);
+    }
+    $var: str asked <- policy_union(requested, "");
+    $if (!(policy_union(asked, p.floor) == asked)) {
+        warn(c, "W_CLI_SEAL_POLICY_FLOOR", "the installation policy (conf/policy/seal.yml) keeps the scopes " + p.floor + " on");
+    }
+    $ret ST_OK;
+}
+
+# the scopes of this invocation: what flags, VETRA_SEAL and the configuration ask for, then the policy of the installation
 $fn: resolve_scopes(c: &mut Ctx) -> int64 {
+    $var: Policy p <- policy_none();
+    $var: int64 status <- installation_policy(c, &mut p);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (p.allow_no_seal_flag == 0 && (c.no_seal == 1 || c.seal == "off")) {
+        warn(c, "W_CLI_SEAL_POLICY_FLOOR", "the installation policy does not honour --no-seal and --seal=off");
+        c.no_seal <- 0;
+        c.seal_given <- 0;
+        c.seal <- "";
+    }
+    status <- requested_scopes(c);
+    $if (status != ST_OK || p.present == 0) {
+        $ret status;
+    }
+    $var: str all <- "";
+    status <- apply_policy(c, &p, c.seal, &mut all);
+    $if (status == ST_OK) {
+        c.seal <- all;
+    }
+    $ret status;
+}
+
+$fn: requested_scopes(c: &mut Ctx) -> int64 {
     $if (config_layer(c, "seal.share", "project") == "true" || config_layer(c, "seal.cross", "project") == "true") {
         $ret bad_flag(c, "a project configuration may not turn the share or cross scope on");
     }
@@ -589,7 +642,16 @@ $fn: ctx_finish(c: &mut Ctx) -> int64 {
     $if (profile.length > 0) {
         $var: str n <- profile_name(profile);
         $if (n.length == 0) {
-            $ret bad_flag(c, "unknown profile " + profile + suggestion(profile, "dev release realtime size_opt bootstrap baremetal") + " (profiles declared in a manifest are not read yet)");
+            # a custom profile is selected by the name the manifest of the root declares it under
+            $var: str custom <- profile;
+            $if (custom.starts_with("$")) {
+                custom <- custom.slice(1, custom.length);
+            }
+            $var: str above <- "";
+            $if (custom == "test" || !mn_declares_profile(mn_profile_root(c.root, &mut above), custom)) {
+                $ret bad_flag(c, "unknown profile " + profile + suggestion(profile, "dev release realtime size_opt bootstrap baremetal") + " (the manifest declares none of that name)");
+            }
+            n <- custom;
         }
         profile <- n;
     }

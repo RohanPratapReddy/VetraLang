@@ -1,0 +1,477 @@
+$lang: 6;
+# ============================================================================
+# manifests: what `vetra` itself takes from registrar.pkg.yml: the build profiles of $profiles (docs/cli architecture document, Section
+# 1.1.2; docs/conventions, modules and package manager, Section 1.2.4) and the members of a $workspace (Section 3.2 there). The manifest is
+# read in its JSON form by the scanner of the package tool. A setting or workspace key that cannot be honoured is refused.
+# ============================================================================
+
+$import: ../../../vre/vlib/_base/encoding/codec/json::*;
+$import: ../../tool_support/host_io::*;
+$import: ../../vpackage/manifest::*;
+$import: ./report::*;
+$import: ./install::*;
+
+$const: uint64 MN_ABSENT <- 0;
+$const: uint64 MN_READ <- 1;
+$const: uint64 MN_FAULT <- 2;
+$const: uint64 MN_MEMBERS <- 128;
+$const: uint64 MN_ENTRIES <- 4096;
+
+# reads the manifest of a folder. MN_ABSENT: there is none, or it is not the JSON form and never names $profiles or $workspace
+$fn: mn_read(folder: str, tree: &mut Tree, fault: &mut str) -> uint64 {
+    $var: str path <- h_join(folder, "registrar.pkg.yml");
+    $if (h_stat(path).kind == H_MISSING) {
+        $ret MN_ABSENT;
+    }
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(path, MF_MAX_BYTES, &mut data) != H_READ_OK) {
+        *fault <- path + ": not a readable regular file";
+        $ret MN_FAULT;
+    }
+    $var: str why <- tree_read(&data, tree);
+    $if (why.length == 0 && tree.nodes[0].kind == JSON_BEGIN_OBJECT) {
+        $ret MN_READ;
+    }
+    $var: str text <- h_str_range(&data, 0, data.len());
+    $if (text.contains("$profiles") || text.contains("$workspace") || text.contains("$members")) {
+        *fault <- path + ": profiles and workspaces are read from the JSON form of the manifest only";
+        $ret MN_FAULT;
+    }
+    $ret MN_ABSENT;
+}
+
+$fn: mn_new() -> Tree {
+    $var: $list[TreeNode] nodes <- [];
+    $ret Tree { nodes: nodes };
+}
+
+# ---- profiles -----------------------------------------------------------------------------------------------
+# the node of the profile of a name, whichever spelling the manifest uses; -1 when it declares none
+$fn: mn_profile_node(tree: &Tree, name: str) -> int64 {
+    $var: int64 node <- tree_get(tree, 0, "$profiles");
+    $if (node < 0 || tree.nodes[node as uint64].kind != JSON_BEGIN_OBJECT) {
+        $ret 0 - 1;
+    }
+    $var: uint64 n <- node as uint64;
+    $var: uint64 i <- 0;
+    $while (i < tree.nodes[n].keys.len()) {
+        $if (mf_word(tree.nodes[n].keys[i]) == name) {
+            $ret tree.nodes[n].items[i] as int64;
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+# whether the manifest of the root declares a profile of this name (bare spelling)
+$fn: mn_declares_profile(root: str, name: str) -> bool {
+    $if (root.length == 0 || mf_word(name) != name) {
+        $ret false;
+    }
+    $var: Tree tree <- mn_new();
+    $var: str fault <- "";
+    $if (mn_read(root, &mut tree, &mut fault) != MN_READ || mf_profiles(&tree).length > 0) {
+        $ret false;
+    }
+    $ret mn_profile_node(&tree, name) >= 0;
+}
+
+$struct: Plan {
+    str base;
+    str level;
+    uint64 deterministic;
+}
+
+# one setting of the chain; the profile nearest to the selected one wins, so a setting that is already planned stays
+$fn: mn_setting(tree: &Tree, key: str, node: uint64, done: &mut $list[str], plan: &mut Plan) -> str {
+    $var: uint64 i <- 0;
+    $while (i < done.len()) {
+        $if (done[i] == key) {
+            $ret "";
+        }
+        i <- i + 1;
+    }
+    done.push(key);
+    $var: uint64 kind <- tree.nodes[node].kind;
+    $var: str text <- tree.nodes[node].text;
+    $if (key == "opt_level" && kind == JSON_NUMBER && (text == "0" || text == "1" || text == "2" || text == "3")) {
+        plan.level <- "-O" + text;
+        $ret "";
+    }
+    # the compiler has no link time optimisation: off is what it does and is given no word
+    $if (key == "lto" && kind == JSON_STRING && text == "off") {
+        $ret "";
+    }
+    $if (key == "deterministic" && (kind == JSON_TRUE || kind == JSON_FALSE)) {
+        $if (kind == JSON_TRUE) {
+            plan.deterministic <- 1;
+        }
+        $ret "";
+    }
+    $ret "the compiler cannot be given " + key + " with this value (built: opt_level 0 to 3, lto \"off\", deterministic)";
+}
+
+# follows the chain of inherits from the selected profile down to dev or release; "" or why the profile cannot be built
+$fn: mn_plan(tree: &Tree, name: str, plan: &mut Plan) -> str {
+    $var: str current <- name;
+    $var: $list[str] done <- [];
+    $var: $list[str] visited <- [];
+    $loop {
+        $var: uint64 i <- 0;
+        $while (i < visited.len()) {
+            $if (visited[i] == current) {
+                $ret "the profiles inherit from each other in a circle at " + current;
+            }
+            i <- i + 1;
+        }
+        visited.push(current);
+        $var: bool builtin <- current == "dev" || current == "release" || current == "bootstrap" || current == "baremetal" || current == "realtime" || current == "size_opt";
+        $var: int64 node <- mn_profile_node(tree, current);
+        $var: str parent <- "";
+        $if (node >= 0) {
+            $var: uint64 n <- node as uint64;
+            i <- 0;
+            $while (i < tree.nodes[n].keys.len()) {
+                $var: str key <- mf_word(tree.nodes[n].keys[i]);
+                $var: uint64 value <- tree.nodes[n].items[i];
+                i <- i + 1;
+                $if (key == "inherits") {
+                    $if (tree.nodes[value].kind == JSON_STRING) {
+                        parent <- mf_word(tree.nodes[value].text);
+                    }
+                    $if (parent.length == 0) {
+                        $ret "inherits of the profile " + current + " names no profile";
+                    }
+                    $continue;
+                }
+                $var: str fault <- mn_setting(tree, key, value, &mut done, plan);
+                $if (fault.length > 0) {
+                    $ret "profile " + current + ": " + fault;
+                }
+            }
+        }
+        $if (parent.length > 0) {
+            current <- parent;
+            $continue;
+        }
+        $if (current == "dev" || current == "release") {
+            plan.base <- current;
+            $ret "";
+        }
+        $if (builtin) {
+            $ret "the compiler builds dev and release only, and " + current + " is neither";
+        }
+        $if (node < 0) {
+            $ret "the profile " + current + " is not declared";
+        }
+        $ret "the profile " + current + " inherits nothing; give inherits \"dev\" or \"release\"";
+    }
+    $ret "";
+}
+
+# the plan of a profile for the manifest of the root (an empty root, or no declaration, leaves a built-in as it is)
+$fn: mn_profile(root: str, name: str, plan: &mut Plan) -> str {
+    $var: Tree tree <- mn_new();
+    $if (root.length > 0) {
+        $var: str fault <- "";
+        $var: uint64 state <- mn_read(root, &mut tree, &mut fault);
+        $if (state == MN_FAULT) {
+            $ret fault;
+        }
+        $if (state == MN_READ) {
+            fault <- mf_profiles(&tree);
+            $if (fault.length > 0) {
+                $ret fault;
+            }
+        }
+    }
+    $if (tree.nodes.len() == 0) {
+        $if (name == "dev" || name == "release") {
+            plan.base <- name;
+            $ret "";
+        }
+        $ret "the compiler builds dev and release only, and " + name + " is neither";
+    }
+    $ret mn_plan(&tree, name, plan);
+}
+
+# ---- workspaces ---------------------------------------------------------------------------------------------
+$struct: Workspace {
+    $list[str] paths;
+    $list[str] names;
+    $list[uint64] chosen;
+}
+
+# a member path without "./" and a closing "/"; "" when it is empty, absolute, holds ".." or an empty step, or names the root
+$fn: mn_relative(text: str) -> str {
+    $var: str s <- text;
+    $while (s.starts_with("./")) {
+        s <- s.slice(2, s.length);
+    }
+    $while (s.ends_with("/")) {
+        s <- s.slice(0, s.length - 1);
+    }
+    $if (!stays_below(s)) {
+        $ret "";
+    }
+    $var: $list[str] parts <- h_split(s, 47);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i].length == 0 || parts[i] == ".") {
+            $ret "";
+        }
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+$fn: mn_holds(list: &$list[str], item: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        $if (list[i] == item) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# one pattern: a relative folder, or a folder followed by /* (or * alone), which names every sub-folder that holds a manifest, in order
+$fn: mn_expand(root: str, pattern: str, out: &mut $list[str]) -> str {
+    $var: bool star <- pattern == "*" || pattern.ends_with("/*");
+    $var: str base <- pattern;
+    $if (pattern == "*") {
+        base <- "";
+    } $elif (star) {
+        base <- pattern.slice(0, pattern.length - 2);
+    }
+    $if (base.length > 0) {
+        base <- mn_relative(base);
+        $if (base.length == 0) {
+            $ret "ERR_PKG_014: the member " + pattern + " leaves the workspace or is no folder below it";
+        }
+    }
+    $if (base.contains("*") || base.contains("?") || base.contains("[")) {
+        $ret "ERR_PKG_014: of the patterns only a closing /* is built: " + pattern;
+    }
+    $if (base.length > 0 && !real_folders(root, base)) {
+        $ret "ERR_PKG_014: no folder of the workspace (a link is not followed): " + pattern;
+    }
+    $if (!star) {
+        $if (h_stat(h_join(h_join(root, base), "registrar.pkg.yml")).kind != H_FILE) {
+            $ret "ERR_PKG_014: the member " + pattern + " holds no registrar.pkg.yml";
+        }
+        $if (!mn_holds(out, base)) {
+            out.push(base);
+        }
+        $ret "";
+    }
+    $var: str folder <- root;
+    $if (base.length > 0) {
+        folder <- h_join(root, base);
+    }
+    $var: $list[str] names <- [];
+    $if (!h_list_dir(folder, MN_ENTRIES, &mut names)) {
+        $ret "ERR_PKG_014: the folder of " + pattern + " cannot be listed completely";
+    }
+    h_sort(&mut names);
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        i <- i + 1;
+        $if (name == "." || name == "..") {
+            $continue;
+        }
+        $var: str member <- name;
+        $if (base.length > 0) {
+            member <- base + "/" + name;
+        }
+        $var: str at <- h_join(root, member);
+        $if (h_stat(at).kind == H_DIR && h_stat(h_join(at, "registrar.pkg.yml")).kind == H_FILE && !mn_holds(out, member)) {
+            out.push(member);
+        }
+    }
+    $ret "";
+}
+
+# the patterns of one key of $workspace, expanded
+$fn: mn_patterns(tree: &Tree, root: str, node: uint64, key: str, out: &mut $list[str]) -> str {
+    $var: int64 list <- tree_get(tree, node, key);
+    $if (list < 0) {
+        $ret "";
+    }
+    $var: uint64 l <- list as uint64;
+    $if (tree.nodes[l].kind != JSON_BEGIN_ARRAY || tree.nodes[l].items.len() > MN_MEMBERS) {
+        $ret key + " is not a list of at most 128 folders";
+    }
+    $var: uint64 i <- 0;
+    $while (i < tree.nodes[l].items.len()) {
+        $var: uint64 item <- tree.nodes[l].items[i];
+        $if (tree.nodes[item].kind != JSON_STRING) {
+            $ret key + " holds something that is no text";
+        }
+        $var: str fault <- mn_expand(root, tree.nodes[item].text, out);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
+        $if (out.len() > MN_MEMBERS) {
+            $ret "more than 128 members";
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+# adds one member after reading its manifest strictly
+$fn: mn_member(root: str, path: str, w: &mut Workspace) -> str {
+    $var: Manifest m <- mf_empty();
+    $var: str at <- root;
+    $if (path != ".") {
+        at <- h_join(root, path);
+    }
+    $var: str fault <- mf_load(at, &mut m);
+    $if (fault.length > 0) {
+        $ret "member " + path + ": " + fault;
+    }
+    $if (m.dependencies.len() > 0) {
+        $ret "member " + path + " has dependencies, and the one shared lock of a workspace is not built";
+    }
+    $if (mn_holds(&w.names, m.name)) {
+        $ret "ERR_PKG_015: two members are named " + m.name;
+    }
+    w.paths.push(path);
+    w.names.push(m.name);
+    $ret "";
+}
+
+# the root of a rooted workspace is a member: its package is read as a manifest without $workspace would be
+$fn: mn_root_member(tree: &Tree, w: &mut Workspace) -> str {
+    $var: int64 pkg <- tree_get(tree, 0, "$package");
+    $if (pkg < 0) {
+        $ret "";
+    }
+    $var: str name <- "";
+    $if (tree.nodes[pkg as uint64].kind != JSON_BEGIN_OBJECT || !tree_string(tree, pkg as uint64, "$name", &mut name) || !mf_name_ok(name) || mf_reserved(name)) {
+        $ret "ERR_PKG_001: $name of the workspace root is missing, malformed or reserved";
+    }
+    $if (mn_holds(&w.names, name)) {
+        $ret "ERR_PKG_015: two members are named " + name;
+    }
+    w.paths.push(".");
+    w.names.push(name);
+    $ret "";
+}
+
+# whether the manifest of the root is a workspace; when it is, its members and the ones a build without --package takes. "" or the fault
+$fn: mn_workspace(root: str, is: &mut bool, w: &mut Workspace) -> str {
+    *is <- false;
+    $var: Tree tree <- mn_new();
+    $var: str fault <- "";
+    $var: uint64 state <- mn_read(root, &mut tree, &mut fault);
+    $if (state == MN_FAULT) {
+        $ret fault;
+    }
+    $if (state == MN_ABSENT) {
+        $ret "";
+    }
+    $var: int64 node <- tree_get(&tree, 0, "$workspace");
+    $if (node < 0) {
+        $if (tree_get(&tree, 0, "$members") >= 0) {
+            *is <- true;
+            $ret "$members belongs under $workspace";
+        }
+        $ret "";
+    }
+    *is <- true;
+    $var: $list[str] top <- ["$workspace", "$package", "$profiles"];
+    fault <- mf_only(&tree, 0, &top, "a workspace root");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: uint64 n <- node as uint64;
+    $if (tree.nodes[n].kind != JSON_BEGIN_OBJECT) {
+        $ret "$workspace is not a map";
+    }
+    $var: $list[str] keys <- ["$members", "$exclude", "$default_members"];
+    fault <- mf_only(&tree, n, &keys, "$workspace");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: $list[str] members <- [];
+    $var: $list[str] excluded <- [];
+    $var: $list[str] defaults <- [];
+    fault <- mn_patterns(&tree, root, n, "$members", &mut members);
+    $if (fault.length == 0) {
+        fault <- mn_patterns(&tree, root, n, "$exclude", &mut excluded);
+    }
+    $if (fault.length == 0) {
+        fault <- mn_patterns(&tree, root, n, "$default_members", &mut defaults);
+    }
+    $if (fault.length == 0) {
+        fault <- mn_root_member(&tree, w);
+    }
+    $var: uint64 i <- 0;
+    $while (fault.length == 0 && i < members.len()) {
+        $if (!mn_holds(&excluded, members[i])) {
+            fault <- mn_member(root, members[i], w);
+        }
+        i <- i + 1;
+    }
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (w.paths.len() == 0) {
+        $ret "the workspace has no member";
+    }
+    i <- 0;
+    $while (i < defaults.len()) {
+        $if (!mn_holds(&w.paths, defaults[i])) {
+            $ret "$default_members names " + defaults[i] + ", which is no member";
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < w.paths.len()) {
+        $if (defaults.len() == 0 || mn_holds(&defaults, w.paths[i])) {
+            w.chosen.push(i);
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: mn_workspace_new() -> Workspace {
+    $var: $list[str] paths <- [];
+    $var: $list[str] names <- [];
+    $var: $list[uint64] chosen <- [];
+    $ret Workspace { paths: paths, names: names, chosen: chosen };
+}
+
+# the root whose profiles, lock and target folder a package uses: the nearest workspace above the absolute folder that has it as a member,
+# else the folder itself. A workspace above that cannot be read is taken to have it, and fault says why.
+$fn: mn_profile_root(root: str, fault: &mut str) -> str {
+    $var: str at <- root;
+    $var: uint64 steps <- 0;
+    $while (at.length > 1 && at.starts_with("/") && steps < 64) {
+        at <- h_parent(at);
+        steps <- steps + 1;
+        $var: bool is <- false;
+        $var: Workspace w <- mn_workspace_new();
+        $var: str why <- mn_workspace(at, &mut is, &mut w);
+        $if (!is) {
+            $continue;
+        }
+        $if (why.length > 0) {
+            *fault <- why;
+            $ret at;
+        }
+        $var: uint64 skip <- at.length + 1;
+        $if (at == "/") {
+            skip <- 1;
+        }
+        $if (mn_holds(&w.paths, root.slice(skip, root.length))) {
+            $ret at;
+        }
+    }
+    $ret root;
+}

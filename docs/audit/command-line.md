@@ -1,6 +1,6 @@
 # The `vetra` command line: state and resume list
 
-State on 2026-12-03. Code: [`vetra/vdk/tools/vcmd`](../../vetra/vdk/tools/vcmd/). Designs: [`docs/cli`](../cli/). The seal and key words are described in [`seal-and-cli.md`](seal-and-cli.md).
+State on 2026-12-04. Code: [`vetra/vdk/tools/vcmd`](../../vetra/vdk/tools/vcmd/). Designs: [`docs/cli`](../cli/). The seal and key words are described in [`seal-and-cli.md`](seal-and-cli.md).
 
 ## 1. Layout and build
 
@@ -23,9 +23,12 @@ The installation is not relocatable: the compiler inside it reads `prelude.vtra`
 | Words | State |
 | :--- | :--- |
 | `compile`, `build`, `check`, `emit-vbf`, `print target-list/file-names` | run the compiler; target `x86_64-linux`; emit `bin`/`elf64`/`vbf`; `--deterministic` compiles twice and compares |
-| `make` | `vmake`; `--sandbox=off` only |
+| profiles | `dev`, `release`, and profiles of the manifest's `$profiles` whose `inherits` chain ends in one of them; honoured keys: `inherits`, `opt_level` 0 to 3, `lto: "off"`, `deterministic`. Any other key refuses the build; `-O` on the command line wins. `run` and `test` do not read `$profiles` |
+| workspaces | `build` and `check` at a root with `$workspace` (`$members`, `$exclude`, `$default_members`; folders or a closing `/*`), `-p`/`--package <name>`, one target folder, the root's `$profiles`. Members with dependencies are refused (no shared lock), as are other `$workspace` keys and building from inside a member |
+| `make` | `vmake`; `--sandbox=off` (default) or `on` |
 | `new`, `init` | `vpackage new`; templates `app` and `lib` |
 | `pkg sync/tree/verify/publish` | `vpackage`, folder registries only; publishing needs `--dry-run` or a key and signature made elsewhere |
+| `pkg add <name>[@<req>]` (or `--version=<req>`), `pkg remove <name>`, both with `--dev` | `vpackage add/remove`: one name, the manifest keeps its layout and is put back when the sync fails; `--dry-run`, `--build`, `--git`, `--path` and several names are refused. The exit status is that of `vpackage` (3 or 8); `E1-923000013` is not told apart. `vpackage snapshot --until` has no word in `docs/cli` and none was added |
 | `pkg search <text>`, `pkg info <name>`, `pkg yank <name>@<version> [--undo]` | `vpackage` on a folder registry (`--registry=<folder>`), no manifest needed; listings verify nothing; `--limit` and `info <name>@<version>` are refused |
 | `clean`, `cache --list-translate/--clean-translate` | built in the dispatcher |
 | `fmt`, `lint`, `doc` (`md`, `json`), `test` | `vfmt`, `vlint`, `vetradoc`, `vtest` |
@@ -45,7 +48,7 @@ Refused, and nothing is done:
 | `vvm`, `asm`, `image verify/dis/canon/finalize/fuzz` | `E9262` or `E9231`, exit 2 | virtual machine |
 | signing, decryption and key words: `seal` of a file, `keys init/trust`, `vc issue/csr/revoke/import/vrl`, `dcvbf emit/decompile/rewrap/approve`, `--seed`, `emit-dcvbf`, any scope on `compile/build/check/test/make/pkg publish` | `E7652`, exit 1 (`keys export-private`: 2) | password hashing in the library, a key store |
 | `emit-ir`, `emit-asm`, `link`, `bench`, `fuzz`, `bootstrap`, `metadata`, `repl`, `install`, `uninstall` | `E9231` or the emit code | not built |
-| `vc verify/show/export/list`, `vbf inspect/dis/asm/canon/strip/hash/link/patch/upgrade`, `pkg add/remove/update/audit/why/outdated/vendor/fetch/owner/login/logout/cache/facades`, `runtime install/list/use/remove` | `E9231`, exit 2 | not built |
+| `vc verify/show/export/list`, `vbf inspect/dis/asm/canon/strip/hash/link/patch/upgrade`, `pkg update/audit/why/outdated/vendor/fetch/owner/login/logout/cache/facades`, `runtime install/list/use/remove` | `E9231`, exit 2 | not built |
 
 ## 3. Security
 
@@ -58,6 +61,8 @@ Refused, and nothing is done:
 | bounded, traversal safe files | argument and configuration files are size limited; outputs never replace sources, build files, manifests, locks, `pkg.seen` or links; `clean` stays below the workspace, follows no link and removes no folder that holds a package, repository or sources |
 | no network publishing | registry addresses with a scheme are refused (exit 8) |
 | scopes only narrow | a project file cannot turn on `share` or `cross`; an alias cannot change a scope or hide a built in word |
+| installation seal policy | `<installation>/conf/policy/seal.yml`. Absent: no policy. Present: it and both folders must be real, owned by root or the installation's owner and writable by the owner only, and every key must be understood, else every command that reads scopes stops (`E7651`). The floor joins the scopes of `build`, `check`, `make`, `test`, `pkg publish` and `seal verify` (every `--seal` there is rewritten); `vre` and `vvm` are refused while a floor is set; `allow_cross: false` refuses the cross scope; `allow_no_seal_flag: false` drops `--no-seal` and `--seal=off`; `revocation: strict` is passed to `seal verify`. `allow_export`, `allow_key_backup` and `recovery_recipient` are read, and the words they govern refuse regardless. `min_suite` above 1 is refused. The policy binds this installation only: a copy of the programs elsewhere has none |
+| build sandbox (`make --sandbox=on`) | a system call filter on each rule and what it starts: no socket, `ptrace`, `process_vm_writev`, `io_uring` or `pidfd_getfd`; descriptors above 2 are closed; the host's `PATH` is not passed on. No privilege or host change. Files are not confined, so `strict` is refused, and it is no boundary against a hostile rule |
 
 ## 4. Differences from the documents
 
@@ -69,13 +74,13 @@ Refused, and nothing is done:
 
 ## 5. Verification
 
-Checked again after the compiler, the libraries and `vpackage` moved. Compiler: a private copy of the stable compiler (22:25). Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `vtra_lower`, `vre` and `mvc` built.
+Checked on 2026-12-04. Compiler: a private copy of the stable compiler (Dec 3 23:19). Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `vtra_lower`, `vre` and `mvc` built.
 
 | Run | Result |
 | :--- | :--- |
-| `tests/vdk/tools/vcmd/environment_flags.vtra`, `registry_words.vtra` (`$test` blocks, dev and release; not committed) | passed |
+| `$test` files, dev and release, not committed: `tests/vdk/tools/vcmd/` `environment_flags`, `registry_words`, `seal_policy`, `manifest_features`; `tests/vdk/tools/vmake/` `build`, `sandbox`; `tests/vdk/tools/vpackage/` `commands`, `index_trust` | passed |
 | the earlier shell runner `tests/vdk/tools/vcmd/run_matrix_tests.sh` (not committed, not in the layout of `testing.yml`) | 329 passed, 0 failed |
-| by hand on the installation: a weakening word in `VETRAC_FLAGS`; `pkg publish`, `search`, `info`, `yank`, `yank --undo` on a folder registry | as described above |
+| by hand on the installation: `pkg add` and `remove` on a folder registry; a two member workspace with a custom profile; a seal policy with a floor and a ceiling, then a malformed one; `make --sandbox=on` | as described above |
 | `tests/vdk/tools/seal/run_seal_tests.sh` | not run again; the seal units and the seed unit's sources in `vcmd` did not change. Last run: library 58, trust 96, command line 79 passed |
 
 Not covered by a test: `translate` of C, C++, Java and Rust; `completions --install` for zsh and fish; `inspect` of a sealed container through the new dispatcher (the seal runner covers `seal inspect`).
@@ -83,9 +88,9 @@ Not covered by a test: `translate` of C, C++, Java and Rust; `completions --inst
 ## 6. Open, resume here
 
 1. End to end tests of the matrix as Vetra tests: a `.vtra` test cannot yet build an installation; the shell runner has to be replaced.
-2. The seal policy floor file is not read. Profiles declared in a manifest are refused: the manifest reader of `vpackage` accepts no `$profiles` section, so it has to learn it first (development tools).
-3. Workspaces with `$members`, `--package`, registries over a network, `--sanitize`, LTO, other targets, SARIF, HTML documentation, doctests, coverage, a build sandbox: not built.
-4. `make` and `test` run commands and programs of the project without a sandbox.
+2. Workspaces: one shared `pkg.lock` and resolution over all members (needs `vpackage`), so members with dependencies and `pkg` words at the root are refused; `$shared_settings`, `$workspace_dependencies`, `$workspace_package`, `$workspace_lints`, `--exclude`, `test`/`run` over members. Profiles: the other keys need compiler switches.
+3. Registries over a network, `--sanitize`, LTO, other targets, SARIF, HTML documentation, doctests, coverage: not built.
+4. Sandbox: `--sandbox=strict` (confining reads), `__mk_shell_sandbox__`/`$allow_net`, `$mk_toolchain`. Without `--sandbox=on`, `make` runs rules unconfined; `test` always does.
 5. Outputs are checked before the helper writes them; someone who can write in the output folder could still swap in a link between the two.
 6. Installation: not relocatable. The compiler takes the trusted tree (raw memory without `$unsafe`) from the place of its prelude, so moving the prelude into the installation also needs the libraries installed there and a decision on what is trusted (owner, with the compiler and the runtime install). The build has no version number.
 7. `docs/audit/vulnerability-fixes.md` still lists `VF-21` as open; the vulnerability item records it.

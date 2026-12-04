@@ -7,6 +7,7 @@ $lang: 6;
 $import: ../../tool_support/host_io::*;
 $import: ./report::*;
 $import: ./install::*;
+$import: ./policy::*;
 $import: ./globals::*;
 $import: ./compile::*;
 $import: ./make::*;
@@ -92,6 +93,17 @@ $fn: dispatch(c: &mut Ctx, word: str, rest: &$list[str]) -> int64 {
     }
     $if (word == "run" || word == "exec" || word == "debug" || word == "profile" || word == "load_from" || word == "checkpoint") {
         $ret execution_command(c, word, rest);
+    }
+    $if (word == "vre" || word == "vvm") {
+        # a launcher is handed its words unchanged and knows no policy, so a floor cannot be kept through it
+        $var: Policy p <- policy_none();
+        $var: int64 status <- installation_policy(c, &mut p);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        $if (p.floor.length > 0) {
+            $ret fail(c, "ERR_SEAL_SCOPE_DENIED", "the installation policy keeps the scopes " + p.floor + " on and vetra " + word + " cannot enforce them");
+        }
     }
     $if (word == "vre" || word == "vvm" || word == "mvc") {
         $ret product_command(c, word, rest);

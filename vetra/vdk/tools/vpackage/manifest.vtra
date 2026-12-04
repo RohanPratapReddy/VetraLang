@@ -323,6 +323,83 @@ $fn: mf_section(tree: &Tree, key: str, kind: str, m: &mut Manifest) -> str {
     $ret "";
 }
 
+# ---- build profiles -----------------------------------------------------------------------------------------
+# a key of $profiles or of one profile without its optional "$"; "" when it is no plain word: [a-z][a-z0-9_]{0,63}
+$fn: mf_word(text: str) -> str {
+    $var: str s <- text;
+    $if (s.starts_with("$")) {
+        s <- s.slice(1, s.length);
+    }
+    $if (s.length == 0 || s.length > 64) {
+        $ret "";
+    }
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 c <- s.byte_at(i);
+        $if (!((c >= 97 && c <= 122) || (i > 0 && ((c >= 48 && c <= 57) || c == 95)))) {
+            $ret "";
+        }
+        i <- i + 1;
+    }
+    $ret s;
+}
+
+# whether two keys of an object name the same word, "$dev" and "dev" for instance
+$fn: mf_word_twice(tree: &Tree, node: uint64, at: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < at) {
+        $if (mf_word(tree.nodes[node].keys[i]) == mf_word(tree.nodes[node].keys[at])) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# $profiles: a map of profile names to maps of the profile keys of the convention with plain values. This tool does not use them; the
+# command that builds decides which of them its compiler can honour.
+$fn: mf_profiles(tree: &Tree) -> str {
+    $var: int64 node <- tree_get(tree, 0, "$profiles");
+    $if (node < 0) {
+        $ret "";
+    }
+    $var: uint64 n <- node as uint64;
+    $if (tree.nodes[n].kind != JSON_BEGIN_OBJECT || tree.nodes[n].keys.len() > 64) {
+        $ret "ERR_PKG_001: $profiles is not a map of at most 64 profiles";
+    }
+    $var: $list[str] known <- ["inherits", "opt_level", "debug_assertions", "overflow_checks", "panic", "lto", "codegen_units", "deterministic"];
+    $var: uint64 i <- 0;
+    $while (i < tree.nodes[n].keys.len()) {
+        $var: str name <- tree.nodes[n].keys[i];
+        $var: uint64 body <- tree.nodes[n].items[i];
+        $if (mf_word(name).length == 0 || mf_word_twice(tree, n, i) || tree.nodes[body].kind != JSON_BEGIN_OBJECT) {
+            $ret "ERR_PKG_001: the profile " + name + " has a bad or repeated name or is not a map";
+        }
+        $var: uint64 j <- 0;
+        $while (j < tree.nodes[body].keys.len()) {
+            $var: str key <- tree.nodes[body].keys[j];
+            $var: str word <- mf_word(key);
+            $var: uint64 value <- tree.nodes[body].items[j];
+            $var: bool ok <- false;
+            $var: uint64 k <- 0;
+            $while (k < known.len()) {
+                ok <- ok || known[k] == word;
+                k <- k + 1;
+            }
+            $if (!ok || mf_word_twice(tree, body, j)) {
+                $ret "ERR_PKG_002: the key " + key + " of the profile " + name + " is unknown or repeated";
+            }
+            $var: uint64 kind <- tree.nodes[value].kind;
+            $if (!(kind == JSON_STRING || kind == JSON_NUMBER || kind == JSON_TRUE || kind == JSON_FALSE)) {
+                $ret "ERR_PKG_001: " + key + " of the profile " + name + " is not a plain value";
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
 $fn: mf_empty() -> Manifest {
     $var: $list[Dependency] none <- [];
     $ret Manifest { name: "", version: "", description: "", license: "", publishable: 1, dependencies: none };
@@ -338,8 +415,12 @@ $fn: mf_parse(src: &$list[uint8], m: &mut Manifest) -> str {
     $if (tree.nodes[0].kind != JSON_BEGIN_OBJECT) {
         $ret "ERR_PKG_001: the manifest is not a map";
     }
-    $var: $list[str] top <- ["$package", "$dependencies", "$dev_dependencies", "$build_dependencies"];
+    $var: $list[str] top <- ["$package", "$dependencies", "$dev_dependencies", "$build_dependencies", "$profiles"];
     fault <- mf_only(&tree, 0, &top, "the manifest");
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    fault <- mf_profiles(&tree);
     $if (fault.length > 0) {
         $ret fault;
     }

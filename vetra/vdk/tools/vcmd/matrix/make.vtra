@@ -76,9 +76,10 @@ $fn: make_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         got <- take_value(args, &mut i, "--sandbox", &mut v);
         $if (got != 0) {
-            $if (v != "off") {
-                $ret bad_flag(c, "--sandbox=" + v + ": there is no build sandbox yet; only off is accepted");
+            $if (!(v == "off" || v == "on")) {
+                $ret bad_flag(c, "--sandbox=" + v + ": on refuses sockets to the rules, off is the default; strict is not built, as reads are not confined");
             }
+            pass.push("--sandbox=" + v);
             $continue;
         }
         $if (a == "-B" || a == "--always-make") {

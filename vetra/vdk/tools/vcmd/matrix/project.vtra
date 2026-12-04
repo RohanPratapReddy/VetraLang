@@ -222,6 +222,26 @@ $fn: registry_words(c: &mut Ctx, sub: str, words: &$list[str], undo: bool, regis
     $ret ST_OK;
 }
 
+# the one word of add (<name> or <name>@<requirement>, or --version for the requirement) and of remove (<name>)
+$fn: change_word(c: &mut Ctx, sub: str, words: &$list[str], requirement: str, spec: &mut str) -> int64 {
+    $if (words.len() != 1 || words[0].length == 0 || words[0].starts_with("-")) {
+        $ret bad_flag(c, "vetra pkg " + sub + " takes one name; several names in one call are not built");
+    }
+    $var: str word <- words[0];
+    $var: int64 at <- word.find("@");
+    $if (sub == "remove" && at >= 0) {
+        $ret bad_flag(c, "pkg remove takes a name without a requirement");
+    }
+    $if (at >= 0 && requirement.length > 0) {
+        $ret bad_flag(c, "the requirement is given twice, after @ and with --version");
+    }
+    $if (requirement.length > 0) {
+        word <- word + "@" + requirement;
+    }
+    *spec <- word;
+    $ret ST_OK;
+}
+
 $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: str sub <- "";
     $var: bool undo <- false;
@@ -231,6 +251,8 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: str format <- "";
     $var: bool dry <- false;
     $var: bool frozen_lock <- false;
+    $var: bool development <- false;
+    $var: str requirement <- "";
     $var: $list[str] pass <- [];
     $var: $list[str] words <- [];
     $var: uint64 i <- 0;
@@ -261,6 +283,9 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         $if (got == 0) {
             got <- string_flag(c, args, &mut i, "--format", "--format", &mut format);
         }
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--version", "--version", &mut requirement);
+        }
         $if (got == 1) {
             $continue;
         }
@@ -269,6 +294,8 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $if (a == "--dry-run") {
             dry <- true;
+        } $elif (a == "--dev") {
+            development <- true;
         } $elif (a == "--undo") {
             undo <- true;
         } $elif (a == "--frozen-lockfile") {
@@ -307,11 +334,25 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if (sub.length == 0) {
         $ret bad_flag(c, "pkg needs a subcommand");
     }
-    $if (sub == "add" || sub == "remove" || sub == "update" || sub == "audit" || sub == "why" || sub == "outdated" || sub == "vendor" || sub == "fetch" || sub == "owner" || sub == "login" || sub == "logout" || sub == "cache" || sub == "facades") {
+    $if (sub == "update" || sub == "audit" || sub == "why" || sub == "outdated" || sub == "vendor" || sub == "fetch" || sub == "owner" || sub == "login" || sub == "logout" || sub == "cache" || sub == "facades") {
         $ret not_built(c, "vetra pkg " + sub);
     }
     $if (undo && sub != "yank") {
         $ret bad_flag(c, "--undo belongs to pkg yank");
+    }
+    $if ((development || requirement.length > 0) && !(sub == "add" || (sub == "remove" && requirement.length == 0))) {
+        $ret bad_flag(c, "--dev belongs to pkg add and pkg remove, --version to pkg add");
+    }
+    $if (sub == "add" || sub == "remove") {
+        $if (dry || frozen_lock || key.length > 0 || signature.length > 0 || format.length > 0) {
+            $ret bad_flag(c, "vetra pkg " + sub + " takes a name, --dev, --registry=<folder> and --trust=<file>; --dry-run is not built");
+        }
+        $var: str spec <- "";
+        status <- change_word(c, sub, &words, requirement, &mut spec);
+        $if (status != ST_OK) {
+            $ret status;
+        }
+        words <- [spec];
     }
     $if (sub == "search" || sub == "info" || sub == "yank") {
         $if (dry || frozen_lock || key.length > 0 || signature.length > 0 || trust.length > 0 || format.length > 0) {
@@ -328,11 +369,12 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $ret run_tool(c, "vpackage", &listing, c.json == 1);
     }
-    $if (!(sub == "sync" || sub == "tree" || sub == "verify" || sub == "publish")) {
+    $var: bool change <- sub == "add" || sub == "remove";
+    $if (!(change || sub == "sync" || sub == "tree" || sub == "verify" || sub == "publish")) {
         $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "vetra pkg " + sub + suggestion(sub, "add remove update sync publish tree audit search info why outdated verify vendor fetch"));
     }
     $var: bool strict <- listed(&words, "--strict-hashes");
-    $if (words.len() > 0 && !(strict && words.len() == 1 && sub == "verify")) {
+    $if (!change && words.len() > 0 && !(strict && words.len() == 1 && sub == "verify")) {
         $ret bad_flag(c, "vetra pkg " + sub + ": unexpected " + words[0]);
     }
     $if (frozen_lock && sub != "sync") {
@@ -366,7 +408,14 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             full.push("--signature=" + signature);
         }
     }
-    $if (sub == "sync" && (frozen_lock || c.locked == 1)) {
+    $if (change) {
+        full.push(words[0]);
+        $if (development) {
+            full.push("--dev");
+        }
+    }
+    # vpackage refuses add and remove under --locked, as the lock would change
+    $if ((sub == "sync" && (frozen_lock || c.locked == 1)) || (change && (c.locked == 1 || c.frozen == 1))) {
         full.push("--locked");
     }
     $if (trust.length > 0) {

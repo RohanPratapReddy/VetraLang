@@ -8,6 +8,7 @@ $lang: 6;
 $import: ../tool_support/host_io::*;
 $import: ../tool_support/digest::*;
 $import: ./read::*;
+$import: ./sandbox::*;
 
 $const: uint64 MK_MAX_NODES <- 20000;
 $const: uint64 MK_MAX_INPUT <- 67108864;
@@ -45,6 +46,7 @@ $struct: Options {
     uint64 keep;
     uint64 silent;
     uint64 explain;
+    uint64 sandbox;
 }
 
 $fn: gr_new() -> Graph {
@@ -750,6 +752,10 @@ $fn: gr_key(b: &Build, o: &Options, lines: &$list[$list[str]], inputs: &$list[st
         h_push_str(&mut text, controls[i] + " " + v.text + "\n");
         i <- i + 1;
     }
+    # what a rule made with the network open is not taken for what it makes without
+    $if (o.sandbox == 1) {
+        h_push_str(&mut text, "sandbox on\n");
+    }
     $var: $list[str] env <- [];
     gr_environment(b, o, &mut env);
     i <- 0;
@@ -814,7 +820,12 @@ $fn: gr_execute(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> str {
             $break;
         }
         words[0] <- program;
-        $var: int64 status <- h_run_env(&words, &env, "", 0);
+        $var: int64 status <- 0;
+        $if (o.sandbox == 1) {
+            status <- sb_run(&words, &env);
+        } $else {
+            status <- h_run_env(&words, &env, "", 0);
+        }
         $if (status >= 128) {
             fault <- "ERR_CLI_RULE_SIGNALED: " + n.name + ": " + h_join_words(&words) + " ended by signal " + str_from_i64(status - 128);
         } $elif (status != 0) {

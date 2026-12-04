@@ -8,6 +8,7 @@ $import: ../../tool_support/host_io::*;
 $import: ./report::*;
 $import: ./install::*;
 $import: ./globals::*;
+$import: ./manifests::*;
 
 $const: uint64 CM_COMPILE <- 0;
 $const: uint64 CM_BUILD <- 1;
@@ -27,6 +28,7 @@ $struct: Unit {
     uint64 library;
     uint64 deterministic;
     uint64 all;
+    str member;
 }
 
 $fn: compiler_pass_flag(a: str) -> bool {
@@ -56,7 +58,7 @@ $fn: unbuilt_compile_flag(a: str) -> bool {
     $if (n == "--fix" || n == "--fix-dry-run" || n == "--pgo-gen" || n == "--pgo-use" || n == "--sample-profile" || n == "--emit-stack-sizes" || n == "--timings") {
         $ret true;
     }
-    $if (n == "--crate-name" || n == "--pkg-name" || n == "--emit-vbf-text" || n.starts_with("--vbf-") || n == "--features" || n == "--no-default-features" || n == "--package") {
+    $if (n == "--crate-name" || n == "--pkg-name" || n == "--emit-vbf-text" || n.starts_with("--vbf-") || n == "--features" || n == "--no-default-features") {
         $ret true;
     }
     $ret n == "--async-compile" || n == "--compile-threads" || n == "--jit-tier" || n == "--fn-arena-limit" || n == "--dcvbf";
@@ -133,6 +135,17 @@ $fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> i
             u.output <- v;
             $continue;
         }
+        got <- take_value(args, &mut i, "--package", &mut v);
+        $if (got == 0) {
+            got <- take_value(args, &mut i, "-p", &mut v);
+        }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0 || u.member.length > 0) {
+                $ret bad_flag(c, "--package takes one member name, once");
+            }
+            u.member <- v;
+            $continue;
+        }
         got <- take_value(args, &mut i, "--emit", &mut v);
         $if (got != 0) {
             $if (got == 2 || v.length == 0) {
@@ -203,7 +216,7 @@ $fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> i
 }
 
 # the settings of the invocation that the compiler can honour, as its arguments
-$fn: common_arguments(c: &mut Ctx, u: &Unit, mode: uint64, out: &mut $list[str]) -> int64 {
+$fn: common_arguments(c: &mut Ctx, u: &mut Unit, mode: uint64, out: &mut $list[str]) -> int64 {
     $if (c.seal.length > 0 || config_get(c, "seal.require").length > 0) {
         $ret sealing_refused(c, "vetra compile", "a protection scope is on or required, and no supported key store can sign or open sealed code");
     }
@@ -213,15 +226,25 @@ $fn: common_arguments(c: &mut Ctx, u: &Unit, mode: uint64, out: &mut $list[str])
     $if (!(c.mcpu == "" || c.mcpu == "native")) {
         $ret bad_flag(c, "--mcpu " + c.mcpu + ": the compiler has no processor selection");
     }
-    $if (c.profile == "release") {
-        out.push("--profile=release");
-    } $elif (c.profile == "" || c.profile == "dev") {
-        out.push("--profile=dev");
-    } $else {
-        $ret bad_flag(c, "--profile " + c.profile + ": the compiler builds dev and release only (test belongs to vetra test)");
+    $var: str selected <- c.profile;
+    $if (selected.length == 0) {
+        selected <- "dev";
     }
+    $var: Plan plan <- Plan { base: "", level: "", deterministic: 0 };
+    $var: str above <- "";
+    $var: str fault <- mn_profile(mn_profile_root(c.root, &mut above), selected, &mut plan);
+    $if (fault.length > 0) {
+        $ret bad_flag(c, "--profile " + selected + ": " + fault);
+    }
+    out.push("--profile=" + plan.base);
+    # the command line wins over the profile
     $if (u.level.length > 0) {
         out.push(u.level);
+    } $elif (plan.level.length > 0) {
+        out.push(plan.level);
+    }
+    $if (plan.deterministic == 1 && mode != CM_CHECK && u.check == 0) {
+        u.deterministic <- 1;
     }
     $var: uint64 i <- 0;
     $while (i < u.pass.len()) {
@@ -275,12 +298,98 @@ $fn: name_valid(name: str) -> bool {
     }
     $ret !name.ends_with("__");
 }
-$fn: has_members(root: str) -> bool {
-    $var: $list[uint8] data <- [];
-    $if (h_read_file(h_join(root, "registrar.pkg.yml"), CONFIG_LIMIT * 16, &mut data) != H_READ_OK) {
-        $ret false;
+# build and check of a workspace: the chosen members, or the one --package names, in the order of the manifest; the first failure ends it.
+# Every member writes into the one target folder of the root.
+$fn: build_workspace(c: &mut Ctx, u: &mut Unit, mode: uint64, common: &mut $list[str], w: &Workspace) -> int64 {
+    $if (!(mode == CM_BUILD || mode == CM_CHECK)) {
+        $ret bad_flag(c, "in a workspace only vetra build and vetra check take no input");
     }
-    $ret h_str_range(&data, 0, data.len()).contains("\"$members\"");
+    $if (u.output.length > 0 || u.emit.length > 0 || u.vbf.length > 0 || u.from.length > 0) {
+        $ret bad_flag(c, "-o, --emit and --emit-vbf are not built for a workspace");
+    }
+    $var: $list[uint64] chosen <- [];
+    $var: uint64 i <- 0;
+    $if (u.member.length > 0) {
+        $while (i < w.names.len()) {
+            $if (w.names[i] == u.member) {
+                chosen.push(i);
+            }
+            i <- i + 1;
+        }
+        $if (chosen.len() == 0) {
+            $ret fail(c, "ERR_CLI_WORKSPACE_MEMBER_MISSING", "no member of the workspace is named " + u.member);
+        }
+    } $else {
+        $while (i < w.chosen.len()) {
+            chosen.push(w.chosen[i]);
+            i <- i + 1;
+        }
+    }
+    $var: bool checking <- mode == CM_CHECK || u.check == 1;
+    $var: str folder <- "";
+    $if (checking) {
+        $if (u.deterministic == 1) {
+            $ret bad_flag(c, "a check writes nothing: --deterministic does not apply");
+        }
+        common.push("--check");
+    } $else {
+        $var: str profile <- c.profile;
+        $if (profile.length == 0) {
+            profile <- "dev";
+        }
+        folder <- below_root(c, h_join(target_folder(c, ""), profile));
+        $var: int64 made <- ensure_folder(c, folder);
+        $if (made != ST_OK) {
+            $ret made;
+        }
+    }
+    i <- 0;
+    $while (i < chosen.len()) {
+        $var: uint64 at <- chosen[i];
+        i <- i + 1;
+        $var: str member <- w.paths[at];
+        $if (member == ".") {
+            member <- "";
+        } $else {
+            member <- member + "/";
+        }
+        $var: uint64 library <- u.library;
+        $var: str input <- below_root(c, member + "src/main.vtra");
+        $if (h_stat(input).kind != H_FILE) {
+            input <- below_root(c, member + "src/lib.vtra");
+            library <- 1;
+        }
+        $if (h_stat(input).kind != H_FILE || (member.length > 0 && !real_folders(c.root, member + "src"))) {
+            $ret fail(c, "ERR_CLI_WORKSPACE_MEMBER_MISSING", "the member " + w.names[at] + " holds neither src/main.vtra nor src/lib.vtra");
+        }
+        $var: str binary <- "";
+        $var: str vbf <- "";
+        $if (!checking) {
+            $if (library == 1) {
+                vbf <- h_join(folder, w.names[at] + ".vbf");
+            } $else {
+                binary <- h_join(folder, w.names[at]);
+            }
+            # a scoped name names a folder below the target folder
+            $var: str parent <- h_parent(binary + vbf);
+            $var: int64 made <- ensure_folder(c, parent);
+            $if (made != ST_OK) {
+                $ret made;
+            }
+            made <- output_allowed(c, binary + vbf);
+            $if (made != ST_OK) {
+                $ret made;
+            }
+        }
+        $var: int64 status <- produce(c, common, input, binary, vbf, library);
+        $if (status == ST_OK && u.deterministic == 1) {
+            status <- deterministic_check(c, common, input, binary, vbf, library);
+        }
+        $if (status != ST_OK) {
+            $ret status;
+        }
+    }
+    $ret ST_OK;
 }
 
 $fn: stem(path: str) -> str {
@@ -443,15 +552,39 @@ $fn: build_unit(c: &mut Ctx, u: &mut Unit, mode: uint64) -> int64 {
     $var: str name <- "";
     $var: uint64 library <- u.library;
     $var: bool packaged <- u.inputs.len() == 0;
+    $if (packaged && c.root.length > 0) {
+        $var: bool is <- false;
+        $var: Workspace w <- mn_workspace_new();
+        $var: str fault <- mn_workspace(c.root, &mut is, &mut w);
+        $if (fault.length > 0) {
+            $var: str condition <- "ERR_CLI_MANIFEST_INVALID";
+            $if (fault.contains("ERR_PKG_014")) {
+                condition <- "ERR_CLI_WORKSPACE_MEMBER_MISSING";
+            }
+            $ret fail(c, condition, fault);
+        }
+        $if (is) {
+            $ret build_workspace(c, u, mode, &mut common, &w);
+        }
+        $var: str above <- "";
+        $var: str owner <- mn_profile_root(c.root, &mut above);
+        $if (owner != c.root) {
+            $var: str why <- "";
+            $if (above.length > 0) {
+                why <- " (it cannot be read: " + above + ")";
+            }
+            $ret bad_flag(c, "this package lies in the workspace at " + owner + why + "; build it there with --package=<name>");
+        }
+    }
+    $if (u.member.length > 0) {
+        $ret bad_flag(c, "--package selects a member of a workspace, built from its root without an input");
+    }
     $if (!packaged) {
         input <- u.inputs[0];
         name <- stem(input);
     } $else {
         $if (c.root.length == 0) {
             $ret fail(c, "ERR_CLI_MANIFEST_INVALID", "no input file and no registrar.pkg.yml here or above");
-        }
-        $if (has_members(c.root)) {
-            $ret bad_flag(c, "workspaces with $members are not built");
         }
         input <- below_root(c, "src/main.vtra");
         $if (h_stat(input).kind != H_FILE) {
@@ -572,7 +705,7 @@ $fn: build_unit(c: &mut Ctx, u: &mut Unit, mode: uint64) -> int64 {
 $fn: unit_new() -> Unit {
     $var: $list[str] inputs <- [];
     $var: $list[str] pass <- [];
-    $ret Unit { inputs: inputs, pass: pass, output: "", emit: "", vbf: "", from: "", level: "", check: 0, library: 0, deterministic: 0, all: 0 };
+    $ret Unit { inputs: inputs, pass: pass, output: "", emit: "", vbf: "", from: "", level: "", check: 0, library: 0, deterministic: 0, all: 0, member: "" };
 }
 
 # the words that VETRAC_FLAGS may add: none of them removes a check, reads another source, replaces the prelude, widens trust or changes

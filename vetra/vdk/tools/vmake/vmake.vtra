@@ -2,8 +2,9 @@ $lang: 6;
 # ============================================================================
 # vmake: the command line of the build driver (vetra make).
 #   vmake [TARGET...] [KEY=VALUE...] [-f <file.vtramk>] [-C <folder>] [-j <n|auto>] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild]
-#         [--clean] [--dump-dag=dot|json] [--sandbox=off]
-# Rules run one at a time whatever -j says. There is no sandbox: --sandbox=on and strict are refused.
+#         [--clean] [--dump-dag=dot|json] [--sandbox=on|off]
+# Rules run one at a time whatever -j says. --sandbox=on refuses every socket to the rules (sandbox.vtra) and runs nothing where that
+# cannot be arranged; files are not confined, so strict is refused. Without the flag there is no sandbox.
 # Exit: 0, 1 a rule failed, a cycle, or -q found work, 2 usage, 3 no usable build file.
 # Built with --profile=release (see tool_support/digest.vtra).
 # ============================================================================
@@ -11,6 +12,7 @@ $lang: 6;
 $import: ../tool_support/host_io::*;
 $import: ./read::*;
 $import: ./graph::*;
+$import: ./sandbox::*;
 
 $struct: Command {
     str file;
@@ -25,7 +27,7 @@ $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vmake: " + why + "\n");
     }
-    h_err("usage: vmake [TARGET...] [KEY=VALUE...] [-f F.vtramk] [-C DIR] [-j N|auto] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild] [--clean] [--dump-dag=dot|json] [--sandbox=off]\n");
+    h_err("usage: vmake [TARGET...] [KEY=VALUE...] [-f F.vtramk] [-C DIR] [-j N|auto] [-B] [-n] [-q] [-k] [-s] [--explain-rebuild] [--clean] [--dump-dag=dot|json] [--sandbox=on|off]\n");
     $ret 2;
 }
 $fn: fail(fault: str) -> int64 {
@@ -146,7 +148,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: Command c <- Command { file: "", folder: "", dump: "", targets: targets, given: pairs, clean: 0 };
     $var: $list[Setting] given <- [];
     $var: $list[str] host <- [];
-    $var: Options o <- Options { given: given, host: host, always: 0, dry: 0, question: 0, keep: 0, silent: 0, explain: 0 };
+    $var: Options o <- Options { given: given, host: host, always: 0, dry: 0, question: 0, keep: 0, silent: 0, explain: 0, sandbox: 0 };
     $var: uint64 i <- 1;
     $while (i < args.len()) {
         $var: str a <- args[i];
@@ -181,7 +183,9 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         } $elif (a == "--dump-dag=dot" || a == "--dump-dag=json") {
             c.dump <- a.slice(11, a.length);
         } $elif (a == "--sandbox=off") {
-            $continue;
+            o.sandbox <- 0;
+        } $elif (a == "--sandbox=on") {
+            o.sandbox <- 1;
         } $elif (a.starts_with("-")) {
             $ret usage("unknown or unbuilt option " + a);
         } $elif (a.find("=") > 0) {
@@ -189,6 +193,9 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
         } $else {
             c.targets.push(a);
         }
+    }
+    $if (o.sandbox == 1 && !sb_available()) {
+        $ret usage("--sandbox=on: this system does not let a rule be confined; nothing was run");
     }
     $if (c.folder.length > 0 && $sys_call(80, h_cstr(c.folder)) != 0) {
         $ret fail("ERR_CLI_BUILD_FILE_MISSING: cannot enter " + c.folder);
@@ -212,7 +219,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     i <- 0;
     $while (i < b.allow.len()) {
         $var: str value <- h_env(argc, argv, b.allow[i]);
-        $if (value.length > 0) {
+        # confined rules keep the fixed PATH of the driver
+        $if (value.length > 0 && !(o.sandbox == 1 && b.allow[i] == "PATH")) {
             o.host.push(b.allow[i] + "=" + value);
         }
         i <- i + 1;

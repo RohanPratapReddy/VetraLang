@@ -1,0 +1,279 @@
+$lang: 6;
+# ============================================================================
+# policy: the administrator's seal policy of an installation, conf/policy/seal.yml beside the running `vetra` (docs/cli, seal keys and VBF
+# document, Section 5.2; docs/platform/seal, command line document, Section 6). The floor turns scopes on that no flag, variable or
+# configuration turns off; the ceiling only forbids. A file that is there and cannot be trusted or understood stops the command: it is
+# never read as "no policy".
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+
+$const: uint64 POLICY_LIMIT <- 16384;
+
+$struct: Policy {
+    uint64 present;
+    str floor;
+    uint64 allow_cross;
+    uint64 allow_export;
+    uint64 allow_key_backup;
+    uint64 allow_no_seal_flag;
+    uint64 strict_revocation;
+}
+
+# what an absent policy means; allow_export and allow_key_backup start closed, as the configuration keys of the same name do
+$fn: policy_none() -> Policy {
+    $ret Policy { present: 0, floor: "", allow_cross: 1, allow_export: 0, allow_key_backup: 0, allow_no_seal_flag: 1, strict_revocation: 0 };
+}
+
+# the scopes of two lists, in the order internal, share, cross; "" and "off" name none
+$fn: policy_union(a: str, b: str) -> str {
+    $var: str out <- "";
+    $if (a.contains("internal") || b.contains("internal")) {
+        out <- "internal";
+    }
+    $if (a.contains("share") || b.contains("share")) {
+        $if (out.length > 0) {
+            out <- out + ",";
+        }
+        out <- out + "share";
+    }
+    $if (a.contains("cross") || b.contains("cross")) {
+        $if (out.length > 0) {
+            out <- out + ",";
+        }
+        out <- out + "cross";
+    }
+    $ret out;
+}
+
+# the floor joined to what was asked for; "" or why the ceiling forbids the result
+$fn: policy_effective(p: &Policy, requested: str, out: &mut str) -> str {
+    $var: str all <- policy_union(p.floor, requested);
+    $if (p.allow_cross == 0 && all.contains("cross")) {
+        $ret "the installation policy does not allow the cross scope (ceiling.allow_cross is false)";
+    }
+    *out <- all;
+    $ret "";
+}
+
+$fn: policy_trim(s: str) -> str {
+    $var: uint64 a <- 0;
+    $var: uint64 b <- s.length;
+    $while (a < b && (s.byte_at(a) == 32 || s.byte_at(a) == 13)) {
+        a <- a + 1;
+    }
+    $while (b > a && (s.byte_at(b - 1) == 32 || s.byte_at(b - 1) == 13)) {
+        b <- b - 1;
+    }
+    $ret s.slice(a, b);
+}
+
+$fn: policy_flag(value: str, slot: &mut uint64) -> bool {
+    $if (value == "true") {
+        *slot <- 1;
+        $ret true;
+    }
+    $if (value == "false") {
+        *slot <- 0;
+        $ret true;
+    }
+    $ret false;
+}
+
+# one key with its value; full is section.key, or the key at the top
+$fn: policy_set(p: &mut Policy, scopes: &mut str, full: str, value: str) -> bool {
+    $if (full == "version" || full == "min_suite") {
+        # only version 1 and suite 1 exist; a higher minimum could not be enforced
+        $ret value == "1";
+    }
+    $if (full == "revocation") {
+        $if (value == "strict") {
+            p.strict_revocation <- 1;
+            $ret true;
+        }
+        $ret value == "soft";
+    }
+    $if (full == "recovery_recipient") {
+        # nothing in this installation seals; the name is only checked to be there
+        $ret value.length > 0;
+    }
+    $if (full == "floor.internal" || full == "floor.share" || full == "floor.cross") {
+        $var: uint64 on <- 0;
+        $if (!policy_flag(value, &mut on)) {
+            $ret false;
+        }
+        $if (on == 1) {
+            *scopes <- policy_union(*scopes, full.slice(6, full.length));
+        }
+        $ret true;
+    }
+    $if (full == "ceiling.allow_cross") {
+        $ret policy_flag(value, &mut p.allow_cross);
+    }
+    $if (full == "ceiling.allow_export") {
+        $ret policy_flag(value, &mut p.allow_export);
+    }
+    $if (full == "ceiling.allow_key_backup") {
+        $ret policy_flag(value, &mut p.allow_key_backup);
+    }
+    $if (full == "ceiling.allow_no_seal_flag") {
+        $ret policy_flag(value, &mut p.allow_no_seal_flag);
+    }
+    $ret false;
+}
+
+# block maps of two levels with plain values; every other form, an unknown key and a repeated key are refused
+$fn: policy_parse(text: str, p: &mut Policy) -> str {
+    $var: $list[str] lines <- h_split(text, 10);
+    $var: $list[str] seen <- [];
+    $var: str scopes <- "";
+    $var: str section <- "";
+    $var: uint64 indent <- 0;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        i <- i + 1;
+        $var: str where <- "line " + str_from_u64(i) + ": ";
+        $var: int64 hash <- line.find(" #");
+        $if (hash >= 0) {
+            line <- line.slice(0, hash as uint64);
+        }
+        $var: str body <- policy_trim(line);
+        $if (body.length == 0 || body.starts_with("#") || body == "---") {
+            $continue;
+        }
+        $if (line.contains("\t")) {
+            $ret where + "a tab is not read";
+        }
+        $var: uint64 depth <- 0;
+        $while (depth < line.length && line.byte_at(depth) == 32) {
+            depth <- depth + 1;
+        }
+        $var: int64 colon <- body.find(":");
+        $if (colon <= 0) {
+            $ret where + "only `key: value` maps are read";
+        }
+        $var: str key <- policy_trim(body.slice(0, colon as uint64));
+        $var: str value <- policy_trim(body.slice(colon as uint64 + 1, body.length));
+        $if (value.length >= 2 && value.byte_at(0) == 34 && value.byte_at(value.length - 1) == 34) {
+            value <- value.slice(1, value.length - 1);
+        }
+        $var: str full <- key;
+        $if (depth == 0) {
+            section <- "";
+            indent <- 0;
+            $if (key == "floor" || key == "ceiling") {
+                $if (value.length > 0) {
+                    $ret where + key + " is a block of keys";
+                }
+                section <- key;
+            }
+        } $else {
+            $if (section.length == 0 || (indent != 0 && depth != indent)) {
+                $ret where + "unexpected indentation";
+            }
+            indent <- depth;
+            full <- section + "." + key;
+        }
+        $var: uint64 k <- 0;
+        $while (k < seen.len()) {
+            $if (seen[k] == full) {
+                $ret where + full + " is given twice";
+            }
+            k <- k + 1;
+        }
+        seen.push(full);
+        $if (depth == 0 && section.length > 0) {
+            $continue;
+        }
+        $if (!policy_set(p, &mut scopes, full, value)) {
+            $ret where + full + " has a key or value that this installation cannot enforce";
+        }
+    }
+    $var: uint64 k <- 0;
+    $var: bool versioned <- false;
+    $while (k < seen.len()) {
+        $if (seen[k] == "version") {
+            versioned <- true;
+        }
+        k <- k + 1;
+    }
+    $if (!versioned) {
+        $ret "version: 1 is required";
+    }
+    $if (p.allow_cross == 0 && scopes.contains("cross")) {
+        $ret "floor.cross is true while ceiling.allow_cross is false";
+    }
+    p.floor <- scopes;
+    p.present <- 1;
+    $ret "";
+}
+
+# 1 absent, 0 a trusted regular file or folder (as wanted), -1 anything else, an unreadable parent included. Trusted: owned by root or by
+# owner, and writable by its owner only.
+$fn: policy_entry(path: str, folder: bool, owner: uint64) -> int64 {
+    $var: int64 buf <- $sys_mmap(4096);
+    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 256);
+    $var: uint64 mode <- 0;
+    $var: uint64 uid <- 0;
+    $if (r == 0) {
+        mode <- load_u32((buf as ptr) + 24) as uint64;
+        uid <- load_u32((buf as ptr) + 28) as uint64;
+    }
+    $sys_munmap(buf as ptr, 4096);
+    # ENOENT only
+    $if (r == 0 - 2) {
+        $ret 1;
+    }
+    $var: uint64 kind <- 32768;
+    $if (folder) {
+        kind <- 16384;
+    }
+    $if (r != 0 || (mode & 61440) != kind || (mode & 18) != 0 || (uid != 0 && uid != owner)) {
+        $ret 0 - 1;
+    }
+    $ret 0;
+}
+
+$fn: policy_owner(path: str) -> uint64 {
+    $var: int64 buf <- $sys_mmap(4096);
+    $var: uint64 uid <- 0;
+    $if ($sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 256) == 0) {
+        uid <- load_u32((buf as ptr) + 28) as uint64;
+    }
+    $sys_munmap(buf as ptr, 4096);
+    $ret uid;
+}
+
+# reads the policy of the installation folder; "" (with present 0 when there is none) or why the command must stop
+$fn: policy_load(install: str, p: &mut Policy) -> str {
+    $if (install.length == 0) {
+        $ret "";
+    }
+    $var: uint64 owner <- policy_owner(install);
+    $var: str conf <- h_join(install, "conf");
+    $var: str folder <- h_join(conf, "policy");
+    $var: str path <- h_join(folder, "seal.yml");
+    $var: int64 state <- policy_entry(conf, true, owner);
+    $if (state == 0) {
+        state <- policy_entry(folder, true, owner);
+    }
+    $if (state == 0) {
+        state <- policy_entry(path, false, owner);
+    }
+    $if (state == 1) {
+        $ret "";
+    }
+    $if (state != 0) {
+        $ret path + ": the policy and its folders must be real, owned by root or the owner of the installation, and writable by the owner only";
+    }
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(path, POLICY_LIMIT, &mut data) != H_READ_OK) {
+        $ret path + ": the policy cannot be read or is larger than 16384 bytes";
+    }
+    $var: str fault <- policy_parse(h_str_range(&data, 0, data.len()), p);
+    $if (fault.length > 0) {
+        $ret path + " " + fault;
+    }
+    $ret "";
+}
