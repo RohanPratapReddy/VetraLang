@@ -35,8 +35,7 @@ $struct: SealedDataEnvelope {
 $fn: enclave_listed(list: &$list[$list[uint8]], v: &$list[uint8]) -> bool {
     $var: uint64 i <- 0;
     $while (i < list.len()) {
-        $var: $list[uint8] e <- list[i];
-        $if (virt_bytes_equal(&e, v)) { $ret true; }
+        $if (virt_bytes_equal(&list[i], v)) { $ret true; }
         i <- i + 1;
     }
     $ret false;
@@ -59,15 +58,11 @@ $fn: enclave_reject(code: EnclaveError) -> Result[bool, EnclaveFault] {
 # which this library does not do. An empty measurement list refuses everything unless allow_any_measurement is set. challenge is the 64 bytes the verifier
 # expects in report_data.
 $fn: enclave_check_claims(q: &AttestationQuote, p: &AttestationPolicy, challenge: &$list[uint8]) -> Result[bool, EnclaveFault] {
-    $var: EnclaveMeasurement m <- q.measurement;
-    $var: $list[uint8] digest <- m.measurement_digest;
-    $var: $list[uint8] signer <- m.signer_digest;
-    $var: $list[uint8] data <- q.report_data;
     $if (q.debug && !p.allow_debug) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_DEBUG_ENCLAVE_REJECTED); }
-    $if (challenge.len() != 64 || !virt_bytes_equal(&data, challenge)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_REPORT_DATA_MISMATCH); }
+    $if (challenge.len() != 64 || !virt_bytes_equal(&q.report_data, challenge)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_REPORT_DATA_MISMATCH); }
     $if (p.allowed_measurements.len() == 0 && !p.allow_any_measurement) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH); }
-    $if (p.allowed_measurements.len() != 0 && !enclave_listed(&p.allowed_measurements, &digest)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH); }
-    $if (p.allowed_signers.len() != 0 && !enclave_listed(&p.allowed_signers, &signer)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH); }
+    $if (p.allowed_measurements.len() != 0 && !enclave_listed(&p.allowed_measurements, &q.measurement.measurement_digest)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH); }
+    $if (p.allowed_signers.len() != 0 && !enclave_listed(&p.allowed_signers, &q.measurement.signer_digest)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_MEASUREMENT_MISMATCH); }
     $if (q.isv_svn < p.min_isv_svn || !enclave_tcb_at_least(q.tcb_svn, p.min_tcb)) { $ret enclave_reject(EnclaveError::ERR_ENCLAVE_TCB_OUT_OF_DATE); }
     $ret Result[bool, EnclaveFault]::Ok(true);
 }
