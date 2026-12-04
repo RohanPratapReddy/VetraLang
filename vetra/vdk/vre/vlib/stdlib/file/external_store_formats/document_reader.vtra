@@ -6,9 +6,10 @@ $lang: 6;
 #   es_bson_next(&[uint8] b, uint64 start, &mut uint64 cursor, &mut EsElement element, &mut bool more) -> int64
 #       cursor is 0 before the first element; more is false at the end of the document that begins at start
 #   es_bson_integer(&[uint8] b, &EsElement element, &mut int64 value) -> bool    kinds int32, int64 and date time
+#   es_bson_double(&[uint8] b, &EsElement element, &mut float64 value) -> bool
 # Offsets of an element count from the start of b. For text they cover the bytes without length and closing zero; for
 # a nested document or array they cover it whole, so value_at serves as the start of a further walk. Text and names are
-# not checked for being UTF-8; floating values are given as their eight bytes.
+# not checked for being UTF-8.
 
 $import: ./errors;
 
@@ -153,6 +154,16 @@ $pub $fn: es_bson_integer(b: &[uint8], element: &EsElement, value: &mut int64) -
         $ret true;
     }
     $ret false;
+}
+
+$pub $fn: es_bson_double(b: &[uint8], element: &EsElement, value: &mut float64) -> bool {
+    *value <- 0.0;
+    $if (element.kind != ES_BSON_DOUBLE || element.value_length != 8) { $ret false; }
+    $if (element.value_at > b.len() || b.len() - element.value_at < 8) { $ret false; }
+    $var: uint64 bits <- _es_little(b, element.value_at, 8);
+    $var: &float64 view <- (&bits) as &float64;
+    *value <- *view;
+    $ret true;
 }
 
 $export: $all;

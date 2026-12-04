@@ -5,6 +5,7 @@ $lang: 6;
 #   es_bson_open(&mut out, &mut at, &mut start)                 begins the outermost document
 #   es_bson_nest(&mut out, &mut at, name, as_array, &mut start) begins a member document or array
 #   es_bson_put_int32 / es_bson_put_int64 / es_bson_put_boolean / es_bson_put_null / es_bson_put_text
+#   es_bson_put_date_time / es_bson_put_double / es_bson_put_binary
 #   es_bson_close(&mut out, &mut at, start)                     ends the document begun at start; inner ones first
 $import: ./errors;
 
@@ -81,6 +82,34 @@ $fn: es_bson_put_boolean(out: &mut [uint8], at: &mut uint64, name: str, value: b
 
 $fn: es_bson_put_null(out: &mut [uint8], at: &mut uint64, name: str) -> int64 {
     $ret es_bson_put_scalar(out, at, 10, name, 0, 0);
+}
+
+# milliseconds from the start of 1970
+$fn: es_bson_put_date_time(out: &mut [uint8], at: &mut uint64, name: str, milliseconds: int64) -> int64 {
+    $var: uint64 bits <- 0;
+    $if (milliseconds >= 0) { bits <- milliseconds as uint64; } $else { bits <- 0xFFFFFFFFFFFFFFFF - ((0 - (milliseconds + 1)) as uint64); }
+    $ret es_bson_put_scalar(out, at, 9, name, bits, 8);
+}
+
+# the eight bytes of the value as they are, whatever it holds
+$fn: es_bson_put_double(out: &mut [uint8], at: &mut uint64, name: str, value: float64) -> int64 {
+    $var: float64 held <- value;
+    $var: &uint64 bits <- (&held) as &uint64;
+    $ret es_bson_put_scalar(out, at, 1, name, *bits, 8);
+}
+
+$fn: es_bson_put_binary(out: &mut [uint8], at: &mut uint64, name: str, subtype: uint8, bytes: &[uint8]) -> int64 {
+    $var: uint64 n <- bytes.len();
+    $if (n >= ES_DOCUMENT_BYTE_LIMIT) { $ret ERR_EXT_CONVERSION_INCOMPATIBLE; }
+    $var: int64 status <- es_document_member(out, at, 5, name, n + 5);
+    $if (status != 0) { $ret status; }
+    $var: uint64 p <- *at;
+    es_document_store(out, p, n, 4);
+    out[p + 4] <- subtype;
+    $var: uint64 i <- 0;
+    $while (i < n) { out[p + 5 + i] <- bytes[i]; i += 1; }
+    *at <- p + n + 5;
+    $ret 0;
 }
 
 # text is the bytes of the value; it may hold zero bytes and is not checked for being UTF-8
