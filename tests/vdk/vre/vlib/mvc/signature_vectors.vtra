@@ -1,0 +1,127 @@
+$lang: 6;
+# status: 0
+# The digests and the signature verification of the toolkit against published answers (FIPS 180-4 examples, RFC 8032 section 7.1), against
+# the encodings strict verification has to refuse, and against the standard library (the digests below are also those of
+# ../../../tools/boot/library_agreement.vtra). Exit status 0, or the number of the first wrong answer.
+$import: user;
+$import: parts/hex;
+$import: parts/signer;
+$import: parts/agreement;
+
+$var: Arr[uint8:64] answer;
+$fn: digest_is(ptr text, uint64 n, bool wide, ptr want) -> bool {
+    digest_of(text, n, wide, &answer[0] as ptr);
+    $ret hex_is(&answer[0], want);
+}
+$var: Arr[uint8:1000] letters;
+$fn: published_digests() -> int64 {
+    $var: ptr long_text <- "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    $var: ptr longer_text <- "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu";
+    $if (!digest_is("" as ptr, 0, false, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")) { $ret 1; }
+    $if (!digest_is("abc" as ptr, 3, false, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")) { $ret 2; }
+    $if (!digest_is(long_text, 56, false, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")) { $ret 3; }
+    $if (!digest_is("" as ptr, 0, true, "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e")) { $ret 4; }
+    $if (!digest_is("abc" as ptr, 3, true, "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f")) { $ret 5; }
+    $if (!digest_is(longer_text, 112, true, "8e959b75dae313da8cf4f72814fc143f8f7779c6eb9f7fa17299aeadb6889018501d289e4900f7e4331b99dec4b5433ac7d329eeb6dd26545e96e55b874be909")) { $ret 6; }
+    # a million letters, added a thousand at a time
+    $var: int64 i <- 0;
+    $while (i < 1000) { letters[i] <- 97; i += 1; }
+    $var: Digest d;
+    digest_start(&d, false);
+    i <- 0;
+    $while (i < 1000) { digest_add(&d, &letters[0] as ptr, 1000); i += 1; }
+    digest_finish(&d, &answer[0] as ptr);
+    $if (!hex_is(&answer[0], "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")) { $ret 7; }
+    $ret 0;
+}
+$var: Arr[uint8:32] key;
+$var: Arr[uint8:64] signature;
+$var: Arr[uint8:32] body;
+$fn: verifies(uint64 length) -> bool { $ret signature_verify(&key[0], &signature[0], 0 as ptr, 0, &body[0] as ptr, length); }
+$fn: published_case(ptr key_text, ptr body_text, ptr signature_text) -> bool {
+    hex_read(&key[0], key_text);
+    $var: uint64 n <- hex_read(&body[0], body_text);
+    hex_read(&signature[0], signature_text);
+    $if (!verifies(n)) { $ret false; }
+    # another message, another key, R changed, S changed
+    $if (verifies(n + 1)) { $ret false; }
+    key[1] <- key[1] ^ 1;
+    $if (verifies(n)) { $ret false; }
+    key[1] <- key[1] ^ 1;
+    signature[2] <- signature[2] ^ 1;
+    $if (verifies(n)) { $ret false; }
+    signature[2] <- signature[2] ^ 1;
+    signature[40] <- signature[40] ^ 1;
+    $if (verifies(n)) { $ret false; }
+    signature[40] <- signature[40] ^ 1;
+    $ret verifies(n);
+}
+$fn: published_signatures() -> int64 {
+    $if (!published_case("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "", "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")) { $ret 11; }
+    $if (!published_case("3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", "72", "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00")) { $ret 12; }
+    $if (!published_case("fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025", "af82", "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a")) { $ret 13; }
+    $ret 0;
+}
+# whether the 32 bytes read as a point, and as one of small order
+$var: Arr[uint8:32] encoding;
+$fn: reads(ptr text) -> bool {
+    hex_read(&encoding[0], text);
+    $var: Point p;
+    $ret point_read(&p, &encoding[0]);
+}
+$fn: small(ptr text) -> bool {
+    hex_read(&encoding[0], text);
+    $var: Point p;
+    $ret point_read(&p, &encoding[0]) && point_small_order(&p);
+}
+$fn: refused_encodings() -> int64 {
+    # the neutral point, a point of order four, a point of order two: all read, all of small order
+    $if (!small("0100000000000000000000000000000000000000000000000000000000000000")) { $ret 21; }
+    $if (!small("0000000000000000000000000000000000000000000000000000000000000000")) { $ret 22; }
+    $if (!small("ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")) { $ret 23; }
+    # y = p and y = p + 1 are second spellings of 0 and 1; the sign bit on x = 0; a y with no point
+    $if (reads("edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")) { $ret 24; }
+    $if (reads("eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")) { $ret 25; }
+    $if (reads("0100000000000000000000000000000000000000000000000000000000000080")) { $ret 26; }
+    $if (reads("0200000000000000000000000000000000000000000000000000000000000000")) { $ret 27; }
+    # S with the group order added satisfies the equation and is refused all the same
+    hex_read(&key[0], "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+    hex_read(&signature[0], "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b");
+    $var: int64 carry <- 0;
+    $var: int64 i <- 0;
+    $while (i < 32) {
+        $var: int64 v <- signature[32 + i] as int64 + curve_order[i] + carry;
+        signature[32 + i] <- (v & 255) as uint8;
+        carry <- v >&s 8;
+        i += 1;
+    }
+    $if (carry != 0 || verifies(0)) { $ret 28; }
+    # a key of small order with S = 0 and the neutral R would satisfy the equation for any message
+    hex_read(&key[0], "0100000000000000000000000000000000000000000000000000000000000000");
+    i <- 0;
+    $while (i < 64) { signature[i] <- 0; i += 1; }
+    signature[0] <- 1;
+    $if (verifies(5)) { $ret 29; }
+    $ret 0;
+}
+$fn: library_answers() -> int64 {
+    agreement_digests(false, &answer[0]);
+    $if (!hex_is(&answer[0], "60d63ff40b5558727a9b786ac0be9300f7ca58fd9ddd3b2f3681b369018a87dc")) { $ret 31; }
+    agreement_digests(true, &answer[0]);
+    $if (!hex_is(&answer[0], "e1f2f7d5d8fc48db06ec2a0eed639593f549caffa40245747258761214a3ec07134903fde52ace6cfae161a82097ba01f33a97d48dd6a80d4521d96d7401357e")) { $ret 32; }
+    $if (agreement_signatures(&answer[0]) != 0) { $ret 33; }
+    $if (!hex_is(&answer[0], "ac7cc2dc23912ee00330b81243bb2fdbf287b2acd53cc46676af5d3b850d934a")) { $ret 34; }
+    # the test signer reproduces the first published signature, byte for byte
+    $var: TestSigner s;
+    signer_published(&s);
+    signer_sign(&s, 0 as ptr, 0, 0 as ptr, 0, &signature[0]);
+    $if (!hex_is(&s.public[0], "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a") || !hex_is(&signature[0], "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")) { $ret 35; }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    $var: int64 r <- published_digests();
+    $if (r == 0) { r <- published_signatures(); }
+    $if (r == 0) { r <- refused_encodings(); }
+    $if (r == 0) { r <- library_answers(); }
+    $ret r as int32;
+}

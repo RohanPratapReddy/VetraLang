@@ -1,0 +1,146 @@
+$lang: 6;
+# status: 0
+# The hand over record helpers of the toolkit and its filling from UEFI answers: the check of a record, the largest free range, a memory map
+# made up here (good, in any order, with the kernel cut out, and wrong in each way), frame buffer modes and a configuration list. No firmware
+# is called. Exit status 0, or the number of the first wrong answer.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/firmware/uefi_tables;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/handover/record;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/handover/from_uefi;
+
+$var: Handover record;
+$var: Arr[MemoryRange:1024] ranges;
+$var: uint64 base;
+$var: uint64 pages;
+$fn: range(uint64 n, uint64 start, uint64 length, uint32 kind) -> void {
+    ranges[n].base <- start;
+    ranges[n].length <- length;
+    ranges[n].kind <- kind;
+    record.memory_ranges <- &ranges[0] as uint64;
+    record.memory_count <- n + 1;
+}
+$fn: largest() -> bool { $ret handover_largest_free(&record, 0x100000, 0x100000000, &base, &pages); }
+$fn: free_ranges() -> int64 {
+    range(0, 0, 0xA0000, RANGE_FREE);
+    range(1, 0x100000, 0x400000, RANGE_FREE);
+    range(2, 0x500000, 0x40000000, RANGE_LOADER);
+    range(3, 0x100000000, 0x40000000, RANGE_FREE);
+    $if (!largest() || base != 0x100000 || pages != 0x400) { $ret 1; }
+    # what crosses a limit is cut at it; a start inside a page is rounded up
+    range(0, 0x80000, 0x100000, RANGE_FREE);
+    record.memory_count <- 1;
+    $if (!largest() || base != 0x100000 || pages != 0x80) { $ret 2; }
+    range(0, 0xFFF00800, 0x40000000, RANGE_FREE);
+    $if (!largest() || base != 0xFFF01000 || pages != 0xFF) { $ret 3; }
+    range(0, 0x100000000, 0x40000000, RANGE_FREE);
+    $if (largest() || pages != 0 || base != 0) { $ret 4; }
+    range(0, 0x100000, 0x40000000, RANGE_RECLAIMABLE);
+    $if (largest()) { $ret 5; }
+    range(0, 0x100001, 4095, RANGE_FREE);
+    $if (largest()) { $ret 6; }
+    # numbers at the end of the space do not wrap
+    range(0, 0xFFFFFFFFFFFFF001, 4094, RANGE_FREE);
+    $if (handover_largest_free(&record, 0, 0xFFFFFFFFFFFFFFFF, &base, &pages)) { $ret 7; }
+    $ret 0;
+}
+$var: Arr[MemoryDescriptor:8] map;
+$fn: descriptor(uint64 n, uint32 kind, uint64 physical, uint64 count) -> void {
+    map[n].kind <- kind;
+    map[n].physical <- physical;
+    map[n].virtual <- 0;
+    map[n].pages <- count;
+    map[n].attribute <- 0;
+}
+$fn: convert(uint64 count) -> bool {
+    record.magic <- HANDOVER_MAGIC;
+    record.version <- HANDOVER_VERSION;
+    record.size <- $sizeof(Handover) as uint32;
+    record.memory_ranges <- &ranges[0] as uint64;
+    record.kernel_physical <- 0x200000;
+    record.kernel_length <- 0x3000;
+    $ret uefi_ranges(&map[0] as uint64, count * $sizeof(MemoryDescriptor) as uint64, $sizeof(MemoryDescriptor) as uint64, &record);
+}
+$fn: is(uint64 n, uint64 start, uint64 length, uint32 kind) -> bool { $ret n < record.memory_count && ranges[n].base == start && ranges[n].length == length && ranges[n].kind == kind; }
+$fn: memory_map() -> int64 {
+    # out of order, with an empty descriptor
+    descriptor(0, 7, 0x1000000, 16);
+    descriptor(1, 2, 0x1FF000, 8);
+    descriptor(2, 11, 0xF0000000, 1);
+    descriptor(3, 4, 0x1000, 0x100);
+    descriptor(4, 7, 0x5000000, 0);
+    descriptor(5, 99, 0x2000000, 1);
+    $if (!convert(6) || record.memory_count != 7) { $ret 10; }
+    $if (!is(0, 0x1000, 0x100000, RANGE_RECLAIMABLE) || !is(1, 0x1FF000, 0x1000, RANGE_LOADER) || !is(2, 0x200000, 0x3000, RANGE_KERNEL) || !is(3, 0x203000, 0x4000, RANGE_LOADER)) { $ret 11; }
+    $if (!is(4, 0x1000000, 0x10000, RANGE_FREE) || !is(5, 0x2000000, 0x1000, RANGE_FIRMWARE) || !is(6, 0xF0000000, 0x1000, RANGE_DEVICE) || !handover_check(&record)) { $ret 12; }
+    # no descriptor holds the kernel; the kernel crosses its end; overlap; unaligned; a length that wraps
+    $if (convert(1)) { $ret 13; }
+    descriptor(0, 2, 0x200000, 2);
+    $if (convert(1)) { $ret 14; }
+    descriptor(0, 2, 0x200000, 3);
+    $if (!convert(1)) { $ret 15; }
+    descriptor(1, 7, 0x202000, 1);
+    $if (convert(2)) { $ret 16; }
+    descriptor(1, 7, 0x300001, 1);
+    $if (convert(2)) { $ret 17; }
+    descriptor(1, 7, 0xFFFFFFFFFFFFF000, 2);
+    $if (convert(2)) { $ret 18; }
+    descriptor(1, 7, 0x300000, 0x10000000001);
+    $if (convert(2)) { $ret 19; }
+    # sizes that make no sense
+    $if (uefi_ranges(&map[0] as uint64, 40, 32, &record) || uefi_ranges(&map[0] as uint64, 41, 40, &record) || uefi_ranges(&map[0] as uint64, 0, 40, &record)) { $ret 20; }
+    # a changed record no longer passes
+    $if (!convert(1)) { $ret 21; }
+    record.magic <- HANDOVER_MAGIC + 1;
+    $if (handover_check(&record)) { $ret 22; }
+    record.magic <- HANDOVER_MAGIC;
+    ranges[0].kind <- 7;
+    $if (handover_check(&record)) { $ret 23; }
+    ranges[0].kind <- RANGE_FREE;
+    $if (handover_check(&record)) { $ret 24; }
+    $ret 0;
+}
+$var: ScreenInformation information;
+$var: ScreenMode mode;
+$fn: screen(uint32 format, uint32 width, uint32 height, uint32 per_line, uint64 at, uint64 size) -> int64 {
+    information.format <- format;
+    information.width <- width;
+    information.height <- height;
+    information.per_line <- per_line;
+    mode.information <- &information;
+    mode.information_size <- 36;
+    mode.base <- at;
+    mode.size <- size;
+    $ret uefi_screen(&mode, 0x100000000, &record);
+}
+$fn: screens() -> int64 {
+    $if (screen(0, 800, 600, 832, 0x80000000, 832 * 4 * 600) != UEFI_SCREEN_FOUND || record.screen_pitch != 3328 || record.screen_format != SCREEN_RED_FIRST || record.screen_base != 0x80000000) { $ret 30; }
+    $if (screen(1, 800, 600, 800, 0x80000000, 800 * 4 * 600) != UEFI_SCREEN_FOUND || record.screen_format != SCREEN_BLUE_FIRST) { $ret 31; }
+    $if (screen(2, 800, 600, 800, 0x80000000, 800 * 4 * 600) != UEFI_SCREEN_NONE || record.screen_base != 0) { $ret 32; }
+    $if (screen(0, 800, 600, 799, 0x80000000, 0x1000000) != UEFI_SCREEN_WRONG || screen(0, 800, 600, 800, 0x80000000, 800 * 4 * 600 - 1) != UEFI_SCREEN_WRONG) { $ret 33; }
+    $if (screen(0, 800, 600, 800, 0xFFFFF000, 800 * 4 * 600) != UEFI_SCREEN_WRONG || screen(0, 800, 600, 800, 0x80000002, 800 * 4 * 600) != UEFI_SCREEN_WRONG || screen(0, 65536, 1, 65536, 0x80000000, 0x40000) != UEFI_SCREEN_WRONG) { $ret 34; }
+    mode.information_size <- 35;
+    $if (uefi_screen(&mode, 0x100000000, &record) != UEFI_SCREEN_WRONG || uefi_screen(0 as *ScreenMode, 0x100000000, &record) != UEFI_SCREEN_WRONG) { $ret 35; }
+    $ret 0;
+}
+$var: SystemTable system;
+$var: Arr[ConfigurationTable:3] tables;
+$fn: configuration() -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < 16) { tables[0].guid[i] <- guid_screen[i]; tables[1].guid[i] <- guid_acpi[i]; tables[2].guid[i] <- guid_acpi[i]; i += 1; }
+    tables[0].table <- 0x1000 as ptr;
+    tables[1].table <- 0x2000 as ptr;
+    tables[2].table <- 0x3000 as ptr;
+    system.configuration <- &tables[0];
+    system.configuration_count <- 3;
+    $if (uefi_configuration(&system, &guid_acpi[0]) != 0x2000 || uefi_configuration(&system, &guid_global[0]) != 0) { $ret 40; }
+    system.configuration_count <- 1;
+    $if (uefi_configuration(&system, &guid_acpi[0]) != 0) { $ret 41; }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    $var: int64 r <- free_ranges();
+    $if (r == 0) { r <- memory_map(); }
+    $if (r == 0) { r <- screens(); }
+    $if (r == 0) { r <- configuration(); }
+    $ret r as int32;
+}

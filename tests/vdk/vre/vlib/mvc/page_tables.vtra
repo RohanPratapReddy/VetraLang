@@ -1,0 +1,201 @@
+$lang: 6;
+# status: 0
+# The x86_64 page table helpers of the toolkit and the checked copies of program addresses over them: tables built in a block of this
+# program, whose addresses stand for physical ones, and walked by the helpers; the processor never sees them. Hostile addresses and lengths,
+# every level without a right, large pages, holes, many random ranges against a plain list of what is mapped, and ranges mapped one to one.
+# Exit status 0, or the number of the first wrong answer.
+$import: user;
+$import: parts/guarded;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/page_tables;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/user_memory;
+
+# a program's region: slot 255 of the root table, without the last page of the lower half
+$const: uint64 LOW <- 0x00007F8000000000;
+$const: uint64 HIGH <- 0x00007FFFFFFFF000;
+$const: uint64 SLOT <- 255;
+$const: int64 ARENA_PAGES <- 96;
+$var: Arr[uint8:ARENA_PAGES * 4096 + 4096] arena;
+$var: TablePool pool;
+$var: uint64 root;
+$var: Arr[uint8:8] secret;
+$var: Arr[uint8:16384] copy;
+# the pages mapped at LOW plus a number of pages: 0 none, 1 read only, 3 writable
+$var: Arr[uint8:64] mapped;
+$var: UserSpace program;
+
+$fn: translate(ptr context, uint64 page, bool writing) -> uint64 {
+    $var: uint64 physical <- 0;
+    $unsafe { $if (!table_user_page(context as uint64, LOW, HIGH, page, writing, &physical)) { $ret 0; } }
+    $ret physical;
+}
+$fn: pool_start(uint64 pages) -> void {
+    pool.base <- (&arena[0] as uint64 + 4095) & ~(4095 as uint64);
+    pool.pages <- pages;
+    pool.used <- 0;
+}
+$fn: fresh() -> bool {
+    pool_start(ARENA_PAGES as uint64);
+    root <- table_page(&pool);
+    $var: int64 i <- 0;
+    $while (i < 64) { mapped[i] <- 0; i += 1; }
+    $unsafe { $if (!user_start(&mut program, LOW, HIGH, translate, root as ptr)) { $ret false; } }
+    $ret root != 0;
+}
+# maps page n of the region, writable or not, and fills it with bytes that say which page it is
+$fn: give(uint64 n, bool writable) -> bool {
+    $var: uint64 page <- table_page(&pool);
+    $if (page == 0) { $ret false; }
+    $var: *uint8 b <- page as *uint8;
+    $var: uint64 i <- 0;
+    $while (i < 4096) { b[i] <- ((n * 31 + i) & 255) as uint8; i += 1; }
+    $var: uint64 rights <- TABLE_NO_EXECUTE;
+    $if (writable) { rights <- rights | TABLE_WRITE; mapped[n] <- 3; } $else { mapped[n] <- 1; }
+    $ret table_map_user(&pool, root, LOW, HIGH, LOW + n * 4096, page, rights);
+}
+$fn: reachable(uint64 address, uint64 length, bool writing) -> bool { $unsafe { $ret user_reachable(&program, address, length, writing); } }
+$fn: reads(uint64 address, uint64 length) -> bool { $ret reachable(address, length, false); }
+$fn: mappings() -> int64 {
+    $if (!fresh()) { $ret 10; }
+    $var: uint64 page <- table_page(&pool);
+    # nothing outside the region, nothing unaligned, no region beyond the lower half, no root
+    $if (table_map_user(&pool, root, LOW, HIGH, LOW - 4096, page, 0) || table_map_user(&pool, root, LOW, HIGH, HIGH, page, 0) || table_map_user(&pool, root, LOW, HIGH, 0x1000, page, 0)) { $ret 11; }
+    $if (table_map_user(&pool, root, LOW, 0xFFFFFFFFFFFFF000, 0xFFFFFFFF80000000, page, 0) || table_map_user(&pool, 0, LOW, HIGH, LOW, page, 0)) { $ret 12; }
+    $if (table_map_user(&pool, root, LOW, HIGH, LOW + 1, page, 0) || table_map_user(&pool, root, LOW, HIGH, LOW, page + 8, 0)) { $ret 13; }
+    $if (!table_map_user(&pool, root, LOW, HIGH, LOW, page, TABLE_WRITE | TABLE_LARGE) || table_map_user(&pool, root, LOW, HIGH, LOW, page, 0)) { $ret 14; }
+    $var: uint64 found <- 0;
+    $if (!table_user_page(root, LOW, HIGH, LOW + 123, true, &found) || found != page + 123) { $ret 15; }
+    # rights asked for beyond writing and not running are not given: no large page
+    $var: uint64 table <- root;
+    $var: int64 shift <- 39;
+    $while (shift >= 12) {
+        $var: *uint64 words <- table as *uint64;
+        $var: uint64 entry <- words[(LOW >&s shift) & 511];
+        $if ((entry & (TABLE_PRESENT | TABLE_USER | TABLE_WRITE)) != (TABLE_PRESENT | TABLE_USER | TABLE_WRITE) || (entry & TABLE_LARGE) != 0) { $ret 16; }
+        table <- entry & TABLE_ADDRESS;
+        shift -= 9;
+    }
+    $var: *uint64 words <- root as *uint64;
+    $if ((LOW >&s 39) != SLOT || words[SLOT] == 0 || words[0] != 0) { $ret 19; }
+    # the last page the region has, and no further
+    $if (!table_map_user(&pool, root, LOW, HIGH, HIGH - 4096, page, 0) || !reads(HIGH - 1, 1) || reads(HIGH - 1, 2) || reads(HIGH, 1)) { $ret 17; }
+    # a pool that runs out
+    pool.used <- pool.pages;
+    $if (table_map_user(&pool, root, LOW, HIGH, LOW + 0x40000000, page, 0)) { $ret 18; }
+    $ret 0;
+}
+$fn: hostile() -> int64 {
+    $if (!fresh() || !give(0, false) || !give(1, true) || !give(3, true)) { $ret 20; }
+    $if (!reads(LOW, 8192) || !reads(LOW + 4095, 2) || !reads(LOW + 3 * 4096, 4096)) { $ret 21; }
+    # the kernel, memory the kernel reaches, nothing, the far side of the hole in the address space
+    $if (reads(0xFFFFFFFF80000000, 1) || reads(&secret[0] as uint64, 8) || reads(root, 8) || reads(0, 1) || reads(0, 0)) { $ret 22; }
+    $if (reads(0x0000800000000000, 1) || reads(0x8000000000000000, 1) || reads(0xFFFFFFFFFFFFFFFF, 1) || reads(0xFFFF7F8000000000, 1)) { $ret 23; }
+    # the same numbers with other upper bits
+    $if (reads(LOW | 0x8000000000000000, 1) || reads(LOW | 0x0001000000000000, 1) || reads(LOW & 0xFFFFFFFF, 1)) { $ret 24; }
+    # holes and edges
+    $if (reads(LOW + 8192, 1) || reads(LOW + 8191, 2) || reads(LOW, 8193) || reads(LOW, 4 * 4096) || reads(LOW - 1, 2)) { $ret 25; }
+    # lengths that would wrap a sum
+    $if (reads(LOW, 0xFFFFFFFFFFFFFFFF) || reads(LOW + 1, 0xFFFFFFFFFFFFFFFF) || reads(LOW, 0 -% LOW) || reads(LOW, 0 -% LOW +% 8)) { $ret 26; }
+    # writing needs a page that may be written
+    $if (reachable(LOW, 1, true) || !reachable(LOW + 4096, 4096, true) || reachable(LOW + 4095, 2, true)) { $ret 27; }
+    # the walk itself refuses what lies outside the region, and a missing root
+    $var: uint64 found <- 0;
+    $if (table_user_page(0, LOW, HIGH, LOW, false, &found) || table_user_page(root, LOW + 4096, HIGH, LOW, false, &found) || table_user_page(root, LOW, 0xFFFFFFFFFFFFF000, LOW, false, &found)) { $ret 28; }
+    $ret 0;
+}
+# every level of the walk has to grant the access
+$fn: levels() -> int64 {
+    $var: int64 level <- 39;
+    $while (level >= 12) {
+        $var: int64 what <- 0;
+        $while (what < 4) {
+            $if (!fresh() || !give(1, true)) { $ret 30; }
+            $var: uint64 table <- root;
+            $var: int64 shift <- 39;
+            $while (shift > level) {
+                $var: *uint64 words <- table as *uint64;
+                table <- words[((LOW + 4096) >&s shift) & 511] & TABLE_ADDRESS;
+                shift -= 9;
+            }
+            $var: *uint64 words <- table as *uint64;
+            $var: uint64 index <- ((LOW + 4096) >&s level) & 511;
+            $if (what == 0) { words[index] <- words[index] & ~TABLE_PRESENT; $if (reads(LOW + 4096, 1)) { $ret 31; } }
+            $if (what == 1) { words[index] <- words[index] & ~TABLE_USER; $if (reads(LOW + 4096, 1)) { $ret 32; } }
+            $if (what == 2) { words[index] <- words[index] & ~TABLE_WRITE; $if (!reads(LOW + 4096, 1) || reachable(LOW + 4096, 1, true)) { $ret 33; } }
+            $if (what == 3 && level > 12) { words[index] <- words[index] | TABLE_LARGE; $if (reads(LOW + 4096, 1)) { $ret 34; } }
+            what += 1;
+        }
+        level -= 9;
+    }
+    $ret 0;
+}
+$fn: copies() -> int64 { $unsafe {
+    # pages that lie behind each other for the program and apart in memory
+    $if (!fresh() || !give(2, false) || !give(5, true) || !give(1, true) || !give(3, true)) { $ret 40; }
+    $var: uint64 i <- 0;
+    $while (i < 16384) { copy[i] <- 0xEE; i += 1; }
+    $if (user_copy_in(&program, &copy[0] as ptr, LOW + 4096 + 100, 3 * 4096 - 100) != 0) { $ret 41; }
+    i <- 0;
+    $while (i < 3 * 4096 - 100) {
+        $var: uint64 at <- 4096 + 100 + i;
+        $if (copy[i] != (((at >&s 12) * 31 + (at & 4095)) & 255) as uint8) { $ret 42; }
+        i += 1;
+    }
+    $if (copy[3 * 4096 - 100] != 0xEE) { $ret 43; }
+    # a range that is not all the program's copies nothing
+    copy[0] <- 0xEE;
+    $if (user_copy_in(&program, &copy[0] as ptr, LOW + 3 * 4096, 4097) != USER_BAD_ADDRESS || copy[0] != 0xEE) { $ret 44; }
+    $if (user_copy_out(&program, LOW + 2 * 4096, &copy[0] as ptr, 4) != USER_BAD_ADDRESS) { $ret 45; }
+    $ret 0;
+} }
+$fn: random() -> int64 {
+    $if (!fresh()) { $ret 50; }
+    $var: uint64 n <- 0;
+    $while (n < 64) { $if (chance(3) != 0 && !give(n, chance(2) == 0)) { $ret 51; } n += 1; }
+    $var: int64 round <- 0;
+    $while (round < 20000) {
+        $var: uint64 from <- chance(66 * 4096);
+        $var: uint64 length <- chance(3 * 4096) + 1;
+        $var: bool write <- chance(2) == 0;
+        $var: bool good <- true;
+        $var: uint64 page <- from >&s 12;
+        $while (page <= (from + length - 1) >&s 12) {
+            $if (page >= 64 || mapped[page] == 0 || (write && mapped[page] != 3)) { good <- false; }
+            page += 1;
+        }
+        $if (reachable(LOW + from, length, write) != good) { $ret 52; }
+        round += 1;
+    }
+    $ret 0;
+}
+$fn: one_to_one() -> int64 {
+    pool_start(ARENA_PAGES as uint64);
+    root <- table_page(&pool);
+    $var: uint64 rights <- table_rights(true, false);
+    $if (rights != (TABLE_PRESENT | TABLE_WRITE | TABLE_NO_EXECUTE) || table_rights(false, true) != TABLE_PRESENT) { $ret 60; }
+    $var: uint64 used <- pool.used;
+    $if (!table_cover(&pool, root, 0x3FE01000, 0x40200001, rights) || pool.used - used > table_cover_pages(0x3FE01000, 0x40200001)) { $ret 61; }
+    # again, and a part of it: nothing changes; other rights are refused
+    used <- pool.used;
+    $if (!table_cover(&pool, root, 0x40000000, 0x40000001, rights) || pool.used != used || table_cover(&pool, root, 0x40000000, 0x40000001, TABLE_PRESENT)) { $ret 62; }
+    # the walk finds the large entries
+    $var: *uint64 words <- root as *uint64;
+    $var: *uint64 third <- (words[0] & TABLE_ADDRESS) as *uint64;
+    $var: *uint64 second <- (third[1] & TABLE_ADDRESS) as *uint64;
+    $if (second[0] != (0x40000000 | rights | TABLE_LARGE) || second[1] != (0x40200000 | rights | TABLE_LARGE) || second[2] != 0) { $ret 63; }
+    $if (table_cover(&pool, root, 0, TABLE_LOWER_HALF + 1, rights) || table_cover(&pool, root, 2, 1, rights) || !table_cover(&pool, root, 5, 5, rights)) { $ret 64; }
+    $if (table_cover_pages(1, 1) != 0 || table_cover_pages(0, TABLE_LOWER_HALF + 1) != 0) { $ret 65; }
+    # a small page inside a large one is refused
+    $if (table_map(&pool, root, 0x40001000, 0x1000, TABLE_PRESENT, false)) { $ret 66; }
+    pool.used <- pool.pages;
+    $if (table_cover(&pool, root, 0x8000000000, 0x8000000001, rights)) { $ret 67; }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    $var: int64 r <- mappings();
+    $if (r == 0) { r <- hostile(); }
+    $if (r == 0) { r <- levels(); }
+    $if (r == 0) { r <- copies(); }
+    $if (r == 0) { r <- random(); }
+    $if (r == 0) { r <- one_to_one(); }
+    $ret r as int32;
+}

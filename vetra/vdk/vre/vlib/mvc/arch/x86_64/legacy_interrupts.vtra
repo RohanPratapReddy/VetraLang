@@ -1,0 +1,71 @@
+$lang: 6;
+# mvc toolkit, x86_64: what is written to the pair of 8259 interrupt controllers and to channel 0 of the interval timer of a PC, built as a
+# list of port writes that a program can look at and then send. Writing needs privilege and has not been run from this toolkit; the
+# encodings are tested, the hardware is unproven. Local and input output controllers of newer machines are not covered.
+$import: core/ports;
+$import: core/timer;
+
+$const: uint16 PORT_FIRST_COMMAND <- 0x20;
+$const: uint16 PORT_FIRST_DATA <- 0x21;
+$const: uint16 PORT_SECOND_COMMAND <- 0xA0;
+$const: uint16 PORT_SECOND_DATA <- 0xA1;
+$const: uint16 PORT_TIMER_COUNT <- 0x40;
+$const: uint16 PORT_TIMER_MODE <- 0x43;
+# end of interrupt, and the request to read which lines are in service
+$const: uint8 COMMAND_END <- 0x20;
+$const: uint8 COMMAND_IN_SERVICE <- 0x0B;
+
+$struct: PortWrite { uint16 port; uint8 value; }
+$struct: PortList { Arr[PortWrite:16] writes; uint64 count; }
+
+$fn: port_list_start(*PortList l) -> void { l.count <- 0; }
+$fn: port_list_add(*PortList l, uint16 port, uint8 value) -> bool {
+    $if (l.count >= 16) { $ret false; }
+    l.writes[l.count].port <- port;
+    l.writes[l.count].value <- value;
+    l.count <- l.count + 1;
+    $ret true;
+}
+# initialises both controllers to deliver their sixteen lines from vector base on (a multiple of eight, 32 or above), the second behind line
+# 2 of the first, and masks the lines whose bit is set in mask; false, with an empty list, for another base
+$fn: legacy_setup(*PortList l, uint64 base, uint16 mask) -> bool {
+    port_list_start(l);
+    $if (base < 32 || base > 240 || (base & 7) != 0) { $ret false; }
+    # initialise, with the fourth word to follow
+    port_list_add(l, PORT_FIRST_COMMAND, 0x11);
+    port_list_add(l, PORT_SECOND_COMMAND, 0x11);
+    # the vector of the first line of each
+    port_list_add(l, PORT_FIRST_DATA, base as uint8);
+    port_list_add(l, PORT_SECOND_DATA, (base + 8) as uint8);
+    # where the two are joined: a bit mask for the first, a number for the second
+    port_list_add(l, PORT_FIRST_DATA, 0x04);
+    port_list_add(l, PORT_SECOND_DATA, 0x02);
+    # the mode of an x86 machine, ended by command
+    port_list_add(l, PORT_FIRST_DATA, 0x01);
+    port_list_add(l, PORT_SECOND_DATA, 0x01);
+    port_list_add(l, PORT_FIRST_DATA, (mask & 255) as uint8);
+    port_list_add(l, PORT_SECOND_DATA, (mask >&s 8) as uint8);
+    $ret true;
+}
+# channel 0 as a rate generator at about hertz interrupts a second, low byte of the divisor first
+$fn: interval_timer_setup(*PortList l, uint64 hertz) -> void {
+    port_list_start(l);
+    $var: uint16 divisor <- timer_divisor(hertz);
+    port_list_add(l, PORT_TIMER_MODE, 0x34);
+    port_list_add(l, PORT_TIMER_COUNT, (divisor & 255) as uint8);
+    port_list_add(l, PORT_TIMER_COUNT, (divisor >&s 8) as uint8);
+}
+# whether an interrupt on the line is a false one: lines 7 and 15 can be raised without the controller holding them in service
+$fn: legacy_spurious(uint64 line, uint8 in_service) -> bool { $ret (line == 7 || line == 15) && (in_service & 0x80) == 0; }
+# what ends an interrupt of the line: nothing for a false one of the first controller, only the first for a false one of the second,
+# which did take it from the first
+$fn: legacy_end(*PortList l, uint64 line, bool spurious) -> void {
+    port_list_start(l);
+    $if (line >= 8 && !spurious) { port_list_add(l, PORT_SECOND_COMMAND, COMMAND_END); }
+    $if (line >= 8 || !spurious) { port_list_add(l, PORT_FIRST_COMMAND, COMMAND_END); }
+}
+# writes a list to its ports; needs privilege
+$fn: port_list_write(*PortList l) -> void {
+    $var: uint64 i <- 0;
+    $while (i < l.count && i < 16) { port_write_byte(l.writes[i].port, l.writes[i].value); i += 1; }
+}

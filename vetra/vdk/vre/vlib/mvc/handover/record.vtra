@@ -1,0 +1,99 @@
+$lang: 6;
+# mvc toolkit, hand over: the record a boot loader can pass to a kernel (docs/platform/boot/1-machine-boot.md, section 6), its check, and
+# the largest free range of its memory map. All addresses in it are physical; how they are mapped when the kernel is entered is the
+# program's. Plain memory work.
+
+# the bytes "HANDOVER"
+$const: uint64 HANDOVER_MAGIC <- 0x5245564F444E4148;
+$const: uint32 HANDOVER_VERSION <- 1;
+$const: uint64 HANDOVER_MOST_RANGES <- 1024;
+$const: uint32 RANGE_FREE <- 1;
+$const: uint32 RANGE_FIRMWARE <- 2;
+$const: uint32 RANGE_RECLAIMABLE <- 3;
+$const: uint32 RANGE_DEVICE <- 4;
+$const: uint32 RANGE_KERNEL <- 5;
+$const: uint32 RANGE_LOADER <- 6;
+$const: uint32 HANDOVER_VERIFIED <- 1;
+# 32 bits a pixel, the unused byte highest
+$const: uint32 SCREEN_RED_FIRST <- 1;
+$const: uint32 SCREEN_BLUE_FIRST <- 2;
+
+@repr(C)
+$struct: MemoryRange {
+    uint64 base;
+    uint64 length;
+    uint32 kind;
+    uint32 reserved;
+}
+@repr(C)
+$struct: Handover {
+    uint64 magic;
+    uint32 version;
+    uint32 size;
+    uint64 memory_ranges;
+    uint64 memory_count;
+    uint64 kernel_physical;
+    uint64 kernel_virtual;
+    uint64 kernel_length;
+    # an archive of first files, the command line, the frame buffer, a serial port: zero when absent
+    uint64 files_base;
+    uint64 files_length;
+    uint64 command_base;
+    uint64 command_length;
+    uint64 screen_base;
+    uint32 screen_width;
+    uint32 screen_height;
+    uint32 screen_pitch;
+    uint32 screen_format;
+    uint64 serial_port;
+    # the ACPI root pointer, or the device tree of a board
+    uint64 acpi_root;
+    uint64 device_tree;
+    uint32 entropy_present;
+    uint32 verification;
+    uint64 release_counter;
+    Arr[uint8:32] entropy;
+    Arr[uint8:32] signer;
+    Arr[uint8:32] kernel_digest;
+}
+
+# whether a kernel may use the record: the right shape, and a memory map that is sorted, without overlap and holds the kernel
+$fn: handover_check(*Handover h) -> bool {
+    $if (h.magic != HANDOVER_MAGIC || h.version != HANDOVER_VERSION || h.size as uint64 != $sizeof(Handover) as uint64) { $ret false; }
+    $if (h.memory_ranges == 0 || h.memory_count == 0 || h.memory_count > HANDOVER_MOST_RANGES || h.kernel_length == 0) { $ret false; }
+    $var: *MemoryRange ranges <- h.memory_ranges as *MemoryRange;
+    $var: uint64 end <- 0;
+    $var: bool kernel <- false;
+    $var: uint64 i <- 0;
+    $while (i < h.memory_count) {
+        $var: *MemoryRange r <- &ranges[i];
+        $if (r.length == 0 || r.kind < RANGE_FREE || r.kind > RANGE_LOADER || r.base < end || r.length > 0xFFFFFFFFFFFFFFFF - r.base) { $ret false; }
+        end <- r.base + r.length;
+        $if (r.kind == RANGE_KERNEL && r.base == h.kernel_physical && r.length == h.kernel_length) { kernel <- true; }
+        i += 1;
+    }
+    $ret kernel;
+}
+# the largest run of whole 4 KiB pages of one free range between floor and ceiling, in a record that has passed handover_check; false, with
+# no pages, when there is none
+$fn: handover_largest_free(*Handover h, uint64 floor, uint64 ceiling, *uint64 base, *uint64 pages) -> bool {
+    $var: *MemoryRange ranges <- h.memory_ranges as *MemoryRange;
+    *base <- 0;
+    *pages <- 0;
+    $var: uint64 i <- 0;
+    $while (i < h.memory_count) {
+        $if (ranges[i].kind == RANGE_FREE) {
+            $var: uint64 from <- ranges[i].base;
+            $var: uint64 end <- ranges[i].base + ranges[i].length;
+            $if (from < floor) { from <- floor; }
+            $if (end > ceiling) { end <- ceiling; }
+            $if (from < end && end - from >= 4096) {
+                $var: uint64 skip <- (4096 - (from & 4095)) & 4095;
+                $var: uint64 whole <- (end - from - skip) // 4096;
+                $if (whole > *pages) { *base <- from + skip; *pages <- whole; }
+            }
+        }
+        i += 1;
+    }
+    $ret *pages != 0;
+}

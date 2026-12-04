@@ -1,0 +1,70 @@
+$lang: 6;
+# mvc toolkit, hand over: a boot command line, words of printable characters separated by spaces, tabs and line ends, and the finding of
+# words and values in it. Plain memory work.
+
+# the longest command line these helpers are meant for
+$const: uint64 COMMAND_LIMIT <- 4096;
+
+$fn: command_space(uint8 c) -> bool { $ret c == 32 || c == 9 || c == 10 || c == 13; }
+$fn: command_valid(*uint8 text, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (!command_space(text[i]) && (text[i] < 33 || text[i] > 126)) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+# how many words start with the zero ended key; at and length receive the rest of the first of them
+$fn: command_find(*uint8 text, uint64 n, ptr key, *uint64 at, *uint64 length) -> uint64 {
+    $var: uint64 found <- 0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $if (command_space(text[i])) { i += 1; $continue; }
+        $var: uint64 end <- i;
+        $while (end < n && !command_space(text[end])) { end += 1; }
+        $var: uint64 k <- 0;
+        $while (load_u8(key + k as int64) != 0 && k < end - i && text[i + k] == load_u8(key + k as int64)) { k += 1; }
+        $if (load_u8(key + k as int64) == 0) {
+            $if (found == 0) { *at <- i + k; *length <- end - i - k; }
+            found += 1;
+        }
+        i <- end;
+    }
+    $ret found;
+}
+# whether the word stands in the line by itself
+$fn: command_has(*uint8 text, uint64 n, ptr word) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 length <- 0;
+    $ret command_find(text, n, word, &at, &length) != 0 && length == 0;
+}
+# 0x followed by one to sixteen hexadecimal digits
+$fn: command_hexadecimal(*uint8 text, uint64 n, *uint64 value) -> bool {
+    $if (n < 3 || n > 18 || text[0] != 48 || text[1] != 120) { $ret false; }
+    $var: uint64 v <- 0;
+    $var: uint64 i <- 2;
+    $while (i < n) {
+        $var: uint8 c <- text[i];
+        $var: uint64 digit <- 0;
+        $if (c >= 48 && c <= 57) { digit <- c as uint64 - 48; }
+        $else $if (c >= 97 && c <= 102) { digit <- c as uint64 - 87; }
+        $else $if (c >= 65 && c <= 70) { digit <- c as uint64 - 55; }
+        $else { $ret false; }
+        v <- (v <&s 4) | digit;
+        i += 1;
+    }
+    *value <- v;
+    $ret true;
+}
+# the serial port the line configures, as serial=0x3f8, or 0 when it names none; false for two of them or a value that is no port
+$fn: command_serial_port(*uint8 text, uint64 n, *uint64 port) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 length <- 0;
+    $var: uint64 count <- command_find(text, n, "serial=", &at, &length);
+    *port <- 0;
+    $if (count == 0) { $ret true; }
+    $var: uint64 value <- 0;
+    $if (count != 1 || !command_hexadecimal(&text[at], length, &value) || value == 0 || value > 0xFFF8) { $ret false; }
+    *port <- value;
+    $ret true;
+}

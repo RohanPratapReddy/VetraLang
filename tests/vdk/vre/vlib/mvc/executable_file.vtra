@@ -1,0 +1,124 @@
+$lang: 6;
+# status: 0
+# The executable reader of the toolkit (formats/executable) on hostile input: a hand made good file, every wrong field with its error, every
+# shortened file, and many random changes, always read from a copy that ends where memory ends. Whatever the reader accepts has to satisfy
+# its own promises. Exit status 0, or the number of the first wrong answer.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/formats/executable;
+$import: parts/image;
+$import: parts/guarded;
+
+$const: uint64 SPAN <- 0x4000000;
+$var: Arr[uint8:IMAGE_LENGTH] good;
+$var: Arr[uint8:IMAGE_LENGTH] work;
+$var: Executable out;
+
+$fn: parse(*uint8 file, uint64 n) -> int64 { $ret image_parse(guarded_copy(file, n), n, IMAGE_BASE, SPAN, &out); }
+$fn: promises(uint64 n) -> bool {
+    $if (out.count == 0 || out.count > SEGMENT_LIMIT || out.low < IMAGE_BASE || (out.low & 4095) != 0 || (out.high & 4095) != 0 || out.high <= out.low || out.high - out.low > SPAN) { $ret false; }
+    $var: bool entry <- false;
+    $var: uint64 end <- out.low;
+    $var: uint64 i <- 0;
+    $while (i < out.count) {
+        $var: *Segment s <- &out.segments[i];
+        $if (s.file_offset > n || s.file_length > n - s.file_offset || s.file_length > s.length || s.length == 0) { $ret false; }
+        $if ((s.address & 4095) != 0 || s.address < end || s.address > out.high || s.length > out.high - s.address) { $ret false; }
+        $if ((s.permissions & SEGMENT_WRITES) != 0 && (s.permissions & SEGMENT_RUNS) != 0) { $ret false; }
+        $if ((s.permissions & SEGMENT_RUNS) != 0 && out.entry >= s.address && out.entry - s.address < s.file_length) { entry <- true; }
+        end <- s.address + s.length;
+        i += 1;
+    }
+    $ret entry;
+}
+# the good file with one field replaced
+$fn: changed(uint64 at, uint64 bytes, uint64 value) -> int64 {
+    image_make(&work[0]);
+    put(&work[0], at, bytes, value);
+    $ret parse(&work[0], IMAGE_LENGTH);
+}
+$fn: good_file() -> int64 {
+    $if (parse(&good[0], IMAGE_LENGTH) != IMAGE_GOOD || !promises(IMAGE_LENGTH)) { $ret 1; }
+    $if (out.count != 3 || out.entry != IMAGE_BASE + 16 || out.low != IMAGE_BASE || out.high != IMAGE_BASE + 0x5000) { $ret 2; }
+    $if (out.segments[2].length != 0x2800 || out.segments[2].file_offset != 640 || out.segments[0].permissions != 5) { $ret 3; }
+    # an empty loaded entry is passed over
+    image_make(&work[0]);
+    put(&work[0], 64 + 56 + 32, 8, 0);
+    put(&work[0], 64 + 56 + 40, 8, 0);
+    $if (parse(&work[0], IMAGE_LENGTH) != IMAGE_GOOD || out.count != 2) { $ret 4; }
+    $ret 0;
+}
+$fn: wrong_fields() -> int64 {
+    $var: uint64 first <- 64;
+    $var: uint64 second <- 120;
+    $if (changed(0, 1, 0) != IMAGE_NOT_A_KERNEL) { $ret 10; }
+    $if (changed(4, 1, 1) != IMAGE_NOT_A_KERNEL) { $ret 11; }
+    $if (changed(5, 1, 2) != IMAGE_NOT_A_KERNEL) { $ret 12; }
+    $if (changed(16, 2, 3) != IMAGE_NOT_A_KERNEL) { $ret 13; }
+    $if (changed(18, 2, 183) != IMAGE_NOT_A_KERNEL) { $ret 14; }
+    $if (changed(54, 2, 32) != IMAGE_BAD_TABLE) { $ret 15; }
+    $if (changed(56, 2, 0) != IMAGE_BAD_TABLE) { $ret 16; }
+    $if (changed(56, 2, 0xFFFF) != IMAGE_BAD_TABLE) { $ret 17; }
+    $if (changed(32, 8, 0xFFFFFFFFFFFFFFF0) != IMAGE_BAD_TABLE) { $ret 18; }
+    $if (changed(32, 8, IMAGE_LENGTH - 8) != IMAGE_BAD_TABLE) { $ret 19; }
+    # offsets and lengths that would wrap a sum
+    $if (changed(first + 8, 8, 0xFFFFFFFFFFFFFFF0) != IMAGE_TOO_SHORT) { $ret 20; }
+    $if (changed(first + 32, 8, 0xFFFFFFFFFFFFFFFF) != IMAGE_BAD_SEGMENT) { $ret 21; }
+    $if (changed(first + 40, 8, 0xFFFFFFFFFFFFFFFF) != IMAGE_BAD_SEGMENT) { $ret 22; }
+    $if (changed(first + 16, 8, 0xFFFFFFFFFFFFF000) != IMAGE_BAD_SEGMENT) { $ret 23; }
+    # below the kernel half, not on a page, on the page of the segment before, beyond the span
+    $if (changed(first + 16, 8, 0x100000) != IMAGE_BAD_SEGMENT) { $ret 24; }
+    $if (changed(second + 16, 8, IMAGE_BASE + 0x1010) != IMAGE_BAD_SEGMENT) { $ret 25; }
+    $if (changed(second + 16, 8, IMAGE_BASE) != IMAGE_BAD_SEGMENT) { $ret 26; }
+    $if (changed(second + 56 + 16, 8, IMAGE_BASE + SPAN) != IMAGE_BAD_SEGMENT) { $ret 27; }
+    # written and run; not readable; unknown rights
+    $if (changed(first + 4, 4, 7) != IMAGE_BAD_SEGMENT) { $ret 28; }
+    $if (changed(second + 4, 4, 2) != IMAGE_BAD_SEGMENT) { $ret 29; }
+    $if (changed(second + 4, 4, 12) != IMAGE_BAD_SEGMENT) { $ret 30; }
+    # dynamic linking, an interpreter, thread storage, a stack that runs
+    $if (changed(64 + 3 * 56, 4, 2) != IMAGE_BAD_SEGMENT) { $ret 31; }
+    $if (changed(64 + 3 * 56, 4, 3) != IMAGE_BAD_SEGMENT) { $ret 32; }
+    $if (changed(64 + 3 * 56, 4, 7) != IMAGE_BAD_SEGMENT) { $ret 33; }
+    $if (changed(64 + 3 * 56 + 4, 4, 7) != IMAGE_BAD_SEGMENT) { $ret 34; }
+    # an entry outside the code, in data, past the bytes of the code
+    $if (changed(24, 8, 0) != IMAGE_BAD_ENTRY) { $ret 35; }
+    $if (changed(24, 8, IMAGE_BASE + 0x2000) != IMAGE_BAD_ENTRY) { $ret 36; }
+    $if (changed(24, 8, IMAGE_BASE + 64) != IMAGE_BAD_ENTRY) { $ret 37; }
+    $ret 0;
+}
+$fn: shortened_and_random() -> int64 {
+    $var: uint64 n <- 0;
+    $while (n < IMAGE_LENGTH) {
+        $if (parse(&good[0], n) == IMAGE_GOOD) { $ret 40; }
+        n += 1;
+    }
+    $var: int64 round <- 0;
+    $var: int64 accepted <- 0;
+    $while (round < 60000) {
+        image_make(&work[0]);
+        $var: uint64 changes <- 1 + chance(4);
+        $while (changes != 0) {
+            # mostly in the headers, in whole words half the time
+            $var: uint64 where <- chance(288);
+            $if (chance(2) == 0) { put(&work[0], where & ~(7 as uint64), 8, chance(0xFFFFFFFFFFFF) *% 0x10001); }
+            $else { work[where] <- chance(256) as uint8; }
+            changes <- changes - 1;
+        }
+        n <- IMAGE_LENGTH;
+        $if (chance(4) == 0) { n <- chance(IMAGE_LENGTH + 1); }
+        $if (parse(&work[0], n) == IMAGE_GOOD) {
+            $if (!promises(n)) { $ret 41; }
+            accepted += 1;
+        }
+        round += 1;
+    }
+    # the changes are mild enough for some files to stay good, so the promises were really looked at
+    $if (accepted == 0) { $ret 42; }
+    $ret 0;
+}
+$fn: main() -> int32 {
+    image_make(&good[0]);
+    $var: int64 r <- good_file();
+    $if (r == 0) { r <- wrong_fields(); }
+    $if (r == 0) { r <- shortened_and_random(); }
+    $ret r as int32;
+}

@@ -1,0 +1,122 @@
+$lang: 6;
+# mvc toolkit, x86_64: building and reading 4 level page tables from a pool of pages the caller owns below an address it can reach one to
+# one: mappings of 4 KiB and 2 MiB, ranges one to one, and mappings and checked walks for pages open to a program. Nothing is activated and
+# no translation is forgotten here: after taking a right away the caller has to invalidate. Plain memory work, run over a test's own memory.
+
+$const: uint64 TABLE_PRESENT <- 1;
+$const: uint64 TABLE_WRITE <- 2;
+$const: uint64 TABLE_USER <- 4;
+$const: uint64 TABLE_LARGE <- 0x80;
+$const: uint64 TABLE_NO_EXECUTE <- 0x8000000000000000;
+$const: uint64 TABLE_ADDRESS <- 0x000FFFFFFFFFF000;
+# the lower half of the address space of 4 level tables: nothing above it can be mapped one to one
+$const: uint64 TABLE_LOWER_HALF <- 0x0000800000000000;
+
+$struct: TablePool { uint64 base; uint64 pages; uint64 used; }
+
+# a zeroed page of the pool, or 0
+$fn: table_page(*TablePool pool) -> uint64 {
+    $if (pool.used >= pool.pages) { $ret 0; }
+    $var: uint64 page <- pool.base + pool.used * 4096;
+    pool.used <- pool.used + 1;
+    $var: *uint64 words <- page as *uint64;
+    $var: uint64 i <- 0;
+    $while (i < 512) { words[i] <- 0; i += 1; }
+    $ret page;
+}
+# the table below an entry, made when absent; 0 when the pool is empty or a large page is in the way
+$fn: table_below(*TablePool pool, uint64 table, uint64 index) -> uint64 {
+    $var: *uint64 words <- table as *uint64;
+    $if ((words[index] & TABLE_PRESENT) != 0) {
+        $if ((words[index] & TABLE_LARGE) != 0) { $ret 0; }
+        $ret words[index] & TABLE_ADDRESS;
+    }
+    $var: uint64 page <- table_page(pool);
+    $if (page != 0) { words[index] <- page | TABLE_PRESENT | TABLE_WRITE; }
+    $ret page;
+}
+# one mapping: 2 MiB when large, 4 KiB otherwise. A large mapping may be made again unchanged; a small one only once
+$fn: table_map(*TablePool pool, uint64 root, uint64 virtual, uint64 physical, uint64 rights, bool large) -> bool {
+    $var: uint64 third <- table_below(pool, root, (virtual >&s 39) & 511);
+    $if (third == 0) { $ret false; }
+    $var: uint64 second <- table_below(pool, third, (virtual >&s 30) & 511);
+    $if (second == 0) { $ret false; }
+    $var: *uint64 words <- second as *uint64;
+    $var: uint64 index <- (virtual >&s 21) & 511;
+    $if (large) {
+        $if ((words[index] & TABLE_PRESENT) != 0) { $ret words[index] == (physical | rights | TABLE_LARGE); }
+        words[index] <- physical | rights | TABLE_LARGE;
+        $ret true;
+    }
+    $var: uint64 first <- table_below(pool, second, index);
+    $if (first == 0) { $ret false; }
+    words <- first as *uint64;
+    index <- (virtual >&s 12) & 511;
+    $if ((words[index] & TABLE_PRESENT) != 0) { $ret false; }
+    words[index] <- physical | rights;
+    $ret true;
+}
+# the rights of a page that may be written or not and run or not
+$fn: table_rights(bool writes, bool runs) -> uint64 {
+    $var: uint64 rights <- TABLE_PRESENT;
+    $if (writes) { rights <- rights | TABLE_WRITE; }
+    $if (!runs) { rights <- rights | TABLE_NO_EXECUTE; }
+    $ret rights;
+}
+# how many pages of the pool table_cover can take at most for the range from base to end, besides the root
+$fn: table_cover_pages(uint64 base, uint64 end) -> uint64 {
+    $if (end <= base || end > TABLE_LOWER_HALF) { $ret 0; }
+    $ret ((end - 1) >&s 30) - (base >&s 30) + ((end - 1) >&s 39) - (base >&s 39) + 2;
+}
+# maps the 2 MiB pages that touch the range from base to end one to one with the rights; mapping a page again with the same rights is
+# allowed. False for a range beyond the lower half, a pool that is empty, or a page already mapped otherwise
+$fn: table_cover(*TablePool pool, uint64 root, uint64 base, uint64 end, uint64 rights) -> bool {
+    $if (end > TABLE_LOWER_HALF || base > end) { $ret false; }
+    $var: uint64 at <- base & ~(0x1FFFFF as uint64);
+    $while (at < end) {
+        $if (!table_map(pool, root, at, at, rights, true)) { $ret false; }
+        at <- at + 0x200000;
+    }
+    $ret true;
+}
+# maps one 4 KiB page of the region from low to high, in the lower half, open to a program; rights may add TABLE_WRITE and
+# TABLE_NO_EXECUTE. Every table on the way is opened to the program, so the region has to have entries of the root of its own. Nothing
+# outside the region and nothing already mapped
+$fn: table_map_user(*TablePool pool, uint64 root, uint64 low, uint64 high, uint64 virtual, uint64 physical, uint64 rights) -> bool {
+    $if (root == 0 || high > TABLE_LOWER_HALF || virtual < low || virtual >= high || (virtual & 4095) != 0 || (physical & ~TABLE_ADDRESS) != 0) { $ret false; }
+    $var: uint64 table <- root;
+    $var: int64 shift <- 39;
+    $while (shift > 12) {
+        $var: uint64 index <- (virtual >&s shift) & 511;
+        $var: uint64 next <- table_below(pool, table, index);
+        $if (next == 0) { $ret false; }
+        $var: *uint64 words <- table as *uint64;
+        words[index] <- words[index] | TABLE_USER;
+        table <- next;
+        shift -= 9;
+    }
+    $var: *uint64 words <- table as *uint64;
+    $var: uint64 index <- (virtual >&s 12) & 511;
+    $if ((words[index] & TABLE_PRESENT) != 0) { $ret false; }
+    words[index] <- physical | (rights & (TABLE_WRITE | TABLE_NO_EXECUTE)) | TABLE_PRESENT | TABLE_USER;
+    $ret true;
+}
+# the address in memory behind an address of a program in the region, as the processor would grant it: every level present and open to the
+# program and, for a write, writable. False otherwise, and for large pages
+$fn: table_user_page(uint64 root, uint64 low, uint64 high, uint64 address, bool write, *uint64 physical) -> bool {
+    $if (root == 0 || high > TABLE_LOWER_HALF || address < low || address >= high) { $ret false; }
+    $var: uint64 needed <- TABLE_PRESENT | TABLE_USER;
+    $if (write) { needed <- needed | TABLE_WRITE; }
+    $var: uint64 table <- root;
+    $var: int64 shift <- 39;
+    $while (shift >= 12) {
+        $var: *uint64 words <- table as *uint64;
+        $var: uint64 entry <- words[(address >&s shift) & 511];
+        $if ((entry & needed) != needed) { $ret false; }
+        $if (shift > 12 && (entry & TABLE_LARGE) != 0) { $ret false; }
+        table <- entry & TABLE_ADDRESS;
+        shift -= 9;
+    }
+    *physical <- table | (address & 4095);
+    $ret true;
+}

@@ -1,0 +1,59 @@
+$lang: 6;
+# mvc toolkit, x86_64: the processor's protections against the kernel running (SMEP) or reading and writing (SMAP) a page that is open to a
+# program: which bits to set from what the processor reports, asking it, and setting them. Asking runs anywhere; setting needs privilege
+# and has not been run from this toolkit. A program can set the flag that lifts SMAP (AC) before an interrupt, so every entry has to clear
+# it. For kernel and firmware programs.
+
+# the bits of the fourth control register
+$const: uint64 PROTECT_RUNNING <- 0x100000;
+$const: uint64 PROTECT_ACCESS <- 0x200000;
+# the bits of the answer in ebx to question 7 of the identification instruction
+$const: uint64 REPORTS_RUNNING <- 0x80;
+$const: uint64 REPORTS_ACCESS <- 0x100000;
+
+# what to set, from the highest question the processor answers and its answer to question 7
+$fn: protect_bits(uint64 highest, uint64 seven) -> uint64 {
+    $var: uint64 bits <- 0;
+    $if (highest < 7) { $ret 0; }
+    $if ((seven & REPORTS_RUNNING) != 0) { bits <- bits | PROTECT_RUNNING; }
+    $if ((seven & REPORTS_ACCESS) != 0) { bits <- bits | PROTECT_ACCESS; }
+    $ret bits;
+}
+@cfg(target_arch = "x86_64")
+$fn: protect_highest_question() -> uint64 {
+    $var: uint64 answer <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- answer, $clobber <- ("rbx", "rcx", "rdx")) {
+        xor eax, eax
+        cpuid
+    } }
+    $ret answer & 0xFFFFFFFF;
+}
+# only for a processor whose highest question is 7 or more
+@cfg(target_arch = "x86_64")
+$fn: protect_question_seven() -> uint64 {
+    $var: uint64 answer <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- answer, $clobber <- ("rbx", "rcx", "rdx")) {
+        mov eax, 7
+        xor ecx, ecx
+        cpuid
+        mov eax, ebx
+    } }
+    $ret answer & 0xFFFFFFFF;
+}
+@cfg(target_arch = "x86_64")
+$fn: protect_ask() -> uint64 {
+    $var: uint64 highest <- protect_highest_question();
+    $if (highest < 7) { $ret 0; }
+    $ret protect_bits(highest, protect_question_seven());
+}
+# sets the bits in the fourth control register; needs privilege
+@cfg(target_arch = "x86_64")
+$fn: protect_switch(uint64 bits) -> void {
+    $unsafe { $asm: ($target <- "x86_64", $in <- (bits), $clobber <- ("rax")) {
+        mov rax, cr4
+        or rax, rdi
+        mov cr4, rax
+    } }
+    # the flag that would lift the access protection; the instruction exists where the protection does
+    $if ((bits & PROTECT_ACCESS) != 0) { $unsafe { $asm: ($target <- "x86_64") { clac } } }
+}

@@ -1,0 +1,44 @@
+$lang: 6;
+# a small kernel file made by hand: three loaded segments (run, read, write with memory beyond its bytes) and a stack entry
+
+$const: uint64 IMAGE_BASE <- 0xFFFFFFFF80000000;
+$const: uint64 IMAGE_LENGTH <- 704;
+$const: uint64 IMAGE_HEADERS <- 4;
+
+$fn: put(*uint8 to, uint64 at, uint64 bytes, uint64 value) -> void {
+    $var: uint64 i <- 0;
+    $while (i < bytes) { to[at + i] <- ((value >&s (i * 8)) & 255) as uint8; i += 1; }
+}
+$fn: image_header(*uint8 to, uint64 n, uint32 kind, uint32 flags, uint64 offset, uint64 address, uint64 in_file, uint64 in_memory) -> void {
+    $var: uint64 at <- 64 + n * 56;
+    put(to, at, 4, kind as uint64);
+    put(to, at + 4, 4, flags as uint64);
+    put(to, at + 8, 8, offset);
+    put(to, at + 16, 8, address);
+    put(to, at + 24, 8, address);
+    put(to, at + 32, 8, in_file);
+    put(to, at + 40, 8, in_memory);
+    put(to, at + 48, 8, 4096);
+}
+$fn: image_make(*uint8 to) -> void {
+    $var: uint64 i <- 0;
+    $while (i < IMAGE_LENGTH) { to[i] <- 0; i += 1; }
+    put(to, 0, 4, 0x464C457F);
+    to[4] <- 2;
+    to[5] <- 1;
+    to[6] <- 1;
+    put(to, 16, 2, 2);
+    put(to, 18, 2, 62);
+    put(to, 20, 4, 1);
+    put(to, 24, 8, IMAGE_BASE + 16);
+    put(to, 32, 8, 64);
+    put(to, 52, 2, 64);
+    put(to, 54, 2, 56);
+    put(to, 56, 2, IMAGE_HEADERS);
+    image_header(to, 0, 1, 5, 512, IMAGE_BASE, 64, 64);
+    image_header(to, 1, 1, 4, 576, IMAGE_BASE + 0x1000, 64, 64);
+    image_header(to, 2, 1, 6, 640, IMAGE_BASE + 0x2000, 64, 0x2800);
+    image_header(to, 3, 0x6474E551, 6, 0, 0, 0, 0);
+    i <- 512;
+    $while (i < IMAGE_LENGTH) { to[i] <- ((i * 11 + 3) & 255) as uint8; i += 1; }
+}

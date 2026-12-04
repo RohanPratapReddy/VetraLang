@@ -1,0 +1,187 @@
+$lang: 6;
+# flags: --profile=kernel --link
+# status: 0
+# The x86_64 table and register helpers of the toolkit, built and read back as plain memory: the segment words against the values the
+# processor manuals give for flat 64 bit segments, the task state segment and its descriptor, the names of the fault vectors, the choice of
+# processor protections (the question also asked of the build host and held against /proc/cpuinfo), the port writes for the interrupt
+# controller pair and the interval timer against the values their data sheets give, as the writer knows them, and the words of a boot
+# command line. Nothing is loaded into the processor or written to a port: that needs privilege. Exit status 0, or the number of the first
+# wrong answer.
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/descriptors;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/vectors;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/legacy_interrupts;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/arch/x86_64/protections;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/handover/command_line;
+
+$var: Arr[uint64:SEGMENTS] segments;
+$var: TaskState task;
+
+$fn: same(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) == load_u8(b + i)) { $if (load_u8(a + i) == 0) { $ret true; } i += 1; }
+    $ret false;
+}
+$fn: length_of(ptr text) -> uint64 {
+    $var: uint64 n <- 0;
+    $while (load_u8(text + n as int64) != 0) { n += 1; }
+    $ret n;
+}
+$fn: segment_checks() -> int64 {
+    segments_build(&segments[0], 0xFFFFFFFF80123456);
+    $if (segments[0] != 0 || segments[1] != 0x00AF9A000000FFFF || segments[2] != 0x00CF92000000FFFF) { $ret 1; }
+    $if (segments[3] != 0x00CFF2000000FFFF || segments[4] != 0x00AFFA000000FFFF) { $ret 2; }
+    $if (segments[5] != 0x8000891234560067 || segments[6] != 0xFFFFFFFF) { $ret 3; }
+    # every byte of the base and the limit has its place
+    $if (segment_encode(0x78563412, 0xABCDE, 0x89, 0) != 0x780A89563412BCDE) { $ret 4; }
+    # the selectors: place in the table times eight, with the level of the user ones, and where the system call instructions look for them
+    $if (SELECTOR_KERNEL_CODE != 8 || SELECTOR_KERNEL_DATA != SELECTOR_KERNEL_CODE + 8 || SELECTOR_TASK != 5 * 8) { $ret 5; }
+    $if (SELECTOR_USER_DATA != ((SELECTOR_USER_BASE + 8) | 3) || SELECTOR_USER_CODE != ((SELECTOR_USER_BASE + 16) | 3)) { $ret 6; }
+    $ret 0;
+}
+$fn: task_checks() -> int64 {
+    $if ($sizeof(TaskState) != 104 || offsetof(TaskState, level_stacks) != 4 || offsetof(TaskState, interrupt_stacks) != 36 || offsetof(TaskState, port_map_base) != 102) { $ret 10; }
+    $var: *uint8 bytes <- &task as *uint8;
+    $var: uint64 i <- 0;
+    $while (i < 104) { bytes[i] <- 0xA5; i += 1; }
+    task_clear(&task);
+    i <- 0;
+    $while (i < 102) { $if (bytes[i] != 0) { $ret 11; } i += 1; }
+    $if (task.port_map_base != 104) { $ret 12; }
+    task_kernel_stack(&task, 0x1000);
+    $if (!task_interrupt_stack(&task, 1, 0x2000) || !task_interrupt_stack(&task, 7, 0x3000) || task_interrupt_stack(&task, 0, 9) || task_interrupt_stack(&task, 8, 9)) { $ret 13; }
+    $if (task.level_stacks[0] != 0x1000 || task.level_stacks[1] != 0 || task.interrupt_stacks[0] != 0x2000 || task.interrupt_stacks[1] != 0 || task.interrupt_stacks[6] != 0x3000 || task.reserved_third != 0 || task.port_map_base != 104) { $ret 14; }
+    $ret 0;
+}
+$fn: vector_checks() -> int64 {
+    $if (!same(vector_name(0), "divide error") || !same(vector_name(14), "page fault") || !same(vector_name(30), "security")) { $ret 20; }
+    $if (!same(vector_name(15), "reserved or unexpected vector") || !same(vector_name(256), "reserved or unexpected vector")) { $ret 21; }
+    $var: uint64 coded <- 0;
+    $var: uint64 vector <- 0;
+    $while (vector < 64) { $if (vector_has_code(vector)) { coded <- coded | (1 as uint64 <&s vector); } vector += 1; }
+    # vectors 8, 10 to 14, 17, 21, 29 and 30
+    $if (coded != 0x60227D00) { $ret 22; }
+    $ret 0;
+}
+$var: uint64 port;
+# the port a line configures, or the value of nothing asked: 0x10000 when the line is refused
+$fn: asked(ptr line) -> uint64 {
+    $if (!command_serial_port(line as *uint8, length_of(line), &port)) { $ret 0x10000; }
+    $ret port;
+}
+$fn: command_checks() -> int64 {
+    $if (asked("") != 0 || asked("quiet") != 0 || asked("serial=0x3f8") != 0x3F8 || asked("  a\x09serial=0x2F8\x0D\x0A") != 0x2F8) { $ret 40; }
+    $if (asked("serial=0x1") != 1 || asked("serial=0xfff8") != 0xFFF8 || asked("serial=0x0000000000000300") != 0x300) { $ret 41; }
+    $if (asked("serial=") != 0x10000 || asked("serial=0x") != 0x10000 || asked("serial=1016") != 0x10000 || asked("serial=0x3g8") != 0x10000) { $ret 42; }
+    $if (asked("serial=0x0") != 0x10000 || asked("serial=0xfff9") != 0x10000 || asked("serial=0x100000000000003f8") != 0x10000) { $ret 43; }
+    $if (asked("serial=0x3f8 serial=0x3f8") != 0x10000 || asked("xserial=0x3f8") != 0 || asked("serial 0x3f8") != 0) { $ret 44; }
+    $if (!command_has("a fault=breakpoint b" as *uint8, 20, "fault=breakpoint") || command_has("fault=breakpoints" as *uint8, 17, "fault=breakpoint") || command_has("fault=break" as *uint8, 11, "fault=breakpoint")) { $ret 45; }
+    # the line ends where its length says
+    $if (command_has("fault=breakpoint" as *uint8, 15, "fault=breakpoint") || command_has("" as *uint8, 0, "a")) { $ret 46; }
+    $if (!command_valid("a b\x09c\x0D\x0A~!" as *uint8, 9) || command_valid("a\x00b" as *uint8, 3) || command_valid("a\x7F" as *uint8, 2) || command_valid("\x80" as *uint8, 1) || command_valid("\x1B" as *uint8, 1)) { $ret 47; }
+    $ret 0;
+}
+$var: PortList list;
+$fn: wrote(uint64 n, uint16 to, uint8 value) -> bool { $ret n < list.count && list.writes[n].port == to && list.writes[n].value == value; }
+$fn: controller_checks() -> int64 {
+    $if (!legacy_setup(&list, 32, 0xFFFE) || list.count != 10) { $ret 50; }
+    $if (!wrote(0, 0x20, 0x11) || !wrote(1, 0xA0, 0x11) || !wrote(2, 0x21, 32) || !wrote(3, 0xA1, 40)) { $ret 51; }
+    $if (!wrote(4, 0x21, 4) || !wrote(5, 0xA1, 2) || !wrote(6, 0x21, 1) || !wrote(7, 0xA1, 1) || !wrote(8, 0x21, 0xFE) || !wrote(9, 0xA1, 0xFF)) { $ret 52; }
+    $if (!legacy_setup(&list, 240, 0x1234) || !wrote(2, 0x21, 240) || !wrote(3, 0xA1, 248) || !wrote(8, 0x21, 0x34) || !wrote(9, 0xA1, 0x12)) { $ret 53; }
+    $if (legacy_setup(&list, 24, 0) || legacy_setup(&list, 33, 0) || legacy_setup(&list, 248, 0) || list.count != 0) { $ret 49; }
+    # a hundred a second: 1193182 divided by 100 is 11931, 0x2E9B
+    interval_timer_setup(&list, 100);
+    $if (list.count != 3 || !wrote(0, 0x43, 0x34) || !wrote(1, 0x40, 0x9B) || !wrote(2, 0x40, 0x2E)) { $ret 54; }
+    # rates the counter cannot hold are held at its ends
+    interval_timer_setup(&list, 1);
+    $if (!wrote(1, 0x40, 0xFF) || !wrote(2, 0x40, 0xFF)) { $ret 55; }
+    interval_timer_setup(&list, 10000000);
+    $if (!wrote(1, 0x40, 1) || !wrote(2, 0x40, 0)) { $ret 56; }
+    # false interrupts: only lines seven and fifteen, only when not in service
+    $var: uint64 line <- 0;
+    $while (line < 16) {
+        $if (legacy_spurious(line, 0x80) || legacy_spurious(line, 0) != (line == 7 || line == 15)) { $ret 57; }
+        line += 1;
+    }
+    legacy_end(&list, 0, false);
+    $if (list.count != 1 || !wrote(0, 0x20, 0x20)) { $ret 58; }
+    legacy_end(&list, 7, true);
+    $if (list.count != 0) { $ret 59; }
+    legacy_end(&list, 12, false);
+    $if (list.count != 2 || !wrote(0, 0xA0, 0x20) || !wrote(1, 0x20, 0x20)) { $ret 60; }
+    legacy_end(&list, 15, true);
+    $if (list.count != 1 || !wrote(0, 0x20, 0x20)) { $ret 61; }
+    # a list holds sixteen writes and no more
+    port_list_start(&list);
+    line <- 0;
+    $while (line < 16) { $if (!port_list_add(&list, 1, 1)) { $ret 62; } line += 1; }
+    $if (port_list_add(&list, 1, 1) || list.count != 16) { $ret 63; }
+    $ret 0;
+}
+# a system call of the host, for reading what it says about its processor: the kernel profile has no calls of its own
+$fn: host_call(uint64 number, uint64 first, uint64 second, uint64 third) -> int64 {
+    $var: int64 answer <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $in <- (number, first, second, third), $out <- answer, $clobber <- ("rcx", "r11")) {
+        mov rax, rdi
+        mov rdi, rsi
+        mov rsi, rdx
+        mov rdx, rcx
+        syscall
+    } }
+    $ret answer;
+}
+$var: Arr[uint8:16384] processor_list;
+$fn: listed(uint64 n, ptr word) -> bool {
+    $var: uint64 length <- length_of(word);
+    $var: uint64 at <- 0;
+    $while (at + length <= n) {
+        $var: uint64 i <- 0;
+        $while (i < length && processor_list[at + i] == load_u8(word + i as int64)) { i += 1; }
+        $if (i == length) { $ret true; }
+        at += 1;
+    }
+    $ret false;
+}
+# the question to the processor, held against what this system lists for it: needs /proc/cpuinfo
+$fn: host_agrees() -> int64 {
+    $var: int64 file <- host_call(2, "/proc/cpuinfo" as uint64, 0, 0);
+    $if (file < 0) { $ret 80; }
+    $var: uint64 n <- 0;
+    $while (n < 16384) {
+        $var: int64 got <- host_call(0, file as uint64, &processor_list[n] as uint64, 16384 - n);
+        $if (got <= 0) { $break; }
+        n += got as uint64;
+    }
+    $if (!listed(n, " fpu ")) { $ret 81; }
+    $var: uint64 bits <- protect_ask();
+    $if (((bits & PROTECT_RUNNING) != 0) != listed(n, " smep ")) { $ret 82; }
+    $if (((bits & PROTECT_ACCESS) != 0) != listed(n, " smap ")) { $ret 83; }
+    $ret 0;
+}
+$fn: protect_checks() -> int64 {
+    # SMEP is bit 7 of the answer and bit 20 of the register, SMAP bit 20 of the answer and bit 21 of the register
+    $if (protect_bits(7, 0) != 0 || protect_bits(7, 0x80) != 0x100000 || protect_bits(7, 0x100000) != 0x200000 || protect_bits(7, 0x100080) != 0x300000) { $ret 70; }
+    $if (protect_bits(0x20, 0xFFFFFFFF) != 0x300000 || protect_bits(7, 0xFFEFFF7F) != 0) { $ret 71; }
+    # a processor that does not answer question 7 gets nothing, whatever the registers held
+    $if (protect_bits(0, 0xFFFFFFFF) != 0 || protect_bits(6, 0xFFFFFFFF) != 0) { $ret 72; }
+    # asking needs no privilege
+    $if ((protect_ask() & ~(0x300000 as uint64)) != 0 || protect_highest_question() == 0) { $ret 73; }
+    $ret host_agrees();
+}
+@naked
+$fn: _start() -> void {
+    $asm: ($target <- "x86_64") {
+        call main
+        mov edi, eax
+        mov eax, 231
+        syscall
+    }
+}
+$fn: main() -> int32 {
+    $var: int64 r <- segment_checks();
+    $if (r == 0) { r <- task_checks(); }
+    $if (r == 0) { r <- vector_checks(); }
+    $if (r == 0) { r <- command_checks(); }
+    $if (r == 0) { r <- controller_checks(); }
+    $if (r == 0) { r <- protect_checks(); }
+    $ret r as int32;
+}

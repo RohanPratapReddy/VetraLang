@@ -1,0 +1,107 @@
+$lang: 6;
+# mvc toolkit, hand over: filling parts of a hand over record from what UEFI firmware answers: the memory map as sorted ranges, the frame
+# buffer, a table of the configuration list. The caller calls the firmware and passes in what came back, which is checked before it is
+# used. Plain memory work, run against made up answers.
+$import: ../firmware/uefi_tables;
+$import: record;
+
+$const: int64 UEFI_SCREEN_FOUND <- 1;
+$const: int64 UEFI_SCREEN_NONE <- 0;
+$const: int64 UEFI_SCREEN_WRONG <- -1;
+
+# the kind of range for a memory type of the firmware
+$fn: uefi_range_kind(uint32 kind) -> uint32 {
+    $if (kind == 7) { $ret RANGE_FREE; }
+    $if (kind == 3 || kind == 4 || kind == 9) { $ret RANGE_RECLAIMABLE; }
+    $if (kind == 1 || kind == 2) { $ret RANGE_LOADER; }
+    $if (kind == 11 || kind == 12) { $ret RANGE_DEVICE; }
+    # runtime services, ACPI storage, unusable, persistent and every unknown kind stay untouched
+    $ret RANGE_FIRMWARE;
+}
+# whether a descriptor describes memory that can exist
+$fn: uefi_descriptor_good(*MemoryDescriptor d) -> bool {
+    $ret d.pages <= 0x10000000000 && (d.physical & 4095) == 0 && d.pages * 4096 <= 0xFFFFFFFFFFFFFFFF - d.physical;
+}
+# puts a range at its place by base into ranges, which has room for HANDOVER_MOST_RANGES; false when it is full
+$fn: uefi_range_insert(*MemoryRange ranges, *uint64 count, uint64 base, uint64 length, uint32 kind) -> bool {
+    $if (*count >= HANDOVER_MOST_RANGES) { $ret false; }
+    $var: uint64 i <- *count;
+    $while (i != 0 && ranges[i - 1].base > base) {
+        ranges[i].base <- ranges[i - 1].base;
+        ranges[i].length <- ranges[i - 1].length;
+        ranges[i].kind <- ranges[i - 1].kind;
+        i <- i - 1;
+    }
+    ranges[i].base <- base;
+    ranges[i].length <- length;
+    ranges[i].kind <- kind;
+    ranges[i].reserved <- 0;
+    *count <- *count + 1;
+    $ret true;
+}
+# the memory map of size bytes at map, with each bytes a descriptor, as the ranges of the record, whose kernel_physical and kernel_length
+# are set and whose memory_ranges has room for HANDOVER_MOST_RANGES: the kernel's pages are cut out of the range that holds them. False for
+# a map that makes no sense, that does not hold the kernel, or that gives a record which fails handover_check (the caller has set the rest
+# of what that looks at)
+$fn: uefi_ranges(uint64 map, uint64 size, uint64 each, *Handover h) -> bool {
+    $if (each < 40 || size % each != 0) { $ret false; }
+    $var: *MemoryRange ranges <- h.memory_ranges as *MemoryRange;
+    $var: uint64 count <- 0;
+    $var: bool placed <- false;
+    $var: uint64 at <- 0;
+    $while (at < size) {
+        $var: *MemoryDescriptor d <- (map + at) as *MemoryDescriptor;
+        $if (!uefi_descriptor_good(d)) { $ret false; }
+        $var: uint64 base <- d.physical;
+        $var: uint64 length <- d.pages * 4096;
+        $var: uint32 kind <- uefi_range_kind(d.kind);
+        $if (length != 0 && h.kernel_physical >= base && h.kernel_physical - base < length) {
+            $var: uint64 before <- h.kernel_physical - base;
+            $if (h.kernel_length > length - before) { $ret false; }
+            $var: uint64 after <- length - before - h.kernel_length;
+            $if (before != 0 && !uefi_range_insert(ranges, &count, base, before, kind)) { $ret false; }
+            $if (!uefi_range_insert(ranges, &count, h.kernel_physical, h.kernel_length, RANGE_KERNEL)) { $ret false; }
+            $if (after != 0 && !uefi_range_insert(ranges, &count, h.kernel_physical + h.kernel_length, after, kind)) { $ret false; }
+            placed <- true;
+        } $else $if (length != 0 && !uefi_range_insert(ranges, &count, base, length, kind)) { $ret false; }
+        at <- at + each;
+    }
+    h.memory_count <- count;
+    $ret placed && handover_check(h);
+}
+# the frame buffer of the mode the graphics output protocol reports, into the screen fields of the record, when it ends below limit:
+# UEFI_SCREEN_FOUND, UEFI_SCREEN_NONE for a form a record cannot describe, or UEFI_SCREEN_WRONG for answers that make no sense. The fields
+# are zero unless a screen was found
+$fn: uefi_screen(*ScreenMode mode, uint64 limit, *Handover h) -> int64 {
+    h.screen_base <- 0;
+    h.screen_width <- 0;
+    h.screen_height <- 0;
+    h.screen_pitch <- 0;
+    h.screen_format <- 0;
+    $if (mode as uint64 == 0 || mode.information as uint64 == 0 || mode.information_size < 36) { $ret UEFI_SCREEN_WRONG; }
+    $var: *ScreenInformation info <- mode.information;
+    # 0 red first, 1 blue first; the others are a mask of their own and no buffer at all
+    $if (info.format > 1) { $ret UEFI_SCREEN_NONE; }
+    $if (info.width == 0 || info.height == 0 || info.width > 65535 || info.height > 65535 || info.per_line < info.width || info.per_line > 65535) { $ret UEFI_SCREEN_WRONG; }
+    $var: uint64 pitch <- info.per_line as uint64 * 4;
+    $var: uint64 needed <- pitch * info.height as uint64;
+    $if (mode.base == 0 || (mode.base & 3) != 0 || mode.base >= limit || mode.size > limit - mode.base || needed > mode.size) { $ret UEFI_SCREEN_WRONG; }
+    h.screen_base <- mode.base;
+    h.screen_width <- info.width;
+    h.screen_height <- info.height;
+    h.screen_pitch <- pitch as uint32;
+    $if (info.format == 0) { h.screen_format <- SCREEN_RED_FIRST; } $else { h.screen_format <- SCREEN_BLUE_FIRST; }
+    $ret UEFI_SCREEN_FOUND;
+}
+# the table of the configuration list with the identifier of sixteen bytes, or 0
+$fn: uefi_configuration(*SystemTable system, *uint8 identifier) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < system.configuration_count) {
+        $var: *ConfigurationTable t <- &system.configuration[i];
+        $var: uint64 k <- 0;
+        $while (k < 16 && t.guid[k] == identifier[k]) { k += 1; }
+        $if (k == 16) { $ret t.table as uint64; }
+        i += 1;
+    }
+    $ret 0;
+}
