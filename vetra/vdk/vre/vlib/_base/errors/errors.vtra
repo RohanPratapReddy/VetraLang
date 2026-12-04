@@ -1804,8 +1804,8 @@ $struct: RetryPolicy {
         $var: uint64 capped <- $if (raw > $cslf.max_delay_ms) { $cslf.max_delay_ms } $else { raw };
         $match: $cslf.jitter {
             JitterKind::NoJitter => { $ret capped; },
-            JitterKind::FullJitter => { $ret capped / 2; },
-            JitterKind::EqualJitter => { $ret (capped / 2) + (capped / 4); },
+            JitterKind::FullJitter => { $ret capped // 2; },
+            JitterKind::EqualJitter => { $ret (capped // 2) + (capped // 4); },
             JitterKind::DecorrelatedJitter => {
                 $var: uint64 candidate <- prev_sleep_ms * 3;
                 $if (candidate < $cslf.base_delay_ms) { candidate <- $cslf.base_delay_ms; }
