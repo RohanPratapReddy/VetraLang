@@ -238,12 +238,13 @@ Must be absent:
 - Engines: `gen_adv_math.py` may emit the row kernels in `vlib/_base/math` in the list free form beside the old form; the fixed capacities are accepted (engines and lookups, after structures and mathematics).
 - VF-38 (library part): `_base/container` hash tables take a per process seed from the operating system random source; order and timing may differ between runs (structures and mathematics).
 - Standing (owner, 2026-12-04): follow the recommendation on every past, present and future question of any pass. It does not cover a refusal of the permission check, a step that cannot be undone, publishing (`main`, GitHub runs) or a question that has no recommendation.
+- Math: the old generated kernels number arguments differently from the listed order (155 rows) and use different variables in the two cells (255 rows); regenerate them in one layout per row, with the list free files (engines and lookups).
 - `mvc`: `--float=scalar` is accepted in the user profile only (`mvc`).
 - WebAssembly: one `deterministic` switch stays for clocks and random bytes. The other choices the passes made and marked as theirs (`mvc` types, runtime release layout, virtualization) stand.
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (system libraries pass).
 
 ## For the owner
-- `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
+- `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do. The owner described booting on 2026-12-04 (reset vector, firmware, bootloader, kernel, userspace); a design page for that chain, with recommendations and the role of `__boot__`, is with the running `mvc` pass.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
 - Mathematics: self test case 10, 4,726 placeholder rows, workbook Rules rows 7 and 14 and Expressions row 30007.
