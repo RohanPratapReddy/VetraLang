@@ -16,7 +16,10 @@ $lang: 6;
 # Validation (RFC 5280 section 6, simplified to the subset stated in docs/.vetra/std/crypto/secure_transport/GAPS.md): validity period of every certificate at time now (seconds since the epoch), issuer Name equals the next
 # subject (byte equality of the DER encoding, not the case folding matching rules), the issuer is a CA (basicConstraints cA true when the extension is present, keyUsage keyCertSign when
 # present, v3 only), pathLenConstraint, the signature, termination in a trust anchor (identical certificate, or the issuer found in the anchors), unknown critical extensions
-# are refused. No name constraints, policies, EKU matching, revocation (use x509_crl_revoked), key identifiers or other signature algorithms.
+# are refused. x509_chain_verify_for(chain, anchors, now, purpose, &uint64 depth) validates for X509_PURPOSE_SERVER_AUTH or X509_PURPOSE_CLIENT_AUTH and holds
+# every certificate of the path that carries an extended key usage to that purpose (or anyExtendedKeyUsage); x509_chain_verify states no use and refuses a
+# critical extended key usage. x509_crl_parse refuses a list with a critical extension, a delta or distribution point extension, or an entry that does not parse.
+# No name constraints, policies, revocation (use x509_crl_revoked), key identifiers or other signature algorithms.
 $import: ../../core/errors;
 $import: ../../primitives/curve/edwards;
 $import: ../../primitives/curve/nist;
@@ -43,6 +46,11 @@ $const: uint64 X509_SIG_PSS_SHA512 <- 13;
 $const: uint64 X509_KU_DIGITAL_SIGNATURE <- 0x80;
 $const: uint64 X509_KU_KEY_CERT_SIGN <- 0x04;
 $const: uint64 X509_KU_CRL_SIGN <- 0x02;
+# the use a path is validated for (x509_chain_verify_for); the first is no stated use
+$const: uint64 X509_PURPOSE_UNSTATED <- 0;
+$const: uint64 X509_PURPOSE_SERVER_AUTH <- 1;
+$const: uint64 X509_PURPOSE_CLIENT_AUTH <- 2;
+$const: uint64 X509_EKU_ANY <- 4;
 
 $struct: X509Cert {
     uint64 total_len;
@@ -73,6 +81,62 @@ $struct: X509Cert {
     uint64 ku_bits;
     uint64 unknown_critical;
     uint64 ext_count;
+    uint64 eku_present;
+    uint64 eku_critical;
+    uint64 eku_bits;
+}
+
+# one Extension at pos: the name, whether it is critical, the value bytes and the position behind it. DER writes the critical flag only when it is true.
+$fn:"x509_ext_header"(&[uint8] d, uint64 pos, &mut uint64 oid_off, &mut uint64 oid_len, &mut uint64 critical, &mut uint64 value_off, &mut uint64 value_len, &mut uint64 next) -> int64 {
+    $var: uint64 eo <- 0;
+    $var: uint64 el <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 vn <- 0;
+    $var: uint64 p <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 l <- 0;
+    $var: int64 st <- der_child(d, pos, DER_SEQUENCE, &eo, &el, next);
+    $if (st != 0) { $ret st; }
+    st <- der_child(d, eo, DER_OID, oid_off, oid_len, &on);
+    $if (st != 0) { $ret st; }
+    p <- on;
+    *critical <- 0;
+    st <- der_header(d, p, &t, &h, &l);
+    $if (st != 0) { $ret st; }
+    $if (t == DER_BOOLEAN) {
+        $if (l != 1 || d[p + 2] != 0xFF) { $ret X509_E_DER_PARSE; }
+        *critical <- 1;
+        p <- p + h + l;
+    }
+    st <- der_child(d, p, DER_OCTET_STRING, value_off, value_len, &vn);
+    $if (st != 0) { $ret st; }
+    $if (vn != eo + el) { $ret X509_E_DER_PARSE; }
+    $ret 0;
+}
+
+# the purposes of an extended key usage value: a non-empty sequence of names filling the value
+$fn:"x509_eku"(&[uint8] d, uint64 value_off, uint64 value_len, &mut uint64 bits) -> int64 {
+    $var: uint64 so <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 oo <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 on <- 0;
+    $var: uint64 p <- 0;
+    $var: int64 st <- der_child(d, value_off, DER_SEQUENCE, &so, &sl, &sn);
+    $if (st != 0 || sn != value_off + value_len || sl == 0) { $ret X509_E_DER_PARSE; }
+    *bits <- 0;
+    p <- so;
+    $while (p < so + sl) {
+        st <- der_child(d, p, DER_OID, &oo, &ol, &on);
+        $if (st != 0 || on > so + sl) { $ret X509_E_DER_PARSE; }
+        $if (der_oid_eq(d, oo, ol, "2b06010505070301")) { *bits <- *bits | X509_PURPOSE_SERVER_AUTH; }
+        $if (der_oid_eq(d, oo, ol, "2b06010505070302")) { *bits <- *bits | X509_PURPOSE_CLIENT_AUTH; }
+        $if (der_oid_eq(d, oo, ol, "551d2500")) { *bits <- *bits | X509_EKU_ANY; }
+        p <- on;
+    }
+    $ret 0;
 }
 
 # the hash AlgorithmIdentifier at pos, which ends at end: 1 SHA-256, 2 SHA-384, 3 SHA-512, 0 anything else
@@ -174,17 +238,13 @@ $fn:"x509_alg"(&[uint8] d, uint64 pos, &mut uint64 code, &mut uint64 next) -> in
 }
 
 $fn:"x509_extension"(&[uint8] d, uint64 pos, &mut X509Cert c) -> int64 {
-    $var: uint64 eo <- 0;
-    $var: uint64 el <- 0;
     $var: uint64 en <- 0;
     $var: uint64 oo <- 0;
     $var: uint64 ol <- 0;
-    $var: uint64 on <- 0;
     $var: uint64 critical <- 0;
     $var: uint64 p <- 0;
     $var: uint64 vo <- 0;
     $var: uint64 vl <- 0;
-    $var: uint64 vn <- 0;
     $var: uint64 t <- 0;
     $var: uint64 h <- 0;
     $var: uint64 l <- 0;
@@ -195,21 +255,8 @@ $fn:"x509_extension"(&[uint8] d, uint64 pos, &mut X509Cert c) -> int64 {
     $var: uint64 bl <- 0;
     $var: uint64 bn <- 0;
     $var: uint64 known <- 0;
-    $var: int64 st <- der_child(d, pos, DER_SEQUENCE, &eo, &el, &en);
+    $var: int64 st <- x509_ext_header(d, pos, &mut oo, &mut ol, &mut critical, &mut vo, &mut vl, &mut en);
     $if (st != 0) { $ret st; }
-    st <- der_child(d, eo, DER_OID, &oo, &ol, &on);
-    $if (st != 0) { $ret st; }
-    p <- on;
-    st <- der_header(d, p, &t, &h, &l);
-    $if (st != 0) { $ret st; }
-    $if (t == DER_BOOLEAN) {
-        $if (l != 1 || (d[p + 2] != 0xFF && d[p + 2] != 0)) { $ret X509_E_DER_PARSE; }
-        $if (d[p + 2] == 0xFF) { critical <- 1; } $else { $ret X509_E_DER_PARSE; }
-        p <- p + h + l;
-    }
-    st <- der_child(d, p, DER_OCTET_STRING, &vo, &vl, &vn);
-    $if (st != 0) { $ret st; }
-    $if (vn != en) { $ret X509_E_DER_PARSE; }
     c.ext_count += 1;
     $if (der_oid_eq(d, oo, ol, "551d13")) {
         known <- 1;
@@ -243,7 +290,15 @@ $fn:"x509_extension"(&[uint8] d, uint64 pos, &mut X509Cert c) -> int64 {
         $if (st != 0 || bn != vo + vl || bl < 2 || d[bo] > 7) { $ret X509_E_DER_PARSE; }
         c.ku_bits <- d[bo + 1] as uint64;
     }
-    $if (der_oid_eq(d, oo, ol, "551d0e") || der_oid_eq(d, oo, ol, "551d23") || der_oid_eq(d, oo, ol, "551d11") || der_oid_eq(d, oo, ol, "551d25")) { known <- 1; }
+    $if (der_oid_eq(d, oo, ol, "551d25")) {
+        known <- 1;
+        $if (c.eku_present == 1) { $ret X509_E_DER_PARSE; }
+        c.eku_present <- 1;
+        c.eku_critical <- critical;
+        st <- x509_eku(d, vo, vl, &mut c.eku_bits);
+        $if (st != 0) { $ret st; }
+    }
+    $if (der_oid_eq(d, oo, ol, "551d0e") || der_oid_eq(d, oo, ol, "551d23") || der_oid_eq(d, oo, ol, "551d11")) { known <- 1; }
     $if (critical == 1 && known == 0) { c.unknown_critical <- 1; }
     $ret 0;
 }
@@ -275,7 +330,7 @@ $fn:"x509_parse"(&[uint8] d, &mut X509Cert c) -> int64 {
     c.total_len <- d.len(); c.tbs_off <- 0; c.tbs_len <- 0; c.version <- 0; c.serial_off <- 0; c.serial_len <- 0; c.issuer_off <- 0; c.issuer_len <- 0;
     c.subject_off <- 0; c.subject_len <- 0; c.not_before <- 0; c.not_after <- 0; c.spki_off <- 0; c.spki_len <- 0; c.key_alg <- 0; c.key_off <- 0; c.key_len <- 0;
     c.sig_alg <- 0; c.sig_off <- 0; c.sig_len <- 0; c.bc_present <- 0; c.bc_ca <- 0; c.bc_has_pathlen <- 0; c.bc_pathlen <- 0; c.ku_present <- 0; c.ku_bits <- 0;
-    c.unknown_critical <- 0; c.ext_count <- 0;
+    c.unknown_critical <- 0; c.ext_count <- 0; c.eku_present <- 0; c.eku_critical <- 0; c.eku_bits <- 0;
     st <- der_child(d, 0, DER_SEQUENCE, &co, &cl, &cn);
     $if (st != 0) { $ret st; }
     $if (cn != d.len()) { $ret X509_E_DER_PARSE; }
@@ -358,8 +413,10 @@ $fn:"x509_parse"(&[uint8] d, &mut X509Cert c) -> int64 {
                 st <- x509_extension(d, q, c);
                 $if (st != 0) { $ret st; }
                 st <- der_next(d, q, &nx);
+                $if (st != 0) { $ret st; }
                 q <- nx;
             }
+            $if (q != xn) { $ret X509_E_DER_PARSE; }
             p <- p + h + l;
         }
     }
@@ -455,10 +512,16 @@ $fn:"x509_is_self_issued"(&[uint8] d, &X509Cert c) -> bool {
     $ret der_bytes_eq(d, c.issuer_off, d, c.subject_off, c.issuer_len);
 }
 
-# checks that apply to every certificate of a path: time and critical extensions
-$fn:"x509_check_basic"(&X509Cert c, uint64 now) -> int64 {
+# checks that apply to every certificate of a path: time, critical extensions and the extended key usage against the use of the path. Without a stated use a
+# critical extended key usage cannot be enforced and is refused; with one, a certificate that lists purposes must list that one or any purpose.
+$fn:"x509_check_basic"(&X509Cert c, uint64 now, uint64 purpose) -> int64 {
     $if (now < c.not_before || now > c.not_after) { $ret X509_E_EXPIRED_OR_NOT_YET_VALID; }
     $if (c.unknown_critical == 1) { $ret X509_E_UNSUPPORTED_CRITICAL_EXT; }
+    $if (purpose == X509_PURPOSE_UNSTATED) {
+        $if (c.eku_present == 1 && c.eku_critical == 1) { $ret X509_E_UNSUPPORTED_CRITICAL_EXT; }
+    } $else {
+        $if (c.eku_present == 1 && (c.eku_bits & (purpose | X509_EKU_ANY)) == 0) { $ret X509_E_KEY_USAGE_MISMATCH; }
+    }
     $ret 0;
 }
 
@@ -480,6 +543,11 @@ $fn:"x509_chain_end"(&[uint8] b, uint64 pos, &uint64 nx) -> int64 {
 }
 
 $fn:"x509_chain_verify"(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 depth) -> int64 {
+    $ret x509_chain_verify_for(chain, anchors, now, X509_PURPOSE_UNSTATED, depth);
+}
+
+# x509_chain_verify for a stated use: X509_PURPOSE_SERVER_AUTH or X509_PURPOSE_CLIENT_AUTH
+$fn:"x509_chain_verify_for"(&[uint8] chain, &[uint8] anchors, uint64 now, uint64 purpose, &uint64 depth) -> int64 {
     $var: X509Cert cur;
     $var: X509Cert nxt;
     $var: X509Cert an;
@@ -492,6 +560,7 @@ $fn:"x509_chain_verify"(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 de
     $var: uint64 steps <- 0;
     $var: int64 st <- 0;
     *depth <- 0;
+    $if (purpose > X509_PURPOSE_CLIENT_AUTH) { $ret X509_E_KEY_USAGE_MISMATCH; }
     st <- der_next(chain, 0, &cend);
     $if (st != 0) { $ret st; }
     st <- x509_parse(chain[0:cend], &cur);
@@ -499,7 +568,7 @@ $fn:"x509_chain_verify"(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 de
     pos <- 0;
     $while (steps < 10) {
         below <- steps;
-        st <- x509_check_basic(&cur, now);
+        st <- x509_check_basic(&cur, now, purpose);
         $if (st != 0) { $ret st; }
         # identical to an anchor: trusted
         apos <- 0;
@@ -519,7 +588,7 @@ $fn:"x509_chain_verify"(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 de
             $if (st != 0) { $ret st; }
             st <- x509_parse(anchors[apos:aend], &an);
             $if (st == 0 && an.subject_len == cur.issuer_len && der_bytes_eq(anchors, an.subject_off + apos, chain, pos + cur.issuer_off, cur.issuer_len)) {
-                st <- x509_check_basic(&an, now);
+                st <- x509_check_basic(&an, now, purpose);
                 $if (st != 0) { $ret st; }
                 st <- x509_check_ca(&an, below, true);
                 $if (st != 0) { $ret st; }
@@ -537,7 +606,7 @@ $fn:"x509_chain_verify"(&[uint8] chain, &[uint8] anchors, uint64 now, &uint64 de
         st <- x509_parse(chain[cend:nend], &nxt);
         $if (st != 0) { $ret st; }
         $if (nxt.subject_len != cur.issuer_len || der_bytes_eq(chain, cend + nxt.subject_off, chain, pos + cur.issuer_off, cur.issuer_len) == false) { $ret X509_E_CHAIN_NOT_FOUND; }
-        st <- x509_check_basic(&nxt, now);
+        st <- x509_check_basic(&nxt, now, purpose);
         $if (st != 0) { $ret st; }
         st <- x509_check_ca(&nxt, below, false);
         $if (st != 0) { $ret st; }
@@ -565,6 +634,54 @@ $struct: X509Crl {
     uint64 sig_alg;
     uint64 sig_off;
     uint64 sig_len;
+}
+
+# the Extensions sequence at pos, which ends at end, of a list or of one of its entries. No extension of a revocation list is enforced here, so a critical one
+# is refused, and so are the two that make a list partial (delta indicator 2.5.29.27, issuing distribution point 2.5.29.28) however they are marked
+$fn:"x509_crl_extensions"(&[uint8] d, uint64 pos, uint64 end) -> int64 {
+    $var: uint64 so <- 0;
+    $var: uint64 sl <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 oo <- 0;
+    $var: uint64 ol <- 0;
+    $var: uint64 critical <- 0;
+    $var: uint64 vo <- 0;
+    $var: uint64 vl <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 p <- 0;
+    $var: int64 st <- der_child(d, pos, DER_SEQUENCE, &so, &sl, &sn);
+    $if (st != 0 || sn != end || sl == 0) { $ret X509_E_DER_PARSE; }
+    p <- so;
+    $while (p < end) {
+        st <- x509_ext_header(d, p, &mut oo, &mut ol, &mut critical, &mut vo, &mut vl, &mut next);
+        $if (st != 0 || next > end) { $ret X509_E_DER_PARSE; }
+        $if (critical == 1 || der_oid_eq(d, oo, ol, "551d1b") || der_oid_eq(d, oo, ol, "551d1c")) { $ret X509_E_UNSUPPORTED_CRITICAL_EXT; }
+        p <- next;
+    }
+    $ret 0;
+}
+
+# one revoked entry at pos inside a list that ends at end: serial number, revocation time and optionally extensions
+$fn:"x509_crl_entry"(&[uint8] d, uint64 pos, uint64 end, &mut uint64 serial_off, &mut uint64 serial_len, &mut uint64 next) -> int64 {
+    $var: uint64 eo <- 0;
+    $var: uint64 el <- 0;
+    $var: uint64 sn <- 0;
+    $var: uint64 t <- 0;
+    $var: uint64 h <- 0;
+    $var: uint64 l <- 0;
+    $var: uint64 when <- 0;
+    $var: uint64 p <- 0;
+    $var: int64 st <- der_child(d, pos, DER_SEQUENCE, &eo, &el, next);
+    $if (st != 0 || *next > end) { $ret X509_E_DER_PARSE; }
+    st <- der_child(d, eo, DER_INTEGER, serial_off, serial_len, &sn);
+    $if (st != 0 || sn >= eo + el || !der_uint_valid(d, *serial_off, *serial_len)) { $ret X509_E_DER_PARSE; }
+    st <- der_header(d, sn, &t, &h, &l);
+    $if (st != 0 || sn + h + l > eo + el) { $ret X509_E_DER_PARSE; }
+    st <- der_time_parse(d, t, sn + h, l, &when);
+    $if (st != 0) { $ret X509_E_DER_PARSE; }
+    p <- sn + h + l;
+    $if (p < eo + el) { $ret x509_crl_extensions(d, p, eo + el); }
+    $ret 0;
 }
 
 $fn:"x509_crl_parse"(&[uint8] d, &X509Crl r) -> int64 {
@@ -638,11 +755,21 @@ $fn:"x509_crl_parse"(&[uint8] d, &X509Crl r) -> int64 {
             r.revoked_off <- p + h;
             r.revoked_len <- l;
             p <- p + h + l;
+            $if (p > to + tl) { $ret X509_E_DER_PARSE; }
+            # every entry is read here, so a list with an entry that does not parse is refused as a whole
+            q <- r.revoked_off;
+            $while (q < p) {
+                st <- x509_crl_entry(d, q, p, &mut so, &mut sl, &mut nx);
+                $if (st != 0) { $ret st; }
+                q <- nx;
+            }
         }
     }
     $if (p < to + tl) {
         st <- der_header(d, p, &t, &h, &l);
-        $if (st != 0 || t != 0xA0) { $ret X509_E_DER_PARSE; }
+        $if (st != 0 || t != 0xA0 || p + h + l != to + tl) { $ret X509_E_DER_PARSE; }
+        st <- x509_crl_extensions(d, p + h, p + h + l);
+        $if (st != 0) { $ret st; }
         p <- p + h + l;
     }
     $if (p != to + tl) { $ret X509_E_DER_PARSE; }
@@ -660,21 +787,18 @@ $fn:"x509_crl_verify_issued"(&[uint8] d, &X509Crl r, &[uint8] issuer_der, &X509C
     $ret x509_verify_with(d[r.tbs_off:r.tbs_off + r.tbs_len], r.sig_alg, d[r.sig_off:r.sig_off + r.sig_len], issuer_der, issuer);
 }
 
-# true when the CRL names the certificate (same issuer Name, same serial number)
+# true when the CRL names the certificate (same issuer Name, same serial number). The record comes from a x509_crl_parse that succeeded; should an entry not
+# read all the same, the answer is true: a list that cannot be searched does not clear a certificate
 $fn:"x509_crl_revoked"(&[uint8] crl, &X509Crl r, &[uint8] cert, &X509Cert c) -> bool {
     $var: uint64 p <- r.revoked_off;
-    $var: uint64 eo <- 0;
-    $var: uint64 el <- 0;
-    $var: uint64 en <- 0;
     $var: uint64 so <- 0;
     $var: uint64 sl <- 0;
-    $var: uint64 sn <- 0;
+    $var: uint64 next <- 0;
     $if (r.issuer_len != c.issuer_len || der_bytes_eq(crl, r.issuer_off, cert, c.issuer_off, c.issuer_len) == false) { $ret false; }
     $while (p < r.revoked_off + r.revoked_len) {
-        $if (der_child(crl, p, DER_SEQUENCE, &eo, &el, &en) != 0) { $ret false; }
-        $if (der_child(crl, eo, DER_INTEGER, &so, &sl, &sn) != 0) { $ret false; }
+        $if (x509_crl_entry(crl, p, r.revoked_off + r.revoked_len, &mut so, &mut sl, &mut next) != 0) { $ret true; }
         $if (sl == c.serial_len && der_bytes_eq(crl, so, cert, c.serial_off, sl)) { $ret true; }
-        p <- en;
+        p <- next;
     }
     $ret false;
 }

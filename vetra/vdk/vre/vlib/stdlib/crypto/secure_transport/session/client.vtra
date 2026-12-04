@@ -314,7 +314,7 @@ $fn:"tls_client_check_chain"(&TlsConn c) -> int64 {
     $var: uint64 depth <- 0;
     $var: uint64 now <- tls_clock_seconds(c);
     $var: int64 st <- 0;
-    st <- x509_chain_verify(c.peer_chain[0:c.peer_chain_len], c.anchors, now, &depth);
+    st <- x509_chain_verify_for(c.peer_chain[0:c.peer_chain_len], c.anchors, now, X509_PURPOSE_SERVER_AUTH, &depth);
     $if (st == X509_E_CHAIN_NOT_FOUND) { $ret ERR_TLS_UNKNOWN_CA; }
     $if (st == X509_E_EXPIRED_OR_NOT_YET_VALID) { $ret ERR_TLS_CERT_EXPIRED; }
     $if (st == X509_E_UNSUPPORTED_SIGNATURE_ALGORITHM) { $ret ERR_TLS_NO_COMMON_SIGNATURE; }
