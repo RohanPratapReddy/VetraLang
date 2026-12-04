@@ -1,5 +1,6 @@
 $lang: 6;
 # sql_compile.vtra : the entry point of the renderer.
+#   sql_ctx_new(&SqlAst x, &DbSink out, uint64 dialect, &[DbParam] binds) -> SqlCtx
 #   sql_render(&SqlCtx c, uint64 node) -> int64     writes the statement or expression into c.out; 0 or an ERR_SQL_BUILDER_* code (first error wins).
 #       A full node table (x.full) is ERR_SQL_BUILDER_ARGUMENT; an output buffer that was too small is ERR_SQL_BUILDER_COMPILE.
 
@@ -8,6 +9,12 @@ $import: ./errors;
 $import: ./ast;
 $import: ./render;
 $import: ./statements;
+
+# a context holds references, so it is made whole here; the rules are those of sql_ctx_init
+$fn:"sql_ctx_new"(&SqlAst x, &DbSink out, uint64 dialect, &[DbParam] binds) -> SqlCtx {
+    $ret SqlCtx { ast: x, out: out, dialect: dialect, style: db_default_style(dialect), bind_literals: 1, strict: 0,
+        binds: binds, nbinds: 0, depth: 0, err: 0, has_query: 1, query: sql_query };
+}
 
 $fn:"sql_render"(&SqlCtx c, uint64 node) -> int64 {
     $if (c.ast.full != 0 || node == 0) { $ret ERR_SQL_BUILDER_ARGUMENT; }
