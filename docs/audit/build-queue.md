@@ -8,9 +8,9 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
+| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 
 ## Queued, in order
 Items with new owner decisions come first. Installation key limits is passed over while its open points wait on the owner and GitHub.
@@ -18,16 +18,16 @@ Items with new owner decisions come first. Installation key limits is passed ove
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 2 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 4 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 5 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 6 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 7 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 11 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 2 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 3 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 5 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 6 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 11 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -101,7 +101,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - Container cases in `release-key.yml` never run; virtual machine and WSL steps untried; exact clones that keep every mark stay undetected.
 - Key tests in `tests/vdk/tools/seal_key` are uncommitted, so `release-key.yml` only warns on GitHub.
 
-### Y: system libraries (running; pass ended 2026-12-04; resume list at the top of `system.vcf`)
+### Y: system libraries (pass ended 2026-12-04; resume list at the top of `system.vcf`)
 - Pass of 2026-12-04 (213db27c5, b71f02bb2): directly written `&T` parameters of `_base/crypto` and `stdlib/crypto` are `&mut T`; text is a hash key; SHA-2 finishes, HKDF, PBKDF2, the stdlib field product and the Edwards group operations wipe their states; `ed25519_verify_strict` refuses a small order key or `R` (`ed25519_verify` is unchanged; the sealing port can call the strict form); the four generated tests were rewritten with the file tools; the `algorithm`, `encoding` and `vetra_net` facades compile. 213db27c5 also took two half edited `stdlib/db/orm` error files of the service libraries pass by mistake.
 - VF-10: the X25519 and Ed25519 ladder bits of `_base/crypto` are `$secret`; the release code of the swap has one conditional branch, on the loop counter. The field arithmetic is not `$const_time`; no timing measurement.
 - Writing through `&T`: about 150 parameters in `_base/crypto` and `stdlib/crypto` still only pass on to a writer (`secure_transport/session`, `certificate/validation`, `group_proofs`, hash traits, cSHAKE).
@@ -164,7 +164,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
 - Compiler: `vc_narrowing` does not hold a child authority's `name_permit` or `product_prefixes` to its issuer's (VF-11, still open for the compiler's certificate commands).
 
-### C: `vetra` command line (resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
+### C: `vetra` command line (running; resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
 - VF-34: `vetra keys` does not pass its installation root to `vetra_key` (default `/opt/vetra`), and `strip` succeeds on an absent key folder. VF-35: the seal policy is read from `bin/conf/policy` in the release layout, the architecture page says `<runtime-home>/conf/policy` (owner question).
 - Pass of 2026-12-04: `pkg add/remove`, the installation seal policy (`conf/policy/seal.yml`), manifest `$profiles`, `build`/`check` over `$workspace` members, `make --sandbox=on` (no sockets for rules). Open: installation not relocatable; one shared lock of a workspace; strict sandbox; `run_matrix_tests.sh` has no Vetra replacement. Key word forwarding is not done: this pass had the approval only as relayed by an agent, after a permission denial, and did not act on it.
 - Pass of 2026-12-03 (862a1e2b2): VF-21 fixed (`VETRAC_FLAGS` restricted, E9230; `docs/cli` still calls it extra flags; the finding row still reads open, for the vulnerability item), `pkg search/info/yank`. Open: installation not relocatable; manifest profiles need `vpackage` `$profiles`; policy floor file, workspaces, build sandbox; `run_matrix_tests.sh` has no Vetra replacement (a Vetra test cannot yet build an installation).
