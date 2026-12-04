@@ -125,14 +125,14 @@ $fn:"sql_con_add"(&SqlMeta m, uint64 table, uint64 kind, &[uint8] name, &[uint8]
 
 $fn:"sql_meta_table"(&SqlMeta m, &[uint8] name) -> int64 {
     $var: uint64 i <- 0;
-    $while (i < m.ntables) { $if (m.tables[i].name == name) { $ret i as int64; } i += 1; }
+    $while (i < m.ntables) { $if (dbs_eq(m.tables[i].name, name)) { $ret i as int64; } i += 1; }
     $ret -1;
 }
 
 $fn:"sql_meta_col"(&SqlMeta m, uint64 table, &[uint8] name) -> int64 {
     $var: uint64 i <- m.tables[table].first;
     $var: uint64 e <- m.tables[table].first + m.tables[table].ncols;
-    $while (i < e) { $if (m.cols[i].name == name) { $ret i as int64; } i += 1; }
+    $while (i < e) { $if (dbs_eq(m.cols[i].name, name)) { $ret i as int64; } i += 1; }
     $ret -1;
 }
 
@@ -146,11 +146,11 @@ $fn:"sql_meta_check"(&SqlMeta m) -> int64 {
     $while (t < m.ntables) {
         $if (m.tables[t].ncols == 0) { $ret ERR_SQL_BUILDER_ARGUMENT; }
         u <- t + 1;
-        $while (u < m.ntables) { $if (m.tables[u].name == m.tables[t].name) { $ret ERR_SQL_BUILDER_ARGUMENT; } u += 1; }
+        $while (u < m.ntables) { $if (dbs_eq(m.tables[u].name, m.tables[t].name)) { $ret ERR_SQL_BUILDER_ARGUMENT; } u += 1; }
         i <- m.tables[t].first; e <- i + m.tables[t].ncols;
         $while (i < e) {
             j <- i + 1;
-            $while (j < e) { $if (m.cols[j].name == m.cols[i].name) { $ret ERR_SQL_BUILDER_ARGUMENT; } j += 1; }
+            $while (j < e) { $if (dbs_eq(m.cols[j].name, m.cols[i].name)) { $ret ERR_SQL_BUILDER_ARGUMENT; } j += 1; }
             $if ((m.cols[i].flags & SQL_F_AUTOINC) != 0 && (m.cols[i].type != SQL_T_INTEGER && m.cols[i].type != SQL_T_BIGINT && m.cols[i].type != SQL_T_SMALLINT)) { $ret ERR_SQL_BUILDER_ARGUMENT; }
             $if (m.cols[i].fk_table.len() > 0) {
                 rt <- sql_meta_table(m, m.cols[i].fk_table);
@@ -169,7 +169,7 @@ $fn:"sql_meta_refs"(&SqlMeta m, uint64 t, uint64 r) -> bool {
     $var: uint64 i <- m.tables[t].first;
     $var: uint64 e <- i + m.tables[t].ncols;
     $while (i < e) {
-        $if (m.cols[i].fk_table.len() > 0 && m.cols[i].fk_table == m.tables[r].name && t != r) { $ret true; }
+        $if (m.cols[i].fk_table.len() > 0 && dbs_eq(m.cols[i].fk_table, m.tables[r].name) && t != r) { $ret true; }
         i += 1;
     }
     $ret false;

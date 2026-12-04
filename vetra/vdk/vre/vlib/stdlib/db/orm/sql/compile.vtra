@@ -12,8 +12,9 @@ $import: ./statements;
 $fn:"sql_render"(&SqlCtx c, uint64 node) -> int64 {
     $if (c.ast.full != 0 || node == 0) { $ret ERR_SQL_BUILDER_ARGUMENT; }
     c.err <- 0; c.nbinds <- 0; c.depth <- 0;
+    c.query <- sql_query; c.has_query <- 1;
     sql_statement(c, node);
-    $if (c.err != 0) { $ret c.err as int64; }
+    $if (c.err != 0) { $ret c.err; }
     $if (c.out.over != 0) { $ret ERR_SQL_BUILDER_COMPILE; }
     $ret 0;
 }

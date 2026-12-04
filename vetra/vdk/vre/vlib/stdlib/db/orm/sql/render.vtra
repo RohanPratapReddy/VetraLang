@@ -24,16 +24,19 @@ $struct:SqlCtx {
     &[DbParam] binds;
     uint64 nbinds;
     uint64 depth;
-    uint64 err;
+    int64 err;
+    # the subquery writer of the statements part, which imports this one; set by sql_render
+    uint64 has_query;
+    fn(&SqlCtx, uint64) query;
 }
 
 $fn:"sql_ctx_init"(&SqlCtx c, &SqlAst x, &DbSink out, uint64 dialect, &[DbParam] binds) {
     c.ast <- x; c.out <- out; c.dialect <- dialect; c.style <- db_default_style(dialect); c.bind_literals <- 1; c.strict <- 0;
-    c.binds <- binds; c.nbinds <- 0; c.depth <- 0; c.err <- 0;
+    c.binds <- binds; c.nbinds <- 0; c.depth <- 0; c.err <- 0; c.has_query <- 0;
     $ret;
 }
 
-$fn:"sql_fail"(&SqlCtx c, uint64 code) { $if (c.err == 0) { c.err <- code; } $ret; }
+$fn:"sql_fail"(&SqlCtx c, int64 code) { $if (c.err == 0) { c.err <- code; } $ret; }
 $fn:"sql_s"(&SqlCtx c, &[uint8] t) { dbs_str(c.out, t); $ret; }
 $fn:"sql_b"(&SqlCtx c, uint64 b) { dbs_byte(c.out, b); $ret; }
 
@@ -86,7 +89,7 @@ $fn:"sql_bind"(&SqlCtx c, &[uint8] name, &DbVal v) {
     $var: uint64 k <- 0;
     $var: uint64 reuse <- 0;
     $if (name.len() > 0 && c.style != DB_STYLE_QMARK && c.style != DB_STYLE_FORMAT) {
-        $while (k < c.nbinds) { $if (c.binds[k].name == name) { idx <- k + 1; reuse <- 1; $break; } k += 1; }
+        $while (k < c.nbinds) { $if (dbs_eq(c.binds[k].name, name)) { idx <- k + 1; reuse <- 1; $break; } k += 1; }
     }
     $if (reuse == 0) {
         $if (c.nbinds >= c.binds.len()) { sql_fail(c, ERR_SQL_BUILDER_ARGUMENT); $ret; }
@@ -165,7 +168,8 @@ $fn:"sql_is_query"(&SqlCtx c, uint64 n) -> bool {
 }
 
 $fn:"sql_paren_query"(&SqlCtx c, uint64 n) {
-    sql_b(c, '('); sql_query(c, n); sql_b(c, ')');
+    $if (c.has_query == 0) { sql_fail(c, ERR_SQL_BUILDER_COMPILE); $ret; }
+    sql_b(c, '('); c.query(c, n); sql_b(c, ')');
     $ret;
 }
 
