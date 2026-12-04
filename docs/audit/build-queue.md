@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
-| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
+| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (sixth pass 5034cba4d); `vcmd` unit tests wait for the owner; `tool_support/host_io.vtra:429` integer `/` (development tools) |
-| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (integer `/` done, `lint --fix`, `test --doc` in the tools; d739d4dc8) |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (layer extraction built, 9060591cd); whiteouts open; `enclave` facade checks wait for the owner |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`.zip` and Debian forms built, 79b59380f); `.rpm`, `.pkg`, `.msi` open |
-| 7 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 6: seven packages rewritten; `pipe`, `re` need replacement backends) |
-| 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | integer `/` migrated (985cfac97); L list: Brotli encoder and the partial ledger rows |
-| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal units built, 1c6d944e9); `std-signals-library.md` rest |
-| 10 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (eighth pass 333a6fa88: signed removals) |
+| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (integer `/` done, `lint --fix`, `test --doc` in the tools; d739d4dc8) |
+| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (layer extraction built, 9060591cd); whiteouts open; `enclave` facade checks wait for the owner |
+| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`.zip` and Debian forms built, 79b59380f); `.rpm`, `.pkg`, `.msi` open |
+| 6 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 6: seven packages rewritten; `pipe`, `re` need replacement backends) |
+| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | integer `/` migrated (985cfac97); L list: Brotli encoder and the partial ledger rows |
+| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal units built, 1c6d944e9); `std-signals-library.md` rest |
+| 9 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (eighth pass 333a6fa88: signed removals) |
+| 10 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (eighth pass 0df815391); finding rows to write when `vulnerability-fixes.md` is clean |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -178,6 +178,12 @@ After the fourth toolkit pass (804ad3f2d) the pass recommended stopping: what re
 ### `mvc` stopped again (2026-12-04)
 
 VF-46 and the device tree bound are fixed (191e4a654); the pass sees nothing else unblocked that is worth a pass.
+
+### Open for the engines pass (vulnerability pass eight, read only)
+
+- A lease vote does not name its candidate, so a delayed vote counts for the next candidate of the same epoch (the fix changes `lease_vote`).
+- Values at the top of their range from a peer or a damaged log trap: Raft term, Lamport receive, counter merge then value, transaction id or timestamp in database recovery.
+- Agent graph: an approval already given under a late requirement carries over when the restored superstep delivers the vertex no messages.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
