@@ -1,9 +1,11 @@
 $lang: 6;
 # compressed.vtra : gzip and Zstandard layers. The bytes as stored are checked against their record first, then unpacked within a limit by the decoders of the
-# system libraries, and the result is checked against the diff_id. The Zstandard workspace is one per process: one unpacking at a time.
+# system libraries, and the result is checked against the diff_id. The Zstandard workspace is one per process: threads that unpack take turns.
 $import: ./errors;
 $import: ./image;
 $import: ./layer;
+$import: ../../../vdk/vre/vlib/_base/sync/primitives/base/word_ops;
+$import: ../../../vdk/vre/vlib/_base/sync/primitives/base/futex;
 $import: ../../../vdk/vre/vlib/_base/encoding/compression/errors;
 $import: ../../../vdk/vre/vlib/_base/encoding/compression/flate/zlib_gzip;
 $import: ../../../vdk/vre/vlib/_base/encoding/compression/zstd/decoder;
@@ -13,6 +15,18 @@ $const: uint64 CONTAINER_MAX_UNPACKED_BYTES <- 1073741824;
 $enum: LayerCompression : uint8 { None = 0, Gzip = 1, Zstd = 2 }
 
 $static: CompZstd container_zstd_workspace;
+# 1 while a thread unpacks over the workspace
+$static: Arr[uint8:8] container_zstd_busy;
+
+# one frame set over the shared workspace; other threads wait their turn. Nothing inside suspends a routine, so a holder always finishes.
+$fn: container_zstd_unpack(data: &$list[uint8], out: &mut $list[uint8], room: uint64, n: &mut uint64) -> int64 {
+    $var: uint64 got <- 0;
+    $while (atomic_compare_exchange_u64(&container_zstd_busy[0], 0, 1) != 0) { sync_yield(); }
+    $var: int64 status <- compress_zstd_decompress(&container_zstd_workspace, data[0:data.len()], out[0:room], room, &got);
+    atomic_store_u64(&container_zstd_busy[0], 0);
+    *n <- got;
+    $ret status;
+}
 
 # by the first bytes: a gzip member, a Zstandard frame, anything else is taken as not compressed
 $fn: container_layer_compression(data: &$list[uint8]) -> LayerCompression {
@@ -38,7 +52,7 @@ $fn: container_unpack_layer(stored: &ImageLayer, data: &$list[uint8], diff_id: s
         $var: uint64 n <- 0;
         $var: int64 status <- 0;
         $if (kind == LayerCompression::Gzip) { status <- compress_gzip_decompress(data[0:data.len()], out[0:room], room, &n); }
-        $else { status <- compress_zstd_decompress(&container_zstd_workspace, data[0:data.len()], out[0:room], room, &n); }
+        $else { status <- container_zstd_unpack(data, &mut out, room, &mut n); }
         $if (status == 0) {
             $while (out.len() > n) { out.pop(); }
             $if (container_sha256_digest(&out) != diff_id) { $ret Result[$list[uint8], ContainerFault]::Err(image_fault("layer diff_id")); }
