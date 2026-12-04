@@ -1,10 +1,19 @@
 $lang: 6;
 # mvc user library: threads of the operating system. The new thread runs entry(argument) on a stack of its own with an unreadable page below
-# it; thread_join waits for it and releases the stack.
+# it; thread_join waits for it and releases the stack, once.
+# A Thread is only a claim ticket: the operating system's word and the stack are held in a record of this library, so a copy of a Thread is the
+# same claim, and only one join of it (or of any copy, from any thread) is served. Every other join is refused with -ERROR_INVALID.
 $import: system;
 $import: lock;
 $const: int64 THREAD_STACK <- 1048576;
-$struct: Thread { int32 id; ptr stack; }
+# threads started and not yet joined
+$const: int64 THREADS_MAX <- 1024;
+# set in the ticket of a record while its one join runs; tickets are counted up from 1 and never reach it
+$const: uint64 THREAD_JOINING <- 0x8000000000000000;
+$struct: Thread { int64 record; uint64 ticket; }
+$struct: ThreadRecord { uint64 ticket; int32 id; ptr stack; }
+$var: Arr[ThreadRecord:THREADS_MAX] thread_records;
+$var: uint64 thread_tickets;
 
 # the child has no frame to return into, so it is started by hand: it takes entry and argument from its new stack, calls and exits
 $fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
@@ -34,23 +43,56 @@ $fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
     }
     $ret result;
 }
+# the number of a free record, now held under ticket, or -1
+$fn: thread_record_claim(uint64 ticket) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < THREADS_MAX) {
+        $if (atomic_compare_exchange(&thread_records[i].ticket, 0, ticket, MemoryOrder::SeqCst) == 0) { $ret i; }
+        i += 1;
+    }
+    $ret -1;
+}
+# 0, or the negated error code; t is a claim on a thread only after 0
 $fn: thread_start(*Thread t, $fn(ptr) entry, ptr argument) -> int64 {
+    t.record <- 0;
+    t.ticket <- 0;
+    $var: uint64 ticket <- atomic_fetch_add(&thread_tickets, 1, MemoryOrder::SeqCst) + 1;
+    $var: int64 record <- thread_record_claim(ticket);
+    $if (record < 0) { $ret -ERROR_AGAIN; }
     $var: int64 base <- $sys_mmap(THREAD_STACK);
-    $if (failed(base)) { $ret base; }
-    $sys_mprotect(base as ptr, 4096, 0);
-    t.stack <- base as ptr;
-    t.id <- 0;
-    $var: int64 r <- start_thread((base + THREAD_STACK) as ptr, &t.id, entry, argument);
-    $if (failed(r)) { $sys_call(11, base, THREAD_STACK); $ret r; }
+    $var: int64 r <- base;
+    $if (!failed(base)) {
+        r <- $sys_mprotect(base as ptr, 4096, 0);
+        $if (!failed(r)) {
+            thread_records[record].stack <- base as ptr;
+            thread_records[record].id <- 0;
+            r <- start_thread((base + THREAD_STACK) as ptr, &thread_records[record].id, entry, argument);
+        }
+        $if (failed(r)) { $sys_call(11, base, THREAD_STACK); }
+    }
+    $if (failed(r)) {
+        atomic_store(&thread_records[record].ticket, 0, MemoryOrder::Release);
+        $ret r;
+    }
+    t.record <- record;
+    t.ticket <- ticket;
     $ret 0;
 }
-$fn: thread_join(*Thread t) -> void {
+# waits for the thread and releases its stack: 0, or -ERROR_INVALID for a Thread that was never started or whose join was already taken
+$fn: thread_join(*Thread t) -> int64 {
+    $var: int64 record <- t.record;
+    $var: uint64 ticket <- t.ticket;
+    $if (ticket == 0 || ticket >= THREAD_JOINING || record < 0 || record >= THREADS_MAX) { $ret -ERROR_INVALID; }
+    $var: *ThreadRecord held <- &thread_records[record];
+    $if (atomic_compare_exchange(&held.ticket, ticket, ticket | THREAD_JOINING, MemoryOrder::SeqCst) != ticket) { $ret -ERROR_INVALID; }
     $loop {
-        $var: int32 id <- atomic_load(&t.id, MemoryOrder::Acquire);
+        $var: int32 id <- atomic_load(&held.id, MemoryOrder::Acquire);
         $if (id == 0) { $break; }
         # the operating system clears the word and wakes the waiters when the thread has gone
-        $sys_call(202, &t.id, 0, id, 0, 0, 0);
+        $sys_call(202, &held.id, 0, id, 0, 0, 0);
     }
-    $sys_call(11, t.stack, THREAD_STACK);
+    $sys_call(11, held.stack, THREAD_STACK);
+    atomic_store(&held.ticket, 0, MemoryOrder::Release);
+    $ret 0;
 }
 $fn: thread_yield() -> void { $sys_call(24); }

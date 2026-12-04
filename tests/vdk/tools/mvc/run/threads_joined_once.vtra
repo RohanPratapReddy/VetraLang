@@ -1,0 +1,100 @@
+$lang: 6;
+# status: 0
+# a thread is joined and its stack released once: a second join, a join of a copy, of an old claim and of nothing are refused
+$import: user;
+$var: int64 failures;
+$var: int64 ran;
+$var: Mutex gate;
+$var: Thread contested;
+$var: int64 won;
+$var: int64 lost;
+$fn: expect(bool good, ptr what) -> void { $if (!good) { print("wrong: "); print_line(what); failures += 1; } }
+$fn: count(ptr argument) -> void { atomic_fetch_add(&ran, 1, MemoryOrder::SeqCst); }
+$fn: held(ptr argument) -> void { mutex_lock(&gate); mutex_unlock(&gate); }
+$fn: copy_claim(*Thread to, *Thread from) -> void { to.record <- from.record; to.ticket <- from.ticket; }
+$fn: joiner(ptr argument) -> void {
+    $var: Thread mine;
+    copy_claim(&mine, &contested);
+    $var: int64 r <- thread_join(&mine);
+    $if (r == 0) { atomic_fetch_add(&won, 1, MemoryOrder::SeqCst); }
+    $if (r == -ERROR_INVALID) { atomic_fetch_add(&lost, 1, MemoryOrder::SeqCst); }
+}
+$fn: twice_and_copies() -> void {
+    $var: Thread first;
+    expect(thread_join(&first) == -ERROR_INVALID, "join of nothing");
+    expect(thread_start(&first, count, 0 as ptr) == 0, "start");
+    $var: Thread copy;
+    copy_claim(&copy, &first);
+    expect(thread_join(&first) == 0, "join");
+    expect(thread_join(&first) == -ERROR_INVALID, "second join");
+    expect(thread_join(&copy) == -ERROR_INVALID, "join of a copy after the join");
+    expect(thread_start(&first, count, 0 as ptr) == 0, "start again");
+    $var: Thread other;
+    copy_claim(&other, &first);
+    expect(thread_join(&other) == 0, "join through a copy");
+    expect(thread_join(&first) == -ERROR_INVALID, "join of the original after the copy");
+}
+# the record of a joined thread is taken again by a later one, which the old claim must not reach
+$fn: old_claim() -> void {
+    $var: Thread old;
+    expect(thread_start(&old, count, 0 as ptr) == 0, "start old");
+    expect(thread_join(&old) == 0, "join old");
+    mutex_lock(&gate);
+    $var: Thread fresh;
+    expect(thread_start(&fresh, held, 0 as ptr) == 0, "start fresh");
+    expect(fresh.record == old.record, "record taken again");
+    expect(thread_join(&old) == -ERROR_INVALID, "old claim");
+    mutex_unlock(&gate);
+    expect(thread_join(&fresh) == 0, "join fresh");
+}
+$fn: many_joiners() -> void {
+    $var: Arr[Thread:8] all;
+    $var: int64 round <- 0;
+    $while (round < 50) {
+        mutex_lock(&gate);
+        expect(thread_start(&contested, held, 0 as ptr) == 0, "start contested");
+        $var: int64 i <- 0;
+        $while (i < 8) { expect(thread_start(&all[i], joiner, 0 as ptr) == 0, "start joiner"); i += 1; }
+        mutex_unlock(&gate);
+        i <- 0;
+        $while (i < 8) { expect(thread_join(&all[i]) == 0, "join joiner"); i += 1; }
+        round += 1;
+    }
+    expect(won == 50 && lost == 350, "one join for each contested thread");
+}
+$fn: more_than_the_records() -> void {
+    $var: int64 before <- ran;
+    $var: Thread t;
+    $var: int64 i <- 0;
+    $while (i < THREADS_MAX * 2) {
+        $if (thread_start(&t, count, 0 as ptr) != 0 || thread_join(&t) != 0) { expect(false, "start and join in turn"); $break; }
+        i += 1;
+    }
+    expect(ran - before == THREADS_MAX * 2, "every thread ran");
+}
+$var: Arr[Thread:THREADS_MAX] waiting;
+$fn: records_full() -> void {
+    mutex_lock(&gate);
+    $var: int64 n <- 0;
+    $while (n < THREADS_MAX) {
+        $if (thread_start(&waiting[n], held, 0 as ptr) != 0) { $break; }
+        n += 1;
+    }
+    expect(n == THREADS_MAX, "as many threads as records");
+    $var: Thread extra;
+    expect(thread_start(&extra, count, 0 as ptr) == -ERROR_AGAIN, "no record left");
+    expect(thread_join(&extra) == -ERROR_INVALID, "join after a refused start");
+    mutex_unlock(&gate);
+    $var: int64 i <- 0;
+    $while (i < n) { expect(thread_join(&waiting[i]) == 0, "join waiting"); i += 1; }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    mutex_init(&gate);
+    twice_and_copies();
+    old_claim();
+    many_joiners();
+    more_than_the_records();
+    records_full();
+    $if (failures != 0) { $ret 1; }
+    $ret 0;
+}
