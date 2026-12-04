@@ -17,16 +17,16 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
-| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
-| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
-| 6 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (tenth pass 2df40f80e: VF-54, shallow clone accepted in library sources) |
-| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
-| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
-| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options |
-| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (b3a6c1b4c: index trust residuals, lint levels, test runner reports) |
+| 1 | development tools: trust file patterns (owner, 2026-12-04) | `docs/platform/vdk` tool pages | `vdk/tools` | a trust file key line without name patterns is refused (VF-13); then the T list |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
+| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
+| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
+| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (tenth pass 2df40f80e: VF-54, shallow clone accepted in library sources) |
+| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
+| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
+| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (ninth pass 6d7eb4b20); `vcmd` unit tests wait for the owner; from development tools (b3a6c1b4c): rerun the matrix after the lint level and test changes, forward `--trust` for `pkg search` and `info`, and the new `vtest` options |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -216,6 +216,14 @@ The expression index gave no answer for `normal_cdf_wrt_mu(x)` (rule 111) and fo
 ### Cross kernel system call comparison (owner, 2026-12-04)
 
 Done by the coordinating session: `syscall-common-operations.md` (74 jobs on all six kernels, 26 shared by several, each with a kernel neutral name).
+
+### Owner decisions (2026-12-04, "follow all")
+
+- Runtime archive limit stays at 512 MiB unpacked and 256 MiB a file; streaming is built (842ba36c8).
+- Kernels outside `vmem` stay without bypass or sync tags.
+- The earlier `engines/{pipe,re}/parser.vtra` drafts are removed; the narrower `pipe` and `re` surface stays.
+- `_base/uda`: the imports of the math packages that do not exist are dropped (sent to the system libraries pass); the 203 rows from `docs/adv-math-calc` stay unsupplied.
+- Package trust: a key line without name patterns is to be refused (first in the queue).
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
