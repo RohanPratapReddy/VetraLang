@@ -3,7 +3,8 @@ $lang: 6;
 # bd
 # ============================================================================
 # Binding layer: every function a catalog row calls goes through gs_<canon>_<arity>.
-# Resolved to an implemented free float64 function when one exists, else the local helper (ex), else an extern declaration (not yet implemented).
+# Resolved to an implemented free float64 function when one exists, else the local helper (ex). A function with
+# no implementation gives not-a-number, so a row that calls it never yields a value that looks computed.
 $import: ./ex;
 $import: ../../../../stdlib/math/core;
 
@@ -47,189 +48,71 @@ $fn: gs_sqrt_1(a0: float64) -> float64 { $ret math_sqrt_f64(a0); }
 $fn: gs_square_1(a0: float64) -> float64 { $ret gx_square(a0); }
 $fn: gs_tan_1(a0: float64) -> float64 { $ret math_tan_f64(a0); }
 $fn: gs_tanh_1(a0: float64) -> float64 { $ret math_tanh_f64(a0); }
-
-$extern: "C" {
-    @link_name("gs_abs_2")
-    $fn: "_ext_gs_abs_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_ai_1")
-    $fn: "_ext_gs_ai_1"(a0: float64) -> float64;
-    @link_name("gs_besseli_1")
-    $fn: "_ext_gs_besseli_1"(a0: float64) -> float64;
-    @link_name("gs_besseli_2")
-    $fn: "_ext_gs_besseli_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_besselj_1")
-    $fn: "_ext_gs_besselj_1"(a0: float64) -> float64;
-    @link_name("gs_besselj_2")
-    $fn: "_ext_gs_besselj_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_besselk_1")
-    $fn: "_ext_gs_besselk_1"(a0: float64) -> float64;
-    @link_name("gs_besselk_2")
-    $fn: "_ext_gs_besselk_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_bessely_1")
-    $fn: "_ext_gs_bessely_1"(a0: float64) -> float64;
-    @link_name("gs_bessely_2")
-    $fn: "_ext_gs_bessely_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_beta_1")
-    $fn: "_ext_gs_beta_1"(a0: float64) -> float64;
-    @link_name("gs_beta_3")
-    $fn: "_ext_gs_beta_3"(a0: float64, a1: float64, a2: float64) -> float64;
-    @link_name("gs_bi_1")
-    $fn: "_ext_gs_bi_1"(a0: float64) -> float64;
-    @link_name("gs_binom_3")
-    $fn: "_ext_gs_binom_3"(a0: float64, a1: float64, a2: float64) -> float64;
-    @link_name("gs_ci_1")
-    $fn: "_ext_gs_ci_1"(a0: float64) -> float64;
-    @link_name("gs_conj_1")
-    $fn: "_ext_gs_conj_1"(a0: float64) -> float64;
-    @link_name("gs_det_1")
-    $fn: "_ext_gs_det_1"(a0: float64) -> float64;
-    @link_name("gs_det_3")
-    $fn: "_ext_gs_det_3"(a0: float64, a1: float64, a2: float64) -> float64;
-    @link_name("gs_diag_1")
-    $fn: "_ext_gs_diag_1"(a0: float64) -> float64;
-    @link_name("gs_diag_2")
-    $fn: "_ext_gs_diag_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_diag_3")
-    $fn: "_ext_gs_diag_3"(a0: float64, a1: float64, a2: float64) -> float64;
-    @link_name("gs_diag_4")
-    $fn: "_ext_gs_diag_4"(a0: float64, a1: float64, a2: float64, a3: float64) -> float64;
-    @link_name("gs_ei_1")
-    $fn: "_ext_gs_ei_1"(a0: float64) -> float64;
-    @link_name("gs_erfi_1")
-    $fn: "_ext_gs_erfi_1"(a0: float64) -> float64;
-    @link_name("gs_exp_2")
-    $fn: "_ext_gs_exp_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_gamma_2")
-    $fn: "_ext_gs_gamma_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_gamma_3")
-    $fn: "_ext_gs_gamma_3"(a0: float64, a1: float64, a2: float64) -> float64;
-    @link_name("gs_h_n_1")
-    $fn: "_ext_gs_h_n_1"(a0: float64) -> float64;
-    @link_name("gs_h_n_2")
-    $fn: "_ext_gs_h_n_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_im_1")
-    $fn: "_ext_gs_im_1"(a0: float64) -> float64;
-    @link_name("gs_j_1")
-    $fn: "_ext_gs_j_1"(a0: float64) -> float64;
-    @link_name("gs_l_n_1")
-    $fn: "_ext_gs_l_n_1"(a0: float64) -> float64;
-    @link_name("gs_li_2_1")
-    $fn: "_ext_gs_li_2_1"(a0: float64) -> float64;
-    @link_name("gs_max_1")
-    $fn: "_ext_gs_max_1"(a0: float64) -> float64;
-    @link_name("gs_max_3")
-    $fn: "_ext_gs_max_3"(a0: float64, a1: float64, a2: float64) -> float64;
-    @link_name("gs_norm_1")
-    $fn: "_ext_gs_norm_1"(a0: float64) -> float64;
-    @link_name("gs_norm_2")
-    $fn: "_ext_gs_norm_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_p_n_1")
-    $fn: "_ext_gs_p_n_1"(a0: float64) -> float64;
-    @link_name("gs_phi_1")
-    $fn: "_ext_gs_phi_1"(a0: float64) -> float64;
-    @link_name("gs_phi_2")
-    $fn: "_ext_gs_phi_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_phi_3")
-    $fn: "_ext_gs_phi_3"(a0: float64, a1: float64, a2: float64) -> float64;
-    @link_name("gs_phi_n_1")
-    $fn: "_ext_gs_phi_n_1"(a0: float64) -> float64;
-    @link_name("gs_psi_1")
-    $fn: "_ext_gs_psi_1"(a0: float64) -> float64;
-    @link_name("gs_psi_2")
-    $fn: "_ext_gs_psi_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_re_1")
-    $fn: "_ext_gs_re_1"(a0: float64) -> float64;
-    @link_name("gs_res_2")
-    $fn: "_ext_gs_res_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_si_1")
-    $fn: "_ext_gs_si_1"(a0: float64) -> float64;
-    @link_name("gs_softmax_1")
-    $fn: "_ext_gs_softmax_1"(a0: float64) -> float64;
-    @link_name("gs_t_n_1")
-    $fn: "_ext_gs_t_n_1"(a0: float64) -> float64;
-    @link_name("gs_tr_1")
-    $fn: "_ext_gs_tr_1"(a0: float64) -> float64;
-    @link_name("gs_u_n_1")
-    $fn: "_ext_gs_u_n_1"(a0: float64) -> float64;
-    @link_name("gs_u_n_2")
-    $fn: "_ext_gs_u_n_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_w_1")
-    $fn: "_ext_gs_w_1"(a0: float64) -> float64;
-    @link_name("gs_w_2")
-    $fn: "_ext_gs_w_2"(a0: float64, a1: float64) -> float64;
-    @link_name("gs_w_3")
-    $fn: "_ext_gs_w_3"(a0: float64, a1: float64, a2: float64) -> float64;
-    @link_name("gs_zeta_1")
-    $fn: "_ext_gs_zeta_1"(a0: float64) -> float64;
-    @link_name("gs_zeta_2")
-    $fn: "_ext_gs_zeta_2"(a0: float64, a1: float64) -> float64;
-}
-
-
-$fn: gs_abs_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_abs_2(a0, a1); } }
-$fn: gs_ai_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_ai_1(a0); } }
-$fn: gs_besseli_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_besseli_1(a0); } }
-$fn: gs_besseli_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_besseli_2(a0, a1); } }
-$fn: gs_besselj_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_besselj_1(a0); } }
-$fn: gs_besselj_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_besselj_2(a0, a1); } }
-$fn: gs_besselk_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_besselk_1(a0); } }
-$fn: gs_besselk_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_besselk_2(a0, a1); } }
-$fn: gs_bessely_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_bessely_1(a0); } }
-$fn: gs_bessely_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_bessely_2(a0, a1); } }
-$fn: gs_beta_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_beta_1(a0); } }
 $fn: gs_beta_2(a0: float64, a1: float64) -> float64 { $ret gx_beta(a0, a1); }
-$fn: gs_beta_3(a0: float64, a1: float64, a2: float64) -> float64 { $unsafe { $ret _ext_gs_beta_3(a0, a1, a2); } }
-$fn: gs_bi_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_bi_1(a0); } }
 $fn: gs_binom_2(a0: float64, a1: float64) -> float64 { $ret gx_binom(a0, a1); }
-$fn: gs_binom_3(a0: float64, a1: float64, a2: float64) -> float64 { $unsafe { $ret _ext_gs_binom_3(a0, a1, a2); } }
-$fn: gs_ci_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_ci_1(a0); } }
-$fn: gs_conj_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_conj_1(a0); } }
-$fn: gs_det_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_det_1(a0); } }
-$fn: gs_det_3(a0: float64, a1: float64, a2: float64) -> float64 { $unsafe { $ret _ext_gs_det_3(a0, a1, a2); } }
-$fn: gs_diag_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_diag_1(a0); } }
-$fn: gs_diag_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_diag_2(a0, a1); } }
-$fn: gs_diag_3(a0: float64, a1: float64, a2: float64) -> float64 { $unsafe { $ret _ext_gs_diag_3(a0, a1, a2); } }
-$fn: gs_diag_4(a0: float64, a1: float64, a2: float64, a3: float64) -> float64 { $unsafe { $ret _ext_gs_diag_4(a0, a1, a2, a3); } }
-# TODO: unimplemented 8-arg diag (foreign calls max 6 args)
-$fn: gs_diag_8(a0: float64, a1: float64, a2: float64, a3: float64, a4: float64, a5: float64, a6: float64, a7: float64) -> float64 { $ret 0.0 / 0.0; }
-$fn: gs_ei_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_ei_1(a0); } }
 $fn: gs_erf_1(a0: float64) -> float64 { $ret gx_erf(a0); }
 $fn: gs_erfc_1(a0: float64) -> float64 { $ret gx_erfc(a0); }
-$fn: gs_erfi_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_erfi_1(a0); } }
-$fn: gs_exp_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_exp_2(a0, a1); } }
 $fn: gs_gamma_1(a0: float64) -> float64 { $ret gx_gamma(a0); }
-$fn: gs_gamma_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_gamma_2(a0, a1); } }
-$fn: gs_gamma_3(a0: float64, a1: float64, a2: float64) -> float64 { $unsafe { $ret _ext_gs_gamma_3(a0, a1, a2); } }
-$fn: gs_h_n_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_h_n_1(a0); } }
-$fn: gs_h_n_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_h_n_2(a0, a1); } }
-$fn: gs_im_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_im_1(a0); } }
-$fn: gs_j_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_j_1(a0); } }
-$fn: gs_l_n_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_l_n_1(a0); } }
 $fn: gs_lgamma_1(a0: float64) -> float64 { $ret gx_lgamma(a0); }
-$fn: gs_li_2_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_li_2_1(a0); } }
-$fn: gs_max_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_max_1(a0); } }
-$fn: gs_max_3(a0: float64, a1: float64, a2: float64) -> float64 { $unsafe { $ret _ext_gs_max_3(a0, a1, a2); } }
-$fn: gs_norm_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_norm_1(a0); } }
-$fn: gs_norm_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_norm_2(a0, a1); } }
-$fn: gs_p_n_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_p_n_1(a0); } }
-$fn: gs_phi_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_phi_1(a0); } }
-$fn: gs_phi_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_phi_2(a0, a1); } }
-$fn: gs_phi_3(a0: float64, a1: float64, a2: float64) -> float64 { $unsafe { $ret _ext_gs_phi_3(a0, a1, a2); } }
-$fn: gs_phi_n_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_phi_n_1(a0); } }
-$fn: gs_psi_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_psi_1(a0); } }
-$fn: gs_psi_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_psi_2(a0, a1); } }
-$fn: gs_re_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_re_1(a0); } }
-$fn: gs_res_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_res_2(a0, a1); } }
-$fn: gs_si_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_si_1(a0); } }
-$fn: gs_softmax_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_softmax_1(a0); } }
-$fn: gs_t_n_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_t_n_1(a0); } }
-$fn: gs_tr_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_tr_1(a0); } }
-$fn: gs_u_n_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_u_n_1(a0); } }
-$fn: gs_u_n_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_u_n_2(a0, a1); } }
-$fn: gs_w_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_w_1(a0); } }
-$fn: gs_w_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_w_2(a0, a1); } }
-$fn: gs_w_3(a0: float64, a1: float64, a2: float64) -> float64 { $unsafe { $ret _ext_gs_w_3(a0, a1, a2); } }
-$fn: gs_zeta_1(a0: float64) -> float64 { $unsafe { $ret _ext_gs_zeta_1(a0); } }
-$fn: gs_zeta_2(a0: float64, a1: float64) -> float64 { $unsafe { $ret _ext_gs_zeta_2(a0, a1); } }
+
+# --- not implemented: what the catalog means by each of these is not settled ---
+$fn: gs_abs_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_ai_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_besseli_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_besseli_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_besselj_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_besselj_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_besselk_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_besselk_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_bessely_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_bessely_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_beta_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_beta_3(a0: float64, a1: float64, a2: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_bi_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_binom_3(a0: float64, a1: float64, a2: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_ci_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_conj_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_det_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_det_3(a0: float64, a1: float64, a2: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_diag_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_diag_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_diag_3(a0: float64, a1: float64, a2: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_diag_4(a0: float64, a1: float64, a2: float64, a3: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_diag_8(a0: float64, a1: float64, a2: float64, a3: float64, a4: float64, a5: float64, a6: float64, a7: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_ei_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_erfi_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_exp_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_gamma_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_gamma_3(a0: float64, a1: float64, a2: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_h_n_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_h_n_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_im_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_j_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_l_n_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_li_2_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_max_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_max_3(a0: float64, a1: float64, a2: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_norm_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_norm_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_p_n_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_phi_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_phi_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_phi_3(a0: float64, a1: float64, a2: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_phi_n_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_psi_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_psi_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_re_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_res_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_si_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_softmax_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_t_n_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_tr_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_u_n_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_u_n_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_w_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_w_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_w_3(a0: float64, a1: float64, a2: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_zeta_1(a0: float64) -> float64 { $ret 0.0 / 0.0; }
+$fn: gs_zeta_2(a0: float64, a1: float64) -> float64 { $ret 0.0 / 0.0; }
 
 $export: $all;

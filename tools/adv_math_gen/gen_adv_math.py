@@ -871,20 +871,17 @@ $export: $all;
 """)
 
     # 3. bd.vtra
-    extern_decls = []
-    safe_wrappers = []
-    extern_count = 0
+    wrappers = []
+    unimplemented = []
     for canon, arity in sorted(bd_registry):
         params = ", ".join(f"a{i}: float64" for i in range(arity))
         args = ", ".join(f"a{i}" for i in range(arity))
         if canon in EX_FUNCS and EX_FUNCS[canon][1] == arity:
-            safe_wrappers.append(f"$fn: gs_{canon}_{arity}({params}) -> float64 {{ $ret {EX_FUNCS[canon][0]}({args}); }}")
-        elif 1 <= arity <= 6:
-            extern_count += 1
-            extern_decls.append(f'    @link_name("gs_{canon}_{arity}")\n    $fn: "_ext_gs_{canon}_{arity}"({params}) -> float64;')
-            safe_wrappers.append(f"$fn: gs_{canon}_{arity}({params}) -> float64 {{ $unsafe {{ $ret _ext_gs_{canon}_{arity}({args}); }} }}")
+            wrappers.append(f"$fn: gs_{canon}_{arity}({params}) -> float64 {{ $ret {EX_FUNCS[canon][0]}({args}); }}")
         else:
-            safe_wrappers.append(f"$fn: gs_{canon}_{arity}({params}) -> float64 {{ $ret 0.0 / 0.0; }}")
+            # no foreign declaration: nothing defines such a symbol, so a program importing the catalog would not link
+            unimplemented.append(f"$fn: gs_{canon}_{arity}({params}) -> float64 {{ $ret 0.0 / 0.0; }}")
+    extern_count = len(unimplemented)
 
     with open(os.path.join(vlib_dir, "bd.vtra"), "w") as f:
         f.write(f"""$lang: 6;
@@ -895,11 +892,10 @@ $import: ./ex;
 $import: {core_import};
 
 """)
-        if extern_decls:
-            f.write('$extern: "C" {\n')
-            f.write("\n".join(extern_decls))
-            f.write("\n}\n\n")
-        f.write("\n".join(safe_wrappers))
+        f.write("\n".join(wrappers))
+        if unimplemented:
+            f.write("\n\n# --- not implemented: each gives not-a-number, so no row looks computed ---\n")
+            f.write("\n".join(unimplemented))
         f.write("\n\n$export: $all;\n")
 
     # 4. re1.vtra & xe1.vtra
