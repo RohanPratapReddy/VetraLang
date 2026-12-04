@@ -9,8 +9,8 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
-| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
+| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,16 +18,16 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
-| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 6 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 10 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 11 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 2 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
+| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 5 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 9 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -129,7 +129,7 @@ Built in `vetra/vdk/boot/` (the page, sections 6, 9 and 14): verification, ELF r
 
 Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8.4). For the owner: the loader's public key (it ships with zeros and refuses every kernel); starting `boot trial`, which the hosting site offers only once it is on the default branch; then hardware. For a later pass: user programs and their memory, interrupt controller, timers, drivers.
 
-### E: engines and lookups on `mvc` (running; `engines-audit.md`)
+### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
 - Lookups: change the generators under `tools/` and regenerate where a file is generated; never modify `derivatives.xlsx`, add no workbooks or sheets.
@@ -247,7 +247,7 @@ Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 - Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
-### P: vulnerability prevention (fifth pass ended 2026-12-04; `vulnerability-fixes.md`, findings VF-01 to VF-39)
+### P: vulnerability prevention (running; fifth pass ended 2026-12-04; `vulnerability-fixes.md`, findings VF-01 to VF-39)
 - Fifth pass: VF-24, VF-27, VF-28, VF-30 and VF-32 stand as fixed (read); rows VF-10, VF-13, VF-17, VF-19, VF-29, VF-31, VF-34, VF-35 brought up to date. New: VF-36 (list release pass counts no returns in its size bound; compiler), VF-37 (naming: search by value told secrets; fixed), VF-38 (dictionary hash not seeded; compiler, structures), VF-39 (ORM function names and cast types unchecked in strict mode; fixed). VF-29 also open: a `&[T]` slice copied into a `[T]` variable or parameter can be written (compiler). Uncommitted tests `tests/vulnerability/{vndi/secret_matching,stdlib/sql_names}.vtra`. `tests/vdk/vndi/signed_entries.vtra` stopped at loading its policy from this session's scratch folder (naming). The compiler regression programs and `wasm_test.vtra` stay refused to this session.
 - Open now: VF-12, VF-31, VF-34 to VF-36, VF-38 and the open parts of VF-02 to VF-04, VF-10, VF-13, VF-17, VF-19, VF-21 (page wording), VF-29.
 - Fourth pass: new VF-30 (WebAssembly guest recursion exhausts the host stack: development frame 8336 bytes, release 7968, times 1024 calls; virtualization), VF-31 (guest random bytes deterministic by default; virtualization), VF-32 (layer listing cost with deep paths; virtualization), VF-33 (a manifest could turn `dev` into `release`; fixed), VF-34 (`vetra keys` does not name its installation and `strip` reports success on an absent folder; command line, installation key), VF-35 (seal policy read from `bin/conf/policy` in the release layout, documents say the runtime home; command line, owner). `compl` fixes of VF-27 and VF-29 checked. New uncommitted test `tests/vulnerability/vcmd/profile_builtin.vtra`. The compiler regression programs were again not run: the refusal given to the vulnerability session stands for it, so the owner's approval needs another session or the owner.
@@ -276,7 +276,7 @@ Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8
 - VF-38 (library part): `_base/container` hash tables take a per process seed from the operating system random source; order and timing may differ between runs (structures and mathematics).
 - Standing (owner, 2026-12-04): follow the recommendation on every past, present and future question of any pass. It does not cover a refusal of the permission check, a step that cannot be undone, publishing (`main`, GitHub runs) or a question that has no recommendation.
 - Standing (owner, 2026-12-04): `mvc` takes the next free slot whenever it is not running and has queued work.
-- Math: the old generated kernels number arguments differently from the listed order (155 rows) and use different variables in the two cells (255 rows); regenerate them in one layout per row, with the list free files (engines and lookups).
+- Math: the old generated kernels number arguments differently from the listed order (155 rows) and use different variables in the two cells (255 rows); regenerate them in one layout per row, with the list free files (done, c8cd9f61d: 292 rows; `tools/adv_math_gen/relayout_rows.csv`).
 - `mvc`: `--float=scalar` is accepted in the user profile only (`mvc`).
 - WebAssembly: one `deterministic` switch stays for clocks and random bytes. The other choices the passes made and marked as theirs (`mvc` types, runtime release layout, virtualization) stand.
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
