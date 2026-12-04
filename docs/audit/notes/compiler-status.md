@@ -36,3 +36,12 @@ b36189b2 2026-12-03 compl_stable = fixpoint: stmac guards, fn types, sqrt/fabs, 
 2026-12-04 compl: boot kernel programs compile in 8-29 s (large zeroed globals no longer stored; faster SHA-256), void payload bindings, VF-27 stack probing, VF-29 shared references in fields and changing methods, boot_boot claim. compl_stable = res_149 (lang 323/323, layers, fuzz 500/0).
 
 2026-12-04 compl: `$impl` methods on types of other modules (also `str`), `&[T]` slices read only in program sources, `&x` accepted as `&mut T` in the toolchain tree, word-wise `secure_zero`, closures in lists no longer crash (refused when captures would leave the frame), named functions accepted as `Fn(..)` values. compl_stable = res_157 (lang 338/338 after one expected message was updated, layers, fuzz 500/0; tools, front, launcher, registry, seal and priority boot tests build and run).
+
+## 2026-12-04 elements and calls, views, stores, dictionary seeds, list releases
+- The element of an assignment target, of a receiver and of a reference argument is addressed after the calls that may move it (was a segmentation fault).
+- Stores into fields and elements follow the move and second name rules of assignments; elements behind fields held by reference block growth and changing methods.
+- Reading views stay reading views through plain "[T]" variables and parameters in program sources.
+- "$dict" and "$set" hashes are seeded per table. The automatic list release pass covers more cases and checks its buffers exactly.
+- "--library-copies" lists "<- *reference" copies of containers in the libraries of the tree.
+- Priority kernels: the error registry assembles again (one name per code in __vetragot__, shared numbers for the two budget codes).
+- Open: integer "/" truncates where the conventions say true division (owner decision).
