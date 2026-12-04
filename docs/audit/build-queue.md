@@ -124,7 +124,9 @@ Must be absent:
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
-### K: installation key limits (running; second pass ended 2026-12-04, partly open; `installation-key.md`)
+### K: installation key limits (third pass ended 2026-12-04, partly open; `installation-key.md`)
+- Done in the third pass: `VF-34` key half (no default root, `strip` fails when it cannot confirm), strict Ed25519 verification from the library, the key record also hashes the programs in `bin/vetra_libexec`.
+- `vcmd/matrix/protect.vtra` comment above `key_words` still speaks of a default root in `vetra_key` (command line item).
 - Done in the second pass: password commands work in both profiles; new protection uses Argon2id 46 MiB, 1 pass (keys protected earlier stay readable); VF-20 fixed.
 - Hybrid suite 2 is not wired into `vetrac/encrypt` writer, parser, trust store or commands (waits for the owner); hybrid certificates undefined.
 - Stronger Argon2 parameters wait for faster generated code.

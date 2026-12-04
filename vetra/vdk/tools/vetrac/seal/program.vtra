@@ -3,14 +3,17 @@ $lang: 6;
 #   init              make the key if there is none here; replace a key that was made elsewhere
 #   status            say whether the key belongs here (exit 0), is absent (1), was made elsewhere (2) or is damaged (3)
 #   renew             replace the key
-#   strip             remove the private key and the record, before an installation, image or virtual disk is handed on
+#   strip             remove the private key and the record, before an installation, image or virtual disk is handed on; fails when
+#                     the key folder is not there
 #   public            print the shareable public key
 #   protect           encrypt the private key with a password (asked twice at the terminal)
 #   unprotect         store the private key without a password again
 #   sign FILE         write FILE.vetra_signature (makes or replaces the key first, as init does; asks for the password of a protected key)
 #   verify FILE --public=KEYFILE [--signature=SIGFILE]
 #                     check a signature against a public key you obtained from its owner; compare the printed identifier with theirs
-# Options: --root=DIR (the installation, default /opt/vetra), --keys=DIR (default ROOT/vetra/vdk/tools/vetrac/seal/key),
+# Options: --root=DIR (the installation; without it, the folder above the "bin" or "bin/vetra_libexec" folder this program lies in,
+#          when that folder holds vetra/vdk/tools/vetrac/seal; no fixed folder is assumed), --keys=DIR (default
+#          ROOT/vetra/vdk/tools/vetrac/seal/key). init, renew, sign and every use of the default key folder need a root,
 #          --download-index=32 hex digits (default: random)
 #          --password-file=FILE (unattended use: the password is its first line; a plain file, not a link, of the user or root, on which
 #          group and others have no permission)
@@ -196,7 +199,7 @@ $fn: usage() -> int64 {
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: str command <- "";
     $var: str target <- "";
-    $var: str root <- "/opt/vetra";
+    $var: str root <- "";
     $var: str folder <- "";
     $var: str public_file <- "";
     $var: str signature_file <- "";
@@ -206,6 +209,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: int64 i <- 1;
     $while (i < argc) {
         a <- argument(argv, i);
+        # an empty value (a script variable that is not set) is refused, not replaced by a default
+        $if ((starts(a, "--root=") || starts(a, "--keys=")) && a.len() == 7) { $ret usage(); }
         $if (starts(a, "--root=")) { root <- rest(a, 7); }
         $elif (starts(a, "--keys=")) { folder <- rest(a, 7); }
         $elif (starts(a, "--public=")) { public_file <- rest(a, 9); }
@@ -218,11 +223,24 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $else { $ret usage(); }
         i += 1;
     }
+    $var: bool makes <- command == "init" || command == "renew" || command == "sign";
+    $var: bool keyed <- makes || command == "status" || command == "strip" || command == "public" || command == "protect" || command == "unprotect";
+    $if (!keyed && command != "verify") { $ret usage(); }
+    $var: Arr[uint8:4096] own;
+    $var: uint64 length <- 0;
+    $if (root.len() == 0 && (makes || (keyed && folder.len() == 0))) {
+        length <- seal_own_root(own[0:4096]);
+        $if (length == 0) {
+            say(2, "vetra_key: the installation cannot be determined from where this program lies (<root>/bin with <root>/vetra); give --root=DIR; nothing was done\n");
+            $ret 2;
+        }
+        root <- view((&own) as ptr, length);
+    }
     $var: Arr[uint8:4096] built;
     $var: SealRecord r;
     r.used <- 0;
     r.full <- false;
-    $if (folder.len() == 0) {
+    $if (keyed && folder.len() == 0) {
         seal_record_text(&r, built[0:4096], root);
         seal_record_text(&r, built[0:4096], "/vetra/vdk/tools/vetrac/seal/key");
         $if (r.full) { $ret usage(); }
@@ -271,10 +289,25 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $ret explain(st);
     }
     $if (command == "strip") {
-        $if (!seal_key_retire(folder)) { $ret explain(SEAL_KEY_FILE); }
-        $if (seal_path(path[0:4096], folder, "record.txt")) { st <- seal_remove(path[0:4096]); }
-        say(1, "no private key is left in the key folder\n");
-        $ret 0;
+        st <- seal_key_strip(folder);
+        $if (st == SEAL_KEY_OK) {
+            say(1, "no private key is left in ");
+            say(1, folder);
+            say(1, "\n");
+            $ret 0;
+        }
+        say(2, "vetra_key: strip: nothing is confirmed removed from ");
+        say(2, folder);
+        say(2, "\n");
+        $if (st == SEAL_KEY_ABSENT) {
+            say(2, "vetra_key: there is no key folder there\n");
+            $ret st;
+        }
+        $if (st == SEAL_KEY_EXPOSED) {
+            say(2, "vetra_key: install_key.private there is a link or not a regular file; remove the key it stands for yourself\n");
+            $ret st;
+        }
+        $ret explain(st);
     }
     $if (command == "public") {
         $var: Arr[uint8:8192] text;

@@ -279,6 +279,41 @@ $fn:"seal_exists_path"(&[uint8] path) -> bool {
     $ret $sys_call(6, path.ptr, (&state) as ptr, 0) == 0;
 }
 
+# true when nothing is left at folder/name: it was removed, or the system says it is not there. A folder that cannot be searched is a failure
+$fn:"seal_clear"(str folder, str name) -> bool {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:144] state;
+    $if (!seal_path(path[0:4096], folder, name)) { $ret false; }
+    $var: int64 r <- $sys_call(6, (&path) as ptr, (&state) as ptr, 0);
+    # ENOENT
+    $if (r == -2) { $ret true; }
+    $ret r == 0 && seal_remove(path[0:4096]) == 0;
+}
+
+# before a folder is handed on: removes the private file, its draft and the record. SEAL_KEY_ABSENT when there is no such folder,
+# SEAL_KEY_EXPOSED when the private file is a link or not a regular file (the key behind it would stay, so nothing is removed),
+# SEAL_KEY_FILE when something cannot be looked at or removed
+$fn:"seal_key_strip"(str folder) -> int64 {
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:144] state;
+    $var: uint64 mode <- 0;
+    $if (!seal_path(path[0:4096], folder, "")) { $ret SEAL_KEY_FILE; }
+    # a folder and nothing else: O_DIRECTORY | O_CLOEXEC; ENOENT, ENOTDIR
+    $var: int64 fd <- $sys_call(2, (&path) as ptr, 65536 | 524288, 0);
+    $if (fd == -2 || fd == -20) { $ret SEAL_KEY_ABSENT; }
+    $if (fd < 0) { $ret SEAL_KEY_FILE; }
+    seal_close(fd);
+    $if (!seal_path(path[0:4096], folder, "install_key.private")) { $ret SEAL_KEY_FILE; }
+    $var: int64 r <- $sys_call(6, (&path) as ptr, (&state) as ptr, 0);
+    $if (r != 0 && r != -2) { $ret SEAL_KEY_FILE; }
+    $if (r == 0) {
+        mode <- (state[24] as uint64) + (state[25] as uint64) * 256;
+        $if ((mode & 61440) != 32768) { $ret SEAL_KEY_EXPOSED; }
+    }
+    $if (!seal_key_retire(folder) || !seal_clear(folder, "record.txt")) { $ret SEAL_KEY_FILE; }
+    $ret SEAL_KEY_OK;
+}
+
 # removes the private file and keeps the public one under the first eight bytes of its identifier
 $fn:"seal_key_retire"(str folder) -> bool {
     $var: Arr[uint8:4096] path;
@@ -288,8 +323,8 @@ $fn:"seal_key_retire"(str folder) -> bool {
     $var: SealRecord r;
     $var: int64 n <- 0;
     $var: uint64 i <- 0;
-    $if (!seal_path(path[0:4096], folder, "install_key.private")) { $ret false; }
-    $if (seal_exists_path(path[0:4096]) && seal_remove(path[0:4096]) != 0) { $ret false; }
+    # also the draft a write that was cut off may have left
+    $if (!seal_clear(folder, "install_key.private") || !seal_clear(folder, "install_key.private.new")) { $ret false; }
     $if (!seal_path(path[0:4096], folder, "install_key.public")) { $ret false; }
     $if (!seal_public_load(path[0:4096], public_key[0:2592], id[0:32])) { $ret true; }
     r.used <- 0;
@@ -303,6 +338,18 @@ $fn:"seal_key_retire"(str folder) -> bool {
     $ret seal_rename(path[0:4096], old[0:4096]) == 0;
 }
 
+# root/bin/vetra_libexec/name
+$fn:"seal_helper_path"(&[uint8] out, str root, str name) -> bool {
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    seal_record_text(&r, out, root);
+    seal_record_text(&r, out, "/bin/vetra_libexec/");
+    seal_record_text(&r, out, name);
+    seal_record_byte(&r, out, 0);
+    $ret !r.full;
+}
+
 # the record of a new key: download index, instant, version, the SHA-512 of every installed program, the system
 $fn:"seal_record_build"(str root, str version, &[uint8] index, &[uint8] out, &SealRecord r) -> bool {
     $var: Arr[uint8:4096] path;
@@ -314,6 +361,7 @@ $fn:"seal_record_build"(str root, str version, &[uint8] index, &[uint8] out, &Se
     $var: uint64 now <- seal_clock_ns();
     $var: str name <- "";
     $var: str file <- "";
+    $var: bool found <- false;
     r.used <- 0;
     r.full <- false;
     $if (now == 0) { $ret false; }
@@ -346,7 +394,10 @@ $fn:"seal_record_build"(str root, str version, &[uint8] index, &[uint8] out, &Se
         $if (i == 3) { name <- "vtra_lower"; file <- "bin/vtra_lower"; }
         $if (i == 4) { name <- "vre_launcher"; file <- "bin/vre_launcher"; }
         $if (i == 5) { name <- "vetra_key"; file <- "bin/vetra_key"; }
-        $if (seal_path(path[0:4096], root, file) && seal_file_digest(path[0:4096], digest[0:64])) {
+        # a release keeps the programs in bin, a built command line keeps its helpers in bin/vetra_libexec
+        found <- seal_path(path[0:4096], root, file) && seal_file_digest(path[0:4096], digest[0:64]);
+        $if (!found) { found <- seal_helper_path(path[0:4096], root, name) && seal_file_digest(path[0:4096], digest[0:64]); }
+        $if (found) {
             seal_record_text(r, out, "binary=");
             seal_record_text(r, out, name);
             seal_record_text(r, out, " sha512=");

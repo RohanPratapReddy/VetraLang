@@ -144,6 +144,20 @@ jobs:
           expect 1 "$tool" status --root="$work/two"
           if find two -name '*.private' | grep -q .; then echo "a private key is left after strip"; exit 1; fi
 
+          # strip never vouches for a folder that is not there, and no empty value stands for a default
+          expect 1 "$tool" strip --keys="$work/not_there"
+          expect 1 "$tool" strip --root="$work/not_there"
+          expect 2 "$tool" strip --keys=
+          expect 2 "$tool" strip --root=
+
+          # without --root the tool takes the installation it lies in, and outside one it starts nothing
+          "$tool" status 2> where || test $? = 1
+          grep -q 'no key here' where
+          cp "$tool" stray
+          expect 2 ./stray status
+          expect 2 ./stray init --keys="$work/stray_keys"
+          test ! -e stray_keys
+
       # containers made on this runner and removed again; each case is a way an installation reaches another system
       - name: Distribution through containers
         run: |

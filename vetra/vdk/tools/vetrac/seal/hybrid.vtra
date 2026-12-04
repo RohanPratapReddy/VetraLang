@@ -109,10 +109,8 @@ $fn:"seal_hybrid_verify"(&[uint8] record, &[uint8] manifest, &[uint8] publisher,
     $var: uint64 size <- seal_hybrid_message(record[2] as uint64, record, manifest, publisher, work);
     $if (size == 0) { $ret false; }
     # strict Ed25519: neither the key nor the point of the signature may be of small order
-    $if (ed25519_is_small_order(record[SEAL_HYBRID_ED_PUBLIC:(SEAL_HYBRID_ED_PUBLIC + 32)])) { $ret false; }
-    $if (ed25519_is_small_order(record[SEAL_HYBRID_ED_SIGNATURE:(SEAL_HYBRID_ED_SIGNATURE + 32)])) { $ret false; }
-    $if (ed25519_verify(record[SEAL_HYBRID_ED_PUBLIC:(SEAL_HYBRID_ED_PUBLIC + 32)], work[0:size],
-                        record[SEAL_HYBRID_ED_SIGNATURE:(SEAL_HYBRID_ED_SIGNATURE + 64)]) != 0) { $ret false; }
+    $if (ed25519_verify_strict(record[SEAL_HYBRID_ED_PUBLIC:(SEAL_HYBRID_ED_PUBLIC + 32)], work[0:size],
+                               record[SEAL_HYBRID_ED_SIGNATURE:(SEAL_HYBRID_ED_SIGNATURE + 64)]) != 0) { $ret false; }
     $var: SealRecord r;
     r.used <- 0;
     r.full <- false;

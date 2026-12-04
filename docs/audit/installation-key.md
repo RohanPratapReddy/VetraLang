@@ -6,7 +6,7 @@ State on 2026-12-03. Code: [`vetra/vdk/tools/vetrac/seal`](../../vetra/vdk/tools
 
 | Step | What |
 | :--- | :--- |
-| record | public text: `download_idx` (128 bits, random or `--download-index`), date `MM:DD:YYYY`, time, `ms:us:ns`, zone, offset, summer time, weekday, day of year, epoch nanoseconds, version, SHA-512 of each installed program, system, release, machine |
+| record | public text: `download_idx` (128 bits, random or `--download-index`), date `MM:DD:YYYY`, time, `ms:us:ns`, zone, offset, summer time, weekday, day of year, epoch nanoseconds, version, SHA-512 of each installed program (`bin/`, or `bin/vetra_libexec/` in a built command line), system, release, machine |
 | digest | SHA-512 of the record followed by 64 random bytes of the system |
 | primes | the prime nearest the low 256 bits and the prime nearest the high 256 bits of the digest (a tie takes the smaller) |
 | seed | first 32 bytes of SHA-512 over a label, the digest, both primes and the random bytes |
@@ -16,7 +16,11 @@ The secrecy of the key rests on the 64 random bytes alone: the record can be kno
 
 ## 2. Files and commands
 
-Default folder: `<root>/vetra/vdk/tools/vetrac/seal/key` (`--root`, default `/opt/vetra`; `--keys` for another folder, such as a user's own `$HOME/.vetra/key`).
+Default folder: `<root>/vetra/vdk/tools/vetrac/seal/key` (`--keys` for another folder, such as a user's own `$HOME/.vetra/key`).
+
+The root is `--root=DIR`. Without it, `vetra_key` takes the installation it lies in: the folder above its own `bin` (or `bin/vetra_libexec`) folder, read from `/proc/self/exe`, provided it holds `vetra/vdk/tools/vetrac/seal`. No fixed folder is assumed (`/opt/vetra` was the default until 2026-12-04, `VF-34`). When the root cannot be determined, `init`, `renew`, `sign` and every use of the default key folder start nothing (exit 2); `status`, `public`, `strip`, `protect` and `unprotect` with `--keys`, and `verify`, need no root. An empty `--root=` or `--keys=` is refused. So the release commands `/opt/vetra/bin/vetra_key init` keep working unchanged, and a copy of the program outside an installation needs `--root`.
+
+`strip` removes `install_key.private`, the draft a cut off write may have left, and `record.txt`, keeps the public key under its retired name, and prints the folder. It fails when the key folder is not there (1), when `install_key.private` is a link or not a regular file (11, nothing removed: the key behind a link would stay), and when a file cannot be looked at or removed (4). It speaks for that one folder only.
 
 | File | Mode | Content |
 | :--- | :--- | :--- |
@@ -98,7 +102,7 @@ Format: [`../platform/seal/2-cryptographic-design.md`](../platform/seal/2-crypto
 
 ## 7. Open
 
-1. Done 2026-12-04 with the owner's approval: `vetra keys init/status/renew/strip/public/protect/unprotect/sign/verify` forwards to `vetra_key`. Checked on a built installation with a throwaway key: absent, init, status, sign, verify, tampered file refused, `--json` and `--seal` refused, strip. `protect` and `unprotect` were not tried through `vetra`.
+1. Done 2026-12-04 with the owner's approval: `vetra keys init/status/renew/strip/public/protect/unprotect/sign/verify` forwards to `vetra_key`, adding the root of its installation or refusing (`VF-34`). The change of `strip` and of the missing root in `vetra_key` itself was checked on `vetra_key`, not again through `vetra`. `protect` and `unprotect` were not tried through `vetra`.
 2. Argon2 is still slow in this compiler, which limits the parameters (section 2.1).
 3. Sealing does not use the installation key yet: wiring suite 2 into `vetrac/encrypt` waits for the owner (section 6). No operating system key store is used.
 4. A zone file that lists no transition up to now gives the offset of its last listed one; the rule text at its end is not read. This only affects the record.

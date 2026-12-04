@@ -36,7 +36,7 @@ The installation is not relocatable: the compiler inside it reads `prelude.vtra`
 | `translate ... -o x.vbf` | `vtra_lower` (llvm, c, cpp, java, rust) |
 | `vbf verify/lower/diff --level=bytes`, `dcvbf inspect/verify/strip-recovery` | compiler and `vdigest` |
 | `seal verify/inspect`, `keys fingerprint`, `inspect` of a sealed container | `vetra_core` |
-| `keys init/status/renew/strip/public/protect/unprotect/sign/verify` | the installation key tool `vetra_key` (see [`installation-key.md`](installation-key.md)). Without `--root` the root of this installation is added (Section 3); when it cannot be determined nothing is started (exit 2), so the tool's own default `/opt/vetra` is never reached from `vetra`. `--json` and `--seal` are refused. Owner approved 2026-12-04 |
+| `keys init/status/renew/strip/public/protect/unprotect/sign/verify` | the installation key tool `vetra_key` (see [`installation-key.md`](installation-key.md)). Without `--root` the root of this installation is added (Section 3); when it cannot be determined nothing is started (exit 2). `--json` and `--seal` are refused. Owner approved 2026-12-04 |
 | `vre`, `runtime verify`, `mvc` | forwarded to the installed product |
 | `image sha256/crc32c`, `tools`, `env`, `explain`, `completions`, `version`, help | built |
 
@@ -97,5 +97,5 @@ Not covered by a test: `translate` of C, C++, Java and Rust; `completions --inst
 5. Outputs are checked before the helper writes them; someone who can write in the output folder could still swap in a link between the two.
 6. Installation: not relocatable. The compiler takes the trusted tree (raw memory without `$unsafe`) from the place of its prelude, so moving the prelude into the installation also needs the libraries installed there and a decision on what is trusted (owner, with the compiler and the runtime install). The build has no version number.
 7. `docs/audit/vulnerability-fixes.md` still lists `VF-21`, `VF-34` and `VF-35` as open; the vulnerability item records them.
-8. `vetra_key strip` reports success on an absent key folder (the other half of `VF-34`, installation key item).
+8. Done 2026-12-04 (installation key item): `vetra_key strip` fails on an absent key folder and the tool has no fixed default root ([`installation-key.md`](installation-key.md) Section 2).
 9. When `vpackage` refuses a record key that no trust line restricts (`VF-13`, development tools), the shell runner's trust file needs the opt out line. Its two `keys` lines without `--root` should get one or go.

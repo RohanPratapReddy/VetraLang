@@ -252,6 +252,59 @@ $fn:"seal_mark_file"(&SealRecord r, &[uint8] out, str name, str file) {
     $ret;
 }
 
+# true when path[0:end] ends in tail
+$fn:"seal_ends"(&[uint8] path, uint64 end, str tail) -> bool {
+    $var: uint64 i <- 0;
+    $if (end < tail.len()) { $ret false; }
+    $while (i < tail.len()) {
+        $if (path[end - tail.len() + i] != tail.byte_at(i) as uint8) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# the length of the installation folder in the path of a program that lies in <root>/bin or <root>/bin/vetra_libexec; 0 for any other
+# place, and for a root that would be "/"
+$fn:"seal_root_length"(&[uint8] program) -> uint64 {
+    $var: uint64 end <- program.len();
+    $while (end > 0 && program[end - 1] != 47) { end -= 1; }
+    $if (end == 0) { $ret 0; }
+    end -= 1;
+    $if (seal_ends(program, end, "/vetra_libexec")) { end -= 14; }
+    $if (!seal_ends(program, end, "/bin")) { $ret 0; }
+    $ret end - 4;
+}
+
+# the installation this program belongs to, from where its own file lies (never from a variable or the working folder): out receives the
+# folder, which has to hold the sources of the key tool, as an installation does. The length, or 0 when it cannot be determined
+$fn:"seal_own_root"(&[uint8] out) -> uint64 {
+    $var: Arr[uint8:4096] program;
+    $var: Arr[uint8:4096] path;
+    $var: Arr[uint8:16] name;
+    $var: str link <- "/proc/self/exe";
+    $var: uint64 i <- 0;
+    $while (i < link.len()) { name[i] <- link.byte_at(i) as uint8; i += 1; }
+    name[i] <- 0;
+    $var: int64 n <- $sys_call(89, (&name) as ptr, (&program) as ptr, 4096);
+    $if (n <= 0 || n >= 4096) { $ret 0; }
+    $var: uint64 length <- seal_root_length(program[0:n as uint64]);
+    $if (length == 0 || length >= out.len()) { $ret 0; }
+    i <- 0;
+    $while (i < length) { out[i] <- program[i]; i += 1; }
+    $var: SealRecord r;
+    r.used <- 0;
+    r.full <- false;
+    i <- 0;
+    $while (i < length) { seal_record_byte(&r, path[0:4096], out[i]); i += 1; }
+    seal_record_text(&r, path[0:4096], "/vetra/vdk/tools/vetrac/seal");
+    seal_record_byte(&r, path[0:4096], 0);
+    $if (r.full) { $ret 0; }
+    $var: int64 fd <- $sys_call(2, (&path) as ptr, 65536 | 524288, 0);
+    $if (fd < 0) { $ret 0; }
+    seal_close(fd);
+    $ret length;
+}
+
 $fn:"seal_exists"(str file) -> bool {
     $var: Arr[uint8:4096] path;
     $var: Arr[uint8:144] state;
