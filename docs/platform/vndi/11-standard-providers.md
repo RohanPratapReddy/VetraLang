@@ -69,9 +69,9 @@ An expired lease reports `ERR_VNDI_LEASE_EXPIRED` to its owner.
 | url | scheme `file` with an empty authority and an empty path; `options.root` must lie under a `file` root of the policy |
 | mapping | context = directory; binding = one value container file; attributes in a sibling container file; component bytes are encoded into file names (lowercase letters, digits, `_` kept; others written as hexadecimal groups), so no component can form a path |
 | containment | all access is relative to an opened root directory handle; symbolic links, device files and mount crossings below the root are refused |
-| write | write to a temporary file, flush, atomic rename; version = generation stored in the container; compare-and-set under an advisory lock file |
+| write | write to a temporary file, flush, atomic rename; version = generation stored in the container, worked out from the signed statement (file 21 Section 6.4); compare-and-set under an advisory lock file |
 | crash | a leftover temporary file is ignored and removed by the next writer |
-| records | signed, name bound and verified at every read (file 21 Section 6) |
+| records | records, links, contexts and all attributes are signed, name bound and verified at every read; a store without such statements is refused (file 21 Section 6.4, with the migration) |
 
 The Java file system provider returns `java.io.File` objects for entries; this provider returns records only. Reading arbitrary files is the job of the file system library, not of naming.
 

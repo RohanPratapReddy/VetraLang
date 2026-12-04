@@ -146,7 +146,7 @@
 | VNDI-R129 | [`21`](21-execution-and-ingestion-security.md) section 6, SG1 | security MUST | verification order: size bounds, statement decode, signer allowed for this mount and name prefix (`ERR_VNDI_SIGNER_UNTRUSTED`), signature and digest (`ERR_VNDI_SIGNATURE_INVALID`), name and mount equality, expiry (`ERR_VNDI_RECORD_EXPIRED`), revocation (`ERR_VNDI_REVOKED`), sequence (`ERR_VNDI_ROLLBACK_DETECTED`), schema, decode | `trust/signature` | DESIGN | `security/altered_record_quarantined`, `security/transplanted_record_refused` | |
 | VNDI-R130 | [`21`](21-execution-and-ingestion-security.md) section 6, SG2 | security MUST | an unsigned record where PI2 applies is `ERR_VNDI_INTEGRITY_REQUIRED`; there is no `transport only` mode for records | `trust/signature` | DESIGN | `security/signature_policy_is_mandatory` | |
 | VNDI-R131 | [`21`](21-execution-and-ingestion-security.md) section 6, SG3 | security MUST | trust roots and their name prefixes come only from policy (`trust_anchors`, `record_signers`) | `trust/signature` | DESIGN | `security/signature_policy_is_mandatory` | |
-| VNDI-R132 | [`21`](21-execution-and-ingestion-security.md) section 6, SG4 | security MUST | `lookup_result` and `search_entry` MUST carry `provenance`. Directory attributes that no one signed have provenance `transport_authenticated`; a program that bases a security decision on them accepts the directory as the authority | `trust/signature` | DESIGN | `security/signature_policy_is_mandatory` | |
+| VNDI-R132 | [`21`](21-execution-and-ingestion-security.md) section 6, SG4 | security MUST | `lookup_result` and `search_entry` MUST carry `provenance`. Attributes of a directory server, which no one signs, have provenance `transport_authenticated`; a program that bases a security decision on them accepts the directory as the authority | `trust/signature` | DESIGN | `security/signature_policy_is_mandatory` | |
 | VNDI-R133 | [`21`](21-execution-and-ingestion-security.md) section 6, SG5 | security MUST | encryption (`protect: encrypted`) is in addition to, never instead of, the signature | `trust/signature` | DESIGN | `security/signature_policy_is_mandatory` | |
 | VNDI-R134 | [`21`](21-execution-and-ingestion-security.md) section 6, SG6 | security MUST | writers sign with a key handle from the key store; VNDI never holds raw private key text | `trust/signature` | DESIGN | `security/signature_policy_is_mandatory` | |
 | VNDI-R135 | [`21`](21-execution-and-ingestion-security.md) section 6, QR1 | security MUST | quarantine stores digest, name, source, reason and time, optionally the raw bytes encrypted; it never decodes them. Bounded; oldest evicted | `trust/quarantine` | DESIGN | `security/quarantine_lifecycle` | |
@@ -159,6 +159,17 @@
 | VNDI-R142 | [`21`](21-execution-and-ingestion-security.md) section 7, IM4 | security MUST | YAML: no anchors, aliases, merge keys, custom tags or multiple documents; no interpolation; depth at most 16, size at most 1 MiB | `ingest/import` | DESIGN | `security/configuration_not_interpolated`, `security/import_directives_refused` | |
 | VNDI-R143 | [`21`](21-execution-and-ingestion-security.md) section 7, IM5 | security MUST | no archive or compressed input is accepted | `ingest/import` | DESIGN | `security/import_is_staged_and_untrusted` | |
 | VNDI-R144 | [`21`](21-execution-and-ingestion-security.md) section 7, IM6 | security MUST | imported data gains no trust from being imported: records are signed by the importing authority or refused where PI2 applies | `ingest/import` | DESIGN | `security/import_is_staged_and_untrusted` | |
+| VNDI-R145 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS1 | security MUST | every stored entry of a signed store carries a statement covering kind, value and all attributes; unsigned entries and the earlier format are refused | `trust/signature` | DESIGN | `security/planted_context_refused` | |
+| VNDI-R146 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS2 | security MUST | canonical attribute encoding for the signed digest | `trust/signature` | DESIGN | `security/altered_attributes_refused` | |
+| VNDI-R147 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS3 | security MUST | the stored version is worked out from the statement and compared | `trust/signature` | DESIGN | `security/altered_attributes_refused` | |
+| VNDI-R148 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS4 | security MUST | every entry whose data is returned or relied on is verified, including the context listed, searched or written into | `ingest` | DESIGN | `security/planted_context_refused` | |
+| VNDI-R149 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS5 | security MUST | search and watch filters are evaluated over verified attributes only | `ingest` | DESIGN | `security/altered_attributes_refused` | |
+| VNDI-R150 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS6 | security MUST | a write keeping stored data verifies it, signs the complete new state and commits against the version read | `trust/signature` | DESIGN | `security/altered_attributes_refused` | |
+| VNDI-R151 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS7 | security MUST | only the mount root and registry implied contexts are unsigned, and neither carries attributes | `trust/signature` | DESIGN | `security/planted_context_refused` | |
+| VNDI-R152 | [`21`](21-execution-and-ingestion-security.md) section 6.4, SS8 | security MUST | synchronized deliveries carry their attributes and pass the checks of a read | `ingest` | DESIGN | `security/altered_attributes_refused` | |
+| VNDI-R153 | [`21`](21-execution-and-ingestion-security.md) section 6.3, QR5 | security MUST | data of a signed store is not cached | `trust/quarantine` | DESIGN | `security/revocation_reaches_watches` | |
+| VNDI-R154 | [`21`](21-execution-and-ingestion-security.md) section 6.3, QR6 | security MUST | a change of the revocation view makes watches recheck what they hold and discard undelivered events | `trust/quarantine` | DESIGN | `security/revocation_reaches_watches` | |
+| VNDI-R155 | [`21`](21-execution-and-ingestion-security.md) section 6.3, QR7 | security MUST | a refusal from the verifier's own state does not quarantine data | `trust/quarantine` | DESIGN | `security/shared_marks_hold` | |
 
 # 2. Coverage
 
@@ -180,8 +191,8 @@
 | [`15-command-line-interface.md`](15-command-line-interface.md) | 3 |
 | [`16-observability.md`](16-observability.md) | 5 |
 | [`17-testing-and-conformance.md`](17-testing-and-conformance.md) | 4 |
-| [`21-execution-and-ingestion-security.md`](21-execution-and-ingestion-security.md) | 60 |
-| total | 144 |
+| [`21-execution-and-ingestion-security.md`](21-execution-and-ingestion-security.md) | 71 |
+| total | 155 |
 
 Files 0, 1, 18, 19, 20 and 22 state no requirement of their own. Open questions and compiler needs are in [`19-open-questions-compiler-needs-and-status.md`](19-open-questions-compiler-needs-and-status.md).
 

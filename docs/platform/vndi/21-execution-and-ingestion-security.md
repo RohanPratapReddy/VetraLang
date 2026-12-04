@@ -149,12 +149,14 @@ $impl: composite_name {
 ## 6.1 Signed record
 
 ```vetra
-$struct: record_statement {                    # the signed bytes are the canonical container encoding of this value
+$struct: record_statement {                    # the signed bytes are the canonical container encoding of this value, tag vndi_binding_statement
     str        mount_identity;                 # stable id of the namespace, not the url used to reach it
-    str        full_name;                      # canonical composite name: a record cannot be moved to another name
-    uint32     schema_number;
-    uint32     schema_version;
-    [uint8:64] value_digest;                   # SHA-512 of the record bytes
+    str        full_name;                      # canonical composite name: a binding cannot be moved to another name
+    uint8      kind;                           # 1 record, 2 context, 3 link: one kind can never be read as another
+    uint32     schema_number;                  # zero unless a record
+    uint32     schema_version;                 # zero unless a record
+    [uint8:64] value_digest;                   # SHA-512 of the record bytes, of the canonical link target, or of the context marker
+    [uint8:64] attributes_digest;              # SHA-512 of the canonical encoding of all attributes (Section 6.4)
     uint64     sequence;                       # strictly increasing per name
     uint64     issued_at;
     uint64     expires_at;                     # mandatory, at most 400 days after issue
@@ -170,13 +172,13 @@ $enum: provenance { local_process, signed(str, uint64), transport_authenticated(
 | SG1 | verification order: size bounds, statement decode, signer allowed for this mount and name prefix (`ERR_VNDI_SIGNER_UNTRUSTED`), signature and digest (`ERR_VNDI_SIGNATURE_INVALID`), name and mount equality, expiry (`ERR_VNDI_RECORD_EXPIRED`), revocation (`ERR_VNDI_REVOKED`), sequence (`ERR_VNDI_ROLLBACK_DETECTED`), schema, decode |
 | SG2 | an unsigned record where PI2 applies is `ERR_VNDI_INTEGRITY_REQUIRED`; there is no `transport only` mode for records |
 | SG3 | trust roots and their name prefixes come only from policy (`trust_anchors`, `record_signers`) |
-| SG4 | `lookup_result` and `search_entry` MUST carry `provenance`. Directory **attributes** that no one signed have provenance `transport_authenticated`; a program that bases a security decision on them accepts the directory as the authority |
+| SG4 | `lookup_result` and `search_entry` MUST carry `provenance`. Attributes of a **directory** server (`ldap`), which VNDI does not write and no one signs, have provenance `transport_authenticated`; a program that bases a security decision on them accepts the directory as the authority. In a signed store (Section 6.4) attributes are signed |
 | SG5 | encryption (`protect: encrypted`) is in addition to, never instead of, the signature |
 | SG6 | writers sign with a key handle from the key store; VNDI never holds raw private key text |
 
 ## 6.2 Rollback and replay
 
-The session keeps a high-water mark `(mount_identity, full_name) -> sequence` in a bounded trust state, persisted when policy names a state file. A lower sequence is a rollback; an equal sequence with another digest is equivocation; both are `ERR_VNDI_ROLLBACK_DETECTED`. Without persisted state the guarantee holds for the life of the session, and expiry bounds replay beyond it. A removed binding replayed within its validity is bounded only by expiry and revocation. Broker and watch messages carry per-channel increasing numbers; repeats and gaps are violations or `lost`.
+The session keeps a high-water mark `(mount_identity, full_name) -> sequence` with the digest of the statement in a bounded trust state, persisted when policy names a state file. A lower sequence is a rollback; an equal sequence with another statement is equivocation; both are `ERR_VNDI_ROLLBACK_DETECTED`. Sessions and processes may share the file: each check and update holds an exclusive advisory lock on the sibling file `<state file>.lock`, first merges the marks found in the file (the higher sequence wins), then replaces the file atomically. A lock not obtained within a bounded wait fails the read (`ERR_VNDI_SERVICE_UNAVAILABLE`); a state file that exists and cannot be read in full is a refusal. The lock orders cooperating VNDI processes on a local file system only; it does not protect the file from someone who may write it. The sequence of the revocation list is one of the marks. Without persisted state the guarantee holds for the life of the session, and expiry bounds replay beyond it. A removed binding replayed within its validity is bounded only by expiry and revocation. Broker and watch messages carry per-channel increasing numbers; repeats and gaps are violations or `lost`.
 
 ## 6.3 Quarantine and revocation
 
@@ -185,7 +187,31 @@ The session keeps a high-water mark `(mount_identity, full_name) -> sequence` in
 | QR1 | quarantine stores digest, name, source, reason and time, optionally the raw bytes encrypted; it never decodes them. Bounded; oldest evicted |
 | QR2 | further reads of a quarantined digest fail `ERR_VNDI_RECORD_QUARANTINED` without re-processing |
 | QR3 | release needs capability `administer` and is audited; release re-runs every check and overrides none |
-| QR4 | revocation lists name signer ids, key ids and record digests; they are signed, themselves sequence protected, refreshed at a configured interval and applied to cache and watches at once. When a list is older than its stated validity, reads that depend on it MUST fail (`ERR_VNDI_REVOKED`) |
+| QR4 | revocation lists name signer ids, key ids and record digests; they are signed, themselves sequence protected, refreshed at a configured interval (policy `revocation.refresh`, default 60 s) and applied to cache and watches at once. When a list is older than its stated validity, reads that depend on it MUST fail (`ERR_VNDI_REVOKED`) |
+| QR5 | data of a signed store MUST NOT be cached: every read verifies it, so a new list applies to the next read |
+| QR6 | when the accepted list changes, becomes usable or stops being usable, a watch MUST discard its undelivered events, check everything it holds again and report each entry whose verdict changed (`changed`, without content and with the cause when refused). Values already handed to the program cannot be recalled |
+| QR7 | a refusal that comes from the verifier's own state (no usable list, trust state busy) MUST NOT quarantine the data |
+
+## 6.4 Signed stores: records, links, contexts and attributes
+
+A **signed store** is a store VNDI itself writes and that others may be able to write: the `file` and `registry` providers. Owner decision of 2026-12-04: attributes and contexts are signed.
+
+| Id | Requirement |
+| :--- | :--- |
+| SS1 | every stored entry of a signed store, whether record, link or context, MUST carry a statement (Section 6.1) that covers its kind, value and complete attribute set. An entry without one, a folder without context metadata, or a statement of the earlier format (tag `vndi_record_statement`) is `ERR_VNDI_INTEGRITY_REQUIRED` |
+| SS2 | canonical attribute encoding: attributes ordered by the bytes of their identifiers; for each the identifier, the ordering flag and the values in stored order. The empty set has a digest too |
+| SS3 | the version of a stored entry is worked out from its statement: the generation is the sequence, the incarnation is the first 63 bits of the SHA-512 of the statement. A stored version that differs fails verification (`ERR_VNDI_SIGNATURE_INVALID`) |
+| SS4 | verification applies to every entry whose data is returned or relied on: lookup, attribute read, list rows, search entries, watch snapshots, followed links, the context being listed or searched and the context written into. Ancestors that a name merely passes through contribute no data and are not read |
+| SS5 | a search or watch filter MUST be evaluated in the session over verified attributes only; the selection made by a provider is not trusted. A refused entry makes a page `partial`; a watch reports it with the cause and without content |
+| SS6 | a write that keeps any part of a stored entry MUST verify that entry first, sign the complete new state and commit only against the version read. A write of attribute changes keeps the end of life of the earlier statement. A write that replaces all attributes and either gives a new record or applies to a context adopts nothing stored and starts a new lifetime |
+| SS7 | the only unsigned entries are those no one stores: the root of a mount, and a context that the registry implies from the names below it. Neither may carry attributes, and an implied context is never reported as signed |
+| SS8 | a delivery by synchronization carries the attributes it claims; they pass SS1 and SS2 like those of a read (a delivery carries no version) |
+
+Contexts expire like records. A context is renewed by `rebind_entry` without a record and with a replacement of all attributes.
+
+**Not detected.** The removal of a whole binding or context cannot be told from an authorised unbind. An older but still valid statement put back is detected only where a mark of the newer one is held (Section 6.2); otherwise expiry and revocation bound it.
+
+**Old stores and migration.** A store written before this format fails closed: nothing in it is read, and no code accepts the earlier format or adopts stored attributes in bulk, because that would sign whatever a writer of the store had placed there. To migrate, an administrator with a signer either binds everything from the source of truth into an empty root and points the mount at it, or rewrites the store in place from the source of truth, parents before children: each context with `rebind_entry(name, none, replace_all(attributes))`, each record with `rebind_entry(name, record, replace_all(attributes))`, each link by `unbind` and `bind_link`. Attributes copied out of the old files must be reviewed as untrusted input first. Marks kept in a trust state file from the earlier format stay valid: new statements carry higher sequences.
 
 # 7. Imports
 
@@ -269,6 +295,10 @@ Test names are planned cases under `tests/platform/vndi/security/` (none exist).
 | 36 | removing audit records | PI12 | chain break detected | `audit_chain_break_detected` |
 | 37 | malicious broker reply naming outside its mount | BK2, PI14 | `PROVIDER_FAULT` | `broker_cannot_escape_mount` |
 | 38 | server schema used to relax validation | PI3 | ignored | `server_schema_cannot_relax` |
+| 39 | attributes added to, altered in or removed from a stored entry | SS1, SS2, SS5 | `SIGNATURE_INVALID`; not listed, not found by search | `altered_attributes_refused` |
+| 40 | context added, altered, moved to another name or replaced by an older one | SS1, SS3, Section 6.2 | `INTEGRITY_REQUIRED`, `SIGNATURE_INVALID` or `ROLLBACK_DETECTED` | `planted_context_refused` |
+| 41 | processes sharing a trust state lower each other's marks | Section 6.2 | marks merged under a lock | `shared_marks_hold` |
+| 42 | value revoked while watched | QR6 | event without content, cause `REVOKED` | `revocation_reaches_watches` |
 
 Requirements not named in the table above have these further cases.
 
