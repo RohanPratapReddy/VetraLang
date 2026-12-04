@@ -56,7 +56,7 @@ $fn:"blake2b_g"(&[uint64] v, uint64 a, uint64 b, uint64 c, uint64 d, uint64 x, u
     $ret;
 }
 
-$fn:"blake2b_compress"(&Blake2b s, &[uint8] block, uint64 at, uint64 last) {
+$fn:"blake2b_compress"(&mut Blake2b s, &[uint8] block, uint64 at, uint64 last) {
     $var: Arr[uint64:16] v;
     $var: Arr[uint64:16] m;
     $var: uint64 i <- 0;
@@ -97,7 +97,7 @@ $fn:"blake2b_compress"(&Blake2b s, &[uint8] block, uint64 at, uint64 last) {
     $ret;
 }
 
-$fn:"blake2b_update"(&Blake2b s, &[uint8] data) {
+$fn:"blake2b_update"(&mut Blake2b s, &[uint8] data) {
     $var: uint64 i <- 0;
     $var: uint64 n <- data.len();
     $while (i < n) {
@@ -113,7 +113,7 @@ $fn:"blake2b_update"(&Blake2b s, &[uint8] data) {
     $ret;
 }
 
-$fn:"blake2b_init"(&Blake2b s, uint64 outlen, &[uint8] key) -> int64 {
+$fn:"blake2b_init"(&mut Blake2b s, uint64 outlen, &[uint8] key) -> int64 {
     $var: uint64 i <- 0;
     $if (outlen == 0 || outlen > 64) {
         $ret HK_E_DIGEST_SIZE_INVALID;
@@ -141,7 +141,7 @@ $fn:"blake2b_init"(&Blake2b s, uint64 outlen, &[uint8] key) -> int64 {
     $ret HK_OK;
 }
 
-$fn:"blake2b_final"(&Blake2b s, &[uint8] out) {
+$fn:"blake2b_final"(&mut Blake2b s, &[uint8] out) {
     $var: uint64 i <- s.buflen;
     $var: Arr[uint8:64] full;
     s.t <- s.t + s.buflen;
@@ -199,7 +199,7 @@ $fn:"blake2s_g"(&[uint32] v, uint64 a, uint64 b, uint64 c, uint64 d, uint64 x, u
     $ret;
 }
 
-$fn:"blake2s_compress"(&Blake2s s, &[uint8] block, uint64 at, uint64 last) {
+$fn:"blake2s_compress"(&mut Blake2s s, &[uint8] block, uint64 at, uint64 last) {
     $var: Arr[uint32:16] v;
     $var: Arr[uint32:16] m;
     $var: uint64 i <- 0;
@@ -241,7 +241,7 @@ $fn:"blake2s_compress"(&Blake2s s, &[uint8] block, uint64 at, uint64 last) {
     $ret;
 }
 
-$fn:"blake2s_update"(&Blake2s s, &[uint8] data) {
+$fn:"blake2s_update"(&mut Blake2s s, &[uint8] data) {
     $var: uint64 i <- 0;
     $var: uint64 n <- data.len();
     $while (i < n) {
@@ -257,7 +257,7 @@ $fn:"blake2s_update"(&Blake2s s, &[uint8] data) {
     $ret;
 }
 
-$fn:"blake2s_init"(&Blake2s s, uint64 outlen, &[uint8] key) -> int64 {
+$fn:"blake2s_init"(&mut Blake2s s, uint64 outlen, &[uint8] key) -> int64 {
     $var: uint64 i <- 0;
     $if (outlen == 0 || outlen > 32) {
         $ret HK_E_DIGEST_SIZE_INVALID;
@@ -285,7 +285,7 @@ $fn:"blake2s_init"(&Blake2s s, uint64 outlen, &[uint8] key) -> int64 {
     $ret HK_OK;
 }
 
-$fn:"blake2s_final"(&Blake2s s, &[uint8] out) {
+$fn:"blake2s_final"(&mut Blake2s s, &[uint8] out) {
     $var: uint64 i <- s.buflen;
     $var: Arr[uint8:32] full;
     s.t <- s.t + s.buflen;

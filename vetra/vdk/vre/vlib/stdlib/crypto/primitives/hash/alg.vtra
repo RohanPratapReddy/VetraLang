@@ -63,7 +63,23 @@ $fn:"hash_ctx_digest_len"(&HashCtx c) -> uint64 {
     $ret hash_alg_digest_len(c.alg);
 }
 
-$fn:"hash_ctx_init"(&HashCtx c, HashAlg a) -> int64 {
+# hash_ctx_wipe : clears every state and buffer of the context, which then needs hash_ctx_init
+$fn:"hash_ctx_wipe"(&mut HashCtx c) {
+    secure_zero_u32(c.s1.state[0:5]);
+    secure_zero_u8(c.s1.buffer[0:64]);
+    secure_zero_u32(c.s256.state[0:8]);
+    secure_zero_u8(c.s256.buffer[0:64]);
+    secure_zero_u64(c.s512.state[0:8]);
+    secure_zero_u8(c.s512.buffer[0:128]);
+    secure_zero_u64(c.b2b.h[0:8]);
+    secure_zero_u8(c.b2b.buf[0:128]);
+    secure_zero_u32(c.b2s.h[0:8]);
+    secure_zero_u8(c.b2s.buf[0:64]);
+    keccak_wipe(&mut c.kk);
+    $ret;
+}
+
+$fn:"hash_ctx_init"(&mut HashCtx c, HashAlg a) -> int64 {
     c.alg <- a;
     $if (a == HashAlg::Sha1Legacy) { sha1_init(&c.s1); $ret HK_OK; }
     $if (a == HashAlg::Sha224) { sha224_init(&c.s256); $ret HK_OK; }
@@ -82,7 +98,7 @@ $fn:"hash_ctx_init"(&HashCtx c, HashAlg a) -> int64 {
     $ret CRYPTO_REASON_UNSUPPORTED_HASH;
 }
 
-$fn:"hash_ctx_update"(&HashCtx c, &[uint8] data) {
+$fn:"hash_ctx_update"(&mut HashCtx c, &[uint8] data) {
     $var: HashAlg a <- c.alg;
     $if (a == HashAlg::Sha1Legacy) { sha1_update(&c.s1, data); $ret; }
     $if (a == HashAlg::Sha224 || a == HashAlg::Sha256) { hash_sha256_update(&c.s256, data); $ret; }
@@ -94,7 +110,7 @@ $fn:"hash_ctx_update"(&HashCtx c, &[uint8] data) {
 }
 
 # hash_ctx_final : writes digest_len bytes to out (which must hold them) and wipes the context
-$fn:"hash_ctx_final"(&HashCtx c, &[uint8] out) {
+$fn:"hash_ctx_final"(&mut HashCtx c, &[uint8] out) {
     $var: HashAlg a <- c.alg;
     $var: Arr[uint8:64] t;
     $var: uint64 n <- hash_alg_digest_len(a);
@@ -116,10 +132,7 @@ $fn:"hash_ctx_final"(&HashCtx c, &[uint8] out) {
         i += 1;
     }
     secure_zero_u8(t[0:64]);
-    secure_zero_u8(c.s1.buffer[0:64]);
-    secure_zero_u8(c.s256.buffer[0:64]);
-    secure_zero_u8(c.s512.buffer[0:128]);
-    keccak_wipe(&c.kk);
+    hash_ctx_wipe(c);
     $ret;
 }
 

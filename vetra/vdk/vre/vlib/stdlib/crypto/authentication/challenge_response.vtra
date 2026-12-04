@@ -21,7 +21,7 @@ $const: int64 ERR_AUTH_INPUT <- 7905;
 
 $const: uint64 AUTH_MESSAGE_LIMIT <- 1024;
 
-$const_time $fn:"auth_copy"($secret &[uint8] src, &[uint8] out, &uint64 n) -> bool {
+$const_time $fn:"auth_copy"($secret &[uint8] src, &[uint8] out, &mut uint64 n) -> bool {
     $var: uint64 i <- 0;
     $if (*n > out.len() || src.len() > out.len() - *n) { $ret false; }
     $while (i < src.len()) { out[*n + i] <- src[i]; i += 1; }
@@ -143,7 +143,7 @@ $const_time $fn:"auth_pbkdf2_sha256"($secret &[uint8] password, &[uint8] salt, u
     $ret;
 }
 
-$fn:"auth_scram_first"(&[uint8] user,&[uint8] nonce, &[uint8] out, &uint64 len) -> int64 {
+$fn:"auth_scram_first"(&[uint8] user,&[uint8] nonce, &[uint8] out, &mut uint64 len) -> int64 {
     $var: uint64 n <- 0;
     $var: uint64 i <- 0;
     $var: bool ok <- true;
@@ -163,7 +163,7 @@ $fn:"auth_scram_first"(&[uint8] user,&[uint8] nonce, &[uint8] out, &uint64 len) 
 }
 
 # the value of attribute "name=" starting at *at, up to the next comma; *at moves past the comma
-$fn:"auth_attribute"(&[uint8] s, &uint64 at, uint8 name, &uint64 a, &uint64 b) -> bool {
+$fn:"auth_attribute"(&[uint8] s, &mut uint64 at, uint8 name, &mut uint64 a, &mut uint64 b) -> bool {
     $var: uint64 e <- 0;
     $if (*at + 2 > s.len() || s[*at] != name || s[*at + 1] != 61) { $ret false; }
     e <- *at + 2;
@@ -174,7 +174,7 @@ $fn:"auth_attribute"(&[uint8] s, &uint64 at, uint8 name, &uint64 a, &uint64 b) -
     $ret e > *a;
 }
 
-$const_time $fn:"auth_scram_final"($secret &[uint8] password, &[uint8] first_message, &[uint8] server_first, uint64 minimum_rounds, &[uint8] out, &uint64 len, &[uint8] verifier) -> int64 {
+$const_time $fn:"auth_scram_final"($secret &[uint8] password, &[uint8] first_message, &[uint8] server_first, uint64 minimum_rounds, &[uint8] out, &mut uint64 len, &[uint8] verifier) -> int64 {
     $var: $secret Arr[uint8:32] salted;
     $var: $secret Arr[uint8:32] client_key;
     $var: $secret Arr[uint8:32] stored_key;

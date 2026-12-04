@@ -38,7 +38,7 @@ $struct:Sha256 {
     uint64 total;
 }
 
-$const_time $fn:"hash_sha256_init"(&Sha256 s) {
+$const_time $fn:"hash_sha256_init"(&mut Sha256 s) {
     s.state[0] <- 0x6a09e667;
     s.state[1] <- 0xbb67ae85;
     s.state[2] <- 0x3c6ef372;
@@ -52,9 +52,8 @@ $const_time $fn:"hash_sha256_init"(&Sha256 s) {
     $ret;
 }
 
-# hash_sha256_compress(s, block, at): one 64 byte block of block[at ..]
-$const_time $fn:"hash_sha256_compress"(&Sha256 s, $secret &[uint8] block, uint64 at) {
-    $var: $secret Arr[uint32:64] w;
+# hash_sha256_rounds(s, block, at, w): one 64 byte block of block[at ..] with the message schedule in w (64 words), which the caller wipes
+$const_time $fn:"hash_sha256_rounds"(&mut Sha256 s, $secret &[uint8] block, uint64 at, $secret &mut [uint32] w) {
     $var: uint64 t <- 0;
     $var: $secret uint64 a <- s.state[0] as uint64;
     $var: $secret uint64 b <- s.state[1] as uint64;
@@ -105,7 +104,17 @@ $const_time $fn:"hash_sha256_compress"(&Sha256 s, $secret &[uint8] block, uint64
     $ret;
 }
 
-$const_time $fn:"hash_sha256_update"(&Sha256 s, $secret &[uint8] data) {
+# hash_sha256_compress(s, block, at): one 64 byte block of block[at ..]
+$const_time $fn:"hash_sha256_compress"(&mut Sha256 s, $secret &[uint8] block, uint64 at) {
+    $var: $secret Arr[uint32:64] w;
+    hash_sha256_rounds(s, block, at, w[0:64]);
+    secure_zero(w[0:64].ptr, 256);
+    $ret;
+}
+
+$const_time $fn:"hash_sha256_update"(&mut Sha256 s, $secret &[uint8] data) {
+    $var: $secret Arr[uint32:64] w;
+    $var: bool used <- false;
     $var: uint64 i <- 0;
     $var: uint64 n <- data.len;
     s.total <- s.total + n;
@@ -116,14 +125,17 @@ $const_time $fn:"hash_sha256_update"(&Sha256 s, $secret &[uint8] data) {
             i += 1;
         }
         $if (s.buflen == 64) {
-            hash_sha256_compress(s, s.buffer[0:64], 0);
+            hash_sha256_rounds(s, s.buffer[0:64], 0, w[0:64]);
+            used <- true;
             s.buflen <- 0;
         }
     }
     $while (n - i >= 64) {
-        hash_sha256_compress(s, data, i);
+        hash_sha256_rounds(s, data, i, w[0:64]);
+        used <- true;
         i += 64;
     }
+    $if (used) { secure_zero(w[0:64].ptr, 256); }
     $while (i < n) {
         s.buffer[s.buflen] <- data[i];
         s.buflen <- s.buflen + 1;
@@ -132,7 +144,8 @@ $const_time $fn:"hash_sha256_update"(&Sha256 s, $secret &[uint8] data) {
     $ret;
 }
 
-$const_time $fn:"hash_sha256_finish"(&Sha256 s, &[uint8] out) {
+# writes the digest and wipes the stream state: another message needs hash_sha256_init
+$const_time $fn:"hash_sha256_finish"(&mut Sha256 s, &[uint8] out) {
     $var: uint64 bits <- s.total * 8;
     $var: uint64 i <- 0;
     $var: Arr[uint8:72] pad;
@@ -145,6 +158,10 @@ $const_time $fn:"hash_sha256_finish"(&Sha256 s, &[uint8] out) {
         hash_store_be32(out, i * 4, s.state[i] as uint64);
         i += 1;
     }
+    secure_zero(s.state[0:8].ptr, 32);
+    secure_zero(s.buffer[0:64].ptr, 64);
+    s.buflen <- 0;
+    s.total <- 0;
     $ret;
 }
 

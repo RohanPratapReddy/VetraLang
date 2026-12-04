@@ -905,7 +905,8 @@ $impl: X25519KeyExchange {
         $var: uint64 pos <- 255;
         $while (pos > 0) {
             pos <- pos - 1;
-            $var: uint64 r <- ((z[pos >&s 3] >&s ((pos & 7) as uint32)) & 1) as uint64;
+            # the compiler refuses a branch or an index on this bit: it may only reach the constant time swap
+            $var: $secret uint64 r <- ((z[pos >&s 3] >&s ((pos & 7) as uint32)) & 1) as uint64;
             _crycip_gf_cswap(&mut x2, &mut x3, r);
             _crycip_gf_cswap(&mut z2, &mut z3, r);
             $var: $list[uint64] a <- _crycip_gf_add(&x2, &z2);
@@ -984,7 +985,7 @@ $fn: _crycip_ed_add(p: &_CrycipEdPoint, q: &_CrycipEdPoint) -> _CrycipEdPoint {
     };
 }
 
-$fn: _crycip_ed_cswap(p: &mut _CrycipEdPoint, q: &mut _CrycipEdPoint, bit: uint64) -> void {
+$const_time $fn: _crycip_ed_cswap(p: &mut _CrycipEdPoint, q: &mut _CrycipEdPoint, $secret uint64 bit) -> void {
     _crycip_gf_cswap(&mut p.x, &mut q.x, bit);
     _crycip_gf_cswap(&mut p.y, &mut q.y, bit);
     _crycip_gf_cswap(&mut p.z, &mut q.z, bit);
@@ -999,7 +1000,7 @@ $fn: _crycip_ed_scalarmult(base: &_CrycipEdPoint, s32: &$list[uint8]) -> _Crycip
     $var: uint64 bit_idx <- 256;
     $while (bit_idx > 0) {
         bit_idx <- bit_idx - 1;
-        $var: uint64 b <- ((s32[bit_idx >&s 3] >&s ((bit_idx & 7) as uint32)) & 1) as uint64;
+        $var: $secret uint64 b <- ((s32[bit_idx >&s 3] >&s ((bit_idx & 7) as uint32)) & 1) as uint64;
         _crycip_ed_cswap(&mut r, &mut q, b);
         q <- _crycip_ed_add(&q, &r);
         r <- _crycip_ed_add(&r, &r);

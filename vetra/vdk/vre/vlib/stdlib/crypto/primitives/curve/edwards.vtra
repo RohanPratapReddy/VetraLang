@@ -7,7 +7,8 @@ $lang: 6;
 #   ed25519ctx_sign / ed25519ctx_verify (with &[uint8] context, 1..255 bytes), ed25519ph_sign / ed25519ph_verify (context 0..255 bytes; the message is hashed with SHA-512 inside)
 #   ed25519_signature_suite(&SignatureSuite)   seed_len 32, sk_len 64, pk_len 32, sig_len 64
 #   ed25519_pk_is_valid(&[uint8] pk32) -> bool          decodes, canonical y, on curve
-#   ed25519_is_small_order(&[uint8] pk32) -> bool       [8]A is the identity (public data)
+#   ed25519_is_small_order(&[uint8] pk32) -> bool       [8]A is the identity or A does not decode (public data)
+#   ed25519_verify_strict(&[uint8] pk32, &[uint8] msg, &[uint8] sig64) -> status      ed25519_verify that refuses a small order A or R
 # Verification equation: [S]B = R + [k]A checked as the byte equality of the encodings of [S]B - [k]A and R (cofactorless, the strict form of RFC 8032 section 8.4 and of
 # OpenSSL): S >= L, a non canonical or undecodable A, and a non canonical R encoding are all rejected. Small order A is accepted (as RFC 8032 and OpenSSL); callers who want
 # libsodium behaviour call ed25519_is_small_order first.
@@ -38,65 +39,62 @@ $fn:"ed_pt_identity"(&[uint64] p) {
 }
 
 # unified addition (add-2008-hwcd-3, a = -1, k = 2d): complete for all pairs of points
+$fn:"ed_pt_add_in"(&[uint64] out, &[uint64] p, &[uint64] q, &[uint64] w) {
+    # w is 40 limbs of scratch, which the caller wipes when a point is secret: a b c d e f g h t1 t2
+    fe25519_sub(w[32:36], p[4:8], p[0:4]);
+    fe25519_sub(w[36:40], q[4:8], q[0:4]);
+    fe25519_mul(w[0:4], w[32:36], w[36:40]);
+    fe25519_add(w[32:36], p[4:8], p[0:4]);
+    fe25519_add(w[36:40], q[4:8], q[0:4]);
+    fe25519_mul(w[4:8], w[32:36], w[36:40]);
+    fe25519_mul(w[32:36], p[12:16], q[12:16]);
+    fe25519_mul(w[8:12], w[32:36], ED_D2[0:4]);
+    fe25519_mul(w[32:36], p[8:12], q[8:12]);
+    fe25519_add(w[12:16], w[32:36], w[32:36]);
+    fe25519_sub(w[16:20], w[4:8], w[0:4]);
+    fe25519_sub(w[20:24], w[12:16], w[8:12]);
+    fe25519_add(w[24:28], w[12:16], w[8:12]);
+    fe25519_add(w[28:32], w[4:8], w[0:4]);
+    fe25519_mul(out[0:4], w[16:20], w[20:24]);
+    fe25519_mul(out[4:8], w[24:28], w[28:32]);
+    fe25519_mul(out[12:16], w[16:20], w[28:32]);
+    fe25519_mul(out[8:12], w[20:24], w[24:28]);
+    $ret;
+}
+
 $fn:"ed_pt_add"(&[uint64] out, &[uint64] p, &[uint64] q) {
-    $var: Arr[uint64:4] a;
-    $var: Arr[uint64:4] b;
-    $var: Arr[uint64:4] c;
-    $var: Arr[uint64:4] d;
-    $var: Arr[uint64:4] e;
-    $var: Arr[uint64:4] f;
-    $var: Arr[uint64:4] g;
-    $var: Arr[uint64:4] h;
-    $var: Arr[uint64:4] t1;
-    $var: Arr[uint64:4] t2;
-    fe25519_sub(t1[0:4], p[4:8], p[0:4]);
-    fe25519_sub(t2[0:4], q[4:8], q[0:4]);
-    fe25519_mul(a[0:4], t1[0:4], t2[0:4]);
-    fe25519_add(t1[0:4], p[4:8], p[0:4]);
-    fe25519_add(t2[0:4], q[4:8], q[0:4]);
-    fe25519_mul(b[0:4], t1[0:4], t2[0:4]);
-    fe25519_mul(t1[0:4], p[12:16], q[12:16]);
-    fe25519_mul(c[0:4], t1[0:4], ED_D2[0:4]);
-    fe25519_mul(t1[0:4], p[8:12], q[8:12]);
-    fe25519_add(d[0:4], t1[0:4], t1[0:4]);
-    fe25519_sub(e[0:4], b[0:4], a[0:4]);
-    fe25519_sub(f[0:4], d[0:4], c[0:4]);
-    fe25519_add(g[0:4], d[0:4], c[0:4]);
-    fe25519_add(h[0:4], b[0:4], a[0:4]);
-    fe25519_mul(out[0:4], e[0:4], f[0:4]);
-    fe25519_mul(out[4:8], g[0:4], h[0:4]);
-    fe25519_mul(out[12:16], e[0:4], h[0:4]);
-    fe25519_mul(out[8:12], f[0:4], g[0:4]);
+    $var: Arr[uint64:40] w;
+    ed_pt_add_in(out, p, q, w[0:40]);
+    secure_zero_u64(w[0:40]);
     $ret;
 }
 
 # doubling (dbl-2008-hwcd, a = -1)
+$fn:"ed_pt_dbl_in"(&[uint64] out, &[uint64] p, &[uint64] w) {
+    # w is 36 limbs of scratch, which the caller wipes when the point is secret: a b c d e f g h t
+    fe25519_sqr(w[0:4], p[0:4]);
+    fe25519_sqr(w[4:8], p[4:8]);
+    fe25519_sqr(w[32:36], p[8:12]);
+    fe25519_add(w[8:12], w[32:36], w[32:36]);
+    fe25519_neg(w[12:16], w[0:4]);
+    fe25519_add(w[32:36], p[0:4], p[4:8]);
+    fe25519_sqr(w[16:20], w[32:36]);
+    fe25519_sub(w[16:20], w[16:20], w[0:4]);
+    fe25519_sub(w[16:20], w[16:20], w[4:8]);
+    fe25519_add(w[24:28], w[12:16], w[4:8]);
+    fe25519_sub(w[20:24], w[24:28], w[8:12]);
+    fe25519_sub(w[28:32], w[12:16], w[4:8]);
+    fe25519_mul(out[0:4], w[16:20], w[20:24]);
+    fe25519_mul(out[4:8], w[24:28], w[28:32]);
+    fe25519_mul(out[12:16], w[16:20], w[28:32]);
+    fe25519_mul(out[8:12], w[20:24], w[24:28]);
+    $ret;
+}
+
 $fn:"ed_pt_dbl"(&[uint64] out, &[uint64] p) {
-    $var: Arr[uint64:4] a;
-    $var: Arr[uint64:4] b;
-    $var: Arr[uint64:4] c;
-    $var: Arr[uint64:4] d;
-    $var: Arr[uint64:4] e;
-    $var: Arr[uint64:4] f;
-    $var: Arr[uint64:4] g;
-    $var: Arr[uint64:4] h;
-    $var: Arr[uint64:4] t;
-    fe25519_sqr(a[0:4], p[0:4]);
-    fe25519_sqr(b[0:4], p[4:8]);
-    fe25519_sqr(t[0:4], p[8:12]);
-    fe25519_add(c[0:4], t[0:4], t[0:4]);
-    fe25519_neg(d[0:4], a[0:4]);
-    fe25519_add(t[0:4], p[0:4], p[4:8]);
-    fe25519_sqr(e[0:4], t[0:4]);
-    fe25519_sub(e[0:4], e[0:4], a[0:4]);
-    fe25519_sub(e[0:4], e[0:4], b[0:4]);
-    fe25519_add(g[0:4], d[0:4], b[0:4]);
-    fe25519_sub(f[0:4], g[0:4], c[0:4]);
-    fe25519_sub(h[0:4], d[0:4], b[0:4]);
-    fe25519_mul(out[0:4], e[0:4], f[0:4]);
-    fe25519_mul(out[4:8], g[0:4], h[0:4]);
-    fe25519_mul(out[12:16], e[0:4], h[0:4]);
-    fe25519_mul(out[8:12], f[0:4], g[0:4]);
+    $var: Arr[uint64:36] w;
+    ed_pt_dbl_in(out, p, w[0:36]);
+    secure_zero_u64(w[0:36]);
     $ret;
 }
 
@@ -106,17 +104,19 @@ $fn:"ed_pt_mul"(&[uint64] out, &[uint8] scalar, &[uint64] p) {
     $var: Arr[uint64:16] t;
     $var: uint64 i <- 256;
     $var: uint64 bit <- 0;
+    $var: Arr[uint64:40] w;
     ed_pt_identity(r[0:16]);
     $while (i > 0) {
         i -= 1;
         bit <- ((scalar[i // 8] as uint64) >&s (i % 8)) & 1;
-        ed_pt_dbl(r[0:16], r[0:16]);
-        ed_pt_add(t[0:16], r[0:16], p);
+        ed_pt_dbl_in(r[0:16], r[0:16], w[0:36]);
+        ed_pt_add_in(t[0:16], r[0:16], p, w[0:40]);
         ct_select_limbs_u64(bit, r[0:16], t[0:16], r[0:16]);
     }
     bn_copy(out, r[0:16]);
     secure_zero_u64(r[0:16]);
     secure_zero_u64(t[0:16]);
+    secure_zero_u64(w[0:40]);
     $ret;
 }
 
@@ -129,6 +129,10 @@ $fn:"ed_pt_encode"(&[uint8] out, &[uint64] p) {
     fe25519_mul(y[0:4], p[4:8], zi[0:4]);
     fe25519_to_le(out, y[0:4]);
     out[31] <- out[31] | (((x[0] & 1) <&s 7) as uint8);
+    # the projective coordinates of a secret multiple say more than its encoding
+    secure_zero_u64(zi[0:4]);
+    secure_zero_u64(x[0:4]);
+    secure_zero_u64(y[0:4]);
     $ret;
 }
 
@@ -396,7 +400,7 @@ $fn:"ed25519ph_verify"(&[uint8] pk, &[uint8] msg, &[uint8] ctx, &[uint8] sig) ->
     $ret ed_verify_core(pk, msg, sig, 2, ctx);
 }
 
-$fn:"ed25519_signature_suite"(&SignatureSuite s) {
+$fn:"ed25519_signature_suite"(&mut SignatureSuite s) {
     s.seed_len <- 32;
     s.sk_len <- 64;
     s.pk_len <- 32;
@@ -411,6 +415,12 @@ $fn:"ed25519_pk_is_valid"(&[uint8] pk) -> bool {
     $var: Arr[uint64:16] a;
     $if (pk.len() != 32) { $ret false; }
     $ret ed_pt_decode(a[0:16], pk) == 0;
+}
+
+# ed25519_verify_strict : ed25519_verify that also refuses a public key or a signature point R of small order (public data only)
+$fn:"ed25519_verify_strict"(&[uint8] pk, &[uint8] msg, &[uint8] sig) -> int64 {
+    $if (sig.len() != 64 || ed25519_is_small_order(pk) || ed25519_is_small_order(sig[0:32])) { $ret CRYPTO_LEGACY_INVALID_SIGNATURE; }
+    $ret ed25519_verify(pk, msg, sig);
 }
 
 $fn:"ed25519_is_small_order"(&[uint8] pk) -> bool {

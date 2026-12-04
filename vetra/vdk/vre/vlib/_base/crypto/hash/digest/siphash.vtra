@@ -28,7 +28,7 @@ $struct:SipState {
     uint64 wide;
 }
 
-$fn:"hash_siphash_round"(&SipState s) {
+$fn:"hash_siphash_round"(&mut SipState s) {
     s.v0 <- s.v0 + s.v1;
     s.v1 <- hash_rotl64(s.v1, 13);
     s.v1 <- s.v1 ^ s.v0;
@@ -46,7 +46,7 @@ $fn:"hash_siphash_round"(&SipState s) {
     $ret;
 }
 
-$fn:"hash_siphash_init"(&SipState s, uint64 k0, uint64 k1, uint64 crounds, uint64 drounds, bool wide) {
+$fn:"hash_siphash_init"(&mut SipState s, uint64 k0, uint64 k1, uint64 crounds, uint64 drounds, bool wide) {
     s.v0 <- k0 ^ 0x736f6d6570736575;
     s.v1 <- k1 ^ 0x646f72616e646f6d;
     s.v2 <- k0 ^ 0x6c7967656e657261;
@@ -64,7 +64,7 @@ $fn:"hash_siphash_init"(&SipState s, uint64 k0, uint64 k1, uint64 crounds, uint6
     $ret;
 }
 
-$fn:"hash_siphash_block"(&SipState s, uint64 m) {
+$fn:"hash_siphash_block"(&mut SipState s, uint64 m) {
     $var: uint64 i <- 0;
     s.v3 <- s.v3 ^ m;
     $while (i < s.crounds) {
@@ -75,7 +75,7 @@ $fn:"hash_siphash_block"(&SipState s, uint64 m) {
     $ret;
 }
 
-$fn:"hash_siphash_write"(&SipState s, &[uint8] data) {
+$fn:"hash_siphash_write"(&mut SipState s, &[uint8] data) {
     $var: uint64 i <- 0;
     $while (i < data.len) {
         s.tail <- s.tail | ((data[i] as uint64) <&s (s.ntail * 8));
@@ -92,14 +92,14 @@ $fn:"hash_siphash_write"(&SipState s, &[uint8] data) {
 }
 
 # hash_siphash_last(s): absorbs the final block (length in the top byte) and leaves the state ready for the finalization rounds.
-$fn:"hash_siphash_last"(&SipState s) {
+$fn:"hash_siphash_last"(&mut SipState s) {
     hash_siphash_block(s, s.tail | ((s.total & 255) <&s 56));
     s.tail <- 0;
     s.ntail <- 0;
     $ret;
 }
 
-$fn:"hash_siphash_drain"(&SipState s) {
+$fn:"hash_siphash_drain"(&mut SipState s) {
     $var: uint64 i <- 0;
     $while (i < s.drounds) {
         hash_siphash_round(s);
@@ -108,7 +108,7 @@ $fn:"hash_siphash_drain"(&SipState s) {
     $ret;
 }
 
-$fn:"hash_siphash_copy"(&SipState to, &SipState from) {
+$fn:"hash_siphash_copy"(&mut SipState to, &SipState from) {
     to.v0 <- from.v0;
     to.v1 <- from.v1;
     to.v2 <- from.v2;

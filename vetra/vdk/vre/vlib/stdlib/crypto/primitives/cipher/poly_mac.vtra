@@ -20,7 +20,7 @@ $struct: Poly1305 {
     uint64 leftover;
 }
 
-$fn:"poly1305_init"(&Poly1305 p, &[uint8] key) -> int64 {
+$fn:"poly1305_init"(&mut Poly1305 p, &[uint8] key) -> int64 {
     $var: uint64 t0 <- 0;
     $var: uint64 t1 <- 0;
     $var: uint64 t2 <- 0;
@@ -49,7 +49,7 @@ $fn:"poly1305_init"(&Poly1305 p, &[uint8] key) -> int64 {
 }
 
 # one 16 byte block at m[at..at+16]; hibit is 1 << 24 for a full block, 0 for the padded last block
-$fn:"poly1305_block"(&Poly1305 p, &[uint8] m, uint64 at, uint64 hibit) {
+$fn:"poly1305_block"(&mut Poly1305 p, &[uint8] m, uint64 at, uint64 hibit) {
     $var: uint64 t0 <- hash_load_le32(m, at);
     $var: uint64 t1 <- hash_load_le32(m, at + 4);
     $var: uint64 t2 <- hash_load_le32(m, at + 8);
@@ -85,7 +85,7 @@ $fn:"poly1305_block"(&Poly1305 p, &[uint8] m, uint64 at, uint64 hibit) {
     $ret;
 }
 
-$fn:"poly1305_update"(&Poly1305 p, &[uint8] data) {
+$fn:"poly1305_update"(&mut Poly1305 p, &[uint8] data) {
     $var: uint64 pos <- 0;
     $var: uint64 n <- 0;
     $var: uint64 i <- 0;
@@ -112,7 +112,7 @@ $fn:"poly1305_update"(&Poly1305 p, &[uint8] data) {
     $ret;
 }
 
-$fn:"poly1305_final"(&Poly1305 p, &[uint8] tag) {
+$fn:"poly1305_final"(&mut Poly1305 p, &[uint8] tag) {
     $var: uint64 h0 <- 0;
     $var: uint64 h1 <- 0;
     $var: uint64 h2 <- 0;
@@ -192,7 +192,7 @@ $fn:"poly1305_verify"(&[uint8] key, &[uint8] msg, &[uint8] tag) -> bool {
     $ret ok;
 }
 
-$fn:"poly1305_mac_suite"(&MacSuite m) {
+$fn:"poly1305_mac_suite"(&mut MacSuite m) {
     m.tag_len <- 16;
     m.mac <- &poly1305_mac;
     $ret;

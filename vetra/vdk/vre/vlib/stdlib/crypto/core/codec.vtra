@@ -41,7 +41,7 @@ $fn:"ct_in_range"(uint64 c, uint64 lo, uint64 hi) -> uint64 {
     $ret ct_lt_u64(wrapping_sub(c, lo), hi - lo + 1);
 }
 
-$fn:"ct_hex_decode"(&[uint8] src, &[uint8] dst, &uint64 n) -> int64 {
+$fn:"ct_hex_decode"(&[uint8] src, &[uint8] dst, &mut uint64 n) -> int64 {
     $var: uint64 i <- 0;
     $var: uint64 bad <- 0;
     $var: uint64 c <- 0;
@@ -86,7 +86,7 @@ $const_time $fn:"ct_b64_char"($secret uint64 x, uint64 urlsafe) -> uint64 {
     $ret ch & 255;
 }
 
-$fn:"ct_b64_value"(uint64 c, uint64 urlsafe, &uint64 ok) -> uint64 {
+$fn:"ct_b64_value"(uint64 c, uint64 urlsafe, &mut uint64 ok) -> uint64 {
     $var: uint64 up <- ct_in_range(c, 65, 90);
     $var: uint64 lo <- ct_in_range(c, 97, 122);
     $var: uint64 dg <- ct_in_range(c, 48, 57);
@@ -97,7 +97,7 @@ $fn:"ct_b64_value"(uint64 c, uint64 urlsafe, &uint64 ok) -> uint64 {
     $ret v;
 }
 
-$const_time $fn:"ct_base64_encode"($secret &[uint8] src, uint64 variant, &[uint8] dst, &uint64 n) -> int64 {
+$const_time $fn:"ct_base64_encode"($secret &[uint8] src, uint64 variant, &[uint8] dst, &mut uint64 n) -> int64 {
     $var: uint64 urlsafe <- 0;
     $var: uint64 pad <- 1;
     $var: uint64 i <- 0;
@@ -149,7 +149,7 @@ $const_time $fn:"ct_base64_encode"($secret &[uint8] src, uint64 variant, &[uint8
     $ret CRYPTO_OK;
 }
 
-$fn:"ct_base64_decode"(&[uint8] src, uint64 variant, &[uint8] dst, &uint64 n) -> int64 {
+$fn:"ct_base64_decode"(&[uint8] src, uint64 variant, &[uint8] dst, &mut uint64 n) -> int64 {
     $var: uint64 urlsafe <- 0;
     $var: uint64 pad <- 1;
     $var: uint64 len <- src.len();
@@ -203,7 +203,7 @@ $fn:"ct_base64_decode"(&[uint8] src, uint64 variant, &[uint8] dst, &uint64 n) ->
 }
 
 # pad_iso7816 : append 0x80 and zero bytes up to the next multiple of block (a full block when len is already a multiple)
-$fn:"pad_iso7816"(&[uint8] buf, uint64 len, uint64 block, &uint64 padded_len) -> int64 {
+$fn:"pad_iso7816"(&[uint8] buf, uint64 len, uint64 block, &mut uint64 padded_len) -> int64 {
     $var: uint64 total <- 0;
     $var: uint64 i <- 0;
     *padded_len <- 0;
@@ -224,7 +224,7 @@ $fn:"pad_iso7816"(&[uint8] buf, uint64 len, uint64 block, &uint64 padded_len) ->
     $ret CRYPTO_OK;
 }
 
-$fn:"unpad_iso7816"(&[uint8] padded, uint64 block, &uint64 len) -> int64 {
+$fn:"unpad_iso7816"(&[uint8] padded, uint64 block, &mut uint64 len) -> int64 {
     $var: uint64 n <- padded.len();
     $var: uint64 k <- 0;
     $var: uint64 j <- 0;

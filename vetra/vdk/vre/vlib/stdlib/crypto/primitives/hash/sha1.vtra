@@ -11,7 +11,7 @@ $struct: Sha1Ctx {
     uint64 total;
 }
 
-$fn:"sha1_init"(&Sha1Ctx s) {
+$fn:"sha1_init"(&mut Sha1Ctx s) {
     s.state[0] <- 0x67452301;
     s.state[1] <- 0xEFCDAB89;
     s.state[2] <- 0x98BADCFE;
@@ -22,7 +22,7 @@ $fn:"sha1_init"(&Sha1Ctx s) {
     $ret;
 }
 
-$fn:"sha1_compress"(&Sha1Ctx s, &[uint8] block, uint64 at) {
+$fn:"sha1_compress"(&mut Sha1Ctx s, &[uint8] block, uint64 at) {
     $var: Arr[uint32:80] w;
     $var: uint64 t <- 0;
     $var: uint64 a <- s.state[0] as uint64;
@@ -76,7 +76,7 @@ $fn:"sha1_compress"(&Sha1Ctx s, &[uint8] block, uint64 at) {
     $ret;
 }
 
-$fn:"sha1_update"(&Sha1Ctx s, &[uint8] data) {
+$fn:"sha1_update"(&mut Sha1Ctx s, &[uint8] data) {
     $var: uint64 i <- 0;
     $var: uint64 n <- data.len();
     s.total <- s.total + n;
@@ -103,7 +103,7 @@ $fn:"sha1_update"(&Sha1Ctx s, &[uint8] data) {
     $ret;
 }
 
-$fn:"sha1_finish"(&Sha1Ctx s, &[uint8] out) {
+$fn:"sha1_finish"(&mut Sha1Ctx s, &[uint8] out) {
     $var: uint64 bits <- s.total * 8;
     $var: uint64 i <- 0;
     $var: Arr[uint8:72] pad;

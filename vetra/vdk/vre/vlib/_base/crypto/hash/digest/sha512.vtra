@@ -42,7 +42,7 @@ $struct:Sha512 {
     uint64 total;
 }
 
-$fn:"hash_sha512_init"(&Sha512 s) {
+$fn:"hash_sha512_init"(&mut Sha512 s) {
     s.state[0] <- 0x6a09e667f3bcc908;
     s.state[1] <- 0xbb67ae8584caa73b;
     s.state[2] <- 0x3c6ef372fe94f82b;
@@ -56,7 +56,7 @@ $fn:"hash_sha512_init"(&Sha512 s) {
     $ret;
 }
 
-$fn:"hash_sha384_init"(&Sha512 s) {
+$fn:"hash_sha384_init"(&mut Sha512 s) {
     s.state[0] <- 0xcbbb9d5dc1059ed8;
     s.state[1] <- 0x629a292a367cd507;
     s.state[2] <- 0x9159015a3070dd17;
@@ -70,8 +70,8 @@ $fn:"hash_sha384_init"(&Sha512 s) {
     $ret;
 }
 
-$fn:"hash_sha512_compress"(&Sha512 s, &[uint8] block, uint64 at) {
-    $var: Arr[uint64:80] w;
+# one 128 byte block of block[at ..] with the message schedule in w (80 words), which the caller wipes
+$fn:"hash_sha512_rounds"(&mut Sha512 s, &[uint8] block, uint64 at, &mut [uint64] w) {
     $var: uint64 t <- 0;
     $var: uint64 a <- s.state[0];
     $var: uint64 b <- s.state[1];
@@ -122,7 +122,16 @@ $fn:"hash_sha512_compress"(&Sha512 s, &[uint8] block, uint64 at) {
     $ret;
 }
 
-$fn:"hash_sha512_update"(&Sha512 s, &[uint8] data) {
+$fn:"hash_sha512_compress"(&mut Sha512 s, &[uint8] block, uint64 at) {
+    $var: Arr[uint64:80] w;
+    hash_sha512_rounds(s, block, at, w[0:80]);
+    secure_zero(w[0:80].ptr, 640);
+    $ret;
+}
+
+$fn:"hash_sha512_update"(&mut Sha512 s, &[uint8] data) {
+    $var: Arr[uint64:80] w;
+    $var: bool used <- false;
     $var: uint64 i <- 0;
     $var: uint64 n <- data.len;
     s.total <- s.total + n;
@@ -133,14 +142,17 @@ $fn:"hash_sha512_update"(&Sha512 s, &[uint8] data) {
             i += 1;
         }
         $if (s.buflen == 128) {
-            hash_sha512_compress(s, s.buffer[0:128], 0);
+            hash_sha512_rounds(s, s.buffer[0:128], 0, w[0:80]);
+            used <- true;
             s.buflen <- 0;
         }
     }
     $while (n - i >= 128) {
-        hash_sha512_compress(s, data, i);
+        hash_sha512_rounds(s, data, i, w[0:80]);
+        used <- true;
         i += 128;
     }
+    $if (used) { secure_zero(w[0:80].ptr, 640); }
     $while (i < n) {
         s.buffer[s.buflen] <- data[i];
         s.buflen <- s.buflen + 1;
@@ -149,7 +161,8 @@ $fn:"hash_sha512_update"(&Sha512 s, &[uint8] data) {
     $ret;
 }
 
-$fn:"hash_sha512_finish"(&Sha512 s, &[uint8] out) {
+# writes the digest and wipes the stream state: another message needs an init
+$fn:"hash_sha512_finish"(&mut Sha512 s, &[uint8] out) {
     $var: uint64 bits <- s.total * 8;
     $var: uint64 i <- 0;
     $var: Arr[uint8:144] pad;
@@ -162,6 +175,10 @@ $fn:"hash_sha512_finish"(&Sha512 s, &[uint8] out) {
         hash_store_be64(out, i * 8, s.state[i]);
         i += 1;
     }
+    secure_zero(s.state[0:8].ptr, 64);
+    secure_zero(s.buffer[0:128].ptr, 128);
+    s.buflen <- 0;
+    s.total <- 0;
     $ret;
 }
 

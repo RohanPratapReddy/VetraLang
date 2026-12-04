@@ -261,7 +261,7 @@ $fn:"hash_xxh3_hash64"(&[uint8] data) -> uint64 {
     $ret hash_xxh3_hash64_seed(data, 0);
 }
 
-$fn:"hash_xxh3_hash64_secret"(&[uint8] data, &[uint8] secret, &uint64 out) -> int64 {
+$fn:"hash_xxh3_hash64_secret"(&[uint8] data, &[uint8] secret, &mut uint64 out) -> int64 {
     $if (secret.len < HASH_XXH3_SECRET_MIN) {
         $ret 1;
     }
@@ -269,7 +269,7 @@ $fn:"hash_xxh3_hash64_secret"(&[uint8] data, &[uint8] secret, &uint64 out) -> in
     $ret 0;
 }
 
-$fn:"hash_xxh3_mix32"(&Hash128 acc, &[uint8] d, uint64 a1, uint64 a2, &[uint8] sec, uint64 sat, uint64 seed) {
+$fn:"hash_xxh3_mix32"(&mut Hash128 acc, &[uint8] d, uint64 a1, uint64 a2, &[uint8] sec, uint64 sat, uint64 seed) {
     acc.low64 <- acc.low64 + hash_xxh3_mix16(d, a1, sec, sat, seed);
     acc.low64 <- acc.low64 ^ (hash_load_le64(d, a2) + hash_load_le64(d, a2 + 8));
     acc.high64 <- acc.high64 + hash_xxh3_mix16(d, a2, sec, sat + 16, seed);

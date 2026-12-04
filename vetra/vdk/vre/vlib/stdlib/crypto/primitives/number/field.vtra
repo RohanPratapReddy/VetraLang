@@ -34,9 +34,8 @@ $fn:"fe25519_neg"(&[uint64] out, &[uint64] a) {
     $ret;
 }
 
-# fold the 8 limb product w into out (4 limbs, below p)
-$fn:"fe25519_fold"(&[uint64] out, &[uint64] w) {
-    $var: Arr[uint64:4] d;
+# fold the 8 limb product w into out (4 limbs, below p); d is 4 limbs of scratch that the caller wipes
+$fn:"fe25519_fold"(&[uint64] out, &[uint64] w, &[uint64] d) {
     $var: uint64 carry <- 0;
     $var: uint64 i <- 0;
     $var: uint64 hi <- 0;
@@ -75,18 +74,18 @@ $fn:"fe25519_fold"(&[uint64] out, &[uint64] w) {
     # at most two subtractions of p remain
     pass <- 0;
     $while (pass < 2) {
-        b <- bn_sbb(d[0:4], out, MR_P25519[0:4]);
-        ct_select_limbs_u64(ct_choice_not(b), out, d[0:4], out);
+        b <- bn_sbb(d, out, MR_P25519[0:4]);
+        ct_select_limbs_u64(ct_choice_not(b), out, d, out);
         pass += 1;
     }
     $ret;
 }
 
 $fn:"fe25519_mul"(&[uint64] out, &[uint64] a, &[uint64] b) {
-    $var: Arr[uint64:8] w;
+    $var: Arr[uint64:12] w;
     bn_mul_wide(w[0:8], a, b);
-    fe25519_fold(out, w[0:8]);
-    secure_zero_u64(w[0:8]);
+    fe25519_fold(out, w[0:8], w[8:12]);
+    secure_zero_u64(w[0:12]);
     $ret;
 }
 

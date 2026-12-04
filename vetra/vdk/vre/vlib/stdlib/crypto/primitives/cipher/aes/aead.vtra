@@ -27,7 +27,7 @@ $struct: Ghash {
     uint64 yl;
 }
 
-$fn:"ghash_mul"(&Ghash g) {
+$fn:"ghash_mul"(&mut Ghash g) {
     $var: uint64 zh <- 0;
     $var: uint64 zl <- 0;
     $var: uint64 vh <- g.hh;
@@ -52,7 +52,7 @@ $fn:"ghash_mul"(&Ghash g) {
 }
 
 # absorb data as blocks, the last partial block zero padded
-$fn:"ghash_update"(&Ghash g, &[uint8] data) {
+$fn:"ghash_update"(&mut Ghash g, &[uint8] data) {
     $var: Arr[uint8:16] b;
     $var: uint64 pos <- 0;
     $var: uint64 n <- 0;
@@ -73,7 +73,7 @@ $fn:"ghash_update"(&Ghash g, &[uint8] data) {
     $ret;
 }
 
-$fn:"ghash_lengths"(&Ghash g, uint64 abytes, uint64 cbytes) {
+$fn:"ghash_lengths"(&mut Ghash g, uint64 abytes, uint64 cbytes) {
     $var: Arr[uint8:16] b;
     hash_store_be64(b[0:16], 0, abytes * 8);
     hash_store_be64(b[0:16], 8, cbytes * 8);
@@ -89,7 +89,7 @@ $fn:"gcm_inc32"(&[uint8] cb) {
 }
 
 # gcm_core: derives h, j0 and the tag mask; ctr runs from inc32(j0)
-$fn:"gcm_setup"(&AesKey k, &[uint8] nonce, &Ghash g, &[uint8] j0) {
+$fn:"gcm_setup"(&AesKey k, &[uint8] nonce, &mut Ghash g, &[uint8] j0) {
     $var: Arr[uint8:16] z;
     $var: uint64 i <- 0;
     $while (i < 16) { z[i] <- 0; i += 1; }
@@ -134,7 +134,7 @@ $fn:"gcm_ctr"(&AesKey k, &[uint8] j0, &[uint8] src, &[uint8] out) {
     $ret;
 }
 
-$fn:"gcm_tag"(&AesKey k, &Ghash g, &[uint8] j0, &[uint8] aad, &[uint8] ct, &[uint8] tag16) {
+$fn:"gcm_tag"(&AesKey k, &mut Ghash g, &[uint8] j0, &[uint8] aad, &[uint8] ct, &[uint8] tag16) {
     $var: Arr[uint8:16] e;
     $var: uint64 i <- 0;
     g.yh <- 0;
@@ -197,7 +197,7 @@ $fn:"aes_gcm_open"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] ct, &[ui
     $ret 0;
 }
 
-$fn:"aes_gcm_aead_suite"(&AeadSuite a, uint64 key_len) {
+$fn:"aes_gcm_aead_suite"(&mut AeadSuite a, uint64 key_len) {
     a.key_len <- key_len;
     a.nonce_len <- 12;
     a.tag_len <- 16;
@@ -419,7 +419,7 @@ $fn:"aes_ccm_open"(&[uint8] key, &[uint8] nonce, &[uint8] aad, &[uint8] ct, &[ui
     $ret 0;
 }
 
-$fn:"aes_ccm_aead_suite"(&AeadSuite a, uint64 key_len) {
+$fn:"aes_ccm_aead_suite"(&mut AeadSuite a, uint64 key_len) {
     a.key_len <- key_len;
     a.nonce_len <- 12;
     a.tag_len <- 16;

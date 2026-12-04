@@ -86,7 +86,7 @@ $fn:"keccak_f"(&[uint64] st) {
     $ret;
 }
 
-$fn:"keccak_init"(&Keccak k, uint64 rate, uint64 suffix) {
+$fn:"keccak_init"(&mut Keccak k, uint64 rate, uint64 suffix) {
     $var: uint64 i <- 0;
     $while (i < 25) {
         k.st[i] <- 0;
@@ -99,7 +99,7 @@ $fn:"keccak_init"(&Keccak k, uint64 rate, uint64 suffix) {
     $ret;
 }
 
-$fn:"keccak_absorb"(&Keccak k, &[uint8] data) {
+$fn:"keccak_absorb"(&mut Keccak k, &[uint8] data) {
     $var: uint64 i <- 0;
     $if (k.mode_state != 0) {
         $ret;
@@ -116,7 +116,7 @@ $fn:"keccak_absorb"(&Keccak k, &[uint8] data) {
     $ret;
 }
 
-$fn:"keccak_pad"(&Keccak k) {
+$fn:"keccak_pad"(&mut Keccak k) {
     k.st[k.pos // 8] <- k.st[k.pos // 8] ^ (k.suffix <&s ((k.pos % 8) * 8));
     k.st[(k.rate - 1) // 8] <- k.st[(k.rate - 1) // 8] ^ (0x80 <&s (((k.rate - 1) % 8) * 8));
     keccak_f(k.st[0:25]);
@@ -125,7 +125,7 @@ $fn:"keccak_pad"(&Keccak k) {
     $ret;
 }
 
-$fn:"keccak_squeeze"(&Keccak k, &[uint8] out) {
+$fn:"keccak_squeeze"(&mut Keccak k, &[uint8] out) {
     $var: uint64 i <- 0;
     $if (k.mode_state == 0) {
         keccak_pad(k);
@@ -142,19 +142,19 @@ $fn:"keccak_squeeze"(&Keccak k, &[uint8] out) {
     $ret;
 }
 
-$fn:"keccak_wipe"(&Keccak k) {
+$fn:"keccak_wipe"(&mut Keccak k) {
     secure_zero_u64(k.st[0:25]);
     k.pos <- 0;
     k.mode_state <- 0;
     $ret;
 }
 
-$fn:"sha3_init"(&Keccak k, uint64 bits) {
+$fn:"sha3_init"(&mut Keccak k, uint64 bits) {
     keccak_init(k, 200 - bits // 4, 0x06);
     $ret;
 }
 
-$fn:"sha3_finish"(&Keccak k, &[uint8] out) {
+$fn:"sha3_finish"(&mut Keccak k, &[uint8] out) {
     keccak_squeeze(k, out);
     $ret;
 }
