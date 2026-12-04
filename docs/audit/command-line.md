@@ -25,7 +25,7 @@ The installation is not relocatable: the compiler inside it reads `prelude.vtra`
 | `compile`, `build`, `check`, `emit-vbf`, `print target-list/file-names` | run the compiler; target `x86_64-linux`; emit `bin`/`elf64`/`vbf`; `--deterministic` compiles twice and compares |
 | profiles | `dev`, `release`, and profiles of the manifest's `$profiles` whose `inherits` chain ends in one of them; honoured keys: `inherits`, `opt_level` 0 to 3, `lto: "off"`, `deterministic`. Any other key refuses the build; `-O` on the command line wins. `test` takes the implied profile `test` (it inherits `dev`) or the one named, and gives its base and level to `vtest`; `deterministic` is not checked for tests (`W_CLI_PROFILE_PARTLY`). `test` cannot be built or inherited elsewhere. `run` refuses a profile that is or inherits `baremetal` (`E9264`); it starts nothing in any case |
 | workspaces | `build` and `check` at a root with `$workspace` (`$members`, `$exclude`, `$default_members`; folders or a closing `/*`), `-p`/`--package <name>`, one target folder, the root's `$profiles`. One `pkg.lock` at the root serves all members: `build` brings it up to date when a member has dependencies, and `pkg sync`, `update`, `tree` and `verify` work on it there. `pkg add` and `remove` run inside a member: its manifest is edited, the lock and package cache of the root follow, and the manifest is put back when that fails (`vpackage --member ... --edit=<folder>`). `publish` runs in a member. `pkg add`, `remove` and `publish` at the root (which has no dependencies of its own), the remaining `pkg` words inside a member, other `$workspace` keys and building from inside a member are refused. `test` at the root without named sources takes `src` and `tests` of the default members, of the members named with `-p`/`--package` (repeatable), or of all with `--all`; an unknown name is `ERR_CLI_WORKSPACE_MEMBER_MISSING`. `fmt`, `lint` and `doc` do not walk members. Imports are not resolved through the lock |
-| `make` | `vmake`; `--sandbox=off` (default) or `on` |
+| `make` | `vmake`; `-j`/`--jobs` is forwarded (parallel rules); `--sandbox=off` (default) or `on` |
 | `new`, `init` | `vpackage new`; templates `app` and `lib` |
 | `pkg sync/tree/verify/publish` | `vpackage`, folder registries only; publishing needs `--dry-run` or a key and signature made elsewhere |
 | `pkg add <name>[@<req>]` (or `--version=<req>`), `pkg remove <name>`, both with `--dev` | `vpackage add/remove`: one name, the manifest keeps its layout and is put back when the sync fails; `--dry-run`, `--build`, `--git`, `--path` and several names are refused. The exit status is that of `vpackage` (3 or 8); `E1-923000013` is not told apart. `vpackage snapshot --until` has no word in `docs/cli` and none was added |
@@ -78,7 +78,18 @@ Refused, and nothing is done:
 
 ## 5. Verification
 
-Checked on 2026-12-04. Compiler: a private copy of the stable compiler (Dec 4 02:25). Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `vtra_lower`, `vre`, `vetra_key` and `mvc` built.
+Checked on 2026-12-04. Compiler: a private copy of the stable compiler. Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `vtra_lower`, `vre`, `vetra_key` and `mvc` built.
+
+Latest pass (after the runtime folders were regrouped and signature checks moved into `vpackage`; compiler of 08:23):
+
+| Run | Result |
+| :--- | :--- |
+| `tests/vdk/tools/vcmd/run_matrix_tests.sh` | 342 passed, 0 failed |
+| by hand: `pkg add` of a signed registry package and `pkg remove` inside a workspace member | the member manifest and the root lock and cache changed as described. `pkg add` there had been broken by the removal of `--verifier` (the package name was overwritten); fixed |
+| `compl --integer-slash --check` of the dispatcher | no place left in `vcmd`; one remains in `tool_support/host_io.vtra` (development tools) |
+| `$test` files under `tests/vdk/tools/vcmd/` | **not run in this pass**: they were part of a command that another pass was refused permission for, and the owner decides. `workspace_words` was edited to the new words of the package tool and has not been compiled |
+
+The pass before (compiler of 02:25):
 
 | Run | Result |
 | :--- | :--- |
@@ -96,6 +107,6 @@ Not covered by a test: `translate` of C, C++, Java and Rust; `completions --inst
 1. End to end tests of the matrix as Vetra tests: a `.vtra` test cannot yet build an installation; the shell runner has to be replaced.
 2. Workspaces: `$shared_settings`, `$workspace_dependencies`, `$workspace_package`, `$workspace_lints`, `--exclude`, `pkg add --workspace-dep`, `fmt`/`lint`/`doc` over members; `run` starts nothing in any case. Profiles: the other keys need compiler switches.
 3. Registries over a network, `--sanitize`, LTO, other targets, SARIF, HTML documentation, doctests, coverage: not built.
-4. Sandbox: `--sandbox=strict` (confining reads), `__mk_shell_sandbox__`/`$allow_net`, `$mk_toolchain`. Without `--sandbox=on`, `make` runs rules unconfined; `test` always does.
+4. Sandbox: `--sandbox=strict` (confining reads), `__mk_shell_sandbox__`/`$allow_net`; what `vmake` still refuses is listed in [`development-tools.md`](development-tools.md). Without `--sandbox=on`, `make` runs rules unconfined; `test` always does.
 5. Outputs are checked before the helper writes them; someone who can write in the output folder could still swap in a link between the two.
 6. Installation: not relocatable. The compiler takes the trusted tree (raw memory without `$unsafe`) from the place of its prelude, so moving the prelude into the installation also needs the libraries installed there and a decision on what is trusted (owner, with the compiler and the runtime install). The build has no version number. `COMPL_SOURCE` has to hold `vfmt` beside `vetrac` (the compiler facade lists `../../vfmt/format.vtra`).
