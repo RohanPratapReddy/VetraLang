@@ -87,7 +87,7 @@ $fn: rs_ecc_ptr(int64 t) -> ptr {
     $var: ptr d <- vm_tier(t);
     $var: int64 p <- vm_rd(d, TD_ECC);
     $if (p == 0) {
-        p <- vm_map_chain(vm_rd(d, TD_BYTES) / 8 + 4096) as int64;
+        p <- vm_map_chain(vm_rd(d, TD_BYTES) // 8 + 4096) as int64;
         vm_wr(d, TD_ECC, p);
     }
     $ret vm_p(p);
@@ -96,7 +96,7 @@ $fn: rs_par_ptr(int64 t) -> ptr {
     $var: ptr d <- vm_tier(t);
     $var: int64 p <- vm_rd(d, TD_PARITY);
     $if (p == 0) {
-        p <- vm_map_chain(vm_rd(d, TD_BYTES) / RS_GROUP + 4096) as int64;
+        p <- vm_map_chain(vm_rd(d, TD_BYTES) // RS_GROUP + 4096) as int64;
         vm_wr(d, TD_PARITY, p);
     }
     $ret vm_p(p);
@@ -105,8 +105,8 @@ $fn: rs_par_ptr(int64 t) -> ptr {
 $fn: rs_group_xor(int64 t, int64 addr) -> int64 {
     $var: ptr d <- vm_tier(t);
     $var: int64 base <- vm_rd(d, TD_BASE);
-    $var: int64 page <- (addr - base) / VM_PAGE;
-    $var: int64 g0 <- (page / RS_GROUP) * RS_GROUP;
+    $var: int64 page <- div_trunc(addr - base, VM_PAGE);
+    $var: int64 g0 <- div_trunc(page, RS_GROUP) * RS_GROUP;
     $var: int64 off <- (addr - base) % VM_PAGE;
     $var: int64 x <- 0;
     $var: int64 k <- 0;
@@ -119,9 +119,9 @@ $fn: rs_group_xor(int64 t, int64 addr) -> int64 {
 $fn: rs_par_slot(int64 t, int64 addr) -> int64 {
     $var: ptr d <- vm_tier(t);
     $var: int64 base <- vm_rd(d, TD_BASE);
-    $var: int64 page <- (addr - base) / VM_PAGE;
+    $var: int64 page <- div_trunc(addr - base, VM_PAGE);
     $var: int64 off <- (addr - base) % VM_PAGE;
-    $ret (page / RS_GROUP) * VM_PAGE + off;
+    $ret div_trunc(page, RS_GROUP) * VM_PAGE + off;
 }
 # a write touched [addr, addr + n): the check bytes and parity words of the words it covers are refreshed
 $fn: vm_ecc_note_write(int64 t, int64 addr, int64 n) -> void {
@@ -135,7 +135,7 @@ $fn: vm_ecc_note_write(int64 t, int64 addr, int64 n) -> void {
     $var: int64 end <- vm_align_up(addr + n, 8);
     $while (a < end) {
         $if (a >= base && a + 8 <= base + vm_rd(d, TD_BYTES)) {
-            store_u8(ecc + (a - base) / 8, rs_encode(load_i64(vm_p(a))) as uint8);
+            store_u8(ecc + div_trunc(a - base, 8), rs_encode(load_i64(vm_p(a))) as uint8);
             store_i64(par + rs_par_slot(t, a), rs_group_xor(t, a));
         }
         a <- a + 8;
@@ -148,11 +148,11 @@ $fn: vm_ecc_check_word(int64 t, int64 addr) -> int64 {
     $var: ptr ecc <- rs_ecc_ptr(t);
     $var: ptr tmp <- vm_p(vm_rd(vm_ctl(), VC_AUX + 240));
     $var: int64 data <- load_i64(vm_p(addr));
-    $var: int64 chk <- vm_u8(ecc + (addr - base) / 8);
+    $var: int64 chk <- vm_u8(ecc + div_trunc(addr - base, 8));
     $var: int64 st <- rs_check(data, chk, tmp);
     $if (st == RS_CORRECTED) {
         store_i64(vm_p(addr), vm_rd(tmp, 0));
-        store_u8(ecc + (addr - base) / 8, rs_encode(vm_rd(tmp, 0)) as uint8);
+        store_u8(ecc + div_trunc(addr - base, 8),rs_encode(vm_rd(tmp, 0)) as uint8);
     }
     $ret st;
 }
@@ -160,8 +160,8 @@ $fn: vm_ecc_check_word(int64 t, int64 addr) -> int64 {
 $fn: vm_ecc_rebuild_word(int64 t, int64 addr) -> int64 {
     $var: ptr d <- vm_tier(t);
     $var: int64 base <- vm_rd(d, TD_BASE);
-    $var: int64 page <- (addr - base) / VM_PAGE;
-    $var: int64 g0 <- (page / RS_GROUP) * RS_GROUP;
+    $var: int64 page <- div_trunc(addr - base, VM_PAGE);
+    $var: int64 g0 <- div_trunc(page, RS_GROUP) * RS_GROUP;
     $var: int64 off <- (addr - base) % VM_PAGE;
     $var: ptr par <- rs_par_ptr(t);
     $var: ptr ecc <- rs_ecc_ptr(t);
@@ -172,14 +172,14 @@ $fn: vm_ecc_rebuild_word(int64 t, int64 addr) -> int64 {
         $if (g0 + k < vm_rd(d, TD_PAGES) && g0 + k != page) {
             $var: int64 a2 <- base + (g0 + k) * VM_PAGE + off;
             # a second damaged word in the group cannot be repaired
-            $var: int64 s2 <- rs_check(load_i64(vm_p(a2)), vm_u8(ecc + (a2 - base) / 8), tmp);
+            $var: int64 s2 <- rs_check(load_i64(vm_p(a2)), vm_u8(ecc + div_trunc(a2 - base, 8)), tmp);
             $if (s2 == RS_DETECTED) { $ret vm_fail(VM_E_ECC_UNCORRECTABLE); }
             x <- x ^ vm_rd(tmp, 0);
         }
         k <- k + 1;
     }
     store_i64(vm_p(addr), x);
-    store_u8(ecc + (addr - base) / 8, rs_encode(x) as uint8);
+    store_u8(ecc + div_trunc(addr - base, 8),rs_encode(x) as uint8);
     $ret 0;
 }
 $var: $fn(int64, int64) -> int64 vm_hook_retire_page;
@@ -342,7 +342,7 @@ $fn: vm_tmr_vote() -> int64 {
 # ---------------------------------------------------------------------------
 $fn: vm_inject_bitflip(int64 phys, int64 bit) -> int64 {
     $if (vm_tier_of_addr(phys) < 0) { $ret vm_fail(VM_E_FORBIDDEN_PHYSICAL_ADDRESS); }
-    store_u8(vm_p(phys + bit / 8), (vm_u8(vm_p(phys + bit / 8)) ^ (1 <&s (bit % 8))) as uint8);
+    store_u8(vm_p(phys + div_trunc(bit, 8)), (vm_u8(vm_p(phys + div_trunc(bit, 8))) ^ (1 <&s (bit % 8))) as uint8);
     $ret 0;
 }
 $fn: vm_inject_double(int64 phys, int64 bit1, int64 bit2) -> int64 {

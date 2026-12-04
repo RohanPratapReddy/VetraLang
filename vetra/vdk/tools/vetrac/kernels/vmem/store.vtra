@@ -104,11 +104,11 @@ $fn: st_wr_n(ptr p, int64 o, int64 n, int64 v) -> void {
 }
 # bits are packed least significant first: element k occupies bits k * w .. k * w + w - 1
 $fn: st_bits_put(ptr buf, int64 bitpos, int64 w, int64 val) -> void {
-    $if (w == 64 && (bitpos % 8) == 0) { store_i64(buf + bitpos / 8, val); $ret; }
+    $if (w == 64 && (bitpos % 8) == 0) { store_i64(buf + div_trunc(bitpos, 8), val); $ret; }
     $var: int64 done <- 0;
     $var: int64 v <- val;
     $while (done < w) {
-        $var: int64 byte <- (bitpos + done) / 8;
+        $var: int64 byte <- div_trunc(bitpos + done, 8);
         $var: int64 sh <- (bitpos + done) % 8;
         $var: int64 take <- vm_min(8 - sh, w - done);
         $var: int64 low <- v & ((1 <&s take) - 1);
@@ -120,11 +120,11 @@ $fn: st_bits_put(ptr buf, int64 bitpos, int64 w, int64 val) -> void {
     }
 }
 $fn: st_bits_get(ptr buf, int64 bitpos, int64 w) -> int64 {
-    $if (w == 64 && (bitpos % 8) == 0) { $ret load_i64(buf + bitpos / 8); }
+    $if (w == 64 && (bitpos % 8) == 0) { $ret load_i64(buf + div_trunc(bitpos, 8)); }
     $var: int64 done <- 0;
     $var: int64 v <- 0;
     $while (done < w) {
-        $var: int64 byte <- (bitpos + done) / 8;
+        $var: int64 byte <- div_trunc(bitpos + done, 8);
         $var: int64 sh <- (bitpos + done) % 8;
         $var: int64 take <- vm_min(8 - sh, w - done);
         $var: int64 part <- vm_lsr(vm_u8(buf + byte), sh) & ((1 <&s take) - 1);
@@ -326,7 +326,7 @@ $fn: st_lz4_compress(ptr src, int64 n, ptr dst, int64 cap) -> int64 {
             $var: int64 mlen <- 4;
             $while (i + mlen < n - 5 && vm_u8(src + ref + mlen) == vm_u8(src + i + mlen)) { mlen <- mlen + 1; }
             $var: int64 lit <- i - anchor;
-            $var: int64 need <- 1 + lit + lit / 255 + 1 + 2 + (mlen - 4) / 255 + 2;
+            $var: int64 need <- 1 + lit + div_trunc(lit, 255) + 1 + 2 + div_trunc(mlen - 4, 255) + 2;
             $if (o + need > cap) { $sys_munmap(table, 16384); $ret 0 - 1; }
             $var: int64 tok <- 0;
             $if (lit >= 15) { tok <- 15 <&s 4; } $else { tok <- lit <&s 4; }
@@ -341,7 +341,7 @@ $fn: st_lz4_compress(ptr src, int64 n, ptr dst, int64 cap) -> int64 {
         } $else { i <- i + 1; }
     }
     $var: int64 lit2 <- n - anchor;
-    $var: int64 need2 <- 1 + lit2 + lit2 / 255 + 1;
+    $var: int64 need2 <- 1 + lit2 + div_trunc(lit2, 255) + 1;
     $if (o + need2 > cap) { $sys_munmap(table, 16384); $ret 0 - 1; }
     $var: int64 tok2 <- 0;
     $if (lit2 >= 15) { tok2 <- 15 <&s 4; } $else { tok2 <- lit2 <&s 4; }
@@ -422,7 +422,7 @@ $fn: st_sift(ptr arr, int64 start, int64 end) -> void {
     }
 }
 $fn: st_pair_sort(ptr arr, int64 n) -> void {
-    $var: int64 i <- n / 2;
+    $var: int64 i <- div_trunc(n, 2);
     $while (i > 0) { i <- i - 1; st_sift(arr, i, n); }
     $var: int64 e <- n;
     $while (e > 1) { e <- e - 1; st_pair_swap(arr, arr + e * 16); st_sift(arr, 0, e); }
@@ -501,7 +501,7 @@ $fn: st_rank_bits(int64 alphabet, int64 mode) -> int64 {
 $fn: st_enc_rank_pack(ptr src, int64 raw, int64 unit, int64 mode, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
     $if (unit != 1 && unit != 2 && unit != 4) { $ret vm_fail(VM_E_CMP_UNSUPPORTED_DTYPE); }
     $if (raw % unit != 0 || raw == 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- raw / unit;
+    $var: int64 elems <- div_trunc(raw, unit);
     $var: ptr table <- st_tmp(262144 * 16);
     $var: ptr arr <- st_tmp(65536 * 16 + 16);
     $var: ptr idt <- st_tmp(262144 * 16);
@@ -513,7 +513,7 @@ $fn: st_enc_rank_pack(ptr src, int64 raw, int64 unit, int64 mode, ptr pbuf, ptr 
     $var: int64 bits <- st_rank_bits(n, mode);
     $if (unit == 4 && mode == 1) { bits <- 16; }
     $if (bits > 16 || n > (1 <&s bits)) { st_tmp_free(table, 262144 * 16); st_tmp_free(arr, 65536 * 16 + 16); st_tmp_free(idt, 262144 * 16); $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 paylen <- (elems * bits + 7) / 8;
+    $var: int64 paylen <- div_trunc(elems * bits + 7, 8);
     $if (paylen > paycap || 8 + n * unit > 65535) { st_tmp_free(table, 262144 * 16); st_tmp_free(arr, 65536 * 16 + 16); st_tmp_free(idt, 262144 * 16); $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
     vm_mem_zero(pay, paylen);
     $var: int64 i <- 0;
@@ -538,7 +538,7 @@ $fn: st_dec_rank_pack(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems
     $if ((unit != 1 && unit != 2 && unit != 4) || bits < 1 || bits > 16 || mode > 1 || vm_u8(params + 3) != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $if (mode == 1 && bits != 4 && bits != 8 && bits != 16) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $if (n < 1 || n > (1 <&s bits) || plen != 8 + n * unit) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $if (raw != elems * unit || (elems * bits + 7) / 8 != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (raw != elems * unit || div_trunc(elems * bits + 7, 8) != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 i <- 0;
     $while (i < elems) {
         $var: int64 id <- st_bits_get(pay, i * bits, bits);
@@ -554,7 +554,7 @@ $fn: st_scan_rank_pack(ptr params, ptr pay, int64 elems, ptr pat, int64 patlen) 
     $var: int64 bits <- vm_u8(params + 1);
     $var: int64 n <- st_rd32(params, 4);
     $if (patlen % unit != 0 || patlen == 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 pn <- patlen / unit;
+    $var: int64 pn <- div_trunc(patlen, unit);
     $var: ptr ids <- st_tmp(pn * 8 + 8);
     $var: int64 k <- 0;
     $while (k < pn) {
@@ -593,7 +593,7 @@ $fn: st_umask(int64 unit) -> int64 { $if (unit >= 8) { $ret 0 - 1; } $ret (1 <&s
 $fn: st_enc_for_pack(ptr src, int64 raw, int64 unit, int64 sgn, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
     $if (unit != 1 && unit != 2 && unit != 4 && unit != 8) { $ret vm_fail(VM_E_CMP_UNSUPPORTED_DTYPE); }
     $if (raw % unit != 0 || raw == 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- raw / unit;
+    $var: int64 elems <- div_trunc(raw, unit);
     $var: int64 mn <- 0;
     $var: int64 mx <- 0;
     $var: int64 i <- 0;
@@ -613,7 +613,7 @@ $fn: st_enc_for_pack(ptr src, int64 raw, int64 unit, int64 sgn, ptr pbuf, ptr pa
     $var: int64 range <- wrapping_sub(mx, mn);
     $var: int64 bits <- vm_max(1, vm_bitlen(range));
     $if (unit < 8 && bits > unit * 8) { bits <- unit * 8; }
-    $var: int64 paylen <- (elems * bits + 7) / 8;
+    $var: int64 paylen <- div_trunc(elems * bits + 7, 8);
     $if (paylen > paycap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
     vm_mem_zero(pay, paylen);
     i <- 0;
@@ -634,7 +634,7 @@ $fn: st_dec_for_pack(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems,
     $var: int64 sgn <- vm_u8(params + 1);
     $var: int64 bits <- vm_u8(params + 2);
     $if ((unit != 1 && unit != 2 && unit != 4 && unit != 8) || sgn > 1 || bits < 1 || bits > 64 || vm_u8(params + 3) != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $if (raw != elems * unit || (elems * bits + 7) / 8 != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (raw != elems * unit || div_trunc(elems * bits + 7, 8) != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 base <- st_rd64(params, 4);
     $var: int64 i <- 0;
     $while (i < elems) {
@@ -649,7 +649,7 @@ $fn: st_unzigzag(int64 z) -> int64 { $ret vm_lsr(z, 1) ^ (0 - (z & 1)); }
 $fn: st_enc_delta_pack(ptr src, int64 raw, int64 unit, int64 sgn, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
     $if (unit != 1 && unit != 2 && unit != 4 && unit != 8) { $ret vm_fail(VM_E_CMP_UNSUPPORTED_DTYPE); }
     $if (raw % unit != 0 || raw < 2 * unit) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- raw / unit;
+    $var: int64 elems <- div_trunc(raw, unit);
     $var: int64 first <- st_rd_n(src, 0, unit);
     $var: int64 maxz <- 0;
     $var: int64 i <- 1;
@@ -661,7 +661,7 @@ $fn: st_enc_delta_pack(ptr src, int64 raw, int64 unit, int64 sgn, ptr pbuf, ptr 
         i <- i + 1;
     }
     $var: int64 bits <- vm_max(1, vm_bitlen(maxz));
-    $var: int64 paylen <- ((elems - 1) * bits + 7) / 8;
+    $var: int64 paylen <- div_trunc((elems - 1) * bits + 7, 8);
     $if (paylen > paycap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
     vm_mem_zero(pay, paylen);
     i <- 1;
@@ -682,7 +682,7 @@ $fn: st_dec_delta_pack(ptr params, int64 plen, ptr pay, int64 paylen, int64 elem
     $var: int64 unit <- vm_u8(params);
     $var: int64 bits <- vm_u8(params + 2);
     $if ((unit != 1 && unit != 2 && unit != 4 && unit != 8) || vm_u8(params + 1) > 1 || bits < 1 || bits > 64 || vm_u8(params + 3) != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $if (elems < 2 || raw != elems * unit || ((elems - 1) * bits + 7) / 8 != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (elems < 2 || raw != elems * unit || div_trunc((elems - 1) * bits + 7, 8) != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 prev <- st_rd64(params, 4) & st_umask(unit);
     st_wr_n(out, 0, unit, prev);
     $var: int64 i <- 1;
@@ -725,7 +725,7 @@ $fn: st_cmp_bytes(ptr a, ptr b, int64 n) -> int64 {
 $fn: st_enc_codebook(ptr src, int64 raw, int64 unit, ptr pbuf, int64 pcap, ptr pay, int64 paycap, ptr res) -> int64 {
     $if (unit < 1 || unit > 64) { $ret vm_fail(VM_E_CMP_UNSUPPORTED_DTYPE); }
     $if (raw % unit != 0 || raw == 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- raw / unit;
+    $var: int64 elems <- div_trunc(raw, unit);
     # entries as indexes of first occurrence, counted by comparison through a hash of the bytes
     $var: ptr tab <- st_tmp(262144 * 24);
     $var: ptr first <- st_tmp(65536 * 8 + 8);
@@ -755,7 +755,7 @@ $fn: st_enc_codebook(ptr src, int64 raw, int64 unit, ptr pbuf, int64 pcap, ptr p
     i <- 0;
     $while (i < n) { store_i64(ord + i * 8, i); i <- i + 1; }
     # insertion sort for small n, shell sort steps otherwise
-    $var: int64 gap <- n / 2;
+    $var: int64 gap <- div_trunc(n, 2);
     $while (gap > 0) {
         i <- gap;
         $while (i < n) {
@@ -774,11 +774,11 @@ $fn: st_enc_codebook(ptr src, int64 raw, int64 unit, ptr pbuf, int64 pcap, ptr p
             store_i64(ord + j * 8, t);
             i <- i + 1;
         }
-        gap <- gap / 2;
+        gap <- div_trunc(gap, 2);
     }
     $var: int64 bits <- vm_max(1, vm_bitlen(n - 1));
     $var: int64 plen <- 8 + n * unit;
-    $var: int64 paylen <- (elems * bits + 7) / 8;
+    $var: int64 paylen <- div_trunc(elems * bits + 7, 8);
     $if (plen > pcap || plen > 65535 || paylen > paycap) { st_tmp_free(tab, 262144 * 24); st_tmp_free(first, 65536 * 8 + 8); st_tmp_free(cnt, 65536 * 8 + 8); st_tmp_free(ord, n * 8 + 8); $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
     store_u8(pbuf, unit as uint8); store_u8(pbuf + 1, bits as uint8); store_u8(pbuf + 2, 0); store_u8(pbuf + 3, 0);
     st_wr32(pbuf, 4, n);
@@ -815,7 +815,7 @@ $fn: st_dec_codebook(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems,
     $var: int64 n <- st_rd32(params, 4);
     $if (unit < 1 || unit > 64 || bits < 1 || bits > 32 || vm_u8(params + 2) != 0 || vm_u8(params + 3) != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $if (n < 1 || n > 65536 || n > elems || plen != 8 + n * unit || n > (1 <&s bits)) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $if (raw != elems * unit || (elems * bits + 7) / 8 != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (raw != elems * unit || div_trunc(elems * bits + 7, 8) != paylen) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 i <- 0;
     $while (i < elems) {
         $var: int64 id <- st_bits_get(pay, i * bits, bits);
@@ -833,16 +833,16 @@ $fn: st_popcount_range(ptr bits, int64 from, int64 to) -> int64 {
     $var: int64 n <- 0;
     $var: int64 i <- from;
     $while (i < to) {
-        $if ((i & 7) == 0 && i + 8 <= to) { n <- n + vm_popcount(vm_u8(bits + i / 8)); i <- i + 8; }
-        $else { n <- n + ((vm_u8(bits + i / 8) >&s (i & 7)) & 1); i <- i + 1; }
+        $if ((i & 7) == 0 && i + 8 <= to) { n <- n + vm_popcount(vm_u8(bits + div_trunc(i, 8))); i <- i + 8; }
+        $else { n <- n + ((vm_u8(bits + div_trunc(i, 8)) >&s (i & 7)) & 1); i <- i + 1; }
     }
     $ret n;
 }
 $fn: st_enc_bitvector(ptr src, int64 elems, int64 stride, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
     $if (stride != 0 && stride % 64 != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 nbytes <- (elems + 7) / 8;
+    $var: int64 nbytes <- div_trunc(elems + 7, 8);
     $var: int64 ndir <- 0;
-    $if (stride > 0) { ndir <- (elems + stride - 1) / stride; }
+    $if (stride > 0) { ndir <- div_trunc(elems + stride - 1, stride); }
     $var: int64 paylen <- nbytes + ndir * 4;
     $if (paylen > paycap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
     vm_mem_copy(pay, src, nbytes);
@@ -862,9 +862,9 @@ $fn: st_dec_bitvector(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems
     $if (plen != 2) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 stride <- st_rd16(params, 0);
     $if (stride != 0 && stride % 64 != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 nbytes <- (elems + 7) / 8;
+    $var: int64 nbytes <- div_trunc(elems + 7, 8);
     $var: int64 ndir <- 0;
-    $if (stride > 0) { ndir <- (elems + stride - 1) / stride; }
+    $if (stride > 0) { ndir <- div_trunc(elems + stride - 1, stride); }
     $if (raw != nbytes || paylen != nbytes + ndir * 4) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $if ((elems & 7) != 0 && (vm_u8(pay + nbytes - 1) >&s (elems & 7)) != 0) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 run <- 0;
@@ -879,9 +879,9 @@ $fn: st_dec_bitvector(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems
 }
 $fn: st_bv_rank1(ptr pay, int64 elems, int64 stride, int64 i) -> int64 {
     $var: int64 pos <- vm_min(i, elems);
-    $var: int64 nbytes <- (elems + 7) / 8;
+    $var: int64 nbytes <- div_trunc(elems + 7, 8);
     $if (stride > 0) {
-        $var: int64 blk <- pos / stride;
+        $var: int64 blk <- div_trunc(pos, stride);
         $var: int64 base <- st_rd32(pay, nbytes + blk * 4);
         $if (blk * stride >= elems) { $ret base; }
         $ret base + st_popcount_range(pay, blk * stride, pos);
@@ -889,16 +889,16 @@ $fn: st_bv_rank1(ptr pay, int64 elems, int64 stride, int64 i) -> int64 {
     $ret st_popcount_range(pay, 0, pos);
 }
 $fn: st_bv_select1(ptr pay, int64 elems, int64 stride, int64 k) -> int64 {
-    $var: int64 nbytes <- (elems + 7) / 8;
+    $var: int64 nbytes <- div_trunc(elems + 7, 8);
     $var: int64 from <- 0;
     $var: int64 seen <- 0;
     $if (stride > 0) {
-        $var: int64 ndir <- (elems + stride - 1) / stride;
+        $var: int64 ndir <- div_trunc(elems + stride - 1, stride);
         $var: int64 lo <- 0;
         $var: int64 hi <- ndir - 1;
         $var: int64 best <- 0;
         $while (lo <= hi) {
-            $var: int64 mid <- (lo + hi) / 2;
+            $var: int64 mid <- div_trunc(lo + hi, 2);
             $if (st_rd32(pay, nbytes + mid * 4) <= k) { best <- mid; lo <- mid + 1; } $else { hi <- mid - 1; }
         }
         from <- best * stride;
@@ -906,7 +906,7 @@ $fn: st_bv_select1(ptr pay, int64 elems, int64 stride, int64 k) -> int64 {
     }
     $var: int64 i <- from;
     $while (i < elems) {
-        $if (((vm_u8(pay + i / 8) >&s (i & 7)) & 1) == 1) {
+        $if (((vm_u8(pay + div_trunc(i, 8)) >&s (i & 7)) & 1) == 1) {
             $if (seen == k) { $ret i; }
             seen <- seen + 1;
         }
@@ -916,7 +916,7 @@ $fn: st_bv_select1(ptr pay, int64 elems, int64 stride, int64 k) -> int64 {
 }
 $fn: st_bv_rank0(ptr pay, int64 elems, int64 stride, int64 i) -> int64 { $ret vm_min(i, elems) - st_bv_rank1(pay, elems, stride, i); }
 $fn: st_range_ok(int64 pos, int64 len, int64 n) -> bool { $ret pos >= 0 && len >= 0 && n >= 0 && pos <= n && len <= n - pos; }
-$fn: st_bv_get(ptr pay, int64 i) -> int64 { $ret (vm_u8(pay + i / 8) >&s (i & 7)) & 1; }
+$fn: st_bv_get(ptr pay, int64 i) -> int64 { $ret (vm_u8(pay + div_trunc(i, 8)) >&s (i & 7)) & 1; }
 
 # ---------------------------------------------------------------------------
 # sparse_bitmask: a presence mask, then the nonzero elements
@@ -928,8 +928,8 @@ $fn: st_unit_zero(ptr p, int64 unit) -> bool {
 }
 $fn: st_enc_sparse(ptr src, int64 raw, int64 unit, ptr pbuf, ptr pay, int64 paycap, ptr res) -> int64 {
     $if (unit < 1 || unit > 64 || raw % unit != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- raw / unit;
-    $var: int64 mb <- (elems + 7) / 8;
+    $var: int64 elems <- div_trunc(raw, unit);
+    $var: int64 mb <- div_trunc(elems + 7, 8);
     $var: int64 nz <- 0;
     $var: int64 i <- 0;
     $while (i < elems) { $if (!st_unit_zero(src + i * unit, unit)) { nz <- nz + 1; } i <- i + 1; }
@@ -940,7 +940,7 @@ $fn: st_enc_sparse(ptr src, int64 raw, int64 unit, ptr pbuf, ptr pay, int64 payc
     i <- 0;
     $while (i < elems) {
         $if (!st_unit_zero(src + i * unit, unit)) {
-            store_u8(pay + i / 8, (vm_u8(pay + i / 8) | (1 <&s (i & 7))) as uint8);
+            store_u8(pay + div_trunc(i, 8),(vm_u8(pay + div_trunc(i, 8)) | (1 <&s (i & 7))) as uint8);
             vm_mem_copy(pay + o, src + i * unit, unit); o <- o + unit;
         }
         i <- i + 1;
@@ -953,7 +953,7 @@ $fn: st_dec_sparse(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, i
     $if (plen != 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 unit <- vm_u8(params);
     $if (unit < 1 || unit > 64 || raw != elems * unit) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
-    $var: int64 mb <- (elems + 7) / 8;
+    $var: int64 mb <- div_trunc(elems + 7, 8);
     $if (paylen < mb) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 nz <- st_popcount_range(pay, 0, elems);
     $if (paylen != mb + nz * unit) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
@@ -961,7 +961,7 @@ $fn: st_dec_sparse(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, i
     $var: int64 i <- 0;
     vm_mem_zero(out, raw);
     $while (i < elems) {
-        $if (((vm_u8(pay + i / 8) >&s (i & 7)) & 1) == 1) { vm_mem_copy(out + i * unit, pay + o, unit); o <- o + unit; }
+        $if (((vm_u8(pay + div_trunc(i, 8)) >&s (i & 7)) & 1) == 1) { vm_mem_copy(out + i * unit, pay + o, unit); o <- o + unit; }
         i <- i + 1;
     }
     $ret 0;
@@ -972,7 +972,7 @@ $fn: st_dec_sparse(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, i
 # ---------------------------------------------------------------------------
 $fn: st_enc_shuffle(ptr src, int64 raw, int64 unit, ptr out) -> int64 {
     $if (unit < 2 || unit > 64) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- raw / unit;
+    $var: int64 elems <- div_trunc(raw, unit);
     $var: int64 k <- 0;
     $while (k < unit) {
         $var: int64 i <- 0;
@@ -986,7 +986,7 @@ $fn: st_dec_shuffle(ptr params, int64 plen, ptr pay, int64 paylen, int64 raw, pt
     $if (plen != 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 unit <- vm_u8(params);
     $if (unit < 2 || unit > 64 || paylen != raw) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- raw / unit;
+    $var: int64 elems <- div_trunc(raw, unit);
     $var: int64 k <- 0;
     $while (k < unit) {
         $var: int64 i <- 0;
@@ -998,7 +998,7 @@ $fn: st_dec_shuffle(ptr params, int64 plen, ptr pay, int64 paylen, int64 raw, pt
 }
 $fn: st_enc_xor_stride(ptr src, int64 raw, int64 unit, int64 stride, ptr out) -> int64 {
     $if (unit < 1 || unit > 64 || stride < 1 || raw % unit != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- raw / unit;
+    $var: int64 elems <- div_trunc(raw, unit);
     $var: int64 i <- 0;
     $while (i < elems) {
         $var: int64 b <- 0;
@@ -1017,7 +1017,7 @@ $fn: st_dec_xor_stride(ptr params, int64 plen, ptr pay, int64 paylen, int64 raw,
     $var: int64 unit <- vm_u8(params);
     $var: int64 stride <- st_rd16(params, 1);
     $if (unit < 1 || unit > 64 || stride < 1 || paylen != raw || raw % unit != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- raw / unit;
+    $var: int64 elems <- div_trunc(raw, unit);
     $var: int64 i <- 0;
     $while (i < elems) {
         $var: int64 b <- 0;
@@ -1052,7 +1052,7 @@ $fn: st_enc_rans(ptr src, int64 n, ptr pbuf, ptr pay, int64 paycap, ptr res) -> 
     $while (i < 256) {
         $var: int64 c <- load_i64(cnt + i * 8);
         $if (c > 0) {
-            $var: int64 f <- vm_max(1, c * 4096 / n);
+            $var: int64 f <- vm_max(1, div_trunc(c * 4096, n));
             store_i64(freq + i * 8, f);
             sum <- sum + f;
             syms <- syms + 1;
@@ -1075,7 +1075,7 @@ $fn: st_enc_rans(ptr src, int64 n, ptr pbuf, ptr pay, int64 paycap, ptr res) -> 
         $var: int64 f2 <- load_i64(freq + s * 8);
         $var: int64 xmax <- ((RANS_L >&s 12) <&s 8) * f2;
         $while (x >= xmax) { store_u8(tmp + o, (x & 255) as uint8); o <- o + 1; x <- x >&s 8; }
-        x <- ((x / f2) <&s 12) + (x % f2) + load_i64(start + s * 8);
+        x <- (div_trunc(x, f2) <&s 12) + (x % f2) + load_i64(start + s * 8);
     }
     store_u8(tmp + o, ((x >&s 24) & 255) as uint8); store_u8(tmp + o + 1, ((x >&s 16) & 255) as uint8); store_u8(tmp + o + 2, ((x >&s 8) & 255) as uint8); store_u8(tmp + o + 3, (x & 255) as uint8);
     o <- o + 4;
@@ -1192,7 +1192,7 @@ $fn: st_compress_with(int64 codec, ptr src, int64 n, int64 unit, int64 aux, ptr 
     $var: int64 paylen <- 0;
     $var: int64 r <- 0;
     $var: int64 elems <- n;
-    $if (unit > 1) { elems <- n / unit; }
+    $if (unit > 1) { elems <- div_trunc(n, unit); }
     $if (codec == CD_RAW) { vm_mem_copy(pay, src, n); paylen <- n; }
     $else $if (codec == CD_ZERO) {
         $if (!st_is_zero(src, n)) { r <- vm_fail(VM_E_CMP_BAD_PARAMS); }
@@ -1223,12 +1223,12 @@ $fn: st_compress_with(int64 codec, ptr src, int64 n, int64 unit, int64 aux, ptr 
 # the frame of a bit sequence (bitvector or balanced parentheses share the layout)
 $fn: st_compress_bits(int64 codec, ptr src, int64 nbits, int64 stride, ptr out, int64 cap, int64 flags) -> int64 {
     $var: ptr pbuf <- st_tmp(16);
-    $var: int64 paycap <- (nbits + 7) / 8 + (nbits / 64 + 2) * 4 + 64;
+    $var: int64 paycap <- div_trunc(nbits + 7, 8) + (div_trunc(nbits, 64) + 2) * 4 + 64;
     $var: ptr pay <- st_tmp(paycap);
     $var: ptr res <- st_tmp(64);
     $if (pbuf as int64 == 0 || pay as int64 == 0 || res as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
     $var: int64 r <- st_enc_bitvector(src, nbits, stride, pbuf, pay, paycap, res);
-    $if (r >= 0) { r <- st_frame_write(out, cap, codec, ST_DTYPE_BYTES, flags, (nbits + 7) / 8, nbits, pbuf, vm_rd(res, 0), pay, vm_rd(res, 8)); }
+    $if (r >= 0) { r <- st_frame_write(out, cap, codec, ST_DTYPE_BYTES, flags, div_trunc(nbits + 7, 8), nbits, pbuf, vm_rd(res, 0), pay, vm_rd(res, 8)); }
     st_tmp_free(pbuf, 16); st_tmp_free(pay, paycap); st_tmp_free(res, 64);
     $ret r;
 }
@@ -1266,7 +1266,7 @@ $fn: st_compress_auto(ptr src, int64 n, ptr out, int64 cap, int64 flags) -> int6
 # ---------------------------------------------------------------------------
 $fn: st_compress_soa(ptr src, int64 n, int64 w, ptr out, int64 cap, int64 flags) -> int64 {
     $if (w < 1 || w > 256 || n < 0 || n % w != 0 || n > ST_MAX_RAW) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 elems <- n / w;
+    $var: int64 elems <- div_trunc(n, w);
     $var: ptr plane <- st_tmp(elems + 16);
     $var: int64 fcap <- elems + 70000;
     $var: ptr fr <- st_tmp(fcap);
@@ -1291,7 +1291,7 @@ $fn: st_compress_soa(ptr src, int64 n, int64 w, ptr out, int64 cap, int64 flags)
 $fn: st_dec_soa(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out, int64 depth) -> int64 {
     $if (plen != 2 || depth >= 4) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 w <- st_rd16(params, 0);
-    $if (w < 1 || w > 256 || raw % w != 0 || elems != raw / w) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (w < 1 || w > 256 || raw % w != 0 || elems != div_trunc(raw, w)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: ptr plane <- st_tmp(elems + 16);
     $if (plane as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
     $var: int64 pos <- 0;
@@ -1359,7 +1359,7 @@ $fn: st_dec_chain(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, in
 # needs the provider of the full codec
 # ---------------------------------------------------------------------------
 $fn: st_enc_zstd(ptr src, int64 n, ptr pay, int64 cap) -> int64 {
-    $if (cap < 16 + n + (n / 131072 + 1) * 3) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
+    $if (cap < 16 + n + (div_trunc(n, 131072) + 1) * 3) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
     st_wr32(pay, 0, 0xFD2FB528);
     store_u8(pay + 4, 0xA0);
     st_wr32(pay, 5, n);
@@ -1774,7 +1774,7 @@ $fn: st_bv_select0(ptr pay, int64 elems, int64 stride, int64 k) -> int64 {
     $var: int64 hi <- elems;
     $if (st_bv_rank0(pay, elems, stride, elems) <= k) { $ret 0 - 1; }
     $while (lo < hi) {
-        $var: int64 mid <- (lo + hi) / 2;
+        $var: int64 mid <- div_trunc(lo + hi, 2);
         $if (st_bv_rank0(pay, elems, stride, mid + 1) > k) { hi <- mid; } $else { lo <- mid + 1; }
     }
     $ret lo;
@@ -1832,7 +1832,7 @@ $fn: st_louds_build(ptr degrees, int64 n, ptr bits) -> int64 {
     $var: int64 total <- 2;
     $var: int64 i <- 0;
     $while (i < n) { total <- total + vm_rd32(degrees, i * 4) + 1; i <- i + 1; }
-    vm_mem_zero(bits, (total + 7) / 8 + 1);
+    vm_mem_zero(bits, div_trunc(total + 7, 8) + 1);
     st_bits_put(bits, 0, 1, 1); pos <- 2;
     i <- 0;
     $while (i < n) {
@@ -1870,7 +1870,7 @@ $fn: st_compress_csr(ptr src, int64 n, ptr out, int64 cap, int64 flags) -> int64
     $var: int64 nn <- st_rd32(src, 0);
     $var: int64 m <- st_rd32(src, 4);
     $if (nn > 16000000 || m > 64000000 || 8 + 4 * (nn + 1) + 4 * m != n) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 ndir <- (nn + 63) / 64;
+    $var: int64 ndir <- div_trunc(nn + 63, 64);
     $var: int64 paycap <- ndir * 4 + n * 2 + 64;
     $var: ptr pay <- st_tmp(paycap);
     $var: ptr nx <- st_tmp(16);
@@ -1879,7 +1879,7 @@ $fn: st_compress_csr(ptr src, int64 n, ptr out, int64 cap, int64 flags) -> int64
     $var: int64 v <- 0;
     $if (st_rd32(src, 8) != 0) { r <- vm_fail(VM_E_CMP_BAD_PARAMS); }
     $while (v < nn && r == 0) {
-        $if (v % 64 == 0) { st_wr32(pay, (v / 64) * 4, pos - ndir * 4); }
+        $if (v % 64 == 0) { st_wr32(pay, div_trunc(v, 64) * 4, pos - ndir * 4); }
         $var: int64 a <- st_rd32(src, 8 + v * 4);
         $var: int64 b <- st_rd32(src, 8 + (v + 1) * 4);
         $if (b < a || b > m) { r <- vm_fail(VM_E_CMP_BAD_PARAMS); }
@@ -1913,7 +1913,7 @@ $fn: st_dec_csr(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int6
     $var: int64 nn <- st_rd32(params, 0);
     $var: int64 m <- st_rd32(params, 4);
     $if (nn != elems || nn > 16000000 || m > 64000000 || 8 + 4 * (nn + 1) + 4 * m != raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
-    $var: int64 ndir <- (nn + 63) / 64;
+    $var: int64 ndir <- div_trunc(nn + 63, 64);
     $if (!st_range_ok(0, ndir * 4, paylen)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: ptr nx <- st_tmp(16);
     $var: int64 pos <- ndir * 4;
@@ -1922,7 +1922,7 @@ $fn: st_dec_csr(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int6
     st_wr32(out, 0, nn); st_wr32(out, 4, m); st_wr32(out, 8, 0);
     $var: int64 v <- 0;
     $while (v < nn && r == 0) {
-        $if (v % 64 == 0 && st_rd32(pay, (v / 64) * 4) != pos - ndir * 4) { r <- vm_fail(VM_E_CMP_BAD_FRAME); }
+        $if (v % 64 == 0 && st_rd32(pay, div_trunc(v, 64) * 4) != pos - ndir * 4) { r <- vm_fail(VM_E_CMP_BAD_FRAME); }
         $var: int64 deg <- st_uleb_get(pay, pos, paylen, nx);
         $if (deg < 0 || deg > m - total) { r <- vm_fail(VM_E_CMP_BAD_FRAME); }
         $else {
@@ -1955,10 +1955,10 @@ $fn: st_dec_csr(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int6
 $fn: st_csr_neighbors(ptr params, ptr pay, int64 paylen, int64 node, ptr cols) -> int64 {
     $var: int64 nn <- st_rd32(params, 0);
     $if (node < 0 || node >= nn) { $ret vm_fail(VM_E_INDEX_BOUNDS); }
-    $var: int64 ndir <- (nn + 63) / 64;
+    $var: int64 ndir <- div_trunc(nn + 63, 64);
     $var: ptr nx <- st_tmp(16);
-    $var: int64 pos <- ndir * 4 + st_rd32(pay, (node / 64) * 4);
-    $var: int64 v <- (node / 64) * 64;
+    $var: int64 pos <- ndir * 4 + st_rd32(pay, div_trunc(node, 64) * 4);
+    $var: int64 v <- div_trunc(node, 64) * 64;
     $var: int64 deg <- 0;
     $var: int64 res <- 0;
     $loop {
@@ -2011,7 +2011,7 @@ $fn: st_decode_extra(int64 codec, ptr params, int64 plen, ptr pay, int64 paylen,
 # wavelet matrix over bytes: eight levels of bit vectors (with the rank directory of the bit vector codec) and the count of zeros of each level
 # payload: for each level the vector (bytes + directory), then eight u32 zero counts
 # ---------------------------------------------------------------------------
-$fn: st_wm_level_len(int64 n) -> int64 { $ret (n + 7) / 8 + ((n + 63) / 64) * 4; }
+$fn: st_wm_level_len(int64 n) -> int64 { $ret div_trunc(n + 7, 8) + div_trunc(n + 63, 64) * 4; }
 $fn: st_compress_wavelet(ptr src, int64 n, ptr out, int64 cap, int64 flags, int64 codec) -> int64 {
     $if (n < 1 || n > ST_MAX_RAW) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 ll <- st_wm_level_len(n);
@@ -2019,7 +2019,7 @@ $fn: st_compress_wavelet(ptr src, int64 n, ptr out, int64 cap, int64 flags, int6
     $var: ptr pay <- st_tmp(paylen + 16);
     $var: ptr cur <- st_tmp(n + 16);
     $var: ptr nxt <- st_tmp(n + 16);
-    $var: ptr bits <- st_tmp(n / 8 + 16);
+    $var: ptr bits <- st_tmp(div_trunc(n, 8) + 16);
     $var: ptr pb <- st_tmp(16);
     $var: ptr res <- st_tmp(64);
     $if (pay as int64 == 0 || cur as int64 == 0 || nxt as int64 == 0 || bits as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
@@ -2027,7 +2027,7 @@ $fn: st_compress_wavelet(ptr src, int64 n, ptr out, int64 cap, int64 flags, int6
     $var: int64 lv <- 0;
     $var: int64 r <- 0;
     $while (lv < 8 && r >= 0) {
-        vm_mem_zero(bits, n / 8 + 8);
+        vm_mem_zero(bits, div_trunc(n, 8) + 8);
         $var: int64 i <- 0;
         $var: int64 zeros <- 0;
         $while (i < n) {
@@ -2048,7 +2048,7 @@ $fn: st_compress_wavelet(ptr src, int64 n, ptr out, int64 cap, int64 flags, int6
         lv <- lv + 1;
     }
     $if (r >= 0) { r <- st_frame_write(out, cap, codec, ST_DTYPE_BYTES, flags, n, n, pb, 0, pay, paylen); }
-    st_tmp_free(pay, paylen + 16); st_tmp_free(cur, n + 16); st_tmp_free(nxt, n + 16); st_tmp_free(bits, n / 8 + 16); st_tmp_free(pb, 16); st_tmp_free(res, 64);
+    st_tmp_free(pay, paylen + 16); st_tmp_free(cur, n + 16); st_tmp_free(nxt, n + 16); st_tmp_free(bits, div_trunc(n, 8) + 16); st_tmp_free(pb, 16); st_tmp_free(res, 64);
     $ret r;
 }
 $fn: st_wm_access(ptr pay, int64 n, int64 i) -> int64 {
@@ -2082,18 +2082,18 @@ $fn: st_wm_rank(ptr pay, int64 n, int64 c, int64 i) -> int64 {
 $fn: st_wm_check(ptr pay, int64 paylen, int64 n) -> int64 {
     $var: int64 ll <- st_wm_level_len(n);
     $if (paylen != ll * 8 + 32) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
-    $var: ptr tmp <- st_tmp(n / 8 + 16);
+    $var: ptr tmp <- st_tmp(div_trunc(n, 8) + 16);
     $var: ptr pb <- st_tmp(16);
     $if (tmp as int64 == 0 || pb as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
     st_wr16(pb, 0, 64);
     $var: int64 lv <- 0;
     $var: int64 r <- 0;
     $while (lv < 8 && r >= 0) {
-        r <- st_dec_bitvector(pb, 2, pay + lv * ll, ll, n, (n + 7) / 8, tmp);
+        r <- st_dec_bitvector(pb, 2, pay + lv * ll, ll, n, div_trunc(n + 7, 8), tmp);
         $if (r >= 0 && st_rd32(pay, ll * 8 + lv * 4) != n - st_bv_rank1(pay + lv * ll, n, 64, n)) { r <- vm_fail(VM_E_CMP_BAD_FRAME); }
         lv <- lv + 1;
     }
-    st_tmp_free(tmp, n / 8 + 16); st_tmp_free(pb, 16);
+    st_tmp_free(tmp, div_trunc(n, 8) + 16); st_tmp_free(pb, 16);
     $ret r;
 }
 $fn: st_dec_wavelet(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64 raw, ptr out) -> int64 {
@@ -2140,7 +2140,7 @@ $fn: st_suffix_array(ptr text, int64 n, ptr sa) -> int64 {
     $while (i < n) { vm_wr32(rk, i * 4, vm_u8(text + i)); vm_wr32(sa, i * 4, i); i <- i + 1; }
     $var: int64 k <- 1;
     $loop {
-        $var: int64 start <- n / 2 - 1;
+        $var: int64 start <- div_trunc(n, 2) - 1;
         $while (start >= 0) { st_sa_sift(sa, rk, n, k, start, n); start <- start - 1; }
         $var: int64 end <- n - 1;
         $while (end > 0) {
@@ -2172,7 +2172,7 @@ $fn: st_compress_fm(ptr src, int64 n, ptr out, int64 cap, int64 flags) -> int64 
     $var: int64 r <- st_suffix_array(src, n, sa);
     $var: int64 wl <- st_wm_level_len(n) * 8 + 32;
     $var: int64 rows <- n + 1;
-    $var: int64 nsamp <- (rows + 15) / 16;
+    $var: int64 nsamp <- div_trunc(rows + 15, 16);
     $var: int64 paylen <- 4 + 1024 + wl + nsamp * 4;
     $var: ptr pay <- st_tmp(paylen + 16);
     $if (r >= 0) {
@@ -2183,7 +2183,7 @@ $fn: st_compress_fm(ptr src, int64 n, ptr out, int64 cap, int64 flags) -> int64 
         $while (row < rows) {
             $var: int64 sv <- n;
             $if (row > 0) { sv <- vm_rd32(sa, (row - 1) * 4); }
-            $if (row % 16 == 0) { vm_wr32(pay, 4 + 1024 + wl + (row / 16) * 4, sv); }
+            $if (row % 16 == 0) { vm_wr32(pay, 4 + 1024 + wl + div_trunc(row, 16) * 4, sv); }
             $if (sv == 0) { primary <- row; }
             $else {
                 $var: int64 pc <- n - 1;
@@ -2265,7 +2265,7 @@ $fn: st_fm_locate(ptr pay, int64 n, ptr pat, int64 plen, ptr outp, int64 max) ->
         $var: int64 steps <- 0;
         $while (cur % 16 != 0 && cur != st_rd32(pay, 0) && steps <= n) { cur <- st_fm_lf(pay, n, cur); steps <- steps + 1; }
         $if (cur == st_rd32(pay, 0) && cur % 16 != 0) { vm_wr32(outp, w * 4, steps); }
-        $else { vm_wr32(outp, w * 4, st_rd32(pay, 4 + 1024 + wl + (cur / 16) * 4) + steps); }
+        $else { vm_wr32(outp, w * 4, st_rd32(pay, 4 + 1024 + wl + div_trunc(cur, 16) * 4) + steps); }
         w <- w + 1;
         row <- row + 1;
     }
@@ -2275,7 +2275,7 @@ $fn: st_dec_fm(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, int64
     $if (plen != 0 || elems != raw || raw < 2) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 wl <- st_wm_level_len(raw) * 8 + 32;
     $var: int64 rows <- raw + 1;
-    $var: int64 nsamp <- (rows + 15) / 16;
+    $var: int64 nsamp <- div_trunc(rows + 15, 16);
     $if (paylen != 4 + 1024 + wl + nsamp * 4) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 primary <- st_rd32(pay, 0);
     $if (primary < 1 || primary > raw) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
@@ -2371,7 +2371,7 @@ $fn: st_ac_new() -> ptr {
 $fn: st_ac_predict(ptr m, int64 c0, int64 c1, int64 c2, ptr st) -> int64 {
     $var: int64 i1 <- (c1 <&s 8) | c0;
     $var: int64 i2 <- (vm_hash_mix(c2 * 256 + c1, c0) & 262143);
-    $var: int64 p1 <- vm_rd16(m, (AC_O1 + i1 * 2) / 1 - 0);
+    $var: int64 p1 <- vm_rd16(m, AC_O1 + i1 * 2);
     $var: int64 p2 <- vm_rd16(m, 131072 + i2 * 2);
     $var: int64 s1 <- st_stretch(p1);
     $var: int64 s2 <- st_stretch(p2);
@@ -2581,7 +2581,7 @@ $fn: st_scan_frame(ptr f, int64 n, ptr pat, int64 plen) -> int64 {
 # counts in chunks of start positions (the last chunk may be short); a match that starts in a chunk is counted there even when it ends in the next one; the sum is the aggregate
 $fn: st_scan_chunks(ptr src, int64 n, ptr pat, int64 plen, int64 chunk, ptr counts) -> int64 {
     $if (chunk < 1 || plen < 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 nch <- (n + chunk - 1) / chunk;
+    $var: int64 nch <- div_trunc(n + chunk - 1, chunk);
     $var: int64 total <- 0;
     $var: int64 c <- 0;
     $while (c < nch) {
@@ -2624,7 +2624,7 @@ $fn: st_cand(ptr src, int64 n, int64 codec, int64 unit, int64 aux, ptr tmp, int6
     $if (codec == CD_REPAIR) { $ret st_compress_repair(src, n, tmp, tc, flags); }
     $if (codec == CD_VLZ) { $ret st_compress_with_vlz(src, n, tmp, tc, flags); }
     $if (codec == CD_BITVECTOR) { $ret st_compress_bits(CD_BITVECTOR, src, n * 8, 64, tmp, tc, flags); }
-    $if (codec == CD_QUANT_BLOCK) { $ret st_compress_qblock(src, 1, n / 4, 1, 5, 0, tmp, tc, flags); }
+    $if (codec == CD_QUANT_BLOCK) { $ret st_compress_qblock(src, 1, div_trunc(n, 4), 1, 5, 0, tmp, tc, flags); }
     $if (codec == CD_MICRO_FLOAT) { $ret st_compress_micro(src, n, 3, tmp, tc, flags); }
     $ret st_compress_with(codec, src, n, unit, aux, tmp, tc, flags);
 }
@@ -2683,7 +2683,7 @@ $fn: st_select(ptr src, int64 n, int64 dtype, int64 unit, int64 signed, int64 go
     $if (goal == GOAL_SCAN) { chosen <- vm_rd(res, 16); pick <- bests; }
     $if (goal == GOAL_BALANCED) {
         # scan capable forms win unless a form that cannot scan is smaller by more than a quarter
-        $if (vm_rd(res, 16) * 3 <= vm_rd(res, 0) * 4 + 0 || vm_rd(res, 16) <= vm_rd(res, 0) + vm_rd(res, 0) / 4) { chosen <- vm_rd(res, 16); pick <- bests; }
+        $if (vm_rd(res, 16) * 3 <= vm_rd(res, 0) * 4 + 0 || vm_rd(res, 16) <= vm_rd(res, 0) + div_trunc(vm_rd(res, 0), 4)) { chosen <- vm_rd(res, 16); pick <- bests; }
     }
     $var: int64 accepted <- chosen;
     $if (chosen > n - (n >&s 4)) { accepted <- raw_len; pick <- st_tmp(tc); }
@@ -2715,7 +2715,7 @@ $const: int64 SK_GRAPH <- 6;
 $const: int64 SK_WEIGHT <- 7;
 $fn: st_img_write(ptr src, int64 n, int64 kind, int64 seg_bytes, int64 dtype, int64 unit, int64 signed, int64 goal, ptr out, int64 cap) -> int64 {
     $if (seg_bytes < 4096 || seg_bytes > 2097152 || (seg_bytes & (seg_bytes - 1)) != 0 || kind < 1 || kind > 7 || unit < 1 || n < 0 || n % unit != 0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 segs <- (n + seg_bytes - 1) / seg_bytes;
+    $var: int64 segs <- div_trunc(n + seg_bytes - 1, seg_bytes);
     $if (segs == 0) { segs <- 1; }
     $var: int64 dir_off <- 64;
     $var: int64 dir_len <- segs * 24 + 4;
@@ -2735,7 +2735,7 @@ $fn: st_img_write(ptr src, int64 n, int64 kind, int64 seg_bytes, int64 dtype, in
             st_wr64(de, 0, pos); st_wr32(de, 8, fl); st_wr32(de, 12, len); st_wr64(de, 16, first);
             $var: int64 npos <- st_align64(pos + fl);
             $if (npos > cap) { r <- vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
-            $else { vm_mem_zero(out + pos + fl, npos - pos - fl); pos <- npos; first <- first + len / unit; }
+            $else { vm_mem_zero(out + pos + fl, npos - pos - fl); pos <- npos; first <- first + div_trunc(len, unit); }
         }
         s <- s + 1;
     }
@@ -2777,7 +2777,7 @@ $fn: st_img_open(ptr img, int64 n, ptr view) -> int64 {
             $var: int64 pr <- st_frame_parse(img + fo, fl, hdr);
             $if (pr < 0) { r <- pr; } $else $if (vm_rd(hdr, FH_RAW) != rl) { r <- vm_fail(VM_E_CMP_BAD_FRAME); }
         }
-        sum <- sum + rl; first <- first + rl / unit;
+        sum <- sum + rl; first <- first + div_trunc(rl, unit);
         s <- s + 1;
     }
     st_tmp_free(hdr, FH_SIZE);
@@ -2802,7 +2802,7 @@ $fn: st_img_decode_slice(ptr view, int64 start, int64 len, ptr dst, int64 dst_ca
     $var: int64 r <- 0;
     $while (done < len && r == 0) {
         $var: int64 at <- start + done;
-        $var: int64 s <- at / sb;
+        $var: int64 s <- div_trunc(at, sb);
         $var: int64 d <- st_img_seg_decode(view, s, seg, sb);
         $if (d < 0) { r <- d; }
         $else {
@@ -2827,7 +2827,7 @@ $fn: st_img_find(ptr view, ptr pat, int64 plen, int64 from, ptr out, int64 cap, 
     $if (buf as int64 == 0) { $ret vm_fail(VM_E_CMP_QUOTA); }
     $var: int64 count <- 0;
     $var: int64 w <- 0;
-    $var: int64 s <- from / sb;
+    $var: int64 s <- div_trunc(from, sb);
     $var: int64 r <- 0;
     $while (s < segs && r == 0) {
         $var: int64 lo <- s * sb;
@@ -2886,7 +2886,7 @@ $fn: st_lanes_get(ptr f, int64 n, int64 i, int64 lane_unit) -> int64 {
     $var: ptr params <- vm_p(vm_rd(hdr, FH_PARAMS));
     $var: ptr pay <- vm_p(vm_rd(hdr, FH_PAYLOAD));
     st_tmp_free(hdr, FH_SIZE);
-    $if (i < 0 || i >= raw / lane_unit) { $ret vm_fail(VM_E_CMP_BAD_WINDOW); }
+    $if (i < 0 || i >= div_trunc(raw, lane_unit)) { $ret vm_fail(VM_E_CMP_BAD_WINDOW); }
     $if (codec == CD_FOR_PACK) {
         $var: int64 unit <- vm_u8(params);
         $var: int64 bits <- vm_u8(params + 2);
@@ -2914,7 +2914,7 @@ $fn: st_lanes_scan(ptr f, int64 n, int64 lane_unit, int64 mode, int64 lo, int64 
     $if (mode == 2) { acc <- 0x7FFFFFFFFFFFFFFF; }
     $if (mode == 3) { acc <- 0 - 0x7FFFFFFFFFFFFFFF; }
     $var: int64 i <- 0;
-    $while (i < raw / lane_unit) {
+    $while (i < div_trunc(raw, lane_unit)) {
         $var: int64 v <- st_lanes_get(f, n, i, lane_unit);
         $if (v < 0 && v > 0 - 9000 && vm_last_error() >= 8300) { $ret v; }
         $if (mode == 0 && v == lo) { acc <- acc + 1; }
@@ -3023,10 +3023,10 @@ $fn: st_q_code_sym(float32 x, float32 sd, int64 qmax) -> int64 {
     $ret q;
 }
 # flags: bit 0 asymmetric, bit 1 planar (codes one per byte after all the scales)
-$fn: st_qb_record_size(int64 bits, int64 g, int64 asym) -> int64 { $var: int64 h <- 2; $if (asym != 0) { h <- 4; } $ret h + (g * bits + 7) / 8; }
+$fn: st_qb_record_size(int64 bits, int64 g, int64 asym) -> int64 { $var: int64 h <- 2; $if (asym != 0) { h <- 4; } $ret h + div_trunc(g * bits + 7, 8); }
 $fn: st_qb_len(int64 rows, int64 cols, int64 tier, int64 gl, int64 flags) -> int64 {
     $var: int64 g <- 1 <&s gl;
-    $var: int64 gpr <- (cols + g - 1) / g;
+    $var: int64 gpr <- div_trunc(cols + g - 1, g);
     $var: int64 bits <- st_tier_bits(tier);
     $var: int64 asym <- flags & 1;
     $if ((flags & 2) != 0) { $var: int64 sc <- 2; $if (asym != 0) { sc <- 4; } $ret rows * gpr * (sc + g); }
@@ -3038,7 +3038,7 @@ $fn: st_qb_encode(ptr src, int64 rows, int64 cols, int64 tier, int64 gl, int64 f
     $var: int64 qmax <- st_tier_qmax(tier);
     $if (bits == 0 || gl < 2 || gl > 8) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 g <- 1 <&s gl;
-    $var: int64 gpr <- (cols + g - 1) / g;
+    $var: int64 gpr <- div_trunc(cols + g - 1, g);
     $var: int64 asym <- flags & 1;
     $var: int64 planar <- (flags >&s 1) & 1;
     $var: int64 rsz <- st_qb_record_size(bits, g, asym);
@@ -3172,10 +3172,10 @@ $fn: st_qb_scale_sym(ptr gbuf, int64 g, int64 qmax, int64 skip) -> int64 {
 $fn: st_qb_value(ptr pay, int64 rows, int64 cols, int64 tier, int64 gl, int64 flags, int64 row, int64 col) -> int64 {
     $var: int64 bits <- st_tier_bits(tier);
     $var: int64 g <- 1 <&s gl;
-    $var: int64 gpr <- (cols + g - 1) / g;
+    $var: int64 gpr <- div_trunc(cols + g - 1, g);
     $var: int64 asym <- flags & 1;
     $var: int64 planar <- (flags >&s 1) & 1;
-    $var: int64 k <- col / g;
+    $var: int64 k <- div_trunc(col, g);
     $var: int64 i <- col % g;
     $var: int64 sc_bytes <- 2;
     $if (asym != 0) { sc_bytes <- 4; }
@@ -3194,14 +3194,14 @@ $fn: st_qb_decode(ptr pay, int64 plen, int64 rows, int64 cols, int64 tier, int64
     $if (plen != st_qb_len(rows, cols, tier, gl, flags)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 bits <- st_tier_bits(tier);
     $var: int64 g <- 1 <&s gl;
-    $var: int64 gpr <- (cols + g - 1) / g;
+    $var: int64 gpr <- div_trunc(cols + g - 1, g);
     $var: int64 asym <- flags & 1;
     $var: int64 planar <- (flags >&s 1) & 1;
     $var: int64 row <- 0;
     $while (row < rows) {
         $var: int64 c <- 0;
         $while (c < cols) {
-            $var: int64 k <- c / g;
+            $var: int64 k <- div_trunc(c, g);
             $var: int64 i <- c % g;
             $var: int64 sc_bytes <- 2;
             $if (asym != 0) { sc_bytes <- 4; }
@@ -3250,7 +3250,7 @@ $fn: st_dec_qblock(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, i
 $fn: st_compress_qoutlier(ptr src, int64 rows, int64 cols, int64 tier, int64 gl, int64 flags, int64 mode, int64 k, float32 threshold, ptr out, int64 cap, int64 fflags) -> int64 {
     $if (rows < 1 || cols < 1 || rows * cols > 16777216 || (mode != 1 && mode != 2) || (mode == 1 && (k < 1 || k > 4))) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 g <- 1 <&s gl;
-    $var: int64 gpr <- (cols + g - 1) / g;
+    $var: int64 gpr <- div_trunc(cols + g - 1, g);
     $var: int64 plen <- st_qb_len(rows, cols, tier, gl, flags);
     $var: int64 extra <- rows * gpr * k * 3;
     $var: ptr work <- st_tmp(rows * cols * 4 + 64);
@@ -3310,7 +3310,7 @@ $fn: st_dec_qoutlier(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems,
     $var: int64 cols <- st_rd32(params, 20);
     $if ((mode != 1 && mode != 2) || tier < 1 || tier > 6 || gl < 2 || gl > 8 || (flags & 252) != 0 || rows < 1 || cols < 1 || rows * cols != elems || raw != elems * 4) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 g <- 1 <&s gl;
-    $var: int64 gpr <- (cols + g - 1) / g;
+    $var: int64 gpr <- div_trunc(cols + g - 1, g);
     $var: int64 inner <- st_qb_len(rows, cols, tier, gl, flags);
     $var: int64 side <- 0;
     $if (mode == 1) { $if (k < 1 || k > 4) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); } side <- rows * gpr * k * 3; }
@@ -3321,7 +3321,7 @@ $fn: st_dec_qoutlier(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems,
     $if (mode == 1) {
         $var: int64 grp <- 0;
         $while (grp < rows * gpr) {
-            $var: int64 row <- grp / gpr;
+            $var: int64 row <- div_trunc(grp, gpr);
             $var: int64 kk <- grp % gpr;
             $var: int64 cnt <- vm_min(g, cols - kk * g);
             $var: int64 prev <- 0 - 1;
@@ -3356,7 +3356,7 @@ $fn: st_compress_qcodebook(ptr src, int64 rows, int64 cols, int64 bits, int64 gl
     $if (rows < 1 || cols < 1 || rows * cols > 16777216 || bits < 2 || bits > 8 || gl < 2 || gl > 8) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 nt <- 1 <&s bits;
     $var: int64 g <- 1 <&s gl;
-    $var: int64 gpr <- (cols + g - 1) / g;
+    $var: int64 gpr <- div_trunc(cols + g - 1, g);
     $var: int64 tmaxbits <- 0;
     $var: float32 tmax <- 0.0;
     $var: int64 i <- 0;
@@ -3367,7 +3367,7 @@ $fn: st_compress_qcodebook(ptr src, int64 rows, int64 cols, int64 bits, int64 gl
         i <- i + 1;
     }
     $if (tmax == 0.0) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 rsz <- 2 + (g * bits + 7) / 8;
+    $var: int64 rsz <- 2 + div_trunc(g * bits + 7, 8);
     $var: int64 plen <- rows * gpr * rsz;
     $var: ptr pay <- st_tmp(plen + 64);
     $var: ptr pb <- st_tmp(12 + nt * 2 + 16);
@@ -3375,7 +3375,7 @@ $fn: st_compress_qcodebook(ptr src, int64 rows, int64 cols, int64 bits, int64 gl
     vm_mem_zero(pay, plen);
     $var: int64 grp <- 0;
     $while (grp < rows * gpr) {
-        $var: int64 row <- grp / gpr;
+        $var: int64 row <- div_trunc(grp, gpr);
         $var: int64 kk <- grp % gpr;
         $var: int64 cnt <- vm_min(g, cols - kk * g);
         $var: float32 am <- 0.0;
@@ -3419,12 +3419,12 @@ $fn: st_dec_qcodebook(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems
     $var: int64 nt <- 1 <&s bits;
     $if (plen != 12 + nt * 2) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 g <- 1 <&s gl;
-    $var: int64 gpr <- (cols + g - 1) / g;
-    $var: int64 rsz <- 2 + (g * bits + 7) / 8;
+    $var: int64 gpr <- div_trunc(cols + g - 1, g);
+    $var: int64 rsz <- 2 + div_trunc(g * bits + 7, 8);
     $if (paylen != rows * gpr * rsz) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 grp <- 0;
     $while (grp < rows * gpr) {
-        $var: int64 row <- grp / gpr;
+        $var: int64 row <- div_trunc(grp, gpr);
         $var: int64 kk <- grp % gpr;
         $var: int64 cnt <- vm_min(g, cols - kk * g);
         $var: ptr rec <- pay + grp * rsz;
@@ -3490,9 +3490,9 @@ $fn: st_mf_decode(int64 c, int64 fmt) -> int64 {
 }
 $fn: st_compress_micro(ptr src, int64 n, int64 fmt, ptr out, int64 cap, int64 flags) -> int64 {
     $if (n < 4 || n % 4 != 0 || fmt < 1 || fmt > 3) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 cnt <- n / 4;
+    $var: int64 cnt <- div_trunc(n, 4);
     $var: int64 w <- st_mf_eb(fmt) + st_mf_mb(fmt) + 1;
-    $var: int64 plen <- (cnt * w + 7) / 8;
+    $var: int64 plen <- div_trunc(cnt * w + 7, 8);
     $var: ptr pay <- st_tmp(plen + 16);
     $var: ptr pb <- st_tmp(16);
     $var: int64 r <- 0;
@@ -3512,7 +3512,7 @@ $fn: st_dec_micro(ptr params, int64 plen, ptr pay, int64 paylen, int64 elems, in
     $if (plen != 1 || vm_u8(params) < 1 || vm_u8(params) > 3 || raw != elems * 4) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 fmt <- vm_u8(params);
     $var: int64 w <- st_mf_eb(fmt) + st_mf_mb(fmt) + 1;
-    $if (paylen != (elems * w + 7) / 8) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+    $if (paylen != div_trunc(elems * w + 7, 8)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
     $var: int64 i <- 0;
     $while (i < elems) { vm_wr32(out, i * 4, st_mf_decode(st_bits_get(pay, i * w, w), fmt)); i <- i + 1; }
     $ret 0;
@@ -3526,7 +3526,7 @@ $fn: st_kv_plan(int64 total, int64 sink, int64 residual, int64 group, ptr out) -
     $if (total < 0 || sink < 0 || residual < 0 || group < 1) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 avail <- total - sink - residual;
     $var: int64 n <- 0;
-    $if (avail >= group) { n <- (avail / group) * group; }
+    $if (avail >= group) { n <- div_trunc(avail, group) * group; }
     vm_wr(out, 0, sink); vm_wr(out, 8, sink + n);
     $ret n;
 }
@@ -3609,8 +3609,8 @@ $fn: st_wimg_write(ptr model_id, int64 hash_alg, int64 quant_tier, int64 wflags,
         $while (k < rk) { st_wr32(out, pos, vm_rd(d, 32 + k * 8)); pos <- pos + 4; k <- k + 1; }
         store_u8(out + pos, vm_rd(d, 64) as uint8); st_wr16(out, pos + 1, vm_rd(d, 72)); store_u8(out + pos + 3, vm_rd(d, 80) as uint8); store_u8(out + pos + 4, vm_rd(d, 88) as uint8);
         pos <- pos + 5;
-        $var: int64 first <- off / seg_bytes;
-        $var: int64 last <- (off + st_wimg_padded(vm_rd(d, 104)) + seg_bytes - 1) / seg_bytes;
+        $var: int64 first <- div_trunc(off, seg_bytes);
+        $var: int64 last <- div_trunc(off + st_wimg_padded(vm_rd(d, 104)) + seg_bytes - 1, seg_bytes);
         st_wr32(out, pos, first); st_wr32(out, pos + 4, last - first); st_wr64(out, pos + 8, vm_rd(d, 104)); st_wr16(out, pos + 16, vm_rd(d, 96)); st_wr16(out, pos + 18, 0);
         st_wr64(out, pos + 20, off);
         pos <- pos + 28;
@@ -3655,7 +3655,7 @@ $fn: st_wimg_open_inner(ptr img, int64 n, ptr view) -> int64 {
         $var: int64 raw <- st_rd64(img, after + 8);
         $var: int64 off <- st_rd64(img, after + 20);
         $if (off != expect_off || raw < 0 || off + raw > vm_rd(view, 24)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
-        $if (st_rd32(img, after) != off / sb || st_rd32(img, after + 4) != (off + st_wimg_padded(raw) + sb - 1) / sb - off / sb) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
+        $if (st_rd32(img, after) != div_trunc(off, sb) || st_rd32(img, after + 4) != div_trunc(off + st_wimg_padded(raw) + sb - 1, sb) - div_trunc(off, sb)) { $ret vm_fail(VM_E_CMP_BAD_FRAME); }
         expect_off <- expect_off + st_wimg_padded(raw);
         pos <- after + 28;
         t <- t + 1;
@@ -3740,7 +3740,7 @@ $fn: st_nb_model_id(ptr out) -> void {
 }
 $fn: st_nb_encode(ptr src, int64 n, int64 block_len, int64 snap, int64 lanes, int64 order, ptr out, int64 cap) -> int64 {
     $if (n < 1 || block_len < 16 || block_len > 65536 || snap < 1 || snap > 12 || lanes < 1 || lanes > 16 || order < 0 || order > 2) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
-    $var: int64 nb <- (n + block_len - 1) / block_len;
+    $var: int64 nb <- div_trunc(n + block_len - 1, block_len);
     $if (nb > 65536) { $ret vm_fail(VM_E_CMP_BAD_PARAMS); }
     $var: int64 dir_len <- NB_HDR + nb * NB_ENT + 4;
     $if (dir_len > cap) { $ret vm_fail(VM_E_CMP_OUTPUT_LIMIT); }
@@ -3751,7 +3751,7 @@ $fn: st_nb_encode(ptr src, int64 n, int64 block_len, int64 snap, int64 lanes, in
     $var: int64 pos <- dir_len;
     $var: int64 r <- 0;
     $var: int64 wave <- 0;
-    $var: int64 nwaves <- (nb + lanes - 1) / lanes;
+    $var: int64 nwaves <- div_trunc(nb + lanes - 1, lanes);
     $while (wave < nwaves && r == 0) {
         # execution order inside the wave: the result does not depend on it
         $var: int64 k <- 0;
@@ -3870,7 +3870,7 @@ $fn: st_nb_read(ptr view, int64 start, int64 len, ptr dst, int64 cap) -> int64 {
     $var: int64 r <- 0;
     $while (done < len && r == 0) {
         $var: int64 at <- start + done;
-        $var: int64 bi <- at / bl;
+        $var: int64 bi <- div_trunc(at, bl);
         $var: int64 d <- st_nb_block_decode(view, bi, blk, bl);
         $if (d < 0) { r <- d; } $else {
             $var: int64 off <- at - bi * bl;
@@ -4033,7 +4033,7 @@ $fn: st_sa_key_less(ptr files, int64 a, int64 b) -> bool {
 $fn: st_sa_sort(ptr files, ptr idx, int64 n) -> void {
     $var: int64 i <- 0;
     $while (i < n) { vm_wr(idx, i * 8, i); i <- i + 1; }
-    $var: int64 start <- n / 2 - 1;
+    $var: int64 start <- div_trunc(n, 2) - 1;
     $while (start >= 0) { st_sa_sift2(files, idx, start, n); start <- start - 1; }
     $var: int64 end <- n - 1;
     $while (end > 0) { $var: int64 t <- vm_rd(idx, 0); vm_wr(idx, 0, vm_rd(idx, end * 8)); vm_wr(idx, end * 8, t); st_sa_sift2(files, idx, 0, end); end <- end - 1; }
@@ -4145,7 +4145,7 @@ $fn: st_sa_build(ptr dirs, int64 nd, ptr files, int64 nf, ptr old, int64 nstream
         st_sa_sort(files + first_new * SF_SZ, idx, nn);
         $var: int64 q <- 0;
         $while (q < nn) { total_new <- total_new + 8 + vm_rd(files + (first_new + q) * SF_SZ, 72); q <- q + 1; }
-        $var: int64 cap_piece <- (total_new + m - 1) / m;
+        $var: int64 cap_piece <- div_trunc(total_new + m - 1, m);
         $var: int64 ps <- 0;
         $var: int64 acc <- 0;
         q <- 0;
@@ -4177,10 +4177,10 @@ $fn: st_sa_build(ptr dirs, int64 nd, ptr files, int64 nf, ptr old, int64 nstream
     $var: int64 used <- old_s;
     $var: int64 s2 <- 0;
     $var: ptr sbuf <- st_tmp(total_new + 16 * 8 + 64);
-    $var: ptr simg <- st_tmp(total_new + total_new / 8 + 16 * 8192 + 4096);
+    $var: ptr simg <- st_tmp(total_new + div_trunc(total_new, 8) + 16 * 8192 + 4096);
     $var: ptr desc <- st_tmp(16 * 32 + 64);
     $var: int64 dpos <- 0;
-    $var: ptr dstream <- st_tmp(total_new + total_new / 8 + 16 * 8192 + 4096);
+    $var: ptr dstream <- st_tmp(total_new + div_trunc(total_new, 8) + 16 * 8192 + 4096);
     $if (old as int64 != 0) {
         $var: ptr od <- vm_p(vm_rd(old, 48) + vm_rd(old, 72));
         vm_mem_copy(desc, vm_p(vm_rd(old, 16) + vm_rd(old, 72)), old_s * 32);
@@ -4203,7 +4203,7 @@ $fn: st_sa_build(ptr dirs, int64 nd, ptr files, int64 nf, ptr old, int64 nstream
             q2 <- q2 + 1;
         }
         $if (sl > 0) {
-            $var: int64 el <- st_nb_encode(sbuf, sl, SA_BLOCK, 8, 1, 0, simg, total_new + total_new / 8 + 16 * 8192 + 4096);
+            $var: int64 el <- st_nb_encode(sbuf, sl, SA_BLOCK, 8, 1, 0, simg, total_new + div_trunc(total_new, 8) + 16 * 8192 + 4096);
             $if (el < 0) { r <- el; } $else {
                 $var: ptr de <- desc + (old_s + s2) * 32;
                 st_wr64(de, 0, dpos); st_wr64(de, 8, el); st_wr64(de, 16, sl); st_wr32(de, 24, vm_crc32c(sbuf, sl, 0)); st_wr32(de, 28, cnt);
@@ -4217,7 +4217,7 @@ $fn: st_sa_build(ptr dirs, int64 nd, ptr files, int64 nf, ptr old, int64 nstream
     $var: int64 nstreams <- used;
     $if (nn > 0 && nstreams < 1) { r <- vm_fail(VM_E_CMP_BAD_PARAMS); }
     $if (nstreams < 1) { nstreams <- 1; vm_mem_zero(desc, 32); }
-    $if (r < 0) { st_tmp_free(idx, nn * 8 + 16); st_tmp_free(loads, 16 * 8 + 16); st_tmp_free(sbuf, total_new + 16 * 8 + 64); st_tmp_free(simg, total_new + total_new / 8 + 16 * 8192 + 4096); st_tmp_free(desc, 16 * 32 + 64); st_tmp_free(dstream, total_new + total_new / 8 + 16 * 8192 + 4096); $ret r; }
+    $if (r < 0) { st_tmp_free(idx, nn * 8 + 16); st_tmp_free(loads, 16 * 8 + 16); st_tmp_free(sbuf, total_new + 16 * 8 + 64); st_tmp_free(simg, total_new + div_trunc(total_new, 8) + 16 * 8192 + 4096); st_tmp_free(desc, 16 * 32 + 64); st_tmp_free(dstream, total_new + div_trunc(total_new, 8) + 16 * 8192 + 4096); $ret r; }
     # the tree: directories (16 bytes), files (40 bytes), the pool of names in record order
     $var: int64 pool_len <- 0;
     i <- 1;
@@ -4250,8 +4250,8 @@ $fn: st_sa_build(ptr dirs, int64 nd, ptr files, int64 nf, ptr old, int64 nstream
     }
     $var: int64 tree_crc <- vm_crc32c(tree, tree_len, 0);
     # stored or as a block set: whichever is smaller
-    $var: ptr tcomp <- st_tmp(tree_len + tree_len / 8 + 8192 + 4096);
-    $var: int64 tcl <- st_nb_encode(tree, tree_len, 16384, 8, 1, 0, tcomp, tree_len + tree_len / 8 + 8192 + 4096);
+    $var: ptr tcomp <- st_tmp(tree_len + div_trunc(tree_len, 8) + 8192 + 4096);
+    $var: int64 tcl <- st_nb_encode(tree, tree_len, 16384, 8, 1, 0, tcomp, tree_len + div_trunc(tree_len, 8) + 8192 + 4096);
     $var: int64 codec <- 0;
     $var: int64 tstore <- tree_len;
     $if (tcl > 0 && tcl < tree_len) { codec <- 1; tstore <- tcl; }
@@ -4272,8 +4272,8 @@ $fn: st_sa_build(ptr dirs, int64 nd, ptr files, int64 nf, ptr old, int64 nstream
         st_wr32(out, 92, vm_crc32c(out, 92, 0));
         r <- data_off + dpos;
     }
-    st_tmp_free(idx, nn * 8 + 16); st_tmp_free(loads, 16 * 8 + 16); st_tmp_free(sbuf, total_new + 16 * 8 + 64); st_tmp_free(simg, total_new + total_new / 8 + 16 * 8192 + 4096);
-    st_tmp_free(desc, 16 * 32 + 64); st_tmp_free(dstream, total_new + total_new / 8 + 16 * 8192 + 4096); st_tmp_free(tree, tree_len + 64); st_tmp_free(tcomp, tree_len + tree_len / 8 + 8192 + 4096);
+    st_tmp_free(idx, nn * 8 + 16); st_tmp_free(loads, 16 * 8 + 16); st_tmp_free(sbuf, total_new + 16 * 8 + 64); st_tmp_free(simg, total_new + div_trunc(total_new, 8) + 16 * 8192 + 4096);
+    st_tmp_free(desc, 16 * 32 + 64); st_tmp_free(dstream, total_new + div_trunc(total_new, 8) + 16 * 8192 + 4096); st_tmp_free(tree, tree_len + 64); st_tmp_free(tcomp, tree_len + div_trunc(tree_len, 8) + 8192 + 4096);
     $ret r;
 }
 # create: manifest of count entries (40 bytes each), the buffer of paths and the buffer of data; streams offered 1..16

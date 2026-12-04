@@ -51,9 +51,9 @@ $fn: vb_attach_table(int64 dram_pages) -> int64 {
     vb_gsession <- ring0_enter(vb_got, got_credential(vb_got)) as int64;
     $var: uint64 s <- vb_gsession as uint64;
     got_tier_init(vb_got, s, 2, dram_pages as uint64);
-    got_tier_init(vb_got, s, 4, (dram_pages / 2) as uint64);
-    got_tier_init(vb_got, s, 5, (dram_pages / 2) as uint64);
-    got_tier_init(vb_got, s, 1, (dram_pages / 2) as uint64);
+    got_tier_init(vb_got, s, 4, div_trunc(dram_pages, 2) as uint64);
+    got_tier_init(vb_got, s, 5, div_trunc(dram_pages, 2) as uint64);
+    got_tier_init(vb_got, s, 1, div_trunc(dram_pages, 2) as uint64);
     r <- got_budget_keys(vb_got, s, 0, 20, 262144, 0, 80, 10, 262144, 262144);
     $if (r != 0) { $ret 0 - (r as int64); }
     r <- got_budget_apply(vb_got, s);
@@ -66,7 +66,7 @@ $fn: vb_got_tenant(int64 tenant) -> int64 {
     $var: int64 cur <- vm_rd(vb_gtenants, (tenant % 64) * 8);
     $if (cur != 0) { $ret cur - 1; }
     $var: Arr[int64:2] err;
-    $var: uint64 q <- budget_max_pages(vb_got) / 8;
+    $var: uint64 q <- budget_max_pages(vb_got) // 8;
     $var: uint64 row <- tenant_attach(vb_got, tenant as uint64, 0, 0, tenant as uint64, q, 100000, (&err) as ptr);
     $if (row == 0xFFFFFFFFFFFFFFFF) { $ret 0 - 1; }
     vm_wr(vb_gtenants, (tenant % 64) * 8, (row as int64) + 1);

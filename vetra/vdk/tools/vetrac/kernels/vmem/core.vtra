@@ -892,7 +892,7 @@ $fn: vm_tier_setup(int64 t, int64 bytes, int64 kind, int64 latency_ns, int64 ban
     $var: int64 b <- vm_align_up(bytes, VM_PAGE);
     $var: ptr base <- vm_map_chain(b);
     $if (base as int64 == 0) { vm_wr(d, TD_PRESENT, 0); vm_wr(d, TD_ABSENT_REASON, 1); $if ((vm_deny_mask & VM_DENY_MAP) != 0) { $ret vm_fail(VM_E_BACKEND_CALL_FAILED); } $ret vm_fail(VM_E_TIER_UNAVAILABLE); }
-    $var: int64 pages <- b / VM_PAGE;
+    $var: int64 pages <- div_trunc(b, VM_PAGE);
     $var: ptr meta <- vm_map_chain(pages * 2 + 4096);
     $var: ptr cmeta <- vm_map_chain(pages + 4096);
     $var: ptr heads <- vm_map_chain(8 * VM_SLAB_CLASSES + 64);
@@ -924,9 +924,9 @@ $fn: vm_tier_set_cls(int64 t, int64 page, int64 v) -> void { store_u8(vm_p(vm_rd
 $fn: vm_tier_pressure_milli(int64 t) -> int64 {
     $var: ptr d <- vm_tier(t);
     $if (vm_rd(d, TD_PAGES) == 0) { $ret 0; }
-    $ret vm_rd(d, TD_USED_PAGES) * 1000 / vm_rd(d, TD_PAGES);
+    $ret vm_rd(d, TD_USED_PAGES) * 1000 // vm_rd(d, TD_PAGES);
 }
-$fn: vm_page_of(int64 t, int64 addr) -> int64 { $ret (addr - vm_rd(vm_tier(t), TD_BASE)) / VM_PAGE; }
+$fn: vm_page_of(int64 t, int64 addr) -> int64 { $ret div_trunc(addr - vm_rd(vm_tier(t), TD_BASE), VM_PAGE); }
 $fn: vm_page_addr(int64 t, int64 page) -> int64 { $ret vm_rd(vm_tier(t), TD_BASE) + page * VM_PAGE; }
 $fn: vm_in_tier(int64 t, int64 addr) -> bool {
     $var: ptr d <- vm_tier(t);
@@ -1041,7 +1041,7 @@ $fn: vm_slab_new_page(int64 t, int64 cls) -> int64 {
     vm_tier_set_cls(t, page, cls);
     $var: int64 sz <- vm_slab_size(cls);
     $var: int64 first <- vm_align_up(SH_HEAD, sz);
-    $var: int64 count <- (VM_PAGE - first) / sz;
+    $var: int64 count <- div_trunc(VM_PAGE - first, sz);
     $var: ptr pg <- vm_p(addr);
     vm_wr(pg, SH_SIZE, sz);
     vm_wr(pg, SH_TOTAL, count);
@@ -1108,10 +1108,10 @@ $fn: vm_tier_alloc(int64 t, int64 len, int64 align, int64 guard) -> int64 {
     $var: int64 cls <- 0 - 1;
     $if (n <= VM_SLAB_MAX && align <= 16 && guard == 0) { cls <- vm_slab_class(n, align); }
     $if (cls >= 0) { $ret vm_slab_alloc(t, cls); }
-    $var: int64 pages <- (n + VM_PAGE - 1) / VM_PAGE;
+    $var: int64 pages <- div_trunc(n + VM_PAGE - 1, VM_PAGE);
     $if (align > VM_PAGE) {
         # a run aligned to more than a page: take extra pages and slide inside them is not possible with run ownership, so large alignments use whole aligned runs
-        $var: int64 extra <- align / VM_PAGE;
+        $var: int64 extra <- div_trunc(align, VM_PAGE);
         $var: int64 a <- vm_ad_allocate_frames(t, pages + extra, 1, guard);
         $if (a == 0) { $ret 0; }
         $var: int64 aligned <- vm_align_up(a, align);
@@ -1349,7 +1349,7 @@ $fn: vm_row_crc(ptr row) -> int64 { $ret vm_crc32c(row, TR_CRC, 0); }
 $fn: vm_row_commit(ptr row) -> void {
     $var: ptr c <- vm_ctl();
     vm_wr(row, TR_CRC, vm_row_crc(row));
-    $var: int64 idx <- ((row as int64) - vm_rd(c, VC_TRANS)) / TR_SIZE;
+    $var: int64 idx <- div_trunc((row as int64) - vm_rd(c, VC_TRANS), TR_SIZE);
     vm_mem_copy(vm_tt_base(1) + idx * TR_SIZE, row, TR_SIZE);
     vm_mem_copy(vm_tt_base(2) + idx * TR_SIZE, row, TR_SIZE);
 }
@@ -1357,7 +1357,7 @@ $fn: vm_row_ok(ptr row) -> bool { $ret vm_rd(row, TR_CRC) == vm_row_crc(row); }
 # a record whose checksum fails is rebuilt by a vote of its two mirrors and itself; returns 1 when it is sound afterwards
 $fn: vm_row_repair(ptr row) -> int64 {
     $var: ptr c <- vm_ctl();
-    $var: int64 idx <- ((row as int64) - vm_rd(c, VC_TRANS)) / TR_SIZE;
+    $var: int64 idx <- div_trunc((row as int64) - vm_rd(c, VC_TRANS), TR_SIZE);
     $var: ptr a <- vm_tt_base(1) + idx * TR_SIZE;
     $var: ptr b <- vm_tt_base(2) + idx * TR_SIZE;
     $var: int64 w <- 0;
@@ -1489,7 +1489,7 @@ $fn: vm_lm_search(int64 addr) -> int64 {
     $var: int64 hi <- vm_rd(c, VC_LMAP_COUNT) - 1;
     $var: int64 best <- 0 - 1;
     $while (lo <= hi) {
-        $var: int64 mid <- (lo + hi) / 2;
+        $var: int64 mid <- div_trunc(lo + hi, 2);
         $if (vm_rd(vm_lm_entry(mid), 0) <= addr) { best <- mid; lo <- mid + 1; } $else { hi <- mid - 1; }
     }
     $ret best;
@@ -1846,16 +1846,16 @@ $fn: vm_boot(int64 policy, int64 mode, int64 width, ptr caps) -> int64 {
         $if (t == 3 && vm_rd(rec, CP_HAS_CXL) != 0) { kind <- VM_BK_ACCEL; }
         # the address space that is reserved is the maximum budget: the system backs a page only when it is touched
         $var: int64 free <- vm_tier_ext_free(t);
-        $var: int64 reserve <- free * vm_rd(vm_tier(t), TD_MAX_PERCENT) / 100;
+        $var: int64 reserve <- free * vm_rd(vm_tier(t), TD_MAX_PERCENT) // 100;
         $if (reserve < 33554432) { reserve <- 33554432; }
         $if (reserve > 17179869184) { reserve <- 17179869184; }
-        $if (t == 0) { reserve <- vm_max(vm_min(vm_rd(rec, CP_CACHE_BYTES) * 25 / 100, 33554432), 1048576); }
+        $if (t == 0) { reserve <- vm_max(vm_min(vm_rd(rec, CP_CACHE_BYTES) * 25 // 100, 33554432), 1048576); }
         # on the static arena of the caller every tier takes a small part, so that the tables of the controller fit as well
-        $if ((vm_deny_mask & VM_DENY_MAP) != 0 && vm_static_len > 0) { reserve <- vm_min(reserve, vm_max(vm_static_len / 16, 2097152)); }
+        $if ((vm_deny_mask & VM_DENY_MAP) != 0 && vm_static_len > 0) { reserve <- vm_min(reserve, vm_max(vm_static_len // 16, 2097152)); }
         $var: int64 got <- 0 - 1;
         $while (got < 0 && reserve >= 1048576) {
             got <- vm_tier_setup(t, reserve, kind, lat, vm_default_bandwidth(t));
-            $if (got < 0) { reserve <- reserve / 2; }
+            $if (got < 0) { reserve <- div_trunc(reserve, 2); }
         }
         $if (got < 0) {
             vm_wr(vm_tier(t), TD_ABSENT_REASON, 3);
@@ -2372,7 +2372,7 @@ $fn: vm_tier_ext_free(int64 t) -> int64 {
     $if (t == 5 && !vm_tier_is_host(5)) {
         # storage: the free bytes minus a reserved percent that stays for others
         $var: int64 f5 <- vm_rd(rec, CP_FREE_T5);
-        $ret f5 - f5 * vm_rd(rec, CP_STORAGE_RESERVE_PCT) / 100;
+        $ret f5 - div_trunc(f5 * vm_rd(rec, CP_STORAGE_RESERVE_PCT), 100);
     }
     $ret vm_host_free();
 }
@@ -2388,7 +2388,7 @@ $fn: vm_tier_ext_total(int64 t) -> int64 {
 $fn: vm_tier_headroom(int64 t) -> int64 {
     $var: ptr d <- vm_tier(t);
     $var: int64 h <- vm_rd(d, TD_HEADROOM);
-    $var: int64 hp <- vm_rd(d, TD_HEADROOM_PCT) * vm_tier_ext_total(t) / 100;
+    $var: int64 hp <- div_trunc(vm_rd(d, TD_HEADROOM_PCT) * vm_tier_ext_total(t), 100);
     $if (hp > h) { h <- hp; }
     $ret h;
 }
@@ -2446,7 +2446,7 @@ $fn: vm_budget_set_pages(int64 t, int64 bytes) -> void {
     $var: ptr d <- vm_tier(t);
     $var: int64 b <- vm_min(vm_align_up(bytes, VM_PAGE), vm_rd(d, TD_RESERVED));
     vm_wr(d, TD_BUDGET, b);
-    vm_wr(d, TD_BUDGET_PAGES, b / VM_PAGE);
+    vm_wr(d, TD_BUDGET_PAGES, div_trunc(b, VM_PAGE));
     vm_wr(d, TD_CAPACITY, b);
     $if (b > vm_rd(d, TD_PEAK_BUDGET)) { vm_wr(d, TD_PEAK_BUDGET, b); }
 }
@@ -2462,11 +2462,11 @@ $fn: vm_budget_grow(int64 t, int64 need, int64 forced) -> int64 {
     $if (forced == 0 && vm_rd(c, VC_NOW_MS) - vm_rd(d, TD_LAST_RESIZE) < vm_rd(d, TD_COOLDOWN) && vm_rd(d, TD_LAST_RESIZE) != 0) { $ret vm_fail(VM_E_RESIZE_COOLDOWN); }
     $if (vm_pressure_high() && forced == 0) { vm_wr(d, TD_DENIED, vm_rd(d, TD_DENIED) + 1); $ret vm_fail(VM_E_EXTERNAL_PRESSURE); }
     $var: int64 want <- vm_max(need, vm_rd(d, TD_GROW_STEP));
-    $var: int64 byfactor <- budget * vm_rd(d, TD_GROW_FACTOR) / 1000 - budget;
+    $var: int64 byfactor <- div_trunc(budget * vm_rd(d, TD_GROW_FACTOR), 1000) - budget;
     $if (byfactor > want) { want <- byfactor; }
     $if (budget + want > maxb) { want <- maxb - budget; }
     $var: int64 slack <- vm_tier_slack(t);
-    $if (want > slack) { want <- (slack / VM_PAGE) * VM_PAGE; }
+    $if (want > slack) { want <- div_trunc(slack, VM_PAGE) * VM_PAGE; }
     $if (want < vm_align_up(need, VM_PAGE)) {
         # the headroom of the others is protected: the budget does not grow into it
         vm_wr(d, TD_DENIED, vm_rd(d, TD_DENIED) + 1);
@@ -2556,9 +2556,9 @@ $fn: vm_budget_size(int64 t) -> int64 {
     $var: ptr d <- vm_tier(t);
     $var: int64 free <- vm_tier_ext_free(t);
     vm_wr(d, TD_BOOT_FREE, free);
-    $var: int64 init <- vm_max(vm_rd(d, TD_INIT_BYTES), free * vm_rd(d, TD_INIT_PERCENT) / 100);
+    $var: int64 init <- vm_max(vm_rd(d, TD_INIT_BYTES), div_trunc(free * vm_rd(d, TD_INIT_PERCENT), 100));
     $var: int64 maxb <- vm_rd(d, TD_MAX);
-    $if (maxb == 0) { maxb <- free * vm_rd(d, TD_MAX_PERCENT) / 100; }
+    $if (maxb == 0) { maxb <- div_trunc(free * vm_rd(d, TD_MAX_PERCENT), 100); }
     $if (maxb < vm_rd(d, TD_MIN)) { maxb <- vm_rd(d, TD_MIN); }
     maxb <- vm_min(maxb, vm_rd(d, TD_RESERVED));
     vm_wr(d, TD_MAX, maxb);
@@ -2599,7 +2599,7 @@ $fn: vm_budget_key(int64 t, int64 key, int64 value) -> int64 {
     }
     $if (key == BKEY_MAX_BYTES) {
         $if (value != 0 && value < vm_rd(d, TD_MIN)) { $ret vm_fail(VM_E_BUDGET_INVALID); }
-        $if (value == 0) { vm_wr(d, TD_MAX, vm_min(vm_tier_ext_free(t) * vm_rd(d, TD_MAX_PERCENT) / 100, vm_rd(d, TD_RESERVED))); $ret 0; }
+        $if (value == 0) { vm_wr(d, TD_MAX, vm_min(div_trunc(vm_tier_ext_free(t) * vm_rd(d, TD_MAX_PERCENT), 100), vm_rd(d, TD_RESERVED))); $ret 0; }
         vm_wr(d, TD_MAX, vm_min(vm_align_up(value, VM_PAGE), vm_rd(d, TD_RESERVED))); $ret 0;
     }
     $if (key == BKEY_MAX_PERCENT) {
@@ -2608,7 +2608,7 @@ $fn: vm_budget_key(int64 t, int64 key, int64 value) -> int64 {
         $if (t == 0) { cap <- 50; }
         $if (value < 1 || value > cap) { $ret vm_fail(VM_E_BUDGET_INVALID); }
         vm_wr(d, TD_MAX_PERCENT, value);
-        vm_wr(d, TD_MAX, vm_min(vm_max(vm_tier_ext_free(t) * value / 100, vm_rd(d, TD_MIN)), vm_rd(d, TD_RESERVED)));
+        vm_wr(d, TD_MAX, vm_min(vm_max(div_trunc(vm_tier_ext_free(t) * value, 100), vm_rd(d, TD_MIN)), vm_rd(d, TD_RESERVED)));
         $ret 0;
     }
     $if (key == BKEY_HEADROOM_BYTES) { vm_wr(d, TD_HEADROOM, value); $ret 0; }
@@ -2643,7 +2643,7 @@ $fn: vm_set_budget(int64 t, int64 init_bytes, int64 init_percent, int64 min_byte
     $if (r < 0) { $ret r; }
     $if (vm_tier_present(t)) {
         $var: int64 cur <- vm_rd(d, TD_BUDGET);
-        $var: int64 want <- vm_max(vm_max(init_bytes, vm_tier_ext_free(t) * init_percent / 100), min_bytes);
+        $var: int64 want <- vm_max(vm_max(init_bytes, div_trunc(vm_tier_ext_free(t) * init_percent, 100)), min_bytes);
         $if (want > vm_rd(d, TD_MAX)) { want <- vm_rd(d, TD_MAX); }
         $if (want > cur) { vm_budget_set_pages(t, vm_min(want, cur + vm_max(vm_tier_slack(t), 0))); }
         $if (want < cur) { vm_budget_shrink_to(t, want); }
@@ -2718,9 +2718,9 @@ $fn: vm_fake_set_free(int64 t, int64 bytes) -> void {
     $if (t == 1) { vm_wr(rec, CP_FREE_T1, bytes); }
     $if (t == 3) { vm_wr(rec, CP_FREE_T3, bytes); }
     $if (t == 5) { vm_wr(rec, CP_FREE_T5, bytes); }
-    $if (t == 2 || t == 4) { vm_wr(rec, CP_MEM_AVAIL_KB, bytes / 1024); }
+    $if (t == 2 || t == 4) { vm_wr(rec, CP_MEM_AVAIL_KB, div_trunc(bytes, 1024)); }
 }
-$fn: vm_fake_set_host_free(int64 bytes) -> void { vm_wr(vm_cap(), CP_MEM_AVAIL_KB, bytes / 1024); }
+$fn: vm_fake_set_host_free(int64 bytes) -> void { vm_wr(vm_cap(), CP_MEM_AVAIL_KB, div_trunc(bytes, 1024)); }
 $fn: vm_fake_set_pressure(int64 hundredths) -> void { vm_wr(vm_cap(), CP_PSI, hundredths); }
 $fn: vm_fake_set_cgroup(int64 limit, int64 current, int64 high) -> void {
     $var: ptr rec <- vm_cap();
@@ -3210,8 +3210,8 @@ $fn: vm_map_restore(int64 id, int64 la, int64 tenant, int64 tier, int64 phys, in
 $fn: vm_fake_enable(int64 total_bytes, int64 free_bytes) -> void {
     $var: ptr rec <- vm_cap();
     vm_wr(rec, CP_SOURCE, 1);
-    vm_wr(rec, CP_MEM_TOTAL_KB, total_bytes / 1024);
-    vm_wr(rec, CP_MEM_AVAIL_KB, free_bytes / 1024);
+    vm_wr(rec, CP_MEM_TOTAL_KB, div_trunc(total_bytes, 1024));
+    vm_wr(rec, CP_MEM_AVAIL_KB, div_trunc(free_bytes, 1024));
     vm_wr(rec, CP_PSI, 0);
     vm_wr(rec, CP_CGROUP_LIMIT, 0); vm_wr(rec, CP_CG_CURRENT, 0); vm_wr(rec, CP_CG_HIGH, 0);
     vm_wr(rec, CP_NODE_FREE_KB, 0);
