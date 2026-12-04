@@ -1,0 +1,100 @@
+$lang: 6;
+# ring_hashing.vtra : the ring with virtual nodes (design document section 3). Every target with a weight takes
+# weight times replicas points on a ring of 64 bit numbers; a key belongs to the first point at or after its hash.
+# Health is judged when a key is looked up, so an unsound target is passed over without building the ring again, and
+# only the keys that stood on its points move. The ring lives in a buffer of the caller; build it again after targets
+# or weights change. The panic threshold is that of the other selections.
+#   lb_ring_build(&[LbTarget] targets, uint64 replicas, &mut [LbRingPoint] points, &mut uint64 count) -> int64
+#   lb_ring_pick(&[LbRingPoint] points, &[LbTarget] targets, uint64 hash, uint64 now, &mut uint64 chosen) -> int64
+#       points is the built part only: points[0:count]
+
+$import: ./errors;
+$import: ./load_balancing;
+
+$const: uint64 LB_MOST_REPLICAS <- 1024;
+
+$struct: LbRingPoint { uint64 at; uint32 target; }
+
+$fn: _lb_ring_less(a: &LbRingPoint, b: &LbRingPoint) -> bool { $ret a.at < b.at || (a.at == b.at && a.target < b.target); }
+
+$fn: _lb_ring_sift(points: &mut [LbRingPoint], start: uint64, n: uint64) {
+    $var: uint64 root <- start;
+    $while (root < n // 2) {
+        $var: uint64 child <- root * 2 + 1;
+        $if (child + 1 < n && _lb_ring_less(&points[child], &points[child + 1])) { child += 1; }
+        $if (!_lb_ring_less(&points[root], &points[child])) { $break; }
+        $var: uint64 at <- points[root].at;
+        $var: uint32 target <- points[root].target;
+        points[root].at <- points[child].at; points[root].target <- points[child].target;
+        points[child].at <- at; points[child].target <- target;
+        root <- child;
+    }
+    $ret;
+}
+
+$fn: _lb_ring_sort(points: &mut [LbRingPoint], n: uint64) {
+    $var: uint64 i <- n // 2;
+    $while (i > 0) { i -= 1; _lb_ring_sift(points, i, n); }
+    $var: uint64 end <- n;
+    $while (end > 1) {
+        end -= 1;
+        $var: uint64 at <- points[0].at;
+        $var: uint32 target <- points[0].target;
+        points[0].at <- points[end].at; points[0].target <- points[end].target;
+        points[end].at <- at; points[end].target <- target;
+        _lb_ring_sift(points, 0, end);
+    }
+    $ret;
+}
+
+$fn: lb_ring_build(targets: &[LbTarget], replicas: uint64, points: &mut [LbRingPoint], count: &mut uint64) -> int64 {
+    *count <- 0;
+    $if (replicas == 0 || replicas > LB_MOST_REPLICAS || targets.len() > LB_MOST_TARGETS) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $var: uint64 need <- 0;
+    $var: uint64 i <- 0;
+    $while (i < targets.len()) {
+        $if (targets[i].weight > LB_MOST_WEIGHT) { $ret ERR_EDGE_INVALID_CONFIG; }
+        need += targets[i].weight * replicas;
+        i += 1;
+    }
+    $if (need > points.len() || need > LB_MOST_TABLE) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $if (need == 0) { $ret ERR_EDGE_NO_HEALTHY_UPSTREAMS; }
+    $var: uint64 n <- 0;
+    i <- 0;
+    $while (i < targets.len()) {
+        $var: uint64 turns <- targets[i].weight * replicas;
+        $var: uint64 k <- 0;
+        $while (k < turns) {
+            points[n].at <- lb_second_hash(lb_second_hash(targets[i].identity) +% k);
+            points[n].target <- i as uint32;
+            n += 1;
+            k += 1;
+        }
+        i += 1;
+    }
+    _lb_ring_sort(points, n);
+    *count <- n;
+    $ret 0;
+}
+
+$fn: lb_ring_pick(points: &[LbRingPoint], targets: &[LbTarget], hash: uint64, now: uint64, chosen: &mut uint64) -> int64 {
+    $var: uint64 n <- points.len();
+    $if (n == 0) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $var: bool everyone <- lb_panic(targets, now);
+    $var: uint64 low <- 0;
+    $var: uint64 high <- n;
+    $while (low < high) {
+        $var: uint64 middle <- low + (high - low) // 2;
+        $if (points[middle].at < hash) { low <- middle + 1; } $else { high <- middle; }
+    }
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 at <- (low + i) % n;
+        $var: uint64 t <- points[at].target as uint64;
+        $if (t < targets.len() && lb_may_pick(&targets[t], now, everyone)) { *chosen <- t; $ret 0; }
+        i += 1;
+    }
+    $ret ERR_EDGE_NO_HEALTHY_UPSTREAMS;
+}
+
+$export: $all;
