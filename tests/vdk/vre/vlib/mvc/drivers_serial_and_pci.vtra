@@ -1,0 +1,212 @@
+$lang: 6;
+# status: 0
+# toolkit drivers over imitations: a serial port that keeps its registers and divisor, a configuration window of a few functions with their
+# address registers and capability lists (good and hostile), and the table that binds drivers to devices. Run as a user program; no port and
+# no bus is touched.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/drivers/vpi;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+# ---- the serial port --------------------------------------------------------------------------------------------------------------------
+$var: Arr[uint64:8] registers;
+$var: Arr[uint64:2] divisor;
+$var: Arr[uint8:64] sent;
+$var: uint64 sent_count;
+$var: uint64 busy_for;
+$var: uint64 status_extra;
+$var: bool absent;
+$fn: port_read(ptr context, uint64 offset, int64 width) -> uint64 {
+    $if (absent) { $ret 0xFF; }
+    $var: uint64 r <- offset // 4;
+    $if (r == 5) {
+        $var: uint64 status <- status_extra;
+        $if (busy_for > 0) { busy_for -= 1; } $else { status <- status | 0x20; }
+        $ret status;
+    }
+    $ret registers[r];
+}
+$fn: port_write(ptr context, uint64 offset, int64 width, uint64 value) -> void {
+    $var: uint64 r <- offset // 4;
+    $if (r < 2 && (registers[3] & 0x80) != 0) { divisor[r] <- value; $ret; }
+    $if (r == 0 && sent_count < 64) { sent[sent_count] <- value as uint8; sent_count += 1; $ret; }
+    registers[r] <- value;
+}
+$fn: serial_checks() -> void {
+    $var: RegisterBus b;
+    $var: SerialPort p;
+    bus_start(&mut b, port_read, port_write, 0 as ptr, 32);
+    expect(serial_port_start(&mut p, &b, 3, 1843200, 9600, 10) == SERIAL_REFUSED && serial_port_start(&mut p, &b, 8, 1843200, 9600, 10) == SERIAL_REFUSED, 1);
+    expect(serial_port_start(&mut p, &b, 4, 1843200, 0, 10) == SERIAL_REFUSED && serial_port_start(&mut p, &b, 4, 1843200, 1, 10) == SERIAL_REFUSED && serial_port_start(&mut p, &b, 4, 1843200, 4000000, 10) == SERIAL_REFUSED, 2);
+    expect(serial_port_try_put(&mut p, 1) == SERIAL_NO_DEVICE, 3);
+    expect(serial_port_start(&mut p, &b, 4, 1843200, 9600, 10) == SERIAL_GOOD && divisor[0] == 12 && divisor[1] == 0 && registers[3] == 3 && registers[1] == 0 && registers[2] == 7 && registers[4] == 11, 4);
+    expect(serial_port_start(&mut p, &b, 4, 1843200, 2, 10) == SERIAL_GOOD && divisor[0] == 0 && divisor[1] == 225, 5);
+    expect(serial_port_send(&mut p, "hello", 5) == 5 && sent_count == 5 && sent[0] == 104 && sent[4] == 111, 6);
+    busy_for <- 1;
+    expect(serial_port_try_put(&mut p, 33) == SERIAL_NOTHING && sent_count == 5, 7);
+    busy_for <- 10;
+    expect(serial_port_put(&mut p, 33) == SERIAL_GOOD && sent_count == 6, 8);
+    busy_for <- 1000;
+    expect(serial_port_put(&mut p, 34) == SERIAL_NOTHING && sent_count == 6 && serial_port_send(&mut p, "xy", 2) == 0, 9);
+    busy_for <- 0;
+    $var: uint8 got <- 7;
+    expect(serial_port_try_get(&mut p, &mut got) == SERIAL_NOTHING && got == 7, 10);
+    status_extra <- 1;
+    registers[0] <- 65;
+    expect(serial_port_try_get(&mut p, &mut got) == SERIAL_BYTE && got == 65, 11);
+    status_extra <- 9;
+    registers[0] <- 66;
+    expect(serial_port_try_get(&mut p, &mut got) == SERIAL_LINE_ERROR && got == 65 && p.line_errors == 1, 12);
+    absent <- true;
+    expect(serial_port_try_get(&mut p, &mut got) == SERIAL_NO_DEVICE && serial_port_put(&mut p, 1) == SERIAL_NO_DEVICE, 13);
+    expect(serial_port_start(&mut p, &b, 4, 1843200, 9600, 10) == SERIAL_NO_DEVICE && serial_port_try_put(&mut p, 1) == SERIAL_NO_DEVICE, 14);
+}
+
+# ---- the configuration window -----------------------------------------------------------------------------------------------------------
+# four slots of 256 bytes: 0 is bus 0 device 1 function 0, 1 and 2 are device 3 functions 0 and 5, 3 is bus 1 device 0
+$var: Arr[uint8:1024] config;
+$var: Arr[uint64:24] masks;
+$var: uint64 command_while_sizing;
+$fn: slot_of(uint64 offset) -> int64 {
+    $var: uint64 at <- offset >&s 12;
+    $match at {
+        8 => { $ret 0; }
+        24 => { $ret 1; }
+        29 => { $ret 2; }
+        256 => { $ret 3; }
+        _ => { $ret -1; }
+    }
+}
+$fn: config_read(ptr context, uint64 offset, int64 width) -> uint64 {
+    $var: int64 s <- slot_of(offset);
+    $var: uint64 r <- offset & 4095;
+    $if (s < 0 || r + width as uint64 > 256) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $var: uint64 value <- 0;
+    $var: int64 i <- width;
+    $while (i > 0) { i -= 1; value <- (value <&s 8) | (config[s * 256 + r as int64 + i] as uint64); }
+    $ret value;
+}
+$fn: config_put(int64 slot, uint64 r, int64 width, uint64 value) -> void {
+    $var: int64 i <- 0;
+    $while (i < width) { config[slot * 256 + r as int64 + i] <- ((value >&s (8 * i) as uint64) & 255) as uint8; i += 1; }
+}
+$fn: config_write(ptr context, uint64 offset, int64 width, uint64 value) -> void {
+    $var: int64 s <- slot_of(offset);
+    $var: uint64 r <- offset & 4095;
+    $if (s < 0 || r + width as uint64 > 256) { $ret; }
+    $if (r >= 16 && r < 40) {
+        $var: uint64 index <- (r - 16) // 4;
+        $var: uint64 mask <- masks[s * 6 + index as int64];
+        $if (value == 0xFFFFFFFF) { command_while_sizing <- config_read(context, offset - r + 4, 2); }
+        # the low bits of an address register say what it is and cannot be written
+        config_put(s, r, 4, (value & mask) | (config_read(context, offset, 4) & ~mask & 0xFFFFFFFF));
+        $ret;
+    }
+    config_put(s, r, width, value);
+}
+$var: Arr[PciFunction:8] found;
+$fn: pci_checks() -> void {
+    $var: int64 i <- 0;
+    $while (i < 1024) { config[i] <- 0; i += 1; }
+    config_put(0, 0, 4, 0x10001AF4);
+    config_put(0, 8, 4, 0x02000001);
+    config_put(0, 4, 2, 0x7);
+    config_put(0, 6, 2, 0x10);
+    config_put(1, 0, 4, 0x22221111);
+    config_put(1, 14, 1, 0x80);
+    config_put(2, 0, 4, 0x33331111);
+    config_put(3, 0, 4, 0x44445555);
+    # capabilities of the first function: 0x40 vendor kind, then 0x50 message table
+    config_put(0, 0x34, 1, 0x41);
+    config_put(0, 0x40, 2, 0x5009);
+    config_put(0, 0x50, 2, 0x0011);
+    # regions of the first function: ports of 32, memory of 4096 below 4 GiB, a wide prefetched region of 16 MiB, one that is not there
+    config_put(0, 16, 4, 0xC001);
+    masks[0] <- 0x0000FFE0;
+    config_put(0, 20, 4, 0xFEB00000);
+    masks[1] <- 0xFFFFF000;
+    config_put(0, 24, 4, 0x0000000C);
+    config_put(0, 28, 4, 0x00000008);
+    masks[2] <- 0xFF000000;
+    masks[3] <- 0xFFFFFFFF;
+    $var: RegisterBus w;
+    bus_start(&mut w, config_read, config_write, 0 as ptr, 512 * 1048576);
+    $var: uint64 total <- 0;
+    expect(pci_scan(&mut w, 0, 1, &found[0], 8, &mut total) == 4 && total == 4 && bus_good(&w), 20);
+    expect(found[0].device == 1 && found[0].vendor == 0x1AF4 && found[0].identity == 0x1000 && found[0].class_base == 2 && found[0].revision == 1 && !found[0].several, 21);
+    expect(found[1].device == 3 && found[1].function == 0 && found[1].several && found[2].function == 5 && found[3].bus == 1, 22);
+    expect(pci_scan(&mut w, 0, 1, &found[4], 2, &mut total) == 2 && total == 4, 23);
+    expect(pci_scan(&mut w, 1, 0, &found[4], 2, &mut total) == 0 && total == 0 && pci_scan(&mut w, 0, 256, &found[4], 2, &mut total) == 0, 24);
+    $var: PciFunction f;
+    expect(pci_look(&mut w, 0, 1, 0, &mut f) && !pci_look(&mut w, 0, 2, 0, &mut f) && pci_look(&mut w, 0, 1, 0, &mut f), 25);
+    expect(pci_capability(&mut w, &f, PCI_CAPABILITY_MESSAGE_TABLE) == 0x50 && pci_capability(&mut w, &f, 0x09) == 0x40 && pci_capability(&mut w, &f, PCI_CAPABILITY_EXPRESS) == 0, 26);
+    # a list that goes round, and one that points into the header
+    config_put(0, 0x50, 2, 0x4011);
+    expect(pci_capability(&mut w, &f, PCI_CAPABILITY_EXPRESS) == 0, 27);
+    config_put(0, 0x34, 1, 0x10);
+    expect(pci_capability(&mut w, &f, 0x09) == 0, 28);
+    $var: PciRegion r;
+    expect(pci_region(&mut w, &f, 0, &mut r) && r.ports && r.address == 0xC000 && r.length == 32, 29);
+    expect((command_while_sizing & 3) == 0 && config_read(0 as ptr, 8 * 4096 + 4, 2) == 7 && config_read(0 as ptr, 8 * 4096 + 16, 4) == 0xC001, 30);
+    expect(pci_region(&mut w, &f, 1, &mut r) && !r.ports && !r.wide && r.address == 0xFEB00000 && r.length == 4096, 31);
+    expect(pci_region(&mut w, &f, 2, &mut r) && r.wide && r.prefetch && r.address == 0x800000000 && r.length == 16777216, 32);
+    expect(!pci_region(&mut w, &f, 4, &mut r) && !pci_region(&mut w, &f, 6, &mut r) && r.length == 0, 33);
+    # an answer that is no power of two, a wide register in the last place, a kind that does not exist
+    masks[4] <- 0xFF0FF000;
+    expect(!pci_region(&mut w, &f, 4, &mut r), 34);
+    config_put(0, 36, 4, 0x4);
+    masks[5] <- 0xFFFFF000;
+    expect(!pci_region(&mut w, &f, 5, &mut r), 35);
+    config_put(0, 36, 4, 0x2);
+    expect(!pci_region(&mut w, &f, 5, &mut r) && bus_good(&w), 36);
+    expect(pci_place(256, 0, 0, 0) == 0xFFFFFFFFFFFFFFFF && pci_place(1, 2, 3, 4) == 0x113004, 37);
+    # a window that ends before the buses asked for
+    bus_start(&mut w, config_read, config_write, 0 as ptr, 1048576);
+    expect(pci_scan(&mut w, 0, 1, &found[0], 8, &mut total) == 3 && !bus_good(&w), 38);
+}
+
+# ---- binding ----------------------------------------------------------------------------------------------------------------------------
+$var: Arr[uint64:8] trace;
+$var: uint64 traced;
+$var: bool refuse_first;
+$fn: probe_one(ptr context, ptr handle) -> bool { $ret !refuse_first; }
+$fn: probe_any(ptr context, ptr handle) -> bool { $ret true; }
+$fn: stop_note(ptr context, ptr handle) -> void { trace[traced] <- handle as uint64; traced += 1; }
+$var: Driver special;
+$var: Driver general;
+$var: Arr[*Driver:2] slots;
+$var: Arr[Device:3] devices;
+$fn: binding_checks() -> void { $unsafe {
+    $var: Drivers d;
+    expect(!drivers_start(&mut d, 0 as * *Driver, 2) && drivers_register(&mut d, &special) == BINDING_FULL && drivers_start(&mut d, &slots[0], 2), 40);
+    special.wanted.kind <- 1;
+    special.wanted.vendor <- 0x1AF4;
+    special.wanted.device <- 0x1000;
+    special.class_mask <- 0;
+    special.probe <- probe_one;
+    special.stop <- stop_note;
+    general.wanted.kind <- 1;
+    general.wanted.vendor <- BINDING_ANY;
+    general.wanted.device <- BINDING_ANY;
+    general.wanted.class_value <- 0x020000;
+    general.class_mask <- 0xFF0000;
+    general.probe <- probe_any;
+    general.stop <- stop_note;
+    expect(drivers_register(&mut d, &special) == 0 && drivers_register(&mut d, &special) == BINDING_BUSY && drivers_register(&mut d, &general) == 0 && drivers_register(&mut d, 0 as ptr as *Driver) == BINDING_REFUSED, 41);
+    device_start(&devices[0], 1, 0x1AF4, 0x1000, 0x020000, 100 as ptr);
+    device_start(&devices[1], 1, 7, 8, 0x020123, 200 as ptr);
+    device_start(&devices[2], 2, 0x1AF4, 0x1000, 0x020000, 300 as ptr);
+    expect(drivers_attach(&mut d, &devices[0]) == 0 && devices[0].driver as ptr as uint64 == &special as ptr as uint64 && drivers_attach(&mut d, &devices[0]) == BINDING_BUSY, 42);
+    expect(drivers_attach(&mut d, &devices[1]) == 0 && devices[1].driver as ptr as uint64 == &general as ptr as uint64 && drivers_attach(&mut d, &devices[2]) == BINDING_NO_DRIVER, 43);
+    expect(drivers_stop_all(&devices[0], 3) == 2 && trace[0] == 200 && trace[1] == 100 && drivers_detach(&devices[0]) == BINDING_REFUSED, 44);
+    # the first driver that matches turns the device down: the next one that matches takes it
+    refuse_first <- true;
+    expect(drivers_attach(&mut d, &devices[0]) == 0 && devices[0].driver as ptr as uint64 == &general as ptr as uint64, 45);
+} }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    serial_checks();
+    pci_checks();
+    binding_checks();
+    $ret wrong as int64;
+}

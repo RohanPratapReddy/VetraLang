@@ -1,0 +1,115 @@
+$lang: 6;
+# mvc toolkit, drivers: which driver takes which device. Drivers are registered in storage of the caller with what they match: the kind of
+# bus, a vendor, a device and a class under a mask. Attaching asks the matching drivers in the order of their registration until one takes
+# the device; shutting down stops the attached devices in the reverse of the order in which they were attached. One place calls this at a
+# time. For the kernel and firmware profiles (and hosted tests).
+
+$const: uint32 BINDING_ANY <- 0xFFFFFFFF;
+$const: int64 BINDING_GOOD <- 0;
+$const: int64 BINDING_BUSY <- -16;
+$const: int64 BINDING_NO_DRIVER <- -19;
+$const: int64 BINDING_REFUSED <- -22;
+$const: int64 BINDING_FULL <- -28;
+
+$struct: DeviceIdentity { uint32 kind; uint32 vendor; uint32 device; uint32 class_value; }
+$struct: Driver {
+    DeviceIdentity wanted;
+    # the bits of the class that have to agree; 0 takes any class
+    uint32 class_mask;
+    # takes the device when it answers true; context is the driver's, handle what the caller attaches
+    $fn(ptr, ptr) -> bool probe;
+    $fn(ptr, ptr) -> void stop;
+    ptr context;
+}
+$struct: Device {
+    DeviceIdentity identity;
+    ptr handle;
+    *Driver driver;
+    # place in the order of attaching, 0 while no driver has it
+    uint64 attached;
+}
+$struct: Drivers {
+    * *Driver slots;
+    uint64 capacity;
+    uint64 count;
+    uint64 order;
+}
+
+$fn: drivers_start(&mut Drivers d, * *Driver slots, uint64 capacity) -> bool {
+    d.slots <- slots;
+    d.capacity <- 0;
+    d.count <- 0;
+    d.order <- 0;
+    $if (slots as ptr as uint64 == 0 || capacity == 0 || capacity > 4096) { $ret false; }
+    d.capacity <- capacity;
+    $ret true;
+}
+# the driver record stays the caller's and has to live as long as the table
+$fn: drivers_register(&mut Drivers d, *Driver driver) -> int64 {
+    $if (driver as ptr as uint64 == 0) { $ret BINDING_REFUSED; }
+    $var: uint64 i <- 0;
+    $while (i < d.count) {
+        $if (d.slots[i] as ptr as uint64 == driver as ptr as uint64) { $ret BINDING_BUSY; }
+        i += 1;
+    }
+    $if (d.count >= d.capacity) { $ret BINDING_FULL; }
+    d.slots[d.count] <- driver;
+    d.count += 1;
+    $ret BINDING_GOOD;
+}
+$fn: driver_matches(*Driver driver, *Device device) -> bool {
+    $if (driver.wanted.kind != device.identity.kind) { $ret false; }
+    $if (driver.wanted.vendor != BINDING_ANY && driver.wanted.vendor != device.identity.vendor) { $ret false; }
+    $if (driver.wanted.device != BINDING_ANY && driver.wanted.device != device.identity.device) { $ret false; }
+    $ret (driver.wanted.class_value & driver.class_mask) == (device.identity.class_value & driver.class_mask);
+}
+$fn: device_start(*Device device, uint32 kind, uint32 vendor, uint32 identity, uint32 class_value, ptr handle) -> void {
+    device.identity.kind <- kind;
+    device.identity.vendor <- vendor;
+    device.identity.device <- identity;
+    device.identity.class_value <- class_value;
+    device.handle <- handle;
+    device.driver <- 0 as ptr as *Driver;
+    device.attached <- 0;
+}
+$fn: drivers_attach(&mut Drivers d, *Device device) -> int64 {
+    $if (device.attached != 0) { $ret BINDING_BUSY; }
+    $var: uint64 i <- 0;
+    $while (i < d.count) {
+        $var: *Driver driver <- d.slots[i];
+        $if (driver_matches(driver, device)) {
+            $if (driver.probe(driver.context, device.handle)) {
+                d.order += 1;
+                device.driver <- driver;
+                device.attached <- d.order;
+                $ret BINDING_GOOD;
+            }
+        }
+        i += 1;
+    }
+    $ret BINDING_NO_DRIVER;
+}
+$fn: drivers_detach(*Device device) -> int64 {
+    $if (device.attached == 0) { $ret BINDING_REFUSED; }
+    $var: *Driver driver <- device.driver;
+    device.attached <- 0;
+    device.driver <- 0 as ptr as *Driver;
+    driver.stop(driver.context, device.handle);
+    $ret BINDING_GOOD;
+}
+# stops every attached device of the array, the last attached first; answers how many were stopped
+$fn: drivers_stop_all(*Device devices, uint64 count) -> uint64 {
+    $var: uint64 stopped <- 0;
+    $loop {
+        $var: uint64 latest <- 0;
+        $var: uint64 which <- 0;
+        $var: uint64 i <- 0;
+        $while (i < count) {
+            $if (devices[i].attached > latest) { latest <- devices[i].attached; which <- i; }
+            i += 1;
+        }
+        $if (latest == 0) { $ret stopped; }
+        drivers_detach(&devices[which]);
+        stopped += 1;
+    }
+}

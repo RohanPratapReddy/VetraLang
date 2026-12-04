@@ -1,0 +1,185 @@
+$lang: 6;
+# mvc toolkit, drivers: finding the functions on a PCI bus and reading their configuration space, over a register bus laid out as the memory
+# mapped configuration window is: bus number from bit 20, device from bit 15, function from bit 12, register below (compared with
+# linux/pci-ecam.h; register offsets and bits with linux/pci_regs.h). The older way through two ports of a PC can stand behind the same bus.
+# Nothing a device answers is trusted: list walks are bounded, numbers are checked, and a region that makes no sense is refused. Bridges are
+# not followed: the caller names the range of bus numbers and all of it is looked at. Tested against an imitation; no bus has been read.
+$import: ../core/bits;
+$import: ../hardware/bus;
+
+$const: uint64 PCI_COMMAND_REGISTER <- 0x04;
+$const: uint64 PCI_STATUS_REGISTER <- 0x06;
+$const: uint64 PCI_CLASS_REGISTER <- 0x08;
+$const: uint64 PCI_HEADER_REGISTER <- 0x0E;
+$const: uint64 PCI_FIRST_REGION <- 0x10;
+$const: uint64 PCI_CAPABILITY_POINTER <- 0x34;
+$const: uint64 PCI_COMMAND_PORTS <- 0x1;
+$const: uint64 PCI_COMMAND_MEMORY_SPACE <- 0x2;
+$const: uint64 PCI_COMMAND_BUS_MASTER <- 0x4;
+$const: uint64 PCI_STATUS_HAS_CAPABILITIES <- 0x10;
+$const: uint8 PCI_CAPABILITY_MESSAGES <- 0x05;
+$const: uint8 PCI_CAPABILITY_EXPRESS <- 0x10;
+$const: uint8 PCI_CAPABILITY_MESSAGE_TABLE <- 0x11;
+# a list of capabilities longer than this goes round
+$const: uint64 PCI_CAPABILITY_MOST <- 48;
+
+$struct: PciFunction {
+    uint64 bus;
+    uint64 device;
+    uint64 function;
+    uint16 vendor;
+    uint16 identity;
+    uint8 class_base;
+    uint8 class_sub;
+    uint8 interface;
+    uint8 revision;
+    # the layout of the rest of the header: 0 a device, 1 a bridge
+    uint8 layout;
+    bool several;
+}
+$struct: PciRegion {
+    uint64 address;
+    uint64 length;
+    bool ports;
+    bool wide;
+    bool prefetch;
+}
+
+# the place of a register in the window; all ones, which every bus refuses, for numbers that do not exist
+$fn: pci_place(uint64 bus, uint64 device, uint64 function, uint64 register) -> uint64 {
+    $if (bus > 255 || device > 31 || function > 7 || register > 4095) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret (bus <&s 20) | (device <&s 15) | (function <&s 12) | register;
+}
+$fn: pci_read(&mut RegisterBus window, &PciFunction f, uint64 register, int64 width) -> uint64 { $ret bus_read(window, pci_place(f.bus, f.device, f.function, register), width); }
+$fn: pci_write(&mut RegisterBus window, &PciFunction f, uint64 register, int64 width, uint64 value) -> bool { $ret bus_write(window, pci_place(f.bus, f.device, f.function, register), width, value); }
+
+# false when there is no function at these numbers
+$fn: pci_look(&mut RegisterBus window, uint64 bus, uint64 device, uint64 function, &mut PciFunction f) -> bool {
+    f.bus <- bus;
+    f.device <- device;
+    f.function <- function;
+    $var: uint64 first <- bus_read(&mut *window, pci_place(bus, device, function, 0), 4);
+    $var: uint64 vendor <- first & 0xFFFF;
+    $if (vendor == 0xFFFF || vendor == 0) { $ret false; }
+    f.vendor <- vendor as uint16;
+    f.identity <- (first >&s 16) as uint16;
+    $var: uint64 class <- bus_read(&mut *window, pci_place(bus, device, function, PCI_CLASS_REGISTER), 4);
+    f.revision <- (class & 255) as uint8;
+    f.interface <- ((class >&s 8) & 255) as uint8;
+    f.class_sub <- ((class >&s 16) & 255) as uint8;
+    f.class_base <- ((class >&s 24) & 255) as uint8;
+    $var: uint64 header <- bus_read(window, pci_place(bus, device, function, PCI_HEADER_REGISTER), 1);
+    f.layout <- (header & 0x7F) as uint8;
+    f.several <- (header & 0x80) != 0;
+    $ret true;
+}
+# every function of the buses first_bus to last_bus into found, which holds capacity entries; total counts all there are, so that a caller
+# sees when some did not fit. Answers how many were stored; 0 with total 0 for a range that is none
+$fn: pci_scan(&mut RegisterBus window, uint64 first_bus, uint64 last_bus, *PciFunction found, uint64 capacity, &mut uint64 total) -> uint64 {
+    *total <- 0;
+    $if (first_bus > last_bus || last_bus > 255) { $ret 0; }
+    $var: uint64 stored <- 0;
+    $var: PciFunction f;
+    $var: uint64 bus <- first_bus;
+    $while (bus <= last_bus) {
+        $var: uint64 device <- 0;
+        $while (device < 32) {
+            $var: uint64 function <- 0;
+            $var: uint64 functions <- 1;
+            $while (function < functions) {
+                $if (pci_look(&mut *window, bus, device, function, &mut f)) {
+                    $if (function == 0 && f.several) { functions <- 8; }
+                    $if (stored < capacity) {
+                        pci_copy(&mut f, &found[stored]);
+                        stored += 1;
+                    }
+                    *total <- *total + 1;
+                }
+                function += 1;
+            }
+            device += 1;
+        }
+        bus += 1;
+    }
+    $ret stored;
+}
+$fn: pci_copy(&mut PciFunction from, *PciFunction to) -> void {
+    to.bus <- from.bus;
+    to.device <- from.device;
+    to.function <- from.function;
+    to.vendor <- from.vendor;
+    to.identity <- from.identity;
+    to.class_base <- from.class_base;
+    to.class_sub <- from.class_sub;
+    to.interface <- from.interface;
+    to.revision <- from.revision;
+    to.layout <- from.layout;
+    to.several <- from.several;
+}
+# the register where the capability with this identifier starts, or 0
+$fn: pci_capability(&mut RegisterBus window, &PciFunction f, uint8 wanted) -> uint64 {
+    $if ((pci_read(&mut *window, f, PCI_STATUS_REGISTER, 2) & PCI_STATUS_HAS_CAPABILITIES) == 0) { $ret 0; }
+    $var: uint64 at <- pci_read(&mut *window, f, PCI_CAPABILITY_POINTER, 1) & 0xFC;
+    $var: uint64 steps <- 0;
+    # capabilities lie behind the header of 64 bytes
+    $while (at >= 64 && steps < PCI_CAPABILITY_MOST) {
+        $var: uint64 identifier <- pci_read(&mut *window, f, at, 1);
+        $if (identifier == 0xFF) { $break; }
+        $if (identifier == wanted as uint64) { $ret at; }
+        at <- pci_read(&mut *window, f, at + 1, 1) & 0xFC;
+        steps += 1;
+    }
+    $ret 0;
+}
+# the region of address register number index: where it is and how long, found by writing all ones and reading back, with the function's
+# decoding switched off meanwhile; both are put back. False for a register that does not exist or is not implemented, or whose answer is no
+# power of two; index of a wide region is the first of its two. Not to be used on a function that is working
+$fn: pci_region(&mut RegisterBus window, &PciFunction f, uint64 index, &mut PciRegion out) -> bool {
+    out.address <- 0;
+    out.length <- 0;
+    out.ports <- false;
+    out.wide <- false;
+    out.prefetch <- false;
+    $var: uint64 registers <- 0;
+    $if (f.layout == 0) { registers <- 6; }
+    $if (f.layout == 1) { registers <- 2; }
+    $if (index >= registers) { $ret false; }
+    $var: uint64 at <- PCI_FIRST_REGION + 4 * index;
+    $var: uint64 low <- pci_read(&mut *window, f, at, 4);
+    $var: bool ports <- (low & 1) != 0;
+    $var: bool wide <- !ports && (low & 0x6) == 0x4;
+    $if (!ports && (low & 0x6) != 0 && !wide) { $ret false; }
+    $if (wide && index + 1 >= registers) { $ret false; }
+    $var: uint64 command <- pci_read(&mut *window, f, PCI_COMMAND_REGISTER, 2);
+    pci_write(&mut *window, f, PCI_COMMAND_REGISTER, 2, command & ~(PCI_COMMAND_PORTS | PCI_COMMAND_MEMORY_SPACE));
+    pci_write(&mut *window, f, at, 4, 0xFFFFFFFF);
+    $var: uint64 answer <- pci_read(&mut *window, f, at, 4);
+    pci_write(&mut *window, f, at, 4, low);
+    $var: uint64 high <- 0;
+    $var: uint64 answer_high <- 0xFFFFFFFF;
+    $if (wide) {
+        high <- pci_read(&mut *window, f, at + 4, 4);
+        pci_write(&mut *window, f, at + 4, 4, 0xFFFFFFFF);
+        answer_high <- pci_read(&mut *window, f, at + 4, 4);
+        pci_write(&mut *window, f, at + 4, 4, high);
+    }
+    pci_write(&mut *window, f, PCI_COMMAND_REGISTER, 2, command);
+    $if (!bus_good(&*window)) { $ret false; }
+    $var: uint64 kept <- 0xFFFFFFF0;
+    $if (ports) { kept <- 0xFFFFFFFC; }
+    $var: uint64 mask <- answer & kept;
+    # a port region may implement only the lower sixteen bits
+    $if (ports && mask != 0 && (mask >&s 16) == 0) { mask <- mask | 0xFFFF0000; }
+    $if (wide) { mask <- mask | (answer_high <&s 32); } $else $if (mask != 0) { mask <- mask | 0xFFFFFFFF00000000; }
+    $if (mask == 0) { $ret false; }
+    $var: uint64 length <- (~mask) +% 1;
+    $if (!bits_power_of_two(length)) { $ret false; }
+    $var: uint64 address <- (low & kept) | (high <&s 32);
+    $if ((address & (length - 1)) != 0) { $ret false; }
+    out.address <- address;
+    out.length <- length;
+    out.ports <- ports;
+    out.wide <- wide;
+    out.prefetch <- !ports && (low & 0x8) != 0;
+    $ret true;
+}
