@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 | tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
+| translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 
 ## Queued, in order
 Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 2 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 8 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
-| 9 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 10 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 11 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 1 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 2 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 7 | vulnerability prevention, next stage | `docs/vulnerability-prevention` | areas no running item owns | P list |
+| 8 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 9 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 10 | `mvc`: commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 11 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -114,7 +114,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `ucf_frame_wrap` and `ucf_frame_unwrap` refuse: the frame reader they imported does not exist.
 - Unwritten: proc sandbox section 4; the `docs/non-std/sys` observability and security, distributed storage, streaming and cluster libraries; unmatched names; partial rows. `sys/ipc` and `sys/process_sandbox` have no runtime test; ticket logic unreviewed. The hybrid ML-KEM exchange has a round trip test only (its parts match openssl); FROST has no RFC 9591 vector run.
 
-### X: translation (`translational-lowering.md`)
+### X: translation (running; `translational-lowering.md`)
 - VF-28 (low): two translation scripts use a predictable scratch folder name.
 - Not started: Go, JavaScript, TypeScript, Python, Ruby (the last four also need a runtime model; `ruby` and `tsc` absent on this host), VBF back to source.
 - C++, Java, Rust (textual MIR of rustc 1.98.1 only) are small subsets; C and LLVM IR still partial; source maps, rest of the C diagnostics, word form decoder.
@@ -145,7 +145,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - At the last whole check (without `crypto`, before these fixes) 293 `stdlib` files were refused (939 accepted); not re-run. Not rechecked since: `ml_dl`, `science`, `math/linalg`, `linalg_float`, `matrix_tensor`, `numerics`, `backend/workers/{cache/store,queue/snapshot}`, `db/nosql/{collection,container}`.
 - Unbuilt: Brotli encoder, piecewise decoding, large window; parts of address translation and edge ingress; the rest of property lists and the XML path language; columnar array format, XML transform, binary document encoders, offset table builder, logging configuration; `network_authentication_ticket`; missing and partial rows.
 
-### N: naming and directory (running; `.dmp/.audit/build-vndi-progress.md`)
+### N: naming and directory (`.dmp/.audit/build-vndi-progress.md`)
+- Round five (2026-12-04): VF-24 fixed, shared trust state lock, revocation reaches watches; nine tests reported passing. Open: removal of a whole entry undetected; directory attributes only transport authenticated; one level watch on a refused context fails; registry host, broker, LDAP, DNS and provider paths never executed; `vulnerability-fixes.md` ordering list still names VF-24.
 - Pass of 2026-12-03 (755bcbf7a, 16135148f): VF-23 fixed (the finding row still reads open, for the vulnerability item), signed links, quarantine and revocation sequence faults fixed, no process creation. Open: attributes and contexts are not signed (new finding, needs a design decision); no lock on a shared trust state file; revocation purge of caches and watches unverified; LDAP, DNS, registry host and broker paths never executed.
 - Compiles, links and runs; 221 checks reported passing. 32 rows partial, 1 absent (a runtime duty).
 - Never executed: LDAP and DNS network paths, registry host, broker channel, provider manifests, revocation lists, persisted trust state, quarantine release, sync ingestion, schema enforcement.
@@ -185,7 +186,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - `vetra` forwards the key words (`vcmd`): approved; done 2026-12-04 by the coordinating session.
 - The two refused test runs: approved after the files are read. `wasm_test.vtra`: run 2026-12-04 by the coordinating session (release passes, development exhausts the stack). Compiler regression programs of `tests/vetrac/compl/lang`: next vulnerability pass.
 - Sealing: move `vetrac/encrypt` to the full language, after a review of the library cryptography it needs (front end build change in `vcmd`).
-- Naming: sign attributes and contexts (design page first, then format and code).
+- Naming: sign attributes and contexts: done (930559f6d, ea84118ae, VF-24).
 - Runtime: the release signature label `vetra-seal/v1/release` stays.
 - `mvc` ARM64 and RISC-V: run the output on the GitHub runner (user mode emulator installed there, not on this host).
 - Engines: `mvc` stays minimal; engines are rewritten without `str`, lists, `Result`, `Option` and `$impl`, a few math engines first to measure the effort.
