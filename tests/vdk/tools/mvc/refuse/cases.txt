@@ -2299,3 +2299,31 @@ $fn: go() -> void { interrupt_load(); }
 === ports_through_library_user | profile_refused |
 $import: core::{ processor_halt };
 $fn: go() -> void { processor_halt(); }
+=== units_off_user | profile_refused |
+$import: core/units;
+$fn: go() -> void { processor_units_off(true); }
+=== units_off_machine_user | profile_refused |
+$import: core/units;
+$fn: go() -> void { processor_units_off_machine(false); }
+=== units_off_in_variable_user | profile_refused |
+$import: core/units;
+$var: $fn(bool) -> void off <- processor_units_off;
+$fn: go() -> void { off(true); }
+=== units_off_arm_user | profile_refused | --target=arm64
+$import: core/units;
+$fn: go() -> void { processor_units_off(true); }
+=== units_off_riscv_user | profile_refused | --target=riscv64
+$import: core/units;
+$fn: go() -> void { processor_units_off_machine(false); }
+=== fault_address_user | profile_refused |
+$import: kernel/faults;
+$fn: go() -> uint64 { $ret page_fault_address(); }
+=== fault_address_taken_user | profile_refused |
+$import: kernel/faults;
+$fn: go() -> ptr { $ret page_fault_address as ptr; }
+=== paging_user | profile_refused |
+$import: kernel/paging;
+$fn: go() -> void { page_forget(0); }
+=== privilege_user | profile_refused |
+$import: kernel/privilege;
+$fn: go() -> void { msr_write(0, 0); }

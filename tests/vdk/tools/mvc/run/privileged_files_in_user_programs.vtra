@@ -1,12 +1,15 @@
 $lang: 6;
 # status: 0
-# a user program may import the library files that hold port and interrupt instructions and use what in them needs no privilege
+# a user program may import the library files that hold privileged instructions and use what in them needs no privilege
 $import: core/ports;
 $import: core/interrupts;
+$import: core/units;
+$import: kernel/faults;
 $var: Gate one_gate;
 
 $fn: main() -> int64 {
     gate_set(&one_gate, 0x1122334455667788, 8, 0, 0x8E);
     $if (gate_handler(&one_gate) != 0x1122334455667788) { $ret 1; }
+    $if (!page_fault_was_write(2) || fault_has_code(FAULT_BREAKPOINT) || fault_dispatch(FAULT_PAGE, 0, 0 as ptr)) { $ret 2; }
     $ret 0;
 }

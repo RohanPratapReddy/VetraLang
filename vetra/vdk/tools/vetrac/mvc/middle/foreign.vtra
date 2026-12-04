@@ -4,16 +4,22 @@ $lang: 6;
 
 $const: int64 X_FOREIGN <- 440;
 
-# whether the function of the library executes a port or interrupt instruction while a user program is built. Such functions are left out
-# as the ones of another target are, so that a program may still import the files that hold them: every function of core/ports (port
-# input and output, halting, interrupts on and off), the loading of the interrupt table, and the leaving for user level by an interrupt
-# return
+# the functions of core/units, which write control registers on every target
+$fn: units_function(ptr name) -> bool { $ret str_eq(name, "processor_units_off") || str_eq(name, "processor_units_off_machine"); }
+
+# whether the function of the library executes a privileged instruction while a user program is built. Such functions are left out as the
+# ones of another target are, so that a program may still import the files that hold them: every function of core/ports (port input and
+# output, halting, interrupts on and off), the loading of the interrupt table, the switching off of processor units, the reading of the
+# fault address, and the leaving for user level by an interrupt return. The other privileged functions of the library lie in files that a
+# user program cannot import (kernel/paging, kernel/privilege)
 $fn: privileged_function(ptr cx, ptr at, ptr name) -> bool {
     $if (rd(cx, X_PROFILE) != PROFILE_USER || !in_library(cx, at)) { $ret false; }
     $var: ptr root <- join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/");
     $var: ptr rest <- rdp(rdp(at, TK_FILE), F_PATH) + str_len(root);
     $if (str_eq(rest, "core/ports.vtra")) { $ret true; }
     $if (str_eq(rest, "core/interrupts.vtra")) { $ret str_eq(name, "interrupt_load"); }
+    $if (str_eq(rest, "core/units.vtra")) { $ret units_function(name); }
+    $if (str_eq(rest, "kernel/faults.vtra")) { $ret str_eq(name, "page_fault_address"); }
     $ret str_eq(rest, "kernel/privilege.vtra") && str_eq(name, "enter_user");
 }
 
@@ -51,12 +57,13 @@ $fn: foreign_reference(ptr cx, ptr f) -> ptr {
 }
 $fn: foreign_refused(ptr cx, ptr at, ptr user, ptr name) -> void {
     $var: ptr b <- buf_new(cx, 256);
-    # on x86_64 the only functions a user program lacks are the privileged ones and those that reach them
-    $if (rd(cx, X_TARGET) == TARGET_X86_64) {
+    # on x86_64 the only functions a user program lacks are the privileged ones and those that reach them; on the other targets the
+    # privileged ones that exist there are those of core/units
+    $if (rd(cx, X_TARGET) == TARGET_X86_64 || (rd(cx, X_PROFILE) == PROFILE_USER && units_function(name))) {
         buf_str(cx, b, user);
         buf_str(cx, b, " reaches ");
         buf_str(cx, b, name);
-        buf_str(cx, b, ", which executes a port or interrupt instruction of the library (or calls a function that does): not part of the user profile");
+        buf_str(cx, b, ", which executes a privileged instruction of the library (or calls a function that does): not part of the user profile");
         buf_byte(cx, b, 0);
         fail(cx, at, "profile_refused", buf_data(b));
     }

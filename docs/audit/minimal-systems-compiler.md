@@ -589,23 +589,26 @@ parameters in 1.5 s, fields in 0.7 s, match arms in 7.6 s, and 10,000 of each in
 | Core language, constants, static data | yes | yes | yes |
 | Inline assembly, volatile, sections, interrupts | yes | yes | refused |
 | Linker script (`-T`, `--entry`) | yes | yes | yes |
-| Port and interrupt instructions of the core and kernel library | yes | yes | refused |
+| Privileged instructions of the core and kernel library (ports, interrupts, control registers) | yes | yes | refused |
 | Function pointers, atomics, barriers, bypass and sync tags | pointers only | yes | yes |
 | Dynamic memory, standard streams, handles, threads | refused | kernel heap only | yes |
 
 * `-T` is accepted in the user profile (`run/toolchain`, `placed_user`, links and runs a program with `run/fixtures/user_placed.ld`).
-* Refused with `profile_refused`, naming the function: every function of `core/ports`, `interrupt_load` of `core/interrupts` and
-  `enter_user` of `kernel/privilege`, when a user program calls it, takes its address, stores its address in static data, or reaches it
-  through another library function. Importing those files without reaching such a function stays allowed (the interrupt table helpers
-  build and run). `$import: core;` and `$import: kernel;` as a whole, and every toolkit file with `$asm`, were refused before and are.
+* Refused with `profile_refused`, naming the function: every function of `core/ports`, `interrupt_load` of `core/interrupts`,
+  `processor_units_off` and `processor_units_off_machine` of `core/units` (on x86-64, ARM64 and RISC-V 64), `page_fault_address` of
+  `kernel/faults` and `enter_user` of `kernel/privilege`, when a user program calls it, takes its address, stores its address in static
+  data, or reaches it through another library function. Importing `core/ports`, `core/interrupts`, `core/units` or `kernel/faults`
+  without reaching such a function stays allowed (the interrupt table and fault table helpers build and run). `$import: core;` and
+  `$import: kernel;` as a whole, and every toolkit file with `$asm`, were refused before and are.
   Cases `*_user` of `refuse/cases.txt`, `run/privileged_files_in_user_programs`.
+* The other privileged functions of the library cannot be imported by a user program at all, also not by name: `space_activate` and
+  `page_forget` of `kernel/paging` (the file imports `core`, which has volatile access), `msr_read`, `msr_write` and `system_install` of
+  `kernel/privilege` (the file has naked functions). Cases `paging_user`, `privilege_user`. Found by reading every library file with
+  `$asm`; the remaining blocks (`kernel/spinlock`, `kernel/context`, `user/signal`, `user/thread`) hold nothing privileged.
 * **Cannot be refused**: what an `$asm` text does. The compiler does not read it. A user program's own `$asm` is refused, but the `$asm`
   of files under the library folder is trusted, and `--library=DIR` chooses that folder; objects and archives given to the linker are not
   inspected, and bytes written as data in trusted `$asm` can encode any instruction. The processor, not the compiler, keeps a user
   program out of ring 0 instructions.
-* Still reachable and privileged, but neither port nor interrupt, so outside the decision: `processor_units_off` and
-  `processor_units_off_machine` of `core/units` (writes of `cr0` and `cr4`) and `page_fault_address` of `kernel/faults` (read of `cr2`).
-  They fault outside ring 0. Recommendation: refuse them the same way.
 
 | Check | Result |
 | :--- | :--- |
