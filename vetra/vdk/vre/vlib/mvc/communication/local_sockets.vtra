@@ -1,0 +1,216 @@
+$lang: 6;
+# mvc toolkit, communication: the states of local sockets over a table of the caller: opening, binding a name, listening with a backlog,
+# connecting, accepting, pairs and closing, with the types, rules and error values of Linux. Each function is one attempt and changes
+# records only. The bytes of a connection travel in what the program puts beside each socket (a pipe state for each direction of a stream,
+# a message box for datagrams); waiting is done with a wait set; whether a caller may reach a name is the program's check. Not for use by
+# two processors at once without a lock. Plain logic for every profile.
+$import: local_addresses;
+
+$const: uint64 SOCKET_STREAM <- 1;
+$const: uint64 SOCKET_DATAGRAM <- 2;
+$const: uint64 SOCKET_PACKETS <- 5;
+
+$const: uint64 SOCKET_FREE <- 0;
+$const: uint64 SOCKET_OPEN <- 1;
+$const: uint64 SOCKET_LISTENING <- 2;
+# waits in the backlog of the listener named by peer
+$const: uint64 SOCKET_CONNECTING <- 3;
+$const: uint64 SOCKET_CONNECTED <- 4;
+# the other end is gone; what it sent can still be read
+$const: uint64 SOCKET_PEER_GONE <- 5;
+
+$const: int64 SOCKET_NOT_NOW <- -11;
+$const: int64 SOCKET_FULL <- -12;
+$const: int64 SOCKET_REFUSED_ARGUMENT <- -22;
+$const: int64 SOCKET_WRONG_TYPE <- -91;
+$const: int64 SOCKET_NOT_SUPPORTED <- -95;
+$const: int64 SOCKET_NAME_TAKEN <- -98;
+$const: int64 SOCKET_RESET <- -104;
+$const: int64 SOCKET_ALREADY_CONNECTED <- -106;
+$const: int64 SOCKET_NOT_CONNECTED <- -107;
+$const: int64 SOCKET_REFUSED <- -111;
+
+$struct: LocalSocket {
+    uint64 state;
+    uint64 type;
+    LocalAddress address;
+    uint64 peer;
+    # of a listener: how many may wait, and how many do
+    uint64 backlog;
+    uint64 waiting;
+    # of a waiter: its place in the order of arrival
+    uint64 order;
+    # a connect that was in a backlog when the listener closed
+    bool refused;
+}
+$struct: LocalSockets { *LocalSocket sockets; uint64 count; uint64 order; }
+
+$fn: sockets_start(&mut LocalSockets t, *LocalSocket sockets, uint64 count) -> bool {
+    t.sockets <- sockets;
+    t.count <- 0;
+    t.order <- 0;
+    $if (sockets as ptr as uint64 == 0 || count == 0) { $ret false; }
+    t.count <- count;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        sockets[i].state <- SOCKET_FREE;
+        i += 1;
+    }
+    $ret true;
+}
+$fn: socket_used(&LocalSockets t, uint64 i) -> bool { $ret i < t.count && t.sockets[i].state != SOCKET_FREE; }
+# the number of a new socket, SOCKET_REFUSED_ARGUMENT for an unknown type, SOCKET_FULL
+$fn: socket_open(&mut LocalSockets t, uint64 type) -> int64 {
+    $if (type != SOCKET_STREAM && type != SOCKET_DATAGRAM && type != SOCKET_PACKETS) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $var: uint64 i <- 0;
+    $while (i < t.count) {
+        $if (t.sockets[i].state == SOCKET_FREE) {
+            t.sockets[i].state <- SOCKET_OPEN;
+            t.sockets[i].type <- type;
+            t.sockets[i].address.kind <- LOCAL_UNNAMED;
+            t.sockets[i].address.length <- 0;
+            t.sockets[i].peer <- 0;
+            t.sockets[i].backlog <- 0;
+            t.sockets[i].waiting <- 0;
+            t.sockets[i].order <- 0;
+            t.sockets[i].refused <- false;
+            $ret i as int64;
+        }
+        i += 1;
+    }
+    $ret SOCKET_FULL;
+}
+# the socket bound to the name, or -1
+$fn: socket_named(&LocalSockets t, &LocalAddress a) -> int64 {
+    $if (a.kind == LOCAL_UNNAMED) { $ret -1; }
+    $var: uint64 i <- 0;
+    $while (i < t.count) {
+        $if (t.sockets[i].state != SOCKET_FREE) {
+            $var: bool same <- false;
+            $unsafe { same <- local_address_equal(&t.sockets[i].address, a); }
+            $if (same) { $ret i as int64; }
+        }
+        i += 1;
+    }
+    $ret -1;
+}
+$fn: socket_bind(&mut LocalSockets t, uint64 i, &LocalAddress a) -> int64 {
+    $if (!socket_used(&*t, i) || a.kind == LOCAL_UNNAMED || a.length > LOCAL_NAME_MOST || t.sockets[i].address.kind != LOCAL_UNNAMED) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $if (socket_named(&*t, a) >= 0) { $ret SOCKET_NAME_TAKEN; }
+    t.sockets[i].address.kind <- a.kind;
+    t.sockets[i].address.length <- a.length;
+    $var: uint64 n <- 0;
+    $while (n < a.length) {
+        t.sockets[i].address.name[n] <- a.name[n];
+        n += 1;
+    }
+    $ret 0;
+}
+$fn: socket_listen(&mut LocalSockets t, uint64 i, uint64 backlog) -> int64 {
+    $if (!socket_used(&*t, i)) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $if (t.sockets[i].type == SOCKET_DATAGRAM) { $ret SOCKET_NOT_SUPPORTED; }
+    $if (t.sockets[i].address.kind == LOCAL_UNNAMED || (t.sockets[i].state != SOCKET_OPEN && t.sockets[i].state != SOCKET_LISTENING)) { $ret SOCKET_REFUSED_ARGUMENT; }
+    t.sockets[i].state <- SOCKET_LISTENING;
+    t.sockets[i].backlog <- backlog;
+    $if (backlog == 0) { t.sockets[i].backlog <- 1; }
+    $ret 0;
+}
+# for a stream or packet socket: 0 means that it now waits to be accepted. SOCKET_REFUSED when nothing listens under the name,
+# SOCKET_NOT_NOW when the backlog is full. A datagram socket only records where it sends, and may be pointed elsewhere again
+$fn: socket_connect(&mut LocalSockets t, uint64 i, &LocalAddress a) -> int64 {
+    $if (!socket_used(&*t, i)) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $var: uint64 type <- t.sockets[i].type;
+    $if (type != SOCKET_DATAGRAM) {
+        $if (t.sockets[i].state == SOCKET_CONNECTED || t.sockets[i].state == SOCKET_PEER_GONE) { $ret SOCKET_ALREADY_CONNECTED; }
+        $if (t.sockets[i].state != SOCKET_OPEN) { $ret SOCKET_REFUSED_ARGUMENT; }
+    }
+    $var: int64 to <- socket_named(&*t, a);
+    $if (to < 0) { $ret SOCKET_REFUSED; }
+    $if (t.sockets[to].type != type) { $ret SOCKET_WRONG_TYPE; }
+    $if (type == SOCKET_DATAGRAM) {
+        t.sockets[i].peer <- to as uint64;
+        t.sockets[i].state <- SOCKET_CONNECTED;
+        $ret 0;
+    }
+    $if (t.sockets[to].state != SOCKET_LISTENING) { $ret SOCKET_REFUSED; }
+    $if (t.sockets[to].waiting >= t.sockets[to].backlog) { $ret SOCKET_NOT_NOW; }
+    t.order <- t.order + 1;
+    t.sockets[to].waiting <- t.sockets[to].waiting + 1;
+    t.sockets[i].state <- SOCKET_CONNECTING;
+    t.sockets[i].peer <- to as uint64;
+    t.sockets[i].order <- t.order;
+    t.sockets[i].refused <- false;
+    $ret 0;
+}
+$fn: socket_join(&mut LocalSockets t, uint64 a, uint64 b) -> void {
+    t.sockets[a].state <- SOCKET_CONNECTED;
+    t.sockets[a].peer <- b;
+    t.sockets[b].state <- SOCKET_CONNECTED;
+    t.sockets[b].peer <- a;
+}
+# takes the longest waiting connect of the listener: the number of the new socket at the listener's end, SOCKET_NOT_NOW when nobody waits,
+# SOCKET_FULL when no socket is free (the connect keeps waiting)
+$fn: socket_accept(&mut LocalSockets t, uint64 listener) -> int64 {
+    $if (!socket_used(&*t, listener)) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $if (t.sockets[listener].type == SOCKET_DATAGRAM) { $ret SOCKET_NOT_SUPPORTED; }
+    $if (t.sockets[listener].state != SOCKET_LISTENING) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $var: int64 first <- -1;
+    $var: uint64 i <- 0;
+    $while (i < t.count) {
+        $if (t.sockets[i].state == SOCKET_CONNECTING && t.sockets[i].peer == listener) {
+            $if (first < 0 || t.sockets[i].order < t.sockets[first].order) { first <- i as int64; }
+        }
+        i += 1;
+    }
+    $if (first < 0) { $ret SOCKET_NOT_NOW; }
+    $var: uint64 type <- t.sockets[listener].type;
+    $var: int64 made <- socket_open(&mut *t, type);
+    $if (made < 0) { $ret made; }
+    socket_join(&mut *t, first as uint64, made as uint64);
+    t.sockets[listener].waiting <- t.sockets[listener].waiting - 1;
+    $ret made;
+}
+# two open sockets of one type, neither connected, become the ends of one connection
+$fn: socket_pair(&mut LocalSockets t, uint64 a, uint64 b) -> int64 {
+    $if (a == b || !socket_used(&*t, a) || !socket_used(&*t, b) || t.sockets[a].type != t.sockets[b].type) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $if (t.sockets[a].state != SOCKET_OPEN || t.sockets[b].state != SOCKET_OPEN) { $ret SOCKET_ALREADY_CONNECTED; }
+    socket_join(&mut *t, a, b);
+    $ret 0;
+}
+# the other end of a connection, or what the socket has to answer instead: SOCKET_RESET when the end is gone, SOCKET_REFUSED once for a
+# connect the listener dropped, SOCKET_NOT_NOW while it waits to be accepted, SOCKET_NOT_CONNECTED
+$fn: socket_peer(&mut LocalSockets t, uint64 i) -> int64 {
+    $if (!socket_used(&*t, i)) { $ret SOCKET_REFUSED_ARGUMENT; }
+    $if (t.sockets[i].state == SOCKET_CONNECTED) { $ret t.sockets[i].peer as int64; }
+    $if (t.sockets[i].state == SOCKET_PEER_GONE) { $ret SOCKET_RESET; }
+    $if (t.sockets[i].state == SOCKET_CONNECTING) { $ret SOCKET_NOT_NOW; }
+    $if (t.sockets[i].refused) { t.sockets[i].refused <- false; $ret SOCKET_REFUSED; }
+    $ret SOCKET_NOT_CONNECTED;
+}
+# frees the socket. Connects waiting at a closed listener go back to open and are marked refused; the other end of a connection learns that
+# this one is gone; datagram sockets that sent here are no longer connected
+$fn: socket_close(&mut LocalSockets t, uint64 i) -> bool {
+    $if (!socket_used(&*t, i)) { $ret false; }
+    $var: uint64 state <- t.sockets[i].state;
+    $if (state == SOCKET_CONNECTING) {
+        $var: uint64 at <- t.sockets[i].peer;
+        t.sockets[at].waiting <- t.sockets[at].waiting - 1;
+    }
+    t.sockets[i].state <- SOCKET_FREE;
+    t.sockets[i].address.kind <- LOCAL_UNNAMED;
+    t.sockets[i].address.length <- 0;
+    $var: uint64 n <- 0;
+    $while (n < t.count) {
+        $if (t.sockets[n].state != SOCKET_FREE && t.sockets[n].peer == i) {
+            $if (t.sockets[n].state == SOCKET_CONNECTING) {
+                t.sockets[n].state <- SOCKET_OPEN;
+                t.sockets[n].refused <- true;
+            } $else $if (t.sockets[n].state == SOCKET_CONNECTED) {
+                $if (t.sockets[n].type == SOCKET_DATAGRAM) { t.sockets[n].state <- SOCKET_OPEN; }
+                $else { t.sockets[n].state <- SOCKET_PEER_GONE; }
+            }
+        }
+        n += 1;
+    }
+    $ret true;
+}

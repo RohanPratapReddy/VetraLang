@@ -1,0 +1,146 @@
+$lang: 6;
+# status: 0
+# Local socket addresses as a program hands them over, and the states of local sockets: binding, listening, a backlog, accepting in order,
+# pairs, closing at every state, and many random calls after which the records still hang together. No socket of the host is made. Exit
+# status 0, or the number of the first wrong answer.
+$import: user;
+$import: parts/guarded;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/span;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/communication/local_addresses;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/communication/local_sockets;
+
+$fn: expect(bool good, int64 number) -> void { $if (!good) { process_leave(number); } }
+
+$var: Arr[uint8:128] raw;
+# an address of one name character, abstract or a path
+$fn: named(&mut LocalAddress a, uint8 mark, bool abstract_name) -> void {
+    raw[0] <- 1; raw[1] <- 0;
+    $var: uint64 n <- 3;
+    $if (abstract_name) { raw[2] <- 0; raw[3] <- mark; n <- 4; }
+    $else { raw[2] <- mark; }
+    $var: Span s;
+    span_start(&mut s, &raw[0] as ptr, n);
+    expect(local_address_read(&mut s, a) == 0, 1);
+}
+$fn: read_raw(uint64 n, &mut LocalAddress a) -> int64 {
+    $var: *uint8 copy <- guarded_copy(&raw[0] as *uint8, n);
+    $var: Span s;
+    span_start(&mut s, copy as ptr, n);
+    $ret local_address_read(&mut s, a);
+}
+$fn: addresses() -> void {
+    $var: LocalAddress a;
+    $var: LocalAddress b;
+    $var: int64 i <- 0;
+    $while (i < 128) { raw[i] <- 65; i += 1; }
+    raw[0] <- 1; raw[1] <- 0;
+    expect(read_raw(1, &mut a) == LOCAL_ADDRESS_REFUSED && read_raw(111, &mut a) == LOCAL_ADDRESS_REFUSED, 10);
+    expect(read_raw(2, &mut a) == 0 && a.kind == LOCAL_UNNAMED, 11);
+    expect(read_raw(110, &mut a) == 0 && a.kind == LOCAL_PATH && a.length == 108, 12);
+    raw[5] <- 0;
+    expect(read_raw(110, &mut a) == 0 && a.length == 3, 13);
+    raw[2] <- 0;
+    expect(read_raw(8, &mut b) == 0 && b.kind == LOCAL_ABSTRACT && b.length == 5 && b.name[2] == 0 && !local_address_equal(&a, &b), 14);
+    expect(read_raw(3, &mut b) == 0 && b.kind == LOCAL_ABSTRACT && b.length == 0, 15);
+    raw[0] <- 2;
+    expect(read_raw(8, &mut a) == LOCAL_WRONG_FAMILY, 16);
+}
+
+$var: Arr[LocalSocket:6] table;
+$fn: connections() -> void {
+    $var: LocalSockets t;
+    expect(!sockets_start(&mut t, &table[0] as *LocalSocket, 0) && sockets_start(&mut t, &table[0] as *LocalSocket, 6), 20);
+    $var: LocalAddress a;
+    $var: LocalAddress p;
+    named(&mut a, 97, true);
+    named(&mut p, 97, false);
+    $var: uint64 server <- socket_open(&mut t, SOCKET_STREAM) as uint64;
+    $var: uint64 first <- socket_open(&mut t, SOCKET_STREAM) as uint64;
+    $var: uint64 second <- socket_open(&mut t, SOCKET_STREAM) as uint64;
+    expect(socket_open(&mut t, 3) == SOCKET_REFUSED_ARGUMENT, 21);
+    expect(socket_listen(&mut t, server, 1) == SOCKET_REFUSED_ARGUMENT && socket_connect(&mut t, first, &a) == SOCKET_REFUSED, 22);
+    expect(socket_bind(&mut t, server, &a) == 0 && socket_bind(&mut t, server, &p) == SOCKET_REFUSED_ARGUMENT && socket_bind(&mut t, first, &a) == SOCKET_NAME_TAKEN, 23);
+    expect(socket_connect(&mut t, first, &a) == SOCKET_REFUSED && socket_connect(&mut t, first, &p) == SOCKET_REFUSED, 24);
+    expect(socket_listen(&mut t, server, 1) == 0, 25);
+    expect(socket_connect(&mut t, first, &a) == 0 && socket_connect(&mut t, second, &a) == SOCKET_NOT_NOW && socket_peer(&mut t, first) == SOCKET_NOT_NOW, 26);
+    expect(socket_listen(&mut t, server, 4) == 0 && socket_connect(&mut t, second, &a) == 0, 27);
+    $var: int64 end <- socket_accept(&mut t, server);
+    expect(end >= 0 && socket_peer(&mut t, first) == end && socket_peer(&mut t, end as uint64) == first as int64, 28);
+    expect(socket_connect(&mut t, first, &a) == SOCKET_ALREADY_CONNECTED && socket_accept(&mut t, first) == SOCKET_REFUSED_ARGUMENT, 29);
+    expect(socket_close(&mut t, server) && socket_peer(&mut t, second) == SOCKET_REFUSED && socket_peer(&mut t, second) == SOCKET_NOT_CONNECTED, 30);
+    expect(socket_close(&mut t, first) && socket_peer(&mut t, end as uint64) == SOCKET_RESET && !socket_close(&mut t, first), 31);
+    expect(socket_pair(&mut t, second, second) == SOCKET_REFUSED_ARGUMENT && socket_pair(&mut t, second, end as uint64) == SOCKET_ALREADY_CONNECTED, 32);
+    $var: uint64 d <- socket_open(&mut t, SOCKET_DATAGRAM) as uint64;
+    $var: uint64 e <- socket_open(&mut t, SOCKET_DATAGRAM) as uint64;
+    expect(socket_listen(&mut t, d, 1) == SOCKET_NOT_SUPPORTED && socket_accept(&mut t, d) == SOCKET_NOT_SUPPORTED, 33);
+    expect(socket_bind(&mut t, d, &p) == 0 && socket_connect(&mut t, e, &p) == 0 && socket_peer(&mut t, e) == d as int64 && socket_connect(&mut t, e, &p) == 0, 34);
+    expect(socket_connect(&mut t, second, &p) == SOCKET_WRONG_TYPE, 35);
+    expect(socket_close(&mut t, d) && socket_peer(&mut t, e) == SOCKET_NOT_CONNECTED, 36);
+}
+
+# what has to hold whatever was asked
+$fn: hangs_together(&LocalSockets t) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < t.count) {
+        $var: uint64 state <- t.sockets[i].state;
+        $var: uint64 peer <- t.sockets[i].peer;
+        $if (state == SOCKET_CONNECTED && t.sockets[i].type != SOCKET_DATAGRAM) {
+            $if (t.sockets[peer].state != SOCKET_CONNECTED || t.sockets[peer].peer != i) { $ret false; }
+        }
+        $if (state == SOCKET_CONNECTED && t.sockets[peer].state == SOCKET_FREE) { $ret false; }
+        $if (state == SOCKET_CONNECTING && t.sockets[peer].state != SOCKET_LISTENING) { $ret false; }
+        $if (state == SOCKET_LISTENING) {
+            $var: uint64 n <- 0;
+            $var: uint64 j <- 0;
+            $while (j < t.count) {
+                $if (t.sockets[j].state == SOCKET_CONNECTING && t.sockets[j].peer == i) { n += 1; }
+                j += 1;
+            }
+            $if (n != t.sockets[i].waiting) { $ret false; }
+        }
+        i += 1;
+    }
+    $ret true;
+}
+$fn: by_chance() -> void {
+    $var: LocalSockets t;
+    expect(sockets_start(&mut t, &table[0] as *LocalSocket, 6), 40);
+    $var: int64 round <- 0;
+    $var: int64 accepted <- 0;
+    $while (round < 40000) {
+        $var: uint64 i <- chance(7);
+        $var: uint64 j <- chance(7);
+        $var: LocalAddress a;
+        named(&mut a, (97 + chance(3)) as uint8, true);
+        $var: uint64 what <- chance(8);
+        $if (what == 0) {
+            $var: uint64 type <- SOCKET_STREAM;
+            $if (chance(4) == 0) { type <- SOCKET_DATAGRAM; }
+            socket_open(&mut t, type);
+        } $else $if (what == 1) {
+            socket_bind(&mut t, i, &a);
+        } $else $if (what == 2) {
+            socket_listen(&mut t, i, chance(3));
+        } $else $if (what == 3) {
+            socket_connect(&mut t, i, &a);
+        } $else $if (what == 4) {
+            $if (socket_accept(&mut t, i) >= 0) { accepted += 1; }
+        } $else $if (what == 5) {
+            socket_pair(&mut t, i, j);
+        } $else $if (what == 6) {
+            socket_peer(&mut t, i);
+        } $else $if (chance(2) == 0) {
+            socket_close(&mut t, i);
+        }
+        expect(hangs_together(&t), 41);
+        round += 1;
+    }
+    expect(accepted > 0, 42);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    addresses();
+    connections();
+    by_chance();
+    print_line("local sockets good");
+    $ret 0;
+}

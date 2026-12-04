@@ -1,0 +1,57 @@
+$lang: 6;
+# mvc toolkit, network: the Ethernet frame header, with at most one 802.1Q tag, read from bytes that are not trusted and written into
+# bytes of the caller. The values are those of linux/if_ether.h. Frames of 802.3 with a length in place of the type are not read. Plain
+# logic for every profile.
+$import: ../core/span;
+$import: checksums;
+
+$const: uint64 ETHERNET_HEADER <- 14;
+$const: uint64 ETHERNET_TAG <- 4;
+$const: uint64 ETHERNET_ADDRESS <- 6;
+# without the frame check sequence
+$const: uint64 ETHERNET_SHORTEST <- 60;
+$const: uint64 ETHERNET_TYPE_INTERNET <- 0x0800;
+$const: uint64 ETHERNET_TYPE_RESOLUTION <- 0x0806;
+$const: uint64 ETHERNET_TYPE_TAGGED <- 0x8100;
+$const: uint64 ETHERNET_TYPE_INTERNET6 <- 0x86DD;
+$const: uint64 ETHERNET_NO_TAG <- 0xFFFFFFFF;
+
+# addresses as numbers of 48 bits, the first byte on the wire highest
+$struct: EthernetFrame { uint64 destination; uint64 source; uint64 tag; uint64 type; uint64 payload; uint64 length; }
+
+$fn: ethernet_group(uint64 address) -> bool { $ret (address & 0x010000000000) != 0; }
+$fn: ethernet_read(&mut Span s, &mut EthernetFrame f) -> int64 {
+    $if (span_length(&*s) < ETHERNET_HEADER) { $ret NETWORK_SHORT; }
+    f.destination <- span_big(&mut *s, 0, 6);
+    f.source <- span_big(&mut *s, 6, 6);
+    f.tag <- ETHERNET_NO_TAG;
+    f.type <- span_be16(&mut *s, 12) as uint64;
+    f.payload <- ETHERNET_HEADER;
+    $if (f.type == ETHERNET_TYPE_TAGGED) {
+        $if (span_length(&*s) < ETHERNET_HEADER + ETHERNET_TAG) { $ret NETWORK_SHORT; }
+        f.tag <- span_be16(&mut *s, 14) as uint64;
+        f.type <- span_be16(&mut *s, 16) as uint64;
+        f.payload <- ETHERNET_HEADER + ETHERNET_TAG;
+        $if (f.type == ETHERNET_TYPE_TAGGED) { $ret NETWORK_UNSUPPORTED; }
+    }
+    $if (f.type < 0x600) { $ret NETWORK_UNSUPPORTED; }
+    # a source is never a group
+    $if (ethernet_group(f.source)) { $ret NETWORK_BAD; }
+    f.length <- span_length(&*s) - f.payload;
+    $ret NETWORK_GOOD;
+}
+# writes the header and answers its length, or 0 when it does not fit or a value is too large; tag ETHERNET_NO_TAG for none
+$fn: ethernet_write(&mut Span out, uint64 destination, uint64 source, uint64 tag, uint64 type) -> uint64 {
+    $var: uint64 length <- ETHERNET_HEADER;
+    $if (tag != ETHERNET_NO_TAG) { length <- ETHERNET_HEADER + ETHERNET_TAG; }
+    $if (destination > 0xFFFFFFFFFFFF || source > 0xFFFFFFFFFFFF || type > 0xFFFF || type < 0x600 || (tag != ETHERNET_NO_TAG && tag > 0xFFFF)) { $ret 0; }
+    $if (!span_fits(&mut *out, 0, length)) { $ret 0; }
+    span_put_big(&mut *out, 0, 6, destination);
+    span_put_big(&mut *out, 6, 6, source);
+    $if (tag != ETHERNET_NO_TAG) {
+        span_put_big(&mut *out, 12, 2, ETHERNET_TYPE_TAGGED);
+        span_put_big(&mut *out, 14, 2, tag);
+    }
+    span_put_big(&mut *out, length - 2, 2, type);
+    $ret length;
+}

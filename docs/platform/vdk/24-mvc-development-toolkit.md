@@ -96,8 +96,8 @@ every effect on hardware is **unproven**, including where the logic is tested. "
 | IPC | message queue store with priorities; counting permits and owned locks | tested | `kernel/message_boxes`, `permits` | named queues, notification; priority inheritance |
 | IPC | shared memory | user side tested; kernel planned | mvc libraries `user/channel` | named objects, kernel mapping |
 | IPC | futex style waiting: wait sets keyed by address with bits, requeue, time limits; checked read of the program's word; user side lock | tested | `kernel/wait_sets`, `futex`; mvc libraries `user/lock` | priority inheritance operations; several processors |
-| IPC | local sockets | planned | `communication/` | both sides |
-| Comms | network sockets and the network path | planned (recommendation: frame, ARP, IPv4, UDP, then a virtio network driver, TCP last; parsers first with hostile input) | `network/` | all |
+| IPC | local sockets: address as handed over, states of binding, listening, backlog, accepting, pairs, closing | tested | `communication/local_addresses`, `local_sockets` | passing descriptors and credentials; shutting one direction; user side wrappers in the `mvc` user library |
+| Comms | Ethernet with one tag, address resolution and neighbour table, IPv4 header, forwarding step and route choice, ICMP, UDP, TCP segment, options and window arithmetic; checksums | tested against published and own sums and damaged input; never on a wire | `network/` | putting fragments together; IPv6; connection states and timers; network socket records; a virtio network queue layout |
 | Drivers | matching drivers to devices | tested | `drivers/binding` | resource records |
 | Drivers | 16550 serial registers and single operations, PCI configuration space | tested against imitations, unproven | `drivers/serial`, `pci` | message signalled interrupts, bridges |
 | Drivers | register and table helpers for interrupt controllers, timers, keyboard, frame buffer, virtio queues | planned | `drivers/` | all |
@@ -129,6 +129,7 @@ builds the facades for their profiles and targets.
 | `kernel/byte_ring`, `pipes`, `files` | ring of bytes, pipe state, descriptor table | built (`input_and_output`) |
 | `kernel/processes`, `services/rules` | process rules; service rules | built (`processes_and_services`) |
 | `filesystem/` | block device and cache, index node types and permissions, paths, second extended layouts and checks | built (`filesystem_pieces`, `second_extended`) |
+| `communication/`, `network/` | local socket addresses and states; Ethernet, address resolution, IPv4, ICMP, UDP and TCP headers, checksums, neighbour table, route choice | built, every profile (`local_sockets`, `network_headers`) |
 | `hardware/transfer` | segment lists and descriptor ring order for devices | built (`input_and_output`) |
 | `drivers/` | driver matching, 16550 serial registers, PCI configuration space | built (`drivers_serial_and_pci`) |
 | `mvc` user library `clock`, `directory` | clocks, sleeping, reading directories, renaming, saving | built (`tests/vdk/tools/mvc/run/library_clock_and_directories`) |
@@ -142,12 +143,12 @@ builds the facades for their profiles and targets.
 
 Done: `core/`, `memory/`, `hardware/` bus and transfer lists; signals on both sides; interrupt lines and deferred work; user memory and system
 call table; pipes and descriptor table; process and service rules; driver matching, serial, PCI; user clocks and directories; `filesystem/`;
-the boot helpers (`verify/`, `formats/`, `handover/`, UEFI layouts, x86_64 tables); areas of address spaces, translation invalidation, waiting, message and scheduling structures. All as helpers under the scope rule.
+the boot helpers (`verify/`, `formats/`, `handover/`, UEFI layouts, x86_64 tables); areas of address spaces, translation invalidation, waiting, message and scheduling structures; local
+sockets and network headers (`communication/`, `network/`). All as helpers under the scope rule.
 
 Found while building: an `$asm` block that names another target is left out of the build without a message, so a function made of one does nothing
 there. The toolkit puts `@cfg` on such functions. The `mvc` libraries `kernel/paging`, `core/ports` and others do not yet.
 
-1. `communication/` and `network/`: address, header and packet layouts and checks.
-2. `firmware/`: ACPI, then the device tree.
-3. `arch/x86_64/`, then register helpers for interrupt controllers, timers, keyboard, frame buffer and block devices.
-4. `arch/arm64/`, `arch/riscv64/`.
+1. `firmware/`: ACPI, then the device tree.
+2. `arch/x86_64/`, then register helpers for interrupt controllers, timers, keyboard, frame buffer and block devices.
+3. `arch/arm64/`, `arch/riscv64/`.

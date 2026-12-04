@@ -1,0 +1,74 @@
+$lang: 6;
+# mvc toolkit, network: UDP and the messages of ICMP over IPv4, read from bytes that are not trusted and written into bytes of the caller,
+# checksums included. The span of a reader is the body of an IPv4 packet, cut to its length. Types of ICMP as in linux/icmp.h. Plain logic
+# for every profile.
+$import: ../core/span;
+$import: checksums;
+
+$const: uint64 DATAGRAM_HEADER <- 8;
+$const: uint64 CONTROL_HEADER <- 8;
+$const: uint64 CONTROL_ECHO_REPLY <- 0;
+$const: uint64 CONTROL_UNREACHABLE <- 3;
+$const: uint64 CONTROL_ECHO <- 8;
+$const: uint64 CONTROL_TIME_EXCEEDED <- 11;
+
+$struct: Datagram { uint64 source_port; uint64 destination_port; uint64 payload; uint64 length; bool checked; }
+
+# source and destination are the addresses of the packet that carried it. A checksum of 0 means that the sender made none
+$fn: datagram_read(&mut Span s, uint32 source, uint32 destination, &mut Datagram d) -> int64 {
+    $if (span_length(&*s) < DATAGRAM_HEADER) { $ret NETWORK_SHORT; }
+    $var: uint64 length <- span_be16(&mut *s, 4) as uint64;
+    $if (length < DATAGRAM_HEADER) { $ret NETWORK_BAD; }
+    $if (length > span_length(&*s)) { $ret NETWORK_SHORT; }
+    d.checked <- span_be16(&mut *s, 6) != 0;
+    $if (d.checked && checksum_finish(checksum_add(checksum_pseudo(source, destination, 17, length), &mut *s, 0, length)) != 0) { $ret NETWORK_BAD_SUM; }
+    d.source_port <- span_be16(&mut *s, 0) as uint64;
+    d.destination_port <- span_be16(&mut *s, 2) as uint64;
+    d.payload <- DATAGRAM_HEADER;
+    d.length <- length - DATAGRAM_HEADER;
+    $ret NETWORK_GOOD;
+}
+# the payload of payload bytes already lies at offset 8 of out: writes the header and the checksum before it and answers the whole length,
+# or 0 when it does not fit or a value is out of range
+$fn: datagram_write(&mut Span out, uint32 source, uint32 destination, uint64 source_port, uint64 destination_port, uint64 payload) -> uint64 {
+    $if (payload > 65535 - DATAGRAM_HEADER || source_port > 65535 || destination_port > 65535) { $ret 0; }
+    $var: uint64 length <- DATAGRAM_HEADER + payload;
+    $if (!span_fits(&mut *out, 0, length)) { $ret 0; }
+    span_put_big(&mut *out, 0, 2, source_port);
+    span_put_big(&mut *out, 2, 2, destination_port);
+    span_put_big(&mut *out, 4, 2, length);
+    span_put_big(&mut *out, 6, 2, 0);
+    $var: uint64 sum <- checksum_finish(checksum_add(checksum_pseudo(source, destination, 17, length), &mut *out, 0, length)) as uint64;
+    # 0 is taken to mean none: the other form of zero is sent
+    $if (sum == 0) { sum <- 0xFFFF; }
+    span_put_big(&mut *out, 6, 2, sum);
+    $ret length;
+}
+
+# rest is the second word: identifier and sequence of an echo, otherwise what the type says
+$struct: Control { uint64 type; uint64 code; uint64 rest; uint64 payload; uint64 length; }
+
+$fn: control_read(&mut Span s, &mut Control c) -> int64 {
+    $var: uint64 whole <- span_length(&*s);
+    $if (whole < CONTROL_HEADER) { $ret NETWORK_SHORT; }
+    $if (checksum_finish(checksum_add(0, &mut *s, 0, whole)) != 0) { $ret NETWORK_BAD_SUM; }
+    c.type <- span_u8(&mut *s, 0) as uint64;
+    c.code <- span_u8(&mut *s, 1) as uint64;
+    c.rest <- span_be32(&mut *s, 4) as uint64;
+    c.payload <- CONTROL_HEADER;
+    c.length <- span_length(&*s) - CONTROL_HEADER;
+    $ret NETWORK_GOOD;
+}
+# the payload already lies at offset 8 of out; answers the whole length or 0
+$fn: control_write(&mut Span out, uint64 type, uint64 code, uint64 rest, uint64 payload) -> uint64 {
+    $if (type > 255 || code > 255 || rest > 0xFFFFFFFF || payload > 65535 - CONTROL_HEADER) { $ret 0; }
+    $var: uint64 length <- CONTROL_HEADER + payload;
+    $if (!span_fits(&mut *out, 0, length)) { $ret 0; }
+    span_put_big(&mut *out, 0, 1, type);
+    span_put_big(&mut *out, 1, 1, code);
+    span_put_big(&mut *out, 2, 2, 0);
+    span_put_big(&mut *out, 4, 4, rest);
+    $var: uint16 sum <- checksum_finish(checksum_add(0, &mut *out, 0, length));
+    span_put_big(&mut *out, 2, 2, sum as uint64);
+    $ret length;
+}

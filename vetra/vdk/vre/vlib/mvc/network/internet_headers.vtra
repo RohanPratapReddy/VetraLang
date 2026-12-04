@@ -1,0 +1,113 @@
+$lang: 6;
+# mvc toolkit, network: the header of IPv4 read from bytes that are not trusted and written into bytes of the caller, the step a forwarder
+# takes on it, and the choice of a route by the longest prefix over a table of the caller. Options are stepped over, not read; fragments
+# are described, not put together. Addresses are numbers with the first byte on the wire highest. Plain logic for every profile.
+$import: ../core/span;
+$import: checksums;
+
+$const: uint64 INTERNET_HEADER <- 20;
+$const: uint64 INTERNET_CONTROL <- 1;
+$const: uint64 INTERNET_STREAM <- 6;
+$const: uint64 INTERNET_DATAGRAM <- 17;
+$const: uint64 INTERNET_DO_NOT_FRAGMENT <- 0x4000;
+$const: uint64 INTERNET_MORE_FRAGMENTS <- 0x2000;
+
+$struct: InternetHeader {
+    uint64 header_length;
+    uint64 total_length;
+    uint64 service;
+    uint64 identification;
+    bool do_not_fragment;
+    bool more_fragments;
+    # in bytes
+    uint64 fragment_offset;
+    uint64 hops;
+    uint64 protocol;
+    uint32 source;
+    uint32 destination;
+}
+
+$fn: internet_is_fragment(&InternetHeader h) -> bool { $ret h.more_fragments || h.fragment_offset != 0; }
+# bytes after the total length are padding of the link and are not part of the packet
+$fn: internet_read(&mut Span s, &mut InternetHeader h) -> int64 {
+    $if (span_length(&*s) < INTERNET_HEADER) { $ret NETWORK_SHORT; }
+    $var: uint64 first <- span_u8(&mut *s, 0) as uint64;
+    $if ((first >&s 4) != 4) { $ret NETWORK_UNSUPPORTED; }
+    h.header_length <- (first & 15) * 4;
+    $if (h.header_length < INTERNET_HEADER) { $ret NETWORK_BAD; }
+    h.total_length <- span_be16(&mut *s, 2) as uint64;
+    $if (h.total_length < h.header_length) { $ret NETWORK_BAD; }
+    $if (h.total_length > span_length(&*s)) { $ret NETWORK_SHORT; }
+    $if (checksum_finish(checksum_add(0, &mut *s, 0, h.header_length)) != 0) { $ret NETWORK_BAD_SUM; }
+    h.service <- span_u8(&mut *s, 1) as uint64;
+    h.identification <- span_be16(&mut *s, 4) as uint64;
+    $var: uint64 fragment <- span_be16(&mut *s, 6) as uint64;
+    $if ((fragment & 0x8000) != 0) { $ret NETWORK_BAD; }
+    h.do_not_fragment <- (fragment & INTERNET_DO_NOT_FRAGMENT) != 0;
+    h.more_fragments <- (fragment & INTERNET_MORE_FRAGMENTS) != 0;
+    h.fragment_offset <- (fragment & 0x1FFF) * 8;
+    $var: uint64 body <- h.total_length - h.header_length;
+    # no put together packet may pass 65535 bytes, and every fragment but the last carries a multiple of 8
+    $if (h.fragment_offset + body > 65535 - h.header_length || (h.more_fragments && (body % 8 != 0 || body == 0))) { $ret NETWORK_BAD; }
+    h.hops <- span_u8(&mut *s, 8) as uint64;
+    h.protocol <- span_u8(&mut *s, 9) as uint64;
+    h.source <- span_be32(&mut *s, 12);
+    h.destination <- span_be32(&mut *s, 16);
+    $ret NETWORK_GOOD;
+}
+# writes a header without options, with its checksum, and answers 20; 0 when it does not fit or a field is out of range. header_length of h
+# is not read
+$fn: internet_write(&mut Span out, &InternetHeader h) -> uint64 {
+    $if (h.total_length < INTERNET_HEADER || h.total_length > 65535 || h.service > 255 || h.identification > 65535 || h.hops > 255 || h.protocol > 255) { $ret 0; }
+    $if ((h.fragment_offset & 7) != 0 || h.fragment_offset >= 65536) { $ret 0; }
+    $if (!span_fits(&mut *out, 0, INTERNET_HEADER)) { $ret 0; }
+    $var: uint64 fragment <- h.fragment_offset // 8;
+    $if (h.do_not_fragment) { fragment <- fragment | INTERNET_DO_NOT_FRAGMENT; }
+    $if (h.more_fragments) { fragment <- fragment | INTERNET_MORE_FRAGMENTS; }
+    span_put_big(&mut *out, 0, 1, 0x45);
+    span_put_big(&mut *out, 1, 1, h.service);
+    span_put_big(&mut *out, 2, 2, h.total_length);
+    span_put_big(&mut *out, 4, 2, h.identification);
+    span_put_big(&mut *out, 6, 2, fragment);
+    span_put_big(&mut *out, 8, 1, h.hops);
+    span_put_big(&mut *out, 9, 1, h.protocol);
+    span_put_big(&mut *out, 10, 2, 0);
+    span_put_big(&mut *out, 12, 4, h.source as uint64);
+    span_put_big(&mut *out, 16, 4, h.destination as uint64);
+    $var: uint16 sum <- checksum_finish(checksum_add(0, &mut *out, 0, INTERNET_HEADER));
+    span_put_big(&mut *out, 10, 2, sum as uint64);
+    $ret INTERNET_HEADER;
+}
+# takes one from the hop count of a packet that was read as good and makes its checksum right again. False, changing nothing, when the
+# packet may go no further (one hop or none left) or the header is not all there
+$fn: internet_take_hop(&mut Span s) -> bool {
+    $var: uint64 length <- ((span_u8(&mut *s, 0) as uint64) & 15) * 4;
+    $if (length < INTERNET_HEADER || !span_fits(&mut *s, 0, length)) { $ret false; }
+    $var: uint64 hops <- span_u8(&mut *s, 8) as uint64;
+    $if (hops <= 1) { $ret false; }
+    span_put_big(&mut *s, 8, 1, hops - 1);
+    span_put_big(&mut *s, 10, 2, 0);
+    $var: uint16 sum <- checksum_finish(checksum_add(0, &mut *s, 0, length));
+    span_put_big(&mut *s, 10, 2, sum as uint64);
+    $ret true;
+}
+
+# whether the first bits bits of the two addresses agree; no address matches a prefix longer than 32
+$fn: internet_prefix_matches(uint32 address, uint32 network, uint64 bits) -> bool {
+    $if (bits == 0) { $ret true; }
+    $if (bits > 32) { $ret false; }
+    $ret (((address ^ network) as uint64) >&s (32 - bits)) == 0;
+}
+$struct: Route { uint32 network; uint64 bits; uint32 next; uint64 link; }
+# the number of the route with the longest prefix that holds the address, the first of equals, or -1
+$fn: routes_find(*Route routes, uint64 count, uint32 address) -> int64 {
+    $var: int64 best <- -1;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (internet_prefix_matches(address, routes[i].network, routes[i].bits)) {
+            $if (best < 0 || routes[i].bits > routes[best].bits) { best <- i as int64; }
+        }
+        i += 1;
+    }
+    $ret best;
+}

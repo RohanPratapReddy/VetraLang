@@ -1,0 +1,77 @@
+$lang: 6;
+# mvc toolkit, network: the Address Resolution Protocol for IPv4 over Ethernet (values of linux/if_arp.h) and a table of learned
+# neighbours over storage of the caller, with entries that age. When to ask, answer or believe is the program's: any host on the link can
+# claim any address. Plain logic for every profile.
+$import: ../core/span;
+$import: checksums;
+
+$const: uint64 RESOLUTION_LENGTH <- 28;
+$const: uint64 RESOLUTION_REQUEST <- 1;
+$const: uint64 RESOLUTION_REPLY <- 2;
+
+$struct: Resolution { uint64 operation; uint64 sender_hardware; uint32 sender; uint64 target_hardware; uint32 target; }
+
+$fn: resolution_read(&mut Span s, &mut Resolution r) -> int64 {
+    $if (span_length(&*s) < RESOLUTION_LENGTH) { $ret NETWORK_SHORT; }
+    # Ethernet hardware, IPv4, their address lengths
+    $if (span_be16(&mut *s, 0) != 1 || span_be16(&mut *s, 2) != 0x0800 || span_u8(&mut *s, 4) != 6 || span_u8(&mut *s, 5) != 4) { $ret NETWORK_UNSUPPORTED; }
+    r.operation <- span_be16(&mut *s, 6) as uint64;
+    $if (r.operation != RESOLUTION_REQUEST && r.operation != RESOLUTION_REPLY) { $ret NETWORK_UNSUPPORTED; }
+    r.sender_hardware <- span_big(&mut *s, 8, 6);
+    r.sender <- span_be32(&mut *s, 14);
+    r.target_hardware <- span_big(&mut *s, 18, 6);
+    r.target <- span_be32(&mut *s, 24);
+    # a group address is nobody's
+    $if ((r.sender_hardware & 0x010000000000) != 0) { $ret NETWORK_BAD; }
+    $ret NETWORK_GOOD;
+}
+$fn: resolution_write(&mut Span out, &Resolution r) -> bool {
+    $if (r.sender_hardware > 0xFFFFFFFFFFFF || r.target_hardware > 0xFFFFFFFFFFFF || !span_fits(&mut *out, 0, RESOLUTION_LENGTH)) { $ret false; }
+    span_put_big(&mut *out, 0, 2, 1);
+    span_put_big(&mut *out, 2, 2, 0x0800);
+    span_put_big(&mut *out, 4, 1, 6);
+    span_put_big(&mut *out, 5, 1, 4);
+    span_put_big(&mut *out, 6, 2, r.operation);
+    span_put_big(&mut *out, 8, 6, r.sender_hardware);
+    span_put_big(&mut *out, 14, 4, r.sender as uint64);
+    span_put_big(&mut *out, 18, 6, r.target_hardware);
+    span_put_big(&mut *out, 24, 4, r.target as uint64);
+    $ret true;
+}
+# fills the reply a host with these addresses owes the request; false when it owes none
+$fn: resolution_reply_to(&Resolution request, uint32 mine, uint64 my_hardware, &mut Resolution reply) -> bool {
+    $if (request.operation != RESOLUTION_REQUEST || request.target != mine) { $ret false; }
+    reply.operation <- RESOLUTION_REPLY;
+    reply.sender_hardware <- my_hardware;
+    reply.sender <- mine;
+    reply.target_hardware <- request.sender_hardware;
+    reply.target <- request.sender;
+    $ret true;
+}
+
+# expires 0 marks a free entry
+$struct: Neighbour { uint32 address; uint64 hardware; uint64 expires; }
+
+# remembers the address until expires (not 0), in its own entry, a free one, or in place of the one that expires first
+$fn: neighbours_learn(*Neighbour table, uint64 count, uint32 address, uint64 hardware, uint64 expires) -> bool {
+    $if (count == 0 || expires == 0) { $ret false; }
+    $var: uint64 place <- 0;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (table[i].expires != 0 && table[i].address == address) { place <- i; $break; }
+        $if (table[i].expires < table[place].expires) { place <- i; }
+        i += 1;
+    }
+    table[place].address <- address;
+    table[place].hardware <- hardware;
+    table[place].expires <- expires;
+    $ret true;
+}
+$fn: neighbours_find(*Neighbour table, uint64 count, uint32 address, uint64 now, &mut uint64 hardware) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (table[i].expires > now && table[i].address == address) { *hardware <- table[i].hardware; $ret true; }
+        i += 1;
+    }
+    $ret false;
+}

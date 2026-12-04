@@ -1,0 +1,49 @@
+$lang: 6;
+# mvc toolkit, network: the checksum of the internet protocols (RFC 1071) over spans, and the answers the packet readers of this folder
+# give. A sum is carried from part to part; every part but the last has to be of an even length. Plain logic for every profile.
+$import: ../core/span;
+
+$const: int64 NETWORK_GOOD <- 0;
+# the bytes end before what the header promises
+$const: int64 NETWORK_SHORT <- 1;
+# a field holds what no sender may put there
+$const: int64 NETWORK_BAD <- 2;
+# well formed, and not something these readers read
+$const: int64 NETWORK_UNSUPPORTED <- 3;
+$const: int64 NETWORK_BAD_SUM <- 4;
+
+# the count bytes from offset on, as big end words, added to sum; marks the span and adds nothing when they are not all there
+$fn: checksum_add(uint64 sum, &mut Span s, uint64 offset, uint64 count) -> uint64 {
+    $if (!span_fits(&mut *s, offset, count)) { $ret sum; }
+    $var: uint64 total <- sum;
+    $var: uint64 i <- 0;
+    $while (i + 1 < count) {
+        total <- total + (span_be16(&mut *s, offset + i) as uint64);
+        total <- (total & 0xFFFF) + (total >&s 16);
+        i += 2;
+    }
+    $if (i < count) {
+        total <- total + ((span_u8(&mut *s, offset + i) as uint64) <&s 8);
+        total <- (total & 0xFFFF) + (total >&s 16);
+    }
+    $ret total;
+}
+$fn: checksum_word(uint64 sum, uint64 word) -> uint64 {
+    $var: uint64 total <- sum + (word & 0xFFFF);
+    $ret (total & 0xFFFF) + (total >&s 16);
+}
+# the value to put into a checksum field; over data that includes a right checksum it answers 0
+$fn: checksum_finish(uint64 sum) -> uint16 {
+    $var: uint64 total <- sum;
+    $while ((total >&s 16) != 0) { total <- (total & 0xFFFF) + (total >&s 16); }
+    $ret ((~total) & 0xFFFF) as uint16;
+}
+# the sum of the pseudo header of IPv4 that the checksums of UDP and TCP begin with
+$fn: checksum_pseudo(uint32 source, uint32 destination, uint64 protocol, uint64 length) -> uint64 {
+    $var: uint64 sum <- checksum_word(0, (source as uint64) >&s 16);
+    sum <- checksum_word(sum, source as uint64);
+    sum <- checksum_word(sum, (destination as uint64) >&s 16);
+    sum <- checksum_word(sum, destination as uint64);
+    sum <- checksum_word(sum, protocol);
+    $ret checksum_word(sum, length);
+}

@@ -1,0 +1,52 @@
+$lang: 6;
+# mvc toolkit, communication: the address of a local socket as a program hands it over (sockaddr_un, linux/un.h): a path, a name in the
+# abstract space (first byte 0), or none. The bytes are not trusted; the reader copies what names the socket and refuses the rest. Plain
+# logic for every profile.
+$import: ../core/span;
+$import: ../core/region;
+
+$const: uint64 LOCAL_FAMILY <- 1;
+# bytes of sun_path
+$const: uint64 LOCAL_NAME_MOST <- 108;
+$const: uint64 LOCAL_UNNAMED <- 0;
+$const: uint64 LOCAL_PATH <- 1;
+$const: uint64 LOCAL_ABSTRACT <- 2;
+$const: int64 LOCAL_ADDRESS_REFUSED <- -22;
+$const: int64 LOCAL_WRONG_FAMILY <- -97;
+
+# for a path, length counts its bytes without a closing zero; for an abstract name, the bytes after the leading zero
+$struct: LocalAddress { uint64 kind; uint64 length; Arr[uint8:108] name; }
+
+# s holds the whole address as long as the program said it is: the family of two bytes, little end first, and the name
+$fn: local_address_read(&mut Span s, &mut LocalAddress a) -> int64 {
+    a.kind <- LOCAL_UNNAMED;
+    a.length <- 0;
+    $var: uint64 whole <- span_length(&*s);
+    $if (whole < 2 || whole > 2 + LOCAL_NAME_MOST) { $ret LOCAL_ADDRESS_REFUSED; }
+    $if (span_le16(&mut *s, 0) as uint64 != LOCAL_FAMILY) { $ret LOCAL_WRONG_FAMILY; }
+    $if (whole == 2) { $ret 0; }
+    $var: uint64 from <- 2;
+    $var: bool abstract_name <- span_u8(&mut *s, 2) == 0;
+    $if (abstract_name) { from <- 3; }
+    $var: uint64 n <- 0;
+    $while (from + n < whole) {
+        $var: uint8 c <- span_u8(&mut *s, from + n);
+        # a path ends at its first zero; an abstract name is every byte it was given
+        $if (c == 0 && !abstract_name) { $break; }
+        a.name[n] <- c;
+        n += 1;
+    }
+    a.length <- n;
+    a.kind <- LOCAL_PATH;
+    $if (abstract_name) { a.kind <- LOCAL_ABSTRACT; }
+    $ret 0;
+}
+$fn: local_address_equal(&LocalAddress a, &LocalAddress b) -> bool {
+    $if (a.kind != b.kind || a.length != b.length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < a.length && i < LOCAL_NAME_MOST) {
+        $if (a.name[i] != b.name[i]) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}

@@ -1,0 +1,252 @@
+$lang: 6;
+# status: 0
+# The packet layouts of the toolkit: the worked example of RFC 1071 and a published IPv4 header with its checksum, every writer read back
+# by its reader and its sum compared with a plain one written here, the fields each reader refuses, and many rounds of damaged and random
+# bytes ending exactly where memory ends. Nothing is sent: no device and no socket of the host. Exit status 0, or the number of the first
+# wrong answer.
+$import: user;
+$import: parts/guarded;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/core/span;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/checksums;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/ethernet;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/address_resolution;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/internet_headers;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/datagrams;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/network/segments;
+
+$fn: expect(bool good, int64 number) -> void { $if (!good) { process_leave(number); } }
+
+$var: Arr[uint8:512] wire;
+$fn: clear() -> void {
+    $var: int64 i <- 0;
+    $while (i < 512) { wire[i] <- 0; i += 1; }
+}
+$fn: put(int64 at, uint8 value) -> void { wire[at] <- value; }
+$fn: over(&mut Span s, uint64 length) -> void { span_start(s, &wire[0] as ptr, length); }
+# the checksum written the long way: all words added in 64 bits, folded at the end
+$fn: plain_sum(uint64 start, int64 from, int64 count) -> uint64 {
+    $var: uint64 sum <- start;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: uint64 byte <- wire[from + i] as uint64;
+        $if (i % 2 == 0) { sum <- sum + byte * 256; }
+        $else { sum <- sum + byte; }
+        i += 1;
+    }
+    $while (sum > 0xFFFF) { sum <- sum % 65536 + sum // 65536; }
+    $ret sum;
+}
+$fn: plain_pseudo(uint64 source, uint64 destination, uint64 protocol, uint64 length) -> uint64 {
+    $ret source // 65536 + source % 65536 + destination // 65536 + destination % 65536 + protocol + length;
+}
+
+$fn: published() -> void {
+    $var: Span s;
+    clear();
+    put(0, 0x00); put(1, 0x01); put(2, 0xf2); put(3, 0x03); put(4, 0xf4); put(5, 0xf5); put(6, 0xf6); put(7, 0xf7);
+    over(&mut s, 8);
+    expect(checksum_add(0, &mut s, 0, 8) == 0xddf2 && checksum_finish(checksum_add(0, &mut s, 0, 8)) == 0x220d, 1);
+    expect(checksum_add(7, &mut s, 4, 8) == 7 && !span_good(&s), 2);
+    clear();
+    put(0, 0x45); put(3, 0x73); put(6, 0x40); put(8, 0x40); put(9, 0x11); put(10, 0xb8); put(11, 0x61);
+    put(12, 0xc0); put(13, 0xa8); put(15, 0x01); put(16, 0xc0); put(17, 0xa8); put(19, 0xc7);
+    over(&mut s, 115);
+    $var: InternetHeader h;
+    expect(internet_read(&mut s, &mut h) == NETWORK_GOOD, 3);
+    expect(h.header_length == 20 && h.total_length == 115 && h.do_not_fragment && !internet_is_fragment(&h) && h.hops == 64 && h.protocol == 17 && h.source == 0xC0A80001 && h.destination == 0xC0A800C7, 4);
+    # written again it gives the same twenty bytes
+    $var: Arr[uint8:20] again;
+    $var: Span o;
+    span_start(&mut o, &again[0] as ptr, 20);
+    expect(internet_write(&mut o, &h) == 20, 5);
+    $var: int64 i <- 0;
+    $while (i < 20) { expect(again[i] == wire[i], 6); i += 1; }
+    expect(internet_take_hop(&mut s) && internet_read(&mut s, &mut h) == NETWORK_GOOD && h.hops == 63, 7);
+    over(&mut s, 114);
+    expect(internet_read(&mut s, &mut h) == NETWORK_SHORT, 8);
+    over(&mut s, 19);
+    expect(internet_read(&mut s, &mut h) == NETWORK_SHORT, 9);
+    over(&mut s, 115);
+    put(1, 4);
+    expect(internet_read(&mut s, &mut h) == NETWORK_BAD_SUM, 10);
+    put(0, 0x65);
+    expect(internet_read(&mut s, &mut h) == NETWORK_UNSUPPORTED, 11);
+    put(0, 0x44);
+    expect(internet_read(&mut s, &mut h) == NETWORK_BAD, 12);
+}
+
+$fn: frames_and_neighbours() -> void {
+    $var: Span s;
+    $var: EthernetFrame f;
+    clear();
+    over(&mut s, 60);
+    expect(ethernet_write(&mut s, 0xFFFFFFFFFFFF, 0x020000000001, ETHERNET_NO_TAG, ETHERNET_TYPE_RESOLUTION) == 14, 20);
+    expect(wire[0] == 0xFF && wire[6] == 2 && wire[11] == 1 && wire[12] == 8 && wire[13] == 6, 21);
+    expect(ethernet_read(&mut s, &mut f) == NETWORK_GOOD && f.destination == 0xFFFFFFFFFFFF && f.source == 0x020000000001 && f.tag == ETHERNET_NO_TAG && f.type == 0x0806 && f.payload == 14 && f.length == 46, 22);
+    expect(ethernet_write(&mut s, 1, 0x020000000002, 5, ETHERNET_TYPE_INTERNET) == 18 && ethernet_read(&mut s, &mut f) == NETWORK_GOOD && f.tag == 5 && f.payload == 18, 23);
+    expect(ethernet_write(&mut s, 1, 0x010000000002, ETHERNET_NO_TAG, ETHERNET_TYPE_INTERNET) == 14 && ethernet_read(&mut s, &mut f) == NETWORK_BAD, 24);
+    expect(ethernet_write(&mut s, 0x1000000000000, 2, ETHERNET_NO_TAG, 0x800) == 0 && ethernet_write(&mut s, 1, 2, ETHERNET_NO_TAG, 64) == 0, 25);
+    put(12, 0x81); put(13, 0); put(16, 0x81); put(17, 0);
+    expect(ethernet_read(&mut s, &mut f) == NETWORK_UNSUPPORTED, 26);
+    put(12, 0); put(13, 46);
+    expect(ethernet_read(&mut s, &mut f) == NETWORK_UNSUPPORTED, 27);
+    over(&mut s, 13);
+    expect(ethernet_read(&mut s, &mut f) == NETWORK_SHORT, 28);
+
+    $var: Resolution q;
+    $var: Resolution r;
+    q.operation <- RESOLUTION_REQUEST;
+    q.sender_hardware <- 0x020000000001;
+    q.sender <- 0x0A000001;
+    q.target_hardware <- 0;
+    q.target <- 0x0A000002;
+    clear();
+    over(&mut s, 28);
+    expect(resolution_write(&mut s, &q) && resolution_read(&mut s, &mut r) == NETWORK_GOOD, 30);
+    expect(r.operation == 1 && r.sender_hardware == q.sender_hardware && r.sender == q.sender && r.target == q.target, 31);
+    $var: Resolution a;
+    expect(!resolution_reply_to(&r, 0x0A000003, 5, &mut a) && resolution_reply_to(&r, 0x0A000002, 0x020000000002, &mut a), 32);
+    expect(a.operation == RESOLUTION_REPLY && a.target == q.sender && a.target_hardware == q.sender_hardware && a.sender == q.target, 33);
+    put(8, 3);
+    expect(resolution_read(&mut s, &mut r) == NETWORK_BAD, 34);
+    put(7, 3);
+    expect(resolution_read(&mut s, &mut r) == NETWORK_UNSUPPORTED, 35);
+    $var: Arr[Neighbour:2] table;
+    table[0].expires <- 0;
+    table[1].expires <- 0;
+    $var: *Neighbour n <- &table[0] as *Neighbour;
+    $var: uint64 hardware <- 0;
+    expect(neighbours_learn(n, 2, 1, 11, 100) && neighbours_learn(n, 2, 2, 22, 200) && !neighbours_learn(n, 2, 3, 33, 0) && !neighbours_learn(n, 0, 3, 33, 5), 36);
+    expect(neighbours_find(n, 2, 1, 99, &mut hardware) && hardware == 11 && !neighbours_find(n, 2, 1, 100, &mut hardware), 37);
+    expect(neighbours_learn(n, 2, 2, 23, 300) && neighbours_learn(n, 2, 3, 33, 250) && !neighbours_find(n, 2, 1, 0, &mut hardware), 38);
+    expect(neighbours_find(n, 2, 2, 0, &mut hardware) && hardware == 23 && neighbours_find(n, 2, 3, 0, &mut hardware) && hardware == 33, 39);
+
+    $var: Arr[Route:3] routes;
+    routes[0].network <- 0; routes[0].bits <- 0;
+    routes[1].network <- 0x0A000000; routes[1].bits <- 8;
+    routes[2].network <- 0x0A010000; routes[2].bits <- 16;
+    $var: *Route t <- &routes[0] as *Route;
+    expect(routes_find(t, 3, 0x0A010203) == 2 && routes_find(t, 3, 0x0A020203) == 1 && routes_find(t, 3, 0x0B000000) == 0, 40);
+    routes[0].bits <- 33;
+    expect(routes_find(t, 3, 0x0B000000) == -1 && internet_prefix_matches(5, 5, 32) && !internet_prefix_matches(5, 4, 32), 41);
+}
+
+$const: uint32 FROM <- 0xC0000201;
+$const: uint32 TO <- 0xC6336402;
+
+$fn: transports() -> void {
+    $var: Span s;
+    $var: Datagram d;
+    $var: int64 payload <- 0;
+    $while (payload <= 40) {
+        clear();
+        $var: int64 i <- 0;
+        $while (i < payload) { put(8 + i, chance(256) as uint8); i += 1; }
+        over(&mut s, 512);
+        expect(datagram_write(&mut s, FROM, TO, 1000, 53, payload as uint64) == 8 + payload as uint64, 50);
+        # with a right checksum everything adds up to all ones
+        expect(plain_sum(plain_pseudo(FROM as uint64, TO as uint64, 17, 8 + payload as uint64), 0, 8 + payload) == 0xFFFF, 51);
+        over(&mut s, 8 + payload as uint64);
+        expect(datagram_read(&mut s, FROM, TO, &mut d) == NETWORK_GOOD && d.checked && d.source_port == 1000 && d.destination_port == 53 && d.length == payload as uint64, 52);
+        expect(datagram_read(&mut s, FROM, TO + 1, &mut d) == NETWORK_BAD_SUM, 53);
+        payload += 1;
+    }
+    put(6, 0); put(7, 0);
+    expect(datagram_read(&mut s, FROM, TO + 1, &mut d) == NETWORK_GOOD && !d.checked, 54);
+    put(5, 7);
+    expect(datagram_read(&mut s, FROM, TO, &mut d) == NETWORK_BAD, 55);
+    put(5, 200);
+    expect(datagram_read(&mut s, FROM, TO, &mut d) == NETWORK_SHORT, 56);
+    over(&mut s, 512);
+    expect(datagram_write(&mut s, FROM, TO, 65536, 1, 0) == 0 && datagram_write(&mut s, FROM, TO, 1, 1, 505) == 0, 57);
+
+    $var: Control c;
+    clear();
+    put(8, 1); put(9, 2); put(10, 3);
+    over(&mut s, 11);
+    expect(control_write(&mut s, CONTROL_ECHO, 0, 0x12340001, 3) == 11 && plain_sum(0, 0, 11) == 0xFFFF, 58);
+    expect(control_read(&mut s, &mut c) == NETWORK_GOOD && c.type == 8 && c.rest == 0x12340001 && c.length == 3, 59);
+    put(9, 9);
+    expect(control_read(&mut s, &mut c) == NETWORK_BAD_SUM, 60);
+
+    $var: Segment g;
+    $var: Segment back;
+    $var: SegmentOptions o;
+    g.source_port <- 40000;
+    g.destination_port <- 80;
+    g.sequence <- 0xFFFFFFF0;
+    g.acknowledgement <- 5;
+    g.flags <- SEGMENT_SYNCHRONIZE;
+    g.window <- 64000;
+    clear();
+    # largest 1460, selective, time 7 and 9, nothing, scale 20, end
+    put(20, 2); put(21, 4); put(22, 5); put(23, 180);
+    put(24, 4); put(25, 2);
+    put(26, 8); put(27, 10); put(31, 7); put(35, 9);
+    put(36, 1); put(37, 3); put(38, 3); put(39, 20);
+    over(&mut s, 45);
+    expect(segment_write(&mut s, FROM, TO, &g, 40, 5) == 45 && plain_sum(plain_pseudo(FROM as uint64, TO as uint64, 6, 45), 0, 45) == 0xFFFF, 61);
+    expect(segment_read(&mut s, FROM, TO, &mut back) == NETWORK_GOOD && back.sequence == 0xFFFFFFF0 && back.flags == 2 && back.window == 64000 && back.payload == 40 && back.length == 5, 62);
+    expect(segment_options(&mut s, &back, &mut o) == NETWORK_GOOD && o.largest == 1460 && o.selective && o.has_time && o.time == 7 && o.time_echo == 9 && o.has_scale && o.scale == 14, 63);
+    put(21, 5);
+    expect(segment_options(&mut s, &back, &mut o) == NETWORK_BAD, 64);
+    put(21, 0);
+    expect(segment_options(&mut s, &back, &mut o) == NETWORK_BAD, 65);
+    put(20, 1); put(21, 1); put(22, 1); put(23, 1); put(38, 200);
+    expect(segment_options(&mut s, &back, &mut o) == NETWORK_BAD, 66);
+    expect(segment_read(&mut s, FROM, TO, &mut back) == NETWORK_BAD_SUM, 67);
+    put(12, 0x40);
+    expect(segment_read(&mut s, FROM, TO, &mut back) == NETWORK_BAD, 68);
+    put(12, 0xF0);
+    expect(segment_read(&mut s, FROM, TO, &mut back) == NETWORK_SHORT, 69);
+    over(&mut s, 512);
+    expect(segment_write(&mut s, FROM, TO, &g, 21, 0) == 0 && segment_write(&mut s, FROM, TO, &g, 64, 0) == 0 && segment_write(&mut s, FROM, TO, &g, 20, 65535) == 0, 70);
+    expect(sequence_before(1, 2) && !sequence_before(2, 1) && !sequence_before(2, 2) && sequence_before(0xFFFFFFFF, 3) && !sequence_before(3, 0xFFFFFFFF), 71);
+    expect(segment_acceptable(100, 0, 100, 0) && !segment_acceptable(101, 0, 100, 0) && !segment_acceptable(100, 1, 100, 0), 72);
+    expect(segment_acceptable(95, 6, 100, 10) && !segment_acceptable(95, 5, 100, 10) && segment_acceptable(109, 5, 100, 10) && !segment_acceptable(110, 5, 100, 10), 73);
+    expect(segment_acceptable(0xFFFFFFFE, 4, 0, 10) && segment_acceptable(2, 0, 0xFFFFFFFF, 10), 74);
+}
+
+# every reader on the same bytes: what it calls good lies inside them
+$fn: read_all(&mut Span s) -> void {
+    $var: uint64 n <- span_length(&*s);
+    $var: EthernetFrame f;
+    $if (ethernet_read(&mut *s, &mut f) == NETWORK_GOOD) { expect(f.payload + f.length == n, 80); }
+    $var: Resolution r;
+    resolution_read(&mut *s, &mut r);
+    $var: InternetHeader h;
+    $if (internet_read(&mut *s, &mut h) == NETWORK_GOOD) { expect(h.header_length <= h.total_length && h.total_length <= n, 81); }
+    $var: Datagram d;
+    $if (datagram_read(&mut *s, FROM, TO, &mut d) == NETWORK_GOOD) { expect(d.payload + d.length <= n, 82); }
+    $var: Control c;
+    control_read(&mut *s, &mut c);
+    $var: Segment g;
+    # the checksum is not what protects the option walk
+    g.payload <- ((chance(11) + 5) * 4);
+    $var: SegmentOptions o;
+    $if (g.payload <= n) { segment_options(&mut *s, &g, &mut o); }
+    $if (segment_read(&mut *s, FROM, TO, &mut g) == NETWORK_GOOD) { expect(g.payload + g.length == n, 83); }
+    internet_take_hop(&mut *s);
+}
+$fn: damage() -> void {
+    $var: int64 round <- 0;
+    $while (round < 30000) {
+        $var: uint64 n <- chance(80);
+        $var: int64 i <- 0;
+        $while (i < 80) { wire[i] <- chance(256) as uint8; i += 1; }
+        $if (chance(2) == 0) { wire[0] <- 0x45; wire[2] <- 0; wire[3] <- chance(90) as uint8; }
+        $var: *uint8 copy <- guarded_copy(&wire[0] as *uint8, n);
+        $var: Span s;
+        span_start(&mut s, copy as ptr, n);
+        read_all(&mut s);
+        round += 1;
+    }
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    published();
+    frames_and_neighbours();
+    transports();
+    damage();
+    print_line("network headers good");
+    $ret 0;
+}
