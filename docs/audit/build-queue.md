@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
+| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | naming | naming and directory | `docs/platform/vndi` | `vlib/vndi` |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (workspace manifests, docstring lint, 24db7b6ec) |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (whiteouts, bulk memory, network control queue, e1024825d); `enclave` facade checks wait for the owner |
-| 5 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 7: findings fixed, five more packages; `compression`, `security`, `pipe`, `re`, `math` rest) |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index anchors, sessions, larger archives, 5a2e200bb); `.rpm`, `.pkg`, `.msi`, add-on installation, archive streaming |
-| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (c0c3df4ed: stream writer, property lists, hashing ring, document reader, log levels) |
-| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal spectrum, toolbox and adaptive units, 05ec43bc5) |
-| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (ninth pass 4a8c5d7c9: rows VF-49 to VF-53) |
-| 10 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
+| 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (whiteouts, bulk memory, network control queue, e1024825d); `enclave` facade checks wait for the owner |
+| 4 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 7: findings fixed, five more packages; `compression`, `security`, `pipe`, `re`, `math` rest) |
+| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index anchors, sessions, larger archives, 5a2e200bb); `.rpm`, `.pkg`, `.msi`, add-on installation, archive streaming |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (c0c3df4ed: stream writer, property lists, hashing ring, document reader, log levels) |
+| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal spectrum, toolbox and adaptive units, 05ec43bc5) |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (ninth pass 4a8c5d7c9: rows VF-49 to VF-53) |
+| 9 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (recount 2036 of 2053 accepted, 88774186b); codec and crypto forms for `mvc`; `uda` conversions |
+| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eighth pass 075d4e76f: workspace tables, lint levels); `vcmd` unit tests wait for the owner |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
