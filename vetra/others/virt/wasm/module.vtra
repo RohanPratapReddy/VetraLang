@@ -361,8 +361,8 @@ $fn: wasm_section(m: &mut WasmModule, d: &$list[uint8], c: &mut WasmCursor, id: 
     } $else if (id == 8) {
         $var: uint64 f <- wasm_u32(d, c)?;
         $if (f >= wasm_function_count(m)) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
-        $var: FuncType t <- m.types[wasm_type_of(m, f)];
-        $if (t.params.len() != 0 || t.results.len() != 0) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
+        $var: uint64 t <- wasm_type_of(m, f);
+        $if (m.types[t].params.len() != 0 || m.types[t].results.len() != 0) { $ret Result[bool, WasmFault]::Err(wasm_type_error(c.pos)); }
         m.start <- Option[uint64]::Some(f);
     } $else {
         $var: uint64 n <- wasm_count(d, c)?;
@@ -409,8 +409,9 @@ $fn: wasm_collect_declared(m: &mut WasmModule) -> void {
 
 # decodes the sections; custom sections are skipped
 $fn: wasm_decode(image: $list[uint8]) -> Result[WasmModule, WasmFault] {
+    # the sections are read from `image`, which becomes the module's once they are decoded
     $var: WasmModule m <- WasmModule {
-        image: image, types: [], imports: [], functions: [], tables: [],
+        image: [], types: [], imports: [], functions: [], tables: [],
         memory: WasmLimits { present: false, minimum: 0, maximum: 0 }, globals: [], exports: [], start: Option[uint64]::None, elements: [], bodies: [], data: [], total_locals: 0, data_count: Option[uint64]::None, declared: []
     };
     $if (image.len() > WASM_MAX_IMAGE) { $ret Result[WasmModule, WasmFault]::Err(wasm_limit_error(image.len())); }
@@ -444,5 +445,6 @@ $fn: wasm_decode(image: $list[uint8]) -> Result[WasmModule, WasmFault] {
         Option::None => { }
     }
     wasm_collect_declared(&mut m);
+    m.image <- image;
     $ret Result[WasmModule, WasmFault]::Ok(m);
 }

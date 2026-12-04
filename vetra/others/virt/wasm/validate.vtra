@@ -204,7 +204,7 @@ $fn: check_passes_through(k: &mut Checker, m: &WasmModule, sig: uint64) -> Resul
 
 $fn: check_end(k: &mut Checker, m: &WasmModule) -> Result[bool, WasmFault] {
     check_frame_end(k, m)?;
-    $var: ControlFrame f <- k.controls[k.controls.len() - 1];
+    $var: ControlFrame f <- k.controls.pop().unwrap();
     # an if without else hands its parameters on as its results
     $if (f.op == 0x04 && !f.has_else) {
         $var: bool same <- check_passes_through(k, m, f.sig)?;
@@ -217,7 +217,6 @@ $fn: check_end(k: &mut Checker, m: &WasmModule) -> Result[bool, WasmFault] {
     i <- 0;
     $while (i < f.table_patches.len()) { k.out.table[f.table_patches[i]].target <- here; i <- i + 1; }
     $var: uint64 sig <- f.sig;
-    k.controls.pop();
     # the end of the function leaves nothing to check against
     $if (k.controls.len() > 0) { check_push_all(k, m, sig, true)?; }
     $ret Result[bool, WasmFault]::Ok(true);
@@ -625,17 +624,14 @@ $fn: check_instruction(k: &mut Checker, m: &WasmModule, c: &mut WasmCursor, op: 
 # `index` counts the functions the module defines itself
 $fn: wasm_check_function(m: &WasmModule, index: uint64) -> Result[CompiledFunction, WasmFault] {
     $var: uint64 type_index <- m.functions[index];
-    $var: FuncType t <- m.types[type_index];
-    $var: WasmBody body <- m.bodies[index];
-    $var: $list[uint8] locals <- [];
+    $var: uint64 from <- m.bodies[index].from;
+    $var: $list[uint8] locals <- m.types[type_index].params.clone();
     $var: uint64 i <- 0;
-    $while (i < t.params.len()) { locals.push(t.params[i]); i <- i + 1; }
-    i <- 0;
-    $while (i < body.locals.len()) { locals.push(body.locals[i]); i <- i + 1; }
-    $var: Checker k <- Checker { values: [], controls: [], out: CompiledFunction { params: t.params, results: t.results, locals: locals, code: [], table: [], arity_work: 0 }, at: body.from };
+    $while (i < m.bodies[index].locals.len()) { locals.push(m.bodies[index].locals[i]); i <- i + 1; }
+    $var: Checker k <- Checker { values: [], controls: [], out: CompiledFunction { params: m.types[type_index].params.clone(), results: m.types[type_index].results.clone(), locals: locals, code: [], table: [], arity_work: 0 }, at: from };
     # the body's frame has the function's results; its parameters are locals, not operands
     check_open(&mut k, 0x02, WASM_BLOCK_TYPE + type_index);
-    $var: WasmCursor c <- WasmCursor { pos: body.from, end: body.to };
+    $var: WasmCursor c <- WasmCursor { pos: from, end: m.bodies[index].to };
     $while (k.controls.len() > 0) {
         k.at <- c.pos;
         $var: uint64 op <- wasm_u8(&m.image, &mut c)?;
