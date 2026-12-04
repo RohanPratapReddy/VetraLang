@@ -83,19 +83,20 @@ $fn:"mten_torch_promote_types"(int64 a, int64 b, &int64 out) -> int64 {
 }
 $fn:"mten_broadcast_shape"(&[int64] sa, int64 na, &[int64] sb, int64 nb, &[int64] out, &int64 nout) -> int64 {
     $var: int64 n <- na; $var: int64 i <- 0; $var: int64 da <- 0; $var: int64 db <- 0;
-    $if (na < 0 || nb < 0 || sa.len() < na || sb.len() < nb) { $ret ADV_E_LENGTH; }
+    $if (na < 0 || nb < 0 || (sa.len() as int64) < na || (sb.len() as int64) < nb) { $ret ADV_E_LENGTH; }
     $if (nb > n) { n <- nb; }
-    $if (out.len() < n) { $ret ADV_E_LENGTH; }
+    $if ((out.len() as int64) < n) { $ret ADV_E_LENGTH; }
     i <- 0;
     $while (i < n) {
         da <- 1; db <- 1;
-        $if (na - 1 - i >= 0) { da <- sa[na - 1 - i]; }
-        $if (nb - 1 - i >= 0) { db <- sb[nb - 1 - i]; }
+        $if (na - 1 - i >= 0) { da <- sa[(na - 1 - i) as uint64]; }
+        $if (nb - 1 - i >= 0) { db <- sb[(nb - 1 - i) as uint64]; }
         $if (da < 0 || db < 0) { $ret ADV_E_SHAPE; }
-        $if (da == db) { out[n - 1 - i] <- da; }
+        $var: uint64 at <- (n - 1 - i) as uint64;
+        $if (da == db) { out[at] <- da; }
         $else {
-            $if (da == 1) { out[n - 1 - i] <- db; }
-            $else { $if (db == 1) { out[n - 1 - i] <- da; } $else { $ret MTEN_E_BROADCAST; } }
+            $if (da == 1) { out[at] <- db; }
+            $else { $if (db == 1) { out[at] <- da; } $else { $ret MTEN_E_BROADCAST; } }
         }
         i <- i + 1;
     }
@@ -113,13 +114,13 @@ $fn:"mten_errstate_field"(int64 state, int64 i) -> int64 {
 }
 $fn:"mten_seterr_scoped"(&[int64] stack, &int64 depth, &int64 current, int64 new_state) -> int64 {
     $if (new_state < 0 || new_state > 4095) { $ret ADV_E_ARGUMENT; }
-    $if (*depth < 0 || *depth >= stack.len()) { $ret ADV_E_LENGTH; }
-    stack[*depth] <- *current; *depth <- *depth + 1; *current <- new_state;
+    $if (*depth < 0 || *depth >= (stack.len() as int64)) { $ret ADV_E_LENGTH; }
+    stack[(*depth) as uint64] <- *current; *depth <- *depth + 1; *current <- new_state;
     $ret ADV_OK;
 }
 $fn:"mten_seterr_restore"(&[int64] stack, &int64 depth, &int64 current) -> int64 {
     $if (*depth <= 0) { $ret ADV_E_ARGUMENT; }
-    *depth <- *depth - 1; *current <- stack[*depth];
+    *depth <- *depth - 1; *current <- stack[(*depth) as uint64];
     $ret ADV_OK;
 }
 $fn:"mten_linalg_tensor_pipeline_fsm"(int64 state, int64 event, int64 guard) -> int64 {
