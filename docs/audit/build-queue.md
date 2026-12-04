@@ -18,13 +18,13 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 4 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 6 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 8 | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 2 | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `--float=scalar` in the user profile only (owner), then `minimal-systems-compiler.md` |
+| 3 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list; ledger revert with a kept copy (owner) |
+| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
 | 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
 | 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
 | 11 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
@@ -236,10 +236,12 @@ Must be absent:
 - VF-13: a missing or replayed package index is refused by default, with an explicit opt out line in the trust file (development tools).
 - Engines: `gen_adv_math.py` may emit the row kernels in `vlib/_base/math` in the list free form beside the old form; the fixed capacities are accepted (engines and lookups, after structures and mathematics).
 - VF-38 (library part): `_base/container` hash tables take a per process seed from the operating system random source; order and timing may differ between runs (structures and mathematics).
+- Standing (owner, 2026-12-04): follow the recommendation on every past, present and future question of any pass. It does not cover a refusal of the permission check, a step that cannot be undone, publishing (`main`, GitHub runs) or a question that has no recommendation.
+- `mvc`: `--float=scalar` is accepted in the user profile only (`mvc`).
+- WebAssembly: one `deterministic` switch stays for clocks and random bytes. The other choices the passes made and marked as theirs (`mvc` types, runtime release layout, virtualization) stand.
+- Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (system libraries pass).
 
 ## For the owner
-- VF-31 (done, ade98686c): the single `deterministic` switch covers clocks as well as random bytes, so clocks now come from the host by default. Separate switches? (recommended: no)
-- `mvc`: restrict `--float=scalar` to the user profile? (recommended: yes)
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
