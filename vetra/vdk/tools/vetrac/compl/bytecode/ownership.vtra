@@ -89,6 +89,16 @@ $fn: own_holds_container(ptr cx, int64 t, int64 depth) -> bool {
 # is the expression that starts here a whole one that names storage somebody else owns: "*r", "a.f", "a[i]" and chains of these, without a call
 $fn: own_place(ptr cx) -> bool {
     $if (!own_strict(cx)) { $ret false; }
+    $ret own_place_shape(cx);
+}
+# what is put into a variable or a part ("<- ..."): with "--library-copies" one form is refused in the libraries and tools of the tree too,
+# "<- *reference" of a value that holds containers (the compiler's own sources aside); existing library sources still do this, so it is asked for
+$const: int64 F_LIBCOPY <- 2048;
+$fn: own_place_stored(ptr cx) -> bool {
+    $if (!own_strict(cx) && !((rd(cx, C_FLAGS) & F_LIBCOPY) != 0 && tok_is_op(cx, op1(42)) && (rd(cx, C_FLAGS) & F_SEED) == 0 && !mod_in(cx, rd(cx, P_MOD), "/vetrac/compl/", 14))) { $ret false; }
+    $ret own_place_shape(cx);
+}
+$fn: own_place_shape(ptr cx) -> bool {
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
     $var: bool part <- false;
@@ -143,6 +153,55 @@ $fn: own_element_of(ptr cx) -> int64 {
     $if (!idx) { $ret 0; }
     $ret rd(loc_rec(cx, li), 24) + 1;
 }
+# the slot of the variable at the token when nothing follows that selects a part of it, else -1
+$fn: own_whole_root(ptr cx) -> int64 {
+    $if ((rd(cx, L_KIND) != K_IDENT && !at_word(cx, "$cslf")) || !own_strict(cx)) { $ret -1; }
+    $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (li < 0) { $ret -1; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool part <- tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91));
+    lex_restore(cx, sv);
+    $if (part) { $ret -1; }
+    $ret rd(loc_rec(cx, li), 24);
+}
+# "&a.b.c[i].d": an element of a container behind fields of a variable: the slot of the variable plus one, else 0
+$fn: own_path_element(ptr cx) -> int64 {
+    $if ((rd(cx, L_KIND) != K_IDENT && !at_word(cx, "$cslf")) || !own_strict(cx)) { $ret 0; }
+    $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (li < 0) { $ret 0; }
+    $var: int64 t <- rd(loc_rec(cx, li), 16);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool idx <- false;
+    $while (!idx && (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91)))) {
+        $if (t >= T_USER && ty_is_ref(cx, t)) { t <- ty_pointee(cx, t); }
+        $if (tok_is_op(cx, op1(91))) {
+            $if (t >= T_USER && ty_is_array(cx, t)) {
+                $var: int64 d <- 0;
+                $loop {
+                    $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                    $if (tok_is_op(cx, op1(91))) { d <- d + 1; }
+                    $if (tok_is_op(cx, op1(93))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+                    lex_next(cx);
+                }
+                t <- ty_pointee(cx, t);
+            } $else { idx <- own_is_container(cx, t); $if (!idx) { $break; } }
+        } $else {
+            lex_next(cx);
+            $if (rd(cx, L_KIND) != K_IDENT || !(t >= T_USER && ty_is_struct(cx, t))) { $break; }
+            $var: int64 fi <- ty_field_find(cx, t, tok_ptr(cx), tok_len(cx));
+            $if (fi < 0) { $break; }
+            t <- rd((rd(ty_rec(cx, t), 40) + fi * 48) as ptr, 16);
+            lex_next(cx);
+        }
+    }
+    lex_restore(cx, sv);
+    $if (!idx) { $ret 0; }
+    $ret rd(loc_rec(cx, li), 24) + 1;
+}
 # a method that changes the length or storage of a container, called on the local in slot base - 1
 $fn: own_mutation_check(ptr cx, int64 base, int64 t, ptr np, int64 nl, int64 at) -> void {
     $if (base <= 0 || !own_strict(cx)) { $ret; }
@@ -184,11 +243,11 @@ $fn: recv_edge(ptr cx, int64 caller, int64 callee) -> void {
     wr(rd(s, 24) as ptr, n * 16, caller); wr(rd(s, 24) as ptr, n * 16 + 8, callee);
     wr(s, 0, n + 1);
 }
-$fn: recv_check(ptr cx, int64 callee, int64 at) -> void {
+$fn: recv_check(ptr cx, int64 callee, int64 at, int64 held) -> void {
     $var: ptr s <- recv_state(cx);
     $var: int64 n <- rd(s, 8);
     $if (n >= RECV_CAP) { diag_emit(cx, E_UNSUPPORTED, at, "more method calls through shared references than can be followed"); $ret; }
-    wr(rd(s, 32) as ptr, n * 24, callee); wr(rd(s, 32) as ptr, n * 24 + 8, at); wr(rd(s, 32) as ptr, n * 24 + 16, rd(cx, P_MOD));
+    wr(rd(s, 32) as ptr, n * 24, callee); wr(rd(s, 32) as ptr, n * 24 + 8, at); wr(rd(s, 32) as ptr, n * 24 + 16, rd(cx, P_MOD) | (held <&s 32));
     wr(s, 8, n + 1);
 }
 # after the whole program: the marks spread to the callers on the same receiver, then the calls through shared references are judged
@@ -210,8 +269,9 @@ $fn: recv_verify(ptr cx) -> void {
     $while (k < rd(s, 8)) {
         $var: ptr c <- (rd(s, 32) + k * 24) as ptr;
         $if (rd(marks, rd(c, 0) * 8) != 0) {
-            mod_select(cx, rd(c, 16));
-            diag_emit(cx, E_BORROW, rd(c, 8), "this method changes its receiver, which is reached through a shared reference; take &mut (E0596)");
+            mod_select(cx, rd(c, 16) & 4294967295);
+            $if (rd(c, 16) >&s 32 != 0) { diag_emit(cx, E_BORROW, rd(c, 8), "this method changes its receiver while a reference into it is held (E0502)"); }
+            $else { diag_emit(cx, E_BORROW, rd(c, 8), "this method changes its receiver, which is reached through a shared reference; take &mut (E0596)"); }
         }
         k <- k + 1;
     }
@@ -244,6 +304,7 @@ $const: int64 OW_NAME <- 48;      # the method name when the place ends in a cal
 $const: int64 OW_NLEN <- 56;
 $const: int64 OW_AT <- 64;
 $const: int64 OW_SLICE <- 72;    # rooted at a variable declared "&[T]"
+$const: int64 OW_PARAM <- 80;    # rooted at a plain "[T]" parameter (or a copy of one): its number plus one
 # walks "[*] root (.name | [..])*" from the current token and leaves the lexer behind it; false when there is no variable at the root
 $fn: own_walk(ptr cx, ptr w) -> bool {
     mem_zero(w, 88);
@@ -252,7 +313,9 @@ $fn: own_walk(ptr cx, ptr w) -> bool {
     $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
     $if (li < 0) { $ret false; }
     $if (at_word(cx, "$cslf")) { wr(w, OW_SELF, 1); }
-    wr(w, OW_SLICE, rd(loc_rec(cx, li), LOC_SHSLICE));
+    $var: int64 mark <- rd(loc_rec(cx, li), LOC_SHSLICE);
+    $if (mark == 1) { wr(w, OW_SLICE, 1); }
+    $if (mark >= 2) { wr(w, OW_PARAM, mark - 1); }
     $var: int64 t <- rd(loc_rec(cx, li), 16);
     lex_next(cx);
     $while (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91))) {
@@ -323,21 +386,27 @@ $fn: own_self_write(ptr cx) -> void { $if (own_self_place(cx, false)) { recv_mar
 # the token here is a variable: when the place it starts ends in a method call, the call is judged (or noted for the end of the program)
 $fn: own_call_note(ptr cx) -> void {
     $if (!own_shared_rule(cx)) { $ret; }
+    # is a reference into the variable at the root held
+    $var: int64 root <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $var: bool held <- root >= 0 && bor_shape(cx, rd(loc_rec(cx, root), 24));
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
     $var: ptr w <- arena_alloc(cx, 88);
-    $var: bool found <- own_walk(cx, w) && rd(w, OW_NAME) != 0 && (rd(w, OW_SHARED) != 0 || rd(w, OW_SELF) != 0) && rd(w, OW_TYPE) != T_ERR;
+    $var: bool found <- own_walk(cx, w) && rd(w, OW_NAME) != 0 && (rd(w, OW_SHARED) != 0 || rd(w, OW_SELF) != 0 || rd(w, OW_PARAM) != 0 || held) && rd(w, OW_TYPE) != T_ERR;
     lex_restore(cx, sv);
     $if (!found) { $ret; }
+    $if (rd(w, OW_PARAM) != 0 && rd(w, OW_HOPS) == 0 && ty_is_slice(cx, rd(w, OW_TYPE)) && slice_writer_name(rd(w, OW_NAME) as ptr, rd(w, OW_NLEN))) { slw_mark(cx, rd(w, OW_PARAM)); }
     $var: int64 t <- rd(w, OW_TYPE);
     $var: ptr np <- rd(w, OW_NAME) as ptr;
     $var: int64 nl <- rd(w, OW_NLEN);
     $var: int64 fi <- find_method(cx, t, np, nl);
     $if (fi >= 0 && !mod_trusted(cx, rd(fn_rec(cx, fi), 128))) {
         $if (rd(w, OW_SELF) != 0) { recv_edge(cx, rd(cx, P_FN), fi); }
-        $if (rd(w, OW_SHARED) != 0) { recv_check(cx, fi, rd(w, OW_AT)); }
+        $if (rd(w, OW_SHARED) != 0) { recv_check(cx, fi, rd(w, OW_AT), 0); }
+        $if (held) { recv_check(cx, fi, rd(w, OW_AT), 1); }
         $ret;
     }
+    $if (held && own_mutates_name(np, nl) && own_is_container(cx, t)) { diag_emit(cx, E_BORROW, rd(w, OW_AT), "a container cannot grow or shrink while a reference into it is held (E0502)"); }
     # a method that stores into a slice declared "&[T]"
     $if (rd(w, OW_SLICE) != 0 && rd(w, OW_HOPS) == 0 && ty_is_slice(cx, t) && (name_is(np, nl, "fill") || name_is(np, nl, "swap") || name_is(np, nl, "reverse") || name_is(np, nl, "copy_from"))) { own_shared_diag(cx, rd(w, OW_AT)); $ret; }
     $if (!own_mutates_name(np, nl) || !own_is_container(cx, t)) { $ret; }
@@ -694,39 +763,114 @@ $fn: own_mut_slice_check(ptr cx) -> void {
     $if (bad) { own_shared_diag(cx, at); }
 }
 
-# ---- lists released when their variable ends -------------------------------------------------------------------------------------------
-# A list variable that starts empty or from a list literal and whose storage no other value can name is released when the program declares it again (the next turn
-# of a loop) and before every return. This is judged on the finished instructions of the function: the address of the variable may only be the receiver of the
-# list's own methods below, and the address of an element may only be read from, written to, copied from or into, and moved by a field offset. Anything else
-# (a second name, a copy, a reference, a capture, a raw address) leaves the list as it was. An exception that leaves the function releases nothing.
-$fn: lrel_note(ptr cx, int64 region, int64 ty, int64 raddr, int64 rec) -> void {
-    $if (!ty_instance_of(cx, ty, "$list")) { $ret; }
-    $if ((rd(cx, C_FLAGS) & F_SEED) != 0 || rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { $ret; }
-    $if (rd(cx, C_LREL) == 0) { wr(cx, C_LREL, perm_alloc(cx, LREL_MAX * 40) as int64); }
-    $var: int64 n <- rd(cx, C_NLREL);
-    $if (n >= LREL_MAX) { $ret; }
-    $var: ptr e <- (rd(cx, C_LREL) + n * 40) as ptr;
-    wr(e, 0, region); wr(e, 8, ty); wr(e, 16, raddr); wr(e, 24, rec); wr(e, 32, 1);
-    wr(cx, C_NLREL, n + 1);
+# ---- views handed on by value ------------------------------------------------------------------------------------------------------------------------------
+# A plain "[T]" does not say whether it is written. In program sources a variable made from a reading view ("&[T]", "&x", something behind a shared
+# reference) stays a reading view. For a plain "[T]" parameter it is taken from the body: a write through it or through a copy of it, or handing it where
+# "&mut" is taken, marks it, handing it on as a plain "[T]" links the two parameters, and when the whole program has been read a reading view given to a
+# marked parameter is refused. Not followed: a view kept in a field or an element, calls through trait objects and function values, libraries.
+$const: int64 SLW <- 1416;
+$const: int64 SLW_CAP <- 32768;
+$fn: slw_state(ptr cx) -> ptr {
+    $if (rd(cx, SLW) == 0) {
+        $var: ptr s <- perm_alloc(cx, 32);
+        mem_zero(s, 32);
+        wr(s, 16, perm_alloc(cx, SLW_CAP * 32) as int64);
+        wr(s, 24, perm_alloc(cx, SLW_CAP * 32) as int64);
+        wr(cx, SLW, s as int64);
+    }
+    $ret rd(cx, SLW) as ptr;
 }
-# the token after "<-" starts a list literal that is the whole initial value
-$fn: lrel_literal(ptr cx) -> bool {
-    $if (!tok_is_op(cx, op1(91))) { $ret false; }
+$fn: slice_writer_name(ptr np, int64 nl) -> bool { $ret name_is(np, nl, "fill") || name_is(np, nl, "swap") || name_is(np, nl, "reverse") || name_is(np, nl, "copy_from"); }
+# the function being compiled writes its parameter number param1 - 1
+$fn: slw_mark(ptr cx, int64 param1) -> void {
+    $if (param1 <= 0 || rd(cx, P_FN) < 0) { $ret; }
+    $var: ptr r <- fn_rec(cx, rd(cx, P_FN));
+    wr(r, FN_SLW, rd(r, FN_SLW) | (1 <&s (param1 - 1)));
+}
+# for the place that starts here ("part": only something inside it): the parameter it is rooted at plus one, else 0
+$fn: slw_place(ptr cx, bool part) -> int64 {
+    $if (!own_shared_rule(cx)) { $ret 0; }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
-    $var: int64 d <- 0;
-    $loop {
-        $if (rd(cx, L_KIND) == K_EOF) { $break; }
-        $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(123))) { d <- d + 1; }
-        $if (tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(125))) { d <- d - 1; }
-        lex_next(cx);
-        $if (d <= 0) { $break; }
-    }
-    $var: int64 k <- rd(cx, L_KIND);
-    $var: bool whole <- k == K_SEMI || k == K_EOF || tok_is_op(cx, op1(125)) || (rd(cx, L_NL) == 1 && (k == K_IDENT || k == K_DOLLAR));
+    $var: ptr w <- arena_alloc(cx, 88);
+    $var: int64 r <- 0;
+    $if (own_walk(cx, w) && rd(w, OW_NAME) == 0 && (!part || rd(w, OW_HOPS) > 0)) { r <- rd(w, OW_PARAM); }
     lex_restore(cx, sv);
-    $ret whole;
+    $ret r;
 }
+# what kind of view is the expression that starts here: -1 a reading one, a number above 0 the parameter plus one it is a copy of, else 0
+$fn: slw_source(ptr cx) -> int64 {
+    $if (!own_shared_rule(cx)) { $ret 0; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: bool amp <- false;
+    $var: bool mut <- false;
+    $if (tok_is_op(cx, op1(38))) {
+        lex_next(cx); amp <- true;
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); mut <- true; }
+    }
+    $var: ptr w <- arena_alloc(cx, 88);
+    $var: int64 r <- 0;
+    $if (own_walk(cx, w) && rd(w, OW_NAME) == 0) {
+        $if (rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || (amp && !mut) || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE)))) { r <- 0 - 1; }
+        $else { r <- rd(w, OW_PARAM); }
+    }
+    lex_restore(cx, sv);
+    $ret r;
+}
+# the expression that starts here is handed to the plain "[T]" parameter k of the function recorded at callee
+$fn: slw_argument(ptr cx, ptr callee, int64 k) -> void {
+    $if (!own_shared_rule(cx) || mod_trusted(cx, rd(callee, 128))) { $ret; }
+    $var: int64 from <- slw_source(cx);
+    $if (from == 0) { $ret; }
+    $var: ptr s <- slw_state(cx);
+    $var: int64 list <- 0;
+    $if (from > 0) { list <- 1; }
+    $var: int64 n <- rd(s, list * 8);
+    $if (n >= SLW_CAP) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more views handed on than can be followed"); $ret; }
+    $var: ptr e <- (rd(s, 16 + list * 8) + n * 32) as ptr;
+    wr(e, 0, callee as int64); wr(e, 8, k);
+    $if (from > 0) { wr(e, 16, fn_rec(cx, rd(cx, P_FN)) as int64); wr(e, 24, from - 1); }
+    $else { wr(e, 16, rd(cx, L_START)); wr(e, 24, rd(cx, P_MOD)); }
+    wr(s, list * 8, n + 1);
+}
+# after the whole program
+$fn: slw_verify(ptr cx) -> void {
+    $if (rd(cx, SLW) == 0) { $ret; }
+    $var: ptr s <- slw_state(cx);
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: int64 i <- 0;
+        $while (i < rd(s, 8)) {
+            $var: ptr e <- (rd(s, 24) + i * 32) as ptr;
+            $var: ptr caller <- rd(e, 16) as ptr;
+            $var: int64 bit <- 1 <&s rd(e, 24);
+            $if ((rd(caller, FN_SLW) & bit) == 0 && (rd(rd(e, 0) as ptr, FN_SLW) & (1 <&s rd(e, 8))) != 0) { wr(caller, FN_SLW, rd(caller, FN_SLW) | bit); changed <- true; }
+            i <- i + 1;
+        }
+    }
+    $var: int64 k <- 0;
+    $while (k < rd(s, 0)) {
+        $var: ptr c <- (rd(s, 16) + k * 32) as ptr;
+        $if ((rd(rd(c, 0) as ptr, FN_SLW) & (1 <&s rd(c, 8))) != 0) {
+            mod_select(cx, rd(c, 24));
+            diag_emit(cx, E_BORROW, rd(c, 16), "this function writes the view it is given here, and this one is for reading only (E0596)");
+        }
+        k <- k + 1;
+    }
+}
+
+# ---- lists released when their storage can no longer be named --------------------------------------------------------------------------
+# Judged on the finished instructions of each function. A list in a frame region is private when its address is only the receiver of the list's own methods below,
+# the result place of a function whose result is a new list, or an argument that the called function keeps private; and when the address of an element is only read
+# from, written to, copied from or into, and moved by a field offset. Anything else (a second name, a copy, a kept reference, a capture, a raw address) leaves the
+# list as it was. A private region is filled again only with a new list (empty, from a function that returns a new list, or moved out of a temporary); its old
+# storage is released just before, and what it holds is released before every return unless it was moved on or returned.
+# For every function two facts are kept for its later callers in the same module: whether its result is a new list, and which list parameters it keeps private.
+# A function that is compiled later than its caller counts as unknown. An exception that leaves a function releases nothing.
+$fn: lrel_active(ptr cx) -> bool { $ret (rd(cx, C_FLAGS) & F_SEED) == 0 && rd(cx, P_MOD) != rd(cx, P_PRELUDE); }
+$fn: lrel_islist(ptr cx, int64 t) -> bool { $ret t >= T_USER && ty_instance_of(cx, t, "$list"); }
 $fn: lrel_suffix(ptr n, int64 l, ptr s) -> bool {
     $var: int64 k <- str_len(s);
     $ret l > k && mem_eq(n + l - k, s, k);
@@ -740,18 +884,143 @@ $fn: lrel_method(ptr cx, int64 fi, int64 ty, int64 at) -> int64 {
     $var: ptr n <- rd(fr, 0) as ptr;
     $var: int64 l <- rd(fr, 8);
     $if (lrel_suffix(n, l, "::index")) { $ret 2; }
-    $if (lrel_suffix(n, l, "::push") || lrel_suffix(n, l, "::pop") || lrel_suffix(n, l, "::len") || lrel_suffix(n, l, "::capacity") || lrel_suffix(n, l, "::release")) { $ret 1; }
+    $if (lrel_suffix(n, l, "::push") || lrel_suffix(n, l, "::pop") || lrel_suffix(n, l, "::len") || lrel_suffix(n, l, "::capacity") || lrel_suffix(n, l, "::release") || lrel_suffix(n, l, "::clone")) { $ret 1; }
     $ret 0;
 }
 $fn: lrel_quiet(int64 op) -> bool {
     $ret op == VO_CONST || op == VO_LDLOC || op == VO_LABEL || op == VO_JMP || op == VO_LEASLOT || op == VO_STRADDR || op == VO_GADDR || op == VO_FNADDR || op == VO_CALL || op == VO_SYSCALL || op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK || op == VO_TRY || op == VO_TRYEND || op == VO_CATCH || op == VO_AGGGET || op == VO_AGGPUT;
 }
-# mark: per temporary, entry + 1 for the address of the list of that entry, minus (entry + 1) for an address inside its storage
-$fn: lrel_judge(ptr cx, int64 base, int64 count) -> void {
+$fn: lrel_abs(int64 v) -> int64 { $if (v < 0) { $ret 0 - v; } $ret v; }
+# per frame slot: 0 flags, 8 the list type (0 unknown), 16 how many times its contents are copied into another place, 24 first and 32 last instruction that uses
+# it, 40 number of fill points, 48 the last of them, 56 it was copied away right after its only fill
+$const: int64 LR_BAD <- 1;
+$const: int64 LR_RET <- 4;       # copied into the result
+$const: int64 LR_MOVED <- 8;     # copied into another region
+$const: int64 LR_FILL <- 16;
+$const: int64 LR_PARAM <- 32;    # not a region: the slot of a "&$list" parameter or of the result place
+$const: int64 LR_SRET <- 64;
+$const: int64 LR_REGION <- 128;
+$const: int64 LR_SLOT <- 64;
+$const: int64 LR_EDGES <- 2048;
+$const: int64 LR_FILLS <- 4096;
+$const: int64 LREL_MAX <- 256;
+# the work area: 0 slot table, 8 edges (instruction, to, from), 16 their number, 24 fill points (instruction, slot, next), 32 their number, 40 first fill point per
+# instruction (plus one), 48 too much to follow, 56 the last label passed (plus one)
+$fn: lrel_slot(ptr g, int64 s) -> ptr { $ret (rd(g, 0) + s * LR_SLOT) as ptr; }
+$fn: lrel_use(ptr g, int64 m, int64 at) -> void {
+    $if (m == 0) { $ret; }
+    $var: ptr e <- lrel_slot(g, lrel_abs(m) - 1);
+    $if (rd(e, 24) == 0) { wr(e, 24, at + 1); }
+    wr(e, 32, at + 1);
+}
+$fn: lrel_flag(ptr g, int64 s, int64 f) -> void { $var: ptr e <- lrel_slot(g, s); wr(e, 0, rd(e, 0) | f); }
+$fn: lrel_has(ptr g, int64 s, int64 f) -> bool { $ret (rd(lrel_slot(g, s), 0) & f) != 0; }
+$fn: lrel_bad(ptr g, int64 m) -> void { $if (m != 0) { lrel_flag(g, lrel_abs(m) - 1, LR_BAD); } }
+$fn: lrel_type(ptr g, int64 s, int64 t) -> void {
+    $var: ptr e <- lrel_slot(g, s);
+    $if (rd(e, 8) == 0) { wr(e, 8, t); } $else $if (rd(e, 8) != t) { lrel_flag(g, s, LR_BAD); }
+}
+$fn: lrel_fill(ptr g, int64 at, int64 s) -> void {
+    lrel_flag(g, s, LR_FILL);
+    $var: int64 n <- rd(g, 32);
+    $if (n >= LR_FILLS) { wr(g, 48, 1); $ret; }
+    $var: ptr e <- (rd(g, 24) + n * 24) as ptr;
+    $var: ptr head <- (rd(g, 40) + at * 8) as ptr;
+    wr(e, 0, at); wr(e, 8, s); wr(e, 16, rd(head, 0));
+    wr(head, 0, n + 1);
+    wr(g, 32, n + 1);
+    $var: ptr se <- lrel_slot(g, s);
+    wr(se, 40, rd(se, 40) + 1); wr(se, 48, at + 1);
+}
+$fn: lrel_edge(ptr g, int64 at, int64 to, int64 from) -> void {
+    $var: int64 n <- rd(g, 16);
+    $if (n >= LR_EDGES) { wr(g, 48, 1); $ret; }
+    $var: ptr e <- (rd(g, 8) + n * 24) as ptr;
+    wr(e, 0, at); wr(e, 8, to); wr(e, 16, from);
+    wr(g, 16, n + 1);
+    wr(lrel_slot(g, from), 16, rd(lrel_slot(g, from), 16) + 1);
+}
+# what is known about a called function: bit 0 its result is a new list, bit k + 1 it keeps its parameter k private. Only functions of the module being compiled.
+$fn: lrel_facts(ptr cx, int64 fi) -> int64 {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (rd(fr, 128) != rd(cx, P_MOD)) { $ret 0; }
+    $ret rd(fr, FN_LREL);
+}
+# the list type that a method of the prelude is called on, 0 for another function
+$fn: lrel_self(ptr cx, int64 fi) -> int64 {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (rd(fr, 128) != rd(cx, P_PRELUDE) || rd(fr, 24) < 1) { $ret 0; }
+    $var: int64 self <- fn_ptype(fr, 0);
+    $if (!(self >= T_USER && ty_is_ref(cx, self) && lrel_islist(cx, ty_pointee(cx, self)))) { $ret 0; }
+    $ret ty_pointee(cx, self);
+}
+# "$list[T]::new" and "clone" of the prelude return a list with storage of its own
+$fn: lrel_maker(ptr cx, int64 fi) -> bool {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (rd(fr, 128) != rd(cx, P_PRELUDE) || rd(fr, 112) != 1 || !lrel_islist(cx, rd(fr, 16))) { $ret false; }
+    $ret lrel_suffix(rd(fr, 0) as ptr, rd(fr, 8), "::new") || lrel_suffix(rd(fr, 0) as ptr, rd(fr, 8), "::clone");
+}
+# argument number k of the call at instruction j has the address of the list in slot s
+$fn: lrel_argument(ptr cx, ptr g, ptr mark, int64 i, int64 j, int64 s, int64 k) -> void {
+    $var: ptr c <- vir_rec(cx, j);
+    $var: int64 fi <- rd(c, 40);
+    $var: ptr callee <- fn_rec(cx, fi);
+    $var: int64 sret <- rd(callee, 112);
+    $var: int64 self <- lrel_self(cx, fi);
+    $if (self != 0 && k == sret) {
+        $var: int64 kind <- lrel_method(cx, fi, self, k);
+        $if (kind == 0) { lrel_flag(g, s, LR_BAD); $ret; }
+        lrel_type(g, s, self);
+        $if (kind == 2) { wr(mark, rd(c, 16) * 8, 0 - (s + 1)); }
+        $ret;
+    }
+    $var: int64 facts <- lrel_facts(cx, fi);
+    $if (lrel_maker(cx, fi)) { facts <- 1; }
+    $if (k == 0 && sret == 1 && (facts & 1) != 0) {
+        lrel_type(g, s, rd(callee, 16));
+        $var: int64 first <- j - rd(c, 32);
+        # the call must not read the list that it is about to replace
+        $var: int64 q <- first + 1;
+        $while (q < j) { $if (rd(mark, rd(vir_rec(cx, q), 24) * 8) == s + 1) { lrel_flag(g, s, LR_BAD); } q <- q + 1; }
+        $if (lrel_has(g, s, LR_SRET)) { lrel_flag(g, s, LR_FILL); } $else { lrel_fill(g, first, s); }
+        $ret;
+    }
+    $if (k >= sret && k - sret < MAX_PARAMS && (facts & (2 <&s (k - sret))) != 0) { lrel_type(g, s, ty_pointee(cx, fn_ptype(callee, k - sret))); $ret; }
+    lrel_flag(g, s, LR_BAD);
+}
+$fn: lrel_copy(ptr cx, ptr g, int64 i, int64 ma, int64 mb) -> void {
+    $if (ma > 0 && mb > 0) {
+        $var: int64 to <- ma - 1;
+        $var: int64 from <- mb - 1;
+        lrel_edge(g, i, to, from);
+        $if (lrel_has(g, to, LR_SRET)) { lrel_flag(g, from, LR_RET); lrel_flag(g, to, LR_FILL); }
+        $else $if (lrel_has(g, to, LR_PARAM)) { lrel_flag(g, to, LR_BAD); lrel_flag(g, from, LR_BAD); }
+        $else {
+            # a list that is moved on was filled once, here in a straight line, and used nowhere before that
+            $var: ptr e <- lrel_slot(g, from);
+            $if (rd(e, 40) == 1 && rd(e, 24) == rd(e, 48) && rd(g, 56) < rd(e, 48)) { wr(e, 56, i + 1); }
+            lrel_flag(g, from, LR_MOVED);
+            lrel_fill(g, i, to);
+        }
+        $ret;
+    }
+    # a list filled with something unknown, or copied to an unknown place; elements are copied out and in freely
+    $if (ma > 0) { lrel_bad(g, ma); }
+    $if (mb > 0) { lrel_bad(g, mb); }
+}
+# mark: per temporary, slot + 1 for the address of the list of that slot, minus (slot + 1) for an address inside its storage
+$fn: lrel_judge(ptr cx, ptr g) -> void {
     $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 ns <- rd(cx, V_NSLOT);
     $var: ptr mark <- arena_alloc(cx, rd(cx, V_NTEMP) * 8 + 8);
     mem_zero(mark, rd(cx, V_NTEMP) * 8 + 8);
     $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $if (rd(r, 0) == VO_LEASLOT && rd(r, 40) < ns) { lrel_flag(g, rd(r, 40), LR_REGION); }
+        i <- i + 1;
+    }
+    i <- 0;
     $while (i < n) {
         $var: ptr r <- vir_rec(cx, i);
         $var: int64 op <- rd(r, 0);
@@ -765,103 +1034,287 @@ $fn: lrel_judge(ptr cx, int64 base, int64 count) -> void {
             $if ((vop_uses_a(op) || op == VO_RET) && a > 0) { ma <- rd(mark, a * 8); }
             $if (vop_uses_b(op) && b > 0) { mb <- rd(mark, b * 8); }
         }
-        $if (op == VO_LEASLOT || op == VO_LDLOC || op == VO_STLOC) {
-            $var: int64 k <- base;
-            $while (k < count) {
-                $var: ptr e <- (rd(cx, C_LREL) + k * 40) as ptr;
-                $if (imm == rd(e, 0)) {
-                    $if (op == VO_LEASLOT) { wr(mark, dst * 8, k + 1); } $else { wr(e, 32, 0); }
-                }
-                k <- k + 1;
-            }
+        $if (op == VO_LEASLOT && imm < ns) {
+            # the address of a parameter slot itself is not followed
+            $if (lrel_has(g, imm, LR_PARAM)) { lrel_flag(g, imm, LR_BAD); } $else { wr(mark, dst * 8, imm + 1); }
         }
-        $var: bool fine <- ma == 0 && mb == 0;
-        $if (!fine) {
-            $if (op == VO_ARG && ma != 0) {
-                # the call that takes this argument
+        $if (op == VO_LDLOC && imm >= 0 && imm < ns) {
+            $if (lrel_has(g, imm, LR_PARAM)) { wr(mark, dst * 8, imm + 1); }
+            $else $if (lrel_has(g, imm, LR_REGION)) { lrel_flag(g, imm, LR_BAD); }
+        }
+        $if (op == VO_STLOC && imm >= 0 && imm < ns && lrel_has(g, imm, LR_PARAM | LR_REGION)) { lrel_flag(g, imm, LR_BAD); }
+        $if (op == VO_LABEL) { wr(g, 56, i + 1); }
+        $if (ma != 0 || mb != 0) {
+            lrel_use(g, ma, i); lrel_use(g, mb, i);
+            $if (op == VO_ARG) {
                 $var: int64 j <- i + 1;
                 $while (j < n && rd(vir_rec(cx, j), 0) == VO_ARG) { j <- j + 1; }
-                $if (ma > 0 && j < n && rd(vir_rec(cx, j), 0) == VO_CALL) {
-                    $var: ptr c <- vir_rec(cx, j);
-                    $var: int64 kind <- lrel_method(cx, rd(c, 40), rd((rd(cx, C_LREL) + (ma - 1) * 40) as ptr, 8), imm);
-                    fine <- kind != 0;
-                    $if (kind == 2) { wr(mark, rd(c, 16) * 8, 0 - ma); }
-                }
+                $if (ma > 0 && j < n && rd(vir_rec(cx, j), 0) == VO_CALL) { lrel_argument(cx, g, mark, i, j, ma - 1, imm); }
+                $else { lrel_bad(g, ma); }
             }
-            $else $if (op == VO_LOAD) { fine <- ma < 0; }
-            $else $if (op == VO_STORE) { fine <- ma <= 0 && mb == 0; }
-            $else $if (op == VO_MEMCPY) {
-                # elements are copied out and in; the variable itself is filled once, where it is declared
-                fine <- mb <= 0 && (ma <= 0 || a == rd((rd(cx, C_LREL) + (ma - 1) * 40) as ptr, 16));
+            $else $if (op == VO_LOAD) { $if (ma > 0) { lrel_bad(g, ma); } }
+            $else $if (op == VO_STORE) { $if (ma > 0) { lrel_bad(g, ma); } lrel_bad(g, mb); }
+            $else $if (op == VO_MEMCPY) { lrel_copy(cx, g, i, ma, mb); }
+            $else $if (op == VO_MEMZERO) {
+                $if (ma > 0) { $if (lrel_has(g, ma - 1, LR_PARAM)) { lrel_bad(g, ma); } $else { lrel_fill(g, i, ma - 1); } }
             }
-            $else $if (op == VO_MEMZERO) { fine <- ma <= 0 || a == rd((rd(cx, C_LREL) + (ma - 1) * 40) as ptr, 16); }
-            $else $if (op == VO_ADD) {
-                $if (ma < 0 && mb == 0 && rd(r, 8) == T_PTR) { wr(mark, dst * 8, ma); fine <- true; }
-            }
-        }
-        $if (!fine) {
-            $if (ma != 0) { wr((rd(cx, C_LREL) + (lrel_abs(ma) - 1) * 40) as ptr, 32, 0); }
-            $if (mb != 0) { wr((rd(cx, C_LREL) + (lrel_abs(mb) - 1) * 40) as ptr, 32, 0); }
+            $else $if (op == VO_RET) { $if (!(ma > 0 && lrel_has(g, ma - 1, LR_SRET))) { lrel_bad(g, ma); } }
+            $else $if (op == VO_ADD && ma < 0 && mb == 0 && rd(r, 8) == T_PTR) { wr(mark, dst * 8, ma); }
+            $else { lrel_bad(g, ma); lrel_bad(g, mb); }
         }
         i <- i + 1;
     }
 }
-$fn: lrel_abs(int64 v) -> int64 { $if (v < 0) { $ret 0 - v; } $ret v; }
-# the call "release" on the list in the region of entry e
-$fn: lrel_call(ptr cx, ptr e, int64 rf) -> void {
-    $var: int64 ns <- (ty_size_of(cx, rd(e, 8)) + 7) / 8;
-    $var: int64 ad <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, ns, rd(e, 0));
+# a list that is filled by a copy is only as good as what is copied: a temporary with a new list of its own that goes nowhere else (into the result also a variable)
+$fn: lrel_resolve(ptr g) -> void {
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: int64 k <- 0;
+        $while (k < rd(g, 16)) {
+            $var: ptr e <- (rd(g, 8) + k * 24) as ptr;
+            $var: int64 to <- rd(e, 8);
+            $var: int64 from <- rd(e, 16);
+            k <- k + 1;
+            $if (lrel_has(g, to, LR_BAD)) { $continue; }
+            $var: bool fine <- !lrel_has(g, from, LR_BAD | LR_PARAM) && lrel_has(g, from, LR_FILL);
+            $if (lrel_has(g, to, LR_SRET)) { fine <- fine && !lrel_has(g, from, LR_MOVED); }
+            $else { fine <- fine && rd(lrel_slot(g, from), 16) == 1 && rd(lrel_slot(g, from), 56) == rd(e, 0) + 1 && rd(lrel_slot(g, from), 32) == rd(e, 0) + 1; }
+            $var: int64 tt <- rd(lrel_slot(g, to), 8);
+            $var: int64 tf <- rd(lrel_slot(g, from), 8);
+            $if (tt == 0 && tf != 0) { wr(lrel_slot(g, to), 8, tf); changed <- true; }
+            $if (tf == 0 && tt != 0) { wr(lrel_slot(g, from), 8, tt); changed <- true; }
+            $if (tt != 0 && tf != 0 && tt != tf) { fine <- false; }
+            $if (!fine) { lrel_flag(g, to, LR_BAD); changed <- true; }
+        }
+    }
+}
+# the call "release" on the list in region s
+$fn: lrel_call(ptr cx, ptr g, int64 s, int64 rf) -> void {
+    $var: int64 ns <- (ty_size_of(cx, rd(lrel_slot(g, s), 8)) + 7) / 8;
+    $var: int64 ad <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, ns, s);
     vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, ad, 0, 0);
     wr(fn_rec(cx, rf), 184, 1);
     vir_def(cx, VO_CALL | (T_VOID <&s 8), T_VOID, 0, 1, rf);
 }
-# judges the lists declared in the finished function (entries from base) and rewrites its instructions with the releases
-$fn: lrel_apply(ptr cx, int64 base) -> void {
-    $var: int64 count <- rd(cx, C_NLREL);
-    $if (count <= base) { $ret; }
-    lrel_judge(cx, base, count);
-    $var: ptr rel <- arena_alloc(cx, (count - base) * 8);
-    $var: int64 live <- 0;
-    $var: int64 k <- base;
-    $while (k < count) {
-        $var: ptr e <- (rd(cx, C_LREL) + k * 40) as ptr;
-        $var: int64 rf <- 0 - 1;
-        $if (rd(e, 32) == 1) { rf <- find_method(cx, rd(e, 8), "release", 7); }
-        $if (rf < 0) { wr(e, 32, 0); } $else { live <- live + 1; }
-        wr(rel, (k - base) * 8, rf);
-        k <- k + 1;
-    }
+# rewrites the instructions with the releases of the regions in list (count entries of slot and release function)
+$fn: lrel_rewrite(ptr cx, ptr g, ptr list, int64 count, ptr rf) -> void {
     $var: int64 n <- rd(cx, V_COUNT);
-    $if (live == 0 || n * 2 + live * 16 >= V_MAX_INSTR) { $ret; }
     $var: ptr old <- arena_alloc(cx, n * V_REC);
     mem_copy(old, rd(cx, V_BUF) as ptr, n * V_REC);
     $var: int64 src <- rd(cx, V_SRCOFF);
     wr(cx, V_COUNT, 0);
-    # every such variable starts as an empty list, also on paths that never reach its declaration
-    k <- base;
+    # every such region starts as an empty list, also on paths that never fill it
+    $var: int64 k <- 0;
     $while (k < count) {
-        $var: ptr e <- (rd(cx, C_LREL) + k * 40) as ptr;
-        $if (rd(e, 32) == 1) {
-            $var: int64 ns <- (ty_size_of(cx, rd(e, 8)) + 7) / 8;
-            wr(cx, V_SRCOFF, rd(old, 48));
-            $var: int64 ad <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, ns, rd(e, 0));
-            vir_emit(cx, VO_MEMZERO, 0, ad, 0, ty_size_of(cx, rd(e, 8)));
-        }
+        $var: int64 s <- rd(list, k * 8);
+        $var: int64 size <- ty_size_of(cx, rd(lrel_slot(g, s), 8));
+        wr(cx, V_SRCOFF, rd(old, 48));
+        $var: int64 ad <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, (size + 7) / 8, s);
+        vir_emit(cx, VO_MEMZERO, 0, ad, 0, size);
         k <- k + 1;
     }
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr r <- old + i * V_REC;
         wr(cx, V_SRCOFF, rd(r, 48));
-        k <- base;
-        $while (k < count) {
-            $var: ptr e <- (rd(cx, C_LREL) + k * 40) as ptr;
-            $if (rd(e, 32) == 1 && (rd(e, 24) == i || rd(r, 0) == VO_RET)) { lrel_call(cx, e, rd(rel, (k - base) * 8)); }
-            k <- k + 1;
+        $var: int64 q <- rd((rd(g, 40) + i * 8) as ptr, 0);
+        $while (q > 0) {
+            $var: ptr e <- (rd(g, 24) + (q - 1) * 24) as ptr;
+            $var: int64 s <- rd(e, 8);
+            $if (rd(rf, s * 8) > 0) { lrel_call(cx, g, s, rd(rf, s * 8) - 1); }
+            q <- rd(e, 16);
+        }
+        $if (rd(r, 0) == VO_RET) {
+            k <- 0;
+            $while (k < count) {
+                $var: int64 s <- rd(list, k * 8);
+                $if (!lrel_has(g, s, LR_RET)) { lrel_call(cx, g, s, rd(rf, s * 8) - 1); }
+                k <- k + 1;
+            }
         }
         mem_copy(vir_rec(cx, rd(cx, V_COUNT)), r, V_REC);
         wr(cx, V_COUNT, rd(cx, V_COUNT) + 1);
         i <- i + 1;
     }
     wr(cx, V_SRCOFF, src);
+}
+# do the instructions and temporaries of the rewritten function fit the buffers; a function that is too large for its releases is left as it is. Every region
+# takes two instructions at the start, every release three (one temporary pair): one per fill point and one per region at every return.
+$fn: lrel_fits(ptr cx, ptr g, ptr list, int64 count, ptr rf) -> bool {
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 calls <- 0;
+    $var: int64 q <- 0;
+    $while (q < rd(g, 32)) { $if (rd(rf, rd((rd(g, 24) + q * 24) as ptr, 8) * 8) > 0) { calls <- calls + 1; } q <- q + 1; }
+    $var: int64 live <- 0;
+    $var: int64 k <- 0;
+    $while (k < count) { $if (!lrel_has(g, rd(list, k * 8), LR_RET)) { live <- live + 1; } k <- k + 1; }
+    $var: int64 i <- 0;
+    $while (i < n) { $if (rd(vir_rec(cx, i), 0) == VO_RET) { calls <- calls + live; } i <- i + 1; }
+    $ret n + count * 2 + calls * 3 < V_MAX_INSTR && rd(cx, V_NTEMP) + count + calls * 2 + 8 < V_MAX_TEMP;
+}
+# a target that is reached through a call which hands out a reference (an element of a list or a dictionary) is addressed only after the value has been made: a
+# value that grows or replaces the container would otherwise leave the target at its old place. The instructions from s0 to s1 made the target, from s1 on the
+# value; the part of the target from the arguments of its first such call on moves behind the value, with the ownership events recorded in it (e0, e1).
+$fn: store_after_value(ptr cx, int64 s0, int64 s1, int64 e1, int64 at) -> void {
+    $var: int64 k <- 0 - 1;
+    $var: int64 i <- s0;
+    $while (i < s1 && k < 0) {
+        $if (hands_reference(cx, vir_rec(cx, i))) { k <- i - rd(vir_rec(cx, i), 32); }
+        i <- i + 1;
+    }
+    $if (k >= s0) { move_behind(cx, s0, k, s1, e1, at); }
+}
+$fn: hands_reference(ptr cx, ptr r) -> bool {
+    $if (rd(r, 0) != VO_CALL) { $ret false; }
+    $var: int64 rt <- rd(fn_rec(cx, rd(r, 40)), 16);
+    $ret rt >= T_USER && ty_is_ref(cx, rt);
+}
+# the value in temporary v, made by the instructions from lo to hi: the first instruction of the arguments of the earliest call handing out a reference that the
+# address was made from, or -1
+$fn: reference_from(ptr cx, int64 v, int64 lo, int64 hi) -> int64 {
+    $var: int64 found <- 0 - 1;
+    $var: int64 t <- v;
+    $var: int64 i <- hi - 1;
+    $while (i >= lo && t > 0) {
+        $var: ptr r <- vir_rec(cx, i);
+        $if (rd(r, 16) == t) {
+            $var: int64 op <- rd(r, 0);
+            $if (hands_reference(cx, r)) {
+                found <- i - rd(r, 32);
+                # the container itself may be an element of another
+                $if (rd(r, 32) > 0) { t <- rd(vir_rec(cx, found), 24); i <- found; } $else { t <- 0; }
+            }
+            $else $if (op == VO_ADD || op == VO_COPY || op == VO_CAST || op == VO_BITCAST || op == VO_LOAD) { t <- rd(r, 24); }
+            $else { t <- 0; }
+        }
+        i <- i - 1;
+    }
+    $ret found;
+}
+# the instructions from k to s1 (part of an address, made from s0 on) go behind the ones from s1 to the end when those call something
+$fn: move_behind(ptr cx, int64 s0, int64 k, int64 s1, int64 e1, int64 at) -> void {
+    $var: int64 s2 <- rd(cx, V_COUNT);
+    $var: bool calls <- false;
+    $var: int64 i <- s1;
+    $while (i < s2) { $var: int64 op <- rd(vir_rec(cx, i), 0); $if (op == VO_CALL || op == VO_CALLI) { calls <- true; } i <- i + 1; }
+    $if (!calls || k >= s1) { $ret; }
+    # the part that moves must not be jumped into or out of
+    $if (!store_closed(cx, k, s1, s0)) { diag_emit(cx, E_BORROW, at, "an element is addressed here before a call that may move it, and the address cannot be made after the call: bind the value to a variable first (E0499)"); $ret; }
+    $var: int64 mark <- arena_mark(cx);
+    $var: ptr head <- arena_alloc(cx, (s1 - k) * V_REC);
+    $var: ptr tail <- arena_alloc(cx, (s2 - s1) * V_REC);
+    mem_copy(head, vir_rec(cx, k), (s1 - k) * V_REC);
+    mem_copy(tail, vir_rec(cx, s1), (s2 - s1) * V_REC);
+    mem_copy(vir_rec(cx, k), tail, (s2 - s1) * V_REC);
+    mem_copy(vir_rec(cx, k + s2 - s1), head, (s1 - k) * V_REC);
+    $var: int64 e2 <- rd(cx, C_OWN_NEV);
+    $var: int64 m <- e1;
+    $while (m > rd(cx, C_EVBASE) && rd((rd(cx, C_OWN_EV) + (m - 1) * OWN_EV_REC) as ptr, 0) > k) { m <- m - 1; }
+    $if (e2 > m) {
+        $var: ptr ev <- arena_alloc(cx, (e2 - m) * OWN_EV_REC);
+        $var: int64 j <- 0;
+        $var: int64 q <- e1;
+        $while (q < e2) {
+            mem_copy(ev + j * OWN_EV_REC, (rd(cx, C_OWN_EV) + q * OWN_EV_REC) as ptr, OWN_EV_REC);
+            wr(ev + j * OWN_EV_REC, 0, rd(ev + j * OWN_EV_REC, 0) - (s1 - k));
+            j <- j + 1; q <- q + 1;
+        }
+        q <- m;
+        $while (q < e1) {
+            mem_copy(ev + j * OWN_EV_REC, (rd(cx, C_OWN_EV) + q * OWN_EV_REC) as ptr, OWN_EV_REC);
+            wr(ev + j * OWN_EV_REC, 0, rd(ev + j * OWN_EV_REC, 0) + (s2 - s1));
+            j <- j + 1; q <- q + 1;
+        }
+        mem_copy((rd(cx, C_OWN_EV) + m * OWN_EV_REC) as ptr, ev, (e2 - m) * OWN_EV_REC);
+    }
+    arena_release(cx, mark);
+}
+# no jump goes between the instructions k..s1 and the ones from s0 to k
+$fn: store_closed(ptr cx, int64 k, int64 s1, int64 s0) -> bool {
+    $var: int64 i <- s0;
+    $if (k - i > 512) { i <- k - 512; }
+    $while (i < s1) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $if (op == VO_JMP || op == VO_BRZ || op == VO_BRNZ) {
+            $var: bool inside <- false;
+            $var: int64 j <- k;
+            $while (j < s1) {
+                $var: ptr l <- vir_rec(cx, j);
+                $if (rd(l, 0) == VO_LABEL && rd(l, 40) == rd(r, 40)) { inside <- true; }
+                j <- j + 1;
+            }
+            $if (inside != (i >= k)) { $ret false; }
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# is there anything to judge: a list parameter or result, a call that returns a new list or a method of a list
+$fn: lrel_wanted(ptr cx, int64 fi) -> bool {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (rd(fr, 112) == 1 && lrel_islist(cx, rd(fr, 16))) { $ret true; }
+    $var: int64 k <- 0;
+    $while (k < rd(fr, 24)) {
+        $var: int64 t <- fn_ptype(fr, k);
+        $if (t >= T_USER && ty_is_ref(cx, t) && lrel_islist(cx, ty_pointee(cx, t))) { $ret true; }
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < rd(cx, V_COUNT)) {
+        $var: ptr r <- vir_rec(cx, k);
+        $if (rd(r, 0) == VO_CALL && ((lrel_facts(cx, rd(r, 40)) & 1) != 0 || lrel_self(cx, rd(r, 40)) != 0 || lrel_maker(cx, rd(r, 40)))) { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}
+# judges the finished function fi, records its facts and writes the releases
+$fn: lrel_apply(ptr cx, int64 fi) -> void {
+    $if (!lrel_active(cx) || !lrel_wanted(cx, fi)) { $ret; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 sret <- rd(fr, 112);
+    $var: ptr g <- arena_alloc(cx, 64);
+    wr(g, 0, arena_alloc(cx, ns * LR_SLOT + LR_SLOT) as int64); mem_zero(rd(g, 0) as ptr, ns * LR_SLOT + LR_SLOT);
+    wr(g, 8, arena_alloc(cx, LR_EDGES * 24) as int64); wr(g, 16, 0);
+    wr(g, 24, arena_alloc(cx, LR_FILLS * 24) as int64); wr(g, 32, 0);
+    wr(g, 40, arena_alloc(cx, n * 8 + 8) as int64); mem_zero(rd(g, 40) as ptr, n * 8 + 8);
+    wr(g, 48, 0); wr(g, 56, 0);
+    $if (sret == 1) { lrel_flag(g, 0, LR_PARAM | LR_SRET); wr(lrel_slot(g, 0), 8, rd(fr, 16)); }
+    $var: int64 k <- 0;
+    $while (k < rd(fr, 24)) {
+        $var: int64 t <- fn_ptype(fr, k);
+        $if (t >= T_USER && ty_is_ref(cx, t) && lrel_islist(cx, ty_pointee(cx, t))) { lrel_flag(g, sret + k, LR_PARAM); wr(lrel_slot(g, sret + k), 8, ty_pointee(cx, t)); }
+        k <- k + 1;
+    }
+    lrel_judge(cx, g);
+    $if (rd(g, 48) != 0) { $ret; }
+    lrel_resolve(g);
+    $var: int64 facts <- 0;
+    $if (sret == 1 && lrel_islist(cx, rd(fr, 16)) && !lrel_has(g, 0, LR_BAD) && lrel_has(g, 0, LR_FILL)) { facts <- 1; }
+    k <- 0;
+    $while (k < rd(fr, 24) && k < MAX_PARAMS) {
+        $var: int64 s <- sret + k;
+        $if (lrel_has(g, s, LR_PARAM) && !lrel_has(g, s, LR_BAD | LR_FILL)) { facts <- facts | (2 <&s k); }
+        k <- k + 1;
+    }
+    wr(fr, FN_LREL, facts);
+    # a constant time function stays as written
+    $if ((rd(fr, FN_CTF) & FN_CT) != 0) { $ret; }
+    $var: ptr list <- arena_alloc(cx, ns * 8 + 8);
+    $var: ptr rf <- arena_alloc(cx, ns * 8 + 8);
+    mem_zero(rf, ns * 8 + 8);
+    $var: int64 count <- 0;
+    $var: int64 s <- 0;
+    $while (s < ns) {
+        $if (lrel_has(g, s, LR_FILL) && !lrel_has(g, s, LR_BAD | LR_MOVED | LR_PARAM) && lrel_islist(cx, rd(lrel_slot(g, s), 8)) && count < LREL_MAX) {
+            $var: int64 f <- find_method(cx, rd(lrel_slot(g, s), 8), "release", 7);
+            $if (f >= 0) { wr(rf, s * 8, f + 1); wr(list, count * 8, s); count <- count + 1; }
+        }
+        s <- s + 1;
+    }
+    $if (count == 0 || !lrel_fits(cx, g, list, count, rf)) { $ret; }
+    lrel_rewrite(cx, g, list, count, rf);
 }

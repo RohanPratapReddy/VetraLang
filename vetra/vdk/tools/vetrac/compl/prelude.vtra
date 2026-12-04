@@ -1578,7 +1578,7 @@ $impl: $hasher[U] {
 }
 
 # an insertion-ordered map: dense entries and an open-addressed table of entry numbers (0 empty, all ones removed)
-$struct: $dict[K, V] { $list[K] keys_; $list[V] vals_; $list[uint64] hashes_; ptr table_; uint64 slots_; uint64 used_; }
+$struct: $dict[K, V] { $list[K] keys_; $list[V] vals_; $list[uint64] hashes_; ptr table_; uint64 slots_; uint64 used_; uint64 seed_; }
 $const: uint64 DICT_GONE <- 18446744073709551615;
 $impl: $dict[K, V] {
     $fn: new() -> $dict[K, V] { $var: $dict[K, V] d; $ret d; }
@@ -1588,6 +1588,12 @@ $impl: $dict[K, V] {
     $mtd: rehash(n: uint64) -> void {
         $var: int64 r <- $sys_mmap((n * 8) as int64);
         $if (r < 0) { panic("out of memory", 13); $unreachable; }
+        # every table starts its hashes from a number of its own that outside input cannot know (the system's random numbers, else the address the system chose)
+        $if ($cslf.seed_ == 0) {
+            $var: int64 got <- $sys_call(318, r, 8, 0);
+            $if (got == 8) { $cslf.seed_ <- load_i64(r as ptr) as uint64; store_i64(r as ptr, 0); }
+            $if ($cslf.seed_ == 0) { $cslf.seed_ <- r as uint64; }
+        }
         $if ($cslf.slots_ > 0) { $sys_munmap($cslf.table_, ($cslf.slots_ * 8) as int64); }
         $cslf.table_ <- r as ptr;
         $cslf.slots_ <- n;
@@ -1595,10 +1601,15 @@ $impl: $dict[K, V] {
         $var: uint64 e <- 0;
         $while (e < $cslf.keys_.count) { $cslf.link($cslf.hashes_[e], e); e <- e + 1; }
     }
+    # where the search for the hash h starts: every bit of h reaches the low bits
+    $mtd: home(h: uint64) -> uint64 {
+        $var: uint64 x <- wrapping_mul(h ^ (h >&s 32), 15192582393925204883);
+        $ret (x ^ (x >&s 32)) & ($cslf.slots_ - 1);
+    }
     # records entry e under the hash h
     $mtd: link(h: uint64, e: uint64) -> void {
         $var: uint64 mask <- $cslf.slots_ - 1;
-        $var: uint64 i <- h & mask;
+        $var: uint64 i <- $cslf.home(h);
         $loop {
             $var: uint64 v <- load_i64($cslf.table_ + i * 8) as uint64;
             $if (v == 0 || v == DICT_GONE) {
@@ -1612,9 +1623,9 @@ $impl: $dict[K, V] {
     # the table position of the key, or all ones
     $mtd: probe(k: K) -> uint64 {
         $if ($cslf.slots_ == 0) { $ret DICT_GONE; }
-        $var: uint64 h <- __hash_value__(k);
+        $var: uint64 h <- __hash_value__(k, $cslf.seed_);
         $var: uint64 mask <- $cslf.slots_ - 1;
-        $var: uint64 i <- h & mask;
+        $var: uint64 i <- $cslf.home(h);
         $loop {
             $var: uint64 v <- load_i64($cslf.table_ + i * 8) as uint64;
             $if (v == 0) { $ret DICT_GONE; }
@@ -1639,7 +1650,7 @@ $impl: $dict[K, V] {
             $while (n < ($cslf.keys_.count + 1) * 2) { n <- n * 2; }
             $cslf.rehash(n);
         }
-        $var: uint64 h <- __hash_value__(k);
+        $var: uint64 h <- __hash_value__(k, $cslf.seed_);
         $cslf.keys_.push(k);
         $cslf.vals_.push(v);
         $cslf.hashes_.push(h);
@@ -1685,7 +1696,7 @@ $impl: $dict[K, V] {
         $var: uint64 last <- $cslf.keys_.count - 1;
         $if (e != last) {
             $var: uint64 mask <- $cslf.slots_ - 1;
-            $var: uint64 i <- $cslf.hashes_[last] & mask;
+            $var: uint64 i <- $cslf.home($cslf.hashes_[last]);
             $while (load_i64($cslf.table_ + i * 8) as uint64 != last + 1) { i <- (i + 1) & mask; }
             store_i64($cslf.table_ + i * 8, (e + 1) as int64);
             $cslf.keys_[e] <- $cslf.keys_[last];

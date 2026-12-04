@@ -86,11 +86,10 @@ $fn: hash_at(ptr cx, int64 ht, int64 t, int64 base, int64 off, int64 acc, int64 
     }
     $ret hash_step(cx, ht, "bytes", 5, acc, ptr_plus(cx, sel_load(cx, T_PTR, base), off), ty_size_of(cx, t), at);
 }
-# at "(" of "__hash_value__(x)"
+# at "(" of "__hash_value__(x)" or "__hash_value__(x, seed)": the seed (uint64) starts the folding in place of the fixed number
 $fn: hash_intrinsic(ptr cx, int64 at) -> void {
     $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
     parse_expr(cx);
-    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR) { $ret; }
     $if (t == T_ILIT) { $if (!coerce(cx, T_I64)) { $ret; } t <- T_I64; }
@@ -104,9 +103,17 @@ $fn: hash_intrinsic(ptr cx, int64 at) -> void {
         vir_emit(cx, VO_STORE | (ty_mach(cx, t) <&s 8), 0, addr, mat(cx), 0);
     }
     $var: int64 base <- sel_keep(cx, T_PTR, addr);
+    $var: int64 start <- 0;
+    $if (accept_op(cx, op1(44))) {
+        parse_expr_want(cx, T_U64);
+        $if (rd(cx, P_T) == T_ERR || !coerce(cx, T_U64)) { p_err(cx); $ret; }
+        start <- mat(cx);
+    }
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
     $var: int64 ht <- hash_helper(cx, at);
     $if (ht == T_ERR) { p_err(cx); $ret; }
-    $var: int64 acc <- sel_keep(cx, T_U64, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 1469598103934665603));
+    $if (start == 0) { start <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 1469598103934665603); }
+    $var: int64 acc <- sel_keep(cx, T_U64, start);
     $if (!hash_at(cx, ht, t, base, 0, acc, at)) { p_err(cx); $ret; }
     p_set(cx, 1, T_U64, sel_load(cx, T_U64, acc));
 }
