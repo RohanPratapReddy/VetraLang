@@ -2,59 +2,77 @@ $lang: 6;
 # ============================================================================
 # engines/tensor/types
 # ============================================================================
-# Error bands E6200..E6225, E9001..E9059
+# Error bands E6200..E6225, E9001..E9059. A matrix or a vector holds at most 4096 elements. Needs floating point: mvc
+# builds the engine with --float=scalar.
+$import: ../math/plain/elem;
 
 $enum: TensorError : uint16 {
     Ok <- 0,
     ShapeMismatch <- 6200,
     RankMismatch <- 6201,
     InvalidAxis <- 6202,
+    CapacityReached <- 6203,
     InvalidEinsum <- 9001,
     NonSquareEigen <- 9010,
     EigenFailed <- 9011
 }
 
-# Dense matrix of float64 with strides, so that a transpose is a view.
+$const: uint64 TENSOR_CAPACITY <- 4096;
+
+# Dense matrix of float64 with a step per axis. Element r, c is at r * row_step + c * col_step.
 $struct: TensorF64 {
-    $list[float64] data;
-    $list[uint64]  shape;
-    $list[uint64]  strides;
-    uint64         offset;
+    uint64            rows;
+    uint64            cols;
+    uint64            row_step;
+    uint64            col_step;
+    Arr[float64:4096] data;
 }
 
-$impl: TensorF64 {
-    $fn: zeros(rows: uint64, cols: uint64) -> TensorF64 {
-        $var: $list[float64] d <- [];
-        $var: uint64 i <- 0;
-        $while (i < rows * cols) { d.push(0.0); i <- i + 1; }
-        $ret TensorF64 { data: d, shape: [rows, cols], strides: [cols, 1], offset: 0 };
-    }
-
-    $fn: from_2d(rows: uint64, cols: uint64, d: $list[float64]) -> Result[TensorF64, TensorError] {
-        $if (d.len() != rows * cols) { $ret Result[TensorF64, TensorError]::Err(TensorError::ShapeMismatch); }
-        $ret Result[TensorF64, TensorError]::Ok(TensorF64 { data: d, shape: [rows, cols], strides: [cols, 1], offset: 0 });
-    }
-
-    $mtd: rows() -> uint64 { $ret $cslf.shape[0]; }
-    $mtd: cols() -> uint64 { $ret $cslf.shape[1]; }
-
-    # r and c must be inside the shape.
-    $mtd: at2(r: uint64, c: uint64) -> float64 {
-        $ret $cslf.data[$cslf.offset + r * $cslf.strides[0] + c * $cslf.strides[1]];
-    }
-
-    $mtd: set2(r: uint64, c: uint64, v: float64) -> void {
-        $cslf.data[$cslf.offset + r * $cslf.strides[0] + c * $cslf.strides[1]] <- v;
-    }
-
-    $mtd: view_transpose_2d() -> TensorF64 {
-        $ret TensorF64 {
-            data: $cslf.data,
-            shape: [$cslf.shape[1], $cslf.shape[0]],
-            strides: [$cslf.strides[1], $cslf.strides[0]],
-            offset: $cslf.offset
-        };
-    }
+# True when a matrix of this shape fits.
+$fn: tensor_shape_fits(rows: uint64, cols: uint64) -> bool {
+    $if (rows > TENSOR_CAPACITY || cols > TENSOR_CAPACITY) { $ret false; }
+    $ret rows * cols <= TENSOR_CAPACITY;
 }
 
-$export: $all;
+# A zero matrix of rows by cols; on a refusal it is empty.
+$fn: tensor_zeros(t: &mut TensorF64, rows: uint64, cols: uint64) -> TensorError {
+    t.rows <- 0;
+    t.cols <- 0;
+    t.row_step <- 0;
+    t.col_step <- 1;
+    $if (!tensor_shape_fits(rows, cols)) { $ret TensorError::CapacityReached; }
+    t.rows <- rows;
+    t.cols <- cols;
+    t.row_step <- cols;
+    $var: uint64 i <- 0;
+    $while (i < rows * cols) { t.data[i] <- 0.0; i <- i + 1; }
+    $ret TensorError::Ok;
+}
+
+# A matrix of rows by cols from the elements of d in row order.
+$fn: tensor_from_rows(t: &mut TensorF64, rows: uint64, cols: uint64, d: &PlainSeq) -> TensorError {
+    $var: TensorError made <- tensor_zeros(t, rows, cols);
+    $if (made != TensorError::Ok) { $ret made; }
+    $if (d.len != rows * cols) { $ret TensorError::ShapeMismatch; }
+    $var: uint64 i <- 0;
+    $while (i < d.len) { t.data[i] <- d.at[i]; i <- i + 1; }
+    $ret TensorError::Ok;
+}
+
+# r and c must be inside the shape.
+$fn: tensor_at(t: &TensorF64, r: uint64, c: uint64) -> float64 { $ret t.data[r * t.row_step + c * t.col_step]; }
+
+$fn: tensor_set(t: &mut TensorF64, r: uint64, c: uint64, v: float64) -> void {
+    $var: uint64 at <- r * t.row_step + c * t.col_step;
+    t.data[at] <- v;
+}
+
+# The transpose of a: the same elements with the axes exchanged.
+$fn: tensor_transpose(a: &TensorF64, out: &mut TensorF64) -> void {
+    out.rows <- a.cols;
+    out.cols <- a.rows;
+    out.row_step <- a.col_step;
+    out.col_step <- a.row_step;
+    $var: uint64 i <- 0;
+    $while (i < a.rows * a.cols) { out.data[i] <- a.data[i]; i <- i + 1; }
+}

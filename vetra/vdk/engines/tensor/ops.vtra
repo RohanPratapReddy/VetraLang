@@ -3,95 +3,105 @@ $lang: 6;
 # engines/tensor/ops
 # ============================================================================
 # Matrix product, element product, dot, outer product, softmax and layer normalization. Shapes are checked; plain
-# loops, no vectorized kernels.
+# loops, no vectorized kernels. A result goes into storage of the caller, which must not be one of the operands.
 $import: ./types;
-$import: ../../vre/vlib/_base/math/kernel/real::{ r_exp, r_sqrt };
+$import: ../math/plain/elem;
 
-$fn: tensor_matmul(a: &TensorF64, b: &TensorF64) -> Result[TensorF64, TensorError] {
-    $if (a.cols() != b.rows()) { $ret Result[TensorF64, TensorError]::Err(TensorError::ShapeMismatch); }
-    $var: TensorF64 out <- TensorF64::zeros(a.rows(), b.cols());
+$fn: tensor_matmul(a: &TensorF64, b: &TensorF64, out: &mut TensorF64) -> TensorError {
+    $if (a.cols != b.rows) { $ret TensorError::ShapeMismatch; }
+    $var: TensorError made <- tensor_zeros(out, a.rows, b.cols);
+    $if (made != TensorError::Ok) { $ret made; }
     $var: uint64 i <- 0;
-    $while (i < a.rows()) {
+    $while (i < a.rows) {
         $var: uint64 j <- 0;
-        $while (j < b.cols()) {
+        $while (j < b.cols) {
             $var: float64 sum <- 0.0;
             $var: uint64 p <- 0;
-            $while (p < a.cols()) { sum <- sum + a.at2(i, p) * b.at2(p, j); p <- p + 1; }
-            out.set2(i, j, sum);
+            $while (p < a.cols) { sum <- sum + tensor_at(a, i, p) * tensor_at(b, p, j); p <- p + 1; }
+            tensor_set(out, i, j, sum);
             j <- j + 1;
         }
         i <- i + 1;
     }
-    $ret Result[TensorF64, TensorError]::Ok(out);
+    $ret TensorError::Ok;
 }
 
-$fn: tensor_elemul(a: &TensorF64, b: &TensorF64) -> Result[TensorF64, TensorError] {
-    $if (a.rows() != b.rows() || a.cols() != b.cols()) { $ret Result[TensorF64, TensorError]::Err(TensorError::ShapeMismatch); }
-    $var: TensorF64 out <- TensorF64::zeros(a.rows(), a.cols());
+$fn: tensor_elemul(a: &TensorF64, b: &TensorF64, out: &mut TensorF64) -> TensorError {
+    $if (a.rows != b.rows || a.cols != b.cols) { $ret TensorError::ShapeMismatch; }
+    $var: TensorError made <- tensor_zeros(out, a.rows, a.cols);
+    $if (made != TensorError::Ok) { $ret made; }
     $var: uint64 i <- 0;
-    $while (i < a.rows()) {
+    $while (i < a.rows) {
         $var: uint64 j <- 0;
-        $while (j < a.cols()) { out.set2(i, j, a.at2(i, j) * b.at2(i, j)); j <- j + 1; }
+        $while (j < a.cols) { tensor_set(out, i, j, tensor_at(a, i, j) * tensor_at(b, i, j)); j <- j + 1; }
         i <- i + 1;
     }
-    $ret Result[TensorF64, TensorError]::Ok(out);
+    $ret TensorError::Ok;
 }
 
-$fn: tensor_dot(a: &$list[float64], b: &$list[float64]) -> Result[float64, TensorError] {
-    $if (a.len() != b.len()) { $ret Result[float64, TensorError]::Err(TensorError::ShapeMismatch); }
+$fn: tensor_dot(a: &PlainSeq, b: &PlainSeq, result: &mut float64) -> TensorError {
+    $if (a.len != b.len || a.len > TENSOR_CAPACITY) { $ret TensorError::ShapeMismatch; }
     $var: float64 s <- 0.0;
     $var: uint64 i <- 0;
-    $while (i < a.len()) { s <- s + a[i] * b[i]; i <- i + 1; }
-    $ret Result[float64, TensorError]::Ok(s);
+    $while (i < a.len) { s <- s + a.at[i] * b.at[i]; i <- i + 1; }
+    *result <- s;
+    $ret TensorError::Ok;
 }
 
-$fn: tensor_outer(a: &$list[float64], b: &$list[float64]) -> TensorF64 {
-    $var: TensorF64 out <- TensorF64::zeros(a.len(), b.len());
+$fn: tensor_outer(a: &PlainSeq, b: &PlainSeq, out: &mut TensorF64) -> TensorError {
+    $var: TensorError made <- tensor_zeros(out, a.len, b.len);
+    $if (made != TensorError::Ok) { $ret made; }
     $var: uint64 i <- 0;
-    $while (i < a.len()) {
+    $while (i < a.len) {
         $var: uint64 j <- 0;
-        $while (j < b.len()) { out.set2(i, j, a[i] * b[j]); j <- j + 1; }
+        $while (j < b.len) { tensor_set(out, i, j, a.at[i] * b.at[j]); j <- j + 1; }
         i <- i + 1;
     }
-    $ret out;
+    $ret TensorError::Ok;
 }
 
-$fn: tensor_softmax(x: &$list[float64]) -> $list[float64] {
-    $var: uint64 n <- x.len();
-    $if (n == 0) { $ret []; }
-    $var: float64 mx <- x[0];
+# An empty x gives an empty out.
+$fn: tensor_softmax(x: &PlainSeq, out: &mut PlainSeq) -> TensorError {
+    out.len <- 0;
+    $var: uint64 n <- x.len;
+    $if (n > TENSOR_CAPACITY) { $ret TensorError::CapacityReached; }
+    $if (n == 0) { $ret TensorError::Ok; }
+    $var: float64 mx <- x.at[0];
     $var: uint64 i <- 1;
-    $while (i < n) { $if (x[i] > mx) { mx <- x[i]; } i <- i + 1; }
-    $var: $list[float64] ex <- [];
+    $while (i < n) { $if (x.at[i] > mx) { mx <- x.at[i]; } i <- i + 1; }
     $var: float64 sum <- 0.0;
     i <- 0;
     $while (i < n) {
-        $var: float64 v <- r_exp(x[i] - mx);
-        ex.push(v);
+        $var: float64 v <- plain_exp(x.at[i] - mx);
+        out.at[i] <- v;
         sum <- sum + v;
         i <- i + 1;
     }
     i <- 0;
-    $while (i < n) { ex[i] <- ex[i] / sum; i <- i + 1; }
-    $ret ex;
+    $while (i < n) {
+        $var: float64 share <- out.at[i] / sum;
+        out.at[i] <- share;
+        i <- i + 1;
+    }
+    out.len <- n;
+    $ret TensorError::Ok;
 }
 
 # (x - mean) / sqrt(variance + eps) with the population variance; eps must be positive.
-$fn: tensor_layer_norm(x: &$list[float64], eps: float64) -> Result[$list[float64], TensorError] {
-    $if (x.len() == 0 || !(eps > 0.0)) { $ret Result[$list[float64], TensorError]::Err(TensorError::ShapeMismatch); }
-    $var: float64 n <- x.len() as float64;
+$fn: tensor_layer_norm(x: &PlainSeq, eps: float64, out: &mut PlainSeq) -> TensorError {
+    out.len <- 0;
+    $if (x.len == 0 || x.len > TENSOR_CAPACITY || !(eps > 0.0)) { $ret TensorError::ShapeMismatch; }
+    $var: float64 n <- x.len as float64;
     $var: float64 mean <- 0.0;
     $var: uint64 i <- 0;
-    $while (i < x.len()) { mean <- mean + x[i]; i <- i + 1; }
+    $while (i < x.len) { mean <- mean + x.at[i]; i <- i + 1; }
     mean <- mean / n;
     $var: float64 var_sum <- 0.0;
     i <- 0;
-    $while (i < x.len()) { var_sum <- var_sum + (x[i] - mean) * (x[i] - mean); i <- i + 1; }
-    $var: float64 scale <- r_sqrt(var_sum / n + eps);
-    $var: $list[float64] out <- [];
+    $while (i < x.len) { var_sum <- var_sum + (x.at[i] - mean) * (x.at[i] - mean); i <- i + 1; }
+    $var: float64 scale <- plain_sqrt(var_sum / n + eps);
     i <- 0;
-    $while (i < x.len()) { out.push((x[i] - mean) / scale); i <- i + 1; }
-    $ret Result[$list[float64], TensorError]::Ok(out);
+    $while (i < x.len) { out.at[i] <- (x.at[i] - mean) / scale; i <- i + 1; }
+    out.len <- x.len;
+    $ret TensorError::Ok;
 }
-
-$export: $all;
