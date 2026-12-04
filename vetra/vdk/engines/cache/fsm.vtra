@@ -2,8 +2,8 @@ $lang: 6;
 # ============================================================================
 # engines/cache/fsm
 # ============================================================================
-# The transition graph of CacheEngineExecutionFSM (design document Section 5). An event with no edge from the current
-# state moves the machine to Fault; only Reset leaves Fault.
+# The transition graph of the engine's execution state machine (design document Section 5). An event with no edge from
+# the current state moves the machine to Fault; only Reset leaves Fault.
 $import: ./types;
 
 $struct: CacheEngineExecutionFSM {
@@ -16,66 +16,67 @@ $struct: CacheEngineExecutionFSM {
     uint64           bypassed_calls;
 }
 
-$impl: CacheEngineExecutionFSM {
-    $fn: new(timeout_ns: uint64) -> CacheEngineExecutionFSM {
-        $ret CacheEngineExecutionFSM { state: CacheState::ReadyLookup, fault: CacheEngineError::Ok, model_mode: false, seq_len: 0,
-                                       parked_at_ns: 0, timeout_ns: timeout_ns, bypassed_calls: 0 };
-    }
-
-    $mtd: fail(e: CacheEngineError) -> CacheEngineError {
-        $cslf.state <- CacheState::Fault;
-        $cslf.fault <- e;
-        $ret e;
-    }
-
-    $mtd: go(next: CacheState) -> CacheEngineError {
-        $cslf.state <- next;
-        $ret CacheEngineError::Ok;
-    }
-
-    $mtd: fire(ev: CacheEvent, arg: uint64) -> CacheEngineError {
-        $var: CacheState s <- $cslf.state;
-        $if (ev == CacheEvent::Reset) {
-            $cslf.fault <- CacheEngineError::Ok;
-            $cslf.model_mode <- false;
-            $cslf.seq_len <- 0;
-            $ret $cslf.go(CacheState::ReadyLookup);
-        }
-        $if (s == CacheState::Fault) { $ret CacheEngineError::Faulted; }
-        $if (ev == CacheEvent::FaultRaised) { $ret $cslf.fail(CacheEngineError::Faulted); }
-        $if (s == CacheState::ReadyLookup) {
-            $if (ev == CacheEvent::LookupHit) { $ret CacheEngineError::Ok; }
-            $if (ev == CacheEvent::InsertFull) { $ret $cslf.go(CacheState::EvictingOrExpiring); }
-            $if (ev == CacheEvent::BeginPrefill) {
-                $if (arg != 1) { $ret $cslf.fail(CacheEngineError::BpeBoundary); }
-                $cslf.model_mode <- true;
-                $ret $cslf.go(CacheState::ModelPrefill);
-            }
-            $if (ev == CacheEvent::OffloadStart) { $cslf.parked_at_ns <- arg; $cslf.model_mode <- false; $ret $cslf.go(CacheState::DmaOrDistWait); }
-            $if (ev == CacheEvent::EnterBypass) { $cslf.bypassed_calls <- $cslf.bypassed_calls + 1; $ret $cslf.go(CacheState::Bypassed); }
-        }
-        $if (s == CacheState::EvictingOrExpiring && ev == CacheEvent::EvictComplete) { $ret $cslf.go(CacheState::ReadyLookup); }
-        $if ((s == CacheState::ModelPrefill || s == CacheState::ModelCropped) && ev == CacheEvent::UpdateStep) {
-            $cslf.seq_len <- $cslf.seq_len + 1;
-            $ret $cslf.go(CacheState::ModelStep);
-        }
-        $if (s == CacheState::ModelStep) {
-            $if (ev == CacheEvent::UpdateStep) { $cslf.seq_len <- $cslf.seq_len + 1; $ret CacheEngineError::Ok; }
-            $if (ev == CacheEvent::Crop) {
-                $if (arg > $cslf.seq_len) { $ret $cslf.fail(CacheEngineError::RopeSlice); }
-                $cslf.seq_len <- arg;
-                $ret $cslf.go(CacheState::ModelCropped);
-            }
-            $if (ev == CacheEvent::OffloadStart) { $cslf.parked_at_ns <- arg; $cslf.model_mode <- true; $ret $cslf.go(CacheState::DmaOrDistWait); }
-        }
-        $if (s == CacheState::DmaOrDistWait && ev == CacheEvent::IntrDone) {
-            $if (arg >= $cslf.parked_at_ns && arg - $cslf.parked_at_ns > $cslf.timeout_ns) { $ret $cslf.fail(CacheEngineError::BackendTimeout); }
-            $if ($cslf.model_mode) { $ret $cslf.go(CacheState::ModelStep); }
-            $ret $cslf.go(CacheState::ReadyLookup);
-        }
-        $if (s == CacheState::Bypassed && ev == CacheEvent::ExitBypass) { $ret $cslf.go(CacheState::ReadyLookup); }
-        $ret $cslf.fail(CacheEngineError::InvalidEvent);
-    }
+$fn: cache_fsm_init(m: &mut CacheEngineExecutionFSM, timeout_ns: uint64) -> void {
+    m.state <- CacheState::ReadyLookup;
+    m.fault <- CacheEngineError::Ok;
+    m.model_mode <- false;
+    m.seq_len <- 0;
+    m.parked_at_ns <- 0;
+    m.timeout_ns <- timeout_ns;
+    m.bypassed_calls <- 0;
 }
 
-$export: $all;
+$fn: cache_fsm_fail(m: &mut CacheEngineExecutionFSM, e: CacheEngineError) -> CacheEngineError {
+    m.state <- CacheState::Fault;
+    m.fault <- e;
+    $ret e;
+}
+
+$fn: cache_fsm_go(m: &mut CacheEngineExecutionFSM, next: CacheState) -> CacheEngineError {
+    m.state <- next;
+    $ret CacheEngineError::Ok;
+}
+
+$fn: cache_fsm_fire(m: &mut CacheEngineExecutionFSM, ev: CacheEvent, arg: uint64) -> CacheEngineError {
+    $var: CacheState s <- m.state;
+    $if (ev == CacheEvent::Reset) {
+        m.fault <- CacheEngineError::Ok;
+        m.model_mode <- false;
+        m.seq_len <- 0;
+        $ret cache_fsm_go(m, CacheState::ReadyLookup);
+    }
+    $if (s == CacheState::Fault) { $ret CacheEngineError::Faulted; }
+    $if (ev == CacheEvent::FaultRaised) { $ret cache_fsm_fail(m, CacheEngineError::Faulted); }
+    $if (s == CacheState::ReadyLookup) {
+        $if (ev == CacheEvent::LookupHit) { $ret CacheEngineError::Ok; }
+        $if (ev == CacheEvent::InsertFull) { $ret cache_fsm_go(m, CacheState::EvictingOrExpiring); }
+        $if (ev == CacheEvent::BeginPrefill) {
+            $if (arg != 1) { $ret cache_fsm_fail(m, CacheEngineError::BpeBoundary); }
+            m.model_mode <- true;
+            $ret cache_fsm_go(m, CacheState::ModelPrefill);
+        }
+        $if (ev == CacheEvent::OffloadStart) { m.parked_at_ns <- arg; m.model_mode <- false; $ret cache_fsm_go(m, CacheState::DmaOrDistWait); }
+        $if (ev == CacheEvent::EnterBypass) { m.bypassed_calls <- m.bypassed_calls +% 1; $ret cache_fsm_go(m, CacheState::Bypassed); }
+    }
+    $if (s == CacheState::EvictingOrExpiring && ev == CacheEvent::EvictComplete) { $ret cache_fsm_go(m, CacheState::ReadyLookup); }
+    $if ((s == CacheState::ModelPrefill || s == CacheState::ModelCropped) && ev == CacheEvent::UpdateStep) {
+        m.seq_len <- m.seq_len +% 1;
+        $ret cache_fsm_go(m, CacheState::ModelStep);
+    }
+    $if (s == CacheState::ModelStep) {
+        $if (ev == CacheEvent::UpdateStep) { m.seq_len <- m.seq_len +% 1; $ret CacheEngineError::Ok; }
+        $if (ev == CacheEvent::Crop) {
+            $if (arg > m.seq_len) { $ret cache_fsm_fail(m, CacheEngineError::RopeSlice); }
+            m.seq_len <- arg;
+            $ret cache_fsm_go(m, CacheState::ModelCropped);
+        }
+        $if (ev == CacheEvent::OffloadStart) { m.parked_at_ns <- arg; m.model_mode <- true; $ret cache_fsm_go(m, CacheState::DmaOrDistWait); }
+    }
+    $if (s == CacheState::DmaOrDistWait && ev == CacheEvent::IntrDone) {
+        $if (arg >= m.parked_at_ns && arg - m.parked_at_ns > m.timeout_ns) { $ret cache_fsm_fail(m, CacheEngineError::BackendTimeout); }
+        $if (m.model_mode) { $ret cache_fsm_go(m, CacheState::ModelStep); }
+        $ret cache_fsm_go(m, CacheState::ReadyLookup);
+    }
+    $if (s == CacheState::Bypassed && ev == CacheEvent::ExitBypass) { $ret cache_fsm_go(m, CacheState::ReadyLookup); }
+    $ret cache_fsm_fail(m, CacheEngineError::InvalidEvent);
+}
