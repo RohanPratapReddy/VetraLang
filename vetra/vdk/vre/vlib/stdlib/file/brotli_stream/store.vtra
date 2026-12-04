@@ -1,0 +1,49 @@
+$lang: 6;
+# store.vtra : a brotli stream (RFC 7932) that carries its input as it is, in meta blocks marked uncompressed
+# (section 9.2). Nothing is made smaller: this is for producers that must answer in the format. No compressing encoder
+# exists. Status 0, or ERR_COMP_DST_BUFFER_TOO_SMALL with nothing written and length 0.
+#   brotli_store_size(uint64 n) -> uint64                          the exact stream size for n bytes
+#   brotli_store(&[uint8] src, &mut [uint8] out, &mut uint64 length) -> int64
+
+$import: ../../../../_base/encoding/compression/errors;
+
+$const: uint64 BR_STORE_BLOCK <- 65536;
+
+$fn: brotli_store_size(n: uint64) -> uint64 {
+    $if (n == 0) { $ret 1; }
+    $var: uint64 blocks <- n // BR_STORE_BLOCK;
+    $if (n % BR_STORE_BLOCK != 0) { blocks += 1; }
+    $ret n + 3 * blocks + 1;
+}
+
+$fn: brotli_store(src: &[uint8], out: &mut [uint8], length: &mut uint64) -> int64 {
+    *length <- 0;
+    $var: uint64 n <- src.len();
+    $var: uint64 need <- brotli_store_size(n);
+    $if (need < n || need > out.len()) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    # no input: a window of sixteen bits, then a last block that is empty
+    $if (n == 0) { out[0] <- 6; *length <- 1; $ret 0; }
+    $var: uint64 from <- 0;
+    $var: uint64 at <- 0;
+    $while (from < n) {
+        $var: uint64 count <- n - from;
+        $if (count > BR_STORE_BLOCK) { count <- BR_STORE_BLOCK; }
+        # not last, four nibbles of count minus one, uncompressed; the first block follows the one window bit
+        $var: uint64 head <- (count - 1) * 8 + 524288;
+        $if (from == 0) { head <- head * 2; }
+        out[at] <- (head % 256) as uint8;
+        out[at + 1] <- ((head // 256) % 256) as uint8;
+        out[at + 2] <- (head // 65536) as uint8;
+        at += 3;
+        $var: uint64 i <- 0;
+        $while (i < count) { out[at + i] <- src[from + i]; i += 1; }
+        at += count;
+        from += count;
+    }
+    # a last block that is empty
+    out[at] <- 3;
+    *length <- at + 1;
+    $ret 0;
+}
+
+$export: $all;
