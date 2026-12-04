@@ -55,6 +55,43 @@ $struct: WasmInstance {
     $list[uint64] bound_host;
     $list[HostFunction] hosts;
     WasiState wasi;
+    # a kept meter is not filled again by a call
+    bool keeps_fuel;
+    # instances this one owns and imports functions from; for each import: 0, or 1 and the position in the two link lists
+    WasmPeers peers;
+    uint64 link_depth;
+    $list[uint64] bound_link;
+    $list[uint64] link_peer;
+    $list[uint64] link_function;
+}
+
+# ceilings of module linking: a call into a linked instance is a call of this program, so the chain of instances is bounded
+$const: uint64 WASM_LINK_CEILING <- 8;
+$const: uint64 WASM_PEER_CEILING <- 16;
+
+# instances offered to a module under module names, to be moved into the instance that imports from them
+$struct: WasmPeers {
+    $list[str] names;
+    $list[WasmInstance] instances;
+}
+
+$fn: WasmPeers_new() -> WasmPeers {
+    $ret WasmPeers { names: [], instances: [] };
+}
+
+# offers the exported functions of `instance` under `name`; a name is defined once. A refused instance is dropped.
+$fn: WasmPeers_define(p: &mut WasmPeers, name: str, instance: WasmInstance) -> Result[bool, WasmFault] {
+    $if (p.instances.len() >= WASM_PEER_CEILING || instance.link_depth >= WASM_LINK_CEILING) {
+        $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, p.instances.len()));
+    }
+    $var: uint64 i <- 0;
+    $while (i < p.names.len()) {
+        $if (p.names[i] == name) { $ret Result[bool, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED, i)); }
+        i <- i + 1;
+    }
+    p.names.push(name);
+    p.instances.push(instance);
+    $ret Result[bool, WasmFault]::Ok(true);
 }
 
 $fn: ResourceLimits_default() -> ResourceLimits {
@@ -416,6 +453,29 @@ $fn: wasm_charge(inst: &mut WasmInstance, fuel: uint64, at: uint64) -> Result[bo
     $ret Result[bool, WasmFault]::Ok(true);
 }
 
+# Calls a function of a linked instance on that instance's own memory, tables and globals. It runs on the caller's fuel and gives back what it left, trap or not,
+# so a guest gets no work by calling across. Answers the result word, 0 for a function without one.
+$fn: wasm_call_peer(inst: &mut WasmInstance, link: uint64, args: &$list[uint64]) -> Result[uint64, WasmFault] {
+    $var: uint64 k <- inst.link_peer[link];
+    $var: uint64 f <- inst.link_function[link];
+    $while (inst.peers.instances[k].stack.len() > 0) { inst.peers.instances[k].stack.pop(); }
+    $while (inst.peers.instances[k].frames.len() > 0) { inst.peers.instances[k].frames.pop(); }
+    $var: uint64 i <- 0;
+    $while (i < args.len()) { $var: uint64 v <- args[i]; inst.peers.instances[k].stack.push(v); i <- i + 1; }
+    inst.peers.instances[k].fuel <- inst.fuel;
+    $var: Result[bool, WasmFault] done <- wasm_execute(&mut inst.peers.instances[k], f);
+    inst.fuel <- inst.peers.instances[k].fuel;
+    $if (done.is_err()) {
+        $var: WasmFault fault <- done.unwrap_err();
+        # an exit of the linked guest ends the calling one too
+        $if (fault.code == VirtWasmError::ERR_VIRT_WASM_PROC_EXIT) { inst.wasi.exit_code <- inst.peers.instances[k].wasi.exit_code; }
+        $ret Result[uint64, WasmFault]::Err(fault);
+    }
+    $var: uint64 value <- 0;
+    $if (inst.peers.instances[k].functions[f].results.len() == 1) { value <- inst.peers.instances[k].stack[0]; }
+    $ret Result[uint64, WasmFault]::Ok(value);
+}
+
 # calls imported function `index`: the arguments leave the stack, the host works on the guest memory and its answer is pushed
 $fn: wasm_call_host(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
     $var: uint64 base <- inst.stack.len() - inst.functions[index].params.len();
@@ -426,7 +486,9 @@ $fn: wasm_call_host(inst: &mut WasmInstance, index: uint64) -> Result[bool, Wasm
     wasm_charge(inst, args.len(), index)?;
     $var: uint64 value <- 0;
     $var: uint64 id <- inst.bound_wasi[index];
-    $if (id != 0) {
+    $if (inst.bound_link[index] != 0) {
+        value <- wasm_call_peer(inst, inst.bound_link[index] - 1, &args)?;
+    } $else if (id != 0) {
         $var: WasiReply w <- wasi_call(&mut inst.wasi, id, &args, &mut inst.memory)?;
         wasm_charge(inst, w.fuel, index)?;
         value <- w.errno;
@@ -546,7 +608,7 @@ $fn: wasm_execute(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFa
 $fn: wasm_run(inst: &mut WasmInstance, index: uint64) -> Result[bool, WasmFault] {
     # a trap leaves frames behind
     $while (inst.frames.len() > 0) { inst.frames.pop(); }
-    inst.fuel <- inst.limits.fuel;
+    $if (!inst.keeps_fuel) { inst.fuel <- inst.limits.fuel; }
     $ret wasm_execute(inst, index);
 }
 
@@ -627,7 +689,12 @@ $fn: wasm_bind_imports(inst: &mut WasmInstance, linker: &Linker) -> Result[bool,
         $var: uint64 t <- import.type_index;
         $var: uint64 id <- 0;
         $var: uint64 at <- 0;
-        $if (linker.wasi && import.module == "wasi_snapshot_preview1") {
+        $var: uint64 link <- 0;
+        $var: uint64 peer <- 0;
+        $while (peer < inst.peers.names.len() && inst.peers.names[peer] != import.module) { peer <- peer + 1; }
+        $if (peer < inst.peers.names.len()) {
+            link <- wasm_bind_peer(inst, peer, import.name, t, i)? + 1;
+        } $else if (linker.wasi && import.module == "wasi_snapshot_preview1") {
             id <- wasi_function(import.name);
             $if (id == 0) { $ret wasm_trap(VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED, i); }
             $var: $list[uint8] p <- wasi_params(id);
@@ -643,9 +710,37 @@ $fn: wasm_bind_imports(inst: &mut WasmInstance, linker: &Linker) -> Result[bool,
         }
         inst.bound_wasi.push(id);
         inst.bound_host.push(at);
+        inst.bound_link.push(link);
         i <- i + 1;
     }
     $ret Result[bool, WasmFault]::Ok(true);
+}
+
+# resolves import `at` of type `t` against an exported function of linked instance `peer` and answers its position in the link lists. The signatures agree
+# exactly, there is at most one result, and no function reference passes: its number means something only inside its own module.
+$fn: wasm_bind_peer(inst: &mut WasmInstance, peer: uint64, name: str, t: uint64, at: uint64) -> Result[uint64, WasmFault] {
+    $var: Result[uint64, WasmFault] found <- wasm_exported_function(&inst.peers.instances[peer], name);
+    $if (found.is_err()) { $ret wasm_stop(VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED, at); }
+    $var: uint64 f <- found.unwrap();
+    $if (!virt_bytes_equal(&inst.module.types[t].params, &inst.peers.instances[peer].functions[f].params) || !virt_bytes_equal(&inst.module.types[t].results, &inst.peers.instances[peer].functions[f].results)) {
+        $ret wasm_stop(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, at);
+    }
+    $if (inst.module.types[t].results.len() > 1 || wasm_has_funcref(&inst.module.types[t].params) || wasm_has_funcref(&inst.module.types[t].results)) {
+        $ret wasm_stop(VirtWasmError::ERR_VIRT_WASM_TYPE_CHECK_FAILED, at);
+    }
+    $var: uint64 link <- inst.link_peer.len();
+    inst.link_peer.push(peer);
+    inst.link_function.push(f);
+    $ret Result[uint64, WasmFault]::Ok(link);
+}
+
+$fn: wasm_has_funcref(types: &$list[uint8]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < types.len()) {
+        $if (types[i] as uint64 == WASM_FUNCREF) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
 }
 
 # an instance with no host functions: a module with imports is refused as unresolved
@@ -655,6 +750,28 @@ $fn: WasmInstance_new(image: $list[uint8], limits: ResourceLimits) -> Result[Was
 }
 
 $fn: WasmInstance_link(image: $list[uint8], limits: ResourceLimits, linker: &Linker) -> Result[WasmInstance, WasmFault] {
+    $ret WasmInstance_link_peers(image, limits, linker, WasmPeers_new());
+}
+
+# Module linking: the new instance takes the offered instances and resolves function imports under their names against their exports. A name the linker also
+# serves is refused. The linked instances keep their own memory, tables and globals; they run on the fuel of the instance that calls them.
+$fn: WasmInstance_link_peers(image: $list[uint8], limits: ResourceLimits, linker: &Linker, peers: WasmPeers) -> Result[WasmInstance, WasmFault] {
+    $var: uint64 depth <- 0;
+    $var: uint64 p <- 0;
+    # the record is open to its holder, so what WasmPeers_define ensures is checked again
+    $if (peers.names.len() != peers.instances.len() || peers.instances.len() > WASM_PEER_CEILING) {
+        $ret Result[WasmInstance, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, peers.instances.len()));
+    }
+    $while (p < peers.names.len()) {
+        $var: uint64 d <- 0;
+        $while (d < linker.functions.len() && linker.functions[d].module != peers.names[p]) { d <- d + 1; }
+        $if (d < linker.functions.len() || (linker.wasi && peers.names[p] == "wasi_snapshot_preview1")) {
+            $ret Result[WasmInstance, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_IMPORT_UNRESOLVED, p));
+        }
+        $if (peers.instances[p].link_depth >= WASM_LINK_CEILING) { $ret Result[WasmInstance, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, p)); }
+        $if (peers.instances[p].link_depth + 1 > depth) { depth <- peers.instances[p].link_depth + 1; }
+        p <- p + 1;
+    }
     $if (limits.max_depth > WASM_DEPTH_CEILING || limits.max_memory_pages > WASM_PAGE_CEILING || limits.max_stack > WASM_STACK_CEILING) {
         $ret Result[WasmInstance, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_RESOURCE_LIMIT_EXCEEDED, 0));
     }
@@ -665,8 +782,8 @@ $fn: WasmInstance_link(image: $list[uint8], limits: ResourceLimits, linker: &Lin
         fixed_unix_ns: linker.config.fixed_unix_ns, random_seed: linker.config.random_seed, max_output: linker.config.max_output
     };
     $var: WasmInstance inst <- WasmInstance {
-        module: m, functions: functions, memory: [], globals: [], tables: [], dropped_data: [], dropped_elements: [], stack: [], limits: limits, fuel: 0, frames: [],
-        bound_wasi: [], bound_host: [], hosts: [], wasi: WasiState_new(config)
+        module: m, functions: functions, memory: [], globals: [], tables: [], dropped_data: [], dropped_elements: [], stack: [], limits: limits, fuel: limits.fuel, frames: [],
+        bound_wasi: [], bound_host: [], hosts: [], wasi: WasiState_new(config), keeps_fuel: false, peers: peers, link_depth: depth, bound_link: [], link_peer: [], link_function: []
     };
     wasm_bind_imports(&mut inst, linker)?;
     $if (inst.module.memory.present) {

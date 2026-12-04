@@ -25,9 +25,21 @@ $fn: wasm_exported_item(inst: &WasmInstance, name: str, kind: uint64) -> Result[
     $ret Result[uint64, WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_EXPORT_NOT_FOUND, 0));
 }
 
-# the fuel left over by the last run; every call starts again with the whole limit
+# the fuel in the meter. Unless the meter is kept, the next call fills it with the whole limit again.
 $fn: WasmInstance_fuel_remaining(inst: &WasmInstance) -> uint64 {
     $ret inst.fuel;
+}
+
+# from now on the calls draw on one meter, which holds what is left in it now
+$fn: WasmInstance_keep_fuel(inst: &mut WasmInstance) -> void {
+    inst.keeps_fuel <- true;
+}
+
+# adds fuel, stopping at the largest count; the meter is kept from now on, or the addition would be lost at the next call
+$fn: WasmInstance_refuel(inst: &mut WasmInstance, amount: uint64) -> void {
+    inst.keeps_fuel <- true;
+    $if (amount > 0xFFFFFFFFFFFFFFFF - inst.fuel) { inst.fuel <- 0xFFFFFFFFFFFFFFFF; }
+    $else { inst.fuel <- inst.fuel + amount; }
 }
 
 $fn: WasmInstance_global(inst: &WasmInstance, name: str) -> Result[WasmGlobalValue, WasmFault] {
