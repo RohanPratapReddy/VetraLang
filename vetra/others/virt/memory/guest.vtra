@@ -69,10 +69,11 @@ $fn: guest_check_slot(map: &GuestMemoryMap, s: &MemSlot, skip_id: uint64) -> Res
 
 $fn: guest_insert(map: &mut GuestMemoryMap, region: GuestRegion) -> void {
     $var: uint64 at <- guest_upper(map, region.slot.guest_phys_start);
+    # the regions above move out and back, so no region ever has two places
+    $var: $list[GuestRegion] above <- [];
+    $while (map.regions.len() > at) { above.push(map.regions.pop().unwrap()); }
     map.regions.push(region);
-    $var: uint64 i <- map.regions.len() - 1;
-    $while (i > at) { map.regions[i] <- map.regions[i - 1]; i <- i - 1; }
-    map.regions[at] <- region;
+    $while (above.len() > 0) { map.regions.push(above.pop().unwrap()); }
 }
 
 # registers a slot with zeroed backing bytes; all backing bytes of one map together stay within GUEST_MAX_BACKING
@@ -96,10 +97,10 @@ $fn: guest_index_of(map: &GuestMemoryMap, slot_id: uint32) -> Option[uint64] {
 }
 
 $fn: guest_take(map: &mut GuestMemoryMap, index: uint64) -> GuestRegion {
-    $var: GuestRegion taken <- map.regions[index];
-    $var: uint64 i <- index;
-    $while (i + 1 < map.regions.len()) { map.regions[i] <- map.regions[i + 1]; i <- i + 1; }
-    map.regions.pop();
+    $var: $list[GuestRegion] above <- [];
+    $while (map.regions.len() > index + 1) { above.push(map.regions.pop().unwrap()); }
+    $var: GuestRegion taken <- map.regions.pop().unwrap();
+    $while (above.len() > 0) { map.regions.push(above.pop().unwrap()); }
     $ret taken;
 }
 
