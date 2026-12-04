@@ -1,5 +1,5 @@
 $lang: 6;
-# balloon_device.vtra : the inflate and deflate queues of virtio-balloon over the accounting of $lib::virt::memory. A chain lists page frame numbers of 4 KiB
+# balloon_device.vtra : the inflate, deflate and statistics queues of virtio-balloon over the accounting of $lib::virt::memory. A chain lists page frame numbers of 4 KiB
 # units as 32 bit words. The whole list is judged before any page is accounted. Giving the host pages back to the system needs the monitor and is not done.
 $import: ./errors;
 $import: ./split;
@@ -63,6 +63,29 @@ $fn: VirtioBalloonDevice_inflate(b: &mut MemoryBalloonController, chain: &Descri
 # the number of pages taken back
 $fn: VirtioBalloonDevice_deflate(b: &mut MemoryBalloonController, chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[uint32, VirtioFault] {
     $ret virtio_balloon_apply(b, chain, mem, false);
+}
+
+$const: uint64 VIRTIO_BALLOON_STAT_SIZE <- 10;
+$const: uint64 VIRTIO_BALLOON_MAX_STATS <- 64;
+
+# one entry of the statistics queue: a tag (0 swapped in, 1 swapped out, 2 major faults, 3 minor faults, 4 free memory, 5 total memory, 6 available memory,
+# 7 caches, 8 and 9 huge page allocations and failures) and its value. The numbers are the guest's word, nothing checks them.
+$struct: VirtioBalloonStat {
+    uint64 tag;
+    uint64 value;
+}
+
+# the entries of one statistics buffer; tags this side does not know are passed on
+$fn: VirtioBalloonDevice_statistics(chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[$list[VirtioBalloonStat], VirtioFault] {
+    $var: uint64 n <- chain.total_readable;
+    $if (chain.total_writable != 0 || n % VIRTIO_BALLOON_STAT_SIZE != 0 || n > VIRTIO_BALLOON_MAX_STATS * VIRTIO_BALLOON_STAT_SIZE) {
+        $ret Result[$list[VirtioBalloonStat], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64));
+    }
+    $var: $list[uint8] data <- virtio_gather(mem, &chain.readable, 0, n)?;
+    $var: $list[VirtioBalloonStat] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(VirtioBalloonStat { tag: virt_get_le(&data, i, 2), value: virt_get_le(&data, i + 2, 8) }); i <- i + VIRTIO_BALLOON_STAT_SIZE; }
+    $ret Result[$list[VirtioBalloonStat], VirtioFault]::Ok(out);
 }
 
 # the configuration space: the wanted balloon size and the size reached, in pages

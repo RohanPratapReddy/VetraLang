@@ -1,0 +1,317 @@
+$lang: 6;
+# socket.vtra : virtio-vsock stream sockets between the host (context 2) and one guest, over descriptor chains: the 44 byte packet header, connections opened
+# from either side, and the credit rules in both directions. No AF_VSOCK or vhost socket is opened: the caller moves the chains. Everything a guest can make
+# grow is bounded.
+$import: ./errors;
+$import: ./split;
+$import: ./block;
+$import: ../memory/guest;
+$import: ../common/bytes;
+
+$const: uint64 VIRTIO_ID_VSOCK <- 19;
+$const: uint64 VIRTIO_VSOCK_HOST_CID <- 2;
+$const: uint64 VIRTIO_VSOCK_HDR_SIZE <- 44;
+# the receive room advertised for each connection, and the largest payload of one packet
+$const: uint64 VIRTIO_VSOCK_BUF_ALLOC <- 65536;
+$const: uint64 VIRTIO_VSOCK_MAX_CONNECTIONS <- 64;
+$const: uint64 VIRTIO_VSOCK_MAX_PENDING <- 128;
+$const: uint64 VIRTIO_VSOCK_FIRST_HOST_PORT <- 1024;
+$const: uint64 VSOCK_TYPE_STREAM <- 1;
+$const: uint64 VSOCK_OP_REQUEST <- 1;
+$const: uint64 VSOCK_OP_RESPONSE <- 2;
+$const: uint64 VSOCK_OP_RST <- 3;
+$const: uint64 VSOCK_OP_SHUTDOWN <- 4;
+$const: uint64 VSOCK_OP_RW <- 5;
+$const: uint64 VSOCK_OP_CREDIT_UPDATE <- 6;
+$const: uint64 VSOCK_OP_CREDIT_REQUEST <- 7;
+$const: uint64 VSOCK_FREE <- 0;
+$const: uint64 VSOCK_CONNECTING <- 1;
+$const: uint64 VSOCK_OPEN <- 2;
+
+$struct: VsockHeader {
+    uint64 src_cid;
+    uint64 dst_cid;
+    uint64 src_port;
+    uint64 dst_port;
+    uint64 len;
+    uint64 kind;
+    uint64 op;
+    uint64 flags;
+    uint64 buf_alloc;
+    uint64 fwd_cnt;
+}
+
+$fn: VsockHeader_decode(data: &$list[uint8]) -> Result[VsockHeader, VirtioFault] {
+    $if (data.len() < VIRTIO_VSOCK_HDR_SIZE) { $ret Result[VsockHeader, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, data.len())); }
+    $ret Result[VsockHeader, VirtioFault]::Ok(VsockHeader {
+        src_cid: virt_get_le(data, 0, 8), dst_cid: virt_get_le(data, 8, 8), src_port: virt_get_le(data, 16, 4), dst_port: virt_get_le(data, 20, 4),
+        len: virt_get_le(data, 24, 4), kind: virt_get_le(data, 28, 2), op: virt_get_le(data, 30, 2), flags: virt_get_le(data, 32, 4),
+        buf_alloc: virt_get_le(data, 36, 4), fwd_cnt: virt_get_le(data, 40, 4)
+    });
+}
+
+$fn: VsockHeader_encode(h: &VsockHeader) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    virt_push_le(&mut out, 8, h.src_cid);
+    virt_push_le(&mut out, 8, h.dst_cid);
+    virt_push_le(&mut out, 4, h.src_port);
+    virt_push_le(&mut out, 4, h.dst_port);
+    virt_push_le(&mut out, 4, h.len);
+    virt_push_le(&mut out, 2, h.kind);
+    virt_push_le(&mut out, 2, h.op);
+    virt_push_le(&mut out, 4, h.flags);
+    virt_push_le(&mut out, 4, h.buf_alloc);
+    virt_push_le(&mut out, 4, h.fwd_cnt);
+    $ret out;
+}
+
+# the counters are the 32 bit running totals of the protocol
+$struct: VsockConnection {
+    uint64 id;
+    uint64 state;
+    uint64 host_port;
+    uint64 guest_port;
+    uint64 peer_alloc;
+    uint64 peer_forwarded;
+    uint64 sent;
+    uint64 consumed;
+    $list[uint8] input;
+}
+
+# a packet waiting for a receive chain, already encoded
+$struct: VsockPending {
+    $list[uint8] bytes;
+}
+
+$struct: VirtioVsockDevice {
+    uint64 guest_cid;
+    $list[uint64] listening;
+    $list[VsockConnection] connections;
+    # ids of connections the guest opened, for the host to take
+    $list[uint64] accepted;
+    $list[VsockPending] pending;
+    uint64 next_id;
+    uint64 next_port;
+}
+
+# contexts 0, 1 and 2 are taken, 0xFFFFFFFF means any
+$fn: VirtioVsockDevice_new(guest_cid: uint64) -> Result[VirtioVsockDevice, VirtioFault] {
+    $if (guest_cid <= VIRTIO_VSOCK_HOST_CID || guest_cid >= 0xFFFFFFFF) { $ret Result[VirtioVsockDevice, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, guest_cid)); }
+    $ret Result[VirtioVsockDevice, VirtioFault]::Ok(VirtioVsockDevice { guest_cid: guest_cid, listening: [], connections: [], accepted: [], pending: [], next_id: 1, next_port: VIRTIO_VSOCK_FIRST_HOST_PORT });
+}
+
+# the configuration space: the guest context
+$fn: VirtioVsockDevice_config(d: &VirtioVsockDevice) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    virt_push_le(&mut out, 8, d.guest_cid);
+    $ret out;
+}
+
+$fn: vsock_listens(d: &VirtioVsockDevice, port: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < d.listening.len()) { $if (d.listening[i] == port) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+$fn: VirtioVsockDevice_listen(d: &mut VirtioVsockDevice, port: uint64) -> Result[bool, VirtioFault] {
+    $if (port >= 0xFFFFFFFF || vsock_listens(d, port) || d.listening.len() >= VIRTIO_VSOCK_MAX_CONNECTIONS) {
+        $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, port));
+    }
+    d.listening.push(port);
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
+
+# the slot of the live connection with these ports, or the number of slots
+$fn: vsock_find(d: &VirtioVsockDevice, host_port: uint64, guest_port: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < d.connections.len()) {
+        $if (d.connections[i].state != VSOCK_FREE && d.connections[i].host_port == host_port && d.connections[i].guest_port == guest_port) { $ret i; }
+        i <- i + 1;
+    }
+    $ret d.connections.len();
+}
+
+$fn: vsock_slot_of(d: &VirtioVsockDevice, id: uint64) -> Result[uint64, VirtioFault] {
+    $var: uint64 i <- 0;
+    $while (i < d.connections.len()) {
+        $if (d.connections[i].state != VSOCK_FREE && d.connections[i].id == id) { $ret Result[uint64, VirtioFault]::Ok(i); }
+        i <- i + 1;
+    }
+    $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_BACKEND_IO_ERROR, id));
+}
+
+# a slot for a new connection, VIRTIO_VSOCK_MAX_CONNECTIONS when all are in use
+$fn: vsock_open_slot(d: &mut VirtioVsockDevice, state: uint64, host_port: uint64, guest_port: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < d.connections.len() && d.connections[i].state != VSOCK_FREE) { i <- i + 1; }
+    $if (i >= VIRTIO_VSOCK_MAX_CONNECTIONS) { $ret VIRTIO_VSOCK_MAX_CONNECTIONS; }
+    $var: VsockConnection c <- VsockConnection { id: d.next_id, state: state, host_port: host_port, guest_port: guest_port, peer_alloc: 0, peer_forwarded: 0, sent: 0, consumed: 0, input: [] };
+    d.next_id <- d.next_id + 1;
+    $if (i == d.connections.len()) { d.connections.push(c); } $else { d.connections[i] <- c; }
+    $ret i;
+}
+
+$fn: vsock_close_slot(d: &mut VirtioVsockDevice, slot: uint64) -> void {
+    d.connections[slot].state <- VSOCK_FREE;
+    d.connections[slot].input <- [];
+}
+
+$fn: vsock_queue(d: &mut VirtioVsockDevice, host_port: uint64, guest_port: uint64, op: uint64, flags: uint64, consumed: uint64, data: &$list[uint8]) -> void {
+    $var: VsockHeader h <- VsockHeader {
+        src_cid: VIRTIO_VSOCK_HOST_CID, dst_cid: d.guest_cid, src_port: host_port, dst_port: guest_port, len: data.len(),
+        kind: VSOCK_TYPE_STREAM, op: op, flags: flags, buf_alloc: VIRTIO_VSOCK_BUF_ALLOC, fwd_cnt: consumed
+    };
+    $var: $list[uint8] bytes <- VsockHeader_encode(&h);
+    $var: uint64 i <- 0;
+    $while (i < data.len()) { bytes.push(data[i]); i <- i + 1; }
+    d.pending.push(VsockPending { bytes: bytes });
+}
+
+$fn: vsock_control(d: &mut VirtioVsockDevice, host_port: uint64, guest_port: uint64, op: uint64, flags: uint64, consumed: uint64) -> void {
+    $var: $list[uint8] none <- [];
+    vsock_queue(d, host_port, guest_port, op, flags, consumed, &none);
+}
+
+# what the guest may still be sent on a connection
+$fn: vsock_credit(c: &VsockConnection) -> uint64 {
+    $var: uint64 in_flight <- (c.sent + 0x100000000 - c.peer_forwarded) & 0xFFFFFFFF;
+    $if (in_flight >= c.peer_alloc) { $ret 0; }
+    $ret c.peer_alloc - in_flight;
+}
+
+$fn: vsock_full(d: &VirtioVsockDevice) -> bool { $ret d.pending.len() >= VIRTIO_VSOCK_MAX_PENDING; }
+
+# a packet on a live connection other than a request
+$fn: vsock_deliver(d: &mut VirtioVsockDevice, slot: uint64, h: &VsockHeader, data: &$list[uint8]) -> void {
+    d.connections[slot].peer_alloc <- h.buf_alloc;
+    d.connections[slot].peer_forwarded <- h.fwd_cnt;
+    $var: uint64 state <- d.connections[slot].state;
+    $if (h.op == VSOCK_OP_RST) {
+        vsock_close_slot(d, slot);
+        $ret;
+    }
+    $if (h.op == VSOCK_OP_RESPONSE && state == VSOCK_CONNECTING) {
+        d.connections[slot].state <- VSOCK_OPEN;
+        $ret;
+    }
+    $if (state == VSOCK_OPEN && h.op == VSOCK_OP_RW && data.len() <= VIRTIO_VSOCK_BUF_ALLOC - d.connections[slot].input.len()) {
+        $var: uint64 i <- 0;
+        $while (i < data.len()) { d.connections[slot].input.push(data[i]); i <- i + 1; }
+        $ret;
+    }
+    $if (state == VSOCK_OPEN && h.op == VSOCK_OP_CREDIT_UPDATE) { $ret; }
+    $if (state == VSOCK_OPEN && h.op == VSOCK_OP_CREDIT_REQUEST) {
+        vsock_control(d, h.dst_port, h.src_port, VSOCK_OP_CREDIT_UPDATE, 0, d.connections[slot].consumed);
+        $ret;
+    }
+    # shutdown, data beyond the advertised room, and anything out of place end the connection
+    vsock_close_slot(d, slot);
+    vsock_control(d, h.dst_port, h.src_port, VSOCK_OP_RST, 0, 0);
+}
+
+# one chain of the guest's transmit queue. While replies wait unread the chain is refused unread, so the guest keeps it.
+$fn: VirtioVsockDevice_transmit(d: &mut VirtioVsockDevice, chain: &DescriptorChain, mem: &GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $var: uint64 n <- chain.total_readable;
+    $if (chain.total_writable != 0 || n < VIRTIO_VSOCK_HDR_SIZE || n > VIRTIO_VSOCK_HDR_SIZE + VIRTIO_VSOCK_BUF_ALLOC) {
+        $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64));
+    }
+    $if (vsock_full(d)) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, chain.head as uint64)); }
+    $var: $list[uint8] head <- virtio_gather(mem, &chain.readable, 0, VIRTIO_VSOCK_HDR_SIZE)?;
+    $var: VsockHeader h <- VsockHeader_decode(&head)?;
+    # a guest speaks only for its own context and only to the host
+    $if (h.src_cid != d.guest_cid || h.dst_cid != VIRTIO_VSOCK_HOST_CID || h.len != n - VIRTIO_VSOCK_HDR_SIZE || (h.len != 0 && h.op != VSOCK_OP_RW)) {
+        $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64));
+    }
+    $var: $list[uint8] data <- virtio_gather(mem, &chain.readable, VIRTIO_VSOCK_HDR_SIZE, h.len)?;
+    $var: uint64 slot <- vsock_find(d, h.dst_port, h.src_port);
+    $if (h.kind != VSOCK_TYPE_STREAM || (h.op == VSOCK_OP_REQUEST && slot < d.connections.len())) {
+        $if (slot < d.connections.len()) { vsock_close_slot(d, slot); }
+        vsock_control(d, h.dst_port, h.src_port, VSOCK_OP_RST, 0, 0);
+    } $else if (h.op == VSOCK_OP_REQUEST) {
+        $var: uint64 fresh <- VIRTIO_VSOCK_MAX_CONNECTIONS;
+        $if (vsock_listens(d, h.dst_port) && d.accepted.len() < VIRTIO_VSOCK_MAX_CONNECTIONS) { fresh <- vsock_open_slot(d, VSOCK_OPEN, h.dst_port, h.src_port); }
+        $if (fresh < VIRTIO_VSOCK_MAX_CONNECTIONS) {
+            d.connections[fresh].peer_alloc <- h.buf_alloc;
+            d.connections[fresh].peer_forwarded <- h.fwd_cnt;
+            d.accepted.push(d.connections[fresh].id);
+            vsock_control(d, h.dst_port, h.src_port, VSOCK_OP_RESPONSE, 0, 0);
+        } $else {
+            vsock_control(d, h.dst_port, h.src_port, VSOCK_OP_RST, 0, 0);
+        }
+    } $else if (slot < d.connections.len()) {
+        vsock_deliver(d, slot, &h, &data);
+    } $else if (h.op != VSOCK_OP_RST) {
+        vsock_control(d, h.dst_port, h.src_port, VSOCK_OP_RST, 0, 0);
+    }
+    $ret Result[uint32, VirtioFault]::Ok(0);
+}
+
+# one chain of the guest's receive queue: the oldest waiting packet; the used length, 0 when nothing waits. A chain too small for it leaves it waiting.
+$fn: VirtioVsockDevice_receive(d: &mut VirtioVsockDevice, chain: &DescriptorChain, mem: &mut GuestMemoryMap) -> Result[uint32, VirtioFault] {
+    $if (chain.total_readable != 0 || chain.total_writable < VIRTIO_VSOCK_HDR_SIZE) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, chain.head as uint64)); }
+    $if (d.pending.len() == 0) { $ret Result[uint32, VirtioFault]::Ok(0); }
+    $var: $list[uint8] bytes <- d.pending[0].bytes.clone();
+    $if (chain.total_writable < bytes.len()) { $ret Result[uint32, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, chain.head as uint64)); }
+    virtio_scatter(mem, &chain.writable, 0, &bytes)?;
+    $var: $list[VsockPending] rest <- [];
+    $var: uint64 i <- 1;
+    $while (i < d.pending.len()) { rest.push(VsockPending { bytes: d.pending[i].bytes.clone() }); i <- i + 1; }
+    d.pending <- rest;
+    $ret Result[uint32, VirtioFault]::Ok(bytes.len() as uint32);
+}
+
+# opens a connection to a port of the guest; it is usable once the guest answered
+$fn: VirtioVsockDevice_connect_to_guest(d: &mut VirtioVsockDevice, port: uint64) -> Result[uint64, VirtioFault] {
+    $if (port >= 0xFFFFFFFF || d.next_port >= 0xFFFFFFFF) { $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_MALFORMED_REQUEST, port)); }
+    $if (vsock_full(d)) { $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, port)); }
+    $while (vsock_listens(d, d.next_port)) { d.next_port <- d.next_port + 1; }
+    $var: uint64 slot <- vsock_open_slot(d, VSOCK_CONNECTING, d.next_port, port);
+    $if (slot >= VIRTIO_VSOCK_MAX_CONNECTIONS) { $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, port)); }
+    vsock_control(d, d.next_port, port, VSOCK_OP_REQUEST, 0, 0);
+    d.next_port <- d.next_port + 1;
+    $ret Result[uint64, VirtioFault]::Ok(d.connections[slot].id);
+}
+
+$fn: VirtioVsockDevice_is_open(d: &VirtioVsockDevice, id: uint64) -> bool {
+    $var: Result[uint64, VirtioFault] slot <- vsock_slot_of(d, id);
+    $if (slot.is_err()) { $ret false; }
+    $var: uint64 i <- slot.unwrap();
+    $ret d.connections[i].state == VSOCK_OPEN;
+}
+
+# queues as much of `bytes` as the guest's credit and one packet allow; the number of bytes taken
+$fn: VirtioVsockDevice_send(d: &mut VirtioVsockDevice, id: uint64, bytes: &$list[uint8]) -> Result[uint64, VirtioFault] {
+    $var: uint64 slot <- vsock_slot_of(d, id)?;
+    $if (d.connections[slot].state != VSOCK_OPEN) { $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_BACKEND_IO_ERROR, id)); }
+    $if (vsock_full(d)) { $ret Result[uint64, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, id)); }
+    $var: uint64 n <- vsock_credit(&d.connections[slot]);
+    $if (bytes.len() < n) { n <- bytes.len(); }
+    $if (n > VIRTIO_VSOCK_BUF_ALLOC) { n <- VIRTIO_VSOCK_BUF_ALLOC; }
+    $if (n == 0) { $ret Result[uint64, VirtioFault]::Ok(0); }
+    $var: $list[uint8] part <- virt_slice_copy(bytes, 0, n);
+    vsock_queue(d, d.connections[slot].host_port, d.connections[slot].guest_port, VSOCK_OP_RW, 0, d.connections[slot].consumed, &part);
+    d.connections[slot].sent <- (d.connections[slot].sent + n) & 0xFFFFFFFF;
+    $ret Result[uint64, VirtioFault]::Ok(n);
+}
+
+# the bytes the guest sent so far; taking them frees the room, which the guest is told
+$fn: VirtioVsockDevice_take_input(d: &mut VirtioVsockDevice, id: uint64) -> Result[$list[uint8], VirtioFault] {
+    $var: uint64 slot <- vsock_slot_of(d, id)?;
+    $var: $list[uint8] out <- d.connections[slot].input.clone();
+    $if (out.len() == 0) { $ret Result[$list[uint8], VirtioFault]::Ok(out); }
+    $if (vsock_full(d)) { $ret Result[$list[uint8], VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, id)); }
+    d.connections[slot].input <- [];
+    d.connections[slot].consumed <- (d.connections[slot].consumed + out.len()) & 0xFFFFFFFF;
+    vsock_control(d, d.connections[slot].host_port, d.connections[slot].guest_port, VSOCK_OP_CREDIT_UPDATE, 0, d.connections[slot].consumed);
+    $ret Result[$list[uint8], VirtioFault]::Ok(out);
+}
+
+# ends a connection from the host side; bytes not taken are gone
+$fn: VirtioVsockDevice_close(d: &mut VirtioVsockDevice, id: uint64) -> Result[bool, VirtioFault] {
+    $var: uint64 slot <- vsock_slot_of(d, id)?;
+    $if (vsock_full(d)) { $ret Result[bool, VirtioFault]::Err(virtio_fault(VirtioError::ERR_VIRTIO_QUEUE_FULL, id)); }
+    # flags 3: this side neither receives nor sends again
+    vsock_control(d, d.connections[slot].host_port, d.connections[slot].guest_port, VSOCK_OP_SHUTDOWN, 3, d.connections[slot].consumed);
+    vsock_close_slot(d, slot);
+    $ret Result[bool, VirtioFault]::Ok(true);
+}
