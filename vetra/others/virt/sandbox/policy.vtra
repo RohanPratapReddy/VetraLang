@@ -139,7 +139,11 @@ $fn: SandboxProfile_filter(p: &SandboxProfile) -> Result[SeccompFilterBuilder, S
     i <- 0;
     $while (i < p.allowed_syscalls.len()) { SeccompFilterBuilder_allow_syscall(&mut b, p.allowed_syscalls[i])?; i <- i + 1; }
     i <- 0;
-    $while (i < p.extra_rules.len()) { $var: SyscallFilterRule r <- p.extra_rules[i]; SeccompFilterBuilder_add(&mut b, r)?; i <- i + 1; }
+    $while (i < p.extra_rules.len()) {
+        $var: SyscallFilterRule r <- SyscallFilterRule { syscall_nr: p.extra_rules[i].syscall_nr, action: p.extra_rules[i].action, args: p.extra_rules[i].args.clone() };
+        SeccompFilterBuilder_add(&mut b, r)?;
+        i <- i + 1;
+    }
     $ret Result[SeccompFilterBuilder, SandboxFault]::Ok(b);
 }
 
