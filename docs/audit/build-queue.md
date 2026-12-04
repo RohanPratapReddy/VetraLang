@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | system | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
-| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
+| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (vmake limits 1e03c8e42, test folders 1ccde55b0); `vtest` default `auto` after folders are proven; `$vetrac_version`, `$bench`, coverage wait for the compiler |
-| 4 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (twelfth pass 452fa84f5: VF-56 high and VF-57 to VF-59 sent to the compiler) |
-| 5 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (VF-55 fixed 04f619115, catalog expression search a77558d58); `gst` and `ag` only partly exercised |
-| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (fork flush 6bae297c5, property list writer a25ffe356); serve loop reaper collects children it did not create |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eleventh pass d8c4bb563, `check --fix`); feature switch options after the compiler defines them; `vcmd` unit tests wait for the owner |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
-| 9 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (d1258fbde); installer cannot create `PATH` links, package forms, add-on signatures, registry index fetch, Debian naming question |
-| 10 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (recheck done, gradient infinity cells e2f3a0cab); most `docs/std/math` pages unbuilt; self test case 10 |
+| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (twelfth pass 452fa84f5: VF-56 high and VF-57 to VF-59 sent to the compiler) |
+| 4 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (VF-55 fixed 04f619115, catalog expression search a77558d58); `gst` and `ag` only partly exercised |
+| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (fork flush 6bae297c5, property list writer a25ffe356); serve loop reaper collects children it did not create |
+| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eleventh pass d8c4bb563, `check --fix`); feature switch options after the compiler defines them; `vcmd` unit tests wait for the owner |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (d1258fbde); installer cannot create `PATH` links, package forms, add-on signatures, registry index fetch, Debian naming question |
+| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (recheck done, gradient infinity cells e2f3a0cab); most `docs/std/math` pages unbuilt; self test case 10 |
+| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module linking and refuel cc7d92e89); compiler tiers need a design, serialization open; `wasm_test.vtra` waits for the owner |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
