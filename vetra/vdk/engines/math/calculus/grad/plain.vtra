@@ -38,16 +38,39 @@ $fn: grad_plain_hash(tag: uint8, data: ptr, length: uint64) -> uint64 {
 
 $fn: grad_plain_second(k: uint64, seed: uint64) -> uint64 { $ret (k >&s 32) ^ ((k >&s 17) *% seed); }
 
-# the rule id, or 0x80000000 | expression id, of the first row with this expression text; 0 when absent
-$fn: grad_plain_find(sheet: uint8, data: ptr, length: uint64) -> uint32 {
+# the rule id, or 0x80000000 | expression id, of the first row with this expression text for this variable; 0 when
+# absent. The key is that of the variable, a bar and the expression.
+$fn: grad_plain_find_in(sheet: uint8, variable: ptr, variable_length: uint64, data: ptr, length: uint64) -> uint32 {
     $var: uint8 tag <- 1;
     $if (sheet == 1) { tag <- 2; }
-    $var: uint64 k <- grad_plain_hash(tag, data, length);
+    $var: uint64 k <- grad_plain_seed(tag);
+    $var: uint64 n <- 0;
+    $while (n < variable_length) { k <- grad_plain_mix(k, grad_plain_byte(variable, variable_length, n)); n <- n + 1; }
+    k <- grad_plain_mix(k, 124);
+    n <- 0;
+    $while (n < length) { k <- grad_plain_mix(k, grad_plain_byte(data, length, n)); n <- n + 1; }
+    $if (k == 0) { k <- 1; }
     $var: uint64 i <- k & GRAD_EK_MASK;
     $if (grad_a_ekk1(i) == k) { $ret grad_a_ekr1(i); }
     i <- grad_plain_second(k, GRAD_EK_SEED) & GRAD_EK_MASK;
     $if (grad_a_ekk2(i) == k) { $ret grad_a_ekr2(i); }
     $ret 0;
+}
+
+$fn: grad_plain_name_byte(b: uint8) -> bool {
+    $ret (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95;
+}
+
+# as grad_plain_find_in, for the variable the text names: V of a leading d/dV, otherwise x
+$fn: grad_plain_find(sheet: uint8, data: ptr, length: uint64) -> uint32 {
+    $var: uint64 end <- 3;
+    $if (grad_plain_byte(data, length, 0) == 100 && grad_plain_byte(data, length, 1) == 47 && grad_plain_byte(data, length, 2) == 100) {
+        $while (grad_plain_name_byte(grad_plain_byte(data, length, end))) { end <- end + 1; }
+    }
+    $if (end == 3) { $ret grad_plain_find_in(sheet, "x", 1, data, length); }
+    $var: ptr variable <- data;
+    $unsafe { variable <- data + 3; }
+    $ret grad_plain_find_in(sheet, variable, end - 3, data, length);
 }
 
 # the next row sharing the expression text; 0 at the end

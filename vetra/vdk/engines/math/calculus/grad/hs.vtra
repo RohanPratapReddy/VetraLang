@@ -9,14 +9,28 @@ $const: uint64 GH_BASIS <- 14695981039346656037;
 $const: uint64 GH_PRIME <- 1099511628211;
 
 # tag: 1 rule expression, 2 expression-sheet expression, 3 head name, 4 canonical symbol name. Spaces are ignored.
-$fn: grad_hash(tag: uint8, s: str) -> uint64 {
-    $var: uint64 h <- (GH_BASIS ^ (tag as uint64)) *% GH_PRIME;
+# The key of an expression (tags 1 and 2) is that of the variable, a bar and the expression: grad_hash_expr.
+$fn: grad_hash_more(h: uint64, s: str) -> uint64 {
+    $var: uint64 k <- h;
     $var: uint64 i <- 0;
     $while (i < s.length) {
         $var: uint8 b <- s.byte_at(i);
-        $if (b != 32) { h <- (h ^ (b as uint64)) *% GH_PRIME; }
+        $if (b != 32) { k <- (k ^ (b as uint64)) *% GH_PRIME; }
         i <- i + 1;
     }
+    $ret k;
+}
+
+$fn: grad_hash_start(tag: uint8) -> uint64 { $ret (GH_BASIS ^ (tag as uint64)) *% GH_PRIME; }
+
+$fn: grad_hash(tag: uint8, s: str) -> uint64 {
+    $var: uint64 h <- grad_hash_more(grad_hash_start(tag), s);
+    $if (h == 0) { $ret 1; }
+    $ret h;
+}
+
+$fn: grad_hash_expr(tag: uint8, variable: str, expression: str) -> uint64 {
+    $var: uint64 h <- grad_hash_more(grad_hash_more(grad_hash_more(grad_hash_start(tag), variable), "|"), expression);
     $if (h == 0) { $ret 1; }
     $ret h;
 }

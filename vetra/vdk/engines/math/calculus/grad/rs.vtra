@@ -41,11 +41,30 @@ $fn: grad_row(gid: uint32) -> GradRowRef {
     $ret GradRowRef { sheet: 1, id: id as uint32, kf: kx & 15, kd: kx >&s 4, fi: grad_a_xfi(id), di: grad_a_xdi(id), pn: grad_a_xpn(id), head: grad_a_xhd(id) };
 }
 
-# expression text -> first row with that text (0 = none). One hash and at most 2 probes.
-$fn: grad_find_expr(sheet: uint8, text: str) -> uint32 {
+# variable and expression text -> first row with that text for that variable (0 = none). One hash and at most 2 probes.
+$fn: grad_find_expr_in(sheet: uint8, variable: str, text: str) -> uint32 {
     $var: uint8 tag <- 1;
     $if (sheet == 1) { tag <- 2; }
-    $ret grad_ek_find(grad_hash(tag, text));
+    $ret grad_ek_find(grad_hash_expr(tag, variable, text));
+}
+
+$fn: grad_is_name_byte(b: uint8) -> bool {
+    $ret (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95;
+}
+
+# the variable a text names: V of a leading d/dV, otherwise x
+$fn: grad_expr_variable(text: str) -> str {
+    $if (!text.starts_with("d/d")) { $ret "x"; }
+    $var: uint64 end <- 3;
+    $while (end < text.length && grad_is_name_byte(text.byte_at(end))) { end <- end + 1; }
+    $if (end == 3) { $ret "x"; }
+    $ret text.slice(3, end);
+}
+
+# expression text -> first row with that text, for the variable the text names (0 = none). A row for another variable
+# that the text does not name is found with grad_find_expr_in.
+$fn: grad_find_expr(sheet: uint8, text: str) -> uint32 {
+    $ret grad_find_expr_in(sheet, grad_expr_variable(text), text);
 }
 
 # next row sharing the same expression text (0 = end of chain)
