@@ -19,12 +19,12 @@ $fn: enclave_report_data_for_key(public_key: &$list[uint8], nonce: &$list[uint8]
     $var: $list[uint8] prefix <- [];
     virt_push_le(&mut prefix, 8, public_key.len());
     $var: Sha512 s;
-    hash_sha512_init(&s);
-    hash_sha512_update(&s, prefix[0:8]);
-    hash_sha512_update(&s, public_key[0:public_key.len()]);
-    hash_sha512_update(&s, nonce[0:nonce.len()]);
+    hash_sha512_init(&mut s);
+    hash_sha512_update(&mut s, prefix[0:8]);
+    hash_sha512_update(&mut s, public_key[0:public_key.len()]);
+    hash_sha512_update(&mut s, nonce[0:nonce.len()]);
     $var: Arr[uint8:64] out;
-    hash_sha512_finish(&s, out[0:64]);
+    hash_sha512_finish(&mut s, out[0:64]);
     $var: $list[uint8] d <- [];
     $var: uint64 i <- 0;
     $while (i < 64) { d.push(out[i]); i <- i + 1; }

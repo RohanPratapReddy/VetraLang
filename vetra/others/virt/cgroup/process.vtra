@@ -85,7 +85,7 @@ $fn: cgroup_read_file(c: &QuotaController, file: str) -> Result[str, CgroupFault
     $if (n as uint64 >= CGROUP_READ_BYTES) { $ret Result[str, CgroupFault]::Err(cgroup_fault(CgroupError::ERR_CGROUP_NOT_SUPPORTED, file)); }
     $var: str s <- str_alloc(n as uint64);
     $var: uint64 i <- 0;
-    $while (i < n as uint64) { store_u8(s.data + i, text[i]); i <- i + 1; }
+    $while (i < n as uint64) { $unsafe { store_u8(s.data + i, text[i]); } i <- i + 1; }
     s.length <- n as uint64;
     $ret Result[str, CgroupFault]::Ok(s);
 }

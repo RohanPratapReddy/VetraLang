@@ -188,9 +188,9 @@ $fn: wasi_random(w: &mut WasiState, at: uint64, n: uint64, mem: &mut $list[uint8
             virt_push_le(&mut input, 8, w.config.random_seed);
             virt_push_le(&mut input, 8, w.draws);
             $var: Sha256 s;
-            hash_sha256_init(&s);
-            hash_sha256_update(&s, input[0:input.len()]);
-            hash_sha256_finish(&s, block[0:32]);
+            hash_sha256_init(&mut s);
+            hash_sha256_update(&mut s, input[0:input.len()]);
+            hash_sha256_finish(&mut s, block[0:32]);
             w.draws <- w.draws + 1;
         } $else {
             $if (crypto_os_random(block[0:32]) != 0) { $ret wasi_reply(WASI_EIO); }

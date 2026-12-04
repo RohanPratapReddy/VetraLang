@@ -113,7 +113,7 @@ $fn: wasm_name(d: &$list[uint8], c: &mut WasmCursor) -> Result[str, WasmFault] {
     $if (!wasm_utf8_valid(d, c.pos, n)) { $ret Result[str, WasmFault]::Err(wasm_malformed(c.pos)); }
     $var: str s <- str_alloc(n);
     $var: uint64 i <- 0;
-    $while (i < n) { store_u8(s.data + i, d[c.pos + i]); i <- i + 1; }
+    $while (i < n) { $unsafe { store_u8(s.data + i, d[c.pos + i]); } i <- i + 1; }
     s.length <- n;
     c.pos <- c.pos + n;
     $ret Result[str, WasmFault]::Ok(s);

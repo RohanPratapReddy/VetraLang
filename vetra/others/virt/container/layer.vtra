@@ -45,14 +45,14 @@ $fn: LayerVerifier_new(layer: &ImageLayer) -> Result[LayerVerifier, ContainerFau
         $ret Result[LayerVerifier, ContainerFault]::Err(image_fault(layer.diff_id));
     }
     $var: Sha256 s;
-    hash_sha256_init(&s);
+    hash_sha256_init(&mut s);
     $ret Result[LayerVerifier, ContainerFault]::Ok(LayerVerifier { hash: s, want: layer.diff_id, size: layer.size_bytes, seen: 0, closed: false });
 }
 
 # a piece that would pass the declared size is refused and closes the verifier
 $fn: LayerVerifier_update(v: &mut LayerVerifier, chunk: &$list[uint8]) -> Result[bool, ContainerFault] {
     $if (v.closed || chunk.len() > v.size - v.seen) { v.closed <- true; $ret layer_refusal("layer size"); }
-    hash_sha256_update(&v.hash, chunk[0:chunk.len()]);
+    hash_sha256_update(&mut v.hash, chunk[0:chunk.len()]);
     v.seen <- v.seen + chunk.len();
     $ret Result[bool, ContainerFault]::Ok(true);
 }
@@ -62,7 +62,7 @@ $fn: LayerVerifier_finish(v: &mut LayerVerifier) -> Result[bool, ContainerFault]
     v.closed <- true;
     $if (v.seen != v.size) { $ret layer_refusal("layer size"); }
     $var: Arr[uint8:32] out;
-    hash_sha256_finish(&v.hash, out[0:32]);
+    hash_sha256_finish(&mut v.hash, out[0:32]);
     $var: $list[uint8] d <- [];
     $var: uint64 i <- 0;
     $while (i < 32) { d.push(out[i]); i <- i + 1; }
@@ -79,7 +79,7 @@ $fn: container_verify_layer(layer: &ImageLayer, data: &$list[uint8]) -> Result[b
 $fn: layer_name(bytes: &$list[uint8]) -> str {
     $var: str s <- str_alloc(bytes.len());
     $var: uint64 i <- 0;
-    $while (i < bytes.len()) { store_u8(s.data + i, bytes[i]); i <- i + 1; }
+    $while (i < bytes.len()) { $unsafe { store_u8(s.data + i, bytes[i]); } i <- i + 1; }
     s.length <- bytes.len();
     $ret s;
 }
