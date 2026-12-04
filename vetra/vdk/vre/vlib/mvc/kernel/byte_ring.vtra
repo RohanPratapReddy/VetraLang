@@ -1,0 +1,51 @@
+$lang: 6;
+# mvc toolkit, kernel: a buffer of bytes between a producer and a consumer, over storage of the caller, which never waits: it takes or gives
+# as much as there is and says how much. One place uses it at a time: a kernel that fills it from an interrupt holds that line off while it
+# empties it. Plain logic for the kernel, firmware and user profiles.
+$import: ../core/region;
+
+$struct: ByteRing {
+    ptr storage;
+    uint64 capacity;
+    uint64 first;
+    uint64 length;
+}
+
+# false, with a ring that takes nothing, for no storage or a capacity of 0 or above 2^40
+$fn: byte_ring_start(&mut ByteRing r, ptr storage, uint64 capacity) -> bool {
+    r.storage <- storage;
+    r.capacity <- 0;
+    r.first <- 0;
+    r.length <- 0;
+    $if (storage as uint64 == 0 || capacity == 0 || capacity > 0x10000000000) { $ret false; }
+    r.capacity <- capacity;
+    $ret true;
+}
+$fn: byte_ring_length(&ByteRing r) -> uint64 { $ret r.length; }
+$fn: byte_ring_room(&ByteRing r) -> uint64 { $ret r.capacity - r.length; }
+# the number of bytes taken from the caller, 0 when the ring is full
+$fn: byte_ring_put(&mut ByteRing r, ptr from, uint64 count) -> uint64 {
+    $var: uint64 n <- r.capacity - r.length;
+    $if (count < n) { n <- count; }
+    $if (n == 0) { $ret 0; }
+    $var: uint64 at <- (r.first + r.length) % r.capacity;
+    $var: uint64 before <- r.capacity - at;
+    $if (before > n) { before <- n; }
+    region_move(r.storage + at as int64, from, before);
+    region_move(r.storage, from + before as int64, n - before);
+    r.length += n;
+    $ret n;
+}
+# the number of bytes given to the caller, 0 when the ring is empty
+$fn: byte_ring_take(&mut ByteRing r, ptr into, uint64 count) -> uint64 {
+    $var: uint64 n <- r.length;
+    $if (count < n) { n <- count; }
+    $if (n == 0) { $ret 0; }
+    $var: uint64 before <- r.capacity - r.first;
+    $if (before > n) { before <- n; }
+    region_move(into, r.storage + r.first as int64, before);
+    region_move(into + before as int64, r.storage, n - before);
+    r.first <- (r.first + n) % r.capacity;
+    r.length -= n;
+    $ret n;
+}

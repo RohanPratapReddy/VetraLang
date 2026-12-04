@@ -1,0 +1,151 @@
+$lang: 6;
+# status: 0
+# toolkit input and output: the ring of bytes, the device file model with its pipe (blocking and non blocking, waits that are ended, numbers
+# that run out, a driver that answers too much) and the lists and rings given to devices. Run as a user program; no device.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/byte_ring;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/files;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/hardware/transfer;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+$var: Arr[uint8:8] storage;
+$var: Arr[uint8:64] a;
+$var: Arr[uint8:64] b;
+$fn: rings() -> void { $unsafe {
+    $var: ByteRing r;
+    expect(!byte_ring_start(&mut r, 0 as ptr, 8) && !byte_ring_start(&mut r, &storage[0] as ptr, 0) && byte_ring_put(&mut r, &a[0] as ptr, 4) == 0 && byte_ring_take(&mut r, &b[0] as ptr, 4) == 0, 1);
+    expect(byte_ring_start(&mut r, &storage[0] as ptr, 8) && byte_ring_room(&r) == 8, 2);
+    $var: uint64 next <- 0;
+    $var: uint64 seen <- 0;
+    $var: uint64 round <- 0;
+    $while (round < 200) {
+        $var: uint64 want <- round % 11;
+        $var: uint64 i <- 0;
+        $while (i < want) { a[i] <- ((next + i) % 251) as uint8; i += 1; }
+        $var: uint64 room <- byte_ring_room(&r);
+        $var: uint64 put <- byte_ring_put(&mut r, &a[0] as ptr, want);
+        expect((put == want && want <= room) || (put == room && want > room), 3);
+        next += put;
+        $var: uint64 got <- byte_ring_take(&mut r, &b[0] as ptr, round % 7);
+        i <- 0;
+        $while (i < got) { expect(b[i] == ((seen + i) % 251) as uint8, 4); i += 1; }
+        seen += got;
+        expect(byte_ring_length(&r) == next - seen, 5);
+        round += 1;
+    }
+} }
+
+$var: Arr[OpenFile:3] open_files;
+$var: Arr[int64:5] slots;
+$var: DescriptorTable table;
+$var: KernelPipe pipe;
+$var: uint64 pauses;
+$var: uint64 pauses_allowed;
+$var: bool feed;
+$var: int64 feed_into;
+$var: uint64 closed;
+$fn: no_wait(ptr context) -> bool { $ret false; }
+# while the reader sleeps: the writer writes, or closes
+$fn: pause(ptr context) -> bool { $unsafe {
+    pauses += 1;
+    $if (feed) {
+        $var: FileWait none;
+        none.pause <- no_wait;
+        none.context <- 0 as ptr;
+        feed <- false;
+        files_write(&mut table, feed_into, "ok", 2, &none);
+    }
+    $ret pauses <= pauses_allowed;
+} }
+$fn: too_much(ptr context, ptr bytes, uint64 count) -> int64 { $ret count as int64 + 1; }
+$fn: count_close(ptr context) -> void { closed += 1; }
+$fn: file_model() -> void { $unsafe {
+    $var: FileWait wait;
+    wait.pause <- pause;
+    wait.context <- 0 as ptr;
+    expect(!files_start(&mut table, 0 as ptr as *OpenFile, 3, &slots[0], 5) && !files_start(&mut table, &open_files[0], 0, &slots[0], 5), 10);
+    expect(files_start(&mut table, &open_files[0], 3, &slots[0], 5), 11);
+    $var: int64 r <- 0;
+    $var: int64 w <- 0;
+    expect(kpipe_open(&mut table, &pipe, &storage[0] as ptr, 8, 1, &mut r, &mut w) == FILE_REFUSED && r == -1, 12);
+    expect(kpipe_open(&mut table, &pipe, &storage[0] as ptr, 8, 0, &mut r, &mut w) == 0 && r == 0 && w == 1, 13);
+    expect(files_read(&mut table, w, &b[0] as ptr, 1, &wait) == FILE_NO_DESCRIPTOR && files_write(&mut table, r, "x", 1, &wait) == FILE_NO_DESCRIPTOR, 14);
+    expect(files_read(&mut table, -1, &b[0] as ptr, 1, &wait) == FILE_NO_DESCRIPTOR && files_read(&mut table, 5, &b[0] as ptr, 1, &wait) == FILE_NO_DESCRIPTOR && files_read(&mut table, 4, &b[0] as ptr, 1, &wait) == FILE_NO_DESCRIPTOR, 15);
+    expect(files_read(&mut table, r, &b[0] as ptr, 0, &wait) == 0 && files_read(&mut table, r, &b[0] as ptr, 0x80000000, &wait) == FILE_REFUSED && pauses == 0, 16);
+    # a reader that sleeps once and finds data
+    feed <- true;
+    feed_into <- w;
+    pauses_allowed <- 5;
+    expect(files_read(&mut table, r, &b[0] as ptr, 8, &wait) == 2 && b[0] == 111 && b[1] == 107 && pauses == 1, 17);
+    # a sleep that is ended
+    pauses <- 0;
+    pauses_allowed <- 2;
+    expect(files_read(&mut table, r, &b[0] as ptr, 8, &wait) == FILE_INTERRUPTED && pauses == 3, 18);
+    expect(files_write(&mut table, w, "abcdefghij", 10, &wait) == 8, 19);
+    pauses <- 0;
+    pauses_allowed <- 0;
+    expect(files_write(&mut table, w, "k", 1, &wait) == FILE_INTERRUPTED && pauses == 1, 20);
+    # duplicates keep the end open until the last number goes
+    $var: int64 d <- files_duplicate(&mut table, w);
+    expect(d == 2 && files_close(&mut table, w) == 0 && files_close(&mut table, w) == FILE_NO_DESCRIPTOR && files_duplicate(&mut table, w) == FILE_NO_DESCRIPTOR && pipe.writing, 21);
+    expect(files_close(&mut table, d) == 0 && !pipe.writing, 22);
+    expect(files_read(&mut table, r, &b[0] as ptr, 64, &wait) == 8 && b[0] == 97 && b[7] == 104 && files_read(&mut table, r, &b[0] as ptr, 64, &wait) == 0, 23);
+    expect(files_close(&mut table, r) == 0 && !pipe.reading, 24);
+    # non blocking ends, and writing where nobody reads
+    expect(kpipe_open(&mut table, &pipe, &storage[0] as ptr, 8, FILE_DOES_NOT_WAIT, &mut r, &mut w) == 0, 25);
+    pauses <- 0;
+    expect(files_read(&mut table, r, &b[0] as ptr, 8, &wait) == FILE_NOT_NOW && pauses == 0, 26);
+    expect(files_close(&mut table, r) == 0 && files_write(&mut table, w, "x", 1, &wait) == FILE_BROKEN, 27);
+    # one open file left: a second pipe does not fit and leaves nothing open
+    $var: KernelPipe second;
+    $var: int64 r2 <- 0;
+    $var: int64 w2 <- 0;
+    $var: FileKind kind;
+    kind.read <- too_much;
+    kind.write <- too_much;
+    kind.close <- count_close;
+    $var: int64 other <- files_open(&mut table, &kind, 0 as ptr, FILE_READS | FILE_WRITES);
+    expect(other >= 0 && kpipe_open(&mut table, &second, &a[0] as ptr, 8, 0, &mut r2, &mut w2) == FILE_TOO_MANY && !second.reading && r2 == -1, 28);
+    expect(files_read(&mut table, other, &b[0] as ptr, 4, &wait) == FILE_DRIVER_WRONG && files_open(&mut table, &kind, 0 as ptr, 4) == FILE_REFUSED, 29);
+    # numbers run out before open files do
+    $var: int64 n <- 0;
+    $while (files_duplicate(&mut table, other) >= 0) { n += 1; }
+    expect(n == 3 && files_duplicate(&mut table, other) == FILE_TOO_MANY && closed == 0, 30);
+    $var: int64 i <- 0;
+    $while (i < 5) { files_close(&mut table, i); i += 1; }
+    expect(closed == 1 && !pipe.writing, 31);
+} }
+
+$var: Arr[TransferSegment:4] segments;
+$fn: transfers() -> void { $unsafe {
+    $var: TransferList l;
+    expect(!transfer_start(&mut l, &segments[0], 4, 0xFFFFFFFF, 0, 0) && !transfer_start(&mut l, &segments[0], 4, 0xFFFFFFFF, 4096, 3000) && !transfer_add(&mut l, 0, 0), 40);
+    expect(transfer_start(&mut l, &segments[0], 4, 0xFFFFFFFF, 8192, 65536), 41);
+    expect(transfer_add(&mut l, 0x1000, 4096) && transfer_add(&mut l, 0x2000, 4096) && l.count == 1 && segments[0].length == 8192 && l.total == 8192, 42);
+    # full segment: the next one starts anew; then a cut at the boundary
+    expect(transfer_add(&mut l, 0x3000, 100) && l.count == 2 && transfer_add(&mut l, 0xFF00, 512) && l.count == 4, 43);
+    expect(segments[2].address == 0xFF00 && segments[2].length == 256 && segments[3].address == 0x10000 && segments[3].length == 256, 44);
+    # contiguous but across the boundary is never joined; a range that does not fit changes nothing
+    expect(!transfer_add(&mut l, 0x20000, 10) && l.count == 4 && l.total == 8804, 45);
+    expect(!transfer_add(&mut l, 0x10100, 20000) && l.count == 4 && segments[3].length == 256 && l.total == 8804, 46);
+    expect(!transfer_add(&mut l, 0xFFFFFFFF, 2) && !transfer_add(&mut l, 0x100000000, 1) && transfer_add(&mut l, 0x10100, 16) && segments[3].length == 272, 47);
+    expect(transfer_start(&mut l, &segments[0], 4, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0) && transfer_add(&mut l, 0xFFFFFFFFFFFFF000, 4096) && !transfer_add(&mut l, 0xFFFFFFFFFFFFF000, 4097) && l.count == 1, 48);
+    $var: TransferRing ring;
+    $var: uint32 index <- 9;
+    expect(!transfer_ring_start(&mut ring, 0) && !transfer_ring_start(&mut ring, 6) && !transfer_ring_start(&mut ring, 65536) && !transfer_ring_give(&mut ring, &mut index), 49);
+    expect(transfer_ring_start(&mut ring, 4) && !transfer_ring_finished(&mut ring, 0) && ring.wrong == 1, 50);
+    ring.given <- 0xFFFFFFFE;
+    ring.back <- 0xFFFFFFFE;
+    $var: int64 k <- 0;
+    $while (k < 4) { expect(transfer_ring_give(&mut ring, &mut index) && index == ((2 + k) % 4) as uint32, 51); k += 1; }
+    expect(!transfer_ring_give(&mut ring, &mut index) && transfer_ring_outstanding(&ring) == 4, 52);
+    expect(!transfer_ring_finished(&mut ring, 3) && !transfer_ring_finished(&mut ring, 1000) && transfer_ring_finished(&mut ring, 2) && transfer_ring_finished(&mut ring, 3) && transfer_ring_finished(&mut ring, 0) && transfer_ring_outstanding(&ring) == 1 && ring.wrong == 3, 53);
+} }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    rings();
+    file_model();
+    transfers();
+    $ret wrong as int64;
+}

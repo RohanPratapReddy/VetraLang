@@ -1,0 +1,185 @@
+$lang: 6;
+# mvc toolkit, services: how long running programs are started, watched and stopped. A service names the services it needs, which are ones
+# added before it, so there is no circle. It starts when they are up, is started again by its rule when it ends, but no more often than a
+# limit within a window, and at shutdown is asked to end after everything that needs it has gone, killed when it takes too long, and given up
+# when even that does not end it. This decides and the caller acts: it makes processes and sends the signals. Times are the caller's, rising,
+# in any one unit. Plain logic for every profile.
+
+$const: int32 SERVICE_DOWN <- 0;
+$const: int32 SERVICE_STARTING <- 1;
+$const: int32 SERVICE_UP <- 2;
+$const: int32 SERVICE_ASKED <- 3;
+$const: int32 SERVICE_KILLED <- 4;
+# ended and not to be started again
+$const: int32 SERVICE_DONE <- 5;
+# ended too often
+$const: int32 SERVICE_FAILED <- 6;
+# did not end even when killed
+$const: int32 SERVICE_LOST <- 7;
+
+$const: int32 SERVICE_NEVER_AGAIN <- 0;
+$const: int32 SERVICE_AGAIN_AFTER_FAILURE <- 1;
+$const: int32 SERVICE_ALWAYS_AGAIN <- 2;
+
+$const: int32 SERVICE_NOTHING <- 0;
+$const: int32 SERVICE_START <- 1;
+# send SIGTERM
+$const: int32 SERVICE_TERMINATE <- 2;
+# send SIGKILL
+$const: int32 SERVICE_KILL <- 3;
+
+$const: int64 SERVICE_REFUSED <- -22;
+$const: uint64 SERVICE_MOST <- 64;
+
+$struct: Service {
+    uint64 needs;
+    int32 state;
+    int32 again;
+    int64 process;
+    uint64 since;
+    uint64 window_from;
+    uint64 starts;
+}
+$struct: Supervisor {
+    *Service services;
+    uint64 capacity;
+    uint64 count;
+    uint64 grace;
+    uint64 kill_grace;
+    uint64 limit;
+    uint64 window;
+    bool ending;
+}
+$struct: ServiceAction { int32 kind; uint64 service; int64 process; }
+
+# at most limit starts of one service within window; grace after the request to end, kill_grace after the kill
+$fn: supervisor_start(&mut Supervisor s, *Service services, uint64 capacity, uint64 grace, uint64 kill_grace, uint64 limit, uint64 window) -> bool {
+    s.services <- services;
+    s.capacity <- 0;
+    s.count <- 0;
+    s.grace <- grace;
+    s.kill_grace <- kill_grace;
+    s.limit <- limit;
+    s.window <- window;
+    s.ending <- false;
+    $if (services as ptr as uint64 == 0 || capacity == 0 || capacity > SERVICE_MOST || limit == 0) { $ret false; }
+    s.capacity <- capacity;
+    $ret true;
+}
+# needs: bit i for service number i, which has to exist already. The new service's number, or SERVICE_REFUSED
+$fn: supervisor_add(&mut Supervisor s, uint64 needs, int32 again) -> int64 {
+    $if (s.count >= s.capacity || again < SERVICE_NEVER_AGAIN || again > SERVICE_ALWAYS_AGAIN) { $ret SERVICE_REFUSED; }
+    $if (s.count < 64 && (needs >&s s.count) != 0) { $ret SERVICE_REFUSED; }
+    $var: *Service v <- &s.services[s.count];
+    v.needs <- needs;
+    v.state <- SERVICE_DOWN;
+    v.again <- again;
+    v.process <- 0;
+    v.since <- 0;
+    v.window_from <- 0;
+    v.starts <- 0;
+    s.count += 1;
+    $ret s.count as int64 - 1;
+}
+$fn: supervisor_runs(int32 state) -> bool { $ret state == SERVICE_STARTING || state == SERVICE_UP || state == SERVICE_ASKED || state == SERVICE_KILLED; }
+$fn: supervisor_needs_met(&Supervisor s, uint64 number) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < number) {
+        $if (((s.services[number].needs >&s i) & 1) != 0 && s.services[i].state != SERVICE_UP) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+$fn: supervisor_still_needed(&Supervisor s, uint64 number) -> bool {
+    $var: uint64 i <- number + 1;
+    $while (i < s.count) {
+        $if (((s.services[i].needs >&s number) & 1) != 0 && supervisor_runs(s.services[i].state)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+$fn: supervisor_say(&mut ServiceAction a, int32 kind, uint64 service, int64 process) -> bool {
+    a.kind <- kind;
+    a.service <- service;
+    a.process <- process;
+    $ret true;
+}
+# the next thing to do; false when there is nothing now. Call until false after every event and when time has passed. After SERVICE_START
+# the caller answers with supervisor_started or supervisor_ended
+$fn: supervisor_next(&mut Supervisor s, uint64 now, &mut ServiceAction a) -> bool {
+    a.kind <- SERVICE_NOTHING;
+    $var: uint64 i <- 0;
+    $while (i < s.count) {
+        $var: *Service v <- &s.services[i];
+        $if (!s.ending) {
+            $if (v.state == SERVICE_DOWN && supervisor_needs_met(&*s, i)) {
+                $if (v.starts == 0 || now -% v.window_from >= s.window) { v.window_from <- now; v.starts <- 0; }
+                $if (v.starts >= s.limit) { v.state <- SERVICE_FAILED; }
+                $else {
+                    v.starts += 1;
+                    v.state <- SERVICE_STARTING;
+                    $ret supervisor_say(a, SERVICE_START, i, 0);
+                }
+            }
+        } $else {
+            $if (v.state == SERVICE_DOWN) { v.state <- SERVICE_DONE; }
+            $if (v.state == SERVICE_UP && !supervisor_still_needed(&*s, i)) {
+                v.state <- SERVICE_ASKED;
+                v.since <- now;
+                $ret supervisor_say(a, SERVICE_TERMINATE, i, v.process);
+            }
+            $if (v.state == SERVICE_ASKED && now -% v.since >= s.grace) {
+                v.state <- SERVICE_KILLED;
+                v.since <- now;
+                $ret supervisor_say(a, SERVICE_KILL, i, v.process);
+            }
+            $if (v.state == SERVICE_KILLED && now -% v.since >= s.kill_grace) {
+                # what it needed may be free to end now: look again from the start
+                v.state <- SERVICE_LOST;
+                i <- 0;
+                $continue;
+            }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+# the service asked for has been started as this process
+$fn: supervisor_started(&mut Supervisor s, uint64 number, int64 process) -> bool {
+    $if (number >= s.count || process <= 0) { $ret false; }
+    $var: *Service v <- &s.services[number];
+    $if (v.state != SERVICE_STARTING) { $ret false; }
+    v.process <- process;
+    v.state <- SERVICE_UP;
+    $ret true;
+}
+# service number could not be started, or its process has ended; failed says whether it ended badly
+$fn: supervisor_ended(&mut Supervisor s, uint64 number, bool failed) -> bool {
+    $if (number >= s.count) { $ret false; }
+    $var: *Service v <- &s.services[number];
+    $if (!supervisor_runs(v.state) && v.state != SERVICE_LOST) { $ret false; }
+    v.process <- 0;
+    $if (!s.ending && (v.again == SERVICE_ALWAYS_AGAIN || (v.again == SERVICE_AGAIN_AFTER_FAILURE && failed))) { v.state <- SERVICE_DOWN; }
+    $else { v.state <- SERVICE_DONE; }
+    $ret true;
+}
+# the service whose process this is, or SERVICE_REFUSED
+$fn: supervisor_of(&Supervisor s, int64 process) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < s.count) {
+        $if (process > 0 && s.services[i].process == process) { $ret i as int64; }
+        i += 1;
+    }
+    $ret SERVICE_REFUSED;
+}
+$fn: supervisor_end(&mut Supervisor s) -> void { s.ending <- true; }
+# nothing runs any more (a lost service is no longer waited for)
+$fn: supervisor_finished(&Supervisor s) -> bool {
+    $if (!s.ending) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < s.count) {
+        $if (supervisor_runs(s.services[i].state) || s.services[i].state == SERVICE_DOWN) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}

@@ -1,0 +1,126 @@
+$lang: 6;
+# status: 0
+# toolkit processes (numbers, parents and children, ended ones and orphans, groups, signals by number and group, a kill that nothing can
+# catch) over the table alone, and the supervision of services over made up process numbers and times. Run as a user program; no process is
+# made or signalled.
+$import: user;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/kernel/processes;
+$import: ../../../../../vetra/vdk/vre/vlib/mvc/services/vpi;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+
+$var: Arr[Kprocess:7] records;
+$var: KprocessTable table;
+$fn: waiting_signal(int64 id) -> int64 { $unsafe {
+    $var: *Kprocess p <- kprocess_find(&table, id);
+    $var: KsignalDelivery d;
+    $if (p as ptr as uint64 == 0) { $ret -1; }
+    $if (!ksignal_next(&mut p.signals, &mut d)) { $ret 0; }
+    $ret d.number;
+} }
+$fn: processes() -> void { $unsafe {
+    $var: int64 status <- 5;
+    expect(!kprocesses_start(&mut table, 0 as ptr as *Kprocess, 6, 100) && !kprocesses_start(&mut table, &records[0], 6, 6) && !kprocesses_start(&mut table, &records[0], 6, 5000000) && kprocess_fork(&mut table, 1) == PROCESS_NONE, 1);
+    expect(kprocesses_start(&mut table, &records[0], 7, 8), 2);
+    expect(kprocess_wait(&mut table, 1, -1, &mut status) == PROCESS_NO_CHILD && status == 0, 3);
+    $var: int64 a <- kprocess_fork(&mut table, 1);
+    $var: int64 b <- kprocess_fork(&mut table, a);
+    $var: int64 c <- kprocess_fork(&mut table, a);
+    expect(a == 2 && b == 3 && c == 4 && kprocess_find(&table, c).group == 1 && kprocess_fork(&mut table, 77) == PROCESS_NONE, 4);
+    expect(kprocess_wait(&mut table, a, -1, &mut status) == 0 && kprocess_wait(&mut table, a, 1, &mut status) == PROCESS_NO_CHILD, 5);
+    # a child ends: the parent is told, and the record stays until it is waited for
+    expect(kprocess_exit(&mut table, b, kprocess_status_of_exit(7)) == 0 && kprocess_exit(&mut table, b, 0) == PROCESS_NONE && kprocess_fork(&mut table, b) == PROCESS_NONE, 6);
+    expect(kprocess_find(&table, b).state == PROCESS_ENDED && kprocess_kill(&mut table, a, b, 0) == 0, 7);
+    expect(kprocess_wait(&mut table, 1, b, &mut status) == PROCESS_NO_CHILD && kprocess_wait(&mut table, a, b, &mut status) == b && status == 0x700 && kprocess_find(&table, b) as ptr as uint64 == 0, 8);
+    expect(kprocess_kill(&mut table, a, b, 0) == PROCESS_NONE, 9);
+    # orphans go to the first process, an ended one with them
+    $var: int64 d <- kprocess_fork(&mut table, c);
+    $var: int64 e <- kprocess_fork(&mut table, c);
+    kprocess_exit(&mut table, d, kprocess_status_of_signal(SIGNAL_MEMORY, true));
+    expect(kprocess_exit(&mut table, c, 0) == 0 && kprocess_find(&table, e).parent == 1 && kprocess_find(&table, d).parent == 1, 10);
+    expect(kprocess_wait(&mut table, 1, -1, &mut status) == d && status == 139 && kprocess_wait(&mut table, a, c, &mut status) == c && kprocess_wait(&mut table, 1, -1, &mut status) == 0, 11);
+    expect(kprocess_exit(&mut table, 1, 0) == PROCESS_NOT_ALLOWED, 12);
+    # numbers go round and skip what is taken: 7, 8, then 3 (2 is a, 5 and 6 are free but 3 comes first)
+    $var: int64 f <- kprocess_fork(&mut table, a);
+    $var: int64 g <- kprocess_fork(&mut table, a);
+    expect(f == 7 && g == 8, 13);
+    $var: int64 h <- kprocess_fork(&mut table, a);
+    expect(h == 3, 14);
+    # the table is full at seven records
+    $var: int64 i <- kprocess_fork(&mut table, a);
+    expect(i == 4 && kprocess_fork(&mut table, a) == PROCESS_FULL, 15);
+    kprocess_kill(&mut table, 1, i, SIGNAL_KILL);
+    expect(waiting_signal(i) == SIGNAL_KILL, 16);
+    kprocess_exit(&mut table, i, kprocess_status_of_signal(SIGNAL_KILL, false));
+    expect(kprocess_wait(&mut table, a, -1, &mut status) == i && status == 9 && waiting_signal(a) == 0, 17);
+    # groups
+    expect(kprocess_set_group(&mut table, a, f, 0) == 0 && kprocess_find(&table, f).group == f && kprocess_set_group(&mut table, a, g, f) == 0, 20);
+    expect(kprocess_set_group(&mut table, a, g, 55) == PROCESS_NOT_ALLOWED && kprocess_set_group(&mut table, a, g, -3) == PROCESS_REFUSED && kprocess_set_group(&mut table, a, e, 0) == PROCESS_NONE && kprocess_set_group(&mut table, a, 55, 0) == PROCESS_NONE, 21);
+    expect(kprocess_execute(&mut table, h) == 0 && kprocess_set_group(&mut table, a, h, f) == PROCESS_HAS_EXECUTED && kprocess_set_group(&mut table, h, 0, f) == 0, 22);
+    expect(kprocess_kill(&mut table, a, -f, SIGNAL_HANGUP) == 0 && waiting_signal(f) == SIGNAL_HANGUP && waiting_signal(g) == SIGNAL_HANGUP && waiting_signal(h) == SIGNAL_HANGUP && waiting_signal(e) == 0 && waiting_signal(a) == 0, 23);
+    expect(kprocess_wait(&mut table, a, 0, &mut status) == PROCESS_NO_CHILD && kprocess_wait(&mut table, a, -f, &mut status) == 0, 24);
+    expect(kprocess_kill(&mut table, a, 0, SIGNAL_INTERRUPT) == 0 && waiting_signal(a) == SIGNAL_INTERRUPT && waiting_signal(e) == SIGNAL_INTERRUPT && waiting_signal(1) == 0, 25);
+    expect(kprocess_kill(&mut table, a, -1, SIGNAL_TERMINATE) == 0 && waiting_signal(1) == 0 && waiting_signal(a) == 0 && waiting_signal(e) == SIGNAL_TERMINATE && waiting_signal(f) == SIGNAL_TERMINATE, 26);
+    expect(kprocess_kill(&mut table, a, 99, SIGNAL_TERMINATE) == PROCESS_NONE && kprocess_kill(&mut table, a, a, 64) == PROCESS_REFUSED && kprocess_kill(&mut table, a, -99, 0) == PROCESS_NONE, 27);
+    # the first process is reached only through a handler
+    kprocess_kill(&mut table, a, 1, SIGNAL_KILL);
+    expect(waiting_signal(1) == 0, 28);
+    ksignal_set_action(&mut kprocess_find(&table, 1).signals, SIGNAL_TERMINATE, 0x1000, 0, 0);
+    kprocess_kill(&mut table, a, 1, SIGNAL_TERMINATE);
+    expect(waiting_signal(1) == SIGNAL_TERMINATE, 29);
+    # a child inherits handlers and mask; another program resets the handlers
+    $var: uint64 before <- 0;
+    ksignal_set_action(&mut kprocess_find(&table, e).signals, SIGNAL_HANGUP, 0x2000, 0, 0);
+    ksignal_mask(&mut kprocess_find(&table, e).signals, 0, signal_bit(SIGNAL_INTERRUPT), &mut before);
+    kprocess_exit(&mut table, h, 0);
+    kprocess_wait(&mut table, a, h, &mut status);
+    $var: int64 k <- kprocess_fork(&mut table, e);
+    expect(kprocess_find(&table, k).signals.actions[SIGNAL_HANGUP].handler == 0x2000 && kprocess_find(&table, k).signals.blocked == signal_bit(SIGNAL_INTERRUPT), 30);
+    kprocess_execute(&mut table, k);
+    expect(kprocess_find(&table, k).signals.actions[SIGNAL_HANGUP].handler == KSIGNAL_DEFAULT, 31);
+    # a parent that ignores the signal about children gets no ended records
+    ksignal_set_action(&mut kprocess_find(&table, e).signals, SIGNAL_CHILD, KSIGNAL_IGNORE, 0, 0);
+    kprocess_exit(&mut table, k, 0);
+    expect(kprocess_find(&table, k) as ptr as uint64 == 0 && kprocess_wait(&mut table, e, -1, &mut status) == PROCESS_NO_CHILD, 32);
+} }
+
+$var: Arr[Service:4] services;
+$fn: supervision() -> void { $unsafe {
+    $var: Supervisor s;
+    $var: ServiceAction a;
+    expect(!supervisor_start(&mut s, 0 as ptr as *Service, 4, 10, 5, 3, 100) && !supervisor_start(&mut s, &services[0], 4, 10, 5, 0, 100) && supervisor_add(&mut s, 0, 0) == SERVICE_REFUSED, 40);
+    expect(supervisor_start(&mut s, &services[0], 4, 10, 5, 3, 100), 41);
+    expect(supervisor_add(&mut s, 1, 0) == SERVICE_REFUSED && supervisor_add(&mut s, 0, 3) == SERVICE_REFUSED, 42);
+    expect(supervisor_add(&mut s, 0, SERVICE_ALWAYS_AGAIN) == 0 && supervisor_add(&mut s, 1, SERVICE_AGAIN_AFTER_FAILURE) == 1 && supervisor_add(&mut s, 2, SERVICE_NEVER_AGAIN) == 2 && supervisor_add(&mut s, 8, 0) == SERVICE_REFUSED, 43);
+    # one at a time, each when what it needs is up
+    expect(supervisor_next(&mut s, 0, &mut a) && a.kind == SERVICE_START && a.service == 0 && !supervisor_next(&mut s, 0, &mut a) && a.kind == SERVICE_NOTHING, 44);
+    expect(supervisor_started(&mut s, 0, 10) && !supervisor_started(&mut s, 0, 10) && !supervisor_started(&mut s, 9, 1), 45);
+    expect(supervisor_next(&mut s, 1, &mut a) && a.service == 1 && supervisor_started(&mut s, 1, 11) && supervisor_next(&mut s, 1, &mut a) && a.service == 2 && supervisor_started(&mut s, 2, 12) && !supervisor_next(&mut s, 1, &mut a), 46);
+    expect(supervisor_of(&s, 11) == 1 && supervisor_of(&s, 99) == SERVICE_REFUSED && supervisor_of(&s, 0) == SERVICE_REFUSED, 47);
+    # started again after a failure, three times within the window, then given up
+    expect(supervisor_ended(&mut s, 1, true) && supervisor_next(&mut s, 2, &mut a) && a.service == 1 && supervisor_started(&mut s, 1, 13), 48);
+    expect(supervisor_ended(&mut s, 1, true) && supervisor_next(&mut s, 3, &mut a) && supervisor_started(&mut s, 1, 14), 49);
+    expect(supervisor_ended(&mut s, 1, true) && !supervisor_next(&mut s, 4, &mut a) && services[1].state == SERVICE_FAILED && !supervisor_ended(&mut s, 1, true), 50);
+    # a service that is never started again, and one that always is, with a window that has passed
+    expect(supervisor_ended(&mut s, 2, true) && services[2].state == SERVICE_DONE && supervisor_ended(&mut s, 0, false) && supervisor_next(&mut s, 500, &mut a) && a.service == 0 && services[0].starts == 1, 51);
+    # shutdown: the needed one goes last; asked, killed, lost
+    expect(supervisor_start(&mut s, &services[0], 4, 10, 5, 3, 100) && supervisor_add(&mut s, 0, 2) == 0 && supervisor_add(&mut s, 1, 2) == 1 && supervisor_add(&mut s, 0, 2) == 2, 52);
+    $var: int64 n <- 0;
+    $while (supervisor_next(&mut s, 0, &mut a)) { supervisor_started(&mut s, a.service, 20 + a.service as int64); n += 1; }
+    expect(n == 3 && !supervisor_finished(&s), 53);
+    supervisor_end(&mut s);
+    expect(supervisor_next(&mut s, 1000, &mut a) && a.kind == SERVICE_TERMINATE && a.service == 1 && a.process == 21, 54);
+    expect(supervisor_next(&mut s, 1000, &mut a) && a.kind == SERVICE_TERMINATE && a.service == 2 && !supervisor_next(&mut s, 1009, &mut a), 55);
+    expect(supervisor_ended(&mut s, 2, false) && services[2].state == SERVICE_DONE, 56);
+    expect(supervisor_next(&mut s, 1010, &mut a) && a.kind == SERVICE_KILL && a.process == 21 && !supervisor_next(&mut s, 1014, &mut a), 57);
+    # given up: what it needed can now be asked to end
+    expect(supervisor_next(&mut s, 1015, &mut a) && a.kind == SERVICE_TERMINATE && a.service == 0 && services[1].state == SERVICE_LOST, 58);
+    expect(!supervisor_next(&mut s, 1016, &mut a) && !supervisor_finished(&s), 59);
+    expect(supervisor_ended(&mut s, 0, false) && !supervisor_next(&mut s, 1017, &mut a) && supervisor_finished(&s), 60);
+} }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    processes();
+    supervision();
+    $ret wrong as int64;
+}

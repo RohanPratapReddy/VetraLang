@@ -1,0 +1,106 @@
+$lang: 6;
+# mvc toolkit, hardware: what a device is told before it moves data on its own. A list of segments in the addresses the device sees, cut to
+# what the device can take, and the order of a ring of descriptors the device finishes one after another. Nothing a device reports about the
+# ring is believed. Barriers and caches are the architecture's and the driver's. Plain logic for the kernel, firmware and user profiles; no
+# device has been given such a list.
+$import: ../core/bits;
+
+$struct: TransferSegment { uint64 address; uint64 length; }
+$struct: TransferList {
+    *TransferSegment segments;
+    uint64 capacity;
+    uint64 count;
+    uint64 total;
+    # the highest address the device can put on the bus
+    uint64 reach;
+    # the longest segment it takes
+    uint64 largest;
+    # no segment may cross a multiple of this; 0 when there is no such rule
+    uint64 boundary;
+}
+
+$fn: transfer_start(&mut TransferList l, *TransferSegment segments, uint64 capacity, uint64 reach, uint64 largest, uint64 boundary) -> bool {
+    l.segments <- segments;
+    l.capacity <- 0;
+    l.count <- 0;
+    l.total <- 0;
+    l.reach <- reach;
+    l.largest <- largest;
+    l.boundary <- boundary;
+    $if (segments as ptr as uint64 == 0 || capacity == 0 || largest == 0) { $ret false; }
+    $if (boundary != 0 && !bits_power_of_two(boundary)) { $ret false; }
+    l.capacity <- capacity;
+    $ret true;
+}
+# adds the range of device addresses, cut at the longest segment and the boundary and joined to the last segment where both rules allow. All
+# of it or nothing: false leaves the list as it was
+$fn: transfer_add(&mut TransferList l, uint64 address, uint64 length) -> bool {
+    $if (length == 0) { $ret l.capacity != 0; }
+    $if (address > l.reach || length - 1 > l.reach - address) { $ret false; }
+    $var: uint64 count <- l.count;
+    $var: uint64 last <- 0;
+    $if (count != 0) { last <- l.segments[count - 1].length; }
+    $var: uint64 done <- 0;
+    $while (done < length) {
+        $var: uint64 at <- address + done;
+        $var: uint64 piece <- length - done;
+        $if (l.boundary != 0 && piece > l.boundary - (at & (l.boundary - 1))) { piece <- l.boundary - (at & (l.boundary - 1)); }
+        $var: bool joined <- false;
+        $if (l.count != 0) {
+            $var: *TransferSegment s <- &l.segments[l.count - 1];
+            # contiguous, below the longest, and not across the boundary
+            $if (s.address +% s.length == at && s.length < l.largest && (l.boundary == 0 || (at & (l.boundary - 1)) != 0)) {
+                $if (piece > l.largest - s.length) { piece <- l.largest - s.length; }
+                s.length += piece;
+                joined <- true;
+            }
+        }
+        $if (!joined) {
+            $if (piece > l.largest) { piece <- l.largest; }
+            $if (l.count >= l.capacity) {
+                l.count <- count;
+                $if (count != 0) { l.segments[count - 1].length <- last; }
+                l.total -= done;
+                $ret false;
+            }
+            l.segments[l.count].address <- at;
+            l.segments[l.count].length <- piece;
+            l.count += 1;
+        }
+        done += piece;
+        l.total += piece;
+    }
+    $ret true;
+}
+
+# descriptors 0 to size - 1 are handed to the device in order and come back in order
+$struct: TransferRing {
+    uint32 size;
+    uint32 given;
+    uint32 back;
+    uint64 wrong;
+}
+# size: a power of two up to 32768
+$fn: transfer_ring_start(&mut TransferRing r, uint32 size) -> bool {
+    r.size <- 0;
+    r.given <- 0;
+    r.back <- 0;
+    r.wrong <- 0;
+    $if (size > 32768 || !bits_power_of_two(size as uint64)) { $ret false; }
+    r.size <- size;
+    $ret true;
+}
+$fn: transfer_ring_outstanding(&TransferRing r) -> uint32 { $ret r.given -% r.back; }
+# the next descriptor to fill and hand over, or false when the device holds all of them
+$fn: transfer_ring_give(&mut TransferRing r, &mut uint32 index) -> bool {
+    $if (r.size == 0 || r.given -% r.back >= r.size) { $ret false; }
+    *index <- r.given & (r.size - 1);
+    r.given <- r.given +% 1;
+    $ret true;
+}
+# the device says it has finished this descriptor: accepted only for the oldest one it holds, counted as wrong otherwise
+$fn: transfer_ring_finished(&mut TransferRing r, uint32 index) -> bool {
+    $if (r.size == 0 || r.given == r.back || index != (r.back & (r.size - 1))) { r.wrong <- r.wrong +% 1; $ret false; }
+    r.back <- r.back +% 1;
+    $ret true;
+}
