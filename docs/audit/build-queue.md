@@ -260,6 +260,7 @@ Done: `@abi("win64")`, `--format=efi`, `--format=binary` (`minimal-systems-compi
 - Engines: `gen_adv_math.py` may emit the row kernels in `vlib/_base/math` in the list free form beside the old form; the fixed capacities are accepted (engines and lookups, after structures and mathematics).
 - VF-38 (library part): `_base/container` hash tables take a per process seed from the operating system random source; order and timing may differ between runs (structures and mathematics).
 - Standing (owner, 2026-12-04): follow the recommendation on every past, present and future question of any pass. It does not cover a refusal of the permission check, a step that cannot be undone, publishing (`main`, GitHub runs) or a question that has no recommendation.
+- Standing (owner, 2026-12-04): `mvc` takes the next free slot whenever it is not running and has queued work.
 - Math: the old generated kernels number arguments differently from the listed order (155 rows) and use different variables in the two cells (255 rows); regenerate them in one layout per row, with the list free files (engines and lookups).
 - `mvc`: `--float=scalar` is accepted in the user profile only (`mvc`).
 - WebAssembly: one `deterministic` switch stays for clocks and random bytes. The other choices the passes made and marked as theirs (`mvc` types, runtime release layout, virtualization) stand.
