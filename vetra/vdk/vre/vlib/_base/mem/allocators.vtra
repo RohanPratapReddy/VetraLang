@@ -200,7 +200,7 @@ $impl: SlabAllocator {
         $if ((rel % $cslf.stride) != 0) {
             $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
         }
-        $var: uint64 slot <- rel / $cslf.stride;
+        $var: uint64 slot <- rel // $cslf.stride;
         $if (slot >= $cslf.slot_live.len() || !$cslf.slot_live[slot]) {
             $ret Result[bool, MemError]::Err(MemError::ERR_MEM_DOUBLE_FREE_OR_FOREIGN_PTR);
         }
@@ -277,7 +277,7 @@ $impl: PoolAllocator {
         $if ((rel % $cslf.chunk_size) != 0) {
             $ret Option[uint64]::None;
         }
-        $var: uint64 idx <- rel / $cslf.chunk_size;
+        $var: uint64 idx <- rel // $cslf.chunk_size;
         $if (idx >= $cslf.total_chunks) {
             $ret Option[uint64]::None;
         }
@@ -373,7 +373,7 @@ $impl: BuddyAllocator {
         $var: uint64 cur_sz <- $cslf.free_sizes[best_idx];
         _mem_alloc_remove_u64_pair(&mut $cslf.free_offsets, &mut $cslf.free_sizes, best_idx);
         $while (cur_sz > needed) {
-            $var: uint64 half <- cur_sz / 2;
+            $var: uint64 half <- cur_sz // 2;
             $cslf.free_offsets.push(cur_off + half);
             $cslf.free_sizes.push(half);
             cur_sz <- half;

@@ -130,8 +130,8 @@ $impl: RotatingFileHandler {
         $if (k > 0) {
             out[n] <- 46; n <- n + 1;
             $var: uint32 d <- 1;
-            $while (k / d >= 10) { d <- d * 10; }
-            $while (d > 0) { out[n] <- (48 + (k / d) % 10) as uint8; n <- n + 1; d <- d / 10; }
+            $while (k // d >= 10) { d <- d * 10; }
+            $while (d > 0) { out[n] <- (48 + (k // d) % 10) as uint8; n <- n + 1; d <- d // 10; }
         }
         out[n] <- 0;
         $ret true;
@@ -264,7 +264,7 @@ $impl: HighlightTheme {
         $var: uint32 r <- (rgb >&s 16) & 0xFF;
         $var: uint32 g <- (rgb >&s 8) & 0xFF;
         $var: uint32 b <- rgb & 0xFF;
-        $ret (2126 * r + 7152 * g + 722 * b) / 10000;
+        $ret (2126 * r + 7152 * g + 722 * b) // 10000;
     }
 
     $mtd: verify_contrast(min_delta: uint32) -> Result[bool, ReplError] {
@@ -308,7 +308,7 @@ $impl: SemanticTokenEncoder {
     }
 
     $mtd: token_count() -> uint64 {
-        $ret $cslf.data.len() / 5;
+        $ret $cslf.data.len() // 5;
     }
 }
 

@@ -31,7 +31,7 @@ $fn: _crync_siphash_core(k0: uint64, k1: uint64, data: &$list[uint8], c_rounds: 
         0x6C7967656E657261 ^ k0,
         0x7465646279746573 ^ k1
     ];
-    $var: uint64 n_blocks <- data.len() / 8;
+    $var: uint64 n_blocks <- data.len() // 8;
     $var: uint64 i <- 0;
     $while (i < n_blocks) {
         $var: uint64 m <- crypto_load64_le(data, i * 8);
@@ -270,7 +270,7 @@ $impl: MurmurHash3_128 {
         $var: uint64 h2 <- seed as uint64;
         $var: uint64 c1 <- 0x87C37B91114253D5;
         $var: uint64 c2 <- 0x4CF5AD432745937F;
-        $var: uint64 n_blocks <- data.len() / 16;
+        $var: uint64 n_blocks <- data.len() // 16;
         $var: uint64 i <- 0;
         $while (i < n_blocks) {
             $var: uint64 k1 <- crypto_load64_le(data, i * 16);
@@ -605,7 +605,7 @@ $impl: ConsistentHashRing {
             k <- (k * 2862933555777941757) + 1;
             $var: uint64 denom <- (k >&s 33) + 1;
             $var: uint64 num <- ((b + 1) as uint64) <&s 31;
-            j <- (num / denom) as int64;
+            j <- (num // denom) as int64;
         }
         $ret Result[uint32, HashError]::Ok(b as uint32);
     }

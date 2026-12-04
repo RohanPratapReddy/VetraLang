@@ -17,7 +17,7 @@ $struct: TzOffsetRule {
 
 $impl: TzOffsetRule {
     $fn: new(std_secs: int32, dst_secs: int32, abbrev: str, is_dst: bool) -> Result[TzOffsetRule, TimeError] {
-        $var: int32 total_mins <- (std_secs + dst_secs) / 60;
+        $var: int32 total_mins <- div_trunc(std_secs + dst_secs, 60);
         $if (total_mins < -1439 || total_mins > 1439) {
             $ret Result[TzOffsetRule, TimeError]::Err(TimeError::ERR_TIME_TZ_OFFSET_INVALID);
         }
@@ -34,7 +34,7 @@ $impl: TzOffsetRule {
     }
 
     $mtd: total_offset_minutes() -> int16 {
-        $ret (($cslf.std_offset_secs + $cslf.dst_offset_secs) / 60) as int16;
+        $ret div_trunc($cslf.std_offset_secs + $cslf.dst_offset_secs, 60) as int16;
     }
 }
 

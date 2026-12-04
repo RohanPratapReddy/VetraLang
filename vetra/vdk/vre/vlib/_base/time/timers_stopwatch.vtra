@@ -147,7 +147,7 @@ $impl: HierarchicalTimerWheel {
     }
 
     $mtd: _place(idx: uint64, cur: uint64) -> void {
-        $var: uint64 ft <- $cslf.nodes[idx].fire_ns / $cslf.tick_resolution_ns;
+        $var: uint64 ft <- $cslf.nodes[idx].fire_ns // $cslf.tick_resolution_ns;
         $if (ft < cur) { ft <- cur; }
         $var: uint64 d <- ft - cur;
         $var: uint64 span <- _TIM_WHEEL_SLOTS;
@@ -183,7 +183,7 @@ $impl: HierarchicalTimerWheel {
         $cslf.next_handle_id <- $cslf.next_handle_id + 1;
         $cslf.nodes[idx] <- _TimTmrWheelNode { handle_id: hid, fire_ns: when_ns, task_token: task_token, active: true };
         $cslf.live <- $cslf.live + 1;
-        $cslf._place(idx, $cslf.current_tick_ns / $cslf.tick_resolution_ns);
+        $cslf._place(idx, $cslf.current_tick_ns // $cslf.tick_resolution_ns);
         $ret hid;
     }
 
@@ -221,8 +221,8 @@ $impl: HierarchicalTimerWheel {
     $mtd: advance_to(now_ns: uint64) -> $list[uint64] {
         $var: $list[uint64] fired <- [];
         $if (now_ns < $cslf.current_tick_ns) { $ret fired; }
-        $var: uint64 from <- $cslf.current_tick_ns / $cslf.tick_resolution_ns;
-        $var: uint64 to <- now_ns / $cslf.tick_resolution_ns;
+        $var: uint64 from <- $cslf.current_tick_ns // $cslf.tick_resolution_ns;
+        $var: uint64 to <- now_ns // $cslf.tick_resolution_ns;
         $cslf.current_tick_ns <- now_ns;
         $var: $list[uint64] due <- [];
         $if (to - from > _TIM_WHEEL_SCAN_LIMIT) {
@@ -324,7 +324,7 @@ $impl: RateLimiterTicker {
         $if ($cslf.last_tick_ns == 0) {
             $cslf.last_tick_ns <- now_ns;
         } $elif (now_ns > $cslf.last_tick_ns) {
-            $var: uint64 ticks <- (now_ns - $cslf.last_tick_ns) / $cslf.interval_ns;
+            $var: uint64 ticks <- (now_ns - $cslf.last_tick_ns) // $cslf.interval_ns;
             $if (ticks > 0) {
                 $var: uint64 nxt <- ($cslf.available as uint64) + ticks;
                 $if (nxt > ($cslf.burst as uint64)) { nxt <- $cslf.burst as uint64; }
@@ -353,7 +353,7 @@ $impl: PeriodicInterval {
 
     $mtd: poll_tick(now_ns: uint64) -> uint64 {
         $if (now_ns < $cslf.next_tick_ns) { $ret 0; }
-        $var: uint64 fired <- 1 + (now_ns - $cslf.next_tick_ns) / $cslf.period_ns;
+        $var: uint64 fired <- 1 + (now_ns - $cslf.next_tick_ns) // $cslf.period_ns;
         $if ($cslf.skip_missed) {
             $cslf.next_tick_ns <- $cslf.next_tick_ns + fired * $cslf.period_ns;
             $ret 1;

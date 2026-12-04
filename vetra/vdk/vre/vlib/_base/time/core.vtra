@@ -73,21 +73,21 @@ $impl: TimeDuration {
 
     $fn: from_nanos(ns: uint64) -> TimeDuration {
         $ret TimeDuration {
-            secs: ns / TIME_NS_PER_SEC,
+            secs: ns // TIME_NS_PER_SEC,
             nanos: (ns % TIME_NS_PER_SEC) as uint32
         };
     }
 
     $fn: from_micros(us: uint64) -> TimeDuration {
         $ret TimeDuration {
-            secs: us / 1000000,
+            secs: us // 1000000,
             nanos: ((us % 1000000) * 1000) as uint32
         };
     }
 
     $fn: from_millis(ms: uint64) -> TimeDuration {
         $ret TimeDuration {
-            secs: ms / 1000,
+            secs: ms // 1000,
             nanos: ((ms % 1000) * 1000000) as uint32
         };
     }
@@ -104,16 +104,16 @@ $impl: TimeDuration {
     }
 
     $mtd: as_micros() -> uint64 {
-        $ret $cslf.secs * 1000000 + (($cslf.nanos as uint64) / TIME_NS_PER_US);
+        $ret $cslf.secs * 1000000 + (($cslf.nanos as uint64) // TIME_NS_PER_US);
     }
 
     $mtd: as_millis() -> uint64 {
-        $ret $cslf.secs * 1000 + (($cslf.nanos as uint64) / TIME_NS_PER_MS);
+        $ret $cslf.secs * 1000 + (($cslf.nanos as uint64) // TIME_NS_PER_MS);
     }
 
     $mtd: checked_add(rhs: TimeDuration) -> Option[TimeDuration] {
         $var: uint64 total_ns <- ($cslf.nanos as uint64) + (rhs.nanos as uint64);
-        $var: uint64 carry <- total_ns / TIME_NS_PER_SEC;
+        $var: uint64 carry <- total_ns // TIME_NS_PER_SEC;
         $var: uint32 rem_ns <- (total_ns % TIME_NS_PER_SEC) as uint32;
         $var: uint64 max_u64 <- 18446744073709551615;
         $if ($cslf.secs > max_u64 - rhs.secs - carry) {

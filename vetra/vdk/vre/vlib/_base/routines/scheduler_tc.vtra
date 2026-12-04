@@ -61,7 +61,7 @@ $impl: ChaseLevTaskDeque {
         $if (n <= 1) {
             $ret 0;
         }
-        $var: uint64 take <- n / 2;
+        $var: uint64 take <- n // 2;
         $var: uint64 moved <- 0;
         $while (moved < take) {
             $var: Option[uint64] item <- $cslf.steal_top();
@@ -256,7 +256,7 @@ $impl: TrafficControllerGovernor {
             $ret true;
         }
         $var: uint32 total <- $cslf.p0_depth + $cslf.p1_depth + $cslf.p2_depth;
-        $var: uint32 pct <- (total * 100) / $cslf.queue_capacity;
+        $var: uint32 pct <- (total * 100) // $cslf.queue_capacity;
         $if (pct >= ($cslf.high_watermark_pct as uint32)) {
             $cslf.shed_total <- $cslf.shed_total + 1;
             $ret false;
@@ -272,7 +272,7 @@ $impl: TrafficControllerGovernor {
 
     $mtd: check_watermarks() -> RtnBackpressureAction {
         $var: uint32 total <- $cslf.p0_depth + $cslf.p1_depth + $cslf.p2_depth;
-        $var: uint32 pct <- (total * 100) / $cslf.queue_capacity;
+        $var: uint32 pct <- (total * 100) // $cslf.queue_capacity;
         $if (pct >= ($cslf.high_watermark_pct as uint32)) {
             $ret RtnBackpressureAction::InjectStall;
         }

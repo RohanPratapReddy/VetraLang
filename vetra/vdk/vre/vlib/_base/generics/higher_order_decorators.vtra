@@ -260,7 +260,7 @@ $impl: RateLimitDecorator {
     $mtd: try_acquire(now_ns: uint64) -> Result[bool, DecoratorError] {
         $if (now_ns > $cslf.last_refill_ns && $cslf.last_refill_ns > 0) {
             $var: uint64 elapsed_ns <- now_ns - $cslf.last_refill_ns;
-            $var: uint64 added <- (elapsed_ns * ($cslf.ops_per_sec as uint64)) / 1000000000;
+            $var: uint64 added <- (elapsed_ns * ($cslf.ops_per_sec as uint64)) // 1000000000;
             $if (added > 0) {
                 $cslf.tokens <- $cslf.tokens + added;
                 $if ($cslf.tokens > ($cslf.burst as uint64)) {

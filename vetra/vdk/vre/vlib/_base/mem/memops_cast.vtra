@@ -43,7 +43,7 @@ $impl: PodLayoutGuard {
     }
 
     $mtd: bytes_required(count: uint64) -> Result[uint64, CastErrorKind] {
-        $if (count > 0 && $cslf.size > (MEM_MAX_ISIZE / count)) {
+        $if (count > 0 && $cslf.size > (MEM_MAX_ISIZE // count)) {
             $ret Result[uint64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_OVERFLOW);
         }
         $ret Result[uint64, CastErrorKind]::Ok($cslf.size * count);
@@ -185,7 +185,7 @@ $fn: cast_slice(byte_len: uint64, base_addr: uint64, elem_size: uint64, elem_ali
     $if (elem_size == 0 || (byte_len % elem_size) != 0) {
         $ret Result[uint64, CastErrorKind]::Err(CastErrorKind::ERR_CAST_SIZE_NOT_DIVISIBLE);
     }
-    $ret Result[uint64, CastErrorKind]::Ok(byte_len / elem_size);
+    $ret Result[uint64, CastErrorKind]::Ok(byte_len // elem_size);
 }
 
 $fn: dyn_cast(runtime_type_id: uint64, target_type_id: uint64, base_tag: uint64) -> Result[uint64, MemOpErrorKind] {

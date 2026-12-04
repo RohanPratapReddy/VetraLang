@@ -234,7 +234,7 @@ $impl: ArcAdaptiveCache {
         $if (i < $cslf.t2.len()) { $cslf.t2.vals[i] <- val; $cslf.t2.renew(i); $ret; }
         i <- $cslf.b1.find(key);
         $if (i < $cslf.b1.len()) {
-            $var: uint64 d <- $cslf.b2.len() / $cslf.b1.len();
+            $var: uint64 d <- $cslf.b2.len() // $cslf.b1.len();
             $if (d == 0) { d <- 1; }
             $cslf.p_target <- $cslf.p_target + d;
             $if ($cslf.p_target > $cslf.capacity) { $cslf.p_target <- $cslf.capacity; }
@@ -245,7 +245,7 @@ $impl: ArcAdaptiveCache {
         }
         i <- $cslf.b2.find(key);
         $if (i < $cslf.b2.len()) {
-            $var: uint64 d <- $cslf.b1.len() / $cslf.b2.len();
+            $var: uint64 d <- $cslf.b1.len() // $cslf.b2.len();
             $if (d == 0) { d <- 1; }
             $if ($cslf.p_target > d) { $cslf.p_target <- $cslf.p_target - d; } $else { $cslf.p_target <- 0; }
             $cslf.replace(true);
@@ -296,14 +296,14 @@ $impl: WTinyLfuCache {
     $fn: new(cap: uint64) -> Result[WTinyLfuCache, DataStructureError] {
         $var: uint64 c <- cap;
         $if (c < 2) { c <- 2; }
-        $var: uint64 w <- c / 100;
+        $var: uint64 w <- c // 100;
         $if (w == 0) { w <- 1; }
         $var: uint64 m <- c - w;
         $match: CountMinSketch[uint64]::with_error(2.0 / (c as float64 * 4.0), 0.02, _cpol_key_hash) {
             Result[CountMinSketch[uint64], DataStructureError]::Ok(s) => {
                 $ret Result[WTinyLfuCache, DataStructureError]::Ok(WTinyLfuCache {
                     window: CacheQueue::new(), probation: CacheQueue::new(), guarded: CacheQueue::new(), sketch: s,
-                    window_cap: w, main_cap: m, guarded_cap: m * 8 / 10, samples: 0, sample_limit: 10 * c,
+                    window_cap: w, main_cap: m, guarded_cap: m * 8 // 10, samples: 0, sample_limit: 10 * c,
                     stats: CachePolicyStats { hits: 0, misses: 0, evictions: 0 } });
             },
             Result[CountMinSketch[uint64], DataStructureError]::Err(e) => { $ret Result[WTinyLfuCache, DataStructureError]::Err(e); }

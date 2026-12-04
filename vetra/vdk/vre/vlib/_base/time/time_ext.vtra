@@ -17,11 +17,11 @@ $impl: MonotonicClockDriftTracker {
 
     $mtd: observe(local_delta_ns: int64, ref_delta_ns: int64) -> int64 {
         $if (ref_delta_ns <= 0) { $ret $cslf.ema_drift_ppm; }
-        $var: int64 ppm <- ((local_delta_ns - ref_delta_ns) * 1000000) / ref_delta_ns;
+        $var: int64 ppm <- div_trunc((local_delta_ns - ref_delta_ns) * 1000000, ref_delta_ns);
         $if ($cslf.samples == 0) {
             $cslf.ema_drift_ppm <- ppm;
         } $else {
-            $cslf.ema_drift_ppm <- (($cslf.ema_drift_ppm * 7) + ppm) / 8;
+            $cslf.ema_drift_ppm <- div_trunc(($cslf.ema_drift_ppm * 7) + ppm, 8);
         }
         $cslf.samples <- $cslf.samples + 1;
         $ret $cslf.ema_drift_ppm;
@@ -98,7 +98,7 @@ $impl: TokenBucketRateLimiter {
     $mtd: try_acquire(cost: uint64, now_ms: uint64) -> bool {
         $if (now_ms > $cslf.last_refill_ms) {
             $var: uint64 elapsed <- now_ms - $cslf.last_refill_ms;
-            $var: uint64 add <- (elapsed * $cslf.refill_per_sec) / 1000;
+            $var: uint64 add <- (elapsed * $cslf.refill_per_sec) // 1000;
             $if (add > 0) {
                 $cslf.tokens <- $cslf.tokens + add;
                 $if ($cslf.tokens > $cslf.capacity) { $cslf.tokens <- $cslf.capacity; }
@@ -125,7 +125,7 @@ $impl: LeakyBucketShaper {
 
     $mtd: admit(units: uint64, now_ms: uint64) -> bool {
         $if (now_ms > $cslf.last_ms) {
-            $var: uint64 leaked <- ((now_ms - $cslf.last_ms) * $cslf.leak_rate_per_sec) / 1000;
+            $var: uint64 leaked <- ((now_ms - $cslf.last_ms) * $cslf.leak_rate_per_sec) // 1000;
             $if (leaked >= $cslf.water) { $cslf.water <- 0; } $else { $cslf.water <- $cslf.water - leaked; }
             $cslf.last_ms <- now_ms;
         }

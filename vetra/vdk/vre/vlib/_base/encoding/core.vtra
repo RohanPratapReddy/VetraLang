@@ -188,7 +188,7 @@ $impl: VetraSerializeHeader {
     $fn: new(magic_tag: uint64, flags: uint16, meta_len: uint64, payload_len: uint64) -> VetraSerializeHeader {
         $var: uint64 meta_off <- 64;
         $var: uint64 raw_pay <- meta_off + meta_len;
-        $var: uint64 pay_off <- ((raw_pay + 4095) / 4096) * 4096;
+        $var: uint64 pay_off <- ((raw_pay + 4095) // 4096) * 4096;
         $var: uint32 chk <- ((magic_tag as uint32) ^ ((format_ver_u32(SER_FORMAT_VERSION_V1) <&s 16) | (flags as uint32)) ^ (meta_len as uint32) ^ (payload_len as uint32));
         $ret VetraSerializeHeader {
             magic_tag: magic_tag,

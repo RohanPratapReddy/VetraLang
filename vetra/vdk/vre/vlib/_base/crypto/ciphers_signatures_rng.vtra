@@ -327,7 +327,7 @@ $fn: _crycip_aes_mul(a: uint8, b: uint8) -> uint8 {
 }
 
 $fn: _crycip_aes_key_expand(key: &$list[uint8]) -> $list[uint8] {
-    $var: uint64 nk <- key.len() / 4;
+    $var: uint64 nk <- key.len() // 4;
     $var: uint64 nr <- nk + 6;
     $var: uint64 total_bytes <- 16 * (nr + 1);
     $var: $list[uint8] w <- [];
@@ -339,7 +339,7 @@ $fn: _crycip_aes_key_expand(key: &$list[uint8]) -> $list[uint8] {
         $var: uint64 prev <- (wi - 1) * 4;
         $var: uint8 t0 <- w[prev]; $var: uint8 t1 <- w[prev + 1]; $var: uint8 t2 <- w[prev + 2]; $var: uint8 t3 <- w[prev + 3];
         $if ((wi % nk) == 0) {
-            $var: uint8 nt0 <- _crycip_aes_sbox(t1) ^ rcon[(wi / nk) - 1];
+            $var: uint8 nt0 <- _crycip_aes_sbox(t1) ^ rcon[(wi // nk) - 1];
             $var: uint8 nt1 <- _crycip_aes_sbox(t2);
             $var: uint8 nt2 <- _crycip_aes_sbox(t3);
             $var: uint8 nt3 <- _crycip_aes_sbox(t0);
@@ -1038,7 +1038,7 @@ $fn: _crycip_ed_mod_l(x64: &$list[uint8]) -> $list[uint8] {
             x[k] <- x[k] + carry - 16 * x[pos] * (l[k - base] as int64);
             $var: int64 rem <- x[k] & 255;
             $if (rem > 127) { rem <- rem - 256; }
-            carry <- (x[k] - rem) / 256;
+            carry <- div_trunc(x[k] - rem, 256);
             x[k] <- rem;
             k <- k + 1;
         }
@@ -1468,10 +1468,10 @@ $impl: TotpGenerator {
         }
     }
     $mtd: generate_at(unix_sec: uint64) -> uint32 {
-        $ret $cslf.hotp.generate(unix_sec / $cslf.time_step_sec);
+        $ret $cslf.hotp.generate(unix_sec // $cslf.time_step_sec);
     }
     $mtd: verify_at(unix_sec: uint64, candidate: uint32) -> bool {
-        $ret $cslf.hotp.verify(unix_sec / $cslf.time_step_sec, candidate);
+        $ret $cslf.hotp.verify(unix_sec // $cslf.time_step_sec, candidate);
     }
 }
 
@@ -1519,7 +1519,7 @@ $impl: ChaCha20Csprng {
             Result[ChaCha20Cipher, CipherError]::Ok(c) => {
                 $match: c.xor_stream(&$cslf.nonce12, $cslf.counter, &zeros) {
                     Result[$list[uint8], CipherError]::Ok(out) => {
-                        $var: uint32 blks <- ((n + 63) / 64) as uint32;
+                        $var: uint32 blks <- ((n + 63) // 64) as uint32;
                         $if (blks == 0) { blks <- 1; }
                         $cslf.counter <- $cslf.counter + blks;
                         $cslf.bytes_generated <- $cslf.bytes_generated + n;

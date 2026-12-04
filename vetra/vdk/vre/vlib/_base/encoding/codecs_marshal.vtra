@@ -211,15 +211,15 @@ $impl: BaseCodecEngine {
     }
 
     $mtd: encoded_len_b32(n: uint64) -> uint64 {
-        $ret ((n + 4) / 5) * 8;
+        $ret ((n + 4) // 5) * 8;
     }
 
     $mtd: encoded_len_b58_upper(n: uint64) -> uint64 {
-        $ret (n * 138) / 100 + 2;
+        $ret (n * 138) // 100 + 2;
     }
 
     $mtd: encoded_len_b85(n: uint64) -> uint64 {
-        $ret ((n + 3) / 4) * 5;
+        $ret ((n + 3) // 4) * 5;
     }
 
     $mtd: encode_qp(data: $list[uint8]) -> $list[uint8] {
@@ -266,18 +266,18 @@ $impl: PunycodeCodec {
     $mtd: adapt_bias(delta: uint32, numpoints: uint32, firsttime: bool) -> uint32 {
         $var: uint32 d <- delta;
         $if (firsttime) {
-            d <- d / $cslf.damp;
+            d <- d // $cslf.damp;
         } $else {
-            d <- d / 2;
+            d <- d // 2;
         }
-        d <- d + (d / numpoints);
+        d <- d + (d // numpoints);
         $var: uint32 k <- 0;
-        $var: uint32 limit <- (($cslf.base - $cslf.tmin) * $cslf.tmax) / 2;
+        $var: uint32 limit <- (($cslf.base - $cslf.tmin) * $cslf.tmax) // 2;
         $while (d > limit) {
-            d <- d / ($cslf.base - $cslf.tmin);
+            d <- d // ($cslf.base - $cslf.tmin);
             k <- k + $cslf.base;
         }
-        $ret k + ((($cslf.base - $cslf.tmin + 1) * d) / (d + $cslf.skew));
+        $ret k + ((($cslf.base - $cslf.tmin + 1) * d) // (d + $cslf.skew));
     }
 
     $mtd: encode_digit(d: uint32) -> uint8 {
@@ -313,7 +313,7 @@ $impl: PunycodeCodec {
                 $if (cp >= n && cp < m) { m <- cp; }
                 j <- j + 1;
             }
-            $if (m - n > (0xFFFFFFFF - delta) / (h + 1)) {
+            $if (m - n > (0xFFFFFFFF - delta) // (h + 1)) {
                 $ret Result[$list[uint8], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW);
             }
             delta <- delta + (m - n) * (h + 1);
@@ -342,7 +342,7 @@ $impl: PunycodeCodec {
                         } $else {
                             $var: uint32 span <- $cslf.base - t;
                             out.push($cslf.encode_digit(t + ((q - t) % span)));
-                            q <- (q - t) / span;
+                            q <- (q - t) // span;
                             k <- k + $cslf.base;
                         }
                     }
@@ -389,7 +389,7 @@ $impl: PunycodeCodec {
                     $else $if (c >= 48 && c <= 57) { digit <- (c - 48) as uint32 + 26; }
                     at <- at + 1;
                 }
-                $if (digit >= $cslf.base || digit > (0xFFFFFFFF - position) / weight) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
+                $if (digit >= $cslf.base || digit > (0xFFFFFFFF - position) // weight) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
                 position <- position + digit * weight;
                 $var: uint32 t <- $cslf.tmin;
                 $if (k > bias + $cslf.tmax) { t <- $cslf.tmax; }
@@ -397,15 +397,15 @@ $impl: PunycodeCodec {
                 $if (digit < t) {
                     done <- true;
                 } $else {
-                    $if (weight > 0xFFFFFFFF / ($cslf.base - t)) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
+                    $if (weight > 0xFFFFFFFF // ($cslf.base - t)) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
                     weight <- weight * ($cslf.base - t);
                     k <- k + $cslf.base;
                 }
             }
             $var: uint32 count <- out.len() as uint32 + 1;
             bias <- $cslf.adapt_bias(position - old, count, old == 0);
-            $if (position / count > 0x10FFFF - n) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
-            n <- n + position / count;
+            $if (position // count > 0x10FFFF - n) { $ret Result[$list[uint32], EncodingErrorKind]::Err(EncodingErrorKind::ERR_ENC_PUNYCODE_OVERFLOW); }
+            n <- n + position // count;
             position <- position % count;
             out.push(0);
             $var: uint64 j <- out.len() - 1;
@@ -652,7 +652,7 @@ $impl: ZeroCopyArenaSerializer {
     $mtd: alloc_aligned(size: uint64, obj_align: uint32) -> Result[uint64, SerializeErrorKind] {
         $var: uint64 al <- obj_align as uint64;
         $if (al < ($cslf.align_bytes as uint64)) { al <- $cslf.align_bytes as uint64; }
-        $var: uint64 aligned <- (($cslf.cursor + al - 1) / al) * al;
+        $var: uint64 aligned <- (($cslf.cursor + al - 1) // al) * al;
         $if (aligned + size > $cslf.arena_bytes) {
             $ret Result[uint64, SerializeErrorKind]::Err(SerializeErrorKind::ERR_SER_LIMIT_EXCEEDED);
         }

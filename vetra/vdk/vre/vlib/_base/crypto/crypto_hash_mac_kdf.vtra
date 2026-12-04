@@ -641,7 +641,7 @@ $impl: Blake3Hasher {
             $cslf.key_words[4], $cslf.key_words[5], $cslf.key_words[6], $cslf.key_words[7]
         ];
         $var: uint64 pos <- 0;
-        $var: uint64 n_blks <- (chunk_len + 63) / 64;
+        $var: uint64 n_blks <- (chunk_len + 63) // 64;
         $if (n_blks == 0) { n_blks <- 1; }
         $var: uint64 bi <- 0;
         $while (bi < n_blks) {
@@ -667,7 +667,7 @@ $impl: Blake3Hasher {
     }
     $mtd: finalize_xof(out_len: uint64) -> $list[uint8] {
         $var: uint64 total <- $cslf.absorbed.len();
-        $var: uint64 n_chunks <- (total + 1023) / 1024;
+        $var: uint64 n_chunks <- (total + 1023) // 1024;
         $if (n_chunks == 0) { n_chunks <- 1; }
         $var: $list[uint32] root_cv <- [];
         $var: $list[uint8] root_blk <- [];
@@ -678,7 +678,7 @@ $impl: Blake3Hasher {
                 $cslf.key_words[0], $cslf.key_words[1], $cslf.key_words[2], $cslf.key_words[3],
                 $cslf.key_words[4], $cslf.key_words[5], $cslf.key_words[6], $cslf.key_words[7]
             ];
-            $var: uint64 n_blks <- (total + 63) / 64;
+            $var: uint64 n_blks <- (total + 63) // 64;
             $if (n_blks == 0) { n_blks <- 1; }
             $var: uint64 bi <- 0;
             $while (bi < n_blks) {
