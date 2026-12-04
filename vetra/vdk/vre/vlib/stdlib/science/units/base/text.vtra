@@ -119,8 +119,9 @@ $fn:"un_parse_unit_expr"(&[uint8] s, uint64 a, uint64 n, &[int64] rec) -> int64 
                     p <- np;
                 }
             }
-            $if (un_t3[17] != 0) { affine <- 1; aff_exp <- ex * 1000 + er; un_t4[17] <- un_t3[17]; un_t4[18] <- un_t3[18]; un_t4[19] <- un_t3[19]; un_t4[20] <- un_t3[20]; $if (sign < 0) { aff_exp <- 0; } }
             $if (er < 1) { $ret ERR_UNIT_SYNTAX; }
+            # an offset unit keeps its offset only when it stands alone to the plain first power; the exponents as written may be of any size
+            $if (un_t3[17] != 0) { affine <- 1; aff_exp <- 0; $if (ex == 1 && er == 1 && sign > 0) { aff_exp <- 1; } un_t4[17] <- un_t3[17]; un_t4[18] <- un_t3[18]; un_t4[19] <- un_t3[19]; un_t4[20] <- un_t3[20]; }
             un_t3[17] <- 0;
             st <- un_q_pow(un_t3[0:24], ex, er, un_t3[0:24]); $if (st != 0) { $ret st; }
             st <- un_q_mul(un_t2[0:24], un_t3[0:24], un_t2[0:24]); $if (st != 0) { $ret st; }
@@ -139,7 +140,7 @@ $fn:"un_parse_unit_expr"(&[uint8] s, uint64 a, uint64 n, &[int64] rec) -> int64 
     }
     un_q_copy(un_t1[0:24], rec);
     $if (affine == 1) {
-        $if (factors != 1 || aff_exp != 1001) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
+        $if (factors != 1 || aff_exp != 1) { $ret ERR_UNIT_NEEDS_EXPLICIT_CONVERSION; }
         rec[17] <- un_t4[17]; rec[18] <- un_t4[18]; rec[19] <- un_t4[19]; rec[20] <- un_t4[20];
     }
     $ret UN_OK;

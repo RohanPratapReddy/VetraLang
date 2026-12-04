@@ -90,10 +90,12 @@ $fn: express_queue_submitted(&mut ExpressQueue q) -> uint64 {
 }
 # whether the completion at the head of the ring is new: its phase is the one expected
 $fn: express_queue_fresh(&ExpressQueue q, &ExpressCompletion c) -> bool { $ret c.phase == q.phase; }
-# takes a fresh completion and answers the value for the head doorbell; q.entries for a completion that names a place outside the ring,
-# which changes nothing
+# takes a fresh completion and answers the value for the head doorbell; q.entries for a completion that names a place outside the ring or
+# a head that does not lie between the one seen before and the tail (the device claims to have read what was never given to it, or takes
+# back what it had read), which changes nothing
 $fn: express_queue_taken(&mut ExpressQueue q, &ExpressCompletion c) -> uint64 {
     $if (c.submission_head >= q.entries) { $ret q.entries; }
+    $if ((c.submission_head + q.entries - q.head_seen) % q.entries > (q.tail + q.entries - q.head_seen) % q.entries) { $ret q.entries; }
     q.head_seen <- c.submission_head;
     q.completion <- q.completion + 1;
     $if (q.completion == q.entries) {

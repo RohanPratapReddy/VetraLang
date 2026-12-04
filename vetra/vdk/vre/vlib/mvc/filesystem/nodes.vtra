@@ -74,12 +74,22 @@ $fn: node_made_group(&NodeInfo directory, &Credentials who) -> uint32 {
     $if ((directory.mode & NODE_SET_GROUP) != 0) { $ret directory.group; }
     $ret who.group;
 }
-$fn: node_made_mode(&NodeInfo directory, uint32 mode) -> uint32 {
-    $if ((directory.mode & NODE_SET_GROUP) != 0 && (mode & NODE_TYPE) == NODE_DIRECTORY) { $ret mode | NODE_SET_GROUP; }
-    $ret mode;
+# a file that who makes in such a directory and may run by its group keeps NODE_SET_GROUP only when that group is who's own (or who is
+# user 0): otherwise anybody who may write there could make a program that runs with the directory's group
+$fn: node_made_mode(&NodeInfo directory, &Credentials who, uint32 mode) -> uint32 {
+    $if ((directory.mode & NODE_SET_GROUP) == 0) { $ret mode; }
+    $if ((mode & NODE_TYPE) == NODE_DIRECTORY) { $ret mode | NODE_SET_GROUP; }
+    $if ((mode & 8) == 0 || who.user == 0 || who.group == directory.group) { $ret mode; }
+    $ret mode & ~NODE_SET_GROUP;
 }
-# whether who may change the node to these permissions, owner and group: the owner may change permissions and give the node to its own
-# group, user 0 anything
+# the permissions to store when who gives a node whose group is group the permissions of mode: NODE_SET_GROUP only for who's own group (or
+# user 0). To be asked together with node_may_change
+$fn: node_changed_mode(&Credentials who, uint32 group, uint32 mode) -> uint32 {
+    $if (who.user == 0 || who.group == group) { $ret mode; }
+    $ret mode & ~NODE_SET_GROUP;
+}
+# whether who may change the node to these permissions, owner and group: the owner may change permissions (as node_changed_mode leaves
+# them) and give the node to its own group, user 0 anything
 $fn: node_may_change(&NodeInfo n, &Credentials who, uint32 owner, uint32 group) -> bool {
     $if (who.user == 0) { $ret true; }
     $ret who.user == n.owner && owner == n.owner && (group == n.group || group == who.group);

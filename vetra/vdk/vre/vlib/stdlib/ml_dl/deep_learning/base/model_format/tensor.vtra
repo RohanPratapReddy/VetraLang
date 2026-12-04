@@ -80,7 +80,8 @@ $fn:"mdl_load"(&[uint8] b, uint64 dtype, &[float64] out) -> int64 {
     $var: int64 st <- mdl_header_read(b, &h);
     $var: uint64 n <- 0;
     $if (st != 0) { $ret st; }
-    $if (h.meta_len < 8 || b.len() < h.meta_off + 8 || b.len() < h.pay_off + h.pay_len) { $ret ERR_MDL_TRUNCATED; }
+    # offsets and lengths come from the file: no sum of them is formed before they are known to lie inside it (the header read saw 64 bytes)
+    $if (h.meta_len < 8 || h.meta_off > b.len() - 8 || h.pay_len > b.len() || h.pay_off > b.len() - h.pay_len) { $ret ERR_MDL_TRUNCATED; }
     n <- mdl_get(b, h.meta_off + 4, 4);
     $if (out.len() < n || mdl_payload_size(dtype, n) != h.pay_len) { $ret ERR_MDL_BAD_DTYPE; }
     $if (mdl_get(b, h.meta_off, 4) != mdl_crc32c(b[h.pay_off:h.pay_off + h.pay_len])) { $ret ERR_MDL_PAYLOAD_CRC; }
