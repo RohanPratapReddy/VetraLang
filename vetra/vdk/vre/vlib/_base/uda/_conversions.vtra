@@ -106,7 +106,8 @@ $impl: SiPrefix {
     # Sign-extend low 5 bits (raw & 0x1F) into signed int8 [-16, 15] and decode
     $fn: "from_bits5"(raw: uint8) -> SiPrefix {
         $var: uint8 b <- raw & 0x1F;
-        $var: int8 s <- (b & 0x10) != 0 ? ((b | 0xE0) as int8) : (b as int8);
+        $var: int8 s <- b as int8;
+        $if ((b & 0x10) != 0) { s <- (b | 0xE0) as int8; }
         $match: s {
             -16 => { $ret SiPrefix::PICOQUECTO; },
             -15 => { $ret SiPrefix::NANOQUECTO; },
@@ -319,7 +320,7 @@ $impl: SiPrefix {
 
     # Convert `value` from `$cslf` prefix to `target` prefix in one exponent step
     $mtd: convert_to(value: float64, target: SiPrefix, use_base2: bool = false) -> float64 {
-        $ret si_convert(value, $cslf, target, use_base2);
+        $ret si_convert(value, *$cslf, target, use_base2);
     }
 }
 
@@ -327,7 +328,8 @@ $impl: SiPrefix {
 $fn: pow_f64(base: float64, exp: int16) -> float64 {
     $if (exp == 0) { $ret 1.0; }
     $var: bool neg <- exp < 0;
-    $var: int32 e <- neg ? (-(exp as int32)) : (exp as int32);
+    $var: int32 e <- exp as int32;
+    $if (neg) { e <- 0 - e; }
     $var: float64 acc <- 1.0;
     $var: float64 cur <- base;
     $while (e > 0) {
@@ -335,7 +337,8 @@ $fn: pow_f64(base: float64, exp: int16) -> float64 {
         e <- e >&s 1;
         $if (e > 0) { cur <- cur * cur; }
     }
-    $ret neg ? (1.0 / acc) : acc;
+    $if (neg) { $ret 1.0 / acc; }
+    $ret acc;
 }
 
 # Compute exact/IEEE float64 power of 10 (`10^exp`)
@@ -459,7 +462,7 @@ $impl: IecBinaryPrefix {
 
     # Convert `value` from `$cslf` binary prefix to `target` in one exponent delta
     $mtd: convert_to(value: float64, target: IecBinaryPrefix) -> float64 {
-        $ret iec_convert(value, $cslf, target);
+        $ret iec_convert(value, *$cslf, target);
     }
 }
 
