@@ -162,7 +162,7 @@ $fn:"AsyncIoRing_submit_close"(&AsyncIoRing r, int64 fd, uint64 user_data) -> in
 # a relative timeout: spec holds seconds and nanoseconds (two 8 byte words) and must stay valid until the completion
 $fn:"AsyncIoRing_submit_timeout"(&AsyncIoRing r, &[uint8] spec, uint64 nanos, uint64 user_data) -> int64 {
     $if (spec.len < 16) { $ret IO_E_INVAL; }
-    io_store_u64(spec, 0, nanos / 1000000000);
+    io_store_u64(spec, 0, nanos // 1000000000);
     io_store_u64(spec, 8, nanos % 1000000000);
     $ret AsyncIoRing_submit_op(r, RING_OP_TIMEOUT, 0 - 1, spec.ptr as uint64, 1, 0, 0, user_data);
 }
