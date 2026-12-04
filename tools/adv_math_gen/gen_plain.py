@@ -7,8 +7,8 @@ generated ex.vtra, so both forms compute with the same code.
 Per package and sheet (r: rules, x: expressions; rows count from 1; part 0: input, 1: result):
   <slug>_peval_<sheet>(row, part, x, p, fs, out) -> int32   one of the MPK_ answers; out is written for MPK_VALUE only
   <slug>_ptext_<sheet>(row, part, data, length) -> bool     the written expression of a cell that is not evaluated
-  <slug>_playout_<sheet>(row, data, length) -> bool         "variable;parameters;callables", the order of p and fs
-Both parts of a row use one layout. A cell that calls a function with no implementation is not evaluated.
+Both parts of a row take p and fs in the order the row tables of lookups/math list for it ("pn": variable;parameters;
+callables). A cell that calls a function with no implementation is not evaluated.
 """
 
 import os
@@ -67,58 +67,14 @@ def support_text():
     ])
 
 
-def lower_row(cells, registry):
-    """Lower both cells of a row against one layout. Returns (variable, parameters, callables, bodies)."""
-    lowered = []
-    for text in cells:
-        result = g.lower_ast(text, registry)
-        if result and FUNCTION_WORDS.intersection(result[1]):
-            result = None
-        lowered.append(result)
-    named = []
-    for result in lowered:
-        if result:
-            body, params, _, variable = result
-            used = list(params)
-            if re.search(r"(?<![\w.])x(?!\w)", body):
-                used.append(variable)
-            named.extend(used)
-    variable = next((v for v in g.PRIMARY_VARS if v in named), "x")
-    params, calls, bodies = [], [], []
-    for result in lowered:
-        if not result:
-            bodies.append(None)
-            continue
-        body, local_params, local_calls, local_variable = result
-
-        def param(name):
-            if name == variable:
-                return "x"
-            if name not in params:
-                params.append(name)
-            return f"p.at[{params.index(name)}]"
-
-        def call(match):
-            name = local_calls[int(match.group(1))]
-            if name not in calls:
-                calls.append(name)
-            return f"fs.at[{calls.index(name)}]"
-
-        for name in local_params:
-            param(name)
-        for name in local_calls:
-            if name not in calls:
-                calls.append(name)
-
-        def token(match):
-            if match.group(1) is not None:
-                return param(local_params[int(match.group(1))])
-            return param(local_variable)
-
-        body = re.sub(r"\bp\[(\d+)\]|(?<![\w.])x(?!\w)", token, body)
-        body = re.sub(r"\bfs\[(\d+)\]", call, body)
-        bodies.append(body)
+def lower_row(cells):
+    """The bodies of both cells over the layout the row tables list; None for a cell that is not evaluated."""
+    lowered = [g.lower_ast(text, set()) for text in cells]
+    variable, params, calls, bodies = g.unify_row(lowered)
     assert len(params) <= ARG_CAP and len(calls) <= CALL_CAP, "row exceeds the argument capacity"
+    for part, result in enumerate(lowered):
+        if result and FUNCTION_WORDS.intersection(result[1]):
+            bodies[part] = None
     return variable, params, calls, bodies
 
 
@@ -134,6 +90,7 @@ def implemented(body):
         return match.group(0)
 
     body = re.sub(r"\bgs_(\w+)_(\d+)\(", helper, body)
+    body = re.sub(r"\b(p|fs)\[", r"\1.at[", body)
     return None if missing else rename(body)
 
 
@@ -184,10 +141,9 @@ def package_text(rel_dir, xlsx_path):
     counts = {"value": 0, "text": 0, "missing": 0}
     kernels = {}
     for sheet, rows in (("r", rules), ("x", expressions)):
-        evaluate, texts, layouts = {}, {}, {}
+        evaluate, texts = {}, {}
         for row, (_, _, given, result) in enumerate(rows, 1):
-            variable, params, calls, bodies = lower_row((given, result), set())
-            layouts[row] = literal(f"{variable};{','.join(params)};{','.join(calls)}")
+            bodies = lower_row((given, result))[3]
             statements, written = [], []
             for part, (cell, body) in enumerate(zip((given, result), bodies)):
                 code = implemented(body) if body is not None else None
@@ -219,8 +175,6 @@ def package_text(rel_dir, xlsx_path):
                  "row, part, x, p, fs, out", evaluate, "MPK_NO_ROW")
         dispatch(out, f"{slug}_ptext_{sheet}", "row: uint64, part: uint64, data: &mut ptr, length: &mut uint64", "bool",
                  "row, part, data, length", texts, "false")
-        dispatch(out, f"{slug}_playout_{sheet}", "row: uint64, data: &mut ptr, length: &mut uint64", "bool",
-                 "row, data, length", layouts, "false")
     out.append("")
     return "\n".join(out), counts
 

@@ -568,6 +568,52 @@ def lower_ast(text, bd_registry):
     return (body, p_names, f_names, prim_var)
 
 
+def unify_row(lowered):
+    """Number the arguments of both cells of a row against one layout.
+
+    lower_ast numbers p and fs over its own cell and picks its own variable, while the row tables list one layout per
+    row. lowered holds a lower_ast result or None for each cell. Returns (variable, parameters, callables, bodies);
+    the variable is the first of PRIMARY_VARS either cell uses, and a variable of one cell that is not the row's
+    becomes a parameter of it.
+    """
+    used = []
+    for result in lowered:
+        if result:
+            body, params, _, variable = result
+            used.extend(params)
+            if re.search(r"(?<![\w.])x(?!\w)", body):
+                used.append(variable)
+    variable = next((v for v in PRIMARY_VARS if v in used), "x")
+    params, calls, bodies = [], [], []
+    for result in lowered:
+        if not result:
+            bodies.append(None)
+            continue
+        body, local_params, local_calls, local_variable = result
+
+        def param(name):
+            if name == variable:
+                return "x"
+            if name not in params:
+                params.append(name)
+            return f"p[{params.index(name)}]"
+
+        def argument(match):
+            if match.group(1) is not None:
+                return param(local_params[int(match.group(1))])
+            return param(local_variable)
+
+        for name in local_params:
+            param(name)
+        for name in local_calls:
+            if name not in calls:
+                calls.append(name)
+        body = re.sub(r"\bp\[(\d+)\]|(?<![\w.])x(?!\w)", argument, body)
+        body = re.sub(r"\bfs\[(\d+)\]", lambda m: f"fs[{calls.index(local_calls[int(m.group(1))])}]", body)
+        bodies.append(body)
+    return variable, params, calls, bodies
+
+
 def make_pkg_names(slug):
     pascal = "".join(w.capitalize() for w in re.split(r"[^a-zA-Z0-9]+", slug) if w)
     return slug, pascal, slug.upper()
@@ -627,33 +673,14 @@ def generate_package(rel_dir, xlsx_path):
             res_f = lower_ast(inp, bd_registry)
             res_d = lower_ast(out, bd_registry)
 
-            p_names = []
-            f_names = []
-            prim_var = "x"
-            if res_f:
-                prim_var = res_f[3]
-                for x in res_f[1]:
-                    if x not in p_names:
-                        p_names.append(x)
-                for x in res_f[2]:
-                    if x not in f_names:
-                        f_names.append(x)
-            if res_d:
-                if not res_f:
-                    prim_var = res_d[3]
-                for x in res_d[1]:
-                    if x not in p_names:
-                        p_names.append(x)
-                for x in res_d[2]:
-                    if x not in f_names:
-                        f_names.append(x)
+            prim_var, p_names, f_names, bodies = unify_row((res_f, res_d))
             pn_id = intern_pn(f"{prim_var};{','.join(p_names)};{','.join(f_names)}")
             row_pn.append(pn_id)
 
             kk = 0
             if res_f:
                 num_f_cnt += 1
-                body = res_f[0]
+                body = bodies[0]
                 if body not in fn_dedup:
                     fn_dedup[body] = len(fn_defs)
                     fn_defs.append((f"{prefix}_{idx_1}_f", body))
@@ -668,7 +695,7 @@ def generate_package(rel_dir, xlsx_path):
 
             if res_d:
                 num_d_cnt += 1
-                body = res_d[0]
+                body = bodies[1]
                 if body not in fn_dedup:
                     fn_dedup[body] = len(fn_defs)
                     fn_defs.append((f"{prefix}_{idx_1}_d", body))

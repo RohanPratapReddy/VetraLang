@@ -271,8 +271,7 @@ Written beside the old code, built by `mvc` and `compl`, which keeps the old eng
   typed pointers.
 * Found on the way: `mvc` has `as` and not `$as`; neither compiler passes a bit pattern of a float in a shared form (the memo signature
   of `core/types` needs one).
-* **Not covered: evaluating catalog rows.** The row kernels of `vlib/_base/math` take `$list` parameters and the text carriers hold
-  `str`. No engine can solve a request under `mvc` until the list free form (below) is in `vlib` and the engines call it.
+* Evaluating catalog rows was not covered by this measurement; the list free row kernels and engine shells below do it.
 * Estimate for the whole set (28,088 lines of math engines; guesses from this pass, in passes of this size): rest of `core` and
   `router`, about 2,000 lines, 2 to 3 passes (complex-valued callbacks change signature; matrices and polynomials need capacities);
   the 61 `engine` and `shadow` shells, one change of `gen_engines.py`, 1 pass once rows can be evaluated; row kernels and text
@@ -282,25 +281,33 @@ Written beside the old code, built by `mvc` and `compl`, which keeps the old eng
 * Generator: yes for the shells and the row kernels, which are repeated text; first settle the row signature and the capacities. Emit
   beside the old form until the importers have moved, then remove the old form. `core` and `grad` are rewritten by hand.
 
-**Row kernels in the list free form (2026-12-04, later; owner decision that the generator may emit them).** The generator change is
-made, its output is **not** in the tree: the structures pass owned `vlib/_base/math`.
+**Row kernels and engine shells in the list free form (2026-12-04, later; owner decisions).** In the tree, beside the old form.
 
-* `python3 -B tools/adv_math_gen/gen_adv_math.py --plain-root DIR` writes `DIR/plain/support.vtra` and one `plain_<slug>.vtra` per
-  package (`tools/adv_math_gen/gen_plain.py`) and nothing else. With `DIR` = `vetra/vdk/vre/vlib/_base/math` they are new files beside
-  the old ones; about 24 MB for the 60 packages (the folder holds 62 MB).
+* `python3 -B tools/adv_math_gen/gen_adv_math.py --plain-root vetra/vdk/vre/vlib/_base/math` writes `plain/support.vtra` and one
+  `plain_<slug>.vtra` per package (`gen_plain.py`) and nothing else: 61 new files, 19.7 MB (about 3 MB compressed; the folder held
+  62 MB). Each is imported by its engine; the cell texts repeat those of the old `rd1` and `xd1` files until the old form goes.
 * Interface: `<slug>_peval_r` and `_x` (row, part, variable, `&MpkArgs` of 32 values, `&MpkCalls` of 8 functions, `&mut` result) answer
-  value, text, not implemented, too few arguments or no row; `_ptext_` gives a written cell, `_playout_` gives
-  `variable;parameters;callables`.
-* Checked from a scratch folder: all 60 packages build with `mvc --float=scalar` (1 to 15 s, at most 330 MB each); under `compl` the
-  12,461 evaluated cells equal the old kernels bit for bit with each argument matched by name, and the other 82,301 cells answer text or
-  not implemented with the text length expected; a checksum over the rule rows of four packages is the same under both compilers.
-  No program evaluates all rows under `mvc`, and no engine calls these files yet.
-* Cells calling a function with no implementation answer "not implemented" (the old form computes with not-a-number). Cells where a
-  function name (`sin`, `ln`, `exp` and the like) was read as a parameter answer text.
-* **Fault in the old form:** `rows` list one parameter order for both cells of a row, but each old kernel numbers `p` and `fs` over its own
-  cell and takes its own variable. In 155 rows the result cell's numbers differ from the listed order, and in 255 rows the two cells take
-  different variables, so a caller following the list gets a wrong value (`calculus/differential-equations/ode` rule 211). The new
-  form uses one layout per row; the old form is unchanged.
+  value, text, not implemented, too few arguments or no row; `_ptext_` gives a written cell. `p` and `fs` are in the order the row
+  tables of `lookups/math` list (`pn`).
+* Engine shells: `gen_engines.py` writes `plain.vtra` in each of the 60 generated engines (searches, shadow tree, row evaluation,
+  `<slug>_plain_solve`; shared types in `math/plain/plan.vtra`). Not carried over: the memo, the numeric route after a table miss
+  (`integral`, `limits`, `series`, the two inverse transforms) and the per domain method wrappers (call the kernels). The derivative
+  catalog engine has none.
+* Checked: all 60 packages and all 60 shells build with `mvc --float=scalar` (shells 1 to 15 s, at most 345 MB). Under `compl` the
+  12,461 evaluated cells equal the old kernels bit for bit with arguments matched by name, and every rule and expression row of all 60
+  old engines gives the same status, stamp, value and text as its shell, except 3 rows where a function name was read as a parameter
+  (the shell answers the text) and 562 rows calling a function with no implementation (undetermined). A checksum over the rule rows of
+  four packages was the same under both compilers; no program evaluates all rows under `mvc`.
+* **Argument order fault of the old generated kernels, fixed by regeneration.** The row tables list one parameter order for both cells of
+  a row, but each kernel numbered `p` and `fs` over its own cell and took its own variable. 292 rows had a result cell a caller following
+  the list would compute wrongly (`calculus/differential-equations/ode` rule 211). `gen_adv_math.py` now numbers both cells against one
+  layout (`unify_row`). Before regenerating, the three generators reproduced every committed file under `_base/math` (without
+  `calculus/grad`, which they do not write), `lookups` and `engines/math` exactly, after one repair in `gen_lookups.py`: it recognised
+  unimplemented helpers by an attribute that `3fb7b17a8` removed, so a rerun would have marked them implemented. After regenerating, the
+  16,230 numeric cells equal the lowering of their cell by argument name (text and under `compl`), text cells are unchanged, and only
+  the `pn`, `rfi`, `rdi`, `xfi`, `xdi` and `xpn` tables differ. The rows are listed in `tools/adv_math_gen/relayout_rows.csv`; in 189
+  the listed layout itself changed. Signatures are unchanged and the engines pass `p` and `fs` through, so no caller needed a change; a
+  caller that had adapted to the old numbering of a listed row has to follow `pn`.
 * Linear kernels (`plain/linear.vtra`, from `core/numeric_algebra`): Aberth roots, dense solve, conjugate gradient, Jacobi eigenvalues,
   series acceleration; matrices to side 64. Bit for bit under `compl` (`plain_linear_matches_core.vtra`), known answers under `mvc`
   (`mvc/plain_linear.vtra`).

@@ -1,0 +1,113 @@
+$lang: 6;
+# What the catalog engines written for mvc and compl answer with, and their shadow tree. The numbers of the enums are
+# those of PlanStatus and VerifyStamp in core/types.
+$import: ./text;
+
+$enum: PlainPlanStatus : uint8 {
+    SolvedClosedForm <- 0,
+    SymbolicOnly <- 4,
+    Unsupported <- 5,
+    Undetermined <- 7
+}
+
+$enum: PlainStamp : uint8 {
+    Unverified <- 0,
+    CatalogUnchecked <- 6
+}
+
+$struct: PlainPlan {
+    PlainPlanStatus status;
+    PlainStamp stamp;
+    uint32 row_id;
+    bool is_expr_sheet;
+    bool is_numeric;
+    float64 value;
+    ptr text;
+    uint64 text_length;
+}
+
+$fn: plain_plan_clear(plan: &mut PlainPlan) -> void {
+    plan.status <- PlainPlanStatus::Unsupported;
+    plan.stamp <- PlainStamp::Unverified;
+    plan.row_id <- 0;
+    plan.is_expr_sheet <- false;
+    plan.is_numeric <- false;
+    plan.value <- 0.0;
+    plan.text <- "";
+    plan.text_length <- 0;
+}
+
+# a computed cell: finite values answer, anything else is undetermined
+$fn: plain_plan_value(plan: &mut PlainPlan, value: float64) -> void {
+    plan.value <- value;
+    $if (value - value == 0.0) {
+        plan.is_numeric <- true;
+        plan.status <- PlainPlanStatus::SolvedClosedForm;
+        plan.stamp <- PlainStamp::CatalogUnchecked;
+    } $else {
+        plan.status <- PlainPlanStatus::Undetermined;
+    }
+}
+
+$fn: plain_byte(data: ptr, at: uint64) -> uint8 {
+    $var: uint8 b <- 0;
+    $unsafe { b <- load_u8(data + (at as int64)); }
+    $ret b;
+}
+
+$fn: plain_bytes_at(data: ptr, at: uint64, expected: ptr, count: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (plain_byte(data, at + i) != plain_byte(expected, i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# a cell that names a derivative without giving it, d/dx[name(x)]
+$fn: plain_is_placeholder(data: ptr, length: uint64) -> bool {
+    $if (length < 9) { $ret false; }
+    $ret plain_bytes_at(data, 0, "d/dx[", 5) && plain_bytes_at(data, length - 4, "(x)]", 4);
+}
+
+# a written cell: kept as the symbolic answer unless it only restates the question
+$fn: plain_plan_text(plan: &mut PlainPlan, data: ptr, length: uint64) -> void {
+    $if (plain_is_placeholder(data, length)) { $ret; }
+    plan.text <- data;
+    plan.text_length <- length;
+    plan.status <- PlainPlanStatus::SymbolicOnly;
+    plan.stamp <- PlainStamp::CatalogUnchecked;
+}
+
+$const: uint64 PLAIN_TREE_NODES <- 256;
+
+$struct: PlainNode {
+    uint32 ast_id;
+    uint32 parent_id;
+    uint64 head_hash;
+    uint32 matched_row;
+    bool is_expr_sheet;
+}
+
+$struct: PlainTree {
+    Arr[PlainNode:PLAIN_TREE_NODES] nodes;
+    uint64 len;
+}
+
+$fn: plain_tree_clear(tree: &mut PlainTree) -> void {
+    tree.len <- 0;
+}
+
+# encoded is the catalog row of the expression with the top bit for the expression sheet, 0 for none. The index of the
+# new node, or -1 when the tree is full.
+$fn: plain_tree_push(tree: &mut PlainTree, ast_id: uint32, parent_id: uint32, head_hash: uint64, encoded: uint32) -> int64 {
+    $if (tree.len >= PLAIN_TREE_NODES) { $ret -1; }
+    $var: uint64 at <- tree.len;
+    tree.nodes[at].ast_id <- ast_id;
+    tree.nodes[at].parent_id <- parent_id;
+    tree.nodes[at].head_hash <- head_hash;
+    tree.nodes[at].matched_row <- encoded & 2147483647;
+    tree.nodes[at].is_expr_sheet <- (encoded & 2147483648) != 0;
+    tree.len <- at + 1;
+    $ret at as int64;
+}

@@ -84,7 +84,8 @@ def read_constants(look_dir, upper):
 def parse_bd_symbols(bd_path):
     """Return set of canon names implemented (non-extern) vs extern in bd.vtra."""
     txt = open(bd_path).read()
-    externs = set(re.findall(r'@link_name\("gs_([a-z0-9_]+)_\d+"\)', txt))
+    # a helper nothing implements answers not-a-number and nothing else
+    externs = set(re.findall(r'\$fn:\s*gs_([a-z0-9_]+)_\d+\([^)]*\)\s*->\s*float64\s*\{\s*\$ret 0\.0 / 0\.0;\s*\}', txt))
     all_gs = set(re.findall(r'\$fn:\s*gs_([a-z0-9_]+)_\d+\(', txt))
     impl = all_gs - externs
     return impl, externs
