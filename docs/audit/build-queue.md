@@ -19,10 +19,10 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (twelfth pass 452fa84f5: VF-56 high and VF-57 to VF-59 sent to the compiler) |
-| 4 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (VF-55 fixed 04f619115, catalog expression search a77558d58); `gst` and `ag` only partly exercised |
-| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (fork flush 6bae297c5, property list writer a25ffe356); serve loop reaper collects children it did not create |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eleventh pass d8c4bb563, `check --fix`); feature switch options after the compiler defines them; `vcmd` unit tests wait for the owner |
+| 3 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (eleventh pass d8c4bb563, `check --fix`); feature switch options after the compiler defines them; `vcmd` unit tests wait for the owner; next free slot: the compiler switches landed (42688efce) |
+| 4 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (twelfth pass 452fa84f5: VF-56 high and VF-57 to VF-59 sent to the compiler) |
+| 5 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (VF-55 fixed 04f619115, catalog expression search a77558d58); `gst` and `ag` only partly exercised |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (fork flush 6bae297c5, property list writer a25ffe356); serve loop reaper collects children it did not create |
 | 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
 | 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (d1258fbde); installer cannot create `PATH` links, package forms, add-on signatures, registry index fetch, Debian naming question |
 | 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (recheck done, gradient infinity cells e2f3a0cab); most `docs/std/math` pages unbuilt; self test case 10 |
