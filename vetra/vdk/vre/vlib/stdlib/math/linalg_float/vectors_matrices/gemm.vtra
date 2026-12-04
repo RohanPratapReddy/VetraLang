@@ -9,8 +9,8 @@ $fn:"vmat_execute_tiled_gemm_pipeline"(&[float64] a, int64 ar, int64 ac, &[float
     $var: int64 i0 <- 0; $var: int64 j0 <- 0; $var: int64 k0 <- 0; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0;
     $var: int64 ie <- 0; $var: int64 je <- 0; $var: int64 ke <- 0; $var: float64 s <- 0.0; $var: int64 bs <- 32;
     $if (ar < 0 || ac < 0 || br < 0 || bc < 0 || ac != br) { $ret ADV_E_SHAPE; }
-    $if (a.len() < ar * ac || b.len() < br * bc || c.len() < ar * bc) { $ret ADV_E_LENGTH; }
-    i <- 0; $while (i < ar * bc) { c[i] <- 0.0; i <- i + 1; }
+    $if ((a.len() as int64) < ar * ac || (b.len() as int64) < br * bc || (c.len() as int64) < ar * bc) { $ret ADV_E_LENGTH; }
+    i <- 0; $while (i < ar * bc) { c[i as uint64] <- 0.0; i <- i + 1; }
     i0 <- 0;
     $while (i0 < ar) {
         ie <- i0 + bs; $if (ie > ar) { ie <- ar; }
@@ -24,9 +24,9 @@ $fn:"vmat_execute_tiled_gemm_pipeline"(&[float64] a, int64 ar, int64 ac, &[float
                 $while (i < ie) {
                     j <- j0;
                     $while (j < je) {
-                        s <- c[i * bc + j]; k <- k0;
-                        $while (k < ke) { s <- s + a[i * ac + k] * b[k * bc + j]; k <- k + 1; }
-                        c[i * bc + j] <- s;
+                        s <- c[(i * bc + j) as uint64]; k <- k0;
+                        $while (k < ke) { s <- s + a[(i * ac + k) as uint64] * b[(k * bc + j) as uint64]; k <- k + 1; }
+                        c[(i * bc + j) as uint64] <- s;
                         j <- j + 1;
                     }
                     i <- i + 1;

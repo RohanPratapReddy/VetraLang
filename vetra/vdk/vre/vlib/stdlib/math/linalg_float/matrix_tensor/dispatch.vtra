@@ -11,21 +11,21 @@ $const: int64 MTEN_E_NONFINITE <- 12362;
 $fn:"mten_dispatch_mixed_precision_gemm"(&[float64] a, int64 ar, int64 ac, &[float64] b, int64 br, int64 bc, &[float64] c) -> int64 {
     $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: float64 s <- 0.0; $var: float64 comp <- 0.0; $var: float64 t <- 0.0; $var: float64 x <- 0.0;
     $if (ar < 0 || ac < 0 || br < 0 || bc < 0 || ac != br) { $ret MTEN_E_SHAPE; }
-    $if (a.len() < ar * ac || b.len() < br * bc || c.len() < ar * bc) { $ret ADV_E_LENGTH; }
-    i <- 0; $while (i < ar * ac) { $if (a[i] - a[i] != 0.0) { $ret MTEN_E_NONFINITE; } i <- i + 1; }
-    i <- 0; $while (i < br * bc) { $if (b[i] - b[i] != 0.0) { $ret MTEN_E_NONFINITE; } i <- i + 1; }
+    $if ((a.len() as int64) < ar * ac || (b.len() as int64) < br * bc || (c.len() as int64) < ar * bc) { $ret ADV_E_LENGTH; }
+    i <- 0; $while (i < ar * ac) { $if (a[i as uint64] - a[i as uint64] != 0.0) { $ret MTEN_E_NONFINITE; } i <- i + 1; }
+    i <- 0; $while (i < br * bc) { $if (b[i as uint64] - b[i as uint64] != 0.0) { $ret MTEN_E_NONFINITE; } i <- i + 1; }
     i <- 0;
     $while (i < ar) {
         j <- 0;
         $while (j < bc) {
             s <- 0.0; comp <- 0.0; k <- 0;
             $while (k < ac) {
-                x <- a[i * ac + k] * b[k * bc + j];
+                x <- a[(i * ac + k) as uint64] * b[(k * bc + j) as uint64];
                 t <- s + x;
                 $if (fabs(s) >= fabs(x)) { comp <- comp + ((s - t) + x); } $else { comp <- comp + ((x - t) + s); }
                 s <- t; k <- k + 1;
             }
-            c[i * bc + j] <- s + comp;
+            c[(i * bc + j) as uint64] <- s + comp;
             j <- j + 1;
         }
         i <- i + 1;

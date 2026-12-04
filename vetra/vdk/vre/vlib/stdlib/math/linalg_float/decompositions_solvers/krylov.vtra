@@ -15,36 +15,38 @@ $fn:"ldec_krylov_work_len"(int64 n) -> int64 {
 }
 $fn:"ldec_krylov_norm"(&[float64] v, int64 n) -> float64 {
     $var: float64 s <- 0.0; $var: int64 i <- 0;
-    $while (i < n) { s <- s + v[i] * v[i]; i <- i + 1; }
+    $while (i < n) { s <- s + v[i as uint64] * v[i as uint64]; i <- i + 1; }
     $ret sqrt(s);
 }
 # w = minv * (a v)
 $fn:"ldec_krylov_apply"(&[float64] a, &[float64] minv, &[float64] v, &[float64] w, int64 n) {
     $var: int64 i <- 0; $var: int64 j <- 0; $var: float64 s <- 0.0;
-    $while (i < n) { s <- 0.0; j <- 0; $while (j < n) { s <- s + a[i * n + j] * v[j]; j <- j + 1; } w[i] <- minv[i] * s; i <- i + 1; }
+    $while (i < n) { s <- 0.0; j <- 0; $while (j < n) { s <- s + a[(i * n + j) as uint64] * v[j as uint64]; j <- j + 1; } w[i as uint64] <- minv[i as uint64] * s; i <- i + 1; }
 }
 $fn:"ldec_solve_preconditioned_krylov_pipeline"(int64 n, &[float64] a, &[float64] b, &[float64] x, &[float64] work, &int64 iters) -> int64 {
     $var: int64 m <- n; $var: int64 i <- 0; $var: int64 j <- 0; $var: int64 k <- 0; $var: int64 restart <- 0; $var: int64 total <- 0; $var: int64 pass <- 0;
     $var: float64 s <- 0.0; $var: float64 beta <- 0.0; $var: float64 tol <- 0.0; $var: float64 hh <- 0.0; $var: float64 t <- 0.0; $var: float64 den <- 0.0;
     $var: bool done <- false; $var: int64 used <- 0;
     $if (m > 30) { m <- 30; }
-    $if (n < 1 || a.len() < n * n || b.len() < n || x.len() < n || work.len() < ldec_krylov_work_len(n)) { $ret ADV_E_LENGTH; }
-    $var: int64 o <- 0;
-    $var: &[float64] vv <- work[0:(m + 1) * n]; o <- (m + 1) * n;
-    $var: &[float64] h <- work[o:o + (m + 1) * m]; o <- o + (m + 1) * m;
-    $var: &[float64] cs <- work[o:o + m + 1]; o <- o + m + 1;
-    $var: &[float64] sn <- work[o:o + m + 1]; o <- o + m + 1;
-    $var: &[float64] g <- work[o:o + m + 1]; o <- o + m + 1;
-    $var: &[float64] y <- work[o:o + m + 1]; o <- o + m + 1;
-    $var: &[float64] w <- work[o:o + n]; o <- o + n;
-    $var: &[float64] minv <- work[o:o + n];
+    $if (n < 1 || (a.len() as int64) < n * n || (b.len() as int64) < n || (x.len() as int64) < n || (work.len() as int64) < ldec_krylov_work_len(n)) { $ret ADV_E_LENGTH; }
+    $var: uint64 un <- n as uint64; $var: uint64 um <- m as uint64;
+    $var: uint64 o <- 0;
+    $var: &[float64] vv <- work[0:(um + 1) * un]; o <- (um + 1) * un;
+    $var: &[float64] h <- work[o:o + (um + 1) * um]; o <- o + (um + 1) * um;
+    $var: &[float64] cs <- work[o:o + um + 1]; o <- o + um + 1;
+    $var: &[float64] sn <- work[o:o + um + 1]; o <- o + um + 1;
+    $var: &[float64] g <- work[o:o + um + 1]; o <- o + um + 1;
+    $var: &[float64] y <- work[o:o + um + 1]; o <- o + um + 1;
+    $var: &[float64] w <- work[o:o + un]; o <- o + un;
+    $var: &[float64] minv <- work[o:o + un];
     i <- 0;
     $while (i < n) {
-        $if (a[i * n + i] != 0.0 && a[i * n + i] - a[i * n + i] == 0.0) { minv[i] <- 1.0 / a[i * n + i]; } $else { minv[i] <- 1.0; }
-        x[i] <- 0.0; i <- i + 1;
+        $var: float64 d <- a[(i * n + i) as uint64];
+        $if (d != 0.0 && d - d == 0.0) { minv[i as uint64] <- 1.0 / d; } $else { minv[i as uint64] <- 1.0; }
+        x[i as uint64] <- 0.0; i <- i + 1;
     }
     $var: float64 bn <- 0.0; i <- 0;
-    $while (i < n) { $if (b[i] - b[i] != 0.0) { $ret ADV_E_SINGULAR; } t <- minv[i] * b[i]; bn <- bn + t * t; i <- i + 1; }
+    $while (i < n) { $if (b[i as uint64] - b[i as uint64] != 0.0) { $ret ADV_E_SINGULAR; } t <- minv[i as uint64] * b[i as uint64]; bn <- bn + t * t; i <- i + 1; }
     bn <- sqrt(bn);
     *iters <- 0;
     $if (bn == 0.0) { $ret ADV_OK; }
@@ -53,63 +55,66 @@ $fn:"ldec_solve_preconditioned_krylov_pipeline"(int64 n, &[float64] a, &[float64
         # r = minv (b - a x) into vv[0]
         i <- 0;
         $while (i < n) {
-            s <- 0.0; j <- 0; $while (j < n) { s <- s + a[i * n + j] * x[j]; j <- j + 1; }
-            vv[i] <- minv[i] * (b[i] - s); i <- i + 1;
+            s <- 0.0; j <- 0; $while (j < n) { s <- s + a[(i * n + j) as uint64] * x[j as uint64]; j <- j + 1; }
+            vv[i as uint64] <- minv[i as uint64] * (b[i as uint64] - s); i <- i + 1;
         }
-        beta <- ldec_krylov_norm(vv[0:n], n);
+        beta <- ldec_krylov_norm(vv[0:un], n);
         $if (beta - beta != 0.0) { $ret ADV_E_SINGULAR; }
         $if (beta <= tol) { $ret ADV_OK; }
-        i <- 0; $while (i < n) { vv[i] <- vv[i] / beta; i <- i + 1; }
-        i <- 0; $while (i <= m) { g[i] <- 0.0; i <- i + 1; }
+        i <- 0; $while (i < n) { vv[i as uint64] <- vv[i as uint64] / beta; i <- i + 1; }
+        i <- 0; $while (i <= m) { g[i as uint64] <- 0.0; i <- i + 1; }
         g[0] <- beta;
         done <- false; used <- 0; j <- 0;
         $while (j < m && !done) {
-            ldec_krylov_apply(a, minv, vv[j * n:(j + 1) * n], w, n);
-            i <- 0; $while (i <= j) { h[i * m + j] <- 0.0; i <- i + 1; }
+            $var: uint64 uj <- j as uint64;
+            ldec_krylov_apply(a, minv, vv[uj * un:(uj + 1) * un], w, n);
+            i <- 0; $while (i <= j) { h[(i * m + j) as uint64] <- 0.0; i <- i + 1; }
             pass <- 0;
             $while (pass < 2) {
                 i <- 0;
                 $while (i <= j) {
-                    s <- 0.0; k <- 0; $while (k < n) { s <- s + w[k] * vv[i * n + k]; k <- k + 1; }
-                    k <- 0; $while (k < n) { w[k] <- w[k] - s * vv[i * n + k]; k <- k + 1; }
-                    h[i * m + j] <- h[i * m + j] + s;
+                    s <- 0.0; k <- 0; $while (k < n) { s <- s + w[k as uint64] * vv[(i * n + k) as uint64]; k <- k + 1; }
+                    k <- 0; $while (k < n) { w[k as uint64] <- w[k as uint64] - s * vv[(i * n + k) as uint64]; k <- k + 1; }
+                    h[(i * m + j) as uint64] <- h[(i * m + j) as uint64] + s;
                     i <- i + 1;
                 }
                 pass <- pass + 1;
             }
             hh <- ldec_krylov_norm(w, n);
-            h[(j + 1) * m + j] <- hh;
+            h[((j + 1) * m + j) as uint64] <- hh;
             # rotations of the earlier columns
             i <- 0;
             $while (i < j) {
-                t <- cs[i] * h[i * m + j] + sn[i] * h[(i + 1) * m + j];
-                h[(i + 1) * m + j] <- 0.0 - sn[i] * h[i * m + j] + cs[i] * h[(i + 1) * m + j];
-                h[i * m + j] <- t;
+                $var: uint64 up <- (i * m + j) as uint64; $var: uint64 dn <- ((i + 1) * m + j) as uint64; $var: uint64 ui <- i as uint64;
+                t <- cs[ui] * h[up] + sn[ui] * h[dn];
+                h[dn] <- 0.0 - sn[ui] * h[up] + cs[ui] * h[dn];
+                h[up] <- t;
                 i <- i + 1;
             }
-            den <- sqrt(h[j * m + j] * h[j * m + j] + hh * hh);
+            $var: uint64 jj <- (j * m + j) as uint64;
+            den <- sqrt(h[jj] * h[jj] + hh * hh);
             $if (den <= 0.000000000000001 * beta) { $ret ADV_E_SINGULAR; }
-            cs[j] <- h[j * m + j] / den; sn[j] <- hh / den;
-            h[j * m + j] <- den; h[(j + 1) * m + j] <- 0.0;
-            g[j + 1] <- 0.0 - sn[j] * g[j]; g[j] <- cs[j] * g[j];
+            cs[uj] <- h[jj] / den; sn[uj] <- hh / den;
+            h[jj] <- den; h[((j + 1) * m + j) as uint64] <- 0.0;
+            g[uj + 1] <- 0.0 - sn[uj] * g[uj]; g[uj] <- cs[uj] * g[uj];
             used <- j + 1; total <- total + 1;
-            $if (fabs(g[j + 1]) <= tol || hh <= 0.0000000000000001 * beta) { done <- true; }
+            $if (fabs(g[uj + 1]) <= tol || hh <= 0.0000000000000001 * beta) { done <- true; }
             $else {
-                k <- 0; $while (k < n) { vv[(j + 1) * n + k] <- w[k] / hh; k <- k + 1; }
+                k <- 0; $while (k < n) { vv[((j + 1) * n + k) as uint64] <- w[k as uint64] / hh; k <- k + 1; }
             }
             j <- j + 1;
         }
         # back substitution on the used columns, x += V y
         i <- used - 1;
         $while (i >= 0) {
-            s <- g[i]; k <- i + 1;
-            $while (k < used) { s <- s - h[i * m + k] * y[k]; k <- k + 1; }
-            y[i] <- s / h[i * m + i];
+            s <- g[i as uint64]; k <- i + 1;
+            $while (k < used) { s <- s - h[(i * m + k) as uint64] * y[k as uint64]; k <- k + 1; }
+            y[i as uint64] <- s / h[(i * m + i) as uint64];
             i <- i - 1;
         }
         i <- 0;
         $while (i < used) {
-            k <- 0; $while (k < n) { x[k] <- x[k] + y[i] * vv[i * n + k]; k <- k + 1; }
+            k <- 0; $while (k < n) { x[k as uint64] <- x[k as uint64] + y[i as uint64] * vv[(i * n + k) as uint64]; k <- k + 1; }
             i <- i + 1;
         }
         *iters <- total;
