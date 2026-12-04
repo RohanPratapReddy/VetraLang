@@ -5,14 +5,18 @@ $lang: 6;
 #   vtest --compiler=<path> [--list] [--exact] [--skip=<text>] [--timeout=<seconds>] [--ignored|--include-ignored]
 #         [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [--message-format=human|json] [--tap] [--sarif]
 #         [--sarif-out=<path>] [--junit=<path>] [--shuffle] [--seed=<count>] [--test-threads=<count|auto>]
-#         [--scratch=<folder>] [--profile=dev|release] [-O0..-O3] [--doc] <file or folder>... [filter]  profile and level go to the compiler
+#         [--shared-folder] [--scratch=<folder>] [--profile=dev|release] [-O0..-O3] [--doc] <file or folder>... [filter]
+#         profile and level go to the compiler
+# Every test runs in a working folder of its own, new and empty, below the scratch folder, and removed after it. Its environment holds
+# VETRA_TEST_SOURCE_FOLDER (the folder of the source of the test), VETRA_TEST_START_FOLDER (the folder vtest was started in) and TMPDIR
+# (the working folder). --shared-folder runs the tests in the folder vtest was started in instead, without TMPDIR.
 # --ignored runs only the ignored tests, --include-ignored runs them too. --message-format=json prints one record a line (suite_started,
 # test_started, test_ok, test_failed, test_ignored, suite_finished) in place of the text; --junit= writes the outcomes as JUnit XML and
 # replaces a file of that name. --tap prints the Test Anything Protocol in place of the text. --sarif gives the failures as one SARIF
 # 2.1.0 document: on the standard output in place of the text, or with --sarif-out= into a file beside whatever is printed.
 # --shuffle runs the files, and the tests of each file, in an order that follows from the seed, which is always printed; --seed= repeats
-# it. --test-threads= is the number of tests that are built and run at once (default 1: the tests of a run share the working folder, so
-# running them beside each other is asked for, "auto" being the number of processors); the outcomes are told in the order of the schedule.
+# it. --test-threads= is the number of tests that are built and run at once (default 1 until the folders of the tests are proven, then
+# "auto", the number of processors); the outcomes are told in the order of the schedule.
 # --doc runs the ```vetra fences of docstrings instead of the $test blocks, named doc::<item> (a second fence of an item: doc::<item>#2).
 # Each fence is added to a copy of its source without tests and main: a fence that begins with $fn:, $struct:, $import: or $test: stands at
 # the top level, any other becomes the body of a test.
@@ -83,6 +87,9 @@ $struct: Run {
     uint64 seed;
     uint64 state;
     uint64 threads;
+    # --shared-folder, and the folder vtest was started in
+    uint64 shared;
+    str start;
 }
 
 # one entry of the schedule of a file
@@ -634,6 +641,31 @@ $fn: doc_program(text: &mut $list[uint8], body: str) -> void {
     h_push_str(text, "\n$test: \"doc\" {\n" + body + "}\n");
 }
 
+# runs a built test with its output in stem.log: in the new folder stem.work, which is removed afterwards, or with --shared-folder where
+# vtest was started. Only a folder made here is removed, and the links in it are removed, not followed. false: the folder cannot be made
+$fn: run_in_folder(r: &Run, program: &$list[str], folder: str, stem: str, seconds: int64, result: &mut int64) -> bool {
+    $var: $list[str] env <- ["VETRA_TEST_SOURCE_FOLDER=" + folder, "VETRA_TEST_START_FOLDER=" + r.start];
+    $var: str work <- stem + ".work";
+    $if (r.shared == 0) {
+        # mkdir refuses a name that is taken
+        $if ($sys_call(83, h_cstr(work), 448) != 0) {
+            $ret false;
+        }
+        $if ($sys_call(80, h_cstr(work)) != 0) {
+            $sys_call(84, h_cstr(work));
+            $ret false;
+        }
+        env.push("TMPDIR=" + work);
+    }
+    *result <- h_run_env(program, &env, stem + ".log", seconds);
+    $if (r.shared == 0) {
+        $if ($sys_call(80, h_cstr(r.start)) != 0 || !h_remove_tree(work, 0)) {
+            h_err("vtest: the working folder " + work + " is left behind\n");
+        }
+    }
+    $ret true;
+}
+
 # builds and runs one test; the counts of r are updated
 $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, keep: uint64, cases: &$list[Case], mains: &$list[Case]) -> void {
     $var: str stem <- h_join(r.scratch, "case_" + str_from_i64(h_pid()) + "_" + str_from_u64(serial) + "_" + str_from_u64(keep));
@@ -642,7 +674,8 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
         # no test of the source is kept
         shown <- cases.len();
     }
-    $var: $list[uint8] text <- variant(f, h_parent(absolute(path)), cases, mains, shown);
+    $var: str folder <- h_parent(absolute(path));
+    $var: $list[uint8] text <- variant(f, folder, cases, mains, shown);
     $if (r.doc == 1) {
         doc_program(&mut text, r.fence);
     }
@@ -678,7 +711,15 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
         $if (this.seconds > 0) {
             seconds <- this.seconds;
         }
-        $var: int64 result <- h_run(&program, stem + ".log", seconds);
+        $var: int64 result <- 0;
+        $if (!run_in_folder(r, &program, folder, stem, seconds, &mut result)) {
+            r.broken <- r.broken + 1;
+            outcome(r, OC_ERROR, path, name, "the working folder " + stem + ".work cannot be made; the test was not run", "");
+            h_unlink(stem + ".vtra");
+            h_unlink(stem + ".bin");
+            h_unlink(stem + ".build");
+            $ret;
+        }
         $var: bool good <- result == 0;
         $if (this.panics == 1) {
             good <- result == 101 && (this.expected.length == 0 || log_holds(stem + ".log", this.expected));
@@ -1052,7 +1093,7 @@ $fn: usage(why: str) -> int64 {
     $if (why.length > 0) {
         h_err("vtest: " + why + "\n");
     }
-    h_err("usage: vtest --compiler=<path> [--profile=dev|release] [-O0..-O3] [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored|--include-ignored] [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [--message-format=human|json] [--tap] [--sarif] [--sarif-out=<path>] [--junit=<path>] [--shuffle] [--seed=<count>] [--test-threads=<count|auto>] [--scratch=<folder>] [--doc] <file or folder>... [filter]\n");
+    h_err("usage: vtest --compiler=<path> [--profile=dev|release] [-O0..-O3] [--list] [--exact] [--skip=<text>] [--timeout=<s>] [--ignored|--include-ignored] [--fail-fast|--no-fail-fast] [--fail-if-empty] [--nocapture] [--message-format=human|json] [--tap] [--sarif] [--sarif-out=<path>] [--junit=<path>] [--shuffle] [--seed=<count>] [--test-threads=<count|auto>] [--shared-folder] [--scratch=<folder>] [--doc] <file or folder>... [filter]\n");
     $ret 2;
 }
 
@@ -1060,7 +1101,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] skips <- [];
     $var: $list[str] compile_words <- [];
-    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words, doc: 0, fence: "", only_ignored: 0, form: FM_TEXT, junit: "", part: "", sarif: 0, sarif_out: "", results: "", number: 0, line: 0, shuffle: 0, seed: 0, state: 0, threads: 1 };
+    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words, doc: 0, fence: "", only_ignored: 0, form: FM_TEXT, junit: "", part: "", sarif: 0, sarif_out: "", results: "", number: 0, line: 0, shuffle: 0, seed: 0, state: 0, threads: 1, shared: 0, start: working_folder() };
     $var: bool tap <- false;
     $var: bool json <- false;
     $var: bool seeded <- false;
@@ -1083,6 +1124,8 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             }
         } $elif (a == "--profile=dev" || a == "--profile=release" || a == "-O0" || a == "-O1" || a == "-O2" || a == "-O3") {
             r.compile_words.push(a);
+        } $elif (a == "--shared-folder") {
+            r.shared <- 1;
         } $elif (a == "--doc") {
             r.doc <- 1;
         } $elif (a == "--list") {
