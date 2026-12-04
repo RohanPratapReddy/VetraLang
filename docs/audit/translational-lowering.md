@@ -86,7 +86,8 @@ The input is the textual MIR that `rustc` prints with `-C panic=abort`; the comp
 | Arithmetic, bit, shift, comparison operations, checked forms, `IntToInt`, `IntToFloat`, `FloatToInt`, `FloatToFloat` | supported; floating remainder refused |
 | `goto`, `switchInt`, `return`, `unreachable`, `assert` | supported; a failed check writes `panicked: <message>` and aborts (status as native; the text differs) |
 | `wrapping_add`, `wrapping_sub`, `wrapping_mul`, `wrapping_neg`, `overflowing_add`, `overflowing_sub`, `overflowing_mul`, `std::process::exit` | supported; `exit` is recognised by the shortened path in the dump, a diverging call with one `i32` that the dump does not define |
-| References, pointers, structures, enumerations, arrays, drops, unwinding, formatting, every other library item | refused |
+| Arrays of machine values (one dimension, 1 to 32768 members): locals, lists and repeated values, element reads and writes through an index local, whole copies, parameters by value, `len` (through the unsize reference the dump makes) | supported; every index is checked again before use and traps; array results, nested arrays, slices and every other use of a reference refused |
+| References, pointers, structures, enumerations, drops, unwinding, formatting, every other library item (`assert!` brings in a data item and is refused) | refused |
 
 ## Go coverage
 
@@ -175,9 +176,9 @@ Compiler used: a private copy of the stable build, which compiled the compiler s
 | `go_accepted`, `go_refused` | 24 and 21 passed | twelve programs (six end in a panic): status and first panic line as native `go`, recovery byte for byte; eighteen refused or invalid sources, 900 damaged sources without a crash. Further small programs, valid and invalid, were compared with `go` in scratch only |
 | `llvm_accepted`, `llvm_refused` | 43 and 32 passed | modules at `-O0`, `-Os`, `-O3` from the C samples plus hand written modules (odd widths as values and in memory, `llvm.trap`, aggregate values and their parameters, merges and selections, under aligned accesses, integer intrinsics, fixed point products and quotients, atomics, the last two also compared with `lli`), recovery, refused languages; refused modules. Every recorded sample is lowered. Modules printed by clang from samples of the integer built-ins and of bit fields at three levels were also lowered and matched the native status, in scratch only (not recorded) |
 | `java_accepted`, `java_refused` | 6 and 11 passed | three classes against the recorded behaviour of `java`, recovery refused; ten refused classes, 300 damaged class files without a crash |
-| `rust_accepted`, `rust_refused` | 8 and 9 passed | four programs (two abort on a failed check), recovery; eight refused dumps, 300 damaged dumps without a crash |
-| `emit_samples` | 57 passed | emitted C of the accepted C, C++, Java, Rust and Go samples at `-O0` and `-O2` against the back end; 200 damaged modules without a crash |
-| `emit_programs_*` (seven files) | 412 passed, 17 refused by name (printed, not failures; the set of programs is the compiler's and changes) | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
+| `rust_accepted`, `rust_refused` | 12 and 10 passed | six programs (three abort on a failed check), recovery; eight refused dumps, 600 damaged dumps without a crash |
+| `emit_samples` | 61 passed | emitted C of the accepted C, C++, Java, Rust and Go samples at `-O0` and `-O2` against the back end; 200 damaged modules without a crash |
+| `emit_programs_*` (seven files) | 416 passed, 17 refused by name (printed, not failures; the set of programs is the compiler's and changes) | the same over the compiler's language programs (`tests/vetrac/compl/lang`); `-O2` only below 400 kB of C |
 
 The router library was compiled with the same compiler and its smoke test returned true (an earlier pass).
 
@@ -200,7 +201,7 @@ Damaged inputs that were still accepted were not judged for meaning.
 
 1. Go: slices and the collected heap (then joining strings), pointers, methods, several results, package variables, other packages and the runtime they need; the provider probe and the Go diagnostics band. JavaScript and TypeScript (Vetra reader and runtime model), Python (provider and runtime model), Ruby (reader; no toolchain here): refused by the program today.
 2. VBF to source: C only. Open: exception handling, vectors, 128 bit atomics, foreign functions in the C emitter; other targets; structured output; the emission tables of engine Part 25.
-3. Rust: structures and tuples across calls, arrays with bounds checks, references, enumerations and `match` on them; generics need either substitution or the exporter of the full profile.
+3. Rust: structures and tuples across calls, array results and nested arrays, slices and references, enumerations and `match` on them; generics need either substitution or the exporter of the full profile.
 4. Java: arrays, objects and fields, virtual calls, exceptions, strings; a collector decision comes first.
 5. C and C++: methods, constructors and destructors, base classes, templates (the tree holds instantiations), variadic functions, `new` and `delete`; the rest of the C diagnostics band; source maps; external calls after the compiler writes foreign imports.
 6. LLVM IR: widths above 64 bits, the remaining intrinsics (fixed point above 32 bits, `fma`), atomics of other widths, source maps.
