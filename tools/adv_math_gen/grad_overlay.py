@@ -45,10 +45,40 @@ CORRECTIONS = {
     ),
 }
 
+# file name -> (import line as generated, the whole corrected line, why)
+IMPORTS = {
+    "ftacc.vtra": (
+        "$import: ./t::{ GradText };",
+        "$import: ./t::{ GradText, grad_nf, grad_nt };",
+        "the accessors return the unknown index kernels, which were not imported",
+    ),
+}
+
+
+def apply_imports(check, stale):
+    missing = 0
+    for name, (old, line, why) in IMPORTS.items():
+        path = os.path.join(KERNELS, name)
+        with open(path, encoding="utf-8") as fh:
+            rows = fh.read().split("\n")
+        if line in rows:
+            continue
+        if old not in rows:
+            print("missing import line in %s: the catalog layout changed, review the corrections" % name)
+            missing += 1
+            continue
+        stale.append((name, why))
+        if not check:
+            rows[rows.index(old)] = line
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(rows))
+    return missing
+
 
 def apply(check):
     pending = dict(CORRECTIONS)
     stale = []
+    missing = apply_imports(check, stale)
     for path in sorted(glob.glob(os.path.join(KERNELS, "*.vtra"))):
         with open(path, encoding="utf-8") as fh:
             text = fh.read()
@@ -68,7 +98,7 @@ def apply(check):
         print("missing kernel %s: the catalog layout changed, review the corrections" % name)
     for name, why in stale:
         print(("not in place: " if check else "applied: ") + name + " (" + why + ")")
-    return 1 if pending or (check and stale) else 0
+    return 1 if pending or missing or (check and stale) else 0
 
 
 def sheet_rows(path):
