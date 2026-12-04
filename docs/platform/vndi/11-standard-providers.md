@@ -85,7 +85,7 @@ The Java file system provider returns `java.io.File` objects for entries; this p
 | attributes | record types `A`, `AAAA`, `NS`, `CNAME`, `PTR`, `MX`, `SRV`, `TXT` as attribute identifiers (library `dns_wire_to_attributes`); values are inert text |
 | options | `initial_timeout` 1 s, `retries` 2 (doubling), `recursion` true; the JDK provider defaults to 1000 ms and 4 retries |
 | transport | cleartext only today: needs the cleartext allowance of the policy (library rule NS-6); encrypted DNS transports are **R17-VNDI-11** |
-| validation | rule `PI9` of file 21: unpredictable id and source port, source address, question, answer owner and type; compression pointers strictly backwards; bounded counts (rule NS-9). The library codec does not yet check answer owners |
+| validation | rule `PI9` of file 21: unpredictable id and source port, source address, question, answer owner and type; compression pointers strictly backwards; bounded counts (rule NS-9). A datagram that does not answer the question is passed over and the wait goes on (at most 32 in an attempt); when nothing else arrives the lookup ends with `ERR_VNDI_ANSWER_REJECTED`. The library codec does not yet check answer owners |
 | authoritative | satisfied only when the reply has the authoritative bit and the configured server is queried without cache |
 | writes | `ERR_VNDI_OPERATION_UNSUPPORTED`; dynamic update is not offered |
 | `CNAME` | returned as data; never chased to another server |

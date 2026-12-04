@@ -267,9 +267,34 @@ $impl: mutation {
     }
 }
 
+$fn: vndi_mutation_copy(&mutation m) -> mutation {
+    $var: mutation c;
+    c.operation <- m.operation;
+    c.name <- m.name.copy();
+    c.second <- m.second.copy();
+    $match (m.record) { Some(r) => { c.record <- Some(vndi_record_copy(&r)); } None => { } }
+    c.envelope <- vndi_envelope_copy(&m.envelope);
+    $match (m.attributes) { Some(a) => { c.attributes <- Some(a.copy()); } None => { } }
+    c.update <- vndi_update_copy(&m.update);
+    c.expect <- m.expect;
+    $var: uint64 i <- 0;
+    $while (i < m.changes.len()) { c.changes.push(vndi_change_copy(&m.changes[i])); i <- i + 1; }
+    c.how <- m.how;
+    $ret c;
+}
+
 $struct: mutation_result { binding_version version; bool existed; }
 
 $struct: search_request { filter query; attribute_set wanted; bool matching; search_controls controls; }
+
+$fn: vndi_search_request_copy(&search_request r) -> search_request {
+    $var: search_request c;
+    c.query <- vndi_filter_copy(&r.query);
+    c.wanted <- r.wanted.copy();
+    c.matching <- r.matching;
+    c.controls <- vndi_controls_copy(&r.controls);
+    $ret c;
+}
 
 # ----------------------------------------------------------------------------
 # memory and local. Bounded tables, one writer at a time by the cooperative scheduler: a mutation never yields, so its
@@ -298,6 +323,17 @@ $struct: memory_change {
     Option[provider_entry] after <- None;
 }
 
+$fn: vndi_memory_change_copy(&memory_change m) -> memory_change {
+    $var: memory_change c;
+    c.sequence <- m.sequence;
+    c.kind <- m.kind;
+    c.name <- m.name.copy();
+    c.old_name <- m.old_name.copy();
+    $match (m.before) { Some(e) => { c.before <- Some(vndi_entry_copy(&e)); } None => { } }
+    $match (m.after) { Some(e) => { c.after <- Some(vndi_entry_copy(&e)); } None => { } }
+    $ret c;
+}
+
 $struct: memory_store {
     $list[memory_node] nodes;
     $list[uint64] free_slots;
@@ -311,10 +347,11 @@ $struct: memory_store {
     directory_schema rules;
 }
 
+$fn: vndi_memory_at(ptr cell) -> &mut memory_store { $unsafe { $ret cell as &mut memory_store; } }
+
 $fn: vndi_memory_new() -> &mut memory_store {
     $var: ptr cell <- vndi_heap_cell($sizeof[memory_store]);
-    $var: &mut memory_store s;
-    $unsafe { s <- cell as &mut memory_store; }
+    $var: &mut memory_store s <- vndi_memory_at(cell);
     $var: memory_store blank;
     blank.first_logged <- 1;
     blank.next_sequence <- 1;
@@ -335,17 +372,17 @@ $struct: local_directory { $list[local_namespace] spaces; }
 $var: ptr vndi_local_root;
 $const: uint64 vndi_local_namespace_limit <- 256;
 
+$fn: vndi_local_directory_at(ptr cell) -> &mut local_directory { $unsafe { $ret cell as &mut local_directory; } }
+
 $fn: vndi_local_store(str label) -> Result[ptr, naming_fault] {
     $if (vndi_local_root as uint64 == 0) {
         $var: ptr cell <- vndi_heap_cell($sizeof[local_directory]);
-        $var: &mut local_directory fresh;
-        $unsafe { fresh <- cell as &mut local_directory; }
+        $var: &mut local_directory fresh <- vndi_local_directory_at(cell);
         $var: local_directory blank;
         *fresh <- blank;
         vndi_local_root <- cell;
     }
-    $var: &mut local_directory d;
-    $unsafe { d <- vndi_local_root as &mut local_directory; }
+    $var: &mut local_directory d <- vndi_local_directory_at(vndi_local_root);
     $var: uint64 i <- 0;
     $while (i < d.spaces.len()) { $if (d.spaces[i].label == label) { $ret Ok(d.spaces[i].store); } i <- i + 1; }
     $if (d.spaces.len() >= vndi_local_namespace_limit) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
@@ -371,7 +408,7 @@ $fn: vndi_memory_child(&memory_store s, uint64 holder, str label, &mut uint64 po
     $var: uint64 low <- 0;
     $var: uint64 high <- s.nodes[holder].children.len();
     $while (low < high) {
-        $var: uint64 middle <- (low + high) / 2;
+        $var: uint64 middle <- (low + high) // 2;
         $var: str other <- s.nodes[s.nodes[holder].children[middle]].label;
         $if (other == label) { *position <- middle; $ret true; }
         $if (vndi_str_before(other, label)) { low <- middle + 1; } $else { high <- middle; }
@@ -448,10 +485,15 @@ $fn: vndi_memory_log(&mut memory_store s, event_kind kind, &composite_name name,
     s.log.push(c);
     # drop the oldest half when full; a watcher that falls behind sees the gap and is told it lost events
     $if (s.log.len() > vndi_memory_log_limit) {
-        $var: $list[memory_change] kept;
-        $var: uint64 i <- s.log.len() - vndi_memory_log_limit / 2;
-        $while (i < s.log.len()) { kept.push(s.log[i]); i <- i + 1; }
-        s.log <- kept;
+        $var: uint64 old <- s.log.len() - vndi_memory_log_limit // 2;
+        $var: $list[memory_change] back <- vndi_reversed[memory_change](&mut s.log);
+        $while (true) {
+            $match (back.pop()) {
+                Some(change) => { $if (old > 0) { old <- old - 1; } $else { s.log.push(change); } }
+                None => { $break; }
+            }
+        }
+        back.release();
         s.first_logged <- s.log[0].sequence;
     }
 }
@@ -517,11 +559,12 @@ $fn: vndi_memory_replace(&mut memory_store s, uint64 node, &provider_entry next)
     $if (charge > s.nodes[node].charge && charge - s.nodes[node].charge > vndi_memory_byte_limit - s.byte_charge) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_RESOURCE_EXHAUSTED)); }
     $var: binding_version old <- s.nodes[node].entry.version;
     $var: provider_entry stored <- vndi_entry_copy(next);
-    stored.version <- vndi_version(old.generation + 1, old.incarnation);
+    $var: binding_version raised <- vndi_version(old.generation + 1, old.incarnation);
+    stored.version <- raised;
     s.nodes[node].entry <- stored;
     s.byte_charge <- s.byte_charge - s.nodes[node].charge + charge;
     s.nodes[node].charge <- charge;
-    $ret Ok(stored.version);
+    $ret Ok(raised);
 }
 
 $fn: vndi_memory_validate(&memory_store s, &attribute_set attributes) -> Result[bool, naming_fault] {
@@ -807,6 +850,14 @@ $const: uint64 vndi_poll_pause_ns <- 200000;
 
 $struct: transport_endpoint { ip_address address; uint16 port; }
 
+$fn: vndi_endpoint_copy(&transport_endpoint e) -> transport_endpoint {
+    $var: transport_endpoint c;
+    c.address.is_six <- e.address.is_six;
+    c.address.octets <- vndi_bytes_copy(&e.address.octets);
+    c.port <- e.port;
+    $ret c;
+}
+
 $fn: vndi_socket_open(&transport_endpoint e, int64 kind) -> int64 {
     $var: int64 family <- 2;
     $if (e.address.is_six) { family <- 10; }
@@ -1042,9 +1093,27 @@ $fn: vndi_dns_parse(&$list[uint8] m, uint64 id, str asked, uint64 type_code) -> 
 
 $struct: dns_connection { transport_endpoint server; $list[str] zone; uint64 initial_timeout_ns; uint32 retries; bool recursion; }
 
+$const: uint32 vndi_dns_stray_limit <- 32;
+
+# whether a datagram answers the question that was asked: identifier, reply bit, ordinary operation, one question, and
+# its name, type and class. What the reply then holds is judged by vndi_dns_parse
+$fn: vndi_dns_answers(&$list[uint8] m, uint64 id, str asked, uint64 type_code) -> bool {
+    $if (m.len() < 12 || vndi_read_u16(m, 0) != id) { $ret false; }
+    $var: uint64 flags <- vndi_read_u16(m, 2);
+    $if ((flags & 32768) == 0 || ((flags >&s 11) & 15) != 0 || vndi_read_u16(m, 4) != 1) { $ret false; }
+    $var: uint64 p <- 12;
+    $match (vndi_dns_name(m, &mut p)) {
+        Ok(question) => { $ret question == asked && p + 4 <= m.len() && vndi_read_u16(m, p) == type_code && vndi_read_u16(m, p + 2) == 1; }
+        Err(_) => { $ret false; }
+    }
+}
+
+# a datagram that does not answer the question is passed over and the wait goes on, so one forged datagram cannot end a
+# lookup; the number passed over in one attempt is bounded
 $async $fn: vndi_dns_exchange(&dns_connection c, &$list[str] labels, uint64 type_code, &call_budget budget) -> Result[dns_reply, naming_fault] {
     $var: str asked <- vndi_lower_str(vndi_join(labels, "."));
     $var: uint64 wait <- c.initial_timeout_ns;
+    $var: bool strayed <- false;
     $var: uint32 attempt <- 0;
     $while (attempt <= c.retries) {
         budget.check()?;
@@ -1058,28 +1127,32 @@ $async $fn: vndi_dns_exchange(&dns_connection c, &$list[str] labels, uint64 type
         $if (d < 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED)); }
         $if (vndi_write_descriptor(d, &query)) {
             $var: uint64 until <- budget.clock.monotonic_ns() + wait;
-            $var: Result[bool, naming_fault] ready <- $await vndi_wait_ready(d, vndi_poll_readable, until, budget);
-            $match (ready) {
-                Ok(yes) => {
-                    $if (yes) {
-                        $var: Arr[uint8:4096] buffer;
-                        $var: int64 got <- vndi_os_call(vndi_os_read, d, (&buffer) as ptr as int64, 4096, 0, 0);
-                        $if (got > 0) {
-                            $var: $list[uint8] m;
-                            $var: uint64 i <- 0;
-                            $while (i < got as uint64) { m.push(buffer[i]); i <- i + 1; }
-                            vndi_close_descriptor(d);
-                            $ret vndi_dns_parse(&m, id, asked, type_code);
-                        }
-                    }
+            $var: uint32 passed_over <- 0;
+            $while (passed_over < vndi_dns_stray_limit) {
+                $var: int64 got <- 0;
+                $var: Arr[uint8:4096] buffer;
+                $var: Result[bool, naming_fault] ready <- $await vndi_wait_ready(d, vndi_poll_readable, until, budget);
+                $match (ready) {
+                    Ok(yes) => { $if (yes) { got <- vndi_os_call(vndi_os_read, d, (&buffer) as ptr as int64, 4096, 0, 0); } }
+                    Err(f) => { vndi_close_descriptor(d); $ret Err(f); }
                 }
-                Err(f) => { vndi_close_descriptor(d); $ret Err(f); }
+                $if (got <= 0) { $break; }
+                $var: $list[uint8] m;
+                $var: uint64 i <- 0;
+                $while (i < got as uint64) { m.push(buffer[i]); i <- i + 1; }
+                $if (vndi_dns_answers(&m, id, asked, type_code)) {
+                    vndi_close_descriptor(d);
+                    $ret vndi_dns_parse(&m, id, asked, type_code);
+                }
+                strayed <- true;
+                passed_over <- passed_over + 1;
             }
         }
         vndi_close_descriptor(d);
         wait <- wait * 2;
         attempt <- attempt + 1;
     }
+    $if (strayed) { $ret Err(vndi_dns_reject()); }
     $ret Err(vndi_fail(vndi_error::ERR_VNDI_COMMUNICATION_FAILED));
 }
 
@@ -1728,7 +1801,7 @@ $fn: vndi_connect(&provider_setup setup) -> Result[provider_connection, naming_f
     }
     $if (c.number == vndi_provider_dns) {
         $var: dns_connection d;
-        d.server <- setup.endpoint;
+        d.server <- vndi_endpoint_copy(&setup.endpoint);
         d.initial_timeout_ns <- setup.initial_timeout_ns;
         d.retries <- setup.retries;
         d.recursion <- setup.recursion;
@@ -1749,11 +1822,7 @@ $fn: vndi_connect(&provider_setup setup) -> Result[provider_connection, naming_f
     $ret Err(vndi_fail(vndi_error::ERR_VNDI_OPERATION_UNSUPPORTED));
 }
 
-$fn: vndi_store_of(&provider_connection c) -> &mut memory_store {
-    $var: &mut memory_store s;
-    $unsafe { s <- c.store as &mut memory_store; }
-    $ret s;
-}
+$fn: vndi_store_of(&provider_connection c) -> &mut memory_store { $ret vndi_memory_at(c.store); }
 
 $fn: vndi_is_memory(uint32 number) -> bool { $ret number == vndi_provider_memory || number == vndi_provider_local; }
 
@@ -1860,16 +1929,12 @@ $const: uint64 vndi_ldap_other_messages <- 64;
 $struct: ldap_link { int64 descriptor; uint64 next_id; bool open; bool busy; $list[uint8] buffered; uint64 notices; }
 $struct: ldap_connection { transport_endpoint server; str base; uint64 connect_deadline_ns; ptr link; }
 
-$fn: vndi_ldap_link_of(&ldap_connection c) -> &mut ldap_link {
-    $var: &mut ldap_link l;
-    $unsafe { l <- c.link as &mut ldap_link; }
-    $ret l;
-}
+$fn: vndi_ldap_link_of(&ldap_connection c) -> &mut ldap_link { $unsafe { $ret c.link as &mut ldap_link; } }
 
 $fn: vndi_ldap_new(&transport_endpoint server, str base, uint64 connect_deadline_ns) -> Result[ldap_connection, naming_fault] {
     distinguished_name::parse(base)?;
     $var: ldap_connection c;
-    c.server <- *server;
+    c.server <- vndi_endpoint_copy(server);
     c.base <- base;
     c.connect_deadline_ns <- connect_deadline_ns;
     c.link <- vndi_heap_cell($sizeof[ldap_link]);
@@ -2278,7 +2343,7 @@ $async $fn: vndi_ldap_search_once(&ldap_connection c, str base, uint64 scope, &$
         Ok(_) => {
             $var: uint64 id <- l.next_id;
             l.next_id <- l.next_id + 1;
-            $var: uint64 seconds <- budget.remaining_ns() / vndi_ns_per_second + 1;
+            $var: uint64 seconds <- budget.remaining_ns() // vndi_ns_per_second + 1;
             $var: $list[uint8] extra;
             $match (vndi_ldap_extra(budget)) { Ok(x) => { extra <- x; } Err(f) => { l.busy <- false; $ret Err(f); } }
             $var: $list[uint8] request <- vndi_ldap_search_message(id, base, scope, budget.count_limit as uint64, seconds, encoded_filter, wanted, page, cookie, &extra);
@@ -2410,8 +2475,7 @@ $async $fn: vndi_ldap_page(&ldap_connection c, &composite_name base, uint64 scop
         out.cause <- Some(vndi_fail(vndi_error::ERR_VNDI_REFERRAL));
         $var: referral seen;
         seen.at_name <- base.copy();
-        $var: uint64 k <- 0;
-        $while (k < got.places.len()) { seen.urls.push(got.places[k]); k <- k + 1; }
+        seen.urls <- vndi_urls_copy(&got.places);
         out.referrals.push(seen);
     }
     $ret Ok(out);
@@ -2464,18 +2528,27 @@ $struct: registry_caller { str program_identity; naming_privilege level; }
 
 # expiry removes the binding and remembers it so that the host can report the removal and the owner can be told
 $fn: vndi_registry_expire(&mut registry_table t, uint64 now_ns) -> uint64 {
-    $var: $list[registry_row] kept;
     $var: uint64 gone <- 0;
     $var: uint64 i <- 0;
     $while (i < t.rows.len()) {
-        $if (t.rows[i].expires_ns <= now_ns) {
-            $if (t.expired.len() as uint64 >= vndi_registry_bindings) { $var: $list[composite_name] none; t.expired <- none; }
-            t.expired.push(t.rows[i].name.copy());
-            gone <- gone + 1;
-        } $else { kept.push(t.rows[i]); }
+        $if (t.rows[i].expires_ns <= now_ns) { gone <- gone + 1; }
         i <- i + 1;
     }
-    t.rows <- kept;
+    $if (gone == 0) { $ret 0; }
+    $var: $list[registry_row] back <- vndi_reversed[registry_row](&mut t.rows);
+    $while (true) {
+        $match (back.pop()) {
+            Some(row) => {
+                $if (row.expires_ns > now_ns) { t.rows.push(row); }
+                $else {
+                    $if (t.expired.len() as uint64 >= vndi_registry_bindings) { $var: $list[composite_name] none; t.expired <- none; }
+                    t.expired.push(row.name.copy());
+                }
+            }
+            None => { $break; }
+        }
+    }
+    back.release();
     $ret gone;
 }
 
@@ -2506,12 +2579,13 @@ $fn: vndi_registry_bind(&mut registry_table t, &registry_caller who, &composite_
     r.name <- name.copy();
     r.owner <- who.program_identity;
     r.record <- vndi_record_copy(record);
-    r.envelope <- *envelope;
+    r.envelope <- vndi_envelope_copy(envelope);
     r.lease_ns <- vndi_registry_lease(lease_ns)?;
     r.expires_ns <- now_ns + r.lease_ns;
-    r.version <- vndi_signed_version(&r.envelope.statement)?;
+    $var: binding_version version <- vndi_signed_version(&r.envelope.statement)?;
+    r.version <- version;
     t.rows.push(r);
-    $ret Ok(r.version);
+    $ret Ok(version);
 }
 
 # only the owner or an administrator changes a binding
@@ -2538,7 +2612,7 @@ $fn: vndi_registry_replace(&mut registry_table t, &registry_caller who, &composi
     $if (envelope.statement.len() == 0 || envelope.signature.len() == 0) { $ret Err(vndi_fail(vndi_error::ERR_VNDI_INTEGRITY_REQUIRED)); }
     $var: binding_version next <- vndi_signed_version(&envelope.statement)?;
     t.rows[i].record <- vndi_record_copy(record);
-    t.rows[i].envelope <- *envelope;
+    t.rows[i].envelope <- vndi_envelope_copy(envelope);
     t.rows[i].expires_ns <- now_ns + t.rows[i].lease_ns;
     t.rows[i].version <- next;
     $ret Ok(t.rows[i].version);
@@ -2552,10 +2626,15 @@ $fn: vndi_registry_renew(&mut registry_table t, &registry_caller who, &composite
 
 $fn: vndi_registry_unbind(&mut registry_table t, &registry_caller who, &composite_name name, uint64 now_ns) -> Result[bool, naming_fault] {
     $var: uint64 at <- vndi_registry_owned(t, who, name, now_ns)?;
-    $var: $list[registry_row] kept;
+    $var: $list[registry_row] back <- vndi_reversed[registry_row](&mut t.rows);
     $var: uint64 i <- 0;
-    $while (i < t.rows.len()) { $if (i != at) { kept.push(t.rows[i]); } i <- i + 1; }
-    t.rows <- kept;
+    $while (true) {
+        $match (back.pop()) {
+            Some(row) => { $if (i != at) { t.rows.push(row); } i <- i + 1; }
+            None => { $break; }
+        }
+    }
+    back.release();
     $ret Ok(true);
 }
 
@@ -2566,7 +2645,7 @@ $fn: vndi_registry_lookup(&mut registry_table t, &composite_name name, uint64 no
             $var: provider_entry e;
             e.name <- name.copy();
             e.value <- vndi_value_of_record(&t.rows[i].record);
-            e.envelope <- t.rows[i].envelope;
+            e.envelope <- vndi_envelope_copy(&t.rows[i].envelope);
             e.version <- t.rows[i].version;
             e.ttl_ns <- t.rows[i].expires_ns - now_ns;
             $ret Ok(e);
@@ -2656,11 +2735,7 @@ $fn: vndi_status_of_number(uint64 n) -> vndi_error {
 
 $fn: vndi_broker_fault() -> naming_fault { $ret vndi_fail(vndi_error::ERR_VNDI_PROVIDER_FAULT); }
 
-$fn: vndi_broker_link_of(ptr cell) -> &mut broker_link {
-    $var: &mut broker_link l;
-    $unsafe { l <- cell as &mut broker_link; }
-    $ret l;
-}
+$fn: vndi_broker_link_of(ptr cell) -> &mut broker_link { $unsafe { $ret cell as &mut broker_link; } }
 
 $fn: vndi_broker_shut(&mut broker_link l) -> void {
     $if (l.closed) { $ret; }
@@ -2888,7 +2963,7 @@ $async $fn: vndi_broker_mutate(ptr cell, &mutation m, &call_budget budget) -> Re
             $var: provider_entry e;
             e.name <- m.name.copy();
             e.value <- vndi_value_of_record(&v);
-            e.envelope <- m.envelope;
+            e.envelope <- vndi_envelope_copy(&m.envelope);
             vndi_broker_pack_entry(&mut argument, &e);
         }
         None => { }
@@ -2967,7 +3042,7 @@ $fn: vndi_registry_answer(&mut registry_table t, &registry_caller who, uint64 op
             child.parts.push(labels[i]);
             $var: provider_entry e;
             $match (vndi_registry_find(t, &child)) {
-                Some(at) => { e.value <- vndi_value_of_record(&t.rows[at].record); e.envelope <- t.rows[at].envelope; e.version <- t.rows[at].version; }
+                Some(at) => { e.value <- vndi_value_of_record(&t.rows[at].record); e.envelope <- vndi_envelope_copy(&t.rows[at].envelope); e.version <- t.rows[at].version; }
                 None => { e.value <- vndi_value_of_context(); }
             }
             $var: $list[str] one;
