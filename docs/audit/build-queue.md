@@ -270,6 +270,10 @@ Owner scope (same day): non type safe, python like behaviour only through the py
 
 Defaults chosen by the coordinating session: the python switches are off by default and refused under the kernel profile; borrow checking and memory safety cannot be switched off.
 
+### Owner: bit reinterpretation and the `<*&>`, `<&*>` operators (2026-12-04)
+
+Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast inverse square root), `bitcast<T>(x)` and the operators `<*&>` and `<&*>`, with rows in `operational-bytecodes.vcf` and the workbook under `.dmp/.vbf`. Proposed meaning (the owner gave none): `a <*&> b` copies the bits of `b` into `a` read as the type of `a`; `a <&*> b` is the mirror. Same size plain data only, a copy and never an alias.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
