@@ -85,6 +85,24 @@ Design points to settle in phase C (proposed, not yet built or checked):
 6. The thin kernels import nothing from the layers above. `__vmmu__` and `__vetragot__` make direct calls today (3 and 11 sites by text search); they move to the thin kernels, and the memory kernel must not depend on `__vmmu__`.
 7. The four routing kernels are declared ring 0 at least in part (about 28,500 lines together). First step of phase C: one write from a user program through the whole route, measuring build time, program size, start time and cost per call.
 
+## Queued first, before the layer is built: kernels and `$vmem` on `mvc` (owner, 2026-12-04)
+
+Owner: update all the code in the kernels and `$vmem` so that it is compiled by `mvc`; higher order and high level operations, SIMD and
+floating point go through `compl`. This comes before phase C. Pass: `mvc`, next free slot.
+
+State by text search (`vdk/tools/vetrac/kernels`, `vmem` included): 79 `.vtra` files, 50439 lines (`vmem`: 6 files, 15147 lines); 39 files
+use `$stmac` or `$state`, which `mvc` does not accept; about 31 match SIMD patterns (not inspected); 1 names a floating type; none uses
+`$secret` or `$const_time`.
+
+| Step | Work |
+| :--- | :--- |
+| 1 | prove that an `mvc` object and a `compl` object link and call each other (both directions, data layout, errors); stop and report if they cannot |
+| 2 | inventory: each kernel file or function as `mvc`, `compl` or to be split, with the reason |
+| 3 | move the low level core to `mvc` in small units with the same behaviour; leave high level, higher order, SIMD and floating point parts to `compl` behind plain function interfaces |
+| 4 | tests in Vetra comparing behaviour before and after; build time and size recorded |
+
+`mvc` stays a minimal compiler: state machines and other high level features are not added to it for this; such code stays with `compl`.
+
 ## Owner decisions (accepted recommendations, 2026-12-04)
 
 | Question | Decision |
