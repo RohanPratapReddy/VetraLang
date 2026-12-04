@@ -56,7 +56,7 @@ The tests of these tools are Vetra code (`tests/vdk/tools/{support,source,var,vd
 - Page five: the strict sandbox, `$vetrac_version`, `$linker` and `$assembler` of a toolchain, `$mk_verify`, `$mk_var_lazy`, pools, depfiles, restat, remote cache, watch, touch, `compile_commands`, timings, Phase-0 controls other than those listed. All are refused.
 - Page six: `--breaking` for record form dependencies and workspaces, audit, login, owner, network registries, features (also beside `workspace: true`), `$shared_settings`, `$min_vetra`, publishing a package that takes from its workspace (the archive manifest would have to be rewritten), `publish --workspace`; `add` takes registry dependencies only (a path dependency is written by hand).
 - Page eight: benchmarks, fuzzing, coverage, other test attributes, fixtures, parallel runs, machine readable reports.
-- Page nine: HTML documentation; lints that need types; fixes of other rules; `fixits` in JSON diagnostics; `vlint` does not read `$lints` of a manifest.
+- Page nine: HTML documentation; lints that need types; fixes of other rules; `fixits` in JSON diagnostics; `vlint` does not read `$lints` of a manifest (`vetra lint` passes them as levels) and takes its own rule codes only.
 - Page two: the single `vetra` front that dispatches to these tools (command line item).
 - `vetrap`: nothing; it needs the held profiler and disassembler.
 

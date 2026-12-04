@@ -430,6 +430,83 @@ $fn: mn_root_member(tree: &Tree, w: &mut Workspace) -> str {
     $ret "";
 }
 
+# the tables of the workspace root in root, read as the package tool reads them
+$fn: mn_shared_tables(root: str) -> str {
+    $var: str path <- h_join(root, "registrar.pkg.yml");
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(path, MF_MAX_BYTES, &mut data) != H_READ_OK) {
+        $ret path + ": not a readable regular file";
+    }
+    $var: Shared shared <- mf_shared_none();
+    $var: $list[Dependency] declared <- [];
+    $ret mf_workspace(&data, &mut shared, &mut declared);
+}
+
+# the rule of the linter for a name of $lints, which is written in lower case: the name the conventions give the lint, or the code of the
+# rule in lower case. Another name is passed on as it is, and the linter refuses it.
+$fn: mn_rule(name: str) -> str {
+    $if (name == "e0811") {
+        $ret "E0811";
+    }
+    $if (name == "unreachable_code" || name == "l_unreachable_code") {
+        $ret "L_UNREACHABLE_CODE";
+    }
+    $if (name == "unused_variables" || name == "l_unused_var") {
+        $ret "L_UNUSED_VAR";
+    }
+    $if (name == "non_snake_case" || name == "l_naming") {
+        $ret "L_NAMING";
+    }
+    $ret name;
+}
+
+# the --<level>=<rule> words of $lints of the manifest in folder, levels taken from its workspace included; "" or why they cannot be read
+$fn: mn_lints(folder: str, out: &mut $list[str]) -> str {
+    $var: str path <- h_join(folder, "registrar.pkg.yml");
+    $if (h_stat(path).kind == H_MISSING) {
+        $ret "";
+    }
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(path, MF_MAX_BYTES, &mut data) != H_READ_OK) {
+        $ret path + ": not a readable regular file";
+    }
+    $var: str text <- h_str_range(&data, 0, data.len());
+    $if (!text.contains("$lints")) {
+        $ret "";
+    }
+    $var: Manifest m <- mf_empty();
+    $var: str fault <- mf_load(folder, &mut m);
+    $if (fault.length > 0) {
+        $ret path + ": " + fault;
+    }
+    $var: uint64 i <- 0;
+    $while (i < m.lint_rules.len()) {
+        out.push("--" + m.lint_levels[i] + "=" + mn_rule(m.lint_rules[i]));
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+# the member folder of the workspace at root that holds the file, the deepest one; "" when no member below the root does
+$fn: mn_owner(root: str, w: &Workspace, file: str) -> str {
+    $var: str whole <- mf_absolute(file);
+    $var: str best <- "";
+    $var: uint64 deepest <- 0;
+    $var: uint64 i <- 0;
+    $while (i < w.paths.len()) {
+        $if (w.paths[i] != ".") {
+            $var: str folder <- h_join(root, w.paths[i]);
+            $var: str at <- mf_absolute(folder);
+            $if ((whole == at || whole.starts_with(at + "/")) && at.length > deepest) {
+                best <- folder;
+                deepest <- at.length;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret best;
+}
+
 # whether the manifest of the root is a workspace; when it is, its members and the ones a build without --package takes. "" or the fault
 $fn: mn_workspace(root: str, is: &mut bool, w: &mut Workspace) -> str {
     *is <- false;
@@ -460,10 +537,17 @@ $fn: mn_workspace(root: str, is: &mut bool, w: &mut Workspace) -> str {
     $if (tree.nodes[n].kind != JSON_BEGIN_OBJECT) {
         $ret "$workspace is not a map";
     }
-    $var: $list[str] keys <- ["$members", "$exclude", "$default_members"];
+    $var: $list[str] keys <- ["$members", "$exclude", "$default_members", "$workspace_dependencies", "$workspace_package", "$workspace_lints"];
     fault <- mf_only(&tree, n, &keys, "$workspace");
     $if (fault.length > 0) {
         $ret fault;
+    }
+    # the tables that members take values from are checked even when no member takes any
+    $if (tree_get(&tree, n, "$workspace_dependencies") >= 0 || tree_get(&tree, n, "$workspace_package") >= 0 || tree_get(&tree, n, "$workspace_lints") >= 0) {
+        fault <- mn_shared_tables(root);
+        $if (fault.length > 0) {
+            $ret fault;
+        }
     }
     $var: $list[str] members <- [];
     $var: $list[str] excluded <- [];

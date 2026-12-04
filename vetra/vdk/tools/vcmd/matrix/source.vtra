@@ -328,10 +328,151 @@ $fn: lint_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             c.passthrough <- 0;
             $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", inputs[k] + ": a link is never written through");
         }
-        full.push(as_path(inputs[k]));
+        k <- k + 1;
+    }
+    $ret lint_sources(c, &full, &inputs);
+}
+
+# one run of the linter: the levels of a manifest, then those of the configuration and the command line, which have the last word
+$fn: lint_once(c: &mut Ctx, levels: &$list[str], words: &$list[str], sources: &$list[str]) -> int64 {
+    $var: $list[str] full <- [];
+    append(&mut full, levels);
+    append(&mut full, words);
+    $var: uint64 k <- 0;
+    $while (k < sources.len()) {
+        full.push(as_path(sources[k]));
         k <- k + 1;
     }
     $ret run_tool(c, "vlint", &full, false);
+}
+$fn: manifest_levels(c: &mut Ctx, folder: str, levels: &mut $list[str]) -> int64 {
+    $var: str fault <- mn_lints(folder, levels);
+    $if (fault.length > 0) {
+        c.passthrough <- 0;
+        $ret fail(c, "ERR_CLI_MANIFEST_INVALID", fault);
+    }
+    $ret ST_OK;
+}
+
+# the sources under the $lints of their packages. Elsewhere that is the package here; at a workspace root every file takes the levels of the
+# member that holds it, with one run of the linter for each set of levels.
+$fn: lint_sources(c: &mut Ctx, words: &$list[str], inputs: &$list[str]) -> int64 {
+    $var: bool is <- false;
+    $var: Workspace w <- mn_workspace_new();
+    $if (c.root.length > 0) {
+        $var: str fault <- mn_workspace(c.root, &mut is, &mut w);
+        $if (fault.length > 0) {
+            c.passthrough <- 0;
+            $ret fail(c, "ERR_CLI_MANIFEST_INVALID", fault);
+        }
+    }
+    $var: bool stated <- false;
+    $var: uint64 i <- 0;
+    $while (is && i < w.paths.len()) {
+        $if (w.paths[i] != ".") {
+            $var: $list[str] found <- [];
+            $var: int64 status <- manifest_levels(c, h_join(c.root, w.paths[i]), &mut found);
+            $if (status != ST_OK) {
+                $ret status;
+            }
+            stated <- stated || found.len() > 0;
+        }
+        i <- i + 1;
+    }
+    $if (!stated) {
+        $var: $list[str] levels <- [];
+        $if (c.root.length > 0 && !is) {
+            $var: int64 status <- manifest_levels(c, c.root, &mut levels);
+            $if (status != ST_OK) {
+                $ret status;
+            }
+        }
+        $ret lint_once(c, &levels, words, inputs);
+    }
+    $var: $list[str] files <- [];
+    $var: int64 status <- gather(c, inputs, &mut files);
+    $if (status != ST_OK) {
+        c.passthrough <- 0;
+        $ret status;
+    }
+    # the levels of each owner as one text, the distinct texts, and the place of each file's text among them
+    $var: $list[str] owners <- [];
+    $var: $list[uint64] of_owner <- [];
+    $var: $list[str] sets <- [];
+    $var: $list[uint64] of_file <- [];
+    i <- 0;
+    $while (i < files.len()) {
+        $var: str owner <- mn_owner(c.root, &w, files[i]);
+        $var: uint64 k <- 0;
+        $while (k < owners.len() && owners[k] != owner) {
+            k <- k + 1;
+        }
+        $if (k == owners.len()) {
+            $var: $list[str] levels <- [];
+            $if (owner.length > 0) {
+                status <- manifest_levels(c, owner, &mut levels);
+                $if (status != ST_OK) {
+                    $ret status;
+                }
+            }
+            $var: str text <- "";
+            $var: uint64 n <- 0;
+            $while (n < levels.len()) {
+                text <- text + levels[n] + "\n";
+                n <- n + 1;
+            }
+            $var: uint64 s <- 0;
+            $while (s < sets.len() && sets[s] != text) {
+                s <- s + 1;
+            }
+            $if (s == sets.len()) {
+                sets.push(text);
+            }
+            owners.push(owner);
+            of_owner.push(s);
+        }
+        of_file.push(of_owner[k]);
+        i <- i + 1;
+    }
+    $if (sets.len() > 1 && c.json == 1) {
+        c.passthrough <- 0;
+        $ret bad_flag(c, "the members state different lint levels: with --json lint them one at a time");
+    }
+    $var: int64 worst <- ST_OK;
+    $var: uint64 s <- 0;
+    $while (s < sets.len()) {
+        $var: $list[str] levels <- [];
+        $var: $list[str] parts <- h_split(sets[s], 10);
+        $var: uint64 n <- 0;
+        $while (n < parts.len()) {
+            $if (parts[n].length > 0) {
+                levels.push(parts[n]);
+            }
+            n <- n + 1;
+        }
+        $var: $list[str] chosen <- [];
+        i <- 0;
+        $while (i < files.len()) {
+            $if (of_file[i] == s) {
+                chosen.push(files[i]);
+            }
+            i <- i + 1;
+        }
+        status <- lint_once(c, &levels, words, &chosen);
+        # a denied lint (9) lets the other members be linted; anything else ends the command
+        $if (status != ST_OK && status != 9) {
+            $ret status;
+        }
+        $if (status == 9) {
+            worst <- 9;
+        }
+        s <- s + 1;
+    }
+    $if (sets.len() == 0) {
+        $var: $list[str] levels <- [];
+        $ret lint_once(c, &levels, words, inputs);
+    }
+    $ret worst;
 }
 
 $fn: doc_command(c: &mut Ctx, args: &$list[str]) -> int64 {

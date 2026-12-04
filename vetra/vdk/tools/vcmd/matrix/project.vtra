@@ -267,6 +267,30 @@ $fn: member_words(c: &mut Ctx, owner: str, full: &mut $list[str]) -> int64 {
     $ret ST_OK;
 }
 
+# add --workspace-dep, at a workspace root or in one of its members: the entry goes into $workspace_dependencies of the root, which no
+# member takes yet, so no lock changes. full starts with the word and --project.
+$fn: shared_words(c: &mut Ctx, full: &mut $list[str]) -> int64 {
+    $var: bool is <- false;
+    $var: Workspace w <- mn_workspace_new();
+    $var: str fault <- mn_workspace(c.root, &mut is, &mut w);
+    $if (fault.length > 0) {
+        $ret fail(c, "ERR_CLI_MANIFEST_INVALID", fault);
+    }
+    $if (!is) {
+        $var: str above <- "";
+        $var: str owner <- mn_profile_root(c.root, &mut above);
+        $if (above.length > 0) {
+            $ret fail(c, "ERR_CLI_MANIFEST_INVALID", "workspace at " + owner + ": " + above);
+        }
+        $if (owner == c.root) {
+            $ret bad_flag(c, "--workspace-dep needs a workspace: run it at its root or in a member");
+        }
+        full[1] <- "--project=" + owner;
+    }
+    full.push("--workspace-dep");
+    $ret ST_OK;
+}
+
 # the package words in a workspace: sync and update at its root resolve every member into the one lock there, tree and verify read that
 # lock. A member has no lock of its own: add and remove inside one edit it and bring the lock of the root up to date, publish runs there,
 # and the other words run at the root.
@@ -289,7 +313,7 @@ $fn: workspace_words(c: &mut Ctx, sub: str, full: &mut $list[str]) -> int64 {
         $ret bad_flag(c, "this package lies in the workspace at " + owner + ", which holds the lock: run vetra pkg " + sub + " there");
     }
     $if (sub == "add" || sub == "remove" || sub == "publish") {
-        $ret bad_flag(c, "vetra pkg " + sub + " does not run at a workspace root, which has no dependencies of its own: run it in the folder of a member");
+        $ret bad_flag(c, "vetra pkg " + sub + " does not run at a workspace root, which has no dependencies of its own: run it in the folder of a member, or declare one for the members with pkg add --workspace-dep");
     }
     $if (sub == "sync" || sub == "update") {
         $var: uint64 before <- full.len();
@@ -315,6 +339,7 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: str precise <- "";
     $var: bool aggressive <- false;
     $var: bool breaking <- false;
+    $var: bool declaring <- false;
     $var: $list[str] pass <- [];
     $var: $list[str] words <- [];
     $var: uint64 i <- 0;
@@ -365,6 +390,8 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             breaking <- true;
         } $elif (a == "--dev") {
             development <- true;
+        } $elif (a == "--workspace-dep") {
+            declaring <- true;
         } $elif (a == "--undo") {
             undo <- true;
         } $elif (a == "--frozen-lockfile") {
@@ -414,6 +441,9 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $if ((aggressive || breaking) && sub != "update") {
         $ret bad_flag(c, "--aggressive and --breaking belong to pkg update");
+    }
+    $if (declaring && (sub != "add" || development)) {
+        $ret bad_flag(c, "--workspace-dep belongs to pkg add, without --dev");
     }
     $if ((development || requirement.length > 0) && !(sub == "add" || (sub == "remove" && requirement.length == 0))) {
         $ret bad_flag(c, "--dev belongs to pkg add and pkg remove, --version to pkg add");
@@ -516,7 +546,11 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $if ((sub == "sync" && frozen_lock) || ((sub == "sync" || change || raise) && (c.locked == 1 || c.frozen == 1))) {
         full.push("--locked");
     }
-    status <- workspace_words(c, sub, &mut full);
+    $if (declaring) {
+        status <- shared_words(c, &mut full);
+    } $else {
+        status <- workspace_words(c, sub, &mut full);
+    }
     $if (status != ST_OK) {
         $ret status;
     }
