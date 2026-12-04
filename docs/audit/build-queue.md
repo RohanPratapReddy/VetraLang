@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| key | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` |
 
 ## Queued, in order
-Items with new owner decisions come first. Installation key limits is passed over while its open points wait on the owner and GitHub.
+Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 5 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 10 | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
-| 11 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 2 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 3 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 5 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 9 | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` | `minimal-systems-compiler.md` |
+| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list |
+| 11 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -124,7 +124,7 @@ Must be absent:
 - Confirmed by the owner (2026-12-03): enclave report data encodes the key length as 8 bytes little endian, nonce at least 16 bytes. Next pass records it in `docs/non-std/virt`.
 - Elsewhere: `sys_quota_path` has no length check (system libraries, sent); tar reader treats a zero limit as unlimited (service libraries); lists inside structures are shared (compiler VF-02).
 
-### K: installation key limits (second pass ended 2026-12-04, partly open; `installation-key.md`)
+### K: installation key limits (running; second pass ended 2026-12-04, partly open; `installation-key.md`)
 - Done in the second pass: password commands work in both profiles; new protection uses Argon2id 46 MiB, 1 pass (keys protected earlier stay readable); VF-20 fixed.
 - Hybrid suite 2 is not wired into `vetrac/encrypt` writer, parser, trust store or commands (waits for the owner); hybrid certificates undefined.
 - Stronger Argon2 parameters wait for faster generated code.
@@ -152,7 +152,8 @@ Must be absent:
 - Later pass: the shell runners are replaced by Vetra tests in `tests/vdk/tools/translational` (uncommitted; provider output and native statuses are recorded fixtures; `emit_*` need `clang`, `emit_programs_*` need `tests/vetrac/compl/lang`). LLVM IR: `byval` and block operations of any length added.
 - Pass of 2026-12-04: VF-28 fixed (`mktemp -d`); LLVM IR odd integer widths (as values) and `llvm.trap`. The compiler's translation writer items are not done.
 
-### T: development tools (running; `development-tools.md`)
+### T: development tools (`development-tools.md`)
+- Pass of 2026-12-04 (b24be4411, b2b8cb0e1, bfad8353b): VF-13 default refusal (`index unsigned` opts out); `pkg update --precise`. The matrix runner had 329 passes and 10 failures in translate, keys, mvc and vre lines whose helpers were not built; its two `keys` lines without `--root` were removed.
 - Pass of 2026-12-04 (e6bee2341, 9c7291db0): `vpackage update`, trust line `index ends`; `vetra pkg` does not forward `update` or `snapshot` (command line). VF-13 default refusal needs an owner decision.
 - Pass of 2026-12-03 (42d29e83e): `vpackage add` and `remove`, signed snapshot end (`--until`), the old Python checks replaced by uncommitted Vetra tests. Open: VF-13 residuals; `update`; verification of library Ed25519, zstd and YAML; `vmake` parallel rules and hooks; docs, lint, benchmark and fuzz tools; `vcmd` not rebuilt after `h_now` was added to `host_io`; the VF-13 finding row (vulnerability item).
 - Assembler, disassembler, image canon, rehash, verify and fuzz, linker: wait on the virtual machine set, a `.vobj` layout and a compiler that writes objects.
@@ -227,8 +228,8 @@ Must be absent:
 - Engines: `mvc` stays minimal; engines are rewritten without `str`, lists, `Result`, `Option` and `$impl`, a few math engines first to measure the effort.
 - Installation key: replacement on copies stays automatic.
 - Tests: clean up `tests/` and commit the Vetra tests once the running passes stop writing there.
-- VF-34: `vetra keys` uses its own installation folder and refuses when it cannot be determined (done, 3295323c6; the key tool half of VF-34 is with installation key limits).
-- VF-35: the seal policy is read from `<runtime-home>/conf/policy`; a policy file in the old location is refused (done, 3295323c6; the key tool half of VF-34 is with installation key limits).
+- VF-34: `vetra keys` uses its own installation folder and refuses when it cannot be determined (command line half done, 3295323c6; key tool half with installation key limits).
+- VF-35: the seal policy is read from `<runtime-home>/conf/policy`; a policy file in the old location is refused (command line half done, 3295323c6; key tool half with installation key limits).
 - VF-31: WASI random is not predictable by default; the deterministic mode is switched on explicitly (virtualization).
 - VF-13: a missing or replayed package index is refused by default, with an explicit opt out line in the trust file (development tools).
 - Engines: `gen_adv_math.py` may emit the row kernels in `vlib/_base/math` in the list free form beside the old form; the fixed capacities are accepted (engines and lookups, after structures and mathematics).
