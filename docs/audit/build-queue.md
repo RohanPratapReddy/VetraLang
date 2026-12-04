@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | `mvc`: run the `cross` job, open items | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
-| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
+| cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -18,16 +18,16 @@ Items with new owner decisions come first.
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
-| 3 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
-| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 5 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
-| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 9 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 2 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list; quote chains unblocked (X.509 now takes ECDSA and RSA), update its pages |
+| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
+| 4 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
+| 6 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | VF-42 (certificate extensions and revocation lists), then Y list |
+| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list; secret attribute names are a fixed list |
+| 9 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 11 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -236,7 +236,7 @@ Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8
 - `--org-anchor`, `--may-certify`, `--chain` are not flags in `docs/cli`.
 - Compiler: `vc_narrowing` does not hold a child authority's `name_permit` or `product_prefixes` to its issuer's (VF-11, still open for the compiler's certificate commands).
 
-### C: `vetra` command line (resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
+### C: `vetra` command line (running; resume list in `command-line.md`) (`docs/cli`, owner 2026-12-03)
 - Pass of 2026-12-04 (fourth): VF-34 (command line part) and VF-35 fixed after the owner's decision: `vetra keys` adds the root of its own installation or refuses; the seal policy is read from `<runtime-home>/conf/policy` and a file left in `bin/conf/policy` stops the command. `pkg update`, one workspace lock (`vpackage --member`), `test` takes profiles (`vtest --profile/-O`). Open: `strip` on an absent key folder (installation key); `pkg snapshot` has no documented word; installation not relocatable; strict sandbox; `run_matrix_tests.sh` has no Vetra replacement.
 - VF-34: `vetra keys` does not pass its installation root to `vetra_key` (default `/opt/vetra`), and `strip` succeeds on an absent key folder. VF-35: the seal policy is read from `bin/conf/policy` in the release layout, the architecture page says `<runtime-home>/conf/policy` (owner question).
 - Pass of 2026-12-04: `pkg add/remove`, the installation seal policy (`conf/policy/seal.yml`), manifest `$profiles`, `build`/`check` over `$workspace` members, `make --sandbox=on` (no sockets for rules). Open: installation not relocatable; one shared lock of a workspace; strict sandbox; `run_matrix_tests.sh` has no Vetra replacement. Key word forwarding is not done: this pass had the approval only as relayed by an agent, after a permission denial, and did not act on it.
@@ -247,7 +247,8 @@ Open: for the sealing item, writing a `.vsig` (the needs are listed in section 8
 - Debug, execute and checkpoint commands wait on the virtual machine (held item A); signing, decryption and key commands wait on sealing. Each refuses until its backend is real.
 - Dispatcher built (6fa10a9ea): 329 runner checks reported. Open: installation not relocatable; `seal-and-cli.md` outdated statement; policy floor file, manifest profiles, workspaces; no build sandbox.
 
-### P: vulnerability prevention (running; sixth pass ended 2026-12-04; `vulnerability-fixes.md`, findings VF-01 to VF-43)
+### P: vulnerability prevention (sixth pass ended 2026-12-04; `vulnerability-fixes.md`, findings VF-01 to VF-43)
+- Sixth pass (05f62ff20): VF-41 and VF-43 (boot, with the running `mvc` pass), VF-42 (certificate validation, system libraries); VF-40 sits in the compiler pass's uncommitted lines. The compiler regression programs were run by the `mvc` pass inside the bootstrap acceptance (341 pass, 7 fail, with the compiler pass).
 - Sixth pass: boot loader and first kernel at 496431979, certificate signature verification (test passes in both profiles), VF-13, VF-31, VF-34 and VF-35 checked as fixed (read), the WebAssembly additions, virtio socket, naming round six and (sampled) the math argument layout; nothing booted. New: VF-41 (boot rollback protection can be absent while the machine starts; mvc and boot), VF-42 (certificate purpose and revocation list limits; system and service libraries), VF-43 (boot page tables keep a writable and runnable alias; mvc and boot). The compiler finding on `list[i].field <- f()` is VF-40, written by the compiler item and not committed by this pass. The compiler regression programs and `wasm_test.vtra` stay refused to this session.
 - Open now: VF-12, VF-36 and VF-38 (until the compiler item commits its update of the rows), VF-41 to VF-43 and the open parts of VF-02 to VF-04, VF-10, VF-17, VF-19, VF-21 (page wording), VF-29.
 - Fifth pass: VF-24, VF-27, VF-28, VF-30 and VF-32 stand as fixed (read); rows VF-10, VF-13, VF-17, VF-19, VF-29, VF-31, VF-34, VF-35 brought up to date. New: VF-36 (list release pass counts no returns in its size bound; compiler), VF-37 (naming: search by value told secrets; fixed), VF-38 (dictionary hash not seeded; compiler, structures), VF-39 (ORM function names and cast types unchecked in strict mode; fixed). VF-29 also open: a `&[T]` slice copied into a `[T]` variable or parameter can be written (compiler). Uncommitted tests `tests/vulnerability/{vndi/secret_matching,stdlib/sql_names}.vtra`. `tests/vdk/vndi/signed_entries.vtra` stopped at loading its policy from this session's scratch folder (naming). The compiler regression programs and `wasm_test.vtra` stay refused to this session.
