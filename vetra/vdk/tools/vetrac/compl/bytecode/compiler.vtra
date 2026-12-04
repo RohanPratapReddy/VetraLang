@@ -2782,6 +2782,14 @@ $const: int64 C_SAWLT <- 3376;
 $const: int64 C_OWNDECL <- 3384;
 # the first ownership event of the function being compiled
 $const: int64 C_EVBASE <- 1392;
+# "/" and "%" being compiled stand for div_trunc and rem_trunc
+$const: int64 C_TRUNC <- 1424;
+# "--integer-slash": refuse "/" between integers in the libraries and tools of the tree too
+$const: int64 F_INTSLASH <- 4096;
+$fn: int_slash_refused(ptr cx) -> bool {
+    $ret (rd(cx, C_FLAGS) & F_SEED) == 0 && rd(cx, P_MOD) != rd(cx, P_PRELUDE)
+        && (!mod_trusted(cx, rd(cx, P_MOD)) || ((rd(cx, C_FLAGS) & F_INTSLASH) != 0 && !mod_in(cx, rd(cx, P_MOD), "/vetrac/compl/", 14)));
+}
 $const: int64 OWN_EV_MAX <- 65536;
 $const: int64 OWN_EV_REC <- 48;
 $const: int64 OWN_USE <- 0;
@@ -4673,7 +4681,7 @@ $fn: fold(ptr cx, int64 op, int64 t) -> void {
             $var: int64 m <- a % b;
             $if (op == VO_DIV) { r <- q; }
             $else $if (op == VO_FDIV) { r <- q; $if (m != 0 && ((m < 0) != (b < 0))) { r <- q - 1; } }
-            $else { r <- m; $if (m != 0 && ((m < 0) != (b < 0)) && (rd(cx, C_FLAGS) & F_SEED) == 0) { r <- m + b; } }
+            $else { r <- m; $if (m != 0 && ((m < 0) != (b < 0)) && (rd(cx, C_FLAGS) & F_SEED) == 0 && rd(cx, C_TRUNC) == 0) { r <- m + b; } }
         }
         $if (t == T_ILIT && uns == 1 && (r as uint64) > 0x7FFFFFFFFFFFFFFF) { big <- 1; } $else { big <- 0; }
         $if (t == T_ILIT) { p_set(cx, 0, T_ILIT, r); wr(cx, P_BIG, big); } $else { p_const(cx, t, ty_normalize(t, r)); }
@@ -5050,6 +5058,9 @@ $fn: combine(ptr cx, int64 op) -> void {
         $if (ty_is_float(t)) { p_fail(cx, E_UNSUPPORTED, "floating point"); } $else { p_fail(cx, E_BAD_OPERAND, ty_name(t)); }
         $ret;
     }
+    $if (op == VO_DIV && rd(cx, C_TRUNC) == 0 && int_slash_refused(cx)) {
+        p_fail(cx, E_BAD_OPERAND, "\"/\" between integers is true division, which is not built yet: write \"//\" for the floored quotient, div_trunc(a, b) for the quotient cut toward zero (the two differ when the signs of the operands differ), or cast both to float64"); $ret;
+    }
     # convert both sides to t
     $if (t != T_ILIT) {
         $if (!coerce(cx, t)) { $ret; }
@@ -5066,8 +5077,8 @@ $fn: combine(ptr cx, int64 op) -> void {
     $var: int64 ty <- rd(cx, P_T);
     $var: int64 imm <- 0;
     $if ((op == VO_ADD || op == VO_SUB || op == VO_MUL) && rd(cx, P_DEV) == 1 && !bare_off(cx, 2)) { imm <- 1; }
-    $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_REM && ty_is_signed(ty)) {
-        # the first-stage dialect's remainder takes the sign of the dividend
+    $if (((rd(cx, C_FLAGS) & F_SEED) != 0 || rd(cx, C_TRUNC) != 0) && op == VO_REM && ty_is_signed(ty)) {
+        # rem_trunc, and the first-stage dialect's remainder, take the sign of the dividend
         p_set(cx, 1, rty, vir_def(cx, VO_REM | ((ty) <&s 8), rty, lv4, rv4, REM_TRUNC));
         $ret;
     }
@@ -6919,6 +6930,24 @@ $fn: parse_primary(ptr cx) -> void {
             wr(cx, P_DEV, 0);
             combine(cx, wop);
             wr(cx, P_DEV, sdev);
+            $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+            $ret;
+        }
+        $if ((name_is(np, nl, "div_trunc") || name_is(np, nl, "rem_trunc")) && (rd(cx, C_FLAGS) & F_SEED) == 0 && fn_find(cx, np, nl) < 0 && loc_find(cx, np, nl) < 0) {
+            # div_trunc(a, b), rem_trunc(a, b): the quotient cut toward zero and the remainder with the sign of a
+            $var: int64 dop <- VO_DIV;
+            $if (name_is(np, nl, "rem_trunc")) { dop <- VO_REM; }
+            lex_next(cx);
+            $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+            parse_expr(cx);
+            $if (!expect_op(cx, op1(44), ",")) { p_err(cx); $ret; }
+            ps_push(cx);
+            parse_expr(cx);
+            ps_pop_left(cx);
+            wr(cx, V_SRCOFF, at);
+            wr(cx, C_TRUNC, 1);
+            combine(cx, dop);
+            wr(cx, C_TRUNC, 0);
             $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
             $ret;
         }

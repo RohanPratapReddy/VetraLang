@@ -243,7 +243,7 @@ $bench: "prefix_sum_1m_f32"(iterations: 200, warmup: 10) {
 
 > **RESOLVED (R2 audit; true division is authoritative, constants §2.4/§13.4/§14.3 aligned)**: this document defines `/` as floating-point (true) division, while [`constants,notations-and-operators.md`](constants,notations-and-operators.md) §14.3 and §13.4 speak of integer `/`, `/=` "by zero" trapping. Proposed: `int / int` yields a float (so it never traps on a zero divisor; it produces `±inf`/`NaN`), and the trap rules belong to `//`, `%`, `//=`, `%=`; an integer `/=` target requires an explicit cast. See `gaps/A6.md`.
 
-> **Implementation status (`compl`)**: `%` and `//` behave as this section says. `/` on two integers does not yet: it yields the integer type and truncates toward zero. Sources in the tree rely on that, so changing it is an open decision for the owner; until then write `//` where a floored integer quotient is meant.
+> **Implementation status (`compl`)**: `%` and `//` behave as this section says. `/` on two integers reaches the documented float result in stages. In program sources it is refused (also as `/=`): write `//` for the floored quotient, `div_trunc(a, b)` for the quotient cut toward zero (the two differ when the signs of the operands differ; `rem_trunc(a, b)` is the matching remainder), or convert both operands to `float64`. The libraries and tools of the tree are being migrated; until then `/` there still yields the integer type and truncates toward zero (`--integer-slash` refuses it there too), as does the first-stage dialect in which the compiler itself is built. Only after the migration is complete does `/` on integers yield the float result.
 
 ---
 

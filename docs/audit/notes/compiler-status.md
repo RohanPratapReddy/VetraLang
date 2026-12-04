@@ -44,4 +44,4 @@ b36189b2 2026-12-03 compl_stable = fixpoint: stmac guards, fn types, sqrt/fabs, 
 - "$dict" and "$set" hashes are seeded per table. The automatic list release pass covers more cases and checks its buffers exactly.
 - "--library-copies" lists "<- *reference" copies of containers in the libraries of the tree.
 - Priority kernels: the error registry assembles again (one name per code in __vetragot__, shared numbers for the two budget codes).
-- Open: integer "/" truncates where the conventions say true division (owner decision).
+- Integer "/" (true division in the conventions) is being brought in by stages: program sources are refused with a diagnostic that names "//", div_trunc/rem_trunc and the cast; the libraries and tools of the tree still truncate (--integer-slash lists them). The float result follows once they are migrated.
