@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
+| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 | cli | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (ninth resume 1a4f111b0: lint names, HTML documents, `$mk_verify`, block manifests) |
-| 4 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
-| 6 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
-| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
-| 8 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
-| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (tenth pass 2df40f80e: VF-54, shallow clone accepted in library sources) |
-| 10 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
+| 3 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (eighth resume 0d601c729: first Go front end, fixed point multiply) |
+| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (multiple values, reference types, console ports and network offloads, fe668a1da); `enclave` facade checks wait for the owner |
+| 5 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 8 5971e1f74: `pipe`, `re`, numeric routes; rest of `math/core`, router, `calculus/grad`; `compression` and `security` wait) |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (f86a74786: block scalars fixed, document and property list dates); compressing Brotli, address translation, edge ingress |
+| 7 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (ninth round 44c7d7b63: directory protocol faults fixed, loopback pairs); removals behind the library in searches and watches |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (tenth pass 2df40f80e: VF-54, shallow clone accepted in library sources) |
+| 9 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (filter designs, 365baa39e); remaining signal library items |
+| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (streaming, 842ba36c8); `current` link waits on `vndi` host calls; `.rpm`, `.pkg`, `.msi`, add-on installation |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -207,6 +207,11 @@ The expression index gave no answer for `normal_cdf_wrt_mu(x)` (rule 111) and fo
 ### `mvc` user profile done (b0b47d293, 326d2556e)
 
 `-T` documented; port, interrupt, privilege entry, processor unit and fault address routines refused in the user profile (the last two groups on the pass's recommendation). Not inspected: `$asm` text of trusted library files and linked objects. `mvc` has no unblocked work.
+
+### Asked of other owners by the runtime pass (842ba36c8)
+
+- Naming (`vlib/vndi`): `symlinkat` and `readlinkat` in the host call list, confined, so the `current` link can be built.
+- System libraries and compiler: most remaining packaging time is the library zstd compressor (about 1 to 3 us a byte), SHA-256 and byte copies through lists.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
