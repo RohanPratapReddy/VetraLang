@@ -37,24 +37,43 @@ $fn:"memi_mul"(uint64 a, uint64 b, &uint64 out) -> bool {
     $ret true;
 }
 
+# Memory held by address: a reference has no arithmetic, so places are computed through these helpers. None of them checks a bound.
+# memi_ref(a): the byte at address a; memi_at(p, i): the byte i after p; memi_null(): the address zero; memi_is_null(p)
+$fn:"memi_ref"(uint64 a) -> &uint8 {
+    $ret a as ptr as &uint8;
+}
+
+$fn:"memi_at"(&uint8 p, uint64 i) -> &uint8 {
+    $ret ((p as uint64) + i) as ptr as &uint8;
+}
+
+$fn:"memi_null"() -> &uint8 {
+    $var: uint64 zero <- 0;
+    $ret zero as ptr as &uint8;
+}
+
+$fn:"memi_is_null"(&uint8 p) -> bool {
+    $ret (p as uint64) == 0;
+}
+
 # memi_map(len) -> address of len zero-filled bytes from the operating system (rounded up to whole pages by the kernel), 0 on failure
 $fn:"memi_map"(uint64 len) -> &uint8 {
     $var: int64 r <- 0;
     $var: uint64 rounded <- 0;
     $if (!memi_round_up(len, MEMI_PAGE, &rounded) || rounded == 0) {
-        $ret 0;
+        $ret memi_null();
     }
     r <- $sys_mmap(rounded);
     $if (r < 0 && r > 0 - 4096) {
-        $ret 0;
+        $ret memi_null();
     }
-    $ret r as &uint8;
+    $ret memi_ref(r as uint64);
 }
 
 $fn:"memi_zero"(&uint8 p, uint64 n) {
     $var: uint64 i <- 0;
     $while (i < n) {
-        *(p + i) <- 0;
+        *memi_at(p, i) <- 0;
         i += 1;
     }
     $ret;
@@ -63,7 +82,7 @@ $fn:"memi_zero"(&uint8 p, uint64 n) {
 $fn:"memi_fill"(&uint8 p, uint64 n, uint8 v) {
     $var: uint64 i <- 0;
     $while (i < n) {
-        *(p + i) <- v;
+        *memi_at(p, i) <- v;
         i += 1;
     }
     $ret;
@@ -74,7 +93,7 @@ $fn:"memi_copy"(&uint8 dst, &uint8 src, uint64 n) {
     $var: uint64 i <- 0;
     $if ((dst as uint64) <= (src as uint64)) {
         $while (i < n) {
-            *(dst + i) <- *(src + i);
+            *memi_at(dst, i) <- *memi_at(src, i);
             i += 1;
         }
         $ret;
@@ -82,7 +101,7 @@ $fn:"memi_copy"(&uint8 dst, &uint8 src, uint64 n) {
     i <- n;
     $while (i > 0) {
         i -= 1;
-        *(dst + i) <- *(src + i);
+        *memi_at(dst, i) <- *memi_at(src, i);
     }
     $ret;
 }

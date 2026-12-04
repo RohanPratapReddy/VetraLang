@@ -28,7 +28,7 @@ $struct:TierPolicy {
 
 $struct:Allocator {
     &uint8 state;
-    $fn(&uint8, uint64, uint64, &&uint8) -> int64 allocate;
+    $fn(&uint8, uint64, uint64, & &uint8) -> int64 allocate;
     $fn(&uint8, &uint8, uint64, uint64) -> int64 deallocate;
     $fn(&uint8, &uint8) -> bool owns;
     $fn(&uint8, &AllocStats) stats;
@@ -101,7 +101,7 @@ $fn:"fragmentation_permille_of"(uint64 largest, uint64 total) -> uint64 {
 }
 
 # Allocator_allocate(a, size, align, out) -> status; the dispatch of the interface
-$fn:"Allocator_allocate"(&Allocator a, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"Allocator_allocate"(&Allocator a, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $ret a.allocate(a.state, size, align, out);
 }
 
@@ -123,7 +123,7 @@ $fn:"Allocator_kind"(&Allocator a) -> AllocatorKind {
 }
 
 # Allocator_allocate_zeroed(a, size, align, out): allocate, then zero the bytes (the default method of the trait)
-$fn:"Allocator_allocate_zeroed"(&Allocator a, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"Allocator_allocate_zeroed"(&Allocator a, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: int64 st <- a.allocate(a.state, size, align, out);
     $if (st == 0 && size != 0) {
         memi_zero(*out, size);
@@ -133,7 +133,7 @@ $fn:"Allocator_allocate_zeroed"(&Allocator a, uint64 size, uint64 align, &&uint8
 
 # Allocator_grow(a, ptr, old_size, new_size, align, out): new block, old_size bytes preserved, old block released.
 # Shrink uses the same function (new_size < old_size keeps new_size bytes). A failure leaves the old block untouched.
-$fn:"Allocator_grow"(&Allocator a, &uint8 ptr, uint64 old_size, uint64 new_size, uint64 align, &&uint8 out) -> int64 {
+$fn:"Allocator_grow"(&Allocator a, &uint8 ptr, uint64 old_size, uint64 new_size, uint64 align, & &uint8 out) -> int64 {
     $var: int64 st <- 0;
     $var: uint64 keep <- old_size;
     $if (new_size < keep) {
@@ -150,7 +150,7 @@ $fn:"Allocator_grow"(&Allocator a, &uint8 ptr, uint64 old_size, uint64 new_size,
 }
 
 # Allocator_alloc_array(a, count, elem_size, align, out): checked count * elem_size (overflow is ERR_MEM_ALLOCATOR_OUT_OF_MEMORY)
-$fn:"Allocator_alloc_array"(&Allocator a, uint64 count, uint64 elem_size, uint64 align, &&uint8 out) -> int64 {
+$fn:"Allocator_alloc_array"(&Allocator a, uint64 count, uint64 elem_size, uint64 align, & &uint8 out) -> int64 {
     $var: uint64 total <- 0;
     $if (!memi_mul(count, elem_size, &total)) {
         $ret MEM_E_OOM;

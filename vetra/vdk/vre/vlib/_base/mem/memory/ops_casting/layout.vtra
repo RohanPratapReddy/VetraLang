@@ -85,7 +85,7 @@ $fn:"Layout_pad_to_align"(&Layout l) -> Layout {
 
 # Layout_dangling(l) -> the non null, never dereferenceable address that equals the alignment
 $fn:"Layout_dangling"(&Layout l) -> &uint8 {
-    $ret l.align_bytes as &uint8;
+    $ret opsi_ref(l.align_bytes);
 }
 
 # stride_of(size, align): size rounded up to the alignment
@@ -128,7 +128,7 @@ $fn:"align_offset"(&uint8 ptr, uint64 target_align) -> uint64 {
 }
 
 # assume_aligned(ptr, n, out) -> status: ERR_MEM_ALIGNMENT unless ptr is a multiple of n (a power of two); *out is ptr
-$fn:"assume_aligned"(&uint8 ptr, uint64 n, &&uint8 out) -> int64 {
+$fn:"assume_aligned"(&uint8 ptr, uint64 n, & &uint8 out) -> int64 {
     $if (!is_aligned_to(ptr as uint64, n)) {
         $ret OPS_E_ALIGNMENT;
     }
@@ -143,7 +143,7 @@ $fn:"launder"(&uint8 p) -> &uint8 {
 
 # container_of(field_ptr, field_offset) -> the address of the enclosing struct; the offset is passed (offset_of needs reflection)
 $fn:"container_of"(&uint8 field_ptr, uint64 field_offset) -> &uint8 {
-    $ret field_ptr - field_offset;
+    $ret opsi_ref((field_ptr as uint64) - field_offset);
 }
 
 # tny_ptr_narrow(full_addr, slab_base, out) -> status: the 16 bit offset of an address inside the 64 KiB slab at slab_base

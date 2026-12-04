@@ -8,7 +8,7 @@ $struct:NonNull { &uint8 inner; }
 
 # NonNull_new(ptr, out) -> true and the wrapper for a non null pointer, false for null
 $fn:"NonNull_new"(&uint8 ptr, &NonNull out) -> bool {
-    $if (ptr == 0) {
+    $if ((ptr as uint64) == 0) {
         $ret false;
     }
     out.inner <- ptr;
@@ -23,7 +23,7 @@ $fn:"NonNull_new_unchecked"(&uint8 ptr) -> NonNull {
 
 $fn:"NonNull_dangling"(uint64 align) -> NonNull {
     $var: NonNull n;
-    n.inner <- align as &uint8;
+    n.inner <- opsi_ref(align);
     $ret n;
 }
 
@@ -36,7 +36,7 @@ $fn:"addr"(&uint8 ptr) -> uint64 {
 }
 
 $fn:"with_addr"(&uint8 ptr, uint64 new_addr) -> &uint8 {
-    $ret new_addr as &uint8;
+    $ret opsi_ref(new_addr);
 }
 
 $fn:"expose_provenance"(&uint8 ptr) -> uint64 {
@@ -44,20 +44,20 @@ $fn:"expose_provenance"(&uint8 ptr) -> uint64 {
 }
 
 $fn:"from_exposed_addr"(uint64 exposed) -> &uint8 {
-    $ret exposed as &uint8;
+    $ret opsi_ref(exposed);
 }
 
 $fn:"without_provenance"(uint64 raw_int_addr) -> &uint8 {
-    $ret raw_int_addr as &uint8;
+    $ret opsi_ref(raw_int_addr);
 }
 
 $fn:"dangling_ptr"(uint64 align) -> &uint8 {
-    $ret align as &uint8;
+    $ret opsi_ref(align);
 }
 
 # ptr_offset(ptr, count, elem_size, alloc_bound_bytes, out) -> status: ptr moved by count elements must stay inside the allocation of
 # alloc_bound_bytes that starts at ptr (the end address is allowed); ERR_MEM_OUT_OF_RANGE otherwise
-$fn:"ptr_offset"(&uint8 ptr, int64 count, uint64 elem_size, uint64 alloc_bound_bytes, &&uint8 out) -> int64 {
+$fn:"ptr_offset"(&uint8 ptr, int64 count, uint64 elem_size, uint64 alloc_bound_bytes, & &uint8 out) -> int64 {
     $var: uint64 delta <- 0;
     $if (count < 0) {
         $ret OPS_E_RANGE;
@@ -69,25 +69,25 @@ $fn:"ptr_offset"(&uint8 ptr, int64 count, uint64 elem_size, uint64 alloc_bound_b
     $if (delta > alloc_bound_bytes) {
         $ret OPS_E_RANGE;
     }
-    *out <- ptr + delta;
+    *out <- opsi_at(ptr, delta);
     $ret OPS_OK;
 }
 
 $fn:"ptr_add"(&uint8 ptr, uint64 count, uint64 elem_size) -> &uint8 {
-    $ret ptr + count * elem_size;
+    $ret opsi_at(ptr, count * elem_size);
 }
 
 $fn:"ptr_sub"(&uint8 ptr, uint64 count, uint64 elem_size) -> &uint8 {
-    $ret ((ptr as uint64) - count * elem_size) as &uint8;
+    $ret opsi_ref((ptr as uint64) - count * elem_size);
 }
 
 $fn:"byte_offset"(&uint8 ptr, int64 byte_delta) -> &uint8 {
-    $ret ((ptr as int64) + byte_delta) as &uint8;
+    $ret opsi_ref(((ptr as uint64) as int64 + byte_delta) as uint64);
 }
 
 # ptr_diff(end, start, elem_size) -> the signed distance in elements (elem_size must divide the byte distance)
 $fn:"ptr_diff"(&uint8 end, &uint8 start, uint64 elem_size) -> int64 {
-    $ret (((end as int64) - (start as int64)) // (elem_size as int64));
+    $ret div_trunc(((end as uint64) as int64) - ((start as uint64) as int64), elem_size as int64);
 }
 
 # Pin: a pointer wrapper whose pointee is never moved; every value is Unpin yet, new always succeeds

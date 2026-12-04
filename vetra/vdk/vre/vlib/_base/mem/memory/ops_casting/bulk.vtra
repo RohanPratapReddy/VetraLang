@@ -21,7 +21,7 @@ $fn:"mem_copy"(&uint8 dst, &uint8 src, uint64 byte_len) -> int64 {
         $ret OPS_E_OVERLAP;
     }
     $while (i < byte_len) {
-        *(dst + i) <- *(src + i);
+        *opsi_at(dst, i) <- *opsi_at(src, i);
         i += 1;
     }
     $ret OPS_OK;
@@ -32,7 +32,7 @@ $fn:"mem_move"(&uint8 dst, &uint8 src, uint64 byte_len) {
     $var: uint64 i <- 0;
     $if ((dst as uint64) <= (src as uint64)) {
         $while (i < byte_len) {
-            *(dst + i) <- *(src + i);
+            *opsi_at(dst, i) <- *opsi_at(src, i);
             i += 1;
         }
         $ret;
@@ -40,7 +40,7 @@ $fn:"mem_move"(&uint8 dst, &uint8 src, uint64 byte_len) {
     i <- byte_len;
     $while (i > 0) {
         i -= 1;
-        *(dst + i) <- *(src + i);
+        *opsi_at(dst, i) <- *opsi_at(src, i);
     }
     $ret;
 }
@@ -48,7 +48,7 @@ $fn:"mem_move"(&uint8 dst, &uint8 src, uint64 byte_len) {
 $fn:"mem_set"(&uint8 dst, uint8 byte_val, uint64 byte_len) {
     $var: uint64 i <- 0;
     $while (i < byte_len) {
-        *(dst + i) <- byte_val;
+        *opsi_at(dst, i) <- byte_val;
         i += 1;
     }
     $ret;
@@ -227,7 +227,7 @@ $fn:"copy_from_slice"(&[uint8] dst, &[uint8] src) -> int64 {
     $if (dst.len != src.len) {
         $ret OPS_E_LENGTH;
     }
-    mem_move(dst.ptr, src.ptr, src.len);
+    mem_move(opsi_ref(dst.ptr as uint64), opsi_ref(src.ptr as uint64), src.len);
     $ret OPS_OK;
 }
 
@@ -236,7 +236,7 @@ $fn:"copy_nonoverlapping"(&[uint8] src, &[uint8] dst) -> int64 {
     $if (dst.len != src.len) {
         $ret OPS_E_LENGTH;
     }
-    $ret mem_copy(dst.ptr, src.ptr, src.len);
+    $ret mem_copy(opsi_ref(dst.ptr as uint64), opsi_ref(src.ptr as uint64), src.len);
 }
 
 # copy_within(buf, src_start, src_end, dst_start) -> status: ERR_MEM_OUT_OF_RANGE unless src_start <= src_end <= len and the destination fits
@@ -249,7 +249,7 @@ $fn:"copy_within"(&[uint8] buf, uint64 src_start, uint64 src_end, uint64 dst_sta
     $if (dst_start > buf.len || n > buf.len - dst_start) {
         $ret OPS_E_RANGE;
     }
-    mem_move(buf.ptr + dst_start, buf.ptr + src_start, n);
+    mem_move(opsi_at(buf.ptr as ptr as &uint8, dst_start), opsi_at(buf.ptr as ptr as &uint8, src_start), n);
     $ret OPS_OK;
 }
 
@@ -258,9 +258,9 @@ $fn:"mem_swap_nonoverlapping"(&uint8 a, &uint8 b, uint64 byte_len) {
     $var: uint64 i <- 0;
     $var: uint8 t <- 0;
     $while (i < byte_len) {
-        t <- *(a + i);
-        *(a + i) <- *(b + i);
-        *(b + i) <- t;
+        t <- *opsi_at(a, i);
+        *opsi_at(a, i) <- *opsi_at(b, i);
+        *opsi_at(b, i) <- t;
         i += 1;
     }
     $ret;
@@ -302,7 +302,7 @@ $fn:"uninitialized_move"(&uint8 dst, &uint8 src, uint64 count, uint64 elem_size,
 $fn:"uninitialized_fill"(&uint8 dst, uint64 count, uint64 elem_size, &uint8 value) {
     $var: uint64 i <- 0;
     $while (i < count) {
-        mem_move(dst + i * elem_size, value, elem_size);
+        mem_move(opsi_at(dst, i * elem_size), value, elem_size);
         i += 1;
     }
     $ret;
@@ -341,7 +341,7 @@ $fn:"destroy_at"(&uint8 obj, $fn(&uint8) drop) {
 $fn:"destroy_n"(&uint8 items, uint64 n, uint64 elem_size, $fn(&uint8) drop) -> uint64 {
     $var: uint64 i <- 0;
     $while (i < n) {
-        drop(items + i * elem_size);
+        drop(opsi_at(items, i * elem_size));
         i += 1;
     }
     $ret n;
@@ -353,7 +353,7 @@ $fn:"destroy_range"(&uint8 items, uint64 count, uint64 elem_size, $fn(&uint8) dr
 }
 
 # construct_at(place, value, size) -> place: placement construction of a bitwise value
-$fn:"construct_at"(&uint8 place, &uint8 value, uint64 size) -> &uint8 {
+$fn:"construct_at"['a](&'a uint8 place, &uint8 value, uint64 size) -> &'a uint8 {
     mem_move(place, value, size);
     $ret place;
 }
