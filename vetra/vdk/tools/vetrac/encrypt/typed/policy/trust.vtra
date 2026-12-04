@@ -18,7 +18,21 @@ $struct: VsealTrust {
     uint64 stale_lists;             # accepted lists whose next update time has passed
     Arr[uint8:512] anchors;         # 16 keys of 32 bytes
     Arr[uint8:32768] revoked;       # 1024 keys
+    bool has_org;                   # one organization key may be pinned
+    Arr[uint8:32] org;
+    uint64 may;                     # certificate scope bits that the organization key may certify
+    bool soft;                      # soft revocation asked for; certificate chains are strict without it
+    uint64 deferred;                # lists of issuers that are not pinned keys, left to the chain rules
+    uint64 cert_count;              # supplied certificates, kept in the evidence slice
+    Arr[uint64:8] cert_at;
+    Arr[uint64:8] cert_len;
+    uint64 list_count;              # revocation list files, kept in the evidence slice
+    Arr[uint64:8] list_at;
+    Arr[uint64:8] list_len;
+    uint64 evidence_used;
 }
+
+$const: uint64 VSEAL_EVIDENCE_LEAF <- 65536;    # the front of the evidence is kept for the attached certificate
 
 # empties the view; only the counts and settings matter, key bytes beyond a count are never read
 $fn: vseal_trust_clear(&mut VsealTrust t) {
@@ -30,7 +44,53 @@ $fn: vseal_trust_clear(&mut VsealTrust t) {
     t.strict <- false;
     t.fresh_lists <- 0;
     t.stale_lists <- 0;
+    t.has_org <- false;
+    t.may <- 0;
+    t.soft <- false;
+    t.deferred <- 0;
+    t.cert_count <- 0;
+    t.list_count <- 0;
+    t.evidence_used <- VSEAL_EVIDENCE_LEAF;
     $ret;
+}
+
+# one organization key; a second one is refused
+$fn: vseal_trust_organization(&mut VsealTrust t, &[uint8] key) -> bool {
+    $if (t.has_org || !vseal_key_usable(key)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < 32) { t.org[i] <- key[i]; i += 1; }
+    t.has_org <- true;
+    $ret true;
+}
+
+# copies a file into the evidence slice behind what is there; the place it got, 0 when there is no room
+$fn: vseal_keep_evidence(&mut VsealTrust t, &[uint8] evidence, &[uint8] data) -> uint64 {
+    $var: uint64 at <- t.evidence_used;
+    $if (at < VSEAL_EVIDENCE_LEAF || at > evidence.len() || data.len() > evidence.len() - at) { $ret 0; }
+    t.evidence_used <- vseal_put_bytes(evidence, at, data);
+    $ret at;
+}
+
+# a supplied chain certificate (at most 8, each at most 65536 bytes)
+$fn: vseal_trust_certificate(&mut VsealTrust t, &[uint8] evidence, &[uint8] data) -> bool {
+    $if (t.cert_count >= 8 || data.len() == 0 || data.len() > 65536) { $ret false; }
+    $var: uint64 at <- vseal_keep_evidence(t, evidence, data);
+    $if (at == 0) { $ret false; }
+    t.cert_at[t.cert_count] <- at;
+    t.cert_len[t.cert_count] <- data.len();
+    t.cert_count <- t.cert_count + 1;
+    $ret true;
+}
+
+# a revocation list file for the chain rules (at most 8); vseal_load_revocation judges it for the pinned keys
+$fn: vseal_trust_list(&mut VsealTrust t, &[uint8] evidence, &[uint8] data) -> bool {
+    $if (t.list_count >= 8 || data.len() == 0) { $ret false; }
+    $var: uint64 at <- vseal_keep_evidence(t, evidence, data);
+    $if (at == 0) { $ret false; }
+    t.list_at[t.list_count] <- at;
+    t.list_len[t.list_count] <- data.len();
+    t.list_count <- t.list_count + 1;
+    $ret true;
 }
 
 $fn: vseal_trust_anchor(&mut VsealTrust t, &[uint8] key) -> bool {

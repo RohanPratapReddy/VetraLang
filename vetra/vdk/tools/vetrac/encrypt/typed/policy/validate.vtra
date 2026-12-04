@@ -1,0 +1,197 @@
+$lang: 6;
+# validate.vtra : the path from the attached certificate to the pinned organization key for the scope of signing containers: path
+# building, signatures, validity, what the organization key may certify, authority rules, revocation lists, effective scopes and
+# products. These are the rules that the certificate checker of the compiler applies to this scope.
+$import: ../foundation;
+$import: ../envelope;
+$import: ./certificate;
+$import: ./narrowing;
+$import: ./trust;
+$import: ./revocation;
+
+$const: uint64 VSEAL_PATH_LIMIT <- 8;
+$const: uint64 VSEAL_CLOCK_SLACK <- 300;
+
+# a path of indices into the certificate set, leaf first
+$struct: VsealPath {
+    uint64 count;
+    Arr[uint64:8] at;
+}
+
+# follows issuer keys from the leaf until the organization key is the issuer
+$fn: vseal_build_path(&mut VsealPath p, &VsealCerts s, &[uint8] d, &[uint8] anchor, &mut VsealWhy why) -> int64 {
+    $var: uint64 cur <- 0;
+    p.count <- 1;
+    p.at[0] <- 0;
+    $while (!vseal_same(d, s.item[cur].issuer, anchor, 0, 32)) {
+        $var: bool found <- false;
+        $var: uint64 i <- 1;
+        $while (i < s.count && !found) {
+            $if (vseal_same(d, s.item[i].subject, d, s.item[cur].issuer, 32) && (s.item[i].scopes & VSEAL_SCOPE_CA) != 0) {
+                $var: uint64 q <- 0;
+                $while (q < p.count) {
+                    $if (vseal_same(d, s.item[p.at[q]].subject, d, s.item[i].subject, 32)) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a certificate repeats in the chain"); }
+                    q += 1;
+                }
+                found <- true;
+                cur <- i;
+            }
+            i += 1;
+        }
+        $if (!found) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "no chain from the attached certificate to the organization key"); }
+        $if (p.count >= VSEAL_PATH_LIMIT) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the chain is longer than 8 certificates"); }
+        p.at[p.count] <- cur;
+        p.count <- p.count + 1;
+    }
+    $ret VSEAL_OK;
+}
+
+$fn: vseal_path_signed(&VsealPath p, &VsealCerts s, &[uint8] d, &[uint8] work, uint64 now, &mut VsealWhy why) -> int64 {
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $if (!vseal_cert_signed(&s.item[p.at[i]], d, work)) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a certificate signature does not verify"); }
+        i += 1;
+    }
+    $if (vseal_beyond(now)) { $ret vseal_fail(why, VSEAL_EXPIRED, "the verification time is out of range"); }
+    i <- 0;
+    $while (i < p.count) {
+        $if (now + VSEAL_CLOCK_SLACK < s.item[p.at[i]].not_before) { $ret vseal_fail(why, VSEAL_EXPIRED, "a certificate of the chain is not yet valid"); }
+        $if (now >= s.item[p.at[i]].not_after + VSEAL_CLOCK_SLACK) { $ret vseal_fail(why, VSEAL_EXPIRED, "a certificate of the chain has expired"); }
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}
+
+# certificate i is issued by certificate i + 1: authority bit, path length, scopes, nested validity, names and products
+$fn: vseal_path_authority(&VsealPath p, &VsealCerts s, &[uint8] d, uint64 may, &mut VsealWhy why) -> int64 {
+    $var: uint64 top <- p.at[p.count - 1];
+    $if (may == 0 || (s.item[top].scopes | may) != may) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the organization key may not certify a scope of the certificate it issued"); }
+    $var: uint64 i <- 1;
+    $while (i < p.count) {
+        $var: uint64 ca <- p.at[i];
+        $var: uint64 child <- p.at[i - 1];
+        $if ((s.item[ca].scopes & VSEAL_SCOPE_CA) == 0) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "an issuer is not a certificate authority"); }
+        $if (s.item[ca].path_len != 255 && i - 1 > s.item[ca].path_len) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the path length of an authority is exceeded"); }
+        $var: uint64 held <- s.item[ca].scopes | VSEAL_SCOPE_CA;
+        $if ((s.item[child].scopes | held) != held) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a certificate holds a scope that its issuer does not"); }
+        $if (s.item[child].not_before < s.item[ca].not_before || s.item[child].not_after > s.item[ca].not_after) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "validity is not nested in that of the issuer"); }
+        $if ((s.item[child].scopes & VSEAL_SCOPE_CA) != 0 && s.item[ca].path_len != 255 && s.item[child].path_len >= s.item[ca].path_len) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the path length of a lower authority is not smaller than that of its issuer"); }
+        $var: uint64 low <- 0;
+        $while (low < i) {
+            $var: int64 r <- vseal_cert_under(&s.item[p.at[low]], &s.item[ca], d, why);
+            $if (r != VSEAL_OK) { $ret r; }
+            low += 1;
+        }
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}
+
+# a verified list counts when its issuer is the organization key or an authority of this path
+$fn: vseal_list_counts(&VsealPath p, &VsealCerts s, &[uint8] d, &[uint8] anchor, &[uint8] issuer) -> bool {
+    $if (vseal_same(issuer, 0, anchor, 0, 32)) { $ret true; }
+    $var: uint64 i <- 1;
+    $while (i < p.count) {
+        $if (vseal_same(issuer, 0, d, s.item[p.at[i]].subject, 32)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+
+# does the entry at e of the list revoke a certificate of the path, one of its keys or the organization key
+$fn: vseal_entry_hits(&VsealPath p, &VsealCerts s, &[uint8] d, &[uint8] anchor, &[uint8] list, uint64 e) -> bool {
+    $var: Arr[uint8:16] id;
+    $var: uint64 value <- e + 10;
+    $var: bool key <- list[e] == 2;
+    $if (key && vseal_same(list, value, anchor, 0, 32)) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        $var: uint64 c <- p.at[i];
+        $if (key) {
+            $if (vseal_same(list, value, d, s.item[c].subject, 32)) { $ret true; }
+            $if (s.item[c].enc_key != 0) { $if (vseal_same(list, value, d, s.item[c].enc_key, 32)) { $ret true; } }
+        } $else {
+            $if (!vseal_key_id(d[s.item[c].issuer:(s.item[c].issuer + 32)], id[0:16])) { $ret true; }
+            $if (vseal_same(list, value, id[0:16], 0, 16) && vseal_same(list, value + 16, d, s.item[c].serial, 16)) { $ret true; }
+        }
+        i += 1;
+    }
+    $ret false;
+}
+
+# reads one kept list; bit i of fresh is set when the list is a current one of the issuer of path certificate i
+$fn: vseal_path_list(&VsealPath p, &VsealCerts s, &[uint8] d, &[uint8] anchor, &[uint8] list, uint64 now, &[uint8] work, &mut uint64 fresh, &mut VsealWhy why) -> int64 {
+    $var: VsealList l;
+    $var: int64 r <- vseal_list_authentic(&mut l, list, work, why);
+    $if (r != VSEAL_OK) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a revocation list is not usable"); }
+    $var: uint64 issuer <- l.at[4];
+    $if (!vseal_list_counts(p, s, d, anchor, list[issuer:(issuer + 32)])) { $ret VSEAL_OK; }
+    $var: uint64 count <- vseal_le32(list, l.at[5]);
+    $var: uint64 j <- 0;
+    $while (j < count) {
+        $if (vseal_entry_hits(p, s, d, anchor, list, l.at[5] + 4 + j * 42)) { $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, "a revocation list revokes a certificate or a key of the chain"); }
+        j += 1;
+    }
+    $if (now <= vseal_le64(list, l.at[3])) {
+        $var: uint64 i <- 0;
+        $while (i < p.count) {
+            $if (vseal_same(list, issuer, d, s.item[p.at[i]].issuer, 32)) { *fresh <- *fresh | (1 <&s i); }
+            i += 1;
+        }
+    }
+    $ret VSEAL_OK;
+}
+
+# every certificate of the path needs a current list of its issuer unless soft revocation was chosen; missing tells that it was needed
+$fn: vseal_path_revocation(&VsealPath p, &VsealCerts s, &[uint8] d, &VsealTrust t, &[uint8] work, &mut bool missing, &mut VsealWhy why) -> int64 {
+    $var: uint64 fresh <- 0;
+    $var: uint64 k <- 0;
+    *missing <- false;
+    $while (k < t.list_count) {
+        $var: uint64 at <- t.list_at[k];
+        $var: int64 r <- vseal_path_list(p, s, d, t.org[0:32], d[at:(at + t.list_len[k])], t.now, work, &mut fresh, why);
+        $if (r != VSEAL_OK) { $ret r; }
+        k += 1;
+    }
+    $if (fresh != (1 <&s p.count) - 1) {
+        $if (!t.soft) { $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, "revocation data is missing or stale for a certificate of the chain"); }
+        *missing <- true;
+    }
+    $ret VSEAL_OK;
+}
+
+# the scope of signing containers survives the whole path, and every product restriction covers the product
+$fn: vseal_path_use(&VsealPath p, &VsealCerts s, &[uint8] d, &[uint8] product, &mut VsealWhy why) -> int64 {
+    $var: uint64 effective <- VSEAL_SCOPE_SIGN;
+    $var: uint64 i <- 0;
+    $while (i < p.count) {
+        effective <- effective & s.item[p.at[i]].scopes;
+        i += 1;
+    }
+    $if (effective == 0) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "signing containers is not among the effective scopes of the chain"); }
+    i <- 0;
+    $while (i < p.count) {
+        $var: uint64 at <- 0;
+        $var: uint64 n <- 0;
+        $if (vseal_cert_constraint(&s.item[p.at[i]], d, 1, &mut at, &mut n)) {
+            $if (!vseal_names_have(d[at:(at + n)], product)) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the product prefixes of the chain do not cover the product"); }
+        }
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}
+
+# s: the attached certificate first, then the supplied ones, all parsed from d. may: the scopes the organization key may certify
+$fn: vseal_validate(&VsealCerts s, &[uint8] d, &VsealTrust t, uint64 may, &[uint8] product, &[uint8] work, &mut bool missing, &mut VsealWhy why) -> int64 {
+    $var: VsealPath p;
+    *missing <- false;
+    $var: int64 r <- vseal_build_path(&mut p, s, d, t.org[0:32], why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_path_signed(&p, s, d, work, t.now, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_path_authority(&p, s, d, may, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_path_revocation(&p, s, d, t, work, missing, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $ret vseal_path_use(&p, s, d, product, why);
+}

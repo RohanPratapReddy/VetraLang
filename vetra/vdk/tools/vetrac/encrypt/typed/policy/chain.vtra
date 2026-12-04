@@ -1,0 +1,92 @@
+$lang: 6;
+# chain.vtra : a publisher certificate attached to a container. The attached certificate never authorizes itself: it must chain to the
+# organization key that the operator pinned, within what the operator says that key may certify. In front of the path rules stand the
+# refusals for constraints that cannot be enforced for a container signature, name constraints of every supplied authority, name and
+# product lists that widen those above them, and the keys that the operator revoked.
+$import: ../foundation;
+$import: ../container;
+$import: ./certificate;
+$import: ./narrowing;
+$import: ./trust;
+$import: ./validate;
+
+# product_prefixes (1), name_permit (2) and enc_key (9) are the only constraints whose meaning for a container signature is enforced
+$fn: vseal_cert_enforceable(&VsealCert c, &[uint8] d) -> bool {
+    $var: uint64 at <- 0;
+    $while (at < c.constraints_len) {
+        $var: uint64 e <- c.constraints + at;
+        $var: uint64 tag <- d[e] as uint64;
+        $if (tag != 1 && tag != 2 && tag != 9) { $ret false; }
+        at += 3 + vseal_le16(d, e + 1);
+    }
+    $ret true;
+}
+
+$fn: vseal_cert_lists_shaped(&VsealCert c, &[uint8] d) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 tag <- 1;
+    $while (tag <= 2) {
+        $if (vseal_cert_constraint(c, d, tag, &mut at, &mut n)) { $if (!vseal_names_shaped(d[at:(at + n)])) { $ret false; } }
+        tag += 1;
+    }
+    $ret true;
+}
+
+# the checks of one parsed certificate that stand in front of the path rules
+$fn: vseal_cert_screen(&VsealCert c, &[uint8] d, &VsealTrust t, &mut VsealWhy why) -> int64 {
+    $if (!vseal_cert_enforceable(c, d)) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a certificate carries a constraint that cannot be enforced for a container signature"); }
+    $if (!vseal_cert_lists_shaped(c, d)) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a certificate constraint list is malformed"); }
+    $if (vseal_is_revoked(t, d[c.subject:(c.subject + 32)])) { $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, "a key of the certificate chain is revoked"); }
+    $ret VSEAL_OK;
+}
+
+# parses the attached certificate (copied to the front of the evidence) and every supplied one, and screens them
+$fn: vseal_chain_gather(&mut VsealCerts s, &VsealView v, &[uint8] f, &VsealTrust t, &[uint8] evidence, &mut VsealWhy why) -> int64 {
+    $var: uint64 p <- v.publisher_at;
+    $var: uint64 n <- vseal_le16(f, p + 104);
+    $var: VsealCert leaf;
+    $if (n > VSEAL_CERT_BYTES || evidence.len() < n) { $ret vseal_fail(why, VSEAL_INTERNAL, "no room for the attached certificate"); }
+    $var: uint64 end <- vseal_put_bytes(evidence, 0, f[(p + 112):(p + 112 + n)]);
+    $if (!vseal_cert_parse(&mut leaf, evidence, 0, n)) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the attached certificate is malformed"); }
+    $if (!vseal_same(evidence, leaf.subject, f, p + 8, 32)) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the attached certificate is not for the signing key"); }
+    $var: int64 r <- vseal_cert_screen(&leaf, evidence, t, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    s.item[0] <- leaf;
+    s.count <- 1;
+    $var: uint64 i <- 0;
+    $while (i < t.cert_count) {
+        $var: VsealCert one;
+        $if (!vseal_cert_parse(&mut one, evidence, t.cert_at[i], t.cert_len[i])) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a chain certificate is malformed"); }
+        r <- vseal_cert_screen(&one, evidence, t, why);
+        $if (r != VSEAL_OK) { $ret r; }
+        # every supplied authority that restricts names must cover the signer's name
+        $var: uint64 at <- 0;
+        $var: uint64 len <- 0;
+        $if (vseal_cert_constraint(&one, evidence, 2, &mut at, &mut len)) {
+            $if (!vseal_names_have(evidence[at:(at + len)], evidence[leaf.name:(leaf.name + leaf.name_len)])) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a name constraint of a supplied authority does not cover the signer"); }
+        }
+        s.item[s.count] <- one;
+        s.count <- s.count + 1;
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}
+
+# the publisher record carries a certificate. evidence holds the supplied certificates and lists (see vseal_trust_certificate); its first
+# 65536 bytes are overwritten with the attached certificate. v.revocation_missing tells that soft revocation was needed
+$fn: vseal_check_chain(&mut VsealView v, &[uint8] f, &VsealTrust t, &[uint8] evidence, &[uint8] work, &mut VsealWhy why) -> int64 {
+    $var: VsealCerts s;
+    $var: bool missing <- false;
+    $if (!t.has_org) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the container carries a certificate and no organization key is pinned"); }
+    $if (t.may == 0) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "nothing states what the organization key may certify"); }
+    $if (vseal_is_revoked(t, t.org[0:32])) { $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, "the organization key is revoked"); }
+    $var: int64 r <- vseal_chain_gather(&mut s, v, f, t, evidence, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_set_narrowing(&s, evidence, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_validate(&s, evidence, t, t.may, f[v.product_at:(v.product_at + v.product_len)], work, &mut missing, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    v.revocation_missing <- missing;
+    $ret VSEAL_OK;
+}

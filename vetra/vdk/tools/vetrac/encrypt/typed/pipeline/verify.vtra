@@ -1,7 +1,7 @@
 $lang: 6;
 # verify.vtra : V4 to V10 in the order of the design. The first failing check decides the error. Nothing is decrypted here.
-# A publisher record without a certificate needs its key pinned. A record with a certificate is refused: this package has no certificate
-# chain checker yet.
+# A publisher record without a certificate needs its key pinned; one with a certificate needs a chain to the pinned organization key.
+# Trust files are not read by this package.
 $import: ../foundation;
 $import: ../container;
 $import: ../envelope;
@@ -31,6 +31,7 @@ $fn: vseal_check_signatures(&VsealView v, &[uint8] f, &[uint8] work, &mut VsealW
 # a pinned publisher key, without a certificate
 $fn: vseal_check_pinned(&VsealView v, &[uint8] f, &VsealTrust t, &mut VsealWhy why) -> int64 {
     $var: uint64 p <- v.publisher_at;
+    $if (t.deferred != 0) { $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, "revocation data unavailable: list issuer is not trusted"); }
     $if (!vseal_is_anchor(t, f[(p + 8):(p + 40)])) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "the publisher key is not trusted"); }
     $if (vseal_is_revoked(t, f[(p + 8):(p + 40)])) { $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, "the publisher key is revoked"); }
     $if (t.strict && t.fresh_lists == 0) { $ret vseal_fail(why, VSEAL_SIGNER_REVOKED, "revocation data unavailable"); }
@@ -38,9 +39,10 @@ $fn: vseal_check_pinned(&VsealView v, &[uint8] f, &VsealTrust t, &mut VsealWhy w
 }
 
 # V6 to V8 for the publisher
-$fn: vseal_check_trust(&VsealView v, &[uint8] f, &VsealTrust t, &mut VsealWhy why) -> int64 {
-    $if (vseal_le16(f, v.publisher_at + 104) != 0) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "certificate chains cannot be checked here"); }
-    $var: int64 r <- vseal_check_pinned(v, f, t, why);
+$fn: vseal_check_trust(&mut VsealView v, &[uint8] f, &VsealTrust t, &[uint8] evidence, &[uint8] work, &mut VsealWhy why) -> int64 {
+    $var: int64 r <- VSEAL_OK;
+    $if (vseal_le16(f, v.publisher_at + 104) != 0) { r <- vseal_check_chain(v, f, t, evidence, work, why); }
+    $else { r <- vseal_check_pinned(v, f, t, why); }
     $if (r != VSEAL_OK) { $ret r; }
     $if (v.counter < t.min_counter) { $ret vseal_fail(why, VSEAL_ROLLBACK, "release counter below the accepted minimum"); }
     $if (v.not_after != 0 && t.now >= v.not_after) { $ret vseal_fail(why, VSEAL_EXPIRED, "the container has expired"); }
@@ -62,14 +64,23 @@ $fn: vseal_check_stored(&VsealView v, &[uint8] f, &mut VsealWhy why) -> int64 {
 }
 
 # V1 to V8 and V10 over a whole file. v receives the parsed view. V9 (rebuild requirements) belongs to rematerialization, which does not
-# exist here. work holds signed messages: manifest length + 128 bytes (VSEAL_META_LIMIT + 128 is always enough)
-$fn: vseal_verify(&mut VsealView v, &[uint8] f, &VsealTrust t, &[uint8] work, &mut VsealWhy why) -> int64 {
+# exist here. work holds signed messages: manifest length + 128 bytes, and certificate bodies and revocation lists + 64
+# (VSEAL_META_LIMIT + 128 is always enough for the first two). evidence holds what vseal_trust_certificate and vseal_trust_list kept; its
+# first 65536 bytes are written when the container carries a certificate
+$fn: vseal_verify_chained(&mut VsealView v, &[uint8] f, &VsealTrust t, &[uint8] evidence, &[uint8] work, &mut VsealWhy why) -> int64 {
     $var: int64 r <- vseal_parse(v, f, why);
     $if (r != VSEAL_OK) { $ret r; }
     $if ((v.scopes & t.scopes) != t.scopes) { $ret vseal_fail(why, VSEAL_SCOPE_DENIED, "the container is not intended for a scope that is switched on"); }
     r <- vseal_check_signatures(v, f, work, why);
     $if (r != VSEAL_OK) { $ret r; }
-    r <- vseal_check_trust(v, f, t, why);
+    r <- vseal_check_trust(v, f, t, evidence, work, why);
     $if (r != VSEAL_OK) { $ret r; }
     $ret vseal_check_stored(v, f, why);
+}
+
+# the same without supplied certificates or lists: a container with a certificate then needs a chain made of nothing but the attached one,
+# and room for it that is not given here, so it is refused
+$fn: vseal_verify(&mut VsealView v, &[uint8] f, &VsealTrust t, &[uint8] work, &mut VsealWhy why) -> int64 {
+    $var: Arr[uint8:1] none;
+    $ret vseal_verify_chained(v, f, t, none[0:0], work, why);
 }

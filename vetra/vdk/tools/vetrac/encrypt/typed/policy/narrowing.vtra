@@ -1,0 +1,79 @@
+$lang: 6;
+# narrowing.vtra : what a certificate authority states holds for every certificate below it. The leaf is entry 0 of the set, the supplied
+# certificates follow.
+$import: ../foundation;
+$import: ./certificate;
+
+$const: uint64 VSEAL_CERT_SET <- 9;
+
+$struct: VsealCerts {
+    uint64 count;
+    Arr[VsealCert:9] item;
+}
+
+# the names of `above` cover the subject name of `lower` and the names that `lower` permits; the product prefixes of `lower` stay inside
+# those of `above`. A certificate below without a list of its own inherits.
+$fn: vseal_cert_under(&VsealCert lower, &VsealCert above, &[uint8] d, &mut VsealWhy why) -> int64 {
+    $var: uint64 at <- 0;
+    $var: uint64 n <- 0;
+    $var: uint64 own <- 0;
+    $var: uint64 m <- 0;
+    $if (vseal_cert_constraint(above, d, 2, &mut at, &mut n)) {
+        $if (!vseal_names_have(d[at:(at + n)], d[lower.name:(lower.name + lower.name_len)])) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a name constraint of a higher authority does not cover a certificate of the chain"); }
+        $if (vseal_cert_constraint(lower, d, 2, &mut own, &mut m)) {
+            $if (!vseal_names_covered(d[at:(at + n)], d[own:(own + m)])) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a certificate permits names that a higher authority does not"); }
+        }
+    }
+    $if (vseal_cert_constraint(above, d, 1, &mut at, &mut n)) {
+        $if (vseal_cert_constraint(lower, d, 1, &mut own, &mut m)) {
+            $if (!vseal_names_covered(d[at:(at + n)], d[own:(own + m)])) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "a certificate allows products that a higher authority does not"); }
+        }
+    }
+    $ret VSEAL_OK;
+}
+
+# every certificate of the set whose subject key issued another one, directly or through others, constrains it; a certificate never
+# constrains one of the same subject key
+$fn: vseal_set_narrowing(&VsealCerts s, &[uint8] d, &mut VsealWhy why) -> int64 {
+    $var: Arr[uint64:9] above;
+    $var: uint64 i <- 0;
+    $var: uint64 j <- 0;
+    $var: uint64 round <- 0;
+    $if (s.count > VSEAL_CERT_SET) { $ret vseal_fail(why, VSEAL_UNTRUSTED_SIGNER, "too many certificates"); }
+    $while (i < s.count) {
+        above[i] <- 0;
+        j <- 0;
+        $while (j < s.count) {
+            $if (vseal_same(d, s.item[i].issuer, d, s.item[j].subject, 32)) { above[i] <- above[i] | (1 <&s j); }
+            j += 1;
+        }
+        i += 1;
+    }
+    $while (round < s.count) {
+        i <- 0;
+        $while (i < s.count) {
+            $var: uint64 mask <- above[i];
+            j <- 0;
+            $while (j < s.count) {
+                $if ((mask & (1 <&s j)) != 0) { mask <- mask | above[j]; }
+                j += 1;
+            }
+            above[i] <- mask;
+            i += 1;
+        }
+        round += 1;
+    }
+    i <- 0;
+    $while (i < s.count) {
+        j <- 0;
+        $while (j < s.count) {
+            $if ((above[i] & (1 <&s j)) != 0 && !vseal_same(d, s.item[i].subject, d, s.item[j].subject, 32)) {
+                $var: int64 r <- vseal_cert_under(&s.item[i], &s.item[j], d, why);
+                $if (r != VSEAL_OK) { $ret r; }
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}

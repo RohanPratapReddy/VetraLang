@@ -46,6 +46,7 @@ $struct: VsealView {
     uint64 interface_at;
     uint64 publisher_at;            # the publisher signature record
     Arr[uint64:64] table_of;        # offset of the table entry of manifest section i
+    bool revocation_missing;        # set by verification: a chain was accepted without current revocation data (soft)
 }
 
 $fn: vseal_view_clear(&mut VsealView v) {
@@ -58,6 +59,7 @@ $fn: vseal_view_clear(&mut VsealView v) {
     v.portable_at <- 0; v.min_runtime_at <- 0; v.facts_at <- 0; v.toolchain_at <- 0; v.interface_at <- 0; v.publisher_at <- 0;
     $var: uint64 i <- 0;
     $while (i < 64) { v.table_of[i] <- 0; i += 1; }
+    v.revocation_missing <- false;
     $ret;
 }
 

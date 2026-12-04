@@ -54,7 +54,7 @@ $fn: vseal_list_ascending(&[uint8] d, uint64 p, uint64 e) -> bool {
     $ret false;
 }
 
-$fn: vseal_list_entries(&VsealList l, &mut VsealTrust t, &[uint8] d, &mut VsealWhy why) -> int64 {
+$fn: vseal_list_entries(&VsealList l, &[uint8] d, &mut VsealWhy why) -> int64 {
     $var: uint64 base <- l.at[5];
     $var: uint64 count <- vseal_le32(d, base);
     $if (vseal_beyond(vseal_le64(d, l.at[3])) || count > 65535 || l.len[5] != 4 + count * 42) { $ret vseal_list_refused(why, "revocation data unavailable: list entry count"); }
@@ -64,25 +64,62 @@ $fn: vseal_list_entries(&VsealList l, &mut VsealTrust t, &[uint8] d, &mut VsealW
         $var: uint64 kind <- d[e] as uint64;
         $if (kind < 1 || kind > 2 || d[e + 9] > 4) { $ret vseal_list_refused(why, "revocation data unavailable: malformed entry"); }
         $if (i > 0) { $if (!vseal_list_ascending(d, e - 42, e)) { $ret vseal_list_refused(why, "revocation data unavailable: entries not sorted"); } }
-        $if (kind == 2) { $if (!vseal_trust_revoke(t, d[(e + 10):(e + 42)])) { $ret vseal_list_refused(why, "revocation data unavailable: too many revoked keys"); } }
         i += 1;
     }
     $ret VSEAL_OK;
 }
 
-# d is the file; on success the revoked keys are added to the trust view. work holds the signed message: d.len() bytes are enough
-$fn: vseal_load_revocation(&mut VsealTrust t, &[uint8] d, &[uint8] work, &mut VsealWhy why) -> int64 {
-    $var: VsealList l;
-    $var: int64 r <- vseal_list_parse(&mut l, d, why);
-    $if (r != VSEAL_OK) { $ret r; }
+# the signature of a parsed list under the issuer key it names. work holds the signed message: d.len() bytes are enough
+$fn: vseal_list_signed(&VsealList l, &[uint8] d, &[uint8] work, &mut VsealWhy why) -> int64 {
     $var: uint64 body <- l.body_len;
     $var: uint64 issuer <- l.at[4];
-    $if (!vseal_is_anchor(t, d[issuer:(issuer + 32)])) { $ret vseal_list_refused(why, "revocation data unavailable: list issuer is not trusted"); }
     $if (work.len() < body + 64) { $ret vseal_fail(why, VSEAL_INTERNAL, "no room for the signed list message"); }
     $var: uint64 at <- vseal_put_domain(work, 0, "vetra-seal/v1/revoke");
     at <- vseal_put_bytes(work, at, d[16:(16 + body)]);
     $if (!vseal_verify_strict(d[issuer:(issuer + 32)], work[0:at], d[(20 + body):(84 + body)])) { $ret vseal_list_refused(why, "revocation data unavailable: list signature"); }
-    r <- vseal_list_entries(&l, t, d, why);
+    $ret VSEAL_OK;
+}
+
+# frame, body, signature and entries of a list, whoever issued it
+$fn: vseal_list_authentic(&mut VsealList l, &[uint8] d, &[uint8] work, &mut VsealWhy why) -> int64 {
+    $var: int64 r <- vseal_list_parse(l, d, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_list_signed(l, d, work, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $ret vseal_list_entries(l, d, why);
+}
+
+# adds the keys that the (checked) entries revoke
+$fn: vseal_list_apply(&VsealList l, &mut VsealTrust t, &[uint8] d, &mut VsealWhy why) -> int64 {
+    $var: uint64 count <- vseal_le32(d, l.at[5]);
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 e <- l.at[5] + 4 + i * 42;
+        $if (d[e] == 2) { $if (!vseal_trust_revoke(t, d[(e + 10):(e + 42)])) { $ret vseal_list_refused(why, "revocation data unavailable: too many revoked keys"); } }
+        i += 1;
+    }
+    $ret VSEAL_OK;
+}
+
+# d is the file; on success the revoked keys are added to the trust view. With a pinned organization key a list of another issuer is left
+# to the chain rules (and a container without a certificate is then refused). work holds the signed message: d.len() bytes are enough
+$fn: vseal_load_revocation(&mut VsealTrust t, &[uint8] d, &[uint8] work, &mut VsealWhy why) -> int64 {
+    $var: VsealList l;
+    $var: int64 r <- vseal_list_parse(&mut l, d, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    $var: uint64 issuer <- l.at[4];
+    $if (!vseal_is_anchor(t, d[issuer:(issuer + 32)])) {
+        $if (t.has_org) {
+            t.deferred <- t.deferred + 1;
+            $ret VSEAL_OK;
+        }
+        $ret vseal_list_refused(why, "revocation data unavailable: list issuer is not trusted");
+    }
+    r <- vseal_list_signed(&l, d, work, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_list_entries(&l, d, why);
+    $if (r != VSEAL_OK) { $ret r; }
+    r <- vseal_list_apply(&l, t, d, why);
     $if (r != VSEAL_OK) { $ret r; }
     $if (t.now <= vseal_le64(d, l.at[3])) { t.fresh_lists <- t.fresh_lists + 1; }
     $else { t.stale_lists <- t.stale_lists + 1; }

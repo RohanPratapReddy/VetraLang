@@ -1,0 +1,193 @@
+$lang: 6;
+# certificate.vtra : one Vetra Certificate (docs/platform/seal, certificate documents): frame, canonical body, constraint entries, keys.
+# A parsed certificate is a set of offsets into the buffer it was parsed from. Parsing says nothing about trust.
+$import: ../foundation;
+$import: ../envelope;
+
+$const: uint64 VSEAL_CERT_BYTES <- 65536;
+$const: uint64 VSEAL_SCOPE_SIGN <- 1;       # signing containers
+$const: uint64 VSEAL_SCOPE_CA <- 128;       # certificate authority
+
+$struct: VsealCert {
+    uint64 body;                    # offsets into the buffer that was parsed
+    uint64 body_len;
+    uint64 signature;
+    uint64 serial;
+    uint64 subject;                 # 32 byte subject key
+    uint64 name;
+    uint64 name_len;
+    uint64 issuer;                  # 32 byte issuer key
+    uint64 not_before;
+    uint64 not_after;
+    uint64 scopes;
+    uint64 path_len;                # meaningful exactly when the scopes hold the certificate authority bit
+    uint64 constraints;
+    uint64 constraints_len;
+    uint64 enc_key;                 # offset of the 32 byte encryption key, 0 when there is none
+}
+
+$fn: vseal_cert_clear(&mut VsealCert c) {
+    c.body <- 0; c.body_len <- 0; c.signature <- 0; c.serial <- 0; c.subject <- 0; c.name <- 0; c.name_len <- 0; c.issuer <- 0;
+    c.not_before <- 0; c.not_after <- 0; c.scopes <- 0; c.path_len <- 0; c.constraints <- 0; c.constraints_len <- 0; c.enc_key <- 0;
+    $ret;
+}
+
+$fn: vseal_cert_name_text(&[uint8] d, uint64 at, uint64 n) -> bool {
+    $var: uint64 i <- 0;
+    $if (n < 1 || n > 256) { $ret false; }
+    $while (i < n) {
+        $if (d[at + i] == 0) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# the value of one body tag; seen collects the required tags 1 to 9 as bits 0 to 8
+$fn: vseal_cert_field(&mut VsealCert c, &[uint8] d, uint64 tag, uint64 at, uint64 len, &mut uint64 seen) -> bool {
+    $var: bool ok <- true;
+    $if (tag == 1) { ok <- len == 2; $if (ok) { ok <- vseal_le16(d, at) == 1; } }
+    $elif (tag == 2) { ok <- len == 16; c.serial <- at; }
+    $elif (tag == 3) { ok <- len == 32; c.subject <- at; }
+    $elif (tag == 4) { ok <- vseal_cert_name_text(d, at, len); c.name <- at; c.name_len <- len; }
+    $elif (tag == 5) { ok <- len == 32; c.issuer <- at; }
+    $elif (tag == 6) { ok <- vseal_cert_name_text(d, at, len); }
+    $elif (tag == 7) { ok <- len == 8; $if (ok) { c.not_before <- vseal_le64(d, at); } }
+    $elif (tag == 8) { ok <- len == 8; $if (ok) { c.not_after <- vseal_le64(d, at); } }
+    $elif (tag == 9) { ok <- len == 4; $if (ok) { c.scopes <- vseal_le32(d, at); } }
+    $elif (tag == 10) { ok <- len == 1; $if (ok) { c.path_len <- (d[at] as uint64) + 1; } }
+    $elif (tag == 11) { c.constraints <- at; c.constraints_len <- len; }
+    $elif (tag < 32768) { ok <- false; }
+    $if (ok && tag >= 1 && tag <= 9) { *seen <- *seen | (1 <&s (tag - 1)); }
+    $ret ok;
+}
+
+# the constraint entries: tag u8, length u16, value; ascending; unknown tags below 128 refused
+$fn: vseal_cert_constraints(&mut VsealCert c, &[uint8] d) -> bool {
+    $var: uint64 at <- 0;
+    $var: uint64 next <- 0;
+    $while (at < c.constraints_len) {
+        $if (c.constraints_len - at < 3) { $ret false; }
+        $var: uint64 e <- c.constraints + at;
+        $var: uint64 tag <- d[e] as uint64;
+        $var: uint64 len <- vseal_le16(d, e + 1);
+        $if (len > c.constraints_len - at - 3 || tag < next) { $ret false; }
+        $if (tag < 128 && (tag < 1 || tag > 9)) { $ret false; }
+        $if (tag == 9) {
+            $if (len != 32) { $ret false; }
+            c.enc_key <- e + 3;
+        }
+        next <- tag + 1;
+        at += 3 + len;
+    }
+    $ret true;
+}
+
+# parses the certificate of n bytes at `at` of d. False for anything that is not one canonical certificate with usable keys.
+$fn: vseal_cert_parse(&mut VsealCert c, &[uint8] d, uint64 at, uint64 n) -> bool {
+    vseal_cert_clear(c);
+    $if (at > d.len() || n > d.len() - at || n < 84 || n > VSEAL_CERT_BYTES) { $ret false; }
+    $if (!vseal_text_is(d, at, "VCERT\r\n\x1a") || vseal_le16(d, at + 8) != 1) { $ret false; }
+    $var: uint64 body <- vseal_le32(d, at + 12);
+    $if (body != n - 84) { $ret false; }
+    c.body <- at + 16;
+    c.body_len <- body;
+    $if (vseal_le16(d, c.body + body) != 1 || vseal_le16(d, c.body + body + 2) != 64) { $ret false; }
+    c.signature <- c.body + body + 4;
+    $var: uint64 pos <- 0;
+    $var: uint64 next <- 0;
+    $var: uint64 seen <- 0;
+    $while (pos < body) {
+        $if (body - pos < 6) { $ret false; }
+        $var: uint64 tag <- vseal_le16(d, c.body + pos);
+        $var: uint64 len <- vseal_le32(d, c.body + pos + 2);
+        $if (len > body - pos - 6 || tag < next) { $ret false; }
+        $if (!vseal_cert_field(c, d, tag, c.body + pos + 6, len, &mut seen)) { $ret false; }
+        next <- tag + 1;
+        pos += 6 + len;
+    }
+    $if (seen != 511) { $ret false; }
+    # times with the top bit set are refused outright
+    $if (vseal_beyond(c.not_before) || vseal_beyond(c.not_after) || c.not_after == 0 || c.not_after <= c.not_before) { $ret false; }
+    $if (c.scopes == 0 || c.scopes > 255) { $ret false; }
+    # the path length (stored one higher while parsing) is present exactly with the certificate authority bit
+    $if (((c.scopes & VSEAL_SCOPE_CA) != 0) != (c.path_len != 0)) { $ret false; }
+    $if (c.path_len != 0) { c.path_len <- c.path_len - 1; }
+    $if (!vseal_cert_constraints(c, d)) { $ret false; }
+    $ret vseal_key_usable(d[c.subject:(c.subject + 32)]) && vseal_key_usable(d[c.issuer:(c.issuer + 32)]);
+}
+
+# the signature of the certificate under its stated issuer key. work holds the message: body length + 64 bytes
+$fn: vseal_cert_signed(&VsealCert c, &[uint8] d, &[uint8] work) -> bool {
+    $if (work.len() < c.body_len + 64) { $ret false; }
+    $var: uint64 at <- vseal_put_domain(work, 0, "vetra-seal/v1/keycert");
+    at <- vseal_put_bytes(work, at, d[c.body:(c.body + c.body_len)]);
+    $ret vseal_verify_strict(d[c.issuer:(c.issuer + 32)], work[0:at], d[c.signature:(c.signature + 64)]);
+}
+
+# the constraint entry of one tag: true with its place and length
+$fn: vseal_cert_constraint(&VsealCert c, &[uint8] d, uint64 tag, &mut uint64 where, &mut uint64 length) -> bool {
+    $var: uint64 at <- 0;
+    *where <- 0;
+    *length <- 0;
+    $while (at < c.constraints_len) {
+        $var: uint64 e <- c.constraints + at;
+        $var: uint64 len <- vseal_le16(d, e + 1);
+        $if (d[e] as uint64 == tag) {
+            *where <- e + 3;
+            *length <- len;
+            $ret true;
+        }
+        at += 3 + len;
+    }
+    $ret false;
+}
+
+# a list of texts (u16 count, then u8 length and bytes each) fills exactly its length
+$fn: vseal_names_shaped(&[uint8] list) -> bool {
+    $var: uint64 n <- list.len();
+    $if (n < 2) { $ret false; }
+    $var: uint64 count <- vseal_le16(list, 0);
+    $var: uint64 at <- 2;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (at >= n) { $ret false; }
+        at += 1 + (list[at] as uint64);
+        i += 1;
+    }
+    $ret at == n;
+}
+
+# some item of the list is a prefix of the text
+$fn: vseal_names_have(&[uint8] list, &[uint8] text) -> bool {
+    $var: uint64 n <- list.len();
+    $if (n < 2) { $ret false; }
+    $var: uint64 count <- vseal_le16(list, 0);
+    $var: uint64 at <- 2;
+    $var: uint64 i <- 0;
+    $while (i < count && at < n) {
+        $var: uint64 len <- list[at] as uint64;
+        $if (len > n - at - 1) { $ret false; }
+        $if (len <= text.len()) { $if (vseal_same(list, at + 1, text, 0, len)) { $ret true; } }
+        at += 1 + len;
+        i += 1;
+    }
+    $ret false;
+}
+
+# every item of the list starts with an item of the permitting list
+$fn: vseal_names_covered(&[uint8] permit, &[uint8] list) -> bool {
+    $var: uint64 n <- list.len();
+    $if (n < 2) { $ret false; }
+    $var: uint64 count <- vseal_le16(list, 0);
+    $var: uint64 at <- 2;
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $if (at >= n) { $ret false; }
+        $var: uint64 len <- list[at] as uint64;
+        $if (len > n - at - 1) { $ret false; }
+        $if (!vseal_names_have(permit, list[(at + 1):(at + 1 + len)])) { $ret false; }
+        at += 1 + len;
+        i += 1;
+    }
+    $ret true;
+}
