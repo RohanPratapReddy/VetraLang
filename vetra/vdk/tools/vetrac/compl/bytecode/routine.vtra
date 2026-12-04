@@ -217,7 +217,44 @@ $fn: await_current(ptr cx, int64 at) -> void {
         sel_call(cx, ct, "recv", 4, regs, at);
         $ret;
     }
+    $if (ty_is_struct(cx, ht) && rd(cx, P_K) == 2) {
+        $var: int64 pf <- poll_function(cx, ht);
+        $if (pf >= 0) { await_poll(cx, pf, at); $ret; }
+    }
     p_fail(cx, E_BAD_OPERAND, "$await needs a $handle");
+}
+# the poll protocol of a structure: a function "poll" that takes a reference to it and returns 0 while it is pending; -1 when there is none
+$fn: poll_function(ptr cx, int64 t) -> int64 {
+    $var: int64 fi <- fn_find(cx, "poll", 4);
+    $if (fi < 0) { $ret 0 - 1; }
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (rd(fr, 24) != 1 || rd(fr, 136) == 1) { $ret 0 - 1; }
+    $var: int64 pt <- fn_ptype(fr, 0);
+    $if (!ty_is_ref(cx, pt) || ty_pointee(cx, pt) != t) { $ret 0 - 1; }
+    $var: int64 rt <- rd(fr, 16);
+    $if (rt != T_BOOL && !ty_is_int(rt)) { $ret 0 - 1; }
+    $ret fi;
+}
+# calls poll on the current value until it reports ready, giving other tasks a turn in between; the result is void
+$fn: await_poll(ptr cx, int64 pf, int64 at) -> void {
+    $var: int64 held <- new_hidden(cx, T_PTR);
+    vir_emit(cx, VO_STLOC | (T_PTR <&s 8), 0, rd(cx, P_V), 0, held);
+    $var: int64 top <- vir_new_label(cx);
+    $var: int64 done <- vir_new_label(cx);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, top);
+    $var: ptr regs <- arena_alloc(cx, 16);
+    wr(regs, 0, vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, held));
+    wr(fn_rec(cx, pf), 184, 1);
+    emit_call(cx, pf, regs, at);
+    $var: int64 rt <- rd(cx, P_T);
+    $var: int64 r <- mat(cx);
+    $var: int64 ready <- r;
+    $if (rt != T_BOOL) { ready <- vir_def(cx, VO_NE | (rt <&s 8), T_BOOL, r, vir_def(cx, VO_CONST | (rt <&s 8), rt, 0, 0, 0), 0); }
+    vir_emit(cx, VO_BRNZ | (T_BOOL <&s 8), 0, ready, 0, done);
+    yield_point(cx, at);
+    vir_emit(cx, VO_JMP, 0, 0, 0, top);
+    vir_emit(cx, VO_LABEL, 0, 0, 0, done);
+    p_set(cx, 0, T_VOID, 0);
 }
 $fn: at_await(ptr cx) -> bool {
     $if (at_word(cx, "$await")) { $ret true; }

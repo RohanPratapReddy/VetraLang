@@ -70,12 +70,13 @@ $fn: own_strict(ptr cx) -> bool {
 }
 # a container that owns growable storage: a second name for it would see that storage released by growth through the first
 $fn: own_is_container(ptr cx, int64 t) -> bool { $ret own_holds_container(cx, t, 0); }
-# the container itself, or a struct or array that holds one
+# the container itself, or a struct, array or enum payload that holds one
 $fn: own_holds_container(ptr cx, int64 t, int64 depth) -> bool {
     $if (t < T_USER || depth > 32 || ty_is_ref(cx, t)) { $ret false; }
     $if (ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set")) { $ret true; }
     $var: int64 k <- ty_kind(cx, t);
     $if (k == TK_ARRAY) { $ret own_holds_container(cx, ty_pointee(cx, t), depth + 1); }
+    $if (ty_is_tagged(cx, t)) { $ret own_payload_holds(cx, t, depth); }
     $if (k != TK_STRUCT || rd(ty_rec(cx, t), 72) != 2) { $ret false; }
     $var: ptr f <- rd(ty_rec(cx, t), 40) as ptr;
     $var: int64 n <- rd(ty_rec(cx, t), 48);
@@ -85,6 +86,35 @@ $fn: own_holds_container(ptr cx, int64 t, int64 depth) -> bool {
         i <- i + 1;
     }
     $ret false;
+}
+# does a payload of some variant of the enum t hold a container
+$fn: own_payload_holds(ptr cx, int64 t, int64 depth) -> bool {
+    $var: ptr vars <- rd(ty_rec(cx, t), 48) as ptr;
+    $var: int64 n <- rd(ty_rec(cx, t), 56);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr pf <- rd(vars, i * 64 + 24) as ptr;
+        $var: int64 k <- 0;
+        $while (k < rd(vars, i * 64 + 32)) {
+            $if (own_holds_container(cx, rd(pf, k * 48 + 16), depth + 1)) { $ret true; }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# "c.clone()" of a list, dictionary or set copies one level: elements that own storage themselves would be shared by both
+$fn: own_clone_check(ptr cx, int64 t, ptr np, int64 nl, int64 at) -> void {
+    $if (!own_strict(cx) || !name_is(np, nl, "clone")) { $ret; }
+    $if (t >= T_USER && ty_is_ref(cx, t)) { t <- ty_pointee(cx, t); }
+    $if (t < T_USER || !(ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set"))) { $ret; }
+    $var: int64 n <- rd(ty_rec(cx, t), 120);
+    $var: ptr args <- rd(ty_rec(cx, t), 112) as ptr;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (own_holds_container(cx, rd(args, i * 8), 0)) { diag_emit(cx, E_BORROW, at, "clone() copies one level and elements that own storage would be shared; build the copy element by element (E0507)"); $ret; }
+        i <- i + 1;
+    }
 }
 # is the expression that starts here a whole one that names storage somebody else owns: "*r", "a.f", "a[i]" and chains of these, without a call
 $fn: own_place(ptr cx) -> bool {
@@ -250,8 +280,62 @@ $fn: recv_check(ptr cx, int64 callee, int64 at, int64 held) -> void {
     wr(rd(s, 32) as ptr, n * 24, callee); wr(rd(s, 32) as ptr, n * 24 + 8, at); wr(rd(s, 32) as ptr, n * 24 + 16, rd(cx, P_MOD) | (held <&s 32));
     wr(s, 8, n + 1);
 }
+# calls through a trait object declared "&dyn Trait" are judged against every type of the program that was turned into such an object
+$const: int64 DYNOWN <- 1432;
+$const: int64 DYNOWN_CAP <- 4096;
+$fn: dyn_state(ptr cx) -> ptr {
+    $if (rd(cx, DYNOWN) == 0) {
+        $var: ptr s <- perm_alloc(cx, 32);
+        mem_zero(s, 32);
+        wr(s, 16, perm_alloc(cx, DYNOWN_CAP * 16) as int64);
+        wr(s, 24, perm_alloc(cx, DYNOWN_CAP * 32) as int64);
+        wr(cx, DYNOWN, s as int64);
+    }
+    $ret rd(cx, DYNOWN) as ptr;
+}
+# a value of type t is turned into an object of the trait
+$fn: own_dyn_type(ptr cx, int64 trait_id, int64 t) -> void {
+    $var: ptr s <- dyn_state(cx);
+    $var: int64 n <- rd(s, 0);
+    $var: int64 i <- 0;
+    $while (i < n) { $if (rd(rd(s, 16) as ptr, i * 16) == trait_id && rd(rd(s, 16) as ptr, i * 16 + 8) == t) { $ret; } i <- i + 1; }
+    $if (n >= DYNOWN_CAP) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more trait objects than can be followed"); $ret; }
+    wr(rd(s, 16) as ptr, n * 16, trait_id); wr(rd(s, 16) as ptr, n * 16 + 8, t);
+    wr(s, 0, n + 1);
+}
+# a method is called on a trait object of type t that is for reading only
+$fn: own_dyn_call(ptr cx, int64 t, ptr np, int64 nl, int64 at) -> void {
+    $var: ptr tr <- ty_rec(cx, t);
+    $var: int64 trait_id <- ty_find_trait(cx, rd(tr, 24) as ptr + 4, rd(tr, 32) - 4);
+    $if (trait_id < 0) { $ret; }
+    $var: ptr s <- dyn_state(cx);
+    $var: int64 n <- rd(s, 8);
+    $if (n >= DYNOWN_CAP) { diag_emit(cx, E_UNSUPPORTED, at, "more calls through trait objects than can be followed"); $ret; }
+    $var: ptr c <- (rd(s, 24) + n * 32) as ptr;
+    wr(c, 0, trait_id); wr(c, 8, np as int64); wr(c, 16, nl); wr(c, 24, at | (rd(cx, P_MOD) <&s 40));
+    wr(s, 8, n + 1);
+}
+$fn: dyn_expand(ptr cx) -> void {
+    $if (rd(cx, DYNOWN) == 0) { $ret; }
+    $var: ptr s <- dyn_state(cx);
+    $var: int64 k <- 0;
+    $while (k < rd(s, 8)) {
+        $var: ptr c <- (rd(s, 24) + k * 32) as ptr;
+        $var: int64 i <- 0;
+        $while (i < rd(s, 0)) {
+            $if (rd(rd(s, 16) as ptr, i * 16) == rd(c, 0)) {
+                mod_select(cx, rd(c, 24) >&s 40);
+                $var: int64 fi <- find_method(cx, rd(rd(s, 16) as ptr, i * 16 + 8), rd(c, 8) as ptr, rd(c, 16));
+                $if (fi >= 0 && !mod_trusted(cx, rd(fn_rec(cx, fi), 128))) { recv_check(cx, fi, rd(c, 24) & 1099511627775, 0); }
+            }
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+}
 # after the whole program: the marks spread to the callers on the same receiver, then the calls through shared references are judged
 $fn: recv_verify(ptr cx) -> void {
+    dyn_expand(cx);
     $if (rd(cx, RECV) == 0) { $ret; }
     $var: ptr s <- recv_state(cx);
     $var: ptr marks <- rd(s, 16) as ptr;
@@ -305,6 +389,31 @@ $const: int64 OW_NLEN <- 56;
 $const: int64 OW_AT <- 64;
 $const: int64 OW_SLICE <- 72;    # rooted at a variable declared "&[T]"
 $const: int64 OW_PARAM <- 80;    # rooted at a plain "[T]" parameter (or a copy of one): its number plus one
+$const: int64 OW_GIVES <- 88;    # the place ends in a call of a method that gives a reading view ("-> &[T]"), handed on as it is
+$const: int64 OW_VIEWFIELD <- 96;   # the walk stands at a field declared "&[T]"
+$const: int64 OW_BYTES <- 104;
+# the fields declared "&[T]", known by the position of their name in the source (instances and heirs of a type share it)
+$const: int64 VFIELDS <- 1448;
+$const: int64 VFIELD_CAP <- 4096;
+$fn: own_view_field(ptr cx, int64 name) -> void {
+    $if (rd(cx, VFIELDS) == 0) {
+        $var: ptr p <- perm_alloc(cx, 8 + VFIELD_CAP * 8);
+        wr(p, 0, 0);
+        wr(cx, VFIELDS, p as int64);
+    }
+    $var: ptr l <- rd(cx, VFIELDS) as ptr;
+    $if (own_is_view_field(cx, name)) { $ret; }
+    $if (rd(l, 0) >= VFIELD_CAP) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more fields declared \"&[T]\" than can be followed"); $ret; }
+    wr(l, 8 + rd(l, 0) * 8, name);
+    wr(l, 0, rd(l, 0) + 1);
+}
+$fn: own_is_view_field(ptr cx, int64 name) -> bool {
+    $if (rd(cx, VFIELDS) == 0) { $ret false; }
+    $var: ptr l <- rd(cx, VFIELDS) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(l, 0)) { $if (rd(l, 8 + i * 8) == name) { $ret true; } i <- i + 1; }
+    $ret false;
+}
 # from a "(" to behind its ")"
 $fn: own_skip_group(ptr cx) -> void {
     $var: int64 d <- 0;
@@ -315,10 +424,16 @@ $fn: own_skip_group(ptr cx) -> void {
         lex_next(cx);
     }
 }
+# is the method declared "-> &[T]"
+$fn: method_gives_view(ptr cx, int64 mi) -> bool {
+    $var: ptr r <- fn_rec(cx, mi);
+    $var: int64 t <- rd(r, 16);
+    $ret t >= T_USER && ty_is_slice(cx, t) && ((rd(r, FN_SHSLICES) >&s FN_RET_SHARED) & 1) != 0;
+}
 # walks "[*] root (.name | [..])*" from the current token and leaves the lexer behind it; false when there is no variable (and no call that gives a
 # reading reference) at the root
 $fn: own_walk(ptr cx, ptr w) -> bool {
-    mem_zero(w, 88);
+    mem_zero(w, OW_BYTES);
     $while (tok_is_op(cx, op1(42)) || tok_is_op(cx, op1(40))) { $if (tok_is_op(cx, op1(42))) { wr(w, OW_INNER, 1); } lex_next(cx); }
     $if (rd(cx, L_KIND) != K_IDENT && !at_word(cx, "$cslf")) { $ret false; }
     $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
@@ -344,6 +459,8 @@ $fn: own_walk(ptr cx, ptr w) -> bool {
     }
     $while (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91))) {
         $if (rd(w, OW_HOPS) == 0 && rd(w, OW_SLICE) != 0) { wr(w, OW_SHARED, 1); }
+        # an access through a view kept in a field
+        $if (rd(w, OW_VIEWFIELD) != 0) { wr(w, OW_SHARED, 1); wr(w, OW_FIELD, 1); }
         $if (t >= T_USER && ty_is_ref(cx, t)) {
             $if (ty_is_shared_ref(cx, t)) { wr(w, OW_SHARED, 1); $if (rd(w, OW_HOPS) > 0) { wr(w, OW_FIELD, 1); } }
             t <- ty_pointee(cx, t);
@@ -356,25 +473,38 @@ $fn: own_walk(ptr cx, ptr w) -> bool {
             $var: int64 at <- rd(cx, L_START);
             lex_next(cx);
             $if (tok_is_op(cx, op1(40))) {
-                # a part of what a method declared to give a reading reference returns is read only as well
+                # a part of what a method declared to give a reading reference or view returns is read only as well
                 $var: int64 mi <- 0 - 1;
                 $if (t >= T_USER) { mi <- find_method(cx, t, np, nl); }
-                $if (mi >= 0 && ty_is_shared_ref(cx, rd(fn_rec(cx, mi), 16))) {
+                $var: bool view <- false;
+                $if (mi >= 0) { view <- method_gives_view(cx, mi); }
+                $if (mi >= 0 && (view || ty_is_shared_ref(cx, rd(fn_rec(cx, mi), 16)))) {
                     $var: ptr back <- arena_alloc(cx, LEX_SAVE_BYTES);
                     lex_save(cx, back);
                     own_skip_group(cx);
-                    $if (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91))) { t <- rd(fn_rec(cx, mi), 16); wr(w, OW_HOPS, rd(w, OW_HOPS) + 1); $continue; }
+                    $if (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91))) {
+                        t <- rd(fn_rec(cx, mi), 16);
+                        $if (view) { wr(w, OW_SHARED, 1); }
+                        wr(w, OW_HOPS, rd(w, OW_HOPS) + 1); $continue;
+                    }
+                    $if (view && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)) || rd(cx, L_KIND) == K_SEMI)) { wr(w, OW_GIVES, 1); }
                     lex_restore(cx, back);
                 }
                 wr(w, OW_NAME, np as int64); wr(w, OW_NLEN, nl); wr(w, OW_AT, at); $break;
             }
             $var: int64 next <- T_ERR;
+            wr(w, OW_VIEWFIELD, 0);
             $if (t >= T_USER && ty_is_struct(cx, t)) {
                 $var: int64 fi <- ty_field_find(cx, t, np, nl);
-                $if (fi >= 0) { next <- rd((rd(ty_rec(cx, t), 40) + fi * 48) as ptr, 16); }
+                $if (fi >= 0) {
+                    $var: ptr frec <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
+                    next <- rd(frec, 16);
+                    $if (own_is_view_field(cx, rd(frec, 0))) { wr(w, OW_VIEWFIELD, 1); }
+                }
             }
             t <- next;
         } $else {
+            wr(w, OW_VIEWFIELD, 0);
             $var: int64 d <- 0;
             $loop {
                 $if (rd(cx, L_KIND) == K_EOF) { $break; }
@@ -397,12 +527,15 @@ $fn: own_shared_root(ptr cx, bool part) -> bool {
     $if (!own_shared_rule(cx)) { $ret false; }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
-    $var: ptr w <- arena_alloc(cx, 88);
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
     $var: bool r <- false;
-    $if (own_walk(cx, w) && rd(w, OW_NAME) == 0) {
-        $var: bool deref <- rd(w, OW_INNER) != 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE));
-        $if (part) { r <- rd(w, OW_SHARED) != 0 || deref; }
-        $else { r <- rd(w, OW_INNER) == 0 && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41))) && ty_is_shared_ref(cx, rd(w, OW_TYPE)); }
+    $if (own_walk(cx, w)) {
+        $if (rd(w, OW_NAME) != 0) { r <- !part && rd(w, OW_GIVES) != 0; }
+        $else {
+            $var: bool deref <- rd(w, OW_INNER) != 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE));
+            $if (part) { r <- rd(w, OW_SHARED) != 0 || deref; }
+            $else { r <- rd(w, OW_INNER) == 0 && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41))) && ty_is_shared_ref(cx, rd(w, OW_TYPE)); }
+        }
     }
     lex_restore(cx, sv);
     $ret r;
@@ -412,7 +545,7 @@ $fn: own_self_place(ptr cx, bool part) -> bool {
     $if (!own_shared_rule(cx)) { $ret false; }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
-    $var: ptr w <- arena_alloc(cx, 88);
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
     $var: bool r <- own_walk(cx, w) && rd(w, OW_SELF) != 0 && rd(w, OW_NAME) == 0 && (!part || rd(w, OW_HOPS) > 0 || rd(w, OW_INNER) != 0);
     lex_restore(cx, sv);
     $ret r;
@@ -427,7 +560,7 @@ $fn: own_call_note(ptr cx) -> void {
     $var: bool held <- root >= 0 && bor_shape(cx, rd(loc_rec(cx, root), 24));
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
-    $var: ptr w <- arena_alloc(cx, 88);
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
     $var: bool found <- own_walk(cx, w) && rd(w, OW_NAME) != 0 && (rd(w, OW_SHARED) != 0 || rd(w, OW_SELF) != 0 || rd(w, OW_PARAM) != 0 || held) && rd(w, OW_TYPE) != T_ERR;
     lex_restore(cx, sv);
     $if (!found) { $ret; }
@@ -435,6 +568,8 @@ $fn: own_call_note(ptr cx) -> void {
     $var: int64 t <- rd(w, OW_TYPE);
     $var: ptr np <- rd(w, OW_NAME) as ptr;
     $var: int64 nl <- rd(w, OW_NLEN);
+    # a trait object for reading only
+    $if (rd(w, OW_SLICE) != 0 && rd(w, OW_HOPS) == 0 && ty_is_dyn(cx, t)) { own_dyn_call(cx, t, np, nl, rd(w, OW_AT)); $ret; }
     $var: int64 fi <- find_method(cx, t, np, nl);
     $if (fi >= 0 && !mod_trusted(cx, rd(fn_rec(cx, fi), 128))) {
         $if (rd(w, OW_SELF) != 0) { recv_edge(cx, rd(cx, P_FN), fi); }
@@ -443,6 +578,7 @@ $fn: own_call_note(ptr cx) -> void {
         $ret;
     }
     $if (held && own_mutates_name(np, nl) && own_is_container(cx, t)) { diag_emit(cx, E_BORROW, rd(w, OW_AT), "a container cannot grow or shrink while a reference into it is held (E0502)"); }
+    $if (rd(w, OW_VIEWFIELD) != 0 && ty_is_slice(cx, t) && slice_writer_name(np, nl)) { own_shared_diag(cx, rd(w, OW_AT)); $ret; }
     # a method that stores into a slice declared "&[T]"
     $if (rd(w, OW_SLICE) != 0 && rd(w, OW_HOPS) == 0 && ty_is_slice(cx, t) && (name_is(np, nl, "fill") || name_is(np, nl, "swap") || name_is(np, nl, "reverse") || name_is(np, nl, "copy_from"))) { own_shared_diag(cx, rd(w, OW_AT)); $ret; }
     $if (!own_mutates_name(np, nl) || !own_is_container(cx, t)) { $ret; }
@@ -789,9 +925,11 @@ $fn: own_mut_slice_check(ptr cx) -> void {
         lex_next(cx);
         bad <- !(rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut"));
     } $else {
-        $var: ptr w <- arena_alloc(cx, 88);
-        $if (own_walk(cx, w) && rd(w, OW_NAME) == 0) {
-            $if (rd(w, OW_HOPS) > 0) { bad <- rd(w, OW_SHARED) != 0; }
+        $var: ptr w <- arena_alloc(cx, OW_BYTES);
+        $if (own_walk(cx, w)) {
+            $if (rd(w, OW_NAME) != 0) { bad <- rd(w, OW_GIVES) != 0; }
+            $else $if (rd(w, OW_VIEWFIELD) != 0) { bad <- true; }
+            $else $if (rd(w, OW_HOPS) > 0) { bad <- rd(w, OW_SHARED) != 0; }
             $else { bad <- rd(w, OW_INNER) == 0 && (rd(w, OW_SLICE) != 0 || ty_is_shared_ref(cx, rd(w, OW_TYPE))); }
         }
     }
@@ -828,7 +966,7 @@ $fn: slw_place(ptr cx, bool part) -> int64 {
     $if (!own_shared_rule(cx)) { $ret 0; }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
-    $var: ptr w <- arena_alloc(cx, 88);
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
     $var: int64 r <- 0;
     $if (own_walk(cx, w) && rd(w, OW_NAME) == 0 && (!part || rd(w, OW_HOPS) > 0)) { r <- rd(w, OW_PARAM); }
     lex_restore(cx, sv);
@@ -845,10 +983,12 @@ $fn: slw_source(ptr cx) -> int64 {
         lex_next(cx); amp <- true;
         $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); mut <- true; }
     }
-    $var: ptr w <- arena_alloc(cx, 88);
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
     $var: int64 r <- 0;
-    $if (own_walk(cx, w) && rd(w, OW_NAME) == 0) {
-        $if (rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || (amp && !mut) || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE)))) { r <- 0 - 1; }
+    $var: bool walked <- own_walk(cx, w);
+    $if (walked && rd(w, OW_GIVES) != 0) { r <- 0 - 1; }
+    $else $if (walked && rd(w, OW_NAME) == 0) {
+        $if (rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || rd(w, OW_VIEWFIELD) != 0 || (amp && !mut) || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE)))) { r <- 0 - 1; }
         $else { r <- rd(w, OW_PARAM); }
     }
     lex_restore(cx, sv);
@@ -870,6 +1010,25 @@ $fn: slw_argument(ptr cx, ptr callee, int64 k) -> void {
     $else { wr(e, 16, rd(cx, L_START)); wr(e, 24, rd(cx, P_MOD)); }
     wr(s, list * 8, n + 1);
 }
+# the function recorded at callee is used as a value: through the value nobody can tell whether a plain "[T]" parameter is written, so one that is
+# written has to be declared "&mut [T]"
+$const: int64 SLW_AS_VALUE <- 1099511627776;
+$fn: slw_as_value(ptr cx, ptr callee) -> void {
+    $if (!own_shared_rule(cx) || mod_trusted(cx, rd(callee, 128))) { $ret; }
+    $var: int64 k <- 0;
+    $while (k < rd(callee, 24) && k < MAX_PARAMS) {
+        $var: int64 pt <- fn_ptype(callee, k);
+        $if (pt >= T_USER && ty_is_slice(cx, pt) && (((rd(callee, FN_SHSLICES) | rd(callee, FN_MUTSLICES)) >&s k) & 1) == 0) {
+            $var: ptr s <- slw_state(cx);
+            $var: int64 n <- rd(s, 0);
+            $if (n >= SLW_CAP) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more views handed on than can be followed"); $ret; }
+            $var: ptr e <- (rd(s, 16) + n * 32) as ptr;
+            wr(e, 0, callee as int64); wr(e, 8, k); wr(e, 16, rd(cx, L_START)); wr(e, 24, rd(cx, P_MOD) | SLW_AS_VALUE);
+            wr(s, 0, n + 1);
+        }
+        k <- k + 1;
+    }
+}
 # after the whole program
 $fn: slw_verify(ptr cx) -> void {
     $if (rd(cx, SLW) == 0) { $ret; }
@@ -890,8 +1049,9 @@ $fn: slw_verify(ptr cx) -> void {
     $while (k < rd(s, 0)) {
         $var: ptr c <- (rd(s, 16) + k * 32) as ptr;
         $if ((rd(rd(c, 0) as ptr, FN_SLW) & (1 <&s rd(c, 8))) != 0) {
-            mod_select(cx, rd(c, 24));
-            diag_emit(cx, E_BORROW, rd(c, 16), "this function writes the view it is given here, and this one is for reading only (E0596)");
+            mod_select(cx, rd(c, 24) & (SLW_AS_VALUE - 1));
+            $if (rd(c, 24) >= SLW_AS_VALUE) { diag_emit(cx, E_BORROW, rd(c, 16), "a function used as a value writes through a slice parameter; declare it \"&mut [T]\" (E0596)"); }
+            $else { diag_emit(cx, E_BORROW, rd(c, 16), "this function writes the view it is given here, and this one is for reading only (E0596)"); }
         }
         k <- k + 1;
     }

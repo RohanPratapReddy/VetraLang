@@ -672,7 +672,7 @@ $fn: lex_char(ptr cx) -> void {
 }
 
 # ---- the token stream -----------------------------------------------------------------------------
-# a line that starts with && or || continues the expression of the line before it
+# a line that starts with &&, || or + continues the expression of the line before it ("-", "*" and "&" begin statements and patterns)
 $fn: next_line_continues(ptr cx) -> bool {
     $var: int64 k <- 0;
     $loop {
@@ -686,6 +686,7 @@ $fn: next_line_continues(ptr cx) -> bool {
     $if (a == 38 && b == 38) { $ret true; }
     $if (a == 124 && b == 124 && d != 62) { $ret true; }
     $if (a == 124 && b != 124 && b != 62 && b != 61) { $ret true; }
+    $if (a == 43 && b != 43 && b != 61) { $ret true; }
     $ret false;
 }
 
@@ -1130,13 +1131,14 @@ $fn: ty_is_fnptr(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_FNPTR; }
 # a closure type (written Fn(Args) -> R) is a function pointer type with the flag at record offset 64: its value points to an object whose
 # first word is the code address and whose other words are the captured values; the code takes that object as a hidden first argument
 $fn: ty_is_closure(ptr cx, int64 t) -> bool { $ret ty_kind(cx, t) == TK_FNPTR && rd(ty_rec(cx, t), 64) == 1; }
-$fn: ty_fnptr(ptr cx, int64 ret, int64 np, ptr params) -> int64 {
+# mut: the parameters declared "&mut [T]", a bit per parameter; such a type and one without the bit are different types (the slices do not differ)
+$fn: ty_fnptr(ptr cx, int64 ret, int64 np, ptr params, int64 mut) -> int64 {
     $var: int64 i <- T_USER;
     $var: int64 n <- rd(cx, Y_NTYPES);
     $var: int64 cl <- rd(cx, P_CLOSURE_T);
     $while (i < n) {
         $var: ptr r <- ty_rec(cx, i);
-        $if (rd(r, 0) == TK_FNPTR && rd(r, 40) == ret && rd(r, 48) == np && rd(r, 64) == cl) {
+        $if (rd(r, 0) == TK_FNPTR && rd(r, 40) == ret && rd(r, 48) == np && rd(r, 64) == cl && rd(r, 88) == mut) {
             $var: int64 same <- 1;
             $var: int64 k <- 0;
             $while (k < np) { $if (rd(rd(r, 56) as ptr, k * 8) != rd(params, k * 8)) { same <- 0; } k <- k + 1; }
@@ -1148,10 +1150,20 @@ $fn: ty_fnptr(ptr cx, int64 ret, int64 np, ptr params) -> int64 {
     $var: ptr rr <- ty_rec(cx, id);
     $var: ptr keep <- perm_alloc(cx, 24 * 8);
     mem_copy(keep, params, np * 8);
-    wr(rr, 8, 8); wr(rr, 16, 8); wr(rr, 40, ret); wr(rr, 48, np); wr(rr, 56, keep as int64); wr(rr, 72, 2); wr(rr, 64, cl);
+    wr(rr, 8, 8); wr(rr, 16, 8); wr(rr, 40, ret); wr(rr, 48, np); wr(rr, 56, keep as int64); wr(rr, 72, 2); wr(rr, 64, cl); wr(rr, 88, mut);
     $ret id;
 }
-$fn: ty_array(ptr cx, int64 elem, int64 count) -> int64 {
+# a function value of type have is wanted as type want, which differs only in "&mut [T]" parameters: allowed when the function changes no more than
+# the wanted type says; the libraries of the toolchain tree may also pass one that changes more
+$fn: fnptr_fits(ptr cx, int64 have, int64 want) -> bool {
+    $if (!ty_is_fnptr(cx, have) || !ty_is_fnptr(cx, want)) { $ret false; }
+    $var: ptr h <- ty_rec(cx, have);
+    $var: ptr w <- ty_rec(cx, want);
+    $if (rd(h, 40) != rd(w, 40) || rd(h, 48) != rd(w, 48) || rd(h, 64) != rd(w, 64)) { $ret false; }
+    $var: int64 k <- 0;
+    $while (k < rd(h, 48)) { $if (rd(rd(h, 56) as ptr, k * 8) != rd(rd(w, 56) as ptr, k * 8)) { $ret false; } k <- k + 1; }
+    $ret (rd(h, 88) & ~rd(w, 88)) == 0 || !own_shared_rule(cx);
+}$fn: ty_array(ptr cx, int64 elem, int64 count) -> int64 {
     $var: int64 i <- T_USER;
     $var: int64 n <- rd(cx, Y_NTYPES);
     $while (i < n) {
@@ -1235,8 +1247,31 @@ $fn: ty_display(ptr cx, int64 t) -> ptr {
         mem_copy(b, rd(r, 24) as ptr, rd(r, 32));
         $ret b;
     }
-    $if (rd(r, 0) == TK_REF) { $ret "reference"; }
-    $if (rd(r, 0) == TK_ARRAY) { $ret "array"; }
+    # references and arrays are named after their element, since the names of generic instances are made from these
+    $if (rd(r, 0) == TK_REF) {
+        $var: ptr inner <- ty_display(cx, rd(r, 40));
+        $var: int64 il <- str_len(inner);
+        $var: ptr rb <- arena_alloc(cx, il + 8);
+        $var: int64 o <- 1;
+        store_u8(rb, 38);
+        $if (rd(r, 48) != 0) { mem_copy(rb + 1, "mut ", 4); o <- 5; }
+        mem_copy(rb + o, inner, il + 1);
+        $ret rb;
+    }
+    $if (rd(r, 0) == TK_ARRAY) {
+        $var: ptr elem <- ty_display(cx, rd(r, 40));
+        $var: int64 el <- str_len(elem);
+        $var: ptr cnt <- constarg_name(cx, rd(r, 48));
+        $var: int64 cl <- str_len(cnt);
+        $var: ptr ab <- arena_alloc(cx, el + cl + 8);
+        store_u8(ab, 91);
+        mem_copy(ab + 1, elem, el);
+        store_u8(ab + 1 + el, 59);
+        mem_copy(ab + 2 + el, cnt, cl);
+        store_u8(ab + 2 + el + cl, 93);
+        store_u8(ab + 3 + el + cl, 0);
+        $ret ab;
+    }
     $ret "?";
 }
 $fn: ty_field_find(ptr cx, int64 t, ptr name, int64 len) -> int64 {
@@ -1324,6 +1359,16 @@ $const: int64 FN_MUTSLICES <- 288;
 $const: int64 FN_RET_SHARED <- 62;
 # what the last slice type written was: 0 by value, 1 "&[T]", 2 "&mut [T]"
 $const: int64 C_SLKIND <- 1376;
+# the "&mut [T]" parameters of the function value being called, read by the argument parser
+$const: int64 C_FNMUT <- 1440;
+# the type of a function's name used as a value
+$fn: fn_value_type(ptr cx, ptr fr) -> int64 {
+    $var: int64 np <- rd(fr, 24);
+    $var: ptr ps <- arena_alloc(cx, 256);
+    $var: int64 k <- 0;
+    $while (k < np) { wr(ps, k * 8, fn_ptype(fr, k)); k <- k + 1; }
+    $ret ty_fnptr(cx, rd(fr, 16), np, ps, rd(fr, FN_MUTSLICES));
+}
 $const: int64 MAX_PARAMS <- 24;
 $const: int64 CONST_REC <- 64;
 $const: int64 Y_GSIZE <- 1704;
@@ -3585,6 +3630,17 @@ $fn: parse_type_raw(ptr cx) -> int64 {
         $ret bt;
     }
     $if (tok_is_op(cx, op1(91))) { $ret parse_bracket_type(cx, 0, 0); }
+    $if (tok_is_op(cx, op2(38, 38))) {
+        # "&&T" in a type position is a reference to a reference
+        lex_next(cx);
+        $var: int64 im <- 0;
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); im <- 1; }
+        $var: int64 it <- 0;
+        $if (tok_is_op(cx, op1(91))) { it <- parse_bracket_type(cx, 1, im); $if (rd(cx, C_SLKIND) != 0) { wr(cx, C_SLKIND, 0); } }
+        $else { it <- parse_type(cx); $if (it != T_ERR) { it <- ty_ref(cx, it, im); } }
+        $if (it == T_ERR) { $ret T_ERR; }
+        $ret ty_ref(cx, it, 0);
+    }
     $if (tok_is_op(cx, op1(38))) {
         lex_next(cx);
         $if (rd(cx, L_KIND) == K_LABEL) { lex_next(cx); wr(cx, C_SAWLT, 1); }
@@ -3597,7 +3653,9 @@ $fn: parse_type_raw(ptr cx) -> int64 {
             $var: int64 dtr <- ty_find_trait(cx, tok_ptr(cx), tok_len(cx));
             $if (dtr < 0) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), "trait"); lex_next(cx); $ret T_ERR; }
             lex_next(cx);
-            $ret ty_dyn(cx, dtr);
+            $var: int64 dty <- ty_dyn(cx, dtr);
+            wr(cx, C_SLKIND, 1 + m);
+            $ret dty;
         }
         $if (tok_is_op(cx, op1(91))) { $ret parse_bracket_type(cx, 1, m); }
         $var: int64 inner <- parse_type(cx);
@@ -3780,8 +3838,10 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         $if (at_word(cx, "$id")) { lex_next(cx); accept_op(cx, op1(58)); const_int(cx); skip_semis(cx); $continue; }
         $if (at_word(cx, "$field") || at_word(cx, "$attr")) { lex_next(cx); accept_op(cx, op1(58)); }
         $var: int64 at <- rd(cx, L_START);
+        wr(cx, C_SLKIND, 0);
         $if (!parse_field_type_name(cx, tmp)) { sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
         $var: int64 ft <- rd(tmp, 0);
+        $var: bool viewfield <- rd(cx, C_SLKIND) == 1 && ft != T_ERR && ty_is_slice(cx, ft);
         $var: ptr dblob <- 0 as ptr;
         $if ((tok_is_op(cx, op1(61)) || tok_is_op(cx, op2(60, 45)))) {
             lex_next(cx);
@@ -3798,6 +3858,7 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
                     $if (ty_field_find_in(fields, n, rd(tmp, 8) as ptr, rd(tmp, 16)) >= 0) { diag_emit(cx, E_DUPLICATE, at, "field"); }
                     wr(fields, n * 48, rd(tmp, 8)); wr(fields, n * 48 + 8, rd(tmp, 16)); wr(fields, n * 48 + 16, ft); wr(fields, n * 48 + 24, off);
                     wr(fields, n * 48 + 32, dblob as int64); wr(fields, n * 48 + 40, rd(cx, P_MOD));
+                    $if (viewfield) { own_view_field(cx, rd(tmp, 8)); }
                     $if (dblob as int64 != 0) { has_def <- 1; }
                     $if (ty_is_struct(cx, ft) && rd(ty_rec(cx, ft), 160) == 1) { has_def <- 1; }
                     n <- n + 1;
@@ -4079,11 +4140,14 @@ $fn: parse_fn_type(ptr cx) -> int64 {
     $if (!expect_op(cx, op1(40), "(")) { $ret T_ERR; }
     $var: ptr ps <- arena_alloc(cx, 256);
     $var: int64 np <- 0;
+    $var: int64 mut <- 0;
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
+            wr(cx, C_SLKIND, 0);
             $var: int64 pt <- parse_type(cx);
             $if (pt == T_ERR) { $ret T_ERR; }
             $if (np >= MAX_PARAMS) { diag_emit(cx, E_ARG_COUNT, rd(cx, L_START), "too many parameters"); $ret T_ERR; }
+            $if (rd(cx, C_SLKIND) == 2 && (ty_is_slice(cx, pt) || ty_is_dyn(cx, pt))) { mut <- mut | (1 <&s np); }
             wr(ps, np * 8, pt); np <- np + 1;
             $if (!accept_op(cx, op1(44))) { $break; }
         }
@@ -4091,8 +4155,9 @@ $fn: parse_fn_type(ptr cx) -> int64 {
     $if (!expect_op(cx, op1(41), ")")) { $ret T_ERR; }
     $var: int64 rt <- T_VOID;
     $if (accept_op(cx, op2(45, 62))) { rt <- parse_type(cx); $if (rt == T_ERR) { $ret T_ERR; } }
+    wr(cx, C_SLKIND, 0);
     wr(cx, P_CLOSURE_T, isc);
-    $var: int64 fty <- ty_fnptr(cx, rt, np, ps);
+    $var: int64 fty <- ty_fnptr(cx, rt, np, ps, mut);
     wr(cx, P_CLOSURE_T, 0);
     $ret fty;
 }
@@ -4153,6 +4218,12 @@ $fn: ps_pop_left(ptr cx) -> void {
 $fn: swap_lp(ptr cx) -> void {
     $var: int64 i <- 0;
     $while (i < 32) { $var: int64 a <- rd(cx, P_K + i); wr(cx, P_K + i, rd(cx, P_L_K + i)); wr(cx, P_L_K + i, a); i <- i + 8; }
+}
+$fn: is_ref_to(ptr cx, int64 t, int64 pointee) -> bool { $ret ty_is_ref(cx, t) && ty_pointee(cx, t) == pointee; }
+# the current result is a reference to an enum without payloads: replace it by the value it refers to
+$fn: enum_ref_load(ptr cx, int64 et) -> void {
+    $var: int64 v <- mat(cx);
+    p_set(cx, 1, et, vir_def(cx, VO_LOAD | (ty_mach(cx, et) <&s 8), ty_mach(cx, et), v, 0, 0));
 }
 
 # ---- materialising and converting -------------------------------------------------------------------
@@ -4286,6 +4357,7 @@ $fn: ty_dyn(ptr cx, int64 trait_id) -> int64 {
 }
 # the method table of the trait for the type t in the string pool; returns its offset, or -1 (after a diagnostic) when t lacks a method
 $fn: dyn_table(ptr cx, int64 trait_id, int64 t) -> int64 {
+    own_dyn_type(cx, trait_id, t);
     $var: ptr names <- arena_alloc(cx, 64 * 16);
     $var: ptr states <- arena_alloc(cx, 64 * LEX_SAVE_BYTES);
     $var: int64 nm <- trait_methods(cx, trait_id, names, states);
@@ -4385,6 +4457,7 @@ $fn: closure_of_function(ptr cx, int64 want) -> bool {
     $if (rd(w, 40) != rd(h, 40) || rd(w, 48) != rd(h, 48)) { $ret false; }
     $var: int64 k <- 0;
     $while (k < rd(w, 48)) { $if (rd(rd(w, 56) as ptr, k * 8) != rd(rd(h, 56) as ptr, k * 8)) { $ret false; } k <- k + 1; }
+    $if ((rd(h, 88) & ~rd(w, 88)) != 0 && own_shared_rule(cx)) { $ret false; }
     $var: int64 temp <- mat(cx);
     $var: int64 i <- rd(cx, V_COUNT) - 1;
     $while (i >= 0) {
@@ -4404,6 +4477,7 @@ $fn: coerce(ptr cx, int64 want) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || want == T_ERR) { p_err(cx); $ret true; }
     $if (t == want) { $ret true; }
+    $if (want >= T_USER && t >= T_USER && fnptr_fits(cx, t, want)) { wr(cx, P_T, want); $ret true; }
     $if (want >= T_USER && t >= T_USER && ty_is_dyn(cx, want) && ty_is_ref(cx, t)) {
         # a reference to a value converts to the trait object of a trait it implements
         $var: ptr wrc <- ty_rec(cx, want);
@@ -4522,12 +4596,19 @@ $fn: cast_to_str(ptr cx, int64 t) -> bool {
     $ret call_helper(cx, "str_from_i64", 12, regs, at);
 }
 
+# the current function value as the 64-bit word of its address
+$fn: fn_as_word(ptr cx) -> void {
+    $var: int64 v <- mat(cx);
+    p_set(cx, 1, T_U64, vir_def(cx, VO_CAST | (T_U64 <&s 8), T_U64, v, 0, T_PTR));
+}
 $fn: cast_to(ptr cx, int64 to) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $if (t == T_ERR || to == T_ERR) { p_err(cx); $ret true; }
     $if (to >= T_USER && to == str_type(cx)) { $ret cast_to_str(cx, t); }
     # a function pointer and a plain address convert into each other (foreign code and run-time stubs)
-    $if ((to >= T_USER && ty_is_fnptr(cx, to) && t == T_PTR) || (t >= T_USER && ty_is_fnptr(cx, t) && (to == T_PTR || to == T_U64))) { $var: int64 fv <- mat(cx); p_set(cx, 1, to, fv); $ret true; }
+    $if (to >= T_USER && ty_is_fnptr(cx, to) && t == T_PTR) { $var: int64 fv <- mat(cx); p_set(cx, 1, to, fv); $ret true; }
+    $if (t >= T_USER && ty_is_fnptr(cx, t) && to == T_PTR) { $var: int64 av <- mat(cx); p_set(cx, 1, to, av); $ret true; }
+    $if (t >= T_USER && ty_is_fnptr(cx, t) && to == T_U64) { fn_as_word(cx); $ret true; }
     $if (t == T_FLIT) { $if (!coerce(cx, T_F64)) { $ret false; } t <- T_F64; }
     $if ((ty_is_float(to) || ty_is_float(t)) && t != T_ILIT) {
         $if (!((ty_is_int(t) || ty_is_float(t)) && (ty_is_int(to) || ty_is_float(to)))) { p_fail(cx, E_TYPE_MISMATCH, "no such conversion"); $ret false; }
@@ -5031,6 +5112,16 @@ $fn: combine(ptr cx, int64 op) -> void {
         p_set(cx, 1, st, d); $ret;
     }
     $if (is_strish(cx, lt) || is_strish(cx, rt)) { str_operator(cx, op); $ret; }
+    # a function value is compared with 0 to see whether one is held
+    $if (op == VO_EQ || op == VO_NE) {
+        $if (lt >= T_USER && ty_is_fnptr(cx, lt) && rt == T_ILIT && rd(cx, P_K) == 0 && rd(cx, P_V) == 0) { swap_lp(cx); fn_as_word(cx); swap_lp(cx); lt <- T_U64; }
+        $else $if (rt >= T_USER && ty_is_fnptr(cx, rt) && lt == T_ILIT && rd(cx, P_L_K) == 0 && rd(cx, P_L_V) == 0) { fn_as_word(cx); rt <- T_U64; }
+    }
+    # inside an implementation for an enum "$cslf" is a reference; compared with a value of the enum it stands for the value
+    $if (op == VO_EQ || op == VO_NE) {
+        $if (ty_is_enum(cx, lt) && is_ref_to(cx, rt, lt)) { enum_ref_load(cx, lt); rt <- lt; }
+        $else $if (ty_is_enum(cx, rt) && is_ref_to(cx, lt, rt)) { swap_lp(cx); enum_ref_load(cx, rt); swap_lp(cx); lt <- rt; }
+    }
     # integers of different signedness and width compare by value
     $if (is_cmp_op(op) && ty_is_int(lt) && ty_is_int(rt) && ty_is_signed(lt) != ty_is_signed(rt) && ty_bits(lt) != ty_bits(rt) && !lossless(lt, rt) && !lossless(rt, lt) && (rd(cx, C_FLAGS) & F_SEED) == 0) { mixed_compare(cx, op); $ret; }
     # the common type
@@ -5343,6 +5434,7 @@ $fn: parse_unary(ptr cx) -> void {
         lex_next(cx);
         $var: int64 m <- 0;
         $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); m <- 1; }
+        $var: int64 outer_want <- rd(cx, P_WANT);
         $if (tok_is_op(cx, op1(91)) && rd(cx, P_WANT) >= T_USER && ty_is_ref(cx, rd(cx, P_WANT))) { wr(cx, P_WANT, ty_pointee(cx, rd(cx, P_WANT))); }
         $if (m == 1) { $if (own_shared_root(cx, true)) { own_shared_diag(cx, at); } own_self_write(cx); slw_mark(cx, slw_place(cx, false)); }
         $var: int64 elem <- own_element_of(cx);
@@ -5352,8 +5444,8 @@ $fn: parse_unary(ptr cx) -> void {
         parse_unary(cx);
         $var: int64 t0 <- rd(cx, P_T);
         $if (t0 == T_ERR) { $ret; }
-        # a slice is already a borrowed view
-        $if (ty_is_slice(cx, t0)) { $ret; }
+        # a slice is already a borrowed view, unless a reference to the slice variable itself is expected
+        $if (ty_is_slice(cx, t0) && !(outer_want >= T_USER && ty_is_ref(cx, outer_want) && ty_pointee(cx, outer_want) == t0)) { $ret; }
         # the address of a function is the function value itself
         $if (ty_is_fnptr(cx, t0) && rd(cx, P_K) != 2 && rd(cx, P_LKIND) == 0) { $ret; }
         $var: int64 addr <- 0;
@@ -5371,11 +5463,14 @@ $fn: parse_unary(ptr cx) -> void {
     }
     $if (tok_is_op(cx, op1(42))) {
         lex_next(cx); parse_unary(cx);
-        $var: int64 t1 <- rd(cx, P_T);
-        $if (t1 == T_ERR) { $ret; }
-        $if (!ty_is_ref(cx, t1)) { p_fail(cx, E_BAD_OPERAND, "only a reference is dereferenced"); $ret; }
-        $var: int64 pv <- mat(cx);
-        set_at_address(cx, pv, ty_pointee(cx, t1));
+        deref_current(cx);
+        $ret;
+    }
+    $if (tok_is_op(cx, op2(42, 42))) {
+        # "**p" as a prefix is two dereferences
+        lex_next(cx); parse_unary(cx);
+        deref_current(cx);
+        deref_current(cx);
         $ret;
     }
     $if (tok_is_op(cx, op1(126))) {
@@ -5406,6 +5501,15 @@ $fn: parse_unary(ptr cx) -> void {
     parse_postfix(cx);
 }
 
+# the current value, a reference, becomes the value it refers to
+$fn: deref_current(ptr cx) -> void {
+    $var: int64 t1 <- rd(cx, P_T);
+    $if (t1 == T_ERR) { $ret; }
+    $if (!ty_is_ref(cx, t1)) { p_fail(cx, E_BAD_OPERAND, "only a reference is dereferenced"); $ret; }
+    $var: int64 pv <- mat(cx);
+    set_at_address(cx, pv, ty_pointee(cx, t1));
+}
+
 # a global of a function type that no function shadows: "name(...)" calls the stored pointer
 $fn: global_callable(ptr cx, ptr np, int64 nl) -> bool {
     $if (fn_find(cx, np, nl) >= 0) { $ret false; }
@@ -5418,11 +5522,8 @@ $fn: fn_address(ptr cx, int64 fi) -> void {
     $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a function address is not a constant integer"); $ret; }
     wr(fr, 184, 1);
     priv_check_call(cx, fi);
-    $var: int64 np <- rd(fr, 24);
-    $var: ptr ps <- arena_alloc(cx, 256);
-    $var: int64 k <- 0;
-    $while (k < np) { wr(ps, k * 8, fn_ptype(fr, k)); k <- k + 1; }
-    $var: int64 ft <- ty_fnptr(cx, rd(fr, 16), np, ps);
+    slw_as_value(cx, fr);
+    $var: int64 ft <- fn_value_type(cx, fr);
     p_set(cx, 1, ft, vir_def(cx, VO_FNADDR | (T_PTR <&s 8), T_PTR, 0, 0, fi));
 }
 
@@ -5440,6 +5541,7 @@ $fn: parse_call_indirect(ptr cx) -> void {
     $var: int64 envobj <- 0;
     $if (ty_is_closure(cx, ft)) { cl <- 1; envobj <- fp; fp <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, envobj, 0, 0); }
     $var: ptr regs <- arena_alloc(cx, 256);
+    wr(cx, C_FNMUT, rd(ty_rec(cx, ft), 88));
     $if (parse_args(cx, np, params, regs + cl * 8) < 0) { p_err(cx); $ret; }
     $if (cl == 1) { wr(regs, 0, envobj); }
     wr(cx, V_SRCOFF, at);
@@ -5551,6 +5653,23 @@ $fn: float_member(ptr cx, ptr np, int64 nl, int64 at) -> bool {
     $ret true;
 }
 
+# a method called on a value of an enum without payloads: the receiver is the place the value came from, or a copy of it
+# (a local variable gets the copy back, so a method that assigns through "$cslf" changes the variable)
+$fn: enum_value_call(ptr cx, int64 recv, ptr np, int64 nl, int64 at) -> bool {
+    $var: int64 t <- rd(cx, P_T);
+    $var: int64 mfi <- find_method(cx, t, np, nl);
+    $if (mfi < 0) { $ret false; }
+    $if (rd(cx, P_LKIND) == 1) { parse_call_recv(cx, mfi, at, rd(cx, P_LADDR)); $ret true; }
+    $var: int64 local <- 0 - 1;
+    $if (rd(cx, P_LKIND) == 2 && recv > 0) { local <- rd(cx, P_LADDR); }
+    $var: int64 v <- mat(cx);
+    $var: int64 addr <- new_region_addr(cx, t);
+    vir_emit(cx, VO_STORE | (ty_mach(cx, t) <&s 8), 0, addr, v, 0);
+    parse_call_recv(cx, mfi, at, addr);
+    $if (local >= 0) { vir_emit(cx, VO_STLOC | (ty_mach(cx, t) <&s 8), 0, vir_def(cx, VO_LOAD | (ty_mach(cx, t) <&s 8), ty_mach(cx, t), addr, 0, 0), 0, local); }
+    $ret true;
+}
+
 $fn: parse_member(ptr cx) -> void {
     $var: int64 recv <- rd(cx, P_LOCSLOT);
     lex_next(cx);
@@ -5569,8 +5688,9 @@ $fn: parse_member(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
     $if (tok_is_op(cx, op1(40)) && (rd(cx, P_T) == T_F64 || rd(cx, P_T) == T_F32) && float_member(cx, np, nl, at)) { $ret; }
-    $if (tok_is_op(cx, op1(40))) { own_mutation_check(cx, recv, rd(cx, P_T), np, nl, at); }
+    $if (tok_is_op(cx, op1(40))) { own_mutation_check(cx, recv, rd(cx, P_T), np, nl, at); own_clone_check(cx, rd(cx, P_T), np, nl, at); }
     $if (tok_is_op(cx, op1(40)) && scalar_call(cx, np, nl, at)) { $ret; }
+    $if (tok_is_op(cx, op1(40)) && rd(cx, P_K) != 2 && ty_is_enum(cx, rd(cx, P_T)) && enum_value_call(cx, recv, np, nl, at)) { $ret; }
     $if (!base_address(cx)) { $ret; }
     $var: int64 t <- rd(cx, P_T);
     $var: int64 addr <- rd(cx, P_V);
@@ -5905,6 +6025,9 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
     $var: ptr afr <- rd(cx, P_ARGFN) as ptr;
     $var: int64 askip <- rd(cx, P_ARGSKIP);
     wr(cx, P_ARGFN, 0);
+    # a call through a function value: the parameters its type declares "&mut [T]"
+    $var: int64 vmut <- rd(cx, C_FNMUT);
+    wr(cx, C_FNMUT, 0);
     # parses "( e, e, name: e, ... )" with n parameters whose types are in types[0..n); the register of each argument goes to out[i]
     $var: int64 i <- 0;
     $var: int64 bad <- 0;
@@ -5968,6 +6091,7 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
                 $if (((rd(afr, FN_MUTSLICES) >&s (askip + slot)) & 1) != 0) { own_mut_slice_check(cx); slw_mark(cx, slw_place(cx, false)); }
                 $else $if (((rd(afr, FN_SHSLICES) >&s (askip + slot)) & 1) == 0) { slw_argument(cx, afr, askip + slot); }
             }
+            $if (afr as int64 == 0 && slot < n && ((vmut >&s slot) & 1) != 0) { own_mut_slice_check(cx); slw_mark(cx, slw_place(cx, false)); }
             $var: bool placed <- own_place(cx);
             $var: int64 gone_at <- rd(cx, L_START);
             $if (slot < n) { parse_expr_want(cx, rd(types, slot * 8)); } $else { parse_expr(cx); }
@@ -6848,6 +6972,8 @@ $fn: parse_primary(ptr cx) -> void {
         $var: ptr cr0 <- loc_rec(cx, ci0);
         $var: int64 rty0 <- rd(cr0, 16);
         p_set(cx, 1, rty0, vir_def(cx, VO_LDLOC | (rty0 <&s 8), rty0, 0, 0, rd(cr0, 24)));
+        # "$cslf as T" in an implementation for an enum without payloads converts the value, not the reference
+        $if (ty_is_ref(cx, rty0) && ty_is_enum(cx, ty_pointee(cx, rty0)) && (at_word(cx, "$as") || (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "as")))) { enum_ref_load(cx, ty_pointee(cx, rty0)); $ret; }
         # in a constructor "$cslf" where a value of the class is expected is the object itself (it is copied out)
         $if (rd(cx, P_MTD) == 2 && want >= T_USER && ty_is_ref(cx, rty0) && ty_pointee(cx, rty0) == want && !tok_is_op(cx, op1(46))) { p_set(cx, 2, want, rd(cx, P_V)); }
         $ret;
@@ -9400,7 +9526,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     wr(cx, C_SLKIND, 0);
     $var: int64 ty <- parse_type(cx);
     $var: int64 slk <- rd(cx, C_SLKIND);
-    $if (ty == T_ERR || !ty_is_slice(cx, ty)) { slk <- 0; }
+    $if (ty == T_ERR || !(ty_is_slice(cx, ty) || ty_is_dyn(cx, ty))) { slk <- 0; }
     $var: int64 secret <- rd(cx, C_SAWSEC);
     wr(cx, C_SECOK, 0);
     $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variable name"); sync_stmt(cx); end_stmt(cx); $ret; }
@@ -9426,6 +9552,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
                 view <- slw_source(cx);
                 $if (view < 0) { view <- 1; } $else $if (view > 0) { view <- view + 1; }
             }
+            $if (slk == 0 && ty_is_dyn(cx, ty) && slw_source(cx) < 0) { view <- 1; }
             from <- own_whole(cx);
             $var: bool dplace <- own_place_stored(cx);
             $var: int64 dat <- rd(cx, L_START);
@@ -9524,7 +9651,7 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
     $var: ptr lr <- loc_rec(cx, li);
     $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
     $if (bor_conflict(cx, rd(lr, 24), 1)) { diag_emit(cx, E_BORROW, at, "assignment to a borrowed variable"); }
-    $if (rd(lr, 16) >= T_USER && ty_is_slice(cx, rd(lr, 16)) && rd(lr, LOC_SHSLICE) != 1) {
+    $if (rd(lr, 16) >= T_USER && (ty_is_slice(cx, rd(lr, 16)) || ty_is_dyn(cx, rd(lr, 16))) && rd(lr, LOC_SHSLICE) != 1) {
         $var: int64 given <- slw_source(cx);
         $if (given < 0) { diag_emit(cx, E_BORROW, rd(cx, L_START), "a view for reading only cannot be put into a variable that may be written through (E0596)"); }
         $if (given > 0) { wr(lr, LOC_SHSLICE, given + 1); }
@@ -10134,7 +10261,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
             wr(cx, C_SECOK, 0);
             $if (!gotp) { $break; }
             $var: int64 slk <- rd(cx, C_SLKIND);
-            $if (!variadic && n < MAX_PARAMS && rd(tmp, 0) != T_ERR && ty_is_slice(cx, rd(tmp, 0))) {
+            $if (!variadic && n < MAX_PARAMS && rd(tmp, 0) != T_ERR && (ty_is_slice(cx, rd(tmp, 0)) || ty_is_dyn(cx, rd(tmp, 0)))) {
                 $if (slk == 1) { shsl <- shsl | (1 <&s n); }
                 $if (slk == 2) { musl <- musl | (1 <&s n); }
             }
@@ -10981,11 +11108,9 @@ $fn: late_target(ptr cx, ptr e) -> int64 {
     $if (fn_foreign(cx, fi) as int64 != 0 || rd(e, 40) >= 0) { diag_emit(cx, E_UNSUPPORTED, at, "this address in a global initial value"); $ret 0; }
     $var: ptr fr <- fn_rec(cx, fi);
     $if (ft != T_PTR) {
-        $var: int64 np2 <- rd(fr, 24);
-        $var: ptr ps <- arena_alloc(cx, 256);
-        $var: int64 k <- 0;
-        $while (k < np2) { wr(ps, k * 8, fn_ptype(fr, k)); k <- k + 1; }
-        $if (!ty_is_fnptr(cx, ft) || ty_fnptr(cx, rd(fr, 16), np2, ps) != ft) { diag_emit(cx, E_TYPE_MISMATCH, at, "the function does not have the wanted type"); $ret 0; }
+        $var: int64 have <- fn_value_type(cx, fr);
+        slw_as_value(cx, fr);
+        $if (have != ft && !fnptr_fits(cx, have, ft)) { diag_emit(cx, E_TYPE_MISMATCH, at, "the function does not have the wanted type"); $ret 0; }
     }
     wr(fr, 184, 1);
     priv_check_call(cx, fi);
@@ -11356,7 +11481,7 @@ $fn: parse_top_level(ptr cx) -> void {
             $continue;
         }
         $if (at_word(cx, "$type")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
-        $if (at_word(cx, "$pub") || at_word(cx, "$export")) { lex_next(cx); accept_op(cx, op1(58)); $if (at_word(cx, "$all")) { lex_next(cx); } $if (tok_is_op(cx, op1(123))) { skip_body(cx); accept_op(cx, op1(59)); } $continue; }
+        $if (at_word(cx, "$pub") || at_word(cx, "$export") || at_word(cx, "$reexport")) { lex_next(cx); accept_op(cx, op1(58)); $if (at_word(cx, "$all")) { lex_next(cx); } $if (tok_is_op(cx, op1(123))) { skip_body(cx); accept_op(cx, op1(59)); } $continue; }
         $if (rd(cx, L_KIND) == K_ATTR) { skip_attrs(cx); $continue; }
         $if (at_word(cx, "$import") || at_word(cx, "$use")) { skip_import(cx); $continue; }
         $if (at_word(cx, "$mod")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
