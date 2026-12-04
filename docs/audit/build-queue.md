@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| command | `vetra` command line: feature switch options | `docs/cli` | `vdk/tools/vcmd` |
+| vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (twelfth pass 452fa84f5: VF-56 high and VF-57 to VF-59 sent to the compiler) |
-| 4 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (VF-55 fixed 04f619115, catalog expression search a77558d58); `gst` and `ag` only partly exercised |
-| 5 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (fork flush 6bae297c5, property list writer a25ffe356); serve loop reaper collects children it did not create |
-| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
-| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (d1258fbde); installer cannot create `PATH` links, package forms, add-on signatures, registry index fetch, Debian naming question |
-| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (recheck done, gradient infinity cells e2f3a0cab); most `docs/std/math` pages unbuilt; self test case 10 |
-| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module linking and refuel cc7d92e89); compiler tiers need a design, serialization open; `wasm_test.vtra` waits for the owner |
-| 10 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (value forms e2241d03c, fork flush 5b5ca22b3); about 66 `_base` modules without a direct test; escaping borrow through `Result` sent to the compiler (VP-LIB-43) |
+| 3 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (VF-55 fixed 04f619115, catalog expression search a77558d58); `gst` and `ag` only partly exercised |
+| 4 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (fork flush 6bae297c5, property list writer a25ffe356); serve loop reaper collects children it did not create |
+| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
+| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (d1258fbde); installer cannot create `PATH` links, package forms, add-on signatures, registry index fetch, Debian naming question |
+| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (recheck done, gradient infinity cells e2f3a0cab); most `docs/std/math` pages unbuilt; self test case 10 |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module linking and refuel cc7d92e89); compiler tiers need a design, serialization open; `wasm_test.vtra` waits for the owner |
+| 9 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (value forms e2241d03c, fork flush 5b5ca22b3); about 66 `_base` modules without a direct test; escaping borrow through `Result` sent to the compiler (VP-LIB-43) |
+| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (switch options 93ef41c39); manifest key for switches and `VETRAC_FLAGS` need a decision; `vtest` passes no compiler words; `vcmd` unit tests wait for the owner |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -498,6 +498,8 @@ Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast in
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- Compiler feature switches in manifests: no design defines a key. Recommended: no manifest key yet; let `VETRAC_FLAGS` add only the restricting words (`--disable`, `--preset=kernel`).
+- GPU communication: `compl` has no construct for GPU calls, so the kernels cannot use any yet. Recommended: the compiler designs one after the python style design page.
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
 - Integer `/`, stage two: after the compiler's stage one (c88184eeb), `vlib`, engines, lookups, translational, `mvc` sources, `vcmd`, development tools, runtime programs and `others/virt` still need migrating (`compl --lib --check --integer-slash` lists places) before `/` can give a float.
