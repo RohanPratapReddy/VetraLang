@@ -55,7 +55,8 @@ Choices for the owner: `char8` unsigned (chosen); `float80` on x86-64 only (chos
 ## Behaviour worth knowing
 
 * A trap in a program of the user profile prints a message and ends with status 101; freestanding code executes `ud2`. compl ends with 132 plus the kind.
-* The smallest integer `% -1` is 0 and does not trap; `// -1` traps.
+* The smallest integer `% -1` is 0 and does not trap; `// -1` traps. `/` between integers is refused; `div_trunc` and `rem_trunc` cut
+  toward zero (see "Closed in `mvc`").
 * With `--checks=off` a shift by the width or more answers 0 (the sign bits for a signed right shift) and sums wrap.
 * The sign and payload of a NaN result are not specified.
 * Local objects of 16 bytes or more start on a 16 byte boundary; no larger alignment is given to locals.
@@ -283,6 +284,37 @@ Gaps met, as minimal cases (`mvc` not edited):
 
 The other way round: `&s.field[0] as ptr` is accepted by `mvc` and refused by `compl` ("pointers convert only to and from 64-bit
 integers").
+
+#### Closed in `mvc` (2026-12-04)
+
+The three cases are built (`run/slices_and_imports`, `run/trap_slice_bounds`, `refuse/cases.txt` `slice_*`, `array_reference_*`,
+`import_*`):
+
+* **Slices** `&[T]` and `&mut [T]` as the type of a **parameter only**. A slice is an address and a count, passed as two words.
+  `s[i]` is checked against the count at run time (a constant negative index at compile time); `s.len()` is a `uint64`. An argument is
+  `&array`, `&mut array`, a reference to an array, or a slice handed on by its name. Writing and handing on follow the borrow check as
+  for other references; `.len()` conflicts with no borrow, so `f(s, s.len())` is accepted. Refused: a slice as a variable, field, result,
+  module variable or function pointer type (`slice_stored`, `borrow_stored`), in `$extern`, `@abi("win64")`, `@naked` or `@interrupt`
+  functions, and as a value. **Not added**, to stay small: sub-slices (`&a[i..j]`), slices of `str`, lists or raw pointers, `for` over a
+  slice, `fill` and other methods. So a part of an array cannot be handed on as a slice; pass the whole array and a count.
+* **References to arrays**: `r[i]` on a parameter or local declared as a reference is an element, bounds checked, also inside `$unsafe`
+  (a raw `*Arr[T:N]` still steps over whole arrays; `(*r)[i]` still works). `.len()` on an array or a reference to one is its length.
+* **Selective import** `$import: path::{ a, b };`: `mvc` has one namespace, so the list hides nothing. It is checked that the module
+  declares each name or reaches the module that does through its own `$module` and `$import` lines (`unknown_name`). Renaming, `*` and
+  lists after `$module` stay refused. A source that uses a name it did not list builds here; `compl` is the stricter one.
+
+**Integer division** (decision, so shared sources mean the same): `/` and `/=` between integers are refused in program sources, as
+`compl` has refused them since `c88184eeb`; `//` and `%` are floored; `div_trunc(a, b)` and `rem_trunc(a, b)` (added) cut toward zero,
+integers only. Dividing by zero traps; the smallest value cut by `-1` traps in `div_trunc` and is 0 in `rem_trunc`. Only
+`--seed-dialect` (the `compl` core) keeps the truncating `/`. A declaration named `div_trunc` or `rem_trunc` takes the place of the word.
+
+**Casts after unary operators** (`mvc` left as it is): in the precedence table of `constants,notations-and-operators.md` 14.1, `&{var}`
+and the other unary operators (level 2) bind tighter than `as` (level 3), so `&s.field[0] as ptr` is `(&s.field[0]) as ptr`, as `mvc`
+reads it; the level of `as` is still marked proposed (R2-A4-05). `compl` applies `as` to the operand first, and not only after `&`:
+probed with the published `compl`, `~x as uint64` of a zero `uint8` is all ones (255 under the table) and `-x as int64` of a `uint8`
+200 builds and gives -200, while `*r as int64` of a reference `r` is refused. The first two differ **silently** between the
+compilers. Until `compl` follows the table (its owner's change), shared sources write the parentheses: `(&x) as ptr`,
+`(~x) as uint64`, `(*r) as int64`; both read those alike.
 
 ### Math in the new form: measurement (2026-12-04, owner decision: rewrite without `str`, lists, `Result`, `Option`, `$impl`)
 
@@ -538,7 +570,8 @@ What is checked:
 * A reference lives until the last statement of its block that names it.
 * Refused as not analysable: a reference in a structure, union, array, module variable, function type or cast, a reference to a reference
   (`borrow_stored`); a reference without a value (`borrow_unassigned`); a reference from a pointer or number (`borrow_pointer`) or from a module
-  variable (`borrow_static`) outside `$unsafe`; indexing a reference outside `$unsafe`; a function with references used as a value
+  variable (`borrow_static`) outside `$unsafe`; indexing a reference to a single object outside `$unsafe` (slices and references to
+  arrays index their elements); a function with references used as a value
   (`borrow_function_value`).
 * Limits are errors (`borrow_limit`): 1024 variables in a function of such a program, 64 reference arguments in flight, 512 MiB of analysis state
   for one function.

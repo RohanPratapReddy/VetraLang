@@ -226,6 +226,13 @@ $fn: place_of(ptr cx, ptr bf, ptr n) -> int64 {
     }
     $if (k == NE_FIELD || k == NE_INDEX) {
         $if (k == NE_INDEX) { look(cx, bf, rdp(n, N_B)); }
+        # an element of a slice or of a referenced array is reached through the reference
+        $if ((rd(n, N_FLAGS) & NF_VIEW) != 0) {
+            $var: int64 r <- reference_name(bf, rdp(n, N_A));
+            $if (r >= 0) { $ret r * 2 + 1; }
+            look(cx, bf, rdp(n, N_A));
+            $ret PLACE_POINTER;
+        }
         $if (k == NE_INDEX && (rd(n, N_FLAGS) & NF_THROUGH) != 0 && reference_name(bf, rdp(n, N_A)) >= 0 && rd(bf, BF_UNSAFE) == 0) {
             fail(cx, rdp(n, N_TOK), "borrow_pointer", "a reference points at one object: it is indexed only inside $unsafe (a reference to an array is written (*r)[i])");
         }
@@ -352,6 +359,15 @@ $fn: reference_value(ptr cx, ptr bf, ptr n, int64 kind, bool transfer) -> ptr {
 $fn: call_loans(ptr cx, ptr bf, ptr n) -> ptr {
     $var: ptr result <- loans_new(cx, bf);
     $var: ptr callee <- rdp(n, N_A);
+    # the length of a slice or array is fixed: asking for it conflicts with no borrow, and only a moved name is refused
+    $if (rd(callee, N_KIND) == NE_FIELD && (rd(callee, N_FLAGS) & NF_LENGTH) != 0) {
+        $var: ptr base <- rdp(callee, N_A);
+        $var: int64 i <- -1;
+        $if (rd(base, N_KIND) == NE_NAME) { i <- visible(bf, rd(base, N_A)); }
+        $if (i >= 0) { check_moved(cx, bf, rdp(n, N_TOK), i); }
+        $else { look(cx, bf, base); }
+        $ret result;
+    }
     $var: ptr d <- called(cx, bf, callee);
     $var: ptr p <- 0 as ptr;
     $if (d as int64 != 0) { p <- rdp(d, N_B); }

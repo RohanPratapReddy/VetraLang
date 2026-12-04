@@ -32,6 +32,8 @@ $const: int64 NT_PTR <- 11;
 $const: int64 NT_ARRAY <- 12;
 $const: int64 NT_FN <- 13;
 $const: int64 NT_ITEM <- 14;
+# "[T]" after "&" or "&mut": the elements of a slice
+$const: int64 NT_VIEW <- 15;
 # statements
 $const: int64 NS_BLOCK <- 20;
 $const: int64 NS_ASSIGN <- 21;
@@ -68,6 +70,10 @@ $const: int64 NE_FLOAT <- 57;
 $const: int64 NE_MOVE <- 58;
 # set on a field or element node that lowering reaches through a pointer
 $const: int64 NF_THROUGH <- 16;
+# set on an element node that lowering reaches through the slice or array reference its base names
+$const: int64 NF_VIEW <- 32;
+# set on the "x.len" node of a call that lowering took for the length of a slice or array
+$const: int64 NF_LENGTH <- 64;
 
 # flags of declarations
 $const: int64 FL_EXTERN <- 1;
@@ -107,10 +113,15 @@ $const: int64 PS_REGIONS <- 48;
 # a region: family, selector text, length, drops before it, brace depth, token
 $const: int64 RG_BYTES <- 48;
 $const: int64 PS_BYTES <- 880;
+# the names of "::{ ... }" in the $import being read, a chain
+$const: int64 PS_SELECTED <- 872;
 
 # program: the declarations in order, the loaded files
 $const: int64 X_DECLS <- 88;
 $const: int64 X_LOADED <- 96;
+# pairs of paths (a file, a module it names) and the selective imports: items whose first operand is the symbol and second the module
+$const: int64 X_NAMED <- 520;
+$const: int64 X_SELECTIONS <- 528;
 
 $fn: tok(ptr ps) -> ptr { $ret rdp(ps, PS_TOK); }
 $fn: tok_kind(ptr ps) -> int64 { $ret rd(tok(ps), TK_KIND); }
@@ -314,7 +325,13 @@ $fn: parse_reference_type(ptr cx, ptr ps) -> ptr {
     $var: ptr n <- node(cx, ps, NT_PTR, at);
     wr(n, N_FLAGS, 1);
     $if (at_word(cx, ps, "mut")) { advance(ps); wr(n, N_FLAGS, 2); }
-    wrp(n, N_A, parse_type(cx, ps));
+    $if (at_punct(ps, 91)) {
+        $var: ptr v <- node(cx, ps, NT_VIEW, advance(ps));
+        wrp(v, N_A, parse_type(cx, ps));
+        $if (at_punct(ps, 59)) { fail(cx, tok(ps), "unsupported_construct", "an array type is written Arr[type:count]"); }
+        expect(cx, ps, 93, "] of a slice type &[type]");
+        wrp(n, N_A, v);
+    } $else { wrp(n, N_A, parse_type(cx, ps)); }
     wr(cx, X_REFERENCES, 1);
     $ret n;
 }
@@ -1003,15 +1020,90 @@ $fn: parse_declaration(ptr cx, ptr ps) -> void {
 }
 
 # ---- modules ----------------------------------------------------------------------------------------------------------------------------
+# "{ name, name }" of "$import: path::{ ... };". There is one namespace for all modules, so the list selects nothing: it is a claim that is
+# checked, that the module declares every name or reaches the module that does.
+$fn: selected_names(ptr cx, ptr ps) -> void {
+    advance(ps);
+    $var: ptr cell <- alloc(cx, 16);
+    $while (!at_punct(ps, 125)) {
+        $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+        wr(item, N_A, expect_name(cx, ps));
+        chain(cell, item);
+        $if (!accept(ps, 44)) { $break; }
+    }
+    $if (!at_punct(ps, 125)) { fail(cx, tok(ps), "unsupported_construct", "an import list holds plain names (no renaming, paths or *)"); }
+    advance(ps);
+    $if (rd(cell, 0) == 0) { fail(cx, tok(ps), "expected_name", "an import list names something"); }
+    wr(ps, PS_SELECTED, rd(cell, 0));
+}
+# a "$module" or "$import" of a file: loads the module, remembers that the file names it and keeps its import list for the check
+$fn: name_module(ptr cx, ptr ps, ptr at, ptr file, ptr name, int64 library) -> void {
+    $var: ptr path <- normal_path(cx, module_path(cx, at, rdp(file, F_PATH), name, library));
+    $var: ptr item <- rdp(ps, PS_SELECTED);
+    list_push(cx, rdp(cx, X_NAMED), rdp(file, F_PATH) as int64);
+    list_push(cx, rdp(cx, X_NAMED), path as int64);
+    $while (item as int64 != 0) {
+        wrp(item, N_B, path);
+        list_push(cx, rdp(cx, X_SELECTIONS), item as int64);
+        item <- rdp(item, N_NEXT);
+    }
+    load_module(cx, at, path);
+}
+# whether the file is the module at start or is named by it, directly or through further modules
+$fn: module_reaches(ptr cx, ptr start, ptr file) -> bool {
+    $var: ptr named <- rdp(cx, X_NAMED);
+    $var: ptr seen <- list_new(cx);
+    list_push(cx, seen, start as int64);
+    $var: int64 i <- 0;
+    $while (i < list_len(seen)) {
+        $var: ptr here <- list_get(seen, i) as ptr;
+        $if (str_eq(here, file)) { $ret true; }
+        $var: int64 k <- 0;
+        $while (k < list_len(named)) {
+            $if (str_eq(list_get(named, k) as ptr, here)) {
+                $var: ptr next <- list_get(named, k + 1) as ptr;
+                $var: bool known <- false;
+                $var: int64 s <- 0;
+                $while (s < list_len(seen)) { $if (str_eq(list_get(seen, s) as ptr, next)) { known <- true; $break; } s <- s + 1; }
+                $if (!known) { list_push(cx, seen, next as int64); }
+            }
+            k <- k + 2;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# runs once every module is read and every declaration has its global name
+$fn: selections_declared(ptr cx) -> void {
+    $var: ptr l <- rdp(cx, X_SELECTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(l)) {
+        $var: ptr item <- list_get(l, i) as ptr;
+        $var: ptr g <- global_find(cx, rd(item, N_A));
+        $var: bool good <- false;
+        $if (g as int64 != 0 && rdp(g, G_DECL) as int64 != 0) { good <- module_reaches(cx, rdp(item, N_B), rdp(rdp(rdp(rdp(g, G_DECL), N_TOK), TK_FILE), F_PATH)); }
+        $if (!good) { fail_name(cx, rdp(item, N_TOK), "unknown_name", "the imported module does not declare this name", rd(item, N_A)); }
+        i <- i + 1;
+    }
+}
 # the text between "$module:" or "$import:" and ";"
 $fn: module_text(ptr cx, ptr ps, int64 import_form) -> ptr {
     expect(cx, ps, 58, ": after $module or $import");
     $var: ptr first <- tok(ps);
+    $var: ptr last <- 0 as ptr;
+    wr(ps, PS_SELECTED, 0);
     $while (!at_punct(ps, 59)) {
         $if (tok_kind(ps) == T_EOF) { fail(cx, first, "expected_token", "; after the module path"); }
+        $if (import_form != 0 && at_punct(ps, OP_PATH) && rd(tok(ps) + TK_BYTES, TK_KIND) == T_PUNCT && rd(tok(ps) + TK_BYTES, TK_VAL) == 123) {
+            last <- advance(ps);
+            selected_names(cx, ps);
+            $if (!at_punct(ps, 59)) { fail(cx, tok(ps), "expected_token", "; after the imported names"); }
+            $break;
+        }
         advance_directive(cx, ps);
     }
-    $var: ptr last <- advance(ps);
+    $if (last as int64 == 0) { last <- advance(ps); }
+    $else { advance(ps); }
     $var: ptr data <- rdp(rdp(first, TK_FILE), F_DATA);
     $var: ptr b <- buf_new(cx, 64);
     $var: int64 i <- rd(first, TK_OFF);
@@ -1124,12 +1216,12 @@ $fn: parse_file(ptr cx, ptr file) -> void {
         $var: ptr at <- tok(ps);
         $if (accept_word(cx, ps, "$module")) {
             $var: ptr name <- module_text(cx, ps, 0);
-            load_module(cx, at, module_path(cx, at, rdp(file, F_PATH), name, 0));
+            name_module(cx, ps, at, file, name, 0);
             $continue;
         }
         $if (accept_word(cx, ps, "$import")) {
             $var: ptr name <- module_text(cx, ps, 1);
-            load_module(cx, at, module_path(cx, at, rdp(file, F_PATH), name, 1));
+            name_module(cx, ps, at, file, name, 1);
             $continue;
         }
         parse_declaration(cx, ps);

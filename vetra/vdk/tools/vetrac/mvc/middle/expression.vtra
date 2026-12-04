@@ -31,7 +31,9 @@ $const: int64 LC_OFFSET <- 16;
 $const: int64 LC_CONST <- 24;
 $const: int64 LC_VALUE <- 32;
 $const: int64 LC_BIG <- 40;
-$const: int64 LC_BYTES <- 72;
+$const: int64 LC_BYTES <- 80;
+# the name was declared as a reference ("&" or "&mut"): a referenced array is indexed through it
+$const: int64 LC_REFERENCE <- 72;
 # the scope the name belongs to, its place there, and the entry of the same name it covers
 $const: int64 LC_OWNER <- 48;
 $const: int64 LC_INDEX <- 56;
@@ -40,6 +42,10 @@ $const: int64 LC_SHADOWED <- 64;
 $const: int64 X_LOCAL_HEADS <- 512;
 
 $fn: smallest_integer() -> int64 { $ret 0 - 9223372036854775807 - 1; }
+
+# operators no source text has: those of the words div_trunc and rem_trunc
+$const: int64 OP_CUT_DIVIDE <- -1;
+$const: int64 OP_CUT_REMAINDER <- -2;
 
 $fn: value(ptr cx, int64 mode, ptr t, int64 v) -> ptr {
     $var: ptr r <- alloc(cx, VL_BYTES);
@@ -80,6 +86,7 @@ $fn: load_value(ptr cx, ptr at, ptr v) -> int64 {
     $var: ptr t <- type_of(v);
     $var: int64 m <- mode_of(v);
     $if (m == V_NONE) { fail(cx, at, "no_value", "this expression has no value"); }
+    $if (ty_kind(t) == K_VIEW) { fail(cx, at, "slice_value", "a slice is indexed, asked for its len() or handed on to a slice parameter; it is not a value"); }
     $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "structures, unions and arrays are not copied by value (pass a pointer)"); }
     $if (m == V_CONST) {
         # a floating literal with nothing to type it is a double, as in C
@@ -255,9 +262,11 @@ $fn: operator_of(ptr cx, ptr at, int64 op) -> int64 {
     $if (op == 45 || op == OP_WSUB) { $ret B_SUB; }
     $if (op == 42 || op == OP_WMUL) { $ret B_MUL; }
     $if (op == 47) {
-        $if (!seed(cx)) { fail(cx, at, "unsupported_construct", "/ is floating division; integer division is //"); }
+        $if (!seed(cx)) { fail(cx, at, "unsupported_construct", "/ between integers is true division: write // for the floored quotient or div_trunc(a, b) for the quotient cut toward zero"); }
         $ret B_DIVIDE;
     }
+    $if (op == OP_CUT_DIVIDE) { $ret B_DIVIDE; }
+    $if (op == OP_CUT_REMAINDER) { $ret B_REMAINDER; }
     $if (op == OP_FDIV) { $if (seed(cx)) { $ret B_DIVIDE; } $ret B_FLOOR_DIVIDE; }
     $if (op == 37) { $if (seed(cx)) { $ret B_REMAINDER; } $ret B_FLOOR_REMAINDER; }
     $if (op == 38) { $ret B_AND; }
@@ -432,6 +441,7 @@ $fn: unary(ptr cx, ptr n, ptr want) -> ptr {
     $if (op == 38) {
         $var: ptr v <- lower(cx, rdp(n, N_A), 0 as ptr);
         $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_addressable", "& needs a variable, a field or an element"); }
+        $if (ty_kind(type_of(v)) == K_VIEW) { fail(cx, at, "not_addressable", "a slice is already a borrowed view: hand it on by its name (the address of an element is &s[i])"); }
         $ret temporary(cx, ty_pointer_to(cx, type_of(v)), rd(v, VL_V));
     }
     $var: ptr v <- lower(cx, rdp(n, N_A), want);
@@ -516,9 +526,10 @@ $fn: enum_variant(ptr cx, ptr n) -> ptr {
     $if (place as int64 == 0) { fail_name(cx, at, "unknown_name", "the enum has no such variant", rd(n, N_B)); }
     $ret constant(cx, t, list_get(rdp(t, TY_FIELDS), rd(place, 0) + 1), 0);
 }
-$fn: lower_field(ptr cx, ptr n) -> ptr {
+$fn: lower_field(ptr cx, ptr n) -> ptr { $ret field_of(cx, n, lower(cx, rdp(n, N_A), 0 as ptr)); }
+# the field node n of the value v of its base
+$fn: field_of(ptr cx, ptr n, ptr v) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
-    $var: ptr v <- lower(cx, rdp(n, N_A), 0 as ptr);
     $var: ptr t <- type_of(v);
     $var: int64 base <- 0;
     $var: int64 through <- rd(v, VL_UNION);
@@ -540,10 +551,58 @@ $fn: lower_field(ptr cx, ptr n) -> ptr {
     wr(r, VL_UNION, through);
     $ret r;
 }
+$fn: array_pointer(ptr t) -> bool { $ret ty_kind(t) == K_PTR && rd(t, TY_ELEM) != 0 && ty_kind(ty_elem(t)) == K_ARRAY; }
+# whether the expression is the name of a local declared as a reference
+$fn: reference_local(ptr cx, ptr n) -> bool {
+    $if (rd(n, N_KIND) != NE_NAME) { $ret false; }
+    $var: ptr l <- local_find(cx, rd(n, N_A));
+    $ret l as int64 != 0 && rd(l, LC_REFERENCE) != 0;
+}
+# element x (a 64 bit temporary) of size bytes from the address base, below the count in the temporary count
+$fn: view_element(ptr cx, ptr n, ptr v) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (rd(rdp(n, N_A), N_KIND) != NE_NAME) { fail(cx, at, "not_addressable", "a slice is indexed by its name"); }
+    wr(n, N_FLAGS, NF_VIEW);
+    $var: ptr e <- ty_elem(type_of(v));
+    $var: ptr i <- settle(cx, at, lower(cx, rdp(n, N_B), 0 as ptr));
+    $var: int64 x <- 0;
+    $if (mode_of(i) == V_CONST) {
+        $if (rd(i, VL_BIG) != 0 || rd(i, VL_V) < 0) { fail(cx, at, "index_out_of_range", "the constant index is outside the slice"); }
+        x <- ir_constant(cx, at, rd(i, VL_V));
+    } $else {
+        $if (!ty_is_int(type_of(i))) { fail_types(cx, at, "type_mismatch", "an index is an integer", type_of(i), 0 as ptr); }
+        x <- load_value(cx, at, i);
+    }
+    $if (rd(cx, X_CHECKS) != 0 && (rd(cx, X_DROPS) & DROP_BOUNDS) == 0) { ir_emit(cx, at, IR_BOUNDS_WITHIN, 0, x, view_count(cx, at, v), 0, 8); }
+    $if (ty_size(e) > 1) { x <- ir_value(cx, at, IR_BINARY, x, ir_constant(cx, at, ty_size(e)), B_MUL, 8); }
+    $var: int64 base <- ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, 8);
+    $ret value(cx, V_ADDRESS, e, ir_value(cx, at, IR_BINARY, base, x, B_ADD, 8));
+}
+# the count of the slice at the address of v
+$fn: view_count(ptr cx, ptr at, ptr v) -> int64 { $ret ir_value(cx, at, IR_LOAD, add_offset(cx, at, rd(v, VL_V), 8), 0, 0, 8); }
+# "s.len()" of a slice, an array or a referenced array; null when the field is something else (a function pointer of a structure)
+$fn: length_call(ptr cx, ptr n, ptr v) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr field <- rdp(n, N_A);
+    $var: ptr t <- type_of(v);
+    $if (!(ty_kind(t) == K_VIEW || ty_kind(t) == K_ARRAY || array_pointer(t))) { $ret 0 as ptr; }
+    need_arguments(cx, n, 0);
+    wr(field, N_FLAGS, NF_LENGTH);
+    $if (ty_kind(t) == K_VIEW) { $ret temporary(cx, t_u64(cx), view_count(cx, at, v)); }
+    $if (ty_kind(t) == K_PTR) { t <- ty_elem(t); }
+    $ret constant(cx, t_u64(cx), rd(t, TY_COUNT), 0);
+}
 $fn: lower_index(ptr cx, ptr n) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
     $var: ptr v <- lower(cx, rdp(n, N_A), 0 as ptr);
     $var: ptr t <- type_of(v);
+    $if (ty_kind(t) == K_VIEW) { $ret view_element(cx, n, v); }
+    # "r[i]" of a reference to an array is an element of the array; a raw pointer to arrays steps over whole arrays
+    $if (array_pointer(t) && reference_local(cx, rdp(n, N_A))) {
+        wr(n, N_FLAGS, NF_VIEW);
+        t <- ty_elem(t);
+        v <- value(cx, V_ADDRESS, t, load_value(cx, at, v));
+    }
     $if (ty_kind(t) == K_ARRAY) {
         $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_addressable", "this array has no address"); }
         $var: ptr e <- ty_elem(t);

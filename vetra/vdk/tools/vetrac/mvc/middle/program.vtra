@@ -210,6 +210,17 @@ $fn: emit_global(ptr cx, ptr g) -> void {
 }
 
 # ---- functions --------------------------------------------------------------------------------------------------------------------------
+$fn: slice_written(ptr n) -> bool { $ret rd(n, N_KIND) == NT_PTR && rd(rdp(n, N_A), N_KIND) == NT_VIEW; }
+# a slice travels as two arguments, the address and the count: only functions written and called in mvc's own convention take one
+$fn: slice_parameter(ptr cx, ptr decl, ptr p) -> ptr {
+    $var: ptr attrs <- rdp(decl, N_ATTR);
+    $var: bool foreign <- (rd(decl, N_FLAGS) & FL_EXTERN) != 0;
+    $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & (ATTR_WIN64 | ATTR_NAKED | ATTR_INTERRUPT)) != 0) { foreign <- true; }
+    $if (foreign) { fail(cx, rdp(p, N_TOK), "unsupported_construct", "$extern, @abi, @naked and @interrupt functions take no slices (pass a pointer and a count)"); }
+    $var: ptr elem <- resolve_type(cx, rdp(rdp(rdp(p, N_B), N_A), N_A));
+    $if (ty_size(elem) == 0) { fail(cx, rdp(p, N_TOK), "bad_variable", "a slice of this element type has no size"); }
+    $ret ty_view(cx, elem);
+}
 $fn: resolve_signature(ptr cx, ptr g) -> void {
     $if (!begin_resolving(cx, g)) { $ret; }
     $var: ptr decl <- rdp(g, G_DECL);
@@ -218,8 +229,12 @@ $fn: resolve_signature(ptr cx, ptr g) -> void {
     $var: ptr params <- list_new(cx);
     $var: ptr p <- rdp(decl, N_B);
     $while (p as int64 != 0) {
-        $var: ptr pt <- resolve_type(cx, rdp(p, N_B));
-        $if (ty_is_aggregate(pt)) { fail(cx, rdp(p, N_TOK), "aggregate_value", "a structure, union or array is passed as a pointer"); }
+        $var: ptr pt <- 0 as ptr;
+        $if (slice_written(rdp(p, N_B))) { pt <- slice_parameter(cx, decl, p); }
+        $else {
+            pt <- resolve_type(cx, rdp(p, N_B));
+            $if (ty_is_aggregate(pt)) { fail(cx, rdp(p, N_TOK), "aggregate_value", "a structure, union or array is passed as a pointer"); }
+        }
         $if (ty_size(pt) == 0) { fail(cx, rdp(p, N_TOK), "bad_variable", "a parameter of this type has no size"); }
         list_push(cx, params, pt as int64);
         p <- rdp(p, N_NEXT);
@@ -313,11 +328,21 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     }
     $var: ptr p <- rdp(decl, N_B);
     $var: int64 k <- 0;
+    # the place among the passed words: a slice takes two
+    $var: int64 word <- 0;
     $while (p as int64 != 0) {
         $var: ptr pt <- list_get(params, k) as ptr;
         $var: ptr l <- local_add(cx, rdp(p, N_TOK), rd(p, N_A), pt);
         wr(l, LC_OFFSET, frame_space(cx, rdp(p, N_TOK), ty_size(pt), ty_align(pt)));
-        ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, k, width_of(pt));
+        $if (reference_kind(rdp(p, N_B)) != 0) { wr(l, LC_REFERENCE, 1); }
+        $if (ty_kind(pt) == K_VIEW) {
+            ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, word, 8);
+            ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET) - 8, 0, word + 1, 8);
+            word <- word + 2;
+        } $else {
+            ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, word, width_of(pt));
+            word <- word + 1;
+        }
         p <- rdp(p, N_NEXT);
         k <- k + 1;
     }
@@ -369,6 +394,7 @@ $fn: lower_program(ptr cx) -> void {
     $var: ptr decls <- rdp(cx, X_DECLS);
     $var: int64 i <- 0;
     $while (i < list_len(decls)) { declare(cx, list_get(decls, i) as ptr); i <- i + 1; }
+    selections_declared(cx);
     i <- 0;
     $while (i < list_len(decls)) {
         $var: ptr decl <- list_get(decls, i) as ptr;

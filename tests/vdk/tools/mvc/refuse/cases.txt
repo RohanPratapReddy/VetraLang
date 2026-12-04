@@ -2186,3 +2186,54 @@ $fn: go() -> void { port_write_byte(1, 2); }
 $import: core;
 $import: kernel;
 $fn: go() -> void { scheduler_yield(); }
+=== slice_shared_written | E0502 |
+$fn: f(s: &[uint8]) -> void { s[0] <- 1; }
+=== slice_shared_handed_on_as_exclusive | E0502 |
+$fn: w(d: &mut [uint8]) -> void { d[0] <- 0; }
+$fn: f(s: &[uint8]) -> void { w(s); }
+=== slice_borrowed_twice | E0502 |
+$fn: w(d: &mut [uint8], e: &[uint8]) -> void { d[0] <- e[0]; }
+$fn: f() -> void { $var: Arr[uint8:2] a; w(&mut a, &a); }
+=== array_reference_shared_written | E0502 |
+$fn: f(a: &Arr[uint8:4]) -> void { a[0] <- 1; }
+=== array_reference_constant_index | index_out_of_range |
+$fn: f(a: &mut Arr[uint8:4]) -> void { a[4] <- 1; }
+=== slice_negative_index | index_out_of_range |
+$fn: f(s: &[uint8]) -> uint8 { $ret s[0 - 1]; }
+=== slice_local | slice_stored |
+$fn: f(s: &[uint8]) -> void { $var: &[uint8] x <- s; }
+=== slice_result | slice_stored |
+$fn: f(s: &[uint8]) -> &[uint8] { $ret s; }
+=== slice_module_variable | slice_stored |
+$var: &[uint8] g;
+=== slice_copied | aggregate_value |
+$fn: f(s: &[uint8]) -> void { $var: x <- s; }
+=== slice_address | not_addressable |
+$fn: f(s: &[uint8]) -> ptr { $ret &s as ptr; }
+=== slice_from_pointer | type_mismatch |
+$fn: f(s: &[uint8]) -> void { }
+$fn: g(p: ptr) -> void { f(p); }
+=== slice_from_bare_array | type_mismatch |
+$fn: f(s: &[uint8]) -> void { }
+$fn: g() -> void { $var: Arr[uint8:2] a; f(a); }
+=== slice_foreign | unsupported_construct |
+$extern "C" $fn: f(s: &[uint8]) -> void;
+=== slice_semicolon_form | unsupported_construct |
+$fn: f(s: &[uint8; 4]) -> void { }
+=== integer_slash | unsupported_construct |
+$fn: f(a: int64, b: int64) -> int64 { $ret a / b; }
+=== cut_division_of_bool | bad_operand |
+$fn: f(a: bool) -> void { div_trunc(a, a); }
+=== cut_division_constant_zero | division_by_zero |
+$const: int64 x <- div_trunc(1, 0);
+=== import_missing_name | unknown_name |
+$import: core::{ bitmap_init, not_declared_anywhere };
+=== import_name_of_another_module | unknown_name |
+$import: core/bitmap;
+$import: core/units::{ bitmap_words };
+=== import_renaming | unsupported_construct |
+$import: core::{ bitmap_init as start };
+=== import_empty_list | expected_name |
+$import: core::{ };
+=== module_list | unsupported_construct |
+$module: core::{ bitmap_init };

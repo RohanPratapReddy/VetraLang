@@ -33,6 +33,9 @@ $const: int64 K_FN <- 9;
 $const: int64 K_LITERAL <- 10;
 $const: int64 K_FLOAT <- 11;
 $const: int64 K_FLOAT_LITERAL <- 12;
+# a slice "&[T]" or "&mut [T]": the address of the first element and the count; the type of a parameter only
+$const: int64 K_VIEW <- 13;
+$const: int64 VIEW_BYTES <- 16;
 
 $const: int64 FD_SYM <- 0;
 $const: int64 FD_TYPE <- 8;
@@ -99,7 +102,12 @@ $fn: ty_elem(ptr t) -> ptr { $ret rdp(t, TY_ELEM); }
 $fn: ty_is_int(ptr t) -> bool { $ret ty_kind(t) == K_INT; }
 $fn: ty_is_literal(ptr t) -> bool { $ret ty_kind(t) == K_LITERAL; }
 $fn: ty_is_pointer(ptr t) -> bool { $ret ty_kind(t) == K_PTR || ty_kind(t) == K_FN; }
-$fn: ty_is_aggregate(ptr t) -> bool { $ret ty_kind(t) == K_STRUCT || ty_kind(t) == K_UNION || ty_kind(t) == K_ARRAY; }
+$fn: ty_is_aggregate(ptr t) -> bool { $ret ty_kind(t) == K_STRUCT || ty_kind(t) == K_UNION || ty_kind(t) == K_ARRAY || ty_kind(t) == K_VIEW; }
+$fn: ty_view(ptr cx, ptr elem) -> ptr {
+    $var: ptr t <- ty_new(cx, K_VIEW, VIEW_BYTES, 8);
+    wrp(t, TY_ELEM, elem);
+    $ret t;
+}
 $fn: ty_is_scalar(ptr t) -> bool {
     $var: int64 k <- ty_kind(t);
     $ret k == K_INT || k == K_BOOL || k == K_PTR || k == K_FN || k == K_ENUM || k == K_FLOAT;
@@ -137,6 +145,7 @@ $fn: ty_equal(ptr a, ptr b) -> bool {
         $ret ty_equal(ty_elem(a), ty_elem(b));
     }
     $if (ty_kind(a) == K_ARRAY) { $ret rd(a, TY_COUNT) == rd(b, TY_COUNT) && ty_equal(ty_elem(a), ty_elem(b)); }
+    $if (ty_kind(a) == K_VIEW) { $ret ty_equal(ty_elem(a), ty_elem(b)); }
     $if (ty_kind(a) == K_FN) {
         $var: ptr pa <- rdp(a, TY_PARAMS);
         $var: ptr pb <- rdp(b, TY_PARAMS);
@@ -158,6 +167,7 @@ $fn: ty_describe(ptr cx, ptr b, ptr t) -> void {
     $else $if (k == K_FLOAT) { $if (ty_size(t) == 4) { buf_str(cx, b, "float32"); } $else $if (ty_size(t) == 8) { buf_str(cx, b, "float64"); } $else { buf_str(cx, b, "float80"); } }
     $else $if (k == K_PTR) { $if (rd(t, TY_ELEM) == 0) { buf_str(cx, b, "ptr"); } $else { buf_str(cx, b, "*"); ty_describe(cx, b, ty_elem(t)); } }
     $else $if (k == K_ARRAY) { buf_str(cx, b, "Arr["); ty_describe(cx, b, ty_elem(t)); buf_str(cx, b, ":"); buf_dec(cx, b, rd(t, TY_COUNT)); buf_str(cx, b, "]"); }
+    $else $if (k == K_VIEW) { buf_str(cx, b, "&["); ty_describe(cx, b, ty_elem(t)); buf_str(cx, b, "]"); }
     $else $if (k == K_FN) { $if (rd(t, TY_ABI) != 0) { buf_str(cx, b, "win64 "); } buf_str(cx, b, "function pointer"); }
     $else { buf_str(cx, b, sym_text(cx, rd(t, TY_NAME))); }
 }
@@ -256,6 +266,7 @@ $fn: resolve_type(ptr cx, ptr n) -> ptr {
     $var: int64 k <- rd(n, N_KIND);
     $var: ptr at <- rdp(n, N_TOK);
     $if (k == NT_PTR) { $ret ty_pointer_to(cx, resolve_type_shallow(cx, rdp(n, N_A))); }
+    $if (k == NT_VIEW) { fail(cx, at, "slice_stored", "a slice is the type of a parameter only (not of a variable, a field, a result or a function pointer)"); }
     $if (k == NT_ARRAY) {
         $var: ptr elem <- resolve_type(cx, rdp(n, N_A));
         $var: int64 count <- constant_integer(cx, rdp(n, N_B));

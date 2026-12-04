@@ -42,6 +42,22 @@ $fn: emit_arguments_as(ptr cx, ptr at, ptr temps, ptr widths) -> void {
     }
 }
 $fn: emit_arguments(ptr cx, ptr at, ptr temps) -> void { emit_arguments_as(cx, at, temps, 0 as ptr); }
+# the address and count a slice parameter takes, from "&array", a reference to an array or a slice handed on. Whether the reference may be
+# made or handed on is for the borrow check.
+$fn: slice_argument(ptr cx, ptr a, ptr want, ptr temps, ptr widths) -> void {
+    $var: ptr at <- rdp(a, N_TOK);
+    $var: ptr v <- lower(cx, a, 0 as ptr);
+    $var: ptr t <- type_of(v);
+    $if (ty_kind(t) == K_VIEW && ty_equal(t, want)) {
+        list_push(cx, temps, ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, 8));
+        list_push(cx, temps, view_count(cx, at, v));
+    } $else $if (array_pointer(t) && ty_equal(ty_elem(ty_elem(t)), ty_elem(want))) {
+        list_push(cx, temps, load_value(cx, at, v));
+        list_push(cx, temps, ir_constant(cx, at, rd(ty_elem(t), TY_COUNT)));
+    } $else { fail_types(cx, at, "type_mismatch", "a slice parameter takes &array, a reference to an array or a slice of the same element type", t, want); }
+    list_push(cx, widths, 8);
+    list_push(cx, widths, 8);
+}
 # fnt: the function type; name: the symbol of a direct call, null for a call through the temporary target
 $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
@@ -53,8 +69,11 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     $var: ptr item <- rdp(n, N_B);
     $while (k < list_len(params)) {
         $var: ptr p <- list_get(params, k) as ptr;
-        list_push(cx, temps, expression_as(cx, rdp(item, N_A), p));
-        list_push(cx, widths, width_of(p));
+        $if (ty_kind(p) == K_VIEW) { slice_argument(cx, rdp(item, N_A), p, temps, widths); }
+        $else {
+            list_push(cx, temps, expression_as(cx, rdp(item, N_A), p));
+            list_push(cx, widths, width_of(p));
+        }
         item <- rdp(item, N_NEXT);
         k <- k + 1;
     }
@@ -63,7 +82,7 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     $var: int64 convention <- 0;
     $if (rd(fnt, TY_ABI) != 0) { convention <- W_WIN64; }
     $if (ty_kind(r) == K_VOID) {
-        ir_emit(cx, at, IR_CALL, 0 - 1, name as int64, target, list_len(params), 8 | convention);
+        ir_emit(cx, at, IR_CALL, 0 - 1, name as int64, target, list_len(temps), 8 | convention);
         $ret value(cx, V_NONE, r, 0);
     }
     $var: int64 d <- 0;
@@ -71,7 +90,7 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     $else { d <- ir_temp(cx, at); }
     $var: int64 w <- 8;
     $if (ty_is_float(r)) { w <- width_of(r); }
-    ir_emit(cx, at, IR_CALL, d, name as int64, target, list_len(params), w | convention);
+    ir_emit(cx, at, IR_CALL, d, name as int64, target, list_len(temps), w | convention);
     # a function compiled elsewhere may leave the upper bits of a narrow result undefined; the RISC-V convention returns every 32 bit value
     # sign extended, so there each narrow result is extended again as its type says
     $if ((extend || rd(cx, X_TARGET) == TARGET_RISCV64) && !ty_is_float(r) && ty_size(r) < 8) { d <- ir_value(cx, at, IR_EXTEND, d, 0, 0, width_of(r)); }
@@ -104,6 +123,12 @@ $fn: lower_call(ptr cx, ptr n) -> ptr {
         }
     }
     $if (rd(callee, N_KIND) == NE_PATH) { fail(cx, at, "unsupported_construct", "associated functions and methods are not part of mvc"); }
+    $if (rd(callee, N_KIND) == NE_FIELD && str_eq(sym_text(cx, rd(callee, N_B)), "len")) {
+        $var: ptr base <- lower(cx, rdp(callee, N_A), 0 as ptr);
+        $var: ptr length <- length_call(cx, n, base);
+        $if (length as int64 != 0) { $ret length; }
+        $ret call_indirect(cx, n, field_of(cx, callee, base));
+    }
     $ret call_indirect(cx, n, lower(cx, callee, 0 as ptr));
 }
 
@@ -335,9 +360,22 @@ $fn: undefined_call(ptr cx, ptr n, int64 sym) -> ptr {
     $ret temporary(cx, t_i64(cx), ir_value(cx, at, IR_CALL, sym_text(cx, sym) as int64, 0, count, 8));
 }
 
+# div_trunc(a, b) and rem_trunc(a, b): the quotient cut toward zero and the remainder with the sign of a, of integers
+$fn: cut_division(ptr cx, ptr n, int64 op) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    need_arguments(cx, n, 2);
+    $var: ptr left <- settle(cx, at, lower(cx, argument(n, 0), 0 as ptr));
+    $var: ptr right <- settle(cx, at, lower(cx, argument(n, 1), 0 as ptr));
+    $var: ptr lt <- type_of(left);
+    $var: ptr rt <- type_of(right);
+    $if (!(ty_is_int(lt) || ty_is_literal(lt)) || !(ty_is_int(rt) || ty_is_literal(rt))) { fail_types(cx, at, "bad_operand", "div_trunc and rem_trunc take integers", lt, rt); }
+    $ret binary(cx, at, op, left, right);
+}
 $fn: builtin(ptr cx, ptr n, int64 sym) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
     $var: ptr name <- sym_text(cx, sym);
+    $if (str_eq(name, "div_trunc")) { $ret cut_division(cx, n, OP_CUT_DIVIDE); }
+    $if (str_eq(name, "rem_trunc")) { $ret cut_division(cx, n, OP_CUT_REMAINDER); }
     $if (starts_with(name, "$sys_")) { $ret system_word(cx, n, name); }
     $if (str_eq(name, "$fence") || str_eq(name, "$compiler_fence")) {
         concurrency_allowed(cx, at);

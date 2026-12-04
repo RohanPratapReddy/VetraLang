@@ -129,6 +129,19 @@ $fn: inferred_type(ptr cx, ptr at, ptr v) -> ptr {
     $if (ty_is_aggregate(t)) { fail(cx, at, "aggregate_value", "structures, unions and arrays are not copied by value (pass a pointer)"); }
     $ret t;
 }
+# whether a binding written without a type is a reference when it starts as this value, by the rule of the borrow check (inferred_kind)
+$fn: reference_initial(ptr cx, ptr n) -> bool {
+    $var: int64 k <- rd(n, N_KIND);
+    $if (k == NE_UNARY) { $ret rd(n, N_C) == 38 && rd(n, N_FLAGS) != 0; }
+    $if (k == NE_MOVE) { $ret reference_local(cx, rdp(n, N_A)); }
+    $if (k == NE_CALL) {
+        $var: ptr c <- rdp(n, N_A);
+        $if (rd(c, N_KIND) != NE_NAME || local_find(cx, rd(c, N_A)) as int64 != 0) { $ret false; }
+        $var: ptr g <- global_find(cx, rd(c, N_A));
+        $ret g as int64 != 0 && rd(g, G_KIND) == GK_FN && reference_kind(rdp(rdp(g, G_DECL), N_C)) != 0;
+    }
+    $ret reference_local(cx, n);
+}
 $fn: lower_variable(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
     $var: int64 sym <- rd(n, N_A);
@@ -140,6 +153,7 @@ $fn: lower_variable(ptr cx, ptr n) -> void {
         $var: ptr l <- local_add(cx, at, sym, t);
         wr(l, LC_OFFSET, frame_space(cx, at, ty_size(t), ty_align(t)));
         ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, rd(l, LC_OFFSET)), d, 0, width_of(t));
+        $if (reference_initial(cx, init)) { wr(l, LC_REFERENCE, 1); }
         $ret;
     }
     $var: ptr t <- resolve_type(cx, rdp(n, N_B));
@@ -157,6 +171,7 @@ $fn: lower_variable(ptr cx, ptr n) -> void {
     }
     $var: ptr l <- local_add(cx, at, sym, t);
     wr(l, LC_OFFSET, offset);
+    $if (reference_kind(rdp(n, N_B)) != 0) { wr(l, LC_REFERENCE, 1); }
 }
 $fn: lower_local_constant(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);

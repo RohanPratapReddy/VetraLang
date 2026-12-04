@@ -1,0 +1,79 @@
+$lang: 6;
+# status: 0
+# slices as parameters, elements through references to arrays, selective imports, the words that cut a quotient toward zero
+$import: ./parts/selected_unit::{
+    SELECTED_BASE, selected_sum,
+    selected_double,
+};
+$struct: Point { int64 x; int64 y; }
+$struct: Holder { $fn() -> int64 len; Arr[uint8:5] bytes; }
+$const: Arr[uint8:3] FIXED <- [7, 8, 9];
+
+$fn: first(b: &[uint8]) -> uint8 { $ret b[0]; }
+$fn: last(&[uint8] b) -> uint8 { $ret b[b.len() - 1]; }
+$fn: set(a: &mut Arr[uint8:4]) -> void { a[0] <- 1; a[1] += 2; }
+$fn: wipe(d: &mut [uint8]) -> void { $var: uint64 i <- 0; $while (i < d.len()) { d[i] <- 0; i <- i + 1; } }
+$fn: wipe_and_mark(d: &mut [uint8]) -> void { wipe(d); d[0] <- 9; }
+$fn: store_length(d: &mut [uint8], n: uint64) -> void { d[0] <- n as uint8; }
+$fn: measured(d: &mut [uint8]) -> void { store_length(d, d.len()); }
+# more words than the registers carry: each slice takes two
+$fn: many(a: int64, b: int64, c: int64, d: int64, e: int64, s: &[int64], f: int64, t: &[int64], g: int64) -> int64 {
+    $ret a + b * 10 + c * 100 + d + e + selected_sum(s) + f * 1000 + selected_sum(t) * 10000 + g * 100000;
+}
+$fn: shift_point(p: &mut [Point]) -> int64 { p[1].y <- p[0].x + 4; $ret p[1].y; }
+$fn: through_array(a: &Arr[int64:3]) -> int64 { $ret selected_sum(a) + a[2] + (*a)[1] + a.len() as int64; }
+$fn: second_element(s: &mut [int64]) -> &int64 { $ret &s[1]; }
+$fn: same_array(a: &mut Arr[int64:3]) -> &mut Arr[int64:3] { $ret a; }
+$fn: seven() -> int64 { $ret 7; }
+$fn: cut(a: int64, b: int64) -> int64 { $ret div_trunc(a, b) * 100 + rem_trunc(a, b); }
+$const: int64 CUT_CONSTANT <- div_trunc(0 - 7, 2) * 100 + rem_trunc(7, 0 - 2);
+
+$fn: main() -> int64 {
+    $var: Arr[uint8:4] u <- [5, 6, 7, 8];
+    $if (first(&u) != 5 || last(&u) != 8) { $ret 1; }
+    set(&mut u);
+    $if (u[0] != 1 || u[1] != 8) { $ret 2; }
+    wipe_and_mark(&mut u);
+    $if (u[0] != 9 || u[3] != 0 || u.len() != 4) { $ret 3; }
+    measured(&mut u);
+    store_length(&mut u, u.len() + 1);
+    $if (u[0] != 5) { $ret 4; }
+    $var: Arr[int64:3] a <- [1, 2, 3];
+    $var: Arr[int64:2] z <- [4, 5];
+    $if (selected_sum(&a) != 6 || through_array(&a) != 14) { $ret 5; }
+    $if (many(1, 2, 3, 4, 5, &a, 6, &z, 7) != 796336) { $ret 6; }
+    $var: Arr[Point:2] points;
+    points[0].x <- 3;
+    $if (shift_point(&mut points) != 7) { $ret 7; }
+    $var: &mut Arr[int64:3] r <- &mut a;
+    r[0] <- 40;
+    $var: int64 seen <- r[0] + selected_sum(r);
+    $if (seen != 85) { $ret 8; }
+    $if (*second_element(&mut a) != 2) { $ret 9; }
+    # a binding without a written type that is a reference indexes elements too
+    $var: given <- same_array(&mut a);
+    given[2] <- 11;
+    $var: taken <- $move given;
+    taken[2] += 1;
+    $if (taken[2] != 12 || taken.len() != 3) { $ret 18; }
+    $var: Holder h;
+    h.len <- seven;
+    $if (h.len() != 7 || h.bytes.len() != 5) { $ret 10; }
+    $var: uint8 fixed_first <- 0;
+    $unsafe { fixed_first <- first(&FIXED); }
+    $if (fixed_first != 7) { $ret 11; }
+    $if (cut(-7, 2) != -301 || cut(7, -2) != -299 || cut(-7, -2) != 299 || cut(7, 2) != 301) { $ret 12; }
+    $if (-7 // 2 != -4 || -7 % 2 != 1 || CUT_CONSTANT != -299) { $ret 13; }
+    $var: int64 smallest <- -9223372036854775807 - 1;
+    $var: int64 minus_one <- -1;
+    $if (rem_trunc(smallest, minus_one) != 0) { $ret 14; }
+    $var: uint32 wide <- 10;
+    $var: int8 narrow <- -7;
+    $if (div_trunc(wide, 3) + rem_trunc(wide, 3) != 4 || div_trunc(narrow, 3) != -2) { $ret 15; }
+    # the address of an element as an untyped pointer; with the parentheses compl reads it the same way
+    $var: ptr at <- (&h.bytes[1]) as ptr;
+    $var: uint64 from <- (&h.bytes[0]) as ptr as uint64;
+    $if (at as uint64 != from + 1) { $ret 16; }
+    $if (selected_double(SELECTED_BASE) != 80) { $ret 17; }
+    $ret 0;
+}
