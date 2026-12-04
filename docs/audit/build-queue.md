@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
-| engines | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` |
+| mvc | `mvc`: gaps found by the engines pass | `docs/audit/minimal-systems-compiler.md` | `vdk/tools/vetrac/mvc` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -27,6 +27,7 @@ Items with new owner decisions come first.
 | 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (integer `/` done, `lint --fix`, `test --doc` in the tools; d739d4dc8) |
 | 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (layer extraction built, 9060591cd); whiteouts open; `enclave` facade checks wait for the owner |
 | 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (`.zip` and Debian forms built, 79b59380f); `.rpm`, `.pkg`, `.msi` open |
+| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 6: seven packages rewritten; `pipe`, `re` need replacement backends) |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
