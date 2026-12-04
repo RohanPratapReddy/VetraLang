@@ -121,6 +121,10 @@ Done: `@abi("win64")`, `--format=efi`, `--format=binary` (`minimal-systems-compi
 
 Done: probes in firmware and kernel code only by `--stack-probe`, `--gc-sections`, `-g` (lines and functions; no types or variables), an absent `--entry` is refused; protectors and library calls never existed (`minimal-systems-compiler.md`, "Tool chain requirements of the owner"). No debugger attached, no image started.
 
+### `mvc`: boot build (running, 2026-12-04)
+
+`docs/platform/boot/1-machine-boot.md`, recommendations B1 to B16 accepted under the standing instruction: loader pieces (SHA-256, Ed25519 verification, ELF reader, detached signature check), hand over record, UEFI loader tested against an imitation system table, first kernel entry. Emulator and hardware runs (B16) are started by the owner only.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
