@@ -462,9 +462,12 @@ Written beside the old code, built by `mvc` and `compl`, which keeps the old eng
 * Not in this form: what of `core` takes complex callbacks or lists beyond the above (complex functions and complex step, residues,
   Talbot and the other complex plane Laplace inversions, inverse z, Filon Fourier, partial fraction classes) and the pipelines of
   `router/handoff` that are not among the numeric routes above.
-* The expression index of the derivative catalog does not answer for the input text of rule 111, `normal_cdf_wrt_mu(x)`, and none of
-  the 4726 inputs listed in `tools/adv_math_gen/grad_placeholder_rows.csv` was found in it by a script that hashes as `grad/hs` does.
-  Head and canonical name searches answer. Cause not determined: the grad tables have no generator for their contents.
+* Expression index of the derivative catalog (fixed 2026-12-04, a77558d58): the tables hash the variable, a bar and the
+  expression; the searches hashed the expression alone. `grad_find_expr` takes the variable from a leading `d/dV`, otherwise
+  `x`, which finds 150,656 of the 151,163 workbook rows by their expression text; for the others the caller names the variable
+  (`grad_find_expr_in`, `grad_plain_find_in`). The table contents still have no generator.
+* Owner decision (2026-12-04, later): engines are built by `compl` and kept minimal; `mvc` support is no longer required of them.
+  The complex valued math and `router` pipelines named above are therefore not rewritten.
 
 ### mvc forms compl rejects
 
