@@ -18,6 +18,16 @@ Design question (page seven): the package name carries only the major version, s
 
 Integer `/`: the compiler's `--integer-slash` report over every runtime module names no place in this area; the three it names are in `vlib/_base/errors/errors.vtra` (system libraries).
 
+## Index anchors, hosting session, older test families, newer compiler
+
+- The twenty runtime tests of this list passed with the stable compiler of 2026-12-04 10:15, and the runtime modules and both programs check.
+- `delivery/integrity/index_snapshot.vtra` uses the `registry-index` anchors of the trust file: it accepts only the signed index snapshot of the package tool (`vdk/tools/vpackage`), for the named package and the given index bytes, signed by an anchor of the registry, not ended, and not behind a sequence accepted before. Nothing fetches an index yet. The line form is repeated from the tool, not shared with it (`index_anchors`, 15 checks).
+- `operation/hosting/session.vtra` brings back the session state machine of the earlier tree, with an output count that cannot wrap (`hosting_session`).
+- The earlier unit and version differentials are Vetra tests again, drawn from the same seeds, with expectations built from the generated parts instead of an `awk` program (`units_differential`, `version_differential`). The earlier `typed_vectors` and `rematerialize_hook` tests wait on the machine and on sealing.
+- Archives may now be 512 MiB unpacked (a file inside 256 MiB, as in a release list). `large_archive` packs, installs and compares a tree with an 80 MB library: it passed in about ten minutes with 1.3 GB peak memory. The time is the cost of this size in memory-bound code, and it was not profiled. Making one string per block of the test data had taken 15 GB, since each string takes its own pages.
+- `.rpm`, `.pkg` and `.msi` were not built: this host has no reader for them (`rpm`, `xar`, `msiinfo`, `bsdtar` are absent) and nothing was installed, so a writer could not be verified.
+- The add-on and bundle archives stay unsigned and uninstallable: page seven section 10 still calls the archive signature algorithm and form pending.
+
 ## State on 2026-12-04
 
 Checked with a private copy of the stable compiler (build of 02:25, which releases some lists itself) on a scratch export of commit 2b78ea919 with the change to `integrity/digest.vtra` laid over it: `launcher/program.vtra` and `registry/program.vtra` compile, and the eighteen runtime tests below pass. `integrity/digest.vtra` now passes the hash state as `&mut`, as the library requires since 213db27c5. Release signatures still agree with the nine signatures of another implementation under the strict verification.
@@ -62,11 +72,11 @@ Vetra only, in the layout of the header of `.github/workflows/testing.yml`, not 
 | settings/config | catalog, units, layers, validation, YAML documents, reload classes |
 | settings/policy | limits, capability classes, trust file with anchors, grant and native documents, grant evaluation, strict revocation of the seal policy (every signer refused, since no list can be read), control group values |
 | settings/profiles | membership, closure, add-on sets, profile defaults, trimming |
-| delivery/integrity | `release.sums`, build id, labelled Ed25519 release signature, tree verification, release counter read from the signed release |
+| delivery/integrity | `release.sums`, build id, labelled Ed25519 release signature, tree verification, release counter read from the signed release, signed registry index snapshots against the trust anchors |
 | delivery/install | step lists; install, default selection, rollback, removal, removal of a scope and recovery below a scope directory |
 | delivery/distribution | deterministic `.tar.zst` runtime archive with checksummed frames and its `.zip` form, unpacking, installation from an archive; module bundle, native and device add-on archives; Debian packages |
 | operation/launcher | options, environment, launch sequence, `help version info list-modules config verify check-policy` |
-| operation/hosting | runtime handle, build id, info, host service table, frozen capability set, live reload |
+| operation/hosting | runtime handle, build id, info, host service table, frozen capability set, live reload, session state machine |
 | operation/diagnostics | log records with redaction, crash dump directories, read only host probes |
 | operation/conformance | compatibility rules, change classification, report (never claims a level) |
 | operation/registry | complete check, lookups, writer, text view, document tables, extraction, assignment, tree check; `program.vtra` is the registry tool |
@@ -86,8 +96,7 @@ Reused: the library registry byte access and builder, SHA-256, ustar and zstanda
 - the package manager forms `.rpm`, `.pkg` and `.msi`
 - signing and installing the add-on and bundle archives (their signed form is not settled)
 - a `current` link and the executable memory probe (the host call gate offers neither)
-- use of registry index anchors; archives over 64 MiB unpacked
-- from the earlier tests: the unit and version differentials and the hosting session machine
+- fetching a registry index; streaming of archives (they are handled in memory, up to 512 MiB unpacked and 256 MiB a file)
 
 ## Faults elsewhere still recorded
 
@@ -103,8 +112,8 @@ Assembly is refused: names with two numbers (`E_BUDGET_EXCEEDED`, `E_SHRINK_BLOC
 - page four: the dependency column breaks its own section eight (eight upward layer edges; twenty modules on or behind eager cycles), so conformance requirement four fails for every tree until the table is corrected
 - page four: lazy count in section 2.2 differs from the table; the table has more rows than the matrix of page eight
 - page five section 13.1: the example `engine: { jit: tiered }` contradicts the boolean key
-- chosen here and confirmed by the owner on 2026-12-04: the release signature covers `vetra-seal/v1/release`, a zero byte and the digest of the release list; an optional `RELEASE_COUNTER` line of the signed `release` file carries the rollback counter; `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives are limited to 64 MiB unpacked
+- chosen here and confirmed by the owner on 2026-12-04: the release signature covers `vetra-seal/v1/release`, a zero byte and the digest of the release list; an optional `RELEASE_COUNTER` line of the signed `release` file carries the rollback counter; `BUILD_ID` hashes the release list without the `release` line; the signature file is `release.sums.sig`; `--allow-superuser` is an added flag; archives were limited to 64 MiB unpacked when this was confirmed and are now limited to 512 MiB
 
 ## Next
 
-larger archives by streaming; the earlier differential tests; commit the tests when asked.
+streaming of archives and less memory per archive operation; commit the tests when asked.

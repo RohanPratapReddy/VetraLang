@@ -1,0 +1,74 @@
+$lang: 6;
+# session.vtra : the life of one hosted session as far as it needs no virtual machine: its states, the allowed moves between them and the output it may
+# hand to the host. The host is told of every change of state and may refuse output.
+#   states   created, running, paused, finished, failed
+#   moves    start (created to running), pause (running to paused), resume (paused to running), finish (running to finished), fail (any live state)
+# A session that would pass its output limit fails; an output the host refuses is not counted.
+
+$const: uint64 VRE_SESSION_CREATED <- 0;
+$const: uint64 VRE_SESSION_RUNNING <- 1;
+$const: uint64 VRE_SESSION_PAUSED <- 2;
+$const: uint64 VRE_SESSION_FINISHED <- 3;
+$const: uint64 VRE_SESSION_FAILED <- 4;
+
+$const: int64 VRE_SESSION_OK <- 0;
+$const: int64 VRE_SESSION_BAD_MOVE <- -1;
+$const: int64 VRE_SESSION_OUTPUT_LIMIT <- -2;
+
+$const: uint64 VRE_SESSION_COUNT_CEILING <- 18446744073709551615;
+
+$struct: VreSession {
+    uint64 state;
+    uint64 output;
+    # zero means no limit
+    uint64 output_limit;
+}
+
+$trait: VreSessionHost {
+    # zero accepts the bytes, any other value refuses them and is handed back to the caller of vre_session_account
+    $mtd: on_output(bytes: uint64) -> int64;
+    $mtd: on_state(state: uint64) -> void;
+}
+
+$fn: vre_session_init(&mut VreSession s, uint64 output_limit) -> void {
+    s.state <- VRE_SESSION_CREATED;
+    s.output <- 0;
+    s.output_limit <- output_limit;
+}
+
+$fn: vre_session_enter[T: VreSessionHost](&mut VreSession s, &mut T host, uint64 state) -> int64 {
+    s.state <- state;
+    host.on_state(state);
+    $ret VRE_SESSION_OK;
+}
+
+$fn: vre_session_move[T: VreSessionHost](&mut VreSession s, &mut T host, uint64 from, uint64 to) -> int64 {
+    $if (s.state != from) { $ret VRE_SESSION_BAD_MOVE; }
+    $ret vre_session_enter(s, host, to);
+}
+
+$fn: vre_session_start[T: VreSessionHost](&mut VreSession s, &mut T host) -> int64 { $ret vre_session_move(s, host, VRE_SESSION_CREATED, VRE_SESSION_RUNNING); }
+$fn: vre_session_pause[T: VreSessionHost](&mut VreSession s, &mut T host) -> int64 { $ret vre_session_move(s, host, VRE_SESSION_RUNNING, VRE_SESSION_PAUSED); }
+$fn: vre_session_resume[T: VreSessionHost](&mut VreSession s, &mut T host) -> int64 { $ret vre_session_move(s, host, VRE_SESSION_PAUSED, VRE_SESSION_RUNNING); }
+$fn: vre_session_finish[T: VreSessionHost](&mut VreSession s, &mut T host) -> int64 { $ret vre_session_move(s, host, VRE_SESSION_RUNNING, VRE_SESSION_FINISHED); }
+
+$fn: vre_session_fail[T: VreSessionHost](&mut VreSession s, &mut T host) -> int64 {
+    $if (s.state == VRE_SESSION_FINISHED || s.state == VRE_SESSION_FAILED) { $ret VRE_SESSION_BAD_MOVE; }
+    $ret vre_session_enter(s, host, VRE_SESSION_FAILED);
+}
+
+# counts output of a running session: VRE_SESSION_OK, a session status, or the value with which the host refused
+$fn: vre_session_account[T: VreSessionHost](&mut VreSession s, &mut T host, uint64 bytes) -> int64 {
+    $if (s.state != VRE_SESSION_RUNNING) { $ret VRE_SESSION_BAD_MOVE; }
+    # written so that no sum can wrap; without a limit the count itself is the limit
+    $var: uint64 limit <- s.output_limit;
+    $if (limit == 0) { limit <- VRE_SESSION_COUNT_CEILING; }
+    $if (bytes > limit - s.output) {
+        vre_session_enter(s, host, VRE_SESSION_FAILED);
+        $ret VRE_SESSION_OUTPUT_LIMIT;
+    }
+    $var: int64 refused <- host.on_output(bytes);
+    $if (refused != 0) { $ret refused; }
+    s.output <- s.output + bytes;
+    $ret VRE_SESSION_OK;
+}

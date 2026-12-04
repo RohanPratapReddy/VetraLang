@@ -260,7 +260,7 @@ $fn: vre_debian_build(int64 tree, &VrePackageSource source, &VrePackageRequest q
         $if (rel == "release.sums") { vndi_bytes_append(&mut content, &source.sums); }
         $else $if (rel == "release.sums.sig") { vndi_bytes_append(&mut content, &source.signature); }
         $else {
-            $if (!vre_rel_ok(rel) || !vre_at_load(tree, rel, VRE_ARCHIVE_UNPACKED, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
+            $if (!vre_rel_ok(rel) || !vre_at_load(tree, rel, VRE_FILE_CEILING, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
             $var: Option[uint64] at <- vre_sums_find(&source.list, rel);
             $if (at.is_none() || source.list.digests[at.unwrap()] != vre_digest_hex(&content)) { $ret VRE_E_VERIFY_REJECT; }
         }

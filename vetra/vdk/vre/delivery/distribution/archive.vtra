@@ -19,9 +19,10 @@ $import: ../../foundation/files/remove;
 $import: ../integrity/sums;
 $import: ../install/executor;
 
-# the largest unpacked archive and the largest compressed one
-$const: uint64 VRE_ARCHIVE_UNPACKED <- 67108864;
-$const: uint64 VRE_ARCHIVE_PACKED <- 67633152;
+# the largest unpacked archive and the largest compressed one. One file inside is limited like a file of a release list (VRE_FILE_CEILING). An archive
+# is handled in memory: the buffers are fresh pages of these sizes, of which only the ones written take memory.
+$const: uint64 VRE_ARCHIVE_UNPACKED <- 536870912;
+$const: uint64 VRE_ARCHIVE_PACKED <- 541065216;
 $const: int64 VRE_ARCHIVE_LEVEL <- 9;
 $const: uint64 VRE_ARCHIVE_ENTRIES <- 65536;
 
@@ -50,7 +51,7 @@ $fn: vre_pack_paths(int64 tree, &$list[str] paths, &[uint8] plain, &[uint8] fram
     $var: uint64 i <- 0;
     $while (i < paths.len()) {
         $var: $list[uint8] content;
-        $if (!vre_at_load(tree, paths[i], VRE_ARCHIVE_UNPACKED, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
+        $if (!vre_at_load(tree, paths[i], VRE_FILE_CEILING, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
         $var: uint64 k <- 0;
         $while (k < content.len()) { frame[k] <- content[k]; k <- k + 1; }
         $var: $list[uint8] name <- vndi_bytes_of(paths[i]);
@@ -101,7 +102,7 @@ $fn: vre_zip_pack_into(int64 tree, &$list[str] paths, &[uint8] plain, &[uint8] f
     $var: uint64 i <- 0;
     $while (i < paths.len()) {
         $var: $list[uint8] content;
-        $if (!vre_at_load(tree, paths[i], VRE_ARCHIVE_UNPACKED, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
+        $if (!vre_at_load(tree, paths[i], VRE_FILE_CEILING, &mut content)) { $ret VRE_E_IMAGE_UNREADABLE; }
         total <- total + content.len();
         $if (total > VRE_ARCHIVE_UNPACKED) { $ret VRE_E_VERIFY_REJECT; }
         $var: uint64 k <- 0;

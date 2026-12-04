@@ -1,0 +1,88 @@
+$lang: 6;
+# index_snapshot.vtra : the check of a registry index against the registry-index anchors of the trust policy (docs/platform/vre/3 section 8 and 6
+# section 6.2). The signed form is the index snapshot the package tool writes beside an index file (vdk/tools/vpackage): one line
+#   vpkg-index <name> <sequence> sha256:<hex of the index file> [until=<seconds since 1970>] <key, hex> <signature, hex>
+# whose Ed25519 signature is over "vetra-vpkg-index name:<name> seq:<sequence> sha256:<hex>[ until:<seconds>]". The key of the line must be an anchor
+# of the named registry; a key the line brings along by itself proves nothing. An older sequence than one accepted before, or another index under that
+# sequence, is refused. Nothing is fetched here: the caller gives the bytes and keeps what it has seen.
+$import: ../../foundation/layout/status;
+$import: ../../foundation/layout/text;
+$import: ../../foundation/files/confined;
+$import: ./digest;
+$import: ../../vlib/vndi/foundation;
+
+$const: uint64 VRE_SNAPSHOT_CEILING <- 1024;
+$const: uint64 VRE_SEQUENCE_CEILING <- 999999999999999;
+
+# what an accepted snapshot states; a caller keeps sequence and digest and hands them to the next check
+$struct: VreSnapshot { uint64 sequence; str digest; uint64 until; }
+
+$fn: vre_snapshot_message(str package, uint64 sequence, str digest, uint64 until) -> str {
+    $var: str s <- vre_text_join(vre_text_join("vetra-vpkg-index name:", package), vre_text_join(" seq:", str_from_u64(sequence)));
+    s <- vre_text_join(s, vre_text_join(" sha256:", digest));
+    $if (until > 0) { s <- vre_text_join(s, vre_text_join(" until:", str_from_u64(until))); }
+    $ret s;
+}
+
+# is the key one of the anchors of the registry
+$fn: vre_registry_anchored(str trust, str registry, &$list[uint8] key) -> bool {
+    $var: str prefix <- vre_text_join(vre_text_join("anchor.", registry), "=");
+    $var: $list[str] lines <- vndi_split(trust, 10);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $if (lines[i].starts_with(prefix)) {
+            $var: Option[$list[uint8]] anchor <- vndi_base_sixty_four_decode(vndi_sub(lines[i], prefix.len(), lines[i].len()), 32);
+            $if (anchor.is_some()) {
+                $var: $list[uint8] known <- anchor.unwrap();
+                $if (vndi_bytes_equal(&known, key)) { $ret true; }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# VRE_OK only for a snapshot of this package that names these index bytes, is signed by an anchor of the registry, has not ended at `now` and does not go
+# back behind `seen` (sequence zero: nothing seen); everything else is VRE_E_TRUST
+$fn: vre_index_snapshot_check(str trust, str registry, str package, &$list[uint8] index, &$list[uint8] snapshot, uint64 now, &VreSnapshot seen,
+        &mut VreSnapshot out) -> int64 {
+    $if (registry.len() == 0 || registry.contains("=") || registry.contains("\n") || package.len() == 0) { $ret VRE_E_TRUST; }
+    $if (snapshot.len() < 2 || snapshot.len() > VRE_SNAPSHOT_CEILING || snapshot[snapshot.len() - 1] != 10) { $ret VRE_E_TRUST; }
+    $var: $list[uint8] body <- vndi_bytes_slice(snapshot, 0, snapshot.len() - 1);
+    $var: uint64 i <- 0;
+    $while (i < body.len()) {
+        $if (body[i] < 32 || body[i] > 126) { $ret VRE_E_TRUST; }
+        i <- i + 1;
+    }
+    $var: $list[str] w <- vndi_split(vndi_list_str(&body), 32);
+    $if (w.len() != 6 && w.len() != 7) { $ret VRE_E_TRUST; }
+    $if (w[0] != "vpkg-index" || w[1] != package || !w[3].starts_with("sha256:")) { $ret VRE_E_TRUST; }
+    $var: uint64 until <- 0;
+    $var: uint64 at <- 4;
+    $if (w.len() == 7) {
+        $if (!w[4].starts_with("until=")) { $ret VRE_E_TRUST; }
+        $var: Option[uint64] end <- vndi_parse_u64(vndi_sub(w[4], 6, w[4].len()), VRE_SEQUENCE_CEILING);
+        $if (end.is_none() || end.unwrap() == 0) { $ret VRE_E_TRUST; }
+        until <- end.unwrap();
+        at <- 5;
+    }
+    $var: Option[uint64] number <- vndi_parse_u64(w[2], VRE_SEQUENCE_CEILING);
+    $if (number.is_none() || number.unwrap() == 0) { $ret VRE_E_TRUST; }
+    $var: uint64 sequence <- number.unwrap();
+    $var: str digest <- vndi_sub(w[3], 7, w[3].len());
+    $if (digest != vre_digest_hex(index)) { $ret VRE_E_TRUST; }
+    $var: Option[$list[uint8]] key <- vndi_hex_decode(w[at]);
+    $var: Option[$list[uint8]] signature <- vndi_hex_decode(w[at + 1]);
+    $if (key.is_none() || signature.is_none()) { $ret VRE_E_TRUST; }
+    $var: $list[uint8] public_key <- key.unwrap();
+    $var: $list[uint8] mark <- signature.unwrap();
+    $if (public_key.len() != 32 || mark.len() != 64 || !vre_registry_anchored(trust, registry, &public_key)) { $ret VRE_E_TRUST; }
+    $var: $list[uint8] message <- vndi_bytes_of(vre_snapshot_message(package, sequence, digest, until));
+    $if (!vndi_signature_verifies(&public_key, &message, &mark)) { $ret VRE_E_TRUST; }
+    $if (until > 0 && now >= until) { $ret VRE_E_TRUST; }
+    $if (sequence < seen.sequence || (sequence == seen.sequence && digest != seen.digest)) { $ret VRE_E_TRUST; }
+    out.sequence <- sequence;
+    out.digest <- digest;
+    out.until <- until;
+    $ret VRE_OK;
+}
