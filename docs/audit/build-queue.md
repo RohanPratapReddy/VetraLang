@@ -26,7 +26,7 @@ Items with new owner decisions come first.
 | 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go strings and structures, LLVM atomics and fixed point division, 3b294e724); Go slices wait on a heap |
 | 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (codec and crypto forms done, 5490ae4fb); `_conversions` own faults; zlib, gzip, bzip2, Zstandard users |
 | 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (trust patterns ed02ebac8, build pools, test reports, 8f4ceab12) |
-| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (security fixed form 73efd326d, math solvers cb002aeda); complex math, router, `grad` rows and index, `gst`, `ag`; security on `mvc` waits for the owner |
+| 10 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (security fixed form 73efd326d, math solvers cb002aeda); complex math, router, `grad` rows and index, `gst`, `ag`; owner decision 2026-12-04: engines compile with `compl` |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -243,6 +243,10 @@ Done by the coordinating session: `syscall-common-operations.md` (74 jobs on all
 
 `vtest` runs one test at a time by default until each test gets its own working folder; page 8 of `docs/platform/vdk` says so. A folder per test, then `auto`, is open work for development tools.
 
+### Owner decision: engines are built by `compl` (2026-12-04)
+
+All engines compile with `compl`; `mvc` support is no longer required of them. They stay minimal. This replaces the earlier requirement that `mvc` compile the engines (the section below is kept as history). `mvc` keeps refusing `$secret` and `$const_time`. Existing `mvc` builds of engines need not be broken or removed on purpose. Lookups were not named in this decision.
+
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
 - Scale on 2026-12-03: engines 342 files, 43,987 lines; lookups 531 files, 560,596 lines. In engines 175 files use lists, 230 strings, 98 `Result` or `Option`, 161 `$impl`: none of these exist in `mvc`, so they are rewritten with its types, structures, arrays and library.
@@ -440,7 +444,6 @@ Done by the coordinating session: `syscall-common-operations.md` (74 jobs on all
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
-- Security engine on `mvc`: blocked only by `$secret`, `$const_time`, `$declassify` and `secure_zero` in `_base/crypto`. Recommended: keep `mvc` refusing the markings (it cannot enforce constant time) and let `compl` build the security engine; adding the markings with enforcement would be its own compiler item.
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
 - Integer `/`, stage two: after the compiler's stage one (c88184eeb), `vlib`, engines, lookups, translational, `mvc` sources, `vcmd`, development tools, runtime programs and `others/virt` still need migrating (`compl --lib --check --integer-slash` lists places) before `/` can give a float.
