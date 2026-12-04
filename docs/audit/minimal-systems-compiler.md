@@ -77,7 +77,8 @@ Choices for the owner: `char8` unsigned (chosen); `float80` on x86-64 only (chos
 
 16384 modules; 256 MiB per source file; 2,097,152 distinct names; a 16 GiB arena reserved without commitment; 200,000 temporaries in one
 statement; 1 MiB of locals per function; arrays of at most 268,435,456 bytes of elements; 1,048,576 elements in a repeated non-zero initialiser;
-8 nested sync or bypass regions. The token array of a file stays mapped for the whole compilation.
+8 nested sync or bypass regions; 64 selectors or values in one tag; bracketed nesting of about 400; expression trees of height 4,000;
+6,000 nested expressions and structure layouts counted through the declarations they name (`nesting_too_deep`). The token array of a file stays mapped for the whole compilation.
 
 ## ARM64 and RISC-V 64
 
@@ -430,6 +431,34 @@ that adds the switch to `build`.
 | `differential.py`, checks off | 200 programs, 9,600 compared calls: 0 differences |
 | `fuzz.py` (without the wrapper) | seed 7: 1500 cases (76 accepted), 0 failed; seed 1234: 5000 cases (262 accepted), 0 failed |
 | `subset.sh` | 227 runnable, 53 built by both (6 in the relaxed dialect), 52 agree; `shifts` differs by design, as before |
+
+### Tags, source limits and profiles
+
+2026-12-04, commit `01bbb6961`: requirements VP-MVC-02 to VP-MVC-04 of `docs/vulnerability-prevention/mvc.md`.
+
+What failed and was fixed:
+
+* Tags: a bracket word with Cyrillic, Greek, full width or zero width characters was read as prose; an exact tag in a file with hidden
+  characters was accepted, as were `$kernels:$none` alone and `$order:[$program, $relaxed]`, and a tag after a block comment on its line;
+  a tag in a `$lang` line or in an item removed by `@cfg` did not meet the gate.
+* Source limits: long chains of casts, indexes, calls or fields, `$match` nested in arms, and long chains of constants, enums or structures
+  that need each other ended the compiler with a segmentation fault; a line with very many selectors took more than a minute.
+* Profiles: the firmware profile imported the kernel library (heap, frames, scheduler). Imports now follow the layer: the kernel library is
+  refused in firmware, the user library outside the user profile (`user::bytes` included).
+
+Left open: the time of the checks for duplicate locals, parameters, fields and match arms grows with the square of their number (10,000
+about 3 s, 20,000 about 11 s, 100,000 not finished in 60 s). The user profile still accepts `-T`, which its column of the profile table
+refuses and `vetra/vdk/boot/user` uses, and a user program can import the core library's instructions (port access and interrupt masking
+fault outside ring 0).
+
+| Check | Result |
+| :--- | :--- |
+| comment lines built by `mvc` and the stable `compl`, 784 with the gate closed | none accepted by one and refused by the other; with the gate open `mvc` needs the flag only, `compl` also a level and a manifest |
+| the test step of `testing.yml` restricted to `tests/vdk/tools/mvc/` and `tests/vdk/tools/boot/`, with `run/tag_recognition.vtra`, `run/source_limits.vtra` and 12 new refusal cases | 341 passed, 0 failed, 23 helper files, 10 files under `compare` and `link` left to their own tests |
+| `bootstrap.sh` of commit `01bbb6961` without its `compl` test layer: seed chain twice, chain from the stable `compl`, first stage and self built assembly, `mvc` builds the `compl` core which rebuilds itself and equals the seed route | all identical |
+| `fuzz.py` | seed 7: 1500 cases (71 accepted), 0 failed; seed 1234: 5000 cases (231 accepted), 0 failed |
+
+Not run again: `compl`'s test layer, `differential.py`, `traps.py` and `subset.sh`.
 
 ## Not tested on this host
 

@@ -75,7 +75,8 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 
 ### `mvc`
 - Narrow pass of 2026-12-04 (74d42aaaa): `mvc` has no unblocked work in this queue or in `minimal-systems-compiler.md`. What is left there needs the owner (user library for ARM64 and RISC-V, `$bypass` manifest, structures by value, engine gaps, the loader's key), the hosting site (the `cross` job, `boot trial`), an emulator or hardware.
-- Not taken in that pass: VP-MVC-02 to VP-MVC-04 in `docs/vulnerability-prevention/mvc.md` read "not checked" with owner `mvc`; they can be checked on this host.
+- VP-MVC-02 to VP-MVC-04 checked and fixed (01bbb6961; `minimal-systems-compiler.md`, "Tags, source limits and profiles"); VF-41 and VF-43 recorded as fixed in `vulnerability-fixes.md`.
+- Still open and doable on this host, not assigned: VP-MVC-01 (full review of ARM64 and RISC-V instruction selection), VP-MVC-05 (double join or copy of a `Thread` is not prevented), compile time growing with the square of the locals, parameters, fields or match arms of one function or type. For the owner: the user profile accepts `-T` and port and interrupt instructions.
 - VF-27 is fixed for `mvc` (`minimal-systems-compiler.md`, "Large frames"); the ARM64 and RISC-V probes have not run.
 
 ### `mvc`: owner requirements of 2026-12-04 (done, 33d23c827, 011988bed)
