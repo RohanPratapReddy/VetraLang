@@ -18,7 +18,7 @@ Build all tools: `sh vetra/vdk/tools/tool_support/build_tools.sh <compiler> <out
 | Tool | What it does | Checks run |
 | :--- | :--- | :--- |
 | `var` | create, list, verify, extract, digest of deterministic ustar archives; bounded; links, devices, duplicates and leaving paths refused; extraction into a new folder only | `tests/vdk/tools/var/archive.vtra` |
-| `vpackage` | new, init, check, add, remove, update (raises locked registry versions within the compatibility class, all or named, with `--dry-run`; a bound elsewhere in the graph refuses and writes nothing), sync, tree, verify, publish, snapshot (with an optional end), yank, unyank, search, info over folder registries; minimal version selection, lock file, checksum and Ed25519 signature before unpacking; `add` and `remove` change one dependency in the manifest text, synchronise, and put the old manifest back when that fails; no network; no program of a package is run | `tests/vdk/tools/vpackage/commands.vtra`, `snapshots.vtra`, `index_trust.vtra` |
+| `vpackage` | new, init, check, add, remove, update (raises locked registry versions within the compatibility class, all or named, with `--dry-run`; a bound elsewhere in the graph refuses and writes nothing; `--precise=VERSION` pins one name, also downwards, to a published version that is not withdrawn and that every requirement of its class admits), sync, tree, verify, publish, snapshot (with an optional end), yank, unyank, search, info over folder registries; minimal version selection, lock file, checksum and Ed25519 signature before unpacking; `add` and `remove` change one dependency in the manifest text, synchronise, and put the old manifest back when that fails; no network; no program of a package is run | `tests/vdk/tools/vpackage/commands.vtra`, `snapshots.vtra`, `index_trust.vtra` |
 | `vlint` | legacy spellings, unreachable code, unused variable, naming; levels allow, warn, deny, forbid; never writes | `tests/vdk/tools/source/lint.vtra` |
 | `vetradoc` | Markdown or JSON of declarations with their comments and doc strings | `tests/vdk/tools/source/documentation.vtra` |
 | `vmake` | build files: Phase-0 controls (jobs, arch, prof, hash `sha256`, default target, artifact folder, strict only as false), `$mk_var`, `$mk_env`, `$mk_allow_env`, `$mk_include`, `$mk_phony`, `$mk_target`, `$mk_pattern`, `$mk_clean`; staleness by content; no shell; outputs renamed only when all exist; cycles and leaving paths refused | `tests/vdk/tools/vmake/build.vtra`, `no_shell.vtra` |
@@ -52,7 +52,7 @@ The tests of these tools are Vetra code (`tests/vdk/tools/{support,source,var,vd
 ## Not built
 - Page four: assembler, disassembler, linker, image canon, rehash, verify, fuzz. The `.vasm` and image tools belong to the held virtual machine set; the `.vobj` layout is pending in the design and the compiler writes no objects. Sealing and signing belong to the seal item.
 - Page five: parallel rules, the strict sandbox, `$mk_toolchain`, `$mk_pre`, `$mk_post`, `$mk_verify`, `$mk_var_lazy`, pools, depfiles, restat, remote cache, watch, touch, `compile_commands`, timings, Phase-0 controls other than those listed. All are refused.
-- Page six: `update --precise`, `--aggressive` and `--breaking`, audit, login, owner, network registries, features, workspaces; `add` takes registry dependencies only (a path dependency is written by hand).
+- Page six: `update --aggressive` and `--breaking`, audit, login, owner, network registries, features, workspaces; `add` takes registry dependencies only (a path dependency is written by hand).
 - Page eight: benchmarks, fuzzing, doctests, coverage, other test attributes, fixtures, parallel runs, machine readable reports.
 - Page nine: HTML documentation and doctests; lints that need types; automatic fixes.
 - Page two: the single `vetra` front that dispatches to these tools (command line item).
@@ -65,7 +65,7 @@ SHA-256 and CRC-32C compile and are used. The TOML, YAML, zstd and Ed25519 units
 The earlier eight failures are fixed. Sources that put `//` or `/*` comments where a statement begins (the seed tests, the held debugger sources, some of `vre/vlib`) are refused. `--write` over the repository has still not been run and stays the owner's decision; the corpus check covered `vdk` only.
 
 ## Resume list
-1. Package `update --precise`, `--aggressive` and `--breaking`. `vetra pkg` forwards add, remove, update, sync, search, info, yank and unyank; `snapshot` has no word in `docs/cli` and none was added. Keep network commands refused.
+1. Package `update --aggressive` (also raises transitive packages of the named ones) and `--breaking` (needs manifest edits). `vetra pkg` forwards add, remove, update (with `--dry-run` and `--precise`), sync, search, info, yank and unyank; `snapshot` has no word in `docs/cli` and none was added. Keep network commands refused.
 2. Verify the library Ed25519, zstd and YAML units; then drop the verifier subprocess, accept zstd and block YAML.
 3. `vmake`: parallel rules on a worker set, `$mk_pre` and `$mk_post`, `$mk_toolchain`.
 4. HTML output and doctests (`vetradoc`, `vtest`), automatic fix of legacy spellings (`vlint`), benchmarks and fuzzing.

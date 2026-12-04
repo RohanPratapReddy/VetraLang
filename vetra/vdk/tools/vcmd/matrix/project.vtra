@@ -284,6 +284,7 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: bool frozen_lock <- false;
     $var: bool development <- false;
     $var: str requirement <- "";
+    $var: str precise <- "";
     $var: $list[str] pass <- [];
     $var: $list[str] words <- [];
     $var: uint64 i <- 0;
@@ -316,6 +317,9 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $if (got == 0) {
             got <- string_flag(c, args, &mut i, "--version", "--version", &mut requirement);
+        }
+        $if (got == 0) {
+            got <- string_flag(c, args, &mut i, "--precise", "--precise", &mut precise);
         }
         $if (got == 1) {
             $continue;
@@ -370,6 +374,9 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $if (undo && sub != "yank") {
         $ret bad_flag(c, "--undo belongs to pkg yank");
+    }
+    $if (precise.length > 0 && !(sub == "update" && words.len() == 1)) {
+        $ret bad_flag(c, "--precise belongs to pkg update with one name");
     }
     $if ((development || requirement.length > 0) && !(sub == "add" || (sub == "remove" && requirement.length == 0))) {
         $ret bad_flag(c, "--dev belongs to pkg add and pkg remove, --version to pkg add");
@@ -457,6 +464,9 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $if (dry) {
             full.push("--dry-run");
+        }
+        $if (precise.length > 0) {
+            full.push("--precise=" + precise);
         }
     }
     # vpackage refuses add, remove and update under --locked, as the lock would change

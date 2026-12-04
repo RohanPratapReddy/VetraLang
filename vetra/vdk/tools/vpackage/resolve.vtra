@@ -53,6 +53,9 @@ $struct: Resolution {
     # pkg update: the names whose floors are raised, or all names
     $list[str] raise;
     uint64 raise_all;
+    # pkg update --precise: the one name, and the version that the requirements of its compatibility class must take ("" none)
+    str precise_name;
+    str precise_version;
 }
 
 $fn: rs_no_record() -> Record {
@@ -66,7 +69,7 @@ $fn: rs_new() -> Resolution {
     $var: $list[Locked] l <- [];
     $var: $list[str] s <- [];
     $var: $list[str] up <- [];
-    $ret Resolution { packages: p, visited: v, registries: r, locked: l, trust: rg_trust_new("", ""), seen: s, raise: up, raise_all: 0 };
+    $ret Resolution { packages: p, visited: v, registries: r, locked: l, trust: rg_trust_new("", ""), seen: s, raise: up, raise_all: 0, precise_name: "", precise_version: "" };
 }
 $fn: rs_raised(res: &Resolution, name: str) -> bool {
     $var: uint64 i <- 0;
@@ -135,13 +138,15 @@ $fn: rs_pick(res: &mut Resolution, d: Dependency, out: &mut Record) -> str {
         $ret fault;
     }
     $var: str class <- ver_class(low);
+    $var: Version wanted <- ver_zero();
+    $var: bool pinned <- res.precise_version.length > 0 && d.name == res.precise_name && ver_parse(res.precise_version, &mut wanted) && ver_class(wanted) == class;
     # a locked version of the class that is not below the bound is the floor
     $var: Version floor <- low;
     $var: uint64 i <- 0;
     $while (i < res.locked.len()) {
         $var: Version lv <- ver_zero();
         $if (res.locked[i].name == d.name && res.locked[i].source == "registry+" + label && ver_parse(res.locked[i].version, &mut lv)) {
-            $if (ver_class(lv) == class && ver_compare(lv, floor) > 0) {
+            $if (!pinned && ver_class(lv) == class && ver_compare(lv, floor) > 0) {
                 floor <- lv;
             }
         }
@@ -169,6 +174,9 @@ $fn: rs_pick(res: &mut Resolution, d: Dependency, out: &mut Record) -> str {
         $if (raised) {
             fits <- fits && v.pre.length == 0 && req_matches(&req, v);
         }
+        $if (pinned) {
+            fits <- fits && v.text == res.precise_version && req_matches(&req, v);
+        }
         $if (fits) {
             $if (best < 0) {
                 best <- i as int64;
@@ -180,6 +188,9 @@ $fn: rs_pick(res: &mut Resolution, d: Dependency, out: &mut Record) -> str {
             }
         }
         i <- i + 1;
+    }
+    $if (best < 0 && pinned) {
+        $ret "ERR_PKG_005: " + d.name + " " + res.precise_version + " is not published, is withdrawn or is not admitted by the requirement " + d.requirement;
     }
     $if (best < 0) {
         $ret "ERR_PKG_005: no published version of " + d.name + " satisfies the lower bound of " + d.requirement;
