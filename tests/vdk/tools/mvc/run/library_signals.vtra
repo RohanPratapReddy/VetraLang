@@ -1,0 +1,124 @@
+$lang: 6;
+# status: 0
+# signals of the user library on this host: only this process, its threads and the children it starts itself are ever signalled. Handlers run
+# and return into the interrupted code, blocked signals wait, default actions end a child, and a request to terminate is noted and waited for.
+$import: user;
+
+$var: int32 wrong;
+$fn: expect(bool holds, int32 number) -> void { $if (!holds && wrong == 0) { wrong <- number; } }
+$var: int64 seen;
+$var: int64 last;
+$var: int64 depth;
+$var: int64 deepest;
+$fn: note(int64 number) -> void {
+    atomic_fetch_add(&seen, 1, MemoryOrder::SeqCst);
+    atomic_store(&last, number, MemoryOrder::SeqCst);
+}
+$fn: seen_now() -> int64 { $ret atomic_load(&seen, MemoryOrder::SeqCst); }
+# raises the other signal and itself from inside the handler: the other is delivered at once, itself only after this run is over
+$fn: nest(int64 number) -> void {
+    $var: int64 now <- atomic_fetch_add(&depth, 1, MemoryOrder::SeqCst) + 1;
+    $if (now > atomic_load(&deepest, MemoryOrder::SeqCst)) { atomic_store(&deepest, now, MemoryOrder::SeqCst); }
+    $if (atomic_fetch_add(&seen, 1, MemoryOrder::SeqCst) == 0) {
+        signal_raise(SIGNAL_SECOND_OF_USER);
+        signal_raise(SIGNAL_FIRST_OF_USER);
+        atomic_store(&last, atomic_load(&seen, MemoryOrder::SeqCst), MemoryOrder::SeqCst);
+    }
+    atomic_fetch_add(&depth, -1, MemoryOrder::SeqCst);
+}
+$fn: numbers() -> void {
+    expect(signal_bit(1) == 1 && signal_bit(15) == 0x4000 && signal_bit(64) == 0x8000000000000000 && signal_bit(0) == 0 && signal_bit(65) == 0, 1);
+    expect(signal_default_effect(SIGNAL_TERMINATE) == SIGNAL_ENDS && signal_default_effect(SIGNAL_MEMORY) == SIGNAL_ENDS_WITH_IMAGE && signal_default_effect(SIGNAL_CHILD) == SIGNAL_NOTHING, 2);
+    expect(signal_default_effect(SIGNAL_TERMINAL_STOP) == SIGNAL_STOPS && signal_default_effect(SIGNAL_CONTINUE) == SIGNAL_CONTINUES && signal_default_effect(0) == 0 && signal_default_effect(32) == 0, 3);
+}
+$fn: refusals() -> void {
+    expect(signal_handle(0, note, 0) == -ERROR_INVALID && signal_handle(32, note, 0) == -ERROR_INVALID && signal_handle(SIGNAL_KILL, note, 0) == -ERROR_INVALID && signal_ignore(SIGNAL_STOP) == -ERROR_INVALID, 4);
+    # nothing is ever sent to a group or to everybody
+    expect(signal_send(0, SIGNAL_TERMINATE) == -ERROR_INVALID && signal_send(-1, SIGNAL_TERMINATE) == -ERROR_INVALID && signal_send(process_identity(), 0) == -ERROR_INVALID && signal_raise(99) == -ERROR_INVALID, 5);
+}
+$fn: handlers() -> void {
+    expect(signal_handle(SIGNAL_FIRST_OF_USER, note, 0) == 0, 10);
+    # values live across many deliveries: the handler returns into the interrupted loop with its state whole
+    $var: int64 sum <- 0;
+    $var: int64 i <- 0;
+    $while (i < 2000) {
+        $var: int64 a <- i * 3;
+        expect(signal_raise(SIGNAL_FIRST_OF_USER) == 0, 11);
+        sum += a - i * 2;
+        i += 1;
+    }
+    expect(sum == 1999000 && seen_now() == 2000 && atomic_load(&last, MemoryOrder::SeqCst) == SIGNAL_FIRST_OF_USER, 12);
+    expect(signal_send(process_identity(), SIGNAL_FIRST_OF_USER) == 0, 13);
+    $while (seen_now() < 2001) { thread_yield(); }
+    expect(signal_ignore(SIGNAL_FIRST_OF_USER) == 0 && signal_raise(SIGNAL_FIRST_OF_USER) == 0 && seen_now() == 2001, 14);
+}
+$fn: masking() -> void {
+    atomic_store(&seen, 0, MemoryOrder::SeqCst);
+    expect(signal_handle(SIGNAL_FIRST_OF_USER, note, 0) == 0, 20);
+    $var: uint64 before <- 0;
+    $var: uint64 waiting <- 0;
+    expect(signal_block(signal_bit(SIGNAL_FIRST_OF_USER), &before) == 0, 21);
+    expect(signal_raise(SIGNAL_FIRST_OF_USER) == 0 && signal_raise(SIGNAL_FIRST_OF_USER) == 0 && seen_now() == 0, 22);
+    expect(signal_waiting(&waiting) == 0 && (waiting & signal_bit(SIGNAL_FIRST_OF_USER)) != 0, 23);
+    # a signal of the standard set that waits is held once, however often it was sent
+    expect(signal_mask_set(before) == 0 && seen_now() == 1, 24);
+}
+$fn: nesting() -> void {
+    atomic_store(&seen, 0, MemoryOrder::SeqCst);
+    expect(signal_handle(SIGNAL_FIRST_OF_USER, nest, 0) == 0 && signal_handle(SIGNAL_SECOND_OF_USER, nest, 0) == 0, 30);
+    signal_raise(SIGNAL_FIRST_OF_USER);
+    # three runs: the first, the other signal inside it, and itself after it
+    expect(seen_now() == 3 && atomic_load(&deepest, MemoryOrder::SeqCst) == 2 && atomic_load(&last, MemoryOrder::SeqCst) == 2, 31);
+    atomic_store(&seen, 0, MemoryOrder::SeqCst);
+    atomic_store(&deepest, 0, MemoryOrder::SeqCst);
+    expect(signal_handle(SIGNAL_FIRST_OF_USER, nest, signal_bit(SIGNAL_SECOND_OF_USER)) == 0, 32);
+    signal_raise(SIGNAL_FIRST_OF_USER);
+    # with the other signal held back nothing nests
+    expect(seen_now() == 3 && atomic_load(&deepest, MemoryOrder::SeqCst) == 1 && atomic_load(&last, MemoryOrder::SeqCst) == 1, 33);
+}
+$fn: sleeper(int64 number) -> void {
+    $var: int64 child <- process_fork();
+    $if (child == 0) {
+        signal_reset(number);
+        $var: uint64 nothing <- 0;
+        $loop { $sys_call(130, &nothing, 8); }
+    }
+    expect(child > 0 && signal_send(child, number) == 0, 40);
+    expect(process_wait(child) == 128 + number, 41);
+}
+# a child that watches for the request, says it is ready through a pipe, waits and leaves with the number it was given
+$fn: graceful(int64 number) -> void {
+    $var: Arr[int32:2] ends;
+    expect($sys_call(293, &ends[0], 0) == 0, 50);
+    $var: int64 child <- process_fork();
+    $if (child == 0) {
+        $if (termination_watch() != 0) { process_leave(1); }
+        $var: uint8 ready <- 1;
+        $sys_write(ends[1] as int64, &ready as ptr, 1);
+        process_leave(40 + termination_wait());
+    }
+    $var: uint8 got <- 0;
+    expect(child > 0 && $sys_read(ends[0] as int64, &got as ptr, 1) == 1, 51);
+    expect(signal_send(child, number) == 0 && process_wait(child) == 40 + number, 52);
+    $sys_close(ends[0] as int64);
+    $sys_close(ends[1] as int64);
+}
+$fn: watched() -> void {
+    expect(termination_watch() == 0 && termination_requested() == 0, 60);
+    signal_raise(SIGNAL_TERMINATE);
+    expect(termination_requested() == SIGNAL_TERMINATE && termination_wait() == SIGNAL_TERMINATE, 61);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    numbers();
+    refusals();
+    handlers();
+    masking();
+    nesting();
+    sleeper(SIGNAL_TERMINATE);
+    sleeper(SIGNAL_KILL);
+    graceful(SIGNAL_TERMINATE);
+    graceful(SIGNAL_INTERRUPT);
+    graceful(SIGNAL_HANGUP);
+    watched();
+    $ret wrong as int64;
+}

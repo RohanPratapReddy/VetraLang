@@ -1,0 +1,87 @@
+$lang: 6;
+# mvc user library: signals of the operating system, on Linux x86_64. A handler is an ordinary function that takes the number; the system
+# returns from it through the one routine here, which asks for the saved state back. A handler interrupts the program anywhere: it may only
+# do what is safe there, which in this library means atomic words and system calls, not the heap, the streams or a mutex.
+# The numbers are those of core/signal_numbers; the layout of the record and the flags were compared with asm/signal.h.
+$import: ../core/signal_numbers;
+$import: system;
+
+$const: uint64 SIGNAL_FLAG_RESTORER <- 0x04000000;
+$const: uint64 SIGNAL_FLAG_RESTART <- 0x10000000;
+$const: uint64 SIGNAL_FLAG_NOT_DEFERRED <- 0x40000000;
+$const: uint64 SIGNAL_FLAG_ONCE <- 0x80000000;
+$struct: SignalRecord { uint64 handler; uint64 flags; uint64 restorer; uint64 mask; }
+
+# where the system leaves a handler through: nothing may touch the stack before the call that asks for the saved state, so it is a place
+# inside the block, jumped over when the address is asked for, and never a function with a frame of its own
+$fn: signal_way_back() -> uint64 {
+    $var: uint64 address <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- address) {
+        lea rax, [rip + mvc_signal_back]
+        jmp mvc_signal_address_taken
+    mvc_signal_back:
+        mov eax, 15
+        syscall
+        ud2
+    mvc_signal_address_taken:
+    } }
+    $ret address;
+}
+$fn: signal_install(int64 number, uint64 handler, uint64 flags, uint64 mask) -> int64 {
+    $if (!signal_standard(number)) { $ret -ERROR_INVALID; }
+    $var: SignalRecord record;
+    record.handler <- handler;
+    record.flags <- flags | SIGNAL_FLAG_RESTORER;
+    record.restorer <- signal_way_back();
+    record.mask <- mask;
+    $ret $sys_call(13, number, &record, 0, 8);
+}
+# handler runs for the signal; the signals in blocked are held back while it does, as is the signal itself. Interrupted calls start again
+$fn: signal_handle(int64 number, $fn(int64) handler, uint64 blocked) -> int64 {
+    $ret signal_install(number, handler as ptr as uint64, SIGNAL_FLAG_RESTART, blocked);
+}
+$fn: signal_ignore(int64 number) -> int64 { $ret signal_install(number, 1, 0, 0); }
+$fn: signal_reset(int64 number) -> int64 { $ret signal_install(number, 0, 0, 0); }
+$fn: signal_mask_call(int64 how, uint64 set, *uint64 before) -> int64 {
+    $var: uint64 wanted <- set;
+    $ret $sys_call(14, how, &wanted, before, 8);
+}
+# before takes the mask as it was; it may be the null pointer
+$fn: signal_block(uint64 set, *uint64 before) -> int64 { $ret signal_mask_call(0, set, before); }
+$fn: signal_unblock(uint64 set, *uint64 before) -> int64 { $ret signal_mask_call(1, set, before); }
+$fn: signal_mask_set(uint64 set) -> int64 { $ret signal_mask_call(2, set, 0 as *uint64); }
+$fn: signal_waiting(*uint64 set) -> int64 { $ret $sys_call(127, set, 8); }
+# to one process only: the numbers that would name a group or everything are refused
+$fn: signal_send(int64 process, int64 number) -> int64 {
+    $if (process <= 0 || !signal_standard(number)) { $ret -ERROR_INVALID; }
+    $ret $sys_call(62, process, number);
+}
+# to the calling thread; unless it is blocked there its handler has run when this returns
+$fn: signal_raise(int64 number) -> int64 {
+    $if (!signal_standard(number)) { $ret -ERROR_INVALID; }
+    $ret $sys_call(234, $sys_call(39), $sys_call(186), number);
+}
+
+# ---- asking a program to end ------------------------------------------------------------------------------------------------------------
+$var: int64 termination_signal;
+
+$fn: termination_note(int64 number) -> void { atomic_store(&termination_signal, number, MemoryOrder::SeqCst); }
+$fn: termination_set() -> uint64 { $ret signal_bit(SIGNAL_HANGUP) | signal_bit(SIGNAL_INTERRUPT) | signal_bit(SIGNAL_TERMINATE); }
+# from here on a hang up, an interrupt and a request to terminate only leave their number to be asked for
+$fn: termination_watch() -> int64 {
+    $var: int64 r <- signal_handle(SIGNAL_HANGUP, termination_note, termination_set());
+    $if (r == 0) { r <- signal_handle(SIGNAL_INTERRUPT, termination_note, termination_set()); }
+    $if (r == 0) { r <- signal_handle(SIGNAL_TERMINATE, termination_note, termination_set()); }
+    $ret r;
+}
+# the number of the request that has arrived, or 0
+$fn: termination_requested() -> int64 { $ret atomic_load(&termination_signal, MemoryOrder::SeqCst); }
+# sleeps until a request to end has arrived and answers its number; termination_watch has to have been called
+$fn: termination_wait() -> int64 {
+    $var: uint64 before <- 0;
+    signal_block(termination_set(), &before);
+    $var: uint64 open <- before & ~termination_set();
+    $while (termination_requested() == 0) { $sys_call(130, &open, 8); }
+    signal_mask_set(before);
+    $ret termination_requested();
+}

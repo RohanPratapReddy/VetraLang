@@ -1,0 +1,62 @@
+$lang: 6;
+# mvc core library: the standard signals with the numbers of Linux on x86_64 (compared with asm/signal.h), and what each does when no one
+# asked otherwise (compared with the signal(7) manual page). For user programs, which meet them on Linux, and for kernels that follow the
+# same numbering. The real time signals from 32 on are not covered.
+$const: int64 SIGNAL_HANGUP <- 1;
+$const: int64 SIGNAL_INTERRUPT <- 2;
+$const: int64 SIGNAL_QUIT <- 3;
+$const: int64 SIGNAL_ILLEGAL_INSTRUCTION <- 4;
+$const: int64 SIGNAL_TRAP <- 5;
+$const: int64 SIGNAL_ABORT <- 6;
+$const: int64 SIGNAL_BUS <- 7;
+$const: int64 SIGNAL_ARITHMETIC <- 8;
+$const: int64 SIGNAL_KILL <- 9;
+$const: int64 SIGNAL_FIRST_OF_USER <- 10;
+$const: int64 SIGNAL_MEMORY <- 11;
+$const: int64 SIGNAL_SECOND_OF_USER <- 12;
+$const: int64 SIGNAL_BROKEN_PIPE <- 13;
+$const: int64 SIGNAL_ALARM <- 14;
+$const: int64 SIGNAL_TERMINATE <- 15;
+$const: int64 SIGNAL_COPROCESSOR_STACK <- 16;
+$const: int64 SIGNAL_CHILD <- 17;
+$const: int64 SIGNAL_CONTINUE <- 18;
+$const: int64 SIGNAL_STOP <- 19;
+$const: int64 SIGNAL_TERMINAL_STOP <- 20;
+$const: int64 SIGNAL_TERMINAL_INPUT <- 21;
+$const: int64 SIGNAL_TERMINAL_OUTPUT <- 22;
+$const: int64 SIGNAL_URGENT <- 23;
+$const: int64 SIGNAL_PROCESSOR_TIME <- 24;
+$const: int64 SIGNAL_FILE_SIZE <- 25;
+$const: int64 SIGNAL_VIRTUAL_ALARM <- 26;
+$const: int64 SIGNAL_PROFILING <- 27;
+$const: int64 SIGNAL_WINDOW <- 28;
+$const: int64 SIGNAL_INPUT_OUTPUT <- 29;
+$const: int64 SIGNAL_POWER <- 30;
+$const: int64 SIGNAL_BAD_CALL <- 31;
+$const: int64 SIGNAL_LAST <- 31;
+
+$const: int64 SIGNAL_ENDS <- 1;
+$const: int64 SIGNAL_ENDS_WITH_IMAGE <- 2;
+$const: int64 SIGNAL_NOTHING <- 3;
+$const: int64 SIGNAL_STOPS <- 4;
+$const: int64 SIGNAL_CONTINUES <- 5;
+
+# the place of a signal in a set; empty for a number that is no signal
+$fn: signal_bit(int64 number) -> uint64 {
+    $if (number < 1 || number > 64) { $ret 0; }
+    $ret (1 as uint64) <&s (number - 1) as uint64;
+}
+$fn: signal_standard(int64 number) -> bool { $ret number >= 1 && number <= SIGNAL_LAST; }
+# the two that can be neither caught, ignored nor blocked
+$fn: signal_fixed(int64 number) -> bool { $ret number == SIGNAL_KILL || number == SIGNAL_STOP; }
+# what the default action of a standard signal is; 0 for a number that is none
+$fn: signal_default_effect(int64 number) -> int64 {
+    $if (!signal_standard(number)) { $ret 0; }
+    $match number {
+        SIGNAL_QUIT | SIGNAL_ILLEGAL_INSTRUCTION | SIGNAL_TRAP | SIGNAL_ABORT | SIGNAL_BUS | SIGNAL_ARITHMETIC | SIGNAL_MEMORY | SIGNAL_PROCESSOR_TIME | SIGNAL_FILE_SIZE | SIGNAL_BAD_CALL => { $ret SIGNAL_ENDS_WITH_IMAGE; }
+        SIGNAL_CHILD | SIGNAL_URGENT | SIGNAL_WINDOW => { $ret SIGNAL_NOTHING; }
+        SIGNAL_STOP | SIGNAL_TERMINAL_STOP | SIGNAL_TERMINAL_INPUT | SIGNAL_TERMINAL_OUTPUT => { $ret SIGNAL_STOPS; }
+        SIGNAL_CONTINUE => { $ret SIGNAL_CONTINUES; }
+        _ => { $ret SIGNAL_ENDS; }
+    }
+}
