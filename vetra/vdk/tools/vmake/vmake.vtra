@@ -6,6 +6,8 @@ $lang: 6;
 # $mk_verify: true runs `vetra check` in the build folder before any rule (--checker= names the vetra program; by default the one of the
 # installation, above the helper folder). -n only names the check, -q and --clean do not run it. The check is not confined by --sandbox.
 # With -j (or __mk_jobs__) above one, rules that declare $mk_parallel_safe: true run beside each other; every other rule runs alone.
+# $mk_pool limits how many rules of a pool run at once (console 1, link a quarter of the jobs, cpu the jobs, others by $mk_pool_def).
+# $mk_depfile names the dependency file that the commands write (graph.vtra); what it lists is an input of the rule from then on.
 # --sandbox=on refuses every socket to the rules (sandbox.vtra) and runs nothing where that cannot be arranged; files are not confined, so
 # strict is refused. Without the flag there is no sandbox.
 # Exit: 0, 1 a rule failed, a cycle, or -q found work, 2 usage, 3 no usable build file.
@@ -61,7 +63,7 @@ $fn: usage(why: str) -> int64 {
 }
 $fn: fail(fault: str) -> int64 {
     h_err("vmake: " + fault + "\n");
-    $if (fault.starts_with("ERR_MK_008: vetra check") || fault.starts_with("ERR_CLI_RULE") ||fault.starts_with("ERR_CLI_DEPENDS") || fault.starts_with("ERR_CLI_OUTPUT") || fault.starts_with("ERR_MK_018") || fault.starts_with("ERR_MK_021")) {
+    $if (fault.starts_with("ERR_MK_008: vetra check") || fault.starts_with("ERR_CLI_RULE") ||fault.starts_with("ERR_CLI_DEPENDS") || fault.starts_with("ERR_CLI_OUTPUT") || fault.starts_with("ERR_MK_018") || fault.starts_with("ERR_MK_021") || fault.starts_with("ERR_MK_025: the dependency file")) {
         $ret 1;
     }
     $ret 3;
@@ -265,6 +267,9 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: Build b <- mk_new();
     $if (fault.length == 0) {
         fault <- mk_load(c.file, &mut b, 0);
+    }
+    $if (fault.length == 0) {
+        fault <- mk_check_pools(&b);
     }
     $if (fault.length == 0) {
         fault <- overrides(&b, &c, &mut o);

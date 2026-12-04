@@ -39,6 +39,10 @@ $struct: Rule {
     $list[uint64] after_forms;
     # 1 : $mk_parallel_safe: true, the rule may run beside other such rules
     uint64 together;
+    # $mk_pool: the named limit of rules that run beside each other ("" none)
+    str pool;
+    # $mk_depfile: the dependency file the commands write ("" none)
+    str depfile;
 }
 
 $const: uint64 MK_FORMAT <- 1;
@@ -60,6 +64,9 @@ $struct: Build {
     str toolchain_id;
     # 1 : $mk_verify: true, vetra check passes before any rule runs
     uint64 verify;
+    # $mk_pool_def: the declared pools and their depths
+    $list[str] pools;
+    $list[uint64] depths;
 }
 
 $struct: Cursor {
@@ -82,7 +89,9 @@ $fn: mk_new() -> Build {
     $var: $list[str] cleanup <- [];
     $var: $list[str] files <- [];
     $var: $list[Setting] toolchain <- [];
-    $ret Build { phase: phase, vars: vars, environment: environment, allow: allow, phony: phony, rules: rules, cleanup: cleanup, files: files, started: 0, toolchain: toolchain, compiler: "", toolchain_id: "", verify: 0 };
+    $var: $list[str] pools <- [];
+    $var: $list[uint64] depths <- [];
+    $ret Build { phase: phase, vars: vars, environment: environment, allow: allow, phony: phony, rules: rules, cleanup: cleanup, files: files, started: 0, toolchain: toolchain, compiler: "", toolchain_id: "", verify: 0, pools: pools, depths: depths };
 }
 $fn: mk_has(list: &$list[str], text: str) -> bool {
     $var: uint64 i <- 0;
@@ -427,8 +436,13 @@ $fn: mk_rule_body(c: &mut Cursor, f: &mut VfFmt, r: &mut Rule) -> str {
             fault <- mk_commands(c, f, &mut r.before, &mut r.before_forms, true);
         } $elif (key == "$mk_post") {
             fault <- mk_commands(c, f, &mut r.after, &mut r.after_forms, true);
-        } $elif (key == "$mk_inputs_sha256" || key == "$mk_parallel_safe") {
-            # inputs are always compared by content, so either value of $mk_inputs_sha256 is accepted
+        } $elif (key == "$mk_pool") {
+            fault <- mk_plain_text(c, f, &mut r.pool);
+        } $elif (key == "$mk_depfile") {
+            fault <- mk_name_text(c, f, &mut r.depfile);
+        } $elif (key == "$mk_inputs_sha256" || key == "$mk_parallel_safe" || key == "$mk_restat") {
+            # inputs are always compared by content, so either value of $mk_inputs_sha256 is accepted; for the same reason a rule that
+            # writes the outputs it wrote before never rebuilds what depends on them, which is all that $mk_restat asks
             $var: Value v <- mk_text_value("", "");
             fault <- mk_value(c, f, &mut v);
             $if (fault.length == 0 && !(v.kind == "flag")) {
@@ -452,6 +466,10 @@ $fn: mk_rule_body(c: &mut Cursor, f: &mut VfFmt, r: &mut Rule) -> str {
     $if (fault.length == 0) {
         fault <- mk_paths(&mut r.outputs, r.name);
     }
+    # the driver removes the dependency file before the rule runs, so its name has to say what it is
+    $if (fault.length == 0 && r.depfile.length > 0 && !(r.depfile.ends_with(".d") || r.depfile.ends_with(".vdep"))) {
+        fault <- "ERR_MK_025: " + r.name + ": the name of $mk_depfile ends in .d or .vdep";
+    }
     $ret fault;
 }
 
@@ -465,7 +483,89 @@ $fn: mk_empty_rule(name: str, pattern: uint64, source: str) -> Rule {
     $var: $list[uint64] before_forms <- [];
     $var: $list[str] after <- [];
     $var: $list[uint64] after_forms <- [];
-    $ret Rule { name: name, pattern: pattern, source: source, depends: depends, order_only: order_only, outputs: outputs, commands: commands, formatted: formatted, before: before, before_forms: before_forms, after: after, after_forms: after_forms, together: 0 };
+    $ret Rule { name: name, pattern: pattern, source: source, depends: depends, order_only: order_only, outputs: outputs, commands: commands, formatted: formatted, before: before, before_forms: before_forms, after: after, after_forms: after_forms, together: 0, pool: "", depfile: "" };
+}
+
+# the pools that every build has: console (one rule), link (a quarter of the jobs) and cpu (the jobs)
+$fn: mk_pool_standard(name: str) -> bool {
+    $ret name == "console" || name == "link" || name == "cpu";
+}
+# how many rules of a pool may run beside each other with this number of jobs; 0 for a name that is no pool
+$fn: mk_pool_depth(b: &Build, name: str, jobs: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < b.pools.len()) {
+        $if (b.pools[i] == name) {
+            $ret b.depths[i];
+        }
+        i <- i + 1;
+    }
+    $if (name == "console") {
+        $ret 1;
+    }
+    $if (name == "link") {
+        $if (jobs // 4 < 1) {
+            $ret 1;
+        }
+        $ret jobs // 4;
+    }
+    $if (name == "cpu") {
+        $ret jobs;
+    }
+    $ret 0;
+}
+
+# a literal that is neither empty nor a form to be filled in
+$fn: mk_plain_text(c: &mut Cursor, f: &mut VfFmt, out: &mut str) -> str {
+    $var: Value v <- mk_text_value("", "");
+    $var: str fault <- mk_value(c, f, &mut v);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $if (!(v.kind == "text") || v.text.length == 0) {
+        $ret mk_where(c, f) + ": a plain name in quotes expected";
+    }
+    *out <- v.text;
+    $ret "";
+}
+
+# `"name" { $depth: N; }`
+$fn: mk_pool_block(c: &mut Cursor, f: &mut VfFmt, b: &mut Build) -> str {
+    $var: str name <- "";
+    $var: str fault <- mk_plain_text(c, f, &mut name);
+    $if (fault.length > 0) {
+        $ret "ERR_MK_004: " + fault;
+    }
+    $if (mk_has(&b.pools, name) || name == "console") {
+        $ret "ERR_MK_004: " + mk_where(c, f) + ": the pool " + name + " is declared already";
+    }
+    $var: Value v <- mk_text_value("", "");
+    $if (!(mk_take(c, f, "{") && mk_take(c, f, "$depth") && mk_take(c, f, ":"))) {
+        $ret "ERR_MK_004: " + mk_where(c, f) + ": a pool is { $depth: N; }";
+    }
+    fault <- mk_value(c, f, &mut v);
+    $if (fault.length > 0 || !(v.kind == "number") || h_parse_count(v.text) <= 0) {
+        $ret "ERR_MK_004: " + mk_where(c, f) + ": the depth of a pool is a positive count";
+    }
+    mk_take(c, f, ";");
+    $if (!mk_take(c, f, "}")) {
+        $ret "ERR_MK_004: " + mk_where(c, f) + ": a pool holds $depth only";
+    }
+    b.pools.push(name);
+    b.depths.push(h_parse_count(v.text) as uint64);
+    $ret "";
+}
+
+# every $mk_pool names a pool; asked after all files are read, so that a pool may be declared anywhere
+$fn: mk_check_pools(b: &Build) -> str {
+    $var: uint64 i <- 0;
+    $while (i < b.rules.len()) {
+        $var: Rule r <- b.rules[i];
+        $if (r.pool.length > 0 && mk_pool_depth(b, r.pool, 1) == 0) {
+            $ret "ERR_MK_004: " + r.name + ": no pool is declared with the name " + r.pool;
+        }
+        i <- i + 1;
+    }
+    $ret "";
 }
 
 $fn: mk_name_text(c: &mut Cursor, f: &mut VfFmt, out: &mut str) -> str {
@@ -601,6 +701,8 @@ $fn: mk_load(path: str, b: &mut Build, depth: uint64) -> str {
             } $elif (!(asked == "false")) {
                 fault <- mk_where(&c, &mut f) + ": $mk_verify: true; or false";
             }
+        } $elif (w == "$mk_pool_def") {
+            fault <- mk_pool_block(&mut c, &mut f, b);
         } $elif (w == "$mk_phony") {
             fault <- mk_text_list(&mut c, &mut f, &mut b.phony);
         } $elif (w == "$mk_allow_env") {

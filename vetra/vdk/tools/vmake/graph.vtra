@@ -643,6 +643,195 @@ $fn: gr_file_digest(path: str, out: &mut str) -> bool {
     $ret true;
 }
 
+# ---- discovered dependencies -------------------------------------------------------------------------------
+# A dependency file is read in the form compilers write: "target ...: dependency ...", a backslash at the end of a line joins the next one,
+# "\ " and "\#" stand for the character and "$$" for "$". Anything else is ERR_MK_025. What it lists is recorded in the journal after the
+# rule ran, with the contents it then had; a later change or loss of one of them makes the rule run again. A change made to a listed file
+# while the rule itself runs is not noticed. A listed file is a regular file and no link, of at most 64 MiB.
+$const: uint64 MK_MAX_DEPFILE <- 1048576;
+$const: uint64 MK_MAX_FOUND <- 10000;
+
+# the dependency file of a node, with the stem filled in; "" when its rule names none
+$fn: gr_depfile(b: &Build, n: &Node) -> str {
+    $if (n.rule < 0) {
+        $ret "";
+    }
+    $var: Rule r <- b.rules[n.rule as uint64];
+    $ret mk_substitute(r.depfile, n.stem);
+}
+
+# the words of one logical line are taken up: the targets end with the word that ends in ":", what follows is listed
+$fn: gr_depline(words: &$list[str], found: &mut $list[str]) -> bool {
+    $if (words.len() == 0) {
+        $ret true;
+    }
+    $var: uint64 i <- 0;
+    $while (i < words.len() && !words[i].ends_with(":")) {
+        i <- i + 1;
+    }
+    $if (i >= words.len() || (i == 0 && words[0].length == 1)) {
+        $ret false;
+    }
+    i <- i + 1;
+    $while (i < words.len()) {
+        found.push(words[i]);
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# the dependencies of the text, sorted and each once; "" or ERR_MK_025
+$fn: gr_depparse(path: str, bytes: &$list[uint8], found: &mut $list[str]) -> str {
+    $var: $list[str] all <- [];
+    $var: $list[str] words <- [];
+    $var: $list[uint8] word <- [];
+    $var: uint64 line <- 1;
+    $var: uint64 rules <- 0;
+    $var: uint64 i <- 0;
+    $while (i <= bytes.len()) {
+        $var: uint8 c <- 10;
+        $if (i < bytes.len()) {
+            c <- bytes[i];
+        }
+        $var: uint8 next <- 0;
+        $if (i + 1 < bytes.len()) {
+            next <- bytes[i + 1];
+        }
+        $var: bool joined <- c == 92 && (next == 10 || (next == 13 && i + 2 < bytes.len() && bytes[i + 2] == 10));
+        $if (c == 92 && (next == 32 || next == 35)) {
+            word.push(next);
+            i <- i + 2;
+            $continue;
+        }
+        $if (c == 36 && next == 36) {
+            word.push(c);
+            i <- i + 2;
+            $continue;
+        }
+        $if (c == 32 || c == 9 || c == 10 || c == 13 || joined) {
+            $if (word.len() > 0) {
+                words.push(h_str_range(&word, 0, word.len()));
+                word <- [];
+            }
+        } $elif (c < 32) {
+            $ret "ERR_MK_025: the dependency file " + path + ":" + str_from_u64(line) + " holds a control character";
+        } $else {
+            word.push(c);
+        }
+        $if (joined) {
+            line <- line + 1;
+            $if (next == 13) {
+                i <- i + 1;
+            }
+            i <- i + 2;
+            $continue;
+        }
+        $if (c == 10) {
+            $if (words.len() > 0) {
+                rules <- rules + 1;
+            }
+            $if (!gr_depline(&words, &mut all)) {
+                $ret "ERR_MK_025: the dependency file " + path + ":" + str_from_u64(line) + " is not 'target: dependency ...'";
+            }
+            $if (all.len() > MK_MAX_FOUND) {
+                $ret "ERR_MK_025: the dependency file " + path + " lists too much";
+            }
+            words <- [];
+            line <- line + 1;
+        }
+        i <- i + 1;
+    }
+    $if (rules == 0) {
+        $ret "ERR_MK_025: the dependency file " + path + " holds no rule";
+    }
+    h_sort(&mut all);
+    i <- 0;
+    $while (i < all.len()) {
+        $if (i == 0 || !(all[i] == all[i - 1])) {
+            found.push(all[i]);
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+# one digest over the listed files from position at of the list as they are now; "" when one of them cannot be read
+$fn: gr_found_digest(list: &$list[str], at: uint64, strict: bool) -> str {
+    $var: $list[uint8] text <- [];
+    $var: uint64 i <- at;
+    $while (i < list.len()) {
+        $var: str d <- "";
+        $if (!gr_file_digest(list[i], &mut d)) {
+            $if (strict) {
+                $ret "";
+            }
+            d <- "absent";
+        }
+        h_push_str(&mut text, str_from_u64(list[i].length) + ":" + list[i] + " " + d + "\n");
+        i <- i + 1;
+    }
+    $ret digest_sha256(&text);
+}
+
+# the fields that the record of a node with a dependency file holds beyond key and outputs: "\t<digest>\t<file>..."
+$fn: gr_discovered(b: &Build, n: &Node, fields: &mut str) -> str {
+    $var: str path <- gr_depfile(b, n);
+    $var: $list[uint8] bytes <- [];
+    $if (!gr_reached_directly(path) || h_read_file(path, MK_MAX_DEPFILE, &mut bytes) != H_READ_OK) {
+        $ret "ERR_MK_025: the dependency file " + path + " of " + n.name + " cannot be read (not written, no regular file or over 1 MiB)";
+    }
+    $var: $list[str] found <- [];
+    $var: str fault <- gr_depparse(path, &bytes, &mut found);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
+    $var: str digest <- gr_found_digest(&found, 0, true);
+    $if (digest.length == 0) {
+        $ret "ERR_MK_025: the dependency file " + path + " of " + n.name + " lists a file that cannot be read";
+    }
+    $var: str all <- "\t" + digest;
+    $var: uint64 i <- 0;
+    $while (i < found.len()) {
+        all <- all + "\t" + found[i];
+        i <- i + 1;
+    }
+    *fields <- all;
+    $ret "";
+}
+
+# why a node with a dependency file is stale against its record "key\toutputs\tdigest\tfile...", or ""
+$fn: gr_stale_found(old: str, key: str, now: str) -> str {
+    $var: $list[str] fields <- h_split(old, 9);
+    $if (fields.len() < 3 || !(fields[0] == key)) {
+        $ret "input-changed";
+    }
+    $if (!(gr_found_digest(&fields, 3, false) == fields[2])) {
+        $ret "discovered-input-changed";
+    }
+    $if (!(fields[1] == now)) {
+        $ret "output-changed";
+    }
+    $ret "";
+}
+
+# the dependency file of an earlier run is removed, so that the one read afterwards is the one this run wrote
+$fn: gr_clear_depfile(b: &Build, n: &Node, inputs: &$list[str]) -> str {
+    $var: str path <- gr_depfile(b, n);
+    $if (path.length == 0) {
+        $ret "";
+    }
+    $if (mk_has(inputs, path) || mk_has(&n.outputs, path) || !gr_reached_directly(path) || !h_mkdir_all(h_parent(path))) {
+        $ret "ERR_CLI_OUTPUT_PATH_INVALID: the dependency file " + path + " is an input or an output, or lies behind a link";
+    }
+    $if (h_stat(path).kind == H_FILE) {
+        h_unlink(path);
+    }
+    $if (h_stat(path).kind != H_MISSING) {
+        $ret "ERR_CLI_OUTPUT_PATH_INVALID: the dependency file " + path + " cannot be replaced";
+    }
+    $ret "";
+}
+
 # the digests of the outputs joined by commas, or "" when one is missing or no regular file
 $fn: gr_output_digests(outputs: &$list[str]) -> str {
     $var: str all <- "";
@@ -806,6 +995,9 @@ $fn: gr_key(b: &Build, o: &Options, n: &Node, lines: &$list[$list[str]], inputs:
     $if (b.toolchain_id.length > 0) {
         h_push_str(&mut text, "toolchain " + b.toolchain_id + "\n");
     }
+    $if (gr_depfile(b, n).length > 0) {
+        h_push_str(&mut text, "depfile " + gr_depfile(b, n) + "\n");
+    }
     $if (n.rule >= 0) {
         $var: Rule r <- b.rules[n.rule as uint64];
         gr_key_steps(&mut text, "before", &r.before, &r.before_forms);
@@ -965,6 +1157,10 @@ $fn: gr_execute(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> str {
     $var: $list[str] env <- [];
     gr_environment(b, o, &mut env);
     $var: Rule r <- b.rules[n.rule as uint64];
+    fault <- gr_clear_depfile(b, n, inputs);
+    $if (fault.length > 0) {
+        $ret fault;
+    }
     fault <- gr_steps(b, o, n, inputs, &r.before, &r.before_forms, "", &env);
     i <- 0;
     $while (fault.length == 0 && i < lines.len()) {
@@ -1075,6 +1271,8 @@ $fn: gr_prepare(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$li
             reason <- "forced";
         } $elif (now.length == 0) {
             reason <- "output-missing";
+        } $elif (gr_depfile(b, &n).length > 0) {
+            reason <- gr_stale_found(old, key, now);
         } $elif (!old.starts_with(key + "\t")) {
             reason <- "input-changed";
         } $elif (!(old == key + "\t" + now)) {
@@ -1104,7 +1302,7 @@ $fn: gr_prepare(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$li
         $ret "";
     }
     # a $mk_post that fails must not leave an earlier record that calls the outputs good
-    $if (n.phony == 0 && gr_hooked(b, &n) && !gr_record(b, n.name + "\tunfinished")) {
+    $if (n.phony == 0 && (gr_hooked(b, &n) || gr_depfile(b, &n).length > 0) && !gr_record(b, n.name + "\tunfinished")) {
         $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot record " + n.name;
     }
     plan.run <- 1;
@@ -1116,19 +1314,24 @@ $fn: gr_prepare(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$li
 # takes up the result of the execution of a node
 $fn: gr_finish(b: &Build, o: &Options, g: &mut Graph, at: uint64, key: str, fault: str, t: &mut Tally) -> str {
     $var: Node n <- g.nodes[at];
-    $if (fault.length > 0) {
+    $var: str why <- fault;
+    $var: str found <- "";
+    $if (why.length == 0 && n.phony == 0 && gr_depfile(b, &n).length > 0) {
+        why <- gr_discovered(b, &n, &mut found);
+    }
+    $if (why.length > 0) {
         g.nodes[at].failed <- 1;
         t.failed <- t.failed + 1;
         $if (o.keep == 1) {
-            h_err("vmake: " + fault + "\n");
+            h_err("vmake: " + why + "\n");
             $ret "";
         }
-        $ret fault;
+        $ret why;
     }
     t.ran <- t.ran + 1;
     $if (n.phony == 0) {
         $var: str made <- gr_output_digests(&n.outputs);
-        $if (made.length == 0 || !gr_record(b, n.name + "\t" + key + "\t" + made)) {
+        $if (made.length == 0 || !gr_record(b, n.name + "\t" + key + "\t" + made + found)) {
             $ret "ERR_CLI_OUTPUT_PATH_INVALID: cannot record " + n.name;
         }
     }
@@ -1202,6 +1405,24 @@ $fn: gr_start(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> int64 {
     $ret 0;
 }
 
+# whether as many rules of the pool of a rule are running as the pool allows
+$fn: gr_pool_full(b: &Build, o: &Options, g: &Graph, running: &$list[Worker], rule: uint64) -> bool {
+    $var: str pool <- b.rules[rule].pool;
+    $if (pool.length == 0) {
+        $ret false;
+    }
+    $var: uint64 used <- 0;
+    $var: uint64 i <- 0;
+    $while (i < running.len()) {
+        $var: int64 other <- g.nodes[running[i].node].rule;
+        $if (other >= 0 && b.rules[other as uint64].pool == pool) {
+            used <- used + 1;
+        }
+        i <- i + 1;
+    }
+    $ret used >= mk_pool_depth(b, pool, o.jobs);
+}
+
 # runs the graph with up to o.jobs workers. After a fault that stops the run no further node is started; the running ones are awaited.
 $fn: gr_run_workers(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str], t: &mut Tally) -> str {
     $var: $list[uint64] state <- [];
@@ -1238,6 +1459,10 @@ $fn: gr_run_workers(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str],
             # a rule that runs alone is not passed over while others finish: nothing further starts before it
             $if (alone == 1 && n.rule >= 0 && running.len() > 0) {
                 $break;
+            }
+            # a rule whose pool is full waits; rules of other pools pass it
+            $if (alone == 0 && gr_pool_full(b, o, g, &running, n.rule as uint64)) {
+                $continue;
             }
             $var: Plan plan <- gr_plan();
             stop <- gr_prepare(b, o, g, at, journal, t, &mut plan);
