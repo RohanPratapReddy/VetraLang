@@ -329,7 +329,7 @@ $impl: _SjvChSeg[K, V] {
         $var: $list[_SjvChSlot[K, V]] sl <- [];
         $var: uint64 i <- 0;
         $while (i < cap) {
-            sl.push(_SjvChSlot[K, V] { key: Option::None, val: Option::None, state: 0 });
+            sl.push(_SjvChSlot[K, V] { key: Option[K]::None, val: Option[V]::None, state: 0 });
             i <- i + 1;
         }
         $ret _SjvChSeg[K, V] { slots: sl, count_len: 0, tombs: 0 };
@@ -341,7 +341,7 @@ $impl: _SjvChSeg[K, V] {
         $var: $list[_SjvChSlot[K, V]] ns <- [];
         $var: uint64 i <- 0;
         $while (i < cap) {
-            ns.push(_SjvChSlot[K, V] { key: Option::None, val: Option::None, state: 0 });
+            ns.push(_SjvChSlot[K, V] { key: Option[K]::None, val: Option[V]::None, state: 0 });
             i <- i + 1;
         }
         $var: uint64 mask <- cap - 1;
@@ -381,7 +381,7 @@ $impl: _SjvChSeg[K, V] {
                     $cslf.tombs <- $cslf.tombs - 1;
                 }
                 $cslf.slots[dst] <- _SjvChSlot[K, V] {
-                    key: Option::Some(k), val: Option::Some(v), state: 1
+                    key: Option[K]::Some(k), val: Option[V]::Some(v), state: 1
                 };
                 $cslf.count_len <- $cslf.count_len + 1;
                 $ret Option[V]::None;
@@ -392,7 +392,7 @@ $impl: _SjvChSeg[K, V] {
                         $if (sk == k) {
                             $var: Option[V] old <- $cslf.slots[pos].val;
                             $if (!only_if_absent) {
-                                $cslf.slots[pos].val <- Option::Some(v);
+                                $cslf.slots[pos].val <- Option[V]::Some(v);
                             }
                             $ret old;
                         }
@@ -439,7 +439,7 @@ $impl: _SjvChSeg[K, V] {
                         $if (sk == k) {
                             $var: Option[V] old <- $cslf.slots[pos].val;
                             $cslf.slots[pos] <- _SjvChSlot[K, V] {
-                                key: Option::None, val: Option::None, state: 2
+                                key: Option[K]::None, val: Option[V]::None, state: 2
                             };
                             $cslf.count_len <- $cslf.count_len - 1;
                             $cslf.tombs <- $cslf.tombs + 1;
@@ -493,7 +493,7 @@ $impl: ChronicleOffHeapMap[K, V] {
         $ret $cslf.segments[si].get(k, &$cslf.hasher);
     }
 
-    $mtd: contains_key(k: K) -> bool { $ret $cslf.get(k) != Option::None; }
+    $mtd: contains_key(k: K) -> bool { $ret $cslf.get(k) != Option[V]::None; }
 
     $mtd: remove(k: K) -> Option[V] {
         $var: uint64 si <- $cslf._seg_idx(k);
@@ -1185,7 +1185,7 @@ $impl: TroveTIntObjectHashMap[V] {
         $var: $list[Option[V]] vs <- [];
         $var: $list[uint8] st <- [];
         $var: uint64 i <- 0;
-        $while (i < cap) { ks.push(0); vs.push(Option::None); st.push(0); i <- i + 1; }
+        $while (i < cap) { ks.push(0); vs.push(Option[V]::None); st.push(0); i <- i + 1; }
         $ret TroveTIntObjectHashMap[V] {
             keys: ks, vals: vs, states: st, size_len: 0, free_slots: cap
         };
@@ -1206,7 +1206,7 @@ $impl: TroveTIntObjectHashMap[V] {
         $var: $list[Option[V]] nv <- [];
         $var: $list[uint8] ns <- [];
         $var: uint64 i <- 0;
-        $while (i < cap) { nk.push(0); nv.push(Option::None); ns.push(0); i <- i + 1; }
+        $while (i < cap) { nk.push(0); nv.push(Option[V]::None); ns.push(0); i <- i + 1; }
         $cslf.keys <- nk;
         $cslf.vals <- nv;
         $cslf.states <- ns;
@@ -1258,14 +1258,14 @@ $impl: TroveTIntObjectHashMap[V] {
                 $if (first_rem != DSA_NIL_U64) { dst <- first_rem; }
                 $else { $cslf.free_slots <- $cslf.free_slots - 1; }
                 $cslf.keys[dst] <- k;
-                $cslf.vals[dst] <- Option::Some(v);
+                $cslf.vals[dst] <- Option[V]::Some(v);
                 $cslf.states[dst] <- 1;
                 $cslf.size_len <- $cslf.size_len + 1;
                 $ret Option[V]::None;
             }
             $if (st == 1 && $cslf.keys[idx] == k) {
                 $var: Option[V] old <- $cslf.vals[idx];
-                $cslf.vals[idx] <- Option::Some(v);
+                $cslf.vals[idx] <- Option[V]::Some(v);
                 $ret old;
             }
             $if (st == 2 && first_rem == DSA_NIL_U64) { first_rem <- idx; }
@@ -1293,7 +1293,7 @@ $impl: TroveTIntObjectHashMap[V] {
         $var: uint64 idx <- $cslf._find_index(k);
         $if (idx == DSA_NIL_U64) { $ret Option[V]::None; }
         $var: Option[V] old <- $cslf.vals[idx];
-        $cslf.vals[idx] <- Option::None;
+        $cslf.vals[idx] <- Option[V]::None;
         $cslf.states[idx] <- 2;
         $cslf.size_len <- $cslf.size_len - 1;
         $ret old;
@@ -1912,7 +1912,7 @@ $impl: NettyIntObjectHashMap[V] {
         $var: $list[Option[V]] vs <- [];
         $var: $list[bool] us <- [];
         $var: uint64 i <- 0;
-        $while (i < cap) { ks.push(0); vs.push(Option::None); us.push(false); i <- i + 1; }
+        $while (i < cap) { ks.push(0); vs.push(Option[V]::None); us.push(false); i <- i + 1; }
         $ret NettyIntObjectHashMap[V] { keys: ks, vals: vs, used: us, size_len: 0 };
     }
 
@@ -1929,7 +1929,7 @@ $impl: NettyIntObjectHashMap[V] {
         $var: $list[Option[V]] nv <- [];
         $var: $list[bool] nu <- [];
         $var: uint64 i <- 0;
-        $while (i < ncap) { nk.push(0); nv.push(Option::None); nu.push(false); i <- i + 1; }
+        $while (i < ncap) { nk.push(0); nv.push(Option[V]::None); nu.push(false); i <- i + 1; }
         $var: uint64 mask <- ncap - 1;
         i <- 0;
         $while (i < ok.len()) {
@@ -1952,13 +1952,13 @@ $impl: NettyIntObjectHashMap[V] {
         $while ($cslf.used[p]) {
             $if ($cslf.keys[p] == k) {
                 $var: Option[V] old <- $cslf.vals[p];
-                $cslf.vals[p] <- Option::Some(v);
+                $cslf.vals[p] <- Option[V]::Some(v);
                 $ret old;
             }
             p <- (p + 1) & mask;
         }
         $cslf.keys[p] <- k;
-        $cslf.vals[p] <- Option::Some(v);
+        $cslf.vals[p] <- Option[V]::Some(v);
         $cslf.used[p] <- true;
         $cslf.size_len <- $cslf.size_len + 1;
         $ret Option[V]::None;
@@ -1974,7 +1974,7 @@ $impl: NettyIntObjectHashMap[V] {
         $ret Option[V]::None;
     }
 
-    $mtd: contains_key(k: int32) -> bool { $ret $cslf.get(k) != Option::None; }
+    $mtd: contains_key(k: int32) -> bool { $ret $cslf.get(k) != Option[V]::None; }
 
     $mtd: remove(k: int32) -> Option[V] {
         $var: uint64 cap <- $cslf.keys.len();
@@ -1997,7 +1997,7 @@ $impl: NettyIntObjectHashMap[V] {
                     nxt <- (nxt + 1) & mask;
                 }
                 $cslf.used[cur] <- false;
-                $cslf.vals[cur] <- Option::None;
+                $cslf.vals[cur] <- Option[V]::None;
                 $cslf.size_len <- $cslf.size_len - 1;
                 $ret old;
             }
@@ -2035,7 +2035,7 @@ $impl: NettyLongObjectHashMap[V] {
         $var: $list[Option[V]] vs <- [];
         $var: $list[bool] us <- [];
         $var: uint64 i <- 0;
-        $while (i < cap) { ks.push(0); vs.push(Option::None); us.push(false); i <- i + 1; }
+        $while (i < cap) { ks.push(0); vs.push(Option[V]::None); us.push(false); i <- i + 1; }
         $ret NettyLongObjectHashMap[V] { keys: ks, vals: vs, used: us, size_len: 0 };
     }
 
@@ -2053,7 +2053,7 @@ $impl: NettyLongObjectHashMap[V] {
         $var: $list[Option[V]] nv <- [];
         $var: $list[bool] nu <- [];
         $var: uint64 i <- 0;
-        $while (i < ncap) { nk.push(0); nv.push(Option::None); nu.push(false); i <- i + 1; }
+        $while (i < ncap) { nk.push(0); nv.push(Option[V]::None); nu.push(false); i <- i + 1; }
         $var: uint64 mask <- ncap - 1;
         i <- 0;
         $while (i < ok.len()) {
@@ -2076,13 +2076,13 @@ $impl: NettyLongObjectHashMap[V] {
         $while ($cslf.used[p]) {
             $if ($cslf.keys[p] == k) {
                 $var: Option[V] old <- $cslf.vals[p];
-                $cslf.vals[p] <- Option::Some(v);
+                $cslf.vals[p] <- Option[V]::Some(v);
                 $ret old;
             }
             p <- (p + 1) & mask;
         }
         $cslf.keys[p] <- k;
-        $cslf.vals[p] <- Option::Some(v);
+        $cslf.vals[p] <- Option[V]::Some(v);
         $cslf.used[p] <- true;
         $cslf.size_len <- $cslf.size_len + 1;
         $ret Option[V]::None;
@@ -2098,7 +2098,7 @@ $impl: NettyLongObjectHashMap[V] {
         $ret Option[V]::None;
     }
 
-    $mtd: contains_key(k: int64) -> bool { $ret $cslf.get(k) != Option::None; }
+    $mtd: contains_key(k: int64) -> bool { $ret $cslf.get(k) != Option[V]::None; }
 
     $mtd: remove(k: int64) -> Option[V] {
         $var: uint64 cap <- $cslf.keys.len();
@@ -2121,7 +2121,7 @@ $impl: NettyLongObjectHashMap[V] {
                     nxt <- (nxt + 1) & mask;
                 }
                 $cslf.used[cur] <- false;
-                $cslf.vals[cur] <- Option::None;
+                $cslf.vals[cur] <- Option[V]::None;
                 $cslf.size_len <- $cslf.size_len - 1;
                 $ret old;
             }
@@ -2676,7 +2676,7 @@ $struct: LucenePriorityQueue[T] {
 
 $impl: LucenePriorityQueue[T] {
     $fn: new(max_size: uint64) -> LucenePriorityQueue[T] {
-        $ret LucenePriorityQueue[T] { heap: [Option::None], sz: 0, max_sz: max_size };
+        $ret LucenePriorityQueue[T] { heap: [Option[T]::None], sz: 0, max_sz: max_size };
     }
 
     $mtd: size() -> uint64 { $ret $cslf.sz; }
@@ -2763,8 +2763,8 @@ $impl: LucenePriorityQueue[T] {
     $mtd: add(v: T) -> bool {
         $if ($cslf.sz >= $cslf.max_sz) { $ret false; }
         $cslf.sz <- $cslf.sz + 1;
-        $if ($cslf.heap.len() <= $cslf.sz) { $cslf.heap.push(Option::Some(v)); }
-        $else { $cslf.heap[$cslf.sz] <- Option::Some(v); }
+        $if ($cslf.heap.len() <= $cslf.sz) { $cslf.heap.push(Option[T]::Some(v)); }
+        $else { $cslf.heap[$cslf.sz] <- Option[T]::Some(v); }
         $cslf._up_heap($cslf.sz);
         $ret true;
     }
@@ -2778,7 +2778,7 @@ $impl: LucenePriorityQueue[T] {
         $match: $cslf.heap[1] {
             Option::Some(top_v) => {
                 $if (top_v < v) {
-                    $cslf.heap[1] <- Option::Some(v);
+                    $cslf.heap[1] <- Option[T]::Some(v);
                     $cslf._down_heap(1);
                     $ret Option[T]::Some(top_v);
                 }
@@ -2797,7 +2797,7 @@ $impl: LucenePriorityQueue[T] {
         $if ($cslf.sz == 0) { $ret Option[T]::None; }
         $var: Option[T] res <- $cslf.heap[1];
         $cslf.heap[1] <- $cslf.heap[$cslf.sz];
-        $cslf.heap[$cslf.sz] <- Option::None;
+        $cslf.heap[$cslf.sz] <- Option[T]::None;
         $cslf.sz <- $cslf.sz - 1;
         $if ($cslf.sz > 0) { $cslf._down_heap(1); }
         $ret res;
@@ -2806,7 +2806,7 @@ $impl: LucenePriorityQueue[T] {
     $mtd: update_top(new_top: T) -> Option[T] {
         $if ($cslf.sz == 0) { $ret Option[T]::None; }
         $var: Option[T] old <- $cslf.heap[1];
-        $cslf.heap[1] <- Option::Some(new_top);
+        $cslf.heap[1] <- Option[T]::Some(new_top);
         $cslf._down_heap(1);
         $ret old;
     }
@@ -3265,7 +3265,7 @@ $impl: CassandraBloomFilter {
         $var: uint64 h2 <- _sjv_hash_bytes(key, 0x13198A2E03707344) | 1;
         $var: uint32 i <- 0;
         $while (i < $cslf.hash_k) {
-            $var: uint64 bit <- (h1 + (i as uint64) * h2) % $cslf.m_bits;
+            $var: uint64 bit <- (h1 +% (i as uint64) *% h2) % $cslf.m_bits;
             $cslf.words[bit >&s 6] <- $cslf.words[bit >&s 6] | ((1 as uint64) <&s (bit & 63));
             i <- i + 1;
         }
@@ -3276,7 +3276,7 @@ $impl: CassandraBloomFilter {
         $var: uint64 h2 <- _sjv_hash_bytes(key, 0x13198A2E03707344) | 1;
         $var: uint32 i <- 0;
         $while (i < $cslf.hash_k) {
-            $var: uint64 bit <- (h1 + (i as uint64) * h2) % $cslf.m_bits;
+            $var: uint64 bit <- (h1 +% (i as uint64) *% h2) % $cslf.m_bits;
             $if ((($cslf.words[bit >&s 6] >&s (bit & 63)) & 1) == 0) { $ret false; }
             i <- i + 1;
         }
@@ -3465,11 +3465,11 @@ $impl: _SjvEhTier[K, V] {
             $cslf._push_front(ex);
             $ret Option[_SjvEhNode[K, V]]::None;
         }
-        $var: Option[_SjvEhNode[K, V]] evicted <- Option::None;
+        $var: Option[_SjvEhNode[K, V]] evicted <- Option[_SjvEhNode[K, V]]::None;
         $if ($cslf.cap_limit > 0 && $cslf.count_len >= $cslf.cap_limit && $cslf.tail != DSA_NIL_U64) {
             $var: uint64 vic <- $cslf.tail;
             $cslf._unlink(vic);
-            evicted <- Option::Some($cslf.nodes[vic]);
+            evicted <- Option[_SjvEhNode[K, V]]::Some($cslf.nodes[vic]);
             $cslf.nodes[vic].alive <- false;
             $cslf.nodes[vic].next <- $cslf.free_head;
             $cslf.free_head <- vic;
@@ -3562,8 +3562,8 @@ $impl: EhcacheTieredStore[K, V] {
     }
 
     $mtd: remove(k: K) -> bool {
-        $var: bool r1 <- $cslf.onheap.take(k) != Option::None;
-        $var: bool r2 <- $cslf.offheap.take(k) != Option::None;
+        $var: bool r1 <- $cslf.onheap.take(k) != Option[V]::None;
+        $var: bool r2 <- $cslf.offheap.take(k) != Option[V]::None;
         $ret r1 || r2;
     }
 

@@ -10,7 +10,7 @@ $lang: 6;
 $import: ../core;
 
 # ============================================================================
-# SECTION 1: STACK MODES & FULL STACK[T, Mode] CONTAINER
+# SECTION 1: STACK MODES & FULL STACK[T] CONTAINER
 # ============================================================================
 
 $enum: StackMode : uint8 {
@@ -20,7 +20,8 @@ $enum: StackMode : uint8 {
     ArenaMark = 3
 }
 
-$struct: Stack[T, Mode] {
+# the mode is chosen when the stack is made
+$struct: Stack[T] {
     $list[Option[T]] buf;
     uint64           top_idx;
     uint64           cap_len;
@@ -30,46 +31,41 @@ $struct: Stack[T, Mode] {
     bool             closed;
 }
 
-$impl: Stack[T, Mode] {
-    $fn: new() -> Stack[T, Mode] {
-        $ret Stack[T, Mode] {
+$impl: Stack[T] {
+    $fn: new() -> Stack[T] {
+        $ret Stack[T]::new_mode(StackMode::Local);
+    }
+
+    $fn: new_mode(mode: StackMode) -> Stack[T] {
+        $ret Stack[T] {
             buf: [],
             top_idx: 0,
             cap_len: 0,
             aba_epoch: 0,
-            mode: Mode,
+            mode: mode,
             tier: VmemTier::Tier2Dram,
             closed: false
         };
     }
 
-    $fn: with_capacity(cap: uint64) -> Result[Stack[T, Mode], CollectionError] {
-        $if (cap > 0x3FFFFFFFFFFFFFFF) {
-            $ret Result[Stack[T, Mode], CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW);
-        }
-        $var: $list[Option[T]] slab <- [];
-        $var: uint64 i <- 0;
-        $while (i < cap) {
-            slab.push(Option[T]::None);
-            i <- i + 1;
-        }
-        $ret Result[Stack[T, Mode], CollectionError]::Ok(Stack[T, Mode] {
-            buf: slab,
-            top_idx: 0,
-            cap_len: cap,
-            aba_epoch: 0,
-            mode: Mode,
-            tier: VmemTier::Tier2Dram,
-            closed: false
-        });
+    $fn: with_capacity(cap: uint64) -> Result[Stack[T], CollectionError] {
+        $ret Stack[T]::with_tier_mode(cap, VmemTier::Tier2Dram, StackMode::Local);
     }
 
-    $fn: with_tier(cap: uint64, tier: VmemTier) -> Result[Stack[T, Mode], CollectionError] {
-        $if (Mode == StackMode::Mpmc && (tier == VmemTier::Tier4Zram || tier == VmemTier::Tier5Storage)) {
-            $ret Result[Stack[T, Mode], CollectionError]::Err(CollectionError::ERR_COLL_TIER_PIN);
+    $fn: with_capacity_mode(cap: uint64, mode: StackMode) -> Result[Stack[T], CollectionError] {
+        $ret Stack[T]::with_tier_mode(cap, VmemTier::Tier2Dram, mode);
+    }
+
+    $fn: with_tier(cap: uint64, tier: VmemTier) -> Result[Stack[T], CollectionError] {
+        $ret Stack[T]::with_tier_mode(cap, tier, StackMode::Local);
+    }
+
+    $fn: with_tier_mode(cap: uint64, tier: VmemTier, mode: StackMode) -> Result[Stack[T], CollectionError] {
+        $if (mode == StackMode::Mpmc && (tier == VmemTier::Tier4Zram || tier == VmemTier::Tier5Storage)) {
+            $ret Result[Stack[T], CollectionError]::Err(CollectionError::ERR_COLL_TIER_PIN);
         }
         $if (cap > 0x3FFFFFFFFFFFFFFF) {
-            $ret Result[Stack[T, Mode], CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW);
+            $ret Result[Stack[T], CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW);
         }
         $var: $list[Option[T]] slab <- [];
         $var: uint64 i <- 0;
@@ -77,21 +73,21 @@ $impl: Stack[T, Mode] {
             slab.push(Option[T]::None);
             i <- i + 1;
         }
-        $ret Result[Stack[T, Mode], CollectionError]::Ok(Stack[T, Mode] {
+        $ret Result[Stack[T], CollectionError]::Ok(Stack[T] {
             buf: slab,
             top_idx: 0,
             cap_len: cap,
             aba_epoch: 0,
-            mode: Mode,
+            mode: mode,
             tier: tier,
             closed: false
         });
     }
 
-    $fn: from_list(xs: $list[T]) -> Result[Stack[T, Mode], CollectionError] {
+    $fn: from_list(xs: $list[T]) -> Result[Stack[T], CollectionError] {
         $var: uint64 n <- xs.len();
         $if (n > 0x3FFFFFFFFFFFFFFF) {
-            $ret Result[Stack[T, Mode], CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW);
+            $ret Result[Stack[T], CollectionError]::Err(CollectionError::ERR_COLL_CAPACITY_OVERFLOW);
         }
         $var: $list[Option[T]] slab <- [];
         $var: uint64 i <- 0;
@@ -99,12 +95,12 @@ $impl: Stack[T, Mode] {
             slab.push(Option[T]::Some(xs[i]));
             i <- i + 1;
         }
-        $ret Result[Stack[T, Mode], CollectionError]::Ok(Stack[T, Mode] {
+        $ret Result[Stack[T], CollectionError]::Ok(Stack[T] {
             buf: slab,
             top_idx: n,
             cap_len: n,
             aba_epoch: 0,
-            mode: Mode,
+            mode: StackMode::Local,
             tier: VmemTier::Tier2Dram,
             closed: false
         });
@@ -704,7 +700,7 @@ $fn: _sq_is_even_i64(x: int64) -> bool {
 
 $fn: adaptor_stack_queue_smoke_test() -> bool {
     # 1. Stack Local + register ops + mark/rollback + monotonic + batch
-    $var: Stack[int64, StackMode::Local] st <- Stack[int64, StackMode::Local]::new();
+    $var: Stack[int64] st <- Stack[int64]::new();
     st.push(1);
     st.push(2);
     st.push(3);
@@ -730,8 +726,8 @@ $fn: adaptor_stack_queue_smoke_test() -> bool {
 
     # 2. Fixed mode full check & close
     $var: bool fixed_ok <- false;
-    $match: Stack[int64, StackMode::Fixed]::with_capacity(2) {
-        Result[Stack[int64, StackMode::Fixed], CollectionError]::Ok(fs) => {
+    $match: Stack[int64]::with_capacity_mode(2, StackMode::Fixed) {
+        Result[Stack[int64], CollectionError]::Ok(fs) => {
             fs.try_push(7);
             fs.try_push(8);
             $match: fs.push(9) {
@@ -748,7 +744,7 @@ $fn: adaptor_stack_queue_smoke_test() -> bool {
                 Result[int64, CollectionError]::Ok(_) => { fixed_ok <- false; }
             }
         },
-        Result[Stack[int64, StackMode::Fixed], CollectionError]::Err(_) => {}
+        Result[Stack[int64], CollectionError]::Err(_) => {}
     }
 
     # 3. Queue grow + wraparound

@@ -183,7 +183,7 @@ $impl: _ScpDenseCore[K, V] {
         $var: $list[_ScpDenseSlot[K, V]] sl <- [];
         $var: uint64 i <- 0;
         $while (i < cap) {
-            sl.push(_ScpDenseSlot[K, V] { key: Option::None, val: Option::None, state: 0 });
+            sl.push(_ScpDenseSlot[K, V] { key: Option[K]::None, val: Option[V]::None, state: 0 });
             i <- i + 1;
         }
         $ret _ScpDenseCore[K, V] {
@@ -201,7 +201,7 @@ $impl: _ScpDenseCore[K, V] {
         $var: $list[_ScpDenseSlot[K, V]] ns <- [];
         $var: uint64 i <- 0;
         $while (i < cap) {
-            ns.push(_ScpDenseSlot[K, V] { key: Option::None, val: Option::None, state: 0 });
+            ns.push(_ScpDenseSlot[K, V] { key: Option[K]::None, val: Option[V]::None, state: 0 });
             i <- i + 1;
         }
         $var: uint64 mask <- cap - 1;
@@ -252,7 +252,7 @@ $impl: _ScpDenseCore[K, V] {
                     $cslf.num_tombstones <- $cslf.num_tombstones - 1;
                 }
                 $cslf.slots[target] <- _ScpDenseSlot[K, V] {
-                    key: Option::Some(k), val: Option::Some(v), state: 1
+                    key: Option[K]::Some(k), val: Option[V]::Some(v), state: 1
                 };
                 $cslf.num_entries <- $cslf.num_entries + 1;
                 $ret Option[V]::None;
@@ -262,7 +262,7 @@ $impl: _ScpDenseCore[K, V] {
                     Option::Some(sk) => {
                         $if (sk == k) {
                             $var: Option[V] old <- $cslf.slots[pos].val;
-                            $cslf.slots[pos].val <- Option::Some(v);
+                            $cslf.slots[pos].val <- Option[V]::Some(v);
                             $ret old;
                         }
                     },
@@ -318,7 +318,7 @@ $impl: _ScpDenseCore[K, V] {
                         $if (sk == k) {
                             $var: Option[V] old <- $cslf.slots[pos].val;
                             $cslf.slots[pos] <- _ScpDenseSlot[K, V] {
-                                key: Option::None, val: Option::None, state: 2
+                                key: Option[K]::None, val: Option[V]::None, state: 2
                             };
                             $cslf.num_entries <- $cslf.num_entries - 1;
                             $cslf.num_tombstones <- $cslf.num_tombstones + 1;
@@ -337,7 +337,7 @@ $impl: _ScpDenseCore[K, V] {
     $mtd: clear() -> void {
         $var: uint64 i <- 0;
         $while (i < $cslf.slots.len()) {
-            $cslf.slots[i] <- _ScpDenseSlot[K, V] { key: Option::None, val: Option::None, state: 0 };
+            $cslf.slots[i] <- _ScpDenseSlot[K, V] { key: Option[K]::None, val: Option[V]::None, state: 0 };
             i <- i + 1;
         }
         $cslf.num_entries <- 0;
@@ -832,7 +832,7 @@ $impl: LlvmStringMap[V] {
         $var: $list[_ScpStrEntry[V]] b <- [];
         $var: uint64 i <- 0;
         $while (i < cap) {
-            b.push(_ScpStrEntry[V] { key: "", val: Option::None, hv: 0, state: 0 });
+            b.push(_ScpStrEntry[V] { key: "", val: Option[V]::None, hv: 0, state: 0 });
             i <- i + 1;
         }
         $ret LlvmStringMap[V] {
@@ -847,7 +847,7 @@ $impl: LlvmStringMap[V] {
         $var: $list[_ScpStrEntry[V]] nb <- [];
         $var: uint64 i <- 0;
         $while (i < cap) {
-            nb.push(_ScpStrEntry[V] { key: "", val: Option::None, hv: 0, state: 0 });
+            nb.push(_ScpStrEntry[V] { key: "", val: Option[V]::None, hv: 0, state: 0 });
             i <- i + 1;
         }
         $var: uint64 mask <- cap - 1;
@@ -889,14 +889,14 @@ $impl: LlvmStringMap[V] {
                     $cslf.num_tombs <- $cslf.num_tombs - 1;
                 }
                 $cslf.buckets[dst] <- _ScpStrEntry[V] {
-                    key: k, val: Option::Some(v), hv: hv, state: 1
+                    key: k, val: Option[V]::Some(v), hv: hv, state: 1
                 };
                 $cslf.num_items <- $cslf.num_items + 1;
                 $ret Option[V]::None;
             }
             $if (st == 1 && $cslf.buckets[pos].hv == hv && $cslf.buckets[pos].key == k) {
                 $var: Option[V] old <- $cslf.buckets[pos].val;
-                $cslf.buckets[pos].val <- Option::Some(v);
+                $cslf.buckets[pos].val <- Option[V]::Some(v);
                 $ret old;
             }
             $if (st == 2 && tomb == DSA_NIL_U64) { tomb <- pos; }
@@ -945,7 +945,7 @@ $impl: LlvmStringMap[V] {
             $var: uint8 st <- $cslf.buckets[pos].state;
             $if (st == 0) { $ret false; }
             $if (st == 1 && $cslf.buckets[pos].hv == hv && $cslf.buckets[pos].key == k) {
-                $cslf.buckets[pos] <- _ScpStrEntry[V] { key: "", val: Option::None, hv: 0, state: 2 };
+                $cslf.buckets[pos] <- _ScpStrEntry[V] { key: "", val: Option[V]::None, hv: 0, state: 2 };
                 $cslf.num_items <- $cslf.num_items - 1;
                 $cslf.num_tombs <- $cslf.num_tombs + 1;
                 $ret true;
@@ -2177,15 +2177,15 @@ $impl: LlvmPriorityWorklist[T] {
         $match: $cslf.pos_map.get(v) {
             Option::Some(old_pos) => {
                 $if (old_pos + 1 == $cslf.vec.len()) { $ret false; }
-                $cslf.vec[old_pos] <- Option::None;
+                $cslf.vec[old_pos] <- Option[T]::None;
                 $var: uint64 np <- $cslf.vec.len();
-                $cslf.vec.push(Option::Some(v));
+                $cslf.vec.push(Option[T]::Some(v));
                 $cslf.pos_map.put(v, np);
                 $ret false;
             },
             Option::None => {
                 $var: uint64 np <- $cslf.vec.len();
-                $cslf.vec.push(Option::Some(v));
+                $cslf.vec.push(Option[T]::Some(v));
                 $cslf.pos_map.put(v, np);
                 $cslf.active_len <- $cslf.active_len + 1;
                 $ret true;
@@ -2212,7 +2212,7 @@ $impl: LlvmPriorityWorklist[T] {
     $mtd: erase(v: T) -> bool {
         $match: $cslf.pos_map.erase(v) {
             Option::Some(pos) => {
-                $cslf.vec[pos] <- Option::None;
+                $cslf.vec[pos] <- Option[T]::None;
                 $cslf.active_len <- $cslf.active_len - 1;
                 $ret true;
             },
@@ -2348,7 +2348,7 @@ $impl: LinuxKfifo[T] {
         $if (cap < 2) { cap <- 2; }
         $var: $list[Option[T]] b <- [];
         $var: uint64 i <- 0;
-        $while (i < cap) { b.push(Option::None); i <- i + 1; }
+        $while (i < cap) { b.push(Option[T]::None); i <- i + 1; }
         $ret LinuxKfifo[T] { buf: b, mask: cap - 1, in_idx: 0, out_idx: 0 };
     }
 
@@ -2360,7 +2360,7 @@ $impl: LinuxKfifo[T] {
 
     $mtd: put(val: T) -> bool {
         $if ($cslf.is_full()) { $ret false; }
-        $cslf.buf[$cslf.in_idx & $cslf.mask] <- Option::Some(val);
+        $cslf.buf[$cslf.in_idx & $cslf.mask] <- Option[T]::Some(val);
         $cslf.in_idx <- $cslf.in_idx + 1;
         $ret true;
     }
@@ -2369,7 +2369,7 @@ $impl: LinuxKfifo[T] {
         $if ($cslf.is_empty()) { $ret Option[T]::None; }
         $var: uint64 slot <- $cslf.out_idx & $cslf.mask;
         $var: Option[T] out <- $cslf.buf[slot];
-        $cslf.buf[slot] <- Option::None;
+        $cslf.buf[slot] <- Option[T]::None;
         $cslf.out_idx <- $cslf.out_idx + 1;
         $ret out;
     }
@@ -2383,7 +2383,7 @@ $impl: LinuxKfifo[T] {
         $var: uint64 n <- _scp_min_u64(items.len(), $cslf.avail());
         $var: uint64 i <- 0;
         $while (i < n) {
-            $cslf.buf[($cslf.in_idx + i) & $cslf.mask] <- Option::Some(items[i]);
+            $cslf.buf[($cslf.in_idx + i) & $cslf.mask] <- Option[T]::Some(items[i]);
             i <- i + 1;
         }
         $cslf.in_idx <- $cslf.in_idx + n;
@@ -2744,7 +2744,7 @@ $impl: LinuxXArray[V] {
         $var: uint64 i <- 0;
         $while (i < 64) {
             ch.push(DSA_NIL_U64);
-            vs.push(Option::None);
+            vs.push(Option[V]::None);
             i <- i + 1;
         }
         $var: uint64 ni <- $cslf.pool.len();
@@ -2813,7 +2813,7 @@ $impl: LinuxXArray[V] {
             Option::Some(_) => {},
             Option::None => { $cslf.count_len <- $cslf.count_len + 1; }
         }
-        $cslf.pool[leaf].values[off] <- Option::Some(v);
+        $cslf.pool[leaf].values[off] <- Option[V]::Some(v);
         $ret old;
     }
 
@@ -2830,7 +2830,7 @@ $impl: LinuxXArray[V] {
         $var: Option[V] old <- $cslf.pool[leaf].values[off];
         $match: old {
             Option::Some(_) => {
-                $cslf.pool[leaf].values[off] <- Option::None;
+                $cslf.pool[leaf].values[off] <- Option[V]::None;
                 $cslf.xa_clear_mark(idx, 0);
                 $cslf.xa_clear_mark(idx, 1);
                 $cslf.xa_clear_mark(idx, 2);
@@ -2910,7 +2910,7 @@ $impl: LinuxXArray[V] {
 
     $mtd: xa_alloc(v: V) -> uint64 {
         $var: uint64 id <- $cslf.next_alloc_id;
-        $while ($cslf.xa_load(id) != Option::None) {
+        $while ($cslf.xa_load(id) != Option[V]::None) {
             id <- id + 1;
         }
         $cslf.xa_store(id, v);
@@ -3224,12 +3224,12 @@ $impl: LinuxMapleTree[V] {
     $mtd: mtree_erase(idx: uint64) -> Option[V] {
         $var: $list[_ScpMapleRange[V]] flat <- $cslf._flatten_all();
         $var: $list[_ScpMapleRange[V]] out <- [];
-        $var: Option[V] found <- Option::None;
+        $var: Option[V] found <- Option[V]::None;
         $var: uint64 i <- 0;
         $while (i < flat.len()) {
             $var: _ScpMapleRange[V] r <- flat[i];
             $if (idx >= r.start && idx <= r.last) {
-                found <- Option::Some(r.val);
+                found <- Option[V]::Some(r.val);
             } $else {
                 out.push(r);
             }
@@ -5130,11 +5130,11 @@ $impl: ClickHouseHashMapTable[K, V] {
         $var: $list[_ScpChSlot[K, V]] sl <- [];
         $var: uint64 i <- 0;
         $while (i < cap) {
-            sl.push(_ScpChSlot[K, V] { key: Option::None, val: Option::None, occupied: false });
+            sl.push(_ScpChSlot[K, V] { key: Option[K]::None, val: Option[V]::None, occupied: false });
             i <- i + 1;
         }
         $ret ClickHouseHashMapTable[K, V] {
-            slots: sl, has_zero: false, zero_val: Option::None, count_len: 0,
+            slots: sl, has_zero: false, zero_val: Option[V]::None, count_len: 0,
             hasher: SplitMix64Hasher::new(0x94D049BB133111EB)
         };
     }
@@ -5145,7 +5145,7 @@ $impl: ClickHouseHashMapTable[K, V] {
         $var: $list[_ScpChSlot[K, V]] ns <- [];
         $var: uint64 i <- 0;
         $while (i < cap) {
-            ns.push(_ScpChSlot[K, V] { key: Option::None, val: Option::None, occupied: false });
+            ns.push(_ScpChSlot[K, V] { key: Option[K]::None, val: Option[V]::None, occupied: false });
             i <- i + 1;
         }
         $var: uint64 mask <- cap - 1;
@@ -5173,7 +5173,7 @@ $impl: ClickHouseHashMapTable[K, V] {
                 $cslf.has_zero <- true;
                 $cslf.count_len <- $cslf.count_len + 1;
             }
-            $cslf.zero_val <- Option::Some(v);
+            $cslf.zero_val <- Option[V]::Some(v);
             $ret old;
         }
         $if (($cslf.count_len + 1) * 2 >= $cslf.slots.len()) {
@@ -5186,7 +5186,7 @@ $impl: ClickHouseHashMapTable[K, V] {
                 Option::Some(sk) => {
                     $if (sk == k) {
                         $var: Option[V] old <- $cslf.slots[pos].val;
-                        $cslf.slots[pos].val <- Option::Some(v);
+                        $cslf.slots[pos].val <- Option[V]::Some(v);
                         $ret old;
                     }
                 },
@@ -5195,7 +5195,7 @@ $impl: ClickHouseHashMapTable[K, V] {
             pos <- (pos + 1) & mask;
         }
         $cslf.slots[pos] <- _ScpChSlot[K, V] {
-            key: Option::Some(k), val: Option::Some(v), occupied: true
+            key: Option[K]::Some(k), val: Option[V]::Some(v), occupied: true
         };
         $cslf.count_len <- $cslf.count_len + 1;
         $ret Option[V]::None;
@@ -5231,7 +5231,7 @@ $impl: ClickHouseHashMapTable[K, V] {
         $if ((k as uint64) == 0) {
             $if (!$cslf.has_zero) { $ret false; }
             $cslf.has_zero <- false;
-            $cslf.zero_val <- Option::None;
+            $cslf.zero_val <- Option[V]::None;
             $cslf.count_len <- $cslf.count_len - 1;
             $ret true;
         }
@@ -5261,7 +5261,7 @@ $impl: ClickHouseHashMapTable[K, V] {
                             nxt <- (nxt + 1) & mask;
                         }
                         $cslf.slots[cur] <- _ScpChSlot[K, V] {
-                            key: Option::None, val: Option::None, occupied: false
+                            key: Option[K]::None, val: Option[V]::None, occupied: false
                         };
                         $cslf.count_len <- $cslf.count_len - 1;
                         $ret true;

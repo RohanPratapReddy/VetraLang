@@ -142,7 +142,7 @@ $impl: BloomFilter[T] {
         $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
         $var: uint32 i <- 0;
         $while (i < $cslf.k_hashes) {
-            $var: uint64 bit_pos <- (h1 + (i as uint64) * h2) % $cslf.m_bits;
+            $var: uint64 bit_pos <- (h1 +% (i as uint64) *% h2) % $cslf.m_bits;
             $var: uint64 w_idx <- bit_pos >&s 6;
             $var: uint64 b_off <- bit_pos & 63;
             $cslf.words[w_idx] <- $cslf.words[w_idx] | ((1 as uint64) <&s b_off);
@@ -157,7 +157,7 @@ $impl: BloomFilter[T] {
         $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
         $var: uint32 i <- 0;
         $while (i < $cslf.k_hashes) {
-            $var: uint64 bit_pos <- (h1 + (i as uint64) * h2) % $cslf.m_bits;
+            $var: uint64 bit_pos <- (h1 +% (i as uint64) *% h2) % $cslf.m_bits;
             $var: uint64 w_idx <- bit_pos >&s 6;
             $var: uint64 b_off <- bit_pos & 63;
             $if (($cslf.words[w_idx] & ((1 as uint64) <&s b_off)) == 0) {
@@ -262,7 +262,7 @@ $impl: CountingBloomFilter[T] {
         $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
         $var: uint32 i <- 0;
         $while (i < $cslf.k_hashes) {
-            $var: uint64 pos <- (h1 + (i as uint64) * h2) % $cslf.m_buckets;
+            $var: uint64 pos <- (h1 +% (i as uint64) *% h2) % $cslf.m_buckets;
             $var: uint8 cur <- $cslf._get_nib(pos);
             $if (cur < 15) {
                 $cslf._set_nib(pos, cur + 1);
@@ -277,7 +277,7 @@ $impl: CountingBloomFilter[T] {
         $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
         $var: uint32 i <- 0;
         $while (i < $cslf.k_hashes) {
-            $var: uint64 pos <- (h1 + (i as uint64) * h2) % $cslf.m_buckets;
+            $var: uint64 pos <- (h1 +% (i as uint64) *% h2) % $cslf.m_buckets;
             $if ($cslf._get_nib(pos) == 0) {
                 $ret false;
             }
@@ -295,7 +295,7 @@ $impl: CountingBloomFilter[T] {
         $var: uint64 h2 <- _prob_mix64(raw ^ 0xBF58476D1CE4E5B9, $cslf.seed ^ 0x94D049BB133111EB) | 1;
         $var: uint32 i <- 0;
         $while (i < $cslf.k_hashes) {
-            $var: uint64 pos <- (h1 + (i as uint64) * h2) % $cslf.m_buckets;
+            $var: uint64 pos <- (h1 +% (i as uint64) *% h2) % $cslf.m_buckets;
             $var: uint8 cur <- $cslf._get_nib(pos);
             $if (cur > 0 && cur < 15) {
                 $cslf._set_nib(pos, cur - 1);
