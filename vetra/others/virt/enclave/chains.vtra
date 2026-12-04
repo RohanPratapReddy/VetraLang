@@ -1,0 +1,176 @@
+$lang: 6;
+# chains.vtra : the certificate chain above the key that signs evidence: PCK certificate, intermediate authority, root (Intel, carried inside the quote) or
+# VCEK, ASK, ARK (AMD, handed over by the caller), with the revocation lists of those authorities. THE CALLER SUPPLIES THE ROOTS AND THE LISTS; none are built
+# in and without them everything is refused. A success says: the evidence is signed under the leaf of a three step chain ending in one of those roots, valid at
+# `now`, and the lists that are required are current and do not name a certificate of the chain. It is not verification of the evidence: security versions,
+# the quoting enclave's identity, vendor extensions of the certificates and the claims are not judged here, and AttestationClient_verify_evidence goes on
+# refusing. It has only run on chains the tests were given by openssl, never on a vendor's.
+$import: ./errors;
+$import: ./evidence;
+$import: ./signatures;
+$import: ../common/bytes;
+$import: ../../../vdk/vre/vlib/stdlib/crypto/secure_transport/certificate/validation;
+$import: ../../../vdk/vre/vlib/stdlib/crypto/secure_transport/certificate/der_codec;
+$import: ../../../vdk/vre/vlib/stdlib/crypto/secure_transport/certificate/pem;
+
+$const: uint64 ENCLAVE_CERT_TYPE_PCK_CHAIN <- 5;
+$const: uint64 ENCLAVE_MAX_CHAIN_BYTES <- 32768;
+$const: uint64 ENCLAVE_MAX_LIST_BYTES <- 1048576;
+$const: uint64 ENCLAVE_MAX_CERTIFICATES <- 8;
+# leaf, intermediate authority, root: two signatures below the root
+$const: uint64 ENCLAVE_CHAIN_DEPTH <- 2;
+
+$fn: chain_refusal(code: EnclaveError, at: uint64) -> Result[$list[uint8], EnclaveFault] {
+    $ret Result[$list[uint8], EnclaveFault]::Err(enclave_fault(code, at));
+}
+
+$fn: chain_invalid(at: uint64) -> Result[$list[uint8], EnclaveFault] {
+    $ret chain_refusal(EnclaveError::ERR_ENCLAVE_QUOTE_SIGNATURE_INVALID, at);
+}
+
+# the certification data of an SGX or TDX quote when it is a PEM certificate chain; nothing in it is judged yet
+$fn: enclave_intel_certification(raw: &$list[uint8]) -> Result[$list[uint8], EnclaveFault] {
+    $if (raw.len() > ENCLAVE_MAX_QUOTE_BYTES || raw.len() < ENCLAVE_QUOTE_HEADER_BYTES) { $ret chain_invalid(0); }
+    $var: bool tdx <- virt_get_le(raw, 0, 2) == 4;
+    $var: Result[AttestationQuote, EnclaveFault] parsed <- enclave_parse_sgx_quote(raw);
+    $if (tdx) { parsed <- enclave_parse_tdx_quote(raw); }
+    $var: AttestationQuote q <- parsed?;
+    $if (q.signature.len() < 128) { $ret chain_invalid(128); }
+    $var: $list[uint8] rest <- virt_slice_copy(&q.signature, 128, q.signature.len() - 128);
+    $if (tdx) {
+        $var: Option[uint64] outer <- signature_certification(&rest, 0);
+        $if (outer.is_none()) { $ret chain_invalid(128); }
+        $if (outer.unwrap() != ENCLAVE_CERT_TYPE_QE_REPORT) { $ret chain_invalid(128); }
+        $var: $list[uint8] inner <- virt_slice_copy(&rest, 6, rest.len() - 6);
+        rest <- inner;
+    }
+    $var: uint64 fixed <- SGX_REPORT_BODY_BYTES + 64;
+    $if (!virt_fits(rest.len(), fixed, 2)) { $ret chain_invalid(fixed); }
+    $var: uint64 n <- virt_get_le(&rest, fixed, 2);
+    $if (!virt_fits(rest.len(), fixed + 2, n)) { $ret chain_invalid(fixed); }
+    $var: uint64 at <- fixed + 2 + n;
+    $var: Option[uint64] kind <- signature_certification(&rest, at);
+    $if (kind.is_none()) { $ret chain_invalid(at); }
+    $if (kind.unwrap() != ENCLAVE_CERT_TYPE_PCK_CHAIN) { $ret chain_refusal(EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE, kind.unwrap()); }
+    $ret Result[$list[uint8], EnclaveFault]::Ok(virt_slice_copy(&rest, at + 6, rest.len() - at - 6));
+}
+
+# the certificates of a PEM chain as concatenated DER. Between and after the blocks only white space and zero bytes.
+$fn: enclave_pem_certificates(text: &$list[uint8]) -> Result[$list[uint8], EnclaveFault] {
+    $if (text.len() == 0 || text.len() > ENCLAVE_MAX_CHAIN_BYTES) { $ret chain_invalid(text.len()); }
+    $var: $list[uint8] out <- [];
+    $var: Arr[uint8:2400] der;
+    $var: uint64 pos <- 0;
+    $var: uint64 count <- 0;
+    $while (pos < text.len()) {
+        $var: uint8 c <- text[pos];
+        $if (c == 0 || c == 9 || c == 10 || c == 13 || c == 32) { pos <- pos + 1; $continue; }
+        $if (!pem_match(text[0:text.len()], pos, "-----BEGIN CERTIFICATE-----")) { $ret chain_invalid(pos); }
+        $var: uint64 end <- pos + 27;
+        $while (end < text.len() && !pem_match(text[0:text.len()], end, "-----END CERTIFICATE-----")) { end <- end + 1; }
+        $if (end >= text.len() || count >= ENCLAVE_MAX_CERTIFICATES) { $ret chain_invalid(pos); }
+        end <- end + 25;
+        $var: uint64 n <- 0;
+        $if (pem_decode(text[pos:end], "CERTIFICATE", der[0:2400], &mut n) != 0) { $ret chain_invalid(pos); }
+        $var: uint64 i <- 0;
+        $while (i < n) { out.push(der[i]); i <- i + 1; }
+        count <- count + 1;
+        pos <- end;
+    }
+    $if (count == 0) { $ret chain_invalid(0); }
+    $ret Result[$list[uint8], EnclaveFault]::Ok(out);
+}
+
+# where the DER element at `at` ends, 0 when there is no whole element there
+$fn: chain_element_end(data: &$list[uint8], at: uint64) -> uint64 {
+    $var: uint64 next <- 0;
+    $if (der_next(data[0:data.len()], at, &mut next) != 0 || next <= at || next > data.len()) { $ret 0; }
+    $ret next;
+}
+
+# the revocation lists of one authority against a certificate it issued. A list counts when the authority signed it; one that names the certificate refuses it
+# whatever its age. The answer is whether one of them is current at `now`.
+$fn: chain_revocation(cert: &$list[uint8], c: &X509Cert, issuer: &$list[uint8], ic: &X509Cert, lists: &$list[uint8], now: uint64) -> Result[bool, EnclaveFault] {
+    $var: bool current <- false;
+    $var: uint64 at <- 0;
+    $while (at < lists.len()) {
+        $var: uint64 end <- chain_element_end(lists, at);
+        $if (end == 0) { $ret Result[bool, EnclaveFault]::Err(enclave_fault(EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE, at)); }
+        $var: $list[uint8] list <- virt_slice_copy(lists, at, end - at);
+        $var: X509Crl r;
+        $if (x509_crl_parse(list[0:list.len()], &r) != 0) { $ret Result[bool, EnclaveFault]::Err(enclave_fault(EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE, at)); }
+        $if (r.issuer_len == ic.subject_len && der_bytes_eq(list[0:list.len()], r.issuer_off, issuer[0:issuer.len()], ic.subject_off, r.issuer_len)
+             && x509_crl_verify_issued(list[0:list.len()], &r, issuer[0:issuer.len()], ic) == 0) {
+            $if (x509_crl_revoked(list[0:list.len()], &r, cert[0:cert.len()], c)) { $ret Result[bool, EnclaveFault]::Err(enclave_fault(EnclaveError::ERR_ENCLAVE_COLLATERAL_REVOKED, at)); }
+            $if (r.next_update != 0 && now >= r.this_update && now <= r.next_update) { current <- true; }
+        }
+        at <- end;
+    }
+    $ret Result[bool, EnclaveFault]::Ok(current);
+}
+
+# the root among `roots` that issued `cert`
+$fn: chain_root_of(cert: &$list[uint8], c: &X509Cert, roots: &$list[uint8]) -> Result[$list[uint8], EnclaveFault] {
+    $var: uint64 at <- 0;
+    $while (at < roots.len()) {
+        $var: uint64 end <- chain_element_end(roots, at);
+        $if (end == 0) { $ret chain_invalid(at); }
+        $var: $list[uint8] root <- virt_slice_copy(roots, at, end - at);
+        $var: X509Cert r;
+        $if (x509_parse(root[0:root.len()], &mut r) == 0 && r.subject_len == c.issuer_len
+             && der_bytes_eq(root[0:root.len()], r.subject_off, cert[0:cert.len()], c.issuer_off, c.issuer_len)
+             && x509_verify_issued(cert[0:cert.len()], c, root[0:root.len()], &r) == 0) {
+            $ret Result[$list[uint8], EnclaveFault]::Ok(root);
+        }
+        at <- end;
+    }
+    $ret chain_invalid(roots.len());
+}
+
+# `chain` is concatenated DER, leaf first. The answer is the public key point of the leaf (without its leading byte) when the leaf's key is of kind `key_alg` with
+# `point` bytes. The list for the intermediate authority is always required; the one for the leaf when leaf_list_required.
+$fn: enclave_chain_key(chain: &$list[uint8], roots: &$list[uint8], lists: &$list[uint8], now: uint64, key_alg: uint64, point: uint64, leaf_list_required: bool) -> Result[$list[uint8], EnclaveFault] {
+    $if (roots.len() == 0) { $ret chain_refusal(EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE, 0); }
+    $if (chain.len() == 0 || chain.len() > ENCLAVE_MAX_CHAIN_BYTES || roots.len() > ENCLAVE_MAX_CHAIN_BYTES || lists.len() > ENCLAVE_MAX_LIST_BYTES) { $ret chain_invalid(chain.len()); }
+    $var: uint64 depth <- 0;
+    $var: int64 status <- x509_chain_verify(chain[0:chain.len()], roots[0:roots.len()], now, &mut depth);
+    $if (status != 0) { $ret chain_invalid(status as uint64); }
+    $if (depth != ENCLAVE_CHAIN_DEPTH) { $ret chain_invalid(depth); }
+    $var: uint64 first <- chain_element_end(chain, 0);
+    $if (first == 0) { $ret chain_invalid(0); }
+    $var: uint64 second <- chain_element_end(chain, first);
+    $if (second == 0) { $ret chain_invalid(first); }
+    $var: $list[uint8] leaf <- virt_slice_copy(chain, 0, first);
+    $var: $list[uint8] middle <- virt_slice_copy(chain, first, second - first);
+    $var: X509Cert c;
+    $var: X509Cert m;
+    $var: X509Cert r;
+    $if (x509_parse(leaf[0:leaf.len()], &mut c) != 0 || x509_parse(middle[0:middle.len()], &mut m) != 0) { $ret chain_invalid(0); }
+    # the leaf signs evidence, not certificates
+    $if (c.bc_ca != 0 || (c.ku_present == 1 && (c.ku_bits & X509_KU_DIGITAL_SIGNATURE) == 0)) { $ret chain_invalid(0); }
+    $var: $list[uint8] root <- chain_root_of(&middle, &m, roots)?;
+    $if (x509_parse(root[0:root.len()], &mut r) != 0) { $ret chain_invalid(second); }
+    # both are read before a missing list is reported, so that a certificate named by either is reported revoked
+    $var: Result[bool, EnclaveFault] upper <- chain_revocation(&middle, &m, &root, &r, lists, now);
+    $if (upper.is_err()) { $ret Result[$list[uint8], EnclaveFault]::Err(upper.unwrap_err()); }
+    $var: Result[bool, EnclaveFault] lower <- chain_revocation(&leaf, &c, &middle, &m, lists, now);
+    $if (lower.is_err()) { $ret Result[$list[uint8], EnclaveFault]::Err(lower.unwrap_err()); }
+    $if (!upper.unwrap() || (leaf_list_required && !lower.unwrap())) { $ret chain_refusal(EnclaveError::ERR_ENCLAVE_COLLATERAL_UNAVAILABLE, lists.len()); }
+    $if (c.key_alg != key_alg || c.key_len != point + 1 || leaf[c.key_off] != 4) { $ret chain_invalid(c.key_alg); }
+    $ret Result[$list[uint8], EnclaveFault]::Ok(virt_slice_copy(&leaf, c.key_off + 1, point));
+}
+
+# an SGX or TDX quote carrying its PCK chain, against roots (concatenated DER) and revocation lists (concatenated DER, of the root and of the intermediate)
+$fn: enclave_check_intel_chain(raw: &$list[uint8], roots: &$list[uint8], lists: &$list[uint8], now: uint64) -> Result[bool, EnclaveFault] {
+    $var: $list[uint8] text <- enclave_intel_certification(raw)?;
+    $var: $list[uint8] chain <- enclave_pem_certificates(&text)?;
+    $var: $list[uint8] key <- enclave_chain_key(&chain, roots, lists, now, X509_KEY_EC_P256, 64, true)?;
+    $ret enclave_check_intel_signatures(raw, &key);
+}
+
+# an SEV-SNP report against the caller's VCEK, ASK and optionally ARK (concatenated DER). The root's list must be there; AMD publishes none for chip keys, one
+# that is given is honoured. That the VCEK belongs to this chip and security version is not checked.
+$fn: enclave_check_snp_chain(raw: &$list[uint8], chain: &$list[uint8], roots: &$list[uint8], lists: &$list[uint8], now: uint64) -> Result[bool, EnclaveFault] {
+    $var: $list[uint8] key <- enclave_chain_key(chain, roots, lists, now, X509_KEY_EC_P384, 96, false)?;
+    $ret enclave_check_snp_signature(raw, &key);
+}
