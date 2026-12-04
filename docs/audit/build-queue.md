@@ -139,7 +139,7 @@ Narrow pass (74d42aaaa): B8 built (initial files are a cpio "newc" archive under
 
 "build mvc dev toolkit to build all kernels, firmware, OS, bootloader, kernels, drivers, ... in this folder `vetra/vdk/vre/vlib/mvc/` (use only all that can be used since only mvc will compile this library)". Only `mvc` compiles this folder; compl library passes, sweeps and workflows leave it out. Continues over several passes.
 
-Scope rule of the owner (2026-12-04, overrides anything below that reads otherwise): toolkit only. Types, structures, functions and helpers from which firmware, kernels, drivers, daemons, services and bootloaders can be built; no actual software in this folder. Policy and main loops belong to the user's program. `vetra/vdk/boot` stays as it is.
+Scope rule of the owner (2026-12-04, overrides anything below that reads otherwise): toolkit only. Types, structures, functions and helpers from which firmware, kernels, drivers, daemons, services and bootloaders can be built; no actual software in this folder. Policy and main loops belong to the user's program. `vetra/vdk/boot` (loader, kernel, user program) is removed on the owner's instruction the same day ("remove it"); reusable helpers move into the toolkit first (running `mvc` pass).
 
 Added by the owner the same day: "also build OS APIs, interrupts, I/O, syscalls and sigterms": operating system API layer, interrupt handling, input and output, system calls, signals (SIGTERM and the standard set, with termination and shutdown).
 
