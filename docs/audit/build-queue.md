@@ -8,26 +8,26 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | mvc | `mvc`: no AVX/SIMD, systems feature checklist (owner, 2026-12-04), commit tests, run the `cross` job, fix findings | `.dmp/.compl/mvc_plan.md` | `vdk/tools/vetrac/mvc`, `testing.yml` |
 | virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
+| tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 
 ## Queued, in order
 Items with new owner decisions come first. Installation key limits is passed over while its open points wait on the owner and GitHub.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list |
-| 2 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
-| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
-| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
-| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
-| 8 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
-| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
-| 10 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
-| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 1 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list |
+| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 3 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list |
+| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | R list |
+| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list |
+| 7 | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list |
+| 8 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list |
+| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (VF-36, VF-38, VF-29 residual open) |
+| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list |
+| 11 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -53,7 +53,7 @@ A starts first when the compiler is complete. The engines item covers `vdk/engin
 - One system call number with two argument lists (`E1-1302 $throw`); derived `==` error location; `fabric.vtra` `PipelineKernel`.
 - Needed by lowering: importable VBF writer, foreign records, `META` language byte, external imports, saturating float to int and truncating signed remainder, data relocations, compare and branch fusion fault, word form writer; registry rows listed in `translational-lowering.md`.
 
-### M: structures and mathematics (running; pass ended 2026-12-04, partly open; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
+### M: structures and mathematics (pass ended 2026-12-04, partly open; `structures.vcf`, `.dmp/.audit/build-base-algorithms-progress.md`)
 - Second pass of 2026-12-04 (38fd27dad): of the 200 files under `_base/{algorithm,container}` and the `_base/math` facade, 197 pass `--lib --check` (full run, then the fixed units re-checked). The 3 failures are `container/byte` and the 2 facades above it. `byte.vtra` is written in a dialect the compiler does not accept: besides 120 `$let` lines, a scratch copy with those rewritten still shows unknown `&$cslf` return types and faults in its impl blocks, so the unit needs a rewrite.
 - `adaptor/stack_queue`: the stack mode is now chosen at construction (`Stack[T]::new_mode`, `with_capacity_mode`, `with_tier_mode`), because the language takes no enum value as a generic argument.
 - Unit self checks: each of the 108 `*smoke_test` functions was built and run alone in the development profile. After the fixes 85 pass, `byte` does not build and 22 fail. Assertion false: `algorithm/ecosystem/{cpp_systems_algo,java_algo_ecosystem,rust_algo_ecosystem}`, `graph/traversal_scc`, `paradigm/greedy_backtrack`, `polyglot/c_cpp_algo`, `search/selection`, `stl_algo/modifying`, `container/ds/ecosystem/python_ecosystem`, `ds/tree/succinct_auth`, `container/stmac`. Trap: `algorithm/ecosystem/{go_systems_algo,java_systems_algo}`, `math_nt/{number_theory,randomized_offline}`, `paradigm/dp_optimizations`, `stl_algo/numeric_exec`, `string_algo/alignment_compress`, `container/ds/ecosystem/{go_ecosystem,java_ecosystem_ext,rust_systems_containers}`, `ds/hash/hash_tables`. None of the 22 is diagnosed.
@@ -152,7 +152,7 @@ Must be absent:
 - Later pass: the shell runners are replaced by Vetra tests in `tests/vdk/tools/translational` (uncommitted; provider output and native statuses are recorded fixtures; `emit_*` need `clang`, `emit_programs_*` need `tests/vetrac/compl/lang`). LLVM IR: `byval` and block operations of any length added.
 - Pass of 2026-12-04: VF-28 fixed (`mktemp -d`); LLVM IR odd integer widths (as values) and `llvm.trap`. The compiler's translation writer items are not done.
 
-### T: development tools (`development-tools.md`)
+### T: development tools (running; `development-tools.md`)
 - Pass of 2026-12-04 (e6bee2341, 9c7291db0): `vpackage update`, trust line `index ends`; `vetra pkg` does not forward `update` or `snapshot` (command line). VF-13 default refusal needs an owner decision.
 - Pass of 2026-12-03 (42d29e83e): `vpackage add` and `remove`, signed snapshot end (`--until`), the old Python checks replaced by uncommitted Vetra tests. Open: VF-13 residuals; `update`; verification of library Ed25519, zstd and YAML; `vmake` parallel rules and hooks; docs, lint, benchmark and fuzz tools; `vcmd` not rebuilt after `h_now` was added to `host_io`; the VF-13 finding row (vulnerability item).
 - Assembler, disassembler, image canon, rehash, verify and fuzz, linker: wait on the virtual machine set, a `.vobj` layout and a compiler that writes objects.
@@ -234,6 +234,7 @@ Must be absent:
 - Engines: `gen_adv_math.py` may emit the row kernels in `vlib/_base/math` in the list free form beside the old form; the fixed capacities are accepted (engines and lookups, after structures and mathematics).
 
 ## For the owner
+- VF-38: may `_base/container` hash tables take a per process seed from the operating system random source? (recommended: yes)
 - `__boot__` priority kernel (15447d962) was added to the closed dunder set (add only paragraph in the dunder conventions). No design exists: it only boots `__pipeline__` then `__vctrl__` and answers status; firmware, image verification, memory maps, interrupts and devices are neither specified nor built. Say what it should do.
 - Installation key (owner choice 2026-12-03: made at install time): built (`vetra_key`, `release-key.yml`, wired into `release.yml` and `bootstrap.yml`). Open, see `installation-key.md` section 7; an exact clone with identical marks cannot be detected (`strip` or `renew`); the workflows have not run on GitHub.
 - Compile the libraries on the 64 GB machine (`tools/local_compile`).
