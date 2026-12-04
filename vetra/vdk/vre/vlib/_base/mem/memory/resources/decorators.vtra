@@ -13,7 +13,7 @@ $struct:StatsResource {
     MemoryResource res;
 }
 
-$fn:"statsres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"statsres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $var: &StatsResource s <- state as &StatsResource;
     $var: int64 st <- MemoryResource_allocate(s.upstream, bytes, alignment, out);
     $if (st == 0) {
@@ -71,7 +71,7 @@ $struct:SynchronizedResource {
     MemoryResource res;
 }
 
-$fn:"syncres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"syncres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $ret MemoryResource_allocate((state as &SynchronizedResource).upstream, bytes, alignment, out);
 }
 
@@ -110,16 +110,21 @@ $struct:GuardResource {
 }
 
 $fn:"guardres_slot"(&GuardResource g, uint64 i) -> &uint8 {
-    $ret g.table + i * 16;
+    $ret memi_at(g.table, i * 16);
+}
+
+# the word k bytes before the user pointer
+$fn:"guardres_before"(&uint8 user, uint64 k) -> uint64 {
+    $ret memi_load64(memi_ref((user as uint64) - k));
 }
 
 $fn:"guardres_canary_ok"(&uint8 user, uint64 size) -> bool {
-    $ret memi_load64(user - 8) == GUARDRES_CANARY && memi_load64(user + size) == GUARDRES_CANARY;
+    $ret guardres_before(user, 8) == GUARDRES_CANARY && memi_load64(memi_at(user, size)) == GUARDRES_CANARY;
 }
 
-$fn:"guardres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"guardres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $var: &GuardResource g <- state as &GuardResource;
-    $var: &uint8 base <- 0;
+    $var: &uint8 base <- memi_null();
     $var: int64 st <- 0;
     $var: uint64 i <- 0;
     $var: uint64 slot <- 0;
@@ -142,13 +147,13 @@ $fn:"guardres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 ou
     $if (st != 0) {
         $ret st;
     }
-    memi_store64(base + (front - 16), bytes);
-    memi_store64(base + (front - 8), GUARDRES_CANARY);
-    memi_store64(base + (front + bytes), GUARDRES_CANARY);
-    memi_store64(guardres_slot(g, slot), (base + front) as uint64);
-    memi_store64(guardres_slot(g, slot) + 8, front);
+    memi_store64(memi_at(base, front - 16), bytes);
+    memi_store64(memi_at(base, front - 8), GUARDRES_CANARY);
+    memi_store64(memi_at(base, front + bytes), GUARDRES_CANARY);
+    memi_store64(guardres_slot(g, slot), (base as uint64) + front);
+    memi_store64(memi_at(guardres_slot(g, slot), 8), front);
     g.live += 1;
-    *out <- base + front;
+    *out <- memi_at(base, front);
     $ret MEMRES_OK;
 }
 
@@ -160,15 +165,15 @@ $fn:"guardres_deallocate"(&uint8 state, &uint8 p, uint64 bytes, uint64 alignment
     $var: bool ok <- false;
     $while (i < g.capacity) {
         $if (memi_load64(guardres_slot(g, i)) == (p as uint64)) {
-            front <- memi_load64(guardres_slot(g, i) + 8);
-            size <- memi_load64(p - 16);
+            front <- memi_load64(memi_at(guardres_slot(g, i), 8));
+            size <- guardres_before(p, 16);
             ok <- guardres_canary_ok(p, size);
             memi_store64(guardres_slot(g, i), 0);
             g.live -= 1;
             $if (g.zero_on_free) {
                 memi_zero(p, size);
             }
-            MemoryResource_deallocate(g.upstream, p - front, front + size + GUARD_TAIL + 8, front);
+            MemoryResource_deallocate(g.upstream, memi_ref((p as uint64) - front), front + size + GUARD_TAIL + 8, front);
             $if (!ok) {
                 $ret MEMRES_E_CORRUPT;
             }
@@ -188,10 +193,10 @@ $fn:"GuardResource_new"(&GuardResource g, &MemoryResource up, bool zero_on_free,
     g.zero_on_free <- zero_on_free;
     g.capacity <- max_live;
     g.live <- 0;
-    g.table <- 0;
+    g.table <- memi_null();
     $if (max_live != 0) {
         g.table <- memi_map(max_live * 16);
-        $if (g.table == 0) {
+        $if (memi_is_null(g.table)) {
             $ret MEMRES_E_BAD_ALLOC;
         }
     }
@@ -206,10 +211,10 @@ $fn:"GuardResource_new"(&GuardResource g, &MemoryResource up, bool zero_on_free,
 # GuardResource_verify_all(g) -> status: ERR_MEMRES_HEAP_CORRUPTION when a canary of a live block is damaged
 $fn:"GuardResource_verify_all"(&GuardResource g) -> int64 {
     $var: uint64 i <- 0;
-    $var: &uint8 user <- 0;
+    $var: &uint8 user <- memi_null();
     $while (i < g.capacity) {
-        user <- memi_load64(guardres_slot(g, i)) as &uint8;
-        $if (user != 0 && !guardres_canary_ok(user, memi_load64(user - 16))) {
+        user <- memi_ref(memi_load64(guardres_slot(g, i)));
+        $if (!memi_is_null(user) && !guardres_canary_ok(user, guardres_before(user, 16))) {
             $ret MEMRES_E_CORRUPT;
         }
         i += 1;
@@ -234,7 +239,7 @@ $struct:TierResource {
     MemoryResource res;
 }
 
-$fn:"tierres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"tierres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $ret MemoryResource_allocate((state as &TierResource).backing, bytes, alignment, out);
 }
 
@@ -281,7 +286,7 @@ $fn:"PolymorphicAllocator_resource"(&PolymorphicAllocator a) -> &MemoryResource 
 }
 
 # allocate(a, n, elem_size, elem_align, out): n elements with checked multiplication (ERR_MEMRES_SIZE_OVERFLOW)
-$fn:"PolymorphicAllocator_allocate"(&PolymorphicAllocator a, uint64 n, uint64 elem_size, uint64 elem_align, &&uint8 out) -> int64 {
+$fn:"PolymorphicAllocator_allocate"(&PolymorphicAllocator a, uint64 n, uint64 elem_size, uint64 elem_align, & &uint8 out) -> int64 {
     $var: uint64 total <- 0;
     $if (!memi_mul(n, elem_size, &total)) {
         $ret MEMRES_E_SIZE;
@@ -293,7 +298,7 @@ $fn:"PolymorphicAllocator_deallocate"(&PolymorphicAllocator a, &uint8 p, uint64 
     $ret MemoryResource_deallocate(a.upstream_res, p, n * elem_size, elem_align);
 }
 
-$fn:"PolymorphicAllocator_allocate_bytes"(&PolymorphicAllocator a, uint64 nbytes, uint64 align, &&uint8 out) -> int64 {
+$fn:"PolymorphicAllocator_allocate_bytes"(&PolymorphicAllocator a, uint64 nbytes, uint64 align, & &uint8 out) -> int64 {
     $ret MemoryResource_allocate(a.upstream_res, nbytes, align, out);
 }
 
@@ -302,12 +307,12 @@ $fn:"PolymorphicAllocator_deallocate_bytes"(&PolymorphicAllocator a, &uint8 p, u
 }
 
 # new_object(a, size, align, init, out): allocate_object plus a bitwise copy of the init bytes (0 for zeroed storage)
-$fn:"PolymorphicAllocator_new_object"(&PolymorphicAllocator a, uint64 size, uint64 align, &uint8 init, &&uint8 out) -> int64 {
+$fn:"PolymorphicAllocator_new_object"(&PolymorphicAllocator a, uint64 size, uint64 align, &uint8 init, & &uint8 out) -> int64 {
     $var: int64 st <- MemoryResource_allocate(a.upstream_res, size, align, out);
     $if (st != 0) {
         $ret st;
     }
-    $if (init != 0) {
+    $if (!memi_is_null(init)) {
         memi_copy(*out, init, size);
     } $else {
         memi_zero(*out, size);
@@ -329,7 +334,7 @@ $fn:"PolymorphicAllocator_select_on_container_copy_construction"(&PolymorphicAll
 # StdAllocator: stateless, backed by the default resource (std::allocator). max_size = floor(isize::MAX / elem_size)
 $struct:StdAllocator { uint64 unused; }
 
-$fn:"StdAllocator_allocate"(uint64 n, uint64 elem_size, uint64 elem_align, &&uint8 out) -> int64 {
+$fn:"StdAllocator_allocate"(uint64 n, uint64 elem_size, uint64 elem_align, & &uint8 out) -> int64 {
     $var: uint64 total <- 0;
     $if (!memi_mul(n, elem_size, &total)) {
         $ret MEMRES_E_ARRAY_LENGTH;

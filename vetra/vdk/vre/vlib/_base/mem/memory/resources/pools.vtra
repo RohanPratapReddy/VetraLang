@@ -77,10 +77,10 @@ $fn:"pool_refill"(&UnsynchronizedPoolResource p, uint64 cls) -> int64 {
     $var: uint64 count <- p.blocks[cls];
     $var: uint64 bytes <- 0;
     $var: uint64 calign <- size;
-    $var: &uint8 chunk <- 0;
+    $var: &uint8 chunk <- memi_null();
     $var: int64 st <- 0;
     $var: uint64 i <- 0;
-    $var: &uint8 node <- 0;
+    $var: &uint8 node <- memi_null();
     $if (p.table_count >= POOL_CHUNK_TABLE) {
         $ret MEMRES_E_BAD_ALLOC;
     }
@@ -97,15 +97,15 @@ $fn:"pool_refill"(&UnsynchronizedPoolResource p, uint64 cls) -> int64 {
     $if (st != 0) {
         $ret st;
     }
-    memi_store64(p.table + p.table_count * 24, chunk as uint64);
-    memi_store64(p.table + (p.table_count * 24 + 8), bytes);
-    memi_store64(p.table + (p.table_count * 24 + 16), calign);
+    memi_store64(memi_at(p.table, p.table_count * 24), chunk as uint64);
+    memi_store64(memi_at(p.table, p.table_count * 24 + 8), bytes);
+    memi_store64(memi_at(p.table, p.table_count * 24 + 16), calign);
     p.table_count += 1;
     p.bytes_reserved += bytes;
     i <- count;
     $while (i > 0) {
         i -= 1;
-        node <- chunk + i * size;
+        node <- memi_at(chunk, i * size);
         memi_store64(node, p.heads[cls] as uint64);
         p.heads[cls] <- node;
     }
@@ -118,11 +118,11 @@ $fn:"pool_refill"(&UnsynchronizedPoolResource p, uint64 cls) -> int64 {
     $ret MEMRES_OK;
 }
 
-$fn:"pool_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"pool_allocate"(&uint8 state, uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $var: &UnsynchronizedPoolResource p <- state as &UnsynchronizedPoolResource;
     $var: uint64 cls <- 0;
     $var: int64 st <- 0;
-    $var: &uint8 node <- 0;
+    $var: &uint8 node <- memi_null();
     $if (pool_bypass(p, bytes, alignment)) {
         st <- MemoryResource_allocate(p.upstream, bytes, alignment, out);
         $if (st == 0) {
@@ -134,7 +134,7 @@ $fn:"pool_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -
         $ret st;
     }
     cls <- pool_class_of(bytes, alignment);
-    $if (p.heads[cls] == 0) {
+    $if (memi_is_null(p.heads[cls])) {
         st <- pool_refill(p, cls);
         $if (st != 0) {
             AllocStats_note_failure(&p.st);
@@ -142,7 +142,7 @@ $fn:"pool_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -
         }
     }
     node <- p.heads[cls];
-    p.heads[cls] <- memi_load64(node) as &uint8;
+    p.heads[cls] <- memi_ref(memi_load64(node));
     *out <- node;
     AllocStats_note_alloc(&p.st, 8 <&s cls);
     p.bytes_requested += bytes;
@@ -185,17 +185,17 @@ $fn:"UnsynchronizedPoolResource_new"(&UnsynchronizedPoolResource p, PoolOptions 
     p.opts.largest_required_pool_block <- largest;
     p.opts.max_blocks_per_chunk <- maxb;
     p.upstream <- up;
-    $if (up == 0) {
+    $if ((up as uint64) == 0) {
         p.upstream <- get_default_resource();
     }
     p.classes <- pool_log2(largest) - 2;
     $while (i < POOL_CLASSES) {
-        p.heads[i] <- 0;
+        p.heads[i] <- memi_null();
         p.blocks[i] <- 1;
         i += 1;
     }
     p.table <- memi_map(POOL_CHUNK_TABLE * 24);
-    $if (p.table == 0) {
+    $if (memi_is_null(p.table)) {
         $ret MEMRES_E_BAD_ALLOC;
     }
     p.table_count <- 0;
@@ -237,12 +237,12 @@ $fn:"UnsynchronizedPoolResource_pool_count"(&UnsynchronizedPoolResource p) -> ui
 $fn:"UnsynchronizedPoolResource_release"(&UnsynchronizedPoolResource p) {
     $var: uint64 i <- 0;
     $while (i < p.table_count) {
-        MemoryResource_deallocate(p.upstream, memi_load64(p.table + i * 24) as &uint8, memi_load64(p.table + (i * 24 + 8)), memi_load64(p.table + (i * 24 + 16)));
+        MemoryResource_deallocate(p.upstream, memi_ref(memi_load64(memi_at(p.table, i * 24))), memi_load64(memi_at(p.table, i * 24 + 8)), memi_load64(memi_at(p.table, i * 24 + 16)));
         i += 1;
     }
     i <- 0;
     $while (i < POOL_CLASSES) {
-        p.heads[i] <- 0;
+        p.heads[i] <- memi_null();
         p.blocks[i] <- 1;
         i += 1;
     }

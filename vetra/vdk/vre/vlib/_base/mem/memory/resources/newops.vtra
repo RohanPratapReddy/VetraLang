@@ -49,7 +49,7 @@ $fn:"get_new_handler_installed"() -> bool {
 
 # allocate_raw(bytes, alignment, out) -> status. On exhaustion the new handler runs in a loop: Retry tries again (at most 8 times, then
 # ERR_MEMRES_NEW_HANDLER_LIVELOCK), GiveUp or no handler ends with ERR_MEMRES_BAD_ALLOC.
-$fn:"allocate_raw"(uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"allocate_raw"(uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $var: int64 st <- 0;
     $var: uint64 tries <- 0;
     $var: uint64 action <- 0;
@@ -75,15 +75,15 @@ $fn:"allocate_raw"(uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
 
 # allocate_raw_nothrow(bytes) -> the address or 0 on failure; the new handler is not invoked
 $fn:"allocate_raw_nothrow"(uint64 bytes) -> &uint8 {
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- memi_null();
     $if (MemoryResource_allocate(get_default_resource(), bytes, 16, &p) != 0) {
-        $ret 0;
+        $ret memi_null();
     }
     $ret p;
 }
 
 # allocate_array(count, elem_size, elem_align, out) -> status: checked count * elem_size (ERR_MEMRES_BAD_ARRAY_NEW_LENGTH)
-$fn:"allocate_array"(uint64 count, uint64 elem_size, uint64 elem_align, &&uint8 out) -> int64 {
+$fn:"allocate_array"(uint64 count, uint64 elem_size, uint64 elem_align, & &uint8 out) -> int64 {
     $var: uint64 total <- 0;
     $if (elem_size != 0 && count > 0xFFFFFFFFFFFFFFFF // elem_size) {
         $ret MEMRES_E_ARRAY_LENGTH;
@@ -101,16 +101,16 @@ $fn:"deallocate_raw_sized"(&uint8 ptr, uint64 bytes) -> int64 {
 }
 
 # align(alignment, size, ptr, space) -> the aligned address, or 0 when size does not fit in space after padding; ptr and space change only on success
-$fn:"align"(uint64 alignment, uint64 size, &&uint8 ptr, &uint64 space) -> &uint8 {
+$fn:"align"['a](uint64 alignment, uint64 size, & &'a uint8 ptr, &uint64 space) -> &'a uint8 {
     $var: uint64 pad <- 0;
     $if (!memres_is_pow2(alignment)) {
-        $ret 0;
+        $ret memi_null();
     }
-    pad <- ((alignment - ((*ptr) as uint64 & (alignment - 1))) & (alignment - 1));
+    pad <- ((alignment - (((*ptr) as uint64) & (alignment - 1))) & (alignment - 1));
     $if (pad > *space || size > *space - pad) {
-        $ret 0;
+        $ret memi_null();
     }
-    *ptr <- (*ptr) + pad;
+    *ptr <- memi_at(*ptr, pad);
     *space <- *space - pad;
     $ret *ptr;
 }
@@ -141,13 +141,13 @@ $fn:"ScopedAllocatorAdaptor_outer_allocator"(&ScopedAllocatorAdaptor s) -> &Memo
 }
 
 $fn:"ScopedAllocatorAdaptor_inner_allocator"(&ScopedAllocatorAdaptor s) -> &ScopedAllocatorAdaptor {
-    $if (s.inner == 0) {
+    $if ((s.inner as uint64) == 0) {
         $ret s;
     }
     $ret s.inner;
 }
 
-$fn:"ScopedAllocatorAdaptor_allocate"(&ScopedAllocatorAdaptor s, uint64 n, &&uint8 out) -> int64 {
+$fn:"ScopedAllocatorAdaptor_allocate"(&ScopedAllocatorAdaptor s, uint64 n, & &uint8 out) -> int64 {
     $ret MemoryResource_allocate(s.outer, n, 8, out);
 }
 

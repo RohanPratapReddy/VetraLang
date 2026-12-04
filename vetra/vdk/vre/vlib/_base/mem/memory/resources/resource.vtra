@@ -1,7 +1,7 @@
 # memory/resources/resource.vtra : the MemoryResource interface, the process default resources and the allocator bridges
 # (std-memory-resources-library sections 4.1 and 4.5).
 # MemoryResource is a value struct of function pointers over a state pointer (the trait object of the doc at the trait language step):
-#   do_allocate(state, bytes, alignment, &&out) -> status     do_deallocate(state, ptr, bytes, alignment) -> status
+#   do_allocate(state, bytes, alignment, & &out) -> status    do_deallocate(state, ptr, bytes, alignment) -> status
 #   do_is_equal(state, &MemoryResource other) -> bool
 # The public non-virtual interface MemoryResource_allocate / _deallocate / _is_equal checks alignment and size first, as the doc says.
 $import: ../../allocation;
@@ -12,7 +12,7 @@ $const: uint64 MEMRES_DEFAULT_HEAP <- 67108864;
 
 $struct:MemoryResource {
     &uint8 state;
-    $fn(&uint8, uint64, uint64, &&uint8) -> int64 do_allocate;
+    $fn(&uint8, uint64, uint64, & &uint8) -> int64 do_allocate;
     $fn(&uint8, &uint8, uint64, uint64) -> int64 do_deallocate;
     $fn(&uint8, &MemoryResource) -> bool do_is_equal;
     uint64 tier;
@@ -44,7 +44,7 @@ $fn:"memres_is_pow2"(uint64 v) -> bool {
 
 # MemoryResource_allocate(r, bytes, alignment, out) -> status. alignment must be a power of two (14483), bytes at most isize::MAX (14486);
 # a zero byte request returns the dangling alignment address without calling the resource
-$fn:"MemoryResource_allocate"(&MemoryResource r, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"MemoryResource_allocate"(&MemoryResource r, uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $if (!memres_is_pow2(alignment)) {
         $ret MEMRES_E_ALIGN;
     }
@@ -52,14 +52,14 @@ $fn:"MemoryResource_allocate"(&MemoryResource r, uint64 bytes, uint64 alignment,
         $ret MEMRES_E_SIZE;
     }
     $if (bytes == 0) {
-        *out <- alignment as &uint8;
+        *out <- memi_ref(alignment);
         $ret MEMRES_OK;
     }
     $ret r.do_allocate(r.state, bytes, alignment, out);
 }
 
 $fn:"MemoryResource_deallocate"(&MemoryResource r, &uint8 p, uint64 bytes, uint64 alignment) -> int64 {
-    $if (bytes == 0 || p == 0) {
+    $if (bytes == 0 || memi_is_null(p)) {
         $ret MEMRES_OK;
     }
     $ret r.do_deallocate(r.state, p, bytes, alignment);
@@ -72,7 +72,7 @@ $fn:"MemoryResource_is_equal"(&MemoryResource a, &MemoryResource b) -> bool {
 
 # identity equality: the default of do_is_equal
 $fn:"memres_equal_by_state"(&uint8 state, &MemoryResource other) -> bool {
-    $ret state == other.state;
+    $ret (state as uint64) == (other.state as uint64);
 }
 
 # ---- null_memory_resource -----------------------------------------------------------------------------------------------------------
@@ -80,7 +80,7 @@ $fn:"memres_equal_by_state"(&uint8 state, &MemoryResource other) -> bool {
 $static: MemoryResource memres_null_res;
 $static: bool memres_null_ready;
 
-$fn:"memres_null_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"memres_null_allocate"(&uint8 state, uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $ret MEMRES_E_BAD_ALLOC;
 }
 
@@ -91,7 +91,7 @@ $fn:"memres_null_deallocate"(&uint8 state, &uint8 p, uint64 bytes, uint64 alignm
 # null_memory_resource() -> the process wide resource whose allocate always fails with ERR_MEMRES_BAD_ALLOC
 $fn:"null_memory_resource"() -> &MemoryResource {
     $if (!memres_null_ready) {
-        memres_null_res.state <- &memres_null_res as &uint8;
+        memres_null_res.state <- (&memres_null_res) as &uint8;
         memres_null_res.do_allocate <- &memres_null_allocate;
         memres_null_res.do_deallocate <- &memres_null_deallocate;
         memres_null_res.do_is_equal <- &memres_equal_by_state;
@@ -108,7 +108,7 @@ $static: bool memres_nd_ready;
 $static: TlsfAllocator memres_nd_heap;
 $static: bool memres_nd_heap_ready;
 
-$fn:"memres_nd_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"memres_nd_allocate"(&uint8 state, uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $var: uint64 align <- alignment;
     $if (align < 16) {
         align <- 16;
@@ -121,7 +121,7 @@ $fn:"memres_nd_deallocate"(&uint8 state, &uint8 p, uint64 bytes, uint64 alignmen
 }
 
 $fn:"memres_nd_equal"(&uint8 state, &MemoryResource other) -> bool {
-    $ret other.state == state;
+    $ret (other.state as uint64) == (state as uint64);
 }
 
 # new_delete_resource_init(heap_bytes) -> status: sizes the process heap before first use (default 64 MiB); an initialised heap is kept
@@ -138,7 +138,7 @@ $fn:"new_delete_resource_init"(uint64 heap_bytes) -> int64 {
 
 $fn:"new_delete_resource"() -> &MemoryResource {
     $if (!memres_nd_ready) {
-        memres_nd_res.state <- &memres_nd_res as &uint8;
+        memres_nd_res.state <- (&memres_nd_res) as &uint8;
         memres_nd_res.do_allocate <- &memres_nd_allocate;
         memres_nd_res.do_deallocate <- &memres_nd_deallocate;
         memres_nd_res.do_is_equal <- &memres_nd_equal;
@@ -161,19 +161,26 @@ $fn:"new_delete_resource_used_bytes"() -> uint64 {
 
 # ---- default resource ------------------------------------------------------------------------------------------------------------------
 
-$static: &MemoryResource memres_default;
+# the address of the default resource, 0 until first use
+$static: uint64 memres_default_at;
+
+# the missing resource: "upstream 0" of the constructors
+$fn:"memres_none"() -> &MemoryResource {
+    $var: uint64 zero <- 0;
+    $ret zero as ptr as &MemoryResource;
+}
 
 $fn:"get_default_resource"() -> &MemoryResource {
-    $if (memres_default == 0) {
-        memres_default <- new_delete_resource();
+    $if (memres_default_at == 0) {
+        memres_default_at <- new_delete_resource() as uint64;
     }
-    $ret memres_default;
+    $ret memres_default_at as ptr as &MemoryResource;
 }
 
 # set_default_resource(r) -> the previous default; the new resource must outlive every container created afterwards
 $fn:"set_default_resource"(&MemoryResource r) -> &MemoryResource {
     $var: &MemoryResource prev <- get_default_resource();
-    memres_default <- r;
+    memres_default_at <- r as uint64;
     $ret prev;
 }
 
@@ -185,7 +192,7 @@ $struct:AllocatorResource {
     MemoryResource res;
 }
 
-$fn:"allocres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, &&uint8 out) -> int64 {
+$fn:"allocres_allocate"(&uint8 state, uint64 bytes, uint64 alignment, & &uint8 out) -> int64 {
     $ret memres_from_mem(Allocator_allocate((state as &AllocatorResource).alloc, bytes, alignment, out));
 }
 
@@ -219,7 +226,7 @@ $struct:ResourceAllocator {
     AllocStats st;
 }
 
-$fn:"resalloc_allocate"(&uint8 state, uint64 size, uint64 align, &&uint8 out) -> int64 {
+$fn:"resalloc_allocate"(&uint8 state, uint64 size, uint64 align, & &uint8 out) -> int64 {
     $var: &ResourceAllocator ra <- state as &ResourceAllocator;
     $var: int64 st <- MemoryResource_allocate(ra.res, size, align, out);
     $if (st == 0) {

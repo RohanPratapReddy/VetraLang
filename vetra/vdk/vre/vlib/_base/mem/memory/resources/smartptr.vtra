@@ -20,10 +20,10 @@ $fn:"UniquePtr_nop_deleter"(&uint8 p) {
 }
 
 $fn:"UniquePtr_null"(&UniquePtr u) {
-    u.ptr <- 0;
+    u.ptr <- memi_null();
     u.size <- 0;
     u.align <- 1;
-    u.res <- 0;
+    u.res <- memres_none();
     u.deleter <- &UniquePtr_nop_deleter;
     $ret;
 }
@@ -40,7 +40,7 @@ $fn:"UniquePtr_new"(&UniquePtr u, &uint8 p, uint64 size, uint64 align, &MemoryRe
 
 # make_unique(u, res, size, align, deleter) -> status: a zero filled object from res
 $fn:"make_unique"(&UniquePtr u, &MemoryResource res, uint64 size, uint64 align, $fn(&uint8) deleter) -> int64 {
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- memi_null();
     $var: int64 st <- MemoryResource_allocate(res, size, align, &p);
     $if (st != 0) {
         $ret st;
@@ -52,7 +52,7 @@ $fn:"make_unique"(&UniquePtr u, &MemoryResource res, uint64 size, uint64 align, 
 
 # make_unique_for_overwrite: the same without the zero fill
 $fn:"make_unique_for_overwrite"(&UniquePtr u, &MemoryResource res, uint64 size, uint64 align, $fn(&uint8) deleter) -> int64 {
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- memi_null();
     $var: int64 st <- MemoryResource_allocate(res, size, align, &p);
     $if (st != 0) {
         $ret st;
@@ -66,25 +66,25 @@ $fn:"UniquePtr_get"(&UniquePtr u) -> &uint8 {
 }
 
 $fn:"UniquePtr_is_null"(&UniquePtr u) -> bool {
-    $ret u.ptr == 0;
+    $ret memi_is_null(u.ptr);
 }
 
 # UniquePtr_release(u) -> the pointer; ownership is given up, nothing is deleted
 $fn:"UniquePtr_release"(&UniquePtr u) -> &uint8 {
     $var: &uint8 p <- u.ptr;
-    u.ptr <- 0;
+    u.ptr <- memi_null();
     $ret p;
 }
 
 # UniquePtr_reset(u): deletes the pointee (deleter, then the memory) and leaves u null
 $fn:"UniquePtr_reset"(&UniquePtr u) -> int64 {
     $var: &uint8 p <- u.ptr;
-    $if (p == 0) {
+    $if (memi_is_null(p)) {
         $ret MEMRES_OK;
     }
-    u.ptr <- 0;
+    u.ptr <- memi_null();
     u.deleter(p);
-    $if (u.res != 0) {
+    $if ((u.res as uint64) != 0) {
         $ret MemoryResource_deallocate(u.res, p, u.size, u.align);
     }
     $ret MEMRES_OK;
@@ -95,9 +95,9 @@ $fn:"UniquePtr_reset_to"(&UniquePtr u, &uint8 p) -> int64 {
     $var: &uint8 old <- u.ptr;
     $var: int64 st <- 0;
     u.ptr <- p;
-    $if (old != 0 && old != p) {
+    $if (!memi_is_null(old) && (old as uint64) != (p as uint64)) {
         u.deleter(old);
-        $if (u.res != 0) {
+        $if ((u.res as uint64) != 0) {
             st <- MemoryResource_deallocate(u.res, old, u.size, u.align);
         }
     }
@@ -114,7 +114,7 @@ $fn:"UniquePtr_swap"(&UniquePtr a, &UniquePtr b) {
 # UniquePtr_into_unique(u, alloc, out): bridge to $std::mem::Unique for a pointer that came from this allocator (no reallocation)
 $fn:"UniquePtr_into_unique"(&UniquePtr u, &Allocator alloc, &Unique out) {
     Unique_from_raw(out, u.ptr, alloc, u.size, u.align, u.deleter);
-    u.ptr <- 0;
+    u.ptr <- memi_null();
     $ret;
 }
 
@@ -131,7 +131,7 @@ $struct:UniquePtrArray {
 # make_unique_array(a, res, n, elem_size, align) -> status: n zero filled elements, checked size (ERR_MEMRES_BAD_ARRAY_NEW_LENGTH)
 $fn:"make_unique_array"(&UniquePtrArray a, &MemoryResource res, uint64 n, uint64 elem_size, uint64 align) -> int64 {
     $var: uint64 total <- 0;
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- memi_null();
     $var: int64 st <- 0;
     $if (!memi_mul(n, elem_size, &total)) {
         $ret MEMRES_E_ARRAY_LENGTH;
@@ -151,7 +151,7 @@ $fn:"make_unique_array"(&UniquePtrArray a, &MemoryResource res, uint64 n, uint64
 
 $fn:"make_unique_array_for_overwrite"(&UniquePtrArray a, &MemoryResource res, uint64 n, uint64 elem_size, uint64 align) -> int64 {
     $var: uint64 total <- 0;
-    $var: &uint8 p <- 0;
+    $var: &uint8 p <- memi_null();
     $var: int64 st <- 0;
     $if (!memi_mul(n, elem_size, &total)) {
         $ret MEMRES_E_ARRAY_LENGTH;
@@ -177,11 +177,11 @@ $fn:"UniquePtrArray_get"(&UniquePtrArray a) -> &uint8 {
 }
 
 # UniquePtrArray_index(a, i, out) -> status: ERR_MEMRES_OUT_OF_RANGE for i >= len; *out is the element address
-$fn:"UniquePtrArray_index"(&UniquePtrArray a, uint64 i, &&uint8 out) -> int64 {
+$fn:"UniquePtrArray_index"(&UniquePtrArray a, uint64 i, & &uint8 out) -> int64 {
     $if (i >= a.len) {
         $ret MEMRES_E_RANGE;
     }
-    *out <- a.ptr + i * a.elem_size;
+    *out <- memi_at(a.ptr, i * a.elem_size);
     $ret MEMRES_OK;
 }
 
@@ -189,20 +189,20 @@ $fn:"UniquePtrArray_as_slice"(&UniquePtrArray a) -> str {
     $ret $slice(a.ptr, a.len * a.elem_size);
 }
 
-$fn:"UniquePtrArray_release"(&UniquePtrArray a, &&uint8 out, &uint64 len) {
+$fn:"UniquePtrArray_release"(&UniquePtrArray a, & &uint8 out, &uint64 len) {
     *out <- a.ptr;
     *len <- a.len;
-    a.ptr <- 0;
+    a.ptr <- memi_null();
     a.len <- 0;
     $ret;
 }
 
 $fn:"UniquePtrArray_reset"(&UniquePtrArray a) -> int64 {
     $var: int64 st <- 0;
-    $if (a.ptr != 0) {
+    $if (!memi_is_null(a.ptr)) {
         st <- MemoryResource_deallocate(a.res, a.ptr, a.len * a.elem_size, a.align);
     }
-    a.ptr <- 0;
+    a.ptr <- memi_null();
     a.len <- 0;
     $ret st;
 }
@@ -226,31 +226,37 @@ $struct:WeakPtr {
 }
 
 $fn:"ctrl_word"(&uint8 ctrl, uint64 i) -> uint64 {
-    $ret memi_load64(ctrl + i * 8);
+    $ret memi_load64(memi_at(ctrl, i * 8));
 }
 
 $fn:"ctrl_set"(&uint8 ctrl, uint64 i, uint64 v) {
-    memi_store64(ctrl + i * 8, v);
+    memi_store64(memi_at(ctrl, i * 8), v);
+    $ret;
+}
+
+# the deleter of a block (word 2 holds the function)
+$fn:"ctrl_deleter_set"(&uint8 ctrl, $fn(&uint8) deleter) {
+    *(memi_at(ctrl, 16) as ptr as &$fn(&uint8)) <- deleter;
     $ret;
 }
 
 $fn:"SharedPtr_null"(&SharedPtr s) {
-    s.ptr <- 0;
-    s.ctrl <- 0;
+    s.ptr <- memi_null();
+    s.ctrl <- memi_null();
     $ret;
 }
 
 # SharedPtr_from_raw(s, res, p, size, align, deleter) -> status: allocates a control block from res; deleter(p) runs when strong reaches 0
 $fn:"SharedPtr_from_raw"(&SharedPtr s, &MemoryResource res, &uint8 p, uint64 size, uint64 align, $fn(&uint8) deleter) -> int64 {
-    $var: &uint8 ctrl <- 0;
+    $var: &uint8 ctrl <- memi_null();
     $var: int64 st <- MemoryResource_allocate(res, CTRL_BYTES, 16, &ctrl);
     $if (st != 0) {
         $ret st;
     }
     ctrl_set(ctrl, 0, 1);
     ctrl_set(ctrl, 1, 1);
-    memi_store64(ctrl + 16, 0);
-    *((ctrl + 16) as &$fn(&uint8)) <- deleter;
+    ctrl_set(ctrl, 2, 0);
+    ctrl_deleter_set(ctrl, deleter);
     ctrl_set(ctrl, 3, res as uint64);
     ctrl_set(ctrl, 4, p as uint64);
     ctrl_set(ctrl, 5, size);
@@ -263,7 +269,7 @@ $fn:"SharedPtr_from_raw"(&SharedPtr s, &MemoryResource res, &uint8 p, uint64 siz
 
 # make_shared(s, res, size, align, deleter) -> status: object and control block in one allocation; the object is zero filled
 $fn:"make_shared"(&SharedPtr s, &MemoryResource res, uint64 size, uint64 align, $fn(&uint8) deleter) -> int64 {
-    $var: &uint8 blk <- 0;
+    $var: &uint8 blk <- memi_null();
     $var: uint64 off <- CTRL_BYTES;
     $var: uint64 balign <- 16;
     $var: int64 st <- 0;
@@ -283,16 +289,16 @@ $fn:"make_shared"(&SharedPtr s, &MemoryResource res, uint64 size, uint64 align, 
     $if (st != 0) {
         $ret st;
     }
-    memi_zero(blk + off, size);
+    memi_zero(memi_at(blk, off), size);
     ctrl_set(blk, 0, 1);
     ctrl_set(blk, 1, 1);
-    *((blk + 16) as &$fn(&uint8)) <- deleter;
+    ctrl_deleter_set(blk, deleter);
     ctrl_set(blk, 3, res as uint64);
-    ctrl_set(blk, 4, (blk + off) as uint64);
+    ctrl_set(blk, 4, (blk as uint64) + off);
     ctrl_set(blk, 5, size);
     ctrl_set(blk, 6, align);
     ctrl_set(blk, 7, off);
-    s.ptr <- blk + off;
+    s.ptr <- memi_at(blk, off);
     s.ctrl <- blk;
     $ret MEMRES_OK;
 }
@@ -311,7 +317,7 @@ $fn:"SharedPtr_get"(&SharedPtr s) -> &uint8 {
 }
 
 $fn:"SharedPtr_use_count"(&SharedPtr s) -> uint64 {
-    $if (s.ctrl == 0) {
+    $if (memi_is_null(s.ctrl)) {
         $ret 0;
     }
     $ret ctrl_word(s.ctrl, 0);
@@ -323,7 +329,7 @@ $fn:"SharedPtr_unique"(&SharedPtr s) -> bool {
 
 # SharedPtr_clone(s, out) -> status: strong + 1; ERR_MEMRES_REFCOUNT_OVERFLOW above 2^63 - 1
 $fn:"SharedPtr_clone"(&SharedPtr s, &SharedPtr out) -> int64 {
-    $if (s.ctrl == 0) {
+    $if (memi_is_null(s.ctrl)) {
         *out <- *s;
         $ret MEMRES_OK;
     }
@@ -345,7 +351,7 @@ $fn:"SharedPtr_aliasing"(&SharedPtr owner, &uint8 stored, &SharedPtr out) -> int
 # drop one weak reference of the block; at zero the block (or the separate control block) goes back to its resource
 $fn:"ctrl_release_weak"(&uint8 ctrl) -> int64 {
     $var: uint64 w <- ctrl_word(ctrl, 1) - 1;
-    $var: &MemoryResource res <- ctrl_word(ctrl, 3) as &MemoryResource;
+    $var: &MemoryResource res <- ctrl_word(ctrl, 3) as ptr as &MemoryResource;
     $var: uint64 off <- ctrl_word(ctrl, 7);
     $var: uint64 balign <- 16;
     ctrl_set(ctrl, 1, w);
@@ -365,16 +371,16 @@ $fn:"ctrl_release_weak"(&uint8 ctrl) -> int64 {
 $fn:"SharedPtr_reset"(&SharedPtr s) -> int64 {
     $var: &uint8 ctrl <- s.ctrl;
     $var: uint64 n <- 0;
-    $var: $fn(&uint8) del <- *((ctrl + 16) as &$fn(&uint8));
-    $if (ctrl == 0) {
+    $if (memi_is_null(ctrl)) {
         $ret MEMRES_OK;
     }
-    s.ctrl <- 0;
-    s.ptr <- 0;
+    $var: $fn(&uint8) del <- *(memi_at(ctrl, 16) as ptr as &$fn(&uint8));
+    s.ctrl <- memi_null();
+    s.ptr <- memi_null();
     n <- ctrl_word(ctrl, 0) - 1;
     ctrl_set(ctrl, 0, n);
     $if (n == 0) {
-        del(ctrl_word(ctrl, 4) as &uint8);
+        del(memi_ref(ctrl_word(ctrl, 4)));
         $ret ctrl_release_weak(ctrl);
     }
     $ret MEMRES_OK;
@@ -397,11 +403,11 @@ $fn:"SharedPtr_owner_hash"(&SharedPtr a) -> uint64 {
 }
 
 $fn:"SharedPtr_owner_equal"(&SharedPtr a, &SharedPtr b) -> bool {
-    $ret a.ctrl == b.ctrl;
+    $ret (a.ctrl as uint64) == (b.ctrl as uint64);
 }
 
 $fn:"SharedPtr_downgrade"(&SharedPtr s, &WeakPtr out) {
-    $if (s.ctrl != 0) {
+    $if (!memi_is_null(s.ctrl)) {
         ctrl_set(s.ctrl, 1, ctrl_word(s.ctrl, 1) + 1);
     }
     out.ptr <- s.ptr;
@@ -410,13 +416,13 @@ $fn:"SharedPtr_downgrade"(&SharedPtr s, &WeakPtr out) {
 }
 
 $fn:"WeakPtr_new"(&WeakPtr w) {
-    w.ptr <- 0;
-    w.ctrl <- 0;
+    w.ptr <- memi_null();
+    w.ctrl <- memi_null();
     $ret;
 }
 
 $fn:"WeakPtr_use_count"(&WeakPtr w) -> uint64 {
-    $if (w.ctrl == 0) {
+    $if (memi_is_null(w.ctrl)) {
         $ret 0;
     }
     $ret ctrl_word(w.ctrl, 0);
@@ -438,7 +444,7 @@ $fn:"WeakPtr_lock"(&WeakPtr w, &SharedPtr out) -> bool {
 }
 
 $fn:"WeakPtr_clone"(&WeakPtr w, &WeakPtr out) {
-    $if (w.ctrl != 0) {
+    $if (!memi_is_null(w.ctrl)) {
         ctrl_set(w.ctrl, 1, ctrl_word(w.ctrl, 1) + 1);
     }
     *out <- *w;
@@ -447,9 +453,9 @@ $fn:"WeakPtr_clone"(&WeakPtr w, &WeakPtr out) {
 
 $fn:"WeakPtr_reset"(&WeakPtr w) -> int64 {
     $var: &uint8 ctrl <- w.ctrl;
-    w.ctrl <- 0;
-    w.ptr <- 0;
-    $if (ctrl == 0) {
+    w.ctrl <- memi_null();
+    w.ptr <- memi_null();
+    $if (memi_is_null(ctrl)) {
         $ret MEMRES_OK;
     }
     $ret ctrl_release_weak(ctrl);
@@ -514,7 +520,7 @@ $fn:"AtomicSharedPtr_exchange"(&AtomicSharedPtr a, &SharedPtr desired, &SharedPt
 # compare_exchange_strong(a, expected, desired) -> true when owner and stored pointer matched and desired was installed
 $fn:"AtomicSharedPtr_compare_exchange_strong"(&AtomicSharedPtr a, &SharedPtr expected, &SharedPtr desired) -> bool {
     $var: SharedPtr old <- a.slot;
-    $if (a.slot.ctrl == expected.ctrl && a.slot.ptr == expected.ptr) {
+    $if ((a.slot.ctrl as uint64) == (expected.ctrl as uint64) && (a.slot.ptr as uint64) == (expected.ptr as uint64)) {
         a.slot <- *desired;
         SharedPtr_reset(&old);
         $ret true;
