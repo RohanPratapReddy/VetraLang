@@ -156,44 +156,190 @@ $fn: own_mutation_check(ptr cx, int64 base, int64 t, ptr np, int64 nl, int64 at)
 }
 # ---- writing through a shared reference ----------------------------------------------------------------------------------------------------------------------
 # "&T" gives reading only: no assignment to what it refers to, no growth of a container reached through it, no "&mut" of a part of it and no passing it
-# where "&mut" is taken. The check follows the variable the place is rooted at; a shared reference held in a field, and what the methods of a user type
-# do with their receiver, are not followed. It holds for program sources only: the libraries of the toolchain tree still write output parameters declared "&T".
+# where "&mut" is taken. The check walks the place from the variable it is rooted at through its fields and elements, so a shared reference held in a field
+# counts too. A method has an implicit receiver, so whether it changes the object is taken from its body: a write rooted at "$cslf", or a call of such a
+# method on "$cslf", marks it, and every call of a marked method on a receiver reached through a shared reference is refused when the whole program has
+# been read. It holds for program sources only: the libraries of the toolchain tree still write output parameters declared "&T". A place that goes through
+# the result of a call, and a call through a trait object or a function value, are not followed.
+# the methods that change what they are called on: per function a mark, calls of a method on the receiver ("a calls b"), and calls through a shared reference
+$const: int64 RECV <- 1360;
+$const: int64 RECV_CAP <- 65536;
+$fn: recv_state(ptr cx) -> ptr {
+    $if (rd(cx, RECV) == 0) {
+        $var: ptr s <- perm_alloc(cx, 40);
+        mem_zero(s, 40);
+        wr(s, 16, perm_alloc(cx, MAX_FNS * 8) as int64);
+        wr(s, 24, perm_alloc(cx, RECV_CAP * 16) as int64);
+        wr(s, 32, perm_alloc(cx, RECV_CAP * 24) as int64);
+        mem_zero(rd(s, 16) as ptr, MAX_FNS * 8);
+        wr(cx, RECV, s as int64);
+    }
+    $ret rd(cx, RECV) as ptr;
+}
+$fn: recv_mark(ptr cx, int64 fi) -> void { $if (fi >= 0 && fi < MAX_FNS) { wr(rd(recv_state(cx), 16) as ptr, fi * 8, 1); } }
+$fn: recv_edge(ptr cx, int64 caller, int64 callee) -> void {
+    $var: ptr s <- recv_state(cx);
+    $var: int64 n <- rd(s, 0);
+    $if (n >= RECV_CAP) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more calls of methods on their own receiver than can be followed"); $ret; }
+    wr(rd(s, 24) as ptr, n * 16, caller); wr(rd(s, 24) as ptr, n * 16 + 8, callee);
+    wr(s, 0, n + 1);
+}
+$fn: recv_check(ptr cx, int64 callee, int64 at) -> void {
+    $var: ptr s <- recv_state(cx);
+    $var: int64 n <- rd(s, 8);
+    $if (n >= RECV_CAP) { diag_emit(cx, E_UNSUPPORTED, at, "more method calls through shared references than can be followed"); $ret; }
+    wr(rd(s, 32) as ptr, n * 24, callee); wr(rd(s, 32) as ptr, n * 24 + 8, at); wr(rd(s, 32) as ptr, n * 24 + 16, rd(cx, P_MOD));
+    wr(s, 8, n + 1);
+}
+# after the whole program: the marks spread to the callers on the same receiver, then the calls through shared references are judged
+$fn: recv_verify(ptr cx) -> void {
+    $if (rd(cx, RECV) == 0) { $ret; }
+    $var: ptr s <- recv_state(cx);
+    $var: ptr marks <- rd(s, 16) as ptr;
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: int64 i <- 0;
+        $while (i < rd(s, 0)) {
+            $var: int64 a <- rd(rd(s, 24) as ptr, i * 16);
+            $if (rd(marks, a * 8) == 0 && rd(marks, rd(rd(s, 24) as ptr, i * 16 + 8) * 8) != 0) { wr(marks, a * 8, 1); changed <- true; }
+            i <- i + 1;
+        }
+    }
+    $var: int64 k <- 0;
+    $while (k < rd(s, 8)) {
+        $var: ptr c <- (rd(s, 32) + k * 24) as ptr;
+        $if (rd(marks, rd(c, 0) * 8) != 0) {
+            mod_select(cx, rd(c, 16));
+            diag_emit(cx, E_BORROW, rd(c, 8), "this method changes its receiver, which is reached through a shared reference; take &mut (E0596)");
+        }
+        k <- k + 1;
+    }
+}
+$fn: own_mutates_name(ptr np, int64 nl) -> bool {
+    $ret name_is(np, nl, "push") || name_is(np, nl, "pop") || name_is(np, nl, "insert") || name_is(np, nl, "remove") || name_is(np, nl, "clear")
+        || name_is(np, nl, "truncate") || name_is(np, nl, "extend") || name_is(np, nl, "append") || name_is(np, nl, "resize") || name_is(np, nl, "reserve")
+        || name_is(np, nl, "drain") || name_is(np, nl, "swap_remove") || name_is(np, nl, "retain") || name_is(np, nl, "grow") || name_is(np, nl, "release");
+}
+$fn: own_shared_diag(ptr cx, int64 at) -> void { diag_emit(cx, E_BORROW, at, "nothing may be changed through a shared reference; take &mut (E0596)"); }
 $fn: own_shared_rule(ptr cx) -> bool { $ret own_strict(cx) && !mod_trusted(cx, rd(cx, P_MOD)); }
+$fn: ty_is_shared_ref(ptr cx, int64 t) -> bool { $ret t >= T_USER && ty_is_ref(cx, t) && rd(ty_rec(cx, t), 48) == 0; }
 $fn: own_slot_shared(ptr cx, int64 slot) -> bool {
     $if (!own_shared_rule(cx)) { $ret false; }
     $var: int64 i <- rd(cx, Y_LOC_COUNT) - 1;
     $while (i >= rd(cx, Y_LOC_BASE)) {
-        $if (rd(loc_rec(cx, i), 24) == slot) {
-            $var: int64 t <- rd(loc_rec(cx, i), 16);
-            $ret t >= T_USER && ty_is_ref(cx, t) && rd(ty_rec(cx, t), 48) == 0;
-        }
+        $if (rd(loc_rec(cx, i), 24) == slot) { $ret ty_is_shared_ref(cx, rd(loc_rec(cx, i), 16)); }
         i <- i - 1;
     }
     $ret false;
 }
-# does the expression that starts here name a part of ("part") or exactly (not "part") a variable that is a shared reference
+# what a walk along a place found
+$const: int64 OW_INNER <- 0;      # a "*" in front
+$const: int64 OW_SELF <- 8;       # rooted at $cslf
+$const: int64 OW_SHARED <- 16;    # an access went through a shared reference
+$const: int64 OW_FIELD <- 24;     # and that reference was held in a field or an element
+$const: int64 OW_TYPE <- 32;      # the type the walk ended at (T_ERR when unknown)
+$const: int64 OW_HOPS <- 40;      # accesses after the root
+$const: int64 OW_NAME <- 48;      # the method name when the place ends in a call, else 0
+$const: int64 OW_NLEN <- 56;
+$const: int64 OW_AT <- 64;
+# walks "[*] root (.name | [..])*" from the current token and leaves the lexer behind it; false when there is no variable at the root
+$fn: own_walk(ptr cx, ptr w) -> bool {
+    mem_zero(w, 80);
+    $while (tok_is_op(cx, op1(42)) || tok_is_op(cx, op1(40))) { $if (tok_is_op(cx, op1(42))) { wr(w, OW_INNER, 1); } lex_next(cx); }
+    $if (rd(cx, L_KIND) != K_IDENT && !at_word(cx, "$cslf")) { $ret false; }
+    $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (li < 0) { $ret false; }
+    $if (at_word(cx, "$cslf")) { wr(w, OW_SELF, 1); }
+    $var: int64 t <- rd(loc_rec(cx, li), 16);
+    lex_next(cx);
+    $while (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91))) {
+        $if (t >= T_USER && ty_is_ref(cx, t)) {
+            $if (ty_is_shared_ref(cx, t)) { wr(w, OW_SHARED, 1); $if (rd(w, OW_HOPS) > 0) { wr(w, OW_FIELD, 1); } }
+            t <- ty_pointee(cx, t);
+        }
+        $if (tok_is_op(cx, op1(46))) {
+            lex_next(cx);
+            $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_INT) { t <- T_ERR; $break; }
+            $var: ptr np <- tok_ptr(cx);
+            $var: int64 nl <- tok_len(cx);
+            $var: int64 at <- rd(cx, L_START);
+            lex_next(cx);
+            $if (tok_is_op(cx, op1(40))) { wr(w, OW_NAME, np as int64); wr(w, OW_NLEN, nl); wr(w, OW_AT, at); $break; }
+            $var: int64 next <- T_ERR;
+            $if (t >= T_USER && ty_is_struct(cx, t)) {
+                $var: int64 fi <- ty_field_find(cx, t, np, nl);
+                $if (fi >= 0) { next <- rd((rd(ty_rec(cx, t), 40) + fi * 48) as ptr, 16); }
+            }
+            t <- next;
+        } $else {
+            $var: int64 d <- 0;
+            $loop {
+                $if (rd(cx, L_KIND) == K_EOF) { $break; }
+                $if (tok_is_op(cx, op1(91))) { d <- d + 1; }
+                $if (tok_is_op(cx, op1(93))) { d <- d - 1; $if (d == 0) { lex_next(cx); $break; } }
+                lex_next(cx);
+            }
+            $if (t >= T_USER && ty_is_array(cx, t)) { t <- ty_pointee(cx, t); }
+            $else $if (t >= T_USER && (ty_is_slice(cx, t) || ty_instance_of(cx, t, "$list"))) { t <- ty_first_arg(cx, t); }
+            $else { t <- T_ERR; }
+        }
+        wr(w, OW_HOPS, rd(w, OW_HOPS) + 1);
+    }
+    wr(w, OW_TYPE, t);
+    $ret true;
+}
+# does the expression that starts here write through a shared reference: a part of a place ("part"), or exactly a shared reference handed on where "&mut"
+# is taken (not "part").
 $fn: own_shared_root(ptr cx, bool part) -> bool {
     $if (!own_shared_rule(cx)) { $ret false; }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
-    $var: bool inner <- false;
-    $while (tok_is_op(cx, op1(42)) || tok_is_op(cx, op1(40))) { $if (tok_is_op(cx, op1(42))) { inner <- true; } lex_next(cx); }
+    $var: ptr w <- arena_alloc(cx, 80);
     $var: bool r <- false;
-    $if (rd(cx, L_KIND) == K_IDENT) {
-        $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
-        lex_next(cx);
-        $if (li >= 0) {
-            $var: int64 t <- rd(loc_rec(cx, li), 16);
-            $if (t >= T_USER && ty_is_ref(cx, t) && rd(ty_rec(cx, t), 48) == 0) {
-                $if (part) { r <- inner || tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91)); }
-                $else { r <- !inner && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41))); }
-            }
-        }
+    $if (own_walk(cx, w) && rd(w, OW_NAME) == 0) {
+        $var: bool deref <- rd(w, OW_INNER) != 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE));
+        $if (part) { r <- rd(w, OW_SHARED) != 0 || deref; }
+        $else { r <- rd(w, OW_INNER) == 0 && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41))) && ty_is_shared_ref(cx, rd(w, OW_TYPE)); }
     }
     lex_restore(cx, sv);
     $ret r;
 }
-$fn: own_shared_diag(ptr cx, int64 at) -> void { diag_emit(cx, E_BORROW, at, "nothing may be changed through a shared reference; take &mut (E0596)"); }
+# is the place that starts here rooted at $cslf ("part": something inside it or behind it, else also the whole receiver)
+$fn: own_self_place(ptr cx, bool part) -> bool {
+    $if (!own_shared_rule(cx)) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: ptr w <- arena_alloc(cx, 80);
+    $var: bool r <- own_walk(cx, w) && rd(w, OW_SELF) != 0 && rd(w, OW_NAME) == 0 && (!part || rd(w, OW_HOPS) > 0 || rd(w, OW_INNER) != 0);
+    lex_restore(cx, sv);
+    $ret r;
+}
+# a write through "&mut" of the place that starts here follows: when it is rooted at $cslf the method being compiled changes its receiver
+$fn: own_self_write(ptr cx) -> void { $if (own_self_place(cx, false)) { recv_mark(cx, rd(cx, P_FN)); } }
+# the token here is a variable: when the place it starts ends in a method call, the call is judged (or noted for the end of the program)
+$fn: own_call_note(ptr cx) -> void {
+    $if (!own_shared_rule(cx)) { $ret; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: ptr w <- arena_alloc(cx, 80);
+    $var: bool found <- own_walk(cx, w) && rd(w, OW_NAME) != 0 && (rd(w, OW_SHARED) != 0 || rd(w, OW_SELF) != 0) && rd(w, OW_TYPE) != T_ERR;
+    lex_restore(cx, sv);
+    $if (!found) { $ret; }
+    $var: int64 t <- rd(w, OW_TYPE);
+    $var: ptr np <- rd(w, OW_NAME) as ptr;
+    $var: int64 nl <- rd(w, OW_NLEN);
+    $var: int64 fi <- find_method(cx, t, np, nl);
+    $if (fi >= 0 && !mod_trusted(cx, rd(fn_rec(cx, fi), 128))) {
+        $if (rd(w, OW_SELF) != 0) { recv_edge(cx, rd(cx, P_FN), fi); }
+        $if (rd(w, OW_SHARED) != 0) { recv_check(cx, fi, rd(w, OW_AT)); }
+        $ret;
+    }
+    $if (!own_mutates_name(np, nl) || !own_is_container(cx, t)) { $ret; }
+    $if (rd(w, OW_SELF) != 0) { recv_mark(cx, rd(cx, P_FN)); }
+    # a container held by a variable that is a shared reference is judged where the method is compiled
+    $if (rd(w, OW_FIELD) != 0) { own_shared_diag(cx, rd(w, OW_AT)); }
+}
 
 # "r <- &x": x must live as long as r
 $fn: own_outlive_check(ptr cx, int64 reflocal, int64 borrowed_slot, int64 at) -> void {

@@ -693,6 +693,24 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
     diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this VIR operation");
 }
 
+# Moves the stack pointer down by the frame. Stacks of threads and routines end in one guard page, so a large frame is taken a page at a time and every page
+# is read on the way (r10 counts the pages; it carries no argument): the first access beyond the stack lands in the guard and faults. A frame below the limit
+# cannot pass the guard, because every call and the push of rbp write at the stack pointer.
+$const: int64 PROBE_LIMIT <- 4080;
+$fn: frame_reserve(ptr cx, int64 frame) -> void {
+    $if (frame <= PROBE_LIMIT) { ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, frame); $ret; }
+    $if (frame >= 4096) {
+        ebytes2(cx, 0x41, 0xBA); e32(cx, frame / 4096);
+        $var: int64 top <- x_pos(cx);
+        ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, 4096);          # sub rsp, 4096
+        ebytes4(cx, 0xF6, 0x04, 0x24, 0x00);                   # test byte [rsp], 0
+        ebytes3(cx, 0x41, 0xFF, 0xCA);                         # dec r10d
+        ebytes2(cx, 0x75, (top - (x_pos(cx) + 2)) & 255);      # jnz top
+    }
+    ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, frame % 4096);
+    ebytes4(cx, 0xF6, 0x04, 0x24, 0x00);
+}
+
 # one function: prologue, parameter spill, the body, label resolution
 $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     $var: ptr fr <- fn_rec(cx, fi);
@@ -707,7 +725,7 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
     wr(cx, X_JFIX, arena_alloc(cx, rd(cx, V_COUNT) * 16 + 16) as int64);
     eb(cx, 0x55); ebytes3(cx, 0x48, 0x89, 0xE5);
-    ebytes3(cx, 0x48, 0x81, 0xEC); e32(cx, frame);
+    frame_reserve(cx, frame);
     $if ((rd(cx, C_FLAGS) & F_POISON) != 0 && frame > 0) {
         # --poison: the whole frame is filled with 0xAB bytes (r10 cursor, r11 count, rax pattern; none of them carries an argument) so that a slot read before it is written
         # shows up as a repeatable failure

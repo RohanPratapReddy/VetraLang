@@ -1489,22 +1489,48 @@ $fn: str_pool_add(ptr cx, ptr p, int64 n) -> int64 {
 }
 
 # ---- global variables: a constant-table entry of kind 1 whose value is the offset in the data image -----------------------------------
+# The data image has a low zone and, from G_LOW_END, a zone for large zeroed objects: the file stores the image up to the last byte that is not zero, so a large zeroed
+# buffer placed between initialised globals would make the container and the program carry all its zeros.
+$const: int64 Y_GLOW <- 1352;
+$const: int64 G_LOW_END <- 1048576;
+$const: int64 G_BIG <- 4096;
+# the offset of a new object of sz bytes; zeroed means that nothing of it is stored in the image (-1 when the image is full)
+$fn: global_place(ptr cx, int64 al, int64 sz, bool zeroed) -> int64 {
+    $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, G_CAP) as int64); }
+    $if (!zeroed || sz < G_BIG) {
+        $var: int64 low <- (rd(cx, Y_GLOW) + al - 1) & (0 - al);
+        $if (low + sz <= G_LOW_END) {
+            wr(cx, Y_GLOW, low + sz);
+            $if (low + sz > rd(cx, Y_GSIZE)) { wr(cx, Y_GSIZE, low + sz); }
+            $ret low;
+        }
+    }
+    $var: int64 base <- rd(cx, Y_GSIZE);
+    $if (base < G_LOW_END) { base <- G_LOW_END; }
+    $var: int64 off <- (base + al - 1) & (0 - al);
+    $if (off + sz > G_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "global data"); $ret 0 - 1; }
+    wr(cx, Y_GSIZE, off + sz);
+    $ret off;
+}
 $fn: global_add(ptr cx, ptr name, int64 len, int64 ty, int64 bits, int64 has_init) -> void {
+    $var: bool zeroed <- has_init != 1 || bits == 0;
+    $var: int64 off <- global_new(cx, name, len, ty, zeroed);
+    $if (off < 0 || zeroed) { $ret; }
+    $var: int64 sz <- ty_size_of(cx, ty);
+    $var: ptr img <- rd(cx, Y_GDATA) as ptr;
+    $var: int64 i <- 0;
+    $while (i < sz && i < 8) { store_u8(img + off + i, ((bits >&s (i * 8)) & 255) as uint8); i <- i + 1; }
+    $if (off + sz > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, off + sz); }
+}
+# places a global and enters its name; returns its offset
+$fn: global_new(ptr cx, ptr name, int64 len, int64 ty, bool zeroed) -> int64 {
     $var: int64 al <- ty_align_of(cx, ty);
     $if (al < 1) { al <- 1; }
-    $var: int64 sz <- ty_size_of(cx, ty);
-    $var: int64 off <- (rd(cx, Y_GSIZE) + al - 1) & (0 - al);
-    $if (off + sz > G_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "global data"); $ret; }
-    $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, G_CAP) as int64); }
-    wr(cx, Y_GSIZE, off + sz);
-    $if (has_init == 1) {
-        $var: ptr img <- rd(cx, Y_GDATA) as ptr;
-        $var: int64 i <- 0;
-        $while (i < sz && i < 8) { store_u8(img + off + i, ((bits >&s (i * 8)) & 255) as uint8); i <- i + 1; }
-        $if (off + sz > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, off + sz); }
-    }
+    $var: int64 off <- global_place(cx, al, ty_size_of(cx, ty), zeroed);
+    $if (off < 0) { $ret off; }
     $var: int64 ci <- const_add(cx, name, len, ty, off, 0);
     wr(const_rec(cx, ci), 56, 1);
+    $ret off;
 }
 
 # parameter types of a function (the receiver and a hidden struct-return pointer are counted by the caller)
@@ -5178,7 +5204,7 @@ $fn: parse_unary(ptr cx) -> void {
         $var: int64 m <- 0;
         $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); m <- 1; }
         $if (tok_is_op(cx, op1(91)) && rd(cx, P_WANT) >= T_USER && ty_is_ref(cx, rd(cx, P_WANT))) { wr(cx, P_WANT, ty_pointee(cx, rd(cx, P_WANT))); }
-        $if (m == 1 && own_shared_root(cx, true)) { own_shared_diag(cx, at); }
+        $if (m == 1) { $if (own_shared_root(cx, true)) { own_shared_diag(cx, at); } own_self_write(cx); }
         $var: int64 elem <- own_element_of(cx);
         parse_unary(cx);
         $var: int64 t0 <- rd(cx, P_T);
@@ -5789,7 +5815,7 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
             }
             $var: int64 gone <- 0 - 1;
             $if (slot < n && !(rd(types, slot * 8) >= T_USER && ty_is_ref(cx, rd(types, slot * 8)))) { gone <- own_whole(cx); }
-            $if (slot < n && rd(types, slot * 8) >= T_USER && ty_is_ref(cx, rd(types, slot * 8)) && rd(ty_rec(cx, rd(types, slot * 8)), 48) == 1 && own_shared_root(cx, false)) { own_shared_diag(cx, rd(cx, L_START)); }
+            $if (slot < n && rd(types, slot * 8) >= T_USER && ty_is_ref(cx, rd(types, slot * 8)) && rd(ty_rec(cx, rd(types, slot * 8)), 48) == 1) { $if (own_shared_root(cx, false)) { own_shared_diag(cx, rd(cx, L_START)); } own_self_write(cx); }
             $var: bool placed <- own_place(cx);
             $var: int64 gone_at <- rd(cx, L_START);
             $if (slot < n) { parse_expr_want(cx, rd(types, slot * 8)); } $else { parse_expr(cx); }
@@ -6584,6 +6610,12 @@ $fn: parse_primary(ptr cx) -> void {
         parse_lambda(cx, want); $ret;
     }
     $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "void") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { lex_next(cx); p_set(cx, 0, T_VOID, 0); $ret; }
+    $if (k == K_IDENT || (k == K_DOLLAR && at_word(cx, "$cslf"))) { own_call_note(cx); }
+    # a name a pattern bound to a payload of type void stands for the void value
+    $if (k == K_IDENT) {
+        $var: int64 vl <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+        $if (vl >= 0 && rd(loc_rec(cx, vl), 16) == T_VOID) { lex_next(cx); p_set(cx, 0, T_VOID, 0); $ret; }
+    }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91) && want >= T_USER && ty_instance_of(cx, want, "$simd")) { parse_vec_literal(cx, want); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91)) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123) && want >= T_USER && ty_is_struct(cx, want) && find_method(cx, want, "put_literal", 11) >= 0) { parse_map_lit(cx, want, rd(cx, L_START)); $ret; }
@@ -7159,7 +7191,7 @@ $fn: bind_pending(ptr cx) -> void {
             slot <- vir_new_region(cx, nsl);
             $var: int64 dst <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot);
             vir_emit(cx, VO_MEMCPY, 0, dst, addr, ty_size_of(cx, ty));
-        } $else {
+        } $else $if (ty != T_VOID) {
             slot <- vir_new_slot(cx, ty);
             $var: int64 v <- vir_def(cx, VO_LOAD | ((ty_mach(cx, ty)) <&s 8), ty_mach(cx, ty), addr, 0, 0);
             vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, v, 0, slot);
@@ -9042,7 +9074,11 @@ $fn: stmt_ret(ptr cx) -> void {
         $var: int64 rat <- rd(cx, L_START);
         parse_expr_want(cx, rty);
         own_place_check(cx, rplace, rty, rat);
-        $if (rty == T_VOID) { $if (rd(cx, P_T) != T_ERR) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "a void function returns a value"); } }
+        $if (rty == T_VOID) {
+            # an expression of type void may be returned (a generic body returns its value whatever the type is)
+            $if (rd(cx, P_T) == T_VOID) { dfr_unwind(cx, rd(cx, C_DFRB)); vir_emit(cx, VO_RET | ((0) <&s 8), 0, 0, 0, 0); dfr_rearm(cx, rd(cx, C_DFRB)); }
+            $else $if (rd(cx, P_T) != T_ERR) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "a void function returns a value"); }
+        }
         $else $if (rd(cx, P_T) != T_ERR && coerce(cx, rty)) {
             $if (ty_is_aggr(cx, rty)) {
                 $var: int64 srcp <- mat(cx);
@@ -9586,7 +9622,10 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$continue")) { stmt_jump(cx, 0); $ret; }
         $if (intrinsic_kind(p, n) != 0) { parse_expr(cx); end_stmt(cx); $ret; }
         $if (name_is(p, n, "$cslf")) {
+            $var: bool cshw <- own_shared_root(cx, true);
+            $var: bool cselfw <- own_self_place(cx, true);
             parse_expr(cx);
+            $if (tok_is_op(cx, op2(60, 45)) || compound_op(cx) != 0) { $if (cshw) { own_shared_diag(cx, at); } $if (cselfw) { recv_mark(cx, rd(cx, P_FN)); } }
             $if (tok_is_op(cx, op2(60, 45))) { stmt_store(cx); $ret; }
             $var: int64 scop <- compound_op(cx);
             $if (scop != 0) { stmt_compound(cx, scop); $ret; }
@@ -9638,8 +9677,9 @@ $fn: parse_stmt(ptr cx) -> void {
         lex_restore(cx, sv);
     }
     $var: bool shw <- own_shared_root(cx, true);
+    $var: bool selfw <- own_self_place(cx, true);
     parse_expr(cx);
-    $if (shw && (tok_is_op(cx, op2(60, 45)) || compound_op(cx) != 0)) { own_shared_diag(cx, at); }
+    $if (tok_is_op(cx, op2(60, 45)) || compound_op(cx) != 0) { $if (shw) { own_shared_diag(cx, at); } $if (selfw) { recv_mark(cx, rd(cx, P_FN)); } }
     $if (tok_is_op(cx, op2(60, 45))) {
         stmt_store(cx);
         $ret;
@@ -10732,11 +10772,12 @@ $fn: global_aggregate(ptr cx, ptr np, int64 nl, int64 ty, int64 at) -> void {
     $if (!ok) { skip_const_init(cx); $ret; }
     $if (rd(cx, P_GREAL) != 0) { $ret; }
     $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) >= 0) { diag_emit(cx, E_DUPLICATE, at, "name"); $ret; }
-    global_add(cx, np, nl, ty, 0, 0);
-    $var: int64 gof <- rd(cx, Y_GSIZE) - sz;
-    $var: ptr img <- rd(cx, Y_GDATA) as ptr;
-    $if (img as int64 == 0) { $ret; }
-    mem_copy(img + gof, buf, sz);
+    $var: bool zeroed <- rd(npend, 0) == 0;
+    $var: int64 z <- 0;
+    $while (zeroed && z < sz) { $if (load_u8(buf + z) != 0) { zeroed <- false; } z <- z + 1; }
+    $var: int64 gof <- global_new(cx, np, nl, ty, zeroed);
+    $if (gof < 0 || zeroed) { $ret; }
+    mem_copy(rd(cx, Y_GDATA) as ptr + gof, buf, sz);
     $if (gof + sz > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, gof + sz); }
     $var: int64 k <- 0;
     $while (k < rd(npend, 0)) { reloc_add(cx, RELOC_GLOBAL + gof + rd(pend, k * 16), rd(pend, k * 16 + 8)); k <- k + 1; }

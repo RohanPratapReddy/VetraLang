@@ -4204,7 +4204,10 @@ $fn: vbfcore_sections(ptr cx, int64 entry_uid_plus_one, ptr virb, int64 vlen) ->
     $var: int64 hasg <- 0;
     $var: int64 ninit <- 0;
     # the two cells of the exception handling (the head of the handler chain and the thrown value) are the last 16 bytes of the data image
-    $if (rd(cx, C_EXC) == 1) { wr(cx, Y_GSIZE, ((rd(cx, Y_GSIZE) + 15) & (0 - 16)) + 16); wr(cx, C_EXC, 2); }
+    $if (rd(cx, C_EXC) == 1) {
+        wr(cx, Y_GSIZE, ((rd(cx, Y_GSIZE) + 15) & (0 - 16)) + 16); wr(cx, C_EXC, 2);
+        $if (rd(cx, Y_GSIZE) <= G_LOW_END) { wr(cx, Y_GLOW, rd(cx, Y_GSIZE)); }
+    }
     $if (rd(cx, Y_GSIZE) > 0) { hasg <- 1; }
     $if (rd(cx, Y_GINIT) > 0) { ninit <- 1; }
     $var: int64 nrow <- nfr + nimp + hasg;
@@ -6947,7 +6950,7 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
         f <- f + 1; r <- r + 1;
     }
     wr(cx, Y_STR_BASE, 0); wr(cx, Y_STR_LEN, 0);
-    wr(cx, Y_GSIZE, 0); wr(cx, Y_GINIT, 0); wr(cx, Y_NRELOC, 0);
+    wr(cx, Y_GSIZE, 0); wr(cx, Y_GLOW, 0); wr(cx, Y_GINIT, 0); wr(cx, Y_NRELOC, 0);
     # the pool is the blob of the data address constants (one blob only); the data image is the global row, its initial bytes the blob of its initializer
     $var: int64 pblob <- 0 - 1;
     $var: int64 kq <- 0;

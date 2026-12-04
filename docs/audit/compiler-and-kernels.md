@@ -58,6 +58,11 @@
 | `$impl: Trait for` a scalar type, methods on scalar values, inference through `&K` and `&[T]`, trait functions called by name in generic code | fixed | `lang/trait_scalar`; `concept_traits` compiles. No built in `Hash`: containers calling `key.hash()` need a library trait with impls |
 | Certificate name and product constraints down a chain (VF-11) | fixed | `vc_check.py` (68 checks) |
 | `authentication/challenge_response.vtra` constant time refusals | pending (library) | a secret password reaches PBKDF2, HMAC and SHA-256, which are not `$const_time`, and a printable check branches on it |
+| Compiling programs that use large zeroed buffers (priority kernel tests took 75 to 95 s, 72 MB images) | fixed | large zeroed objects are placed above a 1 MiB low zone, so the image no longer stores their zeros; the container hash is faster; boot tests compile in 8 to 29 s and the image is 2.4 MB |
+| A name bound to a `void` payload (`Result[void, E]`: pattern, `is_ok`, `unwrap`) | fixed | `lang/result_void` |
+| Frames larger than the guard page of a thread or routine stack (VF-27) | fixed in `compl` | pages are read in order; `lang/frame_probe`, `lang/frame_guard` |
+| Writes through shared references held in fields; methods that change their receiver (VF-29) | fixed for program sources | `lang/err_shared_through_field`, `err_shared_method`; calls through results, trait objects and function values are not followed |
+| Two callers of `boot_boot` | fixed | claim word, busy status; `tests/vdk/kernels/priority/boot_busy` |
 
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
 

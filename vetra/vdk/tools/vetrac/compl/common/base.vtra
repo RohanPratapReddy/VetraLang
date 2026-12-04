@@ -683,8 +683,9 @@ $fn: sha_h0(uint64 i) -> uint32 {
 # one 64-byte block: st = 8 state words (uint32 at 4-byte steps), p = the block, w = a 256-byte scratch area
 $fn: sha_get(ptr base, uint64 i) -> uint32 { $ret load_u32(base + i * 4); }
 $fn: sha_put(ptr base, uint64 i, uint32 v) -> void { store_u32(base + i * 4, v); }
-$fn: sha_rotr(uint32 x, uint32 n) -> uint32 { $ret ((x >&s n) | (x <&s (32 - n))) as uint32; }
 
+# w holds the message schedule (64 words) followed by the 64 round constants (filled by sha_new). A rotation of a 32 bit word is a shift of the word written twice
+# into 64 bits, so that every hashed byte costs no function call (containers are hashed three times in one compilation).
 $fn: sha_block(ptr st, ptr p, ptr w) -> void {
     $var: uint64 t <- 0;
     $while (t < 16) {
@@ -692,15 +693,19 @@ $fn: sha_block(ptr st, ptr p, ptr w) -> void {
         $var: uint32 b1 <- load_u8(p + t * 4 + 1) as uint32;
         $var: uint32 b2 <- load_u8(p + t * 4 + 2) as uint32;
         $var: uint32 b3 <- load_u8(p + t * 4 + 3) as uint32;
-        sha_put(w, t, ((b0 <&s 24) | (b1 <&s 16) | (b2 <&s 8) | b3) as uint32);
+        store_u32(w + t * 4, ((b0 <&s 24) | (b1 <&s 16) | (b2 <&s 8) | b3) as uint32);
         t <- t + 1;
     }
     $while (t < 64) {
-        $var: uint32 x <- sha_get(w, t - 15);
-        $var: uint32 y <- sha_get(w, t - 2);
-        $var: uint32 s0 <- (sha_rotr(x, 7) ^ sha_rotr(x, 18) ^ (x >&s 3)) as uint32;
-        $var: uint32 s1 <- (sha_rotr(y, 17) ^ sha_rotr(y, 19) ^ (y >&s 10)) as uint32;
-        sha_put(w, t, (sha_get(w, t - 16) + s0 + sha_get(w, t - 7) + s1) as uint32);
+        $var: uint32 x <- load_u32(w + t * 4 - 60);
+        $var: uint32 y <- load_u32(w + t * 4 - 8);
+        $var: uint64 xx <- (x as uint64) | ((x as uint64) <&s 32);
+        $var: uint64 yy <- (y as uint64) | ((y as uint64) <&s 32);
+        $var: uint32 s0 <- (((xx >&s 7) ^ (xx >&s 18)) & 0xFFFFFFFF) as uint32;
+        $var: uint32 s1 <- (((yy >&s 17) ^ (yy >&s 19)) & 0xFFFFFFFF) as uint32;
+        s0 <- (s0 ^ (x >&s 3)) as uint32;
+        s1 <- (s1 ^ (y >&s 10)) as uint32;
+        store_u32(w + t * 4, (load_u32(w + t * 4 - 64) + s0 + load_u32(w + t * 4 - 28) + s1) as uint32);
         t <- t + 1;
     }
     $var: uint32 a <- sha_get(st, 0);
@@ -713,10 +718,12 @@ $fn: sha_block(ptr st, ptr p, ptr w) -> void {
     $var: uint32 hh <- sha_get(st, 7);
     t <- 0;
     $while (t < 64) {
-        $var: uint32 S1 <- (sha_rotr(e, 6) ^ sha_rotr(e, 11) ^ sha_rotr(e, 25)) as uint32;
+        $var: uint64 ee <- (e as uint64) | ((e as uint64) <&s 32);
+        $var: uint64 aa <- (a as uint64) | ((a as uint64) <&s 32);
+        $var: uint32 S1 <- (((ee >&s 6) ^ (ee >&s 11) ^ (ee >&s 25)) & 0xFFFFFFFF) as uint32;
         $var: uint32 ch <- ((e & f) ^ ((e ^ 0xFFFFFFFF) & g)) as uint32;
-        $var: uint32 t1 <- (hh + S1 + ch + sha_k(t) + sha_get(w, t)) as uint32;
-        $var: uint32 S0 <- (sha_rotr(a, 2) ^ sha_rotr(a, 13) ^ sha_rotr(a, 22)) as uint32;
+        $var: uint32 t1 <- (hh + S1 + ch + load_u32(w + 256 + t * 4) + load_u32(w + t * 4)) as uint32;
+        $var: uint32 S0 <- (((aa >&s 2) ^ (aa >&s 13) ^ (aa >&s 22)) & 0xFFFFFFFF) as uint32;
         $var: uint32 mj <- ((a & b) ^ (a & c) ^ (b & c)) as uint32;
         $var: uint32 t2 <- (S0 + mj) as uint32;
         hh <- g; g <- f; f <- e; e <- (d + t1) as uint32; d <- c; c <- b; b <- a; a <- (t1 + t2) as uint32;
@@ -728,17 +735,21 @@ $fn: sha_block(ptr st, ptr p, ptr w) -> void {
     sha_put(st, 6, (sha_get(st, 6) + g) as uint32); sha_put(st, 7, (sha_get(st, 7) + hh) as uint32);
 }
 
-# context (persistent area): 0 state (8 words), 32 block (64 bytes), 96 fill, 104 total length, 112 scratch (256 bytes)
+# context (persistent area): 0 state (8 words), 32 block (64 bytes), 96 fill, 104 total length, 112 schedule (256 bytes), 368 round constants (256 bytes)
 $fn: sha_new(ptr cx) -> ptr {
-    $var: ptr c <- perm_alloc(cx, 400);
+    $var: ptr c <- perm_alloc(cx, 624);
     $var: uint64 i <- 0;
     $while (i < 8) { sha_put(c, i, sha_h0(i)); i <- i + 1; }
+    i <- 0;
+    $while (i < 64) { store_u32(c + 368 + i * 4, sha_k(i)); i <- i + 1; }
     $ret c;
 }
 $fn: sha_update(ptr c, ptr data, uint64 n) -> void {
     $var: uint64 fill <- load_i64(c + 96) as uint64;
     $var: uint64 i <- 0;
     $while (i < n) {
+        # whole blocks are taken from the data where it lies
+        $if (fill == 0 && n - i >= 64) { sha_block(c, data + i, c + 112); i <- i + 64; $continue; }
         store_u8(c + 32 + fill, load_u8(data + i));
         fill <- fill + 1; i <- i + 1;
         $if (fill == 64) { sha_block(c, c + 32, c + 112); fill <- 0; }

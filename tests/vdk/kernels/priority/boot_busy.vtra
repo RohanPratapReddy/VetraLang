@@ -1,0 +1,15 @@
+$privilege: ring0;
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__boot__/kernel::{ boot_boot, boot_claim };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__boot__/port::{ boot_published };
+$import: ../../../../vetra/vdk/tools/vetrac/kernels/priority/__pipeline__/port::{ pipeline_published };
+# While one caller is inside boot_boot (the claim word is taken) a second call returns the busy status and boots nothing; after the claim is given back the
+# boot runs and leaves the claim free.
+$fn: main(int64 argc, ptr argv) -> int64 {
+    boot_claim <- 1;
+    $if (boot_boot(1) != 0 - 16) { $ret 1; }
+    $if (boot_published != 0 || pipeline_published != 0 || boot_claim != 1) { $ret 2; }
+    boot_claim <- 0;
+    $if (boot_boot(2) != 0) { $ret 3; }
+    $if (boot_published != 1 || boot_claim != 0) { $ret 4; }
+    $ret 0;
+}

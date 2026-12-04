@@ -113,14 +113,11 @@ $fn: decl_extern(ptr cx, int64 sig_only) -> void {
 # ---- records in the global data ---------------------------------------------------------------------------------
 # a zeroed record of size bytes with both marks; returns its offset in the data image (-1 when full)
 $fn: ext_record(ptr cx, int64 size, int64 kind) -> int64 {
-    $var: int64 off <- (rd(cx, Y_GSIZE) + 15) & -16;
-    $if (off + size > G_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "global data"); $ret 0 - 1; }
-    $if (rd(cx, Y_GDATA) == 0) { wr(cx, Y_GDATA, perm_alloc(cx, G_CAP) as int64); }
+    $var: int64 off <- global_place(cx, 16, size, false);
+    $if (off < 0) { $ret off; }
     $var: ptr img <- rd(cx, Y_GDATA) as ptr;
-    mem_zero(img + rd(cx, Y_GINIT), off + size - rd(cx, Y_GINIT));
     wr(img, off, EXT_MARK_A); wr(img, off + 24, EXT_MARK_B); wr(img, off + 32, kind);
-    wr(cx, Y_GSIZE, off + size);
-    wr(cx, Y_GINIT, off + size);
+    $if (off + size > rd(cx, Y_GINIT)) { wr(cx, Y_GINIT, off + size); }
     $ret off;
 }
 # the code address held by the record at off, as a temporary

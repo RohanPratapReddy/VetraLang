@@ -6,7 +6,7 @@ $privilege: ring0;
 #   boot_boot(seed)  boots the ring zero kernels in order, __pipeline__ (the mandatory singleton, first) and then __vctrl__, once (a kernel that has
 #                    published its entry is not booted again). It publishes the
 #                    entries for the fabric only when every step succeeded. A failed step is remembered: later calls return the same status and boot
-#                    nothing.
+#                    nothing. While one caller runs the steps every other call returns BOOT_BUSY (-16) and does nothing.
 #   the kernel word  classifier 0x03, id 0x0105; the lifecycle operation selects the query:
 #                    0 mask of completed steps (bit 0 __pipeline__, bit 1 __vctrl__)   1 status of the failed step (0 when none failed)
 #                    2 health (0 booted, 3 not booted or failed)                        3 number of steps
@@ -23,9 +23,12 @@ $import: ./port::{ boot_entry, boot_published, boot_out };
 $const: uint64 BOOT_STEP_PIPELINE <- 1;
 $const: uint64 BOOT_STEP_VCTRL <- 2;
 $const: uint64 BOOT_STEPS <- 2;
+# returned while another caller is inside boot_boot (it boots nothing and the caller may ask again)
+$const: int64 BOOT_BUSY <- -16;
 
 $var: uint64 boot_done <- 0;
 $var: int64 boot_failure <- 0;
+$var: uint64 boot_claim <- 0;     # 1 while a caller runs the steps
 
 $fn: boot_query(word64: uint64, out: &mut uint64) -> int64 {
     $var: uint64 cls <- (word64 >&s 56) & 0xFF;
@@ -47,6 +50,13 @@ $fn: boot_entry_flat(word64: uint64, arg0: uint64, arg1: uint64) -> int64 {
 # one step failed: remember it and publish nothing
 $fn: boot_fail(status: int64) -> int64 { boot_failure <- status; $ret status; }
 $fn: boot_boot(seed: uint64) -> int64 {
+    # one caller at a time: the word is taken atomically and given back when the steps are over; a second caller (or a call from inside a step) is refused
+    $if (__atomic_cas64__((&boot_claim) as ptr, 0, 1) != 0) { $ret BOOT_BUSY; }
+    $var: int64 st <- boot_steps(seed);
+    __atomic_cas64__((&boot_claim) as ptr, 1, 0);
+    $ret st;
+}
+$fn: boot_steps(seed: uint64) -> int64 {
     $if (boot_failure != 0) { $ret boot_failure; }
     $if (boot_published == 1) { $ret 0; }
     # the steps run in this order, each complete before the next begins (plain calls of ring zero code: there is nothing asynchronous, so no sync tag; a tag in
