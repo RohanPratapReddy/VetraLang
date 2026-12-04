@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | mvc | `mvc`: read the codec and crypto units | `docs/audit/minimal-systems-compiler.md` | `vdk/tools/vetrac/mvc` |
 | system | system libraries | `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
-| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
+| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -19,15 +19,15 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | integer `/` migrated (985cfac97); L list: Brotli encoder and the partial ledger rows |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal units built, 1c6d944e9); `std-signals-library.md` rest |
-| 5 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (eighth pass 333a6fa88: signed removals) |
-| 6 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (eighth pass 0df815391); finding rows to write when `vulnerability-fixes.md` is clean |
-| 7 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (seventh pass 38fe4eee8); `vcmd` unit tests wait for the owner; wire the new workspace tables, `pkg add --workspace-dep` and manifest lint levels (24db7b6ec) |
-| 8 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (6d25d8e10) |
-| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (workspace manifests, docstring lint, 24db7b6ec) |
-| 10 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (whiteouts, bulk memory, network control queue, e1024825d); `enclave` facade checks wait for the owner |
-| 11 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 7: findings fixed, five more packages; `compression`, `security`, `pipe`, `re`, `math` rest) |
+| 3 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal units built, 1c6d944e9); `std-signals-library.md` rest |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (eighth pass 333a6fa88: signed removals) |
+| 5 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (eighth pass 0df815391); finding rows to write when `vulnerability-fixes.md` is clean |
+| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (seventh pass 38fe4eee8); `vcmd` unit tests wait for the owner; wire the new workspace tables, `pkg add --workspace-dep` and manifest lint levels (24db7b6ec) |
+| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (6d25d8e10) |
+| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (workspace manifests, docstring lint, 24db7b6ec) |
+| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (whiteouts, bulk memory, network control queue, e1024825d); `enclave` facade checks wait for the owner |
+| 10 | engines and lookups on `mvc` | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 7: findings fixed, five more packages; `compression`, `security`, `pipe`, `re`, `math` rest) |
+| 11 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index anchors, sessions, larger archives, 5a2e200bb); `.rpm`, `.pkg`, `.msi`, add-on installation, archive streaming |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -357,6 +357,7 @@ VF-46 and the device tree bound are fixed (191e4a654); the pass sees nothing els
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
 ## For the owner
+- Runtime archive limit: raised from the confirmed 64 MiB to 512 MiB unpacked and 256 MiB a file (5a2e200bb), not streaming: an 80 MB library took about 10 minutes and 1.3 GB of memory. Recommended: keep the new limit and queue streaming.
 - Precedence of `as`: `compl` applies it before unary operators, the conventions table (level marked proposed, R2-A4-05) and `mvc` after, so `~x as uint64` can differ silently. Recommended: first refuse a unary operator before `as` without parentheses, migrate the tree, then adopt the table.
 - Integer `/`, stage two: after the compiler's stage one (c88184eeb), `vlib`, engines, lookups, translational, `mvc` sources, `vcmd`, development tools, runtime programs and `others/virt` still need migrating (`compl --lib --check --integer-slash` lists places) before `/` can give a float.
 - `mvc`: the user profile accepts `-T` (the profile table refuses it; the removed first user program used it) and a user program can import port and interrupt instructions. Recommended: allow `-T` and say so in the table; refuse port and interrupt instructions in the user profile.
