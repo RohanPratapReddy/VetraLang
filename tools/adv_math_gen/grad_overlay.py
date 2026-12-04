@@ -91,6 +91,11 @@ def apply(check):
             if found.group(0) != line:
                 stale.append((name, why))
                 new = new[: found.start()] + line + new[found.end():]
+        # the older generator wrote an infinity cell as a large finite constant; every such kernel has an
+        # infinity in its workbook row, and the current generator writes the infinity itself
+        new, large = re.subn(r"\bMATH_HUGE_F64\b", "math_inf_f64()", new)
+        if large:
+            stale.append((os.path.basename(path), "%d infinity cells written as a finite constant" % large))
         if new != text and not check:
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(new)
