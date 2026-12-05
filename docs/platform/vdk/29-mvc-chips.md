@@ -105,8 +105,14 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `samd51j19a` | Cortex-M4 (integer code) | flash | image links |
 | `imxrt1062` | Cortex-M7 | RAM | image links; no flash configuration block |
 
-Not written for any chip: clocks, watchdogs, caches, peripheral registers, second cores, floating point and DSP instructions, the image formats of
-the Espressif boot ROMs, the flash boot header of i.MX RT.
+Not written for any chip: clocks, watchdogs, caches, peripheral registers, second cores, floating point and DSP instructions, the flash boot header
+of i.MX RT.
+
+`--format=esp` (written 2026-12-05, syntax compiled only, no image has been made) turns the linked ELF of `esp32`, `esp32s2`, `esp32s3`, `esp32c3` or
+`esp32c6` into the image of the ROM boot loader as the maker's `esp_app_format.h` describes it: 24 byte header (chip number from the key `image.esp`,
+flash settings fixed at DIO, half clock, 4 MB; no digest), one segment for each group of neighbouring sections, checksum. It needs a linker like any
+image. Not written: the older header of the ESP8266, the appended digest, other flash settings. Whether a ROM accepts these RAM only images is
+unconfirmed.
 
 ## 5. Firmware development checks added for chips (written, untested)
 

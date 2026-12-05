@@ -1,0 +1,117 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: --format=esp, the image the boot loader in the ROM of an ESP32 family chip reads, made from the linked ELF file. The layout is the one
+# of the maker's published header (esp_app_format.h): 24 bytes of header, for each segment its load address, its length and its bytes, zeros
+# up to the last byte of a block of 16, and there the exclusive or of all segment bytes starting from 0xEF. No digest is appended. The flash
+# settings written are DIO, half the source clock, 4 MB.
+
+$const: int64 ESP_SEGMENTS <- 16;
+
+$fn: esp_bad(ptr why) -> void {
+    put_str(2, "error[output_format]: --format=esp: ");
+    put_str(2, why);
+    put_str(2, "\n");
+    $sys_exit(2);
+}
+$fn: esp_read(ptr elf, int64 at, int64 n) -> int64 {
+    $if (at < 0 || at + n > buf_len(elf)) { esp_bad("the linked file ends too early"); }
+    $var: int64 v <- 0;
+    $var: int64 k <- n;
+    $while (k > 0) {
+        k <- k - 1;
+        v <- (v <&s 8) | byte_at(buf_data(elf), at + k);
+    }
+    $ret v;
+}
+$fn: esp_write(ptr cx, ptr b, int64 v, int64 n) -> void {
+    $var: int64 k <- 0;
+    $while (k < n) { buf_byte(cx, b, (v >&s (8 * k)) & 255); k <- k + 1; }
+}
+# the sections that occupy memory and have bytes in the file, ordered by address: a list of address, offset, size
+$fn: esp_sections(ptr cx, ptr elf) -> ptr {
+    $var: int64 table <- esp_read(elf, 32, 4);
+    $var: int64 each <- esp_read(elf, 46, 2);
+    $var: int64 count <- esp_read(elf, 48, 2);
+    $var: ptr found <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: int64 h <- table + i * each;
+        $var: int64 kind <- esp_read(elf, h + 4, 4);
+        $var: int64 flags <- esp_read(elf, h + 8, 4);
+        $var: int64 size <- esp_read(elf, h + 20, 4);
+        $if (kind != 8 && (flags & 2) != 0 && size != 0) {
+            $var: int64 address <- esp_read(elf, h + 12, 4);
+            list_push(cx, found, address);
+            list_push(cx, found, esp_read(elf, h + 16, 4));
+            list_push(cx, found, size);
+            # moved down to its place
+            $var: int64 k <- list_len(found) - 3;
+            $while (k > 0 && list_get(found, k - 3) > address) {
+                $var: int64 j <- 0;
+                $while (j < 3) {
+                    $var: int64 t <- list_get(found, k + j);
+                    list_set(found, k + j, list_get(found, k - 3 + j));
+                    list_set(found, k - 3 + j, t);
+                    j <- j + 1;
+                }
+                k <- k - 3;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret found;
+}
+$fn: esp_image(ptr cx, ptr elf_path, ptr output) -> bool {
+    $var: ptr elf <- read_file(cx, elf_path);
+    $if (elf as int64 == 0) { esp_bad("the linked file cannot be read"); }
+    $if (esp_read(elf, 0, 4) != 0x464c457f || esp_read(elf, 4, 1) != 1 || esp_read(elf, 5, 1) != 1) { esp_bad("the linked file is not a 32 bit little endian ELF file"); }
+    $var: ptr sections <- esp_sections(cx, elf);
+    # neighbours closer than 16 bytes become one segment, the gap filled with zeros
+    $var: ptr body <- buf_new(cx, 65536);
+    $var: int64 segments <- 0;
+    $var: int64 check <- 0xEF;
+    $var: int64 i <- 0;
+    $while (i < list_len(sections)) {
+        $var: int64 start <- list_get(sections, i);
+        $if ((start & 3) != 0) { esp_bad("a section does not start on 4 bytes"); }
+        $var: ptr data <- buf_new(cx, 4096);
+        $loop {
+            $var: int64 gap <- list_get(sections, i) - start - buf_len(data);
+            $if (gap < 0) { esp_bad("two sections overlap"); }
+            $while (gap > 0) { buf_byte(cx, data, 0); gap <- gap - 1; }
+            $var: int64 offset <- list_get(sections, i + 1);
+            $var: int64 size <- list_get(sections, i + 2);
+            $if (offset + size > buf_len(elf)) { esp_bad("the linked file ends too early"); }
+            buf_bytes(cx, data, buf_data(elf) + offset, size);
+            i <- i + 3;
+            $if (i >= list_len(sections)) { $break; }
+            $var: int64 between <- list_get(sections, i) - start - buf_len(data);
+            $if (between >= 16) { $break; }
+        }
+        $while ((buf_len(data) & 3) != 0) { buf_byte(cx, data, 0); }
+        esp_write(cx, body, start, 4);
+        esp_write(cx, body, buf_len(data), 4);
+        $var: int64 k <- 0;
+        $while (k < buf_len(data)) { check <- check ^ byte_at(buf_data(data), k); k <- k + 1; }
+        buf_bytes(cx, body, buf_data(data), buf_len(data));
+        segments <- segments + 1;
+    }
+    $if (segments == 0 || segments > ESP_SEGMENTS) { esp_bad("an image holds from 1 to 16 segments"); }
+    $var: ptr image <- buf_new(cx, 65536);
+    esp_write(cx, image, 0xE9, 1);
+    esp_write(cx, image, segments, 1);
+    esp_write(cx, image, 2, 1);
+    esp_write(cx, image, 0x20, 1);
+    esp_write(cx, image, esp_read(elf, 24, 4), 4);
+    # write protect pin unused, no drive settings, the chip, any revision
+    esp_write(cx, image, 0xEE, 1);
+    esp_write(cx, image, 0, 3);
+    esp_write(cx, image, chip_number(cx, "image.esp"), 2);
+    esp_write(cx, image, 0, 3);
+    esp_write(cx, image, 0xFFFF, 2);
+    esp_write(cx, image, 0, 5);
+    buf_bytes(cx, image, buf_data(body), buf_len(body));
+    $while ((buf_len(image) & 15) != 15) { buf_byte(cx, image, 0); }
+    buf_byte(cx, image, check);
+    $ret write_file(output, buf_data(image), buf_len(image));
+}

@@ -20,6 +20,7 @@ $const: int64 CF_BYTES <- 104;
 # what a linked image is: ELF (0), a PE32+ UEFI application, or the bytes alone for a loader that knows the address
 $const: int64 FORMAT_EFI <- 1;
 $const: int64 FORMAT_BINARY <- 2;
+$const: int64 FORMAT_ESP <- 3;
 $const: int64 OUTPUT_ASSEMBLY <- 1;
 $const: int64 OUTPUT_OBJECT <- 2;
 $const: int64 OUTPUT_PROGRAM <- 3;
@@ -214,7 +215,8 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     # objcopy takes the bytes out of it, which gives the same file.
     $var: ptr whole <- output;
     $var: bool converted <- rd(cf, CF_FORMAT) == FORMAT_BINARY && rd(cx, X_SECTIONS) != 0;
-    $if (converted) { output <- join_text(cx, whole, ".mvc.elf"); }
+    $var: bool esp <- rd(cf, CF_FORMAT) == FORMAT_ESP;
+    $if (converted || esp) { output <- join_text(cx, whole, ".mvc.elf"); }
     $if (rd(cf, CF_FORMAT) == FORMAT_BINARY && !converted) { add_word(cx, l, "--oformat=binary"); }
     $if (rd(cf, CF_PIC) != 0) {
         # an image that can be placed anywhere: no relocation in the code; addresses held in data stay as relative relocations
@@ -247,6 +249,14 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $var: int64 i <- 0;
     $while (i < list_len(more)) { add_word(cx, l, list_get(more, i) as ptr); i <- i + 1; }
     $var: bool linked <- run_tool(cx, l, "linking");
+    $if (esp) {
+        $if (linked) {
+            linked <- esp_image(cx, output, whole);
+            $if (!linked) { remove_partial(cx, whole); }
+        }
+        remove_file(output);
+        $ret linked;
+    }
     $if (!converted) { $ret linked; }
     $if (linked) {
         $var: ptr copy <- command_list(cx, "/usr/bin/objcopy");

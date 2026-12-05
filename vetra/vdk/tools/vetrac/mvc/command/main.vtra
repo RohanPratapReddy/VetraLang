@@ -42,6 +42,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --code-model=low|high   firmware and kernel images linked without a script: at 1 MiB or in the highest 2 GiB\n");
     put_str(fd, "  --pic                   link a position independent image\n");
     put_str(fd, "  --format=elf|efi|binary firmware and kernel images: ELF, a PE32+ UEFI application, or the bytes alone (needs -T)\n");
+    put_str(fd, "  --format=esp            with --chip of an ESP32 family chip: the image its ROM boot loader reads\n");
     put_str(fd, "  --bypass=refuse|permit  bypass tags (default refuse; permit in production only)\n");
     put_str(fd, "  --sync=honor|refuse     sync tags (default honor)\n");
     put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
@@ -141,6 +142,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--format=elf")) { wr(cf, CF_FORMAT, 0); }
         $else $if (str_eq(w, "--format=efi")) { wr(cf, CF_FORMAT, FORMAT_EFI); }
         $else $if (str_eq(w, "--format=binary")) { wr(cf, CF_FORMAT, FORMAT_BINARY); }
+        $else $if (str_eq(w, "--format=esp")) { wr(cf, CF_FORMAT, FORMAT_ESP); }
         $else $if (str_eq(w, "--checks=on")) { wr(cx, X_CHECKS, 1); }
         $else $if (str_eq(w, "--checks=off")) { wr(cx, X_CHECKS, 0); }
         $else $if (str_eq(w, "--build=development")) { wr(cx, X_BUILD, BUILD_DEVELOPMENT); }
@@ -305,6 +307,10 @@ $fn: check_format(ptr cx, ptr cf) -> void {
     $if (rd(cf, CF_KIND) == OUTPUT_ASSEMBLY || rd(cf, CF_KIND) == OUTPUT_OBJECT) { die("error[output_format]: --format names a linked image; it cannot go with -S or -c"); }
     $if (rd(cf, CF_PIC) != 0 || rd(cf, CF_MODEL) != 0) { die("error[output_format]: --pic and --code-model belong to ELF images"); }
     wr(cf, CF_KIND, OUTPUT_PROGRAM);
+    $if (format == FORMAT_ESP) {
+        $if (!chip_given(cx) || rdp(cx, X_CHIP) as int64 == 0 || chip_setting(cx, "image.esp") as int64 == 0) { die("error[output_format]: --format=esp goes with --chip of an ESP32 family chip whose description gives image.esp"); }
+        $ret;
+    }
     $if (format == FORMAT_BINARY) {
         $if (rd(cf, CF_SCRIPT) == 0 && !chip_given(cx)) { die("error[output_format]: a flat binary is placed by a linker script (-T), which also puts the entry first"); }
         $if (rd(cx, X_SECTIONS) != 0 && rd(cx, X_TARGET) != TARGET_X86_64) { die("error[output_format]: --gc-sections with --format=binary needs the host objcopy, which reads x86_64 images only"); }
