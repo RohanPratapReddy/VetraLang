@@ -47,6 +47,18 @@ $fn: xt_word(ptr cx, ptr op, ptr reg, int64 place) -> void {
     out_line(cx, ", a15, 0");
 }
 
+# ---- the two calling conventions --------------------------------------------------------------------------------------------------------
+# Windowed (the default): call8, arguments in a10 to a15 of the caller, results in a10 and a11. CALL0, for a core without register windows
+# (--chip with xtensa.abi: call0): call0, arguments and results in a2 and up of both sides, and a12 to a15, which the generated code uses,
+# saved by every function.
+$fn: xt_call0(ptr cx) -> bool { $ret rd(cx, X_XT_CALL0) != 0; }
+$fn: xt_passing_base(ptr cx) -> int64 { $if (xt_call0(cx)) { $ret 2; } $ret 10; }
+# the k-th register of the arguments of a call, as the caller names it
+$fn: xt_passed(ptr cx, int64 k) -> ptr { $ret rv_numbered(cx, "a", xt_passing_base(cx) + k); }
+$fn: xt_call_name(ptr cx, ptr name) -> void {
+    $if (xt_call0(cx)) { xt_two(cx, "    call0 \"", name, "\""); } $else { xt_two(cx, "    call8 \"", name, "\""); }
+}
+
 # ---- slots ------------------------------------------------------------------------------------------------------------------------------
 # the place above a1 that locals and temporaries are counted down from
 $fn: xt_base(ptr rf) -> int64 { $ret rd(rf, RF_OUTGOING) + rd(rf, RF_FRAME); }
@@ -149,18 +161,19 @@ $fn: xt_check_fits(ptr cx, int64 w) -> void {
 }
 
 # ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
-# a10:a11 <- helper(a10:a11, a12:a13); the temporaries are read again because a call keeps no register above a7
+# result <- helper(temporary a, temporary b), the arguments and the result where the convention passes them; the temporaries are read again
+# because a call keeps no register of the computation
 $fn: xt_helper(ptr cx, ptr rf, ptr name, int64 a, int64 b) -> void {
-    xt_get(cx, rf, a, "a10", "a11");
-    xt_get(cx, rf, b, "a12", "a13");
-    xt_two(cx, "    call8 \"", name, "\"");
+    xt_get(cx, rf, a, xt_passed(cx, 0), xt_passed(cx, 1));
+    xt_get(cx, rf, b, xt_passed(cx, 2), xt_passed(cx, 3));
+    xt_call_name(cx, name);
 }
 # a8 <- the low 32 bits of a8 * a10, through the routine of the output
 $fn: xt_multiply32(ptr cx) -> void {
-    xt_move(cx, "a11", "a10");
-    xt_move(cx, "a10", "a8");
-    out_line(cx, "    call8 mvc_xtensa_multiply");
-    xt_move(cx, "a8", "a10");
+    xt_move(cx, xt_passed(cx, 1), "a10");
+    xt_move(cx, xt_passed(cx, 0), "a8");
+    xt_call_name(cx, "mvc_xtensa_multiply");
+    xt_move(cx, "a8", xt_passed(cx, 0));
 }
 # a8 <- a8 op a10 for addition and subtraction of widths up to 32 bits, with the overflow test of 32 bits
 $fn: xt_add32(ptr cx, int64 op, int64 w) -> void {
@@ -310,7 +323,7 @@ $fn: xt_computed(ptr cx, ptr rf, ptr helper, int64 d, int64 a, int64 b, int64 w)
     $var: ptr test <- narrow_check_helper(rd(rf, RF_OPERATION), w);
     $if (test as int64 != 0) {
         xt_helper(cx, rf, test, a, b);
-        xt_check(cx, "beqz a10, ", TRAP_OVERFLOW);
+        $if (xt_call0(cx)) { xt_check(cx, "beqz a2, ", TRAP_OVERFLOW); } $else { xt_check(cx, "beqz a10, ", TRAP_OVERFLOW); }
     }
     $if ((w & W_CHECK_DIVIDE) != 0 && is_division(rd(rf, RF_OPERATION))) {
         xt_get(cx, rf, b, "a10", "a11");
@@ -333,19 +346,25 @@ $fn: xt_computed(ptr cx, ptr rf, ptr helper, int64 d, int64 a, int64 b, int64 w)
         xt_ok(cx, label);
     }
     xt_helper(cx, rf, helper, a, b);
-    $if (size_of_width(w) > 4) { xt_put(cx, rf, "a10", "a11", d); $ret; }
+    $var: ptr low <- xt_passed(cx, 0);
+    $var: ptr high <- xt_passed(cx, 1);
+    $if (size_of_width(w) > 4) { xt_put(cx, rf, low, high, d); $ret; }
     $if ((w & W_CHECK_OVERFLOW) != 0) {
         # the 64 bit answer must be the extension of its own low part
-        xt_extend(cx, w, "a8", "a10");
+        xt_extend(cx, w, "a8", low);
         xt_widen(cx, w, "a9", "a8");
         $var: int64 label <- local_label(cx);
-        out_with(cx, "    bne a8, a10, .Lno", label, "");
-        xt_to(cx, "beq a9, a11, ", label);
+        out_text(cx, "    bne a8, ");
+        out_text(cx, low);
+        out_with(cx, ", .Lno", label, "");
+        out_text(cx, "    beq a9, ");
+        out_text(cx, high);
+        out_with(cx, ", .Lok", label, "");
         out_with(cx, ".Lno", label, ":");
         xt_trap(cx, TRAP_OVERFLOW);
         xt_ok(cx, label);
     }
-    xt_store_result(cx, rf, "a10", w, d);
+    xt_store_result(cx, rf, low, w, d);
 }
 $fn: xt_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
@@ -495,7 +514,7 @@ $fn: xt_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void 
 $const: int64 XT_ARGUMENTS <- 6;
 $fn: xt_argument(ptr cx, ptr rf, int64 t, int64 place, bool high) -> void {
     $if (place // LOC_UNIT == LOC_GENERAL) {
-        $var: ptr reg <- rv_numbered(cx, "a", 10 + place % LOC_UNIT);
+        $var: ptr reg <- xt_passed(cx, place % LOC_UNIT);
         # a15 forms far addresses, so a value for a15 is formed in a15 itself
         $var: int64 from <- xt_place(rf, t);
         $if (high) { from <- from + 4; }
@@ -531,21 +550,21 @@ $fn: xt_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
         $if (kind == LOC_GENERAL) { $break; }
         kind <- LOC_GENERAL;
     }
-    $if (name as int64 != 0) { xt_two(cx, "    call8 \"", name, "\""); }
+    $if (name as int64 != 0) { xt_call_name(cx, name); }
     $else {
-        # a8 receives the return address, so the address called goes through a9
+        # a8 receives the return address of a call8, so the address called goes through a9
         $var: int64 from <- xt_place(rf, target);
         $if (from > 1020) {
             xt_constant(cx, "a9", from);
             out_line(cx, "    add a9, a9, a1");
             out_line(cx, "    l32i a9, a9, 0");
         } $else { out_with(cx, "    l32i a9, a1, ", from, ""); }
-        out_line(cx, "    callx8 a9");
+        $if (xt_call0(cx)) { out_line(cx, "    callx0 a9"); } $else { out_line(cx, "    callx8 a9"); }
     }
     list_cut(args, 0);
     $if (d < 0) { $ret; }
-    $if (size_of_width(w) > 4) { xt_put(cx, rf, "a10", "a11", d); }
-    $else { xt_store_result(cx, rf, "a10", w, d); }
+    $if (size_of_width(w) > 4) { xt_put(cx, rf, xt_passed(cx, 0), xt_passed(cx, 1), d); }
+    $else { xt_store_result(cx, rf, xt_passed(cx, 0), w, d); }
 }
 # one word of parameter from its place: a register, or the caller's outgoing words, which start above this frame. a8 and a15 are the only
 # registers changed, so no parameter register is lost.

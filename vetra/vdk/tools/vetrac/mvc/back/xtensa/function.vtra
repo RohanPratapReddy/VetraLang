@@ -11,17 +11,36 @@ $const: int64 XT_SAVE_AREAS <- 32;
 # the largest frame the ENTRY instruction allocates (12 bits, in units of 8 bytes), kept a multiple of 16
 $const: int64 XT_LARGEST_FRAME <- 32752;
 
-# stops when the frame, with the 16 bytes a window handler may write below it, reaches below the limit of the linker script. It runs after
-# ENTRY, which writes nothing, and changes a8 and a9 only.
-$fn: xt_stack_test(ptr cx) -> void {
+# stops when the frame, with the 16 bytes a window handler may write below it, reaches below the limit of the linker script. With windows
+# it runs after ENTRY, which writes nothing; with CALL0 before the frame is taken, so size is that of the frame. Changes a8 and a9 only.
+$fn: xt_stack_test(ptr cx, int64 size) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: int64 site <- bare_site(cx, BARE_STACK);
     $var: int64 label <- local_label(cx);
-    out_line(cx, "    addi a8, a1, -16");
+    $var: int64 under <- local_label(cx);
+    $if (xt_call0(cx)) {
+        xt_constant(cx, "a8", size + 16);
+        xt_to(cx, "bltu a1, a8, ", under);
+        out_line(cx, "    sub a8, a1, a8");
+    } $else { out_line(cx, "    addi a8, a1, -16"); }
     out_line(cx, "    movi a9, __mvc_stack_limit");
     xt_to(cx, "bgeu a8, a9, ", label);
+    $if (xt_call0(cx)) { xt_ok(cx, under); }
     out_with(cx, "    j .Lbs", site, "");
     xt_ok(cx, label);
+}
+# CALL0: the frame of size bytes, with the return address and a12 to a15 in its top 32 bytes; a2 to a7 hold the parameters and are kept
+$fn: xt_enter(ptr cx, int64 size) -> void {
+    xt_stack_test(cx, size);
+    xt_constant(cx, "a8", size);
+    out_line(cx, "    sub a1, a1, a8\n    add a9, a1, a8\n    addi a9, a9, -32");
+    out_line(cx, "    s32i a0, a9, 28\n    s32i a12, a9, 24\n    s32i a13, a9, 20\n    s32i a14, a9, 16\n    s32i a15, a9, 12");
+}
+$fn: xt_leave(ptr cx, int64 size) -> void {
+    xt_constant(cx, "a8", size);
+    out_line(cx, "    add a9, a1, a8\n    addi a9, a9, -32");
+    out_line(cx, "    l32i a0, a9, 28\n    l32i a12, a9, 24\n    l32i a13, a9, 20\n    l32i a14, a9, 16\n    l32i a15, a9, 12");
+    out_line(cx, "    add a1, a1, a8\n    ret");
 }
 # after the return: the stubs of the function
 $fn: xt_stubs(ptr cx) -> void {
@@ -35,13 +54,17 @@ $fn: xt_stubs(ptr cx) -> void {
             # the frame did not fit: report from the top of the stack
             out_line(cx, "    movi a8, __mvc_stack_top");
             out_line(cx, "    addi a8, a8, -48");
-            out_line(cx, "    movsp a1, a8");
+            $if (xt_call0(cx)) { out_line(cx, "    or a1, a8, a8"); } $else { out_line(cx, "    movsp a1, a8"); }
         }
-        xt_constant(cx, "a10", rd(s, BS_KIND));
-        $if (rd(s, BS_FILE) < 0) { xt_constant(cx, "a11", 0); }
-        $else { out_with(cx, "    movi a11, .Lbf", rd(s, BS_FILE), ""); }
-        xt_constant(cx, "a12", rd(s, BS_LINE));
-        out_line(cx, "    call8 mvc_bare_report");
+        xt_constant(cx, xt_passed(cx, 0), rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { xt_constant(cx, xt_passed(cx, 1), 0); }
+        $else {
+            out_text(cx, "    movi ");
+            out_text(cx, xt_passed(cx, 1));
+            out_with(cx, ", .Lbf", rd(s, BS_FILE), "");
+        }
+        xt_constant(cx, xt_passed(cx, 2), rd(s, BS_LINE));
+        $if (xt_call0(cx)) { out_line(cx, "    call0 mvc_bare_report"); } $else { out_line(cx, "    call8 mvc_bare_report"); }
         out_line(cx, "    ill");
         i <- i + 1;
     }
@@ -79,8 +102,11 @@ $fn: xt_function(ptr cx, ptr f, int64 index) -> void {
         wrp(rf, RF_PARAMS, narrow_places(cx, parameter_widths(cx, f), XT_ARGUMENTS, true, out));
         wrp(rf, RF_ARGUMENTS, list_new(cx));
         bare_location(cx, rdp(f, IF_AT));
-        out_with(cx, "    entry a1, ", rd(rf, RF_SIZE), "");
-        xt_stack_test(cx);
+        $if (xt_call0(cx)) { xt_enter(cx, rd(rf, RF_SIZE)); }
+        $else {
+            out_with(cx, "    entry a1, ", rd(rf, RF_SIZE), "");
+            xt_stack_test(cx, rd(rf, RF_SIZE));
+        }
         $var: int64 off <- 0;
         $while (off < buf_len(code)) {
             bare_location(cx, rdp(buf_data(code) + off, IR_AT));
@@ -89,7 +115,7 @@ $fn: xt_function(ptr cx, ptr f, int64 index) -> void {
         }
         rv_local_label(cx, rf, "r", 0);
         out_line(cx, ":");
-        out_line(cx, "    retw");
+        $if (xt_call0(cx)) { xt_leave(cx, rd(rf, RF_SIZE)); } $else { out_line(cx, "    retw"); }
         xt_stubs(cx);
     }
     out_text(cx, "    .size \"");
@@ -99,7 +125,7 @@ $fn: xt_function(ptr cx, ptr f, int64 index) -> void {
 # the low 32 bits of a2 * a3 into a2, by shifting and adding: the core set of the reference has no multiplication
 $fn: xt_multiply_routine(ptr cx) -> void {
     bare_routine(cx, "mvc_xtensa_multiply");
-    out_line(cx, "    entry a1, 48");
+    $if (!xt_call0(cx)) { out_line(cx, "    entry a1, 48"); }
     out_line(cx, "    movi a4, 0");
     out_line(cx, "1:");
     out_line(cx, "    beqz a3, 3f");
@@ -111,30 +137,28 @@ $fn: xt_multiply_routine(ptr cx) -> void {
     out_line(cx, "    j 1b");
     out_line(cx, "3:");
     out_line(cx, "    or a2, a4, a4");
-    out_line(cx, "    retw");
+    $if (xt_call0(cx)) { out_line(cx, "    ret"); } $else { out_line(cx, "    retw"); }
     bare_routine_end(cx, "mvc_xtensa_multiply");
 }
 # the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, then a loop
 $fn: xt_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
     bare_routine(cx, "mvc_bare_report");
-    out_line(cx, "    entry a1, 48");
+    $if (!xt_call0(cx)) { out_line(cx, "    entry a1, 48"); }
     out_line(cx, "    movi a8, mvc_bare_reporting");
     out_line(cx, "    l8ui a9, a8, 0");
     out_line(cx, "    bnez a9, 1f");
     out_line(cx, "    movi a9, 1");
     out_line(cx, "    s8i a9, a8, 0");
-    out_line(cx, "    or a10, a2, a2");
-    out_line(cx, "    or a11, a3, a3");
-    out_line(cx, "    or a12, a4, a4");
-    out_line(cx, "    call8 mvc_trap_report");
+    # with CALL0 the arguments are already where the called function takes them
+    $if (xt_call0(cx)) { out_line(cx, "    call0 mvc_trap_report"); }
+    $else { out_line(cx, "    or a10, a2, a2\n    or a11, a3, a3\n    or a12, a4, a4\n    call8 mvc_trap_report"); }
     out_line(cx, "1:");
     out_line(cx, "    ill");
     bare_routine_end(cx, "mvc_bare_report");
     $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
         bare_routine(cx, "mvc_trap_report");
-        out_line(cx, "    entry a1, 32");
-        out_line(cx, "    retw");
+        $if (xt_call0(cx)) { out_line(cx, "    ret"); } $else { out_line(cx, "    entry a1, 32\n    retw"); }
         bare_routine_end(cx, "mvc_trap_report");
     }
     bare_flag(cx);

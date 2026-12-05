@@ -309,6 +309,114 @@ $fn: chip_startup_riscv(ptr cx, ptr b) -> void {
     chip_line(cx, b, "    .option pop");
 }
 
+# ---- Xtensa -----------------------------------------------------------------------------------------------------------------------------
+# The vector table is placed at VECBASE at the offsets the description gives. With register windows the six window handlers are written
+# (vector.window: the offsets of overflow 4, underflow 4, overflow 8, underflow 8, overflow 12, underflow 12). Every other vector
+# (vector.exceptions: NAME=OFFSET, in rising order) jumps to mvc_NAME, which the program may define as a @naked function that ends with
+# the return instruction of that level; otherwise it is the common handler.
+$fn: chip_vector_at(ptr cx, ptr b, int64 offset) -> void { chip_with(cx, b, "    .org mvc_vectors + ", offset, ""); }
+$fn: chip_window_handler(ptr cx, ptr b, int64 which) -> void {
+    $if (which == 0) { chip_line(cx, b, "    s32e a0, a5, -16\n    s32e a1, a5, -12\n    s32e a2, a5, -8\n    s32e a3, a5, -4\n    rfwo"); }
+    $else $if (which == 1) { chip_line(cx, b, "    l32e a0, a5, -16\n    l32e a1, a5, -12\n    l32e a2, a5, -8\n    l32e a3, a5, -4\n    rfwu"); }
+    $else $if (which == 2) {
+        chip_line(cx, b, "    s32e a0, a9, -16\n    l32e a0, a1, -12\n    s32e a1, a9, -12\n    s32e a2, a9, -8\n    s32e a3, a9, -4");
+        chip_line(cx, b, "    s32e a4, a0, -32\n    s32e a5, a0, -28\n    s32e a6, a0, -24\n    s32e a7, a0, -20\n    rfwo");
+    } $else $if (which == 3) {
+        chip_line(cx, b, "    l32e a0, a9, -16\n    l32e a1, a9, -12\n    l32e a2, a9, -8\n    l32e a7, a1, -12\n    l32e a3, a9, -4");
+        chip_line(cx, b, "    l32e a4, a7, -32\n    l32e a5, a7, -28\n    l32e a6, a7, -24\n    l32e a7, a7, -20\n    rfwu");
+    } $else $if (which == 4) {
+        chip_line(cx, b, "    s32e a0, a13, -16\n    l32e a0, a1, -12\n    s32e a1, a13, -12\n    s32e a2, a13, -8\n    s32e a3, a13, -4");
+        chip_line(cx, b, "    s32e a4, a0, -48\n    s32e a5, a0, -44\n    s32e a6, a0, -40\n    s32e a7, a0, -36\n    s32e a8, a0, -32");
+        chip_line(cx, b, "    s32e a9, a0, -28\n    s32e a10, a0, -24\n    s32e a11, a0, -20\n    rfwo");
+    } $else {
+        chip_line(cx, b, "    l32e a0, a13, -16\n    l32e a1, a13, -12\n    l32e a2, a13, -8\n    l32e a11, a1, -12\n    l32e a3, a13, -4");
+        chip_line(cx, b, "    l32e a4, a11, -48\n    l32e a5, a11, -44\n    l32e a6, a11, -40\n    l32e a7, a11, -36\n    l32e a8, a11, -32");
+        chip_line(cx, b, "    l32e a9, a11, -28\n    l32e a10, a11, -24\n    l32e a11, a11, -20\n    rfwu");
+    }
+}
+# interrupts masked at the highest level; with windows, only the current one is marked as live and window exceptions are enabled
+$fn: chip_xtensa_state(ptr cx, ptr b) -> void {
+    chip_line(cx, b, "    movi a2, 0x1f\n    wsr a2, ps\n    rsync");
+    $if (!xt_call0(cx)) {
+        chip_line(cx, b, "    rsr a3, windowbase\n    ssl a3\n    movi a2, 1\n    sll a2, a2\n    wsr a2, windowstart\n    rsync");
+        chip_line(cx, b, "    movi a2, 0x4002f\n    wsr a2, ps\n    rsync");
+    }
+    chip_line(cx, b, "    movi a1, __mvc_stack_top\n    addi a1, a1, -48");
+}
+# the offsets of the window handlers, then the names and offsets of the other vectors; the table is written in rising order
+$fn: chip_xtensa_vectors(ptr cx, ptr b, ptr names) -> void {
+    $var: int64 align <- chip_number(cx, "vector.align");
+    $if (align < 4 || align > 4096 || (align & (align - 1)) != 0) { chip_bad_value(cx, "vector.align", "a power of two from 4 to 4096"); }
+    chip_line(cx, b, "    .section .vectors,\"ax\",%progbits");
+    chip_with(cx, b, "    .balign ", align, "");
+    chip_line(cx, b, "    .globl mvc_vectors\nmvc_vectors:");
+    $var: ptr window <- chip_need(cx, "vector.window");
+    $var: int64 last <- -1;
+    $if (str_eq(window, "none")) {
+        $if (!xt_call0(cx)) { chip_bad_value(cx, "vector.window", "six offsets: a core with register windows needs the window handlers"); }
+    } $else {
+        $var: ptr at <- alloc(cx, 8);
+        $var: int64 k <- 0;
+        $while (k < 6) {
+            $var: ptr word <- chip_word_at(cx, window, at);
+            $var: int64 offset <- -1;
+            $if (word as int64 != 0) { offset <- chip_digits(word); }
+            $if (offset <= last) { chip_bad_value(cx, "vector.window", "six rising offsets"); }
+            last <- offset;
+            chip_vector_at(cx, b, offset);
+            chip_window_handler(cx, b, k);
+            k <- k + 1;
+        }
+    }
+    $var: ptr others <- chip_need(cx, "vector.exceptions");
+    $var: ptr at <- alloc(cx, 8);
+    $loop {
+        $var: ptr word <- chip_word_at(cx, others, at);
+        $if (word as int64 == 0) { $break; }
+        $var: int64 cut <- 0;
+        $while (byte_at(word, cut) != 0 && byte_at(word, cut) != 61) { cut <- cut + 1; }
+        $var: int64 offset <- -1;
+        $if (cut > 0 && byte_at(word, cut) == 61) { offset <- chip_digits(word + cut + 1); }
+        $var: ptr stem <- copy_text(cx, word, cut);
+        $if (offset <= last || !chip_name_good(stem)) { chip_bad_value(cx, "vector.exceptions", "words NAME=OFFSET with rising offsets"); }
+        last <- offset;
+        $var: ptr name <- join_text(cx, "mvc_", stem);
+        list_push(cx, names, name as int64);
+        chip_vector_at(cx, b, offset);
+        chip_text_line(cx, b, "    j ", name, "");
+    }
+}
+$fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
+    $var: ptr names <- list_new(cx);
+    chip_xtensa_vectors(cx, b, names);
+    chip_label(cx, b, ".mvc.init", "mvc_reset");
+    chip_line(cx, b, "    movi a2, 0x1f\n    wsr a2, ps\n    rsync\n    movi a2, 0\n    wsr a2, intenable\n    movi a2, mvc_vectors\n    wsr a2, vecbase\n    rsync");
+    chip_xtensa_state(cx, b);
+    chip_line(cx, b, "    movi a0, 0");
+    $if (chip_copies(cx)) {
+        chip_line(cx, b, "    movi a2, __mvc_data_start\n    movi a3, __mvc_data_end\n    movi a4, __mvc_data_load\n    j 2f");
+        chip_line(cx, b, "1:\n    l32i a5, a4, 0\n    s32i a5, a2, 0\n    addi a4, a4, 4\n    addi a2, a2, 4\n2:\n    bltu a2, a3, 1b");
+    }
+    chip_line(cx, b, "    movi a2, __mvc_bss_start\n    movi a3, __mvc_bss_end\n    movi a5, 0\n    j 4f");
+    chip_line(cx, b, "3:\n    s32i a5, a2, 0\n    addi a2, a2, 4\n4:\n    bltu a2, a3, 3b");
+    $if (xt_call0(cx)) { chip_line(cx, b, "    call0 main"); } $else { chip_line(cx, b, "    call8 main"); }
+    chip_line(cx, b, "5:\n    j 5b");
+    chip_label(cx, b, ".mvc.init", "mvc_default_vector");
+    chip_xtensa_state(cx, b);
+    $if (bare_on(cx)) {
+        # report(8, no file, the address of the instruction that raised the exception), once
+        chip_line(cx, b, "    movi a2, mvc_bare_reporting\n    l8ui a2, a2, 0\n    bnez a2, 6f");
+        xt_report_fault(cx, b);
+    }
+    chip_line(cx, b, "6:\n    j 6b");
+    $var: int64 i <- 0;
+    $while (i < list_len(names)) { chip_handler(cx, b, list_get(names, i) as ptr); i <- i + 1; }
+}
+$fn: xt_report_fault(ptr cx, ptr b) -> void {
+    $if (xt_call0(cx)) { chip_line(cx, b, "    movi a2, 8\n    movi a3, 0\n    rsr a4, epc1\n    call0 mvc_bare_report"); }
+    $else { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    call8 mvc_bare_report"); }
+}
+
 $fn: chip_startup(ptr cx, ptr b) -> void {
     $var: ptr kind <- chip_need(cx, "startup");
     $var: int64 target <- rd(cx, X_TARGET);
@@ -316,5 +424,6 @@ $fn: chip_startup(ptr cx, ptr b) -> void {
     $if (str_eq(kind, "avr") && target == TARGET_AVR) { chip_startup_avr(cx, b); }
     $else $if (str_eq(kind, "cortex-m") && target == TARGET_THUMB) { chip_startup_cortex(cx, b); }
     $else $if (str_eq(kind, "riscv") && target == TARGET_RISCV32) { chip_startup_riscv(cx, b); }
+    $else $if (str_eq(kind, "xtensa") && target == TARGET_XTENSA) { chip_startup_xtensa(cx, b); }
     $else { chip_bad_value(cx, "startup", "the start up code of the target (avr, cortex-m, riscv or xtensa), or none"); }
 }

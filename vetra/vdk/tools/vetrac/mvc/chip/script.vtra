@@ -83,7 +83,8 @@ $fn: chip_script_wide(ptr cx, ptr b) -> void {
     chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
     $if (str_eq(boot, "rp2350")) { chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code"); }
     # the literals of Xtensa code are loaded from below the instruction that reads them
-    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init.literal)) KEEP(*(.mvc.init)) *(.literal .literal.*) *(.text .text.*) . = ALIGN(8); } > code");
+    $if (rd(cx, X_TARGET) == TARGET_XTENSA) { chip_line(cx, b, "  .text : { *(.literal .literal.* .mvc.init.literal .text.*.literal) KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
+    $else { chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
     $if (loaded) {
         chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) } > data");
         chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data");

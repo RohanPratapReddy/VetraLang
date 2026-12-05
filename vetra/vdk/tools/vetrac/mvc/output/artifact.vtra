@@ -75,6 +75,12 @@ $fn: thumb_triple(ptr cx) -> ptr {
     $if (core == CORE_ARMV8M_BASE) { $ret "--target=thumbv8m.base-none-eabi"; }
     $ret "--target=thumbv8m.main-none-eabi";
 }
+$fn: assembler_feature(ptr cx, ptr l, ptr feature) -> void {
+    add_word(cx, l, "-Xclangas");
+    add_word(cx, l, "-target-feature");
+    add_word(cx, l, "-Xclangas");
+    add_word(cx, l, feature);
+}
 $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     $var: int64 target <- rd(cx, X_TARGET);
     # Mach-O and COFF objects: the assembler of clang writes them
@@ -117,10 +123,13 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     } $else $if (target == TARGET_XTENSA) {
         add_word(cx, l, "--target=xtensa");
         # entry, call8 and retw belong to the Windowed Register Option, which the assembler of clang is told through its own option
-        add_word(cx, l, "-Xclangas");
-        add_word(cx, l, "-target-feature");
-        add_word(cx, l, "-Xclangas");
-        add_word(cx, l, "+windowed");
+        $if (rd(cx, X_XT_CALL0) == 0) { assembler_feature(cx, l, "+windowed"); }
+        # the start up code of a chip writes special registers of these options
+        $if (rd(cx, X_CHIP) != 0) {
+            assembler_feature(cx, l, "+exception");
+            assembler_feature(cx, l, "+interrupt");
+            assembler_feature(cx, l, "+rvector");
+        }
     } $else $if (target == TARGET_WASM32) {
         add_word(cx, l, "--target=wasm32-unknown-unknown");
         add_word(cx, l, "-mbulk-memory");
