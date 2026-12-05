@@ -26,7 +26,8 @@ $fn: x86_exit_path(ptr cx) -> void {
         ebytes2(cx, 0xFF, 0x15); wr(cx, C_DYNFIX, x_pos(cx)); e32(cx, 0);
         ebytes3(cx, 0x48, 0x89, 0xDF);
     } $else { ebytes3(cx, 0x48, 0x89, 0xC7); }
-    eb(cx, 0xB8); e32(cx, 60);
+    # the return of the entry function ends the process with every thread of it (exit_group), not only the thread that ran it
+    eb(cx, 0xB8); e32(cx, 231);
     ebytes2(cx, 0x0F, 0x05);
 }
 $fn: push_reg(ptr cx, int64 r) -> void { $if (r >= 8) { eb(cx, 0x41); } eb(cx, 0x50 | (r & 7)); }
@@ -77,7 +78,9 @@ $fn: ext_thunk(ptr cx, ptr rec, int64 off) -> void {
     $else $if (r == 111) { ebytes3(cx, 0x0F, 0xB6, 0xC0); ebytes3(cx, 0x83, 0xE0, 0x01); }
     eb(cx, 0xC3);
 }
-# an assembly block keeps the preserved registers for its caller
+# an assembly block keeps the preserved registers for its caller. It is compiled as a function of its own, and code relies on its exact form (a
+# block that starts a thread returns twice, the second time on a stack it made): push rbx, r12, r13, r14, r15; the body; pop them in reverse order;
+# zero extend a narrow result in rax; ret. Nothing is taken from or through rbp after the body
 $fn: asm_thunk(ptr cx, ptr rec) -> void {
     eb(cx, 0x53); ebytes4(cx, 0x41, 0x54, 0x41, 0x55); ebytes4(cx, 0x41, 0x56, 0x41, 0x57);
     $var: int64 len <- rd(rec, 40);

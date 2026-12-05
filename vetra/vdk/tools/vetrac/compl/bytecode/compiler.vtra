@@ -7556,7 +7556,7 @@ $fn: parse_seed_word(ptr cx, ptr np, int64 nl, int64 at) -> void {
 }
 
 # the rest of a tuple literal: the first element is parsed, the current token is the comma after it; tw is the wanted tuple type (-1 for none)
-$fn: parse_tuple_rest(ptr cx, int64 tw, int64 at) -> void {
+$fn: parse_tuple_rest(ptr cx, int64 tw, int64 at, int64 close) -> void {
     $var: ptr vals <- arena_alloc(cx, 16 * 8);
     $var: ptr tys <- arena_alloc(cx, 16 * 8);
     $var: int64 n <- 0;
@@ -7564,7 +7564,7 @@ $fn: parse_tuple_rest(ptr cx, int64 tw, int64 at) -> void {
     $if (tw >= 0) { wn <- rd(ty_rec(cx, tw), 48); }
     $loop {
         $var: int64 et <- rd(cx, P_T);
-        $if (et == T_ERR) { $loop { $if (rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(41))) { $break; } lex_next(cx); } accept_op(cx, op1(41)); p_err(cx); $ret; }
+        $if (et == T_ERR) { $loop { $if (rd(cx, L_KIND) == K_EOF || tok_is_op(cx, close)) { $break; } lex_next(cx); } accept_op(cx, close); p_err(cx); $ret; }
         $if (n >= 16) { p_fail(cx, E_UNSUPPORTED, "more than 16 tuple elements"); $ret; }
         $if (tw >= 0 && n < wn) {
             et <- rd(rd(ty_rec(cx, tw), 40) as ptr, n * 48 + 16);
@@ -7577,10 +7577,11 @@ $fn: parse_tuple_rest(ptr cx, int64 tw, int64 at) -> void {
         wr(tys, n * 8, et);
         n <- n + 1;
         $if (!accept_op(cx, op1(44))) { $break; }
-        $if (tok_is_op(cx, op1(41))) { $break; }
+        $if (tok_is_op(cx, close)) { $break; }
         $if (tw >= 0 && n < wn) { parse_expr_want(cx, rd(rd(ty_rec(cx, tw), 40) as ptr, n * 48 + 16)); } $else { parse_expr(cx); }
     }
-    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $if (!expect_op(cx, close, "the end of the tuple")) { p_err(cx); $ret; }
+    $if (close != op1(41) && wn != n) { p_fail(cx, E_TYPE_MISMATCH, "the tuple result has another number of elements"); $ret; }
     $var: int64 tt <- tw;
     $if (tw < 0 || wn != n) { tt <- ty_tuple(cx, tys, n); }
     $var: int64 addr <- new_region_addr(cx, tt);
@@ -7674,7 +7675,7 @@ $fn: parse_primary(ptr cx) -> void {
         $var: int64 tw <- 0 - 1;
         $if (want >= T_USER && ty_is_tuple(cx, want)) { tw <- want; }
         $if (tw >= 0) { parse_expr_want(cx, rd(rd(ty_rec(cx, tw), 40) as ptr, 16)); } $else { parse_expr(cx); }
-        $if (tok_is_op(cx, op1(44))) { parse_tuple_rest(cx, tw, at); $ret; }
+        $if (tok_is_op(cx, op1(44))) { parse_tuple_rest(cx, tw, at, op1(41)); $ret; }
         expect_op(cx, op1(41), ")");
         $ret;
     }
@@ -10242,6 +10243,93 @@ $fn: stmt_hook_ret(ptr cx, int64 rty) -> void {
     end_stmt(cx);
 }
 
+# at "(": is this "(a, b) <-" or "(a, b) =", the names that take the elements of a tuple
+$fn: at_tuple_pattern(ptr cx) -> bool {
+    $if (!tok_is_op(cx, op1(40))) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: int64 n <- 0;
+    $var: bool ok <- false;
+    $while (rd(cx, L_KIND) == K_IDENT) {
+        lex_next(cx);
+        n <- n + 1;
+        $if (accept_op(cx, op1(44))) { $continue; }
+        $if (accept_op(cx, op1(41))) { ok <- n >= 2 && (tok_is_op(cx, op2(60, 45)) || tok_is_op(cx, op1(61))); }
+        $break;
+    }
+    lex_restore(cx, sv);
+    $ret ok;
+}
+# "$var: (a, b) <- two();" declares one variable for each element of the tuple, "(a, b) <- two();" writes existing ones; "_" takes nothing
+$fn: stmt_destructure(ptr cx, bool declare, int64 is_const) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $var: ptr names <- arena_alloc(cx, 16 * 24);
+    $var: int64 n <- 0;
+    $while (rd(cx, L_KIND) == K_IDENT) {
+        $if (n < 16) { wr(names, n * 24, tok_ptr(cx) as int64); wr(names, n * 24 + 8, tok_len(cx)); wr(names, n * 24 + 16, rd(cx, L_START)); }
+        n <- n + 1;
+        lex_next(cx);
+        $if (!accept_op(cx, op1(44))) { $break; }
+    }
+    expect_op(cx, op1(41), ")");
+    $if (!accept_op(cx, op2(60, 45))) { accept_op(cx, op1(61)); }
+    $var: int64 moved <- own_whole(cx);
+    $var: bool place <- own_place(cx);
+    $var: int64 vat <- rd(cx, L_START);
+    parse_expr(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { sync_stmt(cx); end_stmt(cx); $ret; }
+    # a tuple variable taken apart gives its elements away
+    $if (moved >= 0) { own_event(cx, OWN_MOVE, moved, vat); }
+    $if (n > 16 || !ty_is_tuple(cx, t) || rd(ty_rec(cx, t), 48) != n) { diag_emit(cx, E_TYPE_MISMATCH, vat, "a tuple with one element for each name is needed"); end_stmt(cx); $ret; }
+    own_place_check(cx, place, t, vat);
+    $var: int64 src <- mat(cx);
+    $var: ptr fs <- rd(ty_rec(cx, t), 40) as ptr;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr np <- rd(names, i * 24) as ptr;
+        $var: int64 nl <- rd(names, i * 24 + 8);
+        $var: int64 nat <- rd(names, i * 24 + 16);
+        $var: int64 ft <- rd(fs, i * 48 + 16);
+        $var: int64 off <- rd(fs, i * 48 + 24);
+        i <- i + 1;
+        $if (nl == 1 && load_u8(np) == 95) { $continue; }
+        # an element that is or holds a reference would leave the checks on what it borrows
+        $if (own_strict(cx) && own_may_borrow(cx, ft, 0)) { diag_emit(cx, E_UNSUPPORTED, nat, "an element that holds a reference is read as t.0, not taken apart"); $continue; }
+        $var: int64 from <- ptr_plus(cx, src, off);
+        $if (declare) {
+            $var: int64 prev <- loc_find(cx, np, nl);
+            $if (prev >= 0 && rd(loc_rec(cx, prev), 40) == rd(cx, P_DEPTH)) { diag_emit(cx, E_DUPLICATE, nat, 0); }
+            $var: int64 slot <- 0 - 1;
+            $if (ty_is_aggr(cx, ft)) {
+                $var: int64 nsl <- (ty_size_of(cx, ft) + 7) / 8;
+                $if (nsl < 1) { nsl <- 1; }
+                slot <- vir_new_region(cx, nsl);
+                vir_emit(cx, VO_MEMCPY, 0, vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot), from, ty_size_of(cx, ft));
+            } $else {
+                $var: int64 v <- vir_def(cx, VO_LOAD | (ty_mach(cx, ft) <&s 8), ty_mach(cx, ft), from, 0, 0);
+                slot <- vir_new_slot(cx, ft);
+                vir_emit(cx, VO_STLOC | (ft <&s 8), 0, v, 0, slot);
+            }
+            $var: int64 li <- loc_add(cx, np, nl, ft, is_const, rd(cx, P_DEPTH));
+            $if (li < 0 || slot < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, nat, 0); $continue; }
+            wr(loc_rec(cx, li), 24, slot);
+            $if (ty_is_aggr(cx, ft) && ft >= T_USER && is_const == 0) { drop_register(cx, ft, slot); }
+        } $else {
+            $var: int64 li <- loc_find(cx, np, nl);
+            $if (li < 0) { diag_emit(cx, E_UNKNOWN_NAME, nat, "variable; \"$var: (a, b) <- ..\" declares new ones"); $continue; }
+            $var: ptr lr <- loc_rec(cx, li);
+            $if (rd(lr, 32) != 0) { diag_emit(cx, E_CONST_ASSIGN, nat, 0); $continue; }
+            $if (rd(lr, 16) != ft) { diag_emit(cx, E_TYPE_MISMATCH, nat, "the variable and the element have different types"); $continue; }
+            $if (ty_is_aggr(cx, ft)) { diag_emit(cx, E_UNSUPPORTED, nat, "an existing variable of a compound type; declare a new one"); $continue; }
+            $var: int64 v <- vir_def(cx, VO_LOAD | (ty_mach(cx, ft) <&s 8), ty_mach(cx, ft), from, 0, 0);
+            vir_emit(cx, VO_STLOC | (ft <&s 8), 0, v, 0, rd(lr, 24));
+        }
+    }
+    end_stmt(cx);
+}
 $fn: stmt_ret(ptr cx) -> void {
     $var: int64 rty <- rd(cx, P_RETTY);
     lex_next(cx);
@@ -10252,7 +10340,12 @@ $fn: stmt_ret(ptr cx) -> void {
     } $else {
         $var: bool rplace <- own_place(cx);
         $var: int64 rat <- rd(cx, L_START);
-        parse_expr_want(cx, rty);
+        $if (rty >= T_USER && ty_is_tuple(cx, rty) && tok_is_op(cx, op1(91))) {
+            # "$ret [a, b];" gives a tuple result too
+            lex_next(cx);
+            parse_expr_want(cx, rd(rd(ty_rec(cx, rty), 40) as ptr, 16));
+            parse_tuple_rest(cx, rty, rat, op1(93));
+        } $else { parse_expr_want(cx, rty); }
         own_place_check(cx, rplace, rty, rat);
         $if (rty == T_VOID) {
             # an expression of type void may be returned (a generic body returns its value whatever the type is)
@@ -10352,6 +10445,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $if (owned != 2) { lex_next(cx); }
     $var: int64 from <- 0 - 1;
     accept_op(cx, op1(58));
+    $if (at_tuple_pattern(cx)) { stmt_destructure(cx, true, is_const); $ret; }
     wr(cx, C_SECOK, 1); wr(cx, C_SAWSEC, 0);
     wr(cx, C_SLKIND, 0);
     $var: int64 ty <- parse_type(cx);
@@ -10790,6 +10884,7 @@ $fn: parse_stmt(ptr cx) -> void {
     wr(cx, V_SRCOFF, at);
     $if (k == K_SEMI) { lex_next(cx); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123)) { parse_block(cx); $ret; }
+    $if (k == K_OP && rd(cx, L_VAL) == op1(40) && at_tuple_pattern(cx)) { stmt_destructure(cx, false, 0); $ret; }
     $if (rd(cx, C_HASBITS) != 0 && (k != K_DOLLAR || at_word(cx, "$cslf") || at_word(cx, "$bitcast"))) {
         $var: int64 bk <- stmt_bits_kind(cx);
         $if (bk != 0) { stmt_bits(cx, bk); $ret; }

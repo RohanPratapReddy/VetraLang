@@ -137,6 +137,14 @@ Proposed narrowing, in this order, nothing tightened yet (owner or main session 
 
 ## Work at the end of a process (`at_exit`, `process_exit`)
 
+The return of the entry function and `process_exit(code)` end the whole process, every thread of it (`exit_group`); `$sys_exit` ends the calling
+thread only (`lang/main_return_ends_threads`). A panic or trap in a thread ends that thread, as before.
+
+**Assembly blocks (guarantee for code that relies on it, the thread start of the service libraries).** An `$asm` block is compiled as a function of
+its own: push `rbx`, `r12`, `r13`, `r14`, `r15`; the block; pop them in reverse order; zero extend `rax` when the `$out` variable is narrow; `ret`.
+Nothing is taken from or through `rbp` after the block, so a thread made inside it runs those pops and the return on its own stack (five words,
+then the address it goes on at); it never reaches the statements of the function that holds the block.
+
 For libraries that hold output back (stdio) and others that must finish work. No import is needed.
 
 ```vetra

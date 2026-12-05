@@ -2464,7 +2464,8 @@ $fn: ct_wipe_bytes(ptr p, uint64 n) -> void {
 
 # ---- work at the end of a process -----------------------------------------------------------------------------------------------------------
 # at_exit(hook) registers work that runs once, the last registered first, when the entry function returns or process_exit(code) is called.
-# Nothing runs after a panic, a trap, a signal or a bare $sys_exit. A program that uses neither pays nothing.
+# Nothing runs after a panic, a trap, a signal or a bare $sys_exit. A program that uses neither pays nothing. The return of the entry function and
+# process_exit end the whole process with all its threads; $sys_exit ends the calling thread only.
 # A hook belongs to the process that registered it: a forked child does not run what it inherited, and holds only what it registers itself.
 # The page: the number of hooks held, the process that owns them, the thread that is ending the process (0: none), then the hooks. A place
 # is claimed through the count and filled or emptied by an exchange, so a registration and the end of the process on other threads lose no
@@ -2519,7 +2520,7 @@ $fn: exit_hooks_run[]() -> void {
         }
     }
 }
-$fn: process_exit[](code: int64) -> void { exit_hooks_run(); $sys_exit(code); $unreachable; }
+$fn: process_exit[](code: int64) -> void { exit_hooks_run(); $var: int64 done <- $sys_call(231, code); $unreachable; }
 
 # ---- integers of 128 bits --------------------------------------------------------------------------------------------------------------------
 # two words, the low one first. The compiler turns the operators and "as" on these types into the calls below.
