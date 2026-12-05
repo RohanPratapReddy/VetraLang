@@ -1,0 +1,802 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# compile time parameter packs ("struct,classes-and-functions.md" 30.7)
+# ============================================================================
+# A function with a "$var *name", "$var **name" or "$callable *name" parameter is a template: its text leaves the module, every call is
+# rewritten to a call of the instance of its shape, and one ordinary function per shape is written at the end of the module. Lockstep "for"
+# loops over packs are unrolled, splats become the arguments one by one and callable elements become the names of their functions, so the
+# compiler reads nothing but ordinary functions and direct calls. This is a rewrite of the source (sugar.vtra); every check applies to the
+# result. Not built, and refused: packs in methods, classes and imported units, callable variables as elements, a template that calls a
+# template, typed packs, "pop" inside a lockstep loop.
+
+# state: templates, their number, functions of the module (name and parameter list), their number, instances, their number
+$const: int64 PK_T <- 0;
+$const: int64 PK_NT <- 8;
+$const: int64 PK_F <- 16;
+$const: int64 PK_NF <- 24;
+$const: int64 PK_I <- 32;
+$const: int64 PK_NI <- 40;
+$const: int64 PK_BYTES <- 48;
+$const: int64 PK_MAXT <- 16;
+$const: int64 PK_MAXF <- 1024;
+$const: int64 PK_MAXI <- 128;
+$const: int64 PK_MAXE <- 26;
+$const: int64 PK_MAXPACK <- 8;
+$const: int64 PK_MAXFIXED <- 16;
+# a template: name [na, ne), text [start, end), numbers of fixed and pack parameters, the fixed ones (pairs), the packs (kind, name pair),
+# the written result type [ra, rb), the braces of the body
+$const: int64 PKT_NA <- 0;
+$const: int64 PKT_NE <- 8;
+$const: int64 PKT_START <- 16;
+$const: int64 PKT_END <- 24;
+$const: int64 PKT_NFIXED <- 32;
+$const: int64 PKT_NPACK <- 40;
+$const: int64 PKT_FIXED <- 48;
+$const: int64 PKT_PACKS <- 56;
+$const: int64 PKT_RA <- 64;
+$const: int64 PKT_RB <- 72;
+$const: int64 PKT_OPEN <- 80;
+$const: int64 PKT_CLOSE <- 88;
+$const: int64 PKT_BYTES <- 96;
+$const: int64 PKK_VALUE <- 1;
+$const: int64 PKK_KEYWORD <- 2;
+$const: int64 PKK_CALLABLE <- 3;
+# an element of a pack at a call: place in the pack, number of values, the function name of a callable, the entry names, the values
+$const: int64 PKE_E <- 0;
+$const: int64 PKE_NV <- 8;
+$const: int64 PKE_KIND <- 16;
+$const: int64 PKE_FA <- 24;
+$const: int64 PKE_FB <- 32;
+$const: int64 PKE_KEYS <- 40;
+$const: int64 PKE_VALS <- 48;
+$const: int64 PKE_PACK <- 56;
+$const: int64 PKE_BYTES <- 64;
+# an instance: template, shape text, its length, the elements (per pack: number, then PK_MAXE pointers)
+$const: int64 PKI_T <- 0;
+$const: int64 PKI_SHAPE <- 8;
+$const: int64 PKI_LEN <- 16;
+$const: int64 PKI_PACKS <- 24;
+$const: int64 PKI_BYTES <- 32;
+$const: int64 PK_SLOT <- 216;
+# the expansion of one body: instance, state, the elements the packs still hold (as PKI_PACKS), loop names (name pair, element), their number
+$const: int64 PKX_I <- 0;
+$const: int64 PKX_P <- 8;
+$const: int64 PKX_PACKS <- 16;
+$const: int64 PKX_BIND <- 24;
+$const: int64 PKX_NBIND <- 32;
+$const: int64 PKX_BYTES <- 40;
+$const: int64 PK_MAXBIND <- 64;
+
+$fn: pk_mentioned(ptr s, int64 n) -> bool { $ret sg_mentions(s, n, "$var *") || sg_mentions(s, n, "$var **") || sg_mentions(s, n, "$callable *"); }
+# the comma separated entries of [a, b), trimmed, written as pairs to out (max of them); their number, -1 when there are more or one is empty
+# (a "," behind the last entry is taken)
+$fn: pk_split(ptr ly, int64 a, int64 b, ptr out, int64 max) -> int64 {
+    $var: int64 n <- 0;
+    a <- ly_lead(ly, a, b);
+    $while (a < b) {
+        $var: int64 e <- ly_find(ly, a, b, 44);
+        $var: int64 t <- ly_trim_right(ly, a, e);
+        $if (t <= a || n >= max) { $ret 0 - 1; }
+        wr(out, n * 16, a); wr(out, n * 16 + 8, t);
+        n <- n + 1;
+        a <- e;
+        $if (a < b) { a <- ly_lead(ly, a + 1, b); }
+    }
+    $ret n;
+}
+# the name of an ordinary parameter [a, b): the word before its ":", or else the last word before its default
+$fn: pk_param_name(ptr ly, int64 a, int64 b, ptr out) -> void {
+    $var: int64 d <- ly_assign(ly, a, b);
+    $var: int64 k <- a;
+    $loop {
+        k <- ly_find(ly, k, d, 60);
+        $if (k >= d || ly_at(ly, k + 1) == 45) { $break; }
+        k <- k + 1;
+    }
+    $if (k < d) { d <- k; }
+    $var: int64 c <- ly_colon(ly, a, d);
+    $if (c < d) { d <- c; }
+    d <- ly_trim_right(ly, a, d);
+    wr(out, 0, ly_word_start(ly, a, d)); wr(out, 8, d);
+}
+# the kind of pack a parameter at [a, b) declares (0: an ordinary parameter), the pack name written to out
+$fn: pk_param_kind(ptr ly, int64 a, int64 b, ptr out) -> int64 {
+    $if (ly_at(ly, a) != 36) { $ret 0; }
+    $var: int64 we <- ly_word_end(ly, a + 1, b);
+    $var: bool val <- ly_is(ly, a + 1, we, "var");
+    $var: bool call <- ly_is(ly, a + 1, we, "callable");
+    $if (!val && !call) { $ret 0; }
+    $var: int64 s <- ly_lead(ly, we, b);
+    $if (ly_at(ly, s) != 42) { $ret 0; }
+    $var: int64 kind <- PKK_VALUE;
+    $if (call) { kind <- PKK_CALLABLE; }
+    s <- s + 1;
+    $if (ly_at(ly, s) == 42) { $if (call) { $ret 0 - 1; } kind <- PKK_KEYWORD; s <- s + 1; }
+    s <- ly_lead(ly, s, b);
+    $if (!ly_plain(ly, s, b)) { $ret 0 - 1; }
+    wr(out, 0, s); wr(out, 8, b);
+    $ret kind;
+}
+# the functions and templates of the module
+$fn: pk_collect(ptr cx, ptr ly) -> ptr {
+    $var: ptr p <- arena_alloc(cx, PK_BYTES);
+    wr(p, PK_T, arena_alloc(cx, PK_MAXT * PKT_BYTES) as int64);
+    wr(p, PK_F, arena_alloc(cx, PK_MAXF * 32) as int64);
+    wr(p, PK_I, arena_alloc(cx, PK_MAXI * PKI_BYTES) as int64);
+    wr(p, PK_NT, 0); wr(p, PK_NF, 0); wr(p, PK_NI, 0);
+    $var: int64 n <- rd(ly, LY_N);
+    $var: int64 i <- 0;
+    $var: int64 depth <- 0;
+    $while (i < n) {
+        $var: int64 j <- ly_skip_quoted(ly, i, n);
+        $if (j != i) { i <- j; $continue; }
+        $var: int64 c <- ly_at(ly, i);
+        $if (c == 123) { depth <- depth + 1; }
+        $if (c == 125) { depth <- depth - 1; }
+        $if (c == 36 && ly_is(ly, i + 1, ly_word_end(ly, i + 1, n), "fn")) { pk_function(cx, ly, p, i, depth); }
+        i <- i + 1;
+    }
+    $ret p;
+}
+$fn: pk_function(ptr cx, ptr ly, ptr p, int64 start, int64 depth) -> void {
+    $var: int64 n <- rd(ly, LY_N);
+    $var: int64 s <- ly_lead(ly, start + 3, n);
+    $if (ly_at(ly, s) == 58) { s <- ly_lead(ly, s + 1, n); }
+    $var: bool quoted <- ly_at(ly, s) == 34;
+    $if (quoted) { s <- s + 1; }
+    $var: int64 ne <- ly_word_end(ly, s, n);
+    $if (ne == s) { $ret; }
+    $var: int64 open <- ne;
+    $if (quoted) { $if (ly_at(ly, ne) != 34) { $ret; } open <- ne + 1; }
+    open <- ly_lead(ly, open, n);
+    # a generic list stands before the parameters
+    $if (ly_at(ly, open) == 91) { open <- ly_lead(ly, ly_match(ly, open, n) + 1, n); }
+    $if (ly_at(ly, open) != 40) { $ret; }
+    $var: int64 close <- ly_match(ly, open, n);
+    $if (close >= n) { $ret; }
+    $var: int64 nf <- rd(p, PK_NF);
+    $if (nf < PK_MAXF) {
+        $var: ptr f <- rd(p, PK_F) as ptr + nf * 32;
+        wr(f, 0, s); wr(f, 8, ne); wr(f, 16, open); wr(f, 24, close);
+        wr(p, PK_NF, nf + 1);
+    }
+    $var: ptr list <- arena_alloc(cx, 32 * 16);
+    $var: int64 count <- pk_split(ly, open + 1, close, list, 32);
+    $var: ptr name <- arena_alloc(cx, 16);
+    $var: int64 packs <- 0;
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $var: int64 kind <- pk_param_kind(ly, rd(list, k * 16), rd(list, k * 16 + 8), name);
+        $if (kind != 0) { packs <- packs + 1; }
+        k <- k + 1;
+    }
+    $if (packs == 0) { $ret; }
+    $if (depth != 0) { ly_refuse(cx, ly, start, "compile time parameter packs in methods, classes and nested functions are not converted"); $ret; }
+    $var: int64 nt <- rd(p, PK_NT);
+    $if (nt >= PK_MAXT) { ly_refuse(cx, ly, start, "pack expansion capacity exceeded (16 templates)"); $ret; }
+    $var: ptr t <- rd(p, PK_T) as ptr + nt * PKT_BYTES;
+    $var: ptr fixed <- arena_alloc(cx, PK_MAXFIXED * 16);
+    $var: ptr pk <- arena_alloc(cx, PK_MAXPACK * 24);
+    $var: int64 nfix <- 0;
+    $var: int64 np <- 0;
+    k <- 0;
+    $while (k < count) {
+        $var: int64 a <- rd(list, k * 16);
+        $var: int64 b <- rd(list, k * 16 + 8);
+        $var: int64 kind <- pk_param_kind(ly, a, b, name);
+        $if (kind < 0) { ly_refuse(cx, ly, a, "pack parameter shape not in the converted subset (\"$var *name\", \"$var **name\", \"$callable *name\")"); $ret; }
+        $if (kind == 0) {
+            $if (np > 0 || nfix >= PK_MAXFIXED) { ly_refuse(cx, ly, a, "a fixed parameter after a pack parameter (or more than 16 fixed ones)"); $ret; }
+            wr(fixed, nfix * 16, a); wr(fixed, nfix * 16 + 8, b); nfix <- nfix + 1;
+        } $else {
+            $if (np >= PK_MAXPACK) { ly_refuse(cx, ly, a, "pack expansion capacity exceeded (8 packs)"); $ret; }
+            wr(pk, np * 24, kind); wr(pk, np * 24 + 8, rd(name, 0)); wr(pk, np * 24 + 16, rd(name, 8)); np <- np + 1;
+        }
+        k <- k + 1;
+    }
+    $var: int64 q <- ly_lead(ly, close + 1, n);
+    $var: int64 ra <- 0; $var: int64 rb <- 0;
+    $var: int64 body <- q;
+    $if (ly_at(ly, q) == 45 && ly_at(ly, q + 1) == 62) {
+        ra <- ly_lead(ly, q + 2, n);
+        body <- ly_find(ly, ra, n, 123);
+        rb <- ly_trim_right(ly, ra, body);
+    }
+    $if (ly_at(ly, body) != 123) { ly_refuse(cx, ly, start, "a function with a pack parameter needs a body"); $ret; }
+    $var: int64 end <- ly_match(ly, body, n);
+    $if (end >= n) { $ret; }
+    # "$pub" and "$export:" words before "$fn" would stay behind alone
+    wr(t, PKT_NA, s); wr(t, PKT_NE, ne); wr(t, PKT_START, start); wr(t, PKT_END, end + 1);
+    wr(t, PKT_NFIXED, nfix); wr(t, PKT_NPACK, np); wr(t, PKT_FIXED, fixed as int64); wr(t, PKT_PACKS, pk as int64);
+    wr(t, PKT_RA, ra); wr(t, PKT_RB, rb); wr(t, PKT_OPEN, body); wr(t, PKT_CLOSE, end);
+    wr(p, PK_NT, nt + 1);
+}
+# are the words [a, b) and [c, d) the same
+$fn: pk_same(ptr ly, int64 a, int64 b, int64 c, int64 d) -> bool {
+    $ret b - a == d - c && mem_eq(rd(ly, LY_SRC) as ptr + a, rd(ly, LY_SRC) as ptr + c, b - a);
+}
+# the template named by the word [a, b), or -1
+$fn: pk_template(ptr ly, ptr p, int64 a, int64 b) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < rd(p, PK_NT)) {
+        $var: ptr t <- rd(p, PK_T) as ptr + i * PKT_BYTES;
+        $if (pk_same(ly, a, b, rd(t, PKT_NA), rd(t, PKT_NE))) { $ret i; }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+# the template whose text starts at i, or -1
+$fn: pk_template_at(ptr p, int64 i) -> int64 {
+    $var: int64 k <- 0;
+    $while (k < rd(p, PK_NT)) {
+        $if (rd(rd(p, PK_T) as ptr + k * PKT_BYTES, PKT_START) == i) { $ret k; }
+        k <- k + 1;
+    }
+    $ret 0 - 1;
+}
+# the function of the module named by the word [a, b), or 0
+$fn: pk_find_function(ptr ly, ptr p, int64 a, int64 b) -> ptr {
+    $var: int64 i <- 0;
+    $while (i < rd(p, PK_NF)) {
+        $var: ptr f <- rd(p, PK_F) as ptr + i * 32;
+        $if (pk_same(ly, a, b, rd(f, 0), rd(f, 8))) { $ret f; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+# does a word that is a whole name start at i
+$fn: pk_word_at(ptr ly, int64 i) -> bool {
+    $if (!is_idstart(ly_at(ly, i))) { $ret false; }
+    $var: int64 c <- ly_at(ly, i - 1);
+    $ret !(is_idchar(c) || c == 36 || c == 46);
+}
+# [a, b) is copied; calls of templates inside it are rewritten
+$fn: pk_range(ptr cx, ptr ly, ptr p, int64 a, int64 b) -> void {
+    $var: int64 from <- a;
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) { i <- j; $continue; }
+        $if (pk_word_at(ly, i)) {
+            $var: int64 we <- ly_word_end(ly, i, b);
+            $var: int64 t <- pk_template(ly, p, i, we);
+            $var: int64 open <- ly_lead(ly, we, b);
+            $if (t >= 0 && ly_at(ly, open) == 40) {
+                ly_copy(cx, ly, from, i);
+                i <- pk_call(cx, ly, p, t, i, open);
+                from <- i;
+                $continue;
+            }
+            i <- we; $continue;
+        }
+        i <- i + 1;
+    }
+    ly_copy(cx, ly, from, b);
+}
+# one letter for a count: "a" is 0
+$fn: pk_letter(ptr shape, int64 len, int64 v) -> int64 {
+    store_u8(shape + len, (97 + v) as uint8);
+    store_u8(shape + len + 1, 95);
+    $ret len + 2;
+}
+$fn: pk_shape_word(ptr ly, ptr shape, int64 len, int64 a, int64 b) -> int64 {
+    $if (len + (b - a) + 2 > 1000) { $ret len; }
+    mem_copy(shape + len, rd(ly, LY_SRC) as ptr + a, b - a);
+    len <- len + (b - a);
+    store_u8(shape + len, 95);
+    $ret len + 1;
+}
+# the element written at [a, b) of a pack of this kind, or 0 after a refusal
+$fn: pk_element(ptr cx, ptr ly, ptr p, int64 kind, int64 a, int64 b) -> ptr {
+    $var: ptr e <- arena_alloc(cx, PKE_BYTES);
+    $var: ptr vals <- arena_alloc(cx, PK_MAXE * 16);
+    $var: ptr keys <- arena_alloc(cx, PK_MAXE * 16);
+    wr(e, PKE_KIND, kind); wr(e, PKE_NV, 0); wr(e, PKE_VALS, vals as int64); wr(e, PKE_KEYS, keys as int64);
+    $if (kind == PKK_CALLABLE) {
+        $if (!ly_plain(ly, a, b) || pk_find_function(ly, p, a, b) as int64 == 0 || pk_template(ly, p, a, b) >= 0) { ly_refuse(cx, ly, a, "callable pack element is not a function name (a \"$fn\" of this unit)"); $ret 0 as ptr; }
+        wr(e, PKE_FA, a); wr(e, PKE_FB, b);
+        $ret e;
+    }
+    $var: bool braced <- ly_at(ly, a) == 123 && ly_match(ly, a, b) == b - 1;
+    $if (kind == PKK_VALUE) {
+        $if (!braced) { wr(vals, 0, a); wr(vals, 8, b); wr(e, PKE_NV, 1); $ret e; }
+        $var: int64 n <- pk_split(ly, a + 1, b - 1, vals, PK_MAXE);
+        $if (n < 0) { ly_refuse(cx, ly, a, "template call needs one brace group per pack parameter (this group is malformed or too long)"); $ret 0 as ptr; }
+        wr(e, PKE_NV, n);
+        $ret e;
+    }
+    $var: ptr list <- arena_alloc(cx, PK_MAXE * 16);
+    $var: int64 n <- 0 - 1;
+    $if (braced) { n <- pk_split(ly, a + 1, b - 1, list, PK_MAXE); }
+    $if (n < 0) { ly_refuse(cx, ly, a, "a keyword group is written \"{name <- value, ..}\""); $ret 0 as ptr; }
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 s <- rd(list, k * 16);
+        $var: int64 t <- rd(list, k * 16 + 8);
+        $var: int64 ke <- ly_word_end(ly, s, t);
+        $var: int64 arrow <- ly_lead(ly, ke, t);
+        $if (ke == s || ly_at(ly, arrow) != 60 || ly_at(ly, arrow + 1) != 45) { ly_refuse(cx, ly, s, "a keyword group is written \"{name <- value, ..}\""); $ret 0 as ptr; }
+        wr(keys, k * 16, s); wr(keys, k * 16 + 8, ke);
+        wr(vals, k * 16, ly_lead(ly, arrow + 2, t)); wr(vals, k * 16 + 8, t);
+        k <- k + 1;
+    }
+    wr(e, PKE_NV, n);
+    $ret e;
+}
+# the call of template ti whose name starts at "at" and whose "(" is at open: written as a call of the instance of its shape; the place behind
+# the ")" is returned
+$fn: pk_call(ptr cx, ptr ly, ptr p, int64 ti, int64 at, int64 open) -> int64 {
+    $var: int64 n <- rd(ly, LY_N);
+    $var: int64 close <- ly_match(ly, open, n);
+    $var: ptr t <- rd(p, PK_T) as ptr + ti * PKT_BYTES;
+    $var: int64 nfix <- rd(t, PKT_NFIXED);
+    $var: int64 np <- rd(t, PKT_NPACK);
+    $var: ptr args <- arena_alloc(cx, (PK_MAXFIXED + PK_MAXPACK + 1) * 16);
+    $var: int64 count <- 0 - 1;
+    $if (close < n) { count <- pk_split(ly, open + 1, close, args, PK_MAXFIXED + PK_MAXPACK + 1); }
+    $if (count != nfix + np) { ly_refuse(cx, ly, at, "template call needs one brace group per pack parameter, after the fixed arguments"); $if (close >= n) { $ret n; } $ret close + 1; }
+    $var: ptr packs <- arena_alloc(cx, np * PK_SLOT + 8);
+    $var: ptr shape <- arena_alloc(cx, 1024);
+    $var: int64 len <- 0;
+    $var: ptr list <- arena_alloc(cx, PK_MAXE * 16);
+    $var: int64 k <- 0;
+    $while (k < np) {
+        $var: int64 a <- rd(args, (nfix + k) * 16);
+        $var: int64 b <- rd(args, (nfix + k) * 16 + 8);
+        $var: int64 kind <- rd(rd(t, PKT_PACKS) as ptr, k * 24);
+        $var: int64 ne <- 0 - 1;
+        $if (ly_at(ly, a) == 123 && ly_match(ly, a, b) == b - 1) { ne <- pk_split(ly, a + 1, b - 1, list, PK_MAXE - 1); }
+        $if (ne < 0) { ly_refuse(cx, ly, a, "template call needs one brace group per pack parameter (at most 25 elements)"); $ret close + 1; }
+        $var: ptr slot <- packs + k * PK_SLOT;
+        wr(slot, 0, ne);
+        len <- pk_letter(shape, len, ne);
+        $var: int64 i <- 0;
+        $while (i < ne) {
+            $var: ptr e <- pk_element(cx, ly, p, kind, rd(list, i * 16), rd(list, i * 16 + 8));
+            $if (e as int64 == 0) { $ret close + 1; }
+            wr(e, PKE_E, i); wr(e, PKE_PACK, k);
+            wr(slot, 8 + i * 8, e as int64);
+            $if (len > 960) { ly_refuse(cx, ly, at, "pack expansion capacity exceeded (the shape of the call is too long)"); $ret close + 1; }
+            $if (kind == PKK_CALLABLE) { len <- pk_shape_word(ly, shape, len, rd(e, PKE_FA), rd(e, PKE_FB)); }
+            $else {
+                $var: int64 nv <- rd(e, PKE_NV);
+                len <- pk_letter(shape, len, nv);
+                $if (kind == PKK_KEYWORD) {
+                    $var: int64 q <- 0;
+                    $while (q < nv) { len <- pk_shape_word(ly, shape, len, rd(rd(e, PKE_KEYS) as ptr, q * 16), rd(rd(e, PKE_KEYS) as ptr, q * 16 + 8)); q <- q + 1; }
+                }
+            }
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    store_u8(shape + len, 0);
+    # the instance of this shape
+    $var: int64 found <- 0 - 1;
+    $var: int64 q <- 0;
+    $while (q < rd(p, PK_NI)) {
+        $var: ptr r <- rd(p, PK_I) as ptr + q * PKI_BYTES;
+        $if (rd(r, PKI_T) == ti && rd(r, PKI_LEN) == len && mem_eq(rd(r, PKI_SHAPE) as ptr, shape, len)) { found <- q; }
+        q <- q + 1;
+    }
+    $if (found < 0) {
+        found <- rd(p, PK_NI);
+        $if (found >= PK_MAXI) { ly_refuse(cx, ly, at, "pack expansion capacity exceeded (128 instances)"); $ret close + 1; }
+        $var: ptr r <- rd(p, PK_I) as ptr + found * PKI_BYTES;
+        wr(r, PKI_T, ti); wr(r, PKI_SHAPE, shape as int64); wr(r, PKI_LEN, len); wr(r, PKI_PACKS, packs as int64);
+        wr(p, PK_NI, found + 1);
+    }
+    pk_instance_name(cx, ly, p, found, at);
+    ly_put(cx, ly, "(", open);
+    $var: int64 written <- 0;
+    k <- 0;
+    $while (k < nfix) {
+        $if (written > 0) { ly_put(cx, ly, ", ", rd(args, k * 16)); }
+        pk_range(cx, ly, p, rd(args, k * 16), rd(args, k * 16 + 8));
+        written <- written + 1;
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < np) {
+        $var: ptr slot <- packs + k * PK_SLOT;
+        $var: int64 i <- 0;
+        $while (i < rd(slot, 0)) {
+            $var: ptr e <- rd(slot, 8 + i * 8) as ptr;
+            $var: int64 v <- 0;
+            $while (v < rd(e, PKE_NV)) {
+                $var: int64 a <- rd(rd(e, PKE_VALS) as ptr, v * 16);
+                $if (written > 0) { ly_put(cx, ly, ", ", a); }
+                pk_range(cx, ly, p, a, rd(rd(e, PKE_VALS) as ptr, v * 16 + 8));
+                written <- written + 1;
+                v <- v + 1;
+            }
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    ly_put(cx, ly, ")", close);
+    # the lines the call took are kept
+    k <- open;
+    $while (k < close) { $if (ly_at(ly, k) == 10) { ly_copy(cx, ly, k, k + 1); } k <- k + 1; }
+    $ret close + 1;
+}
+$fn: pk_instance_name(ptr cx, ptr ly, ptr p, int64 i, int64 at) -> void {
+    $var: ptr r <- rd(p, PK_I) as ptr + i * PKI_BYTES;
+    $var: ptr t <- rd(p, PK_T) as ptr + rd(r, PKI_T) * PKT_BYTES;
+    $var: int64 a <- rd(t, PKT_NA);
+    $var: int64 b <- rd(t, PKT_NE);
+    ly_place(cx, ly, at, 0);
+    $while (a < b) { ly_byte(cx, ly, ly_at(ly, a)); a <- a + 1; }
+    ly_byte(cx, ly, 95); ly_byte(cx, ly, 95);
+    $var: int64 k <- 0;
+    $while (k < rd(r, PKI_LEN)) { ly_byte(cx, ly, load_u8(rd(r, PKI_SHAPE) as ptr + k) as int64); k <- k + 1; }
+}
+$fn: pk_number(ptr cx, ptr ly, int64 v) -> void {
+    $if (v >= 10) { pk_number(cx, ly, v / 10); }
+    ly_byte(cx, ly, 48 + v % 10);
+}
+# the parameter that holds value v of element e: "name_E_V"
+$fn: pk_value_name(ptr cx, ptr ly, ptr p, int64 ti, ptr e, int64 v, int64 at) -> void {
+    $var: ptr t <- rd(p, PK_T) as ptr + ti * PKT_BYTES;
+    $var: ptr pk <- rd(t, PKT_PACKS) as ptr + rd(e, PKE_PACK) * 24;
+    ly_place(cx, ly, at, 0);
+    $var: int64 a <- rd(pk, 8);
+    $while (a < rd(pk, 16)) { ly_byte(cx, ly, ly_at(ly, a)); a <- a + 1; }
+    ly_byte(cx, ly, 95); pk_number(cx, ly, rd(e, PKE_E));
+    ly_byte(cx, ly, 95); pk_number(cx, ly, v);
+}
+# does the body [a, b) give a value back
+$fn: pk_returns_value(ptr ly, int64 a, int64 b) -> bool {
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) { i <- j; $continue; }
+        $var: int64 s <- 0 - 1;
+        $if (ly_at(ly, i) == 36 && ly_is(ly, i + 1, ly_word_end(ly, i + 1, b), "ret")) { s <- ly_word_end(ly, i + 1, b); }
+        $else $if (pk_word_at(ly, i) && ly_is(ly, i, ly_word_end(ly, i, b), "ret")) { s <- ly_word_end(ly, i, b); }
+        $if (s >= 0) { s <- ly_lead(ly, s, b); $if (s < b && ly_at(ly, s) != 59 && ly_at(ly, s) != 125) { $ret true; } }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the instances, written at the end of the module
+$fn: pk_instances(ptr cx, ptr ly, ptr p) -> void {
+    $var: int64 i <- 0;
+    $while (i < rd(p, PK_NI)) {
+        $var: ptr r <- rd(p, PK_I) as ptr + i * PKI_BYTES;
+        $var: int64 ti <- rd(r, PKI_T);
+        $var: ptr t <- rd(p, PK_T) as ptr + ti * PKT_BYTES;
+        $var: int64 at <- rd(t, PKT_START);
+        ly_put(cx, ly, "\n$fn: ", at);
+        pk_instance_name(cx, ly, p, i, rd(t, PKT_NA));
+        ly_put(cx, ly, "(", at);
+        $var: int64 written <- 0;
+        $var: int64 k <- 0;
+        $while (k < rd(t, PKT_NFIXED)) {
+            $var: int64 a <- rd(rd(t, PKT_FIXED) as ptr, k * 16);
+            $if (written > 0) { ly_put(cx, ly, ", ", a); }
+            ly_copy(cx, ly, a, rd(rd(t, PKT_FIXED) as ptr, k * 16 + 8));
+            written <- written + 1;
+            k <- k + 1;
+        }
+        k <- 0;
+        $while (k < rd(t, PKT_NPACK)) {
+            $var: ptr slot <- rd(r, PKI_PACKS) as ptr + k * PK_SLOT;
+            $var: int64 q <- 0;
+            $while (q < rd(slot, 0)) {
+                $var: ptr e <- rd(slot, 8 + q * 8) as ptr;
+                $var: int64 v <- 0;
+                $while (rd(e, PKE_KIND) != PKK_CALLABLE && v < rd(e, PKE_NV)) {
+                    $if (written > 0) { ly_put(cx, ly, ", ", at); }
+                    ly_put(cx, ly, "float64 ", at);
+                    pk_value_name(cx, ly, p, ti, e, v, at);
+                    written <- written + 1;
+                    v <- v + 1;
+                }
+                q <- q + 1;
+            }
+            k <- k + 1;
+        }
+        ly_put(cx, ly, ")", at);
+        $var: int64 open <- rd(t, PKT_OPEN);
+        $var: int64 close <- rd(t, PKT_CLOSE);
+        $if (rd(t, PKT_RA) != 0) { ly_put(cx, ly, " -> ", at); ly_copy(cx, ly, rd(t, PKT_RA), rd(t, PKT_RB)); }
+        $else $if (pk_returns_value(ly, open + 1, close)) { ly_put(cx, ly, " -> float64", at); }
+        $else { ly_put(cx, ly, " -> void", at); }
+        ly_put(cx, ly, " {", open);
+        $var: ptr x <- arena_alloc(cx, PKX_BYTES);
+        $var: int64 bytes <- rd(t, PKT_NPACK) * PK_SLOT + 8;
+        $var: ptr live <- arena_alloc(cx, bytes);
+        mem_copy(live, rd(r, PKI_PACKS) as ptr, rd(t, PKT_NPACK) * PK_SLOT);
+        wr(x, PKX_I, i); wr(x, PKX_P, p as int64); wr(x, PKX_PACKS, live as int64);
+        wr(x, PKX_BIND, arena_alloc(cx, PK_MAXBIND * 24) as int64); wr(x, PKX_NBIND, 0);
+        pk_body(cx, ly, x, open + 1, close);
+        ly_put(cx, ly, "}\n", close);
+        $if (rd(ly, LY_BAD) != 0) { $ret; }
+        i <- i + 1;
+    }
+}
+# the pack of this body named by the word [a, b), or -1
+$fn: pk_pack_named(ptr ly, ptr x, int64 a, int64 b) -> int64 {
+    $var: ptr p <- rd(x, PKX_P) as ptr;
+    $var: ptr r <- rd(p, PK_I) as ptr + rd(x, PKX_I) * PKI_BYTES;
+    $var: ptr t <- rd(p, PK_T) as ptr + rd(r, PKI_T) * PKT_BYTES;
+    $var: int64 k <- 0;
+    $while (k < rd(t, PKT_NPACK)) {
+        $var: ptr pk <- rd(t, PKT_PACKS) as ptr + k * 24;
+        $if (pk_same(ly, a, b, rd(pk, 8), rd(pk, 16))) { $ret k; }
+        k <- k + 1;
+    }
+    $ret 0 - 1;
+}
+$fn: pk_bound(ptr ly, ptr x, int64 a, int64 b) -> ptr {
+    $var: int64 i <- rd(x, PKX_NBIND) - 1;
+    $while (i >= 0) {
+        $var: ptr q <- rd(x, PKX_BIND) as ptr + i * 24;
+        $if (pk_same(ly, a, b, rd(q, 0), rd(q, 8))) { $ret rd(q, 16) as ptr; }
+        i <- i - 1;
+    }
+    $ret 0 as ptr;
+}
+# a number written in [a, b), or -1
+$fn: pk_literal(ptr ly, int64 a, int64 b) -> int64 {
+    $var: int64 v <- 0;
+    $if (a >= b || b - a > 6) { $ret 0 - 1; }
+    $while (a < b) { $var: int64 c <- ly_at(ly, a); $if (c < 48 || c > 57) { $ret 0 - 1; } v <- v * 10 + c - 48; a <- a + 1; }
+    $ret v;
+}
+# an element named at i: a loop name, or "pack[n]". out: 0 the element (0 when i names none), 8 the place behind it; false after a refusal
+$fn: pk_reference(ptr cx, ptr ly, ptr x, int64 i, int64 b, ptr out) -> bool {
+    wr(out, 0, 0); wr(out, 8, i);
+    $var: int64 we <- ly_word_end(ly, i, b);
+    $if (we == i) { $ret true; }
+    $var: ptr e <- pk_bound(ly, x, i, we);
+    $if (e as int64 != 0) { wr(out, 0, e as int64); wr(out, 8, we); $ret true; }
+    $var: int64 k <- pk_pack_named(ly, x, i, we);
+    $if (k < 0) { $ret true; }
+    $var: int64 s <- ly_lead(ly, we, b);
+    $if (ly_at(ly, s) != 91) { $ret true; }
+    $var: int64 c <- ly_match(ly, s, b);
+    $var: int64 idx <- 0 - 1;
+    $if (c < b) { idx <- pk_literal(ly, ly_lead(ly, s + 1, c), ly_trim_right(ly, s + 1, c)); }
+    $var: ptr slot <- rd(x, PKX_PACKS) as ptr + k * PK_SLOT;
+    $if (idx < 0 || idx >= rd(slot, 0)) { ly_refuse(cx, ly, i, "pop or index position is not a compile-time position inside the pack"); $ret false; }
+    wr(out, 0, rd(slot, 8 + idx * 8)); wr(out, 8, c + 1);
+    $ret true;
+}
+# is one of the arguments between open and close a splat of an element
+$fn: pk_has_splat(ptr cx, ptr ly, ptr x, int64 open, int64 close) -> bool {
+    $var: ptr list <- arena_alloc(cx, 64 * 16);
+    $var: int64 n <- pk_split(ly, open + 1, close, list, 64);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 a <- rd(list, i * 16);
+        $if (ly_at(ly, a) == 42) {
+            $while (ly_at(ly, a) == 42) { a <- a + 1; }
+            $var: int64 we <- ly_word_end(ly, a, rd(list, i * 16 + 8));
+            $if (we > a && (pk_bound(ly, x, a, we) as int64 != 0 || pk_pack_named(ly, x, a, we) >= 0)) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the arguments of a call of the function [fa, fb) whose list holds splats: "(a, *group, **keywords)"
+$fn: pk_splat_call(ptr cx, ptr ly, ptr x, int64 fa, int64 fb, int64 open, int64 close) -> void {
+    $var: ptr p <- rd(x, PKX_P) as ptr;
+    $var: ptr r <- rd(p, PK_I) as ptr + rd(x, PKX_I) * PKI_BYTES;
+    $var: int64 ti <- rd(r, PKI_T);
+    $var: ptr f <- pk_find_function(ly, p, fa, fb);
+    ly_copy(cx, ly, fa, fb);
+    ly_put(cx, ly, "(", open);
+    $var: ptr list <- arena_alloc(cx, 64 * 16);
+    $var: int64 n <- pk_split(ly, open + 1, close, list, 64);
+    $var: ptr ref <- arena_alloc(cx, 16);
+    $var: int64 written <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 a <- rd(list, i * 16);
+        $var: int64 b <- rd(list, i * 16 + 8);
+        $var: int64 stars <- 0;
+        $while (ly_at(ly, a + stars) == 42) { stars <- stars + 1; }
+        $var: ptr e <- 0 as ptr;
+        $if (stars > 0) {
+            $if (!pk_reference(cx, ly, x, a + stars, b, ref)) { $ret; }
+            $if (rd(ref, 8) == b) { e <- rd(ref, 0) as ptr; }
+        }
+        $if (e as int64 == 0) {
+            $if (written > 0) { ly_put(cx, ly, ", ", a); }
+            pk_body(cx, ly, x, a, b);
+            written <- written + 1;
+        } $else $if (stars == 1) {
+            $if (rd(e, PKE_KIND) != PKK_VALUE) { ly_refuse(cx, ly, a, "\"*\" splats a group of a value pack"); $ret; }
+            $var: int64 v <- 0;
+            $while (v < rd(e, PKE_NV)) {
+                $if (written > 0) { ly_put(cx, ly, ", ", a); }
+                pk_value_name(cx, ly, p, ti, e, v, a);
+                written <- written + 1;
+                v <- v + 1;
+            }
+        } $else {
+            $if (stars != 2 || rd(e, PKE_KIND) != PKK_KEYWORD) { ly_refuse(cx, ly, a, "\"**\" splats a group of a keyword pack"); $ret; }
+            # the entries have to name exactly the parameters that come next
+            $var: ptr params <- arena_alloc(cx, 64 * 16);
+            $var: int64 np <- 0 - 1;
+            $if (f as int64 != 0) { np <- pk_split(ly, rd(f, 16) + 1, rd(f, 24), params, 64); }
+            $var: int64 nv <- rd(e, PKE_NV);
+            $var: ptr name <- arena_alloc(cx, 16);
+            $var: int64 base <- written;
+            $var: int64 v <- 0;
+            $while (v < nv) {
+                $var: int64 found <- 0 - 1;
+                $if (base + v < np) {
+                    pk_param_name(ly, rd(params, (base + v) * 16), rd(params, (base + v) * 16 + 8), name);
+                    $var: int64 q <- 0;
+                    $while (q < nv) {
+                        $if (pk_same(ly, rd(name, 0), rd(name, 8), rd(rd(e, PKE_KEYS) as ptr, q * 16), rd(rd(e, PKE_KEYS) as ptr, q * 16 + 8))) { found <- q; }
+                        q <- q + 1;
+                    }
+                }
+                $if (found < 0) { ly_refuse(cx, ly, a, "keyword pack entry does not fill the parameters of the callee"); $ret; }
+                $if (written > 0) { ly_put(cx, ly, ", ", a); }
+                pk_value_name(cx, ly, p, ti, e, found, a);
+                written <- written + 1;
+                v <- v + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    ly_put(cx, ly, ")", close);
+}
+# "for ({a, b} <- {*pa, **pb}) { body }" at i, the "(" at open: unrolled. Returns the place behind the body
+$fn: pk_lockstep(ptr cx, ptr ly, ptr x, int64 i, int64 open, int64 b) -> int64 {
+    $var: int64 close <- ly_match(ly, open, b);
+    $var: int64 na <- ly_lead(ly, open + 1, close);
+    $var: int64 ne <- ly_match(ly, na, close);
+    $var: int64 arrow <- ly_lead(ly, ne + 1, close);
+    $var: int64 sa <- ly_lead(ly, arrow + 2, close);
+    $var: int64 se <- ly_match(ly, sa, close);
+    $var: int64 body <- ly_lead(ly, close + 1, b);
+    $if (close >= b || ne >= close || ly_at(ly, arrow) != 60 || ly_at(ly, arrow + 1) != 45 || ly_at(ly, sa) != 123 || se >= close || ly_at(ly, body) != 123 || ly_match(ly, body, b) >= b) {
+        ly_refuse(cx, ly, i, "malformed lockstep for over packs"); $ret b;
+    }
+    $var: int64 end <- ly_match(ly, body, b);
+    $var: ptr names <- arena_alloc(cx, 16 * 16);
+    $var: ptr splats <- arena_alloc(cx, 16 * 16);
+    $var: int64 n <- pk_split(ly, na + 1, ne, names, 16);
+    $if (n < 1 || n != pk_split(ly, sa + 1, se, splats, 16)) { ly_refuse(cx, ly, i, "malformed lockstep for over packs"); $ret end + 1; }
+    $var: ptr which <- arena_alloc(cx, 16 * 8);
+    $var: int64 len <- 0 - 1;
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 a <- rd(splats, k * 16);
+        $var: int64 t <- rd(splats, k * 16 + 8);
+        $var: int64 stars <- 0;
+        $while (ly_at(ly, a + stars) == 42) { stars <- stars + 1; }
+        $var: int64 pk <- 0 - 1;
+        $if (stars > 0) { pk <- pk_pack_named(ly, x, ly_lead(ly, a + stars, t), t); }
+        $if (pk < 0) { ly_refuse(cx, ly, a, "lockstep for names a parameter that is not a pack"); $ret end + 1; }
+        wr(which, k * 8, pk);
+        $var: int64 count <- rd(rd(x, PKX_PACKS) as ptr + pk * PK_SLOT, 0);
+        $if (len >= 0 && count != len) { ly_refuse(cx, ly, i, "pack lengths differ in a lockstep for"); $ret end + 1; }
+        len <- count;
+        k <- k + 1;
+    }
+    $var: int64 base <- rd(x, PKX_NBIND);
+    $if (base + n > PK_MAXBIND) { ly_refuse(cx, ly, i, "pack expansion capacity exceeded (loops nested too deeply)"); $ret end + 1; }
+    $var: int64 step <- 0;
+    $while (step < len) {
+        k <- 0;
+        $while (k < n) {
+            $var: ptr q <- rd(x, PKX_BIND) as ptr + (base + k) * 24;
+            wr(q, 0, rd(names, k * 16)); wr(q, 8, rd(names, k * 16 + 8));
+            wr(q, 16, rd(rd(x, PKX_PACKS) as ptr + rd(which, k * 8) * PK_SLOT, 8 + step * 8));
+            k <- k + 1;
+        }
+        wr(x, PKX_NBIND, base + n);
+        ly_put(cx, ly, "{", body);
+        pk_body(cx, ly, x, body + 1, end);
+        ly_put(cx, ly, "} ", end);
+        wr(x, PKX_NBIND, base);
+        $if (rd(ly, LY_BAD) != 0) { $ret end + 1; }
+        step <- step + 1;
+    }
+    $ret end + 1;
+}
+# "pack.pop($idx:n);" with the "." at dot: the element leaves the pack for the rest of the body. Returns the place behind ";"
+$fn: pk_pop(ptr cx, ptr ly, ptr x, int64 pk, int64 at, int64 open, int64 b) -> int64 {
+    $var: int64 close <- ly_match(ly, open, b);
+    $var: int64 s <- ly_lead(ly, open + 1, close);
+    $var: int64 idx <- 0 - 1;
+    $if (close < b && ly_at(ly, s) == 36 && ly_is(ly, s + 1, ly_word_end(ly, s + 1, close), "idx")) {
+        s <- ly_lead(ly, ly_word_end(ly, s + 1, close), close);
+        $if (ly_at(ly, s) == 58) { idx <- pk_literal(ly, ly_lead(ly, s + 1, close), ly_trim_right(ly, s + 1, close)); }
+    }
+    $var: ptr slot <- rd(x, PKX_PACKS) as ptr + pk * PK_SLOT;
+    $if (idx < 0 || idx >= rd(slot, 0)) { ly_refuse(cx, ly, at, "pop or index position is not a compile-time position inside the pack"); $ret b; }
+    $if (rd(x, PKX_NBIND) != 0) { ly_refuse(cx, ly, at, "\"pop\" inside a lockstep for"); $ret b; }
+    $var: int64 k <- idx;
+    $while (k + 1 < rd(slot, 0)) { wr(slot, 8 + k * 8, rd(slot, 8 + (k + 1) * 8)); k <- k + 1; }
+    wr(slot, 0, rd(slot, 0) - 1);
+    $var: int64 after <- ly_lead(ly, close + 1, b);
+    $if (ly_at(ly, after) == 59) { $ret after + 1; }
+    $ret close + 1;
+}
+# [a, b) of a template body, expanded
+$fn: pk_body(ptr cx, ptr ly, ptr x, int64 a, int64 b) -> void {
+    $var: ptr p <- rd(x, PKX_P) as ptr;
+    $var: ptr r <- rd(p, PK_I) as ptr + rd(x, PKX_I) * PKI_BYTES;
+    $var: int64 ti <- rd(r, PKI_T);
+    $var: ptr ref <- arena_alloc(cx, 16);
+    $var: int64 from <- a;
+    $var: int64 i <- a;
+    $while (i < b && rd(ly, LY_BAD) == 0) {
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) { i <- j; $continue; }
+        $var: bool dollar <- ly_at(ly, i) == 36;
+        $if (!dollar && !pk_word_at(ly, i)) { i <- i + 1; $continue; }
+        $var: int64 s <- i;
+        $if (dollar) { s <- i + 1; }
+        $var: int64 we <- ly_word_end(ly, s, b);
+        $if (we == s) { i <- i + 1; $continue; }
+        $var: int64 next <- ly_lead(ly, we, b);
+        $if (ly_is(ly, s, we, "for") && ly_at(ly, next) == 40 && ly_at(ly, ly_lead(ly, next + 1, b)) == 123) {
+            ly_copy(cx, ly, from, i);
+            i <- pk_lockstep(cx, ly, x, i, next, b);
+            from <- i; $continue;
+        }
+        # "$var name <- value": a "$var" without a type is a float64 (30.3, 30.7.6)
+        $if (dollar && ly_is(ly, s, we, "var") && is_idstart(ly_at(ly, next))) {
+            $var: int64 ve <- ly_word_end(ly, next, b);
+            $var: int64 op <- ly_lead(ly, ve, b);
+            $if ((ly_at(ly, op) == 60 && ly_at(ly, op + 1) == 45) || ly_at(ly, op) == 61 || ly_at(ly, op) == 59) {
+                ly_copy(cx, ly, from, i);
+                ly_put(cx, ly, "$var: float64 ", i);
+                ly_copy(cx, ly, next, ve);
+                # a bare "=" of a declaration is "<-"
+                $if (ly_at(ly, op) == 61 && ly_at(ly, op + 1) != 61) { ly_put(cx, ly, " <- ", op); from <- op + 1; i <- op + 1; $continue; }
+                from <- ve; i <- ve; $continue;
+            }
+        }
+        $if (dollar) { i <- we; $continue; }
+        $var: int64 pk <- pk_pack_named(ly, x, s, we);
+        $if (pk >= 0 && pk_bound(ly, x, s, we) as int64 == 0 && ly_at(ly, next) == 46) {
+            $var: int64 m <- ly_lead(ly, next + 1, b);
+            $var: int64 me <- ly_word_end(ly, m, b);
+            $var: int64 o <- ly_lead(ly, me, b);
+            $if (ly_is(ly, m, me, "pop") && ly_at(ly, o) == 40) {
+                ly_copy(cx, ly, from, i);
+                i <- pk_pop(cx, ly, x, pk, i, o, b);
+                from <- i; $continue;
+            }
+        }
+        $if (!pk_reference(cx, ly, x, i, b, ref)) { $ret; }
+        $var: ptr e <- rd(ref, 0) as ptr;
+        $if (e as int64 != 0) {
+            $var: int64 after <- rd(ref, 8);
+            $var: int64 o <- ly_lead(ly, after, b);
+            ly_copy(cx, ly, from, i);
+            $if (rd(e, PKE_KIND) == PKK_CALLABLE) {
+                $if (ly_at(ly, o) == 40 && ly_match(ly, o, b) < b && pk_has_splat(cx, ly, x, o, ly_match(ly, o, b))) {
+                    pk_splat_call(cx, ly, x, rd(e, PKE_FA), rd(e, PKE_FB), o, ly_match(ly, o, b));
+                    i <- ly_match(ly, o, b) + 1;
+                } $else { ly_copy(cx, ly, rd(e, PKE_FA), rd(e, PKE_FB)); i <- after; }
+            } $else $if (rd(e, PKE_KIND) == PKK_VALUE && rd(e, PKE_NV) == 1) {
+                pk_value_name(cx, ly, p, ti, e, 0, i); i <- after;
+            } $else { ly_refuse(cx, ly, i, "pack element used as a value without a splat or a single value"); $ret; }
+            from <- i; $continue;
+        }
+        $if (pk >= 0) { ly_refuse(cx, ly, i, "pack element used as a value without a splat or a single value (a pack is not a run time value)"); $ret; }
+        $if (pk_template(ly, p, s, we) >= 0 && ly_at(ly, next) == 40) { ly_refuse(cx, ly, i, "a pack function that calls a pack function is not converted"); $ret; }
+        $if (ly_at(ly, next) == 40) {
+            $var: int64 close <- ly_match(ly, next, b);
+            $if (close < b && pk_has_splat(cx, ly, x, next, close)) {
+                ly_copy(cx, ly, from, i);
+                pk_splat_call(cx, ly, x, s, we, next, close);
+                i <- close + 1; from <- i; $continue;
+            }
+        }
+        i <- we;
+    }
+    ly_copy(cx, ly, from, b);
+}

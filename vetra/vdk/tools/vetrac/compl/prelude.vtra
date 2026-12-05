@@ -111,6 +111,37 @@ $impl: $list[T] {
         $var: &mut T slot <- (($cslf.data as uint64) + $cslf.count * $sizeof[T]) as ptr as &mut T;
         $ret Option[T]::Some(*slot);
     }
+    # "x" becomes element "i"; the elements from there on move up by one (their bytes move, nothing is copied twice or dropped)
+    $mtd: insert(i: uint64, x: T) -> void {
+        $if (i > $cslf.count) { panic("index out of bounds", 19); $unreachable; }
+        $cslf.push(x);
+        $var: uint64 size <- $sizeof[T];
+        $var: uint64 base <- $cslf.data as uint64;
+        $var: uint64 k <- 0;
+        $while (k < size) {
+            $var: uint64 j <- $cslf.count - 1;
+            $var: uint8 last <- load_u8((base + j * size + k) as ptr) as uint8;
+            $while (j > i) {
+                store_u8((base + j * size + k) as ptr, load_u8((base + (j - 1) * size + k) as ptr) as uint8);
+                j <- j - 1;
+            }
+            store_u8((base + i * size + k) as ptr, last);
+            k <- k + 1;
+        }
+    }
+    # element "i" leaves the list; the elements behind it move down by one
+    $mtd: remove(i: uint64) -> T {
+        $if (i >= $cslf.count) { panic("index out of bounds", 19); $unreachable; }
+        $var: uint64 size <- $sizeof[T];
+        $var: uint64 base <- $cslf.data as uint64;
+        $var: &mut T slot <- (base + i * size) as ptr as &mut T;
+        $var: T out <- *slot;
+        $var: uint64 at <- base + i * size;
+        $var: uint64 end <- base + ($cslf.count - 1) * size;
+        $while (at < end) { store_u8(at as ptr, load_u8((at + size) as ptr) as uint8); at <- at + 1; }
+        $cslf.count <- $cslf.count - 1;
+        $ret out;
+    }
 }
 
 # text: a pointer, a length, a capacity (0 for a borrowed view) and an encoding tag
@@ -1924,6 +1955,59 @@ $impl: $dict[K, V] {
     $mtd: iter_at(i: uint64) -> &mut K { $ret $cslf.keys_.index(i); }
     $mtd: keys() -> $list[K] { $var: $list[K] out; $var: uint64 i <- 0; $while (i < $cslf.keys_.count) { out.push($cslf.keys_[i]); i <- i + 1; } $ret out; }
     $mtd: values() -> $list[V] { $var: $list[V] out; $var: uint64 i <- 0; $while (i < $cslf.vals_.count) { out.push($cslf.vals_[i]); i <- i + 1; } $ret out; }
+}
+
+# "{*kvs} = s;": the dictionary of the n field names at "names" and the n values at "vals", in the declared order
+$fn: dict_of_fields[V](names: ptr, vals: ptr, n: uint64) -> $dict[str, V] {
+    $var: $dict[str, V] d;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: &mut str k <- ((names as uint64) + i * $sizeof[str]) as ptr as &mut str;
+        $var: &mut V v <- ((vals as uint64) + i * $sizeof[V]) as ptr as &mut V;
+        d.put(*k, *v);
+        i <- i + 1;
+    }
+    $ret d;
+}
+
+# a queue ("struct,classes-and-functions.md" 15): first in, first out; "cap_" 0 is no bound. The elements waiting are those from "head_" on
+$struct: $queue[T] { $list[T] items_; uint64 head_; uint64 cap_; }
+$impl: $queue[T] {
+    $fn: new() -> $queue[T] { $var: $queue[T] q; $ret q; }
+    $fn: with_capacity(n: uint64) -> $queue[T] { $var: $queue[T] q; q.cap_ <- n; $ret q; }
+    $mtd: count() -> uint64 { $ret $cslf.items_.count - $cslf.head_; }
+    $mtd: len() -> uint64 { $ret $cslf.items_.count - $cslf.head_; }
+    $mtd: is_empty() -> bool { $ret $cslf.items_.count == $cslf.head_; }
+    $mtd: set_capacity(n: uint64) -> void {
+        $if (n != 0 && n < $cslf.items_.count - $cslf.head_) { panic("queue holds more than its new capacity", 38); $unreachable; }
+        $cslf.cap_ <- n;
+    }
+    $mtd: enqueue(x: T) -> void {
+        $if ($cslf.cap_ != 0 && $cslf.items_.count - $cslf.head_ >= $cslf.cap_) { panic("queue is full", 13); $unreachable; }
+        $cslf.items_.push(x);
+    }
+    $mtd: dequeue() -> T {
+        $if ($cslf.items_.count == $cslf.head_) { panic("queue is empty", 14); $unreachable; }
+        $var: uint64 size <- $sizeof[T];
+        $var: uint64 base <- $cslf.items_.data as uint64;
+        $var: &mut T slot <- (base + $cslf.head_ * size) as ptr as &mut T;
+        $var: T out <- *slot;
+        $cslf.head_ <- $cslf.head_ + 1;
+        # when half of the room is behind the head, the elements waiting move down to the start (their bytes move)
+        $if ($cslf.head_ >= 16 && $cslf.head_ * 2 >= $cslf.items_.count) {
+            $var: uint64 left <- $cslf.items_.count - $cslf.head_;
+            $var: uint64 k <- 0;
+            $while (k < left * size) { store_u8((base + k) as ptr, load_u8((base + $cslf.head_ * size + k) as ptr) as uint8); k <- k + 1; }
+            $cslf.items_.count <- left;
+            $cslf.head_ <- 0;
+        }
+        $ret out;
+    }
+    # the element that "dequeue" would give, left where it is (a copy; refused in programs for elements that own storage)
+    $mtd: peek() -> T {
+        $if ($cslf.items_.count == $cslf.head_) { panic("queue is empty", 14); $unreachable; }
+        $ret $cslf.items_[$cslf.head_];
+    }
 }
 
 # a set keeps its members in the order of insertion

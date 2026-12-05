@@ -2072,6 +2072,8 @@ $fn: mod_load(ptr cx, ptr path) -> int64 {
     layout_load(cx, n);
     # items gated out by "@cfg" leave the text before any pass reads it
     cfg_load(cx, n);
+    # convention spellings that are rewritten to core spellings (sugar.vtra)
+    sugar_load(cx, n);
     $ret n;
 }
 
@@ -4070,11 +4072,22 @@ $fn: parse_type_raw(ptr cx) -> int64 {
         $if (!expect_op(cx, op1(91), "[")) { $ret T_ERR; }
         $var: int64 elem <- parse_type(cx);
         $if (!expect_op(cx, op1(58), ":")) { $ret T_ERR; }
-        $var: int64 n <- const_int(cx);
+        # "Arr[T:n, m]" is n arrays of m ("struct,classes-and-functions.md" 12.1)
+        $var: ptr dims <- arena_alloc(cx, 64);
+        $var: int64 nd <- 0;
+        $var: int64 n <- 0;
+        $loop {
+            n <- const_int(cx);
+            $if (n < 0 || nd >= 8) { $break; }
+            wr(dims, nd * 8, n); nd <- nd + 1;
+            $if (!accept_op(cx, op1(44))) { $break; }
+        }
+        $if (nd >= 8 && !tok_is_op(cx, op1(93))) { diag_emit(cx, E_UNSUPPORTED, at, "an array of more than eight dimensions"); }
         $if (!expect_op(cx, op1(93), "]")) { $ret T_ERR; }
         $if (elem == T_ERR || n < 0) { $ret T_ERR; }
         $if (!ty_need(cx, elem, at)) { $ret T_ERR; }
-        $ret ty_array(cx, elem, n);
+        $while (nd > 0) { nd <- nd - 1; elem <- ty_array(cx, elem, rd(dims, nd * 8)); $if (nd > 0 && !ty_need(cx, elem, at)) { $ret T_ERR; } }
+        $ret elem;
     }
     $var: int64 t <- ty_lookup(np, nl);
     $if (t < 0) { t <- ty_find_named(cx, np, nl); }
@@ -6145,7 +6158,8 @@ $fn: combine(ptr cx, int64 op) -> void {
         $if ((op == VO_EQ || op == VO_NE) && (ty_is_tagged(cx, t) || ty_is_tuple(cx, t)) && lt == rd(cx, P_T)) { structural_compare(cx, op, t); $ret; }
         p_fail(cx, E_BAD_OPERAND, "this operator does not apply to structs, arrays or references"); $ret;
     } $else $if (t == T_BOOL) {
-        $if (!(op == VO_EQ || op == VO_NE)) { p_fail(cx, E_BAD_OPERAND, "bool supports only == and !="); $ret; }
+        # "&", "|" and "^" apply to a bool as to one bit ("operations.md" 4.2)
+        $if (!(op == VO_EQ || op == VO_NE || op == VO_AND || op == VO_OR || op == VO_XOR)) { p_fail(cx, E_BAD_OPERAND, "bool supports ==, !=, &, | and ^"); $ret; }
     } $else $if (t == T_PTR) {
         $if (!cmp) { p_fail(cx, E_BAD_OPERAND, "pointer operands"); $ret; }
     } $else $if (!(ty_is_int(t) || t == T_ILIT)) {
@@ -6575,6 +6589,14 @@ $fn: parse_prefix_rest(ptr cx, int64 at) -> void {
             wide_call(cx, wide_kind(cx, t2), "wide_not", "swide_not", cregs);
             $ret;
         }
+        $if (t2 == T_BOOL) {
+            # the complement of one bit ("operations.md" 4.2)
+            $if (rd(cx, P_K) == 0) { p_set(cx, 0, T_BOOL, 1 - rd(cx, P_V)); $ret; }
+            $var: int64 b2 <- mat(cx);
+            $var: int64 one <- vir_def(cx, VO_CONST | (T_BOOL <&s 8), T_BOOL, 0, 0, 1);
+            p_set(cx, 1, T_BOOL, vir_def(cx, VO_XOR | (T_BOOL <&s 8), T_BOOL, b2, one, 0));
+            $ret;
+        }
         $if (!(ty_is_int(t2) || t2 == T_ILIT)) { p_fail(cx, E_BAD_OPERAND, "~ needs an integer"); $ret; }
         $if (rd(cx, P_K) == 0) {
             $var: int64 plain <- rd(cx, P_V);
@@ -6780,6 +6802,7 @@ $fn: parse_member(ptr cx) -> void {
     wr(cx, C_ONSELF, 0);
     lex_next(cx);
     $if ((rd(cx, L_KIND) == K_IDENT || at_hidden_name(cx)) && tok_len(cx) > 2 && load_u8(tok_ptr(cx) + tok_len(cx) - 1) == 36 && !onself) { diag_emit(cx, E_INTERNAL_MEMBER, rd(cx, L_START), 0); }
+    $if (cd_accessor(cx, recv)) { $ret; }
     $if (at_word(cx, "$keys") || at_word(cx, "$dtypes")) {
         $var: bool types <- at_word(cx, "$dtypes");
         $var: int64 wat <- rd(cx, L_START);
@@ -6894,18 +6917,23 @@ $fn: parse_index(ptr cx) -> void {
         $var: int64 mfi <- find_method(cx, t, "index", 5);
         $if (mfi >= 0) { index_by_method(cx, t, addr, mfi, at); $ret; }
         $if (rd(cx, L_KIND) == K_STR && rd(cx, L_FLAVOR) != S_FMT) { field_by_key(cx, t, addr, at); $ret; }
+        $if (ty_is_tuple(cx, t) && rd(cx, L_KIND) == K_INT) { cd_tuple_index(cx, t, addr, at); $ret; }
     }
     $if (!ty_is_array(cx, t)) { diag_emit(cx, E_BAD_OPERAND, at, "this type cannot be indexed"); parse_expr(cx); expect_op(cx, op1(93), "]"); p_err(cx); $ret; }
     $var: int64 elem <- ty_pointee(cx, t);
     $var: int64 count <- rd(ty_rec(cx, t), 48);
     parse_expr(cx);
-    expect_op(cx, op1(93), "]");
-    $if (rd(cx, P_T) == T_ERR) { $ret; }
+    # "m[2, 3]" of an array of arrays is "m[2][3]" ("struct,classes-and-functions.md" 12.3)
+    $var: bool more <- tok_is_op(cx, op1(44)) && ty_is_array(cx, elem);
+    $if (!more) { expect_op(cx, op1(93), "]"); }
+    $if (rd(cx, P_T) == T_ERR) { $if (more) { skip_to_square(cx); } $ret; }
     $if (rd(cx, P_K) == 0 && rd(cx, P_T) == T_ILIT) {
-        $if (rd(cx, P_V) < 0 || rd(cx, P_V) >= count) { diag_emit(cx, E_CONST_RANGE, at, "index out of bounds"); p_err(cx); $ret; }
+        $if (rd(cx, P_V) < 0 || rd(cx, P_V) >= count) { diag_emit(cx, E_CONST_RANGE, at, "index out of bounds"); $if (more) { skip_to_square(cx); } p_err(cx); $ret; }
         $var: int64 a1 <- ptr_plus(cx, addr, rd(cx, P_V) * ty_size_of(cx, elem));
         wr(cx, V_SRCOFF, at);
-        set_at_address(cx, a1, elem); $ret;
+        set_at_address(cx, a1, elem);
+        $if (more) { parse_index(cx); }
+        $ret;
     }
     $if (!(ty_is_int(rd(cx, P_T)) || rd(cx, P_T) == T_ILIT)) { diag_emit(cx, E_BAD_OPERAND, at, "an index must be an integer"); p_err(cx); $ret; }
     $if (rd(cx, P_T) == T_ILIT) { coerce(cx, T_I64); }
@@ -6926,6 +6954,16 @@ $fn: parse_index(ptr cx) -> void {
     $var: int64 offp <- vir_def(cx, VO_CAST | (T_PTR <&s 8), T_PTR, off, 0, T_U64);
     $var: int64 a3 <- vir_def(cx, VO_ADD | (T_PTR <&s 8), T_PTR, addr, offp, 0);
     set_at_address(cx, a3, elem);
+    $if (more) { parse_index(cx); }
+}
+# passes over the rest of a bracket pair, to behind its "]"
+$fn: skip_to_square(ptr cx) -> void {
+    $var: int64 d <- 0;
+    $while (rd(cx, L_KIND) != K_EOF && rd(cx, L_KIND) != K_SEMI) {
+        $if (tok_is_op(cx, op1(91))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(93))) { $if (d == 0) { lex_next(cx); $ret; } d <- d - 1; }
+        lex_next(cx);
+    }
 }
 
 # ---- calls and intrinsics --------------------------------------------------------------------------
@@ -10665,7 +10703,7 @@ $fn: cond_expr(ptr cx) -> int64 {
     parse_expr(cx);
     expect_op(cx, op1(41), ")");
     $if (rd(cx, P_T) == T_ERR) { $ret 0; }
-    $if (rd(cx, C_LAYCUR) != 0) { lay_truth(cx); $if (rd(cx, P_T) == T_ERR) { $ret 0; } }
+    $if (lay_indented(cx)) { lay_truth(cx); $if (rd(cx, P_T) == T_ERR) { $ret 0; } }
     $if (!coerce(cx, T_BOOL)) { $ret 0; }
     $ret mat(cx);
 }
@@ -10977,6 +11015,7 @@ $fn: stmt_for_from(ptr cx, ptr vn, int64 vl) -> void {
     loc_pop_to(cx, depth);
 }
 # switch (value) { case a: ... case a, b: ... case lo .. hi: ... else: ... } with fallthrough
+$const: int64 SWITCH_SEEN <- 1024;
 $fn: stmt_switch(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     expect_op(cx, op1(40), "(");
@@ -11001,6 +11040,9 @@ $fn: stmt_switch(ptr cx) -> void {
     $var: int64 hasdef <- 0;
     $var: int64 keepfall <- rd(cx, C_FALL);
     $var: int64 depth <- rd(cx, P_DEPTH);
+    # the single constant values of the cases: their number, then the values
+    $var: ptr seen <- arena_alloc(cx, 8 * (SWITCH_SEEN + 1));
+    wr(seen, 0, 0);
     $loop {
         skip_semis(cx);
         $if (tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { $break; }
@@ -11017,6 +11059,7 @@ $fn: stmt_switch(ptr cx) -> void {
                 $var: int64 lo <- 0;
                 $var: int64 vok <- 1;
                 $if (ok == 0 || rd(cx, P_T) == T_ERR || !coerce(cx, st)) { vok <- 0; }
+                $if (vok == 1 && rd(cx, P_K) == 0 && !tok_is_op(cx, op2(46, 46)) && !tok_is_op(cx, op3(46, 46, 61))) { cd_switch_value(cx, seen, rd(cx, P_V)); }
                 $if (vok == 1) { lo <- mat(cx); }
                 $if (tok_is_op(cx, op2(46, 46)) || tok_is_op(cx, op3(46, 46, 61))) {
                     lex_next(cx);
@@ -11065,6 +11108,7 @@ $fn: stmt_switch(ptr cx) -> void {
     }
     wr(cx, C_FALL, keepfall);
     expect_op(cx, op1(125), "}");
+    $if (ok == 1 && hasdef == 0) { cd_switch_complete(cx, st, seen, at); }
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lbody);
     $if (hasdef == 0 || any == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
@@ -11551,7 +11595,7 @@ $fn: stmt_error(ptr cx) -> void {
         $var: int64 pi <- vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, sa, 0, T_PTR);
         $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
         vir_emit(cx, VO_STORE | (T_I64 <&s 8), 0, ga, pi, 0);
-        $if (rd(cx, C_LAYCUR) != 0) {
+        $if (lay_indented(cx)) {
             # "except .. as name" of an indented file reads the text back
             $if (length > 65535) { length <- 65535; }
             $var: int64 high <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, length <&s 48);
@@ -11578,7 +11622,7 @@ $fn: skip_brace_group(ptr cx) -> void {
 $fn: at_ly_finally(ptr cx) -> bool { $ret rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "ly_finally"); }
 # "finally" of an indented file: at the block of a "$try", is there a "ly_finally" behind it and its clauses? out: the place of that block
 $fn: try_finally_find(ptr cx, ptr out) -> bool {
-    $if (rd(cx, C_LAYCUR) == 0 || !tok_is_op(cx, op1(123))) { $ret false; }
+    $if (!lay_indented(cx) || !tok_is_op(cx, op1(123))) { $ret false; }
     $var: ptr cur <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, cur);
     skip_brace_group(cx);
@@ -11854,7 +11898,7 @@ $fn: star_name_is_new(ptr cx) -> bool {
 # are copied, so a field that owns storage or holds a reference is refused
 $fn: stmt_unpack(ptr cx, int64 kind, int64 is_const) -> void {
     $var: int64 at <- rd(cx, L_START);
-    $if (kind == 2) { diag_emit(cx, E_UNSUPPORTED, at, "\"{*kvs}\" unpacking into a dictionary; the names are s.$keys and \"(*values)\" gives the values"); sync_stmt(cx); end_stmt(cx); $ret; }
+    $if (kind == 2) { cd_unpack_pairs(cx, is_const); $ret; }
     lex_next(cx);
     lex_next(cx);
     $var: ptr np <- tok_ptr(cx);
@@ -12121,7 +12165,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: bool infer <- object || at_word(cx, "$infer") || untyped as int64 != 0;
     $var: int64 ty <- T_ERR;
     $if (infer && !object && untyped as int64 == 0) {
-        $if (rd(cx, C_LAYCUR) == 0) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "a variable states its type"); }
+        $if (!lay_indented(cx)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "a variable states its type"); }
         lex_next(cx);
     }
     $if (!infer) {
@@ -12598,6 +12642,8 @@ $fn: parse_stmt(ptr cx) -> void {
     wr(cx, V_SRCOFF, at);
     $if (k == K_SEMI) { lex_next(cx); $ret; }
     $if (cd_container_decl(cx)) { $ret; }
+    $if (k == K_DOLLAR && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && cd_colon_follows(cx) && cd_unbuilt_declaration(cx)) { $ret; }
+    $if (k == K_DOLLAR && (at_word(cx, "$struct") || at_word(cx, "$enum") || at_word(cx, "$cls")) && cd_colon_follows(cx)) { cd_local_type(cx); $ret; }
     $if (k != K_DOLLAR && cd_statement(cx, k)) { $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123) && at_star_pattern(cx) == 2) { stmt_unpack(cx, 2, 0); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123)) { parse_block(cx); $ret; }

@@ -175,14 +175,25 @@ $fn: own_slot_holds_element(ptr cx, int64 slot, int64 u) -> bool {
 # "c.clone()" of a list, dictionary or set copies one level: elements that own storage themselves would be shared by both. The libraries and tools
 # of the tree are held to this too; only the prelude and the seed stage are not
 $fn: own_clone_check(ptr cx, int64 t, ptr np, int64 nl, int64 at) -> void {
-    $if ((rd(cx, C_FLAGS) & F_SEED) != 0 || rd(cx, P_MOD) == rd(cx, P_PRELUDE) || !name_is(np, nl, "clone")) { $ret; }
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0 || rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { $ret; }
+    $if (!name_is(np, nl, "clone") && !name_is(np, nl, "peek") && !name_is(np, nl, "values") && !name_is(np, nl, "keys")) { $ret; }
     $if (t >= T_USER && ty_is_ref(cx, t)) { t <- ty_pointee(cx, t); }
-    $if (t < T_USER || !(ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set"))) { $ret; }
+    $if (t < T_USER) { $ret; }
+    # "peek" of a queue gives a copy of one element; "keys" and "values" of a dictionary copy them; "clone" copies every element
+    $if (name_is(np, nl, "peek")) { $if (!ty_instance_of(cx, t, "$queue")) { $ret; } }
+    $else $if (name_is(np, nl, "clone")) { $if (!(ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set"))) { $ret; } }
+    $else { $if (!ty_instance_of(cx, t, "$dict")) { $ret; } }
     $var: int64 n <- rd(ty_rec(cx, t), 120);
     $var: ptr args <- rd(ty_rec(cx, t), 112) as ptr;
     $var: int64 i <- 0;
+    $if (name_is(np, nl, "values")) { i <- 1; }
+    $if (name_is(np, nl, "keys") && n > 1) { n <- 1; }
     $while (i < n) {
-        $if (own_holds_container(cx, rd(args, i * 8), 0)) { diag_emit(cx, E_BORROW, at, "clone() copies one level and elements that own storage would be shared; build the copy element by element (E0507)"); $ret; }
+        $if (own_holds_container(cx, rd(args, i * 8), 0)) {
+            $if (name_is(np, nl, "clone")) { diag_emit(cx, E_BORROW, at, "clone() copies one level and elements that own storage would be shared; build the copy element by element (E0507)"); }
+            $else { diag_emit(cx, E_BORROW, at, "keys(), values() and peek() copy one level and elements that own storage would be shared; read them one by one (E0507)"); }
+            $ret;
+        }
         i <- i + 1;
     }
 }

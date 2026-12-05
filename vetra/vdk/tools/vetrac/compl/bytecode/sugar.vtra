@@ -1,0 +1,279 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# convention spellings that are rewritten to core spellings before a module is read
+# ============================================================================
+# The rewritten text keeps the places it came from, as the indented layout does (layout.vtra), so diagnostics point at the text that was
+# written, and every check of the compiler sees the core spelling: nothing a rewrite produces is trusted more than written text. A module
+# that is written in the indented layout is not rewritten here. A form that is not translated stays as written and is refused where it is read.
+#
+# Statements that change a container through its quoted name ("struct,classes-and-functions.md" 8.2, 10.2, 11.2, 12.2):
+#   @list: "x".add(v);              x.push(v);
+#   @list: "x".insert(i, v);        x.insert(i, v);
+#   @set: "x".add(v);               x.insert(v);
+#   @set: "x".rm(v);                x.remove(v);
+#   @dict: "x".add{k: v, ..};       x[k] <- v; ..       ("chg" is written the same way)
+#   @dict: "x".rm{k, ..};           x.remove(k); ..
+#   @arr: "x".chg{ [i] <- v; .. }   x[i] <- v; ..
+
+# does the text hold the n bytes of w anywhere
+$fn: sg_mentions(ptr s, int64 n, ptr w) -> bool {
+    $var: int64 k <- str_len(w);
+    $var: int64 c <- load_u8(w) as int64;
+    $var: int64 i <- 0;
+    $while (i + k <= n) {
+        $if (load_u8(s + i) as int64 == c && mem_eq(s + i, w, k)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: sg_wanted(ptr s, int64 n) -> bool {
+    $ret sg_mentions(s, n, "@list") || sg_mentions(s, n, "@set") || sg_mentions(s, n, "@dict") || sg_mentions(s, n, "@arr") || sg_mentions(s, n, "@queue") || sg_mentions(s, n, "$queue:") || pk_mentioned(s, n);
+}
+# "$queue: ($name <- "x"; $dtype: T; $capacity <- n) <- {};" at i is "$var: $queue[T] x <- $queue[T]::new();" (with_capacity(n) when a
+# capacity is written; the "<- {}" may be left out). A queue without an element type stays as written
+$fn: sg_queue(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
+    $var: int64 we <- ly_word_end(ly, i + 1, n);
+    $if (!ly_is(ly, i + 1, we, "queue")) { $ret i; }
+    $var: int64 p <- ly_lead(ly, we, n);
+    $if (ly_at(ly, p) != 58) { $ret i; }
+    $var: int64 open <- ly_lead(ly, p + 1, n);
+    $if (ly_at(ly, open) != 40) { $ret i; }
+    $var: int64 close <- ly_match(ly, open, n);
+    $if (close >= n) { $ret i; }
+    $var: int64 a <- ly_lead(ly, open + 1, close);
+    $var: int64 na <- 0; $var: int64 ne <- 0; $var: int64 ta <- 0; $var: int64 te <- 0; $var: int64 ca <- 0; $var: int64 ce <- 0;
+    $while (a < close) {
+        $var: int64 e <- sg_entry_end(ly, a, close);
+        $var: int64 t <- ly_trim_right(ly, a, e);
+        $if (ly_at(ly, a) != 36) { $ret i; }
+        $var: int64 ke <- ly_word_end(ly, a + 1, t);
+        $var: int64 v <- ly_lead(ly, ke, t);
+        $if (ly_at(ly, v) == 58) { v <- v + 1; } $else $if (ly_at(ly, v) == 60 && ly_at(ly, v + 1) == 45) { v <- v + 2; } $else { $ret i; }
+        v <- ly_lead(ly, v, t);
+        $if (v >= t) { $ret i; }
+        $if (ly_is(ly, a + 1, ke, "name") && na == 0 && ly_at(ly, v) == 34 && ly_at(ly, t - 1) == 34 && ly_plain(ly, v + 1, t - 1)) { na <- v + 1; ne <- t - 1; }
+        $else $if (ly_is(ly, a + 1, ke, "dtype") && ta == 0) { ta <- v; te <- t; }
+        $else $if (ly_is(ly, a + 1, ke, "capacity") && ca == 0) { ca <- v; ce <- t; }
+        $else { $ret i; }
+        a <- e;
+        $if (a < close) { a <- ly_lead(ly, a + 1, close); }
+    }
+    $if (na == 0 || ta == 0) { $ret i; }
+    $var: int64 after <- ly_lead(ly, close + 1, n);
+    $if (ly_at(ly, after) == 60 && ly_at(ly, after + 1) == 45) {
+        $var: int64 b <- ly_lead(ly, after + 2, n);
+        $if (ly_at(ly, b) != 123) { $ret i; }
+        $var: int64 c <- ly_lead(ly, b + 1, n);
+        $if (ly_at(ly, c) != 125) { $ret i; }
+        after <- ly_lead(ly, c + 1, n);
+    }
+    $if (ly_at(ly, after) != 59) { $ret i; }
+    ly_put(cx, ly, "$var: $queue[", i); ly_copy(cx, ly, ta, te); ly_put(cx, ly, "] ", te); ly_copy(cx, ly, na, ne);
+    ly_put(cx, ly, " <- $queue[", ne); ly_copy(cx, ly, ta, te);
+    $if (ca != 0) { ly_put(cx, ly, "]::with_capacity(", te); ly_copy(cx, ly, ca, ce); ly_put(cx, ly, ")", ce); }
+    $else { ly_put(cx, ly, "]::new()", te); }
+    $var: int64 k <- i;
+    $while (k < after) { $if (ly_at(ly, k) == 10) { ly_copy(cx, ly, k, k + 1); } k <- k + 1; }
+    $ret after;
+}
+# "@queue: "x".chg{ $capacity <- n; }" at i is "x.set_capacity(n)"
+$fn: sg_queue_modify(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
+    $var: int64 we <- ly_word_end(ly, i + 1, n);
+    $if (!ly_is(ly, i + 1, we, "queue")) { $ret i; }
+    $var: int64 p <- ly_lead(ly, we, n);
+    $if (ly_at(ly, p) != 58) { $ret i; }
+    p <- ly_lead(ly, p + 1, n);
+    $if (ly_at(ly, p) != 34) { $ret i; }
+    $var: int64 na <- p + 1;
+    $var: int64 ne <- ly_word_end(ly, na, n);
+    $if (ne == na || ly_at(ly, ne) != 34) { $ret i; }
+    p <- ly_lead(ly, ne + 1, n);
+    $if (ly_at(ly, p) != 46) { $ret i; }
+    $var: int64 oa <- ly_lead(ly, p + 1, n);
+    $var: int64 oe <- ly_word_end(ly, oa, n);
+    $var: int64 open <- ly_lead(ly, oe, n);
+    $if (!ly_is(ly, oa, oe, "chg") || ly_at(ly, open) != 123) { $ret i; }
+    $var: int64 close <- ly_match(ly, open, n);
+    $if (close >= n) { $ret i; }
+    $var: int64 a <- ly_lead(ly, open + 1, close);
+    $if (ly_at(ly, a) != 36 || !ly_is(ly, a + 1, ly_word_end(ly, a + 1, close), "capacity")) { $ret i; }
+    $var: int64 v <- ly_lead(ly, ly_word_end(ly, a + 1, close), close);
+    $if (ly_at(ly, v) == 58) { v <- v + 1; } $else $if (ly_at(ly, v) == 60 && ly_at(ly, v + 1) == 45) { v <- v + 2; } $else { $ret i; }
+    v <- ly_lead(ly, v, close);
+    $var: int64 e <- sg_entry_end(ly, v, close);
+    $var: int64 t <- ly_trim_right(ly, v, e);
+    $if (t <= v || (e < close && ly_lead(ly, e + 1, close) < close)) { $ret i; }
+    ly_copy(cx, ly, na, ne); ly_put(cx, ly, ".set_capacity(", oa); ly_copy(cx, ly, v, t); ly_put(cx, ly, "); ", t);
+    $var: int64 k <- i;
+    $while (k <= close) { $if (ly_at(ly, k) == 10) { ly_copy(cx, ly, k, k + 1); } k <- k + 1; }
+    $ret close + 1;
+}
+# entries of [a, b), separated by "," or ";" outside brackets: the end of the one that starts at a
+$fn: sg_entry_end(ptr ly, int64 a, int64 b) -> int64 {
+    $var: int64 i <- ly_find(ly, a, b, 44);
+    $var: int64 j <- ly_find(ly, a, b, 59);
+    $if (j < i) { $ret j; }
+    $ret i;
+}
+# "@kind: "x".op(..)" or "..{..}" at i: written to the output when it is a form that is translated, and the place behind it returned; i when
+# it is not (the text is then left as written)
+$fn: sg_modify(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
+    $var: int64 we <- ly_word_end(ly, i + 1, n);
+    $var: bool list <- ly_is(ly, i + 1, we, "list");
+    $var: bool set <- ly_is(ly, i + 1, we, "set");
+    $var: bool dict <- ly_is(ly, i + 1, we, "dict");
+    $var: bool arr <- ly_is(ly, i + 1, we, "arr");
+    $if (!list && !set && !dict && !arr) { $ret i; }
+    $var: int64 p <- ly_lead(ly, we, n);
+    $if (ly_at(ly, p) != 58) { $ret i; }
+    p <- ly_lead(ly, p + 1, n);
+    $if (ly_at(ly, p) != 34) { $ret i; }
+    $var: int64 na <- p + 1;
+    $var: int64 ne <- ly_word_end(ly, na, n);
+    $if (ne == na || ly_at(ly, ne) != 34 || !is_idstart(ly_at(ly, na))) { $ret i; }
+    p <- ly_lead(ly, ne + 1, n);
+    $if (ly_at(ly, p) != 46) { $ret i; }
+    $var: int64 oa <- ly_lead(ly, p + 1, n);
+    $var: int64 oe <- ly_word_end(ly, oa, n);
+    $var: int64 open <- ly_lead(ly, oe, n);
+    $var: bool add <- ly_is(ly, oa, oe, "add");
+    $var: bool chg <- ly_is(ly, oa, oe, "chg");
+    $var: bool rm <- ly_is(ly, oa, oe, "rm");
+    $var: bool insert <- ly_is(ly, oa, oe, "insert");
+    $if (ly_at(ly, open) == 40) {
+        $var: ptr name <- 0 as ptr;
+        $if (list && add) { name <- ".push"; }
+        $else $if (list && insert) { name <- ".insert"; }
+        $else $if (set && add) { name <- ".insert"; }
+        $else $if (set && rm) { name <- ".remove"; }
+        $if (name as int64 == 0) { $ret i; }
+        ly_copy(cx, ly, na, ne);
+        ly_put(cx, ly, name, oa);
+        $ret open;
+    }
+    $if (ly_at(ly, open) != 123 || !((dict && (add || chg || rm)) || (arr && chg))) { $ret i; }
+    $var: int64 close <- ly_match(ly, open, n);
+    $if (close >= n) { $ret i; }
+    # every entry has to have its shape before anything is written
+    $var: int64 pass <- 0;
+    $while (pass < 2) {
+        $var: int64 a <- ly_lead(ly, open + 1, close);
+        $var: int64 count <- 0;
+        $while (a < close) {
+            $var: int64 e <- sg_entry_end(ly, a, close);
+            $var: int64 t <- ly_trim_right(ly, a, e);
+            $if (t == a) { $ret i; }
+            $if (dict && !rm) {
+                $var: int64 c <- ly_colon(ly, a, t);
+                $if (c >= t || ly_trim_right(ly, a, c) == a || ly_lead(ly, c + 1, t) >= t) { $ret i; }
+                $if (pass == 1) {
+                    ly_copy(cx, ly, na, ne); ly_put(cx, ly, "[", a); ly_copy(cx, ly, a, ly_trim_right(ly, a, c)); ly_put(cx, ly, "] <- ", c);
+                    ly_copy(cx, ly, ly_lead(ly, c + 1, t), t); ly_put(cx, ly, "; ", t);
+                }
+            } $else $if (dict) {
+                $if (pass == 1) { ly_copy(cx, ly, na, ne); ly_put(cx, ly, ".remove(", a); ly_copy(cx, ly, a, t); ly_put(cx, ly, "); ", t); }
+            } $else {
+                $if (ly_at(ly, a) != 91) { $ret i; }
+                $if (pass == 1) { ly_copy(cx, ly, na, ne); ly_copy(cx, ly, a, t); ly_put(cx, ly, "; ", t); }
+            }
+            count <- count + 1;
+            a <- e;
+            $if (a < close) { a <- ly_lead(ly, a + 1, close); }
+        }
+        $if (count == 0) { $ret i; }
+        pass <- pass + 1;
+    }
+    # the lines the braces took are kept, so that lines below stay where they were
+    $var: int64 k <- open;
+    $while (k <= close) { $if (ly_at(ly, k) == 10) { ly_copy(cx, ly, k, k + 1); } k <- k + 1; }
+    $ret close + 1;
+}
+# the rewritten text of src, or 0 when nothing was translated; its length is left in C_TMP_LEN and the way back in C_LAYCUR
+$fn: sg_rewrite(ptr cx, ptr src, int64 n) -> ptr {
+    $var: ptr ly <- arena_alloc(cx, LY_BYTES);
+    wr(ly, LY_SRC, src as int64); wr(ly, LY_N, n); wr(ly, LY_BAD, 0); wr(ly, LY_LEN, 0); wr(ly, LY_NPAIR, 0);
+    $var: bool packs <- pk_mentioned(src, n);
+    $var: int64 room <- 4 * n + 8192;
+    $var: int64 places <- n + 4096;
+    # the instances of packs are written behind the text
+    $if (packs) { room <- 32 * n + 262144; places <- 8 * n + 32768; }
+    wr(ly, LY_CAP, room); wr(ly, LY_OUT, perm_alloc(cx, room) as int64);
+    wr(ly, LY_PCAP, places); wr(ly, LY_PAIRS, perm_alloc(cx, places * 24) as int64);
+    $var: ptr p <- 0 as ptr;
+    $if (packs) { p <- pk_collect(cx, ly); }
+    $var: int64 done <- 0;
+    $var: int64 from <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 j <- ly_skip_quoted(ly, i, n);
+        $if (j != i) { i <- j; $continue; }
+        $if (packs && rd(ly, LY_BAD) == 0 && rd(p, PK_NT) > 0) {
+            $var: int64 tm <- pk_template_at(p, i);
+            $if (tm >= 0) {
+                # the template leaves the text; its lines stay
+                ly_copy(cx, ly, from, i);
+                $var: int64 end <- rd(rd(p, PK_T) as ptr + tm * PKT_BYTES, PKT_END);
+                $while (i < end) { $if (ly_at(ly, i) == 10) { ly_copy(cx, ly, i, i + 1); } i <- i + 1; }
+                from <- end; done <- done + 1; $continue;
+            }
+            $if (pk_word_at(ly, i)) {
+                $var: int64 we <- ly_word_end(ly, i, n);
+                $var: int64 t <- pk_template(ly, p, i, we);
+                $var: int64 open <- ly_lead(ly, we, n);
+                $if (t >= 0 && ly_at(ly, open) == 40) {
+                    ly_copy(cx, ly, from, i);
+                    i <- pk_call(cx, ly, p, t, i, open);
+                    from <- i; done <- done + 1; $continue;
+                }
+                i <- we; $continue;
+            }
+        }
+        $if (ly_at(ly, i) == 64 || ly_at(ly, i) == 36) {
+            ly_copy(cx, ly, from, i);
+            from <- i;
+            $var: int64 next <- i;
+            $if (ly_at(ly, i) == 36) { next <- sg_queue(cx, ly, i, n); }
+            $else { next <- sg_modify(cx, ly, i, n); $if (next == i) { next <- sg_queue_modify(cx, ly, i, n); } }
+            $if (next != i) { done <- done + 1; from <- next; i <- next; $continue; }
+        }
+        i <- i + 1;
+    }
+    $if (done == 0 && rd(ly, LY_BAD) == 0) { $ret 0 as ptr; }
+    ly_copy(cx, ly, from, n);
+    ly_put(cx, ly, "\n", n);
+    $if (packs && rd(ly, LY_BAD) == 0) { pk_instances(cx, ly, p); }
+    # a module with a refused rewrite is not read further: what it holds would only be reported again in other words
+    $if (rd(ly, LY_BAD) != 0) { wr(ly, LY_LEN, 0); wr(ly, LY_NPAIR, 0); ly_put(cx, ly, "\n", 0); }
+    $var: ptr entry <- perm_alloc(cx, 32);
+    wr(entry, LAY_SRC, src as int64); wr(entry, LAY_NPAIR, rd(ly, LY_NPAIR)); wr(entry, LAY_PAIRS, rd(ly, LY_PAIRS)); wr(entry, LAY_INDENTED, 0);
+    wr(cx, C_LAYCUR, entry as int64);
+    store_u8(rd(ly, LY_OUT) as ptr + rd(ly, LY_LEN), 0);
+    wr(cx, C_TMP_LEN, rd(ly, LY_LEN));
+    $ret rd(ly, LY_OUT) as ptr;
+}
+# after "@cfg" was applied to module m: its convention spellings are rewritten. The lexer position of the module being read is kept
+$fn: sugar_load(ptr cx, int64 m) -> void {
+    $var: ptr rec <- mod_rec(cx, m);
+    $var: ptr src <- rd(rec, 8) as ptr;
+    $var: int64 n <- rd(rec, 16);
+    $if (rd(cx, C_LAYMAP) != 0 && rd(rd(cx, C_LAYMAP) as ptr, m * 8) != 0) { $ret; }
+    $if (!sg_wanted(src, n)) { $ret; }
+    $var: int64 s0 <- rd(cx, C_SRC);
+    $var: int64 s1 <- rd(cx, C_SRC_END);
+    $var: int64 s2 <- rd(cx, C_FILE);
+    $var: int64 s3 <- rd(cx, P_MOD);
+    $var: int64 s4 <- rd(cx, C_DERIVE);
+    $var: int64 s5 <- rd(cx, C_LAYCUR);
+    $var: int64 keep_len <- rd(cx, C_TMP_LEN);
+    mod_select(cx, m);
+    wr(cx, C_LAYCUR, 0);
+    $var: ptr out <- sg_rewrite(cx, src, n);
+    $if (out as int64 != 0) {
+        wr(rec, 8, out as int64); wr(rec, 16, rd(cx, C_TMP_LEN));
+        $if (rd(cx, C_LAYMAP) == 0) { wr(cx, C_LAYMAP, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+        wr(rd(cx, C_LAYMAP) as ptr, m * 8, rd(cx, C_LAYCUR));
+    }
+    wr(cx, C_SRC, s0); wr(cx, C_SRC_END, s1); wr(cx, C_FILE, s2); wr(cx, P_MOD, s3); wr(cx, C_DERIVE, s4); wr(cx, C_LAYCUR, s5);
+    wr(cx, C_TMP_LEN, keep_len);
+}
