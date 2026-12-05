@@ -1,0 +1,291 @@
+$lang: 6;
+# Converter measurements of docs/std/math/std-signals-library.md: sine fits with known and unknown frequency, the
+# ratios of a captured sine, linearity from the code histogram of a sine, one bit noise shaping and dithered
+# quantisation.
+$import: ../kernel/real;
+$import: ../../algorithm/core/core::{AlgoError};
+$import: ../../algorithm/math_nt/linalg_numerical::{gaussian_elimination_solve};
+$import: ./finite;
+$import: ./conversion;
+
+$const: float64 _MS_PI <- 3.141592653589793;
+$const: uint64 _MS_MOST_SAMPLES <- 16777216;
+
+# samples = offset + amplitude cos(2 pi hertz t + phase) + residual
+$struct: SineFit {
+    float64 amplitude;
+    float64 hertz;
+    float64 phase;
+    float64 offset;
+    float64 residual;       # root mean square
+}
+
+# ratios in decibels; the harmonics are those of orders two to six that fall clear of zero, of half the rate and of
+# each other after folding
+$struct: SineCapture {
+    SineFit fit;
+    float64 noise_and_distortion_ratio;
+    float64 noise_ratio;
+    float64 harmonic_level;
+    float64 effective_bits;
+    uint64 harmonics;
+}
+
+# the coefficients that minimise the squared error of the columns (stored one after the other) against the samples
+$fn: _ms_least_squares(columns: &$list[float64], x: &$list[float64], count: uint64) -> Result[$list[float64], ShapeFault] {
+    $var: uint64 n <- x.len();
+    $var: $list[float64] normal <- $list[float64]::new();
+    $var: $list[float64] right <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < count) {
+        $var: uint64 j <- 0;
+        $while (j < count) {
+            $var: float64 sum <- 0.0;
+            $var: uint64 t <- 0;
+            $while (t < n) { sum <- sum + columns[i * n + t] * columns[j * n + t]; t <- t + 1; }
+            normal.push(sum);
+            j <- j + 1;
+        }
+        $var: float64 against <- 0.0;
+        $var: uint64 t <- 0;
+        $while (t < n) { against <- against + columns[i * n + t] * x[t]; t <- t + 1; }
+        right.push(against);
+        i <- i + 1;
+    }
+    $var: Result[$list[float64], AlgoError] got <- gaussian_elimination_solve(&normal, &right, count);
+    $if (got.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $ret Result[$list[float64], ShapeFault]::Ok(got.unwrap());
+}
+
+$fn: _ms_residual(columns: &$list[float64], weights: &$list[float64], x: &$list[float64]) -> float64 {
+    $var: uint64 n <- x.len();
+    $var: float64 sum <- 0.0;
+    $var: uint64 t <- 0;
+    $while (t < n) {
+        $var: float64 e <- x[t];
+        $var: uint64 i <- 0;
+        $while (i < weights.len()) { e <- e - weights[i] * columns[i * n + t]; i <- i + 1; }
+        sum <- sum + e * e;
+        t <- t + 1;
+    }
+    $ret r_sqrt(sum / (n as float64));
+}
+
+$fn: _ms_usable(x: &$list[float64], rate: float64, hertz: float64) -> bool {
+    $if (x.len() < 16 || x.len() > _MS_MOST_SAMPLES || !(rate > 0.0) || !(hertz > 0.0 && hertz < 0.5 * rate)) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { $if (!r_is_finite(x[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# an offset column, then a cosine and a sine column for every whole multiple of the radians per sample
+$fn: _ms_columns(n: uint64, omega: float64, orders: &$list[uint64]) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 t <- 0;
+    $while (t < n) { out.push(1.0); t <- t + 1; }
+    $var: uint64 k <- 0;
+    $while (k < orders.len()) {
+        $var: float64 at <- omega * (orders[k] as float64);
+        t <- 0;
+        $while (t < n) { out.push(r_cos(at * (t as float64))); t <- t + 1; }
+        t <- 0;
+        $while (t < n) { out.push(r_sin(at * (t as float64))); t <- t + 1; }
+        k <- k + 1;
+    }
+    $ret out;
+}
+
+# the fundamental of the weights of those columns
+$fn: _ms_summary(x: &$list[float64], rate: float64, omega: float64, orders: &$list[uint64]) -> Result[SineFit, ShapeFault] {
+    $var: $list[float64] columns <- _ms_columns(x.len(), omega, orders);
+    $var: Result[$list[float64], ShapeFault] got <- _ms_least_squares(&columns, x, 1 + 2 * orders.len());
+    $if (got.is_err()) { $ret Result[SineFit, ShapeFault]::Err(got.unwrap_err()); }
+    $var: $list[float64] w <- got.unwrap();
+    $ret Result[SineFit, ShapeFault]::Ok(SineFit {
+        amplitude: r_hypot(w[1], w[2]), hertz: omega * rate / (2.0 * _MS_PI), phase: r_angle(-w[2], w[1]),
+        offset: w[0], residual: _ms_residual(&columns, &w, x)
+    });
+}
+
+# corrects the radians per sample of the fundamental with all listed multiples fitted together
+$fn: _ms_refine(x: &$list[float64], start: float64, orders: &$list[uint64], rounds: uint64) -> Result[float64, ShapeFault] {
+    $var: uint64 n <- x.len();
+    $var: uint64 count <- 1 + 2 * orders.len();
+    $var: float64 omega <- start;
+    $var: float64 middle <- ((n - 1) as float64) / 2.0;
+    $var: uint64 round <- 0;
+    $while (round < rounds) {
+        $var: $list[float64] columns <- _ms_columns(n, omega, orders);
+        $var: Result[$list[float64], ShapeFault] first <- _ms_least_squares(&columns, x, count);
+        $if (first.is_err()) { $ret Result[float64, ShapeFault]::Err(first.unwrap_err()); }
+        $var: $list[float64] w <- first.unwrap();
+        # the derivative by the frequency, about the middle of the record and scaled by its length
+        $var: uint64 t <- 0;
+        $while (t < n) {
+            $var: float64 slope <- 0.0;
+            $var: uint64 k <- 0;
+            $while (k < orders.len()) {
+                $var: float64 order <- orders[k] as float64;
+                $var: float64 angle <- omega * order * (t as float64);
+                slope <- slope + order * (-w[1 + 2 * k] * r_sin(angle) + w[2 + 2 * k] * r_cos(angle));
+                k <- k + 1;
+            }
+            columns.push(((t as float64) - middle) / (n as float64) * slope);
+            t <- t + 1;
+        }
+        $var: Result[$list[float64], ShapeFault] second <- _ms_least_squares(&columns, x, count + 1);
+        $if (second.is_err()) { $ret Result[float64, ShapeFault]::Err(second.unwrap_err()); }
+        $var: $list[float64] u <- second.unwrap();
+        $var: float64 change <- u[count] / (n as float64);
+        omega <- omega + change;
+        $if (!(omega > 0.0 && omega < _MS_PI)) { $ret Result[float64, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        $if (r_abs(change) * (n as float64) < 0.000000001) { $ret Result[float64, ShapeFault]::Ok(omega); }
+        round <- round + 1;
+    }
+    $ret Result[float64, ShapeFault]::Err(ShapeFault::SpecInfeasible);
+}
+
+# the three parameter fit at a known frequency
+$fn: sine_fit_at(x: &$list[float64], rate: float64, hertz: float64) -> Result[SineFit, ShapeFault] {
+    $if (!_ms_usable(x, rate, hertz)) { $ret Result[SineFit, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[uint64] alone <- [1];
+    $ret _ms_summary(x, rate, 2.0 * _MS_PI * hertz / rate, &alone);
+}
+
+# the four parameter fit: the frequency is corrected from a guess that is within about half a cycle over the record
+$fn: sine_fit(x: &$list[float64], rate: float64, guess: float64, rounds: uint64) -> Result[SineFit, ShapeFault] {
+    $if (!_ms_usable(x, rate, guess) || rounds == 0 || rounds > 100) { $ret Result[SineFit, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[uint64] alone <- [1];
+    $var: Result[float64, ShapeFault] omega <- _ms_refine(x, 2.0 * _MS_PI * guess / rate, &alone, rounds);
+    $if (omega.is_err()) { $ret Result[SineFit, ShapeFault]::Err(omega.unwrap_err()); }
+    $ret _ms_summary(x, rate, omega.unwrap(), &alone);
+}
+
+$fn: _ms_decibels(top: float64, below: float64) -> float64 {
+    $var: float64 floor <- below;
+    $if (floor < top * 0.000000000000000000000000000001) { floor <- top * 0.000000000000000000000000000001; }
+    $ret 10.0 * r_ln(top / floor) / r_ln(10.0);
+}
+
+# fits the sine from the guess, then offset, fundamental and harmonics together
+$fn: sine_capture(x: &$list[float64], rate: float64, guess: float64) -> Result[SineCapture, ShapeFault] {
+    $var: Result[SineFit, ShapeFault] got <- sine_fit(x, rate, guess, 30);
+    $if (got.is_err()) { $ret Result[SineCapture, ShapeFault]::Err(got.unwrap_err()); }
+    $var: SineFit fit <- got.unwrap();
+    $if (!(fit.amplitude > 0.0)) { $ret Result[SineCapture, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: uint64 n <- x.len();
+    $var: float64 omega <- 2.0 * _MS_PI * fit.hertz / rate;
+    $var: float64 apart <- 4.0 * _MS_PI / (n as float64);
+    $var: $list[float64] used <- [omega];
+    $var: $list[uint64] orders <- [1];
+    $var: uint64 order <- 2;
+    $while (order <= 6) {
+        $var: float64 at <- omega * (order as float64);
+        at <- at - 2.0 * _MS_PI * r_floor(at / (2.0 * _MS_PI));
+        $if (at > _MS_PI) { at <- 2.0 * _MS_PI - at; }
+        $var: bool clear <- at > apart && at < _MS_PI - apart;
+        $var: uint64 k <- 0;
+        $while (k < used.len()) { $if (r_abs(used[k] - at) <= apart) { clear <- false; } k <- k + 1; }
+        $if (clear) { used.push(at); orders.push(order); }
+        order <- order + 1;
+    }
+    # the frequency once more with the harmonics in the model, so that they do not pull on it
+    $var: Result[float64, ShapeFault] better <- _ms_refine(x, omega, &orders, 30);
+    $if (better.is_err()) { $ret Result[SineCapture, ShapeFault]::Err(better.unwrap_err()); }
+    omega <- better.unwrap();
+    $var: Result[SineFit, ShapeFault] summed <- _ms_summary(x, rate, omega, &orders);
+    $if (summed.is_err()) { $ret Result[SineCapture, ShapeFault]::Err(summed.unwrap_err()); }
+    $var: SineFit together <- summed.unwrap();
+    $var: $list[uint64] alone <- [1];
+    $var: Result[SineFit, ShapeFault] single <- _ms_summary(x, rate, omega, &alone);
+    $if (single.is_err()) { $ret Result[SineCapture, ShapeFault]::Err(single.unwrap_err()); }
+    fit <- single.unwrap();
+    $var: $list[float64] columns <- _ms_columns(n, omega, &orders);
+    $var: uint64 k <- 0;
+    $var: Result[$list[float64], ShapeFault] joint <- _ms_least_squares(&columns, x, 1 + 2 * orders.len());
+    $if (joint.is_err()) { $ret Result[SineCapture, ShapeFault]::Err(joint.unwrap_err()); }
+    $var: $list[float64] w <- joint.unwrap();
+    $var: float64 noise <- together.residual;
+    $var: float64 signal <- 0.5 * (w[1] * w[1] + w[2] * w[2]);
+    $var: float64 harmonic <- 0.0;
+    k <- 1;
+    $while (k < used.len()) { harmonic <- harmonic + 0.5 * (w[1 + 2 * k] * w[1 + 2 * k] + w[2 + 2 * k] * w[2 + 2 * k]); k <- k + 1; }
+    $var: float64 whole <- _ms_decibels(signal, fit.residual * fit.residual);
+    $var: float64 level <- -3000.0;
+    $if (harmonic > 0.0) { level <- -_ms_decibels(signal, harmonic); }
+    $ret Result[SineCapture, ShapeFault]::Ok(SineCapture {
+        fit: fit, noise_and_distortion_ratio: whole, noise_ratio: _ms_decibels(signal, noise * noise),
+        harmonic_level: level, effective_bits: effective_bits(whole), harmonics: used.len() - 1
+    });
+}
+
+# step widths from the codes of a sine that overdrives both ends of the range from lowest to highest: every code must
+# occur. The transitions are estimated in units of the sine amplitude
+$fn: sine_histogram_linearity(codes: &$list[int64], lowest: int64, highest: int64) -> Result[StepErrors, ShapeFault] {
+    $if (highest <= lowest || lowest < -2147483648 || highest > 2147483647 || highest - lowest > 1048575 || highest - lowest < 2) {
+        $ret Result[StepErrors, ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: uint64 size <- (highest - lowest + 1) as uint64;
+    $var: $list[uint64] counts <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < size) { counts.push(0); i <- i + 1; }
+    i <- 0;
+    $while (i < codes.len()) {
+        $if (codes[i] < lowest || codes[i] > highest) { $ret Result[StepErrors, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+        $var: uint64 at <- (codes[i] - lowest) as uint64;
+        counts[at] <- counts[at] + 1;
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < size) { $if (counts[i] == 0) { $ret Result[StepErrors, ShapeFault]::Err(ShapeFault::SpecInfeasible); } i <- i + 1; }
+    $var: $list[float64] transitions <- $list[float64]::new();
+    $var: uint64 below <- 0;
+    i <- 0;
+    $while (i + 1 < size) {
+        below <- below + counts[i];
+        transitions.push(-r_cos(_MS_PI * (below as float64) / (codes.len() as float64)));
+        i <- i + 1;
+    }
+    $ret converter_step_errors(&transitions);
+}
+
+# a stream of plus and minus one whose quantisation error is differenced once or twice; the input stays within one
+# in magnitude, and a loop that runs away is refused
+$fn: noise_shaping_stream(x: &$list[float64], order: uint64) -> Result[$list[float64], ShapeFault] {
+    $if (order < 1 || order > 2) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: float64 last <- 0.0;
+    $var: float64 before <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) {
+        $if (!(r_abs(x[i]) <= 1.0)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+        $var: float64 v <- x[i] - last;
+        $if (order == 2) { v <- x[i] - 2.0 * last + before; }
+        $if (!(r_abs(v) < 100.0)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+        $var: float64 y <- -1.0;
+        $if (v >= 0.0) { y <- 1.0; }
+        out.push(y);
+        before <- last;
+        last <- y - v;
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# quantisation after adding triangular dither of one step peak, drawn from the caller's source of fractions
+$fn: quantize_dithered(x: &$list[float64], bits: uint64, full_scale: float64, kind: QuantizerKind, source: Fn() -> float64) -> Result[$list[Quantized], ShapeFault] {
+    $if (bits == 0 || bits > 52 || !(full_scale > 0.0)) { $ret Result[$list[Quantized], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 step <- full_scale / (((1 as uint64) <&s (bits - 1)) as float64);
+    $var: Fn() -> float64 next <- source;
+    $var: $list[Quantized] out <- $list[Quantized]::new();
+    $var: uint64 i <- 0;
+    $while (i < x.len()) {
+        $var: float64 first <- next();
+        $var: float64 second <- next();
+        $var: Result[Quantized, ShapeFault] q <- quantize_uniform(x[i] + (first - second) * step, bits, full_scale, kind);
+        $if (q.is_err()) { $ret Result[$list[Quantized], ShapeFault]::Err(q.unwrap_err()); }
+        out.push(q.unwrap());
+        i <- i + 1;
+    }
+    $ret Result[$list[Quantized], ShapeFault]::Ok(out);
+}
