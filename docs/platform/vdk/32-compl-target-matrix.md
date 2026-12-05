@@ -24,7 +24,7 @@ installed.
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
 | ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
 | ARM64 NetBSD, OpenBSD, Android, iOS | no name yet | not written | not written |
-| RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | not written |
+| RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | v0.0.0 not written; v0.0.1, v0.0.2 **bytes** (section 6b), nothing run |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | none | not written | not written |
 | AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
 
@@ -145,6 +145,15 @@ smoke program and for its own source, `llvm-objdump-21` decodes their code witho
 bytes. This is the **bytes** level and says nothing about what the code computes. Differences from the x86-64 stages: a zero divisor and the
 signed quotient that does not fit stop at `brk`; in v0.0.2 a push into a full list, a pop from an empty one and an index outside the list's
 page stop at `brk` (the x86-64 stage does not check); `--cpu` is not read; the loadable segment is aligned to 64 KiB.
+
+## 6b. RISC-V 64 Linux seeds v0.0.1 and v0.0.2 as written
+
+`seed/v0.0.1/riscv64/LINUX/` and `seed/v0.0.2/riscv64/LINUX/`, made and checked as section 6a describes for ARM64 (RV64I with M and A, no
+compressed forms, ELF machine 243): both compile with the earlier stages, their cross builds on x86-64 wrote RISC-V images for the smoke
+programs and their own sources, `llvm-objdump-21` decodes the code without unknown words, and stream replay gives the same bytes. **No RISC-V
+program of either has been executed.** A zero divisor and the signed quotient that does not fit stop at `ebreak`. There is **no RISC-V
+assembler seed** (v0.0.0): the two `build.sh` chains start from a first stage for RISC-V that another host makes from the x86-64 chain, so a
+RISC-V system cannot yet be brought up from assembly alone.
 
 ## 7. RISC-V 64 Linux as written
 

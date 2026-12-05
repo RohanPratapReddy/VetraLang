@@ -1,0 +1,380 @@
+// --- v0.0.2 on 64-bit RISC-V: the operation stream lowered to RV64, the ELF writer and the command line ---
+// WRITTEN, NEVER RUN ON A RISC-V SYSTEM. The front end, the stream and the VBF files are those of the x86-64 stage; the instruction sequences
+// are the ones of v0.0.1 (parts/rv.vtra there). rax of the x86-64 stage is a0, rcx is t1.
+$fn: emit_u8(ptr st, int64 b) -> void {
+    $var: int64 pos <- sg(st, 72);
+    store_u8(st + OFF_CODE_BUF + pos, b & 255);
+    ss(st, 72, pos + 1);
+}
+$fn: emit_u32(ptr st, int64 v) -> void { emit_u8(st, v); emit_u8(st, v >&s 8); emit_u8(st, v >&s 16); emit_u8(st, v >&s 24); }
+$fn: rv_code(ptr st) -> ptr { $ret st + OFF_CODE_BUF; }
+
+$fn: hexval(int64 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+$fn: emit_hex(ptr st, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        $var: int64 c <- load_u8(s + i);
+        $if (c == 32) { i <- i + 1; } $else {
+            emit_u8(st, hexval(c) * 16 + hexval(load_u8(s + i + 1)));
+            i <- i + 2;
+        }
+    }
+}
+$fn: intrin_name_id(ptr tb) -> int64 { $ret wt_id(tb); }
+$fn: intrin_argc(int64 iid) -> int64 { $ret wt_argc(iid); }
+
+$fn: rv_syscall_vop(ptr st, int64 sid) -> void {
+    $if (sid >= 110) {
+        $if (rv_word(st, sid - 100, wt_argc(sid - 100)) == 0) { die_msg(st, "[ERR_BOOT_008] word not available on this target\n", 49); }
+        $ret;
+    }
+    $if (sid == 1) { rv_sys_openat(st); }
+    $else $if (sid == 2) { rv_sys_io(st, 63); }
+    $else $if (sid == 3) { rv_sys_io(st, 64); }
+    $else $if (sid == 4) { rv_sys_close(st); }
+    $else $if (sid == 5) { rv_sys_mmap(st); }
+    $else $if (sid == 6) { rv_sys_fchmod(st); }
+    $else { rv_sys_exit(st); }
+}
+
+// stops at ebreak unless the unsigned value in register rs is below the one in t3
+$fn: rv_below_t3(ptr st, int64 rs) -> void {
+    emit_u32(st, 0x01C06463 | (rs <&s 15));
+    rv_trap(st);
+}
+// t1 = the data of the list t1, plus eight times register ri; the element's address
+$fn: rv_element(ptr st, int64 ri) -> void {
+    rv_ld(st, 6, 6, 0);
+    rv_slli(st, 5, ri, 3);
+    rv_add(st, 6, 6, 5);
+}
+
+// a list is a descriptor { data, length, capacity } in one page; unlike the x86-64 stage, an index outside the page's elements, a push into
+// a full list and a pop from an empty one stop the program
+$fn: rv_list_vop(ptr st, int64 vop) -> void {
+    $if (vop == 24) {
+        rv_li(st, 10, 4096);
+        rv_sys_mmap(st);
+        rv_addi(st, 6, 10, 32);
+        rv_sd(st, 6, 10, 0);
+        rv_sd(st, 0, 10, 8);
+        rv_li(st, 6, 500);
+        rv_sd(st, 6, 10, 16);
+        $ret;
+    }
+    $if (vop == 25) {
+        rv_pop(st, 6);
+        rv_ld(st, 7, 6, 8);
+        rv_ld(st, 28, 6, 16);
+        rv_below_t3(st, 7);
+        rv_addi(st, 28, 7, 1);
+        rv_sd(st, 28, 6, 8);
+        rv_element(st, 7);
+        rv_sd(st, 10, 6, 0);
+        $ret;
+    }
+    $if (vop == 26) {
+        rv_ld(st, 7, 10, 8);
+        emit_u32(st, 0x00039463);
+        rv_trap(st);
+        rv_addi(st, 7, 7, -1);
+        rv_sd(st, 7, 10, 8);
+        rv_mv(st, 6, 10);
+        rv_element(st, 7);
+        rv_ld(st, 10, 6, 0);
+        $ret;
+    }
+    $if (vop == 27) { rv_ld(st, 10, 10, 8); $ret; }
+    $if (vop == 28) {
+        rv_pop(st, 6);
+        rv_ld(st, 28, 6, 16);
+        rv_below_t3(st, 10);
+        rv_element(st, 10);
+        rv_ld(st, 10, 6, 0);
+        $ret;
+    }
+    $if (vop == 29) {
+        rv_pop(st, 7);
+        rv_pop(st, 6);
+        rv_ld(st, 28, 6, 16);
+        rv_below_t3(st, 7);
+        rv_element(st, 7);
+        rv_sd(st, 10, 6, 0);
+        $ret;
+    }
+    die_msg(st, "[ERR_BOOT_007] bad vbf op\n", 26);
+}
+
+// a0 is the left operand, t1 the right one; s is 1 for signed operands
+$fn: rv_arith_vop(ptr st, int64 op, int64 w, int64 s) -> void {
+    $if (op == 47 || op == 140) { rv_divide(st, s, 0); $ret; }
+    $if (op == 37) { rv_divide(st, s, 1); $ret; }
+    $if (rv_arith(st, op, w, s) == 1) { $ret; }
+    rv_compare(st, op, s);
+}
+
+// a call or an address of a function, known by its number, to be filled in at the end
+$fn: rv_fn_patch(ptr st, int64 uid) -> void {
+    $var: int64 cp <- sg(st, 136);
+    store_i64(st + OFF_CALL_PATCH + cp * 16, sg(st, 72));
+    store_i64(st + OFF_CALL_PATCH + cp * 16 + 8, uid);
+    ss(st, 136, cp + 1);
+}
+$fn: rv_label_patch(ptr st, int64 label, int64 kind) -> void {
+    rv_skip(st, kind);
+    $var: int64 lpc <- sg(st, 144);
+    store_i64(st + 0x90000 + lpc * 16, sg(st, 72));
+    store_i64(st + 0x90000 + lpc * 16 + 8, label);
+    ss(st, 144, lpc + 1);
+    emit_u32(st, 0x0000006F);
+}
+
+// the parameters of a function: the first ones of more than six lie on the stack above the saved frame, sixteen bytes each, the others
+// arrive in a0 to a5
+$fn: rv_fn_args(ptr st, int64 n) -> void {
+    $var: int64 fstk <- 0;
+    $if (n > 6) { fstk <- n - 6; }
+    $var: int64 ai <- 0;
+    $while (ai < n) {
+        $if (ai >= fstk) { rv_local_store(st, 0 - (ai + 1) * 8, 10 + ai - fstk); }
+        $else {
+            rv_local_load(st, 16 + (fstk - 1 - ai) * 16, 7);
+            rv_local_store(st, 0 - (ai + 1) * 8, 7);
+        }
+        ai <- ai + 1;
+    }
+}
+
+$fn: rv_call(ptr st, int64 uid, int64 argc) -> void {
+    $var: int64 j <- argc;
+    $var: int64 nstk <- 0;
+    $if (argc > 6) { nstk <- argc - 6; }
+    $while (j > nstk) { j <- j - 1; rv_pop(st, 10 + j - nstk); }
+    rv_fn_patch(st, uid);
+    rv_call_slot(st);
+    $if (nstk > 0) { rv_drop(st, nstk); }
+}
+
+$fn: rv_vop(ptr st, int64 vop, int64 pay) -> void {
+    $if (vop == 1) { rv_fn_args(st, pay); }
+    $else $if (vop == 2) { rv_li(st, 10, load_i64(st + OFF_CONST_POOL + pay * 8)); }
+    $else $if (vop == 3) {
+        $var: int64 spc <- sg(st, 152);
+        store_i64(st + OFF_STR_PATCH + spc * 16, sg(st, 72));
+        store_i64(st + OFF_STR_PATCH + spc * 16 + 8, pay);
+        ss(st, 152, spc + 1);
+        rv_addr_slot(st);
+    }
+    $else $if (vop == 4) { rv_local_load(st, 0 - (pay + 1) * 8, 10); }
+    $else $if (vop == 5) { rv_local_store(st, 0 - (pay + 1) * 8, 10); }
+    $else $if (vop == 6) { rv_local_addr(st, 10, 0 - (pay + 1) * 8); }
+    $else $if (vop == 7) { rv_push(st); }
+    $else $if (vop == 9) { rv_pop(st, 7); }
+    $else $if (vop == 10) { rv_mv(st, 6, 10); rv_pop(st, 10); }
+    $else $if (vop == 11) {
+        $if (pay == 45) { rv_neg(st); }
+        $else $if (pay == 126) { rv_not(st); }
+        $else { rv_test(st, 0); }
+    }
+    $else $if (vop == 12) { rv_arith_vop(st, pay & 0xFF, (pay >&s 8) & 0xFF, (pay >&s 16) & 1); }
+    $else $if (vop == 13) { rv_cast(st, pay & 0xFF, (pay >&s 8) & 1); }
+    $else $if (vop == 14) { rv_load(st, pay); }
+    $else $if (vop == 15) { rv_store(st, pay); }
+    $else $if (vop == 16) {
+        $var: int64 v <- pay;
+        $if (v >= 2147483648) { v <- v - 4294967296; }
+        rv_add_imm(st, v);
+    }
+    $else $if (vop == 17) { rv_call(st, pay & 0xFFFF, (pay >&s 16) & 0xFF); }
+    $else $if (vop == 18) { rv_syscall_vop(st, pay); }
+    $else $if (vop == 19) { rv_epilogue(st); }
+    $else $if (vop == 20) { store_i64(st + 0xD4000 + pay * 8, sg(st, 72)); }
+    $else $if (vop == 21) { rv_label_patch(st, pay, 0); }
+    $else $if (vop == 22) { rv_label_patch(st, pay, 1); }
+    $else $if (vop == 23) { rv_label_patch(st, pay, 2); }
+    $else $if (vop == 30) { rv_fn_patch(st, pay); rv_addr_slot(st); }
+    $else $if (vop == 31) {
+        $var: int64 pj <- pay;
+        $while (pj > 0) { pj <- pj - 1; rv_pop(st, 10 + pj); }
+        rv_pop(st, 5);
+        emit_u32(st, 0x000280E7);
+    }
+    $else { rv_list_vop(st, vop); }
+}
+
+// the highest local slot an operation names, plus one
+$fn: rv_slots(int64 vop, int64 pay) -> int64 {
+    $if (vop == 1) { $ret pay; }
+    $if (vop == 4 || vop == 5 || vop == 6) { $ret pay + 1; }
+    $ret 0;
+}
+
+// the frame size is filled into lui t0 and addiw t0 at fpatch (the sub sp, sp, t0 follows them)
+$fn: rv_fn_close(ptr st, int64 fpatch, int64 max_slot) -> void {
+    $var: int64 fsz <- ((max_slot + 2) * 8 + 15) & (0 - 16);
+    $var: int64 hi <- (fsz + 2048) >&s 12;
+    $var: int64 lo <- fsz - (hi <&s 12);
+    rv_patch_word(st, fpatch, ((hi & 0xFFFFF) <&s 12) | 0x2B7);
+    rv_patch_word(st, fpatch + 4, ((lo & 4095) <&s 20) | 0x0002829B);
+    $var: int64 lpc <- sg(st, 144);
+    $var: int64 li <- 0;
+    $while (li < lpc) {
+        $var: ptr lp <- st + 0x90000 + li * 16;
+        $var: int64 tgt <- load_i64(st + 0xD4000 + load_i64(lp + 8) * 8);
+        $if (rv_jal_fill(st, load_i64(lp + 0), tgt) == 0) { die_msg(st, "[ERR_BOOT_005] branch out of reach\n", 35); }
+        li <- li + 1;
+    }
+}
+
+$fn: rv_resolve(ptr st) -> void {
+    $var: int64 cpc <- sg(st, 136);
+    $var: int64 k <- 0;
+    $while (k < cpc) {
+        $var: ptr cp <- st + OFF_CALL_PATCH + k * 16;
+        $var: int64 pos <- load_i64(cp + 0);
+        rv_pair_fill(st, pos, load_i64(st + OFF_FN_ADDR + load_i64(cp + 8) * 8) - pos);
+        k <- k + 1;
+    }
+    $var: int64 spc <- sg(st, 152);
+    $var: int64 cpos <- sg(st, 72);
+    k <- 0;
+    $while (k < spc) {
+        $var: ptr sp <- st + OFF_STR_PATCH + k * 16;
+        $var: int64 coff <- load_i64(sp + 0);
+        rv_pair_fill(st, coff, cpos + load_i64(sp + 8) - coff);
+        k <- k + 1;
+    }
+}
+
+$fn: lower_vbf_to_rv(ptr st) -> void {
+    // the first instructions: argc and argv, the call of main, exit with its result
+    rv_entry_args(st);
+    rv_fn_patch(st, sg(st, 280));
+    rv_call_slot(st);
+    rv_sys_exit(st);
+
+    $var: int64 n <- sg(st, 56);
+    $var: int64 i <- 0;
+    $var: int64 fpatch <- 0;
+    $var: int64 fn_scope_d <- 0;
+    $var: int64 in_fn <- 0;
+    $var: int64 max_slot <- 0;
+
+    $while (i < n) {
+        $var: int64 w <- load_i64(st + OFF_VBF_BUF + i * 8);
+        $var: int64 msb <- (w >&s 56) & 0xFF;
+        $var: int64 sub <- (w >&s 32) & 0xFFFFFF;
+        $var: int64 pay <- w & 0xFFFFFFFF;
+
+        $if (msb == 0x81) { i <- i + 1; $continue; }
+        $if (msb == 0x84) {
+            $var: int64 ckind <- (sub >&s 20) & 0xF;
+            $if (ckind == 3 || ckind == 4) {
+                store_i64(st + OFF_FN_ADDR + pay * 8, sg(st, 72));
+                rv_prologue(st);
+                // the frame size is not known yet: lui t0, addiw t0, sub sp, sp, t0
+                fpatch <- sg(st, 72);
+                emit_u32(st, 0x000002B7);
+                emit_u32(st, 0x0002829B);
+                rv_r(st, 32, 5, 2, 0, 2);
+                in_fn <- 1; fn_scope_d <- 0; max_slot <- 0;
+                ss(st, 144, 0);
+            }
+            i <- i + 1; $continue;
+        }
+        $if (pay == VBF_START) {
+            $if (in_fn == 1) { fn_scope_d <- fn_scope_d + 1; }
+            i <- i + 1; $continue;
+        }
+        $if (pay == VBF_END) {
+            $if (in_fn == 1) {
+                fn_scope_d <- fn_scope_d - 1;
+                $if (fn_scope_d == 0) {
+                    rv_fn_close(st, fpatch, max_slot);
+                    in_fn <- 0;
+                }
+            }
+            i <- i + 1; $continue;
+        }
+        $if (msb != 0x20 || ((sub >&s 8) & 0xFFFF) != 2) { i <- i + 1; $continue; }
+
+        $var: int64 vop <- sub & 0xFF;
+        $var: int64 used <- rv_slots(vop, pay);
+        $if (used > max_slot) { max_slot <- used; }
+        rv_vop(st, vop, pay);
+        i <- i + 1;
+    }
+    rv_resolve(st);
+}
+
+$fn: write_elf64(ptr st) -> void {
+    $var: ptr hdr <- st + 0xA3000;
+    $var: int64 i <- 0;
+    $while (i < 120) { store_u8(hdr + i, 0); i <- i + 1; }
+    store_u8(hdr + 0, 0x7F); store_u8(hdr + 1, 69); store_u8(hdr + 2, 76); store_u8(hdr + 3, 70);
+    store_u8(hdr + 4, 2); store_u8(hdr + 5, 1); store_u8(hdr + 6, 1);
+    // machine 243 (RISC-V), flags: the double floating calling convention, no compressed instructions
+    store_u8(hdr + 16, 2); store_u8(hdr + 18, 0xF3); store_u8(hdr + 20, 1);
+    store_i64(hdr + 24, 0x400078); store_i64(hdr + 32, 64);
+    store_u8(hdr + 48, 4);
+    store_u8(hdr + 52, 64); store_u8(hdr + 54, 56); store_u8(hdr + 56, 1);
+    store_u8(hdr + 64, 1); store_u8(hdr + 68, 5);
+    store_i64(hdr + 80, 0x400000); store_i64(hdr + 88, 0x400000);
+    $var: int64 cpos <- sg(st, 72); $var: int64 rpos <- sg(st, 80);
+    $var: int64 fsz <- 120 + cpos + rpos;
+    store_i64(hdr + 96, fsz); store_i64(hdr + 104, fsz); store_i64(hdr + 112, 4096);
+
+    $var: int64 fd <- $sys_open(sg(st, 24), 0x241, 0x1ED);
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] elf\n", 19); }
+    $sys_write(fd, hdr, 120);
+    $sys_write(fd, st + OFF_CODE_BUF, cpos);
+    $if (rpos > 0) { $sys_write(fd, st + OFF_RODATA_BUF, rpos); }
+    $sys_fchmod(fd, 0x1ED); $sys_close(fd);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr st <- $sys_mmap(ARENA_SIZE);
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $var: ptr arg <- load_i64(argv + i * 8);
+        $if (str_eq(arg, "-o") == 1) {
+            i <- i + 1; ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--emit-vbf") == 1) {
+            ss(st, 224, OutMode::EmitVbf as int64);
+            i <- i + 1; ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--emit-dcvbf") == 1) {
+            ss(st, 224, OutMode::EmitDcv as int64);
+            i <- i + 1; ss(st, 24, load_i64(argv + i * 8));
+        } $else $if (str_eq(arg, "--from-vbf") == 1) {
+            ss(st, 224, OutMode::FromVbf as int64);
+            i <- i + 1; ss(st, 16, load_i64(argv + i * 8));
+        } $else {
+            ss(st, 16, arg);
+        }
+        i <- i + 1;
+    }
+    $if (sg(st, 16) == 0 || sg(st, 24) == 0) { die_msg(st, "[ERR_BOOT_006] usage\n", 21); }
+
+    $var: int64 m <- sg(st, 224);
+    $if (m == (OutMode::FromVbf as int64)) {
+        load_vbf_file(st, sg(st, 16));
+        verify_vbf_stream(st);
+        lower_vbf_to_rv(st);
+        write_elf64(st);
+        $ret 0;
+    }
+
+    parse_file_vbf(st, sg(st, 16));
+    check_fn_addrs(st);
+    verify_vbf_stream(st);
+    $if (m == (OutMode::EmitVbf as int64)) { write_vbf_file(st, 0); }
+    $else $if (m == (OutMode::EmitDcv as int64)) { write_vbf_file(st, 1); }
+    $else {
+        lower_vbf_to_rv(st);
+        write_elf64(st);
+    }
+    $ret 0;
+}

@@ -1,0 +1,308 @@
+# --- 64-bit RISC-V instruction sequences shared by the v0.0.1 and v0.0.2 seed stages (RV64I with M and A, no compressed forms) ---
+# WRITTEN, NEVER RUN ON A RISC-V SYSTEM. Register use: a0 (x10) is the accumulator, every push takes sixteen bytes of stack, arguments travel
+# in a0..a5 (x10..x15), t0..t3 (x5, x6, x7, x28) are scratch, s0 (x8) is the frame pointer; locals are addressed from s0 with the negative
+# offsets the x86-64 emitters use. Calls and addresses are pc-relative pairs, branches inside a function a skip over a jal.
+# Each stage supplies emit_u32 and rv_code (the start of its code buffer).
+$fn: rv_r(ptr st, int64 f7, int64 rs2, int64 rs1, int64 f3, int64 rd) -> void {
+    emit_u32(st, (f7 <&s 25) | (rs2 <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | (rd <&s 7) | 0x33);
+}
+$fn: rv_i(ptr st, int64 imm, int64 rs1, int64 f3, int64 rd, int64 opc) -> void {
+    emit_u32(st, ((imm & 4095) <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | (rd <&s 7) | opc);
+}
+$fn: rv_s(ptr st, int64 imm, int64 rs2, int64 rs1, int64 f3) -> void {
+    emit_u32(st, (((imm >&s 5) & 127) <&s 25) | (rs2 <&s 20) | (rs1 <&s 15) | (f3 <&s 12) | ((imm & 31) <&s 7) | 0x23);
+}
+$fn: rv_addi(ptr st, int64 rd, int64 rs1, int64 imm) -> void { rv_i(st, imm, rs1, 0, rd, 0x13); }
+$fn: rv_mv(ptr st, int64 rd, int64 rs) -> void { rv_i(st, 0, rs, 0, rd, 0x13); }
+$fn: rv_ld(ptr st, int64 rd, int64 rs1, int64 imm) -> void { rv_i(st, imm, rs1, 3, rd, 0x03); }
+$fn: rv_sd(ptr st, int64 rs2, int64 rs1, int64 imm) -> void { rv_s(st, imm, rs2, rs1, 3); }
+$fn: rv_slli(ptr st, int64 rd, int64 rs, int64 sh) -> void { rv_i(st, sh, rs, 1, rd, 0x13); }
+$fn: rv_add(ptr st, int64 rd, int64 rs1, int64 rs2) -> void { rv_r(st, 0, rs2, rs1, 0, rd); }
+
+# the 64-bit constant v into rd
+$fn: rv_li(ptr st, int64 rd, int64 v) -> void {
+    $if (v >= -2048 && v < 2048) { rv_addi(st, rd, 0, v); $ret; }
+    $if (v >= -2147483648 && v < 2147483648) {
+        $var: int64 hi <- (v + 2048) >&s 12;
+        $var: int64 lo <- v - (hi <&s 12);
+        emit_u32(st, ((hi & 0xFFFFF) <&s 12) | (rd <&s 7) | 0x37);
+        $if (lo != 0) { rv_i(st, lo, rd, 0, rd, 0x1B); }
+        $ret;
+    }
+    $var: int64 lo12 <- ((v & 4095) ^ 2048) - 2048;
+    $var: int64 up <- (v - lo12) >&s 12;
+    $var: int64 sh <- 12;
+    $while ((up & 1) == 0 && sh < 63) { up <- up >&s 1; sh <- sh + 1; }
+    rv_li(st, rd, up);
+    rv_slli(st, rd, rd, sh);
+    $if (lo12 != 0) { rv_addi(st, rd, rd, lo12); }
+}
+
+$fn: rv_push(ptr st) -> void {
+    rv_addi(st, 2, 2, -16);
+    rv_sd(st, 10, 2, 0);
+}
+$fn: rv_pop(ptr st, int64 rt) -> void {
+    rv_ld(st, rt, 2, 0);
+    rv_addi(st, 2, 2, 16);
+}
+$fn: rv_drop(ptr st, int64 n) -> void {
+    $if (n * 16 < 2048) { rv_addi(st, 2, 2, n * 16); $ret; }
+    rv_li(st, 5, n * 16);
+    rv_add(st, 2, 2, 5);
+}
+
+# rd = s0 + off
+$fn: rv_local_addr(ptr st, int64 rd, int64 off) -> void {
+    $if (off >= -2048 && off < 2048) { rv_addi(st, rd, 8, off); $ret; }
+    rv_li(st, rd, off);
+    rv_add(st, rd, rd, 8);
+}
+$fn: rv_local_load(ptr st, int64 off, int64 rd) -> void {
+    $if (off >= -2048 && off < 2048) { rv_ld(st, rd, 8, off); $ret; }
+    rv_local_addr(st, 5, off);
+    rv_ld(st, rd, 5, 0);
+}
+$fn: rv_local_store(ptr st, int64 off, int64 reg) -> void {
+    $if (off >= -2048 && off < 2048) { rv_sd(st, reg, 8, off); $ret; }
+    rv_local_addr(st, 5, off);
+    rv_sd(st, reg, 5, 0);
+}
+
+# load (is_load == 1) or store the register rt at [a0 + off]
+$fn: rv_field(ptr st, int64 is_load, int64 rt, int64 off) -> void {
+    $if (off >= -2048 && off < 2048) {
+        $if (is_load == 1) { rv_ld(st, rt, 10, off); } $else { rv_sd(st, rt, 10, off); }
+        $ret;
+    }
+    rv_li(st, 5, off);
+    rv_add(st, 5, 5, 10);
+    $if (is_load == 1) { rv_ld(st, rt, 5, 0); } $else { rv_sd(st, rt, 5, 0); }
+}
+
+$fn: rv_add_imm(ptr st, int64 v) -> void {
+    $if (v >= -2048 && v < 2048) { rv_addi(st, 10, 10, v); $ret; }
+    rv_li(st, 5, v);
+    rv_add(st, 10, 10, 5);
+}
+
+$fn: rv_syscall(ptr st, int64 num) -> void {
+    rv_li(st, 17, num);
+    emit_u32(st, 0x00000073);
+}
+$fn: rv_trap(ptr st) -> void { emit_u32(st, 0x00100073); }
+
+$fn: rv_neg(ptr st) -> void { rv_r(st, 32, 10, 0, 0, 10); }
+$fn: rv_not(ptr st) -> void { rv_i(st, -1, 10, 4, 10, 0x13); }
+# a0 = 1 when a0 is not zero (is_true == 1) or when it is zero
+$fn: rv_test(ptr st, int64 is_true) -> void {
+    $if (is_true == 1) { rv_r(st, 0, 10, 0, 3, 10); }
+    $else { rv_i(st, 1, 10, 3, 10, 0x13); }
+}
+
+# a0 = a0 compared with t1: op is the operation number of the source operator (equal 130, not equal 131, less 60, less or equal 132,
+# greater 62, otherwise greater or equal); s is 1 for signed operands
+$fn: rv_compare(ptr st, int64 op, int64 s) -> void {
+    $if (op == 130 || op == 131) {
+        rv_r(st, 32, 6, 10, 0, 10);
+        $if (op == 130) { rv_test(st, 0); } $else { rv_test(st, 1); }
+        $ret;
+    }
+    $var: int64 f3 <- 3;
+    $if (s == 1) { f3 <- 2; }
+    $if (op == 60) { rv_r(st, 0, 6, 10, f3, 10); $ret; }
+    $if (op == 62) { rv_r(st, 0, 10, 6, f3, 10); $ret; }
+    $if (op == 132) { rv_r(st, 0, 10, 6, f3, 10); } $else { rv_r(st, 0, 6, 10, f3, 10); }
+    rv_i(st, 1, 10, 4, 10, 0x13);
+}
+
+# a0 divided by t1. A zero divisor stops at ebreak, as does the signed quotient that does not fit (the smallest value by -1): both trap on
+# x86-64, where div and rem of this machine would give a value
+$fn: rv_divide(ptr st, int64 is_signed, int64 is_mod) -> void {
+    emit_u32(st, 0x00031463);
+    rv_trap(st);
+    $if (is_signed == 1) {
+        emit_u32(st, 0xFFF00293);
+        emit_u32(st, 0x00531863);
+        emit_u32(st, 0x03F29293);
+        emit_u32(st, 0x00551463);
+        rv_trap(st);
+    }
+    $var: int64 f3 <- 5;
+    $if (is_signed == 1) { f3 <- 4; }
+    $if (is_mod == 1) { f3 <- f3 + 2; }
+    rv_r(st, 1, 6, 10, f3, 10);
+}
+
+# rotate a0 by t1 within w bits
+$fn: rv_rot(ptr st, int64 is_right, int64 w) -> void {
+    $var: int64 go <- 1;
+    $var: int64 back <- 5;
+    $if (is_right == 1) { go <- 5; back <- 1; }
+    $if (w < 64) {
+        $if (w == 8) { rv_i(st, 255, 10, 7, 10, 0x13); }
+        $else { rv_slli(st, 10, 10, 64 - w); rv_i(st, 64 - w, 10, 5, 10, 0x13); }
+        rv_i(st, w - 1, 6, 7, 6, 0x13);
+        rv_r(st, 0, 6, 10, go, 7);
+        rv_li(st, 28, w);
+        rv_r(st, 32, 6, 28, 0, 28);
+        rv_r(st, 0, 28, 10, back, 28);
+        rv_r(st, 0, 28, 7, 6, 10);
+        $if (w == 8) { rv_i(st, 255, 10, 7, 10, 0x13); }
+        $else { rv_slli(st, 10, 10, 64 - w); rv_i(st, 64 - w, 10, 5, 10, 0x13); }
+        $ret;
+    }
+    rv_r(st, 32, 6, 0, 0, 28);
+    rv_r(st, 0, 6, 10, go, 7);
+    rv_r(st, 0, 28, 10, back, 28);
+    rv_r(st, 0, 28, 7, 6, 10);
+}
+
+# the operators that are not comparisons: a0 with t1; 0 when op is none of them
+$fn: rv_arith(ptr st, int64 op, int64 w, int64 s) -> int64 {
+    $if (op == 43) { rv_r(st, 0, 6, 10, 0, 10); $ret 1; }
+    $if (op == 45) { rv_r(st, 32, 6, 10, 0, 10); $ret 1; }
+    $if (op == 42) { rv_r(st, 1, 6, 10, 0, 10); $ret 1; }
+    $if (op == 38) { rv_r(st, 0, 6, 10, 7, 10); $ret 1; }
+    $if (op == 124) { rv_r(st, 0, 6, 10, 6, 10); $ret 1; }
+    $if (op == 94) { rv_r(st, 0, 6, 10, 4, 10); $ret 1; }
+    $if (op == 136) { rv_r(st, 0, 6, 10, 1, 10); $ret 1; }
+    $if (op == 137) {
+        $if (s == 1) { rv_r(st, 32, 6, 10, 5, 10); } $else { rv_r(st, 0, 6, 10, 5, 10); }
+        $ret 1;
+    }
+    $if (op == 138) { rv_rot(st, 0, w); $ret 1; }
+    $if (op == 139) { rv_rot(st, 1, w); $ret 1; }
+    $ret 0;
+}
+
+# keep the low w bits of a0, extended by sign (s == 1) or zero
+$fn: rv_cast(ptr st, int64 w, int64 s) -> void {
+    $if (w != 8 && w != 16 && w != 32) { $ret; }
+    $if (w == 32 && s == 1) { rv_i(st, 0, 10, 0, 10, 0x1B); $ret; }
+    $if (w == 8 && s == 0) { rv_i(st, 255, 10, 7, 10, 0x13); $ret; }
+    $var: int64 back <- 64 - w;
+    $if (s == 1) { back <- back | 1024; }
+    rv_slli(st, 10, 10, 64 - w);
+    rv_i(st, back, 10, 5, 10, 0x13);
+}
+
+# a0 = the w bits at address a0 (zero extended)
+$fn: rv_load(ptr st, int64 w) -> void {
+    $if (w == 8) { rv_i(st, 0, 10, 4, 10, 0x03); }
+    $else $if (w == 32) { rv_i(st, 0, 10, 6, 10, 0x03); }
+    $else { rv_ld(st, 10, 10, 0); }
+}
+# pop the address into t1 and store the low w bits of a0 there
+$fn: rv_store(ptr st, int64 w) -> void {
+    rv_pop(st, 6);
+    $if (w == 8) { rv_s(st, 0, 10, 6, 0); }
+    $else $if (w == 32) { rv_s(st, 0, 10, 6, 2); }
+    $else { rv_sd(st, 10, 6, 0); }
+}
+
+$fn: rv_prologue(ptr st) -> void {
+    rv_addi(st, 2, 2, -16);
+    rv_sd(st, 1, 2, 8);
+    rv_sd(st, 8, 2, 0);
+    rv_mv(st, 8, 2);
+}
+$fn: rv_epilogue(ptr st) -> void {
+    rv_mv(st, 2, 8);
+    rv_ld(st, 1, 2, 8);
+    rv_ld(st, 8, 2, 0);
+    rv_addi(st, 2, 2, 16);
+    emit_u32(st, 0x00008067);
+}
+
+# --- the system words (openat, read, write, close, anonymous mmap, fchmod, exit); the last argument is in a0, the others are pushed ---
+$fn: rv_sys_openat(ptr st) -> void {
+    rv_mv(st, 13, 10);
+    rv_pop(st, 12);
+    rv_pop(st, 11);
+    rv_li(st, 10, -100);
+    rv_syscall(st, 56);
+}
+$fn: rv_sys_io(ptr st, int64 num) -> void {
+    rv_mv(st, 12, 10);
+    rv_pop(st, 11);
+    rv_pop(st, 10);
+    rv_syscall(st, num);
+}
+$fn: rv_sys_close(ptr st) -> void { rv_syscall(st, 57); }
+# private anonymous memory, read and write, of a0 bytes
+$fn: rv_sys_mmap(ptr st) -> void {
+    rv_mv(st, 11, 10);
+    rv_li(st, 10, 0);
+    rv_li(st, 12, 3);
+    rv_li(st, 13, 34);
+    rv_li(st, 14, -1);
+    rv_li(st, 15, 0);
+    rv_syscall(st, 222);
+}
+$fn: rv_sys_fchmod(ptr st) -> void {
+    rv_mv(st, 11, 10);
+    rv_pop(st, 10);
+    rv_syscall(st, 52);
+}
+$fn: rv_sys_exit(ptr st) -> void { rv_syscall(st, 94); }
+
+# a word of the generated table with n arguments: they are brought into a0..a2. 0 when this target has no such word
+$fn: rv_word(ptr st, int64 iid, int64 n) -> int64 {
+    $if (n == 2) { rv_mv(st, 11, 10); rv_pop(st, 10); }
+    $if (n == 3) { rv_mv(st, 12, 10); rv_pop(st, 11); rv_pop(st, 10); }
+    $ret wt_emit_rv(st, iid);
+}
+
+# the first instructions of the program: argc and argv from the stack
+$fn: rv_entry_args(ptr st) -> void {
+    rv_ld(st, 10, 2, 0);
+    rv_addi(st, 11, 2, 8);
+}
+
+# --- places filled in later ---
+$fn: rv_patch_word(ptr st, int64 pos, int64 w) -> void {
+    $var: ptr p <- rv_code(st) + pos;
+    store_u8(p + 0, w & 255);
+    store_u8(p + 1, (w >&s 8) & 255);
+    store_u8(p + 2, (w >&s 16) & 255);
+    store_u8(p + 3, (w >&s 24) & 255);
+}
+$fn: rv_read_word(ptr st, int64 pos) -> int64 {
+    $var: ptr p <- rv_code(st) + pos;
+    $var: int64 b0 <- load_u8(p + 0);
+    $var: int64 b1 <- load_u8(p + 1);
+    $var: int64 b2 <- load_u8(p + 2);
+    $var: int64 b3 <- load_u8(p + 3);
+    $ret b0 | (b1 <&s 8) | (b2 <&s 16) | (b3 <&s 24);
+}
+# auipc rd, 0 followed by addi or jalr: both are completed when the target is known
+$fn: rv_call_slot(ptr st) -> void {
+    emit_u32(st, 0x00000097);
+    emit_u32(st, 0x000080E7);
+}
+$fn: rv_addr_slot(ptr st) -> void {
+    emit_u32(st, 0x00000517);
+    emit_u32(st, 0x00050513);
+}
+# complete the pair at pos with the distance delta from pos to its target
+$fn: rv_pair_fill(ptr st, int64 pos, int64 delta) -> void {
+    $var: int64 hi <- (delta + 2048) >&s 12;
+    $var: int64 lo <- delta - (hi <&s 12);
+    rv_patch_word(st, pos, ((hi & 0xFFFFF) <&s 12) | (rv_read_word(st, pos) & 4095));
+    rv_patch_word(st, pos + 4, (rv_read_word(st, pos + 4) & 0xFFFFF) | ((lo & 4095) <&s 20));
+}
+# a branch of a kind (0 always, 1 when a0 is zero, 2 when a0 is not zero, 3 when a0 differs from t1): a skip over a jal for the conditional
+# ones. The caller notes the place of the jal, which is the last word, and fills it by rv_jal_fill
+$fn: rv_skip(ptr st, int64 kind) -> void {
+    $if (kind == 1) { emit_u32(st, 0x00051463); }
+    $else $if (kind == 2) { emit_u32(st, 0x00050463); }
+    $else $if (kind == 3) { emit_u32(st, 0x00650463); }
+}
+# 0 when the target is out of the reach of a jal
+$fn: rv_jal_fill(ptr st, int64 pos, int64 tgt) -> int64 {
+    $var: int64 rel <- tgt - pos;
+    $if (rel >= 1048576 || rel < -1048576) { $ret 0; }
+    rv_patch_word(st, pos, (((rel >&s 20) & 1) <&s 31) | (((rel >&s 1) & 1023) <&s 21) | (((rel >&s 11) & 1) <&s 20) | (((rel >&s 12) & 255) <&s 12) | 0x6F);
+    $ret 1;
+}
