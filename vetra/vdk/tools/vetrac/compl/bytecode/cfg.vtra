@@ -1,0 +1,278 @@
+# [$sync]: [$all]
+# ============================================================================
+# SECTION: conditional compilation, "@cfg(predicate)" (directives-and-build-profiles.md 1)
+# ============================================================================
+# Applied to the text of a module right after it was read, before any pass: an item whose predicate is false is blanked (its lines and
+# columns stay), and so is the attribute of an item that remains. The predicate keys answered are those of the one target and of the flags
+# of the command line; a key or value that cannot be answered is refused, never taken as false.
+#
+# Differences from the convention, kept strict on purpose: an unknown key or value is an error (the convention asks for a warning);
+# "feature", "target_env" and bare names given with "--cfg" are refused, because compl reads no package file and takes no "--cfg".
+
+$fn: cfg_at(ptr s, int64 n, int64 i) -> int64 {
+    $if (i < 0 || i >= n) { $ret 0; }
+    $ret load_u8(s + i) as int64;
+}
+$fn: cfg_name_byte(int64 c) -> bool { $ret is_idchar(c) || c >= 128; }
+# the end of the string or comment that starts at i; i itself when none does
+$fn: cfg_skip(ptr s, int64 n, int64 i) -> int64 {
+    $var: int64 c <- cfg_at(s, n, i);
+    $if (c == 35) { $while (i < n && cfg_at(s, n, i) != 10) { i <- i + 1; } $ret i; }
+    $if (c == 47 && cfg_at(s, n, i + 1) == 63) {
+        i <- i + 2;
+        $while (i < n && !(cfg_at(s, n, i) == 63 && cfg_at(s, n, i + 1) == 47)) { i <- i + 1; }
+        $if (i < n) { i <- i + 2; }
+        $ret i;
+    }
+    $if (c != 34 && c != 39) { $ret i; }
+    # a lifetime or a label
+    $if (c == 39 && cfg_name_byte(cfg_at(s, n, i + 1)) && cfg_at(s, n, i + 2) != 39) {
+        $var: int64 k <- i + 1;
+        $while (k < n && cfg_name_byte(cfg_at(s, n, k))) { k <- k + 1; }
+        $var: int64 next <- cfg_at(s, n, k);
+        $if (next != 39 && (cfg_at(s, n, i - 1) == 38 || next == 93 || next == 58 || next == 44)) { $ret k; }
+    }
+    $if (cfg_at(s, n, i + 1) == c && cfg_at(s, n, i + 2) == c) {
+        i <- i + 3;
+        $while (i < n && !(cfg_at(s, n, i) == c && cfg_at(s, n, i + 1) == c && cfg_at(s, n, i + 2) == c)) {
+            $if (cfg_at(s, n, i) == 92) { i <- i + 1; }
+            i <- i + 1;
+        }
+        $if (i < n) { i <- i + 3; }
+        $ret i;
+    }
+    i <- i + 1;
+    $while (i < n && cfg_at(s, n, i) != c && cfg_at(s, n, i) != 10) {
+        $if (cfg_at(s, n, i) == 92) { i <- i + 1; }
+        i <- i + 1;
+    }
+    $if (i < n && cfg_at(s, n, i) == c) { i <- i + 1; }
+    $ret i;
+}
+# past blanks, line ends, semicolons when asked, and comments
+$fn: cfg_blank(ptr s, int64 n, int64 i, bool semis) -> int64 {
+    $loop {
+        $var: int64 c <- cfg_at(s, n, i);
+        $if (c == 32 || c == 9 || c == 10 || c == 13 || (semis && c == 59)) { i <- i + 1; $continue; }
+        $if (c == 35 || (c == 47 && cfg_at(s, n, i + 1) == 63)) { i <- cfg_skip(s, n, i); $continue; }
+        $ret i;
+    }
+    $ret i;
+}
+$fn: cfg_word_end(ptr s, int64 n, int64 i) -> int64 {
+    $if (cfg_at(s, n, i) == 36 || cfg_at(s, n, i) == 64) { i <- i + 1; }
+    $while (i < n && cfg_name_byte(cfg_at(s, n, i))) { i <- i + 1; }
+    $ret i;
+}
+$fn: cfg_is(ptr s, int64 a, int64 e, ptr word) -> bool {
+    $var: int64 l <- str_len(word);
+    $ret e - a == l && mem_eq(s + a, word, l);
+}
+# the place after the bracket that closes the one at i; n when it is never closed
+$fn: cfg_group_end(ptr s, int64 n, int64 i) -> int64 {
+    $var: int64 depth <- 0;
+    $while (i < n) {
+        $var: int64 j <- cfg_skip(s, n, i);
+        $if (j != i) { i <- j; $continue; }
+        $var: int64 c <- cfg_at(s, n, i);
+        $if (c == 40 || c == 91 || c == 123) { depth <- depth + 1; }
+        $if (c == 41 || c == 93 || c == 125) { depth <- depth - 1; $if (depth <= 0) { $ret i + 1; } }
+        i <- i + 1;
+    }
+    $ret n;
+}
+# 1 when the value [a, e) is one of the words of the list, written with single blanks between and around them
+$fn: cfg_listed(ptr s, int64 a, int64 e, ptr list) -> bool {
+    $var: int64 l <- str_len(list);
+    $var: int64 len <- e - a;
+    $var: int64 i <- 1;
+    $while (i + len < l) {
+        $if (load_u8(list + i - 1) == 32 && load_u8(list + i + len) == 32 && mem_eq(list + i, s + a, len)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# "key = value": 1 true, 0 false, -1 refused
+$fn: cfg_pair(ptr cx, ptr s, int64 a, int64 e, int64 va, int64 ve) -> int64 {
+    $if (cfg_is(s, a, e, "target_arch")) {
+        $if (!cfg_listed(s, va, ve, " x86_64 x86 aarch64 arm riscv64 riscv32 wasm32 wasm64 powerpc64 mips64 loongarch64 amdgpu nvptx64 avr ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: an unknown target_arch value"); $ret 0 - 1; }
+        $if (cfg_is(s, va, ve, "x86_64")) { $ret 1; }
+        $ret 0;
+    }
+    $if (cfg_is(s, a, e, "target_os")) {
+        $if (!cfg_listed(s, va, ve, " linux windows macos ios android freebsd netbsd openbsd wasi none ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: an unknown target_os value"); $ret 0 - 1; }
+        $if (cfg_is(s, va, ve, "linux")) { $ret 1; }
+        $ret 0;
+    }
+    $if (cfg_is(s, a, e, "target_endian")) {
+        $if (!cfg_listed(s, va, ve, " little big ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: target_endian is little or big"); $ret 0 - 1; }
+        $if (cfg_is(s, va, ve, "little")) { $ret 1; }
+        $ret 0;
+    }
+    $if (cfg_is(s, a, e, "target_pointer_width")) {
+        $if (!cfg_listed(s, va, ve, " 16 32 64 ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: target_pointer_width is 16, 32 or 64"); $ret 0 - 1; }
+        $if (cfg_is(s, va, ve, "64")) { $ret 1; }
+        $ret 0;
+    }
+    $if (cfg_is(s, a, e, "target_feature")) {
+        # what every x86-64 processor has; compl emits no instruction of any later extension on the strength of a predicate
+        $if (cfg_is(s, va, ve, "sse") || cfg_is(s, va, ve, "sse2")) { $ret 1; }
+        $ret 0;
+    }
+    $if (cfg_is(s, a, e, "profile")) {
+        $if (!cfg_listed(s, va, ve, " dev release realtime size_opt ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: an unknown profile value"); $ret 0 - 1; }
+        $if (cfg_is(s, va, ve, "dev")) { $if (rd(cx, P_DEV) == 1) { $ret 1; } $ret 0; }
+        $if (cfg_is(s, va, ve, "release")) { $if (rd(cx, P_DEV) == 0) { $ret 1; } $ret 0; }
+        $ret 0;
+    }
+    diag_emit(cx, E_UNSUPPORTED, a, "@cfg: this predicate key (compl answers target_arch, target_os, target_endian, target_pointer_width, target_feature, profile, test and debug_assertions)");
+    $ret 0 - 1;
+}
+# a predicate in [*at, b); *at is left behind it
+$fn: cfg_predicate(ptr cx, ptr s, ptr at, int64 b, int64 depth) -> int64 {
+    $var: int64 a <- cfg_blank(s, b, rd(at, 0), false);
+    $var: int64 e <- cfg_word_end(s, b, a);
+    $if (e == a || depth > 32) { diag_emit(cx, E_EXPECTED, a, "a @cfg predicate"); $ret 0 - 1; }
+    $var: int64 k <- cfg_blank(s, b, e, false);
+    $var: int64 kind <- 0;
+    $if (cfg_is(s, a, e, "all")) { kind <- 1; }
+    $if (cfg_is(s, a, e, "any")) { kind <- 2; }
+    $if (cfg_is(s, a, e, "not")) { kind <- 3; }
+    $if (kind != 0 && cfg_at(s, b, k) == 40) {
+        k <- cfg_blank(s, b, k + 1, false);
+        $var: int64 count <- 0;
+        $var: int64 yes <- 0;
+        $loop {
+            $if (cfg_at(s, b, k) == 41) { k <- k + 1; $break; }
+            wr(at, 0, k);
+            $var: int64 one <- cfg_predicate(cx, s, at, b, depth + 1);
+            $if (one < 0) { $ret one; }
+            count <- count + 1;
+            yes <- yes + one;
+            k <- cfg_blank(s, b, rd(at, 0), false);
+            $if (cfg_at(s, b, k) == 44) { k <- cfg_blank(s, b, k + 1, false); $continue; }
+            $if (cfg_at(s, b, k) != 41) { diag_emit(cx, E_EXPECTED, k, ", or )"); $ret 0 - 1; }
+        }
+        wr(at, 0, k);
+        $if (kind == 3) {
+            $if (count != 1) { diag_emit(cx, E_EXPECTED, a, "one predicate in not(..)"); $ret 0 - 1; }
+            $ret 1 - yes;
+        }
+        $if (kind == 1) { $if (yes == count) { $ret 1; } $ret 0; }
+        $if (yes > 0) { $ret 1; }
+        $ret 0;
+    }
+    $if (cfg_at(s, b, k) == 61) {
+        k <- cfg_blank(s, b, k + 1, false);
+        $if (cfg_at(s, b, k) != 34) { diag_emit(cx, E_EXPECTED, k, "a value in double quotes"); $ret 0 - 1; }
+        $var: int64 q <- k + 1;
+        $while (q < b && cfg_at(s, b, q) != 34) { q <- q + 1; }
+        wr(at, 0, q + 1);
+        $ret cfg_pair(cx, s, a, e, k + 1, q);
+    }
+    wr(at, 0, k);
+    # F_TEST of the driver
+    $if (cfg_is(s, a, e, "test")) { $if ((rd(cx, C_FLAGS) & 256) != 0) { $ret 1; } $ret 0; }
+    $if (cfg_is(s, a, e, "debug_assertions")) { $if (rd(cx, P_DEV) == 1) { $ret 1; } $ret 0; }
+    diag_emit(cx, E_UNSUPPORTED, a, "@cfg: this name (compl takes no --cfg and reads no package features)");
+    $ret 0 - 1;
+}
+# the place after the item that starts at a, for an item that is removed; -1 when it is of a kind "@cfg" is not taken on
+$fn: cfg_item_end(ptr s, int64 n, int64 a) -> int64 {
+    $var: int64 i <- a;
+    # 1: ends with its block or a semicolon; 2: ends with a semicolon or its line
+    $var: int64 kind <- 0;
+    $while (kind == 0) {
+        $var: int64 e <- cfg_word_end(s, n, i);
+        $if (cfg_listed(s, i, e, " $fn $mtd $method $cls $struct $enum $trait $stmac $test $bench $fuzz $kat $impl $main $routine $micro_routine $nano_routine $pico_routine $extern $atomic $operator $build ")) { kind <- 1; $break; }
+        $if (cfg_listed(s, i, e, " $import $use $module $const $var $global $type $reexport $attr at ")) { kind <- 2; $break; }
+        $if (!cfg_listed(s, i, e, " $pub $export $async $sync $static $unsafe $const_time $comptime ")) { $ret 0 - 1; }
+        i <- cfg_blank(s, n, e, false);
+        $if (cfg_at(s, n, i) == 58) { i <- cfg_blank(s, n, i + 1, false); }
+        $if (cfg_at(s, n, i) == 40) { i <- cfg_blank(s, n, cfg_group_end(s, n, i), false); }
+        # "$unsafe { .. }"
+        $if (cfg_at(s, n, i) == 123) { $ret cfg_group_end(s, n, i); }
+    }
+    $var: int64 depth <- 0;
+    $var: int64 last <- 0;
+    $while (i < n) {
+        $var: int64 j <- cfg_skip(s, n, i);
+        $if (j != i) {
+            $if (cfg_at(s, n, i) == 34 || cfg_at(s, n, i) == 39) { last <- 34; }
+            i <- j; $continue;
+        }
+        $var: int64 c <- cfg_at(s, n, i);
+        $if (c == 123 && depth == 0 && kind == 1) { $ret cfg_group_end(s, n, i); }
+        $if (c == 40 || c == 91 || c == 123) { depth <- depth + 1; }
+        $if (c == 41 || c == 93 || c == 125) {
+            # the end of the block around the item
+            $if (depth == 0) { $ret i; }
+            depth <- depth - 1;
+        }
+        $if (c == 59 && depth == 0) { $ret i + 1; }
+        $if (c == 10 && depth == 0 && kind == 2 && last != 45 && last != 61 && last != 44 && last != 43 && last != 124 && last != 38 && last != 58) { $ret i; }
+        $if (c != 32 && c != 9 && c != 13 && c != 10) { last <- c; }
+        i <- i + 1;
+    }
+    $ret n;
+}
+$fn: cfg_erase(ptr s, int64 a, int64 b) -> void {
+    $var: int64 i <- a;
+    $while (i < b) {
+        $if (load_u8(s + i) != 10) { store_u8(s + i, 32); }
+        i <- i + 1;
+    }
+}
+# does the text of module m hold "@cfg" at all
+$fn: cfg_mentioned(ptr s, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i + 4 <= n) {
+        $if (load_u8(s + i) == 64 && mem_eq(s + i, "@cfg", 4)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: cfg_load(ptr cx, int64 m) -> void {
+    $var: ptr rec <- mod_rec(cx, m);
+    $var: ptr src <- rd(rec, 8) as ptr;
+    $var: int64 n <- rd(rec, 16);
+    $if (!cfg_mentioned(src, n)) { $ret; }
+    $var: int64 s0 <- rd(cx, C_SRC);
+    $var: int64 s1 <- rd(cx, C_SRC_END);
+    $var: int64 s2 <- rd(cx, C_FILE);
+    $var: int64 s3 <- rd(cx, P_MOD);
+    $var: int64 s4 <- rd(cx, C_DERIVE);
+    $var: int64 s5 <- rd(cx, C_LAYCUR);
+    $var: ptr s <- perm_alloc(cx, n + 8);
+    mem_copy(s, src, n);
+    wr(rec, 8, s as int64);
+    mod_select(cx, m);
+    $var: ptr at <- arena_alloc(cx, 8);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 j <- cfg_skip(s, n, i);
+        $if (j != i) { i <- j; $continue; }
+        $if (cfg_at(s, n, i) != 64 || !cfg_is(s, i, cfg_word_end(s, n, i), "@cfg")) { i <- i + 1; $continue; }
+        $var: int64 open <- cfg_blank(s, n, i + 4, false);
+        $if (cfg_at(s, n, open) != 40) { diag_emit(cx, E_EXPECTED, i, "@cfg(predicate)"); i <- i + 4; $continue; }
+        $var: int64 after <- cfg_group_end(s, n, open);
+        wr(at, 0, open + 1);
+        $var: int64 yes <- cfg_predicate(cx, s, at, after - 1, 0);
+        $if (yes >= 0 && cfg_blank(s, after - 1, rd(at, 0), false) < after - 1) { diag_emit(cx, E_EXPECTED, rd(at, 0), ")"); yes <- 0 - 1; }
+        $if (yes != 0) { cfg_erase(s, i, after); i <- after; $continue; }
+        # further attributes of the removed item
+        $var: int64 item <- cfg_blank(s, n, after, true);
+        $while (cfg_at(s, n, item) == 64) {
+            $var: int64 k <- cfg_word_end(s, n, item);
+            $while (cfg_at(s, n, k) == 46 || cfg_at(s, n, k) == 58) { k <- cfg_word_end(s, n, k + 1); }
+            $var: int64 g <- cfg_blank(s, n, k, false);
+            $if (cfg_at(s, n, g) == 40) { k <- cfg_group_end(s, n, g); }
+            item <- cfg_blank(s, n, k, true);
+        }
+        $var: int64 end <- cfg_item_end(s, n, item);
+        $if (end < 0) { diag_emit(cx, E_UNSUPPORTED, i, "@cfg on this (it is taken on declarations, imports, module lines, module constants and variables, and tests)"); i <- after; $continue; }
+        cfg_erase(s, i, end);
+        i <- end;
+    }
+    wr(cx, C_SRC, s0); wr(cx, C_SRC_END, s1); wr(cx, C_FILE, s2); wr(cx, P_MOD, s3); wr(cx, C_DERIVE, s4); wr(cx, C_LAYCUR, s5);
+}

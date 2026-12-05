@@ -2070,6 +2070,8 @@ $fn: mod_load(ptr cx, ptr path) -> int64 {
     # the tag of the file is read from the text as written, before a rewrite of the layout blanks it
     file_tag_load(cx, n);
     layout_load(cx, n);
+    # items gated out by "@cfg" leave the text before any pass reads it
+    cfg_load(cx, n);
     $ret n;
 }
 
@@ -3768,6 +3770,18 @@ $fn: attrs_before_struct(ptr cx) -> bool {
     $ret yes;
 }
 
+# every other attribute. Those that only annotate are taken; optimization hints are taken with a warning that compl does not act on them;
+# anything else is refused, since leaving it out could build something other than what is written
+$fn: attr_other(ptr cx, ptr p, int64 n) -> void {
+    # read where they stand: the forms that modify a declaration; "@noyield" by the synchronization checks; "@error_band" names the band of
+    # error codes of a declaration for the registry and changes no program
+    $if (name_is(p, n, "@fn") || name_is(p, n, "@struct") || name_is(p, n, "@cls") || name_is(p, n, "@mtd") || name_is(p, n, "@body") || name_is(p, n, "@args") || name_is(p, n, "@noyield") || name_is(p, n, "@error_band")) { $ret; }
+    $if (name_is(p, n, "@inline") || name_is(p, n, "@unroll") || name_is(p, n, "@hot") || name_is(p, n, "@cold") || name_is(p, n, "@likely") || name_is(p, n, "@unlikely") || name_is(p, n, "@noreturn")) {
+        diag_emit(cx, E_HINT_UNUSED, rd(cx, L_START), tok_cstr(cx));
+        $ret;
+    }
+    diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), tok_cstr(cx));
+}
 # skips attributes: @name, @name(args), @a.b(args)
 # attributes whose effect on layout or code is not implemented are refused by name: skipping them would silently build something else
 $fn: attr_check(ptr cx) -> void {
@@ -3778,7 +3792,7 @@ $fn: attr_check(ptr cx) -> void {
         diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "the attributes @align, @naked, @interrupt, @section, @used and @weak (the layout or code would differ without them)");
         $ret;
     }
-    $if (!name_is(p, n, "@repr")) { $ret; }
+    $if (!name_is(p, n, "@repr")) { attr_other(cx, p, n); $ret; }
     $var: int64 at <- rd(cx, L_START);
     $if (repr_packed_here(cx) && !attrs_before_struct(cx)) { diag_emit(cx, E_UNSUPPORTED, at, "@repr(packed) stands before a struct declaration"); }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
