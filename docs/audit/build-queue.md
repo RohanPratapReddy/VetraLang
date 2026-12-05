@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| mvc | `mvc`: async keywords and remaining async forms, AArch64 and RV64 user library (chips and base async written, much untested, a8413816f) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
+| mvc | `mvc`: channels, select, generators, time types, remaining schedulers and locks, remaining targets (chips, async, marks and schedulers written untested, b80bcad0e; new agent) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
 
 ## Queued, in order
 Items with new owner decisions come first.
