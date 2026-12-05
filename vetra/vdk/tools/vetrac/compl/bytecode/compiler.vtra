@@ -4058,7 +4058,7 @@ $fn: parse_field_type_name(ptr cx, ptr out) -> bool {
         lex_restore(cx, sv);
     }
     wr(out, 0, parse_dimensioned_type(cx));
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a name"); $ret false; }
+    $if (rd(cx, L_KIND) != K_IDENT && !at_hidden_name(cx)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a name"); $ret false; }
     wr(out, 8, tok_ptr(cx) as int64); wr(out, 16, tok_len(cx));
     lex_next(cx);
     $ret true;
@@ -4125,7 +4125,7 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
             skip_member(cx); $continue;
         }
         $if (at_word(cx, "$id")) { lex_next(cx); accept_op(cx, op1(58)); const_int(cx); skip_semis(cx); $continue; }
-        $if (at_iht_block(cx)) { iht_block(cx, fields, n); $continue; }
+        $if (at_iht_block(cx)) { iht_block(cx, t); $continue; }
         # "$var: T name" is the attribute spelling of the conventions, "$struct: S name" a composed member
         $if (at_word(cx, "$field") || at_word(cx, "$attr") || at_word(cx, "$var") || at_word(cx, "$struct")) { lex_next(cx); accept_op(cx, op1(58)); }
         $var: int64 at <- rd(cx, L_START);
@@ -4185,34 +4185,158 @@ $fn: skip_iht_block(ptr cx) -> void {
     $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
     $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); }
 }
-# inheritance takes everything: "$iht::$all;" says that and is accepted. A choice of members and "$idep" are refused by name, and so is
-# "$all" over a parent with attributes whose names begin with "_", which it would have to leave out. "fields" holds the n inherited ones
-$fn: iht_block(ptr cx, ptr fields, int64 n) -> void {
+# What a class with parents lets through (struct,classes-and-functions.md 4.1 and 4.4). A name beginning "$_" is never inherited. Without
+# a block everything else is. A block lets through only what it states: "$all" every name that does not begin with "_", and the names it
+# lists. A block of "$pcls" governs what the children of its class get, one of "$chcls" what its class gets; "$idep:set <- n" stops the
+# members of its class n generations down. "$init" is always inherited. Access to a member that was not let through is E0809
+# the record of a class: 0 which blocks it has (1 "$pcls", 2 "$chcls"), per block k (0, 1) at 8 + 8k what "$all" covers (1 methods,
+# 2 attributes), at 24 + 8k the number of listed names, at 40 + 8k their table (name, length, covers); at 56 the depth plus one
+$const: int64 IHT_BYTES <- 64;
+$const: int64 IHT_NAMES <- 64;
+$const: int64 IHT_MTD <- 1;
+$const: int64 IHT_ATTR <- 2;
+$fn: iht_rec(ptr cx, int64 t) -> ptr {
+    $if (rd(cx, C_IHT) == 0) { $ret 0 as ptr; }
+    $ret rd(rd(cx, C_IHT) as ptr, t * 8) as ptr;
+}
+$fn: iht_rec_new(ptr cx, int64 t) -> ptr {
+    $if (rd(cx, C_IHT) == 0) { wr(cx, C_IHT, perm_alloc(cx, MAX_TYPES * 8) as int64); }
+    $var: ptr r <- iht_rec(cx, t);
+    $if (r as int64 != 0) { $ret r; }
+    r <- perm_alloc(cx, IHT_BYTES);
+    wr(rd(cx, C_IHT) as ptr, t * 8, r as int64);
+    $ret r;
+}
+$fn: hidden_name(ptr name, int64 len) -> bool { $ret len > 2 && load_u8(name) == 36 && load_u8(name + 1) == 95; }
+$fn: at_hidden_name(ptr cx) -> bool { $ret rd(cx, L_KIND) == K_DOLLAR && hidden_name(tok_ptr(cx), tok_len(cx)); }
+$fn: iht_passes(ptr r, int64 k, ptr name, int64 len, int64 kind) -> bool {
+    $if (r as int64 == 0 || (rd(r, 0) & (k + 1)) == 0) { $ret true; }
+    $if ((rd(r, 8 + k * 8) & kind) != 0 && load_u8(name) != 95) { $ret true; }
+    $var: ptr names <- rd(r, 40 + k * 8) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(r, 24 + k * 8)) {
+        $if ((rd(names, i * 24 + 16) & kind) != 0 && rd(names, i * 24 + 8) == len && mem_eq(rd(names, i * 24) as ptr, name, len)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# is the member "name", declared by class a, a member of class t
+$fn: member_inherited(ptr cx, int64 t, int64 a, ptr name, int64 len, int64 kind) -> bool {
+    $if (a == t) { $ret true; }
+    $if (hidden_name(name, len)) { $ret false; }
+    $var: int64 d <- t;
+    $var: int64 far <- 0;
+    $while (d != a) {
+        $var: int64 p <- rd(ty_rec(cx, d), 128) - 1;
+        $if (p < 0) { $ret true; }
+        $if (!iht_passes(iht_rec(cx, p), 0, name, len, kind) || !iht_passes(iht_rec(cx, d), 1, name, len, kind)) { $ret false; }
+        far <- far + 1;
+        d <- p;
+    }
+    $var: ptr r <- iht_rec(cx, a);
+    $ret r as int64 == 0 || rd(r, 56) == 0 || far < rd(r, 56);
+}
+# the class of t or of its parents that declares field number i
+$fn: field_home(ptr cx, int64 t, int64 i) -> int64 {
+    $var: int64 c <- t;
+    $loop {
+        $var: int64 p <- rd(ty_rec(cx, c), 128) - 1;
+        $if (p < 0 || i >= rd(ty_rec(cx, p), 48)) { $break; }
+        c <- p;
+    }
+    $ret c;
+}
+# the class of t or of its parents that declares the method
+$fn: method_home(ptr cx, int64 t, ptr name, int64 len) -> int64 {
+    $var: int64 c <- t;
+    $loop {
+        $var: ptr rec <- ty_rec(cx, c);
+        $var: ptr mn <- mangle_member(cx, c, name, len);
+        $if (fn_find_mod(cx, mn, rd(cx, P_MANGLED_LEN), rd(rec, 80)) >= 0 || foreign_find(cx, c, name, len) >= 0 || rd(rec, 128) <= 0) { $break; }
+        c <- rd(rec, 128) - 1;
+    }
+    $ret c;
+}
+$fn: field_inherited_check(ptr cx, int64 t, int64 i, int64 at) -> void {
+    $if (rd(ty_rec(cx, t), 136) < 1 || rd(ty_rec(cx, t), 128) <= 0) { $ret; }
+    $var: ptr fr <- (rd(ty_rec(cx, t), 40) + i * 48) as ptr;
+    $if (!member_inherited(cx, t, field_home(cx, t, i), rd(fr, 0) as ptr, rd(fr, 8), IHT_ATTR)) { diag_emit(cx, E_NOT_INHERITED, at, 0); }
+}
+$fn: method_inherited_check(ptr cx, int64 t, ptr name, int64 len, int64 at) -> void {
+    $if (!ty_is_struct(cx, t) || rd(ty_rec(cx, t), 136) < 1 || rd(ty_rec(cx, t), 128) <= 0) { $ret; }
+    $if (!member_inherited(cx, t, method_home(cx, t, name, len), name, len, IHT_MTD)) { diag_emit(cx, E_NOT_INHERITED, at, 0); }
+}
+# one listed item: "$all" or a name
+$fn: iht_item(ptr cx, ptr r, int64 k, int64 kind) -> bool {
+    $if (at_word(cx, "$all")) { wr(r, 8 + k * 8, rd(r, 8 + k * 8) | kind); lex_next(cx); $ret true; }
+    $if (at_hidden_name(cx)) { diag_emit(cx, E_NOT_INHERITED, rd(cx, L_START), 0); lex_next(cx); $ret true; }
+    $if (rd(cx, L_KIND) != K_IDENT && !at_quoted_name(cx)) { $ret false; }
+    $if (rd(r, 40 + k * 8) == 0) { wr(r, 40 + k * 8, perm_alloc(cx, IHT_NAMES * 24) as int64); }
+    $var: int64 n <- rd(r, 24 + k * 8);
+    $if (n >= IHT_NAMES) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more than 64 listed members in one inheritance block"); lex_next(cx); $ret true; }
+    $var: ptr names <- rd(r, 40 + k * 8) as ptr;
+    wr(names, n * 24, name_ptr(cx) as int64); wr(names, n * 24 + 8, name_len(cx)); wr(names, n * 24 + 16, kind);
+    wr(r, 24 + k * 8, n + 1);
+    lex_next(cx);
+    $ret true;
+}
+# "$mtd" or "$attr" with ":" or "::" behind it, when written
+$fn: iht_kind(ptr cx, int64 other) -> int64 {
+    $var: int64 kind <- 0;
+    $if (at_word(cx, "$mtd")) { kind <- IHT_MTD; }
+    $if (at_word(cx, "$attr")) { kind <- IHT_ATTR; }
+    $if (kind == 0) { $ret other; }
+    lex_next(cx);
+    $ret kind;
+}
+$fn: iht_list(ptr cx, ptr r, int64 k, int64 kind) -> bool {
+    $loop {
+        skip_semis(cx);
+        $if (accept_op(cx, op1(125))) { $ret true; }
+        $if (accept_op(cx, op1(44))) { $continue; }
+        $var: int64 one <- iht_kind(cx, kind);
+        $if (one != kind) { $if (!accept_op(cx, op1(58))) { accept_op(cx, op2(58, 58)); } }
+        $if (!iht_item(cx, r, k, one)) { $ret false; }
+    }
+    $ret true;
+}
+# one statement of a block
+$fn: iht_stmt(ptr cx, ptr r, int64 k) -> bool {
+    $if (at_word(cx, "$idep")) {
+        lex_next(cx);
+        $if (!accept_op(cx, op1(58)) || rd(cx, L_KIND) != K_IDENT || !name_is(tok_ptr(cx), tok_len(cx), "set")) { $ret false; }
+        lex_next(cx);
+        $if (!accept_op(cx, op2(60, 45)) || rd(cx, L_KIND) != K_INT || rd(cx, L_VAL) < 0) { $ret false; }
+        wr(r, 56, rd(cx, L_VAL) + 1);
+        lex_next(cx);
+        $ret true;
+    }
+    $if (!at_word(cx, "$iht")) { $ret false; }
+    lex_next(cx);
+    $if (accept_op(cx, op2(58, 58))) { $ret iht_item(cx, r, k, IHT_MTD | IHT_ATTR); }
+    $var: int64 kind <- IHT_MTD | IHT_ATTR;
+    $if (accept_op(cx, op1(58))) { kind <- iht_kind(cx, 0); $if (kind == 0) { $ret false; } }
+    $if (accept_op(cx, op2(58, 58))) { $ret iht_item(cx, r, k, kind); }
+    $if (accept_op(cx, op1(123))) { $ret iht_list(cx, r, k, kind); }
+    $ret false;
+}
+$fn: iht_block(ptr cx, int64 t) -> void {
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
     $var: int64 at <- rd(cx, L_START);
-    lex_next(cx); lex_next(cx);
-    $var: bool plain <- accept_op(cx, op1(123));
-    $while (plain) {
+    lex_next(cx);
+    $var: int64 k <- 0;
+    $if (at_word(cx, "$chcls")) { k <- 1; }
+    lex_next(cx);
+    $var: ptr r <- iht_rec_new(cx, t);
+    wr(r, 0, rd(r, 0) | (k + 1));
+    $var: bool ok <- accept_op(cx, op1(123));
+    $while (ok) {
         skip_semis(cx);
         $if (accept_op(cx, op1(125))) { $break; }
-        plain <- at_word(cx, "$iht");
-        $if (plain) { lex_next(cx); plain <- accept_op(cx, op2(58, 58)); }
-        $if (plain) { plain <- at_word(cx, "$all"); }
-        $if (plain) { lex_next(cx); }
+        ok <- iht_stmt(cx, r, k);
     }
-    $if (!plain) {
-        diag_emit(cx, E_UNSUPPORTED, at, "of the inheritance statements only \"$iht::$all;\" is built: a choice of members and \"$idep\" are not, so everything would be inherited");
-    }
-    $var: int64 i <- 0;
-    $while (plain && i < n) {
-        $var: ptr name <- rd(fields, i * 48) as ptr;
-        $if (rd(fields, i * 48 + 8) > 0 && load_u8(name) == 95) {
-            diag_emit(cx, E_UNSUPPORTED, at, "\"$iht::$all\" leaves out members whose names begin with \"_\", which is not built: the parent has such an attribute");
-            plain <- false;
-        }
-        i <- i + 1;
-    }
+    $if (!ok) { diag_emit(cx, E_UNSUPPORTED, at, "an inheritance block holds \"$iht\" statements (\"$iht::$all;\", \"$iht:$mtd{ a; b; }\", \"$iht:$attr::x;\", \"$iht{ .. }\") and \"$idep:set <- n;\""); }
     lex_restore(cx, sv);
     skip_iht_block(cx);
 }
@@ -6430,7 +6554,7 @@ $fn: parse_member(ptr cx) -> void {
     $var: bool onself <- rd(cx, C_ONSELF) != 0;
     wr(cx, C_ONSELF, 0);
     lex_next(cx);
-    $if (rd(cx, L_KIND) == K_IDENT && tok_len(cx) > 2 && load_u8(tok_ptr(cx) + tok_len(cx) - 1) == 36 && !onself) { diag_emit(cx, E_INTERNAL_MEMBER, rd(cx, L_START), 0); }
+    $if ((rd(cx, L_KIND) == K_IDENT || at_hidden_name(cx)) && tok_len(cx) > 2 && load_u8(tok_ptr(cx) + tok_len(cx) - 1) == 36 && !onself) { diag_emit(cx, E_INTERNAL_MEMBER, rd(cx, L_START), 0); }
     $if (at_word(cx, "$keys") || at_word(cx, "$dtypes")) {
         $var: bool types <- at_word(cx, "$dtypes");
         $var: int64 wat <- rd(cx, L_START);
@@ -6441,7 +6565,7 @@ $fn: parse_member(ptr cx) -> void {
         $ret;
     }
     $var: bool telem <- rd(cx, L_KIND) == K_INT && rd(cx, L_SFX) == 0 && rd(cx, L_VAL) >= 0 && rd(cx, L_VAL) < 100;
-    $if (rd(cx, L_KIND) != K_IDENT && !telem) { p_fail(cx, E_EXPECTED, "a member name"); $ret; }
+    $if (rd(cx, L_KIND) != K_IDENT && !telem && !at_hidden_name(cx)) { p_fail(cx, E_EXPECTED, "a member name"); $ret; }
     $var: ptr np <- tok_ptr(cx);
     $var: int64 nl <- tok_len(cx);
     $if (telem) {
@@ -6472,6 +6596,7 @@ $fn: parse_member(ptr cx) -> void {
         $var: int64 mfi <- find_method(cx, t, np, nl);
         $if (mfi < 0 && ty_is_struct(cx, t) && (name_is(np, nl, "add") || name_is(np, nl, "rm"))) { diag_emit(cx, E_UNSUPPORTED, at, "the fields of a value are fixed: adding or removing one exists in dynamic files only"); skip_group(cx); p_err(cx); $ret; }
         $if (mfi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "method"); skip_group(cx); p_err(cx); $ret; }
+        method_inherited_check(cx, t, np, nl, at);
         $if (rd(ty_rec(cx, t), 136) == 2) { wr(cx, P_VSLOT, cls_vindex(cx, t, np, nl) + 1); }
         parse_call_recv(cx, mfi, at, addr);
         # a reference a method gives back may point at an element held by its receiver
@@ -6483,6 +6608,7 @@ $fn: parse_member(ptr cx) -> void {
     $if (!ty_is_struct(cx, t)) { diag_emit(cx, E_UNKNOWN_FIELD, at, "this type has no fields"); p_err(cx); $ret; }
     $var: int64 fi <- ty_field_find(cx, t, np, nl);
     $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, at, 0); p_err(cx); $ret; }
+    field_inherited_check(cx, t, fi, at);
     $var: ptr fr <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
     wr(cx, V_SRCOFF, at);
     $var: int64 a2 <- ptr_plus(cx, addr, rd(fr, 24));
@@ -6495,6 +6621,7 @@ $fn: field_by_key(ptr cx, int64 t, int64 addr, int64 at) -> void {
     lex_next(cx);
     $if (!expect_op(cx, op1(93), "]")) { p_err(cx); $ret; }
     $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, at, 0); p_err(cx); $ret; }
+    field_inherited_check(cx, t, fi, at);
     $var: ptr fr <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
     wr(cx, V_SRCOFF, at);
     set_at_address(cx, ptr_plus(cx, addr, rd(fr, 24)), rd(fr, 16));
@@ -11993,6 +12120,8 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     # "$mtd: $init(..)" is the constructor and "$mtd: $drop()" the method run when an object is dropped
     $else $if (rd(cx, P_MTD) == 1 && at_word(cx, "$init")) { np <- "$build" as ptr; nl <- 6; wr(cx, P_MTD, 2); }
     $else $if (rd(cx, P_MTD) == 1 && at_word(cx, "$drop")) { np <- "drop" as ptr; nl <- 4; }
+    # "$_name": a method that no child class gets
+    $else $if (rd(cx, P_MTD) != 0 && at_hidden_name(cx)) { np <- tok_ptr(cx); nl <- tok_len(cx); }
     $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a function name"); $ret 0 - 1; }
     $if (rd(cx, P_NAMEOVR) != 0) { np <- rd(cx, P_NAMEOVR) as ptr; nl <- rd(cx, P_NAMEOVRL); }
     $if (rd(cx, C_OVRONCE) != 0) { wr(cx, P_NAMEOVR, 0); wr(cx, C_OVRONCE, 0); }
@@ -13962,7 +14091,7 @@ $fn: scan_cls_body(ptr cx, int64 tid) -> void {
             lex_next(cx);
             lex_next(cx);
             decl_name(cx);
-            $if (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_STR) {
+            $if (rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_STR || at_hidden_name(cx)) {
                 $var: ptr np <- tok_ptr(cx);
                 $var: int64 nl <- tok_len(cx);
                 $if (rd(cx, L_KIND) == K_STR) { np <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
