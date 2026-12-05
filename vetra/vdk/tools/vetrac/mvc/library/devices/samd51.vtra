@@ -52,6 +52,37 @@ $fn: samd51_watchdog_feed(uint32 polls) -> bool {
     $ret true;
 }
 
+# window mode and early warning (family data sheet, watchdog chapter): in window mode the count runs through a closed period, in which a
+# restart resets, and then the open period in which it must come. Each period is 0 to 11 for 8 to 16384 cycles of the watchdog clock.
+
+# stops the watchdog, writes the closed (window) and open (period) periods and starts in window mode. False for a period above 11, an
+# always-on watchdog or a wait that ran out
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_watchdog_start_window(uint8 window, uint8 period, uint32 polls) -> bool {
+    $if (window > 11 || period > 11) { $ret false; }
+    $if (!samd51_watchdog_off(polls)) { $ret false; }
+    samd51_write8(SAMD51_WDT + 1, (window <&s 4) | period);
+    samd51_write8(SAMD51_WDT, 0x06);
+    $ret samd51_watchdog_synced(0x06, polls);
+}
+# stops the watchdog, writes the early warning offset (0 to 10 for 8 to 8192 cycles from the start of a period) and enables its interrupt;
+# call a start function after it. In window mode the warning comes as the open period begins, whatever the offset. An offset at or past the
+# period never warns. The handler and the interrupt controller are the program's
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_watchdog_warning(uint8 offset, uint32 polls) -> bool {
+    $if (offset > 10) { $ret false; }
+    $if (!samd51_watchdog_off(polls)) { $ret false; }
+    samd51_write8(SAMD51_WDT + 2, offset);
+    samd51_write8(SAMD51_WDT + 6, 0x01);
+    samd51_write8(SAMD51_WDT + 5, 0x01);
+    $ret true;
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_watchdog_warned() -> bool { $ret (samd51_read8(SAMD51_WDT + 6) & 0x01) != 0; }
+# writing a one clears the flag
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_watchdog_warning_clear() -> void { samd51_write8(SAMD51_WDT + 6, 0x01); }
+
 # ---- port pins -------------------------------------------------------------------------------------------------------------------------
 # port 0 is group A, 1 group B; pin 0 to 31. A port or pin outside these ranges does nothing and reads false.
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))

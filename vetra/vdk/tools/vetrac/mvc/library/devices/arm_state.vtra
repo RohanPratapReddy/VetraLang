@@ -43,6 +43,34 @@ $fn: bcm2835_pin_high(uint32 pin) -> bool { $ret pin <= 53 && (arm_state_read(BC
 @cfg(target_arch = "arm")
 $fn: bcm2835_counter() -> uint32 { $ret arm_state_read(BCM2835_COUNTER_LOW); }
 
+# ---- the watchdog of the SAM9X60: window and early interrupt (data sheet, watchdog chapter) ----
+$const: uint32 SAM9X60_WATCHDOG <- 0xffffff80;
+# sets period (1 to 0xfff counts of the slow clock divided by 128), wait (counts that must pass after a restart before the next one; 0 for no
+# window) and level (counts after which an interrupt alone is raised; 0 for none), then writes the mode register, which reloads the counter:
+# a reset at the end of the period and, with a window, on a restart that comes too early. Both interrupt sources need the program's handler.
+# The mode register is not to be written within three slow clock periods after a restart. False, with nothing written, unless wait and level
+# are below period.
+@cfg(target_arch = "arm")
+$fn: sam9x60_watchdog_start(uint32 period, uint32 wait, uint32 level) -> bool {
+    $if (period == 0 || period > 0xfff || wait >= period || level >= period) { $ret false; }
+    arm_state_write(SAM9X60_WATCHDOG + 0x0c, (wait <&s 16) | period);
+    $if (level != 0) {
+        arm_state_write(SAM9X60_WATCHDOG + 0x10, level);
+        arm_state_write(SAM9X60_WATCHDOG + 0x14, 0x04);
+    } $else {
+        arm_state_write(SAM9X60_WATCHDOG + 0x18, 0x04);
+    }
+    $var: uint32 mode <- 0x10;
+    $if (wait != 0) { mode <- 0x30; }
+    arm_state_write(SAM9X60_WATCHDOG + 0x04, mode);
+    $ret true;
+}
+@cfg(target_arch = "arm")
+$fn: sam9x60_watchdog_feed() -> void { arm_state_write(SAM9X60_WATCHDOG, 0xa5000001); }
+# the interrupt status: period 1, early restart 2, level 4. Reading clears it
+@cfg(target_arch = "arm")
+$fn: sam9x60_watchdog_status() -> uint32 { $ret arm_state_read(SAM9X60_WATCHDOG + 0x1c) & 7; }
+
 # disables the watchdog of a SAM9X60 or SAMA5D27, which runs from reset. The mode register keeps its other bits; the data sheet limits how
 # often it can be written, so do this once, early.
 @cfg(target_arch = "arm")

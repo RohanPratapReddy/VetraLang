@@ -46,6 +46,22 @@ $fn: imxrt1062_watchdog_start(uint32 watchdog, uint32 timeout) -> bool {
     $ret true;
 }
 
+# the early interrupt of one of the two: it comes halves half seconds (0 to 255) before the time-out. The handler and the interrupt
+# controller are the program's. False, with nothing written, for a larger value
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_watchdog_warning(uint32 watchdog, uint32 halves) -> bool {
+    $if (halves > 255) { $ret false; }
+    imxrt1062_write16(watchdog + 6, 0x8000 | halves);
+    $ret true;
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_watchdog_warned(uint32 watchdog) -> bool { $ret (read_volatile((watchdog + 6) as usize as *uint16) & (0x4000 as uint16)) != 0; }
+# writing a one to the status bit clears it
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_watchdog_warning_clear(uint32 watchdog) -> void {
+    imxrt1062_write16(watchdog + 6, (read_volatile((watchdog + 6) as usize as *uint16) as uint32) | 0x4000);
+}
+
 # ---- the RTWDOG ------------------------------------------------------------------------------------------------------------------------
 # control and status bits: update allowed 0x20, enabled 0x80, reconfigured 0x400, unlocked 0x800, prescaler of 256 0x1000, 32 bit keys
 # 0x2000; the clock source is in bits 9 and 8
@@ -106,6 +122,15 @@ $fn: imxrt1062_rtwdog_off(uint32 polls) -> bool {
 $fn: imxrt1062_rtwdog_start(uint32 clock, uint32 timeout, bool slow, uint32 polls) -> bool {
     $if (clock > 3 || timeout > 0xffff) { $ret false; }
     $var: uint32 control <- 0x20a0 | (clock <&s 8);
+    $if (slow) { control <- control | 0x1000; }
+    $ret imxrt1062_rtwdog_configure(control, timeout, polls);
+}
+# the same with the early interrupt (control bit 6): the reset is then held back 128 bus clocks from the fetch of the interrupt's vector.
+# The window mode of the RTWDOG has no function here: the meaning of its window value is in the reference manual, which was not obtained.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_rtwdog_start_warned(uint32 clock, uint32 timeout, bool slow, uint32 polls) -> bool {
+    $if (clock > 3 || timeout > 0xffff) { $ret false; }
+    $var: uint32 control <- 0x20e0 | (clock <&s 8);
     $if (slow) { control <- control | 0x1000; }
     $ret imxrt1062_rtwdog_configure(control, timeout, polls);
 }

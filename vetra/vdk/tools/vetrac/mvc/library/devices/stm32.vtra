@@ -1,7 +1,7 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc device library: independent watchdog, pins and the external oscillator of the STM32 parts the chip descriptions name. Addresses,
-# offsets and bit places from the maker's device headers (CMSIS device headers) and the watchdog key values from the maker's driver headers.
+# mvc device library: watchdogs, pins and the external oscillator of the STM32 parts the chip descriptions name. Addresses, offsets and bit
+# places from the maker's device headers (CMSIS device headers); key values and watchdog sequences from the maker's driver headers and sources.
 # The program picks the constants of its part. Every wait is bounded. Written from those files; never run on a chip.
 
 # independent watchdog: base of the F0, F1, F4, G0 and L4 parts; base of the first one of the H7 parts
@@ -63,6 +63,83 @@ $fn: stm32_watchdog_start(uint32 base, uint32 prescaler, uint32 reload, uint32 p
     stm32_watchdog_feed(base);
     $ret true;
 }
+
+# the same with a window, on the parts whose independent watchdog has a window register (F0, G0, L4, H7; not F1 and F4): a restart while the
+# counter stands above window resets. window 0xfff leaves the whole period open. Writing the window register restarts the count.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_watchdog_start_window(uint32 base, uint32 prescaler, uint32 reload, uint32 window, uint32 polls) -> bool {
+    $if (prescaler > 6 || reload > 0xfff || window > 0xfff) { $ret false; }
+    stm32_write(base, 0xcccc);
+    stm32_write(base, 0x5555);
+    stm32_write(base + 4, prescaler);
+    stm32_write(base + 8, reload);
+    $if (!stm32_wait(base + 12, 7, 0, polls)) { $ret false; }
+    $if (stm32_read(base + 16) != window) { stm32_write(base + 16, window); } $else { stm32_watchdog_feed(base); }
+    $ret true;
+}
+
+# ---- window watchdog --------------------------------------------------------------------------------------------------------------------
+# a downcounter of 7 bits on the peripheral bus clock divided by 4096 and by 2 to the power of prescaler: it resets when it falls below 0x40,
+# and when it is written while it stands above the window value. Only a system reset stops it, and only that disables its early interrupt.
+$const: uint32 STM32_WINDOW_WATCHDOG <- 0x40002c00;
+$const: uint32 STM32H7_WINDOW_WATCHDOG <- 0x50003000;
+# the register and bit that switch its clock on
+$const: uint32 STM32F0_WINDOW_CLOCK <- 0x4002101c;
+$const: uint32 STM32F1_WINDOW_CLOCK <- 0x4002101c;
+$const: uint32 STM32F4_WINDOW_CLOCK <- 0x40023840;
+$const: uint32 STM32G0_WINDOW_CLOCK <- 0x4002103c;
+$const: uint32 STM32L4_WINDOW_CLOCK <- 0x40021058;
+$const: uint32 STM32H7_WINDOW_CLOCK <- 0x580244e4;
+$const: uint32 STM32_WINDOW_CLOCK_BIT <- 11;
+$const: uint32 STM32H7_WINDOW_CLOCK_BIT <- 6;
+
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_window_watchdog_clock(uint32 clock_register, uint32 bit) -> bool {
+    $if (bit > 31) { $ret false; }
+    stm32_write(clock_register, stm32_read(clock_register) | ((1 as uint32) <&s bit));
+    $var: uint32 seen <- stm32_read(clock_register);
+    $ret true;
+}
+# H7 only: lets its time-out reset the whole system rather than the processor alone (bit 0 of the clock block's global control register)
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32h7_window_watchdog_system_reset() -> void { stm32_write(0x580244a0, stm32_read(0x580244a0) | 1); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_window_watchdog_go(uint32 base, uint32 configuration, uint32 window, uint32 counter, bool early) -> bool {
+    $if (window < 0x40 || window > 0x7f || counter < 0x40 || counter > 0x7f) { $ret false; }
+    $var: uint32 value <- configuration | window;
+    $if (early) { value <- value | 0x200; }
+    stm32_write(base + 8, 0);
+    stm32_write(base, 0x80 | counter);
+    stm32_write(base + 4, value);
+    $ret true;
+}
+# F0, F1, F4 and L4: prescaler 0 to 3. early enables the interrupt raised when the counter reaches 0x40; its handler and the interrupt
+# controller are the program's. False, with nothing written, unless window and counter are 0x40 to 0x7f and prescaler is in range
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_window_watchdog_start(uint32 base, uint32 prescaler, uint32 window, uint32 counter, bool early) -> bool {
+    $if (prescaler > 3) { $ret false; }
+    $ret stm32_window_watchdog_go(base, prescaler <&s 7, window, counter, early);
+}
+# G0 and H7, whose prescaler field is wider and elsewhere: prescaler 0 to 7
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_window_watchdog_start_wide(uint32 base, uint32 prescaler, uint32 window, uint32 counter, bool early) -> bool {
+    $if (prescaler > 7) { $ret false; }
+    $ret stm32_window_watchdog_go(base, prescaler <&s 11, window, counter, early);
+}
+# writes the counter again; the program calls it while the counter stands at or below the window value. False, with nothing written, for a
+# value outside 0x40 to 0x7f
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_window_watchdog_feed(uint32 base, uint32 counter) -> bool {
+    $if (counter < 0x40 || counter > 0x7f) { $ret false; }
+    stm32_write(base, counter);
+    $ret true;
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_window_watchdog_counter(uint32 base) -> uint32 { $ret stm32_read(base) & 0x7f; }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_window_watchdog_early(uint32 base) -> bool { $ret (stm32_read(base + 8) & 1) != 0; }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_window_watchdog_early_clear(uint32 base) -> void { stm32_write(base + 8, 0); }
 
 # switches the clock of a port on: clock_register and first are the constants of the part, port counts from 0 for port A
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))

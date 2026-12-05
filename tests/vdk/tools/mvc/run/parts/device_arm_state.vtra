@@ -5,6 +5,9 @@ $import: devices/arm_state;
 
 $fn: main() -> int64 {
     sam_watchdog_disable(SAM9X60_WATCHDOG_MODE, SAM9X60_WATCHDOG_DISABLE);
+    $if (!sam9x60_watchdog_start(0x800, 0x100, 0x600)) { $ret 2; }
+    sam9x60_watchdog_feed();
+    $if (sam9x60_watchdog_status() != 0) { $ret 3; }
     $if (!bcm2835_pin(47, true)) { $ret 1; }
     bcm2835_pin_set(47, bcm2835_pin_high(4));
     $var: uint32 start <- bcm2835_counter();

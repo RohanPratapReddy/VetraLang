@@ -12,5 +12,13 @@ $fn: main() -> int64 {
     $if (!stm32_external_oscillator(STM32F4_CLOCK_CONTROL, 100000)) { $ret 4; }
     $if (!stm32_watchdog_start(STM32_WATCHDOG, 4, 1000, 100000)) { $ret 5; }
     stm32_watchdog_feed(STM32_WATCHDOG);
+    $if (!stm32_watchdog_start_window(STM32_WATCHDOG, 4, 1000, 500, 100000)) { $ret 6; }
+    $if (!stm32_window_watchdog_clock(STM32F4_WINDOW_CLOCK, STM32_WINDOW_CLOCK_BIT)) { $ret 7; }
+    $if (!stm32_window_watchdog_start(STM32_WINDOW_WATCHDOG, 3, 0x60, 0x7f, true)) { $ret 8; }
+    $if (stm32_window_watchdog_early(STM32_WINDOW_WATCHDOG)) { stm32_window_watchdog_early_clear(STM32_WINDOW_WATCHDOG); }
+    $if (stm32_window_watchdog_counter(STM32_WINDOW_WATCHDOG) <= 0x60) { $if (!stm32_window_watchdog_feed(STM32_WINDOW_WATCHDOG, 0x7f)) { $ret 9; } }
+    $if (!stm32_window_watchdog_clock(STM32H7_WINDOW_CLOCK, STM32H7_WINDOW_CLOCK_BIT)) { $ret 10; }
+    stm32h7_window_watchdog_system_reset();
+    $if (!stm32_window_watchdog_start_wide(STM32H7_WINDOW_WATCHDOG, 7, 0x60, 0x7f, false)) { $ret 11; }
     $ret 0;
 }
