@@ -8,10 +8,17 @@ $const: int64 FB_X86 <- 8;
 # the place of the code that turns a failed call into a negative Linux error number (in the table of trap places)
 $const: int64 FB_RET_SLOT <- 48;
 $const: int64 FB_ERRNO_LAST <- 97;
+# the same limit and the target number of NetBSD (machinecode/netbsd.vtra), here because a constant is defined before its use
+$const: int64 NB_ERRNO_LAST <- 98;
+$const: int64 NB_X86 <- 10;
 
 $fn: target_fbsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == FB_X86; }
 # the byte of the ELF header that names the system (EI_OSABI): 9 is FreeBSD, whose kernel knows a static image by it
 $fn: be_osabi(ptr cx) -> int64 { $if (target_fbsd(cx)) { $ret 9; } $ret 0; }
+# a BSD kernel on x86-64: a failed call sets the carry flag and returns a positive error number; "exit" is call number 1
+$fn: target_bsd(ptr cx) -> bool { $ret target_fbsd(cx) || target_nbsd(cx); }
+$fn: bsd_errno_last(ptr cx) -> int64 { $if (target_nbsd(cx)) { $ret NB_ERRNO_LAST; } $ret FB_ERRNO_LAST; }
+$fn: bsd_errno(ptr cx, int64 n) -> int64 { $if (target_nbsd(cx)) { $ret nb_errno(n); } $ret fb_errno(n); }
 
 # the FreeBSD number of the call with the x86-64 Linux number n, -1 for a call that has no translation: structures differ (stat, directory
 # entries, sockets, signal actions and numbers, events), or none is written
@@ -54,7 +61,7 @@ $fn: fb_return_stub(ptr cx) -> void {
     ebytes2(cx, 0x72, 0x01);
     eb(cx, 0xC3);
     # cmp rax, last; ja beyond
-    ebytes3(cx, 0x48, 0x83, 0xF8); eb(cx, FB_ERRNO_LAST);
+    ebytes3(cx, 0x48, 0x83, 0xF8); eb(cx, bsd_errno_last(cx));
     ebytes2(cx, 0x77, 0x0F);
     # lea rcx, [table]; movzx eax, byte [rcx + rax]; neg rax; ret
     ebytes3(cx, 0x48, 0x8D, 0x0D); e32(cx, 16);
@@ -65,7 +72,7 @@ $fn: fb_return_stub(ptr cx) -> void {
     ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 5);
     eb(cx, 0xC3);
     $var: int64 k <- 0;
-    $while (k <= FB_ERRNO_LAST) { eb(cx, fb_errno(k)); k <- k + 1; }
+    $while (k <= bsd_errno_last(cx)) { eb(cx, bsd_errno(cx, k)); k <- k + 1; }
 }
 # the start of a program: rdi holds the address of the argument count, which need not be where rsp points, and rsp is 8 beyond a multiple of 16
 $fn: fb_entry_args(ptr cx) -> void {
@@ -120,11 +127,11 @@ $fn: fb_map_flags(ptr cx) -> int64 {
 # an assembled block that enters the kernel by itself would do it under x86-64 Linux numbers: it is refused. The bytes are searched for
 # "syscall", "sysenter" and "int 0x80" wherever they stand
 $fn: fb_asm_check(ptr cx, ptr b, int64 n, int64 pos) -> void {
-    $if (!target_fbsd(cx)) { $ret; }
+    $if (!target_bsd(cx)) { $ret; }
     $var: int64 i <- 0;
     $while (i + 1 < n) {
         $var: int64 w <- (load_u8(b + i) as int64) <&s 8 | (load_u8(b + i + 1) as int64);
-        $if (w == 0x0F05 || w == 0x0F34 || w == 0xCD80) { diag_emit(cx, E_UNSUPPORTED, pos, "$asm that enters the kernel on x86_64-freebsd (leave the block out of this build and use $sys_call)"); $ret; }
+        $if (w == 0x0F05 || w == 0x0F34 || w == 0xCD80) { diag_emit(cx, E_UNSUPPORTED, pos, "$asm that enters the kernel on a BSD target (leave the block out of this build and use $sys_call)"); $ret; }
         i <- i + 1;
     }
 }

@@ -755,6 +755,7 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
 # the system call with the Linux number nr, its arguments in their registers: as is on Linux, translated for another system
 $fn: x_kernel(ptr cx, int64 nr, int64 pos) -> void {
     $if (target_fbsd(cx)) { fb_call(cx, nr, pos); $ret; }
+    $if (target_nbsd(cx)) { nb_call(cx, nr, pos); $ret; }
     ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, nr);
     ebytes2(cx, 0x0F, 0x05);
 }
@@ -766,10 +767,11 @@ $fn: x86_begin(ptr cx) -> void {
     wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
-    $if (target_fbsd(cx)) { fb_return_stub(cx); }
+    $if (target_bsd(cx)) { fb_return_stub(cx); }
     # _start: argc and argv from the stack, call main, exit with its result
     wr(cx, X_START, x_pos(cx));
     $if (target_fbsd(cx)) { fb_entry_args(cx); }
+    $else $if (target_nbsd(cx)) { nb_entry_args(cx); }
     $else {
         ebytes4(cx, 0x48, 0x8B, 0x3C, 0x24);
         ebytes4(cx, 0x48, 0x8D, 0x74, 0x24); eb(cx, 8);
@@ -790,7 +792,7 @@ $fn: x86_begin(ptr cx) -> void {
 }
 
 $fn: x86_finish(ptr cx) -> void {
-    $if (target_fbsd(cx) && ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols on x86_64-freebsd (no dynamic image for this system is written)"); }
+    $if (target_bsd(cx) && ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols on a BSD target (no dynamic image for these systems is written)"); }
     x86_foreign(cx);
     $var: int64 mi <- rd(cx, B_ENTRY) - 1;
     $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
@@ -932,6 +934,7 @@ $fn: elf_write(ptr cx) -> void {
     put32(c, 176, 0x6474E551); put32(c, 180, 6); put64(c, 184, 0); put64(c, 192, 0); put64(c, 200, 0);
     put64(c, 208, 0); put64(c, 216, 0); put64(c, 224, 16);
     $if (ext_symbols(cx) > 0) { total <- elf_dynamic(cx, c, ro_end, data_off, total); }
+    $if (target_nbsd(cx)) { nb_note(cx, c); }
     $var: int64 fd <- $sys_open(rd(cx, C_OUT_PATH) as ptr, 0x241, 493);
     $if (fd < 0) { out_str(2, "compl: cannot create the output file\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
     $var: int64 done <- 0;

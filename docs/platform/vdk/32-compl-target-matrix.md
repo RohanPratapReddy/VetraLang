@@ -20,7 +20,8 @@ installed.
 | x86-64 Windows | `x86_64-windows` (refused: not built) | not written | not written |
 | x86-64 macOS | `x86_64-macos` (refused) | not written | not written |
 | x86-64 FreeBSD | `x86_64-freebsd` | **bytes** (section 8) | not written |
-| x86-64 NetBSD, OpenBSD | no name yet (refused as unknown) | not written | not written |
+| x86-64 NetBSD | `x86_64-netbsd` | **bytes** (section 9) | not written |
+| x86-64 OpenBSD | no name yet (refused as unknown) | not written | not written |
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
 | ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
 | ARM64 NetBSD, OpenBSD, Android, iOS | no name yet | not written | not written |
@@ -182,8 +183,9 @@ Not examined: as for ARM64 (section 5); unaligned accesses, which a system may e
 
 `machinecode/freebsd.vtra`, over the x86-64 back end. **No program it produced has been executed.** Numbers, flags, errors and the state a
 program starts in were taken from the headers and `exec_machdep.c` of release 14.1 of the FreeBSD source tree. Of the 268 sources of
-`tests/vetrac/compl/lang` without the refusal cases, 259 wrote an image for `--target=x86_64-freebsd`; 9 were refused (layout under kernel
-rules, three uses of a system call without translation, one foreign symbol, one routine refused by the borrow rules). Parts of two images were
+`tests/vetrac/compl/lang` without the refusal cases, 258 write an image for `--target=x86_64-freebsd`; 10 are refused (layout under kernel
+rules, three uses of a system call without translation, one assembled block that enters the kernel, one foreign symbol, one routine refused by
+the borrow rules; the first count, 259, was taken before assembled blocks were checked). Parts of two images were
 read with the host's `llvm-objdump-21` (header, entry, the error stub and its table, translated `mmap` calls).
 
 | Piece | Written |
@@ -195,3 +197,18 @@ read with the host's `llvm-objdump-21` (header, entry, the error stub and its ta
 | `@cfg` | `target_os = "freebsd"`, `target_arch = "x86_64"` |
 | refused by name | every other system call (stat family, directory entries, sockets, signals, events, process and thread creation, waiting), foreign symbols, `$asm` blocks containing a system call instruction |
 | not written | ARM64 FreeBSD, seeds, threads and routines that need thread creation, the dynamic image |
+
+## 9. NetBSD x86-64 as written
+
+`machinecode/netbsd.vtra`, as section 8 with the values of the netbsd-10 branch of the NetBSD source tree. **No program it produced has been
+executed.** 258 of the 268 test sources write an image for `--target=x86_64-netbsd`, with the same ten refusals as FreeBSD; one image was read
+with the host's tools (`readelf` shows the identity note, `llvm-objdump-21` a translated `mmap`).
+
+| Piece | Written |
+| :--- | :--- |
+| image | static ELF with the identity note (version 10.0) |
+| entry | argument count and vector from the record of argument strings whose address is in `rbx` |
+| calls into the system | as FreeBSD, with `pipe2`; `getrandom` and the thread identifier (`_lwp_self`) are calls; the unused word before a file offset, and the offset of `mmap` as a seventh argument on the stack |
+| values | open and map flags translated at run time ("fixed without replacing" is refused), errors returned as negative Linux numbers |
+| `@cfg` | `target_os = "netbsd"` |
+| refused by name, not written | as FreeBSD; ARM64 NetBSD |
