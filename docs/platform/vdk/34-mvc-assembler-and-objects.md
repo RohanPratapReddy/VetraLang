@@ -71,6 +71,7 @@ Every table is copied by hand from the maker's own publication. Texts are kept i
 | Family | Document (retrieved 2026-12-05 from the maker's site) | Tables |
 | :--- | :--- | :--- |
 | 8051 | Atmel (Microchip) "8051 Microcontroller Instruction Set", 0509C-8051-07/06 | instruction definitions, each with its bytes |
+| 8051, second source | Texas Instruments, MSC1210 user's guide, SBAU077 (the core is an 8052), from www.ti.com | appendix on the instructions; special function registers, interrupts, memory organization |
 | PIC10 baseline | PIC10F200/202/204/206 data sheet, DS40001239F | Section 10, Table 10-2 |
 | PIC16 mid range | PIC16F87XA data sheet, DS39582C | Section 15, Table 15-2 |
 | PIC18 | PIC18(L)F2X/4XK22 data sheet, DS40001412G | Section 25, Table 25-2 |
@@ -122,8 +123,8 @@ Until such a comparison has been made, **code of these back ends is not to be pu
 ## 7. What is built (2026-12-05)
 
 The assembler (`output/assemble.vtra`), the object writer (`output/object.vtra`), the relocations of Section 3 in the linker
-(`output/link_own.vtra`) and the 8051 (`output/assemble_8051.vtra`). **No back end of any of these families is built**: `mvc build`
-refuses them. The assembler is reached by two verbs:
+(`output/link_own.vtra`) and the 8051: its table (`output/assemble_8051.vtra`) and its back end (`back/mcs51/`, Section 8). No other family
+of this page has a table or a back end. The assembler is also reached by two verbs:
 
 | Verb | Words |
 | :--- | :--- |
@@ -134,14 +135,40 @@ refuses them. The assembler is reached by two verbs:
 | :--- | :--- |
 | part operators | `lo8(expression)`, `hi8(expression)` around a whole operand of one byte |
 | expressions | decimal and `0x` numbers and names joined by `+` and `-`; at most one name added and one subtracted; the difference of two places of one section is a number; `.` is the place where the line begins |
-| sections | `.text` at the start; `.section name,"awx"[,nobits]`; a section without bytes takes `.zero` and `.p2align` |
+| sections | `.text` at the start and as a directive; `.section name,"awx"[,nobits or %nobits or %progbits]`; without flags, the names `.text`, `.data`, `.bss`, `.rodata` and those below them take the usual ones; the flag `R` is accepted and has no effect; a section without bytes takes `.zero` and `.p2align` |
+| comments | `;` anywhere outside a text, `#` at the start of a line |
 | operands | `a`, `c`, `ab`, `dptr`, `r0` to `r7`, `@r0`, `@r1`, `@dptr`, `@a+dptr`, `@a+pc`, `#expression`, `/bit`; direct bytes and bit addresses are expressions (no names of registers are built in) |
 | jumps | `sjmp` and the conditional jumps name a label; within one section the byte is written, otherwise `MVC_REL8`. `ajmp` and `acall` always leave `MVC_51_ADDR11`. **No jump is lengthened**: the mnemonic written is the instruction assembled, so the passes of Section 2 that lengthen are not needed yet |
-| refused | `MOV direct,direct` (the instruction definition of the revision read prints the destination address before the source; a second source of the maker has to settle the order); everything else the page's refusals name |
+| `MOV direct,direct` | written `mov destination, source`, stored as `0x85`, **source address, destination address**. The two documents read disagree on paper: the Atmel definition prints the destination address first; SBAU077 states that "the operand bytes of the instruction are stored in reverse order" and gives the bytes `85H, 20H, 50H` as the move of location `0x20` to location `0x50`. The worked statement of the second source is followed. An independent assembler or a board would confirm it |
+| refused | what the page's refusals name |
 | linker | only objects with `.note.mvc` of the machine; flat images take the loaded bytes by load address, so data spaces are placed with `(NOLOAD)` or loaded `AT> code` |
 
 Seen (nothing run): every instruction form once, assembled and linked, and the flat bytes compared by hand with the opcode maps. Test,
 written and not yet run: `tests/vdk/tools/mvc/run/own_assembler.vtra`.
 
-What the 8051 still needs before `mvc build --target=8051`: the back end (Section 5), the start up code and chip descriptions, and the
-helper arithmetic of `library/core` for 8 bit registers. PIC, STM8, PIC24 and dsPIC, SuperH and C2000 have no table and no back end.
+PIC, STM8, PIC24 and dsPIC, SuperH and C2000 have no table and no back end.
+
+## 8. The 8051 back end (written 2026-12-05; images linked and bytes read, nothing run)
+
+`mvc build --target=8051` (firmware and kernel profiles) writes this assembly, assembles it with mvc's assembler and links with mvc's
+linker, which is its default. `-S`, `-c`, `--format=binary` and `--chip` work; `--pic`, `--gc-sections`, `--thread-stack-limit` and `-g` are
+refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers and data | pointers, `usize` and `isize` are 16 bit addresses of the external data memory (`MOVX`); data lies there most significant byte first; address 0 is the null pointer |
+| constants | copied with the initialised data from program memory into external memory at the start. `@progmem` data read by `MOVC` (Section 5) is **not built** |
+| internal memory | `0x00` to `0x07` R0 to R7, bank 0; `0x08` to `0x0F` first operand and result; `0x10` to `0x17` second operand; `0x18` to `0x1F` product and remainder; `0x20`, `0x21` stack pointer of the frames; `0x22`, `0x23` scratch; the processor's stack from `0x30` |
+| frames | in external memory, growing down: outgoing arguments, a slot of 8 bytes for each temporary, local variables; arguments are packed by their sizes; a result returns in internal `0x08` to `0x0F` |
+| arithmetic | **routines of the back end** in assembly, weak, written into every unit (`back/mcs51/routines.vtra`), not functions of `library/core` as Section 5 expected; only the overflow test of 64 bit products comes from `library/core/wide.vtra`. Products and quotients take one bit in each of 64 rounds |
+| speed and size | every operation moves through external memory: code is large and slow. Nothing was measured |
+| interrupts | `@interrupt` functions take nothing; they save `ACC`, `B`, `PSW`, `DPTR` and internal `0x00` to `0x1F`, `0x22`, `0x23` (the last 33 bytes below the stack pointer of the frames) and select bank 0 |
+| atomics | `IE` is saved, `EA` cleared, `IE` restored: one processor, no other bus master |
+| volatile | accesses of 8 bits only (`access_too_wide`) |
+| `$asm` | target `"8051"`; `@cfg(target_arch = "8051")`; up to four inputs of 16 bits in R6:R7, R4:R5, R2:R3, R0:R1; the output from R7 or R6:R7; the bank, `SP` and internal `0x20`, `0x21` stay |
+| development checks | every check of the generated code; at every function entry the processor's stack against `__mvc_sp_limit` and the frames' against `__mvc_stack_limit`; reports reach `mvc_trap_report`. Production: a trap masks interrupts and stays |
+| trap in an interrupt, recursion | allowed as elsewhere; the processor's stack holds at most 208 bytes, so depth is small |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.3. Tests, written and not yet run:
+`tests/vdk/tools/mvc/run/own_assembler.vtra`, `tests/vdk/tools/mvc/run/mcs51_images.vtra`. **No simulator, board or independent assembler of
+this family was used**: that the routines compute what they claim is not established (Section 6).

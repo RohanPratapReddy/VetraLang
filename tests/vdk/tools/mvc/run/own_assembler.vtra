@@ -83,7 +83,17 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (link(mvc, script, "forms.o", "outside.o", "forms.bin") != 0) { shown("link"); $ret 1; }
     $var: int64 n <- file_read("forms.bin");
     check(n > 0 && same_bytes(file_bytes(), n, expected()), "flat image:", "assembler_forms");
-    refused(mvc, " mov 0x30, 0x31\n", "MOV direct,direct is not assembled");
+    # MOV direct,direct stores the source address first
+    $var: ptr moved <- " .globl start\nstart: mov 0x50, 0x20\n";
+    check(file_write("moved.asm", moved, text_length(moved)), "not written:", "moved.asm");
+    $if (assemble(mvc, "moved.asm", "moved.o") != 0) { shown("MOV direct,direct"); $ret 1; }
+    $if (link(mvc, script, "moved.o", 0 as ptr, "moved.bin") != 0) { shown("MOV direct,direct"); $ret 1; }
+    n <- file_read("moved.bin");
+    check(n > 0 && same_bytes(file_bytes(), n, "85 20 50"), "bytes:", "MOV direct,direct");
+    # the forms and the section directives the code mvc writes uses
+    $var: ptr directives <- " .text\n .globl start\nstart: ret\n .type start,%function\n .section .rodata\n .byte 1\n .section .bss\n .zero 2\n .section .text.b,\"axR\",%progbits\n ret\n";
+    check(file_write("kinds.asm", directives, text_length(directives)), "not written:", "kinds.asm");
+    check(assemble(mvc, "kinds.asm", "kinds.o") == 0, "refused:", "section directives");
     refused(mvc, " mov a, #256\n", "a value that does not fit");
     refused(mvc, " inc 256\n", "an address of one byte is needed");
     refused(mvc, " frob a\n", "an unknown instruction");

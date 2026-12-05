@@ -76,7 +76,7 @@ $const: int64 TARGET_POWERPC <- 14;
 $const: int64 TARGET_SPARC <- 15;
 # the Motorola 68000 family and ColdFire, big endian, pointers of 32 bits
 $const: int64 TARGET_M68K <- 16;
-# the 8051: set by "mvc assemble" and "mvc link" alone; no back end builds for it yet
+# the 8051: pointers are 16 bit addresses of the external data memory, whose data mvc keeps most significant byte first
 $const: int64 TARGET_8051 <- 17;
 # the core of a 32 bit Arm build, whose code is Thumb: the Cortex-M cores, then the application and real time profiles of ARMv7
 $const: int64 X_CORE <- 856;
@@ -107,7 +107,7 @@ $fn: rdp(ptr p, int64 off) -> ptr { $ret load_i64(p + off) as ptr; }
 $fn: wrp(ptr p, int64 off, ptr v) -> void { store_i64(p + off, v as int64); }
 # the pointer width of the build target in bytes: the size of a pointer, of usize and isize and of a slice's count. It says nothing about
 # the compiler itself, which keeps every value of the target in 64 bits.
-$fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430) { $ret 2; }$if (rd(cx, X_TARGET) >= TARGET_RISCV32 && rd(cx, X_TARGET) != TARGET_LOONGARCH64) { $ret 4; } $ret 8; }
+$fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430 || rd(cx, X_TARGET) == TARGET_8051) { $ret 2; }$if (rd(cx, X_TARGET) >= TARGET_RISCV32 && rd(cx, X_TARGET) != TARGET_LOONGARCH64) { $ret 4; } $ret 8; }
 # whether the target keeps the most significant byte of a number first in memory: such targets are numbered after Hexagon
 $fn: big_endian(ptr cx) -> bool { $ret rd(cx, X_TARGET) > TARGET_HEXAGON; }
 # the largest size a type may have: what the isize of a 16 bit target counts, and a fixed limit elsewhere

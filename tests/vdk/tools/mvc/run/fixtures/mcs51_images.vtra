@@ -1,0 +1,35 @@
+# [$sync]: [$all]
+$lang: 6;
+# a firmware program for the 8051 that reaches every group of instructions of mvc's back end: checked arithmetic of 8 to 64 bits, divisions,
+# shifts, comparisons, calls by name and by address, an interrupt handler, an $asm block and an array
+$var: uint32 shared <- 0;
+$var: Arr[uint8:16] block;
+@interrupt $fn: mvc_irq_1() -> void { shared <- shared + 1; }
+$fn: add(uint32 a, uint32 b) -> uint32 { $ret a + b; }
+$fn: apply($fn(uint32, uint32) -> uint32 f, uint32 x) -> uint32 { $ret f(x, x); }
+$fn: mix(int64 a, int64 b) -> int64 { $ret (a // b) * (a % b) + (a <&s 3) + (b >&s 2); }
+$fn: compare(int16 a, int16 b, uint16 c) -> int64 {
+    $var: int64 n <- 0;
+    $if (a < b) { n <- n + 1; }
+    $if (a >= b || c > 7) { n <- n + 2; }
+    $if (a == b && !(c != 3)) { n <- n + 4; }
+    $ret n;
+}
+$fn: second(uint16 v) -> uint8 {
+    $var: uint8 r <- 0;
+    $unsafe { $asm: ($target <- "8051", $in <- (v), $out <- r) {
+        mov a, r7
+        mov 0x30, r6
+        mov 0x31, 0x30
+        mov r7, a
+    } }
+    $ret r;
+}
+$fn: main() -> void {
+    block <- [7; 16];
+    $var: Arr[uint32:4] local <- [1, 2, 3, 4];
+    $var: usize k <- second(compare(1, 2, 3) as uint16) as usize;
+    shared <- apply(add, local[k] +% (mix(100, -3) & 255) as uint32);
+    block[k] <- 1;
+    $loop { }
+}

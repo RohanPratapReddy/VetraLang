@@ -437,7 +437,7 @@ $fn: assembly_word(ptr cx, ptr at, ptr v) -> void {
     $if (word_bytes(cx) == 2) { lowest <- -32768; highest <- 65535; }
     $if (ty_is_literal(t)) { wide <- rd(v, VL_BIG) != 0 || rd(v, VL_V) < lowest || rd(v, VL_V) > highest; }
     $else { wide <- ty_size(t) > word_bytes(cx) && !ty_is_aggregate(t); }
-    $if (wide && word_bytes(cx) == 2) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output on this 16 bit target is no wider than 16 bits (one register pair on AVR, one register on MSP430)", t, 0 as ptr); }
+    $if (wide && word_bytes(cx) == 2) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output on this 16 bit target is no wider than 16 bits (one register pair on AVR and the 8051, one register on MSP430)", t, 0 as ptr); }
     $if (wide) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output is one register: no wider than 32 bits on this target", t, 0 as ptr); }
 }
 $fn: lower_assembly(ptr cx, ptr n) -> void {
@@ -463,6 +463,7 @@ $fn: lower_assembly(ptr cx, ptr n) -> void {
     }
     $if (rd(cx, X_TARGET) == TARGET_AVR && list_len(inputs) > 4) { fail(cx, at, "bad_assembly", "an $asm block for AVR takes at most four inputs: r19:r18, r21:r20, r23:r22 and r25:r24"); }
     $if (rd(cx, X_TARGET) == TARGET_MSP430 && list_len(inputs) > 4) { fail(cx, at, "bad_assembly", "an $asm block for MSP430 takes at most four inputs: r12 to r15"); }
+    $if (rd(cx, X_TARGET) == TARGET_8051 && list_len(inputs) > 4) { fail(cx, at, "bad_assembly", "an $asm block for the 8051 takes at most four inputs: R6:R7, R4:R5, R2:R3 and R0:R1"); }
     $if (rd(cx, X_TARGET) == TARGET_MIPS && list_len(inputs) > 4) { fail(cx, at, "bad_assembly", "an $asm block for MIPS takes at most four inputs: $a0 to $a3"); }
     wrp(r, AS_INPUTS, inputs);
     wr(r, AS_OUT, 0 - 1);
@@ -473,7 +474,7 @@ $fn: lower_assembly(ptr cx, ptr n) -> void {
         $var: ptr t <- type_of(v);
         $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_assignable", "$out needs a variable"); }
         $if (!ty_is_scalar(t) || ty_is_float(t)) { fail_types(cx, at, "type_mismatch", "an assembly output is an integer, a pointer, a bool or an enum", t, 0 as ptr); }
-        $if (ty_size(t) > word_bytes(cx) && word_bytes(cx) == 2) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output on this 16 bit target is no wider than 16 bits (one register pair on AVR, one register on MSP430)", t, 0 as ptr); }
+        $if (ty_size(t) > word_bytes(cx) && word_bytes(cx) == 2) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output on this 16 bit target is no wider than 16 bits (one register pair on AVR and the 8051, one register on MSP430)", t, 0 as ptr); }
         $if (ty_size(t) > word_bytes(cx)) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output is one register: no wider than 32 bits on this target", t, 0 as ptr); }
         wr(r, AS_OUT, rd(v, VL_V));
         wr(r, AS_OUT_WIDTH, width_of(t));

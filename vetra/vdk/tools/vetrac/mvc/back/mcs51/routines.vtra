@@ -1,0 +1,171 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, 8051: the routines the code of every unit calls, in the assembly language of mvc's own assembler. Instructions are those of the maker's
+# "8051 Microcontroller Instruction Set"; the addresses of the special function registers are those of the SFR tables of Texas Instruments'
+# MSC1210 user's guide (SBAU077), whose core is an 8052: SP 0x81, DPL 0x82, DPH 0x83, IE 0xA8, PSW 0xD0, ACC 0xE0, B 0xF0. As bits: EA 0xAF,
+# OV 0xD2, bit 7 of the accumulator 0xE7.
+#
+# Internal memory, register bank 0 only:
+#   0x00 to 0x07   R0 to R7, scratch of the routines
+#   0x08 to 0x0F   A, the first operand and the result, the most significant byte first
+#   0x10 to 0x17   B, the second operand
+#   0x18 to 0x1F   W, the product and the remainder
+#   0x20, 0x21     the stack pointer of the frames in external memory, high byte first
+#   0x22, 0x23     saved by interrupt handlers, free for them
+#   0x30 and up    the stack of the processor (SP starts at 0x2F)
+# All frames lie in external memory, below the address in 0x20 and 0x21. Nothing here switches register banks.
+
+$const: int64 X5_A <- 8;
+$const: int64 X5_B <- 16;
+$const: int64 X5_W <- 24;
+# the bytes an interrupt handler keeps below the stack pointer of the frames: 0x01 to 0x1F, 0x22 and 0x23
+$const: int64 X5_SAVED_BYTES <- 33;
+
+$fn: x5_routine(ptr cx, ptr name) -> void {
+    out_named(cx, "    .section .text.", name, ",\"ax\",%progbits");
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+}
+$fn: x5_routine_end(ptr cx, ptr name) -> void { out_text(cx, "    .size "); out_text(cx, name); out_named(cx, ", .-", name, ""); }
+$fn: x5_define(ptr cx, ptr name, ptr body) -> void {
+    x5_routine(cx, name);
+    out_line(cx, body);
+    x5_routine_end(cx, name);
+}
+# ---- frames ----------------------------------------------------------------------------------------------------------------------------
+# DPTR <- DPTR plus the stack pointer of the frames (A and the carry are changed). Moving between external and internal memory, R0 and R2
+# count; R2 is not zero
+$fn: x5_frame_routines(ptr cx) -> void {
+    x5_define(cx, "mvc_51_at", "    mov a,0x82\n    add a,0x21\n    mov 0x82,a\n    mov a,0x83\n    addc a,0x20\n    mov 0x83,a\n    ret");
+    x5_define(cx, "mvc_51_read", "    lcall mvc_51_at\n    ljmp mvc_51_load");
+    x5_define(cx, "mvc_51_load", ".L51load:\n    movx a,@dptr\n    mov @r0,a\n    inc dptr\n    inc r0\n    djnz r2,.L51load\n    ret");
+    x5_define(cx, "mvc_51_write", "    lcall mvc_51_at\n    ljmp mvc_51_store");
+    x5_define(cx, "mvc_51_store", ".L51store:\n    mov a,@r0\n    movx @dptr,a\n    inc dptr\n    inc r0\n    djnz r2,.L51store\n    ret");
+    x5_define(cx, "mvc_51_get_a", "    mov r0,#0x08\n    mov r2,#8\n    ljmp mvc_51_read");
+    x5_define(cx, "mvc_51_get_b", "    mov r0,#0x10\n    mov r2,#8\n    ljmp mvc_51_read");
+    x5_define(cx, "mvc_51_put_a", "    mov r0,#0x08\n    mov r2,#8\n    ljmp mvc_51_write");
+    # the slot at the frame offset in DPTR <- the byte in A, or R6:R7, behind zero bytes
+    x5_define(cx, "mvc_51_put_byte", "    mov r7,a\n    mov r6,#0\n    ljmp mvc_51_put_word");
+    x5_define(cx, "mvc_51_put_word", "    lcall mvc_51_at\n    mov r2,#6\n    clr a\n.L51pw:\n    movx @dptr,a\n    inc dptr\n    djnz r2,.L51pw\n    mov a,r6\n    movx @dptr,a\n    inc dptr\n    mov a,r7\n    movx @dptr,a\n    ret");
+    # R6:R7 <- the address of the place at the frame offset in DPTR
+    x5_define(cx, "mvc_51_address", "    lcall mvc_51_at\n    mov r6,0x83\n    mov r7,0x82\n    ret");
+    # DPTR <- the two bytes at the frame offset in DPTR; only A and the stack of the processor are used
+    x5_define(cx, "mvc_51_pointer", "    lcall mvc_51_at\n    movx a,@dptr\n    push 0xe0\n    inc dptr\n    movx a,@dptr\n    mov 0x82,a\n    pop 0x83\n    ret");
+    # A (the accumulator) <- the "or" of the 8 bytes of the slot at the frame offset in DPTR
+    x5_define(cx, "mvc_51_test", "    lcall mvc_51_at\n    mov r2,#8\n    mov r7,#0\n.L51test:\n    movx a,@dptr\n    orl a,r7\n    mov r7,a\n    inc dptr\n    djnz r2,.L51test\n    mov a,r7\n    ret");
+    # the 8 bytes that follow the call in program memory go to A; the program goes on behind them
+    x5_define(cx, "mvc_51_literal", "    pop 0x83\n    pop 0x82\n    mov r0,#0x08\n    mov r2,#8\n.L51lit:\n    clr a\n    movc a,@a+dptr\n    mov @r0,a\n    inc dptr\n    inc r0\n    djnz r2,.L51lit\n    clr a\n    jmp @a+dptr");
+    # a call through the address in DPTR: the return address of the caller stays below it
+    x5_define(cx, "mvc_51_icall", "    push 0x82\n    push 0x83\n    ret");
+    # R4:R5 source, R6:R7 destination, R2:R3 the count of the two djnz, all in external memory
+    x5_define(cx, "mvc_51_copy", ".L51copy:\n    mov 0x83,r4\n    mov 0x82,r5\n    movx a,@dptr\n    inc dptr\n    mov r4,0x83\n    mov r5,0x82\n    mov 0x83,r6\n    mov 0x82,r7\n    movx @dptr,a\n    inc dptr\n    mov r6,0x83\n    mov r7,0x82\n    djnz r3,.L51copy\n    djnz r2,.L51copy\n    ret");
+    x5_define(cx, "mvc_51_clear", "    clr a\n.L51clear:\n    movx @dptr,a\n    inc dptr\n    djnz r3,.L51clear\n    djnz r2,.L51clear\n    ret");
+}
+# the stack pointer of the frames is two bytes: it is moved with interrupts masked, so that a handler never sees it half moved
+$fn: x5_stack_routines(ptr cx) -> void {
+    x5_define(cx, "mvc_51_enter", "    mov r7,0xa8\n    clr 0xaf\n    clr c\n    mov a,0x21\n    subb a,0x82\n    mov 0x21,a\n    mov a,0x20\n    subb a,0x83\n    mov 0x20,a\n    mov 0xa8,r7\n    ret");
+    x5_define(cx, "mvc_51_leave", "    mov r7,0xa8\n    clr 0xaf\n    mov a,0x21\n    add a,0x82\n    mov 0x21,a\n    mov a,0x20\n    addc a,0x83\n    mov 0x20,a\n    mov 0xa8,r7\n    ret");
+    # development: the carry is set, and nothing moved, when the stack of the processor is beyond __mvc_sp_limit or the new frame would
+    # reach below __mvc_stack_limit
+    $if (bare_on(cx)) {
+        x5_define(cx, "mvc_51_enter_tested", "    clr c\n    mov a,#__mvc_sp_limit\n    subb a,0x81\n    jc .L51full\n    mov r7,0xa8\n    clr 0xaf\n    clr c\n    mov a,0x21\n    subb a,0x82\n    mov r5,a\n    mov a,0x20\n    subb a,0x83\n    mov r4,a\n    jc .L51low\n    mov a,r5\n    subb a,#lo8(__mvc_stack_limit)\n    mov a,r4\n    subb a,#hi8(__mvc_stack_limit)\n    jc .L51low\n    mov 0x21,r5\n    mov 0x20,r4\n    mov 0xa8,r7\n    clr c\n    ret\n.L51low:\n    mov 0xa8,r7\n    setb c\n.L51full:\n    ret");
+    }
+    # an interrupt handler has pushed ACC, B, PSW, DPL, DPH and R0; these keep the rest below the stack pointer of the frames. Interrupts
+    # were enabled, or the handler would not run
+    x5_define(cx, "mvc_51_interrupt_save", "    clr 0xaf\n    mov a,0x21\n    clr c\n    subb a,#33\n    mov 0x21,a\n    mov 0x82,a\n    mov a,0x20\n    subb a,#0\n    mov 0x20,a\n    mov 0x83,a\n    setb 0xaf\n    mov r0,#1\n.L51keep:\n    mov a,@r0\n    movx @dptr,a\n    inc dptr\n    inc r0\n    cjne r0,#0x20,.L51keep\n    mov a,0x22\n    movx @dptr,a\n    inc dptr\n    mov a,0x23\n    movx @dptr,a\n    ret");
+    x5_define(cx, "mvc_51_interrupt_restore", "    mov a,0x21\n    mov 0x82,a\n    mov a,0x20\n    mov 0x83,a\n    mov r0,#1\n.L51back:\n    movx a,@dptr\n    mov @r0,a\n    inc dptr\n    inc r0\n    cjne r0,#0x20,.L51back\n    movx a,@dptr\n    mov 0x22,a\n    inc dptr\n    movx a,@dptr\n    mov 0x23,a\n    clr 0xaf\n    mov a,0x21\n    add a,#33\n    mov 0x21,a\n    mov a,0x20\n    addc a,#0\n    mov 0x20,a\n    setb 0xaf\n    ret");
+}
+# ---- arithmetic on 8 bytes ---------------------------------------------------------------------------------------------------------------
+# A <- A op B from the least significant byte up; after "add" and "subtract" the carry and the overflow flag are those of the whole value
+$fn: x5_chain_routine(ptr cx, ptr name, ptr first, ptr op, ptr label) -> void {
+    x5_routine(cx, name);
+    out_line(cx, "    mov r0,#0x0f\n    mov r1,#0x17\n    mov r2,#8");
+    out_line(cx, first);
+    out_named(cx, "", label, ":");
+    out_line(cx, "    mov a,@r0");
+    out_named(cx, "    ", op, " a,@r1");
+    out_line(cx, "    mov @r0,a\n    dec r0\n    dec r1");
+    out_named(cx, "    djnz r2,", label, "\n    ret");
+    x5_routine_end(cx, name);
+}
+$fn: x5_arithmetic_routines(ptr cx) -> void {
+    x5_chain_routine(cx, "mvc_51_add", "    clr c", "addc", ".L51add");
+    x5_chain_routine(cx, "mvc_51_subtract", "    clr c", "subb", ".L51sub");
+    x5_chain_routine(cx, "mvc_51_and", "    clr c", "anl", ".L51and");
+    x5_chain_routine(cx, "mvc_51_or", "    clr c", "orl", ".L51or");
+    x5_chain_routine(cx, "mvc_51_xor", "    clr c", "xrl", ".L51xor");
+    x5_define(cx, "mvc_51_invert", "    mov r0,#0x08\n    mov r2,#8\n.L51inv:\n    mov a,@r0\n    cpl a\n    mov @r0,a\n    inc r0\n    djnz r2,.L51inv\n    ret");
+    # the 8 bytes whose lowest lies at R0 are negated; the overflow flag is that of 0 minus the value
+    x5_define(cx, "mvc_51_negate", "    mov r2,#8\n    clr c\n.L51neg:\n    clr a\n    subb a,@r0\n    mov @r0,a\n    dec r0\n    djnz r2,.L51neg\n    ret");
+    # the accumulator <- the "or" of the 8 bytes from R0 up
+    x5_define(cx, "mvc_51_any_a", "    mov r0,#0x08\n    ljmp mvc_51_any");
+    x5_define(cx, "mvc_51_any_b", "    mov r0,#0x10\n    ljmp mvc_51_any");
+    x5_define(cx, "mvc_51_any_w", "    mov r0,#0x18\n    ljmp mvc_51_any");
+    x5_define(cx, "mvc_51_any", "    mov r2,#8\n    clr a\n.L51any:\n    orl a,@r0\n    inc r0\n    djnz r2,.L51any\n    ret");
+    # after mvc_51_subtract: the carry <- the signed "less than", the sign of the difference turned by an overflow
+    x5_define(cx, "mvc_51_sign_less", "    mov a,0x08\n    jnb 0xd2,.L51less\n    cpl a\n.L51less:\n    mov c,0xe7\n    ret");
+    # R2 bytes above the value (1 to 7): the accumulator <- 0xFF when the value below them is negative, else 0
+    x5_define(cx, "mvc_51_sign_fill", "    mov a,#0x08\n    add a,r2\n    mov r0,a\n    mov a,@r0\n    rlc a\n    subb a,0xe0\n    ret");
+    x5_define(cx, "mvc_51_extend_signed", "    lcall mvc_51_sign_fill\n    ljmp mvc_51_fill");
+    x5_define(cx, "mvc_51_extend_unsigned", "    clr a\n    ljmp mvc_51_fill");
+    x5_define(cx, "mvc_51_fill", "    mov r0,#0x08\n.L51fill:\n    mov @r0,a\n    inc r0\n    djnz r2,.L51fill\n    ret");
+    # the carry is set when the R2 upper bytes of A are not the extension of the value below them
+    x5_define(cx, "mvc_51_fits_signed", "    lcall mvc_51_sign_fill\n    ljmp mvc_51_fits");
+    x5_define(cx, "mvc_51_fits_unsigned", "    clr a\n    ljmp mvc_51_fits");
+    x5_define(cx, "mvc_51_fits", "    mov r7,a\n    mov r0,#0x08\n.L51fits:\n    mov a,@r0\n    xrl a,r7\n    jnz .L51over\n    inc r0\n    djnz r2,.L51fits\n    clr c\n    ret\n.L51over:\n    setb c\n    ret");
+}
+$fn: x5_shift_routines(ptr cx) -> void {
+    # one bit: left, right with zero, right with the sign
+    x5_define(cx, "mvc_51_left_one", "    mov r0,#0x0f\n    mov r2,#8\n    clr c\n.L51l1:\n    mov a,@r0\n    rlc a\n    mov @r0,a\n    dec r0\n    djnz r2,.L51l1\n    ret");
+    x5_define(cx, "mvc_51_right_one", "    clr c\n    ljmp mvc_51_rotate_right");
+    x5_define(cx, "mvc_51_arithmetic_one", "    mov a,0x08\n    mov c,0xe7\n    ljmp mvc_51_rotate_right");
+    x5_define(cx, "mvc_51_rotate_right", "    mov r0,#0x08\n    mov r2,#8\n.L51r1:\n    mov a,@r0\n    rrc a\n    mov @r0,a\n    inc r0\n    djnz r2,.L51r1\n    ret");
+    # A shifted R6 times
+    x5_define(cx, "mvc_51_shift_left", "    mov a,r6\n    jz .L51sld\n.L51sl:\n    lcall mvc_51_left_one\n    djnz r6,.L51sl\n.L51sld:\n    ret");
+    x5_define(cx, "mvc_51_shift_right", "    mov a,r6\n    jz .L51srd\n.L51sr:\n    lcall mvc_51_right_one\n    djnz r6,.L51sr\n.L51srd:\n    ret");
+    x5_define(cx, "mvc_51_shift_arithmetic", "    mov a,r6\n    jz .L51sad\n.L51sa:\n    lcall mvc_51_arithmetic_one\n    djnz r6,.L51sa\n.L51sad:\n    ret");
+    # R2 bits: the carry is set when the count in B is not below them; R6 <- its lowest byte
+    x5_define(cx, "mvc_51_count", "    mov r6,0x17\n    mov r0,#0x10\n    mov r7,#7\n    clr a\n.L51cnt:\n    orl a,@r0\n    inc r0\n    djnz r7,.L51cnt\n    jnz .L51big\n    mov a,r6\n    clr c\n    subb a,r2\n    cpl c\n    ret\n.L51big:\n    setb c\n    ret");
+}
+# products and quotients, one bit in each of 64 rounds
+$fn: x5_product_routines(ptr cx) -> void {
+    # A <- the low 64 bits of A times B; W and B are changed
+    x5_define(cx, "mvc_51_multiply", "    mov r0,#0x18\n    mov r2,#8\n    clr a\n.L51m0:\n    mov @r0,a\n    inc r0\n    djnz r2,.L51m0\n    mov r7,#64\n.L51m1:\n    mov a,0x17\n    jnb 0xe0,.L51m3\n    mov r0,#0x1f\n    mov r1,#0x0f\n    mov r2,#8\n    clr c\n.L51m2:\n    mov a,@r0\n    addc a,@r1\n    mov @r0,a\n    dec r0\n    dec r1\n    djnz r2,.L51m2\n.L51m3:\n    lcall mvc_51_left_one\n    mov r0,#0x10\n    mov r2,#8\n    clr c\n.L51m4:\n    mov a,@r0\n    rrc a\n    mov @r0,a\n    inc r0\n    djnz r2,.L51m4\n    djnz r7,.L51m1\n    ljmp mvc_51_from_w");
+    x5_define(cx, "mvc_51_from_w", "    mov r0,#0x08\n    mov r1,#0x18\n    mov r2,#8\n.L51fw:\n    mov a,@r1\n    mov @r0,a\n    inc r0\n    inc r1\n    djnz r2,.L51fw\n    ret");
+    x5_define(cx, "mvc_51_to_w", "    mov r0,#0x08\n    mov r1,#0x18\n    mov r2,#8\n.L51tw:\n    mov a,@r0\n    mov @r1,a\n    inc r0\n    inc r1\n    djnz r2,.L51tw\n    ret");
+    x5_define(cx, "mvc_51_to_b", "    mov r0,#0x08\n    mov r1,#0x10\n    mov r2,#8\n.L51tb:\n    mov a,@r0\n    mov @r1,a\n    inc r0\n    inc r1\n    djnz r2,.L51tb\n    ret");
+    # unsigned: A <- A divided by B, W <- the remainder. A divisor of zero that no check stopped gives all ones and the dividend
+    x5_define(cx, "mvc_51_divide", "    mov r0,#0x18\n    mov r2,#8\n    clr a\n.L51d0:\n    mov @r0,a\n    inc r0\n    djnz r2,.L51d0\n    mov r7,#64\n.L51d1:\n    lcall mvc_51_left_one\n    mov r0,#0x1f\n    mov r2,#8\n.L51d2:\n    mov a,@r0\n    rlc a\n    mov @r0,a\n    dec r0\n    djnz r2,.L51d2\n    jc .L51d4\n    mov r0,#0x1f\n    mov r1,#0x17\n    mov r2,#8\n    clr c\n.L51d3:\n    mov a,@r0\n    subb a,@r1\n    dec r0\n    dec r1\n    djnz r2,.L51d3\n    jc .L51d6\n.L51d4:\n    mov r0,#0x1f\n    mov r1,#0x17\n    mov r2,#8\n    clr c\n.L51d5:\n    mov a,@r0\n    subb a,@r1\n    mov @r0,a\n    dec r0\n    dec r1\n    djnz r2,.L51d5\n    orl 0x0f,#1\n.L51d6:\n    djnz r7,.L51d1\n    ret");
+    # signed, cut toward zero: A <- the quotient, W <- the remainder with the sign of the dividend. R4 keeps the sign byte of the
+    # dividend and R5 the exclusive "or" of both sign bytes, zero for a divisor of zero
+    x5_define(cx, "mvc_51_divide_signed", "    mov a,0x08\n    mov r4,a\n    xrl a,0x10\n    mov r5,a\n    lcall mvc_51_any_b\n    jnz .L51s0\n    mov r4,#0\n    mov r5,#0\n    ljmp mvc_51_divide\n.L51s0:\n    mov a,0x08\n    jnb 0xe7,.L51s1\n    mov r0,#0x0f\n    lcall mvc_51_negate\n.L51s1:\n    mov a,0x10\n    jnb 0xe7,.L51s2\n    mov r0,#0x17\n    lcall mvc_51_negate\n.L51s2:\n    lcall mvc_51_divide\n    mov a,r4\n    jnb 0xe7,.L51s3\n    mov r0,#0x1f\n    lcall mvc_51_negate\n.L51s3:\n    mov a,r5\n    jnb 0xe7,.L51s4\n    mov r0,#0x0f\n    lcall mvc_51_negate\n.L51s4:\n    ret");
+    # floored: where the signs differ and a remainder is left, the quotient goes down by one and the remainder takes the divisor
+    x5_define(cx, "mvc_51_divide_floor", "    lcall mvc_51_divide_signed\n    mov a,r5\n    jnb 0xe7,.L51f4\n    lcall mvc_51_any_w\n    jz .L51f4\n    mov a,r5\n    xrl a,r4\n    jnb 0xe7,.L51f1\n    mov r0,#0x17\n    lcall mvc_51_negate\n.L51f1:\n    mov r0,#0x0f\n    mov r2,#8\n    setb c\n.L51f2:\n    mov a,@r0\n    subb a,#0\n    mov @r0,a\n    dec r0\n    djnz r2,.L51f2\n    mov r0,#0x1f\n    mov r1,#0x17\n    mov r2,#8\n    clr c\n.L51f3:\n    mov a,@r0\n    addc a,@r1\n    mov @r0,a\n    dec r0\n    dec r1\n    djnz r2,.L51f3\n.L51f4:\n    ret");
+    # the carry is set when A is the smallest signed value of 64 bits and B is -1
+    x5_define(cx, "mvc_51_smallest", "    mov r0,#0x10\n    mov r2,#8\n.L51n0:\n    mov a,@r0\n    cpl a\n    jnz .L51n2\n    inc r0\n    djnz r2,.L51n0\n    mov a,0x08\n    xrl a,#0x80\n    jnz .L51n2\n    mov r0,#0x09\n    mov r2,#7\n    clr a\n.L51n1:\n    orl a,@r0\n    inc r0\n    djnz r2,.L51n1\n    jnz .L51n2\n    setb c\n    ret\n.L51n2:\n    clr c\n    ret");
+}
+# the R2 bytes at the end of A and of B: the accumulator is zero when they are equal
+$fn: x5_atomic_routines(ptr cx) -> void {
+    x5_define(cx, "mvc_51_same", ".L51same:\n    mov a,@r0\n    xrl a,@r1\n    jnz .L51differ\n    inc r0\n    inc r1\n    djnz r2,.L51same\n.L51differ:\n    ret");
+}
+# the weak routines of a development build. The bytes of a report follow the call in program memory: kind (4), file (2), line (4), as
+# mvc_trap_report(uint32 kind, *char8 file, uint32 line) takes them. mvc_51_report_stack first sets both stacks back to their tops
+$fn: x5_report_routines(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    x5_define(cx, "mvc_51_report_stack", "    clr 0xaf\n    pop 0x83\n    pop 0x82\n    mov 0x81,#0x2f\n    mov 0x20,#hi8(__mvc_stack_top)\n    mov 0x21,#lo8(__mvc_stack_top)\n    ljmp mvc_51_report_bytes");
+    x5_define(cx, "mvc_51_report", "    clr 0xaf\n    pop 0x83\n    pop 0x82\n    ljmp mvc_51_report_bytes");
+    x5_define(cx, "mvc_51_report_bytes", "    mov a,0x21\n    clr c\n    subb a,#10\n    mov 0x21,a\n    mov a,0x20\n    subb a,#0\n    mov 0x20,a\n    mov r0,#0x08\n    mov r2,#10\n.L51rb:\n    clr a\n    movc a,@a+dptr\n    mov @r0,a\n    inc dptr\n    inc r0\n    djnz r2,.L51rb\n    mov dptr,#0\n    mov r0,#0x08\n    mov r2,#10\n    lcall mvc_51_write\n    ljmp mvc_bare_report");
+    x5_define(cx, "mvc_bare_report", "    mov dptr,#mvc_bare_reporting\n    movx a,@dptr\n    jnz .L51once\n    inc a\n    movx @dptr,a\n    lcall mvc_trap_report\n.L51once:\n    clr 0xaf\n.L51stay:\n    sjmp .L51stay");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) { x5_define(cx, "mvc_trap_report", "    ret"); }
+    bare_flag(cx);
+}
+$fn: x5_runtime(ptr cx) -> void {
+    x5_frame_routines(cx);
+    x5_stack_routines(cx);
+    x5_arithmetic_routines(cx);
+    x5_shift_routines(cx);
+    x5_product_routines(cx);
+    x5_atomic_routines(cx);
+    x5_report_routines(cx);
+}

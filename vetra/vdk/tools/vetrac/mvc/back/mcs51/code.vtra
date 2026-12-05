@@ -1,0 +1,495 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, 8051: instruction selection (docs/platform/vdk/34-mvc-assembler-and-objects.md). Pointers are addresses of the external data memory,
+# 16 bits, and data lies there with the most significant byte first. Every temporary has a slot of 8 bytes in the frame and holds its value
+# extended to 64 bits. A frame lies in external memory above the stack pointer of the frames (XSP, internal 0x20 and 0x21): outgoing
+# arguments at XSP, then the slots, then the local variables; the arguments a function received lie above its frame, packed by their sizes.
+# A result comes back in the internal bytes 0x08 to 0x0F. The routines called here are those of routines.vtra.
+
+# the function being written: the fields every back end keeps, then the bytes of the frame and the bytes for outgoing arguments
+$const: int64 RF_X5_TOTAL <- 56;
+$const: int64 RF_X5_OUTGOING <- 64;
+$const: int64 X5_FRAME_BYTES <- 72;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: x5_with(ptr cx, ptr before, int64 n) -> void { out_with(cx, before, n, ""); }
+$fn: x5_call(ptr cx, ptr routine) -> void { out_named(cx, "    lcall ", routine, ""); }
+$fn: x5_offset(ptr cx, int64 offset) -> void { x5_with(cx, "    mov dptr,#", offset & 65535); }
+$fn: x5_set(ptr cx, int64 r, int64 v) -> void {
+    out_text(cx, "    mov r");
+    out_number(cx, r);
+    out_with(cx, ",#", v & 255, "");
+}
+$fn: x5_ok(ptr cx, int64 label) -> void { out_with(cx, ".Lok", label, ":"); }
+$fn: x5_to(ptr cx, ptr jump, int64 label) -> void {
+    out_text(cx, "    ");
+    out_text(cx, jump);
+    out_with(cx, " .Lok", label, "");
+}
+$fn: x5_place(ptr rf, int64 t) -> int64 { $ret rd(rf, RF_X5_OUTGOING) + 8 * t; }
+$fn: x5_local(ptr rf, int64 a) -> int64 { $ret rd(rf, RF_X5_TOTAL) - a; }
+# n bytes at a frame offset into the internal bytes from "to", or back
+$fn: x5_read(ptr cx, int64 offset, int64 to, int64 n) -> void {
+    x5_offset(cx, offset);
+    x5_set(cx, 0, to);
+    x5_set(cx, 2, n);
+    x5_call(cx, "mvc_51_read");
+}
+$fn: x5_write(ptr cx, int64 offset, int64 from, int64 n) -> void {
+    x5_offset(cx, offset);
+    x5_set(cx, 0, from);
+    x5_set(cx, 2, n);
+    x5_call(cx, "mvc_51_write");
+}
+$fn: x5_get_a(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_get_a"); }
+$fn: x5_get_b(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_get_b"); }
+$fn: x5_put_a(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_put_a"); }
+# the slot <- the accumulator, or R6:R7, as an unsigned value
+$fn: x5_put_byte(ptr cx, ptr rf, int64 d) -> void { x5_offset(cx, x5_place(rf, d)); x5_call(cx, "mvc_51_put_byte"); }
+$fn: x5_put_word(ptr cx, ptr rf, int64 d) -> void { x5_offset(cx, x5_place(rf, d)); x5_call(cx, "mvc_51_put_word"); }
+# DPTR <- the address the temporary holds
+$fn: x5_pointer(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_pointer"); }
+# the accumulator <- zero exactly when the temporary is zero
+$fn: x5_test(ptr cx, ptr rf, int64 t) -> void { x5_offset(cx, x5_place(rf, t)); x5_call(cx, "mvc_51_test"); }
+# cuts A to the width and extends it again as the signedness says, then stores it
+$fn: x5_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n < 8) {
+        x5_set(cx, 2, 8 - n);
+        $if (signed_width(w)) { x5_call(cx, "mvc_51_extend_signed"); } $else { x5_call(cx, "mvc_51_extend_unsigned"); }
+    }
+    x5_put_a(cx, rf, d);
+}
+# A <- a number: the eight bytes follow the call
+$fn: x5_literal(ptr cx, int64 v) -> void {
+    x5_call(cx, "mvc_51_literal");
+    out_text(cx, "    .byte ");
+    $var: int64 k <- 7;
+    $while (k >= 0) {
+        out_number(cx, (v >&s (8 * k)) & 255);
+        $if (k != 0) { out_byte(cx, 44); }
+        k <- k - 1;
+    }
+    out_byte(cx, 10);
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a jump to the stub of the line; otherwise interrupts are masked and the processor stays at one
+# place, as the 8051 has no instruction that faults
+$fn: x5_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { x5_with(cx, "    ljmp .Lbs", bare_site(cx, kind)); $ret; }
+    $var: int64 label <- local_label(cx);
+    out_line(cx, "    clr 0xaf");
+    x5_ok(cx, label);
+    x5_to(cx, "sjmp", label);
+}
+# continues when the jump is taken, else traps. "jump" is the instruction with everything before its label
+$fn: x5_check(ptr cx, ptr jump, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    x5_to(cx, jump, label);
+    x5_trap(cx, kind);
+    x5_ok(cx, label);
+}
+# continues when A is the extension of its own part of the width, else traps
+$fn: x5_check_fits(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n >= 8) { $ret; }
+    x5_set(cx, 2, 8 - n);
+    $if (signed_width(w)) { x5_call(cx, "mvc_51_fits_signed"); } $else { x5_call(cx, "mvc_51_fits_unsigned"); }
+    x5_check(cx, "jnc", TRAP_OVERFLOW);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# A shifted by the count in B, one bit in each round
+$fn: x5_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic <- op == B_SHR && signed_width(w);
+    $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
+        x5_set(cx, 2, bits);
+        x5_call(cx, "mvc_51_count");
+        $if ((w & W_CHECK_SHIFT) != 0) { x5_check(cx, "jnc", TRAP_SHIFT); }
+        $else {
+            $var: int64 fine <- local_label(cx);
+            x5_to(cx, "jnc", fine);
+            # every sign bit, or nothing, is left once the count reaches the width
+            $if (arithmetic) { x5_set(cx, 6, bits - 1); }
+            $else {
+                x5_set(cx, 2, 8);
+                x5_call(cx, "mvc_51_extend_unsigned");
+                x5_set(cx, 6, 0);
+            }
+            x5_ok(cx, fine);
+        }
+    } $else {
+        out_line(cx, "    mov a,0x17");
+        x5_with(cx, "    anl a,#", bits - 1);
+        out_line(cx, "    mov r6,a");
+    }
+    $if (op == B_SHL) { x5_call(cx, "mvc_51_shift_left"); }
+    $else $if (arithmetic) { x5_call(cx, "mvc_51_shift_arithmetic"); }
+    $else { x5_call(cx, "mvc_51_shift_right"); }
+}
+# quotients and remainders
+$fn: x5_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        x5_test(cx, rf, b);
+        x5_check(cx, "jnz", TRAP_DIVIDE);
+    }
+    x5_get_a(cx, rf, a);
+    x5_get_b(cx, rf, b);
+    # the smallest value of 64 bits divided by -1 does not fit
+    $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+        x5_call(cx, "mvc_51_smallest");
+        x5_check(cx, "jnc", TRAP_OVERFLOW);
+    }
+    $if (!s) { x5_call(cx, "mvc_51_divide"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { x5_call(cx, "mvc_51_divide_floor"); }
+    $else { x5_call(cx, "mvc_51_divide_signed"); }
+    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { x5_call(cx, "mvc_51_from_w"); }
+    # the 64 bit answer of a narrower division must be the extension of its own low part
+    $if ((w & W_CHECK_OVERFLOW) != 0) { x5_check_fits(cx, w); }
+    x5_store_result(cx, rf, w, d);
+}
+# two values as the arguments of a function of the core library
+$fn: x5_call_pair(ptr cx, ptr rf, ptr helper, int64 a, int64 b) -> void {
+    x5_get_a(cx, rf, a);
+    x5_write(cx, 0, X5_A, 8);
+    x5_get_a(cx, rf, b);
+    x5_write(cx, 8, X5_A, 8);
+    x5_call(cx, helper);
+}
+$fn: x5_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $if (is_division(op)) { x5_divide(cx, rf, d, a, b, op, w); $ret; }
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        x5_call_pair(cx, rf, test, a, b);
+        x5_call(cx, "mvc_51_any_a");
+        x5_check(cx, "jz", TRAP_OVERFLOW);
+    }
+    x5_get_a(cx, rf, a);
+    x5_get_b(cx, rf, b);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD) { x5_call(cx, "mvc_51_add"); arithmetic <- true; }
+    $else $if (op == B_SUB) { x5_call(cx, "mvc_51_subtract"); arithmetic <- true; }
+    $else $if (op == B_MUL) { x5_call(cx, "mvc_51_multiply"); }
+    $else $if (op == B_AND) { x5_call(cx, "mvc_51_and"); }
+    $else $if (op == B_OR) { x5_call(cx, "mvc_51_or"); }
+    $else $if (op == B_XOR) { x5_call(cx, "mvc_51_xor"); }
+    $else { x5_shift(cx, op, w); }
+    # a sum or difference of 64 bits that does not fit sets the overflow flag when signed; unsigned, it leaves the carry set
+    $if (arithmetic && check && size_of_width(w) == 8) {
+        $if (signed_width(w)) { x5_check(cx, "jnb 0xd2,", TRAP_OVERFLOW); }
+        $else { x5_check(cx, "jnc", TRAP_OVERFLOW); }
+    }
+    # narrower sums, differences and products are exact in 64 bits
+    $if (check && (arithmetic || op == B_MUL)) { x5_check_fits(cx, w); }
+    x5_store_result(cx, rf, w, d);
+}
+$fn: x5_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    # "greater" and "less or equal" are the others with the operands exchanged
+    $if (c == C_GT || c == C_LE) { x5_get_a(cx, rf, b); x5_get_b(cx, rf, a); }
+    $else { x5_get_a(cx, rf, a); x5_get_b(cx, rf, b); }
+    $if (c == C_EQ || c == C_NE) {
+        x5_call(cx, "mvc_51_xor");
+        x5_call(cx, "mvc_51_any_a");
+        $var: int64 label <- local_label(cx);
+        x5_to(cx, "jz", label);
+        out_line(cx, "    mov a,#1");
+        x5_ok(cx, label);
+        $if (c == C_EQ) { out_line(cx, "    xrl a,#1"); }
+    } $else {
+        x5_call(cx, "mvc_51_subtract");
+        $if (signed_width(w)) { x5_call(cx, "mvc_51_sign_less"); }
+        # the carry says "less"
+        $if (c == C_GE || c == C_LE) { out_line(cx, "    cpl c"); }
+        out_line(cx, "    clr a");
+        out_line(cx, "    rlc a");
+    }
+    x5_put_byte(cx, rf, d);
+}
+$fn: x5_not(ptr cx, ptr rf, int64 d, int64 a) -> void {
+    x5_test(cx, rf, a);
+    $var: int64 label <- local_label(cx);
+    x5_to(cx, "jz", label);
+    out_line(cx, "    mov a,#1");
+    x5_ok(cx, label);
+    out_line(cx, "    xrl a,#1");
+    x5_put_byte(cx, rf, d);
+}
+$fn: x5_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    x5_get_a(cx, rf, a);
+    x5_set(cx, 0, X5_A + 7);
+    x5_call(cx, "mvc_51_negate");
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        $if (size_of_width(w) == 8) { x5_check(cx, "jnb 0xd2,", TRAP_OVERFLOW); }
+        $else { x5_check_fits(cx, w); }
+    }
+    x5_store_result(cx, rf, w, d);
+}
+$fn: x5_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
+    $if (v >= 0 && v < 256) {
+        x5_with(cx, "    mov a,#", v);
+        x5_put_byte(cx, rf, d);
+    } $else $if (v >= 0 && v < 65536) {
+        x5_set(cx, 6, v >&s 8);
+        x5_set(cx, 7, v);
+        x5_put_word(cx, rf, d);
+    } $else {
+        x5_literal(cx, v);
+        x5_put_a(cx, rf, d);
+    }
+}
+# continues when the first value is below the second as unsigned numbers, else traps
+$fn: x5_check_below(ptr cx, int64 kind) -> void {
+    x5_call(cx, "mvc_51_subtract");
+    x5_check(cx, "jc", kind);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# the low n bytes of A lie from here
+$fn: x5_low(int64 area, int64 n) -> int64 { $ret area + 8 - n; }
+$fn: x5_move(ptr cx, ptr routine, int64 area, int64 n) -> void {
+    x5_set(cx, 0, x5_low(area, n));
+    x5_set(cx, 2, n);
+    x5_call(cx, routine);
+}
+$fn: x5_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    x5_pointer(cx, rf, a);
+    x5_move(cx, "mvc_51_load", X5_A, size_of_width(w));
+    x5_store_result(cx, rf, w, d);
+}
+$fn: x5_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    x5_get_a(cx, rf, b);
+    x5_pointer(cx, rf, a);
+    x5_move(cx, "mvc_51_store", X5_A, size_of_width(w));
+}
+$fn: x5_keep_pointer(ptr cx) -> void { out_line(cx, "    mov r4,0x83"); out_line(cx, "    mov r5,0x82"); }
+$fn: x5_back_pointer(ptr cx) -> void { out_line(cx, "    mov 0x83,r4"); out_line(cx, "    mov 0x82,r5"); }
+# copies or clears count bytes of external memory; the two counters are those of two nested "djnz"
+$fn: x5_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    $if (count > 65535) { die("error[unsupported_target]: 8051: an object of more than 65535 bytes"); }
+    $if (copy) {
+        x5_pointer(cx, rf, b);
+        x5_keep_pointer(cx);
+    }
+    x5_pointer(cx, rf, a);
+    $if (copy) { out_line(cx, "    mov r6,0x83"); out_line(cx, "    mov r7,0x82"); }
+    x5_set(cx, 3, count);
+    x5_set(cx, 2, (count + 255) >&s 8);
+    $if (copy) { x5_call(cx, "mvc_51_copy"); } $else { x5_call(cx, "mvc_51_clear"); }
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+# the bytes below the frame that the calls of a function need for their arguments
+$fn: x5_outgoing(ptr cx, ptr f) -> int64 {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 most <- 0;
+    $var: int64 now <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_ARGUMENT) { now <- now + size_of_width(rd(i, IR_W)); }
+        $if (rd(i, IR_OP) == IR_CALL) {
+            $if (now > most) { most <- now; }
+            now <- 0;
+        }
+        $if (rd(i, IR_OP) == IR_BINARY && narrow_check_helper(rd(i, IR_C), rd(i, IR_W)) as int64 != 0 && most < 16) { most <- 16; }
+        off <- off + IR_BYTES;
+    }
+    $ret most;
+}
+# collected arguments are pairs (temporary, width word)
+$fn: x5_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: int64 at <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) {
+        $var: int64 n <- size_of_width(list_get(args, i + 1));
+        x5_read(cx, x5_place(rf, list_get(args, i)) + 8 - n, x5_low(X5_A, n), n);
+        x5_write(cx, at, x5_low(X5_A, n), n);
+        at <- at + n;
+        i <- i + 2;
+    }
+    $if (name as int64 != 0) { x5_call(cx, name); }
+    $else {
+        x5_pointer(cx, rf, target);
+        x5_call(cx, "mvc_51_icall");
+    }
+    list_cut(args, 0);
+    $if (d >= 0) { x5_store_result(cx, rf, w, d); }
+}
+# stores parameter number k into its local variable
+$fn: x5_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: ptr widths <- parameter_widths(cx, rdp(rf, RF_FN));
+    $var: int64 at <- rd(rf, RF_X5_TOTAL);
+    $var: int64 j <- 0;
+    $while (j < k) { at <- at + size_of_width(list_get(widths, j)); j <- j + 1; }
+    $var: int64 n <- size_of_width(w);
+    x5_read(cx, at, x5_low(X5_A, n), n);
+    x5_write(cx, x5_local(rf, offset), x5_low(X5_A, n), n);
+}
+$fn: x5_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# up to four inputs of 16 bits arrive in R6:R7, R4:R5, R2:R3 and R0:R1, the high byte in the first; the output is taken from R7, or R6:R7
+$fn: x5_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $if (list_len(inputs) > 4) { die("error[bad_assembly]: an $asm block for the 8051 takes at most four inputs"); }
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) {
+        x5_offset(cx, x5_place(rf, list_get(inputs, i)) + 6);
+        x5_call(cx, "mvc_51_at");
+        out_line(cx, "    movx a,@dptr");
+        out_with(cx, "    mov r", 6 - 2 * i, ",a");
+        out_line(cx, "    inc dptr");
+        out_line(cx, "    movx a,@dptr");
+        out_with(cx, "    mov r", 7 - 2 * i, ",a");
+        i <- i + 1;
+    }
+    x5_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
+        out_line(cx, "    mov 0x16,r6");
+        out_line(cx, "    mov 0x17,r7");
+        x5_pointer(cx, rf, rd(record, AS_OUT));
+        x5_move(cx, "mvc_51_store", X5_B, n);
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# one processor and no instruction that exchanges: an access is made atomic against interrupts by clearing EA, and IE is put back
+$fn: x5_hold(ptr cx) -> void { out_line(cx, "    push 0xa8"); out_line(cx, "    clr 0xaf"); }
+$fn: x5_release(ptr cx) -> void { out_line(cx, "    pop 0xa8"); }
+$fn: x5_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    x5_pointer(cx, rf, a);
+    x5_hold(cx);
+    x5_move(cx, "mvc_51_load", X5_A, size_of_width(w));
+    x5_release(cx);
+    x5_store_result(cx, rf, w, d);
+}
+$fn: x5_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    x5_get_a(cx, rf, b);
+    x5_pointer(cx, rf, a);
+    x5_hold(cx);
+    x5_move(cx, "mvc_51_store", X5_A, size_of_width(w));
+    x5_release(cx);
+}
+# d <- the old value at a; c is stored when the old value equals b
+$fn: x5_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    x5_get_b(cx, rf, b);
+    x5_read(cx, x5_place(rf, c), X5_W, 8);
+    x5_pointer(cx, rf, a);
+    x5_keep_pointer(cx);
+    $var: int64 end <- local_label(cx);
+    x5_hold(cx);
+    x5_move(cx, "mvc_51_load", X5_A, n);
+    x5_set(cx, 1, x5_low(X5_B, n));
+    x5_move(cx, "mvc_51_same", X5_A, n);
+    x5_to(cx, "jnz", end);
+    x5_back_pointer(cx);
+    x5_move(cx, "mvc_51_store", X5_W, n);
+    x5_ok(cx, end);
+    x5_release(cx);
+    x5_store_result(cx, rf, w, d);
+}
+# d <- the old value at a; the sum with b is stored
+$fn: x5_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    x5_get_b(cx, rf, b);
+    x5_pointer(cx, rf, a);
+    x5_keep_pointer(cx);
+    x5_hold(cx);
+    x5_move(cx, "mvc_51_load", X5_A, n);
+    x5_call(cx, "mvc_51_to_w");
+    x5_call(cx, "mvc_51_add");
+    x5_back_pointer(cx);
+    x5_move(cx, "mvc_51_store", X5_A, n);
+    x5_release(cx);
+    x5_call(cx, "mvc_51_from_w");
+    x5_store_result(cx, rf, w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+# conditional jumps are short: they go over a long one
+$fn: x5_jump(ptr cx, ptr rf, ptr kind, int64 label) -> void {
+    out_text(cx, "    ljmp ");
+    rv_local_label(cx, rf, kind, label);
+    out_byte(cx, 10);
+}
+$fn: x5_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) { x5_constant(cx, rf, d, a); }
+    $else $if (op == IR_LOCAL) {
+        x5_offset(cx, x5_local(rf, a));
+        x5_call(cx, "mvc_51_address");
+        x5_put_word(cx, rf, d);
+    } $else $if (op == IR_SYMBOL) {
+        out_named(cx, "    mov r6,#hi8(", a as ptr, ")");
+        out_named(cx, "    mov r7,#lo8(", a as ptr, ")");
+        x5_put_word(cx, rf, d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    mov r6,#hi8(.Lstr", a, ")");
+        out_with(cx, "    mov r7,#lo8(.Lstr", a, ")");
+        x5_put_word(cx, rf, d);
+    } $else $if (op == IR_LOAD) { x5_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { x5_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { x5_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { x5_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { x5_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { x5_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) { x5_not(cx, rf, d, a); }
+    $else $if (op == IR_INVERT) {
+        x5_get_a(cx, rf, a);
+        x5_call(cx, "mvc_51_invert");
+        x5_store_result(cx, rf, w, d);
+    } $else $if (op == IR_NEGATE) { x5_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        x5_get_a(cx, rf, a);
+        x5_store_result(cx, rf, w, d);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { x5_jump(cx, rf, "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        x5_test(cx, rf, a);
+        $var: int64 over <- local_label(cx);
+        $if (op == IR_JUMP_ZERO) { x5_to(cx, "jnz", over); } $else { x5_to(cx, "jz", over); }
+        x5_jump(cx, rf, "b", c);
+        x5_ok(cx, over);
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { x5_invoke(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { x5_get_a(cx, rf, a); }
+        x5_jump(cx, rf, "r", 0);
+    } $else $if (op == IR_PARAMETER) { x5_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { x5_atomic_load(cx, rf, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { x5_atomic_store(cx, rf, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { x5_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { x5_fetch_add(cx, rf, d, a, b, w); }
+    # one processor, and mvc keeps the order of its accesses
+    $else $if (op == IR_FENCE) { }
+    $else $if (op == IR_BOUNDS) {
+        x5_literal(cx, c);
+        x5_call(cx, "mvc_51_to_b");
+        x5_get_a(cx, rf, a);
+        x5_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        x5_get_a(cx, rf, a);
+        x5_get_b(cx, rf, b);
+        x5_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { x5_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { x5_trap(cx, c); }
+    $else { die("mvc: an instruction the 8051 back end does not have"); }
+}

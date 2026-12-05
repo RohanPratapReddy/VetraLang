@@ -58,6 +58,7 @@ Lines `key: value`; `#` starts a comment. `base: NAME`, first, takes another des
 | `bootflash.origin`, `bootflash.size`, `config.origin`, `config.size` | PIC32MX: the boot memory of the reset code; the configuration words of the section `.devcfg` |
 | `stack.exception`, `arm.vectors`, `arm.boot_size` | ARM state: bytes of each exception mode stack; `origin`, `copy` (to address 0) or `vbar`; `yes` puts the image size into the sixth vector |
 | `windows`, `sparc.index` | SPARC: register windows; whether `%asr17` gives the processor number |
+| `iram.size`, `sp.margin` | 8051, `startup: 8051` (Section 4.3) |
 | `image.esp` | the chip number of the image header of `--format=esp`, or `short` (ESP8266) |
 | `image.esp.mode`, `image.esp.speed`, `image.esp.size`, `image.esp.digest` | flash settings of that header and the appended digest (below the tables of Section 4.1); `--chip-set` changes them for a board |
 | `flash.code.origin`, `flash.code.size`, `flash.data.origin`, `flash.data.size` | the Espressif descriptions that run from flash: the windows code and constants in flash are reached through (Section 4.2); `esp8266-flash` names the code window alone |
@@ -207,6 +208,27 @@ read by words alone; there is no application description, and the loader switche
 Unconfirmed: that the maker's loaders accept the images, that a linker keeps the order of the input sections as the scripts expect (none for Xtensa
 is on the development host, and no RISC-V image of these forms was linked), and everything the program does after the jump.
 
+### 4.3 The 8051 (written 2026-12-05; images linked by mvc's linker and some bytes read, nothing run)
+
+Back end and conventions: [34](34-mvc-assembler-and-objects.md), Section 8. `startup: 8051`.
+
+| Chip | Memories | From |
+| :--- | :--- | :--- |
+| `msc1210y5` | 32 KiB program memory at 0; on chip SRAM `0x0002` to `0x03FF` of the data memory; 256 bytes internal; 13 vectors | Texas Instruments SBAU077, default hardware configuration |
+| `mcs51` | 128 bytes internal, 5 vectors; `code.size`, `data.origin` (at least 1) and `data.size` by `--chip-set` | the generic part: the Atmel instruction set document and the vector places of SBAU077 |
+| `mcs52` | as `mcs51`, 256 bytes internal, 6 vectors | the same |
+
+| Key | Meaning |
+| :--- | :--- |
+| `iram.size` | 128 or 256 |
+| `sp.margin` | bytes of internal memory left above the highest stack pointer a function may be entered with |
+| `vectors` | interrupt vectors, 8 bytes apart from address 3; handlers are `@interrupt` functions `mvc_irq_0` and on |
+
+The script places the vectors at 0, then code; constants and initialised data are loaded behind the code and copied into external memory by
+the start up code, which also clears `.bss`, sets both stack pointers, leaves interrupts off and calls `main`. An interrupt without a handler
+masks interrupts and stays (development: reported as kind 8). **No watchdog, clock, memory control register or hardware configuration is
+touched.**
+
 ## 5. Firmware development checks added for chips (written, untested)
 
 On by default in the development build; `--build=production` leaves them out.
@@ -253,7 +275,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | :--- | :--- |
 | PIC10, PIC12, PIC16, PIC18; PIC24 and dsPIC | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions |
 | PIC32MZ (microMIPS capable), PIC32MM and other little endian MIPS32 release 2 parts | PIC32MX parts are described (Section 4.1); the others need descriptions, PIC32MZ a start up for its caches and translation, PIC32MM microMIPS code; other MIPS parts need their own forms |
-| 8051 and its derivatives | a back end for an accumulator machine with several memory spaces, which the language does not name today |
+| 8051 derivatives | the back end and three descriptions are written (Section 4.3); further parts need descriptions, and banked or extended memories their own forms |
 | MSP430X large model | not built; five MSP430 parts are described for the small model (Section 4.1) |
 | STM8 | a back end; no assembler for it is on the host |
 | other parts with ARM instruction set cores (ARM7TDMI as the LPC2000 and SAM7 parts, XScale, BCM2836 and later in 32 bit mode, Cortex-R) | a description; for BCM2836 and later the mode the maker's firmware starts them in, and their further cores, were not established; Cortex-R has no description. StrongARM and other ARMv4 parts without Thumb are not selected by any target |
@@ -399,7 +421,7 @@ wrote this list retrieved no documents for these families, so nothing is said ab
 | PowerPC, 32 bit | `clang` | no: back end written 2026-12-05 | the base System V PowerPC Processor Supplement from a source of its owners or makers (none was found); a linker; the parts and boards that matter |
 | SPARC Version 8 | `clang` | no: back end written 2026-12-05 | a linker; the parts and boards that matter |
 | m68k, ColdFire | `clang` (`m68k`), unreliable | no: back end written 2026-12-05 on the owner's decision to follow `clang` (Section 15) | a linker; to follow a standard instead, the System V ABI Motorola 68000 Processor Family Supplement or a ColdFire ABI |
-| 8051 and derivatives | none | yes | an assembler and linker (for example the SDCC tools), installed by the owner, or an order that `mvc` write its own assembler and object format; a decision how the language names the code, internal and external memory spaces |
+| 8051 and derivatives | none | no: assembler, linker and back end of `mvc`'s own written 2026-12-05 ([34](34-mvc-assembler-and-objects.md)) | to check them: an independent assembler or simulator, or a board |
 | PIC10, PIC12, PIC16, PIC18 | none | yes | the maker's assembler (its licence is the owner's to accept) or another one, or the same order for an own assembler; a decision on the banked memory and the hardware call stack |
 | PIC24, dsPIC | none | yes | an assembler and linker; the maker's programmer reference and device files |
 | STM8 | none | yes | an assembler and linker, or the same order; the programming manual and reference manuals |

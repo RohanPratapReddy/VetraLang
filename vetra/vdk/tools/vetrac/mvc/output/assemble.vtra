@@ -317,7 +317,23 @@ $fn: as_ascii(ptr cx, ptr a, ptr text) -> void {
         i <- i + 1;
     }
 }
+$fn: as_named_like(ptr name, ptr base) -> bool {
+    $var: int64 n <- str_len(base);
+    $ret starts_with(name, base) && (byte_at(name, n) == 0 || byte_at(name, n) == 46);
+}
+# the flags of a section named without any: those of the four usual names and of the sections below them
+$fn: as_usual_flags(ptr name) -> int64 {
+    $if (as_named_like(name, ".text")) { $ret ELF_ALLOC | ELF_EXECUTE; }
+    $if (as_named_like(name, ".data") || as_named_like(name, ".bss")) { $ret ELF_ALLOC | ELF_WRITE; }
+    $if (as_named_like(name, ".rodata")) { $ret ELF_ALLOC; }
+    $ret 0;
+}
 $fn: as_directive(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    $if (str_eq(word, ".text")) {
+        as_count(cx, a, ops, 0, 0, word);
+        as_section(cx, a, ".text", ELF_ALLOC | ELF_EXECUTE, false, false);
+        $ret;
+    }
     $if (str_eq(word, ".section")) {
         as_count(cx, a, ops, 1, 3, word);
         $var: ptr name <- as_name_operand(cx, a, as_operand(ops, 0));
@@ -333,13 +349,18 @@ $fn: as_directive(ptr cx, ptr a, ptr word, ptr ops) -> void {
                 $if (c == 97) { flags <- flags | ELF_ALLOC; }
                 $else $if (c == 119) { flags <- flags | ELF_WRITE; }
                 $else $if (c == 120) { flags <- flags | ELF_EXECUTE; }
-                $else { as_fail(cx, a, "an unknown section flag", f); }
+                # "R", keep the section: mvc's linker keeps every section, so nothing needs to be recorded
+                $else $if (c != 82) { as_fail(cx, a, "an unknown section flag", f); }
                 i <- i + 1;
             }
+        } $else {
+            flags <- as_usual_flags(name);
+            nobits <- as_named_like(name, ".bss");
         }
         $if (list_len(ops) > 2) {
-            $if (!str_eq(as_operand(ops, 2), "nobits")) { as_fail(cx, a, "an unknown section kind", as_operand(ops, 2)); }
-            nobits <- true;
+            $var: ptr kind <- as_operand(ops, 2);
+            $if (str_eq(kind, "nobits") || str_eq(kind, "%nobits")) { nobits <- true; }
+            $else $if (!str_eq(kind, "%progbits")) { as_fail(cx, a, "an unknown section kind", kind); }
         }
         as_section(cx, a, name, flags, nobits, list_len(ops) > 1);
         $ret;
@@ -353,8 +374,8 @@ $fn: as_directive(ptr cx, ptr a, ptr word, ptr ops) -> void {
     $if (str_eq(word, ".type")) {
         as_count(cx, a, ops, 2, 2, word);
         $var: ptr y <- as_symbol(cx, a, as_name_operand(cx, a, as_operand(ops, 0)));
-        $if (str_eq(as_operand(ops, 1), "@function")) { wr(y, SY_TYPE, 2); }
-        $else $if (str_eq(as_operand(ops, 1), "@object")) { wr(y, SY_TYPE, 1); }
+        $if (str_eq(as_operand(ops, 1), "@function") || str_eq(as_operand(ops, 1), "%function")) { wr(y, SY_TYPE, 2); }
+        $else $if (str_eq(as_operand(ops, 1), "@object") || str_eq(as_operand(ops, 1), "%object")) { wr(y, SY_TYPE, 1); }
         $else { as_fail(cx, a, "an unknown symbol type", as_operand(ops, 1)); }
         $ret;
     }
@@ -392,6 +413,7 @@ $fn: as_directive(ptr cx, ptr a, ptr word, ptr ops) -> void {
         as_ascii(cx, a, as_operand(ops, 0));
         $ret;
     }
+    # lists of values
     $var: int64 each <- 0;
     $if (str_eq(word, ".byte")) { each <- 1; }
     $else $if (str_eq(word, ".2byte")) { each <- 2; }
@@ -415,6 +437,8 @@ $fn: as_line(ptr cx, ptr a, ptr s, int64 n) -> void {
         i <- i + 1;
     }
     $var: ptr line <- as_trimmed(cx, s, n);
+    # so does "#" at the start of a line
+    $if (byte_at(line, 0) == 35) { $ret; }
     $while (as_name_start(byte_at(line, 0))) {
         $var: int64 k <- 0;
         $while (as_name_byte(byte_at(line, k))) { k <- k + 1; }

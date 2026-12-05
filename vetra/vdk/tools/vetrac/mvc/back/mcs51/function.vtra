@@ -1,0 +1,132 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, 8051: functions, interrupt handlers, the assembly text and the stubs of a development build. The text is for mvc's own assembler.
+# The start up code and the linker script come from a chip description (chip/script_8051, chip/startup_8051) or from the program, which
+# must then set the two stack pointers (SP to 0x2F, internal 0x20 and 0x21 to the top of the stack of the frames), select register bank 0,
+# copy constant and initialised data into external memory, clear .bss, and define __mvc_stack_limit, __mvc_stack_top and __mvc_sp_limit.
+
+$const: int64 X5_LARGEST_FRAME <- 32000;
+
+$fn: x5_prologue(ptr cx, ptr rf) -> void {
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        out_line(cx, "    push 0xe0");
+        out_line(cx, "    push 0xf0");
+        out_line(cx, "    push 0xd0");
+        out_line(cx, "    push 0x82");
+        out_line(cx, "    push 0x83");
+        out_line(cx, "    push 0x00");
+        out_line(cx, "    mov 0xd0,#0");
+        x5_call(cx, "mvc_51_interrupt_save");
+    }
+    $var: int64 total <- rd(rf, RF_X5_TOTAL);
+    $if (!bare_on(cx)) {
+        $if (total != 0) { x5_offset(cx, total); x5_call(cx, "mvc_51_enter"); }
+        $ret;
+    }
+    # tested at every entry, a frame of no bytes too: the stack of the processor grows with every call
+    $var: int64 site <- bare_site(cx, BARE_STACK);
+    x5_offset(cx, total);
+    x5_call(cx, "mvc_51_enter_tested");
+    $var: int64 label <- local_label(cx);
+    x5_to(cx, "jnc", label);
+    x5_with(cx, "    ljmp .Lbs", site);
+    x5_ok(cx, label);
+}
+$fn: x5_epilogue(ptr cx, ptr rf) -> void {
+    $var: int64 total <- rd(rf, RF_X5_TOTAL);
+    $if (total != 0) { x5_offset(cx, total); x5_call(cx, "mvc_51_leave"); }
+    $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    ret"); $ret; }
+    x5_call(cx, "mvc_51_interrupt_restore");
+    out_line(cx, "    pop 0x00");
+    out_line(cx, "    pop 0x83");
+    out_line(cx, "    pop 0x82");
+    out_line(cx, "    pop 0xd0");
+    out_line(cx, "    pop 0xf0");
+    out_line(cx, "    pop 0xe0");
+    out_line(cx, "    reti");
+}
+# after the return: the stubs of the function, a call with the report in the ten bytes behind it
+$fn: x5_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        # the frame did not fit: report from the tops of both stacks
+        $if (rd(s, BS_KIND) == BARE_STACK) { x5_call(cx, "mvc_51_report_stack"); }
+        $else { x5_call(cx, "mvc_51_report"); }
+        x5_with(cx, "    .byte 0,0,0,", rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    .byte 0,0"); }
+        $else { out_with(cx, "    .2byte .Lbf", rd(s, BS_FILE), ""); }
+        $var: int64 line <- rd(s, BS_LINE);
+        out_text(cx, "    .byte ");
+        out_number(cx, (line >&s 24) & 255);
+        out_byte(cx, 44);
+        out_number(cx, (line >&s 16) & 255);
+        out_byte(cx, 44);
+        out_number(cx, (line >&s 8) & 255);
+        out_with(cx, ",", line & 255, "");
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: x5_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { x5_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, X5_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+        wr(rf, RF_X5_OUTGOING, x5_outgoing(cx, f));
+        wr(rf, RF_X5_TOTAL, rd(rf, RF_X5_OUTGOING) + 8 * rd(f, IF_TEMPS) + rd(rf, RF_LOCALS));
+        $if (rd(rf, RF_X5_TOTAL) > X5_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "8051: the frame of this function is larger than 32000 bytes"); }
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        $if ((bits & ATTR_INTERRUPT) != 0) {
+            $if (list_len(parameter_widths(cx, f)) != 0) { fail(cx, rdp(f, IF_AT), "bad_interrupt", "8051: an interrupt handler takes nothing"); }
+            wr(rf, RF_INTERRUPT, 1);
+        }
+        bare_location(cx, rdp(f, IF_AT));
+        x5_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            x5_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        x5_epilogue(cx, rf);
+        x5_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: x5_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { x5_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    x5_runtime(cx);
+    out_data(cx, ".2byte");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+}

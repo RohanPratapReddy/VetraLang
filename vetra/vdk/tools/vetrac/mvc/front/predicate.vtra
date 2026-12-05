@@ -2,7 +2,7 @@
 $lang: 6;
 # mvc: conditional compilation, the @cfg attribute of the conventions. It stands before a declaration (also inside an $extern block), an
 # $import or a $module, before the other attributes; a false predicate removes the item, whose tokens must read but are not parsed further.
-#   @cfg(target_arch = "x86_64" | "aarch64" | "riscv64" | "riscv32" | "arm" | "wasm32" | "xtensa" | "avr" | "x86" | "msp430" | "mips" | "loongarch64" | "hexagon" | "powerpc" | "sparc" | "m68k")      the build target
+#   @cfg(target_arch = "x86_64" | "aarch64" | "riscv64" | "riscv32" | "arm" | "wasm32" | "xtensa" | "avr" | "x86" | "msp430" | "mips" | "loongarch64" | "hexagon" | "powerpc" | "sparc" | "m68k" | "8051")      the build target
 #   @cfg(target_os = "linux" | "freebsd" | "netbsd" | "openbsd" | "macos" | "windows" | "none")   the system of --os in the user
 #   profile, none otherwise
 #   @cfg(target_feature = "thumb-mode")    whether 32 bit ARM code is Thumb code and not ARM instruction set code
@@ -31,8 +31,9 @@ $fn: cfg_value(ptr cx, ptr at, ptr key, ptr value) -> bool {
         $if (str_eq(value, "powerpc")) { $ret t == TARGET_POWERPC; }
         $if (str_eq(value, "sparc")) { $ret t == TARGET_SPARC; }
         $if (str_eq(value, "m68k")) { $ret t == TARGET_M68K; }
+        $if (str_eq(value, "8051")) { $ret t == TARGET_8051; }
         $if (str_eq(value, "nvptx64")) { $ret false; }
-        cfg_fail(cx, at, "target_arch is \"x86_64\", \"aarch64\", \"riscv64\", \"riscv32\", \"arm\", \"wasm32\", \"xtensa\", \"avr\", \"x86\", \"msp430\", \"mips\", \"loongarch64\", \"hexagon\", \"powerpc\", \"sparc\" or \"m68k\" (\"nvptx64\" is never true)");
+        cfg_fail(cx, at, "target_arch is \"x86_64\", \"aarch64\", \"riscv64\", \"riscv32\", \"arm\", \"wasm32\", \"xtensa\", \"avr\", \"x86\", \"msp430\", \"mips\", \"loongarch64\", \"hexagon\", \"powerpc\", \"sparc\", \"m68k\" or \"8051\" (\"nvptx64\" is never true)");
     }
     $if (str_eq(key, "target_os")) {
         $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER;

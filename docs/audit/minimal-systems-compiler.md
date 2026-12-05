@@ -1209,3 +1209,25 @@ For the owner (the ABI documents of x86, MIPS, PowerPC, SPARC and Hexagon asked 
 | relocation definitions for MSP430: the host's `clang` objects are numbered as the GNU and LLVM tools number them, not as the maker's EABI (SLAA534); allow the published sources of LLD or GNU, or give a document | page 35, Section 7; with AVR, Xtensa and m68k |
 | `MOV direct,direct` of the 8051: the revision read prints destination before source; a second maker source is needed to settle the byte order | page 34, Section 7 |
 | manuals for RX, TriCore and ARC | page 34, Section 4 |
+
+## Pass of 2026-12-05: the 8051 back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; firmware probes were built to images by `mvc`'s own assembler and linker; vectors, start up
+code and a few routines were read as bytes against the opcode maps. Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc build --target=8051`: back end, arithmetic routines, development checks, interrupts, atomics, `$asm` | page 34, Section 8 |
+| start up code, linker script, descriptions `msc1210y5`, `mcs51`, `mcs52` | page 29, Section 4.3 |
+| `MOV direct,direct` assembled, source address first, following Texas Instruments SBAU077 against the printed order of the Atmel revision | page 34, Section 7 |
+| MIPS: the global offset table LLD makes for every MIPS image is kept unloaded by the chip script (the one difference the comparison run reported) | page 35, Section 7 |
+| tests written, not run: `mvc/run/mcs51_images.vtra`, `mvc/run/own_assembler.vtra` | |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking the 8051 code against anything independent | no assembler, simulator or board of the family was used |
+| 8051: `@progmem` constants read by `MOVC`, banked or extended memories, `--gc-sections`, `-g` | not built |
+| PIC, STM8, PIC24 and dsPIC, SuperH, C2000: tables, relocations, back ends | nothing written |
+| wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |

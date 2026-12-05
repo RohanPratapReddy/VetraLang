@@ -1,0 +1,71 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# "mvc build --target=8051" and the 8051 chip descriptions (docs/platform/vdk/29-mvc-chips.md and 34-mvc-assembler-and-objects.md): a
+# program of every group of instructions built for three chips, development and production, the same bytes on a second build, the vector at
+# address 0, and the refusals. No simulator of this family is on the build host: nothing here says that an image does what its source says.
+$import: user;
+$import: parts/tools;
+
+$fn: build(ptr mvc, ptr first, ptr second, ptr third, ptr mode, ptr source, ptr output) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word(first);
+    $if (second as int64 != 0) { command_word(second); }
+    $if (third as int64 != 0) { command_word(third); }
+    command_word(mode);
+    command_word("--format=binary");
+    command_word(source);
+    command_word("-o");
+    command_word(output);
+    $ret command_run("build.log");
+}
+$fn: image(ptr mvc, ptr first, ptr second, ptr third, ptr mode, ptr source) -> void {
+    $if (build(mvc, first, second, third, mode, source, "first.bin") != 0) {
+        $if (file_read("build.log") > 0) { print_line(file_bytes()); }
+        check(false, "not built:", first);
+        $ret;
+    }
+    $var: Arr[uint8:16384] kept;
+    $var: int64 n <- file_read("first.bin");
+    check(n > 3 && n <= 16384 && (load_u8(file_bytes()) as int64) == 2, "no long jump at address 0:", first);
+    $if (n <= 0 || n > 16384) { $ret; }
+    bytes_copy((&kept[0]) as ptr, file_bytes(), n);
+    check(build(mvc, first, second, third, mode, source, "second.bin") == 0, "second build:", first);
+    check(file_read("second.bin") == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "two builds differ:", first);
+}
+$fn: refused(ptr mvc, ptr option, ptr text, ptr piece) -> void {
+    check(file_write("bad.vtra", text, text_length(text)), "not written:", "bad.vtra");
+    command_start(mvc);
+    command_word("build");
+    command_word("--target=8051");
+    command_word("--profile=firmware");
+    command_word(option);
+    command_word("-c");
+    command_word("bad.vtra");
+    command_word("-o");
+    command_word("bad.o");
+    check(command_run("build.log") != 0, "accepted:", piece);
+    $var: int64 n <- file_read("build.log");
+    check(n > 0 && holds(file_bytes(), n, piece), "no such message:", piece);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr source <- joined(folder, "/fixtures/mcs51_images.vtra");
+    image(mvc, "--chip=msc1210y5", 0 as ptr, 0 as ptr, "--build=development", source);
+    image(mvc, "--chip=msc1210y5", 0 as ptr, 0 as ptr, "--build=production", source);
+    image(mvc, "--chip=mcs51", "--chip-set=code.size=64K", "--chip-set=data.origin=1", "--chip-set=data.size=0x7fff", source);
+    image(mvc, "--chip=mcs52", "--chip-set=code.size=64K", "--chip-set=data.origin=1", "--chip-set=data.size=0x7fff", source);
+    $var: ptr empty <- "# [$sync]: [$all]\n$lang: 6;\n$fn: main() -> void { }\n";
+    refused(mvc, "--pic", empty, "8051 code of mvc holds absolute addresses");
+    refused(mvc, "--gc-sections", empty, "keeps every section");
+    refused(mvc, "--thread-stack-limit", empty, "thread_stack_limit");
+    refused(mvc, "-g", empty, "debug information is not written");
+    refused(mvc, "--build=development", "# [$sync]: [$all]\n$lang: 6;\n$fn: read(*uint16 p) -> uint16 { $ret read_volatile(p); }\n$fn: main() -> void { }\n", "access_too_wide");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

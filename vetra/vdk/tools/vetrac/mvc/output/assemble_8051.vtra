@@ -1,16 +1,17 @@
 # [$sync]: [$all]
 $lang: 6;
 # mvc's assembler: the instructions of the 8051 (the maker's "8051 Microcontroller Instruction Set", Atmel 0509C-8051-07/06: the opcode
-# maps, Tables 1-1 and 1-2, and the instruction definitions). "MOV direct,direct" is refused: the definition of that revision prints the
-# destination address before the source, which a second source of the maker has to settle before any byte is written. "MOV A,ACC" is not
-# an instruction either; that is left to the writer.
+# maps, Tables 1-1 and 1-2, and the instruction definitions). "MOV direct,direct" is written "mov destination, source" and stored as 0x85,
+# the source address, the destination address: Texas Instruments' MSC1210 user's guide (SBAU077, appendix on the instructions) states that
+# the bytes 85H, 20H, 50H move location 0x20 to location 0x50. The instruction definition of the Atmel revision above prints the two
+# addresses the other way round and is not followed there (34, Section 3). "MOV A,ACC" is not an instruction; that is left to the writer.
 #
 # A row: mnemonic, a space, one letter for each operand, a space, the opcode in two hexadecimal digits. The letters:
 #   A the accumulator     C the carry      P DPTR            B AB               R R0 to R7 (added to the opcode)
 #   I @R0 or @R1 (added)  D @DPTR          J @A+DPTR         K @A+PC            # an immediate byte      W an immediate of 16 bits
 #   N /bit                d a direct byte  b a bit address   r a relative label  t a label in the same 2 KiB block   T a 16 bit address
 $fn: as_8051_table() -> ptr {
-    $ret "nop  00;ajmp t 01;ljmp T 02;rr A 03;inc A 04;inc d 05;inc I 06;inc R 08;jbc br 10;acall t 11;lcall T 12;rrc A 13;dec A 14;dec d 15;dec I 16;dec R 18;jb br 20;ret  22;rl A 23;add A# 24;add Ad 25;add AI 26;add AR 28;jnb br 30;reti  32;rlc A 33;addc A# 34;addc Ad 35;addc AI 36;addc AR 38;jc r 40;orl dA 42;orl d# 43;orl A# 44;orl Ad 45;orl AI 46;orl AR 48;jnc r 50;anl dA 52;anl d# 53;anl A# 54;anl Ad 55;anl AI 56;anl AR 58;jz r 60;xrl dA 62;xrl d# 63;xrl A# 64;xrl Ad 65;xrl AI 66;xrl AR 68;jnz r 70;orl Cb 72;jmp J 73;mov A# 74;mov d# 75;mov I# 76;mov R# 78;sjmp r 80;anl Cb 82;movc AK 83;div B 84;mov dI 86;mov dR 88;mov PW 90;mov bC 92;movc AJ 93;subb A# 94;subb Ad 95;subb AI 96;subb AR 98;orl CN a0;mov Cb a2;inc P a3;mul B a4;mov Id a6;mov Rd a8;anl CN b0;cpl b b2;cpl C b3;cjne A#r b4;cjne Adr b5;cjne I#r b6;cjne R#r b8;push d c0;clr b c2;clr C c3;swap A c4;xch Ad c5;xch AI c6;xch AR c8;pop d d0;setb b d2;setb C d3;da A d4;djnz dr d5;xchd AI d6;djnz Rr d8;movx AD e0;movx AI e2;clr A e4;mov Ad e5;mov AI e6;mov AR e8;movx DA f0;movx IA f2;cpl A f4;mov dA f5;mov IA f6;mov RA f8;";
+    $ret "nop  00;ajmp t 01;ljmp T 02;rr A 03;inc A 04;inc d 05;inc I 06;inc R 08;jbc br 10;acall t 11;lcall T 12;rrc A 13;dec A 14;dec d 15;dec I 16;dec R 18;jb br 20;ret  22;rl A 23;add A# 24;add Ad 25;add AI 26;add AR 28;jnb br 30;reti  32;rlc A 33;addc A# 34;addc Ad 35;addc AI 36;addc AR 38;jc r 40;orl dA 42;orl d# 43;orl A# 44;orl Ad 45;orl AI 46;orl AR 48;jnc r 50;anl dA 52;anl d# 53;anl A# 54;anl Ad 55;anl AI 56;anl AR 58;jz r 60;xrl dA 62;xrl d# 63;xrl A# 64;xrl Ad 65;xrl AI 66;xrl AR 68;jnz r 70;orl Cb 72;jmp J 73;mov A# 74;mov d# 75;mov I# 76;mov R# 78;sjmp r 80;anl Cb 82;movc AK 83;div B 84;mov dd 85;mov dI 86;mov dR 88;mov PW 90;mov bC 92;movc AJ 93;subb A# 94;subb Ad 95;subb AI 96;subb AR 98;orl CN a0;mov Cb a2;inc P a3;mul B a4;mov Id a6;mov Rd a8;anl CN b0;cpl b b2;cpl C b3;cjne A#r b4;cjne Adr b5;cjne I#r b6;cjne R#r b8;push d c0;clr b c2;clr C c3;swap A c4;xch Ad c5;xch AI c6;xch AR c8;pop d d0;setb b d2;setb C d3;da A d4;djnz dr d5;xchd AI d6;djnz Rr d8;movx AD e0;movx AI e2;clr A e4;mov Ad e5;mov AI e6;mov AR e8;movx DA f0;movx IA f2;cpl A f4;mov dA f5;mov IA f6;mov RA f8;";
 }
 # the form of an operand: a letter of the fixed forms, or '#', 'N' or 'e' with the text of its expression; the register number goes to
 # the second word of the result
@@ -116,6 +117,12 @@ $fn: as_8051(ptr cx, ptr a, ptr word, ptr ops) -> void {
             $ret;
         }
         as_byte(cx, a, opcode);
+        # MOV direct,direct holds the source before the destination
+        $if (m == 2 && byte_at(letters, 0) == 100 && byte_at(letters, 1) == 100) {
+            as_8051_address(cx, a, rdp(list_get(forms, 1) as ptr, O8_TEXT));
+            as_8051_address(cx, a, rdp(list_get(forms, 0) as ptr, O8_TEXT));
+            $ret;
+        }
         i <- 0;
         $while (i < m) {
             $var: int64 letter <- byte_at(letters, i);
@@ -128,9 +135,6 @@ $fn: as_8051(ptr cx, ptr a, ptr word, ptr ops) -> void {
             $else $if (letter == 84) { as_data(cx, a, text, 2); }
         }
         $ret;
-    }
-    $if (as_same(word, "mov") && list_len(ops) == 2 && rd(list_get(forms, 0) as ptr, O8_FORM) == 101 && rd(list_get(forms, 1) as ptr, O8_FORM) == 101) {
-        as_fail(cx, a, "MOV direct,direct is not assembled (the order of its address bytes is not settled by the manual read); move through A", word);
     }
     $if (named) { as_fail(cx, a, "no form of this instruction takes these operands", word); }
     as_fail(cx, a, "an unknown instruction", word);
