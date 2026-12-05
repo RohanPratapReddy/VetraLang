@@ -9,7 +9,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
-| mvc | `mvc`: checks, `nano-debug`, testing framework, struct and function forms | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
+| mvc | `mvc`: `nano-debug`, struct and function forms, targets beyond x86-64 (checks and testing framework done on x86-64, 2787b31ac; new agent) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
 | executor | executor step 2 (owner, 2026-12-05): checked input, runs `compl --emit-vbf` output, two error codes | `docs/platform/vbf`, `docs/platform/vvm` | `vdk/vre/vvm` |
 
 ## Queued, in order
