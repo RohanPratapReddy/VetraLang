@@ -23,8 +23,9 @@ installed.
 | x86-64 NetBSD | `x86_64-netbsd` | **bytes** (section 9) | not written |
 | x86-64 OpenBSD | `x86_64-openbsd` | **bytes** (section 10) | not written |
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
-| ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
-| ARM64 NetBSD, OpenBSD, Android, iOS | no name yet | not written | not written |
+| ARM64 Windows, macOS (Apple Silicon) | `aarch64-windows`, `aarch64-macos` (refused) | not written | not written |
+| ARM64 FreeBSD, NetBSD, OpenBSD | `aarch64-freebsd`, `aarch64-netbsd`, `aarch64-openbsd` | **bytes** (section 11) | not written |
+| ARM64 Android, iOS | no name yet | not written | not written |
 | RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | v0.0.0 not written; v0.0.1, v0.0.2 **bytes** (section 6b), nothing run |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | none | not written | not written |
 | AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
@@ -234,3 +235,21 @@ release.
 
 The x86-64 Linux output of the compiler with the three BSD targets was compared over all 475 language test sources with that of 34d8d0525:
 274 images identical, 201 refusals with identical text, no difference.
+
+## 11. FreeBSD, NetBSD and OpenBSD on ARM64 as written
+
+`machinecode/bsd_arm64.vtra` over the ARM64 back end, with the numbers, values and refusals of sections 8 to 10 and the ARM64 sources of the
+same trees for the way into the kernel. **No program it produced has been executed.** 259 of the 268 test sources write an image for each of
+the three targets (an assembled block meant for x86-64 is left out of an ARM64 build, so one more compiles than on x86-64). One image of each
+was read with the host's `llvm-objdump-21` and `readelf` (entry, call instructions; for OpenBSD the error stub, a translated `mmap`, and all
+60 call instructions covered by the pin table).
+
+| System | Entry | Into the kernel |
+| :--- | :--- | :--- |
+| FreeBSD | argument count and vector at the address in `x0` | number in `x8`, `svc #0` |
+| NetBSD | record of argument strings at the address in `x2` | `svc` with the number in the instruction |
+| OpenBSD | as Linux | number in `x8`, `svc #0` followed by `dsb nsh` and `isb`; the instruction is in the pin table |
+
+A failed call sets the carry flag on all three; the positive number is turned into the negative Linux one. Images are static, as on x86-64.
+The ARM64 Linux output of the compiler with these targets is identical to that of the one before them over the 268 sources (260 images, 8
+refusals on both sides).

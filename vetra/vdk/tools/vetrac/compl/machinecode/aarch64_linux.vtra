@@ -12,7 +12,7 @@
 # that reach this file without a form below (the full compiler lowers gather, scatter and masked loads and stores to lane code before this
 # file is reached).
 
-$fn: target_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 2; }
+$fn: target_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 2 || rd(cx, C_TARGET) == FB_A64 || rd(cx, C_TARGET) == NB_A64 || rd(cx, C_TARGET) == OB_A64; }
 
 $fn: a_get32(ptr cx, int64 at) -> int64 {
     $var: ptr c <- rd(cx, X_CODE) as ptr;
@@ -612,6 +612,8 @@ $fn: a_gen_syscall(ptr cx, ptr r) -> void {
         ai(cx, 0xF9000000 | (1 <&s 5) | 2);
         a_st(cx, rd(r, 16)); $ret;
     }
+    # a BSD kernel takes its own way (machinecode/bsd_arm64.vtra): nothing below reaches it
+    $if (target_bsd(cx)) { ab_gen_syscall(cx, r); $ret; }
     a_args(cx, b);
     # the two short forms of mmap of the intermediate code: at a fixed address (address, length, protection) and anonymous memory (length)
     $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) {
@@ -1093,9 +1095,12 @@ $fn: a64_begin(ptr cx) -> void {
     wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
+    $if (target_obsd(cx)) { ob_begin(cx); }
+    $if (target_bsd(cx)) { ab_return_stub(cx); }
     wr(cx, X_START, x_pos(cx));
     # ldr x0, [sp]; add x1, sp, #8; mov x29, #0; bl main; mov x8, #94 (exit_group); svc #0
-    ai(cx, 0xF94003E0); ai(cx, 0x910023E1); a_const(cx, 29, 0);
+    $if (target_bsd(cx)) { ab_entry_args(cx); } $else { ai(cx, 0xF94003E0); ai(cx, 0x910023E1); }
+    a_const(cx, 29, 0);
     wr(cx, X_NCFIX, 1);
     wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, 8, 0 - 1);
     ai(cx, 0x94000000);
@@ -1109,16 +1114,18 @@ $fn: a64_begin(ptr cx) -> void {
         ai(cx, 0xF9400210); ai(cx, 0xD63F0200);
         a_mov(cx, 0, 19);
     }
-    a_const(cx, 8, 94); ai(cx, 0xD4000001);
+    $if (target_bsd(cx)) { ab_exit(cx); } $else { a_const(cx, 8, 94); ai(cx, 0xD4000001); }
     # trap stubs: the same exit codes as x86-64
     $var: int64 k <- 1;
     $while (k <= 5) {
         wr(rd(cx, X_TRAP) as ptr, k * 8, x_pos(cx));
-        a_const(cx, 0, 132 + k); a_const(cx, 8, 93); ai(cx, 0xD4000001);
+        a_const(cx, 0, 132 + k);
+        $if (target_bsd(cx)) { ab_exit(cx); } $else { a_const(cx, 8, 93); ai(cx, 0xD4000001); }
         k <- k + 1;
     }
 }
 $fn: a64_finish(ptr cx) -> void {
+    $if (target_bsd(cx) && ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols on a BSD target (no dynamic image for these systems is written)"); }
     a64_foreign(cx);
     $var: int64 mi <- rd(cx, B_ENTRY) - 1;
     $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }

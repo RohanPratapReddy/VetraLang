@@ -14,8 +14,12 @@ $const: int64 NB_ERRNO_LAST <- 98;
 $const: int64 NB_X86 <- 10;
 $const: int64 OB_ERRNO_LAST <- 95;
 $const: int64 OB_X86 <- 11;
+# the same systems on ARM64 (machinecode/bsd_arm64.vtra)
+$const: int64 FB_A64 <- 9;
+$const: int64 NB_A64 <- 12;
+$const: int64 OB_A64 <- 13;
 
-$fn: target_fbsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == FB_X86; }
+$fn: target_fbsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == FB_X86 || rd(cx, C_TARGET) == FB_A64; }
 # the byte of the ELF header that names the system (EI_OSABI): 9 is FreeBSD, whose kernel knows a static image by it
 $fn: be_osabi(ptr cx) -> int64 { $if (target_fbsd(cx)) { $ret 9; } $ret 0; }
 # a BSD kernel on x86-64: a failed call sets the carry flag and returns a positive error number; "exit" is call number 1

@@ -1,0 +1,182 @@
+# [$sync]: [$all]
+# compl: FreeBSD, NetBSD and OpenBSD on ARM64 (target numbers 9, 12, 13). WRITTEN, NEVER RUN ON ANY OF THEM. The ARM64 back end is used as it
+# is and every call into the kernel is translated or refused by name. The call numbers, flag values and error numbers are those of the x86-64
+# sources of these systems (freebsd.vtra, netbsd.vtra, openbsd.vtra); what differs is the way into the kernel.
+# Values for that: FreeBSD 14.1 "sys/arm64/arm64/trap.c", "vm_machdep.c", "exec_machdep.c"; NetBSD netbsd-10 "sys/arch/aarch64/aarch64/
+# syscall.c", "exec_machdep.c", "lib/libc/arch/aarch64/SYS.h", "lib/csu/arch/aarch64/crt0.S"; OpenBSD main on 2026-12-05
+# "sys/arch/arm64/arm64/syscall.c", "lib/libc/arch/aarch64/SYS.h", "lib/csu/aarch64/md_init.h".
+
+# the call number into the kernel. FreeBSD takes it in x8; NetBSD in the instruction itself; OpenBSD in x8, with a barrier pair behind the
+# instruction that the kernel steps over, and the place of the instruction in the pin list
+$fn: ab_trap(ptr cx, int64 n) -> void {
+    $if (target_nbsd(cx)) { ai(cx, 0xD4000001 | (n <&s 5)); $ret; }
+    a_const(cx, 8, n);
+    $if (target_obsd(cx)) {
+        ob_pin(cx, n);
+        ai(cx, 0xD4000001); ai(cx, 0xD503379F); ai(cx, 0xD5033FDF);
+        $ret;
+    }
+    ai(cx, 0xD4000001);
+}
+# after a call: nothing when the carry flag is clear, otherwise the positive error number in x0 becomes a negative Linux number
+$fn: ab_check(ptr cx) -> void {
+    # b.cc over the call of the stub
+    a_bcond(cx, 3, 2);
+    $var: int64 at <- x_pos(cx);
+    ai(cx, 0x94000000 | (((rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - at) / 4) & 0x3FFFFFF));
+}
+$fn: ab_return_stub(ptr cx) -> void {
+    wr(rd(cx, X_TRAP) as ptr, FB_RET_SLOT, x_pos(cx));
+    # cmp x0, #last; b.hi beyond; adr x9, table; ldrb w0, [x9, x0]; neg x0, x0; ret; beyond: mov x0, #-5; ret
+    ai(cx, 0xF100001F | (bsd_errno_last(cx) <&s 10));
+    a_bcond(cx, 8, 5);
+    ai(cx, 0x100000C9);
+    ai(cx, 0x38606920);
+    ai(cx, 0xCB0003E0);
+    ai(cx, 0xD65F03C0);
+    ai(cx, 0x92800080);
+    ai(cx, 0xD65F03C0);
+    $var: int64 k <- 0;
+    $while (k <= bsd_errno_last(cx)) { eb(cx, bsd_errno(cx, k)); k <- k + 1; }
+    $while ((x_pos(cx) & 3) != 0) { eb(cx, 0); }
+}
+# the argument count and vector in x0 and x1 at the start of a program
+$fn: ab_entry_args(ptr cx) -> void {
+    $if (target_fbsd(cx)) {
+        # x0 holds the address of the count: add x1, x0, #8; ldr x0, [x0]
+        ai(cx, 0x91002001); ai(cx, 0xF9400000);
+    } $else $if (target_nbsd(cx)) {
+        # x2 holds the address of struct ps_strings: ldr x1, [x2]; ldr w0, [x2, #8]
+        ai(cx, 0xF9400041); ai(cx, 0xB9400840);
+    } $else {
+        # OpenBSD: as Linux
+        ai(cx, 0xF94003E0); ai(cx, 0x910023E1);
+    }
+}
+# one flag: when bit "bit" of x9 is set, x10 gets "with"
+$fn: ab_flag(ptr cx, int64 bit, int64 with) -> void {
+    a_const(cx, 11, with);
+    # tbz x9, #bit, over the next word; orr x10, x10, x11
+    ai(cx, 0x36000000 | (bit <&s 19) | (2 <&s 5) | 9);
+    ai(cx, 0xAA0B014A);
+}
+# a jump to the refusal, taken when x9 has a bit outside "known"; its place is returned
+$fn: ab_refuse_outside(ptr cx, int64 known) -> int64 {
+    a_const(cx, 11, ~known);
+    # tst x9, x11; b.ne
+    ai(cx, 0xEA0B013F);
+    $var: int64 at <- x_pos(cx);
+    ai(cx, 0x54000001);
+    $ret at;
+}
+# the open flags (x86-64 Linux values, as the intermediate code passes them) in register r, translated
+$fn: ab_open_flags(ptr cx, int64 r) -> int64 {
+    a_mov(cx, 9, r);
+    a_const(cx, 11, 3);
+    ai(cx, 0x8A0B012A);
+    ab_flag(cx, 6, 0x200);
+    ab_flag(cx, 7, 0x800);
+    ab_flag(cx, 8, 0x8000);
+    ab_flag(cx, 9, 0x400);
+    ab_flag(cx, 10, 0x8);
+    ab_flag(cx, 11, 0x4);
+    $var: int64 known <- 3 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800 | 0x1000 | 0x8000 | 0x10000 | 0x20000 | 0x80000 | 0x100000;
+    $if (target_fbsd(cx)) {
+        ab_flag(cx, 12, 0x01000000); ab_flag(cx, 14, 0x10000); ab_flag(cx, 16, 0x20000); ab_flag(cx, 17, 0x100); ab_flag(cx, 19, 0x100000); ab_flag(cx, 20, 0x80);
+        known <- known | 0x4000;
+    } $else $if (target_nbsd(cx)) {
+        ab_flag(cx, 12, 0x10000); ab_flag(cx, 14, 0x80000); ab_flag(cx, 16, 0x200000); ab_flag(cx, 17, 0x100); ab_flag(cx, 19, 0x400000); ab_flag(cx, 20, 0x80);
+        known <- known | 0x4000;
+    } $else {
+        ab_flag(cx, 12, 0x80); ab_flag(cx, 16, 0x20000); ab_flag(cx, 17, 0x100); ab_flag(cx, 19, 0x10000); ab_flag(cx, 20, 0x80);
+    }
+    $var: int64 bad <- ab_refuse_outside(cx, known);
+    a_mov(cx, r, 10);
+    $ret bad;
+}
+# the mmap flags in x3, translated; the same rules as on x86-64
+$fn: ab_map_flags(ptr cx) -> int64 {
+    a_mov(cx, 9, 3);
+    a_const(cx, 11, 0x13);
+    ai(cx, 0x8A0B012A);
+    ab_flag(cx, 5, 0x1000);
+    $var: int64 known <- 0x1 | 0x2 | 0x10 | 0x20 | 0x4000 | 0x8000 | 0x20000;
+    $if (target_fbsd(cx)) { ab_flag(cx, 20, 0x4010); known <- known | 0x100000; }
+    $if (target_obsd(cx)) { ab_flag(cx, 17, 0x4000); }
+    $var: int64 bad <- ab_refuse_outside(cx, known);
+    a_mov(cx, 3, 10);
+    $ret bad;
+}
+# the call with the x86-64 Linux number nr, its arguments in x0 to x5; the result is left in x0
+$fn: ab_call(ptr cx, int64 nr, int64 pos) -> void {
+    # FreeBSD's thread identifier is stored through a pointer
+    $if (nr == 186 && target_fbsd(cx)) {
+        ai(cx, 0xD10043FF); ai(cx, 0x910003E0);
+        ab_trap(cx, 432);
+        ai(cx, 0xF94003E0); ai(cx, 0x910043FF);
+        $ret;
+    }
+    $var: int64 n <- fb_number(nr);
+    $if (target_nbsd(cx)) { n <- nb_number(nr); }
+    $if (target_obsd(cx)) { n <- ob_number(nr); }
+    $if (n < 0) { diag_emit(cx, E_UNSUPPORTED, pos, "this system call on an ARM64 BSD target (its structures or values differ and no translation is written)"); $ret; }
+    $var: int64 bad <- 0 - 1;
+    $if (nr == 2) { bad <- ab_open_flags(cx, 1); }
+    $else $if (nr == 257) { bad <- ab_open_flags(cx, 2); }
+    $else $if (nr == 293) { bad <- ab_open_flags(cx, 1); }
+    $else $if (nr == 9) {
+        bad <- ab_map_flags(cx);
+        # NetBSD: an unused argument before the offset
+        $if (target_nbsd(cx)) { a_mov(cx, 6, 5); }
+    }
+    $else $if ((nr == 17 || nr == 18) && target_nbsd(cx)) { a_mov(cx, 4, 3); }
+    $else $if (nr == 8 && target_nbsd(cx)) { a_mov(cx, 3, 2); a_mov(cx, 2, 1); }
+    $else $if (nr == 77 && target_nbsd(cx)) { a_mov(cx, 2, 1); }
+    $else $if (nr == 22) { a_const(cx, 1, 0); }
+    $else $if (nr == 228) {
+        $var: int64 mono <- 3;
+        $if (target_fbsd(cx)) { mono <- 4; }
+        # cbz x0, over; cmp x0, #1; b.ne refusal; mov x0, #monotonic (one word)
+        ai(cx, 0xB4000000 | (4 <&s 5));
+        ai(cx, 0xF100041F);
+        bad <- x_pos(cx);
+        ai(cx, 0x54000001);
+        ai(cx, 0xD2800000 | (mono <&s 5));
+    }
+    $if (nr == 318 && target_obsd(cx)) {
+        # getentropy of at most 256 bytes; the count is kept on the stack and becomes the result
+        # cmp x1, #256; b.ls over; mov x1, #256; str x1, [sp, #-16]!
+        ai(cx, 0xF104003F); a_bcond(cx, 9, 2); ai(cx, 0xD2802001); ai(cx, 0xF81F0FE1);
+        ab_trap(cx, n);
+        # ldr x2, [sp], #16; b.cs error; mov x0, x2; b done; error: the stub
+        ai(cx, 0xF84107E2);
+        a_bcond(cx, 2, 3); a_mov(cx, 0, 2); a_b(cx, 2);
+        $var: int64 at <- x_pos(cx);
+        ai(cx, 0x94000000 | (((rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - at) / 4) & 0x3FFFFFF));
+    } $else {
+        ab_trap(cx, n);
+        ab_check(cx);
+    }
+    $if (bad >= 0) {
+        # over the refusal; refusal: mov x0, #-22
+        a_b(cx, 2);
+        patch32(cx, bad, a_get32(cx, bad) | ((((x_pos(cx) - bad) / 4) & 0x7FFFF) <&s 5));
+        ai(cx, 0x928002A0);
+    }
+}
+# a system call of the intermediate code, in place of the Linux lowering
+$fn: ab_gen_syscall(ptr cx, ptr r) -> void {
+    $var: int64 imm <- rd(r, 40);
+    $var: int64 b <- rd(r, 32);
+    a_args(cx, b);
+    # the two short forms of mmap of the intermediate code
+    $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) {
+        $var: int64 flags <- 0x32;
+        $if (b == 1) { a_mov(cx, 1, 0); a_const(cx, 0, 0); a_const(cx, 2, 3); flags <- 0x22; }
+        a_const(cx, 3, flags); a_const(cx, 4, 0 - 1); a_const(cx, 5, 0);
+        ab_call(cx, 9, rd(r, 48));
+    } $else { ab_call(cx, imm, rd(r, 48)); }
+    a_st(cx, rd(r, 16));
+}
+# the end of the program and the trap stubs: "exit" is call number 1 on all three
+$fn: ab_exit(ptr cx) -> void { ab_trap(cx, 1); }

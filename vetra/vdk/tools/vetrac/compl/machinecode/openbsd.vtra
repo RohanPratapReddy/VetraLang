@@ -11,13 +11,18 @@ $const: int64 OB_PIN_SLOT <- 56;
 # the kernel takes at most two entries for each of its 331 numbers
 $const: int64 OB_PIN_MAX <- 662;
 
-$fn: target_obsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == OB_X86; }
+$fn: target_obsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == OB_X86 || rd(cx, C_TARGET) == OB_A64; }
 
 $fn: ob_begin(ptr cx) -> void { wr(rd(cx, X_TRAP) as ptr, OB_PIN_SLOT, arena_alloc(cx, 8 + OB_PIN_MAX * 8) as int64); wr(rd(rd(cx, X_TRAP) as ptr, OB_PIN_SLOT) as ptr, 0, 0); }
 # "mov eax, n; syscall", entered in the pin list: the table holds the address of the instruction and the number. A number listed twice may
 # be used anywhere in the code, so no number is entered a third time
 $fn: ob_syscall(ptr cx, int64 n) -> void {
     eb(cx, 0xB8); e32(cx, n);
+    ob_pin(cx, n);
+    ebytes2(cx, 0x0F, 0x05);
+}
+# enters the number n for the call instruction that is written next
+$fn: ob_pin(ptr cx, int64 n) -> void {
     $var: ptr pins <- rd(rd(cx, X_TRAP) as ptr, OB_PIN_SLOT) as ptr;
     $var: int64 k <- rd(pins, 0);
     $var: int64 i <- 0;
@@ -28,7 +33,6 @@ $fn: ob_syscall(ptr cx, int64 n) -> void {
         wr(pins, 8 + k * 8, (ELF_BASE + x_pos(cx)) | (n <&s 32));
         wr(pins, 0, k + 1);
     }
-    ebytes2(cx, 0x0F, 0x05);
 }
 # the OpenBSD number of the call with the x86-64 Linux number n, -1 for a call that has no translation
 $fn: ob_number(int64 n) -> int64 {
