@@ -1,0 +1,179 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, MSP430: functions, interrupt handlers, the assembly text, the multiplication routine, and the run time of a development build: the
+# stack limit tested at every function entry, a stub for every trap and the routines that report to the program. The program that links
+# these objects supplies the start up code, the interrupt vectors, the linker script and, in a development build, the symbols
+# __mvc_stack_limit and __mvc_stack_top. A function saves r4 to r10, 14 bytes, before it tests the stack: the limit must leave room for
+# them below it, and an interrupt handler for 10 bytes more.
+
+# the largest frame, so that every place in it is a positive or negative 16 bit displacement
+$const: int64 MSP_LARGEST_FRAME <- 32000;
+
+$fn: msp_prologue(ptr cx, ptr rf) -> void {
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        $var: int64 r <- 11;
+        $while (r <= 15) { msp_one(cx, "push", r); r <- r + 1; }
+    }
+    $var: int64 k <- 4;
+    $while (k <= 10) { msp_one(cx, "push", k); k <- k + 1; }
+    msp_pair(cx, "mov", 1, 4);
+    $var: int64 total <- rd(rf, RF_MSP_SIZE) + rd(rf, RF_MSP_OUTGOING);
+    $if (!bare_on(cx)) {
+        $if (total != 0) { msp_immediate(cx, "sub", total, 1); }
+        $ret;
+    }
+    $var: int64 site <- bare_site(cx, BARE_STACK);
+    $var: int64 below <- local_label(cx);
+    $var: int64 label <- local_label(cx);
+    msp_pair(cx, "mov", 1, 5);
+    msp_immediate(cx, "sub", total, 5);
+    # the carry is cleared by a borrow: the new stack pointer would lie below address zero
+    $if (total != 0) { msp_to(cx, "jnc", below); }
+    out_line(cx, "    cmp #__mvc_stack_limit, r5");
+    msp_to(cx, "jhs", label);
+    msp_ok(cx, below);
+    msp_far(cx, "    br #.Lbs", site);
+    msp_ok(cx, label);
+    msp_pair(cx, "mov", 5, 1);
+}
+$fn: msp_epilogue(ptr cx, ptr rf) -> void {
+    msp_pair(cx, "mov", 4, 1);
+    $var: int64 k <- 10;
+    $while (k >= 4) { msp_one(cx, "pop", k); k <- k - 1; }
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        $var: int64 r <- 15;
+        $while (r >= 11) { msp_one(cx, "pop", r); r <- r - 1; }
+        out_line(cx, "    reti");
+    } $else { out_line(cx, "    ret"); }
+}
+# after the return: the stubs of the function. A report takes (uint32 kind, *char8 file, uint32 line): the kind in r13:r12, the file in
+# r14, the low word of the line in r15 and its high word on the stack. The routine is jumped to, with the stack as a call would find it
+# before the return address is pushed.
+$fn: msp_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        msp_mask(cx);
+        # the frame did not fit: report from the top of the stack
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    mov #__mvc_stack_top, r1"); }
+        out_line(cx, "    sub #2, r1");
+        out_with(cx, "    mov #", (rd(s, BS_LINE) >&s 16) & 65535, ", 0(r1)");
+        msp_load_constant(cx, MSP_A, rd(s, BS_KIND), 2);
+        $if (rd(s, BS_FILE) < 0) { msp_immediate(cx, "mov", 0, 14); }
+        $else { out_with(cx, "    mov #.Lbf", rd(s, BS_FILE), ", r14"); }
+        msp_immediate(cx, "mov", rd(s, BS_LINE), 15);
+        out_line(cx, "    br #mvc_bare_report");
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: msp_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_line(cx, "    .p2align 1");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { msp_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, MSP_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, round_up(rd(f, IF_LOCALS), 2));
+        wr(rf, RF_MSP_SIZE, rd(rf, RF_LOCALS) + 8 * rd(f, IF_TEMPS));
+        wr(rf, RF_MSP_OUTGOING, msp_outgoing(cx, f));
+        $if (rd(rf, RF_MSP_SIZE) + rd(rf, RF_MSP_OUTGOING) > MSP_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "MSP430: the frame of this function is larger than 32000 bytes"); }
+        wrp(rf, RF_PARAMS, msp_places(cx, parameter_widths(cx, f), alloc(cx, 8)));
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        $if ((bits & ATTR_INTERRUPT) != 0) { wr(rf, RF_INTERRUPT, 1); }
+        bare_location(cx, rdp(f, IF_AT));
+        msp_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            msp_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        msp_epilogue(cx, rf);
+        msp_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+# r15:r12 <- the low 64 bits of r15:r12 times r11:r8, by shifting and adding. The product grows in r7:r4; r4 is kept on the stack, below
+# the count of the rounds. r5 to r11 are changed.
+$fn: msp_multiply_routine(ptr cx) -> void {
+    bare_routine(cx, "mvc_msp430_multiply");
+    out_line(cx, "    push r4");
+    out_line(cx, "    push #64");
+    msp_load_constant(cx, 4, 0, 4);
+    out_line(cx, "1:");
+    msp_immediate(cx, "bit", 1, MSP_B);
+    out_line(cx, "    jz 2f");
+    msp_chain(cx, "add", "addc", MSP_A, 4, 4);
+    out_line(cx, "2:");
+    msp_shift_once(cx, B_SHL, false);
+    out_line(cx, "    bic #1, r2");
+    $var: int64 k <- 3;
+    $while (k >= 0) { msp_one(cx, "rrc", MSP_B + k); k <- k - 1; }
+    out_line(cx, "    dec 0(r1)");
+    out_line(cx, "    jne 1b");
+    k <- 0;
+    $while (k < 4) { msp_pair(cx, "mov", 4 + k, MSP_A + k); k <- k + 1; }
+    out_line(cx, "    add #2, r1");
+    out_line(cx, "    pop r4");
+    out_line(cx, "    ret");
+    bare_routine_end(cx, "mvc_msp430_multiply");
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, then a loop with interrupts masked. The
+# MSP430 resets on its faults and enters no handler for them.
+$fn: msp_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    msp_mask(cx);
+    out_line(cx, "    cmp.b #0, &mvc_bare_reporting");
+    out_line(cx, "    jne 1f");
+    out_line(cx, "    mov.b #1, &mvc_bare_reporting");
+    out_line(cx, "    call #mvc_trap_report");
+    out_line(cx, "1:");
+    msp_mask(cx);
+    out_line(cx, "2:");
+    out_line(cx, "    jmp 2b");
+    bare_routine_end(cx, "mvc_bare_report");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    ret");
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: msp_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { msp_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    msp_multiply_routine(cx);
+    msp_runtime(cx);
+    out_data(cx, ".short");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",%progbits");
+}

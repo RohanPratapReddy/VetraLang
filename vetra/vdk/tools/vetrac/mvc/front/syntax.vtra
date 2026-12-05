@@ -1236,6 +1236,7 @@ $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
                 $else $if (str_eq(t, "riscv32")) { target <- TARGET_RISCV32; }
                 $else $if (str_eq(t, "thumb") || str_eq(t, "arm")) { target <- TARGET_THUMB; }
                 $else $if (str_eq(t, "x86") || str_eq(t, "i386")) { target <- TARGET_X86; }
+                $else $if (str_eq(t, "msp430")) { target <- TARGET_MSP430; }
                 # read so that the block can be refused by name
                 $else $if (str_eq(t, "wasm32")) { target <- TARGET_WASM32; }
                 $else $if (str_eq(t, "xtensa")) { target <- TARGET_XTENSA; }
@@ -1300,6 +1301,11 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
     # a function of an Xtensa build keeps no value in a register across a block: only the return address and the stack pointer must stay
     $if (t == TARGET_XTENSA) {
         $if (str_eq(r, "a0") || str_eq(r, "a1") || str_eq(r, "sp")) { fail(cx, at, "bad_assembly", "the return address (a0) and the stack pointer (a1) cannot be clobbered on Xtensa"); }
+        $ret 0;
+    }
+    # every function of an MSP430 build saves r4 to r10; the frame pointer (r4) and the four special registers must stay
+    $if (t == TARGET_MSP430) {
+        $if (str_eq(r, "r0") || str_eq(r, "r1") || str_eq(r, "r2") || str_eq(r, "r3") || str_eq(r, "r4") || str_eq(r, "pc") || str_eq(r, "sp") || str_eq(r, "sr")) { fail(cx, at, "bad_assembly", "the program counter, stack pointer, status register, constant generator (r0 to r3) and frame pointer (r4) cannot be clobbered on MSP430"); }
         $ret 0;
     }
     # every function of an AVR build saves r2 to r17, r28 and r29; the zero register, the frame pointer and the stack pointer must stay

@@ -2438,7 +2438,25 @@ $fn: main() -> i32 { $ret 0; }
 === change_function_verb | unsupported_construct |
 $fn: go() -> void { }
 @fn: "go".add{ i32 a; }
-=== target_unknown_not_built | unsupported_target | --profile=firmware --target=msp430
+=== target_unknown_not_built | unsupported_target | --profile=firmware --target=pic18
+$fn: go() -> void { }
+=== msp430_user_profile | unsupported_target | --target=msp430
+$fn: go() -> void { }
+=== msp430_large_model | unsupported_target | --profile=firmware --target=msp430x
+$fn: go() -> void { }
+=== msp430_wide_volatile | access_too_wide | --profile=firmware --target=msp430
+$fn: go(*uint32 p) -> uint32 { $ret read_volatile(p); }
+=== msp430_wide_atomic | access_too_wide | --profile=kernel --target=msp430
+$var: uint32 word;
+$fn: go() -> uint32 { $ret atomic_load(&word, MemoryOrder::SeqCst); }
+=== msp430_wide_assembly | assembly_too_wide | --profile=firmware --target=msp430
+$fn: go(uint32 x) -> void { $unsafe { $asm: ($target <- "msp430", $in <- (x)) { nop } } }
+=== msp430_clobber | bad_assembly | --profile=firmware --target=msp430
+$fn: go() -> void { $unsafe { $asm: ($target <- "msp430", $clobber <- ("r4")) { nop } } }
+=== msp430_array_too_large | bad_array | --profile=firmware --target=msp430
+$var: Arr[uint8:40000] room;
+$fn: go() -> void { }
+=== msp430_position_independent | unsupported_target | --profile=firmware --target=msp430 --pic
 $fn: go() -> void { }
 === avr_reduced_core | unsupported_target | --profile=firmware --target=avrrc
 $fn: go() -> void { }

@@ -1,0 +1,729 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, MSP430: instruction selection for the 16 bit CPU of the MSP430, with the code and data of the small model (16 bit addresses), which
+# the larger MSP430X parts run too. The instructions are those of the MSP430x2xx Family User's Guide of Texas Instruments (SLAU144); the
+# registers a function keeps and the places of arguments and results follow the MSP430 Embedded Application Binary Interface (SLAA534).
+# Every temporary has a slot of 8 bytes in the frame and holds its value extended to 64 bits, the low word first. An instruction computes
+# with its first operand in r12 to r15 and its second in r8 to r11; r5, r6 and r7 hold addresses and counts; r4 points above the frame.
+# Loads and stores that are not volatile move byte by byte, as a word access at an odd address would silently reach the byte before it.
+# Volatile and atomic accesses of two bytes are one word access, whose odd address a development build traps. The hardware multiplier,
+# which is a peripheral that only some devices have, is not used.
+
+# the function being written: the fields every back end keeps, then the bytes of its frame, the operation being computed and the bytes
+# for outgoing arguments below the frame
+$const: int64 RF_MSP_SIZE <- 56;
+$const: int64 RF_MSP_OPERATION <- 64;
+$const: int64 RF_MSP_OUTGOING <- 72;
+$const: int64 MSP_FRAME_BYTES <- 80;
+# the first registers of the two operands
+$const: int64 MSP_A <- 12;
+$const: int64 MSP_B <- 8;
+# a function saves r4 to r10 below its return address; an interrupt handler saves r11 to r15 above them
+$const: int64 MSP_SAVED_BYTES <- 14;
+$const: int64 MSP_INTERRUPT_BYTES <- 10;
+# a place of one 16 bit word of an argument: a register (r12 to r15), or this base added to a byte offset on the stack
+$const: int64 MSP_ON_STACK <- 65536;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+# "op rS, rD"
+$fn: msp_pair(ptr cx, ptr op, int64 s, int64 d) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_text(cx, " r");
+    out_number(cx, s);
+    out_with(cx, ", r", d, "");
+}
+# "op rD"
+$fn: msp_one(ptr cx, ptr op, int64 d) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_with(cx, " r", d, "");
+}
+# "op #v, rD" with v as a word
+$fn: msp_immediate(ptr cx, ptr op, int64 v, int64 d) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_text(cx, " #");
+    out_number(cx, v & 65535);
+    out_with(cx, ", r", d, "");
+}
+# "op k(r4), rD"
+$fn: msp_from_frame(ptr cx, ptr op, int64 k, int64 d) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_number(cx, k);
+    out_with(cx, "(r4), r", d, "");
+}
+# "op rS, k(r4)"
+$fn: msp_to_frame(ptr cx, ptr op, int64 s, int64 k) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_text(cx, " r");
+    out_number(cx, s);
+    out_with(cx, ", ", k, "(r4)");
+}
+$fn: msp_constant_to_frame(ptr cx, int64 v, int64 k) -> void {
+    out_text(cx, "    mov #");
+    out_number(cx, v & 65535);
+    out_with(cx, ", ", k, "(r4)");
+}
+# n words of one register run combined with another, with the carry going from word to word
+$fn: msp_chain(ptr cx, ptr first, ptr then, int64 s, int64 d, int64 n) -> void {
+    msp_pair(cx, first, s, d);
+    $var: int64 k <- 1;
+    $while (k < n) { msp_pair(cx, then, s + k, d + k); k <- k + 1; }
+}
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+$fn: msp_place(ptr rf, int64 t) -> int64 { $ret 0 - (rd(rf, RF_LOCALS) + 8 * (t + 1)); }
+$fn: msp_words(int64 bytes) -> int64 { $if (bytes <= 2) { $ret 1; } $ret bytes // 2; }
+# n registers from "first" <- the low n words of the temporary
+$fn: msp_get(ptr cx, ptr rf, int64 t, int64 first, int64 n) -> void {
+    $var: int64 k <- 0;
+    $while (k < n) { msp_from_frame(cx, "mov", msp_place(rf, t) + 2 * k, first + k); k <- k + 1; }
+}
+# the temporary <- the 4 registers from "first"
+$fn: msp_put(ptr cx, ptr rf, int64 d, int64 first) -> void {
+    $var: int64 k <- 0;
+    $while (k < 4) { msp_to_frame(cx, "mov", first + k, msp_place(rf, d) + 2 * k); k <- k + 1; }
+}
+# the temporary <- the one word in register r, the other words zero
+$fn: msp_put_word(ptr cx, ptr rf, int64 d, int64 r) -> void {
+    msp_to_frame(cx, "mov", r, msp_place(rf, d));
+    $var: int64 k <- 1;
+    $while (k < 4) { msp_constant_to_frame(cx, 0, msp_place(rf, d) + 2 * k); k <- k + 1; }
+}
+# r <- 0xFFFF when bit 15 of s is set, 0 otherwise: adding s to itself moves that bit into the carry
+$fn: msp_sign_word(ptr cx, int64 s, int64 r) -> void {
+    msp_pair(cx, "mov", s, r);
+    msp_pair(cx, "add", r, r);
+    msp_pair(cx, "subc", r, r);
+    msp_one(cx, "inv", r);
+}
+# cuts the 4 registers from "first" to n bytes and extends them again as the signedness says; r5 is used
+$fn: msp_extend(ptr cx, int64 first, int64 n, bool s) -> void {
+    $if (n >= 8) { $ret; }
+    $if (n == 1) {
+        $if (s) { msp_one(cx, "sxt", first); } $else { msp_immediate(cx, "and", 255, first); }
+    }
+    $var: int64 words <- msp_words(n);
+    $if (s) { msp_sign_word(cx, first + words - 1, 5); }
+    $var: int64 k <- words;
+    $while (k < 4) {
+        $if (s) { msp_pair(cx, "mov", 5, first + k); } $else { msp_immediate(cx, "mov", 0, first + k); }
+        k <- k + 1;
+    }
+}
+# the result in the A registers, as a value of the width, into the temporary
+$fn: msp_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
+    msp_extend(cx, MSP_A, size_of_width(w), signed_width(w));
+    msp_put(cx, rf, d, MSP_A);
+}
+$fn: msp_load_constant(ptr cx, int64 first, int64 v, int64 n) -> void {
+    $var: int64 k <- 0;
+    $while (k < n) { msp_immediate(cx, "mov", v >&s (16 * k), first + k); k <- k + 1; }
+}
+# sets the zero flag when the n registers from "first" are all zero; r5 is used
+$fn: msp_test_zero(ptr cx, int64 first, int64 n) -> void {
+    msp_pair(cx, "mov", first, 5);
+    $var: int64 k <- 1;
+    $while (k < n) { msp_pair(cx, "bis", first + k, 5); k <- k + 1; }
+    msp_one(cx, "tst", 5);
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# a far jump: "br #label"
+$fn: msp_far(ptr cx, ptr before, int64 n) -> void { out_with(cx, before, n, ""); }
+$fn: msp_ok(ptr cx, int64 label) -> void { out_with(cx, ".Lok", label, ":"); }
+$fn: msp_to(ptr cx, ptr jump, int64 label) -> void {
+    out_text(cx, "    ");
+    out_text(cx, jump);
+    out_with(cx, " .Lok", label, "");
+}
+# masks interrupts; the instruction after the one that clears GIE may still be interrupted, hence the NOP
+$fn: msp_mask(ptr cx) -> void {
+    out_line(cx, "    bic #8, r2");
+    out_line(cx, "    nop");
+}
+# the trap of a kind: in a development build a jump to the stub of the line; otherwise, as the MSP430 has no instruction that is certain to
+# fault, interrupts are masked and the processor stays at one place
+$fn: msp_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { msp_far(cx, "    br #.Lbs", bare_site(cx, kind)); $ret; }
+    msp_mask(cx);
+    out_line(cx, "98:");
+    out_line(cx, "    jmp 98b");
+}
+# continues when the jump is taken, else traps
+$fn: msp_check(ptr cx, ptr jump, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    msp_to(cx, jump, label);
+    msp_trap(cx, kind);
+    msp_ok(cx, label);
+}
+# traps when the overflow flag of the last addition or subtraction is set (it is bit 8 of the status register; no jump tests it alone)
+$fn: msp_check_no_overflow(ptr cx) -> void {
+    msp_pair(cx, "mov", 2, 5);
+    msp_immediate(cx, "bit", 256, 5);
+    msp_check(cx, "jz", TRAP_OVERFLOW);
+}
+# continues when the 4 words in the A registers are the extension of their own low n bytes; r5 and r6 are used
+$fn: msp_check_fits(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n >= 8) { $ret; }
+    $var: int64 label <- local_label(cx);
+    $var: int64 bad <- local_label(cx);
+    msp_pair(cx, "mov", MSP_A, 6);
+    $if (n == 1) {
+        $if (signed_width(w)) { msp_one(cx, "sxt", 6); } $else { msp_immediate(cx, "and", 255, 6); }
+        msp_pair(cx, "cmp", 6, MSP_A);
+        msp_to(cx, "jne", bad);
+    }
+    $var: int64 words <- msp_words(n);
+    $if (signed_width(w)) {
+        $if (words == 1) { msp_sign_word(cx, 6, 5); } $else { msp_sign_word(cx, MSP_A + words - 1, 5); }
+    } $else { msp_immediate(cx, "mov", 0, 5); }
+    $var: int64 k <- words;
+    $while (k < 4) {
+        msp_pair(cx, "cmp", 5, MSP_A + k);
+        msp_to(cx, "jne", bad);
+        k <- k + 1;
+    }
+    msp_to(cx, "jmp", label);
+    msp_ok(cx, bad);
+    msp_trap(cx, TRAP_OVERFLOW);
+    msp_ok(cx, label);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# one bit of a shift of the A registers
+$fn: msp_shift_once(ptr cx, int64 op, bool s) -> void {
+    $var: int64 k <- 1;
+    $if (op == B_SHL) {
+        msp_pair(cx, "add", MSP_A, MSP_A);
+        $while (k < 4) { msp_pair(cx, "addc", MSP_A + k, MSP_A + k); k <- k + 1; }
+        $ret;
+    }
+    $if (s) { msp_one(cx, "rra", MSP_A + 3); }
+    $else { out_line(cx, "    bic #1, r2"); msp_one(cx, "rrc", MSP_A + 3); }
+    k <- 2;
+    $while (k >= 0) { msp_one(cx, "rrc", MSP_A + k); k <- k - 1; }
+}
+# jumps to "large" when the 64 bit count in the B registers is not below "bits"; falls through otherwise
+$fn: msp_count_above(ptr cx, int64 bits, int64 large) -> void {
+    msp_pair(cx, "mov", MSP_B + 1, 5);
+    msp_pair(cx, "bis", MSP_B + 2, 5);
+    msp_pair(cx, "bis", MSP_B + 3, 5);
+    msp_one(cx, "tst", 5);
+    msp_to(cx, "jne", large);
+    msp_immediate(cx, "cmp", bits, MSP_B);
+    msp_to(cx, "jhs", large);
+}
+# the A registers shifted by the 64 bit count in the B registers, one bit in each round; r6 counts
+$fn: msp_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic <- op == B_SHR && signed_width(w);
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        $var: int64 large <- local_label(cx);
+        $var: int64 fine <- local_label(cx);
+        msp_count_above(cx, bits, large);
+        msp_to(cx, "jmp", fine);
+        msp_ok(cx, large);
+        msp_trap(cx, TRAP_SHIFT);
+        msp_ok(cx, fine);
+        msp_pair(cx, "mov", MSP_B, 6);
+    } $else $if ((w & W_SHIFT_FILL) != 0) {
+        $var: int64 large <- local_label(cx);
+        $var: int64 fine <- local_label(cx);
+        msp_count_above(cx, bits, large);
+        msp_pair(cx, "mov", MSP_B, 6);
+        msp_to(cx, "jmp", fine);
+        msp_ok(cx, large);
+        # every sign bit, or nothing, is left once the count reaches the width
+        $if (arithmetic) { msp_immediate(cx, "mov", bits - 1, 6); }
+        $else {
+            msp_load_constant(cx, MSP_A, 0, 4);
+            msp_immediate(cx, "mov", 0, 6);
+        }
+        msp_ok(cx, fine);
+    } $else {
+        msp_pair(cx, "mov", MSP_B, 6);
+        msp_immediate(cx, "and", bits - 1, 6);
+    }
+    $var: int64 again <- local_label(cx);
+    $var: int64 end <- local_label(cx);
+    msp_ok(cx, again);
+    msp_one(cx, "tst", 6);
+    msp_to(cx, "jz", end);
+    msp_shift_once(cx, op, signed_width(w));
+    msp_one(cx, "dec", 6);
+    msp_to(cx, "jmp", again);
+    msp_ok(cx, end);
+}
+# calls a function of the core library with two values of 64 bits: the first in r12 to r15, the second on the stack, as the convention
+# places two such arguments of an ordinary function
+$fn: msp_call_wide(ptr cx, ptr rf, ptr helper, int64 a, int64 b) -> void {
+    $var: int64 k <- 0;
+    $while (k < 4) {
+        out_text(cx, "    mov ");
+        out_number(cx, msp_place(rf, b) + 2 * k);
+        out_with(cx, "(r4), ", 2 * k, "(r1)");
+        k <- k + 1;
+    }
+    msp_get(cx, rf, a, MSP_A, 4);
+    out_named(cx, "    call #", helper, "");
+}
+# quotients and remainders come from functions of the core library
+$fn: msp_computed(ptr cx, ptr rf, ptr helper, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 op <- rd(rf, RF_MSP_OPERATION);
+    $if ((w & W_CHECK_DIVIDE) != 0 && is_division(op)) {
+        msp_get(cx, rf, b, MSP_B, 4);
+        msp_test_zero(cx, MSP_B, 4);
+        msp_check(cx, "jne", TRAP_DIVIDE);
+    }
+    $if (size_of_width(w) > 4 && signed_width(w) && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+        # the smallest value divided by -1 does not fit
+        $var: int64 label <- local_label(cx);
+        msp_get(cx, rf, b, MSP_B, 4);
+        msp_pair(cx, "mov", MSP_B, 5);
+        $var: int64 k <- 1;
+        $while (k < 4) { msp_pair(cx, "and", MSP_B + k, 5); k <- k + 1; }
+        msp_immediate(cx, "cmp", 65535, 5);
+        msp_to(cx, "jne", label);
+        msp_get(cx, rf, a, MSP_A, 4);
+        msp_pair(cx, "mov", MSP_A, 5);
+        msp_pair(cx, "bis", MSP_A + 1, 5);
+        msp_pair(cx, "bis", MSP_A + 2, 5);
+        msp_one(cx, "tst", 5);
+        msp_to(cx, "jne", label);
+        msp_immediate(cx, "cmp", 32768, MSP_A + 3);
+        msp_to(cx, "jne", label);
+        msp_trap(cx, TRAP_OVERFLOW);
+        msp_ok(cx, label);
+    }
+    msp_call_wide(cx, rf, helper, a, b);
+    # the 64 bit answer of a narrower division must be the extension of its own low part
+    $if ((w & W_CHECK_OVERFLOW) != 0) { msp_check_fits(cx, w); }
+    msp_store_result(cx, rf, w, d);
+}
+$fn: msp_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    wr(rf, RF_MSP_OPERATION, op);
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $if (helper as int64 != 0) { msp_computed(cx, rf, helper, d, a, b, w); $ret; }
+    $if (is_division(op)) { die("mvc: an operation without its function in the MSP430 back end"); }
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        msp_call_wide(cx, rf, test, a, b);
+        msp_test_zero(cx, MSP_A, 2);
+        msp_check(cx, "jz", TRAP_OVERFLOW);
+    }
+    msp_get(cx, rf, a, MSP_A, 4);
+    msp_get(cx, rf, b, MSP_B, 4);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD) { msp_chain(cx, "add", "addc", MSP_B, MSP_A, 4); arithmetic <- true; }
+    $else $if (op == B_SUB) { msp_chain(cx, "sub", "subc", MSP_B, MSP_A, 4); arithmetic <- true; }
+    $else $if (op == B_MUL) { out_line(cx, "    call #mvc_msp430_multiply"); }
+    $else $if (op == B_AND) { msp_chain(cx, "and", "and", MSP_B, MSP_A, 4); }
+    $else $if (op == B_OR) { msp_chain(cx, "bis", "bis", MSP_B, MSP_A, 4); }
+    $else $if (op == B_XOR) { msp_chain(cx, "xor", "xor", MSP_B, MSP_A, 4); }
+    $else { msp_shift(cx, op, w); }
+    # a sum or difference of 64 bits that does not fit sets the overflow flag when signed; unsigned, a sum sets the carry and a
+    # difference clears it
+    $if (arithmetic && check && n == 8) {
+        $if (signed_width(w)) { msp_check_no_overflow(cx); }
+        $else $if (op == B_ADD) { msp_check(cx, "jnc", TRAP_OVERFLOW); }
+        $else { msp_check(cx, "jc", TRAP_OVERFLOW); }
+    }
+    # narrower sums, differences and products are exact in 64 bits
+    $if (check && n < 8 && (arithmetic || op == B_MUL)) { msp_check_fits(cx, w); }
+    msp_store_result(cx, rf, w, d);
+}
+# the flags of A minus B over 64 bits; A is changed. The zero flag then speaks of the highest word alone.
+$fn: msp_subtract_flags(ptr cx) -> void { msp_chain(cx, "sub", "subc", MSP_B, MSP_A, 4); }
+$fn: msp_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    # "greater" and "less or equal" are the others with the operands exchanged
+    $if (c == C_GT || c == C_LE) { msp_get(cx, rf, b, MSP_A, 4); msp_get(cx, rf, a, MSP_B, 4); }
+    $else { msp_get(cx, rf, a, MSP_A, 4); msp_get(cx, rf, b, MSP_B, 4); }
+    $var: ptr jump <- "jeq";
+    $if (c == C_EQ || c == C_NE) {
+        msp_chain(cx, "xor", "xor", MSP_B, MSP_A, 4);
+        msp_test_zero(cx, MSP_A, 4);
+        $if (c == C_NE) { jump <- "jne"; }
+    } $else {
+        msp_subtract_flags(cx);
+        $if (c == C_LT || c == C_GT) {
+            $if (signed_width(w)) { jump <- "jl"; } $else { jump <- "jlo"; }
+        } $else {
+            $if (signed_width(w)) { jump <- "jge"; } $else { jump <- "jhs"; }
+        }
+    }
+    # a move leaves the flags alone
+    $var: int64 label <- local_label(cx);
+    msp_immediate(cx, "mov", 1, 6);
+    msp_to(cx, jump, label);
+    msp_immediate(cx, "mov", 0, 6);
+    msp_ok(cx, label);
+    msp_put_word(cx, rf, d, 6);
+}
+$fn: msp_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    msp_get(cx, rf, a, MSP_B, 4);
+    msp_load_constant(cx, MSP_A, 0, 4);
+    msp_chain(cx, "sub", "subc", MSP_B, MSP_A, 4);
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        $if (size_of_width(w) == 8) { msp_check_no_overflow(cx); }
+        $else { msp_check_fits(cx, w); }
+    }
+    msp_store_result(cx, rf, w, d);
+}
+# continues when the 64 bit value in the A registers is below the one in the B registers as unsigned numbers, else traps
+$fn: msp_check_below(ptr cx, int64 kind) -> void {
+    msp_subtract_flags(cx);
+    msp_check(cx, "jlo", kind);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# a word access that must be one instruction reaches the right bytes only at an even address; a development build traps an odd one
+$fn: msp_check_even(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    msp_immediate(cx, "bit", 1, 5);
+    msp_check(cx, "jz", TRAP_UNDEFINED);
+}
+# "op k(r5), rD" and "op rS, k(r5)"
+$fn: msp_from_address(ptr cx, ptr op, int64 k, int64 d) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_number(cx, k);
+    out_with(cx, "(r5), r", d, "");
+}
+$fn: msp_to_address(ptr cx, ptr op, int64 s, int64 k) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_text(cx, " r");
+    out_number(cx, s);
+    out_with(cx, ", ", k, "(r5)");
+}
+# the A registers <- the bytes at the address in r5; r6 is used
+$fn: msp_read_bytes(ptr cx, int64 n) -> void {
+    $if (n == 1) { msp_from_address(cx, "mov.b", 0, MSP_A); $ret; }
+    $var: int64 k <- 0;
+    $while (k < n // 2) {
+        msp_from_address(cx, "mov.b", 2 * k, MSP_A + k);
+        msp_from_address(cx, "mov.b", 2 * k + 1, 6);
+        msp_one(cx, "swpb", 6);
+        msp_pair(cx, "bis", 6, MSP_A + k);
+        k <- k + 1;
+    }
+}
+# the bytes at the address in r5 <- the A registers; r6 is used
+$fn: msp_write_bytes(ptr cx, int64 n) -> void {
+    $if (n == 1) { msp_to_address(cx, "mov.b", MSP_A, 0); $ret; }
+    $var: int64 k <- 0;
+    $while (k < n // 2) {
+        msp_to_address(cx, "mov.b", MSP_A + k, 2 * k);
+        msp_pair(cx, "mov", MSP_A + k, 6);
+        msp_one(cx, "swpb", 6);
+        msp_to_address(cx, "mov.b", 6, 2 * k + 1);
+        k <- k + 1;
+    }
+}
+$fn: msp_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    msp_get(cx, rf, a, 5, 1);
+    $if ((w & W_VOLATILE) != 0 && size_of_width(w) == 2) {
+        msp_check_even(cx);
+        msp_from_address(cx, "mov", 0, MSP_A);
+    } $else { msp_read_bytes(cx, size_of_width(w)); }
+    msp_store_result(cx, rf, w, d);
+}
+$fn: msp_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    msp_get(cx, rf, b, MSP_A, 4);
+    msp_get(cx, rf, a, 5, 1);
+    $if ((w & W_VOLATILE) != 0 && size_of_width(w) == 2) {
+        msp_check_even(cx);
+        msp_to_address(cx, "mov", MSP_A, 0);
+    } $else { msp_write_bytes(cx, size_of_width(w)); }
+}
+# copies or clears count bytes: r5 is the destination, r6 the source, r7 counts down
+$fn: msp_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    msp_get(cx, rf, a, 5, 1);
+    $if (copy) { msp_get(cx, rf, b, 6, 1); }
+    msp_immediate(cx, "mov", count, 7);
+    $var: int64 again <- local_label(cx);
+    msp_ok(cx, again);
+    $if (copy) {
+        out_line(cx, "    mov.b @r6+, r12");
+        out_line(cx, "    mov.b r12, 0(r5)");
+    } $else { out_line(cx, "    mov.b #0, 0(r5)"); }
+    msp_one(cx, "inc", 5);
+    msp_one(cx, "dec", 7);
+    msp_to(cx, "jne", again);
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+# the places of the 16 bit words of values with the given width words: four places for each value, -1 for those it does not use. Values of
+# up to 16 bits take the next free register of r12 to r15; values of 32 bits two of them, or r15 and a word of the stack while nothing is
+# on the stack yet; values of 64 bits all four or the stack, and later arguments may then still take the registers. On the stack every word
+# takes 2 bytes, bytes included, as GCC and Clang place them (the TI document packs bytes). out receives the bytes of the stack.
+$fn: msp_places(ptr cx, ptr widths, ptr out) -> ptr {
+    $var: ptr r <- list_new(cx);
+    $var: int64 next <- 0;
+    $var: int64 stack <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) {
+        $var: int64 words <- msp_words(size_of_width(list_get(widths, i)));
+        $var: int64 in_registers <- 0;
+        $if (next + words <= 4 && (words != 4 || next == 0)) { in_registers <- words; }
+        $else $if (words == 2 && next == 3 && stack == 0) { in_registers <- 1; }
+        $var: int64 k <- 0;
+        $while (k < 4) {
+            $var: int64 place <- -1;
+            $if (k < in_registers) { place <- MSP_A + next; next <- next + 1; }
+            $else $if (k < words) { place <- MSP_ON_STACK + stack; stack <- stack + 2; }
+            list_push(cx, r, place);
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    wr(out, 0, stack);
+    $ret r;
+}
+# the bytes below the frame that the calls of a function need for their arguments on the stack
+$fn: msp_outgoing(ptr cx, ptr f) -> int64 {
+    $var: ptr widths <- list_new(cx);
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 most <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_ARGUMENT) { list_push(cx, widths, rd(i, IR_W)); }
+        $if (rd(i, IR_OP) == IR_CALL) {
+            msp_places(cx, widths, out);
+            $if (rd(out, 0) > most) { most <- rd(out, 0); }
+            list_cut(widths, 0);
+        }
+        $if (rd(i, IR_OP) == IR_BINARY && (narrow_operation_helper(cx, rd(i, IR_C), rd(i, IR_W)) as int64 != 0 || narrow_check_helper(rd(i, IR_C), rd(i, IR_W)) as int64 != 0)) {
+            $if (most < 8) { most <- 8; }
+        }
+        off <- off + IR_BYTES;
+    }
+    $ret most;
+}
+# collected arguments are pairs (temporary, width word)
+$fn: msp_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr places <- msp_places(cx, widths, alloc(cx, 8));
+    i <- 0;
+    $while (i < list_len(widths)) {
+        $var: int64 k <- 0;
+        $while (k < 4) {
+            $var: int64 place <- list_get(places, 4 * i + k);
+            $var: int64 from <- msp_place(rf, list_get(args, 2 * i)) + 2 * k;
+            $if (place >= MSP_ON_STACK) {
+                out_text(cx, "    mov ");
+                out_number(cx, from);
+                out_with(cx, "(r4), ", place - MSP_ON_STACK, "(r1)");
+            } $else $if (place >= 0) { msp_from_frame(cx, "mov", from, place); }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $if (name as int64 != 0) { out_named(cx, "    call #", name, ""); }
+    $else {
+        msp_get(cx, rf, target, 5, 1);
+        msp_one(cx, "call", 5);
+    }
+    list_cut(args, 0);
+    $if (d >= 0) { msp_store_result(cx, rf, w, d); }
+}
+# stores parameter number k into its local variable
+$fn: msp_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        # the one parameter of an interrupt handler: the address of the saved status register, the program counter behind it
+        msp_pair(cx, "mov", 4, 5);
+        msp_immediate(cx, "add", MSP_SAVED_BYTES + MSP_INTERRUPT_BYTES, 5);
+        msp_to_frame(cx, "mov", 5, 0 - offset);
+        $ret;
+    }
+    $var: ptr places <- rdp(rf, RF_PARAMS);
+    $var: int64 j <- 0;
+    $while (j < msp_words(n)) {
+        $var: int64 place <- list_get(places, 4 * k + j);
+        $var: ptr op <- "mov";
+        $if (n == 1) { op <- "mov.b"; }
+        $if (place >= MSP_ON_STACK) {
+            out_text(cx, "    ");
+            out_text(cx, op);
+            out_byte(cx, 32);
+            out_number(cx, MSP_SAVED_BYTES + 2 + place - MSP_ON_STACK);
+            out_with(cx, "(r4), ", 2 * j - offset, "(r4)");
+        } $else { msp_to_frame(cx, op, place, 2 * j - offset); }
+        j <- j + 1;
+    }
+}
+$fn: msp_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# inputs arrive in r12 to r15; the output is taken from r12
+$fn: msp_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $if (list_len(inputs) > 4) { die("error[bad_assembly]: an $asm block for MSP430 takes at most four inputs"); }
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { msp_get(cx, rf, list_get(inputs, i), MSP_A + i, 1); i <- i + 1; }
+    msp_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        msp_get(cx, rf, rd(record, AS_OUT), 5, 1);
+        msp_write_bytes(cx, size_of_width(rd(record, AS_OUT_WIDTH)));
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# one processor and no instruction that exchanges: an access is made atomic against interrupts by clearing GIE, and the status register is
+# put back. A non maskable interrupt is not held off.
+$fn: msp_hold(ptr cx) -> void {
+    out_line(cx, "    push r2");
+    msp_mask(cx);
+}
+$fn: msp_release(ptr cx) -> void {
+    out_line(cx, "    pop r2");
+    out_line(cx, "    nop");
+}
+$fn: msp_sized(int64 w) -> ptr { $if (size_of_width(w) == 1) { $ret "mov.b"; } $ret "mov"; }
+$fn: msp_atomic_address(ptr cx, ptr rf, int64 a, int64 w) -> void {
+    msp_get(cx, rf, a, 5, 1);
+    $if (size_of_width(w) == 2) { msp_check_even(cx); }
+}
+$fn: msp_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    msp_atomic_address(cx, rf, a, w);
+    # one instruction reads one or two bytes
+    msp_from_address(cx, msp_sized(w), 0, MSP_A);
+    msp_store_result(cx, rf, w, d);
+}
+$fn: msp_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    msp_get(cx, rf, b, MSP_A, 1);
+    msp_atomic_address(cx, rf, a, w);
+    msp_to_address(cx, msp_sized(w), MSP_A, 0);
+}
+# d <- the old value at a; c is stored when the old value equals b
+$fn: msp_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    msp_get(cx, rf, b, MSP_B, 1);
+    msp_get(cx, rf, c, 6, 1);
+    msp_atomic_address(cx, rf, a, w);
+    $var: int64 end <- local_label(cx);
+    msp_hold(cx);
+    msp_from_address(cx, msp_sized(w), 0, MSP_A);
+    $if (size_of_width(w) == 1) { msp_pair(cx, "cmp.b", MSP_B, MSP_A); } $else { msp_pair(cx, "cmp", MSP_B, MSP_A); }
+    msp_to(cx, "jne", end);
+    msp_to_address(cx, msp_sized(w), 6, 0);
+    msp_ok(cx, end);
+    msp_release(cx);
+    msp_store_result(cx, rf, w, d);
+}
+# d <- the old value at a; the sum with b is stored
+$fn: msp_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    msp_get(cx, rf, b, MSP_B, 1);
+    msp_atomic_address(cx, rf, a, w);
+    msp_hold(cx);
+    msp_from_address(cx, msp_sized(w), 0, MSP_A);
+    msp_pair(cx, "add", MSP_A, MSP_B);
+    msp_to_address(cx, msp_sized(w), MSP_B, 0);
+    msp_release(cx);
+    msp_store_result(cx, rf, w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: msp_jump(ptr cx, ptr rf, ptr kind, int64 label) -> void {
+    out_text(cx, "    br #");
+    rv_local_label(cx, rf, kind, label);
+    out_byte(cx, 10);
+}
+$fn: msp_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        $var: int64 k <- 0;
+        $while (k < 4) { msp_constant_to_frame(cx, a >&s (16 * k), msp_place(rf, d) + 2 * k); k <- k + 1; }
+    } $else $if (op == IR_LOCAL) {
+        msp_pair(cx, "mov", 4, 5);
+        msp_immediate(cx, "sub", a, 5);
+        msp_put_word(cx, rf, d, 5);
+    } $else $if (op == IR_SYMBOL || op == IR_STRING) {
+        $if (op == IR_SYMBOL) {
+            out_text(cx, "    mov #");
+            out_text(cx, a as ptr);
+            out_line(cx, ", r5");
+        } $else { out_with(cx, "    mov #.Lstr", a, ", r5"); }
+        msp_put_word(cx, rf, d, 5);
+    } $else $if (op == IR_LOAD) { msp_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { msp_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { msp_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { msp_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { msp_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { msp_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        $var: int64 label <- local_label(cx);
+        msp_get(cx, rf, a, MSP_A, 4);
+        msp_test_zero(cx, MSP_A, 4);
+        msp_immediate(cx, "mov", 1, 6);
+        msp_to(cx, "jeq", label);
+        msp_immediate(cx, "mov", 0, 6);
+        msp_ok(cx, label);
+        msp_put_word(cx, rf, d, 6);
+    } $else $if (op == IR_INVERT) {
+        msp_get(cx, rf, a, MSP_A, 4);
+        $var: int64 k <- 0;
+        $while (k < 4) { msp_one(cx, "inv", MSP_A + k); k <- k + 1; }
+        msp_store_result(cx, rf, w, d);
+    } $else $if (op == IR_NEGATE) { msp_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        msp_get(cx, rf, a, MSP_A, 4);
+        msp_store_result(cx, rf, w, d);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { msp_jump(cx, rf, "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        msp_get(cx, rf, a, MSP_A, 4);
+        msp_test_zero(cx, MSP_A, 4);
+        # conditional jumps are short: the one that does not jump goes over a far jump
+        $if (op == IR_JUMP_ZERO) { out_line(cx, "    jne 99f"); } $else { out_line(cx, "    jeq 99f"); }
+        msp_jump(cx, rf, "b", c);
+        out_line(cx, "99:");
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { msp_call(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { msp_get(cx, rf, a, MSP_A, msp_words(size_of_width(w))); }
+        msp_jump(cx, rf, "r", 0);
+    } $else $if (op == IR_PARAMETER) { msp_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { msp_atomic_load(cx, rf, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { msp_atomic_store(cx, rf, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { msp_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { msp_fetch_add(cx, rf, d, a, b, w); }
+    # one processor, and mvc keeps the order of its accesses
+    $else $if (op == IR_FENCE) { }
+    $else $if (op == IR_BOUNDS) {
+        msp_get(cx, rf, a, MSP_A, 4);
+        msp_load_constant(cx, MSP_B, c, 4);
+        msp_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        msp_get(cx, rf, a, MSP_A, 4);
+        msp_get(cx, rf, b, MSP_B, 4);
+        msp_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { msp_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { msp_trap(cx, c); }
+    $else { die("mvc: an instruction the MSP430 back end does not have"); }
+}

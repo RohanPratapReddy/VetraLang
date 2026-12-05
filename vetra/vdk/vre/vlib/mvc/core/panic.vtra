@@ -50,6 +50,14 @@ $fn: panic_stand() -> void {
         hlt
     } } }
 }
+# interrupts are masked, and the instruction after the one that clears GIE may still be interrupted
+@cfg(target_arch = "msp430")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "msp430") {
+        bic #8, r2
+        nop
+    } } }
+}
 # Thumb code, written for the Cortex-M: interrupts of configurable priority are masked first
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: panic_stand() -> void {

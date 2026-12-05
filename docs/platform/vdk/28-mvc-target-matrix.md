@@ -24,7 +24,8 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | Xtensa, Core Architecture with the Windowed Register Option, little-endian (`--target=xtensa`; `back/xtensa/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/xtensa_target`); never linked or executed | none |
 | AVR: AVRe, AVRe+, AVRxm, AVRxt with a 16 bit program counter and `CALL`, `JMP` (`--target=avr`, assembled as `avr5`; `back/avr/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/avr_target`); never linked or executed | none |
 | AVR without `CALL` and `JMP` (ATtiny85) and the ATmega2560, selected by a chip description; Xtensa with the CALL0 convention (ESP8266) | built for the AVR parts (images linked once); CALL0 **written, untested** | page 29 | none |
-| the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); Xtensa big-endian; every other processor (PIC, 8051, MSP430, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals) | none |
+| MSP430, small model, 16 bit addresses (`--target=msp430`; `back/msp430/`) | written 2026-12-05, firmware and kernel profiles; Section 11 | **syntax**: a part and the toolkit core assembled with `clang`; nothing linked or run | none |
+| the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); Xtensa big-endian; the large model of MSP430X (refused: `msp430x`); every other processor (PIC, 8051, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals made before 2026-12-05) | none |
 
 ## 2. Checks per target, today
 
@@ -211,3 +212,24 @@ with `--chip` `mvc` writes the start up code, vector table and linker script, an
 | interrupts | `@interrupt` is refused: exception entry is a `@naked` function with `$asm`; `mvc_fault_entry` for the program's vector table masks IRQ and FIQ |
 | library | context switching has a form without BLX; `panic_stand` masks through the status register and loops without WFI; the RP2040 second core start exists only in Thumb code; the spinlock needs `armv6k` or later |
 | absent | chip descriptions, start up code, mixing with Thumb objects (untested), hosted programs |
+
+## 11. MSP430 (written 2026-12-05, syntax compiled only)
+
+Sources, read as reference only and not part of the repository: Texas Instruments, MSP430x2xx Family User's Guide (SLAU144K) and MSP430 Embedded
+Application Binary Interface (SLAA534A). The places of arguments of one C probe were also compared with what `clang` makes of it.
+
+| Subject | MSP430 |
+| :--- | :--- |
+| processors | the 16 bit CPU with code and data in the small model (16 bit addresses), which MSP430X parts run below 64 KiB. `--target=msp430x` (the large model, 20 bit addresses) is refused |
+| calls | `r12` to `r15` carry the first arguments: 16 bits one register, 32 bits two (or `r15` and a word of the stack), 64 bits all four or the stack, after which later arguments may still take them. `r4` to `r10` are kept by the called function, results in `r12` to `r15`. On the stack every word of an argument takes 2 bytes, bytes included, as GCC and Clang place them; the TI document packs bytes, so TI's own compiler is not expected to agree there |
+| frames | `r4` is the frame pointer; every function saves `r4` to `r10` (14 bytes, before the stack test); at most 32000 bytes |
+| arithmetic | word by word; products by a routine of the output, quotients and checked 64 bit products from `library/core/wide.vtra`. The hardware multiplier, a peripheral of some devices, is not used |
+| memory | loads and stores that are not volatile move byte by byte, so packed and odd addresses are safe. Volatile and atomic accesses of two bytes are one word access; a development build traps an odd address (kind 5), as the processor would silently reach the byte before it |
+| atomics | one and two bytes, made indivisible by clearing GIE with the status register saved; a non maskable interrupt is not held off |
+| interrupts | `@interrupt` functions save `r4` to `r15` and end in `RETI`; the one parameter, if written, is the address of the saved status register, the program counter behind it. The vector table is the program's |
+| `$asm` | `$target <- "msp430"`; at most four inputs in `r12` to `r15`, output from `r12`; 16 bits at most; `r0` to `r4` cannot be clobbered |
+| development run time | as Section 6; no fault entry (the processor resets on its faults); a trap of a production build clears GIE and stays at one place. The program supplies `__mvc_stack_limit`, `__mvc_stack_top`, start up code and the linker script; the limit needs room for the 14 bytes a function saves and the 10 more of a handler |
+| images | `-c` and `-S` use `clang` (whose MSP430 target it marks experimental); a link needs `--ld` and the program's script, and has never been made |
+| refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 32 and 64 bits, `$asm` values wider than 16 bits |
+| library | the core facade without `registers`, `ring`, `timer`; no `library/kernel`, no chip descriptions; the toolkit core facade compiles, the rest of the toolkit was not tried |
+| unconfirmed | no instruction sequence has been executed; agreement of structure layouts with another compiler is not tested |

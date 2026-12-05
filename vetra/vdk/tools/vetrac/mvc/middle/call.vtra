@@ -350,7 +350,7 @@ $fn: access_pointer(ptr cx, ptr n, ptr out, int64 widest) -> ptr {
     $if (ty_kind(t) != K_PTR || rd(t, TY_ELEM) == 0 || !ty_is_scalar(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "a typed pointer to an integer, pointer, bool or enum is needed", t, 0 as ptr); }
     wr(out, 0, load_value(cx, at, v));
     $if (ty_is_wide(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "float80 has no single volatile or atomic access", t, 0 as ptr); }
-    $if (ty_size(ty_elem(t)) > widest && word_bytes(cx) == 2) { fail_types(cx, at, "access_too_wide", "AVR has no single volatile or atomic access wider than a pointer: use accesses of 8 bits in the order the device asks for", t, 0 as ptr); }
+    $if (ty_size(ty_elem(t)) > widest && word_bytes(cx) == 2) { fail_types(cx, at, "access_too_wide", "a 16 bit target has no single volatile or atomic access wider than a pointer: use narrower accesses in the order the device asks for", t, 0 as ptr); }
     $if (ty_size(ty_elem(t)) > widest) { fail_types(cx, at, "access_too_wide", "this target has no single volatile or atomic access of this width: use two accesses of 32 bits and say what keeps them together", t, 0 as ptr); }
     $ret ty_elem(t);
 }

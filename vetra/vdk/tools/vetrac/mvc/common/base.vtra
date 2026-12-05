@@ -62,6 +62,8 @@ $const: int64 TARGET_WASM32 <- 6;
 $const: int64 TARGET_XTENSA <- 7;
 $const: int64 TARGET_AVR <- 8;
 $const: int64 TARGET_X86 <- 9;
+# a target with 16 bit pointers, as AVR
+$const: int64 TARGET_MSP430 <- 10;
 # the core of a 32 bit Arm build, whose code is Thumb: the Cortex-M cores, then the application and real time profiles of ARMv7
 $const: int64 X_CORE <- 856;
 $const: int64 CORE_ARMV6M <- 1;
@@ -91,7 +93,7 @@ $fn: rdp(ptr p, int64 off) -> ptr { $ret load_i64(p + off) as ptr; }
 $fn: wrp(ptr p, int64 off, ptr v) -> void { store_i64(p + off, v as int64); }
 # the pointer width of the build target in bytes: the size of a pointer, of usize and isize and of a slice's count. It says nothing about
 # the compiler itself, which keeps every value of the target in 64 bits.
-$fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR) { $ret 2; } $if (rd(cx, X_TARGET) >= TARGET_RISCV32) { $ret 4; } $ret 8; }
+$fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430) { $ret 2; }$if (rd(cx, X_TARGET) >= TARGET_RISCV32) { $ret 4; } $ret 8; }
 # the largest size a type may have: what the isize of a 16 bit target counts, and a fixed limit elsewhere
 $fn: type_size_limit(ptr cx) -> int64 { $if (word_bytes(cx) == 2) { $ret 32767; } $ret 268435456; }
 $fn: narrow_pointers(ptr cx) -> bool { $ret word_bytes(cx) < 8; }
