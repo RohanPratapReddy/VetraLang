@@ -1,0 +1,181 @@
+$lang: 6;
+# index_fetch.vtra : the fetch of one index file of a sparse registry (docs/platform/vre/3 section 8, modules-and-package-manager.md section 7.1):
+#   GET <origin>/index/<prefix>/<name>      the prefix is 1/, 2/, 3/<first>/ or <two>/<next two>/ by the length of the name
+# Narrow on purpose, and every limit refuses:
+#   origin   http://<address of 127.0.0.0/8>:<port> only. Secured transport is not wired here, so https is refused, and nothing is sent in the clear
+#            to an address that is not this machine. No credential is ever sent.
+#   name     lower case letters, digits, '-' and '_', at most sixty four. The protocol gives scoped names no path.
+#   answer   status 200 with one Content-Length of at most four megabytes and exactly that many bytes; no transfer or content encoding, no redirect
+#            (the design allows one for archive downloads only). 404 is a missing module; everything else is an unreachable registry.
+# The bytes are handed out only when a signed snapshot that the caller supplies names them (index_snapshot): the documents fix no address a
+# snapshot is served at, so none is assumed. Not built: conditional requests, the registry's config.json, retries, archive downloads.
+$import: ../../foundation/layout/status;
+$import: ../../foundation/layout/text;
+$import: ../integrity/index_snapshot;
+$import: ../../vlib/vndi/foundation;
+$import: ../../vlib/vndi/providers;
+
+$const: uint64 VRE_FETCH_BODY <- 4194304;
+$const: uint64 VRE_FETCH_HEAD <- 8192;
+$const: uint64 VRE_FETCH_NAME <- 64;
+
+# the path of the index file of a package, empty for a name that has none
+$fn: vre_index_path(str name) -> str {
+    $var: uint64 n <- name.len();
+    $var: uint64 i <- 0;
+    $if (n == 0 || n > VRE_FETCH_NAME) { $ret ""; }
+    $while (i < n) {
+        $var: uint8 c <- name.byte_at(i);
+        $if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) { $ret ""; }
+        i <- i + 1;
+    }
+    $var: str path <- "/index/";
+    $if (n == 1) { path <- vre_text_join(path, "1/"); }
+    $else $if (n == 2) { path <- vre_text_join(path, "2/"); }
+    $else $if (n == 3) { path <- vre_text_join(path, vre_text_join("3/", vndi_sub(name, 0, 1))); path <- vre_text_join(path, "/"); }
+    $else {
+        path <- vre_text_join(path, vre_text_join(vndi_sub(name, 0, 2), "/"));
+        # the next two characters
+        path <- vre_text_join(path, vre_text_join(vndi_sub(name, 2, 4), "/"));
+    }
+    $ret vre_text_join(path, name);
+}
+
+# the endpoint of an origin of this machine; false for every other text
+$fn: vre_fetch_origin(str origin, &mut transport_endpoint out) -> bool {
+    $if (!origin.starts_with("http://") || origin.len() > 64) { $ret false; }
+    $var: str rest <- vndi_sub(origin, 7, origin.len());
+    $var: int64 colon <- rest.find(":");
+    $if (colon <= 0) { $ret false; }
+    $var: Option[$list[uint8]] address <- vndi_parse_dotted(vndi_sub(rest, 0, colon as uint64));
+    $var: Option[uint64] port <- vndi_parse_u64(vndi_sub(rest, colon as uint64 + 1, rest.len()), 65535);
+    $if (address.is_none() || port.is_none() || port.unwrap() == 0) { $ret false; }
+    $var: $list[uint8] octets <- address.unwrap();
+    $if (octets[0] != 127) { $ret false; }
+    out.address.is_six <- false;
+    out.address.octets <- octets;
+    out.port <- port.unwrap() as uint16;
+    $ret true;
+}
+
+# true when the descriptor is ready before the clock passes `until`
+$fn: vre_fetch_wait(int64 d, int64 events, uint64 until) -> bool {
+    $while (true) {
+        $if (vndi_poll_now(d, events)) { $ret true; }
+        $if (vndi_clock_ns(1) >= until) { $ret false; }
+        sleep_ns(vndi_poll_pause_ns);
+    }
+    $ret false;
+}
+
+# the length of the head including its empty line, zero while it is not complete
+$fn: vre_fetch_head_end(&$list[uint8] got) -> uint64 {
+    $var: uint64 i <- 3;
+    $while (i < got.len()) {
+        $if (got[i] == 10 && got[i - 1] == 13 && got[i - 2] == 10 && got[i - 3] == 13) { $ret i + 1; }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+
+# a head line of the given name in any case; `lower` is the name in lower case with its colon
+$fn: vre_fetch_is(str line, str lower) -> bool {
+    $if (line.len() < lower.len()) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < lower.len()) {
+        $if (vndi_ascii_lower(line.byte_at(i)) != lower.byte_at(i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# the status of an answer head and, for 200, the length of its body
+$fn: vre_fetch_head(str head, &mut uint64 length) -> int64 {
+    $var: $list[str] lines <- vndi_split(head, 10);
+    $if (lines.len() < 2 || !(lines[0].starts_with("HTTP/1.1 ") || lines[0].starts_with("HTTP/1.0 "))) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    $if (lines[0].len() < 13) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    $if (lines[0].byte_at(12) != ' ' && lines[0].byte_at(12) != 13) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    $var: str status <- vndi_sub(lines[0], 9, 12);
+    $if (status == "404") { $ret VRE_E_MODULE_NOT_FOUND; }
+    $if (status != "200") { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    $var: uint64 lengths <- 0;
+    $var: uint64 i <- 1;
+    $while (i < lines.len()) {
+        $var: str line <- vndi_trim(lines[i]);
+        # the carriage return of an empty last line is trimmed away
+        $if (vre_fetch_is(line, "transfer-encoding:") || vre_fetch_is(line, "content-encoding:")) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+        $if (vre_fetch_is(line, "content-length:")) {
+            $var: Option[uint64] n <- vndi_parse_u64(vndi_trim(vndi_sub(line, 15, line.len())), VRE_FETCH_BODY);
+            $if (n.is_none()) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+            *length <- n.unwrap();
+            lengths <- lengths + 1;
+        }
+        i <- i + 1;
+    }
+    $if (lengths != 1) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    $ret VRE_OK;
+}
+
+# one request on an open socket; body is filled only on VRE_OK
+$fn: vre_fetch_exchange(int64 d, &$list[uint8] request, uint64 until, &mut $list[uint8] body) -> int64 {
+    $if (!vre_fetch_wait(d, vndi_poll_writable, until)) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    # a refused connection answers this write with an error
+    $if (!vndi_write_descriptor(d, request)) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    $var: $list[uint8] got;
+    $var: uint64 head <- 0;
+    $var: uint64 length <- 0;
+    $var: Arr[uint8:4096] chunk;
+    $while (head == 0 || got.len() < head + length) {
+        $if (!vre_fetch_wait(d, vndi_poll_readable, until)) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+        $var: int64 n <- vndi_os_call(vndi_os_read, d, (&chunk) as ptr as int64, 4096, 0, 0);
+        $if (n == vndi_errno_again || n == vndi_errno_intr) { $continue; }
+        # the end of the stream before the announced length is a cut answer
+        $if (n <= 0) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+        $var: uint64 i <- 0;
+        $while (i < n as uint64) { got.push(chunk[i]); i <- i + 1; }
+        $if (head == 0) {
+            head <- vre_fetch_head_end(&got);
+            $if (head > VRE_FETCH_HEAD || (head == 0 && got.len() > VRE_FETCH_HEAD)) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+            $if (head > 0) {
+                $var: $list[uint8] bytes <- vndi_bytes_slice(&got, 0, head);
+                $var: int64 st <- vre_fetch_head(vndi_list_str(&bytes), &mut length);
+                $if (st != VRE_OK) { $ret st; }
+            }
+        }
+    }
+    $if (got.len() != head + length) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    $var: uint64 k <- head;
+    $while (k < got.len()) { body.push(got[k]); k <- k + 1; }
+    $ret VRE_OK;
+}
+
+# the unverified bytes of an index file. offline answers without opening a connection; timeout_ms bounds the whole exchange
+$fn: vre_index_get(str origin, str name, bool offline, uint64 timeout_ms, &mut $list[uint8] body) -> int64 {
+    $var: str path <- vre_index_path(name);
+    $var: transport_endpoint e;
+    $if (path.len() == 0) { $ret VRE_E_MODULE_NOT_FOUND; }
+    $if (offline) { $ret VRE_E_OFFLINE_MISS; }
+    $if (!vre_fetch_origin(origin, &mut e) || timeout_ms == 0 || timeout_ms > 600000) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    $var: str text <- vre_text_join(vre_text_join("GET ", path), vre_text_join(" HTTP/1.1\r\nHost: ", vndi_sub(origin, 7, origin.len())));
+    text <- vre_text_join(text, "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
+    $var: $list[uint8] request <- vndi_bytes_of(text);
+    $var: uint64 until <- vndi_clock_ns(1) + timeout_ms * 1000000;
+    $var: int64 d <- vndi_socket_open(&e, vndi_socket_stream);
+    $if (d < 0) { $ret VRE_E_REGISTRY_UNREACHABLE; }
+    $var: int64 st <- vre_fetch_exchange(d, &request, until, body);
+    vndi_close_descriptor(d);
+    $ret st;
+}
+
+# the index file of a package, appended to `index` only when the snapshot the caller supplies verifies for these bytes under an anchor of the
+# registry (see vre_index_snapshot_check); a fetched file that no snapshot covers is VRE_E_REGISTRY_SIGNATURE and is dropped
+$fn: vre_index_fetch(str origin, str trust, str registry, str name, &$list[uint8] snapshot, uint64 now, &VreSnapshot seen, bool offline,
+        uint64 timeout_ms, &mut $list[uint8] index, &mut VreSnapshot out) -> int64 {
+    $var: $list[uint8] body;
+    $var: int64 st <- vre_index_get(origin, name, offline, timeout_ms, &mut body);
+    $if (st != VRE_OK) { $ret st; }
+    $if (vre_index_snapshot_check(trust, registry, name, &body, snapshot, now, seen, out) != VRE_OK) { $ret VRE_E_REGISTRY_SIGNATURE; }
+    $var: uint64 i <- 0;
+    $while (i < body.len()) { index.push(body[i]); i <- i + 1; }
+    $ret VRE_OK;
+}

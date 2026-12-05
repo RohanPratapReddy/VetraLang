@@ -1,12 +1,15 @@
 $lang: 6;
-# probes.vtra : what a site test can learn about the host by reading only (docs/platform/vre/9 section 4): entropy, control groups and the
-# certificate bundle of a runtime. Executable memory under write protection rules needs a mapping and is reported as not probed.
+# probes.vtra : what a site test can learn about the host (docs/platform/vre/9 section 4): entropy, control groups and the certificate bundle of a
+# runtime by reading, and executable memory under write protection rules by a mapping of its own: one page that is writable is changed to executable
+# (docs/platform/vre/1, the JIT rows), never both at once. Nothing is written to the page and nothing in it is run; it is given back.
 $import: ../../foundation/files/confined;
 $import: ../../vlib/vndi/foundation;
 
 $const: uint64 VRE_PROBE_NOT_PROBED <- 0;
 $const: uint64 VRE_PROBE_PRESENT <- 1;
 $const: uint64 VRE_PROBE_ABSENT <- 2;
+$const: int64 VRE_PROBE_PAGE <- 4096;
+$const: int64 VRE_PROBE_READ_EXECUTE <- 5;
 
 $struct: VreProbes { uint64 entropy; uint64 control_groups; uint64 certificates; uint64 executable_memory; }
 
@@ -23,12 +26,23 @@ $fn: vre_probe_file(str path, uint64 ceiling) -> uint64 {
     $ret VRE_PROBE_ABSENT;
 }
 
+# present when the host lets a written page become executable, absent when it refuses; not probed when no page could be had at all, which says
+# nothing about the rule. The memory calls are those of the language, the library's host call list names none.
+$fn: vre_probe_executable_memory() -> uint64 {
+    $var: int64 page <- $sys_mmap(VRE_PROBE_PAGE);
+    $if (page <= 0) { $ret VRE_PROBE_NOT_PROBED; }
+    $var: int64 changed <- $sys_mprotect(page, VRE_PROBE_PAGE, VRE_PROBE_READ_EXECUTE);
+    $sys_munmap(page as ptr, VRE_PROBE_PAGE);
+    $if (changed == 0) { $ret VRE_PROBE_PRESENT; }
+    $ret VRE_PROBE_ABSENT;
+}
+
 # groups is the control file of the memory limit, home the runtime whose bundle is looked for
 $fn: vre_probe_host(str groups, str home) -> VreProbes {
     $var: VreProbes p;
     p.entropy <- vre_probe_entropy();
     p.control_groups <- vre_probe_file(groups, 64);
     p.certificates <- vre_probe_file(vre_text_join(home, "/share/certs/ca-bundle.pem"), 8388608);
-    p.executable_memory <- VRE_PROBE_NOT_PROBED;
+    p.executable_memory <- vre_probe_executable_memory();
     $ret p;
 }

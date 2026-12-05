@@ -45,6 +45,17 @@ Integer `/`: the compiler's `--integer-slash` report over every runtime module n
 - `.rpm`, `.pkg` and `.msi` were not built: this host has no reader for them (`rpm`, `xar`, `msiinfo`, `bsdtar` are absent) and nothing was installed, so a writer could not be verified.
 - The add-on and bundle archives stay unsigned and uninstallable: page seven section 10 still calls the archive signature algorithm and form pending.
 
+## Index fetch, executable memory probe, unbuilt forms
+
+- `delivery/distribution/index_fetch.vtra` fetches one index file of the sparse protocol and hands it out only when a signed snapshot supplied by the caller names its bytes. It reaches `http://127.0.0.0/8:<port>` only: secured transport is not wired, and nothing goes in the clear to another machine. An answer needs status 200 and one exact length of at most 4 MiB; redirects and encodings are refused; the whole exchange has a time limit. Names with a path are refused, since the protocol gives them none. The documents fix no address for a snapshot, so none is assumed. Not built: `https`, `config.json`, conditional requests, retries, archive downloads, and any caller. `ERR_CLI_REGISTRY_UNREACHABLE` has a status id (exit 8). Tested only against a server of the test on the loopback address (`index_fetch`).
+- `operation/diagnostics/probes.vtra` now probes executable memory: one writable page of its own is changed to read and execute, never both, nothing is run, and the page is given back. It uses the memory calls of the language, which the library's host call list does not name. `site_cycle` also sets the kernel rule that refuses such a change for its own process and sees the probe answer absent.
+- `.rpm`: not built. The package name row of page seven section 4.4 repeats the Debian one, whose naming waits for the owner; no document gives the release number of a package; and this host has no `rpm` to read a result with.
+- `.pkg`: not built. No document gives the package identifier, the bill of materials of the format has no published description, signing and notarization need an Apple identity, and the host has no `xar`.
+- `.msi`: not built. No document gives the product, upgrade or component identifiers or the tables, and the host has no reader.
+- Signed add-on and bundle archives: not built, because no form is fixed. Page seven section 10 names SHA-512 or SHA-256; the sealing design names the SHA-256 digest "recorded in `release.sums`", which these archives do not hold; `seal/2` section 8.1 has no purpose tag for them (the release label covers a release list); no file name is given. Needed: the digest, the purpose tag, the signature file name and the signer scope of each kind.
+- VF-60 (a reference into a local leaving through a call): not found in the runtime outside `vlib` and `vvm`, by reading. No function there returns a reference or slice, no record holds one, the two statics of `archive.vtra` hold only numbers and arrays, the archive readers and writers do not outlive the function that holds their buffer, and `arc_zip_add` copies the name it is given.
+- `vtest` runs `$test` blocks, and the runtime tests are programs with `main`, so it runs none of them. They were run as `testing.yml` runs them: each in a new folder, with `VETRA_TEST_DIR`, in both profiles, with 300 s a run. `large_archive` did not fit that time and now packs 67.2 MB of one repeated byte (still above 64 MiB). All 27 runtime tests then passed in both profiles under a 4 GB address space cap (peak 0.65 GB, `release_trust`); `large_archive` is the longest, 232 s release and 257 s dev on this shared host, which leaves little room on a slower one.
+
 ## State on 2026-12-04
 
 Checked with a private copy of the stable compiler (build of 02:25, which releases some lists itself) on a scratch export of commit 2b78ea919 with the change to `integrity/digest.vtra` laid over it: `launcher/program.vtra` and `registry/program.vtra` compile, and the eighteen runtime tests below pass. `integrity/digest.vtra` now passes the hash state as `&mut`, as the library requires since 213db27c5. Release signatures still agree with the nine signatures of another implementation under the strict verification.
@@ -89,12 +100,12 @@ Vetra only, in the layout of the header of `.github/workflows/testing.yml`, not 
 | settings/config | catalog, units, layers, validation, YAML documents, reload classes |
 | settings/policy | limits, capability classes, trust file with anchors, grant and native documents, grant evaluation, strict revocation of the seal policy (every signer refused, since no list can be read), control group values |
 | settings/profiles | membership, closure, add-on sets, profile defaults, trimming |
-| delivery/integrity | `release.sums`, build id, labelled Ed25519 release signature, tree verification, release counter read from the signed release, signed registry index snapshots against the trust anchors |
+| delivery/integrity | `release.sums`, build id, labelled Ed25519 release signature, tree verification, release counter read from the signed release, signed registry index snapshots against the trust anchors (the index fetch is in `delivery/distribution`) |
 | delivery/install | step lists; install, default selection, rollback, removal, removal of a scope and recovery below a scope directory |
-| delivery/distribution | deterministic `.tar.zst` runtime archive with checksummed frames, written and read a frame at a time, and its `.zip` form, unpacking, installation from an archive; module bundle, native and device add-on archives; Debian packages |
+| delivery/distribution | deterministic `.tar.zst` runtime archive with checksummed frames, written and read a frame at a time, and its `.zip` form, unpacking, installation from an archive; module bundle, native and device add-on archives; Debian packages; fetch of one registry index file from this machine, accepted only under a signed snapshot |
 | operation/launcher | options, environment, launch sequence, `help version info list-modules config verify check-policy` |
 | operation/hosting | runtime handle, build id, info, host service table, frozen capability set, live reload, session state machine |
-| operation/diagnostics | log records with redaction, crash dump directories, read only host probes |
+| operation/diagnostics | log records with redaction, crash dump directories, host probes (by reading; executable memory by a page of its own) |
 | operation/conformance | compatibility rules, change classification, report (never claims a level) |
 | operation/registry | complete check, lookups, writer, text view, document tables, extraction, assignment, tree check; `program.vtra` is the registry tool |
 
@@ -113,12 +124,12 @@ Reused: the library registry byte access and builder, SHA-256, ustar and zstanda
 - the package manager forms `.rpm`, `.pkg` and `.msi`
 - signing and installing the add-on and bundle archives (their signed form is not settled)
 - making the `PATH` link of the user scope (`~/.vetra/bin/vre` -> `runtimes/current/bin/vre`) and the `/usr/bin` links: seen from `bin/` the target has to go up or be absolute and passes through `current`, all of which the host gate refuses. Making it with a raw system call would go around the gate (VP-VRE-08), so the installer does not
-- the executable memory probe (the host call gate offers none)
-- fetching a registry index
+- registry fetching beyond one index file from this machine: `https`, an address for snapshots (none is fixed), `config.json`, conditional requests, retries, archive downloads
 - streaming of the `.zip` form and of Debian packages (both are built in memory), and of the compressed archive itself (the packed bytes are held as one list)
 
 ## Faults elsewhere still recorded
 
+- `.github/workflows/testing.yml` and `release.yml` still build the runtime programs in `vetra/vdk/vre/launcher` and `vre/registry`; since the regroup they are in `vre/operation/launcher` and `vre/operation/registry` (both build there)
 - library Ed25519 signing kept far more memory for a while (ten signatures about 780 MB resident); fixed in 503f2d2b8. All 25 runtime tests but `large_archive` passed afterwards under a 4 GB address space cap, with peaks of 0.69 GB for `release_trust` (1.86 GB before the fix) and at most 0.43 GB for the others
 - the `vndi` Ed25519 and SHA-512 are recorded by their own audit as not independently reviewed
 - `_base/ucf/ucf.vtra` compiles again (checked on the export above)
