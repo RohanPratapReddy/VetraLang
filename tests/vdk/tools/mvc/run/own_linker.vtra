@@ -50,6 +50,26 @@ $fn: riscv(ptr mvc, ptr chip, ptr source, ptr setting_word) -> void {
     $var: ptr b <- file_bytes();
     check(n > 52 && bytes_equal(b + 1, "ELF", 3) && load_u8(b + 4) == 1 && load_u8(b + 16) == 2 && load_u8(b + 18) == 243, "not a RISC-V executable:", chip);
 }
+# a 32 bit executable with the most significant byte first, of a chip whose memories are all given here
+$fn: placed(ptr mvc, ptr chip, ptr source, int64 machine) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word(source);
+    command_word(chip);
+    command_word("--chip-set=code.origin=0x100000");
+    command_word("--chip-set=code.size=1M");
+    command_word("--chip-set=data.origin=0x400000");
+    command_word("--chip-set=data.size=1M");
+    command_word("--ld=mvc");
+    command_word("-o");
+    command_word("placed.out");
+    check(command_run("build.log") == 0, "not linked:", chip);
+    $var: int64 n <- file_read("placed.out");
+    $var: ptr b <- file_bytes();
+    $var: int64 held <- 0;
+    $if (n > 52) { held <- load_u8(b + 19) as int64; }
+    check(n > 52 && load_u8(b + 4) == 1 && load_u8(b + 5) == 2 && held == machine, "not an executable of the machine:", chip);
+}
 $fn: refused(ptr mvc, ptr chip, ptr source, ptr first, ptr second, ptr piece) -> void {
     check(link(mvc, chip, source, first, second, 0 as ptr, "refused.out") != 0, "accepted:", piece);
     $var: int64 n <- file_read("build.log");
@@ -111,6 +131,9 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     n <- twice(mvc, "--chip=pic32mx250f128b", own, 0 as ptr, 0 as ptr, 0 as ptr);
     b <- file_bytes();
     check(n > 52 && load_u8(b + 4) == 1 && load_u8(b + 18) == 8, "not a MIPS image:", "pic32mx250f128b");
+    # PowerPC and SPARC chips, whose memories the board gives
+    placed(mvc, "--chip=mpc860", own, 20);
+    placed(mvc, "--chip=gr712rc", own, 2);
     # refusals
     refused(mvc, "--chip=atmega328p", own, 0 as ptr, 0 as ptr, "does not link this target");
     script("word.ld", "ENTRY(mvc_reset)\nPHDRS { text PT_LOAD; }\n");

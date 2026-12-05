@@ -72,7 +72,9 @@ made**: a branch that does not reach is an error. No relaxation: RISC-V and AVR 
 | 5 | x86_64, 32 bit x86 | `PC32`, `PLT32`; `32`, `PC32`; with them `64`, `PC64`, `32`, `32S`, the 16 and 8 bit types | `object-files.tex` of `x86-psABIs/x86-64-ABI` and `x86-psABIs/i386-ABI` | **written** |
 | 6 | MSP430 | `16_BYTE` | TI MSP430 EABI, SLAA534 | at hand |
 | 7 | MIPS (PIC32) | `26`, `HI16`, `LO16`; with them `16`, `32` | System V ABI, MIPS RISC Processor Supplement, 3rd edition (the address of its publisher, `sco.com/developers/devspecs`) | **written** |
-| 8 | PowerPC, SPARC, Hexagon | `ADDR16_HA`, `ADDR16_LO`, `REL24`; `HI22`, `LO10`, `WDISP30`; `16_X`, `32_6_X`, `B22_PCREL` | the processor supplements; Hexagon's maker ABI | to retrieve; PowerPC's base supplement was not found before |
+| 8 | PowerPC | `ADDR16_HA`, `ADDR16_LO`, `REL24`; with them `ADDR32`, `ADDR24`, `ADDR16`, `ADDR16_HI`, `ADDR14`, `REL14`, `UADDR32`, `UADDR16`, `REL32` | the maker's e500 ABI user's guide, Chapter 3 (it restates the 32 bit types; the base supplement was not found) | **written** |
+| 8 | SPARC V8 | `HI22`, `LO10`, `WDISP30`; with them `8`, `16`, `32`, `DISP8` to `DISP32`, `WDISP22`, `22`, `13`, `PC10`, `PC22`, `UA32` | System V ABI, SPARC Processor Supplement, 3rd edition | **written** |
+| 8 | Hexagon | `16_X`, `32_6_X`, `B22_PCREL` | the maker's ABI user guide | not written |
 | | AVR | `16`, `16_PM`, `CALL`, `HI8_LDI`, `LO8_LDI`, `PORT6` | **no ABI document of the maker**: the definitions exist in the sources of LLD and GNU | owner: allow LLD's published source as the definition |
 | | Xtensa | `32`, `SLOT0_OP` | **no published ABI**; `SLOT0_OP` needs the instruction to be decoded | owner |
 | | m68k | `68K_32` | the System V Motorola 68000 supplement was not obtained | owner |
@@ -94,7 +96,7 @@ For the last two the ELF byte offsets and the processor's addresses differ; thei
 
 `output/link.vtra` (objects of either class and data order, entries with or without addends, symbols), `output/link_script.vtra`
 (Section 3, layout), `output/link_image.vtra` (families, relocation entries, debugging sections, image, order of the work) and one relocation
-file for each family: `link_arm.vtra`, `link_riscv.vtra`, `link_aarch64.vtra`, `link_loongarch.vtra`, `link_x86.vtra`, `link_mips.vtra`. `--ld=mvc` selects it; every link prints `note[own_linker]`. Every other target is
+file for each family: `link_arm.vtra`, `link_riscv.vtra`, `link_aarch64.vtra`, `link_loongarch.vtra`, `link_x86.vtra`, `link_mips.vtra`, `link_powerpc.vtra`, `link_sparc.vtra`. `--ld=mvc` selects it; every link prints `note[own_linker]`. Every other target is
 refused by `--ld=mvc`.
 
 | Point | As built |
@@ -133,6 +135,10 @@ MIPS: little endian, not position independent. A high half takes its low addend 
 symbol; a jump has to stay in the 256 MiB region of its delay slot. The mark of unreordered code is joined, other flags have to be equal.
 The script of the PIC32 chips discards `.MIPS.abiflags` with `.reginfo` and `.pdr`; a script of the program's own has to do the same or
 place them. Seen: a PIC32 image with hand written entries and a C object with debug information; nothing run.
+
+PowerPC and SPARC (most significant byte first): processor flags of all objects have to be equal; a weak reference that nothing defines is
+the address 0 and has to reach. Seen: images of the `mpc860` and `gr712rc` descriptions (memories given on the command line) with hand
+written entries, and C objects of the host's `clang` with debug information; nothing run.
 
 Seen on 2026-12-05 for Arm (builds only, nothing run on a processor): a small program linked for the Arm chips of `library/chips`, with the settings a
 board has to give where a description asks; one link with a `clang` object with debug information (`llvm-dwarfdump --verify` accepted the

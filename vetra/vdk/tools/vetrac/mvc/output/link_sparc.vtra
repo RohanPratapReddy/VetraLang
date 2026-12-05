@@ -1,0 +1,52 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of 32 bit SPARC, most significant byte first (names, numbers, fields, calculations and which fields are
+# verified: System V Application Binary Interface, SPARC Processor Supplement, 3rd edition, Figure 4-4). Entries carry addends. No veneer
+# is made. The types of the global offset table, of the procedure linkage table and of dynamic linking are refused by number.
+
+$const: int64 R_SPARC_8 <- 1;
+$const: int64 R_SPARC_16 <- 2;
+$const: int64 R_SPARC_32 <- 3;
+$const: int64 R_SPARC_DISP8 <- 4;
+$const: int64 R_SPARC_DISP16 <- 5;
+$const: int64 R_SPARC_DISP32 <- 6;
+$const: int64 R_SPARC_WDISP30 <- 7;
+$const: int64 R_SPARC_WDISP22 <- 8;
+$const: int64 R_SPARC_HI22 <- 9;
+$const: int64 R_SPARC_22 <- 10;
+$const: int64 R_SPARC_13 <- 11;
+$const: int64 R_SPARC_LO10 <- 12;
+$const: int64 R_SPARC_PC10 <- 16;
+$const: int64 R_SPARC_PC22 <- 17;
+$const: int64 R_SPARC_UA32 <- 23;
+
+# the low bits of an instruction word that the mask names
+$fn: lk_sparc_field(ptr cx, ptr f, int64 mask, int64 v) -> void {
+    lk_room(cx, f, 4);
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 word <- lk_get(at, 4, true);
+    lk_put(at, 4, word - (word & mask) + (v & mask), true);
+}
+$fn: lk_sparc_data(ptr cx, ptr f, int64 n, int64 v) -> void { lk_room(cx, f, n); lk_put(rdp(f, LF_AT), n, v, true); }
+$fn: lk_apply_sparc(ptr cx, ptr ln, ptr f) -> void {
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 sum <- rd(f, LF_VALUE) + rd(f, LF_ADDEND);
+    # displacements are taken in the 32 bit address space
+    $var: int64 x <- lk_sign(sum - rd(f, LF_PLACE), 32);
+    $if (type == R_SPARC_8) { lk_check(cx, f, sum, -128, 255, 1); lk_sparc_data(cx, f, 1, sum); $ret; }
+    $if (type == R_SPARC_16) { lk_check(cx, f, sum, -32768, 65535, 1); lk_sparc_data(cx, f, 2, sum); $ret; }
+    $if (type == R_SPARC_32 || type == R_SPARC_UA32) { lk_sparc_data(cx, f, 4, sum); $ret; }
+    $if (type == R_SPARC_DISP8) { lk_check(cx, f, x, -128, 127, 1); lk_sparc_data(cx, f, 1, x); $ret; }
+    $if (type == R_SPARC_DISP16) { lk_check(cx, f, x, -32768, 32767, 1); lk_sparc_data(cx, f, 2, x); $ret; }
+    $if (type == R_SPARC_DISP32) { lk_sparc_data(cx, f, 4, x); $ret; }
+    $if (type == R_SPARC_WDISP30) { lk_check(cx, f, x, -2147483648, 2147483647, 4); lk_sparc_field(cx, f, 1073741823, x >&s 2); $ret; }
+    $if (type == R_SPARC_WDISP22) { lk_check(cx, f, x, -8388608, 8388607, 4); lk_sparc_field(cx, f, 4194303, x >&s 2); $ret; }
+    $if (type == R_SPARC_HI22) { lk_sparc_field(cx, f, 4194303, sum >&s 10); $ret; }
+    $if (type == R_SPARC_22) { lk_check(cx, f, sum, 0, 4194303, 1); lk_sparc_field(cx, f, 4194303, sum); $ret; }
+    $if (type == R_SPARC_13) { lk_check(cx, f, sum, -4096, 4095, 1); lk_sparc_field(cx, f, 8191, sum); $ret; }
+    $if (type == R_SPARC_LO10) { lk_sparc_field(cx, f, 8191, sum & 1023); $ret; }
+    $if (type == R_SPARC_PC10) { lk_sparc_field(cx, f, 8191, x & 1023); $ret; }
+    # the value shifted by 10 always ends inside the 22 bits of a 32 bit displacement
+    $if (type == R_SPARC_PC22) { lk_sparc_field(cx, f, 4194303, x >&s 10); $ret; }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}

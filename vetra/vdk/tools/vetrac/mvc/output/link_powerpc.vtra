@@ -1,0 +1,45 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of 32 bit PowerPC, most significant byte first (names, numbers, fields, calculations, #lo, #hi, #ha and
+# the checks of the fields marked as checked: e500 Application Binary Interface User's Guide of the maker, Chapter 3, Tables 3-8 and
+# 3-9; the arithmetic is modulo 2^32). Entries carry addends. No veneer is made. The types of the global offset table, of the procedure
+# linkage table, of small data areas, the branch prediction forms and the embedded additions are refused by number.
+
+$const: int64 R_PPC_ADDR32 <- 1;
+$const: int64 R_PPC_ADDR24 <- 2;
+$const: int64 R_PPC_ADDR16 <- 3;
+$const: int64 R_PPC_ADDR16_LO <- 4;
+$const: int64 R_PPC_ADDR16_HI <- 5;
+$const: int64 R_PPC_ADDR16_HA <- 6;
+$const: int64 R_PPC_ADDR14 <- 7;
+$const: int64 R_PPC_REL24 <- 10;
+$const: int64 R_PPC_REL14 <- 11;
+$const: int64 R_PPC_UADDR32 <- 24;
+$const: int64 R_PPC_UADDR16 <- 25;
+$const: int64 R_PPC_REL32 <- 26;
+
+# a 24 or 14 bit branch field of a word: the value keeps its place, its two low bits have to be zero
+$fn: lk_ppc_branch(ptr cx, ptr f, int64 v, int64 bits, int64 mask) -> void {
+    lk_room(cx, f, 4);
+    lk_check(cx, f, v, 0 - (1 <&s (bits - 1)), (1 <&s (bits - 1)) - 1, 4);
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 word <- lk_get(at, 4, true);
+    lk_put(at, 4, word - (word & mask) + (v & mask), true);
+}
+$fn: lk_ppc_half(ptr cx, ptr f, int64 v) -> void { lk_room(cx, f, 2); lk_put(rdp(f, LF_AT), 2, v & 65535, true); }
+$fn: lk_apply_powerpc(ptr cx, ptr ln, ptr f) -> void {
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 sum <- lk_sign(rd(f, LF_VALUE) + rd(f, LF_ADDEND), 32);
+    $var: int64 x <- lk_sign(rd(f, LF_VALUE) + rd(f, LF_ADDEND) - rd(f, LF_PLACE), 32);
+    $if (type == R_PPC_ADDR32 || type == R_PPC_UADDR32) { lk_room(cx, f, 4); lk_put(rdp(f, LF_AT), 4, sum, true); $ret; }
+    $if (type == R_PPC_REL32) { lk_room(cx, f, 4); lk_put(rdp(f, LF_AT), 4, x, true); $ret; }
+    $if (type == R_PPC_ADDR16 || type == R_PPC_UADDR16) { lk_check(cx, f, sum, -32768, 32767, 1); lk_ppc_half(cx, f, sum); $ret; }
+    $if (type == R_PPC_ADDR16_LO) { lk_ppc_half(cx, f, sum); $ret; }
+    $if (type == R_PPC_ADDR16_HI) { lk_ppc_half(cx, f, sum >&s 16); $ret; }
+    $if (type == R_PPC_ADDR16_HA) { lk_ppc_half(cx, f, (sum + 32768) >&s 16); $ret; }
+    $if (type == R_PPC_ADDR24) { lk_ppc_branch(cx, f, sum, 26, 67108860); $ret; }
+    $if (type == R_PPC_REL24) { lk_ppc_branch(cx, f, x, 26, 67108860); $ret; }
+    $if (type == R_PPC_ADDR14) { lk_ppc_branch(cx, f, sum, 16, 65532); $ret; }
+    $if (type == R_PPC_REL14) { lk_ppc_branch(cx, f, x, 16, 65532); $ret; }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}
