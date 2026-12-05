@@ -5041,6 +5041,8 @@ $fn: stmt_bits_kind(ptr cx) -> int64 {
 }
 # the place that starts here, as an exclusive borrow: leaves its address as the current value, of a mutable reference type
 $fn: bits_place(ptr cx) -> bool {
+    # as for "<-", a target in parentheses is not one (it would also hide the variable whose secret mark goes with the value)
+    $if (tok_is_op(cx, op1(40))) { p_fail(cx, E_NOT_LVALUE, "the bits need a variable, field or element to go into, written without parentheses around it"); $ret false; }
     parse_borrow(cx, 1, rd(cx, L_START));
     $if (rd(cx, P_T) == T_ERR) { $ret false; }
     $if (!ty_is_ref(cx, rd(cx, P_T))) { p_fail(cx, E_NOT_LVALUE, "the bits need a variable, field or element to go into"); $ret false; }
@@ -6147,6 +6149,7 @@ $fn: parse_call_indirect(ptr cx) -> void {
     $var: int64 dt <- ty_mach(cx, rty);
     $if (sret == 1) { dt <- T_PTR; }
     $var: int64 d <- vir_def(cx, VO_CALLI | (dt <&s 8), dt, fp, total + sret, 0);
+    own_note_indirect(cx, d, ft, cl, 0 - 1);
     $if (sret == 1) { p_set(cx, 2, rty, raddr); } $else { p_set(cx, 1, rty, d); }
     sy_after_call(cx, 0 - 1, at);
 }
@@ -7126,6 +7129,7 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
     $if (vslot >= 0) {
         # a call of an overridden method: the code address comes from the receiver's method table
         d <- vir_def(cx, VO_CALLI | (dt <&s 8), dt, vfp, np + sret, 0);
+        own_note_indirect(cx, d, 0, 0, fidx);
     } $else { d <- vir_def(cx, VO_CALL | (dt <&s 8), dt, 0, np + sret, fidx); }
     $if (sret == 1) { p_set(cx, 2, rty, raddr); } $else { p_set(cx, 1, rty, d); }
     $var: int64 sf <- fidx;
@@ -8511,7 +8515,13 @@ $fn: parse_try(ptr cx) -> void {
         $var: ptr dpf <- rd(rv_err, 24) as ptr;
         $var: int64 src <- ptr_plus(cx, addr, rd(vr_err, 40) + rd(spf, 24));
         $var: int64 dst <- ptr_plus(cx, sretp, rd(rv_err, 40) + rd(dpf, 24));
-        vir_emit(cx, VO_MEMCPY, 0, dst, src, ty_size_of(cx, rd(spf, 16)));
+        $if (ty_is_aggr(cx, rd(spf, 16))) { vir_emit(cx, VO_MEMCPY, 0, dst, src, ty_size_of(cx, rd(spf, 16))); }
+        $else {
+            # a plain error value is read and written by itself: it takes nothing the other payload borrows with it
+            $var: int64 em <- ty_mach(cx, rd(spf, 16));
+            $var: int64 ev <- vir_def(cx, VO_LOAD | ((em) <&s 8), em, src, 0, 0);
+            vir_emit(cx, VO_STORE | ((em) <&s 8), 0, dst, ev, 0);
+        }
     }
     vir_emit(cx, VO_RET | ((T_PTR) <&s 8), 0, sretp, 0, 0);
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lok);
@@ -11335,6 +11345,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     $var: int64 bslot <- 0 - 1;
     $if (kind == 0 && rd(cx, P_MTD) == 2) { bslot <- build_self(cx, rd(fr, 104)); }
     $var: int64 body_at <- rd(cx, L_START);
+    $if (kind == 0 && ((rd(fr, 264) != 0 && tok_is_op(cx, op1(123))) || gen_wanted(cx, fr))) { own_note_holder(cx, fi); }
     $if (kind == 1) { lambda_body(cx, fi); }
     $else $if (kind == 2) {
         bind_dec_params(cx, rd(cx, P_WRAPDEC) as ptr);

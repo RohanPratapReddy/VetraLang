@@ -868,13 +868,504 @@ $fn: own_is_store_call(ptr cr) -> bool {
 }
 
 # ---- references that would outlive their variable ---------------------------------------------------------------
-# taint of a value: 1 it is (or holds) a closure that captured by reference, 2 it is the address of a local of this function
+# can a value of type t hold a reference or a view (directly, in a field, an element or a variant's payload)
+$fn: own_may_borrow(ptr cx, int64 t, int64 depth) -> bool {
+    $if (t < T_USER || depth > 24) { $ret false; }
+    $if (ty_is_ref(cx, t) || ty_is_slice(cx, t) || ty_is_dyn(cx, t)) { $ret true; }
+    $if (ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set")) { $ret false; }
+    $var: int64 k <- ty_kind(cx, t);
+    $if (k == TK_ARRAY) { $ret own_may_borrow(cx, ty_pointee(cx, t), depth + 1); }
+    $var: int64 i <- 0;
+    $while (i < own_parts(cx, t)) {
+        $if (own_may_borrow(cx, own_part(cx, t, i), depth + 1)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the types of the fields of a structure, or of all payloads of an enumeration: how many, and the one at index i
+$fn: own_parts(ptr cx, int64 t) -> int64 {
+    $if (ty_is_tagged(cx, t)) {
+        $var: ptr vars <- rd(ty_rec(cx, t), 48) as ptr;
+        $var: int64 total <- 0;
+        $var: int64 i <- 0;
+        $while (i < rd(ty_rec(cx, t), 56)) { total <- total + rd(vars, i * 64 + 32); i <- i + 1; }
+        $ret total;
+    }
+    $if (ty_kind(cx, t) != TK_STRUCT || rd(ty_rec(cx, t), 72) != 2) { $ret 0; }
+    $ret rd(ty_rec(cx, t), 48);
+}
+$fn: own_part(ptr cx, int64 t, int64 i) -> int64 {
+    $if (ty_is_tagged(cx, t)) {
+        $var: ptr vars <- rd(ty_rec(cx, t), 48) as ptr;
+        $var: int64 v <- 0;
+        $while (v < rd(ty_rec(cx, t), 56)) {
+            $var: int64 n <- rd(vars, v * 64 + 32);
+            $if (i < n) { $ret rd(rd(vars, v * 64 + 24) as ptr, i * 48 + 16); }
+            i <- i - n;
+            v <- v + 1;
+        }
+        $ret T_ERR;
+    }
+    $ret rd(rd(ty_rec(cx, t), 40) as ptr, i * 48 + 16);
+}
+# does a value of type "want" lie inline in a value of type q (it is q, or a field, element or payload of it)
+$fn: own_lies_in(ptr cx, int64 q, int64 want, int64 depth) -> bool {
+    $if (q == want) { $ret true; }
+    $if (q < T_USER || depth > 8 || ty_is_ref(cx, q) || ty_is_slice(cx, q)) { $ret false; }
+    $if (ty_kind(cx, q) == TK_ARRAY) { $ret own_lies_in(cx, ty_pointee(cx, q), want, depth + 1); }
+    $var: int64 i <- 0;
+    $while (i < own_parts(cx, q)) {
+        $if (own_lies_in(cx, own_part(cx, q, i), want, depth + 1)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# can a result of type r hold a reference or view that points into a value of type q
+$fn: own_points_into(ptr cx, int64 r, int64 q, int64 depth) -> bool {
+    $if (r < T_USER || depth > 8) { $ret false; }
+    $if (ty_is_dyn(cx, r)) { $ret true; }
+    $if (ty_is_ref(cx, r)) { $ret own_lies_in(cx, q, ty_pointee(cx, r), 0); }
+    $if (ty_is_slice(cx, r)) { $ret own_lies_in(cx, q, ty_first_arg(cx, r), 0); }
+    $if (ty_kind(cx, r) == TK_ARRAY) { $ret own_points_into(cx, ty_pointee(cx, r), q, depth + 1); }
+    $var: int64 i <- 0;
+    $while (i < own_parts(cx, r)) {
+        $if (own_points_into(cx, own_part(cx, r, i), q, depth + 1)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# can a result of type r take over a reference or view that a value of type p holds
+$fn: own_takes_from(ptr cx, int64 r, int64 p, int64 depth) -> bool {
+    $if (p < T_USER || depth > 8) { $ret false; }
+    $if (ty_is_dyn(cx, p)) { $ret own_may_borrow(cx, r, 0); }
+    $if (ty_is_ref(cx, p)) { $ret own_points_into(cx, r, ty_pointee(cx, p), 0); }
+    $if (ty_is_slice(cx, p)) { $ret own_points_into(cx, r, ty_first_arg(cx, p), 0); }
+    $if (ty_instance_of(cx, p, "$list") || ty_instance_of(cx, p, "$dict") || ty_instance_of(cx, p, "$set")) { $ret false; }
+    $if (ty_kind(cx, p) == TK_ARRAY) { $ret own_takes_from(cx, r, ty_pointee(cx, p), depth + 1); }
+    $var: int64 i <- 0;
+    $while (i < own_parts(cx, p)) {
+        $if (own_takes_from(cx, r, own_part(cx, p, i), depth + 1)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# taint bits of own_escapes
+$const: int64 OE_CLOSURE <- 1;
+$const: int64 OE_LOCAL <- 2;
+$const: int64 OE_RAW <- 4;
+$const: int64 OE_BORROWED <- 8;
+# may a value of type r, made by a call, borrow a local of this function through the argument in temporary x whose declared type is p
+$fn: own_arg_lends(ptr cx, ptr t, ptr region, ptr held, int64 x, int64 p, int64 r) -> bool {
+    $if (p < T_USER) { $ret false; }
+    $var: int64 inside <- 0;
+    $if (rd(region, x * 8) != 0) { inside <- rd(held, (rd(region, x * 8) - 1) * 8); }
+    $if (ty_is_ref(cx, p)) {
+        $var: int64 q <- ty_pointee(cx, p);
+        $if ((rd(t, x * 8) & (OE_LOCAL | OE_RAW)) == OE_LOCAL && own_points_into(cx, r, q, 0)) { $ret true; }
+        $ret (inside & OE_BORROWED) != 0 && own_takes_from(cx, r, q, 0);
+    }
+    $ret (inside & OE_BORROWED) != 0 && own_takes_from(cx, r, p, 0);
+}
+# a call of fn "cr" with the arguments collected in "args": what its result (in the region "made", or in temporary dst) and the places it is
+# given for writing may borrow afterwards
+$fn: own_call_borrows(ptr cx, int64 callee, ptr cr, int64 dst, int64 nt, ptr args, int64 nargs, ptr t, ptr region, ptr held, ptr r, int64 pass_no) -> void {
+    $var: int64 sret <- 0;
+    $if (rd(cr, 112) == 1) { sret <- 1; }
+    $var: int64 crt <- rd(cr, 16);
+    $var: int64 made <- 0;
+    $var: int64 j <- 0;
+    $while (j < nargs) { $if (sret == 1 && rd(args, j * 16 + 8) == 0) { made <- rd(region, rd(args, j * 16) * 8); } j <- j + 1; }
+    # the result
+    $var: bool holding <- crt >= T_USER && (ty_instance_of(cx, crt, "$handle") || ty_instance_of(cx, crt, "$iter"));
+    $if (holding || own_may_borrow(cx, crt, 0)) {
+        j <- 0;
+        $while (j < nargs) {
+            $var: int64 pk <- rd(args, j * 16 + 8) - sret;
+            $if (pk >= 0 && pk < rd(cr, 24) && ((holding && own_holds_arg(cx, t, region, held, rd(args, j * 16), fn_ptype(cr, pk))) || (!holding && own_arg_lends(cx, t, region, held, rd(args, j * 16), fn_ptype(cr, pk), crt)))) {
+                $if (made > 0) { wr(held, (made - 1) * 8, rd(held, (made - 1) * 8) | (OE_LOCAL | OE_BORROWED)); }
+                $else $if (sret == 0 && dst > 0 && dst < nt) { wr(t, dst * 8, rd(t, dst * 8) | OE_LOCAL); }
+            }
+            j <- j + 1;
+        }
+    }
+    # a structure the function may change can take over what the other arguments borrow
+    $var: int64 m <- 0;
+    $while (m < nargs) {
+        $var: int64 mk <- rd(args, m * 16 + 8) - sret;
+        $if (mk >= 0 && mk < rd(cr, 24) && own_is_out(cx, cr, mk)) {
+            $var: int64 mp <- fn_ptype(cr, mk);
+            $var: int64 x <- rd(args, m * 16);
+            j <- 0;
+            $while (j < nargs) {
+                $var: int64 y <- rd(args, j * 16);
+                $var: int64 pk <- rd(args, j * 16 + 8) - sret;
+                $if (j != m && pk >= 0 && pk < rd(cr, 24) && pk < 62 && own_arg_lends(cx, t, region, held, y, fn_ptype(cr, pk), ty_pointee(cx, mp))) {
+                    $if (rd(region, x * 8) != 0) { $var: int64 s <- rd(region, x * 8) - 1; wr(held, s * 8, rd(held, s * 8) | (OE_LOCAL | OE_BORROWED)); }
+                    $else $if (pass_no == 1 && (rd(t, x * 8) & OE_LOCAL) == 0) {
+                        # the value written outlives this frame: refused when the function really stores this argument into one of its parameters
+                        $var: int64 how <- 0;
+                        $if (ty_is_ref(cx, fn_ptype(cr, pk)) && (rd(t, y * 8) & (OE_LOCAL | OE_RAW)) == OE_LOCAL) { how <- 4; }
+                        $if (rd(region, y * 8) != 0 && (rd(held, (rd(region, y * 8) - 1) * 8) & OE_BORROWED) != 0) { how <- how | 8; }
+                        keep_lent(cx, callee, pk, how, rd(r, 48));
+                    }
+                }
+                j <- j + 1;
+            }
+        }
+        m <- m + 1;
+    }
+}
+
+# ---- what a function keeps -------------------------------------------------------------------------------------
+# A function may store a reference or view it was given in storage that stays (a static, a list in a static), or in storage reached through one of
+# its parameters, without being at fault: its caller is, when what it gave was borrowed from its frame. For every function of a program source four bit
+# sets say for which parameters the reference itself ("address") or something read through it or held in it ("content") goes into storage that stays,
+# or into a parameter. Calls made with borrows of locals are noted, and calls that pass a parameter on; both are settled when every function has been
+# compiled (keep_verify), so the order of the functions does not matter.
+$const: int64 C_KEEP <- 3832;
+# the state: 0 facts (four words per function: stays address, stays content, into a parameter address, content), 8 passed on, 32 calls with local
+# borrows, 56 indirect calls, 80 functions that keep something, 104 generator and async functions; each list is (records, count, room).
+# A callee below zero names an indirect call: any function that could be reached through it
+$const: int64 KEEP_REC <- 40;
+# where the facts about parameters stored into parameters start
+$const: int64 KEEP_INTO <- 16;
+$fn: keep_state(ptr cx) -> ptr {
+    $if (rd(cx, C_KEEP) == 0) {
+        $var: ptr s <- perm_alloc(cx, 128);
+        mem_zero(s, 128);
+        wr(s, 0, perm_alloc(cx, MAX_FNS * 32) as int64);
+        $var: int64 at <- 8;
+        $while (at < 128) { wr(s, at, perm_alloc(cx, 256 * KEEP_REC) as int64); wr(s, at + 16, 256); at <- at + 24; }
+        wr(cx, C_KEEP, s as int64);
+    }
+    $ret rd(cx, C_KEEP) as ptr;
+}
+# a new record in the list at offset "at" of the state
+$fn: keep_record(ptr cx, int64 at) -> ptr {
+    $var: ptr s <- keep_state(cx);
+    $var: int64 n <- rd(s, at + 8);
+    $if (n >= rd(s, at + 16)) {
+        $var: ptr more <- perm_alloc(cx, 2 * n * KEEP_REC);
+        mem_copy(more, rd(s, at) as ptr, n * KEEP_REC);
+        wr(s, at, more as int64); wr(s, at + 16, 2 * n);
+    }
+    wr(s, at + 8, n + 1);
+    $ret (rd(s, at) + n * KEEP_REC) as ptr;
+}
+$fn: keep_fact(ptr cx, int64 fi, int64 at, int64 address, int64 content) -> bool {
+    $if ((address | content) == 0) { $ret false; }
+    $var: ptr f <- (rd(keep_state(cx), 0) + fi * 32) as ptr;
+    $var: bool changed <- (rd(f, at) | address) != rd(f, at) || (rd(f, at + 8) | content) != rd(f, at + 8);
+    $if ((rd(f, 0) | rd(f, 8) | rd(f, 16) | rd(f, 24)) == 0) { wr(keep_record(cx, 80), 0, fi); }
+    wr(f, at, rd(f, at) | address); wr(f, at + 8, rd(f, at + 8) | content);
+    $ret changed;
+}
+# a call that lent a local to parameter k of the callee: how says what is refused (1 and 2: the address or content stays, 4 and 8: goes into a parameter)
+$fn: keep_lent(ptr cx, int64 callee, int64 k, int64 how, int64 at) -> void {
+    $if (how == 0) { $ret; }
+    $var: ptr c <- keep_record(cx, 32);
+    wr(c, 0, callee); wr(c, 8, k); wr(c, 16, how); wr(c, 24, rd(cx, P_MOD)); wr(c, 32, at);
+}
+# may the callee write into what parameter k refers to so that it holds on to a borrow
+$fn: own_is_out(ptr cx, ptr cr, int64 k) -> bool {
+    $var: int64 p <- fn_ptype(cr, k);
+    $if (p < T_USER || !ty_is_ref(cx, p) || !own_may_borrow(cx, ty_pointee(cx, p), 0)) { $ret false; }
+    $if (!ty_is_shared_ref(cx, p)) { $ret true; }
+    $ret k == 0 && keep_short_name(cr) > 0;
+}
+# where the name of a method starts after the last "::"
+$fn: keep_short_name(ptr fr) -> int64 {
+    $var: ptr nm <- rd(fr, 0) as ptr;
+    $var: int64 at <- 0;
+    $var: int64 c <- 0;
+    $while (c + 1 < rd(fr, 8)) { $if (load_u8(nm + c) == 58 && load_u8(nm + c + 1) == 58) { at <- c + 2; } c <- c + 1; }
+    $ret at;
+}
+# generator and async functions put their arguments into a frame that their result holds on to: storing there is not keeping, the result borrows
+$fn: own_note_holder(ptr cx, int64 fi) -> void {
+    $if (own_strict(cx)) { wr(keep_record(cx, 104), 0, fi); }
+}
+$fn: keep_holder(ptr cx, int64 fi) -> bool {
+    $var: ptr s <- keep_state(cx);
+    $var: int64 i <- rd(s, 112) - 1;
+    $while (i >= 0) { $if (rd(rd(s, 104) as ptr, i * KEEP_REC) == fi) { $ret true; } i <- i - 1; }
+    $ret false;
+}
+# a call of fn "cr" with the arguments collected in "args": does its handle or iterator result hold something that borrows
+$fn: own_holds_arg(ptr cx, ptr t, ptr region, ptr held, int64 x, int64 p) -> bool {
+    $if (p < T_USER) { $ret false; }
+    $if (ty_is_ref(cx, p) && (rd(t, x * 8) & (OE_LOCAL | OE_RAW)) == OE_LOCAL) { $ret true; }
+    $ret rd(region, x * 8) != 0 && (rd(held, (rd(region, x * 8) - 1) * 8) & OE_BORROWED) != 0;
+}
+# a call through a function value of type ft (shift 1: a closure, whose first argument is its environment) or a call of the overridable method
+# "method": noted under the function being compiled and the temporary the call defines
+$fn: own_note_indirect(ptr cx, int64 dst, int64 ft, int64 shift, int64 method) -> void {
+    $if (!own_strict(cx) || dst <= 0) { $ret; }
+    $var: ptr cr <- 0 as ptr;
+    $if (method >= 0) { cr <- fn_rec(cx, method); }
+    $else {
+        $var: ptr rec <- ty_rec(cx, ft);
+        $var: int64 np <- rd(rec, 48);
+        $var: ptr params <- perm_alloc(cx, (np + shift + 1) * 8);
+        $if (shift == 1) { wr(params, 0, T_PTR); }
+        $var: int64 k <- 0;
+        $while (k < np) { wr(params, (k + shift) * 8, rd(rd(rec, 56) as ptr, k * 8)); k <- k + 1; }
+        cr <- perm_alloc(cx, FN_REC);
+        mem_zero(cr, FN_REC);
+        wr(cr, 16, rd(rec, 40)); wr(cr, 24, np + shift); wr(cr, 128, 0 - 1); wr(cr, 200, params as int64);
+        $if (ty_is_aggr(cx, rd(rec, 40))) { wr(cr, 112, 1); }
+    }
+    $var: ptr e <- keep_record(cx, 56);
+    wr(e, 0, rd(cx, P_FN)); wr(e, 8, dst); wr(e, 16, cr as int64); wr(e, 24, method); wr(e, 32, shift);
+}
+$fn: keep_note(ptr cx, int64 fi, int64 dst) -> int64 {
+    $if (rd(cx, C_KEEP) == 0) { $ret 0 - 1; }
+    $var: ptr s <- keep_state(cx);
+    $var: int64 i <- rd(s, 64) - 1;
+    $while (i >= 0) {
+        $var: ptr e <- (rd(s, 56) + i * KEEP_REC) as ptr;
+        $if (rd(e, 0) == fi && rd(e, 8) == dst) { $ret i; }
+        i <- i - 1;
+    }
+    $ret 0 - 1;
+}
+# could the indirect call "e" reach function g
+$fn: keep_reaches(ptr cx, ptr e, int64 g) -> bool {
+    $var: ptr cr <- rd(e, 16) as ptr;
+    $var: ptr gr <- fn_rec(cx, g);
+    $if (rd(gr, 24) != rd(cr, 24)) { $ret false; }
+    $if (rd(e, 24) >= 0) {
+        $var: int64 a <- keep_short_name(cr);
+        $var: int64 b <- keep_short_name(gr);
+        $ret a > 0 && b > 0 && rd(cr, 8) - a == rd(gr, 8) - b && mem_eq(rd(cr, 0) as ptr + a, rd(gr, 0) as ptr + b, rd(cr, 8) - a);
+    }
+    $if (rd(gr, 16) != rd(cr, 16)) { $ret false; }
+    $if (rd(e, 32) == 0 && rd(gr, 184) == 0) { $ret false; }
+    $var: int64 k <- rd(e, 32);
+    $while (k < rd(cr, 24)) { $if (fn_ptype(gr, k) != fn_ptype(cr, k)) { $ret false; } k <- k + 1; }
+    $ret true;
+}
+# what the callee does with parameter k: bits 1 and 2 the address or content stays, 4 and 8 it goes into a parameter
+$fn: keep_of(ptr cx, int64 callee, int64 k) -> int64 {
+    $var: ptr s <- keep_state(cx);
+    $var: int64 bit <- 1 <&s k;
+    $var: int64 got <- 0;
+    $if (callee >= 0) {
+        $var: ptr f <- (rd(s, 0) + callee * 32) as ptr;
+        $var: int64 w <- 0;
+        $while (w < 4) { $if ((rd(f, w * 8) & bit) != 0) { got <- got | (1 <&s w); } w <- w + 1; }
+        $ret got;
+    }
+    $var: ptr e <- (rd(s, 56) + (0 - callee - 1) * KEEP_REC) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(s, 88)) {
+        $var: int64 g <- rd(rd(s, 80) as ptr, i * KEEP_REC);
+        $if (keep_reaches(cx, e, g)) { got <- got | keep_of(cx, g, k); }
+        i <- i + 1;
+    }
+    $ret got;
+}
+# the state of one function: 0 and 8 per temporary the parameters whose address or content it is, 16 and 24 the same per slot, 32 and 40 per region,
+# 48 per temporary: it addresses the result being built
+$fn: keep_begin(ptr cx, int64 nt, int64 ns) -> ptr {
+    $var: ptr k <- arena_alloc(cx, 56);
+    $var: int64 i <- 0;
+    $while (i < 7) {
+        $var: int64 n <- nt;
+        $if (i >= 2 && i <= 5) { n <- ns; }
+        $var: ptr a <- arena_alloc(cx, (n + 1) * 8);
+        mem_zero(a, (n + 1) * 8);
+        wr(k, i * 8, a as int64);
+        i <- i + 1;
+    }
+    $ret k;
+}
+$fn: kget(ptr k, int64 which, int64 i) -> int64 { $ret rd(rd(k, which) as ptr, i * 8); }
+$fn: kor(ptr k, int64 which, int64 i, int64 v) -> void { $var: ptr a <- rd(k, which) as ptr; wr(a, i * 8, rd(a, i * 8) | v); }
+# is temporary x an address of storage that is neither of this frame nor reached through a parameter
+$fn: keep_stays(ptr k, ptr t, ptr region, int64 x) -> bool {
+    $ret rd(region, x * 8) == 0 && (rd(t, x * 8) & OE_LOCAL) == 0 && (kget(k, 0, x) | kget(k, 8, x)) == 0 && kget(k, 48, x) == 0;
+}
+# is temporary x an address of storage reached through a parameter
+$fn: keep_through(ptr k, ptr region, int64 x) -> bool { $ret rd(region, x * 8) == 0 && (kget(k, 0, x) | kget(k, 8, x)) != 0; }
+# one instruction of function fi, before the taint of own_escapes takes it
+$fn: keep_step(ptr cx, ptr k, int64 fi, ptr r, ptr args, int64 nargs, ptr t, ptr region, ptr held, ptr sreg, int64 nt, bool agret, int64 pass_no) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 sret <- 0;
+    $if (rd(fr, 112) == 1) { sret <- 1; }
+    $if (op == VO_LDLOC) {
+        kor(k, 0, dst, kget(k, 16, imm));
+        kor(k, 8, dst, kget(k, 24, imm));
+        $var: int64 p <- imm - sret;
+        $if (p >= 0 && p < rd(fr, 24) && p < 62 && own_may_borrow(cx, fn_ptype(fr, p), 0)) { kor(k, 0, dst, 1 <&s p); }
+        $if (agret && imm == 0) { kor(k, 48, dst, 1); }
+    }
+    $else $if (op == VO_STLOC) { kor(k, 16, imm, kget(k, 0, a)); kor(k, 24, imm, kget(k, 8, a)); }
+    $else $if (op == VO_ADD || op == VO_SUB || op == VO_COPY || op == VO_CAST || op == VO_BITCAST) {
+        # a cast to a raw pointer or a number ends what is followed
+        $if (!((op == VO_CAST || op == VO_BITCAST) && rd(r, 8) < T_USER)) { kor(k, 0, dst, kget(k, 0, a)); kor(k, 8, dst, kget(k, 8, a)); }
+        kor(k, 48, dst, kget(k, 48, a));
+    }
+    $else $if (op == VO_LOAD) {
+        $if (rd(r, 8) == T_PTR) {
+            $if (rd(region, a * 8) != 0) { $var: int64 s <- rd(region, a * 8) - 1; kor(k, 0, dst, kget(k, 32, s)); kor(k, 8, dst, kget(k, 40, s)); }
+            $else { kor(k, 8, dst, kget(k, 0, a) | kget(k, 8, a)); }
+        }
+    }
+    $else $if (op == VO_STORE || op == VO_MEMCPY) {
+        $var: int64 va <- 0;
+        $var: int64 vc <- 0;
+        $if (op == VO_STORE) { $if (rd(r, 8) == T_PTR) { va <- kget(k, 0, b); vc <- kget(k, 8, b); } }
+        $else $if (rd(region, b * 8) != 0) { $var: int64 s <- rd(region, b * 8) - 1; va <- kget(k, 32, s); vc <- kget(k, 40, s); }
+        $else { vc <- kget(k, 0, b) | kget(k, 8, b); }
+        $if (rd(region, a * 8) != 0) { $var: int64 s <- rd(region, a * 8) - 1; kor(k, 32, s, va); kor(k, 40, s, vc); }
+        $else $if (pass_no == 1 && keep_stays(k, t, region, a)) { keep_fact(cx, fi, 0, va, vc); }
+        $else $if (pass_no == 1 && keep_through(k, region, a)) { keep_fact(cx, fi, KEEP_INTO, va, vc); }
+    }
+    $else $if (op == VO_CALL) { keep_call(cx, k, fi, r, imm, fn_rec(cx, imm), args, nargs, t, region, held, nt, pass_no); }
+    $else $if (op == VO_CALLI) {
+        $var: int64 note <- keep_note(cx, fi, dst);
+        $if (note >= 0) { keep_call(cx, k, fi, r, 0 - note - 1, rd(rd(keep_state(cx), 56) as ptr, note * KEEP_REC + 16) as ptr, args, nargs, t, region, held, nt, pass_no); }
+    }
+}
+$fn: keep_call(ptr cx, ptr k, int64 fi, ptr r, int64 callee, ptr cr, ptr args, int64 nargs, ptr t, ptr region, ptr held, int64 nt, int64 pass_no) -> void {
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 sret <- 0;
+    $if (rd(cr, 112) == 1) { sret <- 1; }
+    $var: bool store <- own_is_store_call(cr);
+    $if (!store && rd(cr, 128) == rd(cx, P_PRELUDE)) { $ret; }
+    $var: int64 recv <- 0 - 1;
+    $var: int64 made <- 0;
+    $var: int64 allc <- 0;
+    $var: int64 alla <- 0;
+    $var: int64 j <- 0;
+    $while (j < nargs) {
+        $if (store && rd(args, j * 16 + 8) == 0) { recv <- rd(args, j * 16); }
+        $if (sret == 1 && rd(args, j * 16 + 8) == 0) { made <- rd(region, rd(args, j * 16) * 8); }
+        j <- j + 1;
+    }
+    j <- 0;
+    $while (j < nargs) {
+        $var: int64 x <- rd(args, j * 16);
+        $var: int64 pk <- rd(args, j * 16 + 8) - sret;
+        j <- j + 1;
+        $if (pk < 0 || pk >= rd(cr, 24) || pk >= 62 || (store && x == recv)) { $continue; }
+        $var: int64 p <- fn_ptype(cr, pk);
+        $if (!own_may_borrow(cx, p, 0)) { $continue; }
+        $var: bool byref <- ty_is_ref(cx, p);
+        $var: int64 aa <- kget(k, 0, x);
+        $var: int64 ac <- kget(k, 8, x);
+        $var: bool lcont <- false;
+        $if (rd(region, x * 8) != 0) {
+            $var: int64 s <- rd(region, x * 8) - 1;
+            ac <- ac | kget(k, 32, s) | kget(k, 40, s);
+            lcont <- (rd(held, s * 8) & OE_BORROWED) != 0;
+        }
+        $if (!byref) { ac <- ac | aa; aa <- 0; }
+        alla <- alla | aa; allc <- allc | ac;
+        $var: bool laddr <- byref && (rd(t, x * 8) & (OE_LOCAL | OE_RAW)) == OE_LOCAL;
+        $if (pass_no != 1) { $continue; }
+        $if (store) {
+            # a list or table that stays, or is reached through a parameter, takes the value
+            $if (recv >= 0 && (keep_stays(k, t, region, recv) || keep_through(k, region, recv))) {
+                $var: int64 into <- 0;
+                $if (keep_through(k, region, recv)) { into <- KEEP_INTO; }
+                keep_fact(cx, fi, into, aa, ac);
+                $if (laddr || lcont) {
+                    wr(cx, V_SRCOFF, rd(r, 48));
+                    diag_emit(cx, E_BORROW, rd(r, 48), "a reference to a local variable is put into a container that outlives the frame (E0597)");
+                }
+            }
+            $continue;
+        }
+        $if ((aa | ac) != 0) {
+            # passed on; the upper part of the last word says where the other arguments the callee may write into are: 1 storage that stays, 2 a parameter
+            $var: int64 outs <- 0;
+            $var: int64 m <- 0;
+            $while (m < nargs) {
+                $var: int64 y <- rd(args, m * 16);
+                $var: int64 mk <- rd(args, m * 16 + 8) - sret;
+                m <- m + 1;
+                $if (mk < 0 || mk >= rd(cr, 24) || mk == pk || !own_is_out(cx, cr, mk)) { $continue; }
+                $if (keep_stays(k, t, region, y)) { outs <- outs | 1; }
+                $else $if (keep_through(k, region, y)) { outs <- outs | 2; }
+            }
+            $var: ptr e <- keep_record(cx, 8);
+            wr(e, 0, fi); wr(e, 8, aa); wr(e, 16, ac); wr(e, 24, callee); wr(e, 32, pk | (outs <&s 8));
+        }
+        $var: int64 how <- 0;
+        $if (laddr) { how <- 1; }
+        $if (lcont) { how <- how | 2; }
+        keep_lent(cx, callee, pk, how, rd(r, 48));
+    }
+    $if (store) {
+        $if (recv >= 0 && rd(region, recv * 8) != 0) { $var: int64 s <- rd(region, recv * 8) - 1; kor(k, 32, s, alla); kor(k, 40, s, allc); }
+        $ret;
+    }
+    # what the result and the places given for writing may carry on
+    $if ((alla | allc) == 0) { $ret; }
+    $if (own_may_borrow(cx, rd(cr, 16), 0)) {
+        $if (made > 0) { kor(k, 32, made - 1, alla); kor(k, 40, made - 1, allc); }
+        $else $if (sret == 0 && dst > 0 && dst < nt) { kor(k, 0, dst, alla); kor(k, 8, dst, allc); }
+    }
+    j <- 0;
+    $while (j < nargs) {
+        $var: int64 x <- rd(args, j * 16);
+        $var: int64 pk <- rd(args, j * 16 + 8) - sret;
+        j <- j + 1;
+        $if (pk < 0 || pk >= rd(cr, 24) || !own_is_out(cx, cr, pk)) { $continue; }
+        $if (rd(region, x * 8) != 0) { $var: int64 s <- rd(region, x * 8) - 1; kor(k, 40, s, alla | allc); }
+    }
+}
+# every function is compiled: what is kept is followed through the calls that pass a parameter on, then each call that lent a local is judged
+$fn: keep_verify(ptr cx) -> void {
+    $if (rd(cx, C_KEEP) == 0) { $ret; }
+    $var: ptr s <- keep_state(cx);
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: int64 i <- 0;
+        $while (i < rd(s, 16)) {
+            $var: ptr e <- (rd(s, 8) + i * KEEP_REC) as ptr;
+            $var: int64 got <- keep_of(cx, rd(e, 24), rd(e, 32) & 255);
+            $var: int64 outs <- rd(e, 32) >&s 8;
+            $if ((got & 1) != 0) { $if (keep_fact(cx, rd(e, 0), 0, rd(e, 8), rd(e, 16))) { changed <- true; } }
+            $if ((got & 2) != 0) { $if (keep_fact(cx, rd(e, 0), 0, 0, rd(e, 8) | rd(e, 16))) { changed <- true; } }
+            # what the callee puts into a parameter goes where the other arguments of this call are
+            $if ((got & 4) != 0 && (outs & 1) != 0) { $if (keep_fact(cx, rd(e, 0), 0, rd(e, 8), rd(e, 16))) { changed <- true; } }
+            $if ((got & 8) != 0 && (outs & 1) != 0) { $if (keep_fact(cx, rd(e, 0), 0, 0, rd(e, 8) | rd(e, 16))) { changed <- true; } }
+            $if ((got & 4) != 0 && (outs & 2) != 0) { $if (keep_fact(cx, rd(e, 0), KEEP_INTO, rd(e, 8), rd(e, 16))) { changed <- true; } }
+            $if ((got & 8) != 0 && (outs & 2) != 0) { $if (keep_fact(cx, rd(e, 0), KEEP_INTO, 0, rd(e, 8) | rd(e, 16))) { changed <- true; } }
+            i <- i + 1;
+        }
+    }
+    $var: int64 n <- 0;
+    $while (n < rd(s, 40)) {
+        $var: ptr c <- (rd(s, 32) + n * KEEP_REC) as ptr;
+        $var: int64 bad <- rd(c, 16) & keep_of(cx, rd(c, 0), rd(c, 8));
+        $if (bad != 0) {
+            mod_select(cx, rd(c, 24));
+            wr(cx, V_SRCOFF, rd(c, 32));
+            $if ((bad & 3) != 0) { diag_emit(cx, E_BORROW, rd(c, 32), "the function called here keeps what it is given in storage that stays, and this argument borrows a local variable (E0597)"); }
+            $else { diag_emit(cx, E_BORROW, rd(c, 32), "the function called here stores this argument into another one that outlives this frame, and it borrows a local variable (E0597)"); }
+        }
+        n <- n + 1;
+    }
+}
+
+# taint of a value: 1 it is (or holds) a closure that captured by reference, 2 it is the address of a local of this function. 4 marks an address that
+# was cast to a raw pointer or number, 8 (in what a region holds) a reference that was not
 $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
     $var: int64 rty <- rd(fn_rec(cx, fi), 16);
     $var: bool refret <- rty >= T_USER && ty_is_ref(cx, rty);
     $var: bool strict <- own_strict(cx);
     $var: bool agret <- strict && rd(fn_rec(cx, fi), 112) == 1;
-    $if (rd(cx, C_NCLOS) == c0 && !refret && !agret) { $ret; }
+    $if (rd(cx, C_NCLOS) == c0 && !refret && !strict) { $ret; }
     $var: ptr args <- arena_alloc(cx, 64 * 16);
     $var: int64 nargs <- 0;
     $var: int64 n <- rd(cx, V_COUNT);
@@ -883,7 +1374,10 @@ $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
     $var: ptr region <- arena_alloc(cx, nt * 8);
     $var: ptr slot <- arena_alloc(cx, (rd(cx, V_NSLOT) + 1) * 8);
     $var: ptr held <- arena_alloc(cx, (rd(cx, V_NSLOT) + 1) * 8);
+    $var: ptr sreg <- arena_alloc(cx, (rd(cx, V_NSLOT) + 1) * 8);
     $var: ptr srt <- arena_alloc(cx, nt * 8);
+    $var: ptr keeps <- 0 as ptr;
+    $if (strict && !keep_holder(cx, fi)) { keeps <- keep_begin(cx, nt, rd(cx, V_NSLOT) + 1); }
     $var: int64 pass_no <- 0;
     $while (pass_no < 2) {
         $var: int64 i <- 0;
@@ -894,20 +1388,41 @@ $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
             $var: int64 a <- rd(r, 24);
             $var: int64 b <- rd(r, 32);
             $var: int64 imm <- rd(r, 40);
+            $if (keeps as int64 != 0) { keep_step(cx, keeps, fi, r, args, nargs, t, region, held, sreg, nt, agret, pass_no); }
             $if (op == VO_LEASLOT) { wr(region, dst * 8, imm + 1); wr(t, dst * 8, 2); }
-            $else $if (op == VO_STLOC) { wr(slot, imm * 8, rd(slot, imm * 8) | rd(t, a * 8)); }
-            $else $if (op == VO_LDLOC) { wr(t, dst * 8, rd(slot, imm * 8)); $if (agret && imm == 0) { wr(srt, dst * 8, 1); } }
+            $else $if (op == VO_STLOC) { wr(slot, imm * 8, rd(slot, imm * 8) | rd(t, a * 8)); $if (strict && rd(region, a * 8) != 0) { wr(sreg, imm * 8, rd(region, a * 8)); } }
+            $else $if (op == VO_LDLOC) {
+                wr(t, dst * 8, rd(slot, imm * 8));
+                # a variable that holds the address of storage of this frame (a binding, a reference) names that storage
+                $if (strict && rd(sreg, imm * 8) != 0) { wr(region, dst * 8, rd(sreg, imm * 8)); }
+                $if (agret && imm == 0) { wr(srt, dst * 8, 1); }
+            }
             $else $if (op == VO_ARG) { $if (strict && nargs < 64) { wr(args, nargs * 16, a); wr(args, nargs * 16 + 8, imm); nargs <- nargs + 1; } }
             $else $if (op == VO_ADD || op == VO_SUB || op == VO_COPY || op == VO_CAST || op == VO_BITCAST) {
                 wr(t, dst * 8, rd(t, a * 8));
+                $if ((op == VO_CAST || op == VO_BITCAST) && rd(r, 8) < T_USER && (rd(t, a * 8) & OE_LOCAL) != 0) { wr(t, dst * 8, rd(t, a * 8) | OE_RAW); }
                 $if (rd(region, a * 8) != 0) { wr(region, dst * 8, rd(region, a * 8)); }
             }
-            $else $if (op == VO_LOAD) { $if (rd(region, a * 8) != 0) { wr(t, dst * 8, rd(held, (rd(region, a * 8) - 1) * 8)); } }
+            $else $if (op == VO_LOAD) {
+                $if (rd(region, a * 8) != 0) {
+                    $var: int64 h <- rd(held, (rd(region, a * 8) - 1) * 8);
+                    $if ((h & (OE_LOCAL | OE_BORROWED)) == OE_LOCAL) { h <- h | OE_RAW; }
+                    # a number read out of such storage is not a reference
+                    $if (rd(r, 8) != T_PTR) { h <- h & OE_CLOSURE; }
+                    wr(t, dst * 8, h);
+                }
+            }
             $else $if (op == VO_STORE || op == VO_MEMCPY) {
                 $var: int64 v <- rd(t, b * 8) & 1;
                 $if (strict) { v <- rd(t, b * 8) & 3; }
+                $if (strict && (rd(t, b * 8) & (OE_LOCAL | OE_RAW)) == OE_LOCAL) { v <- v | OE_BORROWED; }
                 $if (op == VO_MEMCPY) { v <- 0; $if (rd(region, b * 8) != 0) { v <- rd(held, (rd(region, b * 8) - 1) * 8); } }
                 $if (agret && pass_no == 1 && op == VO_MEMCPY && rd(srt, a * 8) == 1 && (v & 2) != 0) { diag_emit(cx, E_BORROW, rd(r, 48), "a value that holds a reference to a local variable cannot be returned (E0597)"); }
+                # a reference to a local written into storage that is not part of this frame
+                $else $if (strict && pass_no == 1 && (v & OE_BORROWED) != 0 && rd(region, a * 8) == 0 && (rd(t, a * 8) & OE_LOCAL) == 0) {
+                    wr(cx, V_SRCOFF, rd(r, 48));
+                    diag_emit(cx, E_BORROW, rd(r, 48), "a reference to a local variable is stored where it outlives the function (E0597)");
+                }
                 $if (v != 0) {
                     $if (rd(region, a * 8) != 0) { $var: int64 s <- rd(region, a * 8) - 1; wr(held, s * 8, rd(held, s * 8) | v); }
                     $else $if (pass_no == 1 && (v & 1) != 0) { wr(cx, V_SRCOFF, rd(r, 48)); diag_emit(cx, E_BORROW, rd(r, 48), "a closure that holds captured values or variables of this frame leaves it (return it from a function whose result is the closure type, written $lambda move)"); }
@@ -954,7 +1469,12 @@ $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
                         j2 <- j2 + 1;
                     }
                 }
+                $if (strict && rd(cr, 128) != rd(cx, P_PRELUDE)) { own_call_borrows(cx, imm, cr, dst, nt, args, nargs, t, region, held, r, pass_no); }
                 nargs <- 0;
+            }
+            $if (op == VO_CALLI && strict) {
+                $var: int64 note <- keep_note(cx, fi, dst);
+                $if (note >= 0) { own_call_borrows(cx, 0 - note - 1, rd(rd(keep_state(cx), 56) as ptr, note * KEEP_REC + 16) as ptr, dst, nt, args, nargs, t, region, held, r, pass_no); }
             }
             $if (op == VO_CALLI || op == VO_SYSCALL) { nargs <- 0; }
             $if (dst > 0 && dst < nt) {
