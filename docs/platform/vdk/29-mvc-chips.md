@@ -372,7 +372,7 @@ No library sets up a phase locked loop, flash wait states or a system clock tree
 | `devices/fe310` | `fe310` | start, off, feed | input, output, set, read | not written | single core |
 | `devices/imxrt1062` | `imxrt1062`, `imxrt1062-flash` | the two older watchdogs: start, feed; RTWDOG: start, off, feed | direction, set, read (no pin multiplexing) | not written (no clock gates) | single core |
 | `devices/esp_watchdog` | `esp32`, `esp32s2`, `esp32s3`, `esp32c6`, `esp8266` | switches off the watchdogs that guard a start; ESP8266: off, feed | not written | not written | `devices/esp_second` for `esp32` and `esp32s3` |
-| `devices/esp_second` | `esp32`, `esp32s3` | none | none | the second processor's clock gate | `esp32_second_start`, `esp32s3_second_start` through the ROM function the maker's start up code uses; for programs built with `--chip` and loaded to internal memory; no cache set up; the second stack must lie above `__mvc_stack_limit` in a development build |
+| `devices/esp_second` | `esp32`, `esp32s3` | none | none | the second processor's clock gate | `esp32_second_start`, `esp32s3_second_start` through the ROM function the maker's start up code uses; for programs built with `--chip`; `esp32_second_start_from_flash` first gives the second processor of an ESP32 the first one's flash map and buses and turns its cache on through the ROM functions (a program whose first processor already runs from flash; `mvc` writes no description or loader for that; compiled only); nothing of the kind for the ESP32-S3, whose shared caches are changed from code in internal memory; the second stack must lie above `__mvc_stack_limit` in a development build |
 
 Not written, and why:
 
@@ -390,4 +390,4 @@ packs; `openwch/ch32v003` headers and drivers; the GD32VF103 User Manual 1.4 fro
 
 Sources added: `nrfx` bit field headers and `hal/nrf_reset.h` (BSD-3-Clause, now at `nordicsemi/nrfx`); `stm32f4xx_hal_iwdg.h` of the maker's HAL
 driver repository (BSD-3-Clause); the ESP32-C3 Technical Reference Manual (the maker's copyright: reference only); the data sheets and manuals
-of Section 9.
+of Section 9; `esp32/rom/cache.h` and the ESP32's `hal/cache_ll.h` of `esp-idf` release/v5.4 for the flash view of the second processor.
