@@ -1,7 +1,8 @@
 $lang: 6;
-# mvc development runtime: what a development build of a user program on Linux x86_64 carries (mvc adds it; a program never imports it).
-# It reports a trap or a hardware fault with the source line, the lines that called and what to change, and holds the program to a budget of
-# stack and of processor time. It needs no library and no heap: it may run when the program is broken. Every name starts with mvc_development.
+# mvc development runtime: what a development build of a user program on Linux carries, for x86_64, AArch64 and RISC-V 64 (mvc adds it; a
+# program never imports it). It reports a trap or a hardware fault with the source line, the lines that called and what to change, and holds
+# the program to a budget of stack and of processor time. It needs no library and no heap: it may run when the program is broken. Every name
+# starts with mvc_development.
 # A program that installs its own handler for one of these signals, or uses the processor time interval timer, replaces that part.
 
 $struct: MvcDevelopmentLine { uint64 address; uint64 text; uint64 library; }
@@ -11,8 +12,32 @@ $struct: MvcDevelopmentLimit { uint64 current; uint64 most; }
 
 $const: int64 MVC_DEVELOPMENT_SIGNAL_STACK <- 65536;
 $const: int64 MVC_DEVELOPMENT_CALLERS <- 8;
+
+# what differs between the targets: system call numbers, the handler flags, and where the interrupted state keeps the frame pointer, the
+# stack pointer, the instruction address and (where a call leaves it in a register) the return address
 # SA_SIGINFO, SA_RESTORER, SA_ONSTACK, SA_RESETHAND
-$const: uint64 MVC_DEVELOPMENT_FLAGS <- 0x8C000004;
+@cfg(target_arch = "x86_64") $const: uint64 MVC_DEVELOPMENT_FLAGS <- 0x8C000004;
+@cfg(target_arch = "x86_64") $const: int64 MVC_DEVELOPMENT_EXIT <- 231;
+@cfg(target_arch = "x86_64") $const: int64 MVC_DEVELOPMENT_CATCH <- 13;
+@cfg(target_arch = "x86_64") $const: int64 MVC_DEVELOPMENT_OTHER_STACK <- 131;
+@cfg(target_arch = "x86_64") $const: int64 MVC_DEVELOPMENT_TIMER <- 38;
+@cfg(target_arch = "x86_64") $const: int64 MVC_DEVELOPMENT_FRAME_AT <- 120;
+@cfg(target_arch = "x86_64") $const: int64 MVC_DEVELOPMENT_STACK_AT <- 160;
+@cfg(target_arch = "x86_64") $const: int64 MVC_DEVELOPMENT_HERE_AT <- 168;
+# SA_SIGINFO, SA_ONSTACK, SA_RESETHAND: the system supplies the way back itself
+@cfg(not(target_arch = "x86_64")) $const: uint64 MVC_DEVELOPMENT_FLAGS <- 0x88000004;
+@cfg(not(target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_EXIT <- 94;
+@cfg(not(target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_CATCH <- 134;
+@cfg(not(target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_OTHER_STACK <- 132;
+@cfg(not(target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_TIMER <- 103;
+@cfg(target_arch = "aarch64") $const: int64 MVC_DEVELOPMENT_FRAME_AT <- 416;
+@cfg(target_arch = "aarch64") $const: int64 MVC_DEVELOPMENT_LINK_AT <- 424;
+@cfg(target_arch = "aarch64") $const: int64 MVC_DEVELOPMENT_STACK_AT <- 432;
+@cfg(target_arch = "aarch64") $const: int64 MVC_DEVELOPMENT_HERE_AT <- 440;
+@cfg(target_arch = "riscv64") $const: int64 MVC_DEVELOPMENT_HERE_AT <- 176;
+@cfg(target_arch = "riscv64") $const: int64 MVC_DEVELOPMENT_LINK_AT <- 184;
+@cfg(target_arch = "riscv64") $const: int64 MVC_DEVELOPMENT_STACK_AT <- 192;
+@cfg(target_arch = "riscv64") $const: int64 MVC_DEVELOPMENT_FRAME_AT <- 240;
 
 $var: Arr[uint8:MVC_DEVELOPMENT_SIGNAL_STACK] mvc_development_signal_stack;
 $var: uint64 mvc_development_table;
@@ -52,7 +77,7 @@ $fn: mvc_development_leave() -> void {
         mvc_development_last_words <- 0 as ptr as $fn() -> void;
         words();
     }
-    $sys_call(231, 101);
+    $sys_call(MVC_DEVELOPMENT_EXIT, 101);
 }
 # the entry of the line table that holds the address: the greatest address not above it; null when it lies outside the compiled functions
 $fn: mvc_development_find(uint64 address) -> *MvcDevelopmentLine {
@@ -112,15 +137,17 @@ $fn: mvc_development_trap(ptr text, uint64 frame) -> void {
     mvc_development_callers(frame);
     mvc_development_leave();
 }
+# where a call to an address without code would have returned: on the stack, or still in the link register
+@cfg(target_arch = "x86_64") $fn: mvc_development_return_of_call(ptr state) -> uint64 { $ret load_u64(load_u64(state + MVC_DEVELOPMENT_STACK_AT) as ptr); }
+@cfg(not(target_arch = "x86_64")) $fn: mvc_development_return_of_call(ptr state) -> uint64 { $ret load_u64(state + MVC_DEVELOPMENT_LINK_AT); }
 # the handler of the hardware faults and of the processor time budget
 $fn: mvc_development_fault(int64 number, ptr information, ptr state) -> void {
     $if (mvc_development_reporting != 0) { mvc_development_leave(); }
     mvc_development_reporting <- 1;
     $var: uint64 address <- load_u64(information + 16);
     $var: uint64 code <- load_u64(information + 8) & 0xFFFFFFFF;
-    $var: uint64 frame <- load_u64(state + 120);
-    $var: uint64 top <- load_u64(state + 160);
-    $var: uint64 here <- load_u64(state + 168);
+    $var: uint64 frame <- load_u64(state + MVC_DEVELOPMENT_FRAME_AT);
+    $var: uint64 here <- load_u64(state + MVC_DEVELOPMENT_HERE_AT);
     $var: ptr advice <- "  change: look at the line shown and at what it was given\n";
     $var: int64 kind <- number & 0xFFFFFFFF;
     $if (kind == 27) {
@@ -150,15 +177,16 @@ $fn: mvc_development_fault(int64 number, ptr information, ptr state) -> void {
     $if (!mvc_development_place("  at ", here)) {
         $if (here < 4096) {
             mvc_development_say("  a call through a null function pointer\n");
-            mvc_development_place("  at ", load_u64(top as ptr) - 1);
+            mvc_development_place("  at ", mvc_development_return_of_call(state) - 1);
         } $else { mvc_development_say("  at code that has no source line (assembly, or an object built elsewhere)\n"); }
     }
     mvc_development_say(advice);
     mvc_development_callers(frame);
     mvc_development_leave();
 }
-# where the system would leave a handler; these handlers never return, but the system wants the address
-$fn: mvc_development_way_back() -> uint64 {
+# where the system would leave a handler; these handlers never return, but the x86_64 system wants the address
+@cfg(not(target_arch = "x86_64")) $fn: mvc_development_way_back() -> uint64 { $ret 0; }
+@cfg(target_arch = "x86_64") $fn: mvc_development_way_back() -> uint64 {
     $var: uint64 address <- 0;
     $unsafe { $asm: ($target <- "x86_64", $out <- address) {
         lea rax, [rip + mvc_development_back]
@@ -177,16 +205,26 @@ $fn: mvc_development_catch(int64 number) -> void {
     record.flags <- MVC_DEVELOPMENT_FLAGS;
     record.restorer <- mvc_development_way_back();
     record.mask <- 0;
-    $sys_call(13, number, &record, 0, 8);
+    # RISC-V has no restorer field: its mask lies where the restorer is, which is zero there
+    $sys_call(MVC_DEVELOPMENT_CATCH, number, &record, 0, 8);
+}
+# reads or writes the limit of the stack
+@cfg(target_arch = "x86_64") $fn: mvc_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
+    $if (write) { $ret $sys_call(160, 3, limit); }
+    $ret $sys_call(97, 3, limit);
+}
+@cfg(not(target_arch = "x86_64")) $fn: mvc_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
+    $if (write) { $ret $sys_call(261, 0, 3, limit, 0); }
+    $ret $sys_call(261, 0, 3, 0, limit);
 }
 # the soft limit of the stack becomes the budget, as far as the hard limit allows
 $fn: mvc_development_limit_stack(int64 bytes) -> void {
     $var: MvcDevelopmentLimit limit;
-    $if ($sys_call(97, 3, &limit) != 0) { $ret; }
+    $if (mvc_development_stack_limit(&limit, false) != 0) { $ret; }
     $var: uint64 wanted <- bytes as uint64;
     $if (wanted > limit.most) { wanted <- limit.most; }
     limit.current <- wanted;
-    $if ($sys_call(160, 3, &limit) == 0) { mvc_development_stack_budget <- wanted as int64; }
+    $if (mvc_development_stack_limit(&limit, true) == 0) { mvc_development_stack_budget <- wanted as int64; }
 }
 # at return from main, in a program built with --exercised: for every function of the program whether it ran
 $struct: MvcDevelopmentEntered { uint64 flag; uint64 name; }
@@ -212,7 +250,7 @@ $fn: mvc_development_start(uint64 table, int64 count, int64 stack, int64 seconds
     other.base <- (&mvc_development_signal_stack[0]) as ptr as uint64;
     other.flags <- 0;
     other.size <- MVC_DEVELOPMENT_SIGNAL_STACK as uint64;
-    $sys_call(131, &other, 0);
+    $sys_call(MVC_DEVELOPMENT_OTHER_STACK, &other, 0);
     mvc_development_catch(4);
     mvc_development_catch(7);
     mvc_development_catch(8);
@@ -224,5 +262,5 @@ $fn: mvc_development_start(uint64 table, int64 count, int64 stack, int64 seconds
     timer[1] <- 0;
     timer[2] <- seconds;
     timer[3] <- 0;
-    $sys_call(38, 2, &timer[0], 0);
+    $sys_call(MVC_DEVELOPMENT_TIMER, 2, &timer[0], 0);
 }

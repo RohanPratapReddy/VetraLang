@@ -54,7 +54,9 @@ own `_start`.
 With `--gc-sections` no line table is kept (it would hold every function in the image): trap reports keep their line, fault reports have none.
 The runtime is plain mvc source in the compiler's library (`library/development/`), added by the compiler; its names start with `mvc_development`.
 
-ARM64 and RISC-V 64 development builds keep the checks of the generated code and the printed reason; the parts of the table above are not built for them.
+AArch64 and RISC-V 64 development user programs carry the same runtime for the trap and fault reports, the stack and time budgets and `--exercised`;
+it has been built and assembled only, never linked or executed. Memory budget and leak report need the user library and exist on x86-64 alone. A budget
+for a build without the runtime is refused (`no_budget`). Details: [28-mvc-target-matrix.md](28-mvc-target-matrix.md).
 
 ## 4. Testing framework (separate from the compiler)
 

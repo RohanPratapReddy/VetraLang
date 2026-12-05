@@ -213,22 +213,25 @@ $fn: was_loaded(ptr cx, ptr path) -> bool {
     }
     $ret false;
 }
-# a development build of a user program for this host carries the development runtime: one with main and without an entry of its own
+# a development build of a user program carries the development runtime: one with main and without an entry of its own
 $fn: load_development(ptr cx) -> void {
-    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT || rd(cx, X_PROFILE) != PROFILE_USER || rd(cx, X_TARGET) != TARGET_X86_64) { $ret; }
+    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT || rd(cx, X_PROFILE) != PROFILE_USER) { $ret; }
     $if (!has_body_of(cx, "main") || has_body_of(cx, "_start")) { $ret; }
     $var: ptr root <- join_text(cx, rdp(cx, X_LIBRARY), "/");
     load_module(cx, 0 as ptr, join_text(cx, root, "development/runtime.vtra"));
-    $if (was_loaded(cx, join_text(cx, root, "user/memory.vtra"))) { load_module(cx, 0 as ptr, join_text(cx, root, "development/memory_watch.vtra")); }
+    # the user library and with it the heap record exist for x86_64 only
+    $if (rd(cx, X_TARGET) == TARGET_X86_64 && was_loaded(cx, join_text(cx, root, "user/memory.vtra"))) { load_module(cx, 0 as ptr, join_text(cx, root, "development/memory_watch.vtra")); }
     $if (rd(cx, X_NANO_RUN) != 0) {
         # the report names places from the line table, which --gc-sections leaves out
         load_module(cx, 0 as ptr, join_text(cx, root, "development/nano.vtra"));
     }
     wr(cx, X_RUNTIME, 1);
 }
-# asked for, but this build carries no runtime that could write the record
+# asked for, but this build carries no runtime that could write the record, or none that could hold the program to the budget
 $fn: check_exercised(ptr cx) -> void {
-    $if (rd(cx, X_EXERCISED) != 0 && rd(cx, X_RUNTIME) == 0) { die("error[no_record]: --exercised needs a development program for x86_64 Linux with main and without _start"); }
+    $if (rd(cx, X_EXERCISED) != 0 && rd(cx, X_RUNTIME) == 0) { die("error[no_record]: --exercised needs a development program for Linux with main and without _start"); }
+    $if ((rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0) && rd(cx, X_RUNTIME) == 0) { die("error[no_budget]: --budget-stack and --budget-seconds need a development program for Linux with main and without _start"); }
+    $if (rd(cx, X_BUDGET_MEMORY) != 0 && (rd(cx, X_RUNTIME) == 0 || rd(cx, X_TARGET) != TARGET_X86_64)) { die("error[no_budget]: --budget-memory needs a development program for x86_64 Linux, where the user library allocator is"); }
 }
 $fn: compile(ptr cx, ptr cf) -> ptr {
     sym_init(cx);

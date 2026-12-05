@@ -291,7 +291,9 @@ jobs:
               *) fail "unknown target $target"; continue ;;
             esac
 
-            for name in borrow_valid bypass integers large_frames layout_bytes layouts local_alignment synchronous trap_conversion trap_divide trap_forged trap_index trap_overflow trap_shift unchecked wrapping_constants; do
+            # the development_* tests read the reports of the development runtime; development_stack is left out, because a user mode
+            # emulator gives the program a stack of its own size, and the leak and memory tests need the x86_64 user library
+            for name in borrow_valid bypass integers large_frames layout_bytes layouts local_alignment synchronous trap_conversion trap_divide trap_forged trap_index trap_overflow trap_shift unchecked wrapping_constants development_caller_line development_null development_null_call development_null_line development_time development_wild struct_function_forms; do
               src="$tests/run/$name.vtra"
               [ -f "$src" ] || { fail "$target $name: the test is missing"; continue; }
               read -r -a extra <<< "$(header flags "$src")"

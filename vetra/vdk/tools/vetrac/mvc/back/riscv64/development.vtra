@@ -1,0 +1,40 @@
+$lang: 6;
+# mvc, riscv64: what a development build adds to a user program. The line table, the texts and the record of exercised functions are written
+# as for x86_64 (back/x86_64/development.vtra); the instructions are here.
+
+# the jump to the trap of a kind: to a shared block of the file, or in a development program to a stub of the line
+$fn: rv_to_trap(ptr cx, int64 kind) -> void {
+    $if (rd(cx, X_RUNTIME) != 0) { out_with(cx, "    jump .Ldt", development_site(cx, kind), ", t6"); }
+    $else { out_with(cx, "    jump .Ltrap", kind, ", t6"); }
+}
+$fn: rv_trap_stub(ptr cx, int64 n) -> void {
+    out_with(cx, "    la a0, .Ldm", n, "");
+    out_line(cx, "    mv a1, s0");
+    out_line(cx, "    andi sp, sp, -16");
+    out_line(cx, "    call mvc_development_trap");
+    out_line(cx, "    unimp");
+}
+# the entry of a development program: the runtime starts, main runs, the runtime finishes; leaves the exit status in a0. s1 and s2 are kept by
+# the functions called.
+$fn: rv_development_entry(ptr cx, bool returns_nothing) -> void {
+    out_line(cx, "    ld s1, 0(sp)");
+    out_line(cx, "    addi s2, sp, 8");
+    out_line(cx, "    andi sp, sp, -16");
+    out_line(cx, "    la a0, .Ldl_table");
+    rv_constant(cx, "a1", list_len(rdp(cx, X_LINE_TABLE)) // 2);
+    rv_constant(cx, "a2", development_budget(cx, X_BUDGET_STACK, 7340032));
+    rv_constant(cx, "a3", development_budget(cx, X_BUDGET_SECONDS, 60));
+    out_line(cx, "    call mvc_development_start");
+    out_line(cx, "    li s0, 0");
+    out_line(cx, "    mv a0, s1");
+    out_line(cx, "    mv a1, s2");
+    out_line(cx, "    call main");
+    $if (returns_nothing) { out_line(cx, "    li s1, 0"); }
+    $else { out_line(cx, "    mv s1, a0"); }
+    $if (rd(cx, X_EXERCISED) != 0) {
+        out_line(cx, "    la a0, .Lcv_table");
+        rv_constant(cx, "a1", list_len(rdp(cx, X_EXERCISED_LIST)));
+        out_line(cx, "    call mvc_development_record");
+    }
+    out_line(cx, "    mv a0, s1");
+}

@@ -24,9 +24,11 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | development default, refusal of disabling switches | **run** | the command line is the same program; no test of its own for these targets | none |
 | syntax and type errors | **run** | front end shared; target refusals have cases for both | none |
 | logic and dead code warnings | **run** | produced by the shared front and middle end; no test of its own for these targets | none |
-| bounds, overflow, shift, divide, conversion traps | **run**, with line and advice | **bytes**; the reason only, no line, no advice | none |
-| null and wild access report, stack budget, time budget, memory budget, leaks | **run** (user programs) | none: a fault ends the program by its signal | none |
-| `--exercised`, testing framework | **run** | none: the framework starts what it built on this host | none |
+| bounds, overflow, shift, divide, conversion traps | **run**, with line and advice | **bytes**: with line and advice in development user programs, the reason only elsewhere | none |
+| null and wild access report, stack budget, time budget | **run** (user programs) | **bytes** (user programs): the same runtime, with the Linux system call numbers, signal layout and register places of the target; never executed | none |
+| memory budget, leaks | **run** (user programs with the user library) | none: there is no user library; `--budget-memory` is refused (`no_budget`) | none |
+| `--exercised` | **run** | **bytes** | none |
+| testing framework | **run** | none: the framework starts what it built on this host | none |
 | `nano-debug` findings (source patterns) | **run** | produced by the shared front end (`--static`); no test of its own for these targets | none |
 | `nano-debug` run report | **run** (user programs) | none | none |
 
@@ -66,4 +68,12 @@ which the shared middle end today takes to be 64 bits: that assumption is the fi
 
 ## State
 
-Steps 1 to 5: not started.
+Step 1: written and **bytes** only. Development user programs for AArch64 and RV64 carry the runtime; objects of the `development_*`, trap and layout
+tests assemble with `clang` and leave no symbol undefined. No linker for these targets is on this host, so no program for them has been linked or
+executed. The job `cross` now names the tests `development_caller_line`, `_null`, `_null_call`, `_null_line`, `_time`, `_wild` and
+`struct_function_forms`; it has not run, so the signal and register layouts the runtime assumes are unconfirmed. `development_stack` is left out of it:
+under a user mode emulator the program's stack is not sized by the limit the runtime sets, so the stack budget report is not expected there.
+
+Budgets given for a build that carries no runtime (no `main`, kernel or firmware profile) are refused (`no_budget`) instead of being ignored.
+
+Steps 2 to 5: not started.

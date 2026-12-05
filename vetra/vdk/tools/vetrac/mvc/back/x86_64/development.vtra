@@ -31,7 +31,18 @@ $fn: development_entered(ptr cx, ptr f) -> void {
     $if (!development_has_token(tok)) { $ret; }
     $if (in_library(cx, tok)) { $ret; }
     $var: ptr list <- rdp(cx, X_EXERCISED_LIST);
-    out_with(cx, "    movb $1, .Lcv", list_len(list), "(%rip)");
+    # the registers used here carry no parameter on any of the targets
+    $if (rd(cx, X_TARGET) == TARGET_X86_64) { out_with(cx, "    movb $1, .Lcv", list_len(list), "(%rip)"); }
+    $else $if (rd(cx, X_TARGET) == TARGET_ARM64) {
+        out_with(cx, "    adrp x9, .Lcv", list_len(list), "");
+        out_with(cx, "    add x9, x9, :lo12:.Lcv", list_len(list), "");
+        out_line(cx, "    mov w10, #1");
+        out_line(cx, "    strb w10, [x9]");
+    } $else {
+        out_with(cx, "    la t0, .Lcv", list_len(list), "");
+        out_line(cx, "    li t1, 1");
+        out_line(cx, "    sb t1, 0(t0)");
+    }
     $var: ptr b <- buf_new(cx, 128);
     buf_str(cx, b, development_place(cx, tok));
     buf_byte(cx, b, 32);
@@ -128,11 +139,14 @@ $fn: development_function_end(ptr cx) -> void {
     $while (i < list_len(pending)) {
         $var: int64 n <- list_get(pending, i);
         out_with(cx, ".Ldt", n, ":");
-        out_with(cx, "    leaq .Ldm", n, "(%rip), %rdi");
-        out_line(cx, "    movq %rbp, %rsi");
-        out_line(cx, "    andq $-16, %rsp");
-        out_line(cx, "    call mvc_development_trap");
-        out_line(cx, "    ud2");
+        $if (rd(cx, X_TARGET) == TARGET_X86_64) {
+            out_with(cx, "    leaq .Ldm", n, "(%rip), %rdi");
+            out_line(cx, "    movq %rbp, %rsi");
+            out_line(cx, "    andq $-16, %rsp");
+            out_line(cx, "    call mvc_development_trap");
+            out_line(cx, "    ud2");
+        } $else $if (rd(cx, X_TARGET) == TARGET_ARM64) { arm_trap_stub(cx, n); }
+        $else { rv_trap_stub(cx, n); }
         i <- i + 1;
     }
     list_cut(pending, 0);
