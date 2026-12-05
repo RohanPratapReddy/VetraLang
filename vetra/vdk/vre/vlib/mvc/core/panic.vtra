@@ -58,6 +58,15 @@ $fn: panic_stand() -> void {
         nop
     } } }
 }
+# interrupts are masked first; the loop stays whether or not the core waits
+@cfg(target_arch = "mips")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "mips") {
+        di
+        ehb
+        wait
+    } } }
+}
 # Thumb code, written for the Cortex-M: interrupts of configurable priority are masked first
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: panic_stand() -> void {

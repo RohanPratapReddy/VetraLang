@@ -2,7 +2,7 @@
 $lang: 6;
 # mvc: conditional compilation, the @cfg attribute of the conventions. It stands before a declaration (also inside an $extern block), an
 # $import or a $module, before the other attributes; a false predicate removes the item, whose tokens must read but are not parsed further.
-#   @cfg(target_arch = "x86_64" | "aarch64" | "riscv64" | "riscv32" | "arm" | "wasm32" | "xtensa" | "avr" | "x86" | "msp430")      the build target
+#   @cfg(target_arch = "x86_64" | "aarch64" | "riscv64" | "riscv32" | "arm" | "wasm32" | "xtensa" | "avr" | "x86" | "msp430" | "mips")      the build target
 #   @cfg(target_os = "linux" | "freebsd" | "netbsd" | "openbsd" | "macos" | "windows" | "none")   the system of --os in the user
 #   profile, none otherwise
 #   @cfg(target_feature = "thumb-mode")    whether 32 bit ARM code is Thumb code and not ARM instruction set code
@@ -24,8 +24,9 @@ $fn: cfg_value(ptr cx, ptr at, ptr key, ptr value) -> bool {
         $if (str_eq(value, "avr")) { $ret t == TARGET_AVR; }
         $if (str_eq(value, "x86")) { $ret t == TARGET_X86; }
         $if (str_eq(value, "msp430")) { $ret t == TARGET_MSP430; }
+        $if (str_eq(value, "mips")) { $ret t == TARGET_MIPS; }
         $if (str_eq(value, "nvptx64")) { $ret false; }
-        cfg_fail(cx, at, "target_arch is \"x86_64\", \"aarch64\", \"riscv64\", \"riscv32\", \"arm\", \"wasm32\", \"xtensa\", \"avr\", \"x86\" or \"msp430\" (\"nvptx64\" is never true)");
+        cfg_fail(cx, at, "target_arch is \"x86_64\", \"aarch64\", \"riscv64\", \"riscv32\", \"arm\", \"wasm32\", \"xtensa\", \"avr\", \"x86\", \"msp430\" or \"mips\" (\"nvptx64\" is never true)");
     }
     $if (str_eq(key, "target_os")) {
         $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER;

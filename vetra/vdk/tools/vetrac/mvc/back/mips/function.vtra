@@ -1,0 +1,196 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, MIPS32 release 2: functions, interrupt entries, the assembly text, and the run time of a development build: the stack limit tested
+# at every function entry, a stub for every trap and the routines that report to the program.
+
+# an interrupt entry saves every register generated code or a called function may change: $at, $v0, $v1, $a0 to $a3, $t0 to $t9, $ra, LO
+# and HI, in this order from the stack pointer
+$const: int64 MIPS_SAVED_BYTES <- 80;
+$fn: mips_saved_register(int64 k) -> int64 {
+    # the number of the k-th saved general register
+    $if (k < 15) { $ret k + 1; }
+    $if (k == 15) { $ret 24; }
+    $if (k == 16) { $ret 25; }
+    $ret 31;
+}
+$fn: mips_saved_registers(ptr cx, ptr op) -> void {
+    $var: int64 k <- 0;
+    $while (k < 18) {
+        out_text(cx, "    ");
+        out_text(cx, op);
+        out_text(cx, " $");
+        out_number(cx, mips_saved_register(k));
+        out_with(cx, ", ", k * 4, "($sp)");
+        k <- k + 1;
+    }
+}
+$fn: mips_save(ptr cx) -> void {
+    mips_stack(cx, MIPS_SAVED_BYTES, true);
+    out_line(cx, "    .set push");
+    out_line(cx, "    .set noat");
+    mips_saved_registers(cx, "sw");
+    out_line(cx, "    .set pop");
+    out_line(cx, "    mflo $t0");
+    out_line(cx, "    sw $t0, 72($sp)");
+    out_line(cx, "    mfhi $t0");
+    out_line(cx, "    sw $t0, 76($sp)");
+}
+$fn: mips_restore(ptr cx) -> void {
+    out_line(cx, "    lw $t0, 72($sp)");
+    out_line(cx, "    mtlo $t0");
+    out_line(cx, "    lw $t0, 76($sp)");
+    out_line(cx, "    mthi $t0");
+    out_line(cx, "    .set push");
+    out_line(cx, "    .set noat");
+    mips_saved_registers(cx, "lw");
+    out_line(cx, "    .set pop");
+    mips_stack(cx, MIPS_SAVED_BYTES, false);
+}
+# stops before the stack pointer would pass the limit of the linker script: need counts the frame record, the frame and the largest block
+# of stack arguments of a call in the function. It changes $t0 and $t1 only.
+$fn: mips_stack_test(ptr cx, int64 need) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: int64 label <- local_label(cx);
+    $var: int64 site <- bare_site(cx, BARE_STACK);
+    mips_constant(cx, "$t1", need);
+    out_with(cx, "    bltu $sp, $t1, .Lno", label, "");
+    out_line(cx, "    subu $t1, $sp, $t1");
+    out_line(cx, "    la $t0, __mvc_stack_limit");
+    out_with(cx, "    bgeu $t1, $t0, .Lok", label, "");
+    out_with(cx, ".Lno", label, ":");
+    out_with(cx, "    j .Lbs", site, "");
+    out_with(cx, ".Lok", label, ":");
+}
+# after the epilogue: the stubs of the function
+$fn: mips_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        mips_constant(cx, "$a0", rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    li $a1, 0"); }
+        $else { out_with(cx, "    la $a1, .Lbf", rd(s, BS_FILE), ""); }
+        mips_constant(cx, "$a2", rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    j mvc_bare_stack"); }
+        $else { out_line(cx, "    j mvc_bare_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: mips_body(ptr cx, ptr f, int64 index, int64 bits) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: ptr rf <- alloc(cx, RF_MIPS_SIZE);
+    wrp(rf, RF_FN, f);
+    wr(rf, RF_INDEX, index);
+    wr(rf, RF_LOCALS, round_up(rd(f, IF_LOCALS), 16));
+    wr(rf, RF_FRAME, round_up(rd(rf, RF_LOCALS) + 8 * rd(f, IF_TEMPS), 16));
+    $var: ptr out <- alloc(cx, 8);
+    wrp(rf, RF_PARAMS, narrow_places(cx, parameter_widths(cx, f), MIPS_ARGUMENT_REGISTERS, true, out));
+    wrp(rf, RF_ARGUMENTS, list_new(cx));
+    wr(rf, RF_MIPS_OUTGOING, round_up(MIPS_HOME + narrow_outgoing(cx, f, MIPS_ARGUMENT_REGISTERS, true), 8));
+    $var: bool interrupt <- (bits & ATTR_INTERRUPT) != 0;
+    $if (interrupt) {
+        wr(rf, RF_INTERRUPT, 1);
+        mips_save(cx);
+    }
+    bare_location(cx, rdp(f, IF_AT));
+    mips_stack_test(cx, MIPS_RECORD + rd(rf, RF_FRAME) + rd(rf, RF_MIPS_OUTGOING));
+    out_line(cx, "    addiu $sp, $sp, -16");
+    out_line(cx, "    sw $ra, 12($sp)");
+    out_line(cx, "    sw $fp, 8($sp)");
+    out_line(cx, "    move $fp, $sp");
+    mips_stack(cx, rd(rf, RF_FRAME), true);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+        mips_instruction(cx, rf, buf_data(code) + off);
+        off <- off + IR_BYTES;
+    }
+    rv_local_label(cx, rf, "r", 0);
+    out_line(cx, ":");
+    out_line(cx, "    move $sp, $fp");
+    out_line(cx, "    lw $ra, 12($sp)");
+    out_line(cx, "    lw $fp, 8($sp)");
+    out_line(cx, "    addiu $sp, $sp, 16");
+    $if (interrupt) {
+        mips_restore(cx);
+        out_line(cx, "    eret");
+    } $else { out_line(cx, "    jr $ra"); }
+    mips_stubs(cx);
+}
+$fn: mips_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl \"";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak \""; }
+    out_named(cx, binding, name, "\"");
+    out_line(cx, "    .p2align 2");
+    out_named(cx, "    .type \"", name, "\",@function");
+    out_named(cx, "\"", name, "\":");
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: ptr code <- rdp(f, IF_CODE);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { mips_assembly_text(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else { mips_body(cx, f, index, bits); }
+    out_text(cx, "    .size \"");
+    out_text(cx, name);
+    out_named(cx, "\", .-\"", name, "\"");
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line) with interrupts off, once; the same after the
+# stack pointer is set to the top of the stack (the stack limit was passed); and the entry the program may install for its exceptions,
+# which passes the address in EPC as the line and no file
+$fn: mips_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    out_line(cx, "    di");
+    out_line(cx, "    ehb");
+    out_line(cx, "    la $t0, mvc_bare_reporting");
+    out_line(cx, "    lbu $t1, 0($t0)");
+    out_line(cx, "    bnez $t1, 1f");
+    out_line(cx, "    li $t1, 1");
+    out_line(cx, "    sb $t1, 0($t0)");
+    out_line(cx, "    li $t0, -8");
+    out_line(cx, "    and $sp, $sp, $t0");
+    out_line(cx, "    addiu $sp, $sp, -16");
+    out_line(cx, "    jal mvc_trap_report");
+    out_line(cx, "1:");
+    out_line(cx, "    break");
+    out_line(cx, "    b 1b");
+    bare_routine_end(cx, "mvc_bare_report");
+    bare_routine(cx, "mvc_bare_stack");
+    out_line(cx, "    la $sp, __mvc_stack_top");
+    out_line(cx, "    j mvc_bare_report");
+    bare_routine_end(cx, "mvc_bare_stack");
+    bare_routine(cx, "mvc_fault_entry");
+    out_line(cx, "    mfc0 $a2, $14, 0");
+    mips_constant(cx, "$a0", BARE_FAULT);
+    out_line(cx, "    li $a1, 0");
+    out_line(cx, "    j mvc_bare_stack");
+    bare_routine_end(cx, "mvc_fault_entry");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    jr $ra");
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: mips_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { mips_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    mips_runtime(cx);
+    out_data(cx, ".word");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",@progbits");
+}

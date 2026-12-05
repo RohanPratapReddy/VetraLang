@@ -165,7 +165,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | Family | What it needs |
 | :--- | :--- |
 | PIC10, PIC12, PIC16, PIC18; PIC24 and dsPIC | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions |
-| PIC32 (MIPS cores) and other MIPS parts | a MIPS back end |
+| PIC32 (MIPS cores) and other little endian MIPS32 release 2 parts | the back end is written (page 28, Section 12); no chip descriptions, start up code or vector tables; other MIPS parts need their own forms |
 | 8051 and its derivatives | a back end for an accumulator machine with several memory spaces, which the language does not name today |
 | MSP430 chips | the back end of the 16 bit CPU is written (page 28, Section 11); no chip descriptions, start up code or vector tables; the 20 bit large model of MSP430X is not built |
 | STM8 | a back end; no assembler for it is on the host |
@@ -196,6 +196,7 @@ Read into a folder that git ignores; no text, table or figure of them is in the 
 | SiFive | `freedom-e-sdk` repository | Apache-2.0 and MIT |
 | Cadence | Xtensa instruction set manual already in the repository's private folder | proprietary: reference only |
 | Texas Instruments | MSP430x2xx Family User's Guide (SLAU144K), MSP430 Embedded Application Binary Interface (SLAA534A), from www.ti.com | the maker's copyright: reference only |
+| Microchip | PIC32 Family Reference Manual, Section 2 (DS61113E), MPLAB XC32 C/C++ Compiler User's Guide (DS50001686J), from ww1.microchip.com | the maker's copyright: reference only |
 | Arm | `CMSIS_6` repository (`cmsis_os2.h`) | Apache-2.0 |
 | FreeRTOS | `FreeRTOS-Kernel` repository, tag V11.1.0 (`task.h`, `queue.h`, `semphr.h`, `projdefs.h`) | MIT |
 
@@ -237,7 +238,7 @@ wrote this list retrieved no documents for these families, so nothing is said ab
 | Family | Assembler on the host | Blocked | What the owner must provide |
 | :--- | :--- | :--- | :--- |
 | MSP430 | `clang` (marked experimental there) | no: back end written 2026-12-05 | to go beyond objects: a linker; device files for chip descriptions |
-| MIPS, PIC32 | `clang` (`mips`, `mipsel`) | no: work not done | a linker; for PIC32 the maker's device files and family manuals |
+| MIPS, PIC32 | `clang` (`mips`, `mipsel`) | no: little endian MIPS32 release 2 back end written 2026-12-05 | a linker; for PIC32 the maker's device files and family manuals |
 | PowerPC, SPARC, m68k, LoongArch, Hexagon | `clang` | no: work not done | a linker; a choice of the parts and boards that matter |
 | 8051 and derivatives | none | yes | an assembler and linker (for example the SDCC tools), installed by the owner, or an order that `mvc` write its own assembler and object format; a decision how the language names the code, internal and external memory spaces |
 | PIC10, PIC12, PIC16, PIC18 | none | yes | the maker's assembler (its licence is the owner's to accept) or another one, or the same order for an own assembler; a decision on the banked memory and the hardware call stack |

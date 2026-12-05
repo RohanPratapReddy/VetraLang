@@ -1,0 +1,828 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, MIPS32 release 2, little endian: instruction selection. Every temporary has a slot of 8 bytes in the frame and holds its value
+# extended to 64 bits, signed or unsigned as its type says: the low word first. An instruction loads its operands (the first into $t0 and
+# $t1, the second into $t2 and $t3), computes in the integer registers and stores both words. Between two calls $t4 to $t7 and $a0 to $a3
+# are free for the computation; $t8 forms far addresses, $t9 holds an indirect call target. The assembler fills the branch delay slots
+# (".set reorder", its default). A product by "mul" leaves HI and LO without a value, so HI and LO are read before the next "mul".
+
+# the function being written: record, index (for labels), bytes of the aligned local variables, frame bytes, parameter places, arguments
+# collected for the next call, whether it is an interrupt handler
+$const: int64 RF_MIPS_OUTGOING <- 56;
+$const: int64 RF_MIPS_SIZE <- 64;
+# the four words every caller keeps free below its stack arguments, and the frame record of $fp and $ra
+$const: int64 MIPS_HOME <- 16;
+$const: int64 MIPS_RECORD <- 16;
+$const: int64 MIPS_ARGUMENT_REGISTERS <- 4;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: mips_two(ptr cx, ptr before, ptr middle, ptr after) -> void {
+    out_text(cx, before);
+    out_text(cx, middle);
+    out_line(cx, after);
+}
+$fn: mips_constant(ptr cx, ptr reg, int64 v) -> void {
+    out_text(cx, "    li ");
+    out_text(cx, reg);
+    out_with(cx, ", ", v, "");
+}
+# "op reg, off(base)"; an offset outside 16 bits is added in $t8
+$fn: mips_at(ptr cx, ptr op, ptr reg, ptr base, int64 off) -> void {
+    $var: bool near <- off >= -32768 && off <= 32767;
+    $if (!near) {
+        mips_constant(cx, "$t8", off);
+        mips_two(cx, "    addu $t8, ", base, ", $t8");
+    }
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, reg);
+    $if (near) {
+        out_text(cx, ", ");
+        out_number(cx, off);
+        mips_two(cx, "(", base, ")");
+    } $else { out_line(cx, ", 0($t8)"); }
+}
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+$fn: mips_offset(ptr rf, int64 t) -> int64 { $ret rd(rf, RF_LOCALS) + 8 * (t + 1); }
+$fn: mips_low(ptr cx, ptr rf, int64 t, ptr reg) -> void { mips_at(cx, "lw", reg, "$fp", 0 - mips_offset(rf, t)); }
+$fn: mips_high(ptr cx, ptr rf, int64 t, ptr reg) -> void { mips_at(cx, "lw", reg, "$fp", 4 - mips_offset(rf, t)); }
+$fn: mips_get(ptr cx, ptr rf, int64 t, ptr low, ptr high) -> void {
+    mips_low(cx, rf, t, low);
+    mips_high(cx, rf, t, high);
+}
+$fn: mips_put(ptr cx, ptr rf, ptr low, ptr high, int64 d) -> void {
+    mips_at(cx, "sw", low, "$fp", 0 - mips_offset(rf, d));
+    mips_at(cx, "sw", high, "$fp", 4 - mips_offset(rf, d));
+}
+# cuts the low word to a width below 32 bits and extends it again
+$fn: mips_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n >= 4) {
+        $if (!str_eq(target, source)) { out_text(cx, "    move "); out_text(cx, target); mips_two(cx, ", ", source, ""); }
+        $ret;
+    }
+    $if (!s) {
+        out_text(cx, "    andi ");
+        out_text(cx, target);
+        out_text(cx, ", ");
+        out_text(cx, source);
+        $if (n == 1) { out_line(cx, ", 255"); } $else { out_line(cx, ", 65535"); }
+        $ret;
+    }
+    $if (n == 1) { out_text(cx, "    seb "); } $else { out_text(cx, "    seh "); }
+    out_text(cx, target);
+    mips_two(cx, ", ", source, "");
+}
+# the high word that belongs to a low word of a width up to 32 bits
+$fn: mips_widen(ptr cx, int64 w, ptr high, ptr low) -> void {
+    $if (signed_width(w)) { out_text(cx, "    sra "); out_text(cx, high); mips_two(cx, ", ", low, ", 31"); }
+    $else { out_text(cx, "    move "); out_text(cx, high); out_line(cx, ", $zero"); }
+}
+$fn: mips_store_result(ptr cx, ptr rf, ptr reg, int64 w, int64 d) -> void {
+    mips_extend(cx, w, "$t0", reg);
+    mips_widen(cx, w, "$t1", "$t0");
+    mips_put(cx, rf, "$t0", "$t1", d);
+}
+# a condition that is true or false in a register, stored as a bool
+$fn: mips_store_bool(ptr cx, ptr rf, ptr reg, int64 d) -> void { mips_put(cx, rf, reg, "$zero", d); }
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a jump to the stub of the line, otherwise a breakpoint exception
+$fn: mips_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    j .Lbs", bare_site(cx, kind), ""); }
+    $else { out_line(cx, "    break"); }
+}
+# traps unless the branch "ok" is taken
+$fn: mips_check(ptr cx, ptr ok, int64 kind) -> void {
+    mips_two(cx, "    ", ok, "90f");
+    mips_trap(cx, kind);
+    out_line(cx, "90:");
+}
+# continues when the 64 bit value (a_low, a_high) is below (b_low, b_high) as unsigned numbers, else traps
+$fn: mips_check_below(ptr cx, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    out_with(cx, "    bltu $t1, $t3, .Lok", label, "");
+    out_with(cx, "    bne $t1, $t3, .Lno", label, "");
+    out_with(cx, "    bltu $t0, $t2, .Lok", label, "");
+    out_with(cx, ".Lno", label, ":");
+    mips_trap(cx, kind);
+    out_with(cx, ".Lok", label, ":");
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# $t0:$t1 <- helper($t0:$t1, $t2:$t3); the temporaries a and b are read again because a call keeps no register
+$fn: mips_helper(ptr cx, ptr rf, ptr name, int64 a, int64 b) -> void {
+    mips_get(cx, rf, a, "$a0", "$a1");
+    mips_get(cx, rf, b, "$a2", "$a3");
+    mips_two(cx, "    jal ", name, "");
+}
+$fn: mips_arithmetic32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4;
+    $if (!check) {
+        $if (op == B_ADD) { out_line(cx, "    addu $t0, $t0, $t2"); }
+        $else $if (op == B_SUB) { out_line(cx, "    subu $t0, $t0, $t2"); }
+        $else { out_line(cx, "    mul $t0, $t0, $t2"); }
+        $ret;
+    }
+    $if (op == B_ADD) {
+        out_line(cx, "    addu $t4, $t0, $t2");
+        $if (s) {
+            # the sum is below the first operand exactly when the second is negative
+            out_line(cx, "    slti $t5, $t2, 0");
+            out_line(cx, "    slt $t6, $t4, $t0");
+            mips_check(cx, "beq $t5, $t6, ", TRAP_OVERFLOW);
+        } $else {
+            out_line(cx, "    sltu $t5, $t4, $t0");
+            mips_check(cx, "beqz $t5, ", TRAP_OVERFLOW);
+        }
+        out_line(cx, "    move $t0, $t4");
+    } $else $if (op == B_SUB) {
+        out_line(cx, "    subu $t4, $t0, $t2");
+        $if (s) {
+            out_line(cx, "    slt $t5, $zero, $t2");
+            out_line(cx, "    slt $t6, $t4, $t0");
+            mips_check(cx, "beq $t5, $t6, ", TRAP_OVERFLOW);
+        } $else {
+            out_line(cx, "    sltu $t5, $t0, $t2");
+            mips_check(cx, "beqz $t5, ", TRAP_OVERFLOW);
+        }
+        out_line(cx, "    move $t0, $t4");
+    } $else $if (s) {
+        out_line(cx, "    mult $t0, $t2");
+        out_line(cx, "    mfhi $t4");
+        out_line(cx, "    mflo $t0");
+        out_line(cx, "    sra $t5, $t0, 31");
+        mips_check(cx, "beq $t4, $t5, ", TRAP_OVERFLOW);
+    } $else {
+        out_line(cx, "    multu $t0, $t2");
+        out_line(cx, "    mfhi $t4");
+        out_line(cx, "    mflo $t0");
+        mips_check(cx, "beqz $t4, ", TRAP_OVERFLOW);
+    }
+}
+$fn: mips_divide32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $var: bool floored <- op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER;
+    $if ((w & W_CHECK_DIVIDE) != 0) { mips_check(cx, "bnez $t2, ", TRAP_DIVIDE); }
+    $if (!signed_width(w)) {
+        # the form with $zero is the instruction itself, to which the assembler adds nothing
+        out_line(cx, "    divu $zero, $t0, $t2");
+        $if (remainder) { out_line(cx, "    mfhi $t0"); } $else { out_line(cx, "    mflo $t0"); }
+        $ret;
+    }
+    # a divisor of -1 is answered without the divide instruction, whose result for the smallest value is not defined
+    out_line(cx, "    li $t4, -1");
+    out_line(cx, "    bne $t2, $t4, 92f");
+    $if (!remainder && (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4) {
+        out_line(cx, "    li $t4, -2147483648");
+        mips_check(cx, "bne $t0, $t4, ", TRAP_OVERFLOW);
+    }
+    out_line(cx, "    subu $t4, $zero, $t0");
+    out_line(cx, "    move $t5, $zero");
+    out_line(cx, "    b 93f");
+    out_line(cx, "92:");
+    out_line(cx, "    div $zero, $t0, $t2");
+    out_line(cx, "    mflo $t4");
+    out_line(cx, "    mfhi $t5");
+    $if (floored) {
+        # a remainder whose sign differs from the divisor's moves the quotient down by one
+        out_line(cx, "    beqz $t5, 93f");
+        out_line(cx, "    xor $t6, $t5, $t2");
+        out_line(cx, "    bgez $t6, 93f");
+        out_line(cx, "    addiu $t4, $t4, -1");
+        out_line(cx, "    addu $t5, $t5, $t2");
+    }
+    out_line(cx, "93:");
+    $if (remainder) { out_line(cx, "    move $t0, $t5"); } $else { out_line(cx, "    move $t0, $t4"); }
+}
+# the count of a shift is a 64 bit value: when its high word is not zero, the low word is made all ones, which is no smaller than any width
+$fn: mips_saturate_count(ptr cx) -> void {
+    out_line(cx, "    sltu $t4, $zero, $t3");
+    out_line(cx, "    subu $t4, $zero, $t4");
+    out_line(cx, "    or $t2, $t2, $t4");
+}
+$fn: mips_shift_count(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic_right <- op == B_SHR && signed_width(w);
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        mips_saturate_count(cx);
+        out_with(cx, "    sltiu $t4, $t2, ", bits, "");
+        mips_check(cx, "bnez $t4, ", TRAP_SHIFT);
+    } $else $if ((w & W_SHIFT_FILL) != 0 && arithmetic_right) {
+        # every sign bit once the count reaches the width
+        mips_saturate_count(cx);
+        out_with(cx, "    sltiu $t4, $t2, ", bits, "");
+        out_line(cx, "    bnez $t4, 94f");
+        out_with(cx, "    li $t2, ", bits - 1, "");
+        out_line(cx, "94:");
+    } $else $if ((w & W_SHIFT_FILL) != 0) {
+        # nothing is left once the count reaches the width
+        mips_saturate_count(cx);
+        out_with(cx, "    sltiu $t4, $t2, ", bits, "");
+        out_line(cx, "    bnez $t4, 94f");
+        out_line(cx, "    move $t0, $zero");
+        out_line(cx, "    move $t1, $zero");
+        out_line(cx, "    move $t2, $zero");
+        out_line(cx, "94:");
+    } $else { out_with(cx, "    andi $t2, $t2, ", bits - 1, ""); }
+}
+$fn: mips_shift32(ptr cx, int64 op, int64 w) -> void {
+    mips_shift_count(cx, op, w);
+    $if (op == B_SHL) { out_line(cx, "    sllv $t0, $t0, $t2"); }
+    $else $if (signed_width(w)) { out_line(cx, "    srav $t0, $t0, $t2"); }
+    $else { out_line(cx, "    srlv $t0, $t0, $t2"); }
+}
+# $t0:$t1 shifted by $t2, which is below 64 here. A shift by register uses the low five bits of the count.
+$fn: mips_shift64(ptr cx, int64 op, int64 w) -> void {
+    mips_shift_count(cx, op, w);
+    $var: bool s <- signed_width(w);
+    out_line(cx, "    beqz $t2, 63f");
+    out_line(cx, "    sltiu $t4, $t2, 32");
+    out_line(cx, "    beqz $t4, 62f");
+    out_line(cx, "    li $t4, 32");
+    out_line(cx, "    subu $t4, $t4, $t2");
+    $if (op == B_SHL) {
+        out_line(cx, "    sllv $t1, $t1, $t2");
+        out_line(cx, "    srlv $t5, $t0, $t4");
+        out_line(cx, "    or $t1, $t1, $t5");
+        out_line(cx, "    sllv $t0, $t0, $t2");
+        out_line(cx, "    b 63f");
+        out_line(cx, "62:");
+        out_line(cx, "    sllv $t1, $t0, $t2");
+        out_line(cx, "    move $t0, $zero");
+    } $else {
+        out_line(cx, "    srlv $t0, $t0, $t2");
+        out_line(cx, "    sllv $t5, $t1, $t4");
+        out_line(cx, "    or $t0, $t0, $t5");
+        $if (s) { out_line(cx, "    srav $t1, $t1, $t2"); } $else { out_line(cx, "    srlv $t1, $t1, $t2"); }
+        out_line(cx, "    b 63f");
+        out_line(cx, "62:");
+        $if (s) {
+            out_line(cx, "    srav $t0, $t1, $t2");
+            out_line(cx, "    sra $t1, $t1, 31");
+        } $else {
+            out_line(cx, "    srlv $t0, $t1, $t2");
+            out_line(cx, "    move $t1, $zero");
+        }
+    }
+    out_line(cx, "63:");
+}
+# $t0:$t1 <- $t0:$t1 op $t2:$t3 for addition and subtraction; the flags the processor lacks are computed from the signs and the carry
+$fn: mips_add64(ptr cx, int64 op, int64 w) -> void {
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $if (op == B_ADD) {
+        out_line(cx, "    addu $t6, $t0, $t2");
+        out_line(cx, "    sltu $t4, $t6, $t0");
+        out_line(cx, "    addu $t7, $t1, $t3");
+        out_line(cx, "    addu $t7, $t7, $t4");
+    } $else {
+        out_line(cx, "    subu $t6, $t0, $t2");
+        out_line(cx, "    sltu $t4, $t0, $t2");
+        out_line(cx, "    subu $t7, $t1, $t3");
+        out_line(cx, "    subu $t7, $t7, $t4");
+    }
+    $if (check && signed_width(w)) {
+        $if (op == B_ADD) {
+            out_line(cx, "    xor $t4, $t1, $t7");
+            out_line(cx, "    xor $t5, $t3, $t7");
+        } $else {
+            out_line(cx, "    xor $t4, $t1, $t3");
+            out_line(cx, "    xor $t5, $t1, $t7");
+        }
+        out_line(cx, "    and $t4, $t4, $t5");
+        mips_check(cx, "bgez $t4, ", TRAP_OVERFLOW);
+    } $else $if (check && op == B_ADD) {
+        # a carry out: the sum is below the first operand
+        $var: int64 label <- local_label(cx);
+        out_with(cx, "    bltu $t1, $t7, .Lsum", label, "");
+        out_line(cx, "    bne $t1, $t7, 91f");
+        out_with(cx, "    bgeu $t6, $t0, .Lsum", label, "");
+        out_line(cx, "91:");
+        mips_trap(cx, TRAP_OVERFLOW);
+        out_with(cx, ".Lsum", label, ":");
+    } $else $if (check) {
+        # a borrow: the first operand is below the second
+        $var: int64 label <- local_label(cx);
+        out_with(cx, "    bltu $t3, $t1, .Lsum", label, "");
+        out_line(cx, "    bne $t3, $t1, 91f");
+        out_with(cx, "    bgeu $t0, $t2, .Lsum", label, "");
+        out_line(cx, "91:");
+        mips_trap(cx, TRAP_OVERFLOW);
+        out_with(cx, ".Lsum", label, ":");
+    }
+    out_line(cx, "    move $t0, $t6");
+    out_line(cx, "    move $t1, $t7");
+}
+# the smallest 64 bit value divided by -1, in $t0:$t1 and $t2:$t3
+$fn: mips_check_smallest_by_minus_one(ptr cx) -> void {
+    out_line(cx, "    and $t4, $t2, $t3");
+    out_line(cx, "    li $t5, -1");
+    out_line(cx, "    bne $t4, $t5, 92f");
+    out_line(cx, "    li $t5, -2147483648");
+    out_line(cx, "    bne $t1, $t5, 92f");
+    mips_check(cx, "bnez $t0, ", TRAP_OVERFLOW);
+    out_line(cx, "92:");
+}
+$fn: mips_wide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        mips_helper(cx, rf, test, a, b);
+        mips_check(cx, "beqz $v0, ", TRAP_OVERFLOW);
+    }
+    mips_get(cx, rf, a, "$t0", "$t1");
+    mips_get(cx, rf, b, "$t2", "$t3");
+    $if (helper as int64 != 0) {
+        $if ((w & W_CHECK_DIVIDE) != 0) {
+            out_line(cx, "    or $t4, $t2, $t3");
+            mips_check(cx, "bnez $t4, ", TRAP_DIVIDE);
+        }
+        $if (signed_width(w) && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) { mips_check_smallest_by_minus_one(cx); }
+        mips_helper(cx, rf, helper, a, b);
+        mips_put(cx, rf, "$v0", "$v1", d);
+        $ret;
+    }
+    $if (op == B_ADD || op == B_SUB) { mips_add64(cx, op, w); }
+    $else $if (op == B_MUL) {
+        out_line(cx, "    multu $t0, $t2");
+        out_line(cx, "    mfhi $t4");
+        out_line(cx, "    mflo $t6");
+        out_line(cx, "    mul $t5, $t0, $t3");
+        out_line(cx, "    addu $t4, $t4, $t5");
+        out_line(cx, "    mul $t5, $t1, $t2");
+        out_line(cx, "    addu $t1, $t4, $t5");
+        out_line(cx, "    move $t0, $t6");
+    } $else $if (op == B_AND) { out_line(cx, "    and $t0, $t0, $t2"); out_line(cx, "    and $t1, $t1, $t3"); }
+    $else $if (op == B_OR) { out_line(cx, "    or $t0, $t0, $t2"); out_line(cx, "    or $t1, $t1, $t3"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xor $t0, $t0, $t2"); out_line(cx, "    xor $t1, $t1, $t3"); }
+    $else { mips_shift64(cx, op, w); }
+    mips_put(cx, rf, "$t0", "$t1", d);
+}
+$fn: mips_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n > 4) { mips_wide(cx, rf, d, a, b, op, w); $ret; }
+    mips_get(cx, rf, a, "$t0", "$t1");
+    mips_get(cx, rf, b, "$t2", "$t3");
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB || op == B_MUL) {
+        mips_arithmetic32(cx, op, w);
+        arithmetic <- true;
+    } $else $if (is_division(op)) {
+        mips_divide32(cx, op, w);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    and $t0, $t0, $t2"); }
+    $else $if (op == B_OR) { out_line(cx, "    or $t0, $t0, $t2"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xor $t0, $t0, $t2"); }
+    $else { mips_shift32(cx, op, w); }
+    $if (n < 4 && arithmetic && (w & W_CHECK_OVERFLOW) != 0) {
+        mips_extend(cx, w, "$t4", "$t0");
+        mips_check(cx, "beq $t0, $t4, ", TRAP_OVERFLOW);
+    }
+    mips_store_result(cx, rf, "$t0", w, d);
+}
+# comparisons of the extended 64 bit values; "greater" and "less or equal" are "less" with the operands exchanged
+$fn: mips_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { mips_get(cx, rf, b, "$t0", "$t1"); mips_get(cx, rf, a, "$t2", "$t3"); }
+    $else { mips_get(cx, rf, a, "$t0", "$t1"); mips_get(cx, rf, b, "$t2", "$t3"); }
+    $if (c == C_EQ || c == C_NE) {
+        out_line(cx, "    xor $t0, $t0, $t2");
+        out_line(cx, "    xor $t1, $t1, $t3");
+        out_line(cx, "    or $t0, $t0, $t1");
+        $if (c == C_EQ) { out_line(cx, "    sltiu $t0, $t0, 1"); } $else { out_line(cx, "    sltu $t0, $zero, $t0"); }
+    } $else {
+        out_line(cx, "    bne $t1, $t3, 70f");
+        out_line(cx, "    sltu $t4, $t0, $t2");
+        out_line(cx, "    b 71f");
+        out_line(cx, "70:");
+        $if (signed_width(w)) { out_line(cx, "    slt $t4, $t1, $t3"); } $else { out_line(cx, "    sltu $t4, $t1, $t3"); }
+        out_line(cx, "71:");
+        $if (c == C_LE || c == C_GE) { out_line(cx, "    xori $t4, $t4, 1"); }
+        out_line(cx, "    move $t0, $t4");
+    }
+    mips_store_bool(cx, rf, "$t0", d);
+}
+$fn: mips_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    mips_get(cx, rf, a, "$t0", "$t1");
+    $if (n > 4) {
+        $if (check) {
+            out_line(cx, "    li $t4, -2147483648");
+            out_line(cx, "    bne $t1, $t4, 92f");
+            mips_check(cx, "bnez $t0, ", TRAP_OVERFLOW);
+            out_line(cx, "92:");
+        }
+        out_line(cx, "    subu $t4, $zero, $t0");
+        out_line(cx, "    sltu $t5, $zero, $t0");
+        out_line(cx, "    subu $t1, $zero, $t1");
+        out_line(cx, "    subu $t1, $t1, $t5");
+        mips_put(cx, rf, "$t4", "$t1", d);
+        $ret;
+    }
+    $if (check && n == 4) {
+        out_line(cx, "    li $t4, -2147483648");
+        mips_check(cx, "bne $t0, $t4, ", TRAP_OVERFLOW);
+    }
+    out_line(cx, "    subu $t0, $zero, $t0");
+    $if (check && n < 4) {
+        mips_extend(cx, w, "$t4", "$t0");
+        mips_check(cx, "beq $t0, $t4, ", TRAP_OVERFLOW);
+    }
+    mips_store_result(cx, rf, "$t0", w, d);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# An access that is not volatile may lie at any address (a member of a packed structure): a word moves by the pair of instructions for
+# unaligned words, a half word by bytes. A volatile access is one instruction, and the processor faults at an address that is not aligned.
+$fn: mips_load_word(ptr cx, ptr reg, int64 off, bool volatile) -> void {
+    $if (volatile) {
+        out_text(cx, "    lw ");
+        out_text(cx, reg);
+        out_with(cx, ", ", off, "($t4)");
+        $ret;
+    }
+    out_text(cx, "    lwl ");
+    out_text(cx, reg);
+    out_with(cx, ", ", off + 3, "($t4)");
+    out_text(cx, "    lwr ");
+    out_text(cx, reg);
+    out_with(cx, ", ", off, "($t4)");
+}
+$fn: mips_store_word(ptr cx, ptr reg, int64 off, bool volatile) -> void {
+    $if (volatile) {
+        out_text(cx, "    sw ");
+        out_text(cx, reg);
+        out_with(cx, ", ", off, "($t4)");
+        $ret;
+    }
+    out_text(cx, "    swl ");
+    out_text(cx, reg);
+    out_with(cx, ", ", off + 3, "($t4)");
+    out_text(cx, "    swr ");
+    out_text(cx, reg);
+    out_with(cx, ", ", off, "($t4)");
+}
+# $t4 <- address (temporary a); the value of the width at it goes to temporary d
+$fn: mips_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool volatile <- (w & W_VOLATILE) != 0;
+    mips_low(cx, rf, a, "$t4");
+    $if (n > 4) {
+        mips_load_word(cx, "$t0", 0, volatile);
+        mips_load_word(cx, "$t1", 4, volatile);
+        mips_put(cx, rf, "$t0", "$t1", d);
+        $ret;
+    }
+    $if (n == 4) { mips_load_word(cx, "$t0", 0, volatile); }
+    $else $if (n == 2 && volatile) { out_line(cx, "    lhu $t0, 0($t4)"); }
+    $else $if (n == 2) {
+        out_line(cx, "    lbu $t0, 0($t4)");
+        out_line(cx, "    lbu $t5, 1($t4)");
+        out_line(cx, "    sll $t5, $t5, 8");
+        out_line(cx, "    or $t0, $t0, $t5");
+    } $else { out_line(cx, "    lbu $t0, 0($t4)"); }
+    mips_store_result(cx, rf, "$t0", w, d);
+}
+$fn: mips_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool volatile <- (w & W_VOLATILE) != 0;
+    mips_low(cx, rf, a, "$t4");
+    mips_get(cx, rf, b, "$t0", "$t1");
+    $if (n > 4) {
+        mips_store_word(cx, "$t0", 0, volatile);
+        mips_store_word(cx, "$t1", 4, volatile);
+    } $else $if (n == 4) { mips_store_word(cx, "$t0", 0, volatile); }
+    $else $if (n == 2 && volatile) { out_line(cx, "    sh $t0, 0($t4)"); }
+    $else $if (n == 2) {
+        out_line(cx, "    sb $t0, 0($t4)");
+        out_line(cx, "    srl $t5, $t0, 8");
+        out_line(cx, "    sb $t5, 1($t4)");
+    } $else { out_line(cx, "    sb $t0, 0($t4)"); }
+}
+# copies or clears count bytes, one at a time so that no alignment is assumed
+$fn: mips_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    mips_low(cx, rf, a, "$t0");
+    $if (copy) { mips_low(cx, rf, b, "$t1"); }
+    mips_constant(cx, "$t2", count);
+    out_line(cx, "89:");
+    $if (copy) {
+        out_line(cx, "    lbu $t3, 0($t1)");
+        out_line(cx, "    sb $t3, 0($t0)");
+        out_line(cx, "    addiu $t1, $t1, 1");
+    } $else { out_line(cx, "    sb $zero, 0($t0)"); }
+    out_line(cx, "    addiu $t0, $t0, 1");
+    out_line(cx, "    addiu $t2, $t2, -1");
+    out_line(cx, "    bnez $t2, 89b");
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+$fn: mips_stack(ptr cx, int64 bytes, bool allocate) -> void {
+    $if (bytes == 0) { $ret; }
+    $if (bytes <= 32000) {
+        $if (allocate) { out_with(cx, "    addiu $sp, $sp, -", bytes, ""); } $else { out_with(cx, "    addiu $sp, $sp, ", bytes, ""); }
+        $ret;
+    }
+    mips_constant(cx, "$t8", bytes);
+    $if (allocate) { out_line(cx, "    subu $sp, $sp, $t8"); } $else { out_line(cx, "    addu $sp, $sp, $t8"); }
+}
+$fn: mips_register(ptr cx, ptr letters, int64 k) -> ptr {
+    $var: ptr b <- buf_new(cx, 8);
+    buf_byte(cx, b, 36);
+    buf_str(cx, b, letters);
+    buf_dec(cx, b, k);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: mips_argument(ptr cx, ptr rf, int64 t, int64 place, bool high) -> void {
+    $var: ptr reg <- "$t0";
+    $if (place // LOC_UNIT == LOC_GENERAL) { reg <- mips_register(cx, "a", place % LOC_UNIT); }
+    $if (high) { mips_high(cx, rf, t, reg); } $else { mips_low(cx, rf, t, reg); }
+    $if (place // LOC_UNIT == LOC_STACK) { mips_at(cx, "sw", "$t0", "$sp", MIPS_HOME + place % LOC_UNIT); }
+}
+# collected arguments are pairs (temporary, width word); the stack words are stored first, then the registers are loaded. Below the stack
+# words every call leaves the four words in which the called function may keep its register arguments.
+$fn: mips_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr places <- narrow_places(cx, widths, MIPS_ARGUMENT_REGISTERS, true, out);
+    $var: int64 stack <- round_up(MIPS_HOME + rd(out, 0), 8);
+    mips_stack(cx, stack, true);
+    $var: int64 kind <- LOC_STACK;
+    $loop {
+        i <- 0;
+        $while (i < list_len(places)) {
+            $var: int64 place <- list_get(places, i);
+            $if (place >= 0 && place // LOC_UNIT == kind) { mips_argument(cx, rf, list_get(args, i // 2 * 2), place, i % 2 != 0); }
+            i <- i + 1;
+        }
+        $if (kind == LOC_GENERAL) { $break; }
+        kind <- LOC_GENERAL;
+    }
+    $if (name as int64 != 0) { mips_two(cx, "    jal \"", name, "\""); }
+    $else {
+        mips_low(cx, rf, target, "$t9");
+        out_line(cx, "    jalr $t9");
+    }
+    mips_stack(cx, stack, false);
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (size_of_width(w) > 4) { mips_put(cx, rf, "$v0", "$v1", d); }
+    $else { mips_store_result(cx, rf, "$v0", w, d); }
+}
+# one word of a parameter from its place: a register, or the caller's stack above the frame record and the four home words
+$fn: mips_incoming(ptr cx, int64 place) -> ptr {
+    $if (place // LOC_UNIT == LOC_GENERAL) { $ret mips_register(cx, "a", place % LOC_UNIT); }
+    mips_at(cx, "lw", "$t0", "$fp", MIPS_RECORD + MIPS_HOME + place % LOC_UNIT);
+    $ret "$t0";
+}
+$fn: mips_store_name(int64 n) -> ptr { $if (n == 4) { $ret "sw"; } $if (n == 2) { $ret "sh"; } $ret "sb"; }
+# stores parameter number k into its local variable; $t0 and $t8 are the only registers changed, so no parameter register is lost
+$fn: mips_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        # the saved registers lie above the frame record
+        out_with(cx, "    addiu $t0, $fp, ", MIPS_RECORD, "");
+        mips_at(cx, "sw", "$t0", "$fp", 0 - offset);
+        $ret;
+    }
+    $var: int64 n <- size_of_width(w);
+    $var: ptr source <- mips_incoming(cx, list_get(rdp(rf, RF_PARAMS), 2 * k));
+    $if (n <= 4) { mips_at(cx, mips_store_name(n), source, "$fp", 0 - offset); $ret; }
+    mips_at(cx, "sw", source, "$fp", 0 - offset);
+    source <- mips_incoming(cx, list_get(rdp(rf, RF_PARAMS), 2 * k + 1));
+    mips_at(cx, "sw", source, "$fp", 4 - offset);
+}
+# the programmer's own text; what it changes of the settings of the assembler ends with it
+$fn: mips_assembly_text(ptr cx, ptr record) -> void {
+    out_line(cx, "    .set push");
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+    out_line(cx, "    .set pop");
+}
+# inputs arrive in $a0 to $a3, the output is taken from $v0
+$fn: mips_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { mips_low(cx, rf, list_get(inputs, i), mips_register(cx, "a", i)); i <- i + 1; }
+    mips_assembly_text(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        mips_low(cx, rf, rd(record, AS_OUT), "$t0");
+        mips_two(cx, "    ", mips_store_name(size_of_width(rd(record, AS_OUT_WIDTH))), " $v0, 0($t0)");
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# a half word atomic at an odd address would work on other bytes: a development build traps it. A word at an address that is not a multiple
+# of four faults in the processor.
+$fn: mips_check_half(ptr cx, int64 n) -> void {
+    $if (n != 2 || !bare_on(cx)) { $ret; }
+    out_line(cx, "    andi $t4, $t0, 1");
+    mips_check(cx, "beqz $t4, ", TRAP_UNDEFINED);
+}
+$fn: mips_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 order, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    mips_low(cx, rf, a, "$t0");
+    $if (order == MO_SEQCST) { out_line(cx, "    sync"); }
+    $if (n == 4) { out_line(cx, "    lw $t0, 0($t0)"); }
+    $else $if (n == 2) { out_line(cx, "    lhu $t0, 0($t0)"); }
+    $else { out_line(cx, "    lbu $t0, 0($t0)"); }
+    $if (order != MO_RELAXED) { out_line(cx, "    sync"); }
+    mips_store_result(cx, rf, "$t0", w, d);
+}
+$fn: mips_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 order, int64 w) -> void {
+    mips_low(cx, rf, a, "$t0");
+    mips_low(cx, rf, b, "$t1");
+    $if (order != MO_RELAXED) { out_line(cx, "    sync"); }
+    mips_two(cx, "    ", mips_store_name(size_of_width(w)), " $t1, 0($t0)");
+    $if (order == MO_SEQCST) { out_line(cx, "    sync"); }
+}
+# the word around a one or two byte value: $t3 its address, $t4 the place of the value in bits (little endian), $t5 the mask there
+$fn: mips_narrow_place(ptr cx, int64 n) -> void {
+    mips_check_half(cx, n);
+    out_line(cx, "    li $t5, -4");
+    out_line(cx, "    and $t3, $t0, $t5");
+    out_line(cx, "    andi $t4, $t0, 3");
+    out_line(cx, "    sll $t4, $t4, 3");
+    $if (n == 1) { out_line(cx, "    li $t5, 255"); } $else { out_line(cx, "    li $t5, 65535"); }
+    out_line(cx, "    sllv $t5, $t5, $t4");
+}
+$fn: mips_narrow_operand(ptr cx, ptr reg) -> void {
+    out_text(cx, "    sllv ");
+    out_text(cx, reg);
+    out_text(cx, ", ");
+    out_text(cx, reg);
+    out_line(cx, ", $t4");
+    out_text(cx, "    and ");
+    out_text(cx, reg);
+    out_text(cx, ", ");
+    out_text(cx, reg);
+    out_line(cx, ", $t5");
+}
+$fn: mips_narrow_answer(ptr cx, ptr rf, int64 d, int64 w) -> void {
+    out_line(cx, "    and $a1, $a1, $t5");
+    out_line(cx, "    srlv $a1, $a1, $t4");
+    mips_store_result(cx, rf, "$a1", w, d);
+}
+# compare and exchange with the strongest order: stores c when the value equals b, answers the value that was there
+$fn: mips_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    mips_low(cx, rf, a, "$t0");
+    mips_low(cx, rf, b, "$t1");
+    mips_low(cx, rf, c, "$t2");
+    $if (n == 4) {
+        out_line(cx, "    sync");
+        out_line(cx, "96:");
+        out_line(cx, "    ll $t3, 0($t0)");
+        out_line(cx, "    bne $t3, $t1, 97f");
+        out_line(cx, "    move $t4, $t2");
+        out_line(cx, "    sc $t4, 0($t0)");
+        out_line(cx, "    beqz $t4, 96b");
+        out_line(cx, "97:");
+        out_line(cx, "    sync");
+        mips_store_result(cx, rf, "$t3", w, d);
+        $ret;
+    }
+    mips_narrow_place(cx, n);
+    mips_narrow_operand(cx, "$t1");
+    mips_narrow_operand(cx, "$t2");
+    out_line(cx, "    sync");
+    out_line(cx, "96:");
+    out_line(cx, "    ll $a1, 0($t3)");
+    out_line(cx, "    and $a2, $a1, $t5");
+    out_line(cx, "    bne $a2, $t1, 97f");
+    out_line(cx, "    nor $a2, $t5, $zero");
+    out_line(cx, "    and $a2, $a1, $a2");
+    out_line(cx, "    or $a2, $a2, $t2");
+    out_line(cx, "    sc $a2, 0($t3)");
+    out_line(cx, "    beqz $a2, 96b");
+    out_line(cx, "97:");
+    out_line(cx, "    sync");
+    mips_narrow_answer(cx, rf, d, w);
+}
+$fn: mips_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    mips_low(cx, rf, a, "$t0");
+    mips_low(cx, rf, b, "$t1");
+    $if (n == 4) {
+        out_line(cx, "    sync");
+        out_line(cx, "98:");
+        out_line(cx, "    ll $t2, 0($t0)");
+        out_line(cx, "    addu $t3, $t2, $t1");
+        out_line(cx, "    sc $t3, 0($t0)");
+        out_line(cx, "    beqz $t3, 98b");
+        out_line(cx, "    sync");
+        mips_store_result(cx, rf, "$t2", w, d);
+        $ret;
+    }
+    mips_narrow_place(cx, n);
+    mips_narrow_operand(cx, "$t1");
+    out_line(cx, "    sync");
+    out_line(cx, "98:");
+    out_line(cx, "    ll $a1, 0($t3)");
+    out_line(cx, "    addu $a2, $a1, $t1");
+    out_line(cx, "    and $a2, $a2, $t5");
+    out_line(cx, "    nor $a3, $t5, $zero");
+    out_line(cx, "    and $a3, $a1, $a3");
+    out_line(cx, "    or $a2, $a2, $a3");
+    out_line(cx, "    sc $a2, 0($t3)");
+    out_line(cx, "    beqz $a2, 98b");
+    out_line(cx, "    sync");
+    mips_narrow_answer(cx, rf, d, w);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: mips_branch(ptr cx, ptr rf, ptr test, int64 label) -> void {
+    # a conditional branch reaches 128 kilobytes either way, so the branch goes around a jump
+    $if (test as int64 != 0) { mips_two(cx, "    ", test, "99f"); }
+    out_text(cx, "    j ");
+    rv_local_label(cx, rf, "b", label);
+    out_byte(cx, 10);
+    $if (test as int64 != 0) { out_line(cx, "99:"); }
+}
+$fn: mips_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        mips_constant(cx, "$t0", (a <&s 32) >&s 32);
+        mips_constant(cx, "$t1", a >&s 32);
+        mips_put(cx, rf, "$t0", "$t1", d);
+    } $else $if (op == IR_LOCAL) {
+        mips_constant(cx, "$t0", a);
+        out_line(cx, "    subu $t0, $fp, $t0");
+        mips_put(cx, rf, "$t0", "$zero", d);
+    } $else $if (op == IR_SYMBOL) {
+        mips_two(cx, "    la $t0, \"", a as ptr, "\"");
+        mips_put(cx, rf, "$t0", "$zero", d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    la $t0, .Lstr", a, "");
+        mips_put(cx, rf, "$t0", "$zero", d);
+    } $else $if (op == IR_LOAD) { mips_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { mips_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { mips_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { mips_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { mips_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { mips_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        mips_get(cx, rf, a, "$t0", "$t1");
+        out_line(cx, "    or $t0, $t0, $t1");
+        out_line(cx, "    sltiu $t0, $t0, 1");
+        mips_store_bool(cx, rf, "$t0", d);
+    } $else $if (op == IR_INVERT) {
+        mips_get(cx, rf, a, "$t0", "$t1");
+        out_line(cx, "    nor $t0, $t0, $zero");
+        out_line(cx, "    nor $t1, $t1, $zero");
+        $if (size_of_width(w) > 4) { mips_put(cx, rf, "$t0", "$t1", d); }
+        $else { mips_store_result(cx, rf, "$t0", w, d); }
+    } $else $if (op == IR_NEGATE) { mips_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        mips_get(cx, rf, a, "$t0", "$t1");
+        $if (size_of_width(w) > 4) { mips_put(cx, rf, "$t0", "$t1", d); }
+        $else { mips_store_result(cx, rf, "$t0", w, d); }
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { mips_branch(cx, rf, 0 as ptr, c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        mips_get(cx, rf, a, "$t0", "$t1");
+        out_line(cx, "    or $t0, $t0, $t1");
+        $if (op == IR_JUMP_ZERO) { mips_branch(cx, rf, "bnez $t0, ", c); }
+        $else { mips_branch(cx, rf, "beqz $t0, ", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { mips_call(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { mips_get(cx, rf, a, "$v0", "$v1"); }
+        out_text(cx, "    j ");
+        rv_local_label(cx, rf, "r", 0);
+        out_byte(cx, 10);
+    } $else $if (op == IR_PARAMETER) { mips_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { mips_atomic_load(cx, rf, d, a, c, w); }
+    $else $if (op == IR_ATOMIC_STORE) { mips_atomic_store(cx, rf, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { mips_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { mips_fetch_add(cx, rf, d, a, b, w); }
+    $else $if (op == IR_FENCE) { out_line(cx, "    sync"); }
+    $else $if (op == IR_BOUNDS) {
+        mips_get(cx, rf, a, "$t0", "$t1");
+        mips_constant(cx, "$t2", (c <&s 32) >&s 32);
+        mips_constant(cx, "$t3", c >&s 32);
+        mips_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        mips_get(cx, rf, a, "$t0", "$t1");
+        mips_get(cx, rf, b, "$t2", "$t3");
+        mips_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { mips_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { mips_trap(cx, c); }
+    $else { die("mvc: an instruction the MIPS back end does not have"); }
+}

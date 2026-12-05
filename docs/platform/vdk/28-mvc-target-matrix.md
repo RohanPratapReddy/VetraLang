@@ -25,7 +25,8 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | AVR: AVRe, AVRe+, AVRxm, AVRxt with a 16 bit program counter and `CALL`, `JMP` (`--target=avr`, assembled as `avr5`; `back/avr/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/avr_target`); never linked or executed | none |
 | AVR without `CALL` and `JMP` (ATtiny85) and the ATmega2560, selected by a chip description; Xtensa with the CALL0 convention (ESP8266) | built for the AVR parts (images linked once); CALL0 **written, untested** | page 29 | none |
 | MSP430, small model, 16 bit addresses (`--target=msp430`; `back/msp430/`) | written 2026-12-05, firmware and kernel profiles; Section 11 | **syntax**: a part and the toolkit core assembled with `clang`; nothing linked or run | none |
-| the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); Xtensa big-endian; the large model of MSP430X (refused: `msp430x`); every other processor (PIC, 8051, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals made before 2026-12-05) | none |
+| MIPS32 release 2, little endian: PIC32 (`--target=mipsel`; `back/mips/`) | written 2026-12-05, firmware and kernel profiles; Section 12 | **syntax**: a part, the shared narrow parts and the toolkit core assembled with `clang`; nothing linked or run | none |
+| the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); Xtensa big-endian; the large model of MSP430X (refused: `msp430x`); big endian and 64 bit MIPS (refused: `mips`, `mips64`, `mips64el`); every other processor (8, 12, 16 and 18 series PIC, 8051, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals made before 2026-12-05) | none |
 
 ## 2. Checks per target, today
 
@@ -233,3 +234,24 @@ Application Binary Interface (SLAA534A). The places of arguments of one C probe 
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 32 and 64 bits, `$asm` values wider than 16 bits |
 | library | the core facade without `registers`, `ring`, `timer`; no `library/kernel`, no chip descriptions; the toolkit core facade compiles, the rest of the toolkit was not tried |
 | unconfirmed | no instruction sequence has been executed; agreement of structure layouts with another compiler is not tested |
+
+## 12. MIPS32 release 2, little endian (written 2026-12-05, syntax compiled only)
+
+Sources, read as reference only and not part of the repository: Microchip, PIC32 Family Reference Manual, Section 2 (DS61113E) and MPLAB XC32
+C/C++ Compiler User's Guide (DS50001686J). The XC32 guide gives the register uses and the four argument registers with room for them on the
+stack; the finer rules of the O32 convention (a 64 bit value in an even and odd pair) are as `clang` and GCC place arguments.
+
+| Subject | MIPS32 |
+| :--- | :--- |
+| processors | MIPS32 release 2, little endian, MIPS32 encoding: the cores of PIC32MX and, outside microMIPS, PIC32MZ. Big endian, 64 bit, MIPS16e and microMIPS code are not built |
+| calls | O32: `$a0` to `$a3`, a 64 bit value in an even and odd pair or on the stack, 16 bytes below the stack arguments of every call; `$v0`, `$v1` return; `$s0` to `$s7` and `$gp` are never changed; `$fp` is the frame pointer; no use of `$gp` relative data. Calls and jumps use `JAL` and `J`, which stay inside one 256 MiB region: a program with code in two regions does not link |
+| arithmetic | multiply and divide instructions; 64 bit quotients and checked 64 bit products from `library/core/wide.vtra`. A signed divisor of -1 does not reach the divide instruction |
+| memory | accesses that are not volatile may lie at any address (`LWL`, `LWR`, `SWL`, `SWR`, bytes), so packed layouts work; a volatile access is one instruction and faults at a wrong alignment |
+| atomics | one, two and four bytes by `LL` and `SC` (the narrow ones on the word around them), ordering by `SYNC`; a development build traps a two byte atomic at an odd address |
+| interrupts | `@interrupt` functions save every register a call may change, `LO` and `HI`, and end in `ERET`. They do not enable interrupts again, do not switch shadow register sets or stacks and do not save DSP or floating point registers; the one parameter is the address of the saved registers. Vectors are the program's |
+| `$asm` | `$target <- "mips"`; at most four inputs in `$a0` to `$a3`, output from `$v0`; the assembler fills branch delay slots unless the block says `.set noreorder`; the preserved registers, `$sp`, `$k0`, `$k1` and `$zero` cannot be clobbered |
+| development run time | as Section 6; `mvc_fault_entry` for the exception vector passes `EPC`. The program supplies `__mvc_stack_limit`, `__mvc_stack_top`, start up code and the linker script |
+| images | `-c` and `-S` use `clang` (`mipsel`, no ABI calls, soft float); a link needs `--ld` and the program's script, and has never been made |
+| refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits |
+| library | the core facade; no `library/kernel`, no chip descriptions or start up code; the toolkit core facade compiles, the rest of the toolkit was not tried |
+| unconfirmed | no instruction sequence has been executed; PIC32 errata were not read; agreement with another compiler is not tested |
