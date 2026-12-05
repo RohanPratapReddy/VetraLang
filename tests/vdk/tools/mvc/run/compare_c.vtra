@@ -34,6 +34,9 @@ $fn: one(ptr mvc, ptr folder, ptr name, bool floating) -> void {
     command_start(mvc);
     command_word("build");
     $if (floating) { command_word("--float=scalar"); }
+    # these two compare how the generated code itself dies (exact trap texts, the plain signal at a guard of their own), which the
+    # development runtime would replace by its reports
+    $if (text_equal(name, "traps") || text_equal(name, "frame_guard")) { command_word("--build=production"); }
     command_word(joined(joined(folder, "/../compare/"), joined(name, ".vtra")));
     command_word(object);
     command_word("-o");

@@ -14,6 +14,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --budget-stack=BYTES    stack of the first thread of a development program (default 7340032)\n");
     put_str(fd, "  --budget-seconds=N      processor time of a development program (default 60)\n");
     put_str(fd, "  --budget-memory=BYTES   live heap of a development program (default 1073741824)\n");
+    put_str(fd, "  --exercised             a development program says at the return of main which of its functions ran\n");
     put_str(fd, "  --seed-dialect          the relaxed conversions of the first stage dialect; checks off (production only)\n");
     put_str(fd, "  --checks=on|off         overflow, shift and index checks (default on; off in production only)\n");
     put_str(fd, "  --float=off|scalar      floating point (default off; user profile only); scalar operations, never vector instructions\n");
@@ -92,6 +93,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--checks=off")) { wr(cx, X_CHECKS, 0); }
         $else $if (str_eq(w, "--build=development")) { wr(cx, X_BUILD, BUILD_DEVELOPMENT); }
         $else $if (str_eq(w, "--build=production")) { wr(cx, X_BUILD, BUILD_PRODUCTION); }
+        $else $if (str_eq(w, "--exercised")) { wr(cx, X_EXERCISED, 1); }
         $else $if (value_of(w, "--budget-stack=") as int64 != 0) { wr(cx, X_BUDGET_STACK, budget_value(value_of(w, "--budget-stack="), 65536, 1073741824, w)); }
         $else $if (value_of(w, "--budget-seconds=") as int64 != 0) { wr(cx, X_BUDGET_SECONDS, budget_value(value_of(w, "--budget-seconds="), 1, 86400, w)); }
         $else $if (value_of(w, "--budget-memory=") as int64 != 0) { wr(cx, X_BUDGET_MEMORY, budget_value(value_of(w, "--budget-memory="), 65536, 1099511627776, w)); }
@@ -139,6 +141,7 @@ $fn: check_build(ptr cx) -> void {
         $ret;
     }
     $if (rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0 || rd(cx, X_BUDGET_MEMORY) != 0) { die("error[production_budget]: budgets belong to the development build"); }
+    $if (rd(cx, X_EXERCISED) != 0) { die("error[production_record]: the record of exercised functions belongs to the development build"); }
     put_str(2, "mvc: production build; left out: development run time checks");
     $if (rd(cx, X_CHECKS) == 0) { put_str(2, "; overflow, shift and index checks"); }
     $if (rd(cx, X_BYPASS_GATE) != 0) { put_str(2, "; checks that bypass tags name (permitted)"); }
@@ -182,6 +185,40 @@ $fn: initialise(ptr cx, ptr cf) -> void {
     wrp(cf, CF_OBJECTS, list_new(cx));
     wrp(cf, CF_ARGUMENTS, list_new(cx));
 }
+$fn: has_body_of(ptr cx, ptr name) -> bool {
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 want <- sym_of(cx, name);
+    $var: int64 i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (rd(d, N_KIND) == ND_FN && rd(d, N_A) == want && rd(d, N_D) != 0) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: was_loaded(ptr cx, ptr path) -> bool {
+    $var: ptr want <- normal_path(cx, path);
+    $var: ptr loaded <- rdp(cx, X_LOADED);
+    $var: int64 i <- 0;
+    $while (i < list_len(loaded)) {
+        $if (str_eq(list_get(loaded, i) as ptr, want)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# a development build of a user program for this host carries the development runtime: one with main and without an entry of its own
+$fn: load_development(ptr cx) -> void {
+    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT || rd(cx, X_PROFILE) != PROFILE_USER || rd(cx, X_TARGET) != TARGET_X86_64) { $ret; }
+    $if (!has_body_of(cx, "main") || has_body_of(cx, "_start")) { $ret; }
+    $var: ptr root <- join_text(cx, rdp(cx, X_LIBRARY), "/");
+    load_module(cx, 0 as ptr, join_text(cx, root, "development/runtime.vtra"));
+    $if (was_loaded(cx, join_text(cx, root, "user/memory.vtra"))) { load_module(cx, 0 as ptr, join_text(cx, root, "development/memory_watch.vtra")); }
+    wr(cx, X_RUNTIME, 1);
+}
+# asked for, but this build carries no runtime that could write the record
+$fn: check_exercised(ptr cx) -> void {
+    $if (rd(cx, X_EXERCISED) != 0 && rd(cx, X_RUNTIME) == 0) { die("error[no_record]: --exercised needs a development program for x86_64 Linux with main and without _start"); }
+}
 $fn: compile(ptr cx, ptr cf) -> ptr {
     sym_init(cx);
     types_init(cx);
@@ -190,11 +227,19 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     wrp(cx, X_LOADED, list_new(cx));
     wrp(cx, X_NAMED, list_new(cx));
     wrp(cx, X_SELECTIONS, list_new(cx));
+    wrp(cx, X_TOKEN_LISTS, list_new(cx));
+    wrp(cx, X_IMPORTS, list_new(cx));
+    wrp(cx, X_LOCAL_SEEN, list_new(cx));
     $var: ptr input <- rdp(cf, CF_INPUT);
     $if (read_file(cx, input) as int64 == 0) { command_error("cannot read", input); }
     load_module(cx, 0 as ptr, input);
+    load_development(cx);
+    check_exercised(cx);
     lower_program(cx);
     $if (rd(cx, X_REFERENCES) != 0) { borrow_check(cx); }
+    # nothing can be added to a program linked from this unit alone, so only there is an unnamed declaration proven dead
+    finding_declarations(cx, rd(cf, CF_KIND) == OUTPUT_PROGRAM && list_len(rdp(cf, CF_OBJECTS)) == 0 && rd(cf, CF_SCRIPT) == 0);
+    finding_total(cx);
     $ret emit_assembly(cx);
 }
 $fn: default_output(ptr cx, ptr cf) -> ptr {

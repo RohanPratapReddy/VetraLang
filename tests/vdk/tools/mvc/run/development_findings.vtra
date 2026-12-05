@@ -1,0 +1,90 @@
+$lang: 6;
+# status: 0
+# what a development build says about logic errors and dead code, what it must not say, and that production says none of it
+$import: user;
+$import: parts/tools;
+$import: parts/builds;
+
+# builds the generated source (a program, or with word -c an object) and keeps what mvc wrote
+$fn: report(ptr word) -> int64 {
+    $if (!file_write("found.vtra", (&source_text[0]) as ptr, source_length)) { print_line("cannot write a generated source"); process_leave(3); }
+    command_start("/usr/bin/timeout");
+    command_word("120");
+    command_word(compiler);
+    command_word("build");
+    $if (word as int64 != 0) { command_word(word); }
+    command_word("found.vtra");
+    command_word("-o");
+    command_word("found.out");
+    $var: int64 status <- command_run("found.log");
+    $var: int64 n <- file_read("found.log");
+    $if (n < 0) { n <- 0; }
+    $if (status != 0) {
+        store_u8(file_bytes() + n, 0);
+        print_line(file_bytes());
+        check(false, "not built:", "found.vtra");
+    }
+    $ret n;
+}
+$fn: says(ptr what, ptr word, ptr first, ptr second) -> void {
+    $var: int64 n <- report(word);
+    check(holds(file_bytes(), n, first), "not said:", what);
+    check(holds(file_bytes(), n, second), "not said:", what);
+}
+$fn: quiet(ptr what, ptr word) -> void {
+    $var: int64 n <- report(word);
+    $if (!holds(file_bytes(), n, "warning[")) { $ret; }
+    store_u8(file_bytes() + n, 0);
+    print_line(file_bytes());
+    check(false, "warned about:", what);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (!builds_ready(argc, argv)) { $ret 2; }
+    source_start();
+    add("$fn: main() -> int64 {\n    $ret 0;\n    $ret 1;\n}\n");
+    says("code after a return", 0 as ptr, "warning[unreachable_code]: proven", "found.vtra:4:");
+    source_start();
+    add("$var: int64 t;\n$fn: main() -> int64 {\n    $loop {\n        t += 1;\n        $break;\n        t += 1;\n    }\n    $ret t;\n}\n");
+    says("code after a break", 0 as ptr, "warning[unreachable_code]", "found.vtra:7:");
+    source_start();
+    add("$const: int64 LIMIT <- 4;\n$fn: main() -> int64 {\n    $if (LIMIT > 8) { $ret 1; }\n    $ret 0;\n}\n");
+    says("a condition that cannot hold", 0 as ptr, "warning[constant_condition]: proven", "always false");
+    source_start();
+    add("$var: int64 t;\n$fn: main() -> int64 {\n    $loop { t <- (t + 1) % 5; }\n}\n");
+    says("a loop without a way out", 0 as ptr, "warning[endless_loop]: proven", "found.vtra:4:");
+    source_start();
+    add("$fn: down(int64 n) -> int64 {\n    $ret down(n - 1);\n}\n$fn: main() -> int64 { $ret down(3); }\n");
+    says("recursion without an end", 0 as ptr, "warning[endless_recursion]: proven", "found.vtra:3:");
+    source_start();
+    add("$fn: main() -> int64 {\n    $var: int64 lost <- 1;\n    lost <- 2;\n    $ret 0;\n}\n");
+    says("a variable only written", 0 as ptr, "warning[unused_variable]: proven", ": lost");
+    source_start();
+    add("$fn: second() -> void { }\n$fn: first() -> void { second(); }\n$fn: main() -> int64 { $ret 0; }\n");
+    says("functions only dead code calls", 0 as ptr, "nothing in this program names it; remove it or use it: first", "nothing in this program names it; remove it or use it: second");
+    says("the same in an object", "-c", "warning[unused_in_unit]", "not proven dead");
+    source_start();
+    add("$var: int64 forgotten;\n$struct: Lonely { int64 alone; }\n$fn: main() -> int64 { $ret 0; }\n");
+    says("a variable and a type", 0 as ptr, ": forgotten", "no other place names this type (not proven dead: another file of a larger build may): Lonely");
+    source_start();
+    add("$struct: S { int64 used; int64 spare; }\n$fn: main() -> int64 {\n    $var: S s;\n    s.used <- 0;\n    $ret s.used;\n}\n");
+    says("a member nobody names", 0 as ptr, "warning[unused_by_name]", "hardware reach them): spare");
+    source_start();
+    add("$import: user/memory;\n$fn: main() -> int64 { $ret 0; }\n");
+    says("an import nothing uses", 0 as ptr, "warning[unused_import]: unused by name", "found.vtra:2:");
+
+    # roots, values of functions, loops with a way out and recursion with an end are not reported
+    source_start();
+    add("$import: user/memory;\n$var: int64 t;\n$pub $fn: offered() -> void { }\n$fn: taken() -> void { }\n@weak $fn: replaceable() -> void { }\n");
+    add("$struct: S { int64 a; int64 _pad; }\n$fn: down(int64 n) -> int64 {\n    $if (n == 0) { $ret 0; }\n    $ret down(n - 1);\n}\n");
+    add("$fn: main() -> int64 {\n    $var: $fn() -> void held <- taken;\n    held();\n");
+    add("    $var: S s;\n    s.a <- 0;\n    memory_release(memory_allocate(8));\n    $while (true) {\n        t += 1;\n        $if (t > 3) { $break; }\n    }\n    $ret down(s.a);\n}\n");
+    quiet("a program that uses what it declares", 0 as ptr);
+
+    # production says nothing of this
+    source_start();
+    add("$fn: spare() -> void { }\n$fn: main() -> int64 {\n    $ret 0;\n    $ret 1;\n}\n");
+    $var: int64 n <- report("--build=production");
+    check(!holds(file_bytes(), n, "warning["), "warned in production:", "found.vtra");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

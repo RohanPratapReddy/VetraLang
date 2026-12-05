@@ -1,0 +1,77 @@
+$lang: 6;
+# status: 0
+# the testing framework beside the compiler: expected faults and diagnostics, leaks and wall time as failures, warnings repeated, and the
+# functions no test ran listed apart from what is proven dead
+$import: user;
+$import: parts/tools;
+$import: parts/builds;
+
+$fn: put(ptr name) -> void {
+    $if (!file_write(name, (&source_text[0]) as ptr, source_length)) { print_line("cannot write a sample"); process_leave(3); }
+}
+$fn: samples() -> void {
+    folder_create("samples");
+    source_start();
+    add("# stdout: fine\n$import: user;\n$fn: lonely() -> void { }\n$fn: rarely() -> void { print_line(\"rare\"); }\n");
+    add("$fn: main(int64 argc, ptr argv) -> int64 {\n    $if (argc > 5) { rarely(); }\n    print_line(\"fine\");\n    $ret 0;\n}\n");
+    put("samples/a_pass.vtra");
+    source_start();
+    add("# fault: use of a null pointer\n$fn: main() -> int64 { $ret load_i64(0 as ptr); }\n");
+    put("samples/b_fault.vtra");
+    source_start();
+    add("# diagnostic: unknown_name\n$fn: main() -> int64 { $ret absent; }\n");
+    put("samples/c_refused.vtra");
+    source_start();
+    add("$import: user;\n$fn: main() -> int64 {\n    $if (memory_allocate(24) as int64 == 0) { $ret 1; }\n    $ret 0;\n}\n");
+    put("samples/d_leak.vtra");
+    source_start();
+    add("# seconds: 1\n$import: user;\n$fn: main() -> int64 {\n    clock_sleep(600000000000);\n    $ret 0;\n}\n");
+    put("samples/e_sleeps.vtra");
+    source_start();
+    add("# processor: 1\n# fault: processor time exceeded\n$var: int64 t;\n$fn: main() -> int64 {\n    $while (t >= 0) { t <- (t + 1) % 9; }\n    $ret 0;\n}\n");
+    put("samples/f_spins.vtra");
+    source_start();
+    add("# status: 3\n$fn: main() -> int64 { $ret 4; }\n");
+    put("samples/g_status.vtra");
+}
+$fn: expect(ptr what, int64 n, ptr piece) -> void { check(holds(file_bytes(), n, piece), what, piece); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $if (root as int64 == 0 || !builds_ready(argc, argv)) { print_line("VETRA_ROOT is needed"); $ret 2; }
+    command_start(compiler);
+    command_word("build");
+    command_word(joined(root, "/vetra/vdk/tools/mvc_testing/main.vtra"));
+    command_word("-o");
+    command_word("mvc_testing");
+    $if (command_run("framework.log") != 0) {
+        $var: int64 m <- file_read("framework.log");
+        print_line(file_bytes());
+        $ret 1;
+    }
+    samples();
+    command_start("./mvc_testing");
+    command_word(compiler);
+    command_word("samples");
+    check(command_run("report.log") == 1, "the exit status of a run with failures", "");
+    $var: int64 n <- file_read("report.log");
+    expect("the report lacks", n, "tests: passed 4, failed 3");
+    expect("the report lacks", n, "FAIL samples/d_leak.vtra: blocks were not released");
+    expect("the report lacks", n, "mvc leak: 24 bytes in 1 blocks not released");
+    expect("the report lacks", n, "FAIL samples/e_sleeps.vtra: wall time limit passed");
+    expect("the report lacks", n, "FAIL samples/g_status.vtra: wrong exit status: 4");
+    expect("the report lacks", n, "warning[unused_declaration]: proven");
+    expect("the report lacks", n, "not exercised (observed over these tests only; not proven dead):");
+    expect("the report lacks", n, "a_pass.vtra:5 rarely");
+    check(!holds(file_bytes(), n, "a_pass.vtra:6 main"), "listed as not exercised", "main");
+    $if (test_failures != 0) { store_u8(file_bytes() + n, 0); print_line(file_bytes()); $ret 1; }
+    # a run in which everything holds
+    command_start("./mvc_testing");
+    command_word(compiler);
+    command_word("samples/a_pass.vtra");
+    command_word("samples/b_fault.vtra");
+    check(command_run("report.log") == 0, "the exit status of a run without failures", "");
+    n <- file_read("report.log");
+    expect("the report lacks", n, "tests: passed 2, failed 0");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

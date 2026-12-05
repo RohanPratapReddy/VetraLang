@@ -52,6 +52,7 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
     out_named(cx, "    .type ", name, ",%function");
     out_named(cx, "", name, ":");
     debug_function_begin(cx, f, index);
+    development_function_begin(cx, f);
     $var: ptr code <- rdp(f, IF_CODE);
     $if ((bits & ATTR_NAKED) != 0) {
         $var: int64 off <- 0;
@@ -100,9 +101,11 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
             out_line(cx, "    cld");
         }
         $if (interrupt) { out_line(cx, "    cld"); }
+        development_entered(cx, f);
         $var: int64 off <- 0;
         $while (off < buf_len(code)) {
             debug_location(cx, rdp(buf_data(code) + off, IR_AT));
+            development_location(cx, rdp(buf_data(code) + off, IR_AT));
             x_instruction(cx, xf, buf_data(code) + off);
             off <- off + IR_BYTES;
         }
@@ -127,6 +130,7 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
             out_line(cx, "    iretq");
         } $else { out_line(cx, "    ret"); }
     }
+    development_function_end(cx);
     debug_function_end(cx, index);
     out_text(cx, "    .size ");
     out_text(cx, name);
@@ -141,13 +145,17 @@ $fn: x_entry(ptr cx) -> void {
     out_line(cx, "    .globl _start");
     out_line(cx, "    .type _start,%function");
     out_line(cx, "_start:");
-    out_line(cx, "    xorl %ebp, %ebp");
-    out_line(cx, "    movq (%rsp), %rdi");
-    out_line(cx, "    leaq 8(%rsp), %rsi");
-    out_line(cx, "    andq $-16, %rsp");
-    out_line(cx, "    call main");
-    $if (ty_kind(rdp(t, TY_RETURN)) == K_VOID) { out_line(cx, "    xorl %edi, %edi"); }
-    $else { out_line(cx, "    movq %rax, %rdi"); }
+    $var: bool nothing <- ty_kind(rdp(t, TY_RETURN)) == K_VOID;
+    $if (rd(cx, X_RUNTIME) != 0) { development_entry(cx, nothing); }
+    $else {
+        out_line(cx, "    xorl %ebp, %ebp");
+        out_line(cx, "    movq (%rsp), %rdi");
+        out_line(cx, "    leaq 8(%rsp), %rsi");
+        out_line(cx, "    andq $-16, %rsp");
+        out_line(cx, "    call main");
+        $if (nothing) { out_line(cx, "    xorl %edi, %edi"); }
+        $else { out_line(cx, "    movq %rax, %rdi"); }
+    }
     out_line(cx, "    movl $231, %eax");
     out_line(cx, "    syscall");
     out_line(cx, "    ud2");
@@ -175,7 +183,8 @@ $fn: x_traps(ptr cx) -> void {
     $var: bool any <- false;
     $var: int64 kind <- 1;
     $while (kind <= TRAP_CONVERSION) {
-        $if (trap_used(cx, kind)) {
+        # a development program has a stub for every trap instead of the shared blocks
+        $if (trap_used(cx, kind) && rd(cx, X_RUNTIME) == 0) {
             any <- true;
             $if (hosted) { x_message(cx, ".Ltrapmsg", kind, trap_message(kind)); }
             out_line(cx, "    .text");
@@ -212,10 +221,12 @@ $fn: x86_emit(ptr cx) -> void {
     $var: ptr fs <- rdp(cx, X_FUNCTIONS);
     $var: int64 i <- 0;
     x_instruction_set(cx);
+    development_start_tables(cx);
     $while (i < list_len(fs)) { x_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
     debug_no_line(cx);
     x_entry(cx);
     x_traps(cx);
+    development_tables(cx);
     out_data(cx, ".quad");
     out_strings(cx);
     out_weak_declarations(cx);

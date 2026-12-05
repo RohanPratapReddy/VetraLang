@@ -27,7 +27,7 @@ has a form the compiler recognises; an absence of reports proves nothing.
 | overflow, bad shift, division by zero, bad float conversion | detected | run, every profile | removed by bypass tags and `--checks=off` (production only) |
 | use of a null or near null address (below 4096) | detected | run, user programs on x86-64 | firmware and kernel code may own address 0: not checked there |
 | other invalid memory access | detected when the hardware faults | run, user programs on x86-64 | a wild pointer into mapped memory corrupts silently; use after release is not found |
-| stack overflow, runaway recursion | detected by a stack byte budget at function entry; the guard page otherwise | run, user programs on x86-64 | the budget watches the first thread; another thread that overflows dies by the plain signal; hand written assembly is not watched |
+| stack overflow, runaway recursion | detected by a stack byte budget, held by the system's stack limit | run, user programs on x86-64 | the budget watches the first thread; another thread that overflows dies by the plain signal |
 | endless loop, excessive processor time | detected by a processor time budget; some endless forms warned at compile time | run and compile | whether a loop ends cannot be decided; a program that sleeps or waits uses no processor time: wall time limits belong to the test framework |
 | excessive heap use | detected for the user library allocator | run | memory mapped by the program itself is not counted |
 | leaks | detected at exit for the user library allocator | run | blocks still reachable at exit count too; a direct exit call skips the report; other resources are not tracked |
@@ -46,17 +46,39 @@ own `_start`.
 | :--- | :--- |
 | trap report | the reason, the source line, the lines that called, and what to change; exit status 101 |
 | fault report | handlers on their own signal stack for bad access, bad instruction and arithmetic signals: reason, line, callers, advice; exit status 101. A program that installs its own handler replaces it |
-| stack budget | 7 MiB by default, `--budget-stack=BYTES` (64 KiB to 1 GiB; the limit of the system still applies) |
+| stack budget | 7 MiB by default, `--budget-stack=BYTES` (64 KiB to 1 GiB): set as the soft stack limit of the process (inherited by programs it starts), never above the hard limit |
 | time budget | 60 seconds of processor time by default, `--budget-seconds=N` (1 to 86400); an interval timer, which a forked child does not inherit; a program that uses the same timer replaces it |
 | memory budget | 1 GiB of live heap by default, `--budget-memory=BYTES` (64 KiB to 1 TiB): an allocation past it is reported with its line and answers null, like any failed allocation |
 | leak report | at return from `main`: blocks and bytes not released, by allocation line (up to 63 lines kept apart); the exit status is unchanged |
+
+With `--gc-sections` no line table is kept (it would hold every function in the image): trap reports keep their line, fault reports have none.
+The runtime is plain mvc source in the compiler's library (`library/development/`), added by the compiler; its names start with `mvc_development`.
 
 ARM64 and RISC-V 64 development builds keep the checks of the generated code and the printed reason; the parts of the table above are not built for them.
 
 ## 4. Testing framework (separate from the compiler)
 
-A program of its own that builds each test with `mvc`, runs it under limits of its own (processor time, wall time, address space) and compares the outcome
-with what the test file declares: exit status, expected diagnostic, expected fault, output text, time and memory limits.
+A program of its own (`vetra/vdk/tools/mvc_testing/main.vtra`) that builds each test file with `mvc` in the development build, runs it in a process
+group of its own under limits (wall time, processor time, address space, written bytes) and compares the outcome with comment lines at the start of the file.
+
+```
+mvc build vetra/vdk/tools/mvc_testing/main.vtra -o mvc_testing
+mvc_testing <mvc> <test file or folder> ...
+```
+
+| Line | Meaning |
+| :--- | :--- |
+| `# status: N` | exit status wanted (0, or 101 with a fault) |
+| `# fault: TEXT` | a trap, fault or budget report holding the text is expected |
+| `# diagnostic: TEXT`, `# warning: TEXT` | the build must fail, or warn, with the text |
+| `# stdout: TEXT`, `# stderr: TEXT` | output wanted |
+| `# seconds: N`, `# processor: N`, `# memory: BYTES` | wall time (20), processor budget (10), live heap budget |
+| `# leaks: allowed` | unreleased blocks do not fail the test (they do otherwise) |
+| `# flags:`, `# arguments:` | further words for the build and for the program |
+
+Tests are user profile programs; kernel, firmware and driver logic is tested by calling it from one over imitated hardware. A test may start programs
+of its own; what it leaves in its process group is ended with it, and a program that leaves the group is not contained. The limits are not a sandbox:
+run only code you would run anyway.
 
 ### Dead code
 
@@ -66,14 +88,17 @@ Only the files of the program are reported, not the library.
 
 | Finding | Said as | What it rests on | Not claimed |
 | :--- | :--- | :--- | :--- |
-| statements after `$ret`, `$break`, `$continue` or an endless loop without exit | proven | the form of the block | code made unreachable by values at run time |
-| a condition that is a constant in this build, and the branch it removes | proven | compile time evaluation of constant expressions only | conditions that are always true for reasons of data; another build may differ |
-| a local variable never read (its stores are never read) | proven | no read, address never taken, not volatile | a single store overwritten before it is read |
-| a function or variable nothing reaches from the entry | proven | only in a program linked from this unit alone, without `-T`; roots: entry, exported and `pub` items, interrupt and ABI marked functions, every name used as a value, names occurring in assembly text, initialisers of reached variables | in objects (`-c`), linker script images or programs with other objects it is said as **unused in this unit**: another object may use it |
-| a struct, member or import never named | unused by name (not proven dead) | the source text | memory is also reached through layout: byte copies, raw pointers, hardware and imitated registers, other languages. A member of such a struct is not dead because it is not named |
-| code no test executed | not exercised (observed, not proven dead) | counters in a coverage build, over the tests that ran | anything about untested inputs |
+| the statement after `$ret`, `$break`, `$continue`, `$sys_exit`, a loop without exit, or a branching every way of which leaves | proven (`unreachable_code`) | the form of the block; the first such statement of a block is named | code made unreachable by values at run time |
+| an `$if` or `$while` condition that is constant in this build | proven (`constant_condition`) | compile time evaluation of constant expressions only | conditions that are always true for reasons of data; another build may differ. `$while (true)` is the loop idiom and is not named |
+| a loop with no `$break`, `$ret` or `$sys_exit` inside | proven (`endless_loop`: control leaves only if a call, signal or fault ends the program) | the form of the loop | whether other loops end |
+| a function that calls itself before any branch, return or other call | proven (`endless_recursion`) | the straight line start of the function | other recursion, and recursion through several functions |
+| a local variable never read | proven (`unused_variable`) | no mention in the function other than plain assignment to it; any other mention, also in strings and assembly, counts as a read | a single store overwritten before it is read; elements and members |
+| a function nothing names (also when only such functions name it), a variable named nowhere | proven (`unused_declaration`) | only in a program linked from this unit alone, without `-T` and other objects; never said of the entry, `$pub`, exported or attributed items (weak, interrupt, ABI, section) | in objects and images it is said as `unused_in_unit` (not proven dead). Functions that name each other, and variables only written, are not found |
+| a type or struct member named nowhere else; an import none of whose names the file writes | unused by name, not proven dead (`unused_by_name`, `unused_import`) | the source text; members starting with `_` are left out | memory is also reached through layout: byte copies, raw pointers, hardware and imitated registers, other languages. A member shared in name with a used one is not found |
+| a function no test ran | not exercised (observed, not proven dead) | a byte set on entry, in programs built with `--exercised`, gathered by the testing framework | branches inside a function; runs that end before the return of `main` give no record, and the framework counts them |
 
-Volatile and imitated register accesses are never reported as dead stores.
+Stores through pointers, volatile and imitated register accesses are never reported as dead. A build writes its first 100 warnings and the number
+of the rest.
 
 ## 5. `nano-debug`
 
@@ -91,11 +116,11 @@ applied at compile time before types are laid out.
 | Item | State |
 | :--- | :--- |
 | development and production builds, refusal of disabling switches | built (`mvc/refuse/cases.txt`) |
-| trap and fault reports with lines | planned |
-| null check, stack and time budget | planned |
-| memory budget and leak report | planned |
-| compile time warnings for endless forms | planned |
-| testing framework | planned |
-| dead code detection | planned |
+| trap and fault reports with lines (x86-64 user programs) | built (`mvc/run/development_*.vtra`) |
+| null and wild access reports, stack and time budget | built |
+| memory budget and leak report | built |
+| compile time warnings for endless forms | built (`mvc/run/development_findings.vtra`) |
+| testing framework | built (`mvc/run/testing_framework.vtra`) |
+| dead code detection | built as the table of Section 4 states |
 | `nano-debug` | planned |
 | struct and function forms | planned |

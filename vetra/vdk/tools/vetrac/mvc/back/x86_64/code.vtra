@@ -59,12 +59,13 @@ $fn: x_local_label(ptr cx, ptr xf, ptr kind, int64 n) -> void {
     out_number(cx, n);
 }
 $fn: x_branch(ptr cx, ptr op, int64 label) -> void { out_with(cx, op, label, ""); }
-# a jump to the trap of a kind: conditional jumps go to a shared block of the file
+# a jump to the trap of a kind: conditional jumps go to a shared block of the file, or in a development program to a stub of the line
 $fn: x_trap_if(ptr cx, ptr op, int64 kind) -> void {
     use_trap(cx, kind);
     out_text(cx, "    ");
     out_text(cx, op);
-    out_with(cx, " .Ltrap", kind, "");
+    $if (rd(cx, X_RUNTIME) != 0) { out_with(cx, " .Ldt", development_site(cx, kind), ""); }
+    $else { out_with(cx, " .Ltrap", kind, ""); }
 }
 # truncates rax to the width and extends it again, into the named register pair (rax or rdx)
 $fn: x_extend(ptr cx, int64 w, bool into_rdx) -> void {
@@ -850,8 +851,7 @@ $fn: x_instruction(ptr cx, ptr xf, ptr i) -> void {
         x_trap_if(cx, "jae", TRAP_BOUNDS);
     } $else $if (op == IR_ASSEMBLY) { x_assembly(cx, xf, a as ptr); }
     $else $if (op == IR_TRAP) {
-        use_trap(cx, c);
-        out_with(cx, "    jmp .Ltrap", c, "");
+        x_trap_if(cx, "jmp", c);
     } $else $if (op == IR_FLOAT_BINARY) { x_float_binary(cx, xf, d, a, b, c, w); }
     $else $if (op == IR_FLOAT_COMPARE) { x_float_compare(cx, xf, d, a, b, c, w); }
     $else $if (op == IR_FLOAT_CONVERT) { x_float_convert(cx, xf, d, a, b, w); }

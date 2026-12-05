@@ -673,8 +673,8 @@ $fn: parse_match(ptr cx, ptr ps, ptr at) -> ptr {
 }
 # whether the token lies in a file of the mvc library, which may hold the few instructions its hosted parts cannot do without
 $fn: in_library(ptr cx, ptr at) -> bool {
-    $var: ptr root <- join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/");
-    $ret starts_with(rdp(rdp(at, TK_FILE), F_PATH), root);
+    $if (rd(cx, X_LIBRARY_PREFIX) == 0) { wrp(cx, X_LIBRARY_PREFIX, join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/")); }
+    $ret starts_with(rdp(rdp(at, TK_FILE), F_PATH), rdp(cx, X_LIBRARY_PREFIX));
 }
 # $asm: ($target <- "x86_64", $in <- (a, b), $out <- c, $clobber <- ("rbx")) { instructions }
 $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
@@ -1065,6 +1065,10 @@ $fn: name_module(ptr cx, ptr ps, ptr at, ptr file, ptr name, int64 library) -> v
         list_push(cx, rdp(cx, X_SELECTIONS), item as int64);
         item <- rdp(item, N_NEXT);
     }
+    $if (library != 0) {
+        list_push(cx, rdp(cx, X_IMPORTS), at as int64);
+        list_push(cx, rdp(cx, X_IMPORTS), path as int64);
+    }
     load_module(cx, at, path);
 }
 # whether the file is the module at start or is named by it, directly or through further modules
@@ -1234,6 +1238,7 @@ $fn: parse_export_all(ptr cx, ptr ps, ptr at) -> void {
 $fn: parse_file(ptr cx, ptr file) -> void {
     $var: ptr ps <- alloc(cx, PS_BYTES);
     wrp(ps, PS_TOK, lex_file(cx, file));
+    list_push(cx, rdp(cx, X_TOKEN_LISTS), rdp(ps, PS_TOK) as int64);
     $loop {
         $if (tok_kind(ps) == T_EOF) { $break; }
         $if (tok_kind(ps) == T_TAG) { parse_tag(cx, ps); $continue; }

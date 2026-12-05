@@ -1,0 +1,14 @@
+$lang: 6;
+# stderr: mvc leak: 120 bytes in 3 blocks not released, allocated at /
+# blocks still held at the return of main are named by the line that allocated them; the exit status stays
+$import: user/memory;
+$fn: main() -> int64 {
+    $var: int64 i <- 0;
+    $while (i < 3) {
+        $if (memory_allocate(40) as int64 == 0) { $ret 1; }
+        i += 1;
+    }
+    $var: ptr kept <- memory_allocate(100000);
+    memory_release(kept);
+    $ret 0;
+}

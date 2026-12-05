@@ -11,6 +11,16 @@ $var: Mutex heap_lock;
 $var: Arr[ptr:CLASSES] heap_free;
 $var: ptr heap_next;
 $var: int64 heap_left;
+# set by the development runtime of mvc, null in production: whether n more bytes fit the budget, and the record of every block
+$var: $fn(int64) -> bool memory_watch_admit;
+$var: $fn(ptr, int64) -> void memory_watch_took;
+$var: $fn(ptr, int64) -> void memory_watch_gave;
+$fn: memory_admitted(int64 n) -> bool {
+    $if (memory_watch_admit as ptr as int64 == 0) { $ret true; }
+    $ret memory_watch_admit(n);
+}
+$fn: memory_taken(ptr p, int64 n) -> void { $if (memory_watch_took as ptr as int64 != 0) { memory_watch_took(p, n); } }
+$fn: memory_given(ptr p, int64 n) -> void { $if (memory_watch_gave as ptr as int64 != 0) { memory_watch_gave(p, n); } }
 
 $fn: class_bytes(int64 k) -> int64 { $ret 32 <&s k; }
 $fn: class_of(int64 n) -> int64 {
@@ -26,6 +36,7 @@ $fn: map_memory(int64 n) -> ptr {
 # a block of at least n bytes aligned to 16, or null when there is no memory
 $fn: memory_allocate(int64 n) -> ptr {
     $if (n < 0 || n > 0x10000000000) { $ret 0 as ptr; }
+    $if (!memory_admitted(n)) { $ret 0 as ptr; }
     $var: int64 k <- class_of(n);
     $if (k == CLASSES) {
         $var: ptr large <- map_memory(n + 16);
@@ -33,6 +44,7 @@ $fn: memory_allocate(int64 n) -> ptr {
         $var: *Header h <- large as *Header;
         h.kind <- CLASSES;
         h.size <- n;
+        memory_taken(large + 16, n);
         $ret large + 16;
     }
     mutex_lock(&heap_lock);
@@ -56,6 +68,7 @@ $fn: memory_allocate(int64 n) -> ptr {
     $var: *Header h <- block as *Header;
     h.kind <- k;
     h.size <- n;
+    memory_taken(block + 16, n);
     $ret block + 16;
 }
 $fn: memory_release(ptr p) -> void {
@@ -63,6 +76,8 @@ $fn: memory_release(ptr p) -> void {
     $var: ptr block <- p - 16;
     $var: *Header h <- block as *Header;
     $var: int64 k <- h.kind;
+    # before the block can be taken again
+    memory_given(p, h.size);
     $if (k == CLASSES) { $sys_call(11, block, h.size + 16); $ret; }
     mutex_lock(&heap_lock);
     store_u64(p, heap_free[k] as uint64);
@@ -73,7 +88,13 @@ $fn: memory_release(ptr p) -> void {
 $fn: memory_resize(ptr p, int64 n) -> ptr {
     $if (p as int64 == 0) { $ret memory_allocate(n); }
     $var: *Header h <- (p - 16) as *Header;
-    $if (h.kind < CLASSES && n >= 0 && n <= class_bytes(h.kind)) { h.size <- n; $ret p; }
+    $if (h.kind < CLASSES && n >= 0 && n <= class_bytes(h.kind)) {
+        $if (n > h.size) { $if (!memory_admitted(n - h.size)) { $ret 0 as ptr; } }
+        memory_given(p, h.size);
+        h.size <- n;
+        memory_taken(p, n);
+        $ret p;
+    }
     $var: ptr fresh <- memory_allocate(n);
     $if (fresh as int64 == 0) { $ret fresh; }
     $var: int64 keep <- h.size;

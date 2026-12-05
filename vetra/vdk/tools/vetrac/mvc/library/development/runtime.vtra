@@ -1,0 +1,214 @@
+$lang: 6;
+# mvc development runtime: what a development build of a user program on Linux x86_64 carries (mvc adds it; a program never imports it).
+# It reports a trap or a hardware fault with the source line, the lines that called and what to change, and holds the program to a budget of
+# stack and of processor time. It needs no library and no heap: it may run when the program is broken. Every name starts with mvc_development.
+# A program that installs its own handler for one of these signals, or uses the processor time interval timer, replaces that part.
+
+$struct: MvcDevelopmentLine { uint64 address; uint64 text; uint64 library; }
+$struct: MvcDevelopmentSignal { uint64 handler; uint64 flags; uint64 restorer; uint64 mask; }
+$struct: MvcDevelopmentStack { uint64 base; uint64 flags; uint64 size; }
+$struct: MvcDevelopmentLimit { uint64 current; uint64 most; }
+
+$const: int64 MVC_DEVELOPMENT_SIGNAL_STACK <- 65536;
+$const: int64 MVC_DEVELOPMENT_CALLERS <- 8;
+# SA_SIGINFO, SA_RESTORER, SA_ONSTACK, SA_RESETHAND
+$const: uint64 MVC_DEVELOPMENT_FLAGS <- 0x8C000004;
+
+$var: Arr[uint8:MVC_DEVELOPMENT_SIGNAL_STACK] mvc_development_signal_stack;
+$var: uint64 mvc_development_table;
+$var: int64 mvc_development_table_count;
+$var: int64 mvc_development_stack_budget;
+$var: uint64 mvc_development_stack_top;
+$var: int64 mvc_development_reporting;
+
+$fn: mvc_development_say(ptr text) -> void {
+    $var: int64 n <- 0;
+    $while (load_u8(text + n) != 0) { n += 1; }
+    $sys_write(2, text, n);
+}
+$fn: mvc_development_say_number(int64 value) -> void {
+    $var: Arr[uint8:24] digits;
+    $var: int64 at <- 23;
+    $var: int64 rest <- value;
+    digits[23] <- 0;
+    $loop {
+        at -= 1;
+        digits[at] <- (48 + rest % 10) as uint8;
+        rest <- rest // 10;
+        $if (rest <= 0 || at == 0) { $break; }
+    }
+    mvc_development_say((&digits[at]) as ptr);
+}
+$fn: mvc_development_leave() -> void { $sys_call(231, 101); }
+# the entry of the line table that holds the address: the greatest address not above it; null when it lies outside the compiled functions
+$fn: mvc_development_find(uint64 address) -> *MvcDevelopmentLine {
+    $var: *MvcDevelopmentLine best <- 0 as *MvcDevelopmentLine;
+    $var: int64 i <- 0;
+    $while (i < mvc_development_table_count) {
+        $var: *MvcDevelopmentLine e <- (mvc_development_table + (i * 24) as uint64) as ptr as *MvcDevelopmentLine;
+        $if (e.address <= address) {
+            $if (best as ptr as int64 == 0) { best <- e; }
+            $else $if (e.address > best.address || (e.address == best.address && e.text != 0)) { best <- e; }
+        }
+        i += 1;
+    }
+    $if (best as ptr as int64 != 0) { $if (best.text == 0) { best <- 0 as *MvcDevelopmentLine; } }
+    $ret best;
+}
+# one line "  <word> file:line" for the instruction at the address; false when the address has no line
+$fn: mvc_development_place(ptr word, uint64 address) -> bool {
+    $var: *MvcDevelopmentLine e <- mvc_development_find(address);
+    $if (e as ptr as int64 == 0) { $ret false; }
+    mvc_development_say(word);
+    mvc_development_say(e.text as ptr);
+    mvc_development_say("\n");
+    $ret true;
+}
+# the lines that called, from a frame pointer: every frame holds the caller's frame pointer and above it the return address
+$fn: mvc_development_callers(uint64 frame) -> void {
+    $var: uint64 at <- frame;
+    $var: int64 shown <- 0;
+    $var: int64 repeated <- 0;
+    $var: uint64 last <- 0;
+    $var: int64 walked <- 0;
+    $while (at != 0 && at % 8 == 0 && shown < MVC_DEVELOPMENT_CALLERS && walked < 1000000) {
+        $var: uint64 back <- load_u64((at + 8) as ptr);
+        $var: uint64 next <- load_u64(at as ptr);
+        $if (back == 0) { $break; }
+        $if (back == last) { repeated += 1; }
+        $else {
+            $if (!mvc_development_place("  called from ", back - 1)) { $break; }
+            shown += 1;
+            last <- back;
+        }
+        walked += 1;
+        $if (next <= at || next - at > 0x1000000) { $break; }
+        at <- next;
+    }
+    $if (repeated > 0) {
+        mvc_development_say("  (");
+        mvc_development_say_number(repeated);
+        mvc_development_say(" further frames repeat a line shown above)\n");
+    }
+}
+# a trap of the generated code; the text already names the reason, the line and the change
+$fn: mvc_development_trap(ptr text, uint64 frame) -> void {
+    mvc_development_reporting <- 1;
+    mvc_development_say(text);
+    mvc_development_callers(frame);
+    mvc_development_leave();
+}
+# the handler of the hardware faults and of the processor time budget
+$fn: mvc_development_fault(int64 number, ptr information, ptr state) -> void {
+    $if (mvc_development_reporting != 0) { mvc_development_leave(); }
+    mvc_development_reporting <- 1;
+    $var: uint64 address <- load_u64(information + 16);
+    $var: uint64 code <- load_u64(information + 8) & 0xFFFFFFFF;
+    $var: uint64 frame <- load_u64(state + 120);
+    $var: uint64 top <- load_u64(state + 160);
+    $var: uint64 here <- load_u64(state + 168);
+    $var: ptr advice <- "  change: look at the line shown and at what it was given\n";
+    $var: int64 kind <- number & 0xFFFFFFFF;
+    $if (kind == 27) {
+        mvc_development_say("mvc budget: processor time exceeded\n");
+        advice <- "  change: check that the loop at this line can end; --budget-seconds=N if the work really takes longer\n";
+    } $else $if (kind == 4) {
+        mvc_development_say("mvc fault: invalid instruction\n");
+        advice <- "  change: an end declared unreachable, a deliberate trap in assembly, or a processor feature that is missing\n";
+    } $else $if (kind == 8) {
+        mvc_development_say("mvc fault: arithmetic fault\n");
+        advice <- "  change: a division the processor refuses, in assembly; test the divisor and the size of the result\n";
+    } $else {
+        $var: uint64 depth <- 0;
+        $if (address < mvc_development_stack_top) { depth <- mvc_development_stack_top - address; }
+        $var: uint64 budget <- mvc_development_stack_budget as uint64;
+        $if (code != 128 && depth >= budget - budget // 4 && depth < budget + 0x100000) {
+            mvc_development_say("mvc fault: stack budget exceeded (runaway recursion or very large local variables)\n");
+            advice <- "  change: give the recursion an end or use a loop, keep large arrays off the stack; --budget-stack=BYTES if the depth is meant\n";
+        } $else $if (code != 128 && address < 4096) {
+            mvc_development_say("mvc fault: use of a null pointer\n");
+            advice <- "  change: test the pointer before using it; an operation that failed may have answered null\n";
+        } $else {
+            mvc_development_say("mvc fault: invalid memory access\n");
+            advice <- "  change: the pointer does not lead to memory of the program: check where it came from, its lifetime and the arithmetic on it\n";
+        }
+    }
+    $if (!mvc_development_place("  at ", here)) {
+        $if (here < 4096) {
+            mvc_development_say("  a call through a null function pointer\n");
+            mvc_development_place("  at ", load_u64(top as ptr) - 1);
+        } $else { mvc_development_say("  at code that has no source line (assembly, or an object built elsewhere)\n"); }
+    }
+    mvc_development_say(advice);
+    mvc_development_callers(frame);
+    mvc_development_leave();
+}
+# where the system would leave a handler; these handlers never return, but the system wants the address
+$fn: mvc_development_way_back() -> uint64 {
+    $var: uint64 address <- 0;
+    $unsafe { $asm: ($target <- "x86_64", $out <- address) {
+        lea rax, [rip + mvc_development_back]
+        jmp mvc_development_back_taken
+    mvc_development_back:
+        mov eax, 15
+        syscall
+        ud2
+    mvc_development_back_taken:
+    } }
+    $ret address;
+}
+$fn: mvc_development_catch(int64 number) -> void {
+    $var: MvcDevelopmentSignal record;
+    record.handler <- mvc_development_fault as ptr as uint64;
+    record.flags <- MVC_DEVELOPMENT_FLAGS;
+    record.restorer <- mvc_development_way_back();
+    record.mask <- 0;
+    $sys_call(13, number, &record, 0, 8);
+}
+# the soft limit of the stack becomes the budget, as far as the hard limit allows
+$fn: mvc_development_limit_stack(int64 bytes) -> void {
+    $var: MvcDevelopmentLimit limit;
+    $if ($sys_call(97, 3, &limit) != 0) { $ret; }
+    $var: uint64 wanted <- bytes as uint64;
+    $if (wanted > limit.most) { wanted <- limit.most; }
+    limit.current <- wanted;
+    $if ($sys_call(160, 3, &limit) == 0) { mvc_development_stack_budget <- wanted as int64; }
+}
+# at return from main, in a program built with --exercised: for every function of the program whether it ran
+$struct: MvcDevelopmentEntered { uint64 flag; uint64 name; }
+$fn: mvc_development_record(uint64 table, int64 count) -> void {
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: *MvcDevelopmentEntered e <- (table + (i * 16) as uint64) as ptr as *MvcDevelopmentEntered;
+        $if (load_u8(e.flag as ptr) != 0) { mvc_development_say("mvc exercised: yes "); }
+        $else { mvc_development_say("mvc exercised: no "); }
+        mvc_development_say(e.name as ptr);
+        mvc_development_say("\n");
+        i += 1;
+    }
+}
+# called before main
+$fn: mvc_development_start(uint64 table, int64 count, int64 stack, int64 seconds) -> void {
+    mvc_development_table <- table;
+    mvc_development_table_count <- count;
+    $var: uint8 mark <- 0;
+    mvc_development_stack_top <- (&mark) as ptr as uint64;
+    mvc_development_limit_stack(stack);
+    $var: MvcDevelopmentStack other;
+    other.base <- (&mvc_development_signal_stack[0]) as ptr as uint64;
+    other.flags <- 0;
+    other.size <- MVC_DEVELOPMENT_SIGNAL_STACK as uint64;
+    $sys_call(131, &other, 0);
+    mvc_development_catch(4);
+    mvc_development_catch(7);
+    mvc_development_catch(8);
+    mvc_development_catch(11);
+    mvc_development_catch(27);
+    # one expiry of the timer that counts the processor time of the process
+    $var: Arr[int64:4] timer;
+    timer[0] <- 0;
+    timer[1] <- 0;
+    timer[2] <- seconds;
+    timer[3] <- 0;
+    $sys_call(38, 2, &timer[0], 0);
+}

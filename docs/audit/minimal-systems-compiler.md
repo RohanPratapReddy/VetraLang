@@ -54,10 +54,14 @@ Choices for the owner: `char8` unsigned (chosen); `float80` on x86-64 only (chos
 
 ## Behaviour worth knowing
 
+* The default build is the development build (`docs/platform/vdk/27-mvc-development-checks.md`): `--checks=off`, `--bypass=permit` and
+  `--seed-dialect` need `--build=production`; user programs for x86-64 carry a runtime that reports traps and faults with source lines and
+  holds stack, processor time and heap budgets, and the build warns of endless forms and dead code. The testing framework is
+  `vetra/vdk/tools/mvc_testing/`.
 * A trap in a program of the user profile prints a message and ends with status 101; freestanding code executes `ud2`. compl ends with 132 plus the kind.
 * The smallest integer `% -1` is 0 and does not trap; `// -1` traps. `/` between integers is refused; `div_trunc` and `rem_trunc` cut
   toward zero (see "Closed in `mvc`").
-* With `--checks=off` a shift by the width or more answers 0 (the sign bits for a signed right shift) and sums wrap.
+* With `--checks=off` (production build) a shift by the width or more answers 0 (the sign bits for a signed right shift) and sums wrap.
 * The sign and payload of a NaN result are not specified.
 * Local objects of 16 bytes or more start on a 16 byte boundary; no larger alignment is given to locals.
 * `--seed-dialect` is the relaxed dialect the compl core is written in (loose conversions, checks off, calls of undefined functions become a

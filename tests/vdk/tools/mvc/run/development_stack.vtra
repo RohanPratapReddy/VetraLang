@@ -1,0 +1,12 @@
+$lang: 6;
+# status: 101
+# stderr: mvc fault: stack budget exceeded
+# flags: --budget-stack=1048576
+# recursion without an end is stopped at the stack budget and reported with its line
+$fn: deeper(int64 n) -> int64 {
+    $var: Arr[int64:64] room;
+    room[n % 64] <- n;
+    $if (n < 0) { $ret 0; }
+    $ret deeper(n + 1) + room[n % 64];
+}
+$fn: main() -> int64 { $ret deeper(0); }

@@ -146,6 +146,7 @@ $fn: lower_variable(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
     $var: int64 sym <- rd(n, N_A);
     $var: ptr init <- rdp(n, N_C);
+    finding_local(cx, at, sym);
     $if (rd(n, N_B) == 0) {
         $var: ptr v <- settle(cx, at, lower(cx, init, 0 as ptr));
         $var: ptr t <- inferred_type(cx, at, v);
@@ -222,8 +223,15 @@ $fn: lower_block(ptr cx, ptr n) -> bool {
     wr(cx, X_BLOCK, names);
     $var: bool ends <- false;
     $var: ptr s <- rdp(n, N_A);
+    $var: bool told <- false;
     $while (s as int64 != 0) {
-        $if (lower_statement(cx, s)) { ends <- true; }
+        $var: bool leaves <- lower_statement(cx, s);
+        $if (leaves) { ends <- true; }
+        $if (rd(s, N_KIND) == NS_BREAK || rd(s, N_KIND) == NS_CONTINUE) { leaves <- true; }
+        $if (leaves && !told && rd(s, N_NEXT) != 0) {
+            finding(cx, rdp(rdp(s, N_NEXT), N_TOK), "unreachable_code", "proven: control never gets here; remove it or correct the flow before it");
+            told <- true;
+        }
         s <- rdp(s, N_NEXT);
     }
     scope_cut(cx, names);
@@ -252,7 +260,13 @@ $fn: jump_unless(ptr cx, ptr n, int64 label) -> void {
 $fn: lower_if(ptr cx, ptr n) -> bool {
     $var: ptr at <- rdp(n, N_TOK);
     $var: int64 other <- ir_label(cx);
-    jump_unless(cx, rdp(n, N_A), other);
+    $var: ptr test <- rdp(n, N_A);
+    $var: ptr c <- lower_condition(cx, test);
+    $if (mode_of(c) == V_CONST) {
+        $if (rd(c, VL_V) != 0) { finding(cx, rdp(test, N_TOK), "constant_condition", "proven: this condition is always true in this build; the other way is never taken"); }
+        $else { finding(cx, rdp(test, N_TOK), "constant_condition", "proven: this condition is always false in this build; the branch is never run"); }
+    }
+    ir_emit(cx, rdp(test, N_TOK), IR_JUMP_ZERO, 0, load_value(cx, rdp(test, N_TOK), c), 0, other, 0);
     $var: bool first <- lower_branch(cx, rdp(n, N_B));
     $if (rd(n, N_C) == 0) { ir_mark(cx, at, other); $ret false; }
     $var: int64 end <- ir_label(cx);
@@ -273,14 +287,19 @@ $fn: lower_loop(ptr cx, ptr n, ptr condition) -> bool {
     $if (condition as int64 != 0) {
         $var: ptr c <- lower_condition(cx, condition);
         forever <- mode_of(c) == V_CONST && rd(c, VL_V) != 0;
+        $if (mode_of(c) == V_CONST && !forever) { finding(cx, at, "constant_condition", "proven: this condition is false in this build; the loop body is never run"); }
         $if (!forever) { ir_emit(cx, at, IR_JUMP_ZERO, 0, load_value(cx, at, c), 0, rd(loop, LP_END), 0); }
     }
     $var: ptr loops <- rdp(cx, X_LOOPS);
     list_push(cx, loops, loop as int64);
+    $var: int64 exits <- rd(cx, X_EXITS);
     lower_branch(cx, rdp(n, N_B));
     list_cut(loops, list_len(loops) - 1);
     ir_jump(cx, at, rd(loop, LP_NEXT));
     ir_mark(cx, at, rd(loop, LP_END));
+    $if (forever && rd(loop, LP_BROKEN) == 0 && rd(cx, X_EXITS) == exits) {
+        finding(cx, at, "endless_loop", "proven: no $break, $ret or $sys_exit is inside, so control leaves the loop only if something it calls, a signal or a fault ends the program; give it a way out unless it is meant to run for ever");
+    }
     $ret forever && rd(loop, LP_BROKEN) == 0;
 }
 $fn: lower_jump(ptr cx, ptr n, bool leave_loop) -> void {
@@ -293,6 +312,7 @@ $fn: lower_jump(ptr cx, ptr n, bool leave_loop) -> void {
 }
 $fn: lower_return(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
+    wr(cx, X_EXITS, rd(cx, X_EXITS) + 1);
     $var: ptr t <- rdp(cx, X_RETURN);
     $if (ty_kind(t) == K_VOID) {
         $if (rd(n, N_A) != 0) { fail(cx, at, "type_mismatch", "this function returns nothing"); }
@@ -432,6 +452,7 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
         $if (rd(e, N_KIND) != NE_CALL && !seed(cx)) { fail(cx, at, "no_effect", "this expression does nothing"); }
         lower(cx, e, 0 as ptr);
         ends <- leaves_program(cx, e);
+        $if (ends) { wr(cx, X_EXITS, rd(cx, X_EXITS) + 1); }
     }
     $else $if (k == NS_IF) { ends <- lower_if(cx, n); }
     $else $if (k == NS_WHILE) { ends <- lower_loop(cx, n, rdp(n, N_A)); }

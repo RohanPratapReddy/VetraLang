@@ -1,0 +1,211 @@
+$lang: 6;
+# mvc, x86_64: what a development build adds to a user program: a table of code addresses and source lines for the development runtime, a stub
+# of its own for every trap, which names the line and what to change, and the entry that starts the runtime.
+
+# the file and line of a token as "file:line", with the library root left out of the paths of library files
+$fn: development_place(ptr cx, ptr tok) -> ptr {
+    $var: ptr path <- rdp(rdp(tok, TK_FILE), F_PATH);
+    $var: ptr b <- buf_new(cx, 128);
+    $if (in_library(cx, tok)) {
+        buf_str(cx, b, "library/");
+        path <- path + str_len(normal_path(cx, rdp(cx, X_LIBRARY))) + 1;
+    }
+    buf_str(cx, b, path);
+    buf_byte(cx, b, 58);
+    buf_dec(cx, b, debug_line_of(cx, tok));
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: development_has_token(ptr tok) -> bool { $ret tok as int64 != 0 && rdp(tok, TK_FILE) as int64 != 0; }
+$fn: development_start_tables(ptr cx) -> void {
+    wrp(cx, X_LINE_TABLE, list_new(cx));
+    wrp(cx, X_SITES, list_new(cx));
+    wrp(cx, X_SITE_TEXTS, list_new(cx));
+    wrp(cx, X_EXERCISED_LIST, list_new(cx));
+    wrp(cx, X_LAST_PLACE, alloc(cx, 16));
+}
+# --exercised: a byte for every function of the program (not of the library), set when it is entered
+$fn: development_entered(ptr cx, ptr f) -> void {
+    $if (rd(cx, X_RUNTIME) == 0 || rd(cx, X_EXERCISED) == 0) { $ret; }
+    $var: ptr tok <- rdp(f, IF_AT);
+    $if (!development_has_token(tok)) { $ret; }
+    $if (in_library(cx, tok)) { $ret; }
+    $var: ptr list <- rdp(cx, X_EXERCISED_LIST);
+    out_with(cx, "    movb $1, .Lcv", list_len(list), "(%rip)");
+    $var: ptr b <- buf_new(cx, 128);
+    buf_str(cx, b, development_place(cx, tok));
+    buf_byte(cx, b, 32);
+    buf_str(cx, b, rdp(f, IF_NAME));
+    buf_byte(cx, b, 0);
+    list_push(cx, list, buf_data(b) as int64);
+}
+$fn: development_record_tables(ptr cx) -> void {
+    $var: ptr list <- rdp(cx, X_EXERCISED_LIST);
+    $var: int64 n <- list_len(list);
+    out_line(cx, "    .data");
+    out_line(cx, "    .p2align 3");
+    out_line(cx, ".Lcv_table:");
+    $var: int64 i <- 0;
+    $while (i < n) {
+        out_with(cx, "    .quad .Lcv", i, "");
+        out_with(cx, "    .quad .Lcn", i, "");
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) { out_with(cx, ".Lcv", i, ":"); out_line(cx, "    .byte 0"); i <- i + 1; }
+    out_line(cx, "    .section .rodata");
+    i <- 0;
+    $while (i < n) {
+        $var: ptr text <- list_get(list, i) as ptr;
+        out_with(cx, ".Lcn", i, ":");
+        out_bytes(cx, text, str_len(text) + 1);
+        i <- i + 1;
+    }
+}
+# a label of the line table; text is null at the end of a function. With sections of their own for every function no table is kept: its
+# references would hold every function in the image
+$fn: development_mark(ptr cx, ptr text, int64 library) -> void {
+    $if (rd(cx, X_SECTIONS) != 0) { $ret; }
+    $var: ptr table <- rdp(cx, X_LINE_TABLE);
+    out_with(cx, ".Ldl", list_len(table) // 2, ":");
+    list_push(cx, table, text as int64);
+    list_push(cx, table, library);
+}
+# the instructions that follow belong to the line of this token
+$fn: development_location(ptr cx, ptr tok) -> void {
+    $if (rd(cx, X_RUNTIME) == 0) { $ret; }
+    wrp(cx, X_AT_TOKEN, tok);
+    $if (!development_has_token(tok)) { $ret; }
+    # the place is built only when the file or the line changes: this runs for every instruction
+    $var: ptr last <- rdp(cx, X_LAST_PLACE);
+    $var: int64 line <- debug_line_of(cx, tok);
+    $if (rd(last, 0) == rd(tok, TK_FILE) && rd(last, 8) == line) { $ret; }
+    wr(last, 0, rd(tok, TK_FILE));
+    wr(last, 8, line);
+    $var: int64 library <- 0;
+    $if (in_library(cx, tok)) { library <- 1; }
+    development_mark(cx, development_place(cx, tok), library);
+}
+$fn: development_function_begin(ptr cx, ptr f) -> void {
+    $if (rd(cx, X_RUNTIME) == 0) { $ret; }
+    wr(rdp(cx, X_LAST_PLACE), 0, 0);
+    development_location(cx, rdp(f, IF_AT));
+}
+$fn: development_advice(int64 kind) -> ptr {
+    $if (kind == TRAP_BOUNDS) { $ret "  change: test the index against the length (.len or the size of the array) before using it\n"; }
+    $if (kind == TRAP_OVERFLOW) { $ret "  change: use a wider type, or test the operands before the operation\n"; }
+    $if (kind == TRAP_DIVIDE) { $ret "  change: test the divisor for zero, and for -1 with the smallest value, before dividing\n"; }
+    $if (kind == TRAP_SHIFT) { $ret "  change: keep the shift count below the width of the type\n"; }
+    $if (kind == TRAP_CONVERSION) { $ret "  change: test the value against the range of the integer type before converting\n"; }
+    $ret "  change: a place declared impossible was reached; handle the case or correct what leads there\n";
+}
+# the label number of the stub for a trap of this kind at the current line
+$fn: development_site(ptr cx, int64 kind) -> int64 {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, trap_message(kind));
+    $var: ptr tok <- rdp(cx, X_AT_TOKEN);
+    $if (development_has_token(tok)) {
+        buf_str(cx, b, "  at ");
+        buf_str(cx, b, development_place(cx, tok));
+        buf_byte(cx, b, 10);
+    }
+    buf_str(cx, b, development_advice(kind));
+    buf_byte(cx, b, 0);
+    $var: ptr texts <- rdp(cx, X_SITE_TEXTS);
+    $var: ptr pending <- rdp(cx, X_SITES);
+    $var: int64 n <- list_len(texts);
+    # several checks of one line share a stub
+    $if (list_len(pending) > 0) { $if (str_eq(list_get(texts, n - 1) as ptr, buf_data(b))) { $ret n - 1; } }
+    list_push(cx, texts, buf_data(b) as int64);
+    list_push(cx, pending, n);
+    $ret n;
+}
+# after the epilogue: the stubs of the function, then the end of its lines
+$fn: development_function_end(ptr cx) -> void {
+    $if (rd(cx, X_RUNTIME) == 0) { $ret; }
+    $var: ptr pending <- rdp(cx, X_SITES);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: int64 n <- list_get(pending, i);
+        out_with(cx, ".Ldt", n, ":");
+        out_with(cx, "    leaq .Ldm", n, "(%rip), %rdi");
+        out_line(cx, "    movq %rbp, %rsi");
+        out_line(cx, "    andq $-16, %rsp");
+        out_line(cx, "    call mvc_development_trap");
+        out_line(cx, "    ud2");
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+    development_mark(cx, 0 as ptr, 0);
+}
+$fn: development_budget(ptr cx, int64 slot, int64 otherwise) -> int64 {
+    $if (rd(cx, slot) != 0) { $ret rd(cx, slot); }
+    $ret otherwise;
+}
+# the entry of a development program: the runtime starts, main runs, the runtime finishes
+$fn: development_entry(ptr cx, bool returns_nothing) -> void {
+    $var: bool memory <- find_function(cx, "mvc_development_memory_start") as int64 != 0;
+    out_line(cx, "    xorl %ebp, %ebp");
+    out_line(cx, "    movq (%rsp), %r12");
+    out_line(cx, "    leaq 8(%rsp), %r13");
+    out_line(cx, "    andq $-16, %rsp");
+    out_line(cx, "    leaq .Ldl_table(%rip), %rdi");
+    x_constant(cx, list_len(rdp(cx, X_LINE_TABLE)) // 2, "%rsi");
+    x_constant(cx, development_budget(cx, X_BUDGET_STACK, 7340032), "%rdx");
+    x_constant(cx, development_budget(cx, X_BUDGET_SECONDS, 60), "%rcx");
+    out_line(cx, "    call mvc_development_start");
+    $if (memory) {
+        x_constant(cx, development_budget(cx, X_BUDGET_MEMORY, 1073741824), "%rdi");
+        out_line(cx, "    call mvc_development_memory_start");
+    }
+    out_line(cx, "    xorl %ebp, %ebp");
+    out_line(cx, "    movq %r12, %rdi");
+    out_line(cx, "    movq %r13, %rsi");
+    out_line(cx, "    call main");
+    $if (returns_nothing) { out_line(cx, "    xorl %r12d, %r12d"); }
+    $else { out_line(cx, "    movq %rax, %r12"); }
+    $if (memory) { out_line(cx, "    call mvc_development_memory_finish"); }
+    $if (rd(cx, X_EXERCISED) != 0) {
+        out_line(cx, "    leaq .Lcv_table(%rip), %rdi");
+        x_constant(cx, list_len(rdp(cx, X_EXERCISED_LIST)), "%rsi");
+        out_line(cx, "    call mvc_development_record");
+    }
+    out_line(cx, "    movq %r12, %rdi");
+}
+# the table and the texts it and the stubs name
+$fn: development_tables(ptr cx) -> void {
+    $if (rd(cx, X_RUNTIME) == 0) { $ret; }
+    $var: ptr table <- rdp(cx, X_LINE_TABLE);
+    $var: ptr texts <- rdp(cx, X_SITE_TEXTS);
+    out_line(cx, "    .data");
+    out_line(cx, "    .p2align 3");
+    out_line(cx, ".Ldl_table:");
+    $var: int64 n <- list_len(table) // 2;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        out_with(cx, "    .quad .Ldl", i, "");
+        $if (list_get(table, 2 * i) != 0) { out_with(cx, "    .quad .Ldx", i, ""); }
+        $else { out_line(cx, "    .quad 0"); }
+        out_with(cx, "    .quad ", list_get(table, 2 * i + 1), "");
+        i <- i + 1;
+    }
+    out_line(cx, "    .section .rodata");
+    i <- 0;
+    $while (i < n) {
+        $var: ptr text <- list_get(table, 2 * i) as ptr;
+        $if (text as int64 != 0) {
+            out_with(cx, ".Ldx", i, ":");
+            out_bytes(cx, text, str_len(text) + 1);
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < list_len(texts)) {
+        $var: ptr text <- list_get(texts, i) as ptr;
+        out_with(cx, ".Ldm", i, ":");
+        out_bytes(cx, text, str_len(text) + 1);
+        i <- i + 1;
+    }
+    $if (rd(cx, X_EXERCISED) != 0) { development_record_tables(cx); }
+    out_line(cx, "    .text");
+}

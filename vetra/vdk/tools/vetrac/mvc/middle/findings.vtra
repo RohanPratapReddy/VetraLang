@@ -1,0 +1,298 @@
+$lang: 6;
+# mvc: what the compiler itself can say about logic errors and dead code in a development build. Warnings only: the program is built as
+# written and nothing is ever removed or rewritten. "proven" is said only of what follows from the form of the program in this build;
+# "unused by name" says what the source does not name, which memory layout, hardware or another object may still reach.
+# Only the files of the program are reported, never the library.
+
+$fn: finding_wanted(ptr cx, ptr at) -> bool {
+    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT || seed(cx)) { $ret false; }
+    $if (at as int64 == 0 || rdp(at, TK_FILE) as int64 == 0) { $ret false; }
+    $ret !in_library(cx, at);
+}
+$const: int64 FINDINGS_SHOWN <- 100;
+# counts a warning; only the first ones are written, the rest are summed up at the end
+$fn: finding_counted(ptr cx) -> bool {
+    wr(cx, X_FINDINGS, rd(cx, X_FINDINGS) + 1);
+    $ret rd(cx, X_FINDINGS) <= FINDINGS_SHOWN;
+}
+$fn: finding_total(ptr cx) -> void {
+    $if (rd(cx, X_FINDINGS) <= FINDINGS_SHOWN) { $ret; }
+    $var: ptr b <- buf_new(cx, 128);
+    buf_dec(cx, b, rd(cx, X_FINDINGS) - FINDINGS_SHOWN);
+    buf_str(cx, b, " further warnings are not shown; correct the first ones and build again");
+    buf_byte(cx, b, 0);
+    diag_report(cx, 0 as ptr, "warning", "more_findings", buf_data(b));
+}
+$fn: finding(ptr cx, ptr at, ptr name, ptr detail) -> void {
+    $if (finding_wanted(cx, at)) { $if (finding_counted(cx)) { diag_report(cx, at, "warning", name, detail); } }
+}
+$fn: finding_named(ptr cx, ptr at, ptr name, ptr detail, int64 sym) -> void {
+    $if (!finding_wanted(cx, at)) { $ret; }
+    $if (!finding_counted(cx)) { $ret; }
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, detail);
+    buf_str(cx, b, ": ");
+    buf_str(cx, b, sym_text(cx, sym));
+    buf_byte(cx, b, 0);
+    diag_report(cx, at, "warning", name, buf_data(b));
+}
+
+# ---- straight line recursion -------------------------------------------------------------------------------------------------------------
+# a call of the function itself that is reached before any branch, return, trap, other call or system operation
+$fn: finding_recursion(ptr cx, ptr f) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $var: int64 op <- rd(i, IR_OP);
+        $if (op == IR_JUMP || op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO || op == IR_LABEL || op == IR_RETURN) { $ret; }
+        $if (op == IR_TRAP || op == IR_ASSEMBLY || op == IR_SYSCALL || op == IR_BOUNDS || op == IR_BOUNDS_WITHIN) { $ret; }
+        $if (op == IR_CALL) {
+            $if (rd(i, IR_A) != 0) {
+                $if (str_eq(rd(i, IR_A) as ptr, rdp(f, IF_NAME))) {
+                    finding(cx, rdp(i, IR_AT), "endless_recursion", "proven: the function calls itself before any branch or return can be taken; give it an end before this call");
+                }
+            }
+            $ret;
+        }
+        off <- off + IR_BYTES;
+    }
+}
+
+# ---- tokens ------------------------------------------------------------------------------------------------------------------------------
+$fn: token_is(ptr t, int64 punct) -> bool { $ret rd(t, TK_KIND) == T_PUNCT && rd(t, TK_VAL) == punct; }
+# the closing brace of the first block at or after t
+$fn: block_end(ptr t) -> ptr {
+    $var: ptr at <- t;
+    $while (rd(at, TK_KIND) != T_EOF && !token_is(at, 123)) { at <- at + TK_BYTES; }
+    $var: int64 depth <- 0;
+    $while (rd(at, TK_KIND) != T_EOF) {
+        $if (token_is(at, 123)) { depth <- depth + 1; }
+        $if (token_is(at, 125)) { depth <- depth - 1; $if (depth == 0) { $ret at; } }
+        at <- at + TK_BYTES;
+    }
+    $ret at;
+}
+
+# ---- locals never read -------------------------------------------------------------------------------------------------------------------
+# remembers a local variable of the function being lowered
+$fn: finding_local(ptr cx, ptr at, int64 sym) -> void {
+    $if (!finding_wanted(cx, at)) { $ret; }
+    $var: ptr seen <- rdp(cx, X_LOCAL_SEEN);
+    list_push(cx, seen, at as int64);
+    list_push(cx, seen, sym);
+}
+# every mention of the name in the body (also in strings and assembly) counts as a read, except a plain assignment to it and one mention
+# for each declaration, so a variable is reported only when nothing in the function can read it. One walk over the body for all of them
+$fn: finding_locals(ptr cx, ptr name_token) -> void {
+    $var: ptr seen <- rdp(cx, X_LOCAL_SEEN);
+    $if (list_len(seen) == 0) { $ret; }
+    $if (rd(cx, X_LOCAL_COUNTS) == 0) { wrp(cx, X_LOCAL_COUNTS, alloc(cx, SYM_MAX * 8)); }
+    $var: ptr counts <- rdp(cx, X_LOCAL_COUNTS);
+    $var: ptr end <- block_end(name_token);
+    $var: int64 k <- 0;
+    $while (k < list_len(seen)) { wr(counts, list_get(seen, k + 1) * 8, 0); k <- k + 2; }
+    count_names(cx, counts, name_token + TK_BYTES, end, 1);
+    $var: ptr t <- name_token + TK_BYTES;
+    $while ((t as int64) < (end as int64)) {
+        $if (rd(t, TK_KIND) == T_IDENT) {
+            $var: ptr before <- t - TK_BYTES;
+            $var: bool starts <- token_is(before, 59) || token_is(before, 123) || token_is(before, 125);
+            $if (starts && token_is(t + TK_BYTES, OP_ASSIGN)) { wr(counts, rd(t, TK_VAL) * 8, rd(counts, rd(t, TK_VAL) * 8) - 1); }
+        }
+        t <- t + TK_BYTES;
+    }
+    k <- 0;
+    $while (k < list_len(seen)) { $var: int64 sym <- list_get(seen, k + 1); wr(counts, sym * 8, rd(counts, sym * 8) - 1); k <- k + 2; }
+    k <- 0;
+    $while (k < list_len(seen)) {
+        $var: int64 sym <- list_get(seen, k + 1);
+        $if (rd(counts, sym * 8) <= 0) {
+            finding_named(cx, list_get(seen, k) as ptr, "unused_variable", "proven: this local variable is never read, so what is stored in it is lost; use it or remove it", sym);
+            # once for a name declared several times
+            wr(counts, sym * 8, 1);
+        }
+        k <- k + 2;
+    }
+    list_cut(seen, 0);
+}
+# adds 1 to the count of every name written inside a string or an assembly block; answers whether one of them is wanted
+$fn: text_scan(ptr cx, ptr t, ptr counts, int64 step, int64 wanted) -> bool {
+    $var: ptr text <- rd(t, TK_VAL) as ptr;
+    $var: int64 n <- rd(t, TK_FLAGS);
+    $var: bool found <- false;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (is_letter(byte_at(text, i))) {
+            $var: int64 e <- i + 1;
+            $while (e < n && is_name_char(byte_at(text, e))) { e <- e + 1; }
+            $var: int64 sym <- sym_intern(cx, text + i, e - i);
+            $if (sym == wanted) { found <- true; }
+            $if (counts as int64 != 0) { wr(counts, sym * 8, rd(counts, sym * 8) + step); }
+            i <- e;
+        } $else { i <- i + 1; }
+    }
+    $ret found;
+}
+$fn: text_names(ptr cx, ptr t, int64 sym) -> bool { $ret text_scan(cx, t, 0 as ptr, 0, sym); }
+# counts (or takes away) the names of the tokens from first to last
+$fn: count_names(ptr cx, ptr counts, ptr first, ptr last, int64 step) -> void {
+    $var: ptr t <- first;
+    $while ((t as int64) <= (last as int64) && rd(t, TK_KIND) != T_EOF) {
+        $if (rd(t, TK_KIND) == T_IDENT) { $var: int64 s <- rd(t, TK_VAL); wr(counts, s * 8, rd(counts, s * 8) + step); }
+        $if (rd(t, TK_KIND) == T_STR) { text_scan(cx, t, counts, step, 0 - 1); }
+        t <- t + TK_BYTES;
+    }
+}
+$fn: names_within(ptr cx, int64 sym, ptr first, ptr last) -> int64 {
+    $var: int64 n <- 0;
+    $var: ptr t <- first;
+    $while ((t as int64) <= (last as int64) && rd(t, TK_KIND) != T_EOF) {
+        $if (rd(t, TK_KIND) == T_IDENT && rd(t, TK_VAL) == sym) { n <- n + 1; }
+        $if (rd(t, TK_KIND) == T_STR) { $if (text_names(cx, t, sym)) { n <- n + 1; } }
+        t <- t + TK_BYTES;
+    }
+    $ret n;
+}
+
+# ---- declarations nothing names ----------------------------------------------------------------------------------------------------------
+$fn: declared_public(ptr name_token) -> bool {
+    $var: ptr t <- name_token;
+    $var: int64 k <- 0;
+    $while (k < 5 && rd(t, TK_OFF) > 0) {
+        t <- t - TK_BYTES;
+        k <- k + 1;
+        $if (token_is(t, 59) || token_is(t, 125)) { $ret false; }
+        $if (rd(t, TK_KIND) == T_WORD && rd(t, TK_LEN) == 4 && mem_eq(rdp(rdp(t, TK_FILE), F_DATA) + rd(t, TK_OFF), "$pub", 4)) { $ret true; }
+    }
+    $ret false;
+}
+# a function that something outside the source may call: never reported
+$fn: function_is_root(ptr cx, ptr d) -> bool {
+    $var: ptr name <- sym_text(cx, rd(d, N_A));
+    $if (str_eq(name, "main") || str_eq(name, "_start") || str_eq(name, "efi_main")) { $ret true; }
+    $if (rd(d, N_ATTR) != 0 || (rd(d, N_FLAGS) & FL_EXTERN) != 0) { $ret true; }
+    $ret declared_public(rdp(d, N_TOK));
+}
+$fn: finding_unused(ptr cx, ptr d, bool whole, int64 sym) -> void {
+    $if (whole) { finding_named(cx, rdp(d, N_TOK), "unused_declaration", "proven: nothing in this program names it; remove it or use it", sym); }
+    $else { finding_named(cx, rdp(d, N_TOK), "unused_in_unit", "nothing in this unit names it; another object, a script or hardware may use it (not proven dead)", sym); }
+}
+# after lowering: functions, variables, types, members and imports that nothing names. whole says the program is linked from this unit alone
+$fn: finding_declarations(ptr cx, bool whole) -> void {
+    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT || seed(cx)) { $ret; }
+    $var: ptr counts <- alloc(cx, SYM_MAX * 8);
+    $var: ptr lists <- rdp(cx, X_TOKEN_LISTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(lists)) {
+        $var: ptr t <- list_get(lists, i) as ptr;
+        $while (rd(t, TK_KIND) != T_EOF) {
+            count_names(cx, counts, t, t, 1);
+            t <- t + TK_BYTES;
+        }
+        i <- i + 1;
+    }
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    # a function only named by itself or by functions found dead is dead too: each one found puts the names of its body up again
+    $var: ptr candidates <- map_new(cx);
+    $var: ptr own <- alloc(cx, (list_len(decls) + 1) * 8);
+    $var: ptr waiting <- list_new(cx);
+    i <- list_len(decls) - 1;
+    $while (i >= 0) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (rd(d, N_KIND) == ND_FN && rd(d, N_D) != 0 && finding_wanted(cx, rdp(d, N_TOK))) {
+            $if (!function_is_root(cx, d)) {
+                map_put(cx, candidates, rd(d, N_A) + 1, i + 1);
+                wr(own, i * 8, names_within(cx, rd(d, N_A), rdp(d, N_TOK), block_end(rdp(d, N_TOK))));
+                list_push(cx, waiting, i);
+            }
+        }
+        i <- i - 1;
+    }
+    $var: ptr dead <- map_new(cx);
+    $while (list_len(waiting) > 0) {
+        i <- list_get(waiting, list_len(waiting) - 1);
+        list_cut(waiting, list_len(waiting) - 1);
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $var: int64 sym <- rd(d, N_A);
+        $if (map_find(dead, i + 1) as int64 == 0 && rd(counts, sym * 8) <= rd(own, i * 8)) {
+            map_put(cx, dead, i + 1, 1);
+            $var: ptr first <- rdp(d, N_TOK);
+            $var: ptr last <- block_end(first);
+            count_names(cx, counts, first, last, 0 - 1);
+            finding_unused(cx, d, whole, sym);
+            $var: ptr t <- first;
+            $while ((t as int64) <= (last as int64) && rd(t, TK_KIND) != T_EOF) {
+                $if (rd(t, TK_KIND) == T_IDENT) {
+                    $var: ptr other <- map_find(candidates, rd(t, TK_VAL) + 1);
+                    $if (other as int64 != 0) { list_push(cx, waiting, rd(other, 0) - 1); }
+                }
+                t <- t + TK_BYTES;
+            }
+        }
+    }
+    i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $var: int64 k <- rd(d, N_KIND);
+        $if (finding_wanted(cx, rdp(d, N_TOK))) {
+            $var: int64 sym <- rd(d, N_A);
+            $if (k == ND_VAR && rd(d, N_ATTR) == 0 && (rd(d, N_FLAGS) & FL_EXTERN) == 0 && rd(counts, sym * 8) == 1 && !declared_public(rdp(d, N_TOK))) { finding_unused(cx, d, whole, sym); }
+            $if (k == ND_STRUCT || k == ND_UNION || k == ND_ENUM) {
+                $if (rd(counts, sym * 8) == 1) { finding_named(cx, rdp(d, N_TOK), "unused_by_name", "no other place names this type (not proven dead: another file of a larger build may)", sym); }
+            }
+            $if (k == ND_STRUCT) {
+                $var: ptr f <- rdp(d, N_B);
+                $while (f as int64 != 0) {
+                    $var: int64 member <- rd(f, N_A);
+                    $if (rd(counts, member * 8) == 1 && byte_at(sym_text(cx, member), 0) != 95) {
+                        finding_named(cx, rdp(f, N_TOK), "unused_by_name", "no place names this member (not proven dead: its bytes take part in the layout, and copies, pointers or hardware reach them)", member);
+                    }
+                    f <- rdp(f, N_NEXT);
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    finding_imports(cx);
+}
+# an import none of whose names, directly or through the modules it names, appears in the importing file
+$fn: finding_imports(ptr cx) -> void {
+    $var: ptr imports <- rdp(cx, X_IMPORTS);
+    $var: ptr lists <- rdp(cx, X_TOKEN_LISTS);
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 i <- 0;
+    $while (i < list_len(imports)) {
+        $var: ptr at <- list_get(imports, i) as ptr;
+        $if (finding_wanted(cx, at)) {
+            $var: ptr module <- list_get(imports, i + 1) as ptr;
+            $var: ptr mentioned <- map_new(cx);
+            $var: int64 k <- 0;
+            $while (k < list_len(lists)) {
+                $var: ptr t <- list_get(lists, k) as ptr;
+                $if (rdp(t, TK_FILE) as int64 == rdp(at, TK_FILE) as int64) {
+                    $while (rd(t, TK_KIND) != T_EOF) {
+                        $if (rd(t, TK_KIND) == T_IDENT) { map_put(cx, mentioned, rd(t, TK_VAL) + 1, 1); }
+                        t <- t + TK_BYTES;
+                    }
+                }
+                k <- k + 1;
+            }
+            $var: bool used <- false;
+            $var: ptr asked <- 0 as ptr;
+            k <- 0;
+            $while (k < list_len(decls) && !used) {
+                $var: ptr d <- list_get(decls, k) as ptr;
+                $if (map_find(mentioned, rd(d, N_A) + 1) as int64 != 0) {
+                    # declarations of one file follow each other: the file is asked about once
+                    $var: ptr path <- rdp(rdp(rdp(d, N_TOK), TK_FILE), F_PATH);
+                    $if (path as int64 != asked as int64) { used <- module_reaches(cx, module, path); asked <- path; }
+                }
+                # the variants of an enum are written with its name, so the name of the type stands for them
+                k <- k + 1;
+            }
+            $if (!used) { finding(cx, at, "unused_import", "unused by name: this file names nothing the imported module declares (not proven dead: another file may rely on the import)"); }
+        }
+        i <- i + 2;
+    }
+}

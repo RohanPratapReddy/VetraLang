@@ -1,0 +1,421 @@
+$lang: 6;
+# mvc testing framework, a program of its own beside the compiler.
+#   mvc_testing <mvc> <test file or folder> ...
+# Every .vtra file is one test program of the user profile. It is built by mvc in the development build and run in a process group of its
+# own under limits of wall time, processor time, address space and written bytes. What it expects stands in comment lines at its start:
+#   # status: N          exit status wanted (default 0, or 101 with a fault)
+#   # fault: TEXT        a trap, fault or budget report is expected and must hold TEXT
+#   # diagnostic: TEXT   the build must fail and say TEXT; nothing is run
+#   # stdout: TEXT       the output must hold TEXT
+#   # stderr: TEXT       the error output must hold TEXT
+#   # warning: TEXT      the build must warn with TEXT
+#   # flags: WORD ...    further words for mvc build
+#   # arguments: WORD    words the program is started with
+#   # seconds: N         wall time limit (default 20)
+#   # processor: N       processor time budget in seconds (default 10)
+#   # memory: BYTES      live heap budget
+#   # leaks: allowed     blocks left unreleased do not fail the test
+# Dead code: the warnings of the build are repeated (each says whether it is proven), and functions that no test ran are listed apart as
+# not exercised, which is an observation over these tests and not a proof. Nothing is changed or deleted.
+$import: user;
+
+$const: int64 TEXT_ROOM <- 4194304;
+$const: int64 PATH_ROOM <- 1048576;
+$const: int64 MOST_WORDS <- 64;
+$const: int64 MOST_TESTS <- 4096;
+$const: int64 MOST_SEEN <- 16384;
+$const: int64 SEEN_ROOM <- 2097152;
+
+$var: Arr[uint8:TEXT_ROOM] source_room;
+$var: Arr[uint8:TEXT_ROOM] read_room;
+$var: Arr[uint8:PATH_ROOM] path_room;
+$var: int64 path_used;
+$var: int64 path_kept;
+$var: Arr[uint64:MOST_WORDS] words;
+$var: int64 word_count;
+$var: Arr[uint64:MOST_TESTS] tests;
+$var: int64 test_count;
+$var: Arr[uint64:MOST_SEEN] seen_names;
+$var: Arr[uint8:MOST_SEEN] seen_ran;
+$var: int64 seen_count;
+$var: Arr[uint8:SEEN_ROOM] seen_room;
+$var: int64 seen_used;
+$var: uint64 environment_words;
+$var: int64 passed;
+$var: int64 failed_tests;
+$var: int64 silent_runs;
+$var: uint64 compiler_word;
+$var: uint64 scratch_word;
+
+$fn: stop(ptr why) -> void {
+    print_error("mvc_testing: ");
+    print_error(why);
+    print_error("\n");
+    process_leave(2);
+}
+# a new zero ended text holding the first n bytes of a followed by b
+$fn: join_counted(ptr a, int64 n, ptr b) -> ptr {
+    $var: int64 m <- text_length(b);
+    $if (path_used + n + m + 1 > PATH_ROOM) { stop("out of text space"); }
+    $var: ptr r <- (&path_room[path_used]) as ptr;
+    bytes_copy(r, a, n);
+    bytes_copy(r + n, b, m);
+    store_u8(r + n + m, 0);
+    path_used += n + m + 1;
+    $ret r;
+}
+$fn: join(ptr a, ptr b) -> ptr { $ret join_counted(a, text_length(a), b); }
+$fn: number_text(int64 value) -> ptr {
+    $var: Arr[uint8:24] digits;
+    $var: int64 at <- 23;
+    $var: int64 rest <- value;
+    digits[23] <- 0;
+    $loop {
+        at -= 1;
+        digits[at] <- (48 + rest % 10) as uint8;
+        rest <- rest // 10;
+        $if (rest <= 0 || at == 0) { $break; }
+    }
+    $ret join((&digits[at]) as ptr, "");
+}
+$fn: ends_in(ptr text, ptr end) -> bool {
+    $var: int64 n <- text_length(text);
+    $var: int64 m <- text_length(end);
+    $ret n >= m && bytes_equal(text + n - m, end, m);
+}
+# where the zero ended piece first occurs in the first n bytes, or -1
+$fn: find_in(ptr text, int64 n, ptr piece) -> int64 {
+    $var: int64 m <- text_length(piece);
+    $var: int64 i <- 0;
+    $while (i + m <= n) {
+        $if (bytes_equal(text + i, piece, m)) { $ret i; }
+        i += 1;
+    }
+    $ret -1;
+}
+$fn: line_length(ptr text, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < n && load_u8(text + i) != 10) { i += 1; }
+    $ret i;
+}
+$fn: read_file_into(ptr path, ptr room) -> int64 {
+    $var: int64 file <- handle_open(path, OPEN_READ);
+    $if (file < 0) { store_u8(room, 0); $ret 0; }
+    $var: int64 used <- 0;
+    $while (used < TEXT_ROOM - 1) {
+        $var: int64 got <- handle_read(file, room + used, TEXT_ROOM - 1 - used);
+        $if (got <= 0) { $break; }
+        used += got;
+    }
+    handle_close(file);
+    store_u8(room + used, 0);
+    $ret used;
+}
+# the value of "# key: value" among the comment lines at the start of the source, or null
+$fn: header(int64 n, ptr key) -> ptr {
+    $var: ptr text <- (&source_room[0]) as ptr;
+    $var: ptr wanted <- join(join("# ", key), ": ");
+    $var: int64 m <- text_length(wanted);
+    $var: int64 at <- 0;
+    $while (at < n) {
+        $var: int64 len <- line_length(text + at, n - at);
+        $if (len >= 1) {
+            $var: uint8 first <- load_u8(text + at);
+            $if (first != 35 && first != 36) { $break; }
+        }
+        $if (len > m && bytes_equal(text + at, wanted, m)) { $ret join_counted(text + at + m, len - m, ""); }
+        at += len + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: header_number(int64 n, ptr key, int64 otherwise) -> int64 {
+    $var: ptr value <- header(n, key);
+    $if (value as int64 == 0) { $ret otherwise; }
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (load_u8(value + i) >= 48 && load_u8(value + i) <= 57 && v < 1000000000000) { v <- v * 10 + (load_u8(value + i) as int64 - 48); i += 1; }
+    $if (i == 0 || load_u8(value + i) != 0) { stop(join("not a number in a header of a test: ", key)); }
+    $ret v;
+}
+$fn: word_add(ptr word) -> void {
+    $if (word_count + 1 >= MOST_WORDS) { stop("a command has too many words"); }
+    words[word_count] <- word as uint64;
+    word_count += 1;
+}
+# the words of a header, separated by blanks
+$fn: words_add(ptr text) -> void {
+    $if (text as int64 == 0) { $ret; }
+    $var: int64 i <- 0;
+    $while (load_u8(text + i) != 0) {
+        $while (load_u8(text + i) == 32) { i += 1; }
+        $var: int64 e <- i;
+        $while (load_u8(text + e) != 0 && load_u8(text + e) != 32) { e += 1; }
+        $if (e > i) { word_add(join_counted(text + i, e - i, "")); }
+        i <- e;
+    }
+}
+$fn: set_limit(int64 which, uint64 most) -> void {
+    $var: Arr[uint64:2] limit;
+    limit[0] <- most;
+    limit[1] <- most;
+    $sys_call(160, which, &limit[0]);
+}
+$fn: redirect(ptr path, int64 mode, int64 onto) -> void {
+    $var: int64 file <- handle_open(path, mode);
+    $if (file < 0) { process_leave(126); }
+    $sys_call(33, file, onto);
+    handle_close(file);
+}
+# runs the collected command in a group of its own with the given limits; the exit status, 128 and the signal, or -1 when the wall time ran
+# out and the group of the test was ended
+$fn: run_limited(ptr out, ptr errors, int64 seconds, int64 processor, bool narrow) -> int64 {
+    words[word_count] <- 0;
+    $var: int64 child <- process_fork();
+    $if (child == 0) {
+        $sys_call(109, 0, 0);
+        set_limit(4, 0);
+        set_limit(0, processor as uint64);
+        set_limit(1, 67108864);
+        $if (narrow) { set_limit(9, 4294967296); }
+        redirect("/dev/null", OPEN_READ, 0);
+        redirect(out, OPEN_WRITE, 1);
+        $if (errors as int64 != 0) { redirect(errors, OPEN_WRITE, 2); }
+        $else { $sys_call(33, 1, 2); }
+        process_execute(words[0] as ptr, (&words[0]) as ptr, environment_words as ptr);
+        process_leave(127);
+    }
+    $if (child < 0) { stop("cannot start a process"); }
+    # also set here, so that the group exists before it may have to be ended
+    $sys_call(109, child, child);
+    $var: uint64 deadline <- clock_monotonic() + (seconds as uint64) * 1000000000;
+    $var: int64 status <- 0;
+    $var: bool late <- false;
+    $loop {
+        $var: int64 r <- $sys_call(61, child, &status, 1, 0);
+        $if (r == child) { $break; }
+        $if (r < 0 && r != -ERROR_INTERRUPTED) { stop("cannot wait for a test"); }
+        $if (!late && clock_monotonic() > deadline) {
+            late <- true;
+            $sys_call(62, -child, 9);
+        }
+        clock_sleep(5000000);
+    }
+    # whatever the test left running in its group ends with it; child is above 1, so only that group is named
+    $if (child > 1) { $sys_call(62, -child, 9); }
+    $if (late) { $ret -1; }
+    $if ((status & 127) != 0) { $ret 128 + (status & 127); }
+    $ret (status >&s 8) & 255;
+}
+$fn: complain(ptr test, ptr why, ptr detail) -> void {
+    print("FAIL ");
+    print(test);
+    print(": ");
+    print(why);
+    print_line(detail);
+    failed_tests += 1;
+}
+$fn: show(ptr text, int64 n) -> void {
+    $var: int64 at <- 0;
+    $var: int64 lines <- 0;
+    $while (at < n && lines < 12) {
+        $var: int64 len <- line_length(text + at, n - at);
+        print("    ");
+        handle_write(OUTPUT, text + at, len);
+        print("\n");
+        at += len + 1;
+        lines += 1;
+    }
+}
+# the lines of the build report that are warnings
+$fn: repeat_warnings(ptr text, int64 n) -> void {
+    $var: int64 at <- 0;
+    $while (at < n) {
+        $var: int64 len <- line_length(text + at, n - at);
+        $if (find_in(text + at, len, "warning[") >= 0) {
+            print("    ");
+            handle_write(OUTPUT, text + at, len);
+            print("\n");
+        }
+        at += len + 1;
+    }
+}
+$fn: remember(ptr name, int64 len, bool ran) -> void {
+    $var: int64 k <- 0;
+    $while (k < seen_count) {
+        $var: ptr old <- seen_names[k] as ptr;
+        $if (text_length(old) == len && bytes_equal(old, name, len)) {
+            $if (ran) { seen_ran[k] <- 1; }
+            $ret;
+        }
+        k += 1;
+    }
+    $if (seen_count >= MOST_SEEN || seen_used + len + 1 > SEEN_ROOM) { stop("too many functions to record"); }
+    $var: ptr kept <- (&seen_room[seen_used]) as ptr;
+    bytes_copy(kept, name, len);
+    store_u8(kept + len, 0);
+    seen_used += len + 1;
+    seen_names[seen_count] <- kept as uint64;
+    seen_ran[seen_count] <- 0;
+    $if (ran) { seen_ran[seen_count] <- 1; }
+    seen_count += 1;
+}
+# the record a development program built with --exercised writes at its end
+$fn: take_record(ptr text, int64 n) -> void {
+    $var: int64 at <- 0;
+    $var: bool any <- false;
+    $while (at < n) {
+        $var: int64 len <- line_length(text + at, n - at);
+        $if (len > 20 && bytes_equal(text + at, "mvc exercised: yes ", 19)) { remember(text + at + 19, len - 19, true); any <- true; }
+        $if (len > 19 && bytes_equal(text + at, "mvc exercised: no ", 18)) { remember(text + at + 18, len - 18, false); any <- true; }
+        at += len + 1;
+    }
+    $if (!any) { silent_runs += 1; }
+}
+$fn: run_test(ptr test, int64 number) -> void {
+    path_used <- path_kept;
+    $var: int64 n <- read_file_into(test, (&source_room[0]) as ptr);
+    $var: ptr scratch <- scratch_word as ptr;
+    $var: ptr program <- join(scratch, "/program");
+    $var: ptr log <- join(scratch, "/build.log");
+    $var: ptr out <- join(scratch, "/out");
+    $var: ptr errors <- join(scratch, "/errors");
+    $var: ptr diagnostic <- header(n, "diagnostic");
+    $var: ptr fault <- header(n, "fault");
+    $var: int64 seconds <- header_number(n, "seconds", 20);
+    $var: int64 processor <- header_number(n, "processor", 10);
+    $var: int64 memory <- header_number(n, "memory", 0);
+    file_remove(program);
+    word_count <- 0;
+    word_add(compiler_word as ptr);
+    word_add("build");
+    word_add("--exercised");
+    word_add(join("--budget-seconds=", number_text(processor)));
+    $if (memory != 0) { word_add(join("--budget-memory=", number_text(memory))); }
+    words_add(header(n, "flags"));
+    word_add(test);
+    word_add("-o");
+    word_add(program);
+    $var: int64 built <- run_limited(log, 0 as ptr, 120, 120, false);
+    $var: ptr report <- (&read_room[0]) as ptr;
+    $var: int64 m <- read_file_into(log, report);
+    $if (diagnostic as int64 != 0) {
+        $if (built != 1 && built != 2) { complain(test, "the build was to fail with ", diagnostic); }
+        $else $if (find_in(report, m, diagnostic) < 0) { complain(test, "the build did not say ", diagnostic); show(report, m); }
+        $else { passed += 1; }
+        $ret;
+    }
+    $if (built != 0) { complain(test, "does not build", ""); show(report, m); $ret; }
+    repeat_warnings(report, m);
+    $var: ptr warning <- header(n, "warning");
+    $if (warning as int64 != 0) { $if (find_in(report, m, warning) < 0) { complain(test, "the build did not warn with ", warning); $ret; } }
+    word_count <- 0;
+    word_add(program);
+    words_add(header(n, "arguments"));
+    # the budgets of the program report first; the limits of the system stand behind them
+    $var: int64 status <- run_limited(out, errors, seconds, processor + 2, true);
+    $if (status < 0) { complain(test, "wall time limit passed, seconds: ", number_text(seconds)); $ret; }
+    $var: int64 wanted <- 0;
+    $if (fault as int64 != 0) { wanted <- 101; }
+    wanted <- header_number(n, "status", wanted);
+    m <- read_file_into(errors, report);
+    take_record(report, m);
+    $if (status != wanted) { complain(test, "wrong exit status: ", number_text(status)); show(report, m); $ret; }
+    $if (fault as int64 != 0) { $if (find_in(report, m, fault) < 0) { complain(test, "the expected fault was not reported: ", fault); show(report, m); $ret; } }
+    $var: ptr said <- header(n, "stderr");
+    $if (said as int64 != 0) { $if (find_in(report, m, said) < 0) { complain(test, "the error output lacks ", said); show(report, m); $ret; } }
+    $if (fault as int64 == 0) {
+        $var: int64 over <- find_in(report, m, "mvc budget:");
+        $if (over >= 0) { complain(test, "a budget was passed", ""); show(report + over, m - over); $ret; }
+    }
+    $var: int64 leak <- find_in(report, m, "mvc leak:");
+    $if (leak >= 0 && header(n, "leaks") as int64 == 0) { complain(test, "blocks were not released", ""); show(report + leak, m - leak); $ret; }
+    $var: ptr printed <- header(n, "stdout");
+    $if (printed as int64 != 0) {
+        m <- read_file_into(out, report);
+        $if (find_in(report, m, printed) < 0) { complain(test, "the output lacks ", printed); show(report, m); $ret; }
+    }
+    passed += 1;
+}
+$fn: test_add(ptr path) -> void {
+    $if (test_count >= MOST_TESTS) { stop("too many tests"); }
+    # kept in the order of their names
+    $var: int64 at <- test_count;
+    $while (at > 0 && comes_before(path, tests[at - 1] as ptr)) { tests[at] <- tests[at - 1]; at -= 1; }
+    tests[at] <- path as uint64;
+    test_count += 1;
+}
+$fn: comes_before(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(a + i) != 0 && load_u8(a + i) == load_u8(b + i)) { i += 1; }
+    $ret load_u8(a + i) < load_u8(b + i);
+}
+$fn: collect(ptr path) -> void {
+    $if (ends_in(path, ".vtra")) { test_add(path); $ret; }
+    $var: FolderReader reader;
+    $if (folder_open(&mut reader, path) != 0) { stop(join("cannot read ", path)); }
+    $var: Arr[uint8:256] name;
+    $var: uint8 kind <- 0;
+    $loop {
+        $var: int64 r <- folder_next(&mut reader, (&name[0]) as ptr, 256, &mut kind);
+        $if (r != 1) { $break; }
+        $if (kind == FOLDER_ENTRY_FILE && ends_in((&name[0]) as ptr, ".vtra")) { test_add(join(join(path, "/"), (&name[0]) as ptr)); }
+    }
+    folder_close(&mut reader);
+}
+$fn: environment_value(ptr name) -> ptr {
+    $var: ptr at <- environment_words as ptr;
+    $var: int64 n <- text_length(name);
+    $while (load_u64(at) != 0) {
+        $var: ptr entry <- load_u64(at) as ptr;
+        $if (text_length(entry) > n && bytes_equal(entry, name, n) && load_u8(entry + n) == 61) { $ret entry + n + 1; }
+        at <- at + 8;
+    }
+    $ret 0 as ptr;
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc < 3) { stop("use: mvc_testing <mvc> <test file or folder> ..."); }
+    environment_words <- (argv + (argc + 1) * 8) as uint64;
+    compiler_word <- load_u64(argv + 8);
+    $var: int64 i <- 2;
+    $while (i < argc) { collect(load_u64(argv + i * 8) as ptr); i += 1; }
+    $if (test_count == 0) { stop("no tests found"); }
+    $var: ptr base <- environment_value("TMPDIR");
+    $if (base as int64 == 0) { base <- "."; }
+    $var: ptr scratch <- join(join(base, "/mvc_testing_"), number_text(process_identity()));
+    $if (folder_create(scratch) != 0) { stop(join("cannot create the scratch folder ", scratch)); }
+    scratch_word <- scratch as uint64;
+    path_kept <- path_used;
+    i <- 0;
+    $while (i < test_count) { run_test(tests[i] as ptr, i); i += 1; }
+    # only the files this program made, by name
+    file_remove(join(scratch, "/program"));
+    file_remove(join(scratch, "/build.log"));
+    file_remove(join(scratch, "/out"));
+    file_remove(join(scratch, "/errors"));
+    folder_remove(scratch);
+    $var: int64 idle <- 0;
+    $var: int64 k <- 0;
+    $while (k < seen_count) {
+        $if (seen_ran[k] == 0) {
+            $if (idle == 0) { print_line("not exercised (observed over these tests only; not proven dead):"); }
+            print("    ");
+            print_line(seen_names[k] as ptr);
+            idle += 1;
+        }
+        k += 1;
+    }
+    print("functions recorded: ");
+    print_integer(seen_count);
+    print(", not exercised: ");
+    print_integer(idle);
+    print(", runs without a record (ended before the return of main): ");
+    print_integer(silent_runs);
+    print_line("");
+    print("tests: passed ");
+    print_integer(passed);
+    print(", failed ");
+    print_integer(failed_tests);
+    print_line("");
+    $if (failed_tests != 0) { $ret 1; }
+    $ret 0;
+}
