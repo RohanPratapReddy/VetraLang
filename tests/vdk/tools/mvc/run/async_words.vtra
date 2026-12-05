@@ -38,6 +38,16 @@ $async $fn: raced() -> usize {
     $var: $request[uint32] slow <- later(5, 1);
     $var: $request[uint32] fast <- later(1, 2);
     $var: usize which <- $race(slow, fast);
+    # the loser has been cancelled and has ended without a result
+    $if (!$failed slow || !$present fast) { $ret 9; }
+    $ret which;
+}
+$async $fn: raced_cleanup(*uint32 cleaned) -> usize {
+    $var: $request[void] endless <- outer(cleaned);
+    $var: $handle[uint32] quick <- later(2, 7);
+    $var: usize which <- $race(endless, quick);
+    # the deferred blocks of the loser ran before $race answered
+    $if (cleaned[0] != 11) { $ret 9; }
     $ret which;
 }
 $fn: answer_it($promise[uint32] p) -> void { p <- 42; }
@@ -69,6 +79,9 @@ $fn: main() -> int64 {
     check($present one && $past one == 5 && $past two == 6, "wrong results", "join");
     $var: $handle[usize] which <- raced();
     check($await which == 1, "wrong winner", "race");
+    $var: uint32 raced_away <- 0;
+    $var: $handle[usize] second <- raced_cleanup(&raced_away);
+    check($await second == 1, "loser not cleaned up", "race");
     $var: $future[uint32] value_later;
     $var: $promise[uint32] writer <- value_later;
     check(!$present value_later, "settled before the write", "future");

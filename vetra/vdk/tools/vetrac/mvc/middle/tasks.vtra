@@ -519,7 +519,9 @@ $fn: async_join(ptr cx, ptr n) -> void {
     ir_jump(cx, at, top);
     ir_mark(cx, at, done);
 }
-# "$race(a, b)": resumes the tasks in turn until one of them is finished and answers its position, from 0; the others stay as they are
+# "$race(a, b)": resumes the tasks in turn until one of them is finished and answers its position, from 0. The others are then cancelled as
+# the end of their scope would cancel them (mvc_task_drop: asked to stop and resumed, so that their deferred blocks run; one inside $shield is
+# resumed until it has left the block). A $future has no cancellation: it is ended by its writing side and stays as it is
 $fn: async_race(ptr cx, ptr n) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
     async_place(cx, at, n);
@@ -542,7 +544,16 @@ $fn: async_race(ptr cx, ptr n) -> ptr {
     $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }
     ir_jump(cx, at, top);
     ir_mark(cx, at, won);
+    race_cancel(cx, at, rdp(n, N_A));
     $ret temporary(cx, t_usize(cx), ir_value(cx, at, IR_LOAD, local_address(cx, at, first), 0, 0, word_bytes(cx)));
+}
+# the end of a $race: every operand that can be cancelled is dropped. The winner is finished, so dropping it changes nothing
+$fn: race_cancel(ptr cx, ptr at, ptr item) -> void {
+    $while (item as int64 != 0) {
+        $var: ptr l <- task_readable(cx, at, rdp(item, N_A));
+        $if (task_kind(l) != TQ_FUTURE) { task_call_void(cx, at, "mvc_task_drop", task_address(cx, at, l)); }
+        item <- rdp(item, N_NEXT);
+    }
 }
 
 # ---- looking and writing ----------------------------------------------------------------------------------------------------------------

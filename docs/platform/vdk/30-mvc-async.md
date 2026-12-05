@@ -15,6 +15,11 @@ Owner words (2026-12-05), in order:
 
 By statement 4, native code made by `mvc` runs as written: nothing in synchronous programs changes, and `mvc` has no hidden asynchronous runtime.
 
+**Decided (owner, 2026-12-05: "for all previous questions you asked follow recommended").** `$race` cancels the losing tasks, one meaning with
+`compl`. The proposed word meanings of this page are accepted as built, the differences of channels from `compl` (Section 2.2) stay as built, `$async`
+under a file tag keeps making tasks natively (Section 2.1), and the limit of 16,777,216 resumes of a dropped `$shield` task stays. Where this page
+says "proposed", the meaning is now the accepted one.
+
 **State: written, untested.** A syntax compile was made on 2026-12-05: `mvc`, compiled by the stable compiler, rebuilt itself byte for byte, and
 the sources of its asynchronous tests and of a small probe program were compiled to assembly or objects (the probe for every target but
 `armv7em` and the two `armv8m`), and samples of the new refusals were refused by the named error. **No program was run**, so no behaviour
@@ -59,7 +64,7 @@ pass is asked to keep one meaning for both.
 | `$defer` | convention | `$defer { }`, also in synchronous functions | run when the scope is left, last first; the block does not `$ret`, or `$break`/`$continue` a loop around it |
 | `$cancel` | proposed (convention has `h.cancel()`) | `$cancel h;` | ask a `$handle` or `$request` to stop; it observes this at its next resume, runs its `$defer` blocks and ends without a value; cancelling a finished task does nothing, as `cancel` is idempotent in the conventions |
 | `$join` | proposed (convention has `join()`, `join_all`) | `$join a, b;` | resume all in turn until all are finished; takes no values and does not trap on one that ended without |
-| `$race` | proposed, required to wait for the first of several | `$var: usize k <- $race(a, b);` | resume in turn until one is finished; its position from 0; the others stay |
+| `$race` | decided (owner, 2026-12-05); required to wait for the first of several | `$var: usize k <- $race(a, b);` | resume in turn until one is finished; its position from 0; the others are cancelled and resumed so that their `$defer` blocks run, as at the end of their scope (a `$shield` block is left first, under the same limit); a `$future` has no cancellation and stays |
 | `$future[T]` | proposed (given by the owner) | `$var: $future[T] f;`, parameter | the reading side of a value that will be ready later; declares the cell |
 | `$promise[T]` | proposed (given by the owner) | `$var: $promise[T] p <- f;`, parameter | the writing side: `p <- value;` fulfils |
 | `$fail` | proposed, required: a writer must be able to give up | `$fail p <- code;` | ends the future without a value; settling twice, by either form, traps |
@@ -121,8 +126,8 @@ the unmarked `compl` or seed sources. It is never a default, is implied by no ot
 since tagged its sources, prelude and word table, so **the exception is probably no longer needed; this is unverified** (nothing was built). It stays
 until a verified build or the owner removes it. `build_mvc.sh` does not use it.
 
-**Differences from the shared page, to be settled:** natively `compl` leaves the code under an `$async` tag unchanged (warning `E1-2475`), while `mvc`
-makes tasks of it, because `mvc`'s `$async` is native.
+**Difference from the shared page, kept (decided 2026-12-05):** natively `compl` leaves the code under an `$async` tag unchanged (warning `E1-2475`),
+while `mvc` makes tasks of it, because `mvc`'s `$async` is native.
 
 ### 2.2 Typed channels and `$select`
 
@@ -154,7 +159,8 @@ taken or the channel is closed, and then answers `true`; a sender cancelled in b
 sends and receives on one such channel does not hand a value to itself: its sending arm is ready only when a receiver other than its own waits
 (channels are compared by address; written 2026-12-05, syntax compiled only).
 
-**Left different from `compl`:** `send` answers `bool`, not `Result`; there is no `recv` with `Option`; `try_recv` fills a pointer.
+**Different from `compl`, kept as built (decided 2026-12-05):** `send` answers `bool`, not `Result`; there is no `recv` with `Option`; `try_recv`
+fills a pointer; a channel is aligned as `mvc` lays out its fields.
 
 ## 2.3 Generators
 
@@ -195,13 +201,13 @@ clock needs the program's `mvc_time_now` (`time_hook`): monotonic nanoseconds. A
 
 ## 2.5 Further words
 
-**Written; syntax compiled only. The meanings of proposed words wait for the owner.** The placing rule of `$await` (`async_position`) holds for
-`$timeout`, `$deadline` and `$any` too.
+**Written; syntax compiled only. The meanings of the words below are accepted as built (owner, 2026-12-05).** The placing rule of `$await`
+(`async_position`) holds for `$timeout`, `$deadline` and `$any` too.
 
 | Form | Meaning |
 | :--- | :--- |
 | `$timeout(d) h`, `$deadline(l) h` | `bool`. `h` a `$handle` or `$request`; `d` as in a `$select` arm, `l` a `Deadline` or `Instant`. Resumes `h` until it ends or the time comes; then it is cancelled and resumed. True when it ended with a value |
-| `$any(a, b)` | position of the first that finished **with a value**; the number of operands when all ended without. `$race` takes the first that finished in any way. Neither cancels the others (`compl`'s page proposes that `$race` cancel them: open) |
+| `$any(a, b)` | position of the first that finished **with a value**; the number of operands when all ended without. `$race` takes the first that finished in any way and cancels the others; `$any` cancels none |
 | `$task_group { }`, `$task_group(n) { }` | the end of the block waits for every `$handle` and `$request` declared directly in it; `n` receives how many ended without a value. `$break`, `$ret` and cancellation cancel them as in any block |
 | `$shield { }` | `$async` only (`shield_position`): a request to stop waits until the block ends; `$ret`, and `$break`/`$continue` of a loop around it, are refused (`shield_escapes`). A scope that drops a shielded task resumes it until it leaves the block, at most 16,777,216 times (`mvc_task_shield_limit(n)` of `core/task` sets another number; 4,294,967,295 removes the limit). Past that the program stops in `mvc_task_shield_stuck`, in every build, instead of hanging on a wait that only code behind that scope would end. A longer wait under `$shield` that is meant needs a higher limit |
 | `$detach s <- f(a);` | the task lives in `s`, a module level array aligned as `uint64` and large enough (`detach_storage` states the bytes), is handed to `mvc_spawn_task` and is never ended by a scope. Traps if `s` holds an unfinished task. Reference parameters are refused (`detach_reference`); pointers are the program's care |

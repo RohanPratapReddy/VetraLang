@@ -304,9 +304,11 @@ run of the schedulers and tracked locks.
 Queued with their asynchronous execution; held, and not written here. The meanings of Sections 2 to 5 are meant to hold there; their tasks have frames
 the executor controls, so preemption at the safe points of [the shared page](31-async-and-sync-words.md), Section 7, becomes possible there.
 
-## 11. Questions for the owner
+## 11. Questions of this page: decided
 
-| Question | Taken until answered |
+Owner, 2026-12-05 ("for all previous questions you asked follow recommended"): the defaults below are accepted as built.
+
+| Question | Decided |
 | :--- | :--- |
 | default deadlock handling | detection, then report and stop |
 | bounds of Section 1 | as listed |

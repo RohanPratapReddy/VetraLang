@@ -13,6 +13,7 @@ page: a meaning marked **proposed** waits for the owner.
 | what "100% asynchronous runtime" means | "I mean, compiled code will be as it is; code execution by executor and interpreter will be asynchronous that what 100% async runtime mean !!!" |
 | synchronous marks | "now add some sync keywords as well to compiler: $sync, $on, $with, $from, $to, $at, .... so on for explicitly telling executor or interpreter to execute these functions or containers code segments synchronously !!!" |
 | `mvc` only | marked code is mandatory for `mvc`; `compl` keeps accepting unmarked code, and accepts `$sync $fn` and `$async $fn` so that shared sources compile |
+| `$race` and the `mvc` word meanings (decided 2026-12-05, "follow recommended") | `$race` cancels the losing tasks, one meaning for `mvc` and `compl`; written in `mvc` ([`30-mvc-async.md`](30-mvc-async.md)) |
 
 So: **native code runs exactly as written** (an ordinary function is not made asynchronous). **The executor and the interpreter run code
 asynchronously**, except where it is marked synchronous. Where native code writes `$async`, it behaves as described below.
