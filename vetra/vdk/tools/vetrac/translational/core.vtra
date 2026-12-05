@@ -40,7 +40,8 @@ $pub $struct: ForeignLoweringResult {
 
 # whether a front end for the language exists (as part of the lowering program)
 $pub $fn: front_end_exists(lang: uint8) -> bool {
-    $ret lang == (ForeignLanguageId::LangLlvmIr as uint8) || lang == (ForeignLanguageId::LangC as uint8) || lang == (ForeignLanguageId::LangCpp as uint8) || lang == (ForeignLanguageId::LangJava as uint8) || lang == (ForeignLanguageId::LangRust as uint8);
+    $ret lang == (ForeignLanguageId::LangLlvmIr as uint8) || lang == (ForeignLanguageId::LangC as uint8) || lang == (ForeignLanguageId::LangCpp as uint8) || lang == (ForeignLanguageId::LangJava as uint8) || lang == (ForeignLanguageId::LangRust as uint8)
+        || lang == (ForeignLanguageId::LangGo as uint8);
 }
 
 # the language argument of the lowering program, or the empty string when there is no front end
@@ -50,6 +51,7 @@ $pub $fn: lowering_program_language(lang: uint8) -> str {
     $if (lang == (ForeignLanguageId::LangCpp as uint8)) { $ret "cpp"; }
     $if (lang == (ForeignLanguageId::LangJava as uint8)) { $ret "java"; }
     $if (lang == (ForeignLanguageId::LangRust as uint8)) { $ret "rust"; }
+    $if (lang == (ForeignLanguageId::LangGo as uint8)) { $ret "go"; }
     $ret "";
 }
 
@@ -78,7 +80,7 @@ $pub $fn: translate_vbf_to_foreign(lang: uint8) -> ForeignLoweringResult {
 
 $pub $fn: translational_smoke_test() -> bool {
     $var: ForeignLoweringResult known <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 33, source_text: "x" });
-    $var: ForeignLoweringResult unknown <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 6, source_text: "package main" });
+    $var: ForeignLoweringResult unknown <- translate_foreign_to_vbf(ForeignLoweringRequest { lang: 12, source_text: "print(1)" });
     $var: ForeignLoweringResult back <- translate_vbf_to_foreign(1);
     $if (known.ok || unknown.ok || back.ok || back.cause != ERR_TRL_LOWERING_PROGRAM_REQUIRED) { $ret false; }
     $if (known.cause != ERR_TRL_LOWERING_PROGRAM_REQUIRED || unknown.cause != ERR_TRL_LANGUAGE_NOT_LOWERED) { $ret false; }

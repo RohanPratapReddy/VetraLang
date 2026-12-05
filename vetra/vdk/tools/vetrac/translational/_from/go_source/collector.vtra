@@ -1,0 +1,293 @@
+# ============================================================================
+# Go source: the collected heap. Mark and sweep, nothing moves. The heap is one reservation of pages of 8192 bytes: a page holds slots of
+# one size (a power of two from 16 to 4096 bytes), larger objects take whole pages, so that an address inside an object finds the object.
+# The runtime is written in the Go of this front end, with a few operations of its own (`gc_...`) that only it can name, and is lowered
+# into the module after the program. Roots are the words of the stack between the collector and the entry of the program: every value that
+# holds an address lies in a stack region or in the heap whenever memory is asked for, so the front end keeps no shadow frames (the design
+# set has them). A word that only looks like an address keeps an object alive; it can never free one. Objects known to hold no address are
+# not read.
+# ============================================================================
+$const: int64 GO_RUNTIME_TEXT <- 16384;
+# the data of the heap in the module: 0 the reservation, 8 pages in use, 16 page table, 24 slot states, 32 mark stack, 40 bytes given since
+# the last collection, 48 bytes that start the next one, 56 the stack at the entry, 64 the first page that may be free, 72 free lists
+$const: int64 GO_HEAP_DATA <- 256;
+$const: int64 GO_HEAP_STACK <- 56;
+
+$fn: gof_text_line(ptr text, ptr used, ptr line) -> void {
+    $var: int64 at <- rd(used, 0);
+    $var: int64 n <- str_len(line);
+    mem_copy(text + at, line, n);
+    store_u8(text + at + n, 10);
+    wr(used, 0, at + n + 1);
+}
+$fn: gof_runtime_source(ptr t, ptr u) -> void {
+    gof_text_line(t, u, "package main");
+    gof_text_line(t, u, "const page uint = 8192");
+    gof_text_line(t, u, "const pages uint = 131072");
+    gof_text_line(t, u, "const arena uint = 1073741824");
+    gof_text_line(t, u, "const table uint = 2097152");
+    gof_text_line(t, u, "const states uint = 67108864");
+    gof_text_line(t, u, "const marks uint = 536870912");
+    gof_text_line(t, u, "const least uint = 4194304");
+    gof_text_line(t, u, "func start() {");
+    gof_text_line(t, u, "    g := gc_data()");
+    gof_text_line(t, u, "    all := gc_reserve(arena + table + states + marks)");
+    gof_text_line(t, u, "    if all == 0 { gc_stop() }");
+    gof_text_line(t, u, "    gc_store(g, all)");
+    gof_text_line(t, u, "    gc_store(g+16, all+arena)");
+    gof_text_line(t, u, "    gc_store(g+24, all+arena+table)");
+    gof_text_line(t, u, "    gc_store(g+32, all+arena+table+states)");
+    gof_text_line(t, u, "    gc_store(g+48, least)");
+    gof_text_line(t, u, "}");
+    # a run of n free pages: the index of the first one plus one, 0 when the heap has none
+    gof_text_line(t, u, "func take(n uint) uint {");
+    gof_text_line(t, u, "    g := gc_data()");
+    gof_text_line(t, u, "    entries := gc_load(g+16)");
+    gof_text_line(t, u, "    high := gc_load(g+8)");
+    gof_text_line(t, u, "    run := uint(0)");
+    gof_text_line(t, u, "    for i := gc_load(g+64); i < high; i++ {");
+    gof_text_line(t, u, "        if gc_load(entries+i*16+8) == 0 {");
+    gof_text_line(t, u, "            run++");
+    gof_text_line(t, u, "            if run == n { return i + 2 - n }");
+    gof_text_line(t, u, "        } else {");
+    gof_text_line(t, u, "            run = 0");
+    gof_text_line(t, u, "        }");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    begin := high - run");
+    gof_text_line(t, u, "    if n > pages-begin { return 0 }");
+    gof_text_line(t, u, "    gc_store(g+8, begin+n)");
+    gof_text_line(t, u, "    return begin + 1");
+    gof_text_line(t, u, "}");
+    # a new page of slots on the free list; false when no page is left
+    gof_text_line(t, u, "func refill(list uint, size uint, plain uint) bool {");
+    gof_text_line(t, u, "    g := gc_data()");
+    gof_text_line(t, u, "    got := take(1)");
+    gof_text_line(t, u, "    if got == 0 { return false }");
+    gof_text_line(t, u, "    index := got - 1");
+    gof_text_line(t, u, "    gc_store(g+64, index+1)");
+    gof_text_line(t, u, "    entry := gc_load(g+16) + index*16");
+    gof_text_line(t, u, "    gc_store(entry, size)");
+    gof_text_line(t, u, "    gc_store(entry+8, 1+plain*256)");
+    gof_text_line(t, u, "    base := gc_load(g) + index*page");
+    gof_text_line(t, u, "    head := g + 72 + list*8");
+    gof_text_line(t, u, "    for at := page; at > 0; {");
+    gof_text_line(t, u, "        at -= size");
+    gof_text_line(t, u, "        gc_store(base+at, gc_load(head))");
+    gof_text_line(t, u, "        gc_store(head, base+at)");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    return true");
+    gof_text_line(t, u, "}");
+    gof_text_line(t, u, "func clear(from uint, to uint) {");
+    gof_text_line(t, u, "    for a := from; a < to; a += 8 { gc_store(a, 0) }");
+    gof_text_line(t, u, "}");
+    # new memory of this many bytes, all zero; plain is 1 when it will hold no address
+    gof_text_line(t, u, "func allocate(bytes uint, plain uint) uint {");
+    gof_text_line(t, u, "    g := gc_data()");
+    gof_text_line(t, u, "    if gc_load(g) == 0 { start() }");
+    gof_text_line(t, u, "    if gc_load(g+40) > gc_load(g+48) { collect() }");
+    gof_text_line(t, u, "    if bytes <= 4096 {");
+    gof_text_line(t, u, "        size := uint(16)");
+    gof_text_line(t, u, "        class := uint(0)");
+    gof_text_line(t, u, "        for size < bytes {");
+    gof_text_line(t, u, "            size *= 2");
+    gof_text_line(t, u, "            class++");
+    gof_text_line(t, u, "        }");
+    gof_text_line(t, u, "        list := class*2 + plain");
+    gof_text_line(t, u, "        head := g + 72 + list*8");
+    gof_text_line(t, u, "        if gc_load(head) == 0 {");
+    gof_text_line(t, u, "            if !refill(list, size, plain) {");
+    gof_text_line(t, u, "                collect()");
+    gof_text_line(t, u, "                if gc_load(head) == 0 {");
+    gof_text_line(t, u, "                    if !refill(list, size, plain) { gc_stop() }");
+    gof_text_line(t, u, "                }");
+    gof_text_line(t, u, "            }");
+    gof_text_line(t, u, "        }");
+    gof_text_line(t, u, "        p := gc_load(head)");
+    gof_text_line(t, u, "        gc_store(head, gc_load(p))");
+    gof_text_line(t, u, "        clear(p, p+size)");
+    gof_text_line(t, u, "        gc_set_byte(gc_load(g+24)+(p-gc_load(g))/16, 1)");
+    gof_text_line(t, u, "        gc_store(g+40, gc_load(g+40)+size)");
+    gof_text_line(t, u, "        return p");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    if bytes > arena { gc_stop() }");
+    gof_text_line(t, u, "    n := (bytes + page - 1) / page");
+    gof_text_line(t, u, "    old := gc_load(g+8)");
+    gof_text_line(t, u, "    got := take(n)");
+    gof_text_line(t, u, "    if got == 0 {");
+    gof_text_line(t, u, "        collect()");
+    gof_text_line(t, u, "        old = gc_load(g+8)");
+    gof_text_line(t, u, "        got = take(n)");
+    gof_text_line(t, u, "        if got == 0 { gc_stop() }");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    index := got - 1");
+    gof_text_line(t, u, "    entry := gc_load(g+16) + index*16");
+    gof_text_line(t, u, "    gc_store(entry, n*page)");
+    gof_text_line(t, u, "    gc_store(entry+8, 2+plain*256)");
+    gof_text_line(t, u, "    for k := uint(1); k < n; k++ {");
+    gof_text_line(t, u, "        gc_store(entry+k*16, index)");
+    gof_text_line(t, u, "        gc_store(entry+k*16+8, 3)");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    p := gc_load(g) + index*page");
+    # pages that were never in use are zero already
+    gof_text_line(t, u, "    if index < old {");
+    gof_text_line(t, u, "        end := index + n");
+    gof_text_line(t, u, "        if end > old { end = old }");
+    gof_text_line(t, u, "        clear(p, gc_load(g)+end*page)");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    gc_set_byte(gc_load(g+24)+index*page/16, 1)");
+    gof_text_line(t, u, "    gc_store(g+40, gc_load(g+40)+n*page)");
+    gof_text_line(t, u, "    return p");
+    gof_text_line(t, u, "}");
+    # marks the object that the word points into, if any, and puts it on the mark stack; returns the new height
+    gof_text_line(t, u, "func consider(word uint, top uint) uint {");
+    gof_text_line(t, u, "    g := gc_data()");
+    gof_text_line(t, u, "    base := gc_load(g)");
+    gof_text_line(t, u, "    if word < base { return top }");
+    gof_text_line(t, u, "    offset := word - base");
+    gof_text_line(t, u, "    if offset >= gc_load(g+8)*page { return top }");
+    gof_text_line(t, u, "    index := offset / page");
+    gof_text_line(t, u, "    entry := gc_load(g+16) + index*16");
+    gof_text_line(t, u, "    kind := gc_load(entry+8) % 256");
+    gof_text_line(t, u, "    if kind == 0 { return top }");
+    gof_text_line(t, u, "    if kind == 3 {");
+    gof_text_line(t, u, "        index = gc_load(entry)");
+    gof_text_line(t, u, "        entry = gc_load(g+16) + index*16");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    object := index * page");
+    gof_text_line(t, u, "    if kind == 1 {");
+    gof_text_line(t, u, "        size := gc_load(entry)");
+    gof_text_line(t, u, "        object += (offset - object) / size * size");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    state := gc_load(g+24) + object/16");
+    gof_text_line(t, u, "    if gc_byte(state) != 1 { return top }");
+    gof_text_line(t, u, "    gc_set_byte(state, 2)");
+    gof_text_line(t, u, "    gc_store(gc_load(g+32)+top*8, base+object)");
+    gof_text_line(t, u, "    return top + 1");
+    gof_text_line(t, u, "}");
+    gof_text_line(t, u, "func collect() {");
+    gof_text_line(t, u, "    g := gc_data()");
+    gof_text_line(t, u, "    top := uint(0)");
+    gof_text_line(t, u, "    end := gc_load(g+56)");
+    gof_text_line(t, u, "    for a := gc_here() / 8 * 8; a < end; a += 8 { top = consider(gc_load(a), top) }");
+    gof_text_line(t, u, "    for top > 0 {");
+    gof_text_line(t, u, "        top--");
+    gof_text_line(t, u, "        object := gc_load(gc_load(g+32) + top*8)");
+    gof_text_line(t, u, "        entry := gc_load(g+16) + (object-gc_load(g))/page*16");
+    gof_text_line(t, u, "        if gc_load(entry+8)/256 == 0 {");
+    gof_text_line(t, u, "            last := object + gc_load(entry)");
+    gof_text_line(t, u, "            for b := object; b < last; b += 8 { top = consider(gc_load(b), top) }");
+    gof_text_line(t, u, "        }");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    sweep()");
+    gof_text_line(t, u, "}");
+    # a page of slots: frees what is not marked, and puts the free slots on their list unless the whole page is free
+    gof_text_line(t, u, "func sweep_slots(index uint, entry uint) uint {");
+    gof_text_line(t, u, "    g := gc_data()");
+    gof_text_line(t, u, "    size := gc_load(entry)");
+    gof_text_line(t, u, "    plain := gc_load(entry+8) / 256");
+    gof_text_line(t, u, "    first := gc_load(g+24) + index*page/16");
+    gof_text_line(t, u, "    kept := uint(0)");
+    gof_text_line(t, u, "    for at := uint(0); at < page; at += size {");
+    gof_text_line(t, u, "        if gc_byte(first+at/16) == 2 {");
+    gof_text_line(t, u, "            gc_set_byte(first+at/16, 1)");
+    gof_text_line(t, u, "            kept += size");
+    gof_text_line(t, u, "        } else {");
+    gof_text_line(t, u, "            gc_set_byte(first+at/16, 0)");
+    gof_text_line(t, u, "        }");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    if kept == 0 {");
+    gof_text_line(t, u, "        gc_store(entry+8, 0)");
+    gof_text_line(t, u, "        return 0");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    list := plain");
+    gof_text_line(t, u, "    for s := uint(16); s < size; s *= 2 { list += 2 }");
+    gof_text_line(t, u, "    head := g + 72 + list*8");
+    gof_text_line(t, u, "    for at := uint(0); at < page; at += size {");
+    gof_text_line(t, u, "        if gc_byte(first+at/16) == 0 {");
+    gof_text_line(t, u, "            slot := gc_load(g) + index*page + at");
+    gof_text_line(t, u, "            gc_store(slot, gc_load(head))");
+    gof_text_line(t, u, "            gc_store(head, slot)");
+    gof_text_line(t, u, "        }");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    return kept");
+    gof_text_line(t, u, "}");
+    gof_text_line(t, u, "func sweep() {");
+    gof_text_line(t, u, "    g := gc_data()");
+    gof_text_line(t, u, "    for list := uint(0); list < 18; list++ { gc_store(g+72+list*8, 0) }");
+    gof_text_line(t, u, "    live := uint(0)");
+    gof_text_line(t, u, "    high := gc_load(g+8)");
+    gof_text_line(t, u, "    for index := uint(0); index < high; index++ {");
+    gof_text_line(t, u, "        entry := gc_load(g+16) + index*16");
+    gof_text_line(t, u, "        kind := gc_load(entry+8) % 256");
+    gof_text_line(t, u, "        if kind == 1 { live += sweep_slots(index, entry) }");
+    gof_text_line(t, u, "        if kind == 2 {");
+    gof_text_line(t, u, "            state := gc_load(g+24) + index*page/16");
+    gof_text_line(t, u, "            if gc_byte(state) == 2 {");
+    gof_text_line(t, u, "                gc_set_byte(state, 1)");
+    gof_text_line(t, u, "                live += gc_load(entry)");
+    gof_text_line(t, u, "            } else {");
+    gof_text_line(t, u, "                gc_set_byte(state, 0)");
+    gof_text_line(t, u, "                n := gc_load(entry) / page");
+    gof_text_line(t, u, "                for k := uint(0); k < n; k++ { gc_store(entry+k*16+8, 0) }");
+    gof_text_line(t, u, "            }");
+    gof_text_line(t, u, "        }");
+    gof_text_line(t, u, "    }");
+    gof_text_line(t, u, "    if live < least { live = least }");
+    gof_text_line(t, u, "    gc_store(g+48, live)");
+    gof_text_line(t, u, "    gc_store(g+40, 0)");
+    gof_text_line(t, u, "    gc_store(g+64, 0)");
+    gof_text_line(t, u, "}");
+}
+
+# ---- the operations that only the runtime can name -------------------------------------------------------------
+$fn: gof_runtime_name(ptr f, ptr p, int64 n) -> bool { $ret rd(f, GF_RUNTIME) != 0 && n > 3 && mem_eq(p, "gc_", 3); }
+$fn: gof_runtime_argument(ptr f) -> int64 {
+    $var: int64 off <- gof_offset(f);
+    $ret gof_temp(f, gof_as(f, gof_expression(f), GT_UINT, off));
+}
+$fn: gof_address_of(ptr f, int64 word) -> int64 { $ret em_cast(f, T_PTR, T_U64, word); }
+# the cursor is behind the name, at `(`
+$fn: gof_runtime_operation(ptr f, ptr p, int64 n) -> ptr {
+    gof_expect(f, "(");
+    $var: ptr r <- gof_computed(f, GT_NONE, 0);
+    $if (name_is(p, n, "gc_load")) {
+        $var: int64 a <- gof_address_of(f, gof_runtime_argument(f));
+        r <- gof_computed(f, GT_UINT, em_def(f, VO_LOAD, T_U64, a, 0, 0));
+    } $else $if (name_is(p, n, "gc_byte")) {
+        $var: int64 a <- gof_address_of(f, gof_runtime_argument(f));
+        r <- gof_computed(f, GT_UINT, em_cast(f, T_U64, T_U8, em_def(f, VO_LOAD, T_U8, a, 0, 0)));
+    } $else $if (name_is(p, n, "gc_store") || name_is(p, n, "gc_set_byte")) {
+        $var: int64 word <- gof_runtime_argument(f);
+        gof_expect(f, ",");
+        $var: int64 v <- gof_runtime_argument(f);
+        $var: int64 a <- gof_address_of(f, word);
+        $if (name_is(p, n, "gc_store")) { em_emit(f, VO_STORE, T_U64, a, v, 0); }
+        $else { em_emit(f, VO_STORE, T_U8, a, em_cast(f, T_U8, T_U64, v), 0); }
+    } $else $if (name_is(p, n, "gc_data")) {
+        r <- gof_computed(f, GT_UINT, em_cast(f, T_U64, T_PTR, gof_global(f, 0)));
+    } $else $if (name_is(p, n, "gc_here")) {
+        $var: int64 here <- gof_region_address(f, GT_STRING, gof_region(f, GT_STRING));
+        r <- gof_computed(f, GT_UINT, em_cast(f, T_U64, T_PTR, here));
+    } $else $if (name_is(p, n, "gc_reserve")) {
+        $var: int64 size <- gof_runtime_argument(f);
+        # mmap: private, anonymous, no reservation of swap space; 0 when the system refuses
+        $var: int64 hint <- em_const(f, T_I64, 0);
+        $var: int64 wide <- em_cast(f, T_I64, T_U64, size);
+        $var: int64 access <- em_const(f, T_I64, 3);
+        $var: int64 flags <- em_const(f, T_I64, 0x4022);
+        $var: int64 file <- em_const(f, T_I64, 0 - 1);
+        $var: int64 offset <- em_const(f, T_I64, 0);
+        em_emit(f, VO_ARG, T_I64, hint, 0, 0); em_emit(f, VO_ARG, T_I64, wide, 0, 1); em_emit(f, VO_ARG, T_I64, access, 0, 2);
+        em_emit(f, VO_ARG, T_I64, flags, 0, 3); em_emit(f, VO_ARG, T_I64, file, 0, 4); em_emit(f, VO_ARG, T_I64, offset, 0, 5);
+        $var: int64 got <- em_cast(f, T_U64, T_I64, em_def(f, VO_SYSCALL, T_I64, 0, 6, 9));
+        $var: int64 errors <- em_const(f, T_U64, 0 - 4095);
+        $var: int64 none <- em_const(f, T_U64, 0);
+        r <- gof_computed(f, GT_UINT, em_choose(f, T_U64, em_cmp(f, VO_LT, T_U64, got, errors), got, none));
+    } $else $if (name_is(p, n, "gc_stop")) {
+        gof_panic(f, "fatal error: runtime: out of memory\n");
+    } $else {
+        gof_refuse(f, "an operation that the runtime does not have, near");
+    }
+    gof_expect(f, ")");
+    $ret r;
+}

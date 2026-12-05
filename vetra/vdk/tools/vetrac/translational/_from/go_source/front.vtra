@@ -222,6 +222,68 @@ $fn: gof_body(ptr f, ptr r) -> void {
     wr(f, GF_BODY, 0);
     trl_body_end(tl, fi, mark);
 }
+# declares the function of a record in the module under this name
+$fn: gof_declare_function(ptr f, ptr r, ptr name, int64 n, ptr vis) -> void {
+    $var: ptr tl <- gof_tl(f);
+    $var: int64 hidden <- 0;
+    $var: int64 machine <- gof_mach(rd(r, 40));
+    $if (rd(r, 40) >= GT_ARRAYS) { hidden <- 1; machine <- T_VOID; }
+    $var: int64 fi <- trl_declare(tl, name, n, rd(r, 56), machine, rd(r, 24) + hidden);
+    wr(r, 16, fi);
+    store_u8(vis + fi, 0);
+    $if (hidden == 1) { trl_param(tl, fi, 0, T_PTR); }
+    $var: int64 k <- 0;
+    $while (k < rd(r, 24)) { trl_param(tl, fi, k + hidden, gof_mach(rd((rd(r, 32) + k * 32) as ptr, 24))); k <- k + 1; }
+}
+$fn: gof_uses_heap(ptr f) -> bool {
+    $var: ptr list <- rd(f, GF_MADE) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(f, GF_NMADE)) {
+        $if (rd(list, i * 16) == GM_ALLOCATE) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# reads the runtime of the heap in place of the program, declares its functions, writes the made functions and then those of the runtime;
+# the program's text is put back, since the container records it
+$fn: gof_lower_with_runtime(ptr f, ptr vis) -> void {
+    $var: ptr tl <- gof_tl(f);
+    $var: ptr cx <- gof_cx(f);
+    $var: ptr text <- perm_alloc(cx, GO_RUNTIME_TEXT);
+    $var: ptr used <- perm_alloc(cx, 8);
+    wr(used, 0, 0);
+    gof_runtime_source(text, used);
+    $var: int64 source <- rd(tl, TL_SRC);
+    $var: int64 length <- rd(tl, TL_LEN);
+    wr(tl, TL_SRC, text as int64);
+    wr(tl, TL_LEN, rd(used, 0));
+    wr(f, GF_RUNTIME, 1);
+    wr(f, GF_FNS, perm_alloc(cx, GO_MAX_FUNCTIONS * GN_REC) as int64);
+    wr(f, GF_NFNS, 0);
+    wr(f, GF_CONSTS, perm_alloc(cx, GO_MAX_CONSTANTS * 32) as int64);
+    wr(f, GF_NCONSTS, 0);
+    gof_lex(f);
+    gof_items(f);
+    $var: int64 i <- 0;
+    $while (i < rd(f, GF_NFNS)) {
+        $var: ptr r <- gof_function_record(f, i);
+        $var: int64 n <- rd(r, 8);
+        $var: ptr name <- perm_alloc(cx, n + 16);
+        mem_copy(name, "go.heap.", 8);
+        mem_copy(name + 8, rd(r, 0) as ptr, n);
+        gof_declare_function(f, r, name, n + 8, vis);
+        $if (name_is(rd(r, 0) as ptr, n, "allocate")) { wr(f, GF_ENTRY_ALLOCATE, rd(r, 16)); }
+        i <- i + 1;
+    }
+    wr(f, GF_BODY, 1);
+    gof_made_bodies(f);
+    wr(f, GF_BODY, 0);
+    i <- 0;
+    $while (i < rd(f, GF_NFNS)) { gof_body(f, gof_function_record(f, i)); i <- i + 1; }
+    wr(f, GF_RUNTIME, 0);
+    wr(tl, TL_SRC, source);
+    wr(tl, TL_LEN, length);
+}
 # lowers the file; vis_out receives the address of one byte per function. Returns the entry function.
 $fn: go_lower(ptr tl, ptr vis_out) -> int64 {
     $var: ptr cx <- rd(tl, TL_CX) as ptr;
@@ -246,30 +308,32 @@ $fn: go_lower(ptr tl, ptr vis_out) -> int64 {
         $var: int64 n <- rd(r, 8);
         $var: bool is_main <- name_is(name, n, "main");
         $if (is_main) { name <- "main.lowered_body"; n <- 17; start <- i; }
-        $var: int64 hidden <- 0;
-        $var: int64 machine <- gof_mach(rd(r, 40));
-        $if (rd(r, 40) >= GT_ARRAYS) { hidden <- 1; machine <- T_VOID; }
-        $var: int64 fi <- trl_declare(tl, name, n, rd(r, 56), machine, rd(r, 24) + hidden);
-        wr(r, 16, fi);
-        store_u8(vis + fi, 0);
-        $if (hidden == 1) { trl_param(tl, fi, 0, T_PTR); }
-        $var: int64 k <- 0;
-        $while (k < rd(r, 24)) { trl_param(tl, fi, k + hidden, gof_mach(rd((rd(r, 32) + k * 32) as ptr, 24))); k <- k + 1; }
+        gof_declare_function(f, r, name, n, vis);
         i <- i + 1;
     }
     $if (start < 0) { trl_fail(tl, 0 - 1, TE_INVALID, "package main has no function main"); }
     i <- 0;
     $while (i < rd(f, GF_NFNS)) { gof_body(f, gof_function_record(f, i)); i <- i + 1; }
-    # the functions that the bodies asked for, in the order of their declaration
-    wr(f, GF_BODY, 1);
-    gof_made_bodies(f);
-    wr(f, GF_BODY, 0);
+    $var: int64 first <- rd(gof_function_record(f, start), 16);
     $if (rd(f, GF_OS_IMPORT) != 0 && rd(f, GF_OS_USED) == 0) { trl_fail(tl, rd(f, GF_OS_IMPORT), TE_INVALID, "an import that is not used"); }
+    # the functions that the bodies asked for, in the order of their declaration
+    $if (gof_uses_heap(f)) {
+        gof_lower_with_runtime(f, vis);
+    } $else {
+        wr(f, GF_BODY, 1);
+        gof_made_bodies(f);
+        wr(f, GF_BODY, 0);
+    }
     $var: int64 entry <- trl_declare(tl, "main", 4, 0, T_I64, 2);
     trl_param(tl, entry, 0, T_I64);
     trl_param(tl, entry, 1, T_PTR);
     $var: int64 mark <- trl_body_begin(tl, entry);
-    em_def(f, VO_CALL, T_VOID, 0, 0, rd(gof_function_record(f, start), 16));
+    $if (gof_uses_heap(f)) {
+        # the collector reads the stack up to here
+        $var: int64 here <- gof_region_address(f, GT_STRING, gof_region(f, GT_STRING));
+        em_emit(f, VO_STORE, T_PTR, gof_global(f, GO_HEAP_STACK), here, 0);
+    }
+    em_def(f, VO_CALL, T_VOID, 0, 0, first);
     em_emit(f, VO_RET, T_I64, em_const(f, T_I64, 0), 0, 0);
     trl_body_end(tl, entry, mark);
     store_u8(vis + entry, 1);

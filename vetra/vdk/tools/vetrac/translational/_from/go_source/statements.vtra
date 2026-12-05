@@ -320,6 +320,13 @@ $fn: gof_simple(ptr f) -> bool {
         $else { gof_compound(f, op); }
         $ret false;
     }
+    $if (gof_kind(f) == GK_NAME && gof_runtime_name(f, gof_text(f), gof_length(f))) {
+        $var: ptr p <- gof_text(f);
+        $var: int64 n <- gof_length(f);
+        gof_advance(f);
+        gof_runtime_operation(f, p, n);
+        $ret false;
+    }
     $if (gof_word(f, "panic") && gof_is_at(f, 1, "(")) { gof_panic_call(f); $ret true; }
     $if (gof_word(f, "copy") && gof_is_at(f, 1, "(")) {
         $var: int64 off <- gof_offset(f);
