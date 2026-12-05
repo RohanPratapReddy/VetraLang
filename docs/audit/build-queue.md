@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| mvc | `mvc`: pointer width, RV32, Cortex-M, AVR, Xtensa, platforms (`nano-debug`, struct and function forms done, AArch64 and RV64 runtime checked as bytes, 37cc6aa9a) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
+| mvc | `mvc`: operating system platforms, 32 bit toolkit and library forms, 32 bit budgets, testing framework and `nano-debug` (RV32 and Cortex-M checked as bytes, c3f33b118); AVR and Xtensa wait for manuals | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
 
 ## Queued, in order
 Items with new owner decisions come first.
