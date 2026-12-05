@@ -241,10 +241,12 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     wrp(cx, X_TOKEN_LISTS, list_new(cx));
     wrp(cx, X_IMPORTS, list_new(cx));
     wrp(cx, X_LOCAL_SEEN, list_new(cx));
+    wrp(cx, X_CHANGES, list_new(cx));
     $var: ptr input <- rdp(cf, CF_INPUT);
     $if (read_file(cx, input) as int64 == 0) { command_error("cannot read", input); }
     load_module(cx, 0 as ptr, input);
     load_development(cx);
+    apply_changes(cx);
     check_exercised(cx);
     lower_program(cx);
     $if (rd(cx, X_REFERENCES) != 0) { borrow_check(cx); }

@@ -150,8 +150,27 @@ Volatile access stays refused in the user profile, so register code runs hosted 
 
 ## 6. Struct and function forms
 
-`$struct` and `$fn` create; `@struct: "Name".add|chg|rm` and `@fn:` modify (`docs/conventions/struct,classes-and-functions.md` Sections 2 and 3),
-applied at compile time before types are laid out.
+`$struct` and `$fn` create; `@struct: "Name"` and `@fn:` modify (`docs/conventions/struct,classes-and-functions.md` Sections 2 and 3). A change
+stands between the declarations of a module; changes are applied in the order modules are read, after all are read and before types are laid out, and
+hold for the whole program, also for what stands before them. Member types and parameter lists use the usual `mvc` syntax (`i32 x;`, `Arr[u8:100] x;`).
+
+| Form | `mvc` |
+| :--- | :--- |
+| `$struct: $name <- "S" {...}`, `$fn: $name <- "f"(...)` | build, as `$struct: S {...}` and `$fn: f(...)` do |
+| `@struct: "S".add{ type member; }` | new members at the end |
+| `@struct: "S".chg{ m.$dtype:set(type); m.$qty <- n; }` | a member's type; the count of an array member |
+| `@struct: "S".rm{ m; }` | members removed |
+| `@struct: "S" { $vars: (type:member, ...); }` | all members replaced |
+| `@fn: $name <- "f" { @args: (...) @body: {...} }` | new body, and parameters if `@args` is written; the result type stays |
+| `$fslf` | the value of the function as it was, called with the new parameters that carry the names of its own (all of them have to remain) |
+| `$overload <- "x.y.z"`, `$override:$name <- "x.y.z"` | the base stays; the version `"S.x.y.z"` or `"f.x.y.z"` takes the change, made from the base the first time |
+| `"S.x.y.z"` as a type; `"f.x.y.z"(...)`, `$fn: "f.x.y.z"(...)` | use of a version |
+
+`$fslf` is written once, in the first statement of the new body, so the old function runs once. A version of a struct that points to its own kind keeps
+pointing to the base. Refused by name, never ignored: namespaces, classes, resource structs, generic forms, changes inside a function body, changes of
+a `$extern` function or of the compiler's library (a version of a library item is allowed, of the development runtime not), other member aspects,
+parts or other arguments of `$fslf` (`bad_change`, `unsupported_construct`, `bad_name`, `bad_version`). Removing all members is refused. Instantiation
+forms of Section 2.3 of the conventions are not part of this work.
 
 ## State
 
@@ -169,4 +188,4 @@ files, 10 not run; the bootstrap from the assembly seed and from the published `
 | testing framework | built (`mvc/run/testing_framework.vtra`) |
 | dead code detection | built as the table of Section 4 states |
 | `nano-debug`: findings (any profile) and the report of a hosted x86-64 run | built as Section 5 states (`mvc/run/nano_debug.vtra`) |
-| struct and function forms | planned |
+| struct and function forms | built as Section 6 states (`mvc/run/struct_function_forms.vtra`, `mvc/refuse/cases.txt` names `change_*`, `fself_*`) |

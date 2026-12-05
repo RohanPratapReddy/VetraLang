@@ -114,7 +114,14 @@ $const: int64 PS_NEST <- 40;
 $const: int64 PS_REGIONS <- 48;
 # a region: family, selector text, length, drops before it, brace depth, token
 $const: int64 RG_BYTES <- 48;
-$const: int64 PS_BYTES <- 880;
+$const: int64 PS_BYTES <- 888;
+# while the new body of an "@fn" change is read: the list that takes the nodes of "$fslf"
+$const: int64 PS_CHANGE <- 880;
+# the "@struct" and "@fn" changes read, applied once every module is read; the functions kept for "$fslf", for their names
+$const: int64 X_CHANGES <- 792;
+$const: int64 X_ORIGINALS <- 800;
+# a declaration a change made or rewrote: its text is not where its name is, so nothing is said about it being unused
+$const: int64 FL_GENERATED <- 8;
 # the names of "::{ ... }" in the $import being read, a chain
 $const: int64 PS_SELECTED <- 872;
 
@@ -309,6 +316,11 @@ $fn: parse_type(ptr cx, ptr ps) -> ptr {
         wr(n, N_A, tok_val(ps));
         advance(ps);
         $if (at_punct(ps, 91) || at_punct(ps, 60)) { fail(cx, tok(ps), "unsupported_construct", "generic types are not part of mvc (arrays are Arr[type:count])"); }
+    } $else $if (tok_kind(ps) == T_STR) {
+        # a version of a struct is named in quotes: "Name.x.y.z"
+        n <- node(cx, ps, NT_NAME, at);
+        wr(n, N_A, sym_intern(cx, tok_val(ps) as ptr, rd(at, TK_FLAGS)));
+        advance(ps);
     } $else $if (at_punct(ps, 38) || at_punct(ps, OP_ANDAND)) {
         fail(cx, at, "borrow_stored", "a reference stands only as the type of a parameter, a local variable or a result, and there are no references to references");
     } $else $if (tok_kind(ps) == T_WORD) {
@@ -489,6 +501,14 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
         $ret n;
     }
     $if (k == T_STR) {
+        # a text before "(" names a function, as a version "name.x.y.z" has to be written
+        $var: ptr after <- at + TK_BYTES;
+        $if (rd(after, TK_KIND) == T_PUNCT && rd(after, TK_VAL) == 40) {
+            $var: ptr n <- node(cx, ps, NE_NAME, at);
+            wr(n, N_A, sym_intern(cx, tok_val(ps) as ptr, rd(at, TK_FLAGS)));
+            advance(ps);
+            $ret n;
+        }
         $var: ptr n <- node(cx, ps, NE_STR, at);
         wr(n, N_A, tok_val(ps));
         wr(n, N_B, rd(at, TK_FLAGS));
@@ -530,6 +550,26 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
             expect(cx, ps, 40, "(");
             wrp(n, N_B, parse_type(cx, ps));
             expect(cx, ps, 41, ")");
+            $ret n;
+        }
+        # $fn: "name"(...) is the call written out
+        $var: ptr colon <- at + TK_BYTES;
+        $if (at_word(cx, ps, "$fn") && rd(colon, TK_KIND) == T_PUNCT && rd(colon, TK_VAL) == 58 && rd(colon + TK_BYTES, TK_KIND) == T_STR) {
+            advance(ps);
+            advance(ps);
+            $var: ptr n <- node(cx, ps, NE_NAME, at);
+            wr(n, N_A, sym_intern(cx, tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS)));
+            advance(ps);
+            $if (!at_punct(ps, 40)) { fail(cx, tok(ps), "expected_token", "( of the call"); }
+            $ret n;
+        }
+        $if (at_word(cx, ps, "$fslf")) {
+            $if (rd(ps, PS_CHANGE) == 0) { fail(cx, at, "bad_change", "$fslf stands only in the new body of an @fn change"); }
+            $var: ptr n <- node(cx, ps, NE_NAME, at);
+            wr(n, N_A, tok_val(ps));
+            advance(ps);
+            $if (at_punct(ps, 91) || at_punct(ps, 40)) { fail(cx, tok(ps), "unsupported_construct", "$fslf is the value of the function as it was; mvc has no parts of it and no other arguments"); }
+            list_push(cx, rdp(ps, PS_CHANGE), n as int64);
             $ret n;
         }
         $var: ptr w <- sym_text(cx, tok_val(ps));
@@ -758,6 +798,7 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
 $fn: parse_statement(ptr cx, ptr ps) -> ptr {
     $var: ptr at <- tok(ps);
     $if (at_punct(ps, 123)) { $ret parse_block(cx, ps); }
+    $if (at_change(cx, ps)) { fail(cx, at, "unsupported_construct", "@struct and @fn changes stand between the declarations of a module"); }
     $if (tok_kind(ps) == T_WORD) {
         $if (accept_word(cx, ps, "$var")) { $var: ptr n <- parse_binding(cx, ps, ND_VAR, at); end_statement(cx, ps); $ret n; }
         $if (accept_word(cx, ps, "$const")) { $var: ptr n <- parse_binding(cx, ps, ND_CONST, at); end_statement(cx, ps); $ret n; }
@@ -874,6 +915,7 @@ $fn: parse_function(ptr cx, ptr ps, ptr attrs, int64 flags, ptr at) -> void {
     $var: ptr n <- node(cx, ps, ND_FN, at);
     wr(n, N_FLAGS, flags);
     wrp(n, N_ATTR, attrs);
+    $if (accept_name_word(cx, ps) && tok_kind(ps) != T_STR) { fail(cx, tok(ps), "expected_name", "the name after $name <- is written in quotes"); }
     $if (tok_kind(ps) == T_STR) {
         wr(n, N_A, sym_intern(cx, tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS)));
         wrp(n, N_TOK, advance(ps));
@@ -882,6 +924,18 @@ $fn: parse_function(ptr cx, ptr ps, ptr attrs, int64 flags, ptr at) -> void {
         wr(n, N_A, expect_name(cx, ps));
     }
     $if (at_punct(ps, 91) || at_punct(ps, 60)) { fail(cx, tok(ps), "unsupported_construct", "generic functions are not part of mvc"); }
+    wr(n, N_B, parse_parameters(cx, ps) as int64);
+    $if (accept(ps, OP_ARROW)) { wrp(n, N_C, parse_reference_type(cx, ps)); }
+    $if (at_punct(ps, 123)) {
+        wrp(n, N_D, parse_block(cx, ps));
+    } $else {
+        $if ((flags & FL_EXTERN) == 0) { fail(cx, tok(ps), "expected_token", "{ of the function body"); }
+        end_statement(cx, ps);
+    }
+    add_declaration(cx, n);
+}
+# "( type name, ... )": the parameters as a chain
+$fn: parse_parameters(ptr cx, ptr ps) -> ptr {
     expect(cx, ps, 40, "( of the parameter list");
     $var: ptr cell <- alloc(cx, 16);
     $while (!at_punct(ps, 41)) {
@@ -901,41 +955,40 @@ $fn: parse_function(ptr cx, ptr ps, ptr attrs, int64 flags, ptr at) -> void {
         $if (!accept(ps, 44)) { $break; }
     }
     expect(cx, ps, 41, ") of the parameter list");
-    wr(n, N_B, rd(cell, 0));
-    $if (accept(ps, OP_ARROW)) { wrp(n, N_C, parse_reference_type(cx, ps)); }
-    $if (at_punct(ps, 123)) {
-        wrp(n, N_D, parse_block(cx, ps));
-    } $else {
-        $if ((flags & FL_EXTERN) == 0) { fail(cx, tok(ps), "expected_token", "{ of the function body"); }
-        end_statement(cx, ps);
+    $ret rdp(cell, 0);
+}
+# "attributes type name;" of a struct or union
+$fn: parse_member(ptr cx, ptr ps) -> ptr {
+    $var: ptr fa <- parse_attributes(cx, ps);
+    $if (tok_kind(ps) == T_WORD && !at_word(cx, ps, "$fn")) { refuse_word(cx, ps); }
+    $var: ptr f <- node(cx, ps, ND_PARAM, tok(ps));
+    wrp(f, N_ATTR, fa);
+    wrp(f, N_B, parse_type(cx, ps));
+    # written before a field, @abi belongs to its function pointer type (a table of firmware services)
+    $if (fa as int64 != 0 && (rd(fa, AT_BITS) & ATTR_WIN64) != 0) {
+        $if (rd(rdp(f, N_B), N_KIND) != NT_FN) { fail(cx, rdp(fa, AT_TOKEN), "bad_attribute", "@abi stands before a function pointer"); }
+        wr(rdp(f, N_B), N_A, 1);
     }
-    add_declaration(cx, n);
+    wrp(f, N_TOK, tok(ps));
+    wr(f, N_A, expect_name(cx, ps));
+    expect(cx, ps, 59, "; after the field");
+    $ret f;
 }
 $fn: parse_aggregate(ptr cx, ptr ps, int64 kind, ptr attrs, ptr at) -> void {
     expect(cx, ps, 58, ": after $struct or $union");
     $var: ptr n <- node(cx, ps, kind, at);
     wrp(n, N_ATTR, attrs);
-    wrp(n, N_TOK, tok(ps));
-    wr(n, N_A, expect_name(cx, ps));
+    $if (accept_name_word(cx, ps) || tok_kind(ps) == T_STR) {
+        wrp(n, N_TOK, tok(ps));
+        wr(n, N_A, quoted_name(cx, ps));
+    } $else {
+        wrp(n, N_TOK, tok(ps));
+        wr(n, N_A, expect_name(cx, ps));
+    }
     $if (at_punct(ps, 40) || at_punct(ps, 91)) { fail(cx, tok(ps), "unsupported_construct", "generic structures are not part of mvc"); }
     expect(cx, ps, 123, "{");
     $var: ptr cell <- alloc(cx, 16);
-    $while (!at_punct(ps, 125)) {
-        $var: ptr fa <- parse_attributes(cx, ps);
-        $if (tok_kind(ps) == T_WORD && !at_word(cx, ps, "$fn")) { refuse_word(cx, ps); }
-        $var: ptr f <- node(cx, ps, ND_PARAM, tok(ps));
-        wrp(f, N_ATTR, fa);
-        wrp(f, N_B, parse_type(cx, ps));
-        # written before a field, @abi belongs to its function pointer type (a table of firmware services)
-        $if (fa as int64 != 0 && (rd(fa, AT_BITS) & ATTR_WIN64) != 0) {
-            $if (rd(rdp(f, N_B), N_KIND) != NT_FN) { fail(cx, rdp(fa, AT_TOKEN), "bad_attribute", "@abi stands before a function pointer"); }
-            wr(rdp(f, N_B), N_A, 1);
-        }
-        wrp(f, N_TOK, tok(ps));
-        wr(f, N_A, expect_name(cx, ps));
-        expect(cx, ps, 59, "; after the field");
-        chain(cell, f);
-    }
+    $while (!at_punct(ps, 125)) { chain(cell, parse_member(cx, ps)); }
     advance(ps);
     accept(ps, 59);
     wr(n, N_B, rd(cell, 0));
@@ -990,6 +1043,7 @@ $fn: accept_public(ptr cx, ptr ps) -> void {
     $if (at_punct(ps, 40)) { fail(cx, at, "unsupported_construct", "$pub is written without (pkg) or (super)"); }
 }
 $fn: parse_declaration(ptr cx, ptr ps) -> void {
+    $if (at_change(cx, ps)) { parse_change(cx, ps); $ret; }
     $var: ptr attrs <- parse_attributes(cx, ps);
     accept_public(cx, ps);
     $var: ptr at <- tok(ps);

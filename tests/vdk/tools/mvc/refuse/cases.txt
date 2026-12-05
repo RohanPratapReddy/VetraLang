@@ -2343,3 +2343,90 @@ $fn: go() -> void { }
 $fn: go() -> void { }
 === budget_endless | budget_range | --budget-stack=99999999999999999999
 $fn: go() -> void { }
+=== change_missing_struct | unknown_name |
+@struct: "Nothing".add{ i32 a; }
+$fn: go() -> void { }
+=== change_wrong_kind | unknown_name |
+$fn: go() -> void { }
+@struct: "go".add{ i32 a; }
+=== change_member_twice | duplicate_definition |
+$struct: S { i32 a; }
+@struct: "S".add{ i64 a; }
+$fn: go() -> void { }
+=== change_member_missing | unknown_name |
+$struct: S { i32 a; i32 b; }
+@struct: "S".rm{ c; }
+$fn: go() -> void { }
+=== change_all_removed | bad_change |
+$struct: S { i32 a; }
+@struct: "S".rm{ a; }
+$fn: go() -> void { }
+=== change_count_scalar | bad_change |
+$struct: S { i32 a; }
+@struct: "S".chg{ a.$qty <- 4; }
+$fn: go() -> void { }
+=== change_removed_member_used | unknown_field |
+$struct: S { i32 a; i32 b; }
+$fn: go(*S s) -> i32 { $ret s.b; }
+@struct: "S".rm{ b; }
+=== change_member_alias | unsupported_type |
+$struct: S { i32 a; }
+@struct: "S".add{ int b; }
+$fn: go() -> void { }
+=== change_member_other_aspect | unsupported_construct |
+$struct: S { i32 a; }
+@struct: "S".chg{ a.$name:set(b); }
+$fn: go() -> void { }
+=== change_verb | unsupported_construct |
+$struct: S { i32 a; }
+@struct: "S".move{ a; }
+$fn: go() -> void { }
+=== change_namespace | unsupported_construct |
+@namespace: "N"
+$fn: go() -> void { }
+=== change_class | unsupported_construct |
+@cls: "C" { }
+$fn: go() -> void { }
+=== change_resource_struct | unsupported_construct |
+$struct: $name <- "R" { $type: $env:$resource; }
+$fn: go() -> void { }
+=== change_name_text | bad_name |
+$struct: $name <- "two words" { i32 a; }
+$fn: go() -> void { }
+=== change_version_text | bad_version |
+$struct: S { i32 a; }
+$overload <- "next"
+@struct: "S".add{ i32 b; }
+=== change_version_alone | expected_token |
+$overload <- "1.0"
+$fn: go() -> void { }
+=== change_inside_body | unsupported_construct |
+$struct: S { i32 a; }
+$fn: go() -> void { @struct: "S".add{ i32 b; } }
+=== fself_outside | bad_change |
+$fn: go() -> i32 { $ret $fslf; }
+=== fself_later | bad_change |
+$fn: go() -> i32 { $ret 1; }
+@fn: "go" { @body: { $var: i32 a <- 2; $ret a + $fslf; } }
+=== fself_in_branch | bad_change |
+$fn: go(bool b) -> i32 { $ret 1; }
+@fn: "go" { @body: { $if (b) { $ret $fslf; } $ret 0; } }
+=== fself_twice | bad_change |
+$fn: go() -> i32 { $ret 1; }
+@fn: "go" { @body: { $ret $fslf + $fslf; } }
+=== fself_parameter_gone | bad_change |
+$fn: go(i32 a) -> i32 { $ret a; }
+@fn: "go" { @args: (i32 b) @body: { $ret $fslf; } }
+=== fself_part | unsupported_construct |
+$fn: go() -> i32 { $ret 1; }
+@fn: "go" { @body: { $ret $fslf[0]; } }
+=== change_extern_function | bad_change |
+$extern: "C" { $fn: abs(i32 a) -> i32; }
+@fn: "abs" { @body: { $ret 0; } }
+=== change_library_function | bad_change |
+$import: user;
+@fn: "print_line" { @body: { } }
+$fn: main() -> i32 { $ret 0; }
+=== change_function_verb | unsupported_construct |
+$fn: go() -> void { }
+@fn: "go".add{ i32 a; }

@@ -1,0 +1,103 @@
+$lang: 6;
+# status: 0
+# flags: --float=scalar
+# "$struct" and "$fn" build; "@struct" and "@fn" modify: members added, changed, removed and replaced, versions of their own, new bodies,
+# and "$fslf" for the value of the function as it was. A change is for the whole program, also for what stands before it.
+
+$struct: $name <- "Record" {
+    i8 x1;
+    f64 x2;
+    Arr[u8:4] x3;
+    i64 x5;
+}
+$struct: "Plain" { i32 a; i32 b; }
+
+$fn: before() -> usize { $ret $sizeof(Record); }
+
+@struct:"Record".add{
+    Arr[u8:100] x4;
+    i16 x7;
+}
+@struct:"Record".chg{
+    x1.$dtype:set(i32);
+    x3.$qty <- 1000;
+}
+@struct: "Record".rm{
+    x5;
+}
+
+$struct: Pair { i64 first; i64 second; }
+@struct: "Pair" {
+    $vars: (i32:first, i32:second, i32:third);
+}
+$overload <- "0.0.1"
+@struct: "Pair" {
+    $vars: (i8:first, i8:second);
+}
+$override:$name <- "0.0.2"
+@struct: $name <- "Pair".add{
+    i64 more;
+}
+# the same version again changes the version, not the base
+$overload <- "0.0.2"
+@struct: "Pair".rm{ first; }
+
+$fn: $name <- "twice"(i64 x) -> i64 { $ret x * 2; }
+$fn: earlier() -> i64 { $ret twice(5); }
+# a new body, the parameters stay; "$fslf" is the value of the function as it was
+@fn: $name <- "twice" {
+    @body: {
+        $var: i64 was <- $fslf;
+        $ret was + 1;
+    }
+}
+# changed again: "$fslf" is the value of the function as the first change left it
+@fn: "twice" {
+    @body: { $ret $fslf * 10; }
+}
+
+$fn: add(i64 a, i64 b) -> i64 { $ret a + b; }
+$overload <- "0.0.1"
+@fn: $name <- "add" {
+    @args: (i64 b, i64 a, i64 c)
+    @body: { $ret $fslf + c * 100; }
+}
+$override:$name <- "2.1"
+@fn: "add" {
+    @args: (i64 only)
+    @body: { $ret add(only, only); }
+}
+
+$var: i64 turns;
+$fn: counted(i64 by) -> void { turns += by; }
+@fn: "counted" {
+    @body: { $fslf; turns += 1000; }
+}
+
+$fn: main() -> i32 {
+    # i32, f64, 1000 bytes, 100 bytes, i16
+    $if ($sizeof(Record) != 1120) { $ret 1; }
+    $if (before() != 1120) { $ret 2; }
+    $if (offset_of(Record, x2) != 8) { $ret 3; }
+    $if (offset_of(Record, x3) != 16) { $ret 4; }
+    $if (offset_of(Record, x4) != 1016) { $ret 5; }
+    $if (offset_of(Record, x7) != 1116) { $ret 6; }
+    $if ($sizeof(Plain) != 8) { $ret 7; }
+    $if ($sizeof(Pair) != 12) { $ret 8; }
+    $if ($sizeof("Pair.0.0.1") != 2) { $ret 9; }
+    # the version 0.0.2: second, third, more
+    $if ($sizeof("Pair.0.0.2") != 16 || offset_of("Pair.0.0.2", more) != 8) { $ret 10; }
+    $var: "Pair.0.0.1" small;
+    small.second <- 7;
+    $var: *"Pair.0.0.1" at <- (&small) as *"Pair.0.0.1";
+    $if (at.second != 7) { $ret 11; }
+    # (5 * 2 + 1) * 10
+    $if (earlier() != 110) { $ret 12; }
+    $if ($fn: "twice"(1) != 30) { $ret 13; }
+    $if (add(1, 2) != 3) { $ret 14; }
+    $if ("add.0.0.1"(1, 2, 3) != 303) { $ret 15; }
+    $if ($fn: "add.2.1"(21) != 42) { $ret 16; }
+    counted(5);
+    $if (turns != 1005) { $ret 17; }
+    $ret 0;
+}

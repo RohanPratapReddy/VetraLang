@@ -1,0 +1,394 @@
+$lang: 6;
+# mvc: the struct and function forms of docs/conventions/struct,classes-and-functions.md, Sections 2 and 3: "$" builds a struct or function
+# for the first time, "@" modifies one that exists. A change is read where it stands, between the declarations of a module, and applied when
+# every module is read, in the order of reading, before any type is laid out or any function is lowered: it changes the declaration for the
+# whole program, also for what was written before it. With "$overload <- "x.y.z"" the declaration stays as it is and a version of its own,
+# named "Name.x.y.z", takes the change.
+#   @struct: "Name".add{ type member; ... }          new members, after those there are
+#   @struct: "Name".chg{ member.$dtype:set(type); member.$qty <- count; }
+#   @struct: "Name".rm{ member; ... }
+#   @struct: "Name" { $vars: (type:member, ...); }   the members, all of them
+#   @fn: $name <- "Name" { @args: (parameters) @body: { statements } }      @args may be left out: the parameters stay
+# "$fslf" in a new body stands for the value of the function as it was, called with the new parameters that carry the names of its own. It is
+# written once, in the first statement of the body. The result type of a function is not changed.
+
+$const: int64 CG_AT <- 0;
+$const: int64 CG_KIND <- 8;
+$const: int64 CG_SYM <- 16;
+$const: int64 CG_VERSION <- 24;
+$const: int64 CG_ITEMS <- 32;
+$const: int64 CG_PARAMS <- 40;
+$const: int64 CG_HAS_PARAMS <- 48;
+$const: int64 CG_BODY <- 56;
+$const: int64 CG_FSELF <- 64;
+$const: int64 CG_DROPS <- 72;
+$const: int64 CG_BYTES <- 80;
+
+$const: int64 CHANGE_ADD <- 1;
+$const: int64 CHANGE_SET <- 2;
+$const: int64 CHANGE_REMOVE <- 3;
+$const: int64 CHANGE_MEMBERS <- 4;
+$const: int64 CHANGE_FUNCTION <- 5;
+
+# ---- reading ------------------------------------------------------------------------------------------------------------------------------
+$fn: at_attribute_named(ptr cx, ptr ps, ptr word) -> bool {
+    $if (!at_punct(ps, 64)) { $ret false; }
+    $var: ptr next <- tok(ps) + TK_BYTES;
+    $var: int64 k <- rd(next, TK_KIND);
+    $ret (k == T_IDENT || k == T_WORD) && str_eq(sym_text(cx, rd(next, TK_VAL)), word);
+}
+$fn: at_change(ptr cx, ptr ps) -> bool {
+    $if (at_word(cx, ps, "$overload") || at_word(cx, ps, "$override")) { $ret true; }
+    $ret at_attribute_named(cx, ps, "struct") || at_attribute_named(cx, ps, "fn") || at_attribute_named(cx, ps, "namespace") || at_attribute_named(cx, ps, "cls");
+}
+# a text that is the name of a declaration: letters, digits and _, not starting with a digit
+$fn: plain_name(ptr text, int64 n) -> bool {
+    $if (n == 0 || is_digit(byte_at(text, 0))) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n) { $if (!is_name_char(byte_at(text, i))) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+# the name in quotes at the cursor, as a symbol
+$fn: quoted_name(ptr cx, ptr ps) -> int64 {
+    $if (tok_kind(ps) != T_STR) { fail(cx, tok(ps), "expected_name", "the name is written in quotes"); }
+    $if (!plain_name(tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS))) { fail(cx, tok(ps), "bad_name", "a name holds letters, digits and _ and does not start with a digit"); }
+    $var: int64 s <- sym_intern(cx, tok_val(ps) as ptr, rd(tok(ps), TK_FLAGS));
+    advance(ps);
+    $ret s;
+}
+# after "$struct:" or "$fn:": either a name, or "$name <- " before a name in quotes; whether the second was written
+$fn: accept_name_word(ptr cx, ptr ps) -> bool {
+    $if (!accept_word(cx, ps, "$name")) { $ret false; }
+    $if (!accept(ps, OP_ASSIGN)) { fail(cx, tok(ps), "expected_token", "<- after $name"); }
+    $ret true;
+}
+$fn: version_text(ptr cx, ptr ps) -> ptr {
+    $var: ptr word <- advance(ps);
+    $if (accept(ps, 58)) {
+        $if (!accept_word(cx, ps, "$name")) { fail(cx, tok(ps), "expected_token", "$name after $override:"); }
+    }
+    $if (!accept(ps, OP_ASSIGN)) { fail(cx, tok(ps), "expected_token", "<- before the version"); }
+    $if (tok_kind(ps) != T_STR) { fail(cx, tok(ps), "bad_version", "a version is digits and dots in quotes"); }
+    $var: ptr text <- tok_val(ps) as ptr;
+    $var: int64 n <- rd(tok(ps), TK_FLAGS);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (!is_digit(byte_at(text, i)) && byte_at(text, i) != 46) { fail(cx, tok(ps), "bad_version", "a version is digits and dots in quotes"); }
+        i <- i + 1;
+    }
+    $if (n == 0 || !is_digit(byte_at(text, 0)) || !is_digit(byte_at(text, n - 1))) { fail(cx, tok(ps), "bad_version", "a version starts and ends with a digit"); }
+    advance(ps);
+    accept(ps, 59);
+    $ret copy_text(cx, text, n);
+}
+$fn: change_new(ptr cx, ptr ps, ptr at, int64 kind) -> ptr {
+    $var: ptr c <- alloc(cx, CG_BYTES);
+    wrp(c, CG_AT, at);
+    wr(c, CG_KIND, kind);
+    wr(c, CG_DROPS, rd(ps, PS_DROPS));
+    $ret c;
+}
+$fn: parse_member_changes(ptr cx, ptr ps, ptr c) -> void {
+    $var: int64 kind <- rd(c, CG_KIND);
+    expect(cx, ps, 123, "{ of the change");
+    $var: ptr cell <- alloc(cx, 16);
+    $while (!at_punct(ps, 125)) {
+        $if (kind == CHANGE_ADD) { chain(cell, parse_member(cx, ps)); $continue; }
+        $var: ptr item <- node(cx, ps, ND_PARAM, tok(ps));
+        wr(item, N_A, expect_name(cx, ps));
+        $if (kind == CHANGE_SET) {
+            expect(cx, ps, 46, ". after the member: member.$dtype:set(type) or member.$qty <- count");
+            $if (accept_word(cx, ps, "$dtype")) {
+                expect(cx, ps, 58, ": after $dtype");
+                $if (!accept_word(cx, ps, "set")) { fail(cx, tok(ps), "unsupported_construct", "a member's type is changed by $dtype:set(type)"); }
+                expect(cx, ps, 40, "( after set");
+                wrp(item, N_B, parse_type(cx, ps));
+                expect(cx, ps, 41, ") after the type");
+            } $else $if (accept_word(cx, ps, "$qty")) {
+                $if (!accept(ps, OP_ASSIGN)) { fail(cx, tok(ps), "expected_token", "<- after $qty"); }
+                wrp(item, N_C, parse_expr(cx, ps));
+            } $else { fail(cx, tok(ps), "unsupported_construct", "a member is changed by its $dtype or its $qty"); }
+        }
+        expect(cx, ps, 59, "; after the member");
+        chain(cell, item);
+    }
+    advance(ps);
+    accept(ps, 59);
+    wr(c, CG_ITEMS, rd(cell, 0));
+}
+# "{ $vars: (type:member, ...); }"
+$fn: parse_member_list(ptr cx, ptr ps, ptr c) -> void {
+    expect(cx, ps, 123, "{ of the change");
+    $if (!accept_word(cx, ps, "$vars")) { fail(cx, tok(ps), "unsupported_construct", "a struct is modified by .add, .chg, .rm or { $vars: (...); }"); }
+    expect(cx, ps, 58, ": after $vars");
+    expect(cx, ps, 40, "( of the members");
+    $var: ptr cell <- alloc(cx, 16);
+    $while (!at_punct(ps, 41)) {
+        $var: ptr f <- node(cx, ps, ND_PARAM, tok(ps));
+        wrp(f, N_B, parse_type(cx, ps));
+        expect(cx, ps, 58, ": between the type and the member");
+        wrp(f, N_TOK, tok(ps));
+        wr(f, N_A, expect_name(cx, ps));
+        chain(cell, f);
+        $if (!accept(ps, 44)) { $break; }
+    }
+    expect(cx, ps, 41, ") of the members");
+    accept(ps, 59);
+    expect(cx, ps, 125, "} of the change");
+    accept(ps, 59);
+    wr(c, CG_ITEMS, rd(cell, 0));
+}
+$fn: parse_function_change(ptr cx, ptr ps, ptr c) -> void {
+    expect(cx, ps, 123, "{ of the change");
+    $if (at_attribute_named(cx, ps, "args")) {
+        advance(ps);
+        advance(ps);
+        expect(cx, ps, 58, ": after @args");
+        wrp(c, CG_PARAMS, parse_parameters(cx, ps));
+        wr(c, CG_HAS_PARAMS, 1);
+        accept(ps, 59);
+    }
+    $if (!at_attribute_named(cx, ps, "body")) { fail(cx, tok(ps), "unsupported_construct", "a function is modified by { @args: (...) @body: { ... } }"); }
+    advance(ps);
+    advance(ps);
+    expect(cx, ps, 58, ": after @body");
+    $var: ptr uses <- list_new(cx);
+    wrp(ps, PS_CHANGE, uses);
+    wrp(c, CG_BODY, parse_block(cx, ps));
+    wr(ps, PS_CHANGE, 0);
+    wrp(c, CG_FSELF, uses);
+    accept(ps, 59);
+    expect(cx, ps, 125, "} of the change");
+    accept(ps, 59);
+}
+$fn: parse_change(ptr cx, ptr ps) -> void {
+    $var: ptr version <- 0 as ptr;
+    $if (at_word(cx, ps, "$overload") || at_word(cx, ps, "$override")) { version <- version_text(cx, ps); }
+    $var: ptr at <- tok(ps);
+    $if (at_attribute_named(cx, ps, "namespace")) { fail(cx, at, "unsupported_construct", "namespaces are not part of mvc"); }
+    $if (at_attribute_named(cx, ps, "cls")) { fail(cx, at, "unsupported_construct", "classes are not part of mvc"); }
+    $var: bool of_struct <- at_attribute_named(cx, ps, "struct");
+    $if (!of_struct && !at_attribute_named(cx, ps, "fn")) { fail(cx, at, "expected_token", "@struct or @fn after the version"); }
+    advance(ps);
+    advance(ps);
+    expect(cx, ps, 58, ": after @struct or @fn");
+    accept_name_word(cx, ps);
+    $var: ptr c <- change_new(cx, ps, tok(ps), CHANGE_FUNCTION);
+    wr(c, CG_SYM, quoted_name(cx, ps));
+    wrp(c, CG_VERSION, version);
+    $if (of_struct) {
+        $if (accept(ps, 46)) {
+            $if (accept_word(cx, ps, "add")) { wr(c, CG_KIND, CHANGE_ADD); }
+            $else $if (accept_word(cx, ps, "chg")) { wr(c, CG_KIND, CHANGE_SET); }
+            $else $if (accept_word(cx, ps, "rm")) { wr(c, CG_KIND, CHANGE_REMOVE); }
+            $else { fail(cx, tok(ps), "unsupported_construct", "a struct is modified by .add, .chg or .rm"); }
+            parse_member_changes(cx, ps, c);
+        } $else {
+            wr(c, CG_KIND, CHANGE_MEMBERS);
+            parse_member_list(cx, ps, c);
+        }
+    } $else {
+        $if (at_punct(ps, 46)) { fail(cx, tok(ps), "unsupported_construct", "a function is modified by { @args: (...) @body: { ... } } only"); }
+        parse_function_change(cx, ps, c);
+    }
+    list_push(cx, rdp(cx, X_CHANGES), c as int64);
+}
+
+# ---- applying -----------------------------------------------------------------------------------------------------------------------------
+$fn: declaration_named(ptr cx, int64 sym) -> ptr {
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (rd(d, N_A) == sym) { $ret d; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: node_copy(ptr cx, ptr n) -> ptr {
+    $var: ptr c <- alloc(cx, N_BYTES);
+    mem_copy(c, n, N_BYTES);
+    wr(c, N_NEXT, 0);
+    $ret c;
+}
+# a chain of its own with the same members
+$fn: chain_copy(ptr cx, ptr first) -> ptr {
+    $var: ptr cell <- alloc(cx, 16);
+    $var: ptr n <- first;
+    $while (n as int64 != 0) { chain(cell, node_copy(cx, n)); n <- rdp(n, N_NEXT); }
+    $ret rdp(cell, 0);
+}
+$fn: member_named(ptr first, int64 sym) -> ptr {
+    $var: ptr n <- first;
+    $while (n as int64 != 0) {
+        $if (rd(n, N_A) == sym) { $ret n; }
+        n <- rdp(n, N_NEXT);
+    }
+    $ret 0 as ptr;
+}
+$fn: members_distinct(ptr cx, ptr first) -> void {
+    $var: ptr n <- first;
+    $while (n as int64 != 0) {
+        $if (member_named(rdp(n, N_NEXT), rd(n, N_A)) as int64 != 0) { fail_name(cx, rdp(n, N_TOK), "duplicate_definition", "the struct would have this member twice", rd(n, N_A)); }
+        n <- rdp(n, N_NEXT);
+    }
+}
+$fn: apply_members(ptr cx, ptr c, ptr d) -> void {
+    $var: int64 kind <- rd(c, CG_KIND);
+    $var: ptr item <- rdp(c, CG_ITEMS);
+    $if (kind == CHANGE_MEMBERS) { wrp(d, N_B, chain_copy(cx, item)); }
+    $else $if (kind == CHANGE_ADD) {
+        $var: ptr cell <- alloc(cx, 16);
+        $var: ptr n <- rdp(d, N_B);
+        $while (n as int64 != 0) { $var: ptr next <- rdp(n, N_NEXT); wr(n, N_NEXT, 0); chain(cell, n); n <- next; }
+        n <- item;
+        $while (n as int64 != 0) {
+            $if (member_named(rdp(cell, 0), rd(n, N_A)) as int64 != 0) { fail_name(cx, rdp(n, N_TOK), "duplicate_definition", "the struct has this member already", rd(n, N_A)); }
+            chain(cell, node_copy(cx, n));
+            n <- rdp(n, N_NEXT);
+        }
+        wr(d, N_B, rd(cell, 0));
+    } $else {
+        $while (item as int64 != 0) {
+            $var: ptr member <- member_named(rdp(d, N_B), rd(item, N_A));
+            $if (member as int64 == 0) { fail_name(cx, rdp(item, N_TOK), "unknown_name", "the struct has no such member", rd(item, N_A)); }
+            $if (kind == CHANGE_REMOVE) {
+                $var: ptr cell <- alloc(cx, 16);
+                $var: ptr n <- rdp(d, N_B);
+                $while (n as int64 != 0) {
+                    $var: ptr next <- rdp(n, N_NEXT);
+                    $if (n as int64 != member as int64) { wr(n, N_NEXT, 0); chain(cell, n); }
+                    n <- next;
+                }
+                wr(d, N_B, rd(cell, 0));
+            } $else $if (rd(item, N_B) != 0) { wr(member, N_B, rd(item, N_B)); }
+            $else {
+                $var: ptr type <- rdp(member, N_B);
+                $if (rd(type, N_KIND) != NT_ARRAY) { fail_name(cx, rdp(item, N_TOK), "bad_change", "$qty changes the count of an array member, which this is not", rd(item, N_A)); }
+                $var: ptr array <- node_copy(cx, type);
+                wr(array, N_B, rd(item, N_C));
+                wrp(member, N_B, array);
+            }
+            item <- rdp(item, N_NEXT);
+        }
+    }
+    $if (rd(d, N_B) == 0) { fail(cx, rdp(c, CG_AT), "bad_change", "the change leaves the struct without a member"); }
+    members_distinct(cx, rdp(d, N_B));
+}
+$fn: version_name(ptr cx, int64 sym, ptr version) -> int64 {
+    $var: ptr b <- buf_new(cx, 128);
+    buf_str(cx, b, sym_text(cx, sym));
+    buf_byte(cx, b, 46);
+    buf_str(cx, b, version);
+    $ret sym_intern(cx, buf_data(b), buf_len(b));
+}
+# the declaration a version "Name.x.y.z" takes its change on: the one there is, else a new copy of the base
+$fn: versioned(ptr cx, ptr c, ptr base) -> ptr {
+    $var: int64 sym <- version_name(cx, rd(c, CG_SYM), rdp(c, CG_VERSION));
+    $var: ptr d <- declaration_named(cx, sym);
+    $if (d as int64 != 0) { $ret d; }
+    d <- node_copy(cx, base);
+    wr(d, N_A, sym);
+    wrp(d, N_TOK, rdp(c, CG_AT));
+    wr(d, N_FLAGS, rd(d, N_FLAGS) | FL_GENERATED);
+    $if (rd(d, N_KIND) == ND_STRUCT) { wrp(d, N_B, chain_copy(cx, rdp(base, N_B))); }
+    add_declaration(cx, d);
+    $ret d;
+}
+# "$fslf" becomes a call of the function as it was
+$fn: apply_fself(ptr cx, ptr c, ptr base, ptr params) -> void {
+    $var: ptr uses <- rdp(c, CG_FSELF);
+    $if (list_len(uses) == 0) { $ret; }
+    $var: ptr use <- list_get(uses, 0) as ptr;
+    $if (list_len(uses) > 1) { fail(cx, rdp(list_get(uses, 1) as ptr, N_TOK), "bad_change", "$fslf is written once: each writing would run the function as it was again; keep its value in a variable"); }
+    $var: ptr first <- rdp(rdp(c, CG_BODY), N_A);
+    $var: bool leading <- false;
+    $if (first as int64 != 0) {
+        $var: int64 k <- rd(first, N_KIND);
+        $if (k == ND_VAR || k == ND_CONST || k == NS_ASSIGN || k == NS_EXPR || k == NS_RET) {
+            $var: ptr tree <- nano_tree(cx, first);
+            $var: int64 i <- 0;
+            $while (i < list_len(tree)) { $if (list_get(tree, i) == use as int64) { leading <- true; } i <- i + 1; }
+        }
+    }
+    $if (!leading) { fail(cx, rdp(use, N_TOK), "bad_change", "$fslf stands in the first statement of the body, which keeps its value"); }
+    $var: ptr attrs <- rdp(base, N_ATTR);
+    $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & (ATTR_NAKED | ATTR_INTERRUPT)) != 0) { fail(cx, rdp(use, N_TOK), "bad_change", "a @naked or @interrupt function cannot be called, so there is no $fslf of it"); }
+    $var: int64 callee <- rd(base, N_A);
+    # changed in place, the function as it was lives on under a name no program can write as a plain word
+    $if (rdp(c, CG_VERSION) as int64 == 0) {
+        wr(cx, X_ORIGINALS, rd(cx, X_ORIGINALS) + 1);
+        $var: ptr b <- buf_new(cx, 128);
+        buf_str(cx, b, sym_text(cx, callee));
+        buf_str(cx, b, ".original");
+        buf_dec(cx, b, rd(cx, X_ORIGINALS));
+        callee <- sym_intern(cx, buf_data(b), buf_len(b));
+        $var: ptr kept <- node_copy(cx, base);
+        wr(kept, N_A, callee);
+        wr(kept, N_FLAGS, rd(kept, N_FLAGS) | FL_GENERATED);
+        # the section, weak and used marks stay with the name
+        wr(kept, N_ATTR, 0);
+        $if (attrs as int64 != 0) {
+            $var: ptr own <- alloc(cx, AT_BYTES);
+            mem_copy(own, attrs, AT_BYTES);
+            wr(own, AT_BITS, rd(own, AT_BITS) & ATTR_WIN64);
+            wrp(kept, N_ATTR, own);
+        }
+        add_declaration(cx, kept);
+    }
+    $var: ptr cell <- alloc(cx, 16);
+    $var: ptr p <- rdp(base, N_B);
+    $while (p as int64 != 0) {
+        $if (member_named(params, rd(p, N_A)) as int64 == 0) { fail_name(cx, rdp(use, N_TOK), "bad_change", "$fslf calls the function as it was, so the new parameters keep each of its parameters by name; missing", rd(p, N_A)); }
+        $var: ptr name <- node_copy(cx, use);
+        wr(name, N_A, rd(p, N_A));
+        $var: ptr item <- node_copy(cx, use);
+        wr(item, N_KIND, NE_ITEM);
+        wrp(item, N_A, name);
+        wr(item, N_HIGH, 2);
+        chain(cell, item);
+        p <- rdp(p, N_NEXT);
+    }
+    $var: ptr function <- node_copy(cx, use);
+    wr(function, N_A, callee);
+    wr(use, N_KIND, NE_CALL);
+    wrp(use, N_A, function);
+    wr(use, N_B, rd(cell, 0));
+}
+$fn: apply_function(ptr cx, ptr c, ptr base) -> void {
+    $if (rd(base, N_D) == 0 || (rd(base, N_FLAGS) & FL_EXTERN) != 0) { fail(cx, rdp(c, CG_AT), "bad_change", "an $extern function is not modified"); }
+    $var: ptr params <- rdp(base, N_B);
+    $if (rd(c, CG_HAS_PARAMS) != 0) { params <- rdp(c, CG_PARAMS); }
+    # the function as it was is taken before the declaration changes
+    apply_fself(cx, c, base, params);
+    $var: ptr d <- base;
+    $if (rdp(c, CG_VERSION) as int64 != 0) { d <- versioned(cx, c, base); }
+    wrp(d, N_B, params);
+    wr(d, N_D, rd(c, CG_BODY));
+    wrp(d, N_TOK, rdp(c, CG_AT));
+    wr(d, N_DROPS, rd(c, CG_DROPS));
+    wr(d, N_FLAGS, rd(d, N_FLAGS) | FL_GENERATED);
+}
+# runs once every module is read
+$fn: apply_changes(ptr cx) -> void {
+    $var: ptr changes <- rdp(cx, X_CHANGES);
+    $var: int64 i <- 0;
+    $while (i < list_len(changes)) {
+        $var: ptr c <- list_get(changes, i) as ptr;
+        $var: ptr at <- rdp(c, CG_AT);
+        $var: int64 want <- ND_STRUCT;
+        $if (rd(c, CG_KIND) == CHANGE_FUNCTION) { want <- ND_FN; }
+        $var: ptr base <- declaration_named(cx, rd(c, CG_SYM));
+        $if (base as int64 == 0 || rd(base, N_KIND) != want) { fail_name(cx, at, "unknown_name", "there is nothing of this kind to modify ($struct and $fn build, @struct and @fn modify)", rd(c, CG_SYM)); }
+        # what the compiler brings with it, the development checks included, is changed by nobody; a version of it is the program's own
+        $if (rdp(c, CG_VERSION) as int64 == 0 && in_library(cx, rdp(base, N_TOK)) && !in_library(cx, at)) { fail_name(cx, at, "bad_change", "the compiler's library is not modified (use $overload for a version of your own)", rd(c, CG_SYM)); }
+        $if (starts_with(sym_text(cx, rd(c, CG_SYM)), "mvc_development") || starts_with(sym_text(cx, rd(c, CG_SYM)), "mvc_nano")) { fail_name(cx, at, "bad_change", "the development runtime is not modified", rd(c, CG_SYM)); }
+        $if (want == ND_FN) { apply_function(cx, c, base); }
+        $else {
+            $var: ptr d <- base;
+            $if (rdp(c, CG_VERSION) as int64 != 0) { d <- versioned(cx, c, base); }
+            apply_members(cx, c, d);
+        }
+        i <- i + 1;
+    }
+}

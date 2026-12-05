@@ -200,7 +200,7 @@ $fn: finding_declarations(ptr cx, bool whole) -> void {
     i <- list_len(decls) - 1;
     $while (i >= 0) {
         $var: ptr d <- list_get(decls, i) as ptr;
-        $if (rd(d, N_KIND) == ND_FN && rd(d, N_D) != 0 && finding_wanted(cx, rdp(d, N_TOK))) {
+        $if (rd(d, N_KIND) == ND_FN && rd(d, N_D) != 0 && (rd(d, N_FLAGS) & FL_GENERATED) == 0 && finding_wanted(cx, rdp(d, N_TOK))) {
             $if (!function_is_root(cx, d)) {
                 map_put(cx, candidates, rd(d, N_A) + 1, i + 1);
                 wr(own, i * 8, names_within(cx, rd(d, N_A), rdp(d, N_TOK), block_end(rdp(d, N_TOK))));
@@ -235,7 +235,7 @@ $fn: finding_declarations(ptr cx, bool whole) -> void {
     $while (i < list_len(decls)) {
         $var: ptr d <- list_get(decls, i) as ptr;
         $var: int64 k <- rd(d, N_KIND);
-        $if (finding_wanted(cx, rdp(d, N_TOK))) {
+        $if ((rd(d, N_FLAGS) & FL_GENERATED) == 0 && finding_wanted(cx, rdp(d, N_TOK))) {
             $var: int64 sym <- rd(d, N_A);
             $if (k == ND_VAR && rd(d, N_ATTR) == 0 && (rd(d, N_FLAGS) & FL_EXTERN) == 0 && rd(counts, sym * 8) == 1 && !declared_public(rdp(d, N_TOK))) { finding_unused(cx, d, whole, sym); }
             $if (k == ND_STRUCT || k == ND_UNION || k == ND_ENUM) {
