@@ -9,7 +9,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | engines | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` |
-| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
+| virtualization | virtualization | `docs/non-std/virt` | `vetra/others/virt` |
 | runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
 
 ## Queued, in order
@@ -20,13 +20,13 @@ Items with new owner decisions come first.
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
 | 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module linking and refuel cc7d92e89); compiler tiers need a design, serialization open; `wasm_test.vtra` waits for the owner |
-| 5 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (value forms e2241d03c, fork flush 5b5ca22b3); about 66 `_base` modules without a direct test; escaping borrow through `Result` sent to the compiler (VP-LIB-43) |
-| 6 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (thirteenth pass e951385be: VF-60 high open, with the compiler) |
-| 7 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go slices 91c9d9aee, heap not collected); Go collector, array cuts, pointers, maps, methods; wider C++, Java, Rust; LLVM `fma`, wide integers |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (`vtest` default `auto`, 2df3909b8); `$vetrac_version`, `$bench`, coverage wait for the compiler |
-| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (thirteenth pass 41959ef1d); manifest key for switches and `VETRAC_FLAGS` wait for the owner; `vcmd` unit tests wait for the owner |
-| 10 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (reaper f86724098, log line format and property list reals); Brotli encoder, address translation, XML path and transform, columnar arrays, logging outputs |
+| 4 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (value forms e2241d03c, fork flush 5b5ca22b3); about 66 `_base` modules without a direct test; escaping borrow through `Result` sent to the compiler (VP-LIB-43) |
+| 5 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (thirteenth pass e951385be: VF-60 high open, with the compiler) |
+| 6 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go slices 91c9d9aee, heap not collected); Go collector, array cuts, pointers, maps, methods; wider C++, Java, Rust; LLVM `fma`, wide integers |
+| 7 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (`vtest` default `auto`, 2df3909b8); `$vetrac_version`, `$bench`, coverage wait for the compiler |
+| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (thirteenth pass 41959ef1d); manifest key for switches and `VETRAC_FLAGS` wait for the owner; `vcmd` unit tests wait for the owner |
+| 9 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (reaper f86724098, log line format and property list reals); Brotli encoder, address translation, XML path and transform, columnar arrays, logging outputs |
+| 10 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal units f984b25f7, e8d01c0ad); rest of signals and the other `docs/std/math` pages; self test case 10 |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
