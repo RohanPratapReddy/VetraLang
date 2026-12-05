@@ -161,7 +161,9 @@ RISC-V system cannot yet be brought up from assembly alone.
 with M, A, F and D; no compressed forms). Of the 268 sources of `tests/vetrac/compl/lang` without the refusal cases, 257 wrote an image for
 `--target=riscv64-linux` and the host's `llvm-mc-21` decoded the code part of each without an unknown word; 11 were refused (layout under
 kernel rules, two 128-bit atomics, two uses of a system call without translation, one foreign symbol, one missing import, one routine
-refused by the borrow rules). This is the **bytes** level.
+refused by the borrow rules). This is the **bytes** level. The x86-64 Linux output of the compiler with this back end was compared on
+2026-12-05 over all 475 language test sources with that of the compiler built before it (4ab53dd01): 274 images identical, 201 refusals with
+identical text, no difference.
 
 | Piece | Written |
 | :--- | :--- |
