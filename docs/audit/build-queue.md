@@ -639,6 +639,15 @@ Owner words: "restart mvc agents and for all previous questions you asked follow
 
 Linkers were not decided and stay open. Nothing here permits a merge.
 
+## Owner: linker, test machines, signing, and runs without pull requests (2026-12-05)
+
+Owner words: "follow recommended but no pr so you have write an workflow specifically to trigger github actions for these and ensure to trigger them reasonably !!!"
+
+- `mvc` gets its own linker, checked against LLD on GitHub runners at the test stage.
+- Other platforms are tested on GitHub runners; real chips need boards later.
+- macOS images get an ad hoc signature written by `compl`; a paid Apple account waits for iPhones or distribution.
+- No pull request: `.github/workflows/targets.yml` starts only when a commit is pushed under `ci/targets` (79c03f72b). The coordinating session alone asks: a group after a target lands, `all` at most once a day, `macos` only when images exist, `full` when the ordered code is written. Failures are recorded and fixed at the test stage. Nothing is merged.
+
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
