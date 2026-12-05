@@ -47,8 +47,9 @@ $fn:"platform_string"(&[uint8] system, &[uint8] release, &[uint8] machine, bool 
 $fn:"platform_system_alias"(&[uint8] system, &[uint8] release, &[uint8] out_system, &[uint8] out_release) -> int64 {
     $var: int64 a <- 0; $var: int64 b <- 0; $var: uint64 major <- 0; $var: uint64 i <- 0;
     $if (platform_equal(system, "SunOS") && release.len > 0 && release[0] >= '5') {
-        $while (i < release.len && release[i] >= '0' && release[i] <= '9') { major <- major * 10 + (release[i] - '0'); i += 1; }
-        $if (major >= 5) {
+        # a major number above 102 has no two digit alias and is left as it is
+        $while (i < release.len && release[i] >= '0' && release[i] <= '9' && major <= 102) { major <- major * 10 + (release[i] - '0') as uint64; i += 1; }
+        $if (major >= 5 && major <= 102) {
             a <- platform_put(out_system, 0, "Solaris"); $if (a < 0) { $ret -1; }
             $if (major - 3 >= 10) { $if (out_release.len < 2) { $ret -1; } out_release[0] <- '0' + ((major - 3) // 10) as uint8; out_release[1] <- '0' + ((major - 3) % 10) as uint8; b <- 2; }
             $else { $if (out_release.len < 1) { $ret -1; } out_release[0] <- '0' + (major - 3) as uint8; b <- 1; }

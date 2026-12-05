@@ -89,7 +89,7 @@ $fn:"cc_to_chars_i64"(int64 value, uint64 base, &[uint8] out, &ToCharsResult r) 
         r.written <- 0; r.ok <- 0; r.error_code <- 13323;
         $ret;
     }
-    cc_to_chars_u64(0 - (value as uint64), base, tmp[0:72], &inner);
+    cc_to_chars_u64(wrapping_sub(0, value as uint64), base, tmp[0:72], &inner);
     n <- inner.written;
     $if (n + 1 > out.len) {
         r.written <- out.len; r.ok <- 0; r.error_code <- 13322;
@@ -160,7 +160,7 @@ $fn:"cc_from_chars_int"(str text, uint64 base, uint64 bits, bool is_signed, &uin
         $ret;
     }
     $if (neg == 1) {
-        *out <- 0 - mag;
+        *out <- wrapping_sub(0, mag);
     } $else {
         *out <- mag;
     }
@@ -223,7 +223,7 @@ $fn:"cc_sto_core"(str s, uint64 base, bool is_signed, uint64 bits, &uint64 raw, 
             $if (v > (1 <&s (bits - 1))) {
                 $ret 0 - 13324;
             }
-            *raw <- 0 - v;
+            *raw <- wrapping_sub(0, v);
         } $else {
             $if (v > (1 <&s (bits - 1)) - 1) {
                 $ret 0 - 13324;

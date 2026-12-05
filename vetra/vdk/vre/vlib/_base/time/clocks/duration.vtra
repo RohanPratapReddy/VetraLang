@@ -304,7 +304,7 @@ $fn:"SignedDuration_from_nanos_i128"(int64 hi, uint64 lo, &SignedDuration out) -
     $var: uint64 rem <- 0;
     $var: bool neg <- hi < 0;
     $if (neg) {
-        ml <- 0 - lo;
+        ml <- wrapping_sub(0, lo);
         mh <- ~(hi as uint64);
         $if (lo == 0) { mh += 1; }
     }
@@ -326,8 +326,8 @@ $fn:"SignedDuration_as_nanos_i128"(&SignedDuration s, &int64 hi, &uint64 lo) {
     $var: uint64 l <- 0;
     $var: uint64 add <- 0;
     $if (s.secs < 0 || s.nanos < 0) {
-        mag <- (0 - s.secs) as uint64;
-        add <- (0 - s.nanos) as uint64;
+        mag <- wrapping_sub(0, s.secs) as uint64;
+        add <- wrapping_sub(0, s.nanos) as uint64;
     } $else {
         mag <- s.secs as uint64;
         add <- s.nanos as uint64;
@@ -336,7 +336,7 @@ $fn:"SignedDuration_as_nanos_i128"(&SignedDuration s, &int64 hi, &uint64 lo) {
     l += add;
     $if (l < add) { h += 1; }
     $if (s.secs < 0 || s.nanos < 0) {
-        l <- 0 - l;
+        l <- wrapping_sub(0, l);
         h <- ~h;
         $if (l == 0) { h += 1; }
     }

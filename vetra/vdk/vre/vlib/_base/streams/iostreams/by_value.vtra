@@ -1,10 +1,26 @@
 $lang: 6;
-# streams/iostreams/by_value : the synchronised output stream as a value (a program cannot declare one empty). The target and the holding bytes
+# streams/iostreams/by_value : stream adapters as values (a program cannot declare one empty). The targets and the holding bytes
 # have to stay alive and in place as long as the stream is used. The compiler refuses to return a stream out of the function of a local target
-# it holds, but it does not see this for the holding bytes (a slice): keeping those is the caller's duty alone. TeeStream has no value form: its initializer gives out the address of the record, so a program holds it as a $static variable.
+# it holds, but it does not see this for the holding bytes (a slice): keeping those is the caller's duty alone.
 #   OSyncStream_make(target, holding)
+#   TeeStream_make(a, b) -> TeeStream, TeeStream_writer(&TeeStream) -> Writer
+# The writer of a tee holds the address of the TeeStream, which the compiler does not follow: the caller keeps the record alive and does not move
+# it as long as the writer is used, and takes a new writer after moving it.
+$import: ../../stdio/direct;
 $import: ./state;
+$import: ./ostream;
 $import: ./adapt;
+
+$fn:"TeeStream_make"(&OStream a, &OStream b) -> TeeStream {
+    $var: TeeStream t <- TeeStream { a: a, b: b };
+    $ret t;
+}
+
+$fn:"TeeStream_writer"(&TeeStream t) -> Writer {
+    $var: Writer out;
+    TeeStream_new(t, t.a, t.b, &out);
+    $ret out;
+}
 
 $fn:"OSyncStream_make"(&OStream target, &[uint8] holding) -> OSyncStream {
     $var: OSyncStream s;

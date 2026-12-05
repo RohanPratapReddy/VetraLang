@@ -10,7 +10,7 @@ $fn:"fencing_init"(&uint8 f) -> int64 {
     atomic_store_u64(atomic_at(f, 8), 0);
     $ret SSYNC_OK;
 }
-$fn:"fencing_newer"(uint64 a, uint64 b) -> bool { $ret ((a - b) as int64) > 0; }
+$fn:"fencing_newer"(uint64 a, uint64 b) -> bool { $ret (wrapping_sub(a, b) as int64) > 0; }
 # fencing_issue(f, &token): the next token, strictly newer than every token issued before
 $fn:"fencing_issue"(&uint8 f, &uint64 token) -> int64 {
     $var: uint64 t <- 0;

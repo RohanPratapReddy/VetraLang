@@ -9,6 +9,8 @@ $import: ../errors;
 $import: ../gate;
 
 $const: uint64 LEASE_BYTES <- 64;
+# a time to live has to stay below this, or its expiry would read as already past
+$const: uint64 LEASE_TTL_END <- 0x8000000000000000;
 
 $fn:"lease_clock_ns"() -> uint64 {
     $var: Arr[uint64:2] ts;
@@ -26,7 +28,7 @@ $fn:"lease_init"(&uint8 l) -> int64 {
     $ret SSYNC_OK;
 }
 $fn:"lease_held_at"(&uint8 l, uint64 now) -> bool {
-    $ret atomic_load_u64(atomic_at(l, 8)) != 0 && ((atomic_load_u64(atomic_at(l, 16)) - now) as int64) > 0;
+    $ret atomic_load_u64(atomic_at(l, 8)) != 0 && (wrapping_sub(atomic_load_u64(atomic_at(l, 16)), now) as int64) > 0;
 }
 $fn:"lease_changed"(&uint8 l) {
     atomic_fetch_add_u32(atomic_at(l, 32), 1);
@@ -40,7 +42,7 @@ $fn:"lease_acquire"(&uint8 l, uint64 owner, uint64 ttl_ns, uint64 now, &uint64 t
     $var: uint64 cur <- 0;
     $var: bool change <- false;
     $if (owner == 0) { $ret SSYNC_E_LEASE_LOST; }
-    $if (ttl_ns == 0) { $ret SSYNC_E_BOUND; }
+    $if (ttl_ns == 0 || ttl_ns >= LEASE_TTL_END) { $ret SSYNC_E_BOUND; }
     $if (((l as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
     st <- gate_wide_enter(l);
     $if (st != SSYNC_OK) { $ret st; }
@@ -54,7 +56,7 @@ $fn:"lease_acquire"(&uint8 l, uint64 owner, uint64 ttl_ns, uint64 now, &uint64 t
         change <- true;
     }
     atomic_store_u64(atomic_at(l, 8), owner);
-    atomic_store_u64(atomic_at(l, 16), now + ttl_ns);
+    atomic_store_u64(atomic_at(l, 16), wrapping_add(now, ttl_ns));
     *token <- atomic_load_u64(atomic_at(l, 24));
     gate_wide_leave(l);
     $if (change) { lease_changed(l); }
@@ -63,7 +65,7 @@ $fn:"lease_acquire"(&uint8 l, uint64 owner, uint64 ttl_ns, uint64 now, &uint64 t
 # lease_renew(l, owner, token, ttl_ns, now): only the live holder with the current token; an expired or overtaken holder gets ERR_SSYNC_LEASE_LOST
 $fn:"lease_renew"(&uint8 l, uint64 owner, uint64 token, uint64 ttl_ns, uint64 now) -> int64 {
     $var: int64 st <- 0;
-    $if (ttl_ns == 0) { $ret SSYNC_E_BOUND; }
+    $if (ttl_ns == 0 || ttl_ns >= LEASE_TTL_END) { $ret SSYNC_E_BOUND; }
     $if (((l as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
     st <- gate_wide_enter(l);
     $if (st != SSYNC_OK) { $ret st; }
@@ -71,7 +73,7 @@ $fn:"lease_renew"(&uint8 l, uint64 owner, uint64 token, uint64 ttl_ns, uint64 no
         gate_wide_leave(l);
         $ret SSYNC_E_LEASE_LOST;
     }
-    atomic_store_u64(atomic_at(l, 16), now + ttl_ns);
+    atomic_store_u64(atomic_at(l, 16), wrapping_add(now, ttl_ns));
     gate_wide_leave(l);
     $ret SSYNC_OK;
 }
@@ -114,7 +116,7 @@ $fn:"lease_state"(&uint8 l, uint64 now, &uint64 owner, &uint64 token, &uint64 re
     *token <- atomic_load_u64(atomic_at(l, 24));
     $if (lease_held_at(l, now)) {
         *owner <- atomic_load_u64(atomic_at(l, 8));
-        *remaining_ns <- atomic_load_u64(atomic_at(l, 16)) - now;
+        *remaining_ns <- wrapping_sub(atomic_load_u64(atomic_at(l, 16)), now);
     } $else {
         *owner <- 0;
         *remaining_ns <- 0;
@@ -137,7 +139,7 @@ $fn:"lease_wait_free"(&uint8 l, uint64 timeout_ns) -> int64 {
         seen <- atomic_load_u32(atomic_at(l, 32));
         $if (!lease_held_at(l, now)) { $ret SSYNC_OK; }
         $if (timeout_ns != 0 && now - start >= timeout_ns) { $ret SSYNC_E_BOUND; }
-        until <- atomic_load_u64(atomic_at(l, 16)) - now;
+        until <- wrapping_sub(atomic_load_u64(atomic_at(l, 16)), now);
         $if (timeout_ns != 0 && timeout_ns - (now - start) < until) { until <- timeout_ns - (now - start); }
         $if (until == 0) { until <- 1; }
         ts[0] <- until // 1000000000;

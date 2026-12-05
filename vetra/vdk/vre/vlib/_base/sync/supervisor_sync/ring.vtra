@@ -40,7 +40,8 @@ $fn:"bounded_ring_try_push"(&uint8 ring, uint64 value) -> int64 {
     $while (tries < RING_RETRY_MAX) {
         cell <- atomic_at(ring, RING_HEADER + (pos & mask) * 16);
         seq <- atomic_load_acquire_u64(cell);
-        dif <- (seq - pos) as int64;
+        # sequence numbers are compared serially: a cell that is behind gives a negative difference
+        dif <- wrapping_sub(seq, pos) as int64;
         $if (dif == 0) {
             old <- atomic_compare_exchange_u64(ring, pos, pos + 1);
             $if (old == pos) {
@@ -72,7 +73,7 @@ $fn:"bounded_ring_try_pop"(&uint8 ring, &uint64 value) -> int64 {
     $while (tries < RING_RETRY_MAX) {
         cell <- atomic_at(ring, RING_HEADER + (pos & mask) * 16);
         seq <- atomic_load_acquire_u64(cell);
-        dif <- (seq - (pos + 1)) as int64;
+        dif <- wrapping_sub(seq, pos + 1) as int64;
         $if (dif == 0) {
             old <- atomic_compare_exchange_u64(atomic_at(ring, 64), pos, pos + 1);
             $if (old == pos) {

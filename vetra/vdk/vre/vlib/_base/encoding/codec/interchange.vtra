@@ -155,7 +155,7 @@ $fn:"BenScanner_next"(&BenScanner s, &BenEvent ev) -> int64 {
         $if (s.at < s.src.len && s.src[s.at] == '-') { minus <- true; s.at += 1; }
         $if (!ben_digits(s, 'e', 0x8000000000000000, &v)) { $ret -22; }
         $if ((minus && v == 0) || (!minus && v == 0x8000000000000000)) { $ret -22; }
-        $if (minus) { ev.integer <- (0 - v) as int64; } $else { ev.integer <- v as int64; }
+        $if (minus) { ev.integer <- wrapping_sub(0, v) as int64; } $else { ev.integer <- v as int64; }
         ev.kind <- BEN_INTEGER;
         ben_value_done(s);
         $ret 1;
@@ -185,7 +185,7 @@ $fn:"ben_put_decimal"(&[uint8] out, &uint64 n, uint64 v) -> bool {
 $fn:"ben_put_integer"(&[uint8] out, &uint64 n, int64 v) -> bool {
     $var: uint64 start <- *n;
     $var: bool ok <- ben_put(out, n, "i");
-    $if (v < 0) { ok <- ok && ben_put(out, n, "-") && ben_put_decimal(out, n, 0 - (v as uint64)); }
+    $if (v < 0) { ok <- ok && ben_put(out, n, "-") && ben_put_decimal(out, n, wrapping_sub(0, v as uint64)); }
     $else { ok <- ok && ben_put_decimal(out, n, v as uint64); }
     ok <- ok && ben_put(out, n, "e");
     $if (!ok) { *n <- start; }

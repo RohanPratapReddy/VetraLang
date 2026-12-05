@@ -47,7 +47,10 @@ $fn:"sync_now_ns"() -> uint64 {
 # sync_remaining_ns(deadline_ns, timeout_ns) -> the time left until the deadline (at least 1), or 0 when the timeout was 0 (no timeout); sync_expired(deadline_ns, timeout_ns) -> bool
 $fn:"sync_deadline"(uint64 timeout_ns) -> uint64 {
     $if (timeout_ns == 0) { $ret 0; }
-    $ret sync_now_ns() + timeout_ns;
+    $var: uint64 now <- sync_now_ns();
+    # a timeout past the end of the clock stays the furthest deadline
+    $if (timeout_ns > 0xFFFFFFFFFFFFFFFF - now) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $ret now + timeout_ns;
 }
 
 $fn:"sync_expired"(uint64 deadline_ns) -> bool {

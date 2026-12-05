@@ -29,8 +29,8 @@ $fn:"value_container_address_resolve"(&[uint8] b, &ContainerHeader h, uint64 i, 
         $if (off > b.len - base) { $ret ERR_VALUE_CONTAINER_BAD_ADDRESS; }
         t <- base + off;
     } $else {
-        $if (0 - off > base) { $ret ERR_VALUE_CONTAINER_BAD_ADDRESS; }
-        t <- base - (0 - off);
+        $if (wrapping_sub(0, off) > base) { $ret ERR_VALUE_CONTAINER_BAD_ADDRESS; }
+        t <- base - wrapping_sub(0, off);
     }
     $if (t > b.len || len > b.len - t) { $ret ERR_VALUE_CONTAINER_BAD_ADDRESS; }
     *target_byte <- t;

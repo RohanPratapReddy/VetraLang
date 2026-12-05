@@ -132,7 +132,7 @@ $fn:"enc_pb_zigzag64"(int64 v) -> uint64 {
 }
 
 $fn:"enc_pb_unzigzag64"(uint64 v) -> int64 {
-    $ret ((v >&s 1) ^ (0 - (v & 1))) as int64;
+    $ret ((v >&s 1) ^ wrapping_sub(0, v & 1)) as int64;
 }
 
 $fn:"enc_pb_zigzag32"(int64 v) -> uint64 {
@@ -140,7 +140,7 @@ $fn:"enc_pb_zigzag32"(int64 v) -> uint64 {
 }
 
 $fn:"enc_pb_unzigzag32"(uint64 v) -> int64 {
-    $var: uint64 x <- ((v & 0xFFFFFFFF) >&s 1) ^ (0 - (v & 1));
+    $var: uint64 x <- ((v & 0xFFFFFFFF) >&s 1) ^ wrapping_sub(0, v & 1);
     $var: uint64 low <- x & 0xFFFFFFFF;
     $if ((low & 0x80000000) != 0) {
         $ret (low | 0xFFFFFFFF00000000) as int64;
@@ -794,7 +794,7 @@ $fn:"enc_mp_next"(&[uint8] d, &uint64 pos, &MpItem item, &EncError e) -> int64 {
     item.kind <- kind;
     $if (kind == MP_EXT) {
         $if (at >= d.len) { $ret enc_fail(e, ENC_ERR_PROTO_WIRE_ERROR, at); }
-        item.ext <- (d[at] as uint64 | (0 - (d[at] as uint64 & 128))) as int64;
+        item.ext <- (d[at] as uint64 | wrapping_sub(0, d[at] as uint64 & 128)) as int64;
         at += 1;
     }
     $if (payload > d.len - at) {

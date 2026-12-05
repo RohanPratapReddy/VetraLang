@@ -85,9 +85,11 @@ $fn:"ser_ct_build"(&ValueLimits lim, &[uint8] buf, &RecordReader rd, &SerDoc d, 
     $else $if (k == SER_ARRAY || k == SER_MAP) {
         s <- value_container_record_next_uint(lim, buf, rd, &v);
         $if (s != 0) { *st <- s; $ret 0; }
+        # the count is checked before it is doubled: it is whatever the bytes say
+        $if (v > rd.end) { *st <- ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; $ret 0; }
         total <- v;
         $if (k == SER_MAP) { total <- v * 2; }
-        $if (v > rd.end || total > rd.end) { *st <- ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; $ret 0; }
+        $if (total > rd.end) { *st <- ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; $ret 0; }
         n <- ser_new(d, k, v, 0);
         $if (n == 0) { *st <- ERR_VALUE_CONTAINER_LIMIT_EXCEEDED; $ret 0; }
         $while (i < total) {

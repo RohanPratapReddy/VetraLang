@@ -64,7 +64,7 @@ $fn:"loc_text_number"(&LocText t, uint64 v, uint64 width) {
 }
 
 $fn:"loc_text_signed"(&LocText t, int64 v) {
-    $if (v < 0) { loc_text_put(t, "-"); loc_text_number(t, 0 - (v as uint64), 0); }
+    $if (v < 0) { loc_text_put(t, "-"); loc_text_number(t, wrapping_sub(0, v as uint64), 0); }
     $else { loc_text_number(t, v as uint64, 0); }
     $ret;
 }
@@ -80,8 +80,8 @@ $fn:"loc_format_percent"(&LocaleStyle s, int64 numerator, int64 denominator, uin
     $var: uint64 v <- 0;
     $var: bool minus <- false;
     $if (denominator == 0 || digits > 6) { $ret -22; }
-    $if (numerator < 0) { a <- 0 - a; minus <- true; }
-    $if (denominator < 0) { b <- 0 - b; minus <- !minus; }
+    $if (numerator < 0) { a <- wrapping_sub(0, a); minus <- true; }
+    $if (denominator < 0) { b <- wrapping_sub(0, b); minus <- !minus; }
     $while (i < digits) { scale <- scale * 10; i += 1; }
     $if (a > 0xFFFFFFFFFFFFFFFF // (scale * 100) || b > 0x7FFFFFFFFFFFFFFF) { $ret -22; }
     v <- a * scale * 100;
@@ -103,7 +103,7 @@ $fn:"loc_format_compact"(&LocaleStyle s, int64 v, &[uint8] out) -> int64 {
     $var: uint64 level <- 0;
     $var: uint64 tenths <- 0;
     t.out <- out; t.n <- 0; t.full <- 0;
-    $if (v < 0) { a <- 0 - a; loc_text_put(&t, "-"); }
+    $if (v < 0) { a <- wrapping_sub(0, a); loc_text_put(&t, "-"); }
     $while (level < 6 && a // unit >= 1000) { unit <- unit * 1000; level += 1; }
     $if (level == 0) { loc_text_number(&t, a, 0); $ret loc_text_end(&t); }
     # one decimal below ten units, none above
@@ -147,7 +147,7 @@ $fn:"loc_format_relative"(&LocaleStyle s, int64 seconds, &[uint8] out) -> int64 
     $var: uint64 count <- 0;
     t.out <- out; t.n <- 0; t.full <- 0;
     $if (seconds == 0) { loc_text_put(&t, s.present); $ret loc_text_end(&t); }
-    $if (seconds < 0) { a <- 0 - a; }
+    $if (seconds < 0) { a <- wrapping_sub(0, a); }
     $while (i < 6 && a < size[i]) { i += 1; }
     count <- a // size[i];
     $if (seconds > 0) { loc_text_put(&t, s.before_future); }

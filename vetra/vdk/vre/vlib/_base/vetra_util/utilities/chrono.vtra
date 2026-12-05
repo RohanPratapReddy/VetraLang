@@ -67,7 +67,7 @@ $fn:"util_scaled"(int64 count, uint64 mul, uint64 div, uint64 mode, &int64 out) 
     $var: uint64 twice <- 0;
     $if (count < 0) {
         neg <- 1;
-        mag <- 0 - (count as uint64);
+        mag <- wrapping_sub(0, count as uint64);
     } $else {
         mag <- count as uint64;
     }
@@ -88,7 +88,7 @@ $fn:"util_scaled"(int64 count, uint64 mul, uint64 div, uint64 mode, &int64 out) 
     q <- q + up;
     $if (neg == 1) {
         $if (q > 0x8000000000000000) { $ret 0 - 1; }
-        *out <- (0 - q) as int64;
+        *out <- wrapping_sub(0, q) as int64;
     } $else {
         $if (q > 0x7FFFFFFFFFFFFFFF) { $ret 0 - 1; }
         *out <- q as int64;

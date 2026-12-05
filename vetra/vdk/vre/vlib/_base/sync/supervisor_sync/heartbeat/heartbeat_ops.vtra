@@ -20,7 +20,7 @@ $fn:"heartbeat_beat"(&uint8 h, uint64 now) -> int64 {
     $if (((h as uint64) & 7) != 0) { $ret SSYNC_E_UNALIGNED; }
     atomic_fetch_add_u64(atomic_at(h, 8), 1);
     $while (tries < GATE_RETRY_MAX) {
-        $if (((now - cur) as int64) <= 0) { $ret SSYNC_OK; }
+        $if ((wrapping_sub(now, cur) as int64) <= 0) { $ret SSYNC_OK; }
         $if (atomic_compare_exchange_u64(h, cur, now) == cur) { $ret SSYNC_OK; }
         cur <- atomic_load_acquire_u64(h);
         tries <- tries + 1;
@@ -29,7 +29,7 @@ $fn:"heartbeat_beat"(&uint8 h, uint64 now) -> int64 {
 }
 # whole intervals elapsed since the last beat (0 when none or when the clock did not advance)
 $fn:"heartbeat_missed"(&uint8 h, uint64 now) -> uint64 {
-    $var: uint64 d <- now - atomic_load_acquire_u64(h);
+    $var: uint64 d <- wrapping_sub(now, atomic_load_acquire_u64(h));
     $var: uint64 iv <- atomic_load_u64(atomic_at(h, 16));
     $if (((d) as int64) <= 0 || iv == 0) { $ret 0; }
     $ret d // iv;

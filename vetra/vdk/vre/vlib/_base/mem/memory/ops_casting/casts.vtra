@@ -57,7 +57,8 @@ $fn:"wide_i64"(int64 v) -> Wide {
     w.neg <- x < 0;
     w.mag <- x as uint64;
     $if (x < 0) {
-        w.mag <- (0 - x) as uint64;
+        # also the smallest value, whose magnitude no int64 holds
+        w.mag <- wrapping_sub(0, w.mag);
     }
     w.bits <- 8 * 8;
     w.is_signed <- true;
@@ -131,7 +132,7 @@ $fn:"cast_status"(Wide w, uint64 dst_bits, bool dst_signed) -> int64 {
 $fn:"cast_wrap_bits"(Wide w, uint64 dst_bits) -> uint64 {
     $var: uint64 v <- w.mag;
     $if (w.neg) {
-        v <- 0 - w.mag;
+        v <- wrapping_sub(0, w.mag);
     }
     $ret v & opsi_mask(dst_bits);
 }
@@ -176,9 +177,9 @@ $fn:"saturating_cast_i8"(Wide w) -> int8 {
     $var: uint64 limit <- 1 <&s (1 * 8 - 1);
     $if (w.neg) {
         $if (w.mag > limit) {
-            $ret (0 - limit) as int8;
+            $ret wrapping_sub(0, limit) as int8;
         }
-        $ret (0 - w.mag) as int8;
+        $ret wrapping_sub(0, w.mag) as int8;
     }
     $if (w.mag > limit - 1) {
         $ret (limit - 1) as int8;
@@ -209,9 +210,9 @@ $fn:"saturating_cast_i16"(Wide w) -> int16 {
     $var: uint64 limit <- 1 <&s (2 * 8 - 1);
     $if (w.neg) {
         $if (w.mag > limit) {
-            $ret (0 - limit) as int16;
+            $ret wrapping_sub(0, limit) as int16;
         }
-        $ret (0 - w.mag) as int16;
+        $ret wrapping_sub(0, w.mag) as int16;
     }
     $if (w.mag > limit - 1) {
         $ret (limit - 1) as int16;
@@ -242,9 +243,9 @@ $fn:"saturating_cast_i32"(Wide w) -> int32 {
     $var: uint64 limit <- 1 <&s (4 * 8 - 1);
     $if (w.neg) {
         $if (w.mag > limit) {
-            $ret (0 - limit) as int32;
+            $ret wrapping_sub(0, limit) as int32;
         }
-        $ret (0 - w.mag) as int32;
+        $ret wrapping_sub(0, w.mag) as int32;
     }
     $if (w.mag > limit - 1) {
         $ret (limit - 1) as int32;
@@ -275,9 +276,9 @@ $fn:"saturating_cast_i64"(Wide w) -> int64 {
     $var: uint64 limit <- 1 <&s (8 * 8 - 1);
     $if (w.neg) {
         $if (w.mag > limit) {
-            $ret (0 - limit) as int64;
+            $ret wrapping_sub(0, limit) as int64;
         }
-        $ret (0 - w.mag) as int64;
+        $ret wrapping_sub(0, w.mag) as int64;
     }
     $if (w.mag > limit - 1) {
         $ret (limit - 1) as int64;

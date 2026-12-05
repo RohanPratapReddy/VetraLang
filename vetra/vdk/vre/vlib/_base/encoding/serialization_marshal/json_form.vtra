@@ -31,7 +31,8 @@ $fn:"ser_out_dec"(&SerOut w, uint64 v, bool negative) {
     $var: Arr[uint8:24] t;
     $var: uint64 n <- 0;
     $var: uint64 u <- v;
-    $if (negative) { u <- 0 - v; ser_out_put(w, '-'); }
+    # v holds the two's complement bits of the negative number
+    $if (negative) { u <- wrapping_sub(0, v); ser_out_put(w, '-'); }
     $if (u == 0) { ser_out_put(w, '0'); $ret; }
     $while (u > 0) { t[n] <- ('0' + u % 10) as uint8; u <- u // 10; n += 1; }
     $while (n > 0) { n -= 1; ser_out_put(w, t[n] as uint64); }

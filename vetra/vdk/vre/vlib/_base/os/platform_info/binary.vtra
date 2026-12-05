@@ -43,17 +43,18 @@ $fn:"platform_linkage_text"(uint64 linkage, &[uint8] out) -> int64 {
     $if (linkage == LINK_PE) { $ret platform_put(out, 0, "WindowsPE"); }
     $ret 0;
 }
-# libc_ver: the highest GLIBC_major.minor tag in the bytes. Returns 1 when found (major and minor set), 0 otherwise.
+# libc_ver: the highest GLIBC_major.minor tag in the bytes (a number of more than nine digits makes no tag). Returns 1 when found (major and minor set),
+# 0 otherwise.
 $fn:"platform_libc_glibc"(&[uint8] d, &uint64 major, &uint64 minor) -> int64 {
-    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: bool found <- false;
+    $var: uint64 i <- 0; $var: uint64 j <- 0; $var: uint64 a <- 0; $var: uint64 b <- 0; $var: bool found <- false; $var: uint64 na <- 0; $var: uint64 nb <- 0;
     $while (i + 6 < d.len) {
         $if (d[i] == 'G' && d[i + 1] == 'L' && d[i + 2] == 'I' && d[i + 3] == 'B' && d[i + 4] == 'C' && d[i + 5] == '_' && d[i + 6] >= '0' && d[i + 6] <= '9') {
-            j <- i + 6; a <- 0; b <- 0;
-            $while (j < d.len && d[j] >= '0' && d[j] <= '9') { a <- a * 10 + (d[j] - '0'); j += 1; }
+            j <- i + 6; a <- 0; b <- 0; na <- 0; nb <- 0;
+            $while (j < d.len && d[j] >= '0' && d[j] <= '9') { $if (na < 9) { a <- a * 10 + (d[j] - '0') as uint64; } na += 1; j += 1; }
             $if (j < d.len && d[j] == '.') {
                 j += 1;
-                $while (j < d.len && d[j] >= '0' && d[j] <= '9') { b <- b * 10 + (d[j] - '0'); j += 1; }
-                $if (!found || a > *major || (a == *major && b > *minor)) { *major <- a; *minor <- b; found <- true; }
+                $while (j < d.len && d[j] >= '0' && d[j] <= '9') { $if (nb < 9) { b <- b * 10 + (d[j] - '0') as uint64; } nb += 1; j += 1; }
+                $if (na <= 9 && nb <= 9 && (!found || a > *major || (a == *major && b > *minor))) { *major <- a; *minor <- b; found <- true; }
             }
             i <- j;
         } $else { i += 1; }

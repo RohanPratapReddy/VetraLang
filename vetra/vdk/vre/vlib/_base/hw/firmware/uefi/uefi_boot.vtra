@@ -33,7 +33,7 @@ $fn:"boot_info_descriptor_parse_uefi_handover"(&[uint8] map, uint64 desc_size, &
         phys <- fwb_le_quad(map, off + 8);
         $if (pages > 0x0000100000000000) { $ret ERR_FW_MEMORY_MAP_INVALID; }
         $if ((phys & 0xFFF) != 0) { $ret ERR_FW_MEMORY_MAP_INVALID; }
-        $if (pages * 4096 > 0 - phys && phys != 0) { $ret ERR_FW_MEMORY_MAP_INVALID; }
+        $if (pages * 4096 > wrapping_sub(0, phys) && phys != 0) { $ret ERR_FW_MEMORY_MAP_INVALID; }
         $if (pages != 0) {
             $if ((k + 1) * 3 > out.len) { *n <- k; $ret ERR_FW_BUFFER_TOO_SMALL; }
             out[3 * k] <- phys; out[3 * k + 1] <- pages * 4096; out[3 * k + 2] <- uefi_memory_kind(fwb_le_word(map, off));
