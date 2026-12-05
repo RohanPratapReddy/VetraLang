@@ -1,5 +1,6 @@
+# [$sync]: [$all]
 $lang: 6;
-# status: 0
+#status: 0
 # What a freestanding build needs from the tool chain, read from objects and images: no support library and no stack protector, probes only
 # by --stack-probe, any entry symbol, unused sections dropped by --gc-sections, and -g that adds debug sections without changing the code.
 # Nothing freestanding is run. Needs /usr/bin/as, ld, nm, objcopy, objdump and readelf, and clang for the other processors.
@@ -161,14 +162,14 @@ $fn: boot_outputs(ptr mvc, ptr folder) -> void {
     check(file_read("small.stage.mvc.elf") < 0, "an intermediate file is left beside", "small.stage");
 }
 $fn: firmware_objects(ptr mvc) -> void {
-    $var: ptr text <- "$lang: 6;\n$var: Arr[uint64:900] block;\n$fn: reset_work(uint64 a, uint64 b) -> uint64 { $var: Arr[uint64:900] local <- [0; 900]; local[b] <- a // b; $ret local[a] + block[b] + a % b; }\n";
+    $var: ptr text <- "# [$sync]: [$all]\n$lang: 6;\n$var: Arr[uint64:900] block;\n$fn: reset_work(uint64 a, uint64 b) -> uint64 { $var: Arr[uint64:900] local <- [0; 900]; local[b] <- a // b; $ret local[a] + block[b] + a % b; }\n";
     $if (!file_write("bare.vtra", text, text_length(text))) { check(false, "cannot write", "bare.vtra"); $ret; }
     $if (build(mvc, "--profile=firmware", "--target=x86_64", "-c", "-g", "bare.vtra", "bare.x86_64.o")) { check(read_with("/usr/bin/nm", "-u", "bare.x86_64.o") == 0, "undefined symbols in a firmware object for", "x86_64"); }
     $if (build(mvc, "--profile=firmware", "--target=arm64", "-c", "-g", "bare.vtra", "bare.arm64.o")) { check(read_with("/usr/bin/nm", "-u", "bare.arm64.o") == 0, "undefined symbols in a firmware object for", "arm64"); }
     $if (build(mvc, "--profile=firmware", "--target=riscv64", "-c", "-g", "bare.vtra", "bare.riscv64.o")) { check(read_with("/usr/bin/nm", "-u", "bare.riscv64.o") == 0, "undefined symbols in a firmware object for", "riscv64"); }
 }
 $fn: hosted(ptr mvc) -> void {
-    $var: ptr text <- "$lang: 6;\n$import: user;\n$var: uint64 counter;\n$var: uint64 unused_word <- 4;\n$fn: unused_function() -> uint64 { $ret unused_word; }\n$fn: main() -> int32 { counter <- 41; print_line(\"hosted\"); $if (counter + 1 != 42) { $ret 1; } $ret 0; }\n";
+    $var: ptr text <- "# [$sync]: [$all]\n$lang: 6;\n$import: user;\n$var: uint64 counter;\n$var: uint64 unused_word <- 4;\n$fn: unused_function() -> uint64 { $ret unused_word; }\n$fn: main() -> int32 { counter <- 41; print_line(\"hosted\"); $if (counter + 1 != 42) { $ret 1; } $ret 0; }\n";
     $if (!file_write("hosted.vtra", text, text_length(text))) { check(false, "cannot write", "hosted.vtra"); $ret; }
     $if (!build(mvc, "--gc-sections", "-g", "", "", "hosted.vtra", "hosted")) { $ret; }
     command_start("./hosted");
@@ -177,7 +178,7 @@ $fn: hosted(ptr mvc) -> void {
 }
 # a user program may be placed by a linker script of its own
 $fn: placed_user(ptr mvc, ptr folder) -> void {
-    $var: ptr text <- "$lang: 6;\n$fn: placed() -> int64 { $ret 42; }\n$fn: main() -> int64 { $if ((placed as uint64) < 0x7000000 || (placed as uint64) >= 0x8000000) { $ret 1; } $ret placed() - 42; }\n";
+    $var: ptr text <- "# [$sync]: [$all]\n$lang: 6;\n$fn: placed() -> int64 { $ret 42; }\n$fn: main() -> int64 { $if ((placed as uint64) < 0x7000000 || (placed as uint64) >= 0x8000000) { $ret 1; } $ret placed() - 42; }\n";
     $if (!file_write("placed.vtra", text, text_length(text))) { check(false, "cannot write", "placed.vtra"); $ret; }
     $var: ptr script <- joined(folder, "/fixtures/user_placed.ld");
     $if (!build(mvc, "-T", script, "", "", "placed.vtra", "placed")) { $ret; }

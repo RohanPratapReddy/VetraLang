@@ -2641,11 +2641,38 @@ $fn: main() -> i64 { $sync $with { } $ret 0; }
 === sync_and_async | sync_form |
 $sync $async $fn: one() -> void { }
 $fn: main() -> i64 { $ret 0; }
-=== sync_variable | sync_form |
-$sync $var: u32 x;
+=== sync_constant | sync_form |
+$sync $const: u32 x <- 1;
 $fn: main() -> i64 { $ret 0; }
 === sync_statement | sync_form |
 $fn: main() -> i64 { $sync $ret 0; }
 === sync_block_yield | sync_suspends |
 $async $fn: one() -> void { $sync { $yield; } }
+$fn: main() -> i64 { $ret 0; }
+=== unmarked_function | unmarked_function |
+$fn: main() -> i64 { $ret 0; }
+=== unmarked_second_function | unmarked_function |
+$sync $fn: one() -> void { }
+$fn: main() -> i64 { $ret 0; }
+=== unmarked_tag_not_first | unmarked_function |
+
+# [$sync]: [$all]
+$fn: main() -> i64 { $ret 0; }
+=== unmarked_tag_misspelt | malformed_file_tag |
+# [$sync]: $all
+$fn: main() -> i64 { $ret 0; }
+=== unmarked_exception_kernel | unmarked_exception | --unmarked-sources=compl --profile=kernel
+$fn: main() -> i64 { $ret 0; }
+=== unmarked_foreign_under_async | mark_conflict |
+# [$async]: [$all]
+$extern: "C" { $fn: other() -> void; }
+$sync $fn: main() -> i64 { $ret 0; }
+=== sync_clause_unknown | sync_clause |
+$sync($when: $task) $fn: one() -> void { }
+$fn: main() -> i64 { $ret 0; }
+=== sync_clause_value | sync_clause |
+$sync($on: $thread) $fn: one() -> void { }
+$fn: main() -> i64 { $ret 0; }
+=== sync_twice | sync_form |
+$sync $sync $fn: one() -> void { }
 $fn: main() -> i64 { $ret 0; }

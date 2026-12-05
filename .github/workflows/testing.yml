@@ -13,7 +13,8 @@
 #   name.out                         the program's standard output must be exactly this
 #   fixtures/                        data read by tests (a test finds it through the folder VETRA_TEST_DIR)
 #   a folder named mvc               its tests are compiled with mvc; header lines `# flags:`, `# status:`, `# stderr:` are read,
-#                                    and mvc/refuse/cases.txt holds refusal cases (`=== name | diagnostic | flags`, then the source).
+#                                    and mvc/refuse/cases.txt holds refusal cases (`=== name | diagnostic | flags`, then the source;
+#                                    the file tag `# [$sync]: [$all]` is put first unless the name starts with `unmarked_`).
 #                                    mvc/compare and mvc/link need C objects or scripts and are reported as not run.
 #
 # The job "mvc on ARM64 and RISC-V 64" builds the mvc tests that need no x86_64 library for those targets and runs them under qemu-user,
@@ -201,7 +202,8 @@ jobs:
             cases=$(mktemp -d "$work/refuse.XXXXXX")
             awk -v dir="$cases" '
               /^=== / { split(substr($0, 5), f, "|"); gsub(/ /, "", f[1]); gsub(/ /, "", f[2]); sub(/^ */, "", f[3]); n = f[1]
-                        print f[2] > (dir "/" n ".expect"); print f[3] > (dir "/" n ".flags"); next }
+                        print f[2] > (dir "/" n ".expect"); print f[3] > (dir "/" n ".flags")
+                        if (n !~ /^unmarked_/) print "# [$sync]: [$all]" > (dir "/" n ".vtra"); next }
               n { print > (dir "/" n ".vtra") }' "$table"
             for src in "$cases"/*.vtra; do
               [ -f "$src" ] || continue

@@ -1,3 +1,4 @@
+# [$sync]: [$all]
 $lang: 6;
 # status: 0
 # nano-debug: each named pattern and heuristic is found where it is written and not where the source answers it; a hosted run reports the
@@ -53,8 +54,8 @@ $fn: clean(ptr what, ptr text) -> void {
     silent(n, what, "warning[nano_");
 }
 $fn: patterns() -> void {
-    found("a wait without a limit", "$fn: f() -> void {\n    $while ((read_volatile(&device.status) & 1) == 0) { }\n}\n", "watched.vtra:6:5: warning[nano_unbounded_wait]: pattern, denial of service");
-    found("a wait in a loop without condition", "$fn: f() -> void {\n    $loop {\n        $var: uint32 s <- read_volatile(&device.status);\n        $if ((s & 1) != 0) { $break; }\n    }\n}\n", "watched.vtra:6:5: warning[nano_unbounded_wait]");
+    found("a wait without a limit", "$fn: f() -> void {\n    $while ((read_volatile(&device.status) & 1) == 0) { }\n}\n", "watched.vtra:7:5: warning[nano_unbounded_wait]: pattern, denial of service");
+    found("a wait in a loop without condition", "$fn: f() -> void {\n    $loop {\n        $var: uint32 s <- read_volatile(&device.status);\n        $if ((s & 1) != 0) { $break; }\n    }\n}\n", "watched.vtra:7:5: warning[nano_unbounded_wait]");
     clean("a counted wait", "$fn: f() -> bool {\n    $var: int64 left <- 100;\n    $while ((read_volatile(&device.status) & 1) == 0) {\n        $if (left == 0) { $ret false; }\n        left -= 1;\n    }\n    $ret true;\n}\n");
     found("a bound read each round", "$fn: f() -> void {\n    $var: uint32 i <- 0;\n    $while (i < read_volatile(&device.length)) { i += 1; }\n}\n", "warning[nano_outside_bound]");
     found("recursion through two functions", "$fn: a(int64 n) -> void { $if (n > 0) { b(n); } }\n$fn: b(int64 n) -> void { a(n - 1); }\n", "warning[nano_recursion]");
@@ -62,7 +63,7 @@ $fn: patterns() -> void {
     found("a large frame", "$fn: f() -> uint8 {\n    $var: Arr[uint8:4096] room;\n    room[0] <- 1;\n    $ret room[0];\n}\n", "warning[nano_large_frame]: pattern, denial of service");
     found("a value used untested", "$fn: f() -> uint8 {\n    $var: uint32 at <- read_volatile(&device.length);\n    $ret buffer[at];\n}\n", "warning[nano_unchecked_value]: pattern, vulnerability");
     clean("a value tested first", "$fn: f() -> uint8 {\n    $var: uint32 at <- read_volatile(&device.length);\n    $if (at >= 64) { $ret 0; }\n    $ret buffer[at];\n}\n");
-    found("a value read twice", "$fn: f() -> uint8 {\n    $var: uint32 n <- read_volatile(&device.length);\n    $if (n >= 64) { $ret 0; }\n    n <- read_volatile(&device.length);\n    $ret buffer[n];\n}\n", "watched.vtra:8:23: warning[nano_double_read]");
+    found("a value read twice", "$fn: f() -> uint8 {\n    $var: uint32 n <- read_volatile(&device.length);\n    $if (n >= 64) { $ret 0; }\n    n <- read_volatile(&device.length);\n    $ret buffer[n];\n}\n", "watched.vtra:9:23: warning[nano_double_read]");
     found("a write placed by a parameter", "$fn: f(ptr into, int64 where) -> void { store_u8(into + where, 0); }\n", "warning[nano_unchecked_offset]");
     clean("a write placed by a tested parameter", "$fn: f(ptr into, int64 where) -> void { $if (where < 64) { store_u8(into + where, 0); } }\n");
     found("an allocation never tested", "$fn: slab_allocate() -> ptr { $ret (&buffer[0]) as ptr; }\n$fn: f() -> void {\n    $var: ptr p <- slab_allocate();\n    store_u8(p, 1);\n}\n", "warning[nano_unchecked_result]");
@@ -84,13 +85,13 @@ $fn: runs() -> void {
     $var: int64 n <- watched(0 as ptr);
     check(last_status == 5, "the exit status of the watched program", "5");
     says(n, "the report lacks", "nano: static findings: 0");
-    says(n, "the report lacks", "nano: function watched.vtra:4 step calls=2 ");
-    says(n, "the report lacks", "nano: function watched.vtra:5 main calls=1 ");
-    says(n, "the report lacks", "nano: shared data at watched.vtra:4 atomic add times=2");
+    says(n, "the report lacks", "nano: function watched.vtra:5 step calls=2 ");
+    says(n, "the report lacks", "nano: function watched.vtra:6 main calls=1 ");
+    says(n, "the report lacks", "nano: shared data at watched.vtra:5 atomic add times=2");
     says(n, "the report lacks", "nano: system call at library/user/");
     says(n, "the report lacks", " last number=1 last result=");
     says(n, "the report lacks", "nano: heap of the user library allocations=1 releases=1 most live bytes=100");
-    says(n, "the report lacks", "nano:   enter watched.vtra:4 step");
+    says(n, "the report lacks", "nano:   enter watched.vtra:5 step");
     # a fault: the report follows it, with what was still running
     source_start();
     add("$fn: down(int64 n) -> int64 {\n    $if (n == 0) { $ret load_i64(0 as ptr); }\n    $ret down(n - 1);\n}\n$fn: main() -> int64 { $ret down(2); }\n");
@@ -98,7 +99,7 @@ $fn: runs() -> void {
     check(last_status == 101, "the exit status after a fault", "101");
     says(n, "the fault report lacks", "mvc fault: use of a null pointer");
     says(n, "the report after a fault lacks", "nano: still running at the end, innermost first; frames=4");
-    says(n, "the report after a fault lacks", "nano: function watched.vtra:2 down calls=3 ");
+    says(n, "the report after a fault lacks", "nano: function watched.vtra:3 down calls=3 ");
     # the program ends by itself, without returning from main
     source_start();
     add("$import: user;\n$fn: main() -> int64 {\n    process_leave(9);\n    $ret 0;\n}\n");

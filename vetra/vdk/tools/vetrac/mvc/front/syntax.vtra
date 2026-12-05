@@ -327,6 +327,14 @@ $fn: line_is(ptr data, ptr text) -> bool {
     $while (byte_at(data, i) == 32 || byte_at(data, i) == 9 || byte_at(data, i) == 13) { i <- i + 1; }
     $ret byte_at(data, i) == 10 || byte_at(data, i) == 0;
 }
+$fn: begins(ptr data, ptr text) -> bool {
+    $var: int64 i <- 0;
+    $while (byte_at(text, i) != 0) {
+        $if (byte_at(data, i) != byte_at(text, i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
 $fn: tag_line(ptr data) -> int64 {
     $if (line_is(data, "# [$sync]: [$all]")) { $ret FL_SYNC; }
     $if (line_is(data, "# [$async]: [$all]")) { $ret FL_ASYNC; }
@@ -336,6 +344,7 @@ $fn: tag_line(ptr data) -> int64 {
 $fn: file_tags(ptr cx, ptr file) -> void {
     $var: ptr data <- rdp(file, F_DATA);
     wr(file, F_MARK, tag_line(data));
+    $if (rd(file, F_MARK) == 0 && (begins(data, "# [$sync]") || begins(data, "# [$async]"))) { fail(cx, 0 as ptr, "malformed_file_tag", join_text(cx, rdp(file, F_PATH), ": line 1 starts as a file tag and is not one; only \"# [$sync]: [$all]\" and \"# [$async]: [$all]\" are read")); }
     $if (rd(file, F_MARK) == 0) { $ret; }
     $var: ptr parts <- list_new(cx);
     wrp(file, F_PARTS, parts);
