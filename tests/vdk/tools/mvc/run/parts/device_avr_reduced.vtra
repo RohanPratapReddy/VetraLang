@@ -1,0 +1,16 @@
+# [$sync]: [$all]
+$lang: 6;
+# the library of the reduced AVR core: compiled for the parts by run/chips, never run
+$import: devices/avr_reduced;
+
+$fn: main() -> int32 {
+    $if (!avr_reduced_clock_prescale(0)) { $ret 1; }
+    $if (!avr_reduced_watchdog_start(5, 1)) { $ret 2; }
+    avr_reduced_watchdog_feed();
+    avr_reduced_watchdog_off();
+    $if (!avr_reduced_direction(0, 1, true)) { $ret 3; }
+    $if (!avr_reduced_pull_up(0, 2, true)) { $ret 4; }
+    $if (!avr_reduced_set(0, 1, avr_reduced_low_port_read(2))) { $ret 5; }
+    $if (avr_reduced_high_port_read(0)) { $ret 6; }
+    $ret 0;
+}

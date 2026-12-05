@@ -4,16 +4,19 @@ $lang: 6;
 # sequence: an unlocking write and the new value within four clock cycles, with interrupts masked; the status register is put back after.
 # Written from the documents; never run on a chip.
 #
-# Four designs are covered, each only for the parts whose documents were read; the functions of one must not be used on a part of another:
-#   avr_watchdog_*       ATmega48A to ATmega328P, ATmega640 to ATmega2560, ATmega16U4 and ATmega32U4 (control register at data address
-#                        0x60), ATtiny25/45/85 and ATtiny24A/44A/84A (at 0x41). The program names the address; one of the two constants.
+# Four designs are covered, each only for the parts whose documents were read; the functions of one must not be used on a part of another
+# (the reduced core parts have a library of their own, devices/avr_reduced):
+#   avr_watchdog_*       ATmega48A to ATmega328P, ATmega640 to ATmega2560, ATmega16U4 and ATmega32U4, ATmega164A to ATmega1284P,
+#                        ATmega8U2/16U2/32U2 (control register at data address 0x60), ATtiny25/45/85, ATtiny24A/44A/84A, ATtiny13A,
+#                        ATtiny2313A/4313 (at 0x41). The program names the address; one of the two constants.
 #   avr_reset_watchdog_start (with avr_watchdog_off and avr_watchdog_feed, address 0x41)
-#                        ATmega8A and ATtiny26: reset alone, eight periods, no interrupt.
-#   attiny1614_watchdog_*  ATtiny1614, ATtiny1616, ATtiny1617, ATtiny3216, ATtiny3217, AVR128DB28/32/48/64, AVR32DB28/32/48 and
+#                        ATmega8A, ATmega32A and ATtiny26: reset alone, eight periods, no interrupt.
+#   attiny1614_watchdog_*  ATtiny212/214/412/414/416, ATtiny1614/1616/1617, ATtiny3216/3217, AVR128DB28/32/48/64, AVR32DB28/32/48 and
 #                        AVR64DD28/32 (control block at 0x0100, unlocked through the configuration change protection register). The name
 #                        is that of the first part it was written for.
 #   xmega_watchdog_*     XMEGA AU (control block at 0x0080, the same protection, with change enable bits of its own).
-# Other AVR parts (among them ATmega4808/4809 and AVR128DA, whose data sheets the maker's server refused) have no function here.
+# Other AVR parts (among them ATmega4808/4809, ATmega328PB, ATmega16A, ATtiny40, ATtiny102/104 and AVR128DA, whose data sheets the
+# maker's server refused) have no function here.
 
 # data address of the watchdog control register
 $const: usize AVR_WATCHDOG_AT_60 <- 0x60;
@@ -69,7 +72,7 @@ $fn: avr_watchdog_start(usize control, uint8 prescaler, bool reset, bool interru
 @cfg(target_arch = "avr")
 $fn: avr_watchdog_off(usize control) -> void { avr_watchdog_set(control, 0); }
 
-# ---- ATmega8A, ATtiny26 -----------------------------------------------------------------------------------------------------------------
+# ---- ATmega8A, ATmega32A, ATtiny26 ------------------------------------------------------------------------------------------------------
 # reset after a period: prescaler 0 to 7 selects 16K to 2048K cycles of the watchdog oscillator (1 MHz at 5 V). The same timed sequence at
 # data address 0x41; these parts have neither an interrupt of the watchdog nor a fourth prescaler bit. The reset cause flag is cleared on
 # the way, which does no harm here. False, with nothing written, for a larger value

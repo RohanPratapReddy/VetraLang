@@ -1,0 +1,92 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: watchdog, clock prescaler and pins of the reduced core parts ATtiny4/5/9/10 and ATtiny20, from the maker's data
+# sheets and device files. A function takes at most what the argument registers of this core hold. Written from the documents; never run
+# on a chip.
+#
+# Watchdog: WDTCSR at I/O address 0x31 and clock prescaler CLKPSR at 0x36, both under configuration change protection (key 0xd8 into the
+# register at 0x3c); reset cause in the register at 0x3b, the watchdog's flag in bit 3.
+# Pins: input, direction, output and pull up registers in a row. A port is named by the address of its input register: 0 for port B of the
+# ATtiny4/5/9/10 and port A of the ATtiny20, 4 for port B of the ATtiny20.
+
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_watchdog_feed() -> void {
+    $unsafe { $asm: ($target <- "avr") { wdr } }
+}
+# writes the settings (reset enable 0x08, interrupt enable 0x40, prescaler in bits 2 to 0 and 5) with interrupts masked; the reset cause
+# flag of the watchdog is cleared first, since the reset enable bit cannot be cleared while it is set
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_watchdog_set(uint8 settings) -> void {
+    $var: uint8 value <- settings & 0x6f;
+    $unsafe { $asm: ($target <- "avr", $in <- (value)) {
+        in r23, 0x3f
+        cli
+        wdr
+        in r24, 0x3b
+        andi r24, 0xf7
+        out 0x3b, r24
+        ldi r24, 0xd8
+        out 0x3c, r24
+        out 0x31, r18
+        out 0x3f, r23
+    } }
+}
+# prescaler 0 to 9 selects 2K to 1024K cycles of the watchdog oscillator; action 1 resets, 2 interrupts, 3 interrupts first and resets
+# at the next time-out. False, with nothing written, for another value
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_watchdog_start(uint8 prescaler, uint8 action) -> bool {
+    $if (prescaler > 9 || action == 0 || action > 3) { $ret false; }
+    $var: uint8 settings <- (prescaler & 7) | ((prescaler & 8) <&s 2);
+    $if ((action & 1) != 0) { settings <- settings | 0x08; }
+    $if ((action & 2) != 0) { settings <- settings | 0x40; }
+    avr_reduced_watchdog_set(settings);
+    $ret true;
+}
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_watchdog_off() -> void { avr_reduced_watchdog_set(0); }
+
+# divides the clock by 2 to the power of select (0 to 8); the parts start with it divided by 8. False, with nothing written, for a larger
+# value
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_clock_prescale(uint8 select) -> bool {
+    $if (select > 8) { $ret false; }
+    $unsafe { $asm: ($target <- "avr", $in <- (select)) {
+        in r23, 0x3f
+        cli
+        ldi r24, 0xd8
+        out 0x3c, r24
+        out 0x36, r18
+        out 0x3f, r23
+    } }
+    $ret true;
+}
+
+# changes one bit of the register that lies offset behind a port's input register. Not safe against an interrupt that changes it
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_change(usize address, uint8 bit, bool on) -> bool {
+    $if (bit > 7) { $ret false; }
+    $var: uint8 now <- read_volatile(address as *uint8);
+    $if (on) { now <- now | (1 <&s bit); } $else { now <- now & ~(1 <&s bit); }
+    write_volatile(address as *uint8, now);
+    $ret true;
+}
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_direction(usize port, uint8 bit, bool output) -> bool { $ret avr_reduced_change(port + 1, bit, output); }
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_set(usize port, uint8 bit, bool high) -> bool { $ret avr_reduced_change(port + 2, bit, high); }
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_pull_up(usize port, uint8 bit, bool on) -> bool { $ret avr_reduced_change(port + 3, bit, on); }
+# the level at a pin of the port whose input register lies at address 0, which a pointer cannot name
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_low_port_read(uint8 bit) -> bool {
+    $if (bit > 7) { $ret false; }
+    $var: uint8 levels <- 0;
+    $unsafe { $asm: ($target <- "avr", $out <- levels) {
+        in r24, 0x00
+        ldi r25, 0
+    } }
+    $ret (levels & (1 <&s bit)) != 0;
+}
+# the same for port B of the ATtiny20, whose input register lies at address 4
+@cfg(target_feature = "avr-reduced")
+$fn: avr_reduced_high_port_read(uint8 bit) -> bool { $ret bit <= 7 && (read_volatile(4 as usize as *uint8) & (1 <&s bit)) != 0; }
