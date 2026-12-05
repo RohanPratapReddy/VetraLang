@@ -382,6 +382,8 @@ $cls: "FirDesigner" {
 }
 ```
 
+Built beyond the symmetric windowed, equal ripple and least squares designs (`_base/math/signal/shaping.vtra`): the quarter turn and differentiating filters as windowed ideal responses (not equal ripple), the sampled response design, the minimum phase filter through the real cepstrum (same length and magnitude as the input; the half length square root form of `scipy.signal.minimum_phase` is not offered) and integrator comb rate changes on `int64` (gain not removed; no droop compensator).
+
 ### 4.1 FIR design equations and facts
 
 - **Windowed-sinc**: ideal low-pass $h_d[n]=\frac{\sin(\omega_c(n-M))}{\pi(n-M)}$, $M=(N-1)/2$, $h_d[M]=\omega_c/\pi$; high-pass $=\delta[n-M]-h_{lp}$ (Types II/IV cannot realise high-pass or band-stop; `windowed_sinc` returns `ERR_SIGNALS_INVALID_FILTER_ORDER` if an even `num_taps` is requested for HP/BS), band-pass is the difference of two low-passes, passband gain normalised to 1 at the passband centre.
