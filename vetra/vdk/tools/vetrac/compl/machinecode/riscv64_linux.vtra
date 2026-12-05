@@ -1,0 +1,788 @@
+# [$sync]: [$all]
+# ============================================================================
+# SECTION: RISC-V 64 Linux back end (target matrix page 32, step 2). WRITTEN, NEVER RUN: no program of it was executed. Encodings follow the
+# RISC-V unprivileged instruction set manual (RV64I with the M, A, F and D extensions; no compressed forms), the system call numbers and
+# structures "asm-generic/unistd.h" and "asm-generic/stat.h".
+# ============================================================================
+# The model is that of the x86-64 back end: every temporary and local lives in a frame slot below s0; each operation loads its operands into
+# a0 and a1, computes and stores. t0..t2 are scratch inside one operation, t5 and t6 hold addresses and far targets. Calls between functions
+# of the program pass the first eight arguments in a0..a7 and the rest on the stack. Every jump, call and address is the pair "auipc" and an
+# instruction with a twelve bit offset, patched when the layout is known.
+# Registers: zero 0, ra 1, sp 2, t0 5, t1 6, t2 7, s0 8, a0..a7 10..17, t5 30, t6 31.
+# Not written for this target, and refused by name: foreign symbols ("$extern"), "$asm" blocks, packed operations, 128 bit atomics,
+# signal actions and epoll calls, system calls without a translation, sync regions that carry a target list.
+
+$fn: target_rv(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 3; }
+
+# ---- instruction forms ------------------------------------------------------------------------------------------------------
+$fn: rv_r(ptr cx, int64 op, int64 f3, int64 f7, int64 d, int64 s1, int64 s2) -> void { e32(cx, op | (d <&s 7) | (f3 <&s 12) | (s1 <&s 15) | (s2 <&s 20) | (f7 <&s 25)); }
+$fn: rv_i(ptr cx, int64 op, int64 f3, int64 d, int64 s1, int64 imm) -> void { e32(cx, op | (d <&s 7) | (f3 <&s 12) | (s1 <&s 15) | ((imm & 0xFFF) <&s 20)); }
+# a store of s2 at [s1 + imm]
+$fn: rv_s(ptr cx, int64 f3, int64 s2, int64 s1, int64 imm) -> void { e32(cx, 0x23 | ((imm & 31) <&s 7) | (f3 <&s 12) | (s1 <&s 15) | (s2 <&s 20) | (((imm >&s 5) & 127) <&s 25)); }
+# a conditional branch: f3 0 equal, 1 unequal, 4 less, 5 not less, 6 below, 7 not below
+$fn: rv_b_word(int64 f3, int64 s1, int64 s2, int64 off) -> int64 {
+    $ret 0x63 | (f3 <&s 12) | (s1 <&s 15) | (s2 <&s 20) | (((off >&s 11) & 1) <&s 7) | (((off >&s 1) & 15) <&s 8) | (((off >&s 5) & 63) <&s 25) | (((off >&s 12) & 1) <&s 31);
+}
+$fn: rv_b(ptr cx, int64 f3, int64 s1, int64 s2, int64 off) -> void { e32(cx, rv_b_word(f3, s1, s2, off)); }
+# forward inside one operation: emitted with no offset, patched when the target is reached
+$fn: rv_fwd(ptr cx, int64 f3, int64 s1, int64 s2) -> int64 { rv_b(cx, f3, s1, s2, 0); $ret x_pos(cx) - 4; }
+$fn: rv_here(ptr cx, int64 at) -> void { patch32(cx, at, a_get32(cx, at) | rv_b_word(0, 0, 0, x_pos(cx) - at)); }
+# "jal x0" forward inside one operation
+$fn: rv_skip(ptr cx) -> int64 { e32(cx, 0x6F); $ret x_pos(cx) - 4; }
+$fn: rv_land(ptr cx, int64 at) -> void {
+    $var: int64 d <- x_pos(cx) - at;
+    patch32(cx, at, 0x6F | (((d >&s 12) & 255) <&s 12) | (((d >&s 11) & 1) <&s 20) | (((d >&s 1) & 1023) <&s 21) | (((d >&s 20) & 1) <&s 31));
+}
+# a backward branch to "top"
+$fn: rv_back(ptr cx, int64 f3, int64 s1, int64 s2, int64 top) -> void { rv_b(cx, f3, s1, s2, top - x_pos(cx)); }
+# "at" and "target" are offsets in the image; the pair at "at" is auipc followed by an instruction whose offset sits in bits 20 to 31
+$fn: rv_patch_pair(ptr cx, int64 at, int64 target) -> void {
+    $var: int64 d <- target - at;
+    $var: int64 hi <- (d + 0x800) >&s 12;
+    patch32(cx, at, a_get32(cx, at) | ((hi & 0xFFFFF) <&s 12));
+    patch32(cx, at + 4, a_get32(cx, at + 4) | (((d - (hi <&s 12)) & 0xFFF) <&s 20));
+}
+# "auipc d" and "addi d, d": an address filled later
+$fn: rv_address(ptr cx, int64 d, int64 list, int64 count, int64 value) -> void {
+    $var: int64 n <- rd(cx, count);
+    $if (n >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "address fixups"); $sys_exit(1); }
+    wr(rd(cx, list) as ptr, n * 16, x_pos(cx)); wr(rd(cx, list) as ptr, n * 16 + 8, value);
+    wr(cx, count, n + 1);
+    e32(cx, 0x17 | (d <&s 7));
+    rv_i(cx, 0x13, 0, d, d, 0);
+}
+# a jump inside the function, to a label patched at its end: "auipc t6" and "jalr x0, t6"
+$fn: rv_jump_label(ptr cx, int64 label) -> void { add_jfix(cx, x_pos(cx), label); e32(cx, 0x17 | (31 <&s 7)); rv_i(cx, 0x67, 0, 0, 31, 0); }
+# a constant of any value into d
+$fn: rv_li(ptr cx, int64 d, int64 v) -> void {
+    $if (v >= -2048 && v < 2048) { rv_i(cx, 0x13, 0, d, 0, v); $ret; }
+    $var: int64 hi <- (v >&s 12) + ((v >&s 11) & 1);
+    $var: int64 lo <- v & 0xFFF;
+    $if (v >= -2147483648 && v < 2147483648) {
+        e32(cx, 0x37 | (d <&s 7) | ((hi & 0xFFFFF) <&s 12));
+        rv_i(cx, 0x1B, 0, d, d, lo);
+        $ret;
+    }
+    rv_li(cx, d, hi);
+    rv_i(cx, 0x13, 1, d, d, 12);
+    $if (lo != 0) { rv_i(cx, 0x13, 0, d, d, lo); }
+}
+$fn: rv_mv(ptr cx, int64 d, int64 s) -> void { rv_i(cx, 0x13, 0, d, s, 0); }
+$fn: rv_add(ptr cx, int64 d, int64 s1, int64 s2) -> void { rv_r(cx, 0x33, 0, 0, d, s1, s2); }
+$fn: rv_sub(ptr cx, int64 d, int64 s1, int64 s2) -> void { rv_r(cx, 0x33, 0, 0x20, d, s1, s2); }
+$fn: rv_shl_i(ptr cx, int64 d, int64 s, int64 n) -> void { rv_i(cx, 0x13, 1, d, s, n); }
+$fn: rv_shr_i(ptr cx, int64 d, int64 s, int64 n) -> void { rv_i(cx, 0x13, 5, d, s, n); }
+$fn: rv_sar_i(ptr cx, int64 d, int64 s, int64 n) -> void { rv_i(cx, 0x13, 5, d, s, 0x400 | n); }
+# loads: f3 0 byte, 1 half, 2 word, 3 double, 4 byte unsigned, 5 half unsigned, 6 word unsigned
+$fn: rv_load(ptr cx, int64 f3, int64 d, int64 base, int64 off) -> void { rv_i(cx, 0x03, f3, d, base, off); }
+# the address s0 + off into d
+$fn: rv_frame_address(ptr cx, int64 d, int64 off) -> void {
+    $if (off >= -2048) { rv_i(cx, 0x13, 0, d, 8, off); $ret; }
+    rv_li(cx, 31, off);
+    rv_add(cx, d, 8, 31);
+}
+$fn: rv_load_at(ptr cx, int64 reg, int64 off) -> void {
+    $if (off >= -2048) { rv_load(cx, 3, reg, 8, off); $ret; }
+    rv_frame_address(cx, 31, off); rv_load(cx, 3, reg, 31, 0);
+}
+$fn: rv_store_at(ptr cx, int64 reg, int64 off) -> void {
+    $if (off >= -2048) { rv_s(cx, 3, reg, 8, off); $ret; }
+    rv_frame_address(cx, 31, off); rv_s(cx, 3, reg, 31, 0);
+}
+$fn: rv_ld(ptr cx, int64 reg, int64 t) -> void { rv_load_at(cx, reg, temp_off(cx, t)); }
+$fn: rv_st(ptr cx, int64 t) -> void { rv_store_at(cx, 10, temp_off(cx, t)); }
+# d = s extended from the width of the type
+$fn: rv_norm(ptr cx, int64 d, int64 s, int64 ty) -> void {
+    $match (ty) {
+        2 => { rv_shl_i(cx, d, s, 56); rv_sar_i(cx, d, d, 56); }
+        3 => { rv_shl_i(cx, d, s, 48); rv_sar_i(cx, d, d, 48); }
+        4 => { rv_i(cx, 0x1B, 0, d, s, 0); }
+        6 => { rv_i(cx, 0x13, 7, d, s, 255); }
+        1 => { rv_i(cx, 0x13, 7, d, s, 255); }
+        7 => { rv_shl_i(cx, d, s, 48); rv_shr_i(cx, d, d, 48); }
+        8 => { rv_shl_i(cx, d, s, 32); rv_shr_i(cx, d, d, 32); }
+        _ => { $if (d != s) { rv_mv(cx, d, s); } }
+    }
+}
+# ---- traps ------------------------------------------------------------------------------------------------------------------
+# the far jump to the stub of a trap
+$fn: rv_trap(ptr cx, int64 kind) -> void {
+    $var: int64 at <- x_pos(cx);
+    e32(cx, 0x17 | (31 <&s 7)); rv_i(cx, 0x67, 0, 0, 31, 0);
+    rv_patch_pair(cx, at, rd(rd(cx, X_TRAP) as ptr, kind * 8));
+}
+# trap when the branch condition holds: the opposite branch skips the far jump
+$fn: rv_trap_if(ptr cx, int64 f3, int64 s1, int64 s2, int64 kind) -> void { rv_b(cx, f3 ^ 1, s1, s2, 12); rv_trap(cx, kind); }
+# trap unless a0 already has the form of the narrower type
+$fn: rv_fits(ptr cx, int64 ty) -> void { rv_norm(cx, 6, 10, ty); rv_trap_if(cx, 1, 6, 10, TRAP_OVERFLOW); }
+# ---- arithmetic -------------------------------------------------------------------------------------------------------------
+$fn: rv_gen_arith(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 chk <- rd(r, 40);
+    $var: int64 bits <- ty_bits(ty);
+    $var: bool sgn <- ty_is_signed(ty);
+    rv_ld(cx, 10, rd(r, 24)); rv_ld(cx, 11, rd(r, 32));
+    $if (op == VO_ADD || op == VO_SUB) {
+        $var: int64 f7 <- 0;
+        $if (op == VO_SUB) { f7 <- 0x20; }
+        rv_r(cx, 0x33, 0, f7, 5, 10, 11);
+        $if (chk == 1) {
+            $if (bits == 64) {
+                $if (sgn) {
+                    # addition overflows when "b < 0" differs from "result < a", subtraction when "0 < b" differs from it
+                    $if (op == VO_ADD) { rv_r(cx, 0x33, 2, 0, 6, 11, 0); } $else { rv_r(cx, 0x33, 2, 0, 6, 0, 11); }
+                    rv_r(cx, 0x33, 2, 0, 7, 5, 10);
+                    rv_mv(cx, 10, 5);
+                    rv_trap_if(cx, 1, 6, 7, TRAP_OVERFLOW);
+                } $else {
+                    # unsigned: a carry out of an addition, a borrow of a subtraction
+                    $if (op == VO_ADD) { rv_r(cx, 0x33, 3, 0, 6, 5, 10); } $else { rv_r(cx, 0x33, 3, 0, 6, 10, 11); }
+                    rv_mv(cx, 10, 5);
+                    rv_trap_if(cx, 1, 6, 0, TRAP_OVERFLOW);
+                }
+            } $else { rv_mv(cx, 10, 5); rv_fits(cx, ty); }
+        } $else { rv_norm(cx, 10, 5, ty); }
+    }
+    $else $if (op == VO_MUL) {
+        $if (chk == 1 && bits == 64) {
+            $if (sgn) {
+                # the high half must be the sign of the low half
+                rv_r(cx, 0x33, 1, 1, 6, 10, 11);
+                rv_r(cx, 0x33, 0, 1, 10, 10, 11);
+                rv_sar_i(cx, 7, 10, 63);
+                rv_trap_if(cx, 1, 6, 7, TRAP_OVERFLOW);
+            } $else {
+                rv_r(cx, 0x33, 3, 1, 6, 10, 11);
+                rv_r(cx, 0x33, 0, 1, 10, 10, 11);
+                rv_trap_if(cx, 1, 6, 0, TRAP_OVERFLOW);
+            }
+        } $else {
+            rv_r(cx, 0x33, 0, 1, 10, 10, 11);
+            $if (chk == 1) { rv_fits(cx, ty); } $else { rv_norm(cx, 10, 10, ty); }
+        }
+    }
+    $else $if (op == VO_AND) { rv_r(cx, 0x33, 7, 0, 10, 10, 11); }
+    $else $if (op == VO_OR) { rv_r(cx, 0x33, 6, 0, 10, 10, 11); }
+    $else $if (op == VO_XOR) { rv_r(cx, 0x33, 4, 0, 10, 10, 11); }
+    rv_st(cx, rd(r, 16));
+}
+# a0 = -a0; with a check the lowest value of the type traps
+$fn: rv_negate_checked(ptr cx, int64 ty, bool check) -> void {
+    $if (check && ty_bits(ty) == 64) { rv_li(cx, 6, -9223372036854775807 - 1); rv_trap_if(cx, 0, 10, 6, TRAP_OVERFLOW); }
+    rv_sub(cx, 10, 0, 10);
+    $if (check && ty_bits(ty) < 64) { rv_fits(cx, ty); }
+}
+$fn: rv_gen_div(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    rv_ld(cx, 10, rd(r, 24)); rv_ld(cx, 11, rd(r, 32));
+    rv_trap_if(cx, 0, 11, 0, TRAP_DIVZERO);
+    $if (!ty_is_signed(ty)) {
+        $if (op == VO_REM) { rv_r(cx, 0x33, 7, 1, 10, 10, 11); } $else { rv_r(cx, 0x33, 5, 1, 10, 10, 11); }
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    # divisor -1: the quotient is the negation (overflow for the minimum value), the remainder is 0
+    rv_li(cx, 5, 0 - 1);
+    $var: int64 normal <- rv_fwd(cx, 1, 11, 5);
+    $if (op == VO_REM) {
+        $if (rd(r, 40) == REM_TRUNC) { rv_negate_checked(cx, ty, true); }
+        rv_li(cx, 10, 0);
+    } $else {
+        rv_negate_checked(cx, ty, rd(r, 40) == 1);
+        $if (rd(r, 40) != 1) { rv_norm(cx, 10, 10, ty); }
+    }
+    $var: int64 done <- rv_skip(cx);
+    rv_here(cx, normal);
+    # t0 quotient, t1 remainder
+    rv_r(cx, 0x33, 4, 1, 5, 10, 11);
+    rv_r(cx, 0x33, 6, 1, 6, 10, 11);
+    $if (op == VO_FDIV || (op == VO_REM && rd(r, 40) != REM_TRUNC)) {
+        # floor: with a remainder whose sign differs from the divisor's
+        $var: int64 exact <- rv_fwd(cx, 0, 6, 0);
+        rv_r(cx, 0x33, 4, 0, 7, 6, 11);
+        $var: int64 same <- rv_fwd(cx, 5, 7, 0);
+        $if (op == VO_FDIV) { rv_i(cx, 0x13, 0, 5, 5, 0 - 1); }
+        $else { rv_add(cx, 6, 6, 11); }
+        rv_here(cx, exact); rv_here(cx, same);
+    }
+    $if (op == VO_REM) { rv_mv(cx, 10, 6); } $else { rv_mv(cx, 10, 5); }
+    rv_land(cx, done);
+    rv_st(cx, rd(r, 16));
+}
+$fn: rv_gen_shift(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 bits <- ty_bits(ty);
+    rv_ld(cx, 10, rd(r, 24)); rv_ld(cx, 11, rd(r, 32));
+    $if (op == VO_SHL || op == VO_SHR) {
+        # a count of the width or more: zero (the sign for an arithmetic right shift)
+        rv_li(cx, 5, bits);
+        $var: int64 ok <- rv_fwd(cx, 6, 11, 5);
+        $var: int64 done <- 0;
+        $if (op == VO_SHR && ty_is_signed(ty)) { rv_li(cx, 11, bits - 1); }
+        $else { rv_li(cx, 10, 0); done <- rv_skip(cx); }
+        rv_here(cx, ok);
+        $if (op == VO_SHL) { rv_r(cx, 0x33, 1, 0, 10, 10, 11); }
+        $else $if (ty_is_signed(ty)) { rv_r(cx, 0x33, 5, 0x20, 10, 10, 11); }
+        $else { rv_r(cx, 0x33, 5, 0, 10, 10, 11); }
+        $if (done != 0) { rv_land(cx, done); }
+        $if (op == VO_SHL) { rv_norm(cx, 10, 10, ty); }
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    # rotations are made of two shifts; a left rotation is a right rotation by the negated count
+    $if (op != VO_ROR) { rv_sub(cx, 11, 0, 11); }
+    $if (bits == 64 || bits == 32) {
+        $var: int64 opc <- 0x33;
+        $if (bits == 32) { opc <- 0x3B; }
+        rv_r(cx, opc, 5, 0, 5, 10, 11);
+        rv_sub(cx, 6, 0, 11);
+        rv_r(cx, opc, 1, 0, 7, 10, 6);
+        rv_r(cx, 0x33, 6, 0, 10, 5, 7);
+    } $else {
+        # 8 and 16 bits: two copies of the value side by side, shifted right
+        rv_i(cx, 0x13, 7, 11, 11, bits - 1);
+        rv_shl_i(cx, 10, 10, 64 - bits); rv_shr_i(cx, 10, 10, 64 - bits);
+        rv_shl_i(cx, 5, 10, bits);
+        rv_r(cx, 0x33, 6, 0, 10, 10, 5);
+        rv_r(cx, 0x33, 5, 0, 10, 10, 11);
+    }
+    rv_norm(cx, 10, 10, ty);
+    rv_st(cx, rd(r, 16));
+}
+$fn: rv_gen_cmp(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 less <- 3;
+    $if (ty_is_signed(ty_mach(cx, rd(r, 8)))) { less <- 2; }
+    rv_ld(cx, 10, rd(r, 24)); rv_ld(cx, 11, rd(r, 32));
+    $if (op == VO_EQ || op == VO_NE) {
+        rv_r(cx, 0x33, 4, 0, 10, 10, 11);
+        $if (op == VO_EQ) { rv_i(cx, 0x13, 3, 10, 10, 1); } $else { rv_r(cx, 0x33, 3, 0, 10, 0, 10); }
+    } $else {
+        $if (op == VO_LT || op == VO_GE) { rv_r(cx, 0x33, less, 0, 10, 10, 11); }
+        $else { rv_r(cx, 0x33, less, 0, 10, 11, 10); }
+        $if (op == VO_GE || op == VO_LE) { rv_i(cx, 0x13, 4, 10, 10, 1); }
+    }
+    rv_st(cx, rd(r, 16));
+}
+# ---- floating point -------------------------------------------------------------------------------------------------------------
+# a floating value is held as its bits in an integer slot; f0 and f1 are used inside one operation
+$fn: rv_to_float(ptr cx, int64 ty, int64 f, int64 x) -> void { $if (ty == T_F32) { rv_r(cx, 0x53, 0, 0x78, f, x, 0); } $else { rv_r(cx, 0x53, 0, 0x79, f, x, 0); } }
+$fn: rv_from_float(ptr cx, int64 ty, int64 x, int64 f) -> void {
+    $if (ty == T_F32) { rv_r(cx, 0x53, 0, 0x70, x, f, 0); rv_norm(cx, x, x, 8); } $else { rv_r(cx, 0x53, 0, 0x71, x, f, 0); }
+}
+# d = the comparison of two doubles or singles: f3 2 equal, 1 less, 0 not greater
+$fn: rv_fcompare(ptr cx, int64 ty, int64 f3, int64 d, int64 a, int64 b) -> void {
+    $var: int64 f7 <- 0x51;
+    $if (ty == T_F32) { f7 <- 0x50; }
+    rv_r(cx, 0x53, f3, f7, d, a, b);
+}
+$fn: rv_gen_float(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    rv_ld(cx, 10, rd(r, 24));
+    $if (op == VO_NEG) {
+        $if (ty == T_F32) { rv_li(cx, 11, 0x80000000); } $else { rv_li(cx, 11, -9223372036854775807 - 1); }
+        rv_r(cx, 0x33, 4, 0, 10, 10, 11);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    rv_ld(cx, 11, rd(r, 32));
+    rv_to_float(cx, ty, 0, 10); rv_to_float(cx, ty, 1, 11);
+    $if (op >= VO_ADD && op <= VO_DIV) {
+        $var: int64 f7 <- 0x01;
+        $if (op == VO_SUB) { f7 <- 0x05; }
+        $else $if (op == VO_MUL) { f7 <- 0x09; }
+        $else $if (op == VO_DIV) { f7 <- 0x0D; }
+        $if (ty == T_F32) { f7 <- f7 - 1; }
+        # rounding to nearest, ties to even
+        rv_r(cx, 0x53, 0, f7, 0, 0, 1);
+        rv_from_float(cx, ty, 10, 0);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    # the predicates are numbered as for x86-64: 1 oeq, 2 ogt, 3 oge, 4 olt, 5 ole, 6 one, 7 ord, 8 uno, 9 ueq, 10 ugt, 11 uge, 12 ult, 13 ule, 14 une
+    $var: int64 pr <- rd(r, 40);
+    $if (pr == 0) {
+        pr <- 1;
+        $if (op == VO_NE) { pr <- 14; } $else $if (op == VO_LT) { pr <- 4; } $else $if (op == VO_LE) { pr <- 5; } $else $if (op == VO_GT) { pr <- 2; } $else $if (op == VO_GE) { pr <- 3; }
+    }
+    $if (pr == 1 || pr == 14) { rv_fcompare(cx, ty, 2, 10, 0, 1); }
+    $else $if (pr == 2 || pr == 13) { rv_fcompare(cx, ty, 1, 10, 1, 0); }
+    $else $if (pr == 3 || pr == 12) { rv_fcompare(cx, ty, 0, 10, 1, 0); }
+    $else $if (pr == 4 || pr == 11) { rv_fcompare(cx, ty, 1, 10, 0, 1); }
+    $else $if (pr == 5 || pr == 10) { rv_fcompare(cx, ty, 0, 10, 0, 1); }
+    $else $if (pr == 6 || pr == 9) { rv_fcompare(cx, ty, 1, 10, 0, 1); rv_fcompare(cx, ty, 1, 11, 1, 0); rv_r(cx, 0x33, 6, 0, 10, 10, 11); }
+    $else { rv_fcompare(cx, ty, 2, 10, 0, 0); rv_fcompare(cx, ty, 2, 11, 1, 1); rv_r(cx, 0x33, 7, 0, 10, 10, 11); }
+    # une and the unordered forms (and uno) are the negations: 10 ugt = not ole, 11 uge = not olt, 12 ult = not oge, 13 ule = not ogt
+    $if (pr == 14 || pr == 8 || (pr >= 9 && pr <= 13)) { rv_i(cx, 0x13, 4, 10, 10, 1); }
+    rv_st(cx, rd(r, 16));
+}
+# a conversion of f0 (double) to a 64 bit integer in a0, rounding toward zero; the destination is unsigned or signed
+$fn: rv_to_int(ptr cx, bool sgn) -> void { $var: int64 k <- 3; $if (sgn) { k <- 2; } rv_r(cx, 0x53, 1, 0x61, 10, 0, k); }
+# a0 saturated into the narrower type
+$fn: rv_clamp(ptr cx, int64 ty) -> void {
+    $var: int64 w <- ty_bits(ty);
+    $if (w >= 64) { $ret; }
+    $if (ty_is_signed(ty)) {
+        rv_li(cx, 11, (1 <&s (w - 1)) - 1);
+        $var: int64 below <- rv_fwd(cx, 5, 11, 10);
+        rv_mv(cx, 10, 11);
+        rv_here(cx, below);
+        rv_li(cx, 11, 0 - (1 <&s (w - 1)));
+        $var: int64 above <- rv_fwd(cx, 5, 10, 11);
+        rv_mv(cx, 10, 11);
+        rv_here(cx, above);
+    } $else {
+        rv_li(cx, 11, (1 <&s w) - 1);
+        $var: int64 below <- rv_fwd(cx, 7, 11, 10);
+        rv_mv(cx, 10, 11);
+        rv_here(cx, below);
+    }
+}
+# f1 = the double with these bits
+$fn: rv_double_bound(ptr cx, int64 bits) -> void { rv_li(cx, 6, bits); rv_to_float(cx, T_F64, 1, 6); }
+# conversions between integers and floats and between the two float widths. The conversions of this set saturate; not-a-number gives the
+# largest value, so a saturating conversion clears the result of it here
+$fn: rv_gen_fcast(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 sty <- ty_mach(cx, rd(r, 40) & (CAST_SAT - 1));
+    rv_ld(cx, 10, rd(r, 24));
+    $if (ty_is_float(ty) && ty_is_float(sty)) {
+        rv_to_float(cx, sty, 0, 10);
+        $if (sty != ty) { $if (sty == T_F32) { rv_r(cx, 0x53, 0, 0x21, 0, 0, 0); } $else { rv_r(cx, 0x53, 0, 0x20, 0, 0, 1); } }
+        rv_from_float(cx, ty, 10, 0);
+    } $else $if (ty_is_float(ty)) {
+        $var: int64 f7 <- 0x69;
+        $if (ty == T_F32) { f7 <- 0x68; }
+        $var: int64 k <- 2;
+        $if (sty == T_U64) { k <- 3; }
+        rv_r(cx, 0x53, 0, f7, 0, 10, k);
+        rv_from_float(cx, ty, 10, 0);
+    } $else {
+        rv_to_float(cx, sty, 0, 10);
+        $if (sty == T_F32) { rv_r(cx, 0x53, 0, 0x21, 0, 0, 0); }
+        $if (rd(r, 40) >= CAST_SAT) {
+            rv_to_int(cx, ty_is_signed(ty));
+            # t0 = 1 for a number, 0 for not-a-number: a0 and -t0
+            rv_fcompare(cx, T_F64, 2, 5, 0, 0);
+            rv_sub(cx, 5, 0, 5);
+            rv_r(cx, 0x33, 7, 0, 10, 10, 5);
+            rv_clamp(cx, ty);
+        } $else {
+            rv_fcompare(cx, T_F64, 2, 5, 0, 0);
+            rv_trap_if(cx, 0, 5, 0, TRAP_OVERFLOW);
+            $if (!ty_is_signed(ty) && ty_bits(ty) == 64) {
+                rv_double_bound(cx, 0xBFF0000000000000);
+                rv_fcompare(cx, T_F64, 0, 5, 0, 1); rv_trap_if(cx, 1, 5, 0, TRAP_OVERFLOW);
+                rv_double_bound(cx, 0x43F0000000000000);
+                rv_fcompare(cx, T_F64, 0, 5, 1, 0); rv_trap_if(cx, 1, 5, 0, TRAP_OVERFLOW);
+                rv_to_int(cx, false);
+            } $else {
+                rv_double_bound(cx, 0x43E0000000000000);
+                rv_fcompare(cx, T_F64, 0, 5, 1, 0); rv_trap_if(cx, 1, 5, 0, TRAP_OVERFLOW);
+                rv_to_int(cx, true);
+                # the lowest value is refused as x86-64 refuses it
+                rv_li(cx, 6, -9223372036854775807 - 1);
+                rv_trap_if(cx, 0, 10, 6, TRAP_OVERFLOW);
+                $if (ty_bits(ty) < 64) { rv_fits(cx, ty); }
+            }
+        }
+    }
+    rv_st(cx, rd(r, 16));
+}
+# ---- calls ----------------------------------------------------------------------------------------------------------------------
+$fn: rv_args(ptr cx, int64 b) -> void {
+    $var: int64 k <- 0;
+    $while (k < b && k < 8) { rv_ld(cx, 10 + k, rd(rd(cx, X_ARGS) as ptr, k * 8)); k <- k + 1; }
+}
+# sp = sp + n
+$fn: rv_move_sp(ptr cx, int64 n) -> void {
+    $if (n >= -2048 && n < 2048) { $if (n != 0) { rv_i(cx, 0x13, 0, 2, 2, n); } $ret; }
+    rv_li(cx, 31, n); rv_add(cx, 2, 2, 31);
+}
+# the arguments from the ninth on are stored at the stack pointer, which stays aligned to 16; the answer is the room taken
+$fn: rv_extra_args(ptr cx, int64 b) -> int64 {
+    $if (b <= 8) { $ret 0; }
+    $var: int64 room <- (8 * (b - 8) + 15) & -16;
+    rv_move_sp(cx, 0 - room);
+    $var: int64 k <- 8;
+    $while (k < b) {
+        rv_ld(cx, 5, rd(rd(cx, X_ARGS) as ptr, k * 8));
+        rv_s(cx, 3, 5, 2, 8 * (k - 8));
+        k <- k + 1;
+    }
+    $ret room;
+}
+# ---- atomics --------------------------------------------------------------------------------------------------------------------
+# an instruction of the A extension with both ordering bits: f5 0 add, 1 swap, 2 load reserved, 3 store conditional
+$fn: rv_amo(ptr cx, int64 f5, bool wide, int64 d, int64 addr, int64 val) -> void {
+    $var: int64 f3 <- 2;
+    $if (wide) { f3 <- 3; }
+    rv_r(cx, 0x2F, f3, (f5 <&s 2) | 3, d, addr, val);
+}
+$fn: rv_fence(ptr cx) -> void { e32(cx, 0x0330000F); }
+$fn: rv_gen_atomic(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 sub <- rd(r, 40);
+    rv_args(cx, rd(r, 32));
+    $var: bool wide <- ty == T_U64;
+    $if (sub >= 9 && sub <= 12) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "a 128 bit atomic operation on riscv64-linux (the base instruction set has none)"); $ret; }
+    $if (sub == 1) {
+        # fence rw,rw; load; fence r,rw
+        rv_fence(cx);
+        $if (wide) { rv_load(cx, 3, 10, 10, 0); } $else { rv_load(cx, 6, 10, 10, 0); }
+        e32(cx, 0x0230000F);
+    }
+    $else $if (sub == 2) {
+        # fence rw,w; store; fence rw,rw
+        e32(cx, 0x0310000F);
+        $if (wide) { rv_s(cx, 3, 11, 10, 0); } $else { rv_s(cx, 2, 11, 10, 0); }
+        rv_fence(cx);
+    }
+    $else $if (sub == 3 || sub == 4) {
+        $var: int64 f5 <- 1;
+        $if (sub == 3) { f5 <- 0; }
+        rv_amo(cx, f5, wide, 10, 10, 11);
+        $if (!wide) { rv_norm(cx, 10, 10, 8); }
+    }
+    $else $if (sub == 5) {
+        # a1 expected, a2 new; the value found is the result. A 32 bit load gives its value with the sign extended
+        $if (!wide) { rv_norm(cx, 11, 11, 4); }
+        $var: int64 top <- x_pos(cx);
+        rv_amo(cx, 2, wide, 5, 10, 0);
+        $var: int64 differ <- rv_fwd(cx, 1, 5, 11);
+        rv_amo(cx, 3, wide, 6, 10, 12);
+        rv_back(cx, 1, 6, 0, top);
+        rv_here(cx, differ);
+        rv_mv(cx, 10, 5);
+        $if (!wide) { rv_norm(cx, 10, 10, 8); }
+    }
+    # the time counter ("rdtime"), the spin hint ("pause") and the full fence
+    $else $if (sub == 7) { e32(cx, 0xC0102573); }
+    $else $if (sub == 8) { e32(cx, 0x0100000F); }
+    $else { rv_fence(cx); }
+    $if (vir_atomic_result(sub)) { rv_st(cx, rd(r, 16)); }
+}
+# ---- system calls ---------------------------------------------------------------------------------------------------------------
+$fn: rv_ecall(ptr cx, int64 nr) -> void { rv_li(cx, 17, nr); e32(cx, 0x73); }
+# arguments move one register up and the first becomes "the working folder"
+$fn: rv_at_cwd(ptr cx) -> void { rv_mv(cx, 13, 12); rv_mv(cx, 12, 11); rv_mv(cx, 11, 10); rv_li(cx, 10, -100); }
+# Written, never run. "stat" and its relatives: programs hold the x86-64 layout of 144 bytes, this system writes the generic one of 128
+# ("asm-generic/stat.h"). After a call that succeeded the fields that differ are moved in place, as in the AArch64 back end
+$fn: rv_stat_layout(ptr cx, int64 b) -> void {
+    $var: int64 failed <- rv_fwd(cx, 1, 10, 0);
+    # generic: mode 16, links 20, user 24, group 28, device number 32, block size 56 (32 bit), blocks 64
+    rv_load(cx, 6, 5, b, 16); rv_load(cx, 6, 6, b, 20); rv_load(cx, 6, 7, b, 24); rv_load(cx, 6, 28, b, 28);
+    rv_load(cx, 3, 29, b, 32); rv_load(cx, 6, 30, b, 56);
+    # x86-64: links (64 bit) 16, mode 24, user 28, group 32, padding 36, device number 40, block size (64 bit) 56, unused 120..143
+    rv_s(cx, 3, 6, b, 16);
+    rv_s(cx, 2, 5, b, 24); rv_s(cx, 2, 7, b, 28); rv_s(cx, 2, 28, b, 32); rv_s(cx, 2, 0, b, 36);
+    rv_s(cx, 3, 29, b, 40);
+    rv_s(cx, 3, 30, b, 56);
+    rv_s(cx, 3, 0, b, 120); rv_s(cx, 3, 0, b, 128); rv_s(cx, 3, 0, b, 136);
+    rv_here(cx, failed);
+}
+$fn: rv_gen_syscall(ptr cx, ptr r) -> void {
+    $var: int64 imm <- rd(r, 40);
+    $var: int64 b <- rd(r, 32);
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (imm == SYS_EXC_SWAP) {
+        rv_ld(cx, 12, rd(args, 0));
+        rv_address(cx, 11, X_GFIX, X_NGFIX, rd(cx, Y_GSIZE) - 16);
+        rv_load(cx, 3, 10, 11, 0);
+        rv_s(cx, 3, 12, 11, 0);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    rv_args(cx, b);
+    # the two short forms of mmap of the intermediate code: at a fixed address (address, length, protection) and anonymous memory (length)
+    $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) {
+        $var: int64 flags <- 0x32;
+        $if (b == 1) { rv_mv(cx, 11, 10); rv_li(cx, 10, 0); rv_li(cx, 12, 3); flags <- 0x22; }
+        rv_li(cx, 13, flags); rv_li(cx, 14, 0 - 1); rv_li(cx, 15, 0);
+        rv_ecall(cx, 222);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == 201) {
+        # time(pointer or null): the wall clock read into 16 bytes below the stack pointer, its seconds returned and stored
+        rv_move_sp(cx, -16);
+        rv_mv(cx, 28, 10);
+        rv_li(cx, 10, 0); rv_mv(cx, 11, 2);
+        rv_ecall(cx, 113);
+        rv_load(cx, 3, 10, 2, 0);
+        $var: int64 none <- rv_fwd(cx, 0, 28, 0);
+        rv_s(cx, 3, 10, 28, 0);
+        rv_here(cx, none);
+        rv_move_sp(cx, 16);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == 4 || imm == 6 || imm == 262) {
+        $if (imm != 262) { rv_at_cwd(cx); $var: int64 how <- 0; $if (imm == 6) { how <- 0x100; } rv_li(cx, 13, how); }
+        # the buffer is kept in t3 across the call, which preserves every register but a0
+        rv_mv(cx, 28, 12);
+        rv_ecall(cx, 79);
+        rv_mv(cx, 31, 28);
+        rv_stat_layout(cx, 31);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    $if (imm == 5) {
+        rv_mv(cx, 28, 11);
+        rv_ecall(cx, 80);
+        rv_mv(cx, 31, 28);
+        rv_stat_layout(cx, 31);
+        rv_st(cx, rd(r, 16)); $ret;
+    }
+    $var: int64 nr <- 0 - 1;
+    $if (imm != 13 && imm != 213 && imm != 232 && imm != 233 && imm != 281) { nr <- a_syscall_same(imm); }
+    # the open flags of x86-64 are the generic ones of this system, so they pass unchanged
+    $if (imm == 2) { rv_at_cwd(cx); nr <- 56; }
+    $else $if (imm == 257) { nr <- 56; }
+    $else $if (imm == 83) { rv_at_cwd(cx); nr <- 34; }
+    $else $if (imm == 84) { rv_at_cwd(cx); rv_li(cx, 12, 0x200); nr <- 35; }
+    $else $if (imm == 87) { rv_at_cwd(cx); rv_li(cx, 12, 0); nr <- 35; }
+    $else $if (imm == 89) { rv_at_cwd(cx); nr <- 78; }
+    $else $if (imm == 21) { rv_at_cwd(cx); nr <- 48; }
+    $else $if (imm == 90) { rv_at_cwd(cx); nr <- 53; }
+    # this system has "renameat2" only
+    $else $if (imm == 82) { rv_mv(cx, 13, 11); rv_mv(cx, 11, 10); rv_li(cx, 10, -100); rv_li(cx, 12, -100); rv_li(cx, 14, 0); nr <- 276; }
+    $else $if (imm == 264) { rv_li(cx, 14, 0); nr <- 276; }
+    $else $if (imm == 86) { rv_mv(cx, 13, 11); rv_mv(cx, 11, 10); rv_li(cx, 10, -100); rv_li(cx, 12, -100); rv_li(cx, 14, 0); nr <- 37; }
+    $else $if (imm == 88) { rv_mv(cx, 12, 11); rv_li(cx, 11, -100); nr <- 36; }
+    $else $if (imm == 22) { rv_li(cx, 11, 0); nr <- 59; }
+    # fork is a clone that reports its end with SIGCHLD
+    $else $if (imm == 57) { rv_li(cx, 10, 17); rv_li(cx, 11, 0); rv_li(cx, 12, 0); rv_li(cx, 13, 0); rv_li(cx, 14, 0); nr <- 220; }
+    # clone: the thread pointer and the child's id word change places
+    $else $if (imm == 56) { rv_mv(cx, 5, 13); rv_mv(cx, 13, 14); rv_mv(cx, 14, 5); nr <- 220; }
+    $if (nr < 0) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this system call on riscv64-linux (its number or its structures differ and no translation is written)"); $ret; }
+    rv_ecall(cx, nr);
+    rv_st(cx, rd(r, 16));
+}
+# ---- one operation of the intermediate code ----------------------------------------------------------------------------------
+$fn: rv_gen_instr(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $if (op == VO_CONST) { rv_li(cx, 10, imm); rv_st(cx, dst); $ret; }
+    $if (op == VO_COPY) { rv_ld(cx, 10, a); rv_st(cx, dst); $ret; }
+    $if (op == VO_LDLOC) { rv_load_at(cx, 10, slot_off(cx, imm)); rv_st(cx, dst); $ret; }
+    $if (op == VO_STLOC) { rv_ld(cx, 10, a); rv_store_at(cx, 10, slot_off(cx, imm)); $ret; }
+    $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG || (op >= VO_EQ && op <= VO_GE))) { rv_gen_float(cx, r); $ret; }
+    $if (op == VO_CAST && (ty_is_float(ty) || ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1))))) { rv_gen_fcast(cx, r); $ret; }
+    $if ((op >= VO_ADD && op <= VO_MUL) || (op >= VO_AND && op <= VO_XOR)) { rv_gen_arith(cx, r); $ret; }
+    $if (op >= VO_DIV && op <= VO_FDIV) { rv_gen_div(cx, r); $ret; }
+    $if (op >= VO_SHL && op <= VO_ROR) { rv_gen_shift(cx, r); $ret; }
+    $if (op == VO_NEG) { rv_ld(cx, 10, a); rv_sub(cx, 10, 0, 10); rv_norm(cx, 10, 10, ty); rv_st(cx, dst); $ret; }
+    $if (op == VO_NOT) { rv_ld(cx, 10, a); rv_i(cx, 0x13, 4, 10, 10, 0 - 1); rv_norm(cx, 10, 10, ty); rv_st(cx, dst); $ret; }
+    $if (op == VO_LNOT) { rv_ld(cx, 10, a); rv_i(cx, 0x13, 4, 10, 10, 1); rv_st(cx, dst); $ret; }
+    $if (op >= VO_EQ && op <= VO_GE) { rv_gen_cmp(cx, r); $ret; }
+    $if (op == VO_CAST || op == VO_BITCAST) { rv_ld(cx, 10, a); rv_norm(cx, 10, 10, ty); rv_st(cx, dst); $ret; }
+    $if (op == VO_LOAD) {
+        rv_ld(cx, 10, a);
+        $var: int64 f3 <- 3;
+        $match (ty) {
+            2 => { f3 <- 0; }
+            3 => { f3 <- 1; }
+            4 => { f3 <- 2; }
+            6 => { f3 <- 4; }
+            1 => { f3 <- 4; }
+            7 => { f3 <- 5; }
+            8 => { f3 <- 6; }
+            10 => { f3 <- 6; }
+            _ => { }
+        }
+        rv_load(cx, f3, 10, 10, 0);
+        rv_st(cx, dst); $ret;
+    }
+    $if (op == VO_STORE) {
+        rv_ld(cx, 10, a); rv_ld(cx, 11, b);
+        $var: int64 w <- ty_bits(ty);
+        $var: int64 f3 <- 3;
+        $if (w == 8) { f3 <- 0; } $else $if (w == 16) { f3 <- 1; } $else $if (w == 32) { f3 <- 2; }
+        rv_s(cx, f3, 11, 10, 0);
+        $ret;
+    }
+    $if (op == VO_ARG) { wr(rd(cx, X_ARGS) as ptr, imm * 8, a); $ret; }
+    $if (op == VO_CALL) {
+        $var: int64 room <- rv_extra_args(cx, b);
+        rv_args(cx, b);
+        $var: int64 n <- rd(cx, X_NCFIX);
+        $if (n >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "calls"); $sys_exit(1); }
+        wr(rd(cx, X_CFIX) as ptr, n * 16, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, n * 16 + 8, imm);
+        wr(cx, X_NCFIX, n + 1);
+        # auipc ra; jalr ra, ra
+        e32(cx, 0x97); rv_i(cx, 0x67, 0, 1, 1, 0);
+        rv_move_sp(cx, room);
+        rv_st(cx, dst); $ret;
+    }
+    $if (op == VO_CALLI) {
+        $var: int64 room <- rv_extra_args(cx, b);
+        rv_args(cx, b);
+        rv_ld(cx, 5, a);
+        rv_i(cx, 0x67, 0, 1, 5, 0);
+        rv_move_sp(cx, room);
+        rv_st(cx, dst); $ret;
+    }
+    $if (op == VO_FNADDR) { rv_address(cx, 10, X_CFIX, X_NCFIX, imm); rv_st(cx, dst); $ret; }
+    $if (op == VO_STRADDR) { rv_address(cx, 10, X_SFIX, X_NSFIX, imm); rv_st(cx, dst); $ret; }
+    $if (op == VO_GADDR) { rv_address(cx, 10, X_GFIX, X_NGFIX, imm); rv_st(cx, dst); $ret; }
+    $if (op == VO_SIMD || op == VO_SIMDMASK) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "packed operations on riscv64-linux (the vector extension is not written)"); $ret; }
+    $if (op == VO_FSQRT) {
+        rv_ld(cx, 10, a);
+        $if (imm == 1) {
+            $if (ty == T_F32) { rv_li(cx, 11, 0x7FFFFFFF); } $else { rv_li(cx, 11, 9223372036854775807); }
+            rv_r(cx, 0x33, 7, 0, 10, 10, 11);
+        } $else {
+            rv_to_float(cx, ty, 0, 10);
+            $if (ty == T_F32) { rv_r(cx, 0x53, 0, 0x2C, 0, 0, 0); } $else { rv_r(cx, 0x53, 0, 0x2D, 0, 0, 0); }
+            rv_from_float(cx, ty, 10, 0);
+        }
+        rv_st(cx, dst); $ret;
+    }
+    $if (op == VO_ATOMIC) { rv_gen_atomic(cx, r); $ret; }
+    $if (op == VO_SYSCALL) { rv_gen_syscall(cx, r); $ret; }
+    $if (op == VO_RET) {
+        $if (a != 0) { rv_ld(cx, 10, a); }
+        # mv sp, s0; ld s0, 0(sp); ld ra, 8(sp); addi sp, sp, 16; ret
+        rv_mv(cx, 2, 8); rv_load(cx, 3, 8, 2, 0); rv_load(cx, 3, 1, 2, 8); rv_i(cx, 0x13, 0, 2, 2, 16); rv_i(cx, 0x67, 0, 0, 1, 0); $ret;
+    }
+    $if (op == VO_LABEL) { wr(rd(cx, X_LPOS) as ptr, imm * 8, x_pos(cx)); $ret; }
+    $if (op == VO_JMP) { rv_jump_label(cx, imm); $ret; }
+    $if (op == VO_BRZ || op == VO_BRNZ) {
+        rv_ld(cx, 10, a);
+        # the opposite test skips the jump, whose reach is far greater
+        $var: int64 f3 <- 0;
+        $if (op == VO_BRZ) { f3 <- 1; }
+        rv_b(cx, f3, 10, 0, 12);
+        rv_jump_label(cx, imm); $ret;
+    }
+    $if (op == VO_TRAP) { rv_trap(cx, imm); $ret; }
+    $if (op == VO_LEASLOT) { rv_frame_address(cx, 10, 0 - 8 * (imm + b)); rv_st(cx, dst); $ret; }
+    $if (op == VO_MEMCPY || op == VO_MEMZERO) {
+        rv_ld(cx, 10, a);
+        $if (op == VO_MEMCPY) { rv_ld(cx, 11, b); }
+        rv_li(cx, 12, imm);
+        # one byte at a time, forwards
+        $var: int64 end <- rv_fwd(cx, 0, 12, 0);
+        $var: int64 top <- x_pos(cx);
+        $if (op == VO_MEMCPY) { rv_load(cx, 4, 5, 11, 0); rv_i(cx, 0x13, 0, 11, 11, 1); rv_s(cx, 0, 5, 10, 0); }
+        $else { rv_s(cx, 0, 0, 10, 0); }
+        rv_i(cx, 0x13, 0, 10, 10, 1);
+        rv_i(cx, 0x13, 0, 12, 12, 0 - 1);
+        rv_back(cx, 1, 12, 0, top);
+        rv_here(cx, end);
+        $ret;
+    }
+    $if (op == VO_LAND) {
+        # the frame of a handler: stack pointer, frame pointer and the address of the landing label go into the record at a
+        rv_ld(cx, 10, a);
+        rv_s(cx, 3, 2, 10, 8); rv_s(cx, 3, 8, 10, 16);
+        add_jfix(cx, x_pos(cx), imm); e32(cx, 0x17 | (11 <&s 7)); rv_i(cx, 0x13, 0, 11, 11, 0);
+        rv_s(cx, 3, 11, 10, 24);
+        $ret;
+    }
+    $if (op == VO_JUMPREC) {
+        rv_ld(cx, 10, a);
+        rv_load(cx, 3, 2, 10, 8); rv_load(cx, 3, 8, 10, 16); rv_load(cx, 3, 11, 10, 24);
+        rv_i(cx, 0x67, 0, 0, 11, 0);
+        $ret;
+    }
+    diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this VIR operation on riscv64-linux");
+}
+# a page at a time, each one read, so that the guard page is met
+$fn: rv_frame_reserve(ptr cx, int64 frame) -> void {
+    $if (frame >= 4096) {
+        rv_li(cx, 5, frame / 4096);
+        rv_li(cx, 6, -4096);
+        $var: int64 top <- x_pos(cx);
+        rv_add(cx, 2, 2, 6);
+        rv_load(cx, 3, 0, 2, 0);
+        rv_i(cx, 0x13, 0, 5, 5, 0 - 1);
+        rv_back(cx, 1, 5, 0, top);
+    }
+    $if (frame % 4096 > 0) { rv_move_sp(cx, 0 - (frame % 4096)); rv_load(cx, 3, 0, 2, 0); }
+}
+$fn: rv_gen_function(ptr cx, int64 fi) -> void {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    wr(cx, X_NS, ns);
+    $var: int64 frame <- (8 * (ns + rd(cx, V_NTEMP)) + 15) & -16;
+    wr(fr, 40, x_pos(cx));
+    $var: int64 mark <- arena_mark(cx);
+    wr(cx, X_LPOS, arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8) as int64);
+    wr(cx, X_NJFIX, 0);
+    wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
+    wr(cx, X_JFIX, arena_alloc(cx, rd(cx, V_COUNT) * 16 + 16) as int64);
+    # addi sp, sp, -16; sd ra, 8(sp); sd s0, 0(sp); mv s0, sp
+    rv_i(cx, 0x13, 0, 2, 2, -16); rv_s(cx, 3, 1, 2, 8); rv_s(cx, 3, 8, 2, 0); rv_mv(cx, 8, 2);
+    rv_frame_reserve(cx, frame);
+    $if ((rd(cx, C_FLAGS) & F_POISON) != 0 && frame > 0) {
+        rv_mv(cx, 5, 2);
+        rv_li(cx, 6, frame / 8);
+        rv_li(cx, 7, 0 - 0x5454545454545455);
+        $var: int64 top <- x_pos(cx);
+        rv_s(cx, 3, 7, 5, 0);
+        rv_i(cx, 0x13, 0, 5, 5, 8);
+        rv_i(cx, 0x13, 0, 6, 6, 0 - 1);
+        rv_back(cx, 1, 6, 0, top);
+    }
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    $var: int64 k <- 0;
+    $while (k < np && k < 8) { rv_store_at(cx, 10 + k, slot_off(cx, k)); k <- k + 1; }
+    # parameters beyond the eighth lie above the saved pair
+    $while (k < np) { rv_load(cx, 3, 5, 8, 16 + 8 * (k - 8)); rv_store_at(cx, 5, slot_off(cx, k)); k <- k + 1; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 i <- 0;
+    $while (i < n) { rv_gen_instr(cx, vir_rec(cx, i)); i <- i + 1; }
+    i <- 0;
+    $while (i < rd(cx, X_NJFIX)) {
+        $var: int64 at <- rd(rd(cx, X_JFIX) as ptr, i * 16);
+        rv_patch_pair(cx, at, rd(rd(cx, X_LPOS) as ptr, rd(rd(cx, X_JFIX) as ptr, i * 16 + 8) * 8));
+        i <- i + 1;
+    }
+    arena_release(cx, mark);
+}
+# the runtime entry and the trap stubs, emitted before any function
+$fn: rv_begin(ptr cx) -> void {
+    wr(cx, X_CODE, arena_alloc(cx, CODE_CAP) as int64);
+    wr(cx, X_LEN, CODE_BASE);
+    wr(cx, X_CFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
+    wr(cx, X_START, x_pos(cx));
+    # ld a0, 0(sp); addi a1, sp, 8; li s0, 0; call main; exit_group
+    rv_load(cx, 3, 10, 2, 0); rv_i(cx, 0x13, 0, 11, 2, 8); rv_li(cx, 8, 0);
+    wr(cx, X_NCFIX, 1);
+    wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, 8, 0 - 1);
+    e32(cx, 0x97); rv_i(cx, 0x67, 0, 1, 1, 0);
+    rv_ecall(cx, 94);
+    # trap stubs: the same exit codes as x86-64
+    $var: int64 k <- 1;
+    $while (k <= 5) {
+        wr(rd(cx, X_TRAP) as ptr, k * 8, x_pos(cx));
+        rv_li(cx, 10, 132 + k); rv_ecall(cx, 93);
+        k <- k + 1;
+    }
+}
+$fn: rv_finish(ptr cx) -> void {
+    $if (ext_next(cx, 0) >= 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols (\"$extern\") and \"$asm\" blocks on riscv64-linux"); $ret; }
+    $var: int64 mi <- rd(cx, B_ENTRY) - 1;
+    $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
+    $var: ptr mr <- fn_rec(cx, mi);
+    $if (rd(mr, 24) != 2 || fn_ptype(mr, 0) != T_I64 || fn_ptype(mr, 1) != T_PTR || rd(mr, 16) != T_I64) { diag_emit(cx, E_MAIN_SIG, rd(mr, 104), "main(int64 argc, ptr argv) -> int64"); }
+    $var: int64 i <- 0;
+    $while (i < rd(cx, X_NCFIX)) {
+        $var: int64 at <- rd(rd(cx, X_CFIX) as ptr, i * 16);
+        $var: int64 fi <- rd(rd(cx, X_CFIX) as ptr, i * 16 + 8);
+        $var: int64 target <- at;
+        $if (fi < 0) { target <- rd(mr, 40); }
+        $else {
+            target <- rd(fn_rec(cx, fi), 40);
+            $if (target < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, rd(fn_rec(cx, fi), 104), "function has no body"); target <- at; }
+        }
+        # calls and function addresses are the same pair of instructions with the same offset field
+        rv_patch_pair(cx, at, target);
+        i <- i + 1;
+    }
+}

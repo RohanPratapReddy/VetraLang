@@ -460,7 +460,7 @@ $fn: sy_check_build(ptr cx, ptr r) -> void {
     $var: int64 pos <- rd(r, SR_START);
     $var: int64 wait <- sy_rank(r, SA_WAIT) + 1;
     $var: int64 t <- rd(r, SR_TMASK);
-    $if (t != 0 && target_a64(cx)) { sy_fail(cx, E_SYNC_TARGET_MISMATCH, pos, "target lists of sync regions are not evaluated for aarch64-linux"); }
+    $if (t != 0 && (target_a64(cx) || target_rv(cx))) { sy_fail(cx, E_SYNC_TARGET_MISMATCH, pos, "target lists of sync regions are not evaluated for aarch64-linux and riscv64-linux"); }
     $else $if (t != 0 && (t & (1 | (1 <&s 1) | (1 <&s 17))) == 0) { sy_fail(cx, E_SYNC_TARGET_MISMATCH, pos, "the build target is x86_64"); }
     $if (rd(r, SR_HOST) > 1) { sy_fail(cx, E_SYNC_LEVEL_UNSUPPORTED, pos, bare_host_name(rd(r, SR_HOST))); }
     $if (wait > rd(sy_state(cx), SS_CEIL)) { sy_fail(cx, E_SYNC_WAIT_CEILING, pos, "enable with --sync-max-wait"); $ret; }

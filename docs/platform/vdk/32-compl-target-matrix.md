@@ -24,7 +24,7 @@ installed.
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 not written |
 | ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
 | ARM64 NetBSD, OpenBSD, Android, iOS | no name yet | not written | not written |
-| RISC-V 64 Linux | `riscv64-linux` (refused) | not written | not written |
+| RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | not written |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | none | not written | not written |
 | AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
 
@@ -128,3 +128,24 @@ emits were decoded one by one with the same tool. It has not been linked or exec
 | `build.sh` | **written**: seed, smoke program, first stage built by the seed and then by itself to a fixpoint, bytecode replay, one refusal; stops on any host that is not ARM64 Linux |
 | differences from the x86-64 seed | a call with more than six arguments or parameters is refused (the x86-64 seed emits wrong code for it); tables have bounds checks; the output's segment is aligned to 64 KiB; a division by zero stops at `brk` |
 | v0.0.1, v0.0.2 | **not written**: both emit x86-64 only; each needs an ARM64 emitter in place of its x86-64 parts |
+
+## 7. RISC-V 64 Linux as written
+
+`machinecode/riscv64_linux.vtra`. No program it produced has been executed. Encodings follow the unprivileged instruction set manual (RV64I
+with M, A, F and D; no compressed forms). Of the 268 sources of `tests/vetrac/compl/lang` without the refusal cases, 257 wrote an image for
+`--target=riscv64-linux` and the host's `llvm-mc-21` decoded the code part of each without an unknown word; 11 were refused (layout under
+kernel rules, two 128-bit atomics, two uses of a system call without translation, one foreign symbol, one missing import, one routine
+refused by the borrow rules). This is the **bytes** level.
+
+| Piece | Written |
+| :--- | :--- |
+| instructions | integer, checked arithmetic with the x86-64 trap kinds and exit codes, division, shift and rotation rules, floats, comparisons, saturating and trapping conversions, square root, loads and stores, copies |
+| calls | between compiled functions: eight arguments in registers, the rest on the stack; not the platform's foreign calling convention |
+| atomics | 32 and 64 bits: loads and stores between fences, `amoadd`, `amoswap`, compare and swap with the reserved pair; `rdtime`, `pause` |
+| system calls | `asm-generic/unistd.h` numbers; calls that exist only in their directory-relative form, `renameat2`, `fork`, `clone`, `time` rewritten; `stat` results moved to the x86-64 layout |
+| image | static ELF, machine 243, header flags for the double floating calling convention |
+| `@cfg` | `target_arch = "riscv64"`; no `target_feature` is true |
+| refused by name | foreign symbols, `$asm` blocks meant for the target or naming none, packed operations that reach the back end, 128-bit atomics, `rt_sigaction`, epoll calls, other system calls without translation, sync regions with a target list |
+| seeds | **not written** |
+
+Not examined: as for ARM64 (section 5); unaligned accesses, which a system may emulate slowly or refuse.
