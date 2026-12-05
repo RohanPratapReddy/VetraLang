@@ -2,10 +2,10 @@ $lang: 6;
 # ============================================================================
 # indented layout (python style sources): docs/platform/vdk/26-indented-layout-front-end.md
 # ============================================================================
-# A module whose first statement is "$layout: indented;" is rewritten to the core spellings before it is read. Every written line stays one
-# line, and each piece of the result remembers where it came from, so diagnostics point at the text the user wrote. A spelling that is not
-# translated here is refused; it is never given another meaning. Lines that start with a "$" word or a modification form are core lines and
-# are copied unchanged, with everything their braces hold.
+# A module whose first statement is "$layout: indented;" is rewritten to the core spellings before it is read. Every piece of the result
+# remembers where it came from, so diagnostics point at the text the user wrote. A spelling that is not translated here is refused; it is
+# never given another meaning. Lines that start with a "$" word or a modification form are core lines and are copied unchanged, with
+# everything their braces hold.
 # the state of one rewrite: text, its length, the output, its length and room, the places, their number and room, the blocks open (indent and
 # kind, 128 of each), their number, refusals
 $const: int64 LY_SRC <- 0;
@@ -22,12 +22,42 @@ $const: int64 LY_DEPTH <- 80;
 $const: int64 LY_BAD <- 88;
 # the statement being written stands outside every block
 $const: int64 LY_TOP <- 96;
+# the names that are declared: a table of place, length, block depth and flags, and their number
+$const: int64 LY_NAMES <- 104;
+$const: int64 LY_NNAMES <- 112;
+# the lines before a definition said "@staticmethod" or "@dataclass"
+$const: int64 LY_STATIC <- 120;
+$const: int64 LY_DATA <- 128;
+# the column and the end of the line being written
+$const: int64 LY_COL <- 136;
+$const: int64 LY_END <- 144;
+$const: int64 LY_BYTES <- 160;
+$const: int64 LY_NAME_MAX <- 2048;
+$const: int64 LY_FIELD_MAX <- 256;
 $const: int64 LY_MAXDEPTH <- 128;
-# kinds of block: other, "if" or "elif", a loop
+# kinds of block: other, "if" or "elif", a loop, a class, a data class, a method
 $const: int64 LB_OTHER <- 0;
 $const: int64 LB_IF <- 1;
 $const: int64 LB_LOOP <- 2;
+$const: int64 LB_CLASS <- 3;
+$const: int64 LB_DATA <- 4;
+$const: int64 LB_METHOD <- 5;
+# what a declared name is: a local, a loop variable, a name the function declared global, a module variable that functions may write, any
+# other module name, and the mark where the names of a function begin
+$const: int64 NF_LOCAL <- 1;
+$const: int64 NF_LOOP <- 2;
+$const: int64 NF_GLOBAL <- 4;
+$const: int64 NF_STATIC <- 8;
+$const: int64 NF_MODULE <- 16;
+$const: int64 NF_BOUNDARY <- 32;
+# how a "def" is written: a function, a method, a static method, the initializer, the destructor
+$const: int64 LD_FUNCTION <- 0;
+$const: int64 LD_METHOD <- 1;
+$const: int64 LD_STATIC <- 2;
+$const: int64 LD_INIT <- 3;
+$const: int64 LD_DROP <- 4;
 
+# ---- reading the written text ------------------------------------------------------------------
 $fn: ly_at(ptr ly, int64 i) -> int64 {
     $if (i < 0 || i >= rd(ly, LY_N)) { $ret 0; }
     $ret load_u8(rd(ly, LY_SRC) as ptr + i);
@@ -36,6 +66,7 @@ $fn: ly_refuse(ptr cx, ptr ly, int64 at, ptr why) -> void {
     wr(ly, LY_BAD, rd(ly, LY_BAD) + 1);
     diag_emit(cx, E_UNSUPPORTED, at, why);
 }
+# ---- writing the result ----------------------------------------------------------------------
 $fn: ly_place(ptr cx, ptr ly, int64 src, int64 copied) -> void {
     $var: int64 n <- rd(ly, LY_NPAIR);
     $if (n >= rd(ly, LY_PCAP)) { fatal(cx, "indented layout: too many pieces", 32); }
@@ -62,6 +93,18 @@ $fn: ly_copy(ptr cx, ptr ly, int64 a, int64 b) -> void {
     $var: int64 i <- a;
     $while (i < b) { ly_byte(cx, ly, ly_at(ly, i)); i <- i + 1; }
 }
+# a comment or a core line, copied; the "\" that joins lines is blanked together with its newline
+$fn: ly_verbatim(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: int64 from <- a;
+    $var: int64 i <- a;
+    $while (i < b) {
+        $if (ly_at(ly, i) == 92 && ly_at(ly, i + 1) == 10) { ly_copy(cx, ly, from, i); ly_put(cx, ly, " ", i); from <- i + 2; i <- i + 1; }
+        i <- i + 1;
+    }
+    ly_copy(cx, ly, from, b);
+}
+
+# ---- scanning -----------------------------------------------------------------------------------
 # the end of the string or comment that starts at i (i itself when none does)
 $fn: ly_skip_quoted(ptr ly, int64 i, int64 end) -> int64 {
     $var: int64 c <- ly_at(ly, i);
@@ -113,6 +156,19 @@ $fn: ly_find(ptr ly, int64 a, int64 b, int64 what) -> int64 {
     }
     $ret b;
 }
+# the bracket that closes the one at i, or b
+$fn: ly_match(ptr ly, int64 i, int64 b) -> int64 {
+    $var: int64 d <- 0;
+    $while (i < b) {
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) { i <- j; $continue; }
+        $var: int64 c <- ly_at(ly, i);
+        $if (c == 40 || c == 91 || c == 123) { d <- d + 1; }
+        $if (c == 41 || c == 93 || c == 125) { d <- d - 1; $if (d == 0) { $ret i; } }
+        i <- i + 1;
+    }
+    $ret b;
+}
 # the "=" of an assignment in [a, b): alone, not part of "==", "<=", ">=", "!=" or an arrow
 $fn: ly_assign(ptr ly, int64 a, int64 b) -> int64 {
     $var: int64 i <- a;
@@ -127,6 +183,15 @@ $fn: ly_assign(ptr ly, int64 a, int64 b) -> int64 {
         $ret i;
     }
 }
+# the first ":" outside brackets that is not part of "::", or b
+$fn: ly_colon(ptr ly, int64 a, int64 b) -> int64 {
+    $var: int64 i <- a;
+    $loop {
+        i <- ly_find(ly, i, b, 58);
+        $if (i >= b || ly_at(ly, i + 1) != 58) { $ret i; }
+        i <- i + 2;
+    }
+}
 $fn: ly_trim_left(ptr ly, int64 a, int64 b) -> int64 {
     $while (a < b && (ly_at(ly, a) == 32 || ly_at(ly, a) == 9 || ly_at(ly, a) == 10 || ly_at(ly, a) == 13 || ly_at(ly, a) == 92)) { a <- a + 1; }
     $ret a;
@@ -135,11 +200,28 @@ $fn: ly_trim_right(ptr ly, int64 a, int64 b) -> int64 {
     $while (b > a && (ly_at(ly, b - 1) == 32 || ly_at(ly, b - 1) == 9 || ly_at(ly, b - 1) == 10 || ly_at(ly, b - 1) == 13)) { b <- b - 1; }
     $ret b;
 }
+# past blanks, newlines, joining "\" and comments
+$fn: ly_lead(ptr ly, int64 a, int64 b) -> int64 {
+    $loop {
+        a <- ly_trim_left(ly, a, b);
+        $if (a >= b || !(ly_at(ly, a) == 35 || (ly_at(ly, a) == 47 && ly_at(ly, a + 1) == 63))) { $ret a; }
+        a <- ly_skip_quoted(ly, a, b);
+    }
+}
 $fn: ly_word_end(ptr ly, int64 a, int64 b) -> int64 {
     $while (a < b && is_idchar(ly_at(ly, a))) { a <- a + 1; }
     $ret a;
 }
+# the start of the word that ends at b
+$fn: ly_word_start(ptr ly, int64 a, int64 b) -> int64 {
+    $while (b > a && is_idchar(ly_at(ly, b - 1))) { b <- b - 1; }
+    $ret b;
+}
 $fn: ly_is(ptr ly, int64 a, int64 b, ptr word) -> bool { $ret name_is(rd(ly, LY_SRC) as ptr + a, b - a, word); }
+# the whole of [a, b) is one name
+$fn: ly_plain(ptr ly, int64 a, int64 b) -> bool { $ret b > a && is_idstart(ly_at(ly, a)) && ly_word_end(ly, a, b) == b; }
+# [a, b) begins and ends with two underscores
+$fn: ly_dunder(ptr ly, int64 a, int64 b) -> bool { $ret b - a > 4 && ly_at(ly, a) == 95 && ly_at(ly, a + 1) == 95 && ly_at(ly, b - 1) == 95 && ly_at(ly, b - 2) == 95; }
 # the place of the word "word" outside brackets, or b
 $fn: ly_find_word(ptr ly, int64 a, int64 b, ptr word) -> int64 {
     $var: int64 d <- 0;
@@ -159,8 +241,98 @@ $fn: ly_find_word(ptr ly, int64 a, int64 b, ptr word) -> int64 {
     }
     $ret b;
 }
+
+# ---- names --------------------------------------------------------------------------------------
+$fn: ly_same(ptr ly, int64 a, int64 b, int64 n) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) { $if (ly_at(ly, a + i) != ly_at(ly, b + i)) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+$fn: ly_name_add(ptr cx, ptr ly, int64 a, int64 e, int64 depth, int64 flags) -> void {
+    $var: int64 n <- rd(ly, LY_NNAMES);
+    $if (n >= LY_NAME_MAX) { fatal(cx, "indented layout: too many names", 31); }
+    $var: ptr p <- rd(ly, LY_NAMES) as ptr + n * 32;
+    wr(p, 0, a); wr(p, 8, e - a); wr(p, 16, depth); wr(p, 24, flags);
+    wr(ly, LY_NNAMES, n + 1);
+}
+# forgets the names of the blocks deeper than "depth"
+$fn: ly_name_pop(ptr ly, int64 depth) -> void {
+    $var: int64 n <- rd(ly, LY_NNAMES);
+    $while (n > 0 && rd(rd(ly, LY_NAMES) as ptr + (n - 1) * 32, 16) > depth) { n <- n - 1; }
+    wr(ly, LY_NNAMES, n);
+}
+# the flags of the name [a, e) as seen from here: a local of the function being written, else a module name; 0 when unknown
+$fn: ly_name_find(ptr ly, int64 a, int64 e) -> int64 {
+    $var: int64 i <- rd(ly, LY_NNAMES) - 1;
+    $var: bool local <- true;
+    $while (i >= 0) {
+        $var: ptr p <- rd(ly, LY_NAMES) as ptr + i * 32;
+        $var: int64 f <- rd(p, 24);
+        $if ((f & NF_BOUNDARY) != 0) { local <- false; }
+        $else $if (rd(p, 8) == e - a && ly_same(ly, rd(p, 0), a, e - a)) {
+            $if (local && (f & (NF_LOCAL | NF_LOOP | NF_GLOBAL)) != 0) { $ret f; }
+            $if (rd(p, 16) == 0 && (f & (NF_STATIC | NF_MODULE)) != 0) { $ret f; }
+        }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+# the block depth at which the names of the function being written begin (0 outside functions)
+$fn: ly_fn_depth(ptr ly) -> int64 {
+    $var: int64 i <- rd(ly, LY_NNAMES) - 1;
+    $while (i >= 0) {
+        $var: ptr p <- rd(ly, LY_NAMES) as ptr + i * 32;
+        $if ((rd(p, 24) & NF_BOUNDARY) != 0) { $ret rd(p, 16); }
+        i <- i - 1;
+    }
+    $ret 0;
+}
+# a new local named [a, e) in the block being written
+$fn: ly_declare(ptr cx, ptr ly, int64 a, int64 e) -> void {
+    $var: int64 d <- rd(ly, LY_DEPTH);
+    $if ((ly_name_find(ly, a, e) & (NF_STATIC | NF_MODULE)) != 0 && d > ly_fn_depth(ly)) {
+        ly_refuse(cx, ly, a, "a local with the name of a module name is first assigned at the top of its function (python makes it local everywhere)");
+    }
+    ly_name_add(cx, ly, a, e, d, NF_LOCAL);
+}
+# the names a core "$var", "$const" or "$static" line [a, b) declares are recorded
+$fn: ly_core_names(ptr cx, ptr ly, int64 a, int64 b, int64 depth, int64 flags) -> void {
+    $var: int64 k <- ly_colon(ly, a, b);
+    $if (k >= b) { $ret; }
+    k <- ly_lead(ly, k + 1, b);
+    $var: int64 stop <- k;
+    $var: int64 d <- 0;
+    $while (stop < b) {
+        $var: int64 j <- ly_skip_quoted(ly, stop, b);
+        $if (j != stop) { stop <- j; $continue; }
+        $var: int64 c <- ly_at(ly, stop);
+        $if (c == 40 || c == 91 || c == 123) { d <- d + 1; }
+        $if (c == 41 || c == 93 || c == 125) { d <- d - 1; }
+        $if (d == 0 && (c == 59 || c == 61 || (c == 60 && ly_at(ly, stop + 1) == 45))) { $break; }
+        stop <- stop + 1;
+    }
+    stop <- ly_trim_right(ly, k, stop);
+    $if (stop <= k) { $ret; }
+    $if (ly_at(ly, stop - 1) == 41 && ly_at(ly, k) == 40) {
+        # "(a, b)": each name of the pattern
+        $var: int64 i <- k + 1;
+        $while (i < stop - 1) {
+            $if (is_idchar(ly_at(ly, i))) {
+                $var: int64 e <- ly_word_end(ly, i, stop);
+                ly_name_add(cx, ly, i, e, depth, flags);
+                i <- e; $continue;
+            }
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $var: int64 s <- ly_word_start(ly, k, stop);
+    $if (s < stop) { ly_name_add(cx, ly, s, stop, depth, flags); }
+}
+
+# ---- expressions --------------------------------------------------------------------------------
 # the core binds bit operations looser than comparisons and has no chains of comparisons: where python would read the line otherwise, the
-# parentheses must be written. marks: for 64 levels of brackets, the comparisons and bit operations since the last "and", "or", "not" or ","
+# parentheses must be written. marks: for 64 levels of brackets, the comparisons and bit operations since the last word or sign that ends them
 $fn: ly_mix(ptr cx, ptr ly, int64 a, int64 b) -> void {
     $var: ptr marks <- arena_alloc(cx, 64 * 16);
     $var: int64 d <- 0;
@@ -180,10 +352,10 @@ $fn: ly_mix(ptr cx, ptr ly, int64 a, int64 b) -> void {
             $if (d < 63) { d <- d + 1; }
             wr(marks, d * 16, 0); wr(marks, d * 16 + 8, 0);
         } $else $if (c == 41 || c == 93 || c == 125) { $if (d > 0) { d <- d - 1; } }
-        $else $if (c == 44) { reset <- true; }
+        $else $if (c == 44 || c == 58) { reset <- true; }
         $else $if (is_idchar(c) || c == 36) {
             $var: int64 e <- ly_word_end(ly, i + 1, b);
-            reset <- ly_is(ly, i, e, "and") || ly_is(ly, i, e, "or") || ly_is(ly, i, e, "not");
+            reset <- ly_is(ly, i, e, "and") || ly_is(ly, i, e, "or") || ly_is(ly, i, e, "not") || ly_is(ly, i, e, "if") || ly_is(ly, i, e, "else");
             w <- e - i;
             $if (reset) { c <- 32; } $else { c <- 97; }
         }
@@ -217,35 +389,258 @@ $fn: ly_mix(ptr cx, ptr ly, int64 a, int64 b) -> void {
         i <- i + w;
     }
 }
-# the end of the operand of "not" that starts at a: the next "and", "or", "," or closing bracket outside brackets, or b
-$fn: ly_not_end(ptr ly, int64 a, int64 b) -> int64 {
+# a comparison outside brackets in [a, b)
+$fn: ly_has_compare(ptr ly, int64 a, int64 b) -> bool {
     $var: int64 d <- 0;
     $var: int64 i <- a;
     $while (i < b) {
         $var: int64 j <- ly_skip_quoted(ly, i, b);
         $if (j != i) { i <- j; $continue; }
         $var: int64 c <- ly_at(ly, i);
+        $var: int64 q <- ly_at(ly, i + 1);
         $if (c == 40 || c == 91 || c == 123) { d <- d + 1; }
-        $if (c == 41 || c == 93 || c == 125) { $if (d == 0) { $ret i; } d <- d - 1; }
-        $if (d == 0 && c == 44) { $ret i; }
-        $if (is_idchar(c) || c == 36) {
-            $var: int64 e <- ly_word_end(ly, i + 1, b);
-            $if (d == 0 && (ly_is(ly, i, e, "and") || ly_is(ly, i, e, "or"))) { $ret i; }
-            i <- e; $continue;
+        $if (c == 41 || c == 93 || c == 125) { d <- d - 1; }
+        $if (d == 0) {
+            $if ((c == 61 || c == 33) && q == 61) { $ret true; }
+            $if (c == 60 || c == 62) {
+                $if (q == c) { i <- i + 2; $continue; }
+                $if (!(c == 60 && q == 45) && !(c == 62 && ly_at(ly, i - 1) == 45)) { $ret true; }
+            }
         }
         i <- i + 1;
     }
-    $ret b;
+    $ret false;
 }
 # an expression [a, b): the operators and names that are spelled otherwise in the core are rewritten, everything else is copied
 $fn: ly_expr(ptr cx, ptr ly, int64 a, int64 b) -> void {
     ly_mix(cx, ly, a, b);
+    ly_commas(cx, ly, a, b);
+}
+# the parts of [a, b) between the commas outside brackets
+$fn: ly_commas(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: int64 i <- a;
+    $loop {
+        $var: int64 k <- ly_find(ly, i, b, 44);
+        ly_item(cx, ly, i, k);
+        $if (k >= b) { $break; }
+        ly_copy(cx, ly, k, k + 1);
+        i <- k + 1;
+    }
+}
+# one part: a named argument or an assignment inside brackets, a key and value or the bounds of a slice, else a condition
+$fn: ly_item(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: int64 s <- ly_lead(ly, a, b);
+    ly_verbatim(cx, ly, a, s);
+    $if (s >= b) { $ret; }
+    $var: int64 t <- ly_trim_right(ly, s, b);
+    $var: int64 eq <- ly_assign(ly, s, t);
+    $if (eq < t) { ly_item(cx, ly, s, eq); ly_copy(cx, ly, eq, eq + 1); ly_item(cx, ly, eq + 1, b); $ret; }
+    $var: int64 colon <- ly_colon(ly, s, t);
+    $if (colon < t) { ly_item(cx, ly, s, colon); ly_copy(cx, ly, colon, colon + 1); ly_item(cx, ly, colon + 1, b); $ret; }
+    $if (ly_find_word(ly, s, t, "for") < t) { ly_refuse(cx, ly, ly_find_word(ly, s, t, "for"), "a comprehension (not translated yet)"); ly_copy(cx, ly, s, b); $ret; }
+    ly_cond(cx, ly, s, t);
+    ly_verbatim(cx, ly, t, b);
+}
+# "a if c else b" is the core "$if (c) { a } $else { b }"
+$fn: ly_cond(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: int64 p <- ly_find_word(ly, a, b, "if");
+    $if (p >= b || p == a) { ly_bool(cx, ly, a, b); $ret; }
+    $var: int64 q <- ly_find_word(ly, p + 2, b, "else");
+    $if (q >= b) { ly_refuse(cx, ly, p, "a conditional expression is written a if c else b"); $ret; }
+    ly_put(cx, ly, "$if (", p);
+    ly_bool(cx, ly, ly_trim_left(ly, p + 2, q), ly_trim_right(ly, p + 2, q));
+    ly_put(cx, ly, ") { ", p);
+    ly_bool(cx, ly, a, ly_trim_right(ly, a, p));
+    ly_put(cx, ly, " } $else { ", q);
+    ly_cond(cx, ly, ly_trim_left(ly, q + 4, b), b);
+    ly_put(cx, ly, " }", b);
+}
+# the operands of "and" and "or", in the order written (the core binds them as python does)
+$fn: ly_bool(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: int64 p <- ly_find_word(ly, a, b, "and");
+    $var: int64 q <- ly_find_word(ly, a, b, "or");
+    $var: bool is_or <- q < p;
+    $if (is_or) { p <- q; }
+    $if (p >= b) { ly_not(cx, ly, a, b); $ret; }
+    $var: int64 len <- 3;
+    $if (is_or) { len <- 2; }
+    ly_not(cx, ly, a, ly_trim_right(ly, a, p));
+    $if (is_or) { ly_put(cx, ly, " || ", p); } $else { ly_put(cx, ly, " && ", p); }
+    ly_bool(cx, ly, ly_trim_left(ly, p + len, b), b);
+}
+# "not" takes everything up to the next "and" or "or", the comparisons too
+$fn: ly_not(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $if (a >= b) { ly_refuse(cx, ly, a, "an operand is missing"); $ret; }
+    $var: int64 e <- ly_word_end(ly, a, b);
+    $if (ly_is(ly, a, e, "not")) {
+        ly_put(cx, ly, "!(", a);
+        ly_not(cx, ly, ly_trim_left(ly, e, b), b);
+        ly_put(cx, ly, ")", b);
+        $ret;
+    }
+    ly_member(cx, ly, a, b);
+}
+# "x in c", "x not in c", "x is None" and "x is not None"
+$fn: ly_member(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: int64 p <- ly_find_word(ly, a, b, "is");
+    $if (p < b) {
+        $var: int64 r <- ly_trim_left(ly, p + 2, b);
+        $var: bool negate <- ly_is(ly, r, ly_word_end(ly, r, b), "not");
+        $if (negate) { r <- ly_trim_left(ly, r + 3, b); }
+        $var: int64 le <- ly_trim_right(ly, a, p);
+        $if (!ly_is(ly, r, b, "None") || ly_has_compare(ly, a, le) || le <= a) { ly_refuse(cx, ly, p, "\"is\" tests for None only: x is None, x is not None"); $ret; }
+        ly_put(cx, ly, "(", a); ly_scan(cx, ly, a, le);
+        $if (negate) { ly_put(cx, ly, ").is_some()", p); } $else { ly_put(cx, ly, ").is_none()", p); }
+        $ret;
+    }
+    p <- ly_find_word(ly, a, b, "in");
+    $if (p >= b) { ly_scan(cx, ly, a, b); $ret; }
+    $var: int64 le <- ly_trim_right(ly, a, p);
+    $var: int64 k <- ly_word_start(ly, a, le);
+    $var: bool negate <- k > a && ly_is(ly, k, le, "not");
+    $if (negate) { le <- ly_trim_right(ly, a, k); }
+    $var: int64 r <- ly_trim_left(ly, p + 2, b);
+    $if (le <= a || r >= b || ly_has_compare(ly, a, le) || ly_has_compare(ly, r, b)) { ly_refuse(cx, ly, p, "write parentheses around \"in\" next to a comparison"); $ret; }
+    $if (ly_find(ly, a, le, 40) < le && ly_find(ly, r, b, 40) < b) { ly_refuse(cx, ly, p, "calls on both sides of \"in\" (assign one first, so that the order stays)"); $ret; }
+    $if (negate) { ly_put(cx, ly, "!", a); }
+    ly_put(cx, ly, "(", r); ly_scan(cx, ly, r, b); ly_put(cx, ly, ").contains(", p); ly_scan(cx, ly, a, le); ly_put(cx, ly, ")", le);
+}
+# the last byte before "at" that is not blank, from a on (0 when there is none)
+$fn: ly_before(ptr ly, int64 a, int64 at) -> int64 {
+    $var: int64 k <- ly_trim_right(ly, a, at);
+    $if (k <= a) { $ret 0; }
+    $ret ly_at(ly, k - 1);
+}
+# what stands between the bracket at "open" and the one at "close"; a is where the operand around it starts
+$fn: ly_bracket(ptr cx, ptr ly, int64 a, int64 open, int64 close) -> void {
+    $var: int64 c <- ly_at(ly, open);
+    $var: int64 prev <- ly_before(ly, a, open);
+    $var: int64 s <- ly_lead(ly, open + 1, close);
+    $if (c == 123 && (prev == 0 || prev == 61 || prev == 40 || prev == 91 || prev == 44 || prev == 58)) {
+        # a dictionary or a set literal; "{}" is the empty dictionary
+        $var: int64 first <- ly_find(ly, s, close, 44);
+        $if (s < close && ly_colon(ly, s, first) >= first && ly_find(ly, s, close, 59) >= close) {
+            ly_put(cx, ly, "[", open); ly_commas(cx, ly, open + 1, close); ly_put(cx, ly, "]", close);
+            $ret;
+        }
+    }
+    $if (c == 91 && prev != 0 && (is_idchar(prev) || prev == 41 || prev == 93)) {
+        $var: int64 k <- s;
+        $while (k + 1 < close) {
+            $if (ly_at(ly, k) == 58 && ly_at(ly, k + 1) == 58 && !is_idstart(ly_at(ly, k + 2))) { ly_refuse(cx, ly, k, "a slice with a step"); $break; }
+            k <- k + 1;
+        }
+        $var: int64 t <- ly_trim_right(ly, s, close);
+        $var: bool negative <- s + 1 < t && ly_at(ly, s) == 45;
+        k <- s + 1;
+        $while (k < t) { negative <- negative && (is_digit(ly_at(ly, k)) || ly_at(ly, k) == 95); k <- k + 1; }
+        $if (negative) {
+            # "a[-1]" counts from the end: the length is taken from the name again, so the base has to be a name or a field
+            $var: int64 e <- ly_trim_right(ly, a, open);
+            $var: int64 base <- e;
+            $while (base > a && (is_idchar(ly_at(ly, base - 1)) || ly_at(ly, base - 1) == 46)) { base <- base - 1; }
+            $if (base >= e || ly_before(ly, a, base) == 41 || ly_before(ly, a, base) == 93) { ly_refuse(cx, ly, s, "a negative index after something other than a name (use a variable)"); $ret; }
+            ly_copy(cx, ly, open, open + 1); ly_scan(cx, ly, base, e); ly_put(cx, ly, ".len() - ", s); ly_copy(cx, ly, s + 1, t); ly_copy(cx, ly, close, close + 1);
+            $ret;
+        }
+    }
+    ly_copy(cx, ly, open, open + 1);
+    ly_commas(cx, ly, open + 1, close);
+    ly_copy(cx, ly, close, close + 1);
+}
+# a single quoted string [i, j) is a text; the core reads single quotes as one character, so it is written with double quotes
+$fn: ly_string(ptr cx, ptr ly, int64 i, int64 j) -> void {
+    $if ((ly_at(ly, i + 1) == 39 && ly_at(ly, i + 2) == 39) || ly_at(ly, j - 1) != 39 || j - i < 2) { ly_copy(cx, ly, i, j); $ret; }
+    ly_put(cx, ly, "\"", i);
+    $var: int64 from <- i + 1;
+    $var: int64 k <- i + 1;
+    $while (k < j - 1) {
+        $if (ly_at(ly, k) == 92) {
+            $if (ly_at(ly, k + 1) == 39) { ly_copy(cx, ly, from, k); from <- k + 1; }
+            k <- k + 2; $continue;
+        }
+        $if (ly_at(ly, k) == 34) { ly_copy(cx, ly, from, k); ly_put(cx, ly, "\\", k); from <- k; }
+        k <- k + 1;
+    }
+    ly_copy(cx, ly, from, j - 1);
+    ly_put(cx, ly, "\"", j - 1);
+}
+# a formatted string: "f" at i, ending at j. The expressions in braces are python expressions and are translated
+$fn: ly_fstring(ptr cx, ptr ly, int64 i, int64 j) -> void {
+    $var: int64 quote <- ly_at(ly, i + 1);
+    $if ((ly_at(ly, i + 2) == quote && ly_at(ly, i + 3) == quote) || ly_at(ly, j - 1) != quote) { ly_refuse(cx, ly, i, "a formatted string in triple quotes"); $ret; }
+    $var: int64 end <- j - 1;
+    ly_put(cx, ly, "f\"", i);
+    $var: int64 from <- i + 2;
+    $var: int64 k <- i + 2;
+    $while (k < end) {
+        $var: int64 c <- ly_at(ly, k);
+        $if (c == 92) {
+            $if (ly_at(ly, k + 1) == 39 && quote == 39) { ly_copy(cx, ly, from, k); from <- k + 1; }
+            k <- k + 2; $continue;
+        }
+        $if (c == 34 && quote == 39) { ly_copy(cx, ly, from, k); ly_put(cx, ly, "\\", k); from <- k; k <- k + 1; $continue; }
+        $if ((c == 123 && ly_at(ly, k + 1) == 123) || (c == 125 && ly_at(ly, k + 1) == 125)) { k <- k + 2; $continue; }
+        $if (c != 123) { k <- k + 1; $continue; }
+        ly_copy(cx, ly, from, k + 1);
+        $var: int64 d <- 0;
+        $var: int64 m <- k + 1;
+        $while (m < end) {
+            $var: int64 ch <- ly_at(ly, m);
+            $if (ch == 34 || ch == 39) { ly_refuse(cx, ly, m, "a string inside the braces of a formatted string (assign it to a name first)"); $ret; }
+            $if (ch == 40 || ch == 91 || ch == 123) { d <- d + 1; }
+            $if (d == 0 && ch == 125) { $break; }
+            $if (ch == 41 || ch == 93 || ch == 125) { d <- d - 1; }
+            $if (d == 0 && ch == 58 && ly_at(ly, m + 1) != 58 && ly_at(ly, m - 1) != 58) { $break; }
+            $if (d == 0 && ch == 33 && ly_at(ly, m + 1) != 61) { ly_refuse(cx, ly, m, "a conversion such as !r in a formatted string"); $ret; }
+            m <- m + 1;
+        }
+        $if (m >= end) { ly_refuse(cx, ly, k, "the \"}\" of the formatted string is missing"); $ret; }
+        $if (ly_at(ly, m - 1) == 61 && ly_at(ly, m - 2) != 61 && ly_at(ly, m - 2) != 33 && ly_at(ly, m - 2) != 60 && ly_at(ly, m - 2) != 62) {
+            ly_refuse(cx, ly, m - 1, "the form {name=} of a formatted string"); $ret;
+        }
+        ly_expr(cx, ly, k + 1, m);
+        $var: int64 close <- m;
+        $if (ly_at(ly, m) == 58) {
+            $var: bool dot <- false;
+            $while (close < end && ly_at(ly, close) != 125) {
+                $if (ly_at(ly, close) == 123) { ly_refuse(cx, ly, close, "braces inside a format"); $ret; }
+                $if (ly_at(ly, close) == 46) { dot <- true; }
+                close <- close + 1;
+            }
+            # python reads a precision without a type letter as a number of significant digits
+            $if (dot && !is_alpha(ly_at(ly, close - 1))) { ly_refuse(cx, ly, m, "a precision is written with its type letter, as in .2f"); $ret; }
+        }
+        from <- m;
+        k <- close + 1;
+    }
+    ly_copy(cx, ly, from, end);
+    ly_put(cx, ly, "\"", end);
+}
+# an operand with its operators [a, b): no "and", "or", "not", "in" or "is" is left in it outside brackets
+$fn: ly_scan(ptr cx, ptr ly, int64 a, int64 b) -> void {
     $var: int64 from <- a;
     $var: int64 i <- a;
     $while (i < b) {
-        $var: int64 j <- ly_skip_quoted(ly, i, b);
-        $if (j != i) { i <- j; $continue; }
         $var: int64 c <- ly_at(ly, i);
+        $if (c == 102 && (ly_at(ly, i + 1) == 34 || ly_at(ly, i + 1) == 39) && !is_idchar(ly_at(ly, i - 1))) {
+            $var: int64 j <- ly_skip_quoted(ly, i + 1, b);
+            ly_copy(cx, ly, from, i);
+            ly_fstring(cx, ly, i, j);
+            i <- j; from <- j; $continue;
+        }
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) {
+            $if (c == 39) { ly_copy(cx, ly, from, i); ly_string(cx, ly, i, j); from <- j; }
+            i <- j; $continue;
+        }
+        $if (c == 40 || c == 91 || c == 123) {
+            $var: int64 m <- ly_match(ly, i, b);
+            $if (m >= b) { i <- i + 1; $continue; }
+            ly_copy(cx, ly, from, i);
+            ly_bracket(cx, ly, a, i, m);
+            i <- m + 1; from <- i; $continue;
+        }
         $var: ptr put <- 0 as ptr;
         $var: int64 len <- 0;
         $if (c == 92 && ly_at(ly, i + 1) == 10) {
@@ -263,31 +658,28 @@ $fn: ly_expr(ptr cx, ptr ly, int64 a, int64 b) -> void {
         $if (is_idchar(c)) {
             $var: int64 e <- ly_word_end(ly, i, b);
             $var: bool member <- i > a && ly_at(ly, i - 1) == 46;
-            $if (!member && ly_is(ly, i, e, "not")) {
-                # "not" takes everything up to the next "and" or "or", the comparisons too
-                $var: int64 s <- ly_trim_left(ly, e, b);
-                $var: int64 stop <- ly_not_end(ly, s, b);
-                $var: int64 t <- ly_trim_right(ly, s, stop);
+            $if (!member && ly_is(ly, i, e, "self")) {
+                $if (ly_at(ly, e) != 46) { ly_refuse(cx, ly, i, "\"self\" is written with a field or a method: self.name"); }
+                put <- "$cslf"; len <- e - i;
+            } $else $if (!member && ly_is(ly, i, e, "super") && ly_at(ly, e) == 40) {
+                $if (ly_at(ly, e + 1) != 41 || ly_at(ly, e + 2) != 46) { ly_refuse(cx, ly, i, "write super().name(..)"); i <- e; $continue; }
                 ly_copy(cx, ly, from, i);
-                ly_put(cx, ly, "!(", i);
-                ly_expr(cx, ly, s, t);
-                ly_put(cx, ly, ")", t);
-                i <- t; from <- t;
-                $continue;
-            }
-            $if (!member) {
-                $if (ly_is(ly, i, e, "and")) { put <- "&&"; }
-                $else $if (ly_is(ly, i, e, "or")) { put <- "||"; }
-                $else $if (ly_is(ly, i, e, "True")) { put <- "true"; }
+                ly_put(cx, ly, "$super.", i);
+                i <- e + 3;
+                $var: int64 we <- ly_word_end(ly, i, b);
+                $if (ly_is(ly, i, we, "__init__")) { ly_put(cx, ly, "$init", i); i <- we; }
+                from <- i; $continue;
+            } $else $if (!member) {
+                $if (ly_is(ly, i, e, "True")) { put <- "true"; }
                 $else $if (ly_is(ly, i, e, "False")) { put <- "false"; }
                 $else $if (ly_is(ly, i, e, "None")) { ly_refuse(cx, ly, i, "\"None\" as a value (Option values are not translated yet)"); }
-                $else $if (ly_is(ly, i, e, "is")) { ly_refuse(cx, ly, i, "\"is\" (not translated yet)"); }
-                $else $if (ly_is(ly, i, e, "in")) { ly_refuse(cx, ly, i, "\"in\" inside an expression (write c.contains(x))"); }
-                $else $if (ly_is(ly, i, e, "if") || ly_is(ly, i, e, "else")) { ly_refuse(cx, ly, i, "a conditional expression (not translated yet)"); }
+                $else $if (ly_is(ly, i, e, "not") || ly_is(ly, i, e, "and") || ly_is(ly, i, e, "or") || ly_is(ly, i, e, "is") || ly_is(ly, i, e, "in")) { ly_refuse(cx, ly, i, "this word is in a place that is not translated; use parentheses"); }
+                $else $if (ly_is(ly, i, e, "if") || ly_is(ly, i, e, "else")) { ly_refuse(cx, ly, i, "a conditional expression is written in parentheses here"); }
                 $else $if (ly_is(ly, i, e, "for")) { ly_refuse(cx, ly, i, "a comprehension (not translated yet)"); }
                 $else $if (ly_is(ly, i, e, "lambda")) { ly_refuse(cx, ly, i, "\"lambda x:\": write the core \"$lambda(x): ..\""); }
+                $if (put as int64 != 0) { len <- e - i; }
             }
-            $if (put as int64 != 0) { len <- e - i; } $else { i <- e; $continue; }
+            $if (put as int64 == 0) { i <- e; $continue; }
         } $else $if (c == 61 && ly_at(ly, i + 1) == 61 && ly_at(ly, i - 1) != 60 && ly_at(ly, i - 1) != 62) {
             # equality is exact, as in python; the core "==" compares floating point values with a tolerance
             $if (ly_at(ly, i + 2) == 61) { i <- i + 3; $continue; }
@@ -300,9 +692,6 @@ $fn: ly_expr(ptr cx, ptr ly, int64 a, int64 b) -> void {
             $if (c == 60) { put <- "<&s"; } $else { put <- ">&s"; }
             len <- 2;
             $if (ly_at(ly, i + 2) == 61) { ly_refuse(cx, ly, i, "a shift assignment (write x = x << n)"); }
-        } $else $if (c == 61 && ly_at(ly, i - 1) != 60 && ly_at(ly, i - 1) != 62) {
-            # "name = value" inside brackets is a named argument, which the core reads
-            i <- i + 1; $continue;
         }
         $if (put as int64 == 0) { i <- i + 1; $continue; }
         ly_copy(cx, ly, from, i);
@@ -312,6 +701,8 @@ $fn: ly_expr(ptr cx, ptr ly, int64 a, int64 b) -> void {
     }
     ly_copy(cx, ly, from, b);
 }
+
+# ---- types, definitions and statements --------------------------------------------------------
 # a type written [a, b)
 $fn: ly_type(ptr cx, ptr ly, int64 a, int64 b) -> void {
     a <- ly_trim_left(ly, a, b);
@@ -335,7 +726,7 @@ $fn: ly_type(ptr cx, ptr ly, int64 a, int64 b) -> void {
     }
     $var: int64 e <- ly_word_end(ly, a, b);
     $if (e == a) {
-        # "(A, B)", "&T", "&mut T" and "$" types are core spellings
+        # "(A, B)" and "$" types are core spellings
         ly_copy(cx, ly, a, b); $ret;
     }
     $var: int64 open <- ly_trim_left(ly, e, b);
@@ -365,24 +756,87 @@ $fn: ly_type(ptr cx, ptr ly, int64 a, int64 b) -> void {
     }
     $if (tup) { ly_put(cx, ly, ")", b - 1); } $else { ly_put(cx, ly, "]", b - 1); }
 }
-# "name(params) -> R" after "def", [a, b)
-$fn: ly_def(ptr cx, ptr ly, int64 a, int64 b) -> void {
+# the name of the written literal [a, b) as a type: 1 int, 2 float, 3 text, 4 bool; 0 when it is no literal
+$fn: ly_literal_kind(ptr ly, int64 a, int64 b) -> int64 {
+    a <- ly_lead(ly, a, b);
+    b <- ly_trim_right(ly, a, b);
+    $if (a >= b) { $ret 0; }
+    $var: int64 c <- ly_at(ly, a);
+    $if (c == 34 || c == 39 || (c == 102 && (ly_at(ly, a + 1) == 34 || ly_at(ly, a + 1) == 39))) {
+        $if (c == 102) { a <- a + 1; }
+        $if (ly_skip_quoted(ly, a, b) == b) { $ret 3; }
+        $ret 0;
+    }
+    $if (ly_is(ly, a, b, "True") || ly_is(ly, a, b, "False")) { $ret 4; }
+    $if (c == 45) { a <- ly_trim_left(ly, a + 1, b); }
+    $if (a >= b || !is_digit(ly_at(ly, a))) { $ret 0; }
+    $var: bool based <- ly_at(ly, a) == 48 && (ly_at(ly, a + 1) == 120 || ly_at(ly, a + 1) == 98 || ly_at(ly, a + 1) == 111);
+    $var: int64 kind <- 1;
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 d <- ly_at(ly, i);
+        $if (!based && (d == 46 || d == 101 || d == 69)) { kind <- 2; }
+        $else $if (!based && (d == 43 || d == 45) && (ly_at(ly, i - 1) == 101 || ly_at(ly, i - 1) == 69)) { kind <- 2; }
+        $else $if (!is_idchar(d)) { $ret 0; }
+        i <- i + 1;
+    }
+    $ret kind;
+}
+$fn: ly_kind_type(ptr cx, ptr ly, int64 kind, int64 at) -> void {
+    $if (kind == 1) { ly_put(cx, ly, "int64", at); }
+    $else $if (kind == 2) { ly_put(cx, ly, "float64", at); }
+    $else $if (kind == 3) { ly_put(cx, ly, "str", at); }
+    $else { ly_put(cx, ly, "bool", at); }
+}
+# the type of the container literal [a, b), taken from its first element. False when [a, b) is no list, dictionary or set literal
+$fn: ly_container_type(ptr cx, ptr ly, int64 a, int64 b) -> bool {
+    $var: int64 c <- ly_at(ly, a);
+    $if ((c != 91 && c != 123) || ly_match(ly, a, b) != b - 1) { $ret false; }
+    $var: int64 s <- ly_lead(ly, a + 1, b - 1);
+    $var: int64 first <- ly_find(ly, s, b - 1, 44);
+    $var: int64 colon <- ly_colon(ly, s, first);
+    $if (c == 123 && colon < first) {
+        $var: int64 k <- ly_literal_kind(ly, s, colon);
+        $var: int64 v <- ly_literal_kind(ly, colon + 1, first);
+        $if (k == 0 || v == 0) { ly_refuse(cx, ly, a, "write the type of this dictionary: name: dict[K, V] = {..}"); $ret true; }
+        ly_put(cx, ly, "$dict[", a); ly_kind_type(cx, ly, k, a); ly_put(cx, ly, ", ", a); ly_kind_type(cx, ly, v, a); ly_put(cx, ly, "]", a);
+        $ret true;
+    }
+    $var: int64 k <- ly_literal_kind(ly, s, first);
+    $if (k == 0) { ly_refuse(cx, ly, a, "write the type of this container: name: list[T] = [..]"); $ret true; }
+    $if (c == 123) { ly_put(cx, ly, "$set[", a); } $else { ly_put(cx, ly, "$list[", a); }
+    ly_kind_type(cx, ly, k, a);
+    ly_put(cx, ly, "]", a);
+    $ret true;
+}
+# "name(params) -> R" after "def", [a, b), written as the definition "mode"
+$fn: ly_def(ptr cx, ptr ly, int64 a, int64 b, int64 mode) -> void {
     a <- ly_trim_left(ly, a, b);
     $var: int64 e <- ly_word_end(ly, a, b);
     $var: int64 open <- ly_trim_left(ly, e, b);
     $if (e == a || ly_at(ly, open) != 40) { ly_refuse(cx, ly, a, "write def name(params) -> type:"); $ret; }
     $var: int64 close <- ly_find(ly, open + 1, b, 41);
     $if (close >= b) { ly_refuse(cx, ly, open, "the \")\" of the parameters is missing"); $ret; }
-    ly_copy(cx, ly, a, e);
+    $if (mode == LD_INIT) { ly_put(cx, ly, "$init", a); }
+    $else $if (mode == LD_DROP) { ly_put(cx, ly, "$drop", a); }
+    $else { ly_copy(cx, ly, a, e); }
+    $var: int64 depth <- rd(ly, LY_DEPTH) + 1;
+    ly_name_add(cx, ly, a, a, depth, NF_BOUNDARY);
     ly_put(cx, ly, "(", open);
     $var: int64 i <- open + 1;
     $var: bool first <- true;
+    $var: bool receiver <- mode == LD_METHOD || mode == LD_INIT || mode == LD_DROP;
     $while (i < close) {
         $var: int64 k <- ly_find(ly, i, close, 44);
         $var: int64 s <- ly_trim_left(ly, i, k);
         $var: int64 t <- ly_trim_right(ly, s, k);
         i <- k + 1;
         $if (s >= t) { $continue; }
+        $if (receiver) {
+            receiver <- false;
+            $if (!ly_is(ly, s, t, "self")) { ly_refuse(cx, ly, s, "the first parameter of a method is self (a method without it is marked @staticmethod)"); }
+            $continue;
+        }
         $if (!first) { ly_put(cx, ly, ", ", s); }
         first <- false;
         $var: bool variadic <- ly_at(ly, s) == 42;
@@ -392,19 +846,25 @@ $fn: ly_def(ptr cx, ptr ly, int64 a, int64 b) -> void {
         }
         $var: int64 ne <- ly_word_end(ly, s, t);
         $var: int64 colon <- ly_trim_left(ly, ne, t);
-        $if (ne == s || ly_at(ly, colon) != 58) { ly_refuse(cx, ly, s, "a parameter is written name: type (methods and self are not translated yet)"); $continue; }
+        $if (ne == s || ly_at(ly, colon) != 58) { ly_refuse(cx, ly, s, "a parameter is written name: type"); $continue; }
         $var: int64 eq <- ly_assign(ly, colon + 1, t);
         $if (variadic) { ly_put(cx, ly, "...", s); }
         ly_type(cx, ly, colon + 1, eq);
         ly_put(cx, ly, " ", s);
         ly_copy(cx, ly, s, ne);
+        ly_name_add(cx, ly, s, ne, depth, NF_LOCAL);
         $if (eq < t) { ly_put(cx, ly, " <- ", eq); ly_expr(cx, ly, ly_trim_left(ly, eq + 1, t), t); }
     }
+    $if (receiver) { ly_refuse(cx, ly, open, "a method takes self (a method without it is marked @staticmethod)"); }
     ly_put(cx, ly, ")", close);
     $var: int64 r <- ly_trim_left(ly, close + 1, b);
+    $if (r >= b && (mode == LD_INIT || mode == LD_DROP)) { $ret; }
     $if (r >= b || ly_at(ly, r) != 45 || ly_at(ly, r + 1) != 62) { ly_refuse(cx, ly, close, "the result type is written: -> type, or -> None"); $ret; }
     r <- ly_trim_left(ly, r + 2, b);
-    $if (!ly_is(ly, r, ly_trim_right(ly, r, b), "None")) { ly_put(cx, ly, " -> ", r); ly_type(cx, ly, r, b); }
+    $if (!ly_is(ly, r, ly_trim_right(ly, r, b), "None")) {
+        $if (mode == LD_INIT || mode == LD_DROP) { ly_refuse(cx, ly, r, "this method gives no result"); }
+        ly_put(cx, ly, " -> ", r); ly_type(cx, ly, r, b);
+    }
 }
 # "x in range(a, b, s)" or "x in e" after "for", [a, b)
 $fn: ly_for(ptr cx, ptr ly, int64 a, int64 b) -> void {
@@ -413,6 +873,8 @@ $fn: ly_for(ptr cx, ptr ly, int64 a, int64 b) -> void {
     $var: int64 w <- ly_trim_left(ly, e, b);
     $var: int64 we <- ly_word_end(ly, w, b);
     $if (e == a || !ly_is(ly, w, we, "in")) { ly_refuse(cx, ly, a, "write for name in range(..): or for name in container:"); $ret; }
+    $var: int64 flags <- ly_name_find(ly, a, e);
+    $if ((flags & (NF_LOCAL | NF_LOOP | NF_GLOBAL | NF_STATIC | NF_MODULE)) != 0) { ly_refuse(cx, ly, a, "a loop variable with the name of an earlier variable (python keeps the last value after the loop)"); }
     $var: int64 s <- ly_trim_left(ly, we, b);
     b <- ly_trim_right(ly, s, b);
     $var: int64 re <- ly_word_end(ly, s, b);
@@ -422,26 +884,109 @@ $fn: ly_for(ptr cx, ptr ly, int64 a, int64 b) -> void {
         $var: int64 c1 <- ly_find(ly, re + 1, b - 1, 44);
         $if (c1 >= b - 1) {
             ly_put(cx, ly, " from 0 to (", re); ly_expr(cx, ly, re + 1, b - 1); ly_put(cx, ly, ")", b - 1);
-            $ret;
+        } $else {
+            $var: int64 c2 <- ly_find(ly, c1 + 1, b - 1, 44);
+            ly_put(cx, ly, " from (", re); ly_expr(cx, ly, re + 1, c1); ly_put(cx, ly, ") to (", c1); ly_expr(cx, ly, ly_trim_left(ly, c1 + 1, c2), c2);
+            ly_put(cx, ly, ")", c2);
+            $if (c2 < b - 1) {
+                # the direction of the loop is decided by the sign, so the step is a written number
+                $var: int64 p <- ly_trim_left(ly, c2 + 1, b - 1);
+                $var: int64 q <- ly_trim_right(ly, p, b - 1);
+                $var: int64 k <- p;
+                $if (ly_at(ly, k) == 45) { k <- k + 1; }
+                $var: bool number <- k < q;
+                $while (k < q) { number <- number && (is_digit(ly_at(ly, k)) || ly_at(ly, k) == 95); k <- k + 1; }
+                $if (!number) { ly_refuse(cx, ly, p, "the step of range() is a written whole number"); $ret; }
+                ly_put(cx, ly, " step ", c2); ly_copy(cx, ly, p, q);
+            }
         }
-        $var: int64 c2 <- ly_find(ly, c1 + 1, b - 1, 44);
-        ly_put(cx, ly, " from (", re); ly_expr(cx, ly, re + 1, c1); ly_put(cx, ly, ") to (", c1); ly_expr(cx, ly, ly_trim_left(ly, c1 + 1, c2), c2);
-        ly_put(cx, ly, ")", c2);
-        $if (c2 < b - 1) {
-            # the direction of the loop is decided by the sign, so the step is a written number
-            $var: int64 p <- ly_trim_left(ly, c2 + 1, b - 1);
-            $var: int64 q <- ly_trim_right(ly, p, b - 1);
-            $var: int64 k <- p;
-            $if (ly_at(ly, k) == 45) { k <- k + 1; }
-            $var: bool number <- k < q;
-            $while (k < q) { number <- number && (is_digit(ly_at(ly, k)) || ly_at(ly, k) == 95); k <- k + 1; }
-            $if (!number) { ly_refuse(cx, ly, p, "the step of range() is a written whole number"); $ret; }
-            ly_put(cx, ly, " step ", c2); ly_copy(cx, ly, p, q);
+    } $else {
+        ly_put(cx, ly, " in ", w);
+        ly_expr(cx, ly, s, b);
+    }
+    ly_name_add(cx, ly, a, e, rd(ly, LY_DEPTH) + 1, NF_LOOP);
+}
+# "x = v" [a, b) with the "=" at eq
+$fn: ly_assignment(ptr cx, ptr ly, int64 a, int64 eq, int64 b) -> void {
+    $var: int64 le <- ly_trim_right(ly, a, eq);
+    $var: int64 v <- ly_trim_left(ly, eq + 1, b);
+    $var: bool many <- ly_find(ly, v, b, 44) < b;
+    $if (ly_find(ly, a, le, 44) < le) {
+        # "a, b = ..": either every name is new or none is
+        $var: int64 fresh <- 0;
+        $var: int64 old <- 0;
+        $var: int64 i <- a;
+        $while (i < le) {
+            $var: int64 k <- ly_find(ly, i, le, 44);
+            $var: int64 s <- ly_trim_left(ly, i, k);
+            $var: int64 t <- ly_trim_right(ly, s, k);
+            i <- k + 1;
+            $if (s >= t || ly_is(ly, s, t, "_")) { $continue; }
+            $if (ly_plain(ly, s, t) && rd(ly, LY_DEPTH) > 0) {
+                $var: int64 f <- ly_name_find(ly, s, t);
+                $if ((f & NF_LOOP) != 0) { ly_refuse(cx, ly, s, "assigning a loop variable"); }
+                $if ((f & (NF_LOCAL | NF_LOOP | NF_GLOBAL)) != 0) { old <- old + 1; } $else { fresh <- fresh + 1; }
+            } $else { old <- old + 1; }
+        }
+        $if (fresh > 0 && old > 0) { ly_refuse(cx, ly, a, "some of these names are new and some are not: declare the new ones first"); $ret; }
+        $if (fresh > 0) { ly_put(cx, ly, "$var: (", a); } $else { ly_put(cx, ly, "(", a); }
+        $if (fresh > 0) { ly_copy(cx, ly, a, le); } $else { ly_expr(cx, ly, a, le); }
+        ly_put(cx, ly, ") <- ", eq);
+        $if (many) { ly_put(cx, ly, "(", v); }
+        ly_expr(cx, ly, v, b);
+        $if (many) { ly_put(cx, ly, ")", b); }
+        ly_put(cx, ly, ";", b);
+        $if (fresh > 0) {
+            i <- a;
+            $while (i < le) {
+                $var: int64 k <- ly_find(ly, i, le, 44);
+                $var: int64 s <- ly_trim_left(ly, i, k);
+                $var: int64 t <- ly_trim_right(ly, s, k);
+                i <- k + 1;
+                $if (s < t && !ly_is(ly, s, t, "_")) { ly_declare(cx, ly, s, t); }
+            }
         }
         $ret;
     }
-    ly_put(cx, ly, " in ", w);
-    ly_expr(cx, ly, s, b);
+    $var: bool declare <- false;
+    $if (ly_plain(ly, a, le)) {
+        $if (rd(ly, LY_DEPTH) == 0) { ly_refuse(cx, ly, a, "a module level name is written name: type = value"); $ret; }
+        $var: int64 f <- ly_name_find(ly, a, le);
+        $if ((f & NF_LOOP) != 0) { ly_refuse(cx, ly, a, "assigning a loop variable (python and the loop would disagree)"); $ret; }
+        $if ((f & (NF_LOCAL | NF_GLOBAL)) == 0) {
+            $if ((f & NF_STATIC) != 0) { ly_refuse(cx, ly, a, "this would make a new local; write global first, or the core x <- v"); $ret; }
+            declare <- true;
+        }
+    }
+    $if (declare) {
+        ly_put(cx, ly, "$var: ", a);
+        $var: bool container <- !many && ly_container_type(cx, ly, v, b);
+        $if (!container) { ly_put(cx, ly, "$infer", a); }
+        ly_put(cx, ly, " ", a);
+        ly_copy(cx, ly, a, le);
+    } $else { ly_expr(cx, ly, a, le); }
+    ly_put(cx, ly, " <- ", eq);
+    $if (many) { ly_put(cx, ly, "(", v); }
+    ly_expr(cx, ly, v, b);
+    $if (many) { ly_put(cx, ly, ")", b); }
+    ly_put(cx, ly, ";", b);
+    # the name is known after its value
+    $if (declare) { ly_declare(cx, ly, a, le); }
+}
+# "global a, b": the names a function writes at module level
+$fn: ly_global(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: int64 d <- rd(ly, LY_DEPTH);
+    $if (d == 0) { ly_refuse(cx, ly, a, "\"global\" stands in a function"); $ret; }
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 k <- ly_find(ly, i, b, 44);
+        $var: int64 s <- ly_trim_left(ly, i, k);
+        $var: int64 t <- ly_trim_right(ly, s, k);
+        i <- k + 1;
+        $var: int64 f <- ly_name_find(ly, s, t);
+        $if (!ly_plain(ly, s, t) || (f & (NF_LOCAL | NF_LOOP)) != 0) { ly_refuse(cx, ly, s, "\"global\" names a module variable that is not yet used here"); $continue; }
+        ly_name_add(cx, ly, s, t, d, NF_GLOBAL);
+    }
 }
 # one simple statement [a, b), written with its ";"
 $fn: ly_simple(ptr cx, ptr ly, int64 a, int64 b) -> void {
@@ -475,41 +1020,239 @@ $fn: ly_simple(ptr cx, ptr ly, int64 a, int64 b) -> void {
         ly_put(cx, ly, ");", b);
         $ret;
     }
+    $if (ly_is(ly, a, e, "global")) { ly_global(cx, ly, rest, b); $ret; }
     $if (ly_is(ly, a, e, "import") || ly_is(ly, a, e, "from")) { ly_refuse(cx, ly, a, "write the core $import forms"); $ret; }
-    $if (ly_is(ly, a, e, "class") || ly_is(ly, a, e, "with") || ly_is(ly, a, e, "raise") || ly_is(ly, a, e, "del") || ly_is(ly, a, e, "global") || ly_is(ly, a, e, "nonlocal")) {
+    $if (ly_is(ly, a, e, "class") || ly_is(ly, a, e, "with") || ly_is(ly, a, e, "raise") || ly_is(ly, a, e, "del") || ly_is(ly, a, e, "nonlocal")) {
         ly_refuse(cx, ly, a, "this python statement is not translated yet"); $ret;
+    }
+    # "self.name: type = value": the field was declared with the class
+    $if (ly_is(ly, a, e, "self") && ly_at(ly, e) == 46) {
+        $var: int64 fe <- ly_word_end(ly, e + 1, b);
+        $var: int64 colon <- ly_trim_left(ly, fe, b);
+        $if (ly_at(ly, colon) == 58 && ly_at(ly, colon + 1) != 58) {
+            $var: int64 eq <- ly_assign(ly, colon + 1, b);
+            $if (eq >= b) { $ret; }
+            ly_put(cx, ly, "$cslf", a); ly_copy(cx, ly, e, fe); ly_put(cx, ly, " <- ", eq); ly_expr(cx, ly, ly_trim_left(ly, eq + 1, b), b); ly_put(cx, ly, ";", b);
+            $ret;
+        }
     }
     # "name: type" or "name: type = value" declares
     $if (e > a && ly_at(ly, rest) == 58 && ly_at(ly, rest + 1) != 58) {
         $var: int64 eq <- ly_assign(ly, rest + 1, b);
-        # a module level name is a constant: python makes an assignment in a function a new local, which writing the module name would not be
-        $if (rd(ly, LY_TOP) != 0) {
-            $if (eq >= b) { ly_refuse(cx, ly, a, "a module level name is a constant and needs its value"); }
-            ly_put(cx, ly, "$const: ", a);
-        } $else { ly_put(cx, ly, "$var: ", a); }
+        $var: int64 f <- ly_name_find(ly, a, e);
+        # a module level name is a constant unless a function names it "global": python makes an assignment in a function a new local
+        $if (rd(ly, LY_DEPTH) == 0) {
+            $if (eq >= b) { ly_refuse(cx, ly, a, "a module level name is written with its value"); }
+            $if ((f & NF_STATIC) != 0) { ly_put(cx, ly, "$static: ", a); } $else { ly_put(cx, ly, "$const: ", a); }
+        } $else {
+            $if ((f & (NF_LOCAL | NF_LOOP | NF_GLOBAL)) != 0) { ly_refuse(cx, ly, a, "this name is declared already"); }
+            ly_put(cx, ly, "$var: ", a);
+        }
         ly_type(cx, ly, rest + 1, eq);
         ly_put(cx, ly, " ", a);
         ly_copy(cx, ly, a, e);
-        $if (eq < b) { ly_put(cx, ly, " <- ", eq); ly_expr(cx, ly, ly_trim_left(ly, eq + 1, b), b); }
+        $if (eq < b) {
+            $var: int64 v <- ly_trim_left(ly, eq + 1, b);
+            ly_put(cx, ly, " <- ", eq);
+            $if (ly_is(ly, v, b, "set()") || ly_is(ly, v, b, "list()") || ly_is(ly, v, b, "dict()")) {
+                $if (ly_is(ly, v, b, "dict()")) { ly_put(cx, ly, "{}", v); } $else { ly_put(cx, ly, "[]", v); }
+            } $else { ly_expr(cx, ly, v, b); }
+        }
         ly_put(cx, ly, ";", b);
+        $if (rd(ly, LY_DEPTH) > 0) { ly_declare(cx, ly, a, e); }
         $ret;
     }
     $var: int64 eq <- ly_assign(ly, a, b);
     $if (eq < b) {
         $if (ly_assign(ly, eq + 1, b) < b) { ly_refuse(cx, ly, eq, "one \"=\" in a statement"); $ret; }
-        $var: int64 le <- ly_trim_right(ly, a, eq);
-        $if (ly_find(ly, a, le, 44) < le) {
-            ly_put(cx, ly, "(", a); ly_expr(cx, ly, a, le); ly_put(cx, ly, ")", le);
-        } $else { ly_expr(cx, ly, a, le); }
-        $var: int64 v <- ly_trim_left(ly, eq + 1, b);
-        ly_put(cx, ly, " <- ", eq);
-        $if (ly_find(ly, v, b, 44) < b) { ly_put(cx, ly, "(", v); ly_expr(cx, ly, v, b); ly_put(cx, ly, ")", b); }
-        $else { ly_expr(cx, ly, v, b); }
-        ly_put(cx, ly, ";", b);
+        ly_assignment(cx, ly, a, eq, b);
         $ret;
+    }
+    # "name += value" and the others
+    $if (e > a && rest < b && ly_at(ly, rest + 1) == 61 && ly_at(ly, rest + 2) != 61 && (ly_name_find(ly, a, e) & NF_LOOP) != 0) {
+        $var: int64 op <- ly_at(ly, rest);
+        $if (op == 43 || op == 45 || op == 42 || op == 47 || op == 37 || op == 38 || op == 124 || op == 94) { ly_refuse(cx, ly, a, "assigning a loop variable (python and the loop would disagree)"); }
     }
     ly_expr(cx, ly, a, b);
     ly_put(cx, ly, ";", b);
+}
+
+# ---- classes ------------------------------------------------------------------------------------
+# the type written for the parameter named [na, ne) among the parameters [a, b): its range in out; false when there is no such parameter
+$fn: ly_param_type(ptr ly, int64 a, int64 b, int64 na, int64 ne, ptr out) -> bool {
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 k <- ly_find(ly, i, b, 44);
+        $var: int64 s <- ly_trim_left(ly, i, k);
+        $var: int64 t <- ly_trim_right(ly, s, k);
+        i <- k + 1;
+        $var: int64 e <- ly_word_end(ly, s, t);
+        $if (e - s != ne - na || !ly_same(ly, s, na, ne - na)) { $continue; }
+        $var: int64 colon <- ly_trim_left(ly, e, t);
+        $if (ly_at(ly, colon) != 58) { $ret false; }
+        wr(out, 0, colon + 1); wr(out, 8, ly_assign(ly, colon + 1, t));
+        $ret true;
+    }
+    $ret false;
+}
+# is the name [na, ne) one of the n fields listed (pairs of place and length)
+$fn: ly_listed(ptr ly, ptr list, int64 n, int64 na, int64 ne) -> bool {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (rd(list, i * 16 + 8) == ne - na && ly_same(ly, rd(list, i * 16), na, ne - na)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the fields a class gets from "__init__": the lines after its header, from "from" on, indented deeper than col. The first pass lists the
+# fields the class body declares, the second declares each "self.name" of "__init__" that is not listed, when its type is written there
+$fn: ly_class_fields(ptr cx, ptr ly, int64 from, int64 col, int64 data) -> void {
+    $var: ptr list <- arena_alloc(cx, LY_FIELD_MAX * 16);
+    $var: int64 count <- 0;
+    $var: ptr last <- arena_alloc(cx, 8);
+    $var: ptr range <- arena_alloc(cx, 16);
+    $var: int64 n <- rd(ly, LY_N);
+    $var: int64 pass <- 0;
+    $while (pass < 2) {
+        $var: int64 i <- from;
+        $var: int64 body <- 0 - 1;
+        $var: bool init <- false;
+        $var: int64 pa <- 0;
+        $var: int64 pb <- 0;
+        $while (i < n) {
+            $var: int64 s <- i;
+            $var: int64 c <- 0;
+            $while (s < n && (ly_at(ly, s) == 32 || ly_at(ly, s) == 13)) { s <- s + 1; c <- c + 1; }
+            $if (s >= n || ly_at(ly, s) == 10 || ly_at(ly, s) == 35 || (ly_at(ly, s) == 47 && ly_at(ly, s + 1) == 63)) {
+                $var: int64 j <- s;
+                $if (s < n && ly_at(ly, s) != 10) { j <- ly_skip_quoted(ly, s, n); }
+                $while (j < n && ly_at(ly, j) != 10) { j <- j + 1; }
+                i <- j + 1; $continue;
+            }
+            $if (c <= col) { $break; }
+            $var: int64 end <- ly_line(ly, s, last);
+            $var: int64 stop <- rd(last, 0);
+            i <- end + 1;
+            $if (body < 0) { body <- c; }
+            $var: int64 e <- ly_word_end(ly, s, stop);
+            $var: int64 rest <- ly_trim_left(ly, e, stop);
+            $if (c == body) {
+                init <- false;
+                $if (ly_is(ly, s, e, "def")) {
+                    $var: int64 ne <- ly_word_end(ly, rest, stop);
+                    $if (ly_is(ly, rest, ne, "__init__")) {
+                        $var: int64 open <- ly_trim_left(ly, ne, stop);
+                        pa <- open + 1; pb <- ly_find(ly, pa, stop, 41); init <- true;
+                    }
+                } $else $if (pass == 0 && e > s && ly_at(ly, rest) == 58 && ly_at(ly, rest + 1) != 58 && count < LY_FIELD_MAX) {
+                    wr(list, count * 16, s); wr(list, count * 16 + 8, e - s); count <- count + 1;
+                }
+                $continue;
+            }
+            $if (pass == 0 || !init || !ly_is(ly, s, e, "self") || ly_at(ly, e) != 46) { $continue; }
+            $var: int64 fa <- e + 1;
+            $var: int64 fe <- ly_word_end(ly, fa, stop);
+            $var: int64 k <- ly_trim_left(ly, fe, stop);
+            $var: bool typed <- ly_at(ly, k) == 58 && ly_at(ly, k + 1) != 58;
+            $var: int64 eq <- ly_assign(ly, k, stop);
+            $if (fe == fa || (!typed && eq != k) || ly_listed(ly, list, count, fa, fe)) { $continue; }
+            $var: int64 va <- ly_trim_left(ly, eq + 1, stop);
+            $var: int64 kind <- 0;
+            $var: bool param <- false;
+            $if (!typed) {
+                param <- ly_plain(ly, va, stop) && ly_param_type(ly, pa, pb, va, stop, range);
+                $if (!param) { kind <- ly_literal_kind(ly, va, stop); }
+                $if (!param && kind == 0) { ly_refuse(cx, ly, s, "the type of this field is not written: declare it in the class body as name: type"); $continue; }
+            }
+            ly_put(cx, ly, " ", fa);
+            $if (data == 0) { ly_put(cx, ly, "$attr: ", fa); }
+            $if (typed) { ly_type(cx, ly, k + 1, eq); }
+            $else $if (param) { ly_type(cx, ly, rd(range, 0), rd(range, 8)); }
+            $else { ly_kind_type(cx, ly, kind, fa); }
+            ly_put(cx, ly, " ", fa); ly_copy(cx, ly, fa, fe); ly_put(cx, ly, ";", fe);
+            $if (count < LY_FIELD_MAX) { wr(list, count * 16, fa); wr(list, count * 16 + 8, fe - fa); count <- count + 1; }
+        }
+        pass <- pass + 1;
+    }
+}
+# "class Name:" or "class Name(Parent):" after "class", [a, b); the answer is the kind of block
+$fn: ly_class(ptr cx, ptr ly, int64 a, int64 b) -> int64 {
+    $var: int64 data <- rd(ly, LY_DATA);
+    wr(ly, LY_DATA, 0);
+    $var: int64 e <- ly_word_end(ly, a, b);
+    $var: int64 open <- ly_trim_left(ly, e, b);
+    $var: int64 pa <- 0;
+    $var: int64 pe <- 0;
+    $if (e == a) { ly_refuse(cx, ly, a, "write class Name: or class Name(Parent):"); $ret LB_OTHER; }
+    $if (rd(ly, LY_DEPTH) != 0) { ly_refuse(cx, ly, a, "a class is written at module level"); }
+    $if (open < b) {
+        $if (ly_at(ly, open) != 40 || ly_at(ly, b - 1) != 41) { ly_refuse(cx, ly, open, "write class Name: or class Name(Parent):"); $ret LB_OTHER; }
+        pa <- ly_trim_left(ly, open + 1, b - 1);
+        pe <- ly_trim_right(ly, pa, b - 1);
+        $if (pa < pe && !ly_plain(ly, pa, pe)) { ly_refuse(cx, ly, pa, "a class has at most one parent, written as a name"); $ret LB_OTHER; }
+    }
+    $if (data != 0) {
+        $if (pa < pe) { ly_refuse(cx, ly, pa, "a data class has no parent"); }
+        ly_put(cx, ly, "$struct: ", a); ly_copy(cx, ly, a, e);
+        $ret LB_DATA;
+    }
+    ly_put(cx, ly, "$cls: ($name <- \"", a); ly_copy(cx, ly, a, e);
+    $if (pa < pe) { ly_put(cx, ly, "\"; $parent <- \"", pa); ly_copy(cx, ly, pa, pe); }
+    ly_put(cx, ly, "\")", e);
+    $ret LB_CLASS;
+}
+# the kind of the block the line being written stands in
+$fn: ly_inside(ptr ly) -> int64 {
+    $var: int64 d <- rd(ly, LY_DEPTH);
+    $if (d == 0) { $ret LB_OTHER; }
+    $ret rd(rd(ly, LY_KIND) as ptr, d * 8);
+}
+# a line of a class body that opens no block: a field, "pass" or a text that documents the class
+$fn: ly_member_line(ptr cx, ptr ly, int64 a, int64 b, int64 data) -> void {
+    b <- ly_trim_right(ly, a, b);
+    $var: int64 c <- ly_at(ly, a);
+    $if (c == 34 || c == 39) {
+        $if (ly_skip_quoted(ly, a, b) == b) { $ret; }
+    }
+    $var: int64 e <- ly_word_end(ly, a, b);
+    $if (ly_is(ly, a, b, "pass")) { $ret; }
+    $var: int64 colon <- ly_trim_left(ly, e, b);
+    $if (e == a || ly_at(ly, colon) != 58 || ly_at(ly, colon + 1) == 58) { ly_refuse(cx, ly, a, "a class body holds fields written name: type, and definitions"); $ret; }
+    $if (ly_dunder(ly, a, e)) { ly_refuse(cx, ly, a, "a name with two underscores on both sides"); }
+    $var: int64 eq <- ly_assign(ly, colon + 1, b);
+    $if (data == 0) { ly_put(cx, ly, "$attr: ", a); }
+    ly_type(cx, ly, colon + 1, eq);
+    ly_put(cx, ly, " ", a);
+    ly_copy(cx, ly, a, e);
+    $if (eq < b) { ly_put(cx, ly, " <- ", eq); ly_expr(cx, ly, ly_trim_left(ly, eq + 1, b), b); }
+    ly_put(cx, ly, ";", b);
+}
+# "def" after the optional "async", at a (the word "def" ends at de): a function or a method; the answer is the kind of block
+$fn: ly_definition(ptr cx, ptr ly, int64 a, int64 de, int64 b, bool is_async) -> int64 {
+    $var: int64 inside <- ly_inside(ly);
+    $var: int64 stat <- rd(ly, LY_STATIC);
+    wr(ly, LY_STATIC, 0);
+    $var: int64 na <- ly_trim_left(ly, de, b);
+    $var: int64 ne <- ly_word_end(ly, na, b);
+    $if (inside != LB_CLASS && inside != LB_DATA) {
+        $if (stat != 0) { ly_refuse(cx, ly, a, "\"@staticmethod\" stands in a class"); }
+        $if (ly_dunder(ly, na, ne)) { ly_refuse(cx, ly, na, "a name with two underscores on both sides"); }
+        $if (is_async) { ly_put(cx, ly, "$async ", a); }
+        ly_put(cx, ly, "$fn: ", a);
+        ly_def(cx, ly, na, b, LD_FUNCTION);
+        $ret LB_OTHER;
+    }
+    $var: int64 mode <- LD_METHOD;
+    $if (stat != 0) { mode <- LD_STATIC; }
+    $if (ly_is(ly, na, ne, "__init__")) { mode <- LD_INIT; }
+    $else $if (ly_is(ly, na, ne, "__del__")) { mode <- LD_DROP; }
+    $else $if (ly_dunder(ly, na, ne)) { ly_refuse(cx, ly, na, "this special method has no core meaning yet"); }
+    $if ((mode == LD_INIT || mode == LD_DROP) && (inside == LB_DATA || stat != 0 || is_async)) { ly_refuse(cx, ly, na, "this method cannot be written here"); }
+    $if (is_async) { ly_put(cx, ly, "$async ", a); }
+    $if (mode == LD_STATIC) { ly_put(cx, ly, "$static ", a); }
+    ly_put(cx, ly, "$mtd: ", a);
+    ly_def(cx, ly, na, b, mode);
+    $ret LB_METHOD;
 }
 # a line that opens a block: [a, b) without the final ":"; the answer is the kind of block
 $fn: ly_header(ptr cx, ptr ly, int64 a, int64 b, int64 closed) -> int64 {
@@ -517,12 +1260,15 @@ $fn: ly_header(ptr cx, ptr ly, int64 a, int64 b, int64 closed) -> int64 {
     $var: int64 rest <- ly_trim_left(ly, e, b);
     b <- ly_trim_right(ly, a, b);
     $var: int64 kind <- LB_OTHER;
-    $if (ly_is(ly, a, e, "def")) { ly_put(cx, ly, "$fn: ", a); ly_def(cx, ly, rest, b); }
+    $var: int64 inside <- ly_inside(ly);
+    $if (ly_is(ly, a, e, "def")) { kind <- ly_definition(cx, ly, a, e, b, false); }
     $else $if (ly_is(ly, a, e, "async")) {
         $var: int64 de <- ly_word_end(ly, rest, b);
         $if (!ly_is(ly, rest, de, "def")) { ly_refuse(cx, ly, a, "\"async\" is followed by def"); }
-        ly_put(cx, ly, "$async $fn: ", a); ly_def(cx, ly, de, b);
+        kind <- ly_definition(cx, ly, a, de, b, true);
     }
+    $else $if (inside == LB_CLASS || inside == LB_DATA) { ly_refuse(cx, ly, a, "a class body holds fields and definitions"); }
+    $else $if (ly_is(ly, a, e, "class")) { kind <- ly_class(cx, ly, rest, b); }
     $else $if (ly_is(ly, a, e, "if") || ly_is(ly, a, e, "elif")) {
         $if (ly_is(ly, a, e, "elif")) {
             $if (closed != LB_IF) { ly_refuse(cx, ly, a, "\"elif\" follows an if or elif block"); }
@@ -540,9 +1286,17 @@ $fn: ly_header(ptr cx, ptr ly, int64 a, int64 b, int64 closed) -> int64 {
     $else $if (ly_is(ly, a, e, "while")) { ly_put(cx, ly, "$while (", a); ly_expr(cx, ly, rest, b); ly_put(cx, ly, ")", b); kind <- LB_LOOP; }
     $else $if (ly_is(ly, a, e, "for")) { ly_for(cx, ly, rest, b); kind <- LB_LOOP; }
     $else { ly_refuse(cx, ly, a, "this line opens a block with a python statement that is not translated yet"); }
+    $if (rd(ly, LY_STATIC) != 0 || rd(ly, LY_DATA) != 0) { ly_refuse(cx, ly, a, "\"@staticmethod\" stands before def, \"@dataclass\" before class"); wr(ly, LY_STATIC, 0); wr(ly, LY_DATA, 0); }
     ly_put(cx, ly, " {", b);
+    $if (kind == LB_CLASS || kind == LB_DATA) {
+        $var: int64 data <- 0;
+        $if (kind == LB_DATA) { data <- 1; }
+        ly_class_fields(cx, ly, rd(ly, LY_END) + 1, rd(ly, LY_COL), data);
+    }
     $ret kind;
 }
+
+# ---- lines and blocks ----------------------------------------------------------------------------
 # the end of the logical line that starts at i: the newline that ends it outside brackets, or the end of the text. out: the end of its last
 # word (before a trailing comment)
 $fn: ly_line(ptr ly, int64 i, ptr out) -> int64 {
@@ -578,27 +1332,66 @@ $fn: ly_close(ptr cx, ptr ly, int64 to, int64 at) -> int64 {
         ly_put(cx, ly, "} ", at);
     }
     wr(ly, LY_DEPTH, d);
+    ly_name_pop(ly, d);
     $ret kind;
 }
-# a comment or a core line, copied; the "\" that joins lines is blanked
-$fn: ly_verbatim(ptr cx, ptr ly, int64 a, int64 b) -> void {
-    $var: int64 from <- a;
-    $var: int64 i <- a;
-    $while (i < b) {
-        $if (ly_at(ly, i) == 92 && ly_at(ly, i + 1) == 10) { ly_copy(cx, ly, from, i); ly_put(cx, ly, " ", i); from <- i + 2; i <- i + 1; }
-        i <- i + 1;
+# the names of the module are known before the first line is written: those a function names "global" are variables, the rest constants
+$fn: ly_module_names(ptr cx, ptr ly, int64 start) -> void {
+    $var: int64 n <- rd(ly, LY_N);
+    $var: ptr last <- arena_alloc(cx, 8);
+    $var: int64 pass <- 0;
+    $while (pass < 2) {
+        $var: int64 i <- start;
+        $while (i < n) {
+            $var: int64 s <- i;
+            $while (s < n && (ly_at(ly, s) == 32 || ly_at(ly, s) == 9 || ly_at(ly, s) == 13)) { s <- s + 1; }
+            $if (s >= n || ly_at(ly, s) == 10 || ly_at(ly, s) == 35 || (ly_at(ly, s) == 47 && ly_at(ly, s + 1) == 63)) {
+                $var: int64 j <- s;
+                $if (s < n && ly_at(ly, s) != 10) { j <- ly_skip_quoted(ly, s, n); }
+                $while (j < n && ly_at(ly, j) != 10) { j <- j + 1; }
+                i <- j + 1; $continue;
+            }
+            $var: int64 end <- ly_line(ly, s, last);
+            $var: int64 stop <- rd(last, 0);
+            $var: bool top <- s == i;
+            i <- end + 1;
+            $if (ly_at(ly, s) == 36) {
+                $if (!top || pass == 0) { $continue; }
+                $var: int64 we <- ly_word_end(ly, s + 1, stop);
+                $if (ly_is(ly, s, we, "$static")) { ly_core_names(cx, ly, s, stop, 0, NF_STATIC); }
+                $else $if (ly_is(ly, s, we, "$var") || ly_is(ly, s, we, "$const")) { ly_core_names(cx, ly, s, stop, 0, NF_MODULE); }
+                $continue;
+            }
+            $var: int64 e <- ly_word_end(ly, s, stop);
+            $var: int64 rest <- ly_trim_left(ly, e, stop);
+            $if (pass == 0) {
+                $if (!ly_is(ly, s, e, "global")) { $continue; }
+                $var: int64 k <- rest;
+                $while (k < stop) {
+                    $var: int64 m <- ly_find(ly, k, stop, 44);
+                    $var: int64 a <- ly_trim_left(ly, k, m);
+                    $var: int64 t <- ly_trim_right(ly, a, m);
+                    $if (ly_plain(ly, a, t)) { ly_name_add(cx, ly, a, t, 0, NF_STATIC); }
+                    k <- m + 1;
+                }
+                $continue;
+            }
+            $if (top && e > s && ly_at(ly, rest) == 58 && ly_at(ly, rest + 1) != 58 && ly_name_find(ly, s, e) == 0) { ly_name_add(cx, ly, s, e, 0, NF_MODULE); }
+        }
+        pass <- pass + 1;
     }
-    ly_copy(cx, ly, from, b);
 }
 # rewrites the text of a module marked "$layout: indented;" (the mark ends at "start"). The answer is the new text (0 when refused), its length
 # in C_TMP_LEN, and C_LAYCUR holds the entry that leads diagnostics back
 $fn: layout_rewrite(ptr cx, ptr src, int64 n, int64 start) -> ptr {
-    $var: ptr ly <- arena_alloc(cx, 104);
+    $var: ptr ly <- arena_alloc(cx, LY_BYTES);
     wr(ly, LY_SRC, src as int64); wr(ly, LY_N, n);
-    wr(ly, LY_CAP, 4 * n + 4096); wr(ly, LY_OUT, perm_alloc(cx, 4 * n + 4096) as int64);
-    wr(ly, LY_PCAP, 2 * n + 1024); wr(ly, LY_PAIRS, perm_alloc(cx, (2 * n + 1024) * 24) as int64);
+    wr(ly, LY_CAP, 6 * n + 8192); wr(ly, LY_OUT, perm_alloc(cx, 6 * n + 8192) as int64);
+    wr(ly, LY_PCAP, 4 * n + 4096); wr(ly, LY_PAIRS, perm_alloc(cx, (4 * n + 4096) * 24) as int64);
     wr(ly, LY_INDENT, arena_alloc(cx, LY_MAXDEPTH * 8) as int64); wr(ly, LY_KIND, arena_alloc(cx, LY_MAXDEPTH * 8) as int64);
+    wr(ly, LY_NAMES, arena_alloc(cx, LY_NAME_MAX * 32) as int64);
     $var: ptr last <- arena_alloc(cx, 8);
+    ly_module_names(cx, ly, start);
     # the mark itself is left blank
     $var: int64 i <- 0;
     $while (i < start) { $if (ly_at(ly, i) == 10) { ly_copy(cx, ly, i, i + 1); } i <- i + 1; }
@@ -641,22 +1434,59 @@ $fn: layout_rewrite(ptr cx, ptr src, int64 n, int64 start) -> ptr {
             d <- rd(ly, LY_DEPTH);
             $if (rd(ind, d * 8) != col) { ly_refuse(cx, ly, s, "the indentation matches no enclosing block"); }
         }
+        wr(ly, LY_COL, col); wr(ly, LY_END, end);
         $var: int64 c <- ly_at(ly, s);
-        $if (rd(ly, LY_DEPTH) == 0) { wr(ly, LY_TOP, 1); } $else { wr(ly, LY_TOP, 0); }
-        $if (c == 36 || c == 64) {
+        $var: bool core <- c == 36;
+        $if (c == 64) {
+            # "@staticmethod" and "@dataclass" belong to the layout; the core attributes and modification forms are core lines; every other
+            # "@name" before a definition is a decorator
+            $var: int64 e <- ly_word_end(ly, s + 1, stop);
+            $if (ly_is(ly, s + 1, e, "staticmethod") || ly_is(ly, s + 1, e, "dataclass")) {
+                $if (ly_is(ly, s + 1, e, "dataclass")) { wr(ly, LY_DATA, 1); } $else { wr(ly, LY_STATIC, 1); }
+                s <- ly_trim_left(ly, e, stop);
+                $if (s >= stop) {
+                    ly_verbatim(cx, ly, stop, end);
+                    $if (end < n) { ly_copy(cx, ly, end, end + 1); end <- end + 1; }
+                    i <- end; $continue;
+                }
+                c <- ly_at(ly, s);
+            } $else $if (ly_is(ly, s + 1, e, "repr") || ly_is(ly, s + 1, e, "align") || ly_is(ly, s + 1, e, "inline") || ly_is(ly, s + 1, e, "cold") || ly_is(ly, s + 1, e, "namespace") || ly_at(ly, e) == 58) {
+                core <- true;
+            } $else {
+                ly_put(cx, ly, "$@ ", s);
+                ly_verbatim(cx, ly, s + 1, end);
+                $if (end < n) { ly_copy(cx, ly, end, end + 1); end <- end + 1; }
+                i <- end; $continue;
+            }
+        }
+        $var: int64 inside <- ly_inside(ly);
+        $if ((rd(ly, LY_STATIC) != 0 || rd(ly, LY_DATA) != 0) && (core || stop <= s || ly_at(ly, stop - 1) != 58)) {
+            ly_refuse(cx, ly, s, "\"@staticmethod\" stands before def, \"@dataclass\" before class");
+            wr(ly, LY_STATIC, 0); wr(ly, LY_DATA, 0);
+        }
+        $if (core) {
             # a core line, with whatever its braces hold
+            $var: int64 we <- ly_word_end(ly, s + 1, stop);
+            $if (rd(ly, LY_DEPTH) > 0 && (ly_is(ly, s, we, "$var") || ly_is(ly, s, we, "$const") || ly_is(ly, s, we, "$static"))) {
+                ly_core_names(cx, ly, s, stop, rd(ly, LY_DEPTH), NF_LOCAL);
+            }
             ly_verbatim(cx, ly, s, end);
         } $else $if (stop > s && ly_at(ly, stop - 1) == 58) {
             open_kind <- ly_header(cx, ly, s, stop - 1, closed);
             opened <- true;
             ly_verbatim(cx, ly, stop, end);
+        } $else $if (inside == LB_CLASS || inside == LB_DATA) {
+            $var: int64 data <- 0;
+            $if (inside == LB_DATA) { data <- 1; }
+            ly_member_line(cx, ly, s, stop, data);
+            ly_verbatim(cx, ly, stop, end);
         } $else {
             $var: int64 k <- s;
             $while (k < stop) {
                 $var: int64 semi <- ly_find(ly, k, stop, 59);
-                $var: int64 head <- ly_word_end(ly, ly_trim_left(ly, k, semi), semi);
                 $var: int64 hs <- ly_trim_left(ly, k, semi);
-                $if (ly_is(ly, hs, head, "if") || ly_is(ly, hs, head, "while") || ly_is(ly, hs, head, "for") || ly_is(ly, hs, head, "def") || ly_is(ly, hs, head, "else") || ly_is(ly, hs, head, "elif") || ly_is(ly, hs, head, "try") || ly_is(ly, hs, head, "match")) {
+                $var: int64 head <- ly_word_end(ly, hs, semi);
+                $if (ly_is(ly, hs, head, "if") || ly_is(ly, hs, head, "while") || ly_is(ly, hs, head, "for") || ly_is(ly, hs, head, "def") || ly_is(ly, hs, head, "else") || ly_is(ly, hs, head, "elif") || ly_is(ly, hs, head, "try") || ly_is(ly, hs, head, "match") || ly_is(ly, hs, head, "class")) {
                     ly_refuse(cx, ly, hs, "the body of a block goes on the following lines"); $break;
                 }
                 ly_simple(cx, ly, k, semi);
@@ -717,17 +1547,11 @@ $fn: layout_load(ptr cx, int64 m) -> void {
 }
 # the place after the mark "$layout: indented;" when it is the first statement of the text, 0 when there is none, -1 for a mark that is refused
 $fn: layout_mark(ptr cx, ptr src, int64 n) -> int64 {
-    $var: ptr ly <- arena_alloc(cx, 96);
+    $var: ptr ly <- arena_alloc(cx, LY_BYTES);
     wr(ly, LY_SRC, src as int64); wr(ly, LY_N, n);
     $var: int64 i <- 0;
     $if (n >= 3 && ly_at(ly, 0) == 0xEF) { i <- 3; }
-    $loop {
-        i <- ly_trim_left(ly, i, n);
-        $var: int64 j <- i;
-        $if (ly_at(ly, i) == 35 || (ly_at(ly, i) == 47 && ly_at(ly, i + 1) == 63)) { j <- ly_skip_quoted(ly, i, n); }
-        $if (j == i) { $break; }
-        i <- j;
-    }
+    i <- ly_lead(ly, i, n);
     $if (ly_at(ly, i) != 36 || !ly_is(ly, i + 1, ly_word_end(ly, i + 1, n), "layout")) { $ret 0; }
     $var: int64 k <- ly_trim_left(ly, i + 7, n);
     $if (ly_at(ly, k) == 58) { k <- ly_trim_left(ly, k + 1, n); }

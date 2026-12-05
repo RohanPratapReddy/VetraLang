@@ -1,6 +1,6 @@
 # 26. Indented layout front end (Python style source)
 
-Status: **step L1 built** (2026-12-05): `compl --enable=python_layout` reads indented files for the forms of Section 7.1; everything else of this
+Status: **steps L1 and L2 written, mostly untested** (2026-12-05): `compl --enable=python_layout` reads indented files for the forms of Section 7.1; everything else of this
 page is design. `--enable=dynamic_values` is refused. `vetra run` does not pass the switch yet. Interpreter side:
 [`../vvm/45-dynamic-values-interpreter.md`](../vvm/45-dynamic-values-interpreter.md).
 
@@ -134,27 +134,39 @@ it has to be built.
 
 A Python spelling that is not in this table is a compile error that says so. It is never silently given a different meaning.
 
-## 7.1 What is built (step L1)
+## 7.1 What is written (steps L1 and L2, parts of L3)
 
-The source is `vetra/vdk/tools/vetrac/compl/bytecode/layout.vtra`; the tests are `tests/vetrac/compl/lang/layout_basic` with its brace twin
-`layout_basic_braces`, and `err_layout_*`. A diagnostic names the line and column the user wrote.
+The source is `vetra/vdk/tools/vetrac/compl/bytecode/layout.vtra`; the tests are `tests/vetrac/compl/lang/layout_*` and `err_layout_*`. A
+diagnostic names the line and column the user wrote. Only the forms of step L1 as first written have been run; everything since is written and
+**untested** (owner, 2026-12-05: tests come after the ordered code).
 
 | Accepted | Notes |
 | :--- | :--- |
 | `def name(a: int, b: int = 3, *rest: str) -> T:`, `async def`, `-> None`, docstrings | annotations and the result are required |
 | `if` / `elif` / `else`, `while`, `break`, `continue`, `pass`, `return`, `yield` | the body goes on the following lines |
-| `for x in range(a)`, `range(a, b)`, `range(a, b, s)`, `for x in container` | `s` is a written whole number |
-| `x: T = v`, `x: T`, `x = v`, `x += v`, `a, b = f()` | a name is declared with its type before it is assigned (inference is step L2); a declaration holds in its block |
-| a module level `x: T = v` | a constant |
+| a condition that is a whole number, text, list, dictionary, set or `Option` | the test (not zero, not empty, present) is written out |
+| `for x in range(a)`, `range(a, b)`, `range(a, b, s)`, `for x in container` | `s` is a written whole number; `x` is a new name and is not assigned in the loop |
+| `x: T = v`, `x = v` (first assignment declares), `x += v`, `a, b = f()` | a name is known in the block that first assigns it and the blocks inside |
+| `[1, 2]`, `{"a": 1}`, `{1, 2}` as a first value | the type comes from the first element, which is written as a literal; otherwise write the type |
+| a module level `x: T = v`; `global x` | a constant, or a module variable when a function names it `global` |
+| `a if c else b` | the core conditional expression (not for texts and other aggregates yet) |
+| `x in c`, `x not in c`, `x is None`, `x is not None` | `contains`, `is_none`, `is_some` |
+| `a[-1]` with a written number after a name or field; `a[i:j]`, `a[:j]`, `a[i:]` | a slice is a view of the same elements, not a copy |
+| `'text'`, `f'..'`, `f"{a and b}"` | single quotes mean text here; the expressions in braces are translated |
+| `class C:`, `class C(P):`, fields `x: T = v`, `self`, `__init__`, `__del__`, `@staticmethod`, `super().m()` | fields assigned in `__init__` from a parameter or a literal need no declaration |
+| `@dataclass` before a class | a `$struct` |
+| other `@name` lines | decorators (`$@ name`); `@repr`, `@align`, `@inline`, `@cold`, `@namespace` and `@word:` lines are core lines |
 | `and`, `or`, `not`, `True`, `False`, `==`, `!=` (exact), `<<`, `>>`, `//`, `%`, `a, b` as a result | `not` takes the following comparisons, as in Python |
 | `list[T]`, `dict[K, V]`, `set[T]`, `tuple[A, B]`, `Optional[T]`, `T \| None`, `int`, `float`, `&T`, `&mut T` | |
 | `assert c, "m"`, lines joined by brackets or `\`, `;` between simple statements, `#` and `/? ?/` comments | |
-| lines that start with a `$` word or `@fn:` / `@struct:` | core lines, copied with what their braces hold |
+| lines that start with a `$` word | core lines, copied with what their braces hold |
+
+Method names of lists, dictionaries and texts are those of the core (`push`, not `append`), and values are turned into text the core way.
 
 Refused by name, because the core would read them otherwise or they are not translated yet: chains of comparisons, a bit operation next to a
-comparison without parentheses, `-a ** b`, conditional expressions, comprehensions, `in` and `is` inside expressions, `None` as a value,
-`lambda x:`, `class`, `with`, `try`, `raise`, `del`, `global`, `nonlocal`, `import` in Python spelling, `else` after a loop, a block body on the
-line of its header, tabs in indentation, and the mark in a kernel or with `dynamic`.
+comparison without parentheses, `-a ** b`, comprehensions, `None` as a value, `lambda x:`, `with`, `try`, `raise`, `del`, `nonlocal`,
+`import` in Python spelling, `else` after a loop, slices with a step, a precision without a type letter in a format, strings inside the braces
+of a formatted string, a block body on the line of its header, tabs in indentation, and the mark in a kernel or with `dynamic`.
 
 ## 7a. Structs, functions and classes
 

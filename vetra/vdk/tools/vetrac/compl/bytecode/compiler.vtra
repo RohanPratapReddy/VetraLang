@@ -3998,6 +3998,33 @@ $fn: ty_need(ptr cx, int64 t, int64 at) -> bool {
 
 $fn: align_up(int64 v, int64 a) -> int64 { $ret (v + a - 1) / a * a; }
 
+# the type written before a field name; "char[n]" is n bytes
+$fn: parse_dimensioned_type(ptr cx) -> int64 {
+    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "char") && ty_find_named(cx, tok_ptr(cx), tok_len(cx)) < 0) {
+        $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, sv);
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { $ret field_dimension(cx, T_U8); }
+        lex_restore(cx, sv);
+    }
+    $ret field_dimension(cx, parse_type(cx));
+}
+# "T[n]" or "T{n}" before the name of a field or parameter is the array Arr[T:n]
+$fn: field_dimension(ptr cx, int64 t) -> int64 {
+    $if (t == T_ERR || !(tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123)))) { $ret t; }
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 close <- 93;
+    $if (tok_is_op(cx, op1(123))) { close <- 125; }
+    lex_next(cx);
+    $var: int64 n <- const_int(cx);
+    $if (!expect_op(cx, op1(close), "the end of the array size")) { $ret T_ERR; }
+    $if (n < 0) { $ret T_ERR; }
+    $if (t >= T_USER && t == str_type(cx)) { diag_emit(cx, E_UNSUPPORTED, at, "a string of a fixed capacity; write char[n] for the bytes"); $ret T_ERR; }
+    $if (n < 1) { diag_emit(cx, E_CONST_RANGE, at, "the size of an array"); $ret T_ERR; }
+    $if (tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { diag_emit(cx, E_UNSUPPORTED, at, "more than one size here; write Arr[Arr[T:m]:n]"); $ret T_ERR; }
+    $if (!ty_need(cx, t, at)) { $ret T_ERR; }
+    $ret ty_array(cx, t, n);
+}
 $fn: parse_field_type_name(ptr cx, ptr out) -> bool {
     # a field is "Type name" or "name: Type"; fills out[0] = type, out[8] = name ptr, out[16] = name len
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
@@ -4014,7 +4041,7 @@ $fn: parse_field_type_name(ptr cx, ptr out) -> bool {
         }
         lex_restore(cx, sv);
     }
-    wr(out, 0, parse_type(cx));
+    wr(out, 0, parse_dimensioned_type(cx));
     $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a name"); $ret false; }
     wr(out, 8, tok_ptr(cx) as int64); wr(out, 16, tok_len(cx));
     lex_next(cx);
@@ -7531,7 +7558,7 @@ $fn: smod_apply_one(ptr cx, ptr fields, int64 n) -> int64 {
             n <- 0;
             $while (!tok_is_op(cx, op1(41)) && rd(cx, L_KIND) != K_EOF) {
                 $var: int64 vat <- rd(cx, L_START);
-                $var: int64 ft <- parse_type(cx);
+                $var: int64 ft <- parse_dimensioned_type(cx);
                 $if (!expect_op(cx, op1(58), ":") || rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, vat, "type:name"); sync_stmt(cx); $break; }
                 dunder_check(cx, tok_ptr(cx), tok_len(cx), vat, true);
                 n <- smod_field(cx, fields, n, tok_ptr(cx), tok_len(cx), ft, 0, vat);
@@ -9926,8 +9953,39 @@ $fn: cond_expr(ptr cx) -> int64 {
     parse_expr(cx);
     expect_op(cx, op1(41), ")");
     $if (rd(cx, P_T) == T_ERR) { $ret 0; }
+    $if (rd(cx, C_LAYCUR) != 0) { lay_truth(cx); $if (rd(cx, P_T) == T_ERR) { $ret 0; } }
     $if (!coerce(cx, T_BOOL)) { $ret 0; }
     $ret mat(cx);
+}
+# a condition of an indented file may be a whole number (not zero), a text, list, dictionary or set (not empty) or an Option (present): the
+# test is written out for the value; anything else stays as it is and has to be a bool
+$fn: lay_truth(ptr cx) -> void {
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_BOOL || t == T_ERR) { $ret; }
+    $if (t == T_ILIT) { coerce(cx, T_I64); t <- rd(cx, P_T); }
+    $if (ty_is_int(t)) {
+        $var: int64 m <- ty_mach(cx, t);
+        $var: int64 v <- mat(cx);
+        $var: int64 z <- vir_def(cx, VO_CONST | (m <&s 8), m, 0, 0, 0);
+        p_set(cx, 1, T_BOOL, vir_def(cx, VO_NE | (m <&s 8), T_BOOL, v, z, 0));
+        $ret;
+    }
+    $if (t < T_USER) { $ret; }
+    $if (ty_is_ref(cx, t)) { $var: int64 pv <- mat(cx); p_set(cx, 2, ty_pointee(cx, t), pv); t <- rd(cx, P_T); }
+    $if (t < T_USER || rd(cx, P_K) != 2) { $ret; }
+    $var: int64 at <- rd(cx, L_START);
+    $var: bool option <- ty_instance_of(cx, t, "Option");
+    $var: int64 f <- 0 - 1;
+    $if (option) { f <- find_method(cx, t, "is_some", 7); }
+    $else $if (t == str_type(cx) || ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set")) { f <- find_method(cx, t, "len", 3); }
+    $if (f < 0) { $ret; }
+    $var: ptr regs <- arena_alloc(cx, 32);
+    wr(regs, 0, mat(cx));
+    emit_call(cx, f, regs, at);
+    $if (option) { $ret; }
+    $var: int64 n <- mat(cx);
+    $var: int64 zero <- vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, 0);
+    p_set(cx, 1, T_BOOL, vir_def(cx, VO_NE | (T_U64 <&s 8), T_BOOL, n, zero, 0));
 }
 
 $fn: loop_push(ptr cx, int64 brk, int64 cnt) -> void {
@@ -10910,7 +10968,13 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $if (at_tuple_pattern(cx)) { stmt_destructure(cx, true, is_const); $ret; }
     wr(cx, C_SECOK, 1); wr(cx, C_SAWSEC, 0);
     wr(cx, C_SLKIND, 0);
-    $var: int64 ty <- parse_type(cx);
+    # "$infer" stands for the type of the first value; only the rewrite of indented files writes it
+    $var: bool infer <- at_word(cx, "$infer");
+    $var: int64 ty <- T_ERR;
+    $if (infer) {
+        $if (rd(cx, C_LAYCUR) == 0) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "a variable states its type"); }
+        lex_next(cx);
+    } $else { ty <- parse_type(cx); }
     $var: int64 slk <- rd(cx, C_SLKIND);
     $if (ty == T_ERR || !(ty_is_slice(cx, ty) || ty_is_dyn(cx, ty))) { slk <- 0; }
     $var: int64 secret <- rd(cx, C_SAWSEC);
@@ -10927,7 +10991,36 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: int64 decl_bslot <- 0 - 1;
     $var: int64 decl_bmut <- 0;
     $var: int64 view <- 0;
-    $if (ty != T_ERR && ty_is_aggr(cx, ty) && ty_need(cx, ty, at)) {
+    $if (infer) {
+        $if (!accept_op(cx, op2(60, 45))) { diag_emit(cx, E_EXPECTED, at, "<-"); sync_stmt(cx); end_stmt(cx); $ret; }
+        $var: int64 source <- slw_source(cx);
+        from <- own_whole(cx);
+        $var: bool iplace <- own_place_stored(cx);
+        $var: int64 iat <- rd(cx, L_START);
+        parse_expr(cx);
+        $var: int64 t <- rd(cx, P_T);
+        $if (t == T_ILIT) { t <- T_I64; }
+        $if (t == T_FLIT) { t <- T_F64; }
+        $if (t == T_SLIT) { t <- str_type(cx); }
+        $if (t == T_ERR) { sync_stmt(cx); }
+        $else $if (t == T_VOID || t == T_NEVER) { diag_emit(cx, E_TYPE_MISMATCH, iat, "the value has no type; write the type of the variable"); }
+        $else $if (ty_need(cx, t, at)) {
+            own_place_check(cx, iplace, t, iat);
+            decl_bslot <- rd(cx, P_BSLOT) - 1; decl_bmut <- rd(cx, P_BMUT);
+            $if (ty_is_slice(cx, t)) { view <- source; $if (view < 0) { view <- 1; } $else $if (view > 0) { view <- view + 1; } }
+            $if (coerce(cx, t)) {
+                ty <- t;
+                $if (ty_is_aggr(cx, t)) {
+                    $var: int64 isl <- (ty_size_of(cx, t) + 7) / 8;
+                    $if (isl < 1) { isl <- 1; }
+                    $var: int64 value <- mat(cx);
+                    region <- vir_new_region(cx, isl);
+                    raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, isl, region);
+                    vir_emit(cx, VO_MEMCPY, 0, raddr, value, ty_size_of(cx, t));
+                } $else { val <- mat(cx); }
+            }
+        }
+    } $else $if (ty != T_ERR && ty_is_aggr(cx, ty) && ty_need(cx, ty, at)) {
         $var: int64 nsl <- (ty_size_of(cx, ty) + 7) / 8;
         $if (nsl < 1) { nsl <- 1; }
         region <- vir_new_region(cx, nsl);
@@ -13188,8 +13281,8 @@ $fn: parse_impl(ptr cx, int64 prescan_mode) -> void {
         trait_id <- ty_find_trait(cx, first_name, first_len);
         $if (trait_id < 0) { diag_emit(cx, E_UNKNOWN_TYPE, at, "trait"); skip_to_brace(cx); skip_body(cx); $ret; }
         lex_next(cx);
-        $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); skip_to_brace(cx); skip_body(cx); $ret; }
-        tid <- ty_find_named(cx, tok_ptr(cx), tok_len(cx));
+        $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR && !at_quoted_name(cx)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); skip_to_brace(cx); skip_body(cx); $ret; }
+        tid <- ty_find_named(cx, name_ptr(cx), name_len(cx));
         $if (tid < 0) { tid <- impl_scalar(cx); }
         at <- rd(cx, L_START);
         lex_next(cx);
