@@ -1,7 +1,7 @@
 # [$sync]: [$all]
 # ============================================================================
 # SECTION: RISC-V 64 Linux back end (target matrix page 32, step 2). WRITTEN, NEVER RUN: no program of it was executed. Encodings follow the
-# RISC-V unprivileged instruction set manual (RV64I with the M, A, F and D extensions; no compressed forms), the system call numbers and
+# RISC-V unprivileged instruction set manual (RV64I with the M, A, F, D and V 1.0 extensions; no compressed forms), the system call numbers and
 # structures "asm-generic/unistd.h" and "asm-generic/stat.h".
 # ============================================================================
 # The model is that of the x86-64 back end: every temporary and local lives in a frame slot below s0; each operation loads its operands into
@@ -9,7 +9,7 @@
 # of the program pass the first eight arguments in a0..a7 and the rest on the stack. Every jump, call and address is the pair "auipc" and an
 # instruction with a twelve bit offset, patched when the layout is known.
 # Registers: zero 0, ra 1, sp 2, t0 5, t1 6, t2 7, s0 8, a0..a7 10..17, t5 30, t6 31.
-# Not written for this target, and refused by name: foreign symbols ("$extern"), "$asm" blocks, packed operations, 128 bit atomics,
+# Not written for this target, and refused by name: foreign symbols ("$extern"), "$asm" blocks, 128 bit atomics,
 # signal actions and epoll calls, system calls without a translation, sync regions that carry a target list.
 
 $fn: target_rv(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 3; }
@@ -555,6 +555,340 @@ $fn: rv_gen_syscall(ptr cx, ptr r) -> void {
     rv_ecall(cx, nr);
     rv_st(cx, rd(r, 16));
 }
+# ---- vector extension (RVV 1.0, VLEN >= 128, ELEN = 64) ------------------------------------------------------------------------
+# width field of vector loads and stores: wl 0..3 (8, 16, 32, 64 bits) -> 0, 5, 6, 7
+$fn: rv_vwidth(int64 wl) -> int64 {
+    $if (wl == 0) { $ret 0; }
+    $ret wl + 4;
+}
+# vsetvli d, s1, e(8<<wl), m1, ta, (ma if ma else mu)
+$fn: rv_vsetvli(ptr cx, int64 d, int64 s1, int64 wl, bool ma) -> void {
+    $var: int64 zimm <- 0x40 | (wl <&s 3);
+    $if (ma) { zimm <- zimm | 0x80; }
+    e32(cx, 0x57 | (d <&s 7) | (7 <&s 12) | (s1 <&s 15) | (zimm <&s 20));
+}
+# vsetivli d, uimm, e(8<<wl), m1, ta, ma
+$fn: rv_vsetivli(ptr cx, int64 d, int64 uimm, int64 wl) -> void {
+    $var: int64 zimm <- 0xC0 | (wl <&s 3);
+    e32(cx, 0xC0000057 | (d <&s 7) | (7 <&s 12) | ((uimm & 31) <&s 15) | (zimm <&s 20));
+}
+# unit-stride load/store: mop=0, vm=1 unmasked, vm=0 masked (v0.t)
+$fn: rv_vle(ptr cx, int64 wl, int64 vd, int64 base, int64 vm) -> void {
+    e32(cx, 0x07 | (vd <&s 7) | (rv_vwidth(wl) <&s 12) | (base <&s 15) | (vm <&s 25));
+}
+$fn: rv_vse(ptr cx, int64 wl, int64 vs3, int64 base, int64 vm) -> void {
+    e32(cx, 0x27 | (vs3 <&s 7) | (rv_vwidth(wl) <&s 12) | (base <&s 15) | (vm <&s 25));
+}
+# strided store: vsse<w>.v vs3, (base), stride (mop=2, vm=1)
+$fn: rv_vsse(ptr cx, int64 wl, int64 vs3, int64 base, int64 stride) -> void {
+    e32(cx, 0x0A000027 | (vs3 <&s 7) | (rv_vwidth(wl) <&s 12) | (base <&s 15) | (stride <&s 20));
+}
+# indexed-unordered load (vluxei<w>.v, mop=1) and indexed-ordered store (vsoxei<w>.v, mop=3), masked (v0.t, vm=0)
+$fn: rv_vluxei(ptr cx, int64 wl, int64 vd, int64 base, int64 idx) -> void {
+    e32(cx, 0x04000007 | (vd <&s 7) | (rv_vwidth(wl) <&s 12) | (base <&s 15) | (idx <&s 20));
+}
+$fn: rv_vsoxei(ptr cx, int64 wl, int64 vs3, int64 base, int64 idx) -> void {
+    e32(cx, 0x0C000027 | (vs3 <&s 7) | (rv_vwidth(wl) <&s 12) | (base <&s 15) | (idx <&s 20));
+}
+# OP-V (opcode 0x57): f6 bits 31:26, vm bit 25, vs2 bits 24:20, vs1/imm bits 19:15, f3 bits 14:12, vd bits 11:7
+$fn: rv_vop(ptr cx, int64 f6, int64 vm, int64 vs2, int64 vs1, int64 f3, int64 vd) -> void {
+    e32(cx, 0x57 | (vd <&s 7) | (f3 <&s 12) | ((vs1 & 31) <&s 15) | (vs2 <&s 20) | (vm <&s 25) | (f6 <&s 26));
+}
+# t2 = t1 << wl (byte step for vl elements of width 1 << wl)
+$fn: rv_vstep(ptr cx, int64 wl) -> void {
+    $if (wl == 0) { rv_mv(cx, 7, 6); } $else { rv_shl_i(cx, 7, 6, wl); }
+}
+# zero-extend reg to 8 << wl bits
+$fn: rv_zext_lane(ptr cx, int64 reg, int64 wl) -> void {
+    $if (wl == 0) { rv_i(cx, 0x13, 7, reg, reg, 255); }
+    $else $if (wl == 1) { rv_shl_i(cx, reg, reg, 48); rv_shr_i(cx, reg, reg, 48); }
+    $else $if (wl == 2) { rv_shl_i(cx, reg, reg, 32); rv_shr_i(cx, reg, reg, 32); }
+}
+# unsigned scalar load funct3 for lane width 1 << wl: lbu 4, lhu 5, lwu 6, ld 3
+$fn: rv_uload_f3(int64 wl) -> int64 {
+    $if (wl == 3) { $ret 3; }
+    $ret wl + 4;
+}
+# vector copy of "bytes" from [src_reg] to [dst_reg] using t0, t1, t3, t4, v1 (preserves dst_reg and src_reg)
+$fn: rv_vcopy(ptr cx, int64 dst_reg, int64 src_reg, int64 bytes) -> void {
+    rv_mv(cx, 28, dst_reg);
+    rv_mv(cx, 29, src_reg);
+    rv_li(cx, 5, bytes);
+    $var: int64 top <- x_pos(cx);
+    rv_vsetvli(cx, 6, 5, 0, true);
+    rv_vle(cx, 0, 1, 29, 1);
+    rv_vse(cx, 0, 1, 28, 1);
+    rv_sub(cx, 5, 5, 6);
+    rv_add(cx, 28, 28, 6);
+    rv_add(cx, 29, 29, 6);
+    rv_back(cx, 1, 5, 0, top);
+}
+# packed operations (VO_SIMD and VO_SIMDMASK) using VLA RVV 1.0 strip-mining loops
+$fn: rv_gen_simd(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 sub <- rd(r, 40);
+    $var: int64 oc <- sub & 4095;
+    $var: int64 sz <- sub >&s 12;
+    $if (sz < 0 || sz > 4) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this packed operation on riscv64-linux"); $ret; }
+    $var: int64 bytes <- 16 <&s sz;
+    rv_args(cx, rd(r, 32));
+    $if (op == VO_SIMDMASK) {
+        $if (oc == 0xD7) {
+            # movemask: sign bit of each byte (up to 64 bytes) packed into a0
+            $if (sz > 2) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "movemask above 64 bytes on riscv64-linux"); $ret; }
+            rv_mv(cx, 11, 10);
+            rv_li(cx, 10, 0);
+            rv_li(cx, 30, 0);
+            rv_li(cx, 5, bytes);
+            $var: int64 top <- x_pos(cx);
+            rv_vsetvli(cx, 6, 5, 0, true);
+            rv_vle(cx, 0, 1, 11, 1);
+            # vmslt.vx v0, v1, x0
+            rv_vop(cx, 0x1B, 1, 1, 0, 4, 0);
+            rv_vsetivli(cx, 0, 1, 3);
+            # vmv.x.s t2, v0
+            rv_vop(cx, 0x10, 1, 0, 0, 2, 7);
+            # mask tail bits: keep only low t1 bits via shift left/right by (64 - t1)
+            rv_li(cx, 31, 64);
+            rv_sub(cx, 31, 31, 6);
+            rv_r(cx, 0x33, 1, 0, 7, 7, 31);
+            rv_r(cx, 0x33, 5, 0, 7, 7, 31);
+            rv_r(cx, 0x33, 1, 0, 7, 7, 30);
+            rv_r(cx, 0x33, 6, 0, 10, 10, 7);
+            rv_add(cx, 30, 30, 6);
+            rv_add(cx, 11, 11, 6);
+            rv_sub(cx, 5, 5, 6);
+            rv_back(cx, 1, 5, 0, top);
+            rv_st(cx, rd(r, 16)); $ret;
+        }
+        $if (oc >= 0x100 && oc < 0x200) {
+            # lane<w>_<k>(a): unsigned load of lane k
+            $var: int64 wl <- (oc - 0x100) / 64;
+            $var: int64 k <- (oc - 0x100) % 64;
+            rv_load(cx, rv_uload_f3(wl), 10, 10, k <&s wl);
+            rv_st(cx, rd(r, 16)); $ret;
+        }
+        $if (oc >= 0x300 && oc < 0x330) {
+            # reductions: 0 add, 1 mul, 2 and, 3 or, 4 xor, 5 smin, 6 smax, 7 umax, 8 umin
+            $var: int64 wl <- (oc - 0x300) % 4;
+            $var: int64 how <- (oc - 0x300) / 4;
+            $if (how > 8) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this packed reduction on riscv64-linux"); $ret; }
+            $var: int64 lanes <- bytes >&s wl;
+            $if (how == 1) {
+                # RVV has no integer multiply reduction; accumulate lane by lane
+                $var: int64 lf3 <- rv_uload_f3(wl);
+                rv_mv(cx, 11, 10);
+                rv_load(cx, lf3, 10, 11, 0);
+                rv_i(cx, 0x13, 0, 11, 11, 1 <&s wl);
+                rv_li(cx, 5, lanes - 1);
+                $var: int64 top <- x_pos(cx);
+                rv_load(cx, lf3, 6, 11, 0);
+                rv_r(cx, 0x33, 0, 1, 10, 10, 6);
+                rv_i(cx, 0x13, 0, 11, 11, 1 <&s wl);
+                rv_i(cx, 0x13, 0, 5, 5, 0 - 1);
+                rv_back(cx, 1, 5, 0, top);
+                rv_zext_lane(cx, 10, wl);
+                rv_st(cx, rd(r, 16)); $ret;
+            }
+            $var: int64 rf6 <- 0;
+            $match (how) {
+                0 => { rf6 <- 0x00; }
+                2 => { rf6 <- 0x01; }
+                3 => { rf6 <- 0x02; }
+                4 => { rf6 <- 0x03; }
+                8 => { rf6 <- 0x04; }
+                5 => { rf6 <- 0x05; }
+                7 => { rf6 <- 0x06; }
+                6 => { rf6 <- 0x07; }
+                _ => { }
+            }
+            # seed v1[0] with lane 0, then strip-mine remaining lanes with vred<op>.vs
+            rv_vsetivli(cx, 0, 1, wl);
+            rv_vle(cx, wl, 1, 10, 1);
+            rv_i(cx, 0x13, 0, 10, 10, 1 <&s wl);
+            rv_li(cx, 5, lanes - 1);
+            $var: int64 top <- x_pos(cx);
+            rv_vsetvli(cx, 6, 5, wl, true);
+            rv_vle(cx, wl, 2, 10, 1);
+            rv_vop(cx, rf6, 1, 2, 1, 2, 1);
+            rv_sub(cx, 5, 5, 6);
+            rv_vstep(cx, wl);
+            rv_add(cx, 10, 10, 7);
+            rv_back(cx, 1, 5, 0, top);
+            rv_vsetivli(cx, 0, 1, wl);
+            rv_vop(cx, 0x10, 1, 1, 0, 2, 10);
+            rv_zext_lane(cx, 10, wl);
+            rv_st(cx, rd(r, 16)); $ret;
+        }
+        diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this packed operation on riscv64-linux"); $ret;
+    }
+    $if (oc < 0x100) {
+        # packed binary operations (dst=a0, a=a1, b=a2)
+        $var: int64 wl <- 0;
+        $var: int64 vf6 <- 0 - 1;
+        $var: int64 vf3 <- 0;
+        $var: bool is_cmp <- false;
+        $match (oc) {
+            0xFC => { wl <- 0; vf6 <- 0x00; }
+            0xFD => { wl <- 1; vf6 <- 0x00; }
+            0xFE => { wl <- 2; vf6 <- 0x00; }
+            0xD4 => { wl <- 3; vf6 <- 0x00; }
+            0xF8 => { wl <- 0; vf6 <- 0x02; }
+            0xF9 => { wl <- 1; vf6 <- 0x02; }
+            0xFA => { wl <- 2; vf6 <- 0x02; }
+            0xFB => { wl <- 3; vf6 <- 0x02; }
+            0xDB => { wl <- 0; vf6 <- 0x09; }
+            0xEB => { wl <- 0; vf6 <- 0x0A; }
+            0xEF => { wl <- 0; vf6 <- 0x0B; }
+            0x74 => { wl <- 0; vf6 <- 0x18; is_cmp <- true; }
+            0x75 => { wl <- 1; vf6 <- 0x18; is_cmp <- true; }
+            0x76 => { wl <- 2; vf6 <- 0x18; is_cmp <- true; }
+            0xD5 => { wl <- 1; vf6 <- 0x25; vf3 <- 2; }
+            _ => { }
+        }
+        $if (vf6 < 0) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this packed operation on riscv64-linux"); $ret; }
+        rv_li(cx, 5, bytes >&s wl);
+        $var: int64 top <- x_pos(cx);
+        rv_vsetvli(cx, 6, 5, wl, true);
+        rv_vle(cx, wl, 1, 11, 1);
+        rv_vle(cx, wl, 2, 12, 1);
+        $if (is_cmp) {
+            # vmseq.vv v0, v1, v2; vmv.v.i v1, 0; vmerge.vim v3, v1, -1, v0
+            rv_vop(cx, 0x18, 1, 1, 2, 0, 0);
+            rv_vop(cx, 0x17, 1, 0, 0, 3, 1);
+            rv_vop(cx, 0x17, 0, 1, 31, 3, 3);
+        } $else {
+            rv_vop(cx, vf6, 1, 1, 2, vf3, 3);
+        }
+        rv_vse(cx, wl, 3, 10, 1);
+        rv_sub(cx, 5, 5, 6);
+        rv_vstep(cx, wl);
+        rv_add(cx, 10, 10, 7);
+        rv_add(cx, 11, 11, 7);
+        rv_add(cx, 12, 12, 7);
+        rv_back(cx, 1, 5, 0, top);
+        $ret;
+    }
+    $if (oc >= 0x200 && oc < 0x300) {
+        # put<w>_<k>(dst=a0, a=a1, value=a2)
+        $var: int64 wl <- (oc - 0x200) / 64;
+        $var: int64 k <- (oc - 0x200) % 64;
+        rv_vcopy(cx, 10, 11, bytes);
+        rv_s(cx, wl, 12, 10, k <&s wl);
+        $ret;
+    }
+    $if (oc >= 0x330 && oc < 0x334) {
+        # select<w>(dst=a0, mask=a1, a=a2, b=a3)
+        $var: int64 wl <- oc - 0x330;
+        rv_li(cx, 5, bytes >&s wl);
+        $var: int64 top <- x_pos(cx);
+        rv_vsetvli(cx, 6, 5, wl, true);
+        rv_vle(cx, wl, 1, 11, 1);
+        rv_vle(cx, wl, 2, 12, 1);
+        rv_vle(cx, wl, 3, 13, 1);
+        rv_vop(cx, 0x19, 1, 1, 0, 3, 0);
+        rv_vop(cx, 0x17, 0, 3, 2, 0, 4);
+        rv_vse(cx, wl, 4, 10, 1);
+        rv_sub(cx, 5, 5, 6);
+        rv_vstep(cx, wl);
+        rv_add(cx, 10, 10, 7); rv_add(cx, 11, 11, 7); rv_add(cx, 12, 12, 7); rv_add(cx, 13, 13, 7);
+        rv_back(cx, 1, 5, 0, top);
+        $ret;
+    }
+    $if (oc >= 0x340 && oc < 0x348) {
+        # zip_lo<w> and zip_hi<w>(dst=a0, a=a1, b=a2): strided stores into a stack buffer, then copy to dst
+        $var: int64 wl <- (oc - 0x340) % 4;
+        $var: int64 hi <- (oc - 0x340) / 4;
+        $var: int64 half_lanes <- (bytes >&s wl) / 2;
+        rv_move_sp(cx, -256);
+        $if (hi == 1) { rv_i(cx, 0x13, 0, 11, 11, bytes / 2); rv_i(cx, 0x13, 0, 12, 12, bytes / 2); }
+        rv_mv(cx, 30, 2);
+        rv_i(cx, 0x13, 0, 31, 2, 1 <&s wl);
+        rv_li(cx, 14, 2 <&s wl);
+        rv_li(cx, 5, half_lanes);
+        $var: int64 top <- x_pos(cx);
+        rv_vsetvli(cx, 6, 5, wl, true);
+        rv_vle(cx, wl, 1, 11, 1);
+        rv_vle(cx, wl, 2, 12, 1);
+        rv_vsse(cx, wl, 1, 30, 14);
+        rv_vsse(cx, wl, 2, 31, 14);
+        rv_sub(cx, 5, 5, 6);
+        rv_vstep(cx, wl);
+        rv_add(cx, 11, 11, 7); rv_add(cx, 12, 12, 7);
+        rv_shl_i(cx, 7, 7, 1);
+        rv_add(cx, 30, 30, 7); rv_add(cx, 31, 31, 7);
+        rv_back(cx, 1, 5, 0, top);
+        rv_vcopy(cx, 10, 2, bytes);
+        rv_move_sp(cx, 256);
+        $ret;
+    }
+    $if (oc >= 0x350 && oc < 0x354) {
+        # gather32/64 (dst=a0, base=a1, idx=a2, mask=a3, pass=a4) and scatter32/64 (src=a0, base=a1, idx=a2, mask=a3)
+        $var: int64 wl <- 2 + (oc & 1);
+        rv_li(cx, 5, bytes >&s wl);
+        $var: int64 top <- x_pos(cx);
+        $if (oc < 0x352) {
+            rv_vsetvli(cx, 6, 5, wl, false);
+            rv_vle(cx, wl, 1, 13, 1);
+            rv_vle(cx, wl, 2, 14, 1);
+            rv_vle(cx, wl, 3, 12, 1);
+            rv_vop(cx, 0x25, 1, 3, wl, 3, 3);
+            rv_vop(cx, 0x19, 1, 1, 0, 3, 0);
+            rv_vluxei(cx, wl, 2, 11, 3);
+            rv_vse(cx, wl, 2, 10, 1);
+            rv_sub(cx, 5, 5, 6);
+            rv_vstep(cx, wl);
+            rv_add(cx, 10, 10, 7); rv_add(cx, 12, 12, 7); rv_add(cx, 13, 13, 7); rv_add(cx, 14, 14, 7);
+        } $else {
+            rv_vsetvli(cx, 6, 5, wl, true);
+            rv_vle(cx, wl, 1, 13, 1);
+            rv_vle(cx, wl, 2, 10, 1);
+            rv_vle(cx, wl, 3, 12, 1);
+            rv_vop(cx, 0x25, 1, 3, wl, 3, 3);
+            rv_vop(cx, 0x19, 1, 1, 0, 3, 0);
+            rv_vsoxei(cx, wl, 2, 11, 3);
+            rv_sub(cx, 5, 5, 6);
+            rv_vstep(cx, wl);
+            rv_add(cx, 10, 10, 7); rv_add(cx, 12, 12, 7); rv_add(cx, 13, 13, 7);
+        }
+        rv_back(cx, 1, 5, 0, top);
+        $ret;
+    }
+    $if (oc >= 0x360 && oc < 0x364) {
+        # maskload<w>(dst=a0, base=a1, mask=a2, pass=a3)
+        $var: int64 wl <- oc - 0x360;
+        rv_li(cx, 5, bytes >&s wl);
+        $var: int64 top <- x_pos(cx);
+        rv_vsetvli(cx, 6, 5, wl, false);
+        rv_vle(cx, wl, 1, 12, 1);
+        rv_vle(cx, wl, 2, 13, 1);
+        rv_vop(cx, 0x19, 1, 1, 0, 3, 0);
+        rv_vle(cx, wl, 2, 11, 0);
+        rv_vse(cx, wl, 2, 10, 1);
+        rv_sub(cx, 5, 5, 6);
+        rv_vstep(cx, wl);
+        rv_add(cx, 10, 10, 7); rv_add(cx, 11, 11, 7); rv_add(cx, 12, 12, 7); rv_add(cx, 13, 13, 7);
+        rv_back(cx, 1, 5, 0, top);
+        $ret;
+    }
+    $if (oc >= 0x370 && oc < 0x374) {
+        # maskstore<w>(src=a0, base=a1, mask=a2)
+        $var: int64 wl <- oc - 0x370;
+        rv_li(cx, 5, bytes >&s wl);
+        $var: int64 top <- x_pos(cx);
+        rv_vsetvli(cx, 6, 5, wl, true);
+        rv_vle(cx, wl, 1, 12, 1);
+        rv_vle(cx, wl, 2, 10, 1);
+        rv_vop(cx, 0x19, 1, 1, 0, 3, 0);
+        rv_vse(cx, wl, 2, 11, 0);
+        rv_sub(cx, 5, 5, 6);
+        rv_vstep(cx, wl);
+        rv_add(cx, 10, 10, 7); rv_add(cx, 11, 11, 7); rv_add(cx, 12, 12, 7);
+        rv_back(cx, 1, 5, 0, top);
+        $ret;
+    }
+    diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this packed operation on riscv64-linux");
+}
 # ---- one operation of the intermediate code ----------------------------------------------------------------------------------
 $fn: rv_gen_instr(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
@@ -626,7 +960,7 @@ $fn: rv_gen_instr(ptr cx, ptr r) -> void {
     $if (op == VO_FNADDR) { rv_address(cx, 10, X_CFIX, X_NCFIX, imm); rv_st(cx, dst); $ret; }
     $if (op == VO_STRADDR) { rv_address(cx, 10, X_SFIX, X_NSFIX, imm); rv_st(cx, dst); $ret; }
     $if (op == VO_GADDR) { rv_address(cx, 10, X_GFIX, X_NGFIX, imm); rv_st(cx, dst); $ret; }
-    $if (op == VO_SIMD || op == VO_SIMDMASK) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "packed operations on riscv64-linux (the vector extension is not written)"); $ret; }
+    $if (op == VO_SIMD || op == VO_SIMDMASK) { rv_gen_simd(cx, r); $ret; }
     $if (op == VO_FSQRT) {
         rv_ld(cx, 10, a);
         $if (imm == 1) {

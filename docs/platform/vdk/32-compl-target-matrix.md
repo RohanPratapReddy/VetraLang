@@ -42,7 +42,7 @@ Three small programs say nothing about the rest of a target's calls.
 | ARM64 Android | `aarch64-android` | **bytes** (section 12) | not written |
 | ARM64 iOS, device and simulator | `aarch64-ios`, `aarch64-ios-simulator` | **bytes** (section 16) | not written |
 | RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6c); v0.0.1, v0.0.2 **bytes** (section 6b), nothing run |
-| vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | none | not written | not written |
+| vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | `riscv64-linux` (RVV 1.0) | RVV 1.0 **bytes** (section 7); x86-64 AVX/SVE not written | not written |
 | AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
 
 Besides `x86_64/LINUX`, the seed folders hold tracked sources for `aarch64/LINUX` (sections 6 and 6a). The x86-64 Linux first stage holds the
@@ -194,14 +194,16 @@ identical text, no difference.
 
 | Piece | Written |
 | :--- | :--- |
-| instructions | integer, checked arithmetic with the x86-64 trap kinds and exit codes, division, shift and rotation rules, floats, comparisons, saturating and trapping conversions, square root, loads and stores, copies |
+| instructions | integer, checked arithmetic with the x86-64 trap kinds and exit codes, division, shift and rotation rules, floats, comparisons, saturating and trapping conversions, square root, loads and stores, copies, packed vector operations (RVV 1.0, VLA strip-mining) |
 | calls | between compiled functions: eight arguments in registers, the rest on the stack; not the platform's foreign calling convention |
 | atomics | 32 and 64 bits: loads and stores between fences, `amoadd`, `amoswap`, compare and swap with the reserved pair; `rdtime`, `pause` |
 | system calls | `asm-generic/unistd.h` numbers; calls that exist only in their directory-relative form, `renameat2`, `fork`, `clone`, `time` rewritten; `stat` results moved to the x86-64 layout |
 | image | static ELF, machine 243, header flags for the double floating calling convention |
 | `@cfg` | `target_arch = "riscv64"`; no `target_feature` is true |
-| refused by name | foreign symbols, `$asm` blocks meant for the target or naming none, packed operations that reach the back end, 128-bit atomics, `rt_sigaction`, epoll calls, other system calls without translation, sync regions with a target list |
+| refused by name | foreign symbols, `$asm` blocks meant for the target or naming none, unknown packed opcodes, 128-bit atomics, `rt_sigaction`, epoll calls, other system calls without translation, sync regions with a target list |
 | seeds | sections 6b and 6c |
+
+Added on 2026-12-05, **bytes** (untested; never executed on hardware or emulator): **RVV 1.0** vector code generation for `VO_SIMD` and `VO_SIMDMASK` (`rv_gen_simd` in `machinecode/riscv64_linux.vtra`, with RVV lowering dispatch in `bytecode/dcvbf.vtra` gated on `target_rv`). Emits VLA strip-mining loops (`vsetvli`/`vsetivli`, `vle*.v`, `vse*.v`, `vadd.vv`, `vsub.vv`, `vand.vv`, `vor.vv`, `vxor.vv`, `vmul.vv`, `vmseq.vv`, `vmerge.vim`, `vmslt.vx`, `vmv.x.s`, `vred*.vs`, `vmsne.vi`, `vmerge.vvm`, `vsse*.v`, `vluxei*.v`, `vsoxei*.v`, `vsll.vi`) across 16–256 byte blocks (and 16–64 byte `movemask`), covering binary ops, `movemask`, lane read/write, reductions, select, zip, gather/scatter, and masked load/store. Every instruction encoding was checked with `llvm-mc-21 --assemble --show-encoding --triple=riscv64 --mattr=+v`, and all seven SIMD/vector tests (`simd_ops`, `simd_wide`, `simd_lanes`, `simd_blocks`, `simd_big`, `simd_memory`, `vectors`) compiled for `--target=riscv64-linux` and disassembled cleanly with `llvm-objdump-21 -d --mattr=+m,+a,+f,+d,+v` (zero `<unknown>` or `.word` instructions in code). `x86_64-linux` and `aarch64-linux` outputs for `simd_ops`, `simd_lanes`, and `simd_memory` remained byte-identical.
 
 Not examined: as for ARM64 (section 5); unaligned accesses, which a system may emulate slowly or refuse.
 

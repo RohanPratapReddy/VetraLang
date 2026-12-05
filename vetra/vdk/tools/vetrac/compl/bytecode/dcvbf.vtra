@@ -5923,6 +5923,51 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
         $var: int64 geb <- lw_vlane_bytes(vx, dk);
         $var: int64 gln <- lw_vlanes(vx, dk);
         $if (!lw_vok(geb * gln)) { $ret cv_bad(cx, "this back end lowers vectors of 8 to 512 bytes in whole 8-byte groups"); }
+        $if (target_rv(cx)) {
+            $var: int64 gsz <- 0 - 1;
+            $var: int64 gvbt <- geb * gln;
+            $if (gvbt == 16) { gsz <- 0; } $else $if (gvbt == 32) { gsz <- 1; } $else $if (gvbt == 64) { gsz <- 2; } $else $if (gvbt == 128) { gsz <- 3; } $else $if (gvbt == 256) { gsz <- 4; }
+            $var: int64 gwl <- 0 - 1;
+            $if (geb == 1) { gwl <- 0; } $else $if (geb == 2) { gwl <- 1; } $else $if (geb == 4) { gwl <- 2; } $else $if (geb == 8) { gwl <- 3; }
+            $if (gsz >= 0 && gwl >= 0) {
+                $var: bool rv_mem_ok <- op == 0xB7 || op == 0xB8 || ((geb == 4 || geb == 8) && lw_vlane_bytes(vx, lw_vkey(ls, gidx)) == geb);
+                $if (rv_mem_ok) {
+                    $var: int64 gres_rv <- 0;
+                    $if (op == 0xB5) {
+                        gres_rv <- lw_vregion(cx, gvbt);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, gres_rv, 0, 0);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gbase), 0, 1);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gidx), 0, 2);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gmask), 0, 3);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gpass), 0, 4);
+                        vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, 5, (0x350 + (geb / 8)) | (gsz <&s 12));
+                        lw_vdef(ls, gres_rv, dk); $ret 0;
+                    }
+                    $if (op == 0xB6) {
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gval), 0, 0);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gbase), 0, 1);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gidx), 0, 2);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gmask), 0, 3);
+                        vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, 4, (0x352 + (geb / 8)) | (gsz <&s 12));
+                        $ret 0;
+                    }
+                    $if (op == 0xB7) {
+                        gres_rv <- lw_vregion(cx, gvbt);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, gres_rv, 0, 0);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gbase), 0, 1);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gmask), 0, 2);
+                        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gpass), 0, 3);
+                        vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, 4, (0x360 + gwl) | (gsz <&s 12));
+                        lw_vdef(ls, gres_rv, dk); $ret 0;
+                    }
+                    vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gval), 0, 0);
+                    vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gbase), 0, 1);
+                    vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, gmask), 0, 2);
+                    vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, 3, (0x370 + gwl) | (gsz <&s 12));
+                    $ret 0;
+                }
+            }
+        }
         $var: int64 gut <- lw_unsigned(geb * 8);
         $var: int64 gib <- 0;
         $var: int64 gst <- 0;
@@ -5974,6 +6019,16 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
     # the sign bits of a mask as one integer (a bitcast to an integer with a bit per lane)
     $if (op == 0x81) {
         $var: int64 rmt <- lw_mt(cv_tkey(vx, t));
+        $if (target_rv(cx) && eb == 1 && (vbt == 16 || vbt == 32 || vbt == 64)) {
+            $var: int64 msz <- 0;
+            $if (vbt == 32) { msz <- 1; } $else $if (vbt == 64) { msz <- 2; }
+            $var: int64 mres_ty <- T_U32;
+            $if (msz == 2) { mres_ty <- T_U64; }
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, o0), 0, 0);
+            $var: int64 mv_rv <- vir_def(cx, VO_SIMDMASK | (mres_ty <&s 8), mres_ty, 0, 1, 0xD7 | (msz <&s 12));
+            lw_define(ls, lw_cast(cx, mres_ty, rmt, mv_rv), rmt);
+            $ret 0;
+        }
         $var: int64 acc <- lw_const(cx, T_U64, 0);
         $var: int64 q <- 0;
         $while (q < ln) {
@@ -6005,6 +6060,20 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
     }
     $if (op == 0xB9) {
         $var: int64 o2s <- rd(pf, 16);
+        $if (target_rv(cx) && (vbt == 16 || vbt == 32 || vbt == 64 || vbt == 128 || vbt == 256) && (eb == 1 || eb == 2 || eb == 4 || eb == 8)) {
+            $var: int64 ssz <- 0;
+            $if (vbt == 32) { ssz <- 1; } $else $if (vbt == 64) { ssz <- 2; } $else $if (vbt == 128) { ssz <- 3; } $else $if (vbt == 256) { ssz <- 4; }
+            $var: int64 swl <- 0;
+            $if (eb == 2) { swl <- 1; } $else $if (eb == 4) { swl <- 2; } $else $if (eb == 8) { swl <- 3; }
+            $var: int64 sreg_rv <- lw_vregion(cx, vbt);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, sreg_rv, 0, 0);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, o0), 0, 1);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, o1), 0, 2);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, o2s), 0, 3);
+            vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, 4, (0x330 + swl) | (ssz <&s 12));
+            lw_vdef(ls, sreg_rv, lw_vkey(ls, o1));
+            $ret 0;
+        }
         $var: int64 sut <- lw_unsigned(eb * 8);
         $var: int64 sreg2 <- lw_vregion(cx, vbt);
         $var: int64 sq <- 0;
@@ -6044,6 +6113,18 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
         $var: int64 rb <- rd(pf, 40);
         $var: int64 rek <- cv_vec_elem(vx, k0);
         $var: int64 rmt2 <- lw_mt(rek);
+        $if (target_rv(cx) && !ty_is_float(rmt2) && (vbt == 16 || vbt == 32 || vbt == 64 || vbt == 128 || vbt == 256) && (eb == 1 || eb == 2 || eb == 4 || eb == 8) && (rb <= 7 || rb == 13)) {
+            $var: int64 rsz <- 0;
+            $if (vbt == 32) { rsz <- 1; } $else $if (vbt == 64) { rsz <- 2; } $else $if (vbt == 128) { rsz <- 3; } $else $if (vbt == 256) { rsz <- 4; }
+            $var: int64 rwl <- 0;
+            $if (eb == 2) { rwl <- 1; } $else $if (eb == 4) { rwl <- 2; } $else $if (eb == 8) { rwl <- 3; }
+            $var: int64 rhow <- rb;
+            $if (rb == 13) { rhow <- 8; }
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, o0), 0, 0);
+            $var: int64 rv_red <- vir_def(cx, VO_SIMDMASK | (rmt2 <&s 8), rmt2, 0, 1, (0x300 + rhow * 4 + rwl) | (rsz <&s 12));
+            lw_define(ls, rv_red, rmt2);
+            $ret 0;
+        }
         $var: int64 rty <- rmt2;
         $var: int64 cmpty <- rmt2;
         $if (rb == 5 || rb == 6) { cmpty <- lw_signed(eb * 8); }
@@ -6087,6 +6168,27 @@ $fn: lw_vec(ptr ls, int64 op, ptr pf) -> int64 {
     $var: int64 o1v <- lw_v(ls, o1);
     $var: int64 res <- lw_vregion(cx, vbt);
     $var: int64 rkey <- k0;
+    $if (target_rv(cx) && !ty_is_float(emt) && (vbt == 16 || vbt == 32 || vbt == 64 || vbt == 128 || vbt == 256)) {
+        $var: int64 bsz <- 0;
+        $if (vbt == 32) { bsz <- 1; } $else $if (vbt == 64) { bsz <- 2; } $else $if (vbt == 128) { bsz <- 3; } $else $if (vbt == 256) { bsz <- 4; }
+        $var: int64 boc <- 0;
+        $if (op == 0x20) { $if (eb == 1) { boc <- 0xFC; } $else $if (eb == 2) { boc <- 0xFD; } $else $if (eb == 4) { boc <- 0xFE; } $else $if (eb == 8) { boc <- 0xD4; } }
+        $else $if (op == 0x25) { $if (eb == 1) { boc <- 0xF8; } $else $if (eb == 2) { boc <- 0xF9; } $else $if (eb == 4) { boc <- 0xFA; } $else $if (eb == 8) { boc <- 0xFB; } }
+        $else $if (op == 0x2A && eb == 2) { boc <- 0xD5; }
+        $else $if (op == 0x40) { boc <- 0xDB; }
+        $else $if (op == 0x41) { boc <- 0xEB; }
+        $else $if (op == 0x42) { boc <- 0xEF; }
+        $else $if (op == 0x58) { $if (eb == 1) { boc <- 0x74; } $else $if (eb == 2) { boc <- 0x75; } $else $if (eb == 4) { boc <- 0x76; } }
+        $if (boc != 0) {
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, res, 0, 0);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, lw_v(ls, o0), 0, 1);
+            vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, o1v, 0, 2);
+            vir_emit(cx, VO_SIMD | (T_U8 <&s 8), 0, 0, 3, boc | (bsz <&s 12));
+            $if (op == 0x58) { rkey <- cv_mkey(ln, eb * 8); }
+            lw_vdef(ls, res, rkey);
+            $ret 0;
+        }
+    }
     $var: int64 ln2 <- 0;
     $while (ln2 < ln) {
         $var: int64 x <- vir_def(cx, VO_LOAD | (emt <&s 8), emt, lw_vaddr(cx, lw_v(ls, o0), ln2 * eb), 0, 0);
