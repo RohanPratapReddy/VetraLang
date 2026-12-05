@@ -1,8 +1,9 @@
 $lang: 6;
 # reader.vtra : the XML text form of a property list, over a tree the caller parsed with xml_parse in strict mode
 # (no entity of a document type is ever read there). plist_check validates the whole shape once; the accessors are
-# for a tree that passed it. Values: dictionary, array, string, integer, real, boolean, date, data. Real is given as
-# its text only. binary_reader.vtra reads the binary form; writer.vtra writes the text form.
+# for a tree that passed it. Values: dictionary, array, string, integer, real, boolean, date, data.
+# binary_reader.vtra reads the binary form; writer.vtra writes the text form.
+#   plist_real(&XDoc d, uint64 node, &mut float64 value) -> bool
 #   plist_date(&XDoc d, uint64 node, &mut int64 seconds) -> bool                     universal time since 1970
 #   plist_data(&XDoc d, uint64 node, &mut [uint8] out, &mut uint64 length) -> bool   the bytes of a data value
 #   plist_check(&XDoc d, &uint64 value) -> int64        0 and the node of the top value, else ERR_PLIST_SHAPE
@@ -15,6 +16,7 @@ $lang: 6;
 
 $import: ../xml_html/common;
 $import: ../xml_html/write;
+$import: ../../../_base/encoding/strings_format/binary_float::{float64_parse};
 $import: ../../../_base/vetra_util/utilities/chrono::{util_days_from_civil, util_days_in_month};
 
 $const: int64 ERR_PLIST_SHAPE <- 8654;
@@ -315,6 +317,24 @@ $pub $fn: plist_date(d: &XDoc, node: uint64, seconds: &mut int64) -> bool {
     $if (year > 9999 || month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) { $ret false; }
     $if (day < 1 || day > util_days_in_month(year as int64, month)) { $ret false; }
     *seconds <- util_days_from_civil(year as int64, month, day) * 86400 + (hour * 3600 + minute * 60 + second) as int64;
+    $ret true;
+}
+
+# A real is a decimal number with an optional sign, point and exponent, or inf, infinity or nan, rounded to the nearest
+# binary64 value (one too large reads as infinity). False for any other text and for one of 1024 bytes or more.
+$pub $fn: plist_real(d: &XDoc, node: uint64, value: &float64) -> bool {
+    *value <- 0.0;
+    $if (plist_kind(d, node) != PLIST_REAL) { $ret false; }
+    $var: Arr[uint8:1024] text;
+    $var: int64 length <- xml_text_content(d, node, text[0:1024]);
+    $if (length < 0 || length >= 1024) { $ret false; }
+    $var: uint64 i <- 0;
+    $var: uint64 end <- length as uint64;
+    $while (i < end && (text[i] == ' ' || text[i] == '\n' || text[i] == '\t' || text[i] == '\r')) { i += 1; }
+    $while (end > i && (text[end - 1] == ' ' || text[end - 1] == '\n' || text[end - 1] == '\t' || text[end - 1] == '\r')) { end -= 1; }
+    $var: float64 parsed <- 0.0;
+    $if (i >= end || float64_parse(text[i:end], &parsed) != 0) { $ret false; }
+    *value <- parsed;
     $ret true;
 }
 

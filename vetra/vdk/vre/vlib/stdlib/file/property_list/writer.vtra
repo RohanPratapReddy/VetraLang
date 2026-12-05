@@ -1,6 +1,7 @@
 $lang: 6;
 # writer.vtra : writes the XML text form of a property list into a caller buffer, one value after another. Values:
-# dictionary, array, string, integer, boolean, date, data (written as base 64). No real or binary form. The first
+# dictionary, array, string, integer, real (17 significant digits, which read back as the same value; inf, -inf and
+# nan as words), boolean, date, data (written as base 64). binary_writer.vtra writes the binary form. The first
 # failure stays: every later call answers it and plist_write_end reports it, so a partial text is never accepted.
 # Status XML_OK, ERR_PLIST_SHAPE (a key or value where none may stand, nesting past 64, a control character) or
 # ERR_XML_HTML_SIZE_LIMIT (the buffer is full). Text is not checked for being UTF-8.
@@ -8,11 +9,13 @@ $lang: 6;
 #   plist_write_open(w, out, bool as_dictionary)    plist_write_close(w, out)
 #   plist_write_key(w, out, key)    plist_write_string(w, out, text)    plist_write_integer(w, out, int64)
 #   plist_write_boolean(w, out, bool)    plist_write_data(w, out, bytes)    plist_write_date(w, out, int64 seconds)
+#   plist_write_real(w, out, float64)
 #   plist_write_end(w, out, &mut uint64 length)     one complete value must have been written
 
 $import: ../xml_html/common;
 $import: ../../../_base/vetra_util/utilities/chrono::{util_civil_from_days};
 $import: ./reader;
+$import: ../../../_base/encoding/strings_format/binary_float::{float64_format_general};
 
 $const: uint64 PLIST_WRITE_DEPTH <- 64;
 
@@ -130,6 +133,17 @@ $pub $fn: plist_write_integer(w: &mut PlistWriter, out: &mut [uint8], value: int
     $if (value < 0) { _plw_put(w, out, '-'); }
     $while (n > 0) { n -= 1; _plw_put(w, out, digits[n]); }
     _plw_raw(w, out, "</integer>\n");
+    $ret w.failed;
+}
+
+$pub $fn: plist_write_real(w: &mut PlistWriter, out: &mut [uint8], value: float64) -> int64 {
+    $if (!_plw_value(w)) { $ret w.failed; }
+    $var: Arr[uint8:64] digits;
+    $var: uint64 n <- float64_format_general(value, 17, false, false, digits[0:64]);
+    $if (n == 0) { w.failed <- ERR_PLIST_SHAPE; $ret w.failed; }
+    _plw_raw(w, out, "<real>");
+    _plw_raw(w, out, digits[0:n]);
+    _plw_raw(w, out, "</real>");
     $ret w.failed;
 }
 
