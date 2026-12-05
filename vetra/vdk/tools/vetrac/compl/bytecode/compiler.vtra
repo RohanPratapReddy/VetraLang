@@ -6240,7 +6240,7 @@ $fn: combine_exact(ptr cx, int64 op) -> void {
 }
 
 $fn: parse_binary(ptr cx, int64 level) -> void {
-    $if (level == 9) { parse_unary(cx); $ret; }
+    $if (level == 9) { cd_power(cx); $ret; }
     $if (level == 0 || level == 1) {
         parse_binary(cx, level + 1);
         $loop {
@@ -6359,6 +6359,7 @@ $fn: at_cast(ptr cx) -> bool { $ret (rd(cx, L_KIND) == K_IDENT && name_is(tok_pt
 $fn: parse_unary(ptr cx) -> void {
     $if (at_word(cx, "$move")) { parse_move(cx, rd(cx, P_WANT)); $ret; }
     $var: int64 at <- rd(cx, L_START);
+    $if (tok_is_op(cx, op3(43, 43, 43)) || tok_is_op(cx, op3(45, 45, 45))) { diag_emit(cx, E_UNSUPPORTED, at, "the cumulative operators \"+++\" and \"---\""); sync_stmt(cx); p_err(cx); $ret; }
     $if (at_await(cx)) { switch_refuse(cx, SW_ASYNC, at); parse_await(cx); $ret; }
     $if (at_word(cx, "$spawn") || tok_is_op(cx, op2(126, 62))) { switch_refuse(cx, SW_ASYNC, at); lex_next(cx); spawn_expr(cx); $ret; }
     $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine")) { switch_refuse(cx, SW_ASYNC, at); spawn_expr(cx); $ret; }
@@ -8866,6 +8867,7 @@ $fn: parse_primary(ptr cx) -> void {
         $if (ffi >= 0 && rd(fn_rec(cx, ffi), 136) == 0 && rd(fn_rec(cx, ffi), 120) == 0) { fn_address(cx, ffi); $ret; }
         # a bare variant name (Some(x), None, Ok(v), Err(e)) takes the enum that the context wants
         $if (want >= T_USER && ty_is_tagged(cx, want) && ty_enum_find(cx, want, np, nl) >= 0) { construct_variant(cx, want, np, nl, at); $ret; }
+        $if ((rd(cx, C_FLAGS) & F_SEED) == 0 && cd_math_constant(cx, np, nl, at)) { $ret; }
         diag_emit(cx, E_UNKNOWN_NAME, at, 0);
         p_err(cx);
         $ret;

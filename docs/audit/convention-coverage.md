@@ -79,7 +79,10 @@ says **accepted**. "Compiles" means the form was taken without a diagnostic.
 | Section | State | Note |
 | :--- | :--- | :--- |
 | 1 assignments: `<--`, `<---`, `->`, `-->`, `--->` (new) | partly | compiles. Every value is computed before the first variable changes. Targets: variables of the function holding numbers, `bool`, `char`, plain enums or addresses; texts, structs, arrays, containers, references, channels, fields and globals refused. The assignment has no value of its own (chaining not accepted) |
-| 2 onwards | see below | |
+| 2.3 `**` (new) | partly | compiles. Integer base of at most 64 bits, exponent a constant from 0 to 63; binds tighter than `*`, looser than prefix operators, groups to the right. Negative or variable exponents and float bases refused by name |
+| 2.4 to 2.6, 2.9 `+++`, `---`, `*/`, `/*` | not accepted | refused by name |
+| 2.7 constants `pi`, `tau`, `e`, `phi`, `inf`, `nan` (new) | partly | compiles; float literals taken only where no declaration has the name; the shadowing warning and complex literals not built or not probed |
+| 3 onwards | not probed | |
 
 ## 2. Code blocks of the other files, checked as written
 

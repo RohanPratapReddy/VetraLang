@@ -445,6 +445,78 @@ $fn: cd_statement(ptr cx, int64 k) -> bool {
     $ret true;
 }
 
+# ---- "**" and the constants of mathematics ("operations.md" 2.3 and 2.7) ---------------------------------------------------------------------
+# "a ** b" binds tighter than "*" and looser than the prefix operators ("-2 ** 2" is 4) and groups to the right. compl builds it from
+# multiplications, so overflow follows the profile; the exponent has to be a constant from 0 to 63, the base an integer of at most 64 bits.
+
+$fn: cd_power(ptr cx) -> void {
+    parse_unary(cx);
+    $if (tok_is_op(cx, op2(42, 47)) || tok_is_op(cx, op2(47, 42))) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "\"*/\" (least common multiple) and \"/*\" (greatest common divisor)"); sync_stmt(cx); p_err(cx); $ret; }
+    $if (!tok_is_op(cx, op2(42, 42))) { $ret; }
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 t <- rd(cx, P_T);
+    $var: int64 k <- rd(cx, P_K);
+    $var: int64 v <- rd(cx, P_V);
+    $var: int64 big <- rd(cx, P_BIG);
+    $if (t != T_ERR && !(t == T_ILIT || ty_is_int(t))) { diag_emit(cx, E_UNSUPPORTED, at, "\"**\" with a base that is not an integer of at most 64 bits (floats: the functions of $std::math)"); t <- T_ERR; }
+    $if (t != T_ERR && k != 0) { v <- mat(cx); k <- 1; big <- 0; }
+    lex_next(cx);
+    cd_power(cx);
+    $if (rd(cx, P_T) == T_ERR || t == T_ERR) { p_err(cx); $ret; }
+    $if (rd(cx, P_K) != 0 || !(rd(cx, P_T) == T_ILIT || ty_is_int(rd(cx, P_T))) || rd(cx, P_V) < 0 || rd(cx, P_V) > 63) { diag_emit(cx, E_UNSUPPORTED, at, "\"**\" with an exponent that is not a constant from 0 to 63 (a negative one gives a float, which is not built)"); p_err(cx); $ret; }
+    $var: int64 e <- rd(cx, P_V);
+    $if (e == 0) {
+        p_set(cx, 0, t, 1);
+        $ret;
+    }
+    $var: ptr base <- arena_alloc(cx, 32);
+    $var: ptr res <- arena_alloc(cx, 32);
+    wr(base, 0, k); wr(base, 8, t); wr(base, 16, v); wr(base, 24, big);
+    $var: bool have <- false;
+    $while (e > 0) {
+        $if ((e & 1) != 0) {
+            $if (have) { cd_times(cx, res, base, res, at); } $else { mem_copy(res, base, 32); have <- true; }
+        }
+        e <- e >&s 1;
+        $if (e > 0) { cd_times(cx, base, base, base, at); }
+        $if (rd(cx, P_T) == T_ERR) { $ret; }
+    }
+    p_set(cx, rd(res, 0), rd(res, 8), rd(res, 16));
+    wr(cx, P_BIG, rd(res, 24));
+}
+
+# out <- a * b, each held as kind, type, value, big flag
+$fn: cd_times(ptr cx, ptr a, ptr b, ptr out, int64 at) -> void {
+    p_set(cx, rd(a, 0), rd(a, 8), rd(a, 16));
+    wr(cx, P_BIG, rd(a, 24));
+    ps_push(cx);
+    p_set(cx, rd(b, 0), rd(b, 8), rd(b, 16));
+    wr(cx, P_BIG, rd(b, 24));
+    ps_pop_left(cx);
+    wr(cx, V_SRCOFF, at);
+    combine_op(cx, VO_MUL);
+    $if (rd(cx, P_T) == T_ERR) { $ret; }
+    $if (rd(cx, P_K) != 0) { $var: int64 r <- mat(cx); wr(out, 0, 1); wr(out, 8, rd(cx, P_T)); wr(out, 16, r); wr(out, 24, 0); $ret; }
+    wr(out, 0, 0); wr(out, 8, rd(cx, P_T)); wr(out, 16, rd(cx, P_V)); wr(out, 24, rd(cx, P_BIG));
+}
+
+# "pi", "tau", "e", "phi", "inf", "nan" where no declaration has the name: float literals, so they take the width that is wanted
+$fn: cd_math_constant(ptr cx, ptr np, int64 nl, int64 at) -> bool {
+    $var: int64 wide <- 0;
+    $var: int64 narrow <- 0;
+    $if (name_is(np, nl, "pi")) { wide <- 0x400921FB54442D18; narrow <- 0x40490FDB; }
+    $else $if (name_is(np, nl, "tau")) { wide <- 0x401921FB54442D18; narrow <- 0x40C90FDB; }
+    $else $if (name_is(np, nl, "e")) { wide <- 0x4005BF0A8B145769; narrow <- 0x402DF854; }
+    $else $if (name_is(np, nl, "phi")) { wide <- 0x3FF9E3779B97F4A8; narrow <- 0x3FCF1BBD; }
+    $else $if (name_is(np, nl, "inf")) { wide <- 0x7FF0000000000000; narrow <- 0x7F800000; }
+    $else $if (name_is(np, nl, "nan")) { wide <- 0x7FF8000000000000; narrow <- 0x7FC00000; }
+    $else { $ret false; }
+    switch_refuse(cx, SW_FLOATS, at);
+    p_set(cx, 0, T_FLIT, wide);
+    wr(cx, P_BIG, narrow);
+    $ret true;
+}
+
 # ---- constants and enums used in expressions --------------------------------------------------------------------------------------------
 # "$const:"X"", "$const:X" and "$enum:"E"" ; ""E"::member" ; "E.has("m")", "E.$keys", "E.$values", "E.$all". False when the lexer is at none
 $fn: cd_primary(ptr cx) -> bool {
