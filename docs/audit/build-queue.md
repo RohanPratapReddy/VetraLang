@@ -8,8 +8,8 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
+| mvc | `mvc`, restarted 2026-12-05: the owner decisions below, own assembler for families the host cannot assemble, wider device coverage | `docs/platform/vdk` pages 28 to 33 | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
 
-`mvc` is stopped (2026-12-05): the ordered code is written, untested, as far as the documents obtained allow (bff53e05e). What remains is listed in [minimal-systems-compiler.md](minimal-systems-compiler.md): wider device coverage (not started without an order), items waiting on the owner or on maker documents, assemblers and linkers, and the test round.
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -617,6 +617,27 @@ Owner words: "also tell mvc executor to have this locks and deadlocks resolvers 
 - Owner: "for locks, deadlocks and scheduling use Earliest Eligible Virtual Deadline First based approach. message mvc agent and also queue this for executor and interpreter as well !!!": EEVDF is the basis and default scheduler, lock waiter order and the information for deadlock victims and starvation, in `mvc` now and in the executor and interpreter when resumed.
 - `mvc` executor: now (locks for sync and async code, selectable schedulers, deadlock prevention, detection and chosen resolution).
 - Executor and interpreter (`vdk/vre/vvm`, held): queued with their asynchronous execution; the same behaviour, designed once and reused where possible.
+
+## Owner: restart `mvc`, follow the recommendations (2026-12-05)
+
+Owner words: "restart mvc agents and for all previous questions you asked follow recommended !!!"
+
+| Question | Decided |
+| :--- | :--- |
+| `$race` | cancels the losing tasks |
+| async word meanings, channel differences, lock and scheduler defaults, shield drop limit | accepted as built |
+| atomics by masking interrupts on ARMv6-M | only when the program turns it on |
+| stack limit on several cores | a per core register set by the program's start up |
+| `m68k` calling convention | follow `clang`, and say so |
+| families the host cannot assemble | `mvc` gets its own assembler and object writer; nothing installed |
+| reading only views (VF-29) | kept as part of types |
+| taking a `Result` or `Option` apart (VF-19) | binding the payload moves it |
+| spawn then wait group | stays refused; the test is rewritten |
+| `$cl` names, jumps and labels, quoted constant names, `>>` | declared parameters; stay refused; stay text; stays a comparison, the one example is corrected |
+| `@enum`, duplicate values, alignment above 16, dictionary `.add` and `.chg`, `@list .rm(v)` | as built or refused |
+| export lists and `$pub` | enforced at the test stage |
+
+Linkers were not decided and stay open. Nothing here permits a merge.
 
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
