@@ -554,6 +554,7 @@ Owner words: "also tell mvc to include this tool as well: nano-debug which does 
 | 4 | `nano-debug`: fine grained timing, memory and interaction trace (calls, system operations, shared data), defensive findings for known vulnerability and denial of service patterns, suspicious trigger patterns (time or data dependent hidden paths) |
 | 5 | struct and function forms (create, update, remove, add) |
 | 6 | dead code detection in the testing framework (owner, 2026-12-05: "also tell mvc agent to add dead code detection as well to mvc-testing framework"); proven dead and merely not exercised reported apart; nothing deleted automatically |
+| 7 | targets beyond x86-64 (owner, 2026-12-05: "code for not only x86_64 but also to arm64 and also RISC-V, microcontrollers, ... so on"): AArch64 and RV64, then Cortex-M and RV32, then others; the checks work on each; each target labelled run, checked as bytes only, or not built |
 
 Defaults chosen by the coordinating session: development is the default profile; any switch that disables a check is refused there; only an explicit production profile may disable them, and the build says which are off. Safety limits: defensive only, no exploits written; kernel, firmware and driver code is checked in hosted mode with imitated hardware on this host, never booted or run privileged; syscall tests keep the earlier restrictions.
 
