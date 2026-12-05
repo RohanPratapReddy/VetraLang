@@ -431,6 +431,7 @@ Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast in
 - After 3c42c506b (VF-60): all family facades and the seven unlisted folders pass `--lib --check --integer-slash --library-copies`, and the 33 pass tests under `tests/vdk/stdlib` of this item pass in both profiles with the republished compiler.
 - `num_xoshiro_seed` trapped in development builds, as did the xoshiro and pcg steps; the random engines of `math/numerics/base/prng.vtra` wrap now. `random_engine_test` (exact integer and standard reference values) passes in both profiles (uncommitted).
 - New: compressing Brotli writer, `file/brotli_stream/encoder.vtra`; the installed reference decoder read 67 generated inputs back; `brotli_compress_test` passes in both profiles (uncommitted).
+- XML paths give text and attribute results (`/text()`, `//text()`, `/@name`) and join up to eight paths with `|`; `xml_path_results_test` and the former path test pass in both profiles (uncommitted).
 - Unbuilt: Brotli in pieces, large window; parts of address translation and edge ingress; the rest of the XML path language; columnar array format, XML transform, offset table builder, logging outputs and filters; `network_authentication_ticket`; missing and partial rows.
 
 ### N: naming and directory (`.dmp/.audit/build-vndi-progress.md`)
