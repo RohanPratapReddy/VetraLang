@@ -85,7 +85,12 @@ the words are instructions, not that they compute the right results. The two sho
 | image | static ELF, 64 KiB segment alignment |
 | `@cfg` | `target_arch = "aarch64"`, `target_feature = "neon"` |
 
-Refused by name on this target: foreign symbols, system calls whose structures differ (the `stat` family, signal actions, `epoll` events) or
+Added later, bytes only (a probe decoded by `llvm-objdump-21`), never run: `stat`, `fstat`, `lstat` and `newfstatat` give the program the
+x86-64 layout (the fields of the generic `asm-generic/stat.h` layout are moved after the call); `epoll_create` is `epoll_create1(0)`;
+`epoll_ctl` passes a 16-byte copy of the 12-byte event; `epoll_wait` is `epoll_pwait` without a mask into at most 64 events below the
+stack pointer, packed into the buffer of the program (a bad buffer faults instead of returning `EFAULT`).
+
+Refused by name on this target: foreign symbols, signal actions (the handler context differs) and `epoll_pwait` with a mask, system calls
 that have no translation, packed operations numbered 256 and up, sync regions that carry a target list.
 
 Not examined: libraries, engines and kernels of the tree under this target; memory ordering of the library's lock-free code, which was written

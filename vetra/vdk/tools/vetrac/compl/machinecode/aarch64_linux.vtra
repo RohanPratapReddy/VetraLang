@@ -454,7 +454,7 @@ $fn: a_gen_atomic(ptr cx, ptr r) -> void {
 }
 # ---- system calls ------------------------------------------------------------------------------------------------------------------------
 # The intermediate code names calls by their x86-64 Linux numbers. This gives the AArch64 number of the same call, -1 for a call that has none
-# here: the structures it passes differ (the stat family, signal actions, epoll events) or its arguments have no translation below.
+# here: the structures it passes differ (signal actions; the stat family and epoll events are translated below) or it has no translation.
 $fn: a_syscall_same(int64 n) -> int64 {
     $match (n) {
         0 => { $ret 63; } 1 => { $ret 64; } 3 => { $ret 57; } 8 => { $ret 62; } 9 => { $ret 222; } 10 => { $ret 226; } 11 => { $ret 215; }
@@ -487,6 +487,92 @@ $fn: a_open_flags(ptr cx, int64 reg) -> void {
 }
 # arguments move one register up and the first becomes "the working folder"
 $fn: a_at_cwd(ptr cx) -> void { a_mov(cx, 3, 2); a_mov(cx, 2, 1); a_mov(cx, 1, 0); a_const(cx, 0, -100); }
+# Written, never run. "stat", "fstat", "lstat" and "newfstatat": programs hold the x86-64 layout of 144 bytes, AArch64 writes the generic one
+# of 128 ("asm-generic/stat.h"). After a call that succeeded the fields that differ are moved in place: mode and the link count (a 64 bit word
+# at 16 on x86-64), user, group, the device number (40), the block size (a 64 bit word) and the unused tail
+$fn: a_stat_layout(ptr cx, int64 buf) -> void {
+    $var: int64 failed <- a_fwd(cx, 0xB5000000);
+    $var: int64 b <- buf <&s 5;
+    ai(cx, 0xB9400000 | (4 <&s 10) | b | 9);
+    ai(cx, 0xB9400000 | (5 <&s 10) | b | 10);
+    ai(cx, 0xB9400000 | (6 <&s 10) | b | 11);
+    ai(cx, 0xB9400000 | (7 <&s 10) | b | 12);
+    ai(cx, 0xF9400000 | (4 <&s 10) | b | 13);
+    ai(cx, 0xB9400000 | (14 <&s 10) | b | 14);
+    ai(cx, 0xF9000000 | (2 <&s 10) | b | 10);
+    ai(cx, 0xB9000000 | (6 <&s 10) | b | 9);
+    ai(cx, 0xB9000000 | (7 <&s 10) | b | 11);
+    ai(cx, 0xB9000000 | (8 <&s 10) | b | 12);
+    ai(cx, 0xB9000000 | (9 <&s 10) | b | 31);
+    ai(cx, 0xF9000000 | (5 <&s 10) | b | 13);
+    ai(cx, 0xF9000000 | (7 <&s 10) | b | 14);
+    ai(cx, 0xF9000000 | (15 <&s 10) | b | 31);
+    ai(cx, 0xF9000000 | (16 <&s 10) | b | 31);
+    ai(cx, 0xF9000000 | (17 <&s 10) | b | 31);
+    a_here(cx, failed);
+}
+# Written, never run. The calls whose structures differ and are translated; false for every other number
+$fn: a_gen_layout_syscall(ptr cx, ptr r, int64 imm) -> bool {
+    $if (imm == 4 || imm == 6 || imm == 262) {
+        $if (imm != 262) { a_at_cwd(cx); $var: int64 flags <- 0; $if (imm == 6) { flags <- 0x100; } a_const(cx, 3, flags); }
+        a_const(cx, 8, 79); ai(cx, 0xD4000001);
+        a_stat_layout(cx, 2);
+        a_st(cx, rd(r, 16)); $ret true;
+    }
+    $if (imm == 5) {
+        a_const(cx, 8, 80); ai(cx, 0xD4000001);
+        a_stat_layout(cx, 1);
+        a_st(cx, rd(r, 16)); $ret true;
+    }
+    # epoll_create has its flags form only
+    $if (imm == 213) { a_const(cx, 0, 0); a_const(cx, 8, 20); ai(cx, 0xD4000001); a_st(cx, rd(r, 16)); $ret true; }
+    # epoll_ctl: an event is 12 packed bytes on x86-64 and 16 here (data at 8); a copy below the stack pointer is passed
+    $if (imm == 233) {
+        ai(cx, 0xD10043FF);
+        $var: int64 none <- a_fwd(cx, 0xB4000000 | 3);
+        ai(cx, 0xB9400000 | (3 <&s 5) | 9);
+        ai(cx, 0xF8400000 | (4 <&s 12) | (3 <&s 5) | 10);
+        ai(cx, 0xF90003E9);
+        ai(cx, 0xF90007EA);
+        ai(cx, 0x910003E3);
+        a_here(cx, none);
+        a_const(cx, 8, 21); ai(cx, 0xD4000001);
+        ai(cx, 0x910043FF);
+        a_st(cx, rd(r, 16)); $ret true;
+    }
+    # epoll_wait: epoll_pwait without a signal mask into 64 events below the stack pointer, which are then packed into the buffer of the
+    # program. No more than 64 are taken in one call, which epoll_wait allows
+    $if (imm == 232) {
+        ai(cx, 0x7100001F | (64 <&s 10) | (2 <&s 5));
+        $var: int64 few <- a_fwd(cx, 0x54000000 | 13);
+        a_const(cx, 2, 64);
+        a_here(cx, few);
+        a_mov(cx, 11, 1);
+        ai(cx, 0xD11003FF);
+        ai(cx, 0x910003E1);
+        a_const(cx, 4, 0); a_const(cx, 5, 8);
+        a_const(cx, 8, 22); ai(cx, 0xD4000001);
+        ai(cx, 0xF100001F);
+        $var: int64 empty <- a_fwd(cx, 0x54000000 | 13);
+        a_const(cx, 9, 0);
+        ai(cx, 0x910003EA);
+        a_mov(cx, 12, 11);
+        $var: int64 top <- x_pos(cx);
+        ai(cx, 0xB9400000 | (10 <&s 5) | 13);
+        ai(cx, 0xF9400000 | (1 <&s 10) | (10 <&s 5) | 14);
+        ai(cx, 0xB9000000 | (12 <&s 5) | 13);
+        ai(cx, 0xF8000000 | (4 <&s 12) | (12 <&s 5) | 14);
+        ai(cx, 0x91000000 | (16 <&s 10) | (10 <&s 5) | 10);
+        ai(cx, 0x91000000 | (12 <&s 10) | (12 <&s 5) | 12);
+        ai(cx, 0x91000000 | (1 <&s 10) | (9 <&s 5) | 9);
+        a_cmp(cx, 9, 0);
+        ai(cx, 0x54000000 | ((((top - x_pos(cx)) / 4) & 0x7FFFF) <&s 5) | 11);
+        a_here(cx, empty);
+        ai(cx, 0x911003FF);
+        a_st(cx, rd(r, 16)); $ret true;
+    }
+    $ret false;
+}
 $fn: a_gen_syscall(ptr cx, ptr r) -> void {
     $var: int64 imm <- rd(r, 40);
     $var: int64 b <- rd(r, 32);
@@ -520,6 +606,7 @@ $fn: a_gen_syscall(ptr cx, ptr r) -> void {
         ai(cx, 0x910043FF);
         a_st(cx, rd(r, 16)); $ret;
     }
+    $if (a_gen_layout_syscall(cx, r, imm)) { $ret; }
     $var: int64 nr <- a_syscall_same(imm);
     # open, openat: the flags; the calls AArch64 has only in their "at" form
     $if (imm == 2) { a_open_flags(cx, 1); a_at_cwd(cx); nr <- 56; }
