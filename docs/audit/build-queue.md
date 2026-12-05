@@ -589,6 +589,12 @@ Owner words: "build for all popular chips in the market !!!"
 - `mvc`, after architectures and platforms: chip descriptions as data (memory, vectors, startup, fault reporting), a chip table with each state, AVR, Xtensa, RISC-V and Cortex-M families first; families without a back end listed as not built.
 - Freely published maker documents may be downloaded to `.dmp/.chips` (not committed). Nothing is flashed or run on this host.
 
+## Owner: compiler writes first, tests after (2026-12-05)
+
+Owner words: "tell compiler to stop testing now, and start writing code and then after all the tasks I have told are finished it can do tests at that time !!!"
+
+- Compiler pass: no test rounds until all ordered work is written; commits marked untested; `/root/.tmp/compl_stable` stays at the last verified build.
+
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
