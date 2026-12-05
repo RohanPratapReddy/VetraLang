@@ -1,0 +1,225 @@
+$lang: 6;
+# Nonlinear continuous systems of docs/std/math/std-signals-library.md given as functions of state and input: the
+# Jacobian linearisation by extrapolated central differences, the search for an equilibrium, fixed step integration
+# and the describing functions of the common static nonlinearities.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+$import: ../../algorithm/core/core::{AlgoError};
+$import: ../../algorithm/math_nt/linalg_numerical::{gaussian_elimination_solve};
+$import: ./statespace;
+
+$const: float64 _LZ_PI <- 3.141592653589793;
+
+# the linear model of the deviations about a point, with the derivative and the output at the point itself; the
+# derivative is zero only at an equilibrium
+$struct: LinearModel {
+    StateSpace system;
+    $list[float64] rate;
+    $list[float64] output;
+}
+
+$struct: Equilibrium {
+    $list[float64] state;
+    float64 residual;       # largest magnitude of the derivative there
+    uint64 rounds;
+}
+
+$fn: _lz_finite(x: &$list[float64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { $if (!r_is_finite(x[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# the derivatives of the function by one argument list, rows by outputs
+$fn: _lz_jacobian(f: $fn(&$list[float64], &$list[float64]) -> $list[float64], x: &$list[float64], u: &$list[float64], by_input: bool, rows: uint64) -> Result[$list[float64], StateFault] {
+    $var: uint64 cols <- x.len();
+    $if (by_input) { cols <- u.len(); }
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < rows * cols) { out.push(0.0); i <- i + 1; }
+    $var: uint64 j <- 0;
+    $while (j < cols) {
+        $var: float64 at <- 0.0;
+        $if (by_input) { at <- u[j]; } $else { at <- x[j]; }
+        $var: float64 step <- 0.0005 * r_max(1.0, r_abs(at));
+        $var: $list[float64] moves <- [step, -step, 0.5 * step, -0.5 * step];
+        $var: $list[float64] seen <- $list[float64]::new();
+        $var: uint64 k <- 0;
+        $while (k < 4) {
+            $var: $list[float64] xm <- x.clone();
+            $var: $list[float64] um <- u.clone();
+            $if (by_input) { um[j] <- at + moves[k]; } $else { xm[j] <- at + moves[k]; }
+            $var: $list[float64] value <- f(&xm, &um);
+            $if (value.len() != rows || !_lz_finite(&value)) { $ret Result[$list[float64], StateFault]::Err(StateFault::InvalidArgument); }
+            i <- 0;
+            $while (i < rows) { seen.push(value[i]); i <- i + 1; }
+            k <- k + 1;
+        }
+        i <- 0;
+        $while (i < rows) {
+            $var: float64 wide <- (seen[i] - seen[rows + i]) / (2.0 * step);
+            $var: float64 narrow <- (seen[2 * rows + i] - seen[3 * rows + i]) / step;
+            out[i * cols + j] <- (4.0 * narrow - wide) / 3.0;
+            i <- i + 1;
+        }
+        j <- j + 1;
+    }
+    $ret Result[$list[float64], StateFault]::Ok(out);
+}
+
+# rate is the derivative of the state, observe the output; both read state and input
+$fn: linearize_at(rate: $fn(&$list[float64], &$list[float64]) -> $list[float64], observe: $fn(&$list[float64], &$list[float64]) -> $list[float64], x: &$list[float64], u: &$list[float64]) -> Result[LinearModel, StateFault] {
+    $if (x.len() == 0 || u.len() == 0 || !_lz_finite(x) || !_lz_finite(u)) { $ret Result[LinearModel, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- x.len();
+    $var: uint64 m <- u.len();
+    $var: $list[float64] f <- rate(x, u);
+    $var: $list[float64] y <- observe(x, u);
+    $if (f.len() != n || y.len() == 0 || !_lz_finite(&f) || !_lz_finite(&y)) { $ret Result[LinearModel, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 p <- y.len();
+    $var: Result[$list[float64], StateFault] a <- _lz_jacobian(rate, x, u, false, n);
+    $if (a.is_err()) { $ret Result[LinearModel, StateFault]::Err(a.unwrap_err()); }
+    $var: Result[$list[float64], StateFault] b <- _lz_jacobian(rate, x, u, true, n);
+    $if (b.is_err()) { $ret Result[LinearModel, StateFault]::Err(b.unwrap_err()); }
+    $var: Result[$list[float64], StateFault] c <- _lz_jacobian(observe, x, u, false, p);
+    $if (c.is_err()) { $ret Result[LinearModel, StateFault]::Err(c.unwrap_err()); }
+    $var: Result[$list[float64], StateFault] d <- _lz_jacobian(observe, x, u, true, p);
+    $if (d.is_err()) { $ret Result[LinearModel, StateFault]::Err(d.unwrap_err()); }
+    $var: $list[float64] am <- a.unwrap();
+    $var: $list[float64] bm <- b.unwrap();
+    $var: $list[float64] cm <- c.unwrap();
+    $var: $list[float64] dm <- d.unwrap();
+    $var: Result[StateSpace, StateFault] made <- state_space_make(&am, &bm, &cm, &dm, n, m, p, 0.0);
+    $if (made.is_err()) { $ret Result[LinearModel, StateFault]::Err(made.unwrap_err()); }
+    $ret Result[LinearModel, StateFault]::Ok(LinearModel { system: made.unwrap(), rate: f, output: y });
+}
+
+$fn: _lz_largest(x: &$list[float64]) -> float64 {
+    $var: float64 best <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { best <- r_max(best, r_abs(x[i])); i <- i + 1; }
+    $ret best;
+}
+
+# a damped search from the start for a state whose derivative stays within the tolerance for the held input
+$fn: find_equilibrium(rate: $fn(&$list[float64], &$list[float64]) -> $list[float64], start: &$list[float64], u: &$list[float64], tolerance: float64, rounds: uint64) -> Result[Equilibrium, StateFault] {
+    $var: uint64 n <- start.len();
+    $if (n == 0 || n > 64 || !(tolerance > 0.0) || rounds == 0 || rounds > 10000 || !_lz_finite(start)) { $ret Result[Equilibrium, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: $list[float64] x <- start.clone();
+    $var: $list[float64] f <- rate(&x, u);
+    $if (f.len() != n || !_lz_finite(&f)) { $ret Result[Equilibrium, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: float64 damping <- 0.001;
+    $var: uint64 round <- 0;
+    $while (round < rounds) {
+        $if (_lz_largest(&f) <= tolerance) { $ret Result[Equilibrium, StateFault]::Ok(Equilibrium { state: x, residual: _lz_largest(&f), rounds: round }); }
+        $var: Result[$list[float64], StateFault] got <- _lz_jacobian(rate, &x, u, false, n);
+        $if (got.is_err()) { $ret Result[Equilibrium, StateFault]::Err(got.unwrap_err()); }
+        $var: $list[float64] j <- got.unwrap();
+        $var: $list[float64] normal <- $list[float64]::new();
+        $var: $list[float64] right <- $list[float64]::new();
+        $var: uint64 a <- 0;
+        $while (a < n) {
+            $var: uint64 b <- 0;
+            $while (b < n) {
+                $var: float64 sum <- 0.0;
+                $var: uint64 k <- 0;
+                $while (k < n) { sum <- sum + j[k * n + a] * j[k * n + b]; k <- k + 1; }
+                $if (a == b) { sum <- sum + damping; }
+                normal.push(sum);
+                b <- b + 1;
+            }
+            $var: float64 against <- 0.0;
+            $var: uint64 k <- 0;
+            $while (k < n) { against <- against - j[k * n + a] * f[k]; k <- k + 1; }
+            right.push(against);
+            a <- a + 1;
+        }
+        $var: Result[$list[float64], AlgoError] solved <- gaussian_elimination_solve(&normal, &right, n);
+        $var: bool better <- false;
+        $if (solved.is_ok()) {
+            $var: $list[float64] move <- solved.unwrap();
+            $var: $list[float64] next <- x.clone();
+            a <- 0;
+            $while (a < n) { next[a] <- next[a] + move[a]; a <- a + 1; }
+            $var: $list[float64] there <- rate(&next, u);
+            $if (there.len() == n && _lz_finite(&there) && _lz_largest(&there) < _lz_largest(&f)) {
+                x <- next;
+                f <- there;
+                better <- true;
+            }
+        }
+        $if (better) { damping <- damping * 0.1; } $else { damping <- damping * 10.0; }
+        $if (damping > 10000000000000000.0) { $ret Result[Equilibrium, StateFault]::Err(StateFault::NoSolution); }
+        round <- round + 1;
+    }
+    $if (_lz_largest(&f) <= tolerance) { $ret Result[Equilibrium, StateFault]::Ok(Equilibrium { state: x, residual: _lz_largest(&f), rounds: round }); }
+    $ret Result[Equilibrium, StateFault]::Err(StateFault::NoSolution);
+}
+
+# the classical fourth order rule with the input held over each step: one row of inputs per step; the result holds the
+# state before every step and after the last
+$fn: integrate_fixed_steps(rate: $fn(&$list[float64], &$list[float64]) -> $list[float64], start: &$list[float64], inputs: &$list[float64], width: uint64, step: float64) -> Result[$list[float64], StateFault] {
+    $var: uint64 n <- start.len();
+    $if (n == 0 || width == 0 || inputs.len() % width != 0 || !(step > 0.0) || !_lz_finite(start) || !_lz_finite(inputs)) { $ret Result[$list[float64], StateFault]::Err(StateFault::InvalidArgument); }
+    $var: $list[float64] x <- start.clone();
+    $var: $list[float64] out <- start.clone();
+    $var: uint64 rows <- inputs.len() // width;
+    $var: uint64 t <- 0;
+    $while (t < rows) {
+        $var: $list[float64] u <- $list[float64]::new();
+        $var: uint64 i <- 0;
+        $while (i < width) { u.push(inputs[t * width + i]); i <- i + 1; }
+        $var: $list[float64] slopes <- $list[float64]::new();
+        $var: $list[float64] reach <- [0.0, 0.5, 0.5, 1.0];
+        $var: uint64 k <- 0;
+        $while (k < 4) {
+            $var: $list[float64] at <- x.clone();
+            i <- 0;
+            $while (k > 0 && i < n) { at[i] <- x[i] + reach[k] * step * slopes[(k - 1) * n + i]; i <- i + 1; }
+            $var: $list[float64] f <- rate(&at, &u);
+            $if (f.len() != n || !_lz_finite(&f)) { $ret Result[$list[float64], StateFault]::Err(StateFault::NoSolution); }
+            i <- 0;
+            $while (i < n) { slopes.push(f[i]); i <- i + 1; }
+            k <- k + 1;
+        }
+        i <- 0;
+        $while (i < n) {
+            x[i] <- x[i] + step / 6.0 * (slopes[i] + 2.0 * slopes[n + i] + 2.0 * slopes[2 * n + i] + slopes[3 * n + i]);
+            out.push(x[i]);
+            i <- i + 1;
+        }
+        t <- t + 1;
+    }
+    $ret Result[$list[float64], StateFault]::Ok(out);
+}
+
+# ---------------------------------------------------------------- describing functions
+
+# the first harmonic gain for a sine of the given amplitude: a relay of output level
+$fn: describing_relay(amplitude: float64, level: float64) -> Result[Cplx, StateFault] {
+    $if (!(amplitude > 0.0) || !r_is_finite(level)) { $ret Result[Cplx, StateFault]::Err(StateFault::InvalidArgument); }
+    $ret Result[Cplx, StateFault]::Ok(cx_real(4.0 * level / (_LZ_PI * amplitude)));
+}
+
+$fn: _lz_clipped_share(amplitude: float64, limit: float64) -> float64 {
+    $if (amplitude <= limit) { $ret 1.0; }
+    $var: float64 r <- limit / amplitude;
+    $ret 2.0 / _LZ_PI * (r_asin(r) + r * r_sqrt(1.0 - r * r));
+}
+
+$fn: describing_saturation(amplitude: float64, slope: float64, limit: float64) -> Result[Cplx, StateFault] {
+    $if (!(amplitude > 0.0) || !(limit >= 0.0) || !r_is_finite(slope)) { $ret Result[Cplx, StateFault]::Err(StateFault::InvalidArgument); }
+    $ret Result[Cplx, StateFault]::Ok(cx_real(slope * _lz_clipped_share(amplitude, limit)));
+}
+
+$fn: describing_dead_zone(amplitude: float64, slope: float64, half_width: float64) -> Result[Cplx, StateFault] {
+    $if (!(amplitude > 0.0) || !(half_width >= 0.0) || !r_is_finite(slope)) { $ret Result[Cplx, StateFault]::Err(StateFault::InvalidArgument); }
+    $ret Result[Cplx, StateFault]::Ok(cx_real(slope * (1.0 - _lz_clipped_share(amplitude, half_width))));
+}
+
+# a relay that switches only once the input passes the hysteresis on the other side; the amplitude must exceed it
+$fn: describing_hysteresis_relay(amplitude: float64, level: float64, hysteresis: float64) -> Result[Cplx, StateFault] {
+    $if (!(hysteresis >= 0.0) || !(amplitude > hysteresis) || !r_is_finite(level)) { $ret Result[Cplx, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: float64 r <- hysteresis / amplitude;
+    $var: float64 gain <- 4.0 * level / (_LZ_PI * amplitude);
+    $ret Result[Cplx, StateFault]::Ok(cx(gain * r_sqrt(1.0 - r * r), -gain * r));
+}
