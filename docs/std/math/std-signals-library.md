@@ -597,6 +597,22 @@ $cls: "StateSpaceTools" {
 | Pole placement | Ackermann for SISO (fragile for $n>5$), Kautsky–Nichols–Van Dooren robust method for MIMO; conjugate pairs must be supplied in pairs |
 | `ss2tf` / `tf2ss` | Leverrier/Faddeev for $n\le10$ else via characteristic polynomial from Hessenberg; transfer functions of order above 20 are numerically unreliable in coefficient form |
 
+### 7.3 Built state
+
+`_base/math/signal/statespace.vtra` builds part of this section in `float64` over flat row major lists. It differs from the table above in method and bounds:
+
+| Operation | As built |
+| :--- | :--- |
+| Matrix exponential | degree 13 diagonal approximant with scaling and squaring |
+| Transfer conversion and poles | controllable companion form; trace recursion, at most 10 states |
+| Discretisation | held input, ramp input, blended bilinear rule; no prewarping |
+| Lyapunov equations and gramians | one linear system of $n^2$ unknowns, at most 24 states (not the Schur method) |
+| Regulator and estimator | doubling iteration (discrete), matrix sign iteration (continuous); no cross weight $S$; an answer with a relative residual above $10^{-8}$ or an unstable closed loop is refused |
+| Pole placement | single input only, at most 5 states |
+| Rank | orthogonalisation with column pivoting (not singular values) |
+
+Canonical forms other than the controllable one, balanced truncation, transmission zeros, partial fraction residues, pole zero and section conversions and the `$stmac` bindings are not built.
+
 ---
 
 # 8. NON-LINEAR STATE-SPACE, LOCALIZATION / LINEARIZATION & STATE MACHINES (`$std::signals::linearize`)
@@ -901,6 +917,8 @@ Rules: `lfilter` returns the final state `zf` so chunked processing is bit-ident
 
 `SignalGen` additionally provides `square(duty)`, `sawtooth(width)`, `gausspulse(fc, bw, bwr)`, `sweep_poly(coeffs)`, `max_len_seq(nbits, state, length)` (maximal-length LFSR taps from the primitive-polynomial table up to 32 bits; period $2^n-1$), `chirp_quadratic`, `chirp_hyperbolic`, `pulse_train`, `sinc_pulse`, `white_noise_gaussian(seed)` and `brown_noise`. All take an explicit seed (no global RNG state) and are deterministic across targets.
 
+Built (`_base/math/signal/sources.vtra`): square, sawtooth, gaussian pulse (in phase part), polynomial and hyperbolic sweeps, pulse train, sinc pulse, tone sum with quadratic starting phases, normal and walk noise drawn through a caller supplied source of fractions (not a seed argument). Pink noise and the system property report are not built.
+
 ## 10A.3 Numerically controlled oscillator, PLL, AGC (liquid-dsp / GNU Radio parity)
 
 ```vetra
@@ -925,6 +943,8 @@ $cls: "Agc" {
 ```
 
 PLL linear model: $\omega_n=\text{loop\_bw}\cdot\ldots$; the normalised loop bandwidth must satisfy `0 < bw < 0.5`, else `ERR_SIGNALS_INVALID_PARAMETER`. All three are `COMPUTE`, real-time safe, with state in the object (single owner per channel).
+
+Built (`_base/math/signal/loops.vtra`): the oscillator evaluates the sine directly (no table), the loop takes its bandwidth in radians per sample and reports lock when the smoothed error magnitude stays below 0.1 rad after 100 samples, the gain control limits its gain to $10^6$. Wavelets of 10A.1 (`wavelets.vtra`): both transforms by direct convolution, orthogonal analysis filters up to 10 vanishing moments, one level of split and join with periodic extension only.
 
 ## 10A.4 Pulse shaping / digital communications filters
 
