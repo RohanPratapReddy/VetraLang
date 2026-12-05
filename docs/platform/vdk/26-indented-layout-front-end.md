@@ -160,7 +160,7 @@ diagnostic names the line and column the user wrote. Only the forms of step L1 a
 | `while` / `for` with `else` | a flag around the loop |
 | `with value as name:` | the value lives to the end of the block, where it is released; there is no `__exit__` |
 | `try`, `except Kind:`, `except Exception:`, `except:`, `raise Kind("text")`, bare `raise` | the built in kinds of Section 10; the message is written text; `except .. as e` and `finally` are not yet translated |
-| `y: list[T] = [e for x in v if c]` | a comprehension with one loop, as the value of a new annotated list |
+| `y: list[T] = [e for x in v if c]`, `y: dict[K, V] = {k: v for ..}`, `y: set[T] = {e for ..}` | a comprehension with one loop, as the value of a new annotated list, dictionary or set (the last two written, compiled only) |
 | `and`, `or`, `not`, `True`, `False`, `==`, `!=` (exact), `<<`, `>>`, `//`, `%`, `a, b` as a result | `not` takes the following comparisons, as in Python |
 | `list[T]`, `dict[K, V]`, `set[T]`, `tuple[A, B]`, `Optional[T]`, `T \| None`, `int`, `float`, `&T`, `&mut T` | |
 | `assert c, "m"`, lines joined by brackets or `\`, `;` between simple statements, `#` and `/? ?/` comments | |

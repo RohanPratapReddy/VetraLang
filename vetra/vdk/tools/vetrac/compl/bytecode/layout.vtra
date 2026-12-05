@@ -952,19 +952,31 @@ $fn: ly_for(ptr cx, ptr ly, int64 a, int64 b, bool inner) -> void {
 # "[e for x in v]" or "[e for x in v if c]" as the value of the new list [na, ne), declared with the type written [ta, tb): a loop that
 # fills it. False when [a, b) is no comprehension
 $fn: ly_comprehension(ptr cx, ptr ly, int64 na, int64 ne, int64 ta, int64 tb, int64 a, int64 b) -> bool {
-    $if (ly_at(ly, a) != 91 || ly_match(ly, a, b) != b - 1) { $ret false; }
+    # "[e for ..]" fills a list, "{k: v for ..}" a dictionary, "{e for ..}" a set
+    $var: bool braces <- ly_at(ly, a) == 123;
+    $if ((ly_at(ly, a) != 91 && !braces) || ly_match(ly, a, b) != b - 1) { $ret false; }
     $var: int64 s <- ly_lead(ly, a + 1, b - 1);
     $var: int64 t <- ly_trim_right(ly, s, b - 1);
     $var: int64 f <- ly_find_word(ly, s, t, "for");
     $if (f >= t) { $ret false; }
+    $var: int64 colon <- f;
+    $if (braces) { colon <- ly_colon(ly, s, f); }
     $var: int64 target <- ly_trim_left(ly, f + 3, t);
     $var: int64 cond <- ly_find_word(ly, target, t, "if");
     $if (ly_find_word(ly, target, t, "for") < t) { ly_refuse(cx, ly, target, "a comprehension with two loops"); $ret true; }
-    ly_put(cx, ly, "$var: ", na); ly_type(cx, ly, ta, tb); ly_put(cx, ly, " ", na); ly_copy(cx, ly, na, ne); ly_put(cx, ly, " <- []; ", a);
+    ly_put(cx, ly, "$var: ", na); ly_type(cx, ly, ta, tb); ly_put(cx, ly, " ", na); ly_copy(cx, ly, na, ne);
+    # a dictionary or a set that is declared without a value is empty
+    $if (braces) { ly_put(cx, ly, "; ", a); } $else { ly_put(cx, ly, " <- []; ", a); }
     ly_for(cx, ly, target, ly_trim_right(ly, target, cond), true);
     ly_put(cx, ly, " { ", cond);
     $if (cond < t) { ly_put(cx, ly, "$if (", cond); ly_expr(cx, ly, ly_trim_left(ly, cond + 2, t), t); ly_put(cx, ly, ") { ", t); }
-    ly_copy(cx, ly, na, ne); ly_put(cx, ly, ".push(", s); ly_expr(cx, ly, s, ly_trim_right(ly, s, f)); ly_put(cx, ly, "); ", f);
+    ly_copy(cx, ly, na, ne);
+    $if (!braces) { ly_put(cx, ly, ".push(", s); ly_expr(cx, ly, s, ly_trim_right(ly, s, f)); }
+    $else $if (colon < f) {
+        ly_put(cx, ly, ".insert(", s); ly_expr(cx, ly, s, ly_trim_right(ly, s, colon));
+        ly_put(cx, ly, ", ", colon); ly_expr(cx, ly, ly_trim_left(ly, colon + 1, f), ly_trim_right(ly, colon + 1, f));
+    } $else { ly_put(cx, ly, ".insert(", s); ly_expr(cx, ly, s, ly_trim_right(ly, s, f)); }
+    ly_put(cx, ly, "); ", f);
     $if (cond < t) { ly_put(cx, ly, "} ", t); }
     ly_put(cx, ly, "}", b);
     $ret true;
