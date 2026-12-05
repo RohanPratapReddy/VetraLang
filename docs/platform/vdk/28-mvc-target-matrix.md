@@ -27,6 +27,7 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | MSP430, small model, 16 bit addresses (`--target=msp430`; `back/msp430/`) | written 2026-12-05, firmware and kernel profiles; Section 11 | **syntax**: a part and the toolkit core assembled with `clang`; nothing linked or run | none |
 | MIPS32 release 2, little endian: PIC32 (`--target=mipsel`; `back/mips/`) | written 2026-12-05, firmware and kernel profiles; Section 12 | **syntax**: a part, the shared narrow parts and the toolkit core assembled with `clang`; nothing linked or run | none |
 | LoongArch64, LA64 base instructions (`--target=loongarch64`; `back/loongarch64/`) | written 2026-12-05, firmware and kernel profiles; Section 13 | **syntax**: a part, the shared narrow parts and the toolkit facades assembled with `clang`; nothing linked or run | none |
+| Hexagon, scalar integer code (`--target=hexagon`; `back/hexagon/`) | written 2026-12-05, firmware and kernel profiles; Section 14 | **syntax**: a part, the shared narrow parts and toolkit facades assembled with `clang`; nothing linked or run | none |
 | the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); 32 bit LoongArch (refused: `loongarch32`); Xtensa big-endian; the large model of MSP430X (refused: `msp430x`); big endian and 64 bit MIPS (refused: `mips`, `mips64`, `mips64el`); every other processor (8, 12, 16 and 18 series PIC, 8051, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals made before 2026-12-05) | none |
 
 ## 2. Checks per target, today
@@ -276,3 +277,24 @@ Standard for the LoongArch Architecture (version 20251210), from Loongson's own 
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls |
 | library | the core facade and the toolkit facades compile; `library/kernel` has the spinlock only; no chip descriptions or start up code |
 | unconfirmed | no instruction sequence has been executed; agreement with another compiler is not tested; processor errata were not read |
+
+## 14. Hexagon (written 2026-12-05, syntax compiled only)
+
+Sources, read as reference only and not part of the repository: Qualcomm, Hexagon Application Binary Interface User Guide (80-N2040-23) and
+Hexagon V68 Programmer's Reference Manual (80-N2040-46), from `docs.qualcomm.com`.
+
+| Subject | Hexagon |
+| :--- | :--- |
+| processors | scalar integer instructions as the V68 assembler accepts them (`-mv68`); one instruction in each packet; no floating point, HVX or coprocessor instructions, no hardware loops |
+| calls | `R0` to `R5`; a 64 bit value in an even and odd pair, on the stack (aligned to 8) when none is left; result in `R0` or `R1:0`; stack on 8; `R16` to `R27` are never changed |
+| frames | `allocframe` and `deallocframe`; `R30` is the frame pointer |
+| arithmetic | no divide instruction: every integer division is a function of the core library |
+| memory | an access that is not aligned faults, so loads and stores that are not volatile move bytes; a volatile access is one instruction. No volatile or atomic access of 8 bytes |
+| atomics | one, two and four bytes by `memw_locked` loops (the narrow ones on the word around them) between `barrier`; a development build traps a two byte read and write atomic at an odd address |
+| interrupts | `@interrupt` is refused: events enter through vectors and system registers of the privileged level; a `@naked` function of `$asm` is the program's way |
+| `$asm` | `$target <- "hexagon"`; at most six inputs in `R0` to `R5`, output from `R0`; `R16` to `R27`, `R29` to `R31` and `gp` cannot be clobbered |
+| development run time | as Section 6, without masking interrupts in the report and without `mvc_fault_entry`; a trap ends in `trap0(#0)`, whose effect is the vector the system installs |
+| images | `-c` and `-S` use `clang`; a link needs `--ld` and the program's script, and has never been made |
+| refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, `@interrupt`, floating point, system calls |
+| library | the core facade and the toolkit facades compile; `library/kernel` has the spinlock only; no chip descriptions or start up code |
+| unconfirmed | no instruction sequence has been executed; agreement with another compiler is not tested; which DSP of a product runs foreign code, and processor errata, were not read |

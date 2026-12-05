@@ -1,0 +1,712 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Hexagon: instruction selection of scalar integer instructions, one instruction in each packet. Every temporary has a slot of 8 bytes
+# in the frame and holds its value extended to 64 bits, signed or unsigned as its type says: the low word first. An instruction loads its
+# operands (the first into r7:6, the second into r9:8), computes in r10 to r15 and the predicate p0, and stores both words. r28 holds an
+# indirect call target. No instruction divides integers: every division is a function of the core library.
+
+$const: int64 HX_ARGUMENT_REGISTERS <- 6;
+# what allocframe pushes: the frame pointer and the return address
+$const: int64 HX_RECORD <- 8;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: hx_two(ptr cx, ptr before, ptr middle, ptr after) -> void {
+    out_text(cx, before);
+    out_text(cx, middle);
+    out_line(cx, after);
+}
+# "reg = ##value": a constant of 32 bits behind a constant extender
+$fn: hx_constant(ptr cx, ptr reg, int64 v) -> void {
+    out_text(cx, "    ");
+    out_text(cx, reg);
+    out_with(cx, " = ##", (v <&s 32) >&s 32, "");
+}
+# "(base+#off)" of a load or store of a size in bytes; an offset outside the 11 scaled bits takes a constant extender
+$fn: hx_address(ptr cx, ptr base, int64 off, int64 size) -> void {
+    out_text(cx, "(");
+    out_text(cx, base);
+    $if (off >= -1024 * size && off <= 1023 * size && off % size == 0) { out_text(cx, "+#"); } $else { out_text(cx, "+##"); }
+    out_number(cx, off);
+    out_text(cx, ")");
+}
+$fn: hx_load_at(ptr cx, ptr op, ptr reg, ptr base, int64 off, int64 size) -> void {
+    out_text(cx, "    ");
+    out_text(cx, reg);
+    out_text(cx, " = ");
+    out_text(cx, op);
+    hx_address(cx, base, off, size);
+    out_byte(cx, 10);
+}
+$fn: hx_store_at(ptr cx, ptr op, ptr reg, ptr base, int64 off, int64 size) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    hx_address(cx, base, off, size);
+    hx_two(cx, " = ", reg, "");
+}
+$fn: hx_store_name(int64 n) -> ptr { $if (n == 4) { $ret "memw"; } $if (n == 2) { $ret "memh"; } $ret "memb"; }
+$fn: hx_load_name(int64 n) -> ptr { $if (n == 4) { $ret "memw"; } $if (n == 2) { $ret "memuh"; } $ret "memub"; }
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+$fn: hx_offset(ptr rf, int64 t) -> int64 { $ret rd(rf, RF_LOCALS) + 8 * (t + 1); }
+$fn: hx_low(ptr cx, ptr rf, int64 t, ptr reg) -> void { hx_load_at(cx, "memw", reg, "r30", 0 - hx_offset(rf, t), 4); }
+$fn: hx_high(ptr cx, ptr rf, int64 t, ptr reg) -> void { hx_load_at(cx, "memw", reg, "r30", 4 - hx_offset(rf, t), 4); }
+$fn: hx_get(ptr cx, ptr rf, int64 t, ptr low, ptr high) -> void {
+    hx_low(cx, rf, t, low);
+    hx_high(cx, rf, t, high);
+}
+$fn: hx_put(ptr cx, ptr rf, ptr low, ptr high, int64 d) -> void {
+    hx_store_at(cx, "memw", low, "r30", 0 - hx_offset(rf, d), 4);
+    hx_store_at(cx, "memw", high, "r30", 4 - hx_offset(rf, d), 4);
+}
+# cuts the low word to a width below 32 bits and extends it again
+$fn: hx_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    out_text(cx, "    ");
+    out_text(cx, target);
+    $if (n >= 4) { hx_two(cx, " = ", source, ""); $ret; }
+    $if (n == 1) { $if (s) { out_text(cx, " = sxtb("); } $else { out_text(cx, " = zxtb("); } }
+    $else { $if (s) { out_text(cx, " = sxth("); } $else { out_text(cx, " = zxth("); } }
+    hx_two(cx, "", source, ")");
+}
+# r6 holds a result of up to 32 bits: extended to 64 bits in r7:6 as the width says and stored
+$fn: hx_store_result(ptr cx, ptr rf, ptr reg, int64 w, int64 d) -> void {
+    hx_extend(cx, w, "r6", reg);
+    $if (signed_width(w)) { out_line(cx, "    r7 = asr(r6,#31)"); } $else { out_line(cx, "    r7 = #0"); }
+    hx_put(cx, rf, "r6", "r7", d);
+}
+
+# ---- branches and traps -----------------------------------------------------------------------------------------------------------------
+$fn: hx_label(ptr cx, int64 n) -> void { out_with(cx, ".Lh", n, ":"); }
+# jumps to the label when p0 is true (or false)
+$fn: hx_when(ptr cx, bool when_true, int64 n) -> void {
+    $if (when_true) { out_with(cx, "    if (p0) jump .Lh", n, ""); } $else { out_with(cx, "    if (!p0) jump .Lh", n, ""); }
+}
+# the trap of a kind: in a development build a jump to the stub of the line, otherwise a trap instruction
+$fn: hx_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    jump .Lbs", bare_site(cx, kind), ""); }
+    $else { out_line(cx, "    trap0(#0)"); }
+}
+# traps unless p0 is true (or false)
+$fn: hx_check(ptr cx, bool ok_when_true, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    hx_when(cx, ok_when_true, label);
+    hx_trap(cx, kind);
+    hx_label(cx, label);
+}
+# the check of "p0 = test" written before
+$fn: hx_require(ptr cx, ptr test, bool ok_when_true, int64 kind) -> void {
+    hx_two(cx, "    p0 = ", test, "");
+    hx_check(cx, ok_when_true, kind);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+$fn: hx_arithmetic32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4;
+    $if (!check) {
+        $if (op == B_ADD) { out_line(cx, "    r6 = add(r6,r8)"); }
+        $else $if (op == B_SUB) { out_line(cx, "    r6 = sub(r6,r8)"); }
+        $else { out_line(cx, "    r6 = mpyi(r6,r8)"); }
+        $ret;
+    }
+    $if (op == B_ADD) {
+        out_line(cx, "    r10 = add(r6,r8)");
+        $if (s) {
+            # overflow: the sum differs in sign from both operands
+            out_line(cx, "    r11 = xor(r6,r10)");
+            out_line(cx, "    r12 = xor(r8,r10)");
+            out_line(cx, "    r11 = and(r11,r12)");
+            hx_require(cx, "cmp.gt(r11,#-1)", true, TRAP_OVERFLOW);
+        } $else { hx_require(cx, "cmp.gtu(r6,r10)", false, TRAP_OVERFLOW); }
+        out_line(cx, "    r6 = r10");
+    } $else $if (op == B_SUB) {
+        out_line(cx, "    r10 = sub(r6,r8)");
+        $if (s) {
+            out_line(cx, "    r11 = xor(r6,r8)");
+            out_line(cx, "    r12 = xor(r6,r10)");
+            out_line(cx, "    r11 = and(r11,r12)");
+            hx_require(cx, "cmp.gt(r11,#-1)", true, TRAP_OVERFLOW);
+        } $else { hx_require(cx, "cmp.gtu(r8,r6)", false, TRAP_OVERFLOW); }
+        out_line(cx, "    r6 = r10");
+    } $else $if (s) {
+        out_line(cx, "    r11:10 = mpy(r6,r8)");
+        out_line(cx, "    r6 = r10");
+        out_line(cx, "    r12 = asr(r10,#31)");
+        hx_require(cx, "cmp.eq(r11,r12)", true, TRAP_OVERFLOW);
+    } $else {
+        out_line(cx, "    r11:10 = mpyu(r6,r8)");
+        out_line(cx, "    r6 = r10");
+        hx_require(cx, "cmp.eq(r11,#0)", true, TRAP_OVERFLOW);
+    }
+}
+# the count of a shift is a 64 bit value: when its high word is not zero, the low word is made all ones, which is no smaller than any width.
+# A shift by register reads the count as a signed number, so it is brought below the width before the shift.
+$fn: hx_shift_count(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic_right <- op == B_SHR && signed_width(w);
+    $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) == 0) { out_with(cx, "    r8 = and(r8,#", bits - 1, ")"); $ret; }
+    out_line(cx, "    p0 = cmp.eq(r9,#0)");
+    out_line(cx, "    if (!p0) r8 = #-1");
+    out_with(cx, "    p0 = cmp.gtu(r8,#", bits - 1, ")");
+    $if ((w & W_CHECK_SHIFT) != 0) { hx_check(cx, false, TRAP_SHIFT); }
+    $else $if (arithmetic_right) {
+        # every sign bit once the count reaches the width
+        out_with(cx, "    if (p0) r8 = #", bits - 1, "");
+    } $else {
+        # nothing is left once the count reaches the width
+        out_line(cx, "    if (p0) r6 = #0");
+        out_line(cx, "    if (p0) r7 = #0");
+        out_line(cx, "    if (p0) r8 = #0");
+    }
+}
+$fn: hx_shift(ptr cx, int64 op, int64 w, ptr value) -> void {
+    hx_shift_count(cx, op, w);
+    $var: ptr name <- "lsr";
+    $if (op == B_SHL) { name <- "asl"; }
+    $else $if (signed_width(w)) { name <- "asr"; }
+    out_text(cx, "    ");
+    out_text(cx, value);
+    out_text(cx, " = ");
+    out_text(cx, name);
+    out_text(cx, "(");
+    out_text(cx, value);
+    out_line(cx, ",r8)");
+}
+# r7:6 <- r7:6 op r9:8 for addition and subtraction of 64 bit values
+$fn: hx_add64(ptr cx, int64 op, int64 w) -> void {
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $if (op == B_ADD) { out_line(cx, "    r11:10 = add(r7:6,r9:8)"); } $else { out_line(cx, "    r11:10 = sub(r7:6,r9:8)"); }
+    $if (check && signed_width(w)) {
+        $if (op == B_ADD) {
+            out_line(cx, "    r12 = xor(r7,r11)");
+            out_line(cx, "    r13 = xor(r9,r11)");
+        } $else {
+            out_line(cx, "    r12 = xor(r7,r9)");
+            out_line(cx, "    r13 = xor(r7,r11)");
+        }
+        out_line(cx, "    r12 = and(r12,r13)");
+        hx_require(cx, "cmp.gt(r12,#-1)", true, TRAP_OVERFLOW);
+    } $else $if (check && op == B_ADD) {
+        # a carry out: the sum is below the first operand
+        hx_require(cx, "cmp.gtu(r7:6,r11:10)", false, TRAP_OVERFLOW);
+    } $else $if (check) { hx_require(cx, "cmp.gtu(r9:8,r7:6)", false, TRAP_OVERFLOW); }
+    out_line(cx, "    r7:6 = r11:10");
+}
+# the helper function receives the two temporaries in r1:0 and r3:2 and answers in r1:0
+$fn: hx_helper(ptr cx, ptr rf, ptr name, int64 a, int64 b) -> void {
+    hx_get(cx, rf, a, "r0", "r1");
+    hx_get(cx, rf, b, "r2", "r3");
+    hx_two(cx, "    call ", name, "");
+}
+# the smallest 64 bit value divided by -1, in r7:6 and r9:8
+$fn: hx_check_smallest_by_minus_one(ptr cx) -> void {
+    $var: int64 label <- local_label(cx);
+    out_line(cx, "    r10 = and(r8,r9)");
+    out_line(cx, "    p0 = cmp.eq(r10,#-1)");
+    hx_when(cx, false, label);
+    out_line(cx, "    p0 = cmp.eq(r7,##-2147483648)");
+    hx_when(cx, false, label);
+    hx_require(cx, "cmp.eq(r6,#0)", false, TRAP_OVERFLOW);
+    hx_label(cx, label);
+}
+# a division, or a checked 64 bit product, through the core library
+$fn: hx_helped(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w, ptr helper) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $var: bool overflow <- (w & W_CHECK_OVERFLOW) != 0;
+    hx_get(cx, rf, a, "r6", "r7");
+    hx_get(cx, rf, b, "r8", "r9");
+    $if (is_division(op)) {
+        $if ((w & W_CHECK_DIVIDE) != 0) {
+            out_line(cx, "    r10 = or(r8,r9)");
+            hx_require(cx, "cmp.eq(r10,#0)", false, TRAP_DIVIDE);
+        }
+        $if (s && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && overflow && n == 8) { hx_check_smallest_by_minus_one(cx); }
+    }
+    hx_helper(cx, rf, helper, a, b);
+    $if (n == 8) { hx_put(cx, rf, "r0", "r1", d); $ret; }
+    $if (overflow) {
+        # the exact result of the operands extended to 64 bits has to be its own extension from the width
+        $if (n == 4) {
+            $if (s) { out_line(cx, "    r10 = asr(r0,#31)"); hx_require(cx, "cmp.eq(r1,r10)", true, TRAP_OVERFLOW); }
+            $else { hx_require(cx, "cmp.eq(r1,#0)", true, TRAP_OVERFLOW); }
+        } $else {
+            hx_extend(cx, w, "r10", "r0");
+            hx_require(cx, "cmp.eq(r0,r10)", true, TRAP_OVERFLOW);
+        }
+    }
+    hx_store_result(cx, rf, "r0", w, d);
+}
+$fn: hx_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        hx_helper(cx, rf, test, a, b);
+        hx_require(cx, "cmp.eq(r0,#0)", true, TRAP_OVERFLOW);
+    }
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $if (helper as int64 != 0) { hx_helped(cx, rf, d, a, b, op, w, helper); $ret; }
+    hx_get(cx, rf, a, "r6", "r7");
+    hx_get(cx, rf, b, "r8", "r9");
+    $if (n > 4) {
+        $if (op == B_ADD || op == B_SUB) { hx_add64(cx, op, w); }
+        $else $if (op == B_MUL) {
+            out_line(cx, "    r11:10 = mpyu(r6,r8)");
+            out_line(cx, "    r12 = mpyi(r6,r9)");
+            out_line(cx, "    r13 = mpyi(r7,r8)");
+            out_line(cx, "    r11 = add(r11,r12)");
+            out_line(cx, "    r11 = add(r11,r13)");
+            out_line(cx, "    r7:6 = r11:10");
+        } $else $if (op == B_AND) { out_line(cx, "    r7:6 = and(r7:6,r9:8)"); }
+        $else $if (op == B_OR) { out_line(cx, "    r7:6 = or(r7:6,r9:8)"); }
+        $else $if (op == B_XOR) { out_line(cx, "    r7:6 = xor(r7:6,r9:8)"); }
+        $else { hx_shift(cx, op, w, "r7:6"); }
+        hx_put(cx, rf, "r6", "r7", d);
+        $ret;
+    }
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB || op == B_MUL) {
+        hx_arithmetic32(cx, op, w);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    r6 = and(r6,r8)"); }
+    $else $if (op == B_OR) { out_line(cx, "    r6 = or(r6,r8)"); }
+    $else $if (op == B_XOR) { out_line(cx, "    r6 = xor(r6,r8)"); }
+    $else { hx_shift(cx, op, w, "r6"); }
+    $if (n < 4 && arithmetic && (w & W_CHECK_OVERFLOW) != 0) {
+        hx_extend(cx, w, "r10", "r6");
+        hx_require(cx, "cmp.eq(r6,r10)", true, TRAP_OVERFLOW);
+    }
+    hx_store_result(cx, rf, "r6", w, d);
+}
+# comparisons of the extended 64 bit values; the processor compares for equal and greater
+$fn: hx_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    hx_get(cx, rf, a, "r6", "r7");
+    hx_get(cx, rf, b, "r8", "r9");
+    $if (c == C_EQ || c == C_NE) { out_line(cx, "    p0 = cmp.eq(r7:6,r9:8)"); }
+    $else {
+        $if (signed_width(w)) { out_text(cx, "    p0 = cmp.gt("); } $else { out_text(cx, "    p0 = cmp.gtu("); }
+        # "greater" and "less or equal" ask whether the first is greater; "less" and "greater or equal" whether the second is
+        $if (c == C_GT || c == C_LE) { out_line(cx, "r7:6,r9:8)"); } $else { out_line(cx, "r9:8,r7:6)"); }
+    }
+    $if (c == C_NE || c == C_LE || c == C_GE) { out_line(cx, "    r6 = mux(p0,#0,#1)"); }
+    $else { out_line(cx, "    r6 = mux(p0,#1,#0)"); }
+    out_line(cx, "    r7 = #0");
+    hx_put(cx, rf, "r6", "r7", d);
+}
+$fn: hx_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    hx_get(cx, rf, a, "r6", "r7");
+    $if (n > 4) {
+        $if (check) {
+            $var: int64 label <- local_label(cx);
+            out_line(cx, "    p0 = cmp.eq(r7,##-2147483648)");
+            hx_when(cx, false, label);
+            hx_require(cx, "cmp.eq(r6,#0)", false, TRAP_OVERFLOW);
+            hx_label(cx, label);
+        }
+        out_line(cx, "    r7:6 = neg(r7:6)");
+        hx_put(cx, rf, "r6", "r7", d);
+        $ret;
+    }
+    $if (check && n == 4) { hx_require(cx, "cmp.eq(r6,##-2147483648)", false, TRAP_OVERFLOW); }
+    out_line(cx, "    r6 = sub(#0,r6)");
+    $if (check && n < 4) {
+        hx_extend(cx, w, "r10", "r6");
+        hx_require(cx, "cmp.eq(r6,r10)", true, TRAP_OVERFLOW);
+    }
+    hx_store_result(cx, rf, "r6", w, d);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# A misaligned access raises an exception on this processor, and a member of a packed structure may lie anywhere: an access that is not
+# volatile moves bytes. A volatile access is one instruction and faults at an address that is not aligned.
+$fn: hx_load_bytes(ptr cx, ptr reg, int64 off, int64 n) -> void {
+    $var: int64 k <- n - 1;
+    hx_load_at(cx, "memub", reg, "r14", off + k, 1);
+    $while (k > 0) {
+        k <- k - 1;
+        out_text(cx, "    ");
+        out_text(cx, reg);
+        out_text(cx, " = asl(");
+        out_text(cx, reg);
+        out_line(cx, ",#8)");
+        hx_load_at(cx, "memub", "r15", "r14", off + k, 1);
+        out_text(cx, "    ");
+        out_text(cx, reg);
+        out_text(cx, " = or(");
+        out_text(cx, reg);
+        out_line(cx, ",r15)");
+    }
+}
+$fn: hx_store_bytes(ptr cx, ptr reg, int64 off, int64 n) -> void {
+    out_text(cx, "    r15 = ");
+    out_line(cx, reg);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        hx_store_at(cx, "memb", "r15", "r14", off + k, 1);
+        k <- k + 1;
+        $if (k < n) { out_line(cx, "    r15 = lsr(r15,#8)"); }
+    }
+}
+# r14 <- address (temporary a); the value of the width at it goes to temporary d
+$fn: hx_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool volatile <- (w & W_VOLATILE) != 0;
+    hx_low(cx, rf, a, "r14");
+    $if (n > 4) {
+        $if (volatile) {
+            hx_load_at(cx, "memw", "r6", "r14", 0, 4);
+            hx_load_at(cx, "memw", "r7", "r14", 4, 4);
+        } $else {
+            hx_load_bytes(cx, "r6", 0, 4);
+            hx_load_bytes(cx, "r7", 4, 4);
+        }
+        hx_put(cx, rf, "r6", "r7", d);
+        $ret;
+    }
+    $if (volatile) { hx_load_at(cx, hx_load_name(n), "r6", "r14", 0, n); } $else { hx_load_bytes(cx, "r6", 0, n); }
+    hx_store_result(cx, rf, "r6", w, d);
+}
+$fn: hx_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool volatile <- (w & W_VOLATILE) != 0;
+    hx_low(cx, rf, a, "r14");
+    hx_get(cx, rf, b, "r6", "r7");
+    $if (n > 4) {
+        $if (volatile) {
+            hx_store_at(cx, "memw", "r6", "r14", 0, 4);
+            hx_store_at(cx, "memw", "r7", "r14", 4, 4);
+        } $else {
+            hx_store_bytes(cx, "r6", 0, 4);
+            hx_store_bytes(cx, "r7", 4, 4);
+        }
+        $ret;
+    }
+    $if (volatile) { hx_store_at(cx, hx_store_name(n), "r6", "r14", 0, n); } $else { hx_store_bytes(cx, "r6", 0, n); }
+}
+# copies or clears count bytes, one at a time so that no alignment is assumed
+$fn: hx_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    hx_low(cx, rf, a, "r6");
+    $if (copy) { hx_low(cx, rf, b, "r7"); }
+    hx_constant(cx, "r8", count);
+    out_line(cx, "    r9 = #0");
+    $var: int64 label <- local_label(cx);
+    hx_label(cx, label);
+    $if (copy) {
+        out_line(cx, "    r9 = memub(r7+#0)");
+        out_line(cx, "    r7 = add(r7,#1)");
+    }
+    out_line(cx, "    memb(r6+#0) = r9");
+    out_line(cx, "    r6 = add(r6,#1)");
+    out_line(cx, "    r8 = add(r8,#-1)");
+    out_line(cx, "    p0 = cmp.eq(r8,#0)");
+    hx_when(cx, false, label);
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+$fn: hx_stack(ptr cx, int64 bytes, bool allocate) -> void {
+    $if (bytes == 0) { $ret; }
+    $var: int64 by <- bytes;
+    $if (allocate) { by <- 0 - bytes; }
+    out_with(cx, "    r29 = add(r29,##", by, ")");
+}
+$fn: hx_register(ptr cx, int64 k) -> ptr {
+    $var: ptr b <- buf_new(cx, 8);
+    buf_byte(cx, b, 114);
+    buf_dec(cx, b, k);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: hx_argument(ptr cx, ptr rf, int64 t, int64 place, bool high) -> void {
+    $var: ptr reg <- "r6";
+    $if (place // LOC_UNIT == LOC_GENERAL) { reg <- hx_register(cx, place % LOC_UNIT); }
+    $if (high) { hx_high(cx, rf, t, reg); } $else { hx_low(cx, rf, t, reg); }
+    $if (place // LOC_UNIT == LOC_STACK) { hx_store_at(cx, "memw", "r6", "r29", place % LOC_UNIT, 4); }
+}
+# collected arguments are pairs (temporary, width word); the stack words are stored first, then the registers are loaded
+$fn: hx_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr places <- narrow_places(cx, widths, HX_ARGUMENT_REGISTERS, true, out);
+    $var: int64 stack <- round_up(rd(out, 0), 8);
+    hx_stack(cx, stack, true);
+    $var: int64 kind <- LOC_STACK;
+    $loop {
+        i <- 0;
+        $while (i < list_len(places)) {
+            $var: int64 place <- list_get(places, i);
+            $if (place >= 0 && place // LOC_UNIT == kind) { hx_argument(cx, rf, list_get(args, i // 2 * 2), place, i % 2 != 0); }
+            i <- i + 1;
+        }
+        $if (kind == LOC_GENERAL) { $break; }
+        kind <- LOC_GENERAL;
+    }
+    $if (name as int64 != 0) { hx_two(cx, "    call \"", name, "\""); }
+    $else {
+        hx_low(cx, rf, target, "r28");
+        out_line(cx, "    callr r28");
+    }
+    hx_stack(cx, stack, false);
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (size_of_width(w) > 4) { hx_put(cx, rf, "r0", "r1", d); }
+    $else { hx_store_result(cx, rf, "r0", w, d); }
+}
+# one word of a parameter from its place: a register, or the caller's stack above the frame record
+$fn: hx_incoming(ptr cx, int64 place) -> ptr {
+    $if (place // LOC_UNIT == LOC_GENERAL) { $ret hx_register(cx, place % LOC_UNIT); }
+    hx_load_at(cx, "memw", "r6", "r30", HX_RECORD + place % LOC_UNIT, 4);
+    $ret "r6";
+}
+# stores parameter number k into its local variable; only r6 is changed, so no parameter register is lost
+$fn: hx_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: ptr source <- hx_incoming(cx, list_get(rdp(rf, RF_PARAMS), 2 * k));
+    $if (n <= 4) { hx_store_at(cx, hx_store_name(n), source, "r30", 0 - offset, n); $ret; }
+    hx_store_at(cx, "memw", source, "r30", 0 - offset, 4);
+    source <- hx_incoming(cx, list_get(rdp(rf, RF_PARAMS), 2 * k + 1));
+    hx_store_at(cx, "memw", source, "r30", 4 - offset, 4);
+}
+
+# ---- inline assembly --------------------------------------------------------------------------------------------------------------------
+$fn: hx_assembly_text(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# inputs arrive in r0 to r5, the output is taken from r0
+$fn: hx_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { hx_low(cx, rf, list_get(inputs, i), hx_register(cx, i)); i <- i + 1; }
+    hx_assembly_text(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
+        hx_low(cx, rf, rd(record, AS_OUT), "r6");
+        hx_store_at(cx, hx_store_name(n), "r0", "r6", 0, n);
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# every ordering but the relaxed one takes "barrier"; the exchanges are loops of the load locked and store conditional word instructions
+# between two barriers
+$fn: hx_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 order, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    hx_low(cx, rf, a, "r6");
+    $if (order == MO_SEQCST) { out_line(cx, "    barrier"); }
+    hx_load_at(cx, hx_load_name(n), "r6", "r6", 0, n);
+    $if (order != MO_RELAXED) { out_line(cx, "    barrier"); }
+    hx_store_result(cx, rf, "r6", w, d);
+}
+$fn: hx_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 order, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    hx_low(cx, rf, a, "r6");
+    hx_low(cx, rf, b, "r8");
+    $if (order != MO_RELAXED) { out_line(cx, "    barrier"); }
+    hx_store_at(cx, hx_store_name(n), "r8", "r6", 0, n);
+    $if (order == MO_SEQCST) { out_line(cx, "    barrier"); }
+}
+# the word around a one or two byte value: r13 its address, r10 the place of the value in bits (little endian), r11 the mask there. A two
+# byte value on an odd address would work on other bytes: a development build traps it.
+$fn: hx_narrow_place(ptr cx, int64 n) -> void {
+    $if (n == 2 && bare_on(cx)) {
+        out_line(cx, "    r10 = and(r6,#1)");
+        hx_require(cx, "cmp.eq(r10,#0)", true, TRAP_UNDEFINED);
+    }
+    out_line(cx, "    r13 = and(r6,#-4)");
+    out_line(cx, "    r10 = and(r6,#3)");
+    out_line(cx, "    r10 = asl(r10,#3)");
+    $if (n == 1) { out_line(cx, "    r11 = ##255"); } $else { out_line(cx, "    r11 = ##65535"); }
+    out_line(cx, "    r11 = asl(r11,r10)");
+}
+$fn: hx_narrow_operand(ptr cx, ptr reg) -> void {
+    out_text(cx, "    ");
+    out_text(cx, reg);
+    out_text(cx, " = asl(");
+    out_text(cx, reg);
+    out_line(cx, ",r10)");
+    out_text(cx, "    ");
+    out_text(cx, reg);
+    out_text(cx, " = and(");
+    out_text(cx, reg);
+    out_line(cx, ",r11)");
+}
+$fn: hx_narrow_answer(ptr cx, ptr rf, int64 d, int64 w) -> void {
+    out_line(cx, "    r15 = and(r15,r11)");
+    out_line(cx, "    r15 = lsr(r15,r10)");
+    hx_store_result(cx, rf, "r15", w, d);
+}
+# compare and exchange with the strongest order: stores c when the value equals b, answers the value that was there
+$fn: hx_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    hx_low(cx, rf, a, "r6");
+    hx_low(cx, rf, b, "r8");
+    hx_low(cx, rf, c, "r12");
+    $var: int64 again <- local_label(cx);
+    $var: int64 done <- local_label(cx);
+    $if (n == 4) {
+        out_line(cx, "    barrier");
+        hx_label(cx, again);
+        out_line(cx, "    r15 = memw_locked(r6)");
+        out_line(cx, "    p0 = cmp.eq(r15,r8)");
+        hx_when(cx, false, done);
+        out_line(cx, "    memw_locked(r6,p0) = r12");
+        hx_when(cx, false, again);
+        hx_label(cx, done);
+        out_line(cx, "    barrier");
+        hx_store_result(cx, rf, "r15", w, d);
+        $ret;
+    }
+    hx_narrow_place(cx, n);
+    hx_narrow_operand(cx, "r8");
+    hx_narrow_operand(cx, "r12");
+    out_line(cx, "    barrier");
+    hx_label(cx, again);
+    out_line(cx, "    r15 = memw_locked(r13)");
+    out_line(cx, "    r9 = and(r15,r11)");
+    out_line(cx, "    p0 = cmp.eq(r9,r8)");
+    hx_when(cx, false, done);
+    out_line(cx, "    r9 = and(r15,~r11)");
+    out_line(cx, "    r9 = or(r9,r12)");
+    out_line(cx, "    memw_locked(r13,p0) = r9");
+    hx_when(cx, false, again);
+    hx_label(cx, done);
+    out_line(cx, "    barrier");
+    hx_narrow_answer(cx, rf, d, w);
+}
+$fn: hx_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    hx_low(cx, rf, a, "r6");
+    hx_low(cx, rf, b, "r8");
+    $var: int64 again <- local_label(cx);
+    $if (n == 4) {
+        out_line(cx, "    barrier");
+        hx_label(cx, again);
+        out_line(cx, "    r15 = memw_locked(r6)");
+        out_line(cx, "    r9 = add(r15,r8)");
+        out_line(cx, "    memw_locked(r6,p0) = r9");
+        hx_when(cx, false, again);
+        out_line(cx, "    barrier");
+        hx_store_result(cx, rf, "r15", w, d);
+        $ret;
+    }
+    hx_narrow_place(cx, n);
+    hx_narrow_operand(cx, "r8");
+    out_line(cx, "    barrier");
+    hx_label(cx, again);
+    out_line(cx, "    r15 = memw_locked(r13)");
+    out_line(cx, "    r9 = add(r15,r8)");
+    out_line(cx, "    r9 = and(r9,r11)");
+    out_line(cx, "    r12 = and(r15,~r11)");
+    out_line(cx, "    r9 = or(r9,r12)");
+    out_line(cx, "    memw_locked(r13,p0) = r9");
+    hx_when(cx, false, again);
+    out_line(cx, "    barrier");
+    hx_narrow_answer(cx, rf, d, w);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: hx_branch(ptr cx, ptr rf, ptr test, int64 label) -> void {
+    # a conditional jump reaches less than a plain one: it goes around
+    $var: int64 around <- 0;
+    $if (test as int64 != 0) {
+        around <- local_label(cx);
+        out_text(cx, "    ");
+        out_text(cx, test);
+        out_with(cx, " jump .Lh", around, "");
+    }
+    out_text(cx, "    jump ");
+    rv_local_label(cx, rf, "b", label);
+    out_byte(cx, 10);
+    $if (test as int64 != 0) { hx_label(cx, around); }
+}
+$fn: hx_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        hx_constant(cx, "r6", a);
+        hx_constant(cx, "r7", a >&s 32);
+        hx_put(cx, rf, "r6", "r7", d);
+    } $else $if (op == IR_LOCAL) {
+        out_with(cx, "    r6 = add(r30,##", 0 - a, ")");
+        out_line(cx, "    r7 = #0");
+        hx_put(cx, rf, "r6", "r7", d);
+    } $else $if (op == IR_SYMBOL) {
+        hx_two(cx, "    r6 = ##\"", a as ptr, "\"");
+        out_line(cx, "    r7 = #0");
+        hx_put(cx, rf, "r6", "r7", d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    r6 = ##.Lstr", a, "");
+        out_line(cx, "    r7 = #0");
+        hx_put(cx, rf, "r6", "r7", d);
+    } $else $if (op == IR_LOAD) { hx_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { hx_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { hx_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { hx_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { hx_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { hx_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        hx_get(cx, rf, a, "r6", "r7");
+        out_line(cx, "    r6 = or(r6,r7)");
+        out_line(cx, "    p0 = cmp.eq(r6,#0)");
+        out_line(cx, "    r6 = mux(p0,#1,#0)");
+        out_line(cx, "    r7 = #0");
+        hx_put(cx, rf, "r6", "r7", d);
+    } $else $if (op == IR_INVERT) {
+        hx_get(cx, rf, a, "r6", "r7");
+        out_line(cx, "    r6 = sub(#-1,r6)");
+        out_line(cx, "    r7 = sub(#-1,r7)");
+        $if (size_of_width(w) > 4) { hx_put(cx, rf, "r6", "r7", d); }
+        $else { hx_store_result(cx, rf, "r6", w, d); }
+    } $else $if (op == IR_NEGATE) { hx_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        hx_get(cx, rf, a, "r6", "r7");
+        $if (size_of_width(w) > 4) { hx_put(cx, rf, "r6", "r7", d); }
+        $else { hx_store_result(cx, rf, "r6", w, d); }
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { hx_branch(cx, rf, 0 as ptr, c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        hx_get(cx, rf, a, "r6", "r7");
+        out_line(cx, "    r6 = or(r6,r7)");
+        out_line(cx, "    p0 = cmp.eq(r6,#0)");
+        $if (op == IR_JUMP_ZERO) { hx_branch(cx, rf, "if (!p0)", c); }
+        $else { hx_branch(cx, rf, "if (p0)", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { hx_call(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { hx_get(cx, rf, a, "r0", "r1"); }
+        out_text(cx, "    jump ");
+        rv_local_label(cx, rf, "r", 0);
+        out_byte(cx, 10);
+    } $else $if (op == IR_PARAMETER) { hx_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { hx_atomic_load(cx, rf, d, a, c, w); }
+    $else $if (op == IR_ATOMIC_STORE) { hx_atomic_store(cx, rf, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { hx_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { hx_fetch_add(cx, rf, d, a, b, w); }
+    $else $if (op == IR_FENCE) { $if (c != MO_RELAXED) { out_line(cx, "    barrier"); } }
+    $else $if (op == IR_BOUNDS) {
+        hx_get(cx, rf, a, "r6", "r7");
+        hx_constant(cx, "r8", c);
+        hx_constant(cx, "r9", c >&s 32);
+        hx_require(cx, "cmp.gtu(r9:8,r7:6)", true, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        hx_get(cx, rf, a, "r6", "r7");
+        hx_get(cx, rf, b, "r8", "r9");
+        hx_require(cx, "cmp.gtu(r9:8,r7:6)", true, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { hx_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { hx_trap(cx, c); }
+    $else { die("mvc: an instruction the Hexagon back end does not have"); }
+}

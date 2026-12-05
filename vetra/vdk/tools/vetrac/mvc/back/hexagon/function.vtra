@@ -1,0 +1,126 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Hexagon: functions, the assembly text, and the run time of a development build: the stack limit tested at every function entry, a
+# stub for every trap and the routines that report to the program. Exception and interrupt entries belong to the event vectors and
+# system registers of a processor, which mvc does not write: @interrupt is refused.
+
+# stops before the stack pointer would pass the limit of the linker script: need counts what allocframe pushes, the frame and the largest
+# block of stack arguments of a call in the function. It changes r6, r7 and p0 only.
+$fn: hx_stack_test(ptr cx, int64 need) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    hx_constant(cx, "r6", need);
+    hx_require(cx, "cmp.gtu(r6,r29)", false, BARE_STACK);
+    out_line(cx, "    r6 = sub(r29,r6)");
+    out_line(cx, "    r7 = ##__mvc_stack_limit");
+    hx_require(cx, "cmp.gtu(r7,r6)", false, BARE_STACK);
+}
+# after the epilogue: the stubs of the function
+$fn: hx_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        hx_constant(cx, "r0", rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    r1 = #0"); }
+        $else { out_with(cx, "    r1 = ##.Lbf", rd(s, BS_FILE), ""); }
+        hx_constant(cx, "r2", rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jump mvc_bare_stack"); }
+        $else { out_line(cx, "    jump mvc_bare_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: hx_body(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: ptr rf <- alloc(cx, RF_BYTES);
+    wrp(rf, RF_FN, f);
+    wr(rf, RF_INDEX, index);
+    wr(rf, RF_LOCALS, round_up(rd(f, IF_LOCALS), 8));
+    wr(rf, RF_FRAME, round_up(rd(rf, RF_LOCALS) + 8 * rd(f, IF_TEMPS), 8));
+    $var: ptr out <- alloc(cx, 8);
+    wrp(rf, RF_PARAMS, narrow_places(cx, parameter_widths(cx, f), HX_ARGUMENT_REGISTERS, true, out));
+    wrp(rf, RF_ARGUMENTS, list_new(cx));
+    bare_location(cx, rdp(f, IF_AT));
+    hx_stack_test(cx, HX_RECORD + rd(rf, RF_FRAME) + round_up(narrow_outgoing(cx, f, HX_ARGUMENT_REGISTERS, true), 8));
+    out_line(cx, "    allocframe(#0)");
+    hx_stack(cx, rd(rf, RF_FRAME), true);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+        hx_instruction(cx, rf, buf_data(code) + off);
+        off <- off + IR_BYTES;
+    }
+    rv_local_label(cx, rf, "r", 0);
+    out_line(cx, ":");
+    # restores the stack pointer from the frame pointer, then the frame pointer and the return address
+    out_line(cx, "    deallocframe");
+    out_line(cx, "    jumpr r31");
+    hx_stubs(cx);
+}
+$fn: hx_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl \"";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak \""; }
+    out_named(cx, binding, name, "\"");
+    out_line(cx, "    .p2align 4");
+    out_named(cx, "    .type \"", name, "\",@function");
+    out_named(cx, "\"", name, "\":");
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: ptr code <- rdp(f, IF_CODE);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { hx_assembly_text(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else { hx_body(cx, f, index); }
+    out_text(cx, "    .size \"");
+    out_text(cx, name);
+    out_named(cx, "\", .-\"", name, "\"");
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, and the same after the stack pointer is
+# set to the top of the stack (the stack limit was passed). Interrupts are not masked and there is no fault entry: both need system
+# registers of the processor's privileged level
+$fn: hx_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    out_line(cx, "    r6 = ##mvc_bare_reporting");
+    out_line(cx, "    r7 = memub(r6+#0)");
+    out_line(cx, "    p0 = cmp.eq(r7,#0)");
+    out_line(cx, "    if (!p0) jump .Lmvc_reported");
+    out_line(cx, "    r7 = #1");
+    out_line(cx, "    memb(r6+#0) = r7");
+    out_line(cx, "    r29 = and(r29,#-8)");
+    out_line(cx, "    call mvc_trap_report");
+    out_line(cx, ".Lmvc_reported:");
+    out_line(cx, "    trap0(#0)");
+    out_line(cx, "    jump .Lmvc_reported");
+    bare_routine_end(cx, "mvc_bare_report");
+    bare_routine(cx, "mvc_bare_stack");
+    out_line(cx, "    r29 = ##__mvc_stack_top");
+    out_line(cx, "    jump mvc_bare_report");
+    bare_routine_end(cx, "mvc_bare_stack");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    jumpr r31");
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: hx_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { hx_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    hx_runtime(cx);
+    out_data(cx, ".word");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",@progbits");
+}

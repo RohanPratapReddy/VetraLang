@@ -4,10 +4,10 @@ $lang: 6;
 $import: ports;
 $const: uint64 TIMER_BASE_HERTZ <- 1193182;
 $struct: Timer { uint64 ticks; uint64 hertz; }
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips"))) $fn: timer_init(*Timer t, uint64 hertz) -> void { write_volatile(&t.ticks, 0); t.hertz <- hertz; }
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon"))) $fn: timer_init(*Timer t, uint64 hertz) -> void { write_volatile(&t.ticks, 0); t.hertz <- hertz; }
 # called from the interrupt handler
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips"))) $fn: timer_tick(*Timer t) -> void { write_volatile(&t.ticks, read_volatile(&t.ticks) +% 1); }
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips"))) $fn: timer_now(*Timer t) -> uint64 { $ret read_volatile(&t.ticks); }
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon"))) $fn: timer_tick(*Timer t) -> void { write_volatile(&t.ticks, read_volatile(&t.ticks) +% 1); }
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon"))) $fn: timer_now(*Timer t) -> uint64 { $ret read_volatile(&t.ticks); }
 $fn: timer_ticks_of(*Timer t, uint64 milliseconds) -> uint64 { $ret (milliseconds * t.hertz + 999) // 1000; }
 $fn: timer_passed(*Timer t, uint64 since, uint64 ticks) -> bool { $ret timer_now(t) -% since >= ticks; }
 # the divisor of the interval timer for a rate, kept inside what its 16 bit counter holds
@@ -30,7 +30,7 @@ $fn: timer_start(uint64 hertz) -> void {
 # interrupt handler is the one writer and runs to its end before a reader on the same processor goes on, so a reader that sees the same high
 # word before and after the low one has a count that was there. A reader on another processor, or in an interrupt that can interrupt the
 # tick, needs its own agreement.
-@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips"))
+@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon"))
 $fn: timer_init(*Timer t, uint64 hertz) -> void {
     $var: *uint32 words <- (&t.ticks) as ptr as *uint32;
     write_volatile(words, 0);
@@ -38,7 +38,7 @@ $fn: timer_init(*Timer t, uint64 hertz) -> void {
     t.hertz <- hertz;
 }
 # called from the interrupt handler
-@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips"))
+@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon"))
 $fn: timer_tick(*Timer t) -> void {
     $var: *uint32 words <- (&t.ticks) as ptr as *uint32;
     $var: *uint32 upper <- (words as ptr + 4) as *uint32;
@@ -46,7 +46,7 @@ $fn: timer_tick(*Timer t) -> void {
     write_volatile(words, low);
     $if (low == 0) { write_volatile(upper, read_volatile(upper) +% 1); }
 }
-@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips"))
+@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon"))
 $fn: timer_now(*Timer t) -> uint64 {
     $var: *uint32 words <- (&t.ticks) as ptr as *uint32;
     $var: *uint32 upper <- (words as ptr + 4) as *uint32;

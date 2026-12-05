@@ -45,6 +45,7 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_MSP430) { msp_emit(cx); }
     $else $if (target == TARGET_MIPS) { mips_emit(cx); }
     $else $if (target == TARGET_LOONGARCH64) { la_emit(cx); }
+    $else $if (target == TARGET_HEXAGON) { hx_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
     debug_finish(cx);
     $ret rdp(cx, X_OUT);
@@ -143,6 +144,12 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, "-msoft-float");
         add_word(cx, l, "-mabi=lp64s");
         add_word(cx, l, "-mno-relax");
+    }
+    $else $if (target == TARGET_HEXAGON) {
+        add_word(cx, l, "--target=hexagon-unknown-elf");
+        add_word(cx, l, "-mv68");
+        # no data addressed through gp
+        add_word(cx, l, "-G0");
     }
     $else $if (target == TARGET_AVR) {
         add_word(cx, l, "--target=avr");

@@ -77,6 +77,13 @@ $fn: panic_stand() -> void {
         idle 0
     } } }
 }
+# interrupts are not masked: that needs system registers of the privileged level
+@cfg(target_arch = "hexagon")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "hexagon") {
+        nop
+    } } }
+}
 # Thumb code, written for the Cortex-M: interrupts of configurable priority are masked first
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: panic_stand() -> void {
