@@ -9,7 +9,8 @@ $lang: 6;
 # the largest frame, so that every place in it is a positive 16 bit displacement
 $const: int64 AVR_LARGEST_FRAME <- 32000;
 
-# CALL and JMP, or RCALL and RJMP alone on a core without them: the linker refuses a target that is out of their reach
+# CALL and JMP, or RCALL and RJMP alone on a core without them. Those reach 4 KiB either way, which is every place of a program memory of
+# 8 KiB with the distance wrapping around its end; a chip with a larger memory and these calls is refused (chip/description)
 $fn: avr_call_word(ptr cx) -> ptr { $if (rd(cx, X_AVR_SHORT) != 0) { $ret "    rcall "; } $ret "    call "; }
 $fn: avr_jump_word(ptr cx) -> ptr { $if (rd(cx, X_AVR_SHORT) != 0) { $ret "    rjmp "; } $ret "    jmp "; }
 $fn: avr_call_to(ptr cx, ptr name) -> void { out_named(cx, avr_call_word(cx), name, ""); }

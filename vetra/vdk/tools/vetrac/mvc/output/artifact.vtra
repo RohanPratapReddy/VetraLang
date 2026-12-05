@@ -251,6 +251,12 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $var: bool linked <- run_tool(cx, l, "linking");
     $if (esp) {
         $if (linked) {
+            # what a refused conversion removes before it ends the build
+            $var: ptr left <- list_new(cx);
+            list_push(cx, left, output as int64);
+            list_push(cx, left, object as int64);
+            list_push(cx, left, whole as int64);
+            wrp(cx, X_LEFTOVERS, left);
             linked <- esp_image(cx, output, whole);
             $if (!linked) { remove_partial(cx, whole); }
         }
@@ -294,6 +300,10 @@ $fn: produce(ptr cx, ptr cf, ptr text) -> bool {
         $ret true;
     }
     check_position(cx, cf);
+    # the chip number of an ESP image is looked up before any file is made: a description without it ends the build here
+    $if (rd(cf, CF_FORMAT) == FORMAT_ESP && kind == OUTPUT_PROGRAM) {
+        $if (chip_number(cx, "image.esp") > 65535) { chip_bad_value(cx, "image.esp", "the chip number of the image header, 16 bits"); }
+    }
     $var: ptr source <- join_text(cx, output, ".mvc.s");
     $if (!write_file(source, buf_data(text), buf_len(text))) { die("cannot write next to the output file"); }
     $var: ptr object <- output;

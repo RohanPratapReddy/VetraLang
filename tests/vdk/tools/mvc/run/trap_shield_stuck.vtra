@@ -1,0 +1,26 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 101
+# stderr: index out of bounds
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# A scope drops a task that waits inside $shield for what only the code behind that scope would bring about: after the limit of resumes the
+# program stops instead of hanging.
+$import: user;
+$import: core/task;
+
+$var: uint32 allowed;
+
+$async $fn: waits() -> void {
+    $shield {
+        $while (allowed == 0) { $yield; }
+    }
+}
+$fn: main() -> int64 {
+    mvc_task_shield_limit(1000);
+    {
+        $var: $handle[void] h <- waits();
+        mvc_task_poll(h);
+    }
+    allowed <- 1;
+    $ret 0;
+}

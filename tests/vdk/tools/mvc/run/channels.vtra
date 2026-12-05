@@ -72,8 +72,32 @@ $fn: try_forms() -> void {
     }
     check(arm == 1 && one.len() == 1, "the sending arm was not taken", "select");
 }
+$var: $chan[uint32, cap: 0] meet;
+$var: uint32 either_did;
+# sends and receives on one channel without room: it never takes its own value
+$async $fn: either() -> void {
+    $var: uint32 sent <- 7;
+    $select {
+        case meet <- sent: { either_did <- 1000; }
+        case v <- meet: { either_did <- v; }
+    }
+}
+$async $fn: partner() -> uint32 { $ret $await meet; }
+$fn: own_value() -> void {
+    $var: $handle[void] alone <- either();
+    check(!mvc_task_poll(alone), "handed a value to itself", "rendezvous");
+    check(!mvc_task_poll(alone), "handed a value to itself later", "rendezvous");
+    check(meet.try_send(9), "the waiting receiver is not seen", "rendezvous");
+    check(mvc_task_poll(alone) && either_did == 9, "the value was not received", "rendezvous");
+    $var: $handle[uint32] other <- partner();
+    check(!mvc_task_poll(other), "received from nobody", "rendezvous");
+    $var: $handle[void] sender <- either();
+    $join sender, other;
+    check(either_did == 1000 && $await other == 7, "the partner got nothing", "rendezvous");
+}
 $fn: main() -> int64 {
     try_forms();
+    own_value();
     $var: $handle[void] writer <- produce(&numbers, 20);
     $var: $handle[uint32] reader <- consume(&numbers, 20);
     $join writer, reader;

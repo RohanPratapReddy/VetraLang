@@ -286,12 +286,14 @@ $fn: select_prepare(ptr cx, ptr arm) -> ptr {
     $ret a;
 }
 # if arm number k is ready it is counted, and chosen with a chance of one in the count: each ready arm is as likely as another
-$fn: select_try(ptr cx, ptr at, ptr a, int64 k, int64 seen, int64 chosen) -> void {
+$fn: select_try(ptr cx, ptr at, ptr a, int64 k, int64 seen, int64 chosen, ptr receivers) -> void {
+    $var: int64 own <- 0 - 1;
+    $if (rd(a, SA_SEND) >= 0 && channel_meets(rdp(a, SA_TYPE)) && list_len(receivers) != 0) { own <- select_own(cx, at, receivers, rd(a, SA_CHANNEL)); }
     $var: int64 channel <- channel_word(cx, at, rd(a, SA_CHANNEL));
     $var: int64 ready <- 0;
     $if (rd(a, SA_SEND) < 0) { ready <- channel_ask(cx, at, "mvc_chan_can_take", channel_arguments(cx, channel, 0, 0, 1)); }
     $else {
-        ready <- channel_room(cx, at, rdp(a, SA_TYPE), channel);
+        ready <- channel_room(cx, at, rdp(a, SA_TYPE), channel, own);
     }
     $var: int64 skip <- ir_label(cx);
     ir_emit(cx, at, IR_JUMP_ZERO, 0, ready, 0, skip, 0);
@@ -300,12 +302,36 @@ $fn: select_try(ptr cx, ptr at, ptr a, int64 k, int64 seen, int64 chosen) -> voi
     ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, chosen), ir_constant(cx, at, k), 0, word_bytes(cx));
     ir_mark(cx, at, skip);
 }
-# whether a send into the channel would not have to wait: there is room (at a rendezvous a receiver waits), or the channel is closed
-$fn: channel_room(ptr cx, ptr at, ptr t, int64 channel) -> int64 {
+# how many of the receivers a $select has announced wait at the channel whose address is kept at the offset, in a new temporary. Channels
+# are compared by address: two names of one channel count as one
+$fn: select_own(ptr cx, ptr at, ptr receivers, int64 channel) -> int64 {
+    $var: int64 word <- word_bytes(cx);
+    $var: int64 count <- frame_space(cx, at, word, word);
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, count), ir_constant(cx, at, 0), 0, word);
+    $var: int64 i <- 0;
+    $while (i < list_len(receivers)) {
+        $var: ptr r <- list_get(receivers, i) as ptr;
+        $var: int64 skip <- ir_label(cx);
+        $var: int64 same <- ir_value(cx, at, IR_COMPARE, channel_word(cx, at, rd(r, DF_TASK)), channel_word(cx, at, channel), C_EQ, word);
+        ir_emit(cx, at, IR_JUMP_ZERO, 0, same, 0, skip, 0);
+        ir_emit(cx, at, IR_JUMP_ZERO, 0, channel_kept(cx, at, rd(r, DF_SLOT), 1), 0, skip, 0);
+        $var: int64 more <- ir_value(cx, at, IR_BINARY, channel_word(cx, at, count), ir_constant(cx, at, 1), B_ADD, word);
+        ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, count), more, 0, word);
+        ir_mark(cx, at, skip);
+        i <- i + 1;
+    }
+    $ret channel_word(cx, at, count);
+}
+# whether a send into the channel would not have to wait: there is room (at a rendezvous a receiver waits), or the channel is closed. own is
+# the temporary of the receivers the asking $select has announced there, or -1 for none
+$fn: channel_room(ptr cx, ptr at, ptr t, int64 channel, int64 own) -> int64 {
     $var: ptr name <- "mvc_chan_can_put";
-    $if (channel_meets(t)) { name <- "mvc_chan_meet_can_put"; }
-    $var: int64 room <- ir_constant(cx, at, rd(t, TY_COUNT));
-    $ret channel_ask(cx, at, name, channel_arguments(cx, channel, room, 0, 2));
+    $var: int64 second <- 0;
+    $if (channel_meets(t)) {
+        name <- "mvc_chan_meet_can_put";
+        $if (own >= 0) { second <- own; } $else { second <- ir_constant(cx, at, 0); }
+    } $else { second <- ir_constant(cx, at, rd(t, TY_COUNT)); }
+    $ret channel_ask(cx, at, name, channel_arguments(cx, channel, second, 0, 2));
 }
 # "$backpressure channel;": suspends until a send would not have to wait
 $fn: channel_backpressure(ptr cx, ptr n) -> void {
@@ -320,7 +346,7 @@ $fn: channel_backpressure(ptr cx, ptr n) -> void {
     $var: int64 done <- ir_label(cx);
     ir_mark(cx, at, top);
     wr(cx, X_TEMP, 0);
-    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, channel_room(cx, at, t, channel_word(cx, at, channel)), 0, done, 0);
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, channel_room(cx, at, t, channel_word(cx, at, channel), 0 - 1), 0, done, 0);
     async_suspend(cx, at, 0 - 1);
     ir_jump(cx, at, top);
     ir_mark(cx, at, done);
@@ -443,7 +469,7 @@ $fn: lower_select(ptr cx, ptr n) -> bool {
     k <- 0;
     $while (k < count) {
         wr(cx, X_TEMP, 0);
-        select_try(cx, at, list_get(cases, k) as ptr, k, seen, chosen);
+        select_try(cx, at, list_get(cases, k) as ptr, k, seen, chosen, receivers);
         k <- k + 1;
     }
     wr(cx, X_TEMP, 0);

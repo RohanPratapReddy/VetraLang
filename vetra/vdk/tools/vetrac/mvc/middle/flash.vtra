@@ -1,0 +1,159 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, AVR: a variable placed in the program memory (a section whose name begins ".progmem") has an address that every plain instruction
+# takes for a place in the data memory, which holds something else. In every build profile:
+#   * a load, store, copy or atomic access whose address is formed from the variable's name in the same function is refused
+#     (progmem_access);
+#   * an access through a local variable that received such an address is warned about (progmem_pointer);
+#   * an address that leaves the sight of this test (an argument of a function other than those of core/flash and core/flashfar, a result,
+#     memory that is not a local variable, static data) is warned about (progmem_address).
+# The test reads the intermediate code. It does not follow a pointer through other functions, through memory or through arithmetic done
+# in $asm: past a warning nothing is checked.
+
+# whether the declaration places a variable in the program memory
+$fn: progmem_declaration(ptr d) -> bool {
+    $if (rd(d, N_KIND) != ND_VAR && rd(d, N_KIND) != ND_CONST) { $ret false; }
+    $var: ptr attrs <- rdp(d, N_ATTR);
+    $if (attrs as int64 == 0 || (rd(attrs, AT_BITS) & ATTR_SECTION) == 0) { $ret false; }
+    $var: ptr name <- rdp(attrs, AT_SECTION);
+    $var: ptr stem <- ".progmem";
+    $var: int64 i <- 0;
+    $while (byte_at(stem, i) != 0) {
+        $if (byte_at(name, i) != byte_at(stem, i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# the link names of those variables
+$fn: progmem_names(ptr cx) -> ptr {
+    $var: ptr found <- list_new(cx);
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (progmem_declaration(d)) { list_push(cx, found, link_name(cx, sym_text(cx, rd(d, N_A))) as int64); }
+        i <- i + 1;
+    }
+    $ret found;
+}
+$fn: progmem_named(ptr names, ptr name) -> bool {
+    $var: int64 i <- 0;
+    $while (i < list_len(names)) {
+        $if (str_eq(list_get(names, i) as ptr, name)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# whether argument number k of the function is an address it reads from the program memory
+$fn: progmem_reader(ptr name, int64 k) -> bool {
+    $if (name as int64 == 0) { $ret false; }
+    $if (str_eq(name, "mvc_flash_u8") || str_eq(name, "mvc_flash_u16") || str_eq(name, "mvc_flash_far_u8")) { $ret k == 0; }
+    $ret str_eq(name, "mvc_flash_copy") && k == 1;
+}
+$fn: progmem_warn(ptr cx, ptr at, ptr name, ptr detail) -> void {
+    diag_report(cx, at, "warning", name, detail);
+}
+$fn: progmem_use(ptr cx, ptr at, int64 level) -> void {
+    $if (level == 2) { fail(cx, at, "progmem_access", "this variable lies in the program memory: a plain read or write reaches the data memory at the same number. Read it with mvc_flash_u8, mvc_flash_u16 or mvc_flash_copy of $import: core/flash; the program memory is not written"); }
+    $if (level == 1) { progmem_warn(cx, at, "progmem_pointer", "this access goes through a variable that received an address in the program memory: a plain access reaches the data memory instead (read with core/flash)"); }
+}
+$fn: progmem_leaves(ptr cx, ptr at, int64 level) -> void {
+    $if (level != 0) { progmem_warn(cx, at, "progmem_address", "an address in the program memory is handed on here: nothing past this place is checked, and a plain access through it reaches the data memory (read with core/flash)"); }
+}
+$fn: progmem_level(ptr level, int64 temps, int64 t) -> int64 {
+    $if (t < 0 || t >= temps) { $ret 0; }
+    $ret byte_at(level, t);
+}
+$fn: progmem_function(ptr cx, ptr f, ptr names) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 temps <- rd(f, IF_TEMPS);
+    # for each temporary: 2 formed from the name of a variable in the program memory, 1 loaded from a local that received such an address
+    $var: ptr level <- alloc(cx, temps + 8);
+    # for each temporary: the offset of the local variable whose address it is, and one; else 0
+    $var: ptr local <- alloc(cx, 8 * (temps + 1));
+    # the offsets of the locals that received such an address
+    $var: ptr kept <- list_new(cx);
+    # the arguments collected for the next call: temporaries
+    $var: ptr arguments <- list_new(cx);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $var: int64 op <- rd(i, IR_OP);
+        $var: int64 d <- rd(i, IR_D);
+        $var: int64 a <- rd(i, IR_A);
+        $var: int64 b <- rd(i, IR_B);
+        $var: ptr at <- rdp(i, IR_AT);
+        $var: int64 made <- 0;
+        $var: int64 place <- 0;
+        $if (op == IR_SYMBOL) { $if (a != 0 && progmem_named(names, a as ptr)) { made <- 2; } }
+        $else $if (op == IR_LOCAL) { place <- a + 1; }
+        $else $if (op == IR_BINARY) {
+            made <- progmem_level(level, temps, a);
+            $if (progmem_level(level, temps, b) > made) { made <- progmem_level(level, temps, b); }
+        }
+        $else $if (op == IR_EXTEND) { made <- progmem_level(level, temps, a); }
+        $else $if (op == IR_LOAD || op == IR_ATOMIC_LOAD) {
+            progmem_use(cx, at, progmem_level(level, temps, a));
+            $if (a >= 0 && a < temps && rd(local, 8 * a) != 0) {
+                $var: int64 k <- 0;
+                $while (k < list_len(kept)) {
+                    $if (list_get(kept, k) == rd(local, 8 * a)) { made <- 1; }
+                    k <- k + 1;
+                }
+            }
+        }
+        $else $if (op == IR_STORE || op == IR_ATOMIC_STORE) {
+            progmem_use(cx, at, progmem_level(level, temps, a));
+            $if (progmem_level(level, temps, b) != 0) {
+                $if (a >= 0 && a < temps && rd(local, 8 * a) != 0) { list_push(cx, kept, rd(local, 8 * a)); }
+                $else { progmem_leaves(cx, at, progmem_level(level, temps, b)); }
+            }
+        }
+        $else $if (op == IR_COPY) {
+            progmem_use(cx, at, progmem_level(level, temps, a));
+            progmem_use(cx, at, progmem_level(level, temps, b));
+        }
+        $else $if (op == IR_ZERO || op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD) { progmem_use(cx, at, progmem_level(level, temps, a)); }
+        $else $if (op == IR_ARGUMENT) { list_push(cx, arguments, a); }
+        $else $if (op == IR_CALL) {
+            $var: int64 k <- 0;
+            $while (k < list_len(arguments)) {
+                $if (!progmem_reader(a as ptr, k)) { progmem_leaves(cx, at, progmem_level(level, temps, list_get(arguments, k))); }
+                k <- k + 1;
+            }
+            list_cut(arguments, 0);
+        }
+        $else $if (op == IR_RETURN) { progmem_leaves(cx, at, progmem_level(level, temps, a)); }
+        # a result takes the place of what the temporary held
+        $if (d >= 0 && d < temps && (op == IR_CONST || op == IR_LOCAL || op == IR_SYMBOL || op == IR_STRING || op == IR_LOAD || op == IR_BINARY || op == IR_COMPARE || op == IR_NOT || op == IR_INVERT || op == IR_NEGATE || op == IR_EXTEND || op == IR_CALL || op == IR_ATOMIC_LOAD || op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD)) {
+            byte_put(level, d, made);
+            wr(local, 8 * d, place);
+        }
+        off <- off + IR_BYTES;
+    }
+}
+# addresses of such variables written into static data
+$fn: progmem_data(ptr cx, ptr names) -> void {
+    $var: ptr list <- rdp(cx, X_DATA);
+    $var: int64 i <- 0;
+    $while (i < list_len(list)) {
+        $var: ptr d <- list_get(list, i) as ptr;
+        $var: ptr addresses <- rdp(d, DT_ADDRESSES);
+        $var: int64 k <- 0;
+        $while (k < list_len(addresses)) {
+            $var: ptr a <- list_get(addresses, k) as ptr;
+            $if (rd(a, DA_KIND) == 1 && progmem_named(names, rdp(a, DA_VALUE))) { progmem_leaves(cx, rdp(d, DT_AT), 2); }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+}
+$fn: progmem_checks(ptr cx) -> void {
+    $if (rd(cx, X_TARGET) != TARGET_AVR) { $ret; }
+    $var: ptr names <- progmem_names(cx);
+    $if (list_len(names) == 0) { $ret; }
+    progmem_data(cx, names);
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { progmem_function(cx, list_get(fs, i) as ptr, names); i <- i + 1; }
+}

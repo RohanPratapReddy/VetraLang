@@ -37,14 +37,34 @@ $fn: mvc_task_cancel(ptr task) -> void {
     $var: *MvcTask t <- task as *MvcTask;
     $if (t.state != 0) { t.flags <- t.flags | 1; }
 }
+# how often the end of a scope resumes a task that stays inside $shield: 0 stands for 16,777,216 times, 4,294,967,295 for no limit
+$var: uint32 mvc_shield_most;
+$fn: mvc_task_shield_limit(uint32 resumes) -> void { mvc_shield_most <- resumes; }
+# a task did not leave $shield while the scope that drops it resumed it: most likely it waits there for something that only code behind that
+# scope brings about, and the program would hang. The write outside the array stops every build here, with the call chain
+$fn: mvc_task_shield_stuck() -> void {
+    $var: Arr[uint8:1] stop;
+    $var: usize place <- 1;
+    stop[place] <- 0;
+}
 # the end of the scope that owns a task: an unfinished one is cancelled and resumed, so that its deferred blocks run. A task inside $shield
-# is resumed until it has left the block: if it waits there for something that only code behind this scope brings about, this does not end
+# is resumed until it has left the block, but not for ever: past the limit of mvc_task_shield_limit the program stops in
+# mvc_task_shield_stuck. A wait under $shield that is expected to take longer needs a higher limit
 $fn: mvc_task_drop(ptr task) -> void {
     $var: *MvcTask t <- task as *MvcTask;
     $if (t.state != 0) {
         t.flags <- t.flags | 1;
         mvc_task_poll(task);
-        $while (t.state != 0 && (t.flags & 8) != 0) { mvc_task_poll(task); }
+        $var: uint32 most <- mvc_shield_most;
+        $if (most == 0) { most <- 16777216; }
+        $var: uint32 resumed <- 0;
+        $while (t.state != 0 && (t.flags & 8) != 0) {
+            $if (most != 4294967295) {
+                $if (resumed == most) { mvc_task_shield_stuck(); }
+                resumed <- resumed + 1;
+            }
+            mvc_task_poll(task);
+        }
     }
 }
 # the resume function of a future: only its promise finishes it

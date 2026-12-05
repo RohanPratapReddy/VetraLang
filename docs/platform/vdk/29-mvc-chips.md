@@ -111,8 +111,8 @@ of i.MX RT.
 `--format=esp` (written 2026-12-05, syntax compiled only, no image has been made) turns the linked ELF of `esp32`, `esp32s2`, `esp32s3`, `esp32c3` or
 `esp32c6` into the image of the ROM boot loader as the maker's `esp_app_format.h` describes it: 24 byte header (chip number from the key `image.esp`,
 flash settings fixed at DIO, half clock, 4 MB; no digest), one segment for each group of neighbouring sections, checksum. It needs a linker like any
-image. Not written: the older header of the ESP8266, the appended digest, other flash settings. Whether a ROM accepts these RAM only images is
-unconfirmed.
+image. A conversion that is refused removes the linked ELF, the object and the linker script made for the build. Not written: the older header of
+the ESP8266, the appended digest, other flash settings. Whether a ROM accepts these RAM only images is unconfirmed.
 
 ## 5. Firmware development checks added for chips (written, untested)
 
@@ -141,6 +141,12 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | the regression tests after the Cortex-M, RISC-V, Xtensa and firmware check changes | not repeated (last: 458 passed, 0 failed, after the AVR chips) |
 
 ## 7. Known limits found while linking
+
+- AVR without `CALL` and `JMP` (`atmega8`, `attiny85` and the others with `avr.calls: short`): `RCALL` and `RJMP` carry 12 bits of a distance in
+  words, which reaches every place of 8 KiB when the distance wraps around the end (instruction set manual, `RJMP`). LLD writes the low 12 bits
+  without a range test (read in `lld/ELF/Arch/AVR.cpp`, release 21), which is that wrap; GNU `ld` refuses unless given its wrap option. A
+  description with these calls and more than 8 KiB of `code.size` is refused (`chip_value`), where the cut distance would be wrong. No image
+  with such a call has been run.
 
 - LLD does not accept `--require-defined`, so `--entry` fails with it (chip builds do not use that option).
 - `--format=binary` with LLD fails for the AVR chip script (a section does not fit its region); the host `objcopy` does not read AVR.
@@ -205,7 +211,8 @@ the interfaces of other systems (Zephyr, ThreadX, NuttX and others), and a stack
 | Item | Behaviour |
 | :--- | :--- |
 | `@section(".progmem.data")` on a global array | stays in the program memory; the chip script places it behind the load image of `.data` and refuses one that ends past 64 KiB |
-| `library/core/flash` | `mvc_flash_u8`, `mvc_flash_u16`, `mvc_flash_copy` (`LPM`). A plain read or write of such a variable reaches the data memory instead; `mvc` does not detect it |
+| `library/core/flash` | `mvc_flash_u8`, `mvc_flash_u16`, `mvc_flash_copy` (`LPM`). A plain read or write of such a variable would reach the data memory instead |
+| plain accesses (every build) | refused where the address is formed from the variable's name in the same function (`progmem_access`); warned through a local variable that received the address (`progmem_pointer`) and where the address leaves the test's sight: an argument of another function, a result, other memory, static data (`progmem_address`). Past a warning nothing is checked |
 | `library/core/flashfar` | `mvc_flash_far_u8(address)` with `ELPM` and `RAMPZ`; chips above 64 KiB only (others fail in the assembler). `mvc` cannot form the address of an object up there |
 
 Not built: the original AVR core and AVRrc, the XMEGA extended addressing registers, AVR-Dx parts (no device pack for them was read), constant data

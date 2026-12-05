@@ -75,9 +75,11 @@ $fn: mvc_chan_meet_take(ptr channel, usize room, usize size) -> ptr {
     c.first <- c.first +% 1;
     $ret mvc_chan_place(channel, 0, size);
 }
-$fn: mvc_chan_meet_can_put(ptr channel, usize room) -> bool {
+# a sending arm: "own" is the number of receivers the asking $select itself has announced on this channel. A $select never hands a value to
+# itself, so only a receiver beyond those makes the arm ready
+$fn: mvc_chan_meet_can_put(ptr channel, usize own) -> bool {
     $var: *MvcTyped c <- channel as *MvcTyped;
-    $ret c.closed != 0 || (c.held == 0 && c.spare != 0);
+    $ret c.closed != 0 || (c.held == 0 && (c.spare as usize) > own);
 }
 # the count of values taken, as it is before the sender puts its value; the value is gone when the count has moved on
 $fn: mvc_chan_ticket(ptr channel) -> usize {

@@ -57,6 +57,21 @@ $fn: refused(ptr mvc, ptr first, ptr second, ptr source, ptr code) -> void {
     check(command_run("build.log") != 0, "accepted:", first);
     check(file_has("build.log", code), "other refusal than", code);
 }
+# a conversion to the ESP image that fails leaves no intermediate file: /bin/true stands for a linker that writes nothing
+$fn: refused_conversion(ptr mvc, ptr source) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word("--chip=esp32c3");
+    command_word("--format=esp");
+    command_word("--ld=/bin/true");
+    command_word(source);
+    command_word("-o");
+    command_word("left.img");
+    check(command_run("build.log") != 0, "accepted:", "--format=esp without a linked file");
+    check(file_has("build.log", "output_format"), "other refusal than", "output_format");
+    check(file_read("left.img.mvc.o") < 0, "left behind:", "left.img.mvc.o");
+    check(file_read("left.img.mvc.ld") < 0, "left behind:", "left.img.mvc.ld");
+}
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
     $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
@@ -95,6 +110,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     refused(mvc, "--chip=none_such", "--build=development", words, "unknown_chip");
     refused(mvc, "--chip=rp2040", "--profile=user", words, "chip_conflict");
     refused(mvc, "--chip=rp2040", "--entry=main", words, "chip_entry");
+    refused(mvc, "--chip=atmega8", "--chip-set=code.size=16K", words, "chip_value");
+    refused_conversion(mvc, words);
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

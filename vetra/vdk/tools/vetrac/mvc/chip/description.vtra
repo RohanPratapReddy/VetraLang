@@ -247,8 +247,12 @@ $fn: chip_apply(ptr cx) -> void {
     $var: int64 target <- rd(cx, X_TARGET);
     $if (target == TARGET_AVR) {
         wrp(cx, X_ASSEMBLER_CPU, join_text(cx, "-mmcu=", chip_need(cx, "cpu")));
-        $if (chip_is(cx, "avr.calls", "short")) { wr(cx, X_AVR_SHORT, 1); }
-        $else $if (!chip_is(cx, "avr.calls", "long")) { chip_bad_value(cx, "avr.calls", "long (CALL and JMP) or short (RCALL and RJMP alone)"); }
+        $if (chip_is(cx, "avr.calls", "short")) {
+            wr(cx, X_AVR_SHORT, 1);
+            # RCALL and RJMP carry 12 bits of a distance in words. Within 8 KiB every place is reached, the distance wrapping around the
+            # end of the program memory; in a larger memory a linker that cuts the distance to 12 bits would send the call elsewhere
+            $if (chip_number(cx, "code.size") > 8192) { chip_bad_value(cx, "code.size", "at most 8K with avr.calls: short, as RCALL and RJMP cover no more (a core with CALL takes avr.calls: long)"); }
+        } $else $if (!chip_is(cx, "avr.calls", "long")) { chip_bad_value(cx, "avr.calls", "long (CALL and JMP) or short (RCALL and RJMP alone)"); }
     }
     $if (target == TARGET_RISCV32) { chip_riscv(cx); }
     $if (target == TARGET_XTENSA) {

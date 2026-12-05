@@ -151,7 +151,8 @@ cases `channel_*` of `refuse/cases.txt`.
 **Without room (`cap: 0`), built as `compl` has it.** `try_send` and a sending arm succeed only while a receiver waits (in `$await ch`,
 `$for $await` or a waiting `$select`; a receiver that is cancelled withdraws). `send` waits for the one place, puts the value and waits until it is
 taken or the channel is closed, and then answers `true`; a sender cancelled in between leaves the value to the next receiver. A `$select` that both
-sends and receives on one such channel may hand a value to itself: do not write one.
+sends and receives on one such channel does not hand a value to itself: its sending arm is ready only when a receiver other than its own waits
+(channels are compared by address; written 2026-12-05, syntax compiled only).
 
 **Left different from `compl`:** `send` answers `bool`, not `Result`; there is no `recv` with `Option`; `try_recv` fills a pointer.
 
@@ -202,7 +203,7 @@ clock needs the program's `mvc_time_now` (`time_hook`): monotonic nanoseconds. A
 | `$timeout(d) h`, `$deadline(l) h` | `bool`. `h` a `$handle` or `$request`; `d` as in a `$select` arm, `l` a `Deadline` or `Instant`. Resumes `h` until it ends or the time comes; then it is cancelled and resumed. True when it ended with a value |
 | `$any(a, b)` | position of the first that finished **with a value**; the number of operands when all ended without. `$race` takes the first that finished in any way. Neither cancels the others (`compl`'s page proposes that `$race` cancel them: open) |
 | `$task_group { }`, `$task_group(n) { }` | the end of the block waits for every `$handle` and `$request` declared directly in it; `n` receives how many ended without a value. `$break`, `$ret` and cancellation cancel them as in any block |
-| `$shield { }` | `$async` only (`shield_position`): a request to stop waits until the block ends; `$ret`, and `$break`/`$continue` of a loop around it, are refused (`shield_escapes`). A scope that drops a shielded task resumes it until it leaves the block: **if it waits there for something only code behind that scope does, the program hangs** |
+| `$shield { }` | `$async` only (`shield_position`): a request to stop waits until the block ends; `$ret`, and `$break`/`$continue` of a loop around it, are refused (`shield_escapes`). A scope that drops a shielded task resumes it until it leaves the block, at most 16,777,216 times (`mvc_task_shield_limit(n)` of `core/task` sets another number; 4,294,967,295 removes the limit). Past that the program stops in `mvc_task_shield_stuck`, in every build, instead of hanging on a wait that only code behind that scope would end. A longer wait under `$shield` that is meant needs a higher limit |
 | `$detach s <- f(a);` | the task lives in `s`, a module level array aligned as `uint64` and large enough (`detach_storage` states the bytes), is handed to `mvc_spawn_task` and is never ended by a scope. Traps if `s` holds an unfinished task. Reference parameters are refused (`detach_reference`); pointers are the program's care |
 | `$backpressure ch;` | `$async`: wait until a send would not wait (room, a waiting receiver, or closed) |
 | `$semaphore`; `$var: $semaphore s <- $semaphore::new(n);` | `MvcSemaphore` of `core/permits`; `s.try_acquire()`, `release()`, `close()`, `init(n)`; `$await s.acquire()` is `false` when closed. Waiters are not queued. A module variable starts as zero: call `init` |
