@@ -11,7 +11,8 @@ $fn: hx_stack_test(ptr cx, int64 need) -> void {
     hx_constant(cx, "r6", need);
     hx_require(cx, "cmp.gtu(r6,r29)", false, BARE_STACK);
     out_line(cx, "    r6 = sub(r29,r6)");
-    out_line(cx, "    r7 = ##__mvc_stack_limit");
+    out_named(cx, "    r7 = ##", limit_symbol(cx), "");
+    $if (thread_limit_on(cx)) { out_line(cx, "    r7 = memw(r7+#0)"); }
     hx_require(cx, "cmp.gtu(r7,r6)", false, BARE_STACK);
 }
 # after the epilogue: the stubs of the function
@@ -102,6 +103,11 @@ $fn: hx_runtime(ptr cx) -> void {
     out_line(cx, "    jump .Lmvc_reported");
     bare_routine_end(cx, "mvc_bare_report");
     bare_routine(cx, "mvc_bare_stack");
+    $if (thread_limit_on(cx)) {
+        out_line(cx, "    r6 = ##__mvc_stack_limit");
+        out_line(cx, "    r7 = ##mvc_stack_limit");
+        out_line(cx, "    memw(r7+#0) = r6");
+    }
     out_line(cx, "    r29 = ##__mvc_stack_top");
     out_line(cx, "    jump mvc_bare_report");
     bare_routine_end(cx, "mvc_bare_stack");

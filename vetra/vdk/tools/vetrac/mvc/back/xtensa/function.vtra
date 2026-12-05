@@ -24,7 +24,8 @@ $fn: xt_stack_test(ptr cx, int64 size) -> void {
         xt_to(cx, "bltu a1, a8, ", under);
         out_line(cx, "    sub a8, a1, a8");
     } $else { out_line(cx, "    addi a8, a1, -16"); }
-    out_line(cx, "    movi a9, __mvc_stack_limit");
+    out_named(cx, "    movi a9, ", limit_symbol(cx), "");
+    $if (thread_limit_on(cx)) { out_line(cx, "    l32i a9, a9, 0"); }
     xt_to(cx, "bgeu a8, a9, ", label);
     $if (xt_call0(cx)) { xt_ok(cx, under); }
     out_with(cx, "    j .Lbs", site, "");
@@ -53,6 +54,7 @@ $fn: xt_stubs(ptr cx) -> void {
         out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
         $if (rd(s, BS_KIND) == BARE_STACK) {
             # the frame did not fit: report from the top of the stack
+            $if (thread_limit_on(cx)) { out_line(cx, "    movi a9, __mvc_stack_limit\n    movi a8, mvc_stack_limit\n    s32i a9, a8, 0"); }
             out_line(cx, "    movi a8, __mvc_stack_top");
             out_line(cx, "    addi a8, a8, -48");
             $if (xt_call0(cx)) { out_line(cx, "    or a1, a8, a8"); } $else { out_line(cx, "    movsp a1, a8"); }

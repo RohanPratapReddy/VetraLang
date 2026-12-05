@@ -29,7 +29,8 @@ $fn: la_stack_test(ptr cx, int64 need) -> void {
     la_constant(cx, "$t1", need);
     out_with(cx, "    bltu $sp, $t1, .Lno", label, "");
     out_line(cx, "    sub.d $t1, $sp, $t1");
-    out_line(cx, "    la.local $t0, __mvc_stack_limit");
+    out_named(cx, "    la.local $t0, ", limit_symbol(cx), "");
+    $if (thread_limit_on(cx)) { out_line(cx, "    ld.d $t0, $t0, 0"); }
     out_with(cx, "    bgeu $t1, $t0, .Lok", label, "");
     out_with(cx, ".Lno", label, ":");
     out_with(cx, "    b .Lbs", site, "");
@@ -155,6 +156,14 @@ $fn: la_runtime(ptr cx) -> void {
     out_line(cx, "    b 1b");
     bare_routine_end(cx, "mvc_bare_report");
     bare_routine(cx, "mvc_bare_stack");
+    $if (thread_limit_on(cx)) {
+        out_line(cx, "    move $t0, $zero");
+        out_line(cx, "    li.d $t1, 4");
+        out_line(cx, "    csrxchg $t0, $t1, 0x0");
+        out_line(cx, "    la.local $t0, __mvc_stack_limit");
+        out_line(cx, "    la.local $t1, mvc_stack_limit");
+        out_line(cx, "    st.d $t0, $t1, 0");
+    }
     out_line(cx, "    la.local $sp, __mvc_stack_top");
     out_line(cx, "    b mvc_bare_report");
     bare_routine_end(cx, "mvc_bare_stack");

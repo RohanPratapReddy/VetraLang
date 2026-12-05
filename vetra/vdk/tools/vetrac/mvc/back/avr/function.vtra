@@ -57,8 +57,14 @@ $fn: avr_prologue(ptr cx, ptr rf) -> void {
         $var: int64 below <- local_label(cx);
         $var: int64 label <- local_label(cx);
         avr_to(cx, "brcs", below);
-        out_line(cx, "    ldi r26, lo8(__mvc_stack_limit)");
-        out_line(cx, "    ldi r27, hi8(__mvc_stack_limit)");
+        # the word of a thread: a switch between the two reads restores this thread's value before it goes on
+        $if (thread_limit_on(cx)) {
+            out_line(cx, "    lds r26, mvc_stack_limit");
+            out_line(cx, "    lds r27, mvc_stack_limit+1");
+        } $else {
+            out_line(cx, "    ldi r26, lo8(__mvc_stack_limit)");
+            out_line(cx, "    ldi r27, hi8(__mvc_stack_limit)");
+        }
         out_line(cx, "    cp r28, r26");
         out_line(cx, "    cpc r29, r27");
         avr_to(cx, "brsh", label);
@@ -90,6 +96,12 @@ $fn: avr_stubs(ptr cx) -> void {
         out_line(cx, "    cli");
         $if (rd(s, BS_KIND) == BARE_STACK) {
             # the frame did not fit: report from the top of the stack
+            $if (thread_limit_on(cx)) {
+                out_line(cx, "    ldi r28, lo8(__mvc_stack_limit)");
+                out_line(cx, "    ldi r29, hi8(__mvc_stack_limit)");
+                out_line(cx, "    sts mvc_stack_limit, r28");
+                out_line(cx, "    sts mvc_stack_limit+1, r29");
+            }
             out_line(cx, "    ldi r28, lo8(__mvc_stack_top-1)");
             out_line(cx, "    ldi r29, hi8(__mvc_stack_top-1)");
             $if (!avr_lacks(cx, AVR_SHORT_STACK)) { out_line(cx, "    out __SP_H__, r29"); }

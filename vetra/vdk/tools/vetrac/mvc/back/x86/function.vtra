@@ -30,7 +30,8 @@ $fn: i3_stack_test(ptr cx, int64 need) -> void {
     out_with(cx, "    jb .Lno", label, "");
     out_line(cx, "    movl %esp, %eax");
     out_with(cx, "    subl $", need, ", %eax");
-    out_line(cx, "    cmpl $__mvc_stack_limit, %eax");
+    $if (thread_limit_on(cx)) { out_line(cx, "    cmpl mvc_stack_limit, %eax"); }
+    $else { out_line(cx, "    cmpl $__mvc_stack_limit, %eax"); }
     out_with(cx, "    jae .Lok", label, "");
     out_with(cx, ".Lno", label, ":");
     out_with(cx, "    jmp .Lbs", site, "");
@@ -142,6 +143,10 @@ $fn: i3_runtime(ptr cx) -> void {
     out_line(cx, "    .byte 0x0f, 0x0b");
     bare_routine_end(cx, "mvc_bare_report");
     bare_routine(cx, "mvc_bare_stack");
+    $if (thread_limit_on(cx)) {
+        out_line(cx, "    cli");
+        out_line(cx, "    movl $__mvc_stack_limit, mvc_stack_limit");
+    }
     out_line(cx, "    movl $__mvc_stack_top, %esp");
     out_line(cx, "    jmp mvc_bare_report");
     bare_routine_end(cx, "mvc_bare_stack");

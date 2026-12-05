@@ -1,0 +1,33 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the stack limit of each thread of a real time system (--thread-stack-limit). The stack test of a development build then compares with
+# the word mvc_stack_limit instead of the symbol __mvc_stack_limit of the linker script. The word starts as that symbol; the switch hook of
+# the program stores the lowest address of the stack of the thread that runs next (library/rtos/stack_limit.vtra). A report of a passed
+# limit puts the symbol back before it moves to the top of the first stack, so that the report itself passes its tests. One word serves one
+# processor: a system that runs threads on several at once needs one word for each, which is not built.
+
+# the word the stack tests of this build read, or the symbol whose address they take
+$fn: limit_symbol(ptr cx) -> ptr {
+    $if (thread_limit_on(cx)) { $ret "mvc_stack_limit"; }
+    $ret "__mvc_stack_limit";
+}
+$fn: thread_limit_on(ptr cx) -> bool { $ret rd(cx, X_THREAD_LIMIT) != 0; }
+# the opening of a mvc_bare_stack: puts the symbol back into the word. Each back end writes the instructions itself, with interrupts
+# masked first where its report masks them
+# the word itself, weak, behind everything the back end wrote. A production build has no test and still defines it, for the library
+$fn: thread_limit_word(ptr cx) -> void {
+    $if (!thread_limit_on(cx)) { $ret; }
+    $var: int64 bytes <- 4;
+    $var: int64 shift <- 2;
+    $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430) { bytes <- 2; shift <- 1; }
+    $if (rd(cx, X_TARGET) == TARGET_LOONGARCH64) { bytes <- 8; shift <- 3; }
+    out_line(cx, "    .section .data.mvc_stack_limit,\"aw\",%progbits");
+    out_line(cx, "    .weak mvc_stack_limit");
+    out_with(cx, "    .p2align ", shift, "");
+    out_line(cx, "    .type mvc_stack_limit,%object");
+    out_with(cx, "    .size mvc_stack_limit,", bytes, "");
+    out_line(cx, "mvc_stack_limit:");
+    $if (bytes == 2) { out_line(cx, "    .2byte __mvc_stack_limit"); }
+    $else $if (bytes == 8) { out_line(cx, "    .8byte __mvc_stack_limit"); }
+    $else { out_line(cx, "    .4byte __mvc_stack_limit"); }
+}

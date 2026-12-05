@@ -274,7 +274,17 @@ Added the same day (objects compiled for `armv7m` and `riscv32`, nothing linked)
 (block pools) and RT-Thread; event groups and software timers of FreeRTOS (`event_groups.h`, `timers.h`; FreeRTOS has no pool); the `FromISR`
 calls of FreeRTOS (the switch request at the end of a handler is a macro of the port and stays the program's); `rt_interrupt_enter` and
 `rt_interrupt_leave`. CMSIS-RTOS2 and ThreadX use the same calls in handlers, without waiting. Each library has an asynchronous wait for event
-flags. Not written: a stack limit for each thread, and interfaces of systems not named here.
+flags. Not written: interfaces of systems not named here.
+
+**Stack limit of each thread** (written 2026-12-05; objects assembled for the targets with a stack test, nothing linked or run).
+`--thread-stack-limit` makes the stack test of every function compare with the word `mvc_stack_limit` instead of the linker symbol
+`__mvc_stack_limit`; the word starts as that symbol, and a report of a passed limit puts the symbol back before it moves to the first stack.
+Targets: the 32 bit targets, AVR, MSP430 and LoongArch64; refused by name (`thread_stack_limit`) in the user profile, on the other 64 bit
+targets, which have no such test in firmware, on `wasm32`, which always reads a word of that name, and for a program that imports the library
+without the option. `library/rtos/stack_limit` holds the setter, a table of threads in the program's storage and the rules of the switch hook;
+`library/rtos/rtthread_stacks` installs it through `rt_scheduler_sethook`. The other bound systems take switch hooks from their configuration in
+C or assembly, or declare none (CMSIS-RTOS2), so the program writes those few lines. Not covered: several cores, code of other compilers, and
+overflow of an interrupt stack that lies above the limit in force.
 
 | Library | Contents | Assumptions and limits |
 | :--- | :--- | :--- |

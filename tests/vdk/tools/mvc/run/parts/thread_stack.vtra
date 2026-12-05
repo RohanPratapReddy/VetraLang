@@ -1,0 +1,25 @@
+# [$sync]: [$all]
+$lang: 6;
+# the stack limit of each thread: compiled to objects by run/thread_stack_limit, never linked
+$import: rtos/rtthread_stacks;
+
+$var: Arr[MvcThreadStack:4] entries;
+$var: MvcThreadStacks table;
+$var: Arr[uint64:64] first_stack;
+
+# a frame of more than 4095 bytes, which the SPARC test adds in pieces
+$fn: large() -> uint32 {
+    $var: Arr[uint32:1500] words;
+    words[0] <- 1;
+    $ret words[0];
+}
+$fn: main() -> void {
+    $var: usize lowest <- ((&first_stack[0]) as ptr) as usize;
+    $var: bool made <- mvc_thread_stacks_init(&table, &entries[0], 4, mvc_stack_limit_get());
+    $var: bool added <- mvc_thread_stacks_add(&table, 1, lowest + 32);
+    mvc_rtthread_stacks_watch(&table);
+    mvc_thread_stacks_switch(&table, 1);
+    $var: bool removed <- mvc_thread_stacks_remove(&table, 1);
+    $var: bool set <- mvc_stack_limit_set(lowest);
+    $var: uint32 got <- large();
+}

@@ -1,0 +1,27 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc library: the stack limit of each RT-Thread thread, through the scheduler hook that include/rtthread.h declares (with RT_USING_HOOK).
+# Build with --thread-stack-limit. The program adds each thread to its table under the address of the thread's record, with the lowest
+# address of the stack it gave rt_thread_init plus a margin, and calls mvc_rtthread_stacks_watch once before the scheduler starts. The
+# header does not say on which stack the hook is called: the rules of rtos/stack_limit apply, and where the kernel of the build calls it
+# after the stack has changed, this hook alone is not enough. The hook is one for the whole kernel; a program with a hook of its own calls
+# mvc_thread_stacks_switch from it instead. Nothing here has been linked with or run on a system.
+$import: rtos/stack_limit;
+
+$extern: "C" {
+    $fn: rt_scheduler_sethook($fn(ptr, ptr) hook) -> void;
+}
+
+$static: usize mvc_rtthread_table <- 0;
+
+$fn: mvc_rtthread_switched(ptr from, ptr to) -> void {
+    $var: usize table <- 0;
+    $unsafe { table <- mvc_rtthread_table; }
+    mvc_thread_stacks_switch((table as ptr) as *MvcThreadStacks, to as usize);
+}
+$fn: mvc_rtthread_stacks_watch(*MvcThreadStacks table) -> void {
+    $unsafe {
+        mvc_rtthread_table <- (table as ptr) as usize;
+        rt_scheduler_sethook(mvc_rtthread_switched);
+    }
+}

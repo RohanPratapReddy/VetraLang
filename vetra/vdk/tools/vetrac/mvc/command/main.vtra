@@ -54,6 +54,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
     put_str(fd, "  --gc-sections           a section for each function and variable; the link drops the unused ones\n");
     put_str(fd, "  --stack-probe           probe large frames in firmware and kernel code too (user programs always do)\n");
+    put_str(fd, "  --thread-stack-limit    32 bit, 16 bit and LoongArch64 builds: the stack test reads the limit of the running thread from\n");
+    put_str(fd, "                          the word mvc_stack_limit, which the program sets at every switch (library/rtos/stack_limit)\n");
     put_str(fd, "  -g                      debug information: line table and functions (DWARF); the code does not change\n");
     put_str(fd, "  --library=DIR           library root\n");
     put_str(fd, "  --as=PATH --ld=PATH --clang=PATH\n");
@@ -175,6 +177,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--pic")) { wr(cf, CF_PIC, 1); }
         $else $if (str_eq(w, "--gc-sections")) { wr(cx, X_SECTIONS, 1); }
         $else $if (str_eq(w, "--stack-probe")) { wr(cx, X_PROBE, 1); }
+        $else $if (str_eq(w, "--thread-stack-limit")) { wr(cx, X_THREAD_LIMIT, 1); }
         $else $if (str_eq(w, "-g")) { wr(cx, X_DEBUG, 1); }
         $else $if (str_eq(w, "--format=elf")) { wr(cf, CF_FORMAT, 0); }
         $else $if (str_eq(w, "--format=efi")) { wr(cf, CF_FORMAT, FORMAT_EFI); }
@@ -225,6 +228,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (rd(cf, CF_MODEL) != 0 && rd(cf, CF_PIC) != 0) { command_error("a position independent image has no fixed place", "--code-model with --pic"); }
     check_format(cx, cf);
     check_narrow(cx);
+    check_thread_limit(cx);
     $if (rd(cx, X_TARGET) == TARGET_THUMB && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Cortex-M code of mvc holds absolute addresses"); }
     $if (wasm_objects(cx) && (rd(cf, CF_PIC) != 0 || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || rd(cx, X_SECTIONS) != 0)) {
         die("error[unsupported_target]: wasm32 builds relocatable objects (each function and variable already in its own section); --pic, --gc-sections, -T and --entry belong to the WebAssembly linker, which this host does not have");
@@ -345,6 +349,12 @@ $fn: check_narrow(ptr cx) -> void {
         $else $if (rd(cx, X_TARGET) == TARGET_HEXAGON) { put_str(2, "mvc: development build for hexagon: the stack limit and every check are tested; not carried: a report of faults and the masking of interrupts while reporting, a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else { put_str(2, "mvc: development build for a 32 bit target:the stack limit and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
     }
+}
+# the stack limit of each thread belongs to the builds whose development run time tests a limit of the linker script
+$fn: check_thread_limit(ptr cx) -> void {
+    $if (rd(cx, X_THREAD_LIMIT) == 0) { $ret; }
+    $if (wasm_objects(cx)) { die("error[thread_stack_limit]: wasm32 always tests the stack of local variables against the word mvc_stack_limit: leave --thread-stack-limit out and set that word"); }
+    $if (rd(cx, X_PROFILE) == PROFILE_USER || (!narrow_pointers(cx) && rd(cx, X_TARGET) != TARGET_LOONGARCH64)) { die("error[thread_stack_limit]: --thread-stack-limit belongs to the 32 bit, 16 bit and LoongArch64 builds of firmware and kernel code, which test the stack at every function entry; the other targets have no such test there"); }
 }
 # a budget is a plain number inside its range: no value switches a budget off
 $fn: budget_value(ptr text, int64 least, int64 most, ptr word) -> int64 {
@@ -536,6 +546,8 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     load_development(cx);
     load_tasks(cx);
     load_wide(cx);
+    # without the option the stack tests would not read what the library writes
+    $if (rd(cx, X_THREAD_LIMIT) == 0 && !wasm_objects(cx) && was_loaded(cx, join_text(cx, rdp(cx, X_LIBRARY), "/rtos/stack_limit.vtra"))) { die("error[thread_stack_limit]: library/rtos/stack_limit sets the word that only a build with --thread-stack-limit tests: give the option"); }
     apply_changes(cx);
     check_exercised(cx);
     lower_program(cx);

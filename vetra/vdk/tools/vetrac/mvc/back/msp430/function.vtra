@@ -29,7 +29,8 @@ $fn: msp_prologue(ptr cx, ptr rf) -> void {
     msp_immediate(cx, "sub", total, 5);
     # the carry is cleared by a borrow: the new stack pointer would lie below address zero
     $if (total != 0) { msp_to(cx, "jnc", below); }
-    out_line(cx, "    cmp #__mvc_stack_limit, r5");
+    $if (thread_limit_on(cx)) { out_line(cx, "    cmp &mvc_stack_limit, r5"); }
+    $else { out_line(cx, "    cmp #__mvc_stack_limit, r5"); }
     msp_to(cx, "jhs", label);
     msp_ok(cx, below);
     msp_far(cx, "    br #.Lbs", site);
@@ -58,7 +59,10 @@ $fn: msp_stubs(ptr cx) -> void {
         out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
         msp_mask(cx);
         # the frame did not fit: report from the top of the stack
-        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    mov #__mvc_stack_top, r1"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) {
+            $if (thread_limit_on(cx)) { out_line(cx, "    mov #__mvc_stack_limit, &mvc_stack_limit"); }
+            out_line(cx, "    mov #__mvc_stack_top, r1");
+        }
         out_line(cx, "    sub #2, r1");
         out_with(cx, "    mov #", (rd(s, BS_LINE) >&s 16) & 65535, ", 0(r1)");
         msp_load_constant(cx, MSP_A, rd(s, BS_KIND), 2);

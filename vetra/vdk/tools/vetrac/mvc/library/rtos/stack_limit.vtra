@@ -1,0 +1,99 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc library: the stack limit of each thread of a real time system, for the development stack test. Build with --thread-stack-limit (any
+# build that imports this file; wasm32 needs no option). Every function mvc compiles then compares its frame with the word mvc_stack_limit,
+# which starts as the limit of the linker script, so that code before the first switch is tested as before. The program keeps the word
+# equal to the lowest address of the stack of the thread that runs, plus the margin that stack needs, from the switch hook of its system.
+#
+# Rules of the hook. The word must at every moment lie below every stack on which mvc code runs: it is set while the processor is still on
+# the stack of the thread that leaves, or on a kernel or interrupt stack that lies above all thread stacks, as the one at the top of data
+# memory does under the scripts of mvc. A system whose only hook runs on the stack of the arriving thread needs a hook for the leaving one
+# too, which stores the lowest of all the stacks; the arriving hook then stores the exact limit. Call these functions with the switch
+# protected, as a switch hook is: a limit of two or eight bytes is not stored in one instruction everywhere. Interrupt handlers that run
+# on a stack of their own above the thread stacks pass their test, and an overflow of that stack is not seen while a thread's limit is in
+# force. One word serves one processor: systems that run threads on several cores at once are not covered.
+#
+# Margins: the back ends of AVR (18 bytes), MSP430 (14 bytes, 10 more in a handler) save registers before the test; on Xtensa with
+# register windows the handlers write 16 bytes below the stack pointer, which the test counts. Code of other compilers is not tested.
+#
+# Switch hooks of the bound systems: RT-Thread has rt_scheduler_sethook (rtos/rtthread_stacks). Zephyr, ThreadX, FreeRTOS and NuttX take
+# their hooks from their configuration, in C or assembly: the program writes the few lines there that call mvc_thread_stacks_switch. The
+# CMSIS-RTOS2 header declares no switch hook.
+$extern: "C" $var: usize mvc_stack_limit;
+
+# the lowest address mvc code may use on the stack in use now; false (and nothing stored) for 0, which would end the test
+$fn: mvc_stack_limit_set(usize lowest) -> bool {
+    $if (lowest == 0) { $ret false; }
+    $unsafe { mvc_stack_limit <- lowest; }
+    $ret true;
+}
+$fn: mvc_stack_limit_get() -> usize {
+    $var: usize now <- 0;
+    $unsafe { now <- mvc_stack_limit; }
+    $ret now;
+}
+
+# ---- a table of threads -----------------------------------------------------------------------------------------------------------------
+# the limits of the threads, in storage of the program. thread is whatever the hook of the system names a thread by (the address of its
+# record, for instance). others is the limit stored for a thread that is not in the table: with the limit of the linker script, such a
+# thread fails its first test when its stack lies below, which reports it.
+$struct: MvcThreadStack { usize thread; usize lowest; }
+$struct: MvcThreadStacks { usize entries; usize capacity; usize count; usize others; }
+
+$fn: mvc_thread_stacks_init(*MvcThreadStacks table, *MvcThreadStack entries, usize capacity, usize others) -> bool {
+    $if (capacity == 0 || others == 0) { $ret false; }
+    table.entries <- (entries as ptr) as usize;
+    table.capacity <- capacity;
+    table.count <- 0;
+    table.others <- others;
+    $ret true;
+}
+$fn: mvc_thread_stacks_entry(*MvcThreadStacks table, usize k) -> *MvcThreadStack {
+    $ret ((table.entries + k * $sizeof(MvcThreadStack)) as ptr) as *MvcThreadStack;
+}
+# the place of the thread in the table, or count
+$fn: mvc_thread_stacks_find(*MvcThreadStacks table, usize thread) -> usize {
+    $var: usize k <- 0;
+    $while (k < table.count) {
+        $var: *MvcThreadStack e <- mvc_thread_stacks_entry(table, k);
+        $if (e.thread == thread) { $ret k; }
+        k <- k + 1;
+    }
+    $ret k;
+}
+# adds a thread or replaces its limit; false when the table is full or lowest is 0. Call with the switch protected
+$fn: mvc_thread_stacks_add(*MvcThreadStacks table, usize thread, usize lowest) -> bool {
+    $if (lowest == 0) { $ret false; }
+    $var: usize k <- mvc_thread_stacks_find(table, thread);
+    $if (k == table.count) {
+        $if (k == table.capacity) { $ret false; }
+        table.count <- k + 1;
+    }
+    $var: *MvcThreadStack e <- mvc_thread_stacks_entry(table, k);
+    e.thread <- thread;
+    e.lowest <- lowest;
+    $ret true;
+}
+# removes a thread; false when it is not there. Call with the switch protected
+$fn: mvc_thread_stacks_remove(*MvcThreadStacks table, usize thread) -> bool {
+    $var: usize k <- mvc_thread_stacks_find(table, thread);
+    $if (k == table.count) { $ret false; }
+    $var: usize last <- table.count - 1;
+    $var: *MvcThreadStack e <- mvc_thread_stacks_entry(table, k);
+    $var: *MvcThreadStack from <- mvc_thread_stacks_entry(table, last);
+    e.thread <- from.thread;
+    e.lowest <- from.lowest;
+    table.count <- last;
+    $ret true;
+}
+# stores the limit of the thread that runs next. The last thing a switch hook of mvc code does: what runs after the store on the same
+# stack is tested against the new limit
+$fn: mvc_thread_stacks_switch(*MvcThreadStacks table, usize thread) -> void {
+    $var: usize lowest <- table.others;
+    $var: usize k <- mvc_thread_stacks_find(table, thread);
+    $if (k < table.count) {
+        $var: *MvcThreadStack e <- mvc_thread_stacks_entry(table, k);
+        lowest <- e.lowest;
+    }
+    $unsafe { mvc_stack_limit <- lowest; }
+}

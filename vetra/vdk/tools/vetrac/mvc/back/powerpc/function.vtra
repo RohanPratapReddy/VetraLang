@@ -49,7 +49,8 @@ $fn: ppc_stack_test(ptr cx, int64 need) -> void {
     out_line(cx, "    cmplw %r1, %r11");
     out_with(cx, "    blt .Lno", label, "");
     out_line(cx, "    subf %r11, %r11, %r1");
-    ppc_address(cx, "%r12", "__mvc_stack_limit", 0 - 1);
+    ppc_address(cx, "%r12", limit_symbol(cx), 0 - 1);
+    $if (thread_limit_on(cx)) { out_line(cx, "    lwz %r12, 0(%r12)"); }
     out_line(cx, "    cmplw %r11, %r12");
     out_with(cx, "    bge .Lok", label, "");
     out_with(cx, ".Lno", label, ":");
@@ -176,6 +177,15 @@ $fn: ppc_runtime(ptr cx) -> void {
     out_line(cx, "    b 1b");
     bare_routine_end(cx, "mvc_bare_report");
     bare_routine(cx, "mvc_bare_stack");
+    $if (thread_limit_on(cx)) {
+        out_line(cx, "    mfmsr %r11");
+        out_line(cx, "    rlwinm %r11, %r11, 0, 17, 15");
+        out_line(cx, "    mtmsr %r11");
+        out_line(cx, "    isync");
+        ppc_address(cx, "%r11", "__mvc_stack_limit", 0 - 1);
+        ppc_address(cx, "%r12", "mvc_stack_limit", 0 - 1);
+        out_line(cx, "    stw %r11, 0(%r12)");
+    }
     ppc_address(cx, "%r1", "__mvc_stack_top", 0 - 1);
     out_line(cx, "    b mvc_bare_report");
     bare_routine_end(cx, "mvc_bare_stack");

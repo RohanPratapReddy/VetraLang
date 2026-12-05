@@ -1,0 +1,52 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# --thread-stack-limit: the stack tests of every back end that has one read the word mvc_stack_limit. Objects only; nothing is linked or run.
+# The refusals of the option are in refuse/cases.txt.
+$import: user;
+$import: parts/tools;
+
+$fn: build(ptr mvc, ptr target, ptr mode, ptr source) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word(target);
+    command_word(mode);
+    command_word("--profile=firmware");
+    command_word("--thread-stack-limit");
+    command_word("-c");
+    command_word(source);
+    command_word("-o");
+    command_word("stacks.o");
+    $if (command_run("build.log") != 0) {
+        $var: int64 n <- file_read("build.log");
+        $if (n > 0) { print_line(file_bytes()); }
+        check(false, "not built:", target);
+    }
+}
+$fn: both(ptr mvc, ptr target, ptr source) -> void {
+    build(mvc, target, "--build=development", source);
+    build(mvc, target, "--build=production", source);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr source <- joined(folder, "/parts/thread_stack.vtra");
+    both(mvc, "--target=armv6m", source);
+    both(mvc, "--target=armv7m", source);
+    both(mvc, "--target=armv5te", source);
+    both(mvc, "--target=riscv32", source);
+    both(mvc, "--target=xtensa", source);
+    both(mvc, "--target=avr", source);
+    both(mvc, "--target=i386", source);
+    both(mvc, "--target=msp430", source);
+    both(mvc, "--target=mipsel", source);
+    both(mvc, "--target=loongarch64", source);
+    both(mvc, "--target=hexagon", source);
+    both(mvc, "--target=powerpc", source);
+    both(mvc, "--target=sparc", source);
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

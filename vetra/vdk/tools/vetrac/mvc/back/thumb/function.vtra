@@ -15,7 +15,8 @@ $fn: th_stack_test(ptr cx, int64 need) -> void {
     out_line(cx, "    mov r4, sp");
     out_line(cx, "    subs r4, r4, r5");
     th_branch(cx, "blo", bad);
-    th_address(cx, "r5", "__mvc_stack_limit");
+    th_address(cx, "r5", limit_symbol(cx));
+    $if (thread_limit_on(cx)) { out_line(cx, "    ldr r5, [r5]"); }
     out_line(cx, "    cmp r4, r5");
     th_branch(cx, "bhs", good);
     th_label(cx, bad);
@@ -127,6 +128,14 @@ $fn: th_runtime(ptr cx) -> void {
     out_line(cx, "    udf #0");
     bare_routine_end(cx, "mvc_bare_report");
     bare_routine(cx, "mvc_bare_stack");
+    $if (thread_limit_on(cx)) {
+        $if (arm_before_v6(cx)) { th_mask_before_v6(cx, 192); }
+        $else $if (arm_application_or_real_time(cx)) { out_line(cx, "    cpsid if"); }
+        $else { out_line(cx, "    cpsid i"); }
+        th_address(cx, "r3", "mvc_stack_limit");
+        th_address(cx, "r4", "__mvc_stack_limit");
+        out_line(cx, "    str r4, [r3]");
+    }
     th_address(cx, "r3", "__mvc_stack_top");
     out_line(cx, "    mov sp, r3");
     out_line(cx, "    bl mvc_bare_report");
