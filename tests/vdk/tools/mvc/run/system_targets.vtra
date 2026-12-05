@@ -3,7 +3,8 @@ $lang: 6;
 # User programs for systems other than Linux, built and checked as bytes only: FreeBSD and NetBSD static programs and objects with direct
 # calls, OpenBSD and NetBSD ARM64 objects that go through the C library, macOS objects, Windows programs (x86_64) and objects (ARM64).
 # Nothing built here for another system is ever started, on this host or anywhere: the calls would mean something else. Needs clang for
-# the processors other than x86_64 and for macOS and Windows, and the Windows linker and kernel32 import library of the host.
+# the processors other than x86_64 and for macOS and Windows. The Windows program is linked where the host has the Windows linker and the
+# kernel32 import library; elsewhere only its object is built, and the test says so.
 $import: user;
 $import: parts/tools;
 
@@ -36,6 +37,12 @@ $fn: same(ptr mvc, ptr system, ptr target, ptr mode, ptr kind, ptr source) -> in
     check(file_read("second.out") == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "two builds differ:", system);
     $ret file_read("first.out");
 }
+$fn: present(ptr path) -> bool {
+    $var: int64 file <- handle_open(path, OPEN_READ);
+    $if (file < 0) { $ret false; }
+    handle_close(file);
+    $ret true;
+}
 $fn: elf_of(int64 n, int64 type, int64 machine) -> bool {
     $var: ptr b <- file_bytes();
     $ret n > 64 && bytes_equal(b + 1, "ELF", 3) && load_u16(b + 16) as int64 == type && load_u16(b + 18) as int64 == machine;
@@ -57,9 +64,10 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
     $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
     $var: ptr mvc <- joined(root, "/bin/mvc");
-    $var: ptr direct <- joined(folder, "/parts/direct_system.vtra");
-    $var: ptr through <- joined(folder, "/parts/library_system.vtra");
-    $var: ptr windows <- joined(folder, "/parts/windows_system.vtra");
+    # the sources built for other systems are fixtures: no test runner may take them for programs of this host
+    $var: ptr direct <- joined(folder, "/fixtures/direct_system.vtra");
+    $var: ptr through <- joined(folder, "/fixtures/library_system.vtra");
+    $var: ptr windows <- joined(folder, "/fixtures/windows_system.vtra");
     # static programs for x86_64: an executable of the machine with the note of the system
     $var: int64 n <- same(mvc, "--os=freebsd", "--target=x86_64", "--build=development", 0 as ptr, direct);
     check(elf_of(n, 2, 62), "not a static program", "freebsd");
@@ -113,12 +121,19 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     check(object_of(n, 4277009103, 16777228), "not a Mach-O object", "macos arm64");
     n <- same(mvc, "--os=macos", "--target=x86_64", "--build=production", "-c", through);
     check(object_of(n, 4277009103, 16777223), "not a Mach-O object", "macos x86_64");
-    # Windows: a PE program for x86_64, linked here, and a COFF object for ARM64
-    n <- same(mvc, "--os=windows", "--target=x86_64", "--build=development", 0 as ptr, windows);
-    check(n > 512 && bytes_equal(file_bytes(), "MZ", 2), "not a PE program", "windows x86_64");
-    wants(n, "KERNEL32.dll", "the import:");
-    wants(n, "ExitProcess", "the import:");
-    wants(n, "mvc trap: division by zero", "the trap report is missing:");
+    # Windows: a PE program for x86_64, linked where the host has the Windows linker and import library, and a COFF object for ARM64
+    $if (present("/usr/bin/x86_64-w64-mingw32-ld") && present("/usr/x86_64-w64-mingw32/lib/libkernel32.a")) {
+        n <- same(mvc, "--os=windows", "--target=x86_64", "--build=development", 0 as ptr, windows);
+        check(n > 512 && bytes_equal(file_bytes(), "MZ", 2), "not a PE program", "windows x86_64");
+        wants(n, "KERNEL32.dll", "the import:");
+        wants(n, "ExitProcess", "the import:");
+        wants(n, "mvc trap: division by zero", "the trap report is missing:");
+    } $else {
+        print_line("not linked here: the Windows program (no x86_64-w64-mingw32 linker and kernel32 import library); its object is built");
+        n <- same(mvc, "--os=windows", "--target=x86_64", "--build=development", "-c", windows);
+        check(n > 20 && load_u16(file_bytes()) as int64 == 34404, "not a COFF object for x86_64", "windows x86_64");
+        wants(n, "mvc trap: division by zero", "the trap report is missing:");
+    }
     n <- same(mvc, "--os=windows", "--target=x86_64", "--build=production", "-S", windows);
     wants(n, "movq %rax, 32(%rsp)", "the fifth argument of the Windows convention:");
     wants(n, "call ExitProcess", "the way out:");

@@ -159,7 +159,7 @@ jobs:
             if [ "$status" -ne 0 ]; then fail "$label: does not compile"; head -5 "$out/log"; return; fi
             want=$(header status "$src"); want=${want:-0}; [ -f "$rcfile" ] && want=$(cat "$rcfile")
             (cd "$out" && VETRA_TEST_DIR="$dir" timeout 300 ./program) < /dev/null > "$out/stdout" 2> "$out/stderr"; status=$?
-            if [ "$status" != "$want" ]; then fail "$label: exit $status, wanted $want"; tail -5 "$out/stdout" "$out/stderr"; return; fi
+            if [ "$status" != "$want" ]; then fail "$label: exit $status, wanted $want"; tail -n 5 "$out/stdout" "$out/stderr"; return; fi
             if [ -f "${src%.vtra}.out" ] && ! cmp -s "$out/stdout" "${src%.vtra}.out"; then fail "$label: output differs"; return; fi
             message=$(header stderr "$src")
             if [ -n "$message" ] && ! grep -qF -- "$message" "$out/stderr"; then fail "$label: missing message $message"; return; fi
@@ -275,7 +275,7 @@ jobs:
             local label=$1 program=$2 src=$3 want status message
             want=$(header status "$src"); want=${want:-0}
             (cd "$work" && timeout 300 "${emulator[@]}" "$program") < /dev/null > "$work/stdout" 2> "$work/stderr"; status=$?
-            if [ "$status" != "$want" ]; then fail "$label: exit $status, wanted $want"; tail -20 "$work/stdout" "$work/stderr"; return; fi
+            if [ "$status" != "$want" ]; then fail "$label: exit $status, wanted $want"; tail -n 20 "$work/stdout" "$work/stderr"; return; fi
             if [ -f "${src%.vtra}.out" ] && ! cmp -s "$work/stdout" "${src%.vtra}.out"; then fail "$label: output differs"; return; fi
             message=$(header stderr "$src")
             if [ -n "$message" ] && ! grep -qF -- "$message" "$work/stderr"; then fail "$label: missing message $message"; return; fi
