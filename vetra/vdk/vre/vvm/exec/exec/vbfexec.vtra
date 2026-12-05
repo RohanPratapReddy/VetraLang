@@ -12,6 +12,7 @@ $import: ./pipeline::{
     PipelineSlot, PipelineWaitlist, SyncGateLedger, SyncGateId,
     SyncGateResult, SyncGateCommitKind
 };
+$import: ../interpreter/core::{ InterpError };
 $import: ../interpreter/vbfvm::{ VbfVmImage, VbfVmEngine };
 $import: ../interpreter/hooks::{ HookTable, HookChain, HookPhase };
 $import: ../interpreter/containers::{ ContainerRegistry, PiecewiseDesc };
@@ -481,7 +482,7 @@ $impl: VbfExecutor {
             hooks:        HookTable::new(),
             tiered_hooks: TieredHookManager::new(),
             vtables:      $list[VtableWithRtti]::new(),
-            pool:         WorkStealingPool::new(4),
+            pool:         WorkStealingPool::new(4, 16),
             fabric:       Option[PriorityKernelFabric]::None,
             sched_quantum_ns:  50000,
             steal_threshold:   4,
@@ -541,15 +542,15 @@ $impl: VbfExecutor {
     $fn: commit_freeze($cslf, reg: ContainerRegistry, handle_id: uint64) -> Result[ContainerRegistry, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::FreezeContainer, 1, 1);
         $if (gr == SyncGateResult::Violation) {
-            $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+            $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
         $if (gr == SyncGateResult::Busy) {
             $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
         $var: ContainerRegistry next_reg <- reg;
         $match: next_reg.freeze(handle_id) {
-            Result[bool, _]::Err(_) => { $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP); },
-            Result[bool, _]::Ok(_)  => { $ret Result[ContainerRegistry, ExecEngineError]::Ok(next_reg); }
+            Result[bool, InterpError]::Err(_) => { $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP_UNHANDLED); },
+            Result[bool, InterpError]::Ok(_)  => { $ret Result[ContainerRegistry, ExecEngineError]::Ok(next_reg); }
         }
     }
 
@@ -557,36 +558,36 @@ $impl: VbfExecutor {
     $fn: commit_piecewise_add($cslf, pw: PiecewiseDesc, lo: int64, hi: int64, target_fn_uid: uint32) -> Result[PiecewiseDesc, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::PiecewiseMutate, 1, 1);
         $if (gr != SyncGateResult::Committed) {
-            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
         $var: PiecewiseDesc next_pw <- pw;
         $match: next_pw.add(lo, hi, target_fn_uid) {
-            Result[uint64, _]::Err(_) => { $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP); },
-            Result[uint64, _]::Ok(_)  => { $ret Result[PiecewiseDesc, ExecEngineError]::Ok(next_pw); }
+            Result[uint64, InterpError]::Err(_) => { $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP_UNHANDLED); },
+            Result[uint64, InterpError]::Ok(_)  => { $ret Result[PiecewiseDesc, ExecEngineError]::Ok(next_pw); }
         }
     }
 
     $fn: commit_piecewise_chg($cslf, pw: PiecewiseDesc, idx: uint64, target_fn_uid: uint32) -> Result[PiecewiseDesc, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::PiecewiseMutate, 1, 1);
         $if (gr != SyncGateResult::Committed) {
-            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
         $var: PiecewiseDesc next_pw <- pw;
         $match: next_pw.chg(idx, target_fn_uid) {
-            Result[uint64, _]::Err(_) => { $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP); },
-            Result[uint64, _]::Ok(_)  => { $ret Result[PiecewiseDesc, ExecEngineError]::Ok(next_pw); }
+            Result[uint64, InterpError]::Err(_) => { $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP_UNHANDLED); },
+            Result[uint64, InterpError]::Ok(_)  => { $ret Result[PiecewiseDesc, ExecEngineError]::Ok(next_pw); }
         }
     }
 
     $fn: commit_piecewise_rm($cslf, pw: PiecewiseDesc, idx: uint64) -> Result[PiecewiseDesc, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::PiecewiseMutate, 1, 1);
         $if (gr != SyncGateResult::Committed) {
-            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
         $var: PiecewiseDesc next_pw <- pw;
         $match: next_pw.rm(idx) {
-            Result[uint64, _]::Err(_) => { $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP); },
-            Result[uint64, _]::Ok(_)  => { $ret Result[PiecewiseDesc, ExecEngineError]::Ok(next_pw); }
+            Result[uint64, InterpError]::Err(_) => { $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP_UNHANDLED); },
+            Result[uint64, InterpError]::Ok(_)  => { $ret Result[PiecewiseDesc, ExecEngineError]::Ok(next_pw); }
         }
     }
 
@@ -594,7 +595,7 @@ $impl: VbfExecutor {
     $fn: commit_dfrag($cslf, epoch: uint64, moved_pages: uint32) -> Result[uint64, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::DfragCompact, moved_pages, 1);
         $if (gr == SyncGateResult::Violation) {
-            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
         $if (gr == SyncGateResult::Busy) {
             $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
@@ -603,32 +604,32 @@ $impl: VbfExecutor {
     }
 
     # Free-only $vmem invariant guard (E8316 before syscall)
-    $fn: check_vmem_free_only($cslf, extent_reserved_by_vmem: bool) -> Result[bool, ExecEngineError] {
+    $fn: check_vmem_free_only($cslf, extent_reserved_by_vmem: bool) -> Result[bool, VmemFaultCode] {
         $if (!extent_reserved_by_vmem) {
-            $ret Result[bool, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_VMEM_NOT_FREE);
+            $ret Result[bool, VmemFaultCode]::Err(VmemFaultCode::E8316FreeOnly);
         }
-        $ret Result[bool, ExecEngineError]::Ok(true);
+        $ret Result[bool, VmemFaultCode]::Ok(true);
     }
 
     $fn: execute_vbf_image($cslf, img: VbfVmImage, max_steps: uint64) -> Result[VbfExecStats, ExecEngineError] {
         $var: VbfVmImage checked <- img;
         $if (!checked.verified) {
             $match: checked.verify_v10_12() {
-                Result[bool, _]::Err(_) => { $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_VERIFY_FAILED); },
-                Result[bool, _]::Ok(_)  => {}
+                Result[bool, InterpError]::Err(_) => { $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP_UNHANDLED); },
+                Result[bool, InterpError]::Ok(_)  => {}
             }
         }
         $var: bool nat_ok <- ($cslf.mode != ExecMode::Interpret) && vx_native_enable($cslf.hooks.dbg_active, max_steps);
         $var: SyncGateResult gr <- $cslf.gates.execute_gate(SyncGateId::G01PipelineClaim, 16, 1);
         $if (gr == SyncGateResult::Violation) {
-            $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+            $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
         $var: VbfVmEngine vm <- VbfVmEngine::new(checked);
         $match: vm.run_until_ret(max_steps) {
-            Result[int64, _]::Err(_) => {
-                $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP);
+            Result[int64, InterpError]::Err(_) => {
+                $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP_UNHANDLED);
             },
-            Result[int64, _]::Ok(rc) => {
+            Result[int64, InterpError]::Ok(rc) => {
                 $ret Result[VbfExecStats, ExecEngineError]::Ok(VbfExecStats {
                     active_mode:     $cslf.mode,
                     native_enabled:  nat_ok,
