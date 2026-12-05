@@ -338,7 +338,7 @@ signatures.
 | foreign symbols | bound from `libSystem` at start; on Apple Silicon a variadic function is refused |
 | `@cfg` | `target_os = "macos"` |
 | refused by name | every other system call, `$asm` blocks that enter a kernel |
-| not written, not examined | file information, directory entries, sockets, signals, events, processes and threads, seeds, iOS; coroutines and routines (the stack switch of the prelude is x86-64 code written into a page at run time) |
+| not written, not examined | file information, directory entries, sockets, signals, events, processes and threads, seeds, iOS; Apple executable-page rules for coroutine stack switches (see section 17) |
 
 ## 15. Windows on ARM64 as written
 
@@ -354,7 +354,7 @@ of `tests/vetrac/targets`.
 | entry | the arguments cut from the command line by the same rules; no environment |
 | `@cfg` | `target_os = "windows"`, `target_arch = "aarch64"` |
 | refused by name | every other system call, foreign symbols, `$asm` blocks |
-| not written, not examined | as section 13; coroutines and routines (section 14); seeds |
+| not written, not examined | as section 13; instruction cache flush for coroutine stack switches (see section 17); seeds |
 
 ## 16. iOS as written
 
@@ -363,3 +363,17 @@ The image of section 14 for Apple Silicon with the platform and oldest version o
 the programs of `tests/vetrac/targets`. **Nothing has run, in a simulator or on a device.** A device that has not been changed starts only
 programs signed through Apple's certificates and a provisioning profile; the ad hoc signature `compl` writes does not satisfy it, and no such
 signing is written. The simulator on a Mac is where these images could first be tried. No application bundle is written.
+
+## 17. Coroutines on ARM64 and RISC-V 64 as written
+
+`prelude.vtra` (2026-12-05): `coro_map` and `coro_new` are gated by `@cfg(target_arch = "x86_64")`, `@cfg(target_arch = "aarch64")`, and
+`@cfg(target_arch = "riscv64")`. Each non-x86-64 mapping reserves 65536 bytes of code, 65536 bytes of guard page, and 262144 bytes of stack,
+with the `switch(save, load)` and initial trampoline machine code assembled with `llvm-mc` and copied as bytes:
+
+- **ARM64 (`aarch64`)**: 176-byte saved frame preserving `x19..x30` and `d8..d15`; trampoline calls `entry(env, frame)` then `leave(frame)` and traps with `brk #0`.
+- **RISC-V 64 (`riscv64`)**: 208-byte saved frame preserving `ra`, `s0..s11`, and `fs0..fs11`; trampoline calls `entry(env, frame)` then `leave(frame)` and traps with `ebreak`.
+
+**Untested.** `compl` builds from the seed to its byte fixpoint; `tests/vetrac/compl/lang/routines.vtra` compiles for `x86_64-linux`,
+`aarch64-linux`, `riscv64-linux`, `aarch64-macos`, and `aarch64-windows` with the matching target switch bytes present, and all four switch and
+trampoline byte sequences disassemble cleanly with `llvm-mc-21`. Not examined: instruction cache flushing on Windows ARM64, and Apple's rules
+for pages made executable at run time on macOS/iOS.
