@@ -199,3 +199,4 @@ files, 10 not run; the bootstrap from the assembly seed and from the published `
 | struct and function forms | built as Section 6 states (`mvc/run/struct_function_forms.vtra`, `mvc/refuse/cases.txt` names `change_*`, `fself_*`) |
 | development checks on RV32 and Cortex-M firmware and kernels (trap reports, stack limit, fault entry) | built, checked as bytes only; Section 6 of page 28 |
 | firmware null pointer test; exercised record and time and memory budgets of firmware and kernel programs | written, untested; Section 5 of [page 29](29-mvc-chips.md) |
+| `$async` functions and tasks beside synchronous code; the development checks stay on in them and do **not** catch asynchronous misuse | written, untested; faults not caught: Section 1 of [page 30](30-mvc-async.md) |

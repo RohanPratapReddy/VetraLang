@@ -112,7 +112,8 @@ interrupts and stays in a loop, there is no fault entry, and a trap of a product
 
 Mandatory in a development build, left out only by `--build=production` (where a trap is `unimp` or `udf` with its kind). The build prints one line
 naming what is not carried. The null pointer test, the record of exercised functions and the time and memory budgets over the program's own timer
-and allocator are described in [29-mvc-chips.md](29-mvc-chips.md), Section 5 (written, untested).
+and allocator are described in [29-mvc-chips.md](29-mvc-chips.md), Section 5 (written, untested). Asynchronous functions are available on every
+target and in every profile (written, untested): [30-mvc-async.md](30-mvc-async.md).
 
 | Part | Behaviour |
 | :--- | :--- |

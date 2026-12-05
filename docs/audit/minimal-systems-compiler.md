@@ -784,6 +784,7 @@ Reference: [28-mvc-target-matrix.md](../platform/vdk/28-mvc-target-matrix.md), S
 | chip descriptions, linker scripts, start up code: AVR (7f00f8437), Cortex-M (b843a9b0d), RISC-V (83b5a5698) | images linked once; nothing run; regression tests repeated after the AVR chips only (458 passed) | [29-mvc-chips.md](../platform/vdk/29-mvc-chips.md) |
 | Xtensa chips and the CALL0 convention (9822e960e) | **written, untested** | page 29 |
 | firmware null pointer test; exercised record and time and memory budgets over the program's hooks (13a42a98a) | **written, untested** | `run/firmware_checks`, `run/chips` (17246f2f9, never run) |
+| `$async $fn`, `$handle`, `$await`, `$yield`; wakers, cancellation and a polling executor beside synchronous code | **written, untested**: `mvc` has not been built since | [30-mvc-async.md](../platform/vdk/30-mvc-async.md); `run/async_tasks` (never run) |
 
 Not built, and what each needs:
 
