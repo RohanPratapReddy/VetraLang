@@ -45,9 +45,11 @@ $fn: container_unpack_layer(stored: &ImageLayer, data: &$list[uint8], diff_id: s
     $if (kind == LayerCompression::None) { $ret Result[$list[uint8], ContainerFault]::Err(image_fault("layer compression")); }
     $var: uint64 room <- data.len() * 4;
     $if (room < 65536) { room <- 65536; }
+    # one buffer, grown between the tries: a list that may leave in the result is not released, so a new one per try would stay behind. Bytes of an earlier try
+    # lie beyond or under what the next one writes, and the result is cut to that and checked against diff_id.
+    $var: $list[uint8] out <- [];
     $loop {
         $if (room > max_unpacked) { room <- max_unpacked; }
-        $var: $list[uint8] out <- [];
         $while (out.len() < room) { out.push(0); }
         $var: uint64 n <- 0;
         $var: int64 status <- 0;
