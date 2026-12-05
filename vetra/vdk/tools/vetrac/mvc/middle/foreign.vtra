@@ -29,7 +29,8 @@ $fn: foreign_file(ptr cx, ptr at) -> bool {
     $if (rd(cx, X_TARGET) == TARGET_X86_64 || !in_library(cx, at)) { $ret false; }
     $var: ptr root <- join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/");
     $var: ptr rest <- rdp(rdp(at, TK_FILE), F_PATH) + str_len(root);
-    $if (starts_with(rest, "user/")) { $ret true; }
+    # the user library has forms for Linux on AArch64 and RISC-V 64 too
+    $if (starts_with(rest, "user/")) { $ret !((rd(cx, X_TARGET) == TARGET_ARM64 || rd(cx, X_TARGET) == TARGET_RISCV64) && rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_OS) == OS_LINUX); }
     # switching between stacks is written for RV32 and Cortex-M too
     $if (str_eq(rest, "kernel/context.vtra")) { $ret rd(cx, X_TARGET) != TARGET_RISCV32 && rd(cx, X_TARGET) != TARGET_THUMB; }
     # the port instructions are written for 32 bit x86 too

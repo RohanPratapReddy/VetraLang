@@ -102,7 +102,9 @@ under a user mode emulator the program's stack is not sized by the limit the run
 
 Budgets given for a build that carries no runtime (no `main`, kernel or firmware profile) are refused (`no_budget`) instead of being ignored.
 
-Later (**written, untested**: never built): the user library for Linux AArch64 and RV64. Call numbers and the folder flag are in
+Later (**written, untested**; the review of 2026-12-05 found that the compiler still left `library/user` out on both targets and that their
+development entries did not start the heap part, fixed both, and compiled and assembled `development_leak`, `development_memory` and
+three other tests of the library for both, nothing linked or run): the user library for Linux AArch64 and RV64. Call numbers and the folder flag are in
 `library/user/numbers.vtra` (compared with `asm-generic/unistd.h`); where a call differs in form (remove, rename, fork, readiness, signal record,
 thread start in assembly) there is a function for each target. With it the memory budget and the leak report are admitted on both targets. The job
 `cross` names `development_leak` and `development_memory`; it has not run. The signal record, the folder flag of AArch64 and the thread start have
