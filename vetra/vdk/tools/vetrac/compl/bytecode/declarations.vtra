@@ -1,0 +1,392 @@
+# [$sync]: [$all]
+# Spellings of constant and enum declarations and of their use that the convention "struct,classes-and-functions.md" (Sections 5 and 6)
+# writes: untyped constants, "type:NAME", "@const" modifications, "$const: name;" in a function, "$const:"X"" and ""E"::member" in
+# expressions, "E.has("m")", "E.$keys", "E.$values", "E.$all".
+#
+# "@const" (compile time, per file, like "@struct" and "@fn"): a bare one gives the one definition its value, so every use sees it; the last
+# one written counts. After "$overload <- "v"" it declares the constant "X.v" with the type of X. Only numbers, bool, char, plain enums and
+# texts are modified; the value the declaration writes is still checked.
+
+# table of the "@const" places: module, name, length, place of "<-", place of the written type or 0, length of the version or -1, offset
+$const: int64 C_CDECL <- 4160;
+$const: int64 C_NCDECL <- 4168;
+# length of the name the last header reader found, and the type it read
+$const: int64 C_CDLEN <- 4176;
+$const: int64 CDECL_BYTES <- 64;
+$const: int64 CDECL_MAX <- 256;
+
+$fn: cd_arrow(ptr cx) -> bool { $ret tok_is_op(cx, op2(60, 45)); }
+$fn: cd_name_len(ptr cx) -> int64 { $ret rd(cx, C_CDLEN); }
+
+# "$name <- "X" <- v", "NAME <- v" and ""X" <- v": a constant that writes no type. On true the lexer is at the "<-" before the value, the
+# name is returned and its length is in C_CDLEN; on false nothing is consumed and 0 is returned
+$fn: cd_untyped(ptr cx) -> ptr {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $if (at_word(cx, "$name")) {
+        lex_next(cx);
+        $if (accept_op(cx, op2(60, 45)) && rd(cx, L_KIND) == K_STR) {
+            $var: int64 n <- rd(cx, L_SFX);
+            $var: ptr p <- perm_copy(cx, rd(cx, L_VAL) as ptr, n);
+            lex_next(cx);
+            $if (cd_arrow(cx)) { wr(cx, C_CDLEN, n); $ret p; }
+        }
+        lex_restore(cx, sv);
+        $ret 0 as ptr;
+    }
+    $if (rd(cx, L_KIND) != K_IDENT && !at_quoted_name(cx)) { $ret 0 as ptr; }
+    $var: ptr p <- name_ptr(cx);
+    $var: int64 n <- name_len(cx);
+    lex_next(cx);
+    $if (cd_arrow(cx)) { wr(cx, C_CDLEN, n); $ret p; }
+    lex_restore(cx, sv);
+    $ret 0 as ptr;
+}
+
+# the value of an untyped constant, at "<-": literals keep being literals; anything else gives the constant its own type
+$fn: cd_untyped_value(ptr cx, ptr np, int64 nl, int64 at) -> void {
+    lex_next(cx);
+    wr(cx, P_CTX, 1);
+    parse_expr(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ILIT || t == T_FLIT) {
+        $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) { const_add(cx, np, nl, t, rd(cx, P_V), rd(cx, P_BIG)); }
+    }
+    $else $if (t == T_SLIT) {
+        $var: int64 off <- rd(cx, P_V);
+        $var: int64 len <- rd(cx, P_BIG);
+        $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) { const_add(cx, np, nl, str_type(cx), off, len); }
+    }
+    $else $if (t != T_ERR) {
+        $if (ty_is_aggr(cx, t) || t == T_VOID || t == T_NEVER) { diag_emit(cx, E_UNSUPPORTED, at, "a constant of this kind without a written type (write \"$const: Type NAME <- ..\")"); }
+        $else $if (coerce(cx, t) && rd(cx, P_K) == 0) {
+            $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) { const_add(cx, np, nl, t, rd(cx, P_V), rd(cx, P_BIG)); }
+        } $else { diag_emit(cx, E_BAD_OPERAND, at, "the value of a constant must be a constant"); }
+    }
+    wr(cx, P_CTX, 0);
+}
+
+# the rest of a statement, brackets counted, up to the ";" that ends it
+$fn: cd_skip_value(ptr cx) -> void {
+    $var: int64 depth <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (rd(cx, L_KIND) == K_SEMI && depth == 0) { $break; }
+        $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125))) {
+            $if (depth == 0) { $break; }
+            depth <- depth - 1;
+        }
+        lex_next(cx);
+    }
+}
+
+# at "[$overload <- "v"] @const:" ; nothing is consumed
+$fn: cd_at_mod(ptr cx) -> bool {
+    $if (at_attr(cx, "@const")) { $ret true; }
+    $if (!at_word(cx, "$overload") && !at_word(cx, "$override")) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx); accept_op(cx, op1(58));
+    decl_name(cx);
+    $if (!accept_op(cx, op2(60, 45))) { accept_op(cx, op1(61)); }
+    $var: bool r <- false;
+    $if (rd(cx, L_KIND) == K_STR) { lex_next(cx); skip_semis(cx); r <- at_attr(cx, "@const"); }
+    lex_restore(cx, sv);
+    $ret r;
+}
+
+# reads a modification up to its "<-". e: 8 name, 16 length, 24 place of "<-", 32 place of the written type or 0, 40 version, 48 its length or -1
+$fn: cd_header(ptr cx, ptr e) -> bool {
+    wr(e, 32, 0); wr(e, 40, 0); wr(e, 48, 0 - 1);
+    $if (at_word(cx, "$overload") || at_word(cx, "$override")) {
+        lex_next(cx); accept_op(cx, op1(58));
+        decl_name(cx);
+        $if (!accept_op(cx, op2(60, 45))) { accept_op(cx, op1(61)); }
+        $if (rd(cx, L_KIND) != K_STR) { $ret false; }
+        wr(e, 40, perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)) as int64); wr(e, 48, rd(cx, L_SFX));
+        lex_next(cx);
+        skip_semis(cx);
+    }
+    $if (!at_attr(cx, "@const")) { $ret false; }
+    lex_next(cx); accept_op(cx, op1(58));
+    $var: ptr un <- cd_untyped(cx);
+    $if (un as int64 != 0) {
+        wr(e, 8, un as int64); wr(e, 16, rd(cx, C_CDLEN));
+    } $else {
+        $var: ptr tp <- perm_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, tp);
+        wr(e, 32, tp as int64);
+        # the type is read where the value is checked; here it is passed over up to the name before "<-"
+        $loop {
+            $if (rd(cx, L_KIND) == K_EOF || rd(cx, L_KIND) == K_SEMI) { $ret false; }
+            $if (rd(cx, L_KIND) == K_IDENT || at_quoted_name(cx)) {
+                $var: ptr p <- name_ptr(cx);
+                $var: int64 n <- name_len(cx);
+                lex_next(cx);
+                $if (cd_arrow(cx)) { wr(e, 8, p as int64); wr(e, 16, n); $break; }
+            } $else { lex_next(cx); }
+        }
+    }
+    $var: ptr vp <- perm_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, vp);
+    wr(e, 24, vp as int64);
+    $ret true;
+}
+
+# the first pass over a module records its modifications, so that a declaration knows them when it is read
+$fn: cd_scan(ptr cx) -> void {
+    lex_init(cx); lex_next(cx);
+    $var: int64 depth <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (depth == 0 && cd_at_mod(cx)) {
+            $if (rd(cx, C_CDECL) == 0) { wr(cx, C_CDECL, perm_alloc(cx, CDECL_MAX * CDECL_BYTES) as int64); }
+            $var: ptr e <- arena_alloc(cx, CDECL_BYTES);
+            $var: int64 at <- rd(cx, L_START);
+            $if (cd_header(cx, e)) {
+                $var: bool known <- false;
+                $var: int64 i <- 0;
+                $while (i < rd(cx, C_NCDECL)) {
+                    $var: ptr o <- rd(cx, C_CDECL) as ptr + i * CDECL_BYTES;
+                    $if (rd(o, 0) == rd(cx, P_MOD) && rd(o, 56) == at) { known <- true; }
+                    i <- i + 1;
+                }
+                $if (!known && rd(cx, C_NCDECL) < CDECL_MAX) {
+                    wr(e, 0, rd(cx, P_MOD)); wr(e, 56, at);
+                    mem_copy(rd(cx, C_CDECL) as ptr + rd(cx, C_NCDECL) * CDECL_BYTES, e, CDECL_BYTES);
+                    wr(cx, C_NCDECL, rd(cx, C_NCDECL) + 1);
+                }
+            }
+            $continue;
+        }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
+        lex_next(cx);
+    }
+}
+
+# the last bare modification of a constant of this module, or 0
+$fn: cd_last(ptr cx, ptr np, int64 nl) -> ptr {
+    $var: ptr found <- 0 as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, C_NCDECL)) {
+        $var: ptr e <- rd(cx, C_CDECL) as ptr + i * CDECL_BYTES;
+        $if (rd(e, 0) == rd(cx, P_MOD) && rd(e, 48) < 0 && rd(e, 16) == nl && mem_eq(rd(e, 8) as ptr, np, nl)) { found <- e; }
+        i <- i + 1;
+    }
+    $ret found;
+}
+
+# the value of a modification, at "<-", added as the constant np of type ty (a literal type for an untyped constant)
+$fn: cd_value(ptr cx, ptr np, int64 nl, int64 ty, int64 at) -> void {
+    lex_next(cx);
+    wr(cx, P_CTX, 1);
+    parse_expr(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { wr(cx, P_CTX, 0); $ret; }
+    $if (ty == str_type(cx)) {
+        $if (t != T_SLIT) { diag_emit(cx, E_TYPE_MISMATCH, at, "a text constant is modified with a text"); }
+        $else $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) { const_add(cx, np, nl, ty, rd(cx, P_V), rd(cx, P_BIG)); }
+    } $else $if (ty == T_ILIT || ty == T_FLIT) {
+        $if (t != ty) { diag_emit(cx, E_TYPE_MISMATCH, at, "the new value of an untyped constant is a literal of the same kind"); }
+        $else $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) { const_add(cx, np, nl, ty, rd(cx, P_V), rd(cx, P_BIG)); }
+    } $else $if (coerce(cx, ty) && rd(cx, P_K) == 0) {
+        $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) { const_add(cx, np, nl, ty, rd(cx, P_V), rd(cx, P_BIG)); }
+    } $else { diag_emit(cx, E_BAD_OPERAND, at, "the value of a constant must be a constant"); }
+    wr(cx, P_CTX, 0);
+}
+
+# a constant that is declared: at "<-" with the name np, type ty (T_ERR: the declaration writes none). True when a bare modification gives the
+# constant its value; the lexer is then behind the value the declaration writes
+$fn: cd_replaced(ptr cx, ptr np, int64 nl, int64 ty, int64 at) -> bool {
+    $var: ptr e <- cd_last(cx, np, nl);
+    $if (e as int64 == 0) { $ret false; }
+    $if (ty >= T_USER && ty != str_type(cx) && ty_is_aggr(cx, ty)) { diag_emit(cx, E_UNSUPPORTED, at, "\"@const\" on a constant array or struct"); $ret false; }
+    # the value as declared is checked under a name nothing can write, then passed over
+    $var: ptr hidden <- mod_join(cx, np, nl, "$decl", 5, "", 0);
+    $if (ty == T_ERR) { cd_untyped_value(cx, hidden, nl + 5, at); }
+    $else { cd_value(cx, hidden, nl + 5, ty, at); }
+    cd_skip_value(cx);
+    $var: int64 hi <- const_find_mod(cx, hidden, nl + 5, rd(cx, P_MOD));
+    $var: int64 kind <- ty;
+    $if (hi >= 0) { kind <- rd(const_rec(cx, hi), 16); }
+    $if (kind == T_ERR) { $ret true; }
+    $var: ptr back <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, back);
+    $if (rd(e, 32) != 0) {
+        lex_restore(cx, rd(e, 32) as ptr);
+        $var: int64 wt <- parse_type(cx);
+        $if (wt != T_ERR && wt != kind) { diag_emit(cx, E_TYPE_MISMATCH, rd(e, 56), "\"@const\" keeps the type of the constant"); }
+    }
+    lex_restore(cx, rd(e, 24) as ptr);
+    cd_value(cx, np, nl, kind, rd(e, 56));
+    lex_restore(cx, back);
+    $ret true;
+}
+
+# a modification met by a pass: "apply" declares the constant of an overload; "report" says what cannot be modified. The lexer ends behind it
+$fn: cd_modification(ptr cx, bool apply, bool report) -> void {
+    $var: ptr e <- arena_alloc(cx, CDECL_BYTES);
+    $var: int64 at <- rd(cx, L_START);
+    $if (!cd_header(cx, e)) {
+        $if (report) { diag_emit(cx, E_EXPECTED, at, "\"@const: NAME <- value\""); }
+        sync_stmt(cx); end_stmt(cx); $ret;
+    }
+    $var: ptr np <- rd(e, 8) as ptr;
+    $var: int64 nl <- rd(e, 16);
+    $var: int64 base <- const_find_mod(cx, np, nl, rd(cx, P_MOD));
+    $var: bool fits <- base >= 0 && rd(const_rec(cx, base), 56) == 0;
+    $if (!fits) {
+        $if (report) { diag_emit(cx, E_UNSUPPORTED, at, "\"@const\" here: it changes a number, bool, char, enum or text constant of the same file"); }
+        cd_skip_value(cx); end_stmt(cx); $ret;
+    }
+    $if (rd(e, 48) >= 0 && (apply || report)) {
+        $var: int64 ty <- rd(const_rec(cx, base), 16);
+        $var: ptr full <- mod_join(cx, np, nl, ".", 1, rd(e, 40) as ptr, rd(e, 48));
+        $var: int64 fl <- nl + 1 + rd(e, 48);
+        $if (report) {
+            $var: int64 seen <- 0;
+            $var: int64 i <- 0;
+            $while (i < rd(cx, C_NCDECL)) {
+                $var: ptr o <- rd(cx, C_CDECL) as ptr + i * CDECL_BYTES;
+                $if (rd(o, 0) == rd(cx, P_MOD) && rd(o, 56) < at && rd(o, 16) == nl && rd(o, 48) == rd(e, 48) && mem_eq(rd(o, 8) as ptr, np, nl) && mem_eq(rd(o, 40) as ptr, rd(e, 40) as ptr, rd(e, 48))) { seen <- 1; }
+                i <- i + 1;
+            }
+            $if (seen == 1) { diag_emit(cx, E_DUPLICATE, at, "this version of the constant"); }
+        }
+        $if (rd(e, 32) != 0) {
+            lex_restore(cx, rd(e, 32) as ptr);
+            $var: int64 wt <- parse_type(cx);
+            $if (wt != T_ERR && wt != ty && report) { diag_emit(cx, E_TYPE_MISMATCH, at, "\"@const\" keeps the type of the constant"); }
+            lex_restore(cx, rd(e, 24) as ptr);
+        }
+        # a value that did not give a constant in the quiet pass is read again here, where its faults are reported
+        $if (const_find_mod(cx, full, fl, rd(cx, P_MOD)) < 0) { cd_value(cx, full, fl, ty, at); }
+        $else { cd_skip_value(cx); }
+    } $else { cd_skip_value(cx); }
+    end_stmt(cx);
+}
+
+# "$const: name;" in a function: the variable of this block cannot be changed from here on. False when this is not that form
+$fn: cd_freeze(ptr cx) -> bool {
+    $if (rd(cx, L_KIND) != K_IDENT) { $ret false; }
+    $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (li < 0) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (rd(cx, L_KIND) != K_SEMI && !tok_is_op(cx, op1(125))) { lex_restore(cx, sv); $ret false; }
+    $var: ptr r <- loc_rec(cx, li);
+    $var: int64 t <- rd(r, 16);
+    $if (rd(r, 40) != rd(cx, P_DEPTH)) { diag_emit(cx, E_UNSUPPORTED, at, "\"$const: name;\" for a variable of an outer block: the change would not hold on every path"); }
+    $else $if (bor_conflict(cx, rd(r, 24), 0)) { diag_emit(cx, E_BORROW, at, "the variable is borrowed mutably, so it cannot become a constant here"); }
+    $else $if (t >= T_USER && (ty_is_ref(cx, t) || ty_is_slice(cx, t))) { diag_emit(cx, E_UNSUPPORTED, at, "\"$const: name;\" for a reference or a slice: what it refers to would stay writable"); }
+    $else { wr(r, 32, 1); }
+    end_stmt(cx);
+    $ret true;
+}
+
+# ---- constants and enums used in expressions --------------------------------------------------------------------------------------------
+# "$const:"X"", "$const:X" and "$enum:"E"" ; ""E"::member" ; "E.has("m")", "E.$keys", "E.$values", "E.$all". False when the lexer is at none
+$fn: cd_primary(ptr cx) -> bool {
+    $var: int64 at <- rd(cx, L_START);
+    $if (at_word(cx, "$const") || at_word(cx, "$enum")) {
+        $var: bool isconst <- at_word(cx, "$const");
+        lex_next(cx);
+        accept_op(cx, op1(58));
+        $if (rd(cx, L_KIND) != K_STR && rd(cx, L_KIND) != K_IDENT) { p_fail(cx, E_EXPECTED, "a name"); $ret true; }
+        $var: ptr np <- tok_ptr(cx);
+        $var: int64 nl <- tok_len(cx);
+        $if (rd(cx, L_KIND) == K_STR) { np <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
+        lex_next(cx);
+        $if (isconst) {
+            $var: int64 ci <- const_find(cx, np, nl);
+            $if (ci < 0 || rd(const_rec(cx, ci), 56) == 1 || loc_find(cx, np, nl) >= 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "constant (a name with \"::\" names a namespace, which compl does not have; a constant of a function is written by its name)"); p_err(cx); $ret true; }
+            $var: ptr cr <- const_rec(cx, ci);
+            $if (rd(cr, 56) == 2) { p_set(cx, 2, rd(cr, 16), vir_def(cx, VO_STRADDR | (T_PTR <&s 8), T_PTR, 0, 0, rd(cr, 24))); $ret true; }
+            p_set(cx, 0, rd(cr, 16), rd(cr, 24));
+            wr(cx, P_BIG, rd(cr, 40));
+            $if (rd(cr, 16) == str_type(cx)) { wr(cx, P_T, T_SLIT); }
+            $ret true;
+        }
+        $var: int64 et <- ty_find_named(cx, np, nl);
+        $if (et < T_USER) { diag_emit(cx, E_UNKNOWN_NAME, at, "enum"); p_err(cx); $ret true; }
+        $if (tok_is_op(cx, op2(58, 58))) { parse_path_tid(cx, et, at); $ret true; }
+        $if (tok_is_op(cx, op1(46))) { cd_enum_word(cx, et, at); $ret true; }
+        p_fail(cx, E_EXPECTED, "\"::\" or \".\" behind \"$enum: name\"");
+        $ret true;
+    }
+    $var: bool quoted <- rd(cx, L_KIND) == K_STR && rd(cx, L_FLAVOR) != S_FMT;
+    $if (!quoted && (rd(cx, L_KIND) != K_IDENT || loc_find(cx, tok_ptr(cx), tok_len(cx)) >= 0)) { $ret false; }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $if (quoted) { np <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $if (quoted && tok_is_op(cx, op2(58, 58))) {
+        $var: int64 qt <- ty_find_named(cx, np, nl);
+        $if (qt < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "type (a quoted name before \"::\" names a type; compl has no namespaces)"); lex_next(cx); lex_next(cx); p_err(cx); $ret true; }
+        parse_path_tid(cx, qt, at);
+        $ret true;
+    }
+    $if (tok_is_op(cx, op1(46))) {
+        $var: ptr dot <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, dot);
+        lex_next(cx);
+        $var: bool word <- at_word(cx, "$keys") || at_word(cx, "$values") || at_word(cx, "$all") || (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "has"));
+        lex_restore(cx, dot);
+        $if (word && const_find(cx, np, nl) < 0) {
+            $var: int64 et <- ty_find_named(cx, np, nl);
+            $if (et >= T_USER && (ty_is_enum(cx, et) || ty_is_tagged(cx, et))) { cd_enum_word(cx, et, at); $ret true; }
+        }
+    }
+    lex_restore(cx, sv);
+    $ret false;
+}
+
+# at the "." behind the name of the enum et
+$fn: cd_enum_word(ptr cx, int64 et, int64 at) -> void {
+    lex_next(cx);
+    $if (!ty_need(cx, et, at)) { p_err(cx); $ret; }
+    $var: ptr rec <- ty_rec(cx, et);
+    $var: ptr vars <- rd(rec, 48) as ptr;
+    $var: int64 n <- rd(rec, 56);
+    $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "has")) {
+        lex_next(cx);
+        $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+        $if (rd(cx, L_KIND) != K_STR || rd(cx, L_FLAVOR) == S_FMT) { p_fail(cx, E_UNSUPPORTED, "\"has\" with a name that is not written as a text in the program (no names are looked up from data)"); skip_group(cx); $ret; }
+        $var: int64 vi <- ty_enum_find(cx, et, rd(cx, L_VAL) as ptr, rd(cx, L_SFX));
+        lex_next(cx);
+        $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+        $var: int64 yes <- 0;
+        $if (vi >= 0) { yes <- 1; }
+        p_const(cx, T_BOOL, yes);
+        $ret;
+    }
+    $var: bool keys <- at_word(cx, "$keys");
+    $if (!keys && !at_word(cx, "$values") && !at_word(cx, "$all")) { p_fail(cx, E_UNSUPPORTED, "this member of an enum type (\"has\", \"$keys\", \"$values\" and \"$all\" are accepted)"); $ret; }
+    lex_next(cx);
+    $if (n < 1 || n > 4096) { p_fail(cx, E_UNSUPPORTED, "the members of an enum with none or more than 4096"); $ret; }
+    $if (!keys && ty_is_tagged(cx, et)) { p_fail(cx, E_UNSUPPORTED, "the values of an enum with payloads"); $ret; }
+    $var: int64 elem <- et;
+    $if (keys) { elem <- str_type(cx); }
+    $var: int64 whole <- ty_array(cx, elem, n);
+    $var: int64 addr <- new_region_addr(cx, whole);
+    $var: int64 size <- ty_size_of(cx, elem);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (keys) {
+            fs_literal(cx, rd(vars, i * 64) as ptr, rd(vars, i * 64 + 8));
+            $if (!coerce(cx, elem)) { p_err(cx); $ret; }
+            vir_emit(cx, VO_MEMCPY, 0, ptr_plus(cx, addr, i * size), mat(cx), size);
+        } $else {
+            p_const(cx, et, rd(vars, i * 64 + 16));
+            vir_emit(cx, VO_STORE | (ty_mach(cx, et) <&s 8), 0, ptr_plus(cx, addr, i * size), mat(cx), 0);
+        }
+        i <- i + 1;
+    }
+    p_set(cx, 2, whole, addr);
+}

@@ -33,7 +33,12 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 | 4.2, 4.3 updating, instantiating | partly | `C(..)`, `C.$init(..)` accepted; `@cls`, `$obj:new::`, versions not |
 | 4.4 visibility sigils, lifecycle | partly | `$drop` order child first accepted; the sigil matrix (`E0809`, `E0810`) not built |
 | 4.5 receivers | accepted | listed `$cslf` still accepted until the tree is migrated |
-| 5 to 24 enums to main block | not probed | |
+| 5.1, 5.3 enums (new forms: `"E"::M`, `$enum:"E"::M`, `E.has("m")`, `E.$keys`, `E.$values`, `E.$all` as the values) | partly | compiles; `has` takes a text written in the program only; text valued enums (`$dtype`) refused by name |
+| 5.2 modifying an enum | not accepted | `@enum` refused |
+| 5.4 representation and conversions | partly | `: u8` base type compiles; `from_discr`, `try_from`, `values`, `names` refused by name; `name()`, `@repr(C)`, duplicate rules not probed |
+| 6.1 to 6.4 constants (new: `Type:NAME`, quoted names, untyped `$name <- "X" <- v`, `$const:X`, `$const:"X"`, `$const: name;` in a function, `@const` bare and after `$overload`) | partly | compiles. `@const`: numbers, `bool`, `char`, enums and texts of the same file; a bare value that a later one replaces is not checked. `$const: name;` only for a variable of the same block that is not borrowed mutably and is no reference or slice. A bare `"X"` stays a text (Section 3). Namespace forms not accepted |
+| 6.5 constant evaluation | partly | joining texts in a constant is refused (unclear message); the `$comptime` example not accepted (Section 3, `>>`) |
+| 7 to 24 variables to main block | not probed | |
 | 25 to 31 routines, decorators, invariants, lambdas | not probed | decorators with hooks and `$lambda` accepted by earlier tests |
 
 ### `conditional,control-and-loops.md`
@@ -132,6 +137,7 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 
 | Written | State of checking |
 | :--- | :--- |
+| constant and enum forms of `struct,classes-and-functions.md` 5 and 6 (`bytecode/declarations.vtra`) | compiled; the compiler rebuilds itself; the 475 sources of `tests/vetrac/compl/lang` give the same bytes or the same refusals as the compiler before; probes compiled, nothing run |
 | indented layout, step L1 (`bytecode/layout.vtra`, page 26 Section 7.1) | an official build ran its own `lang/layout_*` and part of the `lang/err_layout_*` programs (the others on the build before); the full verification was stopped before its end |
 | indented layout, step L2 and parts of L3: inferred locals, literals, classes and data classes, `global`, conditional expressions, `in`, `is None`, truth of conditions, negative index, formatted and single quoted strings, decorators | compiled into the compiler; no program run |
 | `T[n] name` and `T{n} name` as array fields, `char[n]`; quoted type names after `$impl` | compiled into the compiler; no program run |
@@ -155,4 +161,6 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 | :--- | :--- | :--- |
 | `struct,classes-and-functions.md` 2.2 `$vars` writes `cmplx32:x4`, other struct forms write type first | field spelling inside `$vars` | `$vars` takes `type:name`; `.add` takes the spellings of a struct body |
 | `struct,classes-and-functions.md` 2.2, 3.2 say "modify" without saying from where it holds | whether earlier uses see a bare modification | they do: a modification is part of compiling the file, so every use sees one definition |
+| `struct,classes-and-functions.md` 6.4 reads `val = "{Const_Name}";` as the constant; elsewhere a quoted string is a text | what a bare quoted name is | a text; `$const:"NAME"` reaches the constant. **Owner question** |
+| `struct,classes-and-functions.md` 6.5 example uses `c >> 1` as a shift; in the operator conventions `>>` is a comparison | meaning of `>>` | unchanged (comparison). **Owner question** |
 | `struct,classes-and-functions.md` 2.1, 2.2 write array fields `char[100] x7` and `str{100} x4` | `compl` writes `Arr[char:100]` | not yet accepted; listed under 2.1 |

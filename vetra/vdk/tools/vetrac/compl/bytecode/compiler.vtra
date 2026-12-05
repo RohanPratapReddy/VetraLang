@@ -8488,6 +8488,7 @@ $fn: parse_primary(ptr cx) -> void {
     $var: int64 k <- rd(cx, L_KIND);
     $var: int64 want <- rd(cx, P_WANT);
     wr(cx, P_WANT, 0);
+    $if ((k == K_STR || k == K_IDENT || k == K_DOLLAR) && cd_primary(cx)) { $ret; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$if")) { parse_if_expr(cx, want); $ret; }
     $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "if") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { parse_if_expr(cx, want); $ret; }
     $if (k == K_LABEL || (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "loop") && at_loop_expr(cx)) || (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$loop"))) { parse_loop_expr(cx, want); $ret; }
@@ -8910,6 +8911,7 @@ $fn: parse_path_tid(ptr cx, int64 tid, int64 at) -> void {
     $if (ty_is_tagged(cx, tid)) { construct_variant(cx, tid, mp, ml, mat_); $ret; }
     $if (ty_is_enum(cx, tid)) {
         $var: int64 vi <- ty_enum_find(cx, tid, mp, ml);
+        $if (vi < 0 && (name_is(mp, ml, "from_discr") || name_is(mp, ml, "try_from") || name_is(mp, ml, "values") || name_is(mp, ml, "names"))) { diag_emit(cx, E_UNSUPPORTED, mat_, "the generated conversion functions of enums (from_discr, try_from, values, names): not generated; \"E.$values\" and \"E.$keys\" list the members"); skip_group(cx); p_err(cx); $ret; }
         $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, mat_, "enum variant"); p_err(cx); $ret; }
         p_set(cx, 0, tid, rd(rd(ty_rec(cx, tid), 48) as ptr, vi * 64 + 16));
         $ret;
@@ -11939,6 +11941,10 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $if (owned != 2) { lex_next(cx); }
     $var: int64 from <- 0 - 1;
     accept_op(cx, op1(58));
+    $if (is_const == 1 && owned == 0 && cd_freeze(cx)) { $ret; }
+    $var: ptr untyped <- 0 as ptr;
+    $var: int64 untyped_len <- 0;
+    $if (is_const == 1 && owned == 0) { untyped <- cd_untyped(cx); untyped_len <- cd_name_len(cx); }
     $if (at_tuple_pattern(cx)) { stmt_destructure(cx, true, is_const); $ret; }
     $var: int64 star <- at_star_pattern(cx);
     $if (star != 0) { stmt_unpack(cx, star, is_const); $ret; }
@@ -11947,22 +11953,27 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     # "$infer" stands for the type of the first value; only the rewrite of indented files writes it. "$obj:new" declares the same way
     $var: bool object <- rd(cx, C_OBJDECL) != 0;
     wr(cx, C_OBJDECL, 0);
-    $var: bool infer <- object || at_word(cx, "$infer");
+    $var: bool infer <- object || at_word(cx, "$infer") || untyped as int64 != 0;
     $var: int64 ty <- T_ERR;
-    $if (infer && !object) {
+    $if (infer && !object && untyped as int64 == 0) {
         $if (rd(cx, C_LAYCUR) == 0) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "a variable states its type"); }
         lex_next(cx);
     }
-    $if (!infer) { ty <- parse_type(cx); }
+    $if (!infer) { ty <- parse_type(cx); accept_op(cx, op1(58)); }
     $var: int64 slk <- rd(cx, C_SLKIND);
     $if (ty == T_ERR || !(ty_is_slice(cx, ty) || ty_is_dyn(cx, ty))) { slk <- 0; }
     $var: int64 secret <- rd(cx, C_SAWSEC);
     wr(cx, C_SECOK, 0);
-    $if (rd(cx, L_KIND) != K_IDENT && !(object && at_quoted_name(cx))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variable name"); sync_stmt(cx); end_stmt(cx); $ret; }
-    $var: ptr np <- name_ptr(cx);
-    $var: int64 nl <- name_len(cx);
+    $var: ptr np <- untyped;
+    $var: int64 nl <- untyped_len;
     $var: int64 at <- rd(cx, L_START);
-    lex_next(cx);
+    $if (untyped as int64 == 0) {
+        $if (rd(cx, L_KIND) != K_IDENT && !((object || is_const == 1) && at_quoted_name(cx))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variable name"); sync_stmt(cx); end_stmt(cx); $ret; }
+        np <- name_ptr(cx);
+        nl <- name_len(cx);
+        at <- rd(cx, L_START);
+        lex_next(cx);
+    }
     $if (ty == T_VOID || ty == T_NEVER) { diag_emit(cx, E_TYPE_MISMATCH, at, "a variable cannot be void"); ty <- T_ERR; }
     $var: int64 val <- 0;
     $var: int64 region <- 0 - 1;
@@ -13555,14 +13566,25 @@ $fn: parse_lambda(ptr cx, int64 want) -> void {
 }
 
 $fn: parse_top_const(ptr cx) -> void {
-    # after $const : Type NAME <- constant ;
+    # after $const : Type NAME <- constant ; "Type:NAME", a quoted name, and "NAME <- constant" or "$name <- "NAME" <- constant" without a type
+    $var: int64 start <- rd(cx, L_START);
+    $var: ptr un <- cd_untyped(cx);
+    $if (un as int64 != 0) {
+        $var: int64 ul <- cd_name_len(cx);
+        $if (!cd_replaced(cx, un, ul, T_ERR, start)) { cd_untyped_value(cx, un, ul, start); }
+        end_stmt(cx);
+        $ret;
+    }
     $var: int64 ty <- parse_type(cx);
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a constant name"); sync_stmt(cx); end_stmt(cx); $ret; }
-    $var: ptr np <- tok_ptr(cx);
-    $var: int64 nl <- tok_len(cx);
+    accept_op(cx, op1(58));
+    $if (rd(cx, L_KIND) != K_IDENT && !at_quoted_name(cx)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a constant name"); sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: ptr np <- name_ptr(cx);
+    $var: int64 nl <- name_len(cx);
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
-    $if (!expect_op(cx, op2(60, 45), "<-")) { sync_stmt(cx); end_stmt(cx); $ret; }
+    $if (!tok_is_op(cx, op2(60, 45))) { expect_op(cx, op2(60, 45), "<-"); sync_stmt(cx); end_stmt(cx); $ret; }
+    $if (ty != T_ERR && cd_replaced(cx, np, nl, ty, at)) { end_stmt(cx); $ret; }
+    lex_next(cx);
     $if (ty != T_ERR && ty_is_array(cx, ty)) { parse_const_array(cx, ty, np, nl, at); end_stmt(cx); $ret; }
     $if (ty != T_ERR && ty_is_struct(cx, ty) && ty != str_type(cx)) { parse_const_struct(cx, ty, np, nl, at); end_stmt(cx); $ret; }
     wr(cx, P_CTX, 1);
@@ -14078,10 +14100,12 @@ $fn: prescan_aliases(ptr cx) -> void {
 $fn: prescan_decls(ptr cx) -> void {
     wr(cx, C_QUIET, 1);
     prescan_aliases(cx);
+    cd_scan(cx);
     lex_init(cx); lex_next(cx);
     $var: int64 depth <- 0;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (depth == 0 && cd_at_mod(cx)) { cd_modification(cx, true, false); $continue; }
         $if (depth == 0 && at_word(cx, "$const")) {
             lex_next(cx); accept_op(cx, op1(58));
             parse_top_const(cx);
@@ -14162,6 +14186,7 @@ $fn: prescan_sigs(ptr cx) -> void {
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
         }
+        $if (depth == 0 && cd_at_mod(cx)) { cd_modification(cx, false, false); $continue; }
         $if (depth == 0 && at_modification(cx)) { top_modification(cx, 1); wr(cx, C_SIGBLOB, 0); $continue; }
         $if (depth == 0 && (at_word(cx, "$async") || at_word(cx, "$const_time"))) { async_mark(cx); $continue; }
         $if (depth == 0 && at_routine_decl(cx)) { lex_next(cx); accept_op(cx, op1(58)); parse_signature(cx, 1); skip_semis(cx); $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $continue; }
@@ -14194,6 +14219,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
         $if (at_routine_decl(cx)) { switch_refuse(cx, SW_ASYNC, rd(cx, L_START)); }
         $if (at_word(cx, "$fn") || at_routine_decl(cx)) { lex_next(cx); accept_op(cx, op1(58)); mod_declared(cx, 0); parse_function(cx); wr(cx, C_SIGBLOB, 0); $continue; }
+        $if (cd_at_mod(cx)) { cd_modification(cx, false, true); $continue; }
         $if (at_modification(cx)) { top_modification(cx, 0); wr(cx, C_SIGBLOB, 0); $continue; }
         $if (at_word(cx, "$extern")) { decl_extern(cx, 0); $continue; }
         $if (at_word(cx, "$atomic")) { top_atomic(cx); $continue; }
@@ -14261,6 +14287,10 @@ $fn: top_type_decl(ptr cx) -> void {
     $if (at_word(cx, "$enum")) { kind <- TK_ENUM; }
     lex_next(cx); accept_op(cx, op1(58));
     decl_name(cx);
+    $if (kind == TK_ENUM && tok_is_op(cx, op1(40))) {
+        diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "an enum header in brackets (text valued enums, \"$dtype\"): enum values are integers");
+        skip_to_brace(cx); skip_body(cx); $ret;
+    }
     $if (rd(cx, L_KIND) != K_IDENT && rd(cx, L_KIND) != K_DOLLAR && !at_quoted_name(cx)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a type name"); sync_stmt(cx); $ret; }
     $var: int64 tid <- ty_find_named(cx, name_ptr(cx), name_len(cx));
     $if (tid < 0) { sync_stmt(cx); $ret; }
