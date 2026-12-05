@@ -4125,7 +4125,9 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
             skip_member(cx); $continue;
         }
         $if (at_word(cx, "$id")) { lex_next(cx); accept_op(cx, op1(58)); const_int(cx); skip_semis(cx); $continue; }
-        $if (at_word(cx, "$field") || at_word(cx, "$attr")) { lex_next(cx); accept_op(cx, op1(58)); }
+        $if (at_iht_block(cx)) { iht_block(cx, fields, n); $continue; }
+        # "$var: T name" is the attribute spelling of the conventions, "$struct: S name" a composed member
+        $if (at_word(cx, "$field") || at_word(cx, "$attr") || at_word(cx, "$var") || at_word(cx, "$struct")) { lex_next(cx); accept_op(cx, op1(58)); }
         $var: int64 at <- rd(cx, L_START);
         wr(cx, C_SLKIND, 0);
         $if (!parse_field_type_name(cx, tmp)) { sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
@@ -4167,6 +4169,52 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
     }
     wr(rec, 40, fields as int64); wr(rec, 48, n); wr(rec, 160, has_def);
     wr(rec, 16, al); wr(rec, 8, align_up(off, al));
+}
+# "if $pcls { .. }" (what children inherit) and "if $chcls { .. }" (what this child inherits) inside a class body
+$fn: at_iht_block(ptr cx) -> bool {
+    $if (!at_word(cx, "$if") && !(rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "if"))) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool yes <- at_word(cx, "$pcls") || at_word(cx, "$chcls");
+    lex_restore(cx, sv);
+    $ret yes;
+}
+$fn: skip_iht_block(ptr cx) -> void {
+    lex_next(cx); lex_next(cx);
+    $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+    $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); }
+}
+# inheritance takes everything: "$iht::$all;" says that and is accepted. A choice of members and "$idep" are refused by name, and so is
+# "$all" over a parent with attributes whose names begin with "_", which it would have to leave out. "fields" holds the n inherited ones
+$fn: iht_block(ptr cx, ptr fields, int64 n) -> void {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx); lex_next(cx);
+    $var: bool plain <- accept_op(cx, op1(123));
+    $while (plain) {
+        skip_semis(cx);
+        $if (accept_op(cx, op1(125))) { $break; }
+        plain <- at_word(cx, "$iht");
+        $if (plain) { lex_next(cx); plain <- accept_op(cx, op2(58, 58)); }
+        $if (plain) { plain <- at_word(cx, "$all"); }
+        $if (plain) { lex_next(cx); }
+    }
+    $if (!plain) {
+        diag_emit(cx, E_UNSUPPORTED, at, "of the inheritance statements only \"$iht::$all;\" is built: a choice of members and \"$idep\" are not, so everything would be inherited");
+    }
+    $var: int64 i <- 0;
+    $while (plain && i < n) {
+        $var: ptr name <- rd(fields, i * 48) as ptr;
+        $if (rd(fields, i * 48 + 8) > 0 && load_u8(name) == 95) {
+            diag_emit(cx, E_UNSUPPORTED, at, "\"$iht::$all\" leaves out members whose names begin with \"_\", which is not built: the parent has such an attribute");
+            plain <- false;
+        }
+        i <- i + 1;
+    }
+    lex_restore(cx, sv);
+    skip_iht_block(cx);
 }
 $fn: ty_field_find_in(ptr fields, int64 n, ptr name, int64 len) -> int64 {
     $var: int64 i <- 0;
@@ -13795,6 +13843,8 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
         $if (at_word(cx, "$sync")) { $if (!sync_mark(cx, 1)) { skip_member(cx); } $continue; }
+        # read and reported with the attributes of the class
+        $if (in_struct == 1 && at_iht_block(cx)) { skip_iht_block(cx); $continue; }
         $if (cmod_member(cx)) { static_member <- 0; $continue; }
         $if (at_word(cx, "$@")) { decorated_function(cx, prescan_mode); $continue; }
         $if (at_word(cx, "$async") || at_word(cx, "$comptime") || at_word(cx, "$const_time")) { async_mark(cx); $continue; }
