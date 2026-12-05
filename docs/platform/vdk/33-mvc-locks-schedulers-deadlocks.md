@@ -232,6 +232,15 @@ once `mvc_rcu_elapsed` answers true (`mvc_rcu_synchronize` spins, `mvc_rcu_wait`
 that data is reached only inside through the fetched address, that writers keep each other out, or that no reader stays inside for good. There
 are no deferred release callbacks and nothing is released. Memory ordering has been reasoned about only, never exercised.
 
+### 6.5 Structures for several writers (`library/core/many`)
+
+Written 2026-12-05, compiled only; kernel and user profiles on targets with compare and swap (refused on ARMv6-M and SPARC V8).
+
+| Structure | Behaviour | Limit |
+| :--- | :--- | :--- |
+| `MvcManyQueue` | bounded queue of values of one size, several writers and readers, the program's memory; put and take answer false and never wait | no lock, but not lock free in the strict sense: a writer stopped between claiming a cell and publishing it holds back the readers at that cell |
+| `MvcSlotStack` | lock free stack of slot numbers (at most 65535), the free list of a pool | a head that left and came back goes unnoticed after exactly a multiple of 65536 changes between one reader's look and its swap; a number pushed twice is not detected |
+
 ## 7. Storage
 
 | Object | Supplied by | Size |
@@ -286,8 +295,9 @@ Added later on 2026-12-05: `cores.vtra`, `queuelocks.vtra`, `library/kernel/adap
 lines (`middle/words.vtra`). Syntax compiled only (probes in the kernel and firmware profiles; test `run/lock_cores`, not run). Memory ordering
 between cores has been reasoned about only, never exercised.
 
-Then `crosslocks.vtra` and `rcu.vtra` (Sections 6.3, 6.4; test `run/cross_core_sync`, not run). Not written: lock free structures with several
-writers, tests run of the schedulers and tracked locks.
+Then `crosslocks.vtra` and `rcu.vtra` (Sections 6.3, 6.4; test `run/cross_core_sync`, not run), and `many.vtra` (Section 6.5; test
+`run/many_writers`, one flow of control only, not run). Not written: unbounded lock free structures (they need a way to reclaim nodes), tests
+run of the schedulers and tracked locks.
 
 ## 10. Executor and interpreter (`vdk/vre/vvm`)
 

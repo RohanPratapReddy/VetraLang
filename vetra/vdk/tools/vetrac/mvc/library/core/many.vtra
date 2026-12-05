@@ -1,0 +1,128 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library: structures without locks for several writers and several readers, in storage of the program (kernel and user profiles,
+# which have atomics, on targets with compare and swap; not ARMv6-M, where mvc refuses it). Imported by name: the facade of the core library
+# does not hold it. Not tracked by the deadlock methods, since nothing here waits for another flow of control.
+
+# ---- bounded queue ------------------------------------------------------------------------------------------------------------------------
+# values of one size, first claimed first delivered. Each cell carries a count that says whose turn it is (the method of D. Vyukov's bounded
+# queue). There is no lock, and put and take never wait for anyone: they answer false. It is not lock free in the strict sense: a writer
+# stopped between claiming a cell and publishing it holds back the readers at that cell, which see the queue as empty until it goes on. So a
+# handler that interrupts a writer on the same core must not repeat take until it succeeds.
+$struct: MvcManyQueue { usize memory; usize stride; usize value; usize mask; usize puts; usize takes; }
+
+# bytes of one cell for values of the given size: a count, then the value rounded up to the size of a count
+$fn: mvc_many_cell(usize value_bytes) -> usize {
+    $var: usize word <- $sizeof(usize);
+    $ret word + ((value_bytes + word - 1) & ~(word - 1));
+}
+$fn: mvc_many_count(*MvcManyQueue q, usize position) -> *usize { $ret ((q.memory + (position & q.mask) * q.stride) as ptr) as *usize; }
+$fn: mvc_many_copy(usize into, usize from, usize bytes) -> void {
+    $var: usize k <- 0;
+    $while (k < bytes) {
+        *(((into + k) as ptr) as *uint8) <- *(((from + k) as ptr) as *uint8);
+        k <- k + 1;
+    }
+}
+# capacity: a power of two, at least 2. memory: aligned to the size of usize, of at least capacity * mvc_many_cell(value_bytes) bytes. Call
+# before any other flow of control knows the queue. False when something does not fit
+$fn: mvc_many_init(*MvcManyQueue q, ptr memory, usize memory_bytes, usize value_bytes, usize capacity) -> bool {
+    $if (capacity < 2 || (capacity & (capacity - 1)) != 0 || value_bytes == 0 || value_bytes > memory_bytes) { $ret false; }
+    $if (((memory as usize) & ($sizeof(usize) - 1)) != 0) { $ret false; }
+    $var: usize stride <- mvc_many_cell(value_bytes);
+    $if (capacity > memory_bytes // stride) { $ret false; }
+    q.memory <- memory as usize;
+    q.stride <- stride;
+    q.value <- value_bytes;
+    q.mask <- capacity - 1;
+    $var: usize k <- 0;
+    $while (k < capacity) {
+        atomic_store(mvc_many_count(q, k), k, MemoryOrder::Relaxed);
+        k <- k + 1;
+    }
+    atomic_store(&q.puts, 0, MemoryOrder::Relaxed);
+    atomic_store(&q.takes, 0, MemoryOrder::Release);
+    $ret true;
+}
+# copies the value at from into the queue; false when it is full
+$fn: mvc_many_put(*MvcManyQueue q, ptr from) -> bool {
+    $loop {
+        $var: usize at <- atomic_load(&q.puts, MemoryOrder::Relaxed);
+        $var: *usize count <- mvc_many_count(q, at);
+        $var: usize turn <- atomic_load(count, MemoryOrder::Acquire) -% at;
+        $if (turn == 0) {
+            $if (atomic_compare_exchange(&q.puts, at, at +% 1, MemoryOrder::SeqCst) == at) {
+                mvc_many_copy((count as ptr) as usize + $sizeof(usize), from as usize, q.value);
+                atomic_store(count, at +% 1, MemoryOrder::Release);
+                $ret true;
+            }
+        } $else {
+            # behind: the cell still holds a value of the round before
+            $if ((turn as isize) < 0) { $ret false; }
+        }
+    }
+}
+# copies the oldest value to into; false when none is ready
+$fn: mvc_many_take(*MvcManyQueue q, ptr into) -> bool {
+    $loop {
+        $var: usize at <- atomic_load(&q.takes, MemoryOrder::Relaxed);
+        $var: *usize count <- mvc_many_count(q, at);
+        $var: usize turn <- atomic_load(count, MemoryOrder::Acquire) -% (at +% 1);
+        $if (turn == 0) {
+            $if (atomic_compare_exchange(&q.takes, at, at +% 1, MemoryOrder::SeqCst) == at) {
+                mvc_many_copy(into as usize, (count as ptr) as usize + $sizeof(usize), q.value);
+                atomic_store(count, at +% q.mask +% 1, MemoryOrder::Release);
+                $ret true;
+            }
+        } $else {
+            $if ((turn as isize) < 0) { $ret false; }
+        }
+    }
+}
+
+# ---- stack of slot numbers ----------------------------------------------------------------------------------------------------------------
+# lock free: a list of free slots of a pool, the numbers 0 to slots - 1. The head holds the first number plus one in its low half and a count
+# of changes in its high half, so that a head that left and came back is noticed unless exactly a multiple of 65536 changes happened between
+# one reader's look and its swap. A number must not be pushed while it is in the stack: nothing tests that.
+$struct: MvcSlotStack { uint32 head; usize links; uint32 slots; }
+
+$fn: mvc_slot_link(*MvcSlotStack s, uint32 slot) -> *uint32 { $ret ((s.links + (slot as usize) * 4) as ptr) as *uint32; }
+# links: storage for one uint32 for each slot (at most 65535). full: the stack starts holding every number, 0 on top
+$fn: mvc_slot_init(*MvcSlotStack s, *uint32 links, uint32 slots, bool full) -> bool {
+    $if (slots == 0 || slots > 65535) { $ret false; }
+    s.links <- (links as ptr) as usize;
+    s.slots <- slots;
+    $var: uint32 k <- 0;
+    $while (k < slots) {
+        $var: uint32 next <- 0;
+        $if (full && k + 1 < slots) { next <- k + 2; }
+        atomic_store(mvc_slot_link(s, k), next, MemoryOrder::Relaxed);
+        k <- k + 1;
+    }
+    $var: uint32 first <- 0;
+    $if (full) { first <- 1; }
+    atomic_store(&s.head, first, MemoryOrder::Release);
+    $ret true;
+}
+$fn: mvc_slot_push(*MvcSlotStack s, uint32 slot) -> bool {
+    $if (slot >= s.slots) { $ret false; }
+    $loop {
+        $var: uint32 seen <- atomic_load(&s.head, MemoryOrder::Relaxed);
+        atomic_store(mvc_slot_link(s, slot), seen & 0xffff, MemoryOrder::Relaxed);
+        $var: uint32 made <- ((seen & 0xffff0000) +% 0x10000) | (slot + 1);
+        $if (atomic_compare_exchange(&s.head, seen, made, MemoryOrder::SeqCst) == seen) { $ret true; }
+    }
+}
+$fn: mvc_slot_pop(*MvcSlotStack s, *uint32 slot) -> bool {
+    $loop {
+        $var: uint32 seen <- atomic_load(&s.head, MemoryOrder::Acquire);
+        $var: uint32 first <- seen & 0xffff;
+        $if (first == 0) { $ret false; }
+        $var: uint32 next <- atomic_load(mvc_slot_link(s, first - 1), MemoryOrder::Relaxed);
+        $var: uint32 made <- ((seen & 0xffff0000) +% 0x10000) | (next & 0xffff);
+        $if (atomic_compare_exchange(&s.head, seen, made, MemoryOrder::SeqCst) == seen) {
+            *slot <- first - 1;
+            $ret true;
+        }
+    }
+}
