@@ -1,0 +1,265 @@
+$lang: 6;
+# Further linear system operations of docs/std/math/std-signals-library.md: partial fractions of a proper or improper
+# ratio with distinct poles and their recombination, the zeros of a single input single output system and the
+# reduction of a stable system by balancing its two gramians and keeping the strongest states.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+$import: ../kernel/poly;
+$import: ../../algorithm/core/core::{AlgoError};
+$import: ../../algorithm/math_nt/linalg_numerical::{jacobi_eigen_symmetric, LinAlgEigenResult};
+$import: ./statespace;
+
+# ratio = direct polynomial (highest power first) plus the sum of residue over (variable minus pole)
+$struct: PartialFractions {
+    $list[Cplx] residues;
+    $list[Cplx] poles;
+    $list[float64] direct;
+}
+
+# hankel holds the singular values of the full system, largest first; discarded_bound is twice the sum of those left out
+$struct: ReducedSystem {
+    StateSpace system;
+    $list[float64] hankel;
+    float64 discarded_bound;
+}
+
+$fn: _rd_finite(x: &$list[float64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { $if (!r_is_finite(x[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: _rd_rising(x: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- x.len();
+    $while (i > 0) { i <- i - 1; out.push(x[i]); }
+    $ret out;
+}
+
+# the value and the derivative of a polynomial with coefficients highest power first
+$fn: _rd_value(c: &$list[float64], at: Cplx, derivative: bool) -> Cplx {
+    $var: Cplx value <- cx_zero();
+    $var: Cplx slope <- cx_zero();
+    $var: uint64 i <- 0;
+    $while (i < c.len()) {
+        slope <- cx_add(cx_mul(slope, at), value);
+        value <- cx_add(cx_mul(value, at), cx_real(c[i]));
+        i <- i + 1;
+    }
+    $if (derivative) { $ret slope; }
+    $ret value;
+}
+
+# coefficients highest power first. Poles closer than a millionth of their size are refused as repeated
+$fn: partial_fractions(numerator: &$list[float64], denominator: &$list[float64]) -> Result[PartialFractions, StateFault] {
+    $if (numerator.len() == 0 || denominator.len() < 2 || denominator[0] == 0.0 || !_rd_finite(numerator) || !_rd_finite(denominator)) {
+        $ret Result[PartialFractions, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: uint64 n <- denominator.len() - 1;
+    $if (n > 20) { $ret Result[PartialFractions, StateFault]::Err(StateFault::TooLarge); }
+    # long division leaves a remainder of lower degree than the denominator
+    $var: $list[float64] rest <- numerator.clone();
+    $var: $list[float64] direct <- $list[float64]::new();
+    $var: uint64 lead <- 0;
+    $while (lead + n < rest.len()) {
+        $var: float64 q <- rest[lead] / denominator[0];
+        direct.push(q);
+        $var: uint64 k <- 0;
+        $while (k <= n) { rest[lead + k] <- rest[lead + k] - q * denominator[k]; k <- k + 1; }
+        lead <- lead + 1;
+    }
+    $var: $list[float64] remainder <- $list[float64]::new();
+    $var: uint64 i <- lead;
+    $while (i < rest.len()) { remainder.push(rest[i]); i <- i + 1; }
+    $var: $list[float64] rising <- _rd_rising(denominator);
+    $var: Result[$list[Cplx], MathError] found <- poly_roots(&rising);
+    $if (found.is_err()) { $ret Result[PartialFractions, StateFault]::Err(StateFault::NoSolution); }
+    $var: $list[Cplx] poles <- found.unwrap();
+    $var: $list[Cplx] residues <- $list[Cplx]::new();
+    i <- 0;
+    $while (i < poles.len()) {
+        $var: uint64 k <- 0;
+        $while (k < poles.len()) {
+            $if (k != i && !(cx_abs(cx_sub(poles[i], poles[k])) > 0.000001 * (1.0 + cx_abs(poles[i])))) {
+                $ret Result[PartialFractions, StateFault]::Err(StateFault::Singular);
+            }
+            k <- k + 1;
+        }
+        residues.push(cx_div(_rd_value(&remainder, poles[i], false), _rd_value(denominator, poles[i], true)));
+        i <- i + 1;
+    }
+    $ret Result[PartialFractions, StateFault]::Ok(PartialFractions { residues: residues, poles: poles, direct: direct });
+}
+
+# the value of the expansion at a point
+$fn: partial_fractions_value(f: &PartialFractions, at: Cplx) -> Cplx {
+    $var: Cplx sum <- _rd_value(&f.direct, at, false);
+    $var: uint64 i <- 0;
+    $while (i < f.poles.len()) { sum <- cx_add(sum, cx_div(f.residues[i], cx_sub(at, f.poles[i]))); i <- i + 1; }
+    $ret sum;
+}
+
+# the finite zeros from one input to one output: the roots of the numerator of the transfer function, at most ten states
+$fn: state_space_zeros(s: &StateSpace, input: uint64, output: uint64) -> Result[$list[Cplx], StateFault] {
+    $var: Result[StateTransfer, StateFault] got <- state_space_transfer(s, input);
+    $if (got.is_err()) { $ret Result[$list[Cplx], StateFault]::Err(got.unwrap_err()); }
+    $if (output >= s.outputs) { $ret Result[$list[Cplx], StateFault]::Err(StateFault::InvalidArgument); }
+    $var: StateTransfer t <- got.unwrap();
+    $var: uint64 width <- s.states + 1;
+    $var: float64 largest <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < width) { largest <- r_max(largest, r_abs(t.numerators[output * width + i])); i <- i + 1; }
+    $if (!(largest > 0.0)) { $ret Result[$list[Cplx], StateFault]::Err(StateFault::InvalidArgument); }
+    # leading coefficients that are only rounding are zeros at infinity
+    $var: uint64 lead <- 0;
+    $while (lead < width && !(r_abs(t.numerators[output * width + lead]) > 0.000000000001 * largest)) { lead <- lead + 1; }
+    $var: $list[float64] rising <- $list[float64]::new();
+    i <- width;
+    $while (i > lead) { i <- i - 1; rising.push(t.numerators[output * width + i]); }
+    $if (rising.len() < 2) { $var: $list[Cplx] none <- $list[Cplx]::new(); $ret Result[$list[Cplx], StateFault]::Ok(none); }
+    $var: Result[$list[Cplx], MathError] found <- poly_roots(&rising);
+    $if (found.is_err()) { $ret Result[$list[Cplx], StateFault]::Err(StateFault::NoSolution); }
+    $ret Result[$list[Cplx], StateFault]::Ok(found.unwrap());
+}
+
+# ---------------------------------------------------------------- balanced reduction
+
+$fn: _rd_mul(x: &$list[float64], y: &$list[float64], rows: uint64, inner: uint64, cols: uint64) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < rows) {
+        $var: uint64 j <- 0;
+        $while (j < cols) {
+            $var: float64 sum <- 0.0;
+            $var: uint64 k <- 0;
+            $while (k < inner) { sum <- sum + x[i * inner + k] * y[k * cols + j]; k <- k + 1; }
+            out.push(sum);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _rd_transpose(x: &$list[float64], rows: uint64, cols: uint64) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 j <- 0;
+    $while (j < cols) {
+        $var: uint64 i <- 0;
+        $while (i < rows) { out.push(x[i * cols + j]); i <- i + 1; }
+        j <- j + 1;
+    }
+    $ret out;
+}
+
+$fn: _rd_eigen(x: &$list[float64], n: uint64) -> Result[LinAlgEigenResult, StateFault] {
+    $var: $list[float64] even <- $list[float64]::new();
+    $var: float64 largest <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $var: float64 v <- 0.5 * (x[i * n + j] + x[j * n + i]);
+            largest <- r_max(largest, r_abs(v));
+            even.push(v);
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $if (!(largest > 0.0)) { $ret Result[LinAlgEigenResult, StateFault]::Err(StateFault::NotControllable); }
+    $var: Result[LinAlgEigenResult, AlgoError] got <- jacobi_eigen_symmetric(&even, n, 100, largest * 0.0000000000000001);
+    $if (got.is_err()) { $ret Result[LinAlgEigenResult, StateFault]::Err(StateFault::NoSolution); }
+    $var: LinAlgEigenResult e <- got.unwrap();
+    $if (!e.converged) { $ret Result[LinAlgEigenResult, StateFault]::Err(StateFault::NoSolution); }
+    $ret Result[LinAlgEigenResult, StateFault]::Ok(e);
+}
+
+# a factor f with f times its transpose equal to the positive semidefinite matrix
+$fn: _rd_factor(x: &$list[float64], n: uint64) -> Result[$list[float64], StateFault] {
+    $var: Result[LinAlgEigenResult, StateFault] got <- _rd_eigen(x, n);
+    $if (got.is_err()) { $ret Result[$list[float64], StateFault]::Err(got.unwrap_err()); }
+    $var: LinAlgEigenResult e <- got.unwrap();
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j < n) { out.push(e.eigenvectors[i * n + j] * r_sqrt(r_max(0.0, e.eigenvalues[j]))); j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], StateFault]::Ok(out);
+}
+
+# keeps the given number of balanced states of a stable system by the square root method. A kept singular value below
+# a millionth of the largest is refused, because the squared form used here cannot resolve it
+$fn: state_space_balanced_reduction(s: &StateSpace, order: uint64) -> Result[ReducedSystem, StateFault] {
+    $if (order == 0 || order > s.states) { $ret Result[ReducedSystem, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: Result[$list[float64], StateFault] reach <- state_space_controllability_gramian(s);
+    $if (reach.is_err()) { $ret Result[ReducedSystem, StateFault]::Err(reach.unwrap_err()); }
+    $var: Result[$list[float64], StateFault] view <- state_space_observability_gramian(s);
+    $if (view.is_err()) { $ret Result[ReducedSystem, StateFault]::Err(view.unwrap_err()); }
+    $var: uint64 n <- s.states;
+    $var: $list[float64] wc <- reach.unwrap();
+    $var: $list[float64] wo <- view.unwrap();
+    $var: Result[$list[float64], StateFault] fc <- _rd_factor(&wc, n);
+    $if (fc.is_err()) { $ret Result[ReducedSystem, StateFault]::Err(fc.unwrap_err()); }
+    $var: Result[$list[float64], StateFault] fo <- _rd_factor(&wo, n);
+    $if (fo.is_err()) { $ret Result[ReducedSystem, StateFault]::Err(fo.unwrap_err()); }
+    $var: $list[float64] lc <- fc.unwrap();
+    $var: $list[float64] lo <- fo.unwrap();
+    $var: $list[float64] lot <- _rd_transpose(&lo, n, n);
+    $var: $list[float64] m <- _rd_mul(&lot, &lc, n, n, n);
+    $var: $list[float64] mt <- _rd_transpose(&m, n, n);
+    $var: $list[float64] square <- _rd_mul(&mt, &m, n, n, n);
+    $var: Result[LinAlgEigenResult, StateFault] got <- _rd_eigen(&square, n);
+    $if (got.is_err()) { $ret Result[ReducedSystem, StateFault]::Err(got.unwrap_err()); }
+    $var: LinAlgEigenResult e <- got.unwrap();
+    # the columns in falling order of their eigenvalues
+    $var: $list[uint64] rank <- $list[uint64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        rank.push(i);
+        $var: uint64 k <- i;
+        $while (k > 0 && e.eigenvalues[rank[k - 1]] < e.eigenvalues[i]) { rank[k] <- rank[k - 1]; k <- k - 1; }
+        rank[k] <- i;
+        i <- i + 1;
+    }
+    $var: $list[float64] hankel <- $list[float64]::new();
+    $var: float64 bound <- 0.0;
+    i <- 0;
+    $while (i < n) {
+        $var: float64 value <- r_sqrt(r_max(0.0, e.eigenvalues[rank[i]]));
+        hankel.push(value);
+        $if (i >= order) { bound <- bound + 2.0 * value; }
+        i <- i + 1;
+    }
+    $if (!(hankel[order - 1] > 0.000001 * hankel[0])) { $ret Result[ReducedSystem, StateFault]::Err(StateFault::NotControllable); }
+    # t = lc v / sqrt(sigma), its left inverse = u transposed lo transposed / sqrt(sigma) with u = m v / sigma
+    $var: $list[float64] v <- $list[float64]::new();
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j < order) { v.push(e.eigenvectors[i * n + rank[j]]); j <- j + 1; }
+        i <- i + 1;
+    }
+    $var: $list[float64] t <- _rd_mul(&lc, &v, n, n, order);
+    $var: $list[float64] u <- _rd_mul(&m, &v, n, n, order);
+    i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j < order) {
+            t[i * order + j] <- t[i * order + j] / r_sqrt(hankel[j]);
+            u[i * order + j] <- u[i * order + j] / (hankel[j] * r_sqrt(hankel[j]));
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[float64] ut <- _rd_transpose(&u, n, order);
+    $var: $list[float64] left <- _rd_mul(&ut, &lot, order, n, n);
+    $var: $list[float64] at <- _rd_mul(&s.a, &t, n, n, order);
+    $var: $list[float64] a <- _rd_mul(&left, &at, order, n, order);
+    $var: $list[float64] b <- _rd_mul(&left, &s.b, order, n, s.inputs);
+    $var: $list[float64] c <- _rd_mul(&s.c, &t, s.outputs, n, order);
+    $var: Result[StateSpace, StateFault] small <- state_space_make(&a, &b, &c, &s.d, order, s.inputs, s.outputs, s.period);
+    $if (small.is_err()) { $ret Result[ReducedSystem, StateFault]::Err(small.unwrap_err()); }
+    $ret Result[ReducedSystem, StateFault]::Ok(ReducedSystem { system: small.unwrap(), hankel: hankel, discarded_bound: bound });
+}
