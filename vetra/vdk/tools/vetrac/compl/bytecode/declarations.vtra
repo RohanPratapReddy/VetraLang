@@ -288,6 +288,163 @@ $fn: cd_freeze(ptr cx) -> bool {
     $ret true;
 }
 
+# ---- group and right directional assignments, declarations without "$var" (Section 7) ------------------------------------------------------
+# "(a, b) <-- (x, y)", "(x, y) --> (a, b)", "((a, b), (c, d)) <--- ((1, 2), (3, 4))", "value -> name". Every value is computed before the
+# first variable changes. The targets are variables of the function that hold a number, bool, char, plain enum or address.
+
+$const: int64 GA_MAX <- 32;
+
+# the lexer is behind an opening bracket or at it: passes over one bracketed group
+$fn: ga_pass_group(ptr cx) -> void {
+    $var: int64 d <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125))) { d <- d - 1; $if (d <= 0) { lex_next(cx); $break; } }
+        lex_next(cx);
+    }
+}
+
+# one target, or a bracketed group of them, in step with its value. tc, vc: the two places. st: 0 targets so far, then 32 bytes each:
+# variable, type, hidden slot
+$fn: ga_walk(ptr cx, ptr tc, ptr vc, ptr st, int64 depth, ptr deepest) -> bool {
+    lex_restore(cx, tc);
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx); lex_save(cx, tc);
+        lex_restore(cx, vc);
+        $if (!tok_is_op(cx, op1(40))) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "a group of values in brackets is needed here"); $ret false; }
+        lex_next(cx); lex_save(cx, vc);
+        $if (depth + 1 > rd(deepest, 0)) { wr(deepest, 0, depth + 1); }
+        $if (depth > 6) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "groups nested more than 8 deep"); $ret false; }
+        $loop {
+            $if (!ga_walk(cx, tc, vc, st, depth + 1, deepest)) { $ret false; }
+            lex_restore(cx, tc);
+            $var: bool more <- accept_op(cx, op1(44));
+            $if (!more && !expect_op(cx, op1(41), ")")) { $ret false; }
+            lex_save(cx, tc);
+            lex_restore(cx, vc);
+            $if (more) { $if (!expect_op(cx, op1(44), "\",\" (the groups of names and values need the same shape)")) { $ret false; } }
+            $else { $if (!expect_op(cx, op1(41), "\")\" (the groups of names and values need the same shape)")) { $ret false; } }
+            lex_save(cx, vc);
+            $if (!more) { $ret true; }
+        }
+    }
+    $var: int64 at <- rd(cx, L_START);
+    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, at, "the name of a variable"); $ret false; }
+    $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (li < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "variable of this function"); $ret false; }
+    lex_next(cx); lex_save(cx, tc);
+    $var: ptr lr <- loc_rec(cx, li);
+    $var: int64 t <- rd(lr, 16);
+    $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); $ret false; }
+    $if (t == T_ERR) { $ret false; }
+    $if (t >= T_USER && (ty_is_aggr(cx, t) || ty_is_ref(cx, t) || ty_is_slice(cx, t) || ty_is_dyn(cx, t) || is_chan_type(cx, t))) { diag_emit(cx, E_UNSUPPORTED, at, "a group or right directional assignment to a struct, array, text, container, reference or channel (assign it with \"<-\" on its own)"); $ret false; }
+    $var: int64 n <- rd(st, 0);
+    $if (n >= GA_MAX) { diag_emit(cx, E_UNSUPPORTED, at, "more than 32 targets in one assignment"); $ret false; }
+    $var: int64 i <- 0;
+    $while (i < n) { $if (rd(st, 8 + i * 32) == li) { diag_emit(cx, E_DUPLICATE, at, "target of one assignment"); $ret false; } i <- i + 1; }
+    lex_restore(cx, vc);
+    parse_expr_want(cx, t);
+    $if (rd(cx, P_T) == T_ERR || !coerce(cx, t)) { $ret false; }
+    $var: int64 hidden <- vir_new_slot(cx, t);
+    $var: int64 v <- mat(cx);
+    vir_emit(cx, VO_STLOC | (t <&s 8), 0, v, 0, hidden);
+    lex_save(cx, vc);
+    n <- rd(st, 0);
+    wr(st, 8 + n * 32, li); wr(st, 16 + n * 32, t); wr(st, 24 + n * 32, hidden);
+    wr(st, 0, n + 1);
+    $ret true;
+}
+
+# the assignment of the values at vc to the targets at tc; the lexer ends behind whichever is written last (end)
+$fn: ga_assign(ptr cx, ptr tc, ptr vc, bool values_last, int64 at, int64 want_depth) -> void {
+    $var: ptr st <- arena_alloc(cx, 8 + GA_MAX * 32);
+    wr(st, 0, 0);
+    $var: ptr deepest <- arena_alloc(cx, 8);
+    wr(deepest, 0, 0);
+    $if (!ga_walk(cx, tc, vc, st, 0, deepest)) { sync_stmt(cx); end_stmt(cx); $ret; }
+    $if (want_depth == 1 && rd(deepest, 0) != 1) { diag_emit(cx, E_UNSUPPORTED, at, "\"<--\" and \"-->\" take one group; \"<---\" takes groups of groups"); }
+    $if (want_depth == 2 && rd(deepest, 0) < 2) { diag_emit(cx, E_UNSUPPORTED, at, "\"<---\" takes groups of groups; \"<--\" takes one group"); }
+    $var: int64 i <- 0;
+    $while (i < rd(st, 0)) {
+        $var: ptr lr <- loc_rec(cx, rd(st, 8 + i * 32));
+        $var: int64 t <- rd(st, 16 + i * 32);
+        $if (bor_conflict(cx, rd(lr, 24), 1)) { diag_emit(cx, E_BORROW, at, "assignment to a borrowed variable"); }
+        $var: int64 v <- vir_def(cx, VO_LDLOC | (t <&s 8), t, 0, 0, rd(st, 24 + i * 32));
+        vir_emit(cx, VO_STLOC | (t <&s 8), 0, v, 0, rd(lr, 24));
+        i <- i + 1;
+    }
+    $if (values_last) { lex_restore(cx, vc); } $else { lex_restore(cx, tc); }
+    end_stmt(cx);
+}
+
+# the statements of this part; false, with nothing consumed, when the statement is none of them
+$fn: cd_statement(ptr cx, int64 k) -> bool {
+    $var: int64 at <- rd(cx, L_START);
+    $if (k == K_ATTR && (at_attr(cx, "@var") || at_attr(cx, "@list") || at_attr(cx, "@dict") || at_attr(cx, "@set") || at_attr(cx, "@tup") || at_attr(cx, "@arr") || at_attr(cx, "@buf") || at_attr(cx, "@reg") || at_attr(cx, "@queue") || at_attr(cx, "@ht"))) {
+        diag_emit(cx, E_UNSUPPORTED, at, "\"@var\", \"@list\" and the other statements that change a variable or container through its quoted name");
+        $while (rd(cx, L_KIND) != K_SEMI && rd(cx, L_KIND) != K_EOF && !tok_is_op(cx, op1(123))) { lex_next(cx); }
+        $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+        end_stmt(cx); $ret true;
+    }
+    $if (k != K_IDENT && k != K_INT && k != K_FLOAT && k != K_CHAR && k != K_STR && !tok_is_op(cx, op1(40)) && !tok_is_op(cx, op1(45))) { $ret false; }
+    $var: ptr start <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, start);
+    # "int32 count = 0;", "str name <- "x";": a declaration that leaves "$var" out
+    $if (k == K_IDENT && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && (ty_lookup(tok_ptr(cx), tok_len(cx)) != T_VOID || name_is(tok_ptr(cx), tok_len(cx), "str"))) {
+        lex_next(cx);
+        $var: bool decl <- false;
+        $if (rd(cx, L_KIND) == K_IDENT) { lex_next(cx); decl <- tok_is_op(cx, op2(60, 45)) || tok_is_op(cx, op1(61)); }
+        lex_restore(cx, start);
+        $if (decl) { wr(cx, C_OWNDECL, 2); stmt_decl(cx, 0); $ret true; }
+    }
+    # a group on the left: "(..) <-- (..)", "(..) <--- (..)", "(..) --> (..)"
+    $if (tok_is_op(cx, op1(40))) {
+        ga_pass_group(cx);
+        $var: bool left <- tok_is_op(cx, op3(60, 45, 45));
+        # "--->" is read as the minus signs before its "-->" or "->"
+        $var: int64 minus <- 0;
+        $var: bool dashes <- false;
+        $while (!left && (tok_is_op(cx, op1(45)) || tok_is_op(cx, op2(45, 45)) || tok_is_op(cx, op3(45, 45, 45)))) { dashes <- tok_is_op(cx, op3(45, 45, 45)); lex_next(cx); minus <- minus + 1; }
+        $var: bool right <- tok_is_op(cx, op3(45, 45, 62)) || (minus > 0 && tok_is_op(cx, op2(45, 62))) || (dashes && tok_is_op(cx, op1(62)));
+        $if (left || right) {
+            lex_next(cx);
+            $var: int64 depth <- 1;
+            $if (left && tok_is_op(cx, op1(45))) { lex_next(cx); depth <- 2; }
+            $if (right && minus > 0) { depth <- 2; }
+            $var: ptr other <- arena_alloc(cx, LEX_SAVE_BYTES);
+            lex_save(cx, other);
+            $if (left) { ga_assign(cx, start, other, true, at, depth); }
+            $else { ga_assign(cx, other, start, false, at, depth); }
+            $ret true;
+        }
+        lex_restore(cx, start);
+    }
+    # "value -> name;": a "->" outside brackets with nothing but a name behind it
+    $var: int64 d <- 0;
+    $var: bool found <- false;
+    $var: ptr target <- arena_alloc(cx, LEX_SAVE_BYTES);
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF || (d == 0 && (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(123)) || tok_is_op(cx, op2(60, 45))))) { $break; }
+        $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { d <- d + 1; }
+        $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125))) { $if (d == 0) { $break; } d <- d - 1; }
+        $if (d == 0 && tok_is_op(cx, op2(45, 62))) {
+            lex_next(cx);
+            $if (rd(cx, L_KIND) == K_IDENT) {
+                lex_save(cx, target);
+                lex_next(cx);
+                found <- rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(125));
+            }
+            $break;
+        }
+        lex_next(cx);
+    }
+    lex_restore(cx, start);
+    $if (!found) { $ret false; }
+    ga_assign(cx, target, start, false, at, 0);
+    $ret true;
+}
+
 # ---- constants and enums used in expressions --------------------------------------------------------------------------------------------
 # "$const:"X"", "$const:X" and "$enum:"E"" ; ""E"::member" ; "E.has("m")", "E.$keys", "E.$values", "E.$all". False when the lexer is at none
 $fn: cd_primary(ptr cx) -> bool {

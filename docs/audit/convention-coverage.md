@@ -38,7 +38,9 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 | 5.4 representation and conversions | partly | `: u8` base type compiles; `from_discr`, `try_from`, `values`, `names` refused by name; `name()`, `@repr(C)`, duplicate rules not probed |
 | 6.1 to 6.4 constants (new: `Type:NAME`, quoted names, untyped `$name <- "X" <- v`, `$const:X`, `$const:"X"`, `$const: name;` in a function, `@const` bare and after `$overload`) | partly | compiles. `@const`: numbers, `bool`, `char`, enums and texts of the same file; a bare value that a later one replaces is not checked. `$const: name;` only for a variable of the same block that is not borrowed mutably and is no reference or slice. A bare `"X"` stays a text (Section 3). Namespace forms not accepted |
 | 6.5 constant evaluation | partly | joining texts in a constant is refused (unclear message); the `$comptime` example not accepted (Section 3, `>>`) |
-| 7 to 24 variables to main block | not probed | |
+| 7 variables (new: `$var: $name <- "x" <- v`, `int32 x = 0;` and `str s <- ..;` without `$var`, group and right directional assignments) | partly | compiles. `@var:` refused by name; pointer relation operators of 7.1 b not accepted; `alloc`, `tny-ptr` not probed |
+| 8 to 18 containers | partly | new: `.$len` of arrays. `@list` and the other `@` statements refused by name; `$list: (..) <- ..` not accepted; the rest not probed |
+| 19 to 24 state machines to main block | not probed | |
 | 25 to 31 routines, decorators, invariants, lambdas | not probed | decorators with hooks and `$lambda` accepted by earlier tests |
 
 ### `conditional,control-and-loops.md`
@@ -71,6 +73,13 @@ says **accepted**. "Compiles" means the form was taken without a diagnostic.
 | :--- | :--- | :--- |
 | 3 scope law | partly | declaring `__x__` as a function, parameter, variable (`E801`) or member (`E802`) is refused; the closed registry of engine settings and its width limits are not checked |
 | other sections | not probed | |
+
+### `operations.md`
+
+| Section | State | Note |
+| :--- | :--- | :--- |
+| 1 assignments: `<--`, `<---`, `->`, `-->`, `--->` (new) | partly | compiles. Every value is computed before the first variable changes. Targets: variables of the function holding numbers, `bool`, `char`, plain enums or addresses; texts, structs, arrays, containers, references, channels, fields and globals refused. The assignment has no value of its own (chaining not accepted) |
+| 2 onwards | see below | |
 
 ## 2. Code blocks of the other files, checked as written
 

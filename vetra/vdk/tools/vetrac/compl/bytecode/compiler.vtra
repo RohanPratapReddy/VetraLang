@@ -6694,6 +6694,14 @@ $fn: parse_member(ptr cx) -> void {
         struct_words(cx, rd(cx, P_T), types, wat);
         $ret;
     }
+    $if (at_word(cx, "$len")) {
+        $var: int64 lat <- rd(cx, L_START);
+        lex_next(cx);
+        $if (!base_address(cx)) { $ret; }
+        $if (!ty_is_array(cx, rd(cx, P_T))) { diag_emit(cx, E_UNKNOWN_FIELD, lat, "\".$len\" is accepted on arrays (containers and texts have len())"); p_err(cx); $ret; }
+        p_const(cx, T_U64, rd(ty_rec(cx, rd(cx, P_T)), 48));
+        $ret;
+    }
     $var: bool telem <- rd(cx, L_KIND) == K_INT && rd(cx, L_SFX) == 0 && rd(cx, L_VAL) >= 0 && rd(cx, L_VAL) < 100;
     $if (rd(cx, L_KIND) != K_IDENT && !telem && !at_hidden_name(cx)) { p_fail(cx, E_EXPECTED, "a member name"); $ret; }
     $var: ptr np <- tok_ptr(cx);
@@ -11944,7 +11952,8 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $if (is_const == 1 && owned == 0 && cd_freeze(cx)) { $ret; }
     $var: ptr untyped <- 0 as ptr;
     $var: int64 untyped_len <- 0;
-    $if (is_const == 1 && owned == 0) { untyped <- cd_untyped(cx); untyped_len <- cd_name_len(cx); }
+    # "$var: $name <- "x" <- v" writes no type either; the other untyped spellings are for constants
+    $if (owned == 0 && rd(cx, C_OBJDECL) == 0 && (is_const == 1 || at_word(cx, "$name"))) { untyped <- cd_untyped(cx); untyped_len <- cd_name_len(cx); }
     $if (at_tuple_pattern(cx)) { stmt_destructure(cx, true, is_const); $ret; }
     $var: int64 star <- at_star_pattern(cx);
     $if (star != 0) { stmt_unpack(cx, star, is_const); $ret; }
@@ -12428,6 +12437,7 @@ $fn: parse_stmt(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     wr(cx, V_SRCOFF, at);
     $if (k == K_SEMI) { lex_next(cx); $ret; }
+    $if (k != K_DOLLAR && cd_statement(cx, k)) { $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123) && at_star_pattern(cx) == 2) { stmt_unpack(cx, 2, 0); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123)) { parse_block(cx); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(40) && at_tuple_pattern(cx)) { stmt_destructure(cx, false, 0); $ret; }
