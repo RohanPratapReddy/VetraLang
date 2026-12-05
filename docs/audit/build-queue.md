@@ -8,7 +8,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| mvc | `mvc`: `nano-debug`, struct and function forms, targets beyond x86-64 (checks and testing framework done on x86-64, 2787b31ac; new agent) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
+| mvc | `mvc`: pointer width, RV32, Cortex-M, AVR, Xtensa, platforms (`nano-debug`, struct and function forms done, AArch64 and RV64 runtime checked as bytes, 37cc6aa9a) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -578,6 +578,8 @@ Owner words: "and also build seeds v0.0.0, v0.0.1, v0.0.2 and compl on these arc
 ## Owner: only compiler and `mvc` run (2026-12-05)
 
 Owner words: "stop all other agents. keep only mvc and compiler agents working, may start other agents after this mvc and compiler coding across all architectures and platforms is done !!!" This replaces the four-agents rule until then. The whole queue above waits, the engines strict-check pass included.
+
+- Waits for the owner: a safety check refused an `mvc` command that ran `library_user.vtra` and `library_signals.vtra` under `nano-debug` and `run`; both are unverified against the new changes and no pass runs them.
 
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
