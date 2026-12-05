@@ -1,0 +1,15 @@
+# [$sync]: [$all]
+$lang: 6;
+# a program of run/riscv_float: an interrupt handler and a switch between two stacks on RV32 with floating registers
+$import: kernel;
+
+@interrupt
+$fn: mvc_trap_handler() -> void { }
+
+$var: Context first;
+$var: Context second;
+$var: Arr[uint8:4096] room;
+$fn: work(ptr argument) -> void { context_switch(&second, &first); }
+$fn: main() -> void {
+    $if (context_make(&second, (&room[0]) as ptr, 4096, work, 0 as ptr)) { context_switch(&first, &second); }
+}

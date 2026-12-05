@@ -4,6 +4,135 @@ $lang: 6;
 # stack pointer of a stopped task; the preserved registers lie on its stack. Vector and floating registers are not saved, and on Cortex-M
 # the switch is for code of one stack pointer, outside exception handlers.
 $struct: Context { uint64 stack; }
+# RV32 with floating registers (target_feature riscv-f, riscv-d): fs0 to fs11 are kept for the caller as ilp32f and ilp32d ask, behind the
+# thirteen integer words. fcsr is not switched. The floating unit must be enabled.
+@cfg(all(target_feature = "riscv-f", not(target_feature = "riscv-d")))
+@naked
+$fn: context_switch(*Context save, *Context load) -> void {
+    $asm: ($target <- "riscv32") {
+        addi sp, sp, -112
+        sw ra, 0(sp)
+        sw s0, 4(sp)
+        sw s1, 8(sp)
+        sw s2, 12(sp)
+        sw s3, 16(sp)
+        sw s4, 20(sp)
+        sw s5, 24(sp)
+        sw s6, 28(sp)
+        sw s7, 32(sp)
+        sw s8, 36(sp)
+        sw s9, 40(sp)
+        sw s10, 44(sp)
+        sw s11, 48(sp)
+        fsw fs0, 64(sp)
+        fsw fs1, 68(sp)
+        fsw fs2, 72(sp)
+        fsw fs3, 76(sp)
+        fsw fs4, 80(sp)
+        fsw fs5, 84(sp)
+        fsw fs6, 88(sp)
+        fsw fs7, 92(sp)
+        fsw fs8, 96(sp)
+        fsw fs9, 100(sp)
+        fsw fs10, 104(sp)
+        fsw fs11, 108(sp)
+        sw sp, 0(a0)
+        lw sp, 0(a1)
+        lw ra, 0(sp)
+        lw s0, 4(sp)
+        lw s1, 8(sp)
+        lw s2, 12(sp)
+        lw s3, 16(sp)
+        lw s4, 20(sp)
+        lw s5, 24(sp)
+        lw s6, 28(sp)
+        lw s7, 32(sp)
+        lw s8, 36(sp)
+        lw s9, 40(sp)
+        lw s10, 44(sp)
+        lw s11, 48(sp)
+        flw fs0, 64(sp)
+        flw fs1, 68(sp)
+        flw fs2, 72(sp)
+        flw fs3, 76(sp)
+        flw fs4, 80(sp)
+        flw fs5, 84(sp)
+        flw fs6, 88(sp)
+        flw fs7, 92(sp)
+        flw fs8, 96(sp)
+        flw fs9, 100(sp)
+        flw fs10, 104(sp)
+        flw fs11, 108(sp)
+        addi sp, sp, 112
+        ret
+    }
+}
+@cfg(target_feature = "riscv-d")
+@naked
+$fn: context_switch(*Context save, *Context load) -> void {
+    $asm: ($target <- "riscv32") {
+        addi sp, sp, -160
+        sw ra, 0(sp)
+        sw s0, 4(sp)
+        sw s1, 8(sp)
+        sw s2, 12(sp)
+        sw s3, 16(sp)
+        sw s4, 20(sp)
+        sw s5, 24(sp)
+        sw s6, 28(sp)
+        sw s7, 32(sp)
+        sw s8, 36(sp)
+        sw s9, 40(sp)
+        sw s10, 44(sp)
+        sw s11, 48(sp)
+        fsd fs0, 64(sp)
+        fsd fs1, 72(sp)
+        fsd fs2, 80(sp)
+        fsd fs3, 88(sp)
+        fsd fs4, 96(sp)
+        fsd fs5, 104(sp)
+        fsd fs6, 112(sp)
+        fsd fs7, 120(sp)
+        fsd fs8, 128(sp)
+        fsd fs9, 136(sp)
+        fsd fs10, 144(sp)
+        fsd fs11, 152(sp)
+        sw sp, 0(a0)
+        lw sp, 0(a1)
+        lw ra, 0(sp)
+        lw s0, 4(sp)
+        lw s1, 8(sp)
+        lw s2, 12(sp)
+        lw s3, 16(sp)
+        lw s4, 20(sp)
+        lw s5, 24(sp)
+        lw s6, 28(sp)
+        lw s7, 32(sp)
+        lw s8, 36(sp)
+        lw s9, 40(sp)
+        lw s10, 44(sp)
+        lw s11, 48(sp)
+        fld fs0, 64(sp)
+        fld fs1, 72(sp)
+        fld fs2, 80(sp)
+        fld fs3, 88(sp)
+        fld fs4, 96(sp)
+        fld fs5, 104(sp)
+        fld fs6, 112(sp)
+        fld fs7, 120(sp)
+        fld fs8, 128(sp)
+        fld fs9, 136(sp)
+        fld fs10, 144(sp)
+        fld fs11, 152(sp)
+        addi sp, sp, 160
+        ret
+    }
+}
+# the bytes context_switch takes off the stack of an RV32 build
+@cfg(all(target_arch = "riscv32", not(target_feature = "riscv-f"))) $fn: context_frame_bytes() -> int64 { $ret 64; }
+@cfg(all(target_feature = "riscv-f", not(target_feature = "riscv-d"))) $fn: context_frame_bytes() -> int64 { $ret 112; }
+@cfg(target_feature = "riscv-d") $fn: context_frame_bytes() -> int64 { $ret 160; }
+@cfg(not(target_feature = "riscv-f"))
 @naked
 $fn: context_switch(*Context save, *Context load) -> void {
     $asm: ($target <- "x86_64") {
@@ -130,9 +259,9 @@ $fn: context_make(*Context c, ptr base, int64 bytes, $fn(ptr) entry, ptr argumen
 $fn: context_make(*Context c, ptr base, int64 bytes, $fn(ptr) entry, ptr argument) -> bool {
     $if (bytes < 256) { $ret false; }
     $var: int64 top <- ((base as int64) + bytes) & -16;
-    $var: *uint32 s <- (top - 64) as *uint32;
-    $var: usize k <- 0;
-    $while (k < 16) { s[k as int64] <- 0; k += 1; }
+    $var: *uint32 s <- (top - context_frame_bytes()) as *uint32;
+    $var: int64 k <- 0;
+    $while (k < context_frame_bytes() // 4) { s[k] <- 0; k += 1; }
     s[0] <- (context_begin as uint64) as uint32;
     s[1] <- (entry as uint64) as uint32;
     s[2] <- (argument as uint64) as uint32;

@@ -226,7 +226,10 @@ $fn: chip_riscv(ptr cx) -> void {
     $else $if (str_eq(isa, "rv32ic") || str_eq(isa, "rv32i")) { lacks <- RV_NO_MULTIPLY | RV_NO_ATOMICS; }
     $else $if (str_eq(isa, "rv32emc") || str_eq(isa, "rv32em")) { lacks <- RV_NO_ATOMICS | RV_EMBEDDED; }
     $else $if (str_eq(isa, "rv32ec") || str_eq(isa, "rv32e")) { lacks <- RV_NO_MULTIPLY | RV_NO_ATOMICS | RV_EMBEDDED; }
-    $else { chip_bad_value(cx, "riscv.isa", "one of rv32imac, rv32ima, rv32imc, rv32im, rv32ic, rv32i, rv32emc, rv32em, rv32ec, rv32e"); }
+    $else $if (str_eq(isa, "rv32imafc") || str_eq(isa, "rv32imaf")) { lacks <- RV_FLOAT_SINGLE; }
+    $else $if (str_eq(isa, "rv32imafdc") || str_eq(isa, "rv32imafd")) { lacks <- RV_FLOAT_DOUBLE; }
+    $else $if (str_eq(isa, "rv32imfc") || str_eq(isa, "rv32imf")) { lacks <- RV_NO_ATOMICS | RV_FLOAT_SINGLE; }
+    $else { chip_bad_value(cx, "riscv.isa", "one of rv32imac, rv32ima, rv32imc, rv32im, rv32ic, rv32i, rv32emc, rv32em, rv32ec, rv32e, rv32imafc, rv32imaf, rv32imafdc, rv32imafd, rv32imfc, rv32imf"); }
     wr(cx, X_RV_FEATURES, lacks);
     wrp(cx, X_ASSEMBLER_CPU, join_text(cx, "-march=", join_text(cx, isa, "_zicsr_zifencei")));
 }

@@ -129,7 +129,10 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, "--target=riscv32-unknown-elf");
         $if (rdp(cx, X_ASSEMBLER_CPU) as int64 != 0) { add_word(cx, l, rdp(cx, X_ASSEMBLER_CPU)); }
         $else { add_word(cx, l, "-march=rv32imac_zicsr_zifencei"); }
-        $if (rv_lacks(cx, RV_EMBEDDED)) { add_word(cx, l, "-mabi=ilp32e"); } $else { add_word(cx, l, "-mabi=ilp32"); }
+        $if (rv_lacks(cx, RV_EMBEDDED)) { add_word(cx, l, "-mabi=ilp32e"); }
+        $else $if (rv_float_bytes(cx) == 8) { add_word(cx, l, "-mabi=ilp32d"); }
+        $else $if (rv_float_bytes(cx) == 4) { add_word(cx, l, "-mabi=ilp32f"); }
+        $else { add_word(cx, l, "-mabi=ilp32"); }
         add_word(cx, l, "-mno-relax");
     } $else $if (target == TARGET_THUMB) { add_word(cx, l, thumb_triple(cx)); }
     $else $if (target == TARGET_MSP430) { add_word(cx, l, "--target=msp430"); }

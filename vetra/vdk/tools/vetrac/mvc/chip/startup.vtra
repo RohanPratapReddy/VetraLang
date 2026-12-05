@@ -293,6 +293,8 @@ $fn: chip_startup_riscv(ptr cx, ptr b) -> void {
     chip_label(cx, b, ".mvc.init", "mvc_reset");
     $if (aliased) { chip_line(cx, b, "    lui t0, %hi(7f)\n    jalr zero, %lo(7f)(t0)\n7:"); }
     chip_line(cx, b, "    csrci mstatus, 8\n    la sp, __mvc_stack_top");
+    # with floating registers: the unit is enabled (mstatus.FS to Initial) and its control register cleared
+    $if (rv_float_bytes(cx) != 0) { chip_line(cx, b, "    li t0, 0x2000\n    csrs mstatus, t0\n    fscsr zero"); }
     $if (direct) { chip_line(cx, b, "    la t0, mvc_trap_entry\n    csrw mtvec, t0"); }
     $else $if (table) { chip_line(cx, b, "    la t0, mvc_vectors\n    ori t0, t0, 1\n    csrw mtvec, t0"); }
     $else { chip_line(cx, b, "    la t0, mvc_vectors\n    ori t0, t0, 3\n    csrw mtvec, t0"); }

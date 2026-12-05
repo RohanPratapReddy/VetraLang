@@ -73,7 +73,18 @@ $fn: avr_lacks(ptr cx, int64 what) -> bool { $ret (rd(cx, X_AVR_CORE) & what) !=
 $const: int64 RV_NO_MULTIPLY <- 1;
 $const: int64 RV_NO_ATOMICS <- 2;
 $const: int64 RV_EMBEDDED <- 4;
+# not lacks: RV32 with floating registers of single or double width, whose objects follow ilp32f or ilp32d
+$const: int64 RV_FLOAT_SINGLE <- 8;
+$const: int64 RV_FLOAT_DOUBLE <- 16;
+# --rv32-float: 0, or RV_FLOAT_SINGLE or RV_FLOAT_DOUBLE
+$const: int64 X_RV_FLOAT_OPTION <- 1184;
 $fn: rv_lacks(ptr cx, int64 what) -> bool { $ret (rd(cx, X_RV_FEATURES) & what) != 0; }
+# the bytes of one floating register of an RV32 build with them, else 0
+$fn: rv_float_bytes(ptr cx) -> int64 {
+    $if ((rd(cx, X_RV_FEATURES) & RV_FLOAT_DOUBLE) != 0) { $ret 8; }
+    $if ((rd(cx, X_RV_FEATURES) & RV_FLOAT_SINGLE) != 0) { $ret 4; }
+    $ret 0;
+}
 $const: int64 OS_LINUX <- 0;
 $const: int64 OS_FREEBSD <- 1;
 $const: int64 OS_NETBSD <- 2;

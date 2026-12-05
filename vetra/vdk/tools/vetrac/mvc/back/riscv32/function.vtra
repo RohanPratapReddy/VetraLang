@@ -18,6 +18,33 @@ $fn: r32_save_all(ptr cx, ptr op) -> void {
         k <- k + 1;
     }
 }
+# With floating registers an interrupt entry also saves the registers a called function may change, f0 to f7, f10 to f17 and f28 to f31,
+# and fcsr: mvc writes no floating instruction, but a handler may call code that does. The floating unit must be enabled (mstatus.FS),
+# which the start up code of a chip does; t0 is saved already.
+$fn: r32_float_saved_bytes(ptr cx) -> int64 { $ret round_up(20 * rv_float_bytes(cx) + 4, 16); }
+$fn: r32_float_registers(ptr cx, bool save) -> void {
+    $var: int64 width <- rv_float_bytes(cx);
+    $if (width == 0) { $ret; }
+    $if (save) { r32_stack(cx, r32_float_saved_bytes(cx), true); }
+    $var: int64 k <- 0;
+    $while (k < 20) {
+        $var: int64 n <- k;
+        $if (k >= 16) { n <- k + 12; } $else $if (k >= 8) { n <- k + 2; }
+        $if (width == 8) { $if (save) { out_text(cx, "    fsd f"); } $else { out_text(cx, "    fld f"); } }
+        $else { $if (save) { out_text(cx, "    fsw f"); } $else { out_text(cx, "    flw f"); } }
+        out_number(cx, n);
+        out_with(cx, ", ", k * width, "(sp)");
+        k <- k + 1;
+    }
+    $if (save) {
+        out_line(cx, "    frcsr t0");
+        out_with(cx, "    sw t0, ", 20 * width, "(sp)");
+    } $else {
+        out_with(cx, "    lw t0, ", 20 * width, "(sp)");
+        out_line(cx, "    fscsr t0");
+        r32_stack(cx, r32_float_saved_bytes(cx), false);
+    }
+}
 # stops before the stack pointer would pass the limit of the linker script: need counts the frame record, the frame and the largest block
 # of stack arguments of a call in the function. It changes t0 and t1 only.
 $fn: r32_stack_test(ptr cx, int64 need) -> void {
@@ -84,6 +111,7 @@ $fn: r32_function(ptr cx, ptr f, int64 index) -> void {
             wr(rf, RF_INTERRUPT, 1);
             r32_stack(cx, r32_saved_bytes(cx), true);
             r32_save_all(cx, "sw");
+            r32_float_registers(cx, true);
         }
         bare_location(cx, rdp(f, IF_AT));
         r32_stack_test(cx, 16 + rd(rf, RF_FRAME) + round_up(narrow_outgoing(cx, f, r32_argument_registers(cx), false), 16));
@@ -107,6 +135,7 @@ $fn: r32_function(ptr cx, ptr f, int64 index) -> void {
         $if (rv_lacks(cx, RV_EMBEDDED)) { out_line(cx, "    lw s1, 4(sp)"); }
         out_line(cx, "    addi sp, sp, 16");
         $if (interrupt) {
+            r32_float_registers(cx, false);
             r32_save_all(cx, "lw");
             r32_stack(cx, r32_saved_bytes(cx), false);
             # firmware handles traps in machine mode, a kernel in supervisor mode (a chip has machine mode alone)

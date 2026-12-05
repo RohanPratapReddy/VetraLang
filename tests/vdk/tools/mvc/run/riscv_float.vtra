@@ -1,0 +1,49 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# RV32 with floating registers (--rv32-float, ilp32f and ilp32d): interrupt entries keep the floating registers a call may change, the
+# stack switch keeps fs0 to fs11. Assembly and objects only: nothing is linked or run.
+$import: user;
+$import: parts/tools;
+
+$fn: made(ptr mvc, ptr width, ptr kind, ptr source) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word("--target=riscv32");
+    command_word("--profile=kernel");
+    $if (width as int64 != 0) { command_word(width); }
+    command_word(kind);
+    command_word(source);
+    command_word("-o");
+    command_word("out");
+    $if (command_run("build.log") != 0) {
+        $var: int64 n <- file_read("build.log");
+        $if (n > 0) { print_line(file_bytes()); }
+        check(false, "not built:", kind);
+        $ret -1;
+    }
+    $ret file_read("out");
+}
+$fn: wants(int64 n, ptr piece) -> void { check(holds(file_bytes(), n, piece), "missing:", piece); }
+$fn: lacks(int64 n, ptr piece) -> void { check(!holds(file_bytes(), n, piece), "unwanted:", piece); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr words <- joined(folder, "/parts/riscv_float_words.vtra");
+    $var: int64 n <- made(mvc, "--rv32-float=single", "-S", words);
+    wants(n, "fsw f31, ");
+    wants(n, "frcsr t0");
+    wants(n, "fsw fs11, 108(sp)");
+    made(mvc, "--rv32-float=single", "-c", words);
+    n <- made(mvc, "--rv32-float=double", "-S", words);
+    wants(n, "fsd f31, ");
+    wants(n, "fsd fs11, 152(sp)");
+    made(mvc, "--rv32-float=double", "-c", words);
+    n <- made(mvc, 0 as ptr, "-S", words);
+    lacks(n, "frcsr");
+    lacks(n, "fsw");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}
