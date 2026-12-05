@@ -51,7 +51,7 @@ Lines `key: value`; `#` starts a comment. `base: NAME`, first, takes another des
 | `vectors`, `vector.words`, `vtor` | number of interrupt vectors; whether Cortex-M has a vector table offset register |
 | `reset`, `trap`, `trap.align` | RISC-V: `plain` or `aliased` reset; `direct`, `table` or `wch` trap entry |
 | `vector.align`, `vector.window`, `vector.exceptions` | Xtensa: alignment, six window handler offsets or `none`, other vectors as `NAME=OFFSET` |
-| `boot`, `boot.words` | `rp2040` (boot block with its CRC), `rp2350` (image definition block), `none` |
+| `boot`, `boot.words` | `rp2040` (boot block with its CRC), `rp2350` (image definition block), `imxrt` (flash configuration block, then image vector table), `none` |
 
 ## 3. Handlers and development reports
 
@@ -105,14 +105,18 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `samd51j19a` | Cortex-M4 (integer code) | flash | image links |
 | `imxrt1062` | Cortex-M7 | RAM | image links; no flash configuration block |
 
-Not written for any chip: clocks, watchdogs, caches, peripheral registers, second cores, floating point and DSP instructions, the flash boot header
-of i.MX RT.
+Not written for any chip: clocks, watchdogs, caches, peripheral registers, second cores, floating point and DSP instructions.
+
+`imxrt1062-flash` (`boot: imxrt`, written 2026-12-05, nothing linked): the image boots from serial NOR flash and runs there. The program's
+description supplies the board's flash configuration block (`boot.words`) and flash size (`code.size`); mvc writes the image vector table and boot
+data at 4 KiB, as the maker's boot header sources lay them out, without device configuration data or signature.
 
 `--format=esp` (written 2026-12-05, syntax compiled only, no image has been made) turns the linked ELF of `esp32`, `esp32s2`, `esp32s3`, `esp32c3` or
 `esp32c6` into the image of the ROM boot loader as the maker's `esp_app_format.h` describes it: 24 byte header (chip number from the key `image.esp`,
 flash settings fixed at DIO, half clock, 4 MB; no digest), one segment for each group of neighbouring sections, checksum. It needs a linker like any
-image. A conversion that is refused removes the linked ELF, the object and the linker script made for the build. Not written: the older header of
-the ESP8266, the appended digest, other flash settings. Whether a ROM accepts these RAM only images is unconfirmed.
+image. A conversion that is refused removes the linked ELF, the object and the linker script made for the build. For `esp8266`
+(`image.esp: short`) the header is the 8 byte one of `esp_image_format.h` of the maker's ESP8266_RTOS_SDK (DIO, 40 MHz, 4 MB). Not written: the
+appended digest, other flash settings. Whether a ROM accepts these RAM only images is unconfirmed.
 
 ## 5. Firmware development checks added for chips (written, untested)
 

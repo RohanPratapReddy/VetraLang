@@ -34,7 +34,7 @@ $fn: chip_known_key(ptr key) -> bool {
     $if (str_eq(key, "vectors") || str_eq(key, "vector.words") || str_eq(key, "avr.calls") || str_eq(key, "vtor")) { $ret true; }
     $if (str_eq(key, "riscv.isa") || str_eq(key, "trap") || str_eq(key, "trap.align") || str_eq(key, "reset")) { $ret true; }
     $if (str_eq(key, "xtensa.abi") || str_eq(key, "vector.align") || str_eq(key, "vector.window") || str_eq(key, "vector.exceptions")) { $ret true; }
-    # the chip number of the image header of --format=esp
+    # the chip number of the image header of --format=esp, or short for the 8 byte header of the ESP8266, which holds none
     $if (str_eq(key, "image.esp")) { $ret true; }
     $ret false;
 }
@@ -211,7 +211,7 @@ $fn: chip_target(ptr cx) -> void {
         core <- cortex_core(join_text(cx, "--target=", name));
         $if (core != 0) { target <- TARGET_THUMB; }
     }
-    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main"); }
+    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r"); }
     $if (rd(cx, X_TARGET_GIVEN) != 0 && (rd(cx, X_TARGET) != target || (target == TARGET_THUMB && rd(cx, X_CORE) != core))) { chip_refuse(cx, "chip_conflict", "--target names another target than the chip ", rdp(cx, X_CHIP_NAME), "; leave it out"); }
     wr(cx, X_TARGET, target);
     wr(cx, X_CORE, core);

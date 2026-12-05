@@ -72,6 +72,23 @@ $fn: refused_conversion(ptr mvc, ptr source) -> void {
     check(file_read("left.img.mvc.o") < 0, "left behind:", "left.img.mvc.o");
     check(file_read("left.img.mvc.ld") < 0, "left behind:", "left.img.mvc.ld");
 }
+# i.MX RT from serial flash: with a configuration block and flash size given, the start up code holds the image vector table's header word
+$fn: serial_flash(ptr mvc, ptr source) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word("--chip=imxrt1062-flash");
+    command_word("--chip-set=boot.words=1 2 3");
+    command_word("--chip-set=code.size=8M");
+    command_word("-c");
+    command_word(source);
+    command_word("-o");
+    command_word("chip.o");
+    command_word("--startup-out=start.s");
+    command_word("--script-out=chip.ld");
+    check(command_run("build.log") == 0, "not built:", "--chip=imxrt1062-flash");
+    check(file_has("start.s", "0x412000d1"), "no image vector table:", "imxrt1062-flash");
+    check(file_has("chip.ld", ".ivt ORIGIN(code) + 0x1000"), "image vector table not placed:", "imxrt1062-flash");
+}
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
     $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
@@ -112,6 +129,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     refused(mvc, "--chip=rp2040", "--entry=main", words, "chip_entry");
     refused(mvc, "--chip=atmega8", "--chip-set=code.size=16K", words, "chip_value");
     refused_conversion(mvc, words);
+    serial_flash(mvc, words);
+    refused(mvc, "--chip=imxrt1062-flash", "--build=development", words, "chip_value");
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

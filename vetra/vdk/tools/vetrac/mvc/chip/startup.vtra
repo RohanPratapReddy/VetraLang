@@ -112,12 +112,28 @@ $fn: chip_crc(int64 crc, int64 byte) -> int64 {
     $ret crc;
 }
 $fn: chip_word_line(ptr cx, ptr b, int64 v) -> void { chip_with(cx, b, "    .word ", v, ""); }
+# i.MX RT booting from serial NOR flash: boot.words is the configuration block of the board's flash, at the start of the flash. 4 KiB behind
+# it come the image vector table and the boot data, as the maker's boot header sources lay them out (fsl_flexspi_nor_boot.h and .c, linker
+# file for flash): header word 0x412000d1, entry (the vector table), no device configuration data, no signature; then the flash start, its
+# size (code.size), no plugin and a word of ones.
+$fn: chip_boot_imxrt(ptr cx, ptr b, int64 count) -> void {
+    $if (count == 0 || count > 1024) { chip_bad_value(cx, "boot.words", "the flash configuration block of the board, at most 4 KiB"); }
+    chip_line(cx, b, "    .section .mvc.ivt,\"a\",%progbits\n    .p2align 2\nmvc_ivt:");
+    chip_word_line(cx, b, 0x412000d1);
+    chip_line(cx, b, "    .word mvc_vectors\n    .word 0\n    .word 0\n    .word mvc_boot_data\n    .word mvc_ivt\n    .word 0\n    .word 0\nmvc_boot_data:");
+    chip_word_line(cx, b, chip_number(cx, "code.origin"));
+    chip_word_line(cx, b, chip_number(cx, "code.size"));
+    chip_word_line(cx, b, 0);
+    chip_word_line(cx, b, 0xffffffff);
+}
 # the boot block, given as words in the description (boot.words). rp2040: at most 63 words, filled up to 252 bytes and followed by their CRC.
 $fn: chip_boot_block(ptr cx, ptr b, ptr section) -> void {
     $var: ptr boot <- chip_need(cx, "boot");
     $if (str_eq(boot, "none")) { $ret; }
     $var: bool checked <- str_eq(boot, "rp2040");
-    $if (!checked && !str_eq(boot, "rp2350")) { chip_bad_value(cx, "boot", "none, rp2040 or rp2350"); }
+    $var: bool serial <- str_eq(boot, "imxrt");
+    $if (serial && rd(cx, X_TARGET) != TARGET_THUMB) { chip_bad_value(cx, "boot", "imxrt is the header of a Cortex-M chip"); }
+    $if (!checked && !serial && !str_eq(boot, "rp2350")) { chip_bad_value(cx, "boot", "none, rp2040, rp2350 or imxrt"); }
     $var: ptr words <- chip_need(cx, "boot.words");
     chip_text_line(cx, b, "    .section ", section, ",%progbits\n    .p2align 2");
     $var: ptr at <- alloc(cx, 8);
@@ -133,6 +149,7 @@ $fn: chip_boot_block(ptr cx, ptr b, ptr section) -> void {
         $while (k < 4) { crc <- chip_crc(crc, (v >&s (8 * k)) & 255); k <- k + 1; }
         count <- count + 1;
     }
+    $if (serial) { chip_boot_imxrt(cx, b, count); }
     $if (!checked) { $ret; }
     $if (count > 63) { chip_bad_value(cx, "boot.words", "at most 63 words for the boot block of rp2040"); }
     $while (count < 63) {

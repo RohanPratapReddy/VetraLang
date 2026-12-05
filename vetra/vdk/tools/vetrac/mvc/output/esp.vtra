@@ -1,11 +1,13 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc: --format=esp, the image the boot loader in the ROM of an ESP32 family chip reads, made from the linked ELF file. The layout is the one
-# of the maker's published header (esp_app_format.h): 24 bytes of header, for each segment its load address, its length and its bytes, zeros
+# mvc: --format=esp, the image the boot loader in the ROM of an Espressif chip reads, made from the linked ELF file. The layouts are those of
+# the maker's published headers: a header of 24 bytes for the ESP32 family (esp_app_format.h) or of 8 bytes for the ESP8266
+# (esp_image_format.h of ESP8266_RTOS_SDK, chip setting image.esp: short), for each segment its load address, its length and its bytes, zeros
 # up to the last byte of a block of 16, and there the exclusive or of all segment bytes starting from 0xEF. No digest is appended. The flash
-# settings written are DIO, half the source clock, 4 MB.
+# settings written are DIO and 4 MB, at half the source clock (ESP32 family) or 40 MHz (ESP8266).
 
 $const: int64 ESP_SEGMENTS <- 16;
+$fn: esp_short_header(ptr cx) -> bool { $ret str_eq(chip_need(cx, "image.esp"), "short"); }
 
 # ends the build; the linked ELF file, the object, a linker script made for this build and a partial image are removed first
 $fn: esp_bad(ptr cx, ptr why) -> void {
@@ -106,15 +108,21 @@ $fn: esp_image(ptr cx, ptr elf_path, ptr output) -> bool {
     esp_write(cx, image, 0xE9, 1);
     esp_write(cx, image, segments, 1);
     esp_write(cx, image, 2, 1);
-    esp_write(cx, image, 0x20, 1);
+    # the size code in the upper half, the clock code 0 in the lower: 4 MB is 2 in the ESP32 family's table and 4 in the ESP8266's
+    $var: bool short_header <- esp_short_header(cx);
+    $var: int64 flash <- 0x20;
+    $if (short_header) { flash <- 0x40; }
+    esp_write(cx, image, flash, 1);
     esp_write(cx, image, esp_read(cx, elf, 24, 4), 4);
-    # write protect pin unused, no drive settings, the chip, any revision
-    esp_write(cx, image, 0xEE, 1);
-    esp_write(cx, image, 0, 3);
-    esp_write(cx, image, chip_number(cx, "image.esp"), 2);
-    esp_write(cx, image, 0, 3);
-    esp_write(cx, image, 0xFFFF, 2);
-    esp_write(cx, image, 0, 5);
+    $if (!short_header) {
+        # write protect pin unused, no drive settings, the chip, any revision
+        esp_write(cx, image, 0xEE, 1);
+        esp_write(cx, image, 0, 3);
+        esp_write(cx, image, chip_number(cx, "image.esp"), 2);
+        esp_write(cx, image, 0, 3);
+        esp_write(cx, image, 0xFFFF, 2);
+        esp_write(cx, image, 0, 5);
+    }
     buf_bytes(cx, image, buf_data(body), buf_len(body));
     $while ((buf_len(image) & 15) != 15) { buf_byte(cx, image, 0); }
     buf_byte(cx, image, check);
