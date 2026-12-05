@@ -8,7 +8,8 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| mvc | `mvc`: channels, select, generators, time types, remaining schedulers and locks, remaining targets (chips, async, marks and schedulers written untested, b80bcad0e; new agent) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
+
+`mvc` is stopped (2026-12-05): the ordered code is written, untested, as far as the documents obtained allow (bff53e05e). What remains is listed in [minimal-systems-compiler.md](minimal-systems-compiler.md): wider device coverage (not started without an order), items waiting on the owner or on maker documents, assemblers and linkers, and the test round.
 
 ## Queued, in order
 Items with new owner decisions come first.

@@ -1140,5 +1140,5 @@ watchdog part of its family (`device_avr_watchdog` for the classic parts except 
 Nothing was linked or run; `run/chips` (which now names these chips) was not run. `mvc` was built from a snapshot of the last commit, because
 the shared checkout held unfinished compiler changes with which the build stopped.
 
-Seen and not changed: the device file of the ATtiny2313A lists a stack pointer of one byte (`SPL` alone), while `attiny2313a.chip` does not
-set `avr.sp: 8`, so its start up code also writes the high byte register.
+Fixed after that pass (untested): the device file of the ATtiny2313A lists a stack pointer of one byte (`SPL` alone), and
+`attiny2313a.chip` now sets `avr.sp: 8`, so its start up code no longer writes a high byte register.
