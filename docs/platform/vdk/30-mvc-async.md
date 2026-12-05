@@ -64,7 +64,7 @@ pass is asked to keep one meaning for both.
 | `$present` | proposed (given by the owner) | `$present x` is `bool` | non-blocking look: finished with a value. Never resumes, never waits |
 | `$past` | proposed (given by the owner) | `$past x` is the value | the settled result of a finished operation, read only, kept in its variable (no history without storage); traps if not present |
 | `$failed` | proposed, required: ask without trapping | `$failed x` is `bool` | finished without a value (cancelled, or `$fail`) |
-| `$sync` | owner (statement 5); compiler's language page not yet seen | before `$fn`, `$struct`, `$union`, `$enum`, or a block | for executor and interpreter; **`mvc`'s native code is the same with and without it**, and the build says so once (`note[sync_native]`). In an `$async` function a `$sync` block does not suspend (`sync_suspends`) |
+| `$sync` | owner (statement 5); [shared page](31-async-and-sync-words.md) section 6 | the mark of a function (Section 2.1), also before `$struct`, `$union`, `$enum`, a variable, an `$extern` block, or a block | for executor and interpreter; **`mvc`'s native code is the same with and without it**, and the build says so once for clauses, blocks, containers and variables (`note[sync_native]`). In an `$async` function a `$sync` block does not suspend (`sync_suspends`) |
 
 Refused by name (`async_unbuilt` unless noted):
 
@@ -75,11 +75,43 @@ Refused by name (`async_unbuilt` unless noted):
 | `$timeout`, `$deadline` | convention proposals needing a time type; use `mvc_within` over the program's timer |
 | `$channel`, `$stream`, `$detach`, `$shield` | recommended further words, proposals only: `$stream` a source of many values; `$detach` a spawned task that outlives its scope (needs storage that is not a local); `$shield` a region that defers cancellation |
 | `~>` | convention (launches routines, which `mvc` has not) |
-| `$on`, `$at`, `$from`, `$to`, `$with` after `$sync` (`sync_clause`) | their forms are the compiler's language page; nothing is accepted and ignored |
 | `ack`, `await` without `$`, `$async name = e`, `$routine` | statement aliases and routine forms `mvc` does not take |
 
 Other refusals: `async_call`, `async_order` (declare an awaited function above its user; so nothing awaits itself), `async_handle`, `async_operand`,
 `async_parameter`, `async_attribute`, `async_assembly`, `async_position`, `defer_escapes`, `defer_suspends`, `sync_form`, `spawn_hook`.
+
+### 2.1 Every function says how it runs (owner, 2026-12-05)
+
+`mvc` refuses a function that does not say whether it runs synchronously or asynchronously (`error[unmarked_function]`; the message shows the line and
+what to write). `compl` accepts unmarked code; this rule is `mvc`'s alone.
+
+| How | Written | Reach |
+| :--- | :--- | :--- |
+| mark on the function | `$sync $fn: f() -> void { }`, `$async $fn: g() -> void { }`; `$sync $extern: "C" { }` marks each function of the block | that function; comes before every tag |
+| tag of the file | line 1, column 1, exactly `# [$sync]: [$all]` or `# [$async]: [$all]`; `$lang: 6;` follows | every function of the file |
+| tag of a part | in a file whose line 1 is a tag, a later line of exactly that form | what follows it, up to the next such line (joined units) |
+
+* The nearest mark wins, and may be the opposite of the tag. `mvc` has no methods and no `$impl`, so no mark of a container stands between the two.
+* A line 1 that begins `# [$sync]` or `# [$async]` and is written otherwise is refused (`malformed_file_tag`). In an untagged file such lines
+  further down are ordinary comments. `# <SYNC::..>` is another comment and keeps its meaning.
+* **An `$async` tag compiles every function of the file into a task**, as `$async $fn` does, unless the function is marked `$sync`. A foreign
+  function runs as its library does: under an `$async` tag it must be written `$sync $fn` (`mark_conflict`).
+* `$sync(..)` takes the clauses of the shared page, section 6.1 (`$on`, `$at`, `$from`, `$to`, `$with`, `$order`, `$timeout`); anything else, or a
+  clause without parentheses, is `sync_clause`. Names after `$from`, `$to` and `$with` are not resolved.
+* `$async $struct`, `$async $union`, `$async $enum` are accepted with `note[mark_without_methods]`.
+* **What an executor reads:** a section that is not loaded (`.mvc.marks` in ELF, `.custom_section.mvc_marks` in `wasm`, `.mvcmk` for Windows,
+  `__DATA,__mvc_marks` for Mach-O) with one line for each compiled function: `sync name`, `async name` or `unmarked name`. Routines written in
+  assembly are not listed. Raw and `HEX` images have no sections and so no record.
+
+**The named exception** (owner: "keep option A"). The command line word `--unmarked-sources=compl` accepts unmarked functions in sources that name
+the unmarked `compl` or seed sources. It is never a default, is implied by no other word, is refused outside the user profile or with a chip
+(`unmarked_exception`), never covers library files, and every file in which it was used is listed (`note[unmarked_sources]`). The compiler pass has
+since tagged its sources, prelude and word table, so **the exception is probably no longer needed; this is unverified** (nothing was built). It stays
+until a verified build or the owner removes it. `build_mvc.sh` does not use it.
+
+**Differences from the shared page, to be settled:** natively `compl` leaves the code under an `$async` tag unchanged (warning `E1-2475`), while `mvc`
+makes tasks of it, because `mvc`'s `$async` is native. `$timeout` takes a number and a unit written apart (`250 ms`), since `mvc` has no suffixed
+numbers.
 
 ## 3. Compared with the conventions and `compl`
 
@@ -139,5 +171,8 @@ profile has no asynchronous input and output: tasks there are cooperative state 
 
 All of it: `middle/tasks.vtra`, `middle/defers.vtra`; the parser, lowering, borrow and `nano-debug` walker lines; `back/wasm/function.vtra`;
 `library/core/{task,async,spawn}.vtra`; tests `run/async_tasks`, `run/async_words` and the `async_*` and `sync_*` cases of `refuse/cases.txt`
-(never run). Not written: typed channels, `$select`, generators, time types, the clauses of `$sync`, debug information for tasks, a leak or
-re-entrancy check (none is planned: Section 1).
+(never run). Also written and untested: the strict marks, file and part tags, clauses of `$sync`, the exception and the marks section
+(`middle/marks.vtra`, lines in `front/syntax.vtra` and `command/main.vtra`); the tag on the sources of `mvc`, its libraries, `vlib/mvc` and the
+tests; the refusal cases `unmarked_*` and `sync_*`. `tests/vdk/tools/mvc/{bootstrap.sh,subset.sh,run_tests.sh}` are not tracked and were not
+updated. Not written: typed channels, `$select`, generators, time types, debug information for tasks, a leak or re-entrancy check (none is planned:
+Section 1). Locks, schedulers and deadlock handling: [`33-mvc-locks-schedulers-deadlocks.md`](33-mvc-locks-schedulers-deadlocks.md).

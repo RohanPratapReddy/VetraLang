@@ -1,0 +1,130 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library: Earliest Eligible Virtual Deadline First in integers. Virtual time wraps; a key is the distance of a virtual time from a
+# reference that stays MVC_VBIAS below the weighted mean, so that keys are small and not negative. With weights from 16 to 4096, charges of
+# at most 65535 ticks and 1024 entities every sum stays inside 64 bits.
+$import: core/synctypes;
+
+$const: uint64 MVC_VBIAS <- 0x400000000;
+$const: uint64 MVC_LAG_ZERO <- 0x10000000000;
+$const: uint64 MVC_VUNIT <- 1048576;
+$const: uint32 MVC_WEIGHT <- 1024;
+$const: uint32 MVC_WEIGHT_LOW <- 16;
+$const: uint32 MVC_WEIGHT_HIGH <- 4096;
+$const: uint32 MVC_SLICE <- 4;
+$const: uint32 MVC_SLICE_HIGH <- 65535;
+
+$struct: MvcSums { uint64 weights; uint64 products; }
+
+# ticks as virtual time for a weight
+$fn: mvc_vticks(uint32 weight, uint64 ticks) -> uint64 { $ret ticks * MVC_VUNIT // (weight as uint64); }
+$fn: mvc_key(*MvcSched s, uint64 virtual) -> uint64 { $ret virtual -% (s.reference -% MVC_VBIAS); }
+$fn: mvc_lag_limit(uint32 weight, uint32 slice) -> uint64 { $ret mvc_vticks(weight, (slice as uint64) * 2); }
+
+$fn: mvc_sums(*MvcSched s, *MvcSums out) -> void {
+    out.weights <- 0;
+    out.products <- 0;
+    $var: usize i <- 0;
+    $while (i < s.count) {
+        $var: *MvcEntity e <- &s.entities[i];
+        $if (e.member) {
+            out.weights <- out.weights + (e.member_weight as uint64);
+            out.products <- out.products + (e.member_weight as uint64) * mvc_key(s, e.vtime);
+        }
+        i <- i + 1;
+    }
+}
+# the key of the weighted mean
+$fn: mvc_mean(*MvcSums sums) -> uint64 {
+    $if (sums.weights == 0) { $ret MVC_VBIAS; }
+    $ret sums.products // sums.weights;
+}
+$fn: mvc_limited(uint64 value, uint64 limit) -> uint64 {
+    $if (value > limit) { $ret limit; }
+    $ret value;
+}
+# the lag as stored: MVC_LAG_ZERO plus what the entity is owed; for a member what it is now
+$fn: mvc_lag_now(*MvcSched s, usize i) -> uint64 {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $if (!e.member) { $ret e.lag; }
+    $var: MvcSums sums;
+    mvc_sums(s, &sums);
+    $var: uint64 mean <- mvc_mean(&sums);
+    $var: uint64 key <- mvc_key(s, e.vtime);
+    $var: uint64 limit <- mvc_lag_limit(e.member_weight, e.slice);
+    $if (mean >= key) { $ret MVC_LAG_ZERO + mvc_limited(mean - key, limit); }
+    $ret MVC_LAG_ZERO - mvc_limited(key - mean, limit);
+}
+$fn: mvc_fair_leave(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $if (!e.member) { $ret; }
+    e.lag <- mvc_lag_now(s, i);
+    e.lag_weight <- e.member_weight;
+    e.member <- false;
+}
+$fn: mvc_fair_join(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $if (e.member) { $ret; }
+    $var: MvcSums sums;
+    mvc_sums(s, &sums);
+    $var: uint64 mean <- mvc_mean(&sums);
+    $var: uint32 weight <- e.run_weight;
+    $var: bool owed <- e.lag >= MVC_LAG_ZERO;
+    $var: uint64 amount <- 0;
+    $if (owed) { amount <- e.lag - MVC_LAG_ZERO; }
+    $else { amount <- MVC_LAG_ZERO - e.lag; }
+    # the same service in ticks is another virtual lag under another weight
+    amount <- amount * (e.lag_weight as uint64) // (weight as uint64);
+    $var: uint64 limit <- mvc_lag_limit(weight, e.slice);
+    amount <- mvc_limited(amount, limit);
+    # joining moves the mean: enlarge the lag so that it is what was saved once the entity is counted
+    $if (sums.weights != 0) { amount <- mvc_limited(amount * (sums.weights + (weight as uint64)) // sums.weights, limit * 2); }
+    $var: uint64 key <- mean;
+    $if (!owed) { key <- mean + amount; }
+    $else $if (amount < mean) { key <- mean - amount; }
+    $else { key <- 0; }
+    e.vtime <- (s.reference -% MVC_VBIAS) +% key;
+    e.vdeadline <- e.vtime +% mvc_vticks(weight, e.slice as uint64);
+    e.member_weight <- weight;
+    e.member <- true;
+}
+$fn: mvc_fair_charge(*MvcSched s, usize i, uint64 ticks) -> void {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $if (!e.member) { $ret; }
+    e.vtime <- e.vtime +% mvc_vticks(e.member_weight, mvc_limited(ticks, MVC_SLICE_HIGH as uint64));
+    $if (mvc_key(s, e.vtime) > MVC_VBIAS * 2) { e.vtime <- s.reference +% MVC_VBIAS; }
+    $if (mvc_key(s, e.vtime) >= mvc_key(s, e.vdeadline)) { e.vdeadline <- e.vtime +% mvc_vticks(e.member_weight, e.slice as uint64); }
+}
+# moves the reference with the mean; every member keeps its place relative to the others
+$fn: mvc_fair_advance(*MvcSched s) -> void {
+    $var: MvcSums sums;
+    mvc_sums(s, &sums);
+    $if (sums.weights == 0) { $ret; }
+    s.reference <- (s.reference -% MVC_VBIAS) +% mvc_mean(&sums);
+}
+# the earliest virtual deadline among the eligible members
+$fn: mvc_eevdf_pick(*MvcSched s) -> usize {
+    mvc_fair_advance(s);
+    $var: MvcSums sums;
+    mvc_sums(s, &sums);
+    $var: usize best <- MVC_NOBODY;
+    $var: uint64 best_deadline <- 0;
+    $var: usize least <- MVC_NOBODY;
+    $var: uint64 least_key <- 0;
+    $var: usize i <- 0;
+    $while (i < s.count) {
+        $var: *MvcEntity e <- &s.entities[i];
+        $if (e.member && !e.running) {
+            $var: uint64 key <- mvc_key(s, e.vtime);
+            $var: uint64 deadline <- mvc_key(s, e.vdeadline);
+            $if (least == MVC_NOBODY || key < least_key) { least <- i; least_key <- key; }
+            $if (key * sums.weights <= sums.products) {
+                $if (best == MVC_NOBODY || deadline < best_deadline) { best <- i; best_deadline <- deadline; }
+            }
+        }
+        i <- i + 1;
+    }
+    # nobody eligible happens only when the eligible ones are running further out
+    $if (best == MVC_NOBODY) { $ret least; }
+    $ret best;
+}

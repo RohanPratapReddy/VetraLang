@@ -1,0 +1,195 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library: the records and constants of the scheduler, the tracked locks and the deadlock methods
+# (docs/platform/vdk/33-mvc-locks-schedulers-deadlocks.md). All storage is the program's. One scheduler belongs to one processor core.
+$import: core/task;
+
+$const: usize MVC_NOBODY <- 0xFFFF;
+$const: usize MVC_ENTITIES <- 1024;
+$const: usize MVC_HOLDS <- 8;
+
+# policies of the fair band
+$const: uint32 MVC_FAIR_EEVDF <- 0;
+$const: uint32 MVC_FAIR_FIFO <- 1;
+$const: uint32 MVC_FAIR_ROUND_ROBIN <- 2;
+$const: uint32 MVC_FAIR_STRIDE <- 3;
+$const: uint32 MVC_FAIR_LOTTERY <- 4;
+$const: uint32 MVC_FAIR_FEEDBACK <- 5;
+# named and refused: not written
+$const: uint32 MVC_FAIR_STEALING <- 6;
+# policies of the deadline band
+$const: uint32 MVC_UPPER_EDF <- 0;
+$const: uint32 MVC_UPPER_RATE <- 1;
+# bands: a lower number runs first
+$const: uint32 MVC_BAND_DEADLINE <- 0;
+$const: uint32 MVC_BAND_PRIORITY <- 1;
+$const: uint32 MVC_BAND_FAIR <- 2;
+$const: uint32 MVC_BAND_IDLE <- 3;
+# states of an entity; a context is plain code that takes locks and is not scheduled
+$const: uint32 MVC_ENTITY_FREE <- 0;
+$const: uint32 MVC_ENTITY_RESERVED <- 1;
+$const: uint32 MVC_ENTITY_READY <- 2;
+$const: uint32 MVC_ENTITY_WAITING <- 3;
+$const: uint32 MVC_ENTITY_SLEEPING <- 4;
+$const: uint32 MVC_ENTITY_PARKED <- 5;
+$const: uint32 MVC_ENTITY_DONE <- 6;
+$const: uint32 MVC_ENTITY_CONTEXT <- 7;
+
+$const: uint32 MVC_LOCK_MUTEX <- 0;
+$const: uint32 MVC_LOCK_ORDERED <- 1;
+$const: uint32 MVC_LOCK_READERS_FIRST <- 2;
+$const: uint32 MVC_LOCK_WRITERS_FIRST <- 3;
+$const: uint32 MVC_LOCK_SEMAPHORE <- 4;
+$const: uint32 MVC_ALL_UNITS <- 65535;
+$const: uint32 MVC_ORDER_SCHEDULER <- 0;
+$const: uint32 MVC_ORDER_ARRIVAL <- 1;
+$const: uint32 MVC_PROTOCOL_NONE <- 0;
+$const: uint32 MVC_PROTOCOL_INHERIT <- 1;
+$const: uint32 MVC_PROTOCOL_CEILING <- 2;
+$const: uint32 MVC_PASSED_LIMIT <- 16;
+
+# deadlock methods, added together
+$const: uint32 MVC_DEAD_ORDER <- 1;
+$const: uint32 MVC_DEAD_DETECT <- 2;
+$const: uint32 MVC_DEAD_BANKER <- 4;
+$const: uint32 MVC_DEAD_WAIT_DIE <- 8;
+$const: uint32 MVC_DEAD_WOUND_WAIT <- 16;
+$const: uint32 MVC_RESOLVE_STOP <- 0;
+$const: uint32 MVC_RESOLVE_REFUSE <- 1;
+$const: uint32 MVC_RESOLVE_WITHDRAW <- 2;
+$const: uint32 MVC_RESOLVE_CANCEL <- 3;
+$const: uint32 MVC_RESOLVE_HANDLER <- 4;
+
+# answers
+$const: uint32 MVC_SYNC_OK <- 0;
+$const: uint32 MVC_SYNC_WAIT <- 1;
+$const: uint32 MVC_SYNC_BUSY <- 2;
+$const: uint32 MVC_SYNC_ORDER <- 3;
+$const: uint32 MVC_SYNC_RECURSIVE <- 4;
+$const: uint32 MVC_SYNC_TOO_MANY <- 5;
+$const: uint32 MVC_SYNC_NOT_OWNER <- 6;
+$const: uint32 MVC_SYNC_CLAIM <- 7;
+$const: uint32 MVC_SYNC_DIE <- 8;
+$const: uint32 MVC_SYNC_DEADLOCK <- 9;
+$const: uint32 MVC_SYNC_TIMEOUT <- 10;
+$const: uint32 MVC_SYNC_STALLED <- 11;
+$const: uint32 MVC_SYNC_INVALID <- 12;
+# a task ended while it held units; given to the report function only
+$const: uint32 MVC_SYNC_ABANDONED <- 13;
+
+# rank orders the locks for MVC_DEAD_ORDER (0: none); work is scratch of the searches
+$struct: MvcLock { uint32 kind; uint32 capacity; uint32 available; uint32 rank; uint32 order; uint32 protocol; uint32 ceiling; uint32 work; }
+$struct: MvcHold { *MvcLock lock; uint32 units; ptr site; }
+
+$struct: MvcEntity {
+    ptr task;
+    uint32 state;
+    uint32 band;
+    uint32 weight;
+    uint32 priority;
+    uint32 slice;
+    # what the entity runs with: its own, or what it inherited
+    uint32 run_band;
+    uint32 run_weight;
+    uint32 run_priority;
+    uint64 run_deadline;
+    uint64 run_period;
+    # EEVDF
+    uint64 vtime;
+    uint64 vdeadline;
+    uint64 lag;
+    uint32 lag_weight;
+    uint32 member_weight;
+    bool member;
+    bool running;
+    # other policies
+    uint64 pass;
+    uint32 level;
+    uint32 used;
+    uint64 arrived;
+    uint64 turn;
+    uint64 ran_at;
+    # deadline band, in ticks
+    uint64 relative;
+    uint64 period;
+    uint64 cost;
+    uint64 release;
+    uint64 deadline;
+    # waiting
+    *MvcLock want;
+    uint32 want_units;
+    uint64 want_arrived;
+    uint32 passed;
+    bool limited;
+    uint64 limit_at;
+    *MvcLock granted;
+    uint32 granted_units;
+    uint32 answer;
+    uint64 wake_at;
+    uint64 born;
+    uint32 chosen;
+    bool wounded;
+    bool marked;
+    uint8 posted;
+    ptr site;
+    Arr[MvcHold:MVC_HOLDS] holds;
+    Arr[MvcHold:MVC_HOLDS] claims;
+}
+
+$struct: MvcSched {
+    *MvcEntity entities;
+    usize count;
+    uint32 fair;
+    uint32 upper;
+    uint32 methods;
+    uint32 resolution;
+    bool has_clock;
+    $fn(ptr) -> uint64 clock;
+    ptr clock_data;
+    bool has_report;
+    $fn(ptr, usize, uint32) -> void report;
+    bool has_handler;
+    $fn(ptr, usize) -> usize handler;
+    ptr user_data;
+    uint64 ticks;
+    uint64 reference;
+    uint64 sequence;
+    uint64 births;
+    uint64 random;
+    uint64 pass;
+    uint64 boosted;
+}
+
+# stops the program: the index is outside the array, which every build checks. The call chain shows the lines in a development build
+$fn: mvc_sync_stop() -> void {
+    $var: uint8 one <- 0;
+    write_volatile(&one, 1);
+    $var: Arr[uint8:1] stop;
+    $var: usize place <- read_volatile(&one) as usize;
+    stop[place] <- 0;
+}
+# a before b, for numbers that wrap
+$fn: mvc_before(uint64 a, uint64 b) -> bool { $ret (a -% b) >= 0x8000000000000000; }
+$fn: mvc_entity(*MvcSched s, usize i) -> *MvcEntity {
+    $if (i >= s.count) { mvc_sync_stop(); }
+    $ret &s.entities[i];
+}
+$fn: mvc_no_lock() -> *MvcLock { $ret 0 as *MvcLock; }
+$fn: mvc_lock_is(*MvcLock l) -> bool { $ret (l as ptr) != (0 as ptr); }
+# the units of a lock an entity holds
+$fn: mvc_held(*MvcEntity e, *MvcLock l) -> uint32 {
+    $var: usize k <- 0;
+    $while (k < MVC_HOLDS) {
+        $if (e.holds[k].lock == l) { $ret e.holds[k].units; }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+$fn: mvc_holds_any(*MvcEntity e) -> bool {
+    $var: usize k <- 0;
+    $while (k < MVC_HOLDS) {
+        $if (mvc_lock_is(e.holds[k].lock)) { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}

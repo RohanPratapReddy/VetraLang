@@ -1,0 +1,440 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library: tracked locks. A request either is served at once or leaves the entity waiting; a release hands units to the next waiter.
+# Nothing here ever takes units away from a holder.
+$import: core/task;
+$import: core/synctypes;
+$import: core/fairness;
+$import: core/sched;
+$import: core/deadlock;
+
+# capacity counts for a semaphore only; a mutex has 1 unit, a reader writer lock all of them
+$fn: mvc_lock_init(*MvcLock l, uint32 kind, uint32 capacity) -> bool {
+    $if (kind > MVC_LOCK_SEMAPHORE) { $ret false; }
+    $var: uint32 units <- capacity;
+    $if (kind == MVC_LOCK_MUTEX) { units <- 1; }
+    $else $if (kind != MVC_LOCK_SEMAPHORE) { units <- MVC_ALL_UNITS; }
+    $if (units == 0 || units > MVC_ALL_UNITS) { $ret false; }
+    l.kind <- kind;
+    l.capacity <- units;
+    l.available <- units;
+    l.rank <- 0;
+    l.order <- MVC_ORDER_SCHEDULER;
+    l.protocol <- MVC_PROTOCOL_INHERIT;
+    l.ceiling <- 0;
+    l.work <- 0;
+    $ret true;
+}
+# the methods added together and what is done with a detected deadlock; false for wait die with wound wait, or an unknown choice
+$fn: mvc_sched_deadlocks(*MvcSched s, uint32 methods, uint32 resolution) -> bool {
+    $if (methods > 31 || resolution > MVC_RESOLVE_HANDLER) { $ret false; }
+    $if ((methods & MVC_DEAD_WAIT_DIE) != 0 && (methods & MVC_DEAD_WOUND_WAIT) != 0) { $ret false; }
+    s.methods <- methods;
+    s.resolution <- resolution;
+    $ret true;
+}
+# called with the scheduler, the entity and the answer code before the program stops, or for a finding
+$fn: mvc_sched_report(*MvcSched s, $fn(ptr, usize, uint32) -> void report) -> void {
+    s.report <- report;
+    s.has_report <- true;
+}
+$fn: mvc_sched_handler(*MvcSched s, $fn(ptr, usize) -> usize handler, ptr data) -> void {
+    s.handler <- handler;
+    s.user_data <- data;
+    s.has_handler <- true;
+}
+$fn: mvc_report_stop(*MvcSched s, usize i, uint32 answer) -> void {
+    $if (s.has_report) {
+        $var: $fn(ptr, usize, uint32) -> void tell <- s.report;
+        tell(s as ptr, i, answer);
+    }
+    mvc_sync_stop();
+}
+# a text naming the place of the program, kept with the next waits and holds of the entity
+$fn: mvc_lock_site(*MvcSched s, usize i, ptr site) -> void {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    e.site <- site;
+}
+# the most units of a lock the entity will ever hold at once, for the banker's test
+$fn: mvc_lock_claim(*MvcSched s, usize i, *MvcLock l, uint32 maximum) -> uint32 {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $var: uint32 most <- maximum;
+    $if (most == MVC_ALL_UNITS) { most <- l.capacity; }
+    $if (most == 0 || most > l.capacity || mvc_holds_any(e)) { $ret MVC_SYNC_INVALID; }
+    $var: usize free <- MVC_HOLDS;
+    $var: usize k <- 0;
+    $while (k < MVC_HOLDS) {
+        $if (e.claims[k].lock == l) { e.claims[k].units <- most; $ret MVC_SYNC_OK; }
+        $if (free == MVC_HOLDS && !mvc_lock_is(e.claims[k].lock)) { free <- k; }
+        k <- k + 1;
+    }
+    $if (free == MVC_HOLDS) { $ret MVC_SYNC_TOO_MANY; }
+    e.claims[free].lock <- l;
+    e.claims[free].units <- most;
+    $ret MVC_SYNC_OK;
+}
+$fn: mvc_claimed(*MvcEntity e, *MvcLock l) -> uint32 {
+    $var: usize k <- 0;
+    $while (k < MVC_HOLDS) {
+        $if (e.claims[k].lock == l) { $ret e.claims[k].units; }
+        k <- k + 1;
+    }
+    $ret 0;
+}
+
+# what a holder takes over from a waiter
+$fn: mvc_inherit_from(*MvcSched s, *MvcEntity h, *MvcEntity w) -> bool {
+    $var: bool changed <- false;
+    $if (w.run_band < h.run_band) {
+        h.run_band <- w.run_band;
+        h.run_priority <- w.run_priority;
+        h.run_deadline <- w.run_deadline;
+        h.run_period <- w.run_period;
+        changed <- true;
+    } $else $if (w.run_band == h.run_band) {
+        $if (w.run_priority > h.run_priority) { h.run_priority <- w.run_priority; changed <- true; }
+        $if (w.run_band == MVC_BAND_DEADLINE && mvc_before(w.run_deadline, h.run_deadline)) { h.run_deadline <- w.run_deadline; changed <- true; }
+        $if (w.run_band == MVC_BAND_DEADLINE && w.run_period < h.run_period) { h.run_period <- w.run_period; changed <- true; }
+    }
+    $if (w.run_weight > h.run_weight) { h.run_weight <- w.run_weight; changed <- true; }
+    $ret changed;
+}
+# recomputes what every entity runs with: its own, the ceilings of what it holds and what its waiters pass on, through chains
+$fn: mvc_inherit(*MvcSched s) -> void {
+    $var: usize i <- 0;
+    $while (i < s.count) {
+        $var: *MvcEntity e <- &s.entities[i];
+        $if (e.state != MVC_ENTITY_FREE) {
+            mvc_sched_own(e);
+            $var: usize k <- 0;
+            $while (k < MVC_HOLDS) {
+                $var: *MvcLock l <- e.holds[k].lock;
+                $if (mvc_lock_is(l)) {
+                    $if (l.protocol == MVC_PROTOCOL_CEILING) {
+                        $if (e.run_band > MVC_BAND_PRIORITY) { e.run_band <- MVC_BAND_PRIORITY; e.run_priority <- l.ceiling; }
+                        $else $if (e.run_band == MVC_BAND_PRIORITY && l.ceiling > e.run_priority) { e.run_priority <- l.ceiling; }
+                    }
+                }
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $var: bool changed <- true;
+    $var: usize rounds <- 0;
+    $while (changed && rounds < s.count) {
+        changed <- false;
+        i <- 0;
+        $while (i < s.count) {
+            $var: *MvcEntity w <- &s.entities[i];
+            $if (w.state == MVC_ENTITY_WAITING) {
+                $var: *MvcLock l <- w.want;
+                $if (l.protocol == MVC_PROTOCOL_INHERIT) {
+                    $var: usize n <- 0;
+                    $while (n < s.count) {
+                        $var: *MvcEntity h <- &s.entities[n];
+                        $if (n != i && h.state != MVC_ENTITY_FREE && mvc_held(h, l) != 0) {
+                            $if (mvc_inherit_from(s, h, w)) { changed <- true; }
+                        }
+                        n <- n + 1;
+                    }
+                }
+            }
+            i <- i + 1;
+        }
+        rounds <- rounds + 1;
+    }
+    i <- 0;
+    $while (i < s.count) {
+        $if (s.entities[i].state != MVC_ENTITY_FREE) { mvc_sched_refresh(s, i); }
+        i <- i + 1;
+    }
+}
+# under EEVDF a holder takes an earlier virtual deadline of one that starts to wait for it, until its next request
+$fn: mvc_inherit_virtual(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity w <- mvc_entity(s, i);
+    $var: *MvcLock l <- w.want;
+    $if (l.protocol != MVC_PROTOCOL_INHERIT || !w.member) { $ret; }
+    $var: usize n <- 0;
+    $while (n < s.count) {
+        $var: *MvcEntity h <- &s.entities[n];
+        $if (n != i && h.member && mvc_held(h, l) != 0) {
+            $if (mvc_key(s, w.vdeadline) < mvc_key(s, h.vdeadline)) { h.vdeadline <- w.vdeadline; }
+        }
+        n <- n + 1;
+    }
+}
+
+$fn: mvc_units_of(*MvcEntity e) -> uint32 {
+    $var: *MvcLock l <- e.want;
+    $if (e.want_units == MVC_ALL_UNITS) { $ret l.capacity; }
+    $ret e.want_units;
+}
+$fn: mvc_hold_add(*MvcEntity e, *MvcLock l, uint32 units) -> bool {
+    $var: usize free <- MVC_HOLDS;
+    $var: usize k <- 0;
+    $while (k < MVC_HOLDS) {
+        $if (e.holds[k].lock == l) { e.holds[k].units <- e.holds[k].units + units; $ret true; }
+        $if (free == MVC_HOLDS && !mvc_lock_is(e.holds[k].lock)) { free <- k; }
+        k <- k + 1;
+    }
+    $if (free == MVC_HOLDS) { $ret false; }
+    e.holds[free].lock <- l;
+    e.holds[free].units <- units;
+    e.holds[free].site <- e.site;
+    $ret true;
+}
+# ends a wait with an answer
+$fn: mvc_wait_end(*MvcSched s, usize i, uint32 answer) -> void {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $if (e.state != MVC_ENTITY_WAITING) { $ret; }
+    e.want <- mvc_no_lock();
+    e.limited <- false;
+    e.answer <- answer;
+    $if (e.task == (0 as ptr)) { e.state <- MVC_ENTITY_CONTEXT; }
+    $else { mvc_sched_ready(s, i); }
+}
+$fn: mvc_grant(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $var: *MvcLock l <- e.want;
+    $var: uint32 units <- mvc_units_of(e);
+    # the room for the record was tested at the request
+    $if (!mvc_hold_add(e, l, units)) { mvc_sync_stop(); }
+    l.available <- l.available - units;
+    e.granted <- l;
+    e.granted_units <- units;
+    $var: usize k <- 0;
+    $while (k < s.count) {
+        $var: *MvcEntity o <- &s.entities[k];
+        $if (k != i && o.state == MVC_ENTITY_WAITING && o.want == l && o.want_arrived < e.want_arrived) { o.passed <- o.passed + 1; }
+        k <- k + 1;
+    }
+    mvc_wait_end(s, i, MVC_SYNC_OK);
+    # those still waiting now wait for a new holder: the age rule holds for them too
+    k <- 0;
+    $while (k < s.count) {
+        $var: *MvcEntity o <- &s.entities[k];
+        $if (k != i && o.state == MVC_ENTITY_WAITING && o.want == l) {
+            $if ((s.methods & MVC_DEAD_WAIT_DIE) != 0 && o.born > e.born) { mvc_wait_end(s, k, MVC_SYNC_DIE); }
+            $if ((s.methods & MVC_DEAD_WOUND_WAIT) != 0 && o.born < e.born) { e.wounded <- true; }
+        }
+        k <- k + 1;
+    }
+}
+$fn: mvc_fits(*MvcSched s, usize i) -> bool {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $var: *MvcLock l <- e.want;
+    $var: uint32 units <- mvc_units_of(e);
+    $if (units > l.available) { $ret false; }
+    $if ((s.methods & MVC_DEAD_BANKER) != 0 && !mvc_banker_safe(s, i, l, units)) { $ret false; }
+    $ret true;
+}
+# the first waiter of a lock; fitting only: the first one that could be served now
+$fn: mvc_first_waiter(*MvcSched s, *MvcLock l, bool fitting) -> usize {
+    $var: usize best <- MVC_NOBODY;
+    $var: usize i <- 0;
+    $while (i < s.count) {
+        $var: *MvcEntity e <- &s.entities[i];
+        $if (e.state == MVC_ENTITY_WAITING && e.want == l) {
+            $if (!fitting || mvc_fits(s, i)) {
+                $if (best == MVC_NOBODY) { best <- i; }
+                $else $if (mvc_wait_before(s, i, best)) { best <- i; }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret best;
+}
+# serves the waiters of a lock in order. Nobody passes a first waiter that does not fit, except under readers first; the banker may pass
+# one whose grant would not be safe
+$fn: mvc_serve(*MvcSched s, *MvcLock l) -> void {
+    $var: bool passing <- l.kind == MVC_LOCK_READERS_FIRST || (s.methods & MVC_DEAD_BANKER) != 0;
+    $loop {
+        $var: usize next <- mvc_first_waiter(s, l, passing);
+        $if (next == MVC_NOBODY) { $break; }
+        $if (!mvc_fits(s, next)) { $break; }
+        mvc_grant(s, next);
+    }
+}
+$fn: mvc_serve_all(*MvcSched s) -> void {
+    $var: usize i <- 0;
+    $while (i < s.count) {
+        $if (s.entities[i].state == MVC_ENTITY_WAITING) {
+            $var: *MvcLock l <- s.entities[i].want;
+            mvc_serve(s, l);
+        }
+        i <- i + 1;
+    }
+}
+# after anything that changed who waits or holds
+$fn: mvc_settle(*MvcSched s) -> void {
+    mvc_serve_all(s);
+    mvc_inherit(s);
+}
+
+# acts on deadlocked waiters, if the search finds any. asking is the entity whose request led here, or MVC_NOBODY
+$fn: mvc_deadlock_resolve(*MvcSched s, usize asking) -> void {
+    $if ((s.methods & MVC_DEAD_DETECT) == 0) { $ret; }
+    $var: usize rounds <- 0;
+    $while (rounds <= s.count) {
+        $if (mvc_deadlock_search(s) == 0) { $ret; }
+        $var: usize victim <- mvc_victim_pick(s);
+        $if (s.resolution == MVC_RESOLVE_STOP) { mvc_report_stop(s, victim, MVC_SYNC_DEADLOCK); }
+        $if (s.resolution == MVC_RESOLVE_REFUSE) {
+            # without a request to refuse nothing can be done without breaking something
+            $if (!mvc_is_stuck(s, asking)) { mvc_report_stop(s, victim, MVC_SYNC_DEADLOCK); }
+            victim <- asking;
+        }
+        $if (s.resolution == MVC_RESOLVE_HANDLER) {
+            $if (!s.has_handler) { mvc_report_stop(s, victim, MVC_SYNC_DEADLOCK); }
+            $var: $fn(ptr, usize) -> usize choose <- s.handler;
+            $var: usize named <- choose(s.user_data, victim);
+            $if (!mvc_is_stuck(s, named)) { mvc_report_stop(s, victim, MVC_SYNC_DEADLOCK); }
+            victim <- named;
+        }
+        $var: *MvcEntity v <- mvc_entity(s, victim);
+        v.chosen <- v.chosen + 1;
+        $if (s.resolution == MVC_RESOLVE_CANCEL && v.task != (0 as ptr)) { mvc_task_cancel(v.task); }
+        mvc_wait_end(s, victim, MVC_SYNC_DEADLOCK);
+        mvc_settle(s);
+        rounds <- rounds + 1;
+    }
+}
+# wait die: refused when younger than one it would wait for, a holder or a waiter in front. wound wait: younger ones are marked, and refused
+# where they wait
+$fn: mvc_age_rule(*MvcSched s, usize i, *MvcLock l) -> bool {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $var: usize n <- 0;
+    $while (n < s.count) {
+        $var: *MvcEntity h <- &s.entities[n];
+        $var: bool waited <- false;
+        $if (n != i && h.state != MVC_ENTITY_FREE) {
+            waited <- mvc_held(h, l) != 0;
+            $if (!waited && h.state == MVC_ENTITY_WAITING && h.want == l) { waited <- mvc_wait_before(s, n, i); }
+        }
+        $if (waited) {
+            $if ((s.methods & MVC_DEAD_WAIT_DIE) != 0 && e.born > h.born) { $ret false; }
+            $if ((s.methods & MVC_DEAD_WOUND_WAIT) != 0 && e.born < h.born) {
+                h.wounded <- true;
+                $if (h.state == MVC_ENTITY_WAITING) {
+                    h.wounded <- false;
+                    mvc_wait_end(s, n, MVC_SYNC_DIE);
+                }
+            }
+        }
+        n <- n + 1;
+    }
+    $ret true;
+}
+# why a request cannot be made at all, or MVC_SYNC_OK
+$fn: mvc_request_check(*MvcSched s, usize i, *MvcLock l, uint32 units) -> uint32 {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $if (e.state != MVC_ENTITY_CONTEXT && !(e.state == MVC_ENTITY_READY && e.running)) { $ret MVC_SYNC_INVALID; }
+    $var: uint32 take <- units;
+    $if (take == MVC_ALL_UNITS) { take <- l.capacity; }
+    $if (take == 0 || take > l.capacity) { $ret MVC_SYNC_INVALID; }
+    $if (l.kind != MVC_LOCK_SEMAPHORE && mvc_held(e, l) != 0) { $ret MVC_SYNC_RECURSIVE; }
+    $if (take + mvc_held(e, l) > l.capacity) { $ret MVC_SYNC_RECURSIVE; }
+    $var: bool room <- mvc_held(e, l) != 0;
+    $var: usize k <- 0;
+    $while (k < MVC_HOLDS) {
+        $var: *MvcLock other <- e.holds[k].lock;
+        $if (!mvc_lock_is(other)) { room <- true; }
+        $else $if ((s.methods & MVC_DEAD_ORDER) != 0 && other != l && other.rank >= l.rank) { $ret MVC_SYNC_ORDER; }
+        k <- k + 1;
+    }
+    $if ((s.methods & MVC_DEAD_ORDER) != 0 && l.rank == 0) { $ret MVC_SYNC_ORDER; }
+    $if (!room) { $ret MVC_SYNC_TOO_MANY; }
+    $if ((s.methods & MVC_DEAD_BANKER) != 0 && take + mvc_held(e, l) > mvc_claimed(e, l)) { $ret MVC_SYNC_CLAIM; }
+    $if (e.wounded) {
+        e.wounded <- false;
+        $ret MVC_SYNC_DIE;
+    }
+    $ret MVC_SYNC_OK;
+}
+# asks for units (MVC_ALL_UNITS: all, a writer). limit: ticks the wait may take, 0 without limit. MVC_SYNC_OK: held now. MVC_SYNC_WAIT:
+# the entity waits until mvc_lock_waiting answers false; then mvc_lock_answer. Others: refused
+$fn: mvc_lock_request(*MvcSched s, usize i, *MvcLock l, uint32 units, uint64 limit) -> uint32 {
+    $var: uint32 why <- mvc_request_check(s, i, l, units);
+    $if (why != MVC_SYNC_OK) { $ret why; }
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    e.want <- l;
+    e.want_units <- units;
+    e.want_arrived <- mvc_sched_next_number(s);
+    e.passed <- 0;
+    e.answer <- MVC_SYNC_WAIT;
+    e.granted <- mvc_no_lock();
+    e.limited <- limit != 0;
+    $if (limit != 0) { e.limit_at <- mvc_sched_now(s) +% limit; }
+    e.state <- MVC_ENTITY_WAITING;
+    mvc_serve(s, l);
+    $if (e.state == MVC_ENTITY_WAITING) {
+        $if (!mvc_age_rule(s, i, l)) { mvc_wait_end(s, i, MVC_SYNC_DIE); }
+    }
+    # a wait that was just refused may have freed the way for others
+    $if ((s.methods & (MVC_DEAD_WAIT_DIE | MVC_DEAD_WOUND_WAIT)) != 0) { mvc_serve_all(s); }
+    $if (e.state == MVC_ENTITY_WAITING) {
+        mvc_inherit_virtual(s, i);
+        mvc_inherit(s);
+        mvc_deadlock_resolve(s, i);
+    } $else { mvc_inherit(s); }
+    $if (e.state == MVC_ENTITY_WAITING) { $ret MVC_SYNC_WAIT; }
+    e.granted <- mvc_no_lock();
+    $ret e.answer;
+}
+$fn: mvc_lock_waiting(*MvcSched s, usize i) -> bool {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $ret e.state == MVC_ENTITY_WAITING;
+}
+# the answer of a wait that ended; units granted are the caller's from here on
+$fn: mvc_lock_answer(*MvcSched s, usize i) -> uint32 {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    e.granted <- mvc_no_lock();
+    $ret e.answer;
+}
+$fn: mvc_lock_release(*MvcSched s, usize i, *MvcLock l, uint32 units) -> uint32 {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $var: uint32 give <- units;
+    $if (give == MVC_ALL_UNITS) { give <- l.capacity; }
+    $var: usize k <- 0;
+    $while (k < MVC_HOLDS) {
+        $if (e.holds[k].lock == l) {
+            $if (give == 0 || give > e.holds[k].units) { $ret MVC_SYNC_NOT_OWNER; }
+            e.holds[k].units <- e.holds[k].units - give;
+            $if (e.holds[k].units == 0) { e.holds[k].lock <- mvc_no_lock(); }
+            l.available <- l.available + give;
+            mvc_settle(s);
+            $ret MVC_SYNC_OK;
+        }
+        k <- k + 1;
+    }
+    $ret MVC_SYNC_NOT_OWNER;
+}
+# leaves a wait, and returns units that were granted and never seen
+$fn: mvc_lock_abandon(*MvcSched s, usize i) -> void {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $if (e.state == MVC_ENTITY_WAITING) {
+        mvc_wait_end(s, i, MVC_SYNC_TIMEOUT);
+        mvc_settle(s);
+    }
+    $var: *MvcLock unseen <- e.granted;
+    $if (mvc_lock_is(unseen)) {
+        e.granted <- mvc_no_lock();
+        mvc_lock_release(s, i, unseen, e.granted_units);
+    }
+}
+# never waits
+$fn: mvc_lock_try(*MvcSched s, usize i, *MvcLock l, uint32 units) -> uint32 {
+    $var: uint32 why <- mvc_request_check(s, i, l, units);
+    $if (why != MVC_SYNC_OK) { $ret why; }
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    $var: uint32 take <- units;
+    $if (take == MVC_ALL_UNITS) { take <- l.capacity; }
+    $if (take > l.available) { $ret MVC_SYNC_BUSY; }
+    $if (l.kind != MVC_LOCK_READERS_FIRST && mvc_first_waiter(s, l, false) != MVC_NOBODY) { $ret MVC_SYNC_BUSY; }
+    $if ((s.methods & MVC_DEAD_BANKER) != 0 && !mvc_banker_safe(s, i, l, take)) { $ret MVC_SYNC_BUSY; }
+    $if (!mvc_hold_add(e, l, take)) { $ret MVC_SYNC_TOO_MANY; }
+    l.available <- l.available - take;
+    mvc_inherit(s);
+    $ret MVC_SYNC_OK;
+}
