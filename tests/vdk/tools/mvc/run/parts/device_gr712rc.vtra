@@ -1,0 +1,14 @@
+# [$sync]: [$all]
+$lang: 6;
+# the GR712RC device library: compiled for the chip by run/chips, never run
+$import: devices/gr712rc;
+
+$fn: main() -> int64 {
+    gr712rc_serial_start(0x145);
+    $if (!gr712rc_serial_send(65, 100000)) { $ret 1; }
+    gr712rc_timer_scaler(79);
+    gr712rc_watchdog_start(1000000);
+    gr712rc_watchdog_feed();
+    $if (!gr712rc_second_processor()) { $ret 2; }
+    $ret 0;
+}

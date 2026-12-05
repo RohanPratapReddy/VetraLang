@@ -1,0 +1,15 @@
+# [$sync]: [$all]
+$lang: 6;
+# the MSP430 device library: compiled for the parts by run/chips, never run
+$import: devices/msp430;
+
+$fn: main() -> int64 {
+    msp430_watchdog_hold(MSP430G2_WATCHDOG);
+    $if (!msp430g2_calibrated_clock(1)) { $ret 1; }
+    $if (!msp430_pin(MSP430G2_PORT_INPUT, MSP430G2_PORT_STEP, 0, true)) { $ret 2; }
+    msp430_pin_set(MSP430G2_PORT_INPUT, MSP430G2_PORT_STEP, 0, msp430_pin_high(MSP430G2_PORT_INPUT, 3));
+    msp430_pins_unlock();
+    msp430_watchdog_start(MSP430G2_WATCHDOG, 0);
+    msp430_watchdog_feed(MSP430G2_WATCHDOG);
+    $ret 0;
+}

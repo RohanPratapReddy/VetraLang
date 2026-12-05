@@ -1,0 +1,12 @@
+# [$sync]: [$all]
+$lang: 6;
+# the RP2040 device library: compiled for the chip by run/chips, never run
+$import: devices/rp2040;
+
+$fn: main() -> int64 {
+    $if (!rp2040_crystal(47, 100000)) { $ret 1; }
+    $if (!rp2040_pins_ready(100000) || !rp2040_pin(25, true) || !rp2040_pin(24, false)) { $ret 2; }
+    rp2040_pin_set(25, rp2040_pin_high(24));
+    $if (!rp2040_watchdog_start(12, RP2040_ALL_BUT_OSCILLATORS, 100000) || !rp2040_watchdog_feed(100000)) { $ret 3; }
+    $ret 0;
+}

@@ -1,0 +1,14 @@
+# [$sync]: [$all]
+$lang: 6;
+# the nRF device library: compiled for the chips by run/chips, never run
+$import: devices/nrf;
+
+$fn: main() -> int64 {
+    $if (!nrf_crystal(NRF52840_CLOCK, 100000)) { $ret 1; }
+    $if (!nrf_pin(NRF52840_PORT, 13, true) || !nrf_pin(NRF52840_PORT, 11, false)) { $ret 2; }
+    nrf_pin_set(NRF52840_PORT, 13, nrf_pin_high(NRF52840_PORT, 11));
+    nrf5340_network_core(true);
+    nrf_watchdog_start(NRF52840_WATCHDOG, 32768, true, false);
+    nrf_watchdog_feed(NRF52840_WATCHDOG);
+    $ret 0;
+}

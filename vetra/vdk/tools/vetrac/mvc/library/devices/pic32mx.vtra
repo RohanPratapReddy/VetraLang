@@ -1,0 +1,36 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: watchdog and port B of the PIC32MX795F512L and PIC32MX250F128B, from the maker's device files and family reference
+# manual, through the uncached segment. Pins that start as analog inputs are switched to digital by the program. Written from those files;
+# never run on a chip.
+
+$const: uint32 PIC32_WATCHDOG <- 0xbf800000;
+# a port is named by the address of its direction register; the output registers follow at 0x10 and 0x20, and each has a clear and a set
+# register 4 and 8 above it
+$const: uint32 PIC32MX7_PORT_B <- 0xbf886040;
+$const: uint32 PIC32MX2_PORT_B <- 0xbf886110;
+
+@cfg(target_arch = "mips")
+$fn: pic32_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+@cfg(target_arch = "mips")
+$fn: pic32_either(bool which, uint32 first, uint32 second) -> uint32 { $if (which) { $ret first; } $ret second; }
+
+# switches the watchdog on or off by software; the configuration words can force it on, which this cannot undo
+@cfg(target_arch = "mips")
+$fn: pic32_watchdog_on(bool on) -> void { pic32_write(PIC32_WATCHDOG + pic32_either(on, 8, 4), 0x8000); }
+@cfg(target_arch = "mips")
+$fn: pic32_watchdog_feed() -> void { pic32_write(PIC32_WATCHDOG + 8, 1); }
+
+# a pin (0 to 15) as input or output
+@cfg(target_arch = "mips")
+$fn: pic32_pin(uint32 port, uint32 pin, bool output) -> bool {
+    $if (pin > 15) { $ret false; }
+    pic32_write(port + pic32_either(output, 4, 8), (1 as uint32) <&s pin);
+    $ret true;
+}
+@cfg(target_arch = "mips")
+$fn: pic32_pin_set(uint32 port, uint32 pin, bool high) -> void {
+    $if (pin <= 15) { pic32_write(port + 0x20 + pic32_either(high, 8, 4), (1 as uint32) <&s pin); }
+}
+@cfg(target_arch = "mips")
+$fn: pic32_pin_high(uint32 port, uint32 pin) -> bool { $ret pin <= 15 && (read_volatile((port + 0x10) as usize as *uint32) & ((1 as uint32) <&s pin)) != 0; }

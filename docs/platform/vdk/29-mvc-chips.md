@@ -315,3 +315,34 @@ wrote this list retrieved no documents for these families, so nothing is said ab
 | PIC24, dsPIC | none | yes | an assembler and linker; the maker's programmer reference and device files |
 | STM8 | none | yes | an assembler and linker, or the same order; the programming manual and reference manuals |
 | RX, SuperH, TriCore, ARC, C2000 | none | yes | the maker's or another assembler and linker, with the owner's acceptance of any licence; instruction set and calling convention documents |
+
+## 13. Device libraries: watchdogs, pins, clocks and second cores (written 2026-12-05; assembled for the chips, nothing linked or run)
+
+`$import: devices/NAME;`. Every wait takes a bound from the program; addresses are constants of the library, the program picks those of its part.
+No library sets up a phase locked loop, flash wait states or a system clock tree: those depend on the board.
+
+| Library | Parts | Watchdog | Pins | Clock | Second core |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `devices/stm32` | the six STM32 chips of Section 4 | independent watchdog: start, feed | port clock; input, output, set, read (F1 form separate) | external high speed oscillator | none on these parts as described |
+| `devices/rp2040` | `rp2040` | start, feed (erratum RP2040-E1 counted) | reset release, input, output, set, read | crystal oscillator | `core/pico_second` |
+| `devices/rp2350` | `rp2350`, `rp2350-riscv` | start, feed | the same, with the pad isolation lifted | not written | `core/pico_second`, both architectures |
+| `devices/nrf` | `nrf52840`, `nrf5340-*` (secure addresses on the application core) | start, feed | input, output, set, read | high frequency crystal | `nrf5340_network_core` releases or holds the network core; silicon with erratum 161 needs the maker's longer sequence |
+| `devices/esp32c3` | `esp32c3` | switches off the three watchdogs of a flash boot | not written | not written | single core |
+| `devices/msp430` | the MSP430 chips | hold, start, feed | port 1; `msp430_pins_unlock` for FR parts | calibrated oscillator of the G2xx parts | single core |
+| `devices/pic32mx` | the PIC32MX chips | on, off, feed | port B | not written (configuration words) | single core |
+| `devices/arm_state` | `bcm2835`, `sam9x60`, `sama5d27` | disable (SAM parts) | BCM2835 | BCM2835 counter read | single core |
+| `devices/gr712rc` | `gr712rc` | timer 4: start, feed | serial port 1: start, send | timer scaler | `gr712rc_second_processor` |
+| `devices/mpc860` | `mpc860` | disable (write once), feed | not written | not written | single core |
+
+Not written, and why:
+
+| Item | Reason |
+| :--- | :--- |
+| AVR watchdog | the change is a timed instruction sequence that the data sheets give; the device packs give addresses only, and no data sheet was fetched |
+| second core of `esp32`, `esp32s3`; watchdogs of the other ESP parts | their reference manuals were not read |
+| `ch32v003`, `gd32vf103cb`, `fe310`, `samd21g18a`, `samd51j19a`, `imxrt1062` | no register description of the peripherals was read for them |
+| second cores of `stm32h7` dual core parts | no such chip is described |
+
+Sources added: `nrfx` bit field headers and `hal/nrf_reset.h` (BSD-3-Clause, now at `nordicsemi/nrfx`); `stm32f4xx_hal_iwdg.h` of the maker's HAL
+driver repository (BSD-3-Clause); the ESP32-C3 Technical Reference Manual (the maker's copyright: reference only); the data sheets and manuals
+of Section 9.

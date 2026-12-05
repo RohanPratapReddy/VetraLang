@@ -1,0 +1,57 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: first serial port, timers, watchdog and second processor of the GR712RC (two LEON3FT, SPARC V8), from the maker's user
+# manual. Every wait is bounded. Written from the manual; never run on a chip.
+
+$const: uint32 GR712RC_SERIAL <- 0x80000100;
+$const: uint32 GR712RC_PROCESSOR_STATUS <- 0x80000210;
+$const: uint32 GR712RC_TIMERS <- 0x80000300;
+# the fourth timer of the first timer unit drives the watchdog output
+$const: uint32 GR712RC_WATCHDOG <- 0x80000340;
+
+@cfg(target_arch = "sparc")
+$fn: gr712rc_read(uint32 address) -> uint32 { $ret read_volatile(address as usize as *uint32); }
+@cfg(target_arch = "sparc")
+$fn: gr712rc_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+
+# transmitter on; scaler is the value of the scaler register for the board's clock and the wanted rate
+@cfg(target_arch = "sparc")
+$fn: gr712rc_serial_start(uint32 scaler) -> void {
+    gr712rc_write(GR712RC_SERIAL + 0xc, scaler);
+    gr712rc_write(GR712RC_SERIAL + 8, 2);
+}
+# sends one byte when the transmitter queue is empty; false when it did not empty within polls
+@cfg(target_arch = "sparc")
+$fn: gr712rc_serial_send(uint8 byte, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((gr712rc_read(GR712RC_SERIAL + 4) & 4) != 0) {
+            gr712rc_write(GR712RC_SERIAL, byte as uint32);
+            $ret true;
+        }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+
+# starts or restarts the watchdog timer with count ticks of the timer unit's scaler, whose reload value the program sets
+@cfg(target_arch = "sparc")
+$fn: gr712rc_watchdog_start(uint32 count) -> void {
+    gr712rc_write(GR712RC_WATCHDOG + 4, count);
+    # enable, load, interrupt enable: the watchdog output follows the pending bit
+    gr712rc_write(GR712RC_WATCHDOG + 8, 0xd);
+}
+@cfg(target_arch = "sparc")
+$fn: gr712rc_watchdog_feed() -> void { gr712rc_write(GR712RC_WATCHDOG + 8, gr712rc_read(GR712RC_WATCHDOG + 8) | 4); }
+# sets the reload value of the scaler of the first timer unit
+@cfg(target_arch = "sparc")
+$fn: gr712rc_timer_scaler(uint32 reload) -> void { gr712rc_write(GR712RC_TIMERS + 4, reload); }
+
+# starts processor 1, which enters the trap table at its reset entry; the start up code sends it to mvc_further_processor, which the program
+# defines. False when the status register names no second processor.
+@cfg(target_arch = "sparc")
+$fn: gr712rc_second_processor() -> bool {
+    $if ((gr712rc_read(GR712RC_PROCESSOR_STATUS) >&s 28) == 0) { $ret false; }
+    gr712rc_write(GR712RC_PROCESSOR_STATUS, 2);
+    $ret true;
+}

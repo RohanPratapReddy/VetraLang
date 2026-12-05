@@ -1,0 +1,73 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: watchdog and pins of the RP2350, both processor architectures, from the maker's data sheet. The second core is started
+# with core/pico_second. Every wait is bounded. Written from the data sheet; never run on a chip.
+
+$const: uint32 RP2350_WATCHDOG_CONTROL <- 0x400d8000;
+$const: uint32 RP2350_WATCHDOG_LOAD <- 0x400d8004;
+# tick generator of the watchdog: control and cycle count
+$const: uint32 RP2350_WATCHDOG_TICK <- 0x40108030;
+$const: uint32 RP2350_RESET_SELECT <- 0x40018008;
+$const: uint32 RP2350_ALL_BUT_OSCILLATORS <- 0x1fffff3;
+$const: uint32 RP2350_RESET <- 0x40020000;
+$const: uint32 RP2350_RESET_DONE <- 0x40020008;
+$const: uint32 RP2350_PIN_BLOCKS <- 0x240;
+$const: uint32 RP2350_PIN_CONTROL <- 0x40028004;
+$const: uint32 RP2350_PAD <- 0x40038004;
+$const: uint32 RP2350_SIO <- 0xd0000000;
+
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_read(uint32 address) -> uint32 { $ret read_volatile(address as usize as *uint32); }
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_either(bool which, uint32 first, uint32 second) -> uint32 { $if (which) { $ret first; } $ret second; }
+
+# restarts the count with microseconds (at most 0xffffff)
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_watchdog_feed(uint32 microseconds) -> bool {
+    $if (microseconds > 0xffffff) { $ret false; }
+    rp2350_write(RP2350_WATCHDOG_LOAD, microseconds);
+    $ret true;
+}
+# starts the watchdog; the arguments are those of rp2040_watchdog_start
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_watchdog_start(uint32 reference_megahertz, uint32 blocks, uint32 microseconds) -> bool {
+    $if (reference_megahertz == 0 || reference_megahertz > 0x1ff || microseconds > 0xffffff) { $ret false; }
+    rp2350_write(RP2350_WATCHDOG_CONTROL, 0x07000000);
+    rp2350_write(RP2350_WATCHDOG_TICK, 0);
+    rp2350_write(RP2350_WATCHDOG_TICK + 4, reference_megahertz);
+    rp2350_write(RP2350_WATCHDOG_TICK, 1);
+    rp2350_write(RP2350_RESET_SELECT, blocks);
+    rp2350_write(RP2350_WATCHDOG_LOAD, microseconds);
+    rp2350_write(RP2350_WATCHDOG_CONTROL, 0x47000000);
+    $ret true;
+}
+
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_pins_ready(uint32 polls) -> bool {
+    rp2350_write(RP2350_RESET, rp2350_read(RP2350_RESET) & ~RP2350_PIN_BLOCKS);
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((rp2350_read(RP2350_RESET_DONE) & RP2350_PIN_BLOCKS) == RP2350_PIN_BLOCKS) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+# gives a pin (0 to 29) to the single cycle block (function 5) as an input or output, and lifts the isolation of its pad
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_pin(uint32 pin, bool output) -> bool {
+    $if (pin > 29) { $ret false; }
+    $if (output) { rp2350_write(RP2350_SIO + 0x38, (1 as uint32) <&s pin); } $else { rp2350_write(RP2350_SIO + 0x40, (1 as uint32) <&s pin); }
+    # input enable on, output disable off, then isolation off
+    rp2350_write(RP2350_PAD + pin * 4, (rp2350_read(RP2350_PAD + pin * 4) & ~(0x80 as uint32)) | 0x40);
+    rp2350_write(RP2350_PIN_CONTROL + pin * 8, 5);
+    rp2350_write(RP2350_PAD + pin * 4, rp2350_read(RP2350_PAD + pin * 4) & ~(0x100 as uint32));
+    $ret true;
+}
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_pin_set(uint32 pin, bool high) -> void {
+    $if (pin <= 29) { rp2350_write(RP2350_SIO + rp2350_either(high, 0x18, 0x20), (1 as uint32) <&s pin); }
+}
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_pin_high(uint32 pin) -> bool { $ret pin <= 29 && (rp2350_read(RP2350_SIO + 4) & ((1 as uint32) <&s pin)) != 0; }

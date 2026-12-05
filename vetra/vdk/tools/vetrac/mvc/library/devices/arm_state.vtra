@@ -1,0 +1,51 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library for the parts that run in ARM state: pins and counter of the BCM2835 (physical addresses, from the maker's peripherals
+# document) and the watchdog of the SAM9X60 and SAMA5D27 (from the maker's device files). Written from those documents; never run on a chip.
+
+$const: uint32 BCM2835_PINS <- 0x20200000;
+$const: uint32 BCM2835_COUNTER_LOW <- 0x20003004;
+# watchdog mode register and its disable bit
+$const: uint32 SAM9X60_WATCHDOG_MODE <- 0xffffff84;
+$const: uint32 SAM9X60_WATCHDOG_DISABLE <- 0x1000;
+$const: uint32 SAMA5D27_WATCHDOG_MODE <- 0xf8048044;
+$const: uint32 SAMA5D27_WATCHDOG_DISABLE <- 0x8000;
+
+@cfg(target_arch = "arm")
+$fn: arm_state_read(uint32 address) -> uint32 { $ret read_volatile(address as usize as *uint32); }
+@cfg(target_arch = "arm")
+$fn: arm_state_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+@cfg(target_arch = "arm")
+$fn: arm_state_either(bool which, uint32 first, uint32 second) -> uint32 { $if (which) { $ret first; } $ret second; }
+
+# a pin (0 to 53) as input or output
+@cfg(target_arch = "arm")
+$fn: bcm2835_pin(uint32 pin, bool output) -> bool {
+    $if (pin > 53) { $ret false; }
+    # ten pins to a register, counted down without a division
+    $var: uint32 where <- BCM2835_PINS;
+    $var: uint32 left <- pin;
+    $while (left >= 10) {
+        left <- left - 10;
+        where <- where + 4;
+    }
+    $var: uint32 shift <- left * 3;
+    arm_state_write(where, (arm_state_read(where) & ~((7 as uint32) <&s shift)) | (arm_state_either(output, 1, 0) <&s shift));
+    $ret true;
+}
+@cfg(target_arch = "arm")
+$fn: bcm2835_pin_set(uint32 pin, bool high) -> void {
+    $if (pin <= 53) { arm_state_write(BCM2835_PINS + (pin >&s 5) * 4 + arm_state_either(high, 0x1c, 0x28), (1 as uint32) <&s (pin & 31)); }
+}
+@cfg(target_arch = "arm")
+$fn: bcm2835_pin_high(uint32 pin) -> bool { $ret pin <= 53 && (arm_state_read(BCM2835_PINS + (pin >&s 5) * 4 + 0x34) & ((1 as uint32) <&s (pin & 31))) != 0; }
+# the low word of the free running counter of the system timer
+@cfg(target_arch = "arm")
+$fn: bcm2835_counter() -> uint32 { $ret arm_state_read(BCM2835_COUNTER_LOW); }
+
+# disables the watchdog of a SAM9X60 or SAMA5D27, which runs from reset. The mode register keeps its other bits; the data sheet limits how
+# often it can be written, so do this once, early.
+@cfg(target_arch = "arm")
+$fn: sam_watchdog_disable(uint32 mode_register, uint32 disable_bit) -> void {
+    arm_state_write(mode_register, arm_state_read(mode_register) | disable_bit);
+}

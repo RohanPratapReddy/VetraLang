@@ -1,0 +1,12 @@
+# [$sync]: [$all]
+$lang: 6;
+# the device library of the ARM state parts: compiled for the chips by run/chips, never run
+$import: devices/arm_state;
+
+$fn: main() -> int64 {
+    sam_watchdog_disable(SAM9X60_WATCHDOG_MODE, SAM9X60_WATCHDOG_DISABLE);
+    $if (!bcm2835_pin(47, true)) { $ret 1; }
+    bcm2835_pin_set(47, bcm2835_pin_high(4));
+    $var: uint32 start <- bcm2835_counter();
+    $ret 0;
+}

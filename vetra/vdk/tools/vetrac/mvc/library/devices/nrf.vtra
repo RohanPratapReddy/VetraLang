@@ -1,0 +1,72 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: watchdog, pins, crystal oscillator and the second processor of the nRF52840 and nRF5340, from the maker's device
+# headers (secure addresses of the nRF5340 application core). Every wait is bounded. Written from those files; never run on a chip.
+
+$const: uint32 NRF52840_WATCHDOG <- 0x40010000;
+$const: uint32 NRF5340_APPLICATION_WATCHDOG <- 0x50018000;
+$const: uint32 NRF5340_NETWORK_WATCHDOG <- 0x4100b000;
+# a pin port is named by the address of its output register
+$const: uint32 NRF52840_PORT <- 0x50000504;
+$const: uint32 NRF5340_APPLICATION_PORT <- 0x50842504;
+$const: uint32 NRF5340_NETWORK_PORT <- 0x418c0504;
+$const: uint32 NRF52840_CLOCK <- 0x40000000;
+$const: uint32 NRF5340_APPLICATION_CLOCK <- 0x50005000;
+$const: uint32 NRF5340_NETWORK_CLOCK <- 0x41005000;
+# force off register of the network core, written by the application core
+$const: uint32 NRF5340_NETWORK_FORCE_OFF <- 0x50005614;
+
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf_read(uint32 address) -> uint32 { $ret read_volatile(address as usize as *uint32); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf_either(bool which, uint32 first, uint32 second) -> uint32 { $if (which) { $ret first; } $ret second; }
+
+# restarts the count through reload register 0
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf_watchdog_feed(uint32 base) -> void { nrf_write(base + 0x600, 0x6e524635); }
+# starts the watchdog, which cannot be stopped again: counts of the 32.768 kHz clock; whether it also runs while the core sleeps and while a
+# debugger halts it
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf_watchdog_start(uint32 base, uint32 counts, bool in_sleep, bool in_halt) -> void {
+    $var: uint32 config <- 0;
+    $if (in_sleep) { config <- config | 1; }
+    $if (in_halt) { config <- config | 8; }
+    nrf_write(base + 0x504, counts);
+    nrf_write(base + 0x508, 1);
+    nrf_write(base + 0x50c, config);
+    nrf_write(base, 1);
+}
+
+# a pin (0 to 31) as output, or as input with its buffer connected
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf_pin(uint32 port, uint32 pin, bool output) -> bool {
+    $if (pin > 31) { $ret false; }
+    nrf_write(port + 0x1fc + pin * 4, nrf_either(output, 1, 0));
+    $ret true;
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf_pin_set(uint32 port, uint32 pin, bool high) -> void {
+    $if (pin <= 31) { nrf_write(port + nrf_either(high, 4, 8), (1 as uint32) <&s pin); }
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf_pin_high(uint32 port, uint32 pin) -> bool { $ret pin <= 31 && (nrf_read(port + 0xc) & ((1 as uint32) <&s pin)) != 0; }
+
+# starts the high frequency crystal oscillator and waits for its event
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf_crystal(uint32 clock, uint32 polls) -> bool {
+    nrf_write(clock + 0x100, 0);
+    nrf_write(clock, 1);
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if (nrf_read(clock + 0x100) != 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+
+# releases the network core of the nRF5340 (it starts from its own vector table in its own flash) or holds it off. Silicon with the maker's
+# erratum 161 needs the longer sequence of the maker's reset driver, which is not here.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf5340_network_core(bool run) -> void { nrf_write(NRF5340_NETWORK_FORCE_OFF, nrf_either(run, 0, 1)); }

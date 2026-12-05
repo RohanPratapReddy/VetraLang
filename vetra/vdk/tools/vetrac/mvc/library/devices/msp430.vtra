@@ -1,0 +1,80 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: watchdog, port 1 and the calibrated clock of the MSP430 parts the chip descriptions name, from the maker's data sheets
+# and family guides. Written from those documents; never run on a chip.
+
+# watchdog control register: G2xx parts; F5529 and FR5969; FR2433
+$const: uint16 MSP430G2_WATCHDOG <- 0x0120;
+$const: uint16 MSP430F5_WATCHDOG <- 0x015c;
+$const: uint16 MSP430FR2_WATCHDOG <- 0x01cc;
+# input register of port 1, and the distance to the output and direction registers: G2xx parts, then the F5529, FR5969 and FR2433
+$const: uint16 MSP430G2_PORT_INPUT <- 0x20;
+$const: uint16 MSP430G2_PORT_STEP <- 1;
+$const: uint16 MSP430_PORT_INPUT <- 0x200;
+$const: uint16 MSP430_PORT_STEP <- 2;
+# power control register 5 of the FR5969 and FR2433, whose bit 0 keeps the pins locked after reset
+$const: uint16 MSP430FR_PIN_LOCK <- 0x0130;
+
+# keeps the settings of the watchdog and writes its password; held stops the count
+@cfg(target_arch = "msp430")
+$fn: msp430_watchdog_hold(uint16 control) -> void {
+    $var: uint16 now <- read_volatile(control as usize as *uint16);
+    write_volatile(control as usize as *uint16, (now & 0x007f) | 0x5a80);
+}
+# settings is the low byte of the control register (clock source, interval, mode); the count restarts from zero
+@cfg(target_arch = "msp430")
+$fn: msp430_watchdog_start(uint16 control, uint16 settings) -> void {
+    write_volatile(control as usize as *uint16, (settings & 0x0077) | 0x5a08);
+}
+@cfg(target_arch = "msp430")
+$fn: msp430_watchdog_feed(uint16 control) -> void {
+    $var: uint16 now <- read_volatile(control as usize as *uint16);
+    write_volatile(control as usize as *uint16, (now & 0x00f7) | 0x5a08);
+}
+
+@cfg(target_arch = "msp430")
+$fn: msp430_byte_change(uint16 address, uint8 clear, uint8 set) -> void {
+    write_volatile(address as usize as *uint8, (read_volatile(address as usize as *uint8) & ~clear) | set);
+}
+# a pin of port 1 (0 to 7) as input or output; input is the port's input register and step the distance of the part
+@cfg(target_arch = "msp430")
+$fn: msp430_pin(uint16 input, uint16 step, uint8 pin, bool output) -> bool {
+    $if (pin > 7) { $ret false; }
+    $var: uint8 bit <- (1 as uint8) <&s pin;
+    $if (output) { msp430_byte_change(input + step * 2, 0, bit); } $else { msp430_byte_change(input + step * 2, bit, 0); }
+    $ret true;
+}
+@cfg(target_arch = "msp430")
+$fn: msp430_pin_set(uint16 input, uint16 step, uint8 pin, bool high) -> void {
+    $if (pin <= 7) {
+        $var: uint8 bit <- (1 as uint8) <&s pin;
+        $if (high) { msp430_byte_change(input + step, 0, bit); } $else { msp430_byte_change(input + step, bit, 0); }
+    }
+}
+@cfg(target_arch = "msp430")
+$fn: msp430_pin_high(uint16 input, uint8 pin) -> bool { $ret pin <= 7 && (read_volatile(input as usize as *uint8) & ((1 as uint8) <&s pin)) != 0; }
+# after the pins of an FR part are configured: lets them take effect
+@cfg(target_arch = "msp430")
+$fn: msp430_pins_unlock() -> void {
+    write_volatile(MSP430FR_PIN_LOCK as usize as *uint16, read_volatile(MSP430FR_PIN_LOCK as usize as *uint16) & ~(1 as uint16));
+}
+
+# sets the oscillator of a G2xx part from the calibration bytes the maker stored in information memory A: 1, 8, 12 or 16 MHz. False for
+# another figure, and when the bytes are erased; the clock then stays as it was.
+@cfg(target_arch = "msp430")
+$fn: msp430g2_calibrated_clock(uint8 megahertz) -> bool {
+    $var: uint16 at <- 0;
+    $if (megahertz == 1) { at <- 0x10fe; }
+    $if (megahertz == 8) { at <- 0x10fc; }
+    $if (megahertz == 12) { at <- 0x10fa; }
+    $if (megahertz == 16) { at <- 0x10f8; }
+    $if (at == 0) { $ret false; }
+    $var: uint8 stepping <- read_volatile(at as usize as *uint8);
+    $var: uint8 range <- read_volatile((at + 1) as usize as *uint8);
+    $if (range == 0xff) { $ret false; }
+    # lowest settings first, so that no step of the change runs faster than the target
+    write_volatile(0x56 as usize as *uint8, 0 as uint8);
+    write_volatile(0x57 as usize as *uint8, range);
+    write_volatile(0x56 as usize as *uint8, stepping);
+    $ret true;
+}

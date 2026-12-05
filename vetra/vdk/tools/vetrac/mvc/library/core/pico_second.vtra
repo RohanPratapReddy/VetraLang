@@ -1,8 +1,8 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc core library: starting the second core of an RP2040, by the procedure of the maker's data sheet (section "Launching Code On Processor
-# Core 1"): the words 0, 0, 1, vector table, stack pointer and entry go through the inter core queue; the other core echoes each, and a wrong
-# echo starts the sequence again. Every wait is bounded. Written from the data sheet; never run on a chip. For the other core the program
+# mvc core library: starting the second core of an RP2040 or RP2350, by the procedure of the makers' data sheets (section "Launching Code On
+# Processor Core 1"): the words 0, 0, 1, vector table (on the RISC-V cores of the RP2350, the value of mtvec), stack pointer and entry go
+# through the inter core queue; the other core echoes each, and a wrong echo starts the sequence again. Every wait is bounded. Written from the data sheet; never run on a chip. For the other core the program
 # supplies the stack, whose size the stack limit test of a development build does not know: that test compares with the one limit of the
 # linker script, so the stack must lie above __mvc_stack_limit or the code of the other core is built for production.
 
@@ -20,7 +20,20 @@ $const: uint32 PICO_VECTOR_OFFSET <- 0xe000ed08;
 $fn: pico_event() -> void {
     $unsafe { $asm: ($target <- "arm") { sev } }
 }
+# h3.unblock of the Hazard3 cores, encoded as slt x0, x0, x1
+@cfg(target_arch = "riscv32")
+$fn: pico_event() -> void {
+    $unsafe { $asm: ($target <- "riscv32") { slt x0, x0, x1 } }
+}
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: pico_vector_word() -> uint32 { $ret read_volatile(PICO_VECTOR_OFFSET as uint64 as *uint32); }
+@cfg(target_arch = "riscv32")
+$fn: pico_vector_word() -> uint32 {
+    $var: uint32 value <- 0;
+    $unsafe { $asm: ($target <- "riscv32", $out <- value) { csrr a0, mtvec } }
+    $ret value;
+}
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
 $fn: pico_queue_wait(uint32 bit, uint32 polls) -> bool {
     $var: uint32 k <- 0;
     $while (k < polls) {
@@ -29,8 +42,8 @@ $fn: pico_queue_wait(uint32 bit, uint32 polls) -> bool {
     }
     $ret false;
 }
-# the queue holds eight words: no more are ever waiting
-@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+# the queue holds eight words (four on the RP2350): no more are ever waiting
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
 $fn: pico_queue_drain() -> void {
     $var: uint32 k <- 0;
     $while (k < 16 && (read_volatile(PICO_QUEUE_STATUS as uint64 as *uint32) & PICO_QUEUE_HOLDS) != 0) {
@@ -41,14 +54,14 @@ $fn: pico_queue_drain() -> void {
 # starts entry on the other core, with this core's vector table and the stack that ends at stack_top (a multiple of 8). polls bounds each
 # wait for the queue, words bounds how many words are sent over all attempts. False when a bound is reached; the other core may then be
 # anywhere in the sequence and the call may be repeated after it was reset. The other core must be as after a reset, and entry must not return.
-@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
 $fn: pico_second_start($fn() entry, ptr stack_top, uint32 polls, uint32 words) -> bool {
     $if (((stack_top as uint64) & 7) != 0) { $ret false; }
     $var: Arr[uint32:6] send;
     send[0] <- 0;
     send[1] <- 0;
     send[2] <- 1;
-    send[3] <- read_volatile(PICO_VECTOR_OFFSET as uint64 as *uint32);
+    send[3] <- pico_vector_word();
     send[4] <- (stack_top as uint64) as uint32;
     send[5] <- (entry as uint64) as uint32;
     $var: usize place <- 0;

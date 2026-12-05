@@ -1,0 +1,85 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: watchdog, pins and crystal oscillator of the RP2040, from the maker's data sheet. The second core is started with
+# core/pico_second. Every wait is bounded. Written from the data sheet; never run on a chip.
+
+# watchdog: control, load, tick generator; the reset selection of the power on state machine; every block but the two oscillators
+$const: uint32 RP2040_WATCHDOG_CONTROL <- 0x40058000;
+$const: uint32 RP2040_WATCHDOG_LOAD <- 0x40058004;
+$const: uint32 RP2040_WATCHDOG_TICK <- 0x4005802c;
+$const: uint32 RP2040_RESET_SELECT <- 0x40010008;
+$const: uint32 RP2040_ALL_BUT_OSCILLATORS <- 0x1fffc;
+# reset control and done; pin multiplexer; single cycle input and output; crystal oscillator
+$const: uint32 RP2040_RESET <- 0x4000c000;
+$const: uint32 RP2040_RESET_DONE <- 0x4000c008;
+$const: uint32 RP2040_PIN_BLOCKS <- 0x120;
+$const: uint32 RP2040_PIN_CONTROL <- 0x40014004;
+$const: uint32 RP2040_SIO <- 0xd0000000;
+$const: uint32 RP2040_CRYSTAL <- 0x40024000;
+
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_read(uint32 address) -> uint32 { $ret read_volatile(address as usize as *uint32); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_either(bool which, uint32 first, uint32 second) -> uint32 { $if (which) { $ret first; } $ret second; }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_wait(uint32 address, uint32 bits, uint32 wanted, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((rp2040_read(address) & bits) == wanted) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+
+# restarts the count with microseconds (at most 0x7fffff): by erratum RP2040-E1 the counter steps twice each tick
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_watchdog_feed(uint32 microseconds) -> bool {
+    $if (microseconds > 0x7fffff) { $ret false; }
+    rp2040_write(RP2040_WATCHDOG_LOAD, microseconds * 2);
+    $ret true;
+}
+# starts the watchdog. reference_megahertz is the frequency of the reference clock, so that a tick is one microsecond; blocks chooses what a
+# firing resets (RP2040_ALL_BUT_OSCILLATORS for the whole chip). The watchdog pauses while a debugger holds a core.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_watchdog_start(uint32 reference_megahertz, uint32 blocks, uint32 microseconds) -> bool {
+    $if (reference_megahertz == 0 || reference_megahertz > 0x1ff || microseconds > 0x7fffff) { $ret false; }
+    rp2040_write(RP2040_WATCHDOG_CONTROL, 0x07000000);
+    rp2040_write(RP2040_WATCHDOG_TICK, reference_megahertz | 0x200);
+    rp2040_write(RP2040_RESET_SELECT, blocks);
+    rp2040_write(RP2040_WATCHDOG_LOAD, microseconds * 2);
+    rp2040_write(RP2040_WATCHDOG_CONTROL, 0x47000000);
+    $ret true;
+}
+
+# takes the pin blocks out of reset
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_pins_ready(uint32 polls) -> bool {
+    rp2040_write(RP2040_RESET, rp2040_read(RP2040_RESET) & ~RP2040_PIN_BLOCKS);
+    $ret rp2040_wait(RP2040_RESET_DONE, RP2040_PIN_BLOCKS, RP2040_PIN_BLOCKS, polls);
+}
+# gives a pin (0 to 29) to the single cycle block (function 5) as an input or output
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_pin(uint32 pin, bool output) -> bool {
+    $if (pin > 29) { $ret false; }
+    $if (output) { rp2040_write(RP2040_SIO + 0x24, (1 as uint32) <&s pin); } $else { rp2040_write(RP2040_SIO + 0x28, (1 as uint32) <&s pin); }
+    rp2040_write(RP2040_PIN_CONTROL + pin * 8, 5);
+    $ret true;
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_pin_set(uint32 pin, bool high) -> void {
+    $if (pin <= 29) { rp2040_write(RP2040_SIO + rp2040_either(high, 0x14, 0x18), (1 as uint32) <&s pin); }
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_pin_high(uint32 pin) -> bool { $ret pin <= 29 && (rp2040_read(RP2040_SIO + 4) & ((1 as uint32) <&s pin)) != 0; }
+
+# starts a crystal of 1 to 15 MHz and waits until it is stable. startup_delay is the field of the startup register (multiples of 256 crystal
+# periods, at most 0x3fff), which the board's crystal determines.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: rp2040_crystal(uint32 startup_delay, uint32 polls) -> bool {
+    $if (startup_delay > 0x3fff) { $ret false; }
+    rp2040_write(RP2040_CRYSTAL + 0xc, startup_delay);
+    rp2040_write(RP2040_CRYSTAL, 0xfabaa0);
+    $ret rp2040_wait(RP2040_CRYSTAL + 4, 0x80000000, 0x80000000, polls);
+}

@@ -1,0 +1,29 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: switching off the watchdogs of the ESP32-C3 that run after a boot from flash (RTC watchdog, super watchdog, watchdog of
+# timer group 0), from the maker's technical reference manual. A program calls this early or feeds them by its own means. Written from the
+# manual; never run on a chip.
+
+$const: uint32 ESP32C3_RTC <- 0x60008000;
+$const: uint32 ESP32C3_TIMER_GROUP <- 0x6001f000;
+
+@cfg(target_arch = "riscv32")
+$fn: esp32c3_read(uint32 address) -> uint32 { $ret read_volatile(address as usize as *uint32); }
+@cfg(target_arch = "riscv32")
+$fn: esp32c3_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+
+@cfg(target_arch = "riscv32")
+$fn: esp32c3_watchdogs_off() -> void {
+    # RTC watchdog: key, then enable and flash boot protection off, then locked again
+    esp32c3_write(ESP32C3_RTC + 0xa8, 0x50d83aa1);
+    esp32c3_write(ESP32C3_RTC + 0x90, esp32c3_read(ESP32C3_RTC + 0x90) & ~(0x80001000 as uint32));
+    esp32c3_write(ESP32C3_RTC + 0xa8, 0);
+    # super watchdog: its own key, disable bit 30
+    esp32c3_write(ESP32C3_RTC + 0xb0, 0x8f1d312a);
+    esp32c3_write(ESP32C3_RTC + 0xac, esp32c3_read(ESP32C3_RTC + 0xac) | 0x40000000);
+    esp32c3_write(ESP32C3_RTC + 0xb0, 0);
+    # timer group watchdog: enable bit 31 and flash boot protection bit 14 off, taken over by the update bit 22
+    esp32c3_write(ESP32C3_TIMER_GROUP + 0x64, 0x50d83aa1);
+    esp32c3_write(ESP32C3_TIMER_GROUP + 0x48, (esp32c3_read(ESP32C3_TIMER_GROUP + 0x48) & ~(0x80004000 as uint32)) | 0x00400000);
+    esp32c3_write(ESP32C3_TIMER_GROUP + 0x64, 0);
+}

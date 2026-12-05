@@ -107,6 +107,40 @@ $fn: board(ptr mvc, ptr option, ptr code, ptr data, ptr source) -> void {
     check(command_run("build.log") == 0, "not built:", option);
     check(file_has("start.s", "mvc_reset"), "no reset code:", option);
 }
+# the descriptions that leave the size of the program memory to the board
+$fn: sized(ptr mvc, ptr option, ptr source) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word(option);
+    command_word("--chip-set=code.size=2M");
+    command_word("-c");
+    command_word(source);
+    command_word("-o");
+    command_word("chip.o");
+    command_word("--startup-out=start.s");
+    command_word("--script-out=chip.ld");
+    check(command_run("build.log") == 0, "not built:", option);
+    check(file_has("start.s", "mvc_reset"), "no reset code:", option);
+}
+# the device libraries, each compiled for chips it names
+$fn: device_libraries(ptr mvc, ptr folder) -> void {
+    both(mvc, "--chip=stm32f407vg", joined(folder, "/parts/device_stm32.vtra"));
+    both(mvc, "--chip=stm32f030r8", joined(folder, "/parts/device_stm32.vtra"));
+    sized(mvc, "--chip=rp2040", joined(folder, "/parts/device_rp2040.vtra"));
+    sized(mvc, "--chip=rp2040", joined(folder, "/parts/second_core.vtra"));
+    sized(mvc, "--chip=rp2350", joined(folder, "/parts/device_rp2350.vtra"));
+    sized(mvc, "--chip=rp2350-riscv", joined(folder, "/parts/device_rp2350.vtra"));
+    both(mvc, "--chip=nrf52840", joined(folder, "/parts/device_nrf.vtra"));
+    both(mvc, "--chip=nrf5340-network", joined(folder, "/parts/device_nrf.vtra"));
+    both(mvc, "--chip=esp32c3", joined(folder, "/parts/device_esp32c3.vtra"));
+    both(mvc, "--chip=msp430g2553", joined(folder, "/parts/device_msp430.vtra"));
+    both(mvc, "--chip=msp430fr5969", joined(folder, "/parts/device_msp430.vtra"));
+    both(mvc, "--chip=pic32mx250f128b", joined(folder, "/parts/device_pic32mx.vtra"));
+    both(mvc, "--chip=sam9x60", joined(folder, "/parts/device_arm_state.vtra"));
+    both(mvc, "--chip=bcm2835", joined(folder, "/parts/device_arm_state.vtra"));
+    board(mvc, "--chip=gr712rc", "--chip-set=code.origin=0x40000000", "--chip-set=data.origin=0x40100000", joined(folder, "/parts/device_gr712rc.vtra"));
+    board(mvc, "--chip=mpc860", "--chip-set=code.origin=0", "--chip-set=data.origin=0x100000", joined(folder, "/parts/device_mpc860.vtra"));
+}
 $fn: further_families(ptr mvc, ptr source) -> void {
     both(mvc, "--chip=msp430g2553", source);
     both(mvc, "--chip=msp430g2452", source);
@@ -151,17 +185,16 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     both(mvc, "--chip=esp32c6", words);
     both(mvc, "--chip=ch32v003", words);
     both(mvc, "--chip=gd32vf103cb", words);
-    both(mvc, "--chip=fe310", words);
-    both(mvc, "--chip=rp2350-riscv", words);
+    sized(mvc, "--chip=fe310", words);
+    sized(mvc, "--chip=rp2350-riscv", words);
     both(mvc, "--chip=stm32f030r8", words);
     both(mvc, "--chip=stm32f103c8", words);
     both(mvc, "--chip=stm32f407vg", words);
     both(mvc, "--chip=stm32g071rb", words);
     both(mvc, "--chip=stm32l476rg", words);
     both(mvc, "--chip=stm32h743zi", words);
-    both(mvc, "--chip=rp2040", words);
-    both(mvc, "--chip=rp2040", joined(folder, "/parts/second_core.vtra"));
-    both(mvc, "--chip=rp2350", words);
+    sized(mvc, "--chip=rp2040", words);
+    sized(mvc, "--chip=rp2350", words);
     both(mvc, "--chip=nrf52840", words);
     both(mvc, "--chip=nrf5340-application", words);
     both(mvc, "--chip=nrf5340-network", words);
@@ -176,6 +209,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     serial_flash(mvc, words);
     refused(mvc, "--chip=imxrt1062-flash", "--build=development", words, "chip_value");
     further_families(mvc, words);
+    device_libraries(mvc, folder);
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

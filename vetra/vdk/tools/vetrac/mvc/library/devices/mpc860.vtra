@@ -1,0 +1,16 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: the software watchdog of the MPC860, from the maker's user manual. internal_base is the base of the internal memory
+# map, which the board's reset configuration sets. Written from the manual; never run on a chip.
+
+# the system protection register can be written once after a hard reset: this writes its reset value with the watchdog enable bit cleared
+@cfg(target_arch = "powerpc")
+$fn: mpc860_watchdog_disable(uint32 internal_base) -> void {
+    write_volatile((internal_base + 4) as usize as *uint32, 0xffffff03);
+}
+# the two writes of the service sequence
+@cfg(target_arch = "powerpc")
+$fn: mpc860_watchdog_feed(uint32 internal_base) -> void {
+    write_volatile((internal_base + 0xe) as usize as *uint16, 0x556c as uint16);
+    write_volatile((internal_base + 0xe) as usize as *uint16, 0xaa39 as uint16);
+}

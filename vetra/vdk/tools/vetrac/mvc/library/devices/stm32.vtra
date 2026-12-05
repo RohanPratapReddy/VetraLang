@@ -1,0 +1,129 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: independent watchdog, pins and the external oscillator of the STM32 parts the chip descriptions name. Addresses,
+# offsets and bit places from the maker's device headers (CMSIS device headers) and the watchdog key values from the maker's driver headers.
+# The program picks the constants of its part. Every wait is bounded. Written from those files; never run on a chip.
+
+# independent watchdog: base of the F0, F1, F4, G0 and L4 parts; base of the first one of the H7 parts
+$const: uint32 STM32_WATCHDOG <- 0x40003000;
+$const: uint32 STM32H7_WATCHDOG <- 0x58004800;
+
+# first pin port (each further port 0x400 above) and the register and bit that switch the clock of port A on (further ports: the next bits)
+$const: uint32 STM32F0_PORT_A <- 0x48000000;
+$const: uint32 STM32F0_PORT_CLOCK <- 0x40021014;
+$const: uint32 STM32F0_PORT_CLOCK_A <- 17;
+$const: uint32 STM32F1_PORT_A <- 0x40010800;
+$const: uint32 STM32F1_PORT_CLOCK <- 0x40021018;
+$const: uint32 STM32F1_PORT_CLOCK_A <- 2;
+$const: uint32 STM32F4_PORT_A <- 0x40020000;
+$const: uint32 STM32F4_PORT_CLOCK <- 0x40023830;
+$const: uint32 STM32F4_PORT_CLOCK_A <- 0;
+$const: uint32 STM32G0_PORT_A <- 0x50000000;
+$const: uint32 STM32G0_PORT_CLOCK <- 0x40021034;
+$const: uint32 STM32G0_PORT_CLOCK_A <- 0;
+$const: uint32 STM32L4_PORT_A <- 0x48000000;
+$const: uint32 STM32L4_PORT_CLOCK <- 0x4002104c;
+$const: uint32 STM32L4_PORT_CLOCK_A <- 0;
+$const: uint32 STM32H7_PORT_A <- 0x58020000;
+$const: uint32 STM32H7_PORT_CLOCK <- 0x580244e0;
+$const: uint32 STM32H7_PORT_CLOCK_A <- 0;
+
+# clock control register of the F0, F1, F4, G0, L4 and H7 parts
+$const: uint32 STM32F0_CLOCK_CONTROL <- 0x40021000;
+$const: uint32 STM32F4_CLOCK_CONTROL <- 0x40023800;
+$const: uint32 STM32H7_CLOCK_CONTROL <- 0x58024400;
+
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_read(uint32 address) -> uint32 { $ret read_volatile(address as usize as *uint32); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_wait(uint32 address, uint32 bits, uint32 wanted, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((stm32_read(address) & bits) == wanted) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+
+# restarts the count; call before the reload value runs out
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_watchdog_feed(uint32 base) -> void { stm32_write(base, 0xaaaa); }
+# starts the independent watchdog, which cannot be stopped again: the divider is 4 shifted left by prescaler (0 to 6), reload counts of the
+# divided low speed oscillator (at most 0xfff). False for values out of range, and when the registers did not take them within polls.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_watchdog_start(uint32 base, uint32 prescaler, uint32 reload, uint32 polls) -> bool {
+    $if (prescaler > 6 || reload > 0xfff) { $ret false; }
+    stm32_write(base, 0xcccc);
+    stm32_write(base, 0x5555);
+    stm32_write(base + 4, prescaler);
+    stm32_write(base + 8, reload);
+    $if (!stm32_wait(base + 12, 3, 0, polls)) { $ret false; }
+    stm32_watchdog_feed(base);
+    $ret true;
+}
+
+# switches the clock of a port on: clock_register and first are the constants of the part, port counts from 0 for port A
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_port_clock(uint32 clock_register, uint32 first, uint32 port) -> bool {
+    $if (port > 10 || first + port > 31) { $ret false; }
+    stm32_write(clock_register, stm32_read(clock_register) | ((1 as uint32) <&s (first + port)));
+    # read back, so that the clock runs before the port is touched
+    $var: uint32 seen <- stm32_read(clock_register);
+    $ret true;
+}
+
+# a pin as a push pull output (not the F1 parts, whose ports differ)
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_pin_output(uint32 port, uint32 pin) -> bool {
+    $if (pin > 15) { $ret false; }
+    stm32_write(port + 4, stm32_read(port + 4) & ~((1 as uint32) <&s pin));
+    stm32_write(port, (stm32_read(port) & ~((3 as uint32) <&s (pin * 2))) | ((1 as uint32) <&s (pin * 2)));
+    $ret true;
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_pin_input(uint32 port, uint32 pin) -> bool {
+    $if (pin > 15) { $ret false; }
+    stm32_write(port, stm32_read(port) & ~((3 as uint32) <&s (pin * 2)));
+    $ret true;
+}
+# one write of the set and reset register: no read, no lost update
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_pin_set(uint32 port, uint32 pin, bool high) -> void {
+    $if (pin > 15) { $ret; }
+    $var: uint32 bit <- pin;
+    $if (!high) { bit <- pin + 16; }
+    stm32_write(port + 0x18, (1 as uint32) <&s bit);
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_pin_high(uint32 port, uint32 pin) -> bool { $ret pin <= 15 && (stm32_read(port + 0x10) & ((1 as uint32) <&s pin)) != 0; }
+
+# the same for the F1 parts. mode is the four bit field of the port configuration registers (2 is a push pull output of the lowest speed,
+# 4 a floating input).
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32f1_pin_mode(uint32 port, uint32 pin, uint32 mode) -> bool {
+    $if (pin > 15 || mode > 15) { $ret false; }
+    $var: uint32 where <- port;
+    $if (pin > 7) { where <- port + 4; }
+    $var: uint32 shift <- (pin & 7) * 4;
+    stm32_write(where, (stm32_read(where) & ~((15 as uint32) <&s shift)) | (mode <&s shift));
+    $ret true;
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32f1_pin_set(uint32 port, uint32 pin, bool high) -> void {
+    $if (pin > 15) { $ret; }
+    $var: uint32 bit <- pin;
+    $if (!high) { bit <- pin + 16; }
+    stm32_write(port + 0x10, (1 as uint32) <&s bit);
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32f1_pin_high(uint32 port, uint32 pin) -> bool { $ret pin <= 15 && (stm32_read(port + 8) & ((1 as uint32) <&s pin)) != 0; }
+
+# starts the external high speed oscillator and waits for it. Making it the system clock needs the flash wait states and clock tree of the
+# part and board, which stay the program's.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: stm32_external_oscillator(uint32 clock_control, uint32 polls) -> bool {
+    stm32_write(clock_control, stm32_read(clock_control) | 0x10000);
+    $ret stm32_wait(clock_control, 0x20000, 0x20000, polls);
+}

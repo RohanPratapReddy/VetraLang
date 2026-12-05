@@ -1,0 +1,18 @@
+# [$sync]: [$all]
+$lang: 6;
+# the RP2350 device library and the start of its second core, for both architectures: compiled by run/chips, never run
+$import: devices/rp2350;
+$import: core/pico_second;
+
+$var: Arr[uint64:128] stack;
+
+$fn: other() -> void {
+    $loop { }
+}
+$fn: main() -> int64 {
+    $if (!rp2350_pins_ready(100000) || !rp2350_pin(25, true) || !rp2350_pin(24, false)) { $ret 2; }
+    rp2350_pin_set(25, rp2350_pin_high(24));
+    $if (!rp2350_watchdog_start(12, RP2350_ALL_BUT_OSCILLATORS, 100000) || !rp2350_watchdog_feed(100000)) { $ret 3; }
+    $if (!pico_second_start(other, ((&stack[0]) as ptr) + 1024, 100000, 64)) { $ret 4; }
+    $ret 0;
+}
