@@ -80,6 +80,7 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `attiny84`, `attiny2313a` | AVR 2.5 | flash | the same; the smaller one holds little |
 | `atmega1284p` | AVR 5.1 (128 KiB) | flash | the same |
 | `attiny3216`, `atmega4809` | AVRxt | flash | the same |
+| `avr128da48`, `avr128db48`, `avr64dd32`, `avr32db32` | AVRxt (AVR-Dx) | flash | objects assembled; nothing linked |
 | `esp8266` | LX106, CALL0 | RAM | written, untested |
 | `esp32` | LX6, windowed, first core | RAM | written, untested |
 | `esp32s2` | LX7, windowed | RAM | written, untested; the split of internal memory is `mvc`'s choice for a 16 KiB cache |
@@ -220,5 +221,8 @@ the interfaces of other systems (Zephyr, ThreadX, NuttX and others), and a stack
 | plain accesses (every build) | refused where the address is formed from the variable's name in the same function (`progmem_access`); warned through a local variable that received the address (`progmem_pointer`) and where the address leaves the test's sight: an argument of another function, a result, other memory, static data (`progmem_address`). Past a warning nothing is checked |
 | `library/core/flashfar` | `mvc_flash_far_u8(address)` with `ELPM` and `RAMPZ`; chips above 64 KiB only (others fail in the assembler). `mvc` cannot form the address of an object up there |
 
-Not built: the original AVR core and AVRrc, the XMEGA extended addressing registers, AVR-Dx parts (no device pack for them was read), constant data
-above 64 KiB, and a check of function addresses beyond 128 KiB on `atmega2560`.
+AVR-Dx (written 2026-12-05 from the maker's AVR-Dx device pack, objects assembled, nothing linked): `avr128da48`, `avr128db48`, `avr64dd32`,
+`avr32db32`. Constants are copied to RAM; the 32 KiB flash window of the data space (`NVMCTRL.CTRLB` `FLMAP`) is left as the chip resets it.
+
+Not built: the original AVR core and AVRrc, the XMEGA extended addressing registers, constant data above 64 KiB, and a check of function addresses
+beyond 128 KiB on `atmega2560`.
