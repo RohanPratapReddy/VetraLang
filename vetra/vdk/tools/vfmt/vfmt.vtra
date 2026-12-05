@@ -97,10 +97,153 @@ $fn: indented_source(src: &$list[uint8]) -> bool {
     $ret true;
 }
 
-# the canonical text of a source text; ok is false when the text is refused. A file written with indentation is its own canonical text: the
-# formatter of brace sources would not keep its meaning, and it is never turned into one
+# ---- files written with indentation ---------------------------------------------------------------------------
+# Their own rules: blocks are indented by four spaces for each level, lines that continue a statement move with its first line, trailing blanks
+# go, at most two blank lines stay together and the text ends with one newline. Strings and comments are kept byte for byte (but for blanks
+# before the end of a line). A text with a tab in its indentation, or whose indentation matches no block, is refused. Nothing is ever turned
+# into the brace form
+$fn: ind_at(src: &$list[uint8], i: int64) -> int64 {
+    $if (i < 0 || i >= src.len() as int64) { $ret 0; }
+    $ret src[i as uint64] as int64;
+}
+$fn: ind_name(c: int64) -> bool { $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c >= 128; }
+# the end of the string or comment that starts at i (i itself when none does), as the compiler's layout reads it
+$fn: ind_skip(src: &$list[uint8], i: int64) -> int64 {
+    $var: int64 n <- src.len() as int64;
+    $var: int64 c <- ind_at(src, i);
+    $if (c == 35) { $while (i < n && ind_at(src, i) != 10) { i <- i + 1; } $ret i; }
+    $if (c == 47 && ind_at(src, i + 1) == 63) {
+        i <- i + 2;
+        $while (i < n && !(ind_at(src, i) == 63 && ind_at(src, i + 1) == 47)) { i <- i + 1; }
+        $if (i < n) { i <- i + 2; }
+        $ret i;
+    }
+    $if (c != 34 && c != 39) { $ret i; }
+    # a lifetime or a label of a core line
+    $if (c == 39 && ind_name(ind_at(src, i + 1)) && ind_at(src, i + 2) != 39) {
+        $var: int64 k <- i + 1;
+        $while (k < n && ind_name(ind_at(src, k))) { k <- k + 1; }
+        $var: int64 next <- ind_at(src, k);
+        $if (next != 39 && (ind_at(src, i - 1) == 38 || next == 93 || next == 58)) { $ret k; }
+        $if (next == 44 && (ind_at(src, i - 1) == 91 || (ind_at(src, i - 1) == 32 && ind_at(src, i - 2) == 44))) { $ret k; }
+    }
+    $if (ind_at(src, i + 1) == c && ind_at(src, i + 2) == c) {
+        i <- i + 3;
+        $while (i < n && !(ind_at(src, i) == c && ind_at(src, i + 1) == c && ind_at(src, i + 2) == c)) {
+            $if (ind_at(src, i) == 92) { i <- i + 1; }
+            i <- i + 1;
+        }
+        $if (i < n) { i <- i + 3; }
+        $ret i;
+    }
+    i <- i + 1;
+    $while (i < n && ind_at(src, i) != c && ind_at(src, i) != 10) {
+        $if (ind_at(src, i) == 92) { i <- i + 1; }
+        i <- i + 1;
+    }
+    $if (i < n && ind_at(src, i) == c) { i <- i + 1; }
+    $ret i;
+}
+$fn: ind_trim(out: &mut $list[uint8]) -> void {
+    $while (out.len() > 0) {
+        $var: uint8 c <- out[out.len() - 1];
+        $if (c != 32 && c != 9 && c != 13) { $break; }
+        out.pop();
+    }
+}
+$fn: ind_spaces(out: &mut $list[uint8], count: int64) -> void {
+    $var: int64 k <- 0;
+    $while (k < count) { out.push(32); k <- k + 1; }
+}
+# [a, b) of a statement or comment, written at the indentation "now" while it stood at "before"
+$fn: ind_copy(src: &$list[uint8], a: int64, b: int64, before: int64, now: int64, out: &mut $list[uint8]) -> void {
+    $var: int64 k <- a;
+    $while (k < b) {
+        $var: int64 j <- ind_skip(src, k);
+        $if (j != k) {
+            $while (k < j && k < b) { out.push(src[k as uint64]); k <- k + 1; }
+            $continue;
+        }
+        $if (ind_at(src, k) != 10) { out.push(src[k as uint64]); k <- k + 1; $continue; }
+        ind_trim(out);
+        out.push(10);
+        k <- k + 1;
+        # a line that continues the statement keeps its place relative to the first line
+        $var: int64 have <- 0;
+        $while (k < b && ind_at(src, k) == 32) { have <- have + 1; k <- k + 1; }
+        $if (k < b && ind_at(src, k) != 10 && ind_at(src, k) != 13) {
+            $var: int64 want <- have + now - before;
+            $if (want < 0) { want <- 0; }
+            ind_spaces(out, want);
+        }
+    }
+    ind_trim(out);
+    out.push(10);
+}
+$fn: format_indented(src: &$list[uint8], ok: &mut bool) -> $list[uint8] {
+    $var: $list[uint8] out <- [];
+    $var: $list[int64] widths <- [];
+    widths.push(0);
+    $var: int64 n <- src.len() as int64;
+    $var: int64 i <- 0;
+    $var: int64 blank <- 0;
+    $var: bool opened <- false;
+    *ok <- true;
+    $while (i < n) {
+        $var: int64 s <- i;
+        $while (s < n && (ind_at(src, s) == 32 || ind_at(src, s) == 13)) { s <- s + 1; }
+        $var: int64 col <- s - i;
+        $if (s >= n) { $break; }
+        $if (ind_at(src, s) == 10) { blank <- blank + 1; i <- s + 1; $continue; }
+        $if (ind_at(src, s) == 9) { *ok <- false; $break; }
+        $var: bool comment <- ind_at(src, s) == 35 || (ind_at(src, s) == 47 && ind_at(src, s + 1) == 63);
+        # the end of the logical line, and of its last word before a comment
+        $var: int64 e <- s;
+        $var: int64 last <- s;
+        $var: int64 depth <- 0;
+        $while (e < n) {
+            $var: int64 c <- ind_at(src, e);
+            $if (c == 10 && depth <= 0) { $break; }
+            $if (c == 92 && ind_at(src, e + 1) == 10) { e <- e + 2; $continue; }
+            $var: int64 j <- ind_skip(src, e);
+            $if (j != e) { $if (c == 34 || c == 39) { last <- j; } e <- j; $continue; }
+            $if (c == 40 || c == 91 || c == 123) { depth <- depth + 1; }
+            $if (c == 41 || c == 93 || c == 125) { depth <- depth - 1; }
+            e <- e + 1;
+            $if (c != 32 && c != 13 && c != 10 && c != 9) { last <- e; }
+        }
+        $var: int64 level <- widths.len() as int64 - 1;
+        $if (comment) {
+            # a comment does not open or close a block: it is written at the level its own indentation says
+            $if (opened && col > widths[level as uint64]) { level <- level + 1; }
+            $else { $while (level > 0 && widths[level as uint64] > col) { level <- level - 1; } }
+        } $else {
+            $if (opened) {
+                $if (col <= widths[level as uint64]) { *ok <- false; $break; }
+                widths.push(col);
+                level <- level + 1;
+            } $else {
+                $if (col > widths[level as uint64]) { *ok <- false; $break; }
+                $while (level > 0 && widths[level as uint64] > col) { widths.pop(); level <- level - 1; }
+                $if (widths[level as uint64] != col) { *ok <- false; $break; }
+            }
+            opened <- ind_at(src, s) != 36 && ind_at(src, s) != 64 && last > s && ind_at(src, last - 1) == 58;
+        }
+        $if (out.len() > 0) {
+            $if (blank > 2) { blank <- 2; }
+            $while (blank > 0) { out.push(10); blank <- blank - 1; }
+        }
+        blank <- 0;
+        ind_spaces(&mut out, level * 4);
+        ind_copy(src, s, e, col, level * 4, &mut out);
+        i <- e + 1;
+    }
+    $ret out;
+}
+
+# the canonical text of a source text; ok is false when the text is refused. A file written with indentation is formatted by its own rules
 $fn: format_text(src: $list[uint8], ok: &mut bool) -> $list[uint8] {
-    $if (indented_source(&src)) { *ok <- true; $ret src; }
+    $if (indented_source(&src)) { $ret format_indented(&src, ok); }
     $var: VfFmt f <- new_fmt(src);
     *ok <- vf_format(&mut f);
     $ret f.out;

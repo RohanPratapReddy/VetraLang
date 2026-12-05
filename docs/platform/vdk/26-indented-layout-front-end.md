@@ -172,7 +172,16 @@ diagnostic names the line and column the user wrote. Only the forms of step L1 a
 
 Method names of lists, dictionaries and texts are those of the core (`push`, not `append`), and values are turned into text the core way.
 
-Tools: `vfmt` gives an indented file back unchanged, so that the brace formatter never rewrites it; a formatter of its own rules is not written.
+Tools (written, compiled only): `vfmt` formats an indented file by its own rules (four spaces a level, continuation lines move with their
+statement, trailing blanks dropped, at most two blank lines, one final newline; strings kept; a tab in indentation or an indentation that
+matches no block is refused; never turned into braces). `@test` before `def name() -> None:` at module level is the core `$test` block of
+that name. `vetra compile`, `build`, `check` and `emit-vbf` hand `--enable=python_layout` to the compiler.
+
+Not written, and what each needs: `vetra run` itself is not built (it waits for the runtime and the held executor), so it takes the
+switches when it exists. `vlint`, `vdoc` and editor support read the written source; they need the compiler to hand out the rewritten
+program with its position map (an option of `compl`, not written). The dynamic level needs the held executor: D1 (the executor builds and
+runs typed modules, including the container `compl --emit-vbf` writes today), the dynamic runtime library (D2, can be typed code first), a
+module mark in the format tables that makes the launcher refuse `native` and `tiered` (not assigned), and then the dynamic lowering (D3).
 
 Refused by name, because the core would read them otherwise or they are not translated yet: a bit operation next to a comparison without
 parentheses, `-a ** b`, a comprehension anywhere else (as an argument, a generator expression kept in a name, `min` and `max` of one),

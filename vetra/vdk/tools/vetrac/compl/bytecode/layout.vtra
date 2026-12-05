@@ -42,7 +42,9 @@ $const: int64 LY_BINDB <- 176;
 $const: int64 LY_BINDALL <- 184;
 # bit 1: the file defines "print" itself, bit 2: "input"
 $const: int64 LY_OWN <- 192;
-$const: int64 LY_BYTES <- 200;
+# the line before a definition said "@test"
+$const: int64 LY_TEST <- 200;
+$const: int64 LY_BYTES <- 208;
 $const: int64 LY_NAME_MAX <- 2048;
 # a name: place, length, block depth, flags and the written type (start and end, 0 and 0 when not written)
 $const: int64 LY_NAME_REC <- 48;
@@ -1804,6 +1806,20 @@ $fn: ly_definition(ptr cx, ptr ly, int64 a, int64 de, int64 b, bool is_async) ->
     wr(ly, LY_STATIC, 0);
     $var: int64 na <- ly_trim_left(ly, de, b);
     $var: int64 ne <- ly_word_end(ly, na, b);
+    $if (rd(ly, LY_TEST) != 0) {
+        # "@test def name() -> None:" is the core test block of that name
+        wr(ly, LY_TEST, 0);
+        $var: int64 open <- ly_trim_left(ly, ne, b);
+        $var: int64 close <- ly_find(ly, open + 1, b, 41);
+        $var: int64 r <- ly_trim_left(ly, close + 1, b);
+        $var: bool plain <- inside == LB_OTHER && rd(ly, LY_DEPTH) == 0 && !is_async && stat == 0 && ly_at(ly, open) == 40 && close < b && ly_lead(ly, open + 1, close) >= close;
+        $if (plain) { plain <- ly_at(ly, r) == 45 && ly_at(ly, r + 1) == 62 && ly_is(ly, ly_trim_left(ly, r + 2, b), ly_trim_right(ly, r, b), "None"); }
+        $if (!plain) { ly_refuse(cx, ly, a, "a test is written at module level: @test, then def name() -> None:"); $ret LB_FUNCTION; }
+        ly_put(cx, ly, "$test: \"", a); ly_copy(cx, ly, na, ne); ly_put(cx, ly, "\"", ne);
+        ly_name_add(cx, ly, na, na, rd(ly, LY_DEPTH) + 1, NF_BOUNDARY);
+        ly_set_result(ly, rd(ly, LY_DEPTH) + 1, 0, 0);
+        $ret LB_FUNCTION;
+    }
     $if (inside != LB_CLASS && inside != LB_DATA) {
         $if (stat != 0) { ly_refuse(cx, ly, a, "\"@staticmethod\" stands in a class"); }
         $if (ly_dunder(ly, na, ne)) { ly_refuse(cx, ly, na, "a name with two underscores on both sides"); }
@@ -1886,6 +1902,7 @@ $fn: ly_header(ptr cx, ptr ly, int64 a, int64 b, int64 closed) -> int64 {
     }
     $else { ly_refuse(cx, ly, a, "this line opens a block with a python statement that is not translated yet"); }
     $if (rd(ly, LY_STATIC) != 0 || rd(ly, LY_DATA) != 0) { ly_refuse(cx, ly, a, "\"@staticmethod\" stands before def, \"@dataclass\" before class"); wr(ly, LY_STATIC, 0); wr(ly, LY_DATA, 0); }
+    $if (rd(ly, LY_TEST) != 0) { ly_refuse(cx, ly, a, "\"@test\" stands before def"); wr(ly, LY_TEST, 0); }
     ly_put(cx, ly, " {", b);
     $if (rd(ly, LY_BINDA) != 0) {
         # the name of "except ... as name" holds the message
@@ -2069,8 +2086,8 @@ $fn: layout_rewrite(ptr cx, ptr src, int64 n, int64 start) -> ptr {
             # "@staticmethod" and "@dataclass" belong to the layout; the core attributes and modification forms are core lines; every other
             # "@name" before a definition is a decorator
             $var: int64 e <- ly_word_end(ly, s + 1, stop);
-            $if (ly_is(ly, s + 1, e, "staticmethod") || ly_is(ly, s + 1, e, "dataclass")) {
-                $if (ly_is(ly, s + 1, e, "dataclass")) { wr(ly, LY_DATA, 1); } $else { wr(ly, LY_STATIC, 1); }
+            $if (ly_is(ly, s + 1, e, "staticmethod") || ly_is(ly, s + 1, e, "dataclass") || ly_is(ly, s + 1, e, "test")) {
+                $if (ly_is(ly, s + 1, e, "dataclass")) { wr(ly, LY_DATA, 1); } $else $if (ly_is(ly, s + 1, e, "test")) { wr(ly, LY_TEST, 1); } $else { wr(ly, LY_STATIC, 1); }
                 s <- ly_trim_left(ly, e, stop);
                 $if (s >= stop) {
                     ly_verbatim(cx, ly, stop, end);
@@ -2088,9 +2105,9 @@ $fn: layout_rewrite(ptr cx, ptr src, int64 n, int64 start) -> ptr {
             }
         }
         $var: int64 inside <- ly_inside(ly);
-        $if ((rd(ly, LY_STATIC) != 0 || rd(ly, LY_DATA) != 0) && (core || stop <= s || ly_at(ly, stop - 1) != 58)) {
-            ly_refuse(cx, ly, s, "\"@staticmethod\" stands before def, \"@dataclass\" before class");
-            wr(ly, LY_STATIC, 0); wr(ly, LY_DATA, 0);
+        $if ((rd(ly, LY_STATIC) != 0 || rd(ly, LY_DATA) != 0 || rd(ly, LY_TEST) != 0) && (core || stop <= s || ly_at(ly, stop - 1) != 58)) {
+            ly_refuse(cx, ly, s, "\"@staticmethod\" and \"@test\" stand before def, \"@dataclass\" before class");
+            wr(ly, LY_STATIC, 0); wr(ly, LY_DATA, 0); wr(ly, LY_TEST, 0);
         }
         $if (core) {
             # a core line, with whatever its braces hold
