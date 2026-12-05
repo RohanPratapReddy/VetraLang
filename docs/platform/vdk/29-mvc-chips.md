@@ -88,6 +88,7 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `attiny3216`, `atmega4809` | AVRxt | flash | the same |
 | `avr128da48`, `avr128db48`, `avr64dd32`, `avr32db32` | AVRxt (AVR-Dx) | flash | objects assembled; nothing linked |
 | `attiny26` | original AVR, 8 bit stack pointer | flash | a probe assembled; nothing linked |
+| `attiny4`, `attiny5`, `attiny9`, `attiny10`, `attiny20`, `attiny40`, `attiny102`, `attiny104` | AVRrc (Section 11) | flash | a probe and the start up text assembled for `attiny40`; nothing linked |
 | `atxmega32a4u`, `atxmega128a1u` | AVRxm | flash | probes assembled; nothing linked |
 | `esp8266` | LX106, CALL0 | RAM | written, untested |
 | `esp32` | LX6, windowed, first core | RAM | written, untested |
@@ -205,7 +206,6 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | 8051 and its derivatives | a back end for an accumulator machine with several memory spaces, which the language does not name today |
 | MSP430X large model | not built; five MSP430 parts are described for the small model (Section 4.1) |
 | STM8 | a back end; no assembler for it is on the host |
-| AVRrc (reduced core) | instruction selection of its own and another convention (Section 11); the original AVR core is built |
 | other parts with ARM instruction set cores (ARM7TDMI as the LPC2000 and SAM7 parts, XScale, BCM2836 and later in 32 bit mode, Cortex-R) | a description; for BCM2836 and later the mode the maker's firmware starts them in, and their further cores, were not established; Cortex-R has no description. StrongARM and other ARMv4 parts without Thumb are not selected by any target |
 | 32 bit x86 microcontrollers and PC firmware (Quark, Vortex86, BIOS option and boot sectors) | a Multiboot image is described (Section 4.1); legacy 16 bit code is excluded (owner); other starts need their own start up |
 | LoongArch64 parts | only the reset state form (Section 4.1): the parts found boot through firmware that sets up their memory; the owner names the boards and gives the documents. LA32 parts need a back end |
@@ -312,9 +312,20 @@ Further AVR cores and large memories (written 2026-12-05, probes assembled with 
 | function addresses beyond 128 KiB | on a chip with more than 128 KiB of program memory the functions whose address `mvc` sees taken (code and static data) go first in the code, and the script refuses an image where they end past 128 KiB. Not seen: addresses written in `$asm`, functions of other objects, functions with their own `@section` |
 | XMEGA | `avr.core: xmega`, chips `atxmega32a4u`, `atxmega128a1u`; `RAMPD`, `RAMPX`, `RAMPY`, `RAMPZ` and `EIND` stay zero for compiled code; `library/core/farmemory` (predicate `target_feature = "avr-xmega"`) reaches data memory by a 24 bit address with interrupts masked. The external bus, clocks and the interrupt controller are the program's |
 
-Not built: the reduced core (AVRrc: `ATtiny4`, `5`, `9`, `10`, `20`, `40`, `102`, `104`), refused by name (`--target=avrrc`). It needs its own
-instruction selection (16 registers, no displacement addressing, no `LPM`, another register convention), and its parts have 32 to 256 bytes of
-data, below what the frames of this back end take.
+The reduced core (AVRrc; written 2026-12-05, objects and start up text assembled with `clang`, nothing linked or run): `--target=avrrc`, or
+`avr.core: reduced` in a description (`back/avr/reduced.vtra`). Chips `attiny4`, `attiny5`, `attiny9`, `attiny10` (32 bytes of data),
+`attiny20` (128), `attiny40` (256), `attiny102`, `attiny104` (32).
+
+| Item | Behaviour |
+| :--- | :--- |
+| instructions | the AVRrc column of the instruction set manual; no `MOVW`, `ADIW`, `SBIW`, `LDD`, `STD`, `LPM`, `CALL`, `JMP`, `MUL`; `LDS` and `STS` are not used. The assembler of `clang` 21 leaves `ICALL` out of its reduced family, so `mvc` switches the feature on |
+| registers, calls | section "Reduced Tiny" of the avr-gcc ABI page: `r16` temporary, `r17` zero, `r18`, `r19`, `r28`, `r29` kept; arguments and results in `r25` down to `r20` |
+| values | 8, 16 and 32 bits; a temporary takes the size of its values. 64 bits are refused, and with them what needs them: the time types, a pointer offset of 32 bits with the bounds checks on, `core/memory` and other library files written with `int64` |
+| refused as not fitting | arguments beyond `r25` to `r20` (their stack places are not stated); a frame that, with the saved registers and the return address, exceeds the data memory of the chip, or 250 bytes |
+| products, quotients | two routines of the object, written when used; a checked product of 32 bits is confirmed by a division |
+| development build | every check and the stack limit at every function entry. The report is `mvc_trap_report(uint8 kind, *char8 file, uint16 line)`: the form of the other targets does not fit the argument registers. `--thread-stack-limit` is refused |
+| constants, program memory | the program memory is read in the data space from 0x4000: constants stay there (`rodata: mapped`), the start up code copies `.data` with `LD`, and `library/core/flash` reads `.progmem.data` through the same window. `mvc_flash_address` is refused |
+| room | the code is large (every access to a slot forms its address in `Z`): the 512 byte and 1 KiB parts hold little, a development build less still. The stack margin and least stack of the descriptions are choices of `mvc` |
 
 ## 12. Families without a back end: what stands in the way (2026-12-05)
 

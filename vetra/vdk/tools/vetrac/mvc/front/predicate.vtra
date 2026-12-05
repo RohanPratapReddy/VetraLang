@@ -45,10 +45,12 @@ $fn: cfg_value(ptr cx, ptr at, ptr key, ptr value) -> bool {
         $if (str_eq(value, "thumb-mode")) { $ret rd(cx, X_TARGET) == TARGET_THUMB && !arm_state(cx); }
         # an AVR chip whose description says avr.core: xmega, which has the registers that extend data addresses
         $if (str_eq(value, "avr-xmega")) { $ret rd(cx, X_TARGET) == TARGET_AVR && avr_lacks(cx, AVR_EXTENDED); }
+        # the reduced AVR core (--target=avrrc, or a chip whose description says avr.core: reduced)
+        $if (str_eq(value, "avr-reduced")) { $ret rd(cx, X_TARGET) == TARGET_AVR && avr_lacks(cx, AVR_REDUCED); }
         # RV32 with floating registers: riscv-f for either width, riscv-d for 64 bits
         $if (str_eq(value, "riscv-f")) { $ret rd(cx, X_TARGET) == TARGET_RISCV32 && rv_float_bytes(cx) != 0; }
         $if (str_eq(value, "riscv-d")) { $ret rd(cx, X_TARGET) == TARGET_RISCV32 && rv_float_bytes(cx) == 8; }
-        cfg_fail(cx, at, "target_feature is \"thumb-mode\", \"avr-xmega\", \"riscv-f\" or \"riscv-d\"");
+        cfg_fail(cx, at, "target_feature is \"thumb-mode\", \"avr-xmega\", \"avr-reduced\", \"riscv-f\" or \"riscv-d\"");
     }
     $if (str_eq(key, "target_endian")) {
         $if (str_eq(value, "little")) { $ret !big_endian(cx); }

@@ -1375,6 +1375,11 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
     }
     # every function of an AVR build saves r2 to r17, r28 and r29; the zero register, the frame pointer and the stack pointer must stay
     $if (t == TARGET_AVR) {
+        # the reduced core has r16 to r31, with r17 as its zero register
+        $if (avr_lacks(cx, AVR_REDUCED)) {
+            $if (str_eq(r, "r17") || str_eq(r, "r28") || str_eq(r, "r29") || str_eq(r, "sp")) { fail(cx, at, "bad_assembly", "the zero register (r17), the frame pointer (r28, r29) and the stack pointer cannot be clobbered on the reduced AVR core"); }
+            $ret 0;
+        }
         $if (str_eq(r, "r1") || str_eq(r, "r28") || str_eq(r, "r29") || str_eq(r, "sp")) { fail(cx, at, "bad_assembly", "the zero register (r1), the frame pointer (r28, r29) and the stack pointer cannot be clobbered on AVR"); }
         $ret 0;
     }

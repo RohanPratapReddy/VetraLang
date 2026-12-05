@@ -66,6 +66,9 @@ $fn: scope_cut(ptr cx, int64 n) -> void {
     list_cut(s, n);
 }
 $fn: local_address(ptr cx, ptr at, int64 offset) -> int64 { $ret ir_value(cx, at, IR_LOCAL, offset, 0, 0, 8); }
+# the bytes of a counter or a held subject that mvc keeps for itself: 8, and 4 on the reduced AVR core, which has no values of 64 bits and
+# whose objects are small
+$fn: kept_width(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR && avr_lacks(cx, AVR_REDUCED)) { $ret 4; } $ret 8; }
 
 # ---- initial values and assignment ------------------------------------------------------------------------------------------------------
 $fn: store_scalar(ptr cx, ptr at, int64 address, ptr t, ptr v) -> void {
@@ -115,16 +118,17 @@ $fn: store_value(ptr cx, ptr at, int64 address, ptr t, ptr n) -> void {
     $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, one, e)), e);
     $if (zero_constant(v)) { ir_emit(cx, at, IR_ZERO, 0, address, 0, ty_size(t), 8); $ret; }
     $var: int64 d <- load_value(cx, at, v);
-    $var: int64 index <- frame_space(cx, at, 8, 8);
+    $var: int64 kept <- kept_width(cx);
+    $var: int64 index <- frame_space(cx, at, kept, kept);
     $var: int64 slot <- local_address(cx, at, index);
-    ir_emit(cx, at, IR_STORE, 0, slot, ir_constant(cx, at, 0), 0, 8);
+    ir_emit(cx, at, IR_STORE, 0, slot, ir_constant(cx, at, 0), 0, kept);
     $var: int64 top <- ir_label(cx);
     ir_mark(cx, at, top);
-    $var: int64 i <- ir_value(cx, at, IR_LOAD, slot, 0, 0, 8);
+    $var: int64 i <- ir_value(cx, at, IR_LOAD, slot, 0, 0, kept);
     $var: int64 offset <- address_math(cx, at, B_MUL, i, ir_constant(cx, at, ty_size(e)));
     ir_emit(cx, at, IR_STORE, 0, address_math(cx, at, B_ADD, address, offset), d, 0, width_of(e));
-    $var: int64 next <- ir_value(cx, at, IR_BINARY, i, ir_constant(cx, at, 1), B_ADD, 8);
-    ir_emit(cx, at, IR_STORE, 0, slot, next, 0, 8);
+    $var: int64 next <- ir_value(cx, at, IR_BINARY, i, ir_constant(cx, at, 1), B_ADD, kept);
+    ir_emit(cx, at, IR_STORE, 0, slot, next, 0, kept);
     $var: int64 more <- ir_value(cx, at, IR_COMPARE, next, ir_constant(cx, at, count), C_LT, 8);
     ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, more, 0, top, 0);
 }
@@ -373,9 +377,10 @@ $fn: lower_match(ptr cx, ptr n) -> bool {
     $var: int64 k <- ty_kind(t);
     $if (!(k == K_INT || k == K_BOOL || k == K_ENUM)) { fail_types(cx, at, "type_mismatch", "$match takes an integer, a bool or an enum", t, 0 as ptr); }
     $var: int64 space <- rd(cx, X_LOCALS_NEXT);
-    $var: int64 held <- frame_space(cx, at, 8, 8);
+    $var: int64 kept <- kept_width(cx);
+    $var: int64 held <- frame_space(cx, at, kept, kept);
     $var: int64 subject <- load_value(cx, at, v);
-    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, held), subject, 0, 8);
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, held), subject, 0, kept);
     $var: ptr seen <- map_new(cx);
     $var: int64 end <- ir_label(cx);
     $var: bool wildcard <- false;
@@ -395,7 +400,7 @@ $fn: lower_match(ptr cx, ptr n) -> bool {
                 $var: int64 pv <- rd(p, VL_V);
                 $if (covered(seen, pv)) { fail(cx, rdp(item, N_TOK), "duplicate_pattern", "this value is already matched"); }
                 map_put(cx, seen, pv, 1);
-                $var: int64 s <- ir_value(cx, here, IR_LOAD, local_address(cx, here, held), 0, 0, 8);
+                $var: int64 s <- ir_value(cx, here, IR_LOAD, local_address(cx, here, held), 0, 0, kept);
                 $var: int64 same <- ir_value(cx, here, IR_COMPARE, s, ir_constant(cx, here, pv), C_EQ, 8);
                 ir_emit(cx, here, IR_JUMP_NOT_ZERO, 0, same, 0, body, 0);
                 item <- rdp(item, N_NEXT);

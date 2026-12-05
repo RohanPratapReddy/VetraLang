@@ -55,6 +55,33 @@ $fn: chip_avr_stack(ptr cx, ptr b) -> void {
     $if (!avr_lacks(cx, AVR_SHORT_STACK)) { chip_line(cx, b, "    out __SP_H__, r29"); }
     chip_line(cx, b, "    out __SP_L__, r28");
 }
+# the reduced core: the zero register is r17, no LPM (the program memory is read through the data space, at rodata.map), and the report of a
+# development build takes (uint8 kind, *char8 file, uint16 line) in r24, r23:r22 and r21:r20
+$fn: chip_startup_avr_reduced(ptr cx, ptr b, int64 count) -> void {
+    chip_label(cx, b, ".mvc.init", "mvc_reset");
+    chip_line(cx, b, "    eor r17, r17\n    out __SREG__, r17");
+    chip_avr_stack(cx, b);
+    chip_avr_range(cx, b, "__mvc_data_start", "__mvc_data_end");
+    chip_with(cx, b, "    ldi r30, lo8(__mvc_data_load + ", chip_number(cx, "rodata.map"), ")");
+    chip_with(cx, b, "    ldi r31, hi8(__mvc_data_load + ", chip_number(cx, "rodata.map"), ")");
+    chip_line(cx, b, "    rjmp 2f\n1:\n    ld r16, Z+\n    st X+, r16\n2:\n    cp r26, r24\n    cpc r27, r25\n    brne 1b");
+    chip_avr_range(cx, b, "__mvc_bss_start", "__mvc_bss_end");
+    chip_line(cx, b, "    rjmp 4f\n3:\n    st X+, r17\n4:\n    cp r26, r24\n    cpc r27, r25\n    brne 3b");
+    chip_line(cx, b, "    rcall main\n5:\n    cli\n    rjmp 5b");
+    chip_label(cx, b, ".mvc.init", "mvc_default_vector");
+    chip_line(cx, b, "    cli");
+    $if (bare_on(cx)) {
+        chip_line(cx, b, "    eor r17, r17");
+        chip_avr_stack(cx, b);
+        chip_line(cx, b, "    ldi r24, 8\n    ldi r22, 0\n    ldi r23, 0\n    ldi r20, 0\n    ldi r21, 0\n    rcall mvc_bare_report");
+    }
+    chip_line(cx, b, "6:\n    rjmp 6b");
+    $var: int64 k <- 1;
+    $while (k < count) {
+        chip_handler(cx, b, chip_number_name(cx, "mvc_vector_", k));
+        k <- k + 1;
+    }
+}
 $fn: chip_startup_avr(ptr cx, ptr b) -> void {
     # the I/O addresses of the status register and the stack pointer, which are the same on every AVR core with this calling convention
     chip_line(cx, b, "    .globl __SREG__\n    .globl __SP_L__\n    .globl __SP_H__");
@@ -68,6 +95,7 @@ $fn: chip_startup_avr(ptr cx, ptr b) -> void {
         chip_avr_op(cx, b, false, chip_number_name(cx, "mvc_vector_", k));
         k <- k + 1;
     }
+    $if (avr_lacks(cx, AVR_REDUCED)) { chip_startup_avr_reduced(cx, b, count); $ret; }
     chip_label(cx, b, ".mvc.init", "mvc_reset");
     # r1 is zero in compiled code; interrupts are masked
     chip_line(cx, b, "    eor r1, r1\n    out __SREG__, r1");

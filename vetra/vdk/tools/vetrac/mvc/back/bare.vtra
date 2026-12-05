@@ -225,7 +225,8 @@ $fn: helper_needs(ptr cx, ptr wanted, ptr f) -> void {
     $var: int64 off <- 0;
     $while (off < buf_len(code)) {
         $var: ptr i <- buf_data(code) + off;
-        $if (rd(i, IR_OP) == IR_BINARY) {
+        # the reduced AVR core computes with routines of its own back end
+        $if (rd(i, IR_OP) == IR_BINARY && !(rd(cx, X_TARGET) == TARGET_AVR && avr_lacks(cx, AVR_REDUCED))) {
             helper_wanted(cx, wanted, narrow_operation_helper(cx, rd(i, IR_C), rd(i, IR_W)));
             helper_wanted(cx, wanted, narrow_check_helper(rd(i, IR_C), rd(i, IR_W)));
         }

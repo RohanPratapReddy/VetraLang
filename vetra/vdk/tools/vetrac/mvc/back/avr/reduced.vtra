@@ -1,0 +1,930 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, the reduced AVR core (AVRrc: ATtiny4, 5, 9, 10, 20, 40, 102, 104). The instructions are those the AVR Instruction Set Manual of
+# Microchip (DS40002198) lists for AVRrc: sixteen registers (r16 to r31), LD and ST through X, Y and Z without a displacement, no MOVW,
+# ADIW, SBIW, LDD, STD, LPM, CALL, JMP or MUL, and an LDS and STS that reach 0x40 to 0xBF alone (they are not used). Registers and
+# arguments follow the section "Reduced Tiny" of the avr-gcc ABI page of the GCC wiki: r16 is the temporary and r17 holds zero; r18, r19,
+# r28 and r29 are kept by a function; arguments and results lie in r25 down to r20.
+#
+# A temporary has a slot of the size of its own values, 1, 2 or 4 bytes, the low byte first. Values of 64 bits are refused: these parts have
+# at most 256 bytes of data memory. Refused as well: arguments that do not fit r25 down to r20, whose places on the stack the ABI page does
+# not state. The first operand of an instruction is loaded into r22 to r25, the second into r18 to r21; Y points below the frame; Z forms
+# the address of a slot; X holds counts, addresses and remainders. Z is formed with SUBI and SBCI, which change the flags: operands are
+# loaded before arithmetic begins. A divided and a multiplied value come from two routines of this file.
+#
+# A development build reports through mvc_trap_report(uint8 kind, *char8 file, uint16 line): the three words of the other targets do not
+# fit the argument registers of this core.
+
+# the function being written: the fields every back end keeps, then the bytes of the frame, the sizes of the temporaries, the signedness of
+# the value each holds, the offset of each slot, and whether the function keeps r18 and r19
+$const: int64 RF_RC_SIZE <- 56;
+$const: int64 RF_RC_SIZES <- 64;
+$const: int64 RF_RC_SIGNS <- 72;
+$const: int64 RF_RC_PLACES <- 80;
+$const: int64 RF_RC_KEEPS <- 88;
+$const: int64 RC_FRAME_BYTES <- 96;
+# the registers of the two operands
+$const: int64 RC_A <- 22;
+$const: int64 RC_B <- 18;
+# the largest data memory of a device with this core
+$const: int64 RC_LARGEST_FRAME <- 250;
+
+$fn: rc_refuse(ptr cx, ptr at, ptr what) -> void { fail(cx, at, "unsupported_target", what); }
+
+# ---- sizes of the temporaries -----------------------------------------------------------------------------------------------------------
+$fn: rc_size(ptr rf, int64 t) -> int64 { $ret list_get(rdp(rf, RF_RC_SIZES), t); }
+# the bytes of an access or operation of this width word; 64 bits are refused here
+$fn: rc_width(ptr cx, ptr at, int64 w) -> int64 {
+    $var: int64 n <- size_of_width(w);
+    $if (n > 4) { rc_refuse(cx, at, "AVRrc: values of 64 bits are not built (these devices have at most 256 bytes of data memory): use 8, 16 or 32 bits"); }
+    $ret n;
+}
+$fn: rc_constant_size(ptr cx, ptr at, int64 v) -> int64 {
+    $if (v >= -128 && v <= 255) { $ret 1; }
+    $if (v >= -32768 && v <= 65535) { $ret 2; }
+    $if (v < -2147483648 || v > 4294967295) { rc_refuse(cx, at, "AVRrc: this constant needs more than 32 bits"); }
+    $ret 4;
+}
+$fn: rc_grow(ptr sizes, int64 t, int64 n) -> void { $if (n > list_get(sizes, t)) { list_set(sizes, t, n); } }
+# the slot size of every temporary: the widest value an instruction puts into it. A constant counts by its value; a copy of 64 bits
+# (the answer of "and" and "or") takes the size of what it copies, and a sum or difference of 64 bits of two values of at most 16 bits (the
+# count of a slice and one) is one of 32 bits
+$fn: rc_sizes(ptr cx, ptr f, ptr sizes) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $var: int64 op <- rd(i, IR_OP);
+        $var: int64 d <- rd(i, IR_D);
+        $var: int64 a <- rd(i, IR_A);
+        $var: int64 b <- rd(i, IR_B);
+        $var: int64 w <- rd(i, IR_W);
+        $var: ptr at <- rdp(i, IR_AT);
+        $if (op == IR_CONST) { rc_grow(sizes, d, rc_constant_size(cx, at, a)); }
+        $else $if (op == IR_LOCAL || op == IR_STRING) { rc_grow(sizes, d, 2); }
+        $else $if (op == IR_SYMBOL) {
+            $if (b == 1) { rc_refuse(cx, at, "AVRrc: an address in the program memory of its own is not needed: constants are read through the data space"); }
+            rc_grow(sizes, d, 2);
+        } $else $if (op == IR_LOAD || op == IR_INVERT || op == IR_NEGATE || op == IR_ATOMIC_LOAD || op == IR_ATOMIC_ADD) { rc_grow(sizes, d, rc_width(cx, at, w)); }
+        $else $if (op == IR_ATOMIC_EXCHANGE_IF) {
+            rc_grow(sizes, d, rc_width(cx, at, w));
+            # the new value is read as it lies, so its slot holds the whole width
+            rc_grow(sizes, rd(i, IR_C), rc_width(cx, at, w));
+        } $else $if (op == IR_EXTEND) {
+            $if (size_of_width(w) == 8) { rc_grow(sizes, d, list_get(sizes, a)); }
+            $else { rc_grow(sizes, d, size_of_width(w)); }
+        } $else $if (op == IR_BINARY) {
+            $if (size_of_width(w) == 8) {
+                $var: int64 which <- rd(i, IR_C);
+                $if ((which != B_ADD && which != B_SUB) || list_get(sizes, a) > 2 || list_get(sizes, b) > 2) { rc_width(cx, at, w); }
+                rc_grow(sizes, d, 4);
+            } $else { rc_grow(sizes, d, rc_width(cx, at, w)); }
+        } $else $if (op == IR_COMPARE) {
+            # comparisons of integers are written in 64 bits: their operands are compared at the size they have (rc_compare)
+            $if (size_of_width(w) != 8) { rc_width(cx, at, w); }
+            rc_grow(sizes, d, 1);
+        } $else $if (op == IR_NOT) { rc_grow(sizes, d, 1); }
+        $else $if (op == IR_CALL && d >= 0) { rc_grow(sizes, d, rc_width(cx, at, w)); }
+        $else $if (op == IR_STORE || op == IR_ATOMIC_STORE || op == IR_ARGUMENT || op == IR_PARAMETER || (op == IR_RETURN && a >= 0)) { rc_width(cx, at, w); }
+        $else $if (op >= IR_FLOAT_BINARY) { rc_refuse(cx, at, "AVRrc: no floating point"); }
+        $else $if (op == IR_SYSCALL) { rc_refuse(cx, at, "AVRrc: no system calls"); }
+        off <- off + IR_BYTES;
+    }
+}
+# whether the function writes r18 or r19, which it then keeps for its caller
+$fn: rc_uses_second(ptr f) -> bool {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: int64 op <- rd(buf_data(code) + off, IR_OP);
+        $if (op == IR_BINARY || op == IR_COMPARE || op == IR_NEGATE || op == IR_BOUNDS || op == IR_BOUNDS_WITHIN || op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD || op == IR_ASSEMBLY) { $ret true; }
+        off <- off + IR_BYTES;
+    }
+    $ret false;
+}
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+# the place above Y of the lowest byte of a temporary: the frame is the bytes Y+1 to Y+size, the locals at its top
+$fn: rc_place(ptr rf, int64 t) -> int64 { $ret rd(rf, RF_RC_SIZE) + 1 - rd(rf, RF_LOCALS) - list_get(rdp(rf, RF_RC_PLACES), t); }
+# registers "to" up to "end" <- the sign of register "from", or zero; r16 is used when signed
+$fn: rc_fill(ptr cx, int64 from, int64 to, int64 end, bool s) -> void {
+    $if (to >= end) { $ret; }
+    $var: int64 with <- 17;
+    $if (s) {
+        with <- 16;
+        avr_pair(cx, "mov", 16, from);
+        avr_one(cx, "lsl", 16);
+        avr_pair(cx, "sbc", 16, 16);
+    }
+    $var: int64 k <- to;
+    $while (k < end) { avr_pair(cx, "mov", k, with); k <- k + 1; }
+}
+# n registers from "first" <- the temporary: its low bytes, or the whole of it extended as its value is signed. Z is used
+$fn: rc_get(ptr cx, ptr rf, int64 t, int64 first, int64 n) -> void {
+    $var: int64 size <- rc_size(rf, t);
+    $if (size == 0) { die("mvc: a temporary without a value in the AVRrc back end"); }
+    $if (size > n) { size <- n; }
+    avr_point(cx, rc_place(rf, t));
+    $var: int64 k <- 0;
+    $while (k < size) { out_with(cx, "    ld r", first + k, ", Z+"); k <- k + 1; }
+    rc_fill(cx, first + size - 1, first + size, first + n, list_get(rdp(rf, RF_RC_SIGNS), t) != 0);
+}
+# four registers from "first" <- the low n bytes of the temporary, extended as s says
+$fn: rc_operand(ptr cx, ptr rf, int64 t, int64 first, int64 n, bool s) -> void {
+    rc_get(cx, rf, t, first, n);
+    rc_fill(cx, first + n - 1, first + n, first + 4, s);
+}
+# the temporary <- the value of n bytes in the registers from "first", signed as s says; the registers above it are written when the slot is
+# wider
+$fn: rc_put(ptr cx, ptr rf, int64 d, int64 first, int64 n, bool s) -> void {
+    $var: int64 size <- rc_size(rf, d);
+    rc_fill(cx, first + n - 1, first + n, first + size, s);
+    avr_point(cx, rc_place(rf, d));
+    $var: int64 k <- 0;
+    $while (k < size) { out_with(cx, "    st Z+, r", first + k, ""); k <- k + 1; }
+    $var: int64 sign <- 0;
+    $if (s) { sign <- 1; }
+    list_set(rdp(rf, RF_RC_SIGNS), d, sign);
+}
+# the zero flag is set when the n registers from "first" are all zero; r16 is used
+$fn: rc_test_zero(ptr cx, int64 first, int64 n) -> void {
+    avr_pair(cx, "mov", 16, first);
+    $var: int64 k <- 1;
+    $while (k < n) { avr_pair(cx, "or", 16, first + k); k <- k + 1; }
+    $if (n == 1) { avr_pair(cx, "and", 16, 16); }
+}
+# continues when the four registers of A are the extension of their own low n bytes
+$fn: rc_check_fits(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n >= 4) { $ret; }
+    $var: int64 fill <- 17;
+    $if (signed_width(w)) {
+        fill <- 16;
+        avr_pair(cx, "mov", 16, RC_A + n - 1);
+        avr_one(cx, "lsl", 16);
+        avr_pair(cx, "sbc", 16, 16);
+    }
+    avr_pair(cx, "cp", RC_A + n, fill);
+    $var: int64 k <- n + 1;
+    $while (k < 4) { avr_pair(cx, "cpc", RC_A + k, fill); k <- k + 1; }
+    avr_check(cx, "breq", TRAP_OVERFLOW);
+}
+# jumps to the label unless bit 7 of the register is set
+$fn: rc_unless_negative(ptr cx, int64 r, int64 label) -> void {
+    out_with(cx, "    sbrs r", r, ", 7");
+    out_with(cx, "    rjmp .Lok", label, "");
+}
+# the four registers from "first" negated
+$fn: rc_negate_registers(ptr cx, int64 first) -> void {
+    avr_one(cx, "com", first + 1);
+    avr_one(cx, "com", first + 2);
+    avr_one(cx, "com", first + 3);
+    avr_one(cx, "neg", first);
+    $var: int64 k <- 1;
+    $while (k < 4) { out_with(cx, "    sbci r", first + k, ", 255"); k <- k + 1; }
+}
+$fn: rc_make_positive(ptr cx, int64 first) -> void {
+    $var: int64 label <- local_label(cx);
+    rc_unless_negative(cx, first + 3, label);
+    rc_negate_registers(cx, first);
+    avr_ok(cx, label);
+}
+
+# ---- multiplication and division --------------------------------------------------------------------------------------------------------
+# A holds the dividend and B the divisor, both extended to 32 bits, B not zero where it is checked. A <- the quotient or remainder asked
+# for. The temporaries a and b are read again for their signs
+$fn: rc_divide(ptr cx, ptr rf, int64 a, int64 b, int64 op, int64 n, bool s) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $if (s) { rc_make_positive(cx, RC_A); rc_make_positive(cx, RC_B); }
+    avr_call_to(cx, "mvc_avrrc_divide");
+    $if (remainder) {
+        avr_pair(cx, "mov", RC_A, 26);
+        avr_pair(cx, "mov", RC_A + 1, 27);
+        avr_pair(cx, "mov", RC_A + 2, 30);
+        avr_pair(cx, "mov", RC_A + 3, 31);
+    } $else $if (s && op == B_FLOOR_DIVIDE) {
+        # r26 is not zero when something remains
+        avr_pair(cx, "or", 26, 27);
+        avr_pair(cx, "or", 26, 30);
+        avr_pair(cx, "or", 26, 31);
+    }
+    $if (!s) { $ret; }
+    # bit 7 of r27: the sign of the dividend; of r21: the sign of the divisor
+    rc_operand(cx, rf, a, RC_B, n, true);
+    avr_pair(cx, "mov", 27, RC_B + 3);
+    rc_operand(cx, rf, b, RC_B, n, true);
+    $var: int64 end <- local_label(cx);
+    $if (op == B_DIVIDE) {
+        avr_pair(cx, "eor", 27, RC_B + 3);
+        rc_unless_negative(cx, 27, end);
+        rc_negate_registers(cx, RC_A);
+    } $else $if (op == B_REMAINDER) {
+        rc_unless_negative(cx, 27, end);
+        rc_negate_registers(cx, RC_A);
+    } $else $if (op == B_FLOOR_DIVIDE) {
+        # a negative quotient with something left lies one further down
+        avr_pair(cx, "eor", 27, RC_B + 3);
+        rc_unless_negative(cx, 27, end);
+        rc_negate_registers(cx, RC_A);
+        out_line(cx, "    cpi r26, 0");
+        avr_to(cx, "breq", end);
+        out_line(cx, "    subi r22, 1");
+        out_line(cx, "    sbci r23, 0");
+        out_line(cx, "    sbci r24, 0");
+        out_line(cx, "    sbci r25, 0");
+    } $else {
+        # the remainder takes the sign of the dividend, and the divisor is added when the signs differ and something remains
+        $var: int64 same <- local_label(cx);
+        rc_unless_negative(cx, 27, same);
+        rc_negate_registers(cx, RC_A);
+        avr_ok(cx, same);
+        avr_pair(cx, "eor", 27, RC_B + 3);
+        rc_unless_negative(cx, 27, end);
+        rc_test_zero(cx, RC_A, 4);
+        avr_to(cx, "breq", end);
+        avr_chain(cx, "add", "adc", RC_A, RC_B, 4);
+    }
+    avr_ok(cx, end);
+}
+# traps when A is the smallest value of 32 bits and B is -1
+$fn: rc_check_smallest(ptr cx) -> void {
+    $var: int64 label <- local_label(cx);
+    avr_pair(cx, "mov", 16, RC_B);
+    $var: int64 k <- 1;
+    $while (k < 4) { avr_pair(cx, "and", 16, RC_B + k); k <- k + 1; }
+    avr_one(cx, "inc", 16);
+    avr_to(cx, "brne", label);
+    rc_test_zero(cx, RC_A, 3);
+    avr_to(cx, "brne", label);
+    out_line(cx, "    cpi r25, 128");
+    avr_to(cx, "brne", label);
+    avr_trap(cx, TRAP_OVERFLOW);
+    avr_ok(cx, label);
+}
+$fn: rc_division(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    rc_operand(cx, rf, a, RC_A, n, s);
+    rc_operand(cx, rf, b, RC_B, n, s);
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        rc_test_zero(cx, RC_B, 4);
+        avr_check(cx, "brne", TRAP_DIVIDE);
+    }
+    $if (n == 4 && s && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) { rc_check_smallest(cx); }
+    rc_divide(cx, rf, a, b, op, n, s);
+    $if ((w & W_CHECK_OVERFLOW) != 0) { rc_check_fits(cx, w); }
+    rc_put(cx, rf, d, RC_A, n, s);
+}
+$fn: rc_multiplication(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    rc_operand(cx, rf, a, RC_A, n, s);
+    rc_operand(cx, rf, b, RC_B, n, s);
+    $if (check && n == 4 && s) {
+        # B * A overflows for -1 and the smallest value, which the division below cannot show
+        rc_check_smallest(cx);
+        rc_operand(cx, rf, b, RC_A, n, s);
+        rc_operand(cx, rf, a, RC_B, n, s);
+        rc_check_smallest(cx);
+    }
+    avr_call_to(cx, "mvc_avrrc_multiply");
+    # narrower products are exact in 32 bits
+    $if (check) { rc_check_fits(cx, w); }
+    rc_put(cx, rf, d, RC_A, n, s);
+    $if (!check || n < 4) { $ret; }
+    # a product of 32 bits fits when it divided by one factor gives the other
+    $var: int64 go <- local_label(cx);
+    $var: int64 done <- local_label(cx);
+    rc_operand(cx, rf, b, RC_B, n, s);
+    rc_test_zero(cx, RC_B, 4);
+    avr_to(cx, "brne", go);
+    out_with(cx, "    rjmp .Lok", done, "");
+    avr_ok(cx, go);
+    rc_operand(cx, rf, d, RC_A, n, s);
+    rc_divide(cx, rf, d, b, B_DIVIDE, n, s);
+    rc_operand(cx, rf, a, RC_B, n, s);
+    avr_chain(cx, "cp", "cpc", RC_A, RC_B, 4);
+    avr_check(cx, "breq", TRAP_OVERFLOW);
+    avr_ok(cx, done);
+}
+
+# ---- other arithmetic -------------------------------------------------------------------------------------------------------------------
+# A shifted by the count in the temporary b, one bit in each round; r26 counts
+$fn: rc_shift(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: int64 bits <- n * 8;
+    $var: bool s <- signed_width(w);
+    rc_operand(cx, rf, a, RC_A, n, s);
+    # a negative count, read as unsigned, is not below the width
+    rc_get(cx, rf, b, RC_B, 4);
+    $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
+        $var: int64 below <- local_label(cx);
+        avr_load_constant(cx, 26, bits);
+        avr_pair(cx, "cp", RC_B, 26);
+        $var: int64 k <- 1;
+        $while (k < 4) { avr_pair(cx, "cpc", RC_B + k, 17); k <- k + 1; }
+        avr_pair(cx, "mov", 26, RC_B);
+        avr_to(cx, "brlo", below);
+        $if ((w & W_CHECK_SHIFT) != 0) { avr_trap(cx, TRAP_SHIFT); }
+        # every sign bit, or nothing, is left once the count reaches the width
+        $else $if (op == B_SHR && s) { avr_load_constant(cx, 26, bits - 1); }
+        $else {
+            k <- 0;
+            $while (k < 4) { avr_pair(cx, "mov", RC_A + k, 17); k <- k + 1; }
+            avr_load_constant(cx, 26, 0);
+        }
+        avr_ok(cx, below);
+    } $else {
+        avr_pair(cx, "mov", 26, RC_B);
+        out_with(cx, "    andi r26, ", bits - 1, "");
+    }
+    $var: int64 again <- local_label(cx);
+    $var: int64 end <- local_label(cx);
+    avr_ok(cx, again);
+    out_line(cx, "    subi r26, 1");
+    avr_to(cx, "brlo", end);
+    $if (op == B_SHL) {
+        avr_one(cx, "lsl", RC_A);
+        $var: int64 k <- 1;
+        $while (k < 4) { avr_one(cx, "rol", RC_A + k); k <- k + 1; }
+    } $else {
+        $if (s) { avr_one(cx, "asr", RC_A + 3); } $else { avr_one(cx, "lsr", RC_A + 3); }
+        $var: int64 k <- 2;
+        $while (k >= 0) { avr_one(cx, "ror", RC_A + k); k <- k - 1; }
+    }
+    out_with(cx, "    rjmp .Lok", again, "");
+    avr_ok(cx, end);
+    rc_put(cx, rf, d, RC_A, n, s);
+}
+$fn: rc_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $if (is_division(op)) { rc_division(cx, rf, d, a, b, op, w); $ret; }
+    $if (op == B_MUL) { rc_multiplication(cx, rf, d, a, b, w); $ret; }
+    $if (op == B_SHL || op == B_SHR) { rc_shift(cx, rf, d, a, b, op, w); $ret; }
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $if (n == 8) {
+        # operands of at most 16 bits (see rc_sizes): exact in 32
+        n <- 4;
+        s <- op == B_SUB;
+        check <- false;
+        rc_get(cx, rf, a, RC_A, 4);
+        rc_get(cx, rf, b, RC_B, 4);
+    } $else {
+        rc_get(cx, rf, a, RC_A, n);
+        rc_get(cx, rf, b, RC_B, n);
+    }
+    $var: bool arithmetic <- op == B_ADD || op == B_SUB;
+    $if (op == B_ADD) { avr_chain(cx, "add", "adc", RC_A, RC_B, n); }
+    $else $if (op == B_SUB) { avr_chain(cx, "sub", "sbc", RC_A, RC_B, n); }
+    $else $if (op == B_AND) { avr_chain(cx, "and", "and", RC_A, RC_B, n); }
+    $else $if (op == B_OR) { avr_chain(cx, "or", "or", RC_A, RC_B, n); }
+    $else $if (op == B_XOR) { avr_chain(cx, "eor", "eor", RC_A, RC_B, n); }
+    $else { die("mvc: an operation the AVRrc back end does not have"); }
+    # the flags of the chain are those of the whole width
+    $if (arithmetic && check) {
+        $if (s) { avr_check(cx, "brvc", TRAP_OVERFLOW); } $else { avr_check(cx, "brcc", TRAP_OVERFLOW); }
+    }
+    rc_put(cx, rf, d, RC_A, n, s);
+}
+# r22 <- 1 when the branch is taken, else 0; LDI leaves the flags alone
+$fn: rc_flag(ptr cx, ptr rf, int64 d, ptr branch) -> void {
+    $var: int64 label <- local_label(cx);
+    avr_load_constant(cx, 26, 1);
+    avr_to(cx, branch, label);
+    avr_load_constant(cx, 26, 0);
+    avr_ok(cx, label);
+    avr_pair(cx, "mov", RC_A, 26);
+    rc_put(cx, rf, d, RC_A, 1, false);
+}
+# "greater" and "less or equal" are the others with the operands exchanged
+$fn: rc_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    # in 64 bits: both values lie in one type of the width of the wider operand, whose signedness the width word names
+    $if (n == 8) {
+        n <- rc_size(rf, a);
+        $if (rc_size(rf, b) > n) { n <- rc_size(rf, b); }
+    }
+    $if (c == C_GT || c == C_LE) { rc_get(cx, rf, b, RC_A, n); rc_get(cx, rf, a, RC_B, n); }
+    $else { rc_get(cx, rf, a, RC_A, n); rc_get(cx, rf, b, RC_B, n); }
+    avr_chain(cx, "cp", "cpc", RC_A, RC_B, n);
+    $var: ptr branch <- "breq";
+    $if (c == C_NE) { branch <- "brne"; }
+    $else $if (c == C_LT || c == C_GT) {
+        $if (signed_width(w)) { branch <- "brlt"; } $else { branch <- "brlo"; }
+    } $else $if (c == C_GE || c == C_LE) {
+        $if (signed_width(w)) { branch <- "brge"; } $else { branch <- "brsh"; }
+    }
+    rc_flag(cx, rf, d, branch);
+}
+$fn: rc_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    rc_get(cx, rf, a, RC_B, n);
+    $var: int64 k <- 0;
+    $while (k < n) { avr_pair(cx, "mov", RC_A + k, 17); k <- k + 1; }
+    avr_chain(cx, "sub", "sbc", RC_A, RC_B, n);
+    # signed: the overflow flag. unsigned: only zero has a negative that fits, and it leaves the carry clear
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        $if (signed_width(w)) { avr_check(cx, "brvc", TRAP_OVERFLOW); } $else { avr_check(cx, "brcc", TRAP_OVERFLOW); }
+    }
+    rc_put(cx, rf, d, RC_A, n, signed_width(w));
+}
+$fn: rc_bounds(ptr cx, ptr rf, int64 a, int64 count) -> void {
+    $var: int64 n <- rc_size(rf, a);
+    $if (n < 2) { n <- 2; }
+    $if (count > 65535) { n <- 4; }
+    rc_get(cx, rf, a, RC_A, n);
+    avr_constant(cx, RC_B, count, n);
+    avr_chain(cx, "cp", "cpc", RC_A, RC_B, n);
+    avr_check(cx, "brlo", TRAP_BOUNDS);
+}
+$fn: rc_bounds_within(ptr cx, ptr rf, int64 a, int64 b) -> void {
+    $var: int64 n <- 2;
+    $if (rc_size(rf, a) > n) { n <- rc_size(rf, a); }
+    $if (rc_size(rf, b) > n) { n <- rc_size(rf, b); }
+    rc_get(cx, rf, a, RC_A, n);
+    rc_get(cx, rf, b, RC_B, n);
+    avr_chain(cx, "cp", "cpc", RC_A, RC_B, n);
+    avr_check(cx, "brlo", TRAP_BOUNDS);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+$fn: rc_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    rc_get(cx, rf, a, 26, 2);
+    avr_word(cx, 30, 26);
+    $var: int64 k <- 0;
+    $while (k < size_of_width(w)) { out_with(cx, "    ld r", RC_A + k, ", Z+"); k <- k + 1; }
+    rc_put(cx, rf, d, RC_A, size_of_width(w), signed_width(w));
+}
+# n bytes from the registers from "first" <- X+ and the other way
+$fn: rc_from_x(ptr cx, int64 first, int64 n) -> void {
+    $var: int64 k <- 0;
+    $while (k < n) { out_with(cx, "    ld r", first + k, ", X+"); k <- k + 1; }
+}
+$fn: rc_to_x(ptr cx, int64 first, int64 n) -> void {
+    $var: int64 k <- 0;
+    $while (k < n) { out_with(cx, "    st X+, r", first + k, ""); k <- k + 1; }
+}
+$fn: rc_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    rc_get(cx, rf, b, RC_A, size_of_width(w));
+    rc_get(cx, rf, a, 26, 2);
+    rc_to_x(cx, RC_A, size_of_width(w));
+}
+# copies or clears count bytes: X is the destination, Z the source, r25:r24 count down, r16 carries
+$fn: rc_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    $if (copy) { rc_get(cx, rf, b, 20, 2); }
+    rc_get(cx, rf, a, 26, 2);
+    $if (copy) { avr_word(cx, 30, 20); }
+    avr_load_constant(cx, 24, count);
+    avr_load_constant(cx, 25, count >&s 8);
+    $var: int64 again <- local_label(cx);
+    avr_ok(cx, again);
+    $if (copy) {
+        out_line(cx, "    ld r16, Z+");
+        out_line(cx, "    st X+, r16");
+    } $else { out_line(cx, "    st X+, r17"); }
+    out_line(cx, "    subi r24, 1");
+    out_line(cx, "    sbci r25, 0");
+    avr_to(cx, "brne", again);
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+# the first register of each value: counted down from r26 by its size rounded up to even, no lower than r20
+$fn: rc_places(ptr cx, ptr at, ptr widths) -> ptr {
+    $var: ptr r <- list_new(cx);
+    $var: int64 next <- 26;
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) {
+        next <- next - round_up(rc_width(cx, at, list_get(widths, i)), 2);
+        $if (next < 20) { rc_refuse(cx, at, "AVRrc: more arguments than the registers r25 down to r20 hold are not passed (pass a pointer to a structure)"); }
+        list_push(cx, r, next);
+        i <- i + 1;
+    }
+    $ret r;
+}
+# collected arguments are pairs (temporary, width word)
+$fn: rc_call(ptr cx, ptr rf, ptr at, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr places <- rc_places(cx, at, widths);
+    $if (name as int64 == 0) { rc_get(cx, rf, target, 26, 2); }
+    i <- 0;
+    $while (i < list_len(places)) {
+        rc_get(cx, rf, list_get(args, 2 * i), list_get(places, i), round_up(size_of_width(list_get(widths, i)), 2));
+        i <- i + 1;
+    }
+    $if (name as int64 != 0) { avr_call_to(cx, name); }
+    $else {
+        # ICALL takes the word address from Z
+        avr_word(cx, 30, 26);
+        out_line(cx, "    icall");
+    }
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $var: int64 n <- size_of_width(w);
+    $if (n <= 2) {
+        avr_pair(cx, "mov", RC_A, 24);
+        $if (n == 2) { avr_pair(cx, "mov", RC_A + 1, 25); }
+    }
+    rc_put(cx, rf, d, RC_A, n, signed_width(w));
+}
+# stores parameter number k into its local variable
+$fn: rc_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 first <- list_get(rdp(rf, RF_PARAMS), k);
+    avr_point(cx, rd(rf, RF_RC_SIZE) + 1 - offset);
+    $var: int64 j <- 0;
+    $while (j < size_of_width(w)) { out_with(cx, "    st Z+, r", first + j, ""); j <- j + 1; }
+}
+# inputs arrive in r19:r18, r21:r20, r23:r22 and r25:r24; the output is taken from r25:r24, as on the other AVR cores
+$fn: rc_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $if (list_len(inputs) > 4) { die("error[bad_assembly]: an $asm block for AVR takes at most four inputs"); }
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { rc_get(cx, rf, list_get(inputs, i), 18 + 2 * i, 2); i <- i + 1; }
+    avr_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        avr_pair(cx, "mov", 22, 24);
+        avr_pair(cx, "mov", 23, 25);
+        rc_get(cx, rf, rd(record, AS_OUT), 26, 2);
+        $var: int64 n <- 1;
+        $if (size_of_width(rd(record, AS_OUT_WIDTH)) > 1) { n <- 2; }
+        rc_to_x(cx, 22, n);
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# one processor and no instruction that exchanges: interrupts are masked and SREG, held in r16, is put back
+$fn: rc_mask(ptr cx) -> void {
+    out_line(cx, "    in r16, __SREG__");
+    out_line(cx, "    cli");
+}
+$fn: rc_unmask(ptr cx) -> void { out_line(cx, "    out __SREG__, r16"); }
+# X <- X - n
+$fn: rc_back(ptr cx, int64 n) -> void {
+    out_with(cx, "    subi r26, ", n, "");
+    out_line(cx, "    sbci r27, 0");
+}
+$fn: rc_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    rc_get(cx, rf, a, 26, 2);
+    rc_mask(cx);
+    rc_from_x(cx, RC_A, size_of_width(w));
+    rc_unmask(cx);
+    rc_put(cx, rf, d, RC_A, size_of_width(w), signed_width(w));
+}
+$fn: rc_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    rc_get(cx, rf, b, RC_A, size_of_width(w));
+    rc_get(cx, rf, a, 26, 2);
+    rc_mask(cx);
+    rc_to_x(cx, RC_A, size_of_width(w));
+    rc_unmask(cx);
+}
+# d <- the old value at a; c is stored when the old value equals b
+$fn: rc_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    rc_get(cx, rf, b, RC_B, n);
+    rc_get(cx, rf, a, 26, 2);
+    avr_point(cx, rc_place(rf, c));
+    $var: int64 end <- local_label(cx);
+    rc_mask(cx);
+    rc_from_x(cx, RC_A, n);
+    avr_chain(cx, "cp", "cpc", RC_A, RC_B, n);
+    avr_to(cx, "brne", end);
+    rc_back(cx, n);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        out_line(cx, "    ld r18, Z+");
+        out_line(cx, "    st X+, r18");
+        k <- k + 1;
+    }
+    avr_ok(cx, end);
+    rc_unmask(cx);
+    rc_put(cx, rf, d, RC_A, n, signed_width(w));
+}
+# d <- the old value at a; the sum with b is stored
+$fn: rc_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    rc_get(cx, rf, b, RC_B, n);
+    rc_get(cx, rf, a, 26, 2);
+    rc_mask(cx);
+    rc_from_x(cx, RC_A, n);
+    rc_back(cx, n);
+    avr_chain(cx, "add", "adc", RC_B, RC_A, n);
+    rc_to_x(cx, RC_B, n);
+    rc_unmask(cx);
+    rc_put(cx, rf, d, RC_A, n, signed_width(w));
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: rc_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        avr_constant(cx, RC_A, a, rc_size(rf, d));
+        rc_put(cx, rf, d, RC_A, rc_size(rf, d), a < 0);
+    } $else $if (op == IR_LOCAL) {
+        avr_point(cx, rd(rf, RF_RC_SIZE) + 1 - a);
+        avr_word(cx, RC_A, 30);
+        rc_put(cx, rf, d, RC_A, 2, false);
+    } $else $if (op == IR_SYMBOL || op == IR_STRING) {
+        $if (op == IR_SYMBOL) {
+            avr_symbol(cx, "    ldi r22, lo8", a as ptr);
+            avr_symbol(cx, "    ldi r23, hi8", a as ptr);
+        } $else {
+            out_with(cx, "    ldi r22, lo8(.Lstr", a, ")");
+            out_with(cx, "    ldi r23, hi8(.Lstr", a, ")");
+        }
+        rc_put(cx, rf, d, RC_A, 2, false);
+    } $else $if (op == IR_LOAD) { rc_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { rc_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { rc_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { rc_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { rc_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { rc_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        $var: int64 n <- rc_size(rf, a);
+        rc_get(cx, rf, a, RC_A, n);
+        rc_test_zero(cx, RC_A, n);
+        rc_flag(cx, rf, d, "breq");
+    } $else $if (op == IR_INVERT) {
+        $var: int64 n <- size_of_width(w);
+        rc_get(cx, rf, a, RC_A, n);
+        $var: int64 k <- 0;
+        $while (k < n) { avr_one(cx, "com", RC_A + k); k <- k + 1; }
+        rc_put(cx, rf, d, RC_A, n, signed_width(w));
+    } $else $if (op == IR_NEGATE) { rc_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        $var: int64 n <- size_of_width(w);
+        $var: bool s <- signed_width(w);
+        $if (n == 8) { n <- rc_size(rf, a); s <- list_get(rdp(rf, RF_RC_SIGNS), a) != 0; }
+        rc_get(cx, rf, a, RC_A, n);
+        rc_put(cx, rf, d, RC_A, n, s);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { avr_jump(cx, rf, "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        $var: int64 n <- rc_size(rf, a);
+        rc_get(cx, rf, a, RC_A, n);
+        rc_test_zero(cx, RC_A, n);
+        # conditional branches are short: the one that does not jump goes over a jump
+        $if (op == IR_JUMP_ZERO) { out_line(cx, "    brne 99f"); } $else { out_line(cx, "    breq 99f"); }
+        avr_jump(cx, rf, "b", c);
+        out_line(cx, "99:");
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { rc_call(cx, rf, rdp(i, IR_AT), d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) {
+            $var: int64 n <- round_up(size_of_width(w), 2);
+            rc_get(cx, rf, a, 26 - n, n);
+        }
+        avr_jump(cx, rf, "r", 0);
+    } $else $if (op == IR_PARAMETER) { rc_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { rc_atomic_load(cx, rf, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { rc_atomic_store(cx, rf, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { rc_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { rc_fetch_add(cx, rf, d, a, b, w); }
+    # one processor, and mvc keeps the order of its accesses
+    $else $if (op == IR_FENCE) { }
+    $else $if (op == IR_BOUNDS) { rc_bounds(cx, rf, a, c); }
+    $else $if (op == IR_BOUNDS_WITHIN) { rc_bounds_within(cx, rf, a, b); }
+    $else $if (op == IR_ASSEMBLY) { rc_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { avr_trap(cx, c); }
+    $else { die("mvc: an instruction the AVRrc back end does not have"); }
+}
+
+# ---- functions --------------------------------------------------------------------------------------------------------------------------
+# the stack pointer <- Y, with interrupts masked between its two bytes
+$fn: rc_set_stack(ptr cx) -> void {
+    rc_mask(cx);
+    out_line(cx, "    out __SP_H__, r29");
+    out_line(cx, "    out __SP_L__, r28");
+    rc_unmask(cx);
+}
+$fn: rc_prologue(ptr cx, ptr rf) -> void {
+    $if (rd(rf, RF_RC_KEEPS) != 0) {
+        out_line(cx, "    push r18");
+        out_line(cx, "    push r19");
+    }
+    out_line(cx, "    push r28");
+    out_line(cx, "    push r29");
+    out_line(cx, "    in r28, __SP_L__");
+    out_line(cx, "    in r29, __SP_H__");
+    out_with(cx, "    subi r28, lo8(", rd(rf, RF_RC_SIZE), ")");
+    out_with(cx, "    sbci r29, hi8(", rd(rf, RF_RC_SIZE), ")");
+    $if (bare_on(cx)) {
+        $var: int64 site <- bare_site(cx, BARE_STACK);
+        $var: int64 below <- local_label(cx);
+        $var: int64 label <- local_label(cx);
+        avr_to(cx, "brcs", below);
+        out_line(cx, "    ldi r30, lo8(__mvc_stack_limit)");
+        out_line(cx, "    ldi r31, hi8(__mvc_stack_limit)");
+        out_line(cx, "    cp r28, r30");
+        out_line(cx, "    cpc r29, r31");
+        avr_to(cx, "brsh", label);
+        avr_ok(cx, below);
+        out_with(cx, "    rjmp .Lbs", site, "");
+        avr_ok(cx, label);
+    }
+    rc_set_stack(cx);
+}
+$fn: rc_epilogue(ptr cx, ptr rf) -> void {
+    out_with(cx, "    subi r28, lo8(-(", rd(rf, RF_RC_SIZE), "))");
+    out_with(cx, "    sbci r29, hi8(-(", rd(rf, RF_RC_SIZE), "))");
+    rc_set_stack(cx);
+    out_line(cx, "    pop r29");
+    out_line(cx, "    pop r28");
+    $if (rd(rf, RF_RC_KEEPS) != 0) {
+        out_line(cx, "    pop r19");
+        out_line(cx, "    pop r18");
+    }
+    out_line(cx, "    ret");
+}
+# after the return: the stubs of the function. A report takes (uint8 kind, *char8 file, uint16 line): r24, r23:r22, r21:r20
+$fn: rc_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        out_line(cx, "    cli");
+        $if (rd(s, BS_KIND) == BARE_STACK) {
+            # the frame did not fit: report from the top of the stack
+            out_line(cx, "    ldi r28, lo8(__mvc_stack_top-1)");
+            out_line(cx, "    ldi r29, hi8(__mvc_stack_top-1)");
+            out_line(cx, "    out __SP_H__, r29");
+            out_line(cx, "    out __SP_L__, r28");
+        }
+        avr_load_constant(cx, 24, rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { avr_constant(cx, 22, 0, 2); }
+        $else {
+            out_with(cx, "    ldi r22, lo8(.Lbf", rd(s, BS_FILE), ")");
+            out_with(cx, "    ldi r23, hi8(.Lbf", rd(s, BS_FILE), ")");
+        }
+        # lines beyond 65535 are reported as 65535
+        $var: int64 line <- rd(s, BS_LINE);
+        $if (line > 65535) { line <- 65535; }
+        avr_constant(cx, 20, line, 2);
+        avr_call_to(cx, "mvc_bare_report");
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+# the bytes of data memory the chip of the build has, or the most a device with this core has
+$fn: rc_room(ptr cx) -> int64 {
+    $if (chip_given(cx) && chip_setting(cx, "data.size") as int64 != 0) { $ret chip_number(cx, "data.size"); }
+    $ret 256;
+}
+$fn: rc_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_line(cx, "    .p2align 1");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { avr_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, RC_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+        $var: ptr sizes <- list_new(cx);
+        $var: ptr signs <- list_new(cx);
+        $var: ptr places <- list_new(cx);
+        $var: int64 t <- 0;
+        $while (t < rd(f, IF_TEMPS)) { list_push(cx, sizes, 0); list_push(cx, signs, 0); t <- t + 1; }
+        rc_sizes(cx, f, sizes);
+        # a temporary lies below the locals and the temporaries before it
+        $var: int64 used <- 0;
+        t <- 0;
+        $while (t < rd(f, IF_TEMPS)) { used <- used + list_get(sizes, t); list_push(cx, places, used); t <- t + 1; }
+        wrp(rf, RF_RC_SIZES, sizes);
+        wrp(rf, RF_RC_SIGNS, signs);
+        wrp(rf, RF_RC_PLACES, places);
+        wr(rf, RF_RC_SIZE, rd(f, IF_LOCALS) + used);
+        $if (rc_uses_second(f)) { wr(rf, RF_RC_KEEPS, 1); }
+        # the frame, the registers kept and the return address
+        $if (rd(rf, RF_RC_SIZE) > RC_LARGEST_FRAME || rd(rf, RF_RC_SIZE) + 4 + 2 * rd(rf, RF_RC_KEEPS) > rc_room(cx)) {
+            rc_refuse(cx, rdp(f, IF_AT), "AVRrc: the frame of this function does not fit the data memory of the chip: use fewer and narrower variables, or split the work");
+        }
+        wrp(rf, RF_PARAMS, rc_places(cx, rdp(f, IF_AT), parameter_widths(cx, f)));
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        bare_location(cx, rdp(f, IF_AT));
+        rc_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            rc_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        rc_epilogue(cx, rf);
+        rc_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+
+# ---- routines and run time --------------------------------------------------------------------------------------------------------------
+# r25:r22 <- the low 32 bits of r25:r22 times r21:r18, by shifting and adding. r16, r18 to r21, X and Z are changed
+$fn: rc_multiply_routine(ptr cx) -> void {
+    bare_routine(cx, "mvc_avrrc_multiply");
+    out_line(cx, "    ldi r26, 0\n    ldi r27, 0\n    ldi r30, 0\n    ldi r31, 0\n    ldi r16, 32");
+    out_line(cx, "1:\n    sbrs r18, 0\n    rjmp 2f\n    add r26, r22\n    adc r27, r23\n    adc r30, r24\n    adc r31, r25");
+    out_line(cx, "2:\n    lsl r22\n    rol r23\n    rol r24\n    rol r25\n    lsr r21\n    ror r20\n    ror r19\n    ror r18");
+    out_line(cx, "    dec r16\n    brne 1b\n    mov r22, r26\n    mov r23, r27\n    mov r24, r30\n    mov r25, r31\n    ret");
+    bare_routine_end(cx, "mvc_avrrc_multiply");
+}
+# unsigned: r25:r22 <- r25:r22 divided by r21:r18, and the remainder in r31, r30, r27, r26 (high byte first). r16 counts. A divisor of zero
+# gives a quotient of ones; B is kept
+$fn: rc_divide_routine(ptr cx) -> void {
+    bare_routine(cx, "mvc_avrrc_divide");
+    out_line(cx, "    ldi r26, 0\n    ldi r27, 0\n    ldi r30, 0\n    ldi r31, 0\n    ldi r16, 32");
+    out_line(cx, "1:\n    lsl r22\n    rol r23\n    rol r24\n    rol r25\n    rol r26\n    rol r27\n    rol r30\n    rol r31");
+    # a bit that left the remainder makes it larger than any divisor
+    out_line(cx, "    brcs 2f\n    cp r26, r18\n    cpc r27, r19\n    cpc r30, r20\n    cpc r31, r21\n    brlo 3f");
+    out_line(cx, "2:\n    sub r26, r18\n    sbc r27, r19\n    sbc r30, r20\n    sbc r31, r21\n    ori r22, 1");
+    out_line(cx, "3:\n    dec r16\n    brne 1b\n    ret");
+    bare_routine_end(cx, "mvc_avrrc_divide");
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, then a loop with interrupts masked
+$fn: rc_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    out_line(cx, "    ldi r30, lo8(mvc_bare_reporting)\n    ldi r31, hi8(mvc_bare_reporting)\n    ld r16, Z\n    cpi r16, 0\n    brne 1f\n    ldi r16, 1\n    st Z, r16");
+    avr_call_to(cx, "mvc_trap_report");
+    out_line(cx, "1:\n    cli\n2:\n    rjmp 2b");
+    bare_routine_end(cx, "mvc_bare_report");
+    $var: ptr own <- find_function(cx, "mvc_trap_report");
+    $if (own as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    ret");
+        bare_routine_end(cx, "mvc_trap_report");
+    } $else {
+        $var: ptr widths <- parameter_widths(cx, own);
+        $if (list_len(widths) != 3 || size_of_width(list_get(widths, 0)) != 1 || size_of_width(list_get(widths, 1)) != 2 || size_of_width(list_get(widths, 2)) != 2) {
+            rc_refuse(cx, rdp(own, IF_AT), "AVRrc: the report of a development build is mvc_trap_report(uint8 kind, *char8 file, uint16 line)");
+        }
+    }
+    bare_flag(cx);
+}
+# which of the two routines the unit calls
+$fn: rc_needs(ptr cx, bool division) -> bool {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr code <- rdp(list_get(fs, i) as ptr, IF_CODE);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr ins <- buf_data(code) + off;
+            $if (rd(ins, IR_OP) == IR_BINARY) {
+                $var: int64 op <- rd(ins, IR_C);
+                $var: int64 w <- rd(ins, IR_W);
+                $if (division) {
+                    $if (is_division(op) || (op == B_MUL && size_of_width(w) == 4 && (w & W_CHECK_OVERFLOW) != 0)) { $ret true; }
+                } $else $if (op == B_MUL) { $ret true; }
+            }
+            off <- off + IR_BYTES;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: rc_emit(ptr cx) -> void {
+    $if (thread_limit_on(cx)) { die("error[unsupported_target]: --thread-stack-limit is not built for the reduced AVR core"); }
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { rc_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    $if (rc_needs(cx, false)) { rc_multiply_routine(cx); }
+    $if (rc_needs(cx, true)) { rc_divide_routine(cx); }
+    rc_runtime(cx);
+    out_data(cx, ".short");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",%progbits");
+}

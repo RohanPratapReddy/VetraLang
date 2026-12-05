@@ -5,9 +5,21 @@ $lang: 6;
 # the data memory at the same number, which is something else, and a write to it writes there: mvc refuses such an access where it sees
 # that the address comes from the variable (progmem_access) and warns where it can no longer follow the address. The script of a chip keeps
 # the section within the first 64 KiB, which a 16 bit address reaches. LPM into r0 and two MOV are used, which the original instruction
-# set has too.
+# set has too. The reduced core has no LPM: its program memory is read in the data space, from 0x4000 on (the device files of ATtiny4 to
+# ATtiny104 place it there).
 
-@cfg(target_arch = "avr") $fn: mvc_flash_u8(ptr address) -> uint8 {
+@cfg(all(target_arch = "avr", target_feature = "avr-reduced")) $fn: mvc_flash_u8(ptr address) -> uint8 {
+    $var: uint8 value <- 0;
+    $unsafe { $asm: ($target <- "avr", $in <- (address), $out <- value) {
+        mov r30, r18
+        mov r31, r19
+        subi r31, 0xc0
+        ld r24, Z
+        ldi r25, 0
+    } }
+    $ret value;
+}
+@cfg(all(target_arch = "avr", not(target_feature = "avr-reduced"))) $fn: mvc_flash_u8(ptr address) -> uint8 {
     $var: uint8 value <- 0;
     $unsafe { $asm: ($target <- "avr", $in <- (address), $out <- value) {
         mov r30, r18

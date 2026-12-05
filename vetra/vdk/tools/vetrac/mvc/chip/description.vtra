@@ -243,7 +243,7 @@ $fn: chip_riscv(ptr cx) -> void {
     wr(cx, X_RV_FEATURES, lacks);
     wrp(cx, X_ASSEMBLER_CPU, join_text(cx, "-march=", join_text(cx, isa, "_zicsr_zifencei")));
 }
-# avr.core: enhanced (MOVW, the usual), original, or xmega (enhanced, with the registers that extend addresses); avr.sp: the bits of the stack pointer, 16 (the usual) or 8. With 8 the register of the
+# avr.core: enhanced (MOVW, the usual), original, xmega (enhanced, with the registers that extend addresses) or reduced (AVRrc); avr.sp: the bits of the stack pointer, 16 (the usual) or 8. With 8 the register of the
 # high byte is not on the chip and the data memory must end below 256. A program memory above 128 KiB has functions that a call through
 # an address (a word address of 16 bits) cannot reach: those whose address mvc sees taken are placed first
 $fn: chip_avr_core(ptr cx) -> void {
@@ -251,8 +251,15 @@ $fn: chip_avr_core(ptr cx) -> void {
     $if (chip_setting(cx, "avr.core") as int64 != 0) {
         $if (chip_is(cx, "avr.core", "original")) { lacks <- AVR_NO_MOVW; }
         $else $if (chip_is(cx, "avr.core", "xmega")) { lacks <- AVR_EXTENDED; }
-        $else $if (!chip_is(cx, "avr.core", "enhanced")) { chip_bad_value(cx, "avr.core", "enhanced, original or xmega"); }
+        $else $if (chip_is(cx, "avr.core", "reduced")) {
+            lacks <- AVR_REDUCED | AVR_NO_MOVW;
+            $if (rd(cx, X_AVR_SHORT) == 0) { chip_bad_value(cx, "avr.calls", "short for the reduced core, which has neither CALL nor JMP"); }
+            $if (!chip_is(cx, "rodata", "mapped")) { chip_bad_value(cx, "rodata", "mapped for the reduced core, which reads constants through the data space"); }
+            $if (chip_setting(cx, "avr.sp") as int64 != 0 && chip_number(cx, "avr.sp") != 16) { chip_bad_value(cx, "avr.sp", "16 for the reduced core"); }
+        }
+        $else $if (!chip_is(cx, "avr.core", "enhanced")) { chip_bad_value(cx, "avr.core", "enhanced, original, xmega or reduced"); }
     }
+    $if (avr_lacks(cx, AVR_REDUCED) && (lacks & AVR_REDUCED) == 0) { chip_refuse(cx, "chip_conflict", "--target=avrrc names the reduced core, which the chip ", rdp(cx, X_CHIP_NAME), " does not have"); }
     $if (chip_setting(cx, "avr.sp") as int64 != 0) {
         $if (chip_number(cx, "avr.sp") == 8) {
             lacks <- lacks | AVR_SHORT_STACK;

@@ -17,7 +17,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M), armv7a, armv7r (Cortex-A and R,\n");
     put_str(fd, "                          Thumb code), wasm32 (WebAssembly objects),\n");
     put_str(fd, "                          xtensa (objects, windowed registers), avr (objects, 16 bit addresses), avr2 (the original\n");
-    put_str(fd, "                          AVR instruction set; --rv32-float=single|double goes with riscv32), i386 or x86\n");
+    put_str(fd, "                          AVR instruction set), avrrc (the reduced AVR core; --rv32-float=single|double goes with\n");
+    put_str(fd, "                          riscv32), i386 or x86\n");
     put_str(fd, "                          (32 bit x86, 80486 and later), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm (ARM\n");
     put_str(fd, "                          instruction set code), msp430 (16 bit addresses), mipsel (MIPS32 release 2, little\n");
     put_str(fd, "                          endian: PIC32), loongarch64 (LA64, integer code), hexagon (scalar integer code), powerpc\n");
@@ -150,13 +151,11 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=avr1")) {
             die("error[unsupported_target]: avr1 is refused: those devices have no data memory for a stack, so compiled code cannot run on them. --target=avr2 builds for the original instruction set on devices with data memory");
         }
-        $else $if (str_eq(w, "--target=avrrc")) {
-            die("error[unsupported_target]: the reduced AVR core (AVRrc) is not built: it has 16 registers, no displacement addressing and another calling convention. --target=avr builds for AVRe, AVRe+, AVRxm and AVRxt devices with CALL and JMP, --target=avr2 for the original instruction set");
-        }
+        $else $if (str_eq(w, "--target=avrrc")) { wr(cx, X_TARGET, TARGET_AVR); wr(cx, X_AVR_CORE, AVR_REDUCED | AVR_NO_MOVW); wr(cx, X_AVR_SHORT, 1); }
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);
             put_str(2, "\n");
-            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, i386 (x86), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm, msp430, mipsel, loongarch64, hexagon, powerpc, sparc. Every other target is not built");
+            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, avr2, avrrc, i386 (x86), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm, msp430, mipsel, loongarch64, hexagon, powerpc, sparc. Every other target is not built");
         }
         $else $if (value_of(w, "--os=") as int64 != 0) {
             $var: int64 system <- system_named(value_of(w, "--os="));

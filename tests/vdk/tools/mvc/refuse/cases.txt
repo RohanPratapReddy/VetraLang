@@ -2539,8 +2539,26 @@ $var: Arr[uint8:40000] room;
 $fn: go() -> void { }
 === msp430_position_independent | unsupported_target | --profile=firmware --target=msp430 --pic
 $fn: go() -> void { }
-=== avr_reduced_core | unsupported_target | --profile=firmware --target=avrrc
+=== avrrc_wide_variable | unsupported_target | --profile=firmware --target=avrrc
+$var: uint64 total;
+$fn: go() -> void { total <- 1; }
+=== avrrc_wide_parameter | unsupported_target | --profile=firmware --target=avrrc
+$fn: go(uint64 a) -> void { }
+=== avrrc_too_many_arguments | unsupported_target | --profile=firmware --target=avrrc
+$fn: go(uint32 a, uint32 b) -> void { }
+=== avrrc_frame_too_large | unsupported_target | --profile=firmware --target=avrrc
+$fn: go() -> uint8 { $var: Arr[uint8:300] room <- [0; 300]; $ret room[1]; }
+=== avrrc_clobber | bad_assembly | --profile=firmware --target=avrrc
+$fn: go() -> void { $unsafe { $asm: ($target <- "avr", $clobber <- ("r17")) { nop } } }
+=== avrrc_flash_address | unsupported_target | --profile=firmware --target=avrrc
+@section(".progmem.far.data") $const: Arr[uint8:2] table <- [1, 2];
+$fn: go() -> uint32 { $ret mvc_flash_address(table); }
+=== avrrc_report_form | unsupported_target | --profile=firmware --target=avrrc
+$fn: mvc_trap_report(uint8 kind, *char8 file) -> void { }
+=== avrrc_thread_stack_limit | unsupported_target | --profile=firmware --target=avrrc --thread-stack-limit
 $fn: go() -> void { }
+=== avrrc_chip_of_another_core | chip_conflict | --target=avrrc --chip=attiny85
+$fn: main() -> void { }
 === avr_no_data_memory_core | unsupported_target | --profile=firmware --target=avr1
 $fn: go() -> void { }
 === avr_far_plain_address | progmem_far | --profile=firmware --target=avr

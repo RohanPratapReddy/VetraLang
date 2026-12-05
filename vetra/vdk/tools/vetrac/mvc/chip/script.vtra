@@ -75,8 +75,16 @@ $fn: chip_script_avr(ptr cx, ptr b) -> void {
     # data left in the program memory that is read by an address of 24 bits (library/core/flashfar), behind everything else in that memory
     $if (mapped) { chip_line(cx, b, "  .progmem_far LOADADDR(.rodata) + SIZEOF(.rodata) : { *(.progmem.far .progmem.far.*) . = ALIGN(2); } > code"); }
     $else { chip_line(cx, b, "  .progmem_far : { *(.progmem.far .progmem.far.*) . = ALIGN(2); } > code"); }
-    chip_bss(cx, b);
-    chip_stack_symbols(cx, b, "(__mvc_bss_end & 0xffff)", origin + size);
+    $if (avr_lacks(cx, AVR_REDUCED)) {
+        # 32 to 256 bytes of data memory: nothing is rounded up
+        chip_line(cx, b, "  .bss (NOLOAD) : { __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) __mvc_bss_end = .; } > data");
+        chip_with(cx, b, "  __mvc_stack_limit = (__mvc_bss_end & 0xffff) + ", chip_number(cx, "stack.margin"), ";");
+        chip_with(cx, b, "  __mvc_stack_top = ", origin + size, ";");
+        chip_with(cx, b, "  ASSERT(__mvc_stack_limit + ", chip_number(cx, "stack.least"), " <= __mvc_stack_top, \"mvc: less room is left for the stack than the chip description asks for (stack.least)\")");
+    } $else {
+        chip_bss(cx, b);
+        chip_stack_symbols(cx, b, "(__mvc_bss_end & 0xffff)", origin + size);
+    }
     chip_line(cx, b, "}");
 }
 # the 32 bit chips. Order in the code memory: boot block of the chip (rp2040), vector table, boot block (rp2350), start up code, code.

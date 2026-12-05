@@ -1,0 +1,88 @@
+# [$sync]: [$all]
+$lang: 6;
+# built by run/avrrc_target for the reduced AVR core and only assembled: arithmetic of 8, 16 and 32 bits with and without checks, products,
+# quotients, shifts, comparisons, loops, a structure, an array, a slice, calls, a call through an address in static data, atomics of one
+# and two bytes and an assembly block
+$struct: Pair { uint16 low; uint32 wide; ptr next; }
+$var: Arr[uint8:16] room;
+$var: Pair pair;
+$var: ptr kept <- &room;
+$var: uint8 flag;
+$var: uint16 counter;
+$const: Arr[uint8:4] table <- [1, 2, 3, 4];
+$fn: add(uint16 a, uint16 b) -> uint16 { $ret a +% b; }
+$var: $fn(uint16, uint16) -> uint16 chosen <- add;
+
+$fn: report(uint8 kind) -> void { flag <- kind; }
+$fn: mvc_trap_report(uint8 kind, *char8 file, uint16 line) -> void { flag <- kind; }
+
+$fn: small(int8 a, uint8 b, int16 c) -> int16 {
+    $var: uint16 d <- 100;
+    $var: int8 e <- a + 1;
+    $var: uint8 f <- b - 1;
+    $var: int16 g <- c * 3;
+    $var: uint16 h <- d // 3;
+    $var: int8 i <- -e;
+    $var: int8 m <- a // 5 + a % 5;
+    $ret e as int16 + f as int16 + g + h as int16 + i as int16 + m as int16 + div_trunc(a, e) as int16 + rem_trunc(c, g) as int16;
+}
+$fn: middle(int32 a, int16 narrow) -> int32 {
+    $var: int32 b <- narrow;
+    $var: int32 s <- a + b - 7;
+    s <- s + a * b;
+    s <- s + a // b + a % b;
+    s <- s + div_trunc(a, b) + rem_trunc(a, b) - (-a);
+    $ret s;
+}
+$fn: unsigned_middle(uint32 c) -> uint32 {
+    $var: uint32 u <- c * c;
+    u <- u + c // 7 + c % 9 - 1;
+    u <- u + (c *% 100000) + (c +% 1) + (c -% 1);
+    $ret u;
+}
+$fn: shifts(int32 a, uint8 count) -> int32 {
+    $var: int32 k <- (a <&s count) + (a >&s count);
+    $if (a < 0 || count >= 3 && a != 5) { $ret k; }
+    $ret ~k ^ (k & 255) | 1;
+}
+$fn: walk(bytes: &[uint8]) -> uint16 {
+    $var: uint16 total <- 0;
+    $var: usize k <- 0;
+    $while (k < bytes.len() as usize) {
+        $if (bytes[k] == 0) { $break; }
+        total <- total + bytes[k] as uint16;
+        k <- k + 1;
+    }
+    $ret total;
+}
+$fn: pick(uint8 i) -> uint8 { $ret table[i] + room[i]; }
+$fn: signed_pick(int8 i) -> uint8 { $ret room[i]; }
+$fn: through() -> uint16 { $ret chosen(1, 2) + add(3, 4); }
+$fn: atomics() -> uint16 {
+    $var: uint8 one <- atomic_fetch_add(&flag, 1, MemoryOrder::SeqCst);
+    atomic_store(&counter, 7, MemoryOrder::Release);
+    $var: uint16 old <- atomic_fetch_add(&counter, 2, MemoryOrder::SeqCst);
+    atomic_compare_exchange(&counter, 9, 1, MemoryOrder::SeqCst);
+    atomic_compare_exchange(&flag, 0, 1, MemoryOrder::SeqCst);
+    $ret old + one as uint16 + atomic_load(&counter, MemoryOrder::Acquire);
+}
+$fn: block(ptr at) -> uint8 {
+    $var: uint8 v <- 0;
+    $unsafe { $asm: ($target <- "avr", $in <- (at), $out <- v) {
+        mov r30, r18
+        mov r31, r19
+        ld r24, Z
+        ldi r25, 0
+    } }
+    $ret v;
+}
+$fn: main() -> void {
+    pair.low <- 3;
+    pair.wide <- 70000;
+    $var: uint16 low <- pair.low;
+    room[0] <- pick(1) + block(&room);
+    $var: Arr[uint8:3] few <- [1, 2, 0];
+    $var: uint16 w <- walk(&few) + through() + atomics() + low;
+    counter <- w + small(1, 2, 3) as uint16 + middle(100, 7) as uint16 + unsigned_middle(5) as uint16 + shifts(3, 2) as uint16;
+    $while (true) { }
+}
