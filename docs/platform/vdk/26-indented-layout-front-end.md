@@ -156,6 +156,11 @@ diagnostic names the line and column the user wrote. Only the forms of step L1 a
 | `class C:`, `class C(P):`, fields `x: T = v`, `self`, `__init__`, `__del__`, `@staticmethod`, `super().m()` | fields assigned in `__init__` from a parameter or a literal need no declaration |
 | `@dataclass` before a class | a `$struct` |
 | other `@name` lines | decorators (`$@ name`); `@repr`, `@align`, `@inline`, `@cold`, `@namespace` and `@word:` lines are core lines |
+| `a < b < c` | the middle operand is a name or a number |
+| `while` / `for` with `else` | a flag around the loop |
+| `with value as name:` | the value lives to the end of the block, where it is released; there is no `__exit__` |
+| `try`, `except Kind:`, `except Exception:`, `except:`, `raise Kind("text")`, bare `raise` | the built in kinds of Section 10; the message is written text; `except .. as e` and `finally` are not yet translated |
+| `y: list[T] = [e for x in v if c]` | a comprehension with one loop, as the value of a new annotated list |
 | `and`, `or`, `not`, `True`, `False`, `==`, `!=` (exact), `<<`, `>>`, `//`, `%`, `a, b` as a result | `not` takes the following comparisons, as in Python |
 | `list[T]`, `dict[K, V]`, `set[T]`, `tuple[A, B]`, `Optional[T]`, `T \| None`, `int`, `float`, `&T`, `&mut T` | |
 | `assert c, "m"`, lines joined by brackets or `\`, `;` between simple statements, `#` and `/? ?/` comments | |
@@ -163,9 +168,9 @@ diagnostic names the line and column the user wrote. Only the forms of step L1 a
 
 Method names of lists, dictionaries and texts are those of the core (`push`, not `append`), and values are turned into text the core way.
 
-Refused by name, because the core would read them otherwise or they are not translated yet: chains of comparisons, a bit operation next to a
-comparison without parentheses, `-a ** b`, comprehensions, `None` as a value, `lambda x:`, `with`, `try`, `raise`, `del`, `nonlocal`,
-`import` in Python spelling, `else` after a loop, slices with a step, a precision without a type letter in a format, strings inside the braces
+Refused by name, because the core would read them otherwise or they are not translated yet: a bit operation next to a comparison without
+parentheses, `-a ** b`, other comprehensions and generator expressions, `None` as a value, `lambda x:`, `finally`, `del`, `nonlocal`,
+`import` in Python spelling, slices with a step, a precision without a type letter in a format, strings inside the braces
 of a formatted string, a block body on the line of its header, tabs in indentation, and the mark in a kernel or with `dynamic`.
 
 ## 7a. Structs, functions and classes
