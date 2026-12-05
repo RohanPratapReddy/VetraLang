@@ -513,6 +513,7 @@ $fn: check_exercised(ptr cx) -> void {
     $if (rd(cx, X_PROFILE) != PROFILE_USER) { check_hooked(cx); $ret; }
     $if (rd(cx, X_EXERCISED) != 0 &&(rd(cx, X_RUNTIME) == 0 || system_by_library(cx))) { die("error[no_record]: --exercised needs a development program with main and without _start whose entry mvc writes (Linux, FreeBSD, NetBSD on x86_64)"); }
     $if ((rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0 || rd(cx, X_BUDGET_MEMORY) != 0) && other_system(cx)) { die("error[no_budget]: budgets are not carried by programs of this system"); }
+    $if (rd(cx, X_BUDGET_MEMORY) != 0 && rd(cx, X_TARGET) != TARGET_X86_64) { die("error[no_budget]: --budget-memory of a user program holds the allocator of the user library, which is built for x86_64 only"); }
     $if ((rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0) && rd(cx, X_RUNTIME) == 0) { die("error[no_budget]: --budget-stack and --budget-seconds need a development program for Linux with main and without _start"); }
     $if (rd(cx, X_BUDGET_MEMORY) != 0 && rd(cx, X_RUNTIME) == 0) { die("error[no_budget]: --budget-memory needs a development program for Linux with main and without _start, which uses the user library allocator"); }
 }

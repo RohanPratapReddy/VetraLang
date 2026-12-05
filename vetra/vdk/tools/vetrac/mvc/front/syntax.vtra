@@ -1268,6 +1268,7 @@ $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
                     $if (tok_kind(ps) != T_STR) { fail(cx, tok(ps), "bad_assembly", "$clobber takes register names as texts"); }
                     # the names of another target's block say nothing about the registers of some targets
                     $if (here != 0 || !own_clobber_names(cx)) { saved <- saved | saved_register_bit(cx, tok(ps), tok_val(ps) as ptr); }
+                    $if (here != 0) { saved <- saved | other_spelling_bit(cx, tok(ps), tok_val(ps) as ptr); }
                     advance(ps);
                     $if (!paren || !accept(ps, 44)) { $break; }
                 }
@@ -1311,6 +1312,40 @@ $fn: sparc_kept_register(ptr r) -> bool {
     $if (letter == 111) { $ret n == 6; }
     $if (letter == 105) { $ret n <= 7; }
     $ret letter == 114 && ((n >= 2 && n <= 7) || n == 14 || (n >= 24 && n <= 31));
+}
+# whether the name is one of the texts of a list separated and ended by single spaces
+$fn: listed_name(ptr list, ptr r) -> bool {
+    $var: int64 i <- 0;
+    $while (byte_at(list, i) != 0) {
+        $var: int64 k <- 0;
+        $while (byte_at(r, k) != 0 && byte_at(list, i + k) == byte_at(r, k)) { k <- k + 1; }
+        $if (byte_at(r, k) == 0 && k > 0 && byte_at(list, i + k) == 32) { $ret true; }
+        $while (byte_at(list, i) != 32) { i <- i + 1; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# further names of preserved registers, read in the blocks of the build target only (a block of another target may use one of them for a
+# register nobody keeps): the narrow forms of the saved x86_64 registers, and names of ARM64 and RISC-V that saved_register_bit does not see
+$fn: other_spelling_bit(ptr cx, ptr at, ptr r) -> int64 {
+    $var: int64 t <- rd(cx, X_TARGET);
+    $if (t == TARGET_X86_64) {
+        $if (byte_at(r, 0) == 37) { r <- r + 1; }
+        $if (listed_name("rbx ebx bx bl bh ", r)) { $ret 1; }
+        $if (listed_name("r12 r12d r12w r12b ", r)) { $ret 2; }
+        $if (listed_name("r13 r13d r13w r13b ", r)) { $ret 4; }
+        $if (listed_name("r14 r14d r14w r14b ", r)) { $ret 8; }
+        $if (listed_name("r15 r15d r15w r15b ", r)) { $ret 16; }
+        $if (listed_name("rsp esp sp spl rbp ebp bp bpl ", r)) { fail(cx, at, "bad_assembly", "the stack and frame pointers cannot be clobbered"); }
+        $ret 0;
+    }
+    $if (t == TARGET_ARM64 && listed_name("fp wsp w19 w20 w21 w22 w23 w24 w25 w26 w27 w28 w29 d8 d9 d10 d11 d12 d13 d14 d15 v8 v9 v10 v11 v12 v13 v14 v15 q8 q9 q10 q11 q12 q13 q14 q15 ", r)) {
+        fail(cx, at, "bad_assembly", "clobbering preserved registers is supported on x86_64 only: a block that uses one saves it itself");
+    }
+    $if ((t == TARGET_RISCV64 || t == TARGET_RISCV32) && listed_name("x3 x4 x8 x9 x18 gp tp fp f8 f9 f18 f19 f20 f21 f22 f23 f24 f25 f26 f27 fs0 fs1 fs2 fs3 fs4 fs5 fs6 fs7 fs8 fs9 fs10 fs11 ", r)) {
+        fail(cx, at, "bad_assembly", "clobbering preserved registers is supported on x86_64 only: a block that uses one saves it itself (x3 and x4 are the global and thread pointers)");
+    }
+    $ret 0;
 }
 # the registers a called function must preserve: a clobber list that names one makes the block save and restore it. Other names need
 # nothing, because mvc keeps no value in a register across statements.
