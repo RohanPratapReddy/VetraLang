@@ -3727,6 +3727,52 @@ $const: int64 C_PACKPEND <- 4040;
 $const: int64 C_PACKTY <- 4048;
 # the address register of the last such field, plus one
 $const: int64 C_MISADDR <- 4056;
+# "@align(n)" and "@repr(align(n))" on a struct (2.4): n is a power of two. Frames and the blocks of the allocator give 16 bytes, so larger
+# values are refused: the address would not have the alignment asked for
+$const: int64 C_ALIGNPEND <- 4184;
+$const: int64 C_ALIGNTY <- 4192;
+$const: int64 ALIGN_MOST <- 16;
+$fn: type_set_align(ptr cx, int64 t, int64 n) -> void {
+    $if (rd(cx, C_ALIGNTY) == 0) { wr(cx, C_ALIGNTY, perm_alloc(cx, MAX_TYPES) as int64); }
+    store_u8(rd(cx, C_ALIGNTY) as ptr + t, n as uint8);
+}
+$fn: type_align_asked(ptr cx, int64 t) -> int64 { $if (rd(cx, C_ALIGNTY) == 0) { $ret 0; } $ret load_u8(rd(cx, C_ALIGNTY) as ptr + t) as int64; }
+# the value n of "@align(n)" or "@repr(align(n))" at the current token: 0 for any other token, -1 when n is not a written power of two
+$fn: align_here(ptr cx) -> int64 {
+    $var: bool plain <- at_attr(cx, "@align");
+    $if (!plain && !at_attr(cx, "@repr")) { $ret 0; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: int64 n <- 0;
+    $var: bool asked <- plain;
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $if (!plain) {
+            $var: int64 d <- 1;
+            $while (d > 0 && !asked && rd(cx, L_KIND) != K_EOF) {
+                $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
+                $if (tok_is_op(cx, op1(41))) { d <- d - 1; }
+                $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "align")) { asked <- true; lex_next(cx); accept_op(cx, op1(40)); }
+                $else { lex_next(cx); }
+            }
+        }
+        $if (asked && rd(cx, L_KIND) == K_INT) {
+            n <- rd(cx, L_VAL);
+            lex_next(cx);
+            $if (!tok_is_op(cx, op1(41)) || n < 1 || (n & (n - 1)) != 0) { n <- 0; }
+        }
+    }
+    lex_restore(cx, sv);
+    $if (!asked) { $ret 0; }
+    $if (n == 0) { $ret 0 - 1; }
+    $ret n;
+}
+$fn: align_check(ptr cx, int64 n, int64 at) -> void {
+    $if (n < 0) { diag_emit(cx, E_UNSUPPORTED, at, "an alignment that is not written as a power of two number"); }
+    $else $if (n > ALIGN_MOST) { diag_emit(cx, E_UNSUPPORTED, at, "an alignment above 16 bytes: frames and allocated blocks give 16"); }
+    $else $if (!attrs_before_struct(cx)) { diag_emit(cx, E_UNSUPPORTED, at, "an alignment that does not stand before a struct declaration"); }
+}
 $fn: repr_packed_here(ptr cx) -> bool {
     $if (!at_attr(cx, "@repr")) { $ret false; }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
@@ -3795,13 +3841,19 @@ $fn: attr_check(ptr cx) -> void {
     $var: ptr p <- tok_ptr(cx);
     $var: int64 n <- tok_len(cx);
     $if (name_is(p, n, "@namespace")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "namespaces (\"@namespace\"): every name belongs to its module"); $ret; }
-    $if (name_is(p, n, "@align") ||name_is(p, n, "@naked") || name_is(p, n, "@interrupt") || name_is(p, n, "@section") || name_is(p, n, "@used") || name_is(p, n, "@weak")) {
-        diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "the attributes @align, @naked, @interrupt, @section, @used and @weak (the layout or code would differ without them)");
+    $if (name_is(p, n, "@align")) { align_check(cx, align_here(cx), rd(cx, L_START)); $ret; }
+    $if (name_is(p, n, "@naked") || name_is(p, n, "@interrupt") || name_is(p, n, "@section") || name_is(p, n, "@used") || name_is(p, n, "@weak")) {
+        diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "the attributes @naked, @interrupt, @section, @used and @weak (the layout or code would differ without them)");
         $ret;
     }
     $if (!name_is(p, n, "@repr")) { attr_other(cx, p, n); $ret; }
     $var: int64 at <- rd(cx, L_START);
     $if (repr_packed_here(cx) && !attrs_before_struct(cx)) { diag_emit(cx, E_UNSUPPORTED, at, "@repr(packed) stands before a struct declaration"); }
+    $if (align_here(cx) != 0) {
+        align_check(cx, align_here(cx), at);
+        $if (repr_packed_here(cx)) { diag_emit(cx, E_UNSUPPORTED, at, "@repr(packed) together with an alignment"); }
+        $ret;
+    }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
     lex_next(cx);
@@ -3811,10 +3863,6 @@ $fn: attr_check(ptr cx) -> void {
         $while (d > 0 && rd(cx, L_KIND) != K_EOF) {
             $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
             $if (tok_is_op(cx, op1(41))) { d <- d - 1; }
-            $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "align")) {
-                diag_emit(cx, E_UNSUPPORTED, at, "@repr(align(n)) (a struct has the alignment of its fields here)");
-                $break;
-            }
             $if (rd(cx, L_KIND) == K_IDENT && !name_is(tok_ptr(cx), tok_len(cx), "packed")) {
                 # "C": fields are laid out in the order written, as C does. On an enum it would ask for another size
                 $if (!name_is(tok_ptr(cx), tok_len(cx), "C")) { diag_emit(cx, E_UNSUPPORTED, at, "this @repr (\"C\" and \"packed\" on a struct are accepted)"); $break; }
@@ -4294,6 +4342,8 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         n <- rd(laid, 0); off <- rd(laid, 8); al <- rd(laid, 16); has_def <- rd(laid, 24);
     }
     wr(rec, 40, fields as int64); wr(rec, 48, n); wr(rec, 160, has_def);
+    # "@align(n)" raises the alignment, and with it the size
+    $if (type_align_asked(cx, t) > al) { al <- type_align_asked(cx, t); }
     wr(rec, 16, al); wr(rec, 8, align_up(off, al));
 }
 # "if $pcls { .. }" (what children inherit) and "if $chcls { .. }" (what this child inherits) inside a class body
@@ -4694,6 +4744,7 @@ $fn: declare_type(ptr cx, int64 kind) -> void {
     wr(ty_rec(cx, id), 64, rd(cx, L_START));
     wr(ty_rec(cx, id), 72, 0);
     $if (rd(cx, C_PACKPEND) != 0) { wr(cx, C_PACKPEND, 0); $if (kind == TK_STRUCT) { type_set_packed(cx, id); } }
+    $if (rd(cx, C_ALIGNPEND) != 0) { $if (kind == TK_STRUCT) { type_set_align(cx, id, rd(cx, C_ALIGNPEND)); } wr(cx, C_ALIGNPEND, 0); }
     $if (skip_lifetime_group(cx)) { wr(ty_rec(cx, id), 64, rd(cx, L_START)); }
     $if (tok_is_op(cx, op1(91))) {
         # a generic template: the parameters now, the body when instantiated
@@ -14227,11 +14278,13 @@ $fn: prescan_types(ptr cx) -> void {
     wr(cx, C_QUIET, 1);
     wr(cx, P_IMPL, 0 - 1);
     wr(cx, C_PACKPEND, 0);
+    wr(cx, C_ALIGNPEND, 0);
     lex_init(cx); lex_next(cx);
     $var: int64 depth <- 0;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
         $if (depth == 0 && repr_packed_here(cx) && attrs_before_struct(cx)) { wr(cx, C_PACKPEND, 1); }
+        $if (depth == 0 && align_here(cx) > 0 && align_here(cx) <= ALIGN_MOST && attrs_before_struct(cx)) { wr(cx, C_ALIGNPEND, align_here(cx)); }
         $if (depth == 0 && at_word(cx, "$privilege")) {
             lex_next(cx); accept_op(cx, op1(58));
             $if (rd(cx, L_KIND) == K_IDENT) {
@@ -14517,6 +14570,7 @@ $fn: top_type_decl(ptr cx) -> void {
         # a generic template: its body is read when it is instantiated
         $var: int64 gat <- rd(cx, L_START);
         $if (type_packed(cx, tid)) { diag_emit(cx, E_UNSUPPORTED, gat, "@repr(packed) on a generic struct"); }
+        $if (type_align_asked(cx, tid) != 0) { diag_emit(cx, E_UNSUPPORTED, gat, "an alignment on a generic struct"); }
         $var: bool sized <- false;
         lex_next(cx);
         $loop {
