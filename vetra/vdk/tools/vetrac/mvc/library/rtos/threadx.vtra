@@ -99,13 +99,13 @@ $async $fn: mvc_threadx_events(ptr group, uint32 flags, uint32 get_option, *uint
 # a thread drives one asynchronous task, sleeping one tick each time it suspends, and ends by returning. The entry of a thread takes one
 # word of 32 bits, so the adapter exists for targets with 32 bit pointers only. The task variable must stay until the thread has ended.
 # Tracked locks and channels of mvc are not safe between threads of the kernel
-@cfg(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa", target_arch = "x86", target_arch = "mips", target_arch = "powerpc", target_arch = "sparc", target_arch = "hexagon"))
+@cfg(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa", target_arch = "x86", target_arch = "mips", target_arch = "powerpc", target_arch = "sparc", target_arch = "hexagon", target_arch = "m68k"))
 $extern: "C" $fn: mvc_threadx_thread_entry(uint32 input) -> void {
     $var: ptr task <- (input as usize) as ptr;
     $while (!mvc_task_poll(task)) { $unsafe { _tx_thread_sleep(1); } }
 }
 # stack and control block are the program's. Priority and preemption threshold are equal (no threshold)
-@cfg(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa", target_arch = "x86", target_arch = "mips", target_arch = "powerpc", target_arch = "sparc", target_arch = "hexagon"))
+@cfg(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa", target_arch = "x86", target_arch = "mips", target_arch = "powerpc", target_arch = "sparc", target_arch = "hexagon", target_arch = "m68k"))
 $fn: mvc_threadx_task_start(ptr task, ptr name, uint32 priority, ptr stack, uint32 stack_bytes, ptr control, uint32 control_bytes) -> bool {
     $var: uint32 input <- (task as usize) as uint32;
     $var: uint32 got <- 0;

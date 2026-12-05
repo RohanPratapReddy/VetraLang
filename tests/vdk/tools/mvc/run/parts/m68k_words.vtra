@@ -1,0 +1,97 @@
+# [$sync]: [$all]
+$lang: 6;
+# source of the test run/m68k_target: every form the m68k back end writes at least once. Compiled and assembled only; nothing runs here.
+$struct: Pair { uint32 a; uint32 b; }
+@repr(packed) $struct: Odd { uint8 tag; uint32 word; uint64 wide; uint16 half; }
+$var: Odd odd;
+$var: uint32 ticks;
+$var: uint32 port;
+$var: Arr[uint32:16] table;
+$extern: "C" {
+    $fn: outside(uint8 c, int16 s, uint32 w, uint64 q, ptr p) -> uint64;
+    $fn: outside_pointer() -> ptr;
+}
+$fn: sums(int32 a, int32 b, uint32 c, uint32 d) -> uint32 {
+    $var: int32 x <- a + b - 3;
+    x <- x * b;
+    x <- x // 7;
+    x <- x % 5;
+    x <- -x;
+    $var: uint32 y <- c * d;
+    y <- y + c // d;
+    y <- y - c % 3;
+    y <- y <&s 3;
+    y <- y >&s c;
+    y <- y *% d;
+    y <- ~y;
+    $ret y +% (x as uint32);
+}
+$fn: narrow(int8 a, uint8 b, int16 c, uint16 d) -> int32 {
+    $var: int8 x <- a + a;
+    $var: uint8 y <- b - b;
+    $var: int16 z <- c * c;
+    $var: uint16 w <- d * d;
+    x <- x >&s 1;
+    $ret (x as int32) + (y as int32) + (z as int32) + (w as int32);
+}
+$fn: wide(int64 a, int64 b, uint64 c, uint64 d) -> uint64 {
+    $var: int64 x <- a + b;
+    x <- x - a;
+    x <- x * b;
+    x <- x // b;
+    x <- x % 9;
+    x <- x <&s 40;
+    x <- x >&s b;
+    x <- -x;
+    $var: uint64 y <- c + d;
+    y <- y - d;
+    y <- y // d;
+    y <- y >&s c;
+    y <- (y & c) | (y ^ d);
+    $if (x < a || x >= b || y < c || y > d || x == b || y != c) { y <- ~y; }
+    $ret y +% (x as uint64);
+}
+$fn: memory(uint32 i) -> uint32 {
+    odd.word <- i;
+    odd.wide <- i as uint64;
+    odd.half <- 7;
+    table[i] <- odd.word;
+    write_volatile(&port, table[i]);
+    $var: Arr[uint32:64] copy;
+    copy[i] <- read_volatile(&port);
+    $ret copy[i] + (odd.wide as uint32) + (odd.half as uint32);
+}
+$fn: calls($fn(uint32) -> uint32 f, uint32 v) -> uint64 {
+    $var: uint64 r <- 0;
+    $unsafe { r <- outside(1, -2, v, 0x123456789, outside_pointer()); }
+    $var: ptr p <- same_pointer(0 as ptr);
+    $ret r +% (f(v) as uint64) +% (memory(3) as uint64) +% (p as usize as uint64);
+}
+$fn: same_pointer(ptr p) -> ptr { $ret p; }
+# an atomic load and store; read and write in one step is refused on this target
+$fn: order() -> uint32 {
+    $var: uint32 seen <- atomic_load(&ticks, MemoryOrder::Acquire);
+    atomic_store(&ticks, seen, MemoryOrder::Release);
+    $ret seen;
+}
+@interrupt
+$fn: tick() -> void {
+    ticks <- ticks +% 1;
+}
+@naked
+$fn: wait_here() -> void {
+    $asm: ($target <- "m68k") {
+        nop
+        rts
+    }
+}
+$fn: assembly(uint32 v) -> uint32 {
+    $var: uint32 got <- 0;
+    $unsafe {
+        $asm: ($target <- "m68k", $in <- (v), $out <- got) {
+            add.l #1, %d0
+        }
+    }
+    $ret got;
+}
+$fn: mvc_trap_report(uint32 kind, ptr file, uint32 line) -> void { port <- kind +% line +% (file as usize as uint32); }

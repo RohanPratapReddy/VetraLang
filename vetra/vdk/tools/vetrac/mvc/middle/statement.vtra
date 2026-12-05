@@ -345,7 +345,7 @@ $fn: lower_return(ptr cx, ptr n) -> void {
     $if (rd(n, N_A) == 0) { fail(cx, at, "missing_value", "this function returns a value"); }
     $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, rdp(n, N_A), t)), t);
     $if (defer_count(cx) == 0) {
-        ir_emit(cx, at, IR_RETURN, 0, load_value(cx, at, v), 0, 0, width_of(t));
+        ir_emit(cx, at, IR_RETURN, 0, load_value(cx, at, v), 0, 0, width_of(t) | result_in_address(cx, t));
         $ret;
     }
     # the value is computed before the scopes are left and kept while what they owe runs
@@ -355,7 +355,7 @@ $fn: lower_return(ptr cx, ptr n) -> void {
     defers_run(cx, at, 0);
     wr(cx, X_TEMP, 0);
     $var: ptr kept <- value(cx, V_ADDRESS, t, local_address(cx, at, held));
-    ir_emit(cx, at, IR_RETURN, 0, load_value(cx, at, kept), 0, 0, width_of(t));
+    ir_emit(cx, at, IR_RETURN, 0, load_value(cx, at, kept), 0, 0, width_of(t) | result_in_address(cx, t));
 }
 
 # ---- match ------------------------------------------------------------------------------------------------------------------------------

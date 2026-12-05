@@ -2497,7 +2497,20 @@ $fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
 $fn: go() -> void { $unsafe { $asm: ($target <- "powerpc", $clobber <- ("r14")) { nop } } }
 === powerpc_position_independent | unsupported_target | --profile=firmware --target=powerpc --pic
 $fn: go() -> void { }
-=== m68k_not_built | unsupported_target | --profile=firmware --target=m68k
+=== m68k_user_profile | unsupported_target | --target=m68k
+$fn: go() -> void { }
+=== m68k_position_independent | unsupported_target | --profile=firmware --target=coldfire --pic
+$fn: go() -> void { }
+=== m68k_fetch_add | unsupported_target | --profile=kernel --target=m68k
+$var: uint32 word;
+$fn: go() -> uint32 { $ret atomic_fetch_add(&word, 1, MemoryOrder::SeqCst); }
+=== m68k_wide_volatile | access_too_wide | --profile=firmware --target=m68k
+$fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
+=== m68k_status_register_in_assembly | bad_assembly | --profile=kernel --target=m68k
+$fn: go() -> void { $unsafe { $asm: ($target <- "m68k") { move.w %sr, %d0 } } }
+=== m68k_clobber_preserved_address | bad_assembly | --profile=kernel --target=m68k
+$fn: go() -> void { $unsafe { $asm: ($target <- "m68k", $clobber <- ("a2")) { nop } } }
+=== thread_stack_core_m68k | thread_stack_limit | --profile=kernel --target=m68k --thread-stack-limit=core
 $fn: go() -> void { }
 === sparc_user_profile | unsupported_target | --target=sparc
 $fn: go() -> void { }

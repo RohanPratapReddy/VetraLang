@@ -140,8 +140,8 @@ $fn: narrow_places(ptr cx, ptr widths, int64 registers, bool even, ptr out) -> p
                 stack <- stack + 4;
             } $else {
                 general <- registers;
-                # ilp32e aligns a 64 bit value on the stack to 4, and on SPARC it is two argument words wherever they fall
-                $if (!rv_lacks(cx, RV_EMBEDDED) && rd(cx, X_TARGET) != TARGET_SPARC) { stack <- round_up(stack, 8); }
+                # ilp32e aligns a 64 bit value on the stack to 4, and on SPARC and m68k it is two argument words wherever they fall
+                $if (!rv_lacks(cx, RV_EMBEDDED) && rd(cx, X_TARGET) != TARGET_SPARC && rd(cx, X_TARGET) != TARGET_M68K) { stack <- round_up(stack, 8); }
                 low <- LOC_STACK * LOC_UNIT + stack;
                 high <- low + 4;
                 stack <- stack + 8;
@@ -183,11 +183,14 @@ $fn: hardware_divide(ptr cx) -> bool {
     $if (rd(cx, X_TARGET) == TARGET_MSP430) { $ret false; }
     # Hexagon has no integer divide instruction
     $if (rd(cx, X_TARGET) == TARGET_HEXAGON) { $ret false; }
+    # the 68000 and ColdFire ISA_A share no 32 bit divide instruction
+    $if (rd(cx, X_TARGET) == TARGET_M68K) { $ret false; }
     # the divide instructions of the application profile of ARMv7 are optional; mvc uses them on neither it nor the real time profile
     $ret rd(cx, X_TARGET) != TARGET_THUMB || (rd(cx, X_CORE) != CORE_ARMV6M && !arm_application_or_real_time(cx));
 }
 $fn: long_multiply(ptr cx) -> bool {
-    $if (rd(cx, X_TARGET) == TARGET_XTENSA) { $ret false; }
+    # on m68k the back end composes the 32 bit product itself and a helper function computes every wider one
+    $if (rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_M68K) { $ret false; }
     $if (rd(cx, X_TARGET) != TARGET_THUMB) { $ret true; }
     $ret rd(cx, X_CORE) == CORE_ARMV7M || rd(cx, X_CORE) == CORE_ARMV7EM || rd(cx, X_CORE) == CORE_ARMV8M_MAIN || arm_application_or_real_time(cx);
 }

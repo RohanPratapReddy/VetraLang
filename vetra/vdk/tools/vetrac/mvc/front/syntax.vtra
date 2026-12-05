@@ -1242,6 +1242,7 @@ $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
                 $else $if (str_eq(t, "hexagon")) { target <- TARGET_HEXAGON; }
                 $else $if (str_eq(t, "powerpc")) { target <- TARGET_POWERPC; }
                 $else $if (str_eq(t, "sparc")) { target <- TARGET_SPARC; }
+                $else $if (str_eq(t, "m68k")) { target <- TARGET_M68K; }
                 # read so that the block can be refused by name
                 $else $if (str_eq(t, "wasm32")) { target <- TARGET_WASM32; }
                 $else $if (str_eq(t, "xtensa")) { target <- TARGET_XTENSA; }
@@ -1401,6 +1402,11 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
         $if (str_eq(r, "r16") || str_eq(r, "r17") || str_eq(r, "r18") || str_eq(r, "r19") || str_eq(r, "r20") || str_eq(r, "r21") || str_eq(r, "r22") || str_eq(r, "r23") || str_eq(r, "r24") || str_eq(r, "r25") || str_eq(r, "r26") || str_eq(r, "r27") || str_eq(r, "r29") || str_eq(r, "r30") || str_eq(r, "r31") || str_eq(r, "sp") || str_eq(r, "fp") || str_eq(r, "lr") || str_eq(r, "gp")) {
             fail(cx, at, "bad_assembly", "the preserved registers (r16 to r27), the stack and frame pointers, the link register and gp cannot be clobbered on Hexagon: a block that uses one saves it itself");
         }
+        $ret 0;
+    }
+    # every function of an m68k build saves d2 to d7; nothing saves a2 to a5, and a6 and a7 are the frame and stack pointers
+    $if (t == TARGET_M68K) {
+        $if (str_eq(r, "a2") || str_eq(r, "a3") || str_eq(r, "a4") || str_eq(r, "a5") || str_eq(r, "a6") || str_eq(r, "a7") || str_eq(r, "fp") || str_eq(r, "sp")) { fail(cx, at, "bad_assembly", "a2 to a5, the frame pointer (a6) and the stack pointer cannot be clobbered on m68k: a block that uses one saves it itself"); }
         $ret 0;
     }
     # nothing saves the registers a PowerPC function must preserve
@@ -1979,12 +1985,12 @@ $fn: layer_admitted(ptr cx, ptr at, ptr path) -> void {
     $if (profile != PROFILE_USER && starts_with(path, join_text(cx, root, "user/"))) { fail(cx, at, "profile_refused", "the user library is part of the user profile only"); }
     $if (other_system(cx) && starts_with(path, join_text(cx, root, "user/"))) { fail(cx, at, "unsupported_target", "the user library stands on the system calls of Linux; it is not built for another system"); }
     $if (lacks_word_exchange(cx) && starts_with(path, join_text(cx, root, "kernel/spinlock."))) {
-        fail(cx, at, "unsupported_target", "the spinlock of the kernel library, and so the library/kernel facade, needs fetch and add and compare and swap on words of 32 bits, which this target does not have (SPARC V8, Xtensa, ARMv4T, ARMv5TE, ARMv6-M, AVR, MSP430): import other modules one by one and mask interrupts around shared data");
+        fail(cx, at, "unsupported_target", "the spinlock of the kernel library, and so the library/kernel facade, needs fetch and add and compare and swap on words of 32 bits, which this target does not have (SPARC V8, Xtensa, ARMv4T, ARMv5TE, ARMv6-M, AVR, MSP430, m68k and ColdFire): import other modules one by one and mask interrupts around shared data");
     }
 }
 $fn: lacks_word_exchange(ptr cx) -> bool {
     $var: int64 target <- rd(cx, X_TARGET);
-    $if (target == TARGET_SPARC || target == TARGET_XTENSA || target == TARGET_AVR || target == TARGET_MSP430) { $ret true; }
+    $if (target == TARGET_SPARC || target == TARGET_XTENSA || target == TARGET_AVR || target == TARGET_MSP430 || target == TARGET_M68K) { $ret true; }
     $ret target == TARGET_THUMB && (rd(cx, X_CORE) == CORE_ARMV6M || arm_before_v6(cx));
 }
 $fn: load_module(ptr cx, ptr at, ptr path) -> void {

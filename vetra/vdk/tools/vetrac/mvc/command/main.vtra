@@ -22,7 +22,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "                          (32 bit x86, 80486 and later), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm (ARM\n");
     put_str(fd, "                          instruction set code), msp430 (16 bit addresses), mipsel (MIPS32 release 2, little\n");
     put_str(fd, "                          endian: PIC32), loongarch64 (LA64, integer code), hexagon (scalar integer code), powerpc\n");
-    put_str(fd, "                          (32 bit, big endian, integer code), sparc (SPARC Version 8, integer code)\n");
+    put_str(fd, "                          (32 bit, big endian, integer code), sparc (SPARC Version 8, integer code), m68k or\n");
+    put_str(fd, "                          coldfire (68000 family and ColdFire; calling convention of the host's clang)\n");
     put_str(fd, "  --chip=NAME|FILE        a chip described by a file (library/chips): sets the target and, for a linked image, writes the\n");
     put_str(fd, "                          start up code and the linker script; firmware profile unless --profile says kernel\n");
     put_str(fd, "  --chip-folder=DIR       a folder of your own chip descriptions, searched first\n");
@@ -146,9 +147,8 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=sparc64") || str_eq(w, "--target=sparcv9") || str_eq(w, "--target=sparcel") || str_eq(w, "--target=sparcv7")) {
             die("error[unsupported_target]: this SPARC variant is not built: Version 9, little endian data and Version 7 (without multiply and divide instructions) have no support. --target=sparc builds for 32 bit Version 8 processors");
         }
-        $else $if (str_eq(w, "--target=m68k") || str_eq(w, "--target=m68000") || str_eq(w, "--target=coldfire")) {
-            die("error[unsupported_target]: m68k and ColdFire are not built: no document of a standard owner or maker that states the whole calling convention is at hand, and mvc does not invent one");
-        }
+        # one code for both: the instructions the 68000 and ColdFire ISA_A share; the calling convention follows the clang of the build host
+        $else $if (str_eq(w, "--target=m68k") || str_eq(w, "--target=m68000") || str_eq(w, "--target=coldfire")) { wr(cx, X_TARGET, TARGET_M68K); }
         $else $if (str_eq(w, "--target=loongarch32") || str_eq(w, "--target=loongarch")) {
             die("error[unsupported_target]: 32 bit LoongArch (LA32) is not built. --target=loongarch64 builds for LA64 processors");
         }
@@ -163,7 +163,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);
             put_str(2, "\n");
-            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, avr2, avrrc, i386 (x86), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm, msp430, mipsel, loongarch64, hexagon, powerpc, sparc. Every other target is not built");
+            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, avr2, avrrc, i386 (x86), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm, msp430, mipsel, loongarch64, hexagon, powerpc, sparc, m68k (coldfire). Every other target is not built");
         }
         $else $if (value_of(w, "--os=") as int64 != 0) {
             $var: int64 system <- system_named(value_of(w, "--os="));
@@ -252,6 +252,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (rd(cx, X_TARGET) == TARGET_HEXAGON && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Hexagon code of mvc holds absolute addresses"); }
     $if (rd(cx, X_TARGET) == TARGET_POWERPC && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PowerPC code of mvc holds absolute addresses"); }
     $if (rd(cx, X_TARGET) == TARGET_SPARC && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: SPARC code of mvc holds absolute addresses"); }
+    $if (rd(cx, X_TARGET) == TARGET_M68K && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: m68k code of mvc holds absolute addresses"); }
     # with a chip, mvc has a script and a start for these processors and hands the link to the linker named with --ld
     $if ((wasm_objects(cx) || ((rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_AVR) && !chip_given(cx))) &&(kind == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0)) {
         die("error[no_linker]: mvc links nothing for this target: build an object (-c) or assembly (-S) and link it with the tools of the processor");

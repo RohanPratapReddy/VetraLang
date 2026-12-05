@@ -48,6 +48,7 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_HEXAGON) { hx_emit(cx); }
     $else $if (target == TARGET_POWERPC) { ppc_emit(cx); }
     $else $if (target == TARGET_SPARC) { sp_emit(cx); }
+    $else $if (target == TARGET_M68K) { m68_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
     thread_limit_word(cx);
     debug_finish(cx);
@@ -161,6 +162,11 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, "--target=powerpc-unknown-eabi");
         add_word(cx, l, "-mcpu=ppc");
         add_word(cx, l, "-msoft-float");
+    }
+    $else $if (target == TARGET_M68K) {
+        # the instructions of the 68000 alone, which the ColdFire builds share
+        add_word(cx, l, "--target=m68k-unknown-elf");
+        add_word(cx, l, "-mcpu=M68000");
     }
     $else $if (target == TARGET_SPARC) {
         add_word(cx, l, "--target=sparc-unknown-elf");

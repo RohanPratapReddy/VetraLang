@@ -262,7 +262,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | Hexagon cores | no document of a system start, event vectors or memory map was found on the maker's open site; the owner provides the system level specification and the part's memory map |
 | other PowerPC (32 bit) parts (e200 automotive, e300, e500) | their reference manuals were not retrievable at the addresses tried (MPC5554 and others answered 404); Book E parts need their own exception registers and often VLE code, which is not built |
 | other SPARC V8 parts (GR740, UT699, AT697) | a description each; their memory maps were not read |
-| m68k and ColdFire | a calling convention document (Section 12), then a back end |
+| m68k and ColdFire chips | the back end is written (Section 15); chip descriptions, start up code and a linker are not |
 | RX, SuperH, TriCore, ARC, C2000 | back ends |
 | other chips of a built family | a description file; for a new vector or boot scheme, start up code |
 
@@ -398,7 +398,7 @@ wrote this list retrieved no documents for these families, so nothing is said ab
 | Hexagon | `clang` | no: scalar back end written 2026-12-05 | a linker; the parts and systems that matter |
 | PowerPC, 32 bit | `clang` | no: back end written 2026-12-05 | the base System V PowerPC Processor Supplement from a source of its owners or makers (none was found); a linker; the parts and boards that matter |
 | SPARC Version 8 | `clang` | no: back end written 2026-12-05 | a linker; the parts and boards that matter |
-| m68k, ColdFire | `clang` (`m68k`) | yes: the calling convention | a document of a standard owner or maker that states it whole (the System V ABI Motorola 68000 Processor Family Supplement, or a ColdFire ABI). The maker's sites gave the instruction set manuals, one compiler's names for its parameter passing levels and the four volatile registers (`d0`, `d1`, `a0`, `a1`), not where results go nor how 64 bit values lie; or an order that `mvc` define its own convention, without calls into other compilers' code |
+| m68k, ColdFire | `clang` (`m68k`), unreliable | no: back end written 2026-12-05 on the owner's decision to follow `clang` (Section 15) | a linker; to follow a standard instead, the System V ABI Motorola 68000 Processor Family Supplement or a ColdFire ABI |
 | 8051 and derivatives | none | yes | an assembler and linker (for example the SDCC tools), installed by the owner, or an order that `mvc` write its own assembler and object format; a decision how the language names the code, internal and external memory spaces |
 | PIC10, PIC12, PIC16, PIC18 | none | yes | the maker's assembler (its licence is the owner's to accept) or another one, or the same order for an own assembler; a decision on the banked memory and the hardware call stack |
 | PIC24, dsPIC | none | yes | an assembler and linker; the maker's programmer reference and device files |
@@ -520,3 +520,41 @@ Test sources `run/thread_stack_limit`, `run/parts/core_stack` and cases `thread_
 2026-12-05, reference only: `include/arch/aarch64/arch_helpers.h` of `ARM-software/arm-trusted-firmware` (BSD-3-Clause), `sys/arm/include/sysreg.h`
 of FreeBSD (BSD-2-Clause), `cmsis_gcc.h`, `m-profile/cmsis_gcc_m.h` and the Cortex-M0, M0+ and M33 core headers of `ARM-software/CMSIS_6`
 (Apache-2.0), `riscv-cc.adoc` of `riscv-non-isa/riscv-elf-psabi-doc` (CC BY 4.0).
+
+## 15. The 68000 family and ColdFire (decided and written 2026-12-05; assembled, nothing linked or run)
+
+`--target=m68k` (also spelled `m68000`, `coldfire`): firmware and kernel builds, integer code, objects and assembly. One code serves both
+families: the instructions that the 68000 and ColdFire `ISA_A` share (M68000 and ColdFire programmer's reference manuals).
+
+**The calling convention follows `clang`, not a standard.** Decided: the back end does what the build host's `clang` (21.1.8,
+`--target=m68k-unknown-elf -mcpu=M68000`) does, established by compiling C to assembly. No document of an owner of this convention was read;
+GCC and a maker's ColdFire compiler may differ, and a later `clang` may change.
+
+| Item | As `clang` does it, and `mvc` with it |
+| :--- | :--- |
+| arguments | all on the stack, lowest address first, each in words of 4 bytes; narrower values in the low (last) bytes; 64 bit values high word first, not aligned to 8 |
+| results | `d0`; 64 bit: `d0` high, `d1` low; **pointers and function pointers in `a0`** (`mvc` functions return them in `d0` too) |
+| kept by the called function | `d2` to `d7`, `a2` to `a6`; `mvc` saves `d2` to `d7` and uses none of `a2` to `a5` |
+| structures by value | not part of this: `mvc` does not copy aggregates by value, and its own layout is **not** that of `clang`: `clang` aligns 32 bit values to 2 bytes on m68k, `mvc` to 4. A structure shared with C needs `@repr(packed)` with explicit padding, or a matching option on the C side |
+| stack alignment | `clang` states 2 bytes; locals that ask for more than 2 may not get it, certainly not below an exception frame |
+
+**What the host assembler cannot be trusted with.** The m68k assembler of `clang` 21 refuses many forms (`tst`, `link`, `mulu.w`, `swap`, `jmp`
+to a symbol, `cmpa`, `addq`, `dbra`) and **assembles accesses to the status register wrongly without a diagnostic** (`move.w %sr, %d0` becomes
+`move.w %d0, %d0`; `move.w #x, %sr` writes `d0`). A conditional branch beyond 32 KiB ends the assembler with a crash. `mvc` therefore writes
+only forms whose bytes were compared with their disassembly (683 distinct instruction lines of `run/parts/m68k_words`, no difference of
+encoding), the missing instructions (`SWAP`, `MULU.W`, `ILLEGAL`, `NOP`, `MOVE #x,SR`, `JMP` absolute) as `.2byte` words, and every jump between
+labels as an absolute `JMP`. In `$asm` blocks `%sr`, `%ccr` and `%usp` are refused; **every other instruction a program writes there goes to
+that assembler unchecked: compare its disassembly with the manual.**
+
+| Limit | Meaning |
+| :--- | :--- |
+| multiplication and division | 32 bit products are composed from `MULU.W`; every division and wider or checked product calls `library/core/wide` (added by itself): slow |
+| atomics | loads and stores up to 32 bits (aligned; a development build traps an odd address); on the 68000 a 32 bit access is two bus cycles another bus master may divide. Read and write in one step is refused (`CAS` is not in the shared set). No masking form is provided |
+| alignment | volatile word and long accesses must be even (68000: address error); others move byte by byte |
+| interrupts | `@interrupt` saves `d0`, `d1`, `a0`, `a1` and ends in `RTE`; its pointer parameter points at those four words, the exception frame (which differs between the processors) behind them |
+| development reports | mask with `MOVE #0x2700,SR` (supervisor state); `mvc_fault_entry` passes no address |
+| ColdFire | no `clang` ColdFire target exists on the host: the subset rests on the manual; the object's ELF flags name a 68000, which a ColdFire linker may object to; no ColdFire `MAC`, `EMAC`, hardware divide or later `ISA` is used |
+| code | position dependent; every temporary in memory (about as large and slow as the other narrow back ends, or worse) |
+| not written | chip descriptions, start up code, vectors, a linker; `--thread-stack-limit=core` (no per core register) |
+
+Test sources `run/m68k_target`, `run/parts/m68k_words`, cases `m68k_*` (not run).

@@ -1,0 +1,705 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Motorola 68000 family and ColdFire (32 bit pointers, big endian): instruction selection.
+#
+# The calling convention is the one the clang of the build host follows (--target=m68k-unknown-elf), read from the assembly it writes; it is
+# not the statement of a standard owner or of a maker (docs/platform/vdk/29-mvc-chips.md, Section 15): every argument on the stack in words
+# of 4 bytes, the first at the lowest address, a 64 bit value in two words with the high one first; results in d0 (64 bit: d0 high, d1 low),
+# pointers in a0; d2 to d7 and a2 to a6 kept by the called function.
+#
+# The instructions are those that the 68000 and the ColdFire instruction set ISA_A share. They are further limited to the forms the
+# assembler of clang 21 was seen to encode as the makers' manuals say: it refuses many forms and encodes accesses to the status register
+# wrongly without a word, so those and the few missing instructions are written here as numbers (M68000PRM, CFPRM).
+#
+# Every temporary has a slot of 8 bytes in the frame and holds its value extended to 64 bits, high word first. An instruction loads its
+# first operand into d0 (high) and d1 (low) and its second into d2 and d3; d4 to d7 are free for a computation, a0 holds an address, a1
+# forms far addresses. a6 is the frame pointer; below it lie the saved d2 to d7, the local variables, the temporaries and, at the stack
+# pointer, the arguments of calls.
+
+# the function being written: the shared fields of a narrow frame, then the bytes of the frame
+$const: int64 RF_M68_TOTAL <- 56;
+$const: int64 RF_M68_SIZE <- 64;
+# the saved d2 to d7 below the frame pointer
+$const: int64 M68_SAVED <- 24;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: m68_two(ptr cx, ptr before, ptr middle, ptr after) -> void {
+    out_text(cx, before);
+    out_text(cx, middle);
+    out_line(cx, after);
+}
+# "op a, b"
+$fn: m68_pair(ptr cx, ptr op, ptr a, ptr b) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, a);
+    m68_two(cx, ", ", b, "");
+}
+# "op #number, b"
+$fn: m68_number(ptr cx, ptr op, int64 n, ptr b) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_text(cx, " #");
+    out_number(cx, n);
+    m68_two(cx, ", ", b, "");
+}
+# the low 32 bits of v in a data register
+$fn: m68_constant(ptr cx, ptr reg, int64 v) -> void {
+    $var: int64 word <- (v <&s 32) >&s 32;
+    $if (word >= -128 && word <= 127) { m68_number(cx, "moveq", word, reg); }
+    $else { m68_number(cx, "move.l", word, reg); }
+}
+# an instruction given as one 16 bit word
+$fn: m68_word(ptr cx, int64 code) -> void { out_with(cx, "    .2byte ", code, ""); }
+# SWAP Dn
+$fn: m68_swap(ptr cx, int64 n) -> void { m68_word(cx, 18496 + n); }
+# MULU.W Ds,Dn: the 32 bit product of the low words
+$fn: m68_multiply_words(ptr cx, int64 source, int64 target) -> void { m68_word(cx, 49344 + target * 512 + source); }
+# MOVE #0x2700,SR: supervisor state, every interrupt level masked
+$fn: m68_mask_interrupts(ptr cx) -> void {
+    m68_word(cx, 18172);
+    m68_word(cx, 9984);
+}
+# ILLEGAL
+$fn: m68_illegal(ptr cx) -> void { m68_word(cx, 19196); }
+# JMP to an absolute address: a branch reaches 32 kilobytes either way, and the assembler fails beyond
+$fn: m68_far(ptr cx) -> void { m68_word(cx, 20217); }
+$fn: m68_jump_name(ptr cx, ptr name, int64 n) -> void {
+    m68_far(cx);
+    out_text(cx, "    .4byte ");
+    out_text(cx, name);
+    $if (n >= 0) { out_number(cx, n); }
+    out_byte(cx, 10);
+}
+$fn: m68_register(ptr cx, ptr kind, int64 k) -> ptr {
+    $var: ptr b <- buf_new(cx, 8);
+    buf_str(cx, b, kind);
+    buf_dec(cx, b, k);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+# "op off(base), reg" or, with store, "op reg, off(base)"; an offset outside 16 bits goes through a1
+$fn: m68_at(ptr cx, ptr op, int64 off, ptr base, ptr reg, bool store) -> void {
+    $var: int64 rest <- off;
+    $var: ptr from <- base;
+    $if (off < -32768 || off > 32767) {
+        m68_pair(cx, "move.l", base, "%a1");
+        m68_number(cx, "adda.l", off, "%a1");
+        from <- "%a1";
+        rest <- 0;
+    }
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    $if (store) {
+        out_text(cx, reg);
+        out_text(cx, ", ");
+    }
+    out_byte(cx, 40);
+    out_number(cx, rest);
+    out_byte(cx, 44);
+    out_text(cx, from);
+    out_byte(cx, 41);
+    $if (!store) {
+        out_text(cx, ", ");
+        out_text(cx, reg);
+    }
+    out_byte(cx, 10);
+}
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+$fn: m68_offset(ptr rf, int64 t) -> int64 { $ret M68_SAVED + rd(rf, RF_LOCALS) + 8 * (t + 1); }
+$fn: m68_high(ptr cx, ptr rf, int64 t, ptr reg) -> void { m68_at(cx, "move.l", 0 - m68_offset(rf, t), "%a6", reg, false); }
+$fn: m68_low(ptr cx, ptr rf, int64 t, ptr reg) -> void { m68_at(cx, "move.l", 4 - m68_offset(rf, t), "%a6", reg, false); }
+$fn: m68_first(ptr cx, ptr rf, int64 t) -> void { m68_low(cx, rf, t, "%d1"); m68_high(cx, rf, t, "%d0"); }
+$fn: m68_second(ptr cx, ptr rf, int64 t) -> void { m68_low(cx, rf, t, "%d3"); m68_high(cx, rf, t, "%d2"); }
+$fn: m68_put(ptr cx, ptr rf, ptr low, ptr high, int64 d) -> void {
+    m68_at(cx, "move.l", 0 - m68_offset(rf, d), "%a6", high, true);
+    m68_at(cx, "move.l", 4 - m68_offset(rf, d), "%a6", low, true);
+}
+# cuts a data register to a width below 32 bits and extends it again
+$fn: m68_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (!str_eq(target, source)) { m68_pair(cx, "move.l", source, target); }
+    $if (n >= 4) { $ret; }
+    $if (!signed_width(w)) {
+        $if (n == 1) { m68_number(cx, "and.l", 255, target); } $else { m68_number(cx, "and.l", 65535, target); }
+        $ret;
+    }
+    $if (n == 1) { m68_two(cx, "    ext.w ", target, ""); }
+    m68_two(cx, "    ext.l ", target, "");
+}
+# the high word that belongs to a low word of a width up to 32 bits
+$fn: m68_widen(ptr cx, int64 w, ptr high, ptr low) -> void {
+    $if (!signed_width(w)) { m68_constant(cx, high, 0); $ret; }
+    # the sign into the carry, then the carry into every bit
+    m68_pair(cx, "move.l", low, high);
+    m68_pair(cx, "add.l", high, high);
+    m68_pair(cx, "subx.l", high, high);
+}
+# stores a result of up to 32 bits; changes d4 and d5, and the register given only when it is one of them
+$fn: m68_store_result(ptr cx, ptr rf, ptr reg, int64 w, int64 d) -> void {
+    m68_extend(cx, w, "%d4", reg);
+    m68_widen(cx, w, "%d5", "%d4");
+    m68_put(cx, rf, "%d4", "%d5", d);
+}
+# the byte that the condition left in d6 as 0 or 1; changes d7
+$fn: m68_store_condition(ptr cx, ptr rf, ptr set, int64 d) -> void {
+    m68_two(cx, "    ", set, " %d6");
+    m68_number(cx, "and.l", 1, "%d6");
+    m68_constant(cx, "%d7", 0);
+    m68_put(cx, rf, "%d6", "%d7", d);
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a jump to the stub of the line, otherwise ILLEGAL
+$fn: m68_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { m68_jump_name(cx, ".Lbs", bare_site(cx, kind)); }
+    $else { m68_illegal(cx); }
+}
+# traps unless the branch "ok" is taken
+$fn: m68_check(ptr cx, ptr ok, int64 kind) -> void {
+    m68_two(cx, "    ", ok, " 90f");
+    m68_trap(cx, kind);
+    out_line(cx, "90:");
+}
+# the flags of d0:d1 minus d2:d3 (carry, sign and overflow; not zero); changes d4 and d5
+$fn: m68_subtract_flags(ptr cx) -> void {
+    out_line(cx, "    move.l %d1, %d4");
+    out_line(cx, "    sub.l %d3, %d4");
+    out_line(cx, "    move.l %d0, %d5");
+    out_line(cx, "    subx.l %d2, %d5");
+}
+# sets the zero flag when the 64 bit value in d0:d1 is zero; changes d4
+$fn: m68_test(ptr cx) -> void {
+    out_line(cx, "    move.l %d0, %d4");
+    out_line(cx, "    or.l %d1, %d4");
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# d1 <- the low 32 bits of d1 * d3, from three products of 16 bit parts; changes d4 and d5
+$fn: m68_multiply32(ptr cx) -> void {
+    out_line(cx, "    move.l %d1, %d4");
+    m68_swap(cx, 4);
+    m68_multiply_words(cx, 3, 4);
+    out_line(cx, "    move.l %d3, %d5");
+    m68_swap(cx, 5);
+    m68_multiply_words(cx, 1, 5);
+    out_line(cx, "    add.l %d5, %d4");
+    out_line(cx, "    lsl.l #8, %d4");
+    out_line(cx, "    lsl.l #8, %d4");
+    m68_multiply_words(cx, 3, 1);
+    out_line(cx, "    add.l %d4, %d1");
+}
+# the count of a shift is a 64 bit value in d2:d3: when its high word is not zero, the low word is made all ones, which is no smaller than
+# any width
+$fn: m68_saturate_count(ptr cx) -> void {
+    out_line(cx, "    move.l %d2, %d2");
+    out_line(cx, "    beq 91f");
+    out_line(cx, "    moveq #-1, %d3");
+    out_line(cx, "91:");
+}
+$fn: m68_shift_count(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic_right <- op == B_SHR && signed_width(w);
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        m68_saturate_count(cx);
+        m68_number(cx, "cmpi.l", bits, "%d3");
+        m68_check(cx, "bcs", TRAP_SHIFT);
+    } $else $if ((w & W_SHIFT_FILL) != 0) {
+        m68_saturate_count(cx);
+        m68_number(cx, "cmpi.l", bits, "%d3");
+        out_line(cx, "    bcs 94f");
+        $if (arithmetic_right) {
+            # every sign bit once the count reaches the width
+            m68_constant(cx, "%d3", bits - 1);
+        } $else {
+            # nothing is left once the count reaches the width
+            m68_constant(cx, "%d0", 0);
+            m68_constant(cx, "%d1", 0);
+            m68_constant(cx, "%d3", 0);
+        }
+        out_line(cx, "94:");
+    } $else { m68_number(cx, "and.l", bits - 1, "%d3"); }
+}
+$fn: m68_shift32(ptr cx, int64 op, int64 w) -> void {
+    m68_shift_count(cx, op, w);
+    $if (op == B_SHL) { out_line(cx, "    lsl.l %d3, %d1"); }
+    $else $if (signed_width(w)) { out_line(cx, "    asr.l %d3, %d1"); }
+    $else { out_line(cx, "    lsr.l %d3, %d1"); }
+}
+# ors into target the register source shifted by the count register; changes d6
+$fn: m68_or_shifted(ptr cx, ptr shift, ptr count, ptr source, ptr target) -> void {
+    m68_pair(cx, "move.l", source, "%d6");
+    m68_pair(cx, shift, count, "%d6");
+    m68_pair(cx, "or.l", "%d6", target);
+}
+# d4 <- 32 minus the count, d5 <- the count minus 32. A shift by a register reads six bits of the count and answers nothing from 32 on, so
+# the part that does not belong to a count answers nothing by itself.
+$fn: m68_shift_parts(ptr cx) -> void {
+    out_line(cx, "    moveq #32, %d4");
+    out_line(cx, "    sub.l %d3, %d4");
+    out_line(cx, "    move.l %d3, %d5");
+    out_line(cx, "    sub.l #32, %d5");
+}
+# d0:d1 shifted by d3, which is below 64 here
+$fn: m68_shift64(ptr cx, int64 op, int64 w) -> void {
+    m68_shift_count(cx, op, w);
+    $if (op == B_SHL) {
+        m68_shift_parts(cx);
+        out_line(cx, "    lsl.l %d3, %d0");
+        m68_or_shifted(cx, "lsr.l", "%d4", "%d1", "%d0");
+        m68_or_shifted(cx, "lsl.l", "%d5", "%d1", "%d0");
+        out_line(cx, "    lsl.l %d3, %d1");
+        $ret;
+    }
+    $if (!signed_width(w)) {
+        m68_shift_parts(cx);
+        out_line(cx, "    lsr.l %d3, %d1");
+        m68_or_shifted(cx, "lsl.l", "%d4", "%d0", "%d1");
+        m68_or_shifted(cx, "lsr.l", "%d5", "%d0", "%d1");
+        out_line(cx, "    lsr.l %d3, %d0");
+        $ret;
+    }
+    out_line(cx, "    cmpi.l #32, %d3");
+    out_line(cx, "    bcc 62f");
+    m68_shift_parts(cx);
+    out_line(cx, "    lsr.l %d3, %d1");
+    m68_or_shifted(cx, "lsl.l", "%d4", "%d0", "%d1");
+    out_line(cx, "    asr.l %d3, %d0");
+    out_line(cx, "    bra 63f");
+    out_line(cx, "62:");
+    out_line(cx, "    move.l %d3, %d5");
+    out_line(cx, "    sub.l #32, %d5");
+    out_line(cx, "    move.l %d0, %d1");
+    out_line(cx, "    asr.l %d5, %d1");
+    out_line(cx, "    moveq #31, %d6");
+    out_line(cx, "    asr.l %d6, %d0");
+    out_line(cx, "63:");
+}
+# calls a function of two 64 bit arguments with the temporaries a and b; the result is in d0:d1
+$fn: m68_helper(ptr cx, ptr rf, ptr name, int64 a, int64 b) -> void {
+    m68_low(cx, rf, b, "%d1");
+    m68_high(cx, rf, b, "%d0");
+    out_line(cx, "    move.l %d1, -(%sp)");
+    out_line(cx, "    move.l %d0, -(%sp)");
+    m68_low(cx, rf, a, "%d1");
+    m68_high(cx, rf, a, "%d0");
+    out_line(cx, "    move.l %d1, -(%sp)");
+    out_line(cx, "    move.l %d0, -(%sp)");
+    m68_two(cx, "    jsr ", name, "");
+    out_line(cx, "    lea (16,%sp), %sp");
+}
+# the smallest 64 bit value divided by -1
+$fn: m68_check_smallest_by_minus_one(ptr cx) -> void {
+    out_line(cx, "    move.l %d2, %d4");
+    out_line(cx, "    and.l %d3, %d4");
+    out_line(cx, "    cmpi.l #-1, %d4");
+    out_line(cx, "    bne 92f");
+    out_line(cx, "    cmpi.l #-2147483648, %d0");
+    out_line(cx, "    bne 92f");
+    out_line(cx, "    move.l %d1, %d1");
+    m68_check(cx, "bne", TRAP_OVERFLOW);
+    out_line(cx, "92:");
+}
+# addition and subtraction of 64 bits, and whatever a helper function computes: 64 bit products, every division, checked 32 bit products
+$fn: m68_wide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        m68_helper(cx, rf, test, a, b);
+        out_line(cx, "    move.l %d0, %d0");
+        m68_check(cx, "beq", TRAP_OVERFLOW);
+    }
+    m68_first(cx, rf, a);
+    m68_second(cx, rf, b);
+    $if (helper as int64 != 0) {
+        $if (is_division(op) && (w & W_CHECK_DIVIDE) != 0) {
+            out_line(cx, "    move.l %d2, %d4");
+            out_line(cx, "    or.l %d3, %d4");
+            m68_check(cx, "bne", TRAP_DIVIDE);
+        }
+        $if (n == 8 && signed_width(w) && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) { m68_check_smallest_by_minus_one(cx); }
+        m68_helper(cx, rf, helper, a, b);
+        $if (n >= 8) { m68_put(cx, rf, "%d1", "%d0", d); $ret; }
+        $if ((w & W_CHECK_OVERFLOW) != 0 && (op == B_MUL || op == B_DIVIDE || op == B_FLOOR_DIVIDE)) {
+            # the 64 bit result must be the extension of its own low part
+            m68_extend(cx, w, "%d4", "%d1");
+            m68_widen(cx, w, "%d5", "%d4");
+            out_line(cx, "    eor.l %d0, %d5");
+            out_line(cx, "    eor.l %d1, %d4");
+            out_line(cx, "    or.l %d5, %d4");
+            m68_check(cx, "beq", TRAP_OVERFLOW);
+        }
+        m68_store_result(cx, rf, "%d1", w, d);
+        $ret;
+    }
+    $if (op == B_ADD || op == B_SUB) {
+        $if (op == B_ADD) { out_line(cx, "    add.l %d3, %d1"); out_line(cx, "    addx.l %d2, %d0"); }
+        $else { out_line(cx, "    sub.l %d3, %d1"); out_line(cx, "    subx.l %d2, %d0"); }
+        $if ((w & W_CHECK_OVERFLOW) != 0) {
+            $if (signed_width(w)) { m68_check(cx, "bvc", TRAP_OVERFLOW); } $else { m68_check(cx, "bcc", TRAP_OVERFLOW); }
+        }
+    }
+    $else $if (op == B_AND) { out_line(cx, "    and.l %d2, %d0"); out_line(cx, "    and.l %d3, %d1"); }
+    $else $if (op == B_OR) { out_line(cx, "    or.l %d2, %d0"); out_line(cx, "    or.l %d3, %d1"); }
+    $else $if (op == B_XOR) { out_line(cx, "    eor.l %d2, %d0"); out_line(cx, "    eor.l %d3, %d1"); }
+    $else { m68_shift64(cx, op, w); }
+    m68_put(cx, rf, "%d1", "%d0", d);
+}
+$fn: m68_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $if (n > 4 || is_division(op) || (op == B_MUL && n == 4 && check)) { m68_wide(cx, rf, d, a, b, op, w); $ret; }
+    m68_first(cx, rf, a);
+    m68_second(cx, rf, b);
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB) {
+        $if (op == B_ADD) { out_line(cx, "    add.l %d3, %d1"); } $else { out_line(cx, "    sub.l %d3, %d1"); }
+        $if (check && n == 4) {
+            $if (signed_width(w)) { m68_check(cx, "bvc", TRAP_OVERFLOW); } $else { m68_check(cx, "bcc", TRAP_OVERFLOW); }
+        }
+        arithmetic <- true;
+    } $else $if (op == B_MUL) {
+        m68_multiply32(cx);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    and.l %d3, %d1"); }
+    $else $if (op == B_OR) { out_line(cx, "    or.l %d3, %d1"); }
+    $else $if (op == B_XOR) { out_line(cx, "    eor.l %d3, %d1"); }
+    $else { m68_shift32(cx, op, w); }
+    $if (n < 4 && arithmetic && check) {
+        m68_extend(cx, w, "%d4", "%d1");
+        out_line(cx, "    cmp.l %d4, %d1");
+        m68_check(cx, "beq", TRAP_OVERFLOW);
+    }
+    m68_store_result(cx, rf, "%d1", w, d);
+}
+# comparisons of the extended 64 bit values; "greater" and "less or equal" are "less" with the operands exchanged
+$fn: m68_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { m68_first(cx, rf, b); m68_second(cx, rf, a); }
+    $else { m68_first(cx, rf, a); m68_second(cx, rf, b); }
+    $if (c == C_EQ || c == C_NE) {
+        out_line(cx, "    eor.l %d2, %d0");
+        out_line(cx, "    eor.l %d3, %d1");
+        out_line(cx, "    or.l %d1, %d0");
+        $if (c == C_EQ) { m68_store_condition(cx, rf, "seq", d); } $else { m68_store_condition(cx, rf, "sne", d); }
+        $ret;
+    }
+    m68_subtract_flags(cx);
+    # "greater or equal" and "less or equal" are the opposite of "less"
+    $var: bool opposite <- c == C_LE || c == C_GE;
+    $if (signed_width(w)) {
+        $if (opposite) { m68_store_condition(cx, rf, "sge", d); } $else { m68_store_condition(cx, rf, "slt", d); }
+    } $else {
+        $if (opposite) { m68_store_condition(cx, rf, "scc", d); } $else { m68_store_condition(cx, rf, "scs", d); }
+    }
+}
+$fn: m68_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    m68_first(cx, rf, a);
+    $if (n > 4) {
+        $if (check) {
+            out_line(cx, "    cmpi.l #-2147483648, %d0");
+            out_line(cx, "    bne 92f");
+            out_line(cx, "    move.l %d1, %d1");
+            m68_check(cx, "bne", TRAP_OVERFLOW);
+            out_line(cx, "92:");
+        }
+        out_line(cx, "    neg.l %d1");
+        out_line(cx, "    negx.l %d0");
+        m68_put(cx, rf, "%d1", "%d0", d);
+        $ret;
+    }
+    $if (check && n == 4) {
+        out_line(cx, "    cmpi.l #-2147483648, %d1");
+        m68_check(cx, "bne", TRAP_OVERFLOW);
+    }
+    out_line(cx, "    neg.l %d1");
+    $if (check && n < 4) {
+        m68_extend(cx, w, "%d4", "%d1");
+        out_line(cx, "    cmp.l %d4, %d1");
+        m68_check(cx, "beq", TRAP_OVERFLOW);
+    }
+    m68_store_result(cx, rf, "%d1", w, d);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# An access that is not volatile may lie at any address (a member of a packed structure), and the 68000 takes an address error for a word
+# that is not even: it moves byte by byte, the most significant first. A volatile access is one instruction.
+$fn: m68_move_name(int64 n) -> ptr { $if (n == 4) { $ret "move.l"; } $if (n == 2) { $ret "move.w"; } $ret "move.b"; }
+# reg <- the next n bytes (1 to 4) at a0
+$fn: m68_load_bytes(ptr cx, ptr reg, int64 n) -> void {
+    m68_constant(cx, reg, 0);
+    m68_pair(cx, "move.b", "(%a0)+", reg);
+    $var: int64 k <- 1;
+    $while (k < n) {
+        m68_number(cx, "lsl.l", 8, reg);
+        m68_pair(cx, "move.b", "(%a0)+", reg);
+        k <- k + 1;
+    }
+}
+# the low n bytes of reg to off(a0); changes d4
+$fn: m68_store_bytes(ptr cx, ptr reg, int64 off, int64 n) -> void {
+    m68_pair(cx, "move.l", reg, "%d4");
+    $var: int64 k <- n - 1;
+    $while (k >= 0) {
+        m68_at(cx, "move.b", off + k, "%a0", "%d4", true);
+        $if (k > 0) { out_line(cx, "    lsr.l #8, %d4"); }
+        k <- k - 1;
+    }
+}
+# the value of the width at the address in temporary a goes to temporary d
+$fn: m68_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool volatile <- (w & W_VOLATILE) != 0;
+    m68_low(cx, rf, a, "%a0");
+    $if (n > 4) {
+        $if (volatile) { out_line(cx, "    move.l (%a0), %d0"); out_line(cx, "    move.l (4,%a0), %d1"); }
+        $else { m68_load_bytes(cx, "%d0", 4); m68_load_bytes(cx, "%d1", 4); }
+        m68_put(cx, rf, "%d1", "%d0", d);
+        $ret;
+    }
+    $if (volatile || n == 1) { m68_pair(cx, m68_move_name(n), "(%a0)", "%d1"); }
+    $else { m68_load_bytes(cx, "%d1", n); }
+    m68_store_result(cx, rf, "%d1", w, d);
+}
+$fn: m68_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool volatile <- (w & W_VOLATILE) != 0;
+    m68_first(cx, rf, b);
+    m68_low(cx, rf, a, "%a0");
+    $if (n > 4) {
+        $if (volatile) { out_line(cx, "    move.l %d0, (%a0)"); out_line(cx, "    move.l %d1, (4,%a0)"); }
+        $else { m68_store_bytes(cx, "%d0", 0, 4); m68_store_bytes(cx, "%d1", 4, 4); }
+    } $else $if (volatile || n == 1) { m68_pair(cx, m68_move_name(n), "%d1", "(%a0)"); }
+    $else { m68_store_bytes(cx, "%d1", 0, n); }
+}
+# copies or clears count bytes, one at a time so that no alignment is assumed
+$fn: m68_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    m68_low(cx, rf, a, "%a0");
+    $if (copy) { m68_low(cx, rf, b, "%a1"); } $else { m68_constant(cx, "%d5", 0); }
+    m68_constant(cx, "%d4", count);
+    out_line(cx, "89:");
+    $if (copy) { out_line(cx, "    move.b (%a1)+, (%a0)+"); } $else { out_line(cx, "    move.b %d5, (%a0)+"); }
+    out_line(cx, "    sub.l #1, %d4");
+    out_line(cx, "    bne 89b");
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+# the places of values in this convention: every one on the stack, a 64 bit value in two words next to each other (high first)
+$fn: m68_places(ptr cx, ptr widths) -> ptr {
+    $var: ptr out <- alloc(cx, 8);
+    $ret narrow_places(cx, widths, 0, false, out);
+}
+$fn: m68_argument(ptr cx, ptr rf, int64 t, int64 place, bool high) -> void {
+    $if (high) { m68_high(cx, rf, t, "%d0"); } $else { m68_low(cx, rf, t, "%d0"); }
+    m68_at(cx, "move.l", place % LOC_UNIT, "%sp", "%d0", true);
+}
+# collected arguments are pairs (temporary, width word)
+$fn: m68_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr places <- m68_places(cx, widths);
+    i <- 0;
+    $while (i < list_len(places)) {
+        $var: int64 place <- list_get(places, i);
+        $if (place >= 0) {
+            $var: bool high <- i % 2 == 0 && size_of_width(list_get(widths, i // 2)) > 4;
+            m68_argument(cx, rf, list_get(args, i // 2 * 2), place, high);
+        }
+        i <- i + 1;
+    }
+    $if (name as int64 != 0) { m68_two(cx, "    jsr ", name, ""); }
+    $else {
+        m68_low(cx, rf, target, "%a0");
+        out_line(cx, "    jsr (%a0)");
+    }
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (size_of_width(w) > 4) { m68_put(cx, rf, "%d1", "%d0", d); $ret; }
+    $if ((w & W_ADDRESS) != 0) { out_line(cx, "    move.l %a0, %d0"); }
+    m68_store_result(cx, rf, "%d0", w, d);
+}
+# stores parameter number k into its local variable
+$fn: m68_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 local <- 0 - (M68_SAVED + offset);
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        # the saved registers and the frame of the exception lie above the saved frame pointer
+        out_line(cx, "    lea (4,%a6), %a0");
+        out_line(cx, "    move.l %a0, %d0");
+        m68_at(cx, "move.l", local, "%a6", "%d0", true);
+        $ret;
+    }
+    $var: int64 n <- size_of_width(w);
+    m68_at(cx, "move.l", 8 + list_get(rdp(rf, RF_PARAMS), 2 * k) % LOC_UNIT, "%a6", "%d0", false);
+    $if (n <= 4) { m68_at(cx, m68_move_name(n), local, "%a6", "%d0", true); $ret; }
+    m68_at(cx, "move.l", local, "%a6", "%d0", true);
+    m68_at(cx, "move.l", 8 + list_get(rdp(rf, RF_PARAMS), 2 * k + 1) % LOC_UNIT, "%a6", "%d0", false);
+    m68_at(cx, "move.l", local + 4, "%a6", "%d0", true);
+}
+# whether the block names a register the host assembler is not to be trusted with
+$fn: m68_names_status(ptr body, int64 length) -> bool {
+    $var: int64 i <- 0;
+    $while (i + 2 < length) {
+        $if (byte_at(body, i) == 37) {
+            $var: int64 a <- byte_at(body, i + 1) | 32;
+            $var: int64 b <- byte_at(body, i + 2) | 32;
+            $if ((a == 115 && b == 114) || (a == 99 && b == 99) || (a == 117 && b == 115)) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: m68_assembly_text(ptr cx, ptr record) -> void {
+    $if (m68_names_status(rdp(record, AS_BODY), rd(record, AS_LEN))) {
+        die("error[bad_assembly]: m68k: %sr, %ccr and %usp: the assembler of clang 21 writes other instructions than these without a word; write the instruction as .2byte words from the maker's manual");
+    }
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# inputs arrive in d0 to d5, the output is taken from d0
+$fn: m68_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { m68_low(cx, rf, list_get(inputs, i), m68_register(cx, "%d", i)); i <- i + 1; }
+    m68_assembly_text(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        m68_low(cx, rf, rd(record, AS_OUT), "%a0");
+        m68_pair(cx, m68_move_name(size_of_width(rd(record, AS_OUT_WIDTH))), "%d0", "(%a0)");
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# Loads and stores of up to 32 bits are one instruction, which an interrupt does not divide (the 68000 moves a long word in two bus
+# cycles, which another bus master may come between). There is no compare and swap in the shared instruction set.
+$fn: m68_no_exchange() -> void { die("error[unsupported_target]: m68k and ColdFire: atomic_fetch_add and atomic_compare_exchange are not built (the shared instruction set has no compare and swap; mask the interrupts around plain accesses on one processor)"); }
+# a0 <- the address in temporary a; a development build traps a word or long word at an odd address
+$fn: m68_atomic_address(ptr cx, ptr rf, int64 a, int64 n) -> void {
+    $if (n > 4) { die("error[unsupported_target]: m68k and ColdFire have no atomic access of 8 bytes"); }
+    m68_low(cx, rf, a, "%a0");
+    $if (n < 2 || !bare_on(cx)) { $ret; }
+    out_line(cx, "    move.l %a0, %d4");
+    m68_number(cx, "and.l", n - 1, "%d4");
+    m68_check(cx, "beq", TRAP_UNDEFINED);
+}
+$fn: m68_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    m68_atomic_address(cx, rf, a, n);
+    m68_pair(cx, m68_move_name(n), "(%a0)", "%d1");
+    # NOP: on ColdFire it lets the accesses before it end first
+    m68_word(cx, 20081);
+    m68_store_result(cx, rf, "%d1", w, d);
+}
+$fn: m68_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    m68_low(cx, rf, b, "%d1");
+    m68_atomic_address(cx, rf, a, n);
+    m68_word(cx, 20081);
+    m68_pair(cx, m68_move_name(n), "%d1", "(%a0)");
+    m68_word(cx, 20081);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+# a jump, taken unless the branch "skip" is
+$fn: m68_branch(ptr cx, ptr rf, ptr skip, int64 label) -> void {
+    $if (skip as int64 != 0) { m68_two(cx, "    ", skip, " 99f"); }
+    m68_far(cx);
+    out_text(cx, "    .4byte ");
+    rv_local_label(cx, rf, "b", label);
+    out_byte(cx, 10);
+    $if (skip as int64 != 0) { out_line(cx, "99:"); }
+}
+$fn: m68_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        m68_constant(cx, "%d1", a);
+        m68_constant(cx, "%d0", a >&s 32);
+        m68_put(cx, rf, "%d1", "%d0", d);
+    } $else $if (op == IR_LOCAL) {
+        out_line(cx, "    move.l %a6, %d1");
+        m68_number(cx, "sub.l", M68_SAVED + a, "%d1");
+        m68_constant(cx, "%d0", 0);
+        m68_put(cx, rf, "%d1", "%d0", d);
+    } $else $if (op == IR_SYMBOL) {
+        m68_two(cx, "    move.l #", a as ptr, ", %d1");
+        m68_constant(cx, "%d0", 0);
+        m68_put(cx, rf, "%d1", "%d0", d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    move.l #.Lstr", a, ", %d1");
+        m68_constant(cx, "%d0", 0);
+        m68_put(cx, rf, "%d1", "%d0", d);
+    } $else $if (op == IR_LOAD) { m68_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { m68_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { m68_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { m68_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { m68_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { m68_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        m68_first(cx, rf, a);
+        m68_test(cx);
+        m68_store_condition(cx, rf, "seq", d);
+    } $else $if (op == IR_INVERT) {
+        m68_first(cx, rf, a);
+        out_line(cx, "    not.l %d0");
+        out_line(cx, "    not.l %d1");
+        $if (size_of_width(w) > 4) { m68_put(cx, rf, "%d1", "%d0", d); }
+        $else { m68_store_result(cx, rf, "%d1", w, d); }
+    } $else $if (op == IR_NEGATE) { m68_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        m68_first(cx, rf, a);
+        $if (size_of_width(w) > 4) { m68_put(cx, rf, "%d1", "%d0", d); }
+        $else { m68_store_result(cx, rf, "%d1", w, d); }
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { m68_branch(cx, rf, 0 as ptr, c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        m68_first(cx, rf, a);
+        m68_test(cx);
+        $if (op == IR_JUMP_ZERO) { m68_branch(cx, rf, "bne", c); }
+        $else { m68_branch(cx, rf, "beq", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { m68_call(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0 && size_of_width(w) > 4) { m68_first(cx, rf, a); }
+        $else $if (a >= 0) {
+            m68_low(cx, rf, a, "%d0");
+            $if ((w & W_ADDRESS) != 0) { out_line(cx, "    move.l %d0, %a0"); }
+        }
+        m68_far(cx);
+        out_text(cx, "    .4byte ");
+        rv_local_label(cx, rf, "r", 0);
+        out_byte(cx, 10);
+    } $else $if (op == IR_PARAMETER) { m68_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { m68_atomic_load(cx, rf, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { m68_atomic_store(cx, rf, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD) { m68_no_exchange(); }
+    $else $if (op == IR_FENCE) { m68_word(cx, 20081); }
+    $else $if (op == IR_BOUNDS) {
+        m68_first(cx, rf, a);
+        m68_constant(cx, "%d3", c);
+        m68_constant(cx, "%d2", c >&s 32);
+        m68_subtract_flags(cx);
+        m68_check(cx, "bcs", TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        m68_first(cx, rf, a);
+        m68_second(cx, rf, b);
+        m68_subtract_flags(cx);
+        m68_check(cx, "bcs", TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { m68_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { m68_trap(cx, c); }
+    $else { die("mvc: an instruction the m68k back end does not have"); }
+}

@@ -63,6 +63,12 @@ $const: int64 W_FLOAT <- 8192;
 $const: int64 W_SHIFT_FILL <- 16384;
 # on a call: the function called follows the Microsoft x64 convention
 $const: int64 W_WIN64 <- 32768;
+# on a call and a return of an m68k build: the value is a pointer, which the convention of that target returns in a0
+$const: int64 W_ADDRESS <- 65536;
+$fn: result_in_address(ptr cx, ptr t) -> int64 {
+    $if (rd(cx, X_TARGET) == TARGET_M68K && ty_is_pointer(t)) { $ret W_ADDRESS; }
+    $ret 0;
+}
 
 # operators of IR_BINARY
 $const: int64 B_ADD <- 1;

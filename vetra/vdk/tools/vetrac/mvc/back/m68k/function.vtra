@@ -1,0 +1,166 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, 68000 family and ColdFire: functions, interrupt entries, the assembly text, and the run time of a development build: the stack limit
+# tested at every function entry, a stub for every trap and the routines that report to the program.
+
+# stops before the stack pointer would pass the limit of the linker script: need counts the whole frame. It changes d0 and d1, which carry
+# no argument.
+$fn: m68_stack_test(ptr cx, int64 need) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: int64 site <- bare_site(cx, BARE_STACK);
+    out_line(cx, "    move.l %sp, %d0");
+    m68_number(cx, "sub.l", need, "%d0");
+    out_line(cx, "    bcs 80f");
+    $if (thread_limit_on(cx)) { out_line(cx, "    move.l mvc_stack_limit, %d1"); }
+    $else { out_line(cx, "    move.l #__mvc_stack_limit, %d1"); }
+    out_line(cx, "    cmp.l %d1, %d0");
+    out_line(cx, "    bcc 81f");
+    out_line(cx, "80:");
+    m68_jump_name(cx, ".Lbs", site);
+    out_line(cx, "81:");
+}
+# after the epilogue: the stubs of the function. kind, file and line wait in d0 to d2
+$fn: m68_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        m68_constant(cx, "%d0", rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { m68_constant(cx, "%d1", 0); }
+        $else { out_with(cx, "    move.l #.Lbf", rd(s, BS_FILE), ", %d1"); }
+        m68_constant(cx, "%d2", rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { m68_jump_name(cx, "mvc_bare_stack", 0 - 1); }
+        $else { m68_jump_name(cx, "mvc_bare_report", 0 - 1); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: m68_body(ptr cx, ptr f, int64 index, int64 bits) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: ptr rf <- alloc(cx, RF_M68_SIZE);
+    wrp(rf, RF_FN, f);
+    wr(rf, RF_INDEX, index);
+    wr(rf, RF_LOCALS, round_up(rd(f, IF_LOCALS), 8));
+    wr(rf, RF_FRAME, rd(rf, RF_LOCALS) + 8 * rd(f, IF_TEMPS));
+    wrp(rf, RF_PARAMS, m68_places(cx, parameter_widths(cx, f)));
+    wrp(rf, RF_ARGUMENTS, list_new(cx));
+    $var: int64 total <- round_up(M68_SAVED + rd(rf, RF_FRAME) + narrow_outgoing(cx, f, 0, false), 4);
+    wr(rf, RF_M68_TOTAL, total);
+    $var: bool interrupt <- (bits & ATTR_INTERRUPT) != 0;
+    $if (interrupt) {
+        wr(rf, RF_INTERRUPT, 1);
+        # the registers a called function may change; the processor has saved the status register and the return address
+        out_line(cx, "    move.l %a1, -(%sp)");
+        out_line(cx, "    move.l %a0, -(%sp)");
+        out_line(cx, "    move.l %d1, -(%sp)");
+        out_line(cx, "    move.l %d0, -(%sp)");
+    }
+    bare_location(cx, rdp(f, IF_AT));
+    # the saved frame pointer, the frame and the two arguments a helper function pushes below it
+    m68_stack_test(cx, total + 24);
+    out_line(cx, "    move.l %a6, -(%sp)");
+    out_line(cx, "    move.l %sp, %a6");
+    $if (total <= 32768) { m68_at(cx, "lea", 0 - total, "%sp", "%sp", false); }
+    $else { m68_number(cx, "suba.l", total, "%sp"); }
+    out_line(cx, "    movem.l %d2-%d7, (-24,%a6)");
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+        m68_instruction(cx, rf, buf_data(code) + off);
+        off <- off + IR_BYTES;
+    }
+    rv_local_label(cx, rf, "r", 0);
+    out_line(cx, ":");
+    out_line(cx, "    movem.l (-24,%a6), %d2-%d7");
+    out_line(cx, "    move.l %a6, %sp");
+    out_line(cx, "    move.l (%sp)+, %a6");
+    $if (interrupt) {
+        out_line(cx, "    move.l (%sp)+, %d0");
+        out_line(cx, "    move.l (%sp)+, %d1");
+        out_line(cx, "    move.l (%sp)+, %a0");
+        out_line(cx, "    move.l (%sp)+, %a1");
+        out_line(cx, "    rte");
+    } $else { out_line(cx, "    rts"); }
+    m68_stubs(cx);
+}
+$fn: m68_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_line(cx, "    .p2align 1");
+    out_named(cx, "    .type ", name, ",@function");
+    out_named(cx, "", name, ":");
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: ptr code <- rdp(f, IF_CODE);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { m68_assembly_text(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else { m68_body(cx, f, index, bits); }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line) with every interrupt level masked, once; the
+# same after the stack pointer is set to the top of the stack (the stack limit was passed); and the entry the program may put into its
+# vectors, which passes no file and no line (the frames of the exceptions differ between the processors of the family)
+$fn: m68_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    m68_mask_interrupts(cx);
+    out_line(cx, "    move.b mvc_bare_reporting, %d3");
+    out_line(cx, "    move.b %d3, %d3");
+    out_line(cx, "    bne 1f");
+    out_line(cx, "    moveq #1, %d3");
+    out_line(cx, "    move.b %d3, mvc_bare_reporting");
+    out_line(cx, "    move.l %d2, -(%sp)");
+    out_line(cx, "    move.l %d1, -(%sp)");
+    out_line(cx, "    move.l %d0, -(%sp)");
+    out_line(cx, "    jsr mvc_trap_report");
+    out_line(cx, "1:");
+    m68_illegal(cx);
+    out_line(cx, "    bra 1b");
+    bare_routine_end(cx, "mvc_bare_report");
+    bare_routine(cx, "mvc_bare_stack");
+    $if (thread_limit_on(cx)) {
+        m68_mask_interrupts(cx);
+        out_line(cx, "    move.l #__mvc_stack_limit, %d3");
+        out_line(cx, "    move.l %d3, mvc_stack_limit");
+    }
+    out_line(cx, "    move.l #__mvc_stack_top, %d3");
+    out_line(cx, "    move.l %d3, %sp");
+    m68_jump_name(cx, "mvc_bare_report", 0 - 1);
+    bare_routine_end(cx, "mvc_bare_stack");
+    bare_routine(cx, "mvc_fault_entry");
+    m68_constant(cx, "%d0", BARE_FAULT);
+    m68_constant(cx, "%d1", 0);
+    m68_constant(cx, "%d2", 0);
+    m68_jump_name(cx, "mvc_bare_stack", 0 - 1);
+    bare_routine_end(cx, "mvc_fault_entry");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    rts");
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: m68_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { m68_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    m68_runtime(cx);
+    out_data(cx, ".long");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",@progbits");
+}
