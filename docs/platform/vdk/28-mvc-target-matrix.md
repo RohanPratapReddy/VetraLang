@@ -223,7 +223,7 @@ with `--chip` `mvc` writes the start up code, vector table and linker script, an
 | interrupts | `@interrupt` functions save the eight general registers and end in `IRETL`; `(frame, uint32 code)` for vectors with an error code. Segment registers are not reloaded |
 | atomics | one, two and four bytes (`LOCK CMPXCHG`, `LOCK XADD`, `XCHG`); 64 bit atomics and volatile accesses are refused |
 | development run time | as Section 6; `mvc_fault_entry` for vectors without an error code, `mvc_fault_entry_code` for those with; both take it that the privilege level did not change |
-| images | `-c` and `-S` use the host `as --32`; a link uses `ld -m elf_i386` (or `--ld`) with the program's script. No start up code, no multiboot header, no chip descriptions |
+| images | `-c` and `-S` use the host `as --32`; a link uses `ld -m elf_i386` (or `--ld`) with the program's script. With `--chip=pc-multiboot` mvc writes a Multiboot header, start up code and script (page 29, Section 4.1) |
 | memory | one flat model; `ds` and `es` name the same memory (copies use string instructions) |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls |
 | core library | `ports`, `timer` (two word ticks) and the kernel spinlock have 32 bit x86 forms; `interrupts` (the table of x86_64), paging, privilege, faults and context switching do not |
@@ -240,7 +240,7 @@ with `--chip` `mvc` writes the start up code, vector table and linker script, an
 | `$asm` | `$target <- "arm"` or `"thumb"` selects blocks for both instruction sets; `@cfg(target_feature = "thumb-mode")` tells them apart |
 | interrupts | `@interrupt` is refused: exception entry is a `@naked` function with `$asm`; `mvc_fault_entry` for the program's vector table masks IRQ and FIQ |
 | library | context switching has a form without BLX; `panic_stand` masks through the status register and loops without WFI; the RP2040 second core start exists only in Thumb code; the spinlock needs `armv6k` or later |
-| absent | chip descriptions, start up code, mixing with Thumb objects (untested), hosted programs |
+| absent | mixing with Thumb objects (untested), hosted programs. Chip descriptions and start up code: `bcm2835`, `sam9x60`, `sama5d27` (page 29, Section 4.1) |
 
 ## 11. MSP430 (written 2026-12-05, syntax compiled only)
 
@@ -257,10 +257,10 @@ Application Binary Interface (SLAA534A). The places of arguments of one C probe 
 | atomics | one and two bytes, made indivisible by clearing GIE with the status register saved; a non maskable interrupt is not held off |
 | interrupts | `@interrupt` functions save `r4` to `r15` and end in `RETI`; the one parameter, if written, is the address of the saved status register, the program counter behind it. The vector table is the program's |
 | `$asm` | `$target <- "msp430"`; at most four inputs in `r12` to `r15`, output from `r12`; 16 bits at most; `r0` to `r4` cannot be clobbered |
-| development run time | as Section 6; no fault entry (the processor resets on its faults); a trap of a production build clears GIE and stays at one place. The program supplies `__mvc_stack_limit`, `__mvc_stack_top`, start up code and the linker script; the limit needs room for the 14 bytes a function saves and the 10 more of a handler |
+| development run time | as Section 6; no fault entry (the processor resets on its faults); a trap of a production build clears GIE and stays at one place. Without a chip description the program supplies `__mvc_stack_limit`, `__mvc_stack_top`, start up code and the linker script; the limit needs room for the 14 bytes a function saves and the 10 more of a handler |
 | images | `-c` and `-S` use `clang` (whose MSP430 target it marks experimental); a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 32 and 64 bits, `$asm` values wider than 16 bits |
-| library | the core facade without `registers`, `ring`, `timer`; no `library/kernel`, no chip descriptions; the toolkit core facade compiles, the rest of the toolkit was not tried |
+| library | the core facade without `registers`, `ring`, `timer`; no `library/kernel`; chip descriptions and a device library: page 29, Sections 4.1 and 13; the toolkit core facade compiles, the rest of the toolkit was not tried |
 | unconfirmed | no instruction sequence has been executed; agreement of structure layouts with another compiler is not tested |
 
 ## 12. MIPS32 release 2, little endian (written 2026-12-05, syntax compiled only)
@@ -278,10 +278,10 @@ stack; the finer rules of the O32 convention (a 64 bit value in an even and odd 
 | atomics | one, two and four bytes by `LL` and `SC` (the narrow ones on the word around them), ordering by `SYNC`; a development build traps a two byte atomic at an odd address |
 | interrupts | `@interrupt` functions save every register a call may change, `LO` and `HI`, and end in `ERET`. They do not enable interrupts again, do not switch shadow register sets or stacks and do not save DSP or floating point registers; the one parameter is the address of the saved registers. Vectors are the program's |
 | `$asm` | `$target <- "mips"`; at most four inputs in `$a0` to `$a3`, output from `$v0`; the assembler fills branch delay slots unless the block says `.set noreorder`; the preserved registers, `$sp`, `$k0`, `$k1` and `$zero` cannot be clobbered |
-| development run time | as Section 6; `mvc_fault_entry` for the exception vector passes `EPC`. The program supplies `__mvc_stack_limit`, `__mvc_stack_top`, start up code and the linker script |
+| development run time | as Section 6; `mvc_fault_entry` for the exception vector passes `EPC`. Without a chip description the program supplies `__mvc_stack_limit`, `__mvc_stack_top`, start up code and the linker script |
 | images | `-c` and `-S` use `clang` (`mipsel`, no ABI calls, soft float); a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits |
-| library | the core facade; no `library/kernel`, no chip descriptions or start up code; the toolkit core facade compiles, the rest of the toolkit was not tried |
+| library | the core facade; no `library/kernel`; PIC32MX chip descriptions and a device library: page 29, Sections 4.1 and 13; the toolkit core facade compiles, the rest of the toolkit was not tried |
 | unconfirmed | no instruction sequence has been executed; PIC32 errata were not read; agreement with another compiler is not tested |
 
 ## 13. LoongArch64 (written 2026-12-05, syntax compiled only)
@@ -301,7 +301,7 @@ Standard for the LoongArch Architecture (version 20251210), from Loongson's own 
 | development run time | as Section 6; the report clears `CRMD.IE`; `mvc_fault_entry` for an exception entry of the program passes the low 32 bits of `ERA` as the line |
 | images | `-c` and `-S` use `clang` (`lp64s`, soft float, no relaxation); a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls |
-| library | the core facade and the toolkit facades compile; `library/kernel` has the spinlock only; no chip descriptions or start up code |
+| library | the core facade and the toolkit facades compile; `library/kernel` has the spinlock only; one description in the reset state, `loongarch64-reset` (page 29, Section 4.1) |
 | unconfirmed | no instruction sequence has been executed; agreement with another compiler is not tested; processor errata were not read |
 
 ## 14. Hexagon (written 2026-12-05, syntax compiled only)
@@ -356,7 +356,7 @@ names compatible with the embedded ABI; the places of the arguments of one C pro
 | development run time | as Section 6; the report clears `MSR[EE]`; `mvc_fault_entry` for a vector of the program passes `SRR0` |
 | images | `-c` and `-S` use `clang`; a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits |
-| library | the core facade and the toolkit facades compile (little endian device rings are not present, Section 15); `library/kernel` has the spinlock only; no chip descriptions or start up code |
+| library | the core facade and the toolkit facades compile (little endian device rings are not present, Section 15); `library/kernel` has the spinlock only; chip description `mpc860` and a device library: page 29, Sections 4.1 and 13 |
 | unconfirmed | no instruction sequence has been executed; big endian output has never run; agreement with another compiler is not tested; processor errata were not read |
 
 ## 17. SPARC Version 8, 32 bit (written 2026-12-05, syntax compiled only)
@@ -380,5 +380,5 @@ no alignment of the pair, which is also what `clang` does with one C probe.
 | development run time | as Section 6; the report raises `PSR[PIL]` to 15, which does not mask level 15. There is no `mvc_fault_entry`. Everything in it needs the supervisor state |
 | images | `-c` and `-S` use `clang`; a link needs `--ld` and the program's script, and has never been made |
 | refused by name | the user profile, `--pic`, `@interrupt`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits, the two read and write atomics |
-| library | the core facade and the toolkit facades compile; the `library/kernel` facade does not, its locks needing compare and swap; no chip descriptions or start up code |
+| library | the core facade and the toolkit facades compile; the `library/kernel` facade does not, its locks needing compare and swap; chip description `gr712rc` and a device library: page 29, Sections 4.1 and 13 |
 | unconfirmed | no instruction sequence has been executed; window handling with a real trap table is untried; agreement with another compiler is not tested; processor errata (those of LEON parts among them) were not read |

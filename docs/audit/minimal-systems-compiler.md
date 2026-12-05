@@ -852,3 +852,17 @@ up code and linker scripts for x86, ARM state, MSP430, MIPS, LoongArch, Hexagon,
 guide is at hand, a part's memory map from its data sheet is still to be fetched); chip clocks, watchdogs, peripherals and second cores; lock free
 structures with several writers; whatever else pages 28 and 29 list as not written. Not possible as things stand: device barriers on WebAssembly
 (no device) and on ARMv4T, ARMv5TE and ARMv6K (no maker document for the coprocessor operation was read).
+
+Pass of 2026-12-05 over that list, **written, compiled and assembled only, nothing linked or run** (`mvc` rebuilds itself with the stable
+compiler): chip descriptions, start up code and scripts for MSP430, PIC32MX, ARM state, Multiboot x86, SPARC V8, PowerPC and LoongArch64
+(940e764d1, page 29, Section 4.1); device libraries for watchdogs, pins, clocks and second cores (b01ed1e94, Section 13); event flags, timers,
+pools and handler forms of the bound systems (e73ef55d1), Zephyr and NuttX (34e94035e, Section 10); a bounded queue for several writers and a lock
+free slot stack (bd96acfa6, page 33, Section 6.5); null and wild access reports on FreeBSD, macOS, OpenBSD and NetBSD on AArch64 (cf8deb1a6,
+page 28, Section 7).
+
+Resume list after it. Codable, not written: a stack limit for each thread of a real time system (the stack test of every back end compares with
+one linker symbol); device libraries for `ch32v003`, `gd32vf103cb`, `fe310`, `samd21g18a`, `samd51j19a`, `imxrt1062`, the other ESP parts and
+the AVR watchdog, each after its maker's register documents are fetched; the second core of `esp32` and `esp32s3` likewise; source lines in
+OpenBSD and NetBSD fault reports after their state records are read. Refused by name and not written: the reduced AVR core (an instruction
+selection and convention of its own). Waits for the owner: Section 8 of page 29 (Hexagon system documents, LoongArch boards, other PowerPC
+manuals, m68k calling convention, assemblers for further families), the base PowerPC supplement, linkers, and any emulator or board run.
