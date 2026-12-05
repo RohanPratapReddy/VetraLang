@@ -1,0 +1,216 @@
+$lang: 6;
+# The multitaper spectrum of docs/std/math/std-signals-library.md: the sequences most concentrated in a band, as
+# eigenvectors of their commuting tridiagonal matrix (bisection and inverse iteration), and the average of the
+# periodograms taken through them.
+$import: ../kernel/real;
+$import: ./finite;
+$import: ./spectrum;
+
+$const: float64 _MT_PI <- 3.141592653589793;
+$const: uint64 _MT_LONGEST <- 65536;
+
+# count sequences of the given length one after the other, each of unit energy, the most concentrated first
+$struct: TaperSet {
+    $list[float64] values;
+    $list[float64] eigenvalues;     # of the tridiagonal matrix, not the concentration ratios
+    uint64 length;
+    uint64 count;
+}
+
+$struct: TaperSpectrum {
+    $list[float64] frequencies;
+    $list[float64] density;
+}
+
+# how many eigenvalues of the symmetric tridiagonal matrix lie below the mark
+$fn: _mt_below(diagonal: &$list[float64], beside: &$list[float64], mark: float64) -> uint64 {
+    $var: uint64 count <- 0;
+    $var: float64 pivot <- 1.0;
+    $var: uint64 i <- 0;
+    $while (i < diagonal.len()) {
+        $var: float64 next <- diagonal[i] - mark;
+        $if (i > 0) { next <- next - beside[i - 1] * beside[i - 1] / pivot; }
+        $if (next == 0.0) { next <- -0.000000000000000000000000000001; }
+        $if (next < 0.0) { count <- count + 1; }
+        pivot <- next;
+        i <- i + 1;
+    }
+    $ret count;
+}
+
+# solves (matrix - shift) y = x by elimination with row exchanges
+$fn: _mt_solve(diagonal: &$list[float64], beside: &$list[float64], shift: float64, x: &$list[float64], floor: float64) -> $list[float64] {
+    $var: uint64 n <- diagonal.len();
+    $var: $list[float64] main <- $list[float64]::new();
+    $var: $list[float64] upper <- $list[float64]::new();
+    $var: $list[float64] second <- $list[float64]::new();
+    $var: $list[float64] right <- x.clone();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        main.push(diagonal[i] - shift);
+        $var: float64 u <- 0.0;
+        $if (i + 1 < n) { u <- beside[i]; }
+        upper.push(u);
+        second.push(0.0);
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i + 1 < n) {
+        $var: float64 below <- beside[i];
+        $if (r_abs(below) > r_abs(main[i])) {
+            # exchange rows i and i plus one
+            $var: float64 a <- main[i];
+            $var: float64 b <- upper[i];
+            $var: float64 c <- second[i];
+            main[i] <- below;
+            upper[i] <- main[i + 1];
+            second[i] <- upper[i + 1];
+            below <- a;
+            main[i + 1] <- b;
+            upper[i + 1] <- c;
+            $var: float64 t <- right[i];
+            right[i] <- right[i + 1];
+            right[i + 1] <- t;
+        }
+        $if (r_abs(main[i]) < floor) { main[i] <- floor; }
+        $var: float64 f <- below / main[i];
+        main[i + 1] <- main[i + 1] - f * upper[i];
+        upper[i + 1] <- upper[i + 1] - f * second[i];
+        right[i + 1] <- right[i + 1] - f * right[i];
+        i <- i + 1;
+    }
+    $if (r_abs(main[n - 1]) < floor) { main[n - 1] <- floor; }
+    i <- n;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: float64 v <- right[i];
+        $if (i + 1 < n) { v <- v - upper[i] * right[i + 1]; }
+        $if (i + 2 < n) { v <- v - second[i] * right[i + 2]; }
+        right[i] <- v / main[i];
+    }
+    $ret right;
+}
+
+$fn: _mt_unit(x: &mut $list[float64]) -> bool {
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { sum <- sum + x[i] * x[i]; i <- i + 1; }
+    $if (!(sum > 0.0) || !r_is_finite(sum)) { $ret false; }
+    $var: float64 scale <- 1.0 / r_sqrt(sum);
+    i <- 0;
+    $while (i < x.len()) { x[i] <- x[i] * scale; i <- i + 1; }
+    $ret true;
+}
+
+# half_width is the time half bandwidth product, above zero and below half the length. Symmetric sequences have a
+# positive sum, antisymmetric ones rise at the start
+$fn: concentrated_tapers(length: uint64, half_width: float64, count: uint64) -> Result[TaperSet, ShapeFault] {
+    $if (length < 2 || length > _MT_LONGEST || count == 0 || count > length || count > 64 || !(half_width > 0.0 && half_width < 0.5 * (length as float64))) {
+        $ret Result[TaperSet, ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: float64 turn <- r_cos(2.0 * _MT_PI * half_width / (length as float64));
+    $var: $list[float64] diagonal <- $list[float64]::new();
+    $var: $list[float64] beside <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: float64 off <- 0.5 * (((length - 1) as float64) - 2.0 * (i as float64));
+        diagonal.push(off * off * turn);
+        $if (i + 1 < length) { beside.push(0.5 * ((i + 1) as float64) * ((length - i - 1) as float64)); }
+        i <- i + 1;
+    }
+    $var: float64 low <- diagonal[0];
+    $var: float64 high <- diagonal[0];
+    i <- 0;
+    $while (i < length) {
+        $var: float64 reach <- 0.0;
+        $if (i > 0) { reach <- reach + r_abs(beside[i - 1]); }
+        $if (i + 1 < length) { reach <- reach + r_abs(beside[i]); }
+        $if (diagonal[i] - reach < low) { low <- diagonal[i] - reach; }
+        $if (diagonal[i] + reach > high) { high <- diagonal[i] + reach; }
+        i <- i + 1;
+    }
+    $var: float64 floor <- 0.000000000000001 * (r_abs(low) + r_abs(high) + 1.0);
+    $var: $list[float64] values <- $list[float64]::new();
+    $var: $list[float64] marks <- $list[float64]::new();
+    $var: uint64 k <- 0;
+    $while (k < count) {
+        # the eigenvalue with k larger ones above it
+        $var: uint64 wanted <- length - 1 - k;
+        $var: float64 a <- low;
+        $var: float64 b <- high;
+        $var: uint64 round <- 0;
+        $while (round < 120) {
+            $var: float64 middle <- 0.5 * (a + b);
+            $if (_mt_below(&diagonal, &beside, middle) <= wanted) { a <- middle; } $else { b <- middle; }
+            round <- round + 1;
+        }
+        $var: float64 value <- 0.5 * (a + b);
+        $var: $list[float64] v <- $list[float64]::new();
+        i <- 0;
+        $while (i < length) { v.push(1.0 + 0.001 * r_sin(1.7 * ((i + k) as float64))); i <- i + 1; }
+        round <- 0;
+        $while (round < 4) {
+            v <- _mt_solve(&diagonal, &beside, value, &v, floor);
+            # keep clear of the sequences already found
+            $var: uint64 done <- 0;
+            $while (done < k) {
+                $var: float64 along <- 0.0;
+                i <- 0;
+                $while (i < length) { along <- along + v[i] * values[done * length + i]; i <- i + 1; }
+                i <- 0;
+                $while (i < length) { v[i] <- v[i] - along * values[done * length + i]; i <- i + 1; }
+                done <- done + 1;
+            }
+            $if (!_mt_unit(&mut v)) { $ret Result[TaperSet, ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+            round <- round + 1;
+        }
+        $var: float64 lean <- 0.0;
+        i <- 0;
+        $while (i < length) {
+            $var: float64 weight <- 1.0;
+            $if (k % 2 == 1) { weight <- 0.5 * ((length - 1) as float64) - (i as float64); }
+            lean <- lean + weight * v[i];
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < length) {
+            $if (lean < 0.0) { values.push(-v[i]); } $else { values.push(v[i]); }
+            i <- i + 1;
+        }
+        marks.push(value);
+        k <- k + 1;
+    }
+    $ret Result[TaperSet, ShapeFault]::Ok(TaperSet { values: values, eigenvalues: marks, length: length, count: count });
+}
+
+# the one sided density: the plain average over the tapers (no adaptive weighting)
+$fn: multitaper_spectrum(x: &$list[float64], half_width: float64, count: uint64, rate: float64) -> Result[TaperSpectrum, ShapeFault] {
+    $var: uint64 n <- x.len();
+    $if (!(rate > 0.0)) { $ret Result[TaperSpectrum, ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: Result[TaperSet, ShapeFault] got <- concentrated_tapers(n, half_width, count);
+    $if (got.is_err()) { $ret Result[TaperSpectrum, ShapeFault]::Err(got.unwrap_err()); }
+    $var: TaperSet set <- got.unwrap();
+    $var: $list[float64] density <- $list[float64]::new();
+    $var: $list[float64] frequencies <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i <= n // 2) { density.push(0.0); frequencies.push((i as float64) * rate / (n as float64)); i <- i + 1; }
+    $var: uint64 k <- 0;
+    $while (k < count) {
+        $var: $list[float64] re <- $list[float64]::new();
+        $var: $list[float64] im <- $list[float64]::new();
+        i <- 0;
+        $while (i < n) { re.push(x[i] * set.values[k * n + i]); im.push(0.0); i <- i + 1; }
+        $var: Result[ComplexSeries, ShapeFault] turned <- series_transform(&re, &im, false);
+        $if (turned.is_err()) { $ret Result[TaperSpectrum, ShapeFault]::Err(turned.unwrap_err()); }
+        $var: ComplexSeries s <- turned.unwrap();
+        i <- 0;
+        $while (i <= n // 2) {
+            $var: float64 power <- (s.re[i] * s.re[i] + s.im[i] * s.im[i]) / rate;
+            $if (i > 0 && 2 * i != n) { power <- 2.0 * power; }
+            density[i] <- density[i] + power / (count as float64);
+            i <- i + 1;
+        }
+        k <- k + 1;
+    }
+    $ret Result[TaperSpectrum, ShapeFault]::Ok(TaperSpectrum { frequencies: frequencies, density: density });
+}

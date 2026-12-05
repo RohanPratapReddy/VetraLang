@@ -4,6 +4,8 @@ $lang: 6;
 $import: ../../../stdlib/math/numerics/float/scalar/core;
 $import: ../kernel/real;
 $import: ../random/variates;
+$import: ./finite;
+$import: ./spectrum;
 
 $const: float64 _SS_PI <- 3.141592653589793;
 
@@ -253,6 +255,44 @@ $fn: source_normal_noise(source: Fn() -> float64, length: uint64, deviation: flo
     $if (!(deviation >= 0.0)) { $ret out; }
     $var: uint64 i <- 0;
     $while (i < length) { out.push(variate_normal(source, 0.0, deviation)); i <- i + 1; }
+    $ret out;
+}
+
+# noise whose power spectrum falls with the frequency to the given exponent (zero white, one pink, two brown), shaped
+# in the frequency domain from normal noise, without a mean and scaled to the deviation. Empty for fewer than two
+# samples or an exponent outside minus four to four
+$fn: source_colored_noise(source: Fn() -> float64, length: uint64, exponent: float64, deviation: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (length < 2 || !(exponent >= -4.0 && exponent <= 4.0) || !(deviation >= 0.0)) { $ret out; }
+    $var: $list[float64] white <- source_normal_noise(source, length, 1.0);
+    $var: $list[float64] zero <- [];
+    $var: uint64 i <- 0;
+    $while (i < white.len()) { zero.push(0.0); i <- i + 1; }
+    $var: Result[ComplexSeries, ShapeFault] there <- series_transform(&white, &zero, false);
+    $if (there.is_err()) { $ret out; }
+    $var: ComplexSeries s <- there.unwrap();
+    $var: $list[float64] re <- [];
+    $var: $list[float64] im <- [];
+    i <- 0;
+    $while (i < length) {
+        $var: uint64 bin <- i;
+        $if (length - i < bin) { bin <- length - i; }
+        $var: float64 weight <- 0.0;
+        $if (bin > 0) { weight <- r_pow(bin as float64, -0.5 * exponent); }
+        re.push(s.re[i] * weight);
+        im.push(s.im[i] * weight);
+        i <- i + 1;
+    }
+    $var: Result[ComplexSeries, ShapeFault] back <- series_transform(&re, &im, true);
+    $if (back.is_err()) { $ret out; }
+    $var: ComplexSeries t <- back.unwrap();
+    $var: float64 power <- 0.0;
+    i <- 0;
+    $while (i < length) { power <- power + t.re[i] * t.re[i]; i <- i + 1; }
+    $if (!(power > 0.0)) { $ret out; }
+    $var: float64 scale <- deviation / r_sqrt(power / (length as float64));
+    i <- 0;
+    $while (i < length) { out.push(t.re[i] * scale); i <- i + 1; }
     $ret out;
 }
 
