@@ -990,3 +990,59 @@ Not written, and why:
 
 The user library for AArch64 and RV64 has not been linked or run; the signal record, the folder flag of AArch64 and the thread start remain
 unconfirmed on a system of these targets.
+
+## Pass of 2026-12-05: `esp32` and `esp32s3` run from flash, the review finished
+
+**Written and compiled only; no test program was run, nothing was linked for a chip.** This section replaces the lists "Not reviewed" and
+"Not written" of the section above.
+
+Written (e269603be; page 29, Section 4.2): the descriptions `esp32-flash` and `esp32s3-flash`, which place code and constants in flash beside
+internal memory, the application image of the maker's second stage boot loader under `--format=esp`, and
+`esp32s3_second_start_from_flash`. mvc was rebuilt by itself, objects and start up text for the two chips were assembled with the host's
+`clang`, and the new refusals were compiled. No linker for Xtensa is on the development host: that a linker keeps the literal blocks before
+their functions, that the loader accepts the image and all behaviour are unconfirmed.
+
+Defects found and fixed (the rebuilt compiler and probes compiled; the changed and new tests were not run):
+
+| Where | Defect |
+| :--- | :--- |
+| `library/kernel/context` | a new context of x86-64 reached its entry with the stack 8 bytes off the alignment of the calling convention (c1edbdb1a) |
+| `library/kernel/privilege` | a system call could return with `SYSRET` to a non canonical address, which faults while privileged on the user's stack; the comment promised a sixth argument that is not handed on (c1edbdb1a) |
+| `library/user/array`, `queue`, `table`, `tree` | count times width could wrap in a production build and give a block too small (c1edbdb1a) |
+| `library/user/stream` | a base outside 2 to 16 could write below the room of the digits or divide by zero; a line of capacity 0 got a byte (c1edbdb1a) |
+| `library/user/ready` | every interrupting signal started the time of a wait again; a time above 32 bits was cut by the system to another one (c1edbdb1a) |
+| `library/user/lock` | not said that a `Mutex` in shared memory does not work between processes: the comment says it now (c1edbdb1a) |
+| `front/changes` | a second change of one version started from the base again: it dropped the first change, and `$fslf` skipped it (b5884ecf0) |
+| `front/types` | an enum variant after the largest value wrapped; on 16 bit targets rounding could take a channel or a structure past the size limit (b5884ecf0) |
+| `front/syntax` | narrow spellings of the stack and frame pointers passed as clobbers on 32 bit x86 (b16f31d00); `x28` and `x29`, temporaries on RISC-V, were refused as preserved (465d55126) |
+| `command/main` | an output could replace a source under another spelling of its name or an imported one: an output ending `.vtra` is refused (3f1f3258e) |
+
+Further files read, with no other defect found:
+
+| Files under `vetra/vdk/tools/vetrac/mvc/` | How |
+| :--- | :--- |
+| `library/kernel/list`, `redblack`, `hashing`, `frames`, `paging`, `heap`, `spinlock`, `context`, `scheduler`, `waiting`, `faults`, `vpi` | read |
+| `library/core/memory`, `registers`, `ring`, `bitmap`, `ports`, `interrupts`, `units`, `signal_numbers`, `vpi` | read |
+| every file of `library/user/`; its system call numbers, flags and record layouts were compared from memory of the Linux headers, not against the files | read |
+| `front/lexer`, `tags`, `predicate`, `types`, `changes`; `front/syntax` from the parser state to its end and its constant tables | read |
+| `common/base`, `common/platform`, `command/main` | read |
+
+No file of `library/user/`, `library/core/`, `library/kernel/`, `front/`, `common/` or `command/` is left that neither this nor an earlier
+pass has named. A reading finds some defects, not all.
+
+Many older cases of `refuse/cases.txt` leave their functions unmarked. The testing workflow puts the file tag `# [$sync]: [$all]` before each
+case; a runner that does not would see `unmarked_function` before the intended refusal.
+
+Not written:
+
+| Item | What it waits for |
+| :--- | :--- |
+| the thread stack limit on several cores | an owner decision: through what each processor finds its limit word, and who sets it |
+| code in flash for `esp32s2`, `esp32c3`, `esp32c6` and the ESP8266 | nothing but work for the first three (the maker's repository holds the loader's form); not ordered. The ESP8266 loader's form was not read |
+| an image that the ROM boot loader starts from flash without the maker's second stage loader | the set up of the flash interface was not established |
+| the appended digest and other flash settings of `--format=esp` | not written; codable |
+| `--thread-stack-limit` on the reduced AVR core | refused by name; no owner input needed, not written |
+| watchdog modes and the other rows of page 29, Section 13, "Not written" | maker documents, or not ordered |
+| the open questions of the owner (`$race`, interrupt masked atomics on ARMv6-M, channel alignment, the shield drop limit, page 30 word meanings, page 33 Section 11, assemblers, linkers, the m68k convention, the base PowerPC supplement) | the owner |
+
+All tests written in this and the earlier passes since the testing stop wait for the final test round.
