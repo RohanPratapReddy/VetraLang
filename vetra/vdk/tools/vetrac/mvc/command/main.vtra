@@ -55,7 +55,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
     put_str(fd, "  --gc-sections           a section for each function and variable; the link drops the unused ones\n");
     put_str(fd, "  --stack-probe           probe large frames in firmware and kernel code too (user programs always do)\n");
-    put_str(fd, "  --thread-stack-limit    32 bit, 16 bit and LoongArch64 builds: the stack test reads the limit of the running thread from\n");
+    put_str(fd, "  --thread-stack-limit    firmware and kernel builds (not wasm32 or avrrc): the stack test reads the limit of the running thread from\n");
     put_str(fd, "                          the word mvc_stack_limit, which the program sets at every switch (library/rtos/stack_limit)\n");
     put_str(fd, "  -g                      debug information: line table and functions (DWARF); the code does not change\n");
     put_str(fd, "  --library=DIR           library root\n");
@@ -348,7 +348,8 @@ $fn: check_narrow(ptr cx) -> void {
 $fn: check_thread_limit(ptr cx) -> void {
     $if (rd(cx, X_THREAD_LIMIT) == 0) { $ret; }
     $if (wasm_objects(cx)) { die("error[thread_stack_limit]: wasm32 always tests the stack of local variables against the word mvc_stack_limit: leave --thread-stack-limit out and set that word"); }
-    $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[thread_stack_limit]: --thread-stack-limit belongs to firmware and kernel builds; the threads of a user program have the guard pages of the system"); }}
+    $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[thread_stack_limit]: --thread-stack-limit belongs to firmware and kernel builds; the threads of a user program have the guard pages of the system"); }
+}
 # a budget is a plain number inside its range: no value switches a budget off
 $fn: budget_value(ptr text, int64 least, int64 most, ptr word) -> int64 {
     $var: int64 v <- 0;

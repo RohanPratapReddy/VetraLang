@@ -285,7 +285,9 @@ every function that is not `@naked` that its frame, 16 bytes for each argument o
 executes an undefined instruction when they do not. There is no report and no change of stack: the program's exception setup decides what
 happens, and its handler needs room under the limit or a stack of its own above it. The word starts as `__mvc_stack_limit` where the program
 or its script defines the symbol, else as 0, which every stack passes. Refused by name (`thread_stack_limit`) in the user profile, on
-`wasm32`, which always reads a word of that name, and for a program that imports the library without the option. `library/rtos/stack_limit` holds the setter, a table of threads in the program's storage and the rules of the switch hook;
+`wasm32`, which always reads a word of that name, and for a program that imports the library without the option; the reduced AVR core
+refuses it too (`unsupported_target`). `library/rtos/stack_limit` holds the setter, a table of threads in the program's storage and the rules
+of the switch hook;
 `library/rtos/rtthread_stacks` installs it through `rt_scheduler_sethook`. The other bound systems take switch hooks from their configuration in
 C or assembly, or declare none (CMSIS-RTOS2), so the program writes those few lines. Not covered: several cores, code of other compilers, and
 overflow of an interrupt stack that lies above the limit in force.
