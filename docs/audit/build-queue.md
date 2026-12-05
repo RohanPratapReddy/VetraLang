@@ -15,7 +15,7 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | executor step 2 (owner, 2026-12-05): checked input, runs `compl --emit-vbf` output, two error codes | `docs/platform/vbf`, `docs/platform/vvm` | `vdk/vre/vvm` | stopped 2026-12-05 with uncommitted, unverified work in `vdk/vre/vvm` (4 files changed, `container_run.vtra` and its build script new); then asynchronous execution, sync marks, locks, deadlock resolvers and schedulers in executor and interpreter (owner, 2026-12-05) |
+| 1 | executor step 2 (owner, 2026-12-05): checked input, runs `compl --emit-vbf` output, two error codes | `docs/platform/vbf`, `docs/platform/vvm` | `vdk/vre/vvm` | stopped 2026-12-05 with uncommitted, unverified work in `vdk/vre/vvm` (4 files changed, `container_run.vtra` and its build script new); then asynchronous execution, sync marks, locks, deadlock resolvers and schedulers (Earliest Eligible Virtual Deadline First based) in executor and interpreter (owner, 2026-12-05) |
 | 2 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | stopped 2026-12-05 during a recheck; M list pushed through c6104233d and e5aaf23eb, report not received |
 | 3 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | first make `engines/math/calculus/grad/gst` and `ag` clean under `compl --strict-tree` (second names and use after move first), then the other engine folders; report each clean folder to the compiler for its strict list (owner, 2026-12-05). Then: E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
 | 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
@@ -612,6 +612,7 @@ Owner words: "also tell mvc to be mixture of sync + async as a feature since tra
 
 Owner words: "also tell mvc executor to have this locks and deadlocks resolvers and schedulers since concurrency and async produces these, similarly queue this in executor and interpreter as well !!!"
 
+- Owner: "for locks, deadlocks and scheduling use Earliest Eligible Virtual Deadline First based approach. message mvc agent and also queue this for executor and interpreter as well !!!": EEVDF is the basis and default scheduler, lock waiter order and the information for deadlock victims and starvation, in `mvc` now and in the executor and interpreter when resumed.
 - `mvc` executor: now (locks for sync and async code, selectable schedulers, deadlock prevention, detection and chosen resolution).
 - Executor and interpreter (`vdk/vre/vvm`, held): queued with their asynchronous execution; the same behaviour, designed once and reused where possible.
 
