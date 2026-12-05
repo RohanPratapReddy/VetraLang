@@ -135,7 +135,7 @@ One type, `MvcLock`, holds units; a request takes some of them.
 | sequence lock | `MvcSequence` (`library/core/queuelocks`) | readers never block the writer and read again; writers need a lock of their own; data read while written must be volatile or relaxed atomic |
 | ticket lock of the job pool | `MvcTicket` (`library/core/cores`) | as the kernel library's spin lock, without a processor hint |
 
-Read copy update and lock free structures with several writers are **not written**.
+Tracked locks across cores and read copy update are in Sections 6.3 and 6.4. Lock free structures with several writers are **not written**.
 
 ## 5. Deadlocks
 
@@ -209,6 +209,29 @@ priorities or fairness between queues; `MvcSched`, `MvcLock`, channels, futures 
 `mvc_kernel_await` does the same inside a stacked task; `mvc_kernel_wait` lets an asynchronous task wait for a stacked one. Cooperative, one core.
 Tracked locks are not shared between the two schedulers.
 
+### 6.3 Tracked locks across cores (`library/core/crosslocks`)
+
+Written 2026-12-05, compiled only. Needs atomics with fetch and add (kernel and user profiles; refused by the compiler on Xtensa and SPARC).
+
+| Item | Meaning |
+| :--- | :--- |
+| `MvcCrossDomain` over `MvcCrossOwner[n]` | owners are numbers, one for each context that takes locks; 8 locks held by an owner |
+| `MvcCrossLock` | a mutex, handed to the longest waiter; a rank for ranked domains |
+| `mvc_cross_acquire` (`$async`), `mvc_cross_acquire_sync` (spins), `mvc_cross_try`, `mvc_cross_release` | a limit in polls or spins, 0 without |
+| prevention | a ranked domain refuses a request whose rank is not above every rank held (`MVC_SYNC_ORDER`) |
+| detection | every request that has to wait follows holder and wait of each owner; a cycle among the locks of the domain answers `MVC_SYNC_DEADLOCK`, or stops (`MVC_RESOLVE_STOP`) |
+
+Limits: one ticket lock guards a whole domain; mutexes only, no inheritance, no scheduler order; a waiting task is polled; cycles through
+`MvcLock`, another domain, a spin lock or any other wait are not seen; not for interrupt handlers.
+
+### 6.4 Read copy update (`library/core/rcu`)
+
+Written 2026-12-05, compiled only. Readers mark entry and exit in a slot of their own (`mvc_rcu_read_begin`, `mvc_rcu_read_end`, nesting
+allowed); a writer publishes the address of a new copy (`mvc_rcu_publish`), begins a grace period (`mvc_rcu_start`) and reuses the old storage
+once `mvc_rcu_elapsed` answers true (`mvc_rcu_synchronize` spins, `mvc_rcu_wait` suspends). Nothing tests that each context has its own slot,
+that data is reached only inside through the fetched address, that writers keep each other out, or that no reader stays inside for good. There
+are no deferred release callbacks and nothing is released. Memory ordering has been reasoned about only, never exercised.
+
 ## 7. Storage
 
 | Object | Supplied by | Size |
@@ -263,7 +286,8 @@ Added later on 2026-12-05: `cores.vtra`, `queuelocks.vtra`, `library/kernel/adap
 lines (`middle/words.vtra`). Syntax compiled only (probes in the kernel and firmware profiles; test `run/lock_cores`, not run). Memory ordering
 between cores has been reasoned about only, never exercised.
 
-Not written: read copy update, lock free structures with several writers, tracked locks across cores, tests of the schedulers and tracked locks.
+Then `crosslocks.vtra` and `rcu.vtra` (Sections 6.3, 6.4; test `run/cross_core_sync`, not run). Not written: lock free structures with several
+writers, tests run of the schedulers and tracked locks.
 
 ## 10. Executor and interpreter (`vdk/vre/vvm`)
 
