@@ -582,6 +582,13 @@ Owner words: "stop all other agents. keep only mvc and compiler agents working, 
 - Waits for the owner: a safety check refused an `mvc` command that ran `library_user.vtra` and `library_signals.vtra` under `nano-debug` and `run`; both are unverified against the new changes and no pass runs them.
 - `mvc` 32 bit pass (d9a9a3370, 384219676, ed5f65236): pointer width per target; RV32IMAC and Cortex-M back ends with a bare metal development run time, checked as bytes only; AVR, Xtensa and other operating systems not built and (targets) refused by name. Executing and linking the 32 bit output needs an emulator, boards or linkers that the owner or a runner provides. Open work: `minimal-systems-compiler.md`, "Pass of 2026-12-05: 32 bit targets".
 
+## Owner: `mvc` for popular chips (2026-12-05)
+
+Owner words: "build for all popular chips in the market !!!"
+
+- `mvc`, after architectures and platforms: chip descriptions as data (memory, vectors, startup, fault reporting), a chip table with each state, AVR, Xtensa, RISC-V and Cortex-M families first; families without a back end listed as not built.
+- Freely published maker documents may be downloaded to `.dmp/.chips` (not committed). Nothing is flashed or run on this host.
+
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
