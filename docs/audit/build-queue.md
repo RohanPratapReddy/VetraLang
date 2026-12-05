@@ -603,6 +603,7 @@ Owner words: "also tell mvc to be mixture of sync + async as a feature since tra
 - Owner addition: "tell mvc to add/include these keywords as well for async operations along with $await, also keep: $future, $past, $present, $promise, $request,... so on !!!". Words without a convention get proposed meanings for the owner.
 - Owner, then: "send this to compiler as well" (the keyword order) "and also add additional keywords required as well since Vetra is a 100% async runtime language !!!". Compiler and `mvc` add the required words with one meaning; existing synchronous code keeps its meaning unless the owner rules otherwise.
 - Owner clarification: "I mean, compiled code will be as it is; code execution by executor and interpreter will be asynchronous that what 100% async runtime mean !!!". Native code keeps its meaning; the executor and interpreter run programs asynchronously. For the held executor work: asynchronous execution in all its modes.
+- Owner: "now add some sync keywords as well to compiler: $sync, $on, $with, $from, $to, $at, .... so on for explicitly telling executor or interpreter to execute these functions or containers code segments synchronously !!!". Compiler: new forms that leave the existing meanings of `$sync`, `$with`, `$from` and `$to` unchanged.
 - `mvc`: built-in async beside sync, forms from the conventions, storage supplied by the program, no operating system needed; design page, then code.
 - The warning is documented. Existing development checks stay mandatory; the page lists the async faults they do not catch.
 
