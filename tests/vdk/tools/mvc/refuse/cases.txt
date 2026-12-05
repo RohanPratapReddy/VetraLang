@@ -2475,6 +2475,18 @@ $fn: go(*uint8 p) -> uint8 { $ret p[5000000000]; }
 $fn: go(f32 x) -> f32 { $ret x + x; }
 === narrow_system_call | profile_refused | --profile=firmware --target=riscv32
 $fn: go() -> i64 { $ret $sys_call(39); }
+=== wasm_user_profile | unsupported_target | --target=wasm32
+$fn: go() -> void { }
+=== wasm_assembly | unsupported_target | --profile=kernel --target=wasm32
+$fn: go() -> void { $unsafe { $asm: ($target <- "wasm32") { nop } } }
+=== wasm_naked | unsupported_target | --profile=kernel --target=wasm32
+@naked $fn: go() -> void { }
+=== wasm_linker | unsupported_target | --profile=kernel --target=wasm32 --entry=go
+$fn: go() -> void { }
+=== wasm_system_call | profile_refused | --profile=kernel --target=wasm32
+$fn: go() -> i64 { $ret $sys_call(39); }
+=== wasm_wide_volatile | access_too_wide | --profile=firmware --target=wasm32
+$fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
 === system_unknown | unsupported_target | --os=plan
 $fn: go() -> void { }
 === system_freestanding | profile_refused | --profile=kernel --os=linux

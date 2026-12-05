@@ -13,7 +13,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  -S | -c | --link        write assembly | an object | a linked program\n");
     put_str(fd, "  --profile=NAME          firmware, kernel or user (default user)\n");
     put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64; for firmware and kernels also riscv32,\n");
-    put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M)\n");
+    put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M), wasm32 (WebAssembly objects)\n");
     put_str(fd, "  --os=NAME               the system of a user program: linux (default), freebsd, netbsd (static programs on x86_64, and\n");
     put_str(fd, "                          freebsd on arm64 and riscv64 with --ld); openbsd, netbsd on arm64 and macos: objects, linked\n");
     put_str(fd, "                          there; windows: programs on x86_64 (kernel32), objects on arm64\n");
@@ -85,10 +85,11 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=riscv64")) { wr(cx, X_TARGET, TARGET_RISCV64); }
         $else $if (str_eq(w, "--target=riscv32")) { wr(cx, X_TARGET, TARGET_RISCV32); }
         $else $if (cortex_core(w) != 0) { wr(cx, X_TARGET, TARGET_THUMB); wr(cx, X_CORE, cortex_core(w)); }
+        $else $if (str_eq(w, "--target=wasm32")) { wr(cx, X_TARGET, TARGET_WASM32); }
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);
             put_str(2, "\n");
-            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main. AVR, Xtensa and every other target are not built");
+            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, wasm32. AVR, Xtensa and every other target are not built");
         }
         $else $if (value_of(w, "--os=") as int64 != 0) {
             $var: int64 system <- system_named(value_of(w, "--os="));
@@ -148,6 +149,9 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     check_format(cx, cf);
     check_narrow(cx);
     $if (rd(cx, X_TARGET) == TARGET_THUMB && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Cortex-M code of mvc holds absolute addresses"); }
+    $if (wasm_objects(cx) && (rd(cf, CF_PIC) != 0 || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || rd(cx, X_SECTIONS) != 0)) {
+        die("error[unsupported_target]: wasm32 builds relocatable objects (each function and variable already in its own section); --pic, --gc-sections, -T and --entry belong to the WebAssembly linker, which this host does not have");
+    }
     check_system(cx, cf);
     check_build(cx);
 }
@@ -198,7 +202,8 @@ $fn: check_narrow(ptr cx) -> void {
     $if (rd(cx, X_PROBE) != 0) { die("error[unsupported_target]: --stack-probe is not built for the 32 bit targets; their development build tests the stack limit at every function entry"); }
     $if (rd(cx, X_BUILD) == BUILD_DEVELOPMENT) {
         wr(cx, X_BARE, 1);
-        put_str(2, "mvc: development build for a 32 bit target: the stack limit and every check are tested; not carried: time, memory and leak budgets, record of exercised functions\n");
+        $if (wasm_objects(cx)) { put_str(2, "mvc: development build for wasm32: every check is tested and the stack of local variables against mvc_stack_limit; not carried: a report of faults (the engine ends the program), time, memory and leak budgets, record of exercised functions\n"); }
+        $else { put_str(2, "mvc: development build for a 32 bit target: the stack limit and every check are tested; not carried: time, memory and leak budgets, record of exercised functions\n"); }
     }
 }
 # a budget is a plain number inside its range: no value switches a budget off
@@ -305,7 +310,8 @@ $fn: load_development(ptr cx) -> void {
 # the 32 bit targets have no instructions for much of the 64 bit arithmetic: the functions that compute it are compiled with the program,
 # and only those the program reaches are written
 $fn: load_wide(ptr cx) -> void {
-    $if (narrow_pointers(cx)) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/wide.vtra")); }
+    # WebAssembly computes with 64 bits itself
+    $if (narrow_pointers(cx) && !wasm_objects(cx)) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/wide.vtra")); }
 }
 # asked for, but this build carries no runtime that could write the record, or none that could hold the program to the budget
 $fn: check_exercised(ptr cx) -> void {

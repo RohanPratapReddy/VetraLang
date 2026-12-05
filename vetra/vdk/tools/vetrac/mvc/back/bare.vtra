@@ -78,9 +78,15 @@ $fn: bare_file_names(ptr cx) -> void {
     $var: int64 i <- 0;
     $while (i < list_len(files)) {
         $var: ptr text <- list_get(files, i) as ptr;
-        out_with(cx, "    .section .rodata.mvc_file.", i, ",\"a\",%progbits");
+        $if (wasm_objects(cx)) { out_with(cx, "    .section .rodata..Lbf", i, ",\"\",@"); }
+        $else { out_with(cx, "    .section .rodata.mvc_file.", i, ",\"a\",%progbits"); }
         out_with(cx, ".Lbf", i, ":");
         out_bytes(cx, text, str_len(text) + 1);
+        $if (wasm_objects(cx)) {
+            out_text(cx, "    .size .Lbf");
+            out_number(cx, i);
+            out_with(cx, ", ", str_len(text) + 1, "");
+        }
         i <- i + 1;
     }
 }

@@ -1,0 +1,515 @@
+$lang: 6;
+# mvc, wasm32: instruction selection, written as the assembly text that the assembler of clang reads (it tests the types of the value stack).
+# Every temporary is a local of type i64 that holds its value extended as its type says, as on the other targets. The value stack is empty
+# between two instructions of the intermediate form. Local variables lie in linear memory below a frame pointer on the stack of the linker
+# (__stack_pointer). Pointers are 32 bits.
+#
+# Needs the bulk memory and the atomics features. Memory orders: every atomic access of WebAssembly is sequentially consistent.
+
+# the state of the function being written
+$const: int64 WF_FN <- 0;
+$const: int64 WF_PARAMS <- 8;
+$const: int64 WF_ARGUMENTS <- 16;
+# the block of every label, the number of blocks, the block being written
+$const: int64 WF_LABELS <- 24;
+$const: int64 WF_BLOCKS <- 32;
+$const: int64 WF_BLOCK <- 40;
+$const: int64 WF_FRAME <- 48;
+$const: int64 WF_BYTES <- 56;
+
+$fn: w_op(ptr cx, ptr text) -> void { out_named(cx, "    ", text, ""); }
+$fn: w_number(ptr cx, ptr op, int64 v) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_with(cx, " ", v, "");
+}
+$fn: w_name(ptr cx, ptr op, ptr name) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_named(cx, " ", name, "");
+}
+# the locals after the parameters: the temporaries, three scratch words of 64 bits, the frame pointer and the next block
+$fn: w_temp(ptr wf, int64 t) -> int64 { $ret rd(wf, WF_PARAMS) + t; }
+$fn: w_scratch(ptr wf, int64 k) -> int64 { $ret rd(wf, WF_PARAMS) + rd(rdp(wf, WF_FN), IF_TEMPS) + k; }
+$fn: w_frame_local(ptr wf) -> int64 { $ret w_scratch(wf, 3); }
+$fn: w_state_local(ptr wf) -> int64 { $ret w_scratch(wf, 4); }
+$fn: w_get(ptr cx, ptr wf, int64 t) -> void { w_number(cx, "local.get", w_temp(wf, t)); }
+# the low 32 bits of a temporary: an address or a narrow argument
+$fn: w_get32(ptr cx, ptr wf, int64 t) -> void {
+    w_get(cx, wf, t);
+    w_op(cx, "i32.wrap_i64");
+}
+$fn: w_set(ptr cx, ptr wf, int64 d) -> void { w_number(cx, "local.set", w_temp(wf, d)); }
+$fn: w_save(ptr cx, ptr wf, int64 k) -> void { w_number(cx, "local.set", w_scratch(wf, k)); }
+$fn: w_load_scratch(ptr cx, ptr wf, int64 k) -> void { w_number(cx, "local.get", w_scratch(wf, k)); }
+$fn: w_constant(ptr cx, int64 v) -> void { w_number(cx, "i64.const", v); }
+# the smallest 64 bit value
+$fn: w_smallest(ptr cx) -> void { w_op(cx, "i64.const -9223372036854775808"); }
+# extends the i64 on the stack from a width as its signedness says
+$fn: w_extend(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n >= 8) { $ret; }
+    $if (signed_width(w)) {
+        $if (n == 1) { w_op(cx, "i64.extend8_s"); }
+        $else $if (n == 2) { w_op(cx, "i64.extend16_s"); }
+        $else { w_op(cx, "i64.extend32_s"); }
+    } $else {
+        w_constant(cx, (1 <&s (n * 8)) - 1);
+        w_op(cx, "i64.and");
+    }
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build the report with the file and line, otherwise an undefined instruction
+$fn: w_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) {
+        $var: ptr tok <- rdp(cx, X_AT_TOKEN);
+        $var: int64 file <- -1;
+        $var: int64 line <- 0;
+        $if (development_has_token(tok)) { file <- bare_file(cx, tok); line <- debug_line_of(cx, tok); }
+        w_number(cx, "i32.const", kind);
+        $if (file < 0) { w_op(cx, "i32.const 0"); }
+        $else { out_with(cx, "    i32.const .Lbf", file, ""); }
+        w_number(cx, "i32.const", line);
+        w_op(cx, "call mvc_bare_report");
+    }
+    w_op(cx, "unreachable");
+}
+# traps when the condition on the stack is true
+$fn: w_trap_when(ptr cx, int64 kind) -> void {
+    w_op(cx, "if");
+    w_trap(cx, kind);
+    w_op(cx, "end_if");
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+$fn: w_both(ptr cx, ptr wf, int64 a, int64 b) -> void {
+    w_get(cx, wf, a);
+    w_get(cx, wf, b);
+}
+$fn: w_two(ptr cx, ptr wf, int64 a, int64 b, ptr op) -> void {
+    w_both(cx, wf, a, b);
+    w_op(cx, op);
+}
+# the signs tell whether a sum or a difference left the 64 bits: (first ^ result) & (other ^ result) is negative
+$fn: w_sign_test(ptr cx, ptr wf, int64 x, int64 y, int64 z, bool y_is_result) -> void {
+    w_get(cx, wf, x);
+    $if (y_is_result) { w_load_scratch(cx, wf, 0); } $else { w_get(cx, wf, y); }
+    w_op(cx, "i64.xor");
+    w_get(cx, wf, z);
+    w_load_scratch(cx, wf, 0);
+    w_op(cx, "i64.xor");
+    w_op(cx, "i64.and");
+    w_constant(cx, 0);
+    w_op(cx, "i64.lt_s");
+    w_trap_when(cx, TRAP_OVERFLOW);
+}
+# scratch 0 holds the result of a checked addition, subtraction or product of temporaries a and b
+$fn: w_overflow(ptr cx, ptr wf, int64 op, int64 a, int64 b, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $if (size_of_width(w) < 8) {
+        # the exact result fits the 64 bits: it is out of range when cutting it to the width changes it
+        w_load_scratch(cx, wf, 0);
+        w_extend(cx, w);
+        w_load_scratch(cx, wf, 0);
+        w_op(cx, "i64.ne");
+        w_trap_when(cx, TRAP_OVERFLOW);
+    } $else $if (op == B_ADD && s) { w_sign_test(cx, wf, a, 0, b, true); }
+    $else $if (op == B_SUB && s) { w_sign_test(cx, wf, a, b, a, false); }
+    $else $if (op == B_ADD) {
+        w_load_scratch(cx, wf, 0);
+        w_get(cx, wf, a);
+        w_op(cx, "i64.lt_u");
+        w_trap_when(cx, TRAP_OVERFLOW);
+    } $else $if (op == B_SUB) {
+        w_two(cx, wf, a, b, "i64.lt_u");
+        w_trap_when(cx, TRAP_OVERFLOW);
+    } $else {
+        w_get(cx, wf, a);
+        w_constant(cx, 0);
+        w_op(cx, "i64.ne");
+        w_op(cx, "if");
+        $if (s) {
+            # the division below would itself trap for the smallest value divided by -1
+            w_get(cx, wf, a);
+            w_constant(cx, 0 - 1);
+            w_op(cx, "i64.eq");
+            w_get(cx, wf, b);
+            w_smallest(cx);
+            w_op(cx, "i64.eq");
+            w_op(cx, "i32.and");
+            w_trap_when(cx, TRAP_OVERFLOW);
+        }
+        w_load_scratch(cx, wf, 0);
+        w_get(cx, wf, a);
+        $if (s) { w_op(cx, "i64.div_s"); } $else { w_op(cx, "i64.div_u"); }
+        w_get(cx, wf, b);
+        w_op(cx, "i64.ne");
+        w_trap_when(cx, TRAP_OVERFLOW);
+        w_op(cx, "end_if");
+    }
+}
+# leaves the quotient or remainder in scratch 0
+$fn: w_divide(ptr cx, ptr wf, int64 op, int64 a, int64 b, int64 w) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $var: bool floored <- op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER;
+    $var: int64 n <- size_of_width(w);
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        w_get(cx, wf, b);
+        w_op(cx, "i64.eqz");
+        w_trap_when(cx, TRAP_DIVIDE);
+    }
+    $if (!signed_width(w)) {
+        $if (remainder) { w_two(cx, wf, a, b, "i64.rem_u"); } $else { w_two(cx, wf, a, b, "i64.div_u"); }
+        w_save(cx, wf, 0);
+        $ret;
+    }
+    # a divisor of -1 is taken apart: the smallest value has no quotient, and the processor would trap for it
+    w_get(cx, wf, b);
+    w_constant(cx, 0 - 1);
+    w_op(cx, "i64.eq");
+    w_op(cx, "if");
+    $if (remainder) { w_constant(cx, 0); }
+    $else {
+        $if ((w & W_CHECK_OVERFLOW) != 0) {
+            w_get(cx, wf, a);
+            $if (n >= 8) { w_smallest(cx); } $else { w_constant(cx, 0 - (1 <&s (n * 8 - 1))); }
+            w_op(cx, "i64.eq");
+            w_trap_when(cx, TRAP_OVERFLOW);
+        }
+        w_constant(cx, 0);
+        w_get(cx, wf, a);
+        w_op(cx, "i64.sub");
+    }
+    w_save(cx, wf, 0);
+    w_op(cx, "else");
+    $if (remainder) { w_two(cx, wf, a, b, "i64.rem_s"); } $else { w_two(cx, wf, a, b, "i64.div_s"); }
+    w_save(cx, wf, 0);
+    $if (floored) {
+        # a remainder whose sign differs from the divisor's moves the quotient down by one
+        w_two(cx, wf, a, b, "i64.rem_s");
+        w_save(cx, wf, 1);
+        w_load_scratch(cx, wf, 1);
+        w_constant(cx, 0);
+        w_op(cx, "i64.ne");
+        w_load_scratch(cx, wf, 1);
+        w_get(cx, wf, b);
+        w_op(cx, "i64.xor");
+        w_constant(cx, 0);
+        w_op(cx, "i64.lt_s");
+        w_op(cx, "i32.and");
+        w_op(cx, "if");
+        w_load_scratch(cx, wf, 0);
+        $if (remainder) {
+            w_get(cx, wf, b);
+            w_op(cx, "i64.add");
+        } $else {
+            w_constant(cx, 1);
+            w_op(cx, "i64.sub");
+        }
+        w_save(cx, wf, 0);
+        w_op(cx, "end_if");
+    }
+    w_op(cx, "end_if");
+}
+# the instruction shifts by the low six bits of the count; a count that reaches the width of the type traps, fills or is cut to the width
+$fn: w_shift(ptr cx, ptr wf, int64 op, int64 a, int64 b, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic <- op == B_SHR && signed_width(w);
+    $var: bool fill <- (w & W_SHIFT_FILL) != 0 && (w & W_CHECK_SHIFT) == 0;
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        w_get(cx, wf, b);
+        w_constant(cx, bits);
+        w_op(cx, "i64.ge_u");
+        w_trap_when(cx, TRAP_SHIFT);
+    }
+    w_get(cx, wf, a);
+    $if (fill && arithmetic) {
+        w_constant(cx, bits - 1);
+        w_get(cx, wf, b);
+        w_get(cx, wf, b);
+        w_constant(cx, bits);
+        w_op(cx, "i64.ge_u");
+        w_op(cx, "i64.select");
+    } $else {
+        w_get(cx, wf, b);
+        w_constant(cx, bits - 1);
+        w_op(cx, "i64.and");
+    }
+    $if (op == B_SHL) { w_op(cx, "i64.shl"); }
+    $else $if (arithmetic) { w_op(cx, "i64.shr_s"); }
+    $else { w_op(cx, "i64.shr_u"); }
+    w_save(cx, wf, 0);
+    $if (fill && !arithmetic) {
+        w_constant(cx, 0);
+        w_load_scratch(cx, wf, 0);
+        w_get(cx, wf, b);
+        w_constant(cx, bits);
+        w_op(cx, "i64.ge_u");
+        w_op(cx, "i64.select");
+        w_save(cx, wf, 0);
+    }
+}
+$fn: w_binary(ptr cx, ptr wf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $if (op == B_ADD || op == B_SUB || op == B_MUL) {
+        $if (op == B_ADD) { w_two(cx, wf, a, b, "i64.add"); }
+        $else $if (op == B_SUB) { w_two(cx, wf, a, b, "i64.sub"); }
+        $else { w_two(cx, wf, a, b, "i64.mul"); }
+        w_save(cx, wf, 0);
+        $if ((w & W_CHECK_OVERFLOW) != 0) { w_overflow(cx, wf, op, a, b, w); }
+    } $else $if (is_division(op)) {
+        w_divide(cx, wf, op, a, b, w);
+        $if (size_of_width(w) < 8 && (w & W_CHECK_OVERFLOW) != 0 && signed_width(w)) { w_overflow(cx, wf, op, a, b, w); }
+    } $else $if (op == B_AND) { w_two(cx, wf, a, b, "i64.and"); w_save(cx, wf, 0); }
+    $else $if (op == B_OR) { w_two(cx, wf, a, b, "i64.or"); w_save(cx, wf, 0); }
+    $else $if (op == B_XOR) { w_two(cx, wf, a, b, "i64.xor"); w_save(cx, wf, 0); }
+    $else { w_shift(cx, wf, op, a, b, w); }
+    w_load_scratch(cx, wf, 0);
+    w_extend(cx, w);
+    w_set(cx, wf, d);
+}
+$fn: w_condition(int64 c, bool s) -> ptr {
+    $if (c == C_EQ) { $ret "i64.eq"; }
+    $if (c == C_NE) { $ret "i64.ne"; }
+    $if (c == C_LT) { $if (s) { $ret "i64.lt_s"; } $ret "i64.lt_u"; }
+    $if (c == C_LE) { $if (s) { $ret "i64.le_s"; } $ret "i64.le_u"; }
+    $if (c == C_GT) { $if (s) { $ret "i64.gt_s"; } $ret "i64.gt_u"; }
+    $if (s) { $ret "i64.ge_s"; }
+    $ret "i64.ge_u";
+}
+# the i32 condition on the stack becomes the temporary d
+$fn: w_set_condition(ptr cx, ptr wf, int64 d) -> void {
+    w_op(cx, "i64.extend_i32_u");
+    w_set(cx, wf, d);
+}
+$fn: w_negate(ptr cx, ptr wf, int64 d, int64 a, int64 w) -> void {
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $if (check && size_of_width(w) == 8) {
+        w_get(cx, wf, a);
+        w_smallest(cx);
+        w_op(cx, "i64.eq");
+        w_trap_when(cx, TRAP_OVERFLOW);
+    }
+    w_constant(cx, 0);
+    w_get(cx, wf, a);
+    w_op(cx, "i64.sub");
+    w_save(cx, wf, 0);
+    $if (check && size_of_width(w) < 8) { w_overflow(cx, wf, B_SUB, a, a, w); }
+    w_load_scratch(cx, wf, 0);
+    w_extend(cx, w);
+    w_set(cx, wf, d);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+$fn: w_load_name(int64 w) -> ptr {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n == 1) { $if (s) { $ret "i64.load8_s"; } $ret "i64.load8_u"; }
+    $if (n == 2) { $if (s) { $ret "i64.load16_s"; } $ret "i64.load16_u"; }
+    $if (n == 4) { $if (s) { $ret "i64.load32_s"; } $ret "i64.load32_u"; }
+    $ret "i64.load";
+}
+$fn: w_store_name(int64 n) -> ptr {
+    $if (n == 1) { $ret "i64.store8"; }
+    $if (n == 2) { $ret "i64.store16"; }
+    $if (n == 4) { $ret "i64.store32"; }
+    $ret "i64.store";
+}
+# no alignment is assumed
+$fn: w_access(ptr cx, ptr name) -> void { out_named(cx, "    ", name, " 0:p2align=0"); }
+$fn: w_atomic(ptr cx, int64 n, ptr one, ptr two, ptr four, ptr eight) -> void {
+    $var: ptr name <- eight;
+    $if (n == 1) { name <- one; }
+    $else $if (n == 2) { name <- two; }
+    $else $if (n == 4) { name <- four; }
+    out_named(cx, "    ", name, " 0");
+}
+
+# ---- control ----------------------------------------------------------------------------------------------------------------------------
+# continues in the block of a label; deeper counts the enclosing if statements
+$fn: w_jump(ptr cx, ptr wf, int64 label, int64 deeper) -> void {
+    $var: ptr found <- map_find(rdp(wf, WF_LABELS), label);
+    $if (found as int64 == 0) { die("mvc: a label the wasm back end does not know"); }
+    w_number(cx, "i32.const", rd(found, 0));
+    w_number(cx, "local.set", w_state_local(wf));
+    w_number(cx, "br", rd(wf, WF_BLOCKS) - 1 - rd(wf, WF_BLOCK) + deeper);
+}
+$fn: w_leave(ptr cx, ptr wf) -> void {
+    w_number(cx, "local.get", w_frame_local(wf));
+    w_op(cx, "global.set __stack_pointer");
+}
+$fn: w_value_type(int64 w) -> ptr { $if (size_of_width(w) > 4) { $ret "i64"; } $ret "i32"; }
+# "(i32, i64) -> (i64)": the widths of the parameters, and of the result unless it is below zero
+$fn: w_signature(ptr cx, ptr widths, int64 result) -> void {
+    out_text(cx, "(");
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) {
+        $if (i != 0) { out_text(cx, ", "); }
+        out_text(cx, w_value_type(list_get(widths, i)));
+        i <- i + 1;
+    }
+    out_text(cx, ") -> (");
+    $if (result >= 0) { out_text(cx, w_value_type(result)); }
+    out_line(cx, ")");
+}
+# collected arguments are pairs (temporary, width word)
+$fn: w_call(ptr cx, ptr wf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(wf, WF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) {
+        w_get(cx, wf, list_get(args, i));
+        $if (size_of_width(list_get(args, i + 1)) <= 4) { w_op(cx, "i32.wrap_i64"); }
+        list_push(cx, widths, list_get(args, i + 1));
+        i <- i + 2;
+    }
+    $var: int64 result <- -1;
+    $if (d >= 0) { result <- w; }
+    $if (name as int64 != 0) { w_name(cx, "call", name); }
+    $else {
+        w_get32(cx, wf, target);
+        out_text(cx, "    call_indirect __indirect_function_table, ");
+        w_signature(cx, widths, result);
+    }
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    # a function compiled elsewhere may leave the upper bits of a narrow result undefined
+    $if (size_of_width(w) <= 4) {
+        w_op(cx, "i64.extend_i32_u");
+        w_extend(cx, w);
+    }
+    w_set(cx, wf, d);
+}
+$fn: w_parameter(ptr cx, ptr wf, int64 offset, int64 k, int64 w) -> void {
+    w_number(cx, "local.get", w_frame_local(wf));
+    w_number(cx, "i32.const", offset);
+    w_op(cx, "i32.sub");
+    w_number(cx, "local.get", k);
+    $var: int64 n <- size_of_width(w);
+    $if (n == 1) { w_access(cx, "i32.store8"); }
+    $else $if (n == 2) { w_access(cx, "i32.store16"); }
+    $else $if (n == 4) { w_access(cx, "i32.store"); }
+    $else { w_access(cx, "i64.store"); }
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: w_instruction(ptr cx, ptr wf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $var: int64 n <- size_of_width(w);
+    $if (op == IR_CONST) {
+        w_constant(cx, a);
+        w_set(cx, wf, d);
+    } $else $if (op == IR_LOCAL) {
+        w_number(cx, "local.get", w_frame_local(wf));
+        w_number(cx, "i32.const", a);
+        w_op(cx, "i32.sub");
+        w_set_condition(cx, wf, d);
+    } $else $if (op == IR_SYMBOL) {
+        w_name(cx, "i32.const", a as ptr);
+        w_set_condition(cx, wf, d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    i32.const .Lstr", a, "");
+        w_set_condition(cx, wf, d);
+    } $else $if (op == IR_LOAD) {
+        w_get32(cx, wf, a);
+        w_access(cx, w_load_name(w));
+        w_set(cx, wf, d);
+    } $else $if (op == IR_STORE) {
+        w_get32(cx, wf, a);
+        w_get(cx, wf, b);
+        w_access(cx, w_store_name(n));
+    } $else $if (op == IR_COPY) {
+        $if (c <= 0) { $ret; }
+        w_get32(cx, wf, a);
+        w_get32(cx, wf, b);
+        w_number(cx, "i32.const", c);
+        w_op(cx, "memory.copy 0, 0");
+    } $else $if (op == IR_ZERO) {
+        $if (c <= 0) { $ret; }
+        w_get32(cx, wf, a);
+        w_op(cx, "i32.const 0");
+        w_number(cx, "i32.const", c);
+        w_op(cx, "memory.fill 0");
+    } $else $if (op == IR_BINARY) { w_binary(cx, wf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) {
+        w_two(cx, wf, a, b, w_condition(c, signed_width(w)));
+        w_set_condition(cx, wf, d);
+    } $else $if (op == IR_NOT) {
+        w_get(cx, wf, a);
+        w_op(cx, "i64.eqz");
+        w_set_condition(cx, wf, d);
+    } $else $if (op == IR_INVERT) {
+        w_get(cx, wf, a);
+        w_constant(cx, 0 - 1);
+        w_op(cx, "i64.xor");
+        w_extend(cx, w);
+        w_set(cx, wf, d);
+    } $else $if (op == IR_NEGATE) { w_negate(cx, wf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        w_get(cx, wf, a);
+        w_extend(cx, w);
+        w_set(cx, wf, d);
+    } $else $if (op == IR_JUMP) { w_jump(cx, wf, c, 0); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        w_get(cx, wf, a);
+        $if (op == IR_JUMP_ZERO) { w_op(cx, "i64.eqz"); }
+        $else {
+            w_constant(cx, 0);
+            w_op(cx, "i64.ne");
+        }
+        w_op(cx, "if");
+        w_jump(cx, wf, c, 1);
+        w_op(cx, "end_if");
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(wf, WF_ARGUMENTS), a);
+        list_push(cx, rdp(wf, WF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { w_call(cx, wf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        w_leave(cx, wf);
+        $if (a >= 0) {
+            w_get(cx, wf, a);
+            $if (n <= 4) { w_op(cx, "i32.wrap_i64"); }
+        }
+        w_op(cx, "return");
+    } $else $if (op == IR_PARAMETER) { w_parameter(cx, wf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) {
+        w_get32(cx, wf, a);
+        w_atomic(cx, n, "i64.atomic.load8_u", "i64.atomic.load16_u", "i64.atomic.load32_u", "i64.atomic.load");
+        w_extend(cx, w);
+        w_set(cx, wf, d);
+    } $else $if (op == IR_ATOMIC_STORE) {
+        w_get32(cx, wf, a);
+        w_get(cx, wf, b);
+        w_atomic(cx, n, "i64.atomic.store8", "i64.atomic.store16", "i64.atomic.store32", "i64.atomic.store");
+    } $else $if (op == IR_ATOMIC_EXCHANGE_IF) {
+        w_get32(cx, wf, a);
+        w_get(cx, wf, b);
+        w_extend(cx, n);
+        w_get(cx, wf, c);
+        w_atomic(cx, n, "i64.atomic.rmw8.cmpxchg_u", "i64.atomic.rmw16.cmpxchg_u", "i64.atomic.rmw32.cmpxchg_u", "i64.atomic.rmw.cmpxchg");
+        w_extend(cx, w);
+        w_set(cx, wf, d);
+    } $else $if (op == IR_ATOMIC_ADD) {
+        w_get32(cx, wf, a);
+        w_get(cx, wf, b);
+        w_atomic(cx, n, "i64.atomic.rmw8.add_u", "i64.atomic.rmw16.add_u", "i64.atomic.rmw32.add_u", "i64.atomic.rmw.add");
+        w_extend(cx, w);
+        w_set(cx, wf, d);
+    } $else $if (op == IR_FENCE) {
+        $if (c != MO_RELAXED) { w_op(cx, "atomic.fence"); }
+    } $else $if (op == IR_BOUNDS) {
+        w_get(cx, wf, a);
+        w_constant(cx, c);
+        w_op(cx, "i64.ge_u");
+        w_trap_when(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        w_two(cx, wf, a, b, "i64.ge_u");
+        w_trap_when(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_TRAP) { w_trap(cx, c); }
+    $else { die("mvc: an instruction the wasm back end does not have"); }
+}

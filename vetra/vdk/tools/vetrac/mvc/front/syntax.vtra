@@ -742,6 +742,8 @@ $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
                 $else $if (str_eq(t, "riscv64")) { target <- TARGET_RISCV64; }
                 $else $if (str_eq(t, "riscv32")) { target <- TARGET_RISCV32; }
                 $else $if (str_eq(t, "thumb") || str_eq(t, "arm")) { target <- TARGET_THUMB; }
+                # read so that the block can be refused by name
+                $else $if (str_eq(t, "wasm32")) { target <- TARGET_WASM32; }
                 $else { fail(cx, tok(ps), "bad_assembly", "unknown assembly target"); }
                 $if (target != rd(cx, X_TARGET)) { here <- 0; }
                 advance(ps);
@@ -914,6 +916,9 @@ $fn: parse_attributes(ptr cx, ptr ps) -> ptr {
     }
     $if (a as int64 != 0 && rd(cx, X_PROFILE) == PROFILE_USER && (rd(a, AT_BITS) & (ATTR_NAKED | ATTR_INTERRUPT | ATTR_SECTION)) != 0) {
         fail(cx, rdp(a, AT_TOKEN), "profile_refused", "sections, naked functions and interrupt handlers are not part of the user profile");
+    }
+    $if (a as int64 != 0 && wasm_objects(cx) && (rd(a, AT_BITS) & (ATTR_SECTION | ATTR_NAKED | ATTR_INTERRUPT | ATTR_USED)) != 0) {
+        fail(cx, rdp(a, AT_TOKEN), "unsupported_target", "WebAssembly has no sections of the program's choice, no naked functions and no interrupts; @used is not written for it");
     }
     $if (a as int64 != 0 && !elf_objects(cx) && (rd(a, AT_BITS) & (ATTR_USED | ATTR_WEAK)) != 0) {
         fail(cx, rdp(a, AT_TOKEN), "unsupported_target", "@used and @weak are written for ELF objects only, not for macOS or Windows");

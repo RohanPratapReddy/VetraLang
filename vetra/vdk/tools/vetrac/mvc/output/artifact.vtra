@@ -36,6 +36,7 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_RISCV64) { rv_emit(cx); }
     $else $if (target == TARGET_RISCV32) { r32_emit(cx); }
     $else $if (target == TARGET_THUMB) { th_emit(cx); }
+    $else $if (target == TARGET_WASM32) { w_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
     debug_finish(cx);
     $ret rdp(cx, X_OUT);
@@ -106,6 +107,11 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, "-mabi=ilp32");
         add_word(cx, l, "-mno-relax");
     } $else $if (target == TARGET_THUMB) { add_word(cx, l, thumb_triple(cx)); }
+    $else $if (target == TARGET_WASM32) {
+        add_word(cx, l, "--target=wasm32-unknown-unknown");
+        add_word(cx, l, "-mbulk-memory");
+        add_word(cx, l, "-matomics");
+    }
     $else {
         add_word(cx, l, "--target=riscv64-unknown-elf");
         # without --float=scalar: no floating registers, and the integer calling convention

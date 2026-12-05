@@ -100,13 +100,20 @@ $fn: out_bytes(ptr cx, ptr bytes, int64 len) -> void {
 $fn: out_strings(ptr cx) -> void {
     $var: ptr s <- rdp(cx, X_STRINGS);
     $if (list_len(s) == 0) { $ret; }
-    out_constants(cx);
+    $if (!wasm_objects(cx)) { out_constants(cx); }
     $var: int64 i <- 0;
     $while (i < list_len(s) // 2) {
-        $if (rd(cx, X_SECTIONS) != 0) { out_with(cx, "    .section .rodata.mvc_string.", i, ",\"a\",%progbits"); }
+        $if (wasm_objects(cx)) { out_with(cx, "    .section .rodata..Lstr", i, ",\"\",@"); }
+        $else $if (rd(cx, X_SECTIONS) != 0) { out_with(cx, "    .section .rodata.mvc_string.", i, ",\"a\",%progbits"); }
         out_with(cx, ".Lstr", i, ":");
         out_bytes(cx, list_get(s, i * 2) as ptr, list_get(s, i * 2 + 1));
         out_line(cx, "    .byte 0");
+        $if (wasm_objects(cx)) {
+            # the length and its zero byte
+            out_text(cx, "    .size .Lstr");
+            out_number(cx, i);
+            out_with(cx, ", ", list_get(s, i * 2 + 1) + 1, "");
+        }
         i <- i + 1;
     }
 }
@@ -190,6 +197,24 @@ $fn: out_data_record(ptr cx, ptr d, ptr address_word) -> void {
     $var: ptr addresses <- rdp(d, DT_ADDRESSES);
     $var: bool constant_data <- rd(d, DT_CONSTANT) != 0;
     $var: bool zero <- rd(d, DT_BYTES) == 0 && list_len(addresses) == 0;
+    $if (wasm_objects(cx)) {
+        $var: ptr base <- ".data.";
+        $if (constant_data) { base <- ".rodata."; }
+        $else $if (zero) { base <- ".bss."; }
+        out_text(cx, "    .section ");
+        out_text(cx, base);
+        out_named(cx, "", name, ",\"\",@");
+        $if ((bits & ATTR_WEAK) != 0) { out_named(cx, "    .weak ", name, ""); }
+        $else { out_named(cx, "    .globl ", name, ""); }
+        out_with(cx, "    .p2align ", power_of(rd(d, DT_ALIGN)), "");
+        out_named(cx, "    .type ", name, ",@object");
+        out_text(cx, "    .size ");
+        out_text(cx, name);
+        out_with(cx, ", ", rd(d, DT_SIZE), "");
+        out_named(cx, "", name, ":");
+        out_data_values(cx, d, zero, address_word);
+        $ret;
+    }
     $var: ptr flags <- "aw";
     $if (constant_data) { flags <- "a"; }
     $if ((bits & ATTR_USED) != 0) { flags <- "awR"; $if (constant_data) { flags <- "aR"; } }
@@ -233,6 +258,11 @@ $fn: out_data_record(ptr cx, ptr d, ptr address_word) -> void {
         out_with(cx, ",", rd(d, DT_SIZE), "");
     }
     out_named(cx, "", name, ":");
+    out_data_values(cx, d, zero, address_word);
+}
+# the bytes of a variable, with the addresses it holds
+$fn: out_data_values(ptr cx, ptr d, bool zero, ptr address_word) -> void {
+    $var: ptr addresses <- rdp(d, DT_ADDRESSES);
     $var: int64 size <- rd(d, DT_SIZE);
     $if (zero) { out_with(cx, "    .zero ", size, ""); $ret; }
     $var: ptr bytes <- data_bytes(cx, d);

@@ -56,5 +56,7 @@ $fn: system_win64(ptr cx) -> bool { $ret system_windows(cx) && rd(cx, X_TARGET) 
 # what the C compilers of the system put before the name of a symbol; every name of a function or a module variable carries it
 $fn: system_prefix(ptr cx) -> ptr { $if (system_apple(cx)) { $ret "_"; } $ret ""; }
 $fn: link_name(ptr cx, ptr name) -> ptr { $if (system_apple(cx)) { $ret join_text(cx, "_", name); } $ret name; }
-# the object files are ELF files everywhere but on macOS (Mach-O) and Windows (COFF)
+# the object files are ELF files everywhere but on macOS (Mach-O), Windows (COFF) and WebAssembly (asked for on its own: no user program
+# is built for it)
 $fn: elf_objects(ptr cx) -> bool { $ret !system_apple(cx) && !system_windows(cx); }
+$fn: wasm_objects(ptr cx) -> bool { $ret rd(cx, X_TARGET) == TARGET_WASM32; }

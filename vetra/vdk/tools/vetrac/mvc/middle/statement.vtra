@@ -408,6 +408,7 @@ $fn: lower_assembly(ptr cx, ptr n) -> void {
     $if ((rd(n, N_FLAGS) & 1) == 0) { wr(f, IF_ASSEMBLY, rd(f, IF_ASSEMBLY) | 1); $ret; }
     wr(f, IF_ASSEMBLY, rd(f, IF_ASSEMBLY) | 2);
     $if (rd(cx, X_UNSAFE) == 0) { fail(cx, at, "unsafe_required", "$asm needs $unsafe"); }
+    $if (wasm_objects(cx)) { fail(cx, at, "unsupported_target", "mvc writes no $asm blocks for wasm32: name a function of another object or of the host through $extern"); }
     $var: ptr r <- alloc(cx, AS_BYTES);
     wr(r, AS_BODY, rd(n, N_C));
     wr(r, AS_LEN, rd(n, N_D));

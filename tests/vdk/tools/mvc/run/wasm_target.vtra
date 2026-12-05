@@ -1,0 +1,63 @@
+$lang: 6;
+# status: 0
+# The WebAssembly back end: freestanding code is compiled and assembled to relocatable wasm32 objects, development and production. The
+# assembler of clang tests the types of the value stack of every instruction; the same source must give the same bytes. Needs clang.
+# Nothing is linked (the host has no WebAssembly linker) and nothing is run.
+$import: user;
+$import: parts/tools;
+
+$var: Arr[uint8:4194304] kept;
+
+$fn: build(ptr mvc, ptr mode, ptr kind, ptr source, ptr output) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word("--target=wasm32");
+    command_word("--profile=kernel");
+    command_word(mode);
+    command_word(kind);
+    command_word(source);
+    command_word("-o");
+    command_word(output);
+    $ret command_run("build.log");
+}
+$fn: same(ptr mvc, ptr mode, ptr kind, ptr source) -> int64 {
+    $if (build(mvc, mode, kind, source, "first.out") != 0) {
+        $var: int64 n <- file_read("build.log");
+        $if (n > 0) { print_line(file_bytes()); }
+        check(false, "not built:", mode);
+        $ret -1;
+    }
+    $var: int64 n <- file_read("first.out");
+    $if (n < 0 || n > 4194304) { check(false, "no output:", mode); $ret -1; }
+    bytes_copy((&kept[0]) as ptr, file_bytes(), n);
+    check(build(mvc, mode, kind, source, "second.out") == 0, "second build:", mode);
+    check(file_read("second.out") == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "two builds differ:", mode);
+    $ret file_read("first.out");
+}
+$fn: wants(int64 n, ptr piece) -> void { check(holds(file_bytes(), n, piece), "missing:", piece); }
+$fn: lacks(int64 n, ptr piece) -> void { check(!holds(file_bytes(), n, piece), "unwanted:", piece); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr source <- joined(folder, "/parts/wasm_words.vtra");
+    $var: int64 n <- same(mvc, "--build=development", "-c", source);
+    check(n > 8 && bytes_equal(file_bytes() + 1, "asm", 3), "not a wasm object", "development");
+    wants(n, "mvc_bare_report");
+    wants(n, "mvc_stack_limit");
+    wants(n, "__stack_pointer");
+    n <- same(mvc, "--build=production", "-c", source);
+    check(n > 8 && bytes_equal(file_bytes() + 1, "asm", 3), "not a wasm object", "production");
+    lacks(n, "mvc_bare_report");
+    n <- same(mvc, "--build=development", "-S", source);
+    wants(n, "br_table {0, 1");
+    wants(n, "call_indirect __indirect_function_table, (i32, i32) -> (i32)");
+    wants(n, "i64.atomic.rmw32.add_u");
+    wants(n, "call mvc_bare_report");
+    n <- same(mvc, "--build=production", "-S", source);
+    wants(n, "unreachable");
+    lacks(n, "call mvc_bare_report");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

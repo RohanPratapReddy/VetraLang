@@ -1,0 +1,214 @@
+$lang: 6;
+# mvc, wasm32: functions, the assembly text and the run time of a development build. WebAssembly has structured control flow only: a body is
+# a loop around one block per label, entered through a branch table on the number of the next block; code that runs on from one label into
+# the next does so without the table. Every symbol that is called or whose address is taken carries its signature.
+
+$fn: w_global_type(ptr cx, ptr name) -> ptr {
+    $var: ptr g <- global_find(cx, sym_of(cx, name));
+    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN) { die("mvc: a function without a type in the wasm back end"); }
+    $ret rdp(g, G_TYPE);
+}
+# the width word of the result of a function type, or -1
+$fn: w_result_of(ptr t) -> int64 {
+    $var: ptr r <- rdp(t, TY_RETURN);
+    $if (ty_kind(r) == K_VOID) { $ret -1; }
+    $ret width_of(r);
+}
+$fn: w_function_type(ptr cx, ptr name, ptr widths, int64 result) -> void {
+    out_text(cx, "    .functype ");
+    out_text(cx, name);
+    out_text(cx, " ");
+    w_signature(cx, widths, result);
+}
+# the signatures of every function of the unit, ahead of the first use
+$fn: w_declarations(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $var: ptr name <- rdp(f, IF_NAME);
+        w_function_type(cx, name, parameter_widths(cx, f), w_result_of(w_global_type(cx, name)));
+        i <- i + 1;
+    }
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (rd(d, N_KIND) == ND_FN && rd(d, N_D) == 0) {
+            $var: ptr g <- global_find(cx, rd(d, N_A));
+            # a declaration that nothing resolved is used nowhere
+            $if (g as int64 != 0 && rd(g, G_KIND) == GK_FN && rd(g, G_STATE) == 2 && rdp(g, G_DECL) as int64 == d as int64) {
+                $var: ptr t <- rdp(g, G_TYPE);
+                $var: ptr params <- rdp(t, TY_PARAMS);
+                $var: ptr widths <- list_new(cx);
+                $var: int64 k <- 0;
+                $while (k < list_len(params)) { list_push(cx, widths, width_of(list_get(params, k) as ptr)); k <- k + 1; }
+                w_function_type(cx, sym_text(cx, rd(d, N_A)), widths, w_result_of(t));
+            }
+        }
+        i <- i + 1;
+    }
+}
+# a development build stops before the stack of local variables passes the limit the program keeps in mvc_stack_limit (zero at the start)
+$fn: w_stack_test(ptr cx, ptr wf) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: int64 frame <- rd(wf, WF_FRAME);
+    w_number(cx, "local.get", w_frame_local(wf));
+    w_number(cx, "i32.const", frame);
+    w_op(cx, "i32.lt_u");
+    w_number(cx, "local.get", w_frame_local(wf));
+    w_number(cx, "i32.const", frame);
+    w_op(cx, "i32.sub");
+    w_op(cx, "i32.const mvc_stack_limit");
+    w_op(cx, "i32.load 0");
+    w_op(cx, "i32.lt_u");
+    w_op(cx, "i32.or");
+    w_trap_when(cx, BARE_STACK);
+}
+# the number of the block that begins at each label, and the count of blocks
+$fn: w_blocks(ptr cx, ptr wf) -> void {
+    $var: ptr code <- rdp(rdp(wf, WF_FN), IF_CODE);
+    $var: ptr labels <- map_new(cx);
+    $var: int64 blocks <- 1;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_LABEL) {
+            map_put(cx, labels, rd(i, IR_C), blocks);
+            blocks <- blocks + 1;
+        }
+        off <- off + IR_BYTES;
+    }
+    wrp(wf, WF_LABELS, labels);
+    wr(wf, WF_BLOCKS, blocks);
+}
+$fn: w_locals(ptr cx, int64 temps) -> void {
+    out_text(cx, "    .local ");
+    $var: int64 k <- 0;
+    $while (k < temps + 3) { out_text(cx, "i64, "); k <- k + 1; }
+    out_line(cx, "i32, i32");
+}
+$fn: w_function(ptr cx, ptr f) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    $var: ptr widths <- parameter_widths(cx, f);
+    $var: int64 result <- w_result_of(w_global_type(cx, name));
+    out_named(cx, "    .section .text.", name, ",\"\",@");
+    $if ((bits & ATTR_WEAK) != 0) { out_named(cx, "    .weak ", name, ""); }
+    $else { out_named(cx, "    .globl ", name, ""); }
+    out_named(cx, "    .type ", name, ",@function");
+    out_named(cx, "", name, ":");
+    w_function_type(cx, name, widths, result);
+    $var: ptr wf <- alloc(cx, WF_BYTES);
+    wrp(wf, WF_FN, f);
+    wr(wf, WF_PARAMS, list_len(widths));
+    wrp(wf, WF_ARGUMENTS, list_new(cx));
+    wr(wf, WF_FRAME, round_up(rd(f, IF_LOCALS), 16));
+    w_blocks(cx, wf);
+    w_locals(cx, rd(f, IF_TEMPS));
+    bare_location(cx, rdp(f, IF_AT));
+    w_op(cx, "global.get __stack_pointer");
+    w_number(cx, "local.set", w_frame_local(wf));
+    w_stack_test(cx, wf);
+    w_number(cx, "local.get", w_frame_local(wf));
+    w_number(cx, "i32.const", rd(wf, WF_FRAME));
+    w_op(cx, "i32.sub");
+    w_op(cx, "global.set __stack_pointer");
+    $var: int64 blocks <- rd(wf, WF_BLOCKS);
+    w_op(cx, "loop");
+    $var: int64 k <- 0;
+    $while (k < blocks) { w_op(cx, "block"); k <- k + 1; }
+    w_number(cx, "local.get", w_state_local(wf));
+    out_text(cx, "    br_table {");
+    k <- 0;
+    $while (k < blocks) {
+        $if (k != 0) { out_text(cx, ", "); }
+        out_number(cx, k);
+        k <- k + 1;
+    }
+    out_line(cx, "}");
+    w_op(cx, "end_block");
+    wr(wf, WF_BLOCK, 0);
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        bare_location(cx, rdp(i, IR_AT));
+        $if (rd(i, IR_OP) == IR_LABEL) {
+            w_op(cx, "end_block");
+            wr(wf, WF_BLOCK, rd(wf, WF_BLOCK) + 1);
+        } $else { w_instruction(cx, wf, i); }
+        off <- off + IR_BYTES;
+    }
+    # running off the end returns from a function without a result; one with a result has returned on every path
+    $if (result < 0) {
+        w_leave(cx, wf);
+        w_op(cx, "return");
+    } $else { w_op(cx, "unreachable"); }
+    w_op(cx, "end_loop");
+    w_op(cx, "unreachable");
+    w_op(cx, "end_function");
+}
+$fn: w_weak_routine(ptr cx, ptr name, ptr signature) -> void {
+    out_named(cx, "    .section .text.", name, ",\"\",@");
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",@function");
+    out_named(cx, "", name, ":");
+    out_text(cx, "    .functype ");
+    out_text(cx, name);
+    out_named(cx, " ", signature, "");
+}
+$fn: w_weak_zero(ptr cx, ptr name, int64 size) -> void {
+    out_named(cx, "    .section .bss.", name, ",\"\",@");
+    out_named(cx, "    .weak ", name, "");
+    out_with(cx, "    .p2align ", power_of(size), "");
+    out_named(cx, "    .type ", name, ",@object");
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_with(cx, ", ", size, "");
+    out_named(cx, "", name, ":");
+    out_with(cx, "    .zero ", size, "");
+}
+# the report of a development build goes to mvc_trap_report(kind, file, line) of the program, once; then the module traps
+$fn: w_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    w_weak_routine(cx, "mvc_bare_report", "(i32, i32, i32) -> ()");
+    w_op(cx, "i32.const mvc_bare_reporting");
+    w_op(cx, "i32.load8_u 0");
+    w_op(cx, "if");
+    w_op(cx, "unreachable");
+    w_op(cx, "end_if");
+    w_op(cx, "i32.const mvc_bare_reporting");
+    w_op(cx, "i32.const 1");
+    w_op(cx, "i32.store8 0");
+    w_op(cx, "local.get 0");
+    w_op(cx, "local.get 1");
+    w_op(cx, "local.get 2");
+    w_op(cx, "call mvc_trap_report");
+    w_op(cx, "unreachable");
+    w_op(cx, "end_function");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        w_weak_routine(cx, "mvc_trap_report", "(i32, i32, i32) -> ()");
+        w_op(cx, "end_function");
+    }
+    w_weak_zero(cx, "mvc_bare_reporting", 1);
+    w_weak_zero(cx, "mvc_stack_limit", 4);
+}
+$fn: w_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    out_line(cx, "    .globaltype __stack_pointer, i32");
+    $if (bare_on(cx)) {
+        out_line(cx, "    .functype mvc_bare_report (i32, i32, i32) -> ()");
+        $if (find_function(cx, "mvc_trap_report") as int64 == 0) { out_line(cx, "    .functype mvc_trap_report (i32, i32, i32) -> ()"); }
+    }
+    w_declarations(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { w_function(cx, list_get(fs, i) as ptr); i <- i + 1; }
+    w_runtime(cx);
+    out_data(cx, ".int32");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+}
