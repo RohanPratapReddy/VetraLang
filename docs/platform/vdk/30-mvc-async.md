@@ -1,9 +1,19 @@
 # `mvc`: synchronous and asynchronous code together
 
-Owner words (2026-12-05): "also tell mvc to be mixture of sync + async as a feature since traditional kernel, Firmware, OS, drivers ... so on are
-coded only in sync based languages and needed a new functions and structs to wrap a process async manner since vetra provides this as built in !!!!
-but users must take caution since asyncs are hyperfast and memory and timing must be controlled since no guardrails are present in mvc and slight bug
-in async can cause panics and causes complete system to crash !!!"
+Owner words (2026-12-05), in order:
+
+1. "also tell mvc to be mixture of sync + async as a feature since traditional kernel, Firmware, OS, drivers ... so on are coded only in sync based
+   languages and needed a new functions and structs to wrap a process async manner since vetra provides this as built in !!!! but users must take
+   caution since asyncs are hyperfast and memory and timing must be controlled since no guardrails are present in mvc and slight bug in async can cause
+   panics and causes complete system to crash !!!"
+2. "tell mvc to add/include these keywords as well for async operations along with $await, also keep: $future, $past, $present, $promise,
+   $request,... so on !!!"
+3. "also add additional keywords required as well since Vetra is a 100% async runtime language !!!"
+4. "I mean, compiled code will be as it is; code execution by executor and interpreter will be asynchronous that what 100% async runtime mean !!!"
+5. "now add some sync keywords as well to compiler: $sync, $on, $with, $from, $to, $at, .... so on for explicitly telling executor or interpreter to
+   execute these functions or containers code segments synchronously !!!"
+
+By statement 4, native code made by `mvc` runs as written: nothing in synchronous programs changes, and `mvc` has no hidden asynchronous runtime.
 
 **State: written, untested.** Nothing described here has been built, compiled or run.
 
@@ -18,99 +28,116 @@ firmware, budgets where the program supplies the hooks). **They do not catch any
 | Fault | What happens |
 | :--- | :--- |
 | a task resumed from two places at once (an interrupt handler or a second core polling what the main loop polls; a task that polls itself) | its state and locals are overwritten |
-| a task copied byte by byte, or its address kept after the variable that holds it has ended | the copy resumes into the original's code with other data; a dangling pointer runs whatever is there |
-| a pointer or reference passed to a task whose object ends before the task | use of dead memory across a suspension; the borrow check looks at one function's flow and does not model suspension |
-| memory that is not a task given to `mvc_task_poll` or an executor, or a damaged task | a call through whatever lies at the resume address |
-| a task that is never polled again | it never finishes, and what it holds (locks, buffers, hardware) stays held |
-| a lock or a disabled interrupt held across `$await` or `$yield` | deadlock, or interrupts off for an unbounded time |
-| a step between two suspensions that runs too long; a plain `$await` on something only another task can complete | everything else stops; the time budget notices only if the program's timer interrupt still runs |
+| a task copied byte by byte, or its address kept (in an executor, a global, another task) after the variable that holds it has ended | a copy resumes into the original's code with other data; a dangling pointer runs whatever is there |
+| a pointer or reference passed to a task whose object ends before the task; a `$promise` used after its `$future` has ended | use of dead memory; the borrow check does not model suspension |
+| a reference used inside a `$defer` block and moved or ended before the block runs | the borrow check sees the block where it is written only |
+| memory that is not a task given to `mvc_task_poll`, an executor or a `ptr` that names a task of another value type | a call through whatever lies at the resume address, or a result read as another type |
+| a task kept by pointer and never polled again | it never finishes, and what it holds stays held |
+| a lock or a disabled interrupt held across `$await`, `$yield`, `$join` or `$race` | deadlock, or interrupts off for an unbounded time |
+| a step between two suspensions that runs too long; a plain `$await` on something nobody will settle | everything else stops; the time budget notices only if the program's timer interrupt still runs |
 | a wake before the waiter looks, counted once; two tasks sharing one waker | lost or stolen wakes |
+| a promise settled from an interrupt handler or another core while the reader runs on a weakly ordered processor; two writers racing | no ordering is guaranteed; both writers may pass the "once" test |
 | data shared with an interrupt handler or another core without volatile or atomic access | races |
-| stack used while polling deeply nested tasks | reported only if the stack limit test sees it |
+| stack used while polling or dropping deeply nested tasks | reported only if the stack limit test sees it |
+| a trap or `$sys_exit` | no `$defer` block runs |
 
-## 2. Forms
+## 2. Words
 
-Taken from [`struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md) (Sections 3 and 3.5). `mvc` takes the `$` forms
-only.
+`$` forms only. "Convention" rows take their meaning from the conventions; **"proposed" rows have no convention and wait for the owner**. The compiler
+pass is asked to keep one meaning for both.
 
-```vetra
-$import: core/async;                       # wakers, cancellation, executor (optional)
+| Word | Source | Form in `mvc` | Meaning |
+| :--- | :--- | :--- | :--- |
+| `$async $fn` | convention | declaration | a function compiled into a resumable task |
+| `$handle[T]` | convention | local variable, parameter | a task; the variable is its storage; **lazy**: runs when polled |
+| `$await` | convention | `$await h`, `$await f(a)` | wait for the end and take the value; traps if the task ended without one |
+| `$yield` | convention | statement in `$async` | give up the turn once |
+| `$spawn` | convention | `$var: $handle[T] h <- $spawn f(a);` | start without waiting: the task is handed to the program's `mvc_spawn_task`; taken back and ended with the scope of `h`. Required form: there is no hidden scheduler to own it |
+| `$defer` | convention | `$defer { }`, also in synchronous functions | run when the scope is left, last first; the block does not `$ret`, or `$break`/`$continue` a loop around it |
+| `$cancel` | proposed (convention has `h.cancel()`) | `$cancel h;` | ask a `$handle` or `$request` to stop; it observes this at its next resume, runs its `$defer` blocks and ends without a value; cancelling a finished task does nothing, as `cancel` is idempotent in the conventions |
+| `$join` | proposed (convention has `join()`, `join_all`) | `$join a, b;` | resume all in turn until all are finished; takes no values and does not trap on one that ended without |
+| `$race` | proposed, required to wait for the first of several | `$var: usize k <- $race(a, b);` | resume in turn until one is finished; its position from 0; the others stay |
+| `$future[T]` | proposed (given by the owner) | `$var: $future[T] f;`, parameter | the reading side of a value that will be ready later; declares the cell |
+| `$promise[T]` | proposed (given by the owner) | `$var: $promise[T] p <- f;`, parameter | the writing side: `p <- value;` fulfils |
+| `$fail` | proposed, required: a writer must be able to give up | `$fail p <- code;` | ends the future without a value; settling twice, by either form, traps |
+| `$request[T]` | proposed (given by the owner) | `$var: $request[T] r <- f(a);` | an operation submitted at once with its parameters (runs to its first suspension), to await, limit or cancel |
+| `$present` | proposed (given by the owner) | `$present x` is `bool` | non-blocking look: finished with a value. Never resumes, never waits |
+| `$past` | proposed (given by the owner) | `$past x` is the value | the settled result of a finished operation, read only, kept in its variable (no history without storage); traps if not present |
+| `$failed` | proposed, required: ask without trapping | `$failed x` is `bool` | finished without a value (cancelled, or `$fail`) |
+| `$sync` | owner (statement 5); compiler's language page not yet seen | before `$fn`, `$struct`, `$union`, `$enum`, or a block | for executor and interpreter; **`mvc`'s native code is the same with and without it**, and the build says so once (`note[sync_native]`). In an `$async` function a `$sync` block does not suspend (`sync_suspends`) |
 
-$async $fn: read_byte(*Device d) -> uint32 {
-    $await mvc_woken(&d.ready);            # suspends until the interrupt handler wakes it
-    $ret read_volatile(&d.data);
-}
+Refused by name (`async_unbuilt` unless noted):
 
-$fn: main() -> int64 {
-    $var: $handle[uint32] byte <- read_byte(&device);    # the task: a variable here; nothing runs yet
-    $var: uint32 v <- $await byte;                       # plain function: polls until finished
-    $ret v as int64;
-}
-```
+| Word | Why |
+| :--- | :--- |
+| `$select`, `$chan[T]` | convention; typed channels need a type of their own and are not written. Use `$race` over tasks and the byte channel functions |
+| `$yld`, `$iter[T]` | convention (generators); not written |
+| `$timeout`, `$deadline` | convention proposals needing a time type; use `mvc_within` over the program's timer |
+| `$channel`, `$stream`, `$detach`, `$shield` | recommended further words, proposals only: `$stream` a source of many values; `$detach` a spawned task that outlives its scope (needs storage that is not a local); `$shield` a region that defers cancellation |
+| `~>` | convention (launches routines, which `mvc` has not) |
+| `$on`, `$at`, `$from`, `$to`, `$with` after `$sync` (`sync_clause`) | their forms are the compiler's language page; nothing is accepted and ignored |
+| `ack`, `await` without `$`, `$async name = e`, `$routine` | statement aliases and routine forms `mvc` does not take |
 
-| Form | In an `$async` function | In a plain function |
-| :--- | :--- | :--- |
-| `$var: $handle[T] h <- f(args);` | the task lives inside the caller's task | the task is a local variable |
-| `$await h`, `$await f(args)` | suspends until finished; answers the result | resumes the task in a loop: blocks |
-| `$yield;` | suspends once | refused (`async_position`) |
-| `h` | the pointer to the task (`ptr`) | the same |
+Other refusals: `async_call`, `async_order` (declare an awaited function above its user; so nothing awaits itself), `async_handle`, `async_operand`,
+`async_parameter`, `async_attribute`, `async_assembly`, `async_position`, `defer_escapes`, `defer_suspends`, `sync_form`, `spawn_hook`.
 
-Differences from the convention and from `compl`, stated rather than hidden:
+## 3. Compared with the conventions and `compl`
 
 | Subject | Convention and `compl` | `mvc` |
 | :--- | :--- | :--- |
-| start | a call starts the task and returns `$handle[T]`; a runtime runs it | nothing runs until polled: there is no hidden scheduler |
-| storage | the runtime allocates; tasks have stacks of their own | the `$handle` variable is the storage, its size fixed at compile time; stackless |
-| `await`, `ack` without `$` | statement aliases | not taken |
-| `$spawn`, `~>`, `$async name = e`, `$select`, `$chan`, `$yld`, `ack`, `$routine`, async methods, sync tags | built or specified | refused as constructs `mvc` does not have |
-| cancellation | `CancelToken`, `Deadline` trailing parameters | `CancelSource` and `cancel_source_*` functions (no methods in `mvc`); no deadline type: wake from the program's timer |
+| start | a call starts the task and returns `$handle[T]`; a runtime runs it | nothing runs until polled (`$request` runs to the first suspension; `$spawn` hands over) |
+| storage | the runtime allocates; tasks have stacks of their own | the variable is the storage, its size fixed at compile time; stackless |
+| a second `$await` | a type error | answers the value again |
+| failure | `Result`, `JoinError` | no such types: `$await` and `$past` trap, `$failed` and `$present` ask |
+| dropping a handle | cancels | the same: the end of the scope cancels an unfinished `$handle` or `$request` and resumes it once, so its `$defer` blocks run |
+| cancellation | `CancelToken`, `Deadline` parameters | `$cancel`; `CancelSource` and `cancel_source_*` functions; no deadline type |
 
-Where `await` may stand in an `$async` function: the whole statement, the whole initial value of a `$var`, the whole value of `$ret`. Anywhere else
-(`x <- $await f();`, `a + $await f()`, a condition) a value computed beside it would be lost over the suspension: `async_position`.
+In an `$async` function `$await` and `$race` stand as a whole statement, a whole initial value of a `$var` or a whole value of `$ret`
+(`async_position`): a value computed beside them would be lost over the suspension.
 
-Other refusals: `async_call` (an `$async` function called or used as a value), `async_order` (declare the awaited function above its user; so no
-function awaits itself, directly or around a circle), `async_handle`, `async_operand`, `async_parameter` (slices, extended floats; results are scalars
-of at most 8 bytes), `async_attribute` (`@naked`, `@interrupt`, `@abi`, `main`), `async_assembly`.
-
-## 3. Tasks and states
+## 4. Tasks and states
 
 | Offset | Field |
 | :--- | :--- |
-| 0 | state, 32 bits: 1 not started; 2 and on: after the corresponding suspension; 0 finished |
-| 4 | reserved flags |
-| 8 | result, 8 bytes |
+| 0 | state, 32 bits: 1 not finished, not suspended; 2 and on: after the corresponding suspension; 0 finished |
+| 4 | flags, 32 bits: 1 cancellation asked; 2 ended without a value |
+| 8 | result, 8 bytes (code of a failed promise) |
 | 16 | address of the resume function |
 | 32 | parameters and local variables |
 
-The compiler turns the function into `resume(task) -> bool`: it jumps to the place the state names, runs to the next suspension and answers false, or
-finishes and answers true. All locals live in the task; only temporaries use the stack, and none is alive over a suspension. The change is made on the
-intermediate code, so every back end carries it, with no operating system and no heap. A task is at least 32 bytes plus its locals, which includes the
-tasks of everything it awaits by call; locals of sibling blocks share space.
+An `$async` function becomes `resume(task) -> bool`: it jumps to the place the state names, runs to the next suspension and answers false, or finishes
+and answers true. All locals live in the task; only temporaries use the stack, and none is alive over a suspension. After every suspension, and
+before the first statement, cancellation is observed. A future is a header whose resume function only looks. The change is made on the intermediate
+code, so every back end carries it, with no operating system and no heap. A task is at least 32 bytes plus its locals, including the tasks of what it
+awaits by call.
 
-## 4. Library
+A `$defer` block is compiled once; each way out of its scope jumps into it and back. Its locals keep their space.
+
+## 5. Library
 
 | File | Contents |
 | :--- | :--- |
-| `library/core/task.vtra` (added by `mvc`) | `MvcTask`, `mvc_task_poll`, `mvc_task_done`, `mvc_task_result` |
-| `library/core/async.vtra` (imported) | `MvcWaker`, `mvc_wake`, `mvc_woken`, `mvc_woken_times`; `CancelSource`, `cancel_source_new`, `_cancel`, `_is_cancelled`; `MvcExecutor`, `mvc_executor_init`, `_add`, `_poll` over an array of task pointers of the program |
+| `library/core/task.vtra` (added by `mvc`) | `MvcTask`; `mvc_task_poll`, `_done`, `_present`, `_failed`, `_result`, `_cancel`, `_drop` |
+| `library/core/async.vtra` (imported) | `MvcWaker`, `mvc_wake`, `mvc_woken`, `mvc_woken_times`; `CancelSource`; `MvcExecutor` (`_init`, `_add`, `_poll`, `_remove`) over an array of task pointers of the program; `mvc_within` (time limit counted in wakes of the program's timer); `MvcChannel` (`_init`, `_close`, `_try_send`, `_try_receive`, `_send`, `_receive`) over bytes of the program |
+| `library/core/spawn.vtra` (imported) | `mvc_spawn_use`, `mvc_spawn_task`, `mvc_spawn_end` over an executor; a spawn without one, or into a full one, traps. A program may define its own two functions instead |
 
 **Executor and wakers.** The executor polls every unfinished task once per round; a waker is a byte that a waiting task tests when it is polled.
 Between rounds the program decides: wait for an interrupt, feed a watchdog, stop. There is no queue of ready tasks.
 
-**Interrupt handlers** may call `mvc_wake` and `cancel_source_cancel` (one volatile byte). They must not poll, add or start tasks that other code
-polls. On processors with more than one core, volatile bytes order nothing: use atomics (kernel profile).
+**Interrupt handlers** may call `mvc_wake`, `cancel_source_cancel` and settle a promise they alone write (single core). They must not poll, add or
+start tasks that other code polls, and must not use `MvcChannel`. On processors with more than one core nothing here orders memory: use atomics
+(kernel profile).
 
-**Cancellation** is cooperative: the task asks its source between steps. Not polling a task again abandons it without releasing anything.
+**Blocking.** Plain `$await`, `$join` and `$race` block the caller. Inside a task, anything blocking blocks every task that shares its poller.
 
-**Blocking.** Plain `$await` blocks the caller. Inside a task, anything blocking blocks every task that shares its poller.
-
-## 5. Targets
+## 6. Targets
 
 Written for every target of `mvc` at the level of the intermediate code; `wasm32` needed its function signature adjusted. None built or run. The user
 profile has no asynchronous input and output: tasks there are cooperative state machines like anywhere else.
 
-## 6. Written and untested
+## 7. Written and untested
 
-`middle/tasks.vtra`; the parser, lowering, borrow and `nano-debug` walker lines for `$async`, `$handle`, `$await`, `$yield`; `back/wasm/function.vtra`
-(signature); `library/core/task.vtra`, `library/core/async.vtra`; test `tests/vdk/tools/mvc/run/async_tasks.vtra`. Not written: refusal cases for the
-`async_*` codes, debug information for tasks, a leak or reentrancy check (none is planned: Section 1).
+All of it: `middle/tasks.vtra`, `middle/defers.vtra`; the parser, lowering, borrow and `nano-debug` walker lines; `back/wasm/function.vtra`;
+`library/core/{task,async,spawn}.vtra`; tests `run/async_tasks`, `run/async_words` and the `async_*` and `sync_*` cases of `refuse/cases.txt`
+(never run). Not written: typed channels, `$select`, generators, time types, the clauses of `$sync`, debug information for tasks, a leak or
+re-entrancy check (none is planned: Section 1).
