@@ -2,8 +2,7 @@
 # Builds mvc by a full bootstrap chain. Usage: sh build_mvc.sh <output> [compiler]
 #
 # Without a compiler the chain starts at the assembly seed (vetrac/seed, read only) and needs no published binary: the seed route of compl
-# (vcmd/build_compl.sh) builds compl, and that compiler builds the first mvc. A given compiler must know the file tag line "$sync;" that
-# begins the unit: a compl published before the tag refuses it. With a compiler (compl, or any compiler taking
+# (vcmd/build_compl.sh) builds compl, and that compiler builds the first mvc. With a compiler (compl, or any compiler taking
 # "build file -o out") the chain starts there. Either way the first mvc builds mvc, that result builds mvc again, the two must be byte
 # identical, and the last one is the output.
 #
@@ -35,19 +34,19 @@ sources() {
     done
 }
 sources "$HERE" > "$WORK/list"
-# every source of mvc carries the file tag "$sync;" as its first line. Only the first line of a file tags it, so each file is seen to carry the
-# tag, its own is taken out and the unit gets one
+# every source of mvc carries the file tag "# [$sync]: [$all]" as its first line. The unit begins with the tag, and the tag of each file stays
+# in it, where it marks that part; every file is seen to carry one, so that no part takes the mark of the part before it
 while read -r file; do
-    if [ "$(head -n 1 "$file")" != '$sync;' ]; then
-        echo "build_mvc.sh: the first line of $file is not '\$sync;'" >&2
+    if [ "$(head -n 1 "$file")" != '# [$sync]: [$all]' ]; then
+        echo "build_mvc.sh: the first line of $file is not '# [\$sync]: [\$all]'" >&2
         exit 1
     fi
 done < "$WORK/list"
 {
-    echo '$sync;'
+    echo '# [$sync]: [$all]'
     echo '$lang: 6;'
     while read -r file; do
-        sed -e '1d' -e '/^\$lang:/d' "$file"
+        sed '/^\$lang:/d' "$file"
     done < "$WORK/list"
     printf '$fn: library_root() -> ptr { $ret "%s"; }\n' "${MVC_LIBRARY_ROOT:-$HERE/library}"
 } > "$WORK/mvc_unit.vtra"

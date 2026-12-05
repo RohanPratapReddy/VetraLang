@@ -1,4 +1,4 @@
-$sync;
+# [$sync]: [$all]
 $lang: 6;
 # mvc: the parser. Source text becomes a tree of nodes; declarations of all modules are collected into one list in the order of loading.
 
@@ -310,12 +310,15 @@ $fn: declaration_marks(ptr cx, ptr ps) -> int64 {
             flags <- flags | FL_UNSAFE;
         } $else { $break; }
     }
-    $if ((flags & FL_SYNC) != 0 && !at_word(cx, ps, "$fn") && !(flags == FL_SYNC && (at_word(cx, ps, "$struct") || at_word(cx, ps, "$union") || at_word(cx, ps, "$enum") || at_word(cx, ps, "$var") || at_word(cx, ps, "$static") || at_word(cx, ps, "$extern")))) { fail(cx, tok(ps), "sync_form", "$sync stands before a $fn, a $struct, a $union, an $enum, a variable, an $extern block or a block"); }
+    $var: bool container <- at_word(cx, ps, "$struct") || at_word(cx, ps, "$union") || at_word(cx, ps, "$enum");
+    $if ((flags & FL_SYNC) != 0 && !at_word(cx, ps, "$fn") && !(flags == FL_SYNC && (container || at_word(cx, ps, "$var") || at_word(cx, ps, "$static") || at_word(cx, ps, "$extern")))) { fail(cx, tok(ps), "sync_form", "$sync stands before a $fn, a $struct, a $union, an $enum, a variable, an $extern block or a block"); }
     $ret flags;
 }
-# the file tag: the first line of a source file is "$sync;" or "$async;". It gives its mark to every function of that file, and of that file
-# alone. The "# <SYNC::..>" comment tag is another thing and keeps its meaning
-$fn: first_line_is(ptr data, ptr text) -> bool {
+# the file tag: a comment that is the first line of a source file, "# [$sync]: [$all]" or "# [$async]: [$all]". It marks every function of that
+# file, and of that file alone; a mark written on a function comes before it. A unit joined from tagged files holds one such line for each of
+# its parts: in a file whose first line is a tag, a later line that is a tag marks what follows it, up to the next one. In other files such a
+# line is an ordinary comment. The "# <SYNC::..>" comment tag is another thing and keeps its meaning
+$fn: line_is(ptr data, ptr text) -> bool {
     $var: int64 i <- 0;
     $while (byte_at(text, i) != 0) {
         $if (byte_at(data, i) != byte_at(text, i)) { $ret false; }
@@ -324,47 +327,55 @@ $fn: first_line_is(ptr data, ptr text) -> bool {
     $while (byte_at(data, i) == 32 || byte_at(data, i) == 9 || byte_at(data, i) == 13) { i <- i + 1; }
     $ret byte_at(data, i) == 10 || byte_at(data, i) == 0;
 }
-$fn: file_mark(ptr data) -> int64 {
-    $if (first_line_is(data, "$sync;")) { $ret FL_SYNC; }
-    $if (first_line_is(data, "$async;")) { $ret FL_ASYNC; }
+$fn: tag_line(ptr data) -> int64 {
+    $if (line_is(data, "# [$sync]: [$all]")) { $ret FL_SYNC; }
+    $if (line_is(data, "# [$async]: [$all]")) { $ret FL_ASYNC; }
     $ret 0;
 }
-# passes over the tag line of a tagged file, and over the same tag repeated further down (a unit joined from tagged files holds one for each);
-# the other tag in such a unit is refused. In a file without a tag these lines are not a tag
-$fn: file_tag_passed(ptr cx, ptr ps, ptr file) -> bool {
-    $var: int64 own <- rd(file, F_MARK);
-    $if (own == 0) { $ret false; }
-    $var: int64 said <- 0;
-    $if (at_word(cx, ps, "$sync")) { said <- FL_SYNC; }
-    $else $if (at_word(cx, ps, "$async")) { said <- FL_ASYNC; }
-    $else { $ret false; }
-    $var: ptr next <- tok(ps) + TK_BYTES;
-    $if (rd(next, TK_KIND) != T_PUNCT || rd(next, TK_VAL) != 59) { $ret false; }
-    $if (said != own) { fail(cx, tok(ps), "mark_conflict", "this tag is the opposite of the one in the first line: files of both kinds are not joined into one unit"); }
-    advance(ps);
-    advance(ps);
-    $ret true;
+# reads the tags of a file: the one of its first line and, in a tagged file, those of the parts below as pairs of offset and mark
+$fn: file_tags(ptr cx, ptr file) -> void {
+    $var: ptr data <- rdp(file, F_DATA);
+    wr(file, F_MARK, tag_line(data));
+    $if (rd(file, F_MARK) == 0) { $ret; }
+    $var: ptr parts <- list_new(cx);
+    wrp(file, F_PARTS, parts);
+    $var: int64 i <- 1;
+    $while (i < rd(file, F_LEN)) {
+        $if (byte_at(data, i - 1) == 10 && byte_at(data, i) == 35 && tag_line(data + i) != 0) {
+            list_push(cx, parts, i);
+            list_push(cx, parts, tag_line(data + i));
+        }
+        i <- i + 1;
+    }
 }
-# every function says how it runs: by its own mark or by the tag of its file; the two may say the same and may not differ. Only sources the
-# command line names as unmarked may leave out both, and the library never does
+# the mark the tags give to what stands at this offset of the file, or 0
+$fn: tag_mark_at(ptr file, int64 offset) -> int64 {
+    $var: int64 mark <- rd(file, F_MARK);
+    $if (mark == 0) { $ret 0; }
+    $var: ptr parts <- rdp(file, F_PARTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(parts) && list_get(parts, i) < offset) {
+        mark <- list_get(parts, i + 1);
+        i <- i + 2;
+    }
+    $ret mark;
+}
+# every function says how it runs: by a mark written on it, which comes first, or by the tag over it. mvc has no methods and no "$impl", so no
+# mark of a container stands between the two. Only sources the command line names as unmarked may leave out both, and the library never does
 $fn: function_marked(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
-    $var: int64 own <- rd(n, N_FLAGS) & (FL_SYNC | FL_ASYNC);
-    $var: int64 file <- rd(rdp(at, TK_FILE), F_MARK);
-    $if (own != 0) {
-        $if (file != 0 && own != file) { fail(cx, at, "mark_conflict", "the mark of this function and the tag in the first line of its file differ: a file with functions of both kinds has no tag, and each of its functions is marked"); }
-        $ret;
-    }
-    $if (file != 0) {
-        $if (file == FL_ASYNC && (rd(n, N_FLAGS) & FL_EXTERN) != 0) { fail(cx, at, "mark_conflict", "a foreign function runs as $sync: it does not stand in a file tagged # $async"); }
-        wr(n, N_FLAGS, rd(n, N_FLAGS) | file);
+    $if ((rd(n, N_FLAGS) & (FL_SYNC | FL_ASYNC)) != 0) { $ret; }
+    $var: int64 tagged <- tag_mark_at(rdp(at, TK_FILE), rd(at, TK_OFF));
+    $if (tagged != 0) {
+        $if (tagged == FL_ASYNC && (rd(n, N_FLAGS) & FL_EXTERN) != 0) { fail(cx, at, "mark_conflict", "a foreign function runs as $sync: in a file tagged $async write $sync $fn on it"); }
+        wr(n, N_FLAGS, rd(n, N_FLAGS) | tagged);
         $ret;
     }
     $if (rd(cx, X_UNMARKED) != 0 && !in_library(cx, at)) { unmarked_counted(cx, at); $ret; }
     diag_where(cx, at);
     put_str(2, "error[unmarked_function]: ");
     put_str(2, sym_text(cx, rd(n, N_A)));
-    put_str(2, " is marked neither $sync nor $async: write \"$sync $fn: ...\" for a function that runs as written or \"$async $fn: ...\" for one compiled into a task, or make \"$sync;\" or \"$async;\" the first line of the file\n");
+    put_str(2, " is marked neither $sync nor $async: write \"$sync $fn: ...\" for a function that runs as written or \"$async $fn: ...\" for one compiled into a task, or make \"# [$sync]: [$all]\" or \"# [$async]: [$all]\" the first line of the file\n");
     $var: ptr data <- rdp(rdp(at, TK_FILE), F_DATA);
     $var: int64 from <- rd(at, TK_OFF);
     $while (from > 0 && byte_at(data, from - 1) != 10) { from <- from - 1; }
@@ -381,7 +392,7 @@ $fn: unmarked_counted(ptr cx, ptr at) -> void {
     $var: ptr files <- rdp(cx, X_UNMARKED_FILES);
     $var: int64 i <- 0;
     $while (i < list_len(files)) {
-        $if (list_get(files, i) == path as int64) { wr(buf_data(files), (i + 1) * 8, list_get(files, i + 1) + 1); $ret; }
+        $if (list_get(files, i) == path as int64) { list_set(files, i + 1, list_get(files, i + 1) + 1); $ret; }
         i <- i + 2;
     }
     list_push(cx, files, path as int64);
@@ -1374,7 +1385,12 @@ $fn: parse_declaration(ptr cx, ptr ps) -> void {
     $var: ptr at <- tok(ps);
     $var: int64 flags <- declaration_marks(cx, ps);
     $if (accept_word(cx, ps, "$fn")) { parse_function(cx, ps, attrs, flags, at); $ret; }
-    # before a container or a module variable "$sync" is accepted and changes nothing in native code; before "$extern" it marks each function
+    # before a container or a module variable "$sync" is accepted and changes nothing in native code; before "$extern" it marks each function.
+    # The mark of a container covers its methods, and mvc has none: "$async" before one is accepted and said to cover nothing
+    $if (flags == FL_ASYNC && (at_word(cx, ps, "$struct") || at_word(cx, ps, "$union") || at_word(cx, ps, "$enum"))) {
+        diag_report(cx, at, "note", "mark_without_methods", "the mark of a type covers its methods, and mvc has none: this $async changes nothing");
+        flags <- 0;
+    }
     $var: int64 outer <- 0;
     $if (flags == FL_SYNC) {
         $if (at_word(cx, ps, "$extern")) { outer <- FL_SYNC; } $else { sync_noted(cx, at); }
@@ -1606,7 +1622,7 @@ $fn: load_module(ptr cx, ptr at, ptr path) -> void {
     wrp(file, F_PATH, p);
     wrp(file, F_DATA, buf_data(data));
     wr(file, F_LEN, buf_len(data));
-    wr(file, F_MARK, file_mark(buf_data(data)));
+    file_tags(cx, file);
     parse_file(cx, file);
 }
 $fn: at_public_module(ptr cx, ptr ps) -> bool {
@@ -1629,7 +1645,6 @@ $fn: parse_file(ptr cx, ptr file) -> void {
         $if (tok_kind(ps) == T_EOF) { $break; }
         $if (tok_kind(ps) == T_TAG) { parse_tag(cx, ps); $continue; }
         $if (accept(ps, 59)) { $continue; }
-        $if (file_tag_passed(cx, ps, file)) { $continue; }
         $if (accept_word(cx, ps, "$lang")) {
             $while (tok_kind(ps) != T_EOF && !accept(ps, 59)) { advance_directive(cx, ps); }
             $continue;

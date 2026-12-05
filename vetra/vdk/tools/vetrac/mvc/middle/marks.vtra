@@ -1,4 +1,4 @@
-$sync;
+# [$sync]: [$all]
 $lang: 6;
 # mvc: the record of "$sync" and "$async" carried into what is emitted, so that an executor can tell the functions apart. It is a section
 # that is not loaded (".mvc.marks" in ELF objects, a custom section in WebAssembly, "__DATA,__mvc_marks" in Mach-O, ".mvcmk" in Windows
@@ -19,7 +19,8 @@ $fn: marks_data(ptr cx, ptr text) -> void {
     $while (i < list_len(all)) {
         $var: ptr f <- list_get(all, i) as ptr;
         $var: ptr name <- rdp(f, IF_NAME);
-        $var: ptr g <- global_find(cx, sym_of(cx, name));
+        # the record holds the name of the symbol; the declaration is found under the name as written
+        $var: ptr g <- global_find(cx, sym_of(cx, name + str_len(system_prefix(cx))));
         $if (g as int64 != 0 && rd(g, G_KIND) == GK_FN) {
             $var: int64 flags <- rd(rdp(g, G_DECL), N_FLAGS);
             buf_str(cx, text, "    .ascii \"");
