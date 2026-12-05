@@ -617,7 +617,9 @@ $cls: "StateSpaceTools" {
 
 Stability margins of section 10 are built for a single input single output loop (`margins.vtra`): crossovers on a logarithmic grid narrowed by bisection (pairs closer than the grid are not seen), infinite margins where there is none, and closed loop stability from the state matrix of the unity feedback loop instead of an encirclement count; no Nyquist contour is returned.
 
-Canonical forms other than the controllable one, balanced truncation, transmission zeros, partial fraction residues, pole zero and section conversions and the `$stmac` bindings are not built.
+`reduction.vtra` adds partial fraction residues for distinct poles (coefficients highest power first, at most 20 poles), the zeros of one input output pair as roots of the transfer numerator (10 states; not the generalised eigenproblem) and balanced truncation by the square root method through symmetric eigendecompositions, which refuses a kept singular value below $10^{-6}$ of the largest.
+
+Canonical forms other than the controllable one, residues in the delay form and for repeated poles, the zeros of multivariable systems and the `$stmac` bindings are not built.
 
 ---
 
