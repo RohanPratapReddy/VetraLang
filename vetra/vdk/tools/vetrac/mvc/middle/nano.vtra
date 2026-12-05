@@ -1,0 +1,685 @@
+$lang: 6;
+# mvc nano-debug, the static half: named vulnerability and denial of service patterns and heuristic findings of hidden trigger paths, read
+# from the syntax tree and the compiled functions of the program's own files (never the library of mvc). It changes nothing. A pattern is a
+# form of the source that is known to go wrong; a heuristic finding only looks suspicious. Both can be wrong, and neither being absent says
+# anything about the program.
+
+# set for "mvc nano-debug"; whether the program is also to be instrumented and run; whether --static was asked; the findings made
+$const: int64 X_NANO <- 696;
+$const: int64 X_NANO_RUN <- 704;
+$const: int64 X_NANO_STATIC <- 712;
+$const: int64 X_NANO_FOUND <- 720;
+$const: int64 X_NANO_SAID <- 728;
+$const: int64 X_NANO_BY_NAME <- 736;
+# what the instrumentation of the x86_64 back end collects: names of functions, places of system calls and of shared data operations, and
+# the state of the function being written
+$const: int64 X_NANO_FUNCTIONS <- 744;
+$const: int64 X_NANO_SYSTEMS <- 752;
+$const: int64 X_NANO_SHARED <- 760;
+$const: int64 X_NANO_INDEX <- 768;
+$const: int64 X_NANO_ENTERED <- 776;
+$const: int64 X_NANO_OPERATIONS <- 784;
+
+$const: int64 NANO_FRAME_KERNEL <- 2048;
+$const: int64 NANO_FRAME_USER <- 65536;
+
+$fn: nano_find(ptr cx, ptr at, ptr name, ptr detail) -> void {
+    $if (at as int64 == 0 || rdp(at, TK_FILE) as int64 == 0) { $ret; }
+    $if (in_library(cx, at)) { $ret; }
+    # one finding of a kind for one place
+    $var: ptr b <- buf_new(cx, 128);
+    buf_str(cx, b, rdp(rdp(at, TK_FILE), F_PATH));
+    buf_byte(cx, b, 58);
+    buf_dec(cx, b, rd(at, TK_OFF));
+    buf_str(cx, b, name);
+    $var: int64 key <- sym_intern(cx, buf_data(b), buf_len(b));
+    $var: ptr said <- rdp(cx, X_NANO_SAID);
+    $if (map_find(said, key) as int64 != 0) { $ret; }
+    map_put(cx, said, key, 1);
+    wr(cx, X_NANO_FOUND, rd(cx, X_NANO_FOUND) + 1);
+    diag_report(cx, at, "warning", name, detail);
+}
+$fn: nano_find_named(ptr cx, ptr at, ptr name, ptr before, int64 sym, ptr after) -> void {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, before);
+    buf_str(cx, b, sym_text(cx, sym));
+    buf_str(cx, b, after);
+    buf_byte(cx, b, 0);
+    nano_find(cx, at, name, buf_data(b));
+}
+
+# ---- the tree -----------------------------------------------------------------------------------------------------------------------------
+$fn: nano_push(ptr cx, ptr l, ptr n) -> void { $if (n as int64 != 0) { list_push(cx, l, n as int64); } }
+$fn: nano_push_chain(ptr cx, ptr l, ptr first) -> void {
+    $var: ptr n <- first;
+    $while (n as int64 != 0) { list_push(cx, l, n as int64); n <- rdp(n, N_NEXT); }
+}
+$fn: nano_children(ptr cx, ptr n, ptr l) -> void {
+    $var: int64 k <- rd(n, N_KIND);
+    $if (k == NS_BLOCK || k == NE_LIST) { nano_push_chain(cx, l, rdp(n, N_A)); }
+    $else $if (k == NS_ASSIGN || k == NE_BINARY || k == NE_INDEX || k == NE_REPEAT) { nano_push(cx, l, rdp(n, N_A)); nano_push(cx, l, rdp(n, N_B)); }
+    $else $if (k == NS_EXPR || k == NS_RET || k == NE_UNARY || k == NE_MOVE || k == NE_CAST || k == NE_ITEM || k == NE_FIELD) { nano_push(cx, l, rdp(n, N_A)); }
+    $else $if (k == NS_IF || k == NE_SLICE) { nano_push(cx, l, rdp(n, N_A)); nano_push(cx, l, rdp(n, N_B)); nano_push(cx, l, rdp(n, N_C)); }
+    $else $if (k == NS_WHILE) { nano_push(cx, l, rdp(n, N_A)); nano_push(cx, l, rdp(n, N_B)); }
+    $else $if (k == NS_LOOP || k == NS_UNSAFE) { nano_push(cx, l, rdp(n, N_B)); }
+    $else $if (k == NS_MATCH) { nano_push(cx, l, rdp(n, N_A)); nano_push_chain(cx, l, rdp(n, N_B)); }
+    $else $if (k == NS_ARM) { nano_push_chain(cx, l, rdp(n, N_A)); nano_push(cx, l, rdp(n, N_B)); }
+    $else $if (k == NS_ASM) { nano_push_chain(cx, l, rdp(n, N_A)); nano_push(cx, l, rdp(n, N_B)); }
+    $else $if (k == ND_VAR || k == ND_CONST) { nano_push(cx, l, rdp(n, N_C)); }
+    $else $if (k == NE_CALL) { nano_push(cx, l, rdp(n, N_A)); nano_push_chain(cx, l, rdp(n, N_B)); }
+}
+# the node and everything below it, as a list; no recursion, so a deep tree costs no stack
+$fn: nano_tree(ptr cx, ptr n) -> ptr {
+    $var: ptr l <- list_new(cx);
+    nano_push(cx, l, n);
+    $var: int64 i <- 0;
+    $while (i < list_len(l)) { nano_children(cx, list_get(l, i) as ptr, l); i <- i + 1; }
+    $ret l;
+}
+$fn: nano_at(ptr l, int64 i) -> ptr { $ret list_get(l, i) as ptr; }
+# the name a call writes, or 0 for any other node
+$fn: nano_callee(ptr n) -> int64 {
+    $if (rd(n, N_KIND) != NE_CALL) { $ret 0; }
+    $var: ptr f <- rdp(n, N_A);
+    $if (rd(f, N_KIND) != NE_NAME) { $ret 0; }
+    $ret rd(f, N_A);
+}
+$fn: nano_contains(ptr s, ptr part) -> bool {
+    $var: int64 n <- str_len(s);
+    $var: int64 m <- str_len(part);
+    $var: int64 i <- 0;
+    $while (i + m <= n) { $if (mem_eq(s + i, part, m)) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# the expression under casts, and the name it is, or 0
+$fn: nano_bare(ptr n) -> ptr {
+    $var: ptr e <- n;
+    $while (rd(e, N_KIND) == NE_CAST) { e <- rdp(e, N_A); }
+    $ret e;
+}
+$fn: nano_name(ptr n) -> int64 {
+    $var: ptr e <- nano_bare(n);
+    $if (rd(e, N_KIND) != NE_NAME) { $ret 0; }
+    $ret rd(e, N_A);
+}
+$fn: nano_mentions(ptr cx, ptr n, int64 sym) -> bool {
+    $var: ptr l <- nano_tree(cx, n);
+    $var: int64 i <- 0;
+    $while (i < list_len(l)) {
+        $var: ptr e <- nano_at(l, i);
+        $if (rd(e, N_KIND) == NE_NAME && rd(e, N_A) == sym) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: nano_equal(ptr a, ptr b) -> bool {
+    $var: int64 k <- rd(a, N_KIND);
+    $if (k != rd(b, N_KIND)) { $ret false; }
+    $if (k == NE_NAME || k == NE_INT) { $ret rd(a, N_A) == rd(b, N_A); }
+    $if (k == NE_FIELD) { $ret rd(a, N_B) == rd(b, N_B) && nano_equal(rdp(a, N_A), rdp(b, N_A)); }
+    $if (k == NE_CAST) { $ret nano_equal(rdp(a, N_A), rdp(b, N_A)); }
+    $if (k == NE_UNARY) { $ret rd(a, N_C) == rd(b, N_C) && nano_equal(rdp(a, N_A), rdp(b, N_A)); }
+    $if (k == NE_BINARY) { $ret rd(a, N_C) == rd(b, N_C) && nano_equal(rdp(a, N_A), rdp(b, N_A)) && nano_equal(rdp(a, N_B), rdp(b, N_B)); }
+    $if (k == NE_INDEX) { $ret nano_equal(rdp(a, N_A), rdp(b, N_A)) && nano_equal(rdp(a, N_B), rdp(b, N_B)); }
+    $ret false;
+}
+
+# ---- names the patterns know ----------------------------------------------------------------------------------------------------------------
+# a read of a value that a device, another thread or an interrupt changes
+$fn: nano_outside_read(ptr w) -> bool {
+    $if (str_eq(w, "read_volatile") || str_eq(w, "atomic_load") || str_eq(w, "atomic_compare_exchange")) { $ret true; }
+    $ret str_eq(w, "register_read") || starts_with(w, "port_read") || starts_with(w, "port_in");
+}
+# a read whose value comes from memory that another party may have written
+$fn: nano_value_read(ptr w) -> bool {
+    $if (str_eq(w, "read_volatile") || str_eq(w, "register_read") || starts_with(w, "port_read") || starts_with(w, "port_in")) { $ret true; }
+    $ret starts_with(w, "load_u") || starts_with(w, "load_i");
+}
+$fn: nano_system_number(ptr cx, ptr call) -> int64 {
+    $var: int64 sym <- nano_callee(call);
+    $if (sym == 0 || !str_eq(sym_text(cx, sym), "$sys_call") || rdp(call, N_B) as int64 == 0) { $ret -1; }
+    $var: ptr first <- nano_bare(rdp(rdp(call, N_B), N_A));
+    $if (rd(first, N_KIND) != NE_INT) { $ret -1; }
+    $ret rd(first, N_A);
+}
+$fn: nano_time_source(ptr cx, ptr call) -> bool {
+    $var: int64 sym <- nano_callee(call);
+    $if (sym == 0) { $ret false; }
+    $var: ptr w <- sym_text(cx, sym);
+    $if (starts_with(w, "clock_") || str_eq(w, "timer_now") || str_eq(w, "timer_passed") || str_eq(w, "$sys_time")) { $ret true; }
+    $var: int64 n <- nano_system_number(cx, call);
+    $ret n == 96 || n == 201 || n == 228;
+}
+# the name of a call that destroys or sends away something, or null
+$fn: nano_destructive(ptr cx, ptr call) -> ptr {
+    $var: int64 sym <- nano_callee(call);
+    $if (sym == 0) { $ret 0 as ptr; }
+    $var: ptr w <- sym_text(cx, sym);
+    $var: int64 n <- nano_system_number(cx, call);
+    # unlink, rmdir, unlinkat, rename, truncate, ftruncate, execve, kill, reboot, connect, sendto
+    $if (n == 87 || n == 84 || n == 263 || n == 82 || n == 76 || n == 77 || n == 59 || n == 62 || n == 169 || n == 42 || n == 44) { $ret "a destructive system call"; }
+    $if (nano_contains(w, "remove") || nano_contains(w, "unlink") || nano_contains(w, "erase") || nano_contains(w, "wipe") || nano_contains(w, "destroy")) { $ret w; }
+    $if (nano_contains(w, "reboot") || nano_contains(w, "power_off") || nano_contains(w, "shutdown") || nano_contains(w, "halt")) { $ret w; }
+    $if (starts_with(w, "port_write") || str_eq(w, "signal_send") || str_eq(w, "process_execute") || str_eq(w, "folder_rename")) { $ret w; }
+    $ret 0 as ptr;
+}
+
+# ---- the functions of the program -----------------------------------------------------------------------------------------------------------
+$fn: nano_own(ptr cx, ptr d) -> bool {
+    $if (rd(d, N_KIND) != ND_FN || rd(d, N_D) == 0) { $ret false; }
+    $var: ptr at <- rdp(d, N_TOK);
+    $ret rdp(at, TK_FILE) as int64 != 0 && !in_library(cx, at);
+}
+$fn: nano_function_of(ptr cx, int64 sym) -> ptr {
+    $if (sym == 0) { $ret 0 as ptr; }
+    $var: ptr cell <- map_find(rdp(cx, X_NANO_BY_NAME), sym);
+    $if (cell as int64 == 0) { $ret 0 as ptr; }
+    $ret rdp(cell, 0);
+}
+# the function and every function of the program it reaches by direct calls
+$fn: nano_reach(ptr cx, ptr d) -> ptr {
+    $var: ptr l <- list_new(cx);
+    $var: ptr seen <- map_new(cx);
+    list_push(cx, l, d as int64);
+    map_put(cx, seen, rd(d, N_A), 1);
+    $var: int64 i <- 0;
+    $while (i < list_len(l)) {
+        $var: ptr tree <- nano_tree(cx, rdp(nano_at(l, i), N_D));
+        $var: int64 k <- 0;
+        $while (k < list_len(tree)) {
+            $var: ptr g <- nano_function_of(cx, nano_callee(nano_at(tree, k)));
+            $if (g as int64 != 0) { $if (map_find(seen, rd(g, N_A)) as int64 == 0) { map_put(cx, seen, rd(g, N_A), 1); list_push(cx, l, g as int64); } }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret l;
+}
+
+# ---- loops ----------------------------------------------------------------------------------------------------------------------------------
+$fn: nano_leaves(ptr cx, ptr n) -> bool {
+    $if (n as int64 == 0) { $ret false; }
+    $var: ptr l <- nano_tree(cx, n);
+    $var: int64 i <- 0;
+    $while (i < list_len(l)) {
+        $var: int64 k <- rd(nano_at(l, i), N_KIND);
+        $if (k == NS_BREAK || k == NS_RET) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the conditions that can end the loop
+$fn: nano_exits(ptr cx, ptr loop_node, ptr body) -> ptr {
+    $var: ptr conditions <- list_new(cx);
+    $if (rd(loop_node, N_KIND) == NS_WHILE) {
+        $var: ptr c <- rdp(loop_node, N_A);
+        $if (rd(c, N_KIND) != NE_BOOL) { list_push(cx, conditions, c as int64); }
+    }
+    $var: int64 i <- 0;
+    $while (i < list_len(body)) {
+        $var: ptr n <- nano_at(body, i);
+        $if (rd(n, N_KIND) == NS_IF) {
+            $if (nano_leaves(cx, rdp(n, N_B)) || nano_leaves(cx, rdp(n, N_C))) { list_push(cx, conditions, rd(n, N_A)); }
+        }
+        i <- i + 1;
+    }
+    $ret conditions;
+}
+$fn: nano_any_mentions(ptr cx, ptr conditions, int64 sym) -> bool {
+    $var: int64 i <- 0;
+    $while (i < list_len(conditions)) {
+        $if (nano_mentions(cx, nano_at(conditions, i), sym)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: nano_holds_call(ptr cx, ptr n, int64 which) -> bool {
+    $var: ptr l <- nano_tree(cx, n);
+    $var: int64 i <- 0;
+    $while (i < list_len(l)) {
+        $var: ptr e <- nano_at(l, i);
+        $var: int64 sym <- nano_callee(e);
+        $if (sym != 0) {
+            $if (which == 0 && nano_outside_read(sym_text(cx, sym))) { $ret true; }
+            $if (which == 1 && nano_time_source(cx, e)) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the variable a statement gives a value to, or 0
+$fn: nano_assigned(ptr n) -> int64 {
+    $var: int64 k <- rd(n, N_KIND);
+    $if (k == ND_VAR && rd(n, N_C) != 0) { $ret rd(n, N_A); }
+    $if (k == NS_ASSIGN) { $ret nano_name(rdp(n, N_A)); }
+    $ret 0;
+}
+$fn: nano_value(ptr n) -> ptr {
+    $if (rd(n, N_KIND) == ND_VAR) { $ret rdp(n, N_C); }
+    $ret rdp(n, N_B);
+}
+# a step by a plain sum or difference: x += e, x -= e, x <- x + e, x <- x - e
+$fn: nano_steps(ptr cx, ptr n, int64 sym) -> bool {
+    $if (rd(n, N_KIND) != NS_ASSIGN) { $ret false; }
+    $var: int64 op <- rd(n, N_C);
+    $if (op == 43 || op == 45) { $ret true; }
+    $if (op != 0) { $ret false; }
+    $var: ptr v <- nano_bare(rdp(n, N_B));
+    $if (rd(v, N_KIND) != NE_BINARY || (rd(v, N_C) != 43 && rd(v, N_C) != 45)) { $ret false; }
+    $ret nano_mentions(cx, v, sym);
+}
+# 1: waits for an outside value and counts nothing
+$fn: nano_waits(ptr cx, ptr loop_node) -> bool {
+    $var: ptr body <- nano_tree(cx, rdp(loop_node, N_B));
+    $var: ptr conditions <- nano_exits(cx, loop_node, body);
+    $var: bool outside <- false;
+    $var: int64 i <- 0;
+    $while (i < list_len(conditions)) {
+        $if (nano_holds_call(cx, nano_at(conditions, i), 0)) { outside <- true; }
+        i <- i + 1;
+    }
+    $var: bool counted <- false;
+    i <- 0;
+    $while (i < list_len(body)) {
+        $var: ptr n <- nano_at(body, i);
+        $var: int64 sym <- nano_assigned(n);
+        $if (sym != 0) {
+            $if (nano_any_mentions(cx, conditions, sym)) {
+                $if (nano_holds_call(cx, nano_value(n), 0)) { outside <- true; }
+                $if (nano_steps(cx, n, sym)) { counted <- true; }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret outside && !counted;
+}
+# a $while that compares a counter below a constant
+$fn: nano_bounded(ptr cx, ptr loop_node) -> bool {
+    $if (rd(loop_node, N_KIND) != NS_WHILE) { $ret false; }
+    $var: ptr c <- rdp(loop_node, N_A);
+    $if (rd(c, N_KIND) != NE_BINARY || (rd(c, N_C) != 60 && rd(c, N_C) != OP_LE)) { $ret false; }
+    $var: ptr limit <- nano_bare(rdp(c, N_B));
+    $if (rd(limit, N_KIND) == NE_INT) { $ret true; }
+    $if (rd(limit, N_KIND) != NE_NAME) { $ret false; }
+    $var: ptr g <- global_find(cx, rd(limit, N_A));
+    $ret g as int64 != 0 && rd(g, G_KIND) == GK_CONST;
+}
+
+# ---- patterns of one function -----------------------------------------------------------------------------------------------------------------
+# a $while that counts up to a number read from outside: whoever writes that number chooses how long it runs
+$fn: nano_outside_bound(ptr cx, ptr loop_node) -> bool {
+    $if (rd(loop_node, N_KIND) != NS_WHILE) { $ret false; }
+    $var: ptr c <- rdp(loop_node, N_A);
+    $if (rd(c, N_KIND) != NE_BINARY || (rd(c, N_C) != 60 && rd(c, N_C) != OP_LE)) { $ret false; }
+    $var: ptr call <- nano_source_call(rdp(c, N_B));
+    $if (call as int64 == 0) { $ret false; }
+    $var: int64 callee <- nano_callee(call);
+    $ret callee != 0 && nano_value_read(sym_text(cx, callee));
+}
+$fn: nano_loops(ptr cx, ptr tree) -> void {
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $var: int64 k <- rd(n, N_KIND);
+        $if (k == NS_WHILE || k == NS_LOOP) {
+            $if (nano_outside_bound(cx, n)) { nano_find(cx, rdp(n, N_TOK), "nano_outside_bound", "pattern, denial of service: the number of rounds of this loop is read from memory or a device as it runs; change: read it once, cap it by a constant, then count to that"); }
+            $if (nano_waits(cx, n)) { nano_find(cx, rdp(n, N_TOK), "nano_unbounded_wait", "pattern, denial of service: this loop waits for a value that a device, another thread or an interrupt controls, and nothing else ends it; change: count the attempts or take a deadline, and handle the failure"); }
+        }
+        i <- i + 1;
+    }
+}
+$fn: nano_comparison(int64 op) -> bool { $ret op == 60 || op == 62 || op == OP_LE || op == OP_GE || op == OP_EQ || op == OP_NE; }
+$fn: nano_remember(ptr cx, ptr map, ptr n) -> void {
+    $var: ptr l <- nano_tree(cx, n);
+    $var: int64 i <- 0;
+    $while (i < list_len(l)) {
+        $var: ptr e <- nano_at(l, i);
+        $if (rd(e, N_KIND) == NE_NAME) { map_put(cx, map, rd(e, N_A), 1); }
+        i <- i + 1;
+    }
+}
+# the names a function tests: in a condition, a comparison, a $match, or handed to a function whose name says that it limits or checks
+$fn: nano_tested(ptr cx, ptr tree) -> ptr {
+    $var: ptr tested <- map_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $var: int64 k <- rd(n, N_KIND);
+        $if (k == NS_IF || k == NS_WHILE || k == NS_MATCH) { nano_remember(cx, tested, rdp(n, N_A)); }
+        $if (k == NE_BINARY) { $if (nano_comparison(rd(n, N_C))) { nano_remember(cx, tested, n); } }
+        $var: int64 sym <- nano_callee(n);
+        $if (sym != 0) {
+            $var: ptr w <- sym_text(cx, sym);
+            $if (nano_contains(w, "min") || nano_contains(w, "clamp") || nano_contains(w, "check") || nano_contains(w, "valid") || nano_contains(w, "bound")) { nano_remember(cx, tested, n); }
+        }
+        i <- i + 1;
+    }
+    $ret tested;
+}
+$fn: nano_is_tested(ptr tested, int64 sym) -> bool { $ret map_find(tested, sym) as int64 != 0; }
+# whether the value of the variable is handed on or reached through, other than by returning it as it is
+$fn: nano_used(ptr cx, ptr tree, int64 sym) -> bool {
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $var: int64 k <- rd(n, N_KIND);
+        $if (k == NE_ITEM || k == NE_UNARY || k == NE_BINARY || k == NE_FIELD || k == NE_INDEX) {
+            $if (nano_name(rdp(n, N_A)) == sym) { $ret true; }
+            $if (k == NE_BINARY) { $if (nano_name(rdp(n, N_B)) == sym) { $ret true; } }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the call a value is, under casts, or null
+$fn: nano_source_call(ptr value) -> ptr {
+    $if (value as int64 == 0) { $ret 0 as ptr; }
+    $var: ptr e <- nano_bare(value);
+    $if (rd(e, N_KIND) != NE_CALL) { $ret 0 as ptr; }
+    $ret e;
+}
+# whether the variable sizes or places an access: an index, a slice bound, a sum that forms an address, or the count of a copy
+$fn: nano_places(ptr cx, ptr tree, int64 sym) -> ptr {
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $var: int64 k <- rd(n, N_KIND);
+        $if (k == NE_INDEX) { $if (nano_name(rdp(n, N_B)) == sym) { $ret rdp(n, N_TOK); } }
+        $if (k == NE_SLICE) { $if (nano_name(rdp(n, N_B)) == sym || nano_name(rdp(n, N_C)) == sym) { $ret rdp(n, N_TOK); } }
+        $var: int64 callee <- nano_callee(n);
+        $if (callee != 0) {
+            $var: ptr w <- sym_text(cx, callee);
+            $var: bool sizes <- nano_contains(w, "copy") || nano_contains(w, "fill") || nano_contains(w, "allocate");
+            $var: bool addresses <- starts_with(w, "store_") || starts_with(w, "load_") || str_eq(w, "write_volatile") || str_eq(w, "read_volatile");
+            $var: ptr item <- rdp(n, N_B);
+            $var: int64 position <- 0;
+            $while (item as int64 != 0) {
+                $var: ptr a <- nano_bare(rdp(item, N_A));
+                $if (sizes && nano_name(a) == sym) { $ret rdp(n, N_TOK); }
+                $if (addresses && position == 0 && rd(a, N_KIND) == NE_BINARY && rd(a, N_C) == 43) { $if (nano_name(rdp(a, N_B)) == sym) { $ret rdp(n, N_TOK); } }
+                item <- rdp(item, N_NEXT);
+                position <- position + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: nano_untested_values(ptr cx, ptr tree, ptr tested) -> void {
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $var: int64 sym <- nano_assigned(n);
+        $if (sym != 0 && !nano_is_tested(tested, sym)) {
+            $var: ptr call <- nano_source_call(nano_value(n));
+            $if (call as int64 != 0) {
+                $var: int64 callee <- nano_callee(call);
+                $if (callee != 0) {
+                    $var: ptr w <- sym_text(cx, callee);
+                    $if ((nano_contains(w, "allocate") || str_eq(w, "$sys_mmap")) && nano_used(cx, tree, sym)) {
+                        nano_find_named(cx, rdp(call, N_TOK), "nano_unchecked_result", "pattern, vulnerability: the result of an allocation is used and never tested in this function: ", sym, "; change: test it for failure before the first use");
+                    }
+                    $if (nano_value_read(w)) {
+                        $var: ptr place <- nano_places(cx, tree, sym);
+                        $if (place as int64 != 0) { nano_find_named(cx, place, "nano_unchecked_value", "pattern, vulnerability: a value read from memory or a device places or sizes an access and is never tested in this function: ", sym, "; change: compare it with the size of what it reaches before this use"); }
+                    }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+}
+$fn: nano_parameter_offsets(ptr cx, ptr d, ptr tree, ptr tested) -> void {
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $var: int64 callee <- nano_callee(n);
+        $if (callee != 0 && rdp(n, N_B) as int64 != 0) {
+            $var: ptr w <- sym_text(cx, callee);
+            $var: ptr a <- nano_bare(rdp(rdp(n, N_B), N_A));
+            $if ((starts_with(w, "store_") || str_eq(w, "write_volatile")) && rd(a, N_KIND) == NE_BINARY && rd(a, N_C) == 43) {
+                $var: int64 sym <- nano_name(rdp(a, N_B));
+                $var: ptr p <- rdp(d, N_B);
+                $while (p as int64 != 0) {
+                    $if (rd(p, N_A) == sym && rd(rdp(p, N_B), N_KIND) == NT_NAME && !nano_is_tested(tested, sym)) {
+                        nano_find_named(cx, rdp(n, N_TOK), "nano_unchecked_offset", "pattern, vulnerability: a write is placed by a parameter that this function never tests: ", sym, "; change: pass the size of the object and compare, or take a slice, which is checked");
+                    }
+                    p <- rdp(p, N_NEXT);
+                }
+            }
+        }
+        i <- i + 1;
+    }
+}
+# a value read, tested, and read again from the same place: it may have changed in between
+$fn: nano_double_reads(ptr cx, ptr tree, ptr tested) -> void {
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $var: int64 sym <- nano_assigned(n);
+        $if (sym != 0 && nano_is_tested(tested, sym)) {
+            $var: ptr call <- nano_source_call(nano_value(n));
+            $if (call as int64 != 0) {
+                $var: int64 callee <- nano_callee(call);
+                $if (callee != 0 && rdp(call, N_B) as int64 != 0) {
+                    $if (nano_value_read(sym_text(cx, callee))) { nano_read_again(cx, tree, call, callee); }
+                }
+            }
+        }
+        i <- i + 1;
+    }
+}
+$fn: nano_read_again(ptr cx, ptr tree, ptr call, int64 callee) -> void {
+    $var: ptr address <- rdp(rdp(call, N_B), N_A);
+    $var: int64 after <- rd(rdp(call, N_TOK), TK_OFF);
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $if (nano_callee(n) == callee && rdp(n, N_B) as int64 != 0) {
+            $if (rdp(rdp(n, N_TOK), TK_FILE) as int64 == rdp(rdp(call, N_TOK), TK_FILE) as int64 && rd(rdp(n, N_TOK), TK_OFF) > after) {
+                $if (nano_equal(address, rdp(rdp(n, N_B), N_A))) {
+                    nano_find(cx, rdp(n, N_TOK), "nano_double_read", "pattern, vulnerability: a value that was read and tested is read again from the same place, where it may have changed; change: read it once into a variable and use that");
+                }
+            }
+        }
+        i <- i + 1;
+    }
+}
+# a call that leads back to the function that makes it
+$fn: nano_recursion(ptr cx, ptr d, ptr tree) -> void {
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $var: ptr g <- nano_function_of(cx, nano_callee(n));
+        $if (g as int64 != 0) {
+            $var: ptr reach <- nano_reach(cx, g);
+            $var: int64 k <- 0;
+            $while (k < list_len(reach)) {
+                $if (list_get(reach, k) == d as int64) {
+                    nano_find_named(cx, rdp(n, N_TOK), "nano_recursion", "pattern, denial of service: through this call the function can reach itself again, so the stack it needs depends on the data: ", rd(d, N_A), "; change: use a loop, or carry a depth and refuse past a limit");
+                    $ret;
+                }
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
+}
+$fn: nano_handler(ptr cx, ptr d) -> void {
+    $var: ptr reach <- nano_reach(cx, d);
+    $var: int64 f <- 0;
+    $while (f < list_len(reach)) {
+        $var: ptr tree <- nano_tree(cx, rdp(nano_at(reach, f), N_D));
+        $var: int64 i <- 0;
+        $while (i < list_len(tree)) {
+            $var: ptr n <- nano_at(tree, i);
+            $var: int64 k <- rd(n, N_KIND);
+            $if (k == NS_WHILE || k == NS_LOOP) {
+                $if (nano_waits(cx, n)) { nano_find_named(cx, rdp(n, N_TOK), "nano_interrupt_wait", "pattern, denial of service: an interrupt handler reaches a loop that waits without a limit; handler: ", rd(d, N_A), "; change: leave the wait to code outside the handler"); }
+                $else $if (!nano_bounded(cx, n)) { nano_find_named(cx, rdp(n, N_TOK), "nano_interrupt_loop", "pattern, denial of service: an interrupt handler reaches a loop with no constant bound; handler: ", rd(d, N_A), "; change: bound the work of one entry by a constant and defer the rest"); }
+            }
+            i <- i + 1;
+        }
+        f <- f + 1;
+    }
+}
+
+# ---- hidden triggers (heuristics) -----------------------------------------------------------------------------------------------------------
+# a number that is neither small nor a mask: a value somebody chose to be recognised
+$fn: nano_magic(int64 v) -> bool {
+    $if (v >= 0 && v < 65536) { $ret false; }
+    $ret (v & (v -% 1)) != 0 && (v & (v +% 1)) != 0;
+}
+# whether the function counts the module variable up
+$fn: nano_counts(ptr cx, ptr tree, int64 sym) -> bool {
+    $var: ptr g <- global_find(cx, sym);
+    $if (g as int64 == 0 || rd(g, G_KIND) != GK_VAR) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $if (nano_assigned(n) == sym) { $if (nano_steps(cx, n, sym)) { $ret true; } }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# 0 nothing, else what the condition waits for: 1 a time, 2 a chosen value, 3 a count
+$fn: nano_trigger(ptr cx, ptr tree, ptr condition) -> int64 {
+    $if (nano_holds_call(cx, condition, 1)) { $ret 1; }
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $var: int64 sym <- nano_assigned(n);
+        $if (sym != 0) {
+            $if (nano_mentions(cx, condition, sym)) { $if (nano_holds_call(cx, nano_value(n), 1)) { $ret 1; } }
+        }
+        i <- i + 1;
+    }
+    $var: ptr parts <- nano_tree(cx, condition);
+    i <- 0;
+    $while (i < list_len(parts)) {
+        $var: ptr n <- nano_at(parts, i);
+        $if (rd(n, N_KIND) == NE_BINARY && rd(n, N_C) == OP_EQ) {
+            $var: ptr left <- nano_bare(rdp(n, N_A));
+            $var: ptr right <- nano_bare(rdp(n, N_B));
+            $if (rd(left, N_KIND) == NE_INT) { $var: ptr other <- left; left <- right; right <- other; }
+            $if (rd(right, N_KIND) == NE_INT) {
+                $if (nano_magic(rd(right, N_A))) { $ret 2; }
+                $if (rd(left, N_KIND) == NE_NAME && rd(right, N_A) >= 2) { $if (nano_counts(cx, tree, rd(left, N_A))) { $ret 3; } }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# a destructive operation the statements reach, through the functions of the program too, or null
+$fn: nano_reaches_destruction(ptr cx, ptr n) -> ptr {
+    $var: ptr tree <- nano_tree(cx, n);
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr e <- nano_at(tree, i);
+        $var: ptr what <- nano_destructive(cx, e);
+        $if (what as int64 != 0) { $ret what; }
+        $var: ptr g <- nano_function_of(cx, nano_callee(e));
+        $if (g as int64 != 0) {
+            $var: ptr reach <- nano_reach(cx, g);
+            $var: int64 f <- 0;
+            $while (f < list_len(reach)) {
+                $var: ptr inner <- nano_tree(cx, rdp(nano_at(reach, f), N_D));
+                $var: int64 k <- 0;
+                $while (k < list_len(inner)) {
+                    what <- nano_destructive(cx, nano_at(inner, k));
+                    $if (what as int64 != 0) { $ret what; }
+                    k <- k + 1;
+                }
+                f <- f + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: nano_triggers(ptr cx, ptr tree) -> void {
+    $var: int64 i <- 0;
+    $while (i < list_len(tree)) {
+        $var: ptr n <- nano_at(tree, i);
+        $if (rd(n, N_KIND) == NS_IF) {
+            $var: int64 kind <- nano_trigger(cx, tree, rdp(n, N_A));
+            $if (kind != 0) {
+                $var: ptr what <- nano_reaches_destruction(cx, rdp(n, N_B));
+                $if (what as int64 != 0) {
+                    $var: ptr b <- buf_new(cx, 256);
+                    buf_str(cx, b, "heuristic, hidden trigger: a branch taken ");
+                    $if (kind == 1) { buf_str(cx, b, "depending on the time"); }
+                    $else $if (kind == 2) { buf_str(cx, b, "only for a chosen value"); }
+                    $else { buf_str(cx, b, "only at a chosen count"); }
+                    buf_str(cx, b, " reaches ");
+                    buf_str(cx, b, what);
+                    buf_str(cx, b, "; change: if this is meant, say why beside it and make the condition part of the visible configuration; otherwise remove it");
+                    buf_byte(cx, b, 0);
+                    nano_find(cx, rdp(n, N_TOK), "nano_hidden_trigger", buf_data(b));
+                }
+            }
+        }
+        i <- i + 1;
+    }
+}
+
+# ---- frames ---------------------------------------------------------------------------------------------------------------------------------
+$fn: nano_frames(ptr cx) -> void {
+    $var: int64 limit <- NANO_FRAME_KERNEL;
+    $if (rd(cx, X_PROFILE) == PROFILE_USER) { limit <- NANO_FRAME_USER; }
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $var: int64 bytes <- rd(f, IF_LOCALS) + 8 * rd(f, IF_TEMPS);
+        $if (rd(f, IF_LIBRARY) == 0 && bytes > limit) {
+            $var: ptr b <- buf_new(cx, 256);
+            buf_str(cx, b, "pattern, denial of service: this function takes ");
+            buf_dec(cx, b, bytes);
+            buf_str(cx, b, " bytes of stack, more than ");
+            buf_dec(cx, b, limit);
+            buf_str(cx, b, " in this profile; change: keep large objects in static or allocated memory");
+            buf_byte(cx, b, 0);
+            nano_find(cx, rdp(f, IF_AT), "nano_large_frame", buf_data(b));
+        }
+        i <- i + 1;
+    }
+}
+
+# runs after lowering, over the functions of the program in the order of the source
+$fn: nano_static(ptr cx) -> void {
+    wrp(cx, X_NANO_SAID, map_new(cx));
+    wrp(cx, X_NANO_BY_NAME, map_new(cx));
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (nano_own(cx, d)) { map_put(cx, rdp(cx, X_NANO_BY_NAME), rd(d, N_A), d as int64); }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (nano_own(cx, d)) {
+            $var: ptr tree <- nano_tree(cx, rdp(d, N_D));
+            $var: ptr tested <- nano_tested(cx, tree);
+            nano_loops(cx, tree);
+            nano_recursion(cx, d, tree);
+            nano_untested_values(cx, tree, tested);
+            nano_parameter_offsets(cx, d, tree, tested);
+            nano_double_reads(cx, tree, tested);
+            nano_triggers(cx, tree);
+            $var: ptr attrs <- rdp(d, N_ATTR);
+            $if (attrs as int64 != 0) { $if ((rd(attrs, AT_BITS) & ATTR_INTERRUPT) != 0) { nano_handler(cx, d); } }
+        }
+        i <- i + 1;
+    }
+    nano_frames(cx);
+    put_str(2, "nano: static findings: ");
+    $var: ptr b <- buf_new(cx, 32);
+    buf_dec(cx, b, rd(cx, X_NANO_FOUND));
+    buf_byte(cx, b, 0);
+    put_str(2, buf_data(b));
+    put_str(2, " (named patterns and heuristics over the files of the program; they can be wrong, and none being found is not a security statement)\n");
+}

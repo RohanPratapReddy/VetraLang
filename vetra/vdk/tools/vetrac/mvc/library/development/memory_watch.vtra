@@ -62,6 +62,8 @@ $fn: mvc_development_took(ptr p, int64 n) -> void {
     mvc_development_enter();
     mvc_development_live_bytes += n;
     mvc_development_live_blocks += 1;
+    mvc_development_allocations += 1;
+    $if (mvc_development_live_bytes > mvc_development_most_live) { mvc_development_most_live <- mvc_development_live_bytes; }
     $var: int64 k <- mvc_development_slot(p as uint64);
     $var: int64 tried <- 0;
     $while (tried < 64) {
@@ -83,6 +85,7 @@ $fn: mvc_development_gave(ptr p, int64 n) -> void {
     mvc_development_enter();
     mvc_development_live_bytes -= n;
     mvc_development_live_blocks -= 1;
+    mvc_development_releases += 1;
     $var: int64 k <- mvc_development_slot(p as uint64);
     $var: int64 tried <- 0;
     $while (tried < 64) {
@@ -104,6 +107,7 @@ $fn: mvc_development_memory_start(int64 budget) -> void {
     memory_watch_admit <- mvc_development_admit;
     memory_watch_took <- mvc_development_took;
     memory_watch_gave <- mvc_development_gave;
+    mvc_development_heap_watched <- 1;
 }
 $fn: mvc_development_leak(int64 bytes, int64 blocks, ptr where) -> void {
     mvc_development_say("mvc leak: ");

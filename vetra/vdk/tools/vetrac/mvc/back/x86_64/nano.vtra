@@ -1,0 +1,141 @@
+$lang: 6;
+# mvc, x86_64: the hooks "mvc nano-debug" places in a hosted development program: entry and return of the functions of the program, every
+# system call and every atomic or volatile operation outside the development runtime. mvc keeps no value in a register from one instruction
+# to the next, so a hook before an instruction (never between collected arguments and their call) or after it changes nothing.
+
+$fn: nano_on(ptr cx) -> bool { $ret rd(cx, X_NANO_RUN) != 0 && rd(cx, X_RUNTIME) != 0; }
+# whether the function belongs to the development runtime, which is never watched
+$fn: nano_runtime_function(ptr cx, ptr f) -> bool {
+    $var: ptr at <- rdp(f, IF_AT);
+    $if (!development_has_token(at)) { $ret true; }
+    $if (!in_library(cx, at)) { $ret false; }
+    $ret starts_with(rdp(rdp(at, TK_FILE), F_PATH) + str_len(normal_path(cx, rdp(cx, X_LIBRARY))) + 1, "development/");
+}
+$fn: nano_start_tables(ptr cx) -> void {
+    wrp(cx, X_NANO_FUNCTIONS, list_new(cx));
+    wrp(cx, X_NANO_SYSTEMS, list_new(cx));
+    wrp(cx, X_NANO_SHARED, list_new(cx));
+}
+$fn: nano_function_begin(ptr cx, ptr f) -> void {
+    $if (!nano_on(cx)) { $ret; }
+    wr(cx, X_NANO_INDEX, -1);
+    wr(cx, X_NANO_ENTERED, 0);
+    wr(cx, X_NANO_OPERATIONS, 0);
+    $if (nano_runtime_function(cx, f)) { $ret; }
+    wr(cx, X_NANO_OPERATIONS, 1);
+    $if (rd(f, IF_LIBRARY) != 0) { $ret; }
+    $var: ptr list <- rdp(cx, X_NANO_FUNCTIONS);
+    wr(cx, X_NANO_INDEX, list_len(list));
+    $var: ptr b <- buf_new(cx, 128);
+    buf_str(cx, b, development_place(cx, rdp(f, IF_AT)));
+    buf_byte(cx, b, 32);
+    buf_str(cx, b, rdp(f, IF_NAME));
+    buf_byte(cx, b, 0);
+    list_push(cx, list, buf_data(b) as int64);
+}
+# the number of a new place in a table, described as "file:line" with a word after it
+$fn: nano_site(ptr cx, int64 table, ptr tok, ptr word) -> int64 {
+    $var: ptr list <- rdp(cx, table);
+    $var: ptr b <- buf_new(cx, 128);
+    $if (development_has_token(tok)) { buf_str(cx, b, development_place(cx, tok)); }
+    $else { buf_str(cx, b, "?"); }
+    buf_str(cx, b, word);
+    buf_byte(cx, b, 0);
+    list_push(cx, list, buf_data(b) as int64);
+    $ret list_len(list) - 1;
+}
+$fn: nano_function_hook(ptr cx, ptr word) -> void {
+    x_constant(cx, rd(cx, X_NANO_INDEX), "%rdi");
+    out_line(cx, word);
+}
+# before the instruction at offset off of the code
+$fn: nano_before(ptr cx, ptr xf, ptr code, int64 off) -> void {
+    $if (!nano_on(cx)) { $ret; }
+    $var: ptr i <- buf_data(code) + off;
+    $var: int64 op <- rd(i, IR_OP);
+    $if (rd(cx, X_NANO_INDEX) >= 0) {
+        $if (rd(cx, X_NANO_ENTERED) == 0 && op != IR_PARAMETER) {
+            wr(cx, X_NANO_ENTERED, 1);
+            nano_function_hook(cx, "    call mvc_nano_enter");
+        }
+        $if (op == IR_RETURN) { nano_function_hook(cx, "    call mvc_nano_leave"); }
+    }
+    $if (rd(cx, X_NANO_OPERATIONS) == 0 || op != IR_ARGUMENT || list_len(rdp(xf, XF_ARGUMENTS)) != 0) { $ret; }
+    # the first of a run of arguments: when it leads to a system call, say so before, since the call may not return
+    $var: int64 at <- off;
+    $while (at < buf_len(code) && rd(buf_data(code) + at, IR_OP) == IR_ARGUMENT) { at <- at + IR_BYTES; }
+    $if (at >= buf_len(code) || rd(buf_data(code) + at, IR_OP) != IR_SYSCALL) { $ret; }
+    x_constant(cx, nano_site(cx, X_NANO_SYSTEMS, rdp(buf_data(code) + at, IR_AT), ""), "%rdi");
+    x_get(cx, xf, rd(i, IR_A), "%rsi");
+    $if (off + IR_BYTES < at) { x_get(cx, xf, rd(buf_data(code) + off + IR_BYTES, IR_A), "%rdx"); }
+    $else { out_line(cx, "    xorl %edx, %edx"); }
+    out_line(cx, "    call mvc_nano_system");
+}
+$fn: nano_operation(int64 op, int64 w) -> ptr {
+    $if (op == IR_ATOMIC_LOAD) { $ret " atomic load"; }
+    $if (op == IR_ATOMIC_STORE) { $ret " atomic store"; }
+    $if (op == IR_ATOMIC_ADD) { $ret " atomic add"; }
+    $if (op == IR_ATOMIC_EXCHANGE_IF) { $ret " atomic compare and exchange"; }
+    $if (op == IR_LOAD && (w & W_VOLATILE) != 0) { $ret " volatile read"; }
+    $if (op == IR_STORE && (w & W_VOLATILE) != 0) { $ret " volatile write"; }
+    $ret 0 as ptr;
+}
+# after the instruction
+$fn: nano_after(ptr cx, ptr xf, ptr i) -> void {
+    $if (!nano_on(cx)) { $ret; }
+    $if (rd(cx, X_NANO_OPERATIONS) == 0) { $ret; }
+    $var: int64 op <- rd(i, IR_OP);
+    $if (op == IR_SYSCALL) {
+        # the site was numbered before the arguments of this call
+        x_constant(cx, list_len(rdp(cx, X_NANO_SYSTEMS)) - 1, "%rdi");
+        x_get(cx, xf, rd(i, IR_D), "%rsi");
+        out_line(cx, "    call mvc_nano_result");
+        $ret;
+    }
+    $var: ptr word <- nano_operation(op, rd(i, IR_W));
+    $if (word as int64 == 0) { $ret; }
+    x_constant(cx, nano_site(cx, X_NANO_SHARED, rdp(i, IR_AT), word), "%rdi");
+    out_line(cx, "    call mvc_nano_shared");
+}
+# the entry of the program: the runtime of nano-debug is told where its tables are
+$fn: nano_entry(ptr cx) -> void {
+    $if (!nano_on(cx)) { $ret; }
+    out_line(cx, "    leaq .Lnf_table(%rip), %rdi");
+    x_constant(cx, list_len(rdp(cx, X_NANO_FUNCTIONS)), "%rsi");
+    out_line(cx, "    leaq .Lns_table(%rip), %rdx");
+    x_constant(cx, list_len(rdp(cx, X_NANO_SYSTEMS)), "%rcx");
+    out_line(cx, "    leaq .Lnh_table(%rip), %r8");
+    x_constant(cx, list_len(rdp(cx, X_NANO_SHARED)), "%r9");
+    out_line(cx, "    call mvc_nano_start");
+}
+$fn: nano_tables(ptr cx) -> void {
+    $if (!nano_on(cx)) { $ret; }
+    nano_records(cx, ".Lnf", rdp(cx, X_NANO_FUNCTIONS), 5);
+    nano_records(cx, ".Lns", rdp(cx, X_NANO_SYSTEMS), 4);
+    nano_records(cx, ".Lnh", rdp(cx, X_NANO_SHARED), 1);
+    out_line(cx, "    .text");
+}
+# records "address of the text, then that many zero words", then the texts
+$fn: nano_records(ptr cx, ptr prefix, ptr list, int64 zeros) -> void {
+    $var: int64 n <- list_len(list);
+    out_line(cx, "    .data");
+    out_line(cx, "    .p2align 3");
+    out_named(cx, "", prefix, "_table:");
+    $var: int64 i <- 0;
+    $while (i < n) {
+        out_text(cx, "    .quad ");
+        out_text(cx, prefix);
+        out_with(cx, "_", i, "");
+        out_with(cx, "    .zero ", zeros * 8, "");
+        i <- i + 1;
+    }
+    out_line(cx, "    .section .rodata");
+    i <- 0;
+    $while (i < n) {
+        $var: ptr text <- list_get(list, i) as ptr;
+        out_text(cx, prefix);
+        out_with(cx, "_", i, ":");
+        out_bytes(cx, text, str_len(text) + 1);
+        i <- i + 1;
+    }
+}

@@ -27,7 +27,8 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | bounds, overflow, shift, divide, conversion traps | **run**, with line and advice | **bytes**; the reason only, no line, no advice | none |
 | null and wild access report, stack budget, time budget, memory budget, leaks | **run** (user programs) | none: a fault ends the program by its signal | none |
 | `--exercised`, testing framework | **run** | none: the framework starts what it built on this host | none |
-| `nano-debug` | none | none | none |
+| `nano-debug` findings (source patterns) | **run** | produced by the shared front end (`--static`); no test of its own for these targets | none |
+| `nano-debug` run report | **run** (user programs) | none | none |
 
 ## 3. How checks are to report where there is no operating system
 

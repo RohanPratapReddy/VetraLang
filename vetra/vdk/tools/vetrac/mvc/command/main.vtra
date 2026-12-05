@@ -5,6 +5,9 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "mvc: minimal compiler and executor for firmware, operating system kernels and system software\n");
     put_str(fd, "  mvc build [options] file.vtra [more.o ...]\n");
     put_str(fd, "  mvc run [options] file.vtra [-- arguments ...]\n");
+    put_str(fd, "  mvc nano-debug [--static] [options] file.vtra [-- arguments ...]\n");
+    put_str(fd, "      findings: named vulnerability and denial of service patterns, heuristic hidden triggers (any profile);\n");
+    put_str(fd, "      then, for a user program for this host, a run that reports time, system calls, shared data, heap and the last events\n");
     put_str(fd, "options:\n");
     put_str(fd, "  -o FILE                 output file\n");
     put_str(fd, "  -S | -c | --link        write assembly | an object | a linked program\n");
@@ -94,6 +97,10 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--build=development")) { wr(cx, X_BUILD, BUILD_DEVELOPMENT); }
         $else $if (str_eq(w, "--build=production")) { wr(cx, X_BUILD, BUILD_PRODUCTION); }
         $else $if (str_eq(w, "--exercised")) { wr(cx, X_EXERCISED, 1); }
+        $else $if (str_eq(w, "--static")) {
+            $if (rd(cx, X_NANO) == 0) { command_error("only mvc nano-debug takes this", w); }
+            wr(cx, X_NANO_STATIC, 1);
+        }
         $else $if (value_of(w, "--budget-stack=") as int64 != 0) { wr(cx, X_BUDGET_STACK, budget_value(value_of(w, "--budget-stack="), 65536, 1073741824, w)); }
         $else $if (value_of(w, "--budget-seconds=") as int64 != 0) { wr(cx, X_BUDGET_SECONDS, budget_value(value_of(w, "--budget-seconds="), 1, 86400, w)); }
         $else $if (value_of(w, "--budget-memory=") as int64 != 0) { wr(cx, X_BUDGET_MEMORY, budget_value(value_of(w, "--budget-memory="), 65536, 1099511627776, w)); }
@@ -213,6 +220,10 @@ $fn: load_development(ptr cx) -> void {
     $var: ptr root <- join_text(cx, rdp(cx, X_LIBRARY), "/");
     load_module(cx, 0 as ptr, join_text(cx, root, "development/runtime.vtra"));
     $if (was_loaded(cx, join_text(cx, root, "user/memory.vtra"))) { load_module(cx, 0 as ptr, join_text(cx, root, "development/memory_watch.vtra")); }
+    $if (rd(cx, X_NANO_RUN) != 0) {
+        # the report names places from the line table, which --gc-sections leaves out
+        load_module(cx, 0 as ptr, join_text(cx, root, "development/nano.vtra"));
+    }
     wr(cx, X_RUNTIME, 1);
 }
 # asked for, but this build carries no runtime that could write the record
@@ -240,6 +251,7 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     # nothing can be added to a program linked from this unit alone, so only there is an unnamed declaration proven dead
     finding_declarations(cx, rd(cf, CF_KIND) == OUTPUT_PROGRAM && list_len(rdp(cf, CF_OBJECTS)) == 0 && rd(cf, CF_SCRIPT) == 0);
     finding_total(cx);
+    $if (rd(cx, X_NANO) != 0) { nano_static(cx); }
     $ret emit_assembly(cx);
 }
 $fn: default_output(ptr cx, ptr cf) -> ptr {
@@ -270,6 +282,29 @@ $fn: build_command(ptr cx, ptr cf) -> int64 {
 $fn: run_command(ptr cx, ptr cf) -> int64 {
     $if (rd(cx, X_PROFILE) != PROFILE_USER || rd(cx, X_TARGET) != TARGET_X86_64) { command_error("mvc run executes user programs for this host only", "run"); }
     $if (rd(cf, CF_KIND) != 0 || rd(cf, CF_OUTPUT) != 0) { command_error("mvc run takes no output options", "run"); }
+    wr(cf, CF_KIND, OUTPUT_PROGRAM);
+    # a build that fails ends mvc here, before there is a scratch folder to leave behind
+    $var: ptr text <- compile(cx, cf);
+    $ret execute_in_scratch(cx, cf, text);
+}
+# static findings in every profile; a user program for this host is then run instrumented
+$fn: nano_command(ptr cx, ptr cf) -> int64 {
+    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT) { die("error[nano_production]: nano-debug watches the development build only"); }
+    $if (rd(cf, CF_KIND) != 0 || rd(cf, CF_OUTPUT) != 0) { command_error("mvc nano-debug takes no output options", "nano-debug"); }
+    $if (rd(cx, X_SECTIONS) != 0) { command_error("nano-debug needs the line table, which this option leaves out", "--gc-sections"); }
+    $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_TARGET) == TARGET_X86_64 && rd(cx, X_NANO_STATIC) == 0;
+    $if (hosted) { wr(cx, X_NANO_RUN, 1); }
+    wr(cf, CF_KIND, OUTPUT_OBJECT);
+    $if (hosted) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }
+    $var: ptr text <- compile(cx, cf);
+    $if (hosted && rd(cx, X_RUNTIME) != 0) { $ret execute_in_scratch(cx, cf, text); }
+    $if (rd(cx, X_NANO_STATIC) != 0) { put_str(2, "nano: nothing was run: --static\n"); }
+    $else $if (!hosted) { put_str(2, "nano: nothing was run: only a user program for x86_64 is run here; call firmware, kernel and driver logic from one over imitated hardware\n"); }
+    $else { put_str(2, "nano: nothing was run: the program needs main and no _start of its own\n"); }
+    $ret 0;
+}
+# links the compiled program in a folder of its own, runs it and removes what was made
+$fn: execute_in_scratch(ptr cx, ptr cf, ptr text) -> int64 {
     $var: ptr scratch <- environment(cx, "TMPDIR");
     $if (scratch as int64 == 0) { scratch <- "/root/.tmp"; }
     $var: ptr name <- buf_new(cx, 256);
@@ -278,10 +313,10 @@ $fn: run_command(ptr cx, ptr cf) -> int64 {
     buf_dec(cx, name, $sys_call(39));
     buf_byte(cx, name, 0);
     $var: ptr dir <- buf_data(name);
-    $if ($sys_mkdir(dir, 448) < 0) { command_error("cannot create the scratch folder", dir); }
-    wr(cf, CF_KIND, OUTPUT_PROGRAM);
     wrp(cf, CF_OUTPUT, join_text(cx, dir, "/program"));
-    $var: ptr text <- compile(cx, cf);
+    # the one refusal that producing the program can still make, made before the folder exists
+    check_position(cx, cf);
+    $if ($sys_mkdir(dir, 448) < 0) { command_error("cannot create the scratch folder", dir); }
     $var: int64 status <- 1;
     $if (produce(cx, cf, text)) {
         $var: ptr l <- command_list(cx, rdp(cf, CF_OUTPUT));
@@ -306,11 +341,14 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr verb <- rdp(argv, 8);
     $if (str_eq(verb, "help") || str_eq(verb, "--help")) { usage(1); $ret 0; }
     $var: bool executing <- str_eq(verb, "run");
-    $if (!executing && !str_eq(verb, "build")) { usage(2); $ret 2; }
+    $var: bool watching <- str_eq(verb, "nano-debug");
+    $if (!executing && !watching && !str_eq(verb, "build")) { usage(2); $ret 2; }
     initialise(cx, cf);
-    parse_command_line(cx, cf, argc, argv, executing);
+    $if (watching) { wr(cx, X_NANO, 1); }
+    parse_command_line(cx, cf, argc, argv, executing || watching);
     $if (rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/ld"); }
     $if (rd(cf, CF_INPUT) == 0) { command_error("a source file is needed", verb); }
     $if (executing) { $ret run_command(cx, cf); }
+    $if (watching) { $ret nano_command(cx, cf); }
     $ret build_command(cx, cf);
 }

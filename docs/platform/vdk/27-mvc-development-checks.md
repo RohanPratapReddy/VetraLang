@@ -102,9 +102,51 @@ of the rest.
 
 ## 5. `nano-debug`
 
-A tool beside the compiler for firmware, kernel and driver code run hosted: timing by function, allocation record, trace of calls, system operations and
-shared data operations, findings for named vulnerability and denial of service patterns, and heuristic findings for hidden trigger paths (behaviour that
-depends on a date, a count or a magic value and leads to destructive calls). Findings name file and line and say how sure they are.
+```
+mvc nano-debug [--static] [options] file.vtra [-- arguments ...]
+```
+
+A verb of the compiler, in the development build only (`--build=production` is refused: `nano_production`). It writes the findings of Section 5.1 for
+the files of the program (never the compiler's library) in every profile and target, then, for a user program for x86-64 with `main`, builds it with
+hooks, runs it in a scratch folder under the budgets of Section 3 and writes the report of Section 5.2. The exit status is the program's; 0 when
+nothing is run (`--static`, other profiles and targets, with a line saying so). Findings do not change the status. Kernel, firmware and driver logic
+is watched by calling it from a user program over imitated hardware.
+
+### 5.1 Findings
+
+Each line says `pattern` (a form of the source that is known to go wrong) or `heuristic` (it only looks suspicious), where, and what to change. Both can
+be wrong. The rules are syntactic and per function unless said; none being found says nothing about the program.
+
+| Name | Kind | Found when | Missed, or wrongly reported |
+| :--- | :--- | :--- | :--- |
+| `nano_unbounded_wait` | pattern, denial of service | a loop whose exit depends on a volatile, atomic or port read and that steps no variable named in its exit conditions | other sources of waiting (system calls, flags in plain memory); a stepped variable that limits nothing passes |
+| `nano_outside_bound` | pattern, denial of service | `$while (x < read(...))` or `<=` with a volatile, port or `load_*` read as the limit | a limit read into a variable first |
+| `nano_recursion` | pattern, denial of service | a direct call that reaches the calling function again, through any number of functions of the program | calls through function pointers; recursion bounded by design is reported too |
+| `nano_large_frame` | pattern, denial of service | locals and temporaries of one function above 2048 bytes (firmware, kernel) or 65536 (user) | the sum over a call chain |
+| `nano_interrupt_loop`, `nano_interrupt_wait` | pattern, denial of service | an `@interrupt` function reaching a loop that is not `$while` below a constant, or an unbounded wait | calls through pointers; handlers installed by other means |
+| `nano_unchecked_result` | pattern, vulnerability | the result of a call whose name holds `allocate`, or of `$sys_mmap`, used and never named in a condition or comparison | allocators with other names; any test of the name counts |
+| `nano_unchecked_value` | pattern, vulnerability | a local from a volatile, port or `load_*` read that indexes, bounds a slice, forms an address of a read or write, or is handed to a call named `copy`, `fill` or `allocate`, and is never tested | values passed through other variables, structures or parameters; a wrong test counts as a test |
+| `nano_unchecked_offset` | pattern, vulnerability | `store_*` or `write_volatile` at `base + parameter` with the parameter never tested | other forms of the address; checks made by the caller are not seen |
+| `nano_double_read` | pattern, vulnerability | a value read from outside, tested, and read again later in the source from the same expression | a read through another expression; a deliberate second read of a status register is reported |
+| `nano_hidden_trigger` | heuristic | a branch whose condition uses a clock or time call, equality with an unusual constant (65536 or more, not a mask), or equality with a count the function steps, and that reaches a call that removes, wipes, erases, reboots, halts, signals, executes or renames (by name or system call number), also through functions of the program | any other disguise: arithmetic on the value, tables, indirect calls, destruction by plain writes. Honest code with such names is reported |
+
+### 5.2 Report of a run
+
+Written on the error output when the program returns from `main`, ends itself, traps, faults or runs out of a budget; once, by the first process
+(a forked child writes none).
+
+| Part | Content and limits |
+| :--- | :--- |
+| run | time stamp counter ticks and nanoseconds from the start to the report |
+| functions | for the functions of the program (not of the library, whose time counts to the caller): calls, ticks of their own, ticks with what they called, longest single call; the 40 with most time of their own. Includes the cost of the hooks. Time is measured on the first thread only; calls of other threads are counted |
+| still running | the innermost frames when the end came inside functions |
+| system calls | by place, library places included: times, failures, last number, last result. Calls made in assembly (thread start, the signal return) are not seen |
+| shared data | atomic and volatile operations by place and how often |
+| heap | allocations, releases and most live bytes of the user library allocator |
+| events | the last 48: enter, leave, system call, result, shared data operation. With several threads the order is approximate |
+
+It does not detect data races or deadlocks, does not follow memory accesses other than atomic and volatile ones, and measures nothing about any target.
+Volatile access stays refused in the user profile, so register code runs hosted only through an imitated register interface.
 
 ## 6. Struct and function forms
 
@@ -126,5 +168,5 @@ files, 10 not run; the bootstrap from the assembly seed and from the published `
 | compile time warnings for endless forms | built (`mvc/run/development_findings.vtra`) |
 | testing framework | built (`mvc/run/testing_framework.vtra`) |
 | dead code detection | built as the table of Section 4 states |
-| `nano-debug` | planned |
+| `nano-debug`: findings (any profile) and the report of a hosted x86-64 run | built as Section 5 states (`mvc/run/nano_debug.vtra`) |
 | struct and function forms | planned |

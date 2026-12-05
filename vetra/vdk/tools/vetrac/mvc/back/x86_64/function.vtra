@@ -102,11 +102,14 @@ $fn: x_function(ptr cx, ptr f, int64 index) -> void {
         }
         $if (interrupt) { out_line(cx, "    cld"); }
         development_entered(cx, f);
+        nano_function_begin(cx, f);
         $var: int64 off <- 0;
         $while (off < buf_len(code)) {
             debug_location(cx, rdp(buf_data(code) + off, IR_AT));
             development_location(cx, rdp(buf_data(code) + off, IR_AT));
+            nano_before(cx, xf, code, off);
             x_instruction(cx, xf, buf_data(code) + off);
+            nano_after(cx, xf, buf_data(code) + off);
             off <- off + IR_BYTES;
         }
         x_local_label(cx, xf, "r", 0);
@@ -222,11 +225,13 @@ $fn: x86_emit(ptr cx) -> void {
     $var: int64 i <- 0;
     x_instruction_set(cx);
     development_start_tables(cx);
+    nano_start_tables(cx);
     $while (i < list_len(fs)) { x_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
     debug_no_line(cx);
     x_entry(cx);
     x_traps(cx);
     development_tables(cx);
+    nano_tables(cx);
     out_data(cx, ".quad");
     out_strings(cx);
     out_weak_declarations(cx);

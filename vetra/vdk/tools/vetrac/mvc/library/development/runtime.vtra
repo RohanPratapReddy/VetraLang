@@ -39,7 +39,21 @@ $fn: mvc_development_say_number(int64 value) -> void {
     }
     mvc_development_say((&digits[at]) as ptr);
 }
-$fn: mvc_development_leave() -> void { $sys_call(231, 101); }
+# set by nano-debug: what is still to be said before a trap or fault ends the program
+$var: $fn() -> void mvc_development_last_words;
+# the record of the user library allocator, kept by the heap part of the runtime when the program uses it
+$var: int64 mvc_development_heap_watched;
+$var: int64 mvc_development_allocations;
+$var: int64 mvc_development_releases;
+$var: int64 mvc_development_most_live;
+$fn: mvc_development_leave() -> void {
+    $if (mvc_development_last_words as ptr as int64 != 0) {
+        $var: $fn() -> void words <- mvc_development_last_words;
+        mvc_development_last_words <- 0 as ptr as $fn() -> void;
+        words();
+    }
+    $sys_call(231, 101);
+}
 # the entry of the line table that holds the address: the greatest address not above it; null when it lies outside the compiled functions
 $fn: mvc_development_find(uint64 address) -> *MvcDevelopmentLine {
     $var: *MvcDevelopmentLine best <- 0 as *MvcDevelopmentLine;

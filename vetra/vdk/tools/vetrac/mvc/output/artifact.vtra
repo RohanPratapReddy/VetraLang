@@ -187,6 +187,12 @@ $fn: data_holds_addresses(ptr cx) -> bool {
     }
     $ret false;
 }
+# a hosted program has nothing that would relocate its data when it is loaded elsewhere
+$fn: check_position(ptr cx, ptr cf) -> void {
+    $if (rd(cf, CF_KIND) == OUTPUT_PROGRAM && rd(cf, CF_PIC) != 0 && rd(cx, X_PROFILE) == PROFILE_USER && data_holds_addresses(cx)) {
+        die("error[position_dependent_data]: --pic cannot link this user program: initialised data holds addresses and nothing relocates them at load time");
+    }
+}
 # writes the requested file; intermediate files lie next to it and are removed
 $fn: produce(ptr cx, ptr cf, ptr text) -> bool {
     $var: ptr output <- rdp(cf, CF_OUTPUT);
@@ -195,10 +201,7 @@ $fn: produce(ptr cx, ptr cf, ptr text) -> bool {
         $if (!write_file(output, buf_data(text), buf_len(text))) { die("cannot write the output file"); }
         $ret true;
     }
-    # a hosted program has nothing that would relocate its data when it is loaded elsewhere
-    $if (kind == OUTPUT_PROGRAM && rd(cf, CF_PIC) != 0 && rd(cx, X_PROFILE) == PROFILE_USER && data_holds_addresses(cx)) {
-        die("error[position_dependent_data]: --pic cannot link this user program: initialised data holds addresses and nothing relocates them at load time");
-    }
+    check_position(cx, cf);
     $var: ptr source <- join_text(cx, output, ".mvc.s");
     $if (!write_file(source, buf_data(text), buf_len(text))) { die("cannot write next to the output file"); }
     $var: ptr object <- output;
