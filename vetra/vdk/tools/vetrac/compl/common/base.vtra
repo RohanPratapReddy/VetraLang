@@ -316,6 +316,15 @@ $const: int64 C_WITHP <- 3528;
 $const: int64 C_WITHM <- 3592;
 # the derive table of the module being read: diagnostics in generated impls are reported at the derive
 $const: int64 C_DERIVE <- 3656;
+# indented layout: a table with, for each module that was rewritten, where its text came from; the entry of the selected module (or 0)
+$const: int64 C_LAYMAP <- 3912;
+$const: int64 C_LAYCUR <- 3920;
+# "--enable=python_layout"
+$const: int64 F_LAYOUT <- 16384;
+# the entry: the text the user wrote, the number of places, the places (offset in the rewritten text, offset in the written one, copied or not)
+$const: int64 LAY_SRC <- 0;
+$const: int64 LAY_NPAIR <- 8;
+$const: int64 LAY_PAIRS <- 16;
 # --entry=name (0: main) and the language byte of META (0: Vetra)
 $const: int64 C_ENTRY <- 3664;
 $const: int64 C_LANG <- 3672;
@@ -559,16 +568,36 @@ $fn: diag_text(int64 code) -> ptr {
     $ret "unknown diagnostic";
 }
 
+# the offset in the written text of an offset in the text of the selected module (the same unless the module was rewritten from indented layout)
+$fn: diag_written(ptr cx, int64 off) -> int64 {
+    $var: ptr e <- rd(cx, C_LAYCUR) as ptr;
+    $if (e as int64 == 0) { $ret off; }
+    $var: ptr p <- rd(e, LAY_PAIRS) as ptr;
+    $var: int64 lo <- 0;
+    $var: int64 hi <- rd(e, LAY_NPAIR);
+    # the last place at or before off
+    $while (hi - lo > 1) {
+        $var: int64 mid <- (lo + hi) / 2;
+        $if (rd(p, mid * 24) <= off) { lo <- mid; } $else { hi <- mid; }
+    }
+    $if (rd(e, LAY_NPAIR) == 0) { $ret 0; }
+    $if (rd(p, lo * 24 + 16) == 0) { $ret rd(p, lo * 24 + 8); }
+    $ret rd(p, lo * 24 + 8) + off - rd(p, lo * 24);
+}
 # line and column (1-based) of a byte offset in the current source
-$fn: diag_line(ptr cx, int64 off) -> int64 {
+$fn: diag_line(ptr cx, int64 at) -> int64 {
+    $var: int64 off <- diag_written(cx, at);
     $var: ptr s <- rd(cx, C_SRC) as ptr;
+    $if (rd(cx, C_LAYCUR) != 0) { s <- rd(rd(cx, C_LAYCUR) as ptr, LAY_SRC) as ptr; }
     $var: int64 line <- 1;
     $var: int64 i <- 0;
     $while (i < off) { $if (load_u8(s + i) == 10) { line <- line + 1; } i <- i + 1; }
     $ret line;
 }
-$fn: diag_col(ptr cx, int64 off) -> int64 {
+$fn: diag_col(ptr cx, int64 at) -> int64 {
+    $var: int64 off <- diag_written(cx, at);
     $var: ptr s <- rd(cx, C_SRC) as ptr;
+    $if (rd(cx, C_LAYCUR) != 0) { s <- rd(rd(cx, C_LAYCUR) as ptr, LAY_SRC) as ptr; }
     $var: int64 i <- off;
     $while (i > 0 && load_u8(s + i - 1) != 10) { i <- i - 1; }
     $ret off - i + 1;

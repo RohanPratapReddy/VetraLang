@@ -1,0 +1,740 @@
+$lang: 6;
+# ============================================================================
+# indented layout (python style sources): docs/platform/vdk/26-indented-layout-front-end.md
+# ============================================================================
+# A module whose first statement is "$layout: indented;" is rewritten to the core spellings before it is read. Every written line stays one
+# line, and each piece of the result remembers where it came from, so diagnostics point at the text the user wrote. A spelling that is not
+# translated here is refused; it is never given another meaning. Lines that start with a "$" word or a modification form are core lines and
+# are copied unchanged, with everything their braces hold.
+# the state of one rewrite: text, its length, the output, its length and room, the places, their number and room, the blocks open (indent and
+# kind, 128 of each), their number, refusals
+$const: int64 LY_SRC <- 0;
+$const: int64 LY_N <- 8;
+$const: int64 LY_OUT <- 16;
+$const: int64 LY_LEN <- 24;
+$const: int64 LY_CAP <- 32;
+$const: int64 LY_PAIRS <- 40;
+$const: int64 LY_NPAIR <- 48;
+$const: int64 LY_PCAP <- 56;
+$const: int64 LY_INDENT <- 64;
+$const: int64 LY_KIND <- 72;
+$const: int64 LY_DEPTH <- 80;
+$const: int64 LY_BAD <- 88;
+# the statement being written stands outside every block
+$const: int64 LY_TOP <- 96;
+$const: int64 LY_MAXDEPTH <- 128;
+# kinds of block: other, "if" or "elif", a loop
+$const: int64 LB_OTHER <- 0;
+$const: int64 LB_IF <- 1;
+$const: int64 LB_LOOP <- 2;
+
+$fn: ly_at(ptr ly, int64 i) -> int64 {
+    $if (i < 0 || i >= rd(ly, LY_N)) { $ret 0; }
+    $ret load_u8(rd(ly, LY_SRC) as ptr + i);
+}
+$fn: ly_refuse(ptr cx, ptr ly, int64 at, ptr why) -> void {
+    wr(ly, LY_BAD, rd(ly, LY_BAD) + 1);
+    diag_emit(cx, E_UNSUPPORTED, at, why);
+}
+$fn: ly_place(ptr cx, ptr ly, int64 src, int64 copied) -> void {
+    $var: int64 n <- rd(ly, LY_NPAIR);
+    $if (n >= rd(ly, LY_PCAP)) { fatal(cx, "indented layout: too many pieces", 32); }
+    $var: ptr p <- rd(ly, LY_PAIRS) as ptr + n * 24;
+    wr(p, 0, rd(ly, LY_LEN)); wr(p, 8, src); wr(p, 16, copied);
+    wr(ly, LY_NPAIR, n + 1);
+}
+$fn: ly_byte(ptr cx, ptr ly, int64 c) -> void {
+    $var: int64 n <- rd(ly, LY_LEN);
+    $if (n + 1 >= rd(ly, LY_CAP)) { fatal(cx, "indented layout: the rewritten text is too long", 47); }
+    store_u8(rd(ly, LY_OUT) as ptr + n, c as uint8);
+    wr(ly, LY_LEN, n + 1);
+}
+# text that was not written, standing for the written text at src
+$fn: ly_put(ptr cx, ptr ly, ptr text, int64 src) -> void {
+    ly_place(cx, ly, src, 0);
+    $var: int64 i <- 0;
+    $while (load_u8(text + i) != 0) { ly_byte(cx, ly, load_u8(text + i)); i <- i + 1; }
+}
+# written text [a, b) as it is
+$fn: ly_copy(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $if (b <= a) { $ret; }
+    ly_place(cx, ly, a, 1);
+    $var: int64 i <- a;
+    $while (i < b) { ly_byte(cx, ly, ly_at(ly, i)); i <- i + 1; }
+}
+# the end of the string or comment that starts at i (i itself when none does)
+$fn: ly_skip_quoted(ptr ly, int64 i, int64 end) -> int64 {
+    $var: int64 c <- ly_at(ly, i);
+    $if (c == 35) { $while (i < end && ly_at(ly, i) != 10) { i <- i + 1; } $ret i; }
+    $if (c == 47 && ly_at(ly, i + 1) == 63) {
+        i <- i + 2;
+        $while (i < end && !(ly_at(ly, i) == 63 && ly_at(ly, i + 1) == 47)) { i <- i + 1; }
+        $if (i < end) { i <- i + 2; }
+        $ret i;
+    }
+    $if (c != 34 && c != 39) { $ret i; }
+    # a lifetime or a label of a core line: "&'a", "['a]", "['a, 'b]", "'outer:"
+    $if (c == 39 && is_idstart(ly_at(ly, i + 1)) && ly_at(ly, i + 2) != 39) {
+        $var: int64 k <- i + 1;
+        $while (k < end && is_idchar(ly_at(ly, k))) { k <- k + 1; }
+        $var: int64 next <- ly_at(ly, k);
+        $if (next != 39 && (ly_at(ly, i - 1) == 38 || next == 93 || next == 58)) { $ret k; }
+        $if (next == 44 && (ly_at(ly, i - 1) == 91 || (ly_at(ly, i - 1) == 32 && ly_at(ly, i - 2) == 44))) { $ret k; }
+    }
+    $if (ly_at(ly, i + 1) == c && ly_at(ly, i + 2) == c) {
+        i <- i + 3;
+        $while (i < end && !(ly_at(ly, i) == c && ly_at(ly, i + 1) == c && ly_at(ly, i + 2) == c)) {
+            $if (ly_at(ly, i) == 92) { i <- i + 1; }
+            i <- i + 1;
+        }
+        $if (i < end) { i <- i + 3; }
+        $ret i;
+    }
+    i <- i + 1;
+    $while (i < end && ly_at(ly, i) != c && ly_at(ly, i) != 10) {
+        $if (ly_at(ly, i) == 92) { i <- i + 1; }
+        i <- i + 1;
+    }
+    $if (i < end && ly_at(ly, i) == c) { i <- i + 1; }
+    $ret i;
+}
+# the first place in [a, b) outside brackets, strings and comments that holds the byte "what" (b when there is none)
+$fn: ly_find(ptr ly, int64 a, int64 b, int64 what) -> int64 {
+    $var: int64 d <- 0;
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) { i <- j; $continue; }
+        $var: int64 c <- ly_at(ly, i);
+        $if (d == 0 && c == what) { $ret i; }
+        $if (c == 40 || c == 91 || c == 123) { d <- d + 1; }
+        $if (c == 41 || c == 93 || c == 125) { d <- d - 1; }
+        i <- i + 1;
+    }
+    $ret b;
+}
+# the "=" of an assignment in [a, b): alone, not part of "==", "<=", ">=", "!=" or an arrow
+$fn: ly_assign(ptr ly, int64 a, int64 b) -> int64 {
+    $var: int64 i <- a;
+    $loop {
+        i <- ly_find(ly, i, b, 61);
+        $if (i >= b) { $ret b; }
+        $var: int64 p <- ly_at(ly, i - 1);
+        $var: int64 q <- ly_at(ly, i + 1);
+        $if (q == 61) { i <- i + 2; $while (ly_at(ly, i) == 61) { i <- i + 1; } $continue; }
+        $if (p == 61 || p == 33 || p == 60 || p == 62 || p == 43 || p == 45 || p == 42 || p == 47 || p == 37 || p == 38 || p == 124 || p == 94 || p == 58) { i <- i + 1; $continue; }
+        $if (q == 62) { i <- i + 2; $continue; }
+        $ret i;
+    }
+}
+$fn: ly_trim_left(ptr ly, int64 a, int64 b) -> int64 {
+    $while (a < b && (ly_at(ly, a) == 32 || ly_at(ly, a) == 9 || ly_at(ly, a) == 10 || ly_at(ly, a) == 13 || ly_at(ly, a) == 92)) { a <- a + 1; }
+    $ret a;
+}
+$fn: ly_trim_right(ptr ly, int64 a, int64 b) -> int64 {
+    $while (b > a && (ly_at(ly, b - 1) == 32 || ly_at(ly, b - 1) == 9 || ly_at(ly, b - 1) == 10 || ly_at(ly, b - 1) == 13)) { b <- b - 1; }
+    $ret b;
+}
+$fn: ly_word_end(ptr ly, int64 a, int64 b) -> int64 {
+    $while (a < b && is_idchar(ly_at(ly, a))) { a <- a + 1; }
+    $ret a;
+}
+$fn: ly_is(ptr ly, int64 a, int64 b, ptr word) -> bool { $ret name_is(rd(ly, LY_SRC) as ptr + a, b - a, word); }
+# the place of the word "word" outside brackets, or b
+$fn: ly_find_word(ptr ly, int64 a, int64 b, ptr word) -> int64 {
+    $var: int64 d <- 0;
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) { i <- j; $continue; }
+        $var: int64 c <- ly_at(ly, i);
+        $if (c == 40 || c == 91 || c == 123) { d <- d + 1; }
+        $if (c == 41 || c == 93 || c == 125) { d <- d - 1; }
+        $if (is_idchar(c) || c == 36) {
+            $var: int64 e <- ly_word_end(ly, i + 1, b);
+            $if (d == 0 && ly_is(ly, i, e, word)) { $ret i; }
+            i <- e; $continue;
+        }
+        i <- i + 1;
+    }
+    $ret b;
+}
+# the core binds bit operations looser than comparisons and has no chains of comparisons: where python would read the line otherwise, the
+# parentheses must be written. marks: for 64 levels of brackets, the comparisons and bit operations since the last "and", "or", "not" or ","
+$fn: ly_mix(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: ptr marks <- arena_alloc(cx, 64 * 16);
+    $var: int64 d <- 0;
+    $var: int64 i <- a;
+    $var: int64 before <- 0;
+    $while (i < b) {
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) { before <- 97; i <- j; $continue; }
+        $var: int64 c <- ly_at(ly, i);
+        $var: int64 q <- ly_at(ly, i + 1);
+        $if (c == 32 || c == 10 || c == 13 || c == 92) { i <- i + 1; $continue; }
+        $var: bool cmp <- false;
+        $var: bool bit <- false;
+        $var: bool reset <- false;
+        $var: int64 w <- 1;
+        $if (c == 40 || c == 91 || c == 123) {
+            $if (d < 63) { d <- d + 1; }
+            wr(marks, d * 16, 0); wr(marks, d * 16 + 8, 0);
+        } $else $if (c == 41 || c == 93 || c == 125) { $if (d > 0) { d <- d - 1; } }
+        $else $if (c == 44) { reset <- true; }
+        $else $if (is_idchar(c) || c == 36) {
+            $var: int64 e <- ly_word_end(ly, i + 1, b);
+            reset <- ly_is(ly, i, e, "and") || ly_is(ly, i, e, "or") || ly_is(ly, i, e, "not");
+            w <- e - i;
+            $if (reset) { c <- 32; } $else { c <- 97; }
+        }
+        $else $if ((c == 61 || c == 33) && q == 61) { cmp <- true; w <- 2; $if (ly_at(ly, i + 2) == 61) { w <- 3; } }
+        $else $if (c == 60 || c == 62) {
+            $if (q == c) { w <- 2; } $else $if (c == 60 && q == 45) { reset <- true; w <- 2; } $else { cmp <- true; $if (q == 61) { w <- 2; } }
+        }
+        $else $if (c == 45 && q == 62) { w <- 2; }
+        $else $if ((c == 38 && q == 38) || (c == 124 && q == 124)) { reset <- true; w <- 2; }
+        $else $if (c == 38 || c == 124 || c == 94) { bit <- before == 97 || before == 41 || before == 93; }
+        $else $if (c == 42 && q == 42) {
+            # "-a ** b" is (-a) ** b in the core and -(a ** b) in python
+            $var: int64 k <- ly_trim_right(ly, a, i);
+            $while (k > a && (is_idchar(ly_at(ly, k - 1)) || ly_at(ly, k - 1) == 46 || ly_at(ly, k - 1) == 41 || ly_at(ly, k - 1) == 93)) { k <- k - 1; }
+            k <- ly_trim_right(ly, a, k);
+            $if (k > a && ly_at(ly, k - 1) == 45) {
+                $var: int64 h <- ly_trim_right(ly, a, k - 1);
+                $if (h <= a || !(is_idchar(ly_at(ly, h - 1)) || ly_at(ly, h - 1) == 41 || ly_at(ly, h - 1) == 93)) { ly_refuse(cx, ly, i, "write the parentheses of a negated power"); }
+            }
+            w <- 2;
+        }
+        $if (reset) { wr(marks, d * 16, 0); wr(marks, d * 16 + 8, 0); }
+        $if (cmp) {
+            $if (rd(marks, d * 16) != 0) { ly_refuse(cx, ly, i, "a chain of comparisons (write a < b and b < c)"); $ret; }
+            wr(marks, d * 16, 1);
+        }
+        $if (bit) { wr(marks, d * 16 + 8, 1); }
+        $if (rd(marks, d * 16) != 0 && rd(marks, d * 16 + 8) != 0) { ly_refuse(cx, ly, i, "write parentheses around a bit operation next to a comparison"); $ret; }
+        before <- c;
+        $if (c == 125) { before <- 41; }
+        i <- i + w;
+    }
+}
+# the end of the operand of "not" that starts at a: the next "and", "or", "," or closing bracket outside brackets, or b
+$fn: ly_not_end(ptr ly, int64 a, int64 b) -> int64 {
+    $var: int64 d <- 0;
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) { i <- j; $continue; }
+        $var: int64 c <- ly_at(ly, i);
+        $if (c == 40 || c == 91 || c == 123) { d <- d + 1; }
+        $if (c == 41 || c == 93 || c == 125) { $if (d == 0) { $ret i; } d <- d - 1; }
+        $if (d == 0 && c == 44) { $ret i; }
+        $if (is_idchar(c) || c == 36) {
+            $var: int64 e <- ly_word_end(ly, i + 1, b);
+            $if (d == 0 && (ly_is(ly, i, e, "and") || ly_is(ly, i, e, "or"))) { $ret i; }
+            i <- e; $continue;
+        }
+        i <- i + 1;
+    }
+    $ret b;
+}
+# an expression [a, b): the operators and names that are spelled otherwise in the core are rewritten, everything else is copied
+$fn: ly_expr(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    ly_mix(cx, ly, a, b);
+    $var: int64 from <- a;
+    $var: int64 i <- a;
+    $while (i < b) {
+        $var: int64 j <- ly_skip_quoted(ly, i, b);
+        $if (j != i) { i <- j; $continue; }
+        $var: int64 c <- ly_at(ly, i);
+        $var: ptr put <- 0 as ptr;
+        $var: int64 len <- 0;
+        $if (c == 92 && ly_at(ly, i + 1) == 10) {
+            # a line joined to the next one; the newline goes with the "\" (diagnostics count the written lines)
+            ly_copy(cx, ly, from, i);
+            ly_put(cx, ly, " ", i);
+            i <- i + 2; from <- i;
+            $continue;
+        }
+        $if (c == 36 || c == 64) {
+            # a "$" word is a core word
+            i <- ly_word_end(ly, i + 1, b);
+            $continue;
+        }
+        $if (is_idchar(c)) {
+            $var: int64 e <- ly_word_end(ly, i, b);
+            $var: bool member <- i > a && ly_at(ly, i - 1) == 46;
+            $if (!member && ly_is(ly, i, e, "not")) {
+                # "not" takes everything up to the next "and" or "or", the comparisons too
+                $var: int64 s <- ly_trim_left(ly, e, b);
+                $var: int64 stop <- ly_not_end(ly, s, b);
+                $var: int64 t <- ly_trim_right(ly, s, stop);
+                ly_copy(cx, ly, from, i);
+                ly_put(cx, ly, "!(", i);
+                ly_expr(cx, ly, s, t);
+                ly_put(cx, ly, ")", t);
+                i <- t; from <- t;
+                $continue;
+            }
+            $if (!member) {
+                $if (ly_is(ly, i, e, "and")) { put <- "&&"; }
+                $else $if (ly_is(ly, i, e, "or")) { put <- "||"; }
+                $else $if (ly_is(ly, i, e, "True")) { put <- "true"; }
+                $else $if (ly_is(ly, i, e, "False")) { put <- "false"; }
+                $else $if (ly_is(ly, i, e, "None")) { ly_refuse(cx, ly, i, "\"None\" as a value (Option values are not translated yet)"); }
+                $else $if (ly_is(ly, i, e, "is")) { ly_refuse(cx, ly, i, "\"is\" (not translated yet)"); }
+                $else $if (ly_is(ly, i, e, "in")) { ly_refuse(cx, ly, i, "\"in\" inside an expression (write c.contains(x))"); }
+                $else $if (ly_is(ly, i, e, "if") || ly_is(ly, i, e, "else")) { ly_refuse(cx, ly, i, "a conditional expression (not translated yet)"); }
+                $else $if (ly_is(ly, i, e, "for")) { ly_refuse(cx, ly, i, "a comprehension (not translated yet)"); }
+                $else $if (ly_is(ly, i, e, "lambda")) { ly_refuse(cx, ly, i, "\"lambda x:\": write the core \"$lambda(x): ..\""); }
+            }
+            $if (put as int64 != 0) { len <- e - i; } $else { i <- e; $continue; }
+        } $else $if (c == 61 && ly_at(ly, i + 1) == 61 && ly_at(ly, i - 1) != 60 && ly_at(ly, i - 1) != 62) {
+            # equality is exact, as in python; the core "==" compares floating point values with a tolerance
+            $if (ly_at(ly, i + 2) == 61) { i <- i + 3; $continue; }
+            put <- "==="; len <- 2;
+        } $else $if (c == 33 && ly_at(ly, i + 1) == 61) {
+            $if (ly_at(ly, i + 2) == 61) { i <- i + 3; $continue; }
+            put <- "!=="; len <- 2;
+        } $else $if ((c == 60 || c == 62) && ly_at(ly, i + 1) == c) {
+            $if (ly_at(ly, i + 2) == 38 || ly_at(ly, i + 2) == 60 || ly_at(ly, i + 2) == 62) { i <- i + 3; $continue; }
+            $if (c == 60) { put <- "<&s"; } $else { put <- ">&s"; }
+            len <- 2;
+            $if (ly_at(ly, i + 2) == 61) { ly_refuse(cx, ly, i, "a shift assignment (write x = x << n)"); }
+        } $else $if (c == 61 && ly_at(ly, i - 1) != 60 && ly_at(ly, i - 1) != 62) {
+            # "name = value" inside brackets is a named argument, which the core reads
+            i <- i + 1; $continue;
+        }
+        $if (put as int64 == 0) { i <- i + 1; $continue; }
+        ly_copy(cx, ly, from, i);
+        ly_put(cx, ly, put, i);
+        i <- i + len;
+        from <- i;
+    }
+    ly_copy(cx, ly, from, b);
+}
+# a type written [a, b)
+$fn: ly_type(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    a <- ly_trim_left(ly, a, b);
+    b <- ly_trim_right(ly, a, b);
+    $if (a >= b) { ly_refuse(cx, ly, a, "a type is missing"); $ret; }
+    $if (ly_at(ly, a) == 38) {
+        # a reference: "&T", "&mut T"; a lifetime is a core spelling and the whole type is copied
+        $var: int64 k <- ly_trim_left(ly, a + 1, b);
+        $if (ly_at(ly, k) == 39) { ly_copy(cx, ly, a, b); $ret; }
+        $if (ly_is(ly, k, ly_word_end(ly, k, b), "mut")) { k <- ly_trim_left(ly, k + 3, b); }
+        ly_copy(cx, ly, a, k);
+        ly_type(cx, ly, k, b);
+        $ret;
+    }
+    $var: int64 bar <- ly_find(ly, a, b, 124);
+    $if (bar < b) {
+        $var: int64 r <- ly_trim_left(ly, bar + 1, b);
+        $if (!ly_is(ly, r, b, "None")) { ly_refuse(cx, ly, a, "a union of types (only \"T | None\")"); $ret; }
+        ly_put(cx, ly, "Option[", a); ly_type(cx, ly, a, bar); ly_put(cx, ly, "]", bar);
+        $ret;
+    }
+    $var: int64 e <- ly_word_end(ly, a, b);
+    $if (e == a) {
+        # "(A, B)", "&T", "&mut T" and "$" types are core spellings
+        ly_copy(cx, ly, a, b); $ret;
+    }
+    $var: int64 open <- ly_trim_left(ly, e, b);
+    $if (open >= b) {
+        $if (ly_is(ly, a, e, "int")) { ly_put(cx, ly, "int64", a); }
+        $else $if (ly_is(ly, a, e, "float")) { ly_put(cx, ly, "float64", a); }
+        $else $if (ly_is(ly, a, e, "None")) { ly_put(cx, ly, "void", a); }
+        $else { ly_copy(cx, ly, a, e); }
+        $ret;
+    }
+    $if (ly_at(ly, open) != 91 || ly_at(ly, b - 1) != 93) { ly_copy(cx, ly, a, b); $ret; }
+    $var: bool tup <- ly_is(ly, a, e, "tuple");
+    $if (tup) { ly_put(cx, ly, "(", a); }
+    $else {
+        $if (ly_is(ly, a, e, "list")) { ly_put(cx, ly, "$list[", a); }
+        $else $if (ly_is(ly, a, e, "dict")) { ly_put(cx, ly, "$dict[", a); }
+        $else $if (ly_is(ly, a, e, "set")) { ly_put(cx, ly, "$set[", a); }
+        $else $if (ly_is(ly, a, e, "Optional")) { ly_put(cx, ly, "Option[", a); }
+        $else { ly_copy(cx, ly, a, e); ly_put(cx, ly, "[", open); }
+    }
+    $var: int64 i <- open + 1;
+    $while (i < b - 1) {
+        $var: int64 k <- ly_find(ly, i, b - 1, 44);
+        ly_type(cx, ly, i, k);
+        $if (k < b - 1) { ly_put(cx, ly, ", ", k); }
+        i <- k + 1;
+    }
+    $if (tup) { ly_put(cx, ly, ")", b - 1); } $else { ly_put(cx, ly, "]", b - 1); }
+}
+# "name(params) -> R" after "def", [a, b)
+$fn: ly_def(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    a <- ly_trim_left(ly, a, b);
+    $var: int64 e <- ly_word_end(ly, a, b);
+    $var: int64 open <- ly_trim_left(ly, e, b);
+    $if (e == a || ly_at(ly, open) != 40) { ly_refuse(cx, ly, a, "write def name(params) -> type:"); $ret; }
+    $var: int64 close <- ly_find(ly, open + 1, b, 41);
+    $if (close >= b) { ly_refuse(cx, ly, open, "the \")\" of the parameters is missing"); $ret; }
+    ly_copy(cx, ly, a, e);
+    ly_put(cx, ly, "(", open);
+    $var: int64 i <- open + 1;
+    $var: bool first <- true;
+    $while (i < close) {
+        $var: int64 k <- ly_find(ly, i, close, 44);
+        $var: int64 s <- ly_trim_left(ly, i, k);
+        $var: int64 t <- ly_trim_right(ly, s, k);
+        i <- k + 1;
+        $if (s >= t) { $continue; }
+        $if (!first) { ly_put(cx, ly, ", ", s); }
+        first <- false;
+        $var: bool variadic <- ly_at(ly, s) == 42;
+        $if (variadic) {
+            $if (ly_at(ly, s + 1) == 42) { ly_refuse(cx, ly, s, "\"**\" parameters hold values of mixed types, which exist in dynamic files only"); $continue; }
+            s <- s + 1;
+        }
+        $var: int64 ne <- ly_word_end(ly, s, t);
+        $var: int64 colon <- ly_trim_left(ly, ne, t);
+        $if (ne == s || ly_at(ly, colon) != 58) { ly_refuse(cx, ly, s, "a parameter is written name: type (methods and self are not translated yet)"); $continue; }
+        $var: int64 eq <- ly_assign(ly, colon + 1, t);
+        $if (variadic) { ly_put(cx, ly, "...", s); }
+        ly_type(cx, ly, colon + 1, eq);
+        ly_put(cx, ly, " ", s);
+        ly_copy(cx, ly, s, ne);
+        $if (eq < t) { ly_put(cx, ly, " <- ", eq); ly_expr(cx, ly, ly_trim_left(ly, eq + 1, t), t); }
+    }
+    ly_put(cx, ly, ")", close);
+    $var: int64 r <- ly_trim_left(ly, close + 1, b);
+    $if (r >= b || ly_at(ly, r) != 45 || ly_at(ly, r + 1) != 62) { ly_refuse(cx, ly, close, "the result type is written: -> type, or -> None"); $ret; }
+    r <- ly_trim_left(ly, r + 2, b);
+    $if (!ly_is(ly, r, ly_trim_right(ly, r, b), "None")) { ly_put(cx, ly, " -> ", r); ly_type(cx, ly, r, b); }
+}
+# "x in range(a, b, s)" or "x in e" after "for", [a, b)
+$fn: ly_for(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    a <- ly_trim_left(ly, a, b);
+    $var: int64 e <- ly_word_end(ly, a, b);
+    $var: int64 w <- ly_trim_left(ly, e, b);
+    $var: int64 we <- ly_word_end(ly, w, b);
+    $if (e == a || !ly_is(ly, w, we, "in")) { ly_refuse(cx, ly, a, "write for name in range(..): or for name in container:"); $ret; }
+    $var: int64 s <- ly_trim_left(ly, we, b);
+    b <- ly_trim_right(ly, s, b);
+    $var: int64 re <- ly_word_end(ly, s, b);
+    ly_put(cx, ly, "$for ", a);
+    ly_copy(cx, ly, a, e);
+    $if (ly_is(ly, s, re, "range") && ly_at(ly, re) == 40 && ly_at(ly, b - 1) == 41) {
+        $var: int64 c1 <- ly_find(ly, re + 1, b - 1, 44);
+        $if (c1 >= b - 1) {
+            ly_put(cx, ly, " from 0 to (", re); ly_expr(cx, ly, re + 1, b - 1); ly_put(cx, ly, ")", b - 1);
+            $ret;
+        }
+        $var: int64 c2 <- ly_find(ly, c1 + 1, b - 1, 44);
+        ly_put(cx, ly, " from (", re); ly_expr(cx, ly, re + 1, c1); ly_put(cx, ly, ") to (", c1); ly_expr(cx, ly, ly_trim_left(ly, c1 + 1, c2), c2);
+        ly_put(cx, ly, ")", c2);
+        $if (c2 < b - 1) {
+            # the direction of the loop is decided by the sign, so the step is a written number
+            $var: int64 p <- ly_trim_left(ly, c2 + 1, b - 1);
+            $var: int64 q <- ly_trim_right(ly, p, b - 1);
+            $var: int64 k <- p;
+            $if (ly_at(ly, k) == 45) { k <- k + 1; }
+            $var: bool number <- k < q;
+            $while (k < q) { number <- number && (is_digit(ly_at(ly, k)) || ly_at(ly, k) == 95); k <- k + 1; }
+            $if (!number) { ly_refuse(cx, ly, p, "the step of range() is a written whole number"); $ret; }
+            ly_put(cx, ly, " step ", c2); ly_copy(cx, ly, p, q);
+        }
+        $ret;
+    }
+    ly_put(cx, ly, " in ", w);
+    ly_expr(cx, ly, s, b);
+}
+# one simple statement [a, b), written with its ";"
+$fn: ly_simple(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    a <- ly_trim_left(ly, a, b);
+    b <- ly_trim_right(ly, a, b);
+    $if (a >= b) { $ret; }
+    $var: int64 c <- ly_at(ly, a);
+    $if (c == 36 || c == 64 || c == 34 || c == 39) { ly_copy(cx, ly, a, b); ly_put(cx, ly, ";", b); $ret; }
+    $var: int64 e <- ly_word_end(ly, a, b);
+    $var: int64 rest <- ly_trim_left(ly, e, b);
+    $if (ly_is(ly, a, e, "pass")) { $ret; }
+    $if (ly_is(ly, a, e, "break")) { ly_put(cx, ly, "$break;", a); $ret; }
+    $if (ly_is(ly, a, e, "continue")) { ly_put(cx, ly, "$continue;", a); $ret; }
+    $if (ly_is(ly, a, e, "return") || ly_is(ly, a, e, "yield")) {
+        $var: bool ret <- ly_is(ly, a, e, "return");
+        $if (ret) { ly_put(cx, ly, "$ret", a); } $else { ly_put(cx, ly, "$yld", a); }
+        $if (rest < b) {
+            $var: bool many <- ly_find(ly, rest, b, 44) < b;
+            ly_put(cx, ly, " ", e);
+            $if (many) { ly_put(cx, ly, "(", rest); }
+            ly_expr(cx, ly, rest, b);
+            $if (many) { ly_put(cx, ly, ")", b); }
+        }
+        ly_put(cx, ly, ";", b);
+        $ret;
+    }
+    $if (ly_is(ly, a, e, "assert")) {
+        $var: int64 k <- ly_find(ly, rest, b, 44);
+        ly_put(cx, ly, "$assert(", a); ly_expr(cx, ly, rest, k);
+        $if (k < b) { ly_put(cx, ly, ", ", k); ly_expr(cx, ly, ly_trim_left(ly, k + 1, b), b); }
+        ly_put(cx, ly, ");", b);
+        $ret;
+    }
+    $if (ly_is(ly, a, e, "import") || ly_is(ly, a, e, "from")) { ly_refuse(cx, ly, a, "write the core $import forms"); $ret; }
+    $if (ly_is(ly, a, e, "class") || ly_is(ly, a, e, "with") || ly_is(ly, a, e, "raise") || ly_is(ly, a, e, "del") || ly_is(ly, a, e, "global") || ly_is(ly, a, e, "nonlocal")) {
+        ly_refuse(cx, ly, a, "this python statement is not translated yet"); $ret;
+    }
+    # "name: type" or "name: type = value" declares
+    $if (e > a && ly_at(ly, rest) == 58 && ly_at(ly, rest + 1) != 58) {
+        $var: int64 eq <- ly_assign(ly, rest + 1, b);
+        # a module level name is a constant: python makes an assignment in a function a new local, which writing the module name would not be
+        $if (rd(ly, LY_TOP) != 0) {
+            $if (eq >= b) { ly_refuse(cx, ly, a, "a module level name is a constant and needs its value"); }
+            ly_put(cx, ly, "$const: ", a);
+        } $else { ly_put(cx, ly, "$var: ", a); }
+        ly_type(cx, ly, rest + 1, eq);
+        ly_put(cx, ly, " ", a);
+        ly_copy(cx, ly, a, e);
+        $if (eq < b) { ly_put(cx, ly, " <- ", eq); ly_expr(cx, ly, ly_trim_left(ly, eq + 1, b), b); }
+        ly_put(cx, ly, ";", b);
+        $ret;
+    }
+    $var: int64 eq <- ly_assign(ly, a, b);
+    $if (eq < b) {
+        $if (ly_assign(ly, eq + 1, b) < b) { ly_refuse(cx, ly, eq, "one \"=\" in a statement"); $ret; }
+        $var: int64 le <- ly_trim_right(ly, a, eq);
+        $if (ly_find(ly, a, le, 44) < le) {
+            ly_put(cx, ly, "(", a); ly_expr(cx, ly, a, le); ly_put(cx, ly, ")", le);
+        } $else { ly_expr(cx, ly, a, le); }
+        $var: int64 v <- ly_trim_left(ly, eq + 1, b);
+        ly_put(cx, ly, " <- ", eq);
+        $if (ly_find(ly, v, b, 44) < b) { ly_put(cx, ly, "(", v); ly_expr(cx, ly, v, b); ly_put(cx, ly, ")", b); }
+        $else { ly_expr(cx, ly, v, b); }
+        ly_put(cx, ly, ";", b);
+        $ret;
+    }
+    ly_expr(cx, ly, a, b);
+    ly_put(cx, ly, ";", b);
+}
+# a line that opens a block: [a, b) without the final ":"; the answer is the kind of block
+$fn: ly_header(ptr cx, ptr ly, int64 a, int64 b, int64 closed) -> int64 {
+    $var: int64 e <- ly_word_end(ly, a, b);
+    $var: int64 rest <- ly_trim_left(ly, e, b);
+    b <- ly_trim_right(ly, a, b);
+    $var: int64 kind <- LB_OTHER;
+    $if (ly_is(ly, a, e, "def")) { ly_put(cx, ly, "$fn: ", a); ly_def(cx, ly, rest, b); }
+    $else $if (ly_is(ly, a, e, "async")) {
+        $var: int64 de <- ly_word_end(ly, rest, b);
+        $if (!ly_is(ly, rest, de, "def")) { ly_refuse(cx, ly, a, "\"async\" is followed by def"); }
+        ly_put(cx, ly, "$async $fn: ", a); ly_def(cx, ly, de, b);
+    }
+    $else $if (ly_is(ly, a, e, "if") || ly_is(ly, a, e, "elif")) {
+        $if (ly_is(ly, a, e, "elif")) {
+            $if (closed != LB_IF) { ly_refuse(cx, ly, a, "\"elif\" follows an if or elif block"); }
+            ly_put(cx, ly, "$else $if (", a);
+        } $else { ly_put(cx, ly, "$if (", a); }
+        ly_expr(cx, ly, rest, b); ly_put(cx, ly, ")", b);
+        kind <- LB_IF;
+    }
+    $else $if (ly_is(ly, a, e, "else")) {
+        $if (closed == LB_LOOP) { ly_refuse(cx, ly, a, "\"else\" after a loop is not translated yet"); }
+        $else $if (closed != LB_IF) { ly_refuse(cx, ly, a, "\"else\" follows an if or elif block"); }
+        $if (rest < b) { ly_refuse(cx, ly, rest, "\"else:\" stands alone"); }
+        ly_put(cx, ly, "$else", a);
+    }
+    $else $if (ly_is(ly, a, e, "while")) { ly_put(cx, ly, "$while (", a); ly_expr(cx, ly, rest, b); ly_put(cx, ly, ")", b); kind <- LB_LOOP; }
+    $else $if (ly_is(ly, a, e, "for")) { ly_for(cx, ly, rest, b); kind <- LB_LOOP; }
+    $else { ly_refuse(cx, ly, a, "this line opens a block with a python statement that is not translated yet"); }
+    ly_put(cx, ly, " {", b);
+    $ret kind;
+}
+# the end of the logical line that starts at i: the newline that ends it outside brackets, or the end of the text. out: the end of its last
+# word (before a trailing comment)
+$fn: ly_line(ptr ly, int64 i, ptr out) -> int64 {
+    $var: int64 n <- rd(ly, LY_N);
+    $var: int64 d <- 0;
+    $var: int64 last <- i;
+    $while (i < n) {
+        $var: int64 c <- ly_at(ly, i);
+        $if (c == 10 && d <= 0) { $break; }
+        $if (c == 92 && ly_at(ly, i + 1) == 10) { i <- i + 2; $continue; }
+        $var: int64 j <- ly_skip_quoted(ly, i, n);
+        $if (j != i) {
+            $if (c == 34 || c == 39) { last <- j; }
+            i <- j; $continue;
+        }
+        $if (c == 40 || c == 91 || c == 123) { d <- d + 1; }
+        $if (c == 41 || c == 93 || c == 125) { d <- d - 1; }
+        i <- i + 1;
+        $if (c != 32 && c != 13 && c != 10 && c != 9) { last <- i; }
+    }
+    wr(out, 0, last);
+    $ret i;
+}
+# closes the blocks indented deeper than "to"; the answer is the kind of the last one closed (-1: none)
+$fn: ly_close(ptr cx, ptr ly, int64 to, int64 at) -> int64 {
+    $var: int64 kind <- 0 - 1;
+    $var: ptr ind <- rd(ly, LY_INDENT) as ptr;
+    $var: ptr kinds <- rd(ly, LY_KIND) as ptr;
+    $var: int64 d <- rd(ly, LY_DEPTH);
+    $while (d > 0 && rd(ind, d * 8) > to) {
+        kind <- rd(kinds, d * 8);
+        d <- d - 1;
+        ly_put(cx, ly, "} ", at);
+    }
+    wr(ly, LY_DEPTH, d);
+    $ret kind;
+}
+# a comment or a core line, copied; the "\" that joins lines is blanked
+$fn: ly_verbatim(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $var: int64 from <- a;
+    $var: int64 i <- a;
+    $while (i < b) {
+        $if (ly_at(ly, i) == 92 && ly_at(ly, i + 1) == 10) { ly_copy(cx, ly, from, i); ly_put(cx, ly, " ", i); from <- i + 2; i <- i + 1; }
+        i <- i + 1;
+    }
+    ly_copy(cx, ly, from, b);
+}
+# rewrites the text of a module marked "$layout: indented;" (the mark ends at "start"). The answer is the new text (0 when refused), its length
+# in C_TMP_LEN, and C_LAYCUR holds the entry that leads diagnostics back
+$fn: layout_rewrite(ptr cx, ptr src, int64 n, int64 start) -> ptr {
+    $var: ptr ly <- arena_alloc(cx, 104);
+    wr(ly, LY_SRC, src as int64); wr(ly, LY_N, n);
+    wr(ly, LY_CAP, 4 * n + 4096); wr(ly, LY_OUT, perm_alloc(cx, 4 * n + 4096) as int64);
+    wr(ly, LY_PCAP, 2 * n + 1024); wr(ly, LY_PAIRS, perm_alloc(cx, (2 * n + 1024) * 24) as int64);
+    wr(ly, LY_INDENT, arena_alloc(cx, LY_MAXDEPTH * 8) as int64); wr(ly, LY_KIND, arena_alloc(cx, LY_MAXDEPTH * 8) as int64);
+    $var: ptr last <- arena_alloc(cx, 8);
+    # the mark itself is left blank
+    $var: int64 i <- 0;
+    $while (i < start) { $if (ly_at(ly, i) == 10) { ly_copy(cx, ly, i, i + 1); } i <- i + 1; }
+    $var: bool opened <- false;
+    $var: int64 open_kind <- 0;
+    $while (i < n) {
+        $var: int64 s <- i;
+        $var: int64 col <- 0;
+        $var: bool tab <- false;
+        $while (s < n && (ly_at(ly, s) == 32 || ly_at(ly, s) == 9 || ly_at(ly, s) == 13)) { $if (ly_at(ly, s) == 9) { tab <- true; } s <- s + 1; col <- col + 1; }
+        $if (s >= n || ly_at(ly, s) == 10 || ly_at(ly, s) == 35 || (ly_at(ly, s) == 47 && ly_at(ly, s + 1) == 63)) {
+            # blank lines and comments do not count for the layout
+            $var: int64 j <- s;
+            $if (s < n && ly_at(ly, s) != 10) {
+                j <- ly_skip_quoted(ly, s, n);
+                $var: int64 after <- j;
+                $while (after < n && (ly_at(ly, after) == 32 || ly_at(ly, after) == 13)) { after <- after + 1; }
+                $if (ly_at(ly, s) == 47 && after < n && ly_at(ly, after) != 10 && ly_at(ly, after) != 35) { ly_refuse(cx, ly, after, "code on the line of a block comment"); }
+            }
+            $while (j < n && ly_at(ly, j) != 10) { j <- j + 1; }
+            $if (j < n) { j <- j + 1; }
+            ly_verbatim(cx, ly, s, j);
+            i <- j; $continue;
+        }
+        $var: int64 end <- ly_line(ly, s, last);
+        $var: int64 stop <- rd(last, 0);
+        $if (tab) { ly_refuse(cx, ly, i, "indentation is written with spaces"); }
+        $var: ptr ind <- rd(ly, LY_INDENT) as ptr;
+        $var: int64 d <- rd(ly, LY_DEPTH);
+        $var: int64 closed <- 0 - 1;
+        $if (opened) {
+            $if (col <= rd(ind, d * 8)) { ly_refuse(cx, ly, s, "an indented block is expected after the line that ends with \":\""); }
+            $if (d + 1 >= LY_MAXDEPTH) { ly_refuse(cx, ly, s, "blocks nested too deeply"); $ret 0 as ptr; }
+            d <- d + 1;
+            wr(ind, d * 8, col); wr(rd(ly, LY_KIND) as ptr, d * 8, open_kind); wr(ly, LY_DEPTH, d);
+            opened <- false;
+        } $else $if (col > rd(ind, d * 8)) { ly_refuse(cx, ly, s, "unexpected indentation"); }
+        $else $if (col < rd(ind, d * 8)) {
+            closed <- ly_close(cx, ly, col, s);
+            d <- rd(ly, LY_DEPTH);
+            $if (rd(ind, d * 8) != col) { ly_refuse(cx, ly, s, "the indentation matches no enclosing block"); }
+        }
+        $var: int64 c <- ly_at(ly, s);
+        $if (rd(ly, LY_DEPTH) == 0) { wr(ly, LY_TOP, 1); } $else { wr(ly, LY_TOP, 0); }
+        $if (c == 36 || c == 64) {
+            # a core line, with whatever its braces hold
+            ly_verbatim(cx, ly, s, end);
+        } $else $if (stop > s && ly_at(ly, stop - 1) == 58) {
+            open_kind <- ly_header(cx, ly, s, stop - 1, closed);
+            opened <- true;
+            ly_verbatim(cx, ly, stop, end);
+        } $else {
+            $var: int64 k <- s;
+            $while (k < stop) {
+                $var: int64 semi <- ly_find(ly, k, stop, 59);
+                $var: int64 head <- ly_word_end(ly, ly_trim_left(ly, k, semi), semi);
+                $var: int64 hs <- ly_trim_left(ly, k, semi);
+                $if (ly_is(ly, hs, head, "if") || ly_is(ly, hs, head, "while") || ly_is(ly, hs, head, "for") || ly_is(ly, hs, head, "def") || ly_is(ly, hs, head, "else") || ly_is(ly, hs, head, "elif") || ly_is(ly, hs, head, "try") || ly_is(ly, hs, head, "match")) {
+                    ly_refuse(cx, ly, hs, "the body of a block goes on the following lines"); $break;
+                }
+                ly_simple(cx, ly, k, semi);
+                $if (semi < stop) { ly_put(cx, ly, " ", semi); }
+                k <- semi + 1;
+            }
+            ly_verbatim(cx, ly, stop, end);
+        }
+        $if (end < n) { ly_copy(cx, ly, end, end + 1); end <- end + 1; }
+        i <- end;
+        $if (rd(ly, LY_BAD) >= 20) { $break; }
+    }
+    $if (opened) { ly_refuse(cx, ly, n - 1, "an indented block is expected at the end of the file"); }
+    ly_close(cx, ly, 0, n);
+    $if (rd(ly, LY_DEPTH) > 0) { ly_close(cx, ly, 0 - 1, n); }
+    ly_put(cx, ly, "\n", n);
+    $if (rd(ly, LY_BAD) != 0) { $ret 0 as ptr; }
+    $var: ptr entry <- perm_alloc(cx, 24);
+    wr(entry, LAY_SRC, src as int64); wr(entry, LAY_NPAIR, rd(ly, LY_NPAIR)); wr(entry, LAY_PAIRS, rd(ly, LY_PAIRS));
+    wr(cx, C_LAYCUR, entry as int64);
+    store_u8(rd(ly, LY_OUT) as ptr + rd(ly, LY_LEN), 0);
+    wr(cx, C_TMP_LEN, rd(ly, LY_LEN));
+    $ret rd(ly, LY_OUT) as ptr;
+}
+# after module m was read: a module marked as indented is rewritten here. The lexer position of the module being read is kept
+$fn: layout_load(ptr cx, int64 m) -> void {
+    $var: ptr rec <- mod_rec(cx, m);
+    $var: int64 s0 <- rd(cx, C_SRC);
+    $var: int64 s1 <- rd(cx, C_SRC_END);
+    $var: int64 s2 <- rd(cx, C_FILE);
+    $var: int64 s3 <- rd(cx, P_MOD);
+    $var: int64 s4 <- rd(cx, C_DERIVE);
+    $var: int64 s5 <- rd(cx, C_LAYCUR);
+    $var: int64 keep_len <- rd(cx, C_TMP_LEN);
+    mod_select(cx, m);
+    wr(cx, C_LAYCUR, 0);
+    $var: ptr src <- rd(rec, 8) as ptr;
+    $var: int64 n <- rd(rec, 16);
+    $var: int64 start <- layout_mark(cx, src, n);
+    $var: ptr out <- 0 as ptr;
+    $if (start > 0) {
+        $if ((rd(cx, C_FLAGS) & F_LAYOUT) == 0 || (rd(cx, C_SWOFF) & SW_PYTHON_LAYOUT) != 0 || mod_kernel(cx, m)) {
+            diag_emit(cx, E_UNSUPPORTED, start - 1, "an indented file needs --enable=python_layout, which the kernel rules do not allow");
+        } $else { out <- layout_rewrite(cx, src, n, start); }
+    }
+    $if (start != 0) {
+        $if (out as int64 != 0) {
+            wr(rec, 8, out as int64); wr(rec, 16, rd(cx, C_TMP_LEN));
+            $if (rd(cx, C_LAYMAP) == 0) { wr(cx, C_LAYMAP, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+            wr(rd(cx, C_LAYMAP) as ptr, m * 8, rd(cx, C_LAYCUR));
+        } $else {
+            # refused: nothing of it is read
+            wr(rec, 16, 0);
+        }
+    }
+    wr(cx, C_SRC, s0); wr(cx, C_SRC_END, s1); wr(cx, C_FILE, s2); wr(cx, P_MOD, s3); wr(cx, C_DERIVE, s4); wr(cx, C_LAYCUR, s5);
+    wr(cx, C_TMP_LEN, keep_len);
+}
+# the place after the mark "$layout: indented;" when it is the first statement of the text, 0 when there is none, -1 for a mark that is refused
+$fn: layout_mark(ptr cx, ptr src, int64 n) -> int64 {
+    $var: ptr ly <- arena_alloc(cx, 96);
+    wr(ly, LY_SRC, src as int64); wr(ly, LY_N, n);
+    $var: int64 i <- 0;
+    $if (n >= 3 && ly_at(ly, 0) == 0xEF) { i <- 3; }
+    $loop {
+        i <- ly_trim_left(ly, i, n);
+        $var: int64 j <- i;
+        $if (ly_at(ly, i) == 35 || (ly_at(ly, i) == 47 && ly_at(ly, i + 1) == 63)) { j <- ly_skip_quoted(ly, i, n); }
+        $if (j == i) { $break; }
+        i <- j;
+    }
+    $if (ly_at(ly, i) != 36 || !ly_is(ly, i + 1, ly_word_end(ly, i + 1, n), "layout")) { $ret 0; }
+    $var: int64 k <- ly_trim_left(ly, i + 7, n);
+    $if (ly_at(ly, k) == 58) { k <- ly_trim_left(ly, k + 1, n); }
+    $var: int64 e <- ly_word_end(ly, k, n);
+    $if (!ly_is(ly, k, e, "indented")) { diag_emit(cx, E_UNSUPPORTED, i, "write $layout: indented;"); $ret 0 - 1; }
+    k <- ly_trim_left(ly, e, n);
+    $if (ly_is(ly, k, ly_word_end(ly, k, n), "dynamic")) { diag_emit(cx, E_UNSUPPORTED, k, "dynamic files run in the interpreter, which does not exist yet"); $ret 0 - 1; }
+    $if (ly_at(ly, k) != 59) { diag_emit(cx, E_EXPECTED, k, ";"); $ret 0 - 1; }
+    $ret k + 1;
+}

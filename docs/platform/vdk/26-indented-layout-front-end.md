@@ -1,7 +1,8 @@
 # 26. Indented layout front end (Python style source)
 
-Status: **design, nothing built** (2026-12-05). Compiler switches `python_layout` and `dynamic_values` exist, are off, and `--enable` of either is
-refused. Interpreter side: [`../vvm/45-dynamic-values-interpreter.md`](../vvm/45-dynamic-values-interpreter.md).
+Status: **step L1 built** (2026-12-05): `compl --enable=python_layout` reads indented files for the forms of Section 7.1; everything else of this
+page is design. `--enable=dynamic_values` is refused. `vetra run` does not pass the switch yet. Interpreter side:
+[`../vvm/45-dynamic-values-interpreter.md`](../vvm/45-dynamic-values-interpreter.md).
 
 Rows marked **proposed** were choices of this design. The owner accepted the recommendations on 2026-12-05 (Section 13); building them is queued
 for the compiler pass.
@@ -132,6 +133,28 @@ it has to be built.
 | `async def`, `await` | `$async $fn`, `$await` | tested |
 
 A Python spelling that is not in this table is a compile error that says so. It is never silently given a different meaning.
+
+## 7.1 What is built (step L1)
+
+The source is `vetra/vdk/tools/vetrac/compl/bytecode/layout.vtra`; the tests are `tests/vetrac/compl/lang/layout_basic` with its brace twin
+`layout_basic_braces`, and `err_layout_*`. A diagnostic names the line and column the user wrote.
+
+| Accepted | Notes |
+| :--- | :--- |
+| `def name(a: int, b: int = 3, *rest: str) -> T:`, `async def`, `-> None`, docstrings | annotations and the result are required |
+| `if` / `elif` / `else`, `while`, `break`, `continue`, `pass`, `return`, `yield` | the body goes on the following lines |
+| `for x in range(a)`, `range(a, b)`, `range(a, b, s)`, `for x in container` | `s` is a written whole number |
+| `x: T = v`, `x: T`, `x = v`, `x += v`, `a, b = f()` | a name is declared with its type before it is assigned (inference is step L2); a declaration holds in its block |
+| a module level `x: T = v` | a constant |
+| `and`, `or`, `not`, `True`, `False`, `==`, `!=` (exact), `<<`, `>>`, `//`, `%`, `a, b` as a result | `not` takes the following comparisons, as in Python |
+| `list[T]`, `dict[K, V]`, `set[T]`, `tuple[A, B]`, `Optional[T]`, `T \| None`, `int`, `float`, `&T`, `&mut T` | |
+| `assert c, "m"`, lines joined by brackets or `\`, `;` between simple statements, `#` and `/? ?/` comments | |
+| lines that start with a `$` word or `@fn:` / `@struct:` | core lines, copied with what their braces hold |
+
+Refused by name, because the core would read them otherwise or they are not translated yet: chains of comparisons, a bit operation next to a
+comparison without parentheses, `-a ** b`, conditional expressions, comprehensions, `in` and `is` inside expressions, `None` as a value,
+`lambda x:`, `class`, `with`, `try`, `raise`, `del`, `global`, `nonlocal`, `import` in Python spelling, `else` after a loop, a block body on the
+line of its header, tabs in indentation, and the mark in a kernel or with `dynamic`.
 
 ## 7a. Structs, functions and classes
 

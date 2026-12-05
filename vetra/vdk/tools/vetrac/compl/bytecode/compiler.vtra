@@ -1845,6 +1845,7 @@ $fn: mod_select(ptr cx, int64 i) -> void {
     $var: ptr m <- mod_rec(cx, i);
     wr(cx, C_SRC, rd(m, 8)); wr(cx, C_SRC_END, rd(m, 8) + rd(m, 16)); wr(cx, C_FILE, rd(m, 0)); wr(cx, P_MOD, i);
     wr(cx, C_DERIVE, rd(m, 56));
+    $if (rd(cx, C_LAYMAP) != 0) { wr(cx, C_LAYCUR, rd(rd(cx, C_LAYMAP) as ptr, i * 8)); } $else { wr(cx, C_LAYCUR, 0); }
 }
 
 # the identity of a module is its canonical path: made absolute with the working directory (PWD of the environment), "." and ".." segments and doubled slashes removed;
@@ -2062,6 +2063,7 @@ $fn: mod_load(ptr cx, ptr path) -> int64 {
     $if (rd(cx, C_MCAN) == 0) { wr(cx, C_MCAN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
     wr(rd(cx, C_MCAN) as ptr, n * 8, path_canon(cx, path) as int64);
     wr(cx, M_COUNT, n + 1);
+    layout_load(cx, n);
     $ret n;
 }
 

@@ -54,6 +54,15 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 `string-dtype-and-operations.md`, `strings-and-encoding.md`, `sync-regions.md`, `unified-value-container-format.md`,
 `units-and-dimensional-analysis.md`.
 
+## 4. Written and not yet tested
+
+Owner, 2026-12-05: no further test rounds until the ordered code is written; testing, fixing and bootstrapping follow. Nothing in this list may be
+read as working. The last fully verified compiler is the one of commit `2170b986b`.
+
+| Written | State of checking |
+| :--- | :--- |
+| indented layout, step L1 (`bytecode/layout.vtra`, page 26 Section 7.1) | an official build ran its own `lang/layout_*` and part of the `lang/err_layout_*` programs (the others on the build before); the full verification was stopped before its end |
+
 ## 3. Contradictions and questions for the owner
 
 | Documents | Contradiction | Taken |
