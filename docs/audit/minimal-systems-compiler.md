@@ -1142,3 +1142,40 @@ the shared checkout held unfinished compiler changes with which the build stoppe
 
 Fixed after that pass (untested): the device file of the ATtiny2313A lists a stack pointer of one byte (`SPL` alone), and
 `attiny2313a.chip` now sets `avr.sp: 8`, so its start up code no longer writes a high byte register.
+
+## Pass of 2026-12-05: the recommendations decided, the 68000 family, own assembler and linker
+
+**Untested.** The owner decided to follow the recommendations to the earlier questions, and that `mvc` gets its own linker.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `$race` cancels the losing tasks, as in `compl`; the proposed async meanings and lock defaults recorded as decided | pages 30, 31, 33 |
+| ARMv6-M atomic read modify write by masking interrupts, only with `--armv6m-masked-atomics` | page 28, Section 18 |
+| thread stack limit found through a per core register (`--thread-stack-limit=core`, `library/rtos/core_stack`) | page 29, Section 14 |
+| back end for the 68000 family and ColdFire, following the calling convention of the host's `clang` | page 29, Section 15 |
+| design of the own assembler and object writer (nothing built) | page 34 |
+| design of the own linker; its first family, Arm 32 bit, written (`--ld=mvc`) | page 35, Section 7 |
+
+Checked by building `mvc`, compiling and assembling with the host's tools, and linking chip programs with the own linker. Nothing was run, and
+no image was compared with another linker. The new tests (`run/own_linker`, `run/m68k_target` and the others of this pass) were not run.
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| linker families after Arm | order of page 35, Section 5; RISC-V needs `RELA` and, for 64 bit, an ELF64 reader and writer |
+| comparison of the own linker with LLD on runners | test to be written |
+| own assembler, object writer and back ends: 8051, then PIC, STM8, PIC24 and dsPIC, SuperH, C2000 | page 34; nothing written |
+| wider device coverage listed as codable above (watchdog fuse settings and interrupt stages, further clock functions, further AVR libraries) | not started in this pass |
+
+For the owner:
+
+| Question or need | Note |
+| :--- | :--- |
+| manuals for RX and TriCore (the addresses tried answered 404) and for ARC | page 34, Section 4 |
+| the calling conventions, memory models and refusals proposed for the families without a read convention | page 34, Section 5 |
+| relocation definitions for AVR, Xtensa and m68k: allow the published sources of LLD or GNU, or give documents | page 35, Section 5 |
+| ABI documents for x86, MIPS, PowerPC, SPARC and Hexagon relocations are still to be retrieved (PowerPC's base supplement was not found before) | page 35, Section 5 |
+| an independent check of the new encodings (packaged assemblers such as SDCC's and `gpasm` on runners) | page 34, Section 6 |
+| thread stack limit per core: targets without a register for it are refused | page 29, Section 14 |
+| the host's `clang` assembler for m68k refuses several instruction forms and assembles moves of `%sr` wrongly without a message; `mvc` writes those as data words | page 29, Section 15 |
