@@ -21,15 +21,15 @@ installed.
 | x86-64 macOS | `x86_64-macos` (refused) | not written | not written |
 | x86-64 FreeBSD | `x86_64-freebsd` (refused) | not written | not written |
 | x86-64 NetBSD, OpenBSD | no name yet (refused as unknown) | not written | not written |
-| ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 not written |
+| ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
 | ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
 | ARM64 NetBSD, OpenBSD, Android, iOS | no name yet | not written | not written |
 | RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | not written |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | none | not written | not written |
 | AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
 
-Besides `x86_64/LINUX`, the seed folders hold tracked sources for `v0.0.0/aarch64/LINUX` (section 6). The x86-64 Linux first stage contains parts named for ARM and RISC-V emitters;
-what they cover has not been examined and nothing is claimed for them.
+Besides `x86_64/LINUX`, the seed folders hold tracked sources for `aarch64/LINUX` (sections 6 and 6a). The x86-64 Linux first stage holds the
+emitters that its `--target=aarch64` and `--target=riscv64` use; the ARM64 seeds are built through the first of them.
 
 ## 2. What a new target needs
 
@@ -127,7 +127,24 @@ emits were decoded one by one with the same tool. It has not been linked or exec
 | first stage | no copy: `build.sh` joins the x86-64 parts, which already hold the first stage's ARM64 emitter, and names `--target=aarch64` on every call |
 | `build.sh` | **written**: seed, smoke program, first stage built by the seed and then by itself to a fixpoint, bytecode replay, one refusal; stops on any host that is not ARM64 Linux |
 | differences from the x86-64 seed | a call with more than six arguments or parameters is refused (the x86-64 seed emits wrong code for it); tables have bounds checks; the output's segment is aligned to 64 KiB; a division by zero stops at `brk` |
-| v0.0.1, v0.0.2 | **not written**: both emit x86-64 only; each needs an ARM64 emitter in place of its x86-64 parts |
+| v0.0.1, v0.0.2 | **bytes** (section 6a) |
+
+## 6a. ARM64 Linux seeds v0.0.1 and v0.0.2 as written
+
+`seed/v0.0.1/aarch64/LINUX/` and `seed/v0.0.2/aarch64/LINUX/`. **No ARM64 program of either has been executed.** Neither folder holds a copy
+of a front end: `assemble.sh` joins the one source from the x86-64 stage and the ARM64 parts, and `build.sh` (which stops on any host that is
+not ARM64 Linux) runs the chain from the assembler seed to the fixpoint.
+
+| Stage | How it is made |
+| :--- | :--- |
+| v0.0.1 | all parts of the x86-64 stage except its ELF writer and command line, the ARM64 word bodies of the first stage, `parts/a64.vtra` (instruction sequences) and `parts/a64_backend.vtra` (the operation stream replayed into A64). The front end still writes x86-64 bytes while it parses; they are discarded and the program is built from the stream alone |
+| v0.0.2 | the front end, the word table's names and counts and the VBF writer and reader cut from the x86-64 source, the first stage's word bodies, `a64.vtra` and `parts/backend.vtra` |
+
+On the x86-64 host both sources compile with the earlier stages; built there as x86-64 programs that write ARM64, each wrote images for its
+smoke program and for its own source, `llvm-objdump-21` decodes their code without unknown words, and replaying the stream file gives the same
+bytes. This is the **bytes** level and says nothing about what the code computes. Differences from the x86-64 stages: a zero divisor and the
+signed quotient that does not fit stop at `brk`; in v0.0.2 a push into a full list, a pop from an empty one and an index outside the list's
+page stop at `brk` (the x86-64 stage does not check); `--cpu` is not read; the loadable segment is aligned to 64 KiB.
 
 ## 7. RISC-V 64 Linux as written
 
