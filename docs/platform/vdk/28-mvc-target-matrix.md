@@ -15,6 +15,7 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | RISC-V RV64IMAC, RV64GC | built (`back/riscv64/`) | **bytes** on this host, the same job and run | none |
 | ARM Cortex-M: ARMv6-M, ARMv7-M, ARMv7E-M, ARMv8-M Baseline and Mainline (`--target=armv6m`, `armv7m`, `armv7em`, `armv8m-base`, `armv8m-main`; `back/thumb/`) | built, firmware and kernel profiles; integer code, no FPU, DSP or TrustZone instructions | **bytes**: assembles with `clang` (`run/narrow_targets`); never linked or executed | none |
 | ARM Cortex-A and Cortex-R, 32 bit: ARMv7-A, ARMv7-R, Thumb code (`--target=armv7a`, `armv7r`; the Cortex-M back end) | written 2026-12-05, firmware and kernel profiles; no hardware divide instructions, no `@interrupt`, no chip descriptions or start up code; `mvc_fault_entry` for an exception table of the program reports the exception mode's link register. Entry from an ARM state vector table is the program's | **syntax**: the core and parts sources assembled with `clang`; nothing linked or run | none |
+| ARM instruction set code: ARMv4T, ARMv5TE, ARMv6K, ARMv7-A, ARMv7-R (`--target=armv4t`, `armv5te`, `armv6k`, `armv7a-arm`, `armv7r-arm`) | written 2026-12-05, firmware and kernel profiles; Section 10 | **syntax**: toolkit and parts sources assembled with `clang`; nothing linked or run | none |
 | RISC-V RV32IMAC, `ilp32` (`--target=riscv32`; `back/riscv32/`) | built, firmware and kernel profiles | **bytes**, the same test | none |
 | RV32 without M or A, RV32E | built, selected by a chip description ([29-mvc-chips.md](29-mvc-chips.md)) | images linked once; the routines that replace missing instructions never run | none |
 | RV32 with floating registers | none | | none |
@@ -196,3 +197,17 @@ with `--chip` `mvc` writes the start up code, vector table and linker script, an
 | memory | one flat model; `ds` and `es` name the same memory (copies use string instructions) |
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls |
 | core library | `ports`, `timer` (two word ticks) and the kernel spinlock have 32 bit x86 forms; `interrupts` (the table of x86_64), paging, privilege, faults and context switching do not |
+
+## 10. ARM instruction set code (written 2026-12-05, syntax compiled only)
+
+| Subject | ARM instruction set (A32) code |
+| :--- | :--- |
+| targets | `armv4t` (ARM7TDMI, ARM9TDMI), `armv5te` (ARM9E, XScale), `armv6k` (ARM11), `armv7a-arm`, `armv7r-arm`. ARMv4 without BX (StrongARM) has no target; ARMv6 parts without the K additions (ARM1136 before r1) take `armv5te` |
+| back end | the Thumb selection in unified syntax, assembled with `.arm`; calls follow the AAPCS, integers only |
+| older cores | `armv4t` and `armv5te`: narrow values are extended by shifts, atomic reads and writes carry no barrier (one core), `atomic_fetch_add` and `atomic_compare_exchange` are refused; `armv4t` calls through addresses with `MOV LR, PC; BX` |
+| `armv6k` | exclusive access of one, two and four bytes; the barrier is the CP15 operation (it needs `r5`) |
+| divide | software on every one of these targets |
+| `$asm` | `$target <- "arm"` or `"thumb"` selects blocks for both instruction sets; `@cfg(target_feature = "thumb-mode")` tells them apart |
+| interrupts | `@interrupt` is refused: exception entry is a `@naked` function with `$asm`; `mvc_fault_entry` for the program's vector table masks IRQ and FIQ |
+| library | context switching has a form without BLX; `panic_stand` masks through the status register and loops without WFI; the RP2040 second core start exists only in Thumb code; the spinlock needs `armv6k` or later |
+| absent | chip descriptions, start up code, mixing with Thumb objects (untested), hosted programs |

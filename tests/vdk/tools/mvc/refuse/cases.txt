@@ -2543,6 +2543,19 @@ $fn: go() -> void { $unsafe { $asm: ($target <- "x86", $clobber <- ("ebp")) { no
 $fn: go(ptr frame, uint64 code) -> void { }
 === x86_floating_point | floating_disabled | --profile=kernel --target=i386
 $fn: go(f32 x) -> f32 { $ret x + x; }
+=== arm_state_user_profile | unsupported_target | --target=armv4t
+$fn: go() -> void { }
+=== arm_state_interrupt | unsupported_target | --profile=kernel --target=armv6k
+@interrupt
+$fn: go(ptr frame) -> void { }
+=== armv4t_atomic_add | unsupported_target | --profile=kernel --target=armv4t
+$var: uint32 word;
+$fn: go() -> uint32 { $ret atomic_fetch_add(&word, 1, MemoryOrder::SeqCst); }
+=== armv5te_atomic_exchange | unsupported_target | --profile=kernel --target=armv5te
+$var: uint32 word;
+$fn: go() -> uint32 { $ret atomic_compare_exchange(&word, 0, 1, MemoryOrder::SeqCst); }
+=== arm_state_unknown_feature | unknown_cfg | --profile=kernel --target=armv6k
+@cfg(target_feature = "neon") $fn: go() -> void { }
 === wasm_user_profile | unsupported_target | --target=wasm32
 $fn: go() -> void { }
 === wasm_assembly | unsupported_target | --profile=kernel --target=wasm32

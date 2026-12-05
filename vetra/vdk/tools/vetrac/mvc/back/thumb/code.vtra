@@ -114,6 +114,20 @@ $fn: th_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
     $if (n == 1) { $if (signed_width(w)) { op <- "sxtb"; } $else { op <- "uxtb"; } }
     $if (n == 2) { $if (signed_width(w)) { op <- "sxth"; } $else { op <- "uxth"; } }
     $if (n >= 4 && str_eq(target, source)) { $ret; }
+    # before ARMv6 there are no extension instructions: two shifts, which leave the flags alone
+    $if (n < 4 && arm_before_v6(cx)) {
+        out_text(cx, "    lsl ");
+        out_text(cx, target);
+        out_text(cx, ", ");
+        out_text(cx, source);
+        out_with(cx, ", #", 32 - 8 * n, "");
+        $if (signed_width(w)) { out_text(cx, "    asr "); } $else { out_text(cx, "    lsr "); }
+        out_text(cx, target);
+        out_text(cx, ", ");
+        out_text(cx, target);
+        out_with(cx, ", #", 32 - 8 * n, "");
+        $ret;
+    }
     out_text(cx, "    ");
     out_text(cx, op);
     out_byte(cx, 32);
@@ -574,7 +588,9 @@ $fn: th_call(ptr cx, ptr tf, int64 d, ptr name, int64 target, int64 w) -> void {
     $if (name as int64 != 0) { th_line(cx, "    bl \"", name, "\""); }
     $else {
         th_low(cx, target, "r4");
-        out_line(cx, "    blx r4");
+        # ARMv4T has no BLX: in ARM state the program counter reads two instructions ahead, which is the instruction behind the BX
+        $if (rd(cx, X_CORE) == CORE_ARMV4T) { out_line(cx, "    mov lr, pc"); out_line(cx, "    bx r4"); }
+        $else { out_line(cx, "    blx r4"); }
     }
     th_stack(cx, stack, false);
     list_cut(args, 0);
@@ -627,12 +643,13 @@ $fn: th_assembly_block(ptr cx, ptr record) -> void {
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
     out_byte(cx, 10);
     out_line(cx, "    .syntax unified");
-    out_line(cx, "    .thumb");
+    th_instruction_set(cx);
 }
+$fn: th_instruction_set(ptr cx) -> void { $if (arm_state(cx)) { out_line(cx, "    .arm"); } $else { out_line(cx, "    .thumb"); } }
 # inputs arrive in r0 to r3, the output is taken from r0
 $fn: th_assembly(ptr cx, ptr record) -> void {
     $var: ptr inputs <- rdp(record, AS_INPUTS);
-    $if (list_len(inputs) > 4) { die("error[bad_assembly]: an assembly block takes at most four inputs on Cortex-M (r0 to r3)"); }
+    $if (list_len(inputs) > 4) { die("error[bad_assembly]: an assembly block takes at most four inputs on 32 bit ARM (r0 to r3)"); }
     $var: int64 i <- 0;
     $while (i < list_len(inputs)) { th_low(cx, list_get(inputs, i), th_register(cx, i)); i <- i + 1; }
     th_assembly_block(cx, record);
@@ -644,7 +661,16 @@ $fn: th_assembly(ptr cx, ptr record) -> void {
 }
 
 # ---- atomics ----------------------------------------------------------------------------------------------------------------------------
-$fn: th_barrier(ptr cx, bool needed) -> void { $if (needed) { out_line(cx, "    dmb"); } }
+$fn: th_barrier(ptr cx, bool needed) -> void {
+    $if (!needed || arm_before_v6(cx)) { $ret; }
+    # ARMv6 writes its data memory barrier as a coprocessor operation; the register it names holds zero
+    $if (rd(cx, X_CORE) == CORE_ARMV6K) {
+        out_line(cx, "    mov r5, #0");
+        out_line(cx, "    mcr p15, #0, r5, c7, c10, #5");
+        $ret;
+    }
+    out_line(cx, "    dmb");
+}
 $fn: th_atomic_load(ptr cx, int64 d, int64 a, int64 order, int64 w) -> void {
     th_low(cx, a, "r4");
     th_barrier(cx, order == MO_SEQCST);
@@ -664,6 +690,7 @@ $fn: th_atomic_store(ptr cx, int64 a, int64 b, int64 order, int64 w) -> void {
 # ARMv6-M has no exclusive access, so no read and write of one location is indivisible there
 $fn: th_exclusive_needed(ptr cx) -> void {
     $if (rd(cx, X_CORE) == CORE_ARMV6M) { die("error[unsupported_target]: ARMv6-M has no exclusive access: atomic_fetch_add and atomic_compare_exchange are not built for it (mask the interrupts around plain accesses)"); }
+    $if (arm_before_v6(cx)) { die("error[unsupported_target]: ARMv4T and ARMv5TE have no exclusive access: atomic_fetch_add and atomic_compare_exchange are not built for them (mask the interrupts around plain accesses)"); }
 }
 # compare and exchange with the strongest order (ARMv7-M and ARMv8-M): stores c when the value equals b, answers the value that was there
 $fn: th_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
@@ -673,7 +700,7 @@ $fn: th_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void
     th_low(cx, c, "r2");
     $var: int64 again <- local_label(cx);
     $var: int64 end <- local_label(cx);
-    out_line(cx, "    dmb");
+    th_barrier(cx, true);
     th_label(cx, again);
     th_access(cx, "ldrex", size_of_width(w));
     out_line(cx, " r0, [r4]");
@@ -685,7 +712,7 @@ $fn: th_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void
     out_line(cx, "    cmp r3, #0");
     th_branch(cx, "bne", again);
     th_label(cx, end);
-    out_line(cx, "    dmb");
+    th_barrier(cx, true);
     th_store_result(cx, "r0", w, d);
 }
 $fn: th_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
@@ -693,7 +720,7 @@ $fn: th_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
     th_low(cx, a, "r4");
     th_low(cx, b, "r1");
     $var: int64 again <- local_label(cx);
-    out_line(cx, "    dmb");
+    th_barrier(cx, true);
     th_label(cx, again);
     th_access(cx, "ldrex", size_of_width(w));
     out_line(cx, " r0, [r4]");
@@ -702,7 +729,7 @@ $fn: th_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
     out_line(cx, " r3, r5, [r4]");
     out_line(cx, "    cmp r3, #0");
     th_branch(cx, "bne", again);
-    out_line(cx, "    dmb");
+    th_barrier(cx, true);
     th_store_result(cx, "r0", w, d);
 }
 

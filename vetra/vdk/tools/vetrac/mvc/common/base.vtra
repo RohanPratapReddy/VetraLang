@@ -71,9 +71,19 @@ $const: int64 CORE_ARMV8M_BASE <- 4;
 $const: int64 CORE_ARMV8M_MAIN <- 5;
 $const: int64 CORE_ARMV7A <- 6;
 $const: int64 CORE_ARMV7R <- 7;
-# whether the core takes exceptions as the application and real time profiles do, with banked registers and a table of instructions, and
-# not as a Cortex-M does
-$fn: arm_application_or_real_time(ptr cx) -> bool { $ret load_i64(cx + X_CORE) == CORE_ARMV7A || load_i64(cx + X_CORE) == CORE_ARMV7R; }
+# from here on the code is ARM instruction set code (A32), not Thumb code: ARMv4T (ARM7TDMI, ARM9TDMI), ARMv5TE (ARM9E, XScale), ARMv6K
+# (ARM11), and ARMv7-A and ARMv7-R
+$const: int64 CORE_ARMV4T <- 8;
+$const: int64 CORE_ARMV5TE <- 9;
+$const: int64 CORE_ARMV6K <- 10;
+$const: int64 CORE_ARMV7A_ARM <- 11;
+$const: int64 CORE_ARMV7R_ARM <- 12;
+# whether the core takes exceptions with banked registers and a table of instructions (the classic cores and the application and real time
+# profiles), and not as a Cortex-M does
+$fn: arm_application_or_real_time(ptr cx) -> bool { $ret load_i64(cx + X_CORE) == CORE_ARMV7A || load_i64(cx + X_CORE) == CORE_ARMV7R || load_i64(cx + X_CORE) >= CORE_ARMV4T; }
+$fn: arm_state(ptr cx) -> bool { $ret load_i64(cx + X_CORE) >= CORE_ARMV4T; }
+# the cores before ARMv6: no extension instructions, no exclusive access, no barrier and no CPS
+$fn: arm_before_v6(ptr cx) -> bool { $ret load_i64(cx + X_CORE) == CORE_ARMV4T || load_i64(cx + X_CORE) == CORE_ARMV5TE; }
 
 $fn: rd(ptr p, int64 off) -> int64 { $ret load_i64(p + off); }
 $fn: wr(ptr p, int64 off, int64 v) -> void { store_i64(p + off, v); }

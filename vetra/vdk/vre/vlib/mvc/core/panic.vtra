@@ -50,12 +50,22 @@ $fn: panic_stand() -> void {
         hlt
     } } }
 }
-# Cortex-M: interrupts of configurable priority are masked first
-@cfg(target_arch = "arm")
+# Thumb code, written for the Cortex-M: interrupts of configurable priority are masked first
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: panic_stand() -> void {
     $loop { $unsafe { $asm: ($target <- "thumb") {
         cpsid i
         wfi
+    } } }
+}
+
+# ARM instruction set code, in a privileged mode: both interrupt kinds are masked, without CPS and without WFI, which the older cores lack
+@cfg(all(target_arch = "arm", not(target_feature = "thumb-mode")))
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "arm") {
+        mrs r3, cpsr
+        orr r3, r3, #192
+        msr cpsr_c, r3
     } } }
 }
 

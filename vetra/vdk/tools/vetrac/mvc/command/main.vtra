@@ -17,7 +17,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M), armv7a, armv7r (Cortex-A and R,\n");
     put_str(fd, "                          Thumb code), wasm32 (WebAssembly objects),\n");
     put_str(fd, "                          xtensa (objects, windowed registers), avr (objects, 16 bit addresses), i386 or x86\n");
-    put_str(fd, "                          (32 bit x86, 80486 and later)\n");
+    put_str(fd, "                          (32 bit x86, 80486 and later), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm (ARM\n");
+    put_str(fd, "                          instruction set code)\n");
     put_str(fd, "  --chip=NAME|FILE        a chip described by a file (library/chips): sets the target and, for a linked image, writes the\n");
     put_str(fd, "                          start up code and the linker script; firmware profile unless --profile says kernel\n");
     put_str(fd, "  --chip-folder=DIR       a folder of your own chip descriptions, searched first\n");
@@ -120,7 +121,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);
             put_str(2, "\n");
-            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, i386 (x86). Every other target is not built");
+            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, i386 (x86), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm. Every other target is not built");
         }
         $else $if (value_of(w, "--os=") as int64 != 0) {
             $var: int64 system <- system_named(value_of(w, "--os="));
@@ -248,6 +249,11 @@ $fn: say_system_checks(ptr cx) -> void {
 $fn: cortex_core(ptr w) -> int64 {
     $if (str_eq(w, "--target=armv7a")) { $ret CORE_ARMV7A; }
     $if (str_eq(w, "--target=armv7r")) { $ret CORE_ARMV7R; }
+    $if (str_eq(w, "--target=armv4t")) { $ret CORE_ARMV4T; }
+    $if (str_eq(w, "--target=armv5te")) { $ret CORE_ARMV5TE; }
+    $if (str_eq(w, "--target=armv6k")) { $ret CORE_ARMV6K; }
+    $if (str_eq(w, "--target=armv7a-arm")) { $ret CORE_ARMV7A_ARM; }
+    $if (str_eq(w, "--target=armv7r-arm")) { $ret CORE_ARMV7R_ARM; }
     $if (str_eq(w, "--target=armv6m")) { $ret CORE_ARMV6M; }
     $if (str_eq(w, "--target=armv7m")) { $ret CORE_ARMV7M; }
     $if (str_eq(w, "--target=armv7em")) { $ret CORE_ARMV7EM; }

@@ -50,7 +50,7 @@ $fn: th_function(ptr cx, ptr f, int64 index) -> void {
     out_named(cx, binding, name, "\"");
     out_line(cx, "    .p2align 2");
     out_named(cx, "    .type \"", name, "\",%function");
-    out_line(cx, "    .thumb_func");
+    $if (!arm_state(cx)) { out_line(cx, "    .thumb_func"); }
     out_named(cx, "\"", name, "\":");
     $var: ptr code <- rdp(f, IF_CODE);
     $if ((bits & ATTR_NAKED) != 0) {
@@ -72,7 +72,7 @@ $fn: th_function(ptr cx, ptr f, int64 index) -> void {
         wrp(tf, TF_ARGUMENTS, list_new(cx));
         $if ((bits & ATTR_INTERRUPT) != 0) {
             # entering and leaving an exception of these profiles depends on the exception and on how the program uses the modes
-            $if (arm_application_or_real_time(cx)) { fail(cx, rdp(f, IF_AT), "unsupported_target", "@interrupt is not built for ARMv7-A and ARMv7-R: write the exception entry as a @naked function in $asm"); }
+            $if (arm_application_or_real_time(cx)) { fail(cx, rdp(f, IF_AT), "unsupported_target", "@interrupt is built for Cortex-M only: on ARMv4T to ARMv6K, ARMv7-A and ARMv7-R write the exception entry as a @naked function in $asm"); }
             wr(tf, TF_INTERRUPT, 1);
         }
         out_line(cx, "    push {r3, r4, r5, r6, r7, lr}");
@@ -90,12 +90,20 @@ $fn: th_function(ptr cx, ptr f, int64 index) -> void {
         out_line(cx, ":");
         out_line(cx, "    mov sp, r7");
         th_stack(cx, rd(tf, TF_FRAME), false);
-        out_line(cx, "    pop {r3, r4, r5, r6, r7, pc}");
+        # in ARM state the return is a BX, which on ARMv4T alone returns to a caller in either state
+        $if (arm_state(cx)) { out_line(cx, "    pop {r3, r4, r5, r6, r7, lr}"); out_line(cx, "    bx lr"); }
+        $else { out_line(cx, "    pop {r3, r4, r5, r6, r7, pc}"); }
         th_stubs(cx);
     }
     out_text(cx, "    .size \"");
     out_text(cx, name);
     out_named(cx, "\", .-\"", name, "\"");
+}
+# masks interrupts on a core without CPS: the I bit (128), or I and F (192), of the program status register. It changes r3.
+$fn: th_mask_before_v6(ptr cx, int64 bits) -> void {
+    out_line(cx, "    mrs r3, cpsr");
+    out_with(cx, "    orr r3, r3, #", bits, "");
+    out_line(cx, "    msr cpsr_c, r3");
 }
 # the weak routines of a development build, as for riscv32: the report with interrupts off, once; the same on a fresh stack after the stack
 # limit was passed; and the entry the program may put into its vector table for HardFault and the other faults, which passes the address of
@@ -103,7 +111,7 @@ $fn: th_function(ptr cx, ptr f, int64 index) -> void {
 $fn: th_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
     bare_routine(cx, "mvc_bare_report");
-    out_line(cx, "    cpsid i");
+    $if (arm_before_v6(cx)) { th_mask_before_v6(cx, 128); } $else { out_line(cx, "    cpsid i"); }
     th_address(cx, "r3", "mvc_bare_reporting");
     out_line(cx, "    ldrb r4, [r3]");
     out_line(cx, "    cmp r4, #0");
@@ -127,7 +135,7 @@ $fn: th_runtime(ptr cx) -> void {
     $if (arm_application_or_real_time(cx)) {
         # reached from the exception table of the program, in an exception mode: both interrupt kinds off; the line reported is the link
         # register of that mode, which lies past the instruction by an amount that depends on the exception
-        out_line(cx, "    cpsid if");
+        $if (arm_before_v6(cx)) { th_mask_before_v6(cx, 192); } $else { out_line(cx, "    cpsid if"); }
         out_line(cx, "    mov r2, lr");
     } $else {
         out_line(cx, "    movs r0, #4");
@@ -156,7 +164,7 @@ $fn: th_emit(ptr cx) -> void {
     $var: ptr fs <- rdp(cx, X_FUNCTIONS);
     bare_start(cx);
     out_line(cx, "    .syntax unified");
-    out_line(cx, "    .thumb");
+    th_instruction_set(cx);
     $var: int64 i <- 0;
     $while (i < list_len(fs)) { th_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
     th_runtime(cx);

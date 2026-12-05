@@ -16,11 +16,11 @@ $const: uint32 PICO_QUEUE_ROOM <- 2;
 # the vector table offset register of the processor
 $const: uint32 PICO_VECTOR_OFFSET <- 0xe000ed08;
 
-@cfg(target_arch = "arm")
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: pico_event() -> void {
     $unsafe { $asm: ($target <- "arm") { sev } }
 }
-@cfg(target_arch = "arm")
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: pico_queue_wait(uint32 bit, uint32 polls) -> bool {
     $var: uint32 k <- 0;
     $while (k < polls) {
@@ -30,7 +30,7 @@ $fn: pico_queue_wait(uint32 bit, uint32 polls) -> bool {
     $ret false;
 }
 # the queue holds eight words: no more are ever waiting
-@cfg(target_arch = "arm")
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: pico_queue_drain() -> void {
     $var: uint32 k <- 0;
     $while (k < 16 && (read_volatile(PICO_QUEUE_STATUS as uint64 as *uint32) & PICO_QUEUE_HOLDS) != 0) {
@@ -41,7 +41,7 @@ $fn: pico_queue_drain() -> void {
 # starts entry on the other core, with this core's vector table and the stack that ends at stack_top (a multiple of 8). polls bounds each
 # wait for the queue, words bounds how many words are sent over all attempts. False when a bound is reached; the other core may then be
 # anywhere in the sequence and the call may be repeated after it was reset. The other core must be as after a reset, and entry must not return.
-@cfg(target_arch = "arm")
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: pico_second_start($fn() entry, ptr stack_top, uint32 polls, uint32 words) -> bool {
     $if (((stack_top as uint64) & 7) != 0) { $ret false; }
     $var: Arr[uint32:6] send;

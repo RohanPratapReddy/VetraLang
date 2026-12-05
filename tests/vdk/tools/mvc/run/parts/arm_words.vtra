@@ -1,0 +1,41 @@
+# [$sync]: [$all]
+$lang: 6;
+# what the targets of ARM instruction set code do differently from the Thumb targets: narrow reads, a call through a function address, atomic
+# reads and writes with their barriers, an exception entry written as a naked function, and switching between stacks. Compiled only: this
+# host has nothing that runs it.
+$import: kernel/context;
+$var: Context first;
+$var: Context second;
+$var: Arr[uint8:512] stack;
+$var: uint8 narrow_byte;
+$var: int16 narrow_half;
+$var: uint32 narrow_word;
+$var: uint32 seen;
+$fn: widened(uint8 b, int16 h) -> uint32 { $ret b as uint32 +% (h as int32) as uint32; }
+$fn: through($fn(uint8, int16) -> uint32 f) -> uint32 { $ret f(narrow_byte, narrow_half); }
+$fn: ordered() -> uint32 {
+    atomic_store(&narrow_word, 1, MemoryOrder::Release);
+    $ret atomic_load(&narrow_word, MemoryOrder::Acquire);
+}
+@cfg(not(target_feature = "thumb-mode"))
+@naked
+$fn: exception_entry() -> void {
+    $asm: ($target <- "arm") {
+        sub lr, lr, #4
+        stmfd sp!, {r0, r1, r2, r3, r12, lr}
+        ldmfd sp!, {r0, r1, r2, r3, r12, pc}^
+    }
+}
+$fn: task(ptr argument) -> void {
+    $loop {
+        seen <- seen +% 1;
+        $unsafe { context_switch(&second, &first); }
+    }
+}
+$fn: entry() -> uint32 {
+    $unsafe {
+        $if (!context_make(&second, (&stack[0]) as ptr, 512, task, 0 as ptr)) { $ret 0; }
+        context_switch(&first, &second);
+    }
+    $ret through(widened) +% ordered();
+}

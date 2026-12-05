@@ -5,6 +5,7 @@ $lang: 6;
 #   @cfg(target_arch = "x86_64" | "aarch64" | "riscv64" | "riscv32" | "arm" | "wasm32" | "xtensa" | "avr" | "x86")      the build target
 #   @cfg(target_os = "linux" | "freebsd" | "netbsd" | "openbsd" | "macos" | "windows" | "none")   the system of --os in the user
 #   profile, none otherwise
+#   @cfg(target_feature = "thumb-mode")    whether 32 bit ARM code is Thumb code and not ARM instruction set code
 #   @cfg(all(p, ...))  @cfg(any(p, ...))  @cfg(not(p))
 # Other keys and unknown values are errors: a misspelt predicate never silently removes code.
 
@@ -32,7 +33,12 @@ $fn: cfg_value(ptr cx, ptr at, ptr key, ptr value) -> bool {
         $if (named >= 0) { $ret hosted && rd(cx, X_OS) == named; }
         cfg_fail(cx, at, "target_os is \"linux\", \"freebsd\", \"netbsd\", \"openbsd\", \"macos\", \"windows\" or \"none\"");
     }
-    cfg_fail(cx, at, "the predicates are target_arch, target_os, all, any and not");
+    $if (str_eq(key, "target_feature")) {
+        # Thumb code, as for the Cortex-M, Cortex-A and Cortex-R targets; false for the targets of ARM instruction set code
+        $if (str_eq(value, "thumb-mode")) { $ret rd(cx, X_TARGET) == TARGET_THUMB && !arm_state(cx); }
+        cfg_fail(cx, at, "target_feature is \"thumb-mode\"");
+    }
+    cfg_fail(cx, at, "the predicates are target_arch, target_os, target_feature, all, any and not");
     $ret false;
 }
 # one predicate; every part is read and checked, also after the answer is known

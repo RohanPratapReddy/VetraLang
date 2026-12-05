@@ -78,6 +78,18 @@ $fn: context_switch(*Context save, *Context load) -> void {
     }
 }
 # the first switch to a new context lands here with the entry in r12 and its argument in r13; an entry must not return
+# in ARM instruction set code the call is written without BLX, which ARMv4T lacks: the program counter reads two instructions ahead
+@cfg(all(target_arch = "arm", not(target_feature = "thumb-mode")))
+@naked
+$fn: context_begin() -> void {
+    $asm: ($target <- "arm") {
+        mov r0, r5
+        mov lr, pc
+        bx r4
+        udf #0
+    }
+}
+@cfg(any(not(target_arch = "arm"), target_feature = "thumb-mode"))
 @naked
 $fn: context_begin() -> void {
     $asm: ($target <- "x86_64") {
