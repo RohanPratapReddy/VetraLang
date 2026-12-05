@@ -6905,9 +6905,10 @@ $fn: parse_member(ptr cx) -> void {
         $if (mfi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "method"); skip_group(cx); p_err(cx); $ret; }
         method_inherited_check(cx, t, np, nl, at);
         $if (rd(ty_rec(cx, t), 136) == 2) { wr(cx, P_VSLOT, cls_vindex(cx, t, np, nl) + 1); }
+        $if (recv <= 0) { recv <- recv_root_of(cx, at); }
         parse_call_recv(cx, mfi, at, addr);
-        # a reference a method gives back may point at an element held by its receiver
-        $if (recv > 0 && rd(cx, P_T) >= T_USER && ty_is_ref(cx, rd(cx, P_T)) && own_strict(cx) && own_slot_holds_element(cx, recv - 1, ty_pointee(cx, rd(cx, P_T)))) {
+        # a reference a method gives back may point at an element held by its receiver, or by the variable the receiver is a place behind
+        $if (recv > 0 &&rd(cx, P_T) >= T_USER && ty_is_ref(cx, rd(cx, P_T)) && own_strict(cx) && own_slot_holds_element(cx, recv - 1, ty_pointee(cx, rd(cx, P_T)))) {
             wr(cx, P_BSLOT, recv); wr(cx, P_BMUT, BOR_SHAPE);
         }
         $ret;

@@ -638,8 +638,41 @@ $fn: own_self_place(ptr cx, bool part) -> bool {
 }
 # a write through "&mut" of the place that starts here follows: when it is rooted at $cslf the method being compiled changes its receiver
 $fn: own_self_write(ptr cx) -> void { $if (own_self_place(cx, false)) { recv_mark(cx, rd(cx, P_FN)); } }
+# a method called on a place behind a variable ("a.b.m()", "a.list[0].m()"): the variable the place is rooted at is kept under the position of the method
+# name, so that a reference the method gives back is held against that variable as one given back by "a.m()" is. 4200 the next entry, then pairs of position
+# and slot plus one; the pairs of calls whose index expressions are still being read are the newest ones
+$const: int64 C_RROOT <- 4200;
+$const: int64 RROOT_CAP <- 32;
+$fn: recv_root_note(ptr cx) -> void {
+    $if (!own_strict(cx)) { $ret; }
+    $var: int64 root <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (root < 0) { $ret; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
+    $if (own_walk(cx, w) && rd(w, OW_NAME) != 0 && rd(w, OW_HOPS) > 0) {
+        $var: int64 n <- rd(cx, C_RROOT);
+        wr(cx, C_RROOT + 8 + n * 16, rd(w, OW_AT) | (rd(cx, P_MOD) <&s 40));
+        wr(cx, C_RROOT + 16 + n * 16, rd(loc_rec(cx, root), 24) + 1);
+        wr(cx, C_RROOT, (n + 1) % RROOT_CAP);
+    }
+    lex_restore(cx, sv);
+}
+# the variable (slot plus one) behind the method name at "at", else 0
+$fn: recv_root_of(ptr cx, int64 at) -> int64 {
+    $var: int64 n <- rd(cx, C_RROOT);
+    $var: int64 key <- at | (rd(cx, P_MOD) <&s 40);
+    $var: int64 k <- 1;
+    $while (k <= RROOT_CAP) {
+        $var: int64 i <- (n - k + RROOT_CAP) % RROOT_CAP;
+        $if (rd(cx, C_RROOT + 16 + i * 16) != 0 && rd(cx, C_RROOT + 8 + i * 16) == key) { $ret rd(cx, C_RROOT + 16 + i * 16); }
+        k <- k + 1;
+    }
+    $ret 0;
+}
 # the token here is a variable: when the place it starts ends in a method call, the call is judged (or noted for the end of the program)
 $fn: own_call_note(ptr cx) -> void {
+    recv_root_note(cx);
     $if (!own_shared_rule(cx)) { $ret; }
     # is a reference into the variable at the root held
     $var: int64 root <- loc_find(cx, tok_ptr(cx), tok_len(cx));
