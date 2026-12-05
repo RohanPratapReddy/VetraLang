@@ -1,0 +1,336 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after; the build host has no LLD).
+# mvc's own linker against LLD (35-mvc-linker.md): every case is built twice from the same unit, the same other objects and the same
+# script, once with --ld=mvc and once with LLD. Compared: the entry; the loaded sections by name, address, size and bytes; the values of
+# the global and weak symbols; the debug sections .debug_info, .debug_line and .debug_addr.
+# Allowed to differ: a byte of a code section that mvc leaves zero outside every symbol that has a size (LLD fills such gaps with trap
+# bytes).
+# Environment: VETRA_ROOT, VETRA_TEST_DIR, VETRA_LLD (default /usr/bin/ld.lld), VETRA_CLANG (default /usr/bin/clang).
+# This program is also the linker mvc is given for the second link: called by mvc, it starts LLD with the same words and two more,
+# --no-relax (mvc's linker relaxes nothing) and -O0 (nor does it merge sections). LLD does not link 32 bit SPARC: not compared.
+$import: user;
+$import: ../run/parts/tools;
+
+$const: int64 IMAGE_SPACE <- 4194304;
+$var: Arr[uint8:IMAGE_SPACE] ours;
+$var: Arr[uint8:IMAGE_SPACE] theirs;
+$var: int64 ours_size;
+$var: int64 theirs_size;
+$var: ptr mvc_program;
+$var: ptr lld_program;
+$var: ptr clang_program;
+$var: ptr fixtures;
+$var: ptr second_linker;
+$var: ptr case_name;
+# words for the compilation of the C unit alone
+$var: ptr c_first;
+$var: ptr c_second;
+
+# a section of an image
+$struct: Piece { ptr name; int64 kind; int64 flags; int64 address; int64 offset; int64 size; int64 link; int64 entry; }
+$var: Piece first_piece;
+$var: Piece second_piece;
+
+$fn: get(ptr image, int64 at, int64 n) -> int64 {
+    $var: bool big <- load_u8(image + 5) == 2;
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 k <- i;
+        $if (!big) { k <- n - 1 - i; }
+        v <- (v <&s 8) | (load_u8(image + at + k) as int64);
+        i += 1;
+    }
+    $ret v;
+}
+$fn: wide(ptr image) -> bool { $ret load_u8(image + 4) == 2; }
+# a field that is a word of the image's class, at one offset in 32 bit images and at another in 64 bit ones
+$fn: word(ptr image, int64 base, int64 narrow, int64 broad) -> int64 {
+    $if (wide(image)) { $ret get(image, base + broad, 8); }
+    $ret get(image, base + narrow, 4);
+}
+$fn: sections(ptr image) -> int64 {
+    $if (wide(image)) { $ret get(image, 60, 2); }
+    $ret get(image, 48, 2);
+}
+$fn: header_at(ptr image, int64 i) -> int64 {
+    $if (wide(image)) { $ret get(image, 40, 8) + i * get(image, 58, 2); }
+    $ret get(image, 32, 4) + i * get(image, 46, 2);
+}
+$fn: piece(ptr image, int64 i, *Piece p) -> void {
+    $var: int64 h <- header_at(image, i);
+    $var: int64 index <- 0;
+    $if (wide(image)) { index <- get(image, 62, 2); } $else { index <- get(image, 50, 2); }
+    $var: int64 names <- word(image, header_at(image, index), 16, 24);
+    p.name <- image + names + get(image, h, 4);
+    p.kind <- get(image, h + 4, 4);
+    p.flags <- word(image, h, 8, 8);
+    p.address <- word(image, h, 12, 16);
+    p.offset <- word(image, h, 16, 24);
+    p.size <- word(image, h, 20, 32);
+    $if (wide(image)) { p.link <- get(image, h + 40, 4); } $else { p.link <- get(image, h + 24, 4); }
+    p.entry <- word(image, h, 36, 56);
+}
+$fn: same_text(ptr a, ptr b) -> bool {
+    $var: int64 n <- text_length(a);
+    $ret n == text_length(b) && bytes_equal(a, b, n);
+}
+$fn: find_piece(ptr image, ptr name, *Piece p) -> bool {
+    $var: int64 i <- 1;
+    $while (i < sections(image)) {
+        piece(image, i, p);
+        $if (same_text(p.name, name)) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+$fn: symbol_table(ptr image, *Piece table, *Piece strings) -> bool {
+    $var: int64 i <- 1;
+    $while (i < sections(image)) {
+        piece(image, i, table);
+        $if (table.kind == 2) { piece(image, table.link, strings); $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+$fn: symbol_name(ptr image, *Piece table, *Piece strings, int64 i) -> ptr { $ret image + strings.offset + get(image, table.offset + i * table.entry, 4); }
+$fn: symbol_value(ptr image, *Piece table, int64 i) -> int64 { $ret word(image, table.offset + i * table.entry, 4, 8); }
+$fn: symbol_size(ptr image, *Piece table, int64 i) -> int64 { $ret word(image, table.offset + i * table.entry, 8, 16); }
+$fn: symbol_info(ptr image, *Piece table, int64 i) -> int64 {
+    $if (wide(image)) { $ret get(image, table.offset + i * table.entry + 4, 1); }
+    $ret get(image, table.offset + i * table.entry + 12, 1);
+}
+$fn: symbol_section(ptr image, *Piece table, int64 i) -> int64 {
+    $if (wide(image)) { $ret get(image, table.offset + i * table.entry + 6, 2); }
+    $ret get(image, table.offset + i * table.entry + 14, 2);
+}
+$fn: wrong(ptr what, ptr detail) -> void {
+    print(case_name);
+    print(": ");
+    check(false, what, detail);
+}
+$var: Piece our_table;
+$var: Piece our_strings;
+$var: Piece their_table;
+$var: Piece their_strings;
+# whether a symbol of mvc's image that has a size covers the address (the lowest bit of an Arm function address marks Thumb code)
+$fn: covered(int64 address) -> bool {
+    $var: ptr image <- (&ours[0]) as ptr;
+    $var: int64 i <- 1;
+    $while (i * our_table.entry < our_table.size) {
+        $var: int64 n <- symbol_size(image, &our_table, i);
+        $var: int64 from <- symbol_value(image, &our_table, i);
+        $if (get(image, 18, 2) == 40) { from <- from - (from & 1); }
+        $if (n > 0 && address >= from && address - from < n) { $ret true; }
+        i += 1;
+    }
+    $ret false;
+}
+$fn: compare_bytes(*Piece a, *Piece b) -> void {
+    $var: int64 i <- 0;
+    $while (i < a.size) {
+        $var: uint8 mine <- load_u8((&ours[0]) as ptr + a.offset + i);
+        $if (mine != load_u8((&theirs[0]) as ptr + b.offset + i)) {
+            $if ((a.flags & 4) == 0 || mine != 0 || covered(a.address + i)) { wrong("bytes differ in", a.name); $ret; }
+        }
+        i += 1;
+    }
+}
+$fn: compare_sections() -> void {
+    $var: ptr a <- (&ours[0]) as ptr;
+    $var: ptr b <- (&theirs[0]) as ptr;
+    $var: int64 i <- 1;
+    $while (i < sections(a)) {
+        piece(a, i, &first_piece);
+        i += 1;
+        $var: bool loaded <- (first_piece.flags & 2) != 0;
+        $var: bool debugging <- same_text(first_piece.name, ".debug_info") || same_text(first_piece.name, ".debug_line") || same_text(first_piece.name, ".debug_addr");
+        $if (first_piece.size == 0 || (!loaded && !debugging)) { $continue; }
+        $if (!find_piece(b, first_piece.name, &second_piece)) { wrong("LLD has no section", first_piece.name); $continue; }
+        $if (first_piece.size != second_piece.size) { wrong("sizes differ of", first_piece.name); $continue; }
+        $if (loaded && first_piece.address != second_piece.address) { wrong("addresses differ of", first_piece.name); $continue; }
+        # type 8 holds no bytes
+        $if (first_piece.kind != 8) { compare_bytes(&first_piece, &second_piece); }
+    }
+    i <- 1;
+    $while (i < sections(b)) {
+        piece(b, i, &second_piece);
+        i += 1;
+        $if (second_piece.size != 0 && (second_piece.flags & 2) != 0 && !find_piece(a, second_piece.name, &first_piece)) { wrong("mvc has no section", second_piece.name); }
+    }
+}
+$fn: compare_symbols() -> void {
+    $var: ptr a <- (&ours[0]) as ptr;
+    $var: ptr b <- (&theirs[0]) as ptr;
+    $if (!symbol_table(b, &their_table, &their_strings)) { wrong("no symbol table", "of LLD"); $ret; }
+    $var: int64 i <- 1;
+    $while (i * our_table.entry < our_table.size) {
+        $var: int64 k <- i;
+        i += 1;
+        $if ((symbol_info(a, &our_table, k) >&s 4) == 0 || symbol_section(a, &our_table, k) == 0) { $continue; }
+        $var: ptr name <- symbol_name(a, &our_table, &our_strings, k);
+        $var: int64 j <- 1;
+        $var: bool found <- false;
+        $while (!found && j * their_table.entry < their_table.size) {
+            $if ((symbol_info(b, &their_table, j) >&s 4) != 0 && same_text(name, symbol_name(b, &their_table, &their_strings, j))) {
+                found <- true;
+                $if (symbol_value(b, &their_table, j) != symbol_value(a, &our_table, k)) { wrong("symbol values differ:", name); }
+            }
+            j += 1;
+        }
+        $if (!found) { wrong("LLD has no symbol", name); }
+    }
+}
+$fn: compare_images() -> void {
+    $var: ptr a <- (&ours[0]) as ptr;
+    $var: ptr b <- (&theirs[0]) as ptr;
+    $if (ours_size < 52 || theirs_size < 52 || load_u8(a + 4) != load_u8(b + 4) || load_u8(a + 5) != load_u8(b + 5)) { wrong("not two images of one form", ""); $ret; }
+    $if (word(a, 0, 24, 24) != word(b, 0, 24, 24)) { wrong("entries differ", ""); }
+    $if (!symbol_table(a, &our_table, &our_strings)) { wrong("no symbol table", "of mvc"); $ret; }
+    compare_sections();
+    compare_symbols();
+}
+$fn: keep(ptr path, ptr into) -> int64 {
+    $var: int64 n <- file_read(path);
+    $if (n <= 0 || n >= IMAGE_SPACE) { wrong("no image:", path); $ret 0; }
+    bytes_copy(into, file_bytes(), n);
+    $ret n;
+}
+$fn: show_log() -> void { $if (file_read("build.log") > 0) { print_line(file_bytes()); } }
+
+# the words of a case: those of mvc up to the first zero
+$var: Arr[uint64:12] chosen;
+$var: int64 chosen_count;
+$fn: with_word(ptr w) -> void { chosen[chosen_count] <- w as uint64; chosen_count += 1; }
+$fn: build(ptr linker, ptr assembled, ptr compiled, ptr output) -> bool {
+    command_start(mvc_program);
+    command_word("build");
+    command_word(joined(fixtures, "/../../run/parts/linker_words.vtra"));
+    $var: int64 i <- 0;
+    $while (i < chosen_count) { command_word(chosen[i] as ptr); i += 1; }
+    command_word(linker);
+    command_word(assembled);
+    command_word(compiled);
+    command_word("-o");
+    command_word(output);
+    $if (command_run("build.log") != 0) { wrong("not linked into", output); show_log(); $ret false; }
+    $ret true;
+}
+# one source of the fixtures, assembled or compiled by clang with the given words
+$fn: object(ptr source, ptr output, ptr triple, ptr second, ptr third, ptr fourth) -> bool {
+    command_start(clang_program);
+    command_word(triple);
+    $if (second as int64 != 0) { command_word(second); }
+    $if (third as int64 != 0) { command_word(third); }
+    $if (fourth as int64 != 0) { command_word(fourth); }
+    $if (ends_in_c(source)) {
+        command_word("-g");
+        command_word("-O1");
+        command_word("-ffreestanding");
+        command_word("-fno-unwind-tables");
+        command_word("-fno-asynchronous-unwind-tables");
+        $if (c_first as int64 != 0) { command_word(c_first); }
+        $if (c_second as int64 != 0) { command_word(c_second); }
+    }
+    command_word("-c");
+    command_word(joined(fixtures, source));
+    command_word("-o");
+    command_word(output);
+    $if (command_run("build.log") != 0) { wrong("clang failed on", source); show_log(); $ret false; }
+    $ret true;
+}
+$fn: ends_in_c(ptr path) -> bool {
+    $var: int64 n <- text_length(path);
+    $ret n > 2 && load_u8(path + n - 2) == 46 && load_u8(path + n - 1) == 99;
+}
+$fn: compare_case(ptr name, ptr source, ptr triple, ptr second, ptr third, ptr fourth) -> void {
+    case_name <- name;
+    $if (!object(source, "hand.o", triple, second, third, fourth)) { $ret; }
+    $if (!object("/lld_words.c", "words.o", triple, second, third, fourth)) { $ret; }
+    $if (!build("--ld=mvc", "hand.o", "words.o", "ours.elf")) { $ret; }
+    $if (!build(second_linker, "hand.o", "words.o", "theirs.elf")) { $ret; }
+    ours_size <- keep("ours.elf", (&ours[0]) as ptr);
+    theirs_size <- keep("theirs.elf", (&theirs[0]) as ptr);
+    $if (ours_size > 0 && theirs_size > 0) { compare_images(); }
+}
+$fn: chip(ptr word) -> void { chosen_count <- 0; with_word(word); }
+# a target without a chip description, placed by the script of the fixtures
+$fn: placed_target(ptr word) -> void {
+    chosen_count <- 0;
+    with_word(word);
+    with_word("--profile=firmware");
+    with_word("-T");
+    with_word(joined(fixtures, "/lld_flat.ld"));
+}
+# mvc called this program as its linker
+$fn: as_linker(int64 argc, ptr argv) -> int64 {
+    $var: ptr lld <- setting(argc, argv, "VETRA_LLD");
+    $if (lld as int64 == 0) { lld <- "/usr/bin/ld.lld"; }
+    command_start(lld);
+    $var: int64 i <- 1;
+    $while (i < argc) { command_word(load_u64(argv + i * 8) as ptr); i += 1; }
+    command_word("--no-relax");
+    command_word("-O0");
+    $ret command_run(0 as ptr);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: int64 i <- 1;
+    $while (i < argc) {
+        $if (same_text(load_u64(argv + i * 8) as ptr, "--build-id=none")) { $ret as_linker(argc, argv); }
+        i += 1;
+    }
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    lld_program <- setting(argc, argv, "VETRA_LLD");
+    $if (lld_program as int64 == 0) { lld_program <- "/usr/bin/ld.lld"; }
+    clang_program <- setting(argc, argv, "VETRA_CLANG");
+    $if (clang_program as int64 == 0) { clang_program <- "/usr/bin/clang"; }
+    $var: int64 there <- handle_open(lld_program, OPEN_READ);
+    $if (there < 0) { print_line("LLD is needed: install it or name it in VETRA_LLD"); $ret 2; }
+    handle_close(there);
+    mvc_program <- joined(root, "/bin/mvc");
+    fixtures <- joined(folder, "/fixtures");
+    second_linker <- joined("--ld=", load_u64(argv) as ptr);
+
+    # the script of this case drops the unwind index tables that clang writes for Arm, which mvc's linker refuses to place
+    chosen_count <- 0;
+    with_word("--target=armv7m");
+    with_word("--profile=firmware");
+    with_word("-T");
+    with_word(joined(fixtures, "/lld_arm.ld"));
+    compare_case("thumb", "/lld_thumb.s", "--target=thumbv7m-none-eabi", 0 as ptr, 0 as ptr, 0 as ptr);
+    chip("--chip=esp32c3");
+    compare_case("riscv narrow", "/lld_riscv.s", "--target=riscv32-unknown-elf", "-march=rv32imc", "-mabi=ilp32", "-mno-relax");
+    placed_target("--target=riscv64");
+    compare_case("riscv wide", "/lld_riscv_wide.s", "--target=riscv64-unknown-elf", "-march=rv64imac", "-mabi=lp64", "-mno-relax");
+    placed_target("--target=arm64");
+    compare_case("aarch", "/lld_aarch.s", "--target=aarch64-unknown-elf", 0 as ptr, 0 as ptr, 0 as ptr);
+    placed_target("--target=loongarch64");
+    compare_case("loongarch", "/lld_loongarch.s", "--target=loongarch64-unknown-elf", "-msoft-float", 0 as ptr, 0 as ptr);
+    placed_target("--target=x86_64");
+    compare_case("intel wide", "/lld_intel.s", "--target=x86_64-unknown-elf", "-fno-pic", 0 as ptr, 0 as ptr);
+    chip("--chip=pc-multiboot");
+    compare_case("intel narrow", "/lld_intel.s", "--target=i386-unknown-elf", "-fno-pic", 0 as ptr, 0 as ptr);
+    chip("--chip=pic32mx250f128b");
+    # no position independent code and no small data in the C unit: neither is linked by mvc's linker
+    c_first <- "-fno-pic";
+    c_second <- "-G0";
+    compare_case("mips", "/lld_mips.s", "--target=mipsel-unknown-elf", "-march=mips32r2", "-mno-abicalls", "-msoft-float");
+    c_first <- 0 as ptr;
+    c_second <- 0 as ptr;
+    chip("--chip=mpc860");
+    with_word("--chip-set=code.origin=0x100000");
+    with_word("--chip-set=code.size=1M");
+    with_word("--chip-set=data.origin=0x400000");
+    with_word("--chip-set=data.size=1M");
+    compare_case("powerpc", "/lld_powerpc.s", "--target=powerpc-unknown-eabi", "-mcpu=ppc", "-msoft-float", 0 as ptr);
+    placed_target("--target=hexagon");
+    c_second <- "-G0";
+    compare_case("hexagon", "/lld_hexagon.s", "--target=hexagon-unknown-elf", "-mv68", 0 as ptr, 0 as ptr);
+
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

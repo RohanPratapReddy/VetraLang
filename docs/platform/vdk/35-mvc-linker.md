@@ -152,6 +152,27 @@ AVR, Xtensa and m68k.
 
 Seen on 2026-12-05 for Arm (builds only, nothing run on a processor): a small program linked for the Arm chips of `library/chips`, with the settings a
 board has to give where a description asks; one link with a `clang` object with debug information (`llvm-dwarfdump --verify` accepted the
-image); for one chip the flat image equalled `llvm-objcopy -O binary` of the linked ELF. That is not a comparison with another linker. The
-check against LLD (same objects and script through both, loaded bytes and symbol values compared) is a test to be written for the runners; no
-workflow is started or changed by this page. The tests of what is written are `tests/vdk/tools/mvc/run/own_linker.vtra` (not yet run).
+image); for one chip the flat image equalled `llvm-objcopy -O binary` of the linked ELF. That is not a comparison with another linker.
+The tests of what is written are `tests/vdk/tools/mvc/run/own_linker.vtra` and the comparison of Section 8 (neither yet run).
+
+## 8. The comparison with LLD
+
+`tests/vdk/tools/mvc/link/own_linker_lld.vtra` (written, not yet run: the build host has no LLD) builds one unit, a hand written object
+and a C object for each of Armv7-M, RV32, RV64, AArch64, LoongArch64, x86_64, 32 bit x86, MIPS, PowerPC and Hexagon twice, with
+`--ld=mvc` and with LLD, and compares the entry, the loaded sections (names, addresses, sizes, bytes), the values of global and weak
+symbols and three debug sections. The one accepted difference is the filling of gaps in code outside sized symbols. The program is itself
+the linker of the second build: it starts LLD with `--no-relax -O0`. SPARC is not compared (LLD does not link 32 bit SPARC).
+
+A target stays unverified until its case has passed. The folder `mvc/link` is not run by the ordinary test step, so the comparison needs a
+job of its own (the coordinating session owns the workflows): an `ubuntu-latest` runner with the packages `clang` and `lld`; the install
+root prepared and `mvc` bootstrapped as in `testing.yml`; then
+
+```
+dir="$VETRA_ROOT/tests/vdk/tools/mvc/link"
+"$VETRA_ROOT/bin/mvc" build "$dir/own_linker_lld.vtra" -o "$RUNNER_TEMP/lld/program"
+cd "$RUNNER_TEMP/lld"
+VETRA_TEST_DIR="$dir" VETRA_LLD="$(command -v ld.lld)" VETRA_CLANG="$(command -v clang)" ./program
+```
+
+The program prints each difference with the name of its case and exits 1 when there is one. The installed LLD and `clang` have to know
+the targets (those of the distribution's LLVM packages do for all ten).
