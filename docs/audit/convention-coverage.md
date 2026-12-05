@@ -69,6 +69,7 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 | static class attributes `$static $attr`, reached as `Class::name` | compiled; not run |
 | indented layout: chains of comparisons, loop `else`, `with`, `try`/`except`/`raise`, list comprehensions | compiled into the compiler; no program run |
 | `value.chg({field: v})`, `value["field"]`, `value.$keys`, `value.$dtypes`, `$cls:C(..)`, `$obj:new::"o" <- ..`; `value.add`/`value.rm` refused by name | compiled into the compiler; no program run |
+| `@cls: "C"` with `$mtd:` (adds) and `@mtd:` (defines anew), bare and after `$overload` (the class `"C.v"`); parameter lists, attributes, `reload` and `$fslf` in them refused | compiled into the compiler; no program run (`lang/class_modified` written) |
 
 ## 3. Contradictions and questions for the owner
 

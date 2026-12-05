@@ -26,7 +26,8 @@ shows that the spelling tried was not accepted; another spelling may exist where
 | 2.3 | unpacking `(*values) = out`, `{*kvs} = out` | not built |
 | 2.3, 4.3 | `$obj:new::"o" <- $cls:$name::"C"(..)`, `$cls:C(..)` | written, untested |
 | 2.4 | `@repr(packed)` | refused by name (`E11302`) |
-| 4.2 | `@cls:`, `@mtd:` modification; `@namespace` with any modification | not built |
+| 4.2 | `@cls:` with `$mtd:` and `@mtd:`, bare and after `$overload` | written, untested; for a class of the same file below its declaration; a parameter list, new attributes, `reload` and `$fslf` in it are refused |
+| 4.2 | `@namespace` with any modification | not built |
 | 3.4 | `**kwargs`, `...any` | refused by name: mixed types exist in dynamic files only (`lang/err_kwargs_native`) |
 | 3.4 | `(a, b) <- two()` into existing variables of a compound type; taking apart elements that hold references (in program sources) | refused by name; `$var: (a, b) <- two()`, `(a, b) <- two()` for scalar variables, `_`, and `$ret [1, 2]` are accepted (`lang/tuple_destructured`) |
 | 3.4, 30.7 | compile-time packs `$var *a`, `$callable *f` | not built |

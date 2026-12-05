@@ -7436,7 +7436,7 @@ $fn: mod_version(ptr cx, ptr np, int64 nl, int64 k, int64 count) -> ptr {
 }
 $fn: at_attr(ptr cx, ptr word) -> bool { $ret rd(cx, L_KIND) == K_ATTR && name_is(tok_ptr(cx), tok_len(cx), word); }
 $fn: at_modification(ptr cx) -> bool {
-    $ret at_word(cx, "$overload") || at_word(cx, "$override") || at_attr(cx, "@fn") || at_attr(cx, "@struct");
+    $ret at_word(cx, "$overload") || at_word(cx, "$override") || at_attr(cx, "@fn") || at_attr(cx, "@struct") || at_attr(cx, "@cls");
 }
 # reads "[$overload <- "v"] @word: name". h: version, its length, name, its length. False, with the lexer where it was, when this is not it
 $fn: mod_words(ptr cx, ptr h, ptr word) -> bool {
@@ -7721,8 +7721,13 @@ $fn: top_modification(ptr cx, int64 register) -> void {
         $else { mod_words(cx, h, "@struct"); smod_skip(cx); }
         $ret;
     }
+    $if (cmod_words(cx, h)) {
+        lex_restore(cx, first);
+        cmod_run(cx, register);
+        $ret;
+    }
     $if (!mod_header(cx, h)) {
-        diag_emit(cx, E_UNSUPPORTED, at, "this modification form; \"@fn:\" and \"@struct:\" modifications are accepted, after \"$overload <- \"v\"\" too");
+        diag_emit(cx, E_UNSUPPORTED, at, "this modification form; \"@fn:\", \"@struct:\" and \"@cls:\" modifications are accepted, after \"$overload <- \"v\"\" too");
         lex_next(cx);
         $loop { $if (rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(123))) { $break; } lex_next(cx); }
         mod_skip(cx);
@@ -13127,7 +13132,7 @@ $fn: prescan_types(ptr cx) -> void {
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
         }
-        $if (depth == 0 && at_modification(cx) && (mod_count(cx) || smod_record(cx))) { $continue; }
+        $if (depth == 0 && at_modification(cx) && (mod_count(cx) || smod_record(cx) || cmod_record(cx))) { $continue; }
         $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
         $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
         lex_next(cx);
@@ -13517,6 +13522,236 @@ $fn: parse_impl(ptr cx, int64 prescan_mode) -> void {
     $if (trait_id >= 0) { trait_defaults(cx, trait_id, tid, prescan_mode); }
     $if (trait_id >= 0 && prescan_mode == 0) { trait_check(cx, trait_id, tid, at); }
 }
+# ---- modifying a class: "@cls: "C" { $mtd: new(..) { }  @mtd: "old"(..) { } }", with "$overload <- "v"" before it --------------------------
+# "$mtd" adds a method and "@mtd" gives an existing one a new definition. A bare modification changes the class itself, so every use sees the
+# result; after "$overload" it makes the class "C.v" from the body of "C", the bare modifications of "C" and its own. A class body is compiled
+# layer by layer (the body, then each modification); a method that a later layer defines with "@mtd" is left out of the earlier ones.
+# entry: module, the class, the class an overload makes (-1: bare), the place of the "{" of the block, the place of the modification in the text
+$const: int64 C_CMODT <- 3960;
+$const: int64 C_NCMOD <- 3968;
+# while a layer is compiled: the modified class plus one (0: not a layered body), the entry of the overload or -1, the order of the layer
+$const: int64 C_CLBASE <- 3976;
+$const: int64 C_CLOWN <- 3984;
+$const: int64 C_CLKEY <- 3992;
+$const: int64 C_CLTID <- 4000;
+$const: int64 CMOD_BYTES <- 40;
+$const: int64 CMOD_LAST <- 100000;
+$fn: cmod_entry(ptr cx, int64 i) -> ptr { $ret rd(cx, C_CMODT) as ptr + i * CMOD_BYTES; }
+$fn: cmod_applies(ptr cx, int64 i, int64 base, int64 own) -> bool {
+    $var: ptr e <- cmod_entry(cx, i);
+    $ret rd(e, 0) == rd(cx, P_MOD) && rd(e, 8) == base && (rd(e, 16) < 0 || i == own);
+}
+$fn: cmod_order(int64 i, int64 own) -> int64 { $if (i == own) { $ret CMOD_LAST; } $ret i; }
+# the name after "$mtd", "$method", "$fn", "@mtd" or at "$build"; "$init" and "$build" are one name. out: place, length. The lexer stays
+$fn: cmod_name(ptr cx, ptr out) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $if (!at_word(cx, "$build")) { lex_next(cx); accept_op(cx, op1(58)); decl_name(cx); }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $if (rd(cx, L_KIND) == K_STR) { np <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
+    $var: bool ok <- rd(cx, L_KIND) == K_STR || rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_DOLLAR;
+    $if (ok && name_is(np, nl, "$init")) { np <- "$build" as ptr; nl <- 6; }
+    wr(out, 0, np as int64); wr(out, 8, nl);
+    lex_restore(cx, sv);
+    $ret ok;
+}
+$fn: cmod_at_member(ptr cx) -> bool { $ret at_word(cx, "$mtd") || at_word(cx, "$method") || at_decl(cx, "$fn") || at_word(cx, "$build"); }
+# the lexer is at the "{" of a layer: does it define the method; replaced_only: only with "@mtd". The lexer stays
+$fn: cmod_layer_has(ptr cx, ptr name, int64 nl, bool replaced_only) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: ptr got <- arena_alloc(cx, 16);
+    $var: int64 depth <- 0;
+    $var: bool found <- false;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF || found) { $break; }
+        $if (depth == 1 && (at_attr(cx, "@mtd") || (!replaced_only && cmod_at_member(cx)))) {
+            $if (cmod_name(cx, got) && rd(got, 8) == nl && mem_eq(rd(got, 0) as ptr, name, nl)) { found <- true; }
+        }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth <= 0) { $break; } }
+        lex_next(cx);
+    }
+    lex_restore(cx, sv);
+    $ret found;
+}
+# moves the lexer to the "{" of the body of a class of this module
+$fn: cmod_find_body(ptr cx, int64 tid) -> bool {
+    lex_init(cx); lex_next(cx);
+    $var: ptr hd <- arena_alloc(cx, 32);
+    $var: int64 depth <- 0;
+    $loop {
+        $if (rd(cx, L_KIND) == K_EOF) { $ret false; }
+        $if (depth == 0 && at_word(cx, "$cls")) {
+            lex_next(cx); accept_op(cx, op1(58));
+            $if (cls_header(cx, hd) && ty_find_mod(cx, rd(hd, 0) as ptr, rd(hd, 8), rd(cx, P_MOD)) == tid) { $ret true; }
+            $continue;
+        }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
+        lex_next(cx);
+    }
+    $ret false;
+}
+# in the layer being compiled: does a later layer define this method anew
+$fn: cmod_replaced(ptr cx, ptr name, int64 nl) -> bool {
+    $var: int64 base <- rd(cx, C_CLBASE) - 1;
+    $var: int64 own <- rd(cx, C_CLOWN);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: bool found <- false;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, C_NCMOD) && !found) {
+        $if (cmod_applies(cx, i, base, own) && cmod_order(i, own) > rd(cx, C_CLKEY)) {
+            lex_restore(cx, rd(cmod_entry(cx, i), 24) as ptr);
+            found <- cmod_layer_has(cx, name, nl, true);
+        }
+        i <- i + 1;
+    }
+    lex_restore(cx, sv);
+    $ret found;
+}
+# does the body or an earlier layer define the method that "@mtd" names
+$fn: cmod_exists(ptr cx, ptr name, int64 nl) -> bool {
+    $var: int64 base <- rd(cx, C_CLBASE) - 1;
+    $var: int64 own <- rd(cx, C_CLOWN);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: bool found <- false;
+    $if (cmod_find_body(cx, base)) { found <- cmod_layer_has(cx, name, nl, false); }
+    $var: int64 i <- 0;
+    $while (i < rd(cx, C_NCMOD) && !found) {
+        $if (cmod_applies(cx, i, base, own) && cmod_order(i, own) < rd(cx, C_CLKEY)) {
+            lex_restore(cx, rd(cmod_entry(cx, i), 24) as ptr);
+            found <- cmod_layer_has(cx, name, nl, false);
+        }
+        i <- i + 1;
+    }
+    lex_restore(cx, sv);
+    $ret found;
+}
+# the words of a class modification up to its "{". h as for mod_words. A parameter list after the name may only be empty
+$fn: cmod_words(ptr cx, ptr h) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $if (!mod_words(cx, h, "@cls")) { $ret false; }
+    $if (accept_op(cx, op1(40))) {
+        $if (!accept_op(cx, op1(41))) {
+            diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "attributes of a class are fixed by its declaration: a modification takes no parameter list");
+            skip_to_paren(cx);
+        }
+    }
+    skip_semis(cx);
+    $if (!tok_is_op(cx, op1(123))) { lex_restore(cx, sv); $ret false; }
+    $ret true;
+}
+# the first pass records the modification, declares the class an overload makes and notes the method names of its layers
+$fn: cmod_record(ptr cx) -> bool {
+    $var: ptr h <- arena_alloc(cx, 32);
+    $var: int64 at <- rd(cx, L_START);
+    $if (!cmod_words(cx, h)) { $ret false; }
+    $if (rd(cx, C_CMODT) == 0) { wr(cx, C_CMODT, perm_alloc(cx, MOD_MAX * CMOD_BYTES) as int64); }
+    $var: int64 base <- ty_find_mod(cx, rd(h, 16) as ptr, rd(h, 24), rd(cx, P_MOD));
+    # what cannot be recorded is reported by the later passes
+    $if (rd(cx, C_NCMOD) >= MOD_MAX || base < T_USER || rd(ty_rec(cx, base), 136) == 0 || rd(ty_rec(cx, base), 96) != 0) { skip_body(cx); $ret true; }
+    $var: int64 target <- 0 - 1;
+    $if (rd(h, 0) != 0) {
+        $var: ptr full <- mod_join(cx, rd(h, 16) as ptr, rd(h, 24), ".", 1, rd(h, 0) as ptr, rd(h, 8));
+        $var: int64 fl <- rd(h, 24) + 1 + rd(h, 8);
+        $if (ty_find_mod(cx, full, fl, rd(cx, P_MOD)) >= 0) { skip_body(cx); $ret true; }
+        target <- ty_new(cx, TK_STRUCT, full, fl);
+        $var: ptr r <- ty_rec(cx, target);
+        $var: ptr b <- ty_rec(cx, base);
+        wr(r, 64, rd(b, 64)); wr(r, 72, 0); wr(r, 136, 1); wr(r, 144, rd(b, 144)); wr(r, 152, rd(b, 152));
+    }
+    $var: ptr place <- perm_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, place);
+    $var: ptr e <- cmod_entry(cx, rd(cx, C_NCMOD));
+    wr(e, 0, rd(cx, P_MOD)); wr(e, 8, base); wr(e, 16, target); wr(e, 24, place as int64); wr(e, 32, at);
+    wr(cx, C_NCMOD, rd(cx, C_NCMOD) + 1);
+    $var: ptr after <- arena_alloc(cx, LEX_SAVE_BYTES);
+    skip_body(cx);
+    lex_save(cx, after);
+    $if (target >= 0) {
+        $if (cmod_find_body(cx, base)) { scan_cls_body(cx, target); }
+        $var: int64 i <- 0;
+        $while (i < rd(cx, C_NCMOD)) {
+            $if (cmod_applies(cx, i, base, rd(cx, C_NCMOD) - 1)) { lex_restore(cx, rd(cmod_entry(cx, i), 24) as ptr); scan_cls_body(cx, target); }
+            i <- i + 1;
+        }
+    } $else { lex_restore(cx, place); scan_cls_body(cx, base); }
+    lex_restore(cx, after);
+    $ret true;
+}
+# compiles one layer for the class tid; the lexer is at its "{"
+$fn: cmod_layer(ptr cx, int64 base, int64 tid, int64 own, int64 key, int64 prescan_mode, int64 in_struct) -> void {
+    wr(cx, C_CLBASE, base + 1); wr(cx, C_CLOWN, own); wr(cx, C_CLKEY, key); wr(cx, C_CLTID, tid);
+    lex_next(cx);
+    impl_body(cx, tid, prescan_mode, in_struct);
+    wr(cx, C_CLBASE, 0);
+}
+# a class modification at its place, in the signature pass (prescan_mode = 1) or the body pass
+$fn: cmod_run(ptr cx, int64 prescan_mode) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: ptr h <- arena_alloc(cx, 32);
+    $if (!cmod_words(cx, h)) { lex_next(cx); $ret; }
+    $var: int64 j <- 0 - 1;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, C_NCMOD)) {
+        $if (rd(cmod_entry(cx, i), 0) == rd(cx, P_MOD) && rd(cmod_entry(cx, i), 32) == at) { j <- i; }
+        i <- i + 1;
+    }
+    $if (j < 0) {
+        $if (prescan_mode == 0) { diag_emit(cx, E_UNSUPPORTED, at, "only a class of this file that is not generic can be modified, below its declaration, and each version once"); }
+        skip_body(cx); $ret;
+    }
+    $var: ptr after <- arena_alloc(cx, LEX_SAVE_BYTES);
+    skip_body(cx);
+    lex_save(cx, after);
+    $var: int64 base <- rd(cmod_entry(cx, j), 8);
+    $var: int64 target <- rd(cmod_entry(cx, j), 16);
+    $if (target < 0) {
+        lex_restore(cx, rd(cmod_entry(cx, j), 24) as ptr);
+        cmod_layer(cx, base, base, 0 - 1, j, prescan_mode, 0);
+    } $else {
+        ty_complete(cx, target);
+        $if (cmod_find_body(cx, base)) { cmod_layer(cx, base, target, j, 0 - 1, prescan_mode, 1); }
+        i <- 0;
+        $while (i < rd(cx, C_NCMOD)) {
+            $if (i != j && cmod_applies(cx, i, base, j)) {
+                lex_restore(cx, rd(cmod_entry(cx, i), 24) as ptr);
+                cmod_layer(cx, base, target, j, i, prescan_mode, 0);
+            }
+            i <- i + 1;
+        }
+        lex_restore(cx, rd(cmod_entry(cx, j), 24) as ptr);
+        cmod_layer(cx, base, target, j, CMOD_LAST, prescan_mode, 0);
+    }
+    lex_restore(cx, after);
+}
+# at a member of a layer: true when it was consumed here (left out because a later layer defines it, or refused)
+$fn: cmod_member(ptr cx) -> bool {
+    $var: bool renew <- at_attr(cx, "@mtd");
+    # a generic type instantiated while a layer is compiled has members of its own
+    $if (rd(cx, C_CLBASE) == 0 || rd(cx, P_IMPL) != rd(cx, C_CLTID)) {
+        $if (!renew) { $ret false; }
+        diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "\"@mtd:\" is written in a \"@cls:\" modification");
+    } $else {
+        $if (!renew && !cmod_at_member(cx)) { $ret false; }
+        $var: ptr got <- arena_alloc(cx, 16);
+        $if (!cmod_name(cx, got)) { $ret false; }
+        $var: bool out <- cmod_replaced(cx, rd(got, 0) as ptr, rd(got, 8));
+        $if (!out) {
+            $if (!renew || cmod_exists(cx, rd(got, 0) as ptr, rd(got, 8))) { $ret false; }
+            diag_emit(cx, E_UNKNOWN_NAME, rd(cx, L_START), "the class has no such method to modify: a new one is written \"$mtd:\"");
+        }
+    }
+    $loop { $if (rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(123))) { $break; } lex_next(cx); }
+    $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+    $ret true;
+}
+
 # the members after the opening brace of an impl block or a struct body: methods are compiled, fields are skipped in a struct
 $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
     wr(cx, P_IMPL, tid);
@@ -13525,15 +13760,18 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
     $var: int64 static_member <- 0;
     $loop {
         skip_semis(cx);
-        skip_attrs(cx);
+        $if (!at_attr(cx, "@mtd")) { skip_attrs(cx); }
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        $if (cmod_member(cx)) { static_member <- 0; $continue; }
         $if (at_word(cx, "$@")) { decorated_function(cx, prescan_mode); $continue; }
         $if (at_word(cx, "$async") || at_word(cx, "$comptime") || at_word(cx, "$const_time")) { async_mark(cx); $continue; }
         $if (at_word(cx, "$static")) {
             # "$static $mtd: name(..)": a function of the type itself; it has no instance
             lex_next(cx);
             $if (at_word(cx, "$mtd") || at_word(cx, "$method") || at_decl(cx, "$fn")) { static_member <- 1; $continue; }
+            # an overload of a class has no static attributes of its own: they are those of the class, "Class::name"
+            $if (at_word(cx, "$attr") && rd(cx, C_CLBASE) != 0 && rd(cx, C_CLOWN) >= 0 && in_struct == 1) { skip_member(cx); $continue; }
             $if (at_word(cx, "$attr") && in_struct == 1) {
                 # declared with the types; here its initial value is only checked again, aloud
                 $if (prescan_mode == 1) { skip_member(cx); $continue; }
@@ -13572,9 +13810,9 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
             end_stmt(cx);
             $continue;
         }
-        $if (at_decl(cx, "$fn") || at_word(cx, "$mtd") || at_word(cx, "$method") || at_word(cx, "$operator") || at_word(cx, "$build")) {
+        $if (at_decl(cx, "$fn") || at_word(cx, "$mtd") || at_attr(cx, "@mtd") || at_word(cx, "$method") || at_word(cx, "$operator") || at_word(cx, "$build")) {
             $var: int64 is_mtd <- 0;
-            $if (at_word(cx, "$mtd") || at_word(cx, "$method") || at_word(cx, "$operator")) { is_mtd <- 1; }
+            $if (at_word(cx, "$mtd") || at_attr(cx, "@mtd") || at_word(cx, "$method") || at_word(cx, "$operator")) { is_mtd <- 1; }
             $if (at_word(cx, "$build")) { is_mtd <- 2; }
             $if (static_member == 1) { is_mtd <- 3; static_member <- 0; }
             $if (is_mtd != 2) { lex_next(cx); accept_op(cx, op1(58)); }
@@ -13592,6 +13830,10 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
             $continue;
         }
         $if (in_struct == 1) { skip_member(cx); $continue; }
+        $if (rd(cx, C_CLBASE) != 0) {
+            diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "a class modification holds \"$mtd:\" and \"@mtd:\" members; attributes and their reload belong to the dynamic attribute stage");
+            skip_member(cx); $continue;
+        }
         diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), "in an impl block");
         lex_next(cx);
     }
@@ -13674,6 +13916,7 @@ $fn: cls_methods(ptr cx, int64 prescan_mode) -> void {
     $if (!cls_header(cx, hd)) { sync_stmt(cx); $ret; }
     $var: int64 tid <- ty_find_mod(cx, rd(hd, 0) as ptr, rd(hd, 8), rd(cx, P_MOD));
     $if (tid < 0) { skip_body(cx); $ret; }
+    $if (rd(cx, C_NCMOD) > 0) { cmod_layer(cx, tid, tid, 0 - 1, 0 - 1, prescan_mode, 1); $ret; }
     lex_next(cx);
     impl_body(cx, tid, prescan_mode, 1);
 }
