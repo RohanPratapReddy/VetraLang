@@ -3713,6 +3713,61 @@ $fn: module_open(ptr cx, ptr file, int64 len) -> int64 {
 # ============================================================================
 # compl: type syntax and declarations (attributes, references, arrays, structs, enums).
 
+# "@repr(packed)" (struct,classes-and-functions.md 2.4): alignment is capped at 1. The quiet pre-scan notes the mark and gives it to the struct
+# declared next (a byte per type); a reference to a field whose type needs a larger alignment than its struct gives is refused
+$const: int64 C_PACKPEND <- 4040;
+$const: int64 C_PACKTY <- 4048;
+# the address register of the last such field, plus one
+$const: int64 C_MISADDR <- 4056;
+$fn: repr_packed_here(ptr cx) -> bool {
+    $if (!at_attr(cx, "@repr")) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool yes <- false;
+    $if (tok_is_op(cx, op1(40))) {
+        lex_next(cx);
+        $var: int64 d <- 1;
+        $while (d > 0 && rd(cx, L_KIND) != K_EOF) {
+            $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
+            $if (tok_is_op(cx, op1(41))) { d <- d - 1; }
+            $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "packed")) { yes <- true; }
+            lex_next(cx);
+        }
+    }
+    lex_restore(cx, sv);
+    $ret yes;
+}
+$fn: type_packed(ptr cx, int64 t) -> bool { $ret rd(cx, C_PACKTY) != 0 && load_u8(rd(cx, C_PACKTY) as ptr + t) != 0; }
+$fn: type_set_packed(ptr cx, int64 t) -> void {
+    $if (rd(cx, C_PACKTY) == 0) { wr(cx, C_PACKTY, perm_alloc(cx, MAX_TYPES) as int64); }
+    store_u8(rd(cx, C_PACKTY) as ptr + t, 1);
+}
+# what a packed struct may hold: plain numbers of at most 8 bytes, truth values and characters, and arrays or structs that need no alignment.
+# Values that own storage, texts and atomics stay out: they are reached through references
+$fn: packed_field_allowed(ptr cx, int64 ft) -> bool {
+    $if (own_holds_container(cx, ft, 0)) { $ret false; }
+    $if (ft < T_USER) { $ret ty_size_of(cx, ft) <= 8; }
+    $ret ty_align_of(cx, ft) == 1;
+}
+$fn: field_alignment_note(ptr cx, int64 t, int64 ft, int64 addr) -> void {
+    $if (ty_align_of(cx, ft) > ty_align_of(cx, t)) { wr(cx, C_MISADDR, addr + 1); }
+}
+# does a struct declaration follow the attributes at the current token
+$fn: attrs_before_struct(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $while (rd(cx, L_KIND) == K_ATTR) {
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(40))) { skip_group(cx); }
+        skip_semis(cx);
+    }
+    $if (at_word(cx, "$pub") || at_word(cx, "$export")) { lex_next(cx); accept_op(cx, op1(58)); }
+    $var: bool yes <- at_word(cx, "$struct");
+    lex_restore(cx, sv);
+    $ret yes;
+}
+
 # skips attributes: @name, @name(args), @a.b(args)
 # attributes whose effect on layout or code is not implemented are refused by name: skipping them would silently build something else
 $fn: attr_check(ptr cx) -> void {
@@ -3724,6 +3779,7 @@ $fn: attr_check(ptr cx) -> void {
     }
     $if (!name_is(p, n, "@repr")) { $ret; }
     $var: int64 at <- rd(cx, L_START);
+    $if (repr_packed_here(cx) && !attrs_before_struct(cx)) { diag_emit(cx, E_UNSUPPORTED, at, "@repr(packed) stands before a struct declaration"); }
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
     lex_next(cx);
@@ -3733,8 +3789,8 @@ $fn: attr_check(ptr cx) -> void {
         $while (d > 0 && rd(cx, L_KIND) != K_EOF) {
             $if (tok_is_op(cx, op1(40))) { d <- d + 1; }
             $if (tok_is_op(cx, op1(41))) { d <- d - 1; }
-            $if (rd(cx, L_KIND) == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "packed") || name_is(tok_ptr(cx), tok_len(cx), "align"))) {
-                diag_emit(cx, E_UNSUPPORTED, at, "@repr(packed) and @repr(align(n)) (fields have their natural layout here)");
+            $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "align")) {
+                diag_emit(cx, E_UNSUPPORTED, at, "@repr(align(n)) (a struct has the alignment of its fields here)");
                 $break;
             }
             lex_next(cx);
@@ -3816,6 +3872,14 @@ $fn: peek_is_paren(ptr cx) -> bool {
     lex_save(cx, s);
     lex_next(cx);
     $var: bool r <- tok_is_op(cx, op1(40));
+    lex_restore(cx, s);
+    $ret r;
+}
+$fn: peek_is_bracket(ptr cx) -> bool {
+    $var: ptr s <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, s);
+    lex_next(cx);
+    $var: bool r <- tok_is_op(cx, op1(91));
     lex_restore(cx, s);
     $ret r;
 }
@@ -4144,6 +4208,10 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         $if (ft != T_ERR && ft != T_VOID) {
             $if (ty_need(cx, ft, at)) {
                 $var: int64 fa <- ty_align_of(cx, ft);
+                $if (type_packed(cx, t)) {
+                    $if (!packed_field_allowed(cx, ft)) { diag_emit(cx, E_UNSUPPORTED, at, "this field in a packed struct (numbers of at most 8 bytes, bool, char, and arrays or structs of alignment 1)"); }
+                    fa <- 1;
+                }
                 off <- align_up(off, fa);
                 $if (n >= 96) { diag_emit(cx, E_UNSUPPORTED, at, "more than 96 fields in one type"); }
                 $else {
@@ -4514,6 +4582,7 @@ $fn: declare_type(ptr cx, int64 kind) -> void {
     $var: int64 id <- ty_new(cx, kind, np, nl);
     wr(ty_rec(cx, id), 64, rd(cx, L_START));
     wr(ty_rec(cx, id), 72, 0);
+    $if (rd(cx, C_PACKPEND) != 0) { wr(cx, C_PACKPEND, 0); $if (kind == TK_STRUCT) { type_set_packed(cx, id); } }
     $if (skip_lifetime_group(cx)) { wr(ty_rec(cx, id), 64, rd(cx, L_START)); }
     $if (tok_is_op(cx, op1(91))) {
         # a generic template: the parameters now, the body when instantiated
@@ -6308,6 +6377,7 @@ $fn: parse_borrow(ptr cx, int64 m, int64 at) -> void {
         $var: int64 inner <- own_path_element(cx);
         # the whole variable taken as "&mut" while a reference to an element behind its fields is held
         $if (m == 1 && own_whole_root(cx) >= 0 && bor_shape(cx, own_whole_root(cx))) { diag_emit(cx, E_BORROW, at, "the variable is already borrowed"); }
+        wr(cx, C_MISADDR, 0);
         parse_unary(cx);
         $var: int64 t0 <- rd(cx, P_T);
         $if (t0 == T_ERR) { $ret; }
@@ -6320,6 +6390,7 @@ $fn: parse_borrow(ptr cx, int64 m, int64 at) -> void {
         $else $if (rd(cx, P_LKIND) == 1) { addr <- rd(cx, P_LADDR); }
         $else $if (rd(cx, P_LKIND) == 2) { addr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, 1, rd(cx, P_LADDR)); }
         $else { p_fail(cx, E_NOT_LVALUE, "cannot take the address of this value"); $ret; }
+        $if (rd(cx, C_MISADDR) == addr + 1) { p_fail(cx, E_BORROW, "MisalignedReference: no reference to a misaligned field of a packed struct; read or write it by value"); $ret; }
         $var: int64 bslot <- rd(cx, P_LOCSLOT) - 1;
         $if (bslot < 0) { bslot <- elem - 1; }
         $if (bslot >= 0 && bor_conflict(cx, bslot, m)) { diag_emit(cx, E_BORROW, at, "the variable is already borrowed"); }
@@ -6613,6 +6684,7 @@ $fn: parse_member(ptr cx) -> void {
     wr(cx, V_SRCOFF, at);
     $var: int64 a2 <- ptr_plus(cx, addr, rd(fr, 24));
     set_at_address(cx, a2, rd(fr, 16));
+    field_alignment_note(cx, t, rd(fr, 16), a2);
 }
 
 # "s["name"]" with a written name is the field s.name; a key that is only known while running names no field
@@ -6624,7 +6696,9 @@ $fn: field_by_key(ptr cx, int64 t, int64 addr, int64 at) -> void {
     field_inherited_check(cx, t, fi, at);
     $var: ptr fr <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
     wr(cx, V_SRCOFF, at);
-    set_at_address(cx, ptr_plus(cx, addr, rd(fr, 24)), rd(fr, 16));
+    $var: int64 a2 <- ptr_plus(cx, addr, rd(fr, 24));
+    set_at_address(cx, a2, rd(fr, 16));
+    field_alignment_note(cx, t, rd(fr, 16), a2);
 }
 # "s.$keys" and "s.$dtypes": the field names, or the names of their types, as an array of texts in the declared order
 $fn: struct_words(ptr cx, int64 t, bool types, int64 at) -> void {
@@ -7850,6 +7924,10 @@ $fn: smod_apply(ptr cx, int64 t, ptr fields, ptr o) -> void {
     $while (i < n) {
         $var: int64 ft <- rd(fields, i * 48 + 16);
         $var: int64 fa <- ty_align_of(cx, ft);
+        $if (type_packed(cx, t)) {
+            $if (!packed_field_allowed(cx, ft)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "this field in a packed struct (numbers of at most 8 bytes, bool, char, and arrays or structs of alignment 1)"); }
+            fa <- 1;
+        }
         off <- align_up(off, fa);
         wr(fields, i * 48 + 24, off);
         off <- off + ty_size_of(cx, ft);
@@ -8476,6 +8554,12 @@ $fn: parse_primary(ptr cx) -> void {
     }
     $if (k == K_DOLLAR && (name_is(tok_ptr(cx), tok_len(cx), "$sizeof") || name_is(tok_ptr(cx), tok_len(cx), "$alignof"))) {
         parse_size_query(cx, name_is(tok_ptr(cx), tok_len(cx), "$alignof"), at);
+        $ret;
+    }
+    # "size_of[T]()" and "align_of[T]()", the spellings of the layout section
+    $if (k == K_IDENT && (name_is(tok_ptr(cx), tok_len(cx), "size_of") || name_is(tok_ptr(cx), tok_len(cx), "align_of")) && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && peek_is_bracket(cx)) {
+        parse_size_query(cx, name_is(tok_ptr(cx), tok_len(cx), "align_of"), at);
+        $if (rd(cx, P_T) != T_ERR && (!expect_op(cx, op1(40), "(") || !expect_op(cx, op1(41), ")"))) { p_err(cx); }
         $ret;
     }
     $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "offset_of") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && peek_is_paren(cx)) {
@@ -13366,10 +13450,12 @@ $fn: parse_top_var(ptr cx) -> void {
 $fn: prescan_types(ptr cx) -> void {
     wr(cx, C_QUIET, 1);
     wr(cx, P_IMPL, 0 - 1);
+    wr(cx, C_PACKPEND, 0);
     lex_init(cx); lex_next(cx);
     $var: int64 depth <- 0;
     $loop {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        $if (depth == 0 && repr_packed_here(cx) && attrs_before_struct(cx)) { wr(cx, C_PACKPEND, 1); }
         $if (depth == 0 && at_word(cx, "$privilege")) {
             lex_next(cx); accept_op(cx, op1(58));
             $if (rd(cx, L_KIND) == K_IDENT) {
@@ -13639,6 +13725,7 @@ $fn: top_type_decl(ptr cx) -> void {
     $if (rd(rec, 96) == 1) {
         # a generic template: its body is read when it is instantiated
         $var: int64 gat <- rd(cx, L_START);
+        $if (type_packed(cx, tid)) { diag_emit(cx, E_UNSUPPORTED, gat, "@repr(packed) on a generic struct"); }
         $var: bool sized <- false;
         lex_next(cx);
         $loop {

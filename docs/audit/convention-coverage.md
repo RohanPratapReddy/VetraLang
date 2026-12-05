@@ -22,7 +22,7 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 | 2.1 building a struct | partly | accepted but for array fields written `T[n] x` and `str{n} x`; resource form refused by name |
 | 2.2 modifying a struct (`@struct`, `.add`, `.chg`, `.rm`, `$vars`, `$overload`) | accepted | for a non generic struct of the same file, below its declaration; with namespace (2.2 f) not accepted |
 | 2.3 instances | partly | positional, named, default, literal and versioned (`"P.v"`) forms accepted; `.add/.rm/.chg` on instances, `p["x"]`, `$keys`, `$dtypes`, unpacking not accepted |
-| 2.4 layout and ABI | not probed | `@repr(packed)` refused by name |
+| 2.4 layout and ABI | partly | `@repr(packed)` (numbers, `bool`, `char` and align 1 members; reference to a misaligned field refused; `@struct` modifications keep it) and `size_of[T]()`/`align_of[T]()` written, compiled only (Section 4); `@align(N)`, `@repr(align(n))`, field reordering, niche rules not built or not probed |
 | 2.5 derives and methods | partly | `Clone`, `PartialEq`, `Debug`, `Default` and the receiver rule accepted; `Ord`, `Hash`, `Copy` rules not probed |
 | 3.1 building a function | partly | quoted and `$name <-` names accepted; micro and nano routine spellings, `ack` not probed |
 | 3.2 modifying a function (`@fn`, `$fslf`, `$overload`) | accepted | for a plain function of the same file, below its declaration; with namespace (3.2 c) not accepted |
