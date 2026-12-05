@@ -1,0 +1,254 @@
+$lang: 6;
+# Finite filters of docs/std/math/std-signals-library.md beyond the symmetric windowed ones: the antisymmetric
+# quarter turn and differentiating filters, the design from a sampled response curve, the minimum phase filter of a
+# given magnitude response and the cascaded integrator filters of whole number rate changes.
+$import: ../kernel/real;
+$import: ./finite;
+$import: ./spectrum;
+
+$const: float64 _SH_PI <- 3.141592653589793;
+$const: uint64 _SH_LONGEST <- 65536;
+
+# the filter that turns every frequency by a quarter circle: an odd number of taps, one window value per tap
+$fn: quadrature_taps(window: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $var: uint64 count <- window.len();
+    $if (count < 3 || count % 2 == 0 || count > _SH_LONGEST) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: uint64 middle <- count // 2;
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 n <- 0;
+    $while (n < count) {
+        $var: float64 m <- (n as float64) - (middle as float64);
+        $var: uint64 away <- 0;
+        $if (n < middle) { away <- middle - n; } $else { away <- n - middle; }
+        $var: float64 v <- 0.0;
+        $if (away % 2 == 1) { v <- 2.0 / (_SH_PI * m) * window[n]; }
+        out.push(v);
+        n <- n + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# the derivative per sample up to the limit, a fraction of half the rate above zero and at most one. The full band
+# needs an even number of taps, because an odd antisymmetric filter vanishes at half the rate
+$fn: differentiator_taps(limit: float64, window: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $var: uint64 count <- window.len();
+    $if (!(limit > 0.0 && limit <= 1.0) || count < 2 || count > _SH_LONGEST || (limit == 1.0 && count % 2 == 1)) {
+        $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible);
+    }
+    $var: float64 edge <- limit * _SH_PI;
+    $var: float64 centre <- ((count - 1) as float64) / 2.0;
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 n <- 0;
+    $while (n < count) {
+        $var: float64 m <- (n as float64) - centre;
+        $var: float64 v <- 0.0;
+        $if (m != 0.0) { v <- (edge * r_cos(edge * m) / (_SH_PI * m) - r_sin(edge * m) / (_SH_PI * m * m)) * window[n]; }
+        out.push(v);
+        n <- n + 1;
+    }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# a linear phase filter whose magnitude follows straight lines between the points. Frequencies are fractions of half
+# the rate, start at zero, end at one and never fall; two equal ones make a step. An even number of taps has a zero at
+# half the rate and refuses any other gain there
+$fn: sampled_response_taps(frequencies: &$list[float64], gains: &$list[float64], window: &$list[float64]) -> Result[$list[float64], ShapeFault] {
+    $var: uint64 count <- window.len();
+    $var: uint64 points <- frequencies.len();
+    $if (points < 2 || gains.len() != points || count < 1 || count > _SH_LONGEST // 4) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $if (frequencies[0] != 0.0 || frequencies[points - 1] != 1.0) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 i <- 0;
+    $while (i < points) {
+        $if (!r_is_finite(gains[i]) || (i > 0 && !(frequencies[i] >= frequencies[i - 1]))) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+        i <- i + 1;
+    }
+    $if (count % 2 == 0 && gains[points - 1] != 0.0) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::SpecInfeasible); }
+    $var: uint64 half <- 1;
+    $while (half < count) { half <- half * 2; }
+    $if (half < 512) { half <- 512; }
+    $var: uint64 size <- 2 * half;
+    $var: $list[float64] re <- $list[float64]::new();
+    $var: $list[float64] im <- $list[float64]::new();
+    i <- 0;
+    $while (i < size) { re.push(0.0); im.push(0.0); i <- i + 1; }
+    $var: uint64 segment <- 0;
+    $var: float64 delay <- ((count - 1) as float64) / 2.0;
+    i <- 0;
+    $while (i <= half) {
+        $var: float64 f <- (i as float64) / (half as float64);
+        $while (segment + 2 < points && f > frequencies[segment + 1]) { segment <- segment + 1; }
+        $var: float64 wide <- frequencies[segment + 1] - frequencies[segment];
+        $var: float64 g <- gains[segment + 1];
+        $if (wide > 0.0) { g <- gains[segment] + (gains[segment + 1] - gains[segment]) * (f - frequencies[segment]) / wide; }
+        $var: float64 angle <- -delay * _SH_PI * f;
+        re[i] <- g * r_cos(angle);
+        im[i] <- g * r_sin(angle);
+        $if (i > 0 && i < half) { re[size - i] <- re[i]; im[size - i] <- -im[i]; }
+        i <- i + 1;
+    }
+    im[0] <- 0.0;
+    im[half] <- 0.0;
+    $var: Result[ComplexSeries, ShapeFault] got <- series_transform(&re, &im, true);
+    $if (got.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(got.unwrap_err()); }
+    $var: ComplexSeries s <- got.unwrap();
+    $var: $list[float64] out <- $list[float64]::new();
+    i <- 0;
+    $while (i < count) { out.push(s.re[i] * window[i]); i <- i + 1; }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# the filter of the same length whose zeros lie on or inside the unit circle and whose magnitude response is that of
+# the input, through the real cepstrum on a grid of at least size points (rounded up to a power of two, at least
+# eight times the length). Zeros on the circle are floored at a ten millionth of the largest magnitude, which limits
+# the accuracy near them
+$fn: minimum_phase_taps(taps: &$list[float64], size: uint64) -> Result[$list[float64], ShapeFault] {
+    $var: uint64 count <- taps.len();
+    $if (count == 0 || count > _SH_LONGEST // 8 || size > _SH_LONGEST) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: uint64 n <- 64;
+    $while (n < size || n < 8 * count) { n <- n * 2; }
+    $var: $list[float64] re <- $list[float64]::new();
+    $var: $list[float64] im <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 v <- 0.0;
+        $if (i < count) { v <- taps[i]; }
+        re.push(v);
+        im.push(0.0);
+        i <- i + 1;
+    }
+    $var: Result[ComplexSeries, ShapeFault] forward <- series_transform(&re, &im, false);
+    $if (forward.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(forward.unwrap_err()); }
+    $var: ComplexSeries h <- forward.unwrap();
+    $var: $list[float64] logs <- $list[float64]::new();
+    $var: float64 largest <- 0.0;
+    i <- 0;
+    $while (i < n) {
+        $var: float64 size_here <- r_hypot(h.re[i], h.im[i]);
+        $if (size_here > largest) { largest <- size_here; }
+        logs.push(size_here);
+        i <- i + 1;
+    }
+    $if (!(largest > 0.0)) { $ret Result[$list[float64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: float64 floor <- 0.0000001 * largest;
+    $var: $list[float64] zero <- $list[float64]::new();
+    i <- 0;
+    $while (i < n) {
+        $var: float64 v <- logs[i];
+        $if (v < floor) { v <- floor; }
+        logs[i] <- r_ln(v);
+        zero.push(0.0);
+        i <- i + 1;
+    }
+    $var: Result[ComplexSeries, ShapeFault] back <- series_transform(&logs, &zero, true);
+    $if (back.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(back.unwrap_err()); }
+    $var: ComplexSeries c <- back.unwrap();
+    # folding the cepstrum onto positive times gives the one of the minimum phase filter
+    $var: $list[float64] folded <- $list[float64]::new();
+    i <- 0;
+    $while (i < n) {
+        $var: float64 v <- 0.0;
+        $if (i == 0 || i == n // 2) { v <- c.re[i]; }
+        $elif (i < n // 2) { v <- 2.0 * c.re[i]; }
+        folded.push(v);
+        i <- i + 1;
+    }
+    $var: Result[ComplexSeries, ShapeFault] again <- series_transform(&folded, &zero, false);
+    $if (again.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(again.unwrap_err()); }
+    $var: ComplexSeries l <- again.unwrap();
+    $var: $list[float64] or <- $list[float64]::new();
+    $var: $list[float64] oi <- $list[float64]::new();
+    i <- 0;
+    $while (i < n) {
+        $var: float64 grow <- r_exp(l.re[i]);
+        or.push(grow * r_cos(l.im[i]));
+        oi.push(grow * r_sin(l.im[i]));
+        i <- i + 1;
+    }
+    $var: Result[ComplexSeries, ShapeFault] last <- series_transform(&or, &oi, true);
+    $if (last.is_err()) { $ret Result[$list[float64], ShapeFault]::Err(last.unwrap_err()); }
+    $var: ComplexSeries m <- last.unwrap();
+    $var: $list[float64] out <- $list[float64]::new();
+    i <- 0;
+    $while (i < count) { out.push(m.re[i]); i <- i + 1; }
+    $ret Result[$list[float64], ShapeFault]::Ok(out);
+}
+
+# ---------------------------------------------------------------- cascaded integrators and combs
+
+# The integrators wrap on purpose; the result is exact because the final value fits. A request whose gain times the
+# largest input magnitude does not fit sixty four signed bits is refused
+$fn: _sh_fits(x: &$list[int64], gain_base: uint64, stages: uint64) -> bool {
+    $var: uint64 largest <- 1;
+    $var: uint64 i <- 0;
+    $while (i < x.len()) {
+        $if (x[i] <= -4611686018427387904 || x[i] >= 4611686018427387904) { $ret false; }
+        $var: uint64 size <- 0;
+        $if (x[i] < 0) { size <- (0 - x[i]) as uint64; } $else { size <- x[i] as uint64; }
+        $if (size > largest) { largest <- size; }
+        i <- i + 1;
+    }
+    $var: uint64 bound <- largest;
+    i <- 0;
+    $while (i < stages) {
+        $if (bound > 4611686018427387904 // gain_base) { $ret false; }
+        bound <- bound * gain_base;
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: _sh_request(rate: uint64, delay: uint64, stages: uint64) -> bool {
+    $ret rate >= 1 && rate <= _SH_LONGEST && delay >= 1 && delay <= 16 && stages >= 1 && stages <= 16;
+}
+
+$fn: _sh_integrate(x: &mut $list[int64], stages: uint64) -> void {
+    $var: uint64 s <- 0;
+    $while (s < stages) {
+        $var: int64 sum <- 0;
+        $var: uint64 i <- 0;
+        $while (i < x.len()) { sum <- sum +% x[i]; x[i] <- sum; i <- i + 1; }
+        s <- s + 1;
+    }
+}
+
+$fn: _sh_comb(x: &mut $list[int64], delay: uint64, stages: uint64) -> void {
+    $var: uint64 s <- 0;
+    $while (s < stages) {
+        # from the end, so that each difference still sees the unchanged earlier value
+        $var: uint64 i <- x.len();
+        $while (i > delay) { i <- i - 1; x[i] <- x[i] -% x[i - delay]; }
+        s <- s + 1;
+    }
+}
+
+# integrators at the input rate, one sample of every rate kept (the last of each group), combs at the output rate.
+# The gain is the product of rate and delay to the power of the stages and is not removed
+$fn: integrator_comb_decimate(x: &$list[int64], rate: uint64, delay: uint64, stages: uint64) -> Result[$list[int64], ShapeFault] {
+    $if (!_sh_request(rate, delay, stages) || !_sh_fits(x, rate * delay, stages)) { $ret Result[$list[int64], ShapeFault]::Err(ShapeFault::InvalidArgument); }
+    $var: $list[int64] fast <- x.clone();
+    _sh_integrate(&mut fast, stages);
+    $var: $list[int64] slow <- $list[int64]::new();
+    $var: uint64 i <- rate - 1;
+    $while (i < fast.len()) { slow.push(fast[i]); i <- i + rate; }
+    _sh_comb(&mut slow, delay, stages);
+    $ret Result[$list[int64], ShapeFault]::Ok(slow);
+}
+
+# combs at the input rate, zeros inserted, integrators at the output rate
+$fn: integrator_comb_interpolate(x: &$list[int64], rate: uint64, delay: uint64, stages: uint64) -> Result[$list[int64], ShapeFault] {
+    $if (!_sh_request(rate, delay, stages) || !_sh_fits(x, 2 * rate * delay, stages) || x.len() > 16777216 // rate) {
+        $ret Result[$list[int64], ShapeFault]::Err(ShapeFault::InvalidArgument);
+    }
+    $var: $list[int64] slow <- x.clone();
+    _sh_comb(&mut slow, delay, stages);
+    $var: $list[int64] fast <- $list[int64]::new();
+    $var: uint64 i <- 0;
+    $while (i < slow.len()) {
+        fast.push(slow[i]);
+        $var: uint64 k <- 1;
+        $while (k < rate) { fast.push(0); k <- k + 1; }
+        i <- i + 1;
+    }
+    _sh_integrate(&mut fast, stages);
+    $ret Result[$list[int64], ShapeFault]::Ok(fast);
+}
