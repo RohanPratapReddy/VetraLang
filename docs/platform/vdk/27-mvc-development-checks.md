@@ -113,6 +113,10 @@ applied at compile time before types are laid out.
 
 ## State
 
+Targets other than x86-64: [28-mvc-target-matrix.md](28-mvc-target-matrix.md).
+Verified 2026-12-05 at `b0ef42e7f` on x86-64: the test step of `testing.yml` restricted to the `mvc` and boot tests, 461 passed, 0 failed, 27 helper
+files, 10 not run; the bootstrap from the assembly seed and from the published `compl` reaches the same bytes.
+
 | Item | State |
 | :--- | :--- |
 | development and production builds, refusal of disabling switches | built (`mvc/refuse/cases.txt`) |
