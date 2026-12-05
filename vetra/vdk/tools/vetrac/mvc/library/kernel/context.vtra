@@ -1,6 +1,7 @@
 $lang: 6;
-# mvc kernel library: switching between stacks of x86_64. A context is the stack pointer of a stopped task; the preserved registers lie on
-# its stack. Vector and floating registers are not saved.
+# mvc kernel library: switching between stacks, for x86_64, RV32 and Cortex-M (the last two only assembled, never run). A context is the
+# stack pointer of a stopped task; the preserved registers lie on its stack. Vector and floating registers are not saved, and on Cortex-M
+# the switch is for code of one stack pointer, outside exception handlers.
 $struct: Context { uint64 stack; }
 @naked
 $fn: context_switch(*Context save, *Context load) -> void {
@@ -21,6 +22,59 @@ $fn: context_switch(*Context save, *Context load) -> void {
         pop rbp
         ret
     }
+    # RV32: ra and s0 to s11 on the stack, 64 bytes so that it stays aligned to 16
+    $asm: ($target <- "riscv32") {
+        addi sp, sp, -64
+        sw ra, 0(sp)
+        sw s0, 4(sp)
+        sw s1, 8(sp)
+        sw s2, 12(sp)
+        sw s3, 16(sp)
+        sw s4, 20(sp)
+        sw s5, 24(sp)
+        sw s6, 28(sp)
+        sw s7, 32(sp)
+        sw s8, 36(sp)
+        sw s9, 40(sp)
+        sw s10, 44(sp)
+        sw s11, 48(sp)
+        sw sp, 0(a0)
+        lw sp, 0(a1)
+        lw ra, 0(sp)
+        lw s0, 4(sp)
+        lw s1, 8(sp)
+        lw s2, 12(sp)
+        lw s3, 16(sp)
+        lw s4, 20(sp)
+        lw s5, 24(sp)
+        lw s6, 28(sp)
+        lw s7, 32(sp)
+        lw s8, 36(sp)
+        lw s9, 40(sp)
+        lw s10, 44(sp)
+        lw s11, 48(sp)
+        addi sp, sp, 64
+        ret
+    }
+    # Cortex-M, instructions of ARMv6-M: r4 to r7 and lr, then r8 to r11 carried through the low registers
+    $asm: ($target <- "arm") {
+        push {r4, r5, r6, r7, lr}
+        mov r4, r8
+        mov r5, r9
+        mov r6, r10
+        mov r7, r11
+        push {r4, r5, r6, r7}
+        mov r4, sp
+        str r4, [r0]
+        ldr r4, [r1]
+        mov sp, r4
+        pop {r4, r5, r6, r7}
+        mov r8, r4
+        mov r9, r5
+        mov r10, r6
+        mov r11, r7
+        pop {r4, r5, r6, r7, pc}
+    }
 }
 # the first switch to a new context lands here with the entry in r12 and its argument in r13; an entry must not return
 @naked
@@ -30,8 +84,19 @@ $fn: context_begin() -> void {
         call r12
         ud2
     }
+    $asm: ($target <- "riscv32") {
+        mv a0, s1
+        jalr s0
+        unimp
+    }
+    $asm: ($target <- "arm") {
+        mov r0, r5
+        blx r4
+        udf #0
+    }
 }
 # prepares a context that runs entry(argument) on the stack of bytes length at base
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm")))
 $fn: context_make(*Context c, ptr base, int64 bytes, $fn(ptr) entry, ptr argument) -> bool {
     $if (bytes < 256) { $ret false; }
     $var: int64 top <- ((base as int64) + bytes) & -16;
@@ -45,5 +110,33 @@ $fn: context_make(*Context c, ptr base, int64 bytes, $fn(ptr) entry, ptr argumen
     s[6] <- context_begin as uint64;
     s[7] <- 0;
     c.stack <- s as uint64;
+    $ret true;
+}
+# the words context_switch takes off the new stack: ra, then entry in s0 and argument in s1
+@cfg(target_arch = "riscv32")
+$fn: context_make(*Context c, ptr base, int64 bytes, $fn(ptr) entry, ptr argument) -> bool {
+    $if (bytes < 256) { $ret false; }
+    $var: int64 top <- ((base as int64) + bytes) & -16;
+    $var: *uint32 s <- (top - 64) as *uint32;
+    $var: usize k <- 0;
+    $while (k < 16) { s[k as int64] <- 0; k += 1; }
+    s[0] <- (context_begin as uint64) as uint32;
+    s[1] <- (entry as uint64) as uint32;
+    s[2] <- (argument as uint64) as uint32;
+    c.stack <- (s as uint64);
+    $ret true;
+}
+# the words context_switch takes off the new stack: r8 to r11, then entry in r4, argument in r5, r6, r7 and the program counter
+@cfg(target_arch = "arm")
+$fn: context_make(*Context c, ptr base, int64 bytes, $fn(ptr) entry, ptr argument) -> bool {
+    $if (bytes < 256) { $ret false; }
+    $var: int64 top <- ((base as int64) + bytes) & -16;
+    $var: *uint32 s <- (top - 36) as *uint32;
+    $var: usize k <- 0;
+    $while (k < 9) { s[k as int64] <- 0; k += 1; }
+    s[4] <- (entry as uint64) as uint32;
+    s[5] <- (argument as uint64) as uint32;
+    s[8] <- (context_begin as uint64) as uint32;
+    c.stack <- (s as uint64);
     $ret true;
 }

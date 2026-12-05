@@ -2,16 +2,26 @@ $lang: 6;
 # mvc toolkit, kernel: work an interrupt handler leaves for later: a queue over storage of the caller of functions with one argument, run
 # outside the handlers in the order they were left. Work that does not fit is refused and counted, never overwritten. One processor per queue:
 # work is added with interrupts off (a handler has them off), and run from one place. A run does not enter itself again. For the kernel
-# profile.
+# profile. The two places in the queue are 32 bit words, so that processors with 32 bit registers read and write each in one access; each
+# counts up to twice the capacity and starts again, which tells a full queue from an empty one.
 
 $struct: DeferredWork { $fn(ptr) run; ptr argument; }
 $struct: DeferredQueue {
     *DeferredWork slots;
     uint64 capacity;
-    uint64 added;
-    uint64 taken;
+    uint32 added;
+    uint32 taken;
     uint64 lost;
     bool running;
+}
+$fn: deferred_after(&mut DeferredQueue q, uint32 place) -> uint32 {
+    $if (place as uint64 + 1 >= 2 * q.capacity) { $ret 0; }
+    $ret place + 1;
+}
+# the pieces between the two places
+$fn: deferred_between(&mut DeferredQueue q, uint32 added, uint32 taken) -> uint64 {
+    $if (added >= taken) { $ret (added - taken) as uint64; }
+    $ret 2 * q.capacity - (taken - added) as uint64;
 }
 
 # false, with a queue that takes nothing, for storage that is not there
@@ -26,14 +36,19 @@ $fn: deferred_start(&mut DeferredQueue q, *DeferredWork slots, uint64 capacity) 
     q.capacity <- capacity;
     $ret true;
 }
-$fn: deferred_waiting(&mut DeferredQueue q) -> uint64 { $ret read_volatile(&q.added) -% read_volatile(&q.taken); }
+$fn: deferred_waiting(&mut DeferredQueue q) -> uint64 {
+    $var: uint32 added <- read_volatile(&q.added);
+    $var: uint32 taken <- read_volatile(&q.taken);
+    $ret deferred_between(&mut *q, added, taken);
+}
 $fn: deferred_add(&mut DeferredQueue q, $fn(ptr) run, ptr argument) -> bool {
-    $var: uint64 added <- read_volatile(&q.added);
-    $if (added -% read_volatile(&q.taken) >= q.capacity) { q.lost <- q.lost +% 1; $ret false; }
-    $var: *DeferredWork slot <- &q.slots[(added % q.capacity) as int64];
+    $var: uint32 added <- read_volatile(&q.added);
+    $var: uint32 taken <- read_volatile(&q.taken);
+    $if (deferred_between(&mut *q, added, taken) >= q.capacity) { q.lost <- q.lost +% 1; $ret false; }
+    $var: *DeferredWork slot <- &q.slots[(added as uint64 % q.capacity) as int64];
     slot.run <- run;
     slot.argument <- argument;
-    write_volatile(&q.added, added +% 1);
+    write_volatile(&q.added, deferred_after(&mut *q, added));
     $ret true;
 }
 # runs at most most pieces and answers how many ran; none when called from inside a run
@@ -42,13 +57,13 @@ $fn: deferred_run(&mut DeferredQueue q, uint64 most) -> uint64 {
     q.running <- true;
     $var: uint64 ran <- 0;
     $while (ran < most) {
-        $var: uint64 taken <- read_volatile(&q.taken);
+        $var: uint32 taken <- read_volatile(&q.taken);
         $if (taken == read_volatile(&q.added)) { $break; }
-        $var: *DeferredWork slot <- &q.slots[(taken % q.capacity) as int64];
+        $var: *DeferredWork slot <- &q.slots[(taken as uint64 % q.capacity) as int64];
         $var: $fn(ptr) run <- slot.run;
         $var: ptr argument <- slot.argument;
         # the slot is free before the work runs, so that work may leave more work
-        write_volatile(&q.taken, taken +% 1);
+        write_volatile(&q.taken, deferred_after(&mut *q, taken));
         run(argument);
         ran += 1;
     }

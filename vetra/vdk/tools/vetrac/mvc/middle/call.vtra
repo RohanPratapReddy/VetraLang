@@ -319,7 +319,9 @@ $fn: store_word(ptr cx, ptr n, ptr t) -> ptr {
     $ret value(cx, V_NONE, t_void(cx), 0);
 }
 # the first argument: a typed pointer to a scalar; its value goes to out, its element type is returned
-$fn: scalar_pointer(ptr cx, ptr n, ptr out) -> ptr {
+$fn: scalar_pointer(ptr cx, ptr n, ptr out) -> ptr { $ret access_pointer(cx, n, out, word_bytes(cx)); }
+# widest: the bytes of the largest value the access takes
+$fn: access_pointer(ptr cx, ptr n, ptr out, int64 widest) -> ptr {
     $var: ptr a <- argument(n, 0);
     $var: ptr at <- rdp(a, N_TOK);
     $var: ptr v <- lower(cx, a, 0 as ptr);
@@ -327,8 +329,8 @@ $fn: scalar_pointer(ptr cx, ptr n, ptr out) -> ptr {
     $if (ty_kind(t) != K_PTR || rd(t, TY_ELEM) == 0 || !ty_is_scalar(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "a typed pointer to an integer, pointer, bool or enum is needed", t, 0 as ptr); }
     wr(out, 0, load_value(cx, at, v));
     $if (ty_is_wide(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "float80 has no single volatile or atomic access", t, 0 as ptr); }
-    $if (ty_size(ty_elem(t)) > word_bytes(cx) && word_bytes(cx) == 2) { fail_types(cx, at, "access_too_wide", "AVR has no single volatile or atomic access wider than a pointer: use accesses of 8 bits in the order the device asks for", t, 0 as ptr); }
-    $if (ty_size(ty_elem(t)) > word_bytes(cx)) { fail_types(cx, at, "access_too_wide", "this target has no single volatile or atomic access of this width: use two accesses of 32 bits and say what keeps them together", t, 0 as ptr); }
+    $if (ty_size(ty_elem(t)) > widest && word_bytes(cx) == 2) { fail_types(cx, at, "access_too_wide", "AVR has no single volatile or atomic access wider than a pointer: use accesses of 8 bits in the order the device asks for", t, 0 as ptr); }
+    $if (ty_size(ty_elem(t)) > widest) { fail_types(cx, at, "access_too_wide", "this target has no single volatile or atomic access of this width: use two accesses of 32 bits and say what keeps them together", t, 0 as ptr); }
     $ret ty_elem(t);
 }
 $fn: memory_order(ptr cx, ptr a) -> int64 {
@@ -364,7 +366,10 @@ $fn: atomic_word(ptr cx, ptr n, ptr name) -> ptr {
     $if (str_eq(name, "atomic_compare_exchange")) { count <- 4; op <- IR_ATOMIC_EXCHANGE_IF; }
     need_arguments(cx, n, count);
     $var: ptr out <- alloc(cx, 8);
-    $var: ptr t <- scalar_pointer(cx, n, out);
+    # WebAssembly has atomic instructions of 64 bits although its pointers are 32 bits wide
+    $var: int64 widest <- word_bytes(cx);
+    $if (wasm_objects(cx)) { widest <- 8; }
+    $var: ptr t <- access_pointer(cx, n, out, widest);
     $var: int64 a <- rd(out, 0);
     $if (ty_is_float(t)) { fail_types(cx, at, "type_mismatch", "atomics work on integers, pointers, bools and enums", t, 0 as ptr); }
     $var: int64 order <- memory_order(cx, argument(n, count - 1));

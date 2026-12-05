@@ -1,0 +1,9 @@
+$lang: 6;
+# built by run/wasm_target: atomics of 64 bits, which WebAssembly has although its pointers are 32 bits wide. Only assembled.
+$var: uint64 shared;
+$fn: use(uint64 v) -> uint64 {
+    atomic_store(&shared, v, MemoryOrder::SeqCst);
+    atomic_fetch_add(&shared, v, MemoryOrder::SeqCst);
+    atomic_compare_exchange(&shared, v, 1, MemoryOrder::SeqCst);
+    $ret atomic_load(&shared, MemoryOrder::SeqCst);
+}

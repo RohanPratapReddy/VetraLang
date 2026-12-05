@@ -11,6 +11,8 @@ $struct: RegisterBus {
     ptr context;
     uint64 length;
     bool bad;
+    # the widest access the registers behind the bus take: 8, or less where the processor has no single access of that width
+    uint8 widest;
 }
 
 $fn: bus_start(&mut RegisterBus b, $fn(ptr, uint64, int64) -> uint64 read, $fn(ptr, uint64, int64, uint64) -> void write, ptr context, uint64 length) -> void {
@@ -19,6 +21,7 @@ $fn: bus_start(&mut RegisterBus b, $fn(ptr, uint64, int64) -> uint64 read, $fn(p
     b.context <- context;
     b.length <- length;
     b.bad <- false;
+    b.widest <- 8;
 }
 $fn: bus_copy(&mut RegisterBus to, &RegisterBus from) -> void {
     to.read <- from.read;
@@ -26,6 +29,7 @@ $fn: bus_copy(&mut RegisterBus to, &RegisterBus from) -> void {
     to.context <- from.context;
     to.length <- from.length;
     to.bad <- from.bad;
+    to.widest <- from.widest;
 }
 $fn: bus_good(&RegisterBus b) -> bool { $ret !b.bad; }
 # the largest value of a register of width bytes
@@ -35,6 +39,7 @@ $fn: bus_ones(int64 width) -> uint64 {
 }
 $fn: bus_admits(&RegisterBus b, uint64 offset, int64 width) -> bool {
     $if (width != 1 && width != 2 && width != 4 && width != 8) { $ret false; }
+    $if (width > b.widest as int64) { $ret false; }
     $ret offset % (width as uint64) == 0 && width as uint64 <= b.length && offset <= b.length - width as uint64;
 }
 $fn: bus_read(&mut RegisterBus b, uint64 offset, int64 width) -> uint64 {

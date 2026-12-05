@@ -29,7 +29,9 @@ $fn: foreign_file(ptr cx, ptr at) -> bool {
     $var: ptr root <- join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/");
     $var: ptr rest <- rdp(rdp(at, TK_FILE), F_PATH) + str_len(root);
     $if (starts_with(rest, "user/")) { $ret true; }
-    $ret str_eq(rest, "core/interrupts.vtra") || str_eq(rest, "core/ports.vtra") || str_eq(rest, "kernel/context.vtra") || str_eq(rest, "kernel/faults.vtra") || str_eq(rest, "kernel/paging.vtra") || str_eq(rest, "kernel/privilege.vtra");
+    # switching between stacks is written for RV32 and Cortex-M too
+    $if (str_eq(rest, "kernel/context.vtra")) { $ret rd(cx, X_TARGET) != TARGET_RISCV32 && rd(cx, X_TARGET) != TARGET_THUMB; }
+    $ret str_eq(rest, "core/interrupts.vtra") || str_eq(rest, "core/ports.vtra") ||str_eq(rest, "kernel/faults.vtra") || str_eq(rest, "kernel/paging.vtra") || str_eq(rest, "kernel/privilege.vtra");
 }
 $fn: foreign_add(ptr cx, ptr name) -> void { list_push(cx, rdp(cx, X_FOREIGN), name as int64); }
 $fn: foreign_name(ptr cx, ptr name) -> bool {

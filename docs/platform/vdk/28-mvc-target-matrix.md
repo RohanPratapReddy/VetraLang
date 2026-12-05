@@ -11,12 +11,15 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | Target | Code generation | Evidence | User library |
 | :--- | :--- | :--- | :--- |
 | x86-64 | built | **run** on this host | yes |
-| AArch64 | built (`back/arm64/`) | **bytes**: assembles with `clang`; the job `cross` of `testing.yml` would run 15 programs and 3 comparisons under a user mode emulator, and has never run | none |
-| RISC-V RV64IMAC, RV64GC | built (`back/riscv64/`) | **bytes**, the same job, never run | none |
+| AArch64 | built (`back/arm64/`) | **bytes** on this host: assembles with `clang`; the job `cross` of `testing.yml` runs programs and comparisons under a user mode emulator on a runner (reported passing in run 47493280338) | none |
+| RISC-V RV64IMAC, RV64GC | built (`back/riscv64/`) | **bytes** on this host, the same job and run | none |
 | ARM Cortex-M: ARMv6-M, ARMv7-M, ARMv7E-M, ARMv8-M Baseline and Mainline (`--target=armv6m`, `armv7m`, `armv7em`, `armv8m-base`, `armv8m-main`; `back/thumb/`) | built, firmware and kernel profiles; integer code, no FPU, DSP or TrustZone instructions | **bytes**: assembles with `clang` (`run/narrow_targets`); never linked or executed | none |
 | RISC-V RV32IMAC, `ilp32` (`--target=riscv32`; `back/riscv32/`) | built, firmware and kernel profiles | **bytes**, the same test | none |
 | RV32 without M or A, RV32E, RV32 with floating registers | none | | none |
-| AVR, Xtensa, every other processor | none; `--target` refuses the name (`unsupported_target`) | **run** (the refusal) | none |
+| WebAssembly `wasm32` with bulk memory and atomics (`--target=wasm32`; `back/wasm/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/wasm_target`); never linked (no WebAssembly linker here) or executed | none |
+| Xtensa, Core Architecture with the Windowed Register Option, little-endian (`--target=xtensa`; `back/xtensa/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/xtensa_target`); never linked or executed | none |
+| AVR: AVRe, AVRe+, AVRxm, AVRxt with a 16 bit program counter and `CALL`, `JMP` (`--target=avr`, assembled as `avr5`; `back/avr/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/avr_target`); never linked or executed | none |
+| the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); AVR with more than 128 KB of program memory; Xtensa with the CALL0 convention or big-endian; every other processor (PIC, 8051, MSP430, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals) | none |
 
 ## 2. Checks per target, today
 
@@ -44,22 +47,23 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | stack | where the core has a stack limit register or memory protection, that; otherwise a check at function entry against a limit the build is given | the hook | an entry check misses assembly and interrupt frames unless they are counted into the limit |
 | time | a hardware timer or watchdog the program owns | the hook | `mvc` cannot take a timer by itself |
 | memory | no heap is assumed; budgets apply only to an allocator that reports to the runtime | the hook | static and stack use are known at build time only in part (recursion, indirect calls) |
-| AVR, Xtensa | AVR has no fault exceptions: guards and entry checks only. Xtensa: its exception causes | the hook | to be settled from the manuals when built |
+| AVR, Xtensa | guards and entry checks; no fault report is built for either | the hook | Xtensa exceptions depend on options a processor is configured with; AVR has no fault exception in the instruction set manual |
 
 Development stays the default and these checks stay mandatory there; only `--build=production` removes them. What a small target cannot hold must be
-named by the build, never silently dropped. What is implemented of this section is in Section 6; the rest is design. No statement here or there about
-processor behaviour has been checked against an architecture manual on this host (none is on it) or on a processor.
+named by the build, never silently dropped. What is implemented of this section is in Section 6; the rest is design. For AVR and Xtensa the encodings
+and conventions follow the documents named in Section 8; nothing here or there has been confirmed on a processor.
 
-## 4. 32 bit targets and the dtype rules
+## 4. Targets with narrow pointers and the dtype rules
 
-Pointers, function addresses, `usize` and `isize` are 32 bits wide; sized names keep their size; a slice is two words of 32 bits. Every temporary
+On AVR pointers, function addresses, `usize` and `isize` are 16 bits wide and no type is larger than 32767 bytes; Section 8 has the rest. The
+following is about the targets with 32 bit pointers (RV32, Cortex-M, `wasm32`, Xtensa). Pointers, function addresses, `usize` and `isize` are 32 bits wide; sized names keep their size; a slice is two words of 32 bits. Every temporary
 still takes 8 bytes of the frame and holds its value extended to 64 bits, so generated code is large and uses much stack for a microcontroller.
 64 bit arithmetic is written inline over two registers; 64 bit division, on ARMv6-M all division, the 64 bit product on cores without a long
 multiplication and the overflow test of a 64 bit product are functions of `library/core/wide.vtra`, of which only those a program reaches are
 written into its object. A 64 bit offset into an object is narrowed with a bounds trap when bounds checks are on.
 
 Refused by name on these targets: the user profile, `--seed-dialect`, `-g`, `--stack-probe`, `--pic` on Cortex-M, floating point, system calls,
-volatile and atomic accesses of 64 bits (`access_too_wide`), `$asm` inputs and outputs wider than 32 bits (`assembly_too_wide`), more than four
+volatile accesses of 64 bits and, except on `wasm32`, atomic accesses of 64 bits (`access_too_wide`), `$asm` inputs and outputs wider than 32 bits (`assembly_too_wide`), more than four
 `$asm` inputs or a clobber of `r7` to `r11` on Cortex-M, `atomic_fetch_add` and `atomic_compare_exchange` on ARMv6-M, local objects aligned to more
 than 8 bytes. Local objects of 8 bytes or more start on 8 bytes (16 on the 64 bit targets). There is no linker for these targets on this host:
 `-c` and `-S` work, a linked image needs `--ld=PATH` and has never been made. An access that is not aligned faults on ARMv6-M and may trap
@@ -96,9 +100,13 @@ Step 4: written and **bytes** only, as Section 1 says. What was compared with `c
 processor's own 64 bit results (`run/wide_arithmetic`); that tests their source, not the code the 32 bit back ends make of it. No instruction
 sequence of either back end has ever been executed, and no object has been linked, so errors that an assembler accepts are possible.
 
-Step 5: not built. No description of AVR or Xtensa is in the repository or on the host; both names are refused.
+Step 5: built and **bytes** only, from documents the owner provided (Section 8). No instruction sequence has been executed.
 
-## 6. Bare metal development run time (32 bit targets)
+## 6. Bare metal development run time (targets with narrow pointers)
+
+Differences from the table below: on `wasm32` the report ends in `unreachable`, the stack of local variables is tested against `mvc_stack_limit` and
+there is no fault entry; on Xtensa the report does not mask interrupts, ends in `ILL`, and there is no fault entry; on AVR the report masks
+interrupts and stays in a loop, there is no fault entry, and a trap of a production build is `CLI` and a jump to itself.
 
 Mandatory in a development build, left out only by `--build=production` (where a trap is `unimp` or `udf` with its kind). The build prints one line
 naming what is not carried: time, memory and leak budgets and the record of exercised functions.
@@ -123,10 +131,39 @@ keep them above it or build its own test; a second stack pointer limit register 
 | bare metal firmware and kernels | x86-64: images linked and inspected, never booted; every other target: **bytes** (objects) |
 | UEFI | x86-64 only (`--format=efi`): linked and inspected, never started |
 | Linux user programs | x86-64 **run**; AArch64 and RV64 **bytes**, without a user library |
-| FreeBSD, NetBSD, OpenBSD, macOS, Windows, real time operating systems, WebAssembly | none: no user profile, run time or object format for them; `mvc` writes ELF objects (and PE only as the UEFI image). The system operation toolkit holds BSD and macOS call numbers that were never run ([25-mvc-system-operations.md](25-mvc-system-operations.md)) |
+| FreeBSD (`--os=freebsd`; x86-64, AArch64, RV64) | user programs with direct system calls: static programs on x86-64, on the other two with `--ld`. **bytes** |
+| NetBSD (`--os=netbsd`) | x86-64: static programs with direct calls; AArch64: objects over the C library, linked there. `getrandom` and `mmap` are refused. **bytes** |
+| OpenBSD (`--os=openbsd`) | objects over the C library, linked there. **bytes** |
+| macOS, Apple Silicon included (`--os=macos`) | Mach-O objects over the system library, linked there. Arguments on the stack of a narrow type, `-g`, `@weak`, `@used` and sections are refused. **bytes** |
+| Windows (`--os=windows`) | x86-64: PE programs linked with the MinGW linker and `kernel32` where the host has them; AArch64: COFF objects. No unwind tables, fault reports or data imports from libraries. **bytes** |
+| real time operating systems | no code generation of their own: firmware profile objects use the C convention through `$extern`. No bindings: no interface document of such a system is in the repository. One stack limit for all tasks |
+| WebAssembly | Section 1; objects only. **bytes** |
 
-The toolkit (`vetra/vdk/vre/vlib/mvc`) on the 32 bit targets, compiled facade by facade for `riscv32` and `armv7m`: `communication`, `core`,
-`drivers`, `filesystem`, `formats`, `handover`, `memory`, `network`, `operations`, `services`, `verify`, `arch/arm64` and `arch/riscv64` are
-accepted (compiling shows nothing about their behaviour with 32 bit sizes); `arch/x86_64` and `firmware` (Microsoft x64 convention of UEFI) are
-x86 only; `hardware` (`mmio.vtra`, 64 bit register access) and `kernel` (`deferred.vtra`, 64 bit volatile counters) are refused with
-`access_too_wide` and still need a 32 bit form. `library/kernel` of the compiler has no `$asm` for these targets and is refused.
+In development, programs of the other systems carry the traps of generated code with their line, and the build names what is missing: null and wild
+access reports, stack, time and memory budgets, leak report and the `nano-debug` run (the signal layouts are not established).
+
+The toolkit (`vetra/vdk/vre/vlib/mvc`) on the 32 bit targets: `communication`, `core`, `drivers`, `filesystem`, `formats`, `handover`, `memory`,
+`network`, `operations`, `services`, `verify`, `arch/arm64` and `arch/riscv64` were accepted when compiled facade by facade for `riscv32` and
+`armv7m` (compiling shows nothing about behaviour with 32 bit sizes); `arch/x86_64` and `firmware` (Microsoft x64 convention of UEFI) are x86 only.
+`hardware` and `kernel` have 32 bit forms: a register bus on memory mapped registers refuses accesses of 64 bits there, and the deferred work queue
+counts in 32 bit words (`every_module_builds` compiles both). `library/kernel` of the compiler switches stacks on x86-64, RV32 and Cortex-M (the
+last two never run; the ticket spinlock needs exclusive access, which ARMv6-M lacks); paging, privilege and fault pieces stay x86-64 only. The
+toolkit and `library/kernel` are not offered for AVR.
+
+## 8. AVR and Xtensa
+
+Sources, read as reference only and not part of the repository: Microchip, AVR Instruction Set Manual (DS40002198); the GCC wiki page on the
+avr-gcc ABI; Cadence, Xtensa Instruction Set Architecture Summary (RI-2021.8), sections 4.2, 6.1, 10.1 and chapter 8.
+
+| Subject | AVR | Xtensa |
+| :--- | :--- | :--- |
+| calls | arguments in `r25` down to `r8` in even registers; more are refused (the stack layout of arguments is not stated byte by byte in the ABI page); results in `r18` to `r25` | `call8`, six argument words, 64 bit values in even pairs; the rest on the stack |
+| frames | `Y`; every function saves `r2` to `r17` and `Y` (18 bytes, before the stack test); at most 32000 bytes | `ENTRY` and `RETW`; at most 32752 bytes; 32 bytes of save areas |
+| arithmetic | byte by byte; products by a routine of the output, quotients from `library/core/wide.vtra`; no `MUL` | products by a routine of the output, quotients from the core library: multiply and divide instructions are options |
+| volatile, atomics | volatile one byte only; atomics of one and two bytes with `SREG` saved and `CLI` | volatile up to 32 bits; atomic loads and stores; exchange and fetch and add refused (the conditional store is an option) |
+| interrupts | `@interrupt` refused (vector numbers belong to a device) | `@interrupt` refused (vectors and levels depend on the configuration) |
+| layout | `mvc`'s own natural alignment; agreement with avr-gcc structures is not established | packed layouts with unaligned members are refused |
+| core library | without `registers`, `ring`, `timer` | without `interrupts` |
+| the program supplies | `__SREG__`, `__SP_L__`, `__SP_H__`, start up code (copies `.rodata` and `.data` to the data space, clears `.bss`, sets the stack, keeps `r1` zero), linker script, `__mvc_stack_limit`, `__mvc_stack_top` | window overflow and underflow handlers, a linker script that places literals, start up code, the two stack symbols |
+
+Constant data of AVR lies in the data space (no use of program memory for data). Chip descriptions, vector tables and start up code are not written.
