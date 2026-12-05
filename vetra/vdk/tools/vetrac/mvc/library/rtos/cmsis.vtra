@@ -63,6 +63,51 @@ $extern: "C" {
     $fn: osMessageQueueDelete(ptr queue) -> int32;
 }
 
+# ---- event flags, thread flags, timers and memory pools -------------------------------------------------------------------------------
+# From an interrupt handler the same functions are called, with a timeout of 0, where the system's documentation allows them there.
+$const: uint32 CMSIS_FLAGS_WAIT_ANY <- 0;
+$const: uint32 CMSIS_FLAGS_WAIT_ALL <- 1;
+$const: uint32 CMSIS_FLAGS_NO_CLEAR <- 2;
+# set in an answer of the flag functions that is an error
+$const: uint32 CMSIS_FLAGS_ERROR <- 0x80000000;
+$const: int32 CMSIS_TIMER_ONCE <- 0;
+$const: int32 CMSIS_TIMER_PERIODIC <- 1;
+
+$extern: "C" {
+    $fn: osEventFlagsNew(ptr attributes) -> ptr;
+    $fn: osEventFlagsSet(ptr events, uint32 flags) -> uint32;
+    $fn: osEventFlagsClear(ptr events, uint32 flags) -> uint32;
+    $fn: osEventFlagsGet(ptr events) -> uint32;
+    $fn: osEventFlagsWait(ptr events, uint32 flags, uint32 options, uint32 timeout) -> uint32;
+    $fn: osEventFlagsDelete(ptr events) -> int32;
+    $fn: osThreadFlagsSet(ptr thread, uint32 flags) -> uint32;
+    $fn: osThreadFlagsWait(uint32 flags, uint32 options, uint32 timeout) -> uint32;
+    $fn: osThreadGetStackSpace(ptr thread) -> uint32;
+    $fn: osTimerNew($fn(ptr) callback, int32 kind, ptr argument, ptr attributes) -> ptr;
+    $fn: osTimerStart(ptr timer, uint32 ticks) -> int32;
+    $fn: osTimerStop(ptr timer) -> int32;
+    $fn: osTimerIsRunning(ptr timer) -> uint32;
+    $fn: osTimerDelete(ptr timer) -> int32;
+    $fn: osMemoryPoolNew(uint32 blocks, uint32 block_size, ptr attributes) -> ptr;
+    $fn: osMemoryPoolAlloc(ptr pool, uint32 timeout) -> ptr;
+    $fn: osMemoryPoolFree(ptr pool, ptr block) -> int32;
+    $fn: osMemoryPoolGetCount(ptr pool) -> uint32;
+    $fn: osMemoryPoolGetSpace(ptr pool) -> uint32;
+    $fn: osMemoryPoolDelete(ptr pool) -> int32;
+}
+
+# inside an asynchronous task: waits for event flags without blocking the thread. The answer is that of the system: the flags, or a value
+# with CMSIS_FLAGS_ERROR set
+$async $fn: mvc_cmsis_events(ptr events, uint32 flags, uint32 options) -> uint32 {
+    $loop {
+        $var: uint32 got <- 0;
+        $unsafe { got <- osEventFlagsWait(events, flags, options, 0); }
+        # the error "resource": not set yet
+        $if (got != ((CMSIS_RESOURCE as int64) as uint64) as uint32) { $ret got; }
+        $yield;
+    }
+}
+
 # ---- asynchronous tasks on threads -----------------------------------------------------------------------------------------------------
 # a thread drives one asynchronous task and sleeps one tick each time it suspends, so that threads of any priority run meanwhile. The task
 # variable must stay until the thread has ended; its stack must hold every poll. Tracked locks and channels are not safe between threads

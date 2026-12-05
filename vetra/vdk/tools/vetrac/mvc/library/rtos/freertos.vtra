@@ -63,6 +63,70 @@ $fn: mvc_freertos_take(ptr semaphore, uint32 ticks) -> bool {
 # not for recursive mutexes and not from an interrupt handler
 $fn: mvc_freertos_give(ptr semaphore) -> bool { $ret mvc_freertos_send(semaphore, 0 as ptr, 0); }
 
+# ---- forms for interrupt handlers ------------------------------------------------------------------------------------------------------
+# woken receives FREERTOS_TRUE where a task of higher priority was made ready; asking the port for a switch at the end of the handler
+# (portYIELD_FROM_ISR) is a macro of the port, which the program provides
+$extern: "C" {
+    $fn: xQueueGenericSendFromISR(ptr queue, ptr item, *int32 woken, int32 position) -> int32;
+    $fn: xQueueReceiveFromISR(ptr queue, ptr item, *int32 woken) -> int32;
+    $fn: xQueueGiveFromISR(ptr queue, *int32 woken) -> int32;
+    $fn: xTaskGetTickCountFromISR() -> uint32;
+}
+
+# ---- event groups and software timers (event_groups.h, timers.h; each needs its setting of the configuration) ----------------------------
+$extern: "C" {
+    $fn: xEventGroupCreate() -> ptr;
+    $fn: xEventGroupCreateStatic(ptr buffer) -> ptr;
+    $fn: xEventGroupSetBits(ptr group, uint32 bits) -> uint32;
+    $fn: xEventGroupClearBits(ptr group, uint32 bits) -> uint32;
+    $fn: xEventGroupWaitBits(ptr group, uint32 bits, int32 clear_on_exit, int32 wait_for_all, uint32 ticks) -> uint32;
+    $fn: xEventGroupSetBitsFromISR(ptr group, uint32 bits, *int32 woken) -> int32;
+    $fn: vEventGroupDelete(ptr group) -> void;
+    $fn: xTimerCreate(ptr name, uint32 period, int32 reload, ptr id, $fn(ptr) callback) -> ptr;
+    $fn: xTimerCreateStatic(ptr name, uint32 period, int32 reload, ptr id, $fn(ptr) callback, ptr buffer) -> ptr;
+    $fn: xTimerGenericCommandFromTask(ptr timer, int32 command, uint32 value, *int32 woken, uint32 ticks) -> int32;
+    $fn: xTimerGenericCommandFromISR(ptr timer, int32 command, uint32 value, *int32 woken, uint32 ticks) -> int32;
+    $fn: xTimerIsTimerActive(ptr timer) -> int32;
+    $fn: pvTimerGetTimerID(ptr timer) -> ptr;
+}
+# the commands of timers.h
+$const: int32 FREERTOS_TIMER_START <- 1;
+$const: int32 FREERTOS_TIMER_STOP <- 3;
+$const: int32 FREERTOS_TIMER_CHANGE_PERIOD <- 4;
+$const: int32 FREERTOS_TIMER_DELETE <- 5;
+$const: int32 FREERTOS_TIMER_START_FROM_ISR <- 6;
+$const: int32 FREERTOS_TIMER_STOP_FROM_ISR <- 8;
+
+$fn: mvc_freertos_timer_command(ptr timer, int32 command, uint32 value, uint32 ticks) -> bool {
+    $var: int32 got <- 0;
+    $unsafe { got <- xTimerGenericCommandFromTask(timer, command, value, (0 as usize) as *int32, ticks); }
+    $ret got == FREERTOS_TRUE;
+}
+$fn: mvc_freertos_timer_start(ptr timer, uint32 ticks) -> bool {
+    $var: uint32 now <- 0;
+    $unsafe { now <- xTaskGetTickCount(); }
+    $ret mvc_freertos_timer_command(timer, FREERTOS_TIMER_START, now, ticks);
+}
+$fn: mvc_freertos_timer_stop(ptr timer, uint32 ticks) -> bool { $ret mvc_freertos_timer_command(timer, FREERTOS_TIMER_STOP, 0, ticks); }
+$fn: mvc_freertos_timer_start_in_handler(ptr timer, *int32 woken) -> bool {
+    $var: int32 got <- 0;
+    $unsafe { got <- xTimerGenericCommandFromISR(timer, FREERTOS_TIMER_START_FROM_ISR, xTaskGetTickCountFromISR(), woken, 0); }
+    $ret got == FREERTOS_TRUE;
+}
+# inside an asynchronous task: waits until any or all of the bits are set, clearing them if asked, without blocking the kernel's task
+$async $fn: mvc_freertos_events(ptr group, uint32 bits, bool all, bool clear) -> uint32 {
+    $var: int32 for_all <- FREERTOS_FALSE;
+    $if (all) { for_all <- FREERTOS_TRUE; }
+    $var: int32 on_exit <- FREERTOS_FALSE;
+    $if (clear) { on_exit <- FREERTOS_TRUE; }
+    $loop {
+        $var: uint32 got <- 0;
+        $unsafe { got <- xEventGroupWaitBits(group, bits, on_exit, for_all, 0); }
+        $if ((all && (got & bits) == bits) || (!all && (got & bits) != 0)) { $ret got; }
+        $yield;
+    }
+}
+
 # ---- asynchronous tasks in tasks of the kernel ----------------------------------------------------------------------------------------
 # a task of the kernel drives one asynchronous task, sleeping one tick each time it suspends, and deletes itself at the end. The task
 # variable must stay until then; the stack must hold every poll. Tracked locks and channels of mvc are not safe between tasks of the kernel

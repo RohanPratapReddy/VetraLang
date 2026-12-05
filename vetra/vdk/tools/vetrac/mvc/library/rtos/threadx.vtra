@@ -57,6 +57,44 @@ $fn: mvc_threadx_receive(ptr queue, ptr message, uint32 wait) -> bool {
     $ret got == THREADX_SUCCESS;
 }
 
+# ---- event flags, timers and block pools ----------------------------------------------------------------------------------------------
+# From an interrupt handler the same functions are called with THREADX_NO_WAIT, where the kernel's documentation allows them there.
+# get_option of a flag wait: any or all, with or without clearing; set_option: or the bits in, or and them
+$const: uint32 THREADX_OR <- 0;
+$const: uint32 THREADX_OR_CLEAR <- 1;
+$const: uint32 THREADX_AND <- 2;
+$const: uint32 THREADX_AND_CLEAR <- 3;
+$const: uint32 THREADX_NO_EVENTS <- 0x07;
+$const: uint32 THREADX_NO_INSTANCE <- 0x0d;
+$const: uint32 THREADX_NO_MEMORY <- 0x10;
+
+$extern: "C" {
+    $fn: _txe_event_flags_create(ptr group, ptr name, uint32 control_bytes) -> uint32;
+    $fn: _txe_event_flags_delete(ptr group) -> uint32;
+    $fn: _txe_event_flags_get(ptr group, uint32 flags, uint32 get_option, *uint32 actual, uint32 wait) -> uint32;
+    $fn: _txe_event_flags_set(ptr group, uint32 flags, uint32 set_option) -> uint32;
+    $fn: _txe_timer_create(ptr timer, ptr name, $fn(uint32) expired, uint32 input, uint32 first_ticks, uint32 repeat_ticks, uint32 auto_start, uint32 control_bytes) -> uint32;
+    $fn: _txe_timer_activate(ptr timer) -> uint32;
+    $fn: _txe_timer_deactivate(ptr timer) -> uint32;
+    $fn: _txe_timer_change(ptr timer, uint32 first_ticks, uint32 repeat_ticks) -> uint32;
+    $fn: _txe_timer_delete(ptr timer) -> uint32;
+    $fn: _txe_block_pool_create(ptr pool, ptr name, uint32 block_bytes, ptr memory, uint32 memory_bytes, uint32 control_bytes) -> uint32;
+    $fn: _txe_block_pool_delete(ptr pool) -> uint32;
+    $fn: _txe_block_allocate(ptr pool, *ptr block, uint32 wait) -> uint32;
+    $fn: _txe_block_release(ptr block) -> uint32;
+}
+
+# inside an asynchronous task: waits for event flags without blocking the thread. get_option as above; false on an error of the kernel
+$async $fn: mvc_threadx_events(ptr group, uint32 flags, uint32 get_option, *uint32 actual) -> bool {
+    $loop {
+        $var: uint32 got <- 0;
+        $unsafe { got <- _txe_event_flags_get(group, flags, get_option, actual, THREADX_NO_WAIT); }
+        $if (got == THREADX_SUCCESS) { $ret true; }
+        $if (got != THREADX_NO_EVENTS) { $ret false; }
+        $yield;
+    }
+}
+
 # ---- asynchronous tasks in threads of the kernel -------------------------------------------------------------------------------------
 # a thread drives one asynchronous task, sleeping one tick each time it suspends, and ends by returning. The entry of a thread takes one
 # word of 32 bits, so the adapter exists for targets with 32 bit pointers only. The task variable must stay until the thread has ended.

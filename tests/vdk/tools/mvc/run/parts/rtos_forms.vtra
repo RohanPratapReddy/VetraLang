@@ -1,0 +1,49 @@
+# [$sync]: [$all]
+$lang: 6;
+# the event, timer, pool and handler forms of the four bound systems: compiled to an object for a Cortex-M by run/rtos_forms, never linked
+$import: rtos/cmsis;
+$import: rtos/freertos;
+$import: rtos/threadx;
+$import: rtos/rtthread;
+
+$var: Arr[uint64:32] record;
+$var: Arr[uint64:8] memory;
+
+$extern: "C" $fn: expired(ptr argument) -> void { }
+$extern: "C" $fn: expired_word(uint32 input) -> void { }
+
+$extern: "C" $fn: handler() -> void {
+    $var: int32 woken <- 0;
+    $var: bool started <- mvc_freertos_timer_start_in_handler((&record[0]) as ptr, &woken);
+    $unsafe {
+        xQueueGiveFromISR((&record[0]) as ptr, &woken);
+        xEventGroupSetBitsFromISR((&record[0]) as ptr, 1, &woken);
+        rt_interrupt_enter();
+        rt_interrupt_leave();
+    }
+}
+$async $fn: waits() -> void {
+    $var: uint32 actual <- 0;
+    $var: uint32 a <- $await mvc_cmsis_events((&record[0]) as ptr, 1, CMSIS_FLAGS_WAIT_ANY);
+    $var: uint32 b <- $await mvc_freertos_events((&record[0]) as ptr, 3, true, true);
+    $var: bool c <- $await mvc_threadx_events((&record[0]) as ptr, 3, THREADX_OR_CLEAR, &actual);
+    $var: isize d <- $await mvc_rtthread_events((&record[0]) as ptr, 3, RTTHREAD_EVENT_OR, &actual, 10);
+}
+$extern: "C" $fn: forms() -> void {
+    $var: ptr at <- (&record[0]) as ptr;
+    $var: ptr block <- 0 as ptr;
+    $unsafe {
+        $var: ptr timer <- osTimerNew(expired, CMSIS_TIMER_PERIODIC, at, 0 as ptr);
+        osTimerStart(timer, 10);
+        $var: ptr pool <- osMemoryPoolNew(4, 16, 0 as ptr);
+        osMemoryPoolFree(pool, osMemoryPoolAlloc(pool, 0));
+        $var: ptr other <- xTimerCreate(at, 10, FREERTOS_TRUE, at, expired);
+        _txe_timer_create(at, at, expired_word, 0, 10, 10, 1, 64);
+        _txe_block_pool_create(at, at, 16, (&memory[0]) as ptr, 64, 64);
+        _txe_block_allocate(at, &block, THREADX_NO_WAIT);
+        rt_timer_init(at, at, expired, at, 10, RTTHREAD_TIMER_PERIODIC);
+        rt_mp_init(at, at, (&memory[0]) as ptr, 64, 16);
+        rt_mp_free(rt_mp_alloc(at, RTTHREAD_NO_WAIT));
+    }
+    $var: bool stopped <- mvc_freertos_timer_start(at, 0) && mvc_freertos_timer_stop(at, 0);
+}

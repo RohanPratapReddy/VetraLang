@@ -268,8 +268,13 @@ Calls of the system's own functions need `$unsafe`. Each library has a thread or
 suspension (`mvc_cmsis_task_start`, `mvc_freertos_task_start`, `mvc_threadx_task_start`, `mvc_rtthread_task_start`), an await inside a thread,
 and an asynchronous wait that does not block. Tracked locks, channels, futures and promises of `mvc` stay inside one thread. ThreadX and
 RT-Thread sources: `tx_api.h`, `ports/cortex_m4/gnu/inc/tx_port.h` of `eclipse-threadx/threadx` (MIT); `include/rtthread.h`, `rttypes.h`,
-`rtdef.h` of `RT-Thread/rt-thread` (Apache-2.0), both read 2026-12-05. Not written: interrupt forms of the calls, event flags, timers, memory
-pools, the interfaces of other systems (Zephyr, NuttX and others), and a stack limit for each thread.
+`rtdef.h` of `RT-Thread/rt-thread` (Apache-2.0), both read 2026-12-05.
+
+Added the same day (objects compiled for `armv7m` and `riscv32`, nothing linked): event flags, timers and memory pools of CMSIS-RTOS2, ThreadX
+(block pools) and RT-Thread; event groups and software timers of FreeRTOS (`event_groups.h`, `timers.h`; FreeRTOS has no pool); the `FromISR`
+calls of FreeRTOS (the switch request at the end of a handler is a macro of the port and stays the program's); `rt_interrupt_enter` and
+`rt_interrupt_leave`. CMSIS-RTOS2 and ThreadX use the same calls in handlers, without waiting. Each library has an asynchronous wait for event
+flags. Not written: a stack limit for each thread, and interfaces of systems not named here.
 
 ## 11. AVR program memory
 

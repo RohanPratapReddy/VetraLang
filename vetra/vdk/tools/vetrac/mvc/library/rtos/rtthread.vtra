@@ -54,6 +54,45 @@ $fn: mvc_rtthread_receive(ptr queue, ptr message, usize bytes, int32 timeout) ->
     $ret got >= 0;
 }
 
+# ---- events, timers, memory pools and interrupt handlers --------------------------------------------------------------------------------
+# A handler of the program calls rt_interrupt_enter first and rt_interrupt_leave last; inside it only calls that do not wait.
+$const: uint8 RTTHREAD_EVENT_AND <- 0x01;
+$const: uint8 RTTHREAD_EVENT_OR <- 0x02;
+$const: uint8 RTTHREAD_EVENT_CLEAR <- 0x04;
+$const: uint8 RTTHREAD_TIMER_ONCE <- 0x0;
+$const: uint8 RTTHREAD_TIMER_PERIODIC <- 0x2;
+$const: uint8 RTTHREAD_TIMER_SOFT <- 0x4;
+
+$extern: "C" {
+    $fn: rt_event_init(ptr event, ptr name, uint8 flag) -> isize;
+    $fn: rt_event_detach(ptr event) -> isize;
+    $fn: rt_event_send(ptr event, uint32 set) -> isize;
+    $fn: rt_event_recv(ptr event, uint32 set, uint8 option, int32 timeout, *uint32 received) -> isize;
+    $fn: rt_timer_init(ptr timer, ptr name, $fn(ptr) timeout, ptr parameter, uint32 time, uint8 flag) -> void;
+    $fn: rt_timer_detach(ptr timer) -> isize;
+    $fn: rt_timer_start(ptr timer) -> isize;
+    $fn: rt_timer_stop(ptr timer) -> isize;
+    $fn: rt_mp_init(ptr pool, ptr name, ptr memory, usize memory_bytes, usize block_bytes) -> isize;
+    $fn: rt_mp_detach(ptr pool) -> isize;
+    $fn: rt_mp_alloc(ptr pool, int32 timeout) -> ptr;
+    $fn: rt_mp_free(ptr block) -> void;
+    $fn: rt_interrupt_enter() -> void;
+    $fn: rt_interrupt_leave() -> void;
+}
+
+# inside an asynchronous task: waits for events without blocking the thread. The answer is the kernel's: RTTHREAD_EOK or a negative error.
+# A pending event cannot be told from a lasting error here, so the program bounds the number of polls; the answer after the last is returned
+$async $fn: mvc_rtthread_events(ptr event, uint32 set, uint8 option, *uint32 received, uint32 polls) -> isize {
+    $var: uint32 k <- 0;
+    $loop {
+        $var: isize got <- 0;
+        $unsafe { got <- rt_event_recv(event, set, option, RTTHREAD_NO_WAIT, received); }
+        k <- k +% 1;
+        $if (got == RTTHREAD_EOK || k >= polls) { $ret got; }
+        $yield;
+    }
+}
+
 # ---- asynchronous tasks in threads of the kernel -------------------------------------------------------------------------------------
 # a thread drives one asynchronous task, waiting one tick each time it suspends, and ends by returning. The task variable must stay until
 # the thread has ended. Tracked locks and channels of mvc are not safe between threads of the kernel
