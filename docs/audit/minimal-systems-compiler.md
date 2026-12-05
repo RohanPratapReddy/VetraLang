@@ -1126,3 +1126,19 @@ Can still be written without a decision of the owner. None of it was part of thi
 | libraries for yet other AVR parts and the XMEGA families outside AU | their data sheets, where the maker gives them |
 | always-on and fuse or option settings of watchdogs; interrupt stages of the Espressif timer group watchdogs | maker documents |
 | further clock functions (i.MX RT root multiplexers and dividers, SAM9X60 and SAMA5D2 processor and bus clock selection, Espressif peripheral clock gates, PIC32MX module disable) | maker documents and headers |
+
+## Chip descriptions for further AVR parts (2026-12-05)
+
+**Untested.** Descriptions added for `attiny13a`, `attiny212`, `214`, `412`, `414`, `416`, `attiny4313`, `atmega8u2`, `atmega32u2`,
+`atmega32a`, `atmega164a`, `324a` and `644a`; this closes the first row of the table above. Memories, vectors and stack pointer width follow
+the maker's device files already held (ATtiny and ATmega packs); the `RJMP` vectors of the ATtiny212 to 416 follow their data sheet; stack
+margins and least stacks are choices of `mvc`. No part was left out and nothing was downloaded.
+
+Checked by compiling alone: for each new name, development and production, objects of `parts/chip_words`, `parts/device_avr_pins` and the
+watchdog part of its family (`device_avr_watchdog` for the classic parts except `atmega32a`, whose reset only watchdog is called in
+`device_avr_pins`; `device_attiny1614` for the tinyAVR parts). The parts use fixed addresses, so this says nothing about a chip's registers.
+Nothing was linked or run; `run/chips` (which now names these chips) was not run. `mvc` was built from a snapshot of the last commit, because
+the shared checkout held unfinished compiler changes with which the build stopped.
+
+Seen and not changed: the device file of the ATtiny2313A lists a stack pointer of one byte (`SPL` alone), while `attiny2313a.chip` does not
+set `avr.sp: 8`, so its start up code also writes the high byte register.

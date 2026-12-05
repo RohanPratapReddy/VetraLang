@@ -90,6 +90,12 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `attiny84`, `attiny2313a` | AVR 2.5 | flash | the same; the smaller one holds little |
 | `atmega1284p` | AVR 5.1 (128 KiB) | flash | the same |
 | `attiny3216`, `atmega4809` | AVRxt | flash | the same |
+| `atmega164a`, `atmega324a`, `atmega644a` | AVRe+ | flash | untested: device parts and the chip probe compiled to objects; nothing linked or run |
+| `atmega32a` | enhanced core with `MUL`, internal memory from 0x60 | flash | the same |
+| `atmega8u2`, `atmega32u2` | AVR 3.5 (`CALL`, `JMP`, no `MUL`) | flash | the same |
+| `attiny4313` | AVR 2.5 | flash | the same |
+| `attiny13a` | AVR 2.5, 8 bit stack pointer; 1 KiB and 64 bytes of data | flash | the same; only very small programs fit |
+| `attiny212`, `attiny214`, `attiny412`, `attiny414`, `attiny416` | AVRxt, `RJMP` in the vectors (8 KiB or less) | flash | the same; 128 or 256 bytes of data |
 | `avr128da48`, `avr128db48`, `avr64dd32`, `avr32db32` | AVRxt (AVR-Dx) | flash | objects assembled; nothing linked |
 | `attiny26` | original AVR, 8 bit stack pointer | flash | a probe assembled; nothing linked |
 | `attiny4`, `attiny5`, `attiny9`, `attiny10`, `attiny20`, `attiny40`, `attiny102`, `attiny104` | AVRrc (Section 11) | flash | a probe and the start up text assembled for `attiny40`; nothing linked |
