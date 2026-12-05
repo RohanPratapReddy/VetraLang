@@ -1,0 +1,117 @@
+# mvc: its own assembler and object writer (design, 2026-12-05; nothing of this page is built)
+
+For the families whose instructions no tool on the build host can assemble: 8051, PIC10 to PIC18, PIC24 and dsPIC, STM8, RX, SuperH,
+TriCore, ARC, C2000. Owner decision: `mvc` gets its own assembler and object writer; nothing is installed. The linker is
+[35-mvc-linker.md](35-mvc-linker.md).
+
+## 1. Where it sits
+
+| Stage | As for every other target | New |
+| :--- | :--- | :--- |
+| front and middle | unchanged | |
+| back end | writes assembly **text**, so `-S`, `$asm` blocks and `@naked` functions work as elsewhere | one back end for each family |
+| assembler | another program (`clang`) | a stage inside `mvc`: text of that family in, relocatable object out |
+| object writer | the same program | a stage inside `mvc` |
+| linker | `--ld` | [35-mvc-linker.md](35-mvc-linker.md) |
+
+Source files in `output/`: `assemble.vtra` (lines, labels, directives, expressions, passes), `object.vtra` (ELF writer), and one encoding table
+per family (`assemble_<family>.vtra`). One instruction table row = mnemonic, operand pattern, fixed bits, fields, relocation kind, and the
+document table it was copied from. No row without a table of a maker's manual.
+
+## 2. The assembly language
+
+mvc's own, one dialect for all families, with the maker's mnemonics and operand notation.
+
+| Element | Form |
+| :--- | :--- |
+| line | `label:`, `mnemonic operands`, or a directive; `;` starts a comment (`#` marks immediates on several of these families) |
+| directives | `.section name,"flags"`, `.globl`, `.weak`, `.type`, `.size`, `.p2align`, `.byte`, `.2byte`, `.4byte`, `.zero`, `.ascii` |
+| expressions | numbers, symbols, `.`, `+`, `-`, and the family's part operators (high byte, low byte, bank, page) |
+| refusals | every unknown directive, mnemonic, operand form or out of range value, by line; nothing is guessed or truncated |
+
+Branches whose reach depends on the distance are chosen in repeated passes that only ever lengthen them, so the passes end; two runs give the same
+bytes. A branch to another section or file takes the long form.
+
+## 3. The object form
+
+ELF relocatable files (the container of the System V gABI), machine numbers as the host's `elf.h` registers them:
+
+| Family | `e_machine` | Class, data order |
+| :--- | :--- | :--- |
+| 8051 | 165 (`EM_8051`) | ELF32, most significant first (as the address fields of `LJMP` and `LCALL`) |
+| PIC10 to PIC18 | 204 (`EM_MCHP_PIC`) | ELF32, least significant first |
+| STM8 | 186 (`EM_STM8`) | ELF32, most significant first |
+| PIC24, dsPIC | 118 (`EM_DSPIC30F`) | ELF32, least significant first |
+| RX, SuperH, TriCore, ARC, C2000 | 173, 42, 44, 93, 141 | ELF32; order fixed with each back end |
+
+**Relocation numbers and meanings are mvc's own.** No ELF processor supplement of a maker or standard owner for these families was read, so
+objects of this page are **not** to be mixed with objects of SDCC, of a maker's tools or of GNU tools, even where the machine number matches.
+Every object carries a section `.note.mvc` naming the form and its version, and the linker refuses an object of these machines without it.
+`SHT_RELA` entries only. Sections of separate address spaces are told apart by name (Section 5), their `sh_addr` is the address inside the space.
+
+| Number | Name | Value (S symbol, A addend, P place) | Used by |
+| :--- | :--- | :--- | :--- |
+| 1 | `MVC_ABS8` | low 8 bits of S+A; refused if S+A does not fit | all |
+| 2 | `MVC_ABS16` | S+A, 16 bits, in the data order of the object; range checked | all |
+| 3 | `MVC_ABS24` | S+A, 24 bits | STM8 extended addresses |
+| 4 | `MVC_ABS32` | S+A | data |
+| 5 | `MVC_LOW8`, 6 `MVC_HIGH8`, 7 `MVC_UPPER8` | bits 7..0, 15..8, 23..16 of S+A, unchecked | immediates |
+| 8 | `MVC_REL8` | S+A-P as a signed byte, P the address after the instruction; range checked | `SJMP`, STM8 relative jumps |
+| 16 | `MVC_51_ADDR11` | the 11 bit field of `AJMP` and `ACALL`; refused outside the 2 KiB block | 8051 |
+| 24 | `MVC_PIC_ADDR11` | the 11 bit field of mid range `CALL` and `GOTO`, with the page of the target checked | PIC |
+| 25 | `MVC_PIC_ADDR20` | the two word fields of PIC18 `CALL` and `GOTO` | PIC18 |
+| 26 | `MVC_PIC_FILE` | the file register field, with the bank of the target checked against the bank the code selected | PIC |
+
+Further numbers are added with each family, on this page.
+
+## 4. Encoding sources
+
+Every table is copied by hand from the maker's own publication. Texts are kept in `.dmp/.chips/asmfam` (ignored, never committed).
+
+| Family | Document (retrieved 2026-12-05 from the maker's site) | Tables |
+| :--- | :--- | :--- |
+| 8051 | Atmel (Microchip) "8051 Microcontroller Instruction Set", 0509C-8051-07/06 | instruction definitions, each with its bytes |
+| PIC10 baseline | PIC10F200/202/204/206 data sheet, DS40001239F | Section 10, Table 10-2 |
+| PIC16 mid range | PIC16F87XA data sheet, DS39582C | Section 15, Table 15-2 |
+| PIC18 | PIC18(L)F2X/4XK22 data sheet, DS40001412G | Section 25, Table 25-2 |
+| PIC24, dsPIC | 16 bit MCU and DSC Programmer's Reference Manual, DS70000157G | instruction descriptions |
+| STM8 | PM0044, STM8 CPU programming manual, Doc ID 13590 Rev 3 | Section 7 |
+| C2000 (C28x) | TMS320C28x CPU and Instruction Set Reference Guide, SPRU430F | instruction descriptions |
+| SuperH | SH-4 Software Manual, Rev. 6.00 | instruction descriptions |
+| RX | **not obtained** (the address tried answered 404) | owner |
+| TriCore | **not obtained** (the address tried answered 404) | owner |
+| ARC | **not tried**: no openly published manual is known to this page | owner |
+
+Not covered by these: the PIC12 and PIC16 "enhanced mid range" core (its data sheet is not yet read), PIC18 extended instruction set, the
+register maps and device files needed for chip descriptions.
+
+## 5. What each family needs from the language and the back end
+
+No calling convention of a maker or standard owner was read for any of them, and no compiler for them is on the host. **mvc therefore defines
+its own convention for each; code of other compilers cannot be called.** These are the proposals the first back ends are written to; each is
+recorded for the owner.
+
+| Family | Stack and frames | Pointers and spaces | Refused |
+| :--- | :--- | :--- | :--- |
+| 8051 | `SP` in internal memory holds return addresses; frames on a software stack in external memory (`MOVX` through `DPTR`), its pointer in internal memory | pointers are 16 bit external addresses; constants in code memory are `@progmem` data read by `MOVC`, as on AVR; special function registers by their direct address through library words | parts without external or on chip auxiliary memory; register bank switching |
+| PIC10, PIC12, PIC16 | no data stack exists and the return stack is 2 or 8 deep: every function's frame is placed at a fixed address worked out from the whole call graph; one object holds the whole program | one byte file addresses with banks selected by the back end; constants as `RETLW` tables | recursion, calls through function values, call depth beyond the return stack, a call from an interrupt and the main code to one function |
+| PIC18 | return stack 31 deep (checked on the call graph); frames on a software stack through `FSR1` with indexed access | pointers are 12 bit data addresses; constants through table reads | recursion beyond what the return stack can be shown to hold |
+| STM8 | the hardware stack, frames through `(offset,SP)` (reach 255; larger frames through `X`) | 16 bit pointers (the first 64 KiB); code above it only for jumps, by 24 bit instructions | the medium and large code models at first |
+
+All values stay in memory, as in the other narrow back ends. 16, 32 and 64 bit arithmetic goes through helper functions of `library/core`.
+
+## 6. Order and what remains unverifiable
+
+Order: 8051, PIC (mid range, then PIC18, then baseline), STM8, then PIC24 and dsPIC, SuperH, C2000; RX, TriCore, ARC when manuals are there. One
+commit for each family: table, assembler rows, back end.
+
+**No independent assembler, disassembler or simulator for these families is on the host.** What this means:
+
+| Cannot be checked here | What is done instead | What would settle it |
+| :--- | :--- | :--- |
+| every encoding | the worked bytes and opcode maps printed in the manuals are transcribed into test sources as expected bytes, from a second reading than the table | comparison on a GitHub runner at the test stage with packaged assemblers (SDCC's `sdas8051` and `sdasstm8`, `gpasm` for PIC); the owner decides on that |
+| instruction behaviour, flags, timing | nothing | a simulator or a board |
+| relocation meanings | mvc defines them; the linker is the only consumer | the same comparison, on linked images |
+| the family's errata and configuration words | nothing is written into configuration memory without a chip description | maker documents per part |
+
+Until such a comparison has been made, **code of these back ends is not to be put on hardware that can be damaged by wrong instructions.**

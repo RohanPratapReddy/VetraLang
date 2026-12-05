@@ -1,0 +1,92 @@
+# mvc: its own linker (design, 2026-12-05)
+
+Owner decision of 2026-12-05: `mvc` gets its own linker, checked against LLD on GitHub runners at the test stage. Until that comparison has
+passed for a target, its images are **unverified** and the linker is used only when asked for: `--ld=mvc`. `--ld=PATH` keeps meaning another
+linker. Section 7 states what is written.
+
+## 1. Task
+
+Static, non relocatable images (`ET_EXEC`) for firmware and kernels: the chips `mvc` describes first. No shared objects, no dynamic linking, no
+position independent images, no link time optimization, no versioned symbols.
+
+## 2. Inputs
+
+| Input | Accepted | Refused by name |
+| :--- | :--- | :--- |
+| objects | ELF relocatable files of the machine of the build: ELF32 or ELF64 in the data order of the target; those `mvc` writes, those the build host's `clang` writes for the same target, and mvc's own forms ([34](34-mvc-assembler-and-objects.md), with their `.note.mvc`) | another machine, class or order; shared objects and executables; objects whose processor flags disagree (float calling convention, architecture) |
+| archives (`ar`) | not at first | refused; give the member objects |
+| sections | `PROGBITS`, `NOBITS`, `NOTE`; `SYMTAB`, `STRTAB`, `REL`, `RELA` | `GROUP` (COMDAT), `TLS`, `INIT_ARRAY` and `FINI_ARRAY` unless the script places them by name, compressed sections, `SYMTAB_SHNDX` |
+| symbols | local, global, weak, common, absolute, undefined | indirect functions, `STB_GNU_UNIQUE` |
+| debugging | `.debug_*` sections are kept and relocated | other debug formats |
+
+Symbol rules: one strong definition (two are an error naming both objects); a strong one wins over weak and common; common takes the largest size
+and alignment; an undefined weak symbol is 0; any other undefined symbol is an error naming the first object that wants it.
+
+## 3. The linker script
+
+The subset that `chip/script.vtra` and `chip/flash.vtra` write, so that a program's own script of the same words works too:
+
+| Construct | Meaning |
+| :--- | :--- |
+| `/* */` comments, `ENTRY(symbol)` | |
+| `MEMORY { name : ORIGIN = n, LENGTH = n }` | regions; overflow of a region is an error stating by how much |
+| `SECTIONS { ... }` | in order |
+| `.name [address] [(NOLOAD)] : [AT(address)] [ALIGN(n)] { ... } > region [AT> region]` | output section: run address, load address |
+| `/DISCARD/ : { *(names) }` | dropped |
+| `*(a b.* *x)`, `KEEP(*(...))`, `*(COMMON)` | input sections of every file; `*` in names; order of files then of sections as given |
+| `. = expression;`, `name = expression;` | the location counter only moves forward |
+| `ALIGN(n)`, `ALIGN(e, n)`, `ADDR`, `LOADADDR`, `SIZEOF`, `ORIGIN`, `LENGTH` | |
+| `ASSERT(expression, "text")` | |
+| expressions | decimal and `0x` numbers, `+ - * / &`, comparisons, parentheses, 64 bit |
+| data words `BYTE`, `SHORT`, `LONG` | little or big endian as the target |
+
+Everything else of GNU or LLD scripts (`PHDRS`, `PROVIDE`, `SORT*`, `OVERLAY`, `FILL`, `INCLUDE`, `EXCLUDE_FILE`, `OUTPUT_*`, file name
+patterns before the parentheses, `INPUT`, `GROUP`) is refused by name. An input section that no pattern takes and that occupies memory is an
+**error**, not an orphan placed by a rule of the linker's own. Nothing is garbage collected: every input section of a taken file is in the image
+(`KEEP` is accepted and changes nothing).
+
+## 4. Output
+
+An ELF executable with program headers for the loaded segments (load address as physical address), section headers and the symbol table; the
+existing image writers (`--format=bin`, `hex`, `esp`) read it as they read another linker's. Same inputs, same bytes.
+
+## 5. Relocations
+
+A family is linked only when its relocations are taken from a published document of the owner of its ABI. The lists are what `mvc`'s objects
+hold today (measured 2026-12-05 with `llvm-readelf` over kernel builds of the test sources; objects made from other code hold more).
+Any other type is refused by its number, with the object and section. Every value is range and alignment checked; **no veneer or trampoline is
+made**: a branch that does not reach is an error. No relaxation: RISC-V and AVR relaxation markers are ignored where the document allows it, and
+`R_RISCV_ALIGN` (which requires removing bytes) is refused.
+
+| Order | Family | Relocations in mvc objects | Document | State |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | Arm, 32 bit | `ABS32` (2), `THM_CALL` (10), `CALL` (28); to accept with them `NONE`, `REL32`, `JUMP24` (29), `THM_JUMP24` (30), `PREL31`, `TARGET1`, `V4BX` | `aaelf32.rst` of `ARM-software/abi-aa` | at hand |
+| 2 | RISC-V 32 and 64 | `CALL_PLT` (19), `PCREL_HI20` (23), `PCREL_LO12_I` (24); with them `32`, `64`, `BRANCH`, `JAL`, `HI20`, `LO12_I`, `LO12_S`, `PCREL_LO12_S`, `RVC_BRANCH`, `RVC_JUMP`, `RELAX` (ignored) | `riscv-elf.adoc` of `riscv-non-isa/riscv-elf-psabi-doc` | at hand |
+| 3 | AArch64 | `ADR_PREL_PG_HI21` (275), `ADD_ABS_LO12_NC` (277), `CALL26` (283); with them `ABS64`, `ABS32`, `PREL32`, `JUMP26`, the `LDST*_ABS_LO12_NC` | `aaelf64.rst` of `ARM-software/abi-aa` | at hand |
+| 4 | LoongArch64 | `B26`, `PCALA_HI20`, `PCALA_LO12` | `laelf.adoc` of `loongson/la-abi-specs` | at hand |
+| 5 | x86_64, 32 bit x86 | `PC32`; `32`, `PC32` | the x86-64 and i386 psABIs of their maintainers | to retrieve |
+| 6 | MSP430 | `16_BYTE` | TI MSP430 EABI, SLAA534 | at hand |
+| 7 | MIPS (PIC32) | `26`, `HI16`, `LO16` | System V ABI MIPS processor supplement | to retrieve |
+| 8 | PowerPC, SPARC, Hexagon | `ADDR16_HA`, `ADDR16_LO`, `REL24`; `HI22`, `LO10`, `WDISP30`; `16_X`, `32_6_X`, `B22_PCREL` | the processor supplements; Hexagon's maker ABI | to retrieve; PowerPC's base supplement was not found before |
+| | AVR | `16`, `16_PM`, `CALL`, `HI8_LDI`, `LO8_LDI`, `PORT6` | **no ABI document of the maker**: the definitions exist in the sources of LLD and GNU | owner: allow LLD's published source as the definition |
+| | Xtensa | `32`, `SLOT0_OP` | **no published ABI**; `SLOT0_OP` needs the instruction to be decoded | owner |
+| | m68k | `68K_32` | the System V Motorola 68000 supplement was not obtained | owner |
+| | mvc's own families | [34](34-mvc-assembler-and-objects.md) Section 3 | that page | with each assembler |
+
+## 6. What the new object forms ask of the linker
+
+| Family | Beyond placing and patching |
+| :--- | :--- |
+| 8051 | separate address spaces as separate regions (code, internal, external); `AJMP`/`ACALL` block check |
+| PIC | pages and banks checked per relocation; the compiled stack is laid out by the compiler, so **one object holds the program** and the linker overlays nothing; configuration words from their own section |
+| STM8 | 24 bit addresses; sections below 64 KiB checked for 16 bit references |
+| PIC24, dsPIC | program addresses count words of 24 bits in a space where each takes two addresses |
+| C2000 | addresses count 16 bit words |
+
+For the last two the ELF byte offsets and the processor's addresses differ; their rules are written with their back ends.
+
+## 7. What is written
+
+Nothing yet. Source files will be `output/link.vtra` (objects, symbols, layout, image), `output/link_script.vtra` and one relocation file per
+family. The check against LLD (same objects and script through both, loaded bytes and symbol values compared) is a test to be written for the
+runners; no workflow is started or changed by this page.
