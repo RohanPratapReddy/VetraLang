@@ -95,10 +95,10 @@ says **accepted**. "Compiles" means the form was taken without a diagnostic.
 | 6.3, 6.4, 7.4, 10 to 12 allocation, `gc`, threads, `$bulk`, traffic controllers, cache control (new) | not accepted | refused by name |
 | 7.5 hardware and lifecycle words, 7.4 `threads:`, `process`, `ack` | not accepted | refused (probes of 2026-12-05): `en`, `dis-en`, `pause`, `threads`, `process`, `counter`, `reset`, `ack` by name |
 | 8 types and escapes | partly | unknown escapes and the types that do not exist are refused; the table was not walked type by type |
-| 9 state machine semantics, 14 the `$stmac` example | not probed | |
+| 9 state machine semantics, 14 the `$stmac` example | partly | probe of 2026-12-05: `on: $ev_name` now names the event `ev_name` (compiled, never run); a guard that names a field of the source state with `$` (`if: $alu_port < 8`) is refused by name; section 9 not probed |
 | 13.1 `$yield`, channels, `$select` | partly | earlier work; `$yield` is taken; not probed again |
 | 13.2, 13.4 pipeline and stealing words (`$latch_push`, `$forward`, `$stall`, `$flush`, `$steal`) | not accepted | refused as unbuilt words |
-| 15 matrix and tensor operators and words | not accepted | `@`, `@*`, `@@`, `*@` on values that do not define them are refused by name (new); `$matmul`, `$einsum`, `$eigval`, `$diagconv` refused as unbuilt words; `$elemul`, `$tprod`, `$dotprod`, `$eigvec` not probed |
+| 15 matrix and tensor operators and words | partly | on tensors (`$vector`, `$matrix`, `$tensor`) `@`, `@*`, `@@` (two matrices: Kronecker; else outer), `*@` (one shape, full sum) and `$matmul`, `$elemul`, `$tprod`, `$tensorproduct`, `$dotprod`, `$dotproduct` compile (written, never run); the accumulation types of 15.8 and contraction over some axes are not built. Refused by name (probes of 2026-12-05): `$einsum`, `$eigval`, `$eigvec`, `$diagconv`, `$solve`, `$det`, `$vec::`, `$mat::`, `$poly::`; `%*` as a missing operator |
 | 16 tensor, vector, matrix, polynomial operations, 17 | not probed | |
 | 6.2 pointer relation operators | not accepted | refused by name (written, untested) |
 | other sections from 3 on | not probed | |

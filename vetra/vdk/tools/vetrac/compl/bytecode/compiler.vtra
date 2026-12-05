@@ -3038,6 +3038,9 @@ $const: int64 C_PBASE <- 3472;
 $const: int64 C_ASYNCLF <- 3480;
 $const: int64 C_SHAPE <- 3488;
 $const: int64 MS_AT <- 124;
+$const: int64 MS_ATMUL <- 125;     # "@*"
+$const: int64 MS_ATAT <- 126;      # "@@"
+$const: int64 MS_STARAT <- 127;    # "*@"
 # not a system call: the machine back end exchanges the first of the two cells of the exception handling
 $const: int64 SYS_EXC_SWAP <- 1000;
 $const: int64 ASYNC_TASK <- 1;      # the declared result of an "$async" function is the value
@@ -6087,6 +6090,9 @@ $fn: op_text(int64 op) -> ptr {
     $if (op == VO_OR) { $ret "|"; }
     $if (op == VO_XOR) { $ret "^"; }
     $if (op == MS_AT) { $ret "@"; }
+    $if (op == MS_ATMUL) { $ret "@*"; }
+    $if (op == MS_ATAT) { $ret "@@"; }
+    $if (op == MS_STARAT) { $ret "*@"; }
     $if (op == VO_LT) { $ret "<"; }
     $if (op == VO_LE) { $ret "<="; }
     $if (op == VO_GT) { $ret ">"; }
@@ -6154,7 +6160,7 @@ $fn: combine(ptr cx, int64 op) -> void {
             }
         }
     }
-    $if (op == MS_AT) { p_fail(cx, E_BAD_OPERAND, "no matrix product is defined for these values"); $ret; }
+    $if (op >= MS_AT && op <= MS_STARAT) { p_fail(cx, E_BAD_OPERAND, "no matrix or tensor operator of this kind is defined for these values"); $ret; }
     $if (op >= MS_LL) { multi_scale(cx, op); $ret; }
     $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_FDIV) { op <- VO_DIV; }
     $if ((rd(cx, C_FLAGS) & F_SEED) != 0 && op == VO_SUB && rt == T_PTR && lt != T_PTR) {
@@ -6332,7 +6338,12 @@ $fn: op_at(ptr cx, int64 level) -> int64 {
         $if (v == op1(47)) { $ret VO_DIV; }
         $if (v == op1(37)) { $ret VO_REM; }
         $if (v == op2(47, 47)) { $ret VO_FDIV; }
-        $if (v == op1(64) && rd(cx, P_T) >= T_USER && ty_is_struct(cx, rd(cx, P_T))) { $ret MS_AT; }
+        $if (rd(cx, P_T) >= T_USER && ty_is_struct(cx, rd(cx, P_T))) {
+            $if (v == op1(64)) { $ret MS_AT; }
+            $if (v == op2(64, 42)) { $ret MS_ATMUL; }
+            $if (v == op2(64, 64)) { $ret MS_ATAT; }
+            $if (v == op2(42, 64)) { $ret MS_STARAT; }
+        }
     }
     $ret 0;
 }
@@ -8745,6 +8756,21 @@ $fn: parse_tuple_rest(ptr cx, int64 tw, int64 at, int64 close) -> void {
     p_set(cx, 2, tt, addr);
 }
 
+# at the word of a function spelling of a tensor operator: "(a, b)" is the operator applied to the two values
+$fn: parse_operator_word(ptr cx, int64 op, int64 at) -> void {
+    lex_next(cx);
+    $if (!expect_op(cx, op1(40), "(")) { p_err(cx); $ret; }
+    parse_expr(cx);
+    $if (rd(cx, P_T) == T_ERR) { $ret; }
+    $if (rd(cx, P_T) < T_USER || !ty_is_struct(cx, rd(cx, P_T))) { p_fail(cx, E_BAD_OPERAND, "no matrix or tensor operator of this kind is defined for these values"); $ret; }
+    $if (!expect_op(cx, op1(44), ",")) { p_err(cx); $ret; }
+    ps_push(cx);
+    parse_expr(cx);
+    ps_pop_left(cx);
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    wr(cx, V_SRCOFF, at);
+    combine_op(cx, op);
+}
 $fn: parse_primary(ptr cx) -> void {
     $if (at_bitcast(cx)) { parse_bitcast(cx); $ret; }
     $if (at_word(cx, "$chan")) { parse_chan_expr(cx); $ret; }
@@ -8889,6 +8915,15 @@ $fn: parse_primary(ptr cx) -> void {
         lex_next(cx);
         $if (tok_is_op(cx, op1(40))) { unsafe_need(cx, at, "a slice is made from a pointer inside $unsafe only"); parse_slice_of(cx, want, at); $ret; }
         lex_restore(cx, ssv);
+    }
+    # "$matmul(a, b)" and the other function spellings of the tensor operators (operations 15)
+    $if (k == K_DOLLAR) {
+        $var: int64 mop <- 0;
+        $if (name_is(tok_ptr(cx), tok_len(cx), "$matmul")) { mop <- MS_AT; }
+        $else $if (name_is(tok_ptr(cx), tok_len(cx), "$elemul")) { mop <- MS_ATMUL; }
+        $else $if (name_is(tok_ptr(cx), tok_len(cx), "$tprod") || name_is(tok_ptr(cx), tok_len(cx), "$tensorproduct")) { mop <- MS_ATAT; }
+        $else $if (name_is(tok_ptr(cx), tok_len(cx), "$dotprod") || name_is(tok_ptr(cx), tok_len(cx), "$dotproduct")) { mop <- MS_STARAT; }
+        $if (mop != 0) { parse_operator_word(cx, mop, at); $ret; }
     }
     $if (k == K_DOLLAR && (name_is(tok_ptr(cx), tok_len(cx), "$sizeof") || name_is(tok_ptr(cx), tok_len(cx), "$alignof"))) {
         parse_size_query(cx, name_is(tok_ptr(cx), tok_len(cx), "$alignof"), at);
@@ -9344,7 +9379,11 @@ $fn: literal_field(ptr cx, int64 tid, int64 addr, int64 fi, int64 fat) -> void {
     $var: int64 lmv <- own_whole(cx);
     $var: bool lplace <- own_place(cx);
     $var: int64 lat <- rd(cx, L_START);
-    $if (fi >= 0) { parse_expr_want(cx, rd((rd(ty_rec(cx, tid), 40) + fi * 48) as ptr, 16)); } $else { parse_expr(cx); }
+    $if (fi >= 0) {
+        $var: ptr lfr <- (rd(ty_rec(cx, tid), 40) + fi * 48) as ptr;
+        $if (rd(lfr, 16) >= T_USER && ty_is_slice(cx, rd(lfr, 16)) && !own_is_view_field(cx, rd(lfr, 0))) { own_view_store_check(cx); }
+        parse_expr_want(cx, rd(lfr, 16));
+    } $else { parse_expr(cx); }
     $if (fi >= 0) { own_place_check(cx, lplace, rd((rd(ty_rec(cx, tid), 40) + fi * 48) as ptr, 16), lat); }
     $if (lmv >= 0) { own_event(cx, OWN_MOVE, lmv, lat); }
     $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, fat, 0); }
@@ -10769,7 +10808,7 @@ $fn: end_stmt(ptr cx) -> void {
     $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); $ret; }
     $if (tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { $ret; }
     $if (rd(cx, C_STEPEND) == 1 && tok_is_op(cx, op1(41))) { $ret; }
-    $if (at_matrix_operator(cx)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "the matrix and tensor operators \"@\", \"@*\", \"@@\" and \"*@\" are not built (a struct may define \"@\" itself)"); }
+    $if (at_matrix_operator(cx)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "the matrix and tensor operators \"@\", \"@*\", \"@@\" and \"*@\" need a left value that defines them (a tensor, or a struct with such an \"$operator\")"); }
     $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), ";"); }
     sync_stmt(cx);
     $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); }
@@ -12884,7 +12923,15 @@ $fn: parse_stmt(ptr cx) -> void {
     $var: int64 s0 <- rd(cx, V_COUNT);
     $var: int64 viewed <- slw_place(cx, true);
     $var: int64 fixed <- const_place(cx);
+    $var: bool plainpart <- own_plain_part(cx);
     parse_expr(cx);
+    $if (plainpart && tok_is_op(cx, op2(60, 45)) && rd(cx, P_T) >= T_USER && ty_is_slice(cx, rd(cx, P_T))) {
+        $var: ptr rsv <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, rsv);
+        lex_next(cx);
+        own_view_store_check(cx);
+        lex_restore(cx, rsv);
+    }
     $if (tok_is_op(cx, op2(60, 45)) || compound_op(cx) != 0) { $if (shw) { own_shared_diag(cx, at); } $if (selfw) { recv_mark(cx, rd(cx, P_FN)); } slw_mark(cx, viewed); $if (fixed == 2) { diag_emit(cx, E_CONST_ASSIGN, at, 0); } }
     $if (tok_is_op(cx, op2(60, 45))) {
         stmt_store(cx, s0);

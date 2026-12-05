@@ -171,9 +171,12 @@ $fn: sm_event(ptr cx, ptr sm) -> int64 {
     $if (!tok_word(cx) && rd(cx, L_KIND) != K_STR) { $ret 0; }
     $var: ptr np <- sm_name_ptr(cx);
     $var: int64 nl <- sm_name_len(cx);
+    $var: bool dollar <- rd(cx, L_KIND) == K_DOLLAR;
     lex_next(cx);
     $if (name_is(np, nl, "clock") || name_is(np, nl, "$clock")) { $ret 1; }
     $if (name_is(np, nl, "trigger") || name_is(np, nl, "$trigger")) { $ret 2; }
+    # "on: $ev_x" names the event "ev_x" (operations 14)
+    $if (dollar && nl > 1) { np <- np + 1; nl <- nl - 1; }
     $var: ptr e <- sn_find(sm, np, nl);
     $if (e as int64 != 0 && rd(e, 16) == SN_EVENT) { $ret rd(e, 24); }
     $var: int64 code <- rd(sm, SM_NEXTEV);

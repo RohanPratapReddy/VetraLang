@@ -1916,6 +1916,36 @@ $fn: slw_source(ptr cx) -> int64 {
     lex_restore(cx, sv);
     $ret r;
 }
+# the expression that starts here is kept in a field or element declared plain "[T]": a view that comes from a "&[T]" variable, through a shared
+# reference or from a method that gives a reading view could then be written there, so it is refused
+$fn: own_view_store_check(ptr cx) -> void {
+    $if (!own_shared_rule(cx)) { $ret; }
+    $var: int64 at <- rd(cx, L_START);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $if (tok_is_op(cx, op1(38))) {
+        lex_next(cx);
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); }
+    }
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
+    $var: bool bad <- false;
+    $if (own_walk(cx, w)) {
+        $if (rd(w, OW_GIVES) != 0) { bad <- true; }
+        $else $if (rd(w, OW_NAME) == 0) { bad <- rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || rd(w, OW_VIEWFIELD) != 0 || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE))); }
+    }
+    lex_restore(cx, sv);
+    $if (bad) { diag_emit(cx, E_BORROW, at, "a view for reading only cannot be kept where \"[T]\" is declared, since it could be written there; declare the field \"&[T]\" (E0596)"); }
+}
+# does a place inside a variable (a field or an element of it) start here, one not declared "&[T]"
+$fn: own_plain_part(ptr cx) -> bool {
+    $if (!own_shared_rule(cx)) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
+    $var: bool r <- own_walk(cx, w) && rd(w, OW_NAME) == 0 && rd(w, OW_HOPS) > 0 && rd(w, OW_VIEWFIELD) == 0;
+    lex_restore(cx, sv);
+    $ret r;
+}
 # the expression that starts here is handed to the plain "[T]" parameter k of the function recorded at callee
 $fn: slw_argument(ptr cx, ptr callee, int64 k) -> void {
     $if (!own_shared_rule(cx) || own_lenient(cx, rd(callee, 128))) { $ret; }

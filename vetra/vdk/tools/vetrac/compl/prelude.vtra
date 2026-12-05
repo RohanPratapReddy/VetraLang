@@ -2681,6 +2681,48 @@ $impl: $tensor[T] {
         }
         $ret r;
     }
+    $operator: "@*"(o: $tensor[T]) -> $tensor[T] { $ret $cslf.zip(&o, 2); }
+    # "@@": for two matrices the Kronecker product (m p, n q); for other ranks the outer product, whose axes are those of both operands
+    $operator: "@@"(o: $tensor[T]) -> $tensor[T] {
+        $var: Arr[uint64:6] dims;
+        $var: uint64 rank <- $cslf.rank + o.rank;
+        $var: bool kron <- $cslf.rank == 2 && o.rank == 2;
+        $if (kron) {
+            rank <- 2;
+            dims[0] <- alloc_bytes($cslf.dims[0], o.dims[0], 0);
+            dims[1] <- alloc_bytes($cslf.dims[1], o.dims[1], 0);
+        } $else {
+            $if (rank > 6) { panic("a tensor product would have more than six axes", 43); $unreachable; }
+            $var: uint64 k <- 0;
+            $while (k < $cslf.rank) { dims[k] <- $cslf.dims[k]; k <- k + 1; }
+            k <- 0;
+            $while (k < o.rank) { dims[$cslf.rank + k] <- o.dims[k]; k <- k + 1; }
+        }
+        $var: $tensor[T] r <- $tensor[T]::blank(rank, &dims);
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) {
+            $var: uint64 j <- 0;
+            $while (j < o.count) {
+                $var: uint64 at <- i * o.count + j;
+                $if (kron) { at <- ((i / $cslf.dims[1]) * o.dims[0] + j / o.dims[1]) * dims[1] + (i % $cslf.dims[1]) * o.dims[1] + j % o.dims[1]; }
+                r.put(at, $cslf.get(i) * o.get(j));
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $ret r;
+    }
+    # "*@": the sum of the products of all corresponding elements of two tensors of one shape
+    $operator: "*@"(o: $tensor[T]) -> T {
+        $var: bool same <- $cslf.rank == o.rank;
+        $var: uint64 k <- 0;
+        $while (same && k < $cslf.rank) { same <- $cslf.dims[k] == o.dims[k]; k <- k + 1; }
+        $if (!same) { panic("the shapes of a dot product do not match", 43); $unreachable; }
+        $var: T sum <- 0 as T;
+        $var: uint64 i <- 0;
+        $while (i < $cslf.count) { sum <- sum + $cslf.get(i) * o.get(i); i <- i + 1; }
+        $ret sum;
+    }
     $operator: "=="(o: $tensor[T]) -> bool {
         $if ($cslf.rank != o.rank) { $ret false; }
         $var: uint64 i <- 0;
