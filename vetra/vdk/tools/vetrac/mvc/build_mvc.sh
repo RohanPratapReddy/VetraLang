@@ -51,12 +51,16 @@ if [ -z "$CC" ]; then
 fi
 # the first stage is only a stepping stone (the fixpoint below is built by mvc in strict mode), so a foreign compiler reads the unit in its
 # relaxed dialect: stricter rules of later compl versions then do not stop the chain
-"$CC" build --seed-dialect "$WORK/mvc_unit.vtra" -o "$WORK/first"
+# an mvc as the starting compiler takes the relaxed dialect only in its production build
+FIRST_BUILD=
+if "$CC" --help 2>&1 | grep -q -- '--build=development'; then FIRST_BUILD=--build=production; fi
+"$CC" build $FIRST_BUILD --seed-dialect "$WORK/mvc_unit.vtra" -o "$WORK/first"
 if [ "${MVC_STAGE:-}" = first ]; then
     cp "$WORK/first" "$OUT"
     exit 0
 fi
-"$WORK/first" build "$WORK/mvc_unit.vtra" -o "$WORK/second"
-"$WORK/second" build "$WORK/mvc_unit.vtra" -o "$WORK/third"
+# the compiler itself is a deployed tool: production build, with overflow, shift and index checks on
+"$WORK/first" build --build=production "$WORK/mvc_unit.vtra" -o "$WORK/second"
+"$WORK/second" build --build=production "$WORK/mvc_unit.vtra" -o "$WORK/third"
 cmp -s "$WORK/second" "$WORK/third" || { echo "build_mvc.sh: mvc does not rebuild itself byte for byte" >&2; exit 1; }
 cp "$WORK/second" "$OUT"

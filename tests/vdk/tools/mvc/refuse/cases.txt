@@ -139,7 +139,7 @@ $fn: go() -> void {
     # <BYPASS::$checks:$bounds>
     # </BYPASS::$checks:$bounds>
 }
-=== bypass_unclosed | E1-2403 | --bypass=permit
+=== bypass_unclosed | E1-2403 | --build=production --bypass=permit
 $fn: go() -> void {
     # <BYPASS::$checks:$bounds>
 }
@@ -379,35 +379,35 @@ $fn: tick() -> void { }
 === naked_user | profile_refused |
 @naked
 $fn: tick() -> void { }
-=== tag_firmware | profile_refused | --profile=firmware --bypass=permit
+=== tag_firmware | profile_refused | --profile=firmware --build=production --bypass=permit
 $fn: go() -> void {
     # <BYPASS::$checks:$bounds>
     # </BYPASS::$checks:$bounds>
 }
-=== tag_space | E1-2400 | --bypass=permit
+=== tag_space | E1-2400 | --build=production --bypass=permit
 $fn: go() -> void {
     #  <BYPASS::$checks:$bounds>
 }
-=== tag_lower | E1-2400 | --bypass=permit
+=== tag_lower | E1-2400 | --build=production --bypass=permit
 $fn: go() -> void {
     # <bypass::$checks:$bounds>
 }
-=== tag_selector | E1-2406 | --bypass=permit
+=== tag_selector | E1-2406 | --build=production --bypass=permit
 $fn: go() -> void {
     # <BYPASS::$checks:$nothing>
     # </BYPASS::$checks:$nothing>
 }
-=== tag_bypasses_nothing | E1-2407 | --bypass=permit
+=== tag_bypasses_nothing | E1-2407 | --build=production --bypass=permit
 $fn: go() -> void {
     # <BYPASS::$kernels:$none::$target:$x86_64>
     # </BYPASS::$kernels:$none::$target:$x86_64>
 }
-=== tag_order_contradiction | E1-2407 | --bypass=permit
+=== tag_order_contradiction | E1-2407 | --build=production --bypass=permit
 $fn: go() -> void {
     # <BYPASS::$order:[$program, $relaxed]>
     # </BYPASS::$order:[$program, $relaxed]>
 }
-=== tag_after_block_comment | E1-2402 | --bypass=permit
+=== tag_after_block_comment | E1-2402 | --build=production --bypass=permit
 $fn: go() -> void {
     /? note ?/ # <BYPASS::$checks:$bounds>
     # </BYPASS::$checks:$bounds>
@@ -417,7 +417,7 @@ $lang:
 # <[BYPASS]::$kernels:$all>
 6;
 $fn: go() -> void { }
-=== tag_inside_directive | E1-2402 | --bypass=permit
+=== tag_inside_directive | E1-2402 | --build=production --bypass=permit
 $lang:
 # <[BYPASS]::$kernels:$all>
 6;
@@ -429,12 +429,12 @@ $fn: gone() -> void {
     # </BYPASS::$checks:$bounds>
 }
 $fn: go() -> void { }
-=== tag_line_form_in_removed_item | E1-2402 | --bypass=permit
+=== tag_line_form_in_removed_item | E1-2402 | --build=production --bypass=permit
 @cfg(target_os = "none")
 # <[BYPASS]::$kernels:$all>
 $fn: gone() -> void { }
 $fn: go() -> void { }
-=== tag_firmware_in_removed_item | profile_refused | --profile=firmware --bypass=permit
+=== tag_firmware_in_removed_item | profile_refused | --profile=firmware --build=production --bypass=permit
 @cfg(target_os = "linux")
 $fn: gone() -> void {
     # <BYPASS::$checks:$bounds>
@@ -574,9 +574,9 @@ $fn: go() -> void {
 $struct: S { int64 a; }
 === extern_body_var | bad_variable | --profile=kernel
 $extern: "C" { $var: int64 y <- 2; }
-=== intrinsic_relaxed | unknown_name | --seed-dialect
+=== intrinsic_relaxed | unknown_name | --build=production --seed-dialect
 $fn: go() -> int64 { $ret __simd_add8__(1, 2); }
-=== assert_relaxed | unknown_name | --seed-dialect
+=== assert_relaxed | unknown_name | --build=production --seed-dialect
 $fn: go() -> void { assert(1 == 1); }
 === borrow_two_exclusive | E2001 |
 $fn: go() -> int64 { $var: int64 x <- 0; $var: &mut int64 a <- &mut x; $var: &mut int64 b <- &mut x; $ret *a + *b; }
@@ -2327,3 +2327,19 @@ $fn: go() -> void { page_forget(0); }
 === privilege_user | profile_refused |
 $import: kernel/privilege;
 $fn: go() -> void { msr_write(0, 0); }
+=== development_checks_off | check_disabled_in_development | --checks=off
+$fn: go() -> void { }
+=== development_checks_off_named | check_disabled_in_development | --build=development --checks=off
+$fn: go() -> void { }
+=== development_checks_off_kernel | check_disabled_in_development | --profile=kernel --checks=off
+$fn: go() -> void { }
+=== development_bypass | check_disabled_in_development | --bypass=permit
+$fn: go() -> void { }
+=== development_seed_dialect | check_disabled_in_development | --seed-dialect --checks=on
+$fn: go() -> void { }
+=== production_budget | production_budget | --build=production --budget-seconds=5
+$fn: go() -> void { }
+=== budget_nothing | budget_range | --budget-seconds=0
+$fn: go() -> void { }
+=== budget_endless | budget_range | --budget-stack=99999999999999999999
+$fn: go() -> void { }

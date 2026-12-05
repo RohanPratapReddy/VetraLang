@@ -90,7 +90,7 @@ applied at compile time before types are laid out.
 
 | Item | State |
 | :--- | :--- |
-| development and production builds, refusal of disabling switches | planned |
+| development and production builds, refusal of disabling switches | built (`mvc/refuse/cases.txt`) |
 | trap and fault reports with lines | planned |
 | null check, stack and time budget | planned |
 | memory budget and leak report | planned |
