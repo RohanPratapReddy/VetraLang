@@ -406,36 +406,42 @@ No library sets up a phase locked loop, flash wait states or a system clock tree
 
 | Library | Parts | Watchdog | Pins | Clock | Second core |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `devices/stm32` | the six STM32 chips of Section 4 | independent watchdog: start, feed | port clock; input, output, set, read (F1 form separate) | external high speed oscillator | none on these parts as described |
+| `devices/stm32` | the six STM32 chips of Section 4 | independent watchdog: start, feed, window (F0, G0, L4, H7); window watchdog: clock, start, feed, counter, early warning | port clock; input, output, set, read (F1 form separate) | external high speed oscillator | none on these parts as described |
 | `devices/rp2040` | `rp2040` | start, feed (erratum RP2040-E1 counted) | reset release, input, output, set, read | crystal oscillator | `core/pico_second` |
 | `devices/rp2350` | `rp2350`, `rp2350-riscv` | start, feed | the same, with the pad isolation lifted | crystal oscillator | `core/pico_second`, both architectures |
 | `devices/nrf` | `nrf52840`, `nrf5340-*` (secure addresses on the application core) | start, feed | input, output, set, read | high frequency crystal | `nrf5340_network_core` releases or holds the network core; `nrf5340_network_core_release_long` is the sequence of the maker's reset driver for silicon with erratum 161 (the program decides whether its silicon has it) |
-| `devices/esp32c3` | `esp32c3` | switches off the three watchdogs of a flash boot | `devices/esp_pins` | not written | single core |
+| `devices/esp32c3` | `esp32c3` | switches off the three watchdogs of a flash boot | `devices/esp_pins` | `devices/esp_clock` | single core |
 | `devices/msp430` | the MSP430 chips | hold, start, feed | port 1; `msp430_pins_unlock` for FR parts | calibrated oscillator of the G2xx parts | single core |
-| `devices/pic32mx` | the PIC32MX chips | on, off, feed | port B | not written (configuration words) | single core |
-| `devices/arm_state` | `bcm2835`, `sam9x60`, `sama5d27` | disable (SAM parts) | BCM2835 | BCM2835 counter read | single core |
+| `devices/pic32mx` | the PIC32MX chips | on, off, feed | port B | oscillator control behind the system key (interrupts off around each write): source switch, peripheral bus and fast oscillator dividers, secondary oscillator | single core |
+| `devices/arm_state` | `bcm2835`, `sam9x60`, `sama5d27` | disable (SAM parts); SAM9X60: window and early interrupt | BCM2835; SAM9X60: direction, peripheral function, pull, set, read; SAMA5D27: line security, configuration, set, read | SAM9X60 and SAMA5D27: peripheral clock gates, main crystal; BCM2835 counter read | single core |
 | `devices/gr712rc` | `gr712rc` | timer 4: start, feed | serial port 1: start, send | timer scaler | `gr712rc_second_processor` |
-| `devices/mpc860` | `mpc860` | disable (write once), feed | not written | not written | single core |
-| `devices/avr_watchdog` | ATmega48A to 328P, 640 to 2560, 16U4, 32U4, ATtiny25/45/85, 24A/44A/84A; ATmega8A, ATtiny26; ATtiny1614/1616/1617, 3216/3217, AVR128DB, AVR32DB, AVR64DD; XMEGA AU (four designs, functions of their own) | start, set, off, feed (timed sequences with interrupts masked); window on XMEGA AU | `devices/avr_pins`: input, output, set, read (classic and port module forms) | `devices/avr_clock`: the clock prescaler | single core |
+| `devices/mpc860` | `mpc860` | disable (write once), feed | ports A to D: input, output, set, read | the dividers of `SCCR` behind its key register, clock output, time base source | single core |
+| `devices/avr_watchdog` | ATmega48A to 328P, 640 to 2560, 16U4, 32U4, 164A to 1284P, 8U2/16U2/32U2, ATtiny25/45/85, 24A/44A/84A, 13A, 2313A/4313; ATmega8A, 32A, ATtiny26; ATtiny212/214/412/414/416, 1614/1616/1617, 3216/3217, AVR128DB, AVR32DB, AVR64DD; XMEGA AU (four designs, functions of their own) | start, set, off, feed (timed sequences with interrupts masked); window on XMEGA AU | `devices/avr_pins`: input, output, set, read (classic and port module forms) | `devices/avr_clock`: the clock prescaler (not ATmega8A, 32A, ATtiny26) | single core |
+| `devices/avr_reduced` | `attiny4`, `attiny5`, `attiny9`, `attiny10`, `attiny20` | start, set, off, feed | direction, set, pull up, read | the clock prescaler | single core |
 | `devices/esp_pins` | `esp32`, `esp32s2`, `esp32s3`, `esp32c3`, `esp32c6`, `esp8266` (functions named after the part) | see `devices/esp_watchdog` | input, output, set, read | none | none |
-| `devices/samd21` | `samd21g18a` | start, off, feed; clock channel from a generator the program runs | input, output, set, read | the watchdog's channel only | single core |
-| `devices/samd51` | `samd51j19a` | start, off, feed | input, output, set, read | not written | single core |
+| `devices/samd21` | `samd21g18a` | start, off, feed, window, early warning; clock channel from a generator the program runs | input, output, set, read | bus clock gates and dividers, 8 MHz oscillator, both crystals, generators, peripheral channels | single core |
+| `devices/samd51` | `samd51j19a` | start, off, feed, window, early warning | input, output, set, read | bus clock gates, processor divider, crystals, generators, peripheral channels | single core |
 | `devices/ch32v003` | `ch32v003` | independent watchdog: start (with the low speed oscillator), feed; window watchdog: start, feed, counter, early warning | port clock; input, output, set, read | the watchdog's oscillator only | single core |
 | `devices/gd32vf103` | `gd32vf103cb` | free watchdog: start (with the 40 kHz oscillator), feed; window watchdog: start, feed, counter, early warning | port clock; input, output, set, read | the watchdog's oscillator only | single core |
 | `devices/fe310` | `fe310` | start, off, feed | input, output, set, read | crystal oscillator, loop bypassed | single core |
-| `devices/imxrt1062` | `imxrt1062`, `imxrt1062-flash` | the two older watchdogs: start, feed; RTWDOG: start, off, feed | direction, set, read (no pin multiplexing) | not written (no clock gates) | single core |
-| `devices/esp_watchdog` | `esp32`, `esp32s2`, `esp32s3`, `esp32c6`, `esp8266` | switches off the watchdogs that guard a start; ESP8266: off, feed | `devices/esp_pins` | not written | `devices/esp_second` for `esp32` and `esp32s3` |
+| `devices/imxrt1062` | `imxrt1062`, `imxrt1062-flash` | the two older watchdogs: start, feed, early interrupt; RTWDOG: start (also with interrupt), off, feed | pin multiplexer, input selection, pad settings, fast port selection; direction, set, read | clock gates, 24 MHz crystal | single core |
+| `devices/esp_watchdog` | `esp32`, `esp32s2`, `esp32s3`, `esp32c6`, `esp8266` | switches off the watchdogs that guard a start; ESP8266: off, feed | `devices/esp_pins` | `devices/esp_clock` | `devices/esp_second` for `esp32` and `esp32s3` |
+| `devices/esp_clock` | `esp32`, `esp32s2`, `esp32s3`, `esp32c3`, `esp32c6`, `esp8266` (functions named after the part) | none | none | processor clock from the crystal divided down, and back to the saved setting; ESP8266: processor clock doubled or not | none |
 | `devices/esp_second` | `esp32`, `esp32s3` | none | none | the second processor's clock gate | `esp32_second_start`, `esp32s3_second_start` through the ROM function the maker's start up code uses; for programs built with `--chip`; programs that run from flash (Section 4.2) take `esp32_second_start_from_flash`, which first gives the second processor of an ESP32 the first one's flash map and buses and turns its cache on through the ROM functions, or `esp32s3_second_start_from_flash`, which opens the second processor's buses to the shared caches from internal memory, with the caches off, if the boot loader left them shut (assembled only); the second stack must lie above `__mvc_stack_limit` in a development build |
 
 Not written, and why:
 
 | Item | Reason |
 | :--- | :--- |
-| watchdog of ATmega4808/4809 and AVR128DA | the maker's server refused their data sheets |
-| watchdog, pins and clocks of other AVR parts (among them XMEGA outside the AU family, the reduced core parts) | their documents were not read; codable from them |
-| window watchdogs of the STM32 chips and others; window and early warning modes of the independent watchdogs, SAM D21 and D51; always-on settings | codable from maker documents; not written |
-| clocks of SAM D21 and D51, i.MX RT, MPC860, SAM9X60, SAMA5D2, PIC32MX, ESP chips, ESP32-C3; pins of MPC860, SAM9X60 and SAMA5D2; pin multiplexing and clock gates of i.MX RT | codable where the documents can be had; not written |
-| phase locked loops, flash wait states, clock trees | depend on the board; not written |
+| watchdog of ATmega4808/4809, ATmega328PB, ATmega16A, ATtiny40, ATtiny102/104 and AVR128DA (and for the reduced core ones among them pins and clock) | the maker's server refused their data sheets |
+| watchdog, pins and clocks of other AVR parts (among them XMEGA outside the AU family) | their documents were not read; codable where they can be had |
+| window mode of the i.MX RT `RTWDOG` | its reference manual was not obtained |
+| window of the SAMA5D2 watchdog | only the captions of the device file were obtained; the data sheet was refused |
+| window of the PIC32MX watchdog | the maker's server refused the family manual's watchdog section |
+| a check of the SAM D21 window, early warning and clock functions and of the SAMA5D27 pin and clock functions against a data sheet | refused; they follow the device files and component headers alone |
+| always-on and fuse or option settings of watchdogs; interrupt stages of the Espressif timer group watchdogs | codable from maker documents; not written |
+| phase locked loops (also a return to the Espressif loop other than by restoring the saved setting), flash wait states, voltage levels, clock trees | depend on the board; not written |
+| further clock functions: root multiplexers and dividers of the i.MX RT, processor and bus clock selection of the SAM9X60 and SAMA5D2, peripheral clock gates of the Espressif parts, peripheral module disable of the PIC32MX | codable; not written, the libraries are kept small |
 | second cores of `stm32h7` dual core parts | no such chip is described |
 
 Sources of these (2026-12-05, reference only where the maker's copyright holds): AVR data sheets and device files; the SAM D21 and D51 device
@@ -455,3 +461,10 @@ ESP32-S2, loader sources and linker script templates of `esp-idf` release/v5.4, 
 pin registers `gpio_reg.h`, `io_mux_reg.h`, `gpio_sig_map.h`, `reg_base.h` of `esp-idf` and `gpio_register.h`, `pin_mux_register.h` of
 `ESP8266_RTOS_SDK`; data sheets and manuals of ATmega8A, ATtiny26, ATtiny3216, AVR128DB, AVR32DB, AVR64DD and XMEGA AU from the maker's site;
 `ch32v00x_wwdg.c` of `openwch/ch32v003`; `sifive_fe310-g000_pll.c` and `_hfxosc.c` of `sifive/freedom-metal`.
+
+Sources added for the window watchdogs, clocks, pins and further AVR parts: the window and independent watchdog drivers of the maker's STM32 HAL
+repositories; the SAM D5x/E5x family data sheet; the device files and component headers of the SAM D21, SAM D51, SAM9X60 and SAMA5D27 packs;
+the SAM9X60 data sheet; the MPC860 user's manual; `PERI_CCM.h`, `PERI_CCM_ANALOG.h`, `PERI_IOMUXC*.h`, `fsl_clock.h`, `fsl_clock.c` and
+`fsl_iomuxc.h` of `mcux-devices-rt`; the PIC32 family manual's oscillator section (DS61112H) and device files; `clk_tree_ll.h`, `rtc_clk.c` and
+the register headers of `esp-idf` release/v5.4; data sheets and device files of ATmega164A to 1284P, 8U2/16U2/32U2, 32A, ATtiny13A,
+2313A/4313, 212 to 416, 4/5/9/10 and 20.

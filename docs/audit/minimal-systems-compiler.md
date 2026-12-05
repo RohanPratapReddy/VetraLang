@@ -1096,3 +1096,33 @@ Waits for the owner, or for something only the owner can provide:
 | the open questions (`$race`, interrupt masked atomics on ARMv6-M, channel alignment, the shield drop limit, page 30 word meanings, page 33 Section 11, assemblers, linkers, the m68k convention, the base PowerPC supplement) | the owner |
 | the families of page 29, Section 8 and Section 12, that name a missing document, assembler or linker | the owner |
 | linking and running anything | linkers, boards or models, and the final test round |
+
+## Pass of 2026-12-05: window watchdogs, clocks, pins and further AVR parts
+
+**Written and compiled only; no test program was run, nothing was linked for a chip.** This section replaces the list "Can still be written
+without a decision of the owner" of the section above; its owner table stays.
+
+| Commit | What |
+| :--- | :--- |
+| 0c85793a7 | STM32 window watchdogs and the window of the independent watchdog; SAM9X60 watchdog window and interrupt; SAM D21 and D51 window and early warning; i.MX RT1062 early interrupts |
+| 22ad5072a | clocks of SAM D21, SAM D51, i.MX RT1062, MPC860, SAM9X60, SAMA5D27; pins of MPC860, SAM9X60, SAMA5D27; pin multiplexing of the i.MX RT1062 |
+| 72f460e78 | `devices/esp_clock` for six Espressif chips; oscillator control of the PIC32MX |
+| eeefa9306 | `devices/avr_reduced` (ATtiny4/5/9/10, 20); the classic and tinyAVR libraries cover the further parts of page 29, Section 13, after their data sheets were read |
+
+Checked by compiling alone: the device test parts compiled for their chips, development and production. The parts ATtiny13A, ATmega32A,
+ATtiny212/214/412/414/416, ATmega8U2, ATmega32U2, ATtiny4313 and ATmega164A to 644A have no chip description, so nothing was compiled for them
+by name; their addresses were compared with device files. Every register value comes from the sources of page 29; none was tried on a chip or
+a model of one.
+
+Left out, and why: the documents the makers' servers refused (SAM D21 data sheet, so its new functions follow the device file and headers;
+SAMA5D2 data sheet, so no window of its watchdog; PIC32 family manual, watchdog section; data sheets of ATmega328PB, ATmega16A, ATtiny40,
+ATtiny102/104, ATmega4808/4809, AVR128DA); the i.MX RT reference manual (no window of the `RTWDOG`).
+
+Can still be written without a decision of the owner. None of it was part of this pass's list; all of it widens coverage:
+
+| Item | Where the facts are |
+| :--- | :--- |
+| chip descriptions for the AVR parts above that lack one | device files |
+| libraries for yet other AVR parts and the XMEGA families outside AU | their data sheets, where the maker gives them |
+| always-on and fuse or option settings of watchdogs; interrupt stages of the Espressif timer group watchdogs | maker documents |
+| further clock functions (i.MX RT root multiplexers and dividers, SAM9X60 and SAMA5D2 processor and bus clock selection, Espressif peripheral clock gates, PIC32MX module disable) | maker documents and headers |
