@@ -1,0 +1,84 @@
+$lang: 6;
+# artifact.vtra : the serialized form of a module. The design page asks for an engine configuration fingerprint, a CRC and, with an artifact key, a MAC, and
+# refuses unsigned artifacts in release builds; this library has no compiled tier, so an artifact carries the module's own bytes, always needs a key, and is
+# decoded and validated again when it is loaded. The layout is this implementation's:
+#   magic (8)  fingerprint (32)  module length (8, little endian)  module  CRC-32 of all before (4, little endian)  HMAC-SHA-256 of all before (32)
+$import: ./errors;
+$import: ./module;
+$import: ./machine;
+$import: ../common/bytes;
+$import: ../../../vdk/vre/vlib/_base/crypto/fixed/mac_derive;
+$import: ../../../vdk/vre/vlib/_base/crypto/hash/digest/sha256;
+$import: ../../../vdk/vre/vlib/_base/encoding/compression/support/checksum;
+
+$const: uint64 WASM_ARTIFACT_HEADER <- 48;
+$const: uint64 WASM_ARTIFACT_TRAILER <- 36;
+$const: uint64 WASM_ARTIFACT_MIN_KEY <- 32;
+$const: uint64 WASM_ARTIFACT_MAX_KEY <- 1024;
+
+# eight bytes that name the form: 0, "vwart", 0, the version of the layout
+$fn: wasm_artifact_magic() -> $list[uint8] {
+    $ret [0, 0x76, 0x77, 0x61, 0x72, 0x74, 0, 1];
+}
+
+# what this engine accepts; the text changes when the accepted language changes, and older artifacts are then refused
+$fn: wasm_artifact_fingerprint() -> $list[uint8] {
+    $var: str text <- "interpreter: core, sign extension, saturating truncation, bulk memory, multiple values, reference types";
+    $var: $list[uint8] bytes <- [];
+    $var: uint64 i <- 0;
+    $while (i < text.length) { bytes.push(text.byte_at(i)); i <- i + 1; }
+    $var: Arr[uint8:32] out;
+    hash_sha256_digest(bytes[0:bytes.len()], out[0:32]);
+    $var: $list[uint8] d <- [];
+    i <- 0;
+    $while (i < 32) { d.push(out[i]); i <- i + 1; }
+    $ret d;
+}
+
+$fn: wasm_artifact_refused(at: uint64) -> Result[$list[uint8], WasmFault] {
+    $ret Result[$list[uint8], WasmFault]::Err(wasm_fault(VirtWasmError::ERR_VIRT_WASM_COMPILE_FAILED, at));
+}
+
+# the artifact of a module that validates; the key is 32 to 1024 bytes
+$fn: WasmModule_serialize(image: &$list[uint8], key: &$list[uint8]) -> Result[$list[uint8], WasmFault] {
+    $if (key.len() < WASM_ARTIFACT_MIN_KEY || key.len() > WASM_ARTIFACT_MAX_KEY) { $ret wasm_artifact_refused(key.len()); }
+    WasmModule_validate(image.clone())?;
+    $var: $list[uint8] out <- wasm_artifact_magic();
+    $var: $list[uint8] print <- wasm_artifact_fingerprint();
+    $var: uint64 i <- 0;
+    $while (i < 32) { out.push(print[i]); i <- i + 1; }
+    virt_push_le(&mut out, 8, image.len());
+    i <- 0;
+    $while (i < image.len()) { out.push(image[i]); i <- i + 1; }
+    $var: uint64 crc <- compress_crc32(0, out[0:out.len()]);
+    virt_push_le(&mut out, 4, crc);
+    $var: Arr[uint8:32] tag;
+    crypto_hmac_sha256(key[0:key.len()], out[0:out.len()], &mut tag[0:32]);
+    i <- 0;
+    $while (i < 32) { out.push(tag[i]); i <- i + 1; }
+    $ret Result[$list[uint8], WasmFault]::Ok(out);
+}
+
+# The module bytes of an artifact made with this key by this engine, validated again. Nothing in the artifact is looked at before its MAC agrees, apart from
+# its size; a MAC does not make a module safe, so validation is never skipped.
+$fn: WasmModule_deserialize(artifact: &$list[uint8], key: &$list[uint8]) -> Result[$list[uint8], WasmFault] {
+    $if (key.len() < WASM_ARTIFACT_MIN_KEY || key.len() > WASM_ARTIFACT_MAX_KEY) { $ret wasm_artifact_refused(key.len()); }
+    $if (artifact.len() < WASM_ARTIFACT_HEADER + WASM_ARTIFACT_TRAILER || artifact.len() > WASM_ARTIFACT_HEADER + WASM_ARTIFACT_TRAILER + WASM_MAX_IMAGE) {
+        $ret wasm_artifact_refused(artifact.len());
+    }
+    $var: uint64 signed <- artifact.len() - 32;
+    $if (!crypto_hmac_sha256_verify(key[0:key.len()], artifact[0:signed], artifact[signed:artifact.len()])) { $ret wasm_artifact_refused(signed); }
+    $var: uint64 summed <- signed - 4;
+    $if (compress_crc32(0, artifact[0:summed]) != virt_get_le(artifact, summed, 4)) { $ret wasm_artifact_refused(summed); }
+    $var: $list[uint8] magic <- wasm_artifact_magic();
+    $var: $list[uint8] print <- wasm_artifact_fingerprint();
+    $var: uint64 i <- 0;
+    $while (i < 8) { $if (artifact[i] != magic[i]) { $ret wasm_artifact_refused(i); } i <- i + 1; }
+    i <- 0;
+    $while (i < 32) { $if (artifact[8 + i] != print[i]) { $ret wasm_artifact_refused(8 + i); } i <- i + 1; }
+    $var: uint64 length <- virt_get_le(artifact, 40, 8);
+    $if (length != summed - WASM_ARTIFACT_HEADER) { $ret wasm_artifact_refused(40); }
+    $var: $list[uint8] image <- virt_slice_copy(artifact, WASM_ARTIFACT_HEADER, length);
+    WasmModule_validate(image.clone())?;
+    $ret Result[$list[uint8], WasmFault]::Ok(image);
+}
