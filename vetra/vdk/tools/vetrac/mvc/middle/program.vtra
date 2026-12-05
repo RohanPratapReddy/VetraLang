@@ -227,7 +227,7 @@ $fn: resolve_signature(ptr cx, ptr g) -> void {
     $if (!begin_resolving(cx, g)) { $ret; }
     $var: ptr decl <- rdp(g, G_DECL);
     $var: ptr held <- enter_module(cx, decl);
-    $var: ptr t <- ty_new(cx, K_FN, 8, 8);
+    $var: ptr t <- ty_new(cx, K_FN, word_bytes(cx), word_bytes(cx));
     $var: ptr params <- list_new(cx);
     $var: ptr p <- rdp(decl, N_B);
     $while (p as int64 != 0) {
@@ -338,8 +338,8 @@ $fn: lower_function(ptr cx, ptr g) -> void {
         wr(l, LC_OFFSET, frame_space(cx, rdp(p, N_TOK), ty_size(pt), ty_align(pt)));
         $if (reference_kind(rdp(p, N_B)) != 0) { wr(l, LC_REFERENCE, 1); }
         $if (ty_kind(pt) == K_VIEW) {
-            ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, word, 8);
-            ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET) - 8, 0, word + 1, 8);
+            ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, word, word_bytes(cx));
+            ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET) - word_bytes(cx), 0, word + 1, word_bytes(cx));
             word <- word + 2;
         } $else {
             ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, word, width_of(pt));

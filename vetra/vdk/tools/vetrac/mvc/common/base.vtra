@@ -54,11 +54,18 @@ $const: int64 PROFILE_USER <- 3;
 $const: int64 TARGET_X86_64 <- 1;
 $const: int64 TARGET_ARM64 <- 2;
 $const: int64 TARGET_RISCV64 <- 3;
+# the targets with 32 bit pointers come after every target with 64 bit pointers
+$const: int64 TARGET_RISCV32 <- 4;
+$const: int64 TARGET_THUMB <- 5;
 
 $fn: rd(ptr p, int64 off) -> int64 { $ret load_i64(p + off); }
 $fn: wr(ptr p, int64 off, int64 v) -> void { store_i64(p + off, v); }
 $fn: rdp(ptr p, int64 off) -> ptr { $ret load_i64(p + off) as ptr; }
 $fn: wrp(ptr p, int64 off, ptr v) -> void { store_i64(p + off, v as int64); }
+# the pointer width of the build target in bytes: the size of a pointer, of usize and isize and of a slice's count. It says nothing about
+# the compiler itself, which keeps every value of the target in 64 bits.
+$fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) >= TARGET_RISCV32) { $ret 4; } $ret 8; }
+$fn: narrow_pointers(ptr cx) -> bool { $ret word_bytes(cx) < 8; }
 $fn: byte_at(ptr p, int64 off) -> int64 { $var: int64 b <- load_u8(p + off); $ret b; }
 $fn: byte_put(ptr p, int64 off, int64 v) -> void { store_u8(p + off, (v & 255) as uint8); }
 

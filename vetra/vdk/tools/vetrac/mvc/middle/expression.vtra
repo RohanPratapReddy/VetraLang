@@ -115,7 +115,13 @@ $fn: settle(ptr cx, ptr at, ptr v) -> ptr {
 }
 $fn: add_offset(ptr cx, ptr at, int64 base, int64 offset) -> int64 {
     $if (offset == 0) { $ret base; }
-    $ret ir_value(cx, at, IR_BINARY, base, ir_constant(cx, at, offset), B_ADD, 8);
+    $ret address_math(cx, at, B_ADD, base, ir_constant(cx, at, offset));
+}
+# arithmetic on addresses, offsets and counts: unchecked, in the pointer width, so that the result is again a whole address
+$fn: address_math(ptr cx, ptr at, int64 op, int64 a, int64 b) -> int64 { $ret ir_value(cx, at, IR_BINARY, a, b, op, word_bytes(cx)); }
+# an offset that moves a pointer is no wider than the pointer: nothing would notice the bits that are lost
+$fn: offset_fits(ptr cx, ptr at, ptr t) -> void {
+    $if (ty_is_int(t) && ty_size(t) > word_bytes(cx)) { fail_types(cx, at, "offset_too_wide", "an offset of a pointer is no wider than usize on this target: cast it", t, t_usize(cx)); }
 }
 
 # a value of type t from the value v of another type, bit pattern truncated or extended
@@ -295,12 +301,13 @@ $fn: element_size(ptr cx, ptr at, ptr t) -> int64 {
 }
 $fn: scaled(ptr cx, ptr at, ptr n, int64 size) -> int64 {
     $var: ptr t <- type_of(n);
-    $if (ty_is_literal(t)) { t <- t_i64(cx); n <- convert(cx, at, n, t); }
+    $if (ty_is_literal(t)) { t <- t_isize(cx); n <- convert(cx, at, n, t); }
     $if (!ty_is_int(t)) { fail_types(cx, at, "type_mismatch", "an integer is needed here", t, 0 as ptr); }
+    offset_fits(cx, at, t);
     $if (mode_of(n) == V_CONST) { $ret ir_constant(cx, at, rd(n, VL_V) *% size); }
     $var: int64 d <- load_value(cx, at, n);
     $if (size == 1) { $ret d; }
-    $ret ir_value(cx, at, IR_BINARY, d, ir_constant(cx, at, size), B_MUL, 8);
+    $ret address_math(cx, at, B_MUL, d, ir_constant(cx, at, size));
 }
 $fn: pointer_arithmetic(ptr cx, ptr at, int64 op, ptr left, ptr right) -> ptr {
     $var: ptr lt <- type_of(left);
@@ -310,21 +317,24 @@ $fn: pointer_arithmetic(ptr cx, ptr at, int64 op, ptr left, ptr right) -> ptr {
         $if (bin != B_SUB || !(ty_equal(lt, rt) || seed(cx))) { fail_types(cx, at, "type_mismatch", "these pointers do not combine", lt, rt); }
         $var: int64 size <- element_size(cx, at, lt);
         $var: int64 a <- load_value(cx, at, left);
-        $var: int64 d <- ir_value(cx, at, IR_BINARY, a, load_value(cx, at, right), B_SUB, 8);
-        $if (size > 1) { d <- ir_value(cx, at, IR_BINARY, d, ir_constant(cx, at, size), B_DIVIDE, 8 + W_SIGNED); }
-        $ret temporary(cx, t_i64(cx), d);
+        # the difference is an isize: on narrow targets it is cut and extended as one
+        $var: int64 w <- word_bytes(cx);
+        $if (narrow_pointers(cx)) { w <- w + W_SIGNED; }
+        $var: int64 d <- ir_value(cx, at, IR_BINARY, a, load_value(cx, at, right), B_SUB, w);
+        $if (size > 1) { d <- ir_value(cx, at, IR_BINARY, d, ir_constant(cx, at, size), B_DIVIDE, word_bytes(cx) + W_SIGNED); }
+        $ret temporary(cx, t_isize(cx), d);
     }
     $if (ty_kind(lt) == K_PTR) {
         $var: int64 a <- load_value(cx, at, left);
         $var: int64 b <- scaled(cx, at, right, element_size(cx, at, lt));
-        $ret temporary(cx, lt, ir_value(cx, at, IR_BINARY, a, b, bin, 8));
+        $ret temporary(cx, lt, address_math(cx, at, bin, a, b));
     }
     $if (bin == B_SUB) {
         $if (!seed(cx)) { fail_types(cx, at, "type_mismatch", "a pointer cannot be subtracted from an integer", lt, rt); }
         $ret binary(cx, at, op, left, cast(cx, at, right, t_i64(cx)));
     }
     $var: int64 a <- scaled(cx, at, left, element_size(cx, at, rt));
-    $ret temporary(cx, rt, ir_value(cx, at, IR_BINARY, a, load_value(cx, at, right), bin, 8));
+    $ret temporary(cx, rt, address_math(cx, at, bin, a, load_value(cx, at, right)));
 }
 $fn: shift(ptr cx, ptr at, int64 op, ptr left, ptr right) -> ptr {
     $var: ptr lt <- type_of(left);
@@ -574,12 +584,12 @@ $fn: view_element(ptr cx, ptr n, ptr v) -> ptr {
         x <- load_value(cx, at, i);
     }
     $if (rd(cx, X_CHECKS) != 0 && (rd(cx, X_DROPS) & DROP_BOUNDS) == 0) { ir_emit(cx, at, IR_BOUNDS_WITHIN, 0, x, view_count(cx, at, v), 0, 8); }
-    $if (ty_size(e) > 1) { x <- ir_value(cx, at, IR_BINARY, x, ir_constant(cx, at, ty_size(e)), B_MUL, 8); }
-    $var: int64 base <- ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, 8);
-    $ret value(cx, V_ADDRESS, e, ir_value(cx, at, IR_BINARY, base, x, B_ADD, 8));
+    $if (ty_size(e) > 1) { x <- address_math(cx, at, B_MUL, x, ir_constant(cx, at, ty_size(e))); }
+    $var: int64 base <- ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, word_bytes(cx));
+    $ret value(cx, V_ADDRESS, e, address_math(cx, at, B_ADD, base, x));
 }
 # the count of the slice at the address of v
-$fn: view_count(ptr cx, ptr at, ptr v) -> int64 { $ret ir_value(cx, at, IR_LOAD, add_offset(cx, at, rd(v, VL_V), 8), 0, 0, 8); }
+$fn: view_count(ptr cx, ptr at, ptr v) -> int64 { $ret ir_value(cx, at, IR_LOAD, add_offset(cx, at, rd(v, VL_V), word_bytes(cx)), 0, 0, word_bytes(cx)); }
 # "s.len()" of a slice, an array or a referenced array; null when the field is something else (a function pointer of a structure)
 $fn: length_call(ptr cx, ptr n, ptr v) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
@@ -588,9 +598,9 @@ $fn: length_call(ptr cx, ptr n, ptr v) -> ptr {
     $if (!(ty_kind(t) == K_VIEW || ty_kind(t) == K_ARRAY || array_pointer(t))) { $ret 0 as ptr; }
     need_arguments(cx, n, 0);
     wr(field, N_FLAGS, NF_LENGTH);
-    $if (ty_kind(t) == K_VIEW) { $ret temporary(cx, t_u64(cx), view_count(cx, at, v)); }
+    $if (ty_kind(t) == K_VIEW) { $ret temporary(cx, t_usize(cx), view_count(cx, at, v)); }
     $if (ty_kind(t) == K_PTR) { t <- ty_elem(t); }
-    $ret constant(cx, t_u64(cx), rd(t, TY_COUNT), 0);
+    $ret constant(cx, t_usize(cx), rd(t, TY_COUNT), 0);
 }
 $fn: lower_index(ptr cx, ptr n) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
@@ -616,8 +626,8 @@ $fn: lower_index(ptr cx, ptr n) -> ptr {
             $if (!ty_is_int(type_of(i))) { fail_types(cx, at, "type_mismatch", "an index is an integer", type_of(i), 0 as ptr); }
             $var: int64 x <- load_value(cx, at, i);
             $if (rd(cx, X_CHECKS) != 0 && (rd(cx, X_DROPS) & DROP_BOUNDS) == 0) { ir_emit(cx, at, IR_BOUNDS, 0, x, 0, rd(t, TY_COUNT), 8); }
-            $if (ty_size(e) > 1) { x <- ir_value(cx, at, IR_BINARY, x, ir_constant(cx, at, ty_size(e)), B_MUL, 8); }
-            d <- ir_value(cx, at, IR_BINARY, base, x, B_ADD, 8);
+            $if (ty_size(e) > 1) { x <- address_math(cx, at, B_MUL, x, ir_constant(cx, at, ty_size(e))); }
+            d <- address_math(cx, at, B_ADD, base, x);
         }
         $var: ptr r <- value(cx, V_ADDRESS, e, d);
         wr(r, VL_UNION, rd(v, VL_UNION));
@@ -628,7 +638,7 @@ $fn: lower_index(ptr cx, ptr n) -> ptr {
         wr(n, N_FLAGS, NF_THROUGH);
         $var: int64 base <- load_value(cx, at, v);
         $var: int64 x <- scaled(cx, at, lower(cx, rdp(n, N_B), 0 as ptr), size);
-        $ret value(cx, V_ADDRESS, ty_elem(t), ir_value(cx, at, IR_BINARY, base, x, B_ADD, 8));
+        $ret value(cx, V_ADDRESS, ty_elem(t), address_math(cx, at, B_ADD, base, x));
     }
     fail_types(cx, at, "bad_operand", "only arrays and typed pointers are indexed", t, 0 as ptr);
     $ret v;

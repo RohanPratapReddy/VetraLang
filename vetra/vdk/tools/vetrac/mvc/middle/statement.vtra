@@ -21,9 +21,14 @@ $const: int64 AS_BYTES <- 48;
 $fn: frame_space(ptr cx, ptr at, int64 size, int64 align) -> int64 {
     $var: int64 a <- align;
     $if (a < 1) { a <- 1; }
-    # objects of 16 bytes or more start on a 16 byte boundary
-    $if (size >= 16 && a < 16) { a <- 16; }
-    $if (a > 16) { fail(cx, at, "bad_alignment", "a local variable cannot be aligned beyond 16 bytes"); }
+    # objects of 16 bytes or more start on a 16 byte boundary; the stacks of the narrow targets promise 8 and every temporary slot has that
+    $if (narrow_pointers(cx)) {
+        $if (a > 8) { fail(cx, at, "bad_alignment", "a local variable cannot be aligned beyond 8 bytes on this target"); }
+        $if (size >= 8) { a <- 8; }
+    } $else {
+        $if (size >= 16 && a < 16) { a <- 16; }
+        $if (a > 16) { fail(cx, at, "bad_alignment", "a local variable cannot be aligned beyond 16 bytes"); }
+    }
     $var: int64 next <- round_up(rd(cx, X_LOCALS_NEXT) + size, a);
     $if (next > 1048576) { fail(cx, at, "frame_too_large", "the local variables of a function take at most 1 MiB"); }
     wr(cx, X_LOCALS_NEXT, next);
@@ -113,8 +118,8 @@ $fn: store_value(ptr cx, ptr at, int64 address, ptr t, ptr n) -> void {
     $var: int64 top <- ir_label(cx);
     ir_mark(cx, at, top);
     $var: int64 i <- ir_value(cx, at, IR_LOAD, slot, 0, 0, 8);
-    $var: int64 offset <- ir_value(cx, at, IR_BINARY, i, ir_constant(cx, at, ty_size(e)), B_MUL, 8);
-    ir_emit(cx, at, IR_STORE, 0, ir_value(cx, at, IR_BINARY, address, offset, B_ADD, 8), d, 0, width_of(e));
+    $var: int64 offset <- address_math(cx, at, B_MUL, i, ir_constant(cx, at, ty_size(e)));
+    ir_emit(cx, at, IR_STORE, 0, address_math(cx, at, B_ADD, address, offset), d, 0, width_of(e));
     $var: int64 next <- ir_value(cx, at, IR_BINARY, i, ir_constant(cx, at, 1), B_ADD, 8);
     ir_emit(cx, at, IR_STORE, 0, slot, next, 0, 8);
     $var: int64 more <- ir_value(cx, at, IR_COMPARE, next, ir_constant(cx, at, count), C_LT, 8);
@@ -388,6 +393,14 @@ $fn: lower_match(ptr cx, ptr n) -> bool {
 }
 
 # ---- inline assembly --------------------------------------------------------------------------------------------------------------------
+# an assembly input is one register of the target: a wider type, or a constant outside 32 bits, would lose bits unseen
+$fn: assembly_word(ptr cx, ptr at, ptr v) -> void {
+    $var: ptr t <- type_of(v);
+    $var: bool wide <- false;
+    $if (ty_is_literal(t)) { wide <- rd(v, VL_BIG) != 0 || rd(v, VL_V) < -2147483648 || rd(v, VL_V) > 4294967295; }
+    $else { wide <- ty_size(t) > word_bytes(cx) && !ty_is_aggregate(t); }
+    $if (wide) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output is one register: no wider than 32 bits on this target", t, 0 as ptr); }
+}
 $fn: lower_assembly(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
     # a block written for another target is not part of this build; lower_function refuses a function that has no other kind
@@ -404,6 +417,7 @@ $fn: lower_assembly(ptr cx, ptr n) -> void {
         $var: ptr e <- rdp(item, N_A);
         $var: ptr v <- lower(cx, e, 0 as ptr);
         $if (floating_kind(type_of(v))) { fail_types(cx, rdp(e, N_TOK), "type_mismatch", "assembly inputs are integers or pointers", type_of(v), 0 as ptr); }
+        $if (narrow_pointers(cx)) { assembly_word(cx, rdp(e, N_TOK), v); }
         list_push(cx, inputs, load_value(cx, rdp(e, N_TOK), cast(cx, rdp(e, N_TOK), v, t_i64(cx))));
         item <- rdp(item, N_NEXT);
     }
@@ -416,6 +430,7 @@ $fn: lower_assembly(ptr cx, ptr n) -> void {
         $var: ptr t <- type_of(v);
         $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_assignable", "$out needs a variable"); }
         $if (!ty_is_scalar(t) || ty_is_float(t)) { fail_types(cx, at, "type_mismatch", "an assembly output is an integer, a pointer, a bool or an enum", t, 0 as ptr); }
+        $if (ty_size(t) > word_bytes(cx)) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output is one register: no wider than 32 bits on this target", t, 0 as ptr); }
         wr(r, AS_OUT, rd(v, VL_V));
         wr(r, AS_OUT_WIDTH, width_of(t));
     }

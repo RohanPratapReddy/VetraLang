@@ -67,7 +67,7 @@ $fn: sub_slice(ptr cx, ptr n, ptr want, ptr temps) -> void {
     $var: int64 known <- -1;
     $if (ty_kind(t) == K_VIEW) {
         e <- ty_elem(t);
-        address <- ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, 8);
+        address <- ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, word_bytes(cx));
         count <- view_count(cx, at, v);
     } $else $if (ty_kind(t) == K_ARRAY && mode_of(v) == V_ADDRESS) {
         e <- ty_elem(t);
@@ -94,9 +94,9 @@ $fn: sub_slice(ptr cx, ptr n, ptr want, ptr temps) -> void {
         ir_emit(cx, at, IR_BOUNDS_WITHIN, 0, lo, ir_value(cx, at, IR_BINARY, hi, one, B_ADD, 8), 0, 8);
     }
     $var: int64 offset <- lo;
-    $if (ty_size(e) > 1) { offset <- ir_value(cx, at, IR_BINARY, lo, ir_constant(cx, at, ty_size(e)), B_MUL, 8); }
-    list_push(cx, temps, ir_value(cx, at, IR_BINARY, address, offset, B_ADD, 8));
-    list_push(cx, temps, ir_value(cx, at, IR_BINARY, hi, lo, B_SUB, 8));
+    $if (ty_size(e) > 1) { offset <- address_math(cx, at, B_MUL, lo, ir_constant(cx, at, ty_size(e))); }
+    list_push(cx, temps, address_math(cx, at, B_ADD, address, offset));
+    list_push(cx, temps, address_math(cx, at, B_SUB, hi, lo));
 }
 # the address and count a slice parameter takes, from "&array", a reference to an array or a slice handed on, or a sub-slice "a[lo:hi]" of
 # one. Whether the reference may be made or handed on is for the borrow check.
@@ -106,21 +106,21 @@ $fn: slice_argument(ptr cx, ptr a, ptr want, ptr temps, ptr widths) -> void {
     $if (rd(a, N_KIND) == NE_UNARY && rd(a, N_C) == 38) { cut <- rdp(a, N_A); }
     $if (rd(cut, N_KIND) == NE_SLICE) {
         sub_slice(cx, cut, want, temps);
-        list_push(cx, widths, 8);
-        list_push(cx, widths, 8);
+        list_push(cx, widths, word_bytes(cx));
+        list_push(cx, widths, word_bytes(cx));
         $ret;
     }
     $var: ptr v <- lower(cx, a, 0 as ptr);
     $var: ptr t <- type_of(v);
     $if (ty_kind(t) == K_VIEW && ty_equal(t, want)) {
-        list_push(cx, temps, ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, 8));
+        list_push(cx, temps, ir_value(cx, at, IR_LOAD, rd(v, VL_V), 0, 0, word_bytes(cx)));
         list_push(cx, temps, view_count(cx, at, v));
     } $else $if (array_pointer(t) && ty_equal(ty_elem(ty_elem(t)), ty_elem(want))) {
         list_push(cx, temps, load_value(cx, at, v));
         list_push(cx, temps, ir_constant(cx, at, rd(ty_elem(t), TY_COUNT)));
     } $else { fail_types(cx, at, "type_mismatch", "a slice parameter takes &array, a reference to an array or a slice of the same element type", t, want); }
-    list_push(cx, widths, 8);
-    list_push(cx, widths, 8);
+    list_push(cx, widths, word_bytes(cx));
+    list_push(cx, widths, word_bytes(cx));
 }
 # fnt: the function type; name: the symbol of a direct call, null for a call through the temporary target
 $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr {
@@ -153,7 +153,8 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     $if (ty_is_wide(r)) { d <- ir_wide(cx, at); }
     $else { d <- ir_temp(cx, at); }
     $var: int64 w <- 8;
-    $if (ty_is_float(r)) { w <- width_of(r); }
+    # a back end of a narrow target takes the result from one register or two and extends it as the type says
+    $if (ty_is_float(r) || narrow_pointers(cx)) { w <- width_of(r); }
     ir_emit(cx, at, IR_CALL, d, name as int64, target, list_len(temps), w | convention);
     # a function compiled elsewhere may leave the upper bits of a narrow result undefined; the RISC-V convention returns every 32 bit value
     # sign extended, so there each narrow result is extended again as its type says
@@ -325,6 +326,7 @@ $fn: scalar_pointer(ptr cx, ptr n, ptr out) -> ptr {
     $if (ty_kind(t) != K_PTR || rd(t, TY_ELEM) == 0 || !ty_is_scalar(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "a typed pointer to an integer, pointer, bool or enum is needed", t, 0 as ptr); }
     wr(out, 0, load_value(cx, at, v));
     $if (ty_is_wide(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "float80 has no single volatile or atomic access", t, 0 as ptr); }
+    $if (ty_size(ty_elem(t)) > word_bytes(cx)) { fail_types(cx, at, "access_too_wide", "this target has no single volatile or atomic access of this width: use two accesses of 32 bits and say what keeps them together", t, 0 as ptr); }
     $ret ty_elem(t);
 }
 $fn: memory_order(ptr cx, ptr a) -> int64 {

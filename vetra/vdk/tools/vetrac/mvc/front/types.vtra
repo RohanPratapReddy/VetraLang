@@ -33,9 +33,8 @@ $const: int64 K_FN <- 9;
 $const: int64 K_LITERAL <- 10;
 $const: int64 K_FLOAT <- 11;
 $const: int64 K_FLOAT_LITERAL <- 12;
-# a slice "&[T]" or "&mut [T]": the address of the first element and the count; the type of a parameter only
+# a slice "&[T]" or "&mut [T]": the address of the first element and the count, a pointer width each; the type of a parameter only
 $const: int64 K_VIEW <- 13;
-$const: int64 VIEW_BYTES <- 16;
 
 $const: int64 FD_SYM <- 0;
 $const: int64 FD_TYPE <- 8;
@@ -104,7 +103,7 @@ $fn: ty_is_literal(ptr t) -> bool { $ret ty_kind(t) == K_LITERAL; }
 $fn: ty_is_pointer(ptr t) -> bool { $ret ty_kind(t) == K_PTR || ty_kind(t) == K_FN; }
 $fn: ty_is_aggregate(ptr t) -> bool { $ret ty_kind(t) == K_STRUCT || ty_kind(t) == K_UNION || ty_kind(t) == K_ARRAY || ty_kind(t) == K_VIEW; }
 $fn: ty_view(ptr cx, ptr elem) -> ptr {
-    $var: ptr t <- ty_new(cx, K_VIEW, VIEW_BYTES, 8);
+    $var: ptr t <- ty_new(cx, K_VIEW, 2 * word_bytes(cx), word_bytes(cx));
     wrp(t, TY_ELEM, elem);
     $ret t;
 }
@@ -125,12 +124,15 @@ $fn: t_literal(ptr cx) -> ptr { $ret rdp(cx, X_TLIT); }
 $fn: t_i64(ptr cx) -> ptr { $ret rdp(cx, X_TI64); }
 $fn: t_u64(ptr cx) -> ptr { $ret rdp(cx, X_TU64); }
 $fn: t_u8(ptr cx) -> ptr { $ret rdp(cx, X_TU8); }
+# usize and isize: the integers of the pointer width
+$fn: t_usize(ptr cx) -> ptr { $if (narrow_pointers(cx)) { $ret rdp(cx, X_TU32); } $ret t_u64(cx); }
+$fn: t_isize(ptr cx) -> ptr { $if (narrow_pointers(cx)) { $ret rdp(cx, X_TI32); } $ret t_i64(cx); }
 
 # a typed pointer to elem; one record per element type
 $fn: ty_pointer_to(ptr cx, ptr elem) -> ptr {
     $var: ptr c <- rdp(elem, TY_POINTER);
     $if (c as int64 != 0) { $ret c; }
-    $var: ptr t <- ty_new(cx, K_PTR, 8, 8);
+    $var: ptr t <- ty_new(cx, K_PTR, word_bytes(cx), word_bytes(cx));
     wrp(t, TY_ELEM, elem);
     wrp(elem, TY_POINTER, t);
     $ret t;
@@ -207,7 +209,7 @@ $fn: types_init(ptr cx) -> void {
     wrp(cx, X_GLOBALS, alloc(cx, SYM_MAX * 8));
     wrp(cx, X_TVOID, ty_new(cx, K_VOID, 0, 1));
     wrp(cx, X_TBOOL, ty_new(cx, K_BOOL, 1, 1));
-    wrp(cx, X_TPTR, ty_new(cx, K_PTR, 8, 8));
+    wrp(cx, X_TPTR, ty_new(cx, K_PTR, word_bytes(cx), word_bytes(cx)));
     wrp(cx, X_TLIT, ty_new(cx, K_LITERAL, 8, 8));
     # the basic types, under the sized names of the dtype reference and its short forms; other aliases and C names are refused
     integer_type(cx, X_TI8, 1, 1, "int8");
@@ -226,8 +228,8 @@ $fn: types_init(ptr cx) -> void {
     basic_type(cx, "u16", rdp(cx, X_TU16));
     basic_type(cx, "u32", rdp(cx, X_TU32));
     basic_type(cx, "u64", t_u64(cx));
-    basic_type(cx, "usize", t_u64(cx));
-    basic_type(cx, "isize", t_i64(cx));
+    basic_type(cx, "usize", t_usize(cx));
+    basic_type(cx, "isize", t_isize(cx));
     # char8 is a UTF-8 code unit: one unsigned byte on every target
     integer_type(cx, X_TCHAR, 1, 0, "char8");
     $var: ptr f32 <- ty_new(cx, K_FLOAT, 4, 4);
@@ -278,7 +280,7 @@ $fn: resolve_type(ptr cx, ptr n) -> ptr {
         $ret t;
     }
     $if (k == NT_FN) {
-        $var: ptr t <- ty_new(cx, K_FN, 8, 8);
+        $var: ptr t <- ty_new(cx, K_FN, word_bytes(cx), word_bytes(cx));
         $var: ptr params <- list_new(cx);
         $var: ptr item <- rdp(n, N_B);
         $while (item as int64 != 0) {
