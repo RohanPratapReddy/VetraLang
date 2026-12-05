@@ -89,6 +89,45 @@ $fn: serial_flash(ptr mvc, ptr source) -> void {
     check(file_has("start.s", "0x412000d1"), "no image vector table:", "imxrt1062-flash");
     check(file_has("chip.ld", ".ivt ORIGIN(code) + 0x1000"), "image vector table not placed:", "imxrt1062-flash");
 }
+# a description that leaves the memories to the board: they are given on the command line
+$fn: board(ptr mvc, ptr option, ptr code, ptr data, ptr source) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word(option);
+    command_word("--chip-set=code.size=1M");
+    command_word("--chip-set=data.size=1M");
+    command_word(code);
+    command_word(data);
+    command_word("-c");
+    command_word(source);
+    command_word("-o");
+    command_word("chip.o");
+    command_word("--startup-out=start.s");
+    command_word("--script-out=chip.ld");
+    check(command_run("build.log") == 0, "not built:", option);
+    check(file_has("start.s", "mvc_reset"), "no reset code:", option);
+}
+$fn: further_families(ptr mvc, ptr source) -> void {
+    both(mvc, "--chip=msp430g2553", source);
+    both(mvc, "--chip=msp430g2452", source);
+    both(mvc, "--chip=msp430f5529", source);
+    both(mvc, "--chip=msp430fr5969", source);
+    both(mvc, "--chip=msp430fr2433", source);
+    both(mvc, "--chip=pic32mx795f512l", source);
+    both(mvc, "--chip=pic32mx250f128b", source);
+    both(mvc, "--chip=bcm2835", source);
+    both(mvc, "--chip=sam9x60", source);
+    both(mvc, "--chip=sama5d27", source);
+    both(mvc, "--chip=pc-multiboot", source);
+    board(mvc, "--chip=gr712rc", "--chip-set=code.origin=0x40000000", "--chip-set=data.origin=0x40100000", source);
+    board(mvc, "--chip=mpc860", "--chip-set=code.origin=0", "--chip-set=data.origin=0x100000", source);
+    board(mvc, "--chip=loongarch64-reset", "--chip-set=code.origin=0x1c000000", "--chip-set=data.origin=0x200000", source);
+    # the signature words of the ferroelectric parts stay erased, and the vector of an interrupt source is named
+    check(build(mvc, "--chip=msp430fr5969", "--build=production", source) == 0 && file_has("start.s", ".short 0xffff") && file_has("start.s", ".short mvc_irq_38"), "vector table of", "msp430fr5969");
+    check(build(mvc, "--chip=sam9x60", "--build=production", source) == 0 && file_has("chip.ld", "__mvc_image_size"), "no image size for the boot ROM of", "sam9x60");
+    # without the memories of the board no script can be written
+    check(build(mvc, "--chip=gr712rc", "--build=development", source) != 0 && file_has("build.log", "chip_value"), "memories guessed for", "gr712rc");
+}
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
     $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
@@ -136,6 +175,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     refused_conversion(mvc, words);
     serial_flash(mvc, words);
     refused(mvc, "--chip=imxrt1062-flash", "--build=development", words, "chip_value");
+    further_families(mvc, words);
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

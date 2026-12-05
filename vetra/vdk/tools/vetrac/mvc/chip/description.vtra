@@ -37,6 +37,10 @@ $fn: chip_known_key(ptr key) -> bool {
     $if (str_eq(key, "xtensa.abi") || str_eq(key, "vector.align") || str_eq(key, "vector.window") || str_eq(key, "vector.exceptions")) { $ret true; }
     # the chip number of the image header of --format=esp, or short for the 8 byte header of the ESP8266, which holds none
     $if (str_eq(key, "image.esp")) { $ret true; }
+    # the further families (chip/families.vtra)
+    $if (str_eq(key, "vector.origin") || str_eq(key, "vector.size") || str_eq(key, "vector.first") || str_eq(key, "watchdog.hold")) { $ret true; }
+    $if (str_eq(key, "bootflash.origin") || str_eq(key, "bootflash.size") || str_eq(key, "config.origin") || str_eq(key, "config.size")) { $ret true; }
+    $if (str_eq(key, "stack.exception") || str_eq(key, "arm.vectors") || str_eq(key, "arm.boot_size") || str_eq(key, "windows") || str_eq(key, "sparc.index")) { $ret true; }
     $ret false;
 }
 $fn: chip_setting(ptr cx, ptr key) -> ptr {
@@ -208,11 +212,17 @@ $fn: chip_target(ptr cx) -> void {
     $if (str_eq(name, "avr")) { target <- TARGET_AVR; }
     $else $if (str_eq(name, "xtensa")) { target <- TARGET_XTENSA; }
     $else $if (str_eq(name, "riscv32")) { target <- TARGET_RISCV32; }
+    $else $if (str_eq(name, "msp430")) { target <- TARGET_MSP430; }
+    $else $if (str_eq(name, "mipsel")) { target <- TARGET_MIPS; }
+    $else $if (str_eq(name, "i386")) { target <- TARGET_X86; }
+    $else $if (str_eq(name, "loongarch64")) { target <- TARGET_LOONGARCH64; }
+    $else $if (str_eq(name, "powerpc")) { target <- TARGET_POWERPC; }
+    $else $if (str_eq(name, "sparc")) { target <- TARGET_SPARC; }
     $else {
         core <- cortex_core(join_text(cx, "--target=", name));
         $if (core != 0) { target <- TARGET_THUMB; }
     }
-    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r"); }
+    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, msp430, mipsel, i386, loongarch64, powerpc, sparc, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm"); }
     $if (rd(cx, X_TARGET_GIVEN) != 0 && (rd(cx, X_TARGET) != target || (target == TARGET_THUMB && rd(cx, X_CORE) != core))) { chip_refuse(cx, "chip_conflict", "--target names another target than the chip ", rdp(cx, X_CHIP_NAME), "; leave it out"); }
     wr(cx, X_TARGET, target);
     wr(cx, X_CORE, core);

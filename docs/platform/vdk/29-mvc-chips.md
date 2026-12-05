@@ -52,6 +52,12 @@ Lines `key: value`; `#` starts a comment. `base: NAME`, first, takes another des
 | `reset`, `trap`, `trap.align` | RISC-V: `plain` or `aliased` reset; `direct`, `table` or `wch` trap entry |
 | `vector.align`, `vector.window`, `vector.exceptions` | Xtensa: alignment, six window handler offsets or `none`, other vectors as `NAME=OFFSET` |
 | `boot`, `boot.words` | `rp2040` (boot block with its CRC), `rp2350` (image definition block), `imxrt` (flash configuration block, then image vector table), `none` |
+| `startup` (further kinds) | `msp430`, `pic32mx`, `arm`, `multiboot`, `sparc-v8`, `powerpc`, `loongarch64` (Section 4.1) |
+| `vector.origin`, `vector.size`, `vector.first` | a vector table in a memory of its own; MSP430: the places below `vector.first` are written erased |
+| `watchdog.hold` | MSP430: `ADDRESS VALUE`, a 16 bit write before memory is set up, or `none` |
+| `bootflash.origin`, `bootflash.size`, `config.origin`, `config.size` | PIC32MX: the boot memory of the reset code; the configuration words of the section `.devcfg` |
+| `stack.exception`, `arm.vectors`, `arm.boot_size` | ARM state: bytes of each exception mode stack; `origin`, `copy` (to address 0) or `vbar`; `yes` puts the image size into the sixth vector |
+| `windows`, `sparc.index` | SPARC: register windows; whether `%asr17` gives the processor number |
 
 ## 3. Handlers and development reports
 
@@ -108,8 +114,36 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `samd51j19a` | Cortex-M4 (integer code) | flash | image links |
 | `imxrt1062` | Cortex-M7 | RAM | image links; no flash configuration block |
 
-Not written for any chip: clocks, watchdogs, caches, peripheral registers, floating point and DSP instructions, and second cores other than that
-of `rp2040` (`library/core/pico_second`, written 2026-12-05 from the data sheet's launch procedure, bounded waits, compiled only).
+### 4.1 Further families (written 2026-12-05; each unit assembled with the start up code, `/bin/true` in place of the linker; nothing linked or run)
+
+| Chip (`--chip=`) | Core as built | Image | Notes |
+| :--- | :--- | :--- | :--- |
+| `msp430g2553`, `msp430g2452` | MSP430 | flash | watchdog held at the start |
+| `msp430f5529` | MSP430X below 64 KiB | flash | the flash above `0xffff` is not used |
+| `msp430fr5969`, `msp430fr2433` | MSP430X below 64 KiB | FRAM | the signature words from `0xff80` stay erased |
+| `pic32mx795f512l`, `pic32mx250f128b` | MIPS32 release 2 | flash | reset code in the boot flash; the program supplies the configuration words (`.devcfg`) |
+| `bcm2835` | ARM1176 (`armv6k`) | RAM, `kernel.img` | with `--format=binary`; vectors copied to 0 |
+| `sam9x60` | ARM926 (`armv5te`) | internal SRAM, boot ROM | image size in the sixth vector; below 32 KiB |
+| `sama5d27` | Cortex-A5 (`armv7a-arm`) | internal SRAM | for a debugger or loader; the boot ROM's rules were not read (the maker's site refused the data sheet) |
+| `pc-multiboot` | 80486 and later | ELF for a Multiboot loader | `mvc_boot_magic()`, `mvc_boot_info()`; memory places are `mvc`'s choice |
+| `gr712rc` | LEON3FT, SPARC V8 | external memory | the memories of the board with `--chip-set`; trap table and window handlers written; the second processor waits |
+| `mpc860` | PowerPC (MPC8xx) | the board's | every memory with `--chip-set`; classic exception offsets |
+| `loongarch64-reset` | LA64 | from reset at `0x1c000000` | every size with `--chip-set` |
+
+| Start up | Handlers of the program |
+| :--- | :--- |
+| MSP430 | `@interrupt` functions `mvc_irq_N`, N the priority number of the data sheet |
+| PIC32MX | `@interrupt` functions `mvc_exception`, `mvc_irq_N` (vector spacing 32 bytes; without the multiple vector mode every interrupt is vector 0) |
+| ARM state | `@naked` functions `mvc_undefined`, `mvc_svc_call`, `mvc_prefetch_abort`, `mvc_data_abort`, `mvc_irq`, `mvc_fiq`; IRQ and FIQ masked at the start |
+| Multiboot | `@interrupt` functions `mvc_vector_N`; interrupts stay off |
+| SPARC | `@naked` functions `mvc_trap_N` (PSR in `%l0`, trapped instructions in `%l1`, `%l2`), `mvc_further_processor` |
+| PowerPC | `@interrupt` functions `mvc_NAME` of `vector.exceptions` |
+| LoongArch64 | `mvc_exception` (`@interrupt`), `mvc_tlb_refill`, `mvc_machine_error` (`@naked`) |
+
+Left to the program there: clocks, caches, memory management, interrupt controllers, memory controllers, and every watchdog but MSP430's.
+
+Not written for any chip: caches, floating point and DSP instructions. Clocks, watchdogs, peripheral registers and second cores are in the
+libraries of Section 13 only; start up code touches none of them but the MSP430 watchdog.
 
 `imxrt1062-flash` (`boot: imxrt`, written 2026-12-05, nothing linked): the image boots from serial NOR flash and runs there. The program's
 description supplies the board's flash configuration block (`boot.words`) and flash size (`code.size`); mvc writes the image vector table and boot
@@ -167,16 +201,17 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | Family | What it needs |
 | :--- | :--- |
 | PIC10, PIC12, PIC16, PIC18; PIC24 and dsPIC | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions |
-| PIC32 (MIPS cores) and other little endian MIPS32 release 2 parts | the back end is written (page 28, Section 12); no chip descriptions, start up code or vector tables; other MIPS parts need their own forms |
+| PIC32MZ (microMIPS capable), PIC32MM and other little endian MIPS32 release 2 parts | PIC32MX parts are described (Section 4.1); the others need descriptions, PIC32MZ a start up for its caches and translation, PIC32MM microMIPS code; other MIPS parts need their own forms |
 | 8051 and its derivatives | a back end for an accumulator machine with several memory spaces, which the language does not name today |
-| MSP430 chips | the back end of the 16 bit CPU is written (page 28, Section 11); no chip descriptions, start up code or vector tables; the 20 bit large model of MSP430X is not built |
+| MSP430X large model | not built; five MSP430 parts are described for the small model (Section 4.1) |
 | STM8 | a back end; no assembler for it is on the host |
 | AVRrc (reduced core) | instruction selection of its own and another convention (Section 11); the original AVR core is built |
-| chips with ARM7TDMI, ARM9, XScale, ARM11, Cortex-A and Cortex-R cores in ARM instruction set code | the back end is written (page 28, Section 10); no chip descriptions, start up code or exception entries. StrongARM and other ARMv4 parts without Thumb are not selected by any target |
-| 32 bit x86 boards and microcontrollers (PC firmware, Quark, Vortex86 and others) | the back end is written (page 28, Section 9); no chip descriptions, start up code or boot headers |
-| LoongArch64 chips | the LA64 back end is written (page 28, Section 13); no chip descriptions, start up code or exception entries; LA32 parts need a back end |
-| Hexagon cores | the scalar back end is written (page 28, Section 14); no chip descriptions, start up code or event vectors |
-| PowerPC (32 bit) and SPARC Version 8 chips | the back ends are written (page 28, Sections 16 and 17); no chip descriptions, start up code, vector or trap tables (SPARC needs window overflow and underflow handlers) |
+| other parts with ARM instruction set cores (ARM7TDMI as the LPC2000 and SAM7 parts, XScale, BCM2836 and later in 32 bit mode, Cortex-R) | a description; for BCM2836 and later the mode the maker's firmware starts them in, and their further cores, were not established; Cortex-R has no description. StrongARM and other ARMv4 parts without Thumb are not selected by any target |
+| 32 bit x86 microcontrollers and PC firmware (Quark, Vortex86, BIOS option and boot sectors) | a Multiboot image is described (Section 4.1); legacy 16 bit code is excluded (owner); other starts need their own start up |
+| LoongArch64 parts | only the reset state form (Section 4.1): the parts found boot through firmware that sets up their memory; the owner names the boards and gives the documents. LA32 parts need a back end |
+| Hexagon cores | no document of a system start, event vectors or memory map was found on the maker's open site; the owner provides the system level specification and the part's memory map |
+| other PowerPC (32 bit) parts (e200 automotive, e300, e500) | their reference manuals were not retrievable at the addresses tried (MPC5554 and others answered 404); Book E parts need their own exception registers and often VLE code, which is not built |
+| other SPARC V8 parts (GR740, UT699, AT697) | a description each; their memory maps were not read |
 | m68k and ColdFire | a calling convention document (Section 12), then a back end |
 | RX, SuperH, TriCore, ARC, C2000 | back ends |
 | other chips of a built family | a description file; for a new vector or boot scheme, start up code |
@@ -207,6 +242,13 @@ Read into a folder that git ignores; no text, table or figure of them is in the 
 | Qualcomm | Hexagon Application Binary Interface User Guide (80-N2040-23), Hexagon V68 Programmer's Reference Manual (80-N2040-46), from docs.qualcomm.com | the maker's copyright: reference only |
 | NXP | PowerPC e500 ABI User's Guide, PowerPC Embedded ABI, AltiVec Technology Programming Interface Manual, from www.nxp.com | the maker's copyright: reference only |
 | SPARC International | The SPARC Architecture Manual, Version 8; System V ABI, SPARC Processor Supplement, third edition, from sparc.org | copyrighted: reference only |
+| Texas Instruments | data sheets of MSP430G2553, G2452, F5529, FR5969 and FR2433; family guides SLAU208, SLAU367, SLAU445, from www.ti.com | the maker's copyright: reference only |
+| Microchip | PIC32MX_DFP 1.7.380, SAM9X6_DFP, SAMA5D2_DFP packs; SAM9X60 data sheet (DS60001579) | Apache-2.0 (packs); the maker's copyright |
+| Raspberry Pi | BCM2835 ARM Peripherals; the `documentation` repository (`legacy_config_txt/boot.adoc`) | the maker's copyright; CC BY-SA 4.0 |
+| Free Software Foundation | Multiboot Specification, from www.gnu.org | reference only |
+| Intel | Software Developer's Manual, volume 3, from cdrdv2.intel.com | the maker's copyright: reference only |
+| Frontgrade Gaisler | GR712RC User's Manual, version 2.17, from download.gaisler.com | the maker's copyright: reference only |
+| NXP | MPC860 PowerQUICC Family User's Manual | the maker's copyright: reference only |
 | Arm | `CMSIS_6` repository (`cmsis_os2.h`) | Apache-2.0 |
 | FreeRTOS | `FreeRTOS-Kernel` repository, tag V11.1.0 (`task.h`, `queue.h`, `semphr.h`, `projdefs.h`) | MIT |
 
