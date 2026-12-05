@@ -1,0 +1,255 @@
+# --- 64-bit ARM instruction sequences shared by the v0.0.1 and v0.0.2 seed stages ---
+# WRITTEN, NEVER RUN ON AN ARM64 SYSTEM. Register use: x0 is the accumulator, every push takes sixteen bytes of stack, arguments travel in
+# x0..x5, x16 is scratch, x29 is the frame pointer; locals are addressed from x29 with the negative offsets the x86-64 emitters use.
+# Each stage supplies emit_u32 and a64_code (the start of its code buffer).
+$fn: a64_mov_reg(ptr st, int64 rd, int64 rm) -> void {
+    emit_u32(st, 0xAA0003E0 | (rm <&s 16) | rd);
+}
+
+$fn: a64_mov_imm(ptr st, int64 rd, int64 v) -> void {
+    $if (v >= 0 && v < 65536) { emit_u32(st, 0xD2800000 | (v <&s 5) | rd); $ret; }
+    $if (v < 0 && v >= -65536) { emit_u32(st, 0x92800000 | (((0 - v) - 1) <&s 5) | rd); $ret; }
+    $var: int64 first <- 1;
+    $var: int64 hw <- 0;
+    $while (hw < 4) {
+        $var: int64 part <- (v >&s (hw * 16)) & 65535;
+        $if (part != 0 || (hw == 3 && first == 1)) {
+            $if (first == 1) { emit_u32(st, 0xD2800000 | (hw <&s 21) | (part <&s 5) | rd); first <- 0; }
+            $else { emit_u32(st, 0xF2800000 | (hw <&s 21) | (part <&s 5) | rd); }
+        }
+        hw <- hw + 1;
+    }
+}
+
+# ldr x0, [x29 + off]
+$fn: a64_local_load(ptr st, int64 off) -> void {
+    $if (off >= -256 && off <= 255) { emit_u32(st, 0xF8400000 | ((off & 511) <&s 12) | (29 <&s 5)); $ret; }
+    a64_mov_imm(st, 16, off);
+    emit_u32(st, 0xF8606800 | (16 <&s 16) | (29 <&s 5));
+}
+
+# str x(rt), [x29 + off]
+$fn: a64_local_store(ptr st, int64 off, int64 rt) -> void {
+    $if (off >= -256 && off <= 255) { emit_u32(st, 0xF8000000 | ((off & 511) <&s 12) | (29 <&s 5) | rt); $ret; }
+    a64_mov_imm(st, 16, off);
+    emit_u32(st, 0xF8206800 | (16 <&s 16) | (29 <&s 5) | rt);
+}
+
+# x0 = x29 + off
+$fn: a64_local_addr(ptr st, int64 off) -> void {
+    $if (off >= 0 && off < 4096) { emit_u32(st, 0x91000000 | (off <&s 10) | (29 <&s 5)); $ret; }
+    $if (off < 0 && off > -4096) { emit_u32(st, 0xD1000000 | ((0 - off) <&s 10) | (29 <&s 5)); $ret; }
+    a64_mov_imm(st, 16, off);
+    emit_u32(st, 0x8B000000 | (16 <&s 16) | (29 <&s 5));
+}
+
+# load (is_load == 1) or store the register rt at [x0 + off]
+$fn: a64_field(ptr st, int64 is_load, int64 rt, int64 off) -> void {
+    $if (off >= 0 && off < 32768 && (off & 7) == 0) {
+        $if (is_load == 1) { emit_u32(st, 0xF9400000 | ((off >&s 3) <&s 10) | rt); }
+        $else { emit_u32(st, 0xF9000000 | ((off >&s 3) <&s 10) | rt); }
+        $ret;
+    }
+    a64_mov_imm(st, 16, off);
+    $if (is_load == 1) { emit_u32(st, 0xF8606800 | (16 <&s 16) | rt); }
+    $else { emit_u32(st, 0xF8206800 | (16 <&s 16) | rt); }
+}
+
+# x0 = x0 + v
+$fn: a64_add_imm(ptr st, int64 v) -> void {
+    $if (v >= 0 && v < 4096) { emit_u32(st, 0x91000000 | (v <&s 10)); $ret; }
+    a64_mov_imm(st, 16, v);
+    emit_u32(st, 0x8B100000);
+}
+
+$fn: a64_push(ptr st) -> void { emit_u32(st, 0xF81F0FE0); }
+$fn: a64_pop(ptr st, int64 rt) -> void { emit_u32(st, 0xF84107E0 | rt); }
+# drop n pushed slots (add sp, sp, #(n * 16))
+$fn: a64_drop(ptr st, int64 n) -> void {
+    $if (n * 16 < 4096) { emit_u32(st, 0x910003FF | ((n * 16) <&s 10)); $ret; }
+    a64_mov_imm(st, 16, n * 16);
+    emit_u32(st, 0x8B3063FF);
+}
+
+$fn: a64_syscall(ptr st, int64 num) -> void {
+    a64_mov_imm(st, 8, num);
+    emit_u32(st, 0xD4000001);
+}
+
+# x0 = 1 when the condition holds after the last compare, else 0
+$fn: a64_cset(ptr st, int64 cond) -> void {
+    emit_u32(st, 0x9A9F07E0 | ((cond ^ 1) <&s 12));
+}
+# cmp x0, x1 then cset
+$fn: a64_compare(ptr st, int64 cond) -> void {
+    emit_u32(st, 0xEB01001F);
+    a64_cset(st, cond);
+}
+# cmp x0, #0 then cset: is_true == 1 gives 1 for a value that is not zero
+$fn: a64_test(ptr st, int64 is_true) -> void {
+    emit_u32(st, 0xF100001F);
+    a64_cset(st, is_true);
+}
+
+# x0 divided by x1. A zero divisor stops at brk, as does the signed quotient that does not fit (the smallest value by -1): both trap on x86-64,
+# where sdiv and udiv of this machine would give a value
+$fn: a64_divide(ptr st, int64 is_signed, int64 is_mod) -> void {
+    emit_u32(st, 0xB5000041);
+    emit_u32(st, 0xD4200020);
+    $if (is_signed == 1) {
+        emit_u32(st, 0xB100043F);
+        emit_u32(st, 0x54000081);
+        emit_u32(st, 0xEB0003FF);
+        emit_u32(st, 0x54000047);
+        emit_u32(st, 0xD4200020);
+    }
+    $var: int64 q <- 0x9AC10800;
+    $if (is_signed == 1) { q <- 0x9AC10C00; }
+    $if (is_mod == 0) { emit_u32(st, q); $ret; }
+    emit_u32(st, q | 2);
+    emit_u32(st, 0x9B018040);
+}
+
+$fn: a64_rot_small(ptr st, int64 is_right, int64 w) -> void {
+    $if (w == 8) { emit_u32(st, 0x53001C00); } $else { emit_u32(st, 0x53003C00); }
+    a64_mov_imm(st, 3, w - 1);
+    emit_u32(st, 0x8A030021);
+    $if (is_right == 1) { emit_u32(st, 0x9AC12402); }
+    $else { emit_u32(st, 0x9AC12002); }
+    a64_mov_imm(st, 3, w);
+    emit_u32(st, 0xCB010063);
+    $if (is_right == 1) { emit_u32(st, 0x9AC32003); }
+    $else { emit_u32(st, 0x9AC32403); }
+    emit_u32(st, 0xAA030040);
+    $if (w == 8) { emit_u32(st, 0x53001C00); }
+    $else { emit_u32(st, 0x53003C00); }
+}
+
+# rotate x0 by x1 within w bits
+$fn: a64_rot(ptr st, int64 is_right, int64 w) -> void {
+    $if (w == 8 || w == 16) { a64_rot_small(st, is_right, w); $ret; }
+    $if (w == 32) {
+        $if (is_right == 0) { emit_u32(st, 0x4B0103E1); }
+        emit_u32(st, 0x1AC12C00);
+        $ret;
+    }
+    $if (is_right == 0) { emit_u32(st, 0xCB0103E1); }
+    emit_u32(st, 0x9AC12C00);
+}
+
+# keep the low w bits of x0, extended by sign (s == 1) or zero
+$fn: a64_cast(ptr st, int64 w, int64 s) -> void {
+    $if (w == 8) { $if (s == 1) { emit_u32(st, 0x93401C00); } $else { emit_u32(st, 0x53001C00); } }
+    $else $if (w == 16) { $if (s == 1) { emit_u32(st, 0x93403C00); } $else { emit_u32(st, 0x53003C00); } }
+    $else $if (w == 32) { $if (s == 1) { emit_u32(st, 0x93407C00); } $else { emit_u32(st, 0x2A0003E0); } }
+}
+
+# x0 = the w bits at address x0
+$fn: a64_load(ptr st, int64 w) -> void {
+    $if (w == 8) { emit_u32(st, 0x39400000); }
+    $else $if (w == 32) { emit_u32(st, 0xB9400000); }
+    $else { emit_u32(st, 0xF9400000); }
+}
+# pop the address into x1 and store the low w bits of x0 there
+$fn: a64_store(ptr st, int64 w) -> void {
+    a64_pop(st, 1);
+    $if (w == 8) { emit_u32(st, 0x39000020); }
+    $else $if (w == 32) { emit_u32(st, 0xB9000020); }
+    $else { emit_u32(st, 0xF9000020); }
+}
+
+$fn: a64_prologue(ptr st) -> void {
+    emit_u32(st, 0xA9BF7BFD);
+    emit_u32(st, 0x910003FD);
+}
+$fn: a64_epilogue(ptr st) -> void {
+    emit_u32(st, 0x910003BF);
+    emit_u32(st, 0xA8C17BFD);
+    emit_u32(st, 0xD65F03C0);
+}
+
+# --- the system words (openat, read, write, close, anonymous mmap, fchmod, exit); the last argument is in x0, the others are pushed ---
+$fn: a64_sys_openat(ptr st) -> void {
+    a64_mov_reg(st, 3, 0);
+    a64_pop(st, 2);
+    a64_pop(st, 1);
+    a64_mov_imm(st, 0, -100);
+    a64_syscall(st, 56);
+}
+$fn: a64_sys_io(ptr st, int64 num) -> void {
+    a64_mov_reg(st, 2, 0);
+    a64_pop(st, 1);
+    a64_pop(st, 0);
+    a64_syscall(st, num);
+}
+$fn: a64_sys_close(ptr st) -> void { a64_syscall(st, 57); }
+# private anonymous memory, read and write, of x0 bytes
+$fn: a64_sys_mmap(ptr st) -> void {
+    a64_mov_reg(st, 1, 0);
+    a64_mov_imm(st, 0, 0);
+    a64_mov_imm(st, 2, 3);
+    a64_mov_imm(st, 3, 34);
+    a64_mov_imm(st, 4, -1);
+    a64_mov_imm(st, 5, 0);
+    a64_syscall(st, 222);
+}
+$fn: a64_sys_fchmod(ptr st) -> void {
+    a64_mov_reg(st, 1, 0);
+    a64_pop(st, 0);
+    a64_syscall(st, 52);
+}
+$fn: a64_sys_exit(ptr st) -> void { a64_syscall(st, 94); }
+
+# a word of the generated table with n arguments: they are brought into x0..x2. 0 when this target has no such word
+$fn: a64_word(ptr st, int64 iid, int64 n) -> int64 {
+    $if (n == 2) { a64_mov_reg(st, 1, 0); a64_pop(st, 0); }
+    $if (n == 3) { a64_mov_reg(st, 2, 0); a64_pop(st, 1); a64_pop(st, 0); }
+    $ret wt_emit_arm(st, iid);
+}
+
+# the first instructions of the program: argc and argv from the stack, call main (the bl is patched by the caller), exit with its result
+$fn: a64_entry_args(ptr st) -> void {
+    emit_u32(st, 0xF94003E0);
+    emit_u32(st, 0x910023E1);
+}
+
+# --- places filled in later ---
+$fn: a64_patch_word(ptr st, int64 pos, int64 w) -> void {
+    $var: ptr p <- a64_code(st) + pos;
+    store_u8(p + 0, w & 255);
+    store_u8(p + 1, (w >&s 8) & 255);
+    store_u8(p + 2, (w >&s 16) & 255);
+    store_u8(p + 3, (w >&s 24) & 255);
+}
+$fn: a64_byte3(ptr st, int64 pos) -> int64 {
+    $var: ptr p <- a64_code(st) + pos + 3;
+    $var: int64 b <- load_u8(p);
+    $ret b;
+}
+# an address that is not known yet: movz and three movk into x0
+$fn: a64_addr_slot(ptr st) -> void {
+    emit_u32(st, 0xD2800000);
+    emit_u32(st, 0xF2A00000);
+    emit_u32(st, 0xF2C00000);
+    emit_u32(st, 0xF2E00000);
+}
+$fn: a64_addr_fill(ptr st, int64 pos, int64 addr) -> void {
+    a64_patch_word(st, pos, 0xD2800000 | ((addr & 65535) <&s 5));
+    a64_patch_word(st, pos + 4, 0xF2A00000 | (((addr >&s 16) & 65535) <&s 5));
+    a64_patch_word(st, pos + 8, 0xF2C00000 | (((addr >&s 32) & 65535) <&s 5));
+    a64_patch_word(st, pos + 12, 0xF2E00000 | (((addr >&s 48) & 65535) <&s 5));
+}
+$fn: a64_call_fill(ptr st, int64 pos, int64 tgt) -> void {
+    a64_patch_word(st, pos, 0x94000000 | (((tgt - pos) >&s 2) & 0x3FFFFFF));
+}
+# a branch of a kind: 0 always, 1 when x0 is zero, 2 when x0 is not zero, 3 when the last compare said not equal. 0 when it is out of reach
+$fn: a64_branch_fill(ptr st, int64 pos, int64 tgt, int64 kind) -> int64 {
+    $var: int64 rel <- (tgt - pos) >&s 2;
+    $if (kind == 0) { a64_patch_word(st, pos, 0x14000000 | (rel & 0x3FFFFFF)); $ret 1; }
+    $if (rel >= 262144 || rel < -262144) { $ret 0; }
+    $var: int64 f <- (rel & 0x7FFFF) <&s 5;
+    $if (kind == 1) { a64_patch_word(st, pos, 0xB4000000 | f); }
+    $else $if (kind == 2) { a64_patch_word(st, pos, 0xB5000000 | f); }
+    $else { a64_patch_word(st, pos, 0x54000001 | f); }
+    $ret 1;
+}
