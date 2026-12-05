@@ -286,6 +286,8 @@ $const: int64 E_INTERNAL_MEMBER <- 810;
 $const: int64 C_ONSELF <- 3944;
 # the global being declared is a static attribute of this class: its name is "Class::name"
 $const: int64 C_STATOWNER <- 3952;
+# a warning: the "$sync" mark is for the executor and the interpreter
+$const: int64 E_SYNC_MARK_NATIVE <- 12475;
 $const: int64 E_BARE_RETURN <- 811;
 $const: int64 E_BLOCK_COMMENT <- 812;
 $const: int64 E_STRING_UNTERMINATED <- 813;
@@ -465,6 +467,7 @@ $fn: diag_text(int64 code) -> ptr {
         802 => { $ret "a class or struct member cannot be written \"__name__\""; }
         810 => { $ret "a member whose name ends in \"_$\" is internal to its class: it is reached as $cslf.name only"; }
         811 => { $ret "bare `ret` is an identifier, not a statement"; }
+        12475 => { $ret "this \"$sync\" mark changes nothing in native code, which runs as written; it is not yet recorded for an executor"; }
         812 => { $ret "unterminated block comment"; }
         813 => { $ret "unterminated string literal"; }
         814 => { $ret "reserved bytecode marker in source"; }
@@ -625,6 +628,7 @@ $fn: diag_emit(ptr cx, int64 code, int64 off, ptr detail) -> void {
     # --privilege=off (loaders and tests): the privilege lattice diagnostics are warnings
     $var: int64 is_warn <- 0;
     $if ((rd(cx, C_FLAGS) & F_NOPRIV) != 0 && code >= 11330 && code <= 11332) { is_warn <- 1; }
+    $if (code == E_SYNC_MARK_NATIVE) { is_warn <- 1; }
     $if (is_warn == 0) { wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); }
     $var: ptr f <- rd(cx, C_FILE) as ptr;
     $if (f as int64 != 0) { out_str(2, f); }

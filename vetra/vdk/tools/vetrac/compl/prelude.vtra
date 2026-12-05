@@ -592,8 +592,208 @@ $impl: $handle[T] {
     }
     # asks a task to stop: its waits return early and task_cancelled() is true inside it
     $mtd: cancel() -> void { $if ($cslf.done == 0 && $cslf.task as uint64 != 0) { task_cancel(task_rt[T](), $cslf.task); } }
+    # waits at most ns for the routine to finish; true when it has. The routine keeps running when the time is up
+    $mtd: wait_ns(ns: uint64) -> bool {
+        $if ($cslf.done == 1) { $ret true; }
+        $if ($cslf.task as uint64 == 0) { $ret false; }
+        $var: ptr s <- task_rt[T]();
+        $var: uint64 until <- task_now() + ns;
+        $while (!task_is_done($cslf.task) && task_now() < until && !task_cancelled_in(s)) {
+            $var: ptr me <- task_current(s);
+            $if (me as uint64 != 0) { waitq_push(s, $cslf.task + 88, me); }
+            sel_wait(s, until);
+        }
+        $ret task_is_done($cslf.task);
+    }
 }
 $fn: task_cancelled[]() -> bool { $ret task_cancelled_in(task_rt[uint8]()); }
+
+# ---- $promise[T] and $future[T]: the writing and the reading side of one value that is ready later ------------------------------
+# a cell: 0 generation, 8 state (0 open, 1 value, 2 failed), 16 kind of the failure, 24 its payload, 32 waiting routines (16 bytes),
+# 48 next free cell, 64 the value. Cells come from blocks of 64 KiB in four sizes (128 to 1024 bytes), are reused after the value is taken
+# and are never given back to the system. A side keeps the generation its cell had: used after the cell was taken it is told so
+$fn: cell_class[](n: uint64) -> uint64 {
+    $if (n <= 128) { $ret 0; }
+    $if (n <= 256) { $ret 1; }
+    $if (n <= 512) { $ret 2; }
+    $if (n <= 1024) { $ret 3; }
+    panic("the value is too large for a promise", 36);
+    $unreachable;
+}
+$fn: cell_take[](s: ptr, bytes: uint64) -> ptr {
+    $var: uint64 c <- cell_class(bytes);
+    $var: uint64 size <- 128u64 <&s c;
+    $var: uint64 head <- 128 + c * 8;
+    $if (task_word(s, head) == 0) {
+        $var: ptr block <- task_alloc(65536);
+        $var: uint64 i <- 0;
+        $while (i + size <= 65536) {
+            task_set(block + i, 48, task_word(s, head));
+            task_set(s, head, (block + i) as uint64);
+            i <- i + size;
+        }
+    }
+    $var: ptr cell <- task_word(s, head) as ptr;
+    task_set(s, head, task_word(cell, 48));
+    $var: uint64 j <- 8;
+    $while (j < size) { task_set(cell, j, 0); j <- j + 8; }
+    $ret cell;
+}
+$fn: cell_give[](s: ptr, cell: ptr, bytes: uint64) -> void {
+    $var: uint64 head <- 128 + cell_class(bytes) * 8;
+    task_set(cell, 0, task_word(cell, 0) + 1);
+    task_set(cell, 48, task_word(s, head));
+    task_set(s, head, cell as uint64);
+}
+$fn: cell_check[](cell: ptr, gen: uint64) -> void {
+    $if (cell as uint64 == 0 || task_word(cell, 0) != gen) { panic("used after its value was taken", 30); $unreachable; }
+}
+
+# the settled result of a finished operation, to be read only
+$struct: $past[T] { ptr cell; uint64 gen; }
+$impl: $past[T] {
+    $mtd: failed() -> bool { cell_check($cslf.cell, $cslf.gen); $ret task_word($cslf.cell, 8) == 2; }
+    $mtd: error_kind() -> int64 { cell_check($cslf.cell, $cslf.gen); $ret task_word($cslf.cell, 16) as int64; }
+    $mtd: error_payload() -> int64 { cell_check($cslf.cell, $cslf.gen); $ret task_word($cslf.cell, 24) as int64; }
+    $mtd: value() -> &T {
+        cell_check($cslf.cell, $cslf.gen);
+        $if (task_word($cslf.cell, 8) != 1) { panic("the operation failed: it has no value", 37); $unreachable; }
+        $var: &T r <- ($cslf.cell + 64) as &T;
+        $ret r;
+    }
+}
+
+# the reading side: wait for the value, or look without waiting
+$struct: $future[T] { ptr cell; uint64 gen; }
+$impl: $future[T] {
+    $mtd: is_ready() -> bool { cell_check($cslf.cell, $cslf.gen); $ret task_word($cslf.cell, 8) != 0; }
+    $mtd: wait_ns(ns: uint64) -> bool {
+        cell_check($cslf.cell, $cslf.gen);
+        $var: ptr s <- task_rt[T]();
+        $var: uint64 until <- task_now() + ns;
+        $while (task_word($cslf.cell, 8) == 0 && task_now() < until && !task_cancelled_in(s)) {
+            $var: ptr me <- task_current(s);
+            $if (me as uint64 != 0) { waitq_push(s, $cslf.cell + 32, me); }
+            sel_wait(s, until);
+        }
+        $ret task_word($cslf.cell, 8) != 0;
+    }
+    $mtd: present() -> Option[&T] {
+        cell_check($cslf.cell, $cslf.gen);
+        $if (task_word($cslf.cell, 8) != 1) { $ret Option[&T]::None; }
+        $var: &T r <- ($cslf.cell + 64) as &T;
+        $ret Option[&T]::Some(r);
+    }
+    $mtd: past() -> Option[$past[T]] {
+        cell_check($cslf.cell, $cslf.gen);
+        $if (task_word($cslf.cell, 8) == 0) { $ret Option[$past[T]]::None; }
+        $var: $past[T] p;
+        p.cell <- $cslf.cell; p.gen <- $cslf.gen;
+        $ret Option[$past[T]]::Some(p);
+    }
+    # waits for the value and takes it: the cell is free afterwards
+    $mtd: take() -> T {
+        cell_check($cslf.cell, $cslf.gen);
+        $var: ptr s <- task_rt[T]();
+        $while (task_word($cslf.cell, 8) == 0) { task_wait(s, $cslf.cell + 32); }
+        $if (task_word($cslf.cell, 8) == 2) {
+            $var: int64 kind <- task_word($cslf.cell, 16) as int64;
+            $var: int64 payload <- task_word($cslf.cell, 24) as int64;
+            cell_give(s, $cslf.cell, 64 + $sizeof[T]);
+            $throw kind, payload;
+        }
+        $var: &mut T slot <- ($cslf.cell + 64) as &mut T;
+        $var: T v <- *slot;
+        cell_give(s, $cslf.cell, 64 + $sizeof[T]);
+        $ret v;
+    }
+}
+
+# the writing side: it fulfils or fails the value exactly once
+$struct: $promise[T] { ptr cell; uint64 gen; }
+$impl: $promise[T] {
+    $fn: new() -> $promise[T] {
+        $var: ptr c <- cell_take(task_rt[T](), 64 + $sizeof[T]);
+        $var: $promise[T] p;
+        p.cell <- c; p.gen <- task_word(c, 0);
+        $ret p;
+    }
+    $mtd: future() -> $future[T] {
+        cell_check($cslf.cell, $cslf.gen);
+        $var: $future[T] f;
+        f.cell <- $cslf.cell; f.gen <- $cslf.gen;
+        $ret f;
+    }
+    $mtd: fulfil(v: T) -> void {
+        cell_check($cslf.cell, $cslf.gen);
+        $if (task_word($cslf.cell, 8) != 0) { panic("a promise is settled only once", 30); $unreachable; }
+        $var: &mut T slot <- ($cslf.cell + 64) as &mut T;
+        *slot <- v;
+        task_set($cslf.cell, 8, 1);
+        waitq_wake_all(task_rt[T](), $cslf.cell + 32);
+    }
+    $mtd: fail(kind: int64, payload: int64) -> void {
+        cell_check($cslf.cell, $cslf.gen);
+        $if (task_word($cslf.cell, 8) != 0) { panic("a promise is settled only once", 30); $unreachable; }
+        task_set($cslf.cell, 16, kind as uint64);
+        task_set($cslf.cell, 24, payload as uint64);
+        task_set($cslf.cell, 8, 2);
+        waitq_wake_all(task_rt[T](), $cslf.cell + 32);
+    }
+}
+
+# a submitted operation: a handle to await, to wait for within a time, or to cancel
+$struct: $request[T] { $handle[T] op; }
+$impl: $request[T] {
+    $fn: submit(h: $handle[T]) -> $request[T] { $var: $request[T] r; r.op <- h; $ret r; }
+    $mtd: is_ready() -> bool { $ret $cslf.op.is_ready(); }
+    $mtd: wait_ns(ns: uint64) -> bool { $ret $cslf.op.wait_ns(ns); }
+    $mtd: cancel() -> void { $cslf.op.cancel(); }
+    $mtd: take() -> T { $ret $cslf.op.take(); }
+}
+
+# ---- $semaphore: permits shared between routines (one permit: a lock that may be held across a wait) ---------------------------
+# state: 0 free permits, 8 waiting routines (16 bytes), 24 the scheduler. The state is a mapping that close() gives back
+$struct: $semaphore[U] { ptr st; }
+$impl: $semaphore[U] {
+    $fn: new(permits: uint64) -> $semaphore[U] {
+        $var: $semaphore[U] m;
+        m.st <- task_alloc(32);
+        task_set(m.st, 0, permits);
+        task_set(m.st, 24, task_rt[U]() as uint64);
+        $ret m;
+    }
+    $mtd: try_acquire() -> bool {
+        $if (task_word($cslf.st, 0) == 0) { $ret false; }
+        task_set($cslf.st, 0, task_word($cslf.st, 0) - 1);
+        $ret true;
+    }
+    $mtd: acquire() -> void {
+        $while (!$cslf.try_acquire()) { task_wait(task_word($cslf.st, 24) as ptr, $cslf.st + 8); }
+    }
+    $mtd: release() -> void {
+        task_set($cslf.st, 0, task_word($cslf.st, 0) + 1);
+        waitq_wake_all(task_word($cslf.st, 24) as ptr, $cslf.st + 8);
+    }
+    $mtd: close() -> void { $sys_munmap($cslf.st, 32); $cslf.st <- 0 as ptr; }
+}
+
+# ---- $interval: ticks a fixed time apart; a late tick does not move the ones after it -----------------------------------------
+$struct: $interval[U] { uint64 period; uint64 next; ptr sched; }
+$impl: $interval[U] {
+    $fn: new(period_ns: uint64) -> $interval[U] {
+        $var: $interval[U] t;
+        t.period <- period_ns;
+        t.next <- task_now() + period_ns;
+        t.sched <- task_rt[U]();
+        $ret t;
+    }
+    $mtd: tick() -> void {
+        $var: uint64 now <- task_now();
+        $if (now < $cslf.next) { task_sleep($cslf.sched, $cslf.next - now); }
+        $cslf.next <- $cslf.next + $cslf.period;
+    }
+}
 # entry points for an outer scheduler (a worker of the __pipeline__ executor, an event loop): run one ready routine, ask when
 # the next timer is due
 $fn: routine_step[]() -> bool {

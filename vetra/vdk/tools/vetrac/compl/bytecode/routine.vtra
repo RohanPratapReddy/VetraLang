@@ -207,7 +207,7 @@ $fn: await_current(ptr cx, int64 at) -> void {
     $var: int64 ht <- rd(cx, P_T);
     $if (ht == T_ERR) { $ret; }
     $if (ht == T_VOID || ty_instance_of(cx, ht, "Option") || ty_instance_of(cx, ht, "Result")) { $ret; }
-    $if (ty_instance_of(cx, ht, "$handle")) { await_value(cx, ht, at); $ret; }
+    $if (ty_instance_of(cx, ht, "$handle") || ty_instance_of(cx, ht, "$future") || ty_instance_of(cx, ht, "$request")) { await_value(cx, ht, at); $ret; }
     # awaiting a channel receives from it
     $var: int64 ct <- ht;
     $if (ty_is_ref(cx, ct) && is_chan_type(cx, ty_pointee(cx, ct))) { $var: int64 rv <- mat(cx); p_set(cx, 2, ty_pointee(cx, ct), rv); ct <- rd(cx, P_T); }
@@ -259,6 +259,115 @@ $fn: await_poll(ptr cx, int64 pf, int64 at) -> void {
 $fn: at_await(ptr cx) -> bool {
     $if (at_word(cx, "$await")) { $ret true; }
     $ret rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "await") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0;
+}
+
+# "$present f" and "$past f": a look at a future that does not wait; they are f.present() and f.past()
+$fn: parse_look(ptr cx, ptr how) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    parse_unary(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { $ret; }
+    $if (!ty_instance_of(cx, t, "$future") || rd(cx, P_K) != 2) { p_fail(cx, E_BAD_OPERAND, "$present and $past look at a $future held in a variable"); $ret; }
+    $var: int64 m <- find_method(cx, t, how, str_len(how));
+    $if (m < 0) { p_fail(cx, E_UNSUPPORTED, "this operation needs the prelude"); $ret; }
+    $var: ptr regs <- arena_alloc(cx, 32);
+    wr(regs, 0, rd(cx, P_V));
+    wr(fn_rec(cx, m), 184, 1);
+    emit_call(cx, m, regs, at);
+}
+# "$past[T]" is the type of a settled result
+$fn: at_past_type(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool r <- tok_is_op(cx, op1(91));
+    lex_restore(cx, sv);
+    $ret r;
+}
+# async words that name something compl has not written as a statement of their own are refused by name, with what does the work today
+$fn: async_refused(ptr cx, ptr p, int64 n, int64 at) -> bool {
+    $var: ptr why <- 0 as ptr;
+    $if (name_is(p, n, "$shield")) { why <- "$shield is not written: a sync region with $cancel:$defer holds cancellation back"; }
+    $else $if (name_is(p, n, "$race")) { why <- "$race is not written: wait for the first of several channels with $select"; }
+    $else $if (name_is(p, n, "$join")) { why <- "$join is not written as a statement: a sync region joins its routines, $await takes one result"; }
+    $else $if (name_is(p, n, "$deadline") || name_is(p, n, "$timeout")) { why <- "not written as a statement: handle.wait_ns(n), a $timeout arm of $select, or the budget of a sync region"; }
+    $else $if (name_is(p, n, "$cancel")) { why <- "$cancel is not written as a statement: handle.cancel() asks a routine to stop"; }
+    $else $if (name_is(p, n, "$detach")) { why <- "$detach is not written as a statement"; }
+    $else $if (name_is(p, n, "$backpressure")) { why <- "$backpressure is not written: a channel with a capacity holds its senders back"; }
+    $else $if (name_is(p, n, "$async_drop")) { why <- "$async_drop is not written: drop() does not wait"; }
+    $else $if (name_is(p, n, "$task_group")) { why <- "$task_group is not written: a sync region joins the routines started in it"; }
+    $if (why as int64 == 0) { $ret false; }
+    diag_emit(cx, E_UNSUPPORTED, at, why);
+    lex_next(cx);
+    $ret true;
+}
+
+# ---- "$sync" marks: the executor and the interpreter run the marked thing synchronously -------------------------------------
+$const: int64 C_SYNCSAID <- 4008;
+# "$sync [ ( clause, .. ) ]" before a function, a method, a class, a struct, a variable (a container) or a block. Compiled native code runs
+# as written, so a mark changes nothing there; this is said with a warning at each mark. A request for VBF or DCVBF with a mark is refused,
+# because the record the executor would read is not written yet (the sync tag "# <SYNC::..>" is the form that changes native code)
+$fn: sync_one_of(ptr cx, ptr a, ptr b, ptr c) -> bool {
+    $ret at_word(cx, a) || at_word(cx, b) || at_word(cx, c);
+}
+$fn: sync_clause(ptr cx) -> bool {
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 kind <- 0;
+    $if (at_word(cx, "$on")) { kind <- 1; }
+    $else $if (at_word(cx, "$at")) { kind <- 2; }
+    $else $if (at_word(cx, "$order")) { kind <- 3; }
+    $else $if (at_word(cx, "$timeout")) { kind <- 4; }
+    $else $if (sync_one_of(cx, "$from", "$to", "$with")) { kind <- 5; }
+    $if (kind == 0) { diag_emit(cx, E_EXPECTED, at, "$on, $at, $from, $to, $with, $order or $timeout"); $ret false; }
+    lex_next(cx);
+    $if (!accept_op(cx, op1(58))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), ":"); $ret false; }
+    $var: bool ok <- true;
+    $if (kind == 1) { ok <- sync_one_of(cx, "$task", "$worker", "$process"); $if (!ok) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$task, $worker or $process"); } }
+    $if (kind == 2) { ok <- sync_one_of(cx, "$entry", "$exit", "$each"); $if (!ok) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$entry, $exit or $each"); } }
+    $if (kind == 3) { ok <- sync_one_of(cx, "$program", "$seqcst", "$fenced"); $if (!ok) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$program, $seqcst or $fenced"); } }
+    $if (kind == 4) { ok <- rd(cx, L_KIND) == K_INT; $if (!ok) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a duration such as 250ms"); } }
+    $if (kind == 5) { ok <- rd(cx, L_KIND) == K_IDENT || rd(cx, L_KIND) == K_STR; $if (!ok) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a name"); } }
+    $if (!ok) { $ret false; }
+    lex_next(cx);
+    # the unit of a duration
+    $if (kind == 4 && rd(cx, L_KIND) == K_IDENT) { lex_next(cx); }
+    $ret true;
+}
+# at "$sync": reads the mark and its clauses; the lexer is then at what is marked. where: 0 module level, 1 member, 2 statement. False when
+# the mark is not followed by something it can mark (reported)
+$fn: sync_mark(ptr cx, int64 where) -> bool {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (accept_op(cx, op1(40))) {
+        $loop {
+            skip_semis(cx);
+            $if (accept_op(cx, op1(41))) { $break; }
+            $if (!sync_clause(cx)) { skip_to_paren(cx); $break; }
+            skip_semis(cx);
+            $if (!accept_op(cx, op1(44))) { $if (!expect_op(cx, op1(41), ")")) { skip_to_paren(cx); } $break; }
+        }
+    }
+    skip_semis(cx);
+    $var: bool fits <- at_word(cx, "$var") || at_word(cx, "$global");
+    $if (at_word(cx, "$async") || at_word(cx, "$routine") || rd(cx, C_ASYNCW) == 1) {
+        diag_emit(cx, E_UNSUPPORTED, at, "a thing is marked \"$sync\" or \"$async\", not both");
+        $ret false;
+    }
+    $if (where == 0) { fits <- fits || sync_one_of(cx, "$fn", "$cls", "$struct") || sync_one_of(cx, "$main", "$unsafe", "$const_time") || sync_one_of(cx, "$comptime", "$extern", "$@"); }
+    $if (where == 1) { fits <- sync_one_of(cx, "$fn", "$mtd", "$method") || sync_one_of(cx, "$static", "$unsafe", "$@"); }
+    $if (where == 2) { fits <- fits || tok_is_op(cx, op1(123)); }
+    $if (!fits) {
+        diag_emit(cx, E_UNSUPPORTED, at, "\"$sync\" marks a function, a method, a class, a struct, a variable or a block");
+        $ret false;
+    }
+    $if (rd(cx, C_EMIT_VBF) != 0 || rd(cx, C_DCV) != 0) { diag_emit(cx, E_UNSUPPORTED, at, "\"$sync\" marks are not recorded in VBF or DCVBF yet: an executor would not see this one"); }
+    # said once for each module: marked libraries carry a mark on every function
+    $else $if (rd(cx, C_SYNCSAID) != rd(cx, P_MOD) + 1 && rd(cx, C_QUIET) != 1) {
+        wr(cx, C_SYNCSAID, rd(cx, P_MOD) + 1);
+        diag_emit(cx, E_SYNC_MARK_NATIVE, at, "said once for this file; it holds for every mark in it");
+    }
+    $ret true;
 }
 
 # "$yield;" gives other tasks (or the system) a turn

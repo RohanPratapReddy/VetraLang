@@ -69,7 +69,9 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 | static class attributes `$static $attr`, reached as `Class::name` | compiled; not run |
 | indented layout: chains of comparisons, loop `else`, `with`, `try`/`except`/`raise`, list comprehensions | compiled into the compiler; no program run |
 | `value.chg({field: v})`, `value["field"]`, `value.$keys`, `value.$dtypes`, `$cls:C(..)`, `$obj:new::"o" <- ..`; `value.add`/`value.rm` refused by name | compiled into the compiler; no program run |
-| `@cls: "C"` with `$mtd:` (adds) and `@mtd:` (defines anew), bare and after `$overload` (the class `"C.v"`); parameter lists, attributes, `reload` and `$fslf` in them refused | compiled into the compiler; no program run (`lang/class_modified` written) |
+| `@cls: "C"` with `$mtd:` (adds) and `@mtd:` (defines anew), bare and after `$overload` (the class `"C.v"`); parameter lists, attributes, `reload` and `$fslf` in them refused; a class or version called by quoted name `"C.v"(..)` | compiled into the compiler; a probe compiled, not run (`lang/class_modified`) |
+| asynchronous words ([`../platform/vdk/31-async-and-sync-words.md`](../platform/vdk/31-async-and-sync-words.md)): `$future`, `$promise`, `$present`, `$past`, `$request`, `$semaphore`, `$interval`, `handle.wait_ns`; further words refused by name | library in `prelude.vtra`; a probe compiled, not run (`lang/async_words`) |
+| `$sync` marks with clauses: checked, warned that native code is unchanged, refused when VBF or DCVBF is asked for | a probe compiled, not run (`lang/sync_marks`) |
 
 ## 3. Contradictions and questions for the owner
 

@@ -3970,6 +3970,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
     $if (t < 0) { diag_emit(cx, E_UNKNOWN_TYPE, at, 0); lex_next(cx); $ret T_ERR; }
     lex_next(cx);
     $if (switches_off(cx, rd(cx, P_MOD)) != 0) { switch_type(cx, np, nl, t, at); }
+    $if (names_unit_word(np, nl) && !tok_is_op(cx, op1(91))) { $ret unit_instance(cx, t, at); }
     $if (t >= T_USER && rd(ty_rec(cx, t), 96) == 1) {
         # a generic type used with arguments
         $var: ptr targs <- arena_alloc(cx, 64);
@@ -3980,13 +3981,22 @@ $fn: parse_type_raw(ptr cx) -> int64 {
     $ret t;
 }
 
+# "$semaphore" and "$interval" are written without type arguments: they are generic in the library only so that programs which do not name
+# them carry none of their code
+$fn: names_unit_word(ptr np, int64 nl) -> bool { $ret name_is(np, nl, "$semaphore") || name_is(np, nl, "$interval"); }
+$fn: unit_instance(ptr cx, int64 base, int64 at) -> int64 {
+    $var: ptr args <- arena_alloc(cx, 8);
+    wr(args, 0, T_U8);
+    $ret ty_instantiate(cx, base, args, 1, at);
+}
 # a named type that belongs to a switched off feature
 $fn: switch_type(ptr cx, ptr np, int64 nl, int64 t, int64 at) -> void {
     $if (ty_is_float(t)) { switch_refuse(cx, SW_FLOATS, at); }
     $if (name_is(np, nl, "$list") || name_is(np, nl, "$dict") || name_is(np, nl, "$set")) { switch_refuse(cx, SW_CONTAINERS, at); }
     $if (name_is(np, nl, "$tensor")) { switch_refuse(cx, SW_TENSORS, at); }
     $if (name_is(np, nl, "$simd")) { switch_refuse(cx, SW_SIMD, at); }
-    $if (name_is(np, nl, "$chan")) { switch_refuse(cx, SW_ASYNC, at); }
+    $if (name_is(np, nl, "$chan") || name_is(np, nl, "$future") || name_is(np, nl, "$promise") || name_is(np, nl, "$past")) { switch_refuse(cx, SW_ASYNC, at); }
+    $if (name_is(np, nl, "$request") || name_is(np, nl, "$semaphore") || name_is(np, nl, "$interval")) { switch_refuse(cx, SW_ASYNC, at); }
 }
 # the size of a struct is needed: complete its layout now (a reference to it does not need that)
 $fn: ty_need(ptr cx, int64 t, int64 at) -> bool {
@@ -4093,6 +4103,8 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         skip_attrs(cx);
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        # a "$sync" mark before a method is read and reported when the methods are compiled
+        $if (at_word(cx, "$sync")) { lex_next(cx); $if (accept_op(cx, op1(40))) { skip_to_paren(cx); } $continue; }
         $if (at_word(cx, "$mtd") || at_decl(cx, "$fn") || at_word(cx, "$method") || at_word(cx, "$operator") || at_word(cx, "$build")) {
             $loop { $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); }
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
@@ -7831,9 +7843,15 @@ $fn: parse_quoted_call(ptr cx) -> void {
     $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); }
     $var: int64 at <- rd(cx, L_START);
     $var: int64 fi <- 0 - 1;
-    $if (rd(cx, L_KIND) == K_STR) { fi <- fn_find(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); }
-    $else { fi <- fn_find(cx, tok_ptr(cx), tok_len(cx)); }
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $if (rd(cx, L_KIND) == K_STR) { np <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
+    fi <- fn_find(cx, np, nl);
+    $var: int64 ct <- 0 - 1;
+    $if (fi < 0) { ct <- ty_find_named(cx, np, nl); }
     lex_next(cx);
+    # a class or struct by its quoted name, a version "C.v" among them
+    $if (fi < 0 && ct >= T_USER && ty_is_struct(cx, ct)) { parse_construct(cx, ct, at); $ret; }
     $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "function"); skip_group(cx); p_err(cx); $ret; }
     $if (rd(fn_rec(cx, fi), 136) != 0) { diag_emit(cx, E_UNSUPPORTED, at, "a generic function called by a quoted name"); skip_group(cx); p_err(cx); $ret; }
     parse_call(cx, fi, at);
@@ -8141,6 +8159,8 @@ $fn: parse_tuple_rest(ptr cx, int64 tw, int64 at, int64 close) -> void {
 $fn: parse_primary(ptr cx) -> void {
     $if (at_bitcast(cx)) { parse_bitcast(cx); $ret; }
     $if (at_word(cx, "$chan")) { parse_chan_expr(cx); $ret; }
+    $if (at_word(cx, "$present")) { parse_look(cx, "present"); $ret; }
+    $if (at_word(cx, "$past")) { $if (!at_past_type(cx)) { parse_look(cx, "past"); $ret; } }
     $if (at_dtype_word(cx)) { parse_dtype_expr(cx); $ret; }
     $var: int64 k <- rd(cx, L_KIND);
     $var: int64 want <- rd(cx, P_WANT);
@@ -8294,6 +8314,9 @@ $fn: parse_primary(ptr cx) -> void {
             $var: int64 na3 <- parse_type_args(cx, targs3);
             $if (na3 < 0) { p_err(cx); $ret; }
             tt <- ty_instantiate(cx, tt, targs3, na3, at);
+            $if (tt == T_ERR) { p_err(cx); $ret; }
+        } $else $if (names_unit_word(tnp, tnl)) {
+            tt <- unit_instance(cx, tt, at);
             $if (tt == T_ERR) { p_err(cx); $ret; }
         }
         $if (tok_is_op(cx, op2(58, 58))) { parse_path_tid(cx, tt, at); $ret; }
@@ -9278,6 +9301,7 @@ $fn: parse_try(ptr cx) -> void {
 $fn: stmt_for(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     # "for (x in e)" and the forms of the specification: "for x in e" and "for x from a to b [step s]"
+    $if (at_word(cx, "$await")) { diag_emit(cx, E_UNSUPPORTED, at, "asynchronous iteration, \"$for $await\", is not written: receive from a channel in a loop"); sync_stmt(cx); $ret; }
     $var: int64 paren <- 0;
     $if (tok_is_op(cx, op1(40))) { lex_next(cx); paren <- 1; }
     # "for ($var: T k in e)" declares the type of the loop variable
@@ -11576,7 +11600,9 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$panic")) { stmt_panic(cx, 0, "panic", 5); $ret; }
         $if (name_is(p, n, "$assert") || name_is(p, n, "$debug_assert")) { stmt_panic(cx, 1, "assertion failed", 16); $ret; }
         $if (name_is(p, n, "$todo")) { stmt_panic(cx, 0, "not yet implemented", 19); $ret; }
+        $if (name_is(p, n, "$sync")) { $if (sync_mark(cx, 2)) { parse_stmt(cx); } $else { sync_stmt(cx); } $ret; }
         $if (name_is(p, n, "$unimplemented")) { stmt_panic(cx, 0, "not implemented", 15); $ret; }
+        $if (async_refused(cx, p, n, at)) { sync_stmt(cx); end_stmt(cx); $ret; }
         $if (name_is(p, n, "$spawn") || name_is(p, n, "$await") || name_is(p, n, "$routine") || name_is(p, n, "$micro_routine") || name_is(p, n, "$nano_routine")) { parse_expr(cx); end_stmt(cx); $ret; }
         $if (name_is(p, n, "$async")) { switch_refuse(cx, SW_ASYNC, at); stmt_async(cx); $ret; }
         $if (name_is(p, n, "$yield") && cur_level(cx) != 2) { lex_next(cx); $if (yield_point(cx, at)) { end_stmt(cx); $ret; } $var: int64 sy <- sys_sched_yield(cx); end_stmt(cx); $ret; }
@@ -13294,6 +13320,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $var: int64 k <- rd(cx, L_KIND);
         $if (k == K_EOF) { $break; }
         $if (!at_word(cx, "$privilege") && !at_word(cx, "$lang")) { wr(cx, P_SEEN_DECL, 1); }
+        $if (at_word(cx, "$sync")) { $if (!sync_mark(cx, 0)) { sync_stmt(cx); } $continue; }
         $if (at_word(cx, "$@") && skip_derive(cx)) { $continue; }
         $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
         $if (at_routine_decl(cx)) { switch_refuse(cx, SW_ASYNC, rd(cx, L_START)); }
@@ -13763,6 +13790,7 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
         $if (!at_attr(cx, "@mtd")) { skip_attrs(cx); }
         $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
         $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        $if (at_word(cx, "$sync")) { $if (!sync_mark(cx, 1)) { skip_member(cx); } $continue; }
         $if (cmod_member(cx)) { static_member <- 0; $continue; }
         $if (at_word(cx, "$@")) { decorated_function(cx, prescan_mode); $continue; }
         $if (at_word(cx, "$async") || at_word(cx, "$comptime") || at_word(cx, "$const_time")) { async_mark(cx); $continue; }
