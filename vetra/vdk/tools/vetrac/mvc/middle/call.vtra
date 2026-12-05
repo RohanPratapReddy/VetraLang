@@ -255,6 +255,7 @@ $fn: system_map(ptr cx, ptr at, int64 address, int64 length, int64 protection, i
 $fn: system_word(ptr cx, ptr n, ptr name) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
     system_allowed(cx, at);
+    $if (other_system(cx)) { $ret system_word_other(cx, n, name); }
     $if (str_eq(name, "$sys_call")) {
         $var: int64 count <- argument_count(rdp(n, N_B));
         $if (count < 1 || count > 7) { fail(cx, at, "argument_count", "$sys_call takes a number and at most six arguments"); }

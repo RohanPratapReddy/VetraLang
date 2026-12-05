@@ -1,0 +1,13 @@
+$lang: 6;
+# built for FreeBSD and NetBSD by run/system_targets and never started here: the system call words and a checked index
+$var: Arr[uint8:16] room;
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $sys_write(1, "text\n", 5);
+    $var: int64 file <- $sys_open("name", 0, 0);
+    $if (file >= 0) {
+        $sys_read(file, (&room[0]) as ptr, 16);
+        $sys_close(file);
+    }
+    room[argc] <- 1;
+    $ret $sys_call(20) + 100 // argc;
+}

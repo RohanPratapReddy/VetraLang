@@ -2,8 +2,10 @@ $lang: 6;
 # mvc testing framework, a program of its own beside the compiler.
 #   mvc_testing [options] <mvc> <test file or folder> ...
 #   --target=NAME          programs are built for this target (mvc --target)
+#   --os=NAME              programs are built for this system (mvc --os); a system other than linux carries no time or memory budget
 #   --run-with=PROGRAM     every built test is started as: PROGRAM [words] test-program [arguments]; an emulator or a board loader the user
-#                          names. Needed when the target is not x86_64: this framework runs nothing it cannot start
+#                          names. Needed when the target is not x86_64 or the system is not linux: this framework runs nothing it cannot
+#                          start, and a program of another system is never handed to this one
 #   --run-word=WORD        a further word for that program, before the test program (may be repeated)
 #   --build-word=WORD      a further word for every mvc build, such as --ld=PATH (may be repeated)
 # Every .vtra file is one test program of the user profile. It is built by mvc in the development build and run in a process group of its
@@ -53,6 +55,8 @@ $var: int64 silent_runs;
 $var: uint64 compiler_word;
 $var: uint64 scratch_word;
 $var: uint64 target_word;
+# the --os option when it names a system other than linux, or 0
+$var: uint64 system_option;
 $var: uint64 runner_word;
 $var: Arr[uint64:MOST_GIVEN] runner_words;
 $var: int64 runner_count;
@@ -283,6 +287,11 @@ $fn: take_record(ptr text, int64 n) -> void {
     }
     $if (!any) { silent_runs += 1; }
 }
+# whether the words name a system for the build
+$fn: names_system(ptr text) -> bool {
+    $if (text as int64 == 0) { $ret false; }
+    $ret find_in(text, text_length(text), "--os=") >= 0;
+}
 $fn: run_test(ptr test, int64 number) -> void {
     path_used <- path_kept;
     $var: int64 n <- read_file_into(test, (&source_room[0]) as ptr);
@@ -301,8 +310,14 @@ $fn: run_test(ptr test, int64 number) -> void {
     word_add(compiler_word as ptr);
     word_add("build");
     word_add("--exercised");
-    word_add(join("--budget-seconds=", number_text(processor)));
-    $if (memory != 0) { word_add(join("--budget-memory=", number_text(memory))); }
+    $if (system_option == 0) {
+        word_add(join("--budget-seconds=", number_text(processor)));
+        $if (memory != 0) { word_add(join("--budget-memory=", number_text(memory))); }
+    } $else {
+        $if (memory != 0) { complain(test, "a memory budget is not carried by programs of another system", ""); $ret; }
+        word_add(system_option as ptr);
+    }
+    $if (diagnostic as int64 == 0 && names_system(header(n, "flags"))) { complain(test, "a test does not choose the system: give it to the framework with --os", ""); $ret; }
     $if (target_word != 0) { word_add(target_word as ptr); }
     $var: int64 given <- 0;
     $while (given < build_count) { word_add(build_words[given] as ptr); given += 1; }
@@ -401,6 +416,11 @@ $fn: after(ptr word, ptr prefix) -> ptr {
 }
 $fn: take_option(ptr word) -> void {
     $if (after(word, "--target=") as int64 != 0) { target_word <- word as uint64; }
+    $else $if (after(word, "--os=") as int64 != 0) {
+        $var: ptr name <- after(word, "--os=");
+        system_option <- 0;
+        $if (!(text_length(name) == 5 && bytes_equal(name, "linux", 5))) { system_option <- word as uint64; }
+    }
     $else $if (after(word, "--run-with=") as int64 != 0) { runner_word <- after(word, "--run-with=") as uint64; }
     $else $if (after(word, "--run-word=") as int64 != 0) {
         $if (runner_count >= MOST_GIVEN) { stop("too many --run-word options"); }
@@ -408,6 +428,7 @@ $fn: take_option(ptr word) -> void {
         runner_count += 1;
     } $else $if (after(word, "--build-word=") as int64 != 0) {
         $if (build_count >= MOST_GIVEN) { stop("too many --build-word options"); }
+        $if (names_system(after(word, "--build-word="))) { stop("give the system with --os, not as a build word"); }
         build_words[build_count] <- after(word, "--build-word=") as uint64;
         build_count += 1;
     } $else { stop(join("unknown option ", word)); }
@@ -421,6 +442,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $var: ptr name <- after(target_word as ptr, "--target=");
         $if (runner_word == 0 && !(text_length(name) == 6 && bytes_equal(name, "x86_64", 6))) { stop("programs of this target cannot be started here: name a program that runs them with --run-with="); }
     }
+    $if (system_option != 0 && runner_word == 0) { stop("programs of this system cannot be started here: name a program that runs them with --run-with="); }
     $if (runner_count != 0 && runner_word == 0) { stop("--run-word needs --run-with"); }
     compiler_word <- load_u64(argv + i * 8);
     i += 1;

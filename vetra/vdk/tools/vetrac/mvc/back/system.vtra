@@ -1,0 +1,233 @@
+$lang: 6;
+# mvc, back ends: what a user program for a system other than Linux gets from the compiler. Two ways out that the trap blocks and the
+# development runtime use, whatever the system: mvc_system_write(text, length) to the error output and mvc_system_end(status); the line table
+# of a development program; and, for the systems that take calls directly, the entry and the note that names the system.
+#
+# FreeBSD and NetBSD: write is call 4 and exit call 1; the carry flag marks an error (RISC-V: a register t0 that is not zero) and the number
+# of a failed call is answered as a negative value, as on Linux. FreeBSD hands _start the address of the argument block in the first argument
+# register; NetBSD leaves it at the stack pointer.
+
+# whether the build writes the glue: a user program of another system that reports something
+$fn: system_glue_wanted(ptr cx) -> bool {
+    $if (!other_system(cx)) { $ret false; }
+    $ret rd(cx, X_RUNTIME) != 0 || rd(cx, X_TRAPS) != 0 || list_len(rdp(cx, X_UNDEFINED)) != 0;
+}
+$fn: system_symbol(ptr cx, ptr name) -> void {
+    out_line(cx, "    .text");
+    out_named(cx, "    .globl ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+}
+$fn: system_symbol_end(ptr cx, ptr name) -> void {
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: x_system_write_body(ptr cx) -> void {
+    out_line(cx, "    movq %rsi, %rdx");
+    out_line(cx, "    movq %rdi, %rsi");
+    out_line(cx, "    movl $2, %edi");
+    $if (system_by_library(cx)) { out_line(cx, "    jmp write"); $ret; }
+    out_line(cx, "    movl $4, %eax");
+    out_line(cx, "    syscall");
+    out_line(cx, "    jnc 1f");
+    out_line(cx, "    negq %rax");
+    out_line(cx, "1:");
+    out_line(cx, "    ret");
+}
+$fn: x_system_end_body(ptr cx) -> void {
+    $if (system_by_library(cx)) {
+        out_line(cx, "    andq $-16, %rsp");
+        out_line(cx, "    call _exit");
+    } $else {
+        out_line(cx, "    movl $1, %eax");
+        out_line(cx, "    syscall");
+    }
+    out_line(cx, "    ud2");
+}
+$fn: arm_system_write_body(ptr cx) -> void {
+    out_line(cx, "    mov x2, x1");
+    out_line(cx, "    mov x1, x0");
+    out_line(cx, "    mov x0, #2");
+    $if (system_by_library(cx)) { out_line(cx, "    b write"); $ret; }
+    out_line(cx, "    mov x8, #4");
+    out_line(cx, "    svc #0");
+    out_line(cx, "    b.cc 1f");
+    out_line(cx, "    neg x0, x0");
+    out_line(cx, "1:");
+    out_line(cx, "    ret");
+}
+$fn: arm_system_end_body(ptr cx) -> void {
+    $if (system_by_library(cx)) { out_line(cx, "    bl _exit"); }
+    $else {
+        out_line(cx, "    mov x8, #1");
+        out_line(cx, "    svc #0");
+    }
+    out_line(cx, "    udf #0");
+}
+$fn: rv_system_write_body(ptr cx) -> void {
+    out_line(cx, "    mv a2, a1");
+    out_line(cx, "    mv a1, a0");
+    out_line(cx, "    li a0, 2");
+    $if (system_by_library(cx)) { out_line(cx, "    tail write"); $ret; }
+    out_line(cx, "    li t0, 4");
+    out_line(cx, "    ecall");
+    out_line(cx, "    beqz t0, 1f");
+    out_line(cx, "    neg a0, a0");
+    out_line(cx, "1:");
+    out_line(cx, "    ret");
+}
+$fn: rv_system_end_body(ptr cx) -> void {
+    $if (system_by_library(cx)) { out_line(cx, "    call _exit"); }
+    $else {
+        out_line(cx, "    li t0, 1");
+        out_line(cx, "    ecall");
+    }
+    out_line(cx, "    unimp");
+}
+$fn: system_lines_body(ptr cx, bool count) -> void {
+    $var: int64 target <- rd(cx, X_TARGET);
+    $var: int64 n <- list_len(rdp(cx, X_LINE_TABLE)) // 2;
+    $if (target == TARGET_X86_64) {
+        $if (count) { x_constant(cx, n, "%rax"); } $else { out_line(cx, "    leaq .Ldl_table(%rip), %rax"); }
+    } $else $if (target == TARGET_ARM64) {
+        $if (count) { arm_constant(cx, "x0", n); }
+        $else {
+            out_line(cx, "    adrp x0, .Ldl_table");
+            out_line(cx, "    add x0, x0, :lo12:.Ldl_table");
+        }
+    } $else {
+        $if (count) { rv_constant(cx, "a0", n); } $else { out_line(cx, "    la a0, .Ldl_table"); }
+    }
+    out_line(cx, "    ret");
+}
+$fn: system_glue(ptr cx) -> void {
+    $if (!system_glue_wanted(cx)) { $ret; }
+    $var: int64 target <- rd(cx, X_TARGET);
+    system_symbol(cx, "mvc_system_write");
+    $if (target == TARGET_X86_64) { x_system_write_body(cx); }
+    $else $if (target == TARGET_ARM64) { arm_system_write_body(cx); }
+    $else { rv_system_write_body(cx); }
+    system_symbol_end(cx, "mvc_system_write");
+    system_symbol(cx, "mvc_system_end");
+    $if (target == TARGET_X86_64) { x_system_end_body(cx); }
+    $else $if (target == TARGET_ARM64) { arm_system_end_body(cx); }
+    $else { rv_system_end_body(cx); }
+    system_symbol_end(cx, "mvc_system_end");
+    $if (rd(cx, X_RUNTIME) == 0) { $ret; }
+    system_symbol(cx, "mvc_system_lines");
+    system_lines_body(cx, false);
+    system_symbol_end(cx, "mvc_system_lines");
+    system_symbol(cx, "mvc_system_line_count");
+    system_lines_body(cx, true);
+    system_symbol_end(cx, "mvc_system_line_count");
+}
+# the entry of a user program on a system that takes calls directly: main runs, a development program built with --exercised writes its
+# record, and the result of main is the exit status
+$fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
+    out_line(cx, "    xorl %ebp, %ebp");
+    $if (rd(cx, X_OS) == OS_FREEBSD) { out_line(cx, "    movq %rdi, %rax"); }
+    $else { out_line(cx, "    movq %rsp, %rax"); }
+    out_line(cx, "    andq $-16, %rsp");
+    out_line(cx, "    movq (%rax), %rdi");
+    out_line(cx, "    leaq 8(%rax), %rsi");
+    out_line(cx, "    call main");
+    $if (returns_nothing) { out_line(cx, "    xorl %r12d, %r12d"); }
+    $else { out_line(cx, "    movq %rax, %r12"); }
+    $if (rd(cx, X_EXERCISED) != 0) {
+        out_line(cx, "    leaq .Lcv_table(%rip), %rdi");
+        x_constant(cx, list_len(rdp(cx, X_EXERCISED_LIST)), "%rsi");
+        out_line(cx, "    call mvc_development_record");
+    }
+    out_line(cx, "    movq %r12, %rdi");
+    out_line(cx, "    movl $1, %eax");
+    out_line(cx, "    syscall");
+    out_line(cx, "    ud2");
+}
+$fn: arm_system_entry(ptr cx, bool returns_nothing) -> void {
+    $if (rd(cx, X_OS) == OS_FREEBSD) { out_line(cx, "    mov x9, x0"); }
+    $else { out_line(cx, "    mov x9, sp"); }
+    out_line(cx, "    mov x10, sp");
+    out_line(cx, "    and x10, x10, #-16");
+    out_line(cx, "    mov sp, x10");
+    out_line(cx, "    ldr x0, [x9]");
+    out_line(cx, "    add x1, x9, #8");
+    out_line(cx, "    bl \"main\"");
+    $if (returns_nothing) { out_line(cx, "    mov x19, #0"); }
+    $else { out_line(cx, "    mov x19, x0"); }
+    $if (rd(cx, X_EXERCISED) != 0) {
+        out_line(cx, "    adrp x0, .Lcv_table");
+        out_line(cx, "    add x0, x0, :lo12:.Lcv_table");
+        arm_constant(cx, "x1", list_len(rdp(cx, X_EXERCISED_LIST)));
+        out_line(cx, "    bl \"mvc_development_record\"");
+    }
+    out_line(cx, "    mov x0, x19");
+    out_line(cx, "    mov x8, #1");
+    out_line(cx, "    svc #0");
+    out_line(cx, "    udf #0");
+}
+# RISC-V is FreeBSD only among these: the argument block comes in a0
+$fn: rv_system_entry(ptr cx, bool returns_nothing) -> void {
+    out_line(cx, "    mv t1, a0");
+    out_line(cx, "    andi sp, sp, -16");
+    out_line(cx, "    ld a0, 0(t1)");
+    out_line(cx, "    addi a1, t1, 8");
+    out_line(cx, "    call main");
+    $if (returns_nothing) { out_line(cx, "    li s1, 0"); }
+    $else { out_line(cx, "    mv s1, a0"); }
+    $if (rd(cx, X_EXERCISED) != 0) {
+        out_line(cx, "    la a0, .Lcv_table");
+        rv_constant(cx, "a1", list_len(rdp(cx, X_EXERCISED_LIST)));
+        out_line(cx, "    call mvc_development_record");
+    }
+    out_line(cx, "    mv a0, s1");
+    out_line(cx, "    li t0, 1");
+    out_line(cx, "    ecall");
+    out_line(cx, "    unimp");
+}
+# the note by which FreeBSD and NetBSD know a program of theirs: name, description (the system version the program asks for) and type
+$fn: system_note(ptr cx) -> void {
+    $if (!other_system(cx) || system_by_library(cx)) { $ret; }
+    $if (find_function(cx, "main") as int64 == 0 && find_function(cx, "_start") as int64 == 0) { $ret; }
+    $if (rd(cx, X_OS) == OS_FREEBSD) {
+        out_line(cx, "    .section .note.tag,\"a\",%note");
+        out_line(cx, "    .p2align 2");
+        out_line(cx, "    .4byte 8, 4, 1");
+        out_line(cx, "    .asciz \"FreeBSD\"");
+        out_line(cx, "    .p2align 2");
+        out_line(cx, "    .4byte 1400097");
+    } $else {
+        out_line(cx, "    .section .note.netbsd.ident,\"a\",%note");
+        out_line(cx, "    .p2align 2");
+        out_line(cx, "    .4byte 7, 4, 1");
+        out_line(cx, "    .asciz \"NetBSD\"");
+        out_line(cx, "    .p2align 2");
+        out_line(cx, "    .4byte 900000000");
+    }
+}
+# the shared end of the trap blocks of a production program: the text and its length are where the Linux write would take them
+$fn: x_system_trap_leave(ptr cx) -> void {
+    out_line(cx, "    movq %rsi, %rdi");
+    out_line(cx, "    movq %rdx, %rsi");
+    out_line(cx, "    andq $-16, %rsp");
+    out_line(cx, "    call mvc_system_write");
+    out_line(cx, "    movl $101, %edi");
+    out_line(cx, "    call mvc_system_end");
+    out_line(cx, "    ud2");
+}
+$fn: arm_system_trap_leave(ptr cx) -> void {
+    out_line(cx, "    mov x0, x1");
+    out_line(cx, "    mov x1, x2");
+    out_line(cx, "    bl mvc_system_write");
+    out_line(cx, "    mov x0, #101");
+    out_line(cx, "    bl mvc_system_end");
+    out_line(cx, "    udf #0");
+}
+$fn: rv_system_trap_leave(ptr cx) -> void {
+    out_line(cx, "    mv a0, a1");
+    out_line(cx, "    mv a1, a2");
+    out_line(cx, "    call mvc_system_write");
+    out_line(cx, "    li a0, 101");
+    out_line(cx, "    call mvc_system_end");
+    out_line(cx, "    unimp");
+}

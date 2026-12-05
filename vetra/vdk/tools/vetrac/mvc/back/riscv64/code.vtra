@@ -434,7 +434,14 @@ $fn: rv_system_call(ptr cx, ptr rf, int64 d) -> void {
         rv_get(cx, rf, list_get(args, i * 2), reg);
         i <- i + 1;
     }
+    # FreeBSD takes the number in t0, which also answers whether the call failed
+    $if (other_system(cx)) { out_line(cx, "    mv t0, a7"); }
     out_line(cx, "    ecall");
+    $if (other_system(cx)) {
+        out_line(cx, "    beqz t0, 1f");
+        out_line(cx, "    neg a0, a0");
+        out_line(cx, "1:");
+    }
     list_cut(args, 0);
     rv_put(cx, rf, "a0", d);
 }

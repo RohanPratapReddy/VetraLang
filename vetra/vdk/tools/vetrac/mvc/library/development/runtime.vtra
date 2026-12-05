@@ -39,14 +39,14 @@ $const: int64 MVC_DEVELOPMENT_CALLERS <- 8;
 @cfg(target_arch = "riscv64") $const: int64 MVC_DEVELOPMENT_STACK_AT <- 192;
 @cfg(target_arch = "riscv64") $const: int64 MVC_DEVELOPMENT_FRAME_AT <- 240;
 
-$var: Arr[uint8:MVC_DEVELOPMENT_SIGNAL_STACK] mvc_development_signal_stack;
+@cfg(target_os = "linux") $var: Arr[uint8:MVC_DEVELOPMENT_SIGNAL_STACK] mvc_development_signal_stack;
 $var: uint64 mvc_development_table;
 $var: int64 mvc_development_table_count;
 $var: int64 mvc_development_stack_budget;
 $var: uint64 mvc_development_stack_top;
 $var: int64 mvc_development_reporting;
 
-$fn: mvc_development_say(ptr text) -> void {
+@cfg(target_os = "linux") $fn: mvc_development_say(ptr text) -> void {
     $var: int64 n <- 0;
     $while (load_u8(text + n) != 0) { n += 1; }
     $sys_write(2, text, n);
@@ -71,7 +71,7 @@ $var: int64 mvc_development_heap_watched;
 $var: int64 mvc_development_allocations;
 $var: int64 mvc_development_releases;
 $var: int64 mvc_development_most_live;
-$fn: mvc_development_leave() -> void {
+@cfg(target_os = "linux") $fn: mvc_development_leave() -> void {
     $if (mvc_development_last_words as ptr as int64 != 0) {
         $var: $fn() -> void words <- mvc_development_last_words;
         mvc_development_last_words <- 0 as ptr as $fn() -> void;
@@ -131,17 +131,17 @@ $fn: mvc_development_callers(uint64 frame) -> void {
     }
 }
 # a trap of the generated code; the text already names the reason, the line and the change
-$fn: mvc_development_trap(ptr text, uint64 frame) -> void {
+@cfg(target_os = "linux") $fn: mvc_development_trap(ptr text, uint64 frame) -> void {
     mvc_development_reporting <- 1;
     mvc_development_say(text);
     mvc_development_callers(frame);
     mvc_development_leave();
 }
 # where a call to an address without code would have returned: on the stack, or still in the link register
-@cfg(target_arch = "x86_64") $fn: mvc_development_return_of_call(ptr state) -> uint64 { $ret load_u64(load_u64(state + MVC_DEVELOPMENT_STACK_AT) as ptr); }
-@cfg(not(target_arch = "x86_64")) $fn: mvc_development_return_of_call(ptr state) -> uint64 { $ret load_u64(state + MVC_DEVELOPMENT_LINK_AT); }
+@cfg(target_os = "linux") @cfg(target_arch = "x86_64") $fn: mvc_development_return_of_call(ptr state) -> uint64 { $ret load_u64(load_u64(state + MVC_DEVELOPMENT_STACK_AT) as ptr); }
+@cfg(target_os = "linux") @cfg(not(target_arch = "x86_64")) $fn: mvc_development_return_of_call(ptr state) -> uint64 { $ret load_u64(state + MVC_DEVELOPMENT_LINK_AT); }
 # the handler of the hardware faults and of the processor time budget
-$fn: mvc_development_fault(int64 number, ptr information, ptr state) -> void {
+@cfg(target_os = "linux") $fn: mvc_development_fault(int64 number, ptr information, ptr state) -> void {
     $if (mvc_development_reporting != 0) { mvc_development_leave(); }
     mvc_development_reporting <- 1;
     $var: uint64 address <- load_u64(information + 16);
@@ -185,8 +185,8 @@ $fn: mvc_development_fault(int64 number, ptr information, ptr state) -> void {
     mvc_development_leave();
 }
 # where the system would leave a handler; these handlers never return, but the x86_64 system wants the address
-@cfg(not(target_arch = "x86_64")) $fn: mvc_development_way_back() -> uint64 { $ret 0; }
-@cfg(target_arch = "x86_64") $fn: mvc_development_way_back() -> uint64 {
+@cfg(target_os = "linux") @cfg(not(target_arch = "x86_64")) $fn: mvc_development_way_back() -> uint64 { $ret 0; }
+@cfg(target_os = "linux") @cfg(target_arch = "x86_64") $fn: mvc_development_way_back() -> uint64 {
     $var: uint64 address <- 0;
     $unsafe { $asm: ($target <- "x86_64", $out <- address) {
         lea rax, [rip + mvc_development_back]
@@ -199,7 +199,7 @@ $fn: mvc_development_fault(int64 number, ptr information, ptr state) -> void {
     } }
     $ret address;
 }
-$fn: mvc_development_catch(int64 number) -> void {
+@cfg(target_os = "linux") $fn: mvc_development_catch(int64 number) -> void {
     $var: MvcDevelopmentSignal record;
     record.handler <- mvc_development_fault as ptr as uint64;
     record.flags <- MVC_DEVELOPMENT_FLAGS;
@@ -209,16 +209,16 @@ $fn: mvc_development_catch(int64 number) -> void {
     $sys_call(MVC_DEVELOPMENT_CATCH, number, &record, 0, 8);
 }
 # reads or writes the limit of the stack
-@cfg(target_arch = "x86_64") $fn: mvc_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
+@cfg(target_os = "linux") @cfg(target_arch = "x86_64") $fn: mvc_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
     $if (write) { $ret $sys_call(160, 3, limit); }
     $ret $sys_call(97, 3, limit);
 }
-@cfg(not(target_arch = "x86_64")) $fn: mvc_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
+@cfg(target_os = "linux") @cfg(not(target_arch = "x86_64")) $fn: mvc_development_stack_limit(*MvcDevelopmentLimit limit, bool write) -> int64 {
     $if (write) { $ret $sys_call(261, 0, 3, limit, 0); }
     $ret $sys_call(261, 0, 3, 0, limit);
 }
 # the soft limit of the stack becomes the budget, as far as the hard limit allows
-$fn: mvc_development_limit_stack(int64 bytes) -> void {
+@cfg(target_os = "linux") $fn: mvc_development_limit_stack(int64 bytes) -> void {
     $var: MvcDevelopmentLimit limit;
     $if (mvc_development_stack_limit(&limit, false) != 0) { $ret; }
     $var: uint64 wanted <- bytes as uint64;
@@ -240,7 +240,7 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
     }
 }
 # called before main
-$fn: mvc_development_start(uint64 table, int64 count, int64 stack, int64 seconds) -> void {
+@cfg(target_os = "linux") $fn: mvc_development_start(uint64 table, int64 count, int64 stack, int64 seconds) -> void {
     mvc_development_table <- table;
     mvc_development_table_count <- count;
     $var: uint8 mark <- 0;
@@ -263,4 +263,31 @@ $fn: mvc_development_start(uint64 table, int64 count, int64 stack, int64 seconds
     timer[2] <- seconds;
     timer[3] <- 0;
     $sys_call(MVC_DEVELOPMENT_TIMER, 2, &timer[0], 0);
+}
+
+# systems other than Linux: trap reports with lines and the record of exercised functions only. The compiler writes the two ways out and
+# the line table of this program (mvc_system_*), by direct calls or through the C library of the system, so no call number stands here.
+@cfg(not(target_os = "linux")) $extern: "C" {
+    $fn: mvc_system_write(ptr text, int64 length) -> int64;
+    $fn: mvc_system_end(int64 status) -> void;
+    $fn: mvc_system_lines() -> uint64;
+    $fn: mvc_system_line_count() -> int64;
+}
+@cfg(not(target_os = "linux")) $fn: mvc_development_say(ptr text) -> void {
+    $var: int64 n <- 0;
+    $while (load_u8(text + n) != 0) { n += 1; }
+    $unsafe { mvc_system_write(text, n); }
+}
+@cfg(not(target_os = "linux")) $fn: mvc_development_leave() -> void {
+    $unsafe { mvc_system_end(101); }
+}
+# no code of this runtime has run before: the table is asked for when it is needed
+@cfg(not(target_os = "linux")) $fn: mvc_development_trap(ptr text, uint64 frame) -> void {
+    $unsafe {
+        mvc_development_table <- mvc_system_lines();
+        mvc_development_table_count <- mvc_system_line_count();
+    }
+    mvc_development_say(text);
+    mvc_development_callers(frame);
+    mvc_development_leave();
 }

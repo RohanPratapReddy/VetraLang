@@ -2,7 +2,7 @@ $lang: 6;
 # mvc: conditional compilation, the @cfg attribute of the conventions. It stands before a declaration (also inside an $extern block), an
 # $import or a $module, before the other attributes; a false predicate removes the item, whose tokens must read but are not parsed further.
 #   @cfg(target_arch = "x86_64" | "aarch64" | "riscv64" | "riscv32" | "arm")      the build target
-#   @cfg(target_os = "linux" | "none")                         linux for the user profile, none for firmware and kernel
+#   @cfg(target_os = "linux" | "freebsd" | "netbsd" | "openbsd" | "none")   the system of --os in the user profile, none otherwise
 #   @cfg(all(p, ...))  @cfg(any(p, ...))  @cfg(not(p))
 # Other keys and unknown values are errors: a misspelt predicate never silently removes code.
 
@@ -21,10 +21,11 @@ $fn: cfg_value(ptr cx, ptr at, ptr key, ptr value) -> bool {
     }
     $if (str_eq(key, "target_os")) {
         $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER;
-        $if (str_eq(value, "linux")) { $ret hosted; }
         $if (str_eq(value, "none")) { $ret !hosted; }
+        $var: int64 named <- system_named(value);
+        $if (named >= 0) { $ret hosted && rd(cx, X_OS) == named; }
         $if (str_eq(value, "windows") || str_eq(value, "macos")) { $ret false; }
-        cfg_fail(cx, at, "target_os is \"linux\" or \"none\" (\"windows\" and \"macos\" are never true)");
+        cfg_fail(cx, at, "target_os is \"linux\", \"freebsd\", \"netbsd\", \"openbsd\" or \"none\" (\"windows\" and \"macos\" are never true)");
     }
     cfg_fail(cx, at, "the predicates are target_arch, target_os, all, any and not");
     $ret false;

@@ -440,6 +440,12 @@ $fn: arm_system_call(ptr cx, ptr af, int64 d) -> void {
         i <- i + 1;
     }
     out_line(cx, "    svc #0");
+    # FreeBSD marks a failed call with the carry flag and a positive number
+    $if (other_system(cx)) {
+        out_line(cx, "    b.cc 1f");
+        out_line(cx, "    neg x0, x0");
+        out_line(cx, "1:");
+    }
     list_cut(args, 0);
     arm_put(cx, af, "x0", d);
 }

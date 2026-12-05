@@ -87,6 +87,7 @@ $fn: arm_function(ptr cx, ptr f, int64 index) -> void {
 $fn: arm_entry(ptr cx) -> void {
     $if (rd(cx, X_PROFILE) != PROFILE_USER) { $ret; }
     $if (find_function(cx, "main") as int64 == 0 || find_function(cx, "_start") as int64 != 0) { $ret; }
+    $if (system_by_library(cx)) { $ret; }
     $var: ptr t <- rdp(global_find(cx, sym_of(cx, "main")), G_TYPE);
     out_line(cx, "    .text");
     out_line(cx, "    .globl _start");
@@ -94,6 +95,11 @@ $fn: arm_entry(ptr cx) -> void {
     out_line(cx, "_start:");
     out_line(cx, "    mov x29, #0");
     $var: bool nothing <- ty_kind(rdp(t, TY_RETURN)) == K_VOID;
+    $if (other_system(cx)) {
+        arm_system_entry(cx, nothing);
+        out_line(cx, "    .size _start, .-_start");
+        $ret;
+    }
     $if (rd(cx, X_RUNTIME) != 0) { arm_development_entry(cx, nothing); }
     $else {
         out_line(cx, "    ldr x0, [sp]");
@@ -158,7 +164,10 @@ $fn: arm_traps(ptr cx) -> void {
         $else { out_line(cx, "    udf #0"); }
         i <- i + 1;
     }
-    $if (hosted && any) {
+    $if (hosted && any && other_system(cx)) {
+        out_line(cx, ".Ltrap_leave:");
+        arm_system_trap_leave(cx);
+    } $else $if (hosted && any) {
         out_line(cx, ".Ltrap_leave:");
         out_line(cx, "    mov x0, #2");
         out_line(cx, "    mov x8, #64");
@@ -178,6 +187,8 @@ $fn: arm_emit(ptr cx) -> void {
     debug_no_line(cx);
     arm_entry(cx);
     arm_traps(cx);
+    system_glue(cx);
+    system_note(cx);
     development_tables(cx);
     out_data(cx, ".quad");
     out_strings(cx);

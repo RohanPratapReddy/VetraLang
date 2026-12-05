@@ -1,0 +1,38 @@
+$lang: 6;
+# mvc: the operating system a user program is built for (--os). Firmware and kernel code has none.
+#
+# Two kinds of system. Where the system accepts calls made directly (Linux, FreeBSD, NetBSD on x86_64) mvc writes the entry and the calls
+# itself. Where it asks for its C library (OpenBSD, which records the places that may call it; NetBSD on other processors, whose place for the
+# call number is not established here) mvc writes objects whose main is a C function, to be linked on that system with its own start files.
+
+$const: int64 X_OS <- 864;
+# set when --os was written
+$const: int64 X_OS_GIVEN <- 872;
+$const: int64 OS_LINUX <- 0;
+$const: int64 OS_FREEBSD <- 1;
+$const: int64 OS_NETBSD <- 2;
+$const: int64 OS_OPENBSD <- 3;
+
+# the system an option names, or -1
+$fn: system_named(ptr name) -> int64 {
+    $if (str_eq(name, "linux")) { $ret OS_LINUX; }
+    $if (str_eq(name, "freebsd")) { $ret OS_FREEBSD; }
+    $if (str_eq(name, "netbsd")) { $ret OS_NETBSD; }
+    $if (str_eq(name, "openbsd")) { $ret OS_OPENBSD; }
+    $ret 0 - 1;
+}
+$fn: system_name(ptr cx) -> ptr {
+    $var: int64 os <- rd(cx, X_OS);
+    $if (os == OS_FREEBSD) { $ret "freebsd"; }
+    $if (os == OS_NETBSD) { $ret "netbsd"; }
+    $if (os == OS_OPENBSD) { $ret "openbsd"; }
+    $ret "linux";
+}
+# a user program for a system that is not Linux
+$fn: other_system(ptr cx) -> bool { $ret rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_OS) != OS_LINUX; }
+# the program reaches the system through its C library alone: mvc writes neither an entry nor calls into the system
+$fn: system_by_library(ptr cx) -> bool {
+    $if (!other_system(cx)) { $ret false; }
+    $var: int64 os <- rd(cx, X_OS);
+    $ret os == OS_OPENBSD || (os == OS_NETBSD && rd(cx, X_TARGET) != TARGET_X86_64);
+}

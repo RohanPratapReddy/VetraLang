@@ -14,6 +14,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --profile=NAME          firmware, kernel or user (default user)\n");
     put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64; for firmware and kernels also riscv32,\n");
     put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M)\n");
+    put_str(fd, "  --os=NAME               the system of a user program: linux (default), freebsd, netbsd (static programs on x86_64, and\n");
+    put_str(fd, "                          freebsd on arm64 and riscv64 with --ld); openbsd and netbsd on arm64: objects, linked there\n");
     put_str(fd, "  --build=development|production  development (default): every check on, switches that remove one are refused\n");
     put_str(fd, "  --budget-stack=BYTES    stack of the first thread of a development program (default 7340032)\n");
     put_str(fd, "  --budget-seconds=N      processor time of a development program (default 60)\n");
@@ -87,6 +89,16 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
             put_str(2, "\n");
             die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main. AVR, Xtensa and every other target are not built");
         }
+        $else $if (value_of(w, "--os=") as int64 != 0) {
+            $var: int64 system <- system_named(value_of(w, "--os="));
+            $if (system < 0) {
+                put_str(2, w);
+                put_str(2, "\n");
+                die("error[unsupported_target]: no support for this system. Built: linux, freebsd (x86_64, arm64, riscv64), netbsd (x86_64, arm64), openbsd (x86_64, arm64, riscv64)");
+            }
+            wr(cx, X_OS, system);
+            wr(cx, X_OS_GIVEN, 1);
+        }
         $else $if (str_eq(w, "--float=scalar")) { wr(cx, X_FLOAT, 1); }
         $else $if (str_eq(w, "--float=off")) { wr(cx, X_FLOAT, 0); }
         $else $if (str_eq(w, "--red-zone=off")) { }
@@ -135,7 +147,28 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     check_format(cx, cf);
     check_narrow(cx);
     $if (rd(cx, X_TARGET) == TARGET_THUMB && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Cortex-M code of mvc holds absolute addresses"); }
+    check_system(cx, cf);
     check_build(cx);
+}
+# --os names the system of a user program; what mvc cannot write for that system is refused by name
+$fn: check_system(ptr cx, ptr cf) -> void {
+    $if (rd(cx, X_OS_GIVEN) != 0 && rd(cx, X_PROFILE) != PROFILE_USER) { die("error[profile_refused]: --os names the system of a user program; firmware and kernel code has none"); }
+    $if (!other_system(cx)) { $ret; }
+    $if (rd(cx, X_OS) == OS_NETBSD && rd(cx, X_TARGET) == TARGET_RISCV64) { die("error[unsupported_target]: netbsd is built for x86_64 and arm64"); }
+    $if (rd(cx, X_SEED) != 0) { die("error[unsupported_target]: the seed dialect is not accepted for another system"); }
+    $if (!system_by_library(cx)) { $ret; }
+    $if (rd(cf, CF_KIND) == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0) {
+        die("error[no_linker]: programs of this system are linked there, with its start files and C library: build an object (-c) or assembly (-S)");
+    }
+}
+# a development program of another system carries the trap reports alone; what is missing is said at every build
+$fn: say_system_checks(ptr cx) -> void {
+    $if (!other_system(cx)) { $ret; }
+    put_str(2, "mvc: development build for ");
+    put_str(2, system_name(cx));
+    put_str(2, ": every check of the generated code reports its line; not carried: reports of null and wild accesses, stack, processor time and memory budgets, leak report, nano-debug run");
+    $if (system_by_library(cx)) { put_str(2, ", record of exercised functions"); }
+    put_str(2, "\n");
 }
 # the core named by a Cortex-M target option, or 0
 $fn: cortex_core(ptr w) -> int64 {
@@ -176,6 +209,7 @@ $fn: check_build(ptr cx) -> void {
         $if (rd(cx, X_SEED) != 0) { die("error[check_disabled_in_development]: --seed-dialect removes checks; it needs --build=production"); }
         $if (rd(cx, X_CHECKS) == 0) { die("error[check_disabled_in_development]: --checks=off removes checks; it needs --build=production"); }
         $if (rd(cx, X_BYPASS_GATE) != 0) { die("error[check_disabled_in_development]: --bypass=permit lets tags remove checks; it needs --build=production"); }
+        say_system_checks(cx);
         $ret;
     }
     $if (rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0 || rd(cx, X_BUDGET_MEMORY) != 0) { die("error[production_budget]: budgets belong to the development build"); }
@@ -265,7 +299,8 @@ $fn: load_wide(ptr cx) -> void {
 }
 # asked for, but this build carries no runtime that could write the record, or none that could hold the program to the budget
 $fn: check_exercised(ptr cx) -> void {
-    $if (rd(cx, X_EXERCISED) != 0 && rd(cx, X_RUNTIME) == 0) { die("error[no_record]: --exercised needs a development program for Linux with main and without _start"); }
+    $if (rd(cx, X_EXERCISED) != 0 && (rd(cx, X_RUNTIME) == 0 || system_by_library(cx))) { die("error[no_record]: --exercised needs a development program with main and without _start whose entry mvc writes (Linux, FreeBSD, NetBSD on x86_64)"); }
+    $if ((rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0 || rd(cx, X_BUDGET_MEMORY) != 0) && other_system(cx)) { die("error[no_budget]: budgets are not carried by programs of this system"); }
     $if ((rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0) && rd(cx, X_RUNTIME) == 0) { die("error[no_budget]: --budget-stack and --budget-seconds need a development program for Linux with main and without _start"); }
     $if (rd(cx, X_BUDGET_MEMORY) != 0 && (rd(cx, X_RUNTIME) == 0 || rd(cx, X_TARGET) != TARGET_X86_64)) { die("error[no_budget]: --budget-memory needs a development program for x86_64 Linux, where the user library allocator is"); }
 }
@@ -313,7 +348,7 @@ $fn: build_command(ptr cx, ptr cf) -> int64 {
     $if (rd(cf, CF_KIND) == 0) {
         # a hosted program is linked; firmware and kernel code becomes an object unless a script or an entry asks for an image
         wr(cf, CF_KIND, OUTPUT_OBJECT);
-        $if (rd(cx, X_PROFILE) == PROFILE_USER || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }
+        $if ((rd(cx, X_PROFILE) == PROFILE_USER && !system_by_library(cx)) || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }
     }
     $if (rd(cf, CF_OUTPUT) == 0) { wrp(cf, CF_OUTPUT, default_output(cx, cf)); }
     $if (str_eq(rdp(cf, CF_OUTPUT), rdp(cf, CF_INPUT))) { command_error("the output would overwrite the source", rdp(cf, CF_INPUT)); }
@@ -323,7 +358,7 @@ $fn: build_command(ptr cx, ptr cf) -> int64 {
     $ret 0;
 }
 $fn: run_command(ptr cx, ptr cf) -> int64 {
-    $if (rd(cx, X_PROFILE) != PROFILE_USER || rd(cx, X_TARGET) != TARGET_X86_64) { command_error("mvc run executes user programs for this host only", "run"); }
+    $if (rd(cx, X_PROFILE) != PROFILE_USER || rd(cx, X_TARGET) != TARGET_X86_64 || other_system(cx)) { command_error("mvc run executes user programs for this host only", "run"); }
     $if (rd(cf, CF_KIND) != 0 || rd(cf, CF_OUTPUT) != 0) { command_error("mvc run takes no output options", "run"); }
     wr(cf, CF_KIND, OUTPUT_PROGRAM);
     # a build that fails ends mvc here, before there is a scratch folder to leave behind
@@ -335,7 +370,7 @@ $fn: nano_command(ptr cx, ptr cf) -> int64 {
     $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT) { die("error[nano_production]: nano-debug watches the development build only"); }
     $if (rd(cf, CF_KIND) != 0 || rd(cf, CF_OUTPUT) != 0) { command_error("mvc nano-debug takes no output options", "nano-debug"); }
     $if (rd(cx, X_SECTIONS) != 0) { command_error("nano-debug needs the line table, which this option leaves out", "--gc-sections"); }
-    $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_TARGET) == TARGET_X86_64 && rd(cx, X_NANO_STATIC) == 0;
+    $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_TARGET) == TARGET_X86_64 && !other_system(cx) && rd(cx, X_NANO_STATIC) == 0;
     $if (hosted) { wr(cx, X_NANO_RUN, 1); }
     wr(cf, CF_KIND, OUTPUT_OBJECT);
     $if (hosted) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }

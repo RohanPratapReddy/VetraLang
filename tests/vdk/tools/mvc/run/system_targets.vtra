@@ -1,0 +1,128 @@
+$lang: 6;
+# status: 0
+# User programs for systems other than Linux, built and checked as bytes only: FreeBSD and NetBSD static programs and objects with direct
+# calls, OpenBSD and NetBSD ARM64 objects that go through the C library. Nothing built here for another system is ever started, on this
+# host or anywhere: the calls would mean something else. Needs clang for the processors other than x86_64.
+$import: user;
+$import: parts/tools;
+
+$var: Arr[uint8:4194304] kept;
+
+$fn: build(ptr mvc, ptr system, ptr target, ptr mode, ptr kind, ptr source, ptr output) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word(system);
+    command_word(target);
+    command_word(mode);
+    $if (kind as int64 != 0) { command_word(kind); }
+    command_word(source);
+    command_word("-o");
+    command_word(output);
+    $ret command_run("build.log");
+}
+# builds twice, wants the same bytes both times and leaves them in the file buffer; the count, or below zero
+$fn: same(ptr mvc, ptr system, ptr target, ptr mode, ptr kind, ptr source) -> int64 {
+    $if (build(mvc, system, target, mode, kind, source, "first.out") != 0) {
+        $var: int64 n <- file_read("build.log");
+        $if (n > 0) { print_line(file_bytes()); }
+        check(false, "not built:", system);
+        $ret -1;
+    }
+    $var: int64 n <- file_read("first.out");
+    $if (n < 0 || n > 4194304) { check(false, "no output:", system); $ret -1; }
+    bytes_copy((&kept[0]) as ptr, file_bytes(), n);
+    check(build(mvc, system, target, mode, kind, source, "second.out") == 0, "second build:", system);
+    check(file_read("second.out") == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "two builds differ:", system);
+    $ret file_read("first.out");
+}
+$fn: elf_of(int64 n, int64 type, int64 machine) -> bool {
+    $var: ptr b <- file_bytes();
+    $ret n > 64 && bytes_equal(b + 1, "ELF", 3) && load_u16(b + 16) as int64 == type && load_u16(b + 18) as int64 == machine;
+}
+$fn: wants(int64 n, ptr piece, ptr what) -> void { check(holds(file_bytes(), n, piece), what, piece); }
+$fn: lacks(int64 n, ptr piece, ptr what) -> void { check(!holds(file_bytes(), n, piece), what, piece); }
+$fn: refuses(ptr mvc, ptr system, ptr target, ptr mode, ptr kind, ptr source, ptr diagnostic) -> void {
+    check(build(mvc, system, target, mode, kind, source, "refused.out") != 0, "accepted:", diagnostic);
+    $var: int64 n <- file_read("build.log");
+    $if (n < 0) { n <- 0; }
+    check(holds(file_bytes(), n, diagnostic), "not said:", diagnostic);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr direct <- joined(folder, "/parts/direct_system.vtra");
+    $var: ptr through <- joined(folder, "/parts/library_system.vtra");
+    # static programs for x86_64: an executable of the machine with the note of the system
+    $var: int64 n <- same(mvc, "--os=freebsd", "--target=x86_64", "--build=development", 0 as ptr, direct);
+    check(elf_of(n, 2, 62), "not a static program", "freebsd");
+    wants(n, "FreeBSD", "the note is missing:");
+    wants(n, "mvc trap: division by zero", "the trap report is missing:");
+    n <- same(mvc, "--os=netbsd", "--target=x86_64", "--build=production", 0 as ptr, direct);
+    check(elf_of(n, 2, 62), "not a static program", "netbsd");
+    wants(n, "NetBSD", "the note is missing:");
+    # the way into each system, read from the assembly
+    n <- same(mvc, "--os=freebsd", "--target=x86_64", "--build=development", "-S", direct);
+    wants(n, "movq %rdi, %rax", "the FreeBSD entry:");
+    wants(n, "jnc 1f", "the carry flag:");
+    wants(n, "mvc_system_write:\n    movq %rsi, %rdx", "the way out:");
+    lacks(n, "mvc_development_fault", "a signal handler of Linux:");
+    lacks(n, "$231", "the exit number of Linux:");
+    n <- same(mvc, "--os=netbsd", "--target=x86_64", "--build=development", "-S", direct);
+    wants(n, "movq %rsp, %rax", "the NetBSD entry:");
+    wants(n, ".note.netbsd.ident", "the NetBSD note:");
+    n <- same(mvc, "--os=freebsd", "--target=arm64", "--build=development", "-S", direct);
+    wants(n, "b.cc 1f", "the carry flag:");
+    wants(n, "mov x9, x0", "the FreeBSD entry:");
+    n <- same(mvc, "--os=freebsd", "--target=riscv64", "--build=development", "-S", direct);
+    wants(n, "mv t0, a7", "the number register:");
+    wants(n, "beqz t0, 1f", "the error register:");
+    n <- same(mvc, "--os=freebsd", "--target=arm64", "--build=development", "-c", direct);
+    check(elf_of(n, 1, 183), "not an object", "freebsd arm64");
+    n <- same(mvc, "--os=freebsd", "--target=riscv64", "--build=production", "-c", direct);
+    check(elf_of(n, 1, 243), "not an object", "freebsd riscv64");
+    # through the C library: objects, no entry of mvc, main as it is written
+    n <- same(mvc, "--os=openbsd", "--target=x86_64", "--build=development", "-S", through);
+    wants(n, "jmp write", "the way out:");
+    wants(n, "call _exit", "the way out:");
+    lacks(n, "_start", "an entry of mvc:");
+    lacks(n, "syscall", "a direct call:");
+    n <- same(mvc, "--os=openbsd", "--target=arm64", "--build=development", "-c", through);
+    check(elf_of(n, 1, 183), "not an object", "openbsd arm64");
+    n <- same(mvc, "--os=openbsd", "--target=riscv64", "--build=production", "-c", through);
+    check(elf_of(n, 1, 243), "not an object", "openbsd riscv64");
+    n <- same(mvc, "--os=netbsd", "--target=arm64", "--build=development", "-S", through);
+    wants(n, "b write", "the way out:");
+    lacks(n, "svc", "a direct call:");
+    # what is refused
+    refuses(mvc, "--os=openbsd", "--target=x86_64", "--build=development", "-c", direct, "no_system_calls");
+    refuses(mvc, "--os=netbsd", "--target=arm64", "--build=development", "-c", direct, "no_system_calls");
+    refuses(mvc, "--os=openbsd", "--target=x86_64", "--build=development", "--link", through, "no_linker");
+    refuses(mvc, "--os=freebsd", "--target=x86_64", "--build=development", "--budget-seconds=3", direct, "no_budget");
+    refuses(mvc, "--os=openbsd", "--target=x86_64", "--exercised", "-c", through, "no_record");
+    command_start(mvc);
+    command_word("run");
+    command_word("--os=freebsd");
+    command_word(direct);
+    check(command_run("build.log") != 0, "mvc run accepted a program of another system", "");
+    # the testing framework hands no program of another system to this one
+    command_start(mvc);
+    command_word("build");
+    command_word(joined(root, "/vetra/vdk/tools/mvc_testing/main.vtra"));
+    command_word("-o");
+    command_word("mvc_testing");
+    check(command_run("build.log") == 0, "the framework does not build", "");
+    command_start("./mvc_testing");
+    command_word("--os=freebsd");
+    command_word(mvc);
+    command_word(direct);
+    check(command_run("report.log") == 2, "the framework did not ask for a program that runs them", "");
+    command_start("./mvc_testing");
+    command_word("--build-word=--os=freebsd");
+    command_word(mvc);
+    command_word(direct);
+    check(command_run("report.log") == 2, "the framework took a system as a build word", "");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

@@ -1263,6 +1263,7 @@ $fn: layer_admitted(ptr cx, ptr at, ptr path) -> void {
     $var: int64 profile <- rd(cx, X_PROFILE);
     $if (profile == PROFILE_FIRMWARE && starts_with(path, join_text(cx, root, "kernel/"))) { fail(cx, at, "profile_refused", "the kernel library is not part of the firmware profile"); }
     $if (profile != PROFILE_USER && starts_with(path, join_text(cx, root, "user/"))) { fail(cx, at, "profile_refused", "the user library is part of the user profile only"); }
+    $if (other_system(cx) && starts_with(path, join_text(cx, root, "user/"))) { fail(cx, at, "unsupported_target", "the user library stands on the system calls of Linux; it is not built for another system"); }
 }
 $fn: load_module(ptr cx, ptr at, ptr path) -> void {
     $var: ptr p <- normal_path(cx, path);

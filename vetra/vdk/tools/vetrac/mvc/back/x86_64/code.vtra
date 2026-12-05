@@ -632,6 +632,12 @@ $fn: x_system_call(ptr cx, ptr xf, int64 d) -> void {
         i <- i + 1;
     }
     out_line(cx, "    syscall");
+    # FreeBSD and NetBSD mark a failed call with the carry flag and a positive number
+    $if (other_system(cx)) {
+        out_line(cx, "    jnc 1f");
+        out_line(cx, "    negq %rax");
+        out_line(cx, "1:");
+    }
     list_cut(args, 0);
     x_put(cx, xf, "%rax", d);
 }

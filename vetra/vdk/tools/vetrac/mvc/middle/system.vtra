@@ -1,0 +1,63 @@
+$lang: 6;
+# mvc: the system call words of a user program for FreeBSD or NetBSD. $sys_call takes the number of the program's own; the named words use the
+# numbers below (open, mapping and error values are those of the system, not of Linux). A call that fails answers its error number below
+# zero. A word whose number or argument form is not established for the system is refused by name.
+#
+# The numbers: read 3, write 4, open 5, close 6, mprotect 74, fchmod 124, mkdir 136, exit 1, on both; FreeBSD mmap 477 and getrandom 563.
+# Mapping flags: private 2, fixed 0x10, anonymous 0x1000.
+
+$fn: system_word_other(ptr cx, ptr n, ptr name) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (system_by_library(cx)) { fail(cx, at, "no_system_calls", "calls into this system are not written by mvc: call its C library through $extern"); }
+    $var: bool freebsd <- rd(cx, X_OS) == OS_FREEBSD;
+    $if (str_eq(name, "$sys_call")) {
+        $var: int64 count <- argument_count(rdp(n, N_B));
+        $if (count < 1 || count > 7) { fail(cx, at, "argument_count", "$sys_call takes a number and at most six arguments"); }
+        $var: ptr temps <- list_new(cx);
+        $var: int64 k <- 0;
+        $while (k < count) { list_push(cx, temps, argument_word(cx, n, k)); k <- k + 1; }
+        $ret system_emit(cx, at, temps);
+    }
+    $if (str_eq(name, "$sys_read")) { $ret system_plain(cx, n, 3, 3); }
+    $if (str_eq(name, "$sys_write")) { $ret system_plain(cx, n, 4, 3); }
+    $if (str_eq(name, "$sys_open")) { $ret system_plain(cx, n, 5, 3); }
+    $if (str_eq(name, "$sys_close")) { $ret system_plain(cx, n, 6, 1); }
+    $if (str_eq(name, "$sys_mprotect")) { $ret system_plain(cx, n, 74, 3); }
+    $if (str_eq(name, "$sys_fchmod")) { $ret system_plain(cx, n, 124, 2); }
+    $if (str_eq(name, "$sys_mkdir")) { $ret system_plain(cx, n, 136, 2); }
+    $if (str_eq(name, "$sys_exit")) {
+        system_plain(cx, n, 1, 1);
+        ir_emit(cx, at, IR_TRAP, 0, 0, 0, TRAP_UNDEFINED, 0);
+        $ret value(cx, V_NONE, t_void(cx), 0);
+    }
+    $if (str_eq(name, "$sys_getrandom")) {
+        $if (!freebsd) { fail(cx, at, "unsupported_target", "the number of getrandom on NetBSD is not established (use $sys_call)"); }
+        $ret system_plain(cx, n, 563, 3);
+    }
+    $if (str_eq(name, "$sys_mmap") || str_eq(name, "$sys_mmap_at")) {
+        $if (!freebsd) { fail(cx, at, "unsupported_target", "mapping on NetBSD takes seven arguments, one of them on the stack, which mvc does not write"); }
+        $if (str_eq(name, "$sys_mmap")) {
+            need_arguments(cx, n, 1);
+            $var: int64 length <- argument_word(cx, n, 0);
+            $ret system_other_map(cx, at, ir_constant(cx, at, 0), length, ir_constant(cx, at, 3), 0x1002);
+        }
+        need_arguments(cx, n, 3);
+        $var: int64 address <- argument_word(cx, n, 0);
+        $var: int64 length <- argument_word(cx, n, 1);
+        $ret system_other_map(cx, at, address, length, argument_word(cx, n, 2), 0x1012);
+    }
+    fail(cx, at, "unsupported_target", "this system call word is not established for this system (use $sys_call)");
+    $ret value(cx, V_NONE, t_void(cx), 0);
+}
+# FreeBSD mmap(address, length, protection, flags, -1, 0)
+$fn: system_other_map(ptr cx, ptr at, int64 address, int64 length, int64 protection, int64 flags) -> ptr {
+    $var: ptr temps <- list_new(cx);
+    list_push(cx, temps, ir_constant(cx, at, 477));
+    list_push(cx, temps, address);
+    list_push(cx, temps, length);
+    list_push(cx, temps, protection);
+    list_push(cx, temps, ir_constant(cx, at, flags));
+    list_push(cx, temps, ir_constant(cx, at, 0 - 1));
+    list_push(cx, temps, ir_constant(cx, at, 0));
+    $ret system_emit(cx, at, temps);
+}

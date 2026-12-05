@@ -2475,3 +2475,23 @@ $fn: go(*uint8 p) -> uint8 { $ret p[5000000000]; }
 $fn: go(f32 x) -> f32 { $ret x + x; }
 === narrow_system_call | profile_refused | --profile=firmware --target=riscv32
 $fn: go() -> i64 { $ret $sys_call(39); }
+=== system_unknown | unsupported_target | --os=plan
+$fn: go() -> void { }
+=== system_freestanding | profile_refused | --profile=kernel --os=linux
+$fn: go() -> void { }
+=== system_netbsd_riscv | unsupported_target | --os=netbsd --target=riscv64
+$fn: go() -> void { }
+=== system_user_library | unsupported_target | --os=freebsd
+$import: user;
+$fn: main() -> i64 { $ret 0; }
+=== system_netbsd_mapping | unsupported_target | --os=netbsd
+$fn: main() -> i64 { $ret $sys_mmap(4096); }
+=== system_netbsd_entropy | unsupported_target | --os=netbsd
+$var: Arr[u8:8] room;
+$fn: main() -> i64 { $ret $sys_getrandom((&room[0]) as ptr, 8, 0); }
+=== system_time_word | unsupported_target | --os=freebsd
+$fn: main() -> i64 { $ret $sys_time(0); }
+=== system_openbsd_call | no_system_calls | --os=openbsd
+$fn: main() -> i64 { $ret $sys_call(20); }
+=== system_seed_dialect | unsupported_target | --os=freebsd --build=production --seed-dialect
+$fn: go() -> void { }
