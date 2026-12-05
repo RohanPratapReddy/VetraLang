@@ -21,7 +21,7 @@ installed.
 | x86-64 macOS | `x86_64-macos` (refused) | not written | not written |
 | x86-64 FreeBSD | `x86_64-freebsd` | **bytes** (section 8) | not written |
 | x86-64 NetBSD | `x86_64-netbsd` | **bytes** (section 9) | not written |
-| x86-64 OpenBSD | no name yet (refused as unknown) | not written | not written |
+| x86-64 OpenBSD | `x86_64-openbsd` | **bytes** (section 10) | not written |
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
 | ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
 | ARM64 NetBSD, OpenBSD, Android, iOS | no name yet | not written | not written |
@@ -212,3 +212,25 @@ with the host's tools (`readelf` shows the identity note, `llvm-objdump-21` a tr
 | values | open and map flags translated at run time ("fixed without replacing" is refused), errors returned as negative Linux numbers |
 | `@cfg` | `target_os = "netbsd"` |
 | refused by name, not written | as FreeBSD; ARM64 NetBSD |
+
+## 10. OpenBSD x86-64 as written
+
+`machinecode/openbsd.vtra`, as section 8 with the values of the main branch of the OpenBSD source tree on 2026-12-05. **No program it
+produced has been executed.** 258 of the 268 test sources write an image for `--target=x86_64-openbsd`, with the same ten refusals as FreeBSD.
+In one image the identity note and the program headers were read with `readelf`, and all 60 system call instructions found by
+`llvm-objdump-21` are covered by the pin table.
+
+| Piece | Written |
+| :--- | :--- |
+| image | static ELF with the identity note, the table of system call places and numbers (`PT_OPENBSD_SYSCALLS`; a number used in several places is listed twice) and `PT_OPENBSD_NOBTCFI`, because `compl` writes no landing instructions for indirect branches |
+| entry | as Linux, the stack aligned |
+| calls into the system | as NetBSD without the unused offset words; `getrandom` is `getentropy` of at most 256 bytes; `fdatasync` is `fsync` |
+| values | open and map flags translated at run time (direct input and output and "fixed without replacing" are refused; a stack mapping is marked as one), errors returned as negative Linux numbers |
+| `@cfg` | `target_os = "openbsd"` |
+| refused by name, not written | as FreeBSD; ARM64 OpenBSD |
+
+OpenBSD changes these interfaces between releases without keeping the old ones; the table above holds for the sources named, not for a given
+release.
+
+The x86-64 Linux output of the compiler with the three BSD targets was compared over all 475 language test sources with that of 34d8d0525:
+274 images identical, 201 refusals with identical text, no difference.
