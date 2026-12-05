@@ -10,7 +10,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
 | vulnerability | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns |
-| runtime | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm |
+| system | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math |
 
 ## Queued, in order
 Items with new owner decisions come first.
@@ -20,13 +20,13 @@ Items with new owner decisions come first.
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
 | 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
-| 4 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (value forms e2241d03c, fork flush 5b5ca22b3); about 66 `_base` modules without a direct test; escaping borrow through `Result` sent to the compiler (VP-LIB-43) |
-| 5 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (`vtest` default `auto`, 2df3909b8); `$vetrac_version`, `$bench`, coverage wait for the compiler |
-| 6 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (thirteenth pass 41959ef1d); manifest key for switches and `VETRAC_FLAGS` wait for the owner; `vcmd` unit tests wait for the owner |
-| 7 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (reaper f86724098, log line format and property list reals); Brotli encoder, address translation, XML path and transform, columnar arrays, logging outputs |
-| 8 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal units f984b25f7, e8d01c0ad); rest of signals and the other `docs/std/math` pages; self test case 10 |
-| 9 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
-| 10 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
+| 4 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (`vtest` default `auto`, 2df3909b8); `$vetrac_version`, `$bench`, coverage wait for the compiler |
+| 5 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (thirteenth pass 41959ef1d); manifest key for switches and `VETRAC_FLAGS` wait for the owner; `vcmd` unit tests wait for the owner |
+| 6 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (reaper f86724098, log line format and property list reals); Brotli encoder, address translation, XML path and transform, columnar arrays, logging outputs |
+| 7 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal units f984b25f7, e8d01c0ad); rest of signals and the other `docs/std/math` pages; self test case 10 |
+| 8 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
+| 9 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
+| 10 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index fetch and memory probe 8c28c499d); package forms and add-on signature wait for the owner |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -277,6 +277,10 @@ Defaults chosen by the coordinating session: the python switches are off by defa
 ### Owner: bit reinterpretation and the `<*&>`, `<&*>` operators (2026-12-04)
 
 Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast inverse square root), `bitcast<T>(x)` and the operators `<*&>` and `<&*>`, with rows in `operational-bytecodes.vcf` and the workbook under `.dmp/.vbf`. Proposed meaning (the owner gave none): `a <*&> b` copies the bits of `b` into `a` read as the type of `a`; `a <&*> b` is the mirror. Same size plain data only, a copy and never an alias.
+
+### Paused at the usage limit (2026-12-05)
+
+The four running passes (compiler, translation, vulnerability prevention, system libraries) were stopped. Resume them first; the compiler has uncommitted work on VF-60.
 
 ### E: engines and lookups on `mvc` (`engines-audit.md`)
 - Measurement pass (6206349dd): first math units rewritten under `engines/math/plain`, bit identical on compared inputs, `mvc` builds each in under 1 s; fixed capacities (4096 elements and smaller). Whole set about 9 to 13 passes (agent estimate); catalog row evaluation needs `gen_adv_math.py` to emit the new form in `vlib` (owner).
