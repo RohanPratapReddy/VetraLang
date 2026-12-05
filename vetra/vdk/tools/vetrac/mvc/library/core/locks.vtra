@@ -55,6 +55,12 @@ $fn: mvc_lock_site(*MvcSched s, usize i, ptr site) -> void {
     $var: *MvcEntity e <- mvc_entity(s, i);
     e.site <- site;
 }
+# the file and line of the next request. A development build calls this before each mvc_lock_acquire, mvc_lock_acquire_sync and mvc_lock_try
+# whose scheduler and entity are written as names; a report function reads "line" of the entity (waiting) and of its holds
+$fn: mvc_lock_line(*MvcSched s, usize i, ptr line) -> void {
+    $var: *MvcEntity e <- mvc_entity(s, i);
+    e.line <- line;
+}
 # the most units of a lock the entity will ever hold at once, for the banker's test
 $fn: mvc_lock_claim(*MvcSched s, usize i, *MvcLock l, uint32 maximum) -> uint32 {
     $var: *MvcEntity e <- mvc_entity(s, i);
@@ -182,6 +188,7 @@ $fn: mvc_hold_add(*MvcEntity e, *MvcLock l, uint32 units) -> bool {
     e.holds[free].lock <- l;
     e.holds[free].units <- units;
     e.holds[free].site <- e.site;
+    e.holds[free].line <- e.line;
     $ret true;
 }
 # ends a wait with an answer

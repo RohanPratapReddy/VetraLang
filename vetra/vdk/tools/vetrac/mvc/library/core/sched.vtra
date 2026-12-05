@@ -27,6 +27,10 @@ $fn: mvc_sched_init(*MvcSched s, *MvcEntity entities, usize count, uint32 fair, 
     s.random <- 0x2545F4914F6CDD1D;
     s.pass <- 0;
     s.boosted <- 0;
+    s.share_ticks <- 0;
+    s.share_window <- 0;
+    s.share_start <- 0;
+    s.share_used <- 0;
     $var: usize i <- 0;
     $while (i < count) {
         s.entities[i].state <- MVC_ENTITY_FREE;
@@ -112,6 +116,7 @@ $fn: mvc_sched_reserve(*MvcSched s) -> usize {
             e.wounded <- false;
             e.posted <- 0;
             e.site <- 0 as ptr;
+            e.line <- 0 as ptr;
             $var: usize k <- 0;
             $while (k < MVC_HOLDS) {
                 e.holds[k].lock <- mvc_no_lock();
@@ -176,8 +181,40 @@ $fn: mvc_sched_set_idle(*MvcSched s, usize i) -> void {
     mvc_sched_refresh(s, i);
 }
 # the share of the processor, in thousandths, that the deadline band may declare: all of it for earliest deadline first; for rate monotonic
-# the bound n(2^(1/n) - 1)
+# the bound n(2^(1/n) - 1); less what is reserved for the lower bands
 $fn: mvc_sched_bound(*MvcSched s, usize tasks) -> uint64 {
+    $var: uint64 bound <- mvc_sched_policy_bound(s, tasks);
+    $if (s.share_window != 0) { bound <- bound * (s.share_window - s.share_ticks) // s.share_window; }
+    $ret bound;
+}
+# of every window ticks, so many go to the fair and idle bands while they have something ready: the upper bands run first, and the lower ones
+# are put first when what is left of the window is only what they are still owed. What they did not use is not carried over. A step is never
+# interrupted, so the reservation is only as exact as the steps are short; a deadline closer than the reservation can be missed. 0 ticks
+# removes it; false for ticks not below the window, a window above 2^32, or deadline entities that no longer fit beside it
+$fn: mvc_sched_share(*MvcSched s, uint64 ticks, uint64 window) -> bool {
+    $if (ticks == 0) { s.share_ticks <- 0; s.share_window <- 0; $ret true; }
+    $if (window == 0 || ticks >= window || window > 0x100000000) { $ret false; }
+    $var: uint64 load <- 0;
+    $var: usize tasks <- 0;
+    $var: usize k <- 0;
+    $while (k < s.count) {
+        $var: *MvcEntity e <- &s.entities[k];
+        $if (e.state != MVC_ENTITY_FREE && e.state != MVC_ENTITY_DONE && e.band == MVC_BAND_DEADLINE) {
+            $var: uint64 span <- e.period;
+            $if (span == 0) { span <- e.relative; }
+            load <- load + e.cost * 1000 // span;
+            tasks <- tasks + 1;
+        }
+        k <- k + 1;
+    }
+    $if (tasks != 0 && load > mvc_sched_policy_bound(s, tasks) * (window - ticks) // window) { $ret false; }
+    s.share_ticks <- ticks;
+    s.share_window <- window;
+    s.share_start <- mvc_sched_now(s);
+    s.share_used <- 0;
+    $ret true;
+}
+$fn: mvc_sched_policy_bound(*MvcSched s, usize tasks) -> uint64 {
     $if (s.upper == MVC_UPPER_EDF || tasks <= 1) { $ret 1000; }
     $if (tasks == 2) { $ret 828; }
     $if (tasks == 3) { $ret 779; }
@@ -288,7 +325,20 @@ $fn: mvc_band_pick(*MvcSched s, uint32 band) -> usize {
 }
 # the next entity to run, or MVC_NOBODY
 $fn: mvc_sched_pick(*MvcSched s) -> usize {
-    $var: uint32 band <- 0;
+    $if (s.share_window != 0) {
+        $var: uint64 now <- mvc_sched_now(s);
+        $if (now -% s.share_start >= s.share_window) { s.share_start <- now; s.share_used <- 0; }
+        $var: uint64 left <- s.share_window - (now -% s.share_start);
+        $if (s.share_used < s.share_ticks && s.share_ticks - s.share_used >= left) {
+            $var: usize owed <- mvc_pick_from(s, MVC_BAND_FAIR);
+            $if (owed != MVC_NOBODY) { $ret owed; }
+        }
+    }
+    $ret mvc_pick_from(s, MVC_BAND_DEADLINE);
+}
+# the next of the given band or a lower one
+$fn: mvc_pick_from(*MvcSched s, uint32 first) -> usize {
+    $var: uint32 band <- first;
     $while (band <= MVC_BAND_IDLE) {
         $var: usize found <- MVC_NOBODY;
         $if (band == MVC_BAND_FAIR && s.fair == MVC_FAIR_EEVDF) { found <- mvc_eevdf_pick(s); }
@@ -305,6 +355,7 @@ $fn: mvc_sched_charge(*MvcSched s, usize i, uint64 ticks) -> void {
     $var: uint64 spent <- mvc_limited(ticks, MVC_SLICE_HIGH as uint64);
     $if (spent == 0) { spent <- 1; }
     mvc_fair_charge(s, i, spent);
+    $if (s.share_window != 0 && e.run_band >= MVC_BAND_FAIR) { s.share_used <- s.share_used +% spent; }
     e.pass <- e.pass +% mvc_vticks(e.run_weight, spent);
     $if (e.run_band == MVC_BAND_FAIR && s.fair == MVC_FAIR_STRIDE) { s.pass <- e.pass; }
     e.used <- e.used + (spent as uint32);

@@ -210,6 +210,74 @@ $fn: sym_decimal(ptr cx, int64 v) -> int64 {
     $ret sym_intern(cx, buf_data(b), buf_len(b));
 }
 
+# ---- source lines for lock reports ------------------------------------------------------------------------------------------------------
+# an operand that can be written a second time without doing anything twice
+$fn: site_repeatable(ptr e) -> bool {
+    $loop {
+        $var: int64 k <- rd(e, N_KIND);
+        $if (k == NE_NAME || k == NE_INT) { $ret true; }
+        $if (k != NE_FIELD && (k != NE_UNARY || rd(e, N_C) != 38)) { $ret false; }
+        e <- rdp(e, N_A);
+    }
+}
+$fn: site_node(ptr cx, ptr from, int64 kind) -> ptr {
+    $var: ptr n <- node_copy(cx, from);
+    wr(n, N_KIND, kind);
+    wr(n, N_A, 0);
+    wr(n, N_B, 0);
+    wr(n, N_C, 0);
+    wr(n, N_D, 0);
+    wr(n, N_FLAGS, 0);
+    wr(n, N_NEXT, 0);
+    $ret n;
+}
+# "path:line" of a token
+$fn: site_text(ptr cx, ptr tok) -> ptr {
+    $var: ptr f <- rdp(tok, TK_FILE);
+    $var: ptr data <- rdp(f, F_DATA);
+    $var: int64 line <- 1;
+    $var: int64 i <- 0;
+    $while (i < rd(tok, TK_OFF)) {
+        $if (byte_at(data, i) == 10) { line <- line + 1; }
+        i <- i + 1;
+    }
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, rdp(f, F_PATH));
+    buf_byte(cx, b, 58);
+    buf_dec(cx, b, line);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+# in a development build a request of a tracked lock of core/locks says where it stands: "mvc_lock_line(s, me, path:line)" before the call
+$fn: lock_site_note(ptr cx, ptr call, int64 sym) -> void {
+    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT) { $ret; }
+    $var: ptr name <- sym_text(cx, sym);
+    $if (!str_eq(name, "mvc_lock_acquire") && !str_eq(name, "mvc_lock_acquire_sync") && !str_eq(name, "mvc_lock_try")) { $ret; }
+    $if (global_find(cx, sym_of(cx, "mvc_lock_line")) as int64 == 0) { $ret; }
+    $var: ptr first <- rdp(call, N_B);
+    $if (first as int64 == 0 || rdp(first, N_NEXT) as int64 == 0) { $ret; }
+    $var: ptr second <- rdp(first, N_NEXT);
+    $if (!site_repeatable(rdp(first, N_A)) || !site_repeatable(rdp(second, N_A))) { $ret; }
+    $var: ptr at <- rdp(call, N_TOK);
+    $var: ptr text <- site_text(cx, at);
+    $var: ptr literal <- site_node(cx, call, NE_STR);
+    wr(literal, N_A, text as int64);
+    wr(literal, N_B, str_len(text));
+    $var: ptr third <- node_copy(cx, first);
+    wrp(third, N_A, literal);
+    wr(third, N_NEXT, 0);
+    $var: ptr middle <- node_copy(cx, second);
+    wrp(middle, N_NEXT, third);
+    $var: ptr head <- node_copy(cx, first);
+    wrp(head, N_NEXT, middle);
+    $var: ptr callee <- site_node(cx, call, NE_NAME);
+    wr(callee, N_A, sym_of(cx, "mvc_lock_line"));
+    $var: ptr told <- site_node(cx, call, NE_CALL);
+    wrp(told, N_A, callee);
+    wrp(told, N_B, head);
+    lower_call(cx, told);
+}
+
 # ---- permits and ticks ------------------------------------------------------------------------------------------------------------------
 # 1 for a $semaphore or a pointer to one, 2 for a $interval, else 0
 $fn: permit_kind(ptr cx, ptr t) -> int64 {

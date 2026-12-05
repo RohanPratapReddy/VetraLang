@@ -185,6 +185,7 @@ $fn: lower_call(ptr cx, ptr n) -> ptr {
                 $if ((rd(decl, N_FLAGS) & (FL_EXTERN | FL_UNSAFE)) != 0 && rd(cx, X_UNSAFE) == 0) { fail_name(cx, at, "unsafe_required", "an $extern or $unsafe function is called inside $unsafe only", sym); }
                 $var: ptr attrs <- rdp(decl, N_ATTR);
                 $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_INTERRUPT) != 0) { fail_name(cx, at, "not_callable", "an interrupt handler is entered by the hardware, not called", sym); }
+                lock_site_note(cx, n, sym);
                 $ret call_of(cx, n, rdp(g, G_TYPE), link_name(cx, sym_text(cx, sym)), 0, extern);
             }
             $if (g as int64 == 0) { $ret builtin(cx, n, sym); }

@@ -1,0 +1,66 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library: queue locks and sequence locks for several cores or threads (kernel and user profiles: they need atomics). Waiting is a
+# loop of loads; nothing sleeps. Neither is tracked by the deadlock methods, neither may be held over a suspension, and masking interrupts is
+# the caller's care (docs/platform/vdk/33-mvc-locks-schedulers-deadlocks.md).
+
+# ---- queue lock (Mellor-Crummey and Scott) ----------------------------------------------------------------------------------------------
+# each waiter spins on its own node, and the lock is granted in the order of arrival. The node is the caller's storage, one for each lock it
+# holds or waits for, from the call of lock until unlock returns
+$struct: MvcQueueNode { usize next; uint32 waiting; }
+$struct: MvcQueueLock { usize tail; }
+$fn: mvc_queue_init(*MvcQueueLock l) -> void { atomic_store(&l.tail, 0, MemoryOrder::Release); }
+$fn: mvc_queue_lock(*MvcQueueLock l, *MvcQueueNode node) -> void {
+    $var: usize mine <- (node as ptr) as usize;
+    atomic_store(&node.next, 0, MemoryOrder::Relaxed);
+    atomic_store(&node.waiting, 1, MemoryOrder::Relaxed);
+    $var: usize before <- 0;
+    $loop {
+        before <- atomic_load(&l.tail, MemoryOrder::Relaxed);
+        $if (atomic_compare_exchange(&l.tail, before, mine, MemoryOrder::SeqCst) == before) { $break; }
+    }
+    $if (before == 0) { $ret; }
+    $var: *MvcQueueNode ahead <- (before as ptr) as *MvcQueueNode;
+    atomic_store(&ahead.next, mine, MemoryOrder::Release);
+    $while (atomic_load(&node.waiting, MemoryOrder::Acquire) != 0) { }
+}
+$fn: mvc_queue_try(*MvcQueueLock l, *MvcQueueNode node) -> bool {
+    atomic_store(&node.next, 0, MemoryOrder::Relaxed);
+    $ret atomic_compare_exchange(&l.tail, 0, (node as ptr) as usize, MemoryOrder::SeqCst) == 0;
+}
+$fn: mvc_queue_unlock(*MvcQueueLock l, *MvcQueueNode node) -> void {
+    $var: usize mine <- (node as ptr) as usize;
+    $var: usize next <- atomic_load(&node.next, MemoryOrder::Acquire);
+    $if (next == 0) {
+        $if (atomic_compare_exchange(&l.tail, mine, 0, MemoryOrder::SeqCst) == mine) { $ret; }
+        # a waiter has taken the tail and not yet linked itself
+        $while (next == 0) { next <- atomic_load(&node.next, MemoryOrder::Acquire); }
+    }
+    $var: *MvcQueueNode follower <- (next as ptr) as *MvcQueueNode;
+    atomic_store(&follower.waiting, 0, MemoryOrder::Release);
+}
+
+# ---- sequence lock ------------------------------------------------------------------------------------------------------------------------
+# readers never block a writer: they read, then ask whether a write came between and read again. Writers must keep each other out by a lock of
+# their own. The data is read while it may be written: read and write it with volatile accesses or relaxed atomics, never follow a pointer
+# read this way before mvc_sequence_retry has answered false, and never write from a reader. A writer that never rests starves readers
+$struct: MvcSequence { uint32 count; }
+$fn: mvc_sequence_init(*MvcSequence s) -> void { atomic_store(&s.count, 0, MemoryOrder::Release); }
+$fn: mvc_sequence_write_begin(*MvcSequence s) -> void {
+    atomic_store(&s.count, atomic_load(&s.count, MemoryOrder::Relaxed) +% 1, MemoryOrder::Relaxed);
+    $fence(MemoryOrder::Release);
+}
+$fn: mvc_sequence_write_end(*MvcSequence s) -> void {
+    atomic_store(&s.count, atomic_load(&s.count, MemoryOrder::Relaxed) +% 1, MemoryOrder::Release);
+}
+# waits while a write is under way and answers the number to ask mvc_sequence_retry with
+$fn: mvc_sequence_read_begin(*MvcSequence s) -> uint32 {
+    $loop {
+        $var: uint32 seen <- atomic_load(&s.count, MemoryOrder::Acquire);
+        $if ((seen & 1) == 0) { $ret seen; }
+    }
+}
+$fn: mvc_sequence_retry(*MvcSequence s, uint32 seen) -> bool {
+    $fence(MemoryOrder::Acquire);
+    $ret atomic_load(&s.count, MemoryOrder::Relaxed) != seen;
+}

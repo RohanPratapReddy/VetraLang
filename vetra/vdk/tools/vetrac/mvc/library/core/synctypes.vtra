@@ -16,7 +16,7 @@ $const: uint32 MVC_FAIR_ROUND_ROBIN <- 2;
 $const: uint32 MVC_FAIR_STRIDE <- 3;
 $const: uint32 MVC_FAIR_LOTTERY <- 4;
 $const: uint32 MVC_FAIR_FEEDBACK <- 5;
-# named and refused: not written
+# named and refused by mvc_sched_init: one scheduler belongs to one core; work stealing between cores is core/cores
 $const: uint32 MVC_FAIR_STEALING <- 6;
 # policies of the deadline band
 $const: uint32 MVC_UPPER_EDF <- 0;
@@ -80,7 +80,8 @@ $const: uint32 MVC_SYNC_ABANDONED <- 13;
 
 # rank orders the locks for MVC_DEAD_ORDER (0: none); work is scratch of the searches
 $struct: MvcLock { uint32 kind; uint32 capacity; uint32 available; uint32 rank; uint32 order; uint32 protocol; uint32 ceiling; uint32 work; }
-$struct: MvcHold { *MvcLock lock; uint32 units; ptr site; }
+# site: the text of the program (mvc_lock_site); line: the file and line of the request, which a development build writes (mvc_lock_line)
+$struct: MvcHold { *MvcLock lock; uint32 units; ptr site; ptr line; }
 
 $struct: MvcEntity {
     ptr task;
@@ -133,6 +134,7 @@ $struct: MvcEntity {
     bool marked;
     uint8 posted;
     ptr site;
+    ptr line;
     Arr[MvcHold:MVC_HOLDS] holds;
     Arr[MvcHold:MVC_HOLDS] claims;
 }
@@ -159,6 +161,11 @@ $struct: MvcSched {
     uint64 random;
     uint64 pass;
     uint64 boosted;
+    # the reservation for the fair and idle bands: ticks of every window (0: none), and where the present window stands
+    uint64 share_ticks;
+    uint64 share_window;
+    uint64 share_start;
+    uint64 share_used;
 }
 
 # stops the program: the index is outside the array, which every build checks. The call chain shows the lines in a development build

@@ -127,9 +127,9 @@ makes tasks of it, because `mvc`'s `$async` is native.
 ### 2.2 Typed channels and `$select`
 
 **Written; syntax compiled only, no program run.** `$var: $chan[T, cap: N] name;` (module or local variable, field; a parameter is `*$chan[..]` or
-`&mut $chan[..]`). `T` is a scalar or pointer of at most 8 bytes, `N` at least 1. The variable is the storage: 16 bytes of counts and `N` places;
-all zero is an empty open channel; it has no initial value. A channel is shared by the tasks of one flow of control: **no interrupt handler, thread
-or other processor may touch it.**
+`&mut $chan[..]`; a variable may also be written `$var: $chan[T] c <- $chan::new(N);`). `T` is a scalar or pointer of at most 8 bytes. The variable
+is the storage: 16 bytes of counts and `N` places (one when `N` is 0); all zero is an empty open channel; it has no other initial value. A channel
+is shared by the tasks of one flow of control: **no interrupt handler, thread or other processor may touch it.**
 
 | Form | Where | Meaning |
 | :--- | :--- | :--- |
