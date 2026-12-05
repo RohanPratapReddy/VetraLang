@@ -9,7 +9,7 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
 | engines | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` |
-| translation | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` |
+| services | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` |
 | tools | development tools | `docs/platform/vdk` tool pages | `vdk/tools` |
 
 ## Queued, in order
@@ -19,14 +19,14 @@ Items with new owner decisions come first.
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (fork flush 6bae297c5, property list writer a25ffe356); serve loop reaper collects children it did not create |
-| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
-| 5 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (d1258fbde); installer cannot create `PATH` links, package forms, add-on signatures, registry index fetch, Debian naming question |
-| 6 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (recheck done, gradient infinity cells e2f3a0cab); most `docs/std/math` pages unbuilt; self test case 10 |
-| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module linking and refuel cc7d92e89); compiler tiers need a design, serialization open; `wasm_test.vtra` waits for the owner |
-| 8 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (value forms e2241d03c, fork flush 5b5ca22b3); about 66 `_base` modules without a direct test; escaping borrow through `Result` sent to the compiler (VP-LIB-43) |
-| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (switch options 93ef41c39); manifest key for switches and `VETRAC_FLAGS` need a decision; `vtest` passes no compiler words; `vcmd` unit tests wait for the owner |
-| 10 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (thirteenth pass e951385be: VF-60 high open, with the compiler) |
+| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
+| 4 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (d1258fbde); installer cannot create `PATH` links, package forms, add-on signatures, registry index fetch, Debian naming question |
+| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (recheck done, gradient infinity cells e2f3a0cab); most `docs/std/math` pages unbuilt; self test case 10 |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module linking and refuel cc7d92e89); compiler tiers need a design, serialization open; `wasm_test.vtra` waits for the owner |
+| 7 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (value forms e2241d03c, fork flush 5b5ca22b3); about 66 `_base` modules without a direct test; escaping borrow through `Result` sent to the compiler (VP-LIB-43) |
+| 8 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (switch options 93ef41c39); manifest key for switches and `VETRAC_FLAGS` need a decision; `vtest` passes no compiler words; `vcmd` unit tests wait for the owner |
+| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (thirteenth pass e951385be: VF-60 high open, with the compiler) |
+| 10 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go slices 91c9d9aee, heap not collected); Go collector, array cuts, pointers, maps, methods; wider C++, Java, Rust; LLVM `fma`, wide integers |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
