@@ -2922,3 +2922,13 @@ $fn: go() -> void { $unsafe { $asm: ($target <- "arm64", $clobber <- ("w19")) { 
 $fn: go() -> void { $unsafe { $asm: ($target <- "riscv64", $clobber <- ("x8")) { nop } } }
 === riscv32_clobber_thread_pointer | bad_assembly | --profile=firmware --target=riscv32
 $fn: go() -> void { $unsafe { $asm: ($target <- "riscv32", $clobber <- ("tp")) { nop } } }
+=== enum_no_value_follows | constant_out_of_range |
+$enum: Last { top <- 9223372036854775807, after }
+$fn: main() -> int64 { $ret 0; }
+=== channel_rounded_past_narrow_limit | bad_channel | --profile=firmware --target=avr
+$var: $chan[uint8, cap: 32751] c;
+$fn: go() -> void { }
+=== struct_rounded_past_narrow_limit | bad_field | --profile=firmware --target=avr
+@align(4096) $struct: Wide { Arr[uint8:30000] bytes; }
+$var: Wide w;
+$fn: go() -> void { }

@@ -296,8 +296,8 @@ $fn: versioned(ptr cx, ptr c, ptr base) -> ptr {
     add_declaration(cx, d);
     $ret d;
 }
-# "$fslf" becomes a call of the function as it was
-$fn: apply_fself(ptr cx, ptr c, ptr base, ptr params) -> void {
+# "$fslf" becomes a call of the function as it was. in_place: the declaration base is the one the change rewrites
+$fn: apply_fself(ptr cx, ptr c, ptr base, ptr params, bool in_place) -> void {
     $var: ptr uses <- rdp(c, CG_FSELF);
     $if (list_len(uses) == 0) { $ret; }
     $var: ptr use <- list_get(uses, 0) as ptr;
@@ -317,7 +317,7 @@ $fn: apply_fself(ptr cx, ptr c, ptr base, ptr params) -> void {
     $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & (ATTR_NAKED | ATTR_INTERRUPT)) != 0) { fail(cx, rdp(use, N_TOK), "bad_change", "a @naked or @interrupt function cannot be called, so there is no $fslf of it"); }
     $var: int64 callee <- rd(base, N_A);
     # changed in place, the function as it was lives on under a name no program can write as a plain word
-    $if (rdp(c, CG_VERSION) as int64 == 0) {
+    $if (in_place) {
         wr(cx, X_ORIGINALS, rd(cx, X_ORIGINALS) + 1);
         $var: ptr b <- buf_new(cx, 128);
         buf_str(cx, b, sym_text(cx, callee));
@@ -358,10 +358,18 @@ $fn: apply_fself(ptr cx, ptr c, ptr base, ptr params) -> void {
 }
 $fn: apply_function(ptr cx, ptr c, ptr base) -> void {
     $if (rd(base, N_D) == 0 || (rd(base, N_FLAGS) & FL_EXTERN) != 0) { fail(cx, rdp(c, CG_AT), "bad_change", "an $extern function is not modified"); }
-    $var: ptr params <- rdp(base, N_B);
+    # a version that a change made before is changed as it stands: its parameters stay unless new ones are written, and it is the
+    # function as it was
+    $var: ptr from <- base;
+    $var: bool in_place <- rdp(c, CG_VERSION) as int64 == 0;
+    $if (!in_place) {
+        $var: ptr had <- declaration_named(cx, version_name(cx, rd(c, CG_SYM), rdp(c, CG_VERSION)));
+        $if (had as int64 != 0) { from <- had; in_place <- true; }
+    }
+    $var: ptr params <- rdp(from, N_B);
     $if (rd(c, CG_HAS_PARAMS) != 0) { params <- rdp(c, CG_PARAMS); }
     # the function as it was is taken before the declaration changes
-    apply_fself(cx, c, base, params);
+    apply_fself(cx, c, from, params, in_place);
     $var: ptr d <- base;
     $if (rdp(c, CG_VERSION) as int64 != 0) { d <- versioned(cx, c, base); }
     wrp(d, N_B, params);

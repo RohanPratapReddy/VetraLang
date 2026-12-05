@@ -333,7 +333,8 @@ $fn: resolve_type(ptr cx, ptr n) -> ptr {
         $var: int64 count <- constant_integer(cx, rdp(n, N_B));
         $if (!ty_is_scalar(elem) || ty_is_wide(elem) || ty_size(elem) > 8) { fail(cx, at, "bad_channel", "a channel carries scalars and pointers of at most 8 bytes"); }
         $var: int64 limit <- type_size_limit(cx);
-        $if (count < 0 || count > (limit - 16) // ty_size(elem) || count > 2147483647) { fail(cx, at, "bad_channel", "the room of this channel is above the size limit"); }
+        # the size is rounded up to 8: the limit of a 16 bit target is not a multiple of it
+        $if (count < 0 || count > (limit - 16) // ty_size(elem) || count > 2147483647 || round_up(16 + count * ty_size(elem), 8) > limit) { fail(cx, at, "bad_channel", "the room of this channel is above the size limit"); }
         # without room (cap: 0) one place holds the value on its way from the sender to the receiver
         $var: int64 places <- count;
         $if (places == 0) { places <- 1; }
@@ -486,6 +487,7 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
     wrp(t, TY_FIELDS, fields);
     wrp(t, TY_INDEX, names);
     $if (packed && rd(cx, X_TARGET) == TARGET_XTENSA && size % align != 0) { refuse_packed(cx, at); }
+    $if (round_up(size, align) > type_size_limit(cx)) { fail(cx, at, "bad_field", "the type is too large"); }
     wr(t, TY_ALIGN, align);
     wr(t, TY_SIZE, round_up(size, align));
     wr(t, TY_STATE, 2);
@@ -517,9 +519,12 @@ $fn: resolve_enum(ptr cx, ptr g) -> void {
     $var: int64 next <- 0;
     $var: int64 largest <- 0;
     $var: bool negative <- false;
+    $var: bool used_up <- false;
     $var: ptr v <- rdp(decl, N_C);
     $while (v as int64 != 0) {
         $if (rd(v, N_C) != 0) { next <- constant_integer(cx, rdp(v, N_C)); }
+        $else $if (used_up) { fail(cx, rdp(v, N_TOK), "constant_out_of_range", "no value follows the largest one: write the value of this variant"); }
+        used_up <- next == 9223372036854775807;
         $if (map_find(names, rd(v, N_A)) as int64 != 0) { fail_name(cx, rdp(v, N_TOK), "duplicate_definition", "this variant is already defined", rd(v, N_A)); }
         map_put(cx, names, rd(v, N_A), list_len(variants));
         $if (next < 0) { negative <- true; }
