@@ -829,3 +829,7 @@ those paths have not been compiled as big endian. A search of the middle end and
 place; it was a search, not a proof. A new big endian back end still has to put the high word of a 64 bit value first (arguments, results, memory)
 and to place a narrow atomic inside its word itself. Afterwards 79 run set sources were compiled to objects for the host: 74 compiled and five were
 refused for flags the script did not give (`--float=scalar`, the bypass permit). Not started: PowerPC, SPARC, m68k, and the other items listed above.
+
+Big endian back end pass of 2026-12-05, **written, compiled and assembled only, nothing linked or run**: 32 bit PowerPC (page 28, Section 16), the
+first big endian target. Wanted from the owner: the base System V PowerPC Processor Supplement from a source of its owners or makers; none was
+found, and the calling sequence rests on the maker's e500 and embedded ABI documents.

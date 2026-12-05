@@ -7,7 +7,7 @@ $lang: 6;
 $import: ../core/bits;
 $import: bus;
 
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon")))
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc")))
 $fn: mmio_read(ptr base, uint64 offset, int64 width) -> uint64 {
     $var: ptr at <- base + offset as int64;
     $if (width == 1) { $ret read_volatile(at as *uint8) as uint64; }
@@ -15,7 +15,7 @@ $fn: mmio_read(ptr base, uint64 offset, int64 width) -> uint64 {
     $if (width == 4) { $ret read_volatile(at as *uint32) as uint64; }
     $ret read_volatile(at as *uint64);
 }
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon")))
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc")))
 $fn: mmio_write(ptr base, uint64 offset, int64 width, uint64 value) -> void {
     $var: ptr at <- base + offset as int64;
     $if (width == 1) { write_volatile(at as *uint8, value as uint8); $ret; }
@@ -24,7 +24,7 @@ $fn: mmio_write(ptr base, uint64 offset, int64 width, uint64 value) -> void {
     write_volatile(at as *uint64, value);
 }
 # the bus never asks for 8 bytes here (widest is 4)
-@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon"))
+@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc"))
 $fn: mmio_read(ptr base, uint64 offset, int64 width) -> uint64 {
     $var: ptr at <- base + offset as int64;
     $if (width == 1) { $ret read_volatile(at as *uint8) as uint64; }
@@ -32,16 +32,16 @@ $fn: mmio_read(ptr base, uint64 offset, int64 width) -> uint64 {
     $if (width == 4) { $ret read_volatile(at as *uint32) as uint64; }
     $ret 0xFFFFFFFFFFFFFFFF;
 }
-@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon"))
+@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc"))
 $fn: mmio_write(ptr base, uint64 offset, int64 width, uint64 value) -> void {
     $var: ptr at <- base + offset as int64;
     $if (width == 1) { write_volatile(at as *uint8, value as uint8); $ret; }
     $if (width == 2) { write_volatile(at as *uint16, value as uint16); $ret; }
     $if (width == 4) { write_volatile(at as *uint32, value as uint32); }
 }
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon")))
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc")))
 $fn: mmio_widest() -> uint8 { $ret 8; }
-@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon"))
+@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc"))
 $fn: mmio_widest() -> uint8 { $ret 4; }
 # false, with a bus that refuses everything, for an address that is zero or no multiple of 8, or a window that wraps
 $fn: mmio_start(&mut RegisterBus b, uint64 base, uint64 length) -> bool {

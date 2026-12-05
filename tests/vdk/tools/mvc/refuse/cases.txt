@@ -2484,6 +2484,19 @@ $var: uint64 cell;
 $fn: go() -> uint64 { $ret read_volatile(&cell); }
 === hexagon_position_independent | unsupported_target | --profile=firmware --target=hexagon --pic
 $fn: go() -> void { }
+=== powerpc_user_profile | unsupported_target | --target=powerpc
+$fn: go() -> void { }
+=== powerpc_wide_variant | unsupported_target | --profile=firmware --target=powerpc64
+$fn: go() -> void { }
+=== powerpc_wide_atomic | access_too_wide | --profile=kernel --target=powerpc
+$var: uint64 word;
+$fn: go() -> uint64 { $ret atomic_load(&word, MemoryOrder::SeqCst); }
+=== powerpc_wide_volatile | access_too_wide | --profile=firmware --target=powerpc
+$fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
+=== powerpc_saved_clobber | bad_assembly | --profile=firmware --target=powerpc
+$fn: go() -> void { $unsafe { $asm: ($target <- "powerpc", $clobber <- ("r14")) { nop } } }
+=== powerpc_position_independent | unsupported_target | --profile=firmware --target=powerpc --pic
+$fn: go() -> void { }
 === msp430_user_profile | unsupported_target | --target=msp430
 $fn: go() -> void { }
 === msp430_large_model | unsupported_target | --profile=firmware --target=msp430x

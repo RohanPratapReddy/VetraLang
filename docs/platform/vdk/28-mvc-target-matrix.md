@@ -28,6 +28,7 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | MIPS32 release 2, little endian: PIC32 (`--target=mipsel`; `back/mips/`) | written 2026-12-05, firmware and kernel profiles; Section 12 | **syntax**: a part, the shared narrow parts and the toolkit core assembled with `clang`; nothing linked or run | none |
 | LoongArch64, LA64 base instructions (`--target=loongarch64`; `back/loongarch64/`) | written 2026-12-05, firmware and kernel profiles; Section 13 | **syntax**: a part, the shared narrow parts and the toolkit facades assembled with `clang`; nothing linked or run | none |
 | Hexagon, scalar integer code (`--target=hexagon`; `back/hexagon/`) | written 2026-12-05, firmware and kernel profiles; Section 14 | **syntax**: a part, the shared narrow parts and toolkit facades assembled with `clang`; nothing linked or run | none |
+| PowerPC, 32 bit, big endian (`--target=powerpc`; `back/powerpc/`) | written 2026-12-05, firmware and kernel profiles; Section 16 | **syntax**: a part, shared narrow parts, the library and toolkit facades assembled with `clang`; nothing linked or run | none |
 | the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); 32 bit LoongArch (refused: `loongarch32`); Xtensa big-endian; the large model of MSP430X (refused: `msp430x`); big endian and 64 bit MIPS (refused: `mips`, `mips64`, `mips64el`); every other processor (8, 12, 16 and 18 series PIC, 8051, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals made before 2026-12-05) | none |
 
 ## 2. Checks per target, today
@@ -308,3 +309,27 @@ Hexagon V68 Programmer's Reference Manual (80-N2040-46), from `docs.qualcomm.com
 | `library/core/timer` | where the tick counter is two words, they lie in the byte order of the target |
 | toolkit, `drivers/virtio_queue` and the completion poll of `drivers/nvm_express_ring` | the rings are little endian and moved as they are: not present in a big endian build |
 | toolkit, `hardware/mmio` | registers are moved in the byte order of the processor; a device of the other order is the program's to swap |
+
+## 16. PowerPC, 32 bit (written 2026-12-05, syntax compiled only)
+
+Sources, read as reference only and not part of the repository, all from `nxp.com`: PowerPC e500 Application Binary Interface User's Guide
+(E500ABIUG, revision 1.0), PowerPC Embedded Application Binary Interface (PPCEABI, version 1.0) and the AltiVec Technology Programming Interface
+Manual (section 3.4). The base System V PowerPC Processor Supplement, which those documents amend or follow, was not found on a site of its
+owners or makers and was **not read**: it is wanted from the owner. The integer calling sequence here is the one the e500 guide states in full and
+names compatible with the embedded ABI; the places of the arguments of one C probe were also compared with what `clang` makes of it.
+
+| Subject | PowerPC |
+| :--- | :--- |
+| processors | 32 bit, big endian, the integer instructions every such core has (`-mcpu=ppc`); no floating point, SPE, AltiVec, VLE or cache instructions. 64 bit and little endian PowerPC are refused (`powerpc64`, `powerpc64le`, `powerpcle`) |
+| calls | `r3` to `r10`; a 64 bit value in the pairs `r3:r4`, `r5:r6`, `r7:r8` or `r9:r10`, high word first, else on the stack aligned to 8 from 8(`r1`), after which no later argument takes a register; results in `r3` or `r3:r4`; `r14` to `r31` kept by the called function; `r2` and `r13` are never used |
+| frames | one `stwu` for the whole frame with its back chain, the largest block of stack arguments included; stack on 16 (the e500 guide; the embedded ABI asks 8); `r31` is the frame pointer; nothing is kept below the stack pointer |
+| arithmetic | multiply and divide instructions; 64 bit quotients and checked 64 bit products from `library/core/wide.vtra`. A signed divisor of -1 does not reach the divide instruction |
+| memory | accesses that are not volatile move byte by byte, most significant first, so packed layouts work on every core; a volatile access is one instruction (two words in order for none: 64 bit volatile accesses are refused) |
+| atomics | one, two and four bytes by `lwarx` and `stwcx.` (the narrow ones on the word around them), ordering by `sync`; a development build traps a two byte read and write atomic at an odd address |
+| interrupts | `@interrupt` functions save `r0`, `r3` to `r12`, `LR`, `CTR`, `XER` and `CR` on the current stack and end in `rfi`: for external and other non critical interrupts. `SRR0` and `SRR1` are not saved, so they do not nest; critical, debug and machine check interrupts return by other instructions and are the program's (`@naked`). Vectors are the program's |
+| `$asm` | `$target <- "powerpc"`, registers written `%r3`; at most six inputs in `r3` to `r8`, output from `r3`; `r1`, `r2`, `r13` to `r31`, `cr2` to `cr4` and `cr` cannot be clobbered |
+| development run time | as Section 6; the report clears `MSR[EE]`; `mvc_fault_entry` for a vector of the program passes `SRR0` |
+| images | `-c` and `-S` use `clang`; a link needs `--ld` and the program's script, and has never been made |
+| refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits |
+| library | the core facade and the toolkit facades compile (little endian device rings are not present, Section 15); `library/kernel` has the spinlock only; no chip descriptions or start up code |
+| unconfirmed | no instruction sequence has been executed; big endian output has never run; agreement with another compiler is not tested; processor errata were not read |

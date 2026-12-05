@@ -84,6 +84,16 @@ $fn: panic_stand() -> void {
         nop
     } } }
 }
+# external interrupts are masked first: MSR[EE], bit 16 of the register, is cleared
+@cfg(target_arch = "powerpc")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "powerpc", $clobber <- ("r11")) {
+        mfmsr %r11
+        rlwinm %r11, %r11, 0, 17, 15
+        mtmsr %r11
+        isync
+    } } }
+}
 # Thumb code, written for the Cortex-M: interrupts of configurable priority are masked first
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: panic_stand() -> void {
