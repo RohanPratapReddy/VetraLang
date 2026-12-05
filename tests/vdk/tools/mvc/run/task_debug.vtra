@@ -1,0 +1,25 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# flags: -g
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# -g on $async functions: the record of tasks (section .mvc.tasks) is written beside the line table and changes no code. The runner only
+# builds and runs the program; the text of the section is not compared.
+$import: user;
+$import: parts/tools;
+
+$async $fn: part(uint32 a) -> uint32 {
+    $yield;
+    $ret a + 1;
+}
+$async $fn: whole(uint32 a) -> uint32 {
+    $var: uint32 first <- $await part(a);
+    $yield;
+    $ret first + 1;
+}
+$fn: main() -> int64 {
+    $var: $handle[uint32] work <- whole(5);
+    $var: uint32 got <- $await work;
+    check(got == 7, "wrong sum", "whole");
+    $ret 0;
+}

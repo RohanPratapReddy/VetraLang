@@ -1,7 +1,8 @@
 # [$sync]: [$all]
 $lang: 6;
 # mvc: debug information by -g. The line table is left to the assembler (.file and .loc, which add no byte to a loaded section); mvc writes
-# one DWARF 4 compilation unit beside it that names the functions and their address ranges. Types and variables are not described.
+# one DWARF 4 compilation unit beside it that names the functions and their address ranges. Types and variables are not described. For
+# "$async" functions a text record of their tasks is written as well (tasks_data below).
 
 # the files named so far, the functions written so far (pairs of function and number), and the last place looked up
 $const: int64 X_DEBUG <- 472;
@@ -105,6 +106,83 @@ $fn: debug_uleb_pairs(ptr cx, int64 name, int64 form) -> void {
     out_with(cx, ", ", form, "");
 }
 $fn: debug_numbered(ptr cx, ptr before, int64 index) -> void { out_with(cx, before, index, ""); }
+# ---- tasks -----------------------------------------------------------------------------------------------------------------------------
+# A section that is not loaded, ".mvc.tasks", holds lines of text from which a debugger script or a person reading a memory dump can tell
+# where a task stands and where its values are. Offsets are bytes from the start of the task; the state is the first 4 bytes of the task
+# (0 finished, 1 not finished and not suspended, the others listed):
+#     task NAME bytes N
+#     state NAME NUMBER FILE:LINE            "awaits OFFSET" follows when a task made by "$await f(a)" lives at that offset there
+#     local NAME VARIABLE OFFSET SIZE FILE:LINE
+# A variable that names a task is listed where its task or its address of a task begins, with the size of an address. Locals of sibling
+# blocks may share a place; the line tells them apart. It is not DWARF: no debugger reads it by itself.
+$fn: tasks_text(ptr cx, ptr text, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (byte_at(s, i) != 0) {
+        $if (byte_at(s, i) == 34 || byte_at(s, i) == 92) { buf_byte(cx, text, 92); }
+        buf_byte(cx, text, byte_at(s, i));
+        i <- i + 1;
+    }
+}
+$fn: tasks_head(ptr cx, ptr text, ptr kind, ptr name) -> void {
+    buf_str(cx, text, "    .ascii \"");
+    buf_str(cx, text, kind);
+    tasks_text(cx, text, name);
+}
+$fn: tasks_number(ptr cx, ptr text, ptr before, int64 v) -> void {
+    buf_str(cx, text, before);
+    buf_dec(cx, text, v);
+}
+$fn: tasks_place(ptr cx, ptr text, ptr tok) -> void {
+    buf_str(cx, text, " ");
+    tasks_text(cx, text, rdp(rdp(tok, TK_FILE), F_PATH));
+    tasks_number(cx, text, ":", debug_line_of(cx, tok));
+}
+$fn: tasks_data(ptr cx, ptr text) -> void {
+    $var: ptr all <- rdp(cx, X_ASYNCS);
+    $if (rd(cx, X_DEBUG) == 0 || all as int64 == 0) { $ret; }
+    buf_str(cx, text, "    .section .mvc.tasks,\"\",%progbits\n");
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr r <- list_get(all, i) as ptr;
+        $var: ptr name <- sym_text(cx, rd(rdp(rdp(r, AS_G), G_DECL), N_A));
+        $var: int64 end <- TASK_HEADER + rd(r, AS_SIZE);
+        tasks_head(cx, text, "task ", name);
+        tasks_number(cx, text, " bytes ", end);
+        buf_str(cx, text, "\\n\"\n");
+        $var: ptr places <- rdp(r, AS_PLACES);
+        $var: int64 k <- 0;
+        $while (k < list_len(places)) {
+            $var: ptr tok <- list_get(places, k) as ptr;
+            $var: int64 child <- list_get(places, k + 1);
+            $if (tok as int64 != 0 && rdp(tok, TK_FILE) as int64 != 0) {
+                tasks_head(cx, text, "state ", name);
+                tasks_number(cx, text, " ", k // 2 + 2);
+                tasks_place(cx, text, tok);
+                $if (child >= 0) { tasks_number(cx, text, " awaits ", end - child); }
+                buf_str(cx, text, "\\n\"\n");
+            }
+            k <- k + 2;
+        }
+        $var: ptr locals <- rdp(r, AS_LOCALS);
+        k <- 0;
+        $while (k < list_len(locals)) {
+            $var: ptr l <- list_get(locals, k) as ptr;
+            $var: ptr tok <- list_get(locals, k + 1) as ptr;
+            # a constant has no place in the task
+            $if (rd(l, LC_CONST) == 0 && rd(l, LC_OFFSET) > 0 && tok as int64 != 0 && rdp(tok, TK_FILE) as int64 != 0) {
+                tasks_head(cx, text, "local ", name);
+                buf_str(cx, text, " ");
+                tasks_text(cx, text, sym_text(cx, rd(l, LC_SYM)));
+                tasks_number(cx, text, " ", end - rd(l, LC_OFFSET));
+                tasks_number(cx, text, " ", ty_size(rdp(l, LC_TYPE)));
+                tasks_place(cx, text, tok);
+                buf_str(cx, text, "\\n\"\n");
+            }
+            k <- k + 2;
+        }
+        i <- i + 1;
+    }
+}
 # the compilation unit: abbreviations, the unit with one entry for each function, the ranges, and the start of the line table
 $fn: debug_finish(ptr cx) -> void {
     $if (rd(cx, X_DEBUG) == 0) { $ret; }

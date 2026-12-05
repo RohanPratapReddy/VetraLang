@@ -21,7 +21,11 @@ $const: int64 AS_RESULT <- 24;
 $const: int64 AS_LABELS <- 32;
 # the one local that stays on the stack: the address of the task
 $const: int64 AS_FRAME <- 40;
-$const: int64 AS_BYTES <- 48;
+# for debug information (-g): for each place of AS_LABELS its token and the local offset of the task awaited by call there (or -1); the
+# declared locals as pairs of record and token
+$const: int64 AS_PLACES <- 48;
+$const: int64 AS_LOCALS <- 56;
+$const: int64 AS_BYTES <- 64;
 $const: int64 TASK_STATE <- 0;
 $const: int64 TASK_FLAGS <- 4;
 $const: int64 TASK_RESULT <- 8;
@@ -41,6 +45,13 @@ $const: int64 TQ_PROMISE <- 4;
 
 $fn: async_function(ptr g) -> bool { $ret g as int64 != 0 && rd(g, G_KIND) == GK_FN && (rd(rdp(g, G_DECL), N_FLAGS) & FL_ASYNC) != 0; }
 $fn: async_inside(ptr cx) -> bool { $ret rdp(cx, X_ASYNC_NOW) as int64 != 0; }
+# remembers a local of the asynchronous function being lowered; its offset is read when the code is written
+$fn: async_local(ptr cx, ptr at, ptr l) -> void {
+    $if (!async_inside(cx)) { $ret; }
+    $var: ptr all <- rdp(rdp(cx, X_ASYNC_NOW), AS_LOCALS);
+    list_push(cx, all, l as int64);
+    list_push(cx, all, at as int64);
+}
 # the record of a function already lowered, or null
 $fn: async_record(ptr cx, ptr g) -> ptr {
     $var: ptr all <- rdp(cx, X_ASYNCS);
@@ -90,6 +101,8 @@ $fn: async_begin(ptr cx, ptr g, ptr decl, ptr t, int64 bits) -> void {
     wrp(r, AS_RESULT, result);
     wrp(r, AS_OFFSETS, list_new(cx));
     wrp(r, AS_LABELS, list_new(cx));
+    wrp(r, AS_PLACES, list_new(cx));
+    wrp(r, AS_LOCALS, list_new(cx));
     $var: int64 frame <- frame_space(cx, at, word_bytes(cx), word_bytes(cx));
     wr(r, AS_FRAME, frame);
     ir_emit(cx, at, IR_PARAMETER, 0, frame, 0, 0, word_bytes(cx));
@@ -104,6 +117,9 @@ $fn: async_begin(ptr cx, ptr g, ptr decl, ptr t, int64 bits) -> void {
         $if (reference_kind(rdp(p, N_B)) != 0) { wr(l, LC_REFERENCE, 1); }
         task_parameter(cx, l, rdp(p, N_B));
         list_push(cx, rdp(r, AS_OFFSETS), rd(l, LC_OFFSET));
+        # the parameters are added before the function counts as being lowered
+        list_push(cx, rdp(r, AS_LOCALS), l as int64);
+        list_push(cx, rdp(r, AS_LOCALS), rdp(p, N_TOK) as int64);
         p <- rdp(p, N_NEXT);
         k <- k + 1;
     }
@@ -161,6 +177,8 @@ $fn: async_suspend(ptr cx, ptr at, int64 child) -> void {
     $var: ptr r <- rdp(cx, X_ASYNC_NOW);
     $var: int64 label <- ir_label(cx);
     list_push(cx, rdp(r, AS_LABELS), label);
+    list_push(cx, rdp(r, AS_PLACES), at as int64);
+    list_push(cx, rdp(r, AS_PLACES), child);
     async_set(cx, at, TASK_STATE, list_len(rdp(r, AS_LABELS)) + 1);
     async_answer(cx, at, 0);
     ir_mark(cx, at, label);

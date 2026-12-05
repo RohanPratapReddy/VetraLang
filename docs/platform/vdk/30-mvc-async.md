@@ -162,6 +162,12 @@ start tasks that other code polls, and must not use `MvcChannel`. On processors 
 
 **Blocking.** Plain `$await`, `$join` and `$race` block the caller. Inside a task, anything blocking blocks every task that shares its poller.
 
+**Debug information (`-g`, ELF on the 64 bit targets).** Beside the line table a section that is not loaded, `.mvc.tasks`, holds text lines:
+`task NAME bytes N`; `state NAME NUMBER FILE:LINE`, followed by `awaits OFFSET` when a task made by `$await f(a)` lives there;
+`local NAME VARIABLE OFFSET SIZE FILE:LINE`. Offsets count from the start of the task, whose first 4 bytes are the state (0 finished, 1 not
+finished and not suspended, 2 and on as listed). With a memory dump or a debugger script this says where a task stands and where its values are.
+It is not DWARF: no debugger reads it by itself, and the program cannot read it while running. **Written, untested.**
+
 ## 6. Targets
 
 Written for every target of `mvc` at the level of the intermediate code; `wasm32` needed its function signature adjusted. None built or run. The user
@@ -174,5 +180,5 @@ All of it: `middle/tasks.vtra`, `middle/defers.vtra`; the parser, lowering, borr
 (never run). Also written and untested: the strict marks, file and part tags, clauses of `$sync`, the exception and the marks section
 (`middle/marks.vtra`, lines in `front/syntax.vtra` and `command/main.vtra`); the tag on the sources of `mvc`, its libraries, `vlib/mvc` and the
 tests; the refusal cases `unmarked_*` and `sync_*`. `tests/vdk/tools/mvc/{bootstrap.sh,subset.sh,run_tests.sh}` are not tracked and were not
-updated. Not written: typed channels, `$select`, generators, time types, debug information for tasks, a leak or re-entrancy check (none is planned:
+updated. Also written and untested: the `-g` record of tasks (`back/debug.vtra`, test `run/task_debug`). Not written: typed channels, `$select`, generators, time types, DWARF types and variables (for tasks and plain functions), a leak or re-entrancy check (none is planned:
 Section 1). Locks, schedulers and deadlock handling: [`33-mvc-locks-schedulers-deadlocks.md`](33-mvc-locks-schedulers-deadlocks.md).
