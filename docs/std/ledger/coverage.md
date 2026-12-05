@@ -2,6 +2,8 @@
 
 Written by `vetra/platform/vdk/tools/std_ledger/status_report.sh` from the status column of the ledger files (`status_fill.sh`). Percent = (built + subset) / (rows - out_of_scope). A row is `built` only with an export of `vetra/std` under a candidate name and a test in `vetra/tests/stdlib` that mentions the name; `subset` = exported without a test (or a documented subset, or mapped only through a documentation table); `stub` = registered stub; `blocked` = the module checklist (GAPS.md) names it as not built; `out_of_scope` = by design (reason in the notes: `vstat=rule-oos:<reason>`); `unmapped` = no evidence yet. Name matching is exact on candidate names (README, section "Status tool"), so the percentages are lower bounds of what exists under other names.
 
+Note: these counts were computed against the former `vetra/std` and `vetra/tests/stdlib` (branch `dev`); they are not a measurement of the library now in `vetra/vdk/vre/vlib/_base` and `vetra/vdk/vre/vlib/stdlib`. Module names starting with `_base/` or `stdlib/` are folders of the new library (README, section "Library location"); the others are former paths without a verified counterpart. The generating tools exist on branch `dev` only.
+
 ## Per language
 
 | Language | Scope | Rows | Built | Subset | Stub | Blocked | Out of scope | Unmapped | Built+subset % of in scope |
@@ -427,34 +429,36 @@ A row claims a module when its status is built, subset, stub or blocked (out of 
 
 | Module | Rows claimed | Built | Subset | Stub | Blocked |
 | :--- | ---: | ---: | ---: | ---: | ---: |
-| `core/os_services` | 681 | 68 | 613 | 0 | 0 |
+| `core/os_services` | 621 | 68 | 553 | 0 | 0 |
 | `core/unix_services` | 334 | 59 | 275 | 0 | 0 |
-| `core/clib/text` | 231 | 211 | 20 | 0 | 0 |
-| `core/fs` | 142 | 71 | 60 | 0 | 11 |
+| `core/clib/text` | 229 | 209 | 20 | 0 | 0 |
+| `core/fs` | 140 | 71 | 58 | 0 | 11 |
 | `core/clib` | 132 | 0 | 0 | 0 | 132 |
 | `core/lang_services` | 108 | 8 | 89 | 0 | 11 |
 | `core/windows_services` | 95 | 92 | 3 | 0 | 0 |
-| `core/logging_lib` | 89 | 14 | 73 | 2 | 0 |
-| `core/io` | 82 | 21 | 58 | 0 | 3 |
+| `core/logging_lib` | 82 | 7 | 73 | 2 | 0 |
 | `core/clib/system` | 81 | 64 | 17 | 0 | 0 |
 | `core/string/methods` | 77 | 52 | 25 | 0 | 0 |
 | `core/serialization_marshal` | 71 | 2 | 69 | 0 | 0 |
-| `core/time` | 58 | 57 | 1 | 0 | 0 |
-| `core/memory/ops_casting` | 57 | 51 | 6 | 0 | 0 |
+| `core/io` | 61 | 13 | 46 | 0 | 2 |
 | `core/http_servers` | 53 | 4 | 49 | 0 | 0 |
+| `core/memory/ops_casting` | 51 | 45 | 6 | 0 | 0 |
+| `core/time` | 51 | 51 | 0 | 0 | 0 |
+| `_base/errors` | 49 | 37 | 2 | 1 | 9 |
 | `core/identifiers` | 46 | 18 | 28 | 0 | 0 |
+| `_base/stdio` | 41 | 8 | 32 | 0 | 1 |
+| `_base/os` | 40 | 0 | 40 | 0 | 0 |
 | `core/url_tools` | 34 | 0 | 34 | 0 | 0 |
-| `core/generic_programming` | 33 | 6 | 24 | 0 | 3 |
 | `core/mail_protocols` | 33 | 0 | 31 | 0 | 2 |
 | `crypto/secure_transport/transport` | 31 | 0 | 25 | 6 | 0 |
-| `core/testing` | 29 | 3 | 24 | 2 | 0 |
 | `core/cli_args` | 28 | 6 | 22 | 0 | 0 |
+| `core/testing` | 28 | 2 | 24 | 2 | 0 |
 | `core/data_structures` | 27 | 1 | 15 | 0 | 11 |
-| `core/errors` | 27 | 24 | 2 | 0 | 1 |
+| `core/generic_programming` | 27 | 0 | 24 | 0 | 3 |
 | `core/sys_runtime` | 27 | 1 | 26 | 0 | 0 |
 | `core/platform_info` | 24 | 2 | 21 | 1 | 0 |
-| `core/regex` | 24 | 0 | 15 | 0 | 9 |
 | `core/builtins_ref` | 22 | 0 | 22 | 0 | 0 |
+| `core/regex` | 22 | 0 | 13 | 0 | 9 |
 | `core/memory/resources` | 21 | 20 | 1 | 0 | 0 |
 | `core/text_locale` | 20 | 20 | 0 | 0 | 0 |
 | `crypto/primitives/hash` | 20 | 17 | 3 | 0 | 0 |
@@ -462,44 +466,51 @@ A row claims a module when its status is built, subset, stub or blocked (out of 
 | `systems/process/host` | 19 | 11 | 1 | 7 | 0 |
 | `core/clib/data` | 18 | 18 | 0 | 0 | 0 |
 | `core/contextvars` | 18 | 17 | 1 | 0 | 0 |
-| `net/net` | 18 | 0 | 18 | 0 | 0 |
 | `systems/process` | 18 | 7 | 11 | 0 | 0 |
 | `core/interactive_shell` | 13 | 2 | 11 | 0 | 0 |
 | `core/legacy_net_clients` | 13 | 4 | 9 | 0 | 0 |
-| `core/concurrency` | 10 | 3 | 7 | 0 | 0 |
+| `stdlib/net` | 13 | 0 | 13 | 0 | 0 |
+| `_base/time` | 10 | 9 | 1 | 0 | 0 |
 | `core/encoding` | 10 | 0 | 10 | 0 | 0 |
 | `core/native_ffi` | 10 | 4 | 6 | 0 | 0 |
-| `core/zoneinfo` | 9 | 9 | 0 | 0 | 0 |
 | `file/xml_html` | 9 | 2 | 7 | 0 | 0 |
+| `_base/diag` | 8 | 8 | 0 | 0 | 0 |
+| `core/concurrency` | 8 | 3 | 5 | 0 | 0 |
 | `core/data_structures/span_view` | 8 | 8 | 0 | 0 | 0 |
-| `core/data_structures/tree` | 8 | 8 | 0 | 0 | 0 |
-| `core/algorithms/base/sorted_sequence` | 7 | 5 | 2 | 0 | 0 |
+| `_base/algorithm/search` | 7 | 5 | 2 | 0 | 0 |
 | `core/data_structures/stack` | 7 | 7 | 0 | 0 | 0 |
-| `core/errors/diagnostic` | 6 | 0 | 0 | 0 | 6 |
+| `_base/mem` | 6 | 6 | 0 | 0 | 0 |
+| `core/zoneinfo` | 6 | 6 | 0 | 0 | 0 |
 | `crypto/secure_transport/certificate` | 6 | 5 | 1 | 0 | 0 |
 | `devtools/debugger` | 6 | 0 | 0 | 6 | 0 |
 | `devtools/terminal_ui` | 6 | 0 | 0 | 6 | 0 |
 | `net/directory_services` | 6 | 5 | 1 | 0 | 0 |
-| `core/annotationlib` | 5 | 5 | 0 | 0 | 0 |
 | `core/strings_format` | 5 | 2 | 3 | 0 | 0 |
-| `core/utilities` | 5 | 4 | 1 | 0 | 0 |
 | `crypto/core` | 5 | 0 | 3 | 0 | 2 |
-| `devtools/profiler` | 5 | 0 | 0 | 5 | 0 |
+| `net/net` | 5 | 0 | 5 | 0 | 0 |
+| `core/annotationlib` | 4 | 4 | 0 | 0 | 0 |
 | `core/data_structures/tree/cell_access` | 4 | 4 | 0 | 0 | 0 |
+| `core/utilities` | 4 | 3 | 1 | 0 | 0 |
 | `crypto/primitives/cipher` | 4 | 4 | 0 | 0 | 0 |
 | `crypto/primitives/curve` | 4 | 4 | 0 | 0 | 0 |
-| `db/orm` | 4 | 0 | 0 | 0 | 4 |
+| `devtools/profiler` | 4 | 0 | 0 | 4 | 0 |
 | `math/advanced_math/common` | 4 | 4 | 0 | 0 | 0 |
+| `_base/re` | 3 | 1 | 2 | 0 | 0 |
 | `core/config_readers/toml_reader` | 3 | 3 | 0 | 0 | 0 |
+| `db/orm` | 3 | 0 | 0 | 0 | 3 |
 | `db/orm/sql` | 3 | 1 | 2 | 0 | 0 |
 | `devtools/type_checker` | 3 | 0 | 0 | 3 | 0 |
 | `file/text_markdown` | 3 | 0 | 3 | 0 | 0 |
+| `_base/concurrency` | 2 | 0 | 2 | 0 | 0 |
+| `_base/container/string` | 2 | 2 | 0 | 0 | 0 |
+| `_base/fs` | 2 | 0 | 2 | 0 | 0 |
+| `_base/generics` | 2 | 2 | 0 | 0 | 0 |
+| `_base/sync` | 2 | 2 | 0 | 0 | 0 |
 | `backend/api` | 2 | 0 | 0 | 2 | 0 |
 | `core/algorithms/base/iterator` | 2 | 2 | 0 | 0 | 0 |
 | `core/data_structures/heap` | 2 | 2 | 0 | 0 | 0 |
 | `core/debug` | 2 | 0 | 0 | 0 | 2 |
 | `core/future_typing_annotations` | 2 | 2 | 0 | 0 | 0 |
-| `core/sync/base` | 2 | 2 | 0 | 0 | 0 |
 | `core/syntax_highlighting` | 2 | 0 | 2 | 0 | 0 |
 | `core/user_credentials` | 2 | 1 | 1 | 0 | 0 |
 | `db/core` | 2 | 2 | 0 | 0 | 0 |
@@ -510,9 +521,8 @@ A row claims a module when its status is built, subset, stub or blocked (out of 
 | `file/yaml_toml_ini` | 2 | 0 | 2 | 0 | 0 |
 | `graphics_flow/graphics` | 2 | 0 | 2 | 0 | 0 |
 | `math/linalg/vectors_matrices` | 2 | 2 | 0 | 0 | 0 |
-| `core/errors/exception` | 1 | 1 | 0 | 0 | 0 |
-| `core/hash` | 1 | 0 | 0 | 0 | 1 |
-| `core/pretty_print` | 1 | 0 | 1 | 0 | 0 |
+| `_base/encoding` | 1 | 0 | 1 | 0 | 0 |
+| `core/errors` | 1 | 1 | 0 | 0 | 0 |
 | `core/sync/lazy` | 1 | 1 | 0 | 0 | 0 |
 | `crypto/primitives/cipher/aes` | 1 | 0 | 1 | 0 | 0 |
 | `devtools/code_quality` | 1 | 0 | 0 | 1 | 0 |

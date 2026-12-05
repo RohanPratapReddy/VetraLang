@@ -5,6 +5,13 @@ $lang: 6;
    Implements: V10.12 $start/$end verification, O(1) VbfFastIndex pre-indexing,
                all 28 Vop opcodes, 0x81 DCVBF skip, --max-steps=N (exit 124),
                --trace, and --mode=interpret|auto.
+   Input:      the whole file is checked before anything runs (magic, the counts
+               of the header against the fixed areas, the exact length, every
+               scope, label, function, constant and operation). A run that leaves
+               the frames, the stacks or the memory of the program is stopped.
+   Status:     65 the input is refused, 70 the run is stopped, 124 step budget,
+               otherwise the status of the program. The container of compl
+               (VBF format 2) is run by container_run.
 ?/
 
 $const: int64 ARENA_SZ      <- 33554432;
@@ -20,6 +27,37 @@ $const: int64 OFF_VSTACK    <- 0xE60000;
 $const: int64 OFF_CSTACK    <- 0xEA0000;
 $const: int64 OFF_LOCALS    <- 0xF00000;
 $const: int64 OFF_HEAT      <- 0x1300000;
+$const: int64 OFF_MAPS      <- 0x1400000;
+$const: int64 OFF_SDEPTH    <- 0x10000;
+# what fits into the areas above
+$const: int64 MAX_WORDS     <- 1048576;
+$const: int64 MAX_SCOPES    <- 87381;
+$const: int64 MAX_CONSTS    <- 131072;
+$const: int64 MAX_RODATA    <- 1048568;
+$const: int64 MAX_DEPTH     <- 65536;
+$const: int64 MAX_FNS       <- 16384;
+$const: int64 MAX_LABELS    <- 32768;
+$const: int64 MAX_VSTACK    <- 32768;
+$const: int64 MAX_CSTACK    <- 24576;
+$const: int64 MAX_LOCALS    <- 524288;
+$const: int64 MAX_MAPS      <- 65536;
+$const: int64 MAX_LENGTH    <- 0x10000000000;
+
+$fn: say(ptr s) -> void {
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $sys_write(2, s, n);
+}
+$fn: refuse(ptr why) -> void { say("[ERR_VBF_REFUSED] "); say(why); say("\n"); $sys_exit(65); }
+$fn: refuse_at(ptr why, int64 value) -> void { say("[ERR_VBF_REFUSED] "); say(why); say(" "); print_i64(2, value); say("\n"); $sys_exit(65); }
+$fn: stop(ptr why) -> void { say("[ERR_VBF_STOPPED] "); say(why); say("\n"); $sys_exit(70); }
+$fn: stop_at(ptr why, int64 value) -> void { say("[ERR_VBF_STOPPED] "); say(why); say(" "); print_i64(2, value); say("\n"); $sys_exit(70); }
+# 1 when 0 <= v < limit
+$fn: below(int64 v, int64 limit) -> int64 {
+    $if (v < 0) { $ret 0; }
+    $if (v >= limit) { $ret 0; }
+    $ret 1;
+}
 
 $fn: sg(ptr st, int64 off) -> int64 { $ret load_i64(st + off); }
 $fn: ss(ptr st, int64 off, int64 v) -> void { store_i64(st + off, v); }
@@ -81,67 +119,143 @@ $fn: print_i64(int64 fd, int64 v) -> void {
 
 $fn: vpush(ptr st, int64 v) -> void {
     $var: int64 sp <- sg(st, 64);
+    $if (sp >= MAX_VSTACK) { stop("the value stack is full"); }
     store_i64(st + OFF_VSTACK + sp * 8, v);
     ss(st, 64, sp + 1);
 }
 
 $fn: vpop(ptr st) -> int64 {
     $var: int64 sp <- sg(st, 64) - 1;
+    $if (sp < 0) { stop("the value stack is empty"); }
     ss(st, 64, sp);
     $ret load_i64(st + OFF_VSTACK + sp * 8);
 }
 
-$fn: verify_v10_12(ptr st, int64 wcnt) -> void {
+# the operations of the first stage bytecode that this runner runs; each one with a bound on its operand
+$fn: check_operation(int64 vop, int64 pay, int64 ccnt, int64 rosz, int64 at) -> void {
+    $if (vop == 1) { $if (pay > 255) { refuse_at("too many parameters, word", at); } $ret; }
+    $if (vop == 2) { $if (pay >= ccnt) { refuse_at("a constant outside the constant pool, word", at); } $ret; }
+    $if (vop == 3) { $if (pay > rosz) { refuse_at("a string outside the read-only data, word", at); } $ret; }
+    $if (vop >= 4) { $if (vop <= 6) { $if (pay >= MAX_LOCALS) { refuse_at("a local outside the frames, word", at); } $ret; } }
+    $if (vop == 17) { $if (below(pay & 0xFFFF, MAX_FNS) == 0) { refuse_at("a call of a function id outside the table, word", at); } $ret; }
+    $if (vop == 18) { $if (pay != 5) { $if (pay != 7) { refuse_at("a system call that this runner does not run (only mmap and exit), word", at); } } $ret; }
+    $if (vop == 20) { $if (pay >= MAX_LABELS) { refuse_at("a label outside the table, word", at); } $ret; }
+    $if (vop >= 21) { $if (vop <= 23) { $if (pay >= MAX_LABELS) { refuse_at("a jump to a label outside the table, word", at); } $ret; } }
+    $if (vop == 30) { refuse_at("function addresses are not run by this runner, word", at); }
+    $if (vop == 31) { refuse_at("indirect calls are not run by this runner, word", at); }
+    $if (vop >= 7) { $if (vop <= 16) { $if (vop != 8) { $ret; } } }
+    $if (vop == 19) { $ret; }
+    $if (vop >= 24) { $if (vop <= 29) { $ret; } }
+    refuse_at("an unknown operation, word", at);
+}
+
+$fn: verify_v10_12(ptr st, int64 wcnt, int64 scnt, int64 ccnt, int64 rosz) -> void {
     $var: int64 sd <- 0;
     $var: int64 i <- 0;
     $while (i < wcnt) {
         $var: int64 w <- load_i64(st + OFF_VBF + i * 8);
         $var: int64 msb <- (w >&s 56) & 0xFF;
         $var: int64 pay <- w & 0xFFFFFFFF;
-        $if (pay == VBF_START) {
-            $if (msb != 0x20 || i == 0) {
-                $sys_write(2, "[ERR_V10_12] bad $start\n", 24); $sys_exit(1);
-            }
+        $if (msb == 0x81) {
+            # recovery words are not run
+        } $else $if (pay == VBF_START) {
+            $if (msb != 0x20 || i == 0) { refuse_at("[ERR_V10_12] a bad $start, word", i); }
             $var: int64 sidx <- (w >&s 32) & 0x3FFFFF;
+            $if (sidx < 1 || sidx > scnt) { refuse_at("[ERR_V10_12] a scope outside the scope table, word", i); }
             $var: ptr ep <- st + OFF_SCOP + (sidx - 1) * 24;
-            $if ((load_u32(ep + 0) as int64) != i) {
-                $sys_write(2, "[ERR_V10_12] start off\n", 23); $sys_exit(1);
-            }
-            store_i64(st + 0x10000 + sd * 8, sidx);
+            $if ((load_u32(ep + 0) as int64) != i) { refuse_at("[ERR_V10_12] the scope table names another start, word", i); }
+            $if (sd >= MAX_DEPTH) { refuse_at("[ERR_V10_12] scopes nested too deep, word", i); }
+            store_i64(st + OFF_SDEPTH + sd * 8, sidx);
             sd <- sd + 1;
         } $else $if (pay == VBF_END) {
-            $if (msb != 0x20 || sd <= 0) {
-                $sys_write(2, "[ERR_V10_12] bad $end\n", 22); $sys_exit(1);
-            }
+            $if (msb != 0x20 || sd <= 0) { refuse_at("[ERR_V10_12] a bad $end, word", i); }
             sd <- sd - 1;
-            $var: int64 top <- load_i64(st + 0x10000 + sd * 8);
-            $var: int64 sidx <- (w >&s 32) & 0x3FFFFF;
-            $if (sidx != top) {
-                $sys_write(2, "[ERR_V10_12] mismatch\n", 22); $sys_exit(1);
-            }
-            $var: ptr ep <- st + OFF_SCOP + (sidx - 1) * 24;
-            $if ((load_u32(ep + 4) as int64) != i) {
-                $sys_write(2, "[ERR_V10_12] end off\n", 21); $sys_exit(1);
-            }
+            $var: int64 top <- load_i64(st + OFF_SDEPTH + sd * 8);
+            $var: int64 eidx <- (w >&s 32) & 0x3FFFFF;
+            $if (eidx != top) { refuse_at("[ERR_V10_12] scopes do not match, word", i); }
+            $var: ptr fp <- st + OFF_SCOP + (eidx - 1) * 24;
+            $if ((load_u32(fp + 4) as int64) != i) { refuse_at("[ERR_V10_12] the scope table names another end, word", i); }
         } $else $if (msb == 0x84) {
             $var: int64 ckind <- (w >&s 52) & 0xF;
             $if (ckind == 3 || ckind == 4) {
                 # O(1) entry index: point fn_pc[pay] to first word after $start (+2, or +3 if 0x81 DCVBF)
+                $if (pay >= MAX_FNS) { refuse_at("a function id outside the table, word", i); }
                 $var: int64 entry <- i + 2;
+                $if (entry >= wcnt) { refuse_at("a function without a body, word", i); }
                 $if (((load_i64(st + OFF_VBF + entry * 8) >&s 56) & 0xFF) == 0x81) {
                     entry <- entry + 1;
                 }
+                $if (entry >= wcnt) { refuse_at("a function without a body, word", i); }
                 store_i64(st + OFF_FN_PC + pay * 8, entry);
             }
-        } $else $if (msb == 0x20 && ((w >&s 40) & 0xFFFF) == 2 && ((w >&s 32) & 0xFF) == 20) {
-            # Vop::DefLabel
-            store_i64(st + OFF_LBL_PC + pay * 8, i + 1);
+        } $else $if (msb == 0x20) {
+            $if (((w >&s 40) & 0xFFFF) == 2) {
+                $var: int64 vop <- (w >&s 32) & 0xFF;
+                check_operation(vop, pay, ccnt, rosz, i);
+                # Vop::DefLabel
+                $if (vop == 20) { store_i64(st + OFF_LBL_PC + pay * 8, i + 1); }
+            }
+        } $else $if (msb != 0x21) {
+            refuse_at("a word of an unknown class, word", i);
         }
         i <- i + 1;
     }
-    $if (sd != 0) {
-        $sys_write(2, "[ERR_V10_12] unclosed\n", 22); $sys_exit(1);
+    $if (sd != 0) { refuse("[ERR_V10_12] a scope is not closed"); }
+    # every call and every jump has its target
+    i <- 0;
+    $while (i < wcnt) {
+        $var: int64 x <- load_i64(st + OFF_VBF + i * 8);
+        $if (((x >&s 56) & 0xFF) == 0x20) {
+            $if (((x >&s 40) & 0xFFFF) == 2) {
+                $var: int64 op <- (x >&s 32) & 0xFF;
+                $var: int64 val <- x & 0xFFFFFFFF;
+                $if (val != VBF_START) {
+                    $if (val != VBF_END) {
+                        $if (op == 17) { $if (load_i64(st + OFF_FN_PC + (val & 0xFFFF) * 8) == 0) { refuse_at("a call of a function that the file does not hold, word", i); } }
+                        $if (op >= 21) { $if (op <= 23) { $if (load_i64(st + OFF_LBL_PC + val * 8) == 0) { refuse_at("a jump to a label that is not defined, word", i); } } }
+                    }
+                }
+            }
+        }
+        i <- i + 1;
     }
+}
+
+# ---- the memory of the program: its frames, the read-only data and the mappings it made
+$fn: inside(int64 a, int64 n, int64 base, int64 size) -> int64 {
+    $if (a < base) { $ret 0; }
+    $if (n > size) { $ret 0; }
+    $if (a - base > size - n) { $ret 0; }
+    $ret 1;
+}
+$fn: need(ptr st, int64 a, int64 n, int64 write) -> ptr {
+    $if (inside(a, n, (st + OFF_LOCALS) as int64, OFF_HEAT - OFF_LOCALS) == 1) { $ret a as ptr; }
+    $var: int64 i <- sg(st, 80) - 1;
+    $while (i >= 0) {
+        $if (inside(a, n, load_i64(st + OFF_MAPS + i * 16), load_i64(st + OFF_MAPS + i * 16 + 8)) == 1) { $ret a as ptr; }
+        i <- i - 1;
+    }
+    $if (write == 0) { $if (inside(a, n, (st + OFF_RODATA) as int64, sg(st, 72) + 8) == 1) { $ret a as ptr; } }
+    $if (write == 1) { stop_at("a write outside the memory of the program, address", a); }
+    stop_at("a read outside the memory of the program, address", a);
+    $ret a as ptr;
+}
+$fn: add_map(ptr st, int64 a, int64 n) -> void {
+    $var: int64 k <- sg(st, 80);
+    $if (k >= MAX_MAPS) { stop("too many mappings"); }
+    store_i64(st + OFF_MAPS + k * 16, a);
+    store_i64(st + OFF_MAPS + k * 16 + 8, n);
+    ss(st, 80, k + 1);
+}
+# the address of element idx of the list whose descriptor is at desc
+$fn: element(ptr st, int64 desc, int64 idx, int64 write) -> ptr {
+    need(st, desc, 16, 0);
+    $if (below(idx, MAX_LENGTH) == 0) { stop_at("a list index out of range", idx); }
+    $ret need(st, load_i64(desc as ptr) + idx * 8, 8, write);
+}
+$fn: local_at(ptr st, int64 slot) -> ptr {
+    $if (below(slot, MAX_LOCALS) == 0) { stop("a local outside the frames"); }
+    $ret st + OFF_LOCALS + slot * 8;
 }
 
 $fn: eval_rot(int64 lhs, int64 rhs, int64 is_r, int64 w) -> int64 {
@@ -168,6 +282,10 @@ $fn: eval_binop(int64 op, int64 lhs, int64 rhs, int64 w, int64 s) -> int64 {
     $if (op == 43) { $ret lhs + rhs; }
     $if (op == 45) { $ret lhs - rhs; }
     $if (op == 42) { $ret lhs * rhs; }
+    $if (op == 47 || op == 140 || op == 37) {
+        $if (rhs == 0) { stop("division by zero"); }
+        $if (rhs == 0 - 1) { $if (lhs == 0 - 9223372036854775807 - 1) { stop("the quotient of the lowest value by -1 does not fit"); } }
+    }
     $if (op == 47 || op == 140) { $ret lhs / rhs; }
     $if (op == 37) { $ret lhs % rhs; }
     $if (op == 38) { $ret lhs & rhs; }
@@ -224,11 +342,11 @@ $fn: run_vbf_vm(ptr st, int64 wcnt, int64 main_uid) -> int64 {
         } $else $if (vop == 3) {
             rax <- (st + OFF_RODATA + pay) as int64;
         } $else $if (vop == 4) {
-            rax <- load_i64(st + OFF_LOCALS + (fbase + pay) * 8);
+            rax <- load_i64(local_at(st, fbase + pay));
         } $else $if (vop == 5) {
-            store_i64(st + OFF_LOCALS + (fbase + pay) * 8, rax);
+            store_i64(local_at(st, fbase + pay), rax);
         } $else $if (vop == 6) {
-            rax <- (st + OFF_LOCALS + (fbase + pay) * 8) as int64;
+            rax <- local_at(st, fbase + pay) as int64;
         } $else $if (vop == 7) {
             vpush(st, rax);
         } $else $if (vop == 9) {
@@ -251,24 +369,25 @@ $fn: run_vbf_vm(ptr st, int64 wcnt, int64 main_uid) -> int64 {
             $else $if (cw == 16) { rax <- (rax as uint16) as int64; }
             $else $if (cw == 32) { rax <- (rax as uint32) as int64; }
         } $else $if (vop == 14) {
-            $if (pay == 8) { rax <- load_u8(rax as ptr) as int64; }
-            $else $if (pay == 32) { rax <- load_u32(rax as ptr) as int64; }
-            $else { rax <- load_i64(rax as ptr); }
+            $if (pay == 8) { rax <- load_u8(need(st, rax, 1, 0)) as int64; }
+            $else $if (pay == 32) { rax <- load_u32(need(st, rax, 4, 0)) as int64; }
+            $else { rax <- load_i64(need(st, rax, 8, 0)); }
         } $else $if (vop == 15) {
-            $var: ptr p <- vpop(st) as ptr;
-            $if (pay == 8) { store_u8(p, rax as uint8); }
-            $else $if (pay == 32) { store_u32(p, rax as uint32); }
-            $else { store_i64(p, rax); }
+            $var: int64 at <- vpop(st);
+            $if (pay == 8) { store_u8(need(st, at, 1, 1), rax as uint8); }
+            $else $if (pay == 32) { store_u32(need(st, at, 4, 1), rax as uint32); }
+            $else { store_i64(need(st, at, 8, 1), rax); }
         } $else $if (vop == 16) {
             rax <- rax + pay;
         } $else $if (vop == 17) {
             $var: int64 argc <- (pay >&s 16) & 0xFF;
             $var: int64 uid <- pay & 0xFFFF;
             $var: int64 nfbase <- fbase + 256;
+            $if (nfbase + 256 > MAX_LOCALS || cdepth >= MAX_CSTACK) { stop("the calls are nested too deep"); }
             $var: int64 ai <- argc;
             $while (ai > 0) {
                 ai <- ai - 1;
-                store_i64(st + OFF_LOCALS + (nfbase + ai) * 8, vpop(st));
+                store_i64(local_at(st, nfbase + ai), vpop(st));
             }
             store_i64(st + OFF_CSTACK + cdepth * 16, pc + 1);
             store_i64(st + OFF_CSTACK + cdepth * 16 + 8, fbase);
@@ -280,7 +399,11 @@ $fn: run_vbf_vm(ptr st, int64 wcnt, int64 main_uid) -> int64 {
             pc <- load_i64(st + OFF_FN_PC + uid * 8);
             $continue;
         } $else $if (vop == 18) {
-            $if (pay == 5) { rax <- $sys_mmap(rax) as int64; }
+            $if (pay == 5) {
+                $var: int64 size <- rax;
+                rax <- $sys_mmap(size) as int64;
+                $if (rax > 0) { add_map(st, rax, size); }
+            }
             $else $if (pay == 7) { $sys_exit(rax); }
         } $else $if (vop == 19) {
             ev_ret <- ev_ret + 1;
@@ -298,33 +421,35 @@ $fn: run_vbf_vm(ptr st, int64 wcnt, int64 main_uid) -> int64 {
             $if (rax != 0) { pc <- load_i64(st + OFF_LBL_PC + pay * 8); $continue; }
         } $else $if (vop == 24) {
             $var: ptr desc <- $sys_mmap(4096);
+            $if ((desc as int64) <= 0) { stop("no memory for a list"); }
+            add_map(st, desc as int64, 4096);
             store_i64(desc + 0, (desc + 32) as int64);
             store_i64(desc + 8, 0);
             store_i64(desc + 16, 500);
             rax <- desc as int64;
         } $else $if (vop == 25) {
-            $var: ptr desc <- vpop(st) as ptr;
-            $var: int64 len <- load_i64(desc + 8);
-            $var: ptr data <- load_i64(desc + 0) as ptr;
-            store_i64(data + len * 8, rax);
-            store_i64(desc + 8, len + 1);
+            $var: int64 desc <- vpop(st);
+            need(st, desc, 16, 1);
+            $var: int64 len <- load_i64((desc as ptr) + 8);
+            store_i64(element(st, desc, len, 1), rax);
+            store_i64((desc as ptr) + 8, len + 1);
         } $else $if (vop == 26) {
-            $var: ptr desc <- rax as ptr;
-            $var: int64 len <- load_i64(desc + 8) - 1;
-            store_i64(desc + 8, len);
-            $var: ptr data <- load_i64(desc + 0) as ptr;
-            rax <- load_i64(data + len * 8);
+            $var: int64 pdesc <- rax;
+            need(st, pdesc, 16, 1);
+            $var: int64 plen <- load_i64((pdesc as ptr) + 8) - 1;
+            $if (plen < 0) { stop("a pop of an empty list"); }
+            store_i64((pdesc as ptr) + 8, plen);
+            rax <- load_i64(element(st, pdesc, plen, 0));
         } $else $if (vop == 27) {
+            need(st, rax, 16, 0);
             rax <- load_i64((rax as ptr) + 8);
         } $else $if (vop == 28) {
-            $var: ptr desc <- vpop(st) as ptr;
-            $var: ptr data <- load_i64(desc + 0) as ptr;
-            rax <- load_i64(data + rax * 8);
+            $var: int64 gdesc <- vpop(st);
+            rax <- load_i64(element(st, gdesc, rax, 0));
         } $else $if (vop == 29) {
             $var: int64 idx <- vpop(st);
-            $var: ptr desc <- vpop(st) as ptr;
-            $var: ptr data <- load_i64(desc + 0) as ptr;
-            store_i64(data + idx * 8, rax);
+            $var: int64 sdesc <- vpop(st);
+            store_i64(element(st, sdesc, idx, 1), rax);
         }
         pc <- pc + 1;
     }
@@ -337,6 +462,29 @@ $fn: run_vbf_vm(ptr st, int64 wcnt, int64 main_uid) -> int64 {
         $sys_write(1, "\n", 1);
     }
     $ret rax;
+}
+
+# up to n bytes; the result is the number read (a read error counts as the end)
+$fn: read_all(int64 fd, ptr into, int64 n) -> int64 {
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 got <- $sys_read(fd, into + done, n - done);
+        $if (got <= 0) { $ret done; }
+        done <- done + got;
+    }
+    $ret done;
+}
+$fn: read_section(int64 fd, ptr into, int64 n, ptr why) -> void {
+    $var: int64 got <- read_all(fd, into, n);
+    $if (got != n) { refuse_at(why, got); }
+}
+# "VBF1" or "DCV1"
+$fn: check_magic(ptr hdr) -> void {
+    $var: int64 magic <- load_u32(hdr) as int64;
+    $if (magic == 0x31464256) { $ret; }
+    $if (magic == 0x31564344) { $ret; }
+    $if (magic == 0x46425689) { refuse("the container of compl (VBF format 2): run it with container_run"); }
+    refuse("not a first stage bytecode file (bad magic)");
 }
 
 $fn: main(int64 argc, ptr argv) -> int64 {
@@ -361,21 +509,33 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     }
 
     $var: int64 fd <- $sys_open(sg(st, 16) as ptr, 0, 0);
-    $if (fd < 0) { $sys_write(2, "[ERR_VBF] open failed\n", 22); $sys_exit(1); }
+    $if (fd < 0) { refuse("the file cannot be opened"); }
     $var: ptr hdr <- st + 0x2000;
-    $sys_read(fd, hdr, 48);
+    $var: int64 got <- read_all(fd, hdr, 48);
+    $if (got >= 4) { check_magic(hdr); }
+    $if (got != 48) { refuse_at("the file is shorter than the header of 48 bytes, bytes read", got); }
+    check_magic(hdr);
+    $if ((load_u32(hdr + 4) as int64) != 1) { refuse("an unknown version of the first stage bytecode"); }
     $var: int64 wcnt <- load_i64(hdr + 8);
     $var: int64 scnt <- load_i64(hdr + 16);
     $var: int64 ccnt <- load_i64(hdr + 24);
     $var: int64 rosz <- load_i64(hdr + 32);
     $var: int64 muid <- load_i64(hdr + 40);
-    $if (wcnt > 0) { $sys_read(fd, st + OFF_VBF, wcnt * 8); }
-    $if (scnt > 0) { $sys_read(fd, st + OFF_SCOP, scnt * 24); }
-    $if (ccnt > 0) { $sys_read(fd, st + OFF_CPOOL, ccnt * 8); }
-    $if (rosz > 0) { $sys_read(fd, st + OFF_RODATA, rosz); }
+    $if (wcnt < 1 || wcnt > MAX_WORDS) { refuse_at("a word count that the runner cannot hold", wcnt); }
+    $if (scnt < 0 || scnt > MAX_SCOPES) { refuse_at("a scope count that the runner cannot hold", scnt); }
+    $if (ccnt < 0 || ccnt > MAX_CONSTS) { refuse_at("a constant count that the runner cannot hold", ccnt); }
+    $if (rosz < 0 || rosz > MAX_RODATA) { refuse_at("a size of read-only data that the runner cannot hold", rosz); }
+    read_section(fd, st + OFF_VBF, wcnt * 8, "the file ends inside the words, bytes read");
+    read_section(fd, st + OFF_SCOP, scnt * 24, "the file ends inside the scope table, bytes read");
+    read_section(fd, st + OFF_CPOOL, ccnt * 8, "the file ends inside the constant pool, bytes read");
+    read_section(fd, st + OFF_RODATA, rosz, "the file ends inside the read-only data, bytes read");
+    $if (read_all(fd, st + 0x3000, 1) != 0) { refuse("the file is longer than its header says"); }
     $sys_close(fd);
+    ss(st, 72, rosz);
 
-    verify_v10_12(st, wcnt);
+    verify_v10_12(st, wcnt, scnt, ccnt, rosz);
+    $if (below(muid, MAX_FNS) == 0) { refuse_at("the entry is outside the function table", muid); }
+    $if (load_i64(st + OFF_FN_PC + muid * 8) == 0) { refuse_at("the entry is not a function of the file", muid); }
     $ret run_vbf_vm(st, wcnt, muid);
 }
 

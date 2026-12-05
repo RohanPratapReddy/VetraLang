@@ -1549,7 +1549,7 @@ $fn: coro_hex(p: ptr, h: str) -> void {
     }
 }
 # a mapping of size bytes: a page of code (the switch and the first frame of the new stack), a guard page, the stack
-$fn: coro_map(size: uint64) -> int64 {
+@cfg(target_arch = "x86_64") $fn: coro_map(size: uint64) -> int64 {
     $var: int64 m <- $sys_mmap(size as int64);
     $if (m < 0) { panic("out of memory", 13); $unreachable; }
     # offset 0: switch(save: ptr, load: ptr) keeps the preserved registers on the old stack; offset 64: the first frame of a new stack
@@ -1570,7 +1570,7 @@ $fn: coro_exit(g: ptr) -> void {
     panic("a finished coroutine was resumed", 32);
 }
 # entry(env, frame) will run on a stack of its own when the frame is first resumed
-$fn: coro_new(entry: ptr, env: ptr, item: uint64) -> ptr {
+@cfg(target_arch = "x86_64") $fn: coro_new(entry: ptr, env: ptr, item: uint64) -> ptr {
     $var: uint64 size <- 270336;
     $var: int64 st <- coro_map(size);
     $var: int64 fm <- $sys_mmap((64 + item + 8) as int64);
@@ -3162,4 +3162,72 @@ $fn: enum_name_of[](v: int64, values: ptr, names: ptr, n: uint64) -> str {
     $if (i == n) { panic("an enum value without a member", 30); }
     $var: &str s <- ((names as uint64) + i * $sizeof[str]) as ptr as &str;
     $ret *s;
+}
+# ---- coroutines on ARM64 and RISC-V 64 (the x86-64 forms are with the other coroutine functions above) ---------------------------------
+# The mapping holds 65536 bytes of code and 65536 bytes of guard, the largest page of these systems, then 262144 bytes of stack. The code
+# was assembled with "llvm-mc" and copied as bytes: at offset 0 switch(save, load), which keeps the preserved registers of the processor's
+# calling standard on the old stack; at offset 256 the first frame of a new stack, which calls entry(env, frame), then leave(frame).
+# NOT RUN on either processor. Not examined: the instruction cache on Windows (no flush is asked for) and Apple's rules for pages that
+# become executable.
+@cfg(target_arch = "aarch64") $fn: coro_map(size: uint64) -> int64 {
+    $var: int64 m <- $sys_mmap(size as int64);
+    $if (m < 0) { panic("out of memory", 13); $unreachable; }
+    coro_hex(m as ptr, "ffc302d1f35300a9f55b01a9f76302a9f96b03a9fb7304a9fd7b05a9e827066dea2f076dec37086dee3f096de9030091090000f93f000091f35340a9f55b41a9f76342a9f96b43a9fb7344a9fd7b45a9e827466dea2f476dec37486dee3f496dffc30291c0035fd6");
+    coro_hex((m + 256) as ptr, "e00313aae10315aa80023fd6e00315aac0023fd6000020d4");
+    $var: int64 r <- $sys_mprotect(m, 65536, 5);
+    $var: int64 gr <- $sys_mprotect(m + 65536, 65536, 0);
+    $if (r < 0 || gr < 0) { panic("cannot prepare a coroutine stack", 32); $unreachable; }
+    $ret m;
+}
+@cfg(target_arch = "aarch64") $fn: coro_new(entry: ptr, env: ptr, item: uint64) -> ptr {
+    $var: uint64 size <- 393216;
+    $var: int64 st <- coro_map(size);
+    $var: int64 fm <- $sys_mmap((64 + item + 8) as int64);
+    $if (fm < 0) { panic("out of memory", 13); $unreachable; }
+    $var: ptr g <- fm as ptr;
+    # a saved frame of 176 bytes: x19 env, x20 entry, x21 frame, x22 leave, x30 the first frame
+    $var: ptr sp <- (st + size as int64 - 176) as ptr;
+    $var: $fn(ptr) -> void leave <- coro_exit;
+    store_i64(sp, env as int64);
+    store_i64(sp + 8, entry as int64);
+    store_i64(sp + 16, fm);
+    store_i64(sp + 24, leave as ptr as int64);
+    store_i64(sp + 88, st + 256);
+    store_i64(g, sp as int64);
+    store_i64(g + 16, st);
+    store_i64(g + 24, size as int64);
+    store_i64(g + 32, 0);
+    store_i64(g + 40, 0);
+    $ret g;
+}
+@cfg(target_arch = "riscv64") $fn: coro_map(size: uint64) -> int64 {
+    $var: int64 m <- $sys_mmap(size as int64);
+    $if (m < 0) { panic("out of memory", 13); $unreachable; }
+    coro_hex(m as ptr, "130101f3233011002334810023389100233c2101233031032334410323385103233c6103233071052334810523389105233ca1052330b1072734810627389106273c2107273031092734410927385109273c61092730710b2734810b2738910b273ca10b2730b10d23302500138105008330010003348100833401010339810183390102033a8102833a0103033b8103833b0104033c8104833c0105033d8105833d010607348106873401070739810787390108073a8108873a0109073b8109873b010a073c810a873c010b073d810b873d010c1301010d67800000");
+    coro_hex((m + 256) as ptr, "1385040093850900e700090013850900e7000a0073001000");
+    $var: int64 r <- $sys_mprotect(m, 65536, 5);
+    $var: int64 gr <- $sys_mprotect(m + 65536, 65536, 0);
+    $if (r < 0 || gr < 0) { panic("cannot prepare a coroutine stack", 32); $unreachable; }
+    $ret m;
+}
+@cfg(target_arch = "riscv64") $fn: coro_new(entry: ptr, env: ptr, item: uint64) -> ptr {
+    $var: uint64 size <- 393216;
+    $var: int64 st <- coro_map(size);
+    $var: int64 fm <- $sys_mmap((64 + item + 8) as int64);
+    $if (fm < 0) { panic("out of memory", 13); $unreachable; }
+    $var: ptr g <- fm as ptr;
+    # a saved frame of 208 bytes: ra the first frame, s1 env, s2 entry, s3 frame, s4 leave
+    $var: ptr sp <- (st + size as int64 - 208) as ptr;
+    $var: $fn(ptr) -> void leave <- coro_exit;
+    store_i64(sp, st + 256);
+    store_i64(sp + 16, env as int64);
+    store_i64(sp + 24, entry as int64);
+    store_i64(sp + 32, fm);
+    store_i64(sp + 40, leave as ptr as int64);
+    store_i64(g, sp as int64);
+    store_i64(g + 16, st);
+    store_i64(g + 24, size as int64);
+    store_i64(g + 32, 0);
+    store_i64(g + 40, 0);
+    $ret g;
 }

@@ -1506,7 +1506,9 @@ $enum: ExecEngineError : u16 {
     ERR_EXEC_PAGE_MIGRATE_REFUSED,         # E9454
     ERR_EXEC_CACHE_QOS_UNSUPPORTED,        # E9455
     ERR_EXEC_DEADLINE_EXCEEDED,            # E9456
-    ERR_EXEC_CANCELLED                     # E9457
+    ERR_EXEC_CANCELLED,                    # E9457
+    ERR_EXEC_GATE_VIOLATION,               # E9458: a gate refused the operation (nested gate or too many operations)
+    ERR_EXEC_VERIFY_FAILED                 # E9459: the image did not pass verification, nothing of it ran
 }
 ```
 
@@ -1516,6 +1518,8 @@ $enum: ExecEngineError : u16 {
 | `ERR_EXEC_AFFINITY_DENIED` | no | `pu_bind`, SISE start | grant `CAP_SYS_NICE`/isolated CPUs or set `$allow_soft_pin` |
 | `ERR_EXEC_MISE_DIVERGENCE` | no (fail-safe) | `$vote` arbiter | actuator holds last-good value; see Section 3.3 |
 | `ERR_EXEC_DLPACK_MISMATCH` | no | `<&->` binding | fix dtype/stride/device of the foreign tensor |
+| `ERR_EXEC_GATE_VIOLATION` | no | SYNC-GATE commit or claim | do not nest gates; keep a gate within its operation limit |
+| `ERR_EXEC_VERIFY_FAILED` | no | verification before execution | rebuild the image; it is never run unverified |
 | `ERR_EXEC_DEADLINE_EXCEEDED`, `ERR_EXEC_CANCELLED` | n/a | `$await` with `Deadline` / `CancelToken` | handled by caller; cancellation is not a fault |
 
 ---

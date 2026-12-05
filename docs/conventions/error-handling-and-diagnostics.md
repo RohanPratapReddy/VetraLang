@@ -1415,7 +1415,7 @@ Generated from the `@error_band` declarations of `docs/` by `.dmp/.oth/round2/to
 | `FlowchartError` | `E9270..E9289` | absolute, `overflow: E1-927000000..E1-927000039` | 37 | `E9270`..`E1-927000016` | 20 + 40 | [`engines/flowchart-parser-engine.md`](../engines/flowchart-parser-engine.md) |
 | `RegexEngineError` | `E9290..E9299` | absolute, `overflow: E1-929000000..E1-929000019` | 28 | `E9290`..`E1-929000017` | 10 + 20 | [`engines/regex-parser-engine.md`](../engines/regex-parser-engine.md) |
 | `DebugError` | `E9400..E9439` | absolute | 19 | `E9400`..`E9418` | 40 | [`engines/debug-engine.md`](../engines/debug-engine.md) |
-| `ExecEngineError` | `E9440..E9459` | absolute | 18 | `E9440`..`E9457` | 20 | [`engines/execution-engine.md`](../engines/execution-engine.md) |
+| `ExecEngineError` | `E9440..E9459` | absolute | 20 | `E9440`..`E9459` | 20 | [`engines/execution-engine.md`](../engines/execution-engine.md) |
 | `InterpError` | `E9460..E9499` | absolute | 18 | `E9460`..`E9477` | 40 | [`engines/interpreter-engine.md`](../engines/interpreter-engine.md) |
 
 ### E9500-E9599 accelerator gates, ML preprocessing/dispatch/cluster overflow

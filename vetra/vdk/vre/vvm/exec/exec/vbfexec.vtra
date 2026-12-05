@@ -542,7 +542,7 @@ $impl: VbfExecutor {
     $fn: commit_freeze($cslf, reg: ContainerRegistry, handle_id: uint64) -> Result[ContainerRegistry, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::FreezeContainer, 1, 1);
         $if (gr == SyncGateResult::Violation) {
-            $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
+            $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
         }
         $if (gr == SyncGateResult::Busy) {
             $ret Result[ContainerRegistry, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
@@ -557,6 +557,9 @@ $impl: VbfExecutor {
     # SYNC-GATE commit for @piecewise.add / .chg / .rm
     $fn: commit_piecewise_add($cslf, pw: PiecewiseDesc, lo: int64, hi: int64, target_fn_uid: uint32) -> Result[PiecewiseDesc, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::PiecewiseMutate, 1, 1);
+        $if (gr == SyncGateResult::Violation) {
+            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+        }
         $if (gr != SyncGateResult::Committed) {
             $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
@@ -569,6 +572,9 @@ $impl: VbfExecutor {
 
     $fn: commit_piecewise_chg($cslf, pw: PiecewiseDesc, idx: uint64, target_fn_uid: uint32) -> Result[PiecewiseDesc, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::PiecewiseMutate, 1, 1);
+        $if (gr == SyncGateResult::Violation) {
+            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+        }
         $if (gr != SyncGateResult::Committed) {
             $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
@@ -581,6 +587,9 @@ $impl: VbfExecutor {
 
     $fn: commit_piecewise_rm($cslf, pw: PiecewiseDesc, idx: uint64) -> Result[PiecewiseDesc, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::PiecewiseMutate, 1, 1);
+        $if (gr == SyncGateResult::Violation) {
+            $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
+        }
         $if (gr != SyncGateResult::Committed) {
             $ret Result[PiecewiseDesc, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
         }
@@ -595,7 +604,7 @@ $impl: VbfExecutor {
     $fn: commit_dfrag($cslf, epoch: uint64, moved_pages: uint32) -> Result[uint64, ExecEngineError] {
         $var: SyncGateResult gr <- $cslf.gates.commit_sync_op(SyncGateCommitKind::DfragCompact, moved_pages, 1);
         $if (gr == SyncGateResult::Violation) {
-            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
+            $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
         }
         $if (gr == SyncGateResult::Busy) {
             $ret Result[uint64, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
@@ -615,14 +624,14 @@ $impl: VbfExecutor {
         $var: VbfVmImage checked <- img;
         $if (!checked.verified) {
             $match: checked.verify_v10_12() {
-                Result[bool, InterpError]::Err(_) => { $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_TRAP_UNHANDLED); },
+                Result[bool, InterpError]::Err(_) => { $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_VERIFY_FAILED); },
                 Result[bool, InterpError]::Ok(_)  => {}
             }
         }
         $var: bool nat_ok <- ($cslf.mode != ExecMode::Interpret) && vx_native_enable($cslf.hooks.dbg_active, max_steps);
         $var: SyncGateResult gr <- $cslf.gates.execute_gate(SyncGateId::G01PipelineClaim, 16, 1);
         $if (gr == SyncGateResult::Violation) {
-            $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_SPAWN_BLOCKED_IN_GATE);
+            $ret Result[VbfExecStats, ExecEngineError]::Err(ExecEngineError::ERR_EXEC_GATE_VIOLATION);
         }
         $var: VbfVmEngine vm <- VbfVmEngine::new(checked);
         $match: vm.run_until_ret(max_steps) {

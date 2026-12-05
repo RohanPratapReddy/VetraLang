@@ -83,6 +83,8 @@ $fn: decode_first(ptr st, ptr buf, int64 total) -> void {
     $var: int64 rs <- load_i64(buf + 32);
     $var: int64 np <- load_i64(buf + 40);
     $if (wc < 1 || wc > 100000000 || sc < 0 || cc < 0 || rs < 0 || np < 0) { reject(st, "bad stream counts"); }
+    # each count alone first: the sum below must not wrap
+    $if (wc > total || sc > total || cc > total || rs > total || np > total) { reject(st, "stream size mismatch"); }
     $if (64 + wc * 8 + sc * 24 + cc * 8 + rs + np > total) { reject(st, "stream size mismatch"); }
     $var: ptr words <- buf + 64;
     $var: ptr consts <- words + wc * 8 + sc * 24;
@@ -201,6 +203,7 @@ $fn: decode_second_pass(ptr st, ptr words, int64 wc, ptr consts, int64 cc) -> vo
         $var: int64 vop <- sub & 255;
         $if (in_fn == 0) { bad_stream(st, "operation outside a function"); }
         $if (vop == 1) {
+            $if (pay > 6) { bad_stream(st, "too many parameters"); }
             $var: int64 ai <- 0;
             $while (ai < pay) {
                 put_rec(st, 31, 0 - (ai + 1) * 8, ai);
@@ -256,6 +259,7 @@ $fn: decode_second_pass(ptr st, ptr words, int64 wc, ptr consts, int64 cc) -> vo
         } $else $if (vop >= 24 && vop <= 29) { put_rec(st, vop + 20, 0, 0);
         } $else $if (vop == 30) { put_rec(st, 34, pool_uid(st, pay), 0);
         } $else $if (vop == 31) {
+            $if (pay > 6) { bad_stream(st, "too many arguments of an indirect call"); }
             $var: int64 pj <- pay;
             $while (pj > 0) { pj <- pj - 1; put_rec(st, 8, pj, 0); }
             put_rec(st, 35, 0, 0);
@@ -273,6 +277,7 @@ $fn: decode_second(ptr st, ptr buf, int64 total) -> void {
     $var: int64 rs <- load_i64(buf + 32);
     $var: int64 muid <- load_i64(buf + 40);
     $if (wc < 1 || wc > 100000000 || sc < 0 || cc < 0 || rs < 0 || muid < 0 || muid > 65535) { reject(st, "bad stream counts"); }
+    $if (wc > total || sc > total || cc > total || rs > total) { reject(st, "stream size mismatch"); }
     $if (48 + wc * 8 + sc * 24 + cc * 8 + rs > total) { reject(st, "stream size mismatch"); }
     $var: ptr words <- buf + 48;
     $var: ptr consts <- words + wc * 8 + sc * 24;

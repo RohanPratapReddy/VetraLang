@@ -2,6 +2,14 @@
 
 The ledger is the machine readable list of every public name of the standard libraries of C, C++, Java, Python, Rust, Go, JavaScript, TypeScript and Fortran, plus the public API of the third party libraries that the owner documents name. Completeness of the Vetra migration is the share of ledger rows whose status is `built`.
 
+## Library location
+
+The Vetra library now lives in `vetra/vdk/vre/vlib/_base` and `vetra/vdk/vre/vlib/stdlib`. A `vetra_module` value that starts with `_base/` or `stdlib/` (also in `vhint=` notes and in `pdf_inventory.tsv`) is a package folder relative to `vetra/vdk/vre/vlib`. Only references with a verified counterpart there were rewritten: a named row when that package defines `vetra_name`, a row without a name when the folder is the same family or package. Every other `vetra_module` value is a former path relative to `vetra/std` without a verified counterpart; that tree exists on branch `dev`, not beside the new library.
+
+Not moved, because no counterpart exists: the `test` column (relative to `vetra/tests/stdlib`, branch `dev` only), the ledger tools (`vetra/platform/vdk/tools/std_ledger/`) and their tests (`vetra/tests/tools/`), also branch `dev` only. The commands below therefore run on `dev`, and the tools there still default to `vetra/std` and `vetra/tests/stdlib`.
+
+The `status`, `test` and `vstat=` values were computed against the former `vetra/std` tree and have not been rewritten. A rewritten `vetra_module` does not mean that the status holds for the new library.
+
 ## Files
 
 | File | Content |
@@ -151,7 +159,7 @@ sh vetra/tests/tools/std_ledger_langs_test.sh
 
 | Tier | Source | Result |
 | :--- | :--- | :--- |
-| export | a definition (`$fn`, `$const`, `$struct`, `$enum`, `$trait`, `$static`, enumerator) of a part file under `vetra/std/**`, found under a candidate name; it is exported when its module (nearest folder with a `vpi.vtra`) says `$export: $all`, lists the name in `$export: { ... }`, or has no export list | `built` when a file of `vetra/tests/stdlib/**` (`.vtra`, `.table`) mentions the name (column `test` = that file; the file of the tests folder named like the module is preferred), else `subset` with `vstat=export-no-test`; a definition that the explicit export list omits is at most `subset` (`vstat=defined-not-exported[-no-test]`); a body of at most six lines that names `NOT_IMPLEMENTED` is a registered stub: `stub` (`vstat=export-stub`) |
+| export | a definition (`$fn`, `$const`, `$struct`, `$enum`, `$trait`, `$static`, enumerator) of a part file of the library tree (committed statuses: the former `vetra/std/**`; the library now: `vetra/vdk/vre/vlib/_base` and `vetra/vdk/vre/vlib/stdlib`), found under a candidate name; it is exported when its module (nearest folder with a `vpi.vtra`) says `$export: $all`, lists the name in `$export: { ... }`, or has no export list | `built` when a file of the former test tree `vetra/tests/stdlib/**` (branch `dev` only) (`.vtra`, `.table`) mentions the name (column `test` = that file; the file of the tests folder named like the module is preferred), else `subset` with `vstat=export-no-test`; a definition that the explicit export list omits is at most `subset` (`vstat=defined-not-exported[-no-test]`); a body of at most six lines that names `NOT_IMPLEMENTED` is a registered stub: `stub` (`vstat=export-stub`) |
 | checklist | the per-name tables of the `GAPS.md` files (`status_gaps.awk`: names in backticks, the status cell of the row switched by the words done, subset, stub, blocked, blocked-by-*, not built, out of scope inside the notes) | name with a definition: `stub` when the checklist says stub, `subset` when it says subset and the test exists; name without a definition: `stub`, `blocked`, or `out_of_scope` (`vstat=gaps-<status>`, the phrase around the name is kept in `vwhy=`); `done` without a definition proves nothing and is ignored |
 | documents | mapping tables of `docs/std/**/*.md` whose header names a source language and Vetra (`status_docmap.awk`); rows carrying `stub` or `blocked` give that status when nothing stronger exists (`vstat=doc-stub`); a Vetra name taken from such a table counts as evidence only with an export hit, and outside Python only up to `subset` (`vstat=export-via-doc-table`) | |
 | rule | `out_of_scope.table` (language, unit, name, area, notes regexes; reason in `vstat=rule-oos:<reason>`): GUI toolkits, class loading, service providers, dynamic evaluation, reflection (area `reflection`), browser only names, vendor intrinsics, proc macros; applies only to rows without any evidence above | `out_of_scope` |
