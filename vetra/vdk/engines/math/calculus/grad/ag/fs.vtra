@@ -203,7 +203,7 @@ $impl: RecoveryManager {
     $mtd: checkpoint(g: &ParamGroup, step: uint64) -> uint64 {
         $var: $list[Tensor] snap <- [];
         $var: uint64 i <- 0;
-        $while (i < g.params.len()) { snap.push(Tensor { shape: g.params[i].shape, data: g.params[i].data }); i <- i + 1; }
+        $while (i < g.params.len()) { snap.push(Tensor { shape: g.params[i].shape.clone(), data: g.params[i].data.clone() }); i <- i + 1; }
         $var: uint64 id <- $cslf.next_id;
         $cslf.next_id <- id + 1;
         $cslf.ring.push(ValidatedCkpt { id: id, params: snap, step: step });
@@ -227,7 +227,7 @@ $impl: RecoveryManager {
         $while (i < $cslf.ring.len()) {
             $if ($cslf.ring[i].id == ckpt_id) {
                 $var: uint64 p <- 0;
-                $while (p < g.params.len()) { g.params[p].data <- $cslf.ring[i].params[p].data; p <- p + 1; }
+                $while (p < g.params.len()) { g.params[p].data <- $cslf.ring[i].params[p].data.clone(); p <- p + 1; }       # the checkpoint stays as it was taken
                 $cslf.restored_id <- ckpt_id;
                 $cslf.lock_step_active <- 1;
                 $ret Result[uint64, AgFault]::Ok($cslf.ring[i].step);
@@ -282,14 +282,12 @@ $impl: AsyncBackpropCoordinator {
 
     # one scheduling round: take the next waitlisted layer if a token is available, else throttle
     $mtd: schedule_next() -> Option[uint32] {
+        # the token is taken only for a waiting layer, and without one the layer keeps its place in the order of arrival
+        $if ($cslf.waitlist.depth() == 0 || !$cslf.limiter.try_acquire(1)) { $ret Option[uint32]::None; }
         $var: Option[WaitItem] w <- $cslf.waitlist.dequeue();
         $match: w {
             Option[WaitItem]::None => { $ret Option[uint32]::None; },
             Option[WaitItem]::Some(it) => {
-                $if (!$cslf.limiter.try_acquire(1)) {
-                    $cslf.waitlist.enqueue(it.layer_id, it.priority_tier, it.batch_epoch);
-                    $ret Option[uint32]::None;
-                }
                 $cslf.layer_id <- it.layer_id;
                 $ret Option[uint32]::Some(it.layer_id);
             }
@@ -337,6 +335,24 @@ $struct: AccumWindow {
     uint8  no_sync;
 }
 
+# the forward pass reads the group's parameters as they are now: each is copied to its slot in the graph
+$fn: bind_params(g: &ParamGraph, grp: &ParamGroup) -> void {
+    $var: uint64 p <- 0;
+    $while (p < grp.params.len()) {
+        $var: bool found <- false;
+        $var: uint64 b <- 0;
+        $while (b < g.binds.len()) {
+            $if (g.binds[b].slot == g.slot_of_param[p]) {
+                g.binds[b].value <- Tensor { shape: grp.params[p].shape.clone(), data: grp.params[p].data.clone() };
+                found <- true;
+            }
+            b <- b + 1;
+        }
+        $if (!found) { g.binds.push(LeafBinding { slot: g.slot_of_param[p], value: Tensor { shape: grp.params[p].shape.clone(), data: grp.params[p].data.clone() } }); }
+        p <- p + 1;
+    }
+}
+
 # autograd_backward: forward + reverse over the compiled plan, adjoints written into the group's gradient slots
 $fn: autograd_backward(g: &ParamGraph, grp: &ParamGroup, loss_seed: Option[Tensor], rec: &RecoveryManager) -> Result[GradStats, AgFault] {
     $var: Result[bool, AgFault] hb <- g.handle.begin_backward();
@@ -347,6 +363,7 @@ $fn: autograd_backward(g: &ParamGraph, grp: &ParamGroup, loss_seed: Option[Tenso
     $var: Result[GradShadowTree, GstFault] br <- g.svc.build_function(&g.arena, f);
     $var: GradShadowTree tree <- GradShadowTree { def_id: 0, ast_len: 0, region_nodes: 0, region_idx: [], ast_of: [], hot: [], hc: [], child_off: [], n_child: [], child_list: [], expr_kind: [], op: [], dtype: [], rank: [], param_slot: [], outputs: [], inputs: [], branch_nodes: [], stmts: [], cold: [], cold_of: [], version: [], dag: ExprDag::new(4), max_height: 0, summary: FunctionGradSummary { def_id: 0, n_in: 0, n_out: 0, out_depends_on_in: [], param_slots_touched: [], differentiable: 0, recursive: 0, plan_handle_hash: 0, residual_bytes: 0 } };
     $match: br { Result[GradShadowTree, GstFault]::Err(e) => { $ret Result[GradStats, AgFault]::Err(AgFault::legacy(LegacyError::E6003_GradientPathCut, "GST build failed")); }, Result[GradShadowTree, GstFault]::Ok(v) => { tree <- v; } }
+    bind_params(g, grp);
     $var: Result[ForwardResult, AgFault] fr <- gst_forward(&tree, &g.arena, &g.binds);
     $var: ForwardResult fwd <- ForwardResult { vals: [], tape: BranchTape::new(), residual_bytes: 0 };
     $match: fr { Result[ForwardResult, AgFault]::Err(e) => { $ret Result[GradStats, AgFault]::Err(e); }, Result[ForwardResult, AgFault]::Ok(v) => { fwd <- v; } }
@@ -438,6 +455,7 @@ $fn: autograd_set_lr(lr: float64) -> Result[float64, AgFault] {
 # §26.5 guarded micro-step and §26.6 mixed-precision accumulation loop
 # ---------------------------------------------------------------------------
 $fn: train_micro_step(g: &ParamGraph, grp: &ParamGroup, eng: &AutogradEngine, opt: &Optimizer, rec: &RecoveryManager, pol: ClipPolicy, lr: float64) -> Result[float64, AgFault] {
+    g.handle.freed <- 0;       # a micro step runs its own forward pass, so its graph is new
     $var: Result[GradStats, AgFault] br <- autograd_backward(g, grp, Option[Tensor]::None, rec);
     $var: GradStats gs <- GradStats { all_finite: 1, last_good_ckpt: 0, grad_norm: 0.0, steps_run: 0, residual_bytes: 0 };
     $match: br { Result[GradStats, AgFault]::Err(e) => { $ret Result[float64, AgFault]::Err(e); }, Result[GradStats, AgFault]::Ok(v) => { gs <- v; } }

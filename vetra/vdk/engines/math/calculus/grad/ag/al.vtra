@@ -268,7 +268,7 @@ $impl: GradientFlowAuditor {
         }
         $cslf.prev_grads <- [];
         i <- 0;
-        $while (i < grads.len()) { $cslf.prev_grads.push(Tensor { shape: grads[i].shape, data: grads[i].data }); i <- i + 1; }
+        $while (i < grads.len()) { $cslf.prev_grads.push(Tensor { shape: grads[i].shape.clone(), data: grads[i].data.clone() }); i <- i + 1; }
         $ret out;
     }
 
@@ -465,12 +465,12 @@ $impl: FeedbackAlignmentEngine {
     # DFA: every hidden layer receives the output error directly; FA: the error flows layer to layer through B
     $mtd: backward_local_alignment(output_error: &Tensor, act_derivs: &$list[Tensor]) -> $list[Tensor] {
         $var: $list[Tensor] deltas <- [];
-        $var: Tensor cur <- Tensor { shape: output_error.shape, data: output_error.data };
+        $var: Tensor cur <- Tensor { shape: output_error.shape.clone(), data: output_error.data.clone() };
         $var: uint64 l <- 0;
         $while (l < $cslf.bridges.len()) {
             $var: Tensor d <- $cslf.bridges[l].propagate_error(&cur, &act_derivs[l]);
             deltas.push(d);
-            $if ($cslf.mode == 0) { cur <- Tensor { shape: d.shape, data: d.data }; }     # FA chains layer to layer; DFA / DTP keep the global error
+            $if ($cslf.mode == 0) { cur <- Tensor { shape: d.shape.clone(), data: d.data.clone() }; }     # FA chains layer to layer; DFA / DTP keep the global error
             l <- l + 1;
         }
         $ret deltas;
@@ -582,7 +582,7 @@ $impl: ForwardForwardEngine {
 
     # label overlay: the first num_classes inputs are replaced by a one-hot of the label
     $fn: overlay_label(x: &Tensor, label: uint64, num_classes: uint64) -> Tensor {
-        $var: Tensor o <- Tensor { shape: x.shape, data: x.data };
+        $var: Tensor o <- Tensor { shape: x.shape.clone(), data: x.data.clone() };
         $var: uint64 i <- 0;
         $while (i < num_classes && i < o.data.len()) { o.data[i] <- 0.0; i <- i + 1; }
         $if (label < num_classes && label < o.data.len()) { o.data[label] <- 1.0; }
@@ -656,8 +656,8 @@ $impl: PredictiveCodingNetwork {
         $var: $list[Tensor] h <- [];
         $var: uint64 l <- 0;
         $while (l < L) { h.push(Tensor::zeros([$cslf.dims[l]])); l <- l + 1; }
-        h[0] <- Tensor { shape: x_obs.shape, data: x_obs.data };
-        h[L - 1] <- Tensor { shape: y_target.shape, data: y_target.data };
+        h[0] <- Tensor { shape: x_obs.shape.clone(), data: x_obs.data.clone() };
+        h[L - 1] <- Tensor { shape: y_target.shape.clone(), data: y_target.data.clone() };
         $var: uint32 t <- 0;
         $var: float64 energy <- 0.0;
         $while (t < $cslf.infer_steps) {

@@ -724,14 +724,21 @@ $fn: gst_plan(tree: &GradShadowTree, act: &Activity, wrt: &$list[uint32], opt: P
     $while (q < slot_bytes.len()) { total <- total + slot_bytes[q]; q <- q + 1; }
     plan.adjoint_bytes <- total;
     # steps (with chain fusion of single-consumer Scalar / Diagonal leaves)
+    # a chain member has its adjoint from the step of the chain's head and no step of its own; members need not be
+    # neighbours in the order, so they are marked and passed over where they stand
+    $var: $list[uint8] fused <- [];
+    s <- 0;
+    $while (s < tree.region_nodes as uint64) { fused.push(0); s <- s + 1; }
     s <- 0;
     $while (s < order.len()) {
         $var: uint32 node <- order[s];
+        $if (fused[node as uint64] == 1) { s <- s + 1; $continue; }
         $var: uint32 chain <- 1;
         $var: uint32 cur <- node;
-        $while (chain_fusable(tree, act, &fan, &jac, cur) && tree.n_child[cur as uint64] == 1) {
+        $while (chain < 255 && chain_fusable(tree, act, &fan, &jac, cur) && tree.n_child[cur as uint64] == 1) {
             $var: uint32 ch <- tree.child(cur, 0);
             $if (!chain_fusable(tree, act, &fan, &jac, ch) || fan[ch as uint64] != 1) { $break; }
+            fused[ch as uint64] <- 1;
             chain <- chain + 1;
             cur <- ch;
         }
@@ -746,11 +753,6 @@ $fn: gst_plan(tree: &GradShadowTree, act: &Activity, wrt: &$list[uint32], opt: P
         $var: uint8 acc <- 0;
         $if (fan[node as uint64] > 1) { acc <- 1; tree.hot[node as uint64].flags <- tree.hot[node as uint64].flags | (GstFlag::Accumulates as uint16); }
         plan.steps.push(GradPlanStep { node: tree.ast_of[node as uint64], rule: tree.hot[node as uint64].rule, in_slots_off: in_off, n_in: n_in, out_slot: tree.hot[node as uint64].adj_slot, accumulate: acc, fused_chain_len: chain as uint8 });
-        $if (chain > 1) {
-            # the fused steps are skipped: advance over the chain members
-            $var: uint32 skip <- 1;
-            $while (skip < chain && (s + 1) < order.len() as uint64) { s <- s + 1; skip <- skip + 1; }
-        }
         s <- s + 1;
     }
     plan.n_steps <- plan.steps.len() as uint32;

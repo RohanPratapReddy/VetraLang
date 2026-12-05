@@ -429,7 +429,7 @@ $impl: AnomalyGuard {
 }
 
 # stop_gradient / detach: identity forward, zero backward
-$fn: stop_gradient(t: &Tensor) -> Tensor { $ret Tensor { shape: t.shape, data: t.data }; }
+$fn: stop_gradient(t: &Tensor) -> Tensor { $ret Tensor { shape: t.shape.clone(), data: t.data.clone() }; }
 
 # ---------------------------------------------------------------------------
 # custom differentiable functions (§15.2): $trait CustomVjp
@@ -465,7 +465,7 @@ $struct: ClampSte {
 
 $impl: ClampSte {
     $mtd: fw(x: &Tensor, ctx: &SaveCtx) -> Tensor {
-        ctx.save(Tensor { shape: x.shape, data: x.data });
+        ctx.save(Tensor { shape: x.shape.clone(), data: x.data.clone() });
         $var: Tensor o <- Tensor { shape: x.shape, data: [] };
         $var: uint64 i <- 0;
         $while (i < x.data.len()) {

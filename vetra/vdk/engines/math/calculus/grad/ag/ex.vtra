@@ -210,6 +210,19 @@ $fn: leaf_value(bind: &$list[LeafBinding], slot: uint32) -> Option[Tensor] {
 
 $fn: bits_to_f64(bits: uint64) -> float64 { $ret __bitcast_f64__(bits $as int64); }
 
+# operands of an elementwise operation have equal element counts, or one of them has a single element
+$fn: pairs(a: &Tensor, b: &Tensor) -> bool { $ret a.data.len() == b.data.len() || a.data.len() == 1 || b.data.len() == 1; }
+
+# kinds the executor has no value rule for: passing the first operand through would answer with a different value
+$fn: unexecuted(kind: uint8, operands: uint32) -> bool {
+    $if (kind == (GstExprKind::Index as uint8) || kind == (GstExprKind::Slice as uint8) || kind == (GstExprKind::MethodCall as uint8)) { $ret true; }
+    $if (kind == (GstExprKind::Logical as uint8) || kind == (GstExprKind::Bitwise as uint8) || kind == (GstExprKind::Shift as uint8)) { $ret true; }
+    $if (kind == (GstExprKind::MatchExpr as uint8) || kind == (GstExprKind::Tprod as uint8) || kind == (GstExprKind::Einsum as uint8)) { $ret true; }
+    $if (kind == (GstExprKind::EigVal as uint8) || kind == (GstExprKind::EigVec as uint8) || kind == (GstExprKind::DiagConv as uint8)) { $ret true; }
+    $if (kind == (GstExprKind::ClassNew as uint8) || kind == (GstExprKind::EvalText as uint8)) { $ret true; }
+    $ret kind == (GstExprKind::GroupTuple as uint8) && operands > 1;
+}
+
 $fn: gst_forward(tree: &GradShadowTree, arena: &AstArena, bind: &$list[LeafBinding]) -> Result[ForwardResult, AgFault] {
     $var: $list[Tensor] vals <- [];
     $var: BranchTape tape <- BranchTape::new();
@@ -219,6 +232,9 @@ $fn: gst_forward(tree: &GradShadowTree, arena: &AstArena, bind: &$list[LeafBindi
         $var: uint8 k <- tree.expr_kind[r as uint64];
         $var: uint32 nc <- tree.n_child[r as uint64] as uint32;
         $var: Tensor out <- Tensor::scalar(0.0);
+        $if (unexecuted(k, nc)) {
+            $ret Result[ForwardResult, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "no forward rule for this kind of expression"));
+        }
         $if (k == (GstExprKind::Literal as uint8)) {
             out <- Tensor::scalar(bits_to_f64(n.const_bits));
         } $else $if (nc == 0 || k == (GstExprKind::Ident as uint8) || k == (GstExprKind::FieldAccess as uint8)) {
@@ -226,12 +242,16 @@ $fn: gst_forward(tree: &GradShadowTree, arena: &AstArena, bind: &$list[LeafBindi
             $match: lv {
                 Option[Tensor]::Some(t) => { out <- t; },
                 Option[Tensor]::None => {
-                    $if (nc == 1) { out <- vals[tree.child(r, 0) as uint64]; }
+                    $if (nc != 1) {
+                        $ret Result[ForwardResult, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "no value is bound to an operand"));
+                    }
+                    out <- vals[tree.child(r, 0) as uint64];
                 }
             }
         } $else $if (k == (GstExprKind::Binary as uint8)) {
             $var: Tensor a <- vals[tree.child(r, 0) as uint64];
             $var: Tensor b <- vals[tree.child(r, 1) as uint64];
+            $if (!pairs(&a, &b)) { $ret Result[ForwardResult, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_SHAPE_MISMATCH, "operands differ in element count")); }
             $var: uint64 len <- out_len(&a, &b);
             $var: $list[float64] d <- [];
             $var: uint64 i <- 0;
@@ -275,19 +295,25 @@ $fn: gst_forward(tree: &GradShadowTree, arena: &AstArena, bind: &$list[LeafBindi
         } $else $if (k == (GstExprKind::Elemul as uint8)) {
             $var: Tensor a <- vals[tree.child(r, 0) as uint64];
             $var: Tensor b <- vals[tree.child(r, 1) as uint64];
-            out <- Tensor { shape: a.shape, data: [] };
+            $if (!pairs(&a, &b)) { $ret Result[ForwardResult, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_SHAPE_MISMATCH, "operands differ in element count")); }
+            $var: $list[uint64] shp <- a.shape;
+            $if (b.data.len() > a.data.len()) { shp <- b.shape; }
+            out <- Tensor { shape: shp, data: [] };
             $var: uint64 i <- 0;
             $while (i < out_len(&a, &b)) { out.data.push(bcast_get(&a, i) * bcast_get(&b, i)); i <- i + 1; }
         } $else $if (k == (GstExprKind::DotProd as uint8)) {
             $var: Tensor a <- vals[tree.child(r, 0) as uint64];
             $var: Tensor b <- vals[tree.child(r, 1) as uint64];
+            $if (a.data.len() != b.data.len()) { $ret Result[ForwardResult, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_SHAPE_MISMATCH, "dot product operands differ in element count")); }
             $var: float64 s <- 0.0;
             $var: uint64 i <- 0;
-            $while (i < a.data.len() && i < b.data.len()) { s <- s + a.data[i] * b.data[i]; i <- i + 1; }
+            $while (i < a.data.len()) { s <- s + a.data[i] * b.data[i]; i <- i + 1; }
             out <- Tensor::scalar(s);
         } $else $if (k == (GstExprKind::Call as uint8) || k == (GstExprKind::Intrinsic as uint8)) {
             $var: str name <- arena.name_of(n);
+            $if (nc != 1) { $ret Result[ForwardResult, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "functions here take one operand: " + name)); }
             $var: Tensor a <- vals[tree.child(r, 0) as uint64];
+            $if (name == "softmax" && a.data.len() == 0) { $ret Result[ForwardResult, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_SHAPE_MISMATCH, "softmax of nothing")); }
             $if (name == "sum") {
                 $var: float64 s <- 0.0;
                 $var: uint64 i <- 0;
@@ -329,6 +355,7 @@ $fn: gst_forward(tree: &GradShadowTree, arena: &AstArena, bind: &$list[LeafBindi
         } $else $if (k == (GstExprKind::Compare as uint8)) {
             $var: Tensor a <- vals[tree.child(r, 0) as uint64];
             $var: Tensor b <- vals[tree.child(r, 1) as uint64];
+            $if (a.data.len() == 0 || b.data.len() == 0) { $ret Result[ForwardResult, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_SHAPE_MISMATCH, "comparison of nothing")); }
             $var: float64 x <- bcast_get(&a, 0);
             $var: float64 y <- bcast_get(&b, 0);
             $var: uint16 op <- tree.op[r as uint64];
@@ -392,21 +419,27 @@ $fn: gst_backward(tree: &GradShadowTree, arena: &AstArena, plan: &GradPlan, fwd:
     $while (q < plan.steps.len()) {
         $var: GradPlanStep st <- plan.steps[q];
         $var: uint32 r <- tree.dense(st.node);
-        $if (r == GST_NONE_U32 || res.adj[r as uint64].data.len() == 0) { q <- q + 1; $continue; }
-        $var: Tensor g <- res.adj[r as uint64];
-        $var: Result[bool, AgFault] sr <- vjp_step(tree, arena, fwd, &res.adj, r, &g);
-        $match: sr { Result[bool, AgFault]::Err(e) => { $ret Result[BackwardResult, AgFault]::Err(e); }, Result[bool, AgFault]::Ok(_) => {} }
-        res.steps_run <- res.steps_run + 1;
-        # anomaly detection: trap on the first non-finite adjoint with the GST node id
-        $if (ctx.anomaly_detect == 1) {
-            $var: uint32 c <- 0;
-            $while (c < tree.n_child[r as uint64] as uint32) {
-                $var: uint32 ch <- tree.child(r, c);
-                $if (res.adj[ch as uint64].data.len() > 0 && !tensor_all_finite(&res.adj[ch as uint64])) {
-                    $ret Result[BackwardResult, AgFault]::Err(AgFault::ag_at(AgError::ERR_AG_ANOMALY_NAN_INF, tree.ast_of[r as uint64], "non-finite adjoint"));
+        $var: uint32 member <- 0;
+        # a fused step stands for its node and the chain of first operands under it
+        $while (r != GST_NONE_U32 && member < st.fused_chain_len as uint32) {
+            $if (res.adj[r as uint64].data.len() == 0) { $break; }
+            $var: Tensor g <- res.adj[r as uint64];
+            $var: Result[bool, AgFault] sr <- vjp_step(tree, arena, fwd, &res.adj, r, &g);
+            $match: sr { Result[bool, AgFault]::Err(e) => { $ret Result[BackwardResult, AgFault]::Err(e); }, Result[bool, AgFault]::Ok(_) => {} }
+            res.steps_run <- res.steps_run + 1;
+            # anomaly detection: trap on the first non-finite adjoint with the GST node id
+            $if (ctx.anomaly_detect == 1) {
+                $var: uint32 c <- 0;
+                $while (c < tree.n_child[r as uint64] as uint32) {
+                    $var: uint32 ch <- tree.child(r, c);
+                    $if (res.adj[ch as uint64].data.len() > 0 && !tensor_all_finite(&res.adj[ch as uint64])) {
+                        $ret Result[BackwardResult, AgFault]::Err(AgFault::ag_at(AgError::ERR_AG_ANOMALY_NAN_INF, tree.ast_of[r as uint64], "non-finite adjoint"));
+                    }
+                    c <- c + 1;
                 }
-                c <- c + 1;
             }
+            member <- member + 1;
+            $if (member < st.fused_chain_len as uint32) { r <- tree.child(r, 0); }
         }
         q <- q + 1;
     }
@@ -440,7 +473,7 @@ $fn: vjp_step(tree: &GradShadowTree, arena: &AstArena, fwd: &ForwardResult, adj:
             $else $if (op == (GstOp::Mul as uint16)) { ga <- gi * y; gb <- gi * x; }
             $else $if (op == (GstOp::Div as uint16)) { ga <- gi / y; gb <- 0.0 - gi * x / (y * y); }
             $else $if (op == (GstOp::Pow as uint16)) {
-                ga <- gi * y * math_pow_f64(x, y - 1.0);
+                $if (y != 0.0) { ga <- gi * y * math_pow_f64(x, y - 1.0); }       # x ** 0 is flat, also at x = 0
                 $if (x > 0.0) { gb <- gi * math_pow_f64(x, y) * math_ln_f64(x); }
             }
             $else $if (op == (GstOp::Mod as uint16)) { ga <- gi; }

@@ -220,6 +220,11 @@ $fn: classify_node(n: AstNode, kids: &$list[uint8], kid_dtypes: &$list[uint8], h
         $ret 0;
     }
     $if (ek == (GstExprKind::Compare as uint8) || ek == (GstExprKind::Logical as uint8) || ek == (GstExprKind::Bitwise as uint8) || ek == (GstExprKind::Shift as uint8)) { $ret 4; }
+    # the remainder has derivative one in its first operand and none in its divisor; floor division has none at all
+    $if (ek == (GstExprKind::Binary as uint8) && n.op == (GstOp::Mod as uint16) && kids.len() == 2) {
+        $if (kids[0] == 0 && kids[1] != 0) { $ret 4; }
+        $ret kids[0];
+    }
     $if (ek == (GstExprKind::Binary as uint8) && op_is_discrete(n.op)) { $ret 4; }
     $if (ek == (GstExprKind::Unary as uint8) && n.op == (GstOp::Not as uint16)) { $ret 4; }
     $if (ek == (GstExprKind::Cast as uint8)) {

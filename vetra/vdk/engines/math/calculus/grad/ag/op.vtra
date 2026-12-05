@@ -137,13 +137,9 @@ $impl: OptState {
 }
 
 $fn: n_slots_of(kind: uint8) -> uint32 {
-    $if (kind == 0 || kind == 1 || kind == 12 || kind == 17 || kind == 14) { $ret 1; }
-    $if (kind == 2) { $ret 3; }
-    $if (kind == 3 || kind == 4 || kind == 5 || kind == 7 || kind == 8 || kind == 9 || kind == 13 || kind == 15 || kind == 19 || kind == 20) { $ret 2; }
-    $if (kind == 6) { $ret 3; }
-    $if (kind == 10) { $ret 3; }
-    $if (kind == 11) { $ret 4; }
-    $if (kind == 16) { $ret 3; }
+    $if (kind == 0 || kind == 1 || kind == 12 || kind == 14) { $ret 1; }
+    $if (kind == 3 || kind == 4 || kind == 5 || kind == 7 || kind == 8 || kind == 9 || kind == 13 || kind == 15 || kind == 17 || kind == 20) { $ret 2; }
+    $if (kind == 11 || kind == 18) { $ret 4; }       # Prodigy: m, v, s and the starting point
     $ret 3;
 }
 
@@ -163,14 +159,24 @@ $impl: Optimizer {
     }
 
     $mtd: step(g: &ParamGroup, lr_now: float64) -> Result[bool, AgFault] {
-        $cslf.state.step <- $cslf.state.step + 1;
-        $var: uint64 t <- $cslf.state.step;
-        $var: float64 lr <- lr_now * g.lr_scale;
+        # a refused step changes nothing: every parameter is checked before the first one moves
         $var: uint64 i <- 0;
         $while (i < g.params.len()) {
             $if (g.frozen[i] == 1) {
                 $ret Result[bool, AgFault]::Err(AgFault::legacy(LegacyError::E6001_NonParametricContainer, "step on a frozen parameter"));
             }
+            $if (g.grads[i].data.len() != 0 && g.grads[i].data.len() != g.params[i].data.len()) {
+                $ret Result[bool, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_SHAPE_MISMATCH, "gradient and parameter differ in element count"));
+            }
+            i <- i + 1;
+        }
+        $cslf.state.step <- $cslf.state.step + 1;
+        $var: uint64 t <- $cslf.state.step;
+        $var: float64 lr <- lr_now * g.lr_scale;
+        $if (t == 1) { $cslf.remember(g); }
+        $if ($cslf.cfg.kind == 18) { $cslf.prodigy(g, lr); $ret Result[bool, AgFault]::Ok(true); }
+        i <- 0;
+        $while (i < g.params.len()) {
             $if (g.grads[i].data.len() == 0) { i <- i + 1; $continue; }       # set_to_none: parameter skipped
             $var: float64 wd <- $cslf.cfg.weight_decay;
             $if (g.wd_exclude[i] == 1) { wd <- 0.0; }
@@ -178,6 +184,64 @@ $impl: Optimizer {
             i <- i + 1;
         }
         $ret Result[bool, AgFault]::Ok(true);
+    }
+
+    # the starting point: Prodigy measures from it, schedule free AdamW starts both of its sequences there
+    $mtd: remember(g: &ParamGroup) -> void {
+        $var: uint8 k <- $cslf.cfg.kind;
+        $if (k != 18 && k != 19) { $ret; }
+        $var: uint64 i <- 0;
+        $while (i < g.params.len()) {
+            $var: uint64 j <- 0;
+            $while (j < g.params[i].data.len()) {
+                $if (k == 18) { $cslf.state.slots[3][i as uint64].data[j] <- g.params[i].data[j]; }
+                $else { $cslf.state.slots[0][i as uint64].data[j] <- g.params[i].data[j]; $cslf.state.slots[2][i as uint64].data[j] <- g.params[i].data[j]; }
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+    }
+
+    # Prodigy (Adam form): the distance estimate d = max(d, r / |s|) is shared by all parameters
+    $mtd: prodigy(g: &ParamGroup, lr: float64) -> void {
+        $var: float64 d <- $cslf.state.d_est;
+        $var: float64 b1 <- $cslf.cfg.beta1;
+        $var: float64 b2 <- $cslf.cfg.beta2;
+        $var: float64 sb <- sqrt_f64(b2);
+        $var: float64 num <- 0.0;
+        $var: float64 norm <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < g.params.len()) {
+            $var: uint64 j <- 0;
+            $while (j < g.grads[i].data.len()) {
+                $var: float64 gr <- g.grads[i].data[j];
+                num <- num + gr * ($cslf.state.slots[3][i as uint64].data[j] - g.params[i].data[j]);
+                $cslf.state.slots[0][i as uint64].data[j] <- b1 * $cslf.state.slots[0][i as uint64].data[j] + (1.0 - b1) * d * gr;
+                $cslf.state.slots[1][i as uint64].data[j] <- b2 * $cslf.state.slots[1][i as uint64].data[j] + (1.0 - b2) * d * d * gr * gr;
+                $var: float64 s <- sb * $cslf.state.slots[2][i as uint64].data[j] + (1.0 - sb) * lr * d * d * gr;
+                $cslf.state.slots[2][i as uint64].data[j] <- s;
+                norm <- norm + math_abs_f64(s);
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $var: float64 r <- sb * $cslf.state.d_num + (1.0 - sb) * lr * d * num;
+        $cslf.state.d_num <- r;
+        i <- 0;
+        $while (i < g.params.len()) {
+            $var: float64 wd <- $cslf.cfg.weight_decay;
+            $if (g.wd_exclude[i] == 1) { wd <- 0.0; }
+            $var: uint64 j <- 0;
+            $while (j < g.grads[i].data.len()) {
+                $var: float64 m <- $cslf.state.slots[0][i as uint64].data[j];
+                $var: float64 v <- $cslf.state.slots[1][i as uint64].data[j];
+                $var: float64 w <- g.params[i].data[j];
+                g.params[i].data[j] <- round_f32(w - lr * d * (m / (sqrt_f64(v) + d * $cslf.cfg.eps) + wd * w));
+                j <- j + 1;
+            }
+            i <- i + 1;
+        }
+        $if (norm > 0.0 && r / norm > d) { $cslf.state.d_est <- r / norm; }
     }
 
     $mtd: update_one(g: &ParamGroup, i: uint64, t: uint64, lr: float64, wd: float64) -> void {
@@ -255,7 +319,7 @@ $impl: Optimizer {
             $ret;
         }
         # ---- Adam / AdamW / AMSGrad / NAdam / RAdam / Adamax ----
-        $if (k == 4 || k == 5 || k == 6 || k == 7 || k == 8 || k == 9 || k == 19 || k == 20) {
+        $if (k == 4 || k == 5 || k == 6 || k == 7 || k == 8 || k == 9) {
             $var: float64 bc1 <- 1.0 - math_pow_f64(b1, tf);
             $var: float64 bc2 <- 1.0 - math_pow_f64(b2, tf);
             $var: float64 rho_inf <- 2.0 / (1.0 - b2) - 1.0;
@@ -293,15 +357,54 @@ $impl: Optimizer {
                     } $else { upd <- mhat; }
                 } $else $if (k == 9) {
                     upd <- mhat / (v + eps);
-                } $else $if (k == 20) {
-                    upd <- mhat / (sqrt_f64(vhat) + eps);
                 } $else {
                     upd <- mhat / (sqrt_f64(vhat) + eps);
                 }
                 $var: float64 w <- g.params[i].data[j];
-                $if (k == 5 || k == 19 || k == 20) { w <- w - lr * wd * w; }
+                $if (k == 5) { w <- w - lr * wd * w; }
                 g.params[i].data[j] <- round_f32(w - lr * upd);
                 j <- j + 1;
+            }
+            $ret;
+        }
+        # ---- schedule free AdamW: the parameters hold y = (1 - b1) x + b1 z, x the running average of z ----
+        $if (k == 19) {
+            $var: float64 bc2 <- 1.0 - math_pow_f64(b2, tf);
+            $var: float64 c <- 1.0 / (tf + 1.0);
+            $while (j < n) {
+                $var: float64 gr <- g.grads[i].data[j];
+                $var: float64 v <- b2 * $cslf.state.slots[1][i as uint64].data[j] + (1.0 - b2) * gr * gr;
+                $cslf.state.slots[1][i as uint64].data[j] <- v;
+                $var: float64 z <- $cslf.state.slots[0][i as uint64].data[j] - lr * (gr / (sqrt_f64(v / bc2) + eps) + wd * g.params[i].data[j]);
+                $var: float64 x <- (1.0 - c) * $cslf.state.slots[2][i as uint64].data[j] + c * z;
+                $cslf.state.slots[0][i as uint64].data[j] <- z;
+                $cslf.state.slots[2][i as uint64].data[j] <- x;
+                g.params[i].data[j] <- round_f32((1.0 - b1) * x + b1 * z);
+                j <- j + 1;
+            }
+            $ret;
+        }
+        # ---- Adam-mini: one second moment per block, a row of a matrix or a whole vector ----
+        $if (k == 20) {
+            $var: uint64 width <- n;
+            $if (g.matrix2d[i] == 1 && g.cols[i] > 0) { width <- g.cols[i]; }
+            $var: float64 bc1 <- 1.0 - math_pow_f64(b1, tf);
+            $var: float64 bc2 <- 1.0 - math_pow_f64(b2, tf);
+            $while (j < n) {
+                $var: uint64 end <- j + width;
+                $if (end > n) { end <- n; }
+                $var: float64 sq <- 0.0;
+                $var: uint64 q <- j;
+                $while (q < end) { sq <- sq + g.grads[i].data[q] * g.grads[i].data[q]; q <- q + 1; }
+                $var: float64 v <- b2 * $cslf.state.slots[1][i as uint64].data[j] + (1.0 - b2) * sq / ((end - j) as float64);
+                $while (j < end) {
+                    $var: float64 m <- b1 * $cslf.state.slots[0][i as uint64].data[j] + (1.0 - b1) * g.grads[i].data[j];
+                    $cslf.state.slots[0][i as uint64].data[j] <- m;
+                    $cslf.state.slots[1][i as uint64].data[j] <- v;
+                    $var: float64 w <- g.params[i].data[j];
+                    g.params[i].data[j] <- round_f32(w - lr * wd * w - lr * (m / bc1) / (sqrt_f64(v / bc2) + eps));
+                    j <- j + 1;
+                }
             }
             $ret;
         }
@@ -500,20 +603,30 @@ $impl: Optimizer {
         }
         # ---- Muon: momentum, then Newton-Schulz orthogonalisation of the update matrix (2-D weights) ----
         $if (k == 17) {
-            $while (j < n) {
-                $var: float64 m <- $cslf.cfg.momentum * $cslf.state.slots[0][i as uint64].data[j] + g.grads[i].data[j];
-                $cslf.state.slots[0][i as uint64].data[j] <- m;
-                j <- j + 1;
-            }
             $if (g.matrix2d[i] == 1) {
+                $while (j < n) {
+                    $var: float64 m <- $cslf.cfg.momentum * $cslf.state.slots[0][i as uint64].data[j] + g.grads[i].data[j];
+                    $cslf.state.slots[0][i as uint64].data[j] <- m;
+                    j <- j + 1;
+                }
                 $var: Tensor o <- newton_schulz(&$cslf.state.slots[0][i as uint64], g.rows[i], g.cols[i], $cslf.cfg.ns_steps);
                 $var: float64 sc <- sqrt_f64(max_f(1.0, (g.rows[i] as float64) / (g.cols[i] as float64)));
                 j <- 0;
                 $while (j < n) { g.params[i].data[j] <- round_f32(g.params[i].data[j] * (1.0 - lr * wd) - lr * sc * o.data[j]); j <- j + 1; }
             } $else {
                 # 1-D parameters (embeddings, norms) stay on AdamW
-                j <- 0;
-                $while (j < n) { g.params[i].data[j] <- round_f32(g.params[i].data[j] - lr * $cslf.state.slots[0][i as uint64].data[j]); j <- j + 1; }
+                $var: float64 bc1 <- 1.0 - math_pow_f64(b1, tf);
+                $var: float64 bc2 <- 1.0 - math_pow_f64(b2, tf);
+                $while (j < n) {
+                    $var: float64 gr <- g.grads[i].data[j];
+                    $var: float64 m <- b1 * $cslf.state.slots[0][i as uint64].data[j] + (1.0 - b1) * gr;
+                    $var: float64 v <- b2 * $cslf.state.slots[1][i as uint64].data[j] + (1.0 - b2) * gr * gr;
+                    $cslf.state.slots[0][i as uint64].data[j] <- m;
+                    $cslf.state.slots[1][i as uint64].data[j] <- v;
+                    $var: float64 w <- g.params[i].data[j];
+                    g.params[i].data[j] <- round_f32(w - lr * wd * w - lr * (m / bc1) / (sqrt_f64(v / bc2) + eps));
+                    j <- j + 1;
+                }
             }
             $ret;
         }
@@ -686,7 +799,7 @@ $impl: Lookahead {
     $fn: new(g: &ParamGroup, k: uint32, alpha: float64) -> Lookahead {
         $var: $list[Tensor] s <- [];
         $var: uint64 i <- 0;
-        $while (i < g.params.len()) { s.push(Tensor { shape: g.params[i].shape, data: g.params[i].data }); i <- i + 1; }
+        $while (i < g.params.len()) { s.push(Tensor { shape: g.params[i].shape.clone(), data: g.params[i].data.clone() }); i <- i + 1; }
         $ret Lookahead { slow: s, k: k, alpha: alpha, counter: 0 };
     }
 
@@ -720,7 +833,7 @@ $impl: EmaWeights {
     $fn: new(g: &ParamGroup, decay: float64, uniform: bool) -> EmaWeights {
         $var: $list[Tensor] a <- [];
         $var: uint64 i <- 0;
-        $while (i < g.params.len()) { a.push(Tensor { shape: g.params[i].shape, data: g.params[i].data }); i <- i + 1; }
+        $while (i < g.params.len()) { a.push(Tensor { shape: g.params[i].shape.clone(), data: g.params[i].data.clone() }); i <- i + 1; }
         $ret EmaWeights { avg: a, decay: decay, n: 0, uniform: uniform as uint8 };
     }
 
