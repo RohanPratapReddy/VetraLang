@@ -406,8 +406,23 @@ $fn: lk_flat(ptr cx, ptr ln) -> ptr {
     }
     $ret image;
 }
-# links the object of the unit and those named behind it by the script into output
+# links in a process of its own, as another linker would: every refusal ends that process, and the build removes its temporary files
 $fn: own_link(ptr cx, ptr cf, ptr object, ptr output) -> bool {
+    $var: int64 child <- $sys_call(57);
+    $if (child < 0) { lk_die("the linker process cannot be started", "", ""); }
+    $if (child == 0) {
+        $if (lk_run(cx, cf, object, output)) { $sys_exit(0); }
+        put_str(2, "mvc: error[link]: the image cannot be written\n");
+        $sys_exit(1);
+    }
+    $var: ptr status <- alloc(cx, 16);
+    $if ($sys_call(61, child, status, 0, 0) < 0) { $ret false; }
+    $var: int64 s <- rd(status, 0);
+    $if ((s & 127) != 0) { put_str(2, "mvc: error[link]: the linker process ended by a signal\n"); }
+    $ret s == 0;
+}
+# links the object of the unit and those named behind it by the script into output
+$fn: lk_run(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $if (rd(cx, X_TARGET) != TARGET_THUMB) { lk_die("--ld=mvc links 32 bit Arm targets alone so far; name another linker with --ld=PATH or build an object with -c", "", ""); }
     $if (rd(cf, CF_SCRIPT) == 0) { lk_die("--ld=mvc places an image by a linker script (-T) or that of a chip (--chip)", "", ""); }
     $if (rd(cf, CF_PIC) != 0 || rd(cx, X_SECTIONS) != 0) { lk_die("--ld=mvc makes no position independent image and drops no section", "", ""); }
