@@ -24,6 +24,9 @@
 # symbols, "$asm" blocks that enter a kernel. Not examined: calls made while running on a stack of a generator or routine (the system knows
 # the bounds of the first stack only), structured exception handling (the image has no unwind tables: a fault ends the process).
 $const: int64 WIN_X86 <- 4;
+$const: int64 WIN_A64 <- 5;
+# the preferred base of the ARM64 image, which the system may move: the image lists every address stored in it
+$const: int64 WIN_A64_BASE <- 5368709120;
 $const: int64 WIN_STATE_SLOT <- 56;
 $const: int64 WIN_RVA <- 4096;
 $const: int64 WIN_IMPORTS <- 19;
@@ -39,9 +42,11 @@ $const: int64 WIN_NAMES <- 400;
 $const: int64 WS_IMPORTS <- 0;
 $const: int64 WS_ROUTINE <- 8;
 
-$fn: target_win(ptr cx) -> bool { $ret rd(cx, C_TARGET) == WIN_X86; }
+$fn: target_win_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == WIN_A64; }
+$fn: target_win(ptr cx) -> bool { $ret rd(cx, C_TARGET) == WIN_X86 || target_win_a64(cx); }
+$fn: win_image_base(ptr cx) -> int64 { $if (target_win_a64(cx)) { $ret WIN_A64_BASE; } $ret ELF_BASE; }
 # the address of the byte at offset 0 of the code buffer: a Windows image maps the buffer one page after its base, behind its headers
-$fn: be_base(ptr cx) -> int64 { $if (target_win(cx)) { $ret ELF_BASE + WIN_RVA; } $ret ELF_BASE; }
+$fn: be_base(ptr cx) -> int64 { $if (target_win(cx)) { $ret win_image_base(cx) + WIN_RVA; } $ret ELF_BASE; }
 
 $fn: win_state(ptr cx) -> ptr { $ret rd(rd(cx, X_TRAP) as ptr, WIN_STATE_SLOT) as ptr; }
 # the offset of an import in the address tables: number 14 is the one of "bcrypt.dll", the others are of "kernel32.dll"
@@ -114,6 +119,7 @@ $fn: win_mark(ptr cx, int64 k) -> void { wr(win_state(cx), WS_ROUTINE + k * 8, x
 $fn: win_begin(ptr cx) -> void {
     wr(rd(cx, X_TRAP) as ptr, WIN_STATE_SLOT, arena_alloc(cx, 256) as int64);
     win_imports(cx);
+    $if (target_win_a64(cx)) { win_a_routines(cx); $ret; }
     # 0: read
     win_mark(cx, 0);
     win_hex(cx, "554889e55756524150415141524883e4f04883ec404883ff02770fb9f6ffffff29f9!beb04488d47fd4889c1488b55f0");
@@ -255,23 +261,46 @@ $fn: pe_write(ptr cx, int64 ro_end, int64 data_off) -> void {
     store_u8(h, 0x4D); store_u8(h + 1, 0x5A);
     put32(h, 60, 64);
     store_u8(h + 64, 0x50); store_u8(h + 65, 0x45);
-    # file header: machine x86-64, sections, optional header of 240 bytes; no relocations, executable, large addresses
+    # file header: machine, sections, optional header of 240 bytes; executable, large addresses; x86-64 without relocations
     $var: int64 sections <- 1;
     $if (gsize > 0) { sections <- 2; }
-    put16(h, 68, 0x8664); put16(h, 70, sections); put16(h, 84, 240); put16(h, 86, 0x23);
-    # optional header at 88
     $var: int64 imports <- rd(win_state(cx), WS_IMPORTS);
     $var: int64 image <- WIN_RVA + text_raw;
     $if (gsize > 0) { image <- WIN_RVA + data_off + ((gsize + 4095) & -4096); }
+    # the ARM64 image carries its relocations in a section of its own behind the others, in the file as in memory
+    $var: ptr rel <- 0 as ptr;
+    $var: int64 rel_len <- 0;
+    $var: int64 rel_raw <- 0;
+    $var: int64 rel_rva <- image;
+    $if (target_win_a64(cx)) {
+        $var: int64 cap <- (rd(cx, Y_NRELOC) * 4 + (total >&s 12) * 12 + 4159) & -4096;
+        rel <- perm_alloc(cx, cap);
+        mem_zero(rel, cap);
+        rel_len <- win_relocations(cx, rel, ro_end - rd(cx, Y_STR_LEN), data_off, total);
+        rel_raw <- (rel_len + 4095) & -4096;
+        image <- image + rel_raw;
+        sections <- sections + 1;
+    }
+    $var: int64 machine <- 0x8664;
+    $var: int64 traits <- 0x23;
+    $if (target_win_a64(cx)) { machine <- 0xAA64; traits <- 0x22; }
+    put16(h, 68, machine); put16(h, 70, sections); put16(h, 84, 240); put16(h, 86, traits);
+    # optional header at 88
     put16(h, 88, 0x20B);
-    put32(h, 92, text_raw); put32(h, 96, data_raw);
+    put32(h, 92, text_raw); put32(h, 96, data_raw + rel_raw);
     put32(h, 104, WIN_RVA + rd(cx, X_START)); put32(h, 108, WIN_RVA);
-    put64(h, 112, ELF_BASE);
+    put64(h, 112, win_image_base(cx));
     put32(h, 120, 4096); put32(h, 124, 4096);
     put16(h, 128, 6); put16(h, 136, 6);
     put32(h, 144, image); put32(h, 148, 4096);
-    # console subsystem; data is not executable
-    put16(h, 156, 3); put16(h, 158, 0x100);
+    # console subsystem; data is not executable; the ARM64 image may be moved (dynamic base, high entropy) and asks for version 6.2
+    $var: int64 dll <- 0x100;
+    $if (target_win_a64(cx)) {
+        dll <- 0x160; put16(h, 130, 2); put16(h, 138, 2);
+        put32(h, 240, rel_rva); put32(h, 244, rel_len);
+        win_section(h, 328 + (sections - 1) * 40, ".reloc", rel_len, rel_rva, rel_raw, WIN_RVA + total, 0x42000040);
+    }
+    put16(h, 156, 3); put16(h, 158, dll);
     # stack: 8 MiB reserved, one page committed; the heap of the system is not used
     put64(h, 160, 8388608); put64(h, 168, 4096); put64(h, 176, 1048576); put64(h, 184, 4096);
     put32(h, 196, 16);
@@ -288,5 +317,6 @@ $fn: pe_write(ptr cx, int64 ro_end, int64 data_off) -> void {
     $if (fd < 0) { out_str(2, "compl: cannot create the output file\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
     win_write(cx, fd, h, 4096);
     win_write(cx, fd, c, total);
+    $if (rel_raw > 0) { win_write(cx, fd, rel, rel_raw); }
     $sys_close(fd);
 }

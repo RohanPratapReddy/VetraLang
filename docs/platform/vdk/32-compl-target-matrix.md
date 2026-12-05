@@ -37,7 +37,7 @@ Three small programs say nothing about the rest of a target's calls.
 | x86-64 OpenBSD | `x86_64-openbsd` | **bytes** (section 10) | not written |
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
 | ARM64 macOS (Apple Silicon) | `aarch64-macos` | **bytes** (section 14) | not written |
-| ARM64 Windows | `aarch64-windows` (refused) | not written | not written |
+| ARM64 Windows | `aarch64-windows` | **bytes** (section 15) | not written |
 | ARM64 FreeBSD, NetBSD, OpenBSD | `aarch64-freebsd`, `aarch64-netbsd`, `aarch64-openbsd` | **bytes** (section 11) | not written |
 | ARM64 Android | `aarch64-android` | **bytes** (section 12) | not written |
 | ARM64 iOS | no name yet | not written | not written |
@@ -332,3 +332,19 @@ signatures.
 | `@cfg` | `target_os = "macos"` |
 | refused by name | every other system call, `$asm` blocks that enter a kernel |
 | not written, not examined | file information, directory entries, sockets, signals, events, processes and threads, seeds, iOS; coroutines and routines (the stack switch of the prelude is x86-64 code written into a page at run time) |
+
+## 15. Windows on ARM64 as written
+
+`machinecode/windows_arm64.vtra` over the ARM64 back end, with the image writer of `machinecode/windows.vtra` (2026-12-05). **No program it
+produced has been executed, and no Windows system has loaded an image.** Read on the development host with `llvm-readobj-21` and
+`llvm-objdump-21`: headers, sections, imports, base relocations, the entry code and the start of the first routine of images of the programs
+of `tests/vetrac/targets`.
+
+| Piece | Written |
+| :--- | :--- |
+| image | PE32+ for ARM64, console subsystem, preferred base `0x140000000`, movable (dynamic base, high entropy), a `.reloc` section that lists every stored address, no unwind tables, subsystem version 6.2 |
+| calls into the system | the calls, values, limits and refusals of section 13, as ARM64 routines over `kernel32.dll` and `bcrypt.dll`; the routines were assembled with `llvm-mc-21` and copied in as instruction words |
+| entry | the arguments cut from the command line by the same rules; no environment |
+| `@cfg` | `target_os = "windows"`, `target_arch = "aarch64"` |
+| refused by name | every other system call, foreign symbols, `$asm` blocks |
+| not written, not examined | as section 13; coroutines and routines (section 14); seeds |

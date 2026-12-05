@@ -1,0 +1,202 @@
+# [$sync]: [$all]
+# compl: Windows on ARM64 (target number 5). WRITTEN, NEVER RUN ON WINDOWS. The ARM64 back end is used as it is; the calls the intermediate
+# code names by their x86-64 Linux numbers go to routines of this file, which do over "kernel32.dll" and "bcrypt.dll" what the routines of
+# windows.vtra do on x86-64 (the same calls, values, limits and refusals). The routines were written in assembly, assembled on an x86-64
+# Linux host and copied here as instruction words of eight hexadecimal digits; "!x" is a call through the import table (four words), x the
+# letter of the import ('a' the first). Arguments are in x0.., the result in x0, a failure as a negative Linux number. A routine uses x9 to
+# x17 freely; compiled code keeps nothing in registers across a call.
+# The image differs from the x86-64 one: the system moves an ARM64 program where it likes, so the file lists every address stored in it
+# (base relocations) and says that it may be moved.
+
+$fn: wa_hex(ptr cx, ptr s) -> void {
+    $var: int64 i <- 0;
+    $var: int64 n <- str_len(s);
+    $while (i < n) {
+        $var: int64 c <- load_u8(s + i) as int64;
+        $if (c == 33) {
+            # adrp x16, slot; add x16, x16, slot; ldr x16, [x16]; blr x16
+            $var: int64 slot <- rd(win_state(cx), WS_IMPORTS) + win_slot(load_u8(s + i + 1) as int64 - 97);
+            $var: int64 at <- x_pos(cx);
+            ai(cx, 0x90000010); ai(cx, 0x91000210);
+            a_patch_address(cx, at, slot);
+            ai(cx, 0xF9400210); ai(cx, 0xD63F0200);
+            i <- i + 2;
+        } $else {
+            $var: int64 w <- 0;
+            $var: int64 k <- 0;
+            $while (k < 8) { w <- (w <&s 4) | win_digit(load_u8(s + i + k) as int64); k <- k + 1; }
+            ai(cx, w);
+            i <- i + 8;
+        }
+    }
+}
+$fn: win_a_routines(ptr cx) -> void {
+    # 0: read
+    win_mark(cx, 0);
+    wa_hex(cx, "a9bc7bfd910003fdf9000fe1f90013e2f100081f5400010892800129cb000120!b14000002d1000c00f9400fe1");
+    wa_hex(cx, "f94013e2d2a80009eb09005f9a899042f90017ff9100a3e3d2800004!c340000a0b9402be0910003bfa8c47bfd");
+    wa_hex(cx, "d65f03c0!m7101b41f540000c07100181f92800100540000809280008014000002d2800000910003bfa8c47bfd");
+    wa_hex(cx, "d65f03c0");
+    # 1: write
+    win_mark(cx, 1);
+    wa_hex(cx, "a9bc7bfd910003fdf9000fe1f90013e2f100081f5400010892800129cb000120!b14000002d1000c00f9400fe1");
+    wa_hex(cx, "f94013e2d2a80009eb09005f9a899042f90017ff9100a3e3d2800004!d340000a0b9402be0910003bfa8c47bfd");
+    wa_hex(cx, "d65f03c0!m7100181f928001005400004092800080910003bfa8c47bfdd65f03c0");
+    # 2: close
+    win_mark(cx, 2);
+    wa_hex(cx, "a9bc7bfd910003fdf100081f54000169d1000c00!f350000a092800100910003bfa8c47bfdd65f03c0d2800000");
+    wa_hex(cx, "910003bfa8c47bfdd65f03c0");
+    # 3: openat, which goes on inside the routine of open that has to follow it directly
+    win_mark(cx, 3);
+    wa_hex(cx, "3101901f54000060928002a0d65f03c0aa0103e0aa0203e1aa0303e214000001");
+    # 4: open
+    win_mark(cx, 4);
+    wa_hex(cx, "a9bc7bfd910003fd528fa78972bffee96a09003f540007611200042971000d3f5400070052b0000a340000a952a8000a");
+    wa_hex(cx, "7100053f5400004052b8000a5280006b363001015280008b363800615280002b14000006364800a15280004b14000003");
+    wa_hex(cx, "36480041528000ab2a0a03e1d2800062d28000032a0b03e4d2801005d2800006!eb100041f540000a091000c00");
+    wa_hex(cx, "910003bfa8c47bfdd65f03c0!m2a0003e9928000207100093f5400018071000d3f54000140928001807100153f");
+    wa_hex(cx, "540000e0928002007101413f540000807102dd3f5400004092800080910003bfa8c47bfdd65f03c0928002a0910003bf");
+    wa_hex(cx, "a8c47bfdd65f03c0");
+    # 5: mmap
+    win_mark(cx, 5);
+    wa_hex(cx, "a9bc7bfd910003fdb50004c05287ffe972bfffa90a0900697100893f54000421aa0203e95280002ab40002495280004a");
+    wa_hex(cx, "f100053f540001e05280008af100093f54000180f1000d3f540001405280020af100113f540000e05280040af100153f");
+    wa_hex(cx, "540000805280080af1001d3f540001a1d2800000d28600022a0a03e3!gb500004092800160910003bfa8c47bfd");
+    wa_hex(cx, "d65f03c0928002a0910003bfa8c47bfdd65f03c0");
+    # 6: munmap
+    win_mark(cx, 6);
+    wa_hex(cx, "a9bc7bfd910003fdb4000161d2880002!h340000a0d2800000910003bfa8c47bfdd65f03c0928002a0910003bf");
+    wa_hex(cx, "a8c47bfdd65f03c0");
+    # 7: mprotect
+    win_mark(cx, 7);
+    wa_hex(cx, "a9bc7bfd910003fdaa0203e95280002ab40002495280004af100053f540001e05280008af100093f54000180f1000d3f");
+    wa_hex(cx, "540001405280020af100113f540000e05280040af100153f540000805280080af1001d3f540001812a0a03e29100a3e3");
+    wa_hex(cx, "!i340000a0d2800000910003bfa8c47bfdd65f03c0928002a0910003bfa8c47bfdd65f03c0");
+    # 8: sched_yield
+    win_mark(cx, 8);
+    wa_hex(cx, "a9bc7bfd910003fd!jd2800000910003bfa8c47bfdd65f03c0");
+    # 9: getpid
+    win_mark(cx, 9);
+    wa_hex(cx, "a9bc7bfd910003fd!k2a0003e0910003bfa8c47bfdd65f03c0");
+    # 10: gettid
+    win_mark(cx, 10);
+    wa_hex(cx, "a9bc7bfd910003fd!l2a0003e0910003bfa8c47bfdd65f03c0");
+    # 11: exit
+    win_mark(cx, 11);
+    wa_hex(cx, "!ad4200000");
+    # 12: getrandom
+    win_mark(cx, 12);
+    wa_hex(cx, "a9bc7bfd910003fdd2a02009eb09003f9a899021f9000fe1aa0103e2aa0003e1d2800000d2800043!o37f800a0");
+    wa_hex(cx, "f9400fe0910003bfa8c47bfdd65f03c092800080910003bfa8c47bfdd65f03c0");
+    # 13: clock_gettime, the real time and the monotonic clock
+    win_mark(cx, 13);
+    wa_hex(cx, "a9bc7bfd910003fdf9000be0f9000fe1f100041f54000588540002609100a3e0!pf94017e0d2900009f2baa7c9");
+    wa_hex(cx, "f2d63bc9f2e033a9cb090000d292d009f2a013099ac9080a9b09814bd2800c899b097d6b140000139100a3e0!q");
+    wa_hex(cx, "9100c3e0!rf94017e0f9401be99ac9080a9b09814bd299400cf2a7734c9b0c7d6b9ac9096bf9400fe1a9002c2a");
+    wa_hex(cx, "d2800000910003bfa8c47bfdd65f03c0928002a0910003bfa8c47bfdd65f03c0");
+    # 14: nanosleep, in whole milliseconds rounded up, at most about 49 days; nothing interrupts it, the rest is not written
+    win_mark(cx, 14);
+    wa_hex(cx, "a9bc7bfd910003fda9402809d2993febf2a7734beb0b015f54000308b7f802e9b27f7be0d281200bf2a007abeb0b013f");
+    wa_hex(cx, "54000148d2807d0b9b0b7d29d28847ebf2a001eb8b0b014ad288480bf2a001eb9acb094a8b0a0120!sd2800000");
+    wa_hex(cx, "910003bfa8c47bfdd65f03c0928002a0910003bfa8c47bfdd65f03c0");
+    wr(cx, X_LEN, (x_pos(cx) + 15) & -16);
+}
+# the start of a program: the arguments are cut out of the command line by the rules of the C run time, as on x86-64; x0 gets their number
+# and x1 the table of their addresses, which two null entries end (an empty environment)
+$fn: win_a_entry_args(ptr cx) -> void {
+    wa_hex(cx, "!naa0003f3d280001438746a69340000699100069417fffffd91001281d28001499b097c21d2800000d2860002");
+    wa_hex(cx, "d2800083!gb50000c0d2800020!aaa0003f5910012898b090c16d2800017aa1303e9f8377ab6910006f73940012a");
+    wa_hex(cx, "7100895f54000121910005293940012a340001ea910005297100895f54000180380016ca17fffffa3940012a3400010a");
+    wa_hex(cx, "7100815f540000c07100255f54000080380016ca9100052917fffff8380016df3940012a7100815f540000607100255f");
+    wa_hex(cx, "540000619100052917fffffa340006caf8377ab6910006f75280000b3940012a340005ea350000ab7100815f54000580");
+    wa_hex(cx, "7100255f540005407101715f54000321d280000c9100058c910005293940012a7101715f54ffff807100895f54000181");
+    wa_hex(cx, "9240018dd341fd8cb40000ac52800b8e380016ced100058cb5ffffccb4fffd0d380016ca9100052917ffffe552800b8e");
+    wa_hex(cx, "380016ced100058cb5ffffcc17ffffe07100895f54000161340000eb3940052d710089bf54000081380016ca91000929");
+    wa_hex(cx, "17ffffd75200016b9100052917ffffd4380016ca9100052917ffffd1380016df17ffffc4f8377abf910006eaf82a7abf");
+    wa_hex(cx, "aa1703e0aa1503e1");
+}
+# the whole VIR instruction of a system call
+$fn: win_a_syscall(ptr cx, ptr r) -> void {
+    $var: int64 imm <- rd(r, 40);
+    $var: int64 b <- rd(r, 32);
+    a_args(cx, b);
+    $var: int64 nr <- imm;
+    # the two short forms of mmap of the intermediate code; a mapping at a fixed address is refused by the routine
+    $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) {
+        $var: int64 flags <- 0x32;
+        $if (b == 1) { a_mov(cx, 1, 0); a_const(cx, 0, 0); a_const(cx, 2, 3); flags <- 0x22; }
+        a_const(cx, 3, flags); a_const(cx, 4, 0 - 1); a_const(cx, 5, 0);
+        nr <- 9;
+    }
+    win_a_call(cx, nr, rd(r, 48));
+    a_st(cx, rd(r, 16));
+}
+# "bl" to the routine of the call with the Linux number nr
+$fn: win_a_call(ptr cx, int64 nr, int64 pos) -> void {
+    $var: int64 k <- win_routine(nr);
+    $if (k < 0) {
+        out_str(2, "compl: aarch64-windows: no routine for the system call with the x86-64 Linux number "); out_dec(cx, 2, nr); out_str(2, "\n");
+        diag_emit(cx, E_UNSUPPORTED, pos, "this system call on aarch64-windows (no routine over the system's functions is written for it)"); $ret;
+    }
+    $var: int64 at <- x_pos(cx);
+    ai(cx, 0x94000000 | (((rd(win_state(cx), WS_ROUTINE + k * 8) - at) / 4) & 0x3FFFFFF));
+}
+# the base relocations of the image, written into the buffer at "out": for every page that holds a stored address a block of the page's
+# address, the block's size and an entry for each place (type 10, 64 bits). Returns the number of bytes
+$fn: win_relocations(ptr cx, ptr out, int64 ro_off, int64 data_off, int64 total) -> int64 {
+    $var: ptr here <- perm_alloc(cx, total + 8);
+    mem_zero(here, total + 8);
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NRELOC)) {
+        $var: int64 at <- rd(rd(cx, Y_RELOC) as ptr, i * 16);
+        $var: int64 place <- 0 - 1;
+        $if (at < RELOC_GLOBAL) { place <- ro_off + at; }
+        $else $if (rd(cx, Y_GSIZE) > 0) { place <- data_off + at - RELOC_GLOBAL; }
+        $if (place >= 0 && place + 8 <= total) { store_u8(here + place, 1); }
+        i <- i + 1;
+    }
+    $var: int64 len <- 0;
+    $var: int64 page <- 0;
+    $while (page < total) {
+        $var: int64 n <- 0;
+        $var: int64 k <- 0;
+        $while (k < 4096 && page + k < total) {
+            $if (load_u8(here + page + k) != 0) { put16(out, len + 8 + n * 2, 0xA000 | k); n <- n + 1; }
+            k <- k + 1;
+        }
+        $if (n > 0) {
+            $if ((n & 1) != 0) { put16(out, len + 8 + n * 2, 0); n <- n + 1; }
+            put32(out, len, WIN_RVA + page); put32(out, len + 4, 8 + n * 2);
+            len <- len + 8 + n * 2;
+        }
+        page <- page + 4096;
+    }
+    # an image without a stored address still carries a table: one block of two empty entries
+    $if (len == 0) { put32(out, 0, WIN_RVA); put32(out, 4, 12); put32(out, 8, 0); len <- 12; }
+    $ret len;
+}
+# the runtime entry and the trap stubs of an ARM64 Windows program, emitted before any function: the ARM64 back end's own layout, with the
+# import tables and the routines first and every end of the process through the routine of exit
+$fn: win_a_begin(ptr cx) -> void {
+    wr(cx, X_CODE, arena_alloc(cx, CODE_CAP) as int64);
+    wr(cx, X_LEN, CODE_BASE);
+    wr(cx, X_CFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
+    win_begin(cx);
+    wr(cx, X_START, x_pos(cx));
+    win_a_entry_args(cx);
+    a_const(cx, 29, 0);
+    wr(cx, X_NCFIX, 1);
+    wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, 8, 0 - 1);
+    ai(cx, 0x94000000);
+    win_a_call(cx, 231, 0);
+    $var: int64 k <- 1;
+    $while (k <= 5) {
+        wr(rd(cx, X_TRAP) as ptr, k * 8, x_pos(cx));
+        a_const(cx, 0, 132 + k);
+        win_a_call(cx, 60, 0);
+        k <- k + 1;
+    }
+}
