@@ -37,6 +37,8 @@ $fn: chip_known_key(ptr key) -> bool {
     $if (str_eq(key, "xtensa.threadptr") || str_eq(key, "xtensa.abi") ||str_eq(key, "vector.align") || str_eq(key, "vector.window") || str_eq(key, "vector.exceptions")) { $ret true; }
     # the 8051: its internal memory and the room left in it behind the stack test (chip/mcs51)
     $if (str_eq(key, "iram.size") || str_eq(key, "sp.margin")) { $ret true; }
+    # the STM8: the bytes at the end of RAM the hardware stack pointer stays in (chip/stm8)
+    $if (str_eq(key, "stack.region")) { $ret true; }
     # the chip number of the image header of --format=esp, or short for the 8 byte header of the ESP8266, which holds none
     $if (str_eq(key, "image.esp")) { $ret true; }
     # the flash settings and the digest of that image (output/esp.vtra)
@@ -227,11 +229,12 @@ $fn: chip_target(ptr cx) -> void {
     $else $if (str_eq(name, "powerpc")) { target <- TARGET_POWERPC; }
     $else $if (str_eq(name, "sparc")) { target <- TARGET_SPARC; }
     $else $if (str_eq(name, "8051")) { target <- TARGET_8051; }
+    $else $if (str_eq(name, "stm8")) { target <- TARGET_STM8; }
     $else {
         core <- cortex_core(join_text(cx, "--target=", name));
         $if (core != 0) { target <- TARGET_THUMB; }
     }
-    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, msp430, mipsel, i386, loongarch64, powerpc, sparc, 8051, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm"); }
+    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, msp430, mipsel, i386, loongarch64, powerpc, sparc, 8051, stm8, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm"); }
     $if (rd(cx, X_TARGET_GIVEN) != 0 && (rd(cx, X_TARGET) != target || (target == TARGET_THUMB && rd(cx, X_CORE) != core))) { chip_refuse(cx, "chip_conflict", "--target names another target than the chip ", rdp(cx, X_CHIP_NAME), "; leave it out"); }
     wr(cx, X_TARGET, target);
     wr(cx, X_CORE, core);

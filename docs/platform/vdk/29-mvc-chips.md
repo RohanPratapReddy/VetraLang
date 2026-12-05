@@ -218,6 +218,15 @@ Back end and conventions: [34](34-mvc-assembler-and-objects.md), Section 8. `sta
 | `mcs51` | 128 bytes internal, 5 vectors; `code.size`, `data.origin` (at least 1) and `data.size` by `--chip-set` | the generic part: the Atmel instruction set document and the vector places of SBAU077 |
 | `mcs52` | as `mcs51`, 256 bytes internal, 6 vectors | the same |
 
+#### 4.4 The STM8 (`chip/stm8.vtra`)
+
+Written 2026-12-05 (**untested**; images linked and vectors/startup read as bytes against PM0044, nothing run). Program memory begins at `0x8000` (32 vectors of `int`, 4 bytes each) and ends at 64 KiB or below; RAM starts at `0x0020` or higher (the first 32 bytes belong to `mvc`'s routines). `stack.region`, when given, reserves that many bytes at the top of RAM for the hardware stack so variables end below it.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `stm8s003f3` | 8 KiB flash at `0x8000`; 1 KiB RAM (`data.origin` `0x0020`, `data.size` `0x03e0`); `stack.region` 512; 30 interrupt vectors | STMicroelectronics DS7147 Rev 10 and PM0044 Rev 3 |
+| `stm8` | generic STM8 at `0x8000`, `data.origin` `0x0020`, 30 vectors; `code.size` and `data.size` (and `stack.region` if needed) by `--chip-set` | STMicroelectronics PM0044 Rev 3 |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |
@@ -277,7 +286,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | PIC32MZ (microMIPS capable), PIC32MM and other little endian MIPS32 release 2 parts | PIC32MX parts are described (Section 4.1); the others need descriptions, PIC32MZ a start up for its caches and translation, PIC32MM microMIPS code; other MIPS parts need their own forms |
 | 8051 derivatives | the back end and three descriptions are written (Section 4.3); further parts need descriptions, and banked or extended memories their own forms |
 | MSP430X large model | not built; five MSP430 parts are described for the small model (Section 4.1) |
-| STM8 | a back end; no assembler for it is on the host |
+| STM8 | the back end and two descriptions (`stm8`, `stm8s003f3`) are written (Section 4.4); further parts need descriptions, and code above 64 KiB (medium/large models) is not built |
 | other parts with ARM instruction set cores (ARM7TDMI as the LPC2000 and SAM7 parts, XScale, BCM2836 and later in 32 bit mode, Cortex-R) | a description; for BCM2836 and later the mode the maker's firmware starts them in, and their further cores, were not established; Cortex-R has no description. StrongARM and other ARMv4 parts without Thumb are not selected by any target |
 | 32 bit x86 microcontrollers and PC firmware (Quark, Vortex86, BIOS option and boot sectors) | a Multiboot image is described (Section 4.1); legacy 16 bit code is excluded (owner); other starts need their own start up |
 | LoongArch64 parts | only the reset state form (Section 4.1): the parts found boot through firmware that sets up their memory; the owner names the boards and gives the documents. LA32 parts need a back end |

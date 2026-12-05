@@ -1,0 +1,483 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, STM8: instruction selection (docs/platform/vdk/34-mvc-assembler-and-objects.md, Section 9). Pointers are addresses of 16 bits in the
+# first 64 KiB, where RAM, the registers of the devices and the start of the program memory share one space, and data lies with the most
+# significant byte first. Every temporary has a slot of 8 bytes in the frame and holds its value extended to 64 bits. A frame lies on the
+# stack: from SP+1 the outgoing arguments, then the slots, then the local variables; above them the return address and the arguments the
+# function received, packed by their sizes. A result comes back in the bytes 0x00 to 0x07. The routines called here are those of
+# routines.vtra; the address of a slot is worked out in X before the call.
+
+# the function being written: the fields every back end keeps, then the bytes of the frame and the bytes for outgoing arguments
+$const: int64 RF_S8_TOTAL <- 56;
+$const: int64 RF_S8_OUTGOING <- 64;
+$const: int64 S8_FRAME_BYTES <- 72;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: s8_call(ptr cx, ptr routine) -> void { out_named(cx, "    call ", routine, ""); }
+# X <- the address of the byte at a frame offset
+$fn: s8_at(ptr cx, int64 offset) -> void { out_with(cx, "    ldw x,sp\n    addw x,#", (offset + 1) & 65535, ""); }
+$fn: s8_set_a(ptr cx, int64 v) -> void { out_with(cx, "    ld a,#", v & 255, ""); }
+$fn: s8_set_y(ptr cx, int64 v) -> void { out_with(cx, "    ldw y,#", v & 65535, ""); }
+$fn: s8_ok(ptr cx, int64 label) -> void { out_with(cx, ".Lok", label, ":"); }
+$fn: s8_to(ptr cx, ptr jump, int64 label) -> void {
+    out_text(cx, "    ");
+    out_text(cx, jump);
+    out_with(cx, " .Lok", label, "");
+}
+$fn: s8_place(ptr rf, int64 t) -> int64 { $ret rd(rf, RF_S8_OUTGOING) + 8 * t; }
+$fn: s8_local(ptr rf, int64 a) -> int64 { $ret rd(rf, RF_S8_TOTAL) - a; }
+$fn: s8_slot(ptr cx, ptr rf, int64 t) -> void { s8_at(cx, s8_place(rf, t)); }
+$fn: s8_get_a(ptr cx, ptr rf, int64 t) -> void { s8_slot(cx, rf, t); s8_call(cx, "mvc_s8_get_a"); }
+$fn: s8_get_b(ptr cx, ptr rf, int64 t) -> void { s8_slot(cx, rf, t); s8_call(cx, "mvc_s8_get_b"); }
+$fn: s8_put_a(ptr cx, ptr rf, int64 t) -> void { s8_slot(cx, rf, t); s8_call(cx, "mvc_s8_put_a"); }
+# the slot <- the accumulator, or Y, as an unsigned value
+$fn: s8_put_byte(ptr cx, ptr rf, int64 d) -> void { s8_slot(cx, rf, d); s8_call(cx, "mvc_s8_put_byte"); }
+$fn: s8_put_word(ptr cx, ptr rf, int64 d) -> void { s8_slot(cx, rf, d); s8_call(cx, "mvc_s8_put_word"); }
+# X <- the address the temporary holds
+$fn: s8_pointer(ptr cx, ptr rf, int64 t) -> void { s8_slot(cx, rf, t); out_line(cx, "    ldw x,(6,x)"); }
+# the accumulator <- zero exactly when the temporary is zero; the zero flag says so
+$fn: s8_test(ptr cx, ptr rf, int64 t) -> void { s8_slot(cx, rf, t); s8_call(cx, "mvc_s8_test"); }
+# the routine of a width of 1, 2 or 4 bytes
+$fn: s8_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
+    $if (n == 1) { $ret one; }
+    $if (n == 2) { $ret two; }
+    $ret four;
+}
+# cuts A to the width and extends it again as the signedness says, then stores it
+$fn: s8_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n < 8) {
+        $if (signed_width(w)) { s8_call(cx, s8_by_width(n, "mvc_s8_sx1", "mvc_s8_sx2", "mvc_s8_sx4")); }
+        $else { s8_call(cx, s8_by_width(n, "mvc_s8_zx1", "mvc_s8_zx2", "mvc_s8_zx4")); }
+    }
+    s8_put_a(cx, rf, d);
+}
+# A <- a number: the eight bytes follow the call
+$fn: s8_literal(ptr cx, int64 v) -> void {
+    s8_call(cx, "mvc_s8_literal");
+    out_text(cx, "    .byte ");
+    $var: int64 k <- 7;
+    $while (k >= 0) {
+        out_number(cx, (v >&s (8 * k)) & 255);
+        $if (k != 0) { out_byte(cx, 44); }
+        k <- k - 1;
+    }
+    out_byte(cx, 10);
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a jump to the stub of the line; otherwise interrupts are masked and the processor stays at one
+# place
+$fn: s8_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    jp .Lbs", bare_site(cx, kind), ""); $ret; }
+    $var: int64 label <- local_label(cx);
+    out_line(cx, "    sim");
+    s8_ok(cx, label);
+    s8_to(cx, "jra", label);
+}
+# continues when the jump is taken, else traps
+$fn: s8_check(ptr cx, ptr jump, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    s8_to(cx, jump, label);
+    s8_trap(cx, kind);
+    s8_ok(cx, label);
+}
+# continues when A is the extension of its own part of the width, else traps
+$fn: s8_check_fits(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n >= 8) { $ret; }
+    $if (signed_width(w)) { s8_call(cx, s8_by_width(n, "mvc_s8_fits_s1", "mvc_s8_fits_s2", "mvc_s8_fits_s4")); }
+    $else { s8_call(cx, s8_by_width(n, "mvc_s8_fits_u1", "mvc_s8_fits_u2", "mvc_s8_fits_u4")); }
+    s8_check(cx, "jrnc", TRAP_OVERFLOW);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# A shifted by the count in B, one bit in each round
+$fn: s8_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic <- op == B_SHR && signed_width(w);
+    $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
+        s8_set_a(cx, bits);
+        s8_call(cx, "mvc_s8_count");
+        $if ((w & W_CHECK_SHIFT) != 0) { s8_check(cx, "jrnc", TRAP_SHIFT); }
+        $else {
+            $var: int64 fine <- local_label(cx);
+            s8_to(cx, "jrnc", fine);
+            # every sign bit, or nothing, is left once the count reaches the width
+            $if (arithmetic) { s8_set_a(cx, bits - 1); out_line(cx, "    ld 24,a"); }
+            $else { s8_literal(cx, 0); out_line(cx, "    clr 24"); }
+            s8_ok(cx, fine);
+        }
+    } $else {
+        out_line(cx, "    ld a,15");
+        out_with(cx, "    and a,#", bits - 1, "");
+        out_line(cx, "    ld 24,a");
+    }
+    $if (op == B_SHL) { s8_call(cx, "mvc_s8_shift_left"); }
+    $else $if (arithmetic) { s8_call(cx, "mvc_s8_shift_arithmetic"); }
+    $else { s8_call(cx, "mvc_s8_shift_right"); }
+}
+# quotients and remainders
+$fn: s8_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        s8_test(cx, rf, b);
+        s8_check(cx, "jrne", TRAP_DIVIDE);
+    }
+    s8_get_a(cx, rf, a);
+    s8_get_b(cx, rf, b);
+    # the smallest value of 64 bits divided by -1 does not fit
+    $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+        s8_call(cx, "mvc_s8_smallest");
+        s8_check(cx, "jrnc", TRAP_OVERFLOW);
+    }
+    $if (!s) { s8_call(cx, "mvc_s8_divide"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { s8_call(cx, "mvc_s8_divide_floor"); }
+    $else { s8_call(cx, "mvc_s8_divide_signed"); }
+    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { s8_call(cx, "mvc_s8_from_w"); }
+    # the 64 bit answer of a narrower division must be the extension of its own low part
+    $if ((w & W_CHECK_OVERFLOW) != 0) { s8_check_fits(cx, w); }
+    s8_store_result(cx, rf, w, d);
+}
+# two values as the arguments of a function of the core library
+$fn: s8_call_pair(ptr cx, ptr rf, ptr helper, int64 a, int64 b) -> void {
+    s8_get_a(cx, rf, a);
+    s8_at(cx, 0);
+    s8_call(cx, "mvc_s8_put_a");
+    s8_get_a(cx, rf, b);
+    s8_at(cx, 8);
+    s8_call(cx, "mvc_s8_put_a");
+    s8_call(cx, helper);
+}
+$fn: s8_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $if (is_division(op)) { s8_divide(cx, rf, d, a, b, op, w); $ret; }
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        s8_call_pair(cx, rf, test, a, b);
+        s8_call(cx, "mvc_s8_any_a");
+        s8_check(cx, "jreq", TRAP_OVERFLOW);
+    }
+    s8_get_a(cx, rf, a);
+    s8_get_b(cx, rf, b);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD) { s8_call(cx, "mvc_s8_add"); arithmetic <- true; }
+    $else $if (op == B_SUB) { s8_call(cx, "mvc_s8_subtract"); arithmetic <- true; }
+    $else $if (op == B_MUL) { s8_call(cx, "mvc_s8_multiply"); }
+    $else $if (op == B_AND) { s8_call(cx, "mvc_s8_and"); }
+    $else $if (op == B_OR) { s8_call(cx, "mvc_s8_or"); }
+    $else $if (op == B_XOR) { s8_call(cx, "mvc_s8_xor"); }
+    $else { s8_shift(cx, op, w); }
+    # a sum or difference of 64 bits that does not fit sets the overflow flag when signed; unsigned, it leaves the carry set
+    $if (arithmetic && check && size_of_width(w) == 8) {
+        $if (signed_width(w)) { s8_check(cx, "jrnv", TRAP_OVERFLOW); }
+        $else { s8_check(cx, "jrnc", TRAP_OVERFLOW); }
+    }
+    # narrower sums, differences and products are exact in 64 bits
+    $if (check && (arithmetic || op == B_MUL)) { s8_check_fits(cx, w); }
+    s8_store_result(cx, rf, w, d);
+}
+# the accumulator is zero or not; leaves it 0 or 1, turned round when asked
+$fn: s8_truth(ptr cx, bool turned) -> void {
+    $var: int64 label <- local_label(cx);
+    s8_to(cx, "jreq", label);
+    out_line(cx, "    ld a,#1");
+    s8_ok(cx, label);
+    $if (turned) { out_line(cx, "    xor a,#1"); }
+}
+$fn: s8_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    # "greater" and "less or equal" are the others with the operands exchanged
+    $if (c == C_GT || c == C_LE) { s8_get_a(cx, rf, b); s8_get_b(cx, rf, a); }
+    $else { s8_get_a(cx, rf, a); s8_get_b(cx, rf, b); }
+    $if (c == C_EQ || c == C_NE) {
+        s8_call(cx, "mvc_s8_xor");
+        s8_call(cx, "mvc_s8_any_a");
+        s8_truth(cx, c == C_EQ);
+    } $else {
+        s8_call(cx, "mvc_s8_subtract");
+        $if (signed_width(w)) { s8_call(cx, "mvc_s8_sign_less"); }
+        # the carry says "less"
+        $if (c == C_GE || c == C_LE) { out_line(cx, "    ccf"); }
+        out_line(cx, "    clr a\n    rlc a");
+    }
+    s8_put_byte(cx, rf, d);
+}
+$fn: s8_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    s8_get_a(cx, rf, a);
+    s8_call(cx, "mvc_s8_negate");
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        $if (size_of_width(w) == 8) { s8_check(cx, "jrnv", TRAP_OVERFLOW); }
+        $else { s8_check_fits(cx, w); }
+    }
+    s8_store_result(cx, rf, w, d);
+}
+$fn: s8_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
+    $if (v >= 0 && v < 256) {
+        s8_set_a(cx, v);
+        s8_put_byte(cx, rf, d);
+    } $else $if (v >= 0 && v < 65536) {
+        s8_set_y(cx, v);
+        s8_put_word(cx, rf, d);
+    } $else {
+        s8_literal(cx, v);
+        s8_put_a(cx, rf, d);
+    }
+}
+# continues when the first value is below the second as unsigned numbers, else traps
+$fn: s8_check_below(ptr cx, int64 kind) -> void {
+    s8_call(cx, "mvc_s8_subtract");
+    s8_check(cx, "jrc", kind);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# the low n bytes of an area lie from here
+$fn: s8_low(int64 area, int64 n) -> int64 { $ret area + 8 - n; }
+# n bytes between the address in X and the low bytes of an area
+$fn: s8_move(ptr cx, ptr routine, int64 area, int64 n) -> void {
+    s8_set_y(cx, s8_low(area, n));
+    s8_set_a(cx, n);
+    s8_call(cx, routine);
+}
+$fn: s8_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    s8_pointer(cx, rf, a);
+    s8_move(cx, "mvc_s8_load", S8_A, size_of_width(w));
+    s8_store_result(cx, rf, w, d);
+}
+$fn: s8_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    s8_get_a(cx, rf, b);
+    s8_pointer(cx, rf, a);
+    s8_move(cx, "mvc_s8_store", S8_A, size_of_width(w));
+}
+# copies or clears count bytes; the count lies in 0x18 and 0x19, the source of a copy in 0x1A and 0x1B
+$fn: s8_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    $if (count > 65535) { die("error[unsupported_target]: STM8: an object of more than 65535 bytes"); }
+    $if (copy) {
+        s8_pointer(cx, rf, b);
+        out_line(cx, "    ldw 26,x");
+    }
+    s8_pointer(cx, rf, a);
+    s8_set_y(cx, count);
+    out_line(cx, "    ldw 24,y");
+    $if (copy) { out_line(cx, "    ldw y,26"); s8_call(cx, "mvc_s8_copy"); } $else { s8_call(cx, "mvc_s8_clear"); }
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+# the bytes at the bottom of the frame that the calls of a function need for their arguments
+$fn: s8_outgoing(ptr cx, ptr f) -> int64 {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 most <- 0;
+    $var: int64 now <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_ARGUMENT) { now <- now + size_of_width(rd(i, IR_W)); }
+        $if (rd(i, IR_OP) == IR_CALL) {
+            $if (now > most) { most <- now; }
+            now <- 0;
+        }
+        $if (rd(i, IR_OP) == IR_BINARY && narrow_check_helper(rd(i, IR_C), rd(i, IR_W)) as int64 != 0 && most < 16) { most <- 16; }
+        off <- off + IR_BYTES;
+    }
+    $ret most;
+}
+# collected arguments are pairs (temporary, width word)
+$fn: s8_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: int64 at <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) {
+        $var: int64 n <- size_of_width(list_get(args, i + 1));
+        s8_at(cx, s8_place(rf, list_get(args, i)) + 8 - n);
+        s8_move(cx, "mvc_s8_load", S8_A, n);
+        s8_at(cx, at);
+        s8_move(cx, "mvc_s8_store", S8_A, n);
+        at <- at + n;
+        i <- i + 2;
+    }
+    $if (name as int64 != 0) { s8_call(cx, name); }
+    $else {
+        s8_pointer(cx, rf, target);
+        out_line(cx, "    call (x)");
+    }
+    list_cut(args, 0);
+    $if (d >= 0) { s8_store_result(cx, rf, w, d); }
+}
+# stores parameter number k into its local variable
+$fn: s8_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: ptr widths <- parameter_widths(cx, rdp(rf, RF_FN));
+    # above the frame and the two bytes of the return address
+    $var: int64 at <- rd(rf, RF_S8_TOTAL) + 2;
+    $var: int64 j <- 0;
+    $while (j < k) { at <- at + size_of_width(list_get(widths, j)); j <- j + 1; }
+    $var: int64 n <- size_of_width(w);
+    s8_at(cx, at);
+    s8_move(cx, "mvc_s8_load", S8_A, n);
+    s8_at(cx, s8_local(rf, offset));
+    s8_move(cx, "mvc_s8_store", S8_A, n);
+}
+$fn: s8_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# up to two inputs of 16 bits arrive in X and Y, an input of one byte in the low half; the output is taken from the accumulator when it is
+# one byte, from X when it is two
+$fn: s8_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $if (list_len(inputs) > 2) { die("error[bad_assembly]: an $asm block for the STM8 takes at most two inputs: X and Y"); }
+    $if (list_len(inputs) == 2) {
+        s8_pointer(cx, rf, list_get(inputs, 1));
+        out_line(cx, "    ldw y,x");
+    }
+    $if (list_len(inputs) >= 1) { s8_pointer(cx, rf, list_get(inputs, 0)); }
+    s8_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
+        $if (n > 2) { die("error[bad_assembly]: an $asm block for the STM8 gives an output of one byte, from the accumulator, or of two, from X"); }
+        $if (n == 1) { out_line(cx, "    ld 27,a"); } $else { out_line(cx, "    ldw 26,x"); }
+        s8_pointer(cx, rf, rd(record, AS_OUT));
+        s8_set_y(cx, 28 - n);
+        s8_set_a(cx, n);
+        s8_call(cx, "mvc_s8_store");
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# one processor: an access is made atomic against interrupts by masking them, and the condition codes are put back. While they are held on
+# the stack, the offsets of the frame are not those of the rest of the function, so the address is worked out first and kept in 0x1A
+$fn: s8_keep_pointer(ptr cx, ptr rf, int64 a) -> void { s8_pointer(cx, rf, a); out_line(cx, "    ldw 26,x"); }
+$fn: s8_hold(ptr cx) -> void { out_line(cx, "    push cc\n    sim\n    ldw x,26"); }
+$fn: s8_release(ptr cx) -> void { out_line(cx, "    pop cc"); }
+$fn: s8_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    s8_keep_pointer(cx, rf, a);
+    s8_hold(cx);
+    s8_move(cx, "mvc_s8_load", S8_A, size_of_width(w));
+    s8_release(cx);
+    s8_store_result(cx, rf, w, d);
+}
+$fn: s8_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    s8_get_a(cx, rf, b);
+    s8_keep_pointer(cx, rf, a);
+    s8_hold(cx);
+    s8_move(cx, "mvc_s8_store", S8_A, size_of_width(w));
+    s8_release(cx);
+}
+# d <- the old value at a; c is stored when the old value equals b
+$fn: s8_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    s8_get_a(cx, rf, c);
+    s8_call(cx, "mvc_s8_to_w");
+    s8_get_b(cx, rf, b);
+    s8_keep_pointer(cx, rf, a);
+    $var: int64 end <- local_label(cx);
+    s8_hold(cx);
+    s8_move(cx, "mvc_s8_load", S8_A, n);
+    $var: int64 k <- 8 - n;
+    $while (k < 8) {
+        out_with(cx, "    ld a,", S8_A + k, "");
+        out_with(cx, "    cp a,", S8_B + k, "");
+        s8_to(cx, "jrne", end);
+        k <- k + 1;
+    }
+    out_line(cx, "    ldw x,26");
+    s8_move(cx, "mvc_s8_store", S8_W, n);
+    s8_ok(cx, end);
+    s8_release(cx);
+    s8_store_result(cx, rf, w, d);
+}
+# d <- the old value at a; the sum with b is stored
+$fn: s8_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    s8_get_b(cx, rf, b);
+    s8_keep_pointer(cx, rf, a);
+    s8_hold(cx);
+    s8_move(cx, "mvc_s8_load", S8_A, n);
+    s8_call(cx, "mvc_s8_to_w");
+    s8_call(cx, "mvc_s8_add");
+    out_line(cx, "    ldw x,26");
+    s8_move(cx, "mvc_s8_store", S8_A, n);
+    s8_release(cx);
+    s8_call(cx, "mvc_s8_from_w");
+    s8_store_result(cx, rf, w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+# conditional jumps are relative: they go over an absolute one
+$fn: s8_jump(ptr cx, ptr rf, ptr kind, int64 label) -> void {
+    out_text(cx, "    jp ");
+    rv_local_label(cx, rf, kind, label);
+    out_byte(cx, 10);
+}
+$fn: s8_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) { s8_constant(cx, rf, d, a); }
+    $else $if (op == IR_LOCAL) {
+        s8_at(cx, s8_local(rf, a));
+        out_line(cx, "    ldw y,x");
+        s8_put_word(cx, rf, d);
+    } $else $if (op == IR_SYMBOL) {
+        out_named(cx, "    ldw y,#", a as ptr, "");
+        s8_put_word(cx, rf, d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    ldw y,#.Lstr", a, "");
+        s8_put_word(cx, rf, d);
+    } $else $if (op == IR_LOAD) { s8_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { s8_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { s8_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { s8_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { s8_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { s8_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        s8_test(cx, rf, a);
+        s8_truth(cx, true);
+        s8_put_byte(cx, rf, d);
+    } $else $if (op == IR_INVERT) {
+        s8_get_a(cx, rf, a);
+        s8_call(cx, "mvc_s8_invert");
+        s8_store_result(cx, rf, w, d);
+    } $else $if (op == IR_NEGATE) { s8_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        s8_get_a(cx, rf, a);
+        s8_store_result(cx, rf, w, d);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { s8_jump(cx, rf, "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        s8_test(cx, rf, a);
+        $var: int64 over <- local_label(cx);
+        $if (op == IR_JUMP_ZERO) { s8_to(cx, "jrne", over); } $else { s8_to(cx, "jreq", over); }
+        s8_jump(cx, rf, "b", c);
+        s8_ok(cx, over);
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { s8_invoke(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { s8_get_a(cx, rf, a); }
+        s8_jump(cx, rf, "r", 0);
+    } $else $if (op == IR_PARAMETER) { s8_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { s8_atomic_load(cx, rf, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { s8_atomic_store(cx, rf, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { s8_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { s8_fetch_add(cx, rf, d, a, b, w); }
+    # one processor, and mvc keeps the order of its accesses
+    $else $if (op == IR_FENCE) { }
+    $else $if (op == IR_BOUNDS) {
+        s8_literal(cx, c);
+        s8_call(cx, "mvc_s8_to_b");
+        s8_get_a(cx, rf, a);
+        s8_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        s8_get_a(cx, rf, a);
+        s8_get_b(cx, rf, b);
+        s8_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { s8_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { s8_trap(cx, c); }
+    $else { die("mvc: an instruction the STM8 back end does not have"); }
+}

@@ -1,0 +1,289 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the instructions of the STM8 (the maker's STM8 CPU programming manual PM0044, Doc ID 13590 Rev 3, Section 7: the
+# detailed description of each instruction). The summary table of that revision prints another first byte for "MOV shortmem,shortmem" than
+# the detailed description; the detailed description (0x45) is followed. Not assembled, and refused by name of their operands: every form
+# with a pointer in memory ("[...]").
+#
+# Operands: a, cc, x, y, sp, xl, yl, xh, yh; "#expression" an immediate; "(x)", "(y)", "(offset,x)", "(offset,y)", "(offset,sp)"; any
+# other expression a memory address or a label. A form is chosen by how the operand is written, not by what a name turns out to be: a
+# number up to 255 takes the one byte form where the instruction has one, an expression with a name always takes the longer one.
+#
+# A letter stands for a kind of operand:
+#   A a    C cc   X x    Y y    S sp   U xl   V yl   H xh   G yh
+#   # immediate byte      W immediate word     p a bit number 0 to 7     r label of a relative jump
+#   s address of one byte      l address of two bytes      e address of three bytes
+#   0 (x)   1 (byte,x)   2 (word,x)   3 (y)   4 (byte,y)   5 (word,y)   6 (byte,sp)   f (three bytes,x)   g (three bytes,y)
+# A row: mnemonic, a space, one letter for each operand, a space, the bytes of the operation code in hexadecimal. The byte operands follow
+# the operation code in the order written; "mov" stores them in the reverse order. A bit number is part of the operation code.
+
+$fn: as_stm8_table() -> ptr {
+    $ret "addw XW 1c;addw Xl 72bb;addw X6 72fb;addw YW 72a9;addw Yl 72b9;addw Y6 72f9;addw S# 5b;subw XW 1d;subw Xl 72b0;subw X6 72f0;subw YW 72a2;subw Yl 72b2;subw Y6 72f2;sub S# 52;bccm lp 9011;bcpl lp 9010;bres lp 7211;bset lp 7210;btjf lpr 7201;btjt lpr 7200;break  8b;ccf  8c;halt  8e;iret  80;nop  9d;rcf  98;ret  81;retf  87;rim  9a;rvf  9c;scf  99;sim  9b;trap  83;wfe  728f;wfi  8f;call l cd;call 0 fd;call 1 ed;call 2 dd;call 3 90fd;call 4 90ed;call 5 90dd;jp l cc;jp 0 fc;jp 1 ec;jp 2 dc;jp 3 90fc;jp 4 90ec;jp 5 90dc;callf e 8d;jpf e ac;int e 82;callr r ad;jra r 20;jrt r 20;jrf r 21;jrugt r 22;jrule r 23;jrnc r 24;jruge r 24;jrc r 25;jrult r 25;jrne r 26;jreq r 27;jrnv r 28;jrv r 29;jrpl r 2a;jrmi r 2b;jrsgt r 2c;jrsle r 2d;jrsge r 2e;jrslt r 2f;jrnh r 9028;jrh r 9029;jrnm r 902c;jrm r 902d;jril r 902e;jrih r 902f;cpw XW a3;cpw Xs b3;cpw Xl c3;cpw X3 90f3;cpw X4 90e3;cpw X5 90d3;cpw X6 13;cpw YW 90a3;cpw Ys 90b3;cpw Yl 90c3;cpw Y0 f3;cpw Y1 e3;cpw Y2 d3;div XA 62;div YA 9062;divw XY 65;exg AU 41;exg AV 61;exg Al 31;exgw XY 51;ldf Ae bc;ldf Af af;ldf Ag 90af;ldf eA bd;ldf fA a7;ldf gA 90a7;ldw XW ae;ldw Xs be;ldw Xl ce;ldw X0 fe;ldw X1 ee;ldw X2 de;ldw X6 1e;ldw sX bf;ldw lX cf;ldw 0Y ff;ldw 1Y ef;ldw 2Y df;ldw 6X 1f;ldw YW 90ae;ldw Ys 90be;ldw Yl 90ce;ldw Y3 90fe;ldw Y4 90ee;ldw Y5 90de;ldw Y6 16;ldw sY 90bf;ldw lY 90cf;ldw 3X 90ff;ldw 4X 90ef;ldw 5X 90df;ldw 6Y 17;ldw YX 9093;ldw XY 93;ldw XS 96;ldw SX 94;ldw YS 9096;ldw SY 9094;ld UA 97;ld AU 9f;ld VA 9097;ld AV 909f;ld HA 95;ld AH 9e;ld GA 9095;ld AG 909e;mov ss 45;mov l# 35;mov ll 55;mul XA 42;mul YA 9042;pop A 84;pop C 86;pop l 32;popw X 85;popw Y 9085;push A 88;push C 8a;push # 4b;push l 3b;pushw X 89;pushw Y 9089;rlwa X 02;rlwa XA 02;rlwa Y 9002;rlwa YA 9002;rrwa X 01;rrwa XA 01;rrwa Y 9001;rrwa YA 9001;";
+}
+# the operations of one byte of A with a source, and the low half of their operation codes
+$fn: as_stm8_with_a(ptr word) -> int64 {
+    $if (as_same(word, "sub")) { $ret 0; }
+    $if (as_same(word, "cp")) { $ret 1; }
+    $if (as_same(word, "sbc")) { $ret 2; }
+    $if (as_same(word, "and")) { $ret 4; }
+    $if (as_same(word, "bcp")) { $ret 5; }
+    $if (as_same(word, "ld")) { $ret 6; }
+    $if (as_same(word, "xor")) { $ret 8; }
+    $if (as_same(word, "adc")) { $ret 9; }
+    $if (as_same(word, "or")) { $ret 10; }
+    $if (as_same(word, "add")) { $ret 11; }
+    $ret -1;
+}
+# the operations on one byte in A or in memory
+$fn: as_stm8_on_byte(ptr word) -> int64 {
+    $if (as_same(word, "neg")) { $ret 0; }
+    $if (as_same(word, "cpl")) { $ret 3; }
+    $if (as_same(word, "srl")) { $ret 4; }
+    $if (as_same(word, "rrc")) { $ret 6; }
+    $if (as_same(word, "sra")) { $ret 7; }
+    $if (as_same(word, "sll") || as_same(word, "sla")) { $ret 8; }
+    $if (as_same(word, "rlc")) { $ret 9; }
+    $if (as_same(word, "dec")) { $ret 10; }
+    $if (as_same(word, "inc")) { $ret 12; }
+    $if (as_same(word, "tnz")) { $ret 13; }
+    $if (as_same(word, "swap")) { $ret 14; }
+    $if (as_same(word, "clr")) { $ret 15; }
+    $ret -1;
+}
+# the same on an index register, written with "w"
+$fn: as_stm8_on_word(ptr word) -> int64 {
+    $if (as_same(word, "negw")) { $ret 0; }
+    $if (as_same(word, "cplw")) { $ret 3; }
+    $if (as_same(word, "srlw")) { $ret 4; }
+    $if (as_same(word, "rrcw")) { $ret 6; }
+    $if (as_same(word, "sraw")) { $ret 7; }
+    $if (as_same(word, "sllw") || as_same(word, "slaw")) { $ret 8; }
+    $if (as_same(word, "rlcw")) { $ret 9; }
+    $if (as_same(word, "decw")) { $ret 10; }
+    $if (as_same(word, "incw")) { $ret 12; }
+    $if (as_same(word, "tnzw")) { $ret 13; }
+    $if (as_same(word, "swapw")) { $ret 14; }
+    $if (as_same(word, "clrw")) { $ret 15; }
+    $ret -1;
+}
+# an operand: the letters it can stand for, and the text of its expression
+$const: int64 OS_LETTERS <- 0;
+$const: int64 OS_TEXT <- 8;
+$const: int64 OS_BYTES <- 16;
+# whether every term of the expression is a number
+$fn: as_stm8_plain(ptr text) -> bool {
+    $var: int64 i <- 0;
+    $var: bool start <- true;
+    $while (byte_at(text, i) != 0) {
+        $var: int64 c <- byte_at(text, i);
+        $if (start && as_name_start(c)) { $ret false; }
+        $if (c == 43 || c == 45) { start <- true; }
+        $else $if (!as_blank(c)) { start <- false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# the value of an operand of numbers alone, or -1
+$fn: as_stm8_number(ptr cx, ptr a, ptr text) -> int64 {
+    $if (!as_stm8_plain(text)) { $ret -1; }
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_VALUE) < 0) { $ret -1; }
+    $ret rd(e, EX_VALUE);
+}
+$fn: as_stm8_operand(ptr cx, ptr a, ptr text) -> ptr {
+    $var: ptr o <- alloc(cx, OS_BYTES);
+    $var: int64 n <- str_len(text);
+    wrp(o, OS_TEXT, text);
+    $var: ptr is <- 0 as ptr;
+    $if (as_same(text, "a")) { is <- "A"; }
+    $else $if (as_same(text, "cc")) { is <- "C"; }
+    $else $if (as_same(text, "x")) { is <- "X"; }
+    $else $if (as_same(text, "y")) { is <- "Y"; }
+    $else $if (as_same(text, "sp")) { is <- "S"; }
+    $else $if (as_same(text, "xl")) { is <- "U"; }
+    $else $if (as_same(text, "yl")) { is <- "V"; }
+    $else $if (as_same(text, "xh")) { is <- "H"; }
+    $else $if (as_same(text, "yh")) { is <- "G"; }
+    $else $if (byte_at(text, 0) == 35) {
+        $var: ptr t <- as_trimmed(cx, text + 1, n - 1);
+        wrp(o, OS_TEXT, t);
+        $var: int64 v <- as_stm8_number(cx, a, t);
+        is <- "#W";
+        $if (v >= 0 && v < 8) { is <- "#Wp"; }
+    } $else $if (byte_at(text, 0) == 91) { as_fail(cx, a, "the forms with a pointer in memory are not assembled", text); }
+    $else $if (n > 2 && byte_at(text, 0) == 40 && byte_at(text, n - 1) == 41) {
+        $var: ptr inner <- as_trimmed(cx, text + 1, n - 2);
+        $if (as_same(inner, "x")) { is <- "0"; }
+        $else $if (as_same(inner, "y")) { is <- "3"; }
+        $else {
+            $var: ptr parts <- as_operands(cx, inner);
+            $if (list_len(parts) != 2) { as_fail(cx, a, "an indexed operand is \"(offset,x)\", \"(offset,y)\" or \"(offset,sp)\"", text); }
+            $var: ptr offset <- as_operand(parts, 0);
+            $var: ptr base <- as_operand(parts, 1);
+            $if (byte_at(offset, 0) == 91) { as_fail(cx, a, "the forms with a pointer in memory are not assembled", text); }
+            wrp(o, OS_TEXT, offset);
+            $var: int64 v <- as_stm8_number(cx, a, offset);
+            $if (as_same(base, "x")) {
+                $if (v < 0) { is <- "2f"; } $else $if (v < 256) { is <- "12f"; } $else $if (v < 65536) { is <- "2f"; } $else { is <- "f"; }
+            } $else $if (as_same(base, "y")) {
+                $if (v < 0) { is <- "5g"; } $else $if (v < 256) { is <- "45g"; } $else $if (v < 65536) { is <- "5g"; } $else { is <- "g"; }
+            } $else $if (as_same(base, "sp")) {
+                $if (v < 0 || v > 255) { as_fail(cx, a, "an offset from sp is a number from 0 to 255", text); }
+                is <- "6";
+            } $else { as_fail(cx, a, "an unknown index register", text); }
+        }
+    } $else {
+        $var: int64 v <- as_stm8_number(cx, a, text);
+        $if (v < 0) { is <- "lre"; } $else $if (v < 256) { is <- "slre"; } $else $if (v < 65536) { is <- "lre"; } $else { is <- "e"; }
+    }
+    wrp(o, OS_LETTERS, is);
+    $ret o;
+}
+$fn: as_stm8_is(ptr o, int64 letter) -> bool {
+    $var: ptr l <- rdp(o, OS_LETTERS);
+    $var: int64 i <- 0;
+    $while (byte_at(l, i) != 0) {
+        $if (byte_at(l, i) == letter) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# an operation code of one byte, or of two with the prefix in the upper
+$fn: as_stm8_code(ptr cx, ptr a, int64 code) -> void {
+    $if (code > 255) { as_byte(cx, a, code >&s 8); }
+    as_byte(cx, a, code);
+}
+$fn: as_stm8_far(ptr cx, ptr a, ptr text) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "a part operator gives no address", text); }
+    $var: int64 v <- 0;
+    $if (as_is_number(e)) {
+        v <- rd(e, EX_VALUE);
+        $if (v < 0 || v > 16777215) { as_fail(cx, a, "an address of three bytes is needed", text); }
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) { as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_ABS24, rdp(e, EX_PLUS), rd(e, EX_VALUE)); }
+    as_byte(cx, a, v >&s 16);
+    as_byte(cx, a, v >&s 8);
+    as_byte(cx, a, v);
+}
+$fn: as_stm8_value(ptr cx, ptr a, int64 letter, ptr o) -> void {
+    $var: ptr text <- rdp(o, OS_TEXT);
+    $if (letter == 35) { as_data(cx, a, text, 1); }
+    $else $if (letter == 87 || letter == 108 || letter == 50 || letter == 53) { as_data(cx, a, text, 2); }
+    $else $if (letter == 115 || letter == 49 || letter == 52 || letter == 54) { as_8051_address(cx, a, text); }
+    $else $if (letter == 101 || letter == 102 || letter == 103) { as_stm8_far(cx, a, text); }
+    $else $if (letter == 114) { as_8051_relative(cx, a, text, as_8051_label(cx, a, text)); }
+}
+# the operation code and the operands of the forms that follow one pattern; false when the instruction has no such form
+$fn: as_stm8_pattern(ptr cx, ptr a, ptr word, ptr all) -> bool {
+    $var: int64 count <- list_len(all);
+    $if (count == 2) {
+        $var: int64 low <- as_stm8_with_a(word);
+        $if (low < 0) { $ret false; }
+        $var: ptr first <- list_get(all, 0) as ptr;
+        $var: ptr other <- list_get(all, 1) as ptr;
+        $var: bool store <- false;
+        $if (!as_stm8_is(first, 65)) {
+            # the stores of "ld": the destination first
+            $if (low != 6 || !as_stm8_is(other, 65)) { $ret false; }
+            store <- true;
+            low <- 7;
+            other <- first;
+        }
+        $var: int64 code <- -1;
+        $var: int64 letter <- 0;
+        $if (!store && as_stm8_is(other, 35)) { code <- 160 + low; letter <- 35; }
+        $else $if (as_stm8_is(other, 115)) { code <- 176 + low; letter <- 115; }
+        $else $if (as_stm8_is(other, 108)) { code <- 192 + low; letter <- 108; }
+        $else $if (as_stm8_is(other, 48)) { code <- 240 + low; letter <- 48; }
+        $else $if (as_stm8_is(other, 49)) { code <- 224 + low; letter <- 49; }
+        $else $if (as_stm8_is(other, 50)) { code <- 208 + low; letter <- 50; }
+        $else $if (as_stm8_is(other, 51)) { code <- 0x9000 + 240 + low; letter <- 51; }
+        $else $if (as_stm8_is(other, 52)) { code <- 0x9000 + 224 + low; letter <- 52; }
+        $else $if (as_stm8_is(other, 53)) { code <- 0x9000 + 208 + low; letter <- 53; }
+        $else $if (as_stm8_is(other, 54)) {
+            # "ld a,(offset,sp)" and its store have codes of their own
+            $if (store) { code <- 0x6b; } $else $if (low == 6) { code <- 0x7b; } $else { code <- 16 + low; }
+            letter <- 54;
+        }
+        $if (code < 0) { $ret false; }
+        as_stm8_code(cx, a, code);
+        as_stm8_value(cx, a, letter, other);
+        $ret true;
+    }
+    $if (count != 1) { $ret false; }
+    $var: ptr o <- list_get(all, 0) as ptr;
+    $var: int64 low <- as_stm8_on_word(word);
+    $if (low >= 0) {
+        $if (as_stm8_is(o, 88)) { as_stm8_code(cx, a, 80 + low); $ret true; }
+        $if (as_stm8_is(o, 89)) { as_stm8_code(cx, a, 0x9000 + 80 + low); $ret true; }
+        $ret false;
+    }
+    low <- as_stm8_on_byte(word);
+    $if (low < 0) { $ret false; }
+    $var: int64 code <- -1;
+    $var: int64 letter <- 0;
+    $if (as_stm8_is(o, 65)) { code <- 64 + low; }
+    $else $if (as_stm8_is(o, 115)) { code <- 48 + low; letter <- 115; }
+    $else $if (as_stm8_is(o, 108)) { code <- 0x7200 + 80 + low; letter <- 108; }
+    $else $if (as_stm8_is(o, 48)) { code <- 112 + low; letter <- 48; }
+    $else $if (as_stm8_is(o, 49)) { code <- 96 + low; letter <- 49; }
+    $else $if (as_stm8_is(o, 50)) { code <- 0x7200 + 64 + low; letter <- 50; }
+    $else $if (as_stm8_is(o, 51)) { code <- 0x9000 + 112 + low; letter <- 51; }
+    $else $if (as_stm8_is(o, 52)) { code <- 0x9000 + 96 + low; letter <- 52; }
+    $else $if (as_stm8_is(o, 53)) { code <- 0x9000 + 64 + low; letter <- 53; }
+    $else $if (as_stm8_is(o, 54)) { code <- low; letter <- 54; }
+    $if (code < 0) { $ret false; }
+    # the code of "neg (offset,sp)" is zero
+    as_stm8_code(cx, a, code);
+    as_stm8_value(cx, a, letter, o);
+    $ret true;
+}
+$fn: as_stm8(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    $var: ptr all <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(ops)) { list_push(cx, all, as_stm8_operand(cx, a, as_operand(ops, i)) as int64); i <- i + 1; }
+    $var: ptr t <- as_stm8_table();
+    $var: bool named <- as_stm8_with_a(word) >= 0 || as_stm8_on_byte(word) >= 0 || as_stm8_on_word(word) >= 0;
+    $while (byte_at(t, 0) != 0) {
+        $var: int64 n <- 0;
+        $while (byte_at(t, n) != 32) { n <- n + 1; }
+        $var: ptr name <- copy_text(cx, t, n);
+        $var: int64 from <- n + 1;
+        $var: int64 m <- 0;
+        $while (byte_at(t, from + m) != 32) { m <- m + 1; }
+        $var: ptr letters <- t + from;
+        $var: int64 k <- from + m + 1;
+        $var: int64 code <- 0;
+        $while (byte_at(t, k) != 59) { code <- code * 16 + as_value_of_digit(byte_at(t, k)); k <- k + 1; }
+        t <- t + k + 1;
+        $if (!as_same(name, word)) { $continue; }
+        named <- true;
+        $if (m != list_len(ops)) { $continue; }
+        $var: bool fits <- true;
+        i <- 0;
+        $while (i < m) {
+            fits <- fits && as_stm8_is(list_get(all, i) as ptr, byte_at(letters, i));
+            i <- i + 1;
+        }
+        $if (!fits) { $continue; }
+        # a bit number is part of the operation code
+        i <- 0;
+        $while (i < m) {
+            $if (byte_at(letters, i) == 112) { code <- code + 2 * as_constant(cx, a, rdp(list_get(all, i) as ptr, OS_TEXT), 0, 7); }
+            i <- i + 1;
+        }
+        as_stm8_code(cx, a, code);
+        $var: bool reversed <- as_same(word, "mov");
+        i <- 0;
+        $while (i < m) {
+            $var: int64 j <- i;
+            $if (reversed) { j <- m - 1 - i; }
+            as_stm8_value(cx, a, byte_at(letters, j), list_get(all, j) as ptr);
+            i <- i + 1;
+        }
+        $ret;
+    }
+    $if (as_stm8_pattern(cx, a, word, all)) { $ret; }
+    $if (named) { as_fail(cx, a, "no form of this instruction takes these operands", word); }
+    as_fail(cx, a, "an unknown instruction", word);
+}

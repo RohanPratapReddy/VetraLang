@@ -1,0 +1,80 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and the start up code of an STM8 chip (docs/platform/vdk/29-mvc-chips.md). code.origin is 0x8000, where the maker's
+# programming manual PM0044 places the table of the 32 vectors, each the byte 0x82 and an address of three bytes; code.size ends at 64K or
+# below. data.origin is 0x20 or more: the first 32 bytes of RAM belong to the code of mvc. data.origin plus data.size is the end of RAM,
+# where the stack begins. stack.region, when given, is the number of bytes at the end of RAM the stack pointer stays in before it wraps
+# round; the variables then end below them. vectors says how many interrupt sources follow the vectors of reset and of "trap"; the program
+# defines the @interrupt functions mvc_irq_0 and so on, and mvc_swi for "trap", that it uses. No watchdog is served.
+
+$fn: chip_script_stm8(ptr cx, ptr b) -> void {
+    $if (!chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy: initialised data is copied from the program memory into RAM"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $if (code != 0x8000) { chip_bad_value(cx, "code.origin", "0x8000, where the processor finds its vectors"); }
+    $if (code + chip_number(cx, "code.size") > 0x10000) { chip_bad_value(cx, "code.size", "the program memory used ends at 64K or below: pointers of mvc hold 16 bits"); }
+    $if (data < 32) { chip_bad_value(cx, "data.origin", "at least 0x20: the first 32 bytes of RAM belong to the code of mvc"); }
+    $if (data + size > code) { chip_bad_value(cx, "data.size", "RAM ends below the program memory"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, chip_number(cx, "code.size"));
+    chip_memory(cx, b, "  data", data, size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) } > code");
+    chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) } > code");
+    chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.data .data.*) __mvc_data_end = .; } > data AT> code");
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) __mvc_bss_end = .; } > data");
+    $if (chip_has(cx, "stack.region")) {
+        $var: int64 region <- chip_number(cx, "stack.region");
+        $if (region < 64 || region > size) { chip_bad_value(cx, "stack.region", "at least 64 and at most data.size"); }
+        $var: int64 floor <- data + size - region;
+        chip_with(cx, b, "  ASSERT(__mvc_bss_end <= ", floor, ", \"mvc: the variables reach into the bytes the stack pointer of this chip stays in (stack.region)\")");
+        $var: ptr low <- buf_new(cx, 32);
+        chip_hex(cx, low, floor);
+        buf_byte(cx, low, 0);
+        chip_stack_symbols(cx, b, buf_data(low), data + size);
+    } $else { chip_stack_symbols(cx, b, "__mvc_bss_end", data + size); }
+    chip_line(cx, b, "}");
+}
+# the stack pointer as it is at the start: the next free byte
+$fn: chip_stm8_stack(ptr cx, ptr b) -> void { chip_line(cx, b, "    ldw x,#__mvc_stack_top\n    decw x\n    ldw sp,x"); }
+$fn: chip_startup_stm8(ptr cx, ptr b) -> void {
+    $var: int64 count <- chip_number(cx, "vectors");
+    $if (count > 30) { chip_bad_value(cx, "vectors", "at most 30: the table has 32 entries, of which reset and trap are two"); }
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    chip_line(cx, b, "    int mvc_reset\n    int mvc_swi");
+    $var: int64 k <- 0;
+    $while (k < count) {
+        chip_text_line(cx, b, "    int ", chip_number_name(cx, "mvc_irq_", k), "");
+        k <- k + 1;
+    }
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # no interrupts until the program asks for them
+    chip_line(cx, b, "    sim");
+    chip_stm8_stack(cx, b);
+    chip_line(cx, b, "    ldw x,#__mvc_data_start\n    ldw y,#__mvc_data_load\n.Lrs_copy:\n    cpw x,#__mvc_data_end\n    jreq .Lrs_copied\n    ld a,(y)\n    ld (x),a\n    incw x\n    incw y\n    jra .Lrs_copy");
+    chip_line(cx, b, ".Lrs_copied:\n    ldw x,#__mvc_bss_start\n.Lrs_clear:\n    cpw x,#__mvc_bss_end\n    jreq .Lrs_cleared\n    clr (x)\n    incw x\n    jra .Lrs_clear");
+    chip_line(cx, b, ".Lrs_cleared:\n    call main\n.Lrs_halt:\n    sim\n    jra .Lrs_halt");
+    # an interrupt without a handler: a development build reports it as kind 8, with no place
+    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_line(cx, b, "    sim");
+    $if (bare_on(cx)) {
+        chip_stm8_stack(cx, b);
+        chip_line(cx, b, "    call mvc_s8_report\n    .byte 0,0,0,8,0,0,0,0,0,0");
+    } $else { chip_line(cx, b, ".Lrs_stay:\n    jra .Lrs_stay"); }
+    # a handler the program does not define: weak, so that another object may define it
+    k <- -1;
+    $while (k < count) {
+        $var: ptr name <- "mvc_swi";
+        $if (k >= 0) { name <- chip_number_name(cx, "mvc_irq_", k); }
+        $if (!chip_defines(cx, name)) {
+            chip_text_line(cx, b, "    .weak ", name, "");
+            chip_text_line(cx, b, "", name, ":\n    jp mvc_default_vector");
+        } $else { chip_text_line(cx, b, "    .globl ", name, ""); }
+        k <- k + 1;
+    }
+}

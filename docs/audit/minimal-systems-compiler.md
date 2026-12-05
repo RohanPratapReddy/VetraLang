@@ -1231,3 +1231,24 @@ What remains:
 | 8051: `@progmem` constants read by `MOVC`, banked or extended memories, `--gc-sections`, `-g` | not built |
 | PIC, STM8, PIC24 and dsPIC, SuperH, C2000: tables, relocations, back ends | nothing written |
 | wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |
+
+## Pass of 2026-12-05: the STM8 back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; firmware probes (production and development builds) were built into ELF and flat binary
+images with `--chip=stm8s003f3` and via `mvc assemble --target=stm8` + `mvc link --target=stm8` (byte-identical to `mvc build`); the
+32-entry vector table (`0x82` + 24-bit address) and startup sequence (`sim`, `ldw x,#__mvc_stack_top`, `decw x`, `ldw sp,x`, `.data` copy,
+`.bss` clear, `call main`) were read as bytes against ST PM0044 Rev 3. Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=stm8`, `mvc link --target=stm8`, `mvc build --target=stm8`: assembler table (`assemble_stm8.vtra`), `EM_STM8` (186), back end (`back/stm8/`), arithmetic routines, development checks, interrupts, atomics, `$asm` | page 34, Section 9 |
+| start up code, linker script, descriptions `stm8` and `stm8s003f3`, `stack.region` chip key | page 29, Section 4.4 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking STM8 encodings and routines against anything independent | no `sdasstm8`, simulator, or board was used |
+| STM8: medium/large code models (>64 KiB), `--gc-sections`, `-g` | not built |
+| PIC (mid-range, enhanced mid-range, PIC18), PIC24 and dsPIC, SuperH, C2000: tables, relocations, back ends | nothing written |
+| wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |

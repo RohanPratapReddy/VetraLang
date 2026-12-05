@@ -146,7 +146,7 @@ of this page has a table or a back end. The assembler is also reached by two ver
 Seen (nothing run): every instruction form once, assembled and linked, and the flat bytes compared by hand with the opcode maps. Test,
 written and not yet run: `tests/vdk/tools/mvc/run/own_assembler.vtra`.
 
-PIC, STM8, PIC24 and dsPIC, SuperH and C2000 have no table and no back end.
+PIC, PIC24 and dsPIC, SuperH and C2000 have no table and no back end.
 
 ## 8. The 8051 back end (written 2026-12-05; images linked and bytes read, nothing run)
 
@@ -172,3 +172,24 @@ refused.
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.3. Tests, written and not yet run:
 `tests/vdk/tools/mvc/run/own_assembler.vtra`, `tests/vdk/tools/mvc/run/mcs51_images.vtra`. **No simulator, board or independent assembler of
 this family was used**: that the routines compute what they claim is not established (Section 6).
+
+## 9. The STM8 back end (written 2026-12-05; images linked and bytes read, nothing run)
+
+`mvc build --target=stm8` (firmware and kernel profiles), `mvc assemble --target=stm8`, and `mvc link --target=stm8` use `mvc`'s own
+assembler (`output/assemble_stm8.vtra`, following ST PM0044 Rev 3 Section 7) and own linker (`EM_STM8 = 186`, big endian, `.note.mvc`,
+`MVC_ABS24` for 24-bit vector/far addresses and `MVC_REL8` for relative branches). `-S`, `-c`, `--format=binary`, and `--chip` work;
+`--pic`, `--gc-sections`, `--thread-stack-limit`, and `-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers and data | 16-bit pointers (`usize`/`isize` = 2 bytes), big endian, code and data within the first 64 KiB (`code.origin = 0x8000`) |
+| scratch RAM | bytes `0x00` to `0x1F` of RAM belong to `mvc`'s back-end routines (`back/stm8/routines.vtra`); results return in `0x00`..`0x07` |
+| frames | on the hardware stack (`SP`), addressed via `ldw x,sp; addw x,#offset`; outgoing arguments packed by size; max frame 32000 bytes |
+| interrupts | `@interrupt` functions save `0x00`..`0x1F` across the handler and return with `iret`; `mvc_swi` handles `trap`, `mvc_irq_0`..`mvc_irq_29` handle interrupts |
+| atomics | `push cc; sim; ...; pop cc` (single processor) |
+| volatile | accesses of 8 bits only (`access_too_wide`) |
+| `$asm` | target `"stm8"`; `@cfg(target_arch = "stm8")`; up to 2 inputs of 16 bits in `X` and `Y`; output from `A` (1 byte) or `X` (2 bytes); `sp` cannot be clobbered |
+| assembler note | `MOV shortmem,shortmem` uses opcode `0x45` per PM0044 Section 7 detailed description; indirect pointer forms `[...]` are refused by name |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.4. **No simulator, board, or independent assembler (such as `sdasstm8`) was
+used**: the vector table, startup sequence, and ELF/flat binary bytes were checked by hand against PM0044.

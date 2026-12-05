@@ -455,7 +455,8 @@ $fn: as_line(ptr cx, ptr a, ptr s, int64 n) -> void {
     wr(a, AS_START, rd(rdp(a, AS_CURRENT), SE_AT));
     $if (byte_at(word, 0) == 46) { as_directive(cx, a, word, ops); $ret; }
     $if (rd(rdp(a, AS_CURRENT), SE_NOBITS) != 0) { as_fail(cx, a, "an instruction in a section without bytes", word); }
-    as_8051(cx, a, word, ops);
+    $if (rd(a, AS_MACHINE) == EM_STM8_MACHINE) { as_stm8(cx, a, word, ops); }
+    $else { as_8051(cx, a, word, ops); }
 }
 $fn: as_pass(ptr cx, ptr a, ptr source, int64 n, int64 pass) -> void {
     wr(a, AS_PASS, pass);
@@ -485,7 +486,9 @@ $fn: as_file(ptr cx, ptr path, ptr output) -> bool {
     wrp(a, AS_SYMBOLS, list_new(cx));
     wrp(a, AS_MAP, map_new(cx));
     wrp(a, AS_PATH, path);
-    wr(a, AS_MACHINE, EM_8051_MACHINE);
+    $var: int64 machine <- EM_8051_MACHINE;
+    $if (rd(cx, X_TARGET) == TARGET_STM8) { machine <- EM_STM8_MACHINE; }
+    wr(a, AS_MACHINE, machine);
     wr(a, AS_BIG, 1);
     # each pass begins in .text, which every object holds, empty or not
     as_pass(cx, a, buf_data(file), buf_len(file), 1);
