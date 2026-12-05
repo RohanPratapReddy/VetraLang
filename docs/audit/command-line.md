@@ -12,7 +12,7 @@ State on 2026-12-04. Code: [`vetra/vdk/tools/vcmd`](../../vetra/vdk/tools/vcmd/)
 | `vetra_libexec/compl`, `vetra_core` | the seed unit (compiler, seal units, `vcmd/front`); as `compl` it is the compiler, otherwise the seal and key words |
 | `vetra_libexec/` `var vpackage vfmt vlint vetradoc vtest vmake vdigest` | the development tools (`tool_support/build_tools.sh`) |
 | `vetra_libexec/` `vtra_lower vre vetra_key mvc` | optional; a failed build is reported and the command that needs it refuses; `VETRA_FRONT_SKIP="vre mvc"` leaves them out |
-| `vetra_libexec/` `build_stamp`, `explain_catalogue` | commit and date; the codes `vetra explain` knows, taken from the documents |
+| `vetra_libexec/` `build_stamp`, `explain_catalogue`, `diagnostic_bands` | commit and date; the codes `vetra explain` knows, taken from the documents and from the message table of the compiler sources; the master band table of the diagnostics convention, shown by `print diagnostic-codes` |
 
 With a fourth argument (a unit with its own `main`) only the seed unit is built, as before. `COMPL_SOURCE=DIR` takes the compiler sources from another folder. `build_compl.sh` was not changed.
 
@@ -22,7 +22,7 @@ The installation is not relocatable: the compiler inside it reads `prelude.vtra`
 
 | Words | State |
 | :--- | :--- |
-| selection | at a workspace root `build` and `check` take `--exclude=<member>` (repeatable, a member name), `check --all` takes every member; `-p` goes with neither |
+| selection | at a workspace root `build`, `check` and `test` take `--exclude=<member>` (repeatable, a member name), `check --all` takes every member; `-p` goes without it. For `test` it also goes without named sources |
 | `compile`, `build`, `check`, `emit-vbf`, `print target-list/file-names` | run the compiler; target `x86_64-linux`; emit `bin`/`elf64`/`vbf`; `--deterministic` compiles twice and compares |
 | feature switches | `compile`, `build`, `check`, `emit-vbf` and `vetrac` take `--disable=<name,...>`, `--enable=<name,...>` and `--preset=kernel` and give them to `compl`; `print feature-switches` lists the switches, defaults and kernel preset ([`../cli/vetra-makefile-and-build-system.md`](../cli/vetra-makefile-and-build-system.md), Section 3.3.4a). Unknown, empty and contradicting requests are refused before anything is read or written, among them `--enable` against the kernel preset, which `compl` itself would pass over silently. `--enable=python_layout` and `--enable=dynamic_values` are refused here with the reason, since `compl` refuses both. Switches are refused with `--from-vbf`, in `VETRAC_FLAGS` and by `test`. The compiler holds the kernels of its own tree under the preset; `--enable` of what the preset takes away, for a source in a `vdk/tools/vetrac/kernels` folder, is warned of (`W_CLI_KERNEL_PRESET`) and left to the compiler, since the dispatcher does not know the compiler's tree. The table in `vcmd/matrix/switches.vtra` repeats the compiler's; the runner compares the names |
 | `check --fix [--allow-dirty]` | rewrites the legacy statement spellings (`E0811`) through `vlint`, in the named files and folders or else in the sources of the package or default members, then checks; links are never written through, and a refusal of the check's own words comes before anything is written. It takes no `-p`, `--all` or `--exclude`. A finding that no rewrite settles is exit 9 when the check itself passes |
@@ -46,7 +46,7 @@ The installation is not relocatable: the compiler inside it reads `prelude.vtra`
 | `seal verify/inspect`, `keys fingerprint`, `inspect` of a sealed container | `vetra_core` |
 | `keys init/status/renew/strip/public/protect/unprotect/sign/verify` | the installation key tool `vetra_key` (see [`installation-key.md`](installation-key.md)). Without `--root` the root of this installation is added (Section 3); when it cannot be determined nothing is started (exit 2). `--json` and `--seal` are refused. Owner approved 2026-12-04 |
 | `vre`, `runtime verify`, `mvc` | forwarded to the installed product |
-| `image sha256/crc32c`, `tools`, `env`, `explain`, `completions`, `version`, help | built |
+| `image sha256/crc32c`, `tools`, `env`, `explain`, `completions`, `version`, help | built; `explain` knows the `CliToolError`, `ERR_MK_*`, `ERR_BOOT_*`, `SealError` and `ERR_BAND_*` members and the codes the compiler prints, not the rest of the registry |
 
 Refused, and nothing is done:
 
@@ -65,6 +65,7 @@ Refused, and nothing is done:
 | Rule | How it is met |
 | :--- | :--- |
 | arguments as vectors, helpers from the installation only (`VP-VDK-05`) | `execve` of `vetra_libexec/<name>` beside `/proc/self/exe`; no shell, no `PATH`, no current folder |
+| a stopped `vetra` leaves no work running | each helper is told to terminate when `vetra` dies before it (parent death signal, kept across `execve`), whatever ended `vetra`; before this, `vetra make` killed alone left `vmake` running its remaining commands. `vmake` ends its commands on it, up to a few seconds later. What other helpers do with their own children is theirs: the programs of a running test are not covered |
 | verifier not selectable (`VF-14`, `VP-SUP-04`) | `--verifier` is refused; `vpackage` verifies signatures itself with the standard library and runs no helper for it; `VETRA_VERIFIER` is removed from the environment of every helper |
 | the environment cannot weaken a compile (`VF-21`) | `VETRAC_FLAGS` may add only `-O0` to `-O3`, `-C opt-level=N`, `-C lto=off`, `--lto=off`, `--profile=dev`, `--check`, `--deterministic`, `--poison`, `--stats`, `--ssa`, `--dump-tokens`, `--bypass=refuse`; any other word is refused (`E9230`) and has to stand on the command line. The command line page calls the variable "extra flags" without this limit |
 | environment of helpers | `LD_*`, `DYLD_*`, `PYTHON*`, `VETRA_VERIFIER`, `VETRA_REGISTRY_TOKEN*` removed; `PWD` set |
@@ -88,7 +89,16 @@ Refused, and nothing is done:
 
 Checked on 2026-12-04. Compiler: a private copy of the stable compiler. Compiler sources of the installation: a snapshot of the committed tree (another change was in progress in `vetrac/compl`). The dispatcher and all helpers including `vtra_lower`, `vre`, `vetra_key` and `mvc` built.
 
-Latest pass (the threads of `vtest`, the kernels of the tree; compiler of 2026-12-04 23:37, compiler sources, `vfmt` and kernels of `f86724098`):
+Latest pass (helpers bound to `vetra`, `test --exclude`, compiler codes in `explain`; 2026-12-05). The committed tree `9fd2a6e13` was copied into scratch and built there, helpers by a compiler built from its sources with the stable compiler, since the compiler refuses raw memory in sources outside its own tree:
+
+| Run | Result |
+| :--- | :--- |
+| the committed tree: dispatcher and all helpers built, `tests/vdk/tools/vcmd/run_matrix_tests.sh` (first run since `vmake` got its guard processes) | 584 passed, 0 failed |
+| the same with the changes of this pass, with new cases for `test --exclude`, `vetra make` ended by `TERM` and by `KILL`, the codes of `explain`, `print diagnostic-codes`, translation of the C, C++, Java and Rust samples (translated, lowered and run) and the zsh and fish completion folders | 638 passed, 0 failed |
+| `compl --integer-slash --check` of the dispatcher | clean |
+| `$test` files under `tests/vdk/tools/vcmd/` | not run (they wait for the owner's approval) |
+
+The pass before that (the threads of `vtest`, the kernels of the tree; compiler of 2026-12-04 23:37, compiler sources, `vfmt` and kernels of `f86724098`):
 
 | Run | Result |
 | :--- | :--- |
@@ -173,12 +183,12 @@ The pass before (compiler of 02:25):
 | the root that `keys` adds | checked on the words it builds (`key_root`); no key word was run without `--root` |
 | `tests/vdk/tools/seal/run_seal_tests.sh` | not run again; the seal units and the seed unit's sources in `vcmd` did not change. Last run: library 58, trust 96, command line 79 passed |
 
-Not covered by a test: `translate` of C, C++, Java and Rust; `completions --install` for zsh and fish; `inspect` of a sealed container through the new dispatcher (the seal runner covers `seal inspect`).
+Not covered by a test: `inspect` of a sealed container through the new dispatcher (the seal runner covers `seal inspect`).
 
 ## 6. Open, resume here
 
 1. End to end tests of the matrix as Vetra tests: a `.vtra` test cannot yet build an installation; the shell runner has to be replaced. A replacement under `tests/vdk/tools/vcmd/` could not be run while those tests wait for the owner.
-2. Workspaces: `$shared_settings` has no stated order against profiles; `test` takes no `--exclude`; compiler lints named in `$lints` have no effect on a compile; `run` starts nothing in any case. Profiles: the other keys need compiler switches.
+2. Workspaces: `$shared_settings` has no stated order against profiles; compiler lints named in `$lints` have no effect on a compile; `run` starts nothing in any case. Profiles: the other keys need compiler switches.
 3. Registries over a network, `--sanitize`, LTO, other targets, SARIF other than that of `test`, `doc --open`, coverage: not built.
 4. Sandbox: `--sandbox=strict` (confining reads), `__mk_shell_sandbox__`/`$allow_net`; what `vmake` still refuses is listed in [`development-tools.md`](development-tools.md). Without `--sandbox=on`, `make` runs rules unconfined; `test` always does.
 5. Outputs are checked before the helper writes them; someone who can write in the output folder could still swap in a link between the two.

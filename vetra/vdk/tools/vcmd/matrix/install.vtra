@@ -70,7 +70,8 @@ $fn: child_environment(c: &Ctx) -> $list[str] {
 }
 
 # runs args[0], a full path, and waits. With quiet_output the standard output of the program goes to the standard error, which keeps the
-# standard output of a --json invocation free of other text.
+# standard output of a --json invocation free of other text. The program is told to terminate when vetra dies before it, so that a signal
+# sent to vetra alone reaches the work (vmake ends its commands on it).
 $fn: spawn(c: &Ctx, args: &$list[str], quiet_output: bool) -> int64 {
     $var: $list[str] env <- child_environment(c);
     $var: int64 block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64);
@@ -88,8 +89,14 @@ $fn: spawn(c: &Ctx, args: &$list[str], quiet_output: bool) -> int64 {
     }
     store_i64(environment + env.len() * 8, 0);
     $var: ptr program <- h_cstr(args[0]);
+    $var: int64 own <- $sys_call(39);
     $var: int64 child <- h_fork();
     $if (child == 0) {
+        # prctl PR_SET_PDEATHSIG, SIGTERM; kept across execve. vetra may have died before the request was made
+        $sys_call(157, 1, 15, 0, 0, 0);
+        $if ($sys_call(110) != own) {
+            $sys_exit(143);
+        }
         $if (quiet_output) {
             $sys_call(33, 2, 1);
         }

@@ -288,7 +288,7 @@ $test: "gate_exit_class_table" {
 vetra test [filter] [--all] [--vmem-ecc-inject] [--ckpt-roundtrip] [--coverage] [--sarif]
            [--list] [--exact] [--skip=<filter>...] [--ignored|--include-ignored] [--shuffle [--seed=<u64>]]
            [--test-threads=<n|auto>] [--shared-folder] [--timeout=<dur>] [--fail-fast|--no-fail-fast] [--nocapture]
-           [--junit=<path>] [--sched-fuzz] [--deadlock-check] [--fail-if-empty] [--doc] [--package=<m>...]
+           [--junit=<path>] [--sched-fuzz] [--deadlock-check] [--fail-if-empty] [--doc] [--package=<m>...] [--exclude=<m>...]
 vetra bench [filter] [--warmup=10] [--iters=1000] [--big-o] [--baseline=main]
             [--save-baseline=<name>] [--compare=<name>] [--noise-threshold=<pct>] [--json] [--pmu=<events>] [--no-run]
 vetra fuzz <target_fn> [--max-time=60s] [--seed=42] [--corpus=./corpus]
@@ -303,6 +303,7 @@ vetra fuzz <target_fn> [--max-time=60s] [--seed=42] [--corpus=./corpus]
 | `--shuffle` / `--seed` | off / random, printed | Deterministic schedule permutation of test order; the seed is always printed so a failure is reproducible (`pytest-randomly`, `cargo test -Zrandomize`) |
 | `--test-threads` | `auto` (the number of processors); `1` with `--shared-folder` | Number of concurrent `$routine` test workers; `1` forces serial. Without the flag a count from `-j`/`--threads`, `VETRA_THREADS` or `build.jobs` is used, except with `--shared-folder`. The runner as built runs that many tests of one file at once |
 | `--shared-folder` | off (each test runs in a new, empty working folder) | Run the tests in the folder `vetra test` was started in |
+| `--exclude` | none | At a workspace root without named sources: leave a member out of `--all` or of the default members. It goes without `--package`; an unknown name is `ERR_CLI_WORKSPACE_MEMBER_MISSING` |
 | `--timeout` | `60s` per test | Cooperative cancellation through `CancelToken`, then forced `$routine` teardown; timeout is a failure (`4`) |
 | `--vmem-ecc-inject` | off | Injects single-bit/double-bit ECC faults into `$vmem` pages (`E8312`) to exercise scrubbers |
 | `--ckpt-roundtrip` | off | Saves then restores a checkpoint after every `$stmac` transition and compares state (`E8314`) |
@@ -371,7 +372,7 @@ vetra uninstall <pkg_name> [--root=<dir>]
 | `repl` | Interactive session on the interpreter/JIT tier ([`interpreter-engine.md`](../engines/interpreter-engine.md)); line editing, history and completion from `$std::devtools::cli::repl` | `python`, `jshell`, `evcxr`, `ghci` |
 | `install` / `uninstall` | Installs a package's `$bin` targets into `<root>/bin` (default `$VETRA_HOME/bin`), recording them in `<root>/.install.yml` | `cargo install`, `pipx install`, `go install`, `mvn install` (artifact-level) |
 
-`vetra explain` also knows the `SealError` members (`ERR_SEAL_*`) and the VBF diagnostics; `vetra env` prints the seal scopes in effect, the key backend and the active engine default (`run.engine`), never a secret; `vetra completions` includes `seal`, `keys`, `vbf`, `image`, `tools`, `runtime`. `vetra explain` reads a built-in catalogue generated from the code registry; the catalogue is versioned with the toolchain so that `explain` output never refers to a retired code.
+`vetra explain` also knows the `SealError` members (`ERR_SEAL_*`) and the VBF diagnostics; `vetra env` prints the seal scopes in effect, the key backend and the active engine default (`run.engine`), never a secret; `vetra completions` includes `seal`, `keys`, `vbf`, `image`, `tools`, `runtime`. `vetra explain` reads a built-in catalogue generated from the code registry; the catalogue is versioned with the toolchain so that `explain` output never refers to a retired code. As built, the catalogue holds the `CliToolError`, `ERR_MK_*`, `ERR_BOOT_*`, `SealError` and error band (`ERR_BAND_*`) members and every code the installed compiler prints, with the compiler's one line of text; the other registry codes, the long explanations and the reproducers are not in it. A helper that `vetra` started is told to terminate when `vetra` dies before it, so that a signal sent to `vetra` alone reaches the work; `vmake` then ends its commands, which can take a few seconds after `vetra` itself has ended.
 
 ---
 

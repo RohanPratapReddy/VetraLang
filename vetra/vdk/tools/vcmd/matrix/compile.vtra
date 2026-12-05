@@ -919,6 +919,14 @@ $fn: print_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         sw_print();
         $ret ST_OK;
     }
+    $if (key == "diagnostic-codes" && words.len() == 1) {
+        $var: $list[uint8] bands <- [];
+        $if (h_read_file(tool_path(c, "diagnostic_bands"), 1048576, &mut bands) != H_READ_OK) {
+            $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "the band table is not part of this installation");
+        }
+        h_out(h_str_range(&bands, 0, bands.len()));
+        $ret ST_OK;
+    }
     $if (key == "target-list" && words.len() == 1) {
         h_out("x86_64-linux\n");
         $ret ST_OK;
@@ -935,10 +943,10 @@ $fn: print_command(c: &mut Ctx, args: &$list[str]) -> int64 {
         }
         $ret ST_OK;
     }
-    $if (key == "target-list" || key == "file-names" || key == "feature-switches") {
+    $if (key == "target-list" || key == "file-names" || key == "feature-switches" || key == "diagnostic-codes") {
         $ret bad_flag(c, "print " + key + ": wrong number of arguments");
     }
-    $if (key == "cfg" || key == "target-features" || key == "target-cpus" || key == "sysroot" || key == "crate-name" || key == "native-static-libs" || key == "diagnostic-codes") {
+    $if (key == "cfg" || key == "target-features" || key == "target-cpus" || key == "sysroot" || key == "crate-name" || key == "native-static-libs") {
         $ret not_built(c, "vetrac print " + key);
     }
     $ret fail(c, "ERR_CLI_UNKNOWN_PRINT_KEY", key);

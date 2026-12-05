@@ -110,7 +110,20 @@ docs=$here/../../../../docs
     awk '/^ *ERR_SEAL_[A-Z0-9_]+ *= *[0-9]+, *#/ {
         name = $1; code = $3; sub(/,$/, "", code); text = $0; sub(/^[^#]*# */, "", text); gsub(/\t/, " ", text)
         print name "\tE" code "\t-\t" text }' "$docs/platform/seal/6-verification-pipeline-and-error-codes.md"
+    sed 's/\\|/\//g' "$docs/conventions/error-handling-and-diagnostics.md" | awk -F'|' '
+        function clean(s) { gsub(/`/, "", s); gsub(/\t/, " ", s); sub(/^ +/, "", s); sub(/ +$/, "", s); return s }
+        /^\| `E1[01][0-9][0-9]` \| `ERR_BAND_/ { print clean($3) "\t" clean($2) "\t-\t" clean($4) }'
+    # the codes the compiler of this installation prints, with its own words
+    awk '/^\$fn: diag_text\(/ { on = 1 }
+        on && /^}/ { on = 0 }
+        on && /^ *[0-9]+ => [{] [$]ret "/ {
+            code = $1; text = $0; sub(/^[^"]*"/, "", text); sub(/"; *[}][^"]*$/, "", text); gsub(/\\"/, "\"", text); gsub(/\t/, " ", text)
+            printf "E%04d\t-\t-\t%s\n", code, text }' "$compl_src/common/base.vtra"
 } > "$libexec/explain_catalogue"
+# the master band table that `vetra print diagnostic-codes` shows
+sed -n '/^## 8\.2 Master Band Table/,/^### 8\.2\.1/p' "$docs/conventions/error-handling-and-diagnostics.md" | sed 's/\\|/\//g' | awk -F'|' '
+    function clean(s) { gsub(/`/, "", s); gsub(/\t/, " ", s); sub(/^ +/, "", s); sub(/ +$/, "", s); return s }
+    /^\| `E[0-9]/ { print clean($2) "\t" clean($3) }' > "$libexec/diagnostic_bands"
 
 "$compl_bin" --profile=release "$here/matrix/program.vtra" -o "$bin/.vetra_new"
 mv -f -- "$bin/.vetra_new" "$out"

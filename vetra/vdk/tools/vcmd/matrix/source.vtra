@@ -650,6 +650,11 @@ $fn: test_profile_words(c: &mut Ctx, out: &mut $list[str]) -> int64 {
 # the sources vetra test takes at a workspace root when none is named: src and tests of the members that named lists, of all with every,
 # else of the default members. Elsewhere nothing is added, and naming a member is refused. Without with_tests only src is taken.
 $fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, with_tests: bool, is: &mut bool, inputs: &mut $list[str]) -> int64 {
+    $var: $list[str] none <- [];
+    $ret member_sources_without(c, named, &none, every, with_tests, is, inputs);
+}
+# the same with the members of excluded left out
+$fn: member_sources_without(c: &mut Ctx, named: &$list[str], excluded: &$list[str], every: bool, with_tests: bool, is: &mut bool, inputs: &mut $list[str]) -> int64 {
     $var: Workspace w <- mn_workspace_new();
     $if (c.root.length > 0) {
         $var: str fault <- mn_workspace(c.root, is, &mut w);
@@ -661,10 +666,23 @@ $fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, with_tests: bo
         $if (named.len() > 0) {
             $ret bad_flag(c, "--package belongs to vetra test at a workspace root");
         }
+        $if (excluded.len() > 0) {
+            $ret bad_flag(c, "--exclude belongs to vetra test at a workspace root");
+        }
         $ret ST_OK;
     }
     $if (every && named.len() > 0) {
         $ret bad_flag(c, "--all and --package contradict each other");
+    }
+    $if (excluded.len() > 0 && named.len() > 0) {
+        $ret bad_flag(c, "--package names members: it goes without --exclude");
+    }
+    $var: uint64 e <- 0;
+    $while (e < excluded.len()) {
+        $if (!mn_holds(&w.names, excluded[e])) {
+            $ret fail(c, "ERR_CLI_WORKSPACE_MEMBER_MISSING", "no member of the workspace is named " + excluded[e]);
+        }
+        e <- e + 1;
     }
     $var: uint64 i <- 0;
     $while (i < named.len()) {
@@ -676,7 +694,7 @@ $fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, with_tests: bo
     $var: $list[uint64] chosen <- [];
     i <- 0;
     $while (i < w.names.len()) {
-        $if (every || mn_holds(named, w.names[i])) {
+        $if ((every || mn_holds(named, w.names[i])) && !mn_holds(excluded, w.names[i])) {
             chosen.push(i);
         }
         i <- i + 1;
@@ -684,9 +702,14 @@ $fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, with_tests: bo
     $if (!every && named.len() == 0) {
         i <- 0;
         $while (i < w.chosen.len()) {
-            chosen.push(w.chosen[i]);
+            $if (!mn_holds(excluded, w.names[w.chosen[i]])) {
+                chosen.push(w.chosen[i]);
+            }
             i <- i + 1;
         }
+    }
+    $if (excluded.len() > 0 && chosen.len() == 0) {
+        $ret bad_flag(c, "--exclude leaves no member");
     }
     i <- 0;
     $while (i < chosen.len()) {
@@ -709,6 +732,7 @@ $fn: member_sources(c: &mut Ctx, named: &$list[str], every: bool, with_tests: bo
 
 $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     $var: $list[str] members <- [];
+    $var: $list[str] excluded <- [];
     $var: bool every <- false;
     $var: $list[str] pass <- [];
     $var: $list[str] words <- [];
@@ -758,6 +782,14 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
                 $ret bad_flag(c, "--package needs a member name");
             }
             members.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--exclude", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--exclude needs a member name");
+            }
+            excluded.push(v);
             $continue;
         }
         $if (a == "--list" || a == "--exact" || a == "--fail-fast" || a == "--no-fail-fast" || a == "--fail-if-empty" || a == "--nocapture" || a == "--ignored" || a == "--include-ignored" || a == "--shuffle" || a == "--shared-folder" || a == "--doc") {
@@ -861,15 +893,15 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $var: bool workspace <- false;
     $if (inputs.len() == 0) {
-        status <- member_sources(c, &members, every, true, &mut workspace, &mut inputs);
+        status <- member_sources_without(c, &members, &excluded, every, true, &mut workspace, &mut inputs);
         $if (status != ST_OK) {
             $ret status;
         }
         $if (!workspace) {
             default_folders(c, true, &mut inputs);
         }
-    } $elif (members.len() > 0) {
-        $ret bad_flag(c, "--package and named sources contradict each other");
+    } $elif (members.len() > 0 || excluded.len() > 0) {
+        $ret bad_flag(c, "--package and --exclude choose members: they go without named sources");
     }
     $if (inputs.len() == 0) {
         $if (workspace) {
