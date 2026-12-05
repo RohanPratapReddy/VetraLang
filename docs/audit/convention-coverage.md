@@ -18,15 +18,15 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 
 | Section | State | Note |
 | :--- | :--- | :--- |
-| 1 namespace | not accepted | `@namespace`, resource structs (their fields are refused by name), `::` across namespaces |
+| 1 namespace | not accepted | `$namespace` and `@namespace` refused by name (written, untested), resource structs (their fields are refused by name), `::` across namespaces |
 | 2.1 building a struct | partly | accepted but for array fields written `T[n] x` and `str{n} x`; resource form refused by name |
 | 2.2 modifying a struct (`@struct`, `.add`, `.chg`, `.rm`, `$vars`, `$overload`) | accepted | for a non generic struct of the same file, below its declaration; with namespace (2.2 f) not accepted |
-| 2.3 instances | partly | positional, named, default, literal and versioned (`"P.v"`) forms accepted; `.add/.rm/.chg` on instances, `p["x"]`, `$keys`, `$dtypes`, unpacking not accepted |
+| 2.3 instances | partly | positional, named, default, literal and versioned (`"P.v"`) forms accepted; `.add/.rm/.chg` on instances, `p["x"]`, `$keys`, `$dtypes`, `(*values) = p` written, untested (Section 4); `{*kvs}` and `.add/.rm` refused by name |
 | 2.4 layout and ABI | partly | `@repr(packed)` (numbers, `bool`, `char` and align 1 members; reference to a misaligned field refused; `@struct` modifications keep it) and `size_of[T]()`/`align_of[T]()` written, compiled only (Section 4); `@align(N)`, `@repr(align(n))`, field reordering, niche rules not built or not probed |
 | 2.5 derives and methods | partly | `Clone`, `PartialEq`, `Debug`, `Default` and the receiver rule accepted; `Ord`, `Hash`, `Copy` rules not probed |
 | 3.1 building a function | partly | quoted and `$name <-` names accepted; micro and nano routine spellings, `ack` not probed |
 | 3.2 modifying a function (`@fn`, `$fslf`, `$overload`) | accepted | for a plain function of the same file, below its declaration; with namespace (3.2 c) not accepted |
-| 3.3 calling | partly | plain calls, `"f"(..)`, `$fn:"f"(..)` and versions `"f.v"(..)` accepted; `func(&(*args))` not accepted |
+| 3.3 calling | partly | plain calls, `"f"(..)`, `$fn:"f"(..)` and versions `"f.v"(..)` accepted; `func(&(*args))` to a variadic parameter written, untested |
 | 3.4 parameters | partly | defaults, order of defaults, named arguments, typed variadics, taking tuples apart accepted; `**kwargs`, `...any` dynamic only; compile time packs not accepted |
 | 3.5, 3.6 execution classes, calling convention | not probed | |
 | 4.1 building a class | partly | headers, `$init`, `$drop`, static methods, parent calls accepted; static attributes, `$var:` attributes, composed `$struct:` members, inheritance blocks, `$idep` and `E0809` written but untested (Section 4); the `$attr` stage (dynamic only) not |
@@ -66,7 +66,8 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 | `T[n] name` and `T{n} name` as array fields, `char[n]`; quoted type names after `$impl` | compiled into the compiler; no program run |
 | indented layout: dictionary and set comprehensions with one loop | a probe compiled, not run (`lang/layout_comprehensions`) |
 | indented layout: `finally`, `except .. as e`, `EOFError`, `del`, functions inside functions and `nonlocal`, `None` and optional values, comprehensions with several loops and `sum`/`any`/`all`/`list`/`set` of generator expressions, `print`, `input` (page 26 Section 7.1); prelude `ly_write`, `ly_input`, `ly_error_text` | compiled into the compiler; one probe program compiled, nothing run, refusals not exercised |
-| `vfmt` leaves indented files unchanged | compiled; not run |
+| `vfmt` formats indented files by their own rules; `@test` before a function in indented files | compiled; not run |
+| `@repr(packed)`, `size_of[T]()`, `align_of[T]()`; `(*values) = s`; `&(*pack)`; `$namespace`/`@namespace` refused | probe programs compiled, none run; of the refusals only the packed member and misaligned reference ones were seen |
 | member names ending `_$` and `E0810` (`struct,classes-and-functions.md` 4.4) | compiled; not run |
 | static class attributes `$static $attr`, reached as `Class::name` | compiled; not run |
 | indented layout: chains of comparisons, loop `else`, `with`, `try`/`except`/`raise`, list comprehensions | compiled into the compiler; no program run |
