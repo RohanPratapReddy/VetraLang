@@ -7,7 +7,7 @@ $lang: 6;
 $import: ../core/bits;
 $import: bus;
 
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc")))
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc", target_arch = "msp430")))
 $fn: mmio_read(ptr base, uint64 offset, int64 width) -> uint64 {
     $var: ptr at <- base + offset as int64;
     $if (width == 1) { $ret read_volatile(at as *uint8) as uint64; }
@@ -15,7 +15,7 @@ $fn: mmio_read(ptr base, uint64 offset, int64 width) -> uint64 {
     $if (width == 4) { $ret read_volatile(at as *uint32) as uint64; }
     $ret read_volatile(at as *uint64);
 }
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc")))
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc", target_arch = "msp430")))
 $fn: mmio_write(ptr base, uint64 offset, int64 width, uint64 value) -> void {
     $var: ptr at <- base + offset as int64;
     $if (width == 1) { write_volatile(at as *uint8, value as uint8); $ret; }
@@ -39,14 +39,34 @@ $fn: mmio_write(ptr base, uint64 offset, int64 width, uint64 value) -> void {
     $if (width == 2) { write_volatile(at as *uint16, value as uint16); $ret; }
     $if (width == 4) { write_volatile(at as *uint32, value as uint32); }
 }
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc")))
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc", target_arch = "msp430")))
 $fn: mmio_widest() -> uint8 { $ret 8; }
 @cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc"))
 $fn: mmio_widest() -> uint8 { $ret 4; }
-# false, with a bus that refuses everything, for an address that is zero or no multiple of 8, or a window that wraps
+# MSP430 (small model): accesses of one and two bytes; a bus refuses 4 and 8, and a window ends within the 64 KiB of an address
+@cfg(target_arch = "msp430")
+$fn: mmio_read(ptr base, uint64 offset, int64 width) -> uint64 {
+    $var: ptr at <- base + offset as int64;
+    $if (width == 1) { $ret read_volatile(at as *uint8) as uint64; }
+    $if (width == 2) { $ret read_volatile(at as *uint16) as uint64; }
+    $ret 0xFFFFFFFFFFFFFFFF;
+}
+@cfg(target_arch = "msp430")
+$fn: mmio_write(ptr base, uint64 offset, int64 width, uint64 value) -> void {
+    $var: ptr at <- base + offset as int64;
+    $if (width == 1) { write_volatile(at as *uint8, value as uint8); $ret; }
+    $if (width == 2) { write_volatile(at as *uint16, value as uint16); }
+}
+@cfg(target_arch = "msp430")
+$fn: mmio_widest() -> uint8 { $ret 2; }
+@cfg(target_arch = "msp430")
+$fn: mmio_end() -> uint64 { $ret 0x10000; }
+@cfg(not(target_arch = "msp430"))
+$fn: mmio_end() -> uint64 { $ret 0xFFFFFFFFFFFFFFFF; }
+# false, with a bus that refuses everything, for an address that is zero or no multiple of 8, or a window that wraps or leaves the addresses
 $fn: mmio_start(&mut RegisterBus b, uint64 base, uint64 length) -> bool {
     $var: uint64 end <- 0;
-    $if (base == 0 || (base & 7) != 0 || !bits_add(base, length, &mut end)) {
+    $if (base == 0 || (base & 7) != 0 || !bits_add(base, length, &mut end) || end > mmio_end()) {
         bus_start(b, mmio_read, mmio_write, 0 as ptr, 0);
         $ret false;
     }

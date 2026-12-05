@@ -174,9 +174,12 @@ The toolkit (`vetra/vdk/vre/vlib/mvc`) on the 32 bit targets: `communication`, `
 `network`, `operations`, `services`, `verify`, `arch/arm64` and `arch/riscv64` were accepted when compiled facade by facade for `riscv32` and
 `armv7m` (compiling shows nothing about behaviour with 32 bit sizes); `arch/x86_64` and `firmware` (Microsoft x64 convention of UEFI) are x86 only.
 `hardware` and `kernel` have 32 bit forms: a register bus on memory mapped registers refuses accesses of 64 bits there, and the deferred work queue
-counts in 32 bit words (`every_module_builds` compiles both). `library/kernel` of the compiler switches stacks on x86-64, RV32 and Cortex-M (the
-last two never run; the ticket spinlock needs exclusive access, which ARMv6-M lacks); paging, privilege and fault pieces stay x86-64 only. The
-toolkit and `library/kernel` are not offered for AVR.
+counts in words of the pointer's width (`every_module_builds` compiles both). On MSP430 the memory mapped bus takes accesses of one and two
+bytes inside the 64 KiB of addresses, and the deferred queue holds at most 0x4000 pieces (written 2026-12-05, compiled only). Device barriers
+on SPARC, Xtensa, AVR and MSP430 are `mvc`'s own full fence (the module's header says what that rests on); WebAssembly has none. `library/kernel`
+of the compiler switches stacks on x86-64, RV32 and Cortex-M (the last two never run); its spinlock, and so the facade, needs fetch and add and
+compare and swap on words of 32 bits and is refused by name on SPARC V8, Xtensa, ARMv4T, ARMv5TE, ARMv6-M, AVR and MSP430. Paging, privilege and
+fault pieces stay x86-64 only. The toolkit is not offered for AVR.
 
 ## 8. AVR and Xtensa
 

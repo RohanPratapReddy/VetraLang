@@ -1931,6 +1931,14 @@ $fn: layer_admitted(ptr cx, ptr at, ptr path) -> void {
     $if (profile == PROFILE_FIRMWARE && starts_with(path, join_text(cx, root, "kernel/"))) { fail(cx, at, "profile_refused", "the kernel library is not part of the firmware profile"); }
     $if (profile != PROFILE_USER && starts_with(path, join_text(cx, root, "user/"))) { fail(cx, at, "profile_refused", "the user library is part of the user profile only"); }
     $if (other_system(cx) && starts_with(path, join_text(cx, root, "user/"))) { fail(cx, at, "unsupported_target", "the user library stands on the system calls of Linux; it is not built for another system"); }
+    $if (lacks_word_exchange(cx) && starts_with(path, join_text(cx, root, "kernel/spinlock."))) {
+        fail(cx, at, "unsupported_target", "the spinlock of the kernel library, and so the library/kernel facade, needs fetch and add and compare and swap on words of 32 bits, which this target does not have (SPARC V8, Xtensa, ARMv4T, ARMv5TE, ARMv6-M, AVR, MSP430): import other modules one by one and mask interrupts around shared data");
+    }
+}
+$fn: lacks_word_exchange(ptr cx) -> bool {
+    $var: int64 target <- rd(cx, X_TARGET);
+    $if (target == TARGET_SPARC || target == TARGET_XTENSA || target == TARGET_AVR || target == TARGET_MSP430) { $ret true; }
+    $ret target == TARGET_THUMB && (rd(cx, X_CORE) == CORE_ARMV6M || arm_before_v6(cx));
 }
 $fn: load_module(ptr cx, ptr at, ptr path) -> void {
     $var: ptr p <- normal_path(cx, path);
