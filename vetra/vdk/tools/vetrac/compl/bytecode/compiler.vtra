@@ -6361,6 +6361,15 @@ $fn: enum_value_call(ptr cx, int64 recv, ptr np, int64 nl, int64 at) -> bool {
 $fn: parse_member(ptr cx) -> void {
     $var: int64 recv <- rd(cx, P_LOCSLOT);
     lex_next(cx);
+    $if (at_word(cx, "$keys") || at_word(cx, "$dtypes")) {
+        $var: bool types <- at_word(cx, "$dtypes");
+        $var: int64 wat <- rd(cx, L_START);
+        lex_next(cx);
+        $if (!base_address(cx)) { $ret; }
+        $if (!ty_is_struct(cx, rd(cx, P_T))) { diag_emit(cx, E_UNKNOWN_FIELD, wat, "this type has no fields"); p_err(cx); $ret; }
+        struct_words(cx, rd(cx, P_T), types, wat);
+        $ret;
+    }
     $var: bool telem <- rd(cx, L_KIND) == K_INT && rd(cx, L_SFX) == 0 && rd(cx, L_VAL) >= 0 && rd(cx, L_VAL) < 100;
     $if (rd(cx, L_KIND) != K_IDENT && !telem) { p_fail(cx, E_EXPECTED, "a member name"); $ret; }
     $var: ptr np <- tok_ptr(cx);
@@ -6391,6 +6400,7 @@ $fn: parse_member(ptr cx) -> void {
     $if (!tok_is_op(cx, op1(40)) && view_member(cx, t, addr, np, nl, at)) { $ret; }
     $if (tok_is_op(cx, op1(40)) && ty_kind(cx, t) >= TK_STRUCT && t >= T_USER && !(ty_is_struct(cx, t) && ty_field_find(cx, t, np, nl) >= 0)) {
         $var: int64 mfi <- find_method(cx, t, np, nl);
+        $if (mfi < 0 && ty_is_struct(cx, t) && (name_is(np, nl, "add") || name_is(np, nl, "rm"))) { diag_emit(cx, E_UNSUPPORTED, at, "the fields of a value are fixed: adding or removing one exists in dynamic files only"); skip_group(cx); p_err(cx); $ret; }
         $if (mfi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "method"); skip_group(cx); p_err(cx); $ret; }
         $if (rd(ty_rec(cx, t), 136) == 2) { wr(cx, P_VSLOT, cls_vindex(cx, t, np, nl) + 1); }
         parse_call_recv(cx, mfi, at, addr);
@@ -6409,6 +6419,37 @@ $fn: parse_member(ptr cx) -> void {
     set_at_address(cx, a2, rd(fr, 16));
 }
 
+# "s["name"]" with a written name is the field s.name; a key that is only known while running names no field
+$fn: field_by_key(ptr cx, int64 t, int64 addr, int64 at) -> void {
+    $var: int64 fi <- ty_field_find(cx, t, rd(cx, L_VAL) as ptr, rd(cx, L_SFX));
+    lex_next(cx);
+    $if (!expect_op(cx, op1(93), "]")) { p_err(cx); $ret; }
+    $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, at, 0); p_err(cx); $ret; }
+    $var: ptr fr <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
+    wr(cx, V_SRCOFF, at);
+    set_at_address(cx, ptr_plus(cx, addr, rd(fr, 24)), rd(fr, 16));
+}
+# "s.$keys" and "s.$dtypes": the field names, or the names of their types, as an array of texts in the declared order
+$fn: struct_words(ptr cx, int64 t, bool types, int64 at) -> void {
+    $var: int64 count <- rd(ty_rec(cx, t), 48);
+    $if (count < 1) { diag_emit(cx, E_UNSUPPORTED, at, "the names of a struct without fields"); p_err(cx); $ret; }
+    $var: int64 text <- str_type(cx);
+    $var: int64 at_type <- ty_array(cx, text, count);
+    $var: int64 addr <- new_region_addr(cx, at_type);
+    $var: int64 size <- ty_size_of(cx, text);
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: ptr fr <- (rd(ty_rec(cx, t), 40) + i * 48) as ptr;
+        $if (types) {
+            $var: ptr name <- ty_display(cx, rd(fr, 16));
+            fs_literal(cx, name, str_len(name));
+        } $else { fs_literal(cx, rd(fr, 0) as ptr, rd(fr, 8)); }
+        $if (!coerce(cx, text)) { p_err(cx); $ret; }
+        vir_emit(cx, VO_MEMCPY, 0, ptr_plus(cx, addr, i * size), mat(cx), size);
+        i <- i + 1;
+    }
+    p_set(cx, 2, at_type, addr);
+}
 $fn: parse_index(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
@@ -6419,6 +6460,7 @@ $fn: parse_index(ptr cx) -> void {
     $if (ty_is_struct(cx, t)) {
         $var: int64 mfi <- find_method(cx, t, "index", 5);
         $if (mfi >= 0) { index_by_method(cx, t, addr, mfi, at); $ret; }
+        $if (rd(cx, L_KIND) == K_STR && rd(cx, L_FLAVOR) != S_FMT) { field_by_key(cx, t, addr, at); $ret; }
     }
     $if (!ty_is_array(cx, t)) { diag_emit(cx, E_BAD_OPERAND, at, "this type cannot be indexed"); parse_expr(cx); expect_op(cx, op1(93), "]"); p_err(cx); $ret; }
     $var: int64 elem <- ty_pointee(cx, t);
@@ -8186,6 +8228,19 @@ $fn: parse_primary(ptr cx) -> void {
         $ret;
     }
     $if (k == K_DOLLAR && at_super(cx) && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { parse_super(cx, at); $ret; }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$cls")) {
+        # "$cls:C(..)" and "$cls:$name::"C"(..)" build an object of the class C
+        lex_next(cx); accept_op(cx, op1(58));
+        $if (at_word(cx, "$name")) { lex_next(cx); $if (!accept_op(cx, op2(58, 58))) { accept_op(cx, op1(58)); } }
+        $var: ptr np <- tok_ptr(cx);
+        $var: int64 nl <- tok_len(cx);
+        $if (rd(cx, L_KIND) == K_STR) { np <- rd(cx, L_VAL) as ptr; nl <- rd(cx, L_SFX); }
+        $else $if (rd(cx, L_KIND) != K_IDENT) { p_fail(cx, E_EXPECTED, "a class name"); $ret; }
+        $var: int64 ct <- ty_find_named(cx, np, nl);
+        $if (ct < T_USER || !ty_is_struct(cx, ct)) { p_fail(cx, E_UNKNOWN_TYPE, "no class of that name"); $ret; }
+        lex_next(cx);
+        parse_construct(cx, ct, at); $ret;
+    }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$struct")) {
         # "$struct: "P"(..)" builds a value of P; without a list the value has the defaults
         lex_next(cx); accept_op(cx, op1(58));
@@ -10959,6 +11014,26 @@ $fn: unset_check(ptr cx, int64 t, int64 at) -> void {
     $if (mod_trusted(cx, rd(cx, P_MOD)) || (rd(cx, C_FLAGS) & F_SEED) != 0 || rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { $ret; }
     $if (ty_zero_holds_ref(cx, t, 0)) { diag_emit(cx, E_BAD_STATEMENT, at, "a reference needs an initial value (a reference is never null)"); }
 }
+# "$obj:new::" follows
+$fn: at_object_head(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool r <- accept_op(cx, op1(58)) && rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "new");
+    $if (r) { lex_next(cx); r <- tok_is_op(cx, op2(58, 58)); }
+    lex_restore(cx, sv);
+    $ret r;
+}
+# "$obj:new::"o" <- value;" declares the variable o with the type of the value
+$fn: stmt_object(ptr cx) -> void {
+    lex_next(cx);
+    accept_op(cx, op1(58));
+    lex_next(cx);
+    accept_op(cx, op2(58, 58));
+    wr(cx, C_OBJDECL, 1);
+    wr(cx, C_OWNDECL, 2);
+    stmt_decl(cx, 0);
+}
 $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: int64 owned <- rd(cx, C_OWNDECL);
     wr(cx, C_OWNDECL, 0);
@@ -10968,20 +11043,23 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $if (at_tuple_pattern(cx)) { stmt_destructure(cx, true, is_const); $ret; }
     wr(cx, C_SECOK, 1); wr(cx, C_SAWSEC, 0);
     wr(cx, C_SLKIND, 0);
-    # "$infer" stands for the type of the first value; only the rewrite of indented files writes it
-    $var: bool infer <- at_word(cx, "$infer");
+    # "$infer" stands for the type of the first value; only the rewrite of indented files writes it. "$obj:new" declares the same way
+    $var: bool object <- rd(cx, C_OBJDECL) != 0;
+    wr(cx, C_OBJDECL, 0);
+    $var: bool infer <- object || at_word(cx, "$infer");
     $var: int64 ty <- T_ERR;
-    $if (infer) {
+    $if (infer && !object) {
         $if (rd(cx, C_LAYCUR) == 0) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "a variable states its type"); }
         lex_next(cx);
-    } $else { ty <- parse_type(cx); }
+    }
+    $if (!infer) { ty <- parse_type(cx); }
     $var: int64 slk <- rd(cx, C_SLKIND);
     $if (ty == T_ERR || !(ty_is_slice(cx, ty) || ty_is_dyn(cx, ty))) { slk <- 0; }
     $var: int64 secret <- rd(cx, C_SAWSEC);
     wr(cx, C_SECOK, 0);
-    $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variable name"); sync_stmt(cx); end_stmt(cx); $ret; }
-    $var: ptr np <- tok_ptr(cx);
-    $var: int64 nl <- tok_len(cx);
+    $if (rd(cx, L_KIND) != K_IDENT && !(object && at_quoted_name(cx))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a variable name"); sync_stmt(cx); end_stmt(cx); $ret; }
+    $var: ptr np <- name_ptr(cx);
+    $var: int64 nl <- name_len(cx);
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
     $if (ty == T_VOID || ty == T_NEVER) { diag_emit(cx, E_TYPE_MISMATCH, at, "a variable cannot be void"); ty <- T_ERR; }
@@ -11451,6 +11529,7 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (name_is(p, n, "$var")) { stmt_decl(cx, 0); $ret; }
         $if (name_is(p, n, "$const")) { stmt_decl(cx, 1); $ret; }
         $if (name_is(p, n, "$own")) { wr(cx, C_OWNDECL, 1); stmt_decl(cx, 0); $ret; }
+        $if (name_is(p, n, "$obj") && at_object_head(cx)) { stmt_object(cx); $ret; }
         $if (name_is(p, n, "$atomic")) { stmt_atomic(cx); $ret; }
         $if (name_is(p, n, "$ref") || name_is(p, n, "$mut_ref")) { wr(cx, C_OWNDECL, 2); stmt_decl(cx, 0); $ret; }
         $if (at_typed_decl(cx)) { wr(cx, C_OWNDECL, 2); stmt_decl(cx, 0); $ret; }
@@ -11522,6 +11601,7 @@ $fn: parse_stmt(ptr cx) -> void {
         $ret;
     }
     $if (k == K_IDENT && stmt_keyword(cx)) { $ret; }
+    $if ((k == K_IDENT || at_word(cx, "$cslf")) && at_change(cx) && stmt_change(cx)) { $ret; }
     $if (k == K_IDENT) {
         $if (at_await(cx) || tok_is_op(cx, op2(126, 62))) { parse_expr(cx); end_stmt(cx); $ret; }
         $if (name_is(tok_ptr(cx), tok_len(cx), "ack") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && stmt_ack(cx)) { $ret; }
@@ -11704,7 +11784,97 @@ $fn: stmt_store(ptr cx, int64 s0) -> void {
             $else { vir_emit(cx, VO_STORE | (ty_mach(cx, lty) <&s 8), 0, laddr, v, 0); }
         }
     }
+    $if (rd(cx, C_NOEND) != 0) { wr(cx, C_NOEND, 0); $ret; }
     end_stmt(cx);
+}
+# "name.chg({" or "name.part.chg({" starts the statement
+$fn: at_change(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool r <- false;
+    $while (tok_is_op(cx, op1(46))) {
+        lex_next(cx);
+        $if (rd(cx, L_KIND) != K_IDENT) { $break; }
+        $var: bool chg <- name_is(tok_ptr(cx), tok_len(cx), "chg");
+        lex_next(cx);
+        $if (chg) {
+            $if (accept_op(cx, op1(40))) { r <- tok_is_op(cx, op1(123)); }
+            $break;
+        }
+    }
+    lex_restore(cx, sv);
+    $ret r;
+}
+# "value.chg({field: v, ..})" stores each v into its field, with the checks of "value.field <- v". The value is read again for every field.
+# False when the type has its own method "chg": the statement is then an ordinary call
+$fn: stmt_change(ptr cx) -> bool {
+    $var: ptr base <- arena_alloc(cx, LEX_SAVE_BYTES);
+    $var: ptr entry <- arena_alloc(cx, LEX_SAVE_BYTES);
+    $var: ptr value <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, base);
+    lex_next(cx);
+    $loop {
+        lex_next(cx);
+        $var: bool chg <- name_is(tok_ptr(cx), tok_len(cx), "chg");
+        lex_next(cx);
+        $if (chg) { $break; }
+    }
+    lex_next(cx); lex_next(cx);
+    lex_save(cx, entry);
+    $var: int64 done <- 0;
+    $loop {
+        lex_restore(cx, entry);
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125))) { $break; }
+        $if (rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a field name"); sync_stmt(cx); end_stmt(cx); $ret true; }
+        $var: ptr np <- tok_ptr(cx);
+        $var: int64 nl <- tok_len(cx);
+        $var: int64 at <- rd(cx, L_START);
+        lex_next(cx);
+        $if (!tok_is_op(cx, op1(58))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), ":"); sync_stmt(cx); end_stmt(cx); $ret true; }
+        lex_save(cx, value);
+        lex_restore(cx, base);
+        wr(cx, V_SRCOFF, at);
+        $var: bool shw <- own_shared_root(cx, true);
+        $var: bool selfw <- own_self_place(cx, true);
+        $var: int64 s0 <- rd(cx, V_COUNT);
+        $var: int64 viewed <- slw_place(cx, true);
+        $var: int64 fixed <- const_place(cx);
+        parse_primary(cx);
+        $loop {
+            $var: ptr dot <- arena_alloc(cx, LEX_SAVE_BYTES);
+            lex_save(cx, dot);
+            lex_next(cx);
+            $var: bool chg <- name_is(tok_ptr(cx), tok_len(cx), "chg");
+            lex_restore(cx, dot);
+            $if (chg) { $break; }
+            parse_member(cx);
+        }
+        $if (!base_address(cx) || !ty_is_struct(cx, rd(cx, P_T))) { diag_emit(cx, E_UNKNOWN_FIELD, at, "this type has no fields"); sync_stmt(cx); end_stmt(cx); $ret true; }
+        $var: int64 t <- rd(cx, P_T);
+        $var: int64 addr <- rd(cx, P_V);
+        $if (done == 0 && find_method(cx, t, "chg", 3) >= 0) { lex_restore(cx, base); $ret false; }
+        $var: int64 fi <- ty_field_find(cx, t, np, nl);
+        $if (fi < 0) { diag_emit(cx, E_UNKNOWN_FIELD, at, 0); sync_stmt(cx); end_stmt(cx); $ret true; }
+        $var: ptr fr <- (rd(ty_rec(cx, t), 40) + fi * 48) as ptr;
+        set_at_address(cx, ptr_plus(cx, addr, rd(fr, 24)), rd(fr, 16));
+        lex_restore(cx, value);
+        $if (shw) { own_shared_diag(cx, at); }
+        $if (selfw) { recv_mark(cx, rd(cx, P_FN)); }
+        slw_mark(cx, viewed);
+        $if (fixed == 2) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
+        wr(cx, C_NOEND, 1);
+        stmt_store(cx, s0);
+        wr(cx, C_NOEND, 0);
+        done <- done + 1;
+        accept_op(cx, op1(44));
+        lex_save(cx, entry);
+    }
+    lex_next(cx);
+    expect_op(cx, op1(41), ")");
+    end_stmt(cx);
+    $ret true;
 }
 
 # ---- functions ---------------------------------------------------------------------------------------

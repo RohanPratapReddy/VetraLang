@@ -20,9 +20,11 @@ shows that the spelling tried was not accepted; another spelling may exist where
 | Section | Form | What happens now |
 | :--- | :--- | :--- |
 | 1, 2.1 | namespaces, resource structs (`$type: $env:$resource`, `$pu:`, `$mem:`, `$store:`) | resource struct fields refused by name; `@namespace` not built |
-| 2.1 | array fields written `char[100] x7`, `str{100} x4` | not accepted; `Arr[T:n] x` is |
-| 2.3 | `p.chg({x1: 2})`, `p["x1"]`, `p.add(..)`, `p.rm(..)`, `$keys`, `$dtypes`, unpacking | not built |
-| 2.3, 4.3 | `$obj:new::"o" <- $cls:$name::"C"(..)`, `$cls:C(..)` | not built |
+| 2.1 | array fields written `char[100] x7`, `T[n] x`, `T{n} x` | written, untested; `str{100}` (a text of fixed capacity) refused by name |
+| 2.3 | `p.chg({x1: 2})`, `p["x1"]` with a written name, `$keys`, `$dtypes` | written, untested |
+| 2.3 | `p.add(..)`, `p.rm(..)` | refused by name: fields are fixed outside dynamic files |
+| 2.3 | unpacking `(*values) = out`, `{*kvs} = out` | not built |
+| 2.3, 4.3 | `$obj:new::"o" <- $cls:$name::"C"(..)`, `$cls:C(..)` | written, untested |
 | 2.4 | `@repr(packed)` | refused by name (`E11302`) |
 | 4.2 | `@cls:`, `@mtd:` modification; `@namespace` with any modification | not built |
 | 3.4 | `**kwargs`, `...any` | refused by name: mixed types exist in dynamic files only (`lang/err_kwargs_native`) |
