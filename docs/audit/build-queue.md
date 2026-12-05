@@ -17,11 +17,11 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
-| 5 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
+| 1 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | first make `engines/math/calculus/grad/gst` and `ag` clean under `compl --strict-tree` (second names and use after move first), then the other engine folders; report each clean folder to the compiler for its strict list (owner, 2026-12-05). Then: E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
 | 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index fetch and memory probe 8c28c499d); package forms and add-on signature wait for the owner |
 | 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (fourteenth pass e41e29ab2); recheck VF-60 once committed; review executor step 2 input checks |
 | 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (build signals 2ec7a6756); `$vetrac_version`, `$bench` and coverage wait for the compiler |
@@ -561,6 +561,10 @@ Defaults chosen by the coordinating session: development is the default profile;
 - Built with the stable compiler: the `interpreter` and `exec` facades (`--lib --check` and in test programs), the machine (`build_compl.sh`; `build.sh` also for aarch64, riscv64 and the interpreter only forms) and `exec/runner/vbf_run.vtra` (`--seed-dialect`; also by the v0.0.2 seed). Changed: three files of `exec` (variant names, one import, gate and verification refusals mapped to existing codes, `check_vmem_free_only` answers `E8316`).
 - Tests: `tests/vdk/vre/vvm/{engine_packages,executor_paths}` (both profiles) and `executor_fabric` (`--privilege=off`), uncommitted; `tests/vetrac/seed` layers `vvm` 45, `vvm_debug` 63, `vvm_modes` 309, `vvm_words` 16 (packed, scalar and host difference gates skipped: word specification absent), machine built by `compl` 45. `vvm_hosts` not run (emulators).
 - Open: the machine and `vbf_run` refuse or fail on the container `compl --emit-vbf` writes (the machine: bad image magic; `vbf_run`: segmentation fault); `vbf_run` checks neither the magic nor the header counts of its input (memory safety, for the executor); after the ring zero boot the fabric attaches but `place_work` is refused (805, the controller has no devices); `ExecEngineError` has no code of its own for a gate violation or a failed verification. `vdb` still does not compile (its own files; held). Page 37 Sections 17.1 and 17.2 describe an older source layout.
+
+## Owner: strict checks inside the repository (2026-12-05, "follow recommended")
+
+The proposal of [compiler-and-kernels.md](compiler-and-kernels.md), "What files of the toolchain tree are exempt from", is accepted: folders are cleared under `--strict-tree` one at a time and added to the compiler's strict list (engines first, then service libraries, system libraries, tools, kernels); second names and use after move first; once the list covers the tree, strict becomes the default and the other exemptions are removed. Every pass clears its own folders when it next runs.
 
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
