@@ -1179,3 +1179,33 @@ For the owner:
 | an independent check of the new encodings (packaged assemblers such as SDCC's and `gpasm` on runners) | page 34, Section 6 |
 | thread stack limit per core: targets without a register for it are refused | page 29, Section 14 |
 | the host's `clang` assembler for m68k refuses several instruction forms and assembles moves of `%sr` wrongly without a message; `mvc` writes those as data words | page 29, Section 15 |
+
+## Pass of 2026-12-05: linker families, the comparison with LLD, the 8051 assembler
+
+**Untested.** `mvc` rebuilds itself byte for byte; images were linked and read with the host's tools; nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| the conventions proposed for the families without a read convention recorded as accepted | page 34, Section 5 |
+| own linker: RISC-V 32 and 64, AArch64, LoongArch64, x86 32 and 64, MIPS (PIC32), PowerPC, SPARC, Hexagon; top level symbol assignments and the start of output sections at the largest input alignment in scripts | page 35, Sections 5 and 7 |
+| comparison of the own linker with LLD written as a test (`mvc/link/own_linker_lld.vtra`), with the runner job it needs | page 35, Section 8 |
+| own assembler, object writer and own relocations, with the 8051 table; verbs `mvc assemble` and `mvc link` | page 34, Section 7 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| the comparison with LLD has not run | needs the job of page 35, Section 8 (`clang` and `lld` on an `ubuntu-latest` runner) |
+| 8051 back end, start up code, chip descriptions, helper arithmetic | nothing written; `mvc build --target=8051` is refused |
+| PIC, STM8, PIC24 and dsPIC, SuperH, C2000: tables, relocations, back ends | nothing written |
+| wider device coverage (watchdog fuse settings and interrupt stages, further clock functions, further AVR libraries) | not started in this pass |
+| `.ARM.exidx` is refused, not sorted; `clang` writes it into C objects for Arm | page 35, Section 7 |
+| Hexagon: loads, stores and most arithmetic on extended constants are refused (their field positions depend on the instruction) | page 35, Section 7 |
+
+For the owner (the ABI documents of x86, MIPS, PowerPC, SPARC and Hexagon asked for above were obtained):
+
+| Question or need | Note |
+| :--- | :--- |
+| relocation definitions for MSP430: the host's `clang` objects are numbered as the GNU and LLVM tools number them, not as the maker's EABI (SLAA534); allow the published sources of LLD or GNU, or give a document | page 35, Section 7; with AVR, Xtensa and m68k |
+| `MOV direct,direct` of the 8051: the revision read prints destination before source; a second maker source is needed to settle the byte order | page 34, Section 7 |
+| manuals for RX, TriCore and ARC | page 34, Section 4 |
