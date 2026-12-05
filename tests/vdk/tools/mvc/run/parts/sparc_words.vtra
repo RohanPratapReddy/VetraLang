@@ -1,0 +1,171 @@
+# [$sync]: [$all]
+$lang: 6;
+# freestanding code for 32 bit SPARC Version 8: arithmetic of every width with and without checks, 64 bit operations on pairs of registers,
+# divisions, shifts and comparisons, slices, structures with and without padding, the places of arguments (six argument words in %o0 to %o5,
+# a 64 bit value as two of them, high word first, split between %o5 and the stack, then on the stack from %sp+92), calls through a function
+# address, a large frame, volatile access, atomic loads and stores of one, two and four bytes, barriers, naked functions and instruction
+# blocks. Compiled only: nothing here runs it.
+$import: core;
+$struct: Pair { uint32 low; uint64 wide; ptr next; }
+@repr(packed) $struct: Tight { uint8 tag; uint32 word; uint16 half; uint64 wide; }
+$var: uint16 device;
+$var: uint8 port;
+$var: uint32 flags;
+$var: uint64 whole;
+$var: uint64 numbered <- 0x0102030405060708;
+$var: int64 signed_whole;
+$var: Arr[uint8:70000] far_data;
+$var: Pair kept_pair;
+$var: Tight kept_tight;
+$var: ptr kept_address;
+$var: int16 half_word;
+
+$fn: small(int8 a, uint8 b, int16 c, uint16 d) -> int64 {
+    $var: int8 e <- a + 1;
+    $var: uint8 f <- b - 1;
+    $var: int16 g <- c * 3;
+    $var: uint16 h <- d // 3;
+    $var: int8 i <- -e;
+    $var: uint8 j <- b +% 250;
+    $var: int8 m <- a // 5 + a % 5;
+    $ret e as int64 + f as int64 + g as int64 + h as int64 + i as int64 + j as int64 + m as int64 + div_trunc(a, e) as int64;
+}
+$fn: words(int32 a, int32 b, uint32 c, uint32 d) -> int64 {
+    $var: int32 s <- a + b - 7;
+    $var: int32 p <- a * b;
+    $var: int32 q <- a // b + a % b + div_trunc(a, b) + rem_trunc(a, b);
+    $var: uint32 t <- c + d;
+    $var: uint32 u <- c - d;
+    $var: uint32 v <- c * d;
+    $var: uint32 w <- c // d + c % d;
+    $var: uint32 x <- (c <&s d) | (c >&s d);
+    $var: int32 y <- (a <&s 3) ^ (a >&s b);
+    $var: int32 z <- -a;
+    $var: int64 r <- s as int64 + p as int64 + q as int64 + y as int64 + z as int64;
+    $ret r + t as int64 + u as int64 + v as int64 + w as int64 + x as int64;
+}
+$fn: wide(int64 a, int64 b, uint64 c, uint64 d) -> int64 {
+    $var: int64 s <- a + b;
+    $var: int64 m <- a - b;
+    $var: int64 p <- a * b;
+    $var: int64 q <- a // b + div_trunc(a, b) + rem_trunc(a, b);
+    $var: int64 r <- a % b;
+    $var: uint64 t <- c + d;
+    $var: uint64 u <- c - d;
+    $var: uint64 v <- c * d;
+    $var: uint64 w <- c // d + c % d;
+    $var: uint64 x <- (c <&s d) | (c >&s d);
+    $var: int64 y <- (a <&s 3) ^ (a >&s b);
+    $var: int64 z <- -a;
+    $var: uint64 k <- (c *% d) +% (c -% d) +% (c +% d);
+    $ret s + m + p + q + r + y + z + (t ^ u ^ v ^ w ^ x ^ k) as int64;
+}
+$fn: ordered(int64 a, int64 b, uint64 c, uint64 d, int32 e, int32 f) -> uint32 {
+    $var: uint32 n <- 0;
+    $if (a < b) { n <- n + 1; }
+    $if (a <= b) { n <- n + 2; }
+    $if (a > b) { n <- n + 4; }
+    $if (a >= b) { n <- n + 8; }
+    $if (c < d) { n <- n + 16; }
+    $if (c <= d) { n <- n + 32; }
+    $if (c > d) { n <- n + 64; }
+    $if (c >= d) { n <- n + 128; }
+    $if (a == b) { n <- n + 256; }
+    $if (c != d) { n <- n + 512; }
+    $if (e < f) { n <- n + 1024; }
+    $if (!(e >= f) && c != 0) { n <- n + 2048; }
+    $ret n;
+}
+$fn: sizes(usize n, isize k) -> int64 {
+    $var: Arr[uint16:40] table;
+    $var: usize i <- 0;
+    $while (i < 40) { table[i] <- i as uint16; i <- i + 1; }
+    $var: isize back <- k - 2;
+    $ret table[n] as int64 + back as int64 + (n * 3) as int64 + $sizeof(Pair) as int64 + $sizeof(Tight) as int64 + $sizeof(ptr) as int64;
+}
+$fn: total(s: &[uint8]) -> uint32 {
+    $var: uint32 t <- 0;
+    $var: usize i <- 0;
+    $while (i < s.len()) { t <- t + (s[i] as uint32); i <- i + 1; }
+    $ret t;
+}
+$fn: windows(usize lo, usize at) -> uint32 {
+    far_data[at] <- 3;
+    $var: ptr p <- (&far_data[0]) as ptr;
+    p <- p + at;
+    store_u8(p, load_u8(p) +% 1);
+    $var: Arr[uint8:120] near;
+    near[lo] <- far_data[at];
+    $ret total(near[lo:100]);
+}
+$fn: pairs(int64 k) -> uint64 {
+    $var: Pair local;
+    local.low <- k as uint32;
+    local.wide <- 0x123456789ABCDEF0;
+    local.next <- kept_address;
+    kept_pair.low <- local.low;
+    kept_pair.wide <- local.wide;
+    kept_pair.next <- local.next;
+    kept_tight.tag <- 1;
+    kept_tight.word <- local.low;
+    kept_tight.half <- 7;
+    kept_tight.wide <- local.wide;
+    $ret kept_pair.wide +% (kept_pair.low as uint64) +% kept_tight.word as uint64 +% kept_tight.half as uint64 +% kept_tight.wide +% numbered;
+}
+# a 64 bit value split between the last register and the stack, then values on the stack at any word
+$fn: split(uint32 a, uint32 b, uint32 c, uint32 d, uint32 e, uint64 f, uint32 g, uint64 h) -> uint64 {
+    $ret (a + b + c + d + e + g) as uint64 +% f +% h;
+}
+$fn: late(uint32 a, uint32 b, uint32 c, uint32 d, uint32 e, uint32 f, uint32 g, uint64 h, uint8 i) -> uint64 { $ret (a + b + c + d + e + f + g) as uint64 +% h +% i as uint64; }
+$fn: many(int8 a, uint8 b, int16 c, uint16 d, int32 e, uint32 f, int64 g, uint64 h) -> int64 {
+    $ret a as int64 + b as int64 + c as int64 + d as int64 + e as int64 + f as int64 + g + h as int64;
+}
+$fn: one_more(int64 x) -> int64 { $ret x + 1; }
+$fn: large_frame(usize k) -> uint8 {
+    $var: Arr[uint8:70000] near;
+    near[k] <- 1;
+    far_data[0] <- near[k];
+    $ret near[69999];
+}
+$fn: instructions(uint32 x, uint32 y) -> uint32 {
+    $var: uint32 r <- 0;
+    $unsafe {
+        $asm: ($target <- "sparc", $in <- (x, y), $out <- r, $clobber <- ("g1")) {
+            add %o0, %o1, %g1
+            mov %g1, %o0
+        }
+    }
+    $ret r;
+}
+@naked
+$fn: bare_return() -> void {
+    $asm: ($target <- "sparc") {
+        retl
+        nop
+    }
+}
+$fn: ordinary_memory(uint16 k) -> uint32 {
+    atomic_store(&device, k, MemoryOrder::Release);
+    atomic_store(&port, k as uint8, MemoryOrder::Relaxed);
+    atomic_store(&flags, k as uint32, MemoryOrder::SeqCst);
+    $fence(MemoryOrder::SeqCst);
+    $compiler_fence(MemoryOrder::SeqCst);
+    write_volatile(&device, read_volatile(&device) +% 1);
+    write_volatile(&port, read_volatile(&port) +% 1);
+    write_volatile(&flags, read_volatile(&flags) +% 1);
+    $var: uint32 s <- atomic_load(&device, MemoryOrder::Acquire) as uint32;
+    s <- s +% atomic_load(&port, MemoryOrder::SeqCst) as uint32;
+    s <- s +% atomic_load(&flags, MemoryOrder::Acquire);
+    s <- s +% atomic_load(&half_word, MemoryOrder::Relaxed) as uint32;
+    $ret s;
+}
+$fn: entry() -> int64 {
+    $var: $fn(int64) -> int64 through <- one_more;
+    $var: int64 n <- many(-1, 2, -3, 4, -5, 0xFFFFFFFF, 7, 8);
+    n <- n +% through(n) + small(-1, 2, 3, 400) + words(-100, 7, 100, 7) + wide(signed_whole, -3, whole, 5);
+    n <- n +% ordered(n, 1, whole, 2, -1, 1) as int64 + sizes(3, -4) + windows(2, 50) as int64 + pairs(n) as int64;
+    n <- n +% split(1, 2, 3, 4, 5, 6, 7, 8) as int64 + late(1, 2, 3, 4, 5, 6, 7, 8, 9) as int64 + large_frame(7) as int64;
+    n <- n +% instructions(1, 2) as int64 + ordinary_memory(9) as int64;
+    bare_return();
+    $ret n;
+}

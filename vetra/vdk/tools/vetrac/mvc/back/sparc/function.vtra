@@ -1,0 +1,146 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, SPARC Version 8: functions, the assembly text, and the run time of a development build: the stack limit tested at every function entry,
+# a stub for every trap and the routines that report to the program. Register windows overflow and underflow into traps: the program's trap
+# table handles both, mvc emits neither. @interrupt functions are refused for the same reason.
+
+# stops before the stack pointer would pass the limit of the linker script: need counts the whole frame. It runs before the new window is
+# opened and changes %g1 and the condition codes only.
+$fn: sp_stack_test(ptr cx, int64 need) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: int64 label <- local_label(cx);
+    $var: int64 site <- bare_site(cx, BARE_STACK);
+    sp_address(cx, "%g1", "__mvc_stack_limit", 0 - 1, need);
+    out_line(cx, "    cmp %sp, %g1");
+    out_with(cx, "    bgeu .Lok", label, "");
+    sp_nop(cx);
+    out_with(cx, "    ba .Lbs", site, "");
+    sp_nop(cx);
+    out_with(cx, ".Lok", label, ":");
+}
+# after the epilogue: the stubs of the function
+$fn: sp_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        sp_constant(cx, "%o0", rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    mov 0, %o1"); }
+        $else { sp_address(cx, "%o1", ".Lbf", rd(s, BS_FILE), 0); }
+        sp_constant(cx, "%o2", rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { sp_go(cx, "call", "mvc_bare_stack"); }
+        $else { sp_go(cx, "call", "mvc_bare_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: sp_body(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: ptr rf <- alloc(cx, RF_SPARC_SIZE);
+    wrp(rf, RF_FN, f);
+    wr(rf, RF_INDEX, index);
+    wr(rf, RF_LOCALS, round_up(rd(f, IF_LOCALS), 16));
+    wr(rf, RF_FRAME, round_up(rd(rf, RF_LOCALS) + 8 * rd(f, IF_TEMPS), 16));
+    $var: ptr out <- alloc(cx, 8);
+    wrp(rf, RF_PARAMS, narrow_places(cx, parameter_widths(cx, f), SPARC_ARGUMENT_REGISTERS, false, out));
+    wrp(rf, RF_ARGUMENTS, list_new(cx));
+    $var: int64 outgoing <- narrow_outgoing(cx, f, SPARC_ARGUMENT_REGISTERS, false);
+    # one frame: the area every frame has at its bottom, the stack arguments of the largest call, then locals and temporaries below %fp
+    $var: int64 total <- round_up(SPARC_ARGUMENT_AREA + outgoing + rd(rf, RF_FRAME), 8);
+    bare_location(cx, rdp(f, IF_AT));
+    sp_stack_test(cx, total);
+    $if (total <= 4096) { out_with(cx, "    save %sp, ", 0 - total, ", %sp"); }
+    $else {
+        sp_constant(cx, "%g1", 0 - total);
+        out_line(cx, "    save %sp, %g1, %sp");
+    }
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+        sp_instruction(cx, rf, buf_data(code) + off);
+        off <- off + IR_BYTES;
+    }
+    rv_local_label(cx, rf, "r", 0);
+    out_line(cx, ":");
+    # returns to %i7 + 8 while the window closes
+    out_line(cx, "    ret");
+    out_line(cx, "    restore");
+    sp_stubs(cx);
+}
+$fn: sp_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_line(cx, "    .p2align 2");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: ptr code <- rdp(f, IF_CODE);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { sp_assembly_text(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else { sp_body(cx, f, index); }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line) with the interrupt level raised to 15, once; and
+# the same after the stack pointer is set below the top of the stack (the stack limit was passed). There is no fault entry: what a SPARC trap
+# handler must do before it can call a function belongs to the program's trap table.
+$fn: sp_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    # PSR[PIL], bits 8 to 11; a write of the PSR takes up to three instructions to be seen
+    out_line(cx, "    rd %psr, %g1");
+    out_line(cx, "    or %g1, 3840, %g1");
+    out_line(cx, "    wr %g1, 0, %psr");
+    sp_nop(cx);
+    sp_nop(cx);
+    sp_nop(cx);
+    out_line(cx, "    sethi %hi(mvc_bare_reporting), %g1");
+    out_line(cx, "    ldub [%g1+%lo(mvc_bare_reporting)], %o3");
+    out_line(cx, "    cmp %o3, 0");
+    sp_go(cx, "bne", "1f");
+    out_line(cx, "    mov 1, %o3");
+    out_line(cx, "    stb %o3, [%g1+%lo(mvc_bare_reporting)]");
+    sp_go(cx, "call", "mvc_trap_report");
+    out_line(cx, "1:");
+    out_line(cx, "    unimp 0");
+    sp_go(cx, "ba", "1b");
+    bare_routine_end(cx, "mvc_bare_report");
+    bare_routine(cx, "mvc_bare_stack");
+    sp_address(cx, "%g1", "__mvc_stack_top", 0 - 1, 0);
+    # room for the window save area and the argument words of the frame, 8 byte aligned
+    out_line(cx, "    sub %g1, 96, %g1");
+    out_line(cx, "    and %g1, -8, %sp");
+    sp_go(cx, "call", "mvc_bare_report");
+    bare_routine_end(cx, "mvc_bare_stack");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    retl");
+        sp_nop(cx);
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: sp_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { sp_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    sp_runtime(cx);
+    out_data(cx, ".word");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",%progbits");
+}

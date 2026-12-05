@@ -1241,6 +1241,7 @@ $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
                 $else $if (str_eq(t, "loongarch64")) { target <- TARGET_LOONGARCH64; }
                 $else $if (str_eq(t, "hexagon")) { target <- TARGET_HEXAGON; }
                 $else $if (str_eq(t, "powerpc")) { target <- TARGET_POWERPC; }
+                $else $if (str_eq(t, "sparc")) { target <- TARGET_SPARC; }
                 # read so that the block can be refused by name
                 $else $if (str_eq(t, "wasm32")) { target <- TARGET_WASM32; }
                 $else $if (str_eq(t, "xtensa")) { target <- TARGET_XTENSA; }
@@ -1296,6 +1297,21 @@ $fn: ppc_kept_register(ptr r) -> bool {
     $while (byte_at(r, i) >= 48 && byte_at(r, i) <= 57 && i < 3) { n <- n * 10 + byte_at(r, i) - 48; i <- i + 1; }
     $ret i > 0 && byte_at(r, i) == 0 && (n == 1 || n == 2 || (n >= 13 && n <= 31));
 }
+# whether a SPARC register name, written with or without "%", is one a function keeps or one with a fixed use: g2 to g7, the stack pointer
+# (o6, r14) and the registers of the incoming window (i0 to i7, r24 to r31), with the frame pointer among them
+$fn: sparc_kept_register(ptr r) -> bool {
+    $if (byte_at(r, 0) == 37) { r <- r + 1; }
+    $if (str_eq(r, "sp") || str_eq(r, "fp")) { $ret true; }
+    $var: int64 letter <- byte_at(r, 0);
+    $var: int64 n <- 0;
+    $var: int64 i <- 1;
+    $while (byte_at(r, i) >= 48 && byte_at(r, i) <= 57 && i < 4) { n <- n * 10 + byte_at(r, i) - 48; i <- i + 1; }
+    $if (i == 1 || byte_at(r, i) != 0) { $ret false; }
+    $if (letter == 103) { $ret n >= 2 && n <= 7; }
+    $if (letter == 111) { $ret n == 6; }
+    $if (letter == 105) { $ret n <= 7; }
+    $ret letter == 114 && ((n >= 2 && n <= 7) || n == 14 || (n >= 24 && n <= 31));
+}
 # the registers a called function must preserve: a clobber list that names one makes the block save and restore it. Other names need
 # nothing, because mvc keeps no value in a register across statements.
 $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
@@ -1350,6 +1366,11 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
     # nothing saves the registers a PowerPC function must preserve
     $if (t == TARGET_POWERPC) {
         $if (ppc_kept_register(r)) { fail(cx, at, "bad_assembly", "the stack pointer (r1), r2, r13, the preserved registers (r14 to r31) and the preserved condition fields (cr2 to cr4, so not all of cr) cannot be clobbered on PowerPC: a block that uses one saves it itself"); }
+        $ret 0;
+    }
+    # nothing saves the global registers the convention reserves, and the window registers belong to the function
+    $if (t == TARGET_SPARC) {
+        $if (sparc_kept_register(r)) { fail(cx, at, "bad_assembly", "the reserved globals (g2 to g7), the stack pointer (o6), the frame pointer and the incoming window registers (i0 to i7) cannot be clobbered on SPARC: a block that uses one saves it itself"); }
         $ret 0;
     }
     # every function of an AVR build saves r2 to r17, r28 and r29; the zero register, the frame pointer and the stack pointer must stay
@@ -1529,6 +1550,9 @@ $fn: parse_attributes(ptr cx, ptr ps) -> ptr {
     }
     $if (a as int64 != 0 && rd(cx, X_TARGET) == TARGET_HEXAGON && (rd(a, AT_BITS) & ATTR_INTERRUPT) != 0) {
         fail(cx, rdp(a, AT_TOKEN), "unsupported_target", "@interrupt is not built for Hexagon: events enter through vectors and system registers of the privileged level; write the handler as a @naked function of $asm");
+    }
+    $if (a as int64 != 0 && rd(cx, X_TARGET) == TARGET_SPARC && (rd(a, AT_BITS) & ATTR_INTERRUPT) != 0) {
+        fail(cx, rdp(a, AT_TOKEN), "unsupported_target", "@interrupt is not built for SPARC: a trap enters a register window that may be the invalid one, which the program's trap table handles; write the entry in assembly and call a function from it");
     }
     $if (a as int64 != 0 && wasm_objects(cx) && (rd(a, AT_BITS) & (ATTR_SECTION | ATTR_NAKED | ATTR_INTERRUPT | ATTR_USED)) != 0) {
         fail(cx, rdp(a, AT_TOKEN), "unsupported_target", "WebAssembly has no sections of the program's choice, no naked functions and no interrupts; @used is not written for it");

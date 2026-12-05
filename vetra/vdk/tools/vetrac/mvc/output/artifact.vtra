@@ -47,6 +47,7 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_LOONGARCH64) { la_emit(cx); }
     $else $if (target == TARGET_HEXAGON) { hx_emit(cx); }
     $else $if (target == TARGET_POWERPC) { ppc_emit(cx); }
+    $else $if (target == TARGET_SPARC) { sp_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
     debug_finish(cx);
     $ret rdp(cx, X_OUT);
@@ -155,6 +156,11 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     $else $if (target == TARGET_POWERPC) {
         add_word(cx, l, "--target=powerpc-unknown-eabi");
         add_word(cx, l, "-mcpu=ppc");
+        add_word(cx, l, "-msoft-float");
+    }
+    $else $if (target == TARGET_SPARC) {
+        add_word(cx, l, "--target=sparc-unknown-elf");
+        add_word(cx, l, "-mcpu=v8");
         add_word(cx, l, "-msoft-float");
     }
     $else $if (target == TARGET_AVR) {

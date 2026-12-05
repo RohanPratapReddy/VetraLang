@@ -139,8 +139,8 @@ $fn: narrow_places(ptr cx, ptr widths, int64 registers, bool even, ptr out) -> p
                 stack <- stack + 4;
             } $else {
                 general <- registers;
-                # ilp32e aligns a 64 bit value on the stack to 4
-                $if (!rv_lacks(cx, RV_EMBEDDED)) { stack <- round_up(stack, 8); }
+                # ilp32e aligns a 64 bit value on the stack to 4, and on SPARC it is two argument words wherever they fall
+                $if (!rv_lacks(cx, RV_EMBEDDED) && rd(cx, X_TARGET) != TARGET_SPARC) { stack <- round_up(stack, 8); }
                 low <- LOC_STACK * LOC_UNIT + stack;
                 high <- low + 4;
                 stack <- stack + 8;

@@ -2497,6 +2497,28 @@ $fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
 $fn: go() -> void { $unsafe { $asm: ($target <- "powerpc", $clobber <- ("r14")) { nop } } }
 === powerpc_position_independent | unsupported_target | --profile=firmware --target=powerpc --pic
 $fn: go() -> void { }
+=== sparc_user_profile | unsupported_target | --target=sparc
+$fn: go() -> void { }
+=== sparc_wide_variant | unsupported_target | --profile=firmware --target=sparc64
+$fn: go() -> void { }
+=== sparc_wide_atomic | access_too_wide | --profile=kernel --target=sparc
+$var: uint64 word;
+$fn: go() -> uint64 { $ret atomic_load(&word, MemoryOrder::SeqCst); }
+=== sparc_wide_volatile | access_too_wide | --profile=firmware --target=sparc
+$fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
+=== sparc_fetch_add | unsupported_target | --profile=kernel --target=sparc
+$var: uint32 word;
+$fn: go() -> uint32 { $ret atomic_fetch_add(&word, 1, MemoryOrder::SeqCst); }
+=== sparc_compare_exchange | unsupported_target | --profile=kernel --target=sparc
+$var: uint32 word;
+$fn: go() -> uint32 { $ret atomic_compare_exchange(&word, 1, 2, MemoryOrder::SeqCst); }
+=== sparc_interrupt | unsupported_target | --profile=kernel --target=sparc
+@interrupt
+$fn: go(ptr frame) -> void { }
+=== sparc_saved_clobber | bad_assembly | --profile=firmware --target=sparc
+$fn: go() -> void { $unsafe { $asm: ($target <- "sparc", $clobber <- ("g5")) { nop } } }
+=== sparc_position_independent | unsupported_target | --profile=firmware --target=sparc --pic
+$fn: go() -> void { }
 === msp430_user_profile | unsupported_target | --target=msp430
 $fn: go() -> void { }
 === msp430_large_model | unsupported_target | --profile=firmware --target=msp430x

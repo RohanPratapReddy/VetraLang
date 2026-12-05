@@ -4,10 +4,10 @@ $lang: 6;
 $import: ports;
 $const: uint64 TIMER_BASE_HERTZ <- 1193182;
 $struct: Timer { uint64 ticks; uint64 hertz; }
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc"))) $fn: timer_init(*Timer t, uint64 hertz) -> void { write_volatile(&t.ticks, 0); t.hertz <- hertz; }
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc"))) $fn: timer_init(*Timer t, uint64 hertz) -> void { write_volatile(&t.ticks, 0); t.hertz <- hertz; }
 # called from the interrupt handler
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc"))) $fn: timer_tick(*Timer t) -> void { write_volatile(&t.ticks, read_volatile(&t.ticks) +% 1); }
-@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc"))) $fn: timer_now(*Timer t) -> uint64 { $ret read_volatile(&t.ticks); }
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc"))) $fn: timer_tick(*Timer t) -> void { write_volatile(&t.ticks, read_volatile(&t.ticks) +% 1); }
+@cfg(not(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc"))) $fn: timer_now(*Timer t) -> uint64 { $ret read_volatile(&t.ticks); }
 $fn: timer_ticks_of(*Timer t, uint64 milliseconds) -> uint64 { $ret (milliseconds * t.hertz + 999) // 1000; }
 $fn: timer_passed(*Timer t, uint64 since, uint64 ticks) -> bool { $ret timer_now(t) -% since >= ticks; }
 # the divisor of the interval timer for a rate, kept inside what its 16 bit counter holds
@@ -34,14 +34,14 @@ $fn: timer_start(uint64 hertz) -> void {
 @cfg(target_endian = "little") $fn: timer_high_at(*Timer t) -> *uint32 { $ret ((&t.ticks) as ptr + 4) as *uint32; }
 @cfg(target_endian = "big") $fn: timer_low_at(*Timer t) -> *uint32 { $ret ((&t.ticks) as ptr + 4) as *uint32; }
 @cfg(target_endian = "big") $fn: timer_high_at(*Timer t) -> *uint32 { $ret (&t.ticks) as ptr as *uint32; }
-@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc"))
+@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc"))
 $fn: timer_init(*Timer t, uint64 hertz) -> void {
     write_volatile(timer_low_at(t), 0);
     write_volatile(timer_high_at(t), 0);
     t.hertz <- hertz;
 }
 # called from the interrupt handler
-@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc"))
+@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc"))
 $fn: timer_tick(*Timer t) -> void {
     $var: *uint32 words <- timer_low_at(t);
     $var: *uint32 upper <- timer_high_at(t);
@@ -49,7 +49,7 @@ $fn: timer_tick(*Timer t) -> void {
     write_volatile(words, low);
     $if (low == 0) { write_volatile(upper, read_volatile(upper) +% 1); }
 }
-@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc"))
+@cfg(any(target_arch = "riscv32", target_arch = "arm", target_arch = "xtensa", target_arch = "wasm32", target_arch = "x86", target_arch = "mips", target_arch = "hexagon", target_arch = "powerpc", target_arch = "sparc"))
 $fn: timer_now(*Timer t) -> uint64 {
     $var: *uint32 words <- timer_low_at(t);
     $var: *uint32 upper <- timer_high_at(t);

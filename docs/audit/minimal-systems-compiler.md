@@ -832,4 +832,5 @@ refused for flags the script did not give (`--float=scalar`, the bypass permit).
 
 Big endian back end pass of 2026-12-05, **written, compiled and assembled only, nothing linked or run**: 32 bit PowerPC (page 28, Section 16), the
 first big endian target. Wanted from the owner: the base System V PowerPC Processor Supplement from a source of its owners or makers; none was
-found, and the calling sequence rests on the maker's e500 and embedded ABI documents.
+found, and the calling sequence rests on the maker's e500 and embedded ABI documents. 32 bit SPARC Version 8 followed (page 28, Section 17):
+atomic read and write operations and `@interrupt` are refused, and window traps are the program's trap table.

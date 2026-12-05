@@ -94,6 +94,18 @@ $fn: panic_stand() -> void {
         isync
     } } }
 }
+# the processor interrupt level is raised to 15 first: PSR[PIL], bits 8 to 11 (level 15 itself cannot be masked this way)
+@cfg(target_arch = "sparc")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "sparc", $clobber <- ("g1")) {
+        rd %psr, %g1
+        or %g1, 3840, %g1
+        wr %g1, 0, %psr
+        nop
+        nop
+        nop
+    } } }
+}
 # Thumb code, written for the Cortex-M: interrupts of configurable priority are masked first
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: panic_stand() -> void {

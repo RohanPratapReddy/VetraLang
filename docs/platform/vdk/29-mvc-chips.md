@@ -174,7 +174,8 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | 32 bit x86 boards and microcontrollers (PC firmware, Quark, Vortex86 and others) | the back end is written (page 28, Section 9); no chip descriptions, start up code or boot headers |
 | LoongArch64 chips | the LA64 back end is written (page 28, Section 13); no chip descriptions, start up code or exception entries; LA32 parts need a back end |
 | Hexagon cores | the scalar back end is written (page 28, Section 14); no chip descriptions, start up code or event vectors |
-| PowerPC, SPARC, m68k, RX, SuperH, TriCore, ARC, C2000 | back ends |
+| PowerPC (32 bit) and SPARC Version 8 chips | the back ends are written (page 28, Sections 16 and 17); no chip descriptions, start up code, vector or trap tables (SPARC needs window overflow and underflow handlers) |
+| m68k, RX, SuperH, TriCore, ARC, C2000 | back ends |
 | other chips of a built family | a description file; for a new vector or boot scheme, start up code |
 
 Application processors of 64 bits (Cortex-A with AArch64, x86-64, RV64) are covered by the architecture targets (`--target=arm64`, `x86_64`,
@@ -201,6 +202,8 @@ Read into a folder that git ignores; no text, table or figure of them is in the 
 | Microchip | PIC32 Family Reference Manual, Section 2 (DS61113E), MPLAB XC32 C/C++ Compiler User's Guide (DS50001686J), from ww1.microchip.com | the maker's copyright: reference only |
 | Loongson | LoongArch Reference Manual Volume 1 and the procedure call standard, from the `loongson` repositories `LoongArch-Documentation` and `la-abi-specs` | the maker's copyright: reference only |
 | Qualcomm | Hexagon Application Binary Interface User Guide (80-N2040-23), Hexagon V68 Programmer's Reference Manual (80-N2040-46), from docs.qualcomm.com | the maker's copyright: reference only |
+| NXP | PowerPC e500 ABI User's Guide, PowerPC Embedded ABI, AltiVec Technology Programming Interface Manual, from www.nxp.com | the maker's copyright: reference only |
+| SPARC International | The SPARC Architecture Manual, Version 8; System V ABI, SPARC Processor Supplement, third edition, from sparc.org | copyrighted: reference only |
 | Arm | `CMSIS_6` repository (`cmsis_os2.h`) | Apache-2.0 |
 | FreeRTOS | `FreeRTOS-Kernel` repository, tag V11.1.0 (`task.h`, `queue.h`, `semphr.h`, `projdefs.h`) | MIT |
 
@@ -245,7 +248,9 @@ wrote this list retrieved no documents for these families, so nothing is said ab
 | MIPS, PIC32 | `clang` (`mips`, `mipsel`) | no: little endian MIPS32 release 2 back end written 2026-12-05 | a linker; for PIC32 the maker's device files and family manuals |
 | LoongArch64 | `clang` | no: back end written 2026-12-05 | a linker; the parts and boards that matter |
 | Hexagon | `clang` | no: scalar back end written 2026-12-05 | a linker; the parts and systems that matter |
-| PowerPC, SPARC, m68k | `clang` | no: work not done | a linker; a choice of the parts and boards that matter |
+| PowerPC, 32 bit | `clang` | no: back end written 2026-12-05 | the base System V PowerPC Processor Supplement from a source of its owners or makers (none was found); a linker; the parts and boards that matter |
+| SPARC Version 8 | `clang` | no: back end written 2026-12-05 | a linker; the parts and boards that matter |
+| m68k | `clang` | no: work not done | a linker; a choice of the parts and boards that matter |
 | 8051 and derivatives | none | yes | an assembler and linker (for example the SDCC tools), installed by the owner, or an order that `mvc` write its own assembler and object format; a decision how the language names the code, internal and external memory spaces |
 | PIC10, PIC12, PIC16, PIC18 | none | yes | the maker's assembler (its licence is the owner's to accept) or another one, or the same order for an own assembler; a decision on the banked memory and the hardware call stack |
 | PIC24, dsPIC | none | yes | an assembler and linker; the maker's programmer reference and device files |

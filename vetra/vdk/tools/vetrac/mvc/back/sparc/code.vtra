@@ -1,0 +1,752 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, SPARC Version 8, 32 bit, big endian: instruction selection. Every temporary has a slot of 8 bytes in the frame and holds its value
+# extended to 64 bits, signed or unsigned as its type says: the high word first, as the processor keeps numbers in memory. An instruction
+# loads its first operand into %o0 (high) and %o1 (low) and its second into %o2 (high) and %o3 (low), which are also the places the
+# convention gives two 64 bit arguments, computes there and stores both words. %l0 to %l7 and %o4, %o5 are free for a computation, %g1
+# forms far addresses, constants and call targets. %g2 to %g7, which the convention reserves, are never used. Every function opens a register
+# window ("save"). The assembler fills no delay slot: each transfer of control is written with its own, a "nop" or "restore".
+
+# the function being written: record, index (for labels), bytes of the aligned local variables, frame bytes, parameter places, arguments
+# collected for the next call
+$const: int64 RF_SPARC_SIZE <- 64;
+# the bottom of every frame: the window save area (64 bytes), the word of a structure result and room for six argument words; the words of a
+# call beyond the sixth follow
+$const: int64 SPARC_ARGUMENT_AREA <- 92;
+# the word of the structure result, which mvc never uses: a barrier writes a byte there
+$const: int64 SPARC_SCRATCH_BYTE <- 64;
+$const: int64 SPARC_ARGUMENT_REGISTERS <- 6;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: sp_two(ptr cx, ptr before, ptr middle, ptr after) -> void {
+    out_text(cx, before);
+    out_text(cx, middle);
+    out_line(cx, after);
+}
+# "op a, b, c"
+$fn: sp_three(ptr cx, ptr op, ptr a, ptr b, ptr c) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, a);
+    out_text(cx, ", ");
+    out_text(cx, b);
+    sp_two(cx, ", ", c, "");
+}
+# "op a, number, c"
+$fn: sp_number(ptr cx, ptr op, ptr a, int64 n, ptr c) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, a);
+    out_text(cx, ", ");
+    out_number(cx, n);
+    sp_two(cx, ", ", c, "");
+}
+$fn: sp_move(ptr cx, ptr source, ptr target) -> void {
+    out_text(cx, "    mov ");
+    out_text(cx, source);
+    sp_two(cx, ", ", target, "");
+}
+$fn: sp_nop(ptr cx) -> void { out_line(cx, "    nop"); }
+# a transfer of control and its empty delay slot: "op label"
+$fn: sp_go(ptr cx, ptr op, ptr label) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    sp_two(cx, " ", label, "");
+    sp_nop(cx);
+}
+# the low 32 bits of v in reg
+$fn: sp_constant(ptr cx, ptr reg, int64 v) -> void {
+    $var: int64 word <- (v <&s 32) >&s 32;
+    $if (word >= -4096 && word <= 4095) {
+        out_text(cx, "    mov ");
+        out_number(cx, word);
+        sp_two(cx, ", ", reg, "");
+        $ret;
+    }
+    $var: int64 bits <- word & 4294967295;
+    out_text(cx, "    sethi %hi(");
+    out_number(cx, bits);
+    sp_two(cx, "), ", reg, "");
+    $if ((bits & 1023) != 0) {
+        out_text(cx, "    or ");
+        out_text(cx, reg);
+        out_text(cx, ", %lo(");
+        out_number(cx, bits);
+        sp_two(cx, "), ", reg, "");
+    }
+}
+# the address of a symbol, or of a local label followed by a number (number below zero: none), plus more bytes
+$fn: sp_symbol_text(ptr cx, ptr name, int64 n, int64 more) -> void {
+    out_text(cx, name);
+    $if (n >= 0) { out_number(cx, n); }
+    $if (more != 0) { out_text(cx, "+"); out_number(cx, more); }
+}
+$fn: sp_address(ptr cx, ptr reg, ptr name, int64 n, int64 more) -> void {
+    out_text(cx, "    sethi %hi(");
+    sp_symbol_text(cx, name, n, more);
+    sp_two(cx, "), ", reg, "");
+    out_text(cx, "    or ");
+    out_text(cx, reg);
+    out_text(cx, ", %lo(");
+    sp_symbol_text(cx, name, n, more);
+    sp_two(cx, "), ", reg, "");
+}
+# the bracketed place off(base); an offset outside 13 bits is first added in %g1
+$fn: sp_far(ptr cx, ptr base, int64 off) -> bool {
+    $if (off >= -4096 && off <= 4095) { $ret false; }
+    sp_constant(cx, "%g1", off);
+    sp_three(cx, "add", base, "%g1", "%g1");
+    $ret true;
+}
+$fn: sp_place(ptr cx, ptr base, int64 off, bool far) -> void {
+    $if (far) { out_text(cx, "[%g1]"); $ret; }
+    out_text(cx, "[");
+    out_text(cx, base);
+    $if (off >= 0) { out_text(cx, "+"); }
+    out_number(cx, off);
+    out_text(cx, "]");
+}
+$fn: sp_load_at(ptr cx, ptr op, ptr reg, ptr base, int64 off) -> void {
+    $var: bool far <- sp_far(cx, base, off);
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    sp_place(cx, base, off, far);
+    sp_two(cx, ", ", reg, "");
+}
+$fn: sp_store_at(ptr cx, ptr op, ptr reg, ptr base, int64 off) -> void {
+    $var: bool far <- sp_far(cx, base, off);
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, reg);
+    out_text(cx, ", ");
+    sp_place(cx, base, off, far);
+    out_byte(cx, 10);
+}
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+$fn: sp_offset(ptr rf, int64 t) -> int64 { $ret rd(rf, RF_LOCALS) + 8 * (t + 1); }
+$fn: sp_high(ptr cx, ptr rf, int64 t, ptr reg) -> void { sp_load_at(cx, "ld", reg, "%fp", 0 - sp_offset(rf, t)); }
+$fn: sp_low(ptr cx, ptr rf, int64 t, ptr reg) -> void { sp_load_at(cx, "ld", reg, "%fp", 4 - sp_offset(rf, t)); }
+$fn: sp_first(ptr cx, ptr rf, int64 t) -> void { sp_high(cx, rf, t, "%o0"); sp_low(cx, rf, t, "%o1"); }
+$fn: sp_second(ptr cx, ptr rf, int64 t) -> void { sp_high(cx, rf, t, "%o2"); sp_low(cx, rf, t, "%o3"); }
+$fn: sp_put(ptr cx, ptr rf, ptr low, ptr high, int64 d) -> void {
+    sp_store_at(cx, "st", high, "%fp", 0 - sp_offset(rf, d));
+    sp_store_at(cx, "st", low, "%fp", 4 - sp_offset(rf, d));
+}
+# cuts the low word to a width below 32 bits and extends it again
+$fn: sp_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n >= 4) {
+        $if (!str_eq(target, source)) { sp_move(cx, source, target); }
+        $ret;
+    }
+    $if (!s && n == 1) { sp_three(cx, "and", source, "255", target); $ret; }
+    $var: ptr count <- "16";
+    $if (n == 1) { count <- "24"; }
+    sp_three(cx, "sll", source, count, target);
+    $if (s) { sp_three(cx, "sra", target, count, target); } $else { sp_three(cx, "srl", target, count, target); }
+}
+# the high word that belongs to a low word of a width up to 32 bits
+$fn: sp_widen(ptr cx, int64 w, ptr high, ptr low) -> void {
+    $if (signed_width(w)) { sp_three(cx, "sra", low, "31", high); }
+    $else { sp_move(cx, "%g0", high); }
+}
+# changes %l6 and %l7, and %g1 for a far slot
+$fn: sp_store_result(ptr cx, ptr rf, ptr reg, int64 w, int64 d) -> void {
+    sp_extend(cx, w, "%l7", reg);
+    sp_widen(cx, w, "%l6", "%l7");
+    sp_put(cx, rf, "%l7", "%l6", d);
+}
+$fn: sp_store_word(ptr cx, ptr rf, ptr reg, int64 d) -> void { sp_put(cx, rf, reg, "%g0", d); }
+# reg <- 1 when the branch written would be taken, else 0 (the comparison has been made); the branch reads no register
+$fn: sp_truth(ptr cx, ptr reg, ptr branch) -> void {
+    sp_move(cx, "1", reg);
+    sp_go(cx, branch, "71f");
+    sp_move(cx, "0", reg);
+    out_line(cx, "71:");
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a jump to the stub of the line, otherwise an unimplemented instruction that holds the kind
+$fn: sp_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) {
+        out_with(cx, "    ba .Lbs", bare_site(cx, kind), "");
+        sp_nop(cx);
+    } $else { out_with(cx, "    unimp ", kind, ""); }
+}
+# traps unless the branch "ok" is taken
+$fn: sp_check(ptr cx, ptr ok, int64 kind) -> void {
+    sp_go(cx, ok, "90f");
+    sp_trap(cx, kind);
+    out_line(cx, "90:");
+}
+# continues when the 64 bit value in %o0 and %o1 is below the one in %o2 and %o3 as unsigned numbers, else traps
+$fn: sp_check_below(ptr cx, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    out_line(cx, "    cmp %o0, %o2");
+    out_with(cx, "    blu .Lok", label, "");
+    sp_nop(cx);
+    out_with(cx, "    bne .Lno", label, "");
+    sp_nop(cx);
+    out_line(cx, "    cmp %o1, %o3");
+    out_with(cx, "    blu .Lok", label, "");
+    sp_nop(cx);
+    out_with(cx, ".Lno", label, ":");
+    sp_trap(cx, kind);
+    out_with(cx, ".Lok", label, ":");
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# the helper takes the temporaries a and b as two 64 bit arguments; they are read again because a call keeps none of these registers
+$fn: sp_helper(ptr cx, ptr rf, ptr name, int64 a, int64 b) -> void {
+    sp_first(cx, rf, a);
+    sp_second(cx, rf, b);
+    sp_go(cx, "call", name);
+}
+# %o1 <- %o1 op %o3
+$fn: sp_arithmetic32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4;
+    $if (op == B_ADD || op == B_SUB) {
+        $if (!check) {
+            $if (op == B_ADD) { out_line(cx, "    add %o1, %o3, %o1"); } $else { out_line(cx, "    sub %o1, %o3, %o1"); }
+            $ret;
+        }
+        $if (op == B_ADD) { out_line(cx, "    addcc %o1, %o3, %o1"); } $else { out_line(cx, "    subcc %o1, %o3, %o1"); }
+        $if (s) { sp_check(cx, "bvc", TRAP_OVERFLOW); } $else { sp_check(cx, "bcc", TRAP_OVERFLOW); }
+        $ret;
+    }
+    $if (s) { out_line(cx, "    smul %o1, %o3, %o1"); } $else { out_line(cx, "    umul %o1, %o3, %o1"); }
+    $if (!check) { $ret; }
+    out_line(cx, "    rd %y, %l0");
+    $if (s) {
+        out_line(cx, "    sra %o1, 31, %l1");
+        out_line(cx, "    cmp %l0, %l1");
+    } $else { out_line(cx, "    cmp %l0, 0"); }
+    sp_check(cx, "be", TRAP_OVERFLOW);
+}
+# writes the upper word of a dividend; the processor may take three instructions to see it
+$fn: sp_set_y(ptr cx, ptr reg) -> void {
+    sp_two(cx, "    wr ", reg, ", 0, %y");
+    sp_nop(cx);
+    sp_nop(cx);
+    sp_nop(cx);
+}
+# %o1 <- the quotient or remainder of %o1 by %o3
+$fn: sp_divide32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $var: bool floored <- op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER;
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        out_line(cx, "    cmp %o3, 0");
+        sp_check(cx, "bne", TRAP_DIVIDE);
+    }
+    $if (!signed_width(w)) {
+        sp_set_y(cx, "%g0");
+        out_line(cx, "    udiv %o1, %o3, %l0");
+        $if (remainder) {
+            out_line(cx, "    umul %l0, %o3, %l1");
+            out_line(cx, "    sub %o1, %l1, %o1");
+        } $else { out_line(cx, "    mov %l0, %o1"); }
+        $ret;
+    }
+    # a divisor of -1 is answered without the divide instruction, which saturates for the smallest value
+    out_line(cx, "    cmp %o3, -1");
+    sp_go(cx, "bne", "92f");
+    $if (!remainder && (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4) {
+        out_line(cx, "    sethi %hi(2147483648), %l0");
+        out_line(cx, "    cmp %o1, %l0");
+        sp_check(cx, "bne", TRAP_OVERFLOW);
+    }
+    out_line(cx, "    sub %g0, %o1, %l0");
+    out_line(cx, "    mov 0, %l1");
+    sp_go(cx, "ba", "93f");
+    out_line(cx, "92:");
+    out_line(cx, "    sra %o1, 31, %l2");
+    sp_set_y(cx, "%l2");
+    out_line(cx, "    sdiv %o1, %o3, %l0");
+    out_line(cx, "    smul %l0, %o3, %l1");
+    out_line(cx, "    sub %o1, %l1, %l1");
+    $if (floored) {
+        # a remainder whose sign differs from the divisor's moves the quotient down by one
+        out_line(cx, "    cmp %l1, 0");
+        sp_go(cx, "be", "93f");
+        out_line(cx, "    xorcc %l1, %o3, %g0");
+        sp_go(cx, "bpos", "93f");
+        out_line(cx, "    sub %l0, 1, %l0");
+        out_line(cx, "    add %l1, %o3, %l1");
+    }
+    out_line(cx, "93:");
+    $if (remainder) { out_line(cx, "    mov %l1, %o1"); } $else { out_line(cx, "    mov %l0, %o1"); }
+}
+# the count of a shift is a 64 bit value in %o2 and %o3: when its high word is not zero, the low word is made all ones, which is no smaller
+# than any width
+$fn: sp_saturate_count(ptr cx) -> void {
+    out_line(cx, "    cmp %o2, 0");
+    sp_go(cx, "be", "91f");
+    out_line(cx, "    mov -1, %o3");
+    out_line(cx, "91:");
+}
+$fn: sp_shift_count(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic_right <- op == B_SHR && signed_width(w);
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        sp_saturate_count(cx);
+        out_with(cx, "    cmp %o3, ", bits, "");
+        sp_check(cx, "blu", TRAP_SHIFT);
+    } $else $if ((w & W_SHIFT_FILL) != 0) {
+        sp_saturate_count(cx);
+        out_with(cx, "    cmp %o3, ", bits, "");
+        sp_go(cx, "blu", "94f");
+        $if (arithmetic_right) {
+            # every sign bit once the count reaches the width
+            out_with(cx, "    mov ", bits - 1, ", %o3");
+        } $else {
+            # nothing is left once the count reaches the width
+            out_line(cx, "    mov 0, %o0");
+            out_line(cx, "    mov 0, %o1");
+            out_line(cx, "    mov 0, %o3");
+        }
+        out_line(cx, "94:");
+    } $else { sp_number(cx, "and", "%o3", bits - 1, "%o3"); }
+}
+$fn: sp_shift32(ptr cx, int64 op, int64 w) -> void {
+    sp_shift_count(cx, op, w);
+    $if (op == B_SHL) { out_line(cx, "    sll %o1, %o3, %o1"); }
+    $else $if (signed_width(w)) { out_line(cx, "    sra %o1, %o3, %o1"); }
+    $else { out_line(cx, "    srl %o1, %o3, %o1"); }
+}
+# %o0 and %o1 shifted by %o3, which is below 64 here. A shift by register uses the low five bits of the count.
+$fn: sp_shift64(ptr cx, int64 op, int64 w) -> void {
+    sp_shift_count(cx, op, w);
+    $var: bool s <- signed_width(w);
+    out_line(cx, "    cmp %o3, 0");
+    sp_go(cx, "be", "63f");
+    out_line(cx, "    cmp %o3, 32");
+    sp_go(cx, "bgeu", "62f");
+    out_line(cx, "    mov 32, %l0");
+    out_line(cx, "    sub %l0, %o3, %l0");
+    $if (op == B_SHL) {
+        out_line(cx, "    sll %o0, %o3, %o0");
+        out_line(cx, "    srl %o1, %l0, %l1");
+        out_line(cx, "    or %o0, %l1, %o0");
+        out_line(cx, "    sll %o1, %o3, %o1");
+        sp_go(cx, "ba", "63f");
+        out_line(cx, "62:");
+        out_line(cx, "    sll %o1, %o3, %o0");
+        out_line(cx, "    mov 0, %o1");
+    } $else {
+        out_line(cx, "    srl %o1, %o3, %o1");
+        out_line(cx, "    sll %o0, %l0, %l1");
+        out_line(cx, "    or %o1, %l1, %o1");
+        $if (s) { out_line(cx, "    sra %o0, %o3, %o0"); } $else { out_line(cx, "    srl %o0, %o3, %o0"); }
+        sp_go(cx, "ba", "63f");
+        out_line(cx, "62:");
+        $if (s) {
+            out_line(cx, "    sra %o0, %o3, %o1");
+            out_line(cx, "    sra %o0, 31, %o0");
+        } $else {
+            out_line(cx, "    srl %o0, %o3, %o1");
+            out_line(cx, "    mov 0, %o0");
+        }
+    }
+    out_line(cx, "63:");
+}
+# %o0 and %o1 <- %o0 and %o1 op %o2 and %o3 for addition and subtraction; the flags after the second instruction are those of the 64 bit
+# operation
+$fn: sp_add64(ptr cx, int64 op, int64 w) -> void {
+    $if (op == B_ADD) {
+        out_line(cx, "    addcc %o1, %o3, %o1");
+        out_line(cx, "    addxcc %o0, %o2, %o0");
+    } $else {
+        out_line(cx, "    subcc %o1, %o3, %o1");
+        out_line(cx, "    subxcc %o0, %o2, %o0");
+    }
+    $if ((w & W_CHECK_OVERFLOW) == 0) { $ret; }
+    $if (signed_width(w)) { sp_check(cx, "bvc", TRAP_OVERFLOW); } $else { sp_check(cx, "bcc", TRAP_OVERFLOW); }
+}
+# the smallest 64 bit value divided by -1
+$fn: sp_check_smallest_by_minus_one(ptr cx) -> void {
+    out_line(cx, "    and %o2, %o3, %l0");
+    out_line(cx, "    cmp %l0, -1");
+    sp_go(cx, "bne", "92f");
+    out_line(cx, "    sethi %hi(2147483648), %l0");
+    out_line(cx, "    cmp %o0, %l0");
+    sp_go(cx, "bne", "92f");
+    out_line(cx, "    cmp %o1, 0");
+    sp_check(cx, "bne", TRAP_OVERFLOW);
+    out_line(cx, "92:");
+}
+$fn: sp_wide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        sp_helper(cx, rf, test, a, b);
+        out_line(cx, "    cmp %o0, 0");
+        sp_check(cx, "be", TRAP_OVERFLOW);
+    }
+    sp_first(cx, rf, a);
+    sp_second(cx, rf, b);
+    $if (helper as int64 != 0) {
+        $if ((w & W_CHECK_DIVIDE) != 0) {
+            out_line(cx, "    orcc %o2, %o3, %g0");
+            sp_check(cx, "bne", TRAP_DIVIDE);
+        }
+        $if (signed_width(w) && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) { sp_check_smallest_by_minus_one(cx); }
+        sp_helper(cx, rf, helper, a, b);
+        sp_put(cx, rf, "%o1", "%o0", d);
+        $ret;
+    }
+    $if (op == B_ADD || op == B_SUB) { sp_add64(cx, op, w); }
+    $else $if (op == B_MUL) {
+        out_line(cx, "    umul %o1, %o3, %l1");
+        out_line(cx, "    rd %y, %l0");
+        out_line(cx, "    umul %o1, %o2, %l2");
+        out_line(cx, "    add %l0, %l2, %l0");
+        out_line(cx, "    umul %o0, %o3, %l2");
+        out_line(cx, "    add %l0, %l2, %o0");
+        out_line(cx, "    mov %l1, %o1");
+    } $else $if (op == B_AND) { out_line(cx, "    and %o0, %o2, %o0"); out_line(cx, "    and %o1, %o3, %o1"); }
+    $else $if (op == B_OR) { out_line(cx, "    or %o0, %o2, %o0"); out_line(cx, "    or %o1, %o3, %o1"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xor %o0, %o2, %o0"); out_line(cx, "    xor %o1, %o3, %o1"); }
+    $else { sp_shift64(cx, op, w); }
+    sp_put(cx, rf, "%o1", "%o0", d);
+}
+$fn: sp_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n > 4) { sp_wide(cx, rf, d, a, b, op, w); $ret; }
+    sp_first(cx, rf, a);
+    sp_second(cx, rf, b);
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB || op == B_MUL) {
+        sp_arithmetic32(cx, op, w);
+        arithmetic <- true;
+    } $else $if (is_division(op)) {
+        sp_divide32(cx, op, w);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    and %o1, %o3, %o1"); }
+    $else $if (op == B_OR) { out_line(cx, "    or %o1, %o3, %o1"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xor %o1, %o3, %o1"); }
+    $else { sp_shift32(cx, op, w); }
+    $if (n < 4 && arithmetic && (w & W_CHECK_OVERFLOW) != 0) {
+        sp_extend(cx, w, "%l0", "%o1");
+        out_line(cx, "    cmp %o1, %l0");
+        sp_check(cx, "be", TRAP_OVERFLOW);
+    }
+    sp_store_result(cx, rf, "%o1", w, d);
+}
+# comparisons of the extended 64 bit values; "greater" and "less or equal" are "less" with the operands exchanged
+$fn: sp_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { sp_first(cx, rf, b); sp_second(cx, rf, a); }
+    $else { sp_first(cx, rf, a); sp_second(cx, rf, b); }
+    $if (c == C_EQ || c == C_NE) {
+        out_line(cx, "    xor %o1, %o3, %o1");
+        out_line(cx, "    xor %o0, %o2, %o0");
+        out_line(cx, "    orcc %o1, %o0, %g0");
+        $if (c == C_EQ) { sp_truth(cx, "%l0", "be"); } $else { sp_truth(cx, "%l0", "bne"); }
+    } $else {
+        # the high words decide, as signed numbers where the type is; equal high words leave it to the low ones, which are unsigned
+        out_line(cx, "    mov 1, %l0");
+        out_line(cx, "    cmp %o0, %o2");
+        $if (signed_width(w)) { sp_go(cx, "bl", "71f"); } $else { sp_go(cx, "blu", "71f"); }
+        sp_go(cx, "bne", "70f");
+        out_line(cx, "    cmp %o1, %o3");
+        sp_go(cx, "blu", "71f");
+        out_line(cx, "70:");
+        out_line(cx, "    mov 0, %l0");
+        out_line(cx, "71:");
+        # "greater or equal" and "less or equal" are the opposite of "less"
+        $if (c == C_LE || c == C_GE) { out_line(cx, "    xor %l0, 1, %l0"); }
+    }
+    sp_store_word(cx, rf, "%l0", d);
+}
+$fn: sp_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    sp_first(cx, rf, a);
+    $if (n > 4) {
+        out_line(cx, "    subcc %g0, %o1, %o1");
+        out_line(cx, "    subxcc %g0, %o0, %o0");
+        # only the smallest value overflows
+        $if (check) { sp_check(cx, "bvc", TRAP_OVERFLOW); }
+        sp_put(cx, rf, "%o1", "%o0", d);
+        $ret;
+    }
+    $if (check && n == 4) {
+        out_line(cx, "    subcc %g0, %o1, %o1");
+        sp_check(cx, "bvc", TRAP_OVERFLOW);
+    } $else { out_line(cx, "    sub %g0, %o1, %o1"); }
+    $if (check && n < 4) {
+        sp_extend(cx, w, "%l0", "%o1");
+        out_line(cx, "    cmp %o1, %l0");
+        sp_check(cx, "be", TRAP_OVERFLOW);
+    }
+    sp_store_result(cx, rf, "%o1", w, d);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# An access whose address is not a multiple of its size traps in the processor, and a member of a packed structure may lie anywhere: an
+# access that is not volatile moves byte by byte, the most significant first. A volatile access is one instruction.
+# reg <- the bytes (1 to 4) at off(%l4); changes %l5
+$fn: sp_load_bytes(ptr cx, ptr reg, int64 off, int64 n) -> void {
+    sp_load_at(cx, "ldub", reg, "%l4", off);
+    $var: int64 k <- 1;
+    $while (k < n) {
+        sp_three(cx, "sll", reg, "8", reg);
+        sp_load_at(cx, "ldub", "%l5", "%l4", off + k);
+        sp_three(cx, "or", reg, "%l5", reg);
+        k <- k + 1;
+    }
+}
+# the low bytes (1 to 4) of reg to off(%l4); changes %l5
+$fn: sp_store_bytes(ptr cx, ptr reg, int64 off, int64 n) -> void {
+    sp_move(cx, reg, "%l5");
+    $var: int64 k <- n - 1;
+    $while (k >= 0) {
+        sp_store_at(cx, "stb", "%l5", "%l4", off + k);
+        $if (k > 0) { out_line(cx, "    srl %l5, 8, %l5"); }
+        k <- k - 1;
+    }
+}
+$fn: sp_load_name(int64 n) -> ptr { $if (n == 4) { $ret "ld"; } $if (n == 2) { $ret "lduh"; } $ret "ldub"; }
+$fn: sp_store_name(int64 n) -> ptr { $if (n == 4) { $ret "st"; } $if (n == 2) { $ret "sth"; } $ret "stb"; }
+# %l4 <- address (temporary a); the value of the width at it goes to temporary d
+$fn: sp_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool volatile <- (w & W_VOLATILE) != 0;
+    sp_low(cx, rf, a, "%l4");
+    $if (n > 4) {
+        $if (volatile) { out_line(cx, "    ld [%l4], %o0"); out_line(cx, "    ld [%l4+4], %o1"); }
+        $else { sp_load_bytes(cx, "%o0", 0, 4); sp_load_bytes(cx, "%o1", 4, 4); }
+        sp_put(cx, rf, "%o1", "%o0", d);
+        $ret;
+    }
+    $if (volatile || n == 1) { sp_load_at(cx, sp_load_name(n), "%o1", "%l4", 0); }
+    $else { sp_load_bytes(cx, "%o1", 0, n); }
+    sp_store_result(cx, rf, "%o1", w, d);
+}
+$fn: sp_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool volatile <- (w & W_VOLATILE) != 0;
+    sp_low(cx, rf, a, "%l4");
+    sp_first(cx, rf, b);
+    $if (n > 4) {
+        $if (volatile) { out_line(cx, "    st %o0, [%l4]"); out_line(cx, "    st %o1, [%l4+4]"); }
+        $else { sp_store_bytes(cx, "%o0", 0, 4); sp_store_bytes(cx, "%o1", 4, 4); }
+    } $else $if (volatile || n == 1) { sp_store_at(cx, sp_store_name(n), "%o1", "%l4", 0); }
+    $else { sp_store_bytes(cx, "%o1", 0, n); }
+}
+# copies or clears count bytes, one at a time so that no alignment is assumed
+$fn: sp_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    sp_low(cx, rf, a, "%l4");
+    $if (copy) { sp_low(cx, rf, b, "%l5"); } $else { out_line(cx, "    mov 0, %l7"); }
+    sp_constant(cx, "%l6", count);
+    out_line(cx, "89:");
+    $if (copy) {
+        out_line(cx, "    ldub [%l5], %l7");
+        out_line(cx, "    add %l5, 1, %l5");
+    }
+    out_line(cx, "    stb %l7, [%l4]");
+    out_line(cx, "    subcc %l6, 1, %l6");
+    out_line(cx, "    bne 89b");
+    out_line(cx, "    add %l4, 1, %l4");
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+$fn: sp_register(ptr cx, ptr letter, int64 k) -> ptr {
+    $var: ptr b <- buf_new(cx, 8);
+    buf_str(cx, b, letter);
+    buf_dec(cx, b, k);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: sp_argument(ptr cx, ptr rf, int64 t, int64 place, bool high) -> void {
+    $var: ptr reg <- "%l0";
+    $if (place // LOC_UNIT == LOC_GENERAL) { reg <- sp_register(cx, "%o", place % LOC_UNIT); }
+    $if (high) { sp_high(cx, rf, t, reg); } $else { sp_low(cx, rf, t, reg); }
+    $if (place // LOC_UNIT == LOC_STACK) { sp_store_at(cx, "st", "%l0", "%sp", SPARC_ARGUMENT_AREA + place % LOC_UNIT); }
+}
+# collected arguments are pairs (temporary, width word); the stack words are stored first, then the registers are loaded. A 64 bit value is
+# two argument words, the high one first, and may be split between the last register and the stack.
+$fn: sp_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr places <- narrow_places(cx, widths, SPARC_ARGUMENT_REGISTERS, false, out);
+    $var: int64 kind <- LOC_STACK;
+    $loop {
+        i <- 0;
+        $while (i < list_len(places)) {
+            $var: int64 place <- list_get(places, i);
+            $if (place >= 0 && place // LOC_UNIT == kind) {
+                $var: bool high <- i % 2 == 0 && size_of_width(list_get(widths, i // 2)) > 4;
+                sp_argument(cx, rf, list_get(args, i // 2 * 2), place, high);
+            }
+            i <- i + 1;
+        }
+        $if (kind == LOC_GENERAL) { $break; }
+        kind <- LOC_GENERAL;
+    }
+    $if (name as int64 != 0) { sp_go(cx, "call", name); }
+    $else {
+        sp_low(cx, rf, target, "%g1");
+        out_line(cx, "    jmpl %g1, %o7");
+        sp_nop(cx);
+    }
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (size_of_width(w) > 4) { sp_put(cx, rf, "%o1", "%o0", d); }
+    $else { sp_store_result(cx, rf, "%o0", w, d); }
+}
+# one word of a parameter from its place: a register of the new window, or the caller's frame
+$fn: sp_incoming(ptr cx, int64 place) -> ptr {
+    $if (place // LOC_UNIT == LOC_GENERAL) { $ret sp_register(cx, "%i", place % LOC_UNIT); }
+    sp_load_at(cx, "ld", "%l0", "%fp", SPARC_ARGUMENT_AREA + place % LOC_UNIT);
+    $ret "%l0";
+}
+# stores parameter number k into its local variable
+$fn: sp_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: ptr source <- sp_incoming(cx, list_get(rdp(rf, RF_PARAMS), 2 * k));
+    $if (n <= 4) { sp_store_at(cx, sp_store_name(n), source, "%fp", 0 - offset); $ret; }
+    sp_store_at(cx, "st", source, "%fp", 0 - offset);
+    source <- sp_incoming(cx, list_get(rdp(rf, RF_PARAMS), 2 * k + 1));
+    sp_store_at(cx, "st", source, "%fp", 4 - offset);
+}
+$fn: sp_assembly_text(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# inputs arrive in %o0 to %o5, the output is taken from %o0
+$fn: sp_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { sp_low(cx, rf, list_get(inputs, i), sp_register(cx, "%o", i)); i <- i + 1; }
+    sp_assembly_text(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        sp_low(cx, rf, rd(record, AS_OUT), "%l0");
+        sp_store_at(cx, sp_store_name(size_of_width(rd(record, AS_OUT_WIDTH))), "%o0", "%l0", 0);
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# Version 8 has loads, stores, SWAP and LDSTUB, and neither a compare and swap nor a load linked pair. Reads and writes are single
+# instructions; the two operations that read and write are refused. Ordering: STBAR keeps stores in order where the machine reorders them
+# (partial store order), and LDSTUB, which waits until the store buffer is empty, keeps a later load behind earlier stores.
+$fn: sp_barrier(ptr cx) -> void {
+    out_line(cx, "    stbar");
+    out_with(cx, "    ldstub [%sp+", SPARC_SCRATCH_BYTE, "], %g0");
+}
+$fn: sp_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 order, int64 w) -> void {
+    sp_low(cx, rf, a, "%l4");
+    sp_load_at(cx, sp_load_name(size_of_width(w)), "%o1", "%l4", 0);
+    sp_store_result(cx, rf, "%o1", w, d);
+}
+$fn: sp_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 order, int64 w) -> void {
+    sp_low(cx, rf, a, "%l4");
+    sp_low(cx, rf, b, "%o1");
+    $if (order != MO_RELAXED) { out_line(cx, "    stbar"); }
+    sp_store_at(cx, sp_store_name(size_of_width(w)), "%o1", "%l4", 0);
+    $if (order == MO_SEQCST) { sp_barrier(cx); }
+}
+$fn: sp_no_exchange() -> void { die("error[unsupported_target]: SPARC Version 8 has no compare and swap and no load linked pair: atomic_fetch_add and atomic_compare_exchange are not built for it (mask the interrupts around plain accesses on one processor)"); }
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: sp_branch(ptr cx, ptr rf, ptr test, int64 label) -> void {
+    # a conditional branch reaches 8 megabytes either way, the same as an unconditional one
+    out_text(cx, "    ");
+    out_text(cx, test);
+    out_byte(cx, 32);
+    rv_local_label(cx, rf, "b", label);
+    out_byte(cx, 10);
+    sp_nop(cx);
+}
+$fn: sp_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        sp_constant(cx, "%o1", a);
+        sp_constant(cx, "%o0", a >&s 32);
+        sp_put(cx, rf, "%o1", "%o0", d);
+    } $else $if (op == IR_LOCAL) {
+        sp_constant(cx, "%o1", a);
+        out_line(cx, "    sub %fp, %o1, %o1");
+        sp_store_word(cx, rf, "%o1", d);
+    } $else $if (op == IR_SYMBOL) {
+        sp_address(cx, "%o1", a as ptr, 0 - 1, 0);
+        sp_store_word(cx, rf, "%o1", d);
+    } $else $if (op == IR_STRING) {
+        sp_address(cx, "%o1", ".Lstr", a, 0);
+        sp_store_word(cx, rf, "%o1", d);
+    } $else $if (op == IR_LOAD) { sp_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { sp_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { sp_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { sp_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { sp_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { sp_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        sp_first(cx, rf, a);
+        out_line(cx, "    orcc %o1, %o0, %g0");
+        sp_truth(cx, "%l0", "be");
+        sp_store_word(cx, rf, "%l0", d);
+    } $else $if (op == IR_INVERT) {
+        sp_first(cx, rf, a);
+        out_line(cx, "    xnor %o1, %g0, %o1");
+        out_line(cx, "    xnor %o0, %g0, %o0");
+        $if (size_of_width(w) > 4) { sp_put(cx, rf, "%o1", "%o0", d); }
+        $else { sp_store_result(cx, rf, "%o1", w, d); }
+    } $else $if (op == IR_NEGATE) { sp_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        sp_first(cx, rf, a);
+        $if (size_of_width(w) > 4) { sp_put(cx, rf, "%o1", "%o0", d); }
+        $else { sp_store_result(cx, rf, "%o1", w, d); }
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { sp_branch(cx, rf, "ba", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        sp_first(cx, rf, a);
+        out_line(cx, "    orcc %o1, %o0, %g0");
+        $if (op == IR_JUMP_ZERO) { sp_branch(cx, rf, "be", c); }
+        $else { sp_branch(cx, rf, "bne", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { sp_call(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        # a result of one word is in %i0, which the caller sees as %o0; of two words the high one is in %i0 and the low one in %i1
+        $if (a >= 0 && size_of_width(w) > 4) { sp_high(cx, rf, a, "%i0"); sp_low(cx, rf, a, "%i1"); }
+        $else $if (a >= 0) { sp_low(cx, rf, a, "%i0"); }
+        out_text(cx, "    ba ");
+        rv_local_label(cx, rf, "r", 0);
+        out_byte(cx, 10);
+        sp_nop(cx);
+    } $else $if (op == IR_PARAMETER) { sp_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { sp_atomic_load(cx, rf, d, a, c, w); }
+    $else $if (op == IR_ATOMIC_STORE) { sp_atomic_store(cx, rf, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD) { sp_no_exchange(); }
+    $else $if (op == IR_FENCE) { sp_barrier(cx); }
+    $else $if (op == IR_BOUNDS) {
+        sp_first(cx, rf, a);
+        sp_constant(cx, "%o3", c);
+        sp_constant(cx, "%o2", c >&s 32);
+        sp_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        sp_first(cx, rf, a);
+        sp_second(cx, rf, b);
+        sp_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { sp_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { sp_trap(cx, c); }
+    $else { die("mvc: an instruction the SPARC back end does not have"); }
+}

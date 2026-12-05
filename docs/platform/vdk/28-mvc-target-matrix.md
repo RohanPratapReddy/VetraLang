@@ -29,6 +29,7 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | LoongArch64, LA64 base instructions (`--target=loongarch64`; `back/loongarch64/`) | written 2026-12-05, firmware and kernel profiles; Section 13 | **syntax**: a part, the shared narrow parts and the toolkit facades assembled with `clang`; nothing linked or run | none |
 | Hexagon, scalar integer code (`--target=hexagon`; `back/hexagon/`) | written 2026-12-05, firmware and kernel profiles; Section 14 | **syntax**: a part, the shared narrow parts and toolkit facades assembled with `clang`; nothing linked or run | none |
 | PowerPC, 32 bit, big endian (`--target=powerpc`; `back/powerpc/`) | written 2026-12-05, firmware and kernel profiles; Section 16 | **syntax**: a part, shared narrow parts, the library and toolkit facades assembled with `clang`; nothing linked or run | none |
+| SPARC Version 8, 32 bit, big endian (`--target=sparc`; `back/sparc/`) | written 2026-12-05, firmware and kernel profiles; Section 17 | **syntax**: a part, a shared narrow part, the core and toolkit facades assembled with `clang`; nothing linked or run | none |
 | the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); 32 bit LoongArch (refused: `loongarch32`); Xtensa big-endian; the large model of MSP430X (refused: `msp430x`); big endian and 64 bit MIPS (refused: `mips`, `mips64`, `mips64el`); every other processor (8, 12, 16 and 18 series PIC, 8051, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals made before 2026-12-05) | none |
 
 ## 2. Checks per target, today
@@ -324,7 +325,7 @@ names compatible with the embedded ABI; the places of the arguments of one C pro
 | calls | `r3` to `r10`; a 64 bit value in the pairs `r3:r4`, `r5:r6`, `r7:r8` or `r9:r10`, high word first, else on the stack aligned to 8 from 8(`r1`), after which no later argument takes a register; results in `r3` or `r3:r4`; `r14` to `r31` kept by the called function; `r2` and `r13` are never used |
 | frames | one `stwu` for the whole frame with its back chain, the largest block of stack arguments included; stack on 16 (the e500 guide; the embedded ABI asks 8); `r31` is the frame pointer; nothing is kept below the stack pointer |
 | arithmetic | multiply and divide instructions; 64 bit quotients and checked 64 bit products from `library/core/wide.vtra`. A signed divisor of -1 does not reach the divide instruction |
-| memory | accesses that are not volatile move byte by byte, most significant first, so packed layouts work on every core; a volatile access is one instruction (two words in order for none: 64 bit volatile accesses are refused) |
+| memory | accesses that are not volatile move byte by byte, most significant first, so packed layouts work on every core; a volatile access is one instruction (64 bit volatile accesses are refused) |
 | atomics | one, two and four bytes by `lwarx` and `stwcx.` (the narrow ones on the word around them), ordering by `sync`; a development build traps a two byte read and write atomic at an odd address |
 | interrupts | `@interrupt` functions save `r0`, `r3` to `r12`, `LR`, `CTR`, `XER` and `CR` on the current stack and end in `rfi`: for external and other non critical interrupts. `SRR0` and `SRR1` are not saved, so they do not nest; critical, debug and machine check interrupts return by other instructions and are the program's (`@naked`). Vectors are the program's |
 | `$asm` | `$target <- "powerpc"`, registers written `%r3`; at most six inputs in `r3` to `r8`, output from `r3`; `r1`, `r2`, `r13` to `r31`, `cr2` to `cr4` and `cr` cannot be clobbered |
@@ -333,3 +334,27 @@ names compatible with the embedded ABI; the places of the arguments of one C pro
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits |
 | library | the core facade and the toolkit facades compile (little endian device rings are not present, Section 15); `library/kernel` has the spinlock only; no chip descriptions or start up code |
 | unconfirmed | no instruction sequence has been executed; big endian output has never run; agreement with another compiler is not tested; processor errata were not read |
+
+## 17. SPARC Version 8, 32 bit (written 2026-12-05, syntax compiled only)
+
+Sources, read as reference only and not part of the repository, both from `sparc.org` (SPARC International): The SPARC Architecture Manual,
+Version 8, and the System V Application Binary Interface, SPARC Processor Supplement, third edition. The supplement defines no 64 bit integer
+type: mvc passes one as the supplement passes a double precision value in the integer registers, two argument words with the high one first and
+no alignment of the pair, which is also what `clang` does with one C probe.
+
+| Subject | SPARC |
+| :--- | :--- |
+| processors | 32 bit, big endian, Version 8 with its multiply and divide instructions (`-mcpu=v8`); no floating point or coprocessor instructions. Version 7, Version 9 and little endian data are refused (`sparcv7`, `sparcv9`, `sparc64`, `sparcel`) |
+| calls | register windows: every function opens one with `save` and leaves with `ret` and `restore`; six argument words in `%o0` to `%o5` (the callee's `%i0` to `%i5`), the rest on the stack from 92(`%sp`); results in `%i0` or `%i0:%i1`; `%g2` to `%g7`, which the convention reserves, are never used |
+| window traps | the program's trap table handles window overflow and underflow: mvc emits no trap table and no handlers |
+| frames | one `save` for the whole frame: window save area, structure result word, six argument words, further stack arguments, locals; stack on 8; `%fp` is the frame pointer |
+| arithmetic | `umul`, `smul`, `udiv`, `sdiv` and the `%y` register; 64 bit quotients and checked 64 bit products from `library/core/wide.vtra`. A signed divisor of -1 does not reach the divide instruction |
+| memory | accesses that are not volatile move byte by byte, most significant first, so packed layouts never take an alignment trap; a volatile access is one instruction (64 bit volatile accesses are refused) |
+| atomics | loads and stores of one, two and four bytes; ordering by `stbar` and, as the full barrier, `stbar` with an `ldstub` into the frame. Version 8 has no compare and swap: `atomic_fetch_add` and `atomic_compare_exchange` are refused |
+| interrupts | `@interrupt` is refused: a trap enters a register window that may be the invalid one. Entries are the program's trap table in assembly |
+| `$asm` | `$target <- "sparc"`; at most six inputs in `%o0` to `%o5`, output from `%o0`; `%g2` to `%g7`, `%o6`, `%fp` and `%i0` to `%i7` cannot be clobbered; the delay slots are the program's |
+| development run time | as Section 6; the report raises `PSR[PIL]` to 15, which does not mask level 15. There is no `mvc_fault_entry`. Everything in it needs the supervisor state |
+| images | `-c` and `-S` use `clang`; a link needs `--ld` and the program's script, and has never been made |
+| refused by name | the user profile, `--pic`, `@interrupt`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits, the two read and write atomics |
+| library | the core facade and the toolkit facades compile; the `library/kernel` facade does not, its locks needing compare and swap; no chip descriptions or start up code |
+| unconfirmed | no instruction sequence has been executed; window handling with a real trap table is untried; agreement with another compiler is not tested; processor errata (those of LEON parts among them) were not read |
