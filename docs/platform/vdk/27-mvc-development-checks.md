@@ -58,6 +58,23 @@ ARM64 and RISC-V 64 development builds keep the checks of the generated code and
 A program of its own that builds each test with `mvc`, runs it under limits of its own (processor time, wall time, address space) and compares the outcome
 with what the test file declares: exit status, expected diagnostic, expected fault, output text, time and memory limits.
 
+### Dead code
+
+Owner addition of 2026-12-05. Two kinds of statement, never mixed; every report line says which it is. Nothing is ever deleted or rewritten by a tool.
+On by default in development (compile warnings; the framework repeats them and adds what the runs saw); off only in production.
+Only the files of the program are reported, not the library.
+
+| Finding | Said as | What it rests on | Not claimed |
+| :--- | :--- | :--- | :--- |
+| statements after `$ret`, `$break`, `$continue` or an endless loop without exit | proven | the form of the block | code made unreachable by values at run time |
+| a condition that is a constant in this build, and the branch it removes | proven | compile time evaluation of constant expressions only | conditions that are always true for reasons of data; another build may differ |
+| a local variable never read (its stores are never read) | proven | no read, address never taken, not volatile | a single store overwritten before it is read |
+| a function or variable nothing reaches from the entry | proven | only in a program linked from this unit alone, without `-T`; roots: entry, exported and `pub` items, interrupt and ABI marked functions, every name used as a value, names occurring in assembly text, initialisers of reached variables | in objects (`-c`), linker script images or programs with other objects it is said as **unused in this unit**: another object may use it |
+| a struct, member or import never named | unused by name (not proven dead) | the source text | memory is also reached through layout: byte copies, raw pointers, hardware and imitated registers, other languages. A member of such a struct is not dead because it is not named |
+| code no test executed | not exercised (observed, not proven dead) | counters in a coverage build, over the tests that ran | anything about untested inputs |
+
+Volatile and imitated register accesses are never reported as dead stores.
+
 ## 5. `nano-debug`
 
 A tool beside the compiler for firmware, kernel and driver code run hosted: timing by function, allocation record, trace of calls, system operations and
@@ -79,5 +96,6 @@ applied at compile time before types are laid out.
 | memory budget and leak report | planned |
 | compile time warnings for endless forms | planned |
 | testing framework | planned |
+| dead code detection | planned |
 | `nano-debug` | planned |
 | struct and function forms | planned |
