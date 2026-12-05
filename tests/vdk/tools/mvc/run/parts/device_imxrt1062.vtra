@@ -12,6 +12,13 @@ $fn: main() -> int64 {
     $if (!imxrt1062_watchdog_warning(IMXRT1062_WDOG1, 4)) { $ret 4; }
     $if (imxrt1062_watchdog_warned(IMXRT1062_WDOG1)) { imxrt1062_watchdog_warning_clear(IMXRT1062_WDOG1); }
     $if (!imxrt1062_rtwdog_start_warned(1, 0xffff, false, 100000)) { $ret 5; }
+    $if (!imxrt1062_clock_gate(IMXRT1062_IOMUXC_GATE, IMXRT1062_GATE_ON)) { $ret 6; }
+    $if (!imxrt1062_clock_gate(IMXRT1062_GPIO2_GATE, IMXRT1062_GATE_ON)) { $ret 7; }
+    $if (!imxrt1062_crystal(100000)) { $ret 8; }
+    $if (!imxrt1062_pad_mux(0x401f8148, 5, false)) { $ret 9; }
+    imxrt1062_input_select(0, 0);
+    imxrt1062_pad_settings(0x401f8338, 0x10b0);
+    $if (!imxrt1062_fast_port(2, 3, false)) { $ret 10; }
     imxrt1062_pin_direction(2, 3, true);
     imxrt1062_pin_write(2, 3, imxrt1062_pin_read(7, 3));
     $ret 0;

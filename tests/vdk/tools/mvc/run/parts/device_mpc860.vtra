@@ -6,5 +6,16 @@ $import: devices/mpc860;
 $fn: main() -> int64 {
     mpc860_watchdog_disable(0xff000000);
     mpc860_watchdog_feed(0xff000000);
+    mpc860_clock_key(0xff000000, true);
+    $if (!mpc860_clock_high(0xff000000, 0)) { $ret 1; }
+    $if (!mpc860_clock_low(0xff000000, 7)) { $ret 2; }
+    $if (!mpc860_baud_clock(0xff000000, 1)) { $ret 3; }
+    $if (!mpc860_sync_clock(0xff000000, 0)) { $ret 4; }
+    $if (!mpc860_clock_output(0xff000000, 3)) { $ret 5; }
+    mpc860_time_base_from_system(0xff000000, true);
+    mpc860_clock_key(0xff000000, false);
+    $if (!mpc860_pin(0xff000000, MPC860_PORT_B, 31, true)) { $ret 6; }
+    $if (!mpc860_pin(0xff000000, MPC860_PORT_D, 3, false)) { $ret 7; }
+    mpc860_pin_set(0xff000000, MPC860_PORT_B, 31, mpc860_pin_high(0xff000000, MPC860_PORT_D, 3));
     $ret 0;
 }

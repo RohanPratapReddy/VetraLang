@@ -1,8 +1,8 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc device library: watchdog and port pins of the SAM D51, from the maker's device file and component headers (ATSAMD51J19A). The device
-# file names no generic clock channel for the watchdog; the library sets up no clock and assumes the bus clocks of the two blocks are on.
-# Every wait is bounded by polls reads. Written from those files; never run on a chip.
+# mvc device library: watchdog, clocks and port pins of the SAM D51, from the maker's device file and component headers (ATSAMD51J19A) and
+# the family data sheet. The watchdog and pin functions set up no clock and assume the bus clocks of the two blocks are on. Every wait is
+# bounded by polls reads. Written from those documents; never run on a chip.
 
 $const: uint32 SAMD51_WDT <- 0x40002000;
 $const: uint32 SAMD51_PORT <- 0x41008000;
@@ -82,6 +82,85 @@ $fn: samd51_watchdog_warned() -> bool { $ret (samd51_read8(SAMD51_WDT + 6) & 0x0
 # writing a one clears the flag
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: samd51_watchdog_warning_clear() -> void { samd51_write8(SAMD51_WDT + 6, 0x01); }
+
+# ---- clocks ----------------------------------------------------------------------------------------------------------------------------
+# Bus clock gates, the processor divider, the crystal oscillators and the generic clock generators and channels. No flash wait states or
+# loop (DFLL, DPLL) is set up.
+$const: uint32 SAMD51_MCLK <- 0x40000800;
+$const: uint32 SAMD51_OSCCTRL <- 0x40001000;
+$const: uint32 SAMD51_OSC32KCTRL <- 0x40001400;
+$const: uint32 SAMD51_GCLK <- 0x40001c00;
+$const: uint32 SAMD51_AHB_CLOCKS <- 0x40000810;
+$const: uint32 SAMD51_APBA_CLOCKS <- 0x40000814;
+$const: uint32 SAMD51_APBB_CLOCKS <- 0x40000818;
+$const: uint32 SAMD51_APBC_CLOCKS <- 0x4000081c;
+$const: uint32 SAMD51_APBD_CLOCKS <- 0x40000820;
+
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_wait(uint32 address, uint32 bits, uint32 wanted, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((read_volatile(address as usize as *uint32) & bits) == wanted) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+# changes one bit of a mask register: not safe against an interrupt that changes the same register
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_bus_clock(uint32 mask_register, uint32 bit, bool on) -> bool {
+    $if (bit > 31) { $ret false; }
+    $var: *uint32 register <- mask_register as usize as *uint32;
+    $var: uint32 value <- read_volatile(register) & ~((1 as uint32) <&s bit);
+    $if (on) { value <- value | ((1 as uint32) <&s bit); }
+    write_volatile(register, value);
+    $ret true;
+}
+# the processor clock is the main clock divided by division, a power of two from 1 to 128
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_processor_divider(uint8 division) -> bool {
+    $if (division == 0 || (division & (division - 1)) != 0) { $ret false; }
+    samd51_write8(SAMD51_MCLK + 5, division);
+    $ret true;
+}
+# starts external oscillator 0 or 1 with a crystal. settings holds the other fields of its control register that the family data sheet gives
+# for the crystal's frequency (current reference and multiplier, start up time, loop control); the on demand bit is left clear
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_crystal(uint32 index, uint32 settings, uint32 polls) -> bool {
+    $if (index > 1) { $ret false; }
+    $var: *uint32 register <- (SAMD51_OSCCTRL + 0x14 + index * 4) as usize as *uint32;
+    $var: uint32 value <- (settings & ~(0x82 as uint32)) | 0x04;
+    write_volatile(register, value);
+    write_volatile(register, value | 0x02);
+    $var: uint32 ready <- (1 as uint32) <&s index;
+    $ret samd51_wait(SAMD51_OSCCTRL + 0x10, ready, ready, polls);
+}
+# starts the 32 kHz crystal oscillator with its 32 kHz output, running whether asked for or not; startup is the field 0 to 7
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_crystal_32k(uint32 startup, uint32 polls) -> bool {
+    $if (startup > 7) { $ret false; }
+    $var: *uint16 register <- (SAMD51_OSC32KCTRL + 0x14) as usize as *uint16;
+    $var: uint32 value <- (startup <&s 8) | 0x0c;
+    write_volatile(register, value as uint16);
+    write_volatile(register, (value | 0x02) as uint16);
+    $ret samd51_wait(SAMD51_OSC32KCTRL + 0x0c, 1, 1, polls);
+}
+# runs generic clock generator 0 to 11 from a source (0 external 0, 1 external 1, 2 pad, 3 generator 1, 4 low power 32 kHz, 5 crystal
+# 32 kHz, 6 DFLL, 7 and 8 DPLL 0 and 1) divided by divider (the width of the field differs between generators). Generator 0 is the main
+# clock
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_generator(uint32 generator, uint32 source, uint32 divider, uint32 polls) -> bool {
+    $if (generator > 11 || source > 8 || divider > 0xffff) { $ret false; }
+    write_volatile((SAMD51_GCLK + 0x20 + generator * 4) as usize as *uint32, source | 0x100 | (divider <&s 16));
+    $ret samd51_wait(SAMD51_GCLK + 4, (4 as uint32) <&s generator, 0, polls);
+}
+# gives a peripheral channel (0 to 47) the clock of a running generator and enables it; false when the enable bit does not read back
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd51_channel_clock(uint32 channel, uint32 generator, uint32 polls) -> bool {
+    $if (channel > 47 || generator > 11) { $ret false; }
+    $var: uint32 register <- SAMD51_GCLK + 0x80 + channel * 4;
+    write_volatile(register as usize as *uint32, generator | 0x40);
+    $ret samd51_wait(register, 0x40, 0x40, polls);
+}
 
 # ---- port pins -------------------------------------------------------------------------------------------------------------------------
 # port 0 is group A, 1 group B; pin 0 to 31. A port or pin outside these ranges does nothing and reads false.

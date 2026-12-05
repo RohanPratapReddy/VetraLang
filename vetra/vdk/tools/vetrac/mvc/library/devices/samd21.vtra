@@ -1,7 +1,7 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc device library: watchdog and port pins of the SAM D21, from the maker's device file and component headers (ATSAMD21G18A). Every wait
-# is bounded by polls reads. Written from those files; never run on a chip.
+# mvc device library: watchdog, clocks and port pins of the SAM D21, from the maker's device file and component headers (ATSAMD21G18A).
+# Every wait is bounded by polls reads. Written from those files; never run on a chip.
 
 $const: uint32 SAMD21_GCLK <- 0x40000c00;
 $const: uint32 SAMD21_WDT <- 0x40001000;
@@ -96,6 +96,91 @@ $fn: samd21_watchdog_warned() -> bool { $ret (samd21_read8(SAMD21_WDT + 6) & 0x0
 # writing a one clears the flag
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: samd21_watchdog_warning_clear() -> void { samd21_write8(SAMD21_WDT + 6, 0x01); }
+
+# ---- clocks ----------------------------------------------------------------------------------------------------------------------------
+# Bus clock gates, the processor and bus dividers, the 8 MHz oscillator, the two crystal oscillators and the generic clock generators and
+# channels. No flash wait states, voltage level, frequency locked or phase locked loop is set up: a faster clock needs them first.
+$const: uint32 SAMD21_PM <- 0x40000400;
+$const: uint32 SAMD21_SYSCTRL <- 0x40000800;
+# mask registers of the bus clocks; a block's bit is in the device file
+$const: uint32 SAMD21_AHB_CLOCKS <- 0x40000414;
+$const: uint32 SAMD21_APBA_CLOCKS <- 0x40000418;
+$const: uint32 SAMD21_APBB_CLOCKS <- 0x4000041c;
+$const: uint32 SAMD21_APBC_CLOCKS <- 0x40000420;
+
+# changes one bit of a mask register: not safe against an interrupt that changes the same register
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_bus_clock(uint32 mask_register, uint32 bit, bool on) -> bool {
+    $if (bit > 31) { $ret false; }
+    $var: *uint32 register <- mask_register as usize as *uint32;
+    $var: uint32 value <- read_volatile(register) & ~((1 as uint32) <&s bit);
+    $if (on) { value <- value | ((1 as uint32) <&s bit); }
+    write_volatile(register, value);
+    $ret true;
+}
+# domain 0 is the processor, 1 to 3 the peripheral buses A to C; each is the main clock divided by 2 to the power of select (0 to 7). The bus
+# dividers must not be smaller than the processor's: the program keeps that order
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_divider(uint32 domain, uint8 select) -> bool {
+    $if (domain > 3 || select > 7) { $ret false; }
+    samd21_write8(SAMD21_PM + 0x08 + domain, select);
+    $ret true;
+}
+# waits for a ready bit of the oscillator status register: external 0x01, external 32 kHz 0x02, 8 MHz 0x08
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_oscillator_ready(uint32 bit, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((read_volatile((SAMD21_SYSCTRL + 0x0c) as usize as *uint32) & bit) != 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+# sets the prescaler of the 8 MHz oscillator (0 to 3: by 1, 2, 4, 8), keeping its calibration, and enables it
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_internal_oscillator(uint32 prescaler, uint32 polls) -> bool {
+    $if (prescaler > 3) { $ret false; }
+    $var: *uint32 register <- (SAMD21_SYSCTRL + 0x20) as usize as *uint32;
+    write_volatile(register, (read_volatile(register) & ~(0x300 as uint32)) | (prescaler <&s 8) | 0x02);
+    $ret samd21_oscillator_ready(0x08, polls);
+}
+# starts the 32 kHz crystal oscillator with its 32 kHz output, running whether asked for or not; startup is the field 0 to 7
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_crystal_32k(uint32 startup, uint32 polls) -> bool {
+    $if (startup > 7) { $ret false; }
+    $var: *uint16 register <- (SAMD21_SYSCTRL + 0x14) as usize as *uint16;
+    $var: uint32 value <- (startup <&s 8) | 0x0c;
+    write_volatile(register, value as uint16);
+    write_volatile(register, (value | 0x02) as uint16);
+    $ret samd21_oscillator_ready(0x02, polls);
+}
+# starts the external crystal oscillator: gain 0 to 4 and startup 0 to 15 are the fields of the device file, to be chosen for the crystal
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_crystal(uint32 gain, uint32 startup, uint32 polls) -> bool {
+    $if (gain > 4 || startup > 15) { $ret false; }
+    $var: *uint16 register <- (SAMD21_SYSCTRL + 0x10) as usize as *uint16;
+    $var: uint32 value <- (startup <&s 12) | (gain <&s 8) | 0x04;
+    write_volatile(register, value as uint16);
+    write_volatile(register, (value | 0x02) as uint16);
+    $ret samd21_oscillator_ready(0x01, polls);
+}
+# runs generic clock generator 0 to 8 from a source (the source numbers of the device file, 0 to 31) divided by divider (the width of the
+# field differs between generators). Generator 0 is the processor's clock
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_generator(uint32 generator, uint32 source, uint32 divider, uint32 polls) -> bool {
+    $if (generator > 8 || source > 31 || divider > 0xffff) { $ret false; }
+    write_volatile((SAMD21_GCLK + 8) as usize as *uint32, generator | (divider <&s 8));
+    $if (!samd21_synced(SAMD21_GCLK + 1, polls)) { $ret false; }
+    write_volatile((SAMD21_GCLK + 4) as usize as *uint32, generator | (source <&s 8) | 0x10000);
+    $ret samd21_synced(SAMD21_GCLK + 1, polls);
+}
+# gives a peripheral channel (0 to 63) the clock of a running generator and enables it
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_channel_clock(uint32 channel, uint32 generator, uint32 polls) -> bool {
+    $if (channel > 63 || generator > 8) { $ret false; }
+    write_volatile((SAMD21_GCLK + 2) as usize as *uint16, (channel | (generator <&s 8) | 0x4000) as uint16);
+    $ret samd21_synced(SAMD21_GCLK + 1, polls);
+}
 
 # ---- port pins -------------------------------------------------------------------------------------------------------------------------
 # port 0 is group A, 1 group B; pin 0 to 31. A port or pin outside these ranges does nothing and reads false.

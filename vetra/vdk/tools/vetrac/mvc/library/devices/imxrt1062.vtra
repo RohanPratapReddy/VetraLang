@@ -1,8 +1,7 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc device library: watchdogs and port pins of the i.MX RT1062, from the maker's device header, peripheral headers and watchdog drivers
-# (nxp-mcuxpresso). Clock gates and pin multiplexing are not set up here. Every wait is bounded by polls reads. Written from those files;
-# never run on a chip.
+# mvc device library: watchdogs, clock gates, crystal, pin multiplexing and port pins of the i.MX RT1062, from the maker's device header,
+# peripheral headers and drivers (nxp-mcuxpresso). Every wait is bounded by polls reads. Written from those files; never run on a chip.
 
 $const: uint32 IMXRT1062_WDOG1 <- 0x400b8000;
 $const: uint32 IMXRT1062_WDOG2 <- 0x400d0000;
@@ -133,6 +132,88 @@ $fn: imxrt1062_rtwdog_start_warned(uint32 clock, uint32 timeout, bool slow, uint
     $var: uint32 control <- 0x20e0 | (clock <&s 8);
     $if (slow) { control <- control | 0x1000; }
     $ret imxrt1062_rtwdog_configure(control, timeout, polls);
+}
+
+# ---- clocks ----------------------------------------------------------------------------------------------------------------------------
+# Clock gates and the 24 MHz crystal oscillator. No loop, root multiplexer or divider is set up.
+$const: uint32 IMXRT1062_CCM <- 0x400fc000;
+$const: uint32 IMXRT1062_ANALOG <- 0x400d8000;
+$const: uint32 IMXRT1062_IOMUXC_GPR <- 0x400ac000;
+# gate setting: off; on while the processor runs; on in run and wait modes
+$const: uint32 IMXRT1062_GATE_OFF <- 0;
+$const: uint32 IMXRT1062_GATE_RUN <- 1;
+$const: uint32 IMXRT1062_GATE_ON <- 3;
+# gates as register times 16 plus field: the pin multiplexer, its general registers, GPIO ports 1 to 5
+$const: uint32 IMXRT1062_IOMUXC_GATE <- 0x41;
+$const: uint32 IMXRT1062_IOMUXC_GPR_GATE <- 0x42;
+$const: uint32 IMXRT1062_GPIO1_GATE <- 0x1d;
+$const: uint32 IMXRT1062_GPIO2_GATE <- 0x0f;
+$const: uint32 IMXRT1062_GPIO3_GATE <- 0x2d;
+$const: uint32 IMXRT1062_GPIO4_GATE <- 0x36;
+$const: uint32 IMXRT1062_GPIO5_GATE <- 0x1f;
+
+# gate is the register number (0 to 7) times 16 plus the field (0 to 15), as the maker's clock names count them. False, with nothing written,
+# for a value out of range. Not safe against an interrupt that changes the same register
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_clock_gate(uint32 gate, uint32 setting) -> bool {
+    $if (gate > 0x7f || setting > 3) { $ret false; }
+    $var: *uint32 register <- (IMXRT1062_CCM + 0x68 + (gate >&s 4) * 4) as usize as *uint32;
+    $var: uint32 place <- (gate & 15) * 2;
+    write_volatile(register, (read_volatile(register) & ~((3 as uint32) <&s place)) | (setting <&s place));
+    $ret true;
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_wait(uint32 address, uint32 bit, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((read_volatile(address as usize as *uint32) & bit) != 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+# powers up the 24 MHz crystal oscillator and waits until the frequency detector finds it good
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_crystal(uint32 polls) -> bool {
+    write_volatile((IMXRT1062_ANALOG + 0x158) as usize as *uint32, 0x40000000);
+    $if (!imxrt1062_wait(IMXRT1062_ANALOG + 0x270, 0x10000, polls)) { $ret false; }
+    write_volatile((IMXRT1062_ANALOG + 0x154) as usize as *uint32, 0x10000);
+    $var: bool good <- imxrt1062_wait(IMXRT1062_ANALOG + 0x150, 0x8000, polls);
+    write_volatile((IMXRT1062_ANALOG + 0x158) as usize as *uint32, 0x10000);
+    $ret good;
+}
+
+# ---- pin multiplexing ------------------------------------------------------------------------------------------------------------------
+# The register addresses, mode numbers and input selection of each pad are the tuples of the maker's pin multiplexing header
+# (IOMUXC_<pad>_<function>: multiplexer register, mode, input select register, input value, pad register); the program writes them down.
+# Switch the multiplexer's gate on first.
+
+# mode 0 to 15 for the pad; force_input drives the input path whatever the function. False for a larger mode
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_pad_mux(uint32 mux_register, uint32 mode, bool force_input) -> bool {
+    $if (mode > 15) { $ret false; }
+    $var: uint32 value <- mode;
+    $if (force_input) { value <- value | 0x10; }
+    write_volatile(mux_register as usize as *uint32, value);
+    $ret true;
+}
+# the input selection of a function that more than one pad can feed; a register of 0 means the function has none
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_input_select(uint32 select_register, uint32 value) -> void {
+    $if (select_register != 0) { write_volatile(select_register as usize as *uint32, value); }
+}
+# the electrical settings of a pad (drive, speed, pull), as the maker's headers give the fields
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_pad_settings(uint32 pad_register, uint32 value) -> void { write_volatile(pad_register as usize as *uint32, value); }
+# the pins of ports 1 to 4 can be driven by the fast ports 6 to 9 instead: pin 0 to 31 of port 1 to 4. False outside these ranges. Not safe
+# against an interrupt that changes the same register
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_fast_port(uint32 port, uint32 pin, bool fast) -> bool {
+    $if (port < 1 || port > 4 || pin > 31) { $ret false; }
+    $var: *uint32 register <- (IMXRT1062_IOMUXC_GPR + 0x68 + (port - 1) * 4) as usize as *uint32;
+    $var: uint32 value <- read_volatile(register) & ~((1 as uint32) <&s pin);
+    $if (fast) { value <- value | ((1 as uint32) <&s pin); }
+    write_volatile(register, value);
+    $ret true;
 }
 
 # ---- port pins -------------------------------------------------------------------------------------------------------------------------

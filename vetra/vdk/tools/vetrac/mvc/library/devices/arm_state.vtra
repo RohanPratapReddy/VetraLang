@@ -1,7 +1,8 @@
 # [$sync]: [$all]
 $lang: 6;
 # mvc device library for the parts that run in ARM state: pins and counter of the BCM2835 (physical addresses, from the maker's peripherals
-# document) and the watchdog of the SAM9X60 and SAMA5D27 (from the maker's device files). Written from those documents; never run on a chip.
+# document); watchdog, peripheral clocks, main crystal and port pins of the SAM9X60 and SAMA5D27 (from the maker's device files, component
+# headers and the SAM9X60 data sheet). Written from those documents; never run on a chip.
 
 $const: uint32 BCM2835_PINS <- 0x20200000;
 $const: uint32 BCM2835_COUNTER_LOW <- 0x20003004;
@@ -70,6 +71,141 @@ $fn: sam9x60_watchdog_feed() -> void { arm_state_write(SAM9X60_WATCHDOG, 0xa5000
 # the interrupt status: period 1, early restart 2, level 4. Reading clears it
 @cfg(target_arch = "arm")
 $fn: sam9x60_watchdog_status() -> uint32 { $ret arm_state_read(SAM9X60_WATCHDOG + 0x1c) & 7; }
+
+# ---- clocks of the SAM9X60 and SAMA5D27: peripheral clock gates and the main crystal (device files and component headers) ----
+# No loop, processor or bus clock selection is set up.
+$const: uint32 SAM9X60_PMC <- 0xfffffc00;
+$const: uint32 SAMA5D27_PMC <- 0xf0014000;
+# peripheral numbers of the port controllers: the four ports of the SAM9X60; the SAMA5D27 gates all four of its ports with one
+$const: uint32 SAM9X60_PORT_A_ID <- 2;
+$const: uint32 SAM9X60_PORT_B_ID <- 3;
+$const: uint32 SAM9X60_PORT_C_ID <- 4;
+$const: uint32 SAM9X60_PORT_D_ID <- 44;
+$const: uint32 SAMA5D27_PORTS_ID <- 18;
+
+# switches the clock of peripheral number 0 to 127 on or off through the peripheral control register, keeping its other settings. Not safe
+# against another user of that register
+@cfg(target_arch = "arm")
+$fn: sam9x60_peripheral_clock(uint32 id, bool on) -> bool {
+    $if (id > 127) { $ret false; }
+    arm_state_write(SAM9X60_PMC + 0x88, id);
+    $var: uint32 value <- arm_state_read(SAM9X60_PMC + 0x88) & ~((1 as uint32) <&s 28);
+    value <- (value & ~(0x7f as uint32)) | id | 0x80000000;
+    $if (on) { value <- value | 0x10000000; }
+    arm_state_write(SAM9X60_PMC + 0x88, value);
+    $ret true;
+}
+# switches the clock of peripheral number 2 to 63 on or off with the enable and disable registers
+@cfg(target_arch = "arm")
+$fn: sama5d27_peripheral_clock(uint32 id, bool on) -> bool {
+    $if (id < 2 || id > 63) { $ret false; }
+    $var: uint32 offset <- 0x10;
+    $if (id > 31) { offset <- 0x100; }
+    $if (!on) { offset <- offset + 4; }
+    arm_state_write(SAMA5D27_PMC + offset, (1 as uint32) <&s (id & 31));
+    $ret true;
+}
+@cfg(target_arch = "arm")
+$fn: sam_clock_status(uint32 controller, uint32 bit, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((arm_state_read(controller + 0x68) & bit) != 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+# starts the main crystal oscillator of the controller (SAM9X60_PMC or SAMA5D27_PMC) with a start up time of 0 to 255 (the field of the
+# register, counted in groups of eight slow clock periods) and selects it as the main clock's source. False when it does not report ready
+@cfg(target_arch = "arm")
+$fn: sam_main_crystal(uint32 controller, uint32 startup, uint32 polls) -> bool {
+    $if (startup > 255) { $ret false; }
+    $var: uint32 value <- (arm_state_read(controller + 0x20) & ~(0x00ffff00 as uint32)) | 0x00370000 | (startup <&s 8) | 1;
+    arm_state_write(controller + 0x20, value);
+    $if (!sam_clock_status(controller, 1, polls)) { $ret false; }
+    arm_state_write(controller + 0x20, value | 0x01000000);
+    $ret sam_clock_status(controller, 0x10000, polls);
+}
+
+# ---- port pins of the SAM9X60 ----
+$const: uint32 SAM9X60_PORT_A <- 0xfffff400;
+$const: uint32 SAM9X60_PORT_B <- 0xfffff600;
+$const: uint32 SAM9X60_PORT_C <- 0xfffff800;
+$const: uint32 SAM9X60_PORT_D <- 0xfffffa00;
+$const: uint32 SAM_PULL_NONE <- 0;
+$const: uint32 SAM_PULL_UP <- 1;
+$const: uint32 SAM_PULL_DOWN <- 2;
+
+# a pin (0 to 31) of a port as a general input or output; reading it needs the port's clock
+@cfg(target_arch = "arm")
+$fn: sam9x60_pin(uint32 port, uint32 pin, bool output) -> bool {
+    $if (pin > 31) { $ret false; }
+    $var: uint32 bit <- (1 as uint32) <&s pin;
+    arm_state_write(port + arm_state_either(output, 0x10, 0x14), bit);
+    arm_state_write(port, bit);
+    $ret true;
+}
+# gives a pin to peripheral function 0 to 3 (A to D). Not safe against another user of the selection registers
+@cfg(target_arch = "arm")
+$fn: sam9x60_pin_function(uint32 port, uint32 pin, uint32 function) -> bool {
+    $if (pin > 31 || function > 3) { $ret false; }
+    $var: uint32 bit <- (1 as uint32) <&s pin;
+    arm_state_write(port + 0x70, (arm_state_read(port + 0x70) & ~bit) | ((function & 1) <&s pin));
+    arm_state_write(port + 0x74, (arm_state_read(port + 0x74) & ~bit) | ((function >&s 1) <&s pin));
+    arm_state_write(port + 0x04, bit);
+    $ret true;
+}
+# one pull resistor or none: the other one is switched off first, as the controller refuses to have both
+@cfg(target_arch = "arm")
+$fn: sam9x60_pin_pull(uint32 port, uint32 pin, uint32 pull) -> bool {
+    $if (pin > 31 || pull > 2) { $ret false; }
+    $var: uint32 bit <- (1 as uint32) <&s pin;
+    $if (pull != SAM_PULL_UP) { arm_state_write(port + 0x60, bit); }
+    $if (pull != SAM_PULL_DOWN) { arm_state_write(port + 0x90, bit); }
+    $if (pull == SAM_PULL_UP) { arm_state_write(port + 0x64, bit); }
+    $if (pull == SAM_PULL_DOWN) { arm_state_write(port + 0x94, bit); }
+    $ret true;
+}
+@cfg(target_arch = "arm")
+$fn: sam9x60_pin_set(uint32 port, uint32 pin, bool high) -> void {
+    $if (pin <= 31) { arm_state_write(port + arm_state_either(high, 0x30, 0x34), (1 as uint32) <&s pin); }
+}
+@cfg(target_arch = "arm")
+$fn: sam9x60_pin_high(uint32 port, uint32 pin) -> bool { $ret pin <= 31 && (arm_state_read(port + 0x3c) & ((1 as uint32) <&s pin)) != 0; }
+
+# ---- port pins of the SAMA5D27 ----
+# Groups 0 to 3 are ports A to D. A line is secure or not: a program reaches a non secure line through SAMA5D27_PIO and a secure one through
+# SAMA5D27_SECURE_PIO. The register meanings are those of the device file and component header; the data sheet was not obtained.
+$const: uint32 SAMA5D27_PIO <- 0xfc038000;
+$const: uint32 SAMA5D27_SECURE_PIO <- 0xfc039000;
+
+# from secure state: makes the lines of mask in a group secure or non secure
+@cfg(target_arch = "arm")
+$fn: sama5d27_lines_secure(uint32 group, uint32 mask, bool secure) -> bool {
+    $if (group > 3) { $ret false; }
+    arm_state_write(SAMA5D27_SECURE_PIO + group * 0x40 + arm_state_either(secure, 0x34, 0x30), mask);
+    $ret true;
+}
+# configures one line: function 0 (general purpose) or 1 to 7 (peripheral A to G), the direction of a general purpose line, and the pull
+# resistor. The whole configuration register of the line is written, so its other settings are cleared
+@cfg(target_arch = "arm")
+$fn: sama5d27_pin(uint32 controller, uint32 group, uint32 pin, uint32 function, bool output, uint32 pull) -> bool {
+    $if (group > 3 || pin > 31 || function > 7 || pull > 2) { $ret false; }
+    $var: uint32 value <- function;
+    $if (output) { value <- value | 0x100; }
+    $if (pull == SAM_PULL_UP) { value <- value | 0x200; }
+    $if (pull == SAM_PULL_DOWN) { value <- value | 0x400; }
+    arm_state_write(controller + group * 0x40, (1 as uint32) <&s pin);
+    arm_state_write(controller + group * 0x40 + 4, value);
+    $ret true;
+}
+@cfg(target_arch = "arm")
+$fn: sama5d27_pin_set(uint32 controller, uint32 group, uint32 pin, bool high) -> void {
+    $if (group <= 3 && pin <= 31) { arm_state_write(controller + group * 0x40 + arm_state_either(high, 0x10, 0x14), (1 as uint32) <&s pin); }
+}
+@cfg(target_arch = "arm")
+$fn: sama5d27_pin_high(uint32 controller, uint32 group, uint32 pin) -> bool {
+    $ret group <= 3 && pin <= 31 && (arm_state_read(controller + group * 0x40 + 8) & ((1 as uint32) <&s pin)) != 0;
+}
 
 # disables the watchdog of a SAM9X60 or SAMA5D27, which runs from reset. The mode register keeps its other bits; the data sheet limits how
 # often it can be written, so do this once, early.

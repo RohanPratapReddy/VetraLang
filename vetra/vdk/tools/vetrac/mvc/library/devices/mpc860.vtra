@@ -1,7 +1,7 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc device library: the software watchdog of the MPC860, from the maker's user manual. internal_base is the base of the internal memory
-# map, which the board's reset configuration sets. Written from the manual; never run on a chip.
+# mvc device library: the software watchdog, the clock dividers and the port pins of the MPC860, from the maker's user manual. internal_base
+# is the base of the internal memory map, which the board's reset configuration sets. Written from the manual; never run on a chip.
 
 # the system protection register can be written once after a hard reset: this writes its reset value with the watchdog enable bit cleared
 @cfg(target_arch = "powerpc")
@@ -13,4 +13,127 @@ $fn: mpc860_watchdog_disable(uint32 internal_base) -> void {
 $fn: mpc860_watchdog_feed(uint32 internal_base) -> void {
     write_volatile((internal_base + 0xe) as usize as *uint16, 0x556c as uint16);
     write_volatile((internal_base + 0xe) as usize as *uint16, 0xaa39 as uint16);
+}
+
+# ---- clocks ----------------------------------------------------------------------------------------------------------------------------
+# The dividers of the system clock and reset control register. The phase locked loop and the low power modes are not set up here.
+
+# opens or locks the control register with its key register. The keys are open after power on; writing a locked register is a machine check
+@cfg(target_arch = "powerpc")
+$fn: mpc860_clock_key(uint32 internal_base, bool open) -> void {
+    $var: uint32 value <- 0;
+    $if (open) { value <- 0x55ccaa33; }
+    write_volatile((internal_base + 0x380) as usize as *uint32, value);
+}
+@cfg(target_arch = "powerpc")
+$fn: mpc860_clock_field(uint32 internal_base, uint32 shift, uint32 mask, uint32 value) -> bool {
+    $if (value > mask) { $ret false; }
+    $var: *uint32 register <- (internal_base + 0x280) as usize as *uint32;
+    write_volatile(register, (read_volatile(register) & ~(mask <&s shift)) | (value <&s shift));
+    $ret true;
+}
+# general system clock in normal mode: divided by 2 to the power of select, 0 to 6. False for another value; the key must be open
+@cfg(target_arch = "powerpc")
+$fn: mpc860_clock_high(uint32 internal_base, uint32 select) -> bool {
+    $if (select > 6) { $ret false; }
+    $ret mpc860_clock_field(internal_base, 5, 7, select);
+}
+# general system clock in low power mode: 0 to 5 divide by 2 to the power of select plus one, 7 divides by 256, 6 is reserved
+@cfg(target_arch = "powerpc")
+$fn: mpc860_clock_low(uint32 internal_base, uint32 select) -> bool {
+    $if (select == 6) { $ret false; }
+    $ret mpc860_clock_field(internal_base, 8, 7, select);
+}
+# the baud rate generator and synchronization clocks: 0 to 3 divide by 1, 4, 16, 64
+@cfg(target_arch = "powerpc")
+$fn: mpc860_baud_clock(uint32 internal_base, uint32 select) -> bool { $ret mpc860_clock_field(internal_base, 11, 3, select); }
+@cfg(target_arch = "powerpc")
+$fn: mpc860_sync_clock(uint32 internal_base, uint32 select) -> bool { $ret mpc860_clock_field(internal_base, 13, 3, select); }
+# the clock output pin: 0 full strength, 1 half strength, 3 off
+@cfg(target_arch = "powerpc")
+$fn: mpc860_clock_output(uint32 internal_base, uint32 strength) -> bool {
+    $if (strength == 2) { $ret false; }
+    $ret mpc860_clock_field(internal_base, 29, 3, strength);
+}
+# the source of the time base and decrementer: the oscillator divided by 4 or 16, or the system clock divided by 16
+@cfg(target_arch = "powerpc")
+$fn: mpc860_time_base_from_system(uint32 internal_base, bool system) -> void {
+    $var: uint32 value <- 0;
+    $if (system) { value <- 1; }
+    $var: bool done <- mpc860_clock_field(internal_base, 25, 1, value);
+}
+
+# ---- port pins -------------------------------------------------------------------------------------------------------------------------
+# Ports A to D as general inputs and outputs. Pins are named as in the manual: PA0 to PA15, PB14 to PB31, PC4 to PC15, PD3 to PD15, the
+# lowest number in the highest bit. Not safe against an interrupt that changes the same register.
+$const: uint32 MPC860_PORT_A <- 0;
+$const: uint32 MPC860_PORT_B <- 1;
+$const: uint32 MPC860_PORT_C <- 2;
+$const: uint32 MPC860_PORT_D <- 3;
+
+@cfg(target_arch = "powerpc")
+$fn: mpc860_pin_exists(uint32 port, uint32 pin) -> bool {
+    $if (port == MPC860_PORT_A) { $ret pin <= 15; }
+    $if (port == MPC860_PORT_B) { $ret pin >= 14 && pin <= 31; }
+    $if (port == MPC860_PORT_C) { $ret pin >= 4 && pin <= 15; }
+    $if (port == MPC860_PORT_D) { $ret pin >= 3 && pin <= 15; }
+    $ret false;
+}
+# offsets in the internal memory map of the direction, assignment and data registers
+@cfg(target_arch = "powerpc")
+$fn: mpc860_direction_offset(uint32 port) -> uint32 {
+    $if (port == MPC860_PORT_A) { $ret 0x950; }
+    $if (port == MPC860_PORT_B) { $ret 0xab8; }
+    $if (port == MPC860_PORT_C) { $ret 0x960; }
+    $ret 0x970;
+}
+@cfg(target_arch = "powerpc")
+$fn: mpc860_assignment_offset(uint32 port) -> uint32 {
+    $if (port == MPC860_PORT_A) { $ret 0x952; }
+    $if (port == MPC860_PORT_B) { $ret 0xabc; }
+    $if (port == MPC860_PORT_C) { $ret 0x962; }
+    $ret 0x972;
+}
+@cfg(target_arch = "powerpc")
+$fn: mpc860_data_offset(uint32 port) -> uint32 {
+    $if (port == MPC860_PORT_A) { $ret 0x956; }
+    $if (port == MPC860_PORT_B) { $ret 0xac4; }
+    $if (port == MPC860_PORT_C) { $ret 0x966; }
+    $ret 0x976;
+}
+# changes the bit of a pin in a register of its port: port B's registers are 32 bits wide, the others 16
+@cfg(target_arch = "powerpc")
+$fn: mpc860_pin_change(uint32 internal_base, uint32 offset, uint32 port, uint32 pin, bool on) -> void {
+    $if (port == MPC860_PORT_B) {
+        $var: *uint32 wide <- (internal_base + offset) as usize as *uint32;
+        $var: uint32 bit <- (1 as uint32) <&s (31 - pin);
+        $var: uint32 value <- read_volatile(wide) & ~bit;
+        $if (on) { value <- value | bit; }
+        write_volatile(wide, value);
+    } $else {
+        $var: *uint16 narrow <- (internal_base + offset) as usize as *uint16;
+        $var: uint32 mask <- (0x8000 as uint32) >&s pin;
+        $var: uint32 kept <- (read_volatile(narrow) as uint32) & ~mask;
+        $if (on) { kept <- kept | mask; }
+        write_volatile(narrow, (kept & 0xffff) as uint16);
+    }
+}
+# makes a pin a general input or output. False for a pin the port does not have
+@cfg(target_arch = "powerpc")
+$fn: mpc860_pin(uint32 internal_base, uint32 port, uint32 pin, bool output) -> bool {
+    $if (!mpc860_pin_exists(port, pin)) { $ret false; }
+    mpc860_pin_change(internal_base, mpc860_assignment_offset(port), port, pin, false);
+    mpc860_pin_change(internal_base, mpc860_direction_offset(port), port, pin, output);
+    $ret true;
+}
+@cfg(target_arch = "powerpc")
+$fn: mpc860_pin_set(uint32 internal_base, uint32 port, uint32 pin, bool high) -> void {
+    $if (mpc860_pin_exists(port, pin)) { mpc860_pin_change(internal_base, mpc860_data_offset(port), port, pin, high); }
+}
+@cfg(target_arch = "powerpc")
+$fn: mpc860_pin_high(uint32 internal_base, uint32 port, uint32 pin) -> bool {
+    $if (!mpc860_pin_exists(port, pin)) { $ret false; }
+    $var: uint32 address <- internal_base + mpc860_data_offset(port);
+    $if (port == MPC860_PORT_B) { $ret (read_volatile(address as usize as *uint32) & ((1 as uint32) <&s (31 - pin))) != 0; }
+    $ret ((read_volatile(address as usize as *uint16) as uint32) & ((0x8000 as uint32) >&s pin)) != 0;
 }

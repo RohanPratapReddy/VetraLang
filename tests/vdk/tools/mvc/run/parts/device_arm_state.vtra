@@ -8,6 +8,16 @@ $fn: main() -> int64 {
     $if (!sam9x60_watchdog_start(0x800, 0x100, 0x600)) { $ret 2; }
     sam9x60_watchdog_feed();
     $if (sam9x60_watchdog_status() != 0) { $ret 3; }
+    $if (!sam9x60_peripheral_clock(SAM9X60_PORT_A_ID, true)) { $ret 4; }
+    $if (!sam_main_crystal(SAM9X60_PMC, 8, 100000)) { $ret 5; }
+    $if (!sam9x60_pin(SAM9X60_PORT_A, 5, true)) { $ret 6; }
+    $if (!sam9x60_pin_function(SAM9X60_PORT_D, 6, 2)) { $ret 7; }
+    $if (!sam9x60_pin_pull(SAM9X60_PORT_A, 7, SAM_PULL_UP)) { $ret 8; }
+    sam9x60_pin_set(SAM9X60_PORT_A, 5, sam9x60_pin_high(SAM9X60_PORT_A, 7));
+    $if (!sama5d27_peripheral_clock(SAMA5D27_PORTS_ID, true)) { $ret 9; }
+    $if (!sama5d27_lines_secure(1, 0x20, false)) { $ret 10; }
+    $if (!sama5d27_pin(SAMA5D27_PIO, 1, 5, 0, true, SAM_PULL_NONE)) { $ret 11; }
+    sama5d27_pin_set(SAMA5D27_PIO, 1, 5, sama5d27_pin_high(SAMA5D27_PIO, 1, 6));
     $if (!bcm2835_pin(47, true)) { $ret 1; }
     bcm2835_pin_set(47, bcm2835_pin_high(4));
     $var: uint32 start <- bcm2835_counter();
