@@ -97,9 +97,12 @@ $fn: data_put(ptr cx, ptr d, int64 offset, int64 size, int64 low, int64 high) ->
     $var: ptr b <- data_bytes(cx, d);
     $var: int64 i <- 0;
     $while (i < size) {
+        # which byte of the number lies at this place, counted from the least significant one
+        $var: int64 k <- i;
+        $if (big_endian(cx)) { k <- size - 1 - i; }
         $var: int64 word <- low;
-        $if (i >= 8) { word <- high; }
-        byte_put(b, offset + i, (word >&s ((i % 8) * 8)) & 255);
+        $if (k >= 8) { word <- high; }
+        byte_put(b, offset + i, (word >&s ((k % 8) * 8)) & 255);
         i <- i + 1;
     }
 }

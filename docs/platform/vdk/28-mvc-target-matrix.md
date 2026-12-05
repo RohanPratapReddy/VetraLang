@@ -298,3 +298,13 @@ Hexagon V68 Programmer's Reference Manual (80-N2040-46), from `docs.qualcomm.com
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, `@interrupt`, floating point, system calls |
 | library | the core facade and the toolkit facades compile; `library/kernel` has the spinlock only; no chip descriptions or start up code |
 | unconfirmed | no instruction sequence has been executed; agreement with another compiler is not tested; which DSP of a product runs foreign code, and processor errata, were not read |
+
+## 15. Byte order (written 2026-12-05, no big endian output run)
+
+| Subject | Behaviour |
+| :--- | :--- |
+| `@cfg(target_endian = "little")`, `"big"` | the byte order of numbers in the memory of the build target |
+| static data | numbers of initial values are laid out in the byte order of the target |
+| `library/core/timer` | where the tick counter is two words, they lie in the byte order of the target |
+| toolkit, `drivers/virtio_queue` and the completion poll of `drivers/nvm_express_ring` | the rings are little endian and moved as they are: not present in a big endian build |
+| toolkit, `hardware/mmio` | registers are moved in the byte order of the processor; a device of the other order is the program's to swap |

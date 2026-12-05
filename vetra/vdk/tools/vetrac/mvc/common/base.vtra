@@ -100,6 +100,8 @@ $fn: wrp(ptr p, int64 off, ptr v) -> void { store_i64(p + off, v as int64); }
 # the pointer width of the build target in bytes: the size of a pointer, of usize and isize and of a slice's count. It says nothing about
 # the compiler itself, which keeps every value of the target in 64 bits.
 $fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430) { $ret 2; }$if (rd(cx, X_TARGET) >= TARGET_RISCV32 && rd(cx, X_TARGET) != TARGET_LOONGARCH64) { $ret 4; } $ret 8; }
+# whether the target keeps the most significant byte of a number first in memory: such targets are numbered after Hexagon
+$fn: big_endian(ptr cx) -> bool { $ret rd(cx, X_TARGET) > TARGET_HEXAGON; }
 # the largest size a type may have: what the isize of a 16 bit target counts, and a fixed limit elsewhere
 $fn: type_size_limit(ptr cx) -> int64 { $if (word_bytes(cx) == 2) { $ret 32767; } $ret 268435456; }
 $fn: narrow_pointers(ptr cx) -> bool { $ret word_bytes(cx) < 8; }

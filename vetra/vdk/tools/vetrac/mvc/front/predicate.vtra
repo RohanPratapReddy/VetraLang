@@ -6,6 +6,7 @@ $lang: 6;
 #   @cfg(target_os = "linux" | "freebsd" | "netbsd" | "openbsd" | "macos" | "windows" | "none")   the system of --os in the user
 #   profile, none otherwise
 #   @cfg(target_feature = "thumb-mode")    whether 32 bit ARM code is Thumb code and not ARM instruction set code
+#   @cfg(target_endian = "little" | "big")    the byte order of numbers in the memory of the target
 #   @cfg(all(p, ...))  @cfg(any(p, ...))  @cfg(not(p))
 # Other keys and unknown values are errors: a misspelt predicate never silently removes code.
 
@@ -42,7 +43,12 @@ $fn: cfg_value(ptr cx, ptr at, ptr key, ptr value) -> bool {
         $if (str_eq(value, "thumb-mode")) { $ret rd(cx, X_TARGET) == TARGET_THUMB && !arm_state(cx); }
         cfg_fail(cx, at, "target_feature is \"thumb-mode\"");
     }
-    cfg_fail(cx, at, "the predicates are target_arch, target_os, target_feature, all, any and not");
+    $if (str_eq(key, "target_endian")) {
+        $if (str_eq(value, "little")) { $ret !big_endian(cx); }
+        $if (str_eq(value, "big")) { $ret big_endian(cx); }
+        cfg_fail(cx, at, "target_endian is \"little\" or \"big\"");
+    }
+    cfg_fail(cx, at, "the predicates are target_arch, target_os, target_feature, target_endian, all, any and not");
     $ret false;
 }
 # one predicate; every part is read and checked, also after the answer is known

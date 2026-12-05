@@ -72,11 +72,12 @@ $fn: virtqueue_available_bytes(uint64 size) -> uint64 { $ret 6 + 2 * size; }
 $fn: virtqueue_used_bytes(uint64 size) -> uint64 { $ret 6 + 8 * size; }
 $fn: virtqueue_size_good(uint64 size) -> bool { $ret size != 0 && size <= VIRTQUEUE_MOST && (size & (size - 1)) == 0; }
 
-$fn: virtqueue_word16(uint64 at) -> uint64 { $unsafe { $ret read_volatile(at as *uint16) as uint64; } }
-$fn: virtqueue_word32(uint64 at) -> uint64 { $unsafe { $ret read_volatile(at as *uint32) as uint64; } }
-$fn: virtqueue_set16(uint64 at, uint64 value) -> void { $unsafe { write_volatile(at as *uint16, (value & 0xFFFF) as uint16); } }
-$fn: virtqueue_set32(uint64 at, uint64 value) -> void { $unsafe { write_volatile(at as *uint32, (value & 0xFFFFFFFF) as uint32); } }
-$fn: virtqueue_set64(uint64 at, uint64 value) -> void { $unsafe { write_volatile(at as *uint64, value); } }
+# the fields lie in memory in little endian order and are moved as they are: a big endian build has none of these and is refused
+@cfg(target_endian = "little") $fn: virtqueue_word16(uint64 at) -> uint64 { $unsafe { $ret read_volatile(at as *uint16) as uint64; } }
+@cfg(target_endian = "little") $fn: virtqueue_word32(uint64 at) -> uint64 { $unsafe { $ret read_volatile(at as *uint32) as uint64; } }
+@cfg(target_endian = "little") $fn: virtqueue_set16(uint64 at, uint64 value) -> void { $unsafe { write_volatile(at as *uint16, (value & 0xFFFF) as uint16); } }
+@cfg(target_endian = "little") $fn: virtqueue_set32(uint64 at, uint64 value) -> void { $unsafe { write_volatile(at as *uint32, (value & 0xFFFFFFFF) as uint32); } }
+@cfg(target_endian = "little") $fn: virtqueue_set64(uint64 at, uint64 value) -> void { $unsafe { write_volatile(at as *uint64, value); } }
 
 # the three areas, on multiples of 16, 2 and 4, zeroed here; records holds one record for each of the size descriptors
 $fn: virtqueue_start(&mut VirtQueue q, ptr descriptors, ptr available, ptr used, uint64 size, *ChainRecord records) -> bool {

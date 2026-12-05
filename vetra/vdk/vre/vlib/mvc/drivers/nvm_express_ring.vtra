@@ -9,7 +9,8 @@ $import: ../hardware/barriers;
 $import: nvm_express;
 
 # the completion at the address entry of a live completion ring (a multiple of 16), if its phase is the one the queue expects: false, with
-# c unchanged, while it is not. The other fields are read only after the phase
+# c unchanged, while it is not. The other fields are read only after the phase. The ring is little endian: not for a big endian target
+@cfg(target_endian = "little")
 $fn: express_completion_poll(&ExpressQueue q, uint64 entry, &mut ExpressCompletion c) -> bool {
     $if (entry == 0 || (entry & 15) != 0) { $ret false; }
     $var: uint64 status <- 0;
