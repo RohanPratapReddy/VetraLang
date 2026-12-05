@@ -800,3 +800,12 @@ Later on 2026-12-05, all **written and syntax compiled only, nothing run** (`mvc
 and literals, further asynchronous words, rendezvous channels (79a2fad0b, page 30); a work stealing pool for several cores, queue and sequence locks,
 a reservation for the lower scheduling bands, source lines in lock reports, a kernel task adapter (e1f1a9745, page 33); CMSIS-RTOS2 and FreeRTOS
 bindings, AVR program memory reads, nine more AVR chips (0eb069e1c) and `--format=esp` (7318e5c46, page 29).
+
+Last pass of 2026-12-05, again **written and compiled only, nothing linked or run**: the reported hazards closed or refused by name (aed553ef9:
+dropping a shielded task, a `$select` handing a value to itself, plain reads of `.progmem.data` on AVR, files left by a failed `--format=esp`, short
+AVR calls beyond 8 KiB); `armv7a` and `armv7r` targets with Thumb code (2da9cc547, page 28); the ESP8266 image header and i.MX RT1062 boot from
+serial flash (b19ad2e94), four AVR-Dx chips (0f051f81a) and the start of the second core of `rp2040` (7164b7021, page 29).
+
+Still not built after it: the original AVR core and AVRrc, XMEGA extended addressing, AVR constant data above 64 KiB and a check of function
+addresses beyond 128 KiB, RV32 floating registers, tracked locks across cores, read copy update, further real time systems, null and wild pointer
+reports on other operating systems, chip clocks, watchdogs and peripherals, and the families of page 29, Section 8.
