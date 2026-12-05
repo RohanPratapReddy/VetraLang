@@ -861,6 +861,8 @@ $cls: "ParametricSpectrum" {
 }
 ```
 
+The multitaper estimate is built in `_base/math/signal/multitaper.vtra`: concentrated tapers from their tridiagonal matrix (bisection and inverse iteration) and the plain average of the tapered periodograms; adaptive weighting, concentration ratios and confidence bounds are not built, and neither is the subspace estimate.
+
 ### 10.1 Spectrum estimation conventions
 
 | Quantity | Definition / default |
@@ -925,7 +927,7 @@ Rules: `lfilter` returns the final state `zf` so chunked processing is bit-ident
 
 `SignalGen` additionally provides `square(duty)`, `sawtooth(width)`, `gausspulse(fc, bw, bwr)`, `sweep_poly(coeffs)`, `max_len_seq(nbits, state, length)` (maximal-length LFSR taps from the primitive-polynomial table up to 32 bits; period $2^n-1$), `chirp_quadratic`, `chirp_hyperbolic`, `pulse_train`, `sinc_pulse`, `white_noise_gaussian(seed)` and `brown_noise`. All take an explicit seed (no global RNG state) and are deterministic across targets.
 
-Built (`_base/math/signal/sources.vtra`): square, sawtooth, gaussian pulse (in phase part), polynomial and hyperbolic sweeps, pulse train, sinc pulse, tone sum with quadratic starting phases, normal and walk noise drawn through a caller supplied source of fractions (not a seed argument). Pink noise and the system property report are not built.
+Built (`_base/math/signal/sources.vtra`): square, sawtooth, gaussian pulse (in phase part), polynomial and hyperbolic sweeps, pulse train, sinc pulse, tone sum with quadratic starting phases, normal, walk and coloured noise (power falling with the frequency to an exponent, shaped in the frequency domain) drawn through a caller supplied source of fractions (not a seed argument). The system property report is not built.
 
 ## 10A.3 Numerically controlled oscillator, PLL, AGC (liquid-dsp / GNU Radio parity)
 
