@@ -33,6 +33,7 @@ $fn: target_find(ptr s, int64 n) -> int64 {
     $if (name_is(s, n, "x86_64-openbsd") || name_is(s, n, "x86_64-unknown-openbsd")) { $ret 10; }
     $if (name_is(s, n, "aarch64-netbsd") || name_is(s, n, "aarch64-unknown-netbsd")) { $ret 11; }
     $if (name_is(s, n, "aarch64-openbsd") || name_is(s, n, "aarch64-unknown-openbsd")) { $ret 12; }
+    $if (name_is(s, n, "aarch64-android") || name_is(s, n, "aarch64-linux-android")) { $ret 13; }
     $ret 0 - 1;
 }
 $fn: target_name(int64 t) -> ptr {
@@ -42,7 +43,8 @@ $fn: target_name(int64 t) -> ptr {
     $if (t == 8) { $ret "aarch64-freebsd"; }
     $if (t == 9) { $ret "x86_64-netbsd"; }
     $if (t == 10) { $ret "x86_64-openbsd"; } $if (t == 11) { $ret "aarch64-netbsd"; }
-    $ret "aarch64-openbsd";
+    $if (t == 12) { $ret "aarch64-openbsd"; }
+    $ret "aarch64-android";
 }
 $fn: driver_usage() -> void {
     out_str(2, "usage: compl [options] input.vtra -o output\n");
@@ -53,7 +55,7 @@ $fn: driver_usage() -> void {
     out_str(2, "  --integer-slash          refuse \"/\" between integers in the libraries and tools of the tree too\n");
     out_str(2, "  --strict-tree            the ownership and shared reference rules of programs for the libraries, engines, kernels and tools of the tree too\n");
     out_str(2, "  --disable=name,name      switch language features off in the program: exceptions classes inheritance dynamic_dispatch containers\n                           generics state_machines async floats simd tensors gpu python_layout dynamic_values\n  --enable=name            switch on a feature that is off by default (python_layout, dynamic_values)\n  --preset=kernel          the kernel rules for the program (always on for the kernels of the tree)\n");
-    out_str(2, "  -o file                  output file\n  --target=name            x86_64-linux (default); aarch64-linux, riscv64-linux, x86_64 and aarch64 -freebsd,\n                           -netbsd, -openbsd (written, never run)\n  -O0 .. -O3               optimisation level\n");
+    out_str(2, "  -o file                  output file\n  --target=name            x86_64-linux (default); aarch64-linux, riscv64-linux, x86_64 and aarch64 -freebsd,\n                           -netbsd, -openbsd, aarch64-android (written, never run)\n  -O0 .. -O3               optimisation level\n");
     out_str(2, "  --profile=dev|release    checks of the generated code\n  --check                  compile and check, write nothing\n  --ssa                    block parameters from the frame slots\n");
     out_str(2, "  --emit-vbf file          write the VBF container\n  --from-vbf file          back end alone, on a container (trusted as native code: check its signature first)\n  --emit-dcvbf             write the DCVBF recovery sections\n  --no-tree                no source tree sections\n");
     out_str(2, "  --lib                    a library (no main)\n  --no-prelude             without the prelude\n  --stats                  statistics\n  --help                   this text\n");
@@ -306,7 +308,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
                 tv <- load_i64(argv + i * 8) as ptr;
             }
             $var: int64 tg <- target_find(tv, str_len(tv));
-            $if (tg == 0 - 1) { out_str(2, "compl: unknown target '"); out_str(2, tv); out_str(2, "' (known: x86_64-linux, aarch64-linux, riscv64-linux, x86_64-windows, aarch64-windows, x86_64-macos, aarch64-macos, x86_64-freebsd, aarch64-freebsd, x86_64-netbsd, x86_64-openbsd, aarch64-netbsd, aarch64-openbsd)\n"); $ret 2; }
+            $if (tg == 0 - 1) { out_str(2, "compl: unknown target '"); out_str(2, tv); out_str(2, "' (known: x86_64-linux, aarch64-linux, riscv64-linux, x86_64-windows, aarch64-windows, x86_64-macos, aarch64-macos, x86_64-freebsd, aarch64-freebsd, x86_64-netbsd, x86_64-openbsd, aarch64-netbsd, aarch64-openbsd, aarch64-android)\n"); $ret 2; }
             wr(cx, C_TARGET, tg + 1);
         }
         $else $if (str_len(arg) == 3 && load_u8(arg) == 45 && load_u8(arg + 1) == 79 && load_u8(arg + 2) >= 48 && load_u8(arg + 2) <= 51) { wr(cx, C_OPT, load_u8(arg + 2) - 47); }
@@ -314,8 +316,9 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $else { wr(cx, C_IN_PATH, arg as int64); }
         i <- i + 1;
     }
-    $if (rd(cx, C_TARGET) > 3 && !target_bsd(cx)) {
-        out_str(2, "compl: the back end for the target '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is not part of this build (built: x86_64-linux; written, never run: aarch64-linux, riscv64-linux, and x86_64 and aarch64 -freebsd, -netbsd, -openbsd)\n");
+    $if (target_android(cx)) { out_str(2, "compl: note: the aarch64-android target is written and has never been run on a device; do not trust its output\n"); }
+    $if (rd(cx, C_TARGET) > 3 && !target_bsd(cx) && !target_android(cx)) {
+        out_str(2, "compl: the back end for the target '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is not part of this build (built: x86_64-linux; written, never run: aarch64-linux, riscv64-linux, and x86_64 and aarch64 -freebsd, -netbsd, -openbsd, aarch64-android)\n");
         $ret 2;
     }
     $if (target_bsd(cx)) { out_str(2, "compl: note: the back end for '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is written and has never been run on that system; do not trust its output\n"); }

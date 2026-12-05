@@ -25,7 +25,8 @@ installed.
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
 | ARM64 Windows, macOS (Apple Silicon) | `aarch64-windows`, `aarch64-macos` (refused) | not written | not written |
 | ARM64 FreeBSD, NetBSD, OpenBSD | `aarch64-freebsd`, `aarch64-netbsd`, `aarch64-openbsd` | **bytes** (section 11) | not written |
-| ARM64 Android, iOS | no name yet | not written | not written |
+| ARM64 Android | `aarch64-android` | **bytes** (section 12) | not written |
+| ARM64 iOS | no name yet | not written | not written |
 | RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | v0.0.0 not written; v0.0.1, v0.0.2 **bytes** (section 6b), nothing run |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | none | not written | not written |
 | AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
@@ -253,3 +254,12 @@ was read with the host's `llvm-objdump-21` and `readelf` (entry, call instructio
 A failed call sets the carry flag on all three; the positive number is turned into the negative Linux one. Images are static, as on x86-64.
 The ARM64 Linux output of the compiler with these targets is identical to that of the one before them over the 268 sources (260 images, 8
 refusals on both sides).
+
+## 12. Android on ARM64 as written
+
+`--target=aarch64-android`. **Never run on a device.** An Android system runs the Linux kernel, so the static image and the system calls are
+those of `aarch64-linux`: one sample compiled for both targets gave identical bytes. What differs: `target_os = "android"` in `@cfg`, and
+foreign symbols are refused, because Android's dynamic loader takes position independent programs only and `compl` writes none. Not written:
+position independent output, the loader path and libraries of the system, application packages. Packaging and installing an application needs
+the Android toolkit and a signing key, which are the owner's to provide; which system calls a device's policy allows an application was not
+examined.
