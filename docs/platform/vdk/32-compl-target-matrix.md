@@ -296,7 +296,14 @@ seed (written since, section 6c), and seeds for the BSDs of sections 8 to 11. An
 calls into the kernel are those of ARM64 Linux, so the seeds of sections 6 and 6a are the ones; assembling and linking them for a device,
 and a scratch folder named in `TMPDIR`, are for whoever has the Android toolkit. Nothing of this has run on Android.
 
-Written since that list: Windows x86-64 (section 13).
+Written since that list: Windows (sections 13 and 15), macOS (section 14), iOS (section 16).
+
+Foreign symbols, written since (`machinecode/android_pie.vtra`, **bytes**): a program that has them is written as a position independent
+executable for `/system/bin/linker64` with `libc.so` and `libm.so`, a relative relocation for every stored address, the constants in a
+segment of their own that the loader writes and then makes read only, and the program header entry and section headers the loader asks for
+(read in the sources of Android's loader). A program without foreign symbols stays the static image. One probe with four foreign functions
+was compiled and its headers, dynamic section and relocations read with `llvm-readelf-21`; it has not been loaded by any loader. This holds
+over the sentences above that say foreign symbols are refused and no position independent output is written.
 
 ## 13. Windows x86-64 as written
 

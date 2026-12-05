@@ -1098,6 +1098,8 @@ $fn: a64_begin(ptr cx) -> void {
     wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
+    # the larger set of program headers of a position independent Android image needs more room before the code
+    $if (android_pie(cx)) { wr(cx, X_LEN, AP_CODE); }
     $if (target_obsd(cx)) { ob_begin(cx); }
     $if (target_bsd(cx)) { ab_return_stub(cx); }
     wr(cx, X_START, x_pos(cx));
@@ -1128,7 +1130,6 @@ $fn: a64_begin(ptr cx) -> void {
     }
 }
 $fn: a64_finish(ptr cx) -> void {
-    $if (target_android(cx) && ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols on aarch64-android (its dynamic loader takes position independent programs only, which compl does not write)"); }
     $if (target_bsd(cx) && ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols on a BSD target (no dynamic image for these systems is written)"); }
     $if (target_win(cx) && ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols on aarch64-windows (the image imports only the functions of its own run time)"); $ret; }
     a64_foreign(cx);

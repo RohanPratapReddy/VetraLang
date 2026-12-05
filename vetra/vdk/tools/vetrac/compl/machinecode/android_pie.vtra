@@ -1,0 +1,132 @@
+# [$sync]: [$all]
+# compl: foreign symbols on Android (ARM64). WRITTEN, NEVER RUN ON ANDROID. A program without foreign symbols stays the static image of the
+# Linux back end. One with them has to be loaded by "/system/bin/linker64", which takes position independent executables only: the image is
+# of type "shared object", every address stored in it is listed as a relative relocation, the constants have a segment of their own that is
+# written by the loader and then made read only (PT_GNU_RELRO), and it carries the program header entry, the section headers and the sections
+# the loader asks for. Read in the published sources of the loader (bionic, "linker_phdr.cpp" and "linker_main.cpp") on 2026-12-05.
+# The code needs no change: it forms every address relative to the place it runs at.
+
+$const: int64 AP_CODE <- 1024;
+$const: int64 AP_HEADERS <- 9;
+
+$fn: android_pie(ptr cx) -> bool { $ret target_android(cx) && ext_symbols(cx) > 0; }
+
+# one relative relocation: the loader adds the distance the image was moved to the address stored at the file offset "at"
+$fn: ap_relative(ptr c, ptr table, int64 k, int64 vaddr, int64 at) -> void {
+    put64(table, k * 24, vaddr);
+    put64(table, k * 24 + 8, 1027);
+    mem_copy(table + k * 24 + 16, c + at, 8);
+}
+$fn: ap_section(ptr c, int64 at, int64 name, int64 kind, int64 flags, int64 addr, int64 off, int64 size) -> void {
+    put32(c, at, name); put32(c, at + 4, kind); put64(c, at + 8, flags); put64(c, at + 16, addr); put64(c, at + 24, off); put64(c, at + 32, size);
+}
+# appends the dynamic segment and the section headers behind the image of "total" bytes and writes the program headers; returns the new size
+$fn: ap_dynamic(ptr cx, ptr c, int64 code_len, int64 ro_off, int64 ro_end, int64 data_off, int64 total) -> int64 {
+    $var: int64 n <- ext_symbols(cx) + 1;
+    $var: int64 nrel <- rd(cx, Y_NRELOC) + n;
+    $var: int64 page <- be_page(cx);
+    $var: int64 off <- (total + page - 1) & (0 - page);
+    $var: int64 memend <- (data_off + rd(cx, Y_GSIZE) + page - 1) & (0 - page);
+    $var: int64 vseg <- ELF_BASE + memend;
+    $var: int64 cap <- 8192 + n * 160 + nrel * 24;
+    $if (off + cap > CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret total; }
+    mem_zero(c + total, off + cap - total);
+    $var: ptr d <- c + off;
+    $var: ptr at <- arena_alloc(cx, 8);
+    wr(at, 0, 0);
+    $var: int64 interp <- dyn_str(d, at, "/system/bin/linker64", 20);
+    $var: int64 strtab <- rd(at, 0);
+    wr(at, 0, strtab + 1);
+    $var: int64 libc <- dyn_str(d, at, "libc.so", 7) - strtab;
+    $var: int64 libm <- dyn_str(d, at, "libm.so", 7) - strtab;
+    $var: ptr names <- arena_alloc(cx, n * 8);
+    $var: ptr slots <- arena_alloc(cx, n * 8);
+    wr(names, 0, dyn_str(d, at, "fflush", 6) - strtab);
+    $var: int64 i <- 1;
+    $var: int64 o <- ext_next(cx, 0);
+    $while (o >= 0) {
+        $var: ptr rec <- rd(cx, Y_GDATA) as ptr + o;
+        $if (rd(rec, 32) == 1) {
+            wr(names, i * 8, dyn_str(d, at, rec + 56, str_len(rec + 56)) - strtab);
+            wr(slots, i * 8, ELF_BASE + data_off + o + 16);
+            i <- i + 1;
+        }
+        o <- ext_next(cx, o + 16);
+    }
+    $var: int64 strsz <- rd(at, 0) - strtab;
+    $var: int64 symtab <- (rd(at, 0) + 7) & -8;
+    i <- 0;
+    $while (i < n) {
+        put32(d, symtab + (i + 1) * 24, rd(names, i * 8));
+        store_u8(d + symtab + (i + 1) * 24 + 4, 0x12);
+        i <- i + 1;
+    }
+    # an empty hash table: the executable defines nothing
+    $var: int64 hash <- symtab + (n + 1) * 24;
+    put32(d, hash, 1); put32(d, hash + 4, n + 1);
+    $var: int64 rela <- (hash + 12 + (n + 1) * 4 + 7) & -8;
+    # the stored addresses: in the constants, in the globals, and the thunks the records of foreign functions point at
+    $var: int64 k <- 0;
+    i <- 0;
+    $while (i < rd(cx, Y_NRELOC)) {
+        $var: int64 place <- rd(rd(cx, Y_RELOC) as ptr, i * 16);
+        $if (place < RELOC_GLOBAL) { ap_relative(c, d + rela, k, ELF_BASE + ro_off + place, ro_off + place); k <- k + 1; }
+        $else $if (rd(cx, Y_GSIZE) > 0) { ap_relative(c, d + rela, k, ELF_BASE + data_off + place - RELOC_GLOBAL, data_off + place - RELOC_GLOBAL); k <- k + 1; }
+        i <- i + 1;
+    }
+    o <- ext_next(cx, 0);
+    $while (o >= 0) {
+        $var: ptr rec2 <- rd(cx, Y_GDATA) as ptr + o;
+        $if (rd(rec2, 32) == 1) { ap_relative(c, d + rela, k, ELF_BASE + data_off + o + 8, data_off + o + 8); k <- k + 1; }
+        o <- ext_next(cx, o + 16);
+    }
+    # the symbols: R_AARCH64_GLOB_DAT is 1025; the first is the slot of "fflush", which lies behind the table
+    $var: int64 fslot <- rela + (k + n) * 24;
+    wr(slots, 0, vseg + fslot);
+    i <- 0;
+    $while (i < n) {
+        put64(d, rela + (k + i) * 24, rd(slots, i * 8));
+        put64(d, rela + (k + i) * 24 + 8, ((i + 1) <&s 32) | 1025);
+        i <- i + 1;
+    }
+    $var: int64 dynamic <- (fslot + 8 + 15) & -16;
+    wr(at, 0, dynamic);
+    dyn_tag(d, at, 1, libc);
+    dyn_tag(d, at, 1, libm);
+    dyn_tag(d, at, 4, vseg + hash);
+    dyn_tag(d, at, 5, vseg + strtab);
+    dyn_tag(d, at, 6, vseg + symtab);
+    dyn_tag(d, at, 10, strsz);
+    dyn_tag(d, at, 11, 24);
+    dyn_tag(d, at, 7, vseg + rela);
+    dyn_tag(d, at, 8, (k + n) * 24);
+    dyn_tag(d, at, 9, 24);
+    # DT_FLAGS: bind now; DT_FLAGS_1: now, position independent executable
+    dyn_tag(d, at, 30, 8);
+    dyn_tag(d, at, 0x6ffffffb, 0x08000001);
+    dyn_tag(d, at, 0, 0);
+    $var: int64 size <- rd(at, 0);
+    be_data_fix(cx, rd(cx, C_DYNFIX), (vseg + fslot) - ELF_BASE);
+    # section names, then the section headers
+    $var: int64 names_at <- off + size;
+    mem_copy(c + names_at + 1, ".dynstr", 7); mem_copy(c + names_at + 9, ".dynamic", 8); mem_copy(c + names_at + 18, ".shstrtab", 9);
+    $var: int64 sh <- (names_at + 28 + 7) & -8;
+    ap_section(c, sh + 64, 1, 3, 2, vseg + strtab, off + strtab, strsz);
+    ap_section(c, sh + 128, 9, 6, 3, vseg + dynamic, off + dynamic, size - dynamic);
+    put32(c, sh + 128 + 40, 1); put64(c, sh + 128 + 48, 8); put64(c, sh + 128 + 56, 16);
+    ap_section(c, sh + 192, 18, 3, 0, 0, names_at, 28);
+    mem_zero(c + 64, AP_CODE - 64);
+    # type "shared object", the program headers at 64, four section headers, the names in the last one
+    put16(c, 16, 3); put64(c, 40, sh); put16(c, 56, AP_HEADERS); put16(c, 58, 64); put16(c, 60, 4); put16(c, 62, 3);
+    $var: int64 ro <- ro_end - ro_off;
+    phdr(c, 0, 6, 4, 64, ELF_BASE + 64, AP_HEADERS * 56, AP_HEADERS * 56, 8);
+    phdr(c, 1, 3, 4, off + interp, vseg + interp, 21, 21, 1);
+    phdr(c, 2, 1, 5, 0, ELF_BASE, code_len, code_len, page);
+    phdr(c, 3, 1, 6, ro_off, ELF_BASE + ro_off, ro, ro, page);
+    phdr(c, 4, 1, 6, data_off, ELF_BASE + data_off, rd(cx, Y_GINIT), (rd(cx, Y_GSIZE) + 15) & -16, page);
+    phdr(c, 5, 1, 6, off, vseg, size, size, page);
+    phdr(c, 6, 2, 6, off + dynamic, vseg + dynamic, size - dynamic, size - dynamic, 8);
+    phdr(c, 7, 0x6474E551, 6, 0, 0, 0, 0, 16);
+    phdr(c, 8, 0x6474E552, 4, ro_off, ELF_BASE + ro_off, ro, ro, 1);
+    $ret sh + 256;
+}

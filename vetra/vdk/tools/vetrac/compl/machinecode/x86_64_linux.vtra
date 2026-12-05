@@ -883,8 +883,9 @@ $fn: elf_write(ptr cx) -> void {
     $var: int64 ro_off <- (code_len + 15) & -16;
     $var: int64 ro_len <- rd(cx, Y_STR_LEN);
     $var: int64 ro_size <- ro_len;
-    # OpenBSD takes the constants in a segment of their own, which is not empty (machinecode/openbsd.vtra)
-    $if (target_obsd(cx)) {
+    # OpenBSD takes the constants in a segment of their own, which is not empty (machinecode/openbsd.vtra), and so does a position
+    # independent image for Android, whose loader writes addresses into them (machinecode/android_pie.vtra)
+    $if (target_obsd(cx) || android_pie(cx)) {
         ro_off <- (code_len + be_page(cx) - 1) & (0 - be_page(cx));
         $if (ro_size < 16) { ro_size <- 16; }
     }
@@ -952,7 +953,8 @@ $fn: elf_write(ptr cx) -> void {
     # PT_GNU_STACK, flags R+W
     put32(c, 176, 0x6474E551); put32(c, 180, 6); put64(c, 184, 0); put64(c, 192, 0); put64(c, 200, 0);
     put64(c, 208, 0); put64(c, 216, 0); put64(c, 224, 16);
-    $if (ext_symbols(cx) > 0) { total <- elf_dynamic(cx, c, ro_end, data_off, total); }
+    $if (android_pie(cx)) { total <- ap_dynamic(cx, c, code_len, ro_off, ro_end, data_off, total); }
+    $else $if (ext_symbols(cx) > 0) { total <- elf_dynamic(cx, c, ro_end, data_off, total); }
     $if (target_nbsd(cx)) { nb_note(cx, c); }
     $if (target_obsd(cx)) { total <- ob_headers(cx, c, code_len, ro_off, ro_end, total); }
     $var: int64 fd <- $sys_open(rd(cx, C_OUT_PATH) as ptr, 0x241, 493);
