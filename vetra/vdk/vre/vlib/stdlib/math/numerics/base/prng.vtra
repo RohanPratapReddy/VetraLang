@@ -12,10 +12,10 @@ $struct:NumMt { uint64 index; }
 
 $fn:"num_splitmix_next"(&uint64 state) -> uint64 {
     $var: uint64 z <- 0;
-    *state <- *state + 11400714819323198485;
+    *state <- wrapping_add(*state, 11400714819323198485);
     z <- *state;
-    z <- (z ^ (z >&s 30)) * 13787848793156543929;
-    z <- (z ^ (z >&s 27)) * 10723151780598845931;
+    z <- wrapping_mul(z ^ (z >&s 30), 13787848793156543929);
+    z <- wrapping_mul(z ^ (z >&s 27), 10723151780598845931);
     $ret z ^ (z >&s 31);
 }
 
@@ -28,7 +28,7 @@ $fn:"num_xoshiro_seed"(&NumXoshiro e, uint64 seed) -> int64 {
 }
 
 $fn:"num_xoshiro_next"(&NumXoshiro e) -> uint64 {
-    $var: uint64 result <- num_rotl64(e.s1 * 5, 7) * 9;
+    $var: uint64 result <- wrapping_mul(num_rotl64(wrapping_mul(e.s1, 5), 7), 9);
     $var: uint64 t <- e.s1 <&s 17;
     e.s2 <- e.s2 ^ e.s0; e.s3 <- e.s3 ^ e.s1; e.s1 <- e.s1 ^ e.s2; e.s0 <- e.s0 ^ e.s3;
     e.s2 <- e.s2 ^ t;
@@ -40,10 +40,10 @@ $fn:"num_pcg_next"(&NumPcg e) -> uint64 {
     $var: uint64 old <- e.state;
     $var: uint64 xs <- 0;
     $var: uint64 rot <- 0;
-    e.state <- old * 6364136223846793005 + e.inc;
+    e.state <- wrapping_add(wrapping_mul(old, 6364136223846793005), e.inc);
     xs <- (((old >&s 18) ^ old) >&s 27) & 4294967295;
     rot <- old >&s 59;
-    $ret ((xs >&s rot) | (xs <&s ((0 - rot) & 31))) & 4294967295;
+    $ret ((xs >&s rot) | (xs <&s ((32 - rot) & 31))) & 4294967295;
 }
 
 $fn:"num_pcg_seed"(&NumPcg e, uint64 seed, uint64 seq) -> int64 {
@@ -51,13 +51,14 @@ $fn:"num_pcg_seed"(&NumPcg e, uint64 seed, uint64 seq) -> int64 {
     e.state <- 0;
     e.inc <- (seq <&s 1) | 1;
     ignore <- num_pcg_next(e);
-    e.state <- e.state + seed;
+    e.state <- wrapping_add(e.state, seed);
     ignore <- num_pcg_next(e);
     $ret ADV_OK;
 }
 
 $fn:"num_minstd_next"(&uint64 state, uint64 a) -> uint64 {
-    *state <- (*state * a) % 2147483647;
+    # a state outside the modulus is reduced first, so the product of the two engine multipliers cannot overflow
+    *state <- ((*state % 2147483647) * a) % 2147483647;
     $ret *state;
 }
 
