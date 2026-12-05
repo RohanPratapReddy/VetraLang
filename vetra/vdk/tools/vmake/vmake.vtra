@@ -9,7 +9,8 @@ $lang: 6;
 # $mk_pool limits how many rules of a pool run at once (console 1, link a quarter of the jobs, cpu the jobs, others by $mk_pool_def).
 # $mk_depfile names the dependency file that the commands write (graph.vtra); what it lists is an input of the rule from then on.
 # $mk_dyndeps names an output that adds dependencies to the targets depending on the rule (graph.vtra). $mk_timeout limits the seconds the
-# steps of a rule may take; over it the rule fails with ERR_MK_028 and its process group is ended (bounded.vtra).
+# steps of a rule may take; over it the rule fails with ERR_MK_028 and its command is ended with all that descends from it. A hangup,
+# interrupt, quit or termination of the build ends the running commands in the same way (bounded.vtra).
 # --sandbox=on refuses every socket to the rules (sandbox.vtra) and runs nothing where that cannot be arranged; files are not confined, so
 # strict is refused. Without the flag there is no sandbox.
 # Exit: 0, 1 a rule failed, a cycle, or -q found work, 2 usage, 3 no usable build file.
@@ -20,6 +21,7 @@ $import: ../tool_support/host_io::*;
 $import: ./read::*;
 $import: ./graph::*;
 $import: ./sandbox::*;
+$import: ./bounded::*;
 
 $struct: Command {
     str file;
@@ -87,7 +89,7 @@ $fn: verify(argc: int64, argv: ptr, checker: str) -> str {
     }
     $var: $list[str] words <- [program, "check"];
     $var: $list[str] environment <- h_environment(argc, argv);
-    $if (h_run_env(&words, &environment, "", 0) != 0) {
+    $if (bd_run(&words, &environment, false, 0) != 0) {
         $ret "ERR_MK_008: vetra check failed; no rule was run";
     }
     $ret "";

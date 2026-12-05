@@ -1,10 +1,12 @@
 $lang: 6;
 # ============================================================================
-# bounded: a command of a rule with $mk_timeout. It runs as the leader of a process group of its own; when the time of the rule is over the
-# group gets SIGTERM and, five seconds later, SIGKILL. A group of its own receives no signal from the terminal, so the waiting process holds
-# back hangup, interrupt, quit and termination (those it does not ignore); when one arrives it ends the group in the same way and then ends
-# by that signal. The leader is also ended when the waiting process is killed outright. A command of such a group cannot read from the terminal, is not
-# stopped with the build, and a process that leaves the group is out of reach.
+# bounded: how the build driver runs a command and ends it. Each command is the child of a guard, a process that adopts whatever the command
+# leaves behind. When the time of $mk_timeout is over, or the build is ended by hangup, interrupt, quit or termination, the guard sends
+# SIGTERM to the command and all that descends from it and, five seconds later, SIGKILL to what is left. The waiting processes hold those
+# signals back (except the ones they ignore), pass one that arrives on, wait for the end and then end by it. A guard is also told when the
+# process that waits for it dies in any way, and a worker of -j when the build does, so that a signal sent to one process of a build reaches
+# the commands. The command stays in the process group of the build. Left out of reach: what a command that ended well keeps running, and
+# the descendants of a command whose guard is itself killed outright.
 # ============================================================================
 
 $import: ../tool_support/host_io::*;
@@ -12,7 +14,11 @@ $import: ./sandbox::*;
 
 # the status of a command that ran out of time
 $const: int64 BD_LATE <- 0 - 2;
+# what bd_wait_any returns when a signal arrived instead of the end of a child
+$const: int64 BD_CAUGHT <- 0 - 2;
 $const: uint64 BD_GRACE <- 5000;
+# SIGCHLD, held back only to wake the waiting process
+$const: int64 BD_CHILD <- 17;
 
 # milliseconds of a clock that only runs forward
 $fn: bd_now() -> uint64 {
@@ -29,8 +35,8 @@ $fn: bd_pause() -> void {
     $sys_call(35, buf as ptr, 0);
     $sys_munmap(buf as ptr, 4096);
 }
-# whether the child has ended; its exit status, or 128 + the signal, in code
-$fn: bd_ended(child: int64, code: &mut int64) -> bool {
+# whether a child has ended (child -1: any of them); the pid in who, the exit status, or 128 + the signal, in code. who is -1 with no child
+$fn: bd_ended(child: int64, who: &mut int64, code: &mut int64) -> bool {
     $var: int64 word <- $sys_mmap(4096);
     # WNOHANG
     $var: int64 got <- $sys_call(61, child, word as ptr, 1, 0);
@@ -39,7 +45,9 @@ $fn: bd_ended(child: int64, code: &mut int64) -> bool {
     $if (got == 0) {
         $ret false;
     }
-    $if (got != child) {
+    *who <- got;
+    $if (got < 0) {
+        *who <- 0 - 1;
         *code <- 0 - 1;
     } $elif ((status & 127) != 0) {
         *code <- 128 + (status & 127);
@@ -68,29 +76,182 @@ $fn: bd_heeded() -> uint64 {
     $ret set;
 }
 
-# the group gets the signal and, when anything of it is left after the grace, SIGKILL; the leader is reaped
-$fn: bd_end_group(child: int64, signal: int64) -> void {
+# a page that holds a signal set, the mask of before and a time of five milliseconds; the set is held back from now on
+$fn: bd_hold(set: uint64) -> ptr {
+    $var: ptr page <- $sys_mmap(4096) as ptr;
+    store_i64(page, set as int64);
+    store_i64(page + 16, 0);
+    store_i64(page + 24, 5000000);
+    $sys_call(14, 0, page, page + 8, 8);
+    $ret page;
+}
+# the mask of before is back; a signal that waits is delivered now
+$fn: bd_release(page: ptr) -> void {
+    $sys_call(14, 2, page + 8, 0, 8);
+    $sys_munmap(page, 4096);
+}
+# waits five milliseconds for a signal of the set: its number, or 0 when none that ends a build arrived
+$fn: bd_signal(page: ptr) -> int64 {
+    $var: int64 got <- $sys_call(128, page, 0, page + 16, 8);
+    $if (got <= 0 || got == BD_CHILD) {
+        $ret 0;
+    }
+    $ret got;
+}
+$fn: bd_raise(signal: int64) -> void {
+    $sys_call(62, h_pid(), signal);
+}
+
+# the parent of a process as /proc tells it, or -1
+$fn: bd_parent_of(pid: int64) -> int64 {
+    $var: $list[uint8] text <- [];
+    $if (h_read_file("/proc/" + str_from_i64(pid) + "/stat", 4096, &mut text) != H_READ_OK) {
+        $ret 0 - 1;
+    }
+    # "pid (name) state parent ...": the name may hold any byte, so the last ")" ends it
+    $var: uint64 i <- text.len();
+    $while (i > 0 && text[i - 1] != 41) {
+        i <- i - 1;
+    }
+    i <- i + 3;
+    $var: int64 value <- 0;
+    $var: bool any <- false;
+    $while (i < text.len() && text[i] >= 48 && text[i] <= 57) {
+        value <- value * 10 + (text[i] - 48) as int64;
+        any <- true;
+        i <- i + 1;
+    }
+    $if (!any) {
+        $ret 0 - 1;
+    }
+    $ret value;
+}
+$fn: bd_listed(list: &$list[int64], value: int64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < list.len()) {
+        $if (list[i] == value) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the processes that descend from root, without root
+$fn: bd_descendants(root: int64, found: &mut $list[int64]) -> void {
+    $var: $list[str] names <- [];
+    h_list_dir("/proc", 100000, &mut names);
+    $var: $list[int64] pids <- [];
+    $var: $list[int64] parents <- [];
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: int64 pid <- h_parse_count(names[i]);
+        i <- i + 1;
+        $if (pid > 1 && pid != root) {
+            pids.push(pid);
+            parents.push(bd_parent_of(pid));
+        }
+    }
+    $var: bool grown <- true;
+    $while (grown) {
+        grown <- false;
+        i <- 0;
+        $while (i < pids.len()) {
+            $if ((parents[i] == root || bd_listed(found, parents[i])) && !bd_listed(found, pids[i])) {
+                found.push(pids[i]);
+                grown <- true;
+            }
+            i <- i + 1;
+        }
+    }
+}
+$fn: bd_reap() -> void {
+    $var: int64 who <- 0;
     $var: int64 code <- 0;
-    $sys_call(62, 0 - child, signal);
+    $while (bd_ended(0 - 1, &mut who, &mut code) && who > 0) {
+    }
+}
+# everything that descends from this process gets SIGTERM and, what is left after the grace, SIGKILL
+$fn: bd_end_tree() -> void {
+    $var: $list[int64] found <- [];
+    bd_descendants(h_pid(), &mut found);
+    $var: uint64 i <- 0;
+    $while (i < found.len()) {
+        $sys_call(62, found[i], 15);
+        i <- i + 1;
+    }
     $var: uint64 last <- bd_now() + BD_GRACE;
-    $var: bool reaped <- false;
-    $while (bd_now() < last) {
-        reaped <- reaped || bd_ended(child, &mut code);
-        $if (reaped && $sys_call(62, 0 - child, 0) != 0) {
+    $var: uint64 killed <- 0;
+    $loop {
+        bd_reap();
+        $var: $list[int64] left <- [];
+        bd_descendants(h_pid(), &mut left);
+        $if (left.len() == 0 || killed >= 200) {
             $break;
+        }
+        $if (bd_now() >= last) {
+            i <- 0;
+            $while (i < left.len()) {
+                $sys_call(62, left[i], 9);
+                i <- i + 1;
+            }
+            killed <- killed + 1;
         }
         bd_pause();
     }
-    $sys_call(62, 0 - child, 9);
-    $if (!reaped) {
-        h_wait(child);
+}
+
+# this process is told with SIGTERM when its parent dies; it ends at once when that has happened already
+$fn: bd_bind(parent: int64) -> void {
+    # PR_SET_PDEATHSIG
+    $sys_call(157, 1, 15, 0, 0, 0);
+    $if ($sys_call(110) != parent) {
+        $sys_exit(143);
     }
 }
 
-# as h_run_env, or sb_run with confine, until the deadline of bd_now: the status, or BD_LATE after the group was ended. A signal that would
-# end this process while it waits ends the group first
+# the guard of one command, in the child of bd_run: page is the held back set of the waiting process; does not return
+$fn: bd_guard(program: ptr, block: ptr, environment: ptr, confine: bool, page: ptr, parent: int64) -> void {
+    # termination is how the waiting process speaks to the guard, whether or not the build ignores it
+    store_i64(page + 32, 16384);
+    $sys_call(14, 0, page + 32, 0, 8);
+    store_i64(page, (load_i64(page) as uint64 | 16384) as int64);
+    bd_bind(parent);
+    # PR_SET_CHILD_SUBREAPER
+    $sys_call(157, 36, 1, 0, 0, 0);
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $sys_call(14, 2, page + 8, 0, 8);
+        $if (confine && !sb_enter()) {
+            $sys_exit(126);
+        }
+        $sys_call(59, program, block, environment);
+        $sys_exit(127);
+    }
+    $if (child < 0) {
+        $sys_exit(127);
+    }
+    $loop {
+        $var: int64 got <- bd_signal(page);
+        $if (got > 0) {
+            bd_end_tree();
+            bd_release(page);
+            bd_raise(got);
+            $sys_exit(128 + got);
+        }
+        $var: int64 who <- 0;
+        $var: int64 code <- 0;
+        $while (bd_ended(0 - 1, &mut who, &mut code) && who > 0) {
+            $if (who == child) {
+                $sys_exit(code);
+            }
+        }
+    }
+}
+
+# runs args with the environment env, confined when asked, until the deadline of bd_now (0: none): the exit status, 128 + the signal that
+# ended the command, -1 when no process could be made, or BD_LATE after the command and its descendants were ended
 $fn: bd_run(args: &$list[str], env: &$list[str], confine: bool, deadline: uint64) -> int64 {
-    $if (bd_now() >= deadline) {
+    $if (deadline > 0 && bd_now() >= deadline) {
         $ret BD_LATE;
     }
     $var: int64 block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64);
@@ -108,57 +269,59 @@ $fn: bd_run(args: &$list[str], env: &$list[str], confine: bool, deadline: uint64
     }
     store_i64(environment + env.len() * 8, 0);
     $var: ptr program <- h_cstr(args[0]);
-    # one page: the signal set, the mask of before, and a time of five milliseconds
-    $var: int64 page <- $sys_mmap(4096);
-    $var: ptr set <- page as ptr;
-    $var: ptr before <- (page as ptr) + 8;
-    $var: ptr slice <- (page as ptr) + 16;
-    store_i64(set, bd_heeded() as int64);
-    store_i64(slice, 0);
-    store_i64(slice + 8, 5000000);
-    $sys_call(14, 0, set, before, 8);
-    $var: int64 child <- h_fork();
-    $if (child == 0) {
-        $sys_call(14, 2, before, 0, 8);
-        # its own group, and SIGKILL when the waiting process dies
-        $sys_call(109, 0, 0);
-        $sys_call(157, 1, 9, 0, 0, 0);
-        $if (confine && !sb_enter()) {
-            $sys_exit(126);
-        }
-        $sys_call(59, program, block as ptr, environment);
-        $sys_exit(127);
+    $var: ptr page <- bd_hold(bd_heeded() | 65536);
+    $var: int64 self <- h_pid();
+    $var: int64 guard <- h_fork();
+    $if (guard == 0) {
+        bd_guard(program, block as ptr, environment, confine, page, self);
     }
-    $if (child < 0) {
-        $sys_call(14, 2, before, 0, 8);
-        $sys_munmap(page as ptr, 4096);
+    $if (guard < 0) {
+        bd_release(page);
         $ret 0 - 1;
     }
-    # set here too, so that the group exists whichever of the two runs first
-    $sys_call(109, child, child);
-    $var: int64 code <- BD_LATE;
-    $var: int64 got <- 0;
-    $var: bool over <- false;
-    $while (!over && got <= 0 && bd_now() < deadline) {
-        # waits a slice for one of the held back signals
-        got <- $sys_call(128, set, 0, slice, 8);
-        $if (got <= 0) {
-            over <- bd_ended(child, &mut code);
+    $var: int64 code <- 0;
+    $loop {
+        $var: int64 got <- bd_signal(page);
+        $if (got > 0) {
+            $sys_call(62, guard, got);
+            h_wait(guard);
+            # delivered as soon as the mask of before is back, which ends this process
+            bd_raise(got);
+            code <- 128 + got;
+            $break;
+        }
+        $var: int64 who <- 0;
+        $if (bd_ended(guard, &mut who, &mut code)) {
+            $break;
+        }
+        $if (deadline > 0 && bd_now() >= deadline) {
+            $sys_call(62, guard, 15);
+            h_wait(guard);
+            code <- BD_LATE;
+            $break;
         }
     }
-    $if (got > 0) {
-        # termination, as when the time is over: shells start their background commands with interrupt and quit ignored
-        bd_end_group(child, 15);
-        code <- 128 + got;
-        # delivered as soon as the mask of before is back, which ends this process
-        $sys_call(62, h_pid(), got);
-    } $elif (!over) {
-        bd_end_group(child, 15);
-        code <- BD_LATE;
-    }
-    $sys_call(14, 2, before, 0, 8);
-    $sys_munmap(page as ptr, 4096);
+    bd_release(page);
     $ret code;
+}
+
+# whichever child ends first, as h_wait_any, or BD_CAUGHT with the number in caught when a signal that ends the build arrives meanwhile
+$fn: bd_wait_any(code: &mut int64, caught: &mut int64) -> int64 {
+    $var: ptr page <- bd_hold(bd_heeded() | 65536);
+    $var: int64 who <- 0;
+    $loop {
+        $var: int64 got <- bd_signal(page);
+        $if (got > 0) {
+            *caught <- got;
+            who <- BD_CAUGHT;
+            $break;
+        }
+        $if (bd_ended(0 - 1, &mut who, code)) {
+            $break;
+        }
+    }
+    bd_release(page);
+    $ret who;
 }
 
 $export: $all;

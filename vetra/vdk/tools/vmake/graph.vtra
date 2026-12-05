@@ -1174,14 +1174,7 @@ $fn: gr_command(b: &Build, o: &Options, name: str, words: &mut $list[str], env: 
         $ret "ERR_MK_021: no program " + words[0] + " in /usr/bin or /bin; give a path";
     }
     words[0] <- program;
-    $var: int64 status <- 0;
-    $if (limit.seconds > 0) {
-        status <- bd_run(words, env, o.sandbox == 1, limit.deadline);
-    } $elif (o.sandbox == 1) {
-        status <- sb_run(words, env);
-    } $else {
-        status <- h_run_env(words, env, "", 0);
-    }
+    $var: int64 status <- bd_run(words, env, o.sandbox == 1, limit.deadline);
     $if (limit.seconds > 0 && status == BD_LATE) {
         $ret "ERR_MK_028: " + name + " ran longer than its $mk_timeout of " + str_from_u64(limit.seconds) + " seconds: " + h_join_words(words);
     }
@@ -1647,10 +1640,13 @@ $fn: gr_ready(g: &Graph, at: uint64, state: &$list[uint64]) -> bool {
 
 # a worker process that executes the node; its fault text travels through a file
 $fn: gr_start(b: &Build, o: &Options, n: &Node, inputs: &$list[str]) -> int64 {
+    $var: int64 self <- h_pid();
     $var: int64 child <- h_fork();
     $if (child != 0) {
         $ret child;
     }
+    # a worker does not outlive the build, and its command is ended with it (bounded.vtra)
+    bd_bind(self);
     $var: str fault <- gr_execute(b, o, n, inputs);
     $if (fault.length == 0) {
         $sys_exit(0);
@@ -1748,7 +1744,23 @@ $fn: gr_run_workers(b: &Build, o: &Options, g: &mut Graph, journal: &$list[str],
             $ret "ERR_CLI_DEPENDS_CYCLE: the dependencies that were added make a cycle at " + gr_waiting(g, &state);
         }
         $var: int64 code <- 0;
-        $var: int64 ended <- h_wait_any(&mut code);
+        $var: int64 caught <- 0;
+        $var: int64 ended <- bd_wait_any(&mut code, &mut caught);
+        $if (ended == BD_CAUGHT) {
+            # the signal goes to the workers, which end their commands; then this process ends by it
+            $var: uint64 s <- 0;
+            $while (s < running.len()) {
+                $sys_call(62, running[s].pid, caught);
+                s <- s + 1;
+            }
+            s <- 0;
+            $while (s < running.len()) {
+                h_wait(running[s].pid);
+                s <- s + 1;
+            }
+            bd_raise(caught);
+            $ret "ERR_CLI_RULE_SIGNALED: the build was ended by signal " + str_from_i64(caught);
+        }
         $if (ended < 0) {
             $ret "ERR_CLI_RULE_FAILED: the worker processes were lost";
         }

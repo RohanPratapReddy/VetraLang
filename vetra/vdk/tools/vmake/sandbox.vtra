@@ -59,31 +59,3 @@ $fn: sb_available() -> bool {
     }
     $ret h_wait(child) == 0;
 }
-
-# h_run_env for a confined rule: 126 when the child cannot confine itself, and then the program is not started
-$fn: sb_run(args: &$list[str], env: &$list[str]) -> int64 {
-    $var: int64 block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64);
-    $var: uint64 i <- 0;
-    $while (i < args.len()) {
-        store_i64((block as ptr) + i * 8, h_cstr(args[i]) as int64);
-        i <- i + 1;
-    }
-    store_i64((block as ptr) + args.len() * 8, 0);
-    $var: ptr environment <- (block as ptr) + (args.len() + 1) * 8;
-    i <- 0;
-    $while (i < env.len()) {
-        store_i64(environment + i * 8, h_cstr(env[i]) as int64);
-        i <- i + 1;
-    }
-    store_i64(environment + env.len() * 8, 0);
-    $var: ptr program <- h_cstr(args[0]);
-    $var: int64 child <- h_fork();
-    $if (child == 0) {
-        $if (!sb_enter()) {
-            $sys_exit(126);
-        }
-        $sys_call(59, program, block as ptr, environment);
-        $sys_exit(127);
-    }
-    $ret h_wait(child);
-}
