@@ -47,6 +47,42 @@ $fn: ch32v003_watchdog_start(uint32 prescaler, uint32 reload, uint32 polls) -> b
     $ret true;
 }
 
+# ---- window watchdog --------------------------------------------------------------------------------------------------------------------
+# a downcounter of 7 bits on the peripheral clock divided by 4096 and by 1, 2, 4 or 8 (prescaler 0 to 3): it resets when it falls below
+# 0x40, and when it is written while it stands above the window value. Registers and rules from ch32v00x.h and ch32v00x_wwdg.c. Only a reset
+# stops it.
+$const: uint32 CH32V003_WWDG <- 0x40002c00;
+$const: uint32 CH32V003_APB1_CLOCKS <- 0x4002101c;
+
+# switches its clock on, writes configuration and window, clears the early flag and starts with counter. early enables the interrupt of the
+# early flag, whose handler and controller are the program's. False, with nothing written, unless window and counter are 0x40 to 0x7f and
+# prescaler at most 3
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_window_watchdog_start(uint32 prescaler, uint32 window, uint32 counter, bool early) -> bool {
+    $if (prescaler > 3 || window < 0x40 || window > 0x7f || counter < 0x40 || counter > 0x7f) { $ret false; }
+    ch32v003_write(CH32V003_APB1_CLOCKS, ch32v003_read(CH32V003_APB1_CLOCKS) | 0x800);
+    $var: uint32 configuration <- (prescaler <&s 7) | window;
+    $if (early) { configuration <- configuration | 0x200; }
+    ch32v003_write(CH32V003_WWDG + 0x04, configuration);
+    ch32v003_write(CH32V003_WWDG + 0x08, 0);
+    ch32v003_write(CH32V003_WWDG, 0x80 | counter);
+    $ret true;
+}
+# writes the counter again; the program calls it while the counter stands at or below the window value. False, with nothing written, for a
+# value outside 0x40 to 0x7f
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_window_watchdog_feed(uint32 counter) -> bool {
+    $if (counter < 0x40 || counter > 0x7f) { $ret false; }
+    ch32v003_write(CH32V003_WWDG, counter);
+    $ret true;
+}
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_window_watchdog_counter() -> uint32 { $ret ch32v003_read(CH32V003_WWDG) & 0x7f; }
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_window_watchdog_early() -> bool { $ret (ch32v003_read(CH32V003_WWDG + 0x08) & 1) != 0; }
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_window_watchdog_early_clear() -> void { ch32v003_write(CH32V003_WWDG + 0x08, 0); }
+
 # ---- port pins -------------------------------------------------------------------------------------------------------------------------
 # port is the address of one of the three blocks (CH32V003_GPIOA, C or D), pin 0 to 7; another pin number does nothing and reads false.
 # Switches the clock of a port on:

@@ -1,0 +1,22 @@
+# [$sync]: [$all]
+$lang: 6;
+# the ESP pin library: compiled for the chips by run/chips, never run. Every function of the processor of the build is called
+$import: devices/esp_pins;
+
+@cfg(target_arch = "xtensa")
+$fn: main() -> int64 {
+    $if (!esp32_pin_output(2, 0x3ff49040)) { $ret 1; }
+    $if (!esp32_pin_input(34, 0x3ff49014, false)) { $ret 2; }
+    $if (esp32_pin_write(34, true)) { $ret 3; }
+    $if (esp32_pin_read(40)) { $ret 4; }
+    $if (!esp32s2_pin_output(18) || !esp32s2_pin_input(0, true) || !esp32s2_pin_write(18, true) || esp32s2_pin_read(22)) { $ret 5; }
+    $if (!esp32s3_pin_output(48) || !esp32s3_pin_input(0, true) || !esp32s3_pin_write(48, false) || esp32s3_pin_read(49)) { $ret 6; }
+    $if (!esp8266_pin_output(2, 0x60000838, 0) || !esp8266_pin_input(12, 0x60000804, 3, true) || !esp8266_pin_write(2, true) || esp8266_pin_read(16)) { $ret 7; }
+    $ret 0;
+}
+@cfg(target_arch = "riscv32")
+$fn: main() -> int64 {
+    $if (!esp32c3_pin_output(8) || !esp32c3_pin_input(9, true) || !esp32c3_pin_write(8, true) || esp32c3_pin_read(22)) { $ret 1; }
+    $if (!esp32c6_pin_output(30) || !esp32c6_pin_input(9, true) || !esp32c6_pin_write(30, false) || esp32c6_pin_read(31)) { $ret 2; }
+    $ret 0;
+}

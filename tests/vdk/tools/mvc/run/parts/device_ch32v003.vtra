@@ -10,5 +10,9 @@ $fn: main() -> int64 {
     ch32v003_pin_write(CH32V003_GPIOC, 1, ch32v003_pin_read(CH32V003_GPIOC, 2));
     $if (!ch32v003_watchdog_start(6, 0x0fff, 100000)) { $ret 1; }
     ch32v003_watchdog_feed();
+    $if (ch32v003_window_watchdog_start(4, 0x7f, 0x7f, false)) { $ret 2; }
+    $if (!ch32v003_window_watchdog_start(3, 0x5f, 0x7f, true)) { $ret 3; }
+    $if (ch32v003_window_watchdog_counter() <= 0x5f && ch32v003_window_watchdog_feed(0x7f)) { ch32v003_window_watchdog_early_clear(); }
+    $if (ch32v003_window_watchdog_early()) { $ret 4; }
     $ret 0;
 }

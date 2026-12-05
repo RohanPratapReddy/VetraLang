@@ -10,5 +10,9 @@ $fn: main() -> int64 {
     gd32vf103_pin_write(GD32VF103_GPIOC, 13, gd32vf103_pin_read(GD32VF103_GPIOA, 0));
     $if (!gd32vf103_watchdog_start(6, 0x0fff, 100000)) { $ret 1; }
     gd32vf103_watchdog_feed();
+    $if (gd32vf103_window_watchdog_start(4, 0x7f, 0x7f, false)) { $ret 2; }
+    $if (!gd32vf103_window_watchdog_start(3, 0x5f, 0x7f, true)) { $ret 3; }
+    $if (gd32vf103_window_watchdog_counter() <= 0x5f && gd32vf103_window_watchdog_feed(0x7f)) { gd32vf103_window_watchdog_early_clear(); }
+    $if (gd32vf103_window_watchdog_early()) { $ret 4; }
     $ret 0;
 }

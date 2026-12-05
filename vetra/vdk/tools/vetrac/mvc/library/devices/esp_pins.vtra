@@ -1,0 +1,200 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: pins of the ESP32, ESP32-S2, ESP32-S3, ESP32-C3, ESP32-C6 and ESP8266 as plain inputs and outputs, from the maker's
+# register headers (esp-idf release/v5.4: gpio_reg.h, io_mux_reg.h, gpio_sig_map.h, reg_base.h; ESP8266_RTOS_SDK: gpio_register.h,
+# pin_mux_register.h). Call the functions of the part the program is built for: the processors do not tell them apart, so the library
+# cannot. A pin is given to the plain input and output function by its multiplexer register and, as an output, to the output register by
+# its entry in the matrix. Pins that serve the flash or another memory of the board must be left alone; which they are is the board's.
+# A multiplexer register is read and written: mask the interrupts where a handler configures the same pin. Written from the headers; never
+# run on a chip.
+#
+# Every function returns false, with nothing written, for a pin the part does not have (the pins of the ESP32 above 33 are inputs only).
+
+# the fields of a multiplexer register: pull down bit 7, pull up bit 8, input enable bit 9, function bits 12 to 14
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_pin_mux(uint32 mux, uint32 function, bool input, bool pull_up) -> void {
+    $var: uint32 value <- read_volatile(mux as usize as *uint32) & ~(0x7380 as uint32);
+    value <- value | (function <&s 12);
+    $if (input) { value <- value | 0x200; }
+    $if (pull_up) { value <- value | 0x100; }
+    write_volatile(mux as usize as *uint32, value);
+}
+# one bit of a pair of banks of 32 pins: the register of the first bank, and the distance to that of the second
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_pin_bit(uint32 first, uint32 apart, uint32 pin) -> void {
+    $var: uint32 address <- first;
+    $if (pin > 31) { address <- first +% apart; }
+    write_volatile(address as usize as *uint32, 1 <&s (pin & 31));
+}
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_pin_level(uint32 first, uint32 pin) -> bool {
+    $var: uint32 address <- first;
+    $if (pin > 31) { address <- first +% 4; }
+    $ret (read_volatile(address as usize as *uint32) & (1 <&s (pin & 31))) != 0;
+}
+# gpio: the base of the pin registers. Output set 0x08, clear 0x0c, enable set 0x24, clear 0x28, input 0x3c; the second bank lies 0x0c
+# behind the first for the sets and clears and 4 behind it for the input
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_gpio_output(uint32 gpio, uint32 matrix, uint32 plain, uint32 mux, uint32 function, uint32 pin) -> void {
+    esp_pin_mux(mux, function, false, false);
+    write_volatile((gpio +% matrix +% pin *% 4) as usize as *uint32, plain);
+    esp_pin_bit(gpio +% 0x24, 0x0c, pin);
+}
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_gpio_input(uint32 gpio, uint32 mux, uint32 function, uint32 pin, bool pull_up) -> void {
+    esp_pin_bit(gpio +% 0x28, 0x0c, pin);
+    esp_pin_mux(mux, function, true, pull_up);
+}
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_gpio_write(uint32 gpio, uint32 pin, bool high) -> void {
+    $var: uint32 offset <- 0x0c;
+    $if (high) { offset <- 0x08; }
+    esp_pin_bit(gpio +% offset, 0x0c, pin);
+}
+
+# ---- ESP32: the multiplexer registers lie in no order, so the program names the one of its pin (IO_MUX_GPIOn_REG) ------------------------
+@cfg(target_arch = "xtensa")
+$fn: esp32_pin_output(uint32 pin, uint32 mux) -> bool {
+    $if (pin > 33) { $ret false; }
+    esp_gpio_output(0x3ff44000, 0x530, 256, mux, 2, pin);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp32_pin_input(uint32 pin, uint32 mux, bool pull_up) -> bool {
+    $if (pin > 39) { $ret false; }
+    esp_gpio_input(0x3ff44000, mux, 2, pin, pull_up);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp32_pin_write(uint32 pin, bool high) -> bool {
+    $if (pin > 33) { $ret false; }
+    esp_gpio_write(0x3ff44000, pin, high);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp32_pin_read(uint32 pin) -> bool { $ret pin <= 39 && esp_pin_level(0x3ff4403c, pin); }
+
+# ---- ESP32-S2 and ESP32-S3: pins 0 to 21 and 26 to 46 (S2) or 48 (S3) ------------------------------------------------------------------
+@cfg(target_arch = "xtensa")
+$fn: esp32s2_pin_exists(uint32 pin) -> bool { $ret pin <= 21 || (pin >= 26 && pin <= 46); }
+@cfg(target_arch = "xtensa")
+$fn: esp32s2_pin_output(uint32 pin) -> bool {
+    $if (!esp32s2_pin_exists(pin)) { $ret false; }
+    esp_gpio_output(0x3f404000, 0x554, 256, 0x3f409004 +% pin *% 4, 1, pin);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp32s2_pin_input(uint32 pin, bool pull_up) -> bool {
+    $if (!esp32s2_pin_exists(pin)) { $ret false; }
+    esp_gpio_input(0x3f404000, 0x3f409004 +% pin *% 4, 1, pin, pull_up);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp32s2_pin_write(uint32 pin, bool high) -> bool {
+    $if (!esp32s2_pin_exists(pin)) { $ret false; }
+    esp_gpio_write(0x3f404000, pin, high);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp32s2_pin_read(uint32 pin) -> bool { $ret esp32s2_pin_exists(pin) && esp_pin_level(0x3f40403c, pin); }
+
+@cfg(target_arch = "xtensa")
+$fn: esp32s3_pin_exists(uint32 pin) -> bool { $ret pin <= 21 || (pin >= 26 && pin <= 48); }
+@cfg(target_arch = "xtensa")
+$fn: esp32s3_pin_output(uint32 pin) -> bool {
+    $if (!esp32s3_pin_exists(pin)) { $ret false; }
+    esp_gpio_output(0x60004000, 0x554, 256, 0x60009004 +% pin *% 4, 1, pin);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp32s3_pin_input(uint32 pin, bool pull_up) -> bool {
+    $if (!esp32s3_pin_exists(pin)) { $ret false; }
+    esp_gpio_input(0x60004000, 0x60009004 +% pin *% 4, 1, pin, pull_up);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp32s3_pin_write(uint32 pin, bool high) -> bool {
+    $if (!esp32s3_pin_exists(pin)) { $ret false; }
+    esp_gpio_write(0x60004000, pin, high);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp32s3_pin_read(uint32 pin) -> bool { $ret esp32s3_pin_exists(pin) && esp_pin_level(0x6000403c, pin); }
+
+# ---- ESP32-C3 (pins 0 to 21) and ESP32-C6 (pins 0 to 30) ------------------------------------------------------------------------------
+@cfg(target_arch = "riscv32")
+$fn: esp32c3_pin_output(uint32 pin) -> bool {
+    $if (pin > 21) { $ret false; }
+    esp_gpio_output(0x60004000, 0x554, 128, 0x60009004 +% pin *% 4, 1, pin);
+    $ret true;
+}
+@cfg(target_arch = "riscv32")
+$fn: esp32c3_pin_input(uint32 pin, bool pull_up) -> bool {
+    $if (pin > 21) { $ret false; }
+    esp_gpio_input(0x60004000, 0x60009004 +% pin *% 4, 1, pin, pull_up);
+    $ret true;
+}
+@cfg(target_arch = "riscv32")
+$fn: esp32c3_pin_write(uint32 pin, bool high) -> bool {
+    $if (pin > 21) { $ret false; }
+    esp_gpio_write(0x60004000, pin, high);
+    $ret true;
+}
+@cfg(target_arch = "riscv32")
+$fn: esp32c3_pin_read(uint32 pin) -> bool { $ret pin <= 21 && esp_pin_level(0x6000403c, pin); }
+@cfg(target_arch = "riscv32")
+$fn: esp32c6_pin_output(uint32 pin) -> bool {
+    $if (pin > 30) { $ret false; }
+    esp_gpio_output(0x60091000, 0x554, 128, 0x60090004 +% pin *% 4, 1, pin);
+    $ret true;
+}
+@cfg(target_arch = "riscv32")
+$fn: esp32c6_pin_input(uint32 pin, bool pull_up) -> bool {
+    $if (pin > 30) { $ret false; }
+    esp_gpio_input(0x60091000, 0x60090004 +% pin *% 4, 1, pin, pull_up);
+    $ret true;
+}
+@cfg(target_arch = "riscv32")
+$fn: esp32c6_pin_write(uint32 pin, bool high) -> bool {
+    $if (pin > 30) { $ret false; }
+    esp_gpio_write(0x60091000, pin, high);
+    $ret true;
+}
+@cfg(target_arch = "riscv32")
+$fn: esp32c6_pin_read(uint32 pin) -> bool { $ret pin <= 30 && esp_pin_level(0x6009103c, pin); }
+
+# ---- ESP8266: pins 0 to 15 (pin 16 belongs to the RTC block and has no function here) --------------------------------------------------
+# pin registers at 0x60000300: output set 0x04, clear 0x08, enable set 0x10, clear 0x14, input 0x18. The program names the multiplexer
+# register of its pin and the number of its plain function (PERIPHS_IO_MUX_..._U and FUNC_GPIOn): the function lies in bits 4, 5 and 8,
+# the pull up in bit 7
+@cfg(target_arch = "xtensa")
+$fn: esp8266_pin_mux(uint32 mux, uint32 function, bool pull_up) -> void {
+    $var: uint32 value <- read_volatile(mux as usize as *uint32) & ~(0x1b0 as uint32);
+    value <- value | ((function & 3) <&s 4) | ((function & 4) <&s 6);
+    $if (pull_up) { value <- value | 0x80; }
+    write_volatile(mux as usize as *uint32, value);
+}
+@cfg(target_arch = "xtensa")
+$fn: esp8266_pin_output(uint32 pin, uint32 mux, uint32 function) -> bool {
+    $if (pin > 15 || function > 7) { $ret false; }
+    esp8266_pin_mux(mux, function, false);
+    write_volatile(0x60000310 as usize as *uint32, 1 <&s pin);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp8266_pin_input(uint32 pin, uint32 mux, uint32 function, bool pull_up) -> bool {
+    $if (pin > 15 || function > 7) { $ret false; }
+    write_volatile(0x60000314 as usize as *uint32, 1 <&s pin);
+    esp8266_pin_mux(mux, function, pull_up);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp8266_pin_write(uint32 pin, bool high) -> bool {
+    $if (pin > 15) { $ret false; }
+    $var: uint32 address <- 0x60000308;
+    $if (high) { address <- 0x60000304; }
+    write_volatile(address as usize as *uint32, 1 <&s pin);
+    $ret true;
+}
+@cfg(target_arch = "xtensa")
+$fn: esp8266_pin_read(uint32 pin) -> bool { $ret pin <= 15 && (read_volatile(0x60000318 as usize as *uint32) & (1 <&s pin)) != 0; }
