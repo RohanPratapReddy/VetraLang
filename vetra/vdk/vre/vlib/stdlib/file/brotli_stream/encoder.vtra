@@ -1,0 +1,353 @@
+$lang: 6;
+# encoder.vtra : a compressing writer of brotli streams (RFC 7932) over caller buffers. The input is cut into meta
+# blocks of 65536 bytes; repeats of four bytes or more are found through a table of the last place of each four byte
+# group (matches reach back across blocks within a window of 4 MiB less 16) and every block gets its own prefix codes
+# for literals, commands and distances. No block types, context modelling, distance ring or static dictionary: the
+# result is larger than that of the reference encoder. An answer is never larger than the stored form of store.vtra,
+# which is used where compressing does not pay and for inputs of 2 GiB and more.
+#   brotli_compress(&[uint8] src, &mut [uint8] out, &mut [uint32] work, &mut uint64 length) -> int64
+#       status 0, or ERR_COMP_DST_BUFFER_TOO_SMALL with length 0 (the contents of out are then undefined).
+#       work holds BR_ENCODE_WORK entries; a shorter one answers ERR_COMP_DST_BUFFER_TOO_SMALL. A buffer of
+#       brotli_store_size(src.len()) bytes is always enough.
+
+$import: ../../../../_base/encoding/compression/errors;
+$import: ./store;
+$import: ./decoder::{br_insert_base, br_insert_extra, br_copy_base, br_copy_extra};
+
+$const: uint64 BR_ENCODE_TABLE <- 32768;
+$const: uint64 BR_ENCODE_COMMANDS <- 16385;
+$const: uint64 BR_ENCODE_WORK <- 81923;
+$const: uint64 _BRE_BLOCK <- 65536;
+$const: uint64 _BRE_REACH <- 4194288;
+$const: uint64 _BRE_LONGEST_INPUT <- 2147483647;
+
+$struct: BrOut {
+    uint64 at;
+    uint64 hold;
+    uint64 held;
+    uint64 limit;
+    bool full;
+}
+
+# the prefix code of one alphabet: the length of each symbol and its bits in the order they are written
+$struct: BrCode {
+    uint64 used;
+    uint64 only;
+    Arr[uint8:704] lengths;
+    Arr[uint16:704] bits;
+    Arr[uint32:704] counts;
+}
+
+# appends count bits of value, count at most 32
+$fn: _bre_put(w: &mut BrOut, out: &mut [uint8], value: uint64, count: uint64) {
+    w.hold <- w.hold | (value <&s w.held);
+    w.held <- w.held + count;
+    $while (w.held >= 8) {
+        $if (w.at >= w.limit) { w.full <- true; }
+        $else { out[w.at] <- (w.hold & 255) as uint8; w.at <- w.at + 1; }
+        w.hold <- w.hold >&s 8;
+        w.held <- w.held - 8;
+    }
+    $ret;
+}
+
+# code lengths of at most 15 bits for the symbols with a count; counts are flattened until the tree is shallow enough
+$fn: _bre_lengths(c: &mut BrCode, alphabet: uint64) {
+    $var: Arr[uint16:704] order;
+    $var: Arr[uint64:1408] weight;
+    $var: Arr[uint16:1408] parent;
+    $var: Arr[uint8:1408] depth;
+    $var: uint64 n <- 0;
+    $var: uint64 s <- 0;
+    $while (s < alphabet) {
+        c.lengths[s] <- 0;
+        c.bits[s] <- 0;
+        $if (c.counts[s] > 0) { order[n] <- s as uint16; n += 1; c.only <- s; }
+        s += 1;
+    }
+    c.used <- n;
+    $if (n < 2) { $ret; }
+    $loop {
+        # leaves by rising count
+        $var: uint64 i <- 1;
+        $while (i < n) {
+            $var: uint16 held <- order[i];
+            $var: uint64 j <- i;
+            $while (j > 0 && c.counts[order[j - 1] as uint64] > c.counts[held as uint64]) { order[j] <- order[j - 1]; j -= 1; }
+            order[j] <- held;
+            i += 1;
+        }
+        i <- 0;
+        $while (i < n) { weight[i] <- c.counts[order[i] as uint64] as uint64; i += 1; }
+        # joined nodes come out by rising weight, so the two lightest are at the heads of two queues
+        $var: uint64 leaf <- 0;
+        $var: uint64 joined <- n;
+        $var: uint64 made <- n;
+        $while (made < 2 * n - 1) {
+            $var: uint64 total <- 0;
+            $var: uint64 pick <- 0;
+            $while (pick < 2) {
+                $var: uint64 node <- 0;
+                $if (leaf < n && (joined >= made || weight[leaf] <= weight[joined])) { node <- leaf; leaf += 1; }
+                $else { node <- joined; joined += 1; }
+                total += weight[node];
+                parent[node] <- made as uint16;
+                pick += 1;
+            }
+            weight[made] <- total;
+            made += 1;
+        }
+        depth[made - 1] <- 0;
+        $var: uint64 at <- made - 1;
+        $var: uint64 deepest <- 0;
+        $while (at > 0) {
+            at -= 1;
+            depth[at] <- depth[parent[at] as uint64] + 1;
+            $if (depth[at] as uint64 > deepest) { deepest <- depth[at] as uint64; }
+        }
+        $if (deepest <= 15) { $break; }
+        i <- 0;
+        $while (i < n) { c.counts[order[i] as uint64] <- (c.counts[order[i] as uint64] + 1) // 2; i += 1; }
+    }
+    $var: uint64 k <- 0;
+    $while (k < n) { c.lengths[order[k] as uint64] <- depth[k]; k += 1; }
+    # canonical codes, shortest first and by symbol within a length, written from their highest bit
+    $var: Arr[uint64:16] many;
+    $var: Arr[uint64:16] next;
+    k <- 0;
+    $while (k < 16) { many[k] <- 0; k += 1; }
+    s <- 0;
+    $while (s < alphabet) { many[c.lengths[s] as uint64] <- many[c.lengths[s] as uint64] + 1; s += 1; }
+    many[0] <- 0;
+    $var: uint64 code <- 0;
+    next[0] <- 0;
+    k <- 1;
+    $while (k < 16) { code <- (code + many[k - 1]) * 2; next[k] <- code; k += 1; }
+    s <- 0;
+    $while (s < alphabet) {
+        $var: uint64 l <- c.lengths[s] as uint64;
+        $if (l > 0) {
+            $var: uint64 v <- next[l];
+            next[l] <- v + 1;
+            $var: uint64 turned <- 0;
+            $var: uint64 b <- 0;
+            $while (b < l) { turned <- (turned * 2) | ((v >&s b) & 1); b += 1; }
+            c.bits[s] <- turned as uint16;
+        }
+        s += 1;
+    }
+    $ret;
+}
+
+# the description of a prefix code (RFC 7932 sections 3.4 and 3.5). A code of one symbol takes the simple form; any
+# other one gives every length with a code of four bits for the lengths 0 to 15 and no repeats.
+$fn: _bre_describe(w: &mut BrOut, out: &mut [uint8], c: &BrCode, alphabet: uint64, symbol_bits: uint64) {
+    $if (c.used < 2) {
+        $var: uint64 only <- 0;
+        $if (c.used == 1) { only <- c.only; }
+        _bre_put(w, out, 1, 4);
+        _bre_put(w, out, only, symbol_bits);
+        $ret;
+    }
+    _bre_put(w, out, 0, 2);
+    # the lengths of the length code in their fixed order: 1 2 3 4 0 5 17 6 16 7 .. 15, all four but 16 and 17
+    $var: uint64 i <- 0;
+    $while (i < 18) {
+        $if (i == 6 || i == 8) { _bre_put(w, out, 0, 2); }
+        $else { _bre_put(w, out, 1, 2); }
+        i += 1;
+    }
+    $var: uint64 last <- alphabet;
+    $while (last > 0 && c.lengths[last - 1] == 0) { last -= 1; }
+    i <- 0;
+    $while (i < last) {
+        $var: uint64 l <- c.lengths[i] as uint64;
+        _bre_put(w, out, ((l & 1) * 8) | ((l & 2) * 2) | ((l & 4) // 2) | ((l & 8) // 8), 4);
+        i += 1;
+    }
+    $ret;
+}
+
+$fn: _bre_symbol(w: &mut BrOut, out: &mut [uint8], c: &BrCode, symbol: uint64) {
+    $if (c.used >= 2) { _bre_put(w, out, c.bits[symbol] as uint64, c.lengths[symbol] as uint64); }
+    $ret;
+}
+
+$fn: _bre_insert_code(value: uint64) -> uint64 {
+    $var: uint64 i <- 23;
+    $while (i > 0 && br_insert_base[i] as uint64 > value) { i -= 1; }
+    $ret i;
+}
+
+$fn: _bre_copy_code(value: uint64) -> uint64 {
+    $var: uint64 i <- 23;
+    $while (i > 0 && br_copy_base[i] as uint64 > value) { i -= 1; }
+    $ret i;
+}
+
+# the command symbol of an insert and a copy code in the cells whose distance follows (RFC 7932 section 5)
+$fn: _bre_command(insert: uint64, copy: uint64) -> uint64 {
+    $var: uint64 row <- insert // 8;
+    $var: uint64 column <- copy // 8;
+    $var: uint64 cell <- 0;
+    $if (row == 0) { cell <- 128; $if (column == 1) { cell <- 192; } $if (column == 2) { cell <- 384; } }
+    $elif (row == 1) { cell <- 256; $if (column == 1) { cell <- 320; } $if (column == 2) { cell <- 512; } }
+    $else { cell <- 448; $if (column == 1) { cell <- 576; } $if (column == 2) { cell <- 640; } }
+    $ret cell + (insert % 8) * 8 + copy % 8;
+}
+
+# distance symbol and extra bits without direct codes or postfix bits (RFC 7932 section 4)
+$fn: _bre_distance(distance: uint64, symbol: &mut uint64, count: &mut uint64, extra: &mut uint64) {
+    $var: uint64 v <- distance + 3;
+    $var: uint64 n <- 1;
+    $while ((v >&s (n + 2)) != 0) { n += 1; }
+    $var: uint64 half <- (v >&s n) & 1;
+    *symbol <- 16 + 2 * (n - 1) + half;
+    *count <- n;
+    *extra <- v - ((2 + half) <&s n);
+    $ret;
+}
+
+$fn: _bre_group(src: &[uint8], at: uint64) -> uint64 {
+    $ret (src[at] as uint64) | ((src[at + 1] as uint64) <&s 8) | ((src[at + 2] as uint64) <&s 16) | ((src[at + 3] as uint64) <&s 24);
+}
+
+$fn: _bre_slot(group: uint64) -> uint64 { $ret ((group * 506832829) & 4294967295) >&s 17; }
+
+# the commands of one block into work, three entries each: literals, copy length (zero in the last command of a block
+# that ends in literals) and distance; the number of commands
+$fn: _bre_matches(src: &[uint8], from: uint64, end: uint64, work: &mut [uint32]) -> uint64 {
+    $var: uint64 count <- 0;
+    $var: uint64 plain <- from;
+    $var: uint64 at <- from;
+    $while (at + 4 <= end) {
+        $var: uint64 group <- _bre_group(src, at);
+        $var: uint64 slot <- _bre_slot(group);
+        $var: uint64 seen <- work[slot] as uint64;
+        work[slot] <- (at + 1) as uint32;
+        $if (seen == 0 || at - (seen - 1) > _BRE_REACH || _bre_group(src, seen - 1) != group) { at += 1; $continue; }
+        $var: uint64 back <- at - (seen - 1);
+        $var: uint64 n <- 4;
+        $while (at + n < end && src[at + n] == src[at + n - back]) { n += 1; }
+        $var: uint64 base <- BR_ENCODE_TABLE + count * 3;
+        work[base] <- (at - plain) as uint32;
+        work[base + 1] <- n as uint32;
+        work[base + 2] <- back as uint32;
+        count += 1;
+        $var: uint64 inside <- at + 1;
+        at += n;
+        plain <- at;
+        $while (inside < at && inside + 4 <= end) { work[_bre_slot(_bre_group(src, inside))] <- (inside + 1) as uint32; inside += 1; }
+    }
+    $if (plain < end) {
+        $var: uint64 base <- BR_ENCODE_TABLE + count * 3;
+        work[base] <- (end - plain) as uint32;
+        work[base + 1] <- 0;
+        work[base + 2] <- 0;
+        count += 1;
+    }
+    $ret count;
+}
+
+$fn: _bre_block(w: &mut BrOut, out: &mut [uint8], src: &[uint8], from: uint64, end: uint64, work: &mut [uint32]) {
+    $var: BrCode literals;
+    $var: BrCode commands;
+    $var: BrCode distances;
+    $var: uint64 i <- 0;
+    $while (i < 704) { literals.counts[i] <- 0; commands.counts[i] <- 0; distances.counts[i] <- 0; i += 1; }
+    $var: uint64 count <- _bre_matches(src, from, end, work);
+    $var: uint64 at <- from;
+    $var: uint64 symbol <- 0;
+    $var: uint64 wide <- 0;
+    $var: uint64 extra <- 0;
+    i <- 0;
+    $while (i < count) {
+        $var: uint64 base <- BR_ENCODE_TABLE + i * 3;
+        $var: uint64 insert <- work[base] as uint64;
+        $var: uint64 copy <- work[base + 1] as uint64;
+        $var: uint64 copy_code <- 0;
+        $if (copy > 0) { copy_code <- _bre_copy_code(copy); }
+        $var: uint64 command <- _bre_command(_bre_insert_code(insert), copy_code);
+        commands.counts[command] <- commands.counts[command] + 1;
+        $var: uint64 k <- 0;
+        $while (k < insert) { literals.counts[src[at + k] as uint64] <- literals.counts[src[at + k] as uint64] + 1; k += 1; }
+        $if (copy > 0) {
+            _bre_distance(work[base + 2] as uint64, &mut symbol, &mut wide, &mut extra);
+            distances.counts[symbol] <- distances.counts[symbol] + 1;
+        }
+        at += insert + copy;
+        i += 1;
+    }
+    _bre_lengths(&mut literals, 256);
+    _bre_lengths(&mut commands, 704);
+    _bre_lengths(&mut distances, 64);
+    # one block type of each kind, no postfix or direct distance codes, one literal and one distance tree
+    _bre_put(w, out, 0, 13);
+    _bre_describe(w, out, &literals, 256, 8);
+    _bre_describe(w, out, &commands, 704, 10);
+    _bre_describe(w, out, &distances, 64, 6);
+    at <- from;
+    i <- 0;
+    $while (i < count && !w.full) {
+        $var: uint64 base <- BR_ENCODE_TABLE + i * 3;
+        $var: uint64 insert <- work[base] as uint64;
+        $var: uint64 copy <- work[base + 1] as uint64;
+        $var: uint64 insert_code <- _bre_insert_code(insert);
+        $var: uint64 copy_code <- 0;
+        $if (copy > 0) { copy_code <- _bre_copy_code(copy); }
+        _bre_symbol(w, out, &commands, _bre_command(insert_code, copy_code));
+        _bre_put(w, out, insert - br_insert_base[insert_code] as uint64, br_insert_extra[insert_code] as uint64);
+        $if (copy > 0) { _bre_put(w, out, copy - br_copy_base[copy_code] as uint64, br_copy_extra[copy_code] as uint64); }
+        $var: uint64 k <- 0;
+        $while (k < insert) { _bre_symbol(w, out, &literals, src[at + k] as uint64); k += 1; }
+        $if (copy > 0) {
+            _bre_distance(work[base + 2] as uint64, &mut symbol, &mut wide, &mut extra);
+            _bre_symbol(w, out, &distances, symbol);
+            _bre_put(w, out, extra, wide);
+        }
+        at += insert + copy;
+        i += 1;
+    }
+    $ret;
+}
+
+$pub $fn: brotli_compress(src: &[uint8], out: &mut [uint8], work: &mut [uint32], length: &mut uint64) -> int64 {
+    *length <- 0;
+    $if (work.len() < BR_ENCODE_WORK) { $ret ERR_COMP_DST_BUFFER_TOO_SMALL; }
+    $var: uint64 n <- src.len();
+    $if (n == 0 || n > _BRE_LONGEST_INPUT) { $ret brotli_store(src, out, length); }
+    $var: uint64 stored <- brotli_store_size(n);
+    $var: BrOut w;
+    w.at <- 0;
+    w.hold <- 0;
+    w.held <- 0;
+    w.full <- false;
+    w.limit <- stored - 1;
+    $if (out.len() < w.limit) { w.limit <- out.len(); }
+    $var: uint64 i <- 0;
+    $while (i < BR_ENCODE_TABLE) { work[i] <- 0; i += 1; }
+    # a window of 22 bits
+    _bre_put(&mut w, out, 11, 4);
+    $var: uint64 from <- 0;
+    $while (from < n && !w.full) {
+        $var: uint64 end <- n;
+        $if (n - from > _BRE_BLOCK) { end <- from + _BRE_BLOCK; }
+        $var: uint64 last <- 0;
+        $if (end == n) { last <- 1; }
+        # the last block: the flag, not empty, four nibbles; any other one: four nibbles, then not uncompressed
+        _bre_put(&mut w, out, last, 1);
+        $if (last == 1) { _bre_put(&mut w, out, 0, 1); }
+        _bre_put(&mut w, out, 0, 2);
+        _bre_put(&mut w, out, end - from - 1, 16);
+        $if (last == 0) { _bre_put(&mut w, out, 0, 1); }
+        _bre_block(&mut w, out, src, from, end, work);
+        from <- end;
+    }
+    # the bits of the last byte
+    $if (w.held > 0) { _bre_put(&mut w, out, 0, 8 - w.held); }
+    $if (w.full) { $ret brotli_store(src, out, length); }
+    *length <- w.at;
+    $ret 0;
+}
+
+$export: $all;
