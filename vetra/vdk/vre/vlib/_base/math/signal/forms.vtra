@@ -1,0 +1,284 @@
+$lang: 6;
+# Conversions between the representations of a recursive filter of docs/std/math/std-signals-library.md (section
+# cascade, ratio of polynomials in the delay, poles and zeros), the response and group delay of a ratio, the impulse
+# invariant map of an analog prototype, comb ratios and the crossover pair made of a squared maximally flat filter.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+$import: ../kernel/poly;
+$import: ./recursive;
+$import: ./prototype;
+
+# coefficients of ascending delay, the first of the denominator not zero
+$struct: FilterRatio {
+    $list[float64] numerator;
+    $list[float64] denominator;
+}
+
+$fn: _fm_times(x: &$list[float64], y: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i + 1 < x.len() + y.len()) { out.push(0.0); i <- i + 1; }
+    i <- 0;
+    $while (i < x.len()) {
+        $var: uint64 j <- 0;
+        $while (j < y.len()) { out[i + j] <- out[i + j] + x[i] * y[j]; j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: _fm_usable(r: &FilterRatio) -> bool {
+    $if (r.numerator.len() == 0 || r.denominator.len() == 0 || r.denominator[0] == 0.0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < r.numerator.len()) { $if (!r_is_finite(r.numerator[i])) { $ret false; } i <- i + 1; }
+    i <- 0;
+    $while (i < r.denominator.len()) { $if (!r_is_finite(r.denominator[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+$fn: filter_ratio(numerator: &$list[float64], denominator: &$list[float64]) -> Result[FilterRatio, FilterFault] {
+    $var: FilterRatio r <- FilterRatio { numerator: numerator.clone(), denominator: denominator.clone() };
+    $if (!_fm_usable(&r)) { $ret Result[FilterRatio, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $ret Result[FilterRatio, FilterFault]::Ok(r);
+}
+
+# the product of all sections with the gain in the numerator
+$fn: cascade_ratio(c: &SectionCascade) -> FilterRatio {
+    $var: $list[float64] b <- [c.gain];
+    $var: $list[float64] a <- [1.0];
+    $var: uint64 i <- 0;
+    $while (i < c.sections.len()) {
+        $var: FilterSection s <- c.sections[i];
+        $var: $list[float64] top <- [s.b0, s.b1, s.b2];
+        $var: $list[float64] bottom <- [1.0, s.a1, s.a2];
+        b <- _fm_times(&b, &top);
+        a <- _fm_times(&a, &bottom);
+        i <- i + 1;
+    }
+    $ret FilterRatio { numerator: b, denominator: a };
+}
+
+# the roots of z squared plus u z plus v, or of z plus u when the section is of first order
+$fn: _fm_section_roots(u: float64, v: float64, first_order: bool, out: &mut $list[Cplx]) -> void {
+    $if (first_order) { out.push(cx_real(-u)); $ret; }
+    $var: float64 d <- u * u - 4.0 * v;
+    $if (d < 0.0) {
+        $var: float64 side <- 0.5 * r_sqrt(-d);
+        out.push(cx(-0.5 * u, side));
+        out.push(cx(-0.5 * u, -side));
+        $ret;
+    }
+    # the larger root first, the other from the product, so that no difference of close numbers is taken
+    $var: float64 big <- -0.5 * (u + r_sqrt(d));
+    $if (u < 0.0) { big <- -0.5 * (u - r_sqrt(d)); }
+    out.push(cx_real(big));
+    $var: float64 small <- 0.0;
+    $if (big != 0.0) { small <- v / big; }
+    out.push(cx_real(small));
+}
+
+# poles and zeros section by section, which keeps repeated roots exact. Refused when a section has no leading
+# numerator coefficient or the gain is zero
+$fn: cascade_pole_zero(c: &SectionCascade) -> Result[PoleZero, FilterFault] {
+    $var: $list[Cplx] zeros <- $list[Cplx]::new();
+    $var: $list[Cplx] poles <- $list[Cplx]::new();
+    $var: float64 gain <- c.gain;
+    $var: uint64 i <- 0;
+    $while (i < c.sections.len()) {
+        $var: FilterSection s <- c.sections[i];
+        $if (s.b0 == 0.0) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::InvalidArgument); }
+        $var: bool first_order <- s.b2 == 0.0 && s.a2 == 0.0;
+        gain <- gain * s.b0;
+        _fm_section_roots(s.b1 / s.b0, s.b2 / s.b0, first_order, &mut zeros);
+        _fm_section_roots(s.a1, s.a2, first_order, &mut poles);
+        i <- i + 1;
+    }
+    $if (gain == 0.0 || !r_is_finite(gain)) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $ret Result[PoleZero, FilterFault]::Ok(PoleZero { zeros: zeros, poles: poles, gain: gain });
+}
+
+# the roots in z of a polynomial in the delay padded to the given length
+$fn: _fm_roots(c: &$list[float64], size: uint64) -> Result[$list[Cplx], FilterFault] {
+    $var: $list[float64] rising <- $list[float64]::new();
+    $var: uint64 i <- size;
+    $while (i > 0) {
+        i <- i - 1;
+        $var: float64 v <- 0.0;
+        $if (i < c.len()) { v <- c[i]; }
+        rising.push(v);
+    }
+    $var: Result[$list[Cplx], MathError] found <- poly_roots(&rising);
+    $if (found.is_err()) { $ret Result[$list[Cplx], FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $ret Result[$list[Cplx], FilterFault]::Ok(found.unwrap());
+}
+
+# poles and zeros in z of a ratio; refused when the numerator is zero or the roots do not settle. A root repeated k
+# times is found only to about the k-th root of the working precision: take cascade_pole_zero where sections exist
+$fn: ratio_pole_zero(r: &FilterRatio) -> Result[PoleZero, FilterFault] {
+    $if (!_fm_usable(r)) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: uint64 lead <- 0;
+    $while (lead < r.numerator.len() && r.numerator[lead] == 0.0) { lead <- lead + 1; }
+    $if (lead == r.numerator.len()) { $ret Result[PoleZero, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: uint64 size <- r.numerator.len();
+    $if (r.denominator.len() > size) { size <- r.denominator.len(); }
+    $var: Result[$list[Cplx], FilterFault] zeros <- _fm_roots(&r.numerator, size);
+    $if (zeros.is_err()) { $ret Result[PoleZero, FilterFault]::Err(zeros.unwrap_err()); }
+    $var: Result[$list[Cplx], FilterFault] poles <- _fm_roots(&r.denominator, size);
+    $if (poles.is_err()) { $ret Result[PoleZero, FilterFault]::Err(poles.unwrap_err()); }
+    $ret Result[PoleZero, FilterFault]::Ok(PoleZero { zeros: zeros.unwrap(), poles: poles.unwrap(), gain: r.numerator[lead] / r.denominator[0] });
+}
+
+# the monic polynomial with the given roots, highest power first; refused when complex roots lack their conjugates
+$fn: _fm_expand(roots: &$list[Cplx]) -> Result[$list[float64], FilterFault] {
+    $var: $list[Cplx] c <- $list[Cplx]::new();
+    c.push(cx_one());
+    $var: uint64 i <- 0;
+    $while (i < roots.len()) {
+        c.push(cx_zero());
+        $var: uint64 k <- c.len() - 1;
+        $while (k > 0) { c[k] <- cx_sub(c[k], cx_mul(roots[i], c[k - 1])); k <- k - 1; }
+        i <- i + 1;
+    }
+    $var: $list[float64] out <- $list[float64]::new();
+    i <- 0;
+    $while (i < c.len()) {
+        $if (!(r_abs(c[i].im) <= 0.00000001 * (1.0 + r_abs(c[i].re)))) { $ret Result[$list[float64], FilterFault]::Err(FilterFault::InvalidArgument); }
+        out.push(c[i].re);
+        i <- i + 1;
+    }
+    $ret Result[$list[float64], FilterFault]::Ok(out);
+}
+
+# the ratio of digital poles and zeros, no more zeros than poles
+$fn: pole_zero_ratio(f: &PoleZero) -> Result[FilterRatio, FilterFault] {
+    $if (f.zeros.len() > f.poles.len()) { $ret Result[FilterRatio, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: Result[$list[float64], FilterFault] top <- _fm_expand(&f.zeros);
+    $if (top.is_err()) { $ret Result[FilterRatio, FilterFault]::Err(top.unwrap_err()); }
+    $var: Result[$list[float64], FilterFault] bottom <- _fm_expand(&f.poles);
+    $if (bottom.is_err()) { $ret Result[FilterRatio, FilterFault]::Err(bottom.unwrap_err()); }
+    $var: $list[float64] monic <- top.unwrap();
+    $var: $list[float64] b <- $list[float64]::new();
+    $var: uint64 i <- f.zeros.len();
+    $while (i < f.poles.len()) { b.push(0.0); i <- i + 1; }
+    i <- 0;
+    $while (i < monic.len()) { b.push(monic[i] * f.gain); i <- i + 1; }
+    $ret Result[FilterRatio, FilterFault]::Ok(FilterRatio { numerator: b, denominator: bottom.unwrap() });
+}
+
+$fn: _fm_at(c: &$list[float64], omega: float64, weighted: bool) -> Cplx {
+    $var: Cplx sum <- cx_zero();
+    $var: uint64 k <- 0;
+    $while (k < c.len()) {
+        $var: float64 v <- c[k];
+        $if (weighted) { v <- v * (k as float64); }
+        sum <- cx_add(sum, cx_polar(v, -omega * (k as float64)));
+        k <- k + 1;
+    }
+    $ret sum;
+}
+
+# omega in radians per sample
+$fn: ratio_response(r: &FilterRatio, omega: float64) -> Cplx { $ret cx_div(_fm_at(&r.numerator, omega, false), _fm_at(&r.denominator, omega, false)); }
+
+# the group delay in samples; refused where the response or the denominator vanishes
+$fn: ratio_group_delay(r: &FilterRatio, omega: float64) -> Result[float64, FilterFault] {
+    $if (!_fm_usable(r) || !r_is_finite(omega)) { $ret Result[float64, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: Cplx b <- _fm_at(&r.numerator, omega, false);
+    $var: Cplx a <- _fm_at(&r.denominator, omega, false);
+    $var: float64 weight <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < r.numerator.len()) { weight <- weight + r_abs(r.numerator[i]); i <- i + 1; }
+    $if (!(cx_abs(b) > 0.0000000001 * weight) || !(cx_abs(a) > 0.0)) { $ret Result[float64, FilterFault]::Err(FilterFault::SpecInfeasible); }
+    $var: Cplx top <- cx_div(_fm_at(&r.numerator, omega, true), b);
+    $var: Cplx bottom <- cx_div(_fm_at(&r.denominator, omega, true), a);
+    $ret Result[float64, FilterFault]::Ok(top.re - bottom.re);
+}
+
+# the digital filter whose impulse response is the period times the samples of the analog one. The analog filter has
+# fewer zeros than poles and distinct poles
+$fn: map_impulse_invariant(f: &PoleZero, rate: float64) -> Result[FilterRatio, FilterFault] {
+    $var: uint64 n <- f.poles.len();
+    $if (!(rate > 0.0) || n == 0 || f.zeros.len() >= n) { $ret Result[FilterRatio, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: float64 period <- 1.0 / rate;
+    $var: $list[Cplx] digital <- $list[Cplx]::new();
+    $var: $list[Cplx] residues <- $list[Cplx]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: Cplx residue <- cx_real(f.gain);
+        $var: uint64 k <- 0;
+        $while (k < f.zeros.len()) { residue <- cx_mul(residue, cx_sub(f.poles[i], f.zeros[k])); k <- k + 1; }
+        k <- 0;
+        $while (k < n) {
+            $if (k != i) {
+                $var: Cplx apart <- cx_sub(f.poles[i], f.poles[k]);
+                $if (!(cx_abs(apart) > 0.000001 * (1.0 + cx_abs(f.poles[i])))) { $ret Result[FilterRatio, FilterFault]::Err(FilterFault::SpecInfeasible); }
+                residue <- cx_div(residue, apart);
+            }
+            k <- k + 1;
+        }
+        residues.push(cx_scale(residue, period));
+        digital.push(cx_exp(cx_scale(f.poles[i], period)));
+        i <- i + 1;
+    }
+    $var: $list[Cplx] top <- cx_list_zeros(n);
+    i <- 0;
+    $while (i < n) {
+        # the product of the other first order denominators
+        $var: $list[Cplx] part <- $list[Cplx]::new();
+        part.push(residues[i]);
+        $var: uint64 k <- 0;
+        $while (k < n) {
+            $if (k != i) {
+                part.push(cx_zero());
+                $var: uint64 j <- part.len() - 1;
+                $while (j > 0) { part[j] <- cx_sub(part[j], cx_mul(digital[k], part[j - 1])); j <- j - 1; }
+            }
+            k <- k + 1;
+        }
+        k <- 0;
+        $while (k < n) { top[k] <- cx_add(top[k], part[k]); k <- k + 1; }
+        i <- i + 1;
+    }
+    $var: Result[$list[float64], FilterFault] bottom <- _fm_expand(&digital);
+    $if (bottom.is_err()) { $ret Result[FilterRatio, FilterFault]::Err(bottom.unwrap_err()); }
+    $var: $list[float64] b <- $list[float64]::new();
+    i <- 0;
+    $while (i < n) {
+        $if (!(r_abs(top[i].im) <= 0.00000001 * (1.0 + r_abs(top[i].re)))) { $ret Result[FilterRatio, FilterFault]::Err(FilterFault::InvalidArgument); }
+        b.push(top[i].re);
+        i <- i + 1;
+    }
+    $ret Result[FilterRatio, FilterFault]::Ok(FilterRatio { numerator: b, denominator: bottom.unwrap() });
+}
+
+# one plus the weighted signal of delay samples ago, fed forward from the input or back from the output; the feedback
+# form needs a weight of magnitude below one
+$fn: comb_ratio(delay: uint64, weight: float64, feedback: bool) -> Result[FilterRatio, FilterFault] {
+    $if (delay == 0 || delay > 1000000 || !r_is_finite(weight)) { $ret Result[FilterRatio, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $if (feedback && !(r_abs(weight) < 1.0)) { $ret Result[FilterRatio, FilterFault]::Err(FilterFault::Unstable); }
+    $var: $list[float64] line <- [1.0];
+    $var: uint64 i <- 1;
+    $while (i < delay) { line.push(0.0); i <- i + 1; }
+    $var: $list[float64] one <- [1.0];
+    $if (feedback) {
+        line.push(-weight);
+        $ret Result[FilterRatio, FilterFault]::Ok(FilterRatio { numerator: one, denominator: line });
+    }
+    line.push(weight);
+    $ret Result[FilterRatio, FilterFault]::Ok(FilterRatio { numerator: line, denominator: one });
+}
+
+# one half of a crossover of the given even order: a maximally flat filter of half the order applied twice. The low
+# and high halves add to an all pass response when the high half is inverted for orders two, six, ten and so on
+$fn: crossover_half(order: uint64, cutoff: float64, rate: float64, high: bool) -> Result[SectionCascade, FilterFault] {
+    $if (order < 2 || order % 2 != 0) { $ret Result[SectionCascade, FilterFault]::Err(FilterFault::InvalidArgument); }
+    $var: Result[SectionCascade, FilterFault] got <- Result[SectionCascade, FilterFault]::Err(FilterFault::InvalidArgument);
+    $if (high) { got <- maximally_flat_high_pass(order // 2, cutoff, rate); } $else { got <- maximally_flat_low_pass(order // 2, cutoff, rate); }
+    $if (got.is_err()) { $ret got; }
+    $var: SectionCascade c <- got.unwrap();
+    $var: uint64 count <- c.sections.len();
+    $var: uint64 i <- 0;
+    $while (i < count) { $var: FilterSection s <- c.sections[i]; c.sections.push(s); i <- i + 1; }
+    c.gain <- c.gain * c.gain;
+    $ret Result[SectionCascade, FilterFault]::Ok(c);
+}
