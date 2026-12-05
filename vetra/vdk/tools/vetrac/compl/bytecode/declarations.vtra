@@ -378,9 +378,175 @@ $fn: ga_assign(ptr cx, ptr tc, ptr vc, bool values_last, int64 at, int64 want_de
     end_stmt(cx);
 }
 
+# the text of a refusal that names the word compl does not build
+$fn: cd_unbuilt_word(ptr cx, ptr p, int64 n) -> ptr {
+    $var: int64 k <- n;
+    $if (k > 48) { k <- 48; }
+    $var: ptr head <- "unknown or unbuilt word \"" as ptr;
+    $var: int64 h <- str_len(head);
+    $var: ptr b <- arena_alloc(cx, h + k + 4);
+    mem_copy(b, head, h);
+    mem_copy(b + h, p, k);
+    store_u8(b + h + k, 34);
+    store_u8(b + h + k + 1, 0);
+    $ret b;
+}
+
+# "a ^^ b" (operations.md 4.1): true when exactly one of the two truth values is; both are computed
+$fn: cd_logic_xor(ptr cx) -> void {
+    parse_binary(cx, 1);
+    $while (tok_is_op(cx, op2(94, 94))) {
+        $var: int64 at <- rd(cx, L_START);
+        lex_next(cx);
+        ps_push(cx);
+        parse_binary(cx, 1);
+        ps_pop_left(cx);
+        wr(cx, V_SRCOFF, at);
+        $if (rd(cx, P_T) == T_ERR || rd(cx, P_L_T) == T_ERR) { p_err(cx); $ret; }
+        $if (rd(cx, P_T) != T_BOOL || rd(cx, P_L_T) != T_BOOL) { p_fail(cx, E_BAD_OPERAND, "\"^^\" takes two truth values"); $ret; }
+        combine(cx, VO_NE);
+    }
+}
+
+# constructs of the conventions that compl does not build, at the top of a file: named once, and their text passed over so that nothing in it
+# is read as something else. False, with nothing consumed, for any other token
+$fn: cd_unbuilt_declaration(ptr cx) -> bool {
+    $var: ptr what <- 0 as ptr;
+    $if (at_word(cx, "$cl")) { what <- "conditional logic containers (\"$cl\"): not built" as ptr; }
+    $else $if (at_word(cx, "$log")) { what <- "logic containers (\"$log\"): not built" as ptr; }
+    $else $if (at_word(cx, "$sig")) { what <- "signal processing pipelines (\"$sig\"): not built" as ptr; }
+    $else $if (at_word(cx, "$pl") || at_word(cx, "$pipeline")) { what <- "pipeline declarations (\"$pl\", \"$pipeline\"): not built" as ptr; }
+    $else $if (at_word(cx, "$worker_pool")) { what <- "worker pools (\"$worker_pool\"): not built" as ptr; }
+    $else $if (at_word(cx, "$ht") || at_word(cx, "$ll") || at_word(cx, "$tree") || at_word(cx, "$queue") || at_word(cx, "$reg")) { what <- "the \"$ht\", \"$ll\", \"$tree\", \"$queue\" and \"$reg\" declarations: not built (the library types are used with \"$var\")" as ptr; }
+    $if (what as int64 == 0) { $ret false; }
+    diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), what);
+    lex_next(cx);
+    $while (rd(cx, L_KIND) != K_EOF && rd(cx, L_KIND) != K_SEMI && !tok_is_op(cx, op1(123))) {
+        $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91))) { skip_group(cx); }
+        $else { lex_next(cx); }
+    }
+    $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+    $ret true;
+}
+
+# ---- forms of "struct,classes-and-functions.md" 7.1 b that are not built -------------------------------------------------------------------
+# a call of a name no function has; the allocation words of the convention are named
+$fn: cd_unknown_function(ptr cx, ptr np, int64 nl, int64 at) -> void {
+    $if (name_is(np, nl, "alloc") || name_is(np, nl, "valloc") || name_is(np, nl, "dealloc")) { diag_emit(cx, E_UNSUPPORTED, at, "\"alloc\", \"valloc\" and \"dealloc\": memory that is handed out and released by hand is outside the ownership checks (containers own their storage)"); $ret; }
+    diag_emit(cx, E_UNKNOWN_NAME, at, "function");
+}
+# does the source text at the current token start with the n bytes of word
+$fn: cd_text_here(ptr cx, ptr word) -> bool {
+    $var: int64 n <- str_len(word);
+    $if (rd(cx, L_KIND) == K_EOF || rd(cx, C_SRC) + rd(cx, L_START) + n > rd(cx, C_SRC_END)) { $ret false; }
+    $ret mem_eq(rd(cx, C_SRC) as ptr + rd(cx, L_START), word, n);
+}
+# "a <-=> b" and the other pointer relations, and "tny-ptr": refused by name. False, with nothing consumed, for anything else
+$fn: cd_pointer_forms(ptr cx) -> bool {
+    $var: int64 at <- rd(cx, L_START);
+    $var: bool tiny <- cd_text_here(cx, "tny-ptr");
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool relation <- cd_text_here(cx, "<-=>") || cd_text_here(cx, "<=->") || cd_text_here(cx, "<==>") || cd_text_here(cx, "<&->") || cd_text_here(cx, "<-&>");
+    $if (!tiny && !relation) { lex_restore(cx, sv); $ret false; }
+    $if (tiny) { diag_emit(cx, E_UNSUPPORTED, at, "tiny pointers (\"tny-ptr\")"); }
+    $else { diag_emit(cx, E_UNSUPPORTED, at, "the pointer relation operators \"<-=>\", \"<=->\", \"<==>\", \"<&->\" and \"<-&>\" (a reference is declared \"&T r <- &x;\")"); }
+    $while (rd(cx, L_KIND) != K_SEMI && rd(cx, L_KIND) != K_EOF && !tok_is_op(cx, op1(125))) { lex_next(cx); }
+    end_stmt(cx);
+    $ret true;
+}
+
+# ---- container declarations with a header ("struct,classes-and-functions.md" 8.1, 9.1, 10.1, 11.1, 12.1) -----------------------------------
+# "$list: ($name <- "x"; $dtype: T) <- [..]", "$set: (..; $dtype: T) <- {..}", "$dict: (..; $key_type: K; $val_type: V) <- {..}" and
+# "$arr: $name <- "x" <- Arr[T:n] <- [..]" declare what "$var: T x <- .." declares; "$tuple: $name <- "x" <- (..)" is a constant tuple
+
+# "word : type" of a header: the type, or T_ERR after a diagnostic
+$fn: cd_header_type(ptr cx, ptr word) -> int64 {
+    skip_semis(cx);
+    $if (!at_word(cx, word)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), word); $ret T_ERR; }
+    lex_next(cx);
+    $if (!accept_op(cx, op1(58))) { accept_op(cx, op2(60, 45)); }
+    $ret parse_type(cx);
+}
+$fn: cd_preset_decl(ptr cx, int64 ty, ptr np, int64 nl, int64 at) -> void {
+    $var: ptr b <- arena_alloc(cx, 32);
+    wr(b, 0, ty); wr(b, 8, np as int64); wr(b, 16, nl); wr(b, 24, at);
+    wr(cx, C_PRESET, b as int64);
+    wr(cx, C_OWNDECL, 2);
+    stmt_decl(cx, 0);
+}
+$fn: cd_bad_header(ptr cx) -> void {
+    $while (rd(cx, L_KIND) != K_SEMI && rd(cx, L_KIND) != K_EOF && !tok_is_op(cx, op1(125))) {
+        $if (tok_is_op(cx, op1(123)) || tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91))) { skip_group(cx); }
+        $else { lex_next(cx); }
+    }
+    end_stmt(cx);
+}
+# false, with nothing consumed, when the statement is none of these forms ("$list[T] x" stays a declaration of its own)
+$fn: cd_container_decl(ptr cx) -> bool {
+    $var: bool list <- at_word(cx, "$list");
+    $var: bool set <- at_word(cx, "$set");
+    $var: bool dict <- at_word(cx, "$dict");
+    $var: bool arr <- at_word(cx, "$arr");
+    $var: bool tup <- at_word(cx, "$tuple") || at_word(cx, "$tup");
+    $if (!list && !set && !dict && !arr && !tup) { $ret false; }
+    $var: int64 at <- rd(cx, L_START);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $if (!accept_op(cx, op1(58)) || !(tok_is_op(cx, op1(40)) || at_word(cx, "$name"))) { lex_restore(cx, sv); $ret false; }
+    $if (at_word(cx, "$name")) {
+        $if (tup) { lex_restore(cx, sv); stmt_decl(cx, 1); $ret true; }
+        $if (!arr) {
+            diag_emit(cx, E_UNSUPPORTED, at, "a container declared without its element types (write the header form \"($name <- \"x\"; $dtype: T)\"; values of mixed types exist in dynamic files only)");
+            cd_bad_header(cx); $ret true;
+        }
+        $var: ptr np <- cd_untyped(cx);
+        $if (np as int64 == 0) { diag_emit(cx, E_EXPECTED, at, "$name <- \"x\" <- Arr[T:n]"); cd_bad_header(cx); $ret true; }
+        $var: int64 nl <- rd(cx, C_CDLEN);
+        lex_next(cx);
+        $var: int64 ty <- parse_type(cx);
+        $if (ty == T_ERR) { cd_bad_header(cx); $ret true; }
+        cd_preset_decl(cx, ty, np, nl, at);
+        $ret true;
+    }
+    $if (tup || arr) { diag_emit(cx, E_UNSUPPORTED, at, "this header of a tuple or array declaration (write \"$name <- \"x\" <- value\")"); cd_bad_header(cx); $ret true; }
+    lex_next(cx);
+    skip_semis(cx);
+    $if (!at_word(cx, "$name")) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$name <- \"x\""); skip_to_paren(cx); cd_bad_header(cx); $ret true; }
+    lex_next(cx);
+    $if (!accept_op(cx, op2(60, 45)) || rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "<- \"x\""); skip_to_paren(cx); cd_bad_header(cx); $ret true; }
+    $var: int64 nl <- rd(cx, L_SFX);
+    $var: ptr np <- perm_copy(cx, rd(cx, L_VAL) as ptr, nl);
+    lex_next(cx);
+    $var: ptr args <- arena_alloc(cx, 16);
+    $var: int64 count <- 1;
+    $var: ptr generic <- "$list";
+    $if (set) { generic <- "$set"; }
+    $if (dict) {
+        generic <- "$dict";
+        count <- 2;
+        wr(args, 0, cd_header_type(cx, "$key_type"));
+        wr(args, 8, cd_header_type(cx, "$val_type"));
+    } $else { wr(args, 0, cd_header_type(cx, "$dtype")); }
+    skip_semis(cx);
+    $if (rd(args, 0) == T_ERR || (dict && rd(args, 8) == T_ERR) || !accept_op(cx, op1(41))) {
+        diag_emit(cx, E_UNSUPPORTED, at, "this container header (\"$name\", then \"$dtype\", or \"$key_type\" and \"$val_type\"; other entries are not built)");
+        skip_to_paren(cx); cd_bad_header(cx); $ret true;
+    }
+    $var: int64 gid <- ty_find_named(cx, generic, str_len(generic));
+    $if (gid < T_USER) { diag_emit(cx, E_UNKNOWN_NAME, at, generic); cd_bad_header(cx); $ret true; }
+    $var: int64 ty <- ty_instantiate(cx, gid, args, count, at);
+    $if (ty < 0 || ty == T_ERR) { cd_bad_header(cx); $ret true; }
+    cd_preset_decl(cx, ty, np, nl, at);
+    $ret true;
+}
+
 # the statements of this part; false, with nothing consumed, when the statement is none of them
 $fn: cd_statement(ptr cx, int64 k) -> bool {
     $var: int64 at <- rd(cx, L_START);
+    $if (k == K_IDENT && cd_pointer_forms(cx)) { $ret true; }
     $if (k == K_ATTR && (at_attr(cx, "@var") || at_attr(cx, "@list") || at_attr(cx, "@dict") || at_attr(cx, "@set") || at_attr(cx, "@tup") || at_attr(cx, "@arr") || at_attr(cx, "@buf") || at_attr(cx, "@reg") || at_attr(cx, "@queue") || at_attr(cx, "@ht"))) {
         diag_emit(cx, E_UNSUPPORTED, at, "\"@var\", \"@list\" and the other statements that change a variable or container through its quoted name");
         $while (rd(cx, L_KIND) != K_SEMI && rd(cx, L_KIND) != K_EOF && !tok_is_op(cx, op1(123))) { lex_next(cx); }
@@ -600,22 +766,101 @@ $fn: cd_enum_word(ptr cx, int64 et, int64 at) -> void {
     lex_next(cx);
     $if (n < 1 || n > 4096) { p_fail(cx, E_UNSUPPORTED, "the members of an enum with none or more than 4096"); $ret; }
     $if (!keys && ty_is_tagged(cx, et)) { p_fail(cx, E_UNSUPPORTED, "the values of an enum with payloads"); $ret; }
+    $var: int64 what <- 0;
+    $if (keys) { what <- 1; }
+    cd_enum_array(cx, et, what);
+}
+# the current value becomes an array over the members of the enum et: 0 the members, 1 their names, 2 their discriminants as int64
+$fn: cd_enum_array(ptr cx, int64 et, int64 what) -> void {
+    $var: ptr rec <- ty_rec(cx, et);
+    $var: ptr vars <- rd(rec, 48) as ptr;
+    $var: int64 n <- rd(rec, 56);
     $var: int64 elem <- et;
-    $if (keys) { elem <- str_type(cx); }
+    $if (what == 1) { elem <- str_type(cx); }
+    $if (what == 2) { elem <- T_I64; }
     $var: int64 whole <- ty_array(cx, elem, n);
     $var: int64 addr <- new_region_addr(cx, whole);
     $var: int64 size <- ty_size_of(cx, elem);
     $var: int64 i <- 0;
     $while (i < n) {
-        $if (keys) {
+        $if (what == 1) {
             fs_literal(cx, rd(vars, i * 64) as ptr, rd(vars, i * 64 + 8));
             $if (!coerce(cx, elem)) { p_err(cx); $ret; }
             vir_emit(cx, VO_MEMCPY, 0, ptr_plus(cx, addr, i * size), mat(cx), size);
         } $else {
-            p_const(cx, et, rd(vars, i * 64 + 16));
-            vir_emit(cx, VO_STORE | (ty_mach(cx, et) <&s 8), 0, ptr_plus(cx, addr, i * size), mat(cx), 0);
+            p_const(cx, elem, rd(vars, i * 64 + 16));
+            vir_emit(cx, VO_STORE | (ty_mach(cx, elem) <&s 8), 0, ptr_plus(cx, addr, i * size), mat(cx), 0);
         }
         i <- i + 1;
     }
     p_set(cx, 2, whole, addr);
+}
+
+# ---- the generated conversions of a plain enum ("struct,classes-and-functions.md" 5.4) -----------------------------------------------------
+# "E::from_discr(d)", "E::try_from(d)", "E::values()", "E::names()" and "value.name()". The lookups are functions of the prelude, given the
+# tables built where the call is written
+
+# the prelude's function "name", with the type argument t where it takes one (t < 0: none)
+$fn: cd_prelude_call(ptr cx, ptr name, int64 t, ptr regs, int64 at) -> void {
+    $var: int64 fi <- 0 - 1;
+    $if (rd(cx, P_PRELUDE) >= 0) { fi <- fn_find_mod(cx, name, str_len(name), rd(cx, P_PRELUDE)); }
+    $if (fi < 0) { p_fail(cx, E_UNSUPPORTED, "this conversion of an enum needs the prelude"); $ret; }
+    $var: ptr args <- arena_alloc(cx, 8);
+    wr(args, 0, t);
+    $var: int64 count <- 1;
+    $if (t < 0) { count <- 0; }
+    $if (rd(fn_rec(cx, fi), 136) == 1) { fi <- fn_instantiate(cx, fi, args, count, 0 - 1, at); }
+    $if (fi < 0) { p_err(cx); $ret; }
+    wr(fn_rec(cx, fi), 184, 1);
+    emit_call(cx, fi, regs, at);
+}
+$fn: cd_enum_convert(ptr cx, int64 et, ptr np, int64 nl, int64 at) -> bool {
+    $var: bool discr <- name_is(np, nl, "from_discr");
+    $var: bool tryit <- name_is(np, nl, "try_from");
+    $var: bool values <- name_is(np, nl, "values");
+    $if (!discr && !tryit && !values && !name_is(np, nl, "names")) { $ret false; }
+    $var: ptr rec <- ty_rec(cx, et);
+    $var: int64 n <- rd(rec, 56);
+    $var: int64 under <- rd(rec, 40);
+    lex_next(cx);
+    $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a conversion of an enum is not a constant"); skip_to_paren(cx); $ret true; }
+    $if (n < 1 || n > 4096) { p_fail(cx, E_UNSUPPORTED, "conversions of an enum with no members or more than 4096"); skip_to_paren(cx); $ret true; }
+    $if (!discr && !tryit) {
+        $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret true; }
+        $var: int64 what <- 1;
+        $if (values) { what <- 0; }
+        cd_enum_array(cx, et, what);
+        $ret true;
+    }
+    parse_expr_want(cx, under);
+    $if (rd(cx, P_T) == T_ERR || !coerce(cx, under)) { p_err(cx); skip_to_paren(cx); $ret true; }
+    $if (under != T_I64 && !cast_to(cx, T_I64)) { skip_to_paren(cx); $ret true; }
+    $var: ptr regs <- arena_alloc(cx, 32);
+    wr(regs, 0, mat(cx));
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret true; }
+    cd_enum_array(cx, et, 2);
+    wr(regs, 8, rd(cx, P_V));
+    cd_enum_array(cx, et, 0);
+    wr(regs, 16, rd(cx, P_V));
+    wr(regs, 24, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, n));
+    $var: ptr name <- "enum_try";
+    $if (discr) { name <- "enum_from"; }
+    cd_prelude_call(cx, name, et, regs, at);
+    $ret true;
+}
+# at the "(" of "value.name()", the value of the plain enum et being current
+$fn: cd_enum_name(ptr cx, int64 et, int64 at) -> void {
+    lex_next(cx);
+    $if (!expect_op(cx, op1(41), ")")) { p_err(cx); $ret; }
+    $var: int64 n <- rd(ty_rec(cx, et), 56);
+    $if (n < 1 || n > 4096) { p_fail(cx, E_UNSUPPORTED, "the name of a value of an enum with no members or more than 4096"); $ret; }
+    $if (!cast_to(cx, T_I64)) { $ret; }
+    $var: ptr regs <- arena_alloc(cx, 32);
+    wr(regs, 0, mat(cx));
+    cd_enum_array(cx, et, 2);
+    wr(regs, 8, rd(cx, P_V));
+    cd_enum_array(cx, et, 1);
+    wr(regs, 16, rd(cx, P_V));
+    wr(regs, 24, vir_def(cx, VO_CONST | (T_U64 <&s 8), T_U64, 0, 0, n));
+    cd_prelude_call(cx, "enum_name_of", 0 - 1, regs, at);
 }

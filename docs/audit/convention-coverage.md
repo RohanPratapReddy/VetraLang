@@ -34,14 +34,14 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 | 4.4 visibility sigils, lifecycle | partly | `$drop` order child first accepted; the sigil matrix (`E0809`, `E0810`) not built |
 | 4.5 receivers | accepted | listed `$cslf` still accepted until the tree is migrated |
 | 5.1, 5.3 enums (new forms: `"E"::M`, `$enum:"E"::M`, `E.has("m")`, `E.$keys`, `E.$values`, `E.$all` as the values) | partly | compiles; `has` takes a text written in the program only; text valued enums (`$dtype`) refused by name |
-| 5.2 modifying an enum | not accepted | `@enum` refused |
-| 5.4 representation and conversions | partly | `: u8` base type compiles; `from_discr`, `try_from`, `values`, `names` refused by name; `name()`, `@repr(C)`, duplicate rules not probed |
+| 5.2 modifying an enum (new: `@enum: "E".add{}`, `.rm{}`, `{ M <- v; }`, after `$overload` the enum `"E.v"`) | partly | compiles. For a non generic enum of the same file, below its declaration. A body without `.add` or `.rm` gives members that exist new values (Section 3). Other members keep their values. With namespace not accepted |
+| 5.4 representation and conversions (new: `E::from_discr(d)`, `E::try_from(d)`, `E::values()`, `E::names()`, `v.name()`, duplicate rule) | partly | compiles. `values()` and `names()` give arrays, not slices; `try_from` gives `Result[E, EnumError]` with the one member `UnknownDiscriminant`; plain enums only. Two members of one value are refused in program sources. `@repr(C)` is taken on a struct and refused on an enum; other `@repr` words refused by name. `as` from an integer is refused. Text valued enums (`$dtype: str`) refused by name |
 | 6.1 to 6.4 constants (new: `Type:NAME`, quoted names, untyped `$name <- "X" <- v`, `$const:X`, `$const:"X"`, `$const: name;` in a function, `@const` bare and after `$overload`) | partly | compiles. `@const`: numbers, `bool`, `char`, enums and texts of the same file; a bare value that a later one replaces is not checked. `$const: name;` only for a variable of the same block that is not borrowed mutably and is no reference or slice. A bare `"X"` stays a text (Section 3). Namespace forms not accepted |
-| 6.5 constant evaluation | partly | joining texts in a constant is refused (unclear message); the `$comptime` example not accepted (Section 3, `>>`) |
-| 7 variables (new: `$var: $name <- "x" <- v`, `int32 x = 0;` and `str s <- ..;` without `$var`, group and right directional assignments) | partly | compiles. `@var:` refused by name; pointer relation operators of 7.1 b not accepted; `alloc`, `tny-ptr` not probed |
-| 8 to 18 containers | partly | new: `.$len` of arrays. `@list` and the other `@` statements refused by name; `$list: (..) <- ..` not accepted; the rest not probed |
-| 19 to 24 state machines to main block | not probed | |
-| 25 to 31 routines, decorators, invariants, lambdas | not probed | decorators with hooks and `$lambda` accepted by earlier tests |
+| 6.5 constant evaluation (new: `"a" + "b"` in a constant) | partly | compiles; the `$comptime` example not accepted (Section 3, `>>`) |
+| 7 variables (new: `$var: $name <- "x" <- v`, `int32 x = 0;` and `str s <- ..;` without `$var`, group and right directional assignments) | partly | compiles. `@var:` refused by name; the pointer relation operators of 7.1 b, `alloc`, `valloc`, `dealloc` and `tny-ptr` refused by name (written, untested) |
+| 8 to 18 containers (new: header declarations) | partly | `.$len` of arrays; `$list:`, `$set:`, `$dict:` with `($name <- ..; $dtype ..)` headers, `$arr: $name <- "x" <- Arr[..]`, `$tuple: $name <- "x" <- (..)` (a constant) inside functions, set literals `{a, b}` and `set.has(x)`: compiles. Headers without element types, `$queue`, `$ht`, `$ll`, `$tree`, `$reg` forms and the `@` statements refused by name; `$buf: ..BUF[..]`, accessors of 8.3, 10.3, 11.3 not probed |
+| 19 to 24 state machines to main block | partly | `$cl`, `$log`, `$sig` refused by name (written, untested); `$stmac` and `$main` earlier work; 19.2 not probed |
+| 25 to 31 routines, decorators, invariants, lambdas | partly | `$pl`, `$pipeline`, `$worker_pool`, `$callable`, `$obj`, `$ins` as type words refused by name (written, untested); decorators with hooks and `$lambda` accepted by earlier tests; 28, 29, 30.7 packs, 31 not probed |
 
 ### `conditional,control-and-loops.md`
 
@@ -82,7 +82,10 @@ says **accepted**. "Compiles" means the form was taken without a diagnostic.
 | 2.3 `**` (new) | partly | compiles. Integer base of at most 64 bits, exponent a constant from 0 to 63; binds tighter than `*`, looser than prefix operators, groups to the right. Negative or variable exponents and float bases refused by name |
 | 2.4 to 2.6, 2.9 `+++`, `---`, `*/`, `/*` | not accepted | refused by name |
 | 2.7 constants `pi`, `tau`, `e`, `phi`, `inf`, `nan` (new) | partly | compiles; float literals taken only where no declaration has the name; the shadowing warning and complex literals not built or not probed |
-| 3 onwards | not probed | |
+| 3.4 low level compare and jumps | not accepted | refused by name |
+| 4 logical `^^` (new) | partly | compiles: two truth values, both computed, binds between `\|\|` and `&&`; the rest of Section 4 not probed |
+| 6.2 pointer relation operators | not accepted | refused by name (written, untested) |
+| other sections from 3 on | not probed | |
 
 ## 2. Code blocks of the other files, checked as written
 
@@ -149,6 +152,7 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 
 | Written | State of checking |
 | :--- | :--- |
+| `@enum` modifications, enum conversions and `name()`, duplicate discriminants, text joining in constants, `^^`, container header declarations, set literals, refusals of pointer relation operators, `alloc`/`valloc`/`dealloc`, `tny-ptr`, `$cl`, `$log`, `$sig`, `$pl`, `$worker_pool`, `$callable`/`$obj`/`$ins`, parameter packs; unknown words and types are now named in their diagnostics; a negative enum value below -1 was silently replaced by the next one and is taken now | compiled; the compiler rebuilds itself; probes compiled, nothing run; comparison of the language test sources recorded in the commit |
 | constant and enum forms of `struct,classes-and-functions.md` 5 and 6 (`bytecode/declarations.vtra`) | compiled; the compiler rebuilds itself; the 475 sources of `tests/vetrac/compl/lang` give the same bytes or the same refusals as the compiler before; probes compiled, nothing run |
 | indented layout, step L1 (`bytecode/layout.vtra`, page 26 Section 7.1) | an official build ran its own `lang/layout_*` and part of the `lang/err_layout_*` programs (the others on the build before); the full verification was stopped before its end |
 | indented layout, step L2 and parts of L3: inferred locals, literals, classes and data classes, `global`, conditional expressions, `in`, `is None`, truth of conditions, negative index, formatted and single quoted strings, decorators | compiled into the compiler; no program run |
@@ -176,3 +180,5 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 | `struct,classes-and-functions.md` 6.4 reads `val = "{Const_Name}";` as the constant; elsewhere a quoted string is a text | what a bare quoted name is | a text; `$const:"NAME"` reaches the constant. **Owner question** |
 | `struct,classes-and-functions.md` 6.5 example uses `c >> 1` as a shift; in the operator conventions `>>` is a comparison | meaning of `>>` | unchanged (comparison). **Owner question** |
 | `struct,classes-and-functions.md` 2.1, 2.2 write array fields `char[100] x7` and `str{100} x4` | `compl` writes `Arr[char:100]` | not yet accepted; listed under 2.1 |
+| `struct,classes-and-functions.md` 5.2 c gives `@enum: "E" { M <- v; }` without saying whether the list replaces the members | meaning of a body without `.add` or `.rm` | it gives the members it names new values; a name the enum does not have is refused. **Owner question** |
+| `struct,classes-and-functions.md` 5.4 allows two members of one value in an "alias set", which has no spelling | how a duplicate is allowed | refused in program sources |

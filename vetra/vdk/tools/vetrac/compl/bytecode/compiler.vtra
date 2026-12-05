@@ -391,7 +391,7 @@ $fn: is_continuation(int64 v) -> bool {
     $if (v == op1(43) || v == op1(45) || v == op1(42) || v == op1(47) || v == op1(46) || v == op1(44) || v == op1(92)) { $ret true; }
     $if (v == op2(60, 45) || v == op2(45, 62) || v == op2(124, 62) || v == op2(38, 38) || v == op2(124, 124) || v == op2(58, 58)) { $ret true; }
     $if (v == op3(60, 45, 45) || v == op3(45, 45, 62) || v == op3(124, 124, 62)) { $ret true; }
-    $if (v == op2(43, 37) || v == op2(45, 37) || v == op2(42, 37)) { $ret true; }
+    $if (v == op2(43, 37) || v == op2(45, 37) || v == op2(42, 37) || v == op2(94, 94)) { $ret true; }
     $ret false;
 }
 
@@ -3043,6 +3043,8 @@ $const: int64 C_CLOS <- 3360;
 $const: int64 C_NCLOS <- 3368;
 $const: int64 C_SAWLT <- 3376;
 $const: int64 C_OWNDECL <- 3384;
+# a declaration whose type and name a container header gave (bytecode/declarations.vtra): ty, name, name length, place
+$const: int64 C_PRESET <- 4080;
 # the first ownership event of the function being compiled
 $const: int64 C_EVBASE <- 1392;
 # "/" and "%" being compiled stand for div_trunc and rem_trunc
@@ -3758,7 +3760,8 @@ $fn: field_alignment_note(ptr cx, int64 t, int64 ft, int64 addr) -> void {
     $if (ty_align_of(cx, ft) > ty_align_of(cx, t)) { wr(cx, C_MISADDR, addr + 1); }
 }
 # does a struct declaration follow the attributes at the current token
-$fn: attrs_before_struct(ptr cx) -> bool {
+$fn: attrs_before_struct(ptr cx) -> bool { $ret attrs_before_word(cx, "$struct"); }
+$fn: attrs_before_word(ptr cx, ptr word) -> bool {
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
     $while (rd(cx, L_KIND) == K_ATTR) {
@@ -3767,7 +3770,7 @@ $fn: attrs_before_struct(ptr cx) -> bool {
         skip_semis(cx);
     }
     $if (at_word(cx, "$pub") || at_word(cx, "$export")) { lex_next(cx); accept_op(cx, op1(58)); }
-    $var: bool yes <- at_word(cx, "$struct");
+    $var: bool yes <- at_word(cx, word);
     lex_restore(cx, sv);
     $ret yes;
 }
@@ -3777,7 +3780,7 @@ $fn: attrs_before_struct(ptr cx) -> bool {
 $fn: attr_other(ptr cx, ptr p, int64 n) -> void {
     # read where they stand: the forms that modify a declaration; "@noyield" by the synchronization checks; "@error_band" names the band of
     # error codes of a declaration for the registry and changes no program
-    $if (name_is(p, n, "@fn") || name_is(p, n, "@struct") || name_is(p, n, "@cls") || name_is(p, n, "@mtd") || name_is(p, n, "@body") || name_is(p, n, "@args") || name_is(p, n, "@noyield") || name_is(p, n, "@error_band")) { $ret; }
+    $if (name_is(p, n, "@fn") || name_is(p, n, "@struct") || name_is(p, n, "@enum") || name_is(p, n, "@cls") || name_is(p, n, "@mtd")|| name_is(p, n, "@body") || name_is(p, n, "@args") || name_is(p, n, "@noyield") || name_is(p, n, "@error_band")) { $ret; }
     $if (name_is(p, n, "@inline") || name_is(p, n, "@unroll") || name_is(p, n, "@hot") || name_is(p, n, "@cold") || name_is(p, n, "@likely") || name_is(p, n, "@unlikely") || name_is(p, n, "@noreturn")) {
         diag_emit(cx, E_HINT_UNUSED, rd(cx, L_START), tok_cstr(cx));
         $ret;
@@ -3809,6 +3812,16 @@ $fn: attr_check(ptr cx) -> void {
             $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "align")) {
                 diag_emit(cx, E_UNSUPPORTED, at, "@repr(align(n)) (a struct has the alignment of its fields here)");
                 $break;
+            }
+            $if (rd(cx, L_KIND) == K_IDENT && !name_is(tok_ptr(cx), tok_len(cx), "packed")) {
+                # "C": fields are laid out in the order written, as C does. On an enum it would ask for another size
+                $if (!name_is(tok_ptr(cx), tok_len(cx), "C")) { diag_emit(cx, E_UNSUPPORTED, at, "this @repr (\"C\" and \"packed\" on a struct are accepted)"); $break; }
+                $var: ptr here <- arena_alloc(cx, LEX_SAVE_BYTES);
+                lex_save(cx, here);
+                lex_restore(cx, sv);
+                $var: bool onenum <- attrs_before_word(cx, "$enum");
+                lex_restore(cx, here);
+                $if (onenum) { diag_emit(cx, E_UNSUPPORTED, at, "@repr(C) on an enum (write the base type: \"$enum: E : int32\")"); $break; }
             }
             lex_next(cx);
         }
@@ -3913,6 +3926,21 @@ $fn: parse_type_raw(ptr cx) -> int64 {
         lex_next(cx); $ret T_ERR;
     }
     $if (at_word(cx, "$void")) { lex_next(cx); $ret T_VOID; }
+    $if (at_word(cx, "$var")) {
+        # "$var *name", "$var **name": a compile time pack ("struct,classes-and-functions.md" 30.7)
+        diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "compile time parameter packs (\"$var *name\", \"$var **name\") and parameters declared \"$var name\" without a type: not built");
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(42)) || tok_is_op(cx, op2(42, 42))) { lex_next(cx); }
+        $ret T_ERR;
+    }
+    $if (at_word(cx, "$callable") || at_word(cx, "$obj") || at_word(cx, "$ins")) {
+        diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "\"$callable\", \"$obj\" and \"$ins\" (references to call targets, objects and classes) and packs of them: not built (a function type \"$fn(..) -> T\" and \"&T\" are)");
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(42))) { lex_next(cx); }
+        $if (tok_is_op(cx, op2(58, 58))) { lex_next(cx); lex_next(cx); }
+        $if (tok_is_op(cx, op1(91))) { skip_group(cx); }
+        $ret T_ERR;
+    }
     # a quoted name written as a type, the way to an overload "P.v" of a struct
     $if (rd(cx, L_KIND) == K_STR && ty_find_named(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)) >= T_USER) {
         $var: int64 qt <- ty_find_named(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX));
@@ -4051,7 +4079,7 @@ $fn: parse_type_raw(ptr cx) -> int64 {
     $var: int64 t <- ty_lookup(np, nl);
     $if (t < 0) { t <- ty_find_named(cx, np, nl); }
     $if (t < 0 && (name_is(np, nl, "string") || name_is(np, nl, "String"))) { t <- ty_find_named(cx, "str", 3); }
-    $if (t < 0) { diag_emit(cx, E_UNKNOWN_TYPE, at, 0); lex_next(cx); $ret T_ERR; }
+    $if (t < 0) { diag_emit(cx, E_UNKNOWN_TYPE, at, tok_cstr(cx)); lex_next(cx); $ret T_ERR; }
     lex_next(cx);
     $if (switches_off(cx, rd(cx, P_MOD)) != 0) { switch_type(cx, np, nl, t, at); }
     $if (names_unit_word(np, nl) && !tok_is_op(cx, op1(91))) { $ret unit_instance(cx, t, at); }
@@ -4439,13 +4467,23 @@ $fn: complete_enum(ptr cx, int64 t) -> void {
     $var: ptr rec <- ty_rec(cx, t);
     $var: int64 under <- 0 - 1;
     $if (accept_op(cx, op1(58))) { under <- parse_type(cx); $if (under != T_ERR && !ty_is_int(under)) { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "an enum is based on an integer type"); under <- T_ERR; } }
-    $var: ptr vars <- perm_alloc(cx, 1024 * 64);
-    $var: int64 room <- 1024;
-    $var: int64 n <- 0;
-    $var: int64 next <- 0;
-    $var: int64 maxv <- 0;
-    $var: int64 neg <- 0;
-    $var: int64 tagged <- 0;
+    $var: ptr st <- arena_alloc(cx, 64);
+    mem_zero(st, 64);
+    wr(st, 0, perm_alloc(cx, 1024 * 64) as int64);
+    wr(st, 8, 1024);
+    enum_members(cx, st);
+    emod_apply(cx, t, st);
+    enum_finish(cx, t, under, st);
+}
+# one braced list of members. st: 0 the members, 8 room, 16 their number, 24 the next value, 32 a member has a payload, 40 what the list
+# does (0 declares, 1 ".add", 2 ".rm", 3 gives members of a modification new values), 48 a value is written
+$fn: enum_members(ptr cx, ptr st) -> void {
+    $var: ptr vars <- rd(st, 0) as ptr;
+    $var: int64 room <- rd(st, 8);
+    $var: int64 n <- rd(st, 16);
+    $var: int64 next <- rd(st, 24);
+    $var: int64 tagged <- rd(st, 32);
+    $var: int64 mode <- rd(st, 40);
     $var: ptr tmp <- arena_alloc(cx, 32);
     expect_op(cx, op1(123), "{");
     $loop {
@@ -4458,9 +4496,24 @@ $fn: complete_enum(ptr cx, int64 t) -> void {
         $var: int64 nl <- tok_len(cx);
         $var: int64 at <- rd(cx, L_START);
         lex_next(cx);
+        $if (mode >= 2) {
+            $var: int64 mi <- ty_enum_find_in(vars, n, np, nl);
+            $if (mi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "enum member (a modification changes members that exist; \".add\" adds one)"); sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
+            $if (mode == 2) {
+                $var: int64 j <- mi;
+                $while (j + 1 < n) { mem_copy(vars + j * 64, vars + (j + 1) * 64, 64); j <- j + 1; }
+                n <- n - 1;
+            } $else {
+                $if (!accept_op(cx, op1(61)) && !accept_op(cx, op2(60, 45))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "\"<- value\" (a modification without \".add\" or \".rm\" gives members new values)"); sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
+                $var: int64 nv <- const_int(cx);
+                $if (rd(cx, P_T) != T_ERR) { wr(vars, mi * 64 + 16, nv); wr(st, 48, 1); }
+            }
+            accept_op(cx, op1(44));
+            $continue;
+        }
         $var: ptr pf <- 0 as ptr;
         $var: int64 npf <- 0;
-        $if (accept_op(cx, op1(61)) || accept_op(cx, op2(60, 45))) { $var: int64 v <- const_int(cx); $if (v >= 0 - 1) { next <- v; } }
+        $if (accept_op(cx, op1(61)) || accept_op(cx, op2(60, 45))) { $var: int64 v <- const_int(cx); $if (rd(cx, P_T) != T_ERR && rd(cx, P_K) == 0) { next <- v; wr(st, 48, 1); } }
         $else $if (tok_is_op(cx, op1(40))) {
             # positional payload
             lex_next(cx);
@@ -4508,10 +4561,38 @@ $fn: complete_enum(ptr cx, int64 t) -> void {
             wr(vars, n * 64 + 24, pf as int64); wr(vars, n * 64 + 32, npf);
             n <- n + 1;
         }
-        $if (next < 0) { neg <- 1; }
-        $if (next > maxv) { maxv <- next; }
         next <- next + 1;
         accept_op(cx, op1(44));
+    }
+    wr(st, 0, vars as int64); wr(st, 8, room); wr(st, 16, n); wr(st, 24, next); wr(st, 32, tagged);
+}
+# the representation of the enum t from its members
+$fn: enum_finish(ptr cx, int64 t, int64 written, ptr st) -> void {
+    $var: ptr rec <- ty_rec(cx, t);
+    $var: int64 under <- written;
+    $var: ptr vars <- rd(st, 0) as ptr;
+    $var: int64 n <- rd(st, 16);
+    $var: int64 tagged <- rd(st, 32);
+    $var: int64 maxv <- 0;
+    $var: int64 neg <- 0;
+    $var: int64 m <- 0;
+    $while (m < n) {
+        $var: int64 v <- rd(vars, m * 64 + 16);
+        $if (v < 0) { neg <- 1; }
+        $if (v > maxv) { maxv <- v; }
+        m <- m + 1;
+    }
+    # two members of one value are refused in program sources (an alias set has no spelling)
+    $if (rd(st, 48) != 0 && !mod_trusted(cx, rd(cx, P_MOD))) {
+        m <- 1;
+        $while (m < n) {
+            $var: int64 o <- 0;
+            $while (o < m) {
+                $if (rd(vars, o * 64 + 16) == rd(vars, m * 64 + 16)) { diag_emit(cx, E_DUPLICATE, rd(rec, 64), "discriminant: two members of an enum have the same value"); o <- m; m <- n; }
+                o <- o + 1;
+            }
+            m <- m + 1;
+        }
     }
     $if (under < 0) {
         $if (neg == 1) { under <- T_I32; }
@@ -6113,7 +6194,7 @@ $fn: parse_logic(ptr cx, int64 kind) -> void {
     $if (rd(cx, P_T) == T_ERR) { $ret; }
     vir_emit(cx, VO_STLOC | ((T_BOOL) <&s 8), 0, lv, 0, slot);
     $if (is_and == 1) { vir_emit(cx, VO_BRZ | ((T_BOOL) <&s 8), 0, lv, 0, end); } $else { vir_emit(cx, VO_BRNZ | ((T_BOOL) <&s 8), 0, lv, 0, end); }
-    parse_binary(cx, 1);
+    $if (is_and == 1) { parse_binary(cx, 1); } $else { parse_binary(cx, 10); }
     $if (!coerce(cx, T_BOOL)) { p_err(cx); }
     $var: int64 rv <- mat(cx);
     $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_STLOC | ((T_BOOL) <&s 8), 0, rv, 0, slot); }
@@ -6200,6 +6281,16 @@ $fn: str_operator(ptr cx, int64 op) -> void {
     $var: int64 st <- str_type(cx);
     $if (!is_textual(cx, rd(cx, P_L_T)) || !is_textual(cx, rd(cx, P_T))) { p_fail(cx, E_TYPE_MISMATCH, "text combines only with text"); $ret; }
     $if (op != VO_ADD && !is_cmp_op(op)) { p_fail(cx, E_BAD_OPERAND, "text supports only +, == and the comparisons"); $ret; }
+    # two written texts joined in a constant are one written text ("struct,classes-and-functions.md" 6.5)
+    $if (op == VO_ADD && rd(cx, P_CTX) == 1 && rd(cx, P_L_T) == T_SLIT && rd(cx, P_T) == T_SLIT) {
+        $var: int64 a <- rd(cx, P_L_BIG);
+        $var: int64 b <- rd(cx, P_BIG);
+        $var: ptr joined <- arena_alloc(cx, a + b + 1);
+        mem_copy(joined, rd(cx, Y_STR_BASE) as ptr + rd(cx, P_L_V), a);
+        mem_copy(joined + a, rd(cx, Y_STR_BASE) as ptr + rd(cx, P_V), b);
+        fs_literal(cx, joined, a + b);
+        $ret;
+    }
     $var: int64 at <- rd(cx, V_SRCOFF);
     $if (!coerce(cx, st)) { $ret; }
     $var: ptr regs <- arena_alloc(cx, 32);
@@ -6241,8 +6332,10 @@ $fn: combine_exact(ptr cx, int64 op) -> void {
 
 $fn: parse_binary(ptr cx, int64 level) -> void {
     $if (level == 9) { cd_power(cx); $ret; }
+    $if (level == 10) { cd_logic_xor(cx); $ret; }
     $if (level == 0 || level == 1) {
-        parse_binary(cx, level + 1);
+        # "^^" sits between "||" and "&&" (level 10)
+        $if (level == 0) { parse_binary(cx, 10); } $else { parse_binary(cx, 2); }
         $loop {
             $var: int64 kind <- 0;
             $if (level == 1 && tok_is_op(cx, op2(38, 38))) { kind <- 1; }
@@ -6668,6 +6761,7 @@ $fn: float_member(ptr cx, ptr np, int64 nl, int64 at) -> bool {
 $fn: enum_value_call(ptr cx, int64 recv, ptr np, int64 nl, int64 at) -> bool {
     $var: int64 t <- rd(cx, P_T);
     $var: int64 mfi <- find_method(cx, t, np, nl);
+    $if (mfi < 0 && name_is(np, nl, "name")) { cd_enum_name(cx, t, at); $ret true; }
     $if (mfi < 0) { $ret false; }
     $if (rd(cx, P_LKIND) == 1) { parse_call_recv(cx, mfi, at, rd(cx, P_LADDR)); $ret true; }
     $var: int64 local <- 0 - 1;
@@ -7770,7 +7864,7 @@ $fn: mod_version(ptr cx, ptr np, int64 nl, int64 k, int64 count) -> ptr {
 }
 $fn: at_attr(ptr cx, ptr word) -> bool { $ret rd(cx, L_KIND) == K_ATTR && name_is(tok_ptr(cx), tok_len(cx), word); }
 $fn: at_modification(ptr cx) -> bool {
-    $ret at_word(cx, "$overload") || at_word(cx, "$override") || at_attr(cx, "@fn") || at_attr(cx, "@struct") || at_attr(cx, "@cls");
+    $ret at_word(cx, "$overload") || at_word(cx, "$override") || at_attr(cx, "@fn") || at_attr(cx, "@struct") || at_attr(cx, "@enum") || at_attr(cx, "@cls");
 }
 # reads "[$overload <- "v"] @word: name". h: version, its length, name, its length. False, with the lexer where it was, when this is not it
 $fn: mod_words(ptr cx, ptr h, ptr word) -> bool {
@@ -7818,22 +7912,72 @@ $fn: smod_skip(ptr cx) -> void {
     skip_semis(cx);
     $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
 }
+# "@struct:" or "@enum:" with their name; the kind of type they change, or -1 with nothing consumed
+$fn: tmod_words(ptr cx, ptr h) -> int64 {
+    $if (mod_words(cx, h, "@struct")) { $ret TK_STRUCT; }
+    $if (mod_words(cx, h, "@enum")) { $ret TK_ENUM; }
+    $ret 0 - 1;
+}
+# "@enum: "E".add{ M; N <- 3; }", ".rm{ M; }" and "{ M <- v; }" (new values for members that exist), applied when the members are read; as
+# for structs, a bare one changes the type and one after "$overload <- "v"" makes the enum "E.v". Members keep the values they have
+$fn: emod_apply(ptr cx, int64 t, ptr st) -> void {
+    $if (rd(cx, C_NSMODT) == 0) { $ret; }
+    $var: ptr rec <- ty_rec(cx, t);
+    $var: ptr table <- rd(cx, C_SMODT) as ptr;
+    $var: int64 own <- 0 - 1;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, C_NSMODT)) {
+        $if (rd(table + i * SMOD_BYTES, 24) == t) { own <- i; }
+        i <- i + 1;
+    }
+    $var: ptr name <- rd(rec, 24) as ptr;
+    $var: int64 nl <- rd(rec, 32);
+    $if (own >= 0) { name <- rd(table + own * SMOD_BYTES, 8) as ptr; nl <- rd(table + own * SMOD_BYTES, 16); }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    i <- 0;
+    $while (i < rd(cx, C_NSMODT)) {
+        $var: ptr e <- table + i * SMOD_BYTES;
+        $if (rd(e, 0) == rd(cx, P_MOD) && rd(e, 16) == nl && mem_eq(rd(e, 8) as ptr, name, nl) && (rd(e, 24) < 0 || i == own)) {
+            lex_save(cx, sv);
+            lex_restore(cx, rd(e, 32) as ptr);
+            $var: int64 mode <- 3;
+            $if (accept_op(cx, op1(46))) {
+                $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "add")) { mode <- 1; }
+                $else $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "rm")) { mode <- 2; }
+                $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), ".add or .rm"); mode <- 0 - 1; }
+                lex_next(cx);
+            }
+            skip_semis(cx);
+            $if (mode > 0) {
+                $var: int64 n <- rd(st, 16);
+                $var: int64 next <- 0;
+                $if (n > 0) { next <- rd(rd(st, 0) as ptr, (n - 1) * 64 + 16) + 1; }
+                wr(st, 24, next);
+                $if (mode == 1) { wr(st, 40, 0); wr(st, 48, 1); } $else { wr(st, 40, mode); }
+                enum_members(cx, st);
+            }
+            lex_restore(cx, sv);
+        }
+        i <- i + 1;
+    }
+}
 # the first pass records the modification and declares the type an overload makes
 $fn: smod_record(ptr cx) -> bool {
     $var: ptr h <- arena_alloc(cx, 32);
     $var: int64 at <- rd(cx, L_START);
-    $if (!mod_words(cx, h, "@struct")) { $ret false; }
+    $var: int64 kind <- tmod_words(cx, h);
+    $if (kind < 0) { $ret false; }
     $if (rd(cx, C_SMODT) == 0) { wr(cx, C_SMODT, perm_alloc(cx, MOD_MAX * SMOD_BYTES) as int64); }
-    $if (rd(cx, C_NSMODT) >= MOD_MAX) { diag_emit(cx, E_UNSUPPORTED, at, "more than 128 modifications of structs"); smod_skip(cx); $ret true; }
+    $if (rd(cx, C_NSMODT) >= MOD_MAX) { diag_emit(cx, E_UNSUPPORTED, at, "more than 128 modifications of structs and enums"); smod_skip(cx); $ret true; }
     $var: ptr e <- rd(cx, C_SMODT) as ptr + rd(cx, C_NSMODT) * SMOD_BYTES;
     $var: int64 target <- 0 - 1;
     $if (rd(h, 0) != 0) {
         $var: int64 base <- ty_find_mod(cx, rd(h, 16) as ptr, rd(h, 24), rd(cx, P_MOD));
-        $if (base >= T_USER && rd(ty_rec(cx, base), 0) == TK_STRUCT && rd(ty_rec(cx, base), 96) == 0) {
+        $if (base >= T_USER && rd(ty_rec(cx, base), 0) == kind && rd(ty_rec(cx, base), 96) == 0) {
             $var: ptr full <- mod_join(cx, rd(h, 16) as ptr, rd(h, 24), ".", 1, rd(h, 0) as ptr, rd(h, 8));
             $var: int64 fl <- rd(h, 24) + 1 + rd(h, 8);
             $if (ty_find_mod(cx, full, fl, rd(cx, P_MOD)) < 0) {
-                target <- ty_new(cx, TK_STRUCT, full, fl);
+                target <- ty_new(cx, kind, full, fl);
                 wr(ty_rec(cx, target), 64, rd(ty_rec(cx, base), 64));
                 wr(ty_rec(cx, target), 72, 0);
             }
@@ -7852,10 +7996,11 @@ $fn: smod_record(ptr cx) -> bool {
 $fn: smod_check(ptr cx) -> void {
     $var: ptr h <- arena_alloc(cx, 32);
     $var: int64 at <- rd(cx, L_START);
-    $if (!mod_words(cx, h, "@struct")) { $ret; }
+    $var: int64 kind <- tmod_words(cx, h);
+    $if (kind < 0) { $ret; }
     $var: int64 base <- ty_find_mod(cx, rd(h, 16) as ptr, rd(h, 24), rd(cx, P_MOD));
-    $if (base < T_USER || rd(ty_rec(cx, base), 0) != TK_STRUCT || rd(ty_rec(cx, base), 96) != 0 || rd(ty_rec(cx, base), 136) != 0) {
-        diag_emit(cx, E_UNSUPPORTED, at, "only a struct of this file that is not generic can be modified, below its declaration");
+    $if (base < T_USER || rd(ty_rec(cx, base), 0) != kind || rd(ty_rec(cx, base), 96) != 0 || rd(ty_rec(cx, base), 136) != 0) {
+        diag_emit(cx, E_UNSUPPORTED, at, "only a struct or enum of this file that is not generic can be modified, below its declaration");
     } $else $if (rd(h, 0) != 0) {
         $var: ptr full <- mod_join(cx, rd(h, 16) as ptr, rd(h, 24), ".", 1, rd(h, 0) as ptr, rd(h, 8));
         $var: int64 target <- ty_find_mod(cx, full, rd(h, 24) + 1 + rd(h, 8), rd(cx, P_MOD));
@@ -8052,11 +8197,11 @@ $fn: top_modification(ptr cx, int64 register) -> void {
     $var: ptr h <- arena_alloc(cx, 32);
     $var: ptr first <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, first);
-    $if (mod_words(cx, h, "@struct")) {
-        # recorded by the first pass and applied when the fields are laid out
+    $if (tmod_words(cx, h) >= 0) {
+        # recorded by the first pass and applied when the fields or members are laid out
         lex_restore(cx, first);
         $if (register == 0) { smod_check(cx); }
-        $else { mod_words(cx, h, "@struct"); smod_skip(cx); }
+        $else { tmod_words(cx, h); smod_skip(cx); }
         $ret;
     }
     $if (cmod_words(cx, h)) {
@@ -8065,7 +8210,7 @@ $fn: top_modification(ptr cx, int64 register) -> void {
         $ret;
     }
     $if (!mod_header(cx, h)) {
-        diag_emit(cx, E_UNSUPPORTED, at, "this modification form; \"@fn:\", \"@struct:\" and \"@cls:\" modifications are accepted, after \"$overload <- \"v\"\" too");
+        diag_emit(cx, E_UNSUPPORTED, at, "this modification form; \"@fn:\", \"@struct:\", \"@enum:\" and \"@cls:\" modifications are accepted, after \"$overload <- \"v\"\" too");
         lex_next(cx);
         $loop { $if (rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(123))) { $break; } lex_next(cx); }
         mod_skip(cx);
@@ -8218,7 +8363,11 @@ $fn: parse_expr_want(ptr cx, int64 want) -> void {
 
 # [a, b, ...] for a wanted array type, [] for a wanted $list
 $fn: parse_array_lit(ptr cx, int64 w, int64 at) -> void {
+    # a set is written "{a, b}" as well ("struct,classes-and-functions.md" 11.1); the caller sends "{" for a set only
+    $var: int64 close <- op1(93);
+    $if (tok_is_op(cx, op1(123))) { close <- op1(125); }
     lex_next(cx);
+    $if (close == op1(125)) { skip_semis(cx); }
     $if (w < T_USER) { skip_group_sq(cx); p_fail(cx, E_TYPE_MISMATCH, "a list literal needs a known array or list type"); $ret; }
     $var: ptr rec <- ty_rec(cx, w);
     $if (rd(rec, 0) == TK_ARRAY) {
@@ -8262,7 +8411,7 @@ $fn: parse_array_lit(ptr cx, int64 w, int64 at) -> void {
         # (the method that takes one element of the literal)
         $if (push < 0) { skip_group_sq(cx); p_fail(cx, E_UNSUPPORTED, "this list type has no push method"); $ret; }
         wr(fn_rec(cx, push), 184, 1);
-        $if (!tok_is_op(cx, op1(93))) {
+        $if (!tok_is_op(cx, close)) {
             $loop {
                 parse_expr_want(cx, el);
                 $if (rd(cx, P_T) != T_ERR && coerce(cx, el)) {
@@ -8271,11 +8420,13 @@ $fn: parse_array_lit(ptr cx, int64 w, int64 at) -> void {
                     $if (ty_is_aggr(cx, el)) { wr(pr, 8, agg_copy(cx)); } $else { wr(pr, 8, mat(cx)); }
                     emit_call(cx, push, pr, at);
                 }
+                $if (close == op1(125)) { skip_semis(cx); }
                 $if (!accept_op(cx, op1(44))) { $break; }
-                $if (tok_is_op(cx, op1(93))) { $break; }
+                $if (close == op1(125)) { skip_semis(cx); }
+                $if (tok_is_op(cx, close)) { $break; }
             }
         }
-        expect_op(cx, op1(93), "]");
+        expect_op(cx, close, "the closing bracket of the literal");
         p_set(cx, 2, w, la);
         $ret;
     }
@@ -8528,6 +8679,7 @@ $fn: parse_primary(ptr cx) -> void {
     }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91) && want >= T_USER && ty_instance_of(cx, want, "$simd")) { parse_vec_literal(cx, want); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(91)) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
+    $if (k == K_OP && rd(cx, L_VAL) == op1(123) && want >= T_USER && ty_instance_of(cx, want, "$set")) { parse_array_lit(cx, want, rd(cx, L_START)); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123) && want >= T_USER && ty_is_struct(cx, want) && find_method(cx, want, "put_literal", 11) >= 0) { parse_map_lit(cx, want, rd(cx, L_START)); $ret; }
     $var: int64 at <- rd(cx, L_START);
     wr(cx, V_SRCOFF, at);
@@ -8676,7 +8828,7 @@ $fn: parse_primary(ptr cx) -> void {
             $var: int64 dfi <- fn_find(cx, dnp + 1, dnl - 1);
             $if (dfi >= 0) { parse_call(cx, dfi, at); $ret; }
         }
-        p_fail(cx, E_UNKNOWN_NAME, "unknown $word in an expression"); $ret;
+        p_fail(cx, E_UNKNOWN_NAME, cd_unbuilt_word(cx, dnp, dnl)); $ret;
     }
     $if (k == K_IDENT) {
         $var: ptr np <- tok_ptr(cx);
@@ -8790,7 +8942,7 @@ $fn: parse_primary(ptr cx) -> void {
                 $if (st < 0) { st <- ty_find_named(cx, np, nl); }
                 $if (st >= T_USER && ty_is_struct(cx, st)) { parse_construct(cx, st, at); $ret; }
             }
-            $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "function"); skip_group(cx); p_err(cx); $ret; }
+            $if (fi < 0) { cd_unknown_function(cx, np, nl, at); skip_group(cx); p_err(cx); $ret; }
             parse_call(cx, fi, at); $ret;
         }
         $var: int64 li <- loc_find(cx, np, nl);
@@ -8921,7 +9073,7 @@ $fn: parse_path_tid(ptr cx, int64 tid, int64 at) -> void {
     $if (ty_is_tagged(cx, tid)) { construct_variant(cx, tid, mp, ml, mat_); $ret; }
     $if (ty_is_enum(cx, tid)) {
         $var: int64 vi <- ty_enum_find(cx, tid, mp, ml);
-        $if (vi < 0 && (name_is(mp, ml, "from_discr") || name_is(mp, ml, "try_from") || name_is(mp, ml, "values") || name_is(mp, ml, "names"))) { diag_emit(cx, E_UNSUPPORTED, mat_, "the generated conversion functions of enums (from_discr, try_from, values, names): not generated; \"E.$values\" and \"E.$keys\" list the members"); skip_group(cx); p_err(cx); $ret; }
+        $if (vi < 0 && tok_is_op(cx, op1(40)) && cd_enum_convert(cx, tid, mp, ml, mat_)) { $ret; }
         $if (vi < 0) { diag_emit(cx, E_UNKNOWN_NAME, mat_, "enum variant"); p_err(cx); $ret; }
         p_set(cx, 0, tid, rd(rd(ty_rec(cx, tid), 48) as ptr, vi * 64 + 16));
         $ret;
@@ -11948,6 +12100,8 @@ $fn: stmt_object(ptr cx) -> void {
 $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: int64 owned <- rd(cx, C_OWNDECL);
     wr(cx, C_OWNDECL, 0);
+    $var: ptr preset <- rd(cx, C_PRESET) as ptr;
+    wr(cx, C_PRESET, 0);
     $if (owned != 2) { lex_next(cx); }
     $var: int64 from <- 0 - 1;
     accept_op(cx, op1(58));
@@ -11970,7 +12124,11 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         $if (rd(cx, C_LAYCUR) == 0) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "a variable states its type"); }
         lex_next(cx);
     }
-    $if (!infer) { ty <- parse_type(cx); accept_op(cx, op1(58)); }
+    $if (!infer) {
+        # a declaration whose type and name a container header gave ("$list: (..) <- ..") has nothing left to read before the value
+        $if (preset as int64 != 0) { ty <- rd(preset, 0); untyped <- rd(preset, 8) as ptr; untyped_len <- rd(preset, 16); }
+        $else { ty <- parse_type(cx); accept_op(cx, op1(58)); }
+    }
     $var: int64 slk <- rd(cx, C_SLKIND);
     $if (ty == T_ERR || !(ty_is_slice(cx, ty) || ty_is_dyn(cx, ty))) { slk <- 0; }
     $var: int64 secret <- rd(cx, C_SAWSEC);
@@ -12439,6 +12597,7 @@ $fn: parse_stmt(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     wr(cx, V_SRCOFF, at);
     $if (k == K_SEMI) { lex_next(cx); $ret; }
+    $if (cd_container_decl(cx)) { $ret; }
     $if (k != K_DOLLAR && cd_statement(cx, k)) { $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123) && at_star_pattern(cx) == 2) { stmt_unpack(cx, 2, 0); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123)) { parse_block(cx); $ret; }
@@ -12516,7 +12675,7 @@ $fn: parse_stmt(ptr cx) -> void {
             $if (rd(cx, P_T) == T_ERR) { sync_stmt(cx); }
             end_stmt(cx); $ret;
         }
-        diag_emit(cx, E_BAD_STATEMENT, at, "unknown $word");
+        diag_emit(cx, E_BAD_STATEMENT, at, cd_unbuilt_word(cx, p, n));
         sync_stmt(cx); end_stmt(cx); $ret;
     }
     $if (k == K_LABEL) {
@@ -14288,6 +14447,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$namespace")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "namespaces (\"$namespace\"): every name belongs to its module"); }
         $if (at_word(cx, "$package") || at_word(cx, "$pkg")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "package declarations in a source file (the package is described by its package file, which compl does not read)"); }
         $if (at_word(cx, "$namespace") || at_word(cx, "$package") || at_word(cx, "$pkg")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
+        $if (cd_unbuilt_declaration(cx)) { $continue; }
         diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), tok_cstr(cx));
         lex_next(cx);
     }

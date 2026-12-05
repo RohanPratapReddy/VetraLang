@@ -1936,6 +1936,8 @@ $impl: $set[T] {
     $mtd: insert(v: T) -> bool { $if ($cslf.d_.contains(v)) { $ret false; } $cslf.d_.add_new(v, true); $ret true; }
     $mtd: push_literal(v: T) -> void { $cslf.d_.put(v, true); }
     $mtd: contains(v: T) -> bool { $ret $cslf.d_.contains(v); }
+    # "tags.has("admin")" ("struct,classes-and-functions.md" 11.3)
+    $mtd: has(v: T) -> bool { $ret $cslf.d_.contains(v); }
     $mtd: remove(v: T) -> bool { $var: uint64 i <- $cslf.d_.probe(v); $if (i == DICT_GONE) { $ret false; } $var: bool gone <- $cslf.d_.drop_entry(i); $ret true; }
     $mtd: clear() -> void { $cslf.d_.clear(); }
     $mtd: at(i: uint64) -> T { $ret $cslf.d_.key_at(i); }
@@ -3004,4 +3006,34 @@ $fn: ly_error_text[](payload: int64) -> str {
     $while (i < n && load_u8(text + i) == 32) { i <- i + 1; }
     r.data <- text + i; r.length <- n - i;
     $ret r;
+}
+# ---- the generated conversions of enums ("struct,classes-and-functions.md" 5.4): the compiler builds the tables where the call is written ----
+$enum: EnumError { UnknownDiscriminant }
+# the place of the discriminant v among n, or n
+$fn: enum_find[](v: int64, values: ptr, n: uint64) -> uint64 {
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: &int64 p <- ((values as uint64) + i * 8) as ptr as &int64;
+        $if (*p == v) { $ret i; }
+        i <- i + 1;
+    }
+    $ret n;
+}
+$fn: enum_from[E](d: int64, values: ptr, members: ptr, n: uint64) -> Option[E] {
+    $var: uint64 i <- enum_find(d, values, n);
+    $if (i == n) { $ret Option[E]::None; }
+    $var: &E m <- ((members as uint64) + i * $sizeof[E]) as ptr as &E;
+    $ret Option[E]::Some(*m);
+}
+$fn: enum_try[E](d: int64, values: ptr, members: ptr, n: uint64) -> Result[E, EnumError] {
+    $var: uint64 i <- enum_find(d, values, n);
+    $if (i == n) { $ret Result[E, EnumError]::Err(EnumError::UnknownDiscriminant); }
+    $var: &E m <- ((members as uint64) + i * $sizeof[E]) as ptr as &E;
+    $ret Result[E, EnumError]::Ok(*m);
+}
+$fn: enum_name_of[](v: int64, values: ptr, names: ptr, n: uint64) -> str {
+    $var: uint64 i <- enum_find(v, values, n);
+    $if (i == n) { panic("an enum value without a member", 30); }
+    $var: &str s <- ((names as uint64) + i * $sizeof[str]) as ptr as &str;
+    $ret *s;
 }
