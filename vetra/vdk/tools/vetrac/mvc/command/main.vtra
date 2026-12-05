@@ -25,9 +25,14 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "                          there; windows: programs on x86_64 (kernel32), objects on arm64\n");
     put_str(fd, "  --build=development|production  development (default): every check on, switches that remove one are refused\n");
     put_str(fd, "  --budget-stack=BYTES    stack of the first thread of a development program (default 7340032)\n");
-    put_str(fd, "  --budget-seconds=N      processor time of a development program (default 60)\n");
-    put_str(fd, "  --budget-memory=BYTES   live heap of a development program (default 1073741824)\n");
-    put_str(fd, "  --exercised             a development program says at the return of main which of its functions ran\n");
+    put_str(fd, "  --budget-seconds=N      processor time of a development program (default 60); firmware and kernel: through mvc_budget_tick,\n");
+    put_str(fd, "                          for a program that defines mvc_budget_exceeded\n");
+    put_str(fd, "  --budget-memory=BYTES   live heap of a development program (default 1073741824); firmware and kernel: through\n");
+    put_str(fd, "                          mvc_budget_take, by default the data memory of the chip\n");
+    put_str(fd, "  --exercised             a development program says at the return of main which of its functions ran; firmware and kernel:\n");
+    put_str(fd, "                          when it calls mvc_exercised_dump, for a program that defines mvc_exercised_report\n");
+    put_str(fd, "  --null-below=N          firmware development builds trap a plain access to an address below N (default 32; volatile\n");
+    put_str(fd, "                          accesses are never tested)\n");
     put_str(fd, "  --seed-dialect          the relaxed conversions of the first stage dialect; checks off (production only)\n");
     put_str(fd, "  --checks=on|off         overflow, shift and index checks (default on; off in production only)\n");
     put_str(fd, "  --float=off|scalar      floating point (default off; user profile only); scalar operations, never vector instructions\n");
@@ -144,7 +149,8 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         }
         $else $if (value_of(w, "--budget-stack=") as int64 != 0) { wr(cx, X_BUDGET_STACK, budget_value(value_of(w, "--budget-stack="), 65536, 1073741824, w)); }
         $else $if (value_of(w, "--budget-seconds=") as int64 != 0) { wr(cx, X_BUDGET_SECONDS, budget_value(value_of(w, "--budget-seconds="), 1, 86400, w)); }
-        $else $if (value_of(w, "--budget-memory=") as int64 != 0) { wr(cx, X_BUDGET_MEMORY, budget_value(value_of(w, "--budget-memory="), 65536, 1099511627776, w)); }
+        $else $if (value_of(w, "--budget-memory=") as int64 != 0) { wr(cx, X_BUDGET_MEMORY, budget_value(value_of(w, "--budget-memory="), 1, 1099511627776, w)); }
+        $else $if (value_of(w, "--null-below=") as int64 != 0) { wr(cx, X_NULL_BELOW, budget_value(value_of(w, "--null-below="), 1, 65535, w)); }
         $else $if (str_eq(w, "--bypass=refuse")) { wr(cx, X_BYPASS_GATE, 0); }
         $else $if (str_eq(w, "--bypass=permit")) { wr(cx, X_BYPASS_GATE, 1); }
         $else $if (str_eq(w, "--sync=honor")) { wr(cx, X_SYNC_GATE, 1); }
@@ -248,9 +254,9 @@ $fn: check_narrow(ptr cx) -> void {
     $if (rd(cx, X_BUILD) == BUILD_DEVELOPMENT) {
         wr(cx, X_BARE, 1);
         $if (wasm_objects(cx)) { put_str(2, "mvc: development build for wasm32: every check is tested and the stack of local variables against mvc_stack_limit; not carried: a report of faults (the engine ends the program), time, memory and leak budgets, record of exercised functions\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_XTENSA) { put_str(2, "mvc: development build for xtensa: the stack limit and every check are tested; not carried: a report of faults and the masking of interrupts while reporting, time, memory and leak budgets, record of exercised functions\n"); }
-        $else $if (rd(cx, X_TARGET) == TARGET_AVR) { put_str(2, "mvc: development build for avr: the stack limit and every check are tested; not carried: a report of faults (AVR has none), time, memory and leak budgets, record of exercised functions\n"); }
-        $else { put_str(2, "mvc: development build for a 32 bit target: the stack limit and every check are tested; not carried: time, memory and leak budgets, record of exercised functions\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_XTENSA) { put_str(2, "mvc: development build for xtensa: the stack limit and every check are tested; not carried: a report of faults and the masking of interrupts while reporting without --chip, a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_AVR) { put_str(2, "mvc: development build for avr: the stack limit and every check are tested; not carried: a report of faults (AVR has none), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else { put_str(2, "mvc: development build for a 32 bit target: the stack limit and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
     }
 }
 # a budget is a plain number inside its range: no value switches a budget off
@@ -267,6 +273,9 @@ $fn: budget_value(ptr text, int64 least, int64 most, ptr word) -> int64 {
 }
 # development is the default and keeps every check: a switch that removes one needs the production build, which says what is left out
 $fn: check_build(ptr cx) -> void {
+    $if (rd(cx, X_NULL_BELOW) != 0 && (rd(cx, X_PROFILE) != PROFILE_FIRMWARE || rd(cx, X_BUILD) != BUILD_DEVELOPMENT)) { die("error[no_null_test]: --null-below sets the null pointer test of a firmware development build, which no other build has"); }
+    # the heap of a user program is not budgeted below 64 KiB
+    $if (rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_BUDGET_MEMORY) != 0 && rd(cx, X_BUDGET_MEMORY) < 65536) { die("error[budget_range]: --budget-memory of a user program is at least 65536"); }
     $if (rd(cx, X_BUILD) == BUILD_DEVELOPMENT) {
         $if (rd(cx, X_SEED) != 0) { die("error[check_disabled_in_development]: --seed-dialect removes checks; it needs --build=production"); }
         $if (rd(cx, X_CHECKS) == 0) { die("error[check_disabled_in_development]: --checks=off removes checks; it needs --build=production"); }
@@ -343,7 +352,8 @@ $fn: was_loaded(ptr cx, ptr path) -> bool {
 }
 # a development build of a user program carries the development runtime: one with main and without an entry of its own
 $fn: load_development(ptr cx) -> void {
-    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT || rd(cx, X_PROFILE) != PROFILE_USER) { $ret; }
+    $if (rd(cx, X_PROFILE) != PROFILE_USER) { load_hooks(cx); $ret; }
+    $if (rd(cx, X_BUILD) != BUILD_DEVELOPMENT) { $ret; }
     $if (!has_body_of(cx, "main") || has_body_of(cx, "_start")) { $ret; }
     $var: ptr root <- join_text(cx, rdp(cx, X_LIBRARY), "/");
     load_module(cx, 0 as ptr, join_text(cx, root, "development/runtime.vtra"));
@@ -355,6 +365,24 @@ $fn: load_development(ptr cx) -> void {
     }
     wr(cx, X_RUNTIME, 1);
 }
+# a firmware or kernel program that defines the hook of the record of exercised functions, or of the budgets, gets the file that calls it;
+# in production the same calls build and do nothing
+$fn: load_hooks(ptr cx) -> void {
+    $var: bool record <- has_body_of(cx, "mvc_exercised_report");
+    $var: bool budget <- has_body_of(cx, "mvc_budget_exceeded");
+    $if (!record && !budget) { $ret; }
+    $if (wasm_objects(cx)) { die("error[unsupported_target]: the record of exercised functions and the budgets of firmware programs are not built for wasm32"); }
+    $var: ptr root <- join_text(cx, rdp(cx, X_LIBRARY), "/development/");
+    $if (record) {
+        load_module(cx, 0 as ptr, join_text(cx, root, "exercised.vtra"));
+        wr(cx, X_HOOKED_RECORD, 1);
+    }
+    $if (budget) {
+        $if (rd(cx, X_BUILD) == BUILD_DEVELOPMENT) { load_module(cx, 0 as ptr, join_text(cx, root, "budget.vtra")); }
+        $else { load_module(cx, 0 as ptr, join_text(cx, root, "budget_off.vtra")); }
+        wr(cx, X_HOOKED_BUDGET, 1);
+    }
+}
 # the 32 bit targets have no instructions for much of the 64 bit arithmetic: the functions that compute it are compiled with the program,
 # and only those the program reaches are written
 $fn: load_wide(ptr cx) -> void {
@@ -363,10 +391,16 @@ $fn: load_wide(ptr cx) -> void {
 }
 # asked for, but this build carries no runtime that could write the record, or none that could hold the program to the budget
 $fn: check_exercised(ptr cx) -> void {
-    $if (rd(cx, X_EXERCISED) != 0 && (rd(cx, X_RUNTIME) == 0 || system_by_library(cx))) { die("error[no_record]: --exercised needs a development program with main and without _start whose entry mvc writes (Linux, FreeBSD, NetBSD on x86_64)"); }
+    $if (rd(cx, X_PROFILE) != PROFILE_USER) { check_hooked(cx); $ret; }
+    $if (rd(cx, X_EXERCISED) != 0 &&(rd(cx, X_RUNTIME) == 0 || system_by_library(cx))) { die("error[no_record]: --exercised needs a development program with main and without _start whose entry mvc writes (Linux, FreeBSD, NetBSD on x86_64)"); }
     $if ((rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0 || rd(cx, X_BUDGET_MEMORY) != 0) && other_system(cx)) { die("error[no_budget]: budgets are not carried by programs of this system"); }
     $if ((rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0) && rd(cx, X_RUNTIME) == 0) { die("error[no_budget]: --budget-stack and --budget-seconds need a development program for Linux with main and without _start"); }
     $if (rd(cx, X_BUDGET_MEMORY) != 0 && (rd(cx, X_RUNTIME) == 0 || rd(cx, X_TARGET) != TARGET_X86_64)) { die("error[no_budget]: --budget-memory needs a development program for x86_64 Linux, where the user library allocator is"); }
+}
+$fn: check_hooked(ptr cx) -> void {
+    $if (rd(cx, X_EXERCISED) != 0 && rd(cx, X_HOOKED_RECORD) == 0) { die("error[no_record]: --exercised in a firmware or kernel program needs the hook mvc_exercised_report(bool ran, *char8 name), and a call of mvc_exercised_dump()"); }
+    $if (rd(cx, X_BUDGET_STACK) != 0) { die("error[no_budget]: the stack of a firmware or kernel program is bounded by the symbols of its linker script, not by --budget-stack"); }
+    $if ((rd(cx, X_BUDGET_SECONDS) != 0 || rd(cx, X_BUDGET_MEMORY) != 0) && rd(cx, X_HOOKED_BUDGET) == 0) { die("error[no_budget]: budgets of a firmware or kernel program need the hook mvc_budget_exceeded(uint32 what), mvc_budget_tick from a timer and mvc_budget_take from the allocator"); }
 }
 $fn: compile(ptr cx, ptr cf) -> ptr {
     sym_init(cx);
@@ -394,7 +428,9 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     finding_declarations(cx, rd(cf, CF_KIND) == OUTPUT_PROGRAM && list_len(rdp(cf, CF_OBJECTS)) == 0 && rd(cf, CF_SCRIPT) == 0 && !chip_given(cx));
     finding_total(cx);
     $if (rd(cx, X_NANO) != 0) { nano_static(cx); }
+    null_checks(cx);
     $var: ptr text <- emit_assembly(cx);
+    hooks_data(cx, text);
     $if (chip_given(cx)) { chip_outputs(cx, cf, text); }
     $ret text;
 }

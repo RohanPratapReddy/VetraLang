@@ -1,0 +1,102 @@
+$lang: 6;
+# mvc: what mvc writes for the record of exercised functions and the budgets of firmware and kernel programs (library/development/
+# exercised.vtra and budget.vtra, added when the program defines their hooks): the mark at the entry of a function, and the symbols the
+# two files read.
+
+$fn: hooks_marking(ptr cx) -> bool {
+    $ret rd(cx, X_HOOKED_RECORD) != 0 && rd(cx, X_EXERCISED) != 0 && rd(cx, X_BUILD) == BUILD_DEVELOPMENT && !seed(cx);
+}
+# called after the parameters of a function with a body of its own (never a @naked one): its byte becomes 1
+$fn: hooks_entered(ptr cx, ptr f, ptr at) -> void {
+    $if (!hooks_marking(cx) || rd(f, IF_LIBRARY) != 0 || !development_has_token(at)) { $ret; }
+    $if (rdp(cx, X_MARKS) as int64 == 0) { wrp(cx, X_MARKS, list_new(cx)); }
+    $var: ptr marks <- rdp(cx, X_MARKS);
+    wr(cx, X_TEMP, 0);
+    $var: int64 flags <- ir_value(cx, at, IR_SYMBOL, link_name(cx, "mvc_exercised_flags") as int64, 0, 0, 8);
+    $var: int64 flag <- add_offset(cx, at, flags, list_len(marks));
+    ir_emit(cx, at, IR_STORE, 0, flag, ir_constant(cx, at, 1), 0, 1);
+    wr(cx, X_TEMP, 0);
+    $var: ptr b <- buf_new(cx, 128);
+    buf_str(cx, b, development_place(cx, at));
+    buf_byte(cx, b, 32);
+    buf_str(cx, b, rdp(f, IF_NAME));
+    buf_byte(cx, b, 0);
+    list_push(cx, marks, buf_data(b) as int64);
+}
+$fn: hooks_word(ptr cx) -> ptr {
+    $if (word_bytes(cx) == 8) { $ret "    .8byte "; }
+    $if (word_bytes(cx) == 4) { $ret "    .4byte "; }
+    $ret "    .2byte ";
+}
+$fn: hooks_symbol(ptr cx, ptr text, ptr name) -> void {
+    buf_str(cx, text, "    .globl ");
+    buf_str(cx, text, name);
+    buf_byte(cx, text, 10);
+    buf_str(cx, text, name);
+    buf_str(cx, text, ":\n");
+}
+$fn: hooks_word_line(ptr cx, ptr text, int64 value) -> void {
+    buf_str(cx, text, hooks_word(cx));
+    buf_dec(cx, text, value);
+    buf_byte(cx, text, 10);
+}
+# a byte of .rodata may not be readable as data on every part, so the names lie in .data
+$fn: hooks_record_data(ptr cx, ptr text) -> void {
+    $var: ptr marks <- rdp(cx, X_MARKS);
+    $var: int64 n <- 0;
+    $if (marks as int64 != 0) { n <- list_len(marks); }
+    buf_str(cx, text, "    .bss\n");
+    hooks_symbol(cx, text, "mvc_exercised_flags");
+    buf_str(cx, text, "    .zero ");
+    buf_dec(cx, text, n + 1);
+    buf_str(cx, text, "\n    .data\n    .p2align 3\n");
+    hooks_symbol(cx, text, "mvc_exercised_total");
+    hooks_word_line(cx, text, n);
+    hooks_symbol(cx, text, "mvc_exercised_names");
+    $var: int64 i <- 0;
+    $while (i < n) {
+        buf_str(cx, text, hooks_word(cx));
+        buf_str(cx, text, ".Lmvcx");
+        buf_dec(cx, text, i);
+        buf_byte(cx, text, 10);
+        i <- i + 1;
+    }
+    hooks_word_line(cx, text, 0);
+    i <- 0;
+    $while (i < n) {
+        $var: ptr name <- list_get(marks, i) as ptr;
+        buf_str(cx, text, ".Lmvcx");
+        buf_dec(cx, text, i);
+        buf_str(cx, text, ":\n    .byte ");
+        $var: int64 k <- 0;
+        $while (byte_at(name, k) != 0) {
+            buf_dec(cx, text, byte_at(name, k));
+            buf_byte(cx, text, 44);
+            k <- k + 1;
+        }
+        buf_str(cx, text, "0\n");
+        i <- i + 1;
+    }
+}
+$fn: hooks_budget_data(ptr cx, ptr text) -> void {
+    $var: int64 seconds <- rd(cx, X_BUDGET_SECONDS);
+    $if (seconds == 0) { seconds <- 60; }
+    $var: int64 bytes <- rd(cx, X_BUDGET_MEMORY);
+    $if (bytes == 0 && chip_given(cx)) { bytes <- chip_number(cx, "data.size"); }
+    # the largest amount a word of the target holds
+    $var: int64 most <- 4294967295;
+    $if (word_bytes(cx) == 2) { most <- 65535; }
+    $if (word_bytes(cx) == 2 && seconds > most) { seconds <- most; }
+    $if (word_bytes(cx) < 8 && (bytes == 0 || bytes > most)) { bytes <- most; }
+    $if (bytes == 0) { bytes <- 9223372036854775807; }
+    buf_str(cx, text, "    .data\n    .p2align 3\n");
+    hooks_symbol(cx, text, "mvc_budget_seconds");
+    hooks_word_line(cx, text, seconds);
+    hooks_symbol(cx, text, "mvc_budget_bytes");
+    hooks_word_line(cx, text, bytes);
+}
+# appended to the assembly of the unit
+$fn: hooks_data(ptr cx, ptr text) -> void {
+    $if (rd(cx, X_HOOKED_RECORD) != 0) { hooks_record_data(cx, text); }
+    $if (rd(cx, X_HOOKED_BUDGET) != 0 && rd(cx, X_BUILD) == BUILD_DEVELOPMENT) { hooks_budget_data(cx, text); }
+}

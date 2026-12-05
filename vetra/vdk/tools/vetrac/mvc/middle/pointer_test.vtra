@@ -1,0 +1,77 @@
+$lang: 6;
+# mvc: the test of null pointers in firmware development code. A user program is stopped by its system when it uses address 0; a chip has
+# no such guard, and on many parts address 0 holds memory or a register. So in the development build of the firmware profile every plain
+# load, store, copy and atomic access whose address does not name a variable or a string is preceded by a test that the address is not below
+# --null-below (32). An access that means address 0 says so: volatile accesses (read_volatile, write_volatile) and $asm are never tested.
+# The test is added to the intermediate code after the checks of the program, so every back end has it.
+
+$fn: null_tested(ptr cx) -> bool { $ret rd(cx, X_BUILD) == BUILD_DEVELOPMENT && rd(cx, X_PROFILE) == PROFILE_FIRMWARE && !seed(cx); }
+$fn: null_put(ptr cx, ptr code, ptr at, int64 op, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    buf_reserve(cx, code, IR_BYTES);
+    $var: ptr i <- buf_data(code) + buf_len(code);
+    wr(i, IR_OP, op);
+    wr(i, IR_D, d);
+    wr(i, IR_A, a);
+    wr(i, IR_B, b);
+    wr(i, IR_C, c);
+    wr(i, IR_W, w);
+    wrp(i, IR_AT, at);
+    wr(code, B_LEN, buf_len(code) + IR_BYTES);
+}
+# traps unless the address in the temporary is at least the bound; first is the first of two temporaries of the test
+$fn: null_test(ptr cx, ptr code, ptr at, int64 address, int64 first, int64 below) -> void {
+    $var: int64 label <- ir_label(cx);
+    null_put(cx, code, at, IR_CONST, first, below, 0, 0, 8);
+    null_put(cx, code, at, IR_COMPARE, first + 1, address, first, C_GE, word_bytes(cx));
+    null_put(cx, code, at, IR_JUMP_NOT_ZERO, 0, first + 1, 0, label, 0);
+    null_put(cx, code, at, IR_TRAP, 0, 0, 0, TRAP_NULL, 0);
+    null_put(cx, code, at, IR_LABEL, 0, 0, 0, label, 0);
+}
+# whether the instruction reaches memory through the address in a (a copy also through b)
+$fn: null_reaches(int64 op, int64 w) -> bool {
+    $if (op == IR_LOAD || op == IR_STORE) { $ret (w & W_VOLATILE) == 0; }
+    $ret op == IR_COPY || op == IR_ZERO || op == IR_ATOMIC_LOAD || op == IR_ATOMIC_STORE || op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD;
+}
+$fn: null_function(ptr cx, ptr f, int64 below) -> void {
+    $var: ptr old <- rdp(f, IF_CODE);
+    $if (buf_len(old) == 0) { $ret; }
+    $var: int64 temps <- rd(f, IF_TEMPS);
+    # a byte for each temporary: its value is the address of a variable or a string, or lies inside one (the index was checked)
+    $var: ptr known <- alloc(cx, temps + 8);
+    $var: ptr code <- buf_new(cx, buf_len(old) + 4096);
+    $var: bool added <- false;
+    $var: int64 off <- 0;
+    $while (off < buf_len(old)) {
+        $var: ptr i <- buf_data(old) + off;
+        $var: int64 op <- rd(i, IR_OP);
+        $var: int64 d <- rd(i, IR_D);
+        $var: int64 a <- rd(i, IR_A);
+        $var: int64 b <- rd(i, IR_B);
+        $var: int64 c <- rd(i, IR_C);
+        $var: int64 w <- rd(i, IR_W);
+        $var: ptr at <- rdp(i, IR_AT);
+        $if (null_reaches(op, w)) {
+            $if (a >= 0 && a < temps && byte_at(known, a) == 0) { null_test(cx, code, at, a, temps, below); added <- true; }
+            $if (op == IR_COPY && b >= 0 && b < temps && byte_at(known, b) == 0) { null_test(cx, code, at, b, temps, below); added <- true; }
+        }
+        null_put(cx, code, at, op, d, a, b, c, w);
+        # forgetting too much only adds a test
+        $if (d >= 0 && d < temps) {
+            $if (op == IR_LOCAL || op == IR_SYMBOL || op == IR_STRING) { byte_put(known, d, 1); }
+            $else $if (op == IR_BINARY && c == B_ADD && a >= 0 && a < temps) { byte_put(known, d, byte_at(known, a)); }
+            $else { byte_put(known, d, 0); }
+        }
+        off <- off + IR_BYTES;
+    }
+    $if (!added) { $ret; }
+    wr(f, IF_TEMPS, temps + 2);
+    wrp(f, IF_CODE, code);
+}
+$fn: null_checks(ptr cx) -> void {
+    $if (!null_tested(cx)) { $ret; }
+    $var: int64 below <- rd(cx, X_NULL_BELOW);
+    $if (below == 0) { below <- 32; }
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { null_function(cx, list_get(fs, i) as ptr, below); i <- i + 1; }
+}
