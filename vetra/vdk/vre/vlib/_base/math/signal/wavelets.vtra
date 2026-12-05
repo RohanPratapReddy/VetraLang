@@ -1,0 +1,228 @@
+$lang: 6;
+# Wavelets of docs/std/math/std-signals-library.md: the second derivative of the bell curve and the tone under a bell
+# curve, their transforms over a list of widths, the orthogonal analysis filters with the most vanishing moments and
+# one level of splitting and joining with a periodic extension.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+$import: ../kernel/poly;
+
+$enum: WaveletFault { InvalidArgument, NoSolution }
+
+# one row per width, each as long as the signal
+$struct: WaveletPlane {
+    $list[Cplx] values;
+    uint64 rows;
+    uint64 columns;
+}
+
+$struct: WaveletBands {
+    $list[float64] smooth;
+    $list[float64] detail;
+}
+
+# the second derivative wavelet of unit energy, centred on the window
+$fn: wavelet_second_derivative(points: uint64, width: float64) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $if (!(width > 0.0)) { $ret out; }
+    $var: float64 scale <- 2.0 / (r_sqrt(3.0 * width) * r_pow(R_PI, 0.25));
+    $var: float64 middle <- ((points as float64) - 1.0) / 2.0;
+    $var: uint64 i <- 0;
+    $while (i < points) {
+        $var: float64 u <- ((i as float64) - middle) / width;
+        out.push(scale * (1.0 - u * u) * r_exp(-0.5 * u * u));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# a tone of the given number of radians per width under a bell curve, centred on the window
+$fn: wavelet_tone(points: uint64, width: float64, radians: float64) -> $list[Cplx] {
+    $var: $list[Cplx] out <- $list[Cplx]::new();
+    $if (!(width > 0.0)) { $ret out; }
+    $var: float64 scale <- r_sqrt(1.0 / width) / r_pow(R_PI, 0.25);
+    $var: float64 middle <- ((points as float64) - 1.0) / 2.0;
+    $var: uint64 i <- 0;
+    $while (i < points) {
+        $var: float64 u <- ((i as float64) - middle) / width;
+        out.push(cx_polar(scale * r_exp(-0.5 * u * u), radians * u));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# the central part, as long as the signal, of the correlation of the signal with the wavelet
+$fn: _wl_slide(x: &$list[float64], wave: &$list[Cplx], out: &mut $list[Cplx]) -> void {
+    $var: uint64 n <- x.len();
+    $var: uint64 m <- wave.len();
+    $var: uint64 skip <- (m - 1) // 2;
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 at <- i + skip;
+        $var: Cplx sum <- cx_zero();
+        $var: uint64 j <- 0;
+        $while (j < m) {
+            # full convolution of the signal with the reversed conjugate wavelet
+            $if (j <= at && at - j < n) { sum <- cx_add(sum, cx_scale(cx_conj(wave[m - 1 - j]), x[at - j])); }
+            j <- j + 1;
+        }
+        out.push(sum);
+        i <- i + 1;
+    }
+}
+
+$fn: _wl_support(width: float64, length: uint64) -> uint64 {
+    $var: float64 wanted <- 10.0 * width;
+    $if (wanted >= (length as float64)) { $ret length; }
+    $var: uint64 points <- wanted as uint64;
+    $if (points < 1) { points <- 1; }
+    $ret points;
+}
+
+$fn: _wl_widths(x: &$list[float64], widths: &$list[float64]) -> bool {
+    $if (x.len() == 0 || widths.len() == 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < widths.len()) { $if (!(widths[i] > 0.0) || !r_is_finite(widths[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# the transform with the second derivative wavelet; the imaginary parts are zero
+$fn: wavelet_transform_second_derivative(x: &$list[float64], widths: &$list[float64]) -> Result[WaveletPlane, WaveletFault] {
+    $if (!_wl_widths(x, widths)) { $ret Result[WaveletPlane, WaveletFault]::Err(WaveletFault::InvalidArgument); }
+    $var: $list[Cplx] out <- $list[Cplx]::new();
+    $var: uint64 k <- 0;
+    $while (k < widths.len()) {
+        $var: $list[float64] shape <- wavelet_second_derivative(_wl_support(widths[k], x.len()), widths[k]);
+        $var: $list[Cplx] wave <- cx_list_from_real(&shape);
+        _wl_slide(x, &wave, &mut out);
+        k <- k + 1;
+    }
+    $ret Result[WaveletPlane, WaveletFault]::Ok(WaveletPlane { values: out, rows: widths.len(), columns: x.len() });
+}
+
+$fn: wavelet_transform_tone(x: &$list[float64], widths: &$list[float64], radians: float64) -> Result[WaveletPlane, WaveletFault] {
+    $if (!_wl_widths(x, widths) || !r_is_finite(radians)) { $ret Result[WaveletPlane, WaveletFault]::Err(WaveletFault::InvalidArgument); }
+    $var: $list[Cplx] out <- $list[Cplx]::new();
+    $var: uint64 k <- 0;
+    $while (k < widths.len()) {
+        $var: $list[Cplx] wave <- wavelet_tone(_wl_support(widths[k], x.len()), widths[k], radians);
+        _wl_slide(x, &wave, &mut out);
+        k <- k + 1;
+    }
+    $ret Result[WaveletPlane, WaveletFault]::Ok(WaveletPlane { values: out, rows: widths.len(), columns: x.len() });
+}
+
+# the smoothing analysis filter of the orthogonal wavelet with the given number of vanishing moments, one to ten,
+# of twice as many taps and minimum phase, by factoring the half band polynomial
+$fn: wavelet_orthogonal_filter(moments: uint64) -> Result[$list[float64], WaveletFault] {
+    $if (moments == 0 || moments > 10) { $ret Result[$list[float64], WaveletFault]::Err(WaveletFault::InvalidArgument); }
+    $var: $list[float64] half <- [1.0];
+    $var: uint64 k <- 1;
+    $while (k < moments) {
+        half.push(half[k - 1] * ((moments - 1 + k) as float64) / (k as float64));
+        k <- k + 1;
+    }
+    $var: $list[Cplx] taps <- $list[Cplx]::new();
+    taps.push(cx_one());
+    k <- 0;
+    $while (k < moments) {
+        taps.push(cx_zero());
+        $var: uint64 j <- taps.len() - 1;
+        $while (j > 0) { taps[j] <- cx_add(taps[j], taps[j - 1]); j <- j - 1; }
+        k <- k + 1;
+    }
+    $if (moments > 1) {
+        $var: Result[$list[Cplx], MathError] found <- poly_roots(&half);
+        $if (found.is_err()) { $ret Result[$list[float64], WaveletFault]::Err(WaveletFault::NoSolution); }
+        $var: $list[Cplx] roots <- found.unwrap();
+        k <- 0;
+        $while (k < roots.len()) {
+            # of the pair of zeros that belongs to the root, the one inside the unit circle
+            $var: Cplx middle <- cx_sub(cx_one(), cx_scale(roots[k], 2.0));
+            $var: Cplx spread <- cx_sqrt(cx_sub(cx_mul(middle, middle), cx_one()));
+            $var: Cplx zero <- cx_sub(middle, spread);
+            $if (cx_abs(zero) > 1.0) { zero <- cx_add(middle, spread); }
+            taps.push(cx_zero());
+            $var: uint64 j <- taps.len() - 1;
+            $while (j > 0) { taps[j] <- cx_sub(taps[j], cx_mul(zero, taps[j - 1])); j <- j - 1; }
+            k <- k + 1;
+        }
+    }
+    $var: float64 sum <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i < taps.len()) { sum <- sum + taps[i].re; i <- i + 1; }
+    $if (!(r_abs(sum) > 0.0)) { $ret Result[$list[float64], WaveletFault]::Err(WaveletFault::NoSolution); }
+    $var: $list[float64] out <- $list[float64]::new();
+    i <- 0;
+    $while (i < taps.len()) { out.push(taps[i].re * r_sqrt(2.0) / sum); i <- i + 1; }
+    # the defining property: the filter is orthogonal to its shifts by an even number of samples
+    $var: uint64 shift <- 0;
+    $while (shift < out.len()) {
+        $var: float64 overlap <- 0.0;
+        i <- 0;
+        $while (i + shift < out.len()) { overlap <- overlap + out[i] * out[i + shift]; i <- i + 1; }
+        $var: float64 wanted <- 0.0;
+        $if (shift == 0) { wanted <- 1.0; }
+        $if (!(r_abs(overlap - wanted) <= 0.00000001)) { $ret Result[$list[float64], WaveletFault]::Err(WaveletFault::NoSolution); }
+        shift <- shift + 2;
+    }
+    $ret Result[$list[float64], WaveletFault]::Ok(out);
+}
+
+# the detail filter that belongs to a smoothing filter: reversed, every second sign turned
+$fn: wavelet_detail_filter(smooth: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 n <- smooth.len();
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 v <- smooth[n - 1 - i];
+        $if (i % 2 == 1) { v <- -v; }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# one level of analysis of an even length signal taken as periodic
+$fn: wavelet_split(x: &$list[float64], smooth: &$list[float64], detail: &$list[float64]) -> Result[WaveletBands, WaveletFault] {
+    $var: uint64 n <- x.len();
+    $if (n == 0 || n % 2 != 0 || smooth.len() == 0 || smooth.len() != detail.len()) { $ret Result[WaveletBands, WaveletFault]::Err(WaveletFault::InvalidArgument); }
+    $var: $list[float64] low <- $list[float64]::new();
+    $var: $list[float64] high <- $list[float64]::new();
+    $var: uint64 k <- 0;
+    $while (k < n // 2) {
+        $var: float64 a <- 0.0;
+        $var: float64 d <- 0.0;
+        $var: uint64 j <- 0;
+        $while (j < smooth.len()) {
+            $var: float64 v <- x[(2 * k + j) % n];
+            a <- a + smooth[j] * v;
+            d <- d + detail[j] * v;
+            j <- j + 1;
+        }
+        low.push(a);
+        high.push(d);
+        k <- k + 1;
+    }
+    $ret Result[WaveletBands, WaveletFault]::Ok(WaveletBands { smooth: low, detail: high });
+}
+
+# the transpose of the split, which inverts it for an orthogonal pair
+$fn: wavelet_join(bands: &WaveletBands, smooth: &$list[float64], detail: &$list[float64]) -> Result[$list[float64], WaveletFault] {
+    $var: uint64 half <- bands.smooth.len();
+    $if (half == 0 || bands.detail.len() != half || smooth.len() == 0 || smooth.len() != detail.len()) { $ret Result[$list[float64], WaveletFault]::Err(WaveletFault::InvalidArgument); }
+    $var: uint64 n <- 2 * half;
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(0.0); i <- i + 1; }
+    $var: uint64 k <- 0;
+    $while (k < half) {
+        $var: uint64 j <- 0;
+        $while (j < smooth.len()) {
+            $var: uint64 at <- (2 * k + j) % n;
+            out[at] <- out[at] + smooth[j] * bands.smooth[k] + detail[j] * bands.detail[k];
+            j <- j + 1;
+        }
+        k <- k + 1;
+    }
+    $ret Result[$list[float64], WaveletFault]::Ok(out);
+}

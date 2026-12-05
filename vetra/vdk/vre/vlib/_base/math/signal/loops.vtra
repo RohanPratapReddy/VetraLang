@@ -1,0 +1,114 @@
+$lang: 6;
+# Sample by sample blocks of docs/std/math/std-signals-library.md that keep their state in the object: a numerically
+# controlled oscillator with a whole number phase accumulator, a second order phase tracking loop and a gain control.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+
+$enum: LoopFault { InvalidArgument }
+
+$const: float64 _LP_TURN <- 4294967296.0;
+
+# the phase is a fraction of a turn in thirty two bits and wraps by itself
+$struct: Oscillator {
+    uint32 phase;
+    uint32 step;
+    float64 rate;
+    float64 hertz;
+}
+
+# a negative frequency below half the rate turns the other way
+$fn: _lp_step(hertz: float64, rate: float64) -> uint32 {
+    $var: float64 share <- hertz / rate;
+    share <- share - r_floor(share);
+    $var: uint64 units <- r_floor(share * _LP_TURN + 0.5) as uint64;
+    $ret (units & 4294967295) as uint32;
+}
+
+$fn: oscillator_make(hertz: float64, rate: float64) -> Result[Oscillator, LoopFault] {
+    $if (!(rate > 0.0) || !r_is_finite(rate) || !(r_abs(hertz) < 0.5 * rate)) { $ret Result[Oscillator, LoopFault]::Err(LoopFault::InvalidArgument); }
+    $ret Result[Oscillator, LoopFault]::Ok(Oscillator { phase: 0, step: _lp_step(hertz, rate), rate: rate, hertz: hertz });
+}
+
+# the unit phasor at the present phase; the phase then advances by one step
+$fn: oscillator_next(o: &mut Oscillator) -> Cplx {
+    $var: float64 angle <- (o.phase as float64) / _LP_TURN * R_TAU;
+    o.phase <- o.phase +% o.step;
+    $ret cx_polar(1.0, angle);
+}
+
+$fn: oscillator_retune(o: &mut Oscillator, change_hertz: float64) -> Result[bool, LoopFault] {
+    $var: float64 hertz <- o.hertz + change_hertz;
+    $if (!(r_abs(hertz) < 0.5 * o.rate)) { $ret Result[bool, LoopFault]::Err(LoopFault::InvalidArgument); }
+    o.hertz <- hertz;
+    o.step <- _lp_step(hertz, o.rate);
+    $ret Result[bool, LoopFault]::Ok(true);
+}
+
+$struct: PhaseLoop {
+    float64 proportional;
+    float64 integral;
+    float64 phase;
+    float64 frequency;
+    float64 spread;
+    uint64 samples;
+}
+
+$struct: PhaseStep {
+    Cplx corrected;
+    float64 error;
+}
+
+# bandwidth is the loop bandwidth in radians per sample, above zero and below one half
+$fn: phase_loop_make(bandwidth: float64, damping: float64) -> Result[PhaseLoop, LoopFault] {
+    $if (!(bandwidth > 0.0 && bandwidth < 0.5) || !(damping > 0.0) || !r_is_finite(damping)) { $ret Result[PhaseLoop, LoopFault]::Err(LoopFault::InvalidArgument); }
+    $var: float64 below <- 1.0 + 2.0 * damping * bandwidth + bandwidth * bandwidth;
+    $ret Result[PhaseLoop, LoopFault]::Ok(PhaseLoop {
+        proportional: 4.0 * damping * bandwidth / below, integral: 4.0 * bandwidth * bandwidth / below,
+        phase: 0.0, frequency: 0.0, spread: R_PI, samples: 0
+    });
+}
+
+# turns the sample back by the tracked phase and moves the track by the angle that remains
+$fn: phase_loop_step(loop_state: &mut PhaseLoop, sample: Cplx) -> PhaseStep {
+    $var: Cplx corrected <- cx_mul(sample, cx_polar(1.0, -loop_state.phase));
+    $var: float64 error <- cx_arg(corrected);
+    loop_state.frequency <- loop_state.frequency + loop_state.integral * error;
+    $var: float64 phase <- loop_state.phase + loop_state.frequency + loop_state.proportional * error;
+    loop_state.phase <- phase - R_TAU * r_floor((phase + R_PI) / R_TAU);
+    loop_state.spread <- 0.99 * loop_state.spread + 0.01 * r_abs(error);
+    loop_state.samples <- loop_state.samples + 1;
+    $ret PhaseStep { corrected: corrected, error: error };
+}
+
+# after a hundred samples, whether the smoothed magnitude of the error is below a tenth of a radian
+$fn: phase_loop_locked(loop_state: &PhaseLoop) -> bool { $ret loop_state.samples >= 100 && loop_state.spread < 0.1; }
+
+$struct: GainControl {
+    float64 target;
+    float64 attack;
+    float64 decay;
+    float64 power;
+}
+
+# the time constants are in samples: the attack applies while the signal grows, the decay while it fades
+$fn: gain_control_make(target_root_mean_square: float64, attack_samples: float64, decay_samples: float64) -> Result[GainControl, LoopFault] {
+    $if (!(target_root_mean_square > 0.0) || !(attack_samples > 0.0) || !(decay_samples > 0.0)) { $ret Result[GainControl, LoopFault]::Err(LoopFault::InvalidArgument); }
+    $ret Result[GainControl, LoopFault]::Ok(GainControl {
+        target: target_root_mean_square, attack: 1.0 - r_exp(-1.0 / attack_samples), decay: 1.0 - r_exp(-1.0 / decay_samples),
+        power: target_root_mean_square * target_root_mean_square
+    });
+}
+
+# the gain is limited to a million so that silence does not grow without bound
+$fn: gain_control_step(control: &mut GainControl, sample: Cplx) -> Cplx {
+    $var: float64 now <- cx_norm_sq(sample);
+    $var: float64 weight <- control.decay;
+    $if (now > control.power) { weight <- control.attack; }
+    control.power <- control.power + weight * (now - control.power);
+    $var: float64 gain <- 1000000.0;
+    $if (control.power > 0.0) {
+        $var: float64 wanted <- control.target / r_sqrt(control.power);
+        $if (wanted < gain) { gain <- wanted; }
+    }
+    $ret cx_scale(sample, gain);
+}

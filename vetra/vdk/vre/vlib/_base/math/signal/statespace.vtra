@@ -1,0 +1,989 @@
+$lang: 6;
+# Linear state space systems of docs/std/math/std-signals-library.md in float64: construction and transfer function
+# conversion, interconnection, change of basis, discretisation through the matrix exponential or the blended bilinear
+# rule, simulation, frequency response, controllability and observability, the linear matrix equations of the gramians,
+# the quadratic regulator and single input pole placement. Matrices are flat row major lists. Every operation refuses
+# what it cannot answer; sizes above the stated bounds are refused rather than answered without accuracy.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+$import: ../kernel/poly;
+
+$const: uint64 _SS_HIGHEST_STATES <- 64;
+# characteristic polynomials in coefficient form lose their accuracy beyond this order
+$const: uint64 _SS_HIGHEST_COEFFICIENT_STATES <- 10;
+# the matrix equations are solved as one linear system of states squared unknowns
+$const: uint64 _SS_HIGHEST_EQUATION_STATES <- 24;
+
+$enum: StateFault { InvalidArgument, TooLarge, Singular, NotStable, NoSolution, NotControllable }
+
+# x' = a x + b u (or the next state when period is above zero), y = c x + d u
+$struct: StateSpace {
+    $list[float64] a;
+    $list[float64] b;
+    $list[float64] c;
+    $list[float64] d;
+    uint64 states;
+    uint64 inputs;
+    uint64 outputs;
+    float64 period;
+}
+
+# numerators holds one row of states plus one coefficients per output, highest power first like the denominator
+$struct: StateTransfer {
+    $list[float64] numerators;
+    $list[float64] denominator;
+}
+
+$struct: StateRun {
+    $list[float64] outputs;
+    $list[float64] states;
+    $list[float64] last;
+}
+
+$struct: Regulator {
+    $list[float64] gain;
+    $list[float64] cost;
+    float64 residual;
+}
+
+# ---------------------------------------------------------------- flat matrices
+
+$fn: _ss_zeros(n: uint64) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < n) { out.push(0.0); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _ss_identity(n: uint64) -> $list[float64] {
+    $var: $list[float64] out <- _ss_zeros(n * n);
+    $var: uint64 i <- 0;
+    $while (i < n) { out[i * n + i] <- 1.0; i <- i + 1; }
+    $ret out;
+}
+
+$fn: _ss_mul(x: &$list[float64], y: &$list[float64], rows: uint64, inner: uint64, cols: uint64) -> $list[float64] {
+    $var: $list[float64] out <- _ss_zeros(rows * cols);
+    $var: uint64 i <- 0;
+    $while (i < rows) {
+        $var: uint64 k <- 0;
+        $while (k < inner) {
+            $var: float64 v <- x[i * inner + k];
+            $var: uint64 j <- 0;
+            $while (j < cols) { out[i * cols + j] <- out[i * cols + j] + v * y[k * cols + j]; j <- j + 1; }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# x + scale y
+$fn: _ss_add(x: &$list[float64], y: &$list[float64], scale: float64) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { out.push(x[i] + scale * y[i]); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _ss_scaled(x: &$list[float64], scale: float64) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { out.push(x[i] * scale); i <- i + 1; }
+    $ret out;
+}
+
+$fn: _ss_transpose(x: &$list[float64], rows: uint64, cols: uint64) -> $list[float64] {
+    $var: $list[float64] out <- _ss_zeros(rows * cols);
+    $var: uint64 i <- 0;
+    $while (i < rows) {
+        $var: uint64 j <- 0;
+        $while (j < cols) { out[j * rows + i] <- x[i * cols + j]; j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# the largest column sum of magnitudes
+$fn: _ss_norm(x: &$list[float64], rows: uint64, cols: uint64) -> float64 {
+    $var: float64 best <- 0.0;
+    $var: uint64 j <- 0;
+    $while (j < cols) {
+        $var: float64 sum <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < rows) { sum <- sum + r_abs(x[i * cols + j]); i <- i + 1; }
+        $if (sum > best) { best <- sum; }
+        j <- j + 1;
+    }
+    $ret best;
+}
+
+$fn: _ss_all_finite(x: &$list[float64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { $if (!r_is_finite(x[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# copies a block of rows by cols into the target of the given width
+$fn: _ss_put(target: &mut $list[float64], width: uint64, top: uint64, left: uint64, block: &$list[float64], rows: uint64, cols: uint64) -> void {
+    $var: uint64 i <- 0;
+    $while (i < rows) {
+        $var: uint64 j <- 0;
+        $while (j < cols) { target[(top + i) * width + left + j] <- block[i * cols + j]; j <- j + 1; }
+        i <- i + 1;
+    }
+}
+
+$fn: _ss_block(source: &$list[float64], width: uint64, top: uint64, left: uint64, rows: uint64, cols: uint64) -> $list[float64] {
+    $var: $list[float64] out <- $list[float64]::new();
+    $var: uint64 i <- 0;
+    $while (i < rows) {
+        $var: uint64 j <- 0;
+        $while (j < cols) { out.push(source[(top + i) * width + left + j]); j <- j + 1; }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# the solution of x z = y for a square x of size n and y of n by m, by elimination with partial pivoting;
+# the determinant magnitude is returned through its natural logarithm
+$fn: _ss_eliminate(x: &$list[float64], y: &$list[float64], n: uint64, m: uint64, log_det: &mut $list[float64]) -> Result[$list[float64], StateFault] {
+    $var: $list[float64] w <- x.clone();
+    $var: $list[float64] z <- y.clone();
+    $var: float64 floor <- _ss_norm(x, n, n) * 0.00000000000000022 * (n as float64);
+    $var: float64 total <- 0.0;
+    $var: uint64 col <- 0;
+    $while (col < n) {
+        $var: uint64 best <- col;
+        $var: uint64 row <- col + 1;
+        $while (row < n) { $if (r_abs(w[row * n + col]) > r_abs(w[best * n + col])) { best <- row; } row <- row + 1; }
+        $var: float64 pivot <- w[best * n + col];
+        $if (!(r_abs(pivot) > floor)) { $ret Result[$list[float64], StateFault]::Err(StateFault::Singular); }
+        total <- total + r_ln(r_abs(pivot));
+        $if (best != col) {
+            $var: uint64 j <- 0;
+            $while (j < n) { $var: float64 t <- w[col * n + j]; w[col * n + j] <- w[best * n + j]; w[best * n + j] <- t; j <- j + 1; }
+            j <- 0;
+            $while (j < m) { $var: float64 t <- z[col * m + j]; z[col * m + j] <- z[best * m + j]; z[best * m + j] <- t; j <- j + 1; }
+        }
+        row <- 0;
+        $while (row < n) {
+            $if (row != col) {
+                $var: float64 f <- w[row * n + col] / pivot;
+                $if (f != 0.0) {
+                    $var: uint64 j <- col;
+                    $while (j < n) { w[row * n + j] <- w[row * n + j] - f * w[col * n + j]; j <- j + 1; }
+                    j <- 0;
+                    $while (j < m) { z[row * m + j] <- z[row * m + j] - f * z[col * m + j]; j <- j + 1; }
+                }
+            }
+            row <- row + 1;
+        }
+        col <- col + 1;
+    }
+    col <- 0;
+    $while (col < n) {
+        $var: uint64 j <- 0;
+        $while (j < m) { z[col * m + j] <- z[col * m + j] / w[col * n + col]; j <- j + 1; }
+        col <- col + 1;
+    }
+    log_det.push(total);
+    $ret Result[$list[float64], StateFault]::Ok(z);
+}
+
+$fn: _ss_solve(x: &$list[float64], y: &$list[float64], n: uint64, m: uint64) -> Result[$list[float64], StateFault] {
+    $var: $list[float64] unused <- $list[float64]::new();
+    $ret _ss_eliminate(x, y, n, m, &mut unused);
+}
+
+# ---------------------------------------------------------------- matrix exponential
+
+# the exponential of a square matrix by the diagonal rational approximant of degree thirteen with scaling and squaring
+$fn: matrix_exponential(x: &$list[float64], n: uint64) -> Result[$list[float64], StateFault] {
+    $if (n == 0 || n > 3 * _SS_HIGHEST_STATES || x.len() != n * n || !_ss_all_finite(x)) {
+        $ret Result[$list[float64], StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: float64 norm <- _ss_norm(x, n, n);
+    $var: uint64 halvings <- 0;
+    $var: float64 scale <- 1.0;
+    $while (norm * scale > 5.371920351148152 && halvings < 1000) { scale <- scale * 0.5; halvings <- halvings + 1; }
+    $if (halvings > 60) { $ret Result[$list[float64], StateFault]::Err(StateFault::TooLarge); }
+    $var: $list[float64] k <- [64764752532480000.0, 32382376266240000.0, 7771770303897600.0, 1187353796428800.0,
+        129060195264000.0, 10559470521600.0, 670442572800.0, 33522128640.0, 1323241920.0, 40840800.0, 960960.0, 16380.0, 182.0, 1.0];
+    $var: $list[float64] s <- _ss_scaled(x, scale);
+    $var: $list[float64] one <- _ss_identity(n);
+    $var: $list[float64] two <- _ss_mul(&s, &s, n, n, n);
+    $var: $list[float64] four <- _ss_mul(&two, &two, n, n, n);
+    $var: $list[float64] six <- _ss_mul(&four, &two, n, n, n);
+    $var: $list[float64] high <- _ss_scaled(&six, k[13]);
+    high <- _ss_add(&high, &four, k[11]);
+    high <- _ss_add(&high, &two, k[9]);
+    $var: $list[float64] odd <- _ss_mul(&six, &high, n, n, n);
+    odd <- _ss_add(&odd, &six, k[7]);
+    odd <- _ss_add(&odd, &four, k[5]);
+    odd <- _ss_add(&odd, &two, k[3]);
+    odd <- _ss_add(&odd, &one, k[1]);
+    $var: $list[float64] u <- _ss_mul(&s, &odd, n, n, n);
+    $var: $list[float64] upper <- _ss_scaled(&six, k[12]);
+    upper <- _ss_add(&upper, &four, k[10]);
+    upper <- _ss_add(&upper, &two, k[8]);
+    $var: $list[float64] v <- _ss_mul(&six, &upper, n, n, n);
+    v <- _ss_add(&v, &six, k[6]);
+    v <- _ss_add(&v, &four, k[4]);
+    v <- _ss_add(&v, &two, k[2]);
+    v <- _ss_add(&v, &one, k[0]);
+    $var: $list[float64] below <- _ss_add(&v, &u, -1.0);
+    $var: $list[float64] above <- _ss_add(&v, &u, 1.0);
+    $var: Result[$list[float64], StateFault] solved <- _ss_solve(&below, &above, n, n);
+    $if (solved.is_err()) { $ret solved; }
+    $var: $list[float64] out <- solved.unwrap();
+    $var: uint64 i <- 0;
+    $while (i < halvings) { out <- _ss_mul(&out, &out, n, n, n); i <- i + 1; }
+    $if (!_ss_all_finite(&out)) { $ret Result[$list[float64], StateFault]::Err(StateFault::TooLarge); }
+    $ret Result[$list[float64], StateFault]::Ok(out);
+}
+
+# ---------------------------------------------------------------- construction
+
+$fn: _ss_shaped(s: &StateSpace) -> bool {
+    $if (s.states == 0 || s.states > _SS_HIGHEST_STATES || s.inputs == 0 || s.inputs > _SS_HIGHEST_STATES) { $ret false; }
+    $if (s.outputs == 0 || s.outputs > _SS_HIGHEST_STATES || !(s.period >= 0.0) || !r_is_finite(s.period)) { $ret false; }
+    $if (s.a.len() != s.states * s.states || s.b.len() != s.states * s.inputs) { $ret false; }
+    $if (s.c.len() != s.outputs * s.states || s.d.len() != s.outputs * s.inputs) { $ret false; }
+    $ret _ss_all_finite(&s.a) && _ss_all_finite(&s.b) && _ss_all_finite(&s.c) && _ss_all_finite(&s.d);
+}
+
+$fn: _ss_build(a: $list[float64], b: $list[float64], c: $list[float64], d: $list[float64], n: uint64, m: uint64, p: uint64, period: float64) -> Result[StateSpace, StateFault] {
+    $var: StateSpace s <- StateSpace { a: a, b: b, c: c, d: d, states: n, inputs: m, outputs: p, period: period };
+    $if (!_ss_shaped(&s)) { $ret Result[StateSpace, StateFault]::Err(StateFault::InvalidArgument); }
+    $ret Result[StateSpace, StateFault]::Ok(s);
+}
+
+# a period of zero is a continuous system
+$fn: state_space_make(a: &$list[float64], b: &$list[float64], c: &$list[float64], d: &$list[float64], states: uint64, inputs: uint64, outputs: uint64, period: float64) -> Result[StateSpace, StateFault] {
+    $ret _ss_build(a.clone(), b.clone(), c.clone(), d.clone(), states, inputs, outputs, period);
+}
+
+# the controllable companion form of a proper single input single output ratio, coefficients highest power first
+$fn: state_space_from_transfer(numerator: &$list[float64], denominator: &$list[float64], period: float64) -> Result[StateSpace, StateFault] {
+    $var: uint64 size <- denominator.len();
+    $if (size < 2 || numerator.len() == 0 || numerator.len() > size || denominator[0] == 0.0) {
+        $ret Result[StateSpace, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: uint64 n <- size - 1;
+    $if (n > _SS_HIGHEST_STATES) { $ret Result[StateSpace, StateFault]::Err(StateFault::TooLarge); }
+    $var: float64 lead <- denominator[0];
+    $var: $list[float64] top <- _ss_zeros(size);
+    $var: uint64 pad <- size - numerator.len();
+    $var: uint64 i <- 0;
+    $while (i < numerator.len()) { top[pad + i] <- numerator[i] / lead; i <- i + 1; }
+    $var: $list[float64] a <- _ss_zeros(n * n);
+    $var: $list[float64] b <- _ss_zeros(n);
+    $var: $list[float64] c <- _ss_zeros(n);
+    $var: $list[float64] d <- [top[0]];
+    b[0] <- 1.0;
+    i <- 0;
+    $while (i < n) {
+        $var: float64 low <- denominator[i + 1] / lead;
+        a[i] <- -low;
+        c[i] <- top[i + 1] - low * top[0];
+        $if (i + 1 < n) { a[(i + 1) * n + i] <- 1.0; }
+        i <- i + 1;
+    }
+    $ret _ss_build(a, b, c, d, n, 1, 1, period);
+}
+
+# the transfer functions from one input to every output
+$fn: state_space_transfer(s: &StateSpace, input: uint64) -> Result[StateTransfer, StateFault] {
+    $if (!_ss_shaped(s) || input >= s.inputs) { $ret Result[StateTransfer, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- s.states;
+    $if (n > _SS_HIGHEST_COEFFICIENT_STATES) { $ret Result[StateTransfer, StateFault]::Err(StateFault::TooLarge); }
+    $var: $list[float64] column <- _ss_block(&s.b, s.inputs, 0, input, n, 1);
+    $var: $list[float64] den <- [1.0];
+    # the coefficients of the adjugate of s i minus a, one matrix per power
+    $var: $list[float64] middle <- _ss_zeros(s.outputs * n);
+    $var: $list[float64] m <- _ss_identity(n);
+    $var: uint64 k <- 1;
+    $while (k <= n) {
+        $var: $list[float64] through <- _ss_mul(&m, &column, n, n, 1);
+        $var: $list[float64] seen <- _ss_mul(&s.c, &through, s.outputs, n, 1);
+        $var: uint64 row <- 0;
+        $while (row < s.outputs) { middle[row * n + (k - 1)] <- seen[row]; row <- row + 1; }
+        $var: $list[float64] am <- _ss_mul(&s.a, &m, n, n, n);
+        $var: float64 trace <- 0.0;
+        $var: uint64 i <- 0;
+        $while (i < n) { trace <- trace + am[i * n + i]; i <- i + 1; }
+        $var: float64 coefficient <- -trace / (k as float64);
+        den.push(coefficient);
+        i <- 0;
+        $while (i < n) { am[i * n + i] <- am[i * n + i] + coefficient; i <- i + 1; }
+        m <- am;
+        k <- k + 1;
+    }
+    $var: $list[float64] tops <- $list[float64]::new();
+    $var: uint64 row <- 0;
+    $while (row < s.outputs) {
+        $var: float64 direct <- s.d[row * s.inputs + input];
+        tops.push(direct);
+        $var: uint64 i <- 0;
+        $while (i < n) { tops.push(middle[row * n + i] + direct * den[i + 1]); i <- i + 1; }
+        row <- row + 1;
+    }
+    $ret Result[StateTransfer, StateFault]::Ok(StateTransfer { numerators: tops, denominator: den });
+}
+
+$fn: state_space_poles(s: &StateSpace) -> Result[$list[Cplx], StateFault] {
+    $var: Result[StateTransfer, StateFault] got <- state_space_transfer(s, 0);
+    $if (got.is_err()) { $ret Result[$list[Cplx], StateFault]::Err(got.unwrap_err()); }
+    $var: StateTransfer t <- got.unwrap();
+    $var: $list[float64] rising <- $list[float64]::new();
+    $var: uint64 i <- t.denominator.len();
+    $while (i > 0) { i <- i - 1; rising.push(t.denominator[i]); }
+    $var: Result[$list[Cplx], MathError] found <- poly_roots(&rising);
+    $if (found.is_err()) { $ret Result[$list[Cplx], StateFault]::Err(StateFault::NoSolution); }
+    $ret Result[$list[Cplx], StateFault]::Ok(found.unwrap());
+}
+
+# ---------------------------------------------------------------- interconnection
+
+# the output of the first system drives the second
+$fn: state_space_series(first: &StateSpace, second: &StateSpace) -> Result[StateSpace, StateFault] {
+    $if (!_ss_shaped(first) || !_ss_shaped(second) || first.outputs != second.inputs || first.period != second.period) {
+        $ret Result[StateSpace, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: uint64 f <- first.states;
+    $var: uint64 g <- second.states;
+    $var: uint64 n <- f + g;
+    $if (n > _SS_HIGHEST_STATES) { $ret Result[StateSpace, StateFault]::Err(StateFault::TooLarge); }
+    $var: uint64 m <- first.inputs;
+    $var: uint64 p <- second.outputs;
+    $var: uint64 link <- first.outputs;
+    $var: $list[float64] a <- _ss_zeros(n * n);
+    _ss_put(&mut a, n, 0, 0, &first.a, f, f);
+    $var: $list[float64] cross <- _ss_mul(&second.b, &first.c, g, link, f);
+    _ss_put(&mut a, n, f, 0, &cross, g, f);
+    _ss_put(&mut a, n, f, f, &second.a, g, g);
+    $var: $list[float64] b <- _ss_zeros(n * m);
+    _ss_put(&mut b, m, 0, 0, &first.b, f, m);
+    $var: $list[float64] fed <- _ss_mul(&second.b, &first.d, g, link, m);
+    _ss_put(&mut b, m, f, 0, &fed, g, m);
+    $var: $list[float64] c <- _ss_zeros(p * n);
+    $var: $list[float64] seen <- _ss_mul(&second.d, &first.c, p, link, f);
+    _ss_put(&mut c, n, 0, 0, &seen, p, f);
+    _ss_put(&mut c, n, 0, f, &second.c, p, g);
+    $var: $list[float64] d <- _ss_mul(&second.d, &first.d, p, link, m);
+    $ret _ss_build(a, b, c, d, n, m, p, first.period);
+}
+
+# both systems see the same input and their outputs are added
+$fn: state_space_parallel(first: &StateSpace, second: &StateSpace) -> Result[StateSpace, StateFault] {
+    $if (!_ss_shaped(first) || !_ss_shaped(second) || first.inputs != second.inputs || first.outputs != second.outputs || first.period != second.period) {
+        $ret Result[StateSpace, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: uint64 f <- first.states;
+    $var: uint64 g <- second.states;
+    $var: uint64 n <- f + g;
+    $if (n > _SS_HIGHEST_STATES) { $ret Result[StateSpace, StateFault]::Err(StateFault::TooLarge); }
+    $var: uint64 m <- first.inputs;
+    $var: uint64 p <- first.outputs;
+    $var: $list[float64] a <- _ss_zeros(n * n);
+    _ss_put(&mut a, n, 0, 0, &first.a, f, f);
+    _ss_put(&mut a, n, f, f, &second.a, g, g);
+    $var: $list[float64] b <- _ss_zeros(n * m);
+    _ss_put(&mut b, m, 0, 0, &first.b, f, m);
+    _ss_put(&mut b, m, f, 0, &second.b, g, m);
+    $var: $list[float64] c <- _ss_zeros(p * n);
+    _ss_put(&mut c, n, 0, 0, &first.c, p, f);
+    _ss_put(&mut c, n, 0, f, &second.c, p, g);
+    $var: $list[float64] d <- _ss_add(&first.d, &second.d, 1.0);
+    $ret _ss_build(a, b, c, d, n, m, p, first.period);
+}
+
+# the loop of a plant and a controller that reads the plant output; an algebraic loop without a solution is refused
+$fn: state_space_feedback(plant: &StateSpace, controller: &StateSpace, negative: bool) -> Result[StateSpace, StateFault] {
+    $if (!_ss_shaped(plant) || !_ss_shaped(controller) || plant.outputs != controller.inputs || plant.inputs != controller.outputs || plant.period != controller.period) {
+        $ret Result[StateSpace, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: uint64 f <- plant.states;
+    $var: uint64 g <- controller.states;
+    $var: uint64 n <- f + g;
+    $if (n > _SS_HIGHEST_STATES) { $ret Result[StateSpace, StateFault]::Err(StateFault::TooLarge); }
+    $var: uint64 m <- plant.inputs;
+    $var: uint64 p <- plant.outputs;
+    $var: float64 sign <- 1.0;
+    $if (negative) { sign <- -1.0; }
+    $var: $list[float64] loop <- _ss_mul(&controller.d, &plant.d, m, p, m);
+    $var: $list[float64] one <- _ss_identity(m);
+    $var: $list[float64] lhs <- _ss_add(&one, &loop, -sign);
+    $var: Result[$list[float64], StateFault] got <- _ss_solve(&lhs, &one, m, m);
+    $if (got.is_err()) { $ret Result[StateSpace, StateFault]::Err(StateFault::Singular); }
+    $var: $list[float64] e <- got.unwrap();
+    # the plant input is e r + from_plant x of the plant + from_controller x of the controller
+    $var: $list[float64] through <- _ss_mul(&controller.d, &plant.c, m, p, f);
+    through <- _ss_scaled(&through, sign);
+    $var: $list[float64] from_plant <- _ss_mul(&e, &through, m, m, f);
+    $var: $list[float64] signed <- _ss_scaled(&controller.c, sign);
+    $var: $list[float64] from_controller <- _ss_mul(&e, &signed, m, m, g);
+    $var: $list[float64] moved <- _ss_mul(&plant.d, &from_plant, p, m, f);
+    $var: $list[float64] seen_plant <- _ss_add(&plant.c, &moved, 1.0);
+    $var: $list[float64] seen_controller <- _ss_mul(&plant.d, &from_controller, p, m, g);
+    $var: $list[float64] direct <- _ss_mul(&plant.d, &e, p, m, m);
+    $var: $list[float64] a <- _ss_zeros(n * n);
+    $var: $list[float64] part <- _ss_mul(&plant.b, &from_plant, f, m, f);
+    part <- _ss_add(&plant.a, &part, 1.0);
+    _ss_put(&mut a, n, 0, 0, &part, f, f);
+    part <- _ss_mul(&plant.b, &from_controller, f, m, g);
+    _ss_put(&mut a, n, 0, f, &part, f, g);
+    part <- _ss_mul(&controller.b, &seen_plant, g, p, f);
+    _ss_put(&mut a, n, f, 0, &part, g, f);
+    part <- _ss_mul(&controller.b, &seen_controller, g, p, g);
+    part <- _ss_add(&controller.a, &part, 1.0);
+    _ss_put(&mut a, n, f, f, &part, g, g);
+    $var: $list[float64] b <- _ss_zeros(n * m);
+    part <- _ss_mul(&plant.b, &e, f, m, m);
+    _ss_put(&mut b, m, 0, 0, &part, f, m);
+    part <- _ss_mul(&controller.b, &direct, g, p, m);
+    _ss_put(&mut b, m, f, 0, &part, g, m);
+    $var: $list[float64] c <- _ss_zeros(p * n);
+    _ss_put(&mut c, n, 0, 0, &seen_plant, p, f);
+    _ss_put(&mut c, n, 0, f, &seen_controller, p, g);
+    $ret _ss_build(a, b, c, direct, n, m, p, plant.period);
+}
+
+# the same system in the coordinates z where x = t z
+$fn: state_space_change_basis(s: &StateSpace, t: &$list[float64]) -> Result[StateSpace, StateFault] {
+    $if (!_ss_shaped(s) || t.len() != s.states * s.states) { $ret Result[StateSpace, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- s.states;
+    $var: $list[float64] at <- _ss_mul(&s.a, t, n, n, n);
+    $var: Result[$list[float64], StateFault] a <- _ss_solve(t, &at, n, n);
+    $if (a.is_err()) { $ret Result[StateSpace, StateFault]::Err(a.unwrap_err()); }
+    $var: Result[$list[float64], StateFault] b <- _ss_solve(t, &s.b, n, s.inputs);
+    $if (b.is_err()) { $ret Result[StateSpace, StateFault]::Err(b.unwrap_err()); }
+    $var: $list[float64] c <- _ss_mul(&s.c, t, s.outputs, n, n);
+    $ret _ss_build(a.unwrap(), b.unwrap(), c, s.d.clone(), n, s.inputs, s.outputs, s.period);
+}
+
+# ---------------------------------------------------------------- discretisation
+
+# the equivalent for an input held constant over each period
+$fn: state_space_discretize_hold(s: &StateSpace, period: float64) -> Result[StateSpace, StateFault] {
+    $if (!_ss_shaped(s) || s.period != 0.0 || !(period > 0.0)) { $ret Result[StateSpace, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- s.states;
+    $var: uint64 m <- s.inputs;
+    $var: uint64 size <- n + m;
+    $var: $list[float64] joined <- _ss_zeros(size * size);
+    $var: $list[float64] part <- _ss_scaled(&s.a, period);
+    _ss_put(&mut joined, size, 0, 0, &part, n, n);
+    part <- _ss_scaled(&s.b, period);
+    _ss_put(&mut joined, size, 0, n, &part, n, m);
+    $var: Result[$list[float64], StateFault] got <- matrix_exponential(&joined, size);
+    $if (got.is_err()) { $ret Result[StateSpace, StateFault]::Err(got.unwrap_err()); }
+    $var: $list[float64] e <- got.unwrap();
+    $var: $list[float64] a <- _ss_block(&e, size, 0, 0, n, n);
+    $var: $list[float64] b <- _ss_block(&e, size, 0, n, n, m);
+    $ret _ss_build(a, b, s.c.clone(), s.d.clone(), n, m, s.outputs, period);
+}
+
+# the equivalent for an input that runs in a straight line from one sample to the next; the state of the result is
+# shifted by the input, so it is not the state of the continuous system
+$fn: state_space_discretize_ramp(s: &StateSpace, period: float64) -> Result[StateSpace, StateFault] {
+    $if (!_ss_shaped(s) || s.period != 0.0 || !(period > 0.0)) { $ret Result[StateSpace, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- s.states;
+    $var: uint64 m <- s.inputs;
+    $var: uint64 size <- n + 2 * m;
+    $var: $list[float64] joined <- _ss_zeros(size * size);
+    $var: $list[float64] part <- _ss_scaled(&s.a, period);
+    _ss_put(&mut joined, size, 0, 0, &part, n, n);
+    part <- _ss_scaled(&s.b, period);
+    _ss_put(&mut joined, size, 0, n, &part, n, m);
+    part <- _ss_identity(m);
+    _ss_put(&mut joined, size, n, n + m, &part, m, m);
+    $var: Result[$list[float64], StateFault] got <- matrix_exponential(&joined, size);
+    $if (got.is_err()) { $ret Result[StateSpace, StateFault]::Err(got.unwrap_err()); }
+    $var: $list[float64] e <- got.unwrap();
+    $var: $list[float64] a <- _ss_block(&e, size, 0, 0, n, n);
+    $var: $list[float64] level <- _ss_block(&e, size, 0, n, n, m);
+    $var: $list[float64] slope <- _ss_block(&e, size, 0, n + m, n, m);
+    $var: $list[float64] carried <- _ss_mul(&a, &slope, n, n, m);
+    $var: $list[float64] b <- _ss_add(&level, &slope, -1.0);
+    b <- _ss_add(&b, &carried, 1.0);
+    $var: $list[float64] seen <- _ss_mul(&s.c, &slope, s.outputs, n, m);
+    $var: $list[float64] d <- _ss_add(&s.d, &seen, 1.0);
+    $ret _ss_build(a, b, s.c.clone(), d, n, m, s.outputs, period);
+}
+
+# the blended rule: weight zero is the forward step, one half the bilinear map, one the backward step
+$fn: state_space_discretize_blended(s: &StateSpace, period: float64, weight: float64) -> Result[StateSpace, StateFault] {
+    $if (!_ss_shaped(s) || s.period != 0.0 || !(period > 0.0) || !(weight >= 0.0 && weight <= 1.0)) {
+        $ret Result[StateSpace, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: uint64 n <- s.states;
+    $var: $list[float64] one <- _ss_identity(n);
+    $var: $list[float64] lhs <- _ss_add(&one, &s.a, -weight * period);
+    $var: $list[float64] rhs <- _ss_add(&one, &s.a, (1.0 - weight) * period);
+    $var: Result[$list[float64], StateFault] a <- _ss_solve(&lhs, &rhs, n, n);
+    $if (a.is_err()) { $ret Result[StateSpace, StateFault]::Err(a.unwrap_err()); }
+    $var: $list[float64] stepped <- _ss_scaled(&s.b, period);
+    $var: Result[$list[float64], StateFault] b <- _ss_solve(&lhs, &stepped, n, s.inputs);
+    $if (b.is_err()) { $ret Result[StateSpace, StateFault]::Err(b.unwrap_err()); }
+    $var: Result[$list[float64], StateFault] inverse <- _ss_solve(&lhs, &one, n, n);
+    $if (inverse.is_err()) { $ret Result[StateSpace, StateFault]::Err(inverse.unwrap_err()); }
+    $var: $list[float64] over <- inverse.unwrap();
+    $var: $list[float64] c <- _ss_mul(&s.c, &over, s.outputs, n, n);
+    $var: $list[float64] bd <- b.unwrap();
+    $var: $list[float64] seen <- _ss_mul(&s.c, &bd, s.outputs, n, s.inputs);
+    $var: $list[float64] d <- _ss_add(&s.d, &seen, weight);
+    $ret _ss_build(a.unwrap(), bd, c, d, n, s.inputs, s.outputs, period);
+}
+
+# ---------------------------------------------------------------- response
+
+# runs a discrete system over the input rows; an empty initial state is zero
+$fn: state_space_simulate(s: &StateSpace, input: &$list[float64], initial: &$list[float64]) -> Result[StateRun, StateFault] {
+    $if (!_ss_shaped(s) || !(s.period > 0.0) || input.len() % s.inputs != 0 || (initial.len() != 0 && initial.len() != s.states)) {
+        $ret Result[StateRun, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: uint64 n <- s.states;
+    $var: $list[float64] x <- _ss_zeros(n);
+    $if (initial.len() != 0) { x <- initial.clone(); }
+    $var: $list[float64] ys <- $list[float64]::new();
+    $var: $list[float64] xs <- $list[float64]::new();
+    $var: uint64 rows <- input.len() // s.inputs;
+    $var: uint64 t <- 0;
+    $while (t < rows) {
+        $var: uint64 i <- 0;
+        $while (i < n) { xs.push(x[i]); i <- i + 1; }
+        i <- 0;
+        $while (i < s.outputs) {
+            $var: float64 y <- 0.0;
+            $var: uint64 j <- 0;
+            $while (j < n) { y <- y + s.c[i * n + j] * x[j]; j <- j + 1; }
+            j <- 0;
+            $while (j < s.inputs) { y <- y + s.d[i * s.inputs + j] * input[t * s.inputs + j]; j <- j + 1; }
+            ys.push(y);
+            i <- i + 1;
+        }
+        $var: $list[float64] next <- _ss_zeros(n);
+        i <- 0;
+        $while (i < n) {
+            $var: float64 v <- 0.0;
+            $var: uint64 j <- 0;
+            $while (j < n) { v <- v + s.a[i * n + j] * x[j]; j <- j + 1; }
+            j <- 0;
+            $while (j < s.inputs) { v <- v + s.b[i * s.inputs + j] * input[t * s.inputs + j]; j <- j + 1; }
+            next[i] <- v;
+            i <- i + 1;
+        }
+        x <- next;
+        t <- t + 1;
+    }
+    $ret Result[StateRun, StateFault]::Ok(StateRun { outputs: ys, states: xs, last: x });
+}
+
+# the outputs of a discrete system for a unit step on one input, from a zero state
+$fn: state_space_step_response(s: &StateSpace, input: uint64, count: uint64) -> Result[StateRun, StateFault] {
+    $if (!_ss_shaped(s) || input >= s.inputs || count == 0 || count > 1000000) { $ret Result[StateRun, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: $list[float64] u <- _ss_zeros(count * s.inputs);
+    $var: uint64 t <- 0;
+    $while (t < count) { u[t * s.inputs + input] <- 1.0; t <- t + 1; }
+    $var: $list[float64] rest <- $list[float64]::new();
+    $ret state_space_simulate(s, &u, &rest);
+}
+
+# the transfer matrix, outputs by inputs, at an angular frequency in radians per second
+$fn: state_space_response(s: &StateSpace, omega: float64) -> Result[$list[Cplx], StateFault] {
+    $if (!_ss_shaped(s) || !r_is_finite(omega)) { $ret Result[$list[Cplx], StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- s.states;
+    $var: float64 re <- 0.0;
+    $var: float64 im <- omega;
+    $if (s.period > 0.0) { re <- r_cos(omega * s.period); im <- r_sin(omega * s.period); }
+    # the complex system written as a real one of twice the size
+    $var: $list[float64] lhs <- _ss_zeros(4 * n * n);
+    $var: $list[float64] one <- _ss_identity(n);
+    $var: $list[float64] real <- _ss_scaled(&one, re);
+    real <- _ss_add(&real, &s.a, -1.0);
+    $var: $list[float64] turned <- _ss_scaled(&one, im);
+    $var: $list[float64] against <- _ss_scaled(&one, -im);
+    _ss_put(&mut lhs, 2 * n, 0, 0, &real, n, n);
+    _ss_put(&mut lhs, 2 * n, 0, n, &against, n, n);
+    _ss_put(&mut lhs, 2 * n, n, 0, &turned, n, n);
+    _ss_put(&mut lhs, 2 * n, n, n, &real, n, n);
+    $var: $list[float64] rhs <- _ss_zeros(2 * n * s.inputs);
+    _ss_put(&mut rhs, s.inputs, 0, 0, &s.b, n, s.inputs);
+    $var: Result[$list[float64], StateFault] got <- _ss_solve(&lhs, &rhs, 2 * n, s.inputs);
+    $if (got.is_err()) { $ret Result[$list[Cplx], StateFault]::Err(got.unwrap_err()); }
+    $var: $list[float64] z <- got.unwrap();
+    $var: $list[float64] zr <- _ss_block(&z, s.inputs, 0, 0, n, s.inputs);
+    $var: $list[float64] zi <- _ss_block(&z, s.inputs, n, 0, n, s.inputs);
+    $var: $list[float64] yr <- _ss_mul(&s.c, &zr, s.outputs, n, s.inputs);
+    $var: $list[float64] yi <- _ss_mul(&s.c, &zi, s.outputs, n, s.inputs);
+    $var: $list[Cplx] out <- $list[Cplx]::new();
+    $var: uint64 i <- 0;
+    $while (i < s.d.len()) { out.push(cx(yr[i] + s.d[i], yi[i])); i <- i + 1; }
+    $ret Result[$list[Cplx], StateFault]::Ok(out);
+}
+
+# ---------------------------------------------------------------- structure
+
+# b, a b, a squared b and so on side by side: states rows by states times inputs columns
+$fn: state_space_controllability(s: &StateSpace) -> Result[$list[float64], StateFault] {
+    $if (!_ss_shaped(s)) { $ret Result[$list[float64], StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- s.states;
+    $var: uint64 m <- s.inputs;
+    $var: $list[float64] out <- _ss_zeros(n * n * m);
+    $var: $list[float64] block <- s.b.clone();
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        _ss_put(&mut out, n * m, 0, k * m, &block, n, m);
+        block <- _ss_mul(&s.a, &block, n, n, m);
+        k <- k + 1;
+    }
+    $ret Result[$list[float64], StateFault]::Ok(out);
+}
+
+# c, c a, c a squared and so on one under the other: states times outputs rows by states columns
+$fn: state_space_observability(s: &StateSpace) -> Result[$list[float64], StateFault] {
+    $if (!_ss_shaped(s)) { $ret Result[$list[float64], StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- s.states;
+    $var: uint64 p <- s.outputs;
+    $var: $list[float64] out <- _ss_zeros(n * n * p);
+    $var: $list[float64] block <- s.c.clone();
+    $var: uint64 k <- 0;
+    $while (k < n) {
+        _ss_put(&mut out, n, k * p, 0, &block, p, n);
+        block <- _ss_mul(&block, &s.a, p, n, n);
+        k <- k + 1;
+    }
+    $ret Result[$list[float64], StateFault]::Ok(out);
+}
+
+# the numerical rank by orthogonalisation with column pivoting; a column counts while what is left of it exceeds the
+# tolerance times the longest column
+$fn: matrix_numerical_rank(x: &$list[float64], rows: uint64, cols: uint64, tolerance: float64) -> Result[uint64, StateFault] {
+    $if (rows == 0 || cols == 0 || x.len() != rows * cols || !(tolerance >= 0.0)) { $ret Result[uint64, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: $list[float64] w <- x.clone();
+    $var: float64 first <- 0.0;
+    $var: uint64 rank <- 0;
+    $var: uint64 most <- rows;
+    $if (cols < most) { most <- cols; }
+    $while (rank < most) {
+        $var: uint64 best <- 0;
+        $var: float64 length <- -1.0;
+        $var: uint64 j <- 0;
+        $while (j < cols) {
+            $var: float64 sum <- 0.0;
+            $var: uint64 i <- 0;
+            $while (i < rows) { sum <- sum + w[i * cols + j] * w[i * cols + j]; i <- i + 1; }
+            $if (sum > length) { length <- sum; best <- j; }
+            j <- j + 1;
+        }
+        length <- r_sqrt(length);
+        $if (rank == 0) { first <- length; }
+        $if (!(length > tolerance * first) || length == 0.0) { $break; }
+        $var: $list[float64] q <- _ss_block(&w, cols, 0, best, rows, 1);
+        q <- _ss_scaled(&q, 1.0 / length);
+        j <- 0;
+        $while (j < cols) {
+            $var: float64 along <- 0.0;
+            $var: uint64 i <- 0;
+            $while (i < rows) { along <- along + q[i] * w[i * cols + j]; i <- i + 1; }
+            i <- 0;
+            $while (i < rows) { w[i * cols + j] <- w[i * cols + j] - along * q[i]; i <- i + 1; }
+            j <- j + 1;
+        }
+        rank <- rank + 1;
+    }
+    $ret Result[uint64, StateFault]::Ok(rank);
+}
+
+# ---------------------------------------------------------------- linear matrix equations
+
+# a x + x a transposed + q = 0, or a x a transposed - x + q = 0 when discrete
+$fn: matrix_lyapunov(a: &$list[float64], q: &$list[float64], n: uint64, discrete: bool) -> Result[$list[float64], StateFault] {
+    $if (n == 0 || a.len() != n * n || q.len() != n * n || !_ss_all_finite(a) || !_ss_all_finite(q)) {
+        $ret Result[$list[float64], StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $if (n > _SS_HIGHEST_EQUATION_STATES) { $ret Result[$list[float64], StateFault]::Err(StateFault::TooLarge); }
+    $var: uint64 size <- n * n;
+    $var: $list[float64] lhs <- _ss_zeros(size * size);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j < n) {
+            $var: uint64 row <- i * n + j;
+            $var: uint64 k <- 0;
+            $while (k < n) {
+                $if (discrete) {
+                    $var: uint64 l <- 0;
+                    $while (l < n) { lhs[row * size + k * n + l] <- a[i * n + k] * a[j * n + l]; l <- l + 1; }
+                } $else {
+                    lhs[row * size + k * n + j] <- lhs[row * size + k * n + j] + a[i * n + k];
+                    lhs[row * size + i * n + k] <- lhs[row * size + i * n + k] + a[j * n + k];
+                }
+                k <- k + 1;
+            }
+            $if (discrete) { lhs[row * size + row] <- lhs[row * size + row] - 1.0; }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $var: $list[float64] rhs <- _ss_scaled(q, -1.0);
+    $ret _ss_solve(&lhs, &rhs, size, 1);
+}
+
+# whether every pole lies strictly inside the stable region, decided by the definiteness of the solution of the
+# lyapunov equation with the identity
+$fn: _ss_stable_matrix(a: &$list[float64], n: uint64, discrete: bool) -> Result[bool, StateFault] {
+    $var: $list[float64] one <- _ss_identity(n);
+    $var: Result[$list[float64], StateFault] got <- matrix_lyapunov(a, &one, n, discrete);
+    $if (got.is_err()) {
+        $var: StateFault fault <- got.unwrap_err();
+        $match: fault {
+            StateFault::Singular => { $ret Result[bool, StateFault]::Ok(false); },
+            _ => { $ret Result[bool, StateFault]::Err(fault); },
+        }
+    }
+    $var: $list[float64] x <- got.unwrap();
+    $var: $list[float64] low <- _ss_zeros(n * n);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: uint64 j <- 0;
+        $while (j <= i) {
+            $var: float64 sum <- 0.5 * (x[i * n + j] + x[j * n + i]);
+            $var: uint64 k <- 0;
+            $while (k < j) { sum <- sum - low[i * n + k] * low[j * n + k]; k <- k + 1; }
+            $if (i == j) {
+                $if (!(sum > 0.0)) { $ret Result[bool, StateFault]::Ok(false); }
+                low[i * n + i] <- r_sqrt(sum);
+            } $else {
+                low[i * n + j] <- sum / low[j * n + j];
+            }
+            j <- j + 1;
+        }
+        i <- i + 1;
+    }
+    $ret Result[bool, StateFault]::Ok(true);
+}
+
+$fn: state_space_is_stable(s: &StateSpace) -> Result[bool, StateFault] {
+    $if (!_ss_shaped(s)) { $ret Result[bool, StateFault]::Err(StateFault::InvalidArgument); }
+    $ret _ss_stable_matrix(&s.a, s.states, s.period > 0.0);
+}
+
+$fn: _ss_gramian(s: &StateSpace, of_output: bool) -> Result[$list[float64], StateFault] {
+    $var: Result[bool, StateFault] stable <- state_space_is_stable(s);
+    $if (stable.is_err()) { $ret Result[$list[float64], StateFault]::Err(stable.unwrap_err()); }
+    $if (!stable.unwrap()) { $ret Result[$list[float64], StateFault]::Err(StateFault::NotStable); }
+    $var: uint64 n <- s.states;
+    $if (of_output) {
+        $var: $list[float64] at <- _ss_transpose(&s.a, n, n);
+        $var: $list[float64] ct <- _ss_transpose(&s.c, s.outputs, n);
+        $var: $list[float64] q <- _ss_mul(&ct, &s.c, n, s.outputs, n);
+        $ret matrix_lyapunov(&at, &q, n, s.period > 0.0);
+    }
+    $var: $list[float64] bt <- _ss_transpose(&s.b, n, s.inputs);
+    $var: $list[float64] q <- _ss_mul(&s.b, &bt, n, s.inputs, n);
+    $ret matrix_lyapunov(&s.a, &q, n, s.period > 0.0);
+}
+
+$fn: state_space_controllability_gramian(s: &StateSpace) -> Result[$list[float64], StateFault] { $ret _ss_gramian(s, false); }
+$fn: state_space_observability_gramian(s: &StateSpace) -> Result[$list[float64], StateFault] { $ret _ss_gramian(s, true); }
+
+# ---------------------------------------------------------------- quadratic regulator and placement
+
+# doubling iteration for the discrete riccati equation
+$fn: _ss_riccati_discrete(a: &$list[float64], g: &$list[float64], q: &$list[float64], n: uint64) -> Result[$list[float64], StateFault] {
+    $var: $list[float64] ak <- a.clone();
+    $var: $list[float64] gk <- g.clone();
+    $var: $list[float64] hk <- q.clone();
+    $var: $list[float64] one <- _ss_identity(n);
+    $var: uint64 round <- 0;
+    $while (round < 60) {
+        $var: $list[float64] gh <- _ss_mul(&gk, &hk, n, n, n);
+        $var: $list[float64] w <- _ss_add(&one, &gh, 1.0);
+        $var: Result[$list[float64], StateFault] wa <- _ss_solve(&w, &ak, n, n);
+        $var: Result[$list[float64], StateFault] wg <- _ss_solve(&w, &gk, n, n);
+        $if (wa.is_err() || wg.is_err()) { $ret Result[$list[float64], StateFault]::Err(StateFault::NoSolution); }
+        $var: $list[float64] over_a <- wa.unwrap();
+        $var: $list[float64] over_g <- wg.unwrap();
+        $var: $list[float64] at <- _ss_transpose(&ak, n, n);
+        $var: $list[float64] part <- _ss_mul(&over_g, &at, n, n, n);
+        part <- _ss_mul(&ak, &part, n, n, n);
+        $var: $list[float64] next_g <- _ss_add(&gk, &part, 1.0);
+        part <- _ss_mul(&hk, &over_a, n, n, n);
+        part <- _ss_mul(&at, &part, n, n, n);
+        $var: $list[float64] next_h <- _ss_add(&hk, &part, 1.0);
+        $var: $list[float64] next_a <- _ss_mul(&ak, &over_a, n, n, n);
+        $if (!_ss_all_finite(&next_h) || !_ss_all_finite(&next_a) || !_ss_all_finite(&next_g)) {
+            $ret Result[$list[float64], StateFault]::Err(StateFault::NoSolution);
+        }
+        $var: float64 moved <- _ss_norm(&part, n, n);
+        ak <- next_a;
+        gk <- next_g;
+        hk <- next_h;
+        $if (moved <= 0.000000000000001 * (1.0 + _ss_norm(&hk, n, n))) { $ret Result[$list[float64], StateFault]::Ok(hk); }
+        round <- round + 1;
+    }
+    $ret Result[$list[float64], StateFault]::Err(StateFault::NoSolution);
+}
+
+# the sign function of the hamiltonian matrix for the continuous riccati equation
+$fn: _ss_riccati_continuous(a: &$list[float64], g: &$list[float64], q: &$list[float64], n: uint64) -> Result[$list[float64], StateFault] {
+    $var: uint64 size <- 2 * n;
+    $var: $list[float64] z <- _ss_zeros(size * size);
+    _ss_put(&mut z, size, 0, 0, a, n, n);
+    $var: $list[float64] part <- _ss_scaled(g, -1.0);
+    _ss_put(&mut z, size, 0, n, &part, n, n);
+    part <- _ss_scaled(q, -1.0);
+    _ss_put(&mut z, size, n, 0, &part, n, n);
+    part <- _ss_transpose(a, n, n);
+    part <- _ss_scaled(&part, -1.0);
+    _ss_put(&mut z, size, n, n, &part, n, n);
+    $var: $list[float64] one <- _ss_identity(size);
+    $var: uint64 round <- 0;
+    $var: bool settled <- false;
+    $while (round < 100 && !settled) {
+        $var: $list[float64] log_det <- $list[float64]::new();
+        $var: Result[$list[float64], StateFault] got <- _ss_eliminate(&z, &one, size, size, &mut log_det);
+        $if (got.is_err()) { $ret Result[$list[float64], StateFault]::Err(StateFault::NoSolution); }
+        $var: $list[float64] inverse <- got.unwrap();
+        $var: float64 c <- r_exp(-log_det[0] / (size as float64));
+        $var: $list[float64] next <- _ss_scaled(&z, 0.5 * c);
+        next <- _ss_add(&next, &inverse, 0.5 / c);
+        $var: $list[float64] change <- _ss_add(&next, &z, -1.0);
+        settled <- _ss_norm(&change, size, size) <= 0.000000000001 * _ss_norm(&next, size, size);
+        z <- next;
+        round <- round + 1;
+    }
+    $if (!settled) { $ret Result[$list[float64], StateFault]::Err(StateFault::NoSolution); }
+    z <- _ss_add(&z, &one, 1.0);
+    # the first block column of z plus the second times x vanishes
+    $var: $list[float64] right <- _ss_block(&z, size, 0, n, size, n);
+    $var: $list[float64] left <- _ss_block(&z, size, 0, 0, size, n);
+    left <- _ss_scaled(&left, -1.0);
+    $var: $list[float64] turned <- _ss_transpose(&right, size, n);
+    $var: $list[float64] normal <- _ss_mul(&turned, &right, n, size, n);
+    $var: $list[float64] target <- _ss_mul(&turned, &left, n, size, n);
+    $var: Result[$list[float64], StateFault] x <- _ss_solve(&normal, &target, n, n);
+    $if (x.is_err()) { $ret Result[$list[float64], StateFault]::Err(StateFault::NoSolution); }
+    $ret x;
+}
+
+# the state feedback u = -gain x that minimises the sum or integral of x q x + u r u, with the solution of the riccati
+# equation as the cost matrix; an answer that does not satisfy the equation or does not stabilise is refused
+$fn: state_space_regulator(s: &StateSpace, q: &$list[float64], r: &$list[float64]) -> Result[Regulator, StateFault] {
+    $if (!_ss_shaped(s) || q.len() != s.states * s.states || r.len() != s.inputs * s.inputs || !_ss_all_finite(q) || !_ss_all_finite(r)) {
+        $ret Result[Regulator, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: uint64 n <- s.states;
+    $var: uint64 m <- s.inputs;
+    $if (n > _SS_HIGHEST_EQUATION_STATES) { $ret Result[Regulator, StateFault]::Err(StateFault::TooLarge); }
+    $var: $list[float64] bt <- _ss_transpose(&s.b, n, m);
+    $var: Result[$list[float64], StateFault] weighted <- _ss_solve(r, &bt, m, n);
+    $if (weighted.is_err()) { $ret Result[Regulator, StateFault]::Err(weighted.unwrap_err()); }
+    $var: $list[float64] over <- weighted.unwrap();
+    $var: $list[float64] g <- _ss_mul(&s.b, &over, n, m, n);
+    $var: bool discrete <- s.period > 0.0;
+    $var: Result[$list[float64], StateFault] solved <- Result[$list[float64], StateFault]::Err(StateFault::NoSolution);
+    $if (discrete) { solved <- _ss_riccati_discrete(&s.a, &g, q, n); } $else { solved <- _ss_riccati_continuous(&s.a, &g, q, n); }
+    $if (solved.is_err()) { $ret Result[Regulator, StateFault]::Err(solved.unwrap_err()); }
+    $var: $list[float64] x <- solved.unwrap();
+    $var: $list[float64] xt <- _ss_transpose(&x, n, n);
+    x <- _ss_add(&x, &xt, 1.0);
+    x <- _ss_scaled(&x, 0.5);
+    $var: $list[float64] at <- _ss_transpose(&s.a, n, n);
+    $var: $list[float64] gain <- $list[float64]::new();
+    $var: $list[float64] residual <- $list[float64]::new();
+    $var: float64 scale <- 0.0;
+    $if (discrete) {
+        $var: $list[float64] btx <- _ss_mul(&bt, &x, m, n, n);
+        $var: $list[float64] inner <- _ss_mul(&btx, &s.b, m, n, m);
+        inner <- _ss_add(&inner, r, 1.0);
+        $var: $list[float64] outer <- _ss_mul(&btx, &s.a, m, n, n);
+        $var: Result[$list[float64], StateFault] k <- _ss_solve(&inner, &outer, m, n);
+        $if (k.is_err()) { $ret Result[Regulator, StateFault]::Err(k.unwrap_err()); }
+        gain <- k.unwrap();
+        $var: $list[float64] xa <- _ss_mul(&x, &s.a, n, n, n);
+        $var: $list[float64] axa <- _ss_mul(&at, &xa, n, n, n);
+        $var: $list[float64] xb <- _ss_mul(&x, &s.b, n, n, m);
+        $var: $list[float64] axb <- _ss_mul(&at, &xb, n, n, m);
+        $var: $list[float64] taken <- _ss_mul(&axb, &gain, n, m, n);
+        residual <- _ss_add(&axa, &taken, -1.0);
+        residual <- _ss_add(&residual, q, 1.0);
+        residual <- _ss_add(&residual, &x, -1.0);
+        scale <- _ss_norm(&axa, n, n) + _ss_norm(q, n, n) + _ss_norm(&x, n, n);
+    } $else {
+        gain <- _ss_mul(&over, &x, m, n, n);
+        $var: $list[float64] ax <- _ss_mul(&at, &x, n, n, n);
+        $var: $list[float64] xa <- _ss_mul(&x, &s.a, n, n, n);
+        $var: $list[float64] bk <- _ss_mul(&s.b, &gain, n, m, n);
+        $var: $list[float64] taken <- _ss_mul(&x, &bk, n, n, n);
+        residual <- _ss_add(&ax, &xa, 1.0);
+        residual <- _ss_add(&residual, &taken, -1.0);
+        residual <- _ss_add(&residual, q, 1.0);
+        scale <- _ss_norm(&ax, n, n) + _ss_norm(&xa, n, n) + _ss_norm(&taken, n, n) + _ss_norm(q, n, n);
+    }
+    $var: float64 left <- _ss_norm(&residual, n, n);
+    $if (scale > 0.0) { left <- left / scale; }
+    $if (!(left <= 0.00000001)) { $ret Result[Regulator, StateFault]::Err(StateFault::NoSolution); }
+    $var: $list[float64] bk <- _ss_mul(&s.b, &gain, n, m, n);
+    $var: $list[float64] closed <- _ss_add(&s.a, &bk, -1.0);
+    $var: Result[bool, StateFault] stable <- _ss_stable_matrix(&closed, n, discrete);
+    $if (stable.is_err()) { $ret Result[Regulator, StateFault]::Err(stable.unwrap_err()); }
+    $if (!stable.unwrap()) { $ret Result[Regulator, StateFault]::Err(StateFault::NoSolution); }
+    $ret Result[Regulator, StateFault]::Ok(Regulator { gain: gain, cost: x, residual: left });
+}
+
+# the gain of the steady state estimator, the dual of the regulator: states by outputs. For a discrete system this is
+# the predictor gain
+$fn: state_space_estimator(s: &StateSpace, process: &$list[float64], measurement: &$list[float64]) -> Result[Regulator, StateFault] {
+    $if (!_ss_shaped(s)) { $ret Result[Regulator, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- s.states;
+    $var: uint64 p <- s.outputs;
+    $var: $list[float64] at <- _ss_transpose(&s.a, n, n);
+    $var: $list[float64] ct <- _ss_transpose(&s.c, p, n);
+    $var: $list[float64] bt <- _ss_transpose(&s.b, n, s.inputs);
+    $var: $list[float64] dt <- _ss_transpose(&s.d, p, s.inputs);
+    $var: Result[StateSpace, StateFault] dual <- _ss_build(at, ct, bt, dt, n, p, s.inputs, s.period);
+    $if (dual.is_err()) { $ret Result[Regulator, StateFault]::Err(dual.unwrap_err()); }
+    $var: StateSpace other <- dual.unwrap();
+    $var: Result[Regulator, StateFault] got <- state_space_regulator(&other, process, measurement);
+    $if (got.is_err()) { $ret got; }
+    $var: Regulator found <- got.unwrap();
+    $var: $list[float64] gain <- _ss_transpose(&found.gain, p, n);
+    $ret Result[Regulator, StateFault]::Ok(Regulator { gain: gain, cost: found.cost.clone(), residual: found.residual });
+}
+
+# the gain that gives a single input system the wanted poles, by the formula through the controllability matrix;
+# complex poles come in conjugate pairs. The formula is fragile, so at most five states are accepted
+$fn: state_space_place_poles(s: &StateSpace, wanted: &$list[Cplx]) -> Result[$list[float64], StateFault] {
+    $if (!_ss_shaped(s) || s.inputs != 1 || wanted.len() != s.states) { $ret Result[$list[float64], StateFault]::Err(StateFault::InvalidArgument); }
+    $var: uint64 n <- s.states;
+    $if (n > 5) { $ret Result[$list[float64], StateFault]::Err(StateFault::TooLarge); }
+    # the monic polynomial with the wanted roots, highest power first
+    $var: $list[Cplx] poly <- $list[Cplx]::new();
+    poly.push(cx_one());
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        poly.push(cx_zero());
+        $var: uint64 k <- poly.len() - 1;
+        $while (k > 0) { poly[k] <- cx_sub(poly[k], cx_mul(wanted[i], poly[k - 1])); k <- k - 1; }
+        i <- i + 1;
+    }
+    $var: $list[float64] one <- _ss_identity(n);
+    $var: $list[float64] value <- _ss_identity(n);
+    i <- 1;
+    $while (i <= n) {
+        $if (!(r_abs(poly[i].im) <= 0.000000001 * (1.0 + r_abs(poly[i].re)))) { $ret Result[$list[float64], StateFault]::Err(StateFault::InvalidArgument); }
+        value <- _ss_mul(&value, &s.a, n, n, n);
+        value <- _ss_add(&value, &one, poly[i].re);
+        i <- i + 1;
+    }
+    $var: Result[$list[float64], StateFault] reach <- state_space_controllability(s);
+    $if (reach.is_err()) { $ret reach; }
+    $var: $list[float64] ctrb <- reach.unwrap();
+    $var: Result[$list[float64], StateFault] solved <- _ss_solve(&ctrb, &value, n, n);
+    $if (solved.is_err()) { $ret Result[$list[float64], StateFault]::Err(StateFault::NotControllable); }
+    $var: $list[float64] z <- solved.unwrap();
+    $ret Result[$list[float64], StateFault]::Ok(_ss_block(&z, n, n - 1, 0, 1, n));
+}

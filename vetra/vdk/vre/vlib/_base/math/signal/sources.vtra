@@ -1,6 +1,9 @@
 $lang: 6;
-# Test signals as sample lists: impulses, steps, ramps, swept tones and maximal length binary sequences.
+# Test signals as sample lists: impulses, steps, ramps, swept tones, maximal length binary sequences, periodic and
+# pulsed waveforms, tone sums and noise from a caller supplied source of fractions.
 $import: ../../../stdlib/math/numerics/float/scalar/core;
+$import: ../kernel/real;
+$import: ../random/variates;
 
 $const: float64 _SS_PI <- 3.141592653589793;
 
@@ -105,4 +108,158 @@ $fn: source_maximal_sequence(width: uint64, seed: uint64) -> Option[$list[float6
         i <- i + 1;
     }
     $ret Option[$list[float64]]::Some(out);
+}
+
+# the fraction of a full turn an angle in radians has reached, from zero up to one
+$fn: _ss_turn(angle: float64) -> float64 {
+    $var: float64 t <- angle / (2.0 * _SS_PI);
+    $ret t - r_floor(t);
+}
+
+# one for the first duty share of every turn, minus one for the rest; empty for a duty outside zero to one
+$fn: source_square(angles: &$list[float64], duty: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (!(duty >= 0.0 && duty <= 1.0)) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < angles.len()) {
+        $var: float64 v <- -1.0;
+        $if (_ss_turn(angles[i]) < duty) { v <- 1.0; }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# rises from minus one to one over the width share of every turn and falls back over the rest
+$fn: source_sawtooth(angles: &$list[float64], width: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (!(width >= 0.0 && width <= 1.0)) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < angles.len()) {
+        $var: float64 t <- _ss_turn(angles[i]);
+        $var: float64 v <- 0.0;
+        $if (t < width) { v <- 2.0 * t / width - 1.0; } $else { v <- 1.0 - 2.0 * (t - width) / (1.0 - width); }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# a tone under a bell shaped envelope; the fractional width of the spectrum is measured at the level given in
+# decibels below the peak (a negative number). Empty for a request without meaning.
+$fn: source_gaussian_pulse(times: &$list[float64], center_hertz: float64, fractional_width: float64, level_decibels: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (!(center_hertz >= 0.0 && fractional_width > 0.0 && level_decibels < 0.0)) { $ret out; }
+    $var: float64 span <- _SS_PI * center_hertz * fractional_width;
+    $var: float64 decay <- -(span * span) / (4.0 * r_ln(r_pow(10.0, level_decibels / 20.0)));
+    $var: uint64 i <- 0;
+    $while (i < times.len()) {
+        $var: float64 t <- times[i];
+        out.push(r_exp(-decay * t * t) * r_cos(2.0 * _SS_PI * center_hertz * t));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# a cosine whose frequency in hertz is the polynomial of time with the coefficients given highest power first
+$fn: source_polynomial_sweep(coefficients: &$list[float64], times: &$list[float64], phase: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 n <- coefficients.len();
+    $var: uint64 i <- 0;
+    $while (i < times.len()) {
+        $var: float64 t <- times[i];
+        $var: float64 turns <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < n) { turns <- turns * t + coefficients[k] / ((n - k) as float64); k <- k + 1; }
+        out.push(r_cos(2.0 * _SS_PI * turns * t + phase));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# a cosine whose period moves evenly from that of the first frequency to that of the second; empty unless both
+# frequencies are positive
+$fn: source_hyperbolic_sweep(from_hertz: float64, to_hertz: float64, duration: float64, rate: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (!(from_hertz > 0.0 && to_hertz > 0.0)) { $ret out; }
+    $var: uint64 n <- _ss_sample_count(duration, rate);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 t <- (i as float64) / rate;
+        $var: float64 turns <- from_hertz * t;
+        $if (from_hertz != to_hertz) {
+            $var: float64 pole <- -to_hertz * duration / (from_hertz - to_hertz);
+            turns <- -pole * from_hertz * r_ln(r_abs(1.0 - t / pole));
+        }
+        out.push(r_cos(2.0 * _SS_PI * turns));
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# ones for the first width samples of every period, zeros for the rest; empty for a period of zero
+$fn: source_pulse_train(length: uint64, period: uint64, width: uint64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (period == 0) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: float64 v <- 0.0;
+        $if (i % period < width) { v <- 1.0; }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# sin(pi t) over pi t
+$fn: source_sinc_pulse(times: &$list[float64]) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < times.len()) {
+        $var: float64 x <- _SS_PI * times[i];
+        $var: float64 v <- 1.0;
+        $if (x != 0.0) { v <- r_sin(x) / x; }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# equal tones whose starting phases are spread quadratically over the tones to keep the peak of the sum low
+$fn: source_tone_sum(hertz: &$list[float64], duration: float64, rate: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $var: uint64 count <- hertz.len();
+    $if (count == 0) { $ret out; }
+    $var: uint64 n <- _ss_sample_count(duration, rate);
+    $var: uint64 i <- 0;
+    $while (i < n) {
+        $var: float64 t <- (i as float64) / rate;
+        $var: float64 v <- 0.0;
+        $var: uint64 k <- 0;
+        $while (k < count) {
+            $var: float64 order <- k as float64;
+            v <- v + r_cos(2.0 * _SS_PI * hertz[k] * t - _SS_PI * order * (order + 1.0) / (count as float64));
+            k <- k + 1;
+        }
+        out.push(v);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# independent normal samples drawn through the caller's source of fractions between zero and one
+$fn: source_normal_noise(source: Fn() -> float64, length: uint64, deviation: float64) -> $list[float64] {
+    $var: $list[float64] out <- [];
+    $if (!(deviation >= 0.0)) { $ret out; }
+    $var: uint64 i <- 0;
+    $while (i < length) { out.push(variate_normal(source, 0.0, deviation)); i <- i + 1; }
+    $ret out;
+}
+
+# the running sum of normal noise: a spectrum falling with the square of the frequency
+$fn: source_walk_noise(source: Fn() -> float64, length: uint64, deviation: float64) -> $list[float64] {
+    $var: $list[float64] out <- source_normal_noise(source, length, deviation);
+    $var: uint64 i <- 1;
+    $while (i < out.len()) { out[i] <- out[i] + out[i - 1]; i <- i + 1; }
+    $ret out;
 }
