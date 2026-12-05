@@ -4101,7 +4101,8 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
         $if (at_word(cx, "$static")) {
             lex_next(cx);
             $if (at_word(cx, "$mtd") || at_word(cx, "$method") || at_decl(cx, "$fn")) { $continue; }
-            diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "static class members other than functions");
+            # "$static $attr" is a global of the class, not a field of its values
+            $if (!at_word(cx, "$attr")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "static class members other than functions and attributes"); }
             skip_member(cx); $continue;
         }
         $if (at_word(cx, "$type") || at_word(cx, "$pu") || at_word(cx, "$mem") || at_word(cx, "$store")) {
@@ -8555,6 +8556,12 @@ $fn: parse_path_tid(ptr cx, int64 tid, int64 at) -> void {
         $var: int64 cci <- const_find_mod(cx, cfull, ctl + 2 + ml, rd(ty_rec(cx, tid), 80));
         $if (cci >= 0) {
             $var: ptr ccr <- const_rec(cx, cci);
+            $if (rd(ccr, 56) == 1) {
+                # a static attribute of the class: storage that can be read and assigned
+                $if (rd(cx, P_CTX) == 1) { p_fail(cx, E_BAD_OPERAND, "a static attribute is not a constant"); $ret; }
+                set_at_address(cx, vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, rd(ccr, 24)), rd(ccr, 16));
+                $ret;
+            }
             p_set(cx, 0, rd(ccr, 16), rd(ccr, 24));
             wr(cx, P_BIG, rd(ccr, 40));
             $ret;
@@ -13040,6 +13047,15 @@ $fn: parse_top_var(ptr cx) -> void {
     $var: int64 nl <- rd(tmp, 16);
     $var: int64 bits <- 0;
     $var: int64 has <- 0;
+    $var: int64 owner <- rd(cx, C_STATOWNER);
+    wr(cx, C_STATOWNER, 0);
+    $if (owner != 0) {
+        $var: ptr on <- ty_display(cx, owner);
+        $var: int64 ol <- str_len(on);
+        $var: ptr full <- perm_alloc(cx, ol + nl + 4);
+        mem_copy(full, on, ol); mem_copy(full + ol, "::", 2); mem_copy(full + ol + 2, np, nl);
+        np <- full; nl <- ol + 2 + nl;
+    }
     $if (ty == T_VOID) { diag_emit(cx, E_TYPE_MISMATCH, at, "a variable cannot be void"); }
     $if (accept_op(cx, op2(60, 45))) {
         $if (ty != T_ERR && (ty_is_aggr(cx, ty) || ((ty == T_PTR || ty_is_ref(cx, ty) || ty_is_fnptr(cx, ty)) && (tok_is_op(cx, op1(38)) || function_name_follows(cx, ty))))) {
@@ -13065,6 +13081,7 @@ $fn: parse_top_var(ptr cx) -> void {
         $if (const_find_mod(cx, np, nl, rd(cx, P_MOD)) >= 0) { diag_emit(cx, E_DUPLICATE, at, "name"); }
         $else { global_add(cx, np, nl, ty, bits, has); }
     }
+    $if (owner != 0 && rd(cx, P_GREAL) == 1 && const_find_mod(cx, np, nl, rd(cx, P_MOD)) < 0) { diag_emit(cx, E_UNSUPPORTED, at, "static attributes are written in a class body"); }
     end_stmt(cx);
 }
 
@@ -13183,7 +13200,7 @@ $fn: prescan_decls(ptr cx) -> void {
             $if (cls_header(cx, dhd)) {
                 $var: int64 dtid <- ty_find_mod(cx, rd(dhd, 0) as ptr, rd(dhd, 8), rd(cx, P_MOD));
                 $if (dtid >= 0) { ty_complete(cx, dtid); }
-                skip_body(cx);
+                $if (dtid >= 0) { cls_statics(cx, dtid); } $else { skip_body(cx); }
             } $else { sync_stmt(cx); }
             $continue;
         }
@@ -13210,6 +13227,26 @@ $fn: prescan_decls(ptr cx) -> void {
     wr(cx, C_QUIET, 0);
 }
 
+# "$static $attr: Type name <- value;" in the body of a class is the global "Class::name". Reads the body that follows and declares them
+$fn: cls_statics(ptr cx, int64 tid) -> void {
+    $while (!tok_is_op(cx, op1(123)) && rd(cx, L_KIND) != K_EOF) { lex_next(cx); }
+    lex_next(cx);
+    $var: int64 depth <- 1;
+    $while (depth > 0 && rd(cx, L_KIND) != K_EOF) {
+        $if (depth == 1 && at_word(cx, "$static")) {
+            lex_next(cx);
+            $if (at_word(cx, "$attr")) {
+                lex_next(cx); accept_op(cx, op1(58));
+                wr(cx, C_STATOWNER, tid);
+                parse_top_var(cx);
+            }
+            $continue;
+        }
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; }
+        lex_next(cx);
+    }
+}
 $fn: prescan_sigs(ptr cx) -> void {
     wr(cx, C_QUIET, 1);
     wr(cx, P_IMPL, 0 - 1);
@@ -13497,7 +13534,17 @@ $fn: impl_body(ptr cx, int64 tid, int64 prescan_mode, int64 in_struct) -> void {
             # "$static $mtd: name(..)": a function of the type itself; it has no instance
             lex_next(cx);
             $if (at_word(cx, "$mtd") || at_word(cx, "$method") || at_decl(cx, "$fn")) { static_member <- 1; $continue; }
-            diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "static class members other than functions");
+            $if (at_word(cx, "$attr") && in_struct == 1) {
+                # declared with the types; here its initial value is only checked again, aloud
+                $if (prescan_mode == 1) { skip_member(cx); $continue; }
+                lex_next(cx); accept_op(cx, op1(58));
+                wr(cx, C_STATOWNER, tid);
+                wr(cx, P_GREAL, 1);
+                parse_top_var(cx);
+                wr(cx, P_GREAL, 0);
+                $continue;
+            }
+            diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "static class members other than functions and attributes");
             skip_member(cx); $continue;
         }
         $if (at_word(cx, "$const")) {

@@ -66,6 +66,7 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 | `T[n] name` and `T{n} name` as array fields, `char[n]`; quoted type names after `$impl` | compiled into the compiler; no program run |
 | `vfmt` leaves indented files unchanged | compiled; not run |
 | member names ending `_$` and `E0810` (`struct,classes-and-functions.md` 4.4) | compiled; not run |
+| static class attributes `$static $attr`, reached as `Class::name` | compiled; not run |
 | indented layout: chains of comparisons, loop `else`, `with`, `try`/`except`/`raise`, list comprehensions | compiled into the compiler; no program run |
 | `value.chg({field: v})`, `value["field"]`, `value.$keys`, `value.$dtypes`, `$cls:C(..)`, `$obj:new::"o" <- ..`; `value.add`/`value.rm` refused by name | compiled into the compiler; no program run |
 

@@ -30,7 +30,7 @@ shows that the spelling tried was not accepted; another spelling may exist where
 | 3.4 | `**kwargs`, `...any` | refused by name: mixed types exist in dynamic files only (`lang/err_kwargs_native`) |
 | 3.4 | `(a, b) <- two()` into existing variables of a compound type; taking apart elements that hold references (in program sources) | refused by name; `$var: (a, b) <- two()`, `(a, b) <- two()` for scalar variables, `_`, and `$ret [1, 2]` are accepted (`lang/tuple_destructured`) |
 | 3.4, 30.7 | compile-time packs `$var *a`, `$callable *f` | not built |
-| 4.1 | static attributes (`$static $attr`) | refused by name |
+| 4.1 | static attributes (`$static $attr`), read and assigned as `Class::name` | written, untested |
 | 4.1 | `$idep`, `$iht` inheritance selection inside `if $pcls` | not probed again |
 | 4.4 | member names ending `_$`, reached as `$cslf.name` only (`E0810`) | written, untested |
 | 4.4 | `$_name` members, the copy rules of `m_` and `m_$`, `E0809` with `$iht` | not built |
