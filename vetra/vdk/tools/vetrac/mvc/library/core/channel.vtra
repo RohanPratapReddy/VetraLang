@@ -1,0 +1,59 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library: what a typed channel "$chan[T, cap: N]" does at run time. mvc adds this file to a program that names such a type or
+# writes "$select". The channel is the variable of the program: 16 bytes of counts, then room for N values; all zero is an empty open
+# channel, nothing is allocated. These functions only keep the counts and answer where the next value goes or comes from: the compiled
+# program writes and reads the value itself. A channel is shared between the tasks and functions of one flow of control. Nothing here guards
+# against an interrupt handler, another thread or another processor (core/async and core/ring have forms for that).
+$struct: MvcTyped { uint32 first; uint32 held; uint32 closed; uint32 spare; }
+
+# the address of the place of the value number index
+$fn: mvc_chan_place(ptr channel, usize index, usize size) -> ptr { $ret ((channel as usize) + 16 + index * size) as ptr; }
+# takes a place for a value and answers it; null when the channel is closed or full
+$fn: mvc_chan_put(ptr channel, usize room, usize size) -> ptr {
+    $var: *MvcTyped c <- channel as *MvcTyped;
+    $if (c.closed != 0 || (c.held as usize) >= room) { $ret 0 as ptr; }
+    $var: usize index <- (c.first as usize) + (c.held as usize);
+    $if (index >= room) { index <- index - room; }
+    c.held <- c.held + 1;
+    $ret mvc_chan_place(channel, index, size);
+}
+# gives up the oldest value and answers where it lies, to be read before anything else is put; null when there is none
+$fn: mvc_chan_take(ptr channel, usize room, usize size) -> ptr {
+    $var: *MvcTyped c <- channel as *MvcTyped;
+    $if (c.held == 0) { $ret 0 as ptr; }
+    $var: usize index <- c.first as usize;
+    $var: usize next <- index + 1;
+    $if (next >= room) { next <- 0; }
+    c.first <- next as uint32;
+    c.held <- c.held - 1;
+    $ret mvc_chan_place(channel, index, size);
+}
+$fn: mvc_chan_close(ptr channel) -> void {
+    $var: *MvcTyped c <- channel as *MvcTyped;
+    c.closed <- 1;
+}
+$fn: mvc_chan_is_closed(ptr channel) -> bool {
+    $var: *MvcTyped c <- channel as *MvcTyped;
+    $ret c.closed != 0;
+}
+$fn: mvc_chan_len(ptr channel) -> usize {
+    $var: *MvcTyped c <- channel as *MvcTyped;
+    $ret c.held as usize;
+}
+# a receiving arm of $select is ready: a value waits, or the channel is closed
+$fn: mvc_chan_can_take(ptr channel) -> bool {
+    $var: *MvcTyped c <- channel as *MvcTyped;
+    $ret c.held != 0 || c.closed != 0;
+}
+# a sending arm of $select is ready: there is room, or the channel is closed
+$fn: mvc_chan_can_put(ptr channel, usize room) -> bool {
+    $var: *MvcTyped c <- channel as *MvcTyped;
+    $ret c.closed != 0 || (c.held as usize) < room;
+}
+# every $select starts its search one arm further on, so that an arm that is always ready does not keep the others waiting
+$var: usize mvc_chan_turns;
+$fn: mvc_chan_turn(usize arms) -> usize {
+    mvc_chan_turns <- mvc_chan_turns +% 1;
+    $ret mvc_chan_turns % arms;
+}

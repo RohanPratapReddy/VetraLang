@@ -1,0 +1,96 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# typed channels $chan[T, cap: N]: the methods, $await on a channel, $select with receiving, sending, $timeout and $default arms.
+$import: user;
+$import: parts/tools;
+
+$var: uint64 clock_now;
+$fn: mvc_time_now() -> uint64 { $ret clock_now; }
+
+$var: $chan[uint32, cap: 4] numbers;
+
+$async $fn: produce(*$chan[uint32, cap: 4] out, uint32 count) -> void {
+    $var: uint32 k <- 0;
+    $while (k < count) {
+        $var: bool taken <- out.send(k);
+        $if (!taken) { $break; }
+        k <- k + 1;
+    }
+    out.close();
+}
+$async $fn: consume(*$chan[uint32, cap: 4] from, uint32 count) -> uint32 {
+    $var: uint32 total <- 0;
+    $var: uint32 k <- 0;
+    $while (k < count) {
+        $var: uint32 next <- $await from;
+        total <- total + next;
+        k <- k + 1;
+    }
+    $ret total;
+}
+# adds what arrives on either channel until the stop channel speaks or the time is over
+$async $fn: gather(*$chan[uint32, cap: 2] left, *$chan[uint32, cap: 2] right, *$chan[bool, cap: 1] stop) -> uint32 {
+    $var: uint32 total <- 0;
+    $loop {
+        $select {
+            case a <- left: { total <- total + a; }
+            case b <- right: { total <- total + b * 100; }
+            case _ <- stop: { $break; }
+            $timeout(5 ms): { total <- total + 10000; $break; }
+        }
+    }
+    $ret total;
+}
+$fn: try_forms() -> void {
+    $var: $chan[uint8, cap: 2] small;
+    check(small.capacity() == 2, "wrong capacity", "small");
+    check(small.len() == 0, "not empty", "small");
+    check(small.try_send(1), "no room for the first", "small");
+    check(small.try_send(2), "no room for the second", "small");
+    check(!small.try_send(3), "room for a third", "small");
+    $var: uint8 got <- 0;
+    check(small.try_recv(&got) && got == 1, "wrong first", "small");
+    check(small.try_send(3), "no room after a receive", "small");
+    small.close();
+    check(small.is_closed(), "not closed", "small");
+    check(!small.try_send(4), "sent into a closed channel", "small");
+    check(small.try_recv(&got) && got == 2, "wrong second", "small");
+    check(small.try_recv(&got) && got == 3, "wrong third", "small");
+    check(!small.try_recv(&got), "received from a drained channel", "small");
+    $var: uint32 arm <- 0;
+    $var: $chan[uint32, cap: 1] one;
+    $select {
+        case v <- one: { arm <- v; }
+        $default: { arm <- 7; }
+    }
+    check(arm == 7, "an empty channel was ready", "select");
+    $select {
+        case one <- 5: { arm <- 1; }
+        $default: { arm <- 2; }
+    }
+    check(arm == 1 && one.len() == 1, "the sending arm was not taken", "select");
+}
+$fn: main() -> int64 {
+    try_forms();
+    $var: $handle[void] writer <- produce(&numbers, 20);
+    $var: $handle[uint32] reader <- consume(&numbers, 20);
+    $join writer, reader;
+    check($await reader == 190, "wrong sum", "channel");
+    $var: $chan[uint32, cap: 2] left;
+    $var: $chan[uint32, cap: 2] right;
+    $var: $chan[bool, cap: 1] stop;
+    $var: $handle[uint32] all <- gather(&left, &right, &stop);
+    check(!mvc_task_poll(all), "done with nothing sent", "gather");
+    check(left.try_send(3), "left", "gather");
+    check(right.try_send(2), "right", "gather");
+    check(!mvc_task_poll(all), "done without stop", "gather");
+    check(!mvc_task_poll(all), "done without stop", "gather");
+    clock_now <- 4999999;
+    check(!mvc_task_poll(all), "timed out early", "gather");
+    clock_now <- 5000000;
+    check(mvc_task_poll(all), "not timed out", "gather");
+    check(mvc_task_result(all) == 10203, "wrong total", "gather");
+    $ret test_failures;
+}

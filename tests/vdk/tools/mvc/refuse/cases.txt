@@ -2622,10 +2622,32 @@ $fn: main() -> i64 { $loop { $defer { $break; } $break; } $ret 0; }
 === async_defer_suspends | defer_suspends |
 $async $fn: one() -> void { $defer { $yield; } }
 $fn: main() -> i64 { $ret 0; }
-=== async_select | async_unbuilt |
-$fn: main() -> i64 { $select { } $ret 0; }
-=== async_channel_type | async_unbuilt |
+=== channel_select_waits | channel_wait |
+$fn: main() -> i64 { $var: $chan[u32, cap: 1] c; $select { case v <- c: { } } $ret 0; }
+=== channel_select_empty | select_arm |
+$fn: main() -> i64 { $select { $default: { } } $ret 0; }
+=== channel_select_sides | select_arm |
+$fn: main() -> i64 { $var: u32 a <- 0; $var: u32 b <- 0; $select { case a <- b: { } $default: { } } $ret 0; }
+=== channel_select_both | select_arm |
+$fn: mvc_time_now() -> u64 { $ret 0; }
+$fn: main() -> i64 { $var: $chan[u32, cap: 1] c; $select { case v <- c: { } $timeout(1 ms): { } $default: { } } $ret 0; }
+=== channel_select_clock | time_hook |
+$fn: main() -> i64 { $var: $chan[u32, cap: 1] c; $select { case v <- c: { } $timeout(1 ms): { } } $ret 0; }
+=== channel_without_room | expected_token |
 $fn: main() -> i64 { $var: $chan[u32] c; $ret 0; }
+=== channel_rendezvous | bad_channel |
+$fn: main() -> i64 { $var: $chan[u32, cap: 0] c; $ret 0; }
+=== channel_of_aggregate | bad_channel |
+$struct: Pair { u32 a; u32 b; }
+$fn: main() -> i64 { $var: $chan[Pair, cap: 1] c; $ret 0; }
+=== channel_send_plain | channel_wait |
+$fn: main() -> i64 { $var: $chan[u32, cap: 1] c; c.send(1); $ret 0; }
+=== channel_await_plain | channel_wait |
+$fn: main() -> i64 { $var: $chan[u32, cap: 1] c; $var: u32 x <- $await c; $ret 0; }
+=== channel_recv | channel_recv |
+$fn: main() -> i64 { $var: $chan[u32, cap: 1] c; c.recv(); $ret 0; }
+=== channel_initial | bad_channel |
+$fn: main() -> i64 { $var: $chan[u32, cap: 1] c <- 0; $ret 0; }
 === async_generator | async_unbuilt |
 $fn: main() -> i64 { $yld 1; $ret 0; }
 === async_timeout | async_unbuilt |

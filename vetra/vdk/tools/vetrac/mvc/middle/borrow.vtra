@@ -59,6 +59,8 @@ $fn: operand_mask(ptr n) -> int64 {
     $if (k == NS_ASSIGN || k == NS_WHILE || k == NE_INDEX || k == NE_BINARY || k == NE_REPEAT || k == NE_CALL || k == NS_ASM || k == NS_MATCH) { $ret 3; }
     $if (k == NS_BLOCK || k == NE_LIST || k == NS_EXPR || k == NS_RET || k == NE_FIELD || k == NE_UNARY || k == NE_CAST || k == NE_ITEM || k == NE_MOVE || k == NE_AWAIT || k == NE_SPAWN || k == NE_PRESENT || k == NE_PAST || k == NE_FAILED || k == NE_RACE || k == NS_JOIN || k == NS_CANCEL) { $ret 1; }
     $if (k == NS_FAIL) { $ret 3; }
+    $if (k == NS_SELECT) { $ret 2; }
+    $if (k == NS_SARM) { $ret 7; }
     $if (k == NS_DEFER || k == NS_SYNC) { $ret 2; }
     $if (k == NS_IF || k == NE_SLICE) { $ret 7; }
     $if (k == NS_LOOP || k == NS_UNSAFE) { $ret 2; }
@@ -569,6 +571,25 @@ $fn: walk(ptr cx, ptr bf, ptr n) -> bool {
         $while (arm as int64 != 0) {
             wrp(bf, BF_STATE, state_copy(cx, bf, before));
             $if (!walk(cx, bf, rdp(arm, N_B))) { all <- false; words_union(joined, rdp(bf, BF_STATE), state_bytes(bf) >&s 3); }
+            arm <- rdp(arm, N_NEXT);
+        }
+        $if (all) { wrp(bf, BF_STATE, before); } $else { wrp(bf, BF_STATE, joined); }
+        $ret all;
+    }
+    # as $match: every arm starts from the state before, and what follows holds what any arm that goes on left
+    $if (k == NS_SELECT) {
+        $var: ptr before <- state_copy(cx, bf, rdp(bf, BF_STATE));
+        $var: ptr joined <- state_empty(cx, bf);
+        $var: bool all <- true;
+        $var: ptr arm <- rdp(n, N_B);
+        $while (arm as int64 != 0) {
+            wrp(bf, BF_STATE, state_copy(cx, bf, before));
+            $if (rd(arm, N_FLAGS) == 2) { look(cx, bf, rdp(arm, N_A)); }
+            $if (rd(arm, N_FLAGS) == 1) {
+                look(cx, bf, rdp(arm, N_B));
+                $if (rd(rdp(arm, N_A), N_KIND) != NE_NAME || visible(bf, rd(rdp(arm, N_A), N_A)) >= 0) { look(cx, bf, rdp(arm, N_A)); }
+            }
+            $if (!walk(cx, bf, rdp(arm, N_C))) { all <- false; words_union(joined, rdp(bf, BF_STATE), state_bytes(bf) >&s 3); }
             arm <- rdp(arm, N_NEXT);
         }
         $if (all) { wrp(bf, BF_STATE, before); } $else { wrp(bf, BF_STATE, joined); }

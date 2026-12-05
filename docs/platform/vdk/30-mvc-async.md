@@ -72,9 +72,9 @@ Refused by name (`async_unbuilt` unless noted):
 
 | Word | Why |
 | :--- | :--- |
-| `$select`, `$chan[T]` | convention; typed channels need a type of their own and are not written. Use `$race` over tasks and the byte channel functions |
 | `$yld`, `$iter[T]` | convention (generators); not written |
-| `$timeout`, `$deadline` | convention proposals needing a time type; use `mvc_within` over the program's timer |
+| `$timeout` outside `$select`, `$deadline` | convention proposals needing a time type; use `mvc_within` over the program's timer. `$timeout` as an arm of `$select` is written (Section 2.2) |
+| `$chan::new`, `ch.recv()`, `cap: 0` | a channel is a variable; `recv` answers an `Option`, which `mvc` has not (`channel_recv`); a rendezvous channel is not built (`bad_channel`) |
 | `$channel`, `$stream`, `$detach`, `$shield` | recommended further words, proposals only: `$stream` a source of many values; `$detach` a spawned task that outlives its scope (needs storage that is not a local); `$shield` a region that defers cancellation |
 | `~>` | convention (launches routines, which `mvc` has not) |
 | `ack`, `await` without `$`, `$async name = e`, `$routine` | statement aliases and routine forms `mvc` does not take |
@@ -114,6 +114,29 @@ until a verified build or the owner removes it. `build_mvc.sh` does not use it.
 **Differences from the shared page, to be settled:** natively `compl` leaves the code under an `$async` tag unchanged (warning `E1-2475`), while `mvc`
 makes tasks of it, because `mvc`'s `$async` is native. `$timeout` takes a number and a unit written apart (`250 ms`), since `mvc` has no suffixed
 numbers.
+
+### 2.2 Typed channels and `$select`
+
+**Written; syntax compiled only, no program run.** `$var: $chan[T, cap: N] name;` (module or local variable, field; a parameter is `*$chan[..]` or
+`&mut $chan[..]`). `T` is a scalar or pointer of at most 8 bytes, `N` at least 1. The variable is the storage: 16 bytes of counts and `N` places;
+all zero is an empty open channel; it has no initial value. A channel is shared by the tasks of one flow of control: **no interrupt handler, thread
+or other processor may touch it.**
+
+| Form | Where | Meaning |
+| :--- | :--- | :--- |
+| `ch.send(v)` | `$async` | wait for room; `true` when the value went in, `false` when the channel is closed (`compl` answers a `Result`) |
+| `$await ch` | `$async` | wait for the oldest value; a closed channel with nothing left traps, as `recv_value` of `compl` panics |
+| `ch.try_send(v)`, `ch.try_recv(&v)` | anywhere | `bool`; never wait. `try_recv` fills `v` (`compl` answers an `Option`) |
+| `ch.close()`, `ch.is_closed()`, `ch.len()`, `ch.capacity()` | anywhere | as in `compl` |
+| `$select { arms }` | `$async`; anywhere with `$default` | the first ready arm runs; each evaluation starts one arm further on (`compl` picks at random) |
+| `case x <- ch: { }`, `case _ <- ch: { }` | arm | ready when a value waits or the channel is closed. A closed, drained channel traps for a name and is simply taken with `_` |
+| `case ch <- v: { }` | arm | ready with room or when closed; sending into a closed channel traps. `v` is computed once, before waiting |
+| `$timeout(d): { }`, `case $timeout(d): { }` | arm | `d` nanoseconds, or a unit apart (`ns`, `us`, `ms`, `s`). The program defines `$fn: mvc_time_now() -> uint64` (`time_hook`) |
+| `$default: { }` | arm | taken when nothing is ready; excludes `$timeout` |
+
+Refusals: `channel_wait` (waiting in a plain function), `select_arm`, `bad_channel`, `channel_recv`, `time_hook`. Waiting follows the placing rule
+of `$await` (`async_position`). Files: `middle/channels.vtra`, `library/core/channel.vtra`, `library/core/selecttime.vtra`; tests `run/channels`,
+cases `channel_*` of `refuse/cases.txt`.
 
 ## 3. Compared with the conventions and `compl`
 
@@ -182,5 +205,6 @@ All of it: `middle/tasks.vtra`, `middle/defers.vtra`; the parser, lowering, borr
 (never run). Also written and untested: the strict marks, file and part tags, clauses of `$sync`, the exception and the marks section
 (`middle/marks.vtra`, lines in `front/syntax.vtra` and `command/main.vtra`); the tag on the sources of `mvc`, its libraries, `vlib/mvc` and the
 tests; the refusal cases `unmarked_*` and `sync_*`. `tests/vdk/tools/mvc/{bootstrap.sh,subset.sh,run_tests.sh}` are not tracked and were not
-updated. Also written and untested: the `-g` record of tasks (`back/debug.vtra`, test `run/task_debug`). Not written: typed channels, `$select`, generators, time types, DWARF types and variables (for tasks and plain functions), a leak or re-entrancy check (none is planned:
+updated. Also written and untested: the `-g` record of tasks (`back/debug.vtra`, test `run/task_debug`); typed channels and `$select`
+(Section 2.2). Not written: generators, time types, DWARF types and variables (for tasks and plain functions), a leak or re-entrancy check (none is planned:
 Section 1). Locks, schedulers and deadlock handling: [`33-mvc-locks-schedulers-deadlocks.md`](33-mvc-locks-schedulers-deadlocks.md).

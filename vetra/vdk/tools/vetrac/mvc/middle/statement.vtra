@@ -169,6 +169,7 @@ $fn: lower_variable(ptr cx, ptr n) -> void {
     $var: ptr t <- resolve_type(cx, rdp(n, N_B));
     $if (ty_size(t) == 0) { fail(cx, at, "bad_variable", "a variable of this type has no size"); }
     $var: int64 offset <- frame_space(cx, at, ty_size(t), ty_align(t));
+    $if (ty_kind(t) == K_CHAN && init as int64 != 0) { fail(cx, at, "bad_channel", "a channel starts empty and open: it has no initial value"); }
     # the initial value is lowered before the name exists, so it can refer to an outer variable of the same name
     $if (ty_is_aggregate(t)) {
         $if (init as int64 == 0) { ir_emit(cx, at, IR_ZERO, 0, local_address(cx, at, offset), 0, ty_size(t), 8); }
@@ -509,6 +510,7 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
     $else $if (k == NS_CONTINUE) { lower_jump(cx, n, false); }
     $else $if (k == NS_RET) { lower_return(cx, n); ends <- true; }
     $else $if (k == NS_MATCH) { ends <- lower_match(cx, n); }
+    $else $if (k == NS_SELECT) { ends <- lower_select(cx, n); }
     $else $if (k == NS_UNSAFE) {
         wr(cx, X_UNSAFE, rd(cx, X_UNSAFE) + 1);
         ends <- lower_branch(cx, rdp(n, N_B));

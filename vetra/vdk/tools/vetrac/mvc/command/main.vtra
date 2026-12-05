@@ -400,6 +400,11 @@ $fn: load_tasks(ptr cx) -> void {
         i <- i + 1;
     }
     $if (wanted) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/task.vtra")); }
+    $if (rd(cx, X_CHANNELS_USED) != 0) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/channel.vtra")); }
+    $if (rd(cx, X_CLOCK_USED) != 0) {
+        $if (!has_body_of(cx, "mvc_time_now")) { die("error[time_hook]: a $timeout arm reads the clock of the program: define $fn: mvc_time_now() -> uint64, nanoseconds that never go back"); }
+        load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/selecttime.vtra"));
+    }
 }
 # the 32 bit targets have no instructions for much of the 64 bit arithmetic: the functions that compute it are compiled with the program,
 # and only those the program reaches are written

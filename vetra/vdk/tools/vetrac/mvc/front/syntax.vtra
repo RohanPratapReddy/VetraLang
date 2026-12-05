@@ -55,6 +55,10 @@ $const: int64 NE_PRESENT <- 62;
 $const: int64 NE_PAST <- 63;
 $const: int64 NE_FAILED <- 64;
 $const: int64 NE_RACE <- 65;
+# "$chan[T, cap: N]"; "$select { }" and its arms (kind in the flags: 1 case a <- b:, 2 $timeout(d):, 3 $default:; operands a, b, body)
+$const: int64 NT_CHAN <- 66;
+$const: int64 NS_SELECT <- 67;
+$const: int64 NS_SARM <- 68;
 # statements
 $const: int64 NS_BLOCK <- 20;
 $const: int64 NS_ASSIGN <- 21;
@@ -426,7 +430,8 @@ $fn: unmarked_listed(ptr cx) -> void {
 # words of constructs the requirements do not list
 $fn: refuse_word(ptr cx, ptr ps) -> void {
     $var: ptr w <- sym_text(cx, tok_val(ps));
-    $if (str_eq(w, "$select") || str_eq(w, "$chan")) { fail_name(cx, tok(ps), "async_unbuilt", "typed channels and $select over them are not built in mvc yet: use $race over tasks and the channel functions of core/async", tok_val(ps)); }
+    $if (str_eq(w, "$chan")) { fail_name(cx, tok(ps), "unsupported_construct", "a channel is a variable, $var: $chan[T, cap: N] name; mvc has no $chan::new", tok_val(ps)); }
+    $if (str_eq(w, "$select")) { fail_name(cx, tok(ps), "unsupported_construct", "$select is a statement of a function", tok_val(ps)); }
     $if (str_eq(w, "$yld") || str_eq(w, "$iter")) { fail_name(cx, tok(ps), "async_unbuilt", "generators are not built in mvc yet", tok_val(ps)); }
     $if (str_eq(w, "$timeout") || str_eq(w, "$deadline")) { fail_name(cx, tok(ps), "async_unbuilt", "time limits as words need a time type, which mvc has not: use mvc_within of core/async over a timer of the program", tok_val(ps)); }
     $if (str_eq(w, "$channel") || str_eq(w, "$stream") || str_eq(w, "$detach") || str_eq(w, "$shield")) { fail_name(cx, tok(ps), "async_unbuilt", "this asynchronous word is proposed and not built", tok_val(ps)); }
@@ -525,6 +530,17 @@ $fn: parse_type(ptr cx, ptr ps) -> ptr {
         $if (at_word(cx, ps, "mut") || at_word(cx, ps, "const")) { advance(ps); }
         n <- node(cx, ps, NT_PTR, at);
         wrp(n, N_A, parse_type(cx, ps));
+    } $else $if (accept_word(cx, ps, "$chan")) {
+        wr(cx, X_TASKS_USED, 1);
+        wr(cx, X_CHANNELS_USED, 1);
+        n <- node(cx, ps, NT_CHAN, at);
+        expect(cx, ps, 91, "[ of $chan[T, cap: N]");
+        wrp(n, N_A, parse_type(cx, ps));
+        expect(cx, ps, 44, ", cap: N of $chan[T, cap: N] (a channel always states its room)");
+        $if (!accept_word(cx, ps, "cap")) { fail(cx, tok(ps), "expected_token", "cap: N of $chan[T, cap: N]"); }
+        expect(cx, ps, 58, ": of $chan[T, cap: N]");
+        wrp(n, N_B, parse_expr(cx, ps));
+        expect(cx, ps, 93, "] of $chan[T, cap: N]");
     } $else $if (task_word(cx, ps) != 0) {
         $var: int64 kind <- task_word(cx, ps);
         advance(ps);
@@ -978,6 +994,63 @@ $fn: parse_match(ptr cx, ptr ps, ptr at) -> ptr {
     leave(ps);
     $ret n;
 }
+# "$timeout(d)" of a $select arm: d counts nanoseconds, or a unit stands apart behind it: ns, us, ms, s
+$fn: parse_limit(ptr cx, ptr ps) -> ptr {
+    expect(cx, ps, 40, "( of $timeout");
+    $var: ptr d <- parse_expr(cx, ps);
+    $var: ptr at <- tok(ps);
+    $var: int64 scale <- 0;
+    $if (accept_word(cx, ps, "ns")) { scale <- 1; }
+    $else $if (accept_word(cx, ps, "us")) { scale <- 1000; }
+    $else $if (accept_word(cx, ps, "ms")) { scale <- 1000000; }
+    $else $if (accept_word(cx, ps, "s")) { scale <- 1000000000; }
+    expect(cx, ps, 41, ") of $timeout (a number and its unit ns, us, ms or s are written apart)");
+    $if (scale <= 1) { $ret d; }
+    $var: ptr factor <- node(cx, ps, NE_INT, at);
+    wr(factor, N_A, scale);
+    $var: ptr n <- node(cx, ps, NE_BINARY, at);
+    wrp(n, N_A, d);
+    wrp(n, N_B, factor);
+    wr(n, N_C, 42);
+    taller(cx, n, d);
+    $ret n;
+}
+# $select { case a <- b: { } $timeout(d): { } $default: { } }
+$fn: parse_select(ptr cx, ptr ps, ptr at) -> ptr {
+    wr(cx, X_TASKS_USED, 1);
+    wr(cx, X_CHANNELS_USED, 1);
+    $var: ptr n <- node(cx, ps, NS_SELECT, at);
+    enter(cx, ps);
+    accept(ps, 58);
+    expect(cx, ps, 123, "{ of $select");
+    $var: ptr cell <- alloc(cx, 16);
+    $while (!at_punct(ps, 125)) {
+        $var: ptr arm <- node(cx, ps, NS_SARM, tok(ps));
+        $var: bool written <- accept_word(cx, ps, "case");
+        $if (accept_word(cx, ps, "$timeout")) {
+            wr(cx, X_CLOCK_USED, 1);
+            wr(arm, N_FLAGS, 2);
+            wrp(arm, N_A, parse_limit(cx, ps));
+        } $else $if (written) {
+            wr(arm, N_FLAGS, 1);
+            wrp(arm, N_A, parse_expr(cx, ps));
+            $if (!accept(ps, OP_ASSIGN)) { fail(cx, tok(ps), "expected_token", "case name <- channel: or case channel <- value:"); }
+            wrp(arm, N_B, parse_expr(cx, ps));
+        } $else $if (accept_word(cx, ps, "$default")) {
+            wr(arm, N_FLAGS, 3);
+        } $else { fail(cx, tok(ps), "expected_token", "an arm of $select is case a <- b:, $timeout(d): or $default:"); }
+        expect(cx, ps, 58, ": after the arm of $select");
+        wrp(arm, N_C, parse_block(cx, ps));
+        accept(ps, 44);
+        chain(cell, arm);
+        $if (tok_kind(ps) == T_EOF) { fail(cx, at, "expected_token", "this $select is not closed"); }
+    }
+    advance(ps);
+    accept(ps, 59);
+    wr(n, N_B, rd(cell, 0));
+    leave(ps);
+    $ret n;
+}
 # whether the token lies in a file of the mvc library, which may hold the few instructions its hosted parts cannot do without
 $fn: in_library(ptr cx, ptr at) -> bool {
     $if (rd(cx, X_LIBRARY_PREFIX) == 0) { wrp(cx, X_LIBRARY_PREFIX, join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/")); }
@@ -1152,6 +1225,7 @@ $fn: parse_statement(ptr cx, ptr ps) -> ptr {
             $ret n;
         }
         $if (accept_word(cx, ps, "$match")) { $ret parse_match(cx, ps, at); }
+        $if (accept_word(cx, ps, "$select")) { $ret parse_select(cx, ps, at); }
         $if (accept_word(cx, ps, "$unsafe")) {
             $var: ptr n <- node(cx, ps, NS_UNSAFE, at);
             wrp(n, N_B, parse_block(cx, ps));

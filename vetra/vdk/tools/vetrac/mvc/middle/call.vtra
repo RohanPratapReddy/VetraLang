@@ -190,6 +190,15 @@ $fn: lower_call(ptr cx, ptr n) -> ptr {
         }
     }
     $if (rd(callee, N_KIND) == NE_PATH) { fail(cx, at, "unsupported_construct", "associated functions and methods are not part of mvc"); }
+    $if (rd(callee, N_KIND) == NE_FIELD && channel_method_name(sym_text(cx, rd(callee, N_B)))) {
+        $var: ptr base <- lower(cx, rdp(callee, N_A), 0 as ptr);
+        $if (channel_type(base) as int64 != 0) { $ret channel_method(cx, n, base); }
+        $if (str_eq(sym_text(cx, rd(callee, N_B)), "len")) {
+            $var: ptr length <- length_call(cx, n, base);
+            $if (length as int64 != 0) { $ret length; }
+        }
+        $ret call_indirect(cx, n, field_of(cx, callee, base));
+    }
     $if (rd(callee, N_KIND) == NE_FIELD && str_eq(sym_text(cx, rd(callee, N_B)), "len")) {
         $var: ptr base <- lower(cx, rdp(callee, N_A), 0 as ptr);
         $var: ptr length <- length_call(cx, n, base);

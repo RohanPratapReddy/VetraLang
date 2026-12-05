@@ -405,6 +405,8 @@ $fn: async_await(ptr cx, ptr n) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
     async_place(cx, at, n);
     $var: ptr operand <- rdp(n, N_A);
+    # what is neither a call nor a task variable is waited on as a channel
+    $if (rd(operand, N_KIND) != NE_CALL && task_local(cx, operand) as int64 == 0) { $ret channel_await(cx, n, lower(cx, operand, 0 as ptr)); }
     $var: ptr g <- async_callee(cx, operand);
     $var: ptr l <- 0 as ptr;
     $var: int64 child <- 0 - 1;
