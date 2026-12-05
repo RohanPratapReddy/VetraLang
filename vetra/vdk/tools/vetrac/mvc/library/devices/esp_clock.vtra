@@ -1,0 +1,66 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: the processor clock of the ESP32, ESP32-S2, ESP32-S3, ESP32-C3, ESP32-C6 and ESP8266, from the maker's register
+# headers and clock sources (esp-idf release/v5.4: clk_tree_ll.h, rtc_clk.c, system_reg.h, syscon_reg.h, rtc_cntl_reg.h, pcr_reg.h;
+# ESP8266_RTOS_SDK: eagle_soc.h). The parts run the processor from the crystal divided down, or return to the setting it had before. No loop
+# is configured, no voltage is changed and the record of the frequencies that the maker's software keeps is not updated: the program corrects
+# what depends on the clock. Call the functions of the part the program is built for. Written from those files; never run on a chip.
+
+# replaces a field of a register
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_clock_field(uint32 address, uint32 mask, uint32 value) -> void {
+    $var: *uint32 register <- address as usize as *uint32;
+    write_volatile(register, (read_volatile(register) & ~mask) | value);
+}
+# the divider register (bits 0 to 9, divider minus one) and the source field (two bits, 0 is the crystal) of the parts below. The divider is
+# set to one before its value, as the maker's code does
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_from_crystal(uint32 divider_register, uint32 source_register, uint32 source_shift, uint32 divider) -> bool {
+    $if (divider == 0 || divider > 1024) { $ret false; }
+    esp_clock_field(divider_register, 0x3ff, 0);
+    esp_clock_field(divider_register, 0x3ff, divider - 1);
+    esp_clock_field(source_register, (3 as uint32) <&s source_shift, 0);
+    $ret true;
+}
+# a register's value, kept before a change, and written back to return to the earlier source and divider. The loop must not have been
+# stopped in between
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_clock_save(uint32 register) -> uint32 { $ret read_volatile(register as usize as *uint32); }
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
+$fn: esp_clock_restore(uint32 register, uint32 value) -> void { write_volatile(register as usize as *uint32, value); }
+
+# the registers that hold the source and the divider
+$const: uint32 ESP32_CLOCK_SOURCE <- 0x3ff48070;
+$const: uint32 ESP32_CLOCK_DIVIDER <- 0x3ff66000;
+$const: uint32 ESP32S2_CLOCK <- 0x3f4c008c;
+$const: uint32 ESP32S3_CLOCK <- 0x600c0060;
+$const: uint32 ESP32C3_CLOCK <- 0x600c0058;
+$const: uint32 ESP32C6_CLOCK_SOURCE <- 0x60096110;
+$const: uint32 ESP32C6_PROCESSOR_DIVIDER <- 0x60096118;
+$const: uint32 ESP32C6_BUS_DIVIDER <- 0x6009611c;
+
+# the divider is 1 to 1024
+@cfg(target_arch = "xtensa")
+$fn: esp32_clock_from_crystal(uint32 divider) -> bool { $ret esp_from_crystal(ESP32_CLOCK_DIVIDER, ESP32_CLOCK_SOURCE, 27, divider); }
+@cfg(target_arch = "xtensa")
+$fn: esp32s2_clock_from_crystal(uint32 divider) -> bool { $ret esp_from_crystal(ESP32S2_CLOCK, ESP32S2_CLOCK, 10, divider); }
+@cfg(target_arch = "xtensa")
+$fn: esp32s3_clock_from_crystal(uint32 divider) -> bool { $ret esp_from_crystal(ESP32S3_CLOCK, ESP32S3_CLOCK, 10, divider); }
+@cfg(target_arch = "riscv32")
+$fn: esp32c3_clock_from_crystal(uint32 divider) -> bool { $ret esp_from_crystal(ESP32C3_CLOCK, ESP32C3_CLOCK, 10, divider); }
+# processor and bus clock both: the divider is a power of two from 1 to 32
+@cfg(target_arch = "riscv32")
+$fn: esp32c6_clock_from_crystal(uint32 divider) -> bool {
+    $if (divider == 0 || divider > 32 || (divider & (divider - 1)) != 0) { $ret false; }
+    esp_clock_field(ESP32C6_BUS_DIVIDER, 0xff, divider - 1);
+    esp_clock_field(ESP32C6_PROCESSOR_DIVIDER, 0xff, divider - 1);
+    esp_clock_field(ESP32C6_CLOCK_SOURCE, 0x30000, 0);
+    $ret true;
+}
+# the ESP8266 runs its processor at the bus clock or at twice that (80 or 160 MHz with the usual crystal)
+@cfg(target_arch = "xtensa")
+$fn: esp8266_clock_double(bool double) -> void {
+    $var: uint32 value <- 0;
+    $if (double) { value <- 1; }
+    esp_clock_field(0x3ff00014, 1, value);
+}

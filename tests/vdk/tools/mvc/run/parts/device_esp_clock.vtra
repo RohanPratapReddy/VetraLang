@@ -1,0 +1,23 @@
+# [$sync]: [$all]
+$lang: 6;
+# the Espressif clock library: compiled for the parts by run/chips, never run
+$import: devices/esp_clock;
+
+@cfg(target_arch = "xtensa")
+$fn: main() -> int64 {
+    $var: uint32 kept <- esp_clock_save(ESP32S3_CLOCK);
+    $if (!esp32_clock_from_crystal(2)) { $ret 1; }
+    $if (!esp32s2_clock_from_crystal(1)) { $ret 2; }
+    $if (!esp32s3_clock_from_crystal(4)) { $ret 3; }
+    esp_clock_restore(ESP32S3_CLOCK, kept);
+    esp8266_clock_double(true);
+    $ret 0;
+}
+@cfg(target_arch = "riscv32")
+$fn: main() -> int64 {
+    $var: uint32 kept <- esp_clock_save(ESP32C3_CLOCK);
+    $if (!esp32c3_clock_from_crystal(2)) { $ret 1; }
+    $if (!esp32c6_clock_from_crystal(4)) { $ret 2; }
+    esp_clock_restore(ESP32C3_CLOCK, kept);
+    $ret 0;
+}

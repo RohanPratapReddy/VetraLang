@@ -1,7 +1,7 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc device library: watchdog and port B of the PIC32MX795F512L and PIC32MX250F128B, from the maker's device files and family reference
-# manual, through the uncached segment. Pins that start as analog inputs are switched to digital by the program. Written from those files;
+# mvc device library: watchdog, clocks and port B of the PIC32MX795F512L and PIC32MX250F128B, from the maker's device files and family
+# reference manual, through the uncached segment. Pins that start as analog inputs are switched to digital by the program. Written from those files;
 # never run on a chip.
 
 $const: uint32 PIC32_WATCHDOG <- 0xbf800000;
@@ -20,6 +20,79 @@ $fn: pic32_either(bool which, uint32 first, uint32 second) -> uint32 { $if (whic
 $fn: pic32_watchdog_on(bool on) -> void { pic32_write(PIC32_WATCHDOG + pic32_either(on, 8, 4), 0x8000); }
 @cfg(target_arch = "mips")
 $fn: pic32_watchdog_feed() -> void { pic32_write(PIC32_WATCHDOG + 8, 1); }
+
+# ---- clocks ----------------------------------------------------------------------------------------------------------------------------
+# The oscillator control register: source switching, the peripheral bus and fast oscillator dividers and the secondary oscillator. The loop
+# multiplier and divider are set by the configuration words and are not changed here. A DMA transfer must not be running during a change.
+$const: uint32 PIC32_OSCCON <- 0xbf80f000;
+
+# writes one register behind the system key: interrupts off, key sequence back to back, the write, lock again, interrupt state restored
+@cfg(target_arch = "mips")
+$fn: pic32_key_write(uint32 address, uint32 value) -> void {
+    $unsafe { $asm: ($target <- "mips", $in <- (address, value), $clobber <- ("$t0", "$t1", "$t2", "$t3")) {
+        di $t0
+        ehb
+        lui $t1, 0xbf80
+        ori $t1, $t1, 0xf230
+        lui $t2, 0xaa99
+        ori $t2, $t2, 0x6655
+        lui $t3, 0x5566
+        ori $t3, $t3, 0x99aa
+        sw $zero, 0($t1)
+        sw $t2, 0($t1)
+        sw $t3, 0($t1)
+        sw $a1, 0($a0)
+        sw $zero, 0($t1)
+        mtc0 $t0, $12
+        ehb
+    } }
+}
+@cfg(target_arch = "mips")
+$fn: pic32_clock_value() -> uint32 { $ret read_volatile(PIC32_OSCCON as usize as *uint32); }
+@cfg(target_arch = "mips")
+$fn: pic32_clock_wait(uint32 bits, uint32 wanted, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((pic32_clock_value() & bits) == wanted) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+# the peripheral bus clock is the system clock divided by 1, 2, 4 or 8 (select 0 to 3). On the MX2 parts a ready bit is awaited by
+# pic32mx2_divider_ready before the next change
+@cfg(target_arch = "mips")
+$fn: pic32_bus_divider(uint32 select) -> bool {
+    $if (select > 3) { $ret false; }
+    pic32_key_write(PIC32_OSCCON, (pic32_clock_value() & ~(0x00180000 as uint32)) | (select <&s 19));
+    $ret true;
+}
+@cfg(target_arch = "mips")
+$fn: pic32mx2_divider_ready(uint32 polls) -> bool { $ret pic32_clock_wait(0x00200000, 0x00200000, polls); }
+# the fast oscillator's divider, used by source 7: 0 to 7 divide by 1, 2, 4, 8, 16, 32, 64, 256
+@cfg(target_arch = "mips")
+$fn: pic32_fast_divider(uint32 select) -> bool {
+    $if (select > 7) { $ret false; }
+    pic32_key_write(PIC32_OSCCON, (pic32_clock_value() & ~(0x07000000 as uint32)) | (select <&s 24));
+    $ret true;
+}
+# switches the secondary (32 kHz) oscillator on or off; switching it on waits until it reports ready
+@cfg(target_arch = "mips")
+$fn: pic32_secondary_oscillator(bool on, uint32 polls) -> bool {
+    pic32_key_write(PIC32_OSCCON + pic32_either(on, 8, 4), 2);
+    $if (!on) { $ret true; }
+    $ret pic32_clock_wait(0x00400000, 0x00400000, polls);
+}
+# switches the system clock to a source: 0 fast, 1 fast with loop, 2 primary, 3 primary with loop, 4 secondary, 5 low power, 6 fast divided
+# by 16, 7 fast with its divider. The configuration words must allow switching. False when the current source is not the wanted one after
+# the polls
+@cfg(target_arch = "mips")
+$fn: pic32_clock_switch(uint32 source, uint32 polls) -> bool {
+    $if (source > 7) { $ret false; }
+    pic32_key_write(PIC32_OSCCON, (pic32_clock_value() & ~(0x00000700 as uint32)) | (source <&s 8));
+    pic32_key_write(PIC32_OSCCON + 8, 1);
+    $if (!pic32_clock_wait(1, 0, polls)) { $ret false; }
+    $ret pic32_clock_wait(0x00007000, source <&s 12, 1);
+}
 
 # a pin (0 to 15) as input or output
 @cfg(target_arch = "mips")
