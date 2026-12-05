@@ -2571,3 +2571,81 @@ $fn: main() -> i64 { $ret $sys_call(1); }
 === system_windows_floating | unsupported_construct | --os=windows --float=scalar
 $extern: "C" { $fn: root_of(f64 x) -> f64; }
 $fn: main() -> i64 { $ret 0; }
+=== async_called | async_call |
+$async $fn: one() -> u32 { $ret 1; }
+$fn: main() -> i64 { $var: u32 x <- one(); $ret x as i64; }
+=== async_value | async_call |
+$async $fn: one() -> u32 { $ret 1; }
+$fn: main() -> i64 { $var: ptr x <- one as ptr; $ret x as i64; }
+=== async_before_declaration | async_order |
+$async $fn: two() -> u32 { $var: u32 x <- $await one(); $ret x; }
+$async $fn: one() -> u32 { $ret 1; }
+$fn: main() -> i64 { $ret 0; }
+=== async_within_expression | async_position |
+$async $fn: one() -> u32 { $ret 1; }
+$async $fn: two() -> u32 { $var: u32 x <- 1 + $await one(); $ret x; }
+$fn: main() -> i64 { $ret 0; }
+=== async_yield_plain | async_position |
+$fn: main() -> i64 { $yield; $ret 0; }
+=== async_handle_empty | async_handle |
+$fn: main() -> i64 { $var: $handle[u32] h; $ret 0; }
+=== async_handle_module | async_handle |
+$var: $handle[u32] h;
+$fn: main() -> i64 { $ret 0; }
+=== async_await_number | async_operand |
+$fn: main() -> i64 { $var: u32 x <- 1; $await x; $ret 0; }
+=== async_cancel_future | async_operand |
+$fn: main() -> i64 { $var: $future[u32] f; $cancel f; $ret 0; }
+=== async_await_promise | async_operand |
+$fn: main() -> i64 { $var: $future[u32] f; $var: $promise[u32] p <- f; $await p; $ret 0; }
+=== async_assign_future | async_operand |
+$fn: main() -> i64 { $var: $future[u32] f; f <- 1; $ret 0; }
+=== async_future_nothing | async_handle |
+$fn: main() -> i64 { $var: $future[void] f; $ret 0; }
+=== async_slice_parameter | async_parameter |
+$async $fn: one(&[u8] bytes) -> u32 { $ret 1; }
+$fn: main() -> i64 { $ret 0; }
+=== async_main | async_attribute |
+$async $fn: main() -> i64 { $ret 0; }
+=== async_naked | async_attribute | --profile=kernel
+@naked $async $fn: one() -> void { }
+=== async_spawn_unhooked | spawn_hook |
+$async $fn: one() -> void { }
+$fn: main() -> i64 { $var: $handle[void] h <- $spawn one(); $ret 0; }
+=== async_spawn_alone | async_handle |
+$async $fn: one() -> void { }
+$fn: main() -> i64 { $spawn one(); $ret 0; }
+=== async_defer_return | defer_escapes |
+$fn: main() -> i64 { $defer { $ret 1; } $ret 0; }
+=== async_defer_break | defer_escapes |
+$fn: main() -> i64 { $loop { $defer { $break; } $break; } $ret 0; }
+=== async_defer_suspends | defer_suspends |
+$async $fn: one() -> void { $defer { $yield; } }
+$fn: main() -> i64 { $ret 0; }
+=== async_select | async_unbuilt |
+$fn: main() -> i64 { $select { } $ret 0; }
+=== async_channel_type | async_unbuilt |
+$fn: main() -> i64 { $var: $chan[u32] c; $ret 0; }
+=== async_generator | async_unbuilt |
+$fn: main() -> i64 { $yld 1; $ret 0; }
+=== async_timeout | async_unbuilt |
+$fn: main() -> i64 { $timeout(1); $ret 0; }
+=== async_launch_operator | async_unbuilt |
+$fn: one() -> void { }
+$fn: main() -> i64 { ~> one(); $ret 0; }
+=== sync_clause_on | sync_clause |
+$sync $on $fn: one() -> void { }
+$fn: main() -> i64 { $ret 0; }
+=== sync_clause_block | sync_clause |
+$fn: main() -> i64 { $sync $with { } $ret 0; }
+=== sync_and_async | sync_form |
+$sync $async $fn: one() -> void { }
+$fn: main() -> i64 { $ret 0; }
+=== sync_variable | sync_form |
+$sync $var: u32 x;
+$fn: main() -> i64 { $ret 0; }
+=== sync_statement | sync_form |
+$fn: main() -> i64 { $sync $ret 0; }
+=== sync_block_yield | sync_suspends |
+$async $fn: one() -> void { $sync { $yield; } }
+$fn: main() -> i64 { $ret 0; }
