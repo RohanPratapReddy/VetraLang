@@ -176,6 +176,14 @@ $fn: vf_op_len_of(a: int64, b: int64, c: int64) -> int64 {
     $ret 0;
 }
 $fn: vf_op_len_at(f: &mut VfFmt, p: int64) -> int64 {
+    # the two reinterpretations of bits, `<*&>` and `<&*>`, are the operators of four bytes
+    $if (vf_byte_at(f, p) == 60 && vf_byte_at(f, p + 3) == 62) {
+        $var: int64 one <- vf_byte_at(f, p + 1);
+        $var: int64 two <- vf_byte_at(f, p + 2);
+        $if ((one == 42 && two == 38) || (one == 38 && two == 42)) {
+            $ret 4;
+        }
+    }
     $ret vf_op_len_of(vf_byte_at(f, p), vf_byte_at(f, p + 1), vf_byte_at(f, p + 2));
 }
 
@@ -908,12 +916,27 @@ $fn: vf_joins(f: &mut VfFmt, a: int64, b: int64) -> bool {
     $ret false;
 }
 
+# whether unit i is the `<` or the `>` around the one-word type of `bitcast<T>`
+$fn: vf_cast_angle(f: &mut VfFmt, i: int64) -> bool {
+    $var: int64 word <- 0 - 1;
+    $if (i >= 1 && vf_unit_is(f, i, "<")) {
+        word <- i - 1;
+    } $elif (i >= 3 && vf_unit_is(f, i, ">") && vf_unit_is(f, i - 2, "<")) {
+        word <- i - 3;
+    }
+    $ret word >= 0 && (vf_unit_is(f, word, "bitcast") || vf_unit_is(f, word, "$bitcast"));
+}
+
 # is there a space between unit li (class lc) and unit ri (class rc): the table of 6.3
 # lbrace is 0 when the left unit is not a brace, 1 for the `{` of a block, 2 for the `{` of a literal group;
 # rbrace is the same for the right unit's `{`, and 3 for the `}` of a literal group; inbr is true when the innermost group is `[ ]`
 $fn: vf_space_between(f: &mut VfFmt, li: int64, lc: int64, ri: int64, rc: int64, lbrace: int64, rbrace: int64, inbr: bool) -> bool {
     $if (vf_joins(f, li, ri)) {
         $ret true;
+    }
+    # bitcast<T>(x) stays closed up
+    $if (vf_cast_angle(f, ri) || (vf_cast_angle(f, li) && (vf_unit_is(f, li, "<") || vf_unit_is(f, ri, "(")))) {
+        $ret false;
     }
     $var: int64 rch <- vf_ufirst(f, ri);
     $if (rbrace == 5 || lbrace == 4) {

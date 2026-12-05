@@ -1469,8 +1469,9 @@ $fn: gr_node(b: &Build, o: &Options, g: &mut Graph, at: uint64, journal: &$list[
 # $mk_dyndeps names an output of a rule, written in the form of a dependency file: "target ...: dependency ...". When the rule is done,
 # whether it ran or was up to date, every line adds its dependencies to the named targets before they are looked at. A target of the build
 # that is named has to depend on the rule, so that it cannot have been looked at already; targets that are not part of this build are passed
-# over. The dependencies are paths inside the build folder, without patterns, and may be made by rules. An empty file adds nothing. A run
-# that writes nothing (-n, -q) uses the file that is there. --dump-dag does not show these edges.
+# over. The dependencies are paths inside the build folder, without patterns, and may be made by rules: bringing in the rule that makes a
+# file is what the file is for. A phony target is refused, so that what a rule writes cannot start an action of the build file. An empty file
+# adds nothing. A run that writes nothing (-n, -q) uses the file that is there. --dump-dag does not show these edges.
 $fn: gr_node_of(g: &Graph, name: str) -> int64 {
     $var: uint64 i <- 0;
     $while (i < g.nodes.len()) {
@@ -1506,6 +1507,10 @@ $fn: gr_add_edges(b: &Build, g: &mut Graph, path: str, to: uint64, listed: &$lis
         $var: str fault <- gr_need(b, g, dep, &mut child);
         $if (fault.length > 0) {
             $ret fault;
+        }
+        # the file may bring in what has to be made first, not an action: a phony target runs only where the build file asks for it
+        $if (g.nodes[child].phony == 1) {
+            $ret "ERR_MK_025: the dependency file " + path + " names the phony target " + dep;
         }
         $if (!gr_waits_for(&g.nodes[to].needs, child)) {
             g.nodes[to].needs.push(child);

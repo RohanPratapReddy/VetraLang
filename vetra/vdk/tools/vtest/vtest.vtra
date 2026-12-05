@@ -7,7 +7,8 @@ $lang: 6;
 #         [--sarif-out=<path>] [--junit=<path>] [--shuffle] [--seed=<count>] [--test-threads=<count|auto>]
 #         [--shared-folder] [--scratch=<folder>] [--profile=dev|release] [-O0..-O3] [--doc] <file or folder>... [filter]
 #         profile and level go to the compiler
-# Every test runs in a working folder of its own, new and empty, below the scratch folder, and removed after it. Its environment holds
+# Every test runs in a working folder of its own, new and empty, below the scratch folder, and removed after it; its program stands in another
+# such folder, so that what it puts beside its program is its own too. Its environment holds
 # VETRA_TEST_SOURCE_FOLDER (the folder of the source of the test), VETRA_TEST_START_FOLDER (the folder vtest was started in) and TMPDIR
 # (the working folder). --shared-folder runs the tests in the folder vtest was started in instead, without TMPDIR.
 # --ignored runs only the ignored tests, --include-ignored runs them too. --message-format=json prints one record a line (suite_started,
@@ -15,8 +16,8 @@ $lang: 6;
 # replaces a file of that name. --tap prints the Test Anything Protocol in place of the text. --sarif gives the failures as one SARIF
 # 2.1.0 document: on the standard output in place of the text, or with --sarif-out= into a file beside whatever is printed.
 # --shuffle runs the files, and the tests of each file, in an order that follows from the seed, which is always printed; --seed= repeats
-# it. --test-threads= is the number of tests that are built and run at once (default 1 until the folders of the tests are proven, then
-# "auto", the number of processors); the outcomes are told in the order of the schedule.
+# it. --test-threads= is the number of tests of a file that are built and run at once (default "auto", the number of processors; with
+# --shared-folder 1); the outcomes are told in the order of the schedule.
 # --doc runs the ```vetra fences of docstrings instead of the $test blocks, named doc::<item> (a second fence of an item: doc::<item>#2).
 # Each fence is added to a copy of its source without tests and main: a fence that begins with $fn:, $struct:, $import: or $test: stands at
 # the top level, any other becomes the body of a test.
@@ -641,6 +642,13 @@ $fn: doc_program(text: &mut $list[uint8], body: str) -> void {
     h_push_str(text, "\n$test: \"doc\" {\n" + body + "}\n");
 }
 
+# removes a folder that this run made; the links in it are removed, not followed
+$fn: drop_folder(folder: str) -> void {
+    $if (!h_remove_tree(folder, 0)) {
+        h_err("vtest: the folder " + folder + " is left behind\n");
+    }
+}
+
 # runs a built test with its output in stem.log: in the new folder stem.work, which is removed afterwards, or with --shared-folder where
 # vtest was started. Only a folder made here is removed, and the links in it are removed, not followed. false: the folder cannot be made
 $fn: run_in_folder(r: &Run, program: &$list[str], folder: str, stem: str, seconds: int64, result: &mut int64) -> bool {
@@ -680,14 +688,17 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
         doc_program(&mut text, r.fence);
     }
     h_unlink(stem + ".vtra");
-    h_unlink(stem + ".bin");
-    $if (!h_write_new(stem + ".vtra", text.data, text.len(), 420)) {
+    # the program of a test stands in a folder that holds nothing else, so that what a test puts beside its program is its own too
+    $var: str own <- stem + ".own";
+    $var: str binary <- own + "/test";
+    $if ($sys_call(83, h_cstr(own), 448) != 0 || !h_write_new(stem + ".vtra", text.data, text.len(), 420)) {
         h_err("vtest: cannot write into " + r.scratch + "\n");
         r.broken <- r.broken + 1;
+        $sys_call(84, h_cstr(own));
         $ret;
     }
     h_unlink(stem + ".build");
-    $var: $list[str] build <- [r.compiler, "--test", stem + ".vtra", "-o", stem + ".bin"];
+    $var: $list[str] build <- [r.compiler, "--test", stem + ".vtra", "-o", binary];
     $var: uint64 w <- 0;
     $while (w < r.compile_words.len()) {
         build.push(r.compile_words[w]);
@@ -702,7 +713,7 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
         outcome(r, OC_ERROR, path, name, "the compiler ended with " + str_from_i64(status), stem + ".build");
     } $else {
         h_unlink(stem + ".log");
-        $var: $list[str] program <- [stem + ".bin"];
+        $var: $list[str] program <- [binary];
         $var: Case this <- Case { name: name, lead: 0, first: 0, last: 0, seconds: 0, ignored: 0, panics: 0, note: "", expected: "", refused: "" };
         $if (r.doc == 0) {
             this <- cases[keep];
@@ -716,8 +727,8 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
             r.broken <- r.broken + 1;
             outcome(r, OC_ERROR, path, name, "the working folder " + stem + ".work cannot be made; the test was not run", "");
             h_unlink(stem + ".vtra");
-            h_unlink(stem + ".bin");
             h_unlink(stem + ".build");
+            drop_folder(own);
             $ret;
         }
         $var: bool good <- result == 0;
@@ -741,9 +752,9 @@ $fn: run_case(r: &mut Run, f: &mut VfFmt, path: str, name: str, serial: uint64, 
         }
     }
     h_unlink(stem + ".vtra");
-    h_unlink(stem + ".bin");
     h_unlink(stem + ".build");
     h_unlink(stem + ".log");
+    drop_folder(own);
 }
 # ---- the schedule --------------------------------------------------------------------------------------------
 # the generator of --shuffle (Park and Miller): the same seed gives the same order
@@ -1101,7 +1112,7 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     $var: $list[str] args <- h_args(argc, argv);
     $var: $list[str] skips <- [];
     $var: $list[str] compile_words <- [];
-    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words, doc: 0, fence: "", only_ignored: 0, form: FM_TEXT, junit: "", part: "", sarif: 0, sarif_out: "", results: "", number: 0, line: 0, shuffle: 0, seed: 0, state: 0, threads: 1, shared: 0, start: working_folder() };
+    $var: Run r <- Run { compiler: h_env(argc, argv, "VETRA_COMPILER"), scratch: "target/test", filter: "", skips: skips, seconds: 60, list: 0, exact: 0, fail_fast: 0, show: 0, found: 0, passed: 0, failed: 0, broken: 0, left_out: 0, with_ignored: 0, ignored: 0, compile_words: compile_words, doc: 0, fence: "", only_ignored: 0, form: FM_TEXT, junit: "", part: "", sarif: 0, sarif_out: "", results: "", number: 0, line: 0, shuffle: 0, seed: 0, state: 0, threads: 0, shared: 0, start: working_folder() };
     $var: bool tap <- false;
     $var: bool json <- false;
     $var: bool seeded <- false;
@@ -1174,9 +1185,6 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
             $if (r.threads > MAX_THREADS) {
                 r.threads <- MAX_THREADS;
             }
-            $if (r.threads == 0) {
-                r.threads <- 1;
-            }
         } $elif (a.starts_with("--junit=") && a.length > 8) {
             r.junit <- a.slice(8, a.length);
         } $elif (a == "--nocapture") {
@@ -1196,6 +1204,16 @@ $fn: main(argc: int64, argv: ptr) -> int64 {
     }
     $if (inputs.len() == 0) {
         $ret usage("no input");
+    }
+    # no count was given: as many as there are processors, but one when the tests share the folder
+    $if (r.threads == 0) {
+        r.threads <- 1;
+        $if (r.shared == 0) {
+            r.threads <- h_processors();
+        }
+        $if (r.threads > MAX_THREADS) {
+            r.threads <- MAX_THREADS;
+        }
     }
     $if (r.list == 0) {
         $if (r.compiler.length == 0) {

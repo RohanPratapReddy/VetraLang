@@ -1,8 +1,10 @@
 $lang: 6;
 # ============================================================================
 # bounded: a command of a rule with $mk_timeout. It runs as the leader of a process group of its own; when the time of the rule is over the
-# group gets SIGTERM and, five seconds later, SIGKILL. The leader is also ended when the process that waits for it dies. A group of its own
-# receives no interrupt from the terminal and cannot read from it, and a process that leaves the group is out of reach.
+# group gets SIGTERM and, five seconds later, SIGKILL. A group of its own receives no signal from the terminal, so the waiting process holds
+# back hangup, interrupt, quit and termination (those it does not ignore); when one arrives it ends the group in the same way and then ends
+# by that signal. The leader is also ended when the waiting process is killed outright. A command of such a group cannot read from the terminal, is not
+# stopped with the build, and a process that leaves the group is out of reach.
 # ============================================================================
 
 $import: ../tool_support/host_io::*;
@@ -47,7 +49,46 @@ $fn: bd_ended(child: int64, code: &mut int64) -> bool {
     $ret true;
 }
 
-# as h_run_env, or sb_run with confine, until the deadline of bd_now: the status, or BD_LATE after the group was ended
+# the signals that end a build from outside, as a signal set: hangup, interrupt, quit and termination, without those that are ignored here
+$fn: bd_heeded() -> uint64 {
+    $var: Arr[int64:4] numbers <- [1, 2, 3, 15];
+    $var: Arr[uint64:4] bits <- [1, 2, 4, 16384];
+    $var: int64 old <- $sys_mmap(4096);
+    $var: uint64 set <- 0;
+    $var: uint64 i <- 0;
+    $while (i < 4) {
+        $sys_call(13, numbers[i], 0, old as ptr, 8);
+        # a handler of one is SIG_IGN
+        $if (load_i64(old as ptr) != 1) {
+            set <- set + bits[i];
+        }
+        i <- i + 1;
+    }
+    $sys_munmap(old as ptr, 4096);
+    $ret set;
+}
+
+# the group gets the signal and, when anything of it is left after the grace, SIGKILL; the leader is reaped
+$fn: bd_end_group(child: int64, signal: int64) -> void {
+    $var: int64 code <- 0;
+    $sys_call(62, 0 - child, signal);
+    $var: uint64 last <- bd_now() + BD_GRACE;
+    $var: bool reaped <- false;
+    $while (bd_now() < last) {
+        reaped <- reaped || bd_ended(child, &mut code);
+        $if (reaped && $sys_call(62, 0 - child, 0) != 0) {
+            $break;
+        }
+        bd_pause();
+    }
+    $sys_call(62, 0 - child, 9);
+    $if (!reaped) {
+        h_wait(child);
+    }
+}
+
+# as h_run_env, or sb_run with confine, until the deadline of bd_now: the status, or BD_LATE after the group was ended. A signal that would
+# end this process while it waits ends the group first
 $fn: bd_run(args: &$list[str], env: &$list[str], confine: bool, deadline: uint64) -> int64 {
     $if (bd_now() >= deadline) {
         $ret BD_LATE;
@@ -67,8 +108,18 @@ $fn: bd_run(args: &$list[str], env: &$list[str], confine: bool, deadline: uint64
     }
     store_i64(environment + env.len() * 8, 0);
     $var: ptr program <- h_cstr(args[0]);
+    # one page: the signal set, the mask of before, and a time of five milliseconds
+    $var: int64 page <- $sys_mmap(4096);
+    $var: ptr set <- page as ptr;
+    $var: ptr before <- (page as ptr) + 8;
+    $var: ptr slice <- (page as ptr) + 16;
+    store_i64(set, bd_heeded() as int64);
+    store_i64(slice, 0);
+    store_i64(slice + 8, 5000000);
+    $sys_call(14, 0, set, before, 8);
     $var: int64 child <- h_fork();
     $if (child == 0) {
+        $sys_call(14, 2, before, 0, 8);
         # its own group, and SIGKILL when the waiting process dies
         $sys_call(109, 0, 0);
         $sys_call(157, 1, 9, 0, 0, 0);
@@ -79,32 +130,35 @@ $fn: bd_run(args: &$list[str], env: &$list[str], confine: bool, deadline: uint64
         $sys_exit(127);
     }
     $if (child < 0) {
+        $sys_call(14, 2, before, 0, 8);
+        $sys_munmap(page as ptr, 4096);
         $ret 0 - 1;
     }
     # set here too, so that the group exists whichever of the two runs first
     $sys_call(109, child, child);
-    $var: int64 code <- 0;
-    $while (bd_now() < deadline) {
-        $if (bd_ended(child, &mut code)) {
-            $ret code;
+    $var: int64 code <- BD_LATE;
+    $var: int64 got <- 0;
+    $var: bool over <- false;
+    $while (!over && got <= 0 && bd_now() < deadline) {
+        # waits a slice for one of the held back signals
+        got <- $sys_call(128, set, 0, slice, 8);
+        $if (got <= 0) {
+            over <- bd_ended(child, &mut code);
         }
-        bd_pause();
     }
-    $sys_call(62, 0 - child, 15);
-    $var: uint64 last <- bd_now() + BD_GRACE;
-    $var: bool reaped <- false;
-    $while (bd_now() < last) {
-        reaped <- reaped || bd_ended(child, &mut code);
-        $if (reaped && $sys_call(62, 0 - child, 0) != 0) {
-            $break;
-        }
-        bd_pause();
+    $if (got > 0) {
+        # termination, as when the time is over: shells start their background commands with interrupt and quit ignored
+        bd_end_group(child, 15);
+        code <- 128 + got;
+        # delivered as soon as the mask of before is back, which ends this process
+        $sys_call(62, h_pid(), got);
+    } $elif (!over) {
+        bd_end_group(child, 15);
+        code <- BD_LATE;
     }
-    $sys_call(62, 0 - child, 9);
-    $if (!reaped) {
-        h_wait(child);
-    }
-    $ret BD_LATE;
+    $sys_call(14, 2, before, 0, 8);
+    $sys_munmap(page as ptr, 4096);
+    $ret code;
 }
 
 $export: $all;
