@@ -13,12 +13,12 @@ $import: core/locks;
 # for interrupt handlers: wakes a parked entity at the next look of the run loop; one byte
 $fn: mvc_sched_post(*MvcSched s, usize i) -> void {
     $var: *MvcEntity e <- mvc_entity(s, i);
-    write_volatile(&e.posted, 1);
+    mvc_flag_write(&e.posted, 1);
 }
 $fn: mvc_sched_park(*MvcSched s, usize i) -> bool {
     $var: *MvcEntity e <- mvc_entity(s, i);
     $if (e.state != MVC_ENTITY_READY) { $ret false; }
-    $if (read_volatile(&e.posted) != 0) { write_volatile(&e.posted, 0); $ret false; }
+    $if (mvc_flag_read(&e.posted) != 0) { mvc_flag_write(&e.posted, 0); $ret false; }
     e.state <- MVC_ENTITY_PARKED;
     mvc_sched_refresh(s, i);
     $ret true;
@@ -45,8 +45,8 @@ $fn: mvc_sched_look(*MvcSched s) -> void {
             $var: *MvcTask t <- e.task as *MvcTask;
             asked <- t.flags == 1;
         }
-        $if (e.state == MVC_ENTITY_PARKED && (read_volatile(&e.posted) != 0 || asked)) {
-            write_volatile(&e.posted, 0);
+        $if (e.state == MVC_ENTITY_PARKED && (mvc_flag_read(&e.posted) != 0 || asked)) {
+            mvc_flag_write(&e.posted, 0);
             mvc_sched_ready(s, i);
         } $else $if (e.state == MVC_ENTITY_SLEEPING && (asked || !mvc_before(now, e.wake_at))) {
             mvc_sched_ready(s, i);
@@ -88,7 +88,7 @@ $fn: mvc_sched_expects(*MvcSched s) -> bool {
     $while (i < s.count) {
         $var: *MvcEntity e <- &s.entities[i];
         $if (e.state == MVC_ENTITY_SLEEPING || (e.state == MVC_ENTITY_WAITING && e.limited)) { $ret true; }
-        $if (e.state == MVC_ENTITY_PARKED && read_volatile(&e.posted) != 0) { $ret true; }
+        $if (e.state == MVC_ENTITY_PARKED && mvc_flag_read(&e.posted) != 0) { $ret true; }
         i <- i + 1;
     }
     $ret false;
@@ -194,14 +194,14 @@ $fn: mvc_irq_lock(*MvcIrqLock l) -> void {
     $var: $fn(ptr) -> usize mask <- l.save;
     $var: usize before <- mask(l.data);
     # taken twice on one core: it would never be released in the right order
-    $if (read_volatile(&l.held) != 0) { mvc_sync_stop(); }
-    write_volatile(&l.held, 1);
+    $if (mvc_flag_read(&l.held) != 0) { mvc_sync_stop(); }
+    mvc_flag_write(&l.held, 1);
     l.state <- before;
 }
 $fn: mvc_irq_unlock(*MvcIrqLock l) -> void {
-    $if (read_volatile(&l.held) == 0) { mvc_sync_stop(); }
+    $if (mvc_flag_read(&l.held) == 0) { mvc_sync_stop(); }
     $var: usize before <- l.state;
-    write_volatile(&l.held, 0);
+    mvc_flag_write(&l.held, 0);
     $var: $fn(ptr, usize) -> void put <- l.restore;
     put(l.data, before);
 }

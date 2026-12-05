@@ -3,6 +3,7 @@ $lang: 6;
 # mvc core library: the records and constants of the scheduler, the tracked locks and the deadlock methods
 # (docs/platform/vdk/33-mvc-locks-schedulers-deadlocks.md). All storage is the program's. One scheduler belongs to one processor core.
 $import: core/task;
+$import: core/flags;
 
 $const: usize MVC_NOBODY <- 0xFFFF;
 $const: usize MVC_ENTITIES <- 1024;
@@ -163,9 +164,9 @@ $struct: MvcSched {
 # stops the program: the index is outside the array, which every build checks. The call chain shows the lines in a development build
 $fn: mvc_sync_stop() -> void {
     $var: uint8 one <- 0;
-    write_volatile(&one, 1);
+    mvc_flag_write(&one, 1);
     $var: Arr[uint8:1] stop;
-    $var: usize place <- read_volatile(&one) as usize;
+    $var: usize place <- mvc_flag_read(&one) as usize;
     stop[place] <- 0;
 }
 # a before b, for numbers that wrap

@@ -11,21 +11,21 @@ $lang: 6;
 # only looks. The code is changed in the intermediate form alone, so every back end has it. No operating system, heap or hidden scheduler.
 
 # what is kept of a lowered asynchronous function
-$const: int64 AS_G <- 0;
+$const: int64 TSK_G <- 0;
 # bytes of the local area, a multiple of 16
-$const: int64 AS_SIZE <- 8;
+$const: int64 TSK_SIZE <- 8;
 # the local offsets of the parameters
-$const: int64 AS_OFFSETS <- 16;
-$const: int64 AS_RESULT <- 24;
+$const: int64 TSK_OFFSETS <- 16;
+$const: int64 TSK_RESULT <- 24;
 # the labels at which execution resumes, in the order of the states 2 and on
-$const: int64 AS_LABELS <- 32;
+$const: int64 TSK_LABELS <- 32;
 # the one local that stays on the stack: the address of the task
-$const: int64 AS_FRAME <- 40;
-# for debug information (-g): for each place of AS_LABELS its token and the local offset of the task awaited by call there (or -1); the
+$const: int64 TSK_FRAME <- 40;
+# for debug information (-g): for each place of TSK_LABELS its token and the local offset of the task awaited by call there (or -1); the
 # declared locals as pairs of record and token
-$const: int64 AS_PLACES <- 48;
-$const: int64 AS_LOCALS <- 56;
-$const: int64 AS_BYTES <- 64;
+$const: int64 TSK_PLACES <- 48;
+$const: int64 TSK_LOCALS <- 56;
+$const: int64 TSK_BYTES <- 64;
 $const: int64 TASK_STATE <- 0;
 $const: int64 TASK_FLAGS <- 4;
 $const: int64 TASK_RESULT <- 8;
@@ -48,7 +48,7 @@ $fn: async_inside(ptr cx) -> bool { $ret rdp(cx, X_ASYNC_NOW) as int64 != 0; }
 # remembers a local of the asynchronous function being lowered; its offset is read when the code is written
 $fn: async_local(ptr cx, ptr at, ptr l) -> void {
     $if (!async_inside(cx)) { $ret; }
-    $var: ptr all <- rdp(rdp(cx, X_ASYNC_NOW), AS_LOCALS);
+    $var: ptr all <- rdp(rdp(cx, X_ASYNC_NOW), TSK_LOCALS);
     list_push(cx, all, l as int64);
     list_push(cx, all, at as int64);
 }
@@ -59,7 +59,7 @@ $fn: async_record(ptr cx, ptr g) -> ptr {
     $var: int64 i <- 0;
     $while (i < list_len(all)) {
         $var: ptr r <- list_get(all, i) as ptr;
-        $if (rdp(r, AS_G) as int64 == g as int64) { $ret r; }
+        $if (rdp(r, TSK_G) as int64 == g as int64) { $ret r; }
         i <- i + 1;
     }
     $ret 0 as ptr;
@@ -96,15 +96,15 @@ $fn: async_begin(ptr cx, ptr g, ptr decl, ptr t, int64 bits) -> void {
     $if (str_eq(sym_text(cx, rd(decl, N_A)), "main")) { fail(cx, at, "async_attribute", "main is not $async: it declares tasks and awaits or polls them"); }
     $var: ptr result <- rdp(t, TY_RETURN);
     $if (ty_kind(result) != K_VOID && (ty_is_wide(result) || ty_size(result) > 8)) { fail(cx, at, "async_parameter", "the result of an $async function is a scalar of at most 8 bytes"); }
-    $var: ptr r <- alloc(cx, AS_BYTES);
-    wrp(r, AS_G, g);
-    wrp(r, AS_RESULT, result);
-    wrp(r, AS_OFFSETS, list_new(cx));
-    wrp(r, AS_LABELS, list_new(cx));
-    wrp(r, AS_PLACES, list_new(cx));
-    wrp(r, AS_LOCALS, list_new(cx));
+    $var: ptr r <- alloc(cx, TSK_BYTES);
+    wrp(r, TSK_G, g);
+    wrp(r, TSK_RESULT, result);
+    wrp(r, TSK_OFFSETS, list_new(cx));
+    wrp(r, TSK_LABELS, list_new(cx));
+    wrp(r, TSK_PLACES, list_new(cx));
+    wrp(r, TSK_LOCALS, list_new(cx));
     $var: int64 frame <- frame_space(cx, at, word_bytes(cx), word_bytes(cx));
-    wr(r, AS_FRAME, frame);
+    wr(r, TSK_FRAME, frame);
     ir_emit(cx, at, IR_PARAMETER, 0, frame, 0, 0, word_bytes(cx));
     $var: ptr params <- rdp(t, TY_PARAMS);
     $var: ptr p <- rdp(decl, N_B);
@@ -116,10 +116,10 @@ $fn: async_begin(ptr cx, ptr g, ptr decl, ptr t, int64 bits) -> void {
         wr(l, LC_OFFSET, frame_space(cx, rdp(p, N_TOK), ty_size(pt), ty_align(pt)));
         $if (reference_kind(rdp(p, N_B)) != 0) { wr(l, LC_REFERENCE, 1); }
         task_parameter(cx, l, rdp(p, N_B));
-        list_push(cx, rdp(r, AS_OFFSETS), rd(l, LC_OFFSET));
+        list_push(cx, rdp(r, TSK_OFFSETS), rd(l, LC_OFFSET));
         # the parameters are added before the function counts as being lowered
-        list_push(cx, rdp(r, AS_LOCALS), l as int64);
-        list_push(cx, rdp(r, AS_LOCALS), rdp(p, N_TOK) as int64);
+        list_push(cx, rdp(r, TSK_LOCALS), l as int64);
+        list_push(cx, rdp(r, TSK_LOCALS), rdp(p, N_TOK) as int64);
         p <- rdp(p, N_NEXT);
         k <- k + 1;
     }
@@ -131,7 +131,7 @@ $fn: async_begin(ptr cx, ptr g, ptr decl, ptr t, int64 bits) -> void {
 # the address of the running task, as a new temporary
 $fn: async_task(ptr cx, ptr at) -> int64 {
     $var: ptr r <- rdp(cx, X_ASYNC_NOW);
-    $ret ir_value(cx, at, IR_LOAD, local_address(cx, at, rd(r, AS_FRAME)), 0, 0, word_bytes(cx));
+    $ret ir_value(cx, at, IR_LOAD, local_address(cx, at, rd(r, TSK_FRAME)), 0, 0, word_bytes(cx));
 }
 $fn: async_set(ptr cx, ptr at, int64 field, int64 v) -> void {
     $var: int64 where <- add_offset(cx, at, async_task(cx, at), field);
@@ -176,10 +176,10 @@ $fn: async_return(ptr cx, ptr n) -> void {
 $fn: async_suspend(ptr cx, ptr at, int64 child) -> void {
     $var: ptr r <- rdp(cx, X_ASYNC_NOW);
     $var: int64 label <- ir_label(cx);
-    list_push(cx, rdp(r, AS_LABELS), label);
-    list_push(cx, rdp(r, AS_PLACES), at as int64);
-    list_push(cx, rdp(r, AS_PLACES), child);
-    async_set(cx, at, TASK_STATE, list_len(rdp(r, AS_LABELS)) + 1);
+    list_push(cx, rdp(r, TSK_LABELS), label);
+    list_push(cx, rdp(r, TSK_PLACES), at as int64);
+    list_push(cx, rdp(r, TSK_PLACES), child);
+    async_set(cx, at, TASK_STATE, list_len(rdp(r, TSK_LABELS)) + 1);
     async_answer(cx, at, 0);
     ir_mark(cx, at, label);
     async_cancel_point(cx, at, child);
@@ -203,9 +203,9 @@ $fn: async_end(ptr cx, ptr at) -> void {
 # locals move into the task, and the entry jumps to where the task stopped
 $fn: async_finish(ptr cx, ptr f) -> void {
     $var: ptr r <- rdp(cx, X_ASYNC_NOW);
-    $var: int64 frame <- rd(r, AS_FRAME);
+    $var: int64 frame <- rd(r, TSK_FRAME);
     $var: int64 size <- round_up(rd(f, IF_LOCALS), 16);
-    wr(r, AS_SIZE, size);
+    wr(r, TSK_SIZE, size);
     $var: ptr old <- rdp(f, IF_CODE);
     $var: int64 temps <- rd(f, IF_TEMPS);
     $var: ptr code <- buf_new(cx, buf_len(old) + 4096);
@@ -235,9 +235,9 @@ $fn: async_finish(ptr cx, ptr f) -> void {
     wrp(cx, X_ASYNC_NOW, 0 as ptr);
 }
 $fn: async_dispatch(ptr cx, ptr code, ptr at, ptr r, int64 temps) -> void {
-    $var: ptr labels <- rdp(r, AS_LABELS);
+    $var: ptr labels <- rdp(r, TSK_LABELS);
     $if (list_len(labels) == 0) { $ret; }
-    null_put(cx, code, at, IR_LOCAL, temps, rd(r, AS_FRAME), 0, 0, 8);
+    null_put(cx, code, at, IR_LOCAL, temps, rd(r, TSK_FRAME), 0, 0, 8);
     null_put(cx, code, at, IR_LOAD, temps + 1, temps, 0, 0, word_bytes(cx));
     null_put(cx, code, at, IR_LOAD, temps + 2, temps + 1, 0, 0, 4);
     $var: int64 k <- 0;
@@ -310,7 +310,7 @@ $fn: async_start(ptr cx, ptr g, ptr n) -> int64 {
     $if ((rd(rdp(g, G_DECL), N_FLAGS) & FL_UNSAFE) != 0 && rd(cx, X_UNSAFE) == 0) { fail(cx, at, "unsafe_required", "an $unsafe function is started inside $unsafe only"); }
     $var: ptr params <- rdp(rdp(g, G_TYPE), TY_PARAMS);
     need_arguments(cx, n, list_len(params));
-    $var: int64 size <- TASK_HEADER + rd(r, AS_SIZE);
+    $var: int64 size <- TASK_HEADER + rd(r, TSK_SIZE);
     $var: int64 offset <- frame_space(cx, at, size, 8);
     ir_emit(cx, at, IR_ZERO, 0, local_address(cx, at, offset), 0, size, 8);
     $var: ptr item <- rdp(n, N_B);
@@ -318,7 +318,7 @@ $fn: async_start(ptr cx, ptr g, ptr n) -> int64 {
     $while (k < list_len(params)) {
         $var: ptr p <- list_get(params, k) as ptr;
         $var: int64 d <- expression_as(cx, rdp(item, N_A), p);
-        $var: int64 place <- TASK_HEADER + rd(r, AS_SIZE) - list_get(rdp(r, AS_OFFSETS), k);
+        $var: int64 place <- TASK_HEADER + rd(r, TSK_SIZE) - list_get(rdp(r, TSK_OFFSETS), k);
         ir_emit(cx, at, IR_STORE, 0, add_offset(cx, at, local_address(cx, at, offset), place), d, 0, width_of(p));
         item <- rdp(item, N_NEXT);
         k <- k + 1;

@@ -11,7 +11,8 @@ Owner order of 2026-12-05: "build for all popular chips in the market", then, th
 | written, untested | source exists; not built, not assembled, not linked, not run |
 | run | executed on the chip. No entry carries this label |
 
-Compiler changes written after that order (Xtensa chips, the null pointer test, the exercised record, the budgets) have never been built. They also
+Compiler changes written after that order (Xtensa chips, the null pointer test, the exercised record, the budgets) compile with the compiler (syntax
+check of 2026-12-05: a probe program was compiled to assembly for the chips; no image was linked or run). They also
 touch the compiler that builds for the chips marked "image links": that state is the one before them, and the null pointer test makes development
 images larger.
 

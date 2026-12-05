@@ -186,8 +186,13 @@ $fn: mvc_sched_bound(*MvcSched s, usize tasks) -> uint64 {
     $ret 693;
 }
 # relative deadline, period (0: once) and cost of one run, in ticks. False when the numbers make no sense or the declared costs of the band
-# pass the bound. A test on declared numbers only: nothing stops a task that runs longer
-$fn: mvc_sched_set_deadline(*MvcSched s, usize i, uint64 relative, uint64 period, uint64 cost) -> bool {
+# pass the bound. A test on declared numbers only: nothing stops a task that runs longer. The numbers come in a record, which every target
+# can pass; targets that pass this many arguments also have mvc_sched_set_deadline
+$struct: MvcTiming { uint64 relative; uint64 period; uint64 cost; }
+$fn: mvc_sched_set_timing(*MvcSched s, usize i, *MvcTiming timing) -> bool {
+    $var: uint64 relative <- timing.relative;
+    $var: uint64 period <- timing.period;
+    $var: uint64 cost <- timing.cost;
     $if (relative == 0 || cost == 0 || cost > relative || (period != 0 && relative > period) || relative > 0x100000000 || period > 0x100000000) { $ret false; }
     $var: uint64 span <- period;
     $if (span == 0) { span <- relative; }
@@ -215,6 +220,14 @@ $fn: mvc_sched_set_deadline(*MvcSched s, usize i, uint64 relative, uint64 period
     mvc_sched_own(e);
     mvc_sched_refresh(s, i);
     $ret true;
+}
+@cfg(not(target_arch = "avr"))
+$fn: mvc_sched_set_deadline(*MvcSched s, usize i, uint64 relative, uint64 period, uint64 cost) -> bool {
+    $var: MvcTiming timing;
+    timing.relative <- relative;
+    timing.period <- period;
+    timing.cost <- cost;
+    $ret mvc_sched_set_timing(s, i, &timing);
 }
 $fn: mvc_runnable(*MvcEntity e, uint32 band) -> bool { $ret e.state == MVC_ENTITY_READY && !e.running && e.run_band == band; }
 # whether a goes before b inside a band other than the fair one

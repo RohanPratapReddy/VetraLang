@@ -15,7 +15,9 @@ Owner words (2026-12-05), in order:
 
 By statement 4, native code made by `mvc` runs as written: nothing in synchronous programs changes, and `mvc` has no hidden asynchronous runtime.
 
-**State: written, untested.** Nothing described here has been built, compiled or run.
+**State: written, untested.** A syntax compile was made on 2026-12-05: `mvc`, compiled by the stable compiler, rebuilt itself byte for byte, and
+the sources of its tests, of the libraries named here and of small probe programs were compiled to assembly or objects. **No program was run**, so
+no behaviour described here is confirmed.
 
 ## 1. Warning
 

@@ -11,8 +11,8 @@ Owner words (2026-12-05):
 So Earliest Eligible Virtual Deadline First (EEVDF) is the basis and the default, beside other schedulers, lock protocols and deadlock methods, all
 chosen by the program and combined where that is sound.
 
-**State: design, with the library code of Section 9 written and untested** (not built, compiled or run). It is library code in `mvc` over storage the
-program supplies: no heap, operating system, timer or thread of its own.
+**State: design, with the library code of Section 9 written and untested** (compiled to assembly as a syntax check on 2026-12-05; never run). It is
+library code in `mvc` over storage the program supplies: no heap, operating system, timer or thread of its own.
 
 ## 1. Limits that hold for everything below
 
@@ -222,7 +222,8 @@ An entity number is reserved before the task is made, so that the task can be gi
 | :--- | :--- |
 | `synctypes.vtra` | constants, `MvcHold`, `MvcLock`, `MvcEntity`, `MvcSched`, the stop |
 | `fairness.vtra` | EEVDF arithmetic: sums, join, leave, charge, choice, lag |
-| `sched.vtra` | setup, entities, bands, all policies of Section 2, admission test |
+| `sched.vtra` | setup, entities, bands, all policies of Section 2, admission test (`mvc_sched_set_timing` takes the numbers in a record; `mvc_sched_set_deadline` is absent on AVR, which cannot pass that many arguments) |
+| `flags.vtra` | the posted and held bytes: volatile without an operating system, atomic without ordering in a user program |
 | `deadlock.vtra` | order of waiters, detection, banker safety, victim choice, advice |
 | `locks.vtra` | requests, grants, release, inheritance and ceiling, wait die and wound wait, resolution |
 | `executor.vtra` | the run loop, clock, sleep, periods, time limits, cancellation, async and sync acquire, `MvcIrqLock` |
