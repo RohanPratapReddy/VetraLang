@@ -1,0 +1,471 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's own assembler (docs/platform/vdk/34-mvc-assembler-and-objects.md), for the families whose instructions no tool of the build host
+# assembles: lines, labels, directives, expressions and the two passes. The first pass gives every label its place, the second writes the
+# bytes and the relocation entries; every instruction of the family built so far has one length, so no pass changes a place. Unknown
+# directives, mnemonics, operand forms and values that do not fit end the assembly with the line.
+
+# the assembler: sections, symbols, the map of names, the current section, the pass, the line, the source, the machine, its data order
+$const: int64 AS_SECTIONS <- 0;
+$const: int64 AS_SYMBOLS <- 8;
+$const: int64 AS_MAP <- 16;
+$const: int64 AS_CURRENT <- 24;
+$const: int64 AS_PASS <- 32;
+$const: int64 AS_LINE <- 40;
+$const: int64 AS_PATH <- 48;
+$const: int64 AS_MACHINE <- 56;
+$const: int64 AS_BIG <- 64;
+$const: int64 AS_START <- 72;
+$const: int64 AS_RECORD <- 80;
+# a section: name, ELF flags, whether it holds no bytes, alignment, location counter, bytes, relocation entries (four numbers each:
+# offset, type, symbol, addend), number of its section header
+$const: int64 SE_NAME <- 0;
+$const: int64 SE_FLAGS <- 8;
+$const: int64 SE_NOBITS <- 16;
+$const: int64 SE_ALIGN <- 24;
+$const: int64 SE_AT <- 32;
+$const: int64 SE_DATA <- 40;
+$const: int64 SE_RELOCS <- 48;
+$const: int64 SE_NUMBER <- 56;
+$const: int64 SE_BYTES <- 64;
+# a symbol: name, section (null until defined), value, binding (0 local, 1 global, 2 weak), type (0 none, 1 object, 2 function), size,
+# number in the symbol table
+$const: int64 SY_NAME <- 0;
+$const: int64 SY_SECTION <- 8;
+$const: int64 SY_VALUE <- 16;
+$const: int64 SY_BINDING <- 24;
+$const: int64 SY_TYPE <- 32;
+$const: int64 SY_SIZE <- 40;
+$const: int64 SY_INDEX <- 48;
+$const: int64 SY_RECORD <- 56;
+# an expression: constant part, symbol added, symbol subtracted, part operator (0, or the relocation of the low or high byte)
+$const: int64 EX_VALUE <- 0;
+$const: int64 EX_PLUS <- 8;
+$const: int64 EX_MINUS <- 16;
+$const: int64 EX_PART <- 24;
+$const: int64 EX_BYTES <- 32;
+# the relocation numbers of mvc's own object form (34, Section 3)
+$const: int64 MVC_ABS8 <- 1;
+$const: int64 MVC_ABS16 <- 2;
+$const: int64 MVC_ABS24 <- 3;
+$const: int64 MVC_ABS32 <- 4;
+$const: int64 MVC_LOW8 <- 5;
+$const: int64 MVC_HIGH8 <- 6;
+$const: int64 MVC_UPPER8 <- 7;
+$const: int64 MVC_REL8 <- 8;
+$const: int64 MVC_51_ADDR11 <- 16;
+
+$fn: as_fail(ptr cx, ptr a, ptr what, ptr word) -> void {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, "mvc: error[assemble]: ");
+    buf_str(cx, b, rdp(a, AS_PATH));
+    buf_str(cx, b, ":");
+    buf_dec(cx, b, rd(a, AS_LINE));
+    buf_str(cx, b, ": ");
+    buf_str(cx, b, what);
+    buf_str(cx, b, ": ");
+    buf_str(cx, b, word);
+    buf_str(cx, b, "\n");
+    buf_byte(cx, b, 0);
+    put_str(2, buf_data(b));
+    $sys_exit(1);
+}
+$fn: as_blank(int64 c) -> bool { $ret c == 32 || c == 9 || c == 13; }
+$fn: as_digit(int64 c) -> bool { $ret c >= 48 && c <= 57; }
+$fn: as_name_start(int64 c) -> bool { $ret (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 46 || c == 36; }
+$fn: as_name_byte(int64 c) -> bool { $ret as_name_start(c) || as_digit(c); }
+$fn: as_lower(int64 c) -> int64 { $if (c >= 65 && c <= 90) { $ret c + 32; } $ret c; }
+# whether two texts are equal without regard to the case of letters
+$fn: as_same(ptr a, ptr b) -> bool {
+    $var: int64 i <- 0;
+    $while (as_lower(byte_at(a, i)) == as_lower(byte_at(b, i))) {
+        $if (byte_at(a, i) == 0) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the text without blanks at either end
+$fn: as_trimmed(ptr cx, ptr s, int64 n) -> ptr {
+    $var: int64 from <- 0;
+    $while (from < n && as_blank(byte_at(s, from))) { from <- from + 1; }
+    $while (n > from && as_blank(byte_at(s, n - 1))) { n <- n - 1; }
+    $ret copy_text(cx, s + from, n - from);
+}
+# the operands of a line: the pieces between commas that stand outside parentheses and quotes
+$fn: as_operands(ptr cx, ptr s) -> ptr {
+    $var: ptr all <- list_new(cx);
+    $var: int64 n <- str_len(s);
+    $if (n == 0) { $ret all; }
+    $var: int64 from <- 0;
+    $var: int64 depth <- 0;
+    $var: bool quoted <- false;
+    $var: int64 i <- 0;
+    $while (i <= n) {
+        $var: int64 c <- byte_at(s, i);
+        $if (quoted && c == 92 && i + 1 < n) { i <- i + 2; $continue; }
+        $if (c == 34) { quoted <- !quoted; }
+        $else $if (!quoted && c == 40) { depth <- depth + 1; }
+        $else $if (!quoted && c == 41) { depth <- depth - 1; }
+        $if (i == n || (c == 44 && !quoted && depth == 0)) {
+            list_push(cx, all, as_trimmed(cx, s + from, i - from) as int64);
+            from <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $ret all;
+}
+$fn: as_symbol(ptr cx, ptr a, ptr name) -> ptr {
+    $var: int64 key <- sym_of(cx, name);
+    $var: ptr found <- map_find(rdp(a, AS_MAP), key);
+    $if (found as int64 != 0) { $ret rdp(found, 0); }
+    $var: ptr y <- alloc(cx, SY_RECORD);
+    wrp(y, SY_NAME, name);
+    map_put(cx, rdp(a, AS_MAP), key, y as int64);
+    list_push(cx, rdp(a, AS_SYMBOLS), y as int64);
+    $ret y;
+}
+# the symbol that stands for the place where the line begins, written "."
+$fn: as_here(ptr cx, ptr a) -> ptr {
+    $var: ptr y <- alloc(cx, SY_RECORD);
+    wrp(y, SY_NAME, "");
+    wrp(y, SY_SECTION, rdp(a, AS_CURRENT));
+    wr(y, SY_VALUE, rd(a, AS_START));
+    $ret y;
+}
+$fn: as_define(ptr cx, ptr a, ptr name) -> void {
+    $var: ptr y <- as_symbol(cx, a, name);
+    $if (rd(a, AS_PASS) == 2) { $ret; }
+    $if (rdp(y, SY_SECTION) as int64 != 0) { as_fail(cx, a, "defined twice", name); }
+    wrp(y, SY_SECTION, rdp(a, AS_CURRENT));
+    wr(y, SY_VALUE, rd(rdp(a, AS_CURRENT), SE_AT));
+}
+# ---- expressions: a sum of numbers and symbols, possibly inside lo8( ) or hi8( ) ------------------------------------------------------------
+$fn: as_value_of_digit(int64 c) -> int64 {
+    $if (as_digit(c)) { $ret c - 48; }
+    $var: int64 l <- as_lower(c);
+    $if (l >= 97 && l <= 102) { $ret l - 87; }
+    $ret 99;
+}
+$fn: as_expression(ptr cx, ptr a, ptr text) -> ptr {
+    $var: ptr e <- alloc(cx, EX_BYTES);
+    $var: ptr s <- text;
+    $var: int64 n <- str_len(s);
+    $if (n > 5 && byte_at(s, 2) == 56 && byte_at(s, 3) == 40 && byte_at(s, n - 1) == 41) {
+        $var: ptr head <- copy_text(cx, s, 3);
+        $if (as_same(head, "lo8")) { wr(e, EX_PART, MVC_LOW8); }
+        $else $if (as_same(head, "hi8")) { wr(e, EX_PART, MVC_HIGH8); }
+        $else { as_fail(cx, a, "an unknown part operator", text); }
+        s <- as_trimmed(cx, s + 4, n - 5);
+        n <- str_len(s);
+    }
+    $var: int64 i <- 0;
+    $var: bool first <- true;
+    $while (true) {
+        $while (i < n && as_blank(byte_at(s, i))) { i <- i + 1; }
+        $var: bool minus <- false;
+        $if (i < n && (byte_at(s, i) == 43 || byte_at(s, i) == 45)) {
+            minus <- byte_at(s, i) == 45;
+            i <- i + 1;
+        } $else $if (!first) {
+            $if (i >= n) { $break; }
+            as_fail(cx, a, "not an expression", text);
+        }
+        first <- false;
+        $while (i < n && as_blank(byte_at(s, i))) { i <- i + 1; }
+        $if (i >= n) { as_fail(cx, a, "not an expression", text); }
+        $var: int64 c <- byte_at(s, i);
+        $if (as_digit(c)) {
+            $var: int64 base <- 10;
+            $if (c == 48 && as_lower(byte_at(s, i + 1)) == 120) { base <- 16; i <- i + 2; }
+            $var: int64 v <- 0;
+            $var: int64 digits <- 0;
+            $while (i < n && as_name_byte(byte_at(s, i))) {
+                $var: int64 d <- as_value_of_digit(byte_at(s, i));
+                $if (d >= base) { as_fail(cx, a, "not a number", text); }
+                v <- v * base + d;
+                $if (v > 4294967295) { as_fail(cx, a, "a number of more than 32 bits", text); }
+                digits <- digits + 1;
+                i <- i + 1;
+            }
+            $if (digits == 0) { as_fail(cx, a, "not a number", text); }
+            $if (minus) { v <- 0 - v; }
+            wr(e, EX_VALUE, rd(e, EX_VALUE) + v);
+        } $else $if (as_name_start(c)) {
+            $var: int64 from <- i;
+            $while (i < n && as_name_byte(byte_at(s, i))) { i <- i + 1; }
+            $var: ptr name <- copy_text(cx, s + from, i - from);
+            $var: ptr y <- 0 as ptr;
+            $if (str_eq(name, ".")) { y <- as_here(cx, a); } $else { y <- as_symbol(cx, a, name); }
+            $var: int64 side <- EX_PLUS;
+            $if (minus) { side <- EX_MINUS; }
+            $if (rdp(e, side) as int64 != 0) { as_fail(cx, a, "an expression may add one symbol and subtract one", text); }
+            wrp(e, side, y);
+        } $else { as_fail(cx, a, "not an expression", text); }
+    }
+    # the difference of two places of one section is a number
+    $var: ptr p <- rdp(e, EX_PLUS);
+    $var: ptr m <- rdp(e, EX_MINUS);
+    $if (p as int64 != 0 && m as int64 != 0 && rdp(p, SY_SECTION) as int64 != 0 && rdp(p, SY_SECTION) as int64 == rdp(m, SY_SECTION) as int64) {
+        wr(e, EX_VALUE, rd(e, EX_VALUE) + rd(p, SY_VALUE) - rd(m, SY_VALUE));
+        wrp(e, EX_PLUS, 0 as ptr);
+        wrp(e, EX_MINUS, 0 as ptr);
+    }
+    $if (rd(a, AS_PASS) == 2 && rdp(e, EX_MINUS) as int64 != 0) { as_fail(cx, a, "only places of one section are subtracted", text); }
+    $ret e;
+}
+$fn: as_is_number(ptr e) -> bool { $ret rdp(e, EX_PLUS) as int64 == 0 && rdp(e, EX_MINUS) as int64 == 0; }
+# a number that is known in the first pass
+$fn: as_constant(ptr cx, ptr a, ptr text, int64 low, int64 high) -> int64 {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (!as_is_number(e) || rd(e, EX_PART) != 0) { as_fail(cx, a, "a number is needed here", text); }
+    $if (rd(e, EX_VALUE) < low || rd(e, EX_VALUE) > high) { as_fail(cx, a, "a number out of range", text); }
+    $ret rd(e, EX_VALUE);
+}
+# ---- bytes and relocation entries ---------------------------------------------------------------------------------------------------------
+$fn: as_byte(ptr cx, ptr a, int64 v) -> void {
+    $var: ptr s <- rdp(a, AS_CURRENT);
+    $if (rd(s, SE_NOBITS) != 0) { as_fail(cx, a, "a section without bytes takes only .zero", rdp(s, SE_NAME)); }
+    $if (rd(a, AS_PASS) == 2) { buf_byte(cx, rdp(s, SE_DATA), v & 255); }
+    wr(s, SE_AT, rd(s, SE_AT) + 1);
+    $if (rd(s, SE_AT) > 16777216) { as_fail(cx, a, "a section of more than 16 MiB", rdp(s, SE_NAME)); }
+}
+$fn: as_relocation(ptr cx, ptr a, int64 offset, int64 type, ptr y, int64 addend) -> void {
+    $if (rd(a, AS_PASS) != 2) { $ret; }
+    # the current place needs an entry of its own in the symbol table
+    $if (byte_at(rdp(y, SY_NAME), 0) == 0) { list_push(cx, rdp(a, AS_SYMBOLS), y as int64); }
+    $var: ptr l <- rdp(rdp(a, AS_CURRENT), SE_RELOCS);
+    list_push(cx, l, offset);
+    list_push(cx, l, type);
+    list_push(cx, l, y as int64);
+    list_push(cx, l, addend);
+}
+# the n bytes of an expression, 1, 2 or 4, in the data order of the family: a number is checked, anything else left to the linker
+$fn: as_data(ptr cx, ptr a, ptr text, int64 n) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $var: int64 part <- rd(e, EX_PART);
+    $if (part != 0 && n != 1) { as_fail(cx, a, "a part operator gives one byte", text); }
+    $var: int64 v <- 0;
+    $if (as_is_number(e)) {
+        v <- rd(e, EX_VALUE);
+        $if (part == MVC_LOW8) { v <- v & 255; }
+        $else $if (part == MVC_HIGH8) { v <- (v >&s 8) & 255; }
+        $else $if (n < 4 && (v < 0 - (1 <&s (8 * n - 1)) || v >= (1 <&s (8 * n)))) { as_fail(cx, a, "a value that does not fit", text); }
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        $var: int64 type <- MVC_ABS8;
+        $if (n == 2) { type <- MVC_ABS16; }
+        $if (n == 4) { type <- MVC_ABS32; }
+        $if (part != 0) { type <- part; }
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), type, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 at <- i;
+        $if (rd(a, AS_BIG) != 0) { at <- n - 1 - i; }
+        as_byte(cx, a, v >&s (8 * at));
+        i <- i + 1;
+    }
+}
+# ---- directives ---------------------------------------------------------------------------------------------------------------------------
+$fn: as_section(ptr cx, ptr a, ptr name, int64 flags, bool nobits, bool stated) -> void {
+    $var: ptr all <- rdp(a, AS_SECTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr s <- list_get(all, i) as ptr;
+        $if (str_eq(rdp(s, SE_NAME), name)) {
+            $if (stated && (rd(s, SE_FLAGS) != flags || (rd(s, SE_NOBITS) != 0) != nobits)) { as_fail(cx, a, "a section named again with other flags", name); }
+            wrp(a, AS_CURRENT, s);
+            $ret;
+        }
+        i <- i + 1;
+    }
+    $var: ptr s <- alloc(cx, SE_BYTES);
+    wrp(s, SE_NAME, name);
+    wr(s, SE_FLAGS, flags);
+    $if (nobits) { wr(s, SE_NOBITS, 1); }
+    wr(s, SE_ALIGN, 1);
+    wrp(s, SE_DATA, buf_new(cx, 256));
+    wrp(s, SE_RELOCS, list_new(cx));
+    list_push(cx, all, s as int64);
+    wrp(a, AS_CURRENT, s);
+}
+$fn: as_count(ptr cx, ptr a, ptr ops, int64 low, int64 high, ptr word) -> void { $if (list_len(ops) < low || list_len(ops) > high) { as_fail(cx, a, "the wrong number of operands", word); } }
+$fn: as_operand(ptr ops, int64 i) -> ptr { $ret list_get(ops, i) as ptr; }
+$fn: as_name_operand(ptr cx, ptr a, ptr text) -> ptr {
+    $var: int64 n <- str_len(text);
+    $var: bool good <- n > 0 && as_name_start(byte_at(text, 0)) && !str_eq(text, ".");
+    $var: int64 i <- 0;
+    $while (i < n) { good <- good && as_name_byte(byte_at(text, i)); i <- i + 1; }
+    $if (!good) { as_fail(cx, a, "a name is needed here", text); }
+    $ret text;
+}
+$fn: as_ascii(ptr cx, ptr a, ptr text) -> void {
+    $var: int64 n <- str_len(text);
+    $if (n < 2 || byte_at(text, 0) != 34 || byte_at(text, n - 1) != 34) { as_fail(cx, a, "a text in quotes is needed here", text); }
+    $var: int64 i <- 1;
+    $while (i < n - 1) {
+        $var: int64 c <- byte_at(text, i);
+        $if (c == 92) {
+            i <- i + 1;
+            $var: int64 d <- byte_at(text, i);
+            $if (i >= n - 1) { as_fail(cx, a, "a text that ends in an escape", text); }
+            $if (d == 110) { c <- 10; }
+            $else $if (d == 48) { c <- 0; }
+            $else $if (d == 92 || d == 34) { c <- d; }
+            $else { as_fail(cx, a, "an unknown escape", text); }
+        }
+        as_byte(cx, a, c);
+        i <- i + 1;
+    }
+}
+$fn: as_directive(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    $if (str_eq(word, ".section")) {
+        as_count(cx, a, ops, 1, 3, word);
+        $var: ptr name <- as_name_operand(cx, a, as_operand(ops, 0));
+        $var: int64 flags <- 0;
+        $var: bool nobits <- false;
+        $if (list_len(ops) > 1) {
+            $var: ptr f <- as_operand(ops, 1);
+            $var: int64 n <- str_len(f);
+            $if (n < 2 || byte_at(f, 0) != 34 || byte_at(f, n - 1) != 34) { as_fail(cx, a, "flags in quotes are needed here", f); }
+            $var: int64 i <- 1;
+            $while (i < n - 1) {
+                $var: int64 c <- byte_at(f, i);
+                $if (c == 97) { flags <- flags | ELF_ALLOC; }
+                $else $if (c == 119) { flags <- flags | ELF_WRITE; }
+                $else $if (c == 120) { flags <- flags | ELF_EXECUTE; }
+                $else { as_fail(cx, a, "an unknown section flag", f); }
+                i <- i + 1;
+            }
+        }
+        $if (list_len(ops) > 2) {
+            $if (!str_eq(as_operand(ops, 2), "nobits")) { as_fail(cx, a, "an unknown section kind", as_operand(ops, 2)); }
+            nobits <- true;
+        }
+        as_section(cx, a, name, flags, nobits, list_len(ops) > 1);
+        $ret;
+    }
+    $if (str_eq(word, ".globl") || str_eq(word, ".weak")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr y <- as_symbol(cx, a, as_name_operand(cx, a, as_operand(ops, 0)));
+        $if (str_eq(word, ".weak")) { wr(y, SY_BINDING, 2); } $else $if (rd(y, SY_BINDING) == 0) { wr(y, SY_BINDING, 1); }
+        $ret;
+    }
+    $if (str_eq(word, ".type")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr y <- as_symbol(cx, a, as_name_operand(cx, a, as_operand(ops, 0)));
+        $if (str_eq(as_operand(ops, 1), "@function")) { wr(y, SY_TYPE, 2); }
+        $else $if (str_eq(as_operand(ops, 1), "@object")) { wr(y, SY_TYPE, 1); }
+        $else { as_fail(cx, a, "an unknown symbol type", as_operand(ops, 1)); }
+        $ret;
+    }
+    $if (str_eq(word, ".size")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr y <- as_symbol(cx, a, as_name_operand(cx, a, as_operand(ops, 0)));
+        $var: ptr e <- as_expression(cx, a, as_operand(ops, 1));
+        $if (rd(a, AS_PASS) == 2) {
+            $if (!as_is_number(e) || rd(e, EX_VALUE) < 0) { as_fail(cx, a, "a size is a number", as_operand(ops, 1)); }
+            wr(y, SY_SIZE, rd(e, EX_VALUE));
+        }
+        $ret;
+    }
+    $if (str_eq(word, ".p2align")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 to <- 1 <&s as_constant(cx, a, as_operand(ops, 0), 0, 15);
+        $var: ptr s <- rdp(a, AS_CURRENT);
+        $if (to > rd(s, SE_ALIGN)) { wr(s, SE_ALIGN, to); }
+        $while (rd(s, SE_AT) % to != 0) {
+            $if (rd(s, SE_NOBITS) != 0) { wr(s, SE_AT, rd(s, SE_AT) + 1); } $else { as_byte(cx, a, 0); }
+        }
+        $ret;
+    }
+    $if (str_eq(word, ".zero")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 n <- as_constant(cx, a, as_operand(ops, 0), 0, 16777216);
+        $var: ptr s <- rdp(a, AS_CURRENT);
+        $if (rd(s, SE_NOBITS) != 0) { wr(s, SE_AT, rd(s, SE_AT) + n); $ret; }
+        $var: int64 i <- 0;
+        $while (i < n) { as_byte(cx, a, 0); i <- i + 1; }
+        $ret;
+    }
+    $if (str_eq(word, ".ascii")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_ascii(cx, a, as_operand(ops, 0));
+        $ret;
+    }
+    $var: int64 each <- 0;
+    $if (str_eq(word, ".byte")) { each <- 1; }
+    $else $if (str_eq(word, ".2byte")) { each <- 2; }
+    $else $if (str_eq(word, ".4byte")) { each <- 4; }
+    $else { as_fail(cx, a, "an unknown directive", word); }
+    as_count(cx, a, ops, 1, 4096, word);
+    $var: int64 i <- 0;
+    $while (i < list_len(ops)) { as_data(cx, a, as_operand(ops, i), each); i <- i + 1; }
+}
+# ---- lines and passes -----------------------------------------------------------------------------------------------------------------------
+$fn: as_line(ptr cx, ptr a, ptr s, int64 n) -> void {
+    # a semicolon outside quotes starts a comment
+    $var: bool quoted <- false;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 c <- byte_at(s, i);
+        $if (c == 0) { as_fail(cx, a, "a zero byte in the source", ""); }
+        $if (quoted && c == 92) { i <- i + 2; $continue; }
+        $if (c == 34) { quoted <- !quoted; }
+        $if (c == 59 && !quoted) { n <- i; $break; }
+        i <- i + 1;
+    }
+    $var: ptr line <- as_trimmed(cx, s, n);
+    $while (as_name_start(byte_at(line, 0))) {
+        $var: int64 k <- 0;
+        $while (as_name_byte(byte_at(line, k))) { k <- k + 1; }
+        $if (byte_at(line, k) != 58) { $break; }
+        as_define(cx, a, as_name_operand(cx, a, copy_text(cx, line, k)));
+        line <- as_trimmed(cx, line + k + 1, str_len(line) - k - 1);
+    }
+    n <- str_len(line);
+    $if (n == 0) { $ret; }
+    $var: int64 k <- 0;
+    $while (k < n && !as_blank(byte_at(line, k))) { k <- k + 1; }
+    $var: ptr word <- copy_text(cx, line, k);
+    $var: ptr ops <- as_operands(cx, as_trimmed(cx, line + k, n - k));
+    wr(a, AS_START, rd(rdp(a, AS_CURRENT), SE_AT));
+    $if (byte_at(word, 0) == 46) { as_directive(cx, a, word, ops); $ret; }
+    $if (rd(rdp(a, AS_CURRENT), SE_NOBITS) != 0) { as_fail(cx, a, "an instruction in a section without bytes", word); }
+    as_8051(cx, a, word, ops);
+}
+$fn: as_pass(ptr cx, ptr a, ptr source, int64 n, int64 pass) -> void {
+    wr(a, AS_PASS, pass);
+    $var: ptr all <- rdp(a, AS_SECTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) { wr(list_get(all, i) as ptr, SE_AT, 0); i <- i + 1; }
+    as_section(cx, a, ".text", ELF_ALLOC | ELF_EXECUTE, false, false);
+    $var: int64 from <- 0;
+    $var: int64 line <- 1;
+    i <- 0;
+    $while (i <= n) {
+        $if (i == n || byte_at(source, i) == 10) {
+            wr(a, AS_LINE, line);
+            as_line(cx, a, source + from, i - from);
+            from <- i + 1;
+            line <- line + 1;
+        }
+        i <- i + 1;
+    }
+}
+# assembles the source file of the 8051 into an object of mvc's own form
+$fn: as_file(ptr cx, ptr path, ptr output) -> bool {
+    $var: ptr file <- read_file(cx, path);
+    $if (file as int64 == 0) { put_str(2, "mvc: error[assemble]: cannot read "); put_str(2, path); put_str(2, "\n"); $ret false; }
+    $var: ptr a <- alloc(cx, AS_RECORD);
+    wrp(a, AS_SECTIONS, list_new(cx));
+    wrp(a, AS_SYMBOLS, list_new(cx));
+    wrp(a, AS_MAP, map_new(cx));
+    wrp(a, AS_PATH, path);
+    wr(a, AS_MACHINE, EM_8051_MACHINE);
+    wr(a, AS_BIG, 1);
+    # each pass begins in .text, which every object holds, empty or not
+    as_pass(cx, a, buf_data(file), buf_len(file), 1);
+    as_pass(cx, a, buf_data(file), buf_len(file), 2);
+    $var: ptr image <- ob_write(cx, a);
+    $ret write_file(output, buf_data(image), buf_len(image));
+}

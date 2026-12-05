@@ -1,0 +1,137 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the instructions of the 8051 (the maker's "8051 Microcontroller Instruction Set", Atmel 0509C-8051-07/06: the opcode
+# maps, Tables 1-1 and 1-2, and the instruction definitions). "MOV direct,direct" is refused: the definition of that revision prints the
+# destination address before the source, which a second source of the maker has to settle before any byte is written. "MOV A,ACC" is not
+# an instruction either; that is left to the writer.
+#
+# A row: mnemonic, a space, one letter for each operand, a space, the opcode in two hexadecimal digits. The letters:
+#   A the accumulator     C the carry      P DPTR            B AB               R R0 to R7 (added to the opcode)
+#   I @R0 or @R1 (added)  D @DPTR          J @A+DPTR         K @A+PC            # an immediate byte      W an immediate of 16 bits
+#   N /bit                d a direct byte  b a bit address   r a relative label  t a label in the same 2 KiB block   T a 16 bit address
+$fn: as_8051_table() -> ptr {
+    $ret "nop  00;ajmp t 01;ljmp T 02;rr A 03;inc A 04;inc d 05;inc I 06;inc R 08;jbc br 10;acall t 11;lcall T 12;rrc A 13;dec A 14;dec d 15;dec I 16;dec R 18;jb br 20;ret  22;rl A 23;add A# 24;add Ad 25;add AI 26;add AR 28;jnb br 30;reti  32;rlc A 33;addc A# 34;addc Ad 35;addc AI 36;addc AR 38;jc r 40;orl dA 42;orl d# 43;orl A# 44;orl Ad 45;orl AI 46;orl AR 48;jnc r 50;anl dA 52;anl d# 53;anl A# 54;anl Ad 55;anl AI 56;anl AR 58;jz r 60;xrl dA 62;xrl d# 63;xrl A# 64;xrl Ad 65;xrl AI 66;xrl AR 68;jnz r 70;orl Cb 72;jmp J 73;mov A# 74;mov d# 75;mov I# 76;mov R# 78;sjmp r 80;anl Cb 82;movc AK 83;div B 84;mov dI 86;mov dR 88;mov PW 90;mov bC 92;movc AJ 93;subb A# 94;subb Ad 95;subb AI 96;subb AR 98;orl CN a0;mov Cb a2;inc P a3;mul B a4;mov Id a6;mov Rd a8;anl CN b0;cpl b b2;cpl C b3;cjne A#r b4;cjne Adr b5;cjne I#r b6;cjne R#r b8;push d c0;clr b c2;clr C c3;swap A c4;xch Ad c5;xch AI c6;xch AR c8;pop d d0;setb b d2;setb C d3;da A d4;djnz dr d5;xchd AI d6;djnz Rr d8;movx AD e0;movx AI e2;clr A e4;mov Ad e5;mov AI e6;mov AR e8;movx DA f0;movx IA f2;cpl A f4;mov dA f5;mov IA f6;mov RA f8;";
+}
+# the form of an operand: a letter of the fixed forms, or '#', 'N' or 'e' with the text of its expression; the register number goes to
+# the second word of the result
+$const: int64 O8_FORM <- 0;
+$const: int64 O8_NUMBER <- 8;
+$const: int64 O8_TEXT <- 16;
+$const: int64 O8_BYTES <- 24;
+$fn: as_8051_operand(ptr cx, ptr a, ptr text) -> ptr {
+    $var: ptr o <- alloc(cx, O8_BYTES);
+    $var: int64 n <- str_len(text);
+    $var: int64 form <- 101;
+    wrp(o, O8_TEXT, text);
+    $if (as_same(text, "a")) { form <- 65; }
+    $else $if (as_same(text, "c")) { form <- 67; }
+    $else $if (as_same(text, "dptr")) { form <- 80; }
+    $else $if (as_same(text, "ab")) { form <- 66; }
+    $else $if (as_same(text, "@dptr")) { form <- 68; }
+    $else $if (as_same(text, "@a+dptr")) { form <- 74; }
+    $else $if (as_same(text, "@a+pc")) { form <- 75; }
+    $else $if (n == 2 && as_lower(byte_at(text, 0)) == 114 && byte_at(text, 1) >= 48 && byte_at(text, 1) <= 55) { form <- 82; wr(o, O8_NUMBER, byte_at(text, 1) - 48); }
+    $else $if (n == 3 && byte_at(text, 0) == 64 && as_lower(byte_at(text, 1)) == 114 && (byte_at(text, 2) == 48 || byte_at(text, 2) == 49)) { form <- 73; wr(o, O8_NUMBER, byte_at(text, 2) - 48); }
+    $else $if (byte_at(text, 0) == 35) { form <- 35; wrp(o, O8_TEXT, as_trimmed(cx, text + 1, n - 1)); }
+    $else $if (byte_at(text, 0) == 47) { form <- 78; wrp(o, O8_TEXT, as_trimmed(cx, text + 1, n - 1)); }
+    $else $if (byte_at(text, 0) == 64) { as_fail(cx, a, "an unknown form of indirect operand", text); }
+    wr(o, O8_FORM, form);
+    $ret o;
+}
+$fn: as_8051_takes(int64 letter, int64 form) -> bool {
+    $if (letter == 100 || letter == 98 || letter == 114 || letter == 116 || letter == 84) { $ret form == 101; }
+    $if (letter == 87) { $ret form == 35; }
+    $ret letter == form;
+}
+# a direct byte or bit address
+$fn: as_8051_address(ptr cx, ptr a, ptr text) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "a part operator gives no address", text); }
+    $if (as_is_number(e)) {
+        $if (rd(e, EX_VALUE) < 0 || rd(e, EX_VALUE) > 255) { as_fail(cx, a, "an address of one byte is needed", text); }
+        as_byte(cx, a, rd(e, EX_VALUE));
+        $ret;
+    }
+    $if (rdp(e, EX_PLUS) as int64 != 0) { as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_ABS8, rdp(e, EX_PLUS), rd(e, EX_VALUE)); }
+    as_byte(cx, a, 0);
+}
+$fn: as_8051_label(ptr cx, ptr a, ptr text) -> ptr {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0 || (rd(a, AS_PASS) == 2 && rdp(e, EX_PLUS) as int64 == 0)) { as_fail(cx, a, "a jump or call names a label", text); }
+    $ret e;
+}
+# the displacement of a short jump, the last byte of its instruction: from the byte behind it
+$fn: as_8051_relative(ptr cx, ptr a, ptr text, ptr e) -> void {
+    $var: ptr s <- rdp(a, AS_CURRENT);
+    $var: ptr y <- rdp(e, EX_PLUS);
+    $var: int64 d <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $if (rdp(y, SY_SECTION) as int64 == s as int64 && rd(y, SY_BINDING) != 2) {
+            d <- rd(y, SY_VALUE) + rd(e, EX_VALUE) - (rd(s, SE_AT) + 1);
+            $if (d < -128 || d > 127) { as_fail(cx, a, "a label out of the reach of a short jump", text); }
+        } $else { as_relocation(cx, a, rd(s, SE_AT), MVC_REL8, y, rd(e, EX_VALUE)); }
+    }
+    as_byte(cx, a, d);
+}
+$fn: as_8051(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    $var: ptr forms <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(ops)) { list_push(cx, forms, as_8051_operand(cx, a, as_operand(ops, i)) as int64); i <- i + 1; }
+    $var: ptr t <- as_8051_table();
+    $var: bool named <- false;
+    $while (byte_at(t, 0) != 0) {
+        $var: int64 n <- 0;
+        $while (byte_at(t, n) != 32) { n <- n + 1; }
+        $var: ptr name <- copy_text(cx, t, n);
+        $var: int64 from <- n + 1;
+        $var: int64 m <- 0;
+        $while (byte_at(t, from + m) != 32) { m <- m + 1; }
+        $var: ptr letters <- t + from;
+        $var: int64 opcode <- as_value_of_digit(byte_at(t, from + m + 1)) * 16 + as_value_of_digit(byte_at(t, from + m + 2));
+        t <- t + from + m + 4;
+        $if (!as_same(name, word)) { $continue; }
+        named <- true;
+        $if (m != list_len(ops)) { $continue; }
+        $var: bool fits <- true;
+        i <- 0;
+        $while (i < m) {
+            fits <- fits && as_8051_takes(byte_at(letters, i), rd(list_get(forms, i) as ptr, O8_FORM));
+            i <- i + 1;
+        }
+        $if (!fits) { $continue; }
+        # a register is part of the opcode
+        i <- 0;
+        $while (i < m) {
+            $var: int64 letter <- byte_at(letters, i);
+            $if (letter == 82 || letter == 73) { opcode <- opcode + rd(list_get(forms, i) as ptr, O8_NUMBER); }
+            i <- i + 1;
+        }
+        $var: ptr s <- rdp(a, AS_CURRENT);
+        # AJMP and ACALL: the upper three bits of the address share the first byte, so the linker writes both
+        $if (m == 1 && byte_at(letters, 0) == 116) {
+            $var: ptr e <- as_8051_label(cx, a, rdp(list_get(forms, 0) as ptr, O8_TEXT));
+            $if (rdp(e, EX_PLUS) as int64 != 0) { as_relocation(cx, a, rd(s, SE_AT), MVC_51_ADDR11, rdp(e, EX_PLUS), rd(e, EX_VALUE)); }
+            as_byte(cx, a, opcode);
+            as_byte(cx, a, 0);
+            $ret;
+        }
+        as_byte(cx, a, opcode);
+        i <- 0;
+        $while (i < m) {
+            $var: int64 letter <- byte_at(letters, i);
+            $var: ptr text <- rdp(list_get(forms, i) as ptr, O8_TEXT);
+            i <- i + 1;
+            $if (letter == 35) { as_data(cx, a, text, 1); }
+            $else $if (letter == 87) { as_data(cx, a, text, 2); }
+            $else $if (letter == 100 || letter == 98 || letter == 78) { as_8051_address(cx, a, text); }
+            $else $if (letter == 114) { as_8051_relative(cx, a, text, as_8051_label(cx, a, text)); }
+            $else $if (letter == 84) { as_data(cx, a, text, 2); }
+        }
+        $ret;
+    }
+    $if (as_same(word, "mov") && list_len(ops) == 2 && rd(list_get(forms, 0) as ptr, O8_FORM) == 101 && rd(list_get(forms, 1) as ptr, O8_FORM) == 101) {
+        as_fail(cx, a, "MOV direct,direct is not assembled (the order of its address bytes is not settled by the manual read); move through A", word);
+    }
+    $if (named) { as_fail(cx, a, "no form of this instruction takes these operands", word); }
+    as_fail(cx, a, "an unknown instruction", word);
+}

@@ -1,0 +1,123 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's object writer for the forms of its own (docs/platform/vdk/34-mvc-assembler-and-objects.md, Section 3): ELF32 relocatable files
+# with entries that carry addends and the section .note.mvc, which names the form and its version. Same source, same bytes.
+
+$const: int64 OB_FORM_VERSION <- 1;
+
+# whether a symbol goes among the local ones, which stand first
+$fn: ob_local(ptr y) -> bool { $ret rd(y, SY_BINDING) == 0 && rdp(y, SY_SECTION) as int64 != 0; }
+$fn: ob_symbols(ptr cx, ptr a, ptr ln, ptr symbols, ptr strings) -> int64 {
+    $var: ptr all <- rdp(a, AS_SYMBOLS);
+    $var: int64 number <- 1;
+    $var: int64 first_global <- 1;
+    $var: int64 round <- 0;
+    lk_zeros(cx, symbols, 16);
+    $while (round < 2) {
+        $var: int64 i <- 0;
+        $while (i < list_len(all)) {
+            $var: ptr y <- list_get(all, i) as ptr;
+            i <- i + 1;
+            $if (ob_local(y) != (round == 0)) { $continue; }
+            $var: int64 binding <- rd(y, SY_BINDING);
+            # a name nothing here defines is wanted from another object
+            $if (rdp(y, SY_SECTION) as int64 == 0 && binding == 0) { binding <- 1; }
+            $var: int64 section <- 0;
+            $if (rdp(y, SY_SECTION) as int64 != 0) { section <- rd(rdp(y, SY_SECTION), SE_NUMBER); }
+            wr(y, SY_INDEX, number);
+            number <- number + 1;
+            $var: int64 name <- 0;
+            $if (byte_at(rdp(y, SY_NAME), 0) != 0) { name <- lk_name_in(cx, strings, rdp(y, SY_NAME)); }
+            lk_symbol_entry(cx, ln, symbols, name, rd(y, SY_VALUE), rd(y, SY_SIZE), binding * 16 + rd(y, SY_TYPE), section);
+        }
+        $if (round == 0) { first_global <- number; }
+        round <- round + 1;
+    }
+    $ret first_global;
+}
+$fn: ob_pad(ptr cx, ptr body) -> void { $while (buf_len(body) % 4 != 0) { buf_byte(cx, body, 0); } }
+$fn: ob_write(ptr cx, ptr a) -> ptr {
+    $var: ptr ln <- alloc(cx, LL_BYTES);
+    wr(ln, LL_BIG, rd(a, AS_BIG));
+    $var: ptr all <- rdp(a, AS_SECTIONS);
+    $var: int64 count <- list_len(all);
+    $var: int64 tables <- 0;
+    $var: int64 i <- 0;
+    $while (i < count) {
+        $var: ptr s <- list_get(all, i) as ptr;
+        wr(s, SE_NUMBER, i + 1);
+        $if (list_len(rdp(s, SE_RELOCS)) != 0) { tables <- tables + 1; }
+        i <- i + 1;
+    }
+    $var: ptr symbols <- buf_new(cx, 4096);
+    $var: ptr strings <- buf_new(cx, 4096);
+    buf_byte(cx, strings, 0);
+    $var: int64 first_global <- ob_symbols(cx, a, ln, symbols, strings);
+    # the sections, their relocation tables, the note, the symbols and the two tables of names
+    $var: int64 symbol_header <- count + tables + 2;
+    $var: ptr body <- buf_new(cx, 65536);
+    $var: ptr headers <- buf_new(cx, 4096);
+    $var: ptr names <- buf_new(cx, 1024);
+    buf_byte(cx, names, 0);
+    lk_zeros(cx, headers, 40);
+    $var: int64 start <- 52;
+    i <- 0;
+    $while (i < count) {
+        $var: ptr s <- list_get(all, i) as ptr;
+        i <- i + 1;
+        ob_pad(cx, body);
+        $var: int64 type <- ELF_PROGBITS;
+        $var: int64 offset <- start + buf_len(body);
+        $if (rd(s, SE_NOBITS) != 0) { type <- ELF_NOBITS; } $else { buf_bytes(cx, body, buf_data(rdp(s, SE_DATA)), buf_len(rdp(s, SE_DATA))); }
+        lk_section_header(cx, ln, headers, lk_name_in(cx, names, rdp(s, SE_NAME)), type, rd(s, SE_FLAGS), 0, offset, rd(s, SE_AT), 0, 0, rd(s, SE_ALIGN), 0);
+    }
+    i <- 0;
+    $while (i < count) {
+        $var: ptr s <- list_get(all, i) as ptr;
+        i <- i + 1;
+        $var: ptr l <- rdp(s, SE_RELOCS);
+        $if (list_len(l) == 0) { $continue; }
+        ob_pad(cx, body);
+        $var: int64 offset <- start + buf_len(body);
+        $var: int64 k <- 0;
+        $while (k < list_len(l)) {
+            lk_add32(cx, ln, body, list_get(l, k));
+            lk_add32(cx, ln, body, rd(list_get(l, k + 2) as ptr, SY_INDEX) * 256 + list_get(l, k + 1));
+            lk_add32(cx, ln, body, list_get(l, k + 3));
+            k <- k + 4;
+        }
+        lk_section_header(cx, ln, headers, lk_name_in(cx, names, join_text(cx, ".rela", rdp(s, SE_NAME))), ELF_RELA, 0, 0, offset, list_len(l) // 4 * 12, symbol_header, rd(s, SE_NUMBER), 4, 12);
+    }
+    ob_pad(cx, body);
+    $var: int64 note <- start + buf_len(body);
+    # name size, description size, type; the name "mvc"; the machine and the version of the form
+    lk_add32(cx, ln, body, 4);
+    lk_add32(cx, ln, body, 8);
+    lk_add32(cx, ln, body, 1);
+    buf_bytes(cx, body, "mvc", 4);
+    lk_add32(cx, ln, body, rd(a, AS_MACHINE));
+    lk_add32(cx, ln, body, OB_FORM_VERSION);
+    lk_section_header(cx, ln, headers, lk_name_in(cx, names, ".note.mvc"), ELF_NOTE, 0, 0, note, 24, 0, 0, 4, 0);
+    lk_section_header(cx, ln, headers, lk_name_in(cx, names, ".symtab"), ELF_SYMTAB, 0, 0, start + buf_len(body), buf_len(symbols), symbol_header + 1, first_global, 4, 16);
+    buf_bytes(cx, body, buf_data(symbols), buf_len(symbols));
+    lk_section_header(cx, ln, headers, lk_name_in(cx, names, ".strtab"), ELF_STRTAB, 0, 0, start + buf_len(body), buf_len(strings), 0, 0, 1, 0);
+    buf_bytes(cx, body, buf_data(strings), buf_len(strings));
+    $var: int64 own <- lk_name_in(cx, names, ".shstrtab");
+    lk_section_header(cx, ln, headers, own, ELF_STRTAB, 0, 0, start + buf_len(body), buf_len(names), 0, 0, 1, 0);
+    buf_bytes(cx, body, buf_data(names), buf_len(names));
+    ob_pad(cx, body);
+    $var: ptr image <- buf_new(cx, 65536);
+    buf_byte(cx, image, 127);
+    buf_str(cx, image, "ELF");
+    $var: int64 order <- 1;
+    $if (rd(a, AS_BIG) != 0) { order <- 2; }
+    buf_byte(cx, image, 1); buf_byte(cx, image, order); buf_byte(cx, image, 1);
+    lk_zeros(cx, image, 9);
+    lk_add16(cx, ln, image, 1); lk_add16(cx, ln, image, rd(a, AS_MACHINE)); lk_add32(cx, ln, image, 1); lk_add32(cx, ln, image, 0);
+    lk_add32(cx, ln, image, 0); lk_add32(cx, ln, image, start + buf_len(body)); lk_add32(cx, ln, image, 0);
+    lk_add16(cx, ln, image, 52); lk_add16(cx, ln, image, 0); lk_add16(cx, ln, image, 0);
+    lk_add16(cx, ln, image, 40); lk_add16(cx, ln, image, count + tables + 5); lk_add16(cx, ln, image, count + tables + 4);
+    buf_bytes(cx, image, buf_data(body), buf_len(body));
+    buf_bytes(cx, image, buf_data(headers), buf_len(headers));
+    $ret image;
+}

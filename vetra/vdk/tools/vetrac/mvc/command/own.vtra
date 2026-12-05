@@ -1,0 +1,60 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: "mvc assemble" and "mvc link", for the families mvc has an assembler and an object form of its own for but no back end yet
+# (docs/platform/vdk/34-mvc-assembler-and-objects.md). Built so far: the 8051.
+
+$fn: own_target(ptr cx, ptr w) -> bool {
+    $if (!str_eq(w, "--target=8051")) { $ret false; }
+    wr(cx, X_TARGET, TARGET_8051);
+    $ret true;
+}
+$fn: own_word(ptr argv, int64 argc, int64 i, ptr what) -> ptr {
+    $if (i >= argc) { command_error("a file name must follow", what); }
+    $ret rdp(argv, i * 8);
+}
+$fn: assemble_command(ptr cx, ptr cf, int64 argc, ptr argv) -> int64 {
+    $var: bool targeted <- false;
+    $var: ptr input <- 0 as ptr;
+    $var: ptr output <- 0 as ptr;
+    $var: int64 i <- 2;
+    $while (i < argc) {
+        $var: ptr w <- rdp(argv, i * 8);
+        i <- i + 1;
+        $if (own_target(cx, w)) { targeted <- true; }
+        $else $if (str_eq(w, "-o")) { output <- own_word(argv, argc, i, w); i <- i + 1; }
+        $else $if (byte_at(w, 0) == 45) { command_error("mvc assemble takes --target=8051 and -o", w); }
+        $else $if (input as int64 != 0) { command_error("one source is assembled", w); }
+        $else { input <- w; }
+    }
+    $if (!targeted) { command_error("mvc assemble needs the family", "--target=8051"); }
+    $if (input as int64 == 0 || output as int64 == 0) { command_error("a source and -o are needed", "assemble"); }
+    $if (str_eq(input, output) || ends_with(output, ".vtra") || ends_with(output, ".s")) { command_error("the output would overwrite a source", output); }
+    # names are interned in the table of the front end
+    sym_init(cx);
+    $if (!as_file(cx, input, output)) { $ret 1; }
+    $ret 0;
+}
+$fn: link_command(ptr cx, ptr cf, int64 argc, ptr argv) -> int64 {
+    $var: bool targeted <- false;
+    $var: ptr first <- 0 as ptr;
+    $var: int64 i <- 2;
+    $while (i < argc) {
+        $var: ptr w <- rdp(argv, i * 8);
+        i <- i + 1;
+        $if (own_target(cx, w)) { targeted <- true; }
+        $else $if (str_eq(w, "-o")) { wrp(cf, CF_OUTPUT, own_word(argv, argc, i, w)); i <- i + 1; }
+        $else $if (str_eq(w, "-T")) { wrp(cf, CF_SCRIPT, own_word(argv, argc, i, w)); i <- i + 1; }
+        $else $if (str_eq(w, "--format=binary")) { wr(cf, CF_FORMAT, FORMAT_BINARY); }
+        $else $if (value_of(w, "--entry=") as int64 != 0) { wrp(cf, CF_ENTRY, value_of(w, "--entry=")); }
+        $else $if (byte_at(w, 0) == 45) { command_error("mvc link takes --target=8051, -T, -o, --entry= and --format=binary", w); }
+        $else $if (first as int64 == 0) { first <- w; }
+        $else { list_push(cx, rdp(cf, CF_OBJECTS), w as int64); }
+    }
+    $if (!targeted) { command_error("mvc link needs the family", "--target=8051"); }
+    $var: ptr output <- rdp(cf, CF_OUTPUT);
+    $if (first as int64 == 0 || output as int64 == 0) { command_error("objects and -o are needed", "link"); }
+    $if (str_eq(first, output) || ends_with(output, ".vtra")) { command_error("the output would overwrite an input", output); }
+    sym_init(cx);
+    $if (!own_link(cx, cf, first, output)) { remove_partial(cx, output); $ret 1; }
+    $ret 0;
+}

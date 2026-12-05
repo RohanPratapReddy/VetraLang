@@ -1,0 +1,99 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# mvc's own assembler, object writer and linker for the 8051 (docs/platform/vdk/34-mvc-assembler-and-objects.md): every instruction form
+# once, assembled and linked to flat bytes, against the bytes read from the maker's opcode maps; refusals. No independent assembler or
+# simulator of this family is on the build host, so this says that the table and the maps were read alike, not that a processor agrees.
+$import: user;
+$import: parts/tools;
+
+$fn: expected() -> ptr {
+    $ret "00 01 3d 02 00 bc 03 04 05 30 07 0f 10 20 f1 11 3d 12 00 bd 13 14 15 30 16 1a 20 21 20 22 23 24 01 25 30 26 2b 30 22 d8 32 33 34 c0 35 31 37 3c 40 0b 42 30 43 30 0f 44 02 45 30 46 48 50 fe 52 30 53 30 03 54 04 55 30 56 59 60 f1 62 30 63 30 05 64 06 65 30 67 6d 70 e4 72 10 73 74 07 75 30 08 76 09 7e ff 80 fe 82 11 83 84 87 30 8a 31 90 00 c0 92 12 93 94 01 95 30 96 9f a0 13 a2 14 a3 a4 a7 30 ab 31 b0 15 b2 16 b3 b4 01 b0 b5 30 ad b6 02 aa bd 03 a7 c0 e0 c2 17 c3 c4 c5 30 c7 ce d0 e0 d2 18 d3 d4 d5 30 94 d6 d9 91 e0 e3 e4 e5 30 e6 ec f0 f2 f4 f5 30 f7 fa 80 02 22 22 22 00 01 02 03 00 00 00 c0 12 34 01 02 03 04 61 3b 62 0a 00 00 00";
+}
+$fn: digit(uint8 c) -> int64 {
+    $if (c >= 48 && c <= 57) { $ret (c as int64) - 48; }
+    $ret (c as int64) - 87;
+}
+# whether the bytes are those the text gives in hexadecimal; blanks in it are skipped
+$fn: same_bytes(ptr bytes, int64 n, ptr text) -> bool {
+    $var: int64 i <- 0;
+    $var: int64 k <- 0;
+    $while (load_u8(text + i) != 0) {
+        $if (load_u8(text + i) == 32) { i += 1; $continue; }
+        $if (k >= n || (load_u8(bytes + k) as int64) != digit(load_u8(text + i)) * 16 + digit(load_u8(text + i + 1))) {
+            print_line("the bytes differ");
+            $ret false;
+        }
+        i += 2;
+        k += 1;
+    }
+    $ret k == n;
+}
+$fn: assemble(ptr mvc, ptr source, ptr output) -> int64 {
+    command_start(mvc);
+    command_word("assemble");
+    command_word("--target=8051");
+    command_word(source);
+    command_word("-o");
+    command_word(output);
+    $ret command_run("build.log");
+}
+$fn: link(ptr mvc, ptr script, ptr first, ptr second, ptr output) -> int64 {
+    command_start(mvc);
+    command_word("link");
+    command_word("--target=8051");
+    command_word("-T");
+    command_word(script);
+    command_word("--format=binary");
+    command_word(first);
+    $if (second as int64 != 0) { command_word(second); }
+    command_word("-o");
+    command_word(output);
+    $ret command_run("build.log");
+}
+$fn: shown(ptr what) -> void {
+    $if (file_read("build.log") > 0) { print_line(file_bytes()); }
+    check(false, "failed:", what);
+}
+$fn: told(ptr piece) -> void {
+    $var: int64 n <- file_read("build.log");
+    check(n > 0 && holds(file_bytes(), n, piece), "no such message:", piece);
+}
+$fn: refused(ptr mvc, ptr text, ptr piece) -> void {
+    check(file_write("bad.asm", text, text_length(text)), "not written:", "bad.asm");
+    check(assemble(mvc, "bad.asm", "bad.o") != 0, "accepted:", piece);
+    told(piece);
+    check(file_read("bad.o") < 0, "left behind after:", piece);
+}
+$fn: unlinked(ptr mvc, ptr script, ptr text, ptr piece) -> void {
+    check(file_write("far.asm", text, text_length(text)), "not written:", "far.asm");
+    $if (assemble(mvc, "far.asm", "far.o") != 0) { shown(piece); $ret; }
+    check(link(mvc, script, "far.o", 0 as ptr, "far.bin") != 0, "linked:", piece);
+    told(piece);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr script <- joined(folder, "/fixtures/assembler_forms.ld");
+    $if (assemble(mvc, joined(folder, "/fixtures/assembler_forms.asm"), "forms.o") != 0) { shown("assembler_forms"); $ret 1; }
+    $if (assemble(mvc, joined(folder, "/fixtures/assembler_outside.asm"), "outside.o") != 0) { shown("assembler_outside"); $ret 1; }
+    $if (link(mvc, script, "forms.o", "outside.o", "forms.bin") != 0) { shown("link"); $ret 1; }
+    $var: int64 n <- file_read("forms.bin");
+    check(n > 0 && same_bytes(file_bytes(), n, expected()), "flat image:", "assembler_forms");
+    refused(mvc, " mov 0x30, 0x31\n", "MOV direct,direct is not assembled");
+    refused(mvc, " mov a, #256\n", "a value that does not fit");
+    refused(mvc, " inc 256\n", "an address of one byte is needed");
+    refused(mvc, " frob a\n", "an unknown instruction");
+    refused(mvc, " add r1, a\n", "no form of this instruction takes these operands");
+    refused(mvc, "x: nop\nx: nop\n", "defined twice");
+    refused(mvc, " sjmp far\n .zero 200\nfar: ret\n", "out of the reach of a short jump");
+    refused(mvc, " .word 1\n", "an unknown directive");
+    # a short jump and a 2 KiB block that only the linker can see
+    unlinked(mvc, script, " .globl start\nstart: sjmp away\n .zero 200\n .section .text.b,\"ax\"\naway: ret\n", "a value that does not fit");
+    unlinked(mvc, script, " .globl start\nstart: ajmp away\n .zero 2100\n .section .text.b,\"ax\"\naway: ret\n", "outside the 2 KiB block");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

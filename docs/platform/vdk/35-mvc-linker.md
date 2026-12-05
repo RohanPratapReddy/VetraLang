@@ -78,7 +78,7 @@ made**: a branch that does not reach is an error. No relaxation: RISC-V and AVR 
 | | AVR | `16`, `16_PM`, `CALL`, `HI8_LDI`, `LO8_LDI`, `PORT6` | **no ABI document of the maker**: the definitions exist in the sources of LLD and GNU | owner: allow LLD's published source as the definition |
 | | Xtensa | `32`, `SLOT0_OP` | **no published ABI**; `SLOT0_OP` needs the instruction to be decoded | owner |
 | | m68k | `68K_32` | the System V Motorola 68000 supplement was not obtained | owner |
-| | mvc's own families | [34](34-mvc-assembler-and-objects.md) Section 3 | that page | with each assembler |
+| | mvc's own families | [34](34-mvc-assembler-and-objects.md) Section 3 | that page | 8051 **written** (`link_own.vtra`, reached by `mvc link`); the others with each assembler |
 
 ## 6. What the new object forms ask of the linker
 

@@ -1,4 +1,4 @@
-# mvc: its own assembler and object writer (design, 2026-12-05; nothing of this page is built)
+# mvc: its own assembler and object writer (design, 2026-12-05; built so far: Section 7)
 
 For the families whose instructions no tool on the build host can assemble: 8051, PIC10 to PIC18, PIC24 and dsPIC, STM8, RX, SuperH,
 TriCore, ARC, C2000. Owner decision: `mvc` gets its own assembler and object writer; nothing is installed. The linker is
@@ -118,3 +118,30 @@ commit for each family: table, assembler rows, back end.
 | the family's errata and configuration words | nothing is written into configuration memory without a chip description | maker documents per part |
 
 Until such a comparison has been made, **code of these back ends is not to be put on hardware that can be damaged by wrong instructions.**
+
+## 7. What is built (2026-12-05)
+
+The assembler (`output/assemble.vtra`), the object writer (`output/object.vtra`), the relocations of Section 3 in the linker
+(`output/link_own.vtra`) and the 8051 (`output/assemble_8051.vtra`). **No back end of any of these families is built**: `mvc build`
+refuses them. The assembler is reached by two verbs:
+
+| Verb | Words |
+| :--- | :--- |
+| `mvc assemble` | `--target=8051 FILE -o FILE.o` |
+| `mvc link` | `--target=8051 -T SCRIPT [--entry=SYM] [--format=binary] -o FILE FILE.o ...` |
+
+| Point | As built |
+| :--- | :--- |
+| part operators | `lo8(expression)`, `hi8(expression)` around a whole operand of one byte |
+| expressions | decimal and `0x` numbers and names joined by `+` and `-`; at most one name added and one subtracted; the difference of two places of one section is a number; `.` is the place where the line begins |
+| sections | `.text` at the start; `.section name,"awx"[,nobits]`; a section without bytes takes `.zero` and `.p2align` |
+| operands | `a`, `c`, `ab`, `dptr`, `r0` to `r7`, `@r0`, `@r1`, `@dptr`, `@a+dptr`, `@a+pc`, `#expression`, `/bit`; direct bytes and bit addresses are expressions (no names of registers are built in) |
+| jumps | `sjmp` and the conditional jumps name a label; within one section the byte is written, otherwise `MVC_REL8`. `ajmp` and `acall` always leave `MVC_51_ADDR11`. **No jump is lengthened**: the mnemonic written is the instruction assembled, so the passes of Section 2 that lengthen are not needed yet |
+| refused | `MOV direct,direct` (the instruction definition of the revision read prints the destination address before the source; a second source of the maker has to settle the order); everything else the page's refusals name |
+| linker | only objects with `.note.mvc` of the machine; flat images take the loaded bytes by load address, so data spaces are placed with `(NOLOAD)` or loaded `AT> code` |
+
+Seen (nothing run): every instruction form once, assembled and linked, and the flat bytes compared by hand with the opcode maps. Test,
+written and not yet run: `tests/vdk/tools/mvc/run/own_assembler.vtra`.
+
+What the 8051 still needs before `mvc build --target=8051`: the back end (Section 5), the start up code and chip descriptions, and the
+helper arithmetic of `library/core` for 8 bit registers. PIC, STM8, PIC24 and dsPIC, SuperH and C2000 have no table and no back end.

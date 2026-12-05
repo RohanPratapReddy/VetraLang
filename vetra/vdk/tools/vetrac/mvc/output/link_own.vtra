@@ -1,0 +1,51 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of mvc's own object forms (docs/platform/vdk/34-mvc-assembler-and-objects.md, Section 3, where each number
+# is defined; they are no maker's and no other tool's). Entries carry addends. An object without the note of the form is refused. Every
+# value that is not a part of an address is range checked; nothing is lengthened.
+
+# the section .note.mvc of an object: the name "mvc", the machine of the image and the version of the form
+$fn: lk_own_note(ptr ln, ptr o) -> void {
+    $var: int64 k <- 1;
+    $while (k < rd(o, LO_COUNT)) {
+        $var: ptr s <- lk_record(o, k);
+        k <- k + 1;
+        $if (rd(s, LS_TYPE) != ELF_NOTE || !str_eq(rdp(s, LS_NAME), ".note.mvc") || rd(s, LS_SIZE) != 24) { $continue; }
+        $var: ptr d <- rdp(o, LO_DATA) + rd(s, LS_OFFSET);
+        $if (lk_field(o, d, 4) == 4 && lk_field(o, d + 4, 4) == 8 && lk_field(o, d + 8, 4) == 1 && mem_eq(d + 12, "mvc", 4) && lk_field(o, d + 16, 4) == rd(ln, LL_MACHINE) && lk_field(o, d + 20, 4) == OB_FORM_VERSION) { $ret; }
+    }
+    lk_die("not an object of mvc's own form for this machine (its relocation numbers are mvc's, so no other tool's object is linked): ", rdp(o, LO_PATH), "");
+}
+$fn: lk_own_value(ptr cx, ptr f, int64 n, int64 v) -> void {
+    lk_room(cx, f, n);
+    lk_put(rdp(f, LF_AT), n, v, true);
+}
+$fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 sum <- rd(f, LF_VALUE) + rd(f, LF_ADDEND);
+    $if (type == MVC_ABS8) { lk_check(cx, f, sum, -128, 255, 1); lk_own_value(cx, f, 1, sum); $ret; }
+    $if (type == MVC_ABS16) { lk_check(cx, f, sum, -32768, 65535, 1); lk_own_value(cx, f, 2, sum); $ret; }
+    $if (type == MVC_ABS24) { lk_check(cx, f, sum, -8388608, 16777215, 1); lk_own_value(cx, f, 3, sum); $ret; }
+    $if (type == MVC_ABS32) { lk_check(cx, f, sum, -2147483648, 4294967295, 1); lk_own_value(cx, f, 4, sum); $ret; }
+    $if (type == MVC_LOW8) { lk_own_value(cx, f, 1, sum); $ret; }
+    $if (type == MVC_HIGH8) { lk_own_value(cx, f, 1, sum >&s 8); $ret; }
+    $if (type == MVC_UPPER8) { lk_own_value(cx, f, 1, sum >&s 16); $ret; }
+    # the byte is the last of its instruction
+    $if (type == MVC_REL8) {
+        $var: int64 d <- sum - (rd(f, LF_PLACE) + 1);
+        lk_check(cx, f, d, -128, 127, 1);
+        lk_own_value(cx, f, 1, d);
+        $ret;
+    }
+    # AJMP and ACALL: the target shares the upper five bits of its address with the byte behind the two bytes of the instruction
+    $if (type == MVC_51_ADDR11 && rd(ln, LL_MACHINE) == EM_8051_MACHINE) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 65535, 1);
+        $if (sum // 2048 != (rd(f, LF_PLACE) + 2) // 2048) { lk_refuse(cx, f, "a target outside the 2 KiB block of the instruction behind the jump or call"); }
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, (byte_at(at, 0) & 31) | (((sum >&s 8) & 7) <&s 5));
+        byte_put(at, 1, sum);
+        $ret;
+    }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}
