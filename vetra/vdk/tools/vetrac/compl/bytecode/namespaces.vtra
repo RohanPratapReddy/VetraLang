@@ -1,0 +1,317 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# namespaces and resource structs ("struct,classes-and-functions.md" 1 and 2.1)
+# ============================================================================
+# Rewritten with the other convention spellings (sugar.vtra), before a module is read:
+#   @namespace: "N" before "$fn:", "$struct:", "$cls:" or "$enum:": the element is declared as "N__name"; inside the elements of N their
+#   names are written as before; everywhere else the element is reached through N: "N"::"f", "N"::f, N::f (in the file that declares it),
+#   $fn:"N::f", $struct:"N::S" and $cls:$name::"N::C". Unqualified use from outside is an unknown name.
+#   A header namespace (a resource struct "$struct: ($name <- "H"; $type::$env:$res){..}" or "$namespace: $name <- "H"{..}") covers its
+#   file: its elements keep their names and "H"::name is the name, in that file.
+#   Resource structs ($pu, $mem, $store) and "$namespace" blocks are recorded only: nothing in native code enforces them, and a warning
+#   says so. "@namespace:$default" and "@namespace:$std" change nothing here.
+
+$const: int64 NS_NP <- 0;
+$const: int64 NS_NH <- 8;
+$const: int64 NS_END <- 16;
+$const: int64 NS_CUR <- 24;
+$const: int64 NS_CURN <- 32;
+$const: int64 NS_PAIRS <- 40;
+$const: int64 NS_HEADS <- 48;
+$const: int64 NS_BYTES <- 64;
+$const: int64 NS_MAX <- 256;
+$const: int64 NS_MAXH <- 16;
+
+$fn: ns_same(ptr ly, int64 a, int64 n, int64 b, int64 m) -> bool { $ret n == m && mem_eq(rd(ly, LY_SRC) as ptr + a, rd(ly, LY_SRC) as ptr + b, n); }
+# the name of the declaration whose keyword ("$fn", "$struct", "$cls", "$enum") stands at k: out gets its start and length
+$fn: ns_decl_name(ptr ly, int64 k, int64 n, ptr out) -> bool {
+    $if (ly_at(ly, k) != 36) { $ret false; }
+    $var: int64 we <- ly_word_end(ly, k + 1, n);
+    $if (!(ly_is(ly, k + 1, we, "fn") || ly_is(ly, k + 1, we, "struct") || ly_is(ly, k + 1, we, "cls") || ly_is(ly, k + 1, we, "enum"))) { $ret false; }
+    $var: int64 p <- ly_lead(ly, we, n);
+    $if (ly_at(ly, p) != 58) { $ret false; }
+    $var: int64 q <- ly_lead(ly, p + 1, n);
+    $if (ly_at(ly, q) == 36) {
+        $var: int64 ke <- ly_word_end(ly, q + 1, n);
+        $if (!ly_is(ly, q + 1, ke, "name")) { $ret false; }
+        q <- ly_lead(ly, ke, n);
+        $if (ly_at(ly, q) == 60 && ly_at(ly, q + 1) == 45) { q <- q + 2; } $else $if (ly_at(ly, q) == 58) { q <- q + 1; } $else { $ret false; }
+        q <- ly_lead(ly, q, n);
+    }
+    $if (ly_at(ly, q) == 34) { q <- q + 1; }
+    $if (!is_idstart(ly_at(ly, q))) { $ret false; }
+    wr(out, 0, q);
+    wr(out, 8, ly_word_end(ly, q, n) - q);
+    $ret true;
+}
+# the quoted plain name at q: out gets its start and length; the place behind the closing quote, or q
+$fn: ns_quoted(ptr ly, int64 q, int64 n, ptr out) -> int64 {
+    $if (ly_at(ly, q) != 34 || !is_idstart(ly_at(ly, q + 1))) { $ret q; }
+    $var: int64 e <- ly_word_end(ly, q + 1, n);
+    $if (ly_at(ly, e) != 34) { $ret q; }
+    wr(out, 0, q + 1);
+    wr(out, 8, e - q - 1);
+    $ret e + 1;
+}
+# "@namespace" at i: the place of its value (behind the ':'), or 0
+$fn: ns_attr(ptr ly, int64 i, int64 n) -> int64 {
+    $if (ly_at(ly, i) != 64) { $ret 0; }
+    $var: int64 we <- ly_word_end(ly, i + 1, n);
+    $if (!ly_is(ly, i + 1, we, "namespace")) { $ret 0; }
+    $var: int64 p <- ly_lead(ly, we, n);
+    $if (ly_at(ly, p) != 58) { $ret 0; }
+    $ret ly_lead(ly, p + 1, n);
+}
+# a resource struct or a "$namespace" block at i: out gets the name (start, length) and the place of its "{"; header: 1 when it names the
+# namespace of the file. False for every other text
+$fn: ns_resource(ptr ly, int64 i, int64 n, ptr out) -> bool {
+    $if (ly_at(ly, i) != 36) { $ret false; }
+    $var: int64 we <- ly_word_end(ly, i + 1, n);
+    $var: bool block <- ly_is(ly, i + 1, we, "namespace");
+    $if (!block && !ly_is(ly, i + 1, we, "struct")) { $ret false; }
+    $var: int64 p <- ly_lead(ly, we, n);
+    $if (ly_at(ly, p) != 58) { $ret false; }
+    $var: int64 q <- ly_lead(ly, p + 1, n);
+    $var: bool head <- false;
+    $var: int64 from <- q;
+    $var: int64 open <- q;
+    $if (ly_at(ly, q) == 40) {
+        $var: int64 close <- ly_match(ly, q, n);
+        $if (close >= n) { $ret false; }
+        $var: int64 k <- q;
+        $while (k + 4 < close) { $if (ly_at(ly, k) == 36 && ly_is(ly, k + 1, ly_word_end(ly, k + 1, close), "env")) { head <- true; } k <- k + 1; }
+        from <- ly_lead(ly, q + 1, close);
+        open <- ly_lead(ly, close + 1, n);
+    } $else {
+        $while (open < n && ly_at(ly, open) != 123 && ly_at(ly, open) != 59 && ly_at(ly, open) != 10) { open <- open + 1; }
+        open <- ly_lead(ly, open, n);
+    }
+    $if (ly_at(ly, open) != 123) { $ret false; }
+    $if (!block && !head) {
+        # the body begins "$type: $env:$resource"
+        $var: int64 a <- ly_lead(ly, open + 1, n);
+        $if (ly_at(ly, a) != 36 || !ly_is(ly, a + 1, ly_word_end(ly, a + 1, n), "type")) { $ret false; }
+        a <- ly_lead(ly, ly_word_end(ly, a + 1, n), n);
+        $while (ly_at(ly, a) == 58) { a <- ly_lead(ly, a + 1, n); }
+        $if (ly_at(ly, a) != 36 || !ly_is(ly, a + 1, ly_word_end(ly, a + 1, n), "env")) { $ret false; }
+    }
+    # the name: "$name <- "x"" or a plain word
+    $var: int64 s <- from;
+    $if (ly_at(ly, s) == 36 && ly_is(ly, s + 1, ly_word_end(ly, s + 1, n), "name")) {
+        s <- ly_lead(ly, ly_word_end(ly, s + 1, n), n);
+        $if (ly_at(ly, s) == 60 && ly_at(ly, s + 1) == 45) { s <- s + 2; } $else { s <- s + 1; }
+        s <- ly_lead(ly, s, n);
+    }
+    $if (ly_at(ly, s) == 34) { s <- s + 1; }
+    $if (!is_idstart(ly_at(ly, s))) { $ret false; }
+    wr(out, 0, s);
+    wr(out, 8, ly_word_end(ly, s, n) - s);
+    wr(out, 16, open);
+    $var: int64 h <- 0;
+    $if (block || head) { h <- 1; }
+    wr(out, 24, h);
+    $ret true;
+}
+$fn: ns_mentioned(ptr s, int64 n) -> bool { $ret sg_mentions_text(s, n, "namespace") || sg_mentions_text(s, n, "$env:$res"); }
+$fn: sg_mentions_text(ptr s, int64 n, ptr w) -> bool {
+    $var: int64 k <- str_len(w);
+    $var: int64 c <- load_u8(w) as int64;
+    $var: int64 i <- 0;
+    $while (i + k <= n) {
+        $if (load_u8(s + i) as int64 == c && mem_eq(s + i, w, k)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# the elements of namespaces and the header namespaces of the module
+$fn: ns_collect(ptr cx, ptr ly) -> ptr {
+    $var: int64 n <- rd(ly, LY_N);
+    $var: ptr s <- arena_alloc(cx, NS_BYTES);
+    wr(s, NS_NP, 0); wr(s, NS_NH, 0); wr(s, NS_END, 0); wr(s, NS_CUR, 0); wr(s, NS_CURN, 0);
+    wr(s, NS_PAIRS, arena_alloc(cx, NS_MAX * 32) as int64);
+    wr(s, NS_HEADS, arena_alloc(cx, NS_MAXH * 16) as int64);
+    $var: ptr out <- arena_alloc(cx, 32);
+    $var: ptr val <- arena_alloc(cx, 16);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 j <- ly_skip_quoted(ly, i, n);
+        $if (j != i) { i <- j; $continue; }
+        $var: int64 v <- ns_attr(ly, i, n);
+        $if (v != 0) {
+            $var: int64 behind <- ns_quoted(ly, v, n, val);
+            $if (behind != v && ns_decl_name(ly, ly_lead(ly, behind, n), n, out)) {
+                $var: int64 np <- rd(s, NS_NP);
+                $if (np >= NS_MAX) { ly_refuse(cx, ly, i, "more than 256 elements of namespaces in one file"); $ret s; }
+                $var: ptr r <- rd(s, NS_PAIRS) as ptr + np * 32;
+                wr(r, 0, rd(val, 0)); wr(r, 8, rd(val, 8)); wr(r, 16, rd(out, 0)); wr(r, 24, rd(out, 8));
+                wr(s, NS_NP, np + 1);
+            }
+        }
+        $if (ns_resource(ly, i, n, out) && rd(out, 24) != 0 && rd(s, NS_NH) < NS_MAXH) {
+            $var: ptr h <- rd(s, NS_HEADS) as ptr + rd(s, NS_NH) * 16;
+            wr(h, 0, rd(out, 0)); wr(h, 8, rd(out, 8));
+            wr(s, NS_NH, rd(s, NS_NH) + 1);
+        }
+        i <- i + 1;
+    }
+    $ret s;
+}
+$fn: ns_header(ptr ly, ptr s, int64 a, int64 len) -> bool {
+    $var: int64 k <- 0;
+    $while (k < rd(s, NS_NH)) {
+        $var: ptr h <- rd(s, NS_HEADS) as ptr + k * 16;
+        $if (ns_same(ly, rd(h, 0), rd(h, 8), a, len)) { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}
+# is [a, a+len) the name of an element of namespace [c, c+cn)
+$fn: ns_member(ptr ly, ptr s, int64 c, int64 cn, int64 a, int64 len) -> bool {
+    $var: int64 k <- 0;
+    $while (k < rd(s, NS_NP)) {
+        $var: ptr r <- rd(s, NS_PAIRS) as ptr + k * 32;
+        $if (ns_same(ly, rd(r, 0), rd(r, 8), c, cn) && ns_same(ly, rd(r, 16), rd(r, 24), a, len)) { $ret true; }
+        k <- k + 1;
+    }
+    $ret false;
+}
+$fn: ns_declared(ptr ly, ptr s, int64 a, int64 len) -> bool {
+    $var: int64 k <- 0;
+    $while (k < rd(s, NS_NP)) {
+        $var: ptr r <- rd(s, NS_PAIRS) as ptr + k * 32;
+        $if (ns_same(ly, rd(r, 0), rd(r, 8), a, len)) { $ret true; }
+        k <- k + 1;
+    }
+    $ret ns_header(ly, s, a, len);
+}
+# the name of element [b, b+bn) of namespace [a, a+an) is written
+$fn: ns_emit(ptr cx, ptr ly, ptr s, int64 a, int64 an, int64 b, int64 bn) -> void {
+    $if (!ns_header(ly, s, a, an)) { ly_copy(cx, ly, a, a + an); ly_put(cx, ly, "__", a); }
+    ly_copy(cx, ly, b, b + bn);
+}
+$fn: ns_lines(ptr cx, ptr ly, int64 a, int64 b) -> void {
+    $while (a < b) { $if (ly_at(ly, a) == 10) { ly_copy(cx, ly, a, a + 1); } a <- a + 1; }
+}
+# the entries of a resource struct are $type, $pu, $mem and $store; of a "$namespace" block "$use"
+$fn: ns_check_body(ptr cx, ptr ly, int64 open, int64 close) -> void {
+    $var: int64 a <- ly_lead(ly, open + 1, close);
+    $while (a < close) {
+        $var: int64 we <- ly_word_end(ly, a + 1, close);
+        $if (ly_at(ly, a) != 36 || !(ly_is(ly, a + 1, we, "type") || ly_is(ly, a + 1, we, "pu") || ly_is(ly, a + 1, we, "mem") || ly_is(ly, a + 1, we, "store") || ly_is(ly, a + 1, we, "use"))) {
+            ly_refuse(cx, ly, a, "a resource struct holds $type, $pu, $mem and $store, a \"$namespace\" block holds $use");
+            $ret;
+        }
+        $var: int64 k <- we;
+        $while (k < close && ly_at(ly, k) != 59 && ly_at(ly, k) != 10) {
+            $var: int64 j <- ly_skip_quoted(ly, k, close);
+            $if (j != k) { k <- j; $continue; }
+            $if (ly_at(ly, k) == 123 || ly_at(ly, k) == 40) { k <- ly_match(ly, k, close); }
+            k <- k + 1;
+        }
+        a <- ly_lead(ly, k + 1, close);
+    }
+}
+# what stands at i: when it is rewritten, the text from "from" to i is copied, the new text written and the place to go on returned; else i
+$fn: ns_step(ptr cx, ptr ly, ptr s, int64 from, int64 i, int64 n) -> int64 {
+    $var: ptr out <- arena_alloc(cx, 32);
+    $var: ptr val <- arena_alloc(cx, 16);
+    $var: int64 c <- ly_at(ly, i);
+    $if (rd(s, NS_END) != 0 && i >= rd(s, NS_END)) { wr(s, NS_END, 0); }
+    $var: int64 v <- ns_attr(ly, i, n);
+    $if (v != 0) {
+        $var: int64 behind <- ns_quoted(ly, v, n, val);
+        $if (behind == v) {
+            $var: int64 we <- ly_word_end(ly, v + 1, n);
+            $if (ly_at(ly, v) == 36 && (ly_is(ly, v + 1, we, "default") || ly_is(ly, v + 1, we, "std"))) { ly_copy(cx, ly, from, i); ns_lines(cx, ly, i, we); $ret we; }
+            $ret i;
+        }
+        $var: int64 k <- ly_lead(ly, behind, n);
+        $if (!ns_decl_name(ly, k, n, out)) { ly_refuse(cx, ly, i, "\"@namespace\" that does not stand before a declaration (giving a file another namespace after its start is not built)"); $ret i; }
+        $var: int64 e <- rd(out, 0) + rd(out, 8);
+        $while (e < n && ly_at(ly, e) != 123) {
+            $var: int64 j <- ly_skip_quoted(ly, e, n);
+            $if (j != e) { $if (ly_at(ly, e) == 34 && ly_at(ly, e - 1) != 40) { e <- j; $continue; } e <- j; $continue; }
+            $if (ly_at(ly, e) == 40 || ly_at(ly, e) == 91) { e <- ly_match(ly, e, n); }
+            e <- e + 1;
+        }
+        $if (e >= n) { ly_refuse(cx, ly, i, "an element of a namespace without a body"); $ret i; }
+        wr(s, NS_CUR, rd(val, 0)); wr(s, NS_CURN, rd(val, 8)); wr(s, NS_END, ly_match(ly, e, n) + 1);
+        ly_copy(cx, ly, from, i);
+        ns_lines(cx, ly, i, k);
+        ly_copy(cx, ly, k, rd(out, 0));
+        ns_emit(cx, ly, s, rd(val, 0), rd(val, 8), rd(out, 0), rd(out, 8));
+        $ret rd(out, 0) + rd(out, 8);
+    }
+    $if (ns_resource(ly, i, n, out)) {
+        $var: int64 open <- rd(out, 16);
+        $var: int64 close <- ly_match(ly, open, n);
+        $if (close >= n) { $ret i; }
+        ns_check_body(cx, ly, open, close);
+        diag_emit(cx, E_HINT_UNUSED, i, "a resource struct or \"$namespace\" block: recorded, its limits are not enforced");
+        ly_copy(cx, ly, from, i);
+        ns_lines(cx, ly, i, close + 1);
+        $ret close + 1;
+    }
+    # "$fn:"N::f"", "$struct:"N::S"", "$cls:$name::"N::C""
+    $if (c == 36) {
+        $var: int64 we <- ly_word_end(ly, i + 1, n);
+        $if (ly_is(ly, i + 1, we, "fn") || ly_is(ly, i + 1, we, "struct") || ly_is(ly, i + 1, we, "cls")) {
+            $var: int64 p <- ly_lead(ly, we, n);
+            $if (ly_at(ly, p) != 58) { $ret i; }
+            $var: int64 q <- ly_lead(ly, p + 1, n);
+            $if (ly_at(ly, q) == 36) {
+                $var: int64 ke <- ly_word_end(ly, q + 1, n);
+                $if (ly_is(ly, q + 1, ke, "name") && ly_at(ly, ke) == 58 && ly_at(ly, ke + 1) == 58) { q <- ly_lead(ly, ke + 2, n); }
+            }
+            $if (ly_at(ly, q) != 34 || !is_idstart(ly_at(ly, q + 1))) { $ret i; }
+            $var: int64 a <- ly_word_end(ly, q + 1, n);
+            $if (ly_at(ly, a) != 58 || ly_at(ly, a + 1) != 58 || !is_idstart(ly_at(ly, a + 2))) { $ret i; }
+            $var: int64 b <- ly_word_end(ly, a + 2, n);
+            $if (ly_at(ly, b) != 34) { $ret i; }
+            ly_copy(cx, ly, from, i);
+            ns_emit(cx, ly, s, q + 1, a - q - 1, a + 2, b - a - 2);
+            $ret b + 1;
+        }
+        $ret i;
+    }
+    # ""N"::"f"" and ""N"::f"
+    $if (c == 34) {
+        $var: int64 behind <- ns_quoted(ly, i, n, val);
+        $if (behind == i || ly_at(ly, behind) != 58 || ly_at(ly, behind + 1) != 58) { $ret i; }
+        $var: int64 q <- behind + 2;
+        $var: int64 end <- ns_quoted(ly, q, n, out);
+        $if (end == q) {
+            $if (!is_idstart(ly_at(ly, q))) { $ret i; }
+            end <- ly_word_end(ly, q, n);
+            wr(out, 0, q); wr(out, 8, end - q);
+        }
+        ly_copy(cx, ly, from, i);
+        ns_emit(cx, ly, s, rd(val, 0), rd(val, 8), rd(out, 0), rd(out, 8));
+        $ret end;
+    }
+    $if (!is_idstart(c)) { $ret i; }
+    $var: int64 before <- ly_at(ly, i - 1);
+    $if (is_idchar(before) || before == 36 || before == 46) { $ret i; }
+    $var: int64 e <- ly_word_end(ly, i, n);
+    # "N::f" for a namespace this file declares
+    $if (ly_at(ly, e) == 58 && ly_at(ly, e + 1) == 58 && ns_declared(ly, s, i, e - i)) {
+        $var: int64 q <- e + 2;
+        $var: int64 end <- ns_quoted(ly, q, n, out);
+        $if (end == q) {
+            $if (!is_idstart(ly_at(ly, q))) { $ret i; }
+            end <- ly_word_end(ly, q, n);
+            wr(out, 0, q); wr(out, 8, end - q);
+        }
+        ly_copy(cx, ly, from, i);
+        ns_emit(cx, ly, s, i, e - i, rd(out, 0), rd(out, 8));
+        $ret end;
+    }
+    # inside an element of a namespace the names of its elements are theirs
+    $if (rd(s, NS_END) != 0 && ns_member(ly, s, rd(s, NS_CUR), rd(s, NS_CURN), i, e - i)) {
+        ly_copy(cx, ly, from, i);
+        ns_emit(cx, ly, s, rd(s, NS_CUR), rd(s, NS_CURN), i, e - i);
+        $ret e;
+    }
+    $ret i;
+}

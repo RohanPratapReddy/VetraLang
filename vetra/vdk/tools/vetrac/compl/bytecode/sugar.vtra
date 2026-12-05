@@ -28,7 +28,7 @@ $fn: sg_mentions(ptr s, int64 n, ptr w) -> bool {
     $ret false;
 }
 $fn: sg_wanted(ptr s, int64 n) -> bool {
-    $ret sg_mentions(s, n, "@list") || sg_mentions(s, n, "@set") || sg_mentions(s, n, "@dict") || sg_mentions(s, n, "@arr") || sg_mentions(s, n, "@queue") || sg_mentions(s, n, "$queue:") || pk_mentioned(s, n);
+    $ret sg_mentions(s, n, "@list") || sg_mentions(s, n, "@set") || sg_mentions(s, n, "@dict") || sg_mentions(s, n, "@arr") || sg_mentions(s, n, "@queue") || sg_mentions(s, n, "$queue:") || pk_mentioned(s, n) || ns_mentioned(s, n);
 }
 # "$queue: ($name <- "x"; $dtype: T; $capacity <- n) <- {};" at i is "$var: $queue[T] x <- $queue[T]::new();" (with_capacity(n) when a
 # capacity is written; the "<- {}" may be left out). A queue without an element type stays as written
@@ -202,10 +202,17 @@ $fn: sg_rewrite(ptr cx, ptr src, int64 n) -> ptr {
     wr(ly, LY_PCAP, places); wr(ly, LY_PAIRS, perm_alloc(cx, places * 24) as int64);
     $var: ptr p <- 0 as ptr;
     $if (packs) { p <- pk_collect(cx, ly); }
+    $var: bool spaces <- ns_mentioned(src, n);
+    $var: ptr ns <- 0 as ptr;
+    $if (spaces) { ns <- ns_collect(cx, ly); }
     $var: int64 done <- 0;
     $var: int64 from <- 0;
     $var: int64 i <- 0;
     $while (i < n) {
+        $if (spaces && rd(ly, LY_BAD) == 0) {
+            $var: int64 moved <- ns_step(cx, ly, ns, from, i, n);
+            $if (moved != i) { done <- done + 1; from <- moved; i <- moved; $continue; }
+        }
         $var: int64 j <- ly_skip_quoted(ly, i, n);
         $if (j != i) { i <- j; $continue; }
         $if (packs && rd(ly, LY_BAD) == 0 && rd(p, PK_NT) > 0) {

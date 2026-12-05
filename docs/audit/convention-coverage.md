@@ -18,10 +18,10 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 
 | Section | State | Note |
 | :--- | :--- | :--- |
-| 1 namespace | not accepted | `$namespace` and `@namespace` refused by name (written, untested), resource structs (their fields are refused by name), `::` across namespaces |
+| 1 namespace, 2.1 resource structs (new) | partly | compiles (`bytecode/namespaces.vtra`): `@namespace: "N"` before a function, struct, class or enum names it `N__name`; qualified access in its written forms; header namespaces (resource struct with `$env:$res`, `$namespace` block) cover their own file; resource declarations are recorded with a warning and nothing enforces them. Not built: `"H"::name` for a header namespace of another file, changing the namespace of a file after its start (refused), namespaces in files of the indented layout (refused) |
 | 2.1 building a struct | partly | accepted but for array fields written `T[n] x` and `str{n} x`; resource form refused by name |
 | 2.2 modifying a struct (`@struct`, `.add`, `.chg`, `.rm`, `$vars`, `$overload`) | accepted | for a non generic struct of the same file, below its declaration; with namespace (2.2 f) not accepted |
-| 2.3 instances | partly | positional, named, default, literal and versioned (`"P.v"`) forms accepted; `.add/.rm/.chg` on instances, `p["x"]`, `$keys`, `$dtypes`, `(*values) = p` written, untested (Section 4); `{*kvs}` and `.add/.rm` refused by name |
+| 2.3 instances | partly | positional, named, default, literal and versioned (`"P.v"`) forms accepted; `.add/.rm/.chg` on instances, `p["x"]`, `$keys`, `$dtypes`, `(*values) = p` written, untested (Section 4); `{*kvs}` compiles (row 9 below); `.add/.rm` refused by name |
 | 2.4 layout and ABI | partly | `@repr(packed)` (numbers, `bool`, `char` and align 1 members; reference to a misaligned field refused; `@struct` modifications keep it) and `size_of[T]()`/`align_of[T]()` written, compiled only (Section 4); `@align(N)`, `@repr(align(n))`, field reordering, niche rules not built or not probed |
 | 2.5 derives and methods | partly | `Clone`, `PartialEq`, `Debug`, `Default` and the receiver rule accepted; `Ord`, `Hash`, `Copy` rules not probed |
 | 3.1 building a function | partly | quoted and `$name <-` names accepted; micro and nano routine spellings, `ack` not probed |
@@ -146,7 +146,7 @@ verified compiler).
 | attributes compl does not know (`@abi`, `@deprecated`, `@must_use`, the engine and tensor attributes, ...) | skipped | refused by name |
 | `@inline`, `@unroll`, `@hot`, `@cold`, `@likely`, `@unlikely`, `@noreturn` | skipped | warning `E12476`: not acted on |
 | `@error_band` | skipped | taken; it names the registry band and changes no program |
-| `$namespace`, `@namespace` | skipped | refused by name |
+| `$namespace`, `@namespace` | partly | see row 1 above |
 | `$package`, `$pkg` declarations | skipped | refused by name |
 | `$lang:` with a value other than 6 | taken | refused |
 
