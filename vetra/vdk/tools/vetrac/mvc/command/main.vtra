@@ -49,7 +49,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --code-model=low|high   firmware and kernel images linked without a script: at 1 MiB or in the highest 2 GiB\n");
     put_str(fd, "  --pic                   link a position independent image\n");
     put_str(fd, "  --format=elf|efi|binary firmware and kernel images: ELF, a PE32+ UEFI application, or the bytes alone (needs -T)\n");
-    put_str(fd, "  --format=esp            with --chip of an ESP32 family chip or the ESP8266: the image its ROM boot loader reads\n");
+    put_str(fd, "  --format=esp            with --chip of an ESP32 family chip or the ESP8266: the image its ROM boot loader reads; for\n");
+    put_str(fd, "                          esp32-flash and esp32s3-flash, the application image of the maker's second stage boot loader\n");
     put_str(fd, "  --bypass=refuse|permit  bypass tags (default refuse; permit in production only)\n");
     put_str(fd, "  --sync=honor|refuse     sync tags (default honor)\n");
     put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
@@ -340,7 +341,7 @@ $fn: check_narrow(ptr cx) -> void {
         $else $if (rd(cx, X_TARGET) == TARGET_AVR) { put_str(2, "mvc: development build for avr: the stack limit and every check are tested; not carried: a report of faults (AVR has none), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_MSP430) { put_str(2, "mvc: development build for msp430: the stack limit and every check are tested; not carried: a report of faults (the MSP430 resets on them), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_HEXAGON) { put_str(2, "mvc: development build for hexagon: the stack limit and every check are tested; not carried: a report of faults and the masking of interrupts while reporting, a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
-        $else { put_str(2, "mvc: development build for a 32 bit target:the stack limit and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else { put_str(2, "mvc: development build for a 32 bit target: the stack limit and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
     }
 }
 # the stack limit of each thread belongs to firmware and kernel builds: where their development run time tests a limit of the linker
@@ -606,7 +607,8 @@ $fn: build_command(ptr cx, ptr cf) -> int64 {
         $if ((rd(cx, X_PROFILE) == PROFILE_USER && (!other_system(cx) || system_linked(cx))) || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || (chip_given(cx) && chip_starts(cx))) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }
     }
     $if (rd(cf, CF_OUTPUT) == 0) { wrp(cf, CF_OUTPUT, default_output(cx, cf)); }
-    $if (str_eq(rdp(cf, CF_OUTPUT), rdp(cf, CF_INPUT))) { command_error("the output would overwrite the source", rdp(cf, CF_INPUT)); }
+    # another spelling of the source's name and the sources it imports are caught by their ending: nothing mvc writes is a source
+    $if (str_eq(rdp(cf, CF_OUTPUT), rdp(cf, CF_INPUT)) || ends_with(rdp(cf, CF_OUTPUT), ".vtra")) { command_error("the output would overwrite a source", rdp(cf, CF_OUTPUT)); }
     $var: ptr text <- compile(cx, cf);
     $if (rd(cf, CF_FORMAT) == FORMAT_EFI) { check_efi_entry(cx, cf); }
     $var: bool done <- produce(cx, cf, text);
