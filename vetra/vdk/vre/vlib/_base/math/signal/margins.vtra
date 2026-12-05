@@ -1,0 +1,129 @@
+$lang: 6;
+# Stability margins of docs/std/math/std-signals-library.md for a single input single output open loop in state space
+# form: the crossovers found on a logarithmic frequency grid and narrowed by bisection, and the stability of the unity
+# negative feedback loop decided from its state matrix.
+$import: ../kernel/real;
+$import: ../kernel/cplx;
+$import: ./statespace;
+
+$const: float64 _MG_PI <- 3.141592653589793;
+
+# margins without a crossover on the grid are infinite and their frequency is zero. Where several crossovers exist the
+# one with the smallest margin is reported. A crossover pair closer than the grid spacing is not seen
+$struct: LoopMargins {
+    float64 gain_margin_decibels;
+    float64 phase_margin_degrees;
+    float64 phase_crossover;        # radians per second
+    float64 gain_crossover;         # radians per second
+    float64 delay_margin;           # seconds
+    bool closed_loop_stable;
+}
+
+$fn: _mg_at(loop: &StateSpace, omega: float64) -> Result[Cplx, StateFault] {
+    $var: Result[$list[Cplx], StateFault] got <- state_space_response(loop, omega);
+    $if (got.is_err()) { $ret Result[Cplx, StateFault]::Err(got.unwrap_err()); }
+    $var: $list[Cplx] value <- got.unwrap();
+    $ret Result[Cplx, StateFault]::Ok(value[0]);
+}
+
+# the quantity whose sign change marks a crossover: the logarithm of the magnitude, or the imaginary part
+$fn: _mg_value(h: Cplx, of_phase: bool) -> float64 {
+    $if (of_phase) { $ret h.im; }
+    $ret r_ln(cx_abs(h));
+}
+
+$fn: _mg_narrow(loop: &StateSpace, low: float64, high: float64, of_phase: bool) -> Result[float64, StateFault] {
+    $var: float64 a <- low;
+    $var: float64 b <- high;
+    $var: Result[Cplx, StateFault] first <- _mg_at(loop, a);
+    $if (first.is_err()) { $ret Result[float64, StateFault]::Err(first.unwrap_err()); }
+    $var: bool below <- _mg_value(first.unwrap(), of_phase) < 0.0;
+    $var: uint64 round <- 0;
+    $while (round < 100) {
+        $var: float64 middle <- r_sqrt(a * b);
+        $var: Result[Cplx, StateFault] got <- _mg_at(loop, middle);
+        $if (got.is_err()) { $ret Result[float64, StateFault]::Err(got.unwrap_err()); }
+        $if ((_mg_value(got.unwrap(), of_phase) < 0.0) == below) { a <- middle; } $else { b <- middle; }
+        round <- round + 1;
+    }
+    $ret Result[float64, StateFault]::Ok(r_sqrt(a * b));
+}
+
+# low and high bound the search in radians per second; a discrete loop is searched at most to half its rate
+$fn: state_space_margins(loop: &StateSpace, low: float64, high: float64, points: uint64) -> Result[LoopMargins, StateFault] {
+    $if (loop.inputs != 1 || loop.outputs != 1 || !(low > 0.0 && high > low) || !r_is_finite(high) || points < 2 || points > 100000) {
+        $ret Result[LoopMargins, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $if (loop.period > 0.0 && !(high < _MG_PI / loop.period)) { $ret Result[LoopMargins, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: float64 gain <- r_inf();
+    $var: float64 phase <- r_inf();
+    $var: float64 gain_at <- 0.0;
+    $var: float64 phase_at <- 0.0;
+    $var: float64 delay <- r_inf();
+    $var: float64 ratio <- r_exp(r_ln(high / low) / ((points - 1) as float64));
+    $var: float64 before <- low;
+    $var: Result[Cplx, StateFault] first <- _mg_at(loop, low);
+    $if (first.is_err()) { $ret Result[LoopMargins, StateFault]::Err(first.unwrap_err()); }
+    $var: Cplx last <- first.unwrap();
+    $var: uint64 i <- 1;
+    $while (i < points) {
+        $var: float64 omega <- before * ratio;
+        $if (i + 1 == points) { omega <- high; }
+        $var: Result[Cplx, StateFault] got <- _mg_at(loop, omega);
+        $if (got.is_err()) { $ret Result[LoopMargins, StateFault]::Err(got.unwrap_err()); }
+        $var: Cplx here <- got.unwrap();
+        $if ((cx_abs(last) < 1.0) != (cx_abs(here) < 1.0)) {
+            $var: Result[float64, StateFault] at <- _mg_narrow(loop, before, omega, false);
+            $if (at.is_err()) { $ret Result[LoopMargins, StateFault]::Err(at.unwrap_err()); }
+            $var: float64 w <- at.unwrap();
+            $var: Result[Cplx, StateFault] h <- _mg_at(loop, w);
+            $if (h.is_err()) { $ret Result[LoopMargins, StateFault]::Err(h.unwrap_err()); }
+            # the angle from the negative real axis
+            $var: Cplx turned <- cx_neg(h.unwrap());
+            $var: float64 margin <- cx_arg(turned);
+            $if (r_abs(margin) < r_abs(phase * _MG_PI / 180.0)) {
+                phase <- margin * 180.0 / _MG_PI;
+                gain_at <- w;
+                $var: float64 lag <- margin;
+                $if (lag < 0.0) { lag <- lag + 2.0 * _MG_PI; }
+                delay <- lag / w;
+            }
+        }
+        # the imaginary part changes sign on the negative real half
+        $if ((last.im < 0.0) != (here.im < 0.0) && last.re < 0.0 && here.re < 0.0) {
+            $var: Result[float64, StateFault] at <- _mg_narrow(loop, before, omega, true);
+            $if (at.is_err()) { $ret Result[LoopMargins, StateFault]::Err(at.unwrap_err()); }
+            $var: float64 w <- at.unwrap();
+            $var: Result[Cplx, StateFault] h <- _mg_at(loop, w);
+            $if (h.is_err()) { $ret Result[LoopMargins, StateFault]::Err(h.unwrap_err()); }
+            $var: float64 margin <- -20.0 * r_ln(cx_abs(h.unwrap())) / r_ln(10.0);
+            $if (r_abs(margin) < r_abs(gain)) { gain <- margin; phase_at <- w; }
+        }
+        before <- omega;
+        last <- here;
+        i <- i + 1;
+    }
+    $var: $list[float64] one <- [1.0];
+    $var: $list[float64] empty <- [0.0];
+    # a static unit gain with a state that stays at zero and is stable by itself
+    $var: float64 rest <- -1.0;
+    $if (loop.period > 0.0) { rest <- 0.0; }
+    $var: $list[float64] quiet <- [rest];
+    $var: Result[StateSpace, StateFault] unit <- state_space_make(&quiet, &empty, &empty, &one, 1, 1, 1, loop.period);
+    $if (unit.is_err()) { $ret Result[LoopMargins, StateFault]::Err(unit.unwrap_err()); }
+    $var: StateSpace back <- unit.unwrap();
+    $var: Result[StateSpace, StateFault] closed <- state_space_feedback(loop, &back, true);
+    $var: bool stable <- false;
+    $if (closed.is_ok()) {
+        $var: StateSpace whole <- closed.unwrap();
+        $var: Result[bool, StateFault] decided <- state_space_is_stable(&whole);
+        $if (decided.is_err()) { $ret Result[LoopMargins, StateFault]::Err(decided.unwrap_err()); }
+        stable <- decided.unwrap();
+    } $else {
+        $ret Result[LoopMargins, StateFault]::Err(closed.unwrap_err());
+    }
+    $ret Result[LoopMargins, StateFault]::Ok(LoopMargins {
+        gain_margin_decibels: gain, phase_margin_degrees: phase, phase_crossover: phase_at, gain_crossover: gain_at,
+        delay_margin: delay, closed_loop_stable: stable
+    });
+}
