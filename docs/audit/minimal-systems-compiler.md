@@ -835,3 +835,8 @@ first big endian target. Wanted from the owner: the base System V PowerPC Proces
 found, and the calling sequence rests on the maker's e500 and embedded ABI documents. 32 bit SPARC Version 8 followed (page 28, Section 17):
 atomic read and write operations and `@interrupt` are refused, and window traps are the program's trap table. m68k and ColdFire are **not
 built**: wanted from the owner is a document of a standard owner or maker that states their whole calling convention (page 29, Section 12).
+Then `vlib/mvc/hardware/barriers` got forms for 32 bit RISC-V, ARM, x86, LoongArch, Hexagon, MIPS and PowerPC (what each rests on is in its
+header; MIPS and PowerPC are unconfirmed for device registers), and the kernel library's spinlock its MIPS wait. Still not building there: the
+barriers on SPARC, MSP430, AVR, Xtensa, WebAssembly and, refused by the assembler, ARMv4T, ARMv5TE and ARMv6K; `hardware/mmio` and
+`kernel/deferred` on MSP430 (32 bit accesses); the `library/kernel` facade where compare and swap or 32 bit atomics are missing. The
+firmware facade stays x86_64 only by design.
