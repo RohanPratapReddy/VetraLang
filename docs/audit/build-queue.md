@@ -266,7 +266,7 @@ Owner: a thin wrapper in the compiler so code can be written in a Python style (
 | :--- | :--- | :--- |
 | 1 | exit hook (library plan B) | compiler |
 | 2 | feature switches in `compl`; the kernel profile is a preset of them | compiler |
-| 3 | design page, then python style syntax with static types and inference | compiler |
+| 3 | design pages written (2026-12-05, main session): [indented layout](../platform/vdk/26-indented-layout-front-end.md), [dynamic values](../platform/vvm/45-dynamic-values-interpreter.md); then layout steps L1 to L5 | compiler |
 | 4 | dynamic, python like values | compiler |
 | 5 | command line options for the switches | command line, after 2 |
 
