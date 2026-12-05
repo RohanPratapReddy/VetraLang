@@ -497,6 +497,14 @@ $fn: ls_run(ptr cx, ptr ln, ptr path) -> void {
                 } $else { ls_section(cx, ln, t, name); }
             }
         } $else $if (ls_accept(cx, t, ";")) { }
-        $else { ls_die("this word is not read: ", rdp(t, LT_WORD)); }
+        $else {
+            # a symbol assigned outside SECTIONS
+            $var: ptr name <- rdp(t, LT_WORD);
+            $if (rd(t, LT_KIND) != LTK_NAME || str_eq(name, ".")) { ls_die("this word is not read: ", name); }
+            ls_next(cx, t, false);
+            $if (!ls_accept(cx, t, "=")) { ls_die("this word is not read: ", name); }
+            ls_define(cx, ln, name, ls_expression(cx, ln, t));
+            ls_expect(cx, t, ";");
+        }
     }
 }

@@ -92,6 +92,14 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     n <- twice(mvc, "--target=arm64", own, "--profile=firmware", "-T", "low.ld");
     b <- file_bytes();
     check(n > 64 && load_u8(b + 4) == 2 && load_u8(b + 18) == 183 && load_u8(b + 27) == 64, "not an AArch64 image:", "entry");
+    # LoongArch64: a chip image from reset
+    n <- twice(mvc, "--chip=loongarch64-reset", own, "--chip-set=data.size=64K", "--chip-set=data.origin=0x90000000", "--chip-set=code.size=1M");
+    b <- file_bytes();
+    check(n > 64 && load_u8(b + 4) == 2 && load_u8(b + 18) == 2 && load_u8(b + 19) == 1, "not a LoongArch image:", "loongarch64-reset");
+    # symbols assigned outside SECTIONS
+    script("top.ld", "ENTRY(main)\n__mvc_stack_limit = 0x40f00000;\n__mvc_stack_top = 0x40ff0000;\nMEMORY { ram : ORIGIN = 0x40000000, LENGTH = 16M }\nSECTIONS {\n  .text : { KEEP(*(.mvc.init)) *(.text .text.*) } > ram\n  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) } > ram\n  .data : { *(.data .data.* .sdata .sdata.*) } > ram\n  .bss (NOLOAD) : { *(.sbss .sbss.* .bss .bss.*) *(COMMON) } > ram\n}\n");
+    n <- twice(mvc, "--target=loongarch64", own, "--profile=firmware", "-T", "top.ld");
+    check(n > 64, "not linked:", "top.ld");
     # refusals
     refused(mvc, "--chip=atmega328p", own, 0 as ptr, 0 as ptr, "does not link this target");
     script("word.ld", "ENTRY(mvc_reset)\nPHDRS { text PT_LOAD; }\n");

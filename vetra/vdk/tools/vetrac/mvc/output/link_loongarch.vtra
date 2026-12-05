@@ -1,0 +1,105 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of LoongArch, least significant byte first, ELF64 (names, numbers, operations and the stated overflow
+# checks: laelf.adoc of loongson/la-abi-specs; the immediate fields are checked against what the assembler of the build host writes).
+# Entries carry addends. Nothing is relaxed: R_LARCH_RELAX is ignored and R_LARCH_ALIGN is refused. The stack machine types, the high
+# halves of 64 bit program counter relative sequences, the table and thread local types are refused.
+
+$const: int64 R_LARCH_32 <- 1;
+$const: int64 R_LARCH_64 <- 2;
+$const: int64 R_LARCH_ADD8 <- 47;
+$const: int64 R_LARCH_ADD64 <- 51;
+$const: int64 R_LARCH_SUB8 <- 52;
+$const: int64 R_LARCH_SUB64 <- 56;
+$const: int64 R_LARCH_B16 <- 64;
+$const: int64 R_LARCH_B21 <- 65;
+$const: int64 R_LARCH_B26 <- 66;
+$const: int64 R_LARCH_ABS_HI20 <- 67;
+$const: int64 R_LARCH_ABS_LO12 <- 68;
+$const: int64 R_LARCH_ABS64_LO20 <- 69;
+$const: int64 R_LARCH_ABS64_HI12 <- 70;
+$const: int64 R_LARCH_PCALA_HI20 <- 71;
+$const: int64 R_LARCH_PCALA_LO12 <- 72;
+$const: int64 R_LARCH_32_PCREL <- 99;
+$const: int64 R_LARCH_RELAX <- 100;
+$const: int64 R_LARCH_ALIGN <- 102;
+$const: int64 R_LARCH_PCREL20_S2 <- 103;
+$const: int64 R_LARCH_ADD6 <- 105;
+$const: int64 R_LARCH_SUB6 <- 106;
+$const: int64 R_LARCH_64_PCREL <- 109;
+$const: int64 R_LARCH_CALL36 <- 110;
+
+# replaces the bits of an instruction that the mask names
+$fn: lk_la_field(ptr at, int64 mask, int64 bits) -> void {
+    $var: int64 word <- lk_u32(at);
+    lk_put32(at, word - (word & mask) + (bits & mask));
+}
+# the immediates: twenty bits at 5, twelve at 10, sixteen at 10
+$fn: lk_la_20(ptr at, int64 x) -> void { lk_la_field(at, 33554400, (x & 1048575) <&s 5); }
+$fn: lk_la_12(ptr at, int64 x) -> void { lk_la_field(at, 4193280, (x & 4095) <&s 10); }
+$fn: lk_la_16(ptr at, int64 x) -> void { lk_la_field(at, 67107840, (x & 65535) <&s 10); }
+# n bytes of an ADD or SUB type: 1, 2, 3, 4 and 8
+$fn: lk_la_width(int64 k) -> int64 { $if (k == 4) { $ret 8; } $ret k + 1; }
+$fn: lk_apply_loongarch(ptr cx, ptr ln, ptr f) -> void {
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 place <- rd(f, LF_PLACE);
+    $var: int64 sum <- rd(f, LF_VALUE) + rd(f, LF_ADDEND);
+    $var: int64 x <- sum - place;
+    $if (type == R_LARCH_RELAX) { $ret; }
+    $if (type == R_LARCH_ALIGN) { lk_refuse(cx, f, "an alignment that asks for bytes to be removed (assemble with -mno-relax)"); }
+    $if (type >= R_LARCH_ADD8 && type <= R_LARCH_SUB64) {
+        $var: bool subtract <- type >= R_LARCH_SUB8;
+        $var: int64 k <- type - R_LARCH_ADD8;
+        $if (subtract) { k <- type - R_LARCH_SUB8; }
+        $var: int64 n <- lk_la_width(k);
+        lk_room(cx, f, n);
+        $var: int64 v <- lk_get(at, n, false);
+        $if (subtract) { v <- v - sum; } $else { v <- v + sum; }
+        lk_put(at, n, v, false);
+        $ret;
+    }
+    $if (type == R_LARCH_ADD6) { lk_room(cx, f, 1); byte_put(at, 0, byte_at(at, 0) + (sum & 63)); $ret; }
+    $if (type == R_LARCH_SUB6) { lk_room(cx, f, 1); byte_put(at, 0, byte_at(at, 0) - (sum & 63)); $ret; }
+    $if (type == R_LARCH_64) { lk_room(cx, f, 8); lk_put(at, 8, sum, false); $ret; }
+    $if (type == R_LARCH_64_PCREL) { lk_room(cx, f, 8); lk_put(at, 8, x, false); $ret; }
+    lk_room(cx, f, 4);
+    $if (type == R_LARCH_32) { lk_check(cx, f, sum, -2147483648, 4294967295, 1); lk_put32(at, sum); $ret; }
+    $if (type == R_LARCH_32_PCREL) { lk_check(cx, f, x, -2147483648, 2147483647, 1); lk_put32(at, x); $ret; }
+    $if (type == R_LARCH_B16) { lk_check(cx, f, x, -131072, 131071, 4); lk_la_16(at, x >&s 2); $ret; }
+    $if (type == R_LARCH_B21) {
+        lk_check(cx, f, x, -4194304, 4194303, 4);
+        lk_la_field(at, 31, x >&s 18);
+        lk_la_16(at, x >&s 2);
+        $ret;
+    }
+    $if (type == R_LARCH_B26) {
+        lk_check(cx, f, x, -134217728, 134217727, 4);
+        lk_la_field(at, 1023, x >&s 18);
+        lk_la_16(at, x >&s 2);
+        $ret;
+    }
+    $if (type == R_LARCH_PCREL20_S2) { lk_check(cx, f, x, -2097152, 2097151, 4); lk_la_20(at, x >&s 2); $ret; }
+    $if (type == R_LARCH_ABS_HI20) { lk_la_20(at, sum >&s 12); $ret; }
+    $if (type == R_LARCH_ABS_LO12) { lk_la_12(at, sum); $ret; }
+    $if (type == R_LARCH_ABS64_LO20) { lk_la_20(at, sum >&s 32); $ret; }
+    $if (type == R_LARCH_ABS64_HI12) { lk_la_12(at, sum >&s 52); $ret; }
+    $if (type == R_LARCH_PCALA_HI20) {
+        # the sequences with further high halves are refused, so the pages have to lie within 32 bits of each other
+        $var: int64 pages <- ((sum + 2048) & -4096) - (place & -4096);
+        lk_check(cx, f, pages, -2147483648, 2147483647, 1);
+        lk_la_20(at, pages >&s 12);
+        $ret;
+    }
+    $if (type == R_LARCH_PCALA_LO12) { lk_la_12(at, sum); $ret; }
+    $if (type == R_LARCH_CALL36) {
+        # PCADDU18I adds the sign extended {si20, 18 zeros}, JIRL the sign extended {offs16, 2 zeros} (LoongArch reference manual, volume
+        # 1): the upper part therefore takes the offset rounded by 0x20000, which the table of the ABI document does not write
+        lk_room(cx, f, 8);
+        lk_check(cx, f, x, -137439084544, 137438822399, 4);
+        lk_la_20(at, (x + 131072) >&s 18);
+        lk_la_16(at + 4, x >&s 2);
+        $ret;
+    }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}
