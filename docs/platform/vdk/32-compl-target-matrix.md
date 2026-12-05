@@ -263,3 +263,9 @@ foreign symbols are refused, because Android's dynamic loader takes position ind
 position independent output, the loader path and libraries of the system, application packages. Packaging and installing an application needs
 the Android toolkit and a signing key, which are the owner's to provide; which system calls a device's policy allows an application was not
 examined.
+
+The x86-64 Linux output of the compiler with the targets of sections 8 to 12 was compared over all 475 language test sources with that of
+34d8d0525: 274 images identical, 201 refusals with identical text, no difference.
+
+Not written after this: Windows (x86-64, ARM64), macOS on both processors, iOS, the vector extensions, the GPU targets, a RISC-V assembler
+seed, and seeds for any of the systems of sections 8 to 12.
