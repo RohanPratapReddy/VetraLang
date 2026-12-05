@@ -849,6 +849,8 @@ $fn: lex_next(ptr cx) -> void {
     $if (is_idstart(c0)) {
         $var: int64 k <- 1;
         $while (is_idchar(lex_at(cx, k))) { k <- k + 1; }
+        # a name may end "_$": a member that is internal to its class
+        $if (lex_at(cx, k) == 36 && lex_at(cx, k - 1) == 95 && !is_idchar(lex_at(cx, k + 1)) && lex_at(cx, k + 1) != 123) { k <- k + 1; }
         $if (k > 255) { diag_emit(cx, E_IDENT_LONG, start, 0); }
         wr(cx, L_POS, start + k);
         lex_set(cx, K_IDENT, start, k, 0);
@@ -865,6 +867,7 @@ $fn: lex_next(ptr cx) -> void {
                 $if (c0 == 64 && lex_at(cx, k) == 46 && is_idstart(lex_at(cx, k + 1))) { k <- k + 1; $continue; }
                 $break;
             }
+            $if (c0 == 36 && lex_at(cx, k) == 36 && lex_at(cx, k - 1) == 95 && !is_idchar(lex_at(cx, k + 1)) && lex_at(cx, k + 1) != 123) { k <- k + 1; }
             wr(cx, L_POS, start + k);
             $if (c0 == 36) { lex_set(cx, K_DOLLAR, start, k, 0); } $else { lex_set(cx, K_ATTR, start, k, 0); }
             $ret;
@@ -6360,7 +6363,10 @@ $fn: enum_value_call(ptr cx, int64 recv, ptr np, int64 nl, int64 at) -> bool {
 
 $fn: parse_member(ptr cx) -> void {
     $var: int64 recv <- rd(cx, P_LOCSLOT);
+    $var: bool onself <- rd(cx, C_ONSELF) != 0;
+    wr(cx, C_ONSELF, 0);
     lex_next(cx);
+    $if (rd(cx, L_KIND) == K_IDENT && tok_len(cx) > 2 && load_u8(tok_ptr(cx) + tok_len(cx) - 1) == 36 && !onself) { diag_emit(cx, E_INTERNAL_MEMBER, rd(cx, L_START), 0); }
     $if (at_word(cx, "$keys") || at_word(cx, "$dtypes")) {
         $var: bool types <- at_word(cx, "$dtypes");
         $var: int64 wat <- rd(cx, L_START);
@@ -8213,6 +8219,7 @@ $fn: parse_primary(ptr cx) -> void {
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$cslf")) {
         $var: int64 ci0 <- loc_find(cx, tok_ptr(cx), tok_len(cx));
         lex_next(cx);
+        $if (tok_is_op(cx, op1(46))) { wr(cx, C_ONSELF, 1); }
         $if (ci0 < 0) {
             $var: int64 sty <- cap_addr(cx, "$cslf", 5);
             $if (sty >= 0) { p_set(cx, 1, sty, vir_def(cx, VO_LOAD | (ty_mach(cx, sty) <&s 8), ty_mach(cx, sty), rd(cx, C_CAPADDR), 0, 0)); $ret; }

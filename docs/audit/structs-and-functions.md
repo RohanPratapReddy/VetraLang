@@ -32,7 +32,8 @@ shows that the spelling tried was not accepted; another spelling may exist where
 | 3.4, 30.7 | compile-time packs `$var *a`, `$callable *f` | not built |
 | 4.1 | static attributes (`$static $attr`) | refused by name |
 | 4.1 | `$idep`, `$iht` inheritance selection inside `if $pcls` | not probed again |
-| 4.4 | member names ending `_$`, and the visibility rules of the five sigil forms (`E0809`, `E0810`) | the lexer rejects `$` there; rules not built |
+| 4.4 | member names ending `_$`, reached as `$cslf.name` only (`E0810`) | written, untested |
+| 4.4 | `$_name` members, the copy rules of `m_` and `m_$`, `E0809` with `$iht` | not built |
 | 8 to 10 | `$list[any]` | refused by name: dynamic files only (`lang/err_list_any_native`) |
 
 ## 3. Wrong behaviour found by the first probe (all fixed)

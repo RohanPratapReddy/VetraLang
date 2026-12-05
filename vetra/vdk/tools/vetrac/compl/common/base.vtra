@@ -281,6 +281,9 @@ $const: int64 EDGE_CAP <- 1048576;
 # E11200..E11299 semantic analysis, E11300..E11399 verifier and back end.
 $const: int64 E_DUNDER_FUNCTION <- 801;
 $const: int64 E_DUNDER_MEMBER <- 802;
+$const: int64 E_INTERNAL_MEMBER <- 810;
+# the member that follows is reached through "$cslf" itself
+$const: int64 C_ONSELF <- 3944;
 $const: int64 E_BARE_RETURN <- 811;
 $const: int64 E_BLOCK_COMMENT <- 812;
 $const: int64 E_STRING_UNTERMINATED <- 813;
@@ -458,6 +461,7 @@ $fn: diag_text(int64 code) -> ptr {
     $match (code) {
         801 => { $ret "a name written \"__name__\" is an engine setting and cannot be declared in code"; }
         802 => { $ret "a class or struct member cannot be written \"__name__\""; }
+        810 => { $ret "a member whose name ends in \"_$\" is internal to its class: it is reached as $cslf.name only"; }
         811 => { $ret "bare `ret` is an identifier, not a statement"; }
         812 => { $ret "unterminated block comment"; }
         813 => { $ret "unterminated string literal"; }
