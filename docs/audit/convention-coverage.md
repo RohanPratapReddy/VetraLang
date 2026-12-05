@@ -36,6 +36,30 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 | 5 to 24 enums to main block | not probed | |
 | 25 to 31 routines, decorators, invariants, lambdas | not probed | decorators with hooks and `$lambda` accepted by earlier tests |
 
+### `conditional,control-and-loops.md`
+
+Probed with small programs that were compiled only (compiler of 2026-12-05 after the forms below were written); nothing was run, so no row
+says **accepted**. "Compiles" means the form was taken without a diagnostic.
+
+| Section | State | Note |
+| :--- | :--- | :--- |
+| 1.1 to 1.4 comparisons | compiles | `==`, `===`, `!==`, `>`, `>>`, `>>>`, `<<`, `<<<`, `>==`, `<==`, values written with their type (`int32:10`, new) |
+| 2.1 `if` / `else if` | compiles | |
+| 2.2 `c ? a : b` (new) | partly | numbers, `bool`, plain enums, addresses and texts; aggregate values refused; a `?` after a `Result` or `Option` stays the error test. Right-directional `value -> target` and group unpacking `<--` not accepted |
+| 3 `switch`, ranges, `fallthrough`, `default` | compiles | type patterns, tuple destructuring in `case` not probed |
+| 4.1 to 4.5, 4.7 loops | compiles | `for .. from .. to .. step`, `while`, `do`, completion `do`, `for .. in` an array; new: a `do { } while (c);` after a `while` loop is its own statement (it was read as the loop's completion block and refused). `for` over an `int32` total with an `int64` loop name needs a cast. `for (key, val) in` and `$yld` not probed |
+| 5 jumps, labels, `call`, `cmp` | not accepted | refused by name: the ownership checks do not follow arbitrary jumps |
+| 6.1 `try`/`except`/`catch`/`error` | compiles | |
+| 6.2, 6.3 `intr`, `en`, `dis-en`, `hlt` | not accepted | refused by name |
+| 7.2, 7.3 `clock`, `trigger`, `start`, `pause`, `restart` | not accepted | refused by name |
+| 8 `$cl` containers | not accepted | refused as an unknown statement; the names its bodies use have no stated source (Section 3) |
+| 9 `$bulk`, 10.3 `$par_for`, 10.4 pipeline words | not accepted | refused as unknown words |
+| 10.2 `$select` | accepted | earlier work |
+| 13, `for (first; condition; step)` and `name++`, `name--` as statements (new) | compiles | |
+| 14.1, 14.2 labelled loops, loops and `if` as values (new for loops and bare `if`) | partly | loop values: numbers, `bool`, plain enums, texts; references and owning values refused. `match` as a value not probed |
+| 14.3 `if let`, `while let` with `&&` chains and `do` (new) | partly | patterns over enums with values (`Option`, `Result`), copied out as `$match` copies them; other patterns and `||` refused |
+| 15.2 patterns marked pending in the document | not accepted | |
+
 ### `dunder-variables-and-special-identifiers.md`
 
 | Section | State | Note |

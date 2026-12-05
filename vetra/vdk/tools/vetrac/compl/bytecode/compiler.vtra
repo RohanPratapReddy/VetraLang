@@ -2997,6 +2997,7 @@ $const: int64 C_NDFR <- 3120;
 $const: int64 C_DFRB <- 3128;
 $const: int64 C_LDF <- 3136;
 $const: int64 C_LVAL <- 4064;
+$const: int64 C_STEPEND <- 4072;
 $const: int64 C_EXCP <- 3144;
 $const: int64 C_LBL <- 3184;
 $const: int64 C_PLBL <- 3192;
@@ -9637,10 +9638,119 @@ $fn: parse_try(ptr cx) -> void {
 }
 
 # $for (x in a..b) / $for (x in a..=b) / $for (x in collection)
+# ---- for (first; condition; step) ("conditional,control-and-loops.md" 10.1, 13) -------------------------------------------------------------
+# does a ";" stand directly inside the parentheses that open here
+$fn: at_for_three(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: int64 depth <- 0;
+    $var: bool found <- false;
+    $loop {
+        $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91)) || tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93)) || tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth <= 0) { $break; } }
+        $if (depth == 1 && rd(cx, L_KIND) == K_SEMI) { found <- true; $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        lex_next(cx);
+    }
+    lex_restore(cx, sv);
+    $ret found;
+}
+# the first statement runs once, in a scope of the loop; the step is compiled after the body, from its place in the header, and "continue"
+# goes to it
+$fn: stmt_for_three(ptr cx) -> void {
+    lex_next(cx);
+    $var: int64 d <- rd(cx, P_DEPTH) + 1;
+    wr(cx, P_DEPTH, d);
+    $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); } $else { sy_boundary(cx); parse_stmt(cx); }
+    $var: int64 lhead <- vir_new_label(cx);
+    $var: int64 lcont <- vir_new_label(cx);
+    $var: int64 lnat <- vir_new_label(cx);
+    $var: int64 lexit <- vir_new_label(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lhead);
+    $var: bool tested <- false;
+    $if (rd(cx, L_KIND) != K_SEMI) {
+        parse_expr(cx);
+        $if (rd(cx, P_T) != T_ERR && coerce(cx, T_BOOL)) { vir_emit(cx, VO_BRZ | ((T_BOOL) <&s 8), 0, mat(cx), 0, lnat); tested <- true; }
+    }
+    $if (rd(cx, L_KIND) != K_SEMI) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "\";\" after the condition of \"for\""); sync_stmt(cx); loc_pop_to(cx, d - 1); wr(cx, P_DEPTH, d - 1); $ret; }
+    lex_next(cx);
+    $var: ptr step <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, step);
+    $var: bool has_step <- !tok_is_op(cx, op1(41));
+    $var: int64 depth <- 1;
+    $loop {
+        $if (tok_is_op(cx, op1(40))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(41))) { depth <- depth - 1; $if (depth == 0) { lex_next(cx); $break; } }
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        lex_next(cx);
+    }
+    loop_push(cx, lexit, lcont);
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    $var: int64 used <- loop_pop(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lcont);
+    $if (has_step) {
+        $var: ptr after <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, after);
+        lex_restore(cx, step);
+        wr(cx, P_REACH, 1);
+        wr(cx, C_STEPEND, 1);
+        sy_boundary(cx);
+        parse_stmt(cx);
+        wr(cx, C_STEPEND, 0);
+        $if (!tok_is_op(cx, op1(41))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "\")\" after the step of \"for\""); }
+        lex_restore(cx, after);
+    }
+    vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lhead);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lnat);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lexit);
+    loc_pop_to(cx, d - 1);
+    wr(cx, P_DEPTH, d - 1);
+    $if (!tested && used == 0) { wr(cx, P_REACH, 0); } $else { wr(cx, P_REACH, 1); }
+}
+# "name++" and "name--" as a statement: 1, -1, or 0 when something else stands behind the name
+$fn: at_increment(ptr cx) -> int64 {
+    $var: int64 c <- 0;
+    $if (tok_is_op(cx, op1(43))) { c <- 43; } $else $if (tok_is_op(cx, op1(45))) { c <- 45; } $else { $ret 0; }
+    $var: int64 at <- rd(cx, L_START);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: int64 r <- 0;
+    $if (tok_is_op(cx, op1(c)) && rd(cx, L_START) == at + 1) {
+        lex_next(cx);
+        $if (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(125)) || tok_is_op(cx, op1(41)) || rd(cx, L_KIND) == K_EOF) { r <- 1; $if (c == 45) { r <- 0 - 1; } }
+    }
+    lex_restore(cx, sv);
+    $ret r;
+}
+# the current token is the name of the integer local li
+$fn: stmt_increment(ptr cx, int64 li, int64 at) -> void {
+    $var: ptr lr <- loc_rec(cx, li);
+    $if (rd(lr, 32) == 1) { diag_emit(cx, E_CONST_ASSIGN, at, 0); }
+    $var: int64 ty <- rd(lr, 16);
+    parse_unary(cx);
+    $var: int64 dir <- at_increment(cx);
+    lex_next(cx); lex_next(cx);
+    ps_push(cx);
+    p_set(cx, 0, T_ILIT, 1);
+    wr(cx, P_BIG, 0);
+    ps_pop_left(cx);
+    wr(cx, V_SRCOFF, at);
+    $var: int64 op <- VO_ADD;
+    $if (dir < 0) { op <- VO_SUB; }
+    combine(cx, op);
+    $if (ty != T_ERR && rd(cx, P_T) != T_ERR && coerce(cx, ty)) {
+        $var: int64 v <- mat(cx);
+        $if (rd(cx, P_T) != T_ERR) { vir_emit(cx, VO_STLOC | ((ty) <&s 8), 0, v, 0, rd(lr, 24)); }
+    }
+    end_stmt(cx);
+}
 $fn: stmt_for(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     # "for (x in e)" and the forms of the specification: "for x in e" and "for x from a to b [step s]"
     $if (at_word(cx, "$await")) { diag_emit(cx, E_UNSUPPORTED, at, "asynchronous iteration, \"$for $await\", is not written: receive from a channel in a loop"); sync_stmt(cx); $ret; }
+    $if (tok_is_op(cx, op1(40)) && at_for_three(cx)) { stmt_for_three(cx); $ret; }
     $var: int64 paren <- 0;
     $if (tok_is_op(cx, op1(40))) { lex_next(cx); paren <- 1; }
     # "for ($var: T k in e)" declares the type of the loop variable
@@ -10358,6 +10468,7 @@ $fn: sync_stmt(ptr cx) -> void {
 $fn: end_stmt(ptr cx) -> void {
     $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); $ret; }
     $if (tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { $ret; }
+    $if (rd(cx, C_STEPEND) == 1 && tok_is_op(cx, op1(41))) { $ret; }
     diag_emit(cx, E_EXPECTED, rd(cx, L_START), ";");
     sync_stmt(cx);
     $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); }
@@ -12411,6 +12522,10 @@ $fn: parse_stmt(ptr cx) -> void {
         $if (isg == 0 && tok_is_op(cx, op1(61)) && loc_find(cx, np, nl) < 0 && gci < 0) {
             lex_next(cx);
             $if (at_await(cx)) { declare_from_expr(cx, np, nl, at); end_stmt(cx); $ret; }
+        }
+        $if (at_increment(cx) != 0) {
+            $var: int64 ili <- loc_find(cx, np, nl);
+            $if (ili >= 0 && ty_is_int(rd(loc_rec(cx, ili), 16))) { lex_restore(cx, sv); stmt_increment(cx, ili, at); $ret; }
         }
         $var: int64 lcop <- compound_op(cx);
         $if (lcop != 0) {
