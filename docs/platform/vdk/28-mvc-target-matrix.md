@@ -79,4 +79,5 @@ Budgets given for a build that carries no runtime (no `main`, kernel or firmware
 Step 2: built. `mvc_testing --target=NAME --run-with=PROGRAM` is run in `mvc/run/testing_framework.vtra` with a stand in written in `mvc`; no emulator
 or board has been used. The processor budget then counts what the emulator spends as the system sees it.
 
-Steps 3 to 5: not started.
+Steps 3 to 5: not built. No 32 bit, AVR or Xtensa target name is accepted. Step 3 is more than a type size: `usize` and `isize` are today aliases of
+the 64 bit integers, the middle end computes addresses and lengths as 64 bit values in 8 byte frame slots, and the back ends assume it.

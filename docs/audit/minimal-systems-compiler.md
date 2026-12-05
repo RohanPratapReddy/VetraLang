@@ -711,6 +711,28 @@ Measured: 689 lines of checker and about 40 lines elsewhere (mvc is about 8,000 
 functions written with references built in 2.7 to 2.9 s and 190 MB against 2.3 to 2.6 s and 126 MB written with raw pointers; the two binaries are
 identical. Programs without references do not run the check.
 
+## Pass of 2026-12-05: nano-debug, struct and function forms, runtime on further targets
+
+Reference: [27-mvc-development-checks.md](../platform/vdk/27-mvc-development-checks.md) and
+[28-mvc-target-matrix.md](../platform/vdk/28-mvc-target-matrix.md).
+
+| Work | State | Evidence |
+| :--- | :--- | :--- |
+| `mvc nano-debug`: source patterns; instrumented run of x86-64 user programs | built and run | `run/nano_debug` |
+| `mvc run` leaves no scratch folder after a failed build | built and run | `run/nano_debug` |
+| `@struct` and `@fn` change forms, versions, `$fslf` | built and run | `run/struct_function_forms`, `refuse/cases.txt` (`change_*`, `fself_*`) |
+| development runtime for AArch64 and RV64 user programs | built, assembled only; never linked or executed | objects assembled with `clang` without undefined symbols; job `cross` not run |
+| testing framework `--target`, `--run-with` | built; run with a stand in on x86-64 | `run/testing_framework` |
+| budgets without a runtime | refused (`no_budget`) | `refuse/cases.txt` |
+| pointer width as a target property, RV32, Cortex-M, AVR, Xtensa | not built | |
+
+The 32 bit work has not begun. What it has to change first: `usize` and `isize` are aliases of the 64 bit integer types and pointers, function
+pointers and slices are laid out with 8 byte words in `front/types.vtra`; the middle end computes addresses, lengths and `$sizeof` as 64 bit values
+and keeps every temporary in an 8 byte frame slot, which all three back ends assume. No 32 bit target name is accepted.
+
+Compared with the compiler as it was before this pass, `--build=production -S` output of the `run`, `compare` and `link` test sources for the three
+targets is byte identical wherever both accept the source (119 outputs; `run/library_user` and `run/library_signals` were left out).
+
 ### An owning heap type (described, not added)
 
 To catch use after release of heap memory, mvc would need a type that owns an allocation, for example `$own *T`: obtained only from an
