@@ -44,6 +44,21 @@ $fn: rp2350_watchdog_start(uint32 reference_megahertz, uint32 blocks, uint32 mic
     $ret true;
 }
 
+# starts a crystal of 1 to 15 MHz and waits until it is stable (data sheet, chapter 8.2). startup_delay is the field of the startup register
+# (multiples of 256 crystal periods, at most 0x3fff), which the board's crystal determines. Switching a clock over to it is the program's
+@cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
+$fn: rp2350_crystal(uint32 startup_delay, uint32 polls) -> bool {
+    $if (startup_delay > 0x3fff) { $ret false; }
+    rp2350_write(0x4004800c, startup_delay);
+    rp2350_write(0x40048000, 0xfabaa0);
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((rp2350_read(0x40048004) & 0x80000000) != 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+
 @cfg(any(all(target_arch = "arm", target_feature = "thumb-mode"), target_arch = "riscv32"))
 $fn: rp2350_pins_ready(uint32 polls) -> bool {
     rp2350_write(RP2350_RESET, rp2350_read(RP2350_RESET) & ~RP2350_PIN_BLOCKS);

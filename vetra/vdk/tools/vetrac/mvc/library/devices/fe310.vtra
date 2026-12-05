@@ -17,6 +17,27 @@ $fn: fe310_read(uint32 address) -> uint32 { $ret read_volatile(address as usize 
 @cfg(target_arch = "riscv32")
 $fn: fe310_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
 
+# ---- clock ------------------------------------------------------------------------------------------------------------------------------
+# runs the processor from the crystal oscillator of the board (16 MHz on the HiFive1 Rev B), with the multiplying loop bypassed, in the
+# order of the maker's drivers (sifive_fe310-g000_pll.c and _hfxosc.c): crystal on (bit 30) and waited for (bit 31), loop deselected, its
+# reference and bypass chosen, final divider off, loop selected. False, with the processor on the clock it had, when the crystal is not
+# ready within polls reads. The ring oscillator must be running, as it is after reset, if the program had selected the loop before
+@cfg(target_arch = "riscv32")
+$fn: fe310_clock_crystal(uint32 polls) -> bool {
+    fe310_write(0x10008004, fe310_read(0x10008004) | 0x40000000);
+    $var: uint32 k <- 0;
+    $while ((fe310_read(0x10008004) & 0x80000000) == 0) {
+        $if (k >= polls) { $ret false; }
+        k <- k +% 1;
+    }
+    fe310_write(0x10008008, fe310_read(0x10008008) & ~(0x10000 as uint32));
+    fe310_write(0x10008008, fe310_read(0x10008008) | 0x20000);
+    fe310_write(0x10008008, fe310_read(0x10008008) | 0x40000);
+    fe310_write(0x1000800c, (fe310_read(0x1000800c) & ~(0x3f as uint32)) | 0x101);
+    fe310_write(0x10008008, fe310_read(0x10008008) | 0x10000);
+    $ret true;
+}
+
 # ---- watchdog --------------------------------------------------------------------------------------------------------------------------
 # every write of a watchdog register follows a write of the key
 @cfg(target_arch = "riscv32")
