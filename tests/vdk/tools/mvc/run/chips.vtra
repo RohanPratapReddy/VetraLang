@@ -157,6 +157,22 @@ $fn: device_libraries(ptr mvc, ptr folder) -> void {
     board(mvc, "--chip=gr712rc", "--chip-set=code.origin=0x40000000", "--chip-set=data.origin=0x40100000", joined(folder, "/parts/device_gr712rc.vtra"));
     board(mvc, "--chip=mpc860", "--chip-set=code.origin=0", "--chip-set=data.origin=0x100000", joined(folder, "/parts/device_mpc860.vtra"));
 }
+# the chips that run from flash: both modes, a call through a register in the start up code, the application description, the windows of
+# flash in the script; a handler or a section the layout cannot take is refused
+$fn: from_flash(ptr mvc, ptr folder) -> void {
+    $var: ptr source <- joined(folder, "/parts/flash_words.vtra");
+    both(mvc, "--chip=esp32-flash", source);
+    both(mvc, "--chip=esp32s3-flash", source);
+    both(mvc, "--chip=esp32-flash", joined(folder, "/parts/chip_words.vtra"));
+    both(mvc, "--chip=esp32s3-flash", joined(folder, "/parts/chip_words.vtra"));
+    both(mvc, "--chip=esp32-flash", joined(folder, "/parts/device_esp_second.vtra"));
+    both(mvc, "--chip=esp32s3-flash", joined(folder, "/parts/device_esp_second.vtra"));
+    check(build(mvc, "--chip=esp32-flash", "--build=development", source) == 0 && file_has("start.s", "callx8 a9") && file_has("start.s", ".long 0xabcd5432"), "start up code of", "esp32-flash");
+    check(file_has("chip.ld", "> flashcode") && file_has("chip.ld", ".flash.appdesc"), "script of", "esp32-flash");
+    refused(mvc, "--chip=esp32-flash", "--build=development", joined(folder, "/parts/flash_handler.vtra"), "chip_section");
+    refused(mvc, "--chip=esp32-flash", "--build=development", joined(folder, "/parts/flash_section.vtra"), "unsupported_target");
+    refused(mvc, "--chip=esp32c3", "--chip-set=flash.code.origin=0x42000020", source, "chip_value");
+}
 $fn: further_families(ptr mvc, ptr source) -> void {
     both(mvc, "--chip=msp430g2553", source);
     both(mvc, "--chip=msp430g2452", source);
@@ -226,6 +242,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     refused(mvc, "--chip=imxrt1062-flash", "--build=development", words, "chip_value");
     further_families(mvc, words);
     device_libraries(mvc, folder);
+    from_flash(mvc, folder);
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

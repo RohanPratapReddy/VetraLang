@@ -82,7 +82,7 @@ $fn: xt_stubs(ptr cx) -> void {
             out_with(cx, ", .Lbf", rd(s, BS_FILE), "");
         }
         xt_constant(cx, xt_passed(cx, 2), rd(s, BS_LINE));
-        $if (xt_call0(cx)) { out_line(cx, "    call0 mvc_bare_report"); } $else { out_line(cx, "    call8 mvc_bare_report"); }
+        xt_call_name(cx, "mvc_bare_report");
         out_line(cx, "    ill");
         i <- i + 1;
     }
@@ -169,8 +169,8 @@ $fn: xt_runtime(ptr cx) -> void {
     out_line(cx, "    movi a9, 1");
     out_line(cx, "    s8i a9, a8, 0");
     # with CALL0 the arguments are already where the called function takes them
-    $if (xt_call0(cx)) { out_line(cx, "    call0 mvc_trap_report"); }
-    $else { out_line(cx, "    or a10, a2, a2\n    or a11, a3, a3\n    or a12, a4, a4\n    call8 mvc_trap_report"); }
+    $if (!xt_call0(cx)) { out_line(cx, "    or a10, a2, a2\n    or a11, a3, a3\n    or a12, a4, a4"); }
+    xt_call_name(cx, "mvc_trap_report");
     out_line(cx, "1:");
     out_line(cx, "    ill");
     bare_routine_end(cx, "mvc_bare_report");

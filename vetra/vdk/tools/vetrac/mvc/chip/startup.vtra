@@ -449,7 +449,9 @@ $fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
     }
     chip_line(cx, b, "    movi a2, __mvc_bss_start\n    movi a3, __mvc_bss_end\n    movi a5, 0\n    j 4f");
     chip_line(cx, b, "3:\n    s32i a5, a2, 0\n    addi a2, a2, 4\n4:\n    bltu a2, a3, 3b");
-    $if (xt_call0(cx)) { chip_line(cx, b, "    call0 main"); } $else { chip_line(cx, b, "    call8 main"); }
+    $if (xt_call0(cx)) { chip_line(cx, b, "    call0 main"); }
+    $else $if (xt_flash(cx)) { chip_line(cx, b, "    movi a9, main\n    callx8 a9"); }
+    $else { chip_line(cx, b, "    call8 main"); }
     chip_line(cx, b, "5:\n    j 5b");
     chip_label(cx, b, ".mvc.init", "mvc_default_vector");
     chip_xtensa_state(cx, b);
@@ -461,9 +463,14 @@ $fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
     chip_line(cx, b, "6:\n    j 6b");
     $var: int64 i <- 0;
     $while (i < list_len(names)) { chip_handler(cx, b, list_get(names, i) as ptr); i <- i + 1; }
+    $if (xt_flash(cx)) {
+        chip_flash_handlers(cx, names);
+        chip_flash_description(cx, b);
+    }
 }
 $fn: xt_report_fault(ptr cx, ptr b) -> void {
     $if (xt_call0(cx)) { chip_line(cx, b, "    movi a2, 8\n    movi a3, 0\n    rsr a4, epc1\n    call0 mvc_bare_report"); }
+    $else $if (xt_flash(cx)) { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    movi a9, mvc_bare_report\n    callx8 a9"); }
     $else { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    call8 mvc_bare_report"); }
 }
 

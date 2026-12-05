@@ -5,6 +5,13 @@ $lang: 6;
 # (esp_image_format.h of ESP8266_RTOS_SDK, chip setting image.esp: short), for each segment its load address, its length and its bytes, zeros
 # up to the last byte of a block of 16, and there the exclusive or of all segment bytes starting from 0xEF. No digest is appended. The flash
 # settings written are DIO and 4 MB, at half the source clock (ESP32 family) or 40 MHz (ESP8266).
+#
+# Without code in flash the image is for the loader in ROM and holds internal memory alone. With it (chip/flash.vtra) it is an application
+# image of the maker's second stage boot loader (esp_image_format.c of esp-idf): first one segment with all constants, whose first 256
+# bytes are the application description, then the segments of internal memory, then one segment with all code in flash. A segment that the
+# loader maps lies in the file at the same place within its 64 KiB page as in the address space; the first one does so by the address
+# flash.data.origin, and before the last one a segment of zeros at address 0, which is not loaded, fills the way. The image is written to
+# an application partition of the flash; the boot loader and the partition table are the maker's.
 
 $const: int64 ESP_SEGMENTS <- 16;
 $fn: esp_short_header(ptr cx) -> bool { $ret str_eq(chip_need(cx, "image.esp"), "short"); }
@@ -68,39 +75,102 @@ $fn: esp_sections(ptr cx, ptr elf) -> ptr {
     }
     $ret found;
 }
+# the bytes of the section at "at" of the list and of those after it that begin fewer than reach bytes behind, the gaps filled with zeros,
+# up to a multiple of 4; next receives the index after the last one taken
+$fn: esp_run(ptr cx, ptr elf, ptr sections, int64 at, int64 reach, ptr next) -> ptr {
+    $var: int64 start <- list_get(sections, at);
+    $if ((start & 3) != 0) { esp_bad(cx, "a section does not start on 4 bytes"); }
+    $var: ptr data <- buf_new(cx, 4096);
+    $var: int64 i <- at;
+    $loop {
+        $var: int64 gap <- list_get(sections, i) - start - buf_len(data);
+        $if (gap < 0) { esp_bad(cx, "two sections overlap"); }
+        $while (gap > 0) { buf_byte(cx, data, 0); gap <- gap - 1; }
+        $var: int64 offset <- list_get(sections, i + 1);
+        $var: int64 size <- list_get(sections, i + 2);
+        $if (offset + size > buf_len(elf)) { esp_bad(cx, "the linked file ends too early"); }
+        buf_bytes(cx, data, buf_data(elf) + offset, size);
+        i <- i + 3;
+        $if (i >= list_len(sections)) { $break; }
+        $var: int64 between <- list_get(sections, i) - start - buf_len(data);
+        $if (between >= reach) { $break; }
+    }
+    $while ((buf_len(data) & 3) != 0) { buf_byte(cx, data, 0); }
+    wr(next, 0, i);
+    $ret data;
+}
+# one segment appended to the body of an image; gives back the checksum with its bytes
+$fn: esp_segment(ptr cx, ptr body, int64 address, ptr data, int64 check) -> int64 {
+    esp_write(cx, body, address, 4);
+    esp_write(cx, body, buf_len(data), 4);
+    $var: int64 k <- 0;
+    $while (k < buf_len(data)) { check <- check ^ byte_at(buf_data(data), k); k <- k + 1; }
+    buf_bytes(cx, body, buf_data(data), buf_len(data));
+    $ret check;
+}
+# the sections that lie in the window of length bytes at low, as a list of their own; the others are appended to rest
+$fn: esp_window(ptr cx, ptr sections, int64 low, int64 length, ptr rest) -> ptr {
+    $var: ptr found <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(sections)) {
+        $var: int64 address <- list_get(sections, i);
+        $var: int64 size <- list_get(sections, i + 2);
+        $var: bool inside <- address >= low && address < low + length;
+        $if (inside && address + size > low + length) { esp_bad(cx, "a section reaches past the end of its window in flash"); }
+        $if (!inside && address < low && address + size > low) { esp_bad(cx, "a section reaches into a window in flash from below it"); }
+        $var: ptr to <- rest;
+        $if (inside) { to <- found; }
+        list_push(cx, to, address);
+        list_push(cx, to, list_get(sections, i + 1));
+        list_push(cx, to, size);
+        i <- i + 3;
+    }
+    $ret found;
+}
 $fn: esp_image(ptr cx, ptr elf_path, ptr output) -> bool {
     $var: ptr elf <- read_file(cx, elf_path);
     $if (elf as int64 == 0) { esp_bad(cx, "the linked file cannot be read"); }
     $if (esp_read(cx, elf, 0, 4) != 0x464c457f || esp_read(cx, elf, 4, 1) != 1 || esp_read(cx, elf, 5, 1) != 1) { esp_bad(cx, "the linked file is not a 32 bit little endian ELF file"); }
     $var: ptr sections <- esp_sections(cx, elf);
-    # neighbours closer than 16 bytes become one segment, the gap filled with zeros
     $var: ptr body <- buf_new(cx, 65536);
     $var: int64 segments <- 0;
     $var: int64 check <- 0xEF;
+    $var: ptr next <- alloc(cx, 8);
+    $var: ptr internal <- sections;
+    $var: ptr constants <- list_new(cx);
+    $var: ptr code <- list_new(cx);
+    $if (xt_flash(cx)) {
+        $var: int64 origin <- chip_number(cx, "flash.data.origin");
+        $var: ptr rest <- list_new(cx);
+        constants <- esp_window(cx, sections, origin, chip_number(cx, "flash.data.size"), rest);
+        internal <- list_new(cx);
+        code <- esp_window(cx, rest, chip_number(cx, "flash.code.origin"), chip_number(cx, "flash.code.size"), internal);
+        $if (list_len(constants) == 0 || list_get(constants, 0) != origin) { esp_bad(cx, "the constants in flash do not begin at flash.data.origin with the application description (.mvc.appdesc of the start up code)"); }
+        $if (list_len(code) == 0) { esp_bad(cx, "no code lies in flash"); }
+        check <- esp_segment(cx, body, origin, esp_run(cx, elf, constants, 0, CHIP_LARGEST, next), check);
+        $if (rd(next, 0) < list_len(constants)) { esp_bad(cx, "the constants in flash are not one segment"); }
+        segments <- 1;
+    }
+    # in internal memory neighbours closer than 16 bytes become one segment, the gap filled with zeros
     $var: int64 i <- 0;
-    $while (i < list_len(sections)) {
-        $var: int64 start <- list_get(sections, i);
-        $if ((start & 3) != 0) { esp_bad(cx, "a section does not start on 4 bytes"); }
-        $var: ptr data <- buf_new(cx, 4096);
-        $loop {
-            $var: int64 gap <- list_get(sections, i) - start - buf_len(data);
-            $if (gap < 0) { esp_bad(cx, "two sections overlap"); }
-            $while (gap > 0) { buf_byte(cx, data, 0); gap <- gap - 1; }
-            $var: int64 offset <- list_get(sections, i + 1);
-            $var: int64 size <- list_get(sections, i + 2);
-            $if (offset + size > buf_len(elf)) { esp_bad(cx, "the linked file ends too early"); }
-            buf_bytes(cx, data, buf_data(elf) + offset, size);
-            i <- i + 3;
-            $if (i >= list_len(sections)) { $break; }
-            $var: int64 between <- list_get(sections, i) - start - buf_len(data);
-            $if (between >= 16) { $break; }
+    $while (i < list_len(internal)) {
+        $var: int64 start <- list_get(internal, i);
+        check <- esp_segment(cx, body, start, esp_run(cx, elf, internal, i, 16, next), check);
+        i <- rd(next, 0);
+        segments <- segments + 1;
+    }
+    $if (xt_flash(cx)) {
+        $var: int64 start <- list_get(code, 0);
+        # the header of the image is 24 bytes, that of a segment 8: the bytes of the code must lie as far into a page as their address
+        $if (((24 + buf_len(body) + 8) & 0xffff) != (start & 0xffff)) {
+            $var: int64 fill <- (start - (24 + buf_len(body) + 16)) & 0xffff;
+            $var: ptr zeros <- buf_new(cx, 65536);
+            $while (buf_len(zeros) < fill) { buf_byte(cx, zeros, 0); }
+            check <- esp_segment(cx, body, 0, zeros, check);
+            segments <- segments + 1;
         }
-        $while ((buf_len(data) & 3) != 0) { buf_byte(cx, data, 0); }
-        esp_write(cx, body, start, 4);
-        esp_write(cx, body, buf_len(data), 4);
-        $var: int64 k <- 0;
-        $while (k < buf_len(data)) { check <- check ^ byte_at(buf_data(data), k); k <- k + 1; }
-        buf_bytes(cx, body, buf_data(data), buf_len(data));
+        check <- esp_segment(cx, body, start, esp_run(cx, elf, code, 0, CHIP_LARGEST, next), check);
+        $if (rd(next, 0) < list_len(code)) { esp_bad(cx, "the code in flash is not one segment"); }
         segments <- segments + 1;
     }
     $if (segments == 0 || segments > ESP_SEGMENTS) { esp_bad(cx, "an image holds from 1 to 16 segments"); }

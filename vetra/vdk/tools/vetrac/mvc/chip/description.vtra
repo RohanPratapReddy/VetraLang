@@ -37,6 +37,8 @@ $fn: chip_known_key(ptr key) -> bool {
     $if (str_eq(key, "xtensa.abi") || str_eq(key, "vector.align") || str_eq(key, "vector.window") || str_eq(key, "vector.exceptions")) { $ret true; }
     # the chip number of the image header of --format=esp, or short for the 8 byte header of the ESP8266, which holds none
     $if (str_eq(key, "image.esp")) { $ret true; }
+    # code and constants in flash (chip/flash.vtra)
+    $if (str_eq(key, "flash.code.origin") || str_eq(key, "flash.code.size") || str_eq(key, "flash.data.origin") || str_eq(key, "flash.data.size")) { $ret true; }
     # the further families (chip/families.vtra)
     $if (str_eq(key, "vector.origin") || str_eq(key, "vector.size") || str_eq(key, "vector.first") || str_eq(key, "watchdog.hold")) { $ret true; }
     $if (str_eq(key, "bootflash.origin") || str_eq(key, "bootflash.size") || str_eq(key, "config.origin") || str_eq(key, "config.size")) { $ret true; }
@@ -301,6 +303,7 @@ $fn: chip_apply(ptr cx) -> void {
         $if (chip_is(cx, "xtensa.abi", "call0")) { wr(cx, X_XT_CALL0, 1); }
         $else $if (!chip_is(cx, "xtensa.abi", "windowed")) { chip_bad_value(cx, "xtensa.abi", "windowed or call0"); }
     }
+    chip_flash_apply(cx);
 }
 # whether mvc writes start up code and a linker script for the images of this build
 $fn: chip_starts(ptr cx) -> bool { $ret chip_given(cx) && !chip_is(cx, "startup", "none"); }

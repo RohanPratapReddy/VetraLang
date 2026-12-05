@@ -5,11 +5,12 @@ $lang: 6;
 # and the address of the entry handed to the ROM through ets_set_appcpu_boot_addr. Every wait is bounded. Written from those sources; never
 # run on a chip.
 #
-# For a program built with --chip (the second processor takes the vector table mvc_vectors of the start up code). The descriptions of mvc
-# load it to internal memory; there esp32_second_start and esp32s3_second_start are all that is needed. For a program of the ESP32 that runs
-# from flash, with the first processor's cache and flash map already set up by whatever loaded it (mvc writes no description and no loader
-# for that), esp32_second_start_from_flash gives the second processor the same view first. Nothing of the kind is written for the ESP32-S3:
-# its two processors share the caches, which the maker suspends from code in internal memory while it changes them.
+# For a program built with --chip (the second processor takes the vector table mvc_vectors of the start up code). For a program in internal
+# memory (the descriptions esp32 and esp32s3) esp32_second_start and esp32s3_second_start are all that is needed. For a program that runs
+# from flash (esp32-flash and esp32s3-flash, started by the maker's boot loader) take the functions whose names end in _from_flash: on the
+# ESP32 each processor has a cache and a map of its own, which the second one receives first; on the ESP32-S3 the two share the caches and
+# the map, and only the buses of the second processor may be closed (a boot loader built for one processor), which are then opened from
+# code in internal memory with the caches off.
 # The program supplies the stack. The one stack limit of a development build is that of the linker script, so the stack must lie above
 # __mvc_stack_limit (memory kept out of data.size with --chip-set) or the program is built for production. A fault report on the second
 # processor moves to the first processor's stack, and the two processors share the report's state.
@@ -150,6 +151,56 @@ $fn: esp32_second_start_from_flash($fn() entry, ptr stack_top, uint32 polls) -> 
     $if (((stack_top as uint64) & 15) != 0) { $ret false; }
     esp32_second_flash_view();
     $ret esp32_second_start(entry, stack_top, polls);
+}
+# Opens the buses of the second processor of an ESP32-S3 to the shared caches, from internal memory, by the steps of the maker's start up
+# code (esp-idf, esp_system/port/cpu_start.c, do_multicore_settings): interrupts masked, instruction and data cache switched off through
+# the ROM functions Cache_Disable_ICache and Cache_Disable_DCache (addresses of the ROM linker script), the bits that shut a bus cleared in
+# EXTMEM_ICACHE_CTRL1 and EXTMEM_DCACHE_CTRL1, the caches switched on with the preload setting the ROM gave back. The bits of both
+# processors are cleared in both registers; those of the first one, which came here from flash, are clear already. Nothing between the two
+# switches lies in flash: the code and its literals are in internal memory
+@cfg(target_arch = "xtensa")
+@section(".iram1")
+@naked
+$fn: esp32s3_second_buses() -> void {
+    $asm: ($target <- "xtensa") {
+        entry a1, 32
+        rsil a7, 15
+        movi a2, 0x4000186c
+        callx8 a2
+        or a4, a10, a10
+        movi a2, 0x40001884
+        callx8 a2
+        or a5, a10, a10
+        movi a3, -4
+        movi a2, 0x600c4064
+        memw
+        l32i a6, a2, 0
+        and a6, a6, a3
+        s32i a6, a2, 0
+        movi a2, 0x600c4004
+        memw
+        l32i a6, a2, 0
+        and a6, a6, a3
+        s32i a6, a2, 0
+        memw
+        or a10, a4, a4
+        movi a2, 0x40001878
+        callx8 a2
+        or a10, a5, a5
+        movi a2, 0x40001890
+        callx8 a2
+        wsr a7, ps
+        rsync
+        retw
+    }
+}
+# esp32s3_second_start for a program that runs from flash (see the head of this file)
+@cfg(target_arch = "xtensa")
+$fn: esp32s3_second_start_from_flash($fn() entry, ptr stack_top, uint32 polls) -> bool {
+    $if (((stack_top as uint64) & 15) != 0) { $ret false; }
+    $var: uint32 shut <- read_volatile(0x600c4064 as usize as *uint32) | read_volatile(0x600c4004 as usize as *uint32);
+    $if ((shut & 3) != 0) { esp32s3_second_buses(); }
+    $ret esp32s3_second_start(entry, stack_top, polls);
 }
 # the same as esp32_second_start for an ESP32-S3
 @cfg(target_arch = "xtensa")
