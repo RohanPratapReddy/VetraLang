@@ -20,7 +20,8 @@ or a seed was never run were written before them, and this block holds over them
 | What | Result |
 | :--- | :--- |
 | the three programs of `tests/vetrac/targets`, compiler of 79c03f72b | passed: `x86_64-linux`, `aarch64-linux` (native runner and qemu), the `aarch64-android` image on an ARM64 Linux runner (not on Android), `riscv64-linux` (qemu), `x86_64-windows`, `x86_64-freebsd`, `x86_64-netbsd` |
-| the same on `x86_64-openbsd`, OpenBSD 8.0 | **failed**, all three: `execve` answers "Invalid argument". Likely cause, read in `exec_elf.c`: the kernel refuses a loadable segment of size zero, which the data segment of a program without globals was; the segment now keeps 16 bytes (written, not run) |
+| the same on `x86_64-openbsd`, OpenBSD 8.0 | **failed**, all three: `execve` answers "Invalid argument". Likely cause, read in `exec_elf.c`: the kernel refuses a loadable segment of size zero, which the data segment of a program without globals was; the segment now keeps 16 bytes |
+| the same after that change (run 47550328152) | the images start; `arithmetic_calls` and `list_memory` **passed**; `text_output` **failed**: the expected status, nothing on standard output. It is the one program that writes. Cause, read in `exec_subr.c` (`vmcmd_map_pagedvn`) and `uvm_map.c` of the OpenBSD tree: where the processor cannot make code execute only, `copyin` refuses to read from an immutable executable segment of the program, whatever its read flag says, and `compl` placed text in the code segment. The constants now have a read only segment of their own, without execute permission (both processors; headers read with `llvm-readobj`; written, not run) |
 | ARM64 seed chains v0.0.0, v0.0.1, v0.0.2 | reached their fixpoints on a native ARM64 runner (run 47546891525) |
 | RISC-V 64 seed chains v0.0.0, v0.0.1, v0.0.2 | passed under qemu-user with cross `as` and `ld` on an x86-64 runner (same run); emulated only, not on hardware |
 
@@ -246,7 +247,7 @@ In one image the identity note and the program headers were read with `readelf`,
 
 | Piece | Written |
 | :--- | :--- |
-| image | static ELF with the identity note, the table of system call places and numbers (`PT_OPENBSD_SYSCALLS`; a number used in several places is listed twice) and `PT_OPENBSD_NOBTCFI`, because `compl` writes no landing instructions for indirect branches |
+| image | static ELF with the identity note, the table of system call places and numbers (`PT_OPENBSD_SYSCALLS`; a number used in several places is listed twice) and `PT_OPENBSD_NOBTCFI`, because `compl` writes no landing instructions for indirect branches; code, constants (read only, not executable, a segment of their own) and globals in three loadable segments |
 | entry | as Linux, the stack aligned |
 | calls into the system | as NetBSD without the unused offset words; `getrandom` is `getentropy` of at most 256 bytes; `fdatasync` is `fsync` |
 | values | open and map flags translated at run time (direct input and output and "fixed without replacing" are refused; a stack mapping is marked as one), errors returned as negative Linux numbers |

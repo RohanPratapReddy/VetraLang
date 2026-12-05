@@ -141,24 +141,33 @@ $fn: ob_call(ptr cx, int64 nr, int64 pos) -> void {
         ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 22);
     }
 }
-# the identity note, the pin table and the mark that the code has no landing instructions for indirect branches: program headers 3 to 5.
-# The table is appended to the file of total bytes; the new size is returned
-$fn: ob_headers(ptr cx, ptr c, int64 total) -> int64 {
-    put16(c, 56, 6);
+# The program headers of this system, seven of them: code (read and execute), constants (read only), globals, the stack, the identity note,
+# the pin table and the mark that the code has no landing instructions for indirect branches. The constants have a segment of their own
+# because this kernel may refuse to copy from an immutable executable segment of the program ("vmcmd_map_pagedvn" of "kern/exec_subr.c"
+# enters it into the list "copyin" checks): text written straight out of the code segment answered "bad address". "code" is the length of
+# the code, the constants lie at ro_off to ro_end on a page of their own. The pin table is appended to the file of total bytes; the new
+# size is returned
+$fn: ob_headers(ptr cx, ptr c, int64 code, int64 ro_off, int64 ro_end, int64 total) -> int64 {
+    put16(c, 56, 7);
+    put64(c, 96, code); put64(c, 104, code);
+    # the header of the globals moves behind the one of the constants, so that loadable segments stay in the order of their addresses
+    mem_copy(c + 176, c + 120, 56);
     # this kernel refuses a loadable segment of size zero ("exec_elf_makecmds"), which the data segment is in a program without globals
-    $if (rd(c, 160) == 0) { put64(c, 160, 16); }
+    $if (rd(c, 216) == 0) { put64(c, 216, 16); }
+    phdr(c, 1, 1, 4, ro_off, ELF_BASE + ro_off, ro_end - ro_off, ro_end - ro_off, be_page(cx));
+    phdr(c, 3, 0x6474E551, 6, 0, 0, 0, 0, 16);
     # the note: name "OpenBSD", type 1, one word of description
-    phdr(c, 3, 4, 4, 400, ELF_BASE + 400, 24, 24, 4);
-    put32(c, 400, 8); put32(c, 404, 4); put32(c, 408, 1);
-    put32(c, 412, 0x6E65704F); put32(c, 416, 0x00445342);
-    put32(c, 420, 0);
+    phdr(c, 4, 4, 4, 464, ELF_BASE + 464, 24, 24, 4);
+    put32(c, 464, 8); put32(c, 468, 4); put32(c, 472, 1);
+    put32(c, 476, 0x6E65704F); put32(c, 480, 0x00445342);
+    put32(c, 484, 0);
     $var: ptr pins <- rd(rd(cx, X_TRAP) as ptr, OB_PIN_SLOT) as ptr;
     $var: int64 n <- rd(pins, 0);
     $var: int64 at <- (total + 7) & -8;
     $if (at + n * 8 > CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret total; }
     mem_zero(c + total, at - total);
     mem_copy(c + at, pins + 8, n * 8);
-    phdr(c, 4, 0x65A3DBE9, 4, at, 0, n * 8, 0, 4);
-    phdr(c, 5, 0x65A3DBE8, 0, 0, 0, 0, 0, 0);
+    phdr(c, 5, 0x65A3DBE9, 4, at, 0, n * 8, 0, 4);
+    phdr(c, 6, 0x65A3DBE8, 0, 0, 0, 0, 0, 0);
     $ret at + n * 8;
 }

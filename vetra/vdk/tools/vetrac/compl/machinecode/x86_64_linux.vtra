@@ -879,12 +879,19 @@ $fn: elf_write(ptr cx) -> void {
     $var: int64 code_len <- rd(cx, X_LEN);
     $var: int64 ro_off <- (code_len + 15) & -16;
     $var: int64 ro_len <- rd(cx, Y_STR_LEN);
-    $var: int64 ro_end <- ro_off + ro_len;
+    $var: int64 ro_size <- ro_len;
+    # OpenBSD takes the constants in a segment of their own, which is not empty (machinecode/openbsd.vtra)
+    $if (target_obsd(cx)) {
+        ro_off <- (code_len + be_page(cx) - 1) & (0 - be_page(cx));
+        $if (ro_size < 16) { ro_size <- 16; }
+    }
+    $var: int64 ro_end <- ro_off + ro_size;
     $var: int64 data_off <- (ro_end + be_page(cx) - 1) & (0 - be_page(cx));
     $var: int64 total <- ro_end;
     $if (rd(cx, Y_GSIZE) > 0) { total <- data_off + rd(cx, Y_GINIT); }
     $if (total > CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret; }
     mem_zero(c + code_len, ro_off - code_len);
+    mem_zero(c + ro_off, ro_size);
     mem_copy(c + ro_off, rd(cx, Y_STR_BASE) as ptr, ro_len);
     $var: int64 rl <- 0;
     $while (rl < rd(cx, Y_NRELOC)) {
@@ -944,7 +951,7 @@ $fn: elf_write(ptr cx) -> void {
     put64(c, 208, 0); put64(c, 216, 0); put64(c, 224, 16);
     $if (ext_symbols(cx) > 0) { total <- elf_dynamic(cx, c, ro_end, data_off, total); }
     $if (target_nbsd(cx)) { nb_note(cx, c); }
-    $if (target_obsd(cx)) { total <- ob_headers(cx, c, total); }
+    $if (target_obsd(cx)) { total <- ob_headers(cx, c, code_len, ro_off, ro_end, total); }
     $var: int64 fd <- $sys_open(rd(cx, C_OUT_PATH) as ptr, 0x241, 493);
     $if (fd < 0) { out_str(2, "compl: cannot create the output file\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
     $var: int64 done <- 0;
