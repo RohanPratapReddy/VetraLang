@@ -19,7 +19,7 @@ installed.
 | x86-64 Linux | `x86_64-linux` | **run** | **run** |
 | x86-64 Windows | `x86_64-windows` (refused: not built) | not written | not written |
 | x86-64 macOS | `x86_64-macos` (refused) | not written | not written |
-| x86-64 FreeBSD | `x86_64-freebsd` (refused) | not written | not written |
+| x86-64 FreeBSD | `x86_64-freebsd` | **bytes** (section 8) | not written |
 | x86-64 NetBSD, OpenBSD | no name yet (refused as unknown) | not written | not written |
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
 | ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
@@ -177,3 +177,21 @@ identical text, no difference.
 | seeds | **not written** |
 
 Not examined: as for ARM64 (section 5); unaligned accesses, which a system may emulate slowly or refuse.
+
+## 8. FreeBSD x86-64 as written
+
+`machinecode/freebsd.vtra`, over the x86-64 back end. **No program it produced has been executed.** Numbers, flags, errors and the state a
+program starts in were taken from the headers and `exec_machdep.c` of release 14.1 of the FreeBSD source tree. Of the 268 sources of
+`tests/vetrac/compl/lang` without the refusal cases, 259 wrote an image for `--target=x86_64-freebsd`; 9 were refused (layout under kernel
+rules, three uses of a system call without translation, one foreign symbol, one routine refused by the borrow rules). Parts of two images were
+read with the host's `llvm-objdump-21` (header, entry, the error stub and its table, translated `mmap` calls).
+
+| Piece | Written |
+| :--- | :--- |
+| image | static ELF with the system byte 9; no notes |
+| entry | argument count and vector from the address in `rdi`, stack aligned |
+| calls into the system | read, write, open, openat, close, lseek, mmap, mprotect, munmap, pread, pwrite, access, pipe, pipe2, sched_yield, dup, dup2, nanosleep, process and user identifiers, thread identifier (`thr_self`), exit, fsync, fdatasync, ftruncate, chdir, rename, mkdir, rmdir, unlink, readlink, chmod, fchmod, umask, clock_gettime (real time and monotonic), getrandom |
+| values | open and map flags translated at run time, an unknown flag or clock gives the invalid argument error; errors returned as negative Linux numbers |
+| `@cfg` | `target_os = "freebsd"`, `target_arch = "x86_64"` |
+| refused by name | every other system call (stat family, directory entries, sockets, signals, events, process and thread creation, waiting), foreign symbols, `$asm` blocks containing a system call instruction |
+| not written | ARM64 FreeBSD, seeds, threads and routines that need thread creation, the dynamic image |

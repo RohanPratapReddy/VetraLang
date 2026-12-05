@@ -1,0 +1,180 @@
+# [$sync]: [$all]
+# compl: FreeBSD on x86-64 (target number 8). WRITTEN, NEVER RUN ON FREEBSD. The instruction selection, frames and calls are those of the
+# x86-64 back end; what differs is the kernel. The intermediate code names calls by their x86-64 Linux numbers and passes Linux flag and error
+# values, so every call is translated here or refused by name: nothing reaches the FreeBSD kernel under a Linux number.
+# Values: "sys/sys/syscall.h", "fcntl.h", "mman.h", "errno.h", "_clock_id.h" and "random.h" of release 14.1, and "sys/amd64/amd64/
+# exec_machdep.c" for the state a program starts in.
+$const: int64 FB_X86 <- 8;
+# the place of the code that turns a failed call into a negative Linux error number (in the table of trap places)
+$const: int64 FB_RET_SLOT <- 48;
+$const: int64 FB_ERRNO_LAST <- 97;
+
+$fn: target_fbsd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == FB_X86; }
+# the byte of the ELF header that names the system (EI_OSABI): 9 is FreeBSD, whose kernel knows a static image by it
+$fn: be_osabi(ptr cx) -> int64 { $if (target_fbsd(cx)) { $ret 9; } $ret 0; }
+
+# the FreeBSD number of the call with the x86-64 Linux number n, -1 for a call that has no translation: structures differ (stat, directory
+# entries, sockets, signal actions and numbers, events), or none is written
+$fn: fb_number(int64 n) -> int64 {
+    $match (n) {
+        0 => { $ret 3; } 1 => { $ret 4; } 2 => { $ret 5; } 3 => { $ret 6; } 8 => { $ret 478; } 9 => { $ret 477; } 10 => { $ret 74; }
+        11 => { $ret 73; } 17 => { $ret 475; } 18 => { $ret 476; } 21 => { $ret 33; } 22 => { $ret 542; } 24 => { $ret 331; }
+        32 => { $ret 41; } 33 => { $ret 90; } 35 => { $ret 240; } 39 => { $ret 20; } 60 => { $ret 1; } 74 => { $ret 95; }
+        75 => { $ret 550; } 77 => { $ret 480; } 80 => { $ret 12; } 82 => { $ret 128; } 83 => { $ret 136; } 84 => { $ret 137; }
+        87 => { $ret 10; } 89 => { $ret 58; } 90 => { $ret 15; } 91 => { $ret 124; } 95 => { $ret 60; } 102 => { $ret 24; }
+        104 => { $ret 47; } 107 => { $ret 25; } 108 => { $ret 43; } 110 => { $ret 39; } 228 => { $ret 232; } 231 => { $ret 1; }
+        257 => { $ret 499; } 318 => { $ret 563; }
+        _ => { }
+    }
+    $ret 0 - 1;
+}
+# the Linux number of the FreeBSD error n; an error Linux has no name for becomes the nearest one, or EIO
+$fn: fb_errno(int64 n) -> int64 {
+    $if (n <= 10 || (n >= 12 && n <= 34)) { $ret n; }
+    $if (n >= 36 && n <= 61) {
+        $if (n == 36) { $ret 115; }
+        $if (n == 37) { $ret 114; }
+        # FreeBSD 38 to 61 are Linux 88 to 111 in the same order
+        $ret n + 50;
+    }
+    $match (n) {
+        11 => { $ret 35; } 35 => { $ret 11; } 62 => { $ret 40; } 63 => { $ret 36; } 64 => { $ret 112; } 65 => { $ret 113; } 66 => { $ret 39; }
+        67 => { $ret 11; } 68 => { $ret 87; } 69 => { $ret 122; } 70 => { $ret 116; } 71 => { $ret 66; } 77 => { $ret 37; } 78 => { $ret 38; }
+        79 => { $ret 22; } 80 => { $ret 13; } 81 => { $ret 13; } 82 => { $ret 43; } 83 => { $ret 42; } 84 => { $ret 75; } 85 => { $ret 125; }
+        86 => { $ret 84; } 87 => { $ret 61; } 89 => { $ret 74; } 90 => { $ret 72; } 91 => { $ret 67; } 92 => { $ret 71; } 93 => { $ret 1; }
+        94 => { $ret 1; } 95 => { $ret 131; } 96 => { $ret 130; }
+        _ => { }
+    }
+    $ret 5;
+}
+# run after "syscall": a call that failed has the carry flag set and the positive FreeBSD error in rax
+$fn: fb_return_stub(ptr cx) -> void {
+    wr(rd(cx, X_TRAP) as ptr, FB_RET_SLOT, x_pos(cx));
+    # jc over the return
+    ebytes2(cx, 0x72, 0x01);
+    eb(cx, 0xC3);
+    # cmp rax, last; ja beyond
+    ebytes3(cx, 0x48, 0x83, 0xF8); eb(cx, FB_ERRNO_LAST);
+    ebytes2(cx, 0x77, 0x0F);
+    # lea rcx, [table]; movzx eax, byte [rcx + rax]; neg rax; ret
+    ebytes3(cx, 0x48, 0x8D, 0x0D); e32(cx, 16);
+    ebytes4(cx, 0x0F, 0xB6, 0x04, 0x01);
+    ebytes3(cx, 0x48, 0xF7, 0xD8);
+    eb(cx, 0xC3);
+    # beyond: mov rax, -5; ret
+    ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 5);
+    eb(cx, 0xC3);
+    $var: int64 k <- 0;
+    $while (k <= FB_ERRNO_LAST) { eb(cx, fb_errno(k)); k <- k + 1; }
+}
+# the start of a program: rdi holds the address of the argument count, which need not be where rsp points, and rsp is 8 beyond a multiple of 16
+$fn: fb_entry_args(ptr cx) -> void {
+    ebytes3(cx, 0x48, 0x89, 0xF8);
+    ebytes3(cx, 0x48, 0x8B, 0x38);
+    ebytes4(cx, 0x48, 0x8D, 0x70, 0x08);
+    ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0);
+}
+# eax gets "with" when the flag "from" is in ecx
+$fn: fb_flag(ptr cx, int64 from, int64 with) -> void {
+    ebytes2(cx, 0xF7, 0xC1); e32(cx, from);
+    ebytes2(cx, 0x74, 0x05);
+    eb(cx, 0x0D); e32(cx, with);
+}
+# a jump, taken when the last test found something, to the refusal; the place of its distance is returned
+$fn: fb_refuse_if(ptr cx) -> int64 {
+    ebytes2(cx, 0x0F, 0x85);
+    $var: int64 at <- x_pos(cx);
+    e32(cx, 0);
+    $ret at;
+}
+# the open flags in ecx, translated into eax. A flag that has no translation here refuses the call: none is dropped that restricts it
+$fn: fb_open_flags(ptr cx) -> int64 {
+    ebytes2(cx, 0x89, 0xC8);
+    ebytes3(cx, 0x83, 0xE0, 0x03);
+    fb_flag(cx, 0x40, 0x200);
+    fb_flag(cx, 0x80, 0x800);
+    fb_flag(cx, 0x100, 0x8000);
+    fb_flag(cx, 0x200, 0x400);
+    fb_flag(cx, 0x400, 0x8);
+    fb_flag(cx, 0x800, 0x4);
+    fb_flag(cx, 0x1000, 0x01000000);
+    fb_flag(cx, 0x4000, 0x10000);
+    fb_flag(cx, 0x10000, 0x20000);
+    fb_flag(cx, 0x20000, 0x100);
+    fb_flag(cx, 0x80000, 0x100000);
+    fb_flag(cx, 0x100000, 0x80);
+    # O_LARGEFILE (0x8000) says nothing on a 64 bit system
+    ebytes2(cx, 0xF7, 0xC1); e32(cx, ~(3 | 0x40 | 0x80 | 0x100 | 0x200 | 0x400 | 0x800 | 0x1000 | 0x4000 | 0x8000 | 0x10000 | 0x20000 | 0x80000 | 0x100000));
+    $ret fb_refuse_if(cx);
+}
+# the mmap flags in ecx, translated into eax: shared, private and fixed stay, anonymous moves, "fixed without replacing" becomes fixed and
+# exclusive; the hints for reserving, populating and stacks are left out; anything else refuses the call
+$fn: fb_map_flags(ptr cx) -> int64 {
+    ebytes2(cx, 0x89, 0xC8);
+    ebytes3(cx, 0x83, 0xE0, 0x13);
+    fb_flag(cx, 0x20, 0x1000);
+    fb_flag(cx, 0x100000, 0x4010);
+    ebytes2(cx, 0xF7, 0xC1); e32(cx, ~(0x1 | 0x2 | 0x10 | 0x20 | 0x4000 | 0x8000 | 0x20000 | 0x100000));
+    $ret fb_refuse_if(cx);
+}
+# an assembled block that enters the kernel by itself would do it under x86-64 Linux numbers: it is refused. The bytes are searched for
+# "syscall", "sysenter" and "int 0x80" wherever they stand
+$fn: fb_asm_check(ptr cx, ptr b, int64 n, int64 pos) -> void {
+    $if (!target_fbsd(cx)) { $ret; }
+    $var: int64 i <- 0;
+    $while (i + 1 < n) {
+        $var: int64 w <- (load_u8(b + i) as int64) <&s 8 | (load_u8(b + i + 1) as int64);
+        $if (w == 0x0F05 || w == 0x0F34 || w == 0xCD80) { diag_emit(cx, E_UNSUPPORTED, pos, "$asm that enters the kernel on x86_64-freebsd (leave the block out of this build and use $sys_call)"); $ret; }
+        i <- i + 1;
+    }
+}
+# the call with the Linux number nr, its arguments already in rdi, rsi, rdx, r10, r8, r9 (FreeBSD takes them in the same registers); the
+# result is in rax, a failure as the negative Linux error number
+$fn: fb_call(ptr cx, int64 nr, int64 pos) -> void {
+    # gettid: thr_self stores the identifier through a pointer
+    $if (nr == 186) {
+        ebytes4(cx, 0x48, 0x83, 0xEC, 0x10);
+        ebytes3(cx, 0x48, 0x89, 0xE7);
+        eb(cx, 0xB8); e32(cx, 432);
+        ebytes2(cx, 0x0F, 0x05);
+        ebytes4(cx, 0x48, 0x8B, 0x04, 0x24);
+        ebytes4(cx, 0x48, 0x83, 0xC4, 0x10);
+        $ret;
+    }
+    $var: int64 n <- fb_number(nr);
+    $if (n < 0) { diag_emit(cx, E_UNSUPPORTED, pos, "this system call on x86_64-freebsd (its structures or values differ and no translation is written)"); $ret; }
+    $var: int64 bad <- 0 - 1;
+    $if (nr == 2) {
+        ebytes2(cx, 0x89, 0xF1);
+        bad <- fb_open_flags(cx);
+        ebytes2(cx, 0x89, 0xC6);
+    } $else $if (nr == 257) {
+        ebytes2(cx, 0x89, 0xD1);
+        bad <- fb_open_flags(cx);
+        ebytes2(cx, 0x89, 0xC2);
+    } $else $if (nr == 9) {
+        ebytes3(cx, 0x44, 0x89, 0xD1);
+        bad <- fb_map_flags(cx);
+        ebytes3(cx, 0x41, 0x89, 0xC2);
+    } $else $if (nr == 228) {
+        # the clocks: the real time clock keeps its number, the monotonic one is 4; others are refused
+        ebytes2(cx, 0x85, 0xFF);
+        ebytes2(cx, 0x74, 0x0E);
+        ebytes3(cx, 0x83, 0xFF, 0x01);
+        bad <- fb_refuse_if(cx);
+        eb(cx, 0xBF); e32(cx, 4);
+    } $else $if (nr == 22) {
+        # pipe is pipe2 without flags
+        ebytes2(cx, 0x31, 0xF6);
+    }
+    eb(cx, 0xB8); e32(cx, n);
+    ebytes2(cx, 0x0F, 0x05);
+    eb(cx, 0xE8);
+    e32(cx, rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - (x_pos(cx) + 4));
+    $if (bad >= 0) {
+        # over the refusal; refusal: mov rax, -22 (invalid argument)
+        ebytes2(cx, 0xEB, 0x07);
+        patch32(cx, bad, x_pos(cx) - (bad + 4));
+        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 22);
+    }
+}

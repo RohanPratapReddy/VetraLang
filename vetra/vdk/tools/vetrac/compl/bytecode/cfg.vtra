@@ -103,6 +103,7 @@ $fn: cfg_pair(ptr cx, ptr s, int64 a, int64 e, int64 va, int64 ve) -> int64 {
     }
     $if (cfg_is(s, a, e, "target_os")) {
         $if (!cfg_listed(s, va, ve, " linux windows macos ios android freebsd netbsd openbsd wasi none ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: an unknown target_os value"); $ret 0 - 1; }
+        $if (target_fbsd(cx)) { $if (cfg_is(s, va, ve, "freebsd")) { $ret 1; } $ret 0; }
         $if (cfg_is(s, va, ve, "linux")) { $ret 1; }
         $ret 0;
     }

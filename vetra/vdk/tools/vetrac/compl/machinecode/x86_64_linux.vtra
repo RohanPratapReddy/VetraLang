@@ -610,8 +610,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
             ebytes2(cx, 0x41, 0xBA); e32(cx, 0x32);
             ebytes3(cx, 0x49, 0xC7, 0xC0); e32(cx, -1);
             ebytes3(cx, 0x45, 0x31, 0xC9);
-            ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 9);
-            ebytes2(cx, 0x0F, 0x05);
+            x_kernel(cx, 9, rd(r, 48));
             st_d(cx, dst); $ret;
         }
         $if (imm == 9 && b == 1) {
@@ -626,8 +625,7 @@ $fn: gen_instr(ptr cx, ptr r) -> void {
             # the system call convention takes the fourth argument in r10 (rcx is overwritten by the instruction)
             $while (k2 < b) { $var: int64 sr <- arg_reg(k2); $if (k2 == 3) { sr <- 10; } mov_load(cx, sr, temp_off(cx, rd(args, k2 * 8))); k2 <- k2 + 1; }
         }
-        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, imm);
-        ebytes2(cx, 0x0F, 0x05);
+        x_kernel(cx, imm, rd(r, 48));
         st_d(cx, dst); $ret;
     }
     $if (op == VO_RET) {
@@ -754,6 +752,12 @@ $fn: x86_gen_function(ptr cx, int64 fi) -> void {
     arena_release(cx, mark);
 }
 
+# the system call with the Linux number nr, its arguments in their registers: as is on Linux, translated for another system
+$fn: x_kernel(ptr cx, int64 nr, int64 pos) -> void {
+    $if (target_fbsd(cx)) { fb_call(cx, nr, pos); $ret; }
+    ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, nr);
+    ebytes2(cx, 0x0F, 0x05);
+}
 # the runtime entry and the trap stubs, emitted before any function
 $fn: x86_begin(ptr cx) -> void {
     wr(cx, X_CODE, arena_alloc(cx, CODE_CAP) as int64);
@@ -762,10 +766,14 @@ $fn: x86_begin(ptr cx) -> void {
     wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
     wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
+    $if (target_fbsd(cx)) { fb_return_stub(cx); }
     # _start: argc and argv from the stack, call main, exit with its result
     wr(cx, X_START, x_pos(cx));
-    ebytes4(cx, 0x48, 0x8B, 0x3C, 0x24);
-    ebytes4(cx, 0x48, 0x8D, 0x74, 0x24); eb(cx, 8);
+    $if (target_fbsd(cx)) { fb_entry_args(cx); }
+    $else {
+        ebytes4(cx, 0x48, 0x8B, 0x3C, 0x24);
+        ebytes4(cx, 0x48, 0x8D, 0x74, 0x24); eb(cx, 8);
+    }
     eb(cx, 0xE8);
     wr(cx, X_NCFIX, 1);
     wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, 8, 0 - 1);
@@ -776,13 +784,13 @@ $fn: x86_begin(ptr cx) -> void {
     $while (k <= 5) {
         wr(rd(cx, X_TRAP) as ptr, k * 8, x_pos(cx));
         ebytes3(cx, 0x48, 0xC7, 0xC7); e32(cx, 132 + k);
-        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 60);
-        ebytes2(cx, 0x0F, 0x05);
+        x_kernel(cx, 60, 0);
         k <- k + 1;
     }
 }
 
 $fn: x86_finish(ptr cx) -> void {
+    $if (target_fbsd(cx) && ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols on x86_64-freebsd (no dynamic image for this system is written)"); }
     x86_foreign(cx);
     $var: int64 mi <- rd(cx, B_ENTRY) - 1;
     $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
@@ -909,7 +917,7 @@ $fn: elf_write(ptr cx) -> void {
     # headers
     mem_zero(c, CODE_BASE);
     store_u8(c, 0x7F); store_u8(c + 1, 0x45); store_u8(c + 2, 0x4C); store_u8(c + 3, 0x46);
-    store_u8(c + 4, 2); store_u8(c + 5, 1); store_u8(c + 6, 1);
+    store_u8(c + 4, 2); store_u8(c + 5, 1); store_u8(c + 6, 1); store_u8(c + 7, be_osabi(cx));
     put16(c, 16, 2); put16(c, 18, be_machine(cx)); put32(c, 20, 1);
     put64(c, 24, ELF_BASE + rd(cx, X_START));
     put64(c, 32, 64); put64(c, 40, 0); put32(c, 48, be_flags(cx));
