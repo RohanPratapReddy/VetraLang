@@ -140,6 +140,13 @@ $fn: chip_script_wide(ptr cx, ptr b) -> void {
     }
     chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
     chip_bss(cx, b);
+    # an image that is not position independent has no global offset table to load; LLD makes the two reserved entries of one for every
+    # MIPS image all the same, which would otherwise land between the data and the zeroed memory. A larger table means an object that needs
+    # it, which this image cannot serve
+    $if (rd(cx, X_TARGET) == TARGET_MIPS) {
+        chip_line(cx, b, "  .got (NOLOAD) : { *(.got) } > data");
+        chip_line(cx, b, "  ASSERT(SIZEOF(.got) <= 8, \"mvc: an object asks for a global offset table, which this image does not load: build it without position independent code\")");
+    }
     chip_stack_symbols(cx, b, "__mvc_bss_end", chip_number(cx, "data.origin") + size - reserved);
     # the size a boot ROM reads from the sixth exception vector: everything the image holds
     $if (str_eq(kind, "arm") && chip_yes(cx, "arm.boot_size")) { chip_line(cx, b, "  __mvc_image_size = __mvc_data_load + SIZEOF(.data) - ORIGIN(code);"); }

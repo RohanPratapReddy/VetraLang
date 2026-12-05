@@ -138,6 +138,9 @@ $fn: compare_bytes(*Piece a, *Piece b) -> void {
         i += 1;
     }
 }
+# the one section LLD may have that mvc does not: on MIPS (machine 8) it makes a global offset table for every image. The script of the
+# chip keeps it unloaded (type 8) behind the zeroed memory; it may hold the two reserved entries of 4 bytes and nothing else
+$fn: reserved_table(ptr image, *Piece p) -> bool { $ret get(image, 18, 2) == 8 && same_text(p.name, ".got") && p.kind == 8 && p.size == 8; }
 $fn: compare_sections() -> void {
     $var: ptr a <- (&ours[0]) as ptr;
     $var: ptr b <- (&theirs[0]) as ptr;
@@ -158,7 +161,7 @@ $fn: compare_sections() -> void {
     $while (i < sections(b)) {
         piece(b, i, &second_piece);
         i += 1;
-        $if (second_piece.size != 0 && (second_piece.flags & 2) != 0 && !find_piece(a, second_piece.name, &first_piece)) { wrong("mvc has no section", second_piece.name); }
+        $if (second_piece.size != 0 && (second_piece.flags & 2) != 0 && !find_piece(a, second_piece.name, &first_piece) && !reserved_table(b, &second_piece)) { wrong("mvc has no section", second_piece.name); }
     }
 }
 $fn: compare_symbols() -> void {

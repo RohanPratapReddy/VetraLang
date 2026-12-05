@@ -136,6 +136,13 @@ symbol; a jump has to stay in the 256 MiB region of its delay slot. The mark of 
 The script of the PIC32 chips discards `.MIPS.abiflags` with `.reginfo` and `.pdr`; a script of the program's own has to do the same or
 place them. Seen: a PIC32 image with hand written entries and a C object with debug information; nothing run.
 
+MIPS, the global offset table: the processor supplement gives it to position independent objects, and every relocation type mvc's linker
+accepts for MIPS is one that does not refer to it, so mvc's images have none. The first comparison on a runner (Section 8) differed in the
+MIPS case alone: LLD has a `.got` in the same link, which moved `.bss` and with it every address of a zeroed variable. The script of the
+MIPS chips now places LLD's table as `(NOLOAD)` behind the zeroed memory and refuses one larger than the two reserved entries (8 bytes).
+The comparison accepts exactly that section (unloaded, 8 bytes) as the one LLD has and mvc does not. A MIPS script of the program's own that
+is given to LLD needs the same line. Not yet compared again.
+
 PowerPC and SPARC (most significant byte first): processor flags of all objects have to be equal; a weak reference that nothing defines is
 the address 0 and has to reach. Seen: images of the `mpc860` and `gr712rc` descriptions (memories given on the command line) with hand
 written entries, and C objects of the host's `clang` with debug information; nothing run.
