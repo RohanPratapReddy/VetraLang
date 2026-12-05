@@ -1,59 +1,55 @@
 # Structs, functions and classes: convention against `compl` (2026-12-05)
 
-Convention: [`../conventions/struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md), Sections 2 to 4 and 30. Compiler:
-the build of `3c42c506b` (published 04:27). Method: one small program per form, built and run in a scratch folder. A refusal shows that the
-spelling tried was not accepted; another spelling may exist where none was found. The probes are not kept as tests.
+Convention: [`../conventions/struct,classes-and-functions.md`](../conventions/struct,classes-and-functions.md), Sections 2 to 4 and 30. First probe:
+the build of `3c42c506b`; updated for the compiler pass of the same day, whose rows are covered by language tests named in the tables. A refusal
+shows that the spelling tried was not accepted; another spelling may exist where none was found.
 
 ## 1. Works
 
 | Area | Forms |
 | :--- | :--- |
-| structs | `$struct: S { }` with type-first fields; field defaults; `S { a: 1 }`; generic `$struct: Box[T]`; derives `Clone`, `PartialEq`, `Debug`, `Default` (exception in Section 3); `$impl: S` with `$mtd` (reads and changes `$cslf`); `$impl: Trait for S`; a `drop()` method runs at the end of the scope |
-| classes | `$cls: ($name <- "A")` with `$attr:` and `$mtd:`; `$build` constructor called as `A.$build(2)`; `$parent`; overriding a method |
-| functions | parameters as `int64 a` or `a: int64`; quoted names; defaults, evaluated at each call; named arguments `c <- 2`; variadic `...int64 xs`, also after defaulted parameters; spread `f(*v)`; tuple results read as `t.0`; `Result` with `?`; generators; function values; `$lambda` in both parameter spellings; generic functions; lifetimes; `&mut` parameters; use before declaration; docstrings; decorators with hooks |
-| functions in `$impl` | a function with no `$cslf` is static (`B::make()`, also `-> Self`); a `$fn` with a `$cslf` first parameter is a method |
+| structs | `$struct: S { }`, `$struct: "S" { }`, `$struct:$name <- "S" { }` (`lang/quoted_declaration_names`); type-first fields and `name: Type`; field defaults; `S { a: 1 }` and `S { a <- 1 }`; generic `$struct: Box[T]`; derives `Clone`, `PartialEq`, `Debug`, `Default`, with defaulted fields too (`lang/derive_with_defaulted_fields`); `$impl: S`; `$impl: Trait for S`; `drop()` runs at the end of the scope |
+| building a struct | `P(1, 2)`, `P(a <- 1)`, `P(1, b = 2)`, `P()`, `$struct: "P"(1)`, `$struct: "P"` (defaults); values by position follow the declared order, then named ones; too many values (`E11204`) and a field given twice (`E11123`) are refused. A type with a constructor is built through it (`lang/struct_built_by_call`) |
+| classes | `$cls: ($name <- "A")`, `$cls: A`, `$cls: "A"`, `$cls:$name <- "A"`; `$parent`; overriding a method; `$mtd: $init(..)` (the same as `$build`), called as `A(1)`, `A.$init(1)`, `A::$build(1)`; `$mtd: $drop()` (the same as `drop()`), parents run after the child; `$super.$init(..)`, `$super.m()`, `$parent.$mtd:m()`, `$pcls.m()`; `$static $mtd: f(..)` called `A.f(..)` (`lang/class_init_drop_and_parent`, `lang/err_static_method_instance`) |
+| functions | parameters as `int64 a` or `a: int64`; quoted names and `$fn: $name <- "f"`; defaults, evaluated at each call; named arguments `c <- 2` and `c = 2`; variadic `...int64 xs`; spread `f(*v)`; tuple results read as `t.0`; `Result` with `?`; generators; function values; `$lambda`; generic functions; lifetimes; `&mut` parameters; use before declaration; docstrings; decorators with hooks; results `-> $cslf`, `-> &$cslf` |
+| functions in `$impl` | a `$fn` or `$mtd` takes the instance without listing it (`$fn` only when its body names `$cslf`; one that does not is a function of the type, `B::make()`); the listed form `($cslf, ..)` still works (`lang/impl_function_reaches_instance`) |
 
-## 2. Written in the convention, not accepted
+## 2. Written in the convention, not accepted yet
 
-| Section | Form | What happens |
+| Section | Form | What happens now |
 | :--- | :--- | :--- |
-| 2.1 | `$struct:$name <- "S" { }`, `$struct: "S" { }` | parse error |
-| 2.3 | `$struct:"P"(1, 2)`, `P(1, 2)`, `P(a <- 1, b <- 2)`, `P { a <- 1 }` | unknown name or parse error |
-| 2.2, 2.3 | `@struct:"P".add{ }`, `p.chg({x1: 2})`, `p["x1"]` | not supported |
+| 1, 2.1 | namespaces, resource structs (`$type: $env:$resource`, `$pu:`, `$mem:`, `$store:`) | resource struct fields refused by name; `@namespace` not built |
+| 2.2, 2.3 | `@struct:"P".add{ }`, `.chg`, `.rm`, `$vars` modification; `p.chg({x1: 2})`, `p["x1"]`, `p.add(..)`, `p.rm(..)`, `$keys`, `$dtypes`, unpacking | not built |
+| 2.3, 3.3, 4.3 | versioned names `"P.0.0.1"`; `$obj:new::"o" <- $cls:$name::"C"(..)`, `$cls:C(..)` | not built |
 | 2.4 | `@repr(packed)` | refused by name (`E11302`) |
-| 2.5 | `$fn:` in `$impl` using `$cslf` without listing it (the convention's own example) | `$cslf outside a method`; only `$mtd` takes the instance implicitly |
-| 3.1 | `$fn: $name <- "add"(...)` | parse error |
-| 3.2 | `$overload`, `@fn:` modification | parse error |
-| 3.4 | named argument written `b = 2` | unknown name |
-| 3.4 | `**kwargs` | parse error |
+| 3.2, 4.2 | `$overload`, `@fn:`, `@cls:`, `@mtd:` modification, `$fslf` | not built |
+| 3.4 | `**kwargs`, `...any` | refused by name: mixed types exist in dynamic files only (`lang/err_kwargs_native`) |
 | 3.4 | `(a, b) <- two()`, `$var: (a, b) <- two()`, `$ret [1, 2]` for a tuple result | refused |
-| 4.1 | `$cls:$name <- "A"`, `$cls: "A"` | parse error |
-| 4.1, 4.4 | `$mtd: $init(...)`, `$mtd: $drop()` in a class | parse error (`$build` and `drop()` are the forms that work) |
-| 4.1 | `$static $mtd` in a class | refused: static class members |
-| 4.1 | `$super.hi()`, `$pcls.hi()`, `$parent.hi()` | unknown word: no way found to call the overridden parent method |
-| 4.4 | member names ending `_$` | the lexer rejects `$` there |
-| 4.5.1 | results `-> $cslf`, `-> &$cslf` | unknown type; returning `$cslf` as `&B` is refused (E0596) |
-| 8 to 10 | `$list[any]` | unknown type |
-| 30.7 | parameter packs `$var *a`, `$callable *f` | unknown type |
+| 3.4, 30.7 | compile-time packs `$var *a`, `$callable *f` | not built |
+| 4.1 | static attributes (`$static $attr`) | refused by name |
+| 4.1 | `$idep`, `$iht` inheritance selection inside `if $pcls` | not probed again |
+| 4.4 | member names ending `_$`, and the visibility rules of the five sigil forms (`E0809`, `E0810`) | the lexer rejects `$` there; rules not built |
+| 8 to 10 | `$list[any]` | refused by name: dynamic files only (`lang/err_list_any_native`) |
 
-## 3. Wrong behaviour
+## 3. Wrong behaviour found by the first probe (all fixed)
 
-| Finding | Convention |
+| Finding | Now |
 | :--- | :--- |
-| deriving `Clone` on a struct with a `bool` field that has a default (`bool tls <- false;`) fails with `E11212 unknown field`; without the default, or with `Debug` alone, it builds | Section 2.5 |
-| a defaulted parameter before a required one is accepted | Section 3.4: not allowed |
-| `__x__` fields, methods and functions are accepted | Sections 3 and 4.4: `E0801`, `E0802` |
+| deriving `Clone` on a struct with a defaulted `bool` field failed with `E11212` | the default value is no longer read as the field name |
+| a defaulted parameter before a required one was accepted | refused (`E11125`, `lang/err_default_before_required`) |
+| `__x__` fields, methods and functions were accepted | refused: `E801` for functions, parameters and variables, `E802` for class and struct members (`lang/err_dunder_*`) |
 
 ## 4. Rule decided by the owner (2026-12-05)
 
 Mixed type values (`$list[any]`, `**kwargs` as a dictionary of `any`) and attributes added or removed at run time (the class `$attr` stage)
 exist only in dynamic files ([`../platform/vvm/45-dynamic-values-interpreter.md`](../platform/vvm/45-dynamic-values-interpreter.md)); native
-builds refuse them. No `.vtra` file under `vetra/` uses `$list[any]`, `$dict[str, any]`, `...any` or an `$attr` stage (text search; the one
-`**kwargs` match is a string), and `compl` already rejects the first two spellings tried, so no existing code changes.
+builds refuse them.
 
 ## 5. Order of work (compiler)
 
-1. Section 3 (wrong behaviour).
-2. The receiver rule of 2.5 and 4.5 (`$fn` and `$mtd` in `$impl` with implicit `$cslf`; keep the listed `$cslf` working until the tree is migrated).
-3. Constructors and construction: `$init`, `$drop`, positional and named instantiation, the parent call, static class members, `-> $cslf` and `-> &$cslf`.
-4. Remaining spellings of Section 2; `$overload`, `@struct` and `@fn` modification and parameter packs last (largest).
+| Order | Work | State |
+| :-: | :--- | :--- |
+| 1 | wrong behaviour | done |
+| 2 | the receiver rule of 2.5 and 4.5 | done; the tree may keep listing `$cslf` |
+| 3 | constructors and construction | done except static attributes |
+| 4 | remaining spellings of Section 2; `$overload`, `@struct`, `@fn`, `@cls` modification; parameter packs | declaration spellings done; the rest open |
