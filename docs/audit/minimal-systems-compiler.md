@@ -1274,3 +1274,26 @@ What remains:
 | PIC18: extended instruction set, flash above 64 KiB, `--gc-sections`, `-g` | not built |
 | PIC (baseline, mid-range, enhanced mid-range), PIC24 and dsPIC, SuperH, C2000: tables, relocations, back ends | nothing written |
 | wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |
+
+## Pass of 2026-12-05: the PIC24 / dsPIC back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; firmware (production and development) and kernel probes were built into ELF and flat binary
+images with `--chip=pic24fj64ga002` (and generic `--chip=pic24` with `--chip-set`) and via `mvc assemble --target=pic24` + `mvc link --target=pic24`
+(byte-identical to `mvc build`); the ELF32 little-endian header (`EM_DSPIC30F = 118`), reset vector (`GOTO mvc_reset` at PC `0x0000`), IVT
+entries (`mvc_default_vector`, `mvc_stack_error`, `mvc_irq_0` via `pc24()`), 16-instruction startup sequence (`SR` IPL masking, upward `W15`
+and `SPLIM` init, `TBLPAG = 0`, `TBLRDL.B` `.data`/`.rodata` copy, `.bss` clear, `CALL main`), and little-endian `.data` bytes were read
+against Microchip DS70000157G. Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=pic24`, `mvc link --target=pic24`, `mvc build --target=pic24`: assembler table (`assemble_pic24.vtra`, 24-bit words packed as 4-byte LE with phantom `0x00`), `EM_DSPIC30F` (118, little endian), `MVC_PIC24_ADDR23`/`REL16`/`IMM16`/`PC24`, back end (`back/pic24/`), upward `W15`/`W14` (`LNK`/`ULNK`) frames, register-based 64-bit arithmetic routines, development stack checks (`W15` vs `__mvc_stack_limit` + `SPLIM`), interrupts (`push.d`/`pop.d`/`retfie`), atomics (`SR` IPL masking), 8/16-bit volatile, `$asm` | page 34, Section 11 |
+| start up code, linker script, descriptions `pic24` and `pic24fj64ga002` | page 29, Section 4.6 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking PIC24 encodings and routines against anything independent | no `xc16-as`, simulator, or board was used |
+| PIC24: DSP/accumulator instructions, EDS/PSV beyond 64 KiB ELF code window, `--gc-sections`, `-g` | not built |
+| PIC (baseline, mid-range, enhanced mid-range), SuperH, C2000: tables, relocations, back ends | nothing written |
+| wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |

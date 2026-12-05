@@ -61,6 +61,10 @@ Every object carries a section `.note.mvc` naming the form and its version, and 
 | 24 | `MVC_PIC_ADDR11` | the 11 bit field of mid range `CALL` and `GOTO`, with the page of the target checked | PIC |
 | 25 | `MVC_PIC_ADDR20` | the two word fields of PIC18 `CALL` and `GOTO` | PIC18 |
 | 26 | `MVC_PIC_FILE` | the file register field, with the bank of the target checked against the bank the code selected | PIC |
+| 27 | `MVC_PIC24_ADDR23` | two-word PIC24 `CALL`/`GOTO` 23-bit PC address (`(S+A) >> 1`), 4-byte aligned | PIC24 / dsPIC |
+| 28 | `MVC_PIC24_REL16` | one-word PIC24 `BRA`/`BRA cc`/`RCALL` signed 16-bit word offset (`(S+A-(P+4)) >> 2`) | PIC24 / dsPIC |
+| 29 | `MVC_PIC24_IMM16` | one-word PIC24 `MOV #lit16, Wnd` 16-bit literal (`S+A` in bits 19..4) | PIC24 / dsPIC |
+| 30 | `MVC_PIC24_PC24` | 4-byte PIC24 IVT program word (`(S+A) >> 1` with phantom `0x00`), written via `pc24(expr)` | PIC24 / dsPIC |
 
 Further numbers are added with each family, on this page.
 
@@ -146,7 +150,7 @@ of this page has a table or a back end. The assembler is also reached by two ver
 Seen (nothing run): every instruction form once, assembled and linked, and the flat bytes compared by hand with the opcode maps. Test,
 written and not yet run: `tests/vdk/tools/mvc/run/own_assembler.vtra`.
 
-PIC10/PIC12/PIC16, PIC24 and dsPIC, SuperH and C2000 have no table and no back end.
+PIC10/PIC12/PIC16, SuperH and C2000 have no table and no back end.
 
 ## 8. The 8051 back end (written 2026-12-05; images linked and bytes read, nothing run)
 
@@ -217,3 +221,28 @@ register fields, plus `MVC_LOW8`/`MVC_HIGH8`/`MVC_UPPER8`/`MVC_ABS8`/`MVC_ABS16`
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.5. **No simulator, board, or independent assembler (such as `gpasm` or `mpasm`)
 was used**: the ELF32 little-endian header (`EM_MCHP_PIC = 204`), vector table, startup sequence, and `.data` load bytes were checked by hand
 against Microchip DS40001412G.
+
+## 11. The PIC24 / dsPIC back end (written 2026-12-05; images linked and bytes read, nothing run)
+
+`mvc build --target=pic24` (firmware and kernel profiles), `mvc assemble --target=pic24`, and `mvc link --target=pic24` use `mvc`'s own
+assembler (`output/assemble_pic24.vtra`, following Microchip DS70000157G Section 5) and own linker (`EM_DSPIC30F = 118`, ELF32 little endian,
+`.note.mvc`, `MVC_PIC24_ADDR23 = 27`, `MVC_PIC24_REL16 = 28`, `MVC_PIC24_IMM16 = 29`, `MVC_PIC24_PC24 = 30`). Each 24-bit instruction word
+is stored as 4 little-endian bytes (`inst[7:0], inst[15:8], inst[23:16], 0x00` phantom byte) matching Microchip ELF/HEX conventions, where
+`PC = section_byte_address >> 1`. `-S`, `-c`, `--format=binary`, and `--chip` work; `--pic`, `--gc-sections`, `--thread-stack-limit`, and
+`-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers and data | 16-bit little-endian pointers (`usize`/`isize` = 2 bytes), RAM starting at `0x0800` or higher; code ELF image up to 64 KiB (16384 24-bit instruction words, PC `0x0000`..`0x7FFE`) |
+| constants | `.rodata` copied with `.data` from program memory into RAM via `TBLRDL.B` (`TBLPAG = 0`) at startup so all data pointers are uniform 16-bit RAM addresses |
+| registers | `W0`..`W3` 64-bit accumulator A and return value; `W4`..`W7` operand B; `W8`, `W9` address scratch; `W10`..`W13` working/remainder scratch; `W14` frame pointer; `W15` upward hardware stack pointer; zero scratch RAM bytes required |
+| frames | hardware stack via `W15` (grows **upward**) and `W14` via `LNK #frame` / `ULNK` (even frame up to 16380 bytes); outgoing arguments pushed on `W15` before `CALL` and popped afterwards; incoming arguments sit at `W14 - 6 - arg_even + off` |
+| interrupts | `@interrupt` functions (`mvc_oscillator_fail`, `mvc_address_error`, `mvc_stack_error`, `mvc_math_error`, `mvc_irq_0`..`mvc_irq_N`) save `W0`..`W13` via `push.d` / `pop.d` and return with `retfie` |
+| atomics | `push 0x0042` (`SR`), sets `IPL<2:0> = 7` (`ior #0x00e0`), performs operation, `pop 0x0042` (single processor) |
+| volatile | native 8-bit (`mov.b`) and 16-bit (`mov`) accesses (`access_too_wide` for wider) |
+| `$asm` | target `"pic24"`; `@cfg(target_arch = "pic24")`; up to 4 inputs of 16 bits in `W0`..`W3`; output from `W0` (1 or 2 bytes); `w14`/`w15`/`fp`/`sp`/`splim` cannot be clobbered |
+| development checks | every check of generated code; at every function entry checks `W15 + frame + max_outgoing + 8 < __mvc_stack_limit` (plus hardware `SPLIM` set to `__mvc_stack_top - 2` at startup); reports reach `mvc_trap_report` |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.6. **No simulator, board, or independent assembler (such as `xc16-as`) was
+used**: the ELF32 little-endian header (`EM_DSPIC30F = 118`), reset vector, IVT entries, 16-instruction startup sequence, `CALL main`, and
+`.data` load bytes were checked by hand against Microchip DS70000157G.

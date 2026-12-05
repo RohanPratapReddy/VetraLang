@@ -1,0 +1,528 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the 16-bit MCU and DSC instructions of the PIC24 and dsPIC families (Microchip DS70000157G,
+# 16-Bit MCU and DSC Programmer's Reference Manual, Section 5). Every instruction word is 24 bits stored as a
+# 4-byte little-endian word with a trailing 0x00 phantom byte (PC advances by 2 per 24-bit instruction word,
+# so PC = section_byte_address >> 1).
+
+$fn: as_pic24_word(ptr cx, ptr a, int64 w) -> void {
+    as_byte(cx, a, w & 255);
+    as_byte(cx, a, (w >&s 8) & 255);
+    as_byte(cx, a, (w >&s 16) & 255);
+    as_byte(cx, a, 0);
+}
+# parse working register name w0..w15 (or wreg=w0, fp=w14, sp=w15), or -1
+$fn: as_pic24_reg(ptr text) -> int64 {
+    $if (as_same(text, "wreg")) { $ret 0; }
+    $if (as_same(text, "fp")) { $ret 14; }
+    $if (as_same(text, "sp")) { $ret 15; }
+    $var: int64 n <- str_len(text);
+    $if (n < 2 || n > 3 || as_lower(byte_at(text, 0)) != 119) { $ret -1; }
+    $var: int64 d0 <- byte_at(text, 1) - 48;
+    $if (d0 < 0 || d0 > 9) { $ret -1; }
+    $if (n == 2) { $ret d0; }
+    $var: int64 d1 <- byte_at(text, 2) - 48;
+    $if (d1 < 0 || d1 > 9) { $ret -1; }
+    $var: int64 r <- d0 * 10 + d1;
+    $if (r > 15) { $ret -1; }
+    $ret r;
+}
+# parse Tables 5-2/5-3/5-5/5-6 addressing mode: returns (mode << 4) | reg, or -1
+# 0=Wn, 1=[Wn], 2=[Wn--], 3=[Wn++], 4=[--Wn], 5=[++Wn]
+$fn: as_pic24_ea(ptr cx, ptr text) -> int64 {
+    $var: int64 r <- as_pic24_reg(text);
+    $if (r >= 0) { $ret r; }
+    $var: int64 n <- str_len(text);
+    $if (n < 4 || byte_at(text, 0) != 91 || byte_at(text, n - 1) != 93) { $ret -1; }
+    $var: ptr inner <- as_trimmed(cx, text + 1, n - 2);
+    $var: int64 m <- str_len(inner);
+    $if (m >= 4 && byte_at(inner, 0) == 45 && byte_at(inner, 1) == 45) {
+        r <- as_pic24_reg(as_trimmed(cx, inner + 2, m - 2));
+        $if (r >= 0) { $ret (4 <&s 4) | r; }
+    }
+    $if (m >= 4 && byte_at(inner, 0) == 43 && byte_at(inner, 1) == 43) {
+        r <- as_pic24_reg(as_trimmed(cx, inner + 2, m - 2));
+        $if (r >= 0) { $ret (5 <&s 4) | r; }
+    }
+    $if (m >= 4 && byte_at(inner, m - 2) == 45 && byte_at(inner, m - 1) == 45) {
+        r <- as_pic24_reg(as_trimmed(cx, inner, m - 2));
+        $if (r >= 0) { $ret (2 <&s 4) | r; }
+    }
+    $if (m >= 4 && byte_at(inner, m - 2) == 43 && byte_at(inner, m - 1) == 43) {
+        r <- as_pic24_reg(as_trimmed(cx, inner, m - 2));
+        $if (r >= 0) { $ret (3 <&s 4) | r; }
+    }
+    r <- as_pic24_reg(inner);
+    $if (r >= 0) { $ret (1 <&s 4) | r; }
+    $ret -1;
+}
+# check if operand is [Wn + off] or [Wn - off]; if so, write reg and offset into out[0], out[1] and return true
+$fn: as_pic24_indexed(ptr cx, ptr a, ptr text, ptr out) -> bool {
+    $var: int64 n <- str_len(text);
+    $if (n < 5 || byte_at(text, 0) != 91 || byte_at(text, n - 1) != 93) { $ret false; }
+    $var: ptr inner <- as_trimmed(cx, text + 1, n - 2);
+    $var: int64 m <- str_len(inner);
+    $var: int64 i <- 1;
+    $while (i < m && byte_at(inner, i) != 43 && byte_at(inner, i) != 45) { i <- i + 1; }
+    $if (i >= m) { $ret false; }
+    $if (i + 1 < m && byte_at(inner, i) == byte_at(inner, i + 1)) { $ret false; }
+    $var: int64 r <- as_pic24_reg(as_trimmed(cx, inner, i));
+    $if (r < 0) { $ret false; }
+    $var: int64 off <- as_constant(cx, a, as_trimmed(cx, inner + i, m - i), -1024, 1022);
+    wr(out, 0, r);
+    wr(out, 8, off);
+    $ret true;
+}
+$fn: as_pic24_imm(ptr cx, ptr a, ptr text, int64 low, int64 high) -> int64 {
+    $if (byte_at(text, 0) != 35) { as_fail(cx, a, "an immediate operand must begin with #", text); }
+    $ret as_constant(cx, a, as_trimmed(cx, text + 1, str_len(text) - 1), low, high);
+}
+$fn: as_pic24_require_reg(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 r <- as_pic24_reg(text);
+    $if (r < 0) { as_fail(cx, a, "a working register W0..W15 is needed here", text); }
+    $ret r;
+}
+$fn: as_pic24_require_ea(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 ea <- as_pic24_ea(cx, text);
+    $if (ea < 0) { as_fail(cx, a, "a working register or indirect operand is needed here", text); }
+    $ret ea;
+}
+# two-word CALL Expr (0x020000) or GOTO Expr (0x040000)
+$fn: as_pic24_addr23(ptr cx, ptr a, ptr text, int64 op_hi) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "call and goto do not take a part operator", text); }
+    $var: int64 pc <- 0;
+    $if (as_is_number(e)) {
+        $var: int64 v <- rd(e, EX_VALUE);
+        $if (v < 0 || v > 16777212 || (v & 3) != 0) { as_fail(cx, a, "a PIC24 program address must be 4 byte aligned and below 16 MiB", text); }
+        pc <- v >&s 1;
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_PIC24_ADDR23, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    as_pic24_word(cx, a, op_hi | (pc & 65534));
+    as_pic24_word(cx, a, (pc >&s 16) & 127);
+}
+# 16-bit relative branch (BRA, BRA cc, RCALL): Slit16 = (target - (start + 4)) >> 2
+$fn: as_pic24_rel16(ptr cx, ptr a, ptr text, int64 op_hi) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "a branch does not take a part operator", text); }
+    $var: int64 off <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr y <- rdp(e, EX_PLUS);
+        $if (y as int64 == 0) {
+            off <- rd(e, EX_VALUE);
+        } $else $if (rdp(y, SY_SECTION) as int64 == rdp(a, AS_CURRENT) as int64) {
+            $var: int64 diff <- rd(y, SY_VALUE) + rd(e, EX_VALUE) - (rd(a, AS_START) + 4);
+            $if ((diff & 3) != 0) { as_fail(cx, a, "a PIC24 branch target is not 4 byte aligned", text); }
+            off <- diff >&s 2;
+        } $else {
+            as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_PIC24_REL16, y, rd(e, EX_VALUE));
+        }
+        $if (off < -32768 || off > 32767) { as_fail(cx, a, "a branch target out of range", text); }
+    }
+    as_pic24_word(cx, a, op_hi | (off & 65535));
+}
+# BRA condition opcode base (DS70000157G Section 5), or -1
+$fn: as_pic24_cc(ptr cond) -> int64 {
+    $if (as_same(cond, "ov")) { $ret 0x300000; }
+    $if (as_same(cond, "c") || as_same(cond, "geu")) { $ret 0x310000; }
+    $if (as_same(cond, "z")) { $ret 0x320000; }
+    $if (as_same(cond, "n")) { $ret 0x330000; }
+    $if (as_same(cond, "le")) { $ret 0x340000; }
+    $if (as_same(cond, "lt")) { $ret 0x350000; }
+    $if (as_same(cond, "leu")) { $ret 0x360000; }
+    $if (as_same(cond, "nov")) { $ret 0x380000; }
+    $if (as_same(cond, "nc") || as_same(cond, "ltu")) { $ret 0x390000; }
+    $if (as_same(cond, "nz")) { $ret 0x3a0000; }
+    $if (as_same(cond, "nn")) { $ret 0x3b0000; }
+    $if (as_same(cond, "gt")) { $ret 0x3c0000; }
+    $if (as_same(cond, "ge")) { $ret 0x3d0000; }
+    $if (as_same(cond, "gtu")) { $ret 0x3e0000; }
+    $ret -1;
+}
+# 3-operand ALU base (Wb, Ws/#lit5, Wd), or -1
+$fn: as_pic24_alu3(ptr base) -> int64 {
+    $if (as_same(base, "add")) { $ret 0x400000; }
+    $if (as_same(base, "addc")) { $ret 0x480000; }
+    $if (as_same(base, "sub")) { $ret 0x500000; }
+    $if (as_same(base, "subb")) { $ret 0x580000; }
+    $if (as_same(base, "and")) { $ret 0x600000; }
+    $if (as_same(base, "xor")) { $ret 0x680000; }
+    $if (as_same(base, "ior")) { $ret 0x700000; }
+    $ret -1;
+}
+# 2-operand ALU literal base (#lit10, Wn), or -1
+$fn: as_pic24_alulit(ptr base) -> int64 {
+    $if (as_same(base, "add")) { $ret 0xb00000; }
+    $if (as_same(base, "addc")) { $ret 0xb08000; }
+    $if (as_same(base, "sub")) { $ret 0xb10000; }
+    $if (as_same(base, "subb")) { $ret 0xb18000; }
+    $if (as_same(base, "and")) { $ret 0xb20000; }
+    $if (as_same(base, "xor")) { $ret 0xb28000; }
+    $if (as_same(base, "ior")) { $ret 0xb30000; }
+    $ret -1;
+}
+# 2-operand unary Ws, Wd base, or -1
+$fn: as_pic24_un2(ptr base) -> int64 {
+    $if (as_same(base, "inc")) { $ret 0xe80000; }
+    $if (as_same(base, "dec")) { $ret 0xe90000; }
+    $if (as_same(base, "neg")) { $ret 0xea0000; }
+    $if (as_same(base, "com")) { $ret 0xea8000; }
+    $if (as_same(base, "sl")) { $ret 0xd00000; }
+    $if (as_same(base, "lsr")) { $ret 0xd10000; }
+    $if (as_same(base, "asr")) { $ret 0xd18000; }
+    $if (as_same(base, "rlc")) { $ret 0xd28000; }
+    $if (as_same(base, "rrc")) { $ret 0xd38000; }
+    $ret -1;
+}
+$fn: as_pic24_pack_off(int64 base, int64 b, int64 d, int64 s, int64 off, ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 k <- off;
+    $if (b == 0) {
+        $if ((off & 1) != 0 || off < -1024 || off > 1022) { as_fail(cx, a, "a word offset must be even and in -1024..1022", text); }
+        k <- off >&s 1;
+    } $else {
+        $if (off < -512 || off > 511) { as_fail(cx, a, "a byte offset must be in -512..511", text); }
+    }
+    k <- k & 1023;
+    $ret base | (((k >&s 6) & 15) <&s 15) | (b <&s 14) | (((k >&s 3) & 7) <&s 11) | (d <&s 7) | ((k & 7) <&s 4) | s;
+}
+$fn: as_pic24(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    $var: int64 n <- list_len(ops);
+    # zero-operand instructions
+    $if (as_same(word, "nop")) { as_count(cx, a, ops, 0, 0, word); as_pic24_word(cx, a, 0x000000); $ret; }
+    $if (as_same(word, "return")) { as_count(cx, a, ops, 0, 0, word); as_pic24_word(cx, a, 0x060000); $ret; }
+    $if (as_same(word, "retfie")) { as_count(cx, a, ops, 0, 0, word); as_pic24_word(cx, a, 0x064000); $ret; }
+    $if (as_same(word, "ulnk")) { as_count(cx, a, ops, 0, 0, word); as_pic24_word(cx, a, 0xfa8000); $ret; }
+    $if (as_same(word, "reset")) { as_count(cx, a, ops, 0, 0, word); as_pic24_word(cx, a, 0xfe0000); $ret; }
+    $if (as_same(word, "push.s")) { as_count(cx, a, ops, 0, 0, word); as_pic24_word(cx, a, 0xfea000); $ret; }
+    $if (as_same(word, "pop.s")) { as_count(cx, a, ops, 0, 0, word); as_pic24_word(cx, a, 0xfe8000); $ret; }
+    # stack frame and interrupt masking
+    $if (as_same(word, "lnk")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 k <- as_pic24_imm(cx, a, as_operand(ops, 0), 0, 16382);
+        $if ((k & 1) != 0) { as_fail(cx, a, "lnk frame size must be even", as_operand(ops, 0)); }
+        as_pic24_word(cx, a, 0xfa0000 | k);
+        $ret;
+    }
+    $if (as_same(word, "disi")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 k <- as_pic24_imm(cx, a, as_operand(ops, 0), 0, 16383);
+        as_pic24_word(cx, a, 0xfc0000 | k);
+        $ret;
+    }
+    # control flow
+    $if (as_same(word, "call")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $var: int64 r <- as_pic24_reg(op0);
+        $if (r >= 0) { as_pic24_word(cx, a, 0x010000 | r); $ret; }
+        as_pic24_addr23(cx, a, op0, 0x020000);
+        $ret;
+    }
+    $if (as_same(word, "goto")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic24_addr23(cx, a, as_operand(ops, 0), 0x040000);
+        $ret;
+    }
+    $if (as_same(word, "rcall")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic24_rel16(cx, a, as_operand(ops, 0), 0x070000);
+        $ret;
+    }
+    $if (as_same(word, "bra")) {
+        as_count(cx, a, ops, 1, 2, word);
+        $if (n == 1) { as_pic24_rel16(cx, a, as_operand(ops, 0), 0x370000); $ret; }
+        $var: int64 cc <- as_pic24_cc(as_operand(ops, 0));
+        $if (cc < 0) { as_fail(cx, a, "an unknown branch condition", as_operand(ops, 0)); }
+        as_pic24_rel16(cx, a, as_operand(ops, 1), cc);
+        $ret;
+    }
+    # push / pop / push.d / pop.d
+    $if (as_same(word, "push.d")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 r <- as_pic24_require_reg(cx, a, as_operand(ops, 0));
+        $if ((r & 1) != 0) { as_fail(cx, a, "push.d requires an even working register", as_operand(ops, 0)); }
+        as_pic24_word(cx, a, 0xbe9f80 | r);
+        $ret;
+    }
+    $if (as_same(word, "pop.d")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 r <- as_pic24_require_reg(cx, a, as_operand(ops, 0));
+        $if ((r & 1) != 0) { as_fail(cx, a, "pop.d requires an even working register", as_operand(ops, 0)); }
+        as_pic24_word(cx, a, 0xbe004f | (r <&s 7));
+        $ret;
+    }
+    $if (as_same(word, "push")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $var: int64 ea <- as_pic24_ea(cx, op0);
+        $if (ea >= 0) { as_pic24_word(cx, a, 0x781f80 | ea); $ret; }
+        $var: int64 f <- as_constant(cx, a, op0, 0, 65534);
+        $if ((f & 1) != 0) { as_fail(cx, a, "push f requires an even address", op0); }
+        as_pic24_word(cx, a, 0xf80000 | f);
+        $ret;
+    }
+    $if (as_same(word, "pop")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $var: int64 ea <- as_pic24_ea(cx, op0);
+        $if (ea >= 0) {
+            $var: int64 mode <- (ea >&s 4) & 7;
+            $var: int64 reg <- ea & 15;
+            as_pic24_word(cx, a, 0x78004f | (mode <&s 11) | (reg <&s 7));
+            $ret;
+        }
+        $var: int64 f <- as_constant(cx, a, op0, 0, 65534);
+        $if ((f & 1) != 0) { as_fail(cx, a, "pop f requires an even address", op0); }
+        as_pic24_word(cx, a, 0xf90000 | f);
+        $ret;
+    }
+    # ze, se, exch, mul.uu, mul.ss, btst.c, btst.z
+    $if (as_same(word, "ze") || as_same(word, "se")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 ea <- as_pic24_require_ea(cx, a, as_operand(ops, 0));
+        $var: int64 d <- as_pic24_require_reg(cx, a, as_operand(ops, 1));
+        $var: int64 base <- 0xfb0000;
+        $if (as_same(word, "ze")) { base <- 0xfb8000; }
+        as_pic24_word(cx, a, base | (d <&s 7) | ea);
+        $ret;
+    }
+    $if (as_same(word, "exch")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 s <- as_pic24_require_reg(cx, a, as_operand(ops, 0));
+        $var: int64 d <- as_pic24_require_reg(cx, a, as_operand(ops, 1));
+        as_pic24_word(cx, a, 0xfd0000 | (d <&s 7) | s);
+        $ret;
+    }
+    $if (as_same(word, "mul.uu") || as_same(word, "mul.ss")) {
+        as_count(cx, a, ops, 3, 3, word);
+        $var: int64 wb <- as_pic24_require_reg(cx, a, as_operand(ops, 0));
+        $var: int64 ea <- as_pic24_require_ea(cx, a, as_operand(ops, 1));
+        $var: int64 d <- as_pic24_require_reg(cx, a, as_operand(ops, 2));
+        $if ((d & 1) != 0 || d > 12) { as_fail(cx, a, "mul destination must be an even register W0..W12", as_operand(ops, 2)); }
+        $var: int64 base <- 0xb80000;
+        $if (as_same(word, "mul.ss")) { base <- 0xb98000; }
+        as_pic24_word(cx, a, base | (wb <&s 15) | (d <&s 7) | ea);
+        $ret;
+    }
+    $if (as_same(word, "btst.c") || as_same(word, "btst.z")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 ea <- as_pic24_require_ea(cx, a, as_operand(ops, 0));
+        $var: int64 bit <- as_pic24_imm(cx, a, as_operand(ops, 1), 0, 15);
+        $var: int64 z <- 0;
+        $if (as_same(word, "btst.z")) { z <- 1; }
+        as_pic24_word(cx, a, 0xa30000 | (bit <&s 12) | (z <&s 11) | ea);
+        $ret;
+    }
+    # split optional .b or .w suffix
+    $var: int64 b <- 0;
+    $var: ptr stem <- word;
+    $var: int64 wlen <- str_len(word);
+    $if (wlen > 2 && byte_at(word, wlen - 2) == 46) {
+        $var: int64 suf <- as_lower(byte_at(word, wlen - 1));
+        $if (suf == 98) { b <- 1; stem <- copy_text(cx, word, wlen - 2); }
+        $else $if (suf == 119) { b <- 0; stem <- copy_text(cx, word, wlen - 2); }
+    }
+    # mov / mov.b
+    $if (as_same(stem, "mov")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $var: ptr op1 <- as_operand(ops, 1);
+        # mov #lit16, Wnd  or  mov.b #lit8, Wnd
+        $if (byte_at(op0, 0) == 35) {
+            $var: int64 d <- as_pic24_require_reg(cx, a, op1);
+            $var: ptr imm_text <- as_trimmed(cx, op0 + 1, str_len(op0) - 1);
+            $if (b == 1) {
+                $var: int64 k <- as_constant(cx, a, imm_text, -128, 255);
+                as_pic24_word(cx, a, 0xb3c000 | ((k & 255) <&s 4) | d);
+                $ret;
+            }
+            $var: ptr e <- as_expression(cx, a, imm_text);
+            $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "mov #lit16 does not take a part operator", op0); }
+            $var: int64 k <- 0;
+            $if (as_is_number(e)) {
+                k <- rd(e, EX_VALUE);
+                $if (k < -32768 || k > 65535) { as_fail(cx, a, "a 16 bit literal out of range", op0); }
+            } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+                as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_PIC24_IMM16, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+            }
+            as_pic24_word(cx, a, 0x200000 | ((k & 65535) <&s 4) | d);
+            $ret;
+        }
+        $var: ptr idx <- alloc(cx, 16);
+        # mov{.b} [Ws+Slit10], Wnd
+        $if (as_pic24_indexed(cx, a, op0, idx)) {
+            $var: int64 d <- as_pic24_require_reg(cx, a, op1);
+            as_pic24_word(cx, a, as_pic24_pack_off(0x900000, b, d, rd(idx, 0), rd(idx, 8), cx, a, op0));
+            $ret;
+        }
+        # mov{.b} Wns, [Wd+Slit10]
+        $if (as_pic24_indexed(cx, a, op1, idx)) {
+            $var: int64 s <- as_pic24_require_reg(cx, a, op0);
+            as_pic24_word(cx, a, as_pic24_pack_off(0x980000, b, rd(idx, 0), s, rd(idx, 8), cx, a, op1));
+            $ret;
+        }
+        $var: int64 ea0 <- as_pic24_ea(cx, op0);
+        $var: int64 ea1 <- as_pic24_ea(cx, op1);
+        # mov{.b} Ws, Wd
+        $if (ea0 >= 0 && ea1 >= 0) {
+            $var: int64 hhh <- (ea1 >&s 4) & 7;
+            $var: int64 d <- ea1 & 15;
+            as_pic24_word(cx, a, 0x780000 | (b <&s 14) | (hhh <&s 11) | (d <&s 7) | ea0);
+            $ret;
+        }
+        # mov f, Wnd  or  mov Wns, f  (word only)
+        $if (b == 0 && ea0 < 0 && ea1 >= 0 && (ea1 >&s 4) == 0) {
+            $var: int64 f <- as_constant(cx, a, op0, 0, 65534);
+            $if ((f & 1) != 0) { as_fail(cx, a, "mov f, Wn requires an even address", op0); }
+            as_pic24_word(cx, a, 0x800000 | ((f >&s 1) <&s 4) | (ea1 & 15));
+            $ret;
+        }
+        $if (b == 0 && ea0 >= 0 && (ea0 >&s 4) == 0 && ea1 < 0) {
+            $var: int64 f <- as_constant(cx, a, op1, 0, 65534);
+            $if ((f & 1) != 0) { as_fail(cx, a, "mov Wn, f requires an even address", op1); }
+            as_pic24_word(cx, a, 0x880000 | ((f >&s 1) <&s 4) | (ea0 & 15));
+            $ret;
+        }
+        as_fail(cx, a, "unsupported mov operands", word);
+    }
+    # tblrdl{.b} / tblrdh{.b}
+    $if (as_same(stem, "tblrdl") || as_same(stem, "tblrdh")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 ea0 <- as_pic24_require_ea(cx, a, as_operand(ops, 0));
+        $var: int64 ea1 <- as_pic24_require_ea(cx, a, as_operand(ops, 1));
+        $var: int64 base <- 0xba0000;
+        $if (as_same(stem, "tblrdh")) { base <- 0xba8000; }
+        $var: int64 qqq <- (ea1 >&s 4) & 7;
+        $var: int64 d <- ea1 & 15;
+        as_pic24_word(cx, a, base | (b <&s 14) | (qqq <&s 11) | (d <&s 7) | ea0);
+        $ret;
+    }
+    # clr{.b} / setm{.b}
+    $if (as_same(stem, "clr") || as_same(stem, "setm")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $var: int64 ea <- as_pic24_ea(cx, op0);
+        $if (ea >= 0) {
+            $var: int64 base <- 0xeb0000;
+            $if (as_same(stem, "setm")) { base <- 0xeb8000; }
+            $var: int64 qqq <- (ea >&s 4) & 7;
+            $var: int64 d <- ea & 15;
+            as_pic24_word(cx, a, base | (b <&s 14) | (qqq <&s 11) | (d <&s 7));
+            $ret;
+        }
+        $var: int64 f <- as_constant(cx, a, op0, 0, 8191);
+        $var: int64 base <- 0xef0000;
+        $if (as_same(stem, "setm")) { base <- 0xef8000; }
+        as_pic24_word(cx, a, base | (b <&s 14) | (1 <&s 13) | f);
+        $ret;
+    }
+    # swap{.b} Wn
+    $if (as_same(stem, "swap")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 s <- as_pic24_require_reg(cx, a, as_operand(ops, 0));
+        as_pic24_word(cx, a, 0xfd8000 | (b <&s 14) | s);
+        $ret;
+    }
+    # cp0{.b} Ws
+    $if (as_same(stem, "cp0")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 ea <- as_pic24_require_ea(cx, a, as_operand(ops, 0));
+        as_pic24_word(cx, a, 0xe00000 | (b <&s 10) | ea);
+        $ret;
+    }
+    # cp{.b} / cpb{.b} Wb, Ws or Wb, #lit5
+    $if (as_same(stem, "cp") || as_same(stem, "cpb")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 wb <- as_pic24_require_reg(cx, a, as_operand(ops, 0));
+        $var: ptr op1 <- as_operand(ops, 1);
+        $var: int64 base <- 0xe10000;
+        $if (as_same(stem, "cpb")) { base <- 0xe18000; }
+        $if (byte_at(op1, 0) == 35) {
+            $var: int64 k <- as_pic24_imm(cx, a, op1, 0, 31);
+            as_pic24_word(cx, a, base | (wb <&s 11) | (b <&s 10) | 96 | k);
+            $ret;
+        }
+        $var: int64 ea <- as_pic24_require_ea(cx, a, op1);
+        as_pic24_word(cx, a, base | (wb <&s 11) | (b <&s 10) | ea);
+        $ret;
+    }
+    # bset{.b} / bclr{.b}
+    $if (as_same(stem, "bset") || as_same(stem, "bclr")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr op0 <- as_operand(ops, 0);
+        $var: int64 maxb <- 15;
+        $if (b == 1) { maxb <- 7; }
+        $var: int64 bit <- as_pic24_imm(cx, a, as_operand(ops, 1), 0, maxb);
+        $var: int64 ea <- as_pic24_ea(cx, op0);
+        $if (ea >= 0) {
+            $var: int64 base <- 0xa00000;
+            $if (as_same(stem, "bclr")) { base <- 0xa10000; }
+            as_pic24_word(cx, a, base | (bit <&s 12) | (b <&s 10) | ea);
+            $ret;
+        }
+        $var: int64 f <- as_constant(cx, a, op0, 0, 8191);
+        $if (b == 0 && (f & 1) != 0) { as_fail(cx, a, "word bset/bclr f requires an even address", op0); }
+        $var: int64 base <- 0xa80000;
+        $if (as_same(stem, "bclr")) { base <- 0xa90000; }
+        $var: int64 low0 <- f & 1;
+        $if (b == 0) { low0 <- (bit >&s 3) & 1; }
+        as_pic24_word(cx, a, base | ((bit & 7) <&s 13) | (f & 8190) | low0);
+        $ret;
+    }
+    # 3-operand barrel shifts (word only): sl / lsr / asr Wb, Wns/#lit4, Wnd
+    $if (n == 3 && b == 0 && (as_same(stem, "sl") || as_same(stem, "lsr") || as_same(stem, "asr"))) {
+        $var: int64 wb <- as_pic24_require_reg(cx, a, as_operand(ops, 0));
+        $var: ptr op1 <- as_operand(ops, 1);
+        $var: int64 d <- as_pic24_require_reg(cx, a, as_operand(ops, 2));
+        $var: int64 base <- 0xdd0000;
+        $if (as_same(stem, "lsr")) { base <- 0xde0000; }
+        $else $if (as_same(stem, "asr")) { base <- 0xde8000; }
+        $if (byte_at(op1, 0) == 35) {
+            $var: int64 k <- as_pic24_imm(cx, a, op1, 0, 15);
+            as_pic24_word(cx, a, base | (wb <&s 15) | (d <&s 7) | 64 | k);
+            $ret;
+        }
+        $var: int64 s <- as_pic24_require_reg(cx, a, op1);
+        as_pic24_word(cx, a, base | (wb <&s 15) | (d <&s 7) | s);
+        $ret;
+    }
+    # 2-operand unary ops: inc, dec, neg, com, sl, lsr, asr, rlc, rrc
+    $var: int64 uop <- as_pic24_un2(stem);
+    $if (uop >= 0) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 ea0 <- as_pic24_require_ea(cx, a, as_operand(ops, 0));
+        $var: int64 ea1 <- as_pic24_require_ea(cx, a, as_operand(ops, 1));
+        $var: int64 qqq <- (ea1 >&s 4) & 7;
+        $var: int64 d <- ea1 & 15;
+        as_pic24_word(cx, a, uop | (b <&s 14) | (qqq <&s 11) | (d <&s 7) | ea0);
+        $ret;
+    }
+    # ALU: 2-operand #lit10, Wn  or  3-operand Wb, Ws/#lit5, Wd
+    $var: int64 aop <- as_pic24_alu3(stem);
+    $if (aop >= 0) {
+        as_count(cx, a, ops, 2, 3, word);
+        $if (n == 2) {
+            $var: int64 maxk <- 1023;
+            $if (b == 1) { maxk <- 255; }
+            $var: int64 k <- as_pic24_imm(cx, a, as_operand(ops, 0), 0, maxk);
+            $var: int64 d <- as_pic24_require_reg(cx, a, as_operand(ops, 1));
+            as_pic24_word(cx, a, as_pic24_alulit(stem) | (b <&s 14) | (k <&s 4) | d);
+            $ret;
+        }
+        $var: int64 wb <- as_pic24_require_reg(cx, a, as_operand(ops, 0));
+        $var: ptr op1 <- as_operand(ops, 1);
+        $var: int64 ea2 <- as_pic24_require_ea(cx, a, as_operand(ops, 2));
+        $var: int64 qqq <- (ea2 >&s 4) & 7;
+        $var: int64 d <- ea2 & 15;
+        $if (byte_at(op1, 0) == 35) {
+            $var: int64 k <- as_pic24_imm(cx, a, op1, 0, 31);
+            as_pic24_word(cx, a, aop | (wb <&s 15) | (b <&s 14) | (qqq <&s 11) | (d <&s 7) | 96 | k);
+            $ret;
+        }
+        $var: int64 ea1 <- as_pic24_require_ea(cx, a, op1);
+        as_pic24_word(cx, a, aop | (wb <&s 15) | (b <&s 14) | (qqq <&s 11) | (d <&s 7) | ea1);
+        $ret;
+    }
+    as_fail(cx, a, "an instruction this assembler does not know", word);
+}

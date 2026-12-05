@@ -236,6 +236,15 @@ Written 2026-12-05 (**untested**; images linked and vectors/startup read as byte
 | `pic18f45k22` | 32 KiB flash at `0x0000`; 1536 bytes SRAM (`data.origin` `0x0020`, `data.size` `0x05e0`); 2 interrupt vectors | Microchip DS40001412G, Section 5 |
 | `pic18` | generic PIC18 at `0x0000`, `data.origin` `0x0020`, 2 vectors; `code.size` and `data.size` by `--chip-set` | Microchip DS40001412G, Section 5 |
 
+#### 4.6 The PIC24 / dsPIC (`chip/pic24.vtra`)
+
+Written 2026-12-05 (**untested**; images linked and reset/IVT/startup bytes read against Microchip DS70000157G, nothing run). Program memory begins at `0x0000` (2-word `GOTO mvc_reset` at PC `0x0000`, followed by the Interrupt Vector Table from PC `0x0004`: 8 hardware trap vectors including `mvc_oscillator_fail`, `mvc_address_error`, `mvc_stack_error`, `mvc_math_error`, then `vectors` peripheral interrupt vectors `mvc_irq_0`..`mvc_irq_{N-1}`, each stored as a 4-byte little-endian 24-bit PC word with phantom `0x00`). RAM starts at `0x0800` or higher (even, above the SFR region); the hardware stack `W15` grows **upward** from `__mvc_stack_base` (after `.bss`) toward `__mvc_stack_top`, with `SPLIM` (`0x0020`) set to `__mvc_stack_top - 2` and `__mvc_stack_limit = __mvc_stack_top - stack.margin`. Constants (`.rodata`) are copied with `.data` from program memory into RAM via `TBLRDL.B` at startup.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `pic24fj64ga002` | 64 KiB ELF code window (16384 24-bit instruction words, PC `0x0000`..`0x7FFE`); 8 KiB SRAM (`data.origin` `0x0800`, `data.size` `8K`); 118 peripheral interrupt vectors | Microchip DS70000157G |
+| `pic24` | generic PIC24/dsPIC at `0x0000`, `data.origin` `0x0800`, 118 vectors; `code.size` and `data.size` by `--chip-set` | Microchip DS70000157G |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |
@@ -291,7 +300,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 
 | Family | What it needs |
 | :--- | :--- |
-| PIC10, PIC12, PIC16; PIC24 and dsPIC | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions (PIC18 is built in Section 4.5) |
+| PIC10, PIC12, PIC16 | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions (PIC18 is built in Section 4.5; PIC24/dsPIC is built in Section 4.6) |
 | PIC32MZ (microMIPS capable), PIC32MM and other little endian MIPS32 release 2 parts | PIC32MX parts are described (Section 4.1); the others need descriptions, PIC32MZ a start up for its caches and translation, PIC32MM microMIPS code; other MIPS parts need their own forms |
 | 8051 derivatives | the back end and three descriptions are written (Section 4.3); further parts need descriptions, and banked or extended memories their own forms |
 | MSP430X large model | not built; five MSP430 parts are described for the small model (Section 4.1) |

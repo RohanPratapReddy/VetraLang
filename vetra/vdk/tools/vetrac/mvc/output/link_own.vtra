@@ -67,5 +67,56 @@ $fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
         byte_put(at, 0, sum & 255);
         $ret;
     }
+    # PIC24 two word CALL or GOTO (8 bytes = two 24 bit words with phantom 0x00): PC = (S + A) >> 1
+    $if (type == MVC_PIC24_ADDR23 && rd(ln, LL_MACHINE) == EM_DSPIC30F_MACHINE) {
+        lk_room(cx, f, 8);
+        lk_check(cx, f, sum, 0, 16777212, 4);
+        $var: int64 pc <- sum >&s 1;
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, pc & 254);
+        byte_put(at, 1, (pc >&s 8) & 255);
+        byte_put(at, 4, (pc >&s 16) & 127);
+        byte_put(at, 5, 0);
+        byte_put(at, 6, 0);
+        byte_put(at, 7, 0);
+        $ret;
+    }
+    # PIC24 relative branch or RCALL (4 bytes): signed 16 bit word offset (target - (place + 4)) >> 2
+    $if (type == MVC_PIC24_REL16 && rd(ln, LL_MACHINE) == EM_DSPIC30F_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: int64 diff <- sum - (rd(f, LF_PLACE) + 4);
+        $if ((diff & 3) != 0) { lk_refuse(cx, f, "a PIC24 branch target is not 4 byte aligned"); }
+        $var: int64 off <- diff >&s 2;
+        lk_check(cx, f, off, -32768, 32767, 1);
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, off & 255);
+        byte_put(at, 1, (off >&s 8) & 255);
+        $ret;
+    }
+    # PIC24 MOV #lit16, Wnd (4 bytes): 0010 kkkk kkkk kkkk kkkk dddd
+    $if (type == MVC_PIC24_IMM16 && rd(ln, LL_MACHINE) == EM_DSPIC30F_MACHINE) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, sum, -32768, 65535, 1);
+        $var: ptr at <- rdp(f, LF_AT);
+        $var: int64 d <- byte_at(at, 0) & 15;
+        $var: int64 k <- sum & 65535;
+        byte_put(at, 0, ((k & 15) <&s 4) | d);
+        byte_put(at, 1, (k >&s 4) & 255);
+        byte_put(at, 2, 32 | ((k >&s 12) & 15));
+        byte_put(at, 3, 0);
+        $ret;
+    }
+    # PIC24 IVT 24 bit program word (4 bytes with phantom 0x00): PC = (S + A) >> 1
+    $if (type == MVC_PIC24_PC24 && rd(ln, LL_MACHINE) == EM_DSPIC30F_MACHINE) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, sum, 0, 16777212, 4);
+        $var: int64 pc <- sum >&s 1;
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, pc & 255);
+        byte_put(at, 1, (pc >&s 8) & 255);
+        byte_put(at, 2, (pc >&s 16) & 127);
+        byte_put(at, 3, 0);
+        $ret;
+    }
     lk_refuse(cx, f, "a relocation type this linker does not have");
 }

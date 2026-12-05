@@ -1,0 +1,128 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, PIC24 / dsPIC: functions, interrupt handlers, the assembly text and the development trap stubs.
+# Hardware stack W15 grows UPWARD; W14 is the frame pointer via LNK #frame / ULNK; SPLIM provides hardware
+# stack overflow detection alongside the development software check against __mvc_stack_limit.
+
+$const: int64 P24_LARGEST_FRAME <- 16380;
+
+$fn: p24_prologue(ptr cx, ptr rf) -> void {
+    # an interrupt handler saves W0..W13 (hardware already stacks PC and SR<7:0>)
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        out_line(cx, "    push.d w0\n    push.d w2\n    push.d w4\n    push.d w6\n    push.d w8\n    push.d w10\n    push.d w12");
+    }
+    $var: int64 frame <- rd(rf, RF_P24_FRAME);
+    $if (bare_on(cx)) {
+        # development build: check W15 + frame + max_outgoing + 8 < __mvc_stack_limit (upward stack)
+        $var: int64 needed <- frame + rd(rf, RF_P24_OUTGOING) + 8;
+        $var: int64 site <- bare_site(cx, BARE_STACK);
+        $var: int64 full <- local_label(cx);
+        $var: int64 fine <- local_label(cx);
+        out_with(cx, "    mov #", needed & 65535, ",w8");
+        out_line(cx, "    add w15,w8,w8");
+        p24_to(cx, "bra c,", full);
+        out_line(cx, "    mov #__mvc_stack_limit,w9\n    cp w8,w9");
+        p24_to(cx, "bra ltu,", fine);
+        p24_ok(cx, full);
+        out_with(cx, "    goto .Lbs", site, "");
+        p24_ok(cx, fine);
+    }
+    out_with(cx, "    lnk #", frame, "");
+}
+$fn: p24_epilogue(ptr cx, ptr rf) -> void {
+    out_line(cx, "    ulnk");
+    $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    return"); $ret; }
+    out_line(cx, "    pop.d w12\n    pop.d w10\n    pop.d w8\n    pop.d w6\n    pop.d w4\n    pop.d w2\n    pop.d w0\n    retfie");
+}
+# development trap stubs: pass (kind, file, line) in W0, W1, W2:W3 and jump to mvc_p24_report(_stack)
+$fn: p24_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        out_with(cx, "    mov #", rd(s, BS_KIND), ",w0");
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    clr w1"); }
+        $else { out_with(cx, "    mov #.Lbf", rd(s, BS_FILE), ",w1"); }
+        $var: int64 line <- rd(s, BS_LINE);
+        $if ((line & 65535) == 0) { out_line(cx, "    clr w2"); }
+        $else { out_with(cx, "    mov #", line & 65535, ",w2"); }
+        $if (((line >&s 16) & 65535) == 0) { out_line(cx, "    clr w3"); }
+        $else { out_with(cx, "    mov #", (line >&s 16) & 65535, ",w3"); }
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    goto mvc_p24_report_stack"); }
+        $else { out_line(cx, "    goto mvc_p24_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: p24_arg_even(ptr cx, ptr f) -> int64 {
+    $var: ptr widths <- parameter_widths(cx, f);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) { total <- total + size_of_width(list_get(widths, i)); i <- i + 1; }
+    $ret (total + 1) & -2;
+}
+$fn: p24_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { p24_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, P24_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+        $var: int64 temps_end <- 8 * rd(f, IF_TEMPS);
+        wr(rf, RF_P24_TEMPS_END, temps_end);
+        $var: int64 frame <- (temps_end + rd(rf, RF_LOCALS) + 1) & -2;
+        $if (frame > P24_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "PIC24: the frame of this function is larger than 16380 bytes"); }
+        wr(rf, RF_P24_FRAME, frame);
+        wr(rf, RF_P24_OUTGOING, p24_outgoing(cx, f));
+        wr(rf, RF_P24_ARGEVEN, p24_arg_even(cx, f));
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        $if ((bits & ATTR_INTERRUPT) != 0) {
+            $if (list_len(parameter_widths(cx, f)) != 0) { fail(cx, rdp(f, IF_AT), "bad_interrupt", "PIC24: an interrupt handler takes nothing"); }
+            wr(rf, RF_INTERRUPT, 1);
+        }
+        bare_location(cx, rdp(f, IF_AT));
+        p24_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            p24_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        p24_epilogue(cx, rf);
+        p24_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: p24_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { p24_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    p24_runtime(cx);
+    out_data(cx, ".2byte");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+}

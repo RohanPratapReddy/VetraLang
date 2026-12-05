@@ -1,0 +1,520 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, PIC24 / dsPIC: instruction selection (docs/platform/vdk/34-mvc-assembler-and-objects.md).
+# Pointers are 16-bit little-endian data addresses. Hardware stack W15 grows UPWARD; W14 is the frame pointer
+# allocated via LNK #frame_size (even, <= 16380 bytes) and released via ULNK.
+# Frame layout relative to W14:
+#   [W14 + 0 .. W14 + 8*IF_TEMPS - 1]                         : 8-byte temporary slots (word-aligned)
+#   [W14 + 8*IF_TEMPS .. W14 + 8*IF_TEMPS + IF_LOCALS - 1]    : local variables
+#   [W14 - 6 - arg_even .. W14 - 7]                           : incoming arguments (packed by size, padded to even)
+# Results return in W0..W3.
+
+$const: int64 RF_P24_FRAME <- 56;
+$const: int64 RF_P24_OUTGOING <- 64;
+$const: int64 RF_P24_ARGEVEN <- 72;
+$const: int64 RF_P24_TEMPS_END <- 80;
+$const: int64 P24_FRAME_BYTES <- 88;
+
+# ---- helpers ----------------------------------------------------------------------------------------------------------------------------
+$fn: p24_call(ptr cx, ptr routine) -> void { out_named(cx, "    call ", routine, ""); }
+$fn: p24_ok(ptr cx, int64 label) -> void { out_with(cx, ".Lok", label, ":"); }
+$fn: p24_to(ptr cx, ptr jump, int64 label) -> void {
+    out_text(cx, "    ");
+    out_text(cx, jump);
+    out_with(cx, " .Lok", label, "");
+}
+# W8 <- W14 + offset (signed offset)
+$fn: p24_at_fp(ptr cx, int64 offset) -> void {
+    $if (offset == 0) { out_line(cx, "    mov w14,w8"); }
+    $else $if (offset > 0 && offset <= 31) { out_with(cx, "    add w14,#", offset, ",w8"); }
+    $else $if (offset < 0 && offset >= -31) { out_with(cx, "    sub w14,#", 0 - offset, ",w8"); }
+    $else $if (offset > 0) {
+        out_with(cx, "    mov #", offset & 65535, ",w8");
+        out_line(cx, "    add w14,w8,w8");
+    } $else {
+        out_with(cx, "    mov #", (0 - offset) & 65535, ",w8");
+        out_line(cx, "    sub w14,w8,w8");
+    }
+}
+$fn: p24_slot_off(int64 t) -> int64 { $ret 8 * t; }
+$fn: p24_local_off(ptr rf, int64 a) -> int64 { $ret rd(rf, RF_P24_TEMPS_END) + rd(rf, RF_LOCALS) - a; }
+$fn: p24_slot(ptr cx, int64 t) -> void { p24_at_fp(cx, p24_slot_off(t)); }
+$fn: p24_get_a(ptr cx, int64 t) -> void { p24_slot(cx, t); p24_call(cx, "mvc_p24_get_a"); }
+$fn: p24_get_b(ptr cx, int64 t) -> void { p24_slot(cx, t); p24_call(cx, "mvc_p24_get_b"); }
+$fn: p24_put_a(ptr cx, int64 t) -> void { p24_slot(cx, t); p24_call(cx, "mvc_p24_put_a"); }
+$fn: p24_put_word(ptr cx, int64 d) -> void { p24_slot(cx, d); p24_call(cx, "mvc_p24_put_word"); }
+# W8 <- 16-bit pointer held in low word of temporary t
+$fn: p24_pointer(ptr cx, int64 t) -> void {
+    p24_slot(cx, t);
+    out_line(cx, "    mov [w8],w8");
+}
+# sets Z flag if temporary t is zero
+$fn: p24_test(ptr cx, int64 t) -> void { p24_slot(cx, t); p24_call(cx, "mvc_p24_test"); }
+$fn: p24_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
+    $if (n == 1) { $ret one; }
+    $if (n == 2) { $ret two; }
+    $ret four;
+}
+$fn: p24_store_result(ptr cx, int64 w, int64 d) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n < 8) {
+        $if (signed_width(w)) { p24_call(cx, p24_by_width(n, "mvc_p24_sx1", "mvc_p24_sx2", "mvc_p24_sx4")); }
+        $else { p24_call(cx, p24_by_width(n, "mvc_p24_zx1", "mvc_p24_zx2", "mvc_p24_zx4")); }
+    }
+    p24_put_a(cx, d);
+}
+# load 64-bit immediate v into A (W0..W3)
+$fn: p24_literal(ptr cx, int64 v) -> void {
+    $var: int64 w0 <- v & 65535;
+    $var: int64 w1 <- (v >&s 16) & 65535;
+    $var: int64 w2 <- (v >&s 32) & 65535;
+    $var: int64 w3 <- (v >&s 48) & 65535;
+    $if (w0 == 0) { out_line(cx, "    clr w0"); } $else { out_with(cx, "    mov #", w0, ",w0"); }
+    $if (w1 == 0) { out_line(cx, "    clr w1"); } $else { out_with(cx, "    mov #", w1, ",w1"); }
+    $if (w2 == 0) { out_line(cx, "    clr w2"); } $else { out_with(cx, "    mov #", w2, ",w2"); }
+    $if (w3 == 0) { out_line(cx, "    clr w3"); } $else { out_with(cx, "    mov #", w3, ",w3"); }
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+$fn: p24_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    goto .Lbs", bare_site(cx, kind), ""); $ret; }
+    $var: int64 label <- local_label(cx);
+    out_line(cx, "    mov 0x0042,w9\n    ior #0x00e0,w9\n    mov w9,0x0042");
+    p24_ok(cx, label);
+    p24_to(cx, "bra", label);
+}
+$fn: p24_check(ptr cx, ptr jump, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    p24_to(cx, jump, label);
+    p24_trap(cx, kind);
+    p24_ok(cx, label);
+}
+# continues when A fits width w (fits returns C=0), else traps
+$fn: p24_check_fits(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n >= 8) { $ret; }
+    $if (signed_width(w)) { p24_call(cx, p24_by_width(n, "mvc_p24_fits_s1", "mvc_p24_fits_s2", "mvc_p24_fits_s4")); }
+    $else { p24_call(cx, p24_by_width(n, "mvc_p24_fits_u1", "mvc_p24_fits_u2", "mvc_p24_fits_u4")); }
+    p24_check(cx, "bra nc,", TRAP_OVERFLOW);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+$fn: p24_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic <- op == B_SHR && signed_width(w);
+    $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
+        out_with(cx, "    mov #", bits, ",w9");
+        p24_call(cx, "mvc_p24_count");
+        $if ((w & W_CHECK_SHIFT) != 0) { p24_check(cx, "bra nc,", TRAP_SHIFT); }
+        $else {
+            $var: int64 fine <- local_label(cx);
+            p24_to(cx, "bra nc,", fine);
+            $if (arithmetic) { out_with(cx, "    mov #", bits - 1, ",w9"); }
+            $else { out_line(cx, "    clr w0\n    clr w1\n    clr w2\n    clr w3\n    clr w9"); }
+            p24_ok(cx, fine);
+        }
+    } $else {
+        out_with(cx, "    mov #", bits - 1, ",w9");
+        out_line(cx, "    and w4,w9,w9");
+    }
+    $if (op == B_SHL) { p24_call(cx, "mvc_p24_shift_left"); }
+    $else $if (arithmetic) { p24_call(cx, "mvc_p24_shift_arithmetic"); }
+    $else { p24_call(cx, "mvc_p24_shift_right"); }
+}
+$fn: p24_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        p24_test(cx, b);
+        p24_check(cx, "bra nz,", TRAP_DIVIDE);
+    }
+    p24_get_a(cx, a);
+    p24_get_b(cx, b);
+    $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+        p24_call(cx, "mvc_p24_smallest");
+        p24_check(cx, "bra nc,", TRAP_OVERFLOW);
+    }
+    $if (!s) { p24_call(cx, "mvc_p24_divide"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { p24_call(cx, "mvc_p24_divide_floor"); }
+    $else { p24_call(cx, "mvc_p24_divide_signed"); }
+    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
+        out_line(cx, "    mov w10,w0\n    mov w11,w1\n    mov w12,w2\n    mov w13,w3");
+    }
+    $if ((w & W_CHECK_OVERFLOW) != 0) { p24_check_fits(cx, w); }
+    p24_store_result(cx, w, d);
+}
+# call a two-argument 64-bit helper (e.g. mvc_mul_overflow_u64 / i64) with 16 bytes pushed on W15
+$fn: p24_call_pair(ptr cx, ptr helper, int64 a, int64 b) -> void {
+    out_line(cx, "    add w15,#16,w15");
+    p24_get_a(cx, a);
+    out_line(cx, "    sub w15,#16,w8");
+    p24_call(cx, "mvc_p24_put_a");
+    p24_get_a(cx, b);
+    out_line(cx, "    sub w15,#8,w8");
+    p24_call(cx, "mvc_p24_put_a");
+    p24_call(cx, helper);
+    out_line(cx, "    sub w15,#16,w15");
+}
+$fn: p24_binary(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $if (is_division(op)) { p24_divide(cx, d, a, b, op, w); $ret; }
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        p24_call_pair(cx, test, a, b);
+        p24_call(cx, "mvc_p24_any_a");
+        p24_check(cx, "bra z,", TRAP_OVERFLOW);
+    }
+    p24_get_a(cx, a);
+    p24_get_b(cx, b);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD) { p24_call(cx, "mvc_p24_add"); arithmetic <- true; }
+    $else $if (op == B_SUB) { p24_call(cx, "mvc_p24_subtract"); arithmetic <- true; }
+    $else $if (op == B_MUL) { p24_call(cx, "mvc_p24_multiply"); }
+    $else $if (op == B_AND) { p24_call(cx, "mvc_p24_and"); }
+    $else $if (op == B_OR) { p24_call(cx, "mvc_p24_or"); }
+    $else $if (op == B_XOR) { p24_call(cx, "mvc_p24_xor"); }
+    $else { p24_shift(cx, op, w); }
+    $if (arithmetic && check && size_of_width(w) == 8) {
+        $if (signed_width(w)) { p24_check(cx, "bra nov,", TRAP_OVERFLOW); }
+        $else $if (op == B_ADD) { p24_check(cx, "bra nc,", TRAP_OVERFLOW); }
+        $else { p24_check(cx, "bra c,", TRAP_OVERFLOW); }
+    }
+    $if (check && (arithmetic || op == B_MUL)) { p24_check_fits(cx, w); }
+    p24_store_result(cx, w, d);
+}
+# branch on cond to set W0 = 1, else W0 = 0
+$fn: p24_bool_cc(ptr cx, ptr cond) -> void {
+    $var: int64 done <- local_label(cx);
+    out_line(cx, "    mov #1,w0");
+    p24_to(cx, cond, done);
+    out_line(cx, "    clr w0");
+    p24_ok(cx, done);
+}
+$fn: p24_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { p24_get_a(cx, b); p24_get_b(cx, a); }
+    $else { p24_get_a(cx, a); p24_get_b(cx, b); }
+    $if (c == C_EQ || c == C_NE) {
+        p24_call(cx, "mvc_p24_xor");
+        p24_call(cx, "mvc_p24_any_a");
+        $if (c == C_EQ) { p24_bool_cc(cx, "bra z,"); }
+        $else { p24_bool_cc(cx, "bra nz,"); }
+    } $else {
+        p24_call(cx, "mvc_p24_subtract");
+        $var: bool s <- signed_width(w);
+        $var: bool want_less <- c == C_LT || c == C_GT;
+        $if (s && want_less) { p24_bool_cc(cx, "bra lt,"); }
+        $else $if (s && !want_less) { p24_bool_cc(cx, "bra ge,"); }
+        $else $if (want_less) { p24_bool_cc(cx, "bra ltu,"); }
+        $else { p24_bool_cc(cx, "bra geu,"); }
+    }
+    p24_put_word(cx, d);
+}
+$fn: p24_negate(ptr cx, int64 d, int64 a, int64 w) -> void {
+    p24_get_a(cx, a);
+    p24_call(cx, "mvc_p24_negate");
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        $if (size_of_width(w) == 8) { p24_check(cx, "bra nov,", TRAP_OVERFLOW); }
+        $else { p24_check_fits(cx, w); }
+    }
+    p24_store_result(cx, w, d);
+}
+$fn: p24_constant(ptr cx, int64 d, int64 v) -> void {
+    $if (v >= 0 && v < 65536) {
+        $if (v == 0) { out_line(cx, "    clr w0"); }
+        $else { out_with(cx, "    mov #", v, ",w0"); }
+        p24_put_word(cx, d);
+    } $else {
+        p24_literal(cx, v);
+        p24_put_a(cx, d);
+    }
+}
+# continues when unsigned A < B (sub/subb leaves C=0 -> ltu), else traps
+$fn: p24_check_below(ptr cx, int64 kind) -> void {
+    p24_call(cx, "mvc_p24_subtract");
+    p24_check(cx, "bra ltu,", kind);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+$fn: p24_load(ptr cx, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    p24_pointer(cx, a);
+    $if ((w & W_VOLATILE) != 0 && n <= 2) {
+        $if (n == 1) { out_line(cx, "    mov.b [w8],w0"); }
+        $else { out_line(cx, "    mov [w8],w0"); }
+    } $else {
+        out_with(cx, "    mov #", n, ",w9");
+        p24_call(cx, "mvc_p24_load");
+    }
+    p24_store_result(cx, w, d);
+}
+$fn: p24_store(ptr cx, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    p24_get_a(cx, b);
+    p24_pointer(cx, a);
+    $if ((w & W_VOLATILE) != 0 && n <= 2) {
+        $if (n == 1) { out_line(cx, "    mov.b w0,[w8]"); }
+        $else { out_line(cx, "    mov w0,[w8]"); }
+    } $else {
+        out_with(cx, "    mov #", n, ",w9");
+        p24_call(cx, "mvc_p24_store");
+    }
+}
+$fn: p24_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    $if (count > 32767) { die("error[unsupported_target]: PIC24: an object of more than 32767 bytes"); }
+    $if (copy) {
+        p24_pointer(cx, b);
+        out_line(cx, "    mov w8,w9");
+    }
+    p24_pointer(cx, a);
+    out_with(cx, "    mov #", count, ",w10");
+    $if (copy) { p24_call(cx, "mvc_p24_copy"); }
+    $else { p24_call(cx, "mvc_p24_clear"); }
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+$fn: p24_outgoing(ptr cx, ptr f) -> int64 {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 most <- 0;
+    $var: int64 now <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_ARGUMENT) { now <- now + size_of_width(rd(i, IR_W)); }
+        $if (rd(i, IR_OP) == IR_CALL) {
+            $var: int64 even <- (now + 1) & -2;
+            $if (even > most) { most <- even; }
+            now <- 0;
+        }
+        $if (rd(i, IR_OP) == IR_BINARY && narrow_check_helper(rd(i, IR_C), rd(i, IR_W)) as int64 != 0 && most < 16) { most <- 16; }
+        off <- off + IR_BYTES;
+    }
+    $ret most;
+}
+$fn: p24_sp_add(ptr cx, int64 n) -> void {
+    $if (n == 0) { $ret; }
+    $if (n <= 31) { out_with(cx, "    add w15,#", n, ",w15"); }
+    $else { out_with(cx, "    mov #", n, ",w8\n    add w15,w8,w15"); }
+}
+$fn: p24_sp_sub(ptr cx, int64 n) -> void {
+    $if (n == 0) { $ret; }
+    $if (n <= 31) { out_with(cx, "    sub w15,#", n, ",w15"); }
+    $else { out_with(cx, "    mov #", n, ",w8\n    sub w15,w8,w15"); }
+}
+$fn: p24_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { total <- total + size_of_width(list_get(args, i + 1)); i <- i + 2; }
+    $var: int64 even <- (total + 1) & -2;
+    p24_sp_add(cx, even);
+    $var: int64 at <- 0;
+    i <- 0;
+    $while (i < list_len(args)) {
+        $var: int64 n <- size_of_width(list_get(args, i + 1));
+        p24_get_a(cx, list_get(args, i));
+        $var: int64 back <- even - at;
+        $if (back <= 31) { out_with(cx, "    sub w15,#", back, ",w8"); }
+        $else { out_with(cx, "    mov #", back, ",w8\n    sub w15,w8,w8"); }
+        out_with(cx, "    mov #", n, ",w9");
+        p24_call(cx, "mvc_p24_store");
+        at <- at + n;
+        i <- i + 2;
+    }
+    $if (name as int64 != 0) { p24_call(cx, name); }
+    $else {
+        # function pointer holds 4-byte-aligned ELF byte address; PIC24 CALL Wn expects PC = byte_addr >> 1
+        p24_pointer(cx, target);
+        out_line(cx, "    lsr w8,#1,w8\n    call w8");
+    }
+    p24_sp_sub(cx, even);
+    list_cut(args, 0);
+    $if (d >= 0) { p24_store_result(cx, w, d); }
+}
+# incoming argument byte off lies at W14 - 6 - arg_even + off
+$fn: p24_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: ptr widths <- parameter_widths(cx, rdp(rf, RF_FN));
+    $var: int64 at <- 0;
+    $var: int64 j <- 0;
+    $while (j < k) { at <- at + size_of_width(list_get(widths, j)); j <- j + 1; }
+    $var: int64 n <- size_of_width(w);
+    p24_at_fp(cx, 0 - 6 - rd(rf, RF_P24_ARGEVEN) + at);
+    out_with(cx, "    mov #", n, ",w9");
+    p24_call(cx, "mvc_p24_load");
+    p24_at_fp(cx, p24_local_off(rf, offset));
+    out_with(cx, "    mov #", n, ",w9");
+    p24_call(cx, "mvc_p24_store");
+}
+$fn: p24_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# up to four inputs of 16 bits arrive in W0..W3; output of 1 or 2 bytes from W0
+$fn: p24_assembly(ptr cx, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 count <- list_len(inputs);
+    $if (count > 4) { die("error[bad_assembly]: an $asm block for the PIC24 takes at most four inputs: W0 to W3"); }
+    $var: int64 k <- count - 1;
+    $while (k >= 0) {
+        p24_pointer(cx, list_get(inputs, k));
+        out_with(cx, "    mov w8,w", k, "");
+        k <- k - 1;
+    }
+    p24_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
+        $if (n > 2) { die("error[bad_assembly]: an $asm block for the PIC24 gives an output of one or two bytes, from W0"); }
+        out_line(cx, "    mov w0,w9");
+        p24_pointer(cx, rd(record, AS_OUT));
+        $if (n == 1) { out_line(cx, "    mov.b w9,[w8]"); }
+        $else { out_line(cx, "    mov w9,[w8]"); }
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# single processor: push SR (0x0042), set IPL<2:0> = 7 (bits 7..5 = 0x00E0) to mask user interrupts, pop SR afterwards
+$fn: p24_hold(ptr cx) -> void { out_line(cx, "    push 0x0042\n    mov 0x0042,w9\n    ior #0x00e0,w9\n    mov w9,0x0042"); }
+$fn: p24_release(ptr cx) -> void { out_line(cx, "    pop 0x0042"); }
+$fn: p24_atomic_load(ptr cx, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    p24_pointer(cx, a);
+    p24_hold(cx);
+    out_with(cx, "    mov #", n, ",w9");
+    p24_call(cx, "mvc_p24_load");
+    p24_release(cx);
+    p24_store_result(cx, w, d);
+}
+$fn: p24_atomic_store(ptr cx, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    p24_get_a(cx, b);
+    p24_pointer(cx, a);
+    p24_hold(cx);
+    out_with(cx, "    mov #", n, ",w9");
+    p24_call(cx, "mvc_p24_store");
+    p24_release(cx);
+}
+$fn: p24_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    p24_get_a(cx, c);
+    out_line(cx, "    mov w0,w10\n    mov w1,w11\n    mov w2,w12\n    mov w3,w13");
+    p24_get_b(cx, b);
+    p24_pointer(cx, a);
+    $var: int64 end <- local_label(cx);
+    p24_hold(cx);
+    out_line(cx, "    push w8");
+    out_with(cx, "    mov #", n, ",w9");
+    p24_call(cx, "mvc_p24_load");
+    out_line(cx, "    pop w8");
+    $if (n == 1) { out_line(cx, "    cp.b w0,w4"); p24_to(cx, "bra nz,", end); }
+    $else $if (n == 2) { out_line(cx, "    cp w0,w4"); p24_to(cx, "bra nz,", end); }
+    $else $if (n == 4) {
+        out_line(cx, "    cp w0,w4"); p24_to(cx, "bra nz,", end);
+        out_line(cx, "    cp w1,w5"); p24_to(cx, "bra nz,", end);
+    } $else {
+        out_line(cx, "    cp w0,w4"); p24_to(cx, "bra nz,", end);
+        out_line(cx, "    cp w1,w5"); p24_to(cx, "bra nz,", end);
+        out_line(cx, "    cp w2,w6"); p24_to(cx, "bra nz,", end);
+        out_line(cx, "    cp w3,w7"); p24_to(cx, "bra nz,", end);
+    }
+    out_line(cx, "    push w0\n    push w1\n    push w2\n    push w3\n    mov w10,w0\n    mov w11,w1\n    mov w12,w2\n    mov w13,w3");
+    out_with(cx, "    mov #", n, ",w9");
+    p24_call(cx, "mvc_p24_store");
+    out_line(cx, "    pop w3\n    pop w2\n    pop w1\n    pop w0");
+    p24_ok(cx, end);
+    p24_release(cx);
+    p24_store_result(cx, w, d);
+}
+$fn: p24_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    p24_get_b(cx, b);
+    p24_pointer(cx, a);
+    p24_hold(cx);
+    out_line(cx, "    push w8");
+    out_with(cx, "    mov #", n, ",w9");
+    p24_call(cx, "mvc_p24_load");
+    out_line(cx, "    mov w0,w10\n    mov w1,w11\n    mov w2,w12\n    mov w3,w13");
+    p24_call(cx, "mvc_p24_add");
+    out_line(cx, "    pop w8");
+    out_with(cx, "    mov #", n, ",w9");
+    p24_call(cx, "mvc_p24_store");
+    p24_release(cx);
+    out_line(cx, "    mov w10,w0\n    mov w11,w1\n    mov w12,w2\n    mov w13,w3");
+    p24_store_result(cx, w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: p24_jump(ptr cx, ptr rf, ptr kind, int64 label) -> void {
+    out_text(cx, "    bra ");
+    rv_local_label(cx, rf, kind, label);
+    out_byte(cx, 10);
+}
+$fn: p24_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) { p24_constant(cx, d, a); }
+    $else $if (op == IR_LOCAL) {
+        p24_at_fp(cx, p24_local_off(rf, a));
+        out_line(cx, "    mov w8,w0");
+        p24_put_word(cx, d);
+    } $else $if (op == IR_SYMBOL) {
+        out_named(cx, "    mov #", a as ptr, ",w0");
+        p24_put_word(cx, d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    mov #.Lstr", a, ",w0");
+        p24_put_word(cx, d);
+    } $else $if (op == IR_LOAD) { p24_load(cx, d, a, w); }
+    $else $if (op == IR_STORE) { p24_store(cx, a, b, w); }
+    $else $if (op == IR_COPY) { p24_bytes(cx, true, a, b, c); }
+    $else $if (op == IR_ZERO) { p24_bytes(cx, false, a, b, c); }
+    $else $if (op == IR_BINARY) { p24_binary(cx, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { p24_compare(cx, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        p24_test(cx, a);
+        p24_bool_cc(cx, "bra z,");
+        p24_put_word(cx, d);
+    } $else $if (op == IR_INVERT) {
+        p24_get_a(cx, a);
+        p24_call(cx, "mvc_p24_invert");
+        p24_store_result(cx, w, d);
+    } $else $if (op == IR_NEGATE) { p24_negate(cx, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        p24_get_a(cx, a);
+        p24_store_result(cx, w, d);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { p24_jump(cx, rf, "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        p24_test(cx, a);
+        $if (op == IR_JUMP_ZERO) { out_text(cx, "    bra z,"); } $else { out_text(cx, "    bra nz,"); }
+        rv_local_label(cx, rf, "b", c);
+        out_byte(cx, 10);
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { p24_invoke(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { p24_get_a(cx, a); }
+        p24_jump(cx, rf, "r", 0);
+    } $else $if (op == IR_PARAMETER) { p24_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { p24_atomic_load(cx, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { p24_atomic_store(cx, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { p24_exchange_if(cx, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { p24_fetch_add(cx, d, a, b, w); }
+    $else $if (op == IR_FENCE) { }
+    $else $if (op == IR_BOUNDS) {
+        p24_literal(cx, c);
+        out_line(cx, "    mov w0,w4\n    mov w1,w5\n    mov w2,w6\n    mov w3,w7");
+        p24_get_a(cx, a);
+        p24_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        p24_get_a(cx, a);
+        p24_get_b(cx, b);
+        p24_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { p24_assembly(cx, a as ptr); }
+    $else $if (op == IR_TRAP) { p24_trap(cx, c); }
+    $else { die("mvc: an instruction the PIC24 back end does not have"); }
+}
