@@ -169,9 +169,9 @@ numbers from `freebsd/freebsd-src` release 14.2.0, `apple-oss-distributions/xnu`
 | :--- | :--- | :--- |
 | FreeBSD (x86-64, AArch64, RV64) | the entry mvc writes | null, wild, stack exhausted, calls through null, illegal instructions and arithmetic faults, with the line and the callers |
 | macOS (AArch64, x86-64) | a constructor (`__mod_init_func`) of the program that holds `main` | the same; the runtime declares `sigaction` and `sigaltstack`, so a program's own declarations must agree. `arm64e` is not covered |
-| OpenBSD | a constructor (`.init_array`) | kind and null or wild only, no line (the state records are not read); no signal stack, so a used up stack ends the program silently |
-| NetBSD, AArch64 | a constructor (`.init_array`) | kind and null or wild only, no line; signal stack set |
-| NetBSD, x86-64 with direct calls | not installed | the handler's way back would have to be written by mvc |
+| OpenBSD (x86-64, AArch64, RV64) | a constructor (`.init_array`) | with the line and the callers, from `struct sigcontext` of each processor; no signal stack, so a used up stack ends the program silently |
+| NetBSD, AArch64 | a constructor (`.init_array`) | with the line and the callers; signal stack set |
+| NetBSD, x86-64 with direct calls | the entry mvc writes, by `__sigaction_sigtramp` (340, version 2) and `__sigaltstack14` (281) | the same as FreeBSD; the way back the kernel asks for is a function that ends the program, since the handler never returns |
 
 A handler the program installs for one of these signals replaces the report.
 

@@ -294,13 +294,13 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
     mvc_development_leave();
 }
 
-# FreeBSD, macOS, OpenBSD and NetBSD on AArch64: null and wild access reports through signals. Record places, flags and numbers from the
-# systems' headers (freebsd-src release 14.2.0, apple-oss-distributions/xnu, openbsd/src and NetBSD/src); written from them, never run on one
-# of these systems. FreeBSD and macOS also give the line, from the interrupted state; OpenBSD and NetBSD report the kind of the fault and the
-# address only, since their state records differ by processor and are not established here. OpenBSD gets no signal stack (its rules for such
-# memory are not established here), so a stack used up ends the program there without a report. No stack, time or memory budget.
-@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", all(target_os = "netbsd", target_arch = "aarch64"))) $struct: MvcSystemStack { uint64 base; uint64 size; uint64 flags; }
-@cfg(any(target_os = "freebsd", target_os = "macos", all(target_os = "netbsd", target_arch = "aarch64"))) $var: Arr[uint8:65536] mvc_development_other_stack;
+# FreeBSD, macOS, OpenBSD and NetBSD: null and wild access reports through signals, with the line and the callers from the interrupted
+# state. Record places, flags and numbers from the systems' headers and kernel sources (freebsd-src release 14.2.0,
+# apple-oss-distributions/xnu, openbsd/src and NetBSD/src); written from them, never run on one of these systems. OpenBSD gets no signal
+# stack (its rules for such memory are not established here), so a stack used up ends the program there without a report. No stack, time or
+# memory budget.
+@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd")) $struct: MvcSystemStack { uint64 base; uint64 size; uint64 flags; }
+@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "netbsd")) $var: Arr[uint8:65536] mvc_development_other_stack;
 
 # the place of the faulting address in the signal's record
 @cfg(any(target_os = "freebsd", target_os = "macos")) $const: int64 MVC_DEVELOPMENT_ADDRESS_AT <- 24;
@@ -332,8 +332,33 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
 @cfg(all(target_os = "macos", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 0;
 @cfg(all(target_os = "macos", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 72;
 @cfg(all(target_os = "macos", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 144;
+# OpenBSD: the third argument is the struct sigcontext of the processor itself
+@cfg(target_os = "openbsd") $fn: mvc_development_state(ptr context) -> uint64 { $ret context as uint64; }
+@cfg(all(target_os = "openbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 96;
+@cfg(all(target_os = "openbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 168;
+@cfg(all(target_os = "openbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 192;
+@cfg(all(target_os = "openbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 0;
+@cfg(all(target_os = "openbsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 272;
+@cfg(all(target_os = "openbsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 24;
+@cfg(all(target_os = "openbsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 8;
+@cfg(all(target_os = "openbsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 16;
+@cfg(all(target_os = "openbsd", target_arch = "riscv64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 96;
+@cfg(all(target_os = "openbsd", target_arch = "riscv64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 256;
+@cfg(all(target_os = "openbsd", target_arch = "riscv64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 16;
+@cfg(all(target_os = "openbsd", target_arch = "riscv64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 8;
+# NetBSD: the third argument is the ucontext record; the general registers start 56 bytes in on x86-64 (numbered by the frame_regs header)
+# and 64 bytes in on AArch64 (x0 to x30, then the stack pointer and the interrupted address)
+@cfg(target_os = "netbsd") $fn: mvc_development_state(ptr context) -> uint64 { $ret context as uint64; }
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 152;
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 224;
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 248;
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 0;
+@cfg(all(target_os = "netbsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_FRAME <- 296;
+@cfg(all(target_os = "netbsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_HERE <- 320;
+@cfg(all(target_os = "netbsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_STACK <- 312;
+@cfg(all(target_os = "netbsd", target_arch = "aarch64")) $const: int64 MVC_DEVELOPMENT_BSD_LINK <- 304;
 
-@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", all(target_os = "netbsd", target_arch = "aarch64")))
+@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"))
 $fn: mvc_development_system_kind(int64 kind, uint64 address) -> void {
     $if (kind == 4) { mvc_development_say("mvc fault: invalid instruction\n"); }
     $else $if (kind == 8) { mvc_development_say("mvc fault: arithmetic fault\n"); }
@@ -341,7 +366,7 @@ $fn: mvc_development_system_kind(int64 kind, uint64 address) -> void {
     $else { mvc_development_say("mvc fault: invalid memory access\n"); }
 }
 # the table of lines, asked for from the glue of the compiler
-@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", all(target_os = "netbsd", target_arch = "aarch64")))
+@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"))
 $fn: mvc_development_system_table() -> void {
     $unsafe {
         mvc_development_table <- mvc_system_lines();
@@ -349,12 +374,12 @@ $fn: mvc_development_system_table() -> void {
     }
 }
 # the call through null left its way back on the stack (x86_64) or in the link register
-@cfg(all(any(target_os = "freebsd", target_os = "macos"), target_arch = "x86_64"))
+@cfg(all(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"), target_arch = "x86_64"))
 $fn: mvc_development_system_back(uint64 state) -> uint64 { $ret load_u64(load_u64((state + MVC_DEVELOPMENT_BSD_STACK as uint64) as ptr) as ptr); }
-@cfg(all(any(target_os = "freebsd", target_os = "macos"), not(target_arch = "x86_64")))
+@cfg(all(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"), not(target_arch = "x86_64")))
 $fn: mvc_development_system_back(uint64 state) -> uint64 { $ret load_u64((state + MVC_DEVELOPMENT_BSD_LINK as uint64) as ptr); }
 
-@cfg(any(target_os = "freebsd", target_os = "macos"))
+@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"))
 $extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, ptr context) -> void {
     $if (mvc_development_reporting != 0) { mvc_development_leave(); }
     mvc_development_reporting <- 1;
@@ -376,14 +401,6 @@ $extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, pt
     }
     mvc_development_say("  change: look at the line shown and at what it was given\n");
     mvc_development_callers(load_u64((state + MVC_DEVELOPMENT_BSD_FRAME as uint64) as ptr));
-    mvc_development_leave();
-}
-@cfg(any(target_os = "openbsd", all(target_os = "netbsd", target_arch = "aarch64")))
-$extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, ptr context) -> void {
-    $if (mvc_development_reporting != 0) { mvc_development_leave(); }
-    mvc_development_reporting <- 1;
-    mvc_development_system_kind(number as int64, load_u64((information as uint64 + MVC_DEVELOPMENT_ADDRESS_AT as uint64) as ptr));
-    mvc_development_say("  no source line: the interrupted state of this system is not read\n");
     mvc_development_leave();
 }
 
@@ -435,8 +452,29 @@ $extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, pt
     $unsafe { sigaltstack((&other) as ptr, 0 as ptr); }
 }
 @cfg(target_os = "openbsd") $fn: mvc_development_system_ground() -> void { }
-# NetBSD: the C library's present forms have these names
-@cfg(all(target_os = "netbsd", target_arch = "aarch64")) $struct: MvcSystemSignal { uint64 handler; uint32 mask0; uint32 mask1; uint32 mask2; uint32 mask3; uint32 flags; uint32 spare; }
+# NetBSD: on x86-64 direct calls (__sigaction_sigtramp 340 with a way back of the program's own, version 2 of the siginfo form, and
+# __sigaltstack14 281); on AArch64 the C library's present forms, which have these names
+@cfg(target_os = "netbsd") $struct: MvcSystemSignal { uint64 handler; uint32 mask0; uint32 mask1; uint32 mask2; uint32 mask3; uint32 flags; uint32 spare; }
+# the way back the kernel asks for; the handler ends the program, so it is not reached
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $extern: "C" $fn: mvc_development_system_way_back() -> void { mvc_development_leave(); }
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $fn: mvc_development_system_catch(int64 number) -> void {
+    $var: MvcSystemSignal record;
+    record.handler <- mvc_development_system_fault as ptr as uint64;
+    record.mask0 <- 0;
+    record.mask1 <- 0;
+    record.mask2 <- 0;
+    record.mask3 <- 0;
+    record.flags <- 0x45;
+    record.spare <- 0;
+    $sys_call(340, number, &record, 0, mvc_development_system_way_back as ptr, 2);
+}
+@cfg(all(target_os = "netbsd", target_arch = "x86_64")) $fn: mvc_development_system_ground() -> void {
+    $var: MvcSystemStack other;
+    other.base <- (&mvc_development_other_stack[0]) as ptr as uint64;
+    other.size <- 65536;
+    other.flags <- 0;
+    $sys_call(281, &other, 0);
+}
 @cfg(all(target_os = "netbsd", target_arch = "aarch64")) $extern: "C" {
     $fn: __sigaction_siginfo(int32 number, ptr record, ptr old) -> int32;
     $fn: __sigaltstack14(ptr stack, ptr old) -> int32;
@@ -459,8 +497,8 @@ $extern: "C" $fn: mvc_development_system_fault(int32 number, ptr information, pt
     other.flags <- 0;
     $unsafe { __sigaltstack14((&other) as ptr, 0 as ptr); }
 }
-# called before main: by the entry mvc writes (FreeBSD) or as a constructor of the program (the others)
-@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", all(target_os = "netbsd", target_arch = "aarch64")))
+# called before main: by the entry mvc writes (FreeBSD, NetBSD on x86-64) or as a constructor of the program (the others)
+@cfg(any(target_os = "freebsd", target_os = "macos", target_os = "openbsd", target_os = "netbsd"))
 $extern: "C" $fn: mvc_development_system_start() -> void {
     mvc_development_system_ground();
     mvc_development_system_catch(4);

@@ -167,12 +167,11 @@ $fn: system_fault_constructor(ptr cx) -> void {
     system_branch(cx, "    .quad ", "mvc_development_system_start");
     out_line(cx, "    .text");
 }
-# whether the development runtime of this system reports hardware faults (library/development/runtime): FreeBSD, macOS, OpenBSD, and NetBSD
-# where the C library is linked (its direct form would need a way back from the handler that mvc does not write)
+# whether the development runtime of this system reports hardware faults (library/development/runtime): FreeBSD, macOS, OpenBSD and NetBSD
 $fn: system_fault_reports(ptr cx) -> bool {
     $if (!other_system(cx) || rd(cx, X_RUNTIME) == 0) { $ret false; }
     $var: int64 os <- rd(cx, X_OS);
-    $ret os == OS_FREEBSD || os == OS_MACOS || os == OS_OPENBSD || (os == OS_NETBSD && rd(cx, X_TARGET) == TARGET_ARM64);
+    $ret os == OS_FREEBSD || os == OS_MACOS || os == OS_OPENBSD || os == OS_NETBSD;
 }
 # the entry of a user program on a system whose entry mvc writes: main runs, a development program built with --exercised writes its
 # record, and the result of main is the exit status
