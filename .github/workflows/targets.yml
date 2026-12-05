@@ -1,0 +1,347 @@
+# Runs what compl writes for other platforms on GitHub's machines. No pull request and no merge is involved.
+#
+# This workflow starts only when somebody asks for it, by pushing a commit to a branch under ci/targets (such a push changes nothing on
+# staging or main), so that the many commits of the daily work on staging cost no runner time:
+#
+#   git push origin staging:refs/heads/ci/targets            Linux: x86-64, ARM64 and RISC-V 64 (the cheap default)
+#   git push origin staging:refs/heads/ci/targets/windows    Windows
+#   git push origin staging:refs/heads/ci/targets/bsd        FreeBSD, NetBSD and OpenBSD, each in a virtual machine on the runner
+#   git push origin staging:refs/heads/ci/targets/seeds      the seed chains for ARM64 and RISC-V 64
+#   git push origin staging:refs/heads/ci/targets/macos      macOS (the jobs are skipped while compl writes no macOS image)
+#   git push origin staging:refs/heads/ci/targets/all        all of the above
+#   git push origin staging:refs/heads/ci/targets/full       all of the above and the whole of testing.yml
+#
+# When to ask: after a new target or seed stage is written and compl builds from the seed; a group alone while one platform is being worked
+# on; "all" at most once a day; "macos" (the most expensive minutes) only when macOS images exist; "full" when the ordered code is written.
+# A newer push to the same branch cancels the run before it.
+#
+# Programs are written once, on Linux, from the Vetra programs in tests/vetrac/targets. The jobs on other systems receive only those
+# programs and the files that say what each must answer: they do not check out the sources. The BSD jobs use the vmactions actions, which
+# are not from GitHub or from this project; they are pinned to a commit, get no token permission and see no source.
+name: targets
+
+on:
+  push:
+    branches: ["ci/targets", "ci/targets/**"]
+  workflow_dispatch:
+    inputs:
+      group:
+        description: what to run
+        type: choice
+        options: [linux, windows, bsd, seeds, macos, all, full]
+        default: linux
+
+permissions:
+  contents: read
+
+concurrency:
+  group: targets-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VETRA_ROOT: /opt/vetra
+
+jobs:
+  plan:
+    name: choose the groups
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      linux: ${{ steps.choose.outputs.linux }}
+      windows: ${{ steps.choose.outputs.windows }}
+      bsd: ${{ steps.choose.outputs.bsd }}
+      seeds: ${{ steps.choose.outputs.seeds }}
+      macos: ${{ steps.choose.outputs.macos }}
+      full: ${{ steps.choose.outputs.full }}
+    steps:
+      - id: choose
+        env:
+          ASKED: ${{ inputs.group }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          group=$ASKED
+          if [ -z "$group" ]; then
+            case "$BRANCH" in
+              ci/targets) group=linux ;;
+              ci/targets/*) group=${BRANCH#ci/targets/} ;;
+              *) group=linux ;;
+            esac
+          fi
+          case "$group" in
+            linux | windows | bsd | seeds | macos | all | full) ;;
+            *) echo "::error::unknown group $group"; exit 1 ;;
+          esac
+          for name in linux windows bsd seeds macos; do
+            value=false
+            case "$group" in "$name" | all | full) value=true ;; esac
+            echo "$name=$value" >> "$GITHUB_OUTPUT"
+          done
+          if [ "$group" = full ]; then echo "full=true" >> "$GITHUB_OUTPUT"; else echo "full=false" >> "$GITHUB_OUTPUT"; fi
+          echo "group: $group" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: write the programs of every target
+    needs: plan
+    if: needs.plan.outputs.linux == 'true' || needs.plan.outputs.windows == 'true' || needs.plan.outputs.bsd == 'true' || needs.plan.outputs.macos == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      macos: ${{ steps.write.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Prepare the install root and bootstrap compl
+        run: |
+          sudo mkdir -p "$VETRA_ROOT"
+          sudo chown "$(id -u):$(id -g)" "$VETRA_ROOT"
+          cp -a vetra tests "$VETRA_ROOT/"
+          mkdir -p "$VETRA_ROOT/bin"
+          sudo sysctl -w vm.overcommit_memory=1
+          export TMPDIR="$RUNNER_TEMP/compl"; mkdir -p "$TMPDIR"
+          sh "$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh" "$VETRA_ROOT/bin/compl"
+
+      - id: write
+        name: Compile the target tests for every target compl writes
+        shell: bash
+        run: |
+          set -u
+          compl="$VETRA_ROOT/bin/compl"
+          prelude="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl/prelude.vtra"
+          sources="$VETRA_ROOT/tests/vetrac/targets"
+          out="$RUNNER_TEMP/images"; mkdir -p "$out"
+          export TMPDIR="$RUNNER_TEMP/write"; mkdir -p "$TMPDIR"
+          failed=0; macos=false
+          {
+            echo "## Programs written"
+            echo "| Target | Written | Not written |"
+            echo "| :--- | :--- | :--- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for target in x86_64-linux aarch64-linux aarch64-android riscv64-linux x86_64-windows aarch64-windows \
+                        x86_64-freebsd x86_64-netbsd x86_64-openbsd aarch64-freebsd aarch64-netbsd aarch64-openbsd x86_64-macos aarch64-macos; do
+            mkdir -p "$out/$target"; : > "$out/$target/list"
+            written=0; missing=0; absent=false
+            for src in "$sources"/*.vtra; do
+              name=$(basename "$src" .vtra)
+              program="$out/$target/$name"
+              case "$target" in *-windows) program="$program.exe" ;; esac
+              if timeout 600 "$compl" "--prelude=$prelude" "--target=$target" "$src" -o "$program" > "$TMPDIR/log" 2>&1; then
+                echo "$name" >> "$out/$target/list"; written=$((written + 1))
+                for kind in rc out; do if [ -f "${src%.vtra}.$kind" ]; then cp "${src%.vtra}.$kind" "$out/$target/$name.$kind"; fi; done
+              elif grep -qF "is not part of this build" "$TMPDIR/log"; then
+                absent=true; missing=$((missing + 1))
+              else
+                echo "::error title=$target::$name does not compile"; head -10 "$TMPDIR/log"; failed=1; missing=$((missing + 1))
+              fi
+            done
+            case "$target" in *-macos) [ "$written" -gt 0 ] && macos=true ;; esac
+            note=$missing; [ "$absent" = true ] && note="$missing (compl has no back end for it yet)"
+            echo "| $target | $written | $note |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          cat > "$out/run.sh" <<'EOF'
+          #!/bin/sh
+          # sh run.sh <target> [emulator]: runs every program written for the target and judges its status and output
+          target=$1
+          emulator=${2:-}
+          here=$(cd "$(dirname "$0")" && pwd)
+          limit=""
+          command -v timeout > /dev/null 2>&1 && limit="timeout 120"
+          passed=0; failed=0
+          for name in $(cat "$here/$target/list"); do
+            program="$here/$target/$name"
+            [ -f "$program.exe" ] && program="$program.exe"
+            chmod +x "$program" 2> /dev/null
+            want=0
+            [ -f "$here/$target/$name.rc" ] && want=$(cat "$here/$target/$name.rc")
+            $limit $emulator "$program" < /dev/null > "$here/stdout" 2> "$here/stderr"
+            status=$?
+            if [ "$status" != "$want" ]; then
+              echo "FAIL $target $name: status $status, wanted $want"; cat "$here/stderr"; failed=$((failed + 1))
+            elif [ -f "$here/$target/$name.out" ] && ! cmp -s "$here/stdout" "$here/$target/$name.out"; then
+              echo "FAIL $target $name: output differs"; cat "$here/stdout"; failed=$((failed + 1))
+            else
+              echo "ok $target $name"; passed=$((passed + 1))
+            fi
+          done
+          echo "$target: passed $passed, failed $failed"
+          [ "$passed" -gt 0 ] && [ "$failed" -eq 0 ]
+          EOF
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          exit "$failed"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: images
+          path: ${{ runner.temp }}/images/
+          retention-days: 3
+
+  linux_emulated:
+    name: Linux x86-64, and ARM64 and RISC-V 64 under emulation
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.linux == 'true' && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: images
+      - name: Install the user mode emulator (on the runner only)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user
+      - name: Run
+        run: |
+          result=0
+          sh images/run.sh x86_64-linux || result=1
+          sh images/run.sh aarch64-linux qemu-aarch64 || result=1
+          sh images/run.sh riscv64-linux qemu-riscv64 || result=1
+          exit $result
+
+  linux_arm64:
+    name: Linux ARM64 on its own processor
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.linux == 'true' && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: images
+      - name: Run (the Android images use the same kernel calls; no Android system is tested)
+        run: |
+          result=0
+          sh images/run.sh aarch64-linux || result=1
+          sh images/run.sh aarch64-android || result=1
+          exit $result
+
+  windows:
+    name: Windows x86-64
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.windows == 'true' && needs.build.result != 'skipped' }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: images
+      - name: Run
+        shell: bash
+        run: sh images/run.sh x86_64-windows
+
+  bsd:
+    name: ${{ matrix.system }} x86-64 in a virtual machine
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.bsd == 'true' && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [freebsd, netbsd, openbsd]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: images
+      - name: FreeBSD
+        if: matrix.system == 'freebsd'
+        uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          usesh: true
+          run: sh images/run.sh x86_64-freebsd
+      - name: NetBSD
+        if: matrix.system == 'netbsd'
+        uses: vmactions/netbsd-vm@5957cf330aef2e6ddc63c604364c99ce2e02b91d # v1.5.3
+        with:
+          usesh: true
+          run: sh images/run.sh x86_64-netbsd
+      - name: OpenBSD
+        if: matrix.system == 'openbsd'
+        uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        with:
+          usesh: true
+          run: sh images/run.sh x86_64-openbsd
+
+  macos:
+    name: macOS
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.plan.outputs.macos == 'true' && needs.build.outputs.macos == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            target: aarch64-macos
+          - runner: macos-15-intel
+            target: x86_64-macos
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: images
+          path: images
+      - name: Run (the images carry their own ad hoc signature; no Apple identity is used)
+        run: sh images/run.sh ${{ matrix.target }}
+
+  seeds_arm64:
+    name: seed chains on ARM64
+    needs: plan
+    if: needs.plan.outputs.seeds == 'true'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [v0.0.0, v0.0.1, v0.0.2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the chain to its fixpoint
+        run: |
+          export TMPDIR="$RUNNER_TEMP/seed"; mkdir -p "$TMPDIR"
+          sudo sysctl -w vm.overcommit_memory=1
+          sh "vetra/vdk/tools/vetrac/seed/${{ matrix.stage }}/aarch64/LINUX/build.sh"
+
+  seeds_riscv64:
+    name: seed chains on RISC-V 64 under emulation
+    needs: plan
+    if: needs.plan.outputs.seeds == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [v0.0.0, v0.0.1, v0.0.2]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the emulator and the cross assembler and linker (on the runner only)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-user-static binfmt-support binutils-riscv64-linux-gnu
+      - name: Build the chain to its fixpoint
+        run: |
+          # the scripts are written for a RISC-V host: give them its assembler and linker names and its machine name; the programs they
+          # build run through the emulator that the system registered for RISC-V files
+          shim="$RUNNER_TEMP/shim"; mkdir -p "$shim"
+          ln -s "$(command -v riscv64-linux-gnu-as)" "$shim/as"
+          ln -s "$(command -v riscv64-linux-gnu-ld)" "$shim/ld"
+          printf '#!/bin/sh\necho riscv64\n' > "$shim/uname"; chmod +x "$shim/uname"
+          export TMPDIR="$RUNNER_TEMP/seed"; mkdir -p "$TMPDIR"
+          sudo sysctl -w vm.overcommit_memory=1
+          PATH="$shim:$PATH" sh "vetra/vdk/tools/vetrac/seed/${{ matrix.stage }}/riscv64/LINUX/build.sh"
+
+  full:
+    name: the whole test workflow
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    uses: ./.github/workflows/testing.yml
