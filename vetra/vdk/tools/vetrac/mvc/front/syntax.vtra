@@ -1430,6 +1430,8 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
     }
     # x2 is an argument register on ARM64 and the stack pointer on RISC-V
     $if (t == TARGET_ARM64 && str_eq(r, "x2")) { $ret 0; }
+    # x28 and x29 are temporaries on RISC-V; on ARM64 they are preserved
+    $if ((t == TARGET_RISCV64 || t == TARGET_RISCV32) && (str_eq(r, "x28") || str_eq(r, "x29"))) { $ret 0; }
     $if (starts_with(r, "x19") || starts_with(r, "x2") || starts_with(r, "s")) { fail(cx, at, "bad_assembly", "clobbering preserved registers is supported on x86_64 only"); }
     $ret 0;
 }
