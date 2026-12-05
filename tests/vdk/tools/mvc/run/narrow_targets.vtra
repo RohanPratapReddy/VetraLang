@@ -59,6 +59,20 @@ $fn: built(ptr mvc, int64 k, ptr kind, ptr name, ptr source) -> void {
     check(build(mvc, target, kind, source, "second.o") == 0, "second build of", name);
     check(file_read("second.o") == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "two builds differ:", name);
 }
+$fn: masked(ptr mvc, ptr folder, ptr kind) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word("--target=armv6m");
+    command_word("--profile=kernel");
+    command_word("--armv6m-masked-atomics");
+    command_word(kind);
+    command_word("-c");
+    command_word(joined(folder, "/parts/narrow_atomics.vtra"));
+    command_word("-o");
+    command_word("masked.o");
+    check(command_run("build.log") == 0, "masked atomics of ARMv6-M did not build", kind);
+    check(object_of("masked.o", ARM), "not an object of the target:", "armv6m masked");
+}
 $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
     $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
@@ -81,6 +95,9 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         }
         k += 1;
     }
+    # ARMv6-M with its interrupt masked substitute, asked by name
+    masked(mvc, folder, "--build=development");
+    masked(mvc, folder, "--build=production");
     $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

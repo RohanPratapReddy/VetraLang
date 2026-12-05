@@ -2641,6 +2641,15 @@ $fn: go() -> void { }
 === narrow_no_exclusive_access | unsupported_target | --profile=kernel --target=armv6m
 $var: uint32 word;
 $fn: go() -> uint32 { $ret atomic_fetch_add(&word, 1, MemoryOrder::SeqCst); }
+=== masked_atomics_other_target | masked_atomics | --profile=kernel --target=armv7m --armv6m-masked-atomics
+$fn: go() -> void { }
+=== masked_atomics_firmware | masked_atomics | --profile=firmware --target=armv6m --armv6m-masked-atomics
+$fn: go() -> void { }
+=== masked_atomics_control_written | masked_atomics | --profile=kernel --target=armv6m --armv6m-masked-atomics
+$fn: go(uint32 v) -> void { $unsafe { $asm: ($target <- "thumb", $in <- (v)) { msr CONTROL, r0 } } }
+=== masked_atomics_second_core | masked_atomics | --profile=kernel --target=armv6m --armv6m-masked-atomics
+$import: core/pico_second;
+$fn: go() -> void { }
 === narrow_kernel_library_without_exchange | unsupported_target | --profile=kernel --target=armv6m
 $import: kernel;
 $fn: go() -> void { }

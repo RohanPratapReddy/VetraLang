@@ -640,6 +640,7 @@ $fn: th_parameter(ptr cx, ptr tf, int64 offset, int64 k, int64 w) -> void {
 
 # ---- inline assembly --------------------------------------------------------------------------------------------------------------------
 $fn: th_assembly_block(ptr cx, ptr record) -> void {
+    th_masked_assembly(cx, record);
     buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
     out_byte(cx, 10);
     out_line(cx, "    .syntax unified");
@@ -687,17 +688,83 @@ $fn: th_atomic_store(ptr cx, int64 a, int64 b, int64 order, int64 w) -> void {
     out_line(cx, " r0, [r4]");
     th_barrier(cx, order == MO_SEQCST);
 }
-# ARMv6-M has no exclusive access, so no read and write of one location is indivisible there
+# ARMv6-M has no exclusive access, so no read and write of one location is indivisible there. With --armv6m-masked-atomics the program asks
+# for the one substitute: the interrupts are masked through PRIMASK around the load and the store, and the mask found before is put back. That
+# orders the sequence against interrupts of the same processor with a configurable priority and against nothing else: not NMI, not HardFault,
+# not a second core, not a bus master. Arm's core headers say CPSID is executed in privileged modes only; the sequence therefore reads
+# PRIMASK back and traps, in every build, when the mask is not seen to be set
+$fn: th_masked(ptr cx) -> bool { $ret rd(cx, X_MASKED_ATOMICS) != 0 && rd(cx, X_CORE) == CORE_ARMV6M; }
+$fn: th_mask_begin(ptr cx) -> void {
+    out_line(cx, "    mrs r3, primask");
+    out_line(cx, "    cpsid i");
+    out_line(cx, "    mrs r5, primask");
+    out_line(cx, "    cmp r5, #0");
+    th_check(cx, "ne", TRAP_UNDEFINED);
+}
+$fn: th_mask_end(ptr cx) -> void { out_line(cx, "    msr primask, r3"); }
+$fn: th_masked_exchange_if(ptr cx, int64 d, int64 w) -> void {
+    $var: int64 end <- local_label(cx);
+    th_barrier(cx, true);
+    th_mask_begin(cx);
+    th_access(cx, "ldr", size_of_width(w));
+    out_line(cx, " r0, [r4]");
+    th_extend(cx, w, "r0", "r0");
+    out_line(cx, "    cmp r0, r1");
+    th_branch(cx, "bne", end);
+    th_access(cx, "str", size_of_width(w));
+    out_line(cx, " r2, [r4]");
+    th_label(cx, end);
+    th_mask_end(cx);
+    th_barrier(cx, true);
+    th_store_result(cx, "r0", w, d);
+}
+$fn: th_masked_fetch_add(ptr cx, int64 d, int64 w) -> void {
+    th_barrier(cx, true);
+    th_mask_begin(cx);
+    th_access(cx, "ldr", size_of_width(w));
+    out_line(cx, " r0, [r4]");
+    out_line(cx, "    adds r5, r0, r1");
+    th_access(cx, "str", size_of_width(w));
+    out_line(cx, " r5, [r4]");
+    th_mask_end(cx);
+    th_barrier(cx, true);
+    th_store_result(cx, "r0", w, d);
+}
+# code that writes CONTROL may leave privileged execution, where the masking does nothing: a build with masked atomics refuses it
+$fn: th_masked_assembly(ptr cx, ptr record) -> void {
+    $if (!th_masked(cx)) { $ret; }
+    $var: ptr body <- rdp(record, AS_BODY);
+    $var: int64 length <- rd(record, AS_LEN);
+    $var: int64 i <- 0;
+    $while (i + 3 < length) {
+        $if (lower_word_at(body, length, i, "msr")) {
+            $var: int64 k <- i + 3;
+            $while (k < length && (byte_at(body, k) == 32 || byte_at(body, k) == 9)) { k <- k + 1; }
+            $if (k > i + 3 && lower_word_at(body, length, k, "control")) { die("error[masked_atomics]: an assembly block writes CONTROL, which can leave privileged execution, where the interrupts cannot be masked: a build with --armv6m-masked-atomics takes no such block"); }
+        }
+        i <- i + 1;
+    }
+}
+# whether the text at the place spells the word, letters of either case
+$fn: lower_word_at(ptr body, int64 length, int64 at, ptr word) -> bool {
+    $var: int64 i <- 0;
+    $while (byte_at(word, i) != 0) {
+        $if (at + i >= length || (byte_at(body, at + i) | 32) != byte_at(word, i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
 $fn: th_exclusive_needed(ptr cx) -> void {
-    $if (rd(cx, X_CORE) == CORE_ARMV6M) { die("error[unsupported_target]: ARMv6-M has no exclusive access: atomic_fetch_add and atomic_compare_exchange are not built for it (mask the interrupts around plain accesses)"); }
+    $if (rd(cx, X_CORE) == CORE_ARMV6M) { die("error[unsupported_target]: ARMv6-M has no exclusive access: atomic_fetch_add and atomic_compare_exchange are built for it only with --armv6m-masked-atomics, which masks the interrupts around them (one processor, privileged code)"); }
     $if (arm_before_v6(cx)) { die("error[unsupported_target]: ARMv4T and ARMv5TE have no exclusive access: atomic_fetch_add and atomic_compare_exchange are not built for them (mask the interrupts around plain accesses)"); }
 }
 # compare and exchange with the strongest order (ARMv7-M and ARMv8-M): stores c when the value equals b, answers the value that was there
 $fn: th_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
-    th_exclusive_needed(cx);
+    $if (!th_masked(cx)) { th_exclusive_needed(cx); }
     th_low(cx, a, "r4");
     th_low(cx, b, "r1");
     th_low(cx, c, "r2");
+    $if (th_masked(cx)) { th_masked_exchange_if(cx, d, w); $ret; }
     $var: int64 again <- local_label(cx);
     $var: int64 end <- local_label(cx);
     th_barrier(cx, true);
@@ -716,9 +783,10 @@ $fn: th_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void
     th_store_result(cx, "r0", w, d);
 }
 $fn: th_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
-    th_exclusive_needed(cx);
+    $if (!th_masked(cx)) { th_exclusive_needed(cx); }
     th_low(cx, a, "r4");
     th_low(cx, b, "r1");
+    $if (th_masked(cx)) { th_masked_fetch_add(cx, d, w); $ret; }
     $var: int64 again <- local_label(cx);
     th_barrier(cx, true);
     th_label(cx, again);

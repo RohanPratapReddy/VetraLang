@@ -77,7 +77,8 @@ written into its object. A 64 bit offset into an object is narrowed with a bound
 
 Refused by name on these targets: the user profile, `--seed-dialect`, `-g`, `--stack-probe`, `--pic` on Cortex-M, floating point, system calls,
 volatile accesses of 64 bits and, except on `wasm32`, atomic accesses of 64 bits (`access_too_wide`), `$asm` inputs and outputs wider than 32 bits (`assembly_too_wide`), more than four
-`$asm` inputs or a clobber of `r7` to `r11` on Cortex-M, `atomic_fetch_add` and `atomic_compare_exchange` on ARMv6-M, local objects aligned to more
+`$asm` inputs or a clobber of `r7` to `r11` on Cortex-M, `atomic_fetch_add` and `atomic_compare_exchange` on ARMv6-M (unless
+`--armv6m-masked-atomics`, Section 18), local objects aligned to more
 than 8 bytes. Local objects of 8 bytes or more start on 8 bytes (16 on the 64 bit targets). There is no linker for these targets on this host:
 `-c` and `-S` work, a linked image needs `--ld=PATH` and has never been made. An access that is not aligned faults on ARMv6-M and may trap
 elsewhere; `mvc` does not test for it.
@@ -385,3 +386,31 @@ no alignment of the pair, which is also what `clang` does with one C probe.
 | refused by name | the user profile, `--pic`, `@interrupt`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits, the two read and write atomics |
 | library | the core facade and the toolkit facades compile; the `library/kernel` facade does not, its locks needing compare and swap; chip description `gr712rc` and a device library: page 29, Sections 4.1 and 13 |
 | unconfirmed | no instruction sequence has been executed; window handling with a real trap table is untried; agreement with another compiler is not tested; processor errata (those of LEON parts among them) were not read |
+
+## 18. ARMv6-M: atomic read and write by masking interrupts (decided and written 2026-12-05, assembled only)
+
+ARMv6-M has no exclusive access, so `atomic_fetch_add` and `atomic_compare_exchange` are refused there. **Only when the program asks** with
+`--armv6m-masked-atomics` (never a default, implied by no other word) are they built, for accesses of one, two and four bytes:
+
+```text
+mrs r3, primask      ; the mask found
+cpsid i
+mrs r5, primask      ; traps unless the mask is seen to be set
+...                  ; load, add or compare, store
+msr primask, r3
+```
+
+with the data memory barriers the exclusive form has.
+
+| Limit | Meaning |
+| :--- | :--- |
+| one processor | a second core is not stopped: **not atomic across two cores** (the RP2040 has two), nor against a bus master that writes the location |
+| exceptions not masked | PRIMASK holds back exceptions of configurable priority only (RP2040 data sheet, Section 2.4, `PRIMASK`): not NMI and not HardFault. Their handlers must not touch such a location |
+| privileged code only | Arm's core headers (`cmsis_gcc.h`, `__disable_irq`) say the instruction is executed in privileged modes only. Unprivileged code would otherwise go on unmasked without a word, so the sequence reads PRIMASK back and traps, in development and production builds |
+| time | interrupts are held for the few instructions of the sequence; nothing bounds how often |
+
+Refused when it can be seen (`masked_atomics`): any target but `armv6m`; a profile without atomics (`--profile=kernel` is needed); an `$asm` block of
+the program that writes `CONTROL` (it can leave privileged execution; the value written is not examined); the libraries `core/pico_second`,
+`core/cores` and `core/crosslocks`, which are for several cores. Not seen: a second core started by other code, an operating system that runs the
+program unprivileged, assembly of other objects, use from NMI or HardFault, and `core/rcu`, `core/many`, `core/queuelocks` or `kernel/spinlock` when
+the program uses them across cores. The build prints `note[masked_atomics]` with these limits. Nothing was executed.
