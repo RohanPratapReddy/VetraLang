@@ -137,6 +137,18 @@ $fn: r32_divide_routine(ptr cx, ptr name, bool signed) -> void {
     out_line(cx, "11:\n    li a3, -1\n    mv a2, a0\n12:\n    sw a3, 40(sp)\n    sw a2, 44(sp)");
     r32_routine_end(cx, name);
 }
+# what a multiplication or division of the function takes below its stack pointer: 16 bytes of the macro and 32 of the routine
+$fn: r32_routine_room(ptr cx, ptr f) -> int64 {
+    $if (!rv_lacks(cx, RV_NO_MULTIPLY)) { $ret 0; }
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_BINARY && (rd(i, IR_C) == B_MUL || is_division(rd(i, IR_C)))) { $ret 48; }
+        off <- off + IR_BYTES;
+    }
+    $ret 0;
+}
 $fn: r32_routines(ptr cx) -> void {
     $if (!rv_lacks(cx, RV_NO_MULTIPLY)) { $ret; }
     r32_multiply_routine(cx, "__mvc_mul32", false);

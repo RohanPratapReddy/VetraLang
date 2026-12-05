@@ -496,8 +496,10 @@ $fn: r32_incoming(ptr cx, int64 place) -> ptr {
 # stores parameter number k into its local variable; t0 and t6 are the only registers changed, so no parameter register is lost
 $fn: r32_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
     $if (rd(rf, RF_INTERRUPT) != 0) {
-        # the saved registers lie above the frame record
-        out_line(cx, "    addi t0, s0, 16");
+        # the saved registers lie above the frame record, and above the floating registers on a core that has them
+        $var: int64 above <- 16;
+        $if (rv_float_bytes(cx) != 0) { above <- above + r32_float_saved_bytes(cx); }
+        out_with(cx, "    addi t0, s0, ", above, "");
         rv_at(cx, "sw", "t0", "s0", offset, true);
         $ret;
     }

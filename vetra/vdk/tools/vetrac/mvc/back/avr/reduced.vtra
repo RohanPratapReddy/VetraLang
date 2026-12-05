@@ -367,7 +367,7 @@ $fn: rc_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> 
     $if (n == 8) {
         # operands of at most 16 bits (see rc_sizes): exact in 32
         n <- 4;
-        s <- op == B_SUB;
+        s <- true;
         check <- false;
         rc_get(cx, rf, a, RC_A, 4);
         rc_get(cx, rf, b, RC_B, 4);
@@ -398,13 +398,22 @@ $fn: rc_flag(ptr cx, ptr rf, int64 d, ptr branch) -> void {
     avr_pair(cx, "mov", RC_A, 26);
     rc_put(cx, rf, d, RC_A, 1, false);
 }
+# whether the temporary fills n bytes with a value that is not signed: read as signed in n bytes it could be another value
+$fn: rc_unsigned_in(ptr rf, int64 t, int64 n) -> bool { $ret rc_size(rf, t) == n && list_get(rdp(rf, RF_RC_SIGNS), t) == 0; }
 # "greater" and "less or equal" are the others with the operands exchanged
-$fn: rc_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+$fn: rc_compare(ptr cx, ptr rf, ptr at, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
-    # in 64 bits: both values lie in one type of the width of the wider operand, whose signedness the width word names
+    # in 64 bits: both operands are compared at the size of the wider one. A signed comparison may meet a value that was widened without an
+    # instruction (an unsigned 8 bit value read as a 16 bit one): then it takes the next size, each operand extended by its own signedness
     $if (n == 8) {
         n <- rc_size(rf, a);
         $if (rc_size(rf, b) > n) { n <- rc_size(rf, b); }
+        $if (signed_width(w)) {
+            $if (rc_unsigned_in(rf, a, n) || rc_unsigned_in(rf, b, n)) {
+                $if (n == 4) { rc_refuse(cx, at, "AVRrc: a signed comparison of an unsigned 32 bit value needs 64 bits: compare as uint32"); }
+                n <- n * 2;
+            }
+        }
     }
     $if (c == C_GT || c == C_LE) { rc_get(cx, rf, b, RC_A, n); rc_get(cx, rf, a, RC_B, n); }
     $else { rc_get(cx, rf, a, RC_A, n); rc_get(cx, rf, b, RC_B, n); }
@@ -628,7 +637,8 @@ $fn: rc_instruction(ptr cx, ptr rf, ptr i) -> void {
     $var: int64 w <- rd(i, IR_W);
     $if (op == IR_CONST) {
         avr_constant(cx, RC_A, a, rc_size(rf, d));
-        rc_put(cx, rf, d, RC_A, rc_size(rf, d), a < 0);
+        # signed also when the top bit of the slot is clear, where both extensions give the value (see rc_compare)
+        rc_put(cx, rf, d, RC_A, rc_size(rf, d), a < ((1 as int64) <&s (8 * rc_size(rf, d) - 1)));
     } $else $if (op == IR_LOCAL) {
         avr_point(cx, rd(rf, RF_RC_SIZE) + 1 - a);
         avr_word(cx, RC_A, 30);
@@ -647,7 +657,7 @@ $fn: rc_instruction(ptr cx, ptr rf, ptr i) -> void {
     $else $if (op == IR_COPY) { rc_bytes(cx, rf, true, a, b, c); }
     $else $if (op == IR_ZERO) { rc_bytes(cx, rf, false, a, b, c); }
     $else $if (op == IR_BINARY) { rc_binary(cx, rf, d, a, b, c, w); }
-    $else $if (op == IR_COMPARE) { rc_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { rc_compare(cx, rf, rdp(i, IR_AT), d, a, b, c, w); }
     $else $if (op == IR_NOT) {
         $var: int64 n <- rc_size(rf, a);
         rc_get(cx, rf, a, RC_A, n);

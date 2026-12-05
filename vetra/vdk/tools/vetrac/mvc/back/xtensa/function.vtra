@@ -12,9 +12,24 @@ $const: int64 XT_SAVE_AREAS <- 32;
 # the largest frame the ENTRY instruction allocates (12 bits, in units of 8 bytes), kept a multiple of 16
 $const: int64 XT_LARGEST_FRAME <- 32752;
 
+# the bytes the multiplication routine of the output takes below the frame of a function that calls it: with windows its ENTRY, with CALL0
+# nothing
+$const: int64 XT_ROUTINE_BYTES <- 48;
+$fn: xt_routine_room(ptr cx, ptr f) -> int64 {
+    $if (xt_call0(cx)) { $ret 0; }
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_BINARY && rd(i, IR_C) == B_MUL) { $ret XT_ROUTINE_BYTES; }
+        off <- off + IR_BYTES;
+    }
+    $ret 0;
+}
 # stops when the frame, with the 16 bytes a window handler may write below it, reaches below the limit of the linker script. With windows
-# it runs after ENTRY, which writes nothing; with CALL0 before the frame is taken, so size is that of the frame. Changes a8 and a9 only.
-$fn: xt_stack_test(ptr cx, int64 size) -> void {
+# it runs after ENTRY, which writes nothing, and room is what the multiplication routine takes below the frame; with CALL0 it runs before
+# the frame is taken, so size is that of the frame. Changes a8 and a9 only.
+$fn: xt_stack_test(ptr cx, int64 size, int64 room) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: int64 site <- bare_site(cx, BARE_STACK);
     $var: int64 label <- local_label(cx);
@@ -23,7 +38,7 @@ $fn: xt_stack_test(ptr cx, int64 size) -> void {
         xt_constant(cx, "a8", size + 16);
         xt_to(cx, "bltu a1, a8, ", under);
         out_line(cx, "    sub a8, a1, a8");
-    } $else { out_line(cx, "    addi a8, a1, -16"); }
+    } $else { out_with(cx, "    addi a8, a1, ", 0 - 16 - room, ""); }
     out_named(cx, "    movi a9, ", limit_symbol(cx), "");
     $if (thread_limit_on(cx)) { out_line(cx, "    l32i a9, a9, 0"); }
     xt_to(cx, "bgeu a8, a9, ", label);
@@ -33,7 +48,7 @@ $fn: xt_stack_test(ptr cx, int64 size) -> void {
 }
 # CALL0: the frame of size bytes, with the return address and a12 to a15 in its top 32 bytes; a2 to a7 hold the parameters and are kept
 $fn: xt_enter(ptr cx, int64 size) -> void {
-    xt_stack_test(cx, size);
+    xt_stack_test(cx, size, 0);
     xt_constant(cx, "a8", size);
     out_line(cx, "    sub a1, a1, a8\n    add a9, a1, a8\n    addi a9, a9, -32");
     out_line(cx, "    s32i a0, a9, 28\n    s32i a12, a9, 24\n    s32i a13, a9, 20\n    s32i a14, a9, 16\n    s32i a15, a9, 12");
@@ -108,7 +123,7 @@ $fn: xt_function(ptr cx, ptr f, int64 index) -> void {
         $if (xt_call0(cx)) { xt_enter(cx, rd(rf, RF_SIZE)); }
         $else {
             out_with(cx, "    entry a1, ", rd(rf, RF_SIZE), "");
-            xt_stack_test(cx, rd(rf, RF_SIZE));
+            xt_stack_test(cx, rd(rf, RF_SIZE), xt_routine_room(cx, f));
         }
         $var: int64 off <- 0;
         $while (off < buf_len(code)) {

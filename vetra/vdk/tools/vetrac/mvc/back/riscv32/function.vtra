@@ -45,8 +45,8 @@ $fn: r32_float_registers(ptr cx, bool save) -> void {
         r32_stack(cx, r32_float_saved_bytes(cx), false);
     }
 }
-# stops before the stack pointer would pass the limit of the linker script: need counts the frame record, the frame and the largest block
-# of stack arguments of a call in the function. It changes t0 and t1 only.
+# stops before the stack pointer would pass the limit of the linker script: need counts the frame record, the frame, the largest block
+# of stack arguments of a call in the function and what the routines of a core without M take below. It changes t0 and t1 only.
 $fn: r32_stack_test(ptr cx, int64 need) -> void {
     $if (!bare_on(cx)) { $ret; }
     $var: int64 label <- local_label(cx);
@@ -115,7 +115,7 @@ $fn: r32_function(ptr cx, ptr f, int64 index) -> void {
             r32_float_registers(cx, true);
         }
         bare_location(cx, rdp(f, IF_AT));
-        r32_stack_test(cx, 16 + rd(rf, RF_FRAME) + round_up(narrow_outgoing(cx, f, r32_argument_registers(cx), false), 16));
+        r32_stack_test(cx, 16 + rd(rf, RF_FRAME) + round_up(narrow_outgoing(cx, f, r32_argument_registers(cx), false), 16) + r32_routine_room(cx, f));
         out_line(cx, "    addi sp, sp, -16");
         out_line(cx, "    sw ra, 12(sp)");
         out_line(cx, "    sw s0, 8(sp)");
