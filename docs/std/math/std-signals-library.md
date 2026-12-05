@@ -777,6 +777,8 @@ $cls: "ConverterAnalysis" {
 }
 ```
 
+Built (`_base/math/signal/{conversion,measurement}.vtra`): the relations of 9.1, uniform quantisation with and without triangular dither (caller supplied source), step errors from transition levels, sine fits with known and unknown frequency, capture ratios by joint least squares (harmonics 2 to 6; no windowed treatment of non coherent captures beyond the fit), linearity from the code histogram of a sine, one bit noise shaping of order one and two. The converter model classes with their impairments, higher order and optimised noise transfer functions, reconstruction, glitch energy and the bus bindings are not built.
+
 ### 9.1 Converter relations (numbers used by tests)
 
 | Quantity | Formula | Example |
