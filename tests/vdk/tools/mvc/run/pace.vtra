@@ -1,0 +1,44 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# the semaphore, sleep, interval and deadline of library/core/pace over a clock the test moves by hand.
+$import: user;
+$import: parts/tools;
+$import: core/pace;
+
+$var: uint64 clock_now;
+$fn: mvc_time_now() -> uint64 { $ret clock_now; }
+
+$async $fn: two_ticks(*MvcInterval every) -> void {
+    $await mvc_interval_tick(every);
+    $await mvc_interval_tick(every);
+}
+$fn: main() -> int64 {
+    $var: MvcSemaphore permits;
+    mvc_semaphore_init(&permits, 1);
+    check(mvc_semaphore_try_acquire(&permits), "no permit", "semaphore");
+    $var: $handle[bool] waiting <- mvc_semaphore_acquire(&permits);
+    check(!mvc_task_poll(waiting), "two holders of one permit", "semaphore");
+    mvc_semaphore_release(&permits);
+    check(mvc_task_poll(waiting) && $past waiting, "no permit after release", "semaphore");
+    mvc_semaphore_close(&permits);
+    $var: bool late <- $await mvc_semaphore_acquire(&permits);
+    check(!late, "a permit of a closed semaphore", "semaphore");
+    $var: $handle[void] nap <- mvc_sleep_ns(10);
+    check(!mvc_task_poll(nap), "woke at once", "sleep");
+    clock_now <- 10;
+    check(mvc_task_poll(nap), "still asleep", "sleep");
+    $var: MvcInterval every;
+    mvc_interval_init(&every, 100);
+    $var: $handle[void] ticks <- two_ticks(&every);
+    check(!mvc_task_poll(ticks), "ticked early", "interval");
+    clock_now <- 250;
+    check(mvc_task_poll(ticks), "two ticks are due", "interval");
+    $var: $handle[void] long_nap <- mvc_sleep_ns(1000);
+    $var: $handle[bool] limited <- mvc_deadline(long_nap, 50);
+    check(!mvc_task_poll(limited), "over at once", "deadline");
+    clock_now <- 300;
+    check(mvc_task_poll(limited) && !$past limited, "the limit did not end it", "deadline");
+    $ret test_failures;
+}

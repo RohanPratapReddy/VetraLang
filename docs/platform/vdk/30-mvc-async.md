@@ -177,6 +177,8 @@ A `$defer` block is compiled once; each way out of its scope jumps into it and b
 | `library/core/task.vtra` (added by `mvc`) | `MvcTask`; `mvc_task_poll`, `_done`, `_present`, `_failed`, `_result`, `_cancel`, `_drop` |
 | `library/core/async.vtra` (imported) | `MvcWaker`, `mvc_wake`, `mvc_woken`, `mvc_woken_times`; `CancelSource`; `MvcExecutor` (`_init`, `_add`, `_poll`, `_remove`) over an array of task pointers of the program; `mvc_within` (time limit counted in wakes of the program's timer); `MvcChannel` (`_init`, `_close`, `_try_send`, `_try_receive`, `_send`, `_receive`) over bytes of the program |
 | `library/core/spawn.vtra` (imported) | `mvc_spawn_use`, `mvc_spawn_task`, `mvc_spawn_end` over an executor; a spawn without one, or into a full one, traps. A program may define its own two functions instead |
+| `library/core/pace.vtra` (imported; the program defines `mvc_time_now`) | for `$semaphore`, `sleep_ns`, `$interval` and a deadline of the shared page: `MvcSemaphore` (`mvc_semaphore_init`, `_try_acquire`, `_acquire`, `_release`, `_close`), `mvc_sleep_ns`, `MvcInterval` (`mvc_interval_init`, `_tick`), `mvc_deadline`. These are library names, not the words; one flow of control. Syntax compiled only (test `run/pace`, not run) |
+| `library/core/channel.vtra`, `selecttime.vtra` (added by `mvc`) | what Section 2.2 needs at run time |
 
 **Executor and wakers.** The executor polls every unfinished task once per round; a waker is a byte that a waiting task tests when it is polled.
 Between rounds the program decides: wait for an interrupt, feed a watchdog, stop. There is no queue of ready tasks.
