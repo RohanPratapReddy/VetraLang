@@ -384,7 +384,13 @@ $fn: file_tag_said(ptr cx) -> void {
     $var: int64 tag <- file_tag(cx, rd(cx, P_MOD));
     $if (tag == 0 || rd(cx, C_QUIET) == 1) { $ret; }
     $if (tag == TAG_BAD) { diag_emit(cx, E_UNSUPPORTED, 0, "the tag of a file is written \"# [$sync]: [$all]\" or \"# [$async]: [$all]\" alone on line 1"); $ret; }
-    $if (tag == TAG_ASYNC || rd(cx, C_EMIT_VBF) != 0 || rd(cx, C_DCV) != 0) { diag_emit(cx, E_SYNC_MARK_NATIVE, 0, "said at the tag of the file"); }
+    $if (tag == TAG_ASYNC || rd(cx, C_EMIT_VBF) != 0 || rd(cx, C_DCV) != 0) { native_mark_said(cx, 0, "said at the tag of the file; it holds for every mark in it"); }
+}
+# the warning that marks change nothing in native code is given once for each file: marked libraries carry a mark on every function
+$fn: native_mark_said(ptr cx, int64 at, ptr why) -> void {
+    $if (rd(cx, C_SYNCSAID) == rd(cx, P_MOD) + 1 || rd(cx, C_QUIET) == 1) { $ret; }
+    wr(cx, C_SYNCSAID, rd(cx, P_MOD) + 1);
+    diag_emit(cx, E_SYNC_MARK_NATIVE, at, why);
 }
 # at "$async" before a struct, a class or an "$impl": a mark of the container, which covers its methods and makes none of them a task here
 $fn: at_container_mark(ptr cx) -> bool {
@@ -453,11 +459,7 @@ $fn: sync_mark(ptr cx, int64 where) -> bool {
         $ret false;
     }
     $if (rd(cx, C_EMIT_VBF) != 0 || rd(cx, C_DCV) != 0) { diag_emit(cx, E_UNSUPPORTED, at, "\"$sync\" marks are not recorded in VBF or DCVBF yet: an executor would not see this one"); }
-    # said once for each module: marked libraries carry a mark on every function
-    $else $if (rd(cx, C_SYNCSAID) != rd(cx, P_MOD) + 1 && rd(cx, C_QUIET) != 1) {
-        wr(cx, C_SYNCSAID, rd(cx, P_MOD) + 1);
-        diag_emit(cx, E_SYNC_MARK_NATIVE, at, "said once for this file; it holds for every mark in it");
-    }
+    $else { native_mark_said(cx, at, "said once for this file; it holds for every mark in it"); }
     $ret true;
 }
 
@@ -537,7 +539,7 @@ $fn: parse_chan_expr(ptr cx) -> void {
 # "$async" or "$comptime" before a declaration
 $fn: async_mark(ptr cx) -> void {
     $if (at_container_mark(cx)) {
-        $if (rd(cx, C_QUIET) != 1) { diag_emit(cx, E_SYNC_MARK_NATIVE, rd(cx, L_START), "said at the mark of the container"); }
+        native_mark_said(cx, rd(cx, L_START), "said at the mark of a container; it holds for every mark in this file");
         lex_next(cx); $ret;
     }
     $if (at_word(cx, "$async")) { wr(cx, C_ASYNCW, 1); }

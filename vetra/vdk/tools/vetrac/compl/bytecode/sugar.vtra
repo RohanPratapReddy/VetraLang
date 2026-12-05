@@ -12,7 +12,7 @@ $lang: 6;
 #   @list: "x".insert(i, v);        x.insert(i, v);
 #   @set: "x".add(v);               x.insert(v);
 #   @set: "x".rm(v);                x.remove(v);
-#   @dict: "x".add{k: v, ..};       x[k] <- v; ..       ("chg" is written the same way)
+#   @dict: "x".add{k: v, ..};       x.insert(k, v); ..  ("chg" is the same: a missing key is inserted, an existing value replaced)
 #   @dict: "x".rm{k, ..};           x.remove(k); ..
 #   @arr: "x".chg{ [i] <- v; .. }   x[i] <- v; ..
 
@@ -167,9 +167,10 @@ $fn: sg_modify(ptr cx, ptr ly, int64 i, int64 n) -> int64 {
             $if (dict && !rm) {
                 $var: int64 c <- ly_colon(ly, a, t);
                 $if (c >= t || ly_trim_right(ly, a, c) == a || ly_lead(ly, c + 1, t) >= t) { $ret i; }
+                # both words insert a key that is missing and replace the value of one that is there
                 $if (pass == 1) {
-                    ly_copy(cx, ly, na, ne); ly_put(cx, ly, "[", a); ly_copy(cx, ly, a, ly_trim_right(ly, a, c)); ly_put(cx, ly, "] <- ", c);
-                    ly_copy(cx, ly, ly_lead(ly, c + 1, t), t); ly_put(cx, ly, "; ", t);
+                    ly_copy(cx, ly, na, ne); ly_put(cx, ly, ".insert(", a); ly_copy(cx, ly, a, ly_trim_right(ly, a, c)); ly_put(cx, ly, ", ", c);
+                    ly_copy(cx, ly, ly_lead(ly, c + 1, t), t); ly_put(cx, ly, "); ", t);
                 }
             } $else $if (dict) {
                 $if (pass == 1) { ly_copy(cx, ly, na, ne); ly_put(cx, ly, ".remove(", a); ly_copy(cx, ly, a, t); ly_put(cx, ly, "); ", t); }
