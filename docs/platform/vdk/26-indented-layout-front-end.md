@@ -168,6 +168,8 @@ diagnostic names the line and column the user wrote. Only the forms of step L1 a
 
 Method names of lists, dictionaries and texts are those of the core (`push`, not `append`), and values are turned into text the core way.
 
+Tools: `vfmt` gives an indented file back unchanged, so that the brace formatter never rewrites it; a formatter of its own rules is not written.
+
 Refused by name, because the core would read them otherwise or they are not translated yet: a bit operation next to a comparison without
 parentheses, `-a ** b`, other comprehensions and generator expressions, `None` as a value, `lambda x:`, `finally`, `del`, `nonlocal`,
 `import` in Python spelling, slices with a step, a precision without a type letter in a format, strings inside the braces

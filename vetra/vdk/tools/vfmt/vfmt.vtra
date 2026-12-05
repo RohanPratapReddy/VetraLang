@@ -70,8 +70,37 @@ $fn: push_cstr(out: &mut $list[uint8], s: ptr) -> void {
 
 $fn: new_fmt(src: $list[uint8]) -> VfFmt { $ret vf_new(src, 0); }
 
-# the canonical text of a source text; ok is false when the text is refused
+# the first statement is "$layout: indented ..": the file is written with indentation (docs/platform/vdk/26-indented-layout-front-end.md)
+$fn: indented_source(src: &$list[uint8]) -> bool {
+    $var: int64 n <- src.len() as int64;
+    $var: int64 i <- 0;
+    $loop {
+        $while (i < n && (src[i as uint64] == 32 || src[i as uint64] == 9 || src[i as uint64] == 10 || src[i as uint64] == 13)) { i <- i + 1; }
+        $if (i < n && src[i as uint64] == 35) {
+            $while (i < n && src[i as uint64] != 10) { i <- i + 1; }
+            $continue;
+        }
+        $if (i + 1 < n && src[i as uint64] == 47 && src[(i + 1) as uint64] == 63) {
+            i <- i + 2;
+            $while (i + 1 < n && !(src[i as uint64] == 63 && src[(i + 1) as uint64] == 47)) { i <- i + 1; }
+            i <- i + 2;
+            $continue;
+        }
+        $break;
+    }
+    $var: ptr mark <- "$layout";
+    $var: int64 k <- 0;
+    $while (k < 7) {
+        $if (i + k >= n || src[(i + k) as uint64] != load_u8(mark + k)) { $ret false; }
+        k <- k + 1;
+    }
+    $ret true;
+}
+
+# the canonical text of a source text; ok is false when the text is refused. A file written with indentation is its own canonical text: the
+# formatter of brace sources would not keep its meaning, and it is never turned into one
 $fn: format_text(src: $list[uint8], ok: &mut bool) -> $list[uint8] {
+    $if (indented_source(&src)) { *ok <- true; $ret src; }
     $var: VfFmt f <- new_fmt(src);
     *ok <- vf_format(&mut f);
     $ret f.out;
