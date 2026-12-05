@@ -213,9 +213,36 @@ $fn: coerce_text(ptr cx) -> bool {
 # ---- variadic parameters: "...T name" collects the remaining arguments into a slice; "*value" passes a whole array, list or slice --------------
 
 
+# "&(*pack)" (struct,classes-and-functions.md 3.3): the elements of the sequence "pack" passed by reference. A name of a reference is not
+# meant: "&(*r)" with a reference "r" is a new borrow of what it refers to
+$fn: at_ref_spread(ptr cx) -> bool {
+    $if (!tok_is_op(cx, op1(38))) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool yes <- false;
+    $if (accept_op(cx, op1(40)) && accept_op(cx, op1(42)) && rd(cx, L_KIND) == K_IDENT) {
+        $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+        $if (li >= 0) {
+            $var: int64 t <- rd(loc_rec(cx, li), 16);
+            lex_next(cx);
+            yes <- tok_is_op(cx, op1(41)) && (ty_is_slice(cx, t) || ty_is_array(cx, t) || ty_instance_of(cx, t, "$list"));
+        }
+    }
+    lex_restore(cx, sv);
+    $ret yes;
+}
 # one argument for a variadic parameter of slice type st: either an element, kept in vals, or "*sequence"; returns 1 for an element, 2 for a sequence (its value in out), 0 after a diagnostic
 $fn: variadic_arg(ptr cx, int64 st, ptr vals, int64 nv, ptr out) -> int64 {
     $var: int64 elem <- ty_first_arg(cx, st);
+    $if (at_ref_spread(cx)) {
+        # a variadic parameter receives a view of the elements, which is what passing them by reference asks for
+        lex_next(cx);
+        lex_next(cx);
+        $var: int64 got <- variadic_arg(cx, st, vals, nv, out);
+        $if (got != 0 && !expect_op(cx, op1(41), ")")) { $ret 0; }
+        $ret got;
+    }
     $if (tok_is_op(cx, op1(42))) {
         $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
         lex_save(cx, sv);

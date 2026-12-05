@@ -23,9 +23,10 @@ shows that the spelling tried was not accepted; another spelling may exist where
 | 2.1 | array fields written `char[100] x7`, `T[n] x`, `T{n} x` | written, untested; `str{100}` (a text of fixed capacity) refused by name |
 | 2.3 | `p.chg({x1: 2})`, `p["x1"]` with a written name, `$keys`, `$dtypes` | written, untested |
 | 2.3 | `p.add(..)`, `p.rm(..)` | refused by name: fields are fixed outside dynamic files |
-| 2.3 | unpacking `(*values) = out`, `{*kvs} = out` | not built |
+| 2.3 | unpacking `(*values) = out`, `{*kvs} = out` | `(*values)` written, untested (a new tuple; structs without owning or reference fields; also `$var: (*v) <- s`); `{*kvs}` refused by name |
+| 3.3 | `func(&(*args))` | written, untested, where the callee has a variadic parameter; elsewhere refused by name |
 | 2.3, 4.3 | `$obj:new::"o" <- $cls:$name::"C"(..)`, `$cls:C(..)` | written, untested |
-| 2.4 | `@repr(packed)` | refused by name (`E11302`) |
+| 2.4 | `@repr(packed)` | written, untested (`E11340` MisalignedReference; on a generic struct or with owning members refused) |
 | 4.2 | `@cls:` with `$mtd:` and `@mtd:`, bare and after `$overload` | written, untested; for a class of the same file below its declaration; a parameter list, new attributes, `reload` and `$fslf` in it are refused |
 | 4.2 | `@namespace` with any modification | not built |
 | 3.4 | `**kwargs`, `...any` | refused by name: mixed types exist in dynamic files only (`lang/err_kwargs_native`) |

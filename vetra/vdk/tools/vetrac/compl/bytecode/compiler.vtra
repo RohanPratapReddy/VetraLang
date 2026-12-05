@@ -7094,6 +7094,7 @@ $fn: parse_args(ptr cx, int64 n, ptr types, ptr out) -> int64 {
                 $if (!accept_op(cx, op1(44))) { $break; }
                 $continue;
             }
+            $if (at_ref_spread(cx)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "\"&(*pack)\" passes the elements of a sequence to a variadic parameter; no variadic parameter stands here"); }
             $var: int64 gone <- 0 - 1;
             $var: int64 seg0 <- rd(cx, V_COUNT);
             $if (slot < n && !(rd(types, slot * 8) >= T_USER && ty_is_ref(cx, rd(types, slot * 8)))) { gone <- own_whole(cx); }
@@ -11206,6 +11207,84 @@ $fn: at_tuple_pattern(ptr cx) -> bool {
     lex_restore(cx, sv);
     $ret ok;
 }
+# at "(" or "{": is this "(*name) <-" (kind 1) or "{*name} <-" (kind 2), with "=" too; 0 otherwise
+$fn: at_star_pattern(ptr cx) -> int64 {
+    $var: int64 kind <- 0;
+    $var: int64 close <- op1(41);
+    $if (tok_is_op(cx, op1(40))) { kind <- 1; }
+    $if (tok_is_op(cx, op1(123))) { kind <- 2; close <- op1(125); }
+    $if (kind == 0) { $ret 0; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool ok <- false;
+    $if (accept_op(cx, op1(42)) && rd(cx, L_KIND) == K_IDENT) {
+        lex_next(cx);
+        $if (accept_op(cx, close)) { ok <- tok_is_op(cx, op2(60, 45)) || tok_is_op(cx, op1(61)); }
+    }
+    lex_restore(cx, sv);
+    $if (!ok) { $ret 0; }
+    $ret kind;
+}
+# without "$var:" the form declares only a name that nothing has yet: "(*r) <- v" with a reference "r" writes through it as before
+$fn: star_name_is_new(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    lex_next(cx);
+    $var: bool fresh <- loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && const_find(cx, tok_ptr(cx), tok_len(cx)) < 0;
+    lex_restore(cx, sv);
+    $ret fresh;
+}
+# "(*values) = s;" (struct,classes-and-functions.md 2.3 c): a new tuple "values" of the fields of the struct s in their declared order. Fields
+# are copied, so a field that owns storage or holds a reference is refused
+$fn: stmt_unpack(ptr cx, int64 kind, int64 is_const) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $if (kind == 2) { diag_emit(cx, E_UNSUPPORTED, at, "\"{*kvs}\" unpacking into a dictionary; the names are s.$keys and \"(*values)\" gives the values"); sync_stmt(cx); end_stmt(cx); $ret; }
+    lex_next(cx);
+    lex_next(cx);
+    $var: ptr np <- tok_ptr(cx);
+    $var: int64 nl <- tok_len(cx);
+    $var: int64 nat <- rd(cx, L_START);
+    lex_next(cx);
+    lex_next(cx);
+    $if (!accept_op(cx, op2(60, 45))) { accept_op(cx, op1(61)); }
+    $var: int64 vat <- rd(cx, L_START);
+    parse_expr(cx);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { sync_stmt(cx); end_stmt(cx); $ret; }
+    $if (ty_is_ref(cx, t)) { deref_current(cx); t <- rd(cx, P_T); }
+    $if (!ty_is_struct(cx, t) || rd(ty_rec(cx, t), 48) < 1 || rd(ty_rec(cx, t), 48) > 64 || rd(ty_rec(cx, t), 136) != 0) { diag_emit(cx, E_TYPE_MISMATCH, vat, "unpacking takes a struct of one to 64 fields"); end_stmt(cx); $ret; }
+    $var: int64 n <- rd(ty_rec(cx, t), 48);
+    $var: ptr fs <- rd(ty_rec(cx, t), 40) as ptr;
+    $var: ptr tys <- arena_alloc(cx, 64 * 8);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 ft <- rd(fs, i * 48 + 16);
+        $if (own_holds_container(cx, ft, 0) || own_may_borrow(cx, ft, 0)) { diag_emit(cx, E_UNSUPPORTED, vat, "unpacking a struct with a field that owns storage or holds a reference; read such a field by name"); end_stmt(cx); $ret; }
+        field_inherited_check(cx, t, i, vat);
+        wr(tys, i * 8, ft);
+        i <- i + 1;
+    }
+    $var: int64 src <- mat(cx);
+    $var: int64 tt <- ty_tuple(cx, tys, n);
+    $var: int64 prev <- loc_find(cx, np, nl);
+    $if (prev >= 0 && rd(loc_rec(cx, prev), 40) == rd(cx, P_DEPTH)) { diag_emit(cx, E_DUPLICATE, nat, 0); }
+    $var: int64 nsl <- (ty_size_of(cx, tt) + 7) / 8;
+    $if (nsl < 1) { nsl <- 1; }
+    $var: int64 slot <- vir_new_region(cx, nsl);
+    $var: int64 base <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot);
+    $var: ptr ts <- rd(ty_rec(cx, tt), 40) as ptr;
+    i <- 0;
+    $while (i < n) {
+        vir_emit(cx, VO_MEMCPY, 0, ptr_plus(cx, base, rd(ts, i * 48 + 24)), ptr_plus(cx, src, rd(fs, i * 48 + 24)), ty_size_of(cx, rd(tys, i * 8)));
+        i <- i + 1;
+    }
+    $var: int64 li <- loc_add(cx, np, nl, tt, is_const, rd(cx, P_DEPTH));
+    $if (li < 0) { diag_emit(cx, E_TOO_MANY_LOCALS, nat, 0); end_stmt(cx); $ret; }
+    wr(loc_rec(cx, li), 24, slot);
+    end_stmt(cx);
+}
 # "$var: (a, b) <- two();" declares one variable for each element of the tuple, "(a, b) <- two();" writes existing ones; "_" takes nothing
 $fn: stmt_destructure(ptr cx, bool declare, int64 is_const) -> void {
     $var: int64 at <- rd(cx, L_START);
@@ -11411,6 +11490,8 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
     $var: int64 from <- 0 - 1;
     accept_op(cx, op1(58));
     $if (at_tuple_pattern(cx)) { stmt_destructure(cx, true, is_const); $ret; }
+    $var: int64 star <- at_star_pattern(cx);
+    $if (star != 0) { stmt_unpack(cx, star, is_const); $ret; }
     wr(cx, C_SECOK, 1); wr(cx, C_SAWSEC, 0);
     wr(cx, C_SLKIND, 0);
     # "$infer" stands for the type of the first value; only the rewrite of indented files writes it. "$obj:new" declares the same way
@@ -11886,8 +11967,10 @@ $fn: parse_stmt(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     wr(cx, V_SRCOFF, at);
     $if (k == K_SEMI) { lex_next(cx); $ret; }
+    $if (k == K_OP && rd(cx, L_VAL) == op1(123) && at_star_pattern(cx) == 2) { stmt_unpack(cx, 2, 0); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(123)) { parse_block(cx); $ret; }
     $if (k == K_OP && rd(cx, L_VAL) == op1(40) && at_tuple_pattern(cx)) { stmt_destructure(cx, false, 0); $ret; }
+    $if (k == K_OP && rd(cx, L_VAL) == op1(40) && at_star_pattern(cx) == 1 && star_name_is_new(cx)) { stmt_unpack(cx, 1, 0); $ret; }
     $if (rd(cx, C_HASBITS) != 0 && (k != K_DOLLAR || at_word(cx, "$cslf") || at_word(cx, "$bitcast"))) {
         $var: int64 bk <- stmt_bits_kind(cx);
         $if (bk != 0) { stmt_bits(cx, bk); $ret; }
