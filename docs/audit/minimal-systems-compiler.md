@@ -740,3 +740,30 @@ allocator function declared to return it; moved, never copied; lending `&T` and 
 function that takes it by `$move`, so that later use is `E0382` and release while lent is `E2003`. A value that goes out of scope still owning
 would be a compile error (no hidden release, so no change to the code), which also needs a flow check that every path moves it, and a rule for
 owning fields inside structures. This is a type system extension and an owner decision.
+
+## Pass of 2026-12-05: 32 bit targets
+
+Reference: [28-mvc-target-matrix.md](../platform/vdk/28-mvc-target-matrix.md), Sections 4, 6 and 7.
+
+| Work | State | Evidence |
+| :--- | :--- | :--- |
+| pointer width a property of the target (d9a9a3370) | built | 649 compilations for the 64 bit targets byte identical before and after |
+| RV32IMAC back end; Cortex-M back end for ARMv6-M, v7-M, v7E-M, v8-M Baseline and Mainline (384219676) | built, checked as bytes only | `run/narrow_targets`: objects assemble with `clang`, are 32 bit ELF of the target and the same twice; refusal cases `narrow_*`. Nothing executed or linked |
+| 64 bit helper functions, `library/core/wide.vtra` | built and run on x86-64 | `run/wide_arithmetic`: 324 pairs of edge values and 60,000 generated pairs against the processor |
+| bare metal development run time: trap reports to `mvc_trap_report`, stack limit at every entry, fault entry | built, checked as bytes only | `run/narrow_targets` |
+| AVR, Xtensa, other processors | not built; refused by name (ed5f65236) | `refuse/cases.txt` (`target_*_not_built`) |
+| other operating systems | not built | Section 7 of page 28 |
+
+Run at ed5f65236: all 413 refusal cases pass; `run/narrow_targets`, `run/cross_targets` and `run/wide_arithmetic` pass; the bootstrap from the
+assembly seed (with `compl` of the committed sources) reaches the same bytes as the build by the previous `mvc`. **Not** run in this pass: the rest of
+`run/`, `compare/` and `link/`, the toolkit tests, the compiler test layer, `fuzz.py`, `differential.py`, `traps.py`, `subset.sh`, and no workflow.
+`run/library_user` and `run/library_signals` were neither compared nor run (a safety check refusal of an earlier pass; waits for the owner).
+
+Open, in order of use:
+
+1. Execute the 32 bit output on an emulator or boards a runner or the owner provides, and fix what it shows. Until then neither back end is to be
+   trusted for a device.
+2. Link an image for each 32 bit target (needs a linker for it), with a sample linker script that defines the two stack symbols.
+3. A 32 bit form of the toolkit files `hardware/mmio.vtra` and `kernel/deferred.vtra`; `$asm` forms of `library/kernel` for the new targets.
+4. Smaller code and frames: temporaries of 4 bytes where the value needs no more.
+5. AVR (16 bit pointers, separate program memory) and Xtensa (register windows), from their manuals; neither is on this host.

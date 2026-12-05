@@ -197,3 +197,4 @@ files, 10 not run; the bootstrap from the assembly seed and from the published `
 | dead code detection | built as the table of Section 4 states |
 | `nano-debug`: findings (any profile) and the report of a hosted x86-64 run | built as Section 5 states (`mvc/run/nano_debug.vtra`) |
 | struct and function forms | built as Section 6 states (`mvc/run/struct_function_forms.vtra`, `mvc/refuse/cases.txt` names `change_*`, `fself_*`) |
+| development checks on RV32 and Cortex-M firmware and kernels (trap reports, stack limit, fault entry) | built, checked as bytes only; Section 6 of page 28 |

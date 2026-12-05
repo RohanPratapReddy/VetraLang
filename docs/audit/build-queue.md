@@ -580,6 +580,7 @@ Owner words: "and also build seeds v0.0.0, v0.0.1, v0.0.2 and compl on these arc
 Owner words: "stop all other agents. keep only mvc and compiler agents working, may start other agents after this mvc and compiler coding across all architectures and platforms is done !!!" This replaces the four-agents rule until then. The whole queue above waits, the engines strict-check pass included.
 
 - Waits for the owner: a safety check refused an `mvc` command that ran `library_user.vtra` and `library_signals.vtra` under `nano-debug` and `run`; both are unverified against the new changes and no pass runs them.
+- `mvc` 32 bit pass (d9a9a3370, 384219676, ed5f65236): pointer width per target; RV32IMAC and Cortex-M back ends with a bare metal development run time, checked as bytes only; AVR, Xtensa and other operating systems not built and (targets) refused by name. Executing and linking the 32 bit output needs an emulator, boards or linkers that the owner or a runner provides. Open work: `minimal-systems-compiler.md`, "Pass of 2026-12-05: 32 bit targets".
 
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).

@@ -13,23 +13,24 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | x86-64 | built | **run** on this host | yes |
 | AArch64 | built (`back/arm64/`) | **bytes**: assembles with `clang`; the job `cross` of `testing.yml` would run 15 programs and 3 comparisons under a user mode emulator, and has never run | none |
 | RISC-V RV64IMAC, RV64GC | built (`back/riscv64/`) | **bytes**, the same job, never run | none |
-| ARM Cortex-M: ARMv6-M, ARMv7-M, ARMv7E-M, ARMv8-M Baseline and Mainline (Thumb, Thumb-2) | none | | none |
-| RISC-V RV32 (I, M, A, C subsets) | none | | none |
-| AVR, Xtensa, others | none | | none |
+| ARM Cortex-M: ARMv6-M, ARMv7-M, ARMv7E-M, ARMv8-M Baseline and Mainline (`--target=armv6m`, `armv7m`, `armv7em`, `armv8m-base`, `armv8m-main`; `back/thumb/`) | built, firmware and kernel profiles; integer code, no FPU, DSP or TrustZone instructions | **bytes**: assembles with `clang` (`run/narrow_targets`); never linked or executed | none |
+| RISC-V RV32IMAC, `ilp32` (`--target=riscv32`; `back/riscv32/`) | built, firmware and kernel profiles | **bytes**, the same test | none |
+| RV32 without M or A, RV32E, RV32 with floating registers | none | | none |
+| AVR, Xtensa, every other processor | none; `--target` refuses the name (`unsupported_target`) | **run** (the refusal) | none |
 
 ## 2. Checks per target, today
 
 | Check | x86-64 | AArch64, RV64 | 32 bit targets |
 | :--- | :--- | :--- | :--- |
-| development default, refusal of disabling switches | **run** | the command line is the same program; no test of its own for these targets | none |
-| syntax and type errors | **run** | front end shared; target refusals have cases for both | none |
-| logic and dead code warnings | **run** | produced by the shared front and middle end; no test of its own for these targets | none |
-| bounds, overflow, shift, divide, conversion traps | **run**, with line and advice | **bytes**: with line and advice in development user programs, the reason only elsewhere | none |
-| null and wild access report, stack budget, time budget | **run** (user programs) | **bytes** (user programs): the same runtime, with the Linux system call numbers, signal layout and register places of the target; never executed | none |
-| memory budget, leaks | **run** (user programs with the user library) | none: there is no user library; `--budget-memory` is refused (`no_budget`) | none |
-| `--exercised` | **run** | **bytes** | none |
-| testing framework | **run** | builds for the target and starts through a program the user names; that logic is **run** with a stand in on x86-64, never with a program of these targets | none |
-| `nano-debug` findings (source patterns) | **run** | produced by the shared front end (`--static`); no test of its own for these targets | none |
+| development default, refusal of disabling switches | **run** | the command line is the same program; no test of its own for these targets | the same program; the refusals of the targets are cases (`narrow_*`) |
+| syntax and type errors | **run** | front end shared; target refusals have cases for both | front end shared, with 32 bit `usize`; target refusals have cases |
+| logic and dead code warnings | **run** | produced by the shared front and middle end; no test of its own for these targets | the same, no test of its own |
+| bounds, overflow, shift, divide, conversion traps | **run**, with line and advice | **bytes**: with line and advice in development user programs, the reason only elsewhere | **bytes**: development hands kind, file and line to a hook (Section 6); production is an undefined instruction |
+| null and wild access report, stack budget, time budget | **run** (user programs) | **bytes** (user programs): the same runtime, with the Linux system call numbers, signal layout and register places of the target; never executed | **bytes**: a stack limit test at every function entry and a fault entry the program installs; no null test, no time budget |
+| memory budget, leaks | **run** (user programs with the user library) | none: there is no user library; `--budget-memory` is refused (`no_budget`) | none (`no_budget`) |
+| `--exercised` | **run** | **bytes** | none (`no_record`) |
+| testing framework | **run** | builds for the target and starts through a program the user names; that logic is **run** with a stand in on x86-64, never with a program of these targets | none: it builds user programs, which these targets refuse |
+| `nano-debug` findings (source patterns) | **run** | produced by the shared front end (`--static`); no test of its own for these targets | produced with `--static`, no test of its own |
 | `nano-debug` run report | **run** (user programs) | none | none |
 
 ## 3. How checks are to report where there is no operating system
@@ -46,15 +47,23 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | AVR, Xtensa | AVR has no fault exceptions: guards and entry checks only. Xtensa: its exception causes | the hook | to be settled from the manuals when built |
 
 Development stays the default and these checks stay mandatory there; only `--build=production` removes them. What a small target cannot hold must be
-named by the build, never silently dropped. Every statement of this section about processor behaviour is to be checked against the architecture manuals
-when the part is built; none is implemented.
+named by the build, never silently dropped. What is implemented of this section is in Section 6; the rest is design. No statement here or there about
+processor behaviour has been checked against an architecture manual on this host (none is on it) or on a processor.
 
 ## 4. 32 bit targets and the dtype rules
 
-Pointers, `usize` and `isize` become 32 bits wide; sized names keep their size. 64 bit integers need register pairs and, for division (and for any
-division on ARMv6-M, or RISC-V without M), helper routines that are part of the compiler's library. 64 bit atomics do not exist on most of these
-cores and are to be refused by name. Layout, calling conventions (AAPCS32, RISC-V `ilp32`) and literal range checks all depend on the pointer width,
-which the shared middle end today takes to be 64 bits: that assumption is the first work item, ahead of any back end.
+Pointers, function addresses, `usize` and `isize` are 32 bits wide; sized names keep their size; a slice is two words of 32 bits. Every temporary
+still takes 8 bytes of the frame and holds its value extended to 64 bits, so generated code is large and uses much stack for a microcontroller.
+64 bit arithmetic is written inline over two registers; 64 bit division, on ARMv6-M all division, the 64 bit product on cores without a long
+multiplication and the overflow test of a 64 bit product are functions of `library/core/wide.vtra`, of which only those a program reaches are
+written into its object. A 64 bit offset into an object is narrowed with a bounds trap when bounds checks are on.
+
+Refused by name on these targets: the user profile, `--seed-dialect`, `-g`, `--stack-probe`, `--pic` on Cortex-M, floating point, system calls,
+volatile and atomic accesses of 64 bits (`access_too_wide`), `$asm` inputs and outputs wider than 32 bits (`assembly_too_wide`), more than four
+`$asm` inputs or a clobber of `r7` to `r11` on Cortex-M, `atomic_fetch_add` and `atomic_compare_exchange` on ARMv6-M, local objects aligned to more
+than 8 bytes. Local objects of 8 bytes or more start on 8 bytes (16 on the 64 bit targets). There is no linker for these targets on this host:
+`-c` and `-S` work, a linked image needs `--ld=PATH` and has never been made. An access that is not aligned faults on ARMv6-M and may trap
+elsewhere; `mvc` does not test for it.
 
 ## 5. Order of work
 
@@ -79,5 +88,45 @@ Budgets given for a build that carries no runtime (no `main`, kernel or firmware
 Step 2: built. `mvc_testing --target=NAME --run-with=PROGRAM` is run in `mvc/run/testing_framework.vtra` with a stand in written in `mvc`; no emulator
 or board has been used. The processor budget then counts what the emulator spends as the system sees it.
 
-Steps 3 to 5: not built. No 32 bit, AVR or Xtensa target name is accepted. Step 3 is more than a type size: `usize` and `isize` are today aliases of
-the 64 bit integers, the middle end computes addresses and lengths as 64 bit values in 8 byte frame slots, and the back ends assume it.
+Step 3: built. The `-S` output and diagnostics of the test sources for the three 64 bit targets were byte identical before and after (649
+compilations with the one library; the one difference is the longer list of `target_arch` values in the `unknown_cfg` message).
+
+Step 4: written and **bytes** only, as Section 1 says. What was compared with `clang`: the places of the arguments of two functions of
+`run/parts/narrow_words.vtra`, one for `ilp32` and one for AAPCS32, read by eye. The helper functions are **run** on x86-64 against the
+processor's own 64 bit results (`run/wide_arithmetic`); that tests their source, not the code the 32 bit back ends make of it. No instruction
+sequence of either back end has ever been executed, and no object has been linked, so errors that an assembler accepts are possible.
+
+Step 5: not built. No description of AVR or Xtensa is in the repository or on the host; both names are refused.
+
+## 6. Bare metal development run time (32 bit targets)
+
+Mandatory in a development build, left out only by `--build=production` (where a trap is `unimp` or `udf` with its kind). The build prints one line
+naming what is not carried: time, memory and leak budgets and the record of exercised functions.
+
+| Part | Behaviour |
+| :--- | :--- |
+| report | every trap of generated code calls a stub of its line; the stubs end in the weak `mvc_bare_report`, which masks interrupts, calls `mvc_trap_report(uint32 kind, *char8 file, uint32 line)` once and then executes an undefined instruction |
+| hook | the program defines `mvc_trap_report` and writes to its own debug channel (serial port, trace unit, memory); the default returns at once |
+| kinds | 1 bounds, 2 overflow, 3 divide, 4 shift, 5 undefined, 6 conversion, 7 stack limit, 8 fault |
+| stack | every function entry tests the frame and its outgoing arguments against `__mvc_stack_limit`; past it the stack pointer is set to `__mvc_stack_top` and kind 7 is reported. Both symbols come from the program's linker script; without them the link fails |
+| faults | the weak `mvc_fault_entry` is for the program to install (vector table entries on Cortex-M; `mtvec` or `stvec` on RISC-V, which needs it aligned to 4); it reports kind 8, no file, and the address of the faulting instruction as the line |
+| memory | the report needs `.bss` zeroed (the flag that stops a report from reporting itself) |
+
+Limits: some stack is written before the test, and the limit needs that margin: on RISC-V the 64 bytes of registers an interrupt handler saves; on
+Cortex-M the 24 bytes every function pushes on entry and the 32 bytes the processor stacks for an exception; `$asm` and naked functions are not tested; there is one limit, so a program with several stacks (tasks) must
+keep them above it or build its own test; a second stack pointer limit register (ARMv8-M) and memory protection are not used.
+
+## 7. Platforms
+
+| Platform | State |
+| :--- | :--- |
+| bare metal firmware and kernels | x86-64: images linked and inspected, never booted; every other target: **bytes** (objects) |
+| UEFI | x86-64 only (`--format=efi`): linked and inspected, never started |
+| Linux user programs | x86-64 **run**; AArch64 and RV64 **bytes**, without a user library |
+| FreeBSD, NetBSD, OpenBSD, macOS, Windows, real time operating systems, WebAssembly | none: no user profile, run time or object format for them; `mvc` writes ELF objects (and PE only as the UEFI image). The system operation toolkit holds BSD and macOS call numbers that were never run ([25-mvc-system-operations.md](25-mvc-system-operations.md)) |
+
+The toolkit (`vetra/vdk/vre/vlib/mvc`) on the 32 bit targets, compiled facade by facade for `riscv32` and `armv7m`: `communication`, `core`,
+`drivers`, `filesystem`, `formats`, `handover`, `memory`, `network`, `operations`, `services`, `verify`, `arch/arm64` and `arch/riscv64` are
+accepted (compiling shows nothing about their behaviour with 32 bit sizes); `arch/x86_64` and `firmware` (Microsoft x64 convention of UEFI) are
+x86 only; `hardware` (`mmio.vtra`, 64 bit register access) and `kernel` (`deferred.vtra`, 64 bit volatile counters) are refused with
+`access_too_wide` and still need a 32 bit form. `library/kernel` of the compiler has no `$asm` for these targets and is refused.
