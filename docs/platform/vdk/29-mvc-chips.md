@@ -70,7 +70,7 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | Chip (`--chip=`) | Core as built | Image | State |
 | :--- | :--- | :--- | :--- |
 | `atmega328p` | AVRe+ | flash | image links; reset, vectors and data copy read |
-| `atmega2560` | AVRe+, 22 bit program counter | flash | image links. Functions whose address is taken belong in the first 128 KiB |
+| `atmega2560` | AVRe+, 22 bit program counter | flash | image links (before Section 11's placement of functions whose address is taken, which is not linked) |
 | `atmega32u4` | AVRe+ | flash | image links |
 | `attiny85` | AVR 2.5 (no `CALL`, `JMP`, `MUL`) | flash | image links for a small program only: the larger test program exceeded the 8 KiB by 2024 bytes in development; reset and vectors read |
 | `attiny1614` | AVRxt | flash | image links; sections read |
@@ -81,6 +81,8 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `atmega1284p` | AVR 5.1 (128 KiB) | flash | the same |
 | `attiny3216`, `atmega4809` | AVRxt | flash | the same |
 | `avr128da48`, `avr128db48`, `avr64dd32`, `avr32db32` | AVRxt (AVR-Dx) | flash | objects assembled; nothing linked |
+| `attiny26` | original AVR, 8 bit stack pointer | flash | a probe assembled; nothing linked |
+| `atxmega32a4u`, `atxmega128a1u` | AVRxm | flash | probes assembled; nothing linked |
 | `esp8266` | LX106, CALL0 | RAM | written, untested |
 | `esp32` | LX6, windowed, first core | RAM | written, untested |
 | `esp32s2` | LX7, windowed | RAM | written, untested; the split of internal memory is `mvc`'s choice for a 16 KiB cache |
@@ -169,7 +171,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | 8051 and its derivatives | a back end for an accumulator machine with several memory spaces, which the language does not name today |
 | MSP430 chips | the back end of the 16 bit CPU is written (page 28, Section 11); no chip descriptions, start up code or vector tables; the 20 bit large model of MSP430X is not built |
 | STM8 | a back end; no assembler for it is on the host |
-| original AVR core and AVRrc | another convention and instruction subset of the AVR back end |
+| AVRrc (reduced core) | instruction selection of its own and another convention (Section 11); the original AVR core is built |
 | chips with ARM7TDMI, ARM9, XScale, ARM11, Cortex-A and Cortex-R cores in ARM instruction set code | the back end is written (page 28, Section 10); no chip descriptions, start up code or exception entries. StrongARM and other ARMv4 parts without Thumb are not selected by any target |
 | 32 bit x86 boards and microcontrollers (PC firmware, Quark, Vortex86 and others) | the back end is written (page 28, Section 9); no chip descriptions, start up code or boot headers |
 | LoongArch64 chips | the LA64 back end is written (page 28, Section 13); no chip descriptions, start up code or exception entries; LA32 parts need a back end |
@@ -235,8 +237,18 @@ the interfaces of other systems (Zephyr, ThreadX, NuttX and others), and a stack
 AVR-Dx (written 2026-12-05 from the maker's AVR-Dx device pack, objects assembled, nothing linked): `avr128da48`, `avr128db48`, `avr64dd32`,
 `avr32db32`. Constants are copied to RAM; the 32 KiB flash window of the data space (`NVMCTRL.CTRLB` `FLMAP`) is left as the chip resets it.
 
-Not built: the original AVR core and AVRrc, the XMEGA extended addressing registers, constant data above 64 KiB, and a check of function addresses
-beyond 128 KiB on `atmega2560`.
+Further AVR cores and large memories (written 2026-12-05, probes assembled with `clang`, nothing linked or run):
+
+| Item | Behaviour |
+| :--- | :--- |
+| original instruction set | `--target=avr2`, or `avr.core: original` in a description: two `MOV` in place of `MOVW`, `LPM` into `r0` alone, `RCALL` and `RJMP` unless the description says `avr.calls: long`. `avr.sp: 8` for a stack pointer of one byte (data memory below 256). Chip `attiny26`. `--target=avr1` is refused: no data memory for a stack |
+| constants above 64 KiB | `@section(".progmem.far.data")`; the address is `mvc_flash_address(name)` (`uint32`); `library/core/flashfar` reads bytes, words and runs. A plain address of such a variable, in code or static data, is refused (`progmem_far`). The script places the section behind the code |
+| function addresses beyond 128 KiB | on a chip with more than 128 KiB of program memory the functions whose address `mvc` sees taken (code and static data) go first in the code, and the script refuses an image where they end past 128 KiB. Not seen: addresses written in `$asm`, functions of other objects, functions with their own `@section` |
+| XMEGA | `avr.core: xmega`, chips `atxmega32a4u`, `atxmega128a1u`; `RAMPD`, `RAMPX`, `RAMPY`, `RAMPZ` and `EIND` stay zero for compiled code; `library/core/farmemory` (predicate `target_feature = "avr-xmega"`) reaches data memory by a 24 bit address with interrupts masked. The external bus, clocks and the interrupt controller are the program's |
+
+Not built: the reduced core (AVRrc: `ATtiny4`, `5`, `9`, `10`, `20`, `40`, `102`, `104`), refused by name (`--target=avrrc`). It needs its own
+instruction selection (16 registers, no displacement addressing, no `LPM`, another register convention), and its parts have 32 to 256 bytes of
+data, below what the frames of this back end take.
 
 ## 12. Families without a back end: what stands in the way (2026-12-05)
 

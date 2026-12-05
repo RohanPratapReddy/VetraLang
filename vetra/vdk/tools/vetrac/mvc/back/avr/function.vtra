@@ -33,18 +33,23 @@ $fn: avr_function_name(ptr cx, ptr name) -> bool {
 }
 # writes the stack pointer from Y with interrupts masked between its two bytes
 $fn: avr_set_stack(ptr cx) -> void {
+    $if (avr_lacks(cx, AVR_SHORT_STACK)) { out_line(cx, "    out __SP_L__, r28"); $ret; }
     avr_mask(cx);
     out_line(cx, "    out __SP_H__, r29");
     out_line(cx, "    out __SP_L__, r28");
     avr_unmask(cx);
+}
+# Y <- the stack pointer; with a stack pointer of 8 bits the high byte of Y is zero
+$fn: avr_get_stack(ptr cx) -> void {
+    out_line(cx, "    in r28, __SP_L__");
+    $if (avr_lacks(cx, AVR_SHORT_STACK)) { out_line(cx, "    ldi r29, 0"); } $else { out_line(cx, "    in r29, __SP_H__"); }
 }
 $fn: avr_prologue(ptr cx, ptr rf) -> void {
     $var: int64 k <- 2;
     $while (k <= 17) { avr_one(cx, "push", k); k <- k + 1; }
     out_line(cx, "    push r28");
     out_line(cx, "    push r29");
-    out_line(cx, "    in r28, __SP_L__");
-    out_line(cx, "    in r29, __SP_H__");
+    avr_get_stack(cx);
     out_with(cx, "    subi r28, lo8(", rd(rf, RF_AVR_SIZE), ")");
     out_with(cx, "    sbci r29, hi8(", rd(rf, RF_AVR_SIZE), ")");
     $if (bare_on(cx)) {
@@ -87,7 +92,7 @@ $fn: avr_stubs(ptr cx) -> void {
             # the frame did not fit: report from the top of the stack
             out_line(cx, "    ldi r28, lo8(__mvc_stack_top-1)");
             out_line(cx, "    ldi r29, hi8(__mvc_stack_top-1)");
-            out_line(cx, "    out __SP_H__, r29");
+            $if (!avr_lacks(cx, AVR_SHORT_STACK)) { out_line(cx, "    out __SP_H__, r29"); }
             out_line(cx, "    out __SP_L__, r28");
         }
         avr_constant(cx, 22, rd(s, BS_KIND), 4);
@@ -106,7 +111,13 @@ $fn: avr_function(ptr cx, ptr f, int64 index) -> void {
     $var: ptr name <- rdp(f, IF_NAME);
     $var: ptr attrs <- rdp(f, IF_ATTR);
     $var: int64 bits <- attribute_bits(attrs);
-    out_section(cx, name, attrs);
+    $if ((bits & ATTR_SECTION) == 0 && avr_address_taken(cx, name)) {
+        out_text(cx, "    .section .mvc.addressed.");
+        out_text(cx, name);
+        $if ((bits & ATTR_USED) != 0) { out_line(cx, ",\"axR\",%progbits"); } $else { out_line(cx, ",\"ax\",%progbits"); }
+    } $else {
+        out_section(cx, name, attrs);
+    }
     $var: ptr binding <- "    .globl ";
     $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
     out_named(cx, binding, name, "");
@@ -165,7 +176,7 @@ $fn: avr_multiply_routine(ptr cx) -> void {
     out_line(cx, "    dec r26");
     out_line(cx, "    brne 1b");
     k <- 0;
-    $while (k < 8) { avr_pair(cx, "movw", AVR_A + k, 2 + k); k <- k + 2; }
+    $while (k < 8) { avr_word(cx, AVR_A + k, 2 + k); k <- k + 2; }
     out_line(cx, "    ret");
     bare_routine_end(cx, "mvc_avr_multiply");
 }
@@ -191,8 +202,54 @@ $fn: avr_runtime(ptr cx) -> void {
     }
     bare_flag(cx);
 }
+$fn: avr_listed(ptr list, ptr name) -> bool {
+    $var: int64 i <- 0;
+    $while (i < list_len(list)) {
+        $if (str_eq(list_get(list, i) as ptr, name)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: avr_take(ptr cx, ptr taken, ptr name) -> void {
+    $if (name as int64 != 0 && avr_function_name(cx, name) && !avr_listed(taken, name)) { list_push(cx, taken, name as int64); }
+}
+$fn: avr_address_taken(ptr cx, ptr name) -> bool {
+    $var: ptr taken <- rdp(cx, X_AVR_TAKEN);
+    $ret taken as int64 != 0 && avr_listed(taken, name);
+}
+# on a chip whose program memory exceeds 128 KiB: the functions of this program whose address is formed in code or in static data. An
+# address written in $asm text, and one of a function of another object, are not seen
+$fn: avr_collect_taken(ptr cx) -> void {
+    $var: ptr taken <- rdp(cx, X_AVR_TAKEN);
+    $if (taken as int64 == 0) { $ret; }
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr code <- rdp(list_get(fs, i) as ptr, IF_CODE);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr ins <- buf_data(code) + off;
+            $if (rd(ins, IR_OP) == IR_SYMBOL) { avr_take(cx, taken, rd(ins, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+        i <- i + 1;
+    }
+    $var: ptr data <- rdp(cx, X_DATA);
+    i <- 0;
+    $while (i < list_len(data)) {
+        $var: ptr addresses <- rdp(list_get(data, i) as ptr, DT_ADDRESSES);
+        $var: int64 k <- 0;
+        $while (k < list_len(addresses)) {
+            $var: ptr a <- list_get(addresses, k) as ptr;
+            $if (rd(a, DA_KIND) == 1) { avr_take(cx, taken, rdp(a, DA_VALUE)); }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+}
 $fn: avr_emit(ptr cx) -> void {
     $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    avr_collect_taken(cx);
     bare_start(cx);
     $var: int64 i <- 0;
     $while (i < list_len(fs)) { avr_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }

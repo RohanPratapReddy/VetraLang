@@ -4,14 +4,16 @@ $lang: 6;
 # "@section(".progmem.data") $var: Arr[uint8:N] name <- [...];" and read it only through the functions here: a plain read of such a variable reads
 # the data memory at the same number, which is something else, and a write to it writes there: mvc refuses such an access where it sees
 # that the address comes from the variable (progmem_access) and warns where it can no longer follow the address. The script of a chip keeps
-# the section within the first 64 KiB, which a 16 bit address reaches. For chips with an LPM that takes a register (not the original core
-# or AVRrc).
+# the section within the first 64 KiB, which a 16 bit address reaches. LPM into r0 and two MOV are used, which the original instruction
+# set has too.
 
 @cfg(target_arch = "avr") $fn: mvc_flash_u8(ptr address) -> uint8 {
     $var: uint8 value <- 0;
     $unsafe { $asm: ($target <- "avr", $in <- (address), $out <- value) {
-        movw r30, r18
-        lpm r24, Z
+        mov r30, r18
+        mov r31, r19
+        lpm
+        mov r24, r0
         clr r25
     } }
     $ret value;

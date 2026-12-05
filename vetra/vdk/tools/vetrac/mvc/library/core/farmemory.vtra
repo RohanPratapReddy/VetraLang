@@ -1,0 +1,59 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library, XMEGA (a chip with avr.core: xmega): the data memory by an address of 24 bits, as external memory above 64 KiB is
+# reached (docs/platform/vdk/29-mvc-chips.md, Section 11). The program sets up the external bus first; nothing here does. Each access sets
+# RAMPZ (I/O address 0x3b) with interrupts masked and puts back what it held, so compiled code and handlers always meet it unchanged.
+# RAMPD, RAMPX, RAMPY and EIND are not touched: compiled code takes all of them to be zero.
+
+@cfg(target_feature = "avr-xmega") $fn: mvc_far_load_u8(uint32 address) -> uint8 {
+    $var: uint16 low <- address as uint16;
+    $var: uint16 high <- (address >&s 16) as uint16;
+    $var: uint8 value <- 0;
+    $unsafe { $asm: ($target <- "avr", $in <- (low, high), $out <- value) {
+        mov r30, r18
+        mov r31, r19
+        in r23, 0x3f
+        cli
+        in r22, 0x3b
+        out 0x3b, r20
+        ld r24, Z
+        out 0x3b, r22
+        out 0x3f, r23
+        clr r25
+    } }
+    $ret value;
+}
+@cfg(target_feature = "avr-xmega") $fn: mvc_far_store_u8(uint32 address, uint8 byte) -> void {
+    $var: uint16 low <- address as uint16;
+    $var: uint16 high <- (address >&s 16) as uint16;
+    $var: uint16 wide <- byte as uint16;
+    $unsafe { $asm: ($target <- "avr", $in <- (low, high, wide)) {
+        mov r30, r18
+        mov r31, r19
+        in r25, 0x3f
+        cli
+        in r24, 0x3b
+        out 0x3b, r20
+        st Z, r22
+        out 0x3b, r24
+        out 0x3f, r25
+    } }
+}
+@cfg(target_feature = "avr-xmega") $fn: mvc_far_read(*uint8 to, uint32 from, usize count) -> void {
+    $var: usize k <- 0;
+    $var: uint32 at <- from;
+    $while (k < count) {
+        to[k] <- mvc_far_load_u8(at);
+        at <- at + 1;
+        k <- k + 1;
+    }
+}
+@cfg(target_feature = "avr-xmega") $fn: mvc_far_write(uint32 to, *uint8 from, usize count) -> void {
+    $var: usize k <- 0;
+    $var: uint32 at <- to;
+    $while (k < count) {
+        mvc_far_store_u8(at, from[k]);
+        at <- at + 1;
+        k <- k + 1;
+    }
+}

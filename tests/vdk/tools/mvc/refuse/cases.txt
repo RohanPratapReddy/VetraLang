@@ -2541,6 +2541,21 @@ $fn: go() -> void { }
 $fn: go() -> void { }
 === avr_reduced_core | unsupported_target | --profile=firmware --target=avrrc
 $fn: go() -> void { }
+=== avr_no_data_memory_core | unsupported_target | --profile=firmware --target=avr1
+$fn: go() -> void { }
+=== avr_far_plain_address | progmem_far | --profile=firmware --target=avr
+@section(".progmem.far.data") $const: Arr[uint8:2] table <- [1, 2];
+$fn: go() -> uint8 { $ret table[0]; }
+=== avr_far_static_address | progmem_far | --profile=firmware --target=avr
+@section(".progmem.far.data") $var: Arr[uint8:2] table <- [1, 2];
+$var: *Arr[uint8:2] kept <- &table;
+$fn: go() -> void { }
+=== avr_flash_address_of_data | progmem_far | --profile=firmware --target=avr
+$var: Arr[uint8:2] table <- [1, 2];
+$fn: go() -> uint32 { $ret mvc_flash_address(table); }
+=== flash_address_elsewhere | unsupported_target | --profile=firmware --target=riscv32
+$var: Arr[uint8:2] table <- [1, 2];
+$fn: go() -> uint32 { $ret mvc_flash_address(table); }
 === avr_user_profile | unsupported_target | --target=avr
 $fn: go() -> void { }
 === avr_interrupt | unsupported_target | --profile=kernel --target=avr

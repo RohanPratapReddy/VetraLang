@@ -141,8 +141,12 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=msp430x")) {
             die("error[unsupported_target]: the large model of MSP430X (20 bit addresses) is not built. --target=msp430 builds for the 16 bit CPU in the small model, which MSP430X parts run with code and data below 64 KiB");
         }
-        $else $if (str_eq(w, "--target=avrrc") || str_eq(w, "--target=avr1")) {
-            die("error[unsupported_target]: this AVR core is not built: the original core lacks MOVW and the reduced core (AVRrc) has 16 registers, no displacement addressing and another calling convention. --target=avr builds for AVRe, AVRe+, AVRxm and AVRxt devices with a 16 bit program counter that have CALL and JMP");
+        $else $if (str_eq(w, "--target=avr2")) { wr(cx, X_TARGET, TARGET_AVR); wr(cx, X_AVR_CORE, AVR_NO_MOVW); wr(cx, X_AVR_SHORT, 1); }
+        $else $if (str_eq(w, "--target=avr1")) {
+            die("error[unsupported_target]: avr1 is refused: those devices have no data memory for a stack, so compiled code cannot run on them. --target=avr2 builds for the original instruction set on devices with data memory");
+        }
+        $else $if (str_eq(w, "--target=avrrc")) {
+            die("error[unsupported_target]: the reduced AVR core (AVRrc) is not built: it has 16 registers, no displacement addressing and another calling convention. --target=avr builds for AVRe, AVRe+, AVRxm and AVRxt devices with CALL and JMP, --target=avr2 for the original instruction set");
         }
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);

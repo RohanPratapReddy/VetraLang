@@ -1,0 +1,16 @@
+# [$sync]: [$all]
+$lang: 6;
+# a program of run/avr_cores: a call through an address, program memory below and above 64 KiB
+$import: core/flash;
+$import: core/flashfar;
+
+@section(".progmem.data") $const: Arr[uint8:4] near_table <- [1, 2, 3, 4];
+@section(".progmem.far.data") $const: Arr[uint8:4] far_table <- [5, 6, 7, 8];
+
+$fn: add_one(uint8 x) -> uint8 { $ret x +% 1; }
+$var: uint8 seen <- 0;
+$fn: main() -> void {
+    $var: $fn(uint8) -> uint8 through <- add_one;
+    seen <- through(mvc_flash_u8((&near_table[0]) as ptr));
+    seen <- mvc_flash_far_u8(mvc_flash_address(far_table));
+}

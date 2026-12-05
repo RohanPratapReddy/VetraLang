@@ -480,6 +480,20 @@ $fn: wrapping_call(ptr cx, ptr n, int64 op) -> ptr {
     $if (!(ty_is_int(lt) || ty_is_literal(lt)) || !(ty_is_int(rt) || ty_is_literal(rt))) { fail_types(cx, at, "bad_operand", "wrapping_add, wrapping_sub and wrapping_mul take integers", lt, rt); }
     $ret binary(cx, at, op, left, right);
 }
+# AVR: mvc_flash_address(name) is the byte address of 24 bits, in the program memory, of a module variable or constant placed in a section
+# whose name begins ".progmem": what library/core/flashfar reads
+$fn: flash_address_word(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (rd(cx, X_TARGET) != TARGET_AVR) { fail(cx, at, "unsupported_target", "mvc_flash_address belongs to AVR, whose program memory has addresses of its own"); }
+    need_arguments(cx, n, 1);
+    $var: ptr a <- argument(n, 0);
+    $var: ptr g <- 0 as ptr;
+    $if (rd(a, N_KIND) == NE_NAME && local_find(cx, rd(a, N_A)) as int64 == 0) { g <- global_find(cx, rd(a, N_A)); }
+    $if (g as int64 == 0 || (rd(g, G_KIND) != GK_VAR && rd(g, G_KIND) != GK_CONST) || !progmem_declaration(rdp(g, G_DECL))) {
+        fail(cx, at, "progmem_far", "mvc_flash_address takes the name of a module variable or constant declared with a section whose name begins \".progmem\"");
+    }
+    $ret temporary(cx, rdp(cx, X_TU32), ir_value(cx, at, IR_SYMBOL, link_name(cx, sym_text(cx, rd(a, N_A))) as int64, 1, 0, 4));
+}
 $fn: builtin(ptr cx, ptr n, int64 sym) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
     $var: ptr name <- sym_text(cx, sym);
@@ -497,6 +511,7 @@ $fn: builtin(ptr cx, ptr n, int64 sym) -> ptr {
         ir_emit(cx, at, IR_FENCE, 0, 0, 0, order, 8);
         $ret value(cx, V_NONE, t_void(cx), 0);
     }
+    $if (str_eq(name, "mvc_flash_address")) { $ret flash_address_word(cx, n); }
     $if (str_eq(name, "load_u8")) { $ret load_word(cx, n, t_u8(cx)); }
     $if (str_eq(name, "load_u16")) { $ret load_word(cx, n, rdp(cx, X_TU16)); }
     $if (str_eq(name, "load_u32")) { $ret load_word(cx, n, rdp(cx, X_TU32)); }

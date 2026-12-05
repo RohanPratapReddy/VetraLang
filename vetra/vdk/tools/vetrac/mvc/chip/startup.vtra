@@ -52,7 +52,7 @@ $fn: chip_avr_range(ptr cx, ptr b, ptr start, ptr end) -> void {
 $fn: chip_avr_stack(ptr cx, ptr b) -> void {
     chip_line(cx, b, "    ldi r28, lo8(__mvc_stack_top-1)");
     chip_line(cx, b, "    ldi r29, hi8(__mvc_stack_top-1)");
-    chip_line(cx, b, "    out __SP_H__, r29");
+    $if (!avr_lacks(cx, AVR_SHORT_STACK)) { chip_line(cx, b, "    out __SP_H__, r29"); }
     chip_line(cx, b, "    out __SP_L__, r28");
 }
 $fn: chip_startup_avr(ptr cx, ptr b) -> void {
@@ -74,7 +74,9 @@ $fn: chip_startup_avr(ptr cx, ptr b) -> void {
     chip_avr_stack(cx, b);
     chip_avr_range(cx, b, "__mvc_data_start", "__mvc_data_end");
     chip_line(cx, b, "    ldi r30, lo8(__mvc_data_load)\n    ldi r31, hi8(__mvc_data_load)\n    rjmp 2f");
-    chip_line(cx, b, "1:\n    lpm r0, Z+\n    st X+, r0\n2:\n    cp r26, r24\n    cpc r27, r25\n    brne 1b");
+    # the original instruction set has LPM into r0 alone, without a following address
+    $if (avr_lacks(cx, AVR_NO_MOVW)) { chip_line(cx, b, "1:\n    lpm\n    adiw r30, 1\n    st X+, r0\n2:\n    cp r26, r24\n    cpc r27, r25\n    brne 1b"); }
+    $else { chip_line(cx, b, "1:\n    lpm r0, Z+\n    st X+, r0\n2:\n    cp r26, r24\n    cpc r27, r25\n    brne 1b"); }
     chip_avr_range(cx, b, "__mvc_bss_start", "__mvc_bss_end");
     chip_line(cx, b, "    rjmp 4f\n3:\n    st X+, r1\n4:\n    cp r26, r24\n    cpc r27, r25\n    brne 3b");
     chip_avr_op(cx, b, true, "main");

@@ -43,7 +43,9 @@ $fn: cfg_value(ptr cx, ptr at, ptr key, ptr value) -> bool {
     $if (str_eq(key, "target_feature")) {
         # Thumb code, as for the Cortex-M, Cortex-A and Cortex-R targets; false for the targets of ARM instruction set code
         $if (str_eq(value, "thumb-mode")) { $ret rd(cx, X_TARGET) == TARGET_THUMB && !arm_state(cx); }
-        cfg_fail(cx, at, "target_feature is \"thumb-mode\"");
+        # an AVR chip whose description says avr.core: xmega, which has the registers that extend data addresses
+        $if (str_eq(value, "avr-xmega")) { $ret rd(cx, X_TARGET) == TARGET_AVR && avr_lacks(cx, AVR_EXTENDED); }
+        cfg_fail(cx, at, "target_feature is \"thumb-mode\" or \"avr-xmega\"");
     }
     $if (str_eq(key, "target_endian")) {
         $if (str_eq(value, "little")) { $ret !big_endian(cx); }
