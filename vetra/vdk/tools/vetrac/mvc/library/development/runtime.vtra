@@ -266,8 +266,9 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
     $sys_call(MVC_DEVELOPMENT_TIMER, 2, &timer[0], 0);
 }
 
-# systems other than Linux: trap reports with lines and the record of exercised functions only. The compiler writes the two ways out and
-# the line table of this program (mvc_system_*), by direct calls or through the C library of the system, so no call number stands here.
+# systems other than Linux: trap reports with lines and the record of exercised functions; Windows adds the fault reports below. The compiler
+# writes the two ways out and the line table of this program (mvc_system_*), by direct calls or through the C library of the system, so no
+# call number stands here.
 @cfg(not(target_os = "linux")) $extern: "C" {
     $fn: mvc_system_write(ptr text, int64 length) -> int64;
     $fn: mvc_system_end(int64 status) -> void;
@@ -291,4 +292,70 @@ $fn: mvc_development_record(uint64 table, int64 count) -> void {
     mvc_development_say(text);
     mvc_development_callers(frame);
     mvc_development_leave();
+}
+
+# Windows: hardware faults, through the filter for unhandled exceptions of kernel32. The numbers are the status codes and the places in the
+# EXCEPTION_RECORD and CONTEXT records of the Windows headers (winnt.h), for x86_64 and ARM64. A program that sets its own filter replaces
+# this one. No budget of processor time or stack size is applied.
+@cfg(target_os = "windows") $extern: "C" {
+    $fn: SetUnhandledExceptionFilter(ptr filter) -> ptr;
+    $fn: SetThreadStackGuarantee(ptr bytes) -> int32;
+}
+# frame pointer in the interrupted state, and where a call to an address without code would have returned
+@cfg(target_os = "windows") @cfg(target_arch = "x86_64") $fn: mvc_development_windows_frame(uint64 state) -> uint64 { $ret load_u64((state + 160) as ptr); }
+@cfg(target_os = "windows") @cfg(target_arch = "x86_64") $fn: mvc_development_windows_return(uint64 state) -> uint64 { $ret load_u64(load_u64((state + 152) as ptr) as ptr); }
+@cfg(target_os = "windows") @cfg(target_arch = "aarch64") $fn: mvc_development_windows_frame(uint64 state) -> uint64 { $ret load_u64((state + 240) as ptr); }
+@cfg(target_os = "windows") @cfg(target_arch = "aarch64") $fn: mvc_development_windows_return(uint64 state) -> uint64 { $ret load_u64((state + 248) as ptr); }
+@cfg(target_os = "windows") $extern: "C" $fn: mvc_development_windows_fault(ptr pointers) -> int32 {
+    $if (mvc_development_reporting != 0) { mvc_development_leave(); }
+    mvc_development_reporting <- 1;
+    $var: uint64 record <- load_u64(pointers);
+    $var: uint64 state <- load_u64(pointers + 8);
+    $var: uint64 code <- load_u64(record as ptr) & 0xFFFFFFFF;
+    $var: uint64 here <- load_u64((record + 16) as ptr);
+    $var: ptr advice <- "  change: look at the line shown and at what it was given\n";
+    # access violation and failed page read: the second value of the record is the address that was reached for
+    $if (code == 0xC0000005 || code == 0xC0000006) {
+        $var: uint64 address <- load_u64((record + 40) as ptr);
+        $if (address < 65536) {
+            mvc_development_say("mvc fault: use of a null pointer\n");
+            advice <- "  change: test the pointer before using it; an operation that failed may have answered null\n";
+        } $else {
+            mvc_development_say("mvc fault: invalid memory access\n");
+            advice <- "  change: the pointer does not lead to memory of the program: check where it came from, its lifetime and the arithmetic on it\n";
+        }
+    } $else $if (code == 0xC00000FD) {
+        mvc_development_say("mvc fault: stack exhausted (runaway recursion or very large local variables)\n");
+        advice <- "  change: give the recursion an end or use a loop, keep large arrays off the stack\n";
+    } $else $if (code == 0xC000001D || code == 0xC0000096) {
+        mvc_development_say("mvc fault: invalid instruction\n");
+        advice <- "  change: an end declared unreachable, a deliberate trap in assembly, or a processor feature that is missing\n";
+    } $else $if (code == 0xC0000094 || code == 0xC0000095) {
+        mvc_development_say("mvc fault: arithmetic fault\n");
+        advice <- "  change: a division the processor refuses, in assembly; test the divisor and the size of the result\n";
+    } $else {
+        mvc_development_say("mvc fault: unhandled exception of the system\n");
+    }
+    $unsafe {
+        mvc_development_table <- mvc_system_lines();
+        mvc_development_table_count <- mvc_system_line_count();
+    }
+    $if (!mvc_development_place("  at ", here)) {
+        $if (here < 65536) {
+            mvc_development_say("  a call through a null function pointer\n");
+            mvc_development_place("  at ", mvc_development_windows_return(state) - 1);
+        } $else { mvc_development_say("  at code that has no source line (assembly, the system, or an object built elsewhere)\n"); }
+    }
+    mvc_development_say(advice);
+    mvc_development_callers(mvc_development_windows_frame(state));
+    mvc_development_leave();
+    $ret 0;
+}
+# called by the entry mvc writes, before main: the filter, and room on the stack of the first thread for it to run when that stack is used up
+@cfg(target_os = "windows") $extern: "C" $fn: mvc_development_windows_start() -> void {
+    $var: uint32 room <- 65536;
+    $unsafe {
+        SetThreadStackGuarantee((&room) as ptr);
+        SetUnhandledExceptionFilter(mvc_development_windows_fault as ptr);
+    }
 }

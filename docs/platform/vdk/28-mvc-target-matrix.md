@@ -155,12 +155,20 @@ keep them above it or build its own test; a second stack pointer limit register 
 | NetBSD (`--os=netbsd`) | x86-64: static programs with direct calls; AArch64: objects over the C library, linked there. `getrandom` and `mmap` are refused. **bytes** |
 | OpenBSD (`--os=openbsd`) | objects over the C library, linked there. **bytes** |
 | macOS, Apple Silicon included (`--os=macos`) | Mach-O objects over the system library, linked there. Arguments on the stack of a narrow type, `-g`, `@weak`, `@used` and sections are refused. **bytes** |
-| Windows (`--os=windows`) | x86-64: PE programs linked with the MinGW linker and `kernel32` where the host has them; AArch64: COFF objects. No unwind tables, fault reports or data imports from libraries. **bytes** |
+| Windows (`--os=windows`) | x86-64: PE programs linked with the MinGW linker and `kernel32` where the host has them; AArch64: COFF objects. No unwind tables or data imports from libraries. Development programs report faults (below). **bytes** |
 | real time operating systems | no code generation of their own: firmware profile objects use the C convention through `$extern`. Bindings for CMSIS-RTOS2 and the FreeRTOS kernel with adapters for asynchronous tasks (page 29, Section 10): **bytes**, never linked with a system. One stack limit for all tasks |
 | WebAssembly | Section 1; objects only. **bytes** |
 
-In development, programs of the other systems carry the traps of generated code with their line, and the build names what is missing: null and wild
-access reports, stack, time and memory budgets, leak report and the `nano-debug` run (the signal layouts are not established).
+In development, programs of the other systems carry the traps of generated code with their line, and the build names what is missing: stack, time
+and memory budgets, leak report and the `nano-debug` run; and, except on Windows, null and wild access reports (the signal layouts of macOS and
+the BSD systems are not established here).
+
+Windows fault reports (written 2026-12-05, a program linked here, never started): the entry mvc writes installs a filter with
+`SetUnhandledExceptionFilter` and asks `SetThreadStackGuarantee` for 64 KiB on the first thread. Access violations are reported as null (below
+64 KiB) or invalid accesses with the line, calls through null with the calling line, stack exhaustion, invalid instructions and arithmetic faults
+by name, with the callers from the frame pointers. Record places and status codes: `winnt.h` as the MinGW headers of this host state them,
+x86-64 and ARM64. A filter set by the program, or by a library, replaces it; AArch64 objects linked elsewhere get it only through the entry
+mvc writes.
 
 The toolkit (`vetra/vdk/vre/vlib/mvc`) on the 32 bit targets: `communication`, `core`, `drivers`, `filesystem`, `formats`, `handover`, `memory`,
 `network`, `operations`, `services`, `verify`, `arch/arm64` and `arch/riscv64` were accepted when compiled facade by facade for `riscv32` and

@@ -163,6 +163,7 @@ $fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
     $if (system_windows(cx)) {
         out_line(cx, "    andq $-16, %rsp");
         out_line(cx, "    subq $32, %rsp");
+        $if (rd(cx, X_RUNTIME) != 0) { system_branch(cx, "    call ", "mvc_development_windows_start"); }
         out_line(cx, "    call main");
         $if (returns_nothing) { out_line(cx, "    xorl %ecx, %ecx"); }
         $else { out_line(cx, "    movq %rax, %rcx"); }
@@ -190,6 +191,7 @@ $fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
 }
 $fn: arm_system_entry(ptr cx, bool returns_nothing) -> void {
     $if (system_windows(cx)) {
+        $if (rd(cx, X_RUNTIME) != 0) { system_branch(cx, "    bl ", "mvc_development_windows_start"); }
         out_line(cx, "    bl \"main\"");
         $if (returns_nothing) { out_line(cx, "    mov x0, #0"); }
         system_branch(cx, "    bl ", "ExitProcess");

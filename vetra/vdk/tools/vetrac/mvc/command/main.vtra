@@ -281,7 +281,11 @@ $fn: say_system_checks(ptr cx) -> void {
     $if (!other_system(cx)) { $ret; }
     put_str(2, "mvc: development build for ");
     put_str(2, system_name(cx));
-    put_str(2, ": every check of the generated code reports its line; not carried: reports of null and wild accesses, stack, processor time and memory budgets, leak report, nano-debug run");
+    $if (system_windows(cx)) {
+        put_str(2, ": every check of the generated code reports its line, and faults of null and wild accesses are reported; not carried: stack, processor time and memory budgets, leak report, nano-debug run");
+    } $else {
+        put_str(2, ": every check of the generated code reports its line; not carried: reports of null and wild accesses, stack, processor time and memory budgets, leak report, nano-debug run");
+    }
     $if (system_by_library(cx)) { put_str(2, ", record of exercised functions"); }
     put_str(2, "\n");
 }
