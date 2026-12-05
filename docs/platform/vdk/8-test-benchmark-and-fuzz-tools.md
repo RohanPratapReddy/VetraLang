@@ -63,7 +63,7 @@ vetra test [filter] [--all] [--vmem-ecc-inject] [--ckpt-roundtrip] [--coverage] 
 | `--list` | off | print discovered `$test`, `$bench`, `$fuzz` ids, run nothing |
 | `--ignored`, `--include-ignored` | off | run only, or also, ignored tests |
 | `--shuffle`, `--seed` | off, random | deterministic schedule permutation of test order; the seed is always printed |
-| `--test-threads` | `1` (serial) until each test gets its own working folder, then `auto` (owner decision, 2026-12-04) | concurrent `$routine` test workers; `1` forces serial |
+| `--test-threads` | `auto`, each test having its own working folder (owner decision of 2026-12-04, second step); `1` with `--shared-folder` | concurrent `$routine` test workers; `1` forces serial. `vtest` as built runs that many tests of one file at once, each in a program of its own |
 | `--timeout` | `60s` per test | cooperative cancellation through `CancelToken`, then forced teardown; a timeout is a failure (`4`) |
 | `--vmem-ecc-inject` | off | inject single-bit and double-bit ECC faults into `$vmem` pages (`E8312`) to exercise scrubbers |
 | `--ckpt-roundtrip` | off | save and restore a checkpoint after every `$stmac` transition and compare state (`E8314`) |
@@ -156,7 +156,7 @@ Isolation model (testing document Section 1.7):
 | control flow | per-test `$routine`; panic or trap unwinds only that routine (`$recover` boundary) |
 | heap and `$vmem` | per-test arena freed in bulk when the test ends; end-of-test leak check compares live-allocation tables |
 | global mutable state | `$static` mutable items are test-local copies unless declared `$shared_test_state`; violation is `ERR_TEST_SHARED_STATE` |
-| environment variables, cwd | snapshotted at test start and restored; `vtest` as built starts every test in a new empty working folder, removed after it, with only `VETRA_TEST_SOURCE_FOLDER`, `VETRA_TEST_START_FOLDER` and `TMPDIR` in its environment (`--shared-folder` runs in the starting folder) |
+| environment variables, cwd | snapshotted at test start and restored; `vtest` as built starts every test in a new empty working folder, removed after it, its program standing in another folder of its own, with only `VETRA_TEST_SOURCE_FOLDER`, `VETRA_TEST_START_FOLDER` and `TMPDIR` in its environment (`--shared-folder` runs in the starting folder) |
 | clock and entropy | injectable; every `$test_concurrent` and `--sched-fuzz` run uses virtual time |
 | processes and ports | `@serial(group)`; ports bind to `:0` (`$std::testing::free_port()`) |
 | failure propagation | a test failure never aborts the runner; exit is the numerically smallest class |
