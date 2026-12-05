@@ -757,6 +757,7 @@ $fn: x_kernel(ptr cx, int64 nr, int64 pos) -> void {
     $if (target_fbsd(cx)) { fb_call(cx, nr, pos); $ret; }
     $if (target_nbsd(cx)) { nb_call(cx, nr, pos); $ret; }
     $if (target_obsd(cx)) { ob_call(cx, nr, pos); $ret; }
+    $if (target_win(cx)) { win_call(cx, nr, pos); $ret; }
     ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, nr);
     ebytes2(cx, 0x0F, 0x05);
 }
@@ -770,9 +771,11 @@ $fn: x86_begin(ptr cx) -> void {
     wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
     $if (target_obsd(cx)) { ob_begin(cx); }
     $if (target_bsd(cx)) { fb_return_stub(cx); }
+    $if (target_win(cx)) { win_begin(cx); }
     # _start: argc and argv from the stack, call main, exit with its result
     wr(cx, X_START, x_pos(cx));
-    $if (target_fbsd(cx)) { fb_entry_args(cx); }
+    $if (target_win(cx)) { win_entry_args(cx); }
+    $else $if (target_fbsd(cx)) { fb_entry_args(cx); }
     $else $if (target_nbsd(cx)) { nb_entry_args(cx); }
     $else {
         ebytes4(cx, 0x48, 0x8B, 0x3C, 0x24);
@@ -797,6 +800,7 @@ $fn: x86_begin(ptr cx) -> void {
 
 $fn: x86_finish(ptr cx) -> void {
     $if (target_bsd(cx) && ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols on a BSD target (no dynamic image for these systems is written)"); }
+    $if (target_win(cx) && ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols on x86_64-windows (the image imports only the functions of its own run time)"); $ret; }
     x86_foreign(cx);
     $var: int64 mi <- rd(cx, B_ENTRY) - 1;
     $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
@@ -861,13 +865,13 @@ $fn: put64(ptr c, int64 at, int64 v) -> void { put32(c, at, v & 0xFFFFFFFF); put
 
 # the address a global's stored pointer holds in the image
 $fn: reloc_address(ptr cx, int64 t, int64 ro_off, int64 data_off) -> int64 {
-    $if (t >= RELOC_DATA) { $ret ELF_BASE + data_off + (t - RELOC_DATA); }
+    $if (t >= RELOC_DATA) { $ret be_base(cx) + data_off + (t - RELOC_DATA); }
     $if (t >= RELOC_FN) {
         $var: int64 fi <- t - RELOC_FN;
         $if (fi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, fi), 40) < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, 0, "a global holds the address of a function without code"); $ret 0; }
-        $ret ELF_BASE + rd(fn_rec(cx, fi), 40);
+        $ret be_base(cx) + rd(fn_rec(cx, fi), 40);
     }
-    $ret ELF_BASE + ro_off + t;
+    $ret be_base(cx) + ro_off + t;
 }
 
 $fn: elf_write(ptr cx) -> void {
@@ -890,8 +894,8 @@ $fn: elf_write(ptr cx) -> void {
         } $else $if (rtg >= 8589934592) {
             $var: int64 rfi <- rtg - 8589934592;
             $if (rfi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, rfi), 40) < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, 0, "method table entry has no code"); }
-            $else { put64(c, ro_off + rat, ELF_BASE + rd(fn_rec(cx, rfi), 40)); }
-        } $else { put64(c, ro_off + rat, ELF_BASE + ro_off + rtg); }
+            $else { put64(c, ro_off + rat, be_base(cx) + rd(fn_rec(cx, rfi), 40)); }
+        } $else { put64(c, ro_off + rat, be_base(cx) + ro_off + rtg); }
         rl <- rl + 1;
     }
     $if (rd(cx, Y_GSIZE) > 0) {
@@ -920,6 +924,7 @@ $fn: elf_write(ptr cx) -> void {
         be_data_fix(cx, at, ro_off + off);
         i <- i + 1;
     }
+    $if (target_win(cx)) { pe_write(cx, ro_end, data_off); $ret; }
     # headers
     mem_zero(c, CODE_BASE);
     store_u8(c, 0x7F); store_u8(c + 1, 0x45); store_u8(c + 2, 0x4C); store_u8(c + 3, 0x46);

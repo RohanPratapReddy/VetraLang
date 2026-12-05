@@ -17,7 +17,7 @@ installed.
 | Target | `compl --target` name | `compl` back end | seeds v0.0.0, v0.0.1, v0.0.2 |
 | :--- | :--- | :--- | :--- |
 | x86-64 Linux | `x86_64-linux` | **run** | **run** |
-| x86-64 Windows | `x86_64-windows` (refused: not built) | not written | not written |
+| x86-64 Windows | `x86_64-windows` | **bytes** (section 13) | not written |
 | x86-64 macOS | `x86_64-macos` (refused) | not written | not written |
 | x86-64 FreeBSD | `x86_64-freebsd` | **bytes** (section 8) | not written |
 | x86-64 NetBSD | `x86_64-netbsd` | **bytes** (section 9) | not written |
@@ -281,3 +281,21 @@ Not written after this: Windows (x86-64, ARM64), macOS on both processors, iOS, 
 seed (written since, section 6c), and seeds for the BSDs of sections 8 to 11. Android needs no seed sources of its own: the image and the
 calls into the kernel are those of ARM64 Linux, so the seeds of sections 6 and 6a are the ones; assembling and linking them for a device,
 and a scratch folder named in `TMPDIR`, are for whoever has the Android toolkit. Nothing of this has run on Android.
+
+Written since that list: Windows x86-64 (section 13).
+
+## 13. Windows x86-64 as written
+
+`machinecode/windows.vtra`, over the x86-64 back end (2026-12-05). **No program it produced has been executed, and no Windows system has loaded
+an image.** Constants were taken from the mingw-w64 headers. What has been read with the host's `llvm-objdump-21`: the headers, the data
+directories and the import tables of one image, its entry code and the calls of one routine into the import address table.
+
+| Piece | Written |
+| :--- | :--- |
+| image | PE32+, console subsystem, fixed base `0x400000`, relocations stripped, no unwind tables; one page of headers, then code, import tables and constants (never writable), then globals (never executable) |
+| calls into the system | no kernel calls: routines over `kernel32.dll` and `bcrypt.dll` for the calls with the x86-64 Linux numbers of read, write, open, openat (current directory), close, mmap (anonymous private), munmap (decommit; addresses are not reused), mprotect, sched_yield, getpid, gettid, exit, exit_group, getrandom, clock_gettime (real time, monotonic), nanosleep |
+| values | descriptors 0 to 2 are the standard handles, others the handle plus 3; open flags other than access mode, create, exclusive, truncate, large file and close on execution are refused; permission bits of a created file are not applied; paths are read in the code page of the process |
+| entry | the arguments cut from the command line by the C run time's quoting rules; no environment |
+| `@cfg` | `target_os = "windows"`, `target_arch = "x86_64"` |
+| refused by name | every other system call, foreign symbols, `$asm` blocks that enter a kernel |
+| not written, not examined | other file flags, directories, sockets, events, threads and processes, ARM64 Windows, seeds; calls made from the stack of a generator or routine (the system knows the bounds of the first stack only); signing |

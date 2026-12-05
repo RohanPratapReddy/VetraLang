@@ -1,0 +1,292 @@
+# [$sync]: [$all]
+# compl: Windows on x86-64 (target number 4). WRITTEN, NEVER RUN ON WINDOWS. The instruction selection, frames and calls between compiled
+# functions are those of the x86-64 back end. Windows has no stable system call numbers, so a program calls no kernel directly: the calls the
+# intermediate code names by their x86-64 Linux numbers go to routines of this file, which call the documented functions of "kernel32.dll" and
+# "bcrypt.dll" through the import table of the image, or they are refused by name.
+# Values: constants from the mingw-w64 headers (winbase.h, winnt.h, winerror.h, bcrypt.h); the image layout from the PE format as those headers
+# declare it. The routines below were written in assembly, assembled on an x86-64 Linux host and copied here as bytes; "!x" is a call through
+# the import table, x the letter of the import ('a' the first). A routine keeps rdi, rsi, rdx, r10, r8 and r9, as the Linux kernel does.
+#
+# What a program gets, in the numbers of the intermediate code:
+#   read, write       descriptors 0 to 2 are the standard handles, any other is a handle plus 3; at most 2^30 bytes a call; a closed pipe reads
+#                     as the end of the input
+#   open, openat      openat from the current directory only; access mode, O_CREAT, O_EXCL, O_TRUNC, O_LARGEFILE and O_CLOEXEC, every other
+#                     flag is refused (-22); the permission bits are NOT applied (the file takes what its folder gives); the path is read in
+#                     the code page of the process
+#   close             handles only; closing 0 to 2 does nothing
+#   mmap              anonymous private memory chosen by the system only, committed at once
+#   munmap            the pages are decommitted; their addresses stay reserved and are not given out again
+#   mprotect          none, read, read and write, execute, read and execute, all
+#   sched_yield, getpid, gettid, exit and exit_group (both end the process), getrandom (the system's preferred generator, at most 16 MiB)
+#   clock_gettime     real time (from the file time, whose epoch is 369 years before 1970) and monotonic (performance counter)
+#   nanosleep         whole milliseconds, rounded up
+# Not written: everything else (directories, file information, sockets, signals, events, waiting, process and thread creation), foreign
+# symbols, "$asm" blocks that enter a kernel. Not examined: calls made while running on a stack of a generator or routine (the system knows
+# the bounds of the first stack only), structured exception handling (the image has no unwind tables: a fault ends the process).
+$const: int64 WIN_X86 <- 4;
+$const: int64 WIN_STATE_SLOT <- 56;
+$const: int64 WIN_RVA <- 4096;
+$const: int64 WIN_IMPORTS <- 19;
+$const: int64 WIN_BCRYPT <- 14;
+# offsets from the start of the import tables (at CODE_BASE): the address tables, the lookup tables, the descriptors, the names. The address
+# table of "kernel32.dll" holds 18 entries and a null, that of "bcrypt.dll" follows with one entry and a null
+$const: int64 WIN_BCRYPT_TABLE <- 152;
+$const: int64 WIN_IAT_LEN <- 168;
+$const: int64 WIN_ILT <- 168;
+$const: int64 WIN_DESC <- 336;
+$const: int64 WIN_NAMES <- 400;
+# the state record: the place of the import tables, then the places of the routines
+$const: int64 WS_IMPORTS <- 0;
+$const: int64 WS_ROUTINE <- 8;
+
+$fn: target_win(ptr cx) -> bool { $ret rd(cx, C_TARGET) == WIN_X86; }
+# the address of the byte at offset 0 of the code buffer: a Windows image maps the buffer one page after its base, behind its headers
+$fn: be_base(ptr cx) -> int64 { $if (target_win(cx)) { $ret ELF_BASE + WIN_RVA; } $ret ELF_BASE; }
+
+$fn: win_state(ptr cx) -> ptr { $ret rd(rd(cx, X_TRAP) as ptr, WIN_STATE_SLOT) as ptr; }
+# the offset of an import in the address tables: number 14 is the one of "bcrypt.dll", the others are of "kernel32.dll"
+$fn: win_slot(int64 i) -> int64 { $if (i == WIN_BCRYPT) { $ret WIN_BCRYPT_TABLE; } $if (i > WIN_BCRYPT) { $ret (i - 1) * 8; } $ret i * 8; }
+$fn: win_digit(int64 c) -> int64 { $if (c <= 57) { $ret c - 48; } $ret c - 87; }
+$fn: win_hex(ptr cx, ptr s) -> void {
+    $var: int64 i <- 0;
+    $var: int64 n <- str_len(s);
+    $while (i + 1 < n) {
+        $var: int64 c <- load_u8(s + i) as int64;
+        $var: int64 d <- load_u8(s + i + 1) as int64;
+        $if (c == 33) {
+            # call qword ptr [rip + distance to the entry of the import]
+            ebytes2(cx, 0xFF, 0x15);
+            $var: int64 at <- rd(win_state(cx), WS_IMPORTS) + win_slot(d - 97);
+            e32(cx, at - (x_pos(cx) + 4));
+        } $else { eb(cx, (win_digit(c) <&s 4) | win_digit(d)); }
+        i <- i + 2;
+    }
+}
+$fn: win_import_name(int64 i) -> ptr {
+    $match (i) {
+        0 => { $ret "ExitProcess"; } 1 => { $ret "GetStdHandle"; } 2 => { $ret "ReadFile"; } 3 => { $ret "WriteFile"; }
+        4 => { $ret "CreateFileA"; } 5 => { $ret "CloseHandle"; } 6 => { $ret "VirtualAlloc"; } 7 => { $ret "VirtualFree"; }
+        8 => { $ret "VirtualProtect"; } 9 => { $ret "SwitchToThread"; } 10 => { $ret "GetCurrentProcessId"; }
+        11 => { $ret "GetCurrentThreadId"; } 12 => { $ret "GetLastError"; } 13 => { $ret "GetCommandLineA"; }
+        14 => { $ret "BCryptGenRandom"; } 15 => { $ret "GetSystemTimeAsFileTime"; } 16 => { $ret "QueryPerformanceCounter"; }
+        17 => { $ret "QueryPerformanceFrequency"; }
+        _ => { }
+    }
+    $ret "Sleep";
+}
+# the bytes of a name and its end, at an even place; the place of the first byte written is returned
+$fn: win_text(ptr cx, ptr s, int64 hint) -> int64 {
+    $if ((x_pos(cx) & 1) != 0) { eb(cx, 0); }
+    $var: int64 at <- x_pos(cx);
+    $if (hint == 1) { ebytes2(cx, 0, 0); }
+    $var: int64 i <- 0;
+    $var: int64 n <- str_len(s);
+    $while (i < n) { eb(cx, load_u8(s + i) as int64); i <- i + 1; }
+    eb(cx, 0);
+    $ret at;
+}
+# the import tables, at the start of the code buffer. The loader writes the address tables; the image names their range, so they may stand in
+# the code section, which is never writable for the program.
+$fn: win_imports(ptr cx) -> void {
+    $var: int64 base <- x_pos(cx);
+    wr(win_state(cx), WS_IMPORTS, base);
+    $var: int64 i <- 0;
+    $while (i < WIN_NAMES) { eb(cx, 0); i <- i + 1; }
+    $var: ptr c <- rd(cx, X_CODE) as ptr;
+    i <- 0;
+    $while (i < WIN_IMPORTS) {
+        $var: int64 nm <- win_text(cx, win_import_name(i), 1);
+        put64(c, base + win_slot(i), WIN_RVA + nm);
+        put64(c, base + WIN_ILT + win_slot(i), WIN_RVA + nm);
+        i <- i + 1;
+    }
+    $var: int64 kn <- win_text(cx, "KERNEL32.dll", 0);
+    $var: int64 bn <- win_text(cx, "bcrypt.dll", 0);
+    # descriptors: lookup table, time, forwarder, name, address table; a null descriptor ends them
+    $var: int64 d <- base + WIN_DESC;
+    put32(c, d, WIN_RVA + base + WIN_ILT); put32(c, d + 12, WIN_RVA + kn); put32(c, d + 16, WIN_RVA + base);
+    put32(c, d + 20, WIN_RVA + base + WIN_ILT + WIN_BCRYPT_TABLE); put32(c, d + 32, WIN_RVA + bn);
+    put32(c, d + 36, WIN_RVA + base + WIN_BCRYPT_TABLE);
+    $while ((x_pos(cx) & 15) != 0) { eb(cx, 0); }
+}
+$fn: win_mark(ptr cx, int64 k) -> void { wr(win_state(cx), WS_ROUTINE + k * 8, x_pos(cx)); }
+# the import tables and the routines, before the entry of the program
+$fn: win_begin(ptr cx) -> void {
+    wr(rd(cx, X_TRAP) as ptr, WIN_STATE_SLOT, arena_alloc(cx, 256) as int64);
+    win_imports(cx);
+    # 0: read
+    win_mark(cx, 0);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec404883ff02770fb9f6ffffff29f9!beb04488d47fd4889c1488b55f0");
+    win_hex(cx, "4c8b45e84981f800000040760641b8000000404c8d4c243049c7010000000048c744242000000000!c85c074068b4424");
+    win_hex(cx, "30eb22!m83f86d750431c0eb1383f80648c7c0f7ffffff740748c7c0fbffffff488d65d0415a415941585a5e5f5dc3");
+    # 1: write
+    win_mark(cx, 1);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec404883ff02770fb9f6ffffff29f9!beb04488d47fd4889c1488b55f0");
+    win_hex(cx, "4c8b45e84981f800000040760641b8000000404c8d4c243049c7010000000048c744242000000000!d85c074068b4424");
+    win_hex(cx, "30eb19!m83f80648c7c0f7ffffff740748c7c0fbffffff488d65d0415a415941585a5e5f5dc3");
+    # 2: close
+    win_mark(cx, 2);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec4031c04883ff02761c488d4ffd!f85c048c7c000000000750748c7c0");
+    win_hex(cx, "f7ffffff488d65d0415a415941585a5e5f5dc3");
+    # 3: openat, which goes on inside the routine of open that has to follow it directly
+    win_mark(cx, 3);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec4083ff9c750a488b7df0488b75e8eb2b48c7c0eaffffff488d65d041");
+    win_hex(cx, "5a415941585a5e5f5dc3");
+    # 4: open
+    win_mark(cx, 4);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec4089f0253c7df7ff0f85da00000089f083e003ba0000008085c07418");
+    win_hex(cx, "ba0000004083f801740eba000000c083f8020f85b4000000b803000000f7c6400000007423b804000000f7c680000000");
+    win_hex(cx, "7407b801000000eb1cf7c6000200007414b802000000eb0df7c6000200007405b805000000488944242048c744242880");
+    win_hex(cx, "00000048c7442430000000004889f941b8030000004531c9!e4883f8ff74064883c003eb49!m89c148c7c0feffffff83");
+    win_hex(cx, "f902743583f903743048c7c0f3ffffff83f905742448c7c0efffffff83f950741881f9b7000000741048c7c0fbffffff");
+    win_hex(cx, "eb0748c7c0eaffffff488d65d0415a415941585a5e5f5dc3");
+    # 5: mmap
+    win_mark(cx, 5);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec404885ff757f8b45d025ff3ffdff83f8227572488b45e841b9010000");
+    win_hex(cx, "004883f800744241b9020000004883f801743641b9040000004883f802742a4883f803742441b9100000004883f80474");
+    win_hex(cx, "1841b9200000004883f805740c41b9400000004883f807752031c9488b55f041b800300000!g4885c0751048c7c0f4ff");
+    win_hex(cx, "ffffeb0748c7c0eaffffff488d65d0415a415941585a5e5f5dc3");
+    # 6: munmap
+    win_mark(cx, 6);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec404885f6741d4889f94889f241b800400000!h85c048c7c000000000");
+    win_hex(cx, "750748c7c0eaffffff488d65d0415a415941585a5e5f5dc3");
+    # 7: mprotect
+    win_mark(cx, 7);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec40488b45e841b9010000004883f800744241b9020000004883f80174");
+    win_hex(cx, "3641b9040000004883f802742a4883f803742441b9100000004883f804741841b9200000004883f805740c41b9400000");
+    win_hex(cx, "004883f80775214589c8488b4df8488b55f04c8d4c2430!i85c048c7c000000000750748c7c0eaffffff488d65d0415a");
+    win_hex(cx, "415941585a5e5f5dc3");
+    # 8: sched_yield
+    win_mark(cx, 8);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec40!j31c0488d65d0415a415941585a5e5f5dc3");
+    # 9: getpid
+    win_mark(cx, 9);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec40!k89c0488d65d0415a415941585a5e5f5dc3");
+    # 10: gettid
+    win_mark(cx, 10);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec40!l89c0488d65d0415a415941585a5e5f5dc3");
+    # 11: exit
+    win_mark(cx, 11);
+    win_hex(cx, "4883e4f04883ec204889f9!acc");
+    # 12: getrandom
+    win_mark(cx, 12);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec404889f0483d000000017605b800000001488944243031c94889fa49");
+    win_hex(cx, "89c041b902000000!o85c048c7c0fbffffff7805488b442430488d65d0415a415941585a5e5f5dc3");
+    # 13: clock_gettime, the real time and the monotonic clock
+    win_mark(cx, 13);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec404883ff01777d742d488d4c2430!p488b44243048b900803ed5deb1");
+    win_hex(cx, "9d014829c831d2b98096980048f7f1486bd264eb3f488d4c2430!q488d4c2438!r488b44243031d248f7742438488944");
+    win_hex(cx, "24204889d0b900ca9a3b48f7e148f77424384889c2488b442420488b4df04889014889510831c0eb0748c7c0eaffffff");
+    win_hex(cx, "488d65d0415a415941585a5e5f5dc3");
+    # 14: nanosleep, in whole milliseconds rounded up, at most about 49 days; nothing interrupts it, the rest is not written
+    win_mark(cx, 14);
+    win_hex(cx, "554889e55756524150415141524883e4f04883ec40488b07488b4f084881f9ffc99a3b773c4885c07837bafeffffff48");
+    win_hex(cx, "3d00093d00771e4c69c0e8030000488d813f420f0031d2b940420f0048f7f14c01c04889c289d1!s31c0eb0748c7c0ea");
+    win_hex(cx, "ffffff488d65d0415a415941585a5e5f5dc3");
+    wr(cx, X_LEN, (x_pos(cx) + 15) & -16);
+}
+# the start of a program: the arguments are cut out of the command line by the rules of the C run time (spaces and tabs separate; double
+# quotes group; backslashes count only before a double quote), into memory of their own; rdi and rsi get their number and the table of
+# their addresses, which two null entries end (an empty environment)
+$fn: win_entry_args(ptr cx) -> void {
+    win_hex(cx, "4883e4f04883ec20!n4989c44531ed43803c2c00740549ffc5ebf4498d5504486bd20a31c941b80030000041b9040000");
+    win_hex(cx, "00!g4885c0750bb901000000!a4889c34e8d74e8204c89e64c8933803e22751848ffc68a0684c0742848ffc63c227421");
+    win_hex(cx, "41880649ffc6ebeb8a0684c074133c20740f3c09740b41880649ffc648ffc6ebe741c6060049ffc641bf010000008a06");
+    win_hex(cx, "3c2074043c09750548ffc6ebf184c00f84b60000004e8934fb49ffc731ff8a0684c00f849700000085ff75103c200f84");
+    win_hex(cx, "8b0000003c090f84830000003c5c754831d2803e5c750748ffc6ffc2ebf4803e22752689d1d1e983e20185c9740b41c6");
+    win_hex(cx, "065c49ffc6ffc9ebf185d274b141c6062249ffc648ffc6eba585d274a141c6065c49ffc6ffcaebf13c22752585ff7416");
+    win_hex(cx, "807e0122751041c6062249ffc64883c602e978ffffff83f70148ffc6e96dffffff41880649ffc648ffc6e95fffffff41");
+    win_hex(cx, "c6060049ffc6e933ffffff4ac704fb000000004ac744fb08000000004c89ff4889de");
+}
+# the routine for the call with the Linux number nr, -1 when there is none
+$fn: win_routine(int64 nr) -> int64 {
+    $match (nr) {
+        0 => { $ret 0; } 1 => { $ret 1; } 3 => { $ret 2; } 257 => { $ret 3; } 2 => { $ret 4; } 9 => { $ret 5; } 11 => { $ret 6; }
+        10 => { $ret 7; } 24 => { $ret 8; } 39 => { $ret 9; } 186 => { $ret 10; } 60 => { $ret 11; } 231 => { $ret 11; }
+        318 => { $ret 12; } 228 => { $ret 13; } 35 => { $ret 14; }
+        _ => { }
+    }
+    $ret 0 - 1;
+}
+# the call with the Linux number nr, its arguments in rdi, rsi, rdx, r10, r8, r9; the result in rax, a failure as a negative Linux number
+$fn: win_call(ptr cx, int64 nr, int64 pos) -> void {
+    $var: int64 k <- win_routine(nr);
+    $if (k < 0) {
+        out_str(2, "compl: x86_64-windows: no routine for the system call with the x86-64 Linux number "); out_dec(cx, 2, nr); out_str(2, "\n");
+        diag_emit(cx, E_UNSUPPORTED, pos, "this system call on x86_64-windows (no routine over the system's functions is written for it)"); $ret;
+    }
+    eb(cx, 0xE8);
+    e32(cx, rd(win_state(cx), WS_ROUTINE + k * 8) - (x_pos(cx) + 4));
+}
+
+# one section header: name (at most eight bytes), size in memory, address, size and place in the file, characteristics
+$fn: win_section(ptr h, int64 at, ptr name, int64 vsize, int64 rva, int64 rsize, int64 rptr, int64 flags) -> void {
+    mem_copy(h + at, name, str_len(name));
+    put32(h, at + 8, vsize); put32(h, at + 12, rva); put32(h, at + 16, rsize); put32(h, at + 20, rptr); put32(h, at + 36, flags);
+}
+$fn: win_write(ptr cx, int64 fd, ptr p, int64 n) -> void {
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 w <- $sys_write(fd, p + done, n - done);
+        $if (w <= 0) { out_str(2, "compl: write failed\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
+        done <- done + w;
+    }
+}
+# the PE32+ image: one page of headers, then the code buffer as it stands (code, imports and constants readable and executable, never
+# writable), then the globals (readable and writable, never executable). Places in the file and in memory differ by that one page. The
+# image is not relocatable and has no unwind tables.
+$fn: pe_write(ptr cx, int64 ro_end, int64 data_off) -> void {
+    $var: ptr c <- rd(cx, X_CODE) as ptr;
+    $var: int64 gsize <- rd(cx, Y_GSIZE);
+    $var: int64 ginit <- 0;
+    $if (gsize > 0) { ginit <- rd(cx, Y_GINIT); }
+    $var: int64 text_raw <- (ro_end + 4095) & -4096;
+    $var: int64 data_raw <- (ginit + 4095) & -4096;
+    $var: int64 total <- text_raw;
+    $if (gsize > 0) { total <- data_off + data_raw; }
+    $if (total > CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret; }
+    $if (gsize > 0) {
+        mem_zero(c + ro_end, data_off - ro_end);
+        mem_zero(c + data_off + ginit, data_raw - ginit);
+    } $else { mem_zero(c + ro_end, text_raw - ro_end); }
+    mem_zero(c, CODE_BASE);
+    $var: ptr h <- arena_alloc(cx, 4096);
+    mem_zero(h, 4096);
+    store_u8(h, 0x4D); store_u8(h + 1, 0x5A);
+    put32(h, 60, 64);
+    store_u8(h + 64, 0x50); store_u8(h + 65, 0x45);
+    # file header: machine x86-64, sections, optional header of 240 bytes; no relocations, executable, large addresses
+    $var: int64 sections <- 1;
+    $if (gsize > 0) { sections <- 2; }
+    put16(h, 68, 0x8664); put16(h, 70, sections); put16(h, 84, 240); put16(h, 86, 0x23);
+    # optional header at 88
+    $var: int64 imports <- rd(win_state(cx), WS_IMPORTS);
+    $var: int64 image <- WIN_RVA + text_raw;
+    $if (gsize > 0) { image <- WIN_RVA + data_off + ((gsize + 4095) & -4096); }
+    put16(h, 88, 0x20B);
+    put32(h, 92, text_raw); put32(h, 96, data_raw);
+    put32(h, 104, WIN_RVA + rd(cx, X_START)); put32(h, 108, WIN_RVA);
+    put64(h, 112, ELF_BASE);
+    put32(h, 120, 4096); put32(h, 124, 4096);
+    put16(h, 128, 6); put16(h, 136, 6);
+    put32(h, 144, image); put32(h, 148, 4096);
+    # console subsystem; data is not executable
+    put16(h, 156, 3); put16(h, 158, 0x100);
+    # stack: 8 MiB reserved, one page committed; the heap of the system is not used
+    put64(h, 160, 8388608); put64(h, 168, 4096); put64(h, 176, 1048576); put64(h, 184, 4096);
+    put32(h, 196, 16);
+    # data directories: imports (1) and import address table (12)
+    put32(h, 208, WIN_RVA + imports + WIN_DESC); put32(h, 212, 60);
+    put32(h, 296, WIN_RVA + imports); put32(h, 300, WIN_IAT_LEN);
+    win_section(h, 328, ".text", ro_end, WIN_RVA, text_raw, WIN_RVA, 0x60000020);
+    $if (gsize > 0) {
+        $var: int64 dptr <- 0;
+        $if (data_raw > 0) { dptr <- WIN_RVA + data_off; }
+        win_section(h, 368, ".data", gsize, WIN_RVA + data_off, data_raw, dptr, 0xC0000040);
+    }
+    $var: int64 fd <- $sys_open(rd(cx, C_OUT_PATH) as ptr, 0x241, 493);
+    $if (fd < 0) { out_str(2, "compl: cannot create the output file\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
+    win_write(cx, fd, h, 4096);
+    win_write(cx, fd, c, total);
+    $sys_close(fd);
+}
