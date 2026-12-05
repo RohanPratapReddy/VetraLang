@@ -510,6 +510,12 @@ $fn: own_skip_group(ptr cx) -> void {
         lex_next(cx);
     }
 }
+# the token here names a global whose type is or holds a reading slice
+$fn: global_holds_reading(ptr cx) -> bool {
+    $var: int64 ci <- const_find(cx, tok_ptr(cx), tok_len(cx));
+    $if (ci < 0 || rd(const_rec(cx, ci), 56) != 1) { $ret false; }
+    $ret ty_holds_reading(cx, rd(const_rec(cx, ci), 16), 0);
+}
 # is the method declared "-> &[T]"
 $fn: method_gives_view(ptr cx, int64 mi) -> bool {
     $var: ptr r <- fn_rec(cx, mi);
@@ -531,6 +537,9 @@ $fn: own_walk(ptr cx, ptr w) -> bool {
         $if (mark >= 2) { wr(w, OW_PARAM, mark - 1); }
         t <- rd(loc_rec(cx, li), 16);
         lex_next(cx);
+    } $else $if (global_holds_reading(cx)) {
+        t <- rd(const_rec(cx, const_find(cx, tok_ptr(cx), tok_len(cx))), 16);
+        lex_next(cx);
     } $else {
         # the result of a function declared to give a reading reference ("-> &T", "-> &[T]") is a root too
         $var: int64 fi <- fn_find(cx, tok_ptr(cx), tok_len(cx));
@@ -540,11 +549,13 @@ $fn: own_walk(ptr cx, ptr w) -> bool {
         $var: ptr fr <- fn_rec(cx, fi);
         t <- rd(fr, 16);
         $if (t >= T_USER && ty_is_slice(cx, t) && ((rd(fr, FN_SHSLICES) >&s FN_RET_SHARED) & 1) != 0) { wr(w, OW_SLICE, 1); }
-        $else $if (!ty_is_shared_ref(cx, t)) { $ret false; }
+        $else $if (!ty_is_shared_ref(cx, t) && !ty_holds_reading(cx, t, 0)) { $ret false; }
         own_skip_group(cx);
     }
     $while (tok_is_op(cx, op1(46)) || tok_is_op(cx, op1(91))) {
         $if (rd(w, OW_HOPS) == 0 && rd(w, OW_SLICE) != 0) { wr(w, OW_SHARED, 1); }
+        # an access into a slice whose type says reading only
+        $if (ty_is_reading(cx, t) || (t >= T_USER && ty_is_ref(cx, t) && ty_is_reading(cx, ty_pointee(cx, t)))) { wr(w, OW_SHARED, 1); }
         # an access through a view kept in a field
         $if (rd(w, OW_VIEWFIELD) != 0) { wr(w, OW_SHARED, 1); wr(w, OW_FIELD, 1); }
         $if (t >= T_USER && ty_is_ref(cx, t)) {
@@ -564,7 +575,9 @@ $fn: own_walk(ptr cx, ptr w) -> bool {
                 $if (t >= T_USER) { mi <- find_method(cx, t, np, nl); }
                 $var: bool view <- false;
                 $if (mi >= 0) { view <- method_gives_view(cx, mi); }
-                $if (mi >= 0 && (view || ty_is_shared_ref(cx, rd(fn_rec(cx, mi), 16)))) {
+                $var: bool reads <- false;
+                $if (mi >= 0) { reads <- ty_holds_reading(cx, rd(fn_rec(cx, mi), 16), 0); }
+                $if (mi >= 0 && (view || reads || ty_is_shared_ref(cx, rd(fn_rec(cx, mi), 16)))) {
                     $var: ptr back <- arena_alloc(cx, LEX_SAVE_BYTES);
                     lex_save(cx, back);
                     own_skip_group(cx);
@@ -573,7 +586,7 @@ $fn: own_walk(ptr cx, ptr w) -> bool {
                         $if (view) { wr(w, OW_SHARED, 1); }
                         wr(w, OW_HOPS, rd(w, OW_HOPS) + 1); $continue;
                     }
-                    $if (view && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)) || rd(cx, L_KIND) == K_SEMI)) { wr(w, OW_GIVES, 1); }
+                    $if ((view || ty_is_reading(cx, rd(fn_rec(cx, mi), 16))) && (tok_is_op(cx, op1(44)) || tok_is_op(cx, op1(41)) || rd(cx, L_KIND) == K_SEMI)) { wr(w, OW_GIVES, 1); }
                     lex_restore(cx, back);
                 }
                 wr(w, OW_NAME, np as int64); wr(w, OW_NLEN, nl); wr(w, OW_AT, at); $break;
@@ -689,6 +702,8 @@ $fn: own_call_note(ptr cx) -> void {
     $var: int64 nl <- rd(w, OW_NLEN);
     # a trait object for reading only
     $if (rd(w, OW_SLICE) != 0 && rd(w, OW_HOPS) == 0 && ty_is_dyn(cx, t)) { own_dyn_call(cx, t, np, nl, rd(w, OW_AT)); $ret; }
+    # a method that stores into a slice for reading only
+    $if (ty_is_reading(cx, t) && slice_writer_name(np, nl)) { own_shared_diag(cx, rd(w, OW_AT)); $ret; }
     $var: int64 fi <- find_method(cx, t, np, nl);
     $if (fi >= 0 && !own_lenient(cx, rd(fn_rec(cx, fi), 128))) {
         $if (rd(w, OW_SELF) != 0) { recv_edge(cx, rd(cx, P_FN), fi); }
@@ -1859,6 +1874,136 @@ $fn: own_mut_slice_check(ptr cx) -> void {
     $if (bad) { own_shared_diag(cx, at); }
 }
 
+# ---- reading only, kept in types ---------------------------------------------------------------------------------------------------------------------------
+# "&[T]" written inside another type (a type argument, an enum payload, an element of an array or of a tuple, the slice of a slice, an alias, a global) is
+# a type of its own: the slice of T for reading only. It has the layout of $slice[T]; its record is a copy of that one that names it at TY_READS. A variable
+# or parameter never has this type: what is taken out becomes a $slice[T] variable marked as reading. A reading value goes where "[T]" may be written
+# through only where that mark or the parameter rule below carries on; everywhere else the coercion refuses it, so a place that is not listed fails closed.
+$fn: store_view_next(ptr cx, bool view) -> void { wr(cx, C_STOREVIEW, 0); $if (view) { wr(cx, C_STOREVIEW, 1); } }
+$fn: ty_is_reading(ptr cx, int64 t) -> bool { $ret t >= T_USER && t < CONSTARG_BASE && rd(ty_rec(cx, t), TY_READS) != 0; }
+$fn: ty_reading(ptr cx, int64 t) -> int64 {
+    $if (t < T_USER || t >= CONSTARG_BASE || !ty_is_slice(cx, t) || ty_is_reading(cx, t)) { $ret t; }
+    $var: int64 i <- T_USER;
+    $var: int64 n <- rd(cx, Y_NTYPES);
+    $while (i < n) { $if (rd(ty_rec(cx, i), TY_READS) == t) { $ret i; } i <- i + 1; }
+    $var: ptr base <- ty_rec(cx, t);
+    $var: int64 len <- rd(base, 32);
+    $var: ptr name <- perm_alloc(cx, len + 2);
+    store_u8(name, 38);
+    mem_copy(name + 1, rd(base, 24) as ptr, len);
+    store_u8(name + 1 + len, 0);
+    $var: int64 id <- ty_new(cx, rd(base, 0), name, len + 1);
+    $var: ptr r <- ty_rec(cx, id);
+    mem_copy(r, ty_rec(cx, t), TY_REC);
+    wr(r, 24, name as int64); wr(r, 32, len + 1); wr(r, TY_READS, t);
+    $ret id;
+}
+# a type as it is written inside another one: "&[T]" there is the reading slice
+$fn: parse_type_nested(ptr cx) -> int64 {
+    wr(cx, C_SLKIND, 0);
+    $var: int64 t <- parse_type(cx);
+    $if (t != T_ERR && rd(cx, C_SLKIND) == 1) { t <- ty_reading(cx, t); }
+    wr(cx, C_SLKIND, 0);
+    $ret t;
+}
+# is t a reading slice, or a type that holds one in its arguments or elements
+$fn: ty_holds_reading(ptr cx, int64 t, int64 depth) -> bool {
+    $if (t < T_USER || t >= CONSTARG_BASE || depth > 6) { $ret false; }
+    $if (ty_is_reading(cx, t)) { $ret true; }
+    $var: ptr r <- ty_rec(cx, t);
+    $var: int64 k <- rd(r, 0);
+    $if (k == TK_REF || k == TK_ARRAY) { $ret ty_holds_reading(cx, rd(r, 40), depth + 1); }
+    $if (rd(r, 96) == 2) {
+        $var: int64 i <- 0;
+        $while (i < rd(r, 120)) { $if (ty_holds_reading(cx, rd(rd(r, 112) as ptr, i * 8), depth + 1)) { $ret true; } i <- i + 1; }
+    }
+    $ret false;
+}
+# two slice types of one element that differ in reading only or not
+$fn: ty_reading_pair(ptr cx, int64 a, int64 b) -> bool {
+    $ret a >= T_USER && b >= T_USER && a != b && (ty_is_reading(cx, a) || ty_is_reading(cx, b)) && ty_is_slice(cx, a) && ty_is_slice(cx, b) && ty_first_arg(cx, a) == ty_first_arg(cx, b);
+}
+# the part of a coercion that is about reading slices: true when t and want are such a pair, or references to such a pair, and the value now has type want
+$fn: coerce_reading(ptr cx, int64 t, int64 want) -> bool {
+    $var: bool allowed <- rd(cx, C_RDOK) != 0 || !own_shared_rule(cx);
+    $if (ty_reading_pair(cx, t, want)) {
+        $if (!ty_is_reading(cx, want) && !allowed) { own_view_diag(cx, rd(cx, L_START)); }
+        wr(cx, P_T, want);
+        $ret true;
+    }
+    $if (!(ty_is_ref(cx, t) && ty_is_ref(cx, want) && ty_reading_pair(cx, ty_pointee(cx, t), ty_pointee(cx, want)))) { $ret false; }
+    $if (rd(ty_rec(cx, want), 48) == 1) {
+        $if (rd(ty_rec(cx, t), 48) != 1) { $ret false; }
+        $if (!allowed) { own_view_diag(cx, rd(cx, L_START)); }
+    }
+    wr(cx, P_T, want);
+    $ret true;
+}
+# an element of a reading slice by its address register: a store to it is refused also where the place could not be walked in the source (the result
+# of a generic call)
+$fn: reading_element_key(ptr cx, int64 address) -> int64 { $ret ((rd(cx, P_FN) + 1) <&s 32) | (address + 1); }
+$fn: reading_element_check(ptr cx, int64 address, int64 at) -> void {
+    $if (rd(cx, C_RDELEM) != 0 && rd(cx, C_RDELEM) == reading_element_key(cx, address)) { own_shared_diag(cx, at); }
+    wr(cx, C_RDELEM, 0);
+}
+$fn: own_view_diag(ptr cx, int64 at) -> void {
+    diag_emit(cx, E_BORROW, at, "a view for reading only cannot go where it could be written through; declare that place \"&[T]\" (E0596)");
+}
+# a coercion into a place that goes on treating the value as reading
+$fn: coerce_viewing(ptr cx, int64 want, bool allow) -> bool {
+    $if (allow) { wr(cx, C_RDOK, 1); }
+    $var: bool r <- coerce(cx, want);
+    wr(cx, C_RDOK, 0);
+    $ret r;
+}
+# is one of the type parameters in scope bound to t
+$fn: bind_has(ptr cx, int64 t) -> bool {
+    $var: ptr b <- rd(cx, G_BINDS) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, G_NB)) { $if (rd(b, i * 24 + 16) == t) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+# does the parameter k of the library function at callee keep what it is given: its type is a type parameter, and the function does more than look it up
+$fn: slw_stores(ptr cx, ptr callee, int64 k) -> bool {
+    $if (!own_lenient(cx, rd(callee, 128)) || ((rd(callee, FN_TSTORE) >&s k) & 1) == 0) { $ret false; }
+    $if (k != 1) { $ret true; }
+    $var: ptr n <- rd(callee, 0) as ptr;
+    $var: int64 l <- rd(callee, 8);
+    $ret !(lrel_suffix(n, l, "::contains") || lrel_suffix(n, l, "::contains_key") || lrel_suffix(n, l, "::find") || lrel_suffix(n, l, "::probe")
+        || lrel_suffix(n, l, "::get") || lrel_suffix(n, l, "::get_or_default") || lrel_suffix(n, l, "::has") || lrel_suffix(n, l, "::remove"));
+}
+# is the expression that starts here a view declared for reading only ("&x" of an array or list is not counted, as for fields)
+$fn: own_declared_view(ptr cx) -> bool {
+    $if (!own_shared_rule(cx)) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $if (tok_is_op(cx, op1(38))) {
+        lex_next(cx);
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); }
+    }
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
+    $var: bool r <- false;
+    $if (own_walk(cx, w)) {
+        $if (rd(w, OW_GIVES) != 0) { r <- true; }
+        $else $if (rd(w, OW_NAME) == 0) { r <- rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || rd(w, OW_VIEWFIELD) != 0 || ty_is_reading(cx, rd(w, OW_TYPE)) || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE))); }
+    }
+    lex_restore(cx, sv);
+    $ret r;
+}
+# does the place that starts here end at a field declared "&[T]"
+$fn: own_ends_at_view_field(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: ptr w <- arena_alloc(cx, OW_BYTES);
+    $var: bool r <- own_walk(cx, w) && rd(w, OW_NAME) == 0 && rd(w, OW_VIEWFIELD) != 0;
+    lex_restore(cx, sv);
+    $ret r;
+}
+# the expression that starts here becomes a value of type want inside a payload, a container or a tuple
+$fn: own_view_sink(ptr cx, int64 want) -> void {
+    $if (want >= T_USER && want < CONSTARG_BASE && ty_is_slice(cx, want) && !ty_is_reading(cx, want)) { own_view_store_check(cx); }
+}
+
 # ---- views handed on by value ------------------------------------------------------------------------------------------------------------------------------
 # A plain "[T]" does not say whether it is written. In program sources a variable made from a reading view ("&[T]", "&x", something behind a shared
 # reference) stays a reading view. For a plain "[T]" parameter it is taken from the body: a write through it or through a copy of it, or handing it where
@@ -1910,7 +2055,7 @@ $fn: slw_source(ptr cx) -> int64 {
     $var: bool walked <- own_walk(cx, w);
     $if (walked && rd(w, OW_GIVES) != 0) { r <- 0 - 1; }
     $else $if (walked && rd(w, OW_NAME) == 0) {
-        $if (rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || rd(w, OW_VIEWFIELD) != 0 || (amp && !mut) || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE)))) { r <- 0 - 1; }
+        $if (rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || rd(w, OW_VIEWFIELD) != 0 || ty_is_reading(cx, rd(w, OW_TYPE)) || (amp && !mut) || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE)))) { r <- 0 - 1; }
         $else { r <- rd(w, OW_PARAM); }
     }
     lex_restore(cx, sv);
@@ -1929,28 +2074,33 @@ $fn: own_view_store_check(ptr cx) -> void {
     }
     $var: ptr w <- arena_alloc(cx, OW_BYTES);
     $var: bool bad <- false;
+    $var: int64 param <- 0;
     $if (own_walk(cx, w)) {
         $if (rd(w, OW_GIVES) != 0) { bad <- true; }
-        $else $if (rd(w, OW_NAME) == 0) { bad <- rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || rd(w, OW_VIEWFIELD) != 0 || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE))); }
+        $else $if (rd(w, OW_NAME) == 0) {
+            bad <- rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || rd(w, OW_VIEWFIELD) != 0 || ty_is_reading(cx, rd(w, OW_TYPE)) || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE)));
+            param <- rd(w, OW_PARAM);
+        }
     }
     lex_restore(cx, sv);
-    $if (bad) { diag_emit(cx, E_BORROW, at, "a view for reading only cannot be kept where \"[T]\" is declared, since it could be written there; declare the field \"&[T]\" (E0596)"); }
-}
-# does a place inside a variable (a field or an element of it) start here, one not declared "&[T]"
-$fn: own_plain_part(ptr cx) -> bool {
-    $if (!own_shared_rule(cx)) { $ret false; }
-    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
-    lex_save(cx, sv);
-    $var: ptr w <- arena_alloc(cx, OW_BYTES);
-    $var: bool r <- own_walk(cx, w) && rd(w, OW_NAME) == 0 && rd(w, OW_HOPS) > 0 && rd(w, OW_VIEWFIELD) == 0;
-    lex_restore(cx, sv);
-    $ret r;
+    $if (bad) { diag_emit(cx, E_BORROW, at, "a view for reading only cannot be kept where \"[T]\" is declared, since it could be written there; declare the place \"&[T]\" (E0596)"); }
+    # a plain "[T]" parameter kept there counts as one the function writes
+    $else $if (param > 0) { slw_mark(cx, param); }
 }
 # the expression that starts here is handed to the plain "[T]" parameter k of the function recorded at callee
 $fn: slw_argument(ptr cx, ptr callee, int64 k) -> void {
-    $if (!own_shared_rule(cx) || own_lenient(cx, rd(callee, 128))) { $ret; }
+    $if (!own_shared_rule(cx)) { $ret; }
+    $if (own_lenient(cx, rd(callee, 128))) {
+        # a library function is not looked into; one that keeps the value ("push", "insert", "send" and the like) takes no reading view
+        $if (slw_stores(cx, callee, k)) { own_view_sink(cx, fn_ptype(callee, k)); }
+        $ret;
+    }
     $var: int64 from <- slw_source(cx);
     $if (from == 0) { $ret; }
+    slw_record(cx, callee, k, from);
+}
+# from: -1 a reading view, a number above 0 the parameter plus one it is a copy of
+$fn: slw_record(ptr cx, ptr callee, int64 k, int64 from) -> void {
     $var: ptr s <- slw_state(cx);
     $var: int64 list <- 0;
     $if (from > 0) { list <- 1; }
