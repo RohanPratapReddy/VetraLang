@@ -316,12 +316,14 @@ directories and the import tables of one image, its entry code and the calls of 
 | Piece | Written |
 | :--- | :--- |
 | image | PE32+, console subsystem, fixed base `0x400000`, relocations stripped, no unwind tables; one page of headers, then code, import tables and constants (never writable), then globals (never executable) |
-| calls into the system | no kernel calls: routines over `kernel32.dll` and `bcrypt.dll` for the calls with the x86-64 Linux numbers of read, write, open, openat (current directory), close, mmap (anonymous private), munmap (decommit; addresses are not reused), mprotect, sched_yield, getpid, gettid, exit, exit_group, getrandom, clock_gettime (real time, monotonic), nanosleep |
-| values | descriptors 0 to 2 are the standard handles, others the handle plus 3; open flags other than access mode, create, exclusive, truncate, large file and close on execution are refused; permission bits of a created file are not applied; paths are read in the code page of the process |
+| calls into the system | no kernel calls: routines over `kernel32.dll` and `bcrypt.dll` for the calls with the x86-64 Linux numbers of read, write, open, openat (current directory), close, lseek, ftruncate (preserves file pointer), fsync, fdatasync, unlink, rename (`MOVEFILE_REPLACE_EXISTING`), mkdir (mode ignored), rmdir, chdir, getcwd, access (checks existence and read-only bit on non-directories for `W_OK`), dup (`DuplicateHandle` via `GetCurrentProcess`, returns handle + 3), mmap (anonymous private), munmap (decommit; addresses are not reused), mprotect, sched_yield, getpid, gettid, exit, exit_group, getrandom, clock_gettime (real time, monotonic), time, nanosleep |
+| values | descriptors 0 to 2 are the standard handles, others the handle plus 3; open flags other than access mode, create, exclusive, truncate, large file and close on execution are refused; permission bits of a created file are not applied; paths are read in the code page of the process; Win32 `GetLastError()` codes translated to negative Linux errno values |
 | entry | the arguments cut from the command line by the C run time's quoting rules; no environment |
 | `@cfg` | `target_os = "windows"`, `target_arch = "x86_64"` |
 | refused by name | every other system call, foreign symbols, `$asm` blocks that enter a kernel |
-| not written, not examined | other file flags, directories, sockets, events, threads and processes, ARM64 Windows, seeds; calls made from the stack of a generator or routine (the system knows the bounds of the first stack only); signing |
+| not written, not examined | other file flags, directory listing, stat/file info, sockets, events, threads and processes, seeds; calls made from the stack of a generator or routine (the system knows the bounds of the first stack only); signing |
+
+Added on 2026-12-05, **bytes** (untested: never executed on Windows): `lseek` (`SetFilePointerEx`), `ftruncate` (`SetFilePointerEx` + `SetEndOfFile`, restoring original pointer), `fsync`/`fdatasync` (`FlushFileBuffers`), `unlink` (`DeleteFileA`), `rename` (`MoveFileExA` with `MOVEFILE_REPLACE_EXISTING = 1`), `mkdir` (`CreateDirectoryA`), `rmdir` (`RemoveDirectoryA`), `chdir` (`SetCurrentDirectoryA`), `getcwd` (`GetCurrentDirectoryA`, returning length including NUL or `-ERANGE`), `access` (`GetFileAttributesA`), `time` (`GetSystemTimeAsFileTime`), and `dup` (`DuplicateHandle` via `GetCurrentProcess`). Verified PE32+ headers, all 30 `KERNEL32.dll` + 1 `bcrypt.dll` imports, IAT slots, and disassembly with `llvm-readobj-21` and `llvm-objdump-21` (zero unknown instructions; unsupported syscalls still refused by name; `x86_64-linux` and `aarch64-linux` outputs remain byte-identical).
 
 ## 14. macOS on x86-64 and Apple Silicon as written
 
@@ -352,7 +354,7 @@ of `tests/vetrac/targets`.
 | Piece | Written |
 | :--- | :--- |
 | image | PE32+ for ARM64, console subsystem, preferred base `0x140000000`, movable (dynamic base, high entropy), a `.reloc` section that lists every stored address, no unwind tables, subsystem version 6.2 |
-| calls into the system | the calls, values, limits and refusals of section 13, as ARM64 routines over `kernel32.dll` and `bcrypt.dll`; the routines were assembled with `llvm-mc-21` and copied in as instruction words |
+| calls into the system | the calls, values, limits and refusals of section 13 (including `lseek`, `ftruncate`, `fsync`, `fdatasync`, `unlink`, `rename`, `mkdir`, `rmdir`, `chdir`, `getcwd`, `access`, `time`, `dup`, added 2026-12-05, **bytes**, untested: never executed on Windows), as ARM64 routines over `kernel32.dll` and `bcrypt.dll`; every routine was assembled with `llvm-mc-21`, copied in as instruction words, and verified with `llvm-readobj-21` and `llvm-objdump-21` |
 | entry | the arguments cut from the command line by the same rules; no environment |
 | `@cfg` | `target_os = "windows"`, `target_arch = "aarch64"` |
 | refused by name | every other system call, foreign symbols, `$asm` blocks |
