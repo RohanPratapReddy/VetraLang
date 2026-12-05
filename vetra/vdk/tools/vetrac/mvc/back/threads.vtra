@@ -5,6 +5,11 @@ $lang: 6;
 # the program stores the lowest address of the stack of the thread that runs next (library/rtos/stack_limit.vtra). A report of a passed
 # limit puts the symbol back before it moves to the top of the first stack, so that the report itself passes its tests. One word serves one
 # processor: a system that runs threads on several at once needs one word for each, which is not built.
+#
+# x86_64, AArch64 and RV64 firmware and kernel code has no stack test of its own: only with the option does a development build make one,
+# at the entry of every function that is not @naked. A function that would pass the limit executes an undefined instruction before it
+# takes its frame; what the processor does then, and on which stack, is the program's exception setup. The word starts as __mvc_stack_limit
+# where the program or its linker script defines that symbol and as 0, which every stack passes, where nothing does.
 
 # the word the stack tests of this build read, or the symbol whose address they take
 $fn: limit_symbol(ptr cx) -> ptr {
@@ -12,6 +17,65 @@ $fn: limit_symbol(ptr cx) -> ptr {
     $ret "__mvc_stack_limit";
 }
 $fn: thread_limit_on(ptr cx) -> bool { $ret rd(cx, X_THREAD_LIMIT) != 0; }
+# the targets whose pointers have 64 bits and whose test is made here and not by the bare run time
+$fn: wide_limit_target(ptr cx) -> bool {
+    $var: int64 t <- rd(cx, X_TARGET);
+    $ret t == TARGET_X86_64 || t == TARGET_ARM64 || t == TARGET_RISCV64;
+}
+$fn: wide_limit_tested(ptr cx) -> bool { $ret thread_limit_on(cx) && wide_limit_target(cx) && rd(cx, X_BUILD) == BUILD_DEVELOPMENT; }
+# the room a function needs below the stack pointer once its frame pointer is set: its frame, the stack arguments of its widest call at
+# 16 bytes each and 64 bytes beyond
+$fn: wide_limit_need(ptr f, int64 frame) -> int64 {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 most <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_CALL && rd(i, IR_C) > most) { most <- rd(i, IR_C); }
+        off <- off + IR_BYTES;
+    }
+    $ret round_up(frame + most * 16 + 64, 16);
+}
+# r11 carries no argument in either calling convention, and an interrupt entry has saved it
+$fn: x_limit_test(ptr cx, ptr f, int64 frame) -> void {
+    $if (!wide_limit_tested(cx)) { $ret; }
+    out_line(cx, "    movq %rsp, %r11");
+    out_with(cx, "    subq $", wide_limit_need(f, frame), ", %r11");
+    out_line(cx, "    jb 86f");
+    out_line(cx, "    cmpq mvc_stack_limit(%rip), %r11");
+    out_line(cx, "    jae 87f");
+    out_line(cx, "86:");
+    out_line(cx, "    ud2");
+    out_line(cx, "87:");
+}
+# x16 and x17 carry no argument, and an interrupt entry has saved them
+$fn: arm_limit_test(ptr cx, ptr f, int64 frame) -> void {
+    $if (!wide_limit_tested(cx)) { $ret; }
+    arm_constant(cx, "x17", wide_limit_need(f, frame));
+    out_line(cx, "    mov x16, sp");
+    out_line(cx, "    subs x16, x16, x17");
+    out_line(cx, "    b.lo 86f");
+    out_line(cx, "    adrp x17, mvc_stack_limit");
+    out_line(cx, "    ldr x17, [x17, :lo12:mvc_stack_limit]");
+    out_line(cx, "    cmp x16, x17");
+    out_line(cx, "    b.hs 87f");
+    out_line(cx, "86:");
+    out_line(cx, "    udf #0");
+    out_line(cx, "87:");
+}
+# t0 and t1 carry no argument, and an interrupt entry has saved them
+$fn: rv_limit_test(ptr cx, ptr f, int64 frame) -> void {
+    $if (!wide_limit_tested(cx)) { $ret; }
+    out_with(cx, "    li t0, ", wide_limit_need(f, frame), "");
+    out_line(cx, "    bltu sp, t0, 86f");
+    out_line(cx, "    sub t0, sp, t0");
+    out_line(cx, "    la t1, mvc_stack_limit");
+    out_line(cx, "    ld t1, 0(t1)");
+    out_line(cx, "    bgeu t0, t1, 87f");
+    out_line(cx, "86:");
+    out_line(cx, "    unimp");
+    out_line(cx, "87:");
+}
 # the opening of a mvc_bare_stack: puts the symbol back into the word. Each back end writes the instructions itself, with interrupts
 # masked first where its report masks them
 # the word itself, weak, behind everything the back end wrote. A production build has no test and still defines it, for the library
@@ -20,8 +84,10 @@ $fn: thread_limit_word(ptr cx) -> void {
     $var: int64 bytes <- 4;
     $var: int64 shift <- 2;
     $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430) { bytes <- 2; shift <- 1; }
-    $if (rd(cx, X_TARGET) == TARGET_LOONGARCH64) { bytes <- 8; shift <- 3; }
+    $if (rd(cx, X_TARGET) == TARGET_LOONGARCH64 || wide_limit_target(cx)) { bytes <- 8; shift <- 3; }
     out_line(cx, "    .section .data.mvc_stack_limit,\"aw\",%progbits");
+    # a 64 bit target without a linker script of mvc need not define the symbol
+    $if (wide_limit_target(cx)) { out_line(cx, "    .weak __mvc_stack_limit"); }
     out_line(cx, "    .weak mvc_stack_limit");
     out_with(cx, "    .p2align ", shift, "");
     out_line(cx, "    .type mvc_stack_limit,%object");

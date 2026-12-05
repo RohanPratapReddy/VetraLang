@@ -279,9 +279,13 @@ flags. Not written: interfaces of systems not named here.
 **Stack limit of each thread** (written 2026-12-05; objects assembled for the targets with a stack test, nothing linked or run).
 `--thread-stack-limit` makes the stack test of every function compare with the word `mvc_stack_limit` instead of the linker symbol
 `__mvc_stack_limit`; the word starts as that symbol, and a report of a passed limit puts the symbol back before it moves to the first stack.
-Targets: the 32 bit targets, AVR, MSP430 and LoongArch64; refused by name (`thread_stack_limit`) in the user profile, on the other 64 bit
-targets, which have no such test in firmware, on `wasm32`, which always reads a word of that name, and for a program that imports the library
-without the option. `library/rtos/stack_limit` holds the setter, a table of threads in the program's storage and the rules of the switch hook;
+Targets: the 32 bit targets, AVR, MSP430, LoongArch64 and, written 2026-12-05 (objects built, nothing linked or run), `x86_64`, `arm64` and
+`riscv64`. Those three have no stack test in firmware and kernel code otherwise: with the option a development build tests at the entry of
+every function that is not `@naked` that its frame, 16 bytes for each argument of its widest call and 64 bytes more stay above the word, and
+executes an undefined instruction when they do not. There is no report and no change of stack: the program's exception setup decides what
+happens, and its handler needs room under the limit or a stack of its own above it. The word starts as `__mvc_stack_limit` where the program
+or its script defines the symbol, else as 0, which every stack passes. Refused by name (`thread_stack_limit`) in the user profile, on
+`wasm32`, which always reads a word of that name, and for a program that imports the library without the option. `library/rtos/stack_limit` holds the setter, a table of threads in the program's storage and the rules of the switch hook;
 `library/rtos/rtthread_stacks` installs it through `rt_scheduler_sethook`. The other bound systems take switch hooks from their configuration in
 C or assembly, or declare none (CMSIS-RTOS2), so the program writes those few lines. Not covered: several cores, code of other compilers, and
 overflow of an interrupt stack that lies above the limit in force.

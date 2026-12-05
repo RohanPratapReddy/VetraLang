@@ -343,12 +343,12 @@ $fn: check_narrow(ptr cx) -> void {
         $else { put_str(2, "mvc: development build for a 32 bit target:the stack limit and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
     }
 }
-# the stack limit of each thread belongs to the builds whose development run time tests a limit of the linker script
+# the stack limit of each thread belongs to firmware and kernel builds: where their development run time tests a limit of the linker
+# script, that test reads the word instead; on x86_64, AArch64 and RV64 the option makes the test (back/threads)
 $fn: check_thread_limit(ptr cx) -> void {
     $if (rd(cx, X_THREAD_LIMIT) == 0) { $ret; }
     $if (wasm_objects(cx)) { die("error[thread_stack_limit]: wasm32 always tests the stack of local variables against the word mvc_stack_limit: leave --thread-stack-limit out and set that word"); }
-    $if (rd(cx, X_PROFILE) == PROFILE_USER || (!narrow_pointers(cx) && rd(cx, X_TARGET) != TARGET_LOONGARCH64)) { die("error[thread_stack_limit]: --thread-stack-limit belongs to the 32 bit, 16 bit and LoongArch64 builds of firmware and kernel code, which test the stack at every function entry; the other targets have no such test there"); }
-}
+    $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[thread_stack_limit]: --thread-stack-limit belongs to firmware and kernel builds; the threads of a user program have the guard pages of the system"); }}
 # a budget is a plain number inside its range: no value switches a budget off
 $fn: budget_value(ptr text, int64 least, int64 most, ptr word) -> int64 {
     $var: int64 v <- 0;
