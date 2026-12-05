@@ -1,0 +1,170 @@
+# `mvc` chips: descriptions, start up code, linker scripts and the state of each
+
+Owner order of 2026-12-05: "build for all popular chips in the market", then, the same day, write all of it first and test afterwards. Companion of
+[28-mvc-target-matrix.md](28-mvc-target-matrix.md).
+
+**Nothing on this page has run on any chip or emulator.** The labels, used strictly:
+
+| Label | Meaning |
+| :--- | :--- |
+| image links | an image was linked with LLD before the order to stop testing (2026-12-05); parts of it may have been read as disassembly, as the notes say |
+| written, untested | source exists; not built, not assembled, not linked, not run |
+| run | executed on the chip. No entry carries this label |
+
+Compiler changes written after that order (Xtensa chips, the null pointer test, the exercised record, the budgets) have never been built. They also
+touch the compiler that builds for the chips marked "image links": that state is the one before them, and the null pointer test makes development
+images larger.
+
+## 1. Use
+
+```
+mvc build --chip=NAME program.vtra -o image --ld=/path/to/ld.lld
+```
+
+| Option | Meaning |
+| :--- | :--- |
+| `--chip=NAME`, `--chip=FILE.chip` | the shipped description `library/chips/NAME.chip`, or a file of your own; sets the target and the firmware profile |
+| `--chip-folder=DIR` | a folder of your descriptions, searched first |
+| `--chip-set=KEY=VALUE` | replaces one setting for this build (for instance the size of the flash of a board) |
+| `--startup-out=FILE`, `--script-out=FILE` | also writes the start up code and the linker script, to read or to use with other objects |
+| `-c`, `-S` | objects and assembly for the chip; no linker needed |
+| `-T SCRIPT` | your own linker script in place of the generated one |
+
+An image gets the start up code and the script of the chip; its entry is `mvc_reset`, which calls `main`. The profile is firmware unless
+`--profile=kernel` is written. Refused by name: `unknown_chip`, `chip_key` (unknown setting), `chip_value` (a setting that is missing, marked
+`unestablished` or unusable), `chip_conflict` (another target, the user profile), `chip_entry` (`--entry`, or no `main`), `chip_format`.
+Nothing is guessed.
+
+## 2. Description format
+
+Lines `key: value`; `#` starts a comment. `base: NAME`, first, takes another description's settings; later lines replace them.
+
+| Keys | Contents |
+| :--- | :--- |
+| `target`, `cpu`, `riscv.isa`, `xtensa.abi`, `avr.calls` | back end and core options (`xtensa.abi`: `windowed`, `call0`; `avr.calls`: `long`, `short`) |
+| `code.origin`, `code.size`, `data.origin`, `data.size` | memory regions; sizes take `K` and `M` |
+| `data.load` | `copy` (initial values in flash) or `loaded` (a loader places the whole image in memory) |
+| `rodata`, `rodata.map` | AVR: constants `copied` to data memory, or `mapped` into the data space at an address |
+| `stack.least`, `stack.margin` | stack the script reserves at least; room below the stack limit |
+| `startup` | `avr`, `cortex-m`, `riscv`, `xtensa`, `none` |
+| `vectors`, `vector.words`, `vtor` | number of interrupt vectors; whether Cortex-M has a vector table offset register |
+| `reset`, `trap`, `trap.align` | RISC-V: `plain` or `aliased` reset; `direct`, `table` or `wch` trap entry |
+| `vector.align`, `vector.window`, `vector.exceptions` | Xtensa: alignment, six window handler offsets or `none`, other vectors as `NAME=OFFSET` |
+| `boot`, `boot.words` | `rp2040` (boot block with its CRC), `rp2350` (image definition block), `none` |
+
+## 3. Handlers and development reports
+
+A handler is a function of the program with the handler's name; names without one stand for the common handler, which in a development build
+reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays in a loop; a production build stays in a loop.
+
+| Family | Names | Form of a handler |
+| :--- | :--- | :--- |
+| AVR | `mvc_vector_N` | `@naked`, ending in `reti` (vector names are the device's; `mvc` uses numbers). Report address: none |
+| Cortex-M | `mvc_nmi`, `mvc_hard_fault`, `mvc_mem_manage`, `mvc_bus_fault`, `mvc_usage_fault`, `mvc_secure_fault`, `mvc_svc_call`, `mvc_debug_monitor`, `mvc_pend_sv`, `mvc_sys_tick`, `mvc_irq_N` | ordinary functions; faults default to `mvc_fault_entry` in development |
+| RISC-V | `trap: direct`: `mvc_trap_handler`; `table`: `mvc_exception`, `mvc_irq_N`; `wch`: `mvc_nmi`, `mvc_hard_fault`, `mvc_sys_tick`, `mvc_software`, `mvc_irq_N` | `@interrupt` functions |
+| Xtensa | `mvc_level2` and the other names of `vector.exceptions` | `@naked`, ending in the return instruction of the level |
+
+## 4. Chips
+
+| Chip (`--chip=`) | Core as built | Image | State |
+| :--- | :--- | :--- | :--- |
+| `atmega328p` | AVRe+ | flash | image links; reset, vectors and data copy read |
+| `atmega2560` | AVRe+, 22 bit program counter | flash | image links. Functions whose address is taken belong in the first 128 KiB |
+| `atmega32u4` | AVRe+ | flash | image links |
+| `attiny85` | AVR 2.5 (no `CALL`, `JMP`, `MUL`) | flash | image links for a small program only: the larger test program exceeded the 8 KiB by 2024 bytes in development; reset and vectors read |
+| `attiny1614` | AVRxt | flash | image links; sections read |
+| `esp8266` | LX106, CALL0 | RAM | written, untested |
+| `esp32` | LX6, windowed, first core | RAM | written, untested |
+| `esp32s2` | LX7, windowed | RAM | written, untested; the split of internal memory is `mvc`'s choice for a 16 KiB cache |
+| `esp32s3` | LX7, windowed, first core | RAM | written, untested |
+| `esp32c3` | RV32IMC | RAM | image links (development and production) |
+| `esp32c6` | RV32IMAC, high performance core | RAM | image links |
+| `ch32v003` | RV32EC | flash | image links; one `ilp32e` call compared with `clang`; software multiply and divide and the masked atomics never run |
+| `gd32vf103cb` | RV32IMAC | flash | image links; parts read. Interrupts need the program to set up the controller |
+| `fe310` | RV32IMAC | flash | image links; `code.size` depends on the board |
+| `rp2350-riscv` | Hazard3 as RV32IMAC, one core | flash | image links; parts read; `code.size` depends on the board |
+| `stm32f030r8` | Cortex-M0 | flash | image links |
+| `stm32f103c8` | Cortex-M3 | flash | image links |
+| `stm32f407vg` | Cortex-M4 (integer code) | flash | image links |
+| `stm32g071rb` | Cortex-M0+ | flash | image links |
+| `stm32l476rg` | Cortex-M4 (integer code) | flash | image links |
+| `stm32h743zi` | Cortex-M7 (integer code) | flash | image links |
+| `rp2040` | Cortex-M0+, one core | flash | image links; boot block CRC recomputed separately and equal; `code.size` depends on the board |
+| `rp2350` | Cortex-M33, one core | flash | image links; `code.size` depends on the board |
+| `nrf52840` | Cortex-M4 (integer code) | flash | image links |
+| `nrf5340-application` | Cortex-M33, Secure | flash | image links |
+| `nrf5340-network` | Cortex-M33 | flash | image links |
+| `samd21g18a` | Cortex-M0+ | flash | image links |
+| `samd51j19a` | Cortex-M4 (integer code) | flash | image links |
+| `imxrt1062` | Cortex-M7 | RAM | image links; no flash configuration block |
+
+Not written for any chip: clocks, watchdogs, caches, peripheral registers, second cores, floating point and DSP instructions, the image formats of
+the Espressif boot ROMs, the flash boot header of i.MX RT.
+
+## 5. Firmware development checks added for chips (written, untested)
+
+On by default in the development build; `--build=production` leaves them out.
+
+| Check | Behaviour |
+| :--- | :--- |
+| null pointer | in the firmware profile, a plain load, store, copy or atomic access whose address does not name a variable or a string traps (kind 9) when the address is below `--null-below` (default 32). Volatile accesses and `$asm` are never tested: use them where address 0 is meant. The kernel profile has no such test |
+| record of exercised functions | define `mvc_exercised_report(bool ran, *char8 name)`, build with `--exercised`, call `mvc_exercised_dump()` |
+| time budget | define `mvc_budget_exceeded(uint32 what)`, call `mvc_budget_tick(per_second)` from a periodic timer interrupt; `--budget-seconds` (60); `mvc_budget_restart()` starts it again |
+| memory budget | the same hook; the program's allocator calls `mvc_budget_take(bytes)` and `mvc_budget_give(bytes)`; `--budget-memory` (default: `data.size` of the chip, without a chip the largest value of a word) |
+
+Not for `wasm32` (refused). A leak report is not built for firmware.
+
+## 6. Written and untested
+
+| Item | Where |
+| :--- | :--- |
+| CALL0 convention of Xtensa (calls, frames, stack test, runtime) | `back/xtensa/` |
+| Xtensa vector table, window handlers, reset code, literal placement in the script; the assembler features `+exception`, `+interrupt`, `+rvector` | `chip/startup.vtra`, `chip/script.vtra`, `output/artifact.vtra` |
+| `esp8266`, `esp32`, `esp32s2`, `esp32s3` | `library/chips/` |
+| null pointer test | `middle/pointer_test.vtra` |
+| exercised record and budgets of firmware and kernel programs | `middle/hooks.vtra`, `library/development/{exercised,budget,budget_off}.vtra` |
+| tests `run/chips`, `run/firmware_checks` | `tests/vdk/tools/mvc/` |
+| the regression tests after the Cortex-M, RISC-V, Xtensa and firmware check changes | not repeated (last: 458 passed, 0 failed, after the AVR chips) |
+
+## 7. Known limits found while linking
+
+- LLD does not accept `--require-defined`, so `--entry` fails with it (chip builds do not use that option).
+- `--format=binary` with LLD fails for the AVR chip script (a section does not fit its region); the host `objcopy` does not read AVR.
+- No linker for Xtensa is on the development host.
+- On RISC-V cores without `M`, multiply and divide mnemonics are assembler macros that call routines, in `$asm` text too.
+- The smallest parts hold little: development checks cost program memory.
+
+## 8. Families that are not built
+
+| Family | What it needs |
+| :--- | :--- |
+| PIC10, PIC12, PIC16, PIC18; PIC24 and dsPIC | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions |
+| PIC32 (MIPS cores) and other MIPS parts | a MIPS back end |
+| 8051 and its derivatives | a back end for an accumulator machine with several memory spaces, which the language does not name today |
+| MSP430 | a back end; a 16 bit target as AVR, with 20 bit forms for the larger parts |
+| STM8 | a back end; no assembler for it is on the host |
+| original AVR core and AVRrc | another convention and instruction subset of the AVR back end |
+| 32 bit application and real time cores (ARMv7-A, ARMv7-R in the ARM instruction set, 32 bit x86) | back ends |
+| PowerPC, SPARC, m68k, RX, SuperH, TriCore, LoongArch, Hexagon, ARC, C2000 | back ends |
+| other chips of a built family | a description file; for a new vector or boot scheme, start up code |
+
+Application processors of 64 bits (Cortex-A with AArch64, x86-64, RV64) are covered by the architecture targets (`--target=arm64`, `x86_64`,
+`riscv64`, page 28), not by chip descriptions: boards differ in firmware and memory maps, and `mvc` writes no start up code for them. AArch64 and
+RV64 output has not been run on this host.
+
+## 9. Sources of the facts
+
+Read into a folder that git ignores; no text, table or figure of them is in the repository. No login or licence acceptance was met.
+
+| Maker | Source | Licence note |
+| :--- | :--- | :--- |
+| Microchip | device packs from packs.download.microchip.com | Apache-2.0 |
+| STMicroelectronics | `cmsis-device-*` and `STM32_open_pin_data` repositories | Apache-2.0; BSD-3-Clause |
+| Raspberry Pi | RP2040 and RP2350 data sheets | CC BY-ND 4.0 |
+| Nordic | `nrfx` repository | BSD-3-Clause |
+| NXP | `mcux-devices-rt` repository | BSD-3-Clause |
+| Espressif | `esp-idf` (release/v5.4) and `ESP8266_RTOS_SDK` repositories; ESP32-C3 and C6 technical reference manuals | Apache-2.0; core configuration headers carry a Tensilica copyright with a permissive notice; the manuals are the maker's copyright |
+| WCH | `ch32v003` repository (linker script, start up file) | the repository states no licence; file headers restrict software and binaries to the maker's chips |
+| GigaDevice | GD32VF103 data sheet | copyright notice, no licence granted |
+| SiFive | `freedom-e-sdk` repository | Apache-2.0 and MIT |
+| Cadence | Xtensa instruction set manual already in the repository's private folder | proprietary: reference only |

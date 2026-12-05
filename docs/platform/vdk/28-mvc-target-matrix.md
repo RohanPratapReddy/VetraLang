@@ -15,11 +15,13 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | RISC-V RV64IMAC, RV64GC | built (`back/riscv64/`) | **bytes** on this host, the same job and run | none |
 | ARM Cortex-M: ARMv6-M, ARMv7-M, ARMv7E-M, ARMv8-M Baseline and Mainline (`--target=armv6m`, `armv7m`, `armv7em`, `armv8m-base`, `armv8m-main`; `back/thumb/`) | built, firmware and kernel profiles; integer code, no FPU, DSP or TrustZone instructions | **bytes**: assembles with `clang` (`run/narrow_targets`); never linked or executed | none |
 | RISC-V RV32IMAC, `ilp32` (`--target=riscv32`; `back/riscv32/`) | built, firmware and kernel profiles | **bytes**, the same test | none |
-| RV32 without M or A, RV32E, RV32 with floating registers | none | | none |
+| RV32 without M or A, RV32E | built, selected by a chip description ([29-mvc-chips.md](29-mvc-chips.md)) | images linked once; the routines that replace missing instructions never run | none |
+| RV32 with floating registers | none | | none |
 | WebAssembly `wasm32` with bulk memory and atomics (`--target=wasm32`; `back/wasm/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/wasm_target`); never linked (no WebAssembly linker here) or executed | none |
 | Xtensa, Core Architecture with the Windowed Register Option, little-endian (`--target=xtensa`; `back/xtensa/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/xtensa_target`); never linked or executed | none |
 | AVR: AVRe, AVRe+, AVRxm, AVRxt with a 16 bit program counter and `CALL`, `JMP` (`--target=avr`, assembled as `avr5`; `back/avr/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/avr_target`); never linked or executed | none |
-| the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); AVR with more than 128 KB of program memory; Xtensa with the CALL0 convention or big-endian; every other processor (PIC, 8051, MSP430, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals) | none |
+| AVR without `CALL` and `JMP` (ATtiny85) and the ATmega2560, selected by a chip description; Xtensa with the CALL0 convention (ESP8266) | built for the AVR parts (images linked once); CALL0 **written, untested** | page 29 | none |
+| the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); Xtensa big-endian; every other processor (PIC, 8051, MSP430, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals) | none |
 
 ## 2. Checks per target, today
 
@@ -29,9 +31,9 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | syntax and type errors | **run** | front end shared; target refusals have cases for both | front end shared, with 32 bit `usize`; target refusals have cases |
 | logic and dead code warnings | **run** | produced by the shared front and middle end; no test of its own for these targets | the same, no test of its own |
 | bounds, overflow, shift, divide, conversion traps | **run**, with line and advice | **bytes**: with line and advice in development user programs, the reason only elsewhere | **bytes**: development hands kind, file and line to a hook (Section 6); production is an undefined instruction |
-| null and wild access report, stack budget, time budget | **run** (user programs) | **bytes** (user programs): the same runtime, with the Linux system call numbers, signal layout and register places of the target; never executed | **bytes**: a stack limit test at every function entry and a fault entry the program installs; no null test, no time budget |
-| memory budget, leaks | **run** (user programs with the user library) | none: there is no user library; `--budget-memory` is refused (`no_budget`) | none (`no_budget`) |
-| `--exercised` | **run** | **bytes** | none (`no_record`) |
+| null and wild access report, stack budget, time budget | **run** (user programs) | **bytes** (user programs): the same runtime, with the Linux system call numbers, signal layout and register places of the target; never executed | **bytes**: a stack limit test at every function entry and a fault entry the program installs; null test and time budget in firmware **written, untested** (page 29, Section 5) |
+| memory budget, leaks | **run** (user programs with the user library) | none: there is no user library; `--budget-memory` is refused (`no_budget`) | memory budget over the program's allocator **written, untested**; no leak report |
+| `--exercised` | **run** | **bytes** | firmware and kernels through a hook of the program: **written, untested** |
 | testing framework | **run** | builds for the target and starts through a program the user names; that logic is **run** with a stand in on x86-64, never with a program of these targets | none: it builds user programs, which these targets refuse |
 | `nano-debug` findings (source patterns) | **run** | produced by the shared front end (`--static`); no test of its own for these targets | produced with `--static`, no test of its own |
 | `nano-debug` run report | **run** (user programs) | none | none |
@@ -109,7 +111,8 @@ there is no fault entry; on Xtensa the report does not mask interrupts, ends in 
 interrupts and stays in a loop, there is no fault entry, and a trap of a production build is `CLI` and a jump to itself.
 
 Mandatory in a development build, left out only by `--build=production` (where a trap is `unimp` or `udf` with its kind). The build prints one line
-naming what is not carried: time, memory and leak budgets and the record of exercised functions.
+naming what is not carried. The null pointer test, the record of exercised functions and the time and memory budgets over the program's own timer
+and allocator are described in [29-mvc-chips.md](29-mvc-chips.md), Section 5 (written, untested).
 
 | Part | Behaviour |
 | :--- | :--- |
@@ -166,4 +169,5 @@ avr-gcc ABI; Cadence, Xtensa Instruction Set Architecture Summary (RI-2021.8), s
 | core library | without `registers`, `ring`, `timer` | without `interrupts` |
 | the program supplies | `__SREG__`, `__SP_L__`, `__SP_H__`, start up code (copies `.rodata` and `.data` to the data space, clears `.bss`, sets the stack, keeps `r1` zero), linker script, `__mvc_stack_limit`, `__mvc_stack_top` | window overflow and underflow handlers, a linker script that places literals, start up code, the two stack symbols |
 
-Constant data of AVR lies in the data space (no use of program memory for data). Chip descriptions, vector tables and start up code are not written.
+Constant data of AVR lies in the data space (no use of program memory for data). The last row is what a build without a chip leaves to the program;
+with `--chip` `mvc` writes the start up code, vector table and linker script, and Xtensa may be built for CALL0: [29-mvc-chips.md](29-mvc-chips.md).

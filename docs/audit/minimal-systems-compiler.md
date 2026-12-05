@@ -781,16 +781,16 @@ Reference: [28-mvc-target-matrix.md](../platform/vdk/28-mvc-target-matrix.md), S
 | failures of the first GitHub run in `mvc` (fdb7681ea) | repaired | run 47493280338: ARM64 and RV64 job passed, no `mvc` failure on x86-64 (as reported by the coordinating pass; not read here) |
 | 32 bit forms: register bus and deferred work of the toolkit, stack switching of `library/kernel` on RV32 and Cortex-M, 64 bit atomics on `wasm32` | built; the new instructions assembled only | `every_module_builds`, `run/wasm_target`; `register_bus`, `kernel_interrupts`, `run/library_kernel` run on x86-64 |
 | development checks missing off x86-64 | **not extended** | see below |
-| chip descriptions, linker scripts, start up code, chip table | **not started** | |
+| chip descriptions, linker scripts, start up code: AVR (7f00f8437), Cortex-M (b843a9b0d), RISC-V (83b5a5698) | images linked once; nothing run; regression tests repeated after the AVR chips only (458 passed) | [29-mvc-chips.md](../platform/vdk/29-mvc-chips.md) |
+| Xtensa chips and the CALL0 convention (9822e960e) | **written, untested** | page 29 |
+| firmware null pointer test; exercised record and time and memory budgets over the program's hooks (13a42a98a) | **written, untested** | `run/firmware_checks`, `run/chips` (17246f2f9, never run) |
 
 Not built, and what each needs:
 
-1. Can be coded without hardware, not done: a record of exercised functions in bare metal programs; a test of null pointers in development code of
-   firmware targets (address 0 is a valid volatile address on some parts); time and memory budgets over a timer and an allocator the program
-   supplies; chip descriptions, vector tables, linker scripts and start up code for named chips.
+1. Can be coded without hardware, not done: a user library for AArch64 and RV64 and with it their memory budget and leak report.
 2. Needs an emulator or boards: running any output of the non x86 back ends; linking checks for `wasm32`, Xtensa and AVR need their linkers.
 3. Needs documents: signal and fault layouts of the BSDs, macOS and Windows for their reports; direct system calls of NetBSD on AArch64 and of
    OpenBSD; interfaces of real time operating systems; the layout of AVR arguments on the stack and of avr-gcc structures; device data sheets for
    AVR vector tables and I/O addresses.
-4. Needs an owner decision on a configuration: Xtensa interrupts, exceptions, exchanging atomics and the CALL0 convention; AVR cores without
-   `CALL` and `JMP`, the original and reduced cores and devices beyond 128 KB of program memory.
+4. Needs an owner decision on a configuration: Xtensa `@interrupt` functions and exchanging atomics; the original and reduced AVR cores.
+5. Families without a back end: page 29, Section 8.

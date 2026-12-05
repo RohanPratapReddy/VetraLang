@@ -25,7 +25,7 @@ has a form the compiler recognises; an absence of reports proves nothing.
 | borrow rules on references | proven within the borrow check | compile | raw pointers and `$unsafe` are outside it |
 | index and slice bounds | detected | run, every profile | arrays and slices only; arithmetic on raw pointers is not bounded |
 | overflow, bad shift, division by zero, bad float conversion | detected | run, every profile | removed by bypass tags and `--checks=off` (production only) |
-| use of a null or near null address (below 4096) | detected | run, user programs on x86-64 | firmware and kernel code may own address 0: not checked there |
+| use of a null or near null address (below 4096) | detected | run, user programs on x86-64 | firmware development builds trap plain accesses below `--null-below` (32), volatile ones excepted (written, untested; page 29); kernel code is not checked |
 | other invalid memory access | detected when the hardware faults | run, user programs on x86-64 | a wild pointer into mapped memory corrupts silently; use after release is not found |
 | stack overflow, runaway recursion | detected by a stack byte budget, held by the system's stack limit | run, user programs on x86-64 | the budget watches the first thread; another thread that overflows dies by the plain signal |
 | endless loop, excessive processor time | detected by a processor time budget; some endless forms warned at compile time | run and compile | whether a loop ends cannot be decided; a program that sleeps or waits uses no processor time: wall time limits belong to the test framework |
@@ -198,3 +198,4 @@ files, 10 not run; the bootstrap from the assembly seed and from the published `
 | `nano-debug`: findings (any profile) and the report of a hosted x86-64 run | built as Section 5 states (`mvc/run/nano_debug.vtra`) |
 | struct and function forms | built as Section 6 states (`mvc/run/struct_function_forms.vtra`, `mvc/refuse/cases.txt` names `change_*`, `fself_*`) |
 | development checks on RV32 and Cortex-M firmware and kernels (trap reports, stack limit, fault entry) | built, checked as bytes only; Section 6 of page 28 |
+| firmware null pointer test; exercised record and time and memory budgets of firmware and kernel programs | written, untested; Section 5 of [page 29](29-mvc-chips.md) |
