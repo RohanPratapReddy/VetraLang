@@ -596,6 +596,13 @@ Owner words: "tell compiler to stop testing now, and start writing code and then
 - Then for `mvc`: "do same to mvc as well".
 - Compiler and `mvc` passes: no test rounds until all ordered work is written; commits marked untested; `/root/.tmp/compl_stable` stays at the last verified build.
 
+## Owner: sync and async in `mvc` (2026-12-05)
+
+Owner words: "also tell mvc to be mixture of sync + async as a feature since traditional kernel, Firmware, OS, drivers ... so on are coded only in sync based languages and needed a new functions and structs to wrap a process async manner since vetra provides this as built in !!!! but users must take caution since asyncs are hyperfast and memory and timing must be controlled since no guardrails are present in mvc and slight bug in async can cause panics and causes complete system to crash !!!"
+
+- `mvc`: built-in async beside sync, forms from the conventions, storage supplied by the program, no operating system needed; design page, then code.
+- The warning is documented. Existing development checks stay mandatory; the page lists the async faults they do not catch.
+
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
