@@ -571,7 +571,7 @@ The proposal of [compiler-and-kernels.md](compiler-and-kernels.md), "What files 
 
 Owner words: "and also build seeds v0.0.0, v0.0.1, v0.0.2 and compl on these architectures as well x86_64 (Windows, MacOS, Linux, NetBSD, OpenBSD, FreeBSD), ARM64 (Windows, MacOS, Linux, NetBSD, OpenBSD, FreeBSD, Android, IOS), RISC-V, SIMD AND VECTOR INSTRUCTIONS (x86_64, ARM64, RISC-V, AMD-GPU, NVIDIA-GPU), Apple Silicon ... so on as well no testing and bootstrapping yet those tests and fixing and bootstrapping will be done later just code first !!! message this to compiler agent !!!"
 
-- Compiler pass, after its current structs and functions step: target matrix page, then code. No tests or bootstrap of the new targets yet; they are labelled written, never built or run. The existing x86-64 Linux path keeps its checks.
+- Compiler pass, after the Python style wrapper is done (owner: "tell it to start after python style wrapper is done !"): target matrix page, then code. No tests or bootstrap of the new targets yet; they are labelled written, never built or run. The existing x86-64 Linux path keeps its checks.
 - Tests, fixes and bootstrapping of these targets: later, queued after the coding.
 
 ## For the owner
