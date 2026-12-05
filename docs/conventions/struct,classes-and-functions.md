@@ -1059,7 +1059,7 @@ $const: str:BANNER <- "node-" + "alpha";
 
 $comptime $fn:"crc_table_entry"(uint32 n) -> uint32 {
     $var: uint32 c <- n;
-    for (k in 0..8) { c <- if ((c & 1u32) != 0u32) { 0xEDB88320u32 ^ (c >> 1) } else { c >> 1 }; }
+    for (k in 0..8) { c <- if ((c & 1u32) != 0u32) { 0xEDB88320u32 ^ (c >&s 1) } else { c >&s 1 }; }
     $ret c;
 }
 $const: uint32:CRC0 <- crc_table_entry(1u32);          # evaluated at compile time
