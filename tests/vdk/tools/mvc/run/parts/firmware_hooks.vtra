@@ -1,0 +1,13 @@
+$lang: 6;
+# a firmware program that defines the hooks of the record of exercised functions and of the budgets, and stores through a plain pointer
+$fn: mvc_exercised_report(bool ran, *char8 name) -> void { }
+$fn: mvc_budget_exceeded(uint32 what) -> void { }
+$fn: put(ptr p) -> void { store_u32(p, 1); }
+$var: uint32 room;
+$fn: main() -> int64 {
+    put((&room) as ptr);
+    mvc_budget_tick(1000);
+    $if (mvc_budget_take(16)) { mvc_budget_give(16); }
+    mvc_exercised_dump();
+    $ret 0;
+}

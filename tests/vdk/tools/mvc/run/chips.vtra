@@ -1,0 +1,99 @@
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# Chip descriptions: every shipped chip builds an object in both modes and writes its start up code and linker script, the same bytes
+# twice; unknown chips, the user profile and an entry of the program's own are refused by name. Nothing is linked and nothing is run.
+$import: user;
+$import: parts/tools;
+
+$var: Arr[uint8:1048576] kept;
+
+$fn: build(ptr mvc, ptr chip, ptr mode, ptr source) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word(chip);
+    command_word(mode);
+    command_word("-c");
+    command_word(source);
+    command_word("-o");
+    command_word("chip.o");
+    command_word("--startup-out=start.s");
+    command_word("--script-out=chip.ld");
+    $ret command_run("build.log");
+}
+$fn: file_has(ptr path, ptr piece) -> bool {
+    $var: int64 n <- file_read(path);
+    $ret n > 0 && holds(file_bytes(), n, piece);
+}
+$fn: chip(ptr mvc, ptr option, ptr mode, ptr source) -> void {
+    $if (build(mvc, option, mode, source) != 0) {
+        $var: int64 n <- file_read("build.log");
+        $if (n > 0) { print_line(file_bytes()); }
+        check(false, "not built:", option);
+        $ret;
+    }
+    check(file_has("chip.ld", "ENTRY(mvc_reset)"), "no entry in the script:", option);
+    check(file_has("start.s", "mvc_reset"), "no reset code:", option);
+    $var: int64 n <- file_read("start.s");
+    $if (n < 0 || n > 1048576) { check(false, "start up code unread:", option); $ret; }
+    bytes_copy((&kept[0]) as ptr, file_bytes(), n);
+    check(build(mvc, option, mode, source) == 0, "second build:", option);
+    check(file_read("start.s") == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "two builds differ:", option);
+}
+$fn: both(ptr mvc, ptr option, ptr source) -> void {
+    chip(mvc, option, "--build=development", source);
+    chip(mvc, option, "--build=production", source);
+}
+$fn: refused(ptr mvc, ptr first, ptr second, ptr source, ptr code) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word(first);
+    command_word(second);
+    command_word("-c");
+    command_word(source);
+    command_word("-o");
+    command_word("chip.o");
+    check(command_run("build.log") != 0, "accepted:", first);
+    check(file_has("build.log", code), "other refusal than", code);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr words <- joined(folder, "/parts/chip_words.vtra");
+    both(mvc, "--chip=atmega328p", words);
+    both(mvc, "--chip=atmega2560", words);
+    both(mvc, "--chip=atmega32u4", words);
+    both(mvc, "--chip=attiny85", words);
+    both(mvc, "--chip=attiny1614", words);
+    both(mvc, "--chip=esp8266", words);
+    both(mvc, "--chip=esp32", words);
+    both(mvc, "--chip=esp32s2", words);
+    both(mvc, "--chip=esp32s3", words);
+    both(mvc, "--chip=esp32c3", words);
+    both(mvc, "--chip=esp32c6", words);
+    both(mvc, "--chip=ch32v003", words);
+    both(mvc, "--chip=gd32vf103cb", words);
+    both(mvc, "--chip=fe310", words);
+    both(mvc, "--chip=rp2350-riscv", words);
+    both(mvc, "--chip=stm32f030r8", words);
+    both(mvc, "--chip=stm32f103c8", words);
+    both(mvc, "--chip=stm32f407vg", words);
+    both(mvc, "--chip=stm32g071rb", words);
+    both(mvc, "--chip=stm32l476rg", words);
+    both(mvc, "--chip=stm32h743zi", words);
+    both(mvc, "--chip=rp2040", words);
+    both(mvc, "--chip=rp2350", words);
+    both(mvc, "--chip=nrf52840", words);
+    both(mvc, "--chip=nrf5340-application", words);
+    both(mvc, "--chip=nrf5340-network", words);
+    both(mvc, "--chip=samd21g18a", words);
+    both(mvc, "--chip=samd51j19a", words);
+    both(mvc, "--chip=imxrt1062", words);
+    refused(mvc, "--chip=none_such", "--build=development", words, "unknown_chip");
+    refused(mvc, "--chip=rp2040", "--profile=user", words, "chip_conflict");
+    refused(mvc, "--chip=rp2040", "--entry=main", words, "chip_entry");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

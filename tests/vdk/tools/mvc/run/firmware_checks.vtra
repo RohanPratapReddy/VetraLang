@@ -1,0 +1,67 @@
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# The checks of firmware development builds, read in the assembly: the null pointer test (present for plain accesses, absent for volatile
+# ones and in production), the record of exercised functions and the budgets over the hooks of the program, and the refusals.
+$import: user;
+$import: parts/tools;
+
+$fn: build(ptr mvc, ptr first, ptr second, ptr source) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word("--profile=firmware");
+    command_word(first);
+    command_word(second);
+    command_word("-S");
+    command_word(source);
+    command_word("-o");
+    command_word("firmware.s");
+    $ret command_run("build.log");
+}
+$fn: file_has(ptr path, ptr piece) -> bool {
+    $var: int64 n <- file_read(path);
+    $ret n > 0 && holds(file_bytes(), n, piece);
+}
+$fn: assembly(ptr mvc, ptr first, ptr second, ptr source) -> bool {
+    $if (build(mvc, first, second, source) == 0) { $ret true; }
+    $var: int64 n <- file_read("build.log");
+    $if (n > 0) { print_line(file_bytes()); }
+    check(false, "not built:", source);
+    $ret false;
+}
+$fn: refused(ptr mvc, ptr first, ptr second, ptr source, ptr code) -> void {
+    check(build(mvc, first, second, source) != 0, "accepted:", first);
+    check(file_has("build.log", code), "other refusal than", code);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr hooks <- joined(folder, "/parts/firmware_hooks.vtra");
+    $var: ptr volatile_only <- joined(folder, "/parts/firmware_volatile.vtra");
+    $var: ptr development <- "--build=development";
+    $var: ptr production <- "--build=production";
+    $if (assembly(mvc, development, "--target=x86_64", hooks)) {
+        check(file_has("firmware.s", ".Ltrap9:"), "no null pointer test:", hooks);
+        check(file_has("firmware.s", "mvc_budget_seconds:"), "no time budget:", hooks);
+        check(file_has("firmware.s", "mvc_exercised_total:"), "no record:", hooks);
+    }
+    $if (assembly(mvc, development, "--exercised", hooks)) { check(file_has("firmware.s", "mvc_exercised_flags"), "nothing marked:", hooks); }
+    $if (assembly(mvc, production, "--target=x86_64", hooks)) {
+        check(!file_has("firmware.s", ".Ltrap9:"), "a null pointer test in production:", hooks);
+        check(!file_has("firmware.s", "mvc_budget_seconds:"), "a budget in production:", hooks);
+    }
+    $if (assembly(mvc, development, "--target=x86_64", volatile_only)) { check(!file_has("firmware.s", ".Ltrap9:"), "a volatile access tested:", volatile_only); }
+    assembly(mvc, development, "--target=armv7m", hooks);
+    assembly(mvc, development, "--target=riscv32", hooks);
+    assembly(mvc, development, "--target=xtensa", hooks);
+    assembly(mvc, development, "--target=avr", hooks);
+    refused(mvc, production, "--null-below=64", hooks, "no_null_test");
+    refused(mvc, development, "--exercised", volatile_only, "no_record");
+    refused(mvc, development, "--budget-seconds=3", volatile_only, "no_budget");
+    refused(mvc, development, "--budget-stack=1048576", hooks, "no_budget");
+    refused(mvc, development, "--target=wasm32", hooks, "unsupported_target");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}
