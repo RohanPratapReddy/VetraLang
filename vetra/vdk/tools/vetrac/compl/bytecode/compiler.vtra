@@ -2996,6 +2996,7 @@ $const: int64 C_DFR <- 3112;
 $const: int64 C_NDFR <- 3120;
 $const: int64 C_DFRB <- 3128;
 $const: int64 C_LDF <- 3136;
+$const: int64 C_LVAL <- 4064;
 $const: int64 C_EXCP <- 3144;
 $const: int64 C_LBL <- 3184;
 $const: int64 C_PLBL <- 3192;
@@ -6273,8 +6274,50 @@ $fn: parse_binary(ptr cx, int64 level) -> void {
     }
 }
 # x |> f  and  x |> f(a, b): the value on the left is the first argument of the function on the right (left to right, lowest precedence)
+# "?" after a value: the test of a Result or Option, which both are enums with values; after anything else it is left for "c ? a : b"
+$fn: question_is_try(ptr cx) -> bool {
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { $ret true; }
+    $if (t < T_USER) { $ret false; }
+    $if (ty_is_ref(cx, t)) { t <- ty_pointee(cx, t); }
+    $ret t >= T_USER && ty_is_tagged(cx, t);
+}
+# condition ? first : second ("conditional,control-and-loops.md" 2.2): one of the two is computed. The type is the wanted one, else that of
+# the first
+$fn: parse_ternary(ptr cx, int64 want) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    lex_next(cx);
+    $if (rd(cx, P_CTX) == 1) { diag_emit(cx, E_BAD_OPERAND, at, "\"? :\" is not a constant expression"); skip_const_init(cx); p_err(cx); $ret; }
+    $if (rd(cx, P_T) == T_ERR || !coerce(cx, T_BOOL)) { sync_stmt(cx); p_err(cx); $ret; }
+    $var: int64 c <- mat(cx);
+    $var: int64 lelse <- vir_new_label(cx);
+    $var: int64 lend <- vir_new_label(cx);
+    vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, c, 0, lelse);
+    parse_expr_want(cx, want);
+    $var: int64 t <- rd(cx, P_T);
+    $if (t == T_ERR) { sync_stmt(cx); p_err(cx); $ret; }
+    $if (want != 0 && want != T_ERR && !ty_is_aggr(cx, want)) { $if (!coerce(cx, want)) { sync_stmt(cx); $ret; } t <- want; }
+    $else $if (t == T_ILIT) { $if (!coerce(cx, T_I64)) { sync_stmt(cx); $ret; } t <- T_I64; }
+    $else $if (t == T_FLIT) { $if (!coerce(cx, T_F64)) { sync_stmt(cx); $ret; } t <- T_F64; }
+    $else $if (t == T_SLIT) { $if (!coerce(cx, T_PTR)) { sync_stmt(cx); $ret; } t <- T_PTR; }
+    $if (ty_is_aggr(cx, t) || t == T_VOID) { diag_emit(cx, E_UNSUPPORTED, at, "\"? :\" with values of this type"); sync_stmt(cx); p_err(cx); $ret; }
+    $var: int64 slot <- vir_new_slot(cx, ty_mach(cx, t));
+    $var: int64 v1 <- mat(cx);
+    vir_emit(cx, VO_STLOC | (ty_mach(cx, t) <&s 8), 0, v1, 0, slot);
+    vir_emit(cx, VO_JMP | (0 <&s 8), 0, 0, 0, lend);
+    vir_emit(cx, VO_LABEL | (0 <&s 8), 0, 0, 0, lelse);
+    $if (!expect_op(cx, op1(58), ":")) { sync_stmt(cx); p_err(cx); $ret; }
+    parse_expr_want(cx, t);
+    $if (rd(cx, P_T) == T_ERR || !coerce(cx, t)) { sync_stmt(cx); p_err(cx); $ret; }
+    $var: int64 v2 <- mat(cx);
+    vir_emit(cx, VO_STLOC | (ty_mach(cx, t) <&s 8), 0, v2, 0, slot);
+    vir_emit(cx, VO_LABEL | (0 <&s 8), 0, 0, 0, lend);
+    p_set(cx, 1, t, vir_def(cx, VO_LDLOC | (ty_mach(cx, t) <&s 8), ty_mach(cx, t), 0, 0, slot));
+}
 $fn: parse_expr(ptr cx) -> void {
+    $var: int64 twant <- rd(cx, P_WANT);
     parse_binary(cx, 0);
+    $if (tok_is_op(cx, op1(63))) { parse_ternary(cx, twant); }
     $while (tok_is_op(cx, op2(124, 62))) {
         $var: int64 at <- rd(cx, L_START);
         lex_next(cx);
@@ -6553,7 +6596,7 @@ $fn: postfix_chain(ptr cx, int64 stop, int64 operand) -> void {
         }
         $if (tok_is_op(cx, op1(40)) && rd(cx, P_T) != T_ERR && ty_is_fnptr(cx, rd(cx, P_T))) { parse_call_indirect(cx); $continue; }
         $if (tok_is_op(cx, op1(46))) { parse_member(cx); $continue; }
-        $if (tok_is_op(cx, op1(63)) && stop == 0) { parse_try(cx); $continue; }
+        $if (tok_is_op(cx, op1(63)) && stop == 0 && question_is_try(cx)) { parse_try(cx); $continue; }
         $if (tok_is_op(cx, op1(91))) { parse_index(cx); $continue; }
         $break;
     }
@@ -8312,16 +8355,22 @@ $fn: parse_if_expr(ptr cx, int64 want) -> void {
     vir_emit(cx, VO_JMP | (0 <&s 8), 0, 0, 0, lend);
     vir_emit(cx, VO_LABEL | (0 <&s 8), 0, 0, 0, lelse);
     skip_semis(cx);
-    $if (!(rd(cx, L_KIND) == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$else"))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$else"); p_err(cx); $ret; }
+    $if (!kw2(cx, "$else", "else")) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$else"); p_err(cx); $ret; }
     lex_next(cx);
-    $if (!expect_op(cx, op1(123), "{")) { p_err(cx); $ret; }
-    parse_expr_want(cx, t);
-    skip_semis(cx);
+    # "else if (..) { } else { }": the rest of the chain is an if-expression of the same type
+    $var: bool chain <- kw2(cx, "$if", "if");
+    $if (chain) {
+        parse_if_expr(cx, t);
+    } $else {
+        $if (!expect_op(cx, op1(123), "{")) { p_err(cx); $ret; }
+        parse_expr_want(cx, t);
+        skip_semis(cx);
+    }
     $if (rd(cx, P_T) == T_ERR) { skip_if_expr(cx); p_err(cx); $ret; }
     $if (!coerce(cx, t)) { skip_if_expr(cx); $ret; }
     $var: int64 v2 <- mat(cx);
     vir_emit(cx, VO_STLOC | (ty_mach(cx, t) <&s 8), 0, v2, 0, slot);
-    $if (!expect_op(cx, op1(125), "}")) { p_err(cx); $ret; }
+    $if (!chain && !expect_op(cx, op1(125), "}")) { p_err(cx); $ret; }
     vir_emit(cx, VO_LABEL | (0 <&s 8), 0, 0, 0, lend);
     p_set(cx, 1, t, vir_def(cx, VO_LDLOC | (ty_mach(cx, t) <&s 8), ty_mach(cx, t), 0, 0, slot));
 }
@@ -8439,6 +8488,9 @@ $fn: parse_primary(ptr cx) -> void {
     $var: int64 want <- rd(cx, P_WANT);
     wr(cx, P_WANT, 0);
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$if")) { parse_if_expr(cx, want); $ret; }
+    $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "if") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { parse_if_expr(cx, want); $ret; }
+    $if (k == K_LABEL || (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "loop") && at_loop_expr(cx)) || (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$loop"))) { parse_loop_expr(cx, want); $ret; }
+    $if (k == K_IDENT && at_typed_literal(cx)) { parse_typed_literal(cx); $ret; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$proceed")) { parse_proceed(cx, rd(cx, L_START)); $ret; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$fslf")) { parse_fslf(cx, rd(cx, L_START)); $ret; }
     $if ((k == K_STR || k == K_DOLLAR) && at_quoted_call(cx)) { parse_quoted_call(cx); $ret; }
@@ -8682,6 +8734,7 @@ $fn: parse_primary(ptr cx) -> void {
         }
         $if (ik2 != 0) { $var: int64 nxt <- ik2; parse_intrinsic(cx, nxt, at); $ret; }
         lex_next(cx);
+        $if (tok_is_op(cx, op2(58, 58)) && wanted_instance(cx, np, nl, want)) { parse_path_tid(cx, want, at); $ret; }
         $if (tok_is_op(cx, op2(58, 58)) || (loc_find(cx, np, nl) < 0 && at_dot_build(cx, np, nl))) { parse_path(cx, np, nl, at); $ret; }
         $if (tok_is_op(cx, op1(91)) && loc_find(cx, np, nl) < 0) {
             $var: int64 gt <- ty_find_named(cx, np, nl);
@@ -8824,6 +8877,13 @@ $fn: skip_group(ptr cx) -> void {
     }
 }
 
+# "Option::Some(x)" where an "Option[int32]" is wanted: the name is the generic enum the wanted type was made from
+$fn: wanted_instance(ptr cx, ptr np, int64 nl, int64 want) -> bool {
+    $if (want < T_USER || !ty_is_tagged(cx, want) || rd(ty_rec(cx, want), 96) != 2 || loc_find(cx, np, nl) >= 0) { $ret false; }
+    $var: int64 tid <- bind_lookup(cx, np, nl);
+    $if (tid < 0) { tid <- ty_find_named(cx, np, nl); }
+    $ret tid >= T_USER && rd(ty_rec(cx, tid), 96) == 1 && rd(ty_rec(cx, want), 104) == tid;
+}
 # Type::member : an enum variant (constant) for now
 $fn: parse_path(ptr cx, ptr np, int64 nl, int64 at) -> void {
     $var: int64 tid <- bind_lookup(cx, np, nl);
@@ -10374,6 +10434,7 @@ $fn: loop_push(ptr cx, int64 brk, int64 cnt) -> void {
     $if (rd(cx, C_LBL) == 0) { wr(cx, C_LBL, perm_alloc(cx, MAX_LOOPS * 16) as int64); }
     wr((rd(cx, C_LBL) + d * 16) as ptr, 0, rd(cx, C_PLBL)); wr((rd(cx, C_LBL) + d * 16) as ptr, 8, rd(cx, C_PLBLN));
     wr(cx, C_PLBL, 0); wr(cx, C_PLBLN, 0);
+    $if (rd(cx, C_LVAL) != 0) { wr((rd(cx, C_LVAL) + d * 24) as ptr, 0, 0); wr((rd(cx, C_LVAL) + d * 24) as ptr, 8, 0); wr((rd(cx, C_LVAL) + d * 24) as ptr, 16, 0); }
     wr(cx, P_LOOPD, d + 1);
 }
 $fn: loop_pop(ptr cx) -> int64 {
@@ -10394,8 +10455,118 @@ $fn: if_else_follows(ptr cx) -> bool {
     lex_restore(cx, sv);
     $ret r;
 }
+# ---- "if let" and "while let" ("conditional,control-and-loops.md" 14.3) -------------------------------------------------------------------
+# One "let pattern <- expression" of a header. The value is computed first, then the pattern is read as an arm of "$match" reads it: the
+# tag is tested (a mismatch jumps to lnext) and the names are copied out of the value in the same way, so that the ownership rules are those
+# of "$match". The names are declared in the block that is open
+$fn: let_clause(ptr cx, int64 lnext) -> bool {
+    lex_next(cx);
+    $var: ptr at_pat <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, at_pat);
+    $var: int64 depth <- 0;
+    $loop {
+        $if (depth == 0 && tok_is_op(cx, op2(60, 45))) { $break; }
+        $if (tok_is_op(cx, op1(40)) || tok_is_op(cx, op1(91))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(41)) || tok_is_op(cx, op1(93))) { depth <- depth - 1; }
+        $if (tok_is_op(cx, op1(123)) || rd(cx, L_KIND) == K_EOF || rd(cx, L_KIND) == K_SEMI) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "\"<-\" after the pattern of \"let\""); $ret false; }
+        lex_next(cx);
+    }
+    lex_next(cx);
+    parse_binary(cx, 2);
+    $var: int64 st <- rd(cx, P_T);
+    $if (st != T_ERR && ty_is_ref(cx, st) && ty_is_tagged(cx, ty_pointee(cx, st))) { $var: int64 rv <- mat(cx); p_set(cx, 2, ty_pointee(cx, st), rv); st <- rd(cx, P_T); }
+    $if (st == T_ERR) { $ret false; }
+    $if (!ty_is_tagged(cx, st)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "\"let\" patterns over anything but an enum with values, Option or Result"); $ret false; }
+    $var: int64 sa <- mat(cx);
+    $var: int64 slot <- vir_new_slot(cx, T_PTR);
+    vir_emit(cx, VO_STLOC | (T_PTR <&s 8), 0, sa, 0, slot);
+    $var: ptr after <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, after);
+    lex_restore(cx, at_pat);
+    wr(cx, P_NBINDS, 0);
+    wr(cx, P_SCRSLOT, slot);
+    $var: int64 lbody <- vir_new_label(cx);
+    $var: int64 cover <- rd(cx, P_COVER);
+    $var: bool ok <- parse_tag_alt(cx, st, slot, lbody, lnext);
+    wr(cx, P_COVER, cover);
+    $if (ok && !tok_is_op(cx, op2(60, 45))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "\"<-\" after one pattern"); ok <- false; }
+    lex_restore(cx, after);
+    $if (!ok) { wr(cx, P_NBINDS, 0); $ret false; }
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lbody);
+    bind_pending(cx);
+    $ret true;
+}
+# the whole header, "let .. && condition && let .." (each part only after the ones before it held), and then the block. Returns whether
+# the end of the block is reached
+$fn: let_header_block(ptr cx, int64 lnext) -> bool {
+    $var: int64 outer <- rd(cx, P_SCRSLOT);
+    $var: int64 d <- rd(cx, P_DEPTH) + 1;
+    wr(cx, P_DEPTH, d);
+    $var: bool ok <- let_clause(cx, lnext);
+    $while (ok && accept_op(cx, op2(38, 38))) {
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "let")) { ok <- let_clause(cx, lnext); }
+        $else {
+            parse_binary(cx, 2);
+            $if (rd(cx, P_T) != T_ERR && coerce(cx, T_BOOL)) { vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, mat(cx), 0, lnext); } $else { ok <- false; }
+        }
+    }
+    $if (ok && tok_is_op(cx, op2(124, 124))) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "\"||\" after a \"let\" pattern"); ok <- false; }
+    wr(cx, P_SCRSLOT, outer);
+    $if (!ok) { sync_stmt(cx); loc_pop_to(cx, d - 1); wr(cx, P_DEPTH, d - 1); $ret true; }
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    loc_pop_to(cx, d - 1);
+    wr(cx, P_DEPTH, d - 1);
+    $ret rd(cx, P_REACH) == 1;
+}
+$fn: at_let(ptr cx) -> bool { $ret rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "let"); }
+$fn: stmt_if_let(ptr cx) -> void {
+    $var: int64 lelse <- vir_new_label(cx);
+    $var: bool rt <- let_header_block(cx, lelse);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    skip_semis(cx);
+    $if (if_else_follows(cx)) {
+        $var: bool iselif <- kw2(cx, "$elif", "elif");
+        lex_next(cx);
+        $var: int64 lend <- vir_new_label(cx);
+        $if (rt) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lelse);
+        wr(cx, P_REACH, 1);
+        $if (iselif) { stmt_if(cx); }
+        $else $if (kw2(cx, "$if", "if")) { lex_next(cx); stmt_if(cx); } $else { parse_block(cx); }
+        $var: int64 re <- rd(cx, P_REACH);
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
+        $if (rt || re == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
+    } $else {
+        lex_restore(cx, sv);
+        vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lelse);
+        wr(cx, P_REACH, 1);
+    }
+}
+# while let pattern <- expression { } [do { }]: the expression is computed before every pass; the "do" block runs when the pattern fails
+$fn: stmt_while_let(ptr cx) -> void {
+    $var: int64 lhead <- vir_new_label(cx);
+    $var: int64 lnat <- vir_new_label(cx);
+    $var: int64 lexit <- vir_new_label(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lhead);
+    loop_push(cx, lexit, lhead);
+    $if (let_header_block(cx, lnat)) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lhead); }
+    loop_pop(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lnat);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    skip_semis(cx);
+    $if (kw2(cx, "$do", "do")) {
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(123)) && !do_block_is_loop(cx)) { wr(cx, P_REACH, 1); parse_block(cx); } $else { lex_restore(cx, sv); }
+    } $else { lex_restore(cx, sv); }
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lexit);
+    wr(cx, P_REACH, 1);
+}
 $fn: stmt_if(ptr cx) -> void {
     $if (at_word(cx, "$comptime")) { lex_next(cx); }
+    $if (at_let(cx)) { stmt_if_let(cx); $ret; }
     $var: int64 c <- cond_expr(cx);
     $var: int64 lelse <- vir_new_label(cx);
     $if (c != 0) { vir_emit(cx, VO_BRZ | ((T_BOOL) <&s 8), 0, c, 0, lelse); }
@@ -10725,7 +10896,38 @@ $fn: stmt_keyword(ptr cx) -> bool {
     $if (name_is(p, n, "todo")) { stmt_panic(cx, 0, "not yet implemented", 19); $ret true; }
     $if (name_is(p, n, "unimplemented")) { stmt_panic(cx, 0, "not implemented", 15); $ret true; }
     $if (name_is(p, n, "unsafe")) { lex_next(cx); parse_block(cx); $ret true; }
+    $if (stmt_not_built(cx)) { $ret true; }
     $ret false;
+}
+# the statement words of "conditional,control-and-loops.md" sections 5 to 7 that compl does not compile: refused with what they are, where the
+# word cannot be anything else (it is no name of the program and an operand follows it)
+$fn: low_word(ptr p, int64 n) -> int64 {
+    $if (name_is(p, n, "jmp") || name_is(p, n, "goto") || name_is(p, n, "label") || name_is(p, n, "call") || name_is(p, n, "cmp")) { $ret 1; }
+    $if (name_is(p, n, "jz") || name_is(p, n, "jnz") || name_is(p, n, "jc") || name_is(p, n, "jnc") || name_is(p, n, "jp") || name_is(p, n, "jn") || name_is(p, n, "jpe") || name_is(p, n, "jpo")) { $ret 1; }
+    $if (name_is(p, n, "intr") || name_is(p, n, "hlt") || name_is(p, n, "en") || name_is(p, n, "dis")) { $ret 2; }
+    $if (name_is(p, n, "start") || name_is(p, n, "pause") || name_is(p, n, "restart") || name_is(p, n, "clock") || name_is(p, n, "trigger") || name_is(p, n, "enable") || name_is(p, n, "disable")) { $ret 3; }
+    $ret 0;
+}
+$fn: stmt_not_built(ptr cx) -> bool {
+    $var: int64 w <- low_word(tok_ptr(cx), tok_len(cx));
+    $if (w == 0) { $ret false; }
+    $var: ptr p <- tok_ptr(cx);
+    $var: int64 n <- tok_len(cx);
+    $var: int64 at <- rd(cx, L_START);
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool operand <- rd(cx, L_KIND) == K_IDENT;
+    $if (name_is(p, n, "intr") && tok_is_op(cx, op1(40))) { operand <- true; }
+    $if (name_is(p, n, "hlt") && (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(125)))) { operand <- true; }
+    $if (name_is(p, n, "dis")) { operand <- tok_is_op(cx, op1(45)); }
+    lex_restore(cx, sv);
+    $if (!operand) { $ret false; }
+    $if (w == 1) { diag_emit(cx, E_UNSUPPORTED, at, "labels, jumps, \"call\" and processor flags (section 5): the ownership checks do not follow arbitrary jumps"); }
+    $else $if (w == 2) { diag_emit(cx, E_UNSUPPORTED, at, "interrupts and halting (\"intr\", \"hlt\", \"en\", \"dis-en\"): no hardware profile gives them a meaning in a program"); }
+    $else { diag_emit(cx, E_UNSUPPORTED, at, "clock, trigger and lifecycle statements (section 7): they drive devices and machines that are not part of a program"); }
+    sync_stmt(cx); end_stmt(cx);
+    $ret true;
 }
 # the current token is the "{" after a "do" that follows a "while" loop: is it a "do { } while (c);" statement of its own rather than the
 # completion block of the loop? It is when a "while (c)" follows the block and no "{" follows that condition. The place is left unchanged
@@ -10743,6 +10945,7 @@ $fn: do_block_is_loop(ptr cx) -> bool {
     $ret own;
 }
 $fn: stmt_while(ptr cx) -> void {
+    $if (at_let(cx)) { stmt_while_let(cx); $ret; }
     $var: int64 lhead <- vir_new_label(cx);
     $var: int64 lnat <- vir_new_label(cx);
     $var: int64 lexit <- vir_new_label(cx);
@@ -10779,6 +10982,111 @@ $fn: stmt_while(ptr cx) -> void {
     $if (forever == 1 && used == 0) { wr(cx, P_REACH, 0); } $else { wr(cx, P_REACH, 1); }
 }
 
+# ---- loops used as values ("conditional,control-and-loops.md" 14.1, 14.2) ------------------------------------------------------------------
+# one record for each open loop (C_LVAL): 0 whether the loop is a value, 8 its type (0 until the first value gives it), 16 the slot plus one
+$fn: loop_value_rec(ptr cx, int64 d) -> ptr {
+    $if (rd(cx, C_LVAL) == 0) { wr(cx, C_LVAL, perm_alloc(cx, MAX_LOOPS * 24) as int64); }
+    $ret (rd(cx, C_LVAL) + d * 24) as ptr;
+}
+# values that may leave a loop: numbers, bool, plain enums and addresses of texts. References and values that own something are refused, so
+# that nothing leaves a loop that the ownership rules have not followed
+$fn: loop_value_type_ok(ptr cx, int64 t) -> bool { $ret ty_is_int(t) || ty_is_float(t) || t == T_BOOL || t == T_PTR || (t >= T_USER && ty_is_enum(cx, t)); }
+# the value of "break" for the loop record r
+$fn: loop_value_take(ptr cx, ptr r) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 t <- rd(r, 8);
+    $if (rd(cx, L_KIND) == K_SEMI || tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EXPECTED, at, "a value after \"break\" of a loop that is used as a value"); $ret; }
+    parse_expr_want(cx, t);
+    $var: int64 got <- rd(cx, P_T);
+    $if (got == T_ERR) { $ret; }
+    $if (t == 0) {
+        t <- got;
+        $if (got == T_ILIT) { t <- T_I64; } $else $if (got == T_FLIT) { t <- T_F64; } $else $if (got == T_SLIT) { t <- T_PTR; }
+        $if (!loop_value_type_ok(cx, t)) { diag_emit(cx, E_UNSUPPORTED, at, "a loop value of this type (numbers, bool, plain enums and texts)"); $ret; }
+    }
+    $if (!coerce(cx, t)) { $ret; }
+    $if (rd(r, 16) == 0) { wr(r, 8, t); wr(r, 16, vir_new_slot(cx, ty_mach(cx, t)) + 1); }
+    $var: int64 v <- mat(cx);
+    vir_emit(cx, VO_STLOC | (ty_mach(cx, t) <&s 8), 0, v, 0, rd(r, 16) - 1);
+}
+# "loop {" where a value is expected, and no name "loop" is in scope
+$fn: at_loop_expr(ptr cx) -> bool {
+    $if (loc_find(cx, tok_ptr(cx), tok_len(cx)) >= 0 || fn_find(cx, tok_ptr(cx), tok_len(cx)) >= 0) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool r <- tok_is_op(cx, op1(123));
+    lex_restore(cx, sv);
+    $ret r;
+}
+# ['label:] loop { .. break value; .. } as a value. A loop without a "break" never comes to an end
+$fn: parse_loop_expr(ptr cx, int64 want) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $if (rd(cx, P_CTX) == 1) { diag_emit(cx, E_BAD_OPERAND, at, "a loop is not a constant expression"); skip_const_init(cx); p_err(cx); $ret; }
+    $if (rd(cx, L_KIND) == K_LABEL) {
+        wr(cx, C_PLBL, tok_ptr(cx) as int64); wr(cx, C_PLBLN, tok_len(cx));
+        lex_next(cx); accept_op(cx, op1(58));
+        skip_semis(cx);
+    }
+    $if (!kw2(cx, "$loop", "loop")) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "\"loop\" (only \"loop\" can be used as a value; \"for\" and \"while\" cannot)"); wr(cx, C_PLBL, 0); wr(cx, C_PLBLN, 0); p_err(cx); $ret; }
+    lex_next(cx);
+    $var: int64 lhead <- vir_new_label(cx);
+    $var: int64 lexit <- vir_new_label(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lhead);
+    loop_push(cx, lexit, lhead);
+    $var: int64 d <- rd(cx, P_LOOPD) - 1;
+    $var: ptr r <- loop_value_rec(cx, d);
+    wr(r, 0, 1);
+    $if (want != 0 && want != T_ERR && loop_value_type_ok(cx, want)) { wr(r, 8, want); }
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    $if (rd(cx, P_REACH) == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lhead); }
+    $var: int64 used <- loop_pop(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lexit);
+    $var: int64 t <- rd(r, 8);
+    $var: int64 slot <- rd(r, 16) - 1;
+    wr(r, 0, 0);
+    $if (used == 1 && slot < 0) { p_err(cx); $ret; }
+    $if (used == 0) {
+        # never left: whatever follows is not reached, and the value stands for any type
+        wr(cx, P_REACH, 0);
+        $if (t == 0) { t <- T_I64; }
+        p_set(cx, 1, t, vir_def(cx, VO_CONST | (ty_mach(cx, t) <&s 8), ty_mach(cx, t), 0, 0, 0));
+        $ret;
+    }
+    wr(cx, P_REACH, 1);
+    p_set(cx, 1, t, vir_def(cx, VO_LDLOC | (ty_mach(cx, t) <&s 8), ty_mach(cx, t), 0, 0, slot));
+}
+# ---- a value written with its type, "int32:10" ("constants,notations-and-operators.md") ------------------------------------------------------
+$fn: at_typed_literal(ptr cx) -> bool {
+    $var: ptr p <- tok_ptr(cx);
+    $var: int64 n <- tok_len(cx);
+    $if (!derive_is_prim(p, n) || loc_find(cx, p, n) >= 0 || const_find(cx, p, n) >= 0 || fn_find(cx, p, n) >= 0) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool r <- false;
+    $if (tok_is_op(cx, op1(58))) {
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(45))) { lex_next(cx); }
+        r <- rd(cx, L_KIND) == K_INT || rd(cx, L_KIND) == K_FLOAT;
+    }
+    lex_restore(cx, sv);
+    $ret r;
+}
+$fn: parse_typed_literal(ptr cx) -> void {
+    $var: int64 t <- parse_type(cx);
+    $if (t == T_ERR || !expect_op(cx, op1(58), ":")) { p_err(cx); $ret; }
+    parse_expr_want_unary(cx, t);
+}
+# the signed number after the type, taken as that type
+$fn: parse_expr_want_unary(ptr cx, int64 t) -> void {
+    wr(cx, P_WANT, t);
+    parse_unary(cx);
+    wr(cx, P_WANT, 0);
+    $if (rd(cx, P_T) == T_ERR) { $ret; }
+    $if (!coerce(cx, t)) { p_err(cx); }
+}
 $fn: stmt_loop(ptr cx) -> void {
     $var: int64 lhead <- vir_new_label(cx);
     $var: int64 lexit <- vir_new_label(cx);
@@ -11189,6 +11497,7 @@ $fn: stmt_jump(ptr cx, int64 is_break) -> void {
         $if (li < 0) { diag_emit(cx, E_UNKNOWN_NAME, rd(cx, L_START), "loop label"); lex_next(cx); end_stmt(cx); $ret; }
         lex_next(cx);
     }
+    $if (is_break == 1 && rd(cx, C_LVAL) != 0 && rd(loop_value_rec(cx, li), 0) == 1) { loop_value_take(cx, loop_value_rec(cx, li)); }
     $var: int64 dto <- 0;
     $if (rd(cx, C_LDF) != 0) { dto <- rd(rd(cx, C_LDF) as ptr, li * 8); }
     $if (dto < rd(cx, C_DFRB)) { dto <- rd(cx, C_DFRB); }
@@ -11709,7 +12018,7 @@ $fn: stmt_assign(ptr cx, ptr np, int64 nl, int64 at) -> void {
         $if (nsl < 1) { nsl <- 1; }
         $var: int64 caddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, rd(lr, 24));
         $if (chan_send_op(cx, rd(lr, 16), caddr, at)) { end_stmt(cx); $ret; }
-    } $else $if (rd(lr, 16) >= T_USER) { parse_expr_want(cx, rd(lr, 16)); } $else { parse_expr(cx); }
+    } $else { parse_expr_want(cx, rd(lr, 16)); }
     chan_recv_op(cx, rd(lr, 16), at);
     $var: int64 asg_bslot <- rd(cx, P_BSLOT) - 1;
     $var: int64 asg_bmut <- rd(cx, P_BMUT);
