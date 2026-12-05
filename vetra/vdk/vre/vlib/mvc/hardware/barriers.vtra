@@ -6,14 +6,21 @@ $lang: 6;
 # and loads in order by itself, and mvc neither reorders nor removes volatile accesses or assembly, so only the full barrier needs an
 # instruction there (on 32 bit x86 the locked operation of mvc's own full fence, since MFENCE needs SSE2). On the other processors every one
 # of the five is the strongest single barrier at hand, which is more than most of them need: "dsb sy" on 32 bit ARM (ARMv6-M and ARMv7 on;
-# the assembler refuses older cores), "dbar 0" on LoongArch (reference manual: the full barrier), "syncht" on Hexagon (reference manual:
-# earlier transactions, uncached ones included, have completed), and "sync" on MIPS and PowerPC, the instruction of mvc's own full fence,
-# whose effect on device registers was not checked in the makers' documents. No barrier is given for SPARC, MSP430, AVR, Xtensa or
-# WebAssembly: the module does not build there. Memory that is not coherent needs cache maintenance besides, which is not here. For the
-# kernel and firmware profiles, imported by itself (not part of the hardware facade). The ARM64, RISC-V 64 and x86_64 forms were checked by
-# disassembly, the others assembled at most; never run against a device or on a weakly ordered machine.
+# the assembler refuses older cores, ARMv4T, ARMv5TE and ARMv6K among them: no maker document for their coprocessor form of that barrier
+# was read), "dbar 0" on LoongArch (reference manual: the full barrier), "syncht" on Hexagon (reference manual: earlier transactions,
+# uncached ones included, have completed), and "sync" on MIPS and PowerPC, the instruction of mvc's own full fence, whose effect on device
+# registers was not checked in the makers' documents.
+# On SPARC, Xtensa, AVR and MSP430 every one of the five is mvc's own full fence: "stbar" and an atomic load-store on a scratch byte on
+# SPARC (manual, Version 8: the atomic load-store waits until the store buffer is empty; effect on device registers not checked further),
+# "memw" on Xtensa, and no instruction on AVR and MSP430, whose instruction sets have no barrier: there the order is that of the program,
+# which mvc keeps for volatile accesses; their transfer engines were not studied.
+# No barrier is given for WebAssembly, which reaches no device: the module does not build there. Memory that is not coherent needs cache
+# maintenance besides, which is not here. For the kernel and firmware profiles, imported by itself (not part of the hardware facade). The
+# ARM64, RISC-V 64 and x86_64 forms were checked by disassembly, the others assembled at most; never run against a device or on a weakly
+# ordered machine.
 
 # everything written before is seen by the device before anything written after: before publishing an index, a phase or an owner bit
+@cfg(not(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430")))
 $fn: device_write_barrier() -> void {
     $unsafe {
         $asm: ($target <- "arm64") { dmb oshst }
@@ -28,7 +35,10 @@ $fn: device_write_barrier() -> void {
         $asm: ($target <- "powerpc") { sync }
     }
 }
+@cfg(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430"))
+$fn: device_write_barrier() -> void { $fence(MemoryOrder::SeqCst); }
 # everything read before is read before anything read after: between seeing a published index or phase and reading what it stands for
+@cfg(not(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430")))
 $fn: device_read_barrier() -> void {
     $unsafe {
         $asm: ($target <- "arm64") { dmb oshld }
@@ -43,7 +53,10 @@ $fn: device_read_barrier() -> void {
         $asm: ($target <- "powerpc") { sync }
     }
 }
+@cfg(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430"))
+$fn: device_read_barrier() -> void { $fence(MemoryOrder::SeqCst); }
 # memory written before is there when a register write made after arrives: before ringing a doorbell or issuing a command
+@cfg(not(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430")))
 $fn: device_notify_barrier() -> void {
     $unsafe {
         $asm: ($target <- "arm64") { dmb oshst }
@@ -58,7 +71,10 @@ $fn: device_notify_barrier() -> void {
         $asm: ($target <- "powerpc") { sync }
     }
 }
+@cfg(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430"))
+$fn: device_notify_barrier() -> void { $fence(MemoryOrder::SeqCst); }
 # a register read made before is done before memory is read after: after learning from a register that the device has finished
+@cfg(not(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430")))
 $fn: device_arrival_barrier() -> void {
     $unsafe {
         $asm: ($target <- "arm64") { dmb oshld }
@@ -73,7 +89,10 @@ $fn: device_arrival_barrier() -> void {
         $asm: ($target <- "powerpc") { sync }
     }
 }
+@cfg(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430"))
+$fn: device_arrival_barrier() -> void { $fence(MemoryOrder::SeqCst); }
 # writes before are seen before reads after are made: between publishing and then reading what the device says about being notified
+@cfg(not(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430")))
 $fn: device_full_barrier() -> void {
     $unsafe {
         $asm: ($target <- "arm64") { dmb osh }
@@ -88,3 +107,5 @@ $fn: device_full_barrier() -> void {
         $asm: ($target <- "powerpc") { sync }
     }
 }
+@cfg(any(target_arch = "sparc", target_arch = "xtensa", target_arch = "avr", target_arch = "msp430"))
+$fn: device_full_barrier() -> void { $fence(MemoryOrder::SeqCst); }
