@@ -615,6 +615,8 @@ $cls: "StateSpaceTools" {
 | Pole placement | single input only, at most 5 states |
 | Rank | orthogonalisation with column pivoting (not singular values) |
 
+Stability margins of section 10 are built for a single input single output loop (`margins.vtra`): crossovers on a logarithmic grid narrowed by bisection (pairs closer than the grid are not seen), infinite margins where there is none, and closed loop stability from the state matrix of the unity feedback loop instead of an encirclement count; no Nyquist contour is returned.
+
 Canonical forms other than the controllable one, balanced truncation, transmission zeros, partial fraction residues, pole zero and section conversions and the `$stmac` bindings are not built.
 
 ---
