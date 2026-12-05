@@ -1,7 +1,8 @@
 #!/bin/sh
 # v0.0.2 on Linux RISC-V 64: assembler seed -> first stage (fixpoint) -> v0.0.1 -> this stage, which then builds itself until the bytes
 # stay the same.
-# WRITTEN, NEVER RUN: no step of this chain has been executed on a RISC-V system.
+# Run under emulation only: this chain passed under qemu-user with cross binutils (as, ld) on an x86-64 runner of GitHub (2026-12-05, run
+# 47546891525). It has not been run on RISC-V hardware.
 # An argument names a first stage for RISC-V that another host made; see v0.0.1/riscv64/LINUX/build.sh.
 set -eu
 

@@ -1,6 +1,7 @@
 #!/bin/sh
 # v0.0.0 on Linux RISC-V 64: assembler seed -> first stage -> the first stage rebuilds itself until the bytes stay the same.
-# WRITTEN, NEVER RUN: no step of this chain has been executed on a RISC-V system.
+# Run under emulation only: this chain passed under qemu-user with cross binutils (as, ld) on an x86-64 runner of GitHub (2026-12-05, run
+# 47546891525). It has not been run on RISC-V hardware.
 # The first stage is the one source of the x86-64 chain (../../x86_64/LINUX/parts); it writes RISC-V code with --target=riscv64,
 # so every invocation here names that target. The direct output form of the first stage is x86-64 only and is not part of this chain.
 set -eu

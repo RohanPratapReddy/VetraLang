@@ -1,6 +1,6 @@
 #!/bin/sh
 # v0.0.0 on Linux AArch64: assembler seed -> first stage -> the first stage rebuilds itself until the bytes stay the same.
-# WRITTEN, NEVER RUN: no step of this chain has been executed on an AArch64 system.
+# Run: this chain reached its fixpoint on a native ARM64 Linux runner of GitHub (2026-12-05, run 47546891525); nothing beyond that is tested.
 # The first stage is the one source of the x86-64 chain (../../x86_64/LINUX/parts); it writes AArch64 code with --target=aarch64,
 # so every invocation here names that target. The direct output form of the first stage is x86-64 only and is not part of this chain.
 set -eu

@@ -145,6 +145,8 @@ $fn: ob_call(ptr cx, int64 nr, int64 pos) -> void {
 # The table is appended to the file of total bytes; the new size is returned
 $fn: ob_headers(ptr cx, ptr c, int64 total) -> int64 {
     put16(c, 56, 6);
+    # this kernel refuses a loadable segment of size zero ("exec_elf_makecmds"), which the data segment is in a program without globals
+    $if (rd(c, 160) == 0) { put64(c, 160, 16); }
     # the note: name "OpenBSD", type 1, one word of description
     phdr(c, 3, 4, 4, 400, ELF_BASE + 400, 24, 24, 4);
     put32(c, 400, 8); put32(c, 404, 4); put32(c, 408, 1);

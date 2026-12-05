@@ -1,7 +1,7 @@
 // ============================================================================
 // Vetra v0.0.0 Minimal Bootstrapping Seed Compiler (Linux AArch64)
 // Location: vetra/vdk/tools/vetrac/seed/v0.0.0/aarch64/LINUX/seed.s
-// WRITTEN, NEVER RUN: assembled on an x86-64 host only; no instruction of it has been executed.
+// Run: the chain of build.sh reached its fixpoint on a native ARM64 Linux runner of GitHub (2026-12-05); nothing beyond that is tested.
 // Zero libc. Compiles Vetra-0 -> native AArch64 ELF64 directly. It accepts the language of the x86-64 seed
 // (seed/v0.0.0/x86_64/LINUX/seed.s) and follows its structure: lexer, tables, single pass parser that emits machine code.
 // Supports: basic dtypes, $var/$const, $fn, $struct, $cls/$mtd/$cslf, $if/$else, $while/$for/$loop/$break/$continue,

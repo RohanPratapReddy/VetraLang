@@ -1,6 +1,6 @@
 #!/bin/sh
 # v0.0.2 on Linux AArch64: assembler seed -> first stage (fixpoint) -> v0.0.1 -> this stage, which then builds itself until the bytes stay the same.
-# WRITTEN, NEVER RUN: no step of this chain has been executed on an AArch64 system.
+# Run: this chain reached its fixpoint on a native ARM64 Linux runner of GitHub (2026-12-05, run 47546891525); nothing beyond that is tested.
 set -eu
 
 DIR=$(cd "$(dirname "$0")" && pwd)

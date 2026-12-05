@@ -1,7 +1,7 @@
 # ============================================================================
 # Vetra v0.0.0 Minimal Bootstrapping Seed Compiler (Linux RISC-V 64)
 # Location: vetra/vdk/tools/vetrac/seed/v0.0.0/riscv64/LINUX/seed.s
-# WRITTEN, NEVER RUN: assembled on an x86-64 host only; no instruction of it has been executed.
+# Run under emulation only (qemu-user, 2026-12-05): the chain of build.sh passed; it has not been run on RISC-V hardware.
 # Zero libc. Compiles Vetra-0 -> native RISC-V 64 ELF64 directly. It accepts the language of the x86-64 seed
 # (seed/v0.0.0/x86_64/LINUX/seed.s) and follows the structure of the ARM64 seed: lexer, tables, single pass parser that
 # emits machine code. Instruction sets: RV64I with M, no compressed forms.

@@ -14,6 +14,18 @@ installed.
 
 ## 1. State on 2026-12-05
 
+**First runs on GitHub runners** (`.github/workflows/targets.yml`, started by the coordinator; the rows and sections below that say a target
+or a seed was never run were written before them, and this block holds over them for exactly what it lists):
+
+| What | Result |
+| :--- | :--- |
+| the three programs of `tests/vetrac/targets`, compiler of 79c03f72b | passed: `x86_64-linux`, `aarch64-linux` (native runner and qemu), the `aarch64-android` image on an ARM64 Linux runner (not on Android), `riscv64-linux` (qemu), `x86_64-windows`, `x86_64-freebsd`, `x86_64-netbsd` |
+| the same on `x86_64-openbsd`, OpenBSD 8.0 | **failed**, all three: `execve` answers "Invalid argument". Likely cause, read in `exec_elf.c`: the kernel refuses a loadable segment of size zero, which the data segment of a program without globals was; the segment now keeps 16 bytes (written, not run) |
+| ARM64 seed chains v0.0.0, v0.0.1, v0.0.2 | reached their fixpoints on a native ARM64 runner (run 47546891525) |
+| RISC-V 64 seed chains v0.0.0, v0.0.1, v0.0.2 | passed under qemu-user with cross `as` and `ld` on an x86-64 runner (same run); emulated only, not on hardware |
+
+Three small programs say nothing about the rest of a target's calls.
+
 | Target | `compl --target` name | `compl` back end | seeds v0.0.0, v0.0.1, v0.0.2 |
 | :--- | :--- | :--- | :--- |
 | x86-64 Linux | `x86_64-linux` | **run** | **run** |
