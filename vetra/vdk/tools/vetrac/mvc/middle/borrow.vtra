@@ -56,7 +56,9 @@ $const: int64 BS_MOVED <- 1;
 $fn: operand_mask(ptr n) -> int64 {
     $var: int64 k <- rd(n, N_KIND);
     $if (k == NS_ASSIGN || k == NS_WHILE || k == NE_INDEX || k == NE_BINARY || k == NE_REPEAT || k == NE_CALL || k == NS_ASM || k == NS_MATCH) { $ret 3; }
-    $if (k == NS_BLOCK || k == NE_LIST || k == NS_EXPR || k == NS_RET || k == NE_FIELD || k == NE_UNARY || k == NE_CAST || k == NE_ITEM || k == NE_MOVE || k == NE_AWAIT) { $ret 1; }
+    $if (k == NS_BLOCK || k == NE_LIST || k == NS_EXPR || k == NS_RET || k == NE_FIELD || k == NE_UNARY || k == NE_CAST || k == NE_ITEM || k == NE_MOVE || k == NE_AWAIT || k == NE_SPAWN || k == NE_PRESENT || k == NE_PAST || k == NE_FAILED || k == NE_RACE || k == NS_JOIN || k == NS_CANCEL) { $ret 1; }
+    $if (k == NS_FAIL) { $ret 3; }
+    $if (k == NS_DEFER || k == NS_SYNC) { $ret 2; }
     $if (k == NS_IF || k == NE_SLICE) { $ret 7; }
     $if (k == NS_LOOP || k == NS_UNSAFE) { $ret 2; }
     $if (k == NS_ARM) { $if ((rd(n, N_FLAGS) & FL_WILDCARD) != 0) { $ret 2; } $ret 3; }
@@ -511,6 +513,22 @@ $fn: walk(ptr cx, ptr bf, ptr n) -> bool {
     $if (k == ND_VAR || k == ND_CONST) { declare_local(cx, bf, n); $ret false; }
     $if (k == NS_ASSIGN) { assignment(cx, bf, n); $ret false; }
     $if (k == NS_EXPR) { look(cx, bf, rdp(n, N_A)); $ret false; }
+    $if (k == NS_SYNC) { $ret walk(cx, bf, rdp(n, N_B)); }
+    # a deferred block is checked where it is written, on a copy of the state: what it does later than that is not followed
+    $if (k == NS_DEFER) {
+        $var: ptr kept <- rdp(bf, BF_STATE);
+        wrp(bf, BF_STATE, state_copy(cx, bf, kept));
+        walk(cx, bf, rdp(n, N_B));
+        wrp(bf, BF_STATE, kept);
+        $ret false;
+    }
+    $if (k == NS_JOIN) {
+        $var: ptr joined <- rdp(n, N_A);
+        $while (joined as int64 != 0) { look(cx, bf, rdp(joined, N_A)); joined <- rdp(joined, N_NEXT); }
+        $ret false;
+    }
+    $if (k == NS_CANCEL) { look(cx, bf, rdp(n, N_A)); $ret false; }
+    $if (k == NS_FAIL) { look(cx, bf, rdp(n, N_A)); look(cx, bf, rdp(n, N_B)); $ret false; }
     $if (k == NS_UNSAFE) {
         wr(bf, BF_UNSAFE, rd(bf, BF_UNSAFE) + 1);
         $var: bool left <- walk(cx, bf, rdp(n, N_B));

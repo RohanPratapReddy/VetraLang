@@ -34,12 +34,26 @@ $const: int64 NT_FN <- 13;
 $const: int64 NT_ITEM <- 14;
 # "[T]" after "&" or "&mut": the elements of a slice
 $const: int64 NT_VIEW <- 15;
-# "$handle[T]", the type of a task variable
+# "$handle[T]", "$future[T]", "$promise[T]", "$request[T]": the types of task variables
 $const: int64 NT_HANDLE <- 16;
-# "$yield;" in an $async function
+$const: int64 NT_FUTURE <- 17;
+$const: int64 NT_PROMISE <- 18;
+$const: int64 NT_REQUEST <- 19;
+# "$yield;" in an $async function; "$defer { }", "$join a, b;", "$cancel t;", "$fail p <- code;"
 $const: int64 NS_YIELD <- 33;
-# "$await e"
+$const: int64 NS_DEFER <- 34;
+$const: int64 NS_JOIN <- 35;
+$const: int64 NS_CANCEL <- 36;
+$const: int64 NS_FAIL <- 37;
+# "$sync { }"
+$const: int64 NS_SYNC <- 38;
+# "$await e", "$spawn call", "$present t", "$past t", "$failed t", "$race(a, b)"
 $const: int64 NE_AWAIT <- 60;
+$const: int64 NE_SPAWN <- 61;
+$const: int64 NE_PRESENT <- 62;
+$const: int64 NE_PAST <- 63;
+$const: int64 NE_FAILED <- 64;
+$const: int64 NE_RACE <- 65;
 # statements
 $const: int64 NS_BLOCK <- 20;
 $const: int64 NS_ASSIGN <- 21;
@@ -200,9 +214,58 @@ $fn: enter(ptr cx, ptr ps) -> void {
 }
 $fn: leave(ptr ps) -> void { wr(ps, PS_NEST, rd(ps, PS_NEST) - 1); }
 
+# the node kind of the task type written at the cursor, or 0
+$fn: task_word(ptr cx, ptr ps) -> int64 {
+    $if (at_word(cx, ps, "$handle")) { $ret NT_HANDLE; }
+    $if (at_word(cx, ps, "$future")) { $ret NT_FUTURE; }
+    $if (at_word(cx, ps, "$promise")) { $ret NT_PROMISE; }
+    $if (at_word(cx, ps, "$request")) { $ret NT_REQUEST; }
+    $ret 0;
+}
+# the node kind of the asynchronous word that stands before an expression, or 0
+$fn: async_prefix(ptr cx, ptr ps) -> int64 {
+    $if (at_word(cx, ps, "$await")) { $ret NE_AWAIT; }
+    $if (at_word(cx, ps, "$spawn")) { $ret NE_SPAWN; }
+    $if (at_word(cx, ps, "$present")) { $ret NE_PRESENT; }
+    $if (at_word(cx, ps, "$past")) { $ret NE_PAST; }
+    $if (at_word(cx, ps, "$failed")) { $ret NE_FAILED; }
+    $ret 0;
+}
+# "a, b, c" as a chain of items
+$fn: parse_items(ptr cx, ptr ps, ptr owner) -> ptr {
+    $var: ptr cell <- alloc(cx, 16);
+    $loop {
+        $var: ptr item <- node(cx, ps, NE_ITEM, tok(ps));
+        wrp(item, N_A, parse_expr(cx, ps));
+        taller(cx, owner, rdp(item, N_A));
+        chain(cell, item);
+        $if (!accept(ps, 44)) { $break; }
+    }
+    $ret rd(cell, 0) as ptr;
+}
+# "$sync" tells the executor and the interpreter to run something synchronously. mvc makes native code, which already runs as it is written:
+# the word changes nothing, and the build says so once. Its clauses are refused until their forms are written down for mvc.
+$fn: sync_noted(ptr cx, ptr at) -> void {
+    $if (rd(cx, X_SYNC_NOTED) != 0) { $ret; }
+    wr(cx, X_SYNC_NOTED, 1);
+    diag_report(cx, at, "note", "sync_native", "$sync is meant for the executor and the interpreter: the native code mvc makes is the same with and without it");
+}
+$fn: sync_clause(ptr cx, ptr ps) -> void {
+    $if (at_word(cx, ps, "$on") || at_word(cx, ps, "$at") || at_word(cx, ps, "$from") || at_word(cx, ps, "$to") || at_word(cx, ps, "$with")) { fail_name(cx, tok(ps), "sync_clause", "the clauses of $sync are not built in mvc: it takes $sync before a $fn, a $struct, a $union, an $enum or a block", tok_val(ps)); }
+}
+$fn: sync_declaration(ptr cx, ptr ps, ptr at) -> void {
+    sync_clause(cx, ps);
+    $if (at_word(cx, ps, "$async")) { fail(cx, tok(ps), "sync_form", "a declaration is $sync or $async, not both"); }
+    $if (!at_word(cx, ps, "$fn") && !at_word(cx, ps, "$unsafe") && !at_word(cx, ps, "$struct") && !at_word(cx, ps, "$union") && !at_word(cx, ps, "$enum")) { fail(cx, tok(ps), "sync_form", "$sync stands before a $fn, a $struct, a $union, an $enum or a block"); }
+    sync_noted(cx, at);
+}
 # words of constructs the requirements do not list
 $fn: refuse_word(ptr cx, ptr ps) -> void {
     $var: ptr w <- sym_text(cx, tok_val(ps));
+    $if (str_eq(w, "$select") || str_eq(w, "$chan")) { fail_name(cx, tok(ps), "async_unbuilt", "typed channels and $select over them are not built in mvc yet: use $race over tasks and the channel functions of core/async", tok_val(ps)); }
+    $if (str_eq(w, "$yld") || str_eq(w, "$iter")) { fail_name(cx, tok(ps), "async_unbuilt", "generators are not built in mvc yet", tok_val(ps)); }
+    $if (str_eq(w, "$timeout") || str_eq(w, "$deadline")) { fail_name(cx, tok(ps), "async_unbuilt", "time limits as words need a time type, which mvc has not: use mvc_within of core/async over a timer of the program", tok_val(ps)); }
+    $if (str_eq(w, "$channel") || str_eq(w, "$stream") || str_eq(w, "$detach") || str_eq(w, "$shield")) { fail_name(cx, tok(ps), "async_unbuilt", "this asynchronous word is proposed and not built", tok_val(ps)); }
     fail_name(cx, tok(ps), "unsupported_construct", "this construct is not part of mvc", tok_val(ps));
 }
 
@@ -298,12 +361,14 @@ $fn: parse_type(ptr cx, ptr ps) -> ptr {
         $if (at_word(cx, ps, "mut") || at_word(cx, ps, "const")) { advance(ps); }
         n <- node(cx, ps, NT_PTR, at);
         wrp(n, N_A, parse_type(cx, ps));
-    } $else $if (at_word(cx, ps, "$handle")) {
+    } $else $if (task_word(cx, ps) != 0) {
+        $var: int64 kind <- task_word(cx, ps);
         advance(ps);
-        n <- node(cx, ps, NT_HANDLE, at);
-        expect(cx, ps, 91, "[ after $handle");
+        wr(cx, X_TASKS_USED, 1);
+        n <- node(cx, ps, kind, at);
+        expect(cx, ps, 91, "[ after the name of a task type");
         wrp(n, N_A, parse_type(cx, ps));
-        expect(cx, ps, 93, "] after the result type of a $handle");
+        expect(cx, ps, 93, "] after the value type of a task type");
     } $else $if (at_word(cx, ps, "$fn")) {
         advance(ps);
         n <- node(cx, ps, NT_FN, at);
@@ -429,6 +494,7 @@ $fn: parse_unary(ptr cx, ptr ps) -> ptr {
         $if (op == 45 || op == 126 || op == 33 || op == 42 || op == 38) {
             enter(cx, ps);
             $var: ptr at <- advance(ps);
+            $if (op == 126 && at_punct(ps, 62)) { fail(cx, at, "async_unbuilt", "~> launches routines, which mvc has not: $spawn starts a task"); }
             $var: ptr n <- node(cx, ps, NE_UNARY, at);
             wr(n, N_C, op);
             $if (op == 38 && at_word(cx, ps, "mut")) { advance(ps); wr(n, N_FLAGS, 1); wr(cx, X_REFERENCES, 1); }
@@ -438,12 +504,25 @@ $fn: parse_unary(ptr cx, ptr ps) -> ptr {
             $ret n;
         }
     }
-    $if (at_word(cx, ps, "$await")) {
+    $if (async_prefix(cx, ps) != 0) {
         enter(cx, ps);
+        wr(cx, X_TASKS_USED, 1);
+        $var: int64 kind <- async_prefix(cx, ps);
         $var: ptr at <- advance(ps);
-        $var: ptr n <- node(cx, ps, NE_AWAIT, at);
+        $var: ptr n <- node(cx, ps, kind, at);
         wrp(n, N_A, parse_unary(cx, ps));
         taller(cx, n, rdp(n, N_A));
+        leave(ps);
+        $ret n;
+    }
+    $if (at_word(cx, ps, "$race")) {
+        enter(cx, ps);
+        wr(cx, X_TASKS_USED, 1);
+        $var: ptr at <- advance(ps);
+        $var: ptr n <- node(cx, ps, NE_RACE, at);
+        expect(cx, ps, 40, "( after $race");
+        wrp(n, N_A, parse_items(cx, ps, n));
+        expect(cx, ps, 41, ")");
         leave(ps);
         $ret n;
     }
@@ -863,6 +942,44 @@ $fn: parse_statement(ptr cx, ptr ps) -> ptr {
         $if (accept_word(cx, ps, "$break")) { $var: ptr n <- node(cx, ps, NS_BREAK, at); end_statement(cx, ps); $ret n; }
         $if (accept_word(cx, ps, "$continue")) { $var: ptr n <- node(cx, ps, NS_CONTINUE, at); end_statement(cx, ps); $ret n; }
         $if (accept_word(cx, ps, "$yield")) { $var: ptr n <- node(cx, ps, NS_YIELD, at); end_statement(cx, ps); $ret n; }
+        $if (accept_word(cx, ps, "$sync")) {
+            sync_clause(cx, ps);
+            $if (!at_punct(ps, 123)) { fail(cx, tok(ps), "sync_form", "in a function $sync stands before a block"); }
+            sync_noted(cx, at);
+            $var: ptr n <- node(cx, ps, NS_SYNC, at);
+            wrp(n, N_B, parse_block(cx, ps));
+            accept(ps, 59);
+            $ret n;
+        }
+        $if (accept_word(cx, ps, "$defer")) {
+            $var: ptr n <- node(cx, ps, NS_DEFER, at);
+            wrp(n, N_B, parse_block(cx, ps));
+            accept(ps, 59);
+            $ret n;
+        }
+        $if (accept_word(cx, ps, "$join")) {
+            wr(cx, X_TASKS_USED, 1);
+            $var: ptr n <- node(cx, ps, NS_JOIN, at);
+            wrp(n, N_A, parse_items(cx, ps, n));
+            end_statement(cx, ps);
+            $ret n;
+        }
+        $if (accept_word(cx, ps, "$cancel")) {
+            wr(cx, X_TASKS_USED, 1);
+            $var: ptr n <- node(cx, ps, NS_CANCEL, at);
+            wrp(n, N_A, parse_expr(cx, ps));
+            end_statement(cx, ps);
+            $ret n;
+        }
+        $if (accept_word(cx, ps, "$fail")) {
+            wr(cx, X_TASKS_USED, 1);
+            $var: ptr n <- node(cx, ps, NS_FAIL, at);
+            wrp(n, N_A, parse_unary(cx, ps));
+            $if (!accept(ps, OP_ASSIGN)) { fail(cx, tok(ps), "expected_token", "$fail promise <- code;"); }
+            wrp(n, N_B, parse_expr(cx, ps));
+            end_statement(cx, ps);
+            $ret n;
+        }
         $if (accept_word(cx, ps, "$ret")) {
             $var: ptr n <- node(cx, ps, NS_RET, at);
             $if (!at_punct(ps, 59) && !at_punct(ps, 125)) { wrp(n, N_A, parse_expr(cx, ps)); }
@@ -1107,6 +1224,7 @@ $fn: parse_declaration(ptr cx, ptr ps) -> void {
     accept_public(cx, ps);
     $var: ptr at <- tok(ps);
     $var: int64 flags <- 0;
+    $if (accept_word(cx, ps, "$sync")) { sync_declaration(cx, ps, at); }
     $if (accept_word(cx, ps, "$unsafe")) { flags <- FL_UNSAFE; }
     $if (accept_word(cx, ps, "$async")) {
         $if (!accept_word(cx, ps, "$fn")) { fail(cx, tok(ps), "expected_token", "$async at module level is followed by $fn"); }

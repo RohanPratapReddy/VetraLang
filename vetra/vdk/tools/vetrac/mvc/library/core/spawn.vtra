@@ -1,0 +1,19 @@
+$lang: 6;
+# mvc core library: the two functions "$spawn" needs, over one executor the program supplies and polls. Import it, or write your own two.
+# A spawn without an executor, or into a full one, stops the program: a task that nobody would run is not accepted silently.
+$import: core/async;
+
+$static: ptr mvc_spawn_executor <- 0 as ptr;
+$fn: mvc_spawn_use(*MvcExecutor e) -> void { mvc_spawn_executor <- e as ptr; }
+$fn: mvc_spawn_task(ptr task) -> void {
+    $var: bool taken <- false;
+    $if (mvc_spawn_executor != (0 as ptr)) { taken <- mvc_executor_add(mvc_spawn_executor as *MvcExecutor, task); }
+    # the index is outside the array when the task was not taken: the bounds check of every build stops here
+    $var: Arr[uint8:1] stop;
+    $var: usize place <- 0;
+    $if (!taken) { place <- 1; }
+    stop[place] <- 0;
+}
+$fn: mvc_spawn_end(ptr task) -> void {
+    $if (mvc_spawn_executor != (0 as ptr)) { mvc_executor_remove(mvc_spawn_executor as *MvcExecutor, task); }
+}

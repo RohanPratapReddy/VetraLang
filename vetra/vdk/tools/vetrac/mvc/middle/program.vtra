@@ -233,6 +233,7 @@ $fn: resolve_signature(ptr cx, ptr g) -> void {
     $while (p as int64 != 0) {
         $var: ptr pt <- 0 as ptr;
         $if (slice_written(rdp(p, N_B))) { pt <- slice_parameter(cx, decl, p); }
+        $else $if (task_type_kind(rdp(p, N_B)) != 0) { pt <- t_ptr(cx); }
         $else {
             pt <- resolve_type(cx, rdp(p, N_B));
             $if (ty_is_aggregate(pt)) { fail(cx, rdp(p, N_TOK), "aggregate_value", "a structure, union or array is passed as a pointer"); }
@@ -307,6 +308,7 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     wrp(cx, X_RETURN, rdp(t, TY_RETURN));
     wrp(cx, X_LOOPS, list_new(cx));
     wrp(cx, X_ASYNC_NOW, 0 as ptr);
+    defer_begin_function(cx);
     $var: ptr params <- rdp(t, TY_PARAMS);
     $var: bool asynchronous <- (rd(decl, N_FLAGS) & FL_ASYNC) != 0;
     $if ((bits & ATTR_NAKED) != 0 && !asynchronous) {
@@ -343,6 +345,7 @@ $fn: lower_function(ptr cx, ptr g) -> void {
         $var: ptr l <- local_add(cx, rdp(p, N_TOK), rd(p, N_A), pt);
         wr(l, LC_OFFSET, frame_space(cx, rdp(p, N_TOK), ty_size(pt), ty_align(pt)));
         $if (reference_kind(rdp(p, N_B)) != 0) { wr(l, LC_REFERENCE, 1); }
+        task_parameter(cx, l, rdp(p, N_B));
         $if (ty_kind(pt) == K_VIEW) {
             ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET), 0, word, word_bytes(cx));
             ir_emit(cx, rdp(p, N_TOK), IR_PARAMETER, 0, rd(l, LC_OFFSET) - word_bytes(cx), 0, word + 1, word_bytes(cx));

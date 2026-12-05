@@ -1,0 +1,106 @@
+$lang: 6;
+# mvc: "$defer { ... }", and what a scope has to do when it is left: its deferred blocks and the end of the tasks it owns, last first.
+# A deferred block is compiled once, where it is written. Each way out of its scope stores a number, jumps into the block, and is brought
+# back by the number; so nothing is copied and no temporary lives across it. Nothing runs when a trap stops the program or a system call
+# ends it.
+
+$const: int64 DF_KIND <- 0;
+$const: int64 DF_START <- 8;
+$const: int64 DF_DISPATCH <- 16;
+# the local that holds the number of the way back
+$const: int64 DF_SLOT <- 24;
+# the labels of the ways back
+$const: int64 DF_BACKS <- 32;
+# the local space of the task a scope owns
+$const: int64 DF_TASK <- 40;
+$const: int64 DF_BYTES <- 48;
+$const: int64 DF_BLOCK <- 0;
+# an owned task ends with its scope: one that is unfinished is cancelled and resumed once, so that its own deferred blocks run
+$const: int64 DF_DROP <- 1;
+# a spawned task is taken back from the program's scheduler
+$const: int64 DF_UNSPAWN <- 2;
+
+$fn: defer_count(ptr cx) -> int64 { $ret list_len(rdp(cx, X_DEFERS)); }
+$fn: defer_begin_function(ptr cx) -> void {
+    wrp(cx, X_DEFERS, list_new(cx));
+    wr(cx, X_IN_DEFER, 0);
+    wr(cx, X_IN_SYNC, 0);
+}
+$fn: defer_block(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr r <- alloc(cx, DF_BYTES);
+    wr(r, DF_KIND, DF_BLOCK);
+    wr(r, DF_START, ir_label(cx));
+    wr(r, DF_DISPATCH, ir_label(cx));
+    wrp(r, DF_BACKS, list_new(cx));
+    wr(r, DF_SLOT, frame_space(cx, at, 4, 4));
+    $var: int64 over <- ir_label(cx);
+    ir_jump(cx, at, over);
+    ir_mark(cx, at, rd(r, DF_START));
+    $var: int64 held <- rd(cx, X_IN_DEFER);
+    wr(cx, X_IN_DEFER, list_len(rdp(cx, X_LOOPS)) + 1);
+    lower_block(cx, rdp(n, N_B));
+    wr(cx, X_IN_DEFER, held);
+    # the locals of the deferred block are live whenever it runs, which is later than here: their space is not given out again
+    wr(cx, X_LOCALS_NEXT, rd(rdp(cx, X_FN), IF_LOCALS));
+    ir_jump(cx, at, rd(r, DF_DISPATCH));
+    ir_mark(cx, at, over);
+    list_push(cx, rdp(cx, X_DEFERS), r as int64);
+}
+# the end of a task, owed by the scope that declared it
+$fn: defer_task(ptr cx, int64 kind, int64 offset) -> void {
+    $var: ptr r <- alloc(cx, DF_BYTES);
+    wr(r, DF_KIND, kind);
+    wr(r, DF_TASK, offset);
+    list_push(cx, rdp(cx, X_DEFERS), r as int64);
+}
+$fn: defer_run(ptr cx, ptr at, ptr r) -> void {
+    $var: int64 kind <- rd(r, DF_KIND);
+    $if (kind == DF_DROP) { task_call_void(cx, at, "mvc_task_drop", local_address(cx, at, rd(r, DF_TASK))); $ret; }
+    $if (kind == DF_UNSPAWN) { task_call_void(cx, at, "mvc_spawn_end", local_address(cx, at, rd(r, DF_TASK))); $ret; }
+    $var: int64 back <- ir_label(cx);
+    list_push(cx, rdp(r, DF_BACKS), back);
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, rd(r, DF_SLOT)), ir_constant(cx, at, list_len(rdp(r, DF_BACKS))), 0, 4);
+    ir_jump(cx, at, rd(r, DF_START));
+    ir_mark(cx, at, back);
+}
+# everything owed above the first base entries, last first, on one way out
+$fn: defers_run(ptr cx, ptr at, int64 base) -> void {
+    $var: ptr all <- rdp(cx, X_DEFERS);
+    $var: int64 i <- list_len(all) - 1;
+    $while (i >= base) {
+        defer_run(cx, at, list_get(all, i) as ptr);
+        i <- i - 1;
+    }
+}
+# the end of a scope that had base entries at its start; left is true when control cannot reach the end
+$fn: defers_close(ptr cx, ptr at, int64 base, bool left) -> void {
+    $var: ptr all <- rdp(cx, X_DEFERS);
+    $if (list_len(all) == base) { $ret; }
+    wr(cx, X_TEMP, 0);
+    $if (!left) { defers_run(cx, at, base); }
+    $var: int64 i <- list_len(all) - 1;
+    $while (i >= base) {
+        $var: ptr r <- list_get(all, i) as ptr;
+        $if (rd(r, DF_KIND) == DF_BLOCK) { defer_dispatch(cx, at, r); }
+        i <- i - 1;
+    }
+    list_cut(all, base);
+}
+# behind a deferred block: back to the way that came in
+$fn: defer_dispatch(ptr cx, ptr at, ptr r) -> void {
+    $var: int64 past <- ir_label(cx);
+    ir_jump(cx, at, past);
+    ir_mark(cx, at, rd(r, DF_DISPATCH));
+    $var: ptr backs <- rdp(r, DF_BACKS);
+    $var: int64 k <- 0;
+    $while (k < list_len(backs)) {
+        wr(cx, X_TEMP, 0);
+        $var: int64 came <- ir_value(cx, at, IR_LOAD, local_address(cx, at, rd(r, DF_SLOT)), 0, 0, 4);
+        $var: int64 same <- ir_value(cx, at, IR_COMPARE, came, ir_constant(cx, at, k + 1), C_EQ, 4);
+        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, same, 0, list_get(backs, k), 0);
+        k <- k + 1;
+    }
+    ir_emit(cx, at, IR_TRAP, 0, 0, 0, TRAP_UNDEFINED, 0);
+    ir_mark(cx, at, past);
+}

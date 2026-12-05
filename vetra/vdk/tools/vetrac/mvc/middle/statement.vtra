@@ -6,7 +6,8 @@ $lang: 6;
 $const: int64 LP_NEXT <- 0;
 $const: int64 LP_END <- 8;
 $const: int64 LP_BROKEN <- 16;
-$const: int64 LP_BYTES <- 24;
+$const: int64 LP_DEFERS <- 24;
+$const: int64 LP_BYTES <- 32;
 
 # an inline assembly block: text, length, input temporaries, output address temporary (-1: none), output width, saved registers
 $const: int64 AS_BODY <- 0;
@@ -152,7 +153,7 @@ $fn: lower_variable(ptr cx, ptr n) -> void {
     $var: int64 sym <- rd(n, N_A);
     $var: ptr init <- rdp(n, N_C);
     finding_local(cx, at, sym);
-    $if (rd(n, N_B) != 0 && rd(rdp(n, N_B), N_KIND) == NT_HANDLE) { async_handle(cx, n); $ret; }
+    $if (task_type_kind(rdp(n, N_B)) != 0) { task_declare(cx, n); $ret; }
     $if (rd(n, N_B) == 0) {
         $var: ptr v <- settle(cx, at, lower(cx, init, 0 as ptr));
         $var: ptr t <- inferred_type(cx, at, v);
@@ -203,6 +204,7 @@ $fn: constant_target(ptr cx, ptr n) -> bool {
 }
 $fn: lower_assignment(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
+    $if (task_assignment(cx, n)) { $ret; }
     $if (constant_target(cx, rdp(n, N_A))) { fail(cx, at, "assign_to_constant", "a constant cannot be assigned"); }
     $var: ptr target <- lower(cx, rdp(n, N_A), 0 as ptr);
     $if (mode_of(target) != V_ADDRESS) { fail(cx, at, "not_assignable", "this cannot be assigned"); }
@@ -227,6 +229,7 @@ $fn: lower_block(ptr cx, ptr n) -> bool {
     $var: int64 block <- rd(cx, X_BLOCK);
     $var: int64 space <- rd(cx, X_LOCALS_NEXT);
     wr(cx, X_BLOCK, names);
+    $var: int64 owed <- defer_count(cx);
     $var: bool ends <- false;
     $var: ptr s <- rdp(n, N_A);
     $var: bool told <- false;
@@ -240,6 +243,7 @@ $fn: lower_block(ptr cx, ptr n) -> bool {
         }
         s <- rdp(s, N_NEXT);
     }
+    defers_close(cx, rdp(n, N_TOK), owed, ends);
     scope_cut(cx, names);
     wr(cx, X_BLOCK, block);
     wr(cx, X_LOCALS_NEXT, space);
@@ -252,7 +256,9 @@ $fn: lower_branch(ptr cx, ptr n) -> bool {
     $var: int64 block <- rd(cx, X_BLOCK);
     $var: int64 space <- rd(cx, X_LOCALS_NEXT);
     wr(cx, X_BLOCK, names);
+    $var: int64 owed <- defer_count(cx);
     $var: bool ends <- lower_statement(cx, n);
+    defers_close(cx, rdp(n, N_TOK), owed, ends);
     scope_cut(cx, names);
     wr(cx, X_BLOCK, block);
     wr(cx, X_LOCALS_NEXT, space);
@@ -292,6 +298,7 @@ $fn: lower_loop(ptr cx, ptr n, ptr condition) -> bool {
         $if (!forever) { ir_emit(cx, at, IR_JUMP_ZERO, 0, load_value(cx, at, c), 0, rd(loop, LP_END), 0); }
     }
     $var: ptr loops <- rdp(cx, X_LOOPS);
+    wr(loop, LP_DEFERS, defer_count(cx));
     list_push(cx, loops, loop as int64);
     $var: int64 exits <- rd(cx, X_EXITS);
     lower_branch(cx, rdp(n, N_B));
@@ -307,23 +314,38 @@ $fn: lower_jump(ptr cx, ptr n, bool leave_loop) -> void {
     $var: ptr at <- rdp(n, N_TOK);
     $var: ptr loops <- rdp(cx, X_LOOPS);
     $if (list_len(loops) == 0) { fail(cx, at, "outside_loop", "$break and $continue belong inside a loop"); }
+    $if (rd(cx, X_IN_DEFER) != 0 && list_len(loops) < rd(cx, X_IN_DEFER)) { fail(cx, at, "defer_escapes", "a $defer block does not leave itself: no $break or $continue of a loop around it, no $ret"); }
     $var: ptr loop <- list_get(loops, list_len(loops) - 1) as ptr;
+    defers_run(cx, at, rd(loop, LP_DEFERS));
     $if (leave_loop) { wr(loop, LP_BROKEN, 1); ir_jump(cx, at, rd(loop, LP_END)); }
     $else { ir_jump(cx, at, rd(loop, LP_NEXT)); }
 }
 $fn: lower_return(ptr cx, ptr n) -> void {
+    $if (rd(cx, X_IN_DEFER) != 0) { fail(cx, rdp(n, N_TOK), "defer_escapes", "a $defer block does not leave itself: no $break or $continue of a loop around it, no $ret"); }
     $if (async_inside(cx)) { async_return(cx, n); $ret; }
     $var: ptr at <- rdp(n, N_TOK);
     wr(cx, X_EXITS, rd(cx, X_EXITS) + 1);
     $var: ptr t <- rdp(cx, X_RETURN);
     $if (ty_kind(t) == K_VOID) {
         $if (rd(n, N_A) != 0) { fail(cx, at, "type_mismatch", "this function returns nothing"); }
+        defers_run(cx, at, 0);
         ir_emit(cx, at, IR_RETURN, 0, 0 - 1, 0, 0, 8);
         $ret;
     }
     $if (rd(n, N_A) == 0) { fail(cx, at, "missing_value", "this function returns a value"); }
     $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, rdp(n, N_A), t)), t);
-    ir_emit(cx, at, IR_RETURN, 0, load_value(cx, at, v), 0, 0, width_of(t));
+    $if (defer_count(cx) == 0) {
+        ir_emit(cx, at, IR_RETURN, 0, load_value(cx, at, v), 0, 0, width_of(t));
+        $ret;
+    }
+    # the value is computed before the scopes are left and kept while what they owe runs
+    $var: int64 d <- load_value(cx, at, v);
+    $var: int64 held <- frame_space(cx, at, ty_size(t), ty_align(t));
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, held), d, 0, width_of(t));
+    defers_run(cx, at, 0);
+    wr(cx, X_TEMP, 0);
+    $var: ptr kept <- value(cx, V_ADDRESS, t, local_address(cx, at, held));
+    ir_emit(cx, at, IR_RETURN, 0, load_value(cx, at, kept), 0, 0, width_of(t));
 }
 
 # ---- match ------------------------------------------------------------------------------------------------------------------------------
@@ -472,9 +494,10 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
     $else $if (k == NS_ASSIGN) { lower_assignment(cx, n); }
     $else $if (k == NS_EXPR) {
         $var: ptr e <- rdp(n, N_A);
-        $if (rd(e, N_KIND) != NE_CALL && rd(e, N_KIND) != NE_AWAIT && !seed(cx)) { fail(cx, at, "no_effect", "this expression does nothing"); }
+        $var: int64 ek <- rd(e, N_KIND);
+        $if (ek != NE_CALL && ek != NE_AWAIT && ek != NE_RACE && ek != NE_SPAWN && !seed(cx)) { fail(cx, at, "no_effect", "this expression does nothing"); }
         lower(cx, e, 0 as ptr);
-        ends <- rd(e, N_KIND) != NE_AWAIT && leaves_program(cx, e);
+        ends <- ek == NE_CALL && leaves_program(cx, e);
         $if (ends) { wr(cx, X_EXITS, rd(cx, X_EXITS) + 1); }
     }
     $else $if (k == NS_IF) { ends <- lower_if(cx, n); }
@@ -494,6 +517,15 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
         lower_assembly(cx, n);
     }
     $else $if (k == NS_YIELD) { async_yield(cx, n); }
+    $else $if (k == NS_SYNC) {
+        wr(cx, X_IN_SYNC, rd(cx, X_IN_SYNC) + 1);
+        ends <- lower_branch(cx, rdp(n, N_B));
+        wr(cx, X_IN_SYNC, rd(cx, X_IN_SYNC) - 1);
+    }
+    $else $if (k == NS_DEFER) { defer_block(cx, n); }
+    $else $if (k == NS_JOIN) { async_join(cx, n); }
+    $else $if (k == NS_CANCEL) { async_cancel(cx, n); }
+    $else $if (k == NS_FAIL) { async_fail(cx, n); }
     $else { fail(cx, at, "unsupported_construct", "this statement is not part of mvc"); }
     wr(cx, X_DROPS, drops);
     $ret ends;

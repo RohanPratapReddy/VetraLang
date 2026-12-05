@@ -32,7 +32,7 @@ $const: int64 LC_CONST <- 24;
 $const: int64 LC_VALUE <- 32;
 $const: int64 LC_BIG <- 40;
 $const: int64 LC_BYTES <- 88;
-# for a "$handle": the asynchronous function whose task the local is
+# for a local that names a task: what is known of it (middle/tasks)
 $const: int64 LC_TASK <- 80;
 # the name was declared as a reference ("&" or "&mut"): a referenced array is indexed through it
 $const: int64 LC_REFERENCE <- 72;
@@ -531,7 +531,7 @@ $fn: lower_name(ptr cx, ptr n) -> ptr {
     $if (l as int64 != 0) {
         $if (rd(l, LC_CONST) != 0) { $ret constant(cx, rdp(l, LC_TYPE), rd(l, LC_VALUE), rd(l, LC_BIG)); }
         # the name of a task is the pointer to it
-        $if (rdp(l, LC_TASK) as int64 != 0) { $ret temporary(cx, rdp(l, LC_TYPE), local_address(cx, at, rd(l, LC_OFFSET))); }
+        $if (rdp(l, LC_TASK) as int64 != 0) { $ret temporary(cx, rdp(l, LC_TYPE), task_address(cx, at, l)); }
         $ret value(cx, V_ADDRESS, rdp(l, LC_TYPE), ir_value(cx, at, IR_LOCAL, rd(l, LC_OFFSET), 0, 0, 8));
     }
     $var: ptr g <- global_find(cx, sym);
@@ -725,6 +725,9 @@ $fn: lower_expression(ptr cx, ptr n, ptr want) -> ptr {
     $if (k == NE_INDEX) { $ret lower_index(cx, n); }
     $if (k == NE_CALL) { $ret lower_call(cx, n); }
     $if (k == NE_AWAIT) { $ret async_await(cx, n); }
+    $if (k == NE_RACE) { $ret async_race(cx, n); }
+    $if (k == NE_PRESENT || k == NE_PAST || k == NE_FAILED) { $ret async_look(cx, n); }
+    $if (k == NE_SPAWN) { fail(cx, rdp(n, N_TOK), "async_handle", "$spawn is the initial value of a $handle variable: $var: $handle[T] name <- $spawn function(arguments)"); }
     $if (k == NE_SLICE) { fail(cx, at, "slice_value", "a sub-slice a[lo:hi] stands only as the argument of a slice parameter"); }
     fail(cx, at, "unsupported_construct", "an array literal is only an initial value");
     $ret 0 as ptr;
