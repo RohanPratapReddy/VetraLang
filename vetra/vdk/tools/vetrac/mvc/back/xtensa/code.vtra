@@ -1,0 +1,697 @@
+$lang: 6;
+# mvc, Xtensa: instruction selection for the Core Architecture with the Windowed Register Option, little-endian. Facts are from the Xtensa
+# Instruction Set Architecture Summary of Cadence (RI-2021.8): the instructions in section 4.2 and chapter 8, the windows in section 6.1, the
+# windowed register convention in section 10.1. Every temporary has a slot of 8 bytes in the frame and holds its value extended to 64 bits,
+# the low word first. An instruction loads its operands (the first into a8 and a9, the second into a10 and a11), computes and stores both
+# words; a12 to a14 are free for the computation and a15 forms far addresses. Calls are call8, so a0 to a7 of the caller live through them.
+# Multiplication, division and the conditional store are options a processor may be built without, and the build cannot name a processor:
+# products come from a routine of the output (function.vtra), quotients from the core library, and exchanging atomics are refused. There is
+# no comparison into a register, so comparisons use branches. Conditional branches are short, so a far jump goes over them.
+
+# the function being written: the fields every back end keeps, then the bytes of its outgoing words, of its whole frame, and the operation
+# being computed
+$const: int64 RF_OUTGOING <- 56;
+$const: int64 RF_SIZE <- 64;
+$const: int64 RF_OPERATION <- 72;
+$const: int64 XT_FRAME_BYTES <- 80;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: xt_two(ptr cx, ptr before, ptr middle, ptr after) -> void {
+    out_text(cx, before);
+    out_text(cx, middle);
+    out_line(cx, after);
+}
+$fn: xt_constant(ptr cx, ptr reg, int64 v) -> void {
+    out_text(cx, "    movi ");
+    out_text(cx, reg);
+    out_with(cx, ", ", v, "");
+}
+$fn: xt_move(ptr cx, ptr to, ptr from) -> void {
+    out_text(cx, "    or ");
+    out_text(cx, to);
+    out_text(cx, ", ");
+    out_text(cx, from);
+    xt_two(cx, ", ", from, "");
+}
+# a load or a store of a word at a1 plus a place; the address of a place the instruction cannot name is formed in a15
+$fn: xt_word(ptr cx, ptr op, ptr reg, int64 place) -> void {
+    $if (place > 1020) {
+        xt_constant(cx, "a15", place);
+        out_line(cx, "    add a15, a15, a1");
+    }
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, reg);
+    $if (place <= 1020) { out_with(cx, ", a1, ", place, ""); $ret; }
+    out_line(cx, ", a15, 0");
+}
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+# the place above a1 that locals and temporaries are counted down from
+$fn: xt_base(ptr rf) -> int64 { $ret rd(rf, RF_OUTGOING) + rd(rf, RF_FRAME); }
+$fn: xt_place(ptr rf, int64 t) -> int64 { $ret xt_base(rf) - (rd(rf, RF_LOCALS) + 8 * (t + 1)); }
+$fn: xt_low(ptr cx, ptr rf, int64 t, ptr reg) -> void { xt_word(cx, "l32i", reg, xt_place(rf, t)); }
+$fn: xt_high(ptr cx, ptr rf, int64 t, ptr reg) -> void { xt_word(cx, "l32i", reg, xt_place(rf, t) + 4); }
+$fn: xt_get(ptr cx, ptr rf, int64 t, ptr low, ptr high) -> void {
+    xt_low(cx, rf, t, low);
+    xt_high(cx, rf, t, high);
+}
+$fn: xt_put(ptr cx, ptr rf, ptr low, ptr high, int64 d) -> void {
+    xt_word(cx, "s32i", low, xt_place(rf, d));
+    xt_word(cx, "s32i", high, xt_place(rf, d) + 4);
+}
+# cuts the low word to a width below 32 bits and extends it again
+$fn: xt_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n >= 4) {
+        $if (!str_eq(target, source)) { xt_move(cx, target, source); }
+        $ret;
+    }
+    $if (!s) {
+        out_text(cx, "    extui ");
+        out_text(cx, target);
+        out_text(cx, ", ");
+        out_text(cx, source);
+        out_with(cx, ", 0, ", n * 8, "");
+        $ret;
+    }
+    out_text(cx, "    slli ");
+    out_text(cx, target);
+    out_text(cx, ", ");
+    out_text(cx, source);
+    out_with(cx, ", ", 32 - n * 8, "");
+    out_text(cx, "    srai ");
+    out_text(cx, target);
+    out_text(cx, ", ");
+    out_text(cx, target);
+    out_with(cx, ", ", 32 - n * 8, "");
+}
+# the high word that belongs to a low word of a width up to 32 bits
+$fn: xt_widen(ptr cx, int64 w, ptr high, ptr low) -> void {
+    $if (signed_width(w)) { out_text(cx, "    srai "); out_text(cx, high); xt_two(cx, ", ", low, ", 31"); }
+    $else { xt_constant(cx, high, 0); }
+}
+$fn: xt_store_result(ptr cx, ptr rf, ptr reg, int64 w, int64 d) -> void {
+    xt_extend(cx, w, "a8", reg);
+    xt_widen(cx, w, "a9", "a8");
+    xt_put(cx, rf, "a8", "a9", d);
+}
+$fn: xt_store_word(ptr cx, ptr rf, ptr reg, int64 d) -> void {
+    xt_constant(cx, "a15", 0);
+    xt_move(cx, "a14", "a15");
+    xt_put(cx, rf, reg, "a14", d);
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a jump to the stub of the line, otherwise the illegal instruction of the Core Architecture
+$fn: xt_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    j .Lbs", bare_site(cx, kind), ""); }
+    $else { out_line(cx, "    ill"); }
+}
+$fn: xt_ok(ptr cx, int64 label) -> void { out_with(cx, ".Lok", label, ":"); }
+# a branch to the label ".Lok<label>": the test is the branch instruction with its operands
+$fn: xt_to(ptr cx, ptr test, int64 label) -> void { out_text(cx, "    "); out_text(cx, test); out_with(cx, ".Lok", label, ""); }
+# continues when the branch "test" is taken, else traps
+$fn: xt_check(ptr cx, ptr test, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    xt_to(cx, test, label);
+    xt_trap(cx, kind);
+    xt_ok(cx, label);
+}
+# continues when the 64 bit value (al, ah) is below (bl, bh) as unsigned numbers, else traps
+$fn: xt_check_below(ptr cx, ptr al, ptr ah, ptr bl, ptr bh, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    out_text(cx, "    bltu ");
+    out_text(cx, ah);
+    out_text(cx, ", ");
+    out_text(cx, bh);
+    out_with(cx, ", .Lok", label, "");
+    out_text(cx, "    bne ");
+    out_text(cx, ah);
+    out_text(cx, ", ");
+    out_text(cx, bh);
+    out_with(cx, ", .Lno", label, "");
+    out_text(cx, "    bltu ");
+    out_text(cx, al);
+    out_text(cx, ", ");
+    out_text(cx, bl);
+    out_with(cx, ", .Lok", label, "");
+    out_with(cx, ".Lno", label, ":");
+    xt_trap(cx, kind);
+    xt_ok(cx, label);
+}
+# continues when the value of the width in a8 is unchanged by cutting it to the width
+$fn: xt_check_fits(ptr cx, int64 w) -> void {
+    xt_extend(cx, w, "a12", "a8");
+    xt_check(cx, "beq a8, a12, ", TRAP_OVERFLOW);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# a10:a11 <- helper(a10:a11, a12:a13); the temporaries are read again because a call keeps no register above a7
+$fn: xt_helper(ptr cx, ptr rf, ptr name, int64 a, int64 b) -> void {
+    xt_get(cx, rf, a, "a10", "a11");
+    xt_get(cx, rf, b, "a12", "a13");
+    xt_two(cx, "    call8 \"", name, "\"");
+}
+# a8 <- the low 32 bits of a8 * a10, through the routine of the output
+$fn: xt_multiply32(ptr cx) -> void {
+    xt_move(cx, "a11", "a10");
+    xt_move(cx, "a10", "a8");
+    out_line(cx, "    call8 mvc_xtensa_multiply");
+    xt_move(cx, "a8", "a10");
+}
+# a8 <- a8 op a10 for addition and subtraction of widths up to 32 bits, with the overflow test of 32 bits
+$fn: xt_add32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4;
+    $if (op == B_ADD) { out_line(cx, "    add a12, a8, a10"); } $else { out_line(cx, "    sub a12, a8, a10"); }
+    $if (check && signed_width(w)) {
+        # overflow when the result differs in sign from the operands in the way only overflow can make
+        $if (op == B_ADD) {
+            out_line(cx, "    xor a13, a8, a12");
+            out_line(cx, "    xor a14, a10, a12");
+        } $else {
+            out_line(cx, "    xor a13, a8, a10");
+            out_line(cx, "    xor a14, a8, a12");
+        }
+        out_line(cx, "    and a13, a13, a14");
+        xt_check(cx, "bgez a13, ", TRAP_OVERFLOW);
+    } $else $if (check && op == B_ADD) { xt_check(cx, "bgeu a12, a8, ", TRAP_OVERFLOW); }
+    $else $if (check) { xt_check(cx, "bgeu a8, a10, ", TRAP_OVERFLOW); }
+    xt_move(cx, "a8", "a12");
+}
+# the count of a shift is a 64 bit value: when its high word is not zero, the low word is made all ones, which is no smaller than any width
+$fn: xt_saturate_count(ptr cx) -> void {
+    $var: int64 label <- local_label(cx);
+    xt_to(cx, "beqz a11, ", label);
+    xt_constant(cx, "a10", -1);
+    xt_ok(cx, label);
+}
+$fn: xt_shift_count(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic_right <- op == B_SHR && signed_width(w);
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        xt_saturate_count(cx);
+        xt_constant(cx, "a12", bits);
+        xt_check(cx, "bltu a10, a12, ", TRAP_SHIFT);
+    } $else $if ((w & W_SHIFT_FILL) != 0) {
+        $var: int64 label <- local_label(cx);
+        xt_saturate_count(cx);
+        xt_constant(cx, "a12", bits);
+        xt_to(cx, "bltu a10, a12, ", label);
+        # every sign bit, or nothing, is left once the count reaches the width
+        $if (arithmetic_right) { xt_constant(cx, "a10", bits - 1); }
+        $else {
+            xt_constant(cx, "a8", 0);
+            xt_constant(cx, "a9", 0);
+            xt_constant(cx, "a10", 0);
+        }
+        xt_ok(cx, label);
+    } $else { out_with(cx, "    movi a12, ", bits - 1, ""); out_line(cx, "    and a10, a10, a12"); }
+}
+$fn: xt_shift32(ptr cx, int64 op, int64 w) -> void {
+    xt_shift_count(cx, op, w);
+    $if (op == B_SHL) {
+        out_line(cx, "    ssl a10");
+        out_line(cx, "    sll a8, a8");
+    } $else {
+        out_line(cx, "    ssr a10");
+        $if (signed_width(w)) { out_line(cx, "    sra a8, a8"); } $else { out_line(cx, "    srl a8, a8"); }
+    }
+}
+# a8:a9 shifted by a10, which is below 64 here. SSL and SSR take the low five bits of the count.
+$fn: xt_shift64(ptr cx, int64 op, int64 w) -> void {
+    xt_shift_count(cx, op, w);
+    $var: bool s <- signed_width(w);
+    out_line(cx, "    beqz a10, 63f");
+    out_line(cx, "    movi a12, 32");
+    out_line(cx, "    bgeu a10, a12, 62f");
+    $if (op == B_SHL) {
+        out_line(cx, "    ssl a10");
+        out_line(cx, "    src a9, a9, a8");
+        out_line(cx, "    sll a8, a8");
+        out_line(cx, "    j 63f");
+        out_line(cx, "62:");
+        out_line(cx, "    ssl a10");
+        out_line(cx, "    sll a9, a8");
+        out_line(cx, "    movi a8, 0");
+    } $else {
+        out_line(cx, "    ssr a10");
+        out_line(cx, "    src a8, a9, a8");
+        $if (s) { out_line(cx, "    sra a9, a9"); } $else { out_line(cx, "    srl a9, a9"); }
+        out_line(cx, "    j 63f");
+        out_line(cx, "62:");
+        out_line(cx, "    ssr a10");
+        $if (s) {
+            out_line(cx, "    sra a8, a9");
+            out_line(cx, "    srai a9, a9, 31");
+        } $else {
+            out_line(cx, "    srl a8, a9");
+            out_line(cx, "    movi a9, 0");
+        }
+    }
+    out_line(cx, "63:");
+}
+# a8:a9 <- a8:a9 op a10:a11 for addition and subtraction; carry and borrow come from comparisons
+$fn: xt_add64(ptr cx, int64 op, int64 w) -> void {
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: int64 carry <- local_label(cx);
+    $if (op == B_ADD) {
+        out_line(cx, "    add a12, a8, a10");
+        out_line(cx, "    add a13, a9, a11");
+        xt_to(cx, "bgeu a12, a8, ", carry);
+        out_line(cx, "    addi a13, a13, 1");
+    } $else {
+        out_line(cx, "    sub a12, a8, a10");
+        out_line(cx, "    sub a13, a9, a11");
+        xt_to(cx, "bgeu a8, a10, ", carry);
+        out_line(cx, "    addi a13, a13, -1");
+    }
+    xt_ok(cx, carry);
+    $if (check && signed_width(w)) {
+        $if (op == B_ADD) {
+            out_line(cx, "    xor a14, a9, a13");
+            out_line(cx, "    xor a15, a11, a13");
+        } $else {
+            out_line(cx, "    xor a14, a9, a11");
+            out_line(cx, "    xor a15, a9, a13");
+        }
+        out_line(cx, "    and a14, a14, a15");
+        xt_check(cx, "bgez a14, ", TRAP_OVERFLOW);
+    } $else $if (check && op == B_ADD) {
+        # no carry out: the sum is not below the first operand
+        $var: int64 label <- local_label(cx);
+        xt_to(cx, "bltu a9, a13, ", label);
+        out_with(cx, "    bne a9, a13, .Lno", label, "");
+        xt_to(cx, "bgeu a12, a8, ", label);
+        out_with(cx, ".Lno", label, ":");
+        xt_trap(cx, TRAP_OVERFLOW);
+        xt_ok(cx, label);
+    } $else $if (check) {
+        # no borrow: the first operand is not below the second
+        xt_check_not_below(cx);
+    }
+    xt_move(cx, "a8", "a12");
+    xt_move(cx, "a9", "a13");
+}
+# continues when a8:a9 is not below a10:a11, else traps for an overflow
+$fn: xt_check_not_below(ptr cx) -> void {
+    $var: int64 label <- local_label(cx);
+    xt_to(cx, "bltu a11, a9, ", label);
+    out_with(cx, "    bne a11, a9, .Lno", label, "");
+    xt_to(cx, "bgeu a8, a10, ", label);
+    out_with(cx, ".Lno", label, ":");
+    xt_trap(cx, TRAP_OVERFLOW);
+    xt_ok(cx, label);
+}
+# quotients, remainders and the products that need 64 bits come from functions of the core library
+$fn: xt_computed(ptr cx, ptr rf, ptr helper, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: ptr test <- narrow_check_helper(rd(rf, RF_OPERATION), w);
+    $if (test as int64 != 0) {
+        xt_helper(cx, rf, test, a, b);
+        xt_check(cx, "beqz a10, ", TRAP_OVERFLOW);
+    }
+    $if ((w & W_CHECK_DIVIDE) != 0 && is_division(rd(rf, RF_OPERATION))) {
+        xt_get(cx, rf, b, "a10", "a11");
+        out_line(cx, "    or a12, a10, a11");
+        xt_check(cx, "bnez a12, ", TRAP_DIVIDE);
+    }
+    $var: int64 op <- rd(rf, RF_OPERATION);
+    $if (size_of_width(w) > 4 && signed_width(w) && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+        # the smallest value divided by -1 does not fit
+        $var: int64 label <- local_label(cx);
+        xt_get(cx, rf, b, "a10", "a11");
+        out_line(cx, "    and a12, a10, a11");
+        xt_constant(cx, "a13", -1);
+        xt_to(cx, "bne a12, a13, ", label);
+        xt_get(cx, rf, a, "a8", "a9");
+        xt_constant(cx, "a13", -2147483648);
+        xt_to(cx, "bne a9, a13, ", label);
+        xt_to(cx, "bnez a8, ", label);
+        xt_trap(cx, TRAP_OVERFLOW);
+        xt_ok(cx, label);
+    }
+    xt_helper(cx, rf, helper, a, b);
+    $if (size_of_width(w) > 4) { xt_put(cx, rf, "a10", "a11", d); $ret; }
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        # the 64 bit answer must be the extension of its own low part
+        xt_extend(cx, w, "a8", "a10");
+        xt_widen(cx, w, "a9", "a8");
+        $var: int64 label <- local_label(cx);
+        out_with(cx, "    bne a8, a10, .Lno", label, "");
+        xt_to(cx, "beq a9, a11, ", label);
+        out_with(cx, ".Lno", label, ":");
+        xt_trap(cx, TRAP_OVERFLOW);
+        xt_ok(cx, label);
+    }
+    xt_store_result(cx, rf, "a10", w, d);
+}
+$fn: xt_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    wr(rf, RF_OPERATION, op);
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $if (helper as int64 != 0) { xt_computed(cx, rf, helper, d, a, b, w); $ret; }
+    xt_get(cx, rf, a, "a8", "a9");
+    xt_get(cx, rf, b, "a10", "a11");
+    $if (n > 4) {
+        $if (op == B_ADD || op == B_SUB) { xt_add64(cx, op, w); }
+        $else $if (op == B_AND) { out_line(cx, "    and a8, a8, a10"); out_line(cx, "    and a9, a9, a11"); }
+        $else $if (op == B_OR) { out_line(cx, "    or a8, a8, a10"); out_line(cx, "    or a9, a9, a11"); }
+        $else $if (op == B_XOR) { out_line(cx, "    xor a8, a8, a10"); out_line(cx, "    xor a9, a9, a11"); }
+        $else { xt_shift64(cx, op, w); }
+        xt_put(cx, rf, "a8", "a9", d);
+        $ret;
+    }
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB) { xt_add32(cx, op, w); arithmetic <- true; }
+    $else $if (op == B_MUL) { xt_multiply32(cx); arithmetic <- true; }
+    $else $if (op == B_AND) { out_line(cx, "    and a8, a8, a10"); }
+    $else $if (op == B_OR) { out_line(cx, "    or a8, a8, a10"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xor a8, a8, a10"); }
+    $else { xt_shift32(cx, op, w); }
+    $if (n < 4 && arithmetic && (w & W_CHECK_OVERFLOW) != 0) { xt_check_fits(cx, w); }
+    xt_store_result(cx, rf, "a8", w, d);
+}
+# comparisons of the extended 64 bit values; "greater" and "less or equal" are "less" with the operands exchanged
+$fn: xt_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { xt_get(cx, rf, b, "a8", "a9"); xt_get(cx, rf, a, "a10", "a11"); }
+    $else { xt_get(cx, rf, a, "a8", "a9"); xt_get(cx, rf, b, "a10", "a11"); }
+    $var: int64 label <- local_label(cx);
+    $if (c == C_EQ || c == C_NE) {
+        out_line(cx, "    xor a8, a8, a10");
+        out_line(cx, "    xor a9, a9, a11");
+        out_line(cx, "    or a8, a8, a9");
+        xt_constant(cx, "a12", 1);
+        $if (c == C_EQ) { xt_to(cx, "beqz a8, ", label); } $else { xt_to(cx, "bnez a8, ", label); }
+        xt_constant(cx, "a12", 0);
+        xt_ok(cx, label);
+    } $else {
+        # a12 <- whether a8:a9 is below a10:a11, then turned over for "not below"
+        xt_constant(cx, "a12", 1);
+        out_line(cx, "    bne a9, a11, 70f");
+        xt_to(cx, "bltu a8, a10, ", label);
+        out_line(cx, "    j 71f");
+        out_line(cx, "70:");
+        $if (signed_width(w)) { xt_to(cx, "blt a9, a11, ", label); } $else { xt_to(cx, "bltu a9, a11, ", label); }
+        out_line(cx, "71:");
+        xt_constant(cx, "a12", 0);
+        xt_ok(cx, label);
+        $if (c == C_LE || c == C_GE) {
+            xt_constant(cx, "a13", 1);
+            out_line(cx, "    xor a12, a12, a13");
+        }
+    }
+    xt_store_word(cx, rf, "a12", d);
+}
+$fn: xt_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    xt_get(cx, rf, a, "a8", "a9");
+    $if (check && n >= 4) {
+        $var: int64 label <- local_label(cx);
+        xt_constant(cx, "a12", -2147483648);
+        $if (n > 4) {
+            xt_to(cx, "bne a9, a12, ", label);
+            xt_to(cx, "bnez a8, ", label);
+        } $else { xt_to(cx, "bne a8, a12, ", label); }
+        xt_trap(cx, TRAP_OVERFLOW);
+        xt_ok(cx, label);
+    }
+    $if (n > 4) {
+        $var: int64 label <- local_label(cx);
+        out_line(cx, "    neg a9, a9");
+        xt_to(cx, "beqz a8, ", label);
+        out_line(cx, "    addi a9, a9, -1");
+        xt_ok(cx, label);
+        out_line(cx, "    neg a8, a8");
+        xt_put(cx, rf, "a8", "a9", d);
+        $ret;
+    }
+    out_line(cx, "    neg a8, a8");
+    $if (check && n < 4) { xt_check_fits(cx, w); }
+    xt_store_result(cx, rf, "a8", w, d);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# a8 <- the value of the width at the address in a12; a signed byte has no load of its own
+$fn: xt_load_narrow(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n == 4) { out_line(cx, "    l32i a8, a12, 0"); }
+    $else $if (n == 2) {
+        $if (signed_width(w)) { out_line(cx, "    l16si a8, a12, 0"); } $else { out_line(cx, "    l16ui a8, a12, 0"); }
+    } $else {
+        out_line(cx, "    l8ui a8, a12, 0");
+        $if (signed_width(w)) { xt_extend(cx, w, "a8", "a8"); }
+    }
+}
+$fn: xt_store_name(int64 n) -> ptr {
+    $if (n == 1) { $ret "    s8i "; }
+    $if (n == 2) { $ret "    s16i "; }
+    $ret "    s32i ";
+}
+$fn: xt_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    xt_low(cx, rf, a, "a12");
+    $if (size_of_width(w) > 4) {
+        out_line(cx, "    l32i a8, a12, 0");
+        out_line(cx, "    l32i a9, a12, 4");
+    } $else {
+        xt_load_narrow(cx, w);
+        xt_widen(cx, w, "a9", "a8");
+    }
+    xt_put(cx, rf, "a8", "a9", d);
+}
+$fn: xt_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    xt_low(cx, rf, a, "a12");
+    xt_get(cx, rf, b, "a8", "a9");
+    $if (size_of_width(w) > 4) {
+        out_line(cx, "    s32i a8, a12, 0");
+        out_line(cx, "    s32i a9, a12, 4");
+        $ret;
+    }
+    xt_two(cx, xt_store_name(size_of_width(w)), "a8", ", a12, 0");
+}
+# copies or clears count bytes, one at a time so that no alignment is assumed
+$fn: xt_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    xt_low(cx, rf, a, "a8");
+    $if (copy) { xt_low(cx, rf, b, "a9"); } $else { xt_constant(cx, "a11", 0); }
+    xt_constant(cx, "a10", count);
+    out_line(cx, "89:");
+    $if (copy) {
+        out_line(cx, "    l8ui a11, a9, 0");
+        out_line(cx, "    addi a9, a9, 1");
+    }
+    out_line(cx, "    s8i a11, a8, 0");
+    out_line(cx, "    addi a8, a8, 1");
+    out_line(cx, "    addi a10, a10, -1");
+    out_line(cx, "    bnez a10, 89b");
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+# a call8 passes six words in a10 to a15 (a2 to a7 of the function called) and further words from a1 upward
+$const: int64 XT_ARGUMENTS <- 6;
+$fn: xt_argument(ptr cx, ptr rf, int64 t, int64 place, bool high) -> void {
+    $if (place // LOC_UNIT == LOC_GENERAL) {
+        $var: ptr reg <- rv_numbered(cx, "a", 10 + place % LOC_UNIT);
+        # a15 forms far addresses, so a value for a15 is formed in a15 itself
+        $var: int64 from <- xt_place(rf, t);
+        $if (high) { from <- from + 4; }
+        $if (from > 1020) {
+            xt_constant(cx, reg, from);
+            xt_two(cx, "    add ", reg, ", a1");
+        }
+        out_text(cx, "    l32i ");
+        out_text(cx, reg);
+        $if (from > 1020) { xt_two(cx, ", ", reg, ", 0"); } $else { out_with(cx, ", a1, ", from, ""); }
+        $ret;
+    }
+    $if (high) { xt_high(cx, rf, t, "a8"); } $else { xt_low(cx, rf, t, "a8"); }
+    xt_word(cx, "s32i", "a8", place % LOC_UNIT);
+}
+# collected arguments are pairs (temporary, width word); the stack words are stored first, then the registers are loaded
+$fn: xt_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr out <- alloc(cx, 8);
+    # an argument of 64 bits takes an even and odd pair of words and is never split between registers and stack
+    $var: ptr places <- narrow_places(cx, widths, XT_ARGUMENTS, true, out);
+    $var: int64 kind <- LOC_STACK;
+    $loop {
+        i <- 0;
+        $while (i < list_len(places)) {
+            $var: int64 place <- list_get(places, i);
+            $if (place >= 0 && place // LOC_UNIT == kind) { xt_argument(cx, rf, list_get(args, i // 2 * 2), place, i % 2 != 0); }
+            i <- i + 1;
+        }
+        $if (kind == LOC_GENERAL) { $break; }
+        kind <- LOC_GENERAL;
+    }
+    $if (name as int64 != 0) { xt_two(cx, "    call8 \"", name, "\""); }
+    $else {
+        # a8 receives the return address, so the address called goes through a9
+        $var: int64 from <- xt_place(rf, target);
+        $if (from > 1020) {
+            xt_constant(cx, "a9", from);
+            out_line(cx, "    add a9, a9, a1");
+            out_line(cx, "    l32i a9, a9, 0");
+        } $else { out_with(cx, "    l32i a9, a1, ", from, ""); }
+        out_line(cx, "    callx8 a9");
+    }
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (size_of_width(w) > 4) { xt_put(cx, rf, "a10", "a11", d); }
+    $else { xt_store_result(cx, rf, "a10", w, d); }
+}
+# one word of parameter from its place: a register, or the caller's outgoing words, which start above this frame. a8 and a15 are the only
+# registers changed, so no parameter register is lost.
+$fn: xt_incoming(ptr cx, ptr rf, int64 place) -> ptr {
+    $if (place // LOC_UNIT == LOC_GENERAL) { $ret rv_numbered(cx, "a", 2 + place % LOC_UNIT); }
+    xt_word(cx, "l32i", "a8", rd(rf, RF_SIZE) + place % LOC_UNIT);
+    $ret "a8";
+}
+$fn: xt_to_local(ptr cx, ptr source, int64 n, int64 place) -> void {
+    xt_constant(cx, "a15", place);
+    out_line(cx, "    add a15, a15, a1");
+    xt_two(cx, xt_store_name(n), source, ", a15, 0");
+}
+# stores parameter number k into its local variable
+$fn: xt_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: int64 to <- xt_base(rf) - offset;
+    $var: ptr source <- xt_incoming(cx, rf, list_get(rdp(rf, RF_PARAMS), 2 * k));
+    $if (n <= 4) { xt_to_local(cx, source, n, to); $ret; }
+    xt_to_local(cx, source, 4, to);
+    source <- xt_incoming(cx, rf, list_get(rdp(rf, RF_PARAMS), 2 * k + 1));
+    xt_to_local(cx, source, 4, to + 4);
+}
+# inputs arrive in a8 to a13, the output is taken from a8
+$fn: xt_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+$fn: xt_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { xt_low(cx, rf, list_get(inputs, i), rv_numbered(cx, "a", 8 + i)); i <- i + 1; }
+    xt_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        xt_low(cx, rf, rd(record, AS_OUT), "a14");
+        xt_two(cx, xt_store_name(size_of_width(rd(record, AS_OUT_WIDTH))), "a8", ", a14, 0");
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# plain loads and stores of one naturally aligned unit, ordered with MEMW
+$fn: xt_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 order, int64 w) -> void {
+    xt_low(cx, rf, a, "a12");
+    $if (order == MO_SEQCST) { out_line(cx, "    memw"); }
+    xt_load_narrow(cx, w);
+    $if (order != MO_RELAXED) { out_line(cx, "    memw"); }
+    xt_widen(cx, w, "a9", "a8");
+    xt_put(cx, rf, "a8", "a9", d);
+}
+$fn: xt_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 order, int64 w) -> void {
+    xt_low(cx, rf, a, "a12");
+    xt_low(cx, rf, b, "a8");
+    $if (order != MO_RELAXED) { out_line(cx, "    memw"); }
+    xt_two(cx, xt_store_name(size_of_width(w)), "a8", ", a12, 0");
+    $if (order == MO_SEQCST) { out_line(cx, "    memw"); }
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: xt_branch(ptr cx, ptr rf, ptr test, int64 label) -> void {
+    # the test is the branch that does not jump: it goes over a jump, which reaches much further than a conditional branch
+    $if (test as int64 != 0) { xt_two(cx, "    ", test, "99f"); }
+    out_text(cx, "    j ");
+    rv_local_label(cx, rf, "b", label);
+    out_byte(cx, 10);
+    $if (test as int64 != 0) { out_line(cx, "99:"); }
+}
+$fn: xt_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        xt_constant(cx, "a8", (a <&s 32) >&s 32);
+        xt_constant(cx, "a9", a >&s 32);
+        xt_put(cx, rf, "a8", "a9", d);
+    } $else $if (op == IR_LOCAL) {
+        xt_constant(cx, "a8", xt_base(rf) - a);
+        out_line(cx, "    add a8, a8, a1");
+        xt_store_word(cx, rf, "a8", d);
+    } $else $if (op == IR_SYMBOL) {
+        xt_two(cx, "    movi a8, \"", a as ptr, "\"");
+        xt_store_word(cx, rf, "a8", d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    movi a8, .Lstr", a, "");
+        xt_store_word(cx, rf, "a8", d);
+    } $else $if (op == IR_LOAD) { xt_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { xt_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { xt_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { xt_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { xt_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { xt_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        $var: int64 label <- local_label(cx);
+        xt_get(cx, rf, a, "a8", "a9");
+        out_line(cx, "    or a8, a8, a9");
+        xt_constant(cx, "a12", 1);
+        xt_to(cx, "beqz a8, ", label);
+        xt_constant(cx, "a12", 0);
+        xt_ok(cx, label);
+        xt_store_word(cx, rf, "a12", d);
+    } $else $if (op == IR_INVERT) {
+        xt_get(cx, rf, a, "a8", "a9");
+        xt_constant(cx, "a12", -1);
+        out_line(cx, "    xor a8, a8, a12");
+        out_line(cx, "    xor a9, a9, a12");
+        $if (size_of_width(w) > 4) { xt_put(cx, rf, "a8", "a9", d); }
+        $else { xt_store_result(cx, rf, "a8", w, d); }
+    } $else $if (op == IR_NEGATE) { xt_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        xt_get(cx, rf, a, "a8", "a9");
+        $if (size_of_width(w) > 4) { xt_put(cx, rf, "a8", "a9", d); }
+        $else { xt_store_result(cx, rf, "a8", w, d); }
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { xt_branch(cx, rf, 0 as ptr, c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        xt_get(cx, rf, a, "a8", "a9");
+        out_line(cx, "    or a8, a8, a9");
+        $if (op == IR_JUMP_ZERO) { xt_branch(cx, rf, "bnez a8, ", c); }
+        $else { xt_branch(cx, rf, "beqz a8, ", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { xt_call(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { xt_get(cx, rf, a, "a2", "a3"); }
+        out_text(cx, "    j ");
+        rv_local_label(cx, rf, "r", 0);
+        out_byte(cx, 10);
+    } $else $if (op == IR_PARAMETER) { xt_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { xt_atomic_load(cx, rf, d, a, c, w); }
+    $else $if (op == IR_ATOMIC_STORE) { xt_atomic_store(cx, rf, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF || op == IR_ATOMIC_ADD) {
+        die("error[unsupported_target]: the conditional store of Xtensa is an option a processor may be built without: atomic_fetch_add and atomic_compare_exchange are not built for xtensa (mask the interrupts around plain accesses)");
+    } $else $if (op == IR_FENCE) { out_line(cx, "    memw"); }
+    $else $if (op == IR_BOUNDS) {
+        xt_get(cx, rf, a, "a8", "a9");
+        xt_constant(cx, "a10", (c <&s 32) >&s 32);
+        xt_constant(cx, "a11", c >&s 32);
+        xt_check_below(cx, "a8", "a9", "a10", "a11", TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        xt_get(cx, rf, a, "a8", "a9");
+        xt_get(cx, rf, b, "a10", "a11");
+        xt_check_below(cx, "a8", "a9", "a10", "a11", TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { xt_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { xt_trap(cx, c); }
+    $else { die("mvc: an instruction the xtensa back end does not have"); }
+}

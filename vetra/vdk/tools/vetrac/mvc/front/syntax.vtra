@@ -744,6 +744,7 @@ $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
                 $else $if (str_eq(t, "thumb") || str_eq(t, "arm")) { target <- TARGET_THUMB; }
                 # read so that the block can be refused by name
                 $else $if (str_eq(t, "wasm32")) { target <- TARGET_WASM32; }
+                $else $if (str_eq(t, "xtensa")) { target <- TARGET_XTENSA; }
                 $else { fail(cx, tok(ps), "bad_assembly", "unknown assembly target"); }
                 $if (target != rd(cx, X_TARGET)) { here <- 0; }
                 advance(ps);
@@ -794,6 +795,11 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
         $if (str_eq(r, "r14")) { $ret 8; }
         $if (str_eq(r, "r15")) { $ret 16; }
         $if (str_eq(r, "rsp") || str_eq(r, "rbp")) { fail(cx, at, "bad_assembly", "the stack and frame pointers cannot be clobbered"); }
+        $ret 0;
+    }
+    # a function of an Xtensa build keeps no value in a register across a block: only the return address and the stack pointer must stay
+    $if (t == TARGET_XTENSA) {
+        $if (str_eq(r, "a0") || str_eq(r, "a1") || str_eq(r, "sp")) { fail(cx, at, "bad_assembly", "the return address (a0) and the stack pointer (a1) cannot be clobbered on Xtensa"); }
         $ret 0;
     }
     # r4 to r6 are saved by every function of a Cortex-M build; r7 is its frame pointer and nothing saves r8 to r11
@@ -916,6 +922,9 @@ $fn: parse_attributes(ptr cx, ptr ps) -> ptr {
     }
     $if (a as int64 != 0 && rd(cx, X_PROFILE) == PROFILE_USER && (rd(a, AT_BITS) & (ATTR_NAKED | ATTR_INTERRUPT | ATTR_SECTION)) != 0) {
         fail(cx, rdp(a, AT_TOKEN), "profile_refused", "sections, naked functions and interrupt handlers are not part of the user profile");
+    }
+    $if (a as int64 != 0 && rd(cx, X_TARGET) == TARGET_XTENSA && (rd(a, AT_BITS) & ATTR_INTERRUPT) != 0) {
+        fail(cx, rdp(a, AT_TOKEN), "unsupported_target", "@interrupt on Xtensa: exceptions and interrupts are options of a processor whose vectors, levels and saved state depend on how it was built");
     }
     $if (a as int64 != 0 && wasm_objects(cx) && (rd(a, AT_BITS) & (ATTR_SECTION | ATTR_NAKED | ATTR_INTERRUPT | ATTR_USED)) != 0) {
         fail(cx, rdp(a, AT_TOKEN), "unsupported_target", "WebAssembly has no sections of the program's choice, no naked functions and no interrupts; @used is not written for it");

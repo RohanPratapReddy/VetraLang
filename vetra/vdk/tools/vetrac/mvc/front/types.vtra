@@ -399,7 +399,10 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
         $var: ptr ft <- resolve_type(cx, rdp(f, N_B));
         $if (ty_size(ft) == 0) { fail(cx, rdp(f, N_TOK), "bad_field", "a field of this type has no size"); }
         $var: int64 a <- ty_align(ft);
-        $if (packed) { a <- 1; }
+        # on Xtensa a packed layout is taken only when packing moves nothing: the natural alignment stays and no padding may be needed
+        $if (packed && rd(cx, X_TARGET) == TARGET_XTENSA) {
+            $if (ty_kind(t) != K_UNION && offset % a != 0) { refuse_packed(cx, rdp(f, N_TOK)); }
+        } $else $if (packed) { a <- 1; }
         $var: int64 forced <- attribute_alignment(cx, rdp(f, N_ATTR));
         $if (forced > a) { a <- forced; }
         $if (map_find(names, rd(f, N_A)) as int64 != 0) { fail_name(cx, rdp(f, N_TOK), "duplicate_definition", "this field is already defined", rd(f, N_A)); }
@@ -424,10 +427,15 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
     $if (forced > align) { align <- forced; }
     wrp(t, TY_FIELDS, fields);
     wrp(t, TY_INDEX, names);
+    $if (packed && rd(cx, X_TARGET) == TARGET_XTENSA && size % align != 0) { refuse_packed(cx, at); }
     wr(t, TY_ALIGN, align);
     wr(t, TY_SIZE, round_up(size, align));
     wr(t, TY_STATE, 2);
     ascend(cx);
+}
+# a processor without the unaligned option of Xtensa drops the low bits of an unaligned address and loads or stores somewhere else
+$fn: refuse_packed(ptr cx, ptr at) -> void {
+    fail(cx, at, "unsupported_target", "@repr(packed) on Xtensa: a layout that puts a member at an unaligned address is not built (a processor without the unaligned option drops the low bits of the address without a fault)");
 }
 $fn: find_field(ptr t, int64 sym) -> ptr {
     $var: ptr found <- map_find(rdp(t, TY_INDEX), sym);

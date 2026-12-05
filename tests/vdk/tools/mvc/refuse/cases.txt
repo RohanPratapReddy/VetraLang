@@ -2440,7 +2440,27 @@ $fn: go() -> void { }
 @fn: "go".add{ i32 a; }
 === target_avr_not_built | unsupported_target | --profile=firmware --target=avr
 $fn: go() -> void { }
-=== target_xtensa_not_built | unsupported_target | --profile=firmware --target=xtensa
+=== xtensa_user_profile | unsupported_target | --target=xtensa
+$fn: go() -> void { }
+=== xtensa_interrupt | unsupported_target | --profile=kernel --target=xtensa
+@interrupt
+$fn: go() -> void { }
+=== xtensa_exchange | unsupported_target | --profile=kernel --target=xtensa
+$var: uint32 word;
+$fn: go() -> uint32 { $ret atomic_fetch_add(&word, 1, MemoryOrder::SeqCst); }
+=== xtensa_packed | unsupported_target | --profile=firmware --target=xtensa
+@repr(packed)
+$struct: Odd { uint8 a; uint32 b; }
+$fn: go(*Odd p) -> uint32 { $ret p.b; }
+=== xtensa_wide_volatile | access_too_wide | --profile=firmware --target=xtensa
+$fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
+=== xtensa_linked | no_linker | --profile=kernel --target=xtensa --link
+$fn: go() -> void { }
+=== xtensa_position_independent | unsupported_target | --profile=firmware --target=xtensa --pic
+$fn: go() -> void { }
+=== xtensa_clobber | bad_assembly | --profile=firmware --target=xtensa
+$fn: go() -> void { $unsafe { $asm: ($target <- "xtensa", $clobber <- ("a0")) { nop } } }
+=== wasm_linked | no_linker | --profile=kernel --target=wasm32 --link
 $fn: go() -> void { }
 === narrow_user_profile | unsupported_target | --target=riscv32
 $fn: go() -> void { }

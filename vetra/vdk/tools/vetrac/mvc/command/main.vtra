@@ -13,7 +13,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  -S | -c | --link        write assembly | an object | a linked program\n");
     put_str(fd, "  --profile=NAME          firmware, kernel or user (default user)\n");
     put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64; for firmware and kernels also riscv32,\n");
-    put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M), wasm32 (WebAssembly objects)\n");
+    put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M), wasm32 (WebAssembly objects),\n");
+    put_str(fd, "                          xtensa (objects, windowed registers)\n");
     put_str(fd, "  --os=NAME               the system of a user program: linux (default), freebsd, netbsd (static programs on x86_64, and\n");
     put_str(fd, "                          freebsd on arm64 and riscv64 with --ld); openbsd, netbsd on arm64 and macos: objects, linked\n");
     put_str(fd, "                          there; windows: programs on x86_64 (kernel32), objects on arm64\n");
@@ -86,10 +87,11 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=riscv32")) { wr(cx, X_TARGET, TARGET_RISCV32); }
         $else $if (cortex_core(w) != 0) { wr(cx, X_TARGET, TARGET_THUMB); wr(cx, X_CORE, cortex_core(w)); }
         $else $if (str_eq(w, "--target=wasm32")) { wr(cx, X_TARGET, TARGET_WASM32); }
+        $else $if (str_eq(w, "--target=xtensa")) { wr(cx, X_TARGET, TARGET_XTENSA); }
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);
             put_str(2, "\n");
-            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, wasm32. AVR, Xtensa and every other target are not built");
+            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, wasm32, xtensa. AVR and every other target are not built");
         }
         $else $if (value_of(w, "--os=") as int64 != 0) {
             $var: int64 system <- system_named(value_of(w, "--os="));
@@ -152,6 +154,10 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (wasm_objects(cx) && (rd(cf, CF_PIC) != 0 || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || rd(cx, X_SECTIONS) != 0)) {
         die("error[unsupported_target]: wasm32 builds relocatable objects (each function and variable already in its own section); --pic, --gc-sections, -T and --entry belong to the WebAssembly linker, which this host does not have");
     }
+    $if (rd(cx, X_TARGET) == TARGET_XTENSA && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Xtensa code of mvc holds absolute addresses in its literals"); }
+    $if ((wasm_objects(cx) || rd(cx, X_TARGET) == TARGET_XTENSA) && (kind == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0)) {
+        die("error[no_linker]: mvc links nothing for this target: build an object (-c) or assembly (-S) and link it with the tools of the processor");
+    }
     check_system(cx, cf);
     check_build(cx);
 }
@@ -203,6 +209,7 @@ $fn: check_narrow(ptr cx) -> void {
     $if (rd(cx, X_BUILD) == BUILD_DEVELOPMENT) {
         wr(cx, X_BARE, 1);
         $if (wasm_objects(cx)) { put_str(2, "mvc: development build for wasm32: every check is tested and the stack of local variables against mvc_stack_limit; not carried: a report of faults (the engine ends the program), time, memory and leak budgets, record of exercised functions\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_XTENSA) { put_str(2, "mvc: development build for xtensa: the stack limit and every check are tested; not carried: a report of faults and the masking of interrupts while reporting, time, memory and leak budgets, record of exercised functions\n"); }
         $else { put_str(2, "mvc: development build for a 32 bit target: the stack limit and every check are tested; not carried: time, memory and leak budgets, record of exercised functions\n"); }
     }
 }

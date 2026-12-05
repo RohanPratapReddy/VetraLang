@@ -1,0 +1,155 @@
+$lang: 6;
+# mvc, Xtensa: functions of the windowed register convention, the assembly text, the multiplication routine, and the run time of a
+# development build: the stack limit tested at every function entry, a stub for every trap and the routines that report to the program.
+# The program that links these objects supplies what the processor needs for register windows: the handlers of window overflow and
+# underflow, and a linker script that places literals before the code that names them. Exceptions and interrupts are options of a
+# processor whose vectors, levels and saved state depend on how it was built, which the build cannot name: nothing here enters, leaves or
+# masks them.
+
+# the top of every frame belongs to the window handlers: 16 bytes below the caller's stack pointer and 16 bytes of extra save area
+$const: int64 XT_SAVE_AREAS <- 32;
+# the largest frame the ENTRY instruction allocates (12 bits, in units of 8 bytes), kept a multiple of 16
+$const: int64 XT_LARGEST_FRAME <- 32752;
+
+# stops when the frame, with the 16 bytes a window handler may write below it, reaches below the limit of the linker script. It runs after
+# ENTRY, which writes nothing, and changes a8 and a9 only.
+$fn: xt_stack_test(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: int64 site <- bare_site(cx, BARE_STACK);
+    $var: int64 label <- local_label(cx);
+    out_line(cx, "    addi a8, a1, -16");
+    out_line(cx, "    movi a9, __mvc_stack_limit");
+    xt_to(cx, "bgeu a8, a9, ", label);
+    out_with(cx, "    j .Lbs", site, "");
+    xt_ok(cx, label);
+}
+# after the return: the stubs of the function
+$fn: xt_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        $if (rd(s, BS_KIND) == BARE_STACK) {
+            # the frame did not fit: report from the top of the stack
+            out_line(cx, "    movi a8, __mvc_stack_top");
+            out_line(cx, "    addi a8, a8, -48");
+            out_line(cx, "    movsp a1, a8");
+        }
+        xt_constant(cx, "a10", rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { xt_constant(cx, "a11", 0); }
+        $else { out_with(cx, "    movi a11, .Lbf", rd(s, BS_FILE), ""); }
+        xt_constant(cx, "a12", rd(s, BS_LINE));
+        out_line(cx, "    call8 mvc_bare_report");
+        out_line(cx, "    ill");
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: xt_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl \"";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak \""; }
+    out_named(cx, binding, name, "\"");
+    out_line(cx, "    .p2align 2");
+    out_named(cx, "    .type \"", name, "\",%function");
+    out_named(cx, "\"", name, "\":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { xt_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, XT_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, round_up(rd(f, IF_LOCALS), 16));
+        wr(rf, RF_FRAME, round_up(rd(rf, RF_LOCALS) + 8 * rd(f, IF_TEMPS), 16));
+        wr(rf, RF_OUTGOING, round_up(narrow_outgoing(cx, f, XT_ARGUMENTS, true), 16));
+        wr(rf, RF_SIZE, rd(rf, RF_OUTGOING) + rd(rf, RF_FRAME) + XT_SAVE_AREAS);
+        $if (rd(rf, RF_SIZE) > XT_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "the frame of this function is larger than the ENTRY instruction of Xtensa allocates (32752 bytes)"); }
+        $var: ptr out <- alloc(cx, 8);
+        wrp(rf, RF_PARAMS, narrow_places(cx, parameter_widths(cx, f), XT_ARGUMENTS, true, out));
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        bare_location(cx, rdp(f, IF_AT));
+        out_with(cx, "    entry a1, ", rd(rf, RF_SIZE), "");
+        xt_stack_test(cx);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            xt_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        out_line(cx, "    retw");
+        xt_stubs(cx);
+    }
+    out_text(cx, "    .size \"");
+    out_text(cx, name);
+    out_named(cx, "\", .-\"", name, "\"");
+}
+# the low 32 bits of a2 * a3 into a2, by shifting and adding: the core set of the reference has no multiplication
+$fn: xt_multiply_routine(ptr cx) -> void {
+    bare_routine(cx, "mvc_xtensa_multiply");
+    out_line(cx, "    entry a1, 48");
+    out_line(cx, "    movi a4, 0");
+    out_line(cx, "1:");
+    out_line(cx, "    beqz a3, 3f");
+    out_line(cx, "    bbci a3, 0, 2f");
+    out_line(cx, "    add a4, a4, a2");
+    out_line(cx, "2:");
+    out_line(cx, "    add a2, a2, a2");
+    out_line(cx, "    srli a3, a3, 1");
+    out_line(cx, "    j 1b");
+    out_line(cx, "3:");
+    out_line(cx, "    or a2, a4, a4");
+    out_line(cx, "    retw");
+    bare_routine_end(cx, "mvc_xtensa_multiply");
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, then a loop
+$fn: xt_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    out_line(cx, "    entry a1, 48");
+    out_line(cx, "    movi a8, mvc_bare_reporting");
+    out_line(cx, "    l8ui a9, a8, 0");
+    out_line(cx, "    bnez a9, 1f");
+    out_line(cx, "    movi a9, 1");
+    out_line(cx, "    s8i a9, a8, 0");
+    out_line(cx, "    or a10, a2, a2");
+    out_line(cx, "    or a11, a3, a3");
+    out_line(cx, "    or a12, a4, a4");
+    out_line(cx, "    call8 mvc_trap_report");
+    out_line(cx, "1:");
+    out_line(cx, "    ill");
+    bare_routine_end(cx, "mvc_bare_report");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    entry a1, 32");
+        out_line(cx, "    retw");
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: xt_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { xt_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    xt_multiply_routine(cx);
+    xt_runtime(cx);
+    # the assembler of Xtensa has no .word
+    out_data(cx, ".long");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",%progbits");
+}
