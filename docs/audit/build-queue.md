@@ -17,7 +17,7 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | `mvc`: struct and function modification forms (owner, 2026-12-05) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` | add, update, remove and create for structs and functions; takes the next free slot |
+| 1 | `mvc`: struct and function forms, `nano-debug`, testing framework (owner, 2026-12-05) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` | three orders, see the owner section; takes the next free slot |
 | 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
 | 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
 | 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
@@ -540,6 +540,20 @@ Owner: follow the recommendations on the wrapper conflicts and check structs and
 
 - `compl` accepts and implements every language convention of `docs/conventions`: structs and functions first, then file by file, recorded in `convention-coverage.md`; nothing is accepted as a silent no-op.
 - Later, `mvc` also accepts creating, updating, removing and adding to structs and functions (the `$` creates, `@` modifies forms). `mvc` stays minimal otherwise.
+
+## Owner: `mvc` development checks, `nano-debug` and testing framework (2026-12-05)
+
+Owner words: "also tell mvc to include this tool as well: nano-debug which does nanoscopic debugging of the code that is written for Firmware, OS, kernels, drivers, .... so on so as to check time, memory, interactions, exploits, vulnerabilities, exploits, denial-of-service,... so on so that users can prevent and fix all issues in their code !!! and also separate mvc-testing framework as well so that kernel can test syntax, logic bombs and errors, infinite recursions and loops, stack overflows and segmentation faults, .... so into that so that when user uses mvc compiler to run the code the mvc compiler tests all these including time and memory as well and then if any error occurs it send an error message to the user to change and update the code !!! now add all these utils as well !!! and all these can be disabled during production/deployment, but are forbidden to disable during development !!!!!!!!!!!!!!"
+
+| Order | Work |
+| :--- | :--- |
+| 1 | design page: what each check proves, what it only detects within limits, what it cannot detect; profiles |
+| 2 | checks on by default in development, run when `mvc` runs user code: syntax and type errors, stack depth and recursion budget, loop and time budget, memory budget and leaks, bounds and null faults, report with source line and what to change |
+| 3 | testing framework, separate from the compiler: user tests, expected faults, time and memory limits |
+| 4 | `nano-debug`: fine grained timing, memory and interaction trace (calls, system operations, shared data), defensive findings for known vulnerability and denial of service patterns, suspicious trigger patterns (time or data dependent hidden paths) |
+| 5 | struct and function forms (create, update, remove, add) |
+
+Defaults chosen by the coordinating session: development is the default profile; any switch that disables a check is refused there; only an explicit production profile may disable them, and the build says which are off. Safety limits: defensive only, no exploits written; kernel, firmware and driver code is checked in hosted mode with imitated hardware on this host, never booted or run privileged; syscall tests keep the earlier restrictions.
 
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
