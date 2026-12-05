@@ -1,0 +1,64 @@
+$lang: 6;
+# Rational stand ins for a delay (docs/std/math/std-control-library.md section 2.1): the diagonal approximant of a
+# continuous delay and the sampled all pass filter for a delay of a fractional number of samples.
+$import: ../kernel/real;
+$import: ./statespace::{StateFault};
+
+# for the continuous form both lists are in falling powers of the variable; for the sampled form in rising powers of
+# one sample of delay, with a leading denominator entry of one
+$struct: DelayRatio {
+    $list[float64] numerator;
+    $list[float64] denominator;
+}
+
+# all pass of equal degrees one to ten for a delay in seconds
+$fn: delay_approximant(delay: float64, order: uint64) -> Result[DelayRatio, StateFault] {
+    $if (!(delay > 0.0) || !r_is_finite(delay) || order == 0) { $ret Result[DelayRatio, StateFault]::Err(StateFault::InvalidArgument); }
+    $if (order > 10) { $ret Result[DelayRatio, StateFault]::Err(StateFault::TooLarge); }
+    $var: $list[float64] rising <- [1.0];
+    $var: float64 term <- 1.0;
+    $var: uint64 k <- 1;
+    $while (k <= order) {
+        term <- term * delay * ((order - k + 1) as float64) / ((k * (2 * order - k + 1)) as float64);
+        rising.push(term);
+        k <- k + 1;
+    }
+    $var: $list[float64] numerator <- $list[float64]::new();
+    $var: $list[float64] denominator <- $list[float64]::new();
+    k <- order + 1;
+    $while (k > 0) {
+        k <- k - 1;
+        $var: float64 c <- rising[k];
+        denominator.push(c);
+        $if (k % 2 == 1) { numerator.push(-c); } $else { numerator.push(c); }
+    }
+    $ret Result[DelayRatio, StateFault]::Ok(DelayRatio { numerator: numerator, denominator: denominator });
+}
+
+# an all pass of the given order whose group delay at zero frequency is the given number of samples, which must exceed
+# the order less one for the filter to be stable
+$fn: fractional_delay_filter(samples: float64, order: uint64) -> Result[DelayRatio, StateFault] {
+    $if (order == 0 || order > 20) { $ret Result[DelayRatio, StateFault]::Err(StateFault::InvalidArgument); }
+    $if (!r_is_finite(samples) || !(samples > (order as float64) - 1.0)) { $ret Result[DelayRatio, StateFault]::Err(StateFault::NotStable); }
+    $var: $list[float64] denominator <- [1.0];
+    $var: float64 choose <- 1.0;
+    $var: uint64 k <- 1;
+    $while (k <= order) {
+        choose <- choose * ((order - k + 1) as float64) / (k as float64);
+        $var: float64 product <- 1.0;
+        $var: uint64 n <- 0;
+        $while (n <= order) {
+            $var: float64 base <- samples - (order as float64) + (n as float64);
+            product <- product * base / (base + (k as float64));
+            n <- n + 1;
+        }
+        $var: float64 c <- choose * product;
+        $if (k % 2 == 1) { c <- -c; }
+        denominator.push(c);
+        k <- k + 1;
+    }
+    $var: $list[float64] numerator <- $list[float64]::new();
+    k <- denominator.len();
+    $while (k > 0) { k <- k - 1; numerator.push(denominator[k]); }
+    $ret Result[DelayRatio, StateFault]::Ok(DelayRatio { numerator: numerator, denominator: denominator });
+}
