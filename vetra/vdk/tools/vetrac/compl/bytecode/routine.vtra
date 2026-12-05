@@ -95,6 +95,17 @@ $fn: async_body(ptr cx, int64 fi) -> void {
     wr(cx, P_REACH, 0);
 }
 
+# a spawn written as a statement drops its handle. Outside a region that joins its routines nothing waits for it, so it may go on after the
+# function has returned: it must not be lent storage of that function
+$fn: spawn_dropped_check(ptr cx, int64 at) -> void {
+    $if (!own_strict(cx) || rd(cx, C_SPBORROW) == 0) { $ret; }
+    $if (!(rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(125)))) { $ret; }
+    $if (sy_present(cx)) {
+        $var: ptr r <- sy_at(cx, at);
+        $if (r as int64 != 0 && !sy_spawn_detach(r)) { $ret; }
+    }
+    diag_emit(cx, E_BORROW, at, "this routine is not waited for and may outlive the function, so it cannot be lent its variables, references, views or arrays: keep the handle and \"$await\" it, spawn it in a region that joins, or pass values (E0597)");
+}
 # "$spawn e" / "~> e": the lexer is at the expression. Its body is "($env, $dst) -> void": it evaluates the expression, waits for it when it is a handle and
 # stores the value at $dst
 $fn: spawn_expr(ptr cx) -> void {
@@ -128,8 +139,16 @@ $fn: spawn_expr(ptr cx) -> void {
     fn_set_ptype(cx, fr, 0, T_PTR); fn_set_ptype(cx, fr, 1, T_PTR);
     wr(cx, P_NPARAM, 2); wr(cx, P_SRET, 0);
     wr(cx, C_SPAWN, lf + 1); wr(cx, C_SPAWNTY, T_ERR);
+    wr(cx, C_SPBORROW, 0);
     function_rest(cx, lf, err0, 1);
     $var: int64 ncaps <- rd(cx, P_NCAPS);
+    # a captured reference, view or array (held by address) lends the routine storage of this frame, as a "&" of a captured variable does
+    $var: int64 ci <- 0;
+    $while (ci < ncaps) {
+        $var: int64 ct <- rd(caps, ci * 16 + 8);
+        $if (ct >= T_USER && (ty_is_ref(cx, ct) || ty_is_slice(cx, ct) || ty_is_array(cx, ct))) { wr(cx, C_SPBORROW, 1); }
+        ci <- ci + 1;
+    }
     $var: int64 result <- rd(cx, C_SPAWNTY);
     wr(cx, C_SPAWN, s_spawn);
     wr(cx, C_CAPREF, s_capref);

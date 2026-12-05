@@ -3017,6 +3017,10 @@ $const: int64 C_INEXT <- 3416;
 $const: int64 C_DYNFIX <- 3424;
 $const: int64 C_ASYNCW <- 3432;
 $const: int64 C_SPAWN <- 3440;
+# where the statement being read begins (offset plus one), whether a "&" is being read, and whether the last spawn lends storage of its caller
+$const: int64 C_STMTAT <- 4720;
+$const: int64 C_INBORROW <- 4728;
+$const: int64 C_SPBORROW <- 4736;
 $const: int64 C_SPAWNTY <- 3448;
 $const: int64 C_TASKCELL <- 3456;
 # the word that holds the work registered for the end of the process (global number + 1), and the instance that runs it (function + 1)
@@ -6519,8 +6523,8 @@ $fn: parse_unary(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     $if (tok_is_op(cx, op3(43, 43, 43)) || tok_is_op(cx, op3(45, 45, 45))) { diag_emit(cx, E_UNSUPPORTED, at, "the cumulative operators \"+++\" and \"---\""); sync_stmt(cx); p_err(cx); $ret; }
     $if (at_await(cx)) { switch_refuse(cx, SW_ASYNC, at); parse_await(cx); $ret; }
-    $if (at_word(cx, "$spawn") || tok_is_op(cx, op2(126, 62))) { switch_refuse(cx, SW_ASYNC, at); lex_next(cx); spawn_expr(cx); $ret; }
-    $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine")) { switch_refuse(cx, SW_ASYNC, at); spawn_expr(cx); $ret; }
+    $if (at_word(cx, "$spawn") || tok_is_op(cx, op2(126, 62))) { $var: bool first <- rd(cx, C_STMTAT) == at + 1; switch_refuse(cx, SW_ASYNC, at); lex_next(cx); spawn_expr(cx); $if (first) { spawn_dropped_check(cx, at); } $ret; }
+    $if (at_word(cx, "$routine") || at_word(cx, "$micro_routine") || at_word(cx, "$nano_routine")) { $var: bool first <- rd(cx, C_STMTAT) == at + 1; switch_refuse(cx, SW_ASYNC, at); spawn_expr(cx); $if (first) { spawn_dropped_check(cx, at); } $ret; }
     $if (!at_prefix_operator(cx)) { parse_postfix(cx); $ret; }
     $var: int64 outer <- rd(cx, C_NOCAST);
     $var: int64 stop <- rd(cx, C_NOTRY);
@@ -6596,7 +6600,10 @@ $fn: parse_borrow(ptr cx, int64 m, int64 at) -> void {
         # the whole variable taken as "&mut" while a reference to an element behind its fields is held
         $if (m == 1 && own_whole_root(cx) >= 0 && bor_shape(cx, own_whole_root(cx))) { diag_emit(cx, E_BORROW, at, "the variable is already borrowed"); }
         wr(cx, C_MISADDR, 0);
+        $var: int64 inb <- rd(cx, C_INBORROW);
+        wr(cx, C_INBORROW, 1);
         parse_unary(cx);
+        wr(cx, C_INBORROW, inb);
         $var: int64 t0 <- rd(cx, P_T);
         $if (t0 == T_ERR) { $ret; }
         # a slice is already a borrowed view, unless a reference to the slice variable itself is expected
@@ -7810,10 +7817,12 @@ $fn: parse_call_recv(ptr cx, int64 fidx, int64 at, int64 recv) -> void {
             q <- q + 1;
         }
     }
+    # an asynchronous call written as a statement drops its handle: as a spawn, it must not be lent a variable of this function
+    $if (vslot < 0 && rd(fr, 264) != 0 && rd(cx, C_ARGNBOR) > 0 && rd(cx, C_STMTAT) == at + 1) { wr(cx, C_SPBORROW, 1); spawn_dropped_check(cx, at); }
     wr(cx, C_ARGNBOR, 0);
 }
 
-# ---- primaries ---------------------------------------------------------------------------------------
+# ---- primaries---------------------------------------------------------------------------------------
 $fn: sfx_type(ptr cx, int64 sfx) -> int64 {
     $var: int64 cls <- sfx >&s 16;
     $var: int64 bits <- sfx & 0xFFFF;
@@ -9071,6 +9080,7 @@ $fn: parse_primary(ptr cx) -> void {
                     wr(caps, nc * 16, rd(orr, 24)); wr(caps, nc * 16 + 8, oty);
                     wr(cx, P_NCAPS, nc + 1);
                 }
+                $if (rd(cx, C_SPAWN) != 0 && rd(cx, C_INBORROW) != 0) { wr(cx, C_SPBORROW, 1); }
                 $var: int64 envp <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, rd(loc_rec(cx, envi), 24));
                 $var: int64 ea <- ptr_plus(cx, envp, 8 + 8 * k);
                 $var: int64 vaddr <- ea;
@@ -12722,6 +12732,7 @@ $fn: parse_stmt(ptr cx) -> void {
     $if (k == K_DOLLAR && !at_word(cx, "$cslf") && loc_find(cx, tok_ptr(cx), tok_len(cx)) >= 0) { k <- K_IDENT; }
     $var: int64 at <- rd(cx, L_START);
     wr(cx, V_SRCOFF, at);
+    wr(cx, C_STMTAT, at + 1);
     $if (k == K_SEMI) { lex_next(cx); $ret; }
     $if (cd_container_decl(cx)) { $ret; }
     $if (k == K_DOLLAR && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && cd_colon_follows(cx) && cd_unbuilt_declaration(cx)) { $ret; }
