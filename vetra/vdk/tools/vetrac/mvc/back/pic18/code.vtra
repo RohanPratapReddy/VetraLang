@@ -1,0 +1,481 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, PIC18: instruction selection (docs/platform/vdk/34-mvc-assembler-and-objects.md). Pointers are 16 bit values holding 12 bit data
+# addresses (0x000..0xFFF), and data lies least significant byte first. Every temporary has an 8 byte slot in the software frame on FSR1.
+# FSR1 points to the next free byte below the frame (like SP on STM8), so frame byte off lies at FSR1 + 1 + off: outgoing arguments from
+# offset 0, then temporary slots, then local variables; above them (at offset total) lie the incoming arguments, packed by size. The return
+# address is on the hardware return stack. A result comes back in Access RAM 0x00 to 0x07.
+
+$const: int64 RF_P18_TOTAL <- 56;
+$const: int64 RF_P18_OUTGOING <- 64;
+$const: int64 P18_FRAME_BYTES <- 72;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: p18_call(ptr cx, ptr routine) -> void { out_named(cx, "    call ", routine, ""); }
+# FSR0 <- FSR1 + 1 + offset
+$fn: p18_at(ptr cx, int64 offset) -> void {
+    $var: int64 d <- (offset + 1) & 4095;
+    out_with(cx, "    movlw ", d & 255, "");
+    out_line(cx, "    addwf 0xe1,0,0\n    movwf 0xe9,0");
+    out_with(cx, "    movlw ", (d >&s 8) & 255, "");
+    out_line(cx, "    addwfc 0xe2,0,0\n    movwf 0xea,0");
+}
+$fn: p18_set_w(ptr cx, int64 v) -> void { out_with(cx, "    movlw ", v & 255, ""); }
+$fn: p18_set_fsr2(ptr cx, int64 v) -> void { out_with(cx, "    lfsr 2,", v & 4095, ""); }
+$fn: p18_ok(ptr cx, int64 label) -> void { out_with(cx, ".Lok", label, ":"); }
+$fn: p18_to(ptr cx, ptr jump, int64 label) -> void {
+    out_text(cx, "    ");
+    out_text(cx, jump);
+    out_with(cx, " .Lok", label, "");
+}
+$fn: p18_place(ptr rf, int64 t) -> int64 { $ret rd(rf, RF_P18_OUTGOING) + 8 * t; }
+$fn: p18_local(ptr rf, int64 a) -> int64 { $ret rd(rf, RF_P18_TOTAL) - a; }
+$fn: p18_slot(ptr cx, ptr rf, int64 t) -> void { p18_at(cx, p18_place(rf, t)); }
+$fn: p18_get_a(ptr cx, ptr rf, int64 t) -> void { p18_slot(cx, rf, t); p18_call(cx, "mvc_p18_get_a"); }
+$fn: p18_get_b(ptr cx, ptr rf, int64 t) -> void { p18_slot(cx, rf, t); p18_call(cx, "mvc_p18_get_b"); }
+$fn: p18_put_a(ptr cx, ptr rf, int64 t) -> void { p18_slot(cx, rf, t); p18_call(cx, "mvc_p18_put_a"); }
+# the slot <- WREG, or FSR2, as an unsigned value
+$fn: p18_put_byte(ptr cx, ptr rf, int64 d) -> void {
+    out_line(cx, "    movwf 0x1e,0");
+    p18_slot(cx, rf, d);
+    out_line(cx, "    movf 0x1e,0,0");
+    p18_call(cx, "mvc_p18_put_byte");
+}
+$fn: p18_put_word(ptr cx, ptr rf, int64 d) -> void { p18_slot(cx, rf, d); p18_call(cx, "mvc_p18_put_word"); }
+# FSR0 <- the 16 bit address held in the low 2 bytes of temporary t
+$fn: p18_pointer(ptr cx, ptr rf, int64 t) -> void {
+    p18_slot(cx, rf, t);
+    out_line(cx, "    movff 0xfee,0x1e\n    movff 0xfef,0xfea\n    movff 0x1e,0xfe9");
+}
+# WREG <- OR of the 8 bytes of temporary t; Z flag says whether zero
+$fn: p18_test(ptr cx, ptr rf, int64 t) -> void { p18_slot(cx, rf, t); p18_call(cx, "mvc_p18_test"); }
+$fn: p18_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
+    $if (n == 1) { $ret one; }
+    $if (n == 2) { $ret two; }
+    $ret four;
+}
+# cuts A to width w, extends as signedness says, stores to slot d
+$fn: p18_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n < 8) {
+        $if (signed_width(w)) { p18_call(cx, p18_by_width(n, "mvc_p18_sx1", "mvc_p18_sx2", "mvc_p18_sx4")); }
+        $else { p18_call(cx, p18_by_width(n, "mvc_p18_zx1", "mvc_p18_zx2", "mvc_p18_zx4")); }
+    }
+    p18_put_a(cx, rf, d);
+}
+# A <- 64 bit constant: 8 little endian bytes follow the call in program memory
+$fn: p18_literal(ptr cx, int64 v) -> void {
+    p18_call(cx, "mvc_p18_literal");
+    out_text(cx, "    .byte ");
+    $var: int64 k <- 0;
+    $while (k < 8) {
+        out_number(cx, (v >&s (8 * k)) & 255);
+        $if (k != 7) { out_byte(cx, 44); }
+        k <- k + 1;
+    }
+    out_byte(cx, 10);
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+$fn: p18_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    goto .Lbs", bare_site(cx, kind), ""); $ret; }
+    $var: int64 label <- local_label(cx);
+    out_line(cx, "    bcf 0xf2,7,0");
+    p18_ok(cx, label);
+    p18_to(cx, "bra", label);
+}
+$fn: p18_check(ptr cx, ptr jump, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    p18_to(cx, jump, label);
+    p18_trap(cx, kind);
+    p18_ok(cx, label);
+}
+# continues when A fits width w (fits returns C=0), else traps
+$fn: p18_check_fits(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n >= 8) { $ret; }
+    $if (signed_width(w)) { p18_call(cx, p18_by_width(n, "mvc_p18_fits_s1", "mvc_p18_fits_s2", "mvc_p18_fits_s4")); }
+    $else { p18_call(cx, p18_by_width(n, "mvc_p18_fits_u1", "mvc_p18_fits_u2", "mvc_p18_fits_u4")); }
+    p18_check(cx, "bnc", TRAP_OVERFLOW);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+$fn: p18_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic <- op == B_SHR && signed_width(w);
+    $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
+        p18_set_w(cx, bits);
+        p18_call(cx, "mvc_p18_count");
+        $if ((w & W_CHECK_SHIFT) != 0) { p18_check(cx, "bnc", TRAP_SHIFT); }
+        $else {
+            $var: int64 fine <- local_label(cx);
+            p18_to(cx, "bnc", fine);
+            $if (arithmetic) { p18_set_w(cx, bits - 1); out_line(cx, "    movwf 0x18,0"); }
+            $else { p18_literal(cx, 0); out_line(cx, "    clrf 0x18,0"); }
+            p18_ok(cx, fine);
+        }
+    } $else {
+        out_line(cx, "    movf 8,0,0");
+        out_with(cx, "    andlw ", bits - 1, "");
+        out_line(cx, "    movwf 0x18,0");
+    }
+    $if (op == B_SHL) { p18_call(cx, "mvc_p18_shift_left"); }
+    $else $if (arithmetic) { p18_call(cx, "mvc_p18_shift_arithmetic"); }
+    $else { p18_call(cx, "mvc_p18_shift_right"); }
+}
+$fn: p18_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        p18_test(cx, rf, b);
+        p18_check(cx, "bnz", TRAP_DIVIDE);
+    }
+    p18_get_a(cx, rf, a);
+    p18_get_b(cx, rf, b);
+    $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+        p18_call(cx, "mvc_p18_smallest");
+        p18_check(cx, "bnc", TRAP_OVERFLOW);
+    }
+    $if (!s) { p18_call(cx, "mvc_p18_divide"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { p18_call(cx, "mvc_p18_divide_floor"); }
+    $else { p18_call(cx, "mvc_p18_divide_signed"); }
+    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { p18_call(cx, "mvc_p18_from_w"); }
+    $if ((w & W_CHECK_OVERFLOW) != 0) { p18_check_fits(cx, w); }
+    p18_store_result(cx, rf, w, d);
+}
+$fn: p18_call_pair(ptr cx, ptr rf, ptr helper, int64 a, int64 b) -> void {
+    p18_get_a(cx, rf, a);
+    p18_at(cx, 0);
+    p18_call(cx, "mvc_p18_put_a");
+    p18_get_a(cx, rf, b);
+    p18_at(cx, 8);
+    p18_call(cx, "mvc_p18_put_a");
+    p18_call(cx, helper);
+}
+$fn: p18_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $if (is_division(op)) { p18_divide(cx, rf, d, a, b, op, w); $ret; }
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        p18_call_pair(cx, rf, test, a, b);
+        p18_call(cx, "mvc_p18_any_a");
+        p18_check(cx, "bz", TRAP_OVERFLOW);
+    }
+    p18_get_a(cx, rf, a);
+    p18_get_b(cx, rf, b);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD) { p18_call(cx, "mvc_p18_add"); arithmetic <- true; }
+    $else $if (op == B_SUB) { p18_call(cx, "mvc_p18_subtract"); arithmetic <- true; }
+    $else $if (op == B_MUL) { p18_call(cx, "mvc_p18_multiply"); }
+    $else $if (op == B_AND) { p18_call(cx, "mvc_p18_and"); }
+    $else $if (op == B_OR) { p18_call(cx, "mvc_p18_or"); }
+    $else $if (op == B_XOR) { p18_call(cx, "mvc_p18_xor"); }
+    $else { p18_shift(cx, op, w); }
+    $if (arithmetic && check && size_of_width(w) == 8) {
+        $if (signed_width(w)) { p18_check(cx, "bnov", TRAP_OVERFLOW); }
+        $else $if (op == B_ADD) { p18_check(cx, "bnc", TRAP_OVERFLOW); }
+        $else { p18_check(cx, "bc", TRAP_OVERFLOW); }
+    }
+    $if (check && (arithmetic || op == B_MUL)) { p18_check_fits(cx, w); }
+    p18_store_result(cx, rf, w, d);
+}
+# Z flag says zero: leaves WREG 0 or 1, inverted when turned is true
+$fn: p18_truth(ptr cx, bool turned) -> void {
+    $var: int64 label <- local_label(cx);
+    p18_to(cx, "bz", label);
+    out_line(cx, "    movlw 1");
+    p18_ok(cx, label);
+    $if (turned) { out_line(cx, "    xorlw 1"); }
+}
+$fn: p18_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { p18_get_a(cx, rf, b); p18_get_b(cx, rf, a); }
+    $else { p18_get_a(cx, rf, a); p18_get_b(cx, rf, b); }
+    $if (c == C_EQ || c == C_NE) {
+        p18_call(cx, "mvc_p18_xor");
+        p18_call(cx, "mvc_p18_any_a");
+        p18_truth(cx, c == C_EQ);
+    } $else {
+        p18_call(cx, "mvc_p18_subtract");
+        $var: bool s <- signed_width(w);
+        $if (s) { p18_call(cx, "mvc_p18_sign_less"); }
+        # unsigned sub: C=0 means less; signed sign_less: C=1 means less
+        $var: bool want_c <- (c == C_LT || c == C_GT) == s;
+        out_line(cx, "    movlw 0");
+        $if (want_c) { out_line(cx, "    btfsc 0xd8,0,0"); }
+        $else { out_line(cx, "    btfss 0xd8,0,0"); }
+        out_line(cx, "    movlw 1");
+    }
+    p18_put_byte(cx, rf, d);
+}
+$fn: p18_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    p18_get_a(cx, rf, a);
+    p18_call(cx, "mvc_p18_negate");
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        $if (size_of_width(w) == 8) { p18_check(cx, "bnov", TRAP_OVERFLOW); }
+        $else { p18_check_fits(cx, w); }
+    }
+    p18_store_result(cx, rf, w, d);
+}
+$fn: p18_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
+    $if (v >= 0 && v < 256) {
+        p18_set_w(cx, v);
+        p18_put_byte(cx, rf, d);
+    } $else $if (v >= 0 && v < 4096) {
+        p18_set_fsr2(cx, v);
+        p18_put_word(cx, rf, d);
+    } $else {
+        p18_literal(cx, v);
+        p18_put_a(cx, rf, d);
+    }
+}
+# continues when unsigned A < B (subwf/subwfb leaves C=0), else traps
+$fn: p18_check_below(ptr cx, int64 kind) -> void {
+    p18_call(cx, "mvc_p18_subtract");
+    p18_check(cx, "bnc", kind);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# n bytes between FSR0 and the low bytes of an area (little endian: area + 0)
+$fn: p18_move(ptr cx, ptr routine, int64 area, int64 n) -> void {
+    p18_set_fsr2(cx, area);
+    p18_set_w(cx, n);
+    p18_call(cx, routine);
+}
+$fn: p18_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    p18_pointer(cx, rf, a);
+    p18_move(cx, "mvc_p18_load", P18_A, size_of_width(w));
+    p18_store_result(cx, rf, w, d);
+}
+$fn: p18_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    p18_get_a(cx, rf, b);
+    p18_pointer(cx, rf, a);
+    p18_move(cx, "mvc_p18_store", P18_A, size_of_width(w));
+}
+$fn: p18_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    $if (count > 4095) { die("error[unsupported_target]: PIC18: an object of more than 4095 bytes"); }
+    $if (copy) {
+        p18_pointer(cx, rf, b);
+        out_line(cx, "    movff 0xfe9,0x1a\n    movff 0xfea,0x1b");
+    }
+    p18_pointer(cx, rf, a);
+    p18_set_w(cx, count & 255);
+    out_line(cx, "    movwf 0x18,0");
+    p18_set_w(cx, (count >&s 8) & 255);
+    out_line(cx, "    movwf 0x19,0");
+    $if (copy) { out_line(cx, "    movff 0x1a,0xfd9\n    movff 0x1b,0xfda"); p18_call(cx, "mvc_p18_copy"); }
+    $else { p18_call(cx, "mvc_p18_clear"); }
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+$fn: p18_outgoing(ptr cx, ptr f) -> int64 {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 most <- 0;
+    $var: int64 now <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_ARGUMENT) { now <- now + size_of_width(rd(i, IR_W)); }
+        $if (rd(i, IR_OP) == IR_CALL) {
+            $if (now > most) { most <- now; }
+            now <- 0;
+        }
+        $if (rd(i, IR_OP) == IR_BINARY && narrow_check_helper(rd(i, IR_C), rd(i, IR_W)) as int64 != 0 && most < 16) { most <- 16; }
+        off <- off + IR_BYTES;
+    }
+    $ret most;
+}
+$fn: p18_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: int64 at <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) {
+        $var: int64 n <- size_of_width(list_get(args, i + 1));
+        p18_at(cx, p18_place(rf, list_get(args, i)));
+        p18_move(cx, "mvc_p18_load", P18_A, n);
+        p18_at(cx, at);
+        p18_move(cx, "mvc_p18_store", P18_A, n);
+        at <- at + n;
+        i <- i + 2;
+    }
+    $if (name as int64 != 0) { p18_call(cx, name); }
+    $else {
+        p18_get_a(cx, rf, target);
+        p18_call(cx, "mvc_p18_icall");
+    }
+    list_cut(args, 0);
+    $if (d >= 0) { p18_store_result(cx, rf, w, d); }
+}
+# stores parameter k into its local variable (incoming arguments sit right above the frame at offset total)
+$fn: p18_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: ptr widths <- parameter_widths(cx, rdp(rf, RF_FN));
+    $var: int64 at <- rd(rf, RF_P18_TOTAL);
+    $var: int64 j <- 0;
+    $while (j < k) { at <- at + size_of_width(list_get(widths, j)); j <- j + 1; }
+    $var: int64 n <- size_of_width(w);
+    p18_at(cx, at);
+    p18_move(cx, "mvc_p18_load", P18_A, n);
+    p18_at(cx, p18_local(rf, offset));
+    p18_move(cx, "mvc_p18_store", P18_A, n);
+}
+$fn: p18_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# up to two inputs of 16 bits arrive in FSR0 and FSR2; output of 1 byte from WREG or 2 bytes from FSR0
+$fn: p18_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $if (list_len(inputs) > 2) { die("error[bad_assembly]: an $asm block for the PIC18 takes at most two inputs: FSR0 and FSR2"); }
+    $if (list_len(inputs) == 2) {
+        p18_pointer(cx, rf, list_get(inputs, 1));
+        out_line(cx, "    movff 0xfe9,0xfd9\n    movff 0xfea,0xfda");
+    }
+    $if (list_len(inputs) >= 1) { p18_pointer(cx, rf, list_get(inputs, 0)); }
+    p18_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
+        $if (n > 2) { die("error[bad_assembly]: an $asm block for the PIC18 gives an output of one byte, from WREG, or of two, from FSR0"); }
+        $if (n == 1) { out_line(cx, "    movwf 0x1a,0"); }
+        $else { out_line(cx, "    movff 0xfe9,0x1a\n    movff 0xfea,0x1b"); }
+        p18_pointer(cx, rf, rd(record, AS_OUT));
+        p18_set_fsr2(cx, 0x1a);
+        p18_set_w(cx, n);
+        p18_call(cx, "mvc_p18_store");
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# single processor: mask GIE/GIEH (INTCON bit 7), restore previous GIE bit afterwards
+$fn: p18_keep_pointer(ptr cx, ptr rf, int64 a) -> void { p18_pointer(cx, rf, a); out_line(cx, "    movff 0xfe9,0x1a\n    movff 0xfea,0x1b"); }
+$fn: p18_hold(ptr cx) -> void { out_line(cx, "    movff 0xff2,0x1d\n    bcf 0xf2,7,0\n    movff 0x1a,0xfe9\n    movff 0x1b,0xfea"); }
+$fn: p18_release(ptr cx) -> void { out_line(cx, "    btfsc 0x1d,7,0\n    bsf 0xf2,7,0"); }
+$fn: p18_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    p18_keep_pointer(cx, rf, a);
+    p18_hold(cx);
+    p18_move(cx, "mvc_p18_load", P18_A, size_of_width(w));
+    p18_release(cx);
+    p18_store_result(cx, rf, w, d);
+}
+$fn: p18_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    p18_get_a(cx, rf, b);
+    p18_keep_pointer(cx, rf, a);
+    p18_hold(cx);
+    p18_move(cx, "mvc_p18_store", P18_A, size_of_width(w));
+    p18_release(cx);
+}
+$fn: p18_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    p18_get_a(cx, rf, c);
+    p18_call(cx, "mvc_p18_to_w");
+    p18_get_b(cx, rf, b);
+    p18_keep_pointer(cx, rf, a);
+    $var: int64 end <- local_label(cx);
+    p18_hold(cx);
+    p18_move(cx, "mvc_p18_load", P18_A, n);
+    $var: int64 k <- 0;
+    $while (k < n) {
+        out_with(cx, "    movf ", P18_A + k, ",0,0");
+        out_with(cx, "    cpfseq ", P18_B + k, ",0");
+        p18_to(cx, "bra", end);
+        k <- k + 1;
+    }
+    out_line(cx, "    movff 0x1a,0xfe9\n    movff 0x1b,0xfea");
+    p18_move(cx, "mvc_p18_store", P18_W, n);
+    p18_ok(cx, end);
+    p18_release(cx);
+    p18_store_result(cx, rf, w, d);
+}
+$fn: p18_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    p18_get_b(cx, rf, b);
+    p18_keep_pointer(cx, rf, a);
+    p18_hold(cx);
+    p18_move(cx, "mvc_p18_load", P18_A, n);
+    p18_call(cx, "mvc_p18_to_w");
+    p18_call(cx, "mvc_p18_add");
+    out_line(cx, "    movff 0x1a,0xfe9\n    movff 0x1b,0xfea");
+    p18_move(cx, "mvc_p18_store", P18_A, n);
+    p18_release(cx);
+    p18_call(cx, "mvc_p18_from_w");
+    p18_store_result(cx, rf, w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: p18_jump(ptr cx, ptr rf, ptr kind, int64 label) -> void {
+    out_text(cx, "    goto ");
+    rv_local_label(cx, rf, kind, label);
+    out_byte(cx, 10);
+}
+$fn: p18_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) { p18_constant(cx, rf, d, a); }
+    $else $if (op == IR_LOCAL) {
+        p18_at(cx, p18_local(rf, a));
+        out_line(cx, "    movff 0xfe9,0xfd9\n    movff 0xfea,0xfda");
+        p18_put_word(cx, rf, d);
+    } $else $if (op == IR_SYMBOL) {
+        out_named(cx, "    movlw lo8(", a as ptr, ")\n    movwf 0xd9,0");
+        out_named(cx, "    movlw hi8(", a as ptr, ")\n    movwf 0xda,0");
+        p18_put_word(cx, rf, d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    movlw lo8(.Lstr", a, ")\n    movwf 0xd9,0");
+        out_with(cx, "    movlw hi8(.Lstr", a, ")\n    movwf 0xda,0");
+        p18_put_word(cx, rf, d);
+    } $else $if (op == IR_LOAD) { p18_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { p18_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { p18_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { p18_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { p18_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { p18_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        p18_test(cx, rf, a);
+        p18_truth(cx, true);
+        p18_put_byte(cx, rf, d);
+    } $else $if (op == IR_INVERT) {
+        p18_get_a(cx, rf, a);
+        p18_call(cx, "mvc_p18_invert");
+        p18_store_result(cx, rf, w, d);
+    } $else $if (op == IR_NEGATE) { p18_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        p18_get_a(cx, rf, a);
+        p18_store_result(cx, rf, w, d);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { p18_jump(cx, rf, "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        p18_test(cx, rf, a);
+        $var: int64 over <- local_label(cx);
+        $if (op == IR_JUMP_ZERO) { p18_to(cx, "bnz", over); } $else { p18_to(cx, "bz", over); }
+        p18_jump(cx, rf, "b", c);
+        p18_ok(cx, over);
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { p18_invoke(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { p18_get_a(cx, rf, a); }
+        p18_jump(cx, rf, "r", 0);
+    } $else $if (op == IR_PARAMETER) { p18_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { p18_atomic_load(cx, rf, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { p18_atomic_store(cx, rf, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { p18_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { p18_fetch_add(cx, rf, d, a, b, w); }
+    $else $if (op == IR_FENCE) { }
+    $else $if (op == IR_BOUNDS) {
+        p18_literal(cx, c);
+        p18_call(cx, "mvc_p18_to_b");
+        p18_get_a(cx, rf, a);
+        p18_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        p18_get_a(cx, rf, a);
+        p18_get_b(cx, rf, b);
+        p18_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { p18_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { p18_trap(cx, c); }
+    $else { die("mvc: an instruction the PIC18 back end does not have"); }
+}

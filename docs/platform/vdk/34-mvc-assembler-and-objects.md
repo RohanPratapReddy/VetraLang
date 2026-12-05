@@ -146,7 +146,7 @@ of this page has a table or a back end. The assembler is also reached by two ver
 Seen (nothing run): every instruction form once, assembled and linked, and the flat bytes compared by hand with the opcode maps. Test,
 written and not yet run: `tests/vdk/tools/mvc/run/own_assembler.vtra`.
 
-PIC, PIC24 and dsPIC, SuperH and C2000 have no table and no back end.
+PIC10/PIC12/PIC16, PIC24 and dsPIC, SuperH and C2000 have no table and no back end.
 
 ## 8. The 8051 back end (written 2026-12-05; images linked and bytes read, nothing run)
 
@@ -193,3 +193,27 @@ assembler (`output/assemble_stm8.vtra`, following ST PM0044 Rev 3 Section 7) and
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.4. **No simulator, board, or independent assembler (such as `sdasstm8`) was
 used**: the vector table, startup sequence, and ELF/flat binary bytes were checked by hand against PM0044.
+
+## 10. The PIC18 back end (written 2026-12-05; images linked and bytes read, nothing run)
+
+`mvc build --target=pic18` (firmware and kernel profiles), `mvc assemble --target=pic18`, and `mvc link --target=pic18` use `mvc`'s own
+assembler (`output/assemble_pic18.vtra`, following Microchip DS40001412G Section 25, Table 25-2 and Section 25.1.1) and own linker
+(`EM_MCHP_PIC = 204`, ELF32 little endian, `.note.mvc`, `MVC_PIC_ADDR20 = 25` for two-word `CALL`/`GOTO`, `MVC_PIC_FILE = 26` for file
+register fields, plus `MVC_LOW8`/`MVC_HIGH8`/`MVC_UPPER8`/`MVC_ABS8`/`MVC_ABS16`). `-S`, `-c`, `--format=binary`, and `--chip` work;
+`--pic`, `--gc-sections`, `--thread-stack-limit`, and `-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers and data | 16-bit pointers (`usize`/`isize` = 2 bytes) holding 12-bit data addresses, little endian; code up to 64 KiB (`code.origin = 0x0000`) |
+| constants | `.rodata` copied with `.data` from program memory into RAM via `TBLRD*+` at startup so all data pointers are uniform 12-bit RAM addresses |
+| scratch RAM | Access Bank bytes `0x00` to `0x1F` belong to `mvc`'s back-end routines (`back/pic18/routines.vtra`); results return in `0x00`..`0x07` |
+| frames | software data stack via `FSR1` (pointing to next free byte below frame, addressed via `FSR0 = FSR1 + 1 + offset`); hardware return stack (31 deep) holds return addresses; max frame 3800 bytes |
+| interrupts | `@interrupt` functions (`mvc_irq_high` at `0x0008`, `mvc_irq_low` at `0x0018`) save core SFRs and `0x00`..`0x1F` via `POSTDEC1`, restore via `PREINC1`, and return with `retfie` |
+| atomics | saves `INTCON`, clears `GIE/GIEH` (`bcf 0xf2,7,0`), restores previous `GIE` (single processor) |
+| volatile | accesses of 8 bits only (`access_too_wide`) |
+| `$asm` | target `"pic18"`; `@cfg(target_arch = "pic18")`; up to 2 inputs of 16 bits in `FSR0` and `FSR2`; output from `WREG` (1 byte) or `FSR0` (2 bytes); `fsr1`/`fsr1l`/`fsr1h`/`stkptr` cannot be clobbered |
+| development checks | every check of generated code; at every function entry checks `STKPTR<4:0>` (<= 27) and `FSR1 - total` against `__mvc_stack_limit`; reports reach `mvc_trap_report` |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.5. **No simulator, board, or independent assembler (such as `gpasm` or `mpasm`)
+was used**: the ELF32 little-endian header (`EM_MCHP_PIC = 204`), vector table, startup sequence, and `.data` load bytes were checked by hand
+against Microchip DS40001412G.

@@ -16,25 +16,25 @@ $fn: lk_own_note(ptr ln, ptr o) -> void {
     }
     lk_die("not an object of mvc's own form for this machine (its relocation numbers are mvc's, so no other tool's object is linked): ", rdp(o, LO_PATH), "");
 }
-$fn: lk_own_value(ptr cx, ptr f, int64 n, int64 v) -> void {
+$fn: lk_own_value(ptr cx, ptr ln, ptr f, int64 n, int64 v) -> void {
     lk_room(cx, f, n);
-    lk_put(rdp(f, LF_AT), n, v, true);
+    lk_put(rdp(f, LF_AT), n, v, rd(ln, LL_BIG) != 0);
 }
 $fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
     $var: int64 type <- rd(f, LF_TYPE);
     $var: int64 sum <- rd(f, LF_VALUE) + rd(f, LF_ADDEND);
-    $if (type == MVC_ABS8) { lk_check(cx, f, sum, -128, 255, 1); lk_own_value(cx, f, 1, sum); $ret; }
-    $if (type == MVC_ABS16) { lk_check(cx, f, sum, -32768, 65535, 1); lk_own_value(cx, f, 2, sum); $ret; }
-    $if (type == MVC_ABS24) { lk_check(cx, f, sum, -8388608, 16777215, 1); lk_own_value(cx, f, 3, sum); $ret; }
-    $if (type == MVC_ABS32) { lk_check(cx, f, sum, -2147483648, 4294967295, 1); lk_own_value(cx, f, 4, sum); $ret; }
-    $if (type == MVC_LOW8) { lk_own_value(cx, f, 1, sum); $ret; }
-    $if (type == MVC_HIGH8) { lk_own_value(cx, f, 1, sum >&s 8); $ret; }
-    $if (type == MVC_UPPER8) { lk_own_value(cx, f, 1, sum >&s 16); $ret; }
+    $if (type == MVC_ABS8) { lk_check(cx, f, sum, -128, 255, 1); lk_own_value(cx, ln, f, 1, sum); $ret; }
+    $if (type == MVC_ABS16) { lk_check(cx, f, sum, -32768, 65535, 1); lk_own_value(cx, ln, f, 2, sum); $ret; }
+    $if (type == MVC_ABS24) { lk_check(cx, f, sum, -8388608, 16777215, 1); lk_own_value(cx, ln, f, 3, sum); $ret; }
+    $if (type == MVC_ABS32) { lk_check(cx, f, sum, -2147483648, 4294967295, 1); lk_own_value(cx, ln, f, 4, sum); $ret; }
+    $if (type == MVC_LOW8) { lk_own_value(cx, ln, f, 1, sum); $ret; }
+    $if (type == MVC_HIGH8) { lk_own_value(cx, ln, f, 1, sum >&s 8); $ret; }
+    $if (type == MVC_UPPER8) { lk_own_value(cx, ln, f, 1, sum >&s 16); $ret; }
     # the byte is the last of its instruction
     $if (type == MVC_REL8) {
         $var: int64 d <- sum - (rd(f, LF_PLACE) + 1);
         lk_check(cx, f, d, -128, 127, 1);
-        lk_own_value(cx, f, 1, d);
+        lk_own_value(cx, ln, f, 1, d);
         $ret;
     }
     # AJMP and ACALL: the target shares the upper five bits of its address with the byte behind the two bytes of the instruction
@@ -45,6 +45,26 @@ $fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
         $var: ptr at <- rdp(f, LF_AT);
         byte_put(at, 0, (byte_at(at, 0) & 31) | (((sum >&s 8) & 7) <&s 5));
         byte_put(at, 1, sum);
+        $ret;
+    }
+    # PIC18 CALL and GOTO: two little endian 16 bit words holding the 20 bit word address (PC<20:1>)
+    $if (type == MVC_PIC_ADDR20 && rd(ln, LL_MACHINE) == EM_MCHP_PIC_MACHINE) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, sum, 0, 2097150, 2);
+        $var: int64 k <- sum >&s 1;
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, k & 255);
+        byte_put(at, 2, (k >&s 8) & 255);
+        byte_put(at, 3, 240 | ((k >&s 16) & 15));
+        $ret;
+    }
+    # PIC18 file register field: low byte of the 16 bit instruction word; access bank bit is bit 0 of the high byte
+    $if (type == MVC_PIC_FILE && rd(ln, LL_MACHINE) == EM_MCHP_PIC_MACHINE) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 4095, 1);
+        $var: ptr at <- rdp(f, LF_AT);
+        $if ((byte_at(at, 1) & 1) == 0 && sum > 95 && sum < 3936) { lk_refuse(cx, f, "a file register address outside the access bank"); }
+        byte_put(at, 0, sum & 255);
         $ret;
     }
     lk_refuse(cx, f, "a relocation type this linker does not have");

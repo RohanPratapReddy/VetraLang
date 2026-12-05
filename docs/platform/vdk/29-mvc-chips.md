@@ -227,6 +227,15 @@ Written 2026-12-05 (**untested**; images linked and vectors/startup read as byte
 | `stm8s003f3` | 8 KiB flash at `0x8000`; 1 KiB RAM (`data.origin` `0x0020`, `data.size` `0x03e0`); `stack.region` 512; 30 interrupt vectors | STMicroelectronics DS7147 Rev 10 and PM0044 Rev 3 |
 | `stm8` | generic STM8 at `0x8000`, `data.origin` `0x0020`, 30 vectors; `code.size` and `data.size` (and `stack.region` if needed) by `--chip-set` | STMicroelectronics PM0044 Rev 3 |
 
+#### 4.5 The PIC18 (`chip/pic18.vtra`)
+
+Written 2026-12-05 (**untested**; images linked and vectors/startup read as bytes against Microchip DS40001412G, nothing run). Program memory begins at `0x0000` (reset at `0x0000`, high-priority interrupt `mvc_irq_high` at `0x0008`, low-priority interrupt `mvc_irq_low` at `0x0018`) and ends at 64 KiB or below; RAM starts at `0x0020` or higher (the first 32 bytes of Access RAM belong to `mvc`'s routines) and ends at or below `0x0F60`. Constants (`.rodata`) are copied with `.data` from flash into RAM via `TBLRD*+` at startup.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `pic18f45k22` | 32 KiB flash at `0x0000`; 1536 bytes SRAM (`data.origin` `0x0020`, `data.size` `0x05e0`); 2 interrupt vectors | Microchip DS40001412G, Section 5 |
+| `pic18` | generic PIC18 at `0x0000`, `data.origin` `0x0020`, 2 vectors; `code.size` and `data.size` by `--chip-set` | Microchip DS40001412G, Section 5 |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |
@@ -282,7 +291,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 
 | Family | What it needs |
 | :--- | :--- |
-| PIC10, PIC12, PIC16, PIC18; PIC24 and dsPIC | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions |
+| PIC10, PIC12, PIC16; PIC24 and dsPIC | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions (PIC18 is built in Section 4.5) |
 | PIC32MZ (microMIPS capable), PIC32MM and other little endian MIPS32 release 2 parts | PIC32MX parts are described (Section 4.1); the others need descriptions, PIC32MZ a start up for its caches and translation, PIC32MM microMIPS code; other MIPS parts need their own forms |
 | 8051 derivatives | the back end and three descriptions are written (Section 4.3); further parts need descriptions, and banked or extended memories their own forms |
 | MSP430X large model | not built; five MSP430 parts are described for the small model (Section 4.1) |

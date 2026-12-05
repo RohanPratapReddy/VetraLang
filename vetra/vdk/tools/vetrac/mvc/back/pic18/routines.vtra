@@ -1,0 +1,290 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, PIC18: the routines the code of every unit calls, in the assembly language of mvc's own assembler. Instructions and the flags they
+# change are those of Microchip PIC18(L)F2X/4XK22 data sheet DS40001412G, Section 25.
+#
+# The first 32 bytes of Access RAM, addresses 0x00 to 0x1F (accessed with a = 0), belong to the code of mvc:
+#   0x00 to 0x07   A, the first operand and the result, least significant byte first
+#   0x08 to 0x0F   B, the second operand
+#   0x10 to 0x17   W, the product and the remainder
+#   0x18           the counter of the loops (with 0x19 the count of copies)
+#   0x19           also the bits of a shift count, and the sign byte of a dividend
+#   0x1A, 0x1B     a pointer kept across an atomic access, the source of a copy, the result of an "$asm" block
+#   0x1C           also the signs of a signed division
+#   0x1D           saved INTCON across an atomic access
+#   0x1E, 0x1F     temporary bytes
+# An interrupt handler keeps all 32 bytes and core SFRs on the software stack (FSR1). Routines take the address of a slot in FSR0.
+
+$const: int64 P18_A <- 0;
+$const: int64 P18_B <- 8;
+$const: int64 P18_W <- 16;
+$const: int64 P18_SCRATCH <- 32;
+
+$fn: p18_routine(ptr cx, ptr name) -> void {
+    out_named(cx, "    .section .text.", name, ",\"ax\",%progbits");
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+}
+$fn: p18_routine_end(ptr cx, ptr name) -> void { out_text(cx, "    .size "); out_text(cx, name); out_named(cx, ", .-", name, ""); }
+$fn: p18_define(ptr cx, ptr name, ptr body) -> void {
+    p18_routine(cx, name);
+    out_line(cx, body);
+    p18_routine_end(cx, name);
+}
+# an instruction on one byte of Access RAM (a = 0)
+$fn: p18_byte_op(ptr cx, ptr op, int64 addr, ptr tail) -> void { out_with(cx, op, addr, tail); }
+# a chain from the least significant byte up (0 to 7): left <- left op right, first without carry/borrow
+$fn: p18_chain(ptr cx, int64 left, int64 right, ptr first, ptr next) -> void {
+    $var: int64 k <- 0;
+    $while (k < 8) {
+        p18_byte_op(cx, "    movf ", right + k, ",0,0");
+        $if (k == 0) { p18_byte_op(cx, first, left + k, ",1,0"); }
+        $else { p18_byte_op(cx, next, left + k, ",1,0"); }
+        k <- k + 1;
+    }
+}
+$fn: p18_chain_routine(ptr cx, ptr name, ptr first, ptr next) -> void {
+    p18_routine(cx, name);
+    p18_chain(cx, P18_A, P18_B, first, next);
+    out_line(cx, "    return");
+    p18_routine_end(cx, name);
+}
+# area <- 0 minus area; CLRF does not affect C, so subwf/subwfb sets exact C and OV for the whole 64 bit value
+$fn: p18_negate_routine(ptr cx, ptr name, int64 area) -> void {
+    p18_routine(cx, name);
+    $var: int64 k <- 0;
+    $while (k < 8) {
+        p18_byte_op(cx, "    movf ", area + k, ",0,0");
+        p18_byte_op(cx, "    clrf ", area + k, ",0");
+        $if (k == 0) { p18_byte_op(cx, "    subwf ", area + k, ",1,0"); }
+        $else { p18_byte_op(cx, "    subwfb ", area + k, ",1,0"); }
+        k <- k + 1;
+    }
+    out_line(cx, "    return");
+    p18_routine_end(cx, name);
+}
+# WREG <- the "or" of the 8 bytes of an area; Z flag says whether all are zero
+$fn: p18_any_routine(ptr cx, ptr name, int64 area) -> void {
+    p18_routine(cx, name);
+    p18_byte_op(cx, "    movf ", area, ",0,0");
+    $var: int64 k <- 1;
+    $while (k < 8) { p18_byte_op(cx, "    iorwf ", area + k, ",0,0"); k <- k + 1; }
+    out_line(cx, "    return");
+    p18_routine_end(cx, name);
+}
+# 8 bytes from one area to another; MOVFF preserves STATUS
+$fn: p18_area_routine(ptr cx, ptr name, int64 from, int64 to) -> void {
+    p18_routine(cx, name);
+    $var: int64 k <- 0;
+    $while (k < 8) {
+        out_text(cx, "    movff ");
+        out_number(cx, from + k);
+        out_byte(cx, 44);
+        out_number(cx, to + k);
+        out_byte(cx, 10);
+        k <- k + 1;
+    }
+    out_line(cx, "    return");
+    p18_routine_end(cx, name);
+}
+# the 8 bytes of the slot at FSR0 into an area (using POSTINC0 = 0xFEE)
+$fn: p18_get_routine(ptr cx, ptr name, int64 area) -> void {
+    p18_routine(cx, name);
+    $var: int64 k <- 0;
+    $while (k < 8) {
+        out_with(cx, "    movff 0xfee,", area + k, "");
+        k <- k + 1;
+    }
+    out_line(cx, "    return");
+    p18_routine_end(cx, name);
+}
+$fn: p18_memory_routines(ptr cx) -> void {
+    p18_get_routine(cx, "mvc_p18_get_a", P18_A);
+    p18_get_routine(cx, "mvc_p18_get_b", P18_B);
+    # the slot at FSR0 <- A
+    p18_routine(cx, "mvc_p18_put_a");
+    $var: int64 k <- 0;
+    $while (k < 8) { out_with(cx, "    movff ", P18_A + k, ",0xfee"); k <- k + 1; }
+    out_line(cx, "    return");
+    p18_routine_end(cx, "mvc_p18_put_a");
+    # the slot at FSR0 <- byte in WREG zero-extended to 64 bits (LE: byte 0 = WREG, bytes 1..7 = 0)
+    p18_define(cx, "mvc_p18_put_byte", "    movwf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    return");
+    # the slot at FSR0 <- word in FSR2 (FSR2L:FSR2H) zero-extended to 64 bits
+    p18_define(cx, "mvc_p18_put_word", "    movff 0xfd9,0xfee\n    movff 0xfda,0xfee\n    clrf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    clrf 0xee,0\n    return");
+    # WREG bytes (1..255) from FSR0 to FSR2, and from FSR2 to FSR0
+    p18_define(cx, "mvc_p18_load", "    movwf 0x18,0\n.Lp18ld:\n    movff 0xfee,0xfde\n    decfsz 0x18,1,0\n    bra .Lp18ld\n    return");
+    p18_define(cx, "mvc_p18_store", "    movwf 0x18,0\n.Lp18st:\n    movff 0xfde,0xfee\n    decfsz 0x18,1,0\n    bra .Lp18st\n    return");
+    # copy/clear: 16 bit non-zero count in 0x18 (lo), 0x19 (hi); dst in FSR0, src in FSR2
+    p18_define(cx, "mvc_p18_copy", ".Lp18cp:\n    movff 0xfde,0xfee\n    movlw 1\n    subwf 0x18,1,0\n    movlw 0\n    subwfb 0x19,1,0\n    movf 0x18,0,0\n    iorwf 0x19,0,0\n    bnz .Lp18cp\n    return");
+    p18_define(cx, "mvc_p18_clear", ".Lp18cl:\n    clrf 0xee,0\n    movlw 1\n    subwf 0x18,1,0\n    movlw 0\n    subwfb 0x19,1,0\n    movf 0x18,0,0\n    iorwf 0x19,0,0\n    bnz .Lp18cl\n    return");
+    # WREG <- the "or" of the 8 bytes of the slot at FSR0; Z flag set iff zero
+    p18_define(cx, "mvc_p18_test", "    movf 0xee,0,0\n    iorwf 0xee,0,0\n    iorwf 0xee,0,0\n    iorwf 0xee,0,0\n    iorwf 0xee,0,0\n    iorwf 0xee,0,0\n    iorwf 0xee,0,0\n    iorwf 0xee,0,0\n    return");
+    # A <- the 8 bytes in program memory following the call; advances TOS past them
+    p18_define(cx, "mvc_p18_literal", "    movf 0xfd,0,0\n    movwf 0xf6,0\n    movf 0xfe,0,0\n    movwf 0xf7,0\n    movf 0xff,0,0\n    movwf 0xf8,0\n    tblrd*+\n    movff 0xff5,0\n    tblrd*+\n    movff 0xff5,1\n    tblrd*+\n    movff 0xff5,2\n    tblrd*+\n    movff 0xff5,3\n    tblrd*+\n    movff 0xff5,4\n    tblrd*+\n    movff 0xff5,5\n    tblrd*+\n    movff 0xff5,6\n    tblrd*+\n    movff 0xff5,7\n    movf 0xf6,0,0\n    movwf 0xfd,0\n    movf 0xf7,0,0\n    movwf 0xfe,0\n    movf 0xf8,0,0\n    movwf 0xff,0\n    return");
+    # indirect call to the 16 bit program address in A[0..1]; caller's return address is already on TOS
+    p18_define(cx, "mvc_p18_icall", "    clrf 0xfb,0\n    movf 1,0,0\n    movwf 0xfa,0\n    movf 0,0,0\n    movwf 0xf9,0");
+    p18_area_routine(cx, "mvc_p18_to_w", P18_A, P18_W);
+    p18_area_routine(cx, "mvc_p18_from_w", P18_W, P18_A);
+    p18_area_routine(cx, "mvc_p18_to_b", P18_A, P18_B);
+}
+# the bytes of A above a little endian value of n bytes (indices n..7): filled with its sign or zeros, or checked (C=1 if mismatch)
+$fn: p18_width_routines(ptr cx, int64 n, ptr extend_signed, ptr extend_unsigned, ptr fits_signed, ptr fits_unsigned, ptr fits, ptr over) -> void {
+    p18_routine(cx, extend_signed);
+    out_line(cx, "    movlw 0");
+    p18_byte_op(cx, "    btfsc ", n - 1, ",7,0");
+    out_line(cx, "    movlw 255");
+    $var: int64 k <- n;
+    $while (k < 8) { p18_byte_op(cx, "    movwf ", k, ",0"); k <- k + 1; }
+    out_line(cx, "    return");
+    p18_routine_end(cx, extend_signed);
+    p18_routine(cx, extend_unsigned);
+    k <- n;
+    $while (k < 8) { p18_byte_op(cx, "    clrf ", k, ",0"); k <- k + 1; }
+    out_line(cx, "    return");
+    p18_routine_end(cx, extend_unsigned);
+    p18_routine(cx, fits_signed);
+    out_line(cx, "    movlw 0");
+    p18_byte_op(cx, "    btfsc ", n - 1, ",7,0");
+    out_line(cx, "    movlw 255");
+    out_named(cx, "    goto ", fits, "");
+    p18_routine_end(cx, fits_signed);
+    p18_routine(cx, fits_unsigned);
+    out_line(cx, "    movlw 0");
+    out_named(cx, "    goto ", fits, "");
+    p18_routine_end(cx, fits_unsigned);
+    p18_routine(cx, fits);
+    k <- n;
+    $while (k < 8) {
+        p18_byte_op(cx, "    cpfseq ", k, ",0");
+        out_named(cx, "    bra ", over, "");
+        k <- k + 1;
+    }
+    out_line(cx, "    bcf 0xd8,0,0\n    return");
+    out_named(cx, "", over, ":\n    bsf 0xd8,0,0\n    return");
+    p18_routine_end(cx, fits);
+}
+$fn: p18_arithmetic_routines(ptr cx) -> void {
+    p18_chain_routine(cx, "mvc_p18_add", "    addwf ", "    addwfc ");
+    p18_chain_routine(cx, "mvc_p18_subtract", "    subwf ", "    subwfb ");
+    p18_chain_routine(cx, "mvc_p18_and", "    andwf ", "    andwf ");
+    p18_chain_routine(cx, "mvc_p18_or", "    iorwf ", "    iorwf ");
+    p18_chain_routine(cx, "mvc_p18_xor", "    xorwf ", "    xorwf ");
+    p18_routine(cx, "mvc_p18_invert");
+    $var: int64 k <- 0;
+    $while (k < 8) { p18_byte_op(cx, "    comf ", k, ",1,0"); k <- k + 1; }
+    out_line(cx, "    return");
+    p18_routine_end(cx, "mvc_p18_invert");
+    p18_negate_routine(cx, "mvc_p18_negate", P18_A);
+    p18_negate_routine(cx, "mvc_p18_negate_b", P18_B);
+    p18_negate_routine(cx, "mvc_p18_negate_w", P18_W);
+    p18_any_routine(cx, "mvc_p18_any_a", P18_A);
+    p18_any_routine(cx, "mvc_p18_any_b", P18_B);
+    p18_any_routine(cx, "mvc_p18_any_w", P18_W);
+    # after mvc_p18_subtract: sets C = (N ^ OV) so C == 1 iff signed A < B
+    p18_define(cx, "mvc_p18_sign_less", "    movff 0xfd8,0x1e\n    movlw 0\n    btfsc 0x1e,4,0\n    xorlw 1\n    btfsc 0x1e,3,0\n    xorlw 1\n    bcf 0xd8,0,0\n    btfsc 0xe8,0,0\n    bsf 0xd8,0,0\n    return");
+    p18_width_routines(cx, 1, "mvc_p18_sx1", "mvc_p18_zx1", "mvc_p18_fits_s1", "mvc_p18_fits_u1", "mvc_p18_fits1", ".Lp18ov1");
+    p18_width_routines(cx, 2, "mvc_p18_sx2", "mvc_p18_zx2", "mvc_p18_fits_s2", "mvc_p18_fits_u2", "mvc_p18_fits2", ".Lp18ov2");
+    p18_width_routines(cx, 4, "mvc_p18_sx4", "mvc_p18_zx4", "mvc_p18_fits_s4", "mvc_p18_fits_u4", "mvc_p18_fits4", ".Lp18ov4");
+}
+$fn: p18_shift_loop(ptr cx, ptr name, ptr loop, ptr done, ptr one) -> void {
+    p18_routine(cx, name);
+    out_line(cx, "    movf 0x18,1,0");
+    out_named(cx, "    bz ", done, "");
+    out_named(cx, "", loop, ":");
+    out_named(cx, "    call ", one, "");
+    out_line(cx, "    decfsz 0x18,1,0");
+    out_named(cx, "    bra ", loop, "");
+    out_named(cx, "", done, ":\n    return");
+    p18_routine_end(cx, name);
+}
+$fn: p18_shift_routines(ptr cx) -> void {
+    # left shift A by 1 bit (LSB 0 up to MSB 7); C holds bit 63 shifted out
+    p18_routine(cx, "mvc_p18_left_one");
+    out_line(cx, "    bcf 0xd8,0,0");
+    $var: int64 k <- 0;
+    $while (k < 8) { p18_byte_op(cx, "    rlcf ", k, ",1,0"); k <- k + 1; }
+    out_line(cx, "    return");
+    p18_routine_end(cx, "mvc_p18_left_one");
+    # logical right shift A by 1 bit (MSB 7 down to LSB 0)
+    p18_routine(cx, "mvc_p18_right_one");
+    out_line(cx, "    bcf 0xd8,0,0");
+    k <- 7;
+    $while (k >= 0) { p18_byte_op(cx, "    rrcf ", k, ",1,0"); k <- k - 1; }
+    out_line(cx, "    return");
+    p18_routine_end(cx, "mvc_p18_right_one");
+    # arithmetic right shift A by 1 bit
+    p18_routine(cx, "mvc_p18_arithmetic_one");
+    out_line(cx, "    bcf 0xd8,0,0\n    btfsc 7,7,0\n    bsf 0xd8,0,0");
+    k <- 7;
+    $while (k >= 0) { p18_byte_op(cx, "    rrcf ", k, ",1,0"); k <- k - 1; }
+    out_line(cx, "    return");
+    p18_routine_end(cx, "mvc_p18_arithmetic_one");
+    p18_shift_loop(cx, "mvc_p18_shift_left", ".Lp18sl", ".Lp18sld", "mvc_p18_left_one");
+    p18_shift_loop(cx, "mvc_p18_shift_right", ".Lp18sr", ".Lp18srd", "mvc_p18_right_one");
+    p18_shift_loop(cx, "mvc_p18_shift_arithmetic", ".Lp18sa", ".Lp18sad", "mvc_p18_arithmetic_one");
+    # WREG holds width in bits: sets C=1 when shift count B >= bits, C=0 when B < bits; 0x18 <- B[0]
+    p18_define(cx, "mvc_p18_count", "    movwf 0x19,0\n    movff 8,0x18\n    movf 9,0,0\n    iorwf 10,0,0\n    iorwf 11,0,0\n    iorwf 12,0,0\n    iorwf 13,0,0\n    iorwf 14,0,0\n    iorwf 15,0,0\n    bnz .Lp18big\n    movf 0x19,0,0\n    subwf 0x18,0,0\n    return\n.Lp18big:\n    bsf 0xd8,0,0\n    return");
+}
+$fn: p18_product_routines(ptr cx) -> void {
+    # A <- low 64 bits of A * B; W and B are modified
+    p18_routine(cx, "mvc_p18_multiply");
+    $var: int64 k <- 0;
+    $while (k < 8) { p18_byte_op(cx, "    clrf ", P18_W + k, ",0"); k <- k + 1; }
+    out_line(cx, "    movlw 64\n    movwf 0x18,0\n.Lp18m1:\n    btfss 8,0,0\n    bra .Lp18m2");
+    p18_chain(cx, P18_W, P18_A, "    addwf ", "    addwfc ");
+    out_line(cx, ".Lp18m2:\n    call mvc_p18_left_one\n    bcf 0xd8,0,0");
+    k <- 7;
+    $while (k >= 0) { p18_byte_op(cx, "    rrcf ", P18_B + k, ",1,0"); k <- k - 1; }
+    out_line(cx, "    decfsz 0x18,1,0\n    bra .Lp18m1\n    goto mvc_p18_from_w");
+    p18_routine_end(cx, "mvc_p18_multiply");
+    # unsigned: A <- A / B, W <- A % B
+    p18_routine(cx, "mvc_p18_divide");
+    k <- 0;
+    $while (k < 8) { p18_byte_op(cx, "    clrf ", P18_W + k, ",0"); k <- k + 1; }
+    out_line(cx, "    movlw 64\n    movwf 0x18,0\n.Lp18d1:\n    call mvc_p18_left_one");
+    k <- 0;
+    $while (k < 8) { p18_byte_op(cx, "    rlcf ", P18_W + k, ",1,0"); k <- k + 1; }
+    out_line(cx, "    bc .Lp18d4");
+    # compare W with B non-destructively (W - B -> WREG): C=0 means W < B (borrow)
+    k <- 0;
+    $while (k < 8) {
+        p18_byte_op(cx, "    movf ", P18_B + k, ",0,0");
+        $if (k == 0) { p18_byte_op(cx, "    subwf ", P18_W + k, ",0,0"); }
+        $else { p18_byte_op(cx, "    subwfb ", P18_W + k, ",0,0"); }
+        k <- k + 1;
+    }
+    out_line(cx, "    bnc .Lp18d6\n.Lp18d4:");
+    p18_chain(cx, P18_W, P18_B, "    subwf ", "    subwfb ");
+    out_line(cx, "    bsf 0,0,0\n.Lp18d6:\n    decfsz 0x18,1,0\n    bra .Lp18d1\n    return");
+    p18_routine_end(cx, "mvc_p18_divide");
+    # signed truncating division: 0x19 = sign byte of dividend (A[7]), 0x1C = sign XOR (A[7] ^ B[7])
+    p18_define(cx, "mvc_p18_divide_signed", "    movf 7,0,0\n    movwf 0x19,0\n    xorwf 15,0,0\n    movwf 0x1c,0\n    call mvc_p18_any_b\n    bnz .Lp18s0\n    clrf 0x19,0\n    clrf 0x1c,0\n    goto mvc_p18_divide\n.Lp18s0:\n    btfss 7,7,0\n    bra .Lp18s1\n    call mvc_p18_negate\n.Lp18s1:\n    btfss 15,7,0\n    bra .Lp18s2\n    call mvc_p18_negate_b\n.Lp18s2:\n    call mvc_p18_divide\n    btfss 0x19,7,0\n    bra .Lp18s3\n    call mvc_p18_negate_w\n.Lp18s3:\n    btfss 0x1c,7,0\n    bra .Lp18s4\n    call mvc_p18_negate\n.Lp18s4:\n    return");
+    # signed floored division
+    p18_routine(cx, "mvc_p18_divide_floor");
+    out_line(cx, "    call mvc_p18_divide_signed\n    btfss 0x1c,7,0\n    return\n    call mvc_p18_any_w\n    bz .Lp18f4\n    movf 0x1c,0,0\n    xorwf 0x19,0,0\n    bnn .Lp18f1\n    call mvc_p18_negate_b\n.Lp18f1:\n    movlw 1\n    subwf 0,1,0\n    movlw 0");
+    k <- 1;
+    $while (k < 8) { p18_byte_op(cx, "    subwfb ", k, ",1,0"); k <- k + 1; }
+    p18_chain(cx, P18_W, P18_B, "    addwf ", "    addwfc ");
+    out_line(cx, ".Lp18f4:\n    return");
+    p18_routine_end(cx, "mvc_p18_divide_floor");
+    # C=1 iff A == -2^63 and B == -1
+    p18_define(cx, "mvc_p18_smallest", "    movf 8,0,0\n    andwf 9,0,0\n    andwf 10,0,0\n    andwf 11,0,0\n    andwf 12,0,0\n    andwf 13,0,0\n    andwf 14,0,0\n    andwf 15,0,0\n    xorlw 255\n    bnz .Lp18no\n    movf 7,0,0\n    xorlw 128\n    bnz .Lp18no\n    movf 0,0,0\n    iorwf 1,0,0\n    iorwf 2,0,0\n    iorwf 3,0,0\n    iorwf 4,0,0\n    iorwf 5,0,0\n    iorwf 6,0,0\n    bnz .Lp18no\n    bsf 0xd8,0,0\n    return\n.Lp18no:\n    bcf 0xd8,0,0\n    return");
+}
+# weak routines of a development build: 10 bytes follow the call in program memory: kind (4 LE), file (2 LE), line (4 LE)
+$fn: p18_report_routines(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    p18_define(cx, "mvc_p18_report_stack", "    bcf 0xf2,7,0\n    movf 0xfd,0,0\n    movwf 0xf6,0\n    movf 0xfe,0,0\n    movwf 0xf7,0\n    movf 0xff,0,0\n    movwf 0xf8,0\n    clrf 0xfc,0\n    movlw lo8(__mvc_stack_top - 1)\n    movwf 0xe1,0\n    movlw hi8(__mvc_stack_top - 1)\n    movwf 0xe2,0\n    goto mvc_p18_report_bytes");
+    p18_define(cx, "mvc_p18_report", "    bcf 0xf2,7,0\n    movf 0xfd,0,0\n    movwf 0xf6,0\n    movf 0xfe,0,0\n    movwf 0xf7,0\n    movf 0xff,0,0\n    movwf 0xf8,0\n    goto mvc_p18_report_bytes");
+    p18_define(cx, "mvc_p18_report_bytes", "    movlw 10\n    subwf 0xe1,1,0\n    movlw 0\n    subwfb 0xe2,1,0\n    movlw 1\n    addwf 0xe1,0,0\n    movwf 0xe9,0\n    movlw 0\n    addwfc 0xe2,0,0\n    movwf 0xea,0\n    movlw 10\n    movwf 0x18,0\n.Lp18rb:\n    tblrd*+\n    movff 0xff5,0xfee\n    decfsz 0x18,1,0\n    bra .Lp18rb\n    goto mvc_bare_report");
+    p18_define(cx, "mvc_bare_report", "    movlw lo8(mvc_bare_reporting)\n    movwf 0xe9,0\n    movlw hi8(mvc_bare_reporting)\n    movwf 0xea,0\n    movf 0xef,0,0\n    bnz .Lp18once\n    movlw 1\n    movwf 0xef,0\n    call mvc_trap_report\n.Lp18once:\n    bcf 0xf2,7,0\n.Lp18stay:\n    bra .Lp18stay");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) { p18_define(cx, "mvc_trap_report", "    return"); }
+    bare_flag(cx);
+}
+$fn: p18_runtime(ptr cx) -> void {
+    p18_memory_routines(cx);
+    p18_arithmetic_routines(cx);
+    p18_shift_routines(cx);
+    p18_product_routines(cx);
+    p18_report_routines(cx);
+}

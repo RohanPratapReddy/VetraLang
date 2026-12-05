@@ -1252,3 +1252,25 @@ What remains:
 | STM8: medium/large code models (>64 KiB), `--gc-sections`, `-g` | not built |
 | PIC (mid-range, enhanced mid-range, PIC18), PIC24 and dsPIC, SuperH, C2000: tables, relocations, back ends | nothing written |
 | wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |
+
+## Pass of 2026-12-05: the PIC18 back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; firmware probes (production and development builds) were built into ELF and flat binary
+images with `--chip=pic18f45k22` (and generic `--chip=pic18` with `--chip-set`) and via `mvc assemble --target=pic18` + `mvc link --target=pic18`
+(byte-identical to `mvc build`); the ELF32 little-endian header (`EM_MCHP_PIC = 204`), 3-vector table (`0x0000` reset, `0x0008` high-priority
+interrupt, `0x0018` low-priority interrupt), startup sequence (`bcf 0xf2,7,0`, `movlb 0`, `FSR1` init, `TBLRD*+` `.data`/`.rodata` copy, `.bss`
+clear, `call main`), and little-endian `.data` bytes were read against Microchip DS40001412G. Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=pic18`, `mvc link --target=pic18`, `mvc build --target=pic18`: assembler table (`assemble_pic18.vtra`), `EM_MCHP_PIC` (204, little endian), `MVC_PIC_ADDR20`/`MVC_PIC_FILE`, endian-aware `lk_own_value`, back end (`back/pic18/`), arithmetic routines, development stack/return-stack checks, interrupts, atomics, `$asm` | page 34, Section 10 |
+| start up code, linker script, descriptions `pic18` and `pic18f45k22` | page 29, Section 4.5 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking PIC18 encodings and routines against anything independent | no `gpasm`, simulator, or board was used |
+| PIC18: extended instruction set, flash above 64 KiB, `--gc-sections`, `-g` | not built |
+| PIC (baseline, mid-range, enhanced mid-range), PIC24 and dsPIC, SuperH, C2000: tables, relocations, back ends | nothing written |
+| wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |

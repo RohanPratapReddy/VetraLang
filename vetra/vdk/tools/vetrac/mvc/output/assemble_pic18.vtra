@@ -1,0 +1,299 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the standard instructions of the PIC18 (Microchip PIC18(L)F2X/4XK22 data sheet, DS40001412G, Section 25, Table 25-2
+# and Section 25.1.1). Every instruction is one or two 16 bit words written least significant byte first. Extended instruction set forms
+# are not assembled.
+
+$fn: as_pic18_word(ptr cx, ptr a, int64 w) -> void {
+    as_byte(cx, a, w & 255);
+    as_byte(cx, a, (w >&s 8) & 255);
+}
+# destination flag d: w or 0 -> 0 (WREG), f or 1 -> 1 (file register)
+$fn: as_pic18_d(ptr cx, ptr a, ptr text) -> int64 {
+    $if (as_same(text, "w")) { $ret 0; }
+    $if (as_same(text, "f")) { $ret 1; }
+    $ret as_constant(cx, a, text, 0, 1);
+}
+# access bank flag a: access or 0 -> 0, banked or 1 -> 1
+$fn: as_pic18_a(ptr cx, ptr a, ptr text) -> int64 {
+    $if (as_same(text, "access")) { $ret 0; }
+    $if (as_same(text, "banked")) { $ret 1; }
+    $ret as_constant(cx, a, text, 0, 1);
+}
+# fast return/call flag s: fast or 1 -> 1, 0 -> 0
+$fn: as_pic18_s(ptr cx, ptr a, ptr text) -> int64 {
+    $if (as_same(text, "fast")) { $ret 1; }
+    $ret as_constant(cx, a, text, 0, 1);
+}
+# a file register operand f: number 0..255 (or 0xF60..0xFFF when a == 0), or a symbol relocated with MVC_PIC_FILE
+$fn: as_pic18_file(ptr cx, ptr a, ptr text, int64 hi_word, int64 access) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "a file register operand does not take a part operator", text); }
+    $var: int64 f <- 0;
+    $if (as_is_number(e)) {
+        f <- rd(e, EX_VALUE);
+        $if (f < 0 || f > 4095) { as_fail(cx, a, "a file register out of range", text); }
+        $if (access == 0 && f > 255 && f < 3936) { as_fail(cx, a, "a file register outside the access bank", text); }
+        $if (access != 0 && f > 255) { as_fail(cx, a, "a banked file register must be 0 to 255", text); }
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_PIC_FILE, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    as_pic18_word(cx, a, hi_word | (access <&s 8) | (f & 255));
+}
+# an 8 bit literal operand k (may carry lo8/hi8/up8 or a symbol)
+$fn: as_pic18_literal8(ptr cx, ptr a, ptr text, int64 hi_word) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $var: int64 part <- rd(e, EX_PART);
+    $var: int64 v <- 0;
+    $if (as_is_number(e)) {
+        v <- rd(e, EX_VALUE);
+        $if (part == MVC_LOW8) { v <- v & 255; }
+        $else $if (part == MVC_HIGH8) { v <- (v >&s 8) & 255; }
+        $else $if (part == MVC_UPPER8) { v <- (v >&s 16) & 255; }
+        $else $if (v < -128 || v > 255) { as_fail(cx, a, "an 8 bit literal out of range", text); }
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        $var: int64 type <- MVC_ABS8;
+        $if (part != 0) { type <- part; }
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), type, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    as_pic18_word(cx, a, hi_word | (v & 255));
+}
+# relative branch to a label in the same section: signed word offset (target - (start + 2)) / 2
+$fn: as_pic18_branch(ptr cx, ptr a, ptr text, int64 hi_word, int64 low, int64 high, int64 mask) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "a branch does not take a part operator", text); }
+    $var: int64 off <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr y <- rdp(e, EX_PLUS);
+        $if (y as int64 == 0) {
+            off <- rd(e, EX_VALUE);
+        } $else {
+            $if (rdp(y, SY_SECTION) as int64 != rdp(a, AS_CURRENT) as int64) { as_fail(cx, a, "a relative branch must target the same section; use goto or call", text); }
+            $var: int64 diff <- rd(y, SY_VALUE) + rd(e, EX_VALUE) - (rd(a, AS_START) + 2);
+            $if ((diff & 1) != 0) { as_fail(cx, a, "a branch target is not word aligned", text); }
+            off <- diff >&s 1;
+        }
+        $if (off < low || off > high) { as_fail(cx, a, "a branch target out of range", text); }
+    }
+    as_pic18_word(cx, a, hi_word | (off & mask));
+}
+# two word CALL or GOTO: 20 bit word address (byte address >> 1), relocated with MVC_PIC_ADDR20 when symbolic
+$fn: as_pic18_addr20(ptr cx, ptr a, ptr text, int64 first_hi) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "goto and call do not take a part operator", text); }
+    $var: int64 k <- 0;
+    $if (as_is_number(e)) {
+        $var: int64 v <- rd(e, EX_VALUE);
+        $if (v < 0 || v > 2097150 || (v & 1) != 0) { as_fail(cx, a, "a program address must be even and below 2 MiB", text); }
+        k <- v >&s 1;
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_PIC_ADDR20, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    as_pic18_word(cx, a, first_hi | (k & 255));
+    as_pic18_word(cx, a, 0xf000 | ((k >&s 8) & 4095));
+}
+# byte oriented f {,d {,a}} opcode base, or -1
+$fn: as_pic18_fda(ptr word) -> int64 {
+    $if (as_same(word, "addwf")) { $ret 0x2400; }
+    $if (as_same(word, "addwfc")) { $ret 0x2000; }
+    $if (as_same(word, "andwf")) { $ret 0x1400; }
+    $if (as_same(word, "comf")) { $ret 0x1c00; }
+    $if (as_same(word, "decf")) { $ret 0x0400; }
+    $if (as_same(word, "decfsz")) { $ret 0x2c00; }
+    $if (as_same(word, "dcfsnz")) { $ret 0x4c00; }
+    $if (as_same(word, "incf")) { $ret 0x2800; }
+    $if (as_same(word, "incfsz")) { $ret 0x3c00; }
+    $if (as_same(word, "infsnz")) { $ret 0x4800; }
+    $if (as_same(word, "iorwf")) { $ret 0x1000; }
+    $if (as_same(word, "movf")) { $ret 0x5000; }
+    $if (as_same(word, "rlcf")) { $ret 0x3400; }
+    $if (as_same(word, "rlncf")) { $ret 0x4400; }
+    $if (as_same(word, "rrcf")) { $ret 0x3000; }
+    $if (as_same(word, "rrncf")) { $ret 0x4000; }
+    $if (as_same(word, "subfwb")) { $ret 0x5400; }
+    $if (as_same(word, "subwf")) { $ret 0x5c00; }
+    $if (as_same(word, "subwfb")) { $ret 0x5800; }
+    $if (as_same(word, "swapf")) { $ret 0x3800; }
+    $if (as_same(word, "xorwf")) { $ret 0x1800; }
+    $ret -1;
+}
+# byte oriented f {,a} opcode base, or -1
+$fn: as_pic18_fa(ptr word) -> int64 {
+    $if (as_same(word, "clrf")) { $ret 0x6a00; }
+    $if (as_same(word, "cpfseq")) { $ret 0x6200; }
+    $if (as_same(word, "cpfsgt")) { $ret 0x6400; }
+    $if (as_same(word, "cpfslt")) { $ret 0x6000; }
+    $if (as_same(word, "movwf")) { $ret 0x6e00; }
+    $if (as_same(word, "mulwf")) { $ret 0x0200; }
+    $if (as_same(word, "negf")) { $ret 0x6c00; }
+    $if (as_same(word, "setf")) { $ret 0x6800; }
+    $if (as_same(word, "tstfsz")) { $ret 0x6600; }
+    $ret -1;
+}
+# bit oriented f, b {,a} opcode base, or -1
+$fn: as_pic18_fba(ptr word) -> int64 {
+    $if (as_same(word, "bcf")) { $ret 0x9000; }
+    $if (as_same(word, "bsf")) { $ret 0x8000; }
+    $if (as_same(word, "btfsc")) { $ret 0xb000; }
+    $if (as_same(word, "btfss")) { $ret 0xa000; }
+    $if (as_same(word, "btg")) { $ret 0x7000; }
+    $ret -1;
+}
+# literal 8 bit k opcode base, or -1
+$fn: as_pic18_lit(ptr word) -> int64 {
+    $if (as_same(word, "addlw")) { $ret 0x0f00; }
+    $if (as_same(word, "andlw")) { $ret 0x0b00; }
+    $if (as_same(word, "iorlw")) { $ret 0x0900; }
+    $if (as_same(word, "movlw")) { $ret 0x0e00; }
+    $if (as_same(word, "mullw")) { $ret 0x0d00; }
+    $if (as_same(word, "retlw")) { $ret 0x0c00; }
+    $if (as_same(word, "sublw")) { $ret 0x0800; }
+    $if (as_same(word, "xorlw")) { $ret 0x0a00; }
+    $ret -1;
+}
+# 8 bit conditional branch opcode base, or -1
+$fn: as_pic18_cond(ptr word) -> int64 {
+    $if (as_same(word, "bz")) { $ret 0xe000; }
+    $if (as_same(word, "bnz")) { $ret 0xe100; }
+    $if (as_same(word, "bc")) { $ret 0xe200; }
+    $if (as_same(word, "bnc")) { $ret 0xe300; }
+    $if (as_same(word, "bov")) { $ret 0xe400; }
+    $if (as_same(word, "bnov")) { $ret 0xe500; }
+    $if (as_same(word, "bn")) { $ret 0xe600; }
+    $if (as_same(word, "bnn")) { $ret 0xe700; }
+    $ret -1;
+}
+# zero operand instructions, or -1
+$fn: as_pic18_zero(ptr word) -> int64 {
+    $if (as_same(word, "nop")) { $ret 0x0000; }
+    $if (as_same(word, "sleep")) { $ret 0x0003; }
+    $if (as_same(word, "clrwdt")) { $ret 0x0004; }
+    $if (as_same(word, "push")) { $ret 0x0005; }
+    $if (as_same(word, "pop")) { $ret 0x0006; }
+    $if (as_same(word, "daw")) { $ret 0x0007; }
+    $if (as_same(word, "tblrd*")) { $ret 0x0008; }
+    $if (as_same(word, "tblrd*+")) { $ret 0x0009; }
+    $if (as_same(word, "tblrd*-")) { $ret 0x000a; }
+    $if (as_same(word, "tblrd+*")) { $ret 0x000b; }
+    $if (as_same(word, "tblwt*")) { $ret 0x000c; }
+    $if (as_same(word, "tblwt*+")) { $ret 0x000d; }
+    $if (as_same(word, "tblwt*-")) { $ret 0x000e; }
+    $if (as_same(word, "tblwt+*")) { $ret 0x000f; }
+    $if (as_same(word, "reset")) { $ret 0x00ff; }
+    $ret -1;
+}
+$fn: as_pic18(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    $var: int64 n <- list_len(ops);
+    $var: int64 op <- as_pic18_zero(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 0, 0, word);
+        as_pic18_word(cx, a, op);
+        $ret;
+    }
+    $if (as_same(word, "return") || as_same(word, "retfie")) {
+        as_count(cx, a, ops, 0, 1, word);
+        $var: int64 s <- 0;
+        $if (n == 1) { s <- as_pic18_s(cx, a, as_operand(ops, 0)); }
+        $var: int64 base <- 0x0012;
+        $if (as_same(word, "retfie")) { base <- 0x0010; }
+        as_pic18_word(cx, a, base | s);
+        $ret;
+    }
+    op <- as_pic18_fda(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 1, 3, word);
+        $var: int64 d <- 1;
+        $var: int64 access <- 0;
+        $if (n >= 2) { d <- as_pic18_d(cx, a, as_operand(ops, 1)); }
+        $if (n == 3) { access <- as_pic18_a(cx, a, as_operand(ops, 2)); }
+        as_pic18_file(cx, a, as_operand(ops, 0), op | (d <&s 9), access);
+        $ret;
+    }
+    op <- as_pic18_fa(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 1, 2, word);
+        $var: int64 access <- 0;
+        $if (n == 2) { access <- as_pic18_a(cx, a, as_operand(ops, 1)); }
+        as_pic18_file(cx, a, as_operand(ops, 0), op, access);
+        $ret;
+    }
+    op <- as_pic18_fba(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 2, 3, word);
+        $var: int64 b <- as_constant(cx, a, as_operand(ops, 1), 0, 7);
+        $var: int64 access <- 0;
+        $if (n == 3) { access <- as_pic18_a(cx, a, as_operand(ops, 2)); }
+        as_pic18_file(cx, a, as_operand(ops, 0), op | (b <&s 9), access);
+        $ret;
+    }
+    op <- as_pic18_lit(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic18_literal8(cx, a, as_operand(ops, 0), op);
+        $ret;
+    }
+    $if (as_same(word, "movlb")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 k <- as_constant(cx, a, as_operand(ops, 0), 0, 15);
+        as_pic18_word(cx, a, 0x0100 | k);
+        $ret;
+    }
+    op <- as_pic18_cond(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic18_branch(cx, a, as_operand(ops, 0), op, -128, 127, 255);
+        $ret;
+    }
+    $if (as_same(word, "bra") || as_same(word, "rcall")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 base <- 0xd000;
+        $if (as_same(word, "rcall")) { base <- 0xd800; }
+        as_pic18_branch(cx, a, as_operand(ops, 0), base, -1024, 1023, 2047);
+        $ret;
+    }
+    $if (as_same(word, "goto")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic18_addr20(cx, a, as_operand(ops, 0), 0xef00);
+        $ret;
+    }
+    $if (as_same(word, "call")) {
+        as_count(cx, a, ops, 1, 2, word);
+        $var: int64 s <- 0;
+        $if (n == 2) { s <- as_pic18_s(cx, a, as_operand(ops, 1)); }
+        as_pic18_addr20(cx, a, as_operand(ops, 0), 0xec00 | (s <&s 8));
+        $ret;
+    }
+    $if (as_same(word, "lfsr")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr reg <- as_operand(ops, 0);
+        $var: int64 f <- 0;
+        $if (as_same(reg, "fsr0")) { f <- 0; }
+        $else $if (as_same(reg, "fsr1")) { f <- 1; }
+        $else $if (as_same(reg, "fsr2")) { f <- 2; }
+        $else { f <- as_constant(cx, a, reg, 0, 2); }
+        $var: int64 k <- as_constant(cx, a, as_operand(ops, 1), 0, 4095);
+        as_pic18_word(cx, a, 0xee00 | (f <&s 4) | ((k >&s 8) & 15));
+        as_pic18_word(cx, a, 0xf000 | (k & 255));
+        $ret;
+    }
+    $if (as_same(word, "movff")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 fs <- as_constant(cx, a, as_operand(ops, 0), 0, 4095);
+        $var: int64 fd <- as_constant(cx, a, as_operand(ops, 1), 0, 4095);
+        as_pic18_word(cx, a, 0xc000 | fs);
+        as_pic18_word(cx, a, 0xf000 | fd);
+        $ret;
+    }
+    $if (as_same(word, "tblrd") || as_same(word, "tblwt")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: ptr mode <- as_operand(ops, 0);
+        $var: int64 base <- 0x0008;
+        $if (as_same(word, "tblwt")) { base <- 0x000c; }
+        $if (str_eq(mode, "*")) { as_pic18_word(cx, a, base); $ret; }
+        $if (str_eq(mode, "*+")) { as_pic18_word(cx, a, base + 1); $ret; }
+        $if (str_eq(mode, "*-")) { as_pic18_word(cx, a, base + 2); $ret; }
+        $if (str_eq(mode, "+*")) { as_pic18_word(cx, a, base + 3); $ret; }
+        as_fail(cx, a, "a table operation mode must be *, *+, *- or +*", mode);
+    }
+    as_fail(cx, a, "an instruction this assembler does not know", word);
+}

@@ -1,0 +1,64 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and the start up code of a PIC18 chip (docs/platform/vdk/29-mvc-chips.md). code.origin is 0x0000, where Microchip
+# DS40001412G places the reset vector (0x0000), the high priority interrupt vector (0x0008) and the low priority interrupt vector (0x0018);
+# code.size ends at 64K or below. data.origin is 0x20 or more: the first 32 bytes of Access RAM belong to mvc. Constants (.rodata) are
+# copied with initialised data from flash into RAM at start up via TBLRD*+, so all data pointers are uniform 12 bit RAM addresses. The
+# program defines @interrupt functions mvc_irq_high and mvc_irq_low as needed. No watchdog, clock or configuration word is touched.
+
+$fn: chip_script_pic18(ptr cx, ptr b) -> void {
+    $if (!chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy: initialised data and constants are copied from program memory into RAM"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $if (code != 0) { chip_bad_value(cx, "code.origin", "0x0000, where the PIC18 places its reset and interrupt vectors"); }
+    $if (code + chip_number(cx, "code.size") > 0x10000) { chip_bad_value(cx, "code.size", "the program memory used ends at 64K or below: pointers of mvc hold 16 bits"); }
+    $if (data < 32) { chip_bad_value(cx, "data.origin", "at least 0x20: the first 32 bytes of Access RAM belong to the code of mvc"); }
+    $if (data + size > 0x0f60) { chip_bad_value(cx, "data.size", "RAM ends below the Access Bank SFR region (0x0f60)"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, chip_number(cx, "code.size"));
+    chip_memory(cx, b, "  data", data, size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) } > code");
+    chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.rodata .rodata.*) *(.data .data.*) __mvc_data_end = .; } > data AT> code");
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) __mvc_bss_end = .; } > data");
+    chip_stack_symbols(cx, b, "__mvc_bss_end", data + size);
+    chip_line(cx, b, "}");
+}
+$fn: chip_pic18_stack(ptr cx, ptr b) -> void {
+    chip_line(cx, b, "    movlw lo8(__mvc_stack_top - 1)\n    movwf 0xe1,0\n    movlw hi8(__mvc_stack_top - 1)\n    movwf 0xe2,0");
+}
+$fn: chip_startup_pic18(ptr cx, ptr b) -> void {
+    $var: int64 count <- chip_number(cx, "vectors");
+    $if (count != 2) { chip_bad_value(cx, "vectors", "2: PIC18 has two interrupt vectors (0x0008 high priority and 0x0018 low priority)"); }
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    # 0x0000 reset (4 bytes) + 4 bytes padding -> 0x0008 high priority (4 bytes) + 12 bytes padding -> 0x0018 low priority (4 bytes)
+    chip_line(cx, b, "    goto mvc_reset\n    nop\n    nop\n    goto mvc_irq_high\n    nop\n    nop\n    nop\n    nop\n    nop\n    nop\n    goto mvc_irq_low");
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    chip_line(cx, b, "    bcf 0xf2,7,0\n    movlb 0");
+    chip_pic18_stack(cx, b);
+    chip_line(cx, b, "    movlw lo8(__mvc_data_start)\n    movwf 0xe9,0\n    movlw hi8(__mvc_data_start)\n    movwf 0xea,0\n    movlw lo8(__mvc_data_load)\n    movwf 0xf6,0\n    movlw hi8(__mvc_data_load)\n    movwf 0xf7,0\n    clrf 0xf8,0\n.Lrp_copy:\n    movlw lo8(__mvc_data_end)\n    cpfseq 0xe9,0\n    bra .Lrp_copy_b\n    movlw hi8(__mvc_data_end)\n    cpfseq 0xea,0\n    bra .Lrp_copy_b\n    bra .Lrp_copied\n.Lrp_copy_b:\n    tblrd*+\n    movff 0xff5,0xfee\n    bra .Lrp_copy");
+    chip_line(cx, b, ".Lrp_copied:\n    movlw lo8(__mvc_bss_start)\n    movwf 0xe9,0\n    movlw hi8(__mvc_bss_start)\n    movwf 0xea,0\n.Lrp_clear:\n    movlw lo8(__mvc_bss_end)\n    cpfseq 0xe9,0\n    bra .Lrp_clear_b\n    movlw hi8(__mvc_bss_end)\n    cpfseq 0xea,0\n    bra .Lrp_clear_b\n    bra .Lrp_cleared\n.Lrp_clear_b:\n    clrf 0xee,0\n    bra .Lrp_clear");
+    chip_line(cx, b, ".Lrp_cleared:\n    call main\n.Lrp_halt:\n    bcf 0xf2,7,0\n    bra .Lrp_halt");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_line(cx, b, "    bcf 0xf2,7,0");
+    $if (bare_on(cx)) {
+        chip_line(cx, b, "    clrf 0xfc,0");
+        chip_pic18_stack(cx, b);
+        chip_line(cx, b, "    call mvc_p18_report\n    .byte 8,0,0,0,0,0,0,0,0,0");
+    } $else { chip_line(cx, b, ".Lrp_stay:\n    bra .Lrp_stay"); }
+    $var: int64 k <- 0;
+    $while (k < 2) {
+        $var: ptr name <- "mvc_irq_high";
+        $if (k == 1) { name <- "mvc_irq_low"; }
+        $if (!chip_defines(cx, name)) {
+            chip_text_line(cx, b, "    .weak ", name, "");
+            chip_text_line(cx, b, "", name, ":\n    goto mvc_default_vector");
+        } $else { chip_text_line(cx, b, "    .globl ", name, ""); }
+        k <- k + 1;
+    }
+}
