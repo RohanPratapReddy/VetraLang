@@ -287,7 +287,7 @@ $test: "gate_exit_class_table" {
 ```text
 vetra test [filter] [--all] [--vmem-ecc-inject] [--ckpt-roundtrip] [--coverage] [--sarif]
            [--list] [--exact] [--skip=<filter>...] [--ignored|--include-ignored] [--shuffle [--seed=<u64>]]
-           [--test-threads=<n>] [--timeout=<dur>] [--fail-fast|--no-fail-fast] [--nocapture]
+           [--test-threads=<n|auto>] [--shared-folder] [--timeout=<dur>] [--fail-fast|--no-fail-fast] [--nocapture]
            [--junit=<path>] [--sched-fuzz] [--deadlock-check] [--fail-if-empty] [--doc] [--package=<m>...]
 vetra bench [filter] [--warmup=10] [--iters=1000] [--big-o] [--baseline=main]
             [--save-baseline=<name>] [--compare=<name>] [--noise-threshold=<pct>] [--json] [--pmu=<events>] [--no-run]
@@ -301,7 +301,8 @@ vetra fuzz <target_fn> [--max-time=60s] [--seed=42] [--corpus=./corpus]
 | `--list` | off | Print discovered `$test`/`$bench`/`$fuzz` ids, one per line (`pytest --collect-only`, `cargo test -- --list`); never runs anything |
 | `--ignored` / `--include-ignored` | off | Run only / also tests marked with the ignore attribute defined in the testing doc |
 | `--shuffle` / `--seed` | off / random, printed | Deterministic schedule permutation of test order; the seed is always printed so a failure is reproducible (`pytest-randomly`, `cargo test -Zrandomize`) |
-| `--test-threads` | `auto` | Number of concurrent `$routine` test workers; `1` forces serial |
+| `--test-threads` | `auto` (the number of processors); `1` with `--shared-folder` | Number of concurrent `$routine` test workers; `1` forces serial. Without the flag a count from `-j`/`--threads`, `VETRA_THREADS` or `build.jobs` is used, except with `--shared-folder`. The runner as built runs that many tests of one file at once |
+| `--shared-folder` | off (each test runs in a new, empty working folder) | Run the tests in the folder `vetra test` was started in |
 | `--timeout` | `60s` per test | Cooperative cancellation through `CancelToken`, then forced `$routine` teardown; timeout is a failure (`4`) |
 | `--vmem-ecc-inject` | off | Injects single-bit/double-bit ECC faults into `$vmem` pages (`E8312`) to exercise scrubbers |
 | `--ckpt-roundtrip` | off | Saves then restores a checkpoint after every `$stmac` transition and compares state (`E8314`) |

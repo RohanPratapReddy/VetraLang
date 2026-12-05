@@ -825,9 +825,12 @@ $fn: test_command(c: &mut Ctx, args: &$list[str]) -> int64 {
     } $elif (sarif) {
         pass.push("--sarif");
     }
-    # one test at a time unless more are asked for; vtest judges the count and the seed
+    # vtest runs as many tests at once as there are processors, one with --shared-folder; --test-threads sets the number, and else a
+    # count from -j, VETRA_THREADS or build.jobs does, except for tests that share a folder. vtest judges the count and the seed
     $if (threads.length > 0) {
         pass.push("--test-threads=" + threads);
+    } $elif (h_parse_count(c.threads) > 0 && !listed(&pass, "--shared-folder")) {
+        pass.push("--test-threads=" + c.threads);
     }
     $if (seed.length > 0) {
         pass.push("--seed=" + seed);

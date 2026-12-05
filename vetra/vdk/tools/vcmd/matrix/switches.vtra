@@ -143,6 +143,27 @@ $fn: sw_arguments(c: &mut Ctx, disable: &$list[str], enable: &$list[str], kernel
     $ret ST_OK;
 }
 
+# the compiler holds the kernels of its own tree under the kernel preset whatever the command line says. A request to enable what the
+# preset takes away is noted for a source in a kernels folder; the compiler alone knows whether that folder is of its tree
+$fn: sw_tree_kernels(c: &mut Ctx, source: str, enable: &$list[str]) -> void {
+    $if (!source.contains("/vdk/tools/vetrac/kernels/")) {
+        $ret;
+    }
+    $var: uint64 i <- 0;
+    $while (i < enable.len()) {
+        $var: $list[str] names <- h_split(enable[i], 44);
+        $var: uint64 k <- 0;
+        $while (k < names.len()) {
+            $var: $list[str] row <- [];
+            $if (sw_row(names[k], &mut row) && row[2] != "on") {
+                warn(c, "W_CLI_KERNEL_PRESET", "--enable=" + names[k] + " does not lift the kernel preset, which the compiler applies to the kernels of its tree");
+            }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+}
+
 # "vetra print feature-switches": one switch per line
 $fn: sw_print() -> void {
     $var: $list[str] t <- sw_table();

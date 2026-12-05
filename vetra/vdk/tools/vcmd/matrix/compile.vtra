@@ -313,7 +313,19 @@ $fn: unit_switches(c: &mut Ctx, u: &mut Unit) -> int64 {
     $if (u.from.length > 0) {
         $ret bad_flag(c, "feature switches act on sources: a module read with --from-vbf holds none");
     }
-    $ret sw_arguments(c, &u.disabled, &u.enabled, u.kernel, &mut u.switches);
+    $var: int64 status <- sw_arguments(c, &u.disabled, &u.enabled, u.kernel, &mut u.switches);
+    $if (status != ST_OK || u.enabled.len() == 0) {
+        $ret status;
+    }
+    # the named source, or else the folder of the package
+    $var: str source <- "";
+    $if (u.inputs.len() > 0) {
+        source <- absolute_path(u.inputs[0]);
+    } $elif (c.root.length > 0) {
+        source <- absolute_path(c.root) + "/";
+    }
+    sw_tree_kernels(c, source, &u.enabled);
+    $ret ST_OK;
 }
 
 # "$name" of the manifest of the workspace; empty when it is not a plain package name

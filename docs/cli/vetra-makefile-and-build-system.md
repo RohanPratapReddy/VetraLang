@@ -632,7 +632,7 @@ Language features that a program can be compiled without. The switches are the c
 
 Borrow checking and memory safety are not switches and cannot be switched off.
 
-- Switches act on the file named on the command line and on every file outside the toolchain tree, dependencies and every chosen workspace member included; the prelude is never restricted. The kernels of the toolchain tree (`vdk/tools/vetrac/kernels`) are under the kernel preset by themselves, and `--enable` does not lift it there.
+- Switches act on the file named on the command line and on every file outside the toolchain tree, dependencies and every chosen workspace member included; the prelude is never restricted. The kernels of the toolchain tree (`vdk/tools/vetrac/kernels`) are under the kernel preset by themselves, and `--enable` does not lift it there: a use of such a feature is refused by the kernel rule, and `--enable` of a feature the preset takes away, given for a source in a folder of that name, is noted as `W_CLI_KERNEL_PRESET`.
 - A use of a switched off feature is a compile error that names the switch (`E11302`, status 1). A container reached only through an inferred or imported result type is not refused.
 - `vetra print feature-switches` lists one switch per line: `<name> default=<on|off> kernel=<on|off|sized>`.
 - Refused before anything is read or written, with status 2 (`ERR_CLI_BAD_FLAG`): an unknown or empty name; a name both enabled and disabled; `--preset` with another value than `kernel`; `--preset=kernel` with `--enable` of a feature the preset switches off or of `generics`; `--enable=python_layout` (not built) and `--enable=dynamic_values` (the interpreter is not built); any switch with `--from-vbf`, since a module holds no source.
