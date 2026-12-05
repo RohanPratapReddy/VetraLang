@@ -567,6 +567,13 @@ Defaults chosen by the coordinating session: development is the default profile;
 
 The proposal of [compiler-and-kernels.md](compiler-and-kernels.md), "What files of the toolchain tree are exempt from", is accepted: folders are cleared under `--strict-tree` one at a time and added to the compiler's strict list (engines first, then service libraries, system libraries, tools, kernels); second names and use after move first; once the list covers the tree, strict becomes the default and the other exemptions are removed. Every pass clears its own folders when it next runs.
 
+## Owner: seeds and `compl` on more architectures (2026-12-05)
+
+Owner words: "and also build seeds v0.0.0, v0.0.1, v0.0.2 and compl on these architectures as well x86_64 (Windows, MacOS, Linux, NetBSD, OpenBSD, FreeBSD), ARM64 (Windows, MacOS, Linux, NetBSD, OpenBSD, FreeBSD, Android, IOS), RISC-V, SIMD AND VECTOR INSTRUCTIONS (x86_64, ARM64, RISC-V, AMD-GPU, NVIDIA-GPU), Apple Silicon ... so on as well no testing and bootstrapping yet those tests and fixing and bootstrapping will be done later just code first !!! message this to compiler agent !!!"
+
+- Compiler pass, after its current structs and functions step: target matrix page, then code. No tests or bootstrap of the new targets yet; they are labelled written, never built or run. The existing x86-64 Linux path keeps its checks.
+- Tests, fixes and bootstrapping of these targets: later, queued after the coding.
+
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
