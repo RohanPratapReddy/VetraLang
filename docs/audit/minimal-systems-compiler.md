@@ -890,7 +890,6 @@ Codable, **not written**:
 
 | Item | What it takes |
 | :--- | :--- |
-| the reduced AVR core (`ATtiny4`, `5`, `9`, `10`, `20`, `40`, `102`, `104`; refused by name, `--target=avrrc`) | a back end of its own (upper sixteen registers only, no displacement addressing), a register convention of `mvc`, temporaries sized by their values (the shared frame layout gives each eight bytes, more than these parts can hold), start up code without `LPM`, and chip descriptions from data sheets not yet read |
 | window, early warning and always-on modes of the watchdogs; window watchdogs; pins, clocks and second cores marked not written in page 29, Section 13 | the maker documents of each |
 | the ESP32 second processor for programs that run from flash (cache and memory map) and a stack limit of its own | the maker's start up sources; several cores in the stack limit test |
 | thread stack limit on several cores, on the 64 bit targets other than LoongArch64, and installed hooks for systems other than RT-Thread | per core storage of the limit; the switch hooks of each system |
@@ -899,3 +898,40 @@ Needs the owner: the data sheets of ATmega4808/4809 and AVR128DA (the maker's se
 (`$race` semantics, interrupt masked atomics on ARMv6-M, channel alignment, the default limit of shield drop, page 30 word meanings, page 33,
 Section 11); assemblers and linkers; the m68k calling convention; the base PowerPC supplement; documents and boards for Hexagon, LoongArch,
 other PowerPC parts and `sama5d27`; any emulator or board run; and the test round itself: nothing written since the testing stop has been run.
+
+## Pass of 2026-12-05: reduced AVR core and a review file by file
+
+**Written, compiled and assembled only, nothing linked or run.** The reduced AVR core is built (2eb371867; page 28, Section 8, and page 29,
+Section 11): `--target=avrrc` and the chips `attiny4`, `5`, `9`, `10`, `20`, `40`, `102` and `104`. The row for it in the list above is
+therefore gone.
+
+Review of the back ends written since the testing stop, each file below read whole for 64 bit arithmetic, shifts, division, comparisons,
+signed and unsigned conversions, argument and parameter places, atomics, interrupt entries and stack tests. Structures, unions and arrays are
+never passed or copied by value, and floating point reaches only the back ends of `x86_64`, `arm64` and `riscv64`, so neither occurs in the
+files below. Six defects were found and fixed (ca14b1d7d and the commit of this note).
+
+| Files under `vetra/vdk/tools/vetrac/mvc/` | Result |
+| :--- | :--- |
+| `back/bare.vtra` (argument places, choice of helper functions) | no defect |
+| `back/thumb/code.vtra`, `function.vtra` | no defect |
+| `back/msp430/code.vtra`, `function.vtra` | no defect |
+| `back/riscv32/code.vtra`, `features.vtra`, `function.vtra` | **fixed**: the parameter of an `@interrupt` function on a core with floating registers pointed into their save area, not at the saved integer registers; the stack test left out what the multiply and divide routines of a core without M take |
+| `back/x86/code.vtra`, `function.vtra` | no defect |
+| `back/mips/code.vtra`, `function.vtra` | **fixed**: calls of the 64 bit helper functions gave no argument home area, which a replacement of these weak functions from another compiler may write |
+| `back/powerpc/code.vtra`, `function.vtra` | no defect |
+| `back/sparc/code.vtra`, `function.vtra` | no defect |
+| `back/loongarch64/code.vtra`, `function.vtra` | no defect (narrow results of calls are extended again by the middle end) |
+| `back/hexagon/code.vtra`, `function.vtra` | no defect |
+| `back/wasm/code.vtra`, `function.vtra` | no defect |
+| `back/xtensa/code.vtra`, `function.vtra` | **fixed**: an argument register loaded from a slot above 1020 bytes got an `add` without its third operand; the stack test of the windowed convention left out the frame of the multiplication routine |
+| `back/avr/code.vtra`, `function.vtra` | no defect; parameter and result places agree with the avr-gcc ABI page; volatile accesses wider than one byte are refused, so no byte order of a 16 bit register arises |
+| `back/avr/reduced.vtra` | **fixed**: a signed comparison of an unsigned value widened without an instruction (`uint8` as `int16`) compared it as signed in its own size; it now takes the next size, and a `uint32` so compared is refused by name |
+| `library/core/wide.vtra`, `library/core/flash.vtra`, `library/rtos/stack_limit.vtra` | no defect |
+
+Not reviewed file by file: `back/x86_64`, `back/arm64` and `back/riscv64` (their development and nano-debug files included),
+`back/system.vtra`, `back/threads.vtra`, `back/debug.vtra`, `back/layout.vtra`, `chip/`, and the libraries other than those named here and in
+the targeted reading above. A reading finds some defects, not all: none of this shows behaviour.
+
+Still not written are the remaining rows of the last table above (the watchdog modes wait for maker documents; the second processor of
+`esp32` for programs run from flash and the thread stack limit on several cores and further 64 bit targets are not coded), and the review of
+the files named as not reviewed.

@@ -113,11 +113,14 @@ $fn: mips_check_below(ptr cx, int64 kind) -> void {
 }
 
 # ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
-# $t0:$t1 <- helper($t0:$t1, $t2:$t3); the temporaries a and b are read again because a call keeps no register
+# $t0:$t1 <- helper($t0:$t1, $t2:$t3); the temporaries a and b are read again because a call keeps no register. The helpers are weak: one
+# built by another compiler may write into the home area of its arguments, which is therefore given
 $fn: mips_helper(ptr cx, ptr rf, ptr name, int64 a, int64 b) -> void {
     mips_get(cx, rf, a, "$a0", "$a1");
     mips_get(cx, rf, b, "$a2", "$a3");
+    mips_stack(cx, MIPS_HOME, true);
     mips_two(cx, "    jal ", name, "");
+    mips_stack(cx, MIPS_HOME, false);
 }
 $fn: mips_arithmetic32(ptr cx, int64 op, int64 w) -> void {
     $var: bool s <- signed_width(w);
