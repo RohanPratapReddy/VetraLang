@@ -1,0 +1,19 @@
+# [$sync]: [$all]
+$lang: 6;
+# one stack limit record for each core (--thread-stack-limit=core). Compiled only: nothing here runs on a build host.
+$import: rtos/core_stack;
+$var: MvcCoreStack second_core;
+$var: Arr[uint32:256] second_report;
+$fn: deeper(uint32 depth) -> uint32 {
+    $var: Arr[uint32:8] room;
+    room[0] <- depth;
+    $ret room[0] +% 1;
+}
+$fn: second_core_ready(usize lowest, usize report_top) -> bool {
+    $var: usize bottom <- (&second_report[0]) as ptr as usize;
+    $ret mvc_core_stack_init(&second_core, lowest, bottom, report_top) && mvc_core_stack_limit(&second_core, lowest);
+}
+$fn: entry() -> uint32 {
+    mvc_core_stack_register(&second_core);
+    $ret deeper(3);
+}

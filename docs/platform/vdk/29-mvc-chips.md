@@ -341,8 +341,8 @@ taken; `library/rtos/stack_word` holds the word and its setter alone, which is w
 more argument bytes than it passes. `library/rtos/stack_limit` imports it and adds a table of threads in the program's storage and the rules
 of the switch hook;
 `library/rtos/rtthread_stacks` installs it through `rt_scheduler_sethook`. The other bound systems take switch hooks from their configuration in
-C or assembly, or declare none (CMSIS-RTOS2), so the program writes those few lines. Not covered: several cores, code of other compilers, and
-overflow of an interrupt stack that lies above the limit in force.
+C or assembly, or declare none (CMSIS-RTOS2), so the program writes those few lines. Not covered: several cores (they have an option of their
+own, Section 14), code of other compilers, and overflow of an interrupt stack that lies above the limit in force.
 
 | Library | Contents | Assumptions and limits |
 | :--- | :--- | :--- |
@@ -474,3 +474,49 @@ the SAM9X60 data sheet; the MPC860 user's manual; `PERI_CCM.h`, `PERI_CCM_ANALOG
 `fsl_iomuxc.h` of `mcux-devices-rt`; the PIC32 family manual's oscillator section (DS61112H) and device files; `clk_tree_ll.h`, `rtc_clk.c` and
 the register headers of `esp-idf` release/v5.4; data sheets and device files of ATmega164A to 1284P, 8U2/16U2/32U2, 32A, ATtiny13A,
 2313A/4313, 212 to 416, 4/5/9/10 and 20.
+
+## 14. The stack limit on several cores (decided and written 2026-12-05; assembled, nothing linked or run)
+
+Decided: each core finds its limit through a register of the core that the program's start up code sets. `--thread-stack-limit=core` (firmware and
+kernel builds). The register holds the address of the core's **record**, three words: the lowest address of the stack in force, the lowest
+address of the report stack of this core, and the top of that report stack. Every stack test reads the first word through the register. A
+development report of a passed limit moves to the core's own report stack, so it does not run on the first core's stack.
+
+| Target | Register | Test reads | Source of the register |
+| :--- | :--- | :--- | :--- |
+| `x86_64` | base of GS (`IA32_GS_BASE`, MSR `0xC0000101`) | `%gs:0` | Intel Software Developer's Manual, volume 3 |
+| 32 bit x86 | base of GS, through a descriptor of the program | `%gs:0` | the same; no setter, and refused with a chip |
+| `arm64` | `TPIDR_EL1` | `mrs`, then a load | Arm's Trusted Firmware-A (`arch_helpers.h`, the register accessors) |
+| `armv6k`, `armv7a`, `armv7r` and their ARM instruction set forms | `TPIDRPRW` (CP15 `c13, c0, 4`) | `mrc`, then a load | FreeBSD `sys/arm/include/sysreg.h`: "PL1 only Thread ID Register" |
+| `riscv32`, `riscv64` | `tp` | `0(tp)` | RISC-V calling convention: the thread pointer; compiled code never uses it |
+| `loongarch64` | `$tp` (`$r2`) | `$tp, 0` | LoongArch procedure call standard: thread pointer, not allocatable |
+| `xtensa` | `THREADPTR` | `rur.threadptr`, then a load | Xtensa instruction set manual (Thread Pointer Option); Espressif core configuration headers: ESP32, S2, S3 have it, the ESP8266 has not. Needs a chip description that says `xtensa.threadptr: yes` |
+| `hexagon` | `UGP` | `r7 = ugp`, then a load | Hexagon V68 Programmer's Reference Manual, Section 2.2.7 |
+| `powerpc` | `SPRG3` (SPR 275) | `mfspr`, then a load | MPC860 user's manual: registers available for general purposes |
+| `sparc` | `%g7` | `[%g7]` | System V ABI, SPARC supplement: reserved for system software |
+
+Refused (`thread_stack_limit`): Cortex-M (no such register in Arm's core headers; ARMv8-M has the hardware limits `MSPLIM` and `PSPLIM`, which a
+program may set itself and which this option does not touch), ARMv4T, ARMv5TE, AVR, MSP430, MIPS32 (its user local register is optional and no
+document read here states it for the PIC32MX), `wasm32`, and `xtensa` without a chip that states the option. This leaves out the RP2040 and the
+Cortex-M33 cores of the RP2350 (its RISC-V cores are covered).
+
+**Who sets the register.** The start up code mvc writes for a chip points the first core at the weak record `mvc_stack_limit` (the limit of the
+linker script twice, then `__mvc_stack_top`) before it calls `main`. Everything else is the program's: without a chip the first core too; with
+any, every further core. `library/rtos/core_stack` holds the record type `MvcCoreStack`, `mvc_core_stack_init`, `mvc_core_stack_limit` and the
+`@naked` setter `mvc_core_stack_register`. A further core starts in a `@naked` function of the program: stack pointer, record address into the
+argument register, call of the setter, then its first function. Code that mvc compiles and tests before the register is set reads through
+whatever the register holds. **Nothing detects an unset or overwritten register.**
+
+| Limit | Meaning |
+| :--- | :--- |
+| registers that lower privilege can write | `tp`, `$tp`, `THREADPTR`, `UGP`, `%g7`, and GS on x86: every entry from such code restores the register in assembly before any tested function, `@interrupt` functions included |
+| `arm64` above EL1 | `TPIDR_EL1` may be written by a system running below; firmware at EL2 or EL3 beside one must restore it |
+| the one word libraries | `rtos/stack_word`, `rtos/stack_limit` and `rtos/rtthread_stacks` are refused with `=core`; a table of threads for several cores is not written |
+| `core/pico_second` | its entry function is tested at its first instruction: on the RISC-V cores of the RP2350 it must be a `@naked` function that sets `tp` first |
+| further processor of the GR712RC | `mvc_further_processor` (`@naked`) sets `%g7` |
+| faults before `main` | a fault of the first core before the start up code has set the register is not reported reliably |
+
+Test sources `run/thread_stack_limit`, `run/parts/core_stack` and cases `thread_stack_core_*` (not run). Sources added for this section, read
+2026-12-05, reference only: `include/arch/aarch64/arch_helpers.h` of `ARM-software/arm-trusted-firmware` (BSD-3-Clause), `sys/arm/include/sysreg.h`
+of FreeBSD (BSD-2-Clause), `cmsis_gcc.h`, `m-profile/cmsis_gcc_m.h` and the Cortex-M0, M0+ and M33 core headers of `ARM-software/CMSIS_6`
+(Apache-2.0), `riscv-cc.adoc` of `riscv-non-isa/riscv-elf-psabi-doc` (CC BY 4.0).

@@ -197,6 +197,7 @@ $fn: chip_startup_arm(ptr cx, ptr b) -> void {
     }
     chip_line(cx, b, "    ldr r0, =__mvc_bss_start\n    ldr r1, =__mvc_bss_end\n    mov r2, #0\n    b 4f");
     chip_line(cx, b, "3:\n    str r2, [r0], #4\n4:\n    cmp r0, r1\n    blo 3b");
+    chip_core_register(cx, b);
     chip_line(cx, b, "    bl main\n5:\n    b 5b\n    .ltorg");
     chip_entry_label(cx, b, "mvc_default_vector");
     $if (bare_on(cx)) { chip_line(cx, b, "    ldr pc, =mvc_fault_entry\n    .ltorg"); }
@@ -337,6 +338,7 @@ $fn: chip_startup_sparc(ptr cx, ptr b) -> void {
     }
     chip_line(cx, b, "    set __mvc_bss_start, %o0\n    set __mvc_bss_end, %o1\n    ba 5f\n    nop");
     chip_line(cx, b, "4:\n    st %g0, [%o0]\n    add %o0, 4, %o0\n5:\n    cmp %o0, %o1\n    blu 4b\n    nop");
+    chip_core_register(cx, b);
     chip_line(cx, b, "    call main\n    nop\n    wr %g0, 0xfc0, %psr");
     chip_sparc_wait(cx, b);
     chip_line(cx, b, "6:\n    ba 6b\n    nop");
@@ -415,6 +417,7 @@ $fn: chip_startup_powerpc(ptr cx, ptr b) -> void {
     }
     chip_line(cx, b, "    lis %r3, __mvc_bss_start@ha\n    addi %r3, %r3, __mvc_bss_start@l\n    lis %r4, __mvc_bss_end@ha\n    addi %r4, %r4, __mvc_bss_end@l\n    li %r6, 0\n    b 4f");
     chip_line(cx, b, "3:\n    stw %r6, 0(%r3)\n    addi %r3, %r3, 4\n4:\n    cmplw %r3, %r4\n    blt 3b");
+    chip_core_register(cx, b);
     chip_line(cx, b, "    bl main\n5:\n    b 5b");
     chip_entry_label(cx, b, "mvc_default_vector");
     $if (bare_on(cx)) { chip_line(cx, b, "    b mvc_fault_entry"); }
@@ -450,6 +453,7 @@ $fn: chip_startup_loongarch(ptr cx, ptr b) -> void {
     }
     chip_line(cx, b, "    la.local $t0, __mvc_bss_start\n    la.local $t1, __mvc_bss_end\n    b 4f");
     chip_line(cx, b, "3:\n    st.d $zero, $t0, 0\n    addi.d $t0, $t0, 8\n4:\n    bltu $t0, $t1, 3b");
+    chip_core_register(cx, b);
     chip_line(cx, b, "    bl main\n5:\n    b 5b");
     chip_entry_label(cx, b, "mvc_default_vector");
     $if (bare_on(cx)) { chip_line(cx, b, "    b mvc_fault_entry"); }

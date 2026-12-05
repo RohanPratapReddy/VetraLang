@@ -179,6 +179,8 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, "--target=xtensa");
         # entry, call8 and retw belong to the Windowed Register Option, which the assembler of clang is told through its own option
         $if (rd(cx, X_XT_CALL0) == 0) { assembler_feature(cx, l, "+windowed"); }
+        # the stack tests of --thread-stack-limit=core read the user register THREADPTR
+        $if (thread_limit_core(cx)) { assembler_feature(cx, l, "+threadptr"); }
         # the start up code of a chip writes special registers of these options
         $if (rd(cx, X_CHIP) != 0) {
             assembler_feature(cx, l, "+exception");

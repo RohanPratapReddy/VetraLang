@@ -59,6 +59,9 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --stack-probe           probe large frames in firmware and kernel code too (user programs always do)\n");
     put_str(fd, "  --thread-stack-limit    firmware and kernel builds (not wasm32):the stack test reads the limit of the running thread from\n");
     put_str(fd, "                          the word mvc_stack_limit, which the program sets at every switch (library/rtos/stack_limit)\n");
+    put_str(fd, "  --thread-stack-limit=core\n");
+    put_str(fd, "                          the same for several cores: each finds its limit through a register of the core that the start up\n");
+    put_str(fd, "                          code sets (library/rtos/core_stack); refused on targets without such a register\n");
     put_str(fd, "  --armv6m-masked-atomics kernel builds for armv6m: atomic_fetch_add and atomic_compare_exchange mask the interrupts around a\n");
     put_str(fd, "                          load and a store. Safe against interrupts of one processor only: not two cores, NMI or HardFault; privileged\n");
     put_str(fd, "                          code only (a build that writes CONTROL or uses the second core libraries is refused; else it traps)\n");
@@ -182,6 +185,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--gc-sections")) { wr(cx, X_SECTIONS, 1); }
         $else $if (str_eq(w, "--stack-probe")) { wr(cx, X_PROBE, 1); }
         $else $if (str_eq(w, "--thread-stack-limit")) { wr(cx, X_THREAD_LIMIT, 1); }
+        $else $if (str_eq(w, "--thread-stack-limit=core")) { wr(cx, X_THREAD_LIMIT, THREAD_LIMIT_CORE); }
         $else $if (str_eq(w, "--armv6m-masked-atomics")) { wr(cx, X_MASKED_ATOMICS, 1); }
         $else $if (str_eq(w, "-g")) { wr(cx, X_DEBUG, 1); }
         $else $if (str_eq(w, "--format=elf")) { wr(cf, CF_FORMAT, 0); }
@@ -356,6 +360,23 @@ $fn: check_thread_limit(ptr cx) -> void {
     $if (rd(cx, X_THREAD_LIMIT) == 0) { $ret; }
     $if (wasm_objects(cx)) { die("error[thread_stack_limit]: wasm32 always tests the stack of local variables against the word mvc_stack_limit: leave --thread-stack-limit out and set that word"); }
     $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[thread_stack_limit]: --thread-stack-limit belongs to firmware and kernel builds; the threads of a user program have the guard pages of the system"); }
+    $if (thread_limit_core(cx)) { check_core_limit(cx); }
+}
+# --thread-stack-limit=core needs a register of each core that software may set, as its maker documents it
+$fn: check_core_limit(ptr cx) -> void {
+    $var: ptr register <- core_register_name(cx);
+    $if (register as int64 == 0) {
+        die("error[thread_stack_limit]: --thread-stack-limit=core: mvc names no per core register for this target. Cortex-M (Arm's core headers list none; ARMv8-M has the hardware limits MSPLIM and PSPLIM, which the program may set itself), ARMv4T, ARMv5TE, AVR, MSP430, MIPS32 and wasm32 are refused");
+    }
+    $if (rd(cx, X_TARGET) == TARGET_XTENSA && (!chip_given(cx) || !chip_has(cx, "xtensa.threadptr") || !chip_is(cx, "xtensa.threadptr", "yes"))) {
+        die("error[thread_stack_limit]: --thread-stack-limit=core on xtensa needs a chip description that states the Thread Pointer Option (xtensa.threadptr: yes): not every core has THREADPTR (the ESP8266 has not)");
+    }
+    $if (rd(cx, X_TARGET) == TARGET_X86 && chip_given(cx)) {
+        die("error[thread_stack_limit]: --thread-stack-limit=core on 32 bit x86: GS reaches a record only through a segment descriptor of the program; the start up code mvc writes for a chip has none and runs checked code at once");
+    }
+    put_str(2, "note[core_stack_limit]: every stack test reads this core's record through ");
+    put_str(2, register);
+    put_str(2, ": set it before the first function that is not @naked runs on a core, and restore it in assembly on every entry from code that may have changed it\n");
 }
 # --armv6m-masked-atomics: only where there is nothing better (ARMv6-M) and where atomics exist (the kernel profile). The build says what
 # the substitute does not cover
@@ -567,6 +588,8 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     load_wide(cx);
     # without the option the stack tests would not read what the library writes
     $if (rd(cx, X_THREAD_LIMIT) == 0 && !wasm_objects(cx) && was_loaded(cx, join_text(cx, rdp(cx, X_LIBRARY), "/rtos/stack_word.vtra"))) { die("error[thread_stack_limit]: library/rtos/stack_limit and library/rtos/stack_word set the word that only a build with --thread-stack-limit tests: give the option"); }
+    $if (thread_limit_core(cx) && was_loaded(cx, join_text(cx, rdp(cx, X_LIBRARY), "/rtos/stack_word.vtra"))) { die("error[thread_stack_limit]: library/rtos/stack_limit and library/rtos/stack_word keep one word for one processor; with --thread-stack-limit=core use library/rtos/core_stack"); }
+    $if (!thread_limit_core(cx) && was_loaded(cx, join_text(cx, rdp(cx, X_LIBRARY), "/rtos/core_stack.vtra"))) { die("error[thread_stack_limit]: library/rtos/core_stack keeps a record for each core, which only a build with --thread-stack-limit=core reads: give the option"); }
     check_masked_libraries(cx);
     apply_changes(cx);
     check_exercised(cx);

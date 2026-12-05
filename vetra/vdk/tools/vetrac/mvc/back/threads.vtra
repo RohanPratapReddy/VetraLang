@@ -4,7 +4,7 @@ $lang: 6;
 # the word mvc_stack_limit instead of the symbol __mvc_stack_limit of the linker script. The word starts as that symbol; the switch hook of
 # the program stores the lowest address of the stack of the thread that runs next (library/rtos/stack_limit.vtra). A report of a passed
 # limit puts the symbol back before it moves to the top of the first stack, so that the report itself passes its tests. One word serves one
-# processor: a system that runs threads on several at once needs one word for each, which is not built.
+# processor: a system that runs threads on several at once builds with --thread-stack-limit=core (below).
 #
 # x86_64, AArch64 and RV64 firmware and kernel code has no stack test of its own: only with the option does a development build make one,
 # at the entry of every function that is not @naked. A function that would pass the limit executes an undefined instruction before it
@@ -17,6 +17,44 @@ $fn: limit_symbol(ptr cx) -> ptr {
     $ret "__mvc_stack_limit";
 }
 $fn: thread_limit_on(ptr cx) -> bool { $ret rd(cx, X_THREAD_LIMIT) != 0; }
+
+# ---- one limit for each core (--thread-stack-limit=core) -------------------------------------------------------------------------------
+# A register of the core holds the address of that core's record: three words, the lowest address of the stack in force, the lowest
+# address of the stack the report of this core runs on, and the top of that stack. Every stack test reads the first word through the
+# register. The program's start up code sets the register before the first function that is tested; the start up code mvc writes for a chip
+# does it for the first core, with the weak record mvc_stack_limit (the limit of the linker script twice and the top of the first stack).
+# The registers, from the documents of their makers (docs/platform/vdk/29-mvc-chips.md, Section 14):
+#   x86_64 and i386       the base of GS                          arm64           TPIDR_EL1
+#   armv6k, armv7a, armv7r (ARM or Thumb)  TPIDRPRW               riscv32, riscv64, loongarch64   tp
+#   xtensa                THREADPTR, where the core has it        hexagon         UGP
+#   powerpc               SPRG3                                   sparc           %g7
+$const: int64 THREAD_LIMIT_CORE <- 2;
+$fn: thread_limit_core(ptr cx) -> bool { $ret rd(cx, X_THREAD_LIMIT) == THREAD_LIMIT_CORE; }
+# the register of the target, or null where mvc names none
+$fn: core_register_name(ptr cx) -> ptr {
+    $var: int64 t <- rd(cx, X_TARGET);
+    $if (t == TARGET_X86_64 || t == TARGET_X86) { $ret "the base of GS"; }
+    $if (t == TARGET_ARM64) { $ret "TPIDR_EL1"; }
+    $if (t == TARGET_RISCV64 || t == TARGET_RISCV32 || t == TARGET_LOONGARCH64) { $ret "tp"; }
+    $if (t == TARGET_THUMB && !arm_before_v6(cx) && (rd(cx, X_CORE) == CORE_ARMV6K || arm_application_or_real_time(cx))) { $ret "TPIDRPRW"; }
+    $if (t == TARGET_XTENSA) { $ret "THREADPTR"; }
+    $if (t == TARGET_HEXAGON) { $ret "UGP"; }
+    $if (t == TARGET_POWERPC) { $ret "SPRG3"; }
+    $if (t == TARGET_SPARC) { $ret "%g7"; }
+    $ret 0 as ptr;
+}
+# the instructions of the start up code of a chip that point the register of the first core at the weak record; nothing without the option
+$fn: chip_core_register(ptr cx, ptr b) -> void {
+    $if (!thread_limit_core(cx)) { $ret; }
+    $var: int64 t <- rd(cx, X_TARGET);
+    $if (t == TARGET_RISCV32) { chip_line(cx, b, "    la tp, mvc_stack_limit"); }
+    $else $if (t == TARGET_THUMB) { chip_line(cx, b, "    ldr r0, =mvc_stack_limit\n    mcr p15, 0, r0, c13, c0, 4"); }
+    $else $if (t == TARGET_XTENSA) { chip_line(cx, b, "    movi a2, mvc_stack_limit\n    wur.threadptr a2"); }
+    $else $if (t == TARGET_LOONGARCH64) { chip_line(cx, b, "    la.local $tp, mvc_stack_limit"); }
+    $else $if (t == TARGET_POWERPC) { chip_line(cx, b, "    lis %r3, mvc_stack_limit@ha\n    addi %r3, %r3, mvc_stack_limit@l\n    mtspr 275, %r3"); }
+    $else $if (t == TARGET_SPARC) { chip_line(cx, b, "    set mvc_stack_limit, %g7"); }
+    $else { die("error[thread_stack_limit]: the start up code mvc writes for this chip does not set a register of the core for --thread-stack-limit=core"); }
+}
 # the targets whose pointers have 64 bits and whose test is made here and not by the bare run time
 $fn: wide_limit_target(ptr cx) -> bool {
     $var: int64 t <- rd(cx, X_TARGET);
@@ -42,7 +80,8 @@ $fn: x_limit_test(ptr cx, ptr f, int64 frame) -> void {
     out_line(cx, "    movq %rsp, %r11");
     out_with(cx, "    subq $", wide_limit_need(f, frame), ", %r11");
     out_line(cx, "    jb 86f");
-    out_line(cx, "    cmpq mvc_stack_limit(%rip), %r11");
+    $if (thread_limit_core(cx)) { out_line(cx, "    cmpq %gs:0, %r11"); }
+    $else { out_line(cx, "    cmpq mvc_stack_limit(%rip), %r11"); }
     out_line(cx, "    jae 87f");
     out_line(cx, "86:");
     out_line(cx, "    ud2");
@@ -55,8 +94,13 @@ $fn: arm_limit_test(ptr cx, ptr f, int64 frame) -> void {
     out_line(cx, "    mov x16, sp");
     out_line(cx, "    subs x16, x16, x17");
     out_line(cx, "    b.lo 86f");
-    out_line(cx, "    adrp x17, mvc_stack_limit");
-    out_line(cx, "    ldr x17, [x17, :lo12:mvc_stack_limit]");
+    $if (thread_limit_core(cx)) {
+        out_line(cx, "    mrs x17, tpidr_el1");
+        out_line(cx, "    ldr x17, [x17]");
+    } $else {
+        out_line(cx, "    adrp x17, mvc_stack_limit");
+        out_line(cx, "    ldr x17, [x17, :lo12:mvc_stack_limit]");
+    }
     out_line(cx, "    cmp x16, x17");
     out_line(cx, "    b.hs 87f");
     out_line(cx, "86:");
@@ -69,8 +113,11 @@ $fn: rv_limit_test(ptr cx, ptr f, int64 frame) -> void {
     out_with(cx, "    li t0, ", wide_limit_need(f, frame), "");
     out_line(cx, "    bltu sp, t0, 86f");
     out_line(cx, "    sub t0, sp, t0");
-    out_line(cx, "    la t1, mvc_stack_limit");
-    out_line(cx, "    ld t1, 0(t1)");
+    $if (thread_limit_core(cx)) { out_line(cx, "    ld t1, 0(tp)"); }
+    $else {
+        out_line(cx, "    la t1, mvc_stack_limit");
+        out_line(cx, "    ld t1, 0(t1)");
+    }
     out_line(cx, "    bgeu t0, t1, 87f");
     out_line(cx, "86:");
     out_line(cx, "    unimp");
@@ -88,12 +135,24 @@ $fn: thread_limit_word(ptr cx) -> void {
     out_line(cx, "    .section .data.mvc_stack_limit,\"aw\",%progbits");
     # a 64 bit target without a linker script of mvc need not define the symbol
     $if (wide_limit_target(cx)) { out_line(cx, "    .weak __mvc_stack_limit"); }
+    $var: int64 words <- 1;
+    $if (thread_limit_core(cx)) {
+        words <- 3;
+        $if (wide_limit_target(cx)) { out_line(cx, "    .weak __mvc_stack_top"); }
+    }
     out_line(cx, "    .weak mvc_stack_limit");
     out_with(cx, "    .p2align ", shift, "");
     out_line(cx, "    .type mvc_stack_limit,%object");
-    out_with(cx, "    .size mvc_stack_limit,", bytes, "");
+    out_with(cx, "    .size mvc_stack_limit,", bytes * words, "");
     out_line(cx, "mvc_stack_limit:");
-    $if (bytes == 2) { out_line(cx, "    .2byte __mvc_stack_limit"); }
-    $else $if (bytes == 8) { out_line(cx, "    .8byte __mvc_stack_limit"); }
-    $else { out_line(cx, "    .4byte __mvc_stack_limit"); }
+    thread_limit_value(cx, bytes, "__mvc_stack_limit");
+    $if (words == 3) {
+        thread_limit_value(cx, bytes, "__mvc_stack_limit");
+        thread_limit_value(cx, bytes, "__mvc_stack_top");
+    }
+}
+$fn: thread_limit_value(ptr cx, int64 bytes, ptr symbol) -> void {
+    $if (bytes == 2) { out_named(cx, "    .2byte ", symbol, ""); }
+    $else $if (bytes == 8) { out_named(cx, "    .8byte ", symbol, ""); }
+    $else { out_named(cx, "    .4byte ", symbol, ""); }
 }

@@ -54,8 +54,11 @@ $fn: r32_stack_test(ptr cx, int64 need) -> void {
     rv_constant(cx, "t1", need);
     out_with(cx, "    bltu sp, t1, .Lno", label, "");
     out_line(cx, "    sub t1, sp, t1");
-    out_named(cx, "    la t0, ", limit_symbol(cx), "");
-    $if (thread_limit_on(cx)) { out_line(cx, "    lw t0, 0(t0)"); }
+    $if (thread_limit_core(cx)) { out_line(cx, "    lw t0, 0(tp)"); }
+    $else {
+        out_named(cx, "    la t0, ", limit_symbol(cx), "");
+        $if (thread_limit_on(cx)) { out_line(cx, "    lw t0, 0(t0)"); }
+    }
     out_with(cx, "    bgeu t1, t0, .Lok", label, "");
     out_with(cx, ".Lno", label, ":");
     out_with(cx, "    jump .Lbs", site, ", t0");
@@ -169,11 +172,17 @@ $fn: r32_runtime(ptr cx) -> void {
     bare_routine(cx, "mvc_bare_stack");
     $if (thread_limit_on(cx)) {
         $if (machine) { out_line(cx, "    csrci mstatus, 8"); } $else { out_line(cx, "    csrci sstatus, 2"); }
-        out_line(cx, "    la t0, __mvc_stack_limit");
-        out_line(cx, "    la t1, mvc_stack_limit");
-        out_line(cx, "    sw t0, 0(t1)");
+        $if (thread_limit_core(cx)) {
+            out_line(cx, "    lw t0, 4(tp)");
+            out_line(cx, "    sw t0, 0(tp)");
+        } $else {
+            out_line(cx, "    la t0, __mvc_stack_limit");
+            out_line(cx, "    la t1, mvc_stack_limit");
+            out_line(cx, "    sw t0, 0(t1)");
+        }
     }
-    out_line(cx, "    la sp, __mvc_stack_top");
+    $if (thread_limit_core(cx)) { out_line(cx, "    lw sp, 8(tp)"); }
+    $else { out_line(cx, "    la sp, __mvc_stack_top"); }
     out_line(cx, "    tail mvc_bare_report");
     bare_routine_end(cx, "mvc_bare_stack");
     bare_routine(cx, "mvc_fault_entry");

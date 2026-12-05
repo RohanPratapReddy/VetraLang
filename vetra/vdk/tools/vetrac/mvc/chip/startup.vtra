@@ -332,6 +332,7 @@ $fn: chip_startup_riscv(ptr cx, ptr b) -> void {
     }
     chip_riscv_range(cx, b, "__mvc_bss_start", "__mvc_bss_end");
     chip_line(cx, b, "    j 4f\n3:\n    sw zero, 0(t0)\n    addi t0, t0, 4\n4:\n    bltu t0, t1, 3b");
+    chip_core_register(cx, b);
     chip_line(cx, b, "    call main\n5:\n    j 5b");
     # a boot block of this processor stays in the first 4 KiB, behind the reset code at the start of the image
     chip_boot_block(cx, b, ".mvc.init,\"ax\"");
@@ -463,6 +464,7 @@ $fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
     chip_line(cx, b, "    movi a2, __mvc_bss_start\n    movi a3, __mvc_bss_end\n    movi a5, 0\n    j 4f");
     chip_line(cx, b, "3:\n    s32i a5, a2, 0\n    addi a2, a2, 4\n4:\n    bltu a2, a3, 3b");
     chip_flash_cache(cx, b);
+    chip_core_register(cx, b);
     $if (xt_call0(cx) && chip_flash(cx)) { chip_line(cx, b, "    movi a0, main\n    callx0 a0"); }
     $else $if (xt_call0(cx)) { chip_line(cx, b, "    call0 main"); }
     $else $if (chip_flash(cx)) { chip_line(cx, b, "    movi a9, main\n    callx8 a9"); }
