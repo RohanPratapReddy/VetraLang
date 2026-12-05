@@ -4,9 +4,10 @@ $lang: 6;
 #         accepts connections on the listener of bke_listen until bke_shutdown (or max_conns accepted connections when max_conns is not 0, used by tests) and serves them. Each connection is served by the loop below,
 #         in this process (fork_per_conn 0: sequential, state shared) or in a child process (fork_per_conn 1: a slow client never blocks the others; middleware state is then per connection process).
 #         At the stop request the state moves to draining, the loop waits for the children up to drain_timeout_ms and the state becomes stopped. Result 0, ERR_BACKEND_DRAIN_TIMEOUT when children outlived the drain.
-#         More than max_conns concurrent connection processes are answered 503 (ERR_BACKEND_OVERLOADED) and counted in s.rejected.
-#         Standard output and error are flushed before each fork, so a child holds none of the parent's pending bytes. A child flushes what it wrote and ends with the raw system call (status 120 when the
-#         flush fails): no end of process hook runs in it, neither the parent's nor one the handler registered there. Buffered streams the handler keeps itself are for the handler to close.
+#         More than max_conns concurrent connection processes (never more than BKE_CHILD_MOST, 1024) are answered 503 (ERR_BACKEND_OVERLOADED) and counted in s.rejected. The loop waits only for the connection
+#         processes it started, never for other children of the program.
+#         Standard output and error are flushed before each fork, so a child holds none of the parent's pending bytes. A child flushes what it wrote and ends through process_exit (status 120 when the
+#         flush fails): the hooks the handler registered in that process run, the parent's do not. Buffered streams the handler keeps itself are for the handler to close.
 #   bke_serve_connection(&BkeServer s, &NetSocket c, &BkeStack stack, $fn(&BkeCtx) -> int64 handler) -> int64
 #         the keep-alive loop of one accepted connection: reads the head with the header deadline (slowloris: 408 and close when the head is not complete in header_timeout_ms from its first byte; an idle connection
 #         is closed after idle_timeout_ms without a byte), applies the Host policy (allowed_hosts, 421), the limits (431, 413 before reading the body, 100-continue after the check), reads the body at least at
@@ -28,6 +29,9 @@ $import: ../middleware/apply;
 $import: ./listener;
 $import: ./tls;
 
+$const: uint64 BKE_CHILD_MOST <- 1024;
+# the process numbers of the running connection processes: the first s.children entries
+$buf[int64:1024] bke_child_pids;
 $buf[uint8:65536] bke_rbuf;
 $buf[uint8:1114112] bke_rawbody;
 $buf[uint8:1048576] bke_bodydec;
@@ -325,26 +329,35 @@ $fn:"bke_response_status_line_for"(&BkeCtx x, uint64 clen, bool close, &[uint8] 
     $ret;
 }
 
-$fn:"bke_reap"(&BkeServer s, bool block) {
+# Collects the connection processes that have ended. Only the processes this loop started are waited for, by number:
+# other children of the program stay for their owner to wait for. A number the system no longer knows as a child
+# (collected elsewhere, or child signals ignored) is dropped too.
+$fn:"bke_reap"(&BkeServer s) {
     $var: int64 ws <- 0;
     $var: int64 r <- 0;
-    $loop {
-        r <- os_sys_wait(0 - 1, &ws, 1);
-        $if (r <= 0) { $break; }
-        $if (s.children > 0) { s.children -= 1; }
+    $var: uint64 i <- 0;
+    $while (i < s.children) {
+        r <- os_sys_wait(bke_child_pids[i], &ws, 1);
+        $if (r == 0 || r == 0 - 4) {
+            i += 1;
+        } $else {
+            s.children -= 1;
+            bke_child_pids[i] <- bke_child_pids[s.children];
+        }
     }
     $ret;
 }
 
-# the end of a connection process: its own output is written; the raw call leaves the hooks inherited from the parent alone
+# the end of a connection process: its output is written, then the hooks it registered itself run (those of the
+# parent do not run in a forked process)
 $fn:"bke_end_connection_process"() {
     $var: int64 code <- 0;
     $if (io_flush_all() < 0) { code <- 120; }
-    os_sys_exit(code);
+    process_exit(code);
     $ret;
 }
 
-$fn:"bke_serve"(&BkeServer s,&BkeStack stack, $fn(&BkeCtx) -> int64 handler, uint64 max_conns) -> int64 {
+$fn:"bke_serve"(&BkeServer s, &BkeStack stack,$fn(&BkeCtx) -> int64 handler, uint64 max_conns) -> int64 {
     $var: NetSocket cs;
     $var: Arr[uint8:16] pf;
     $var: int64 r <- 0;
@@ -363,7 +376,7 @@ $fn:"bke_serve"(&BkeServer s,&BkeStack stack, $fn(&BkeCtx) -> int64 handler, uin
     $var: uint64 k <- 0;
     $if (s.lsock.state != NET_SOCK_LISTENING) { $ret ERR_BACKEND_LIFECYCLE_HOOK_FAILED; }
     $while (s.state != 3 && s.state != 4) {
-        bke_reap(s, false);
+        bke_reap(s);
         $if (max_conns != 0 && accepted >= max_conns) { $break; }
         # poll the listener and the shutdown pipe
         pf[0] <- (s.lsock.fd & 255) as uint8; pf[1] <- ((s.lsock.fd >&s 8) & 255) as uint8; pf[2] <- 0; pf[3] <- 0; pf[4] <- 1; pf[5] <- 0; pf[6] <- 0; pf[7] <- 0;
@@ -379,7 +392,7 @@ $fn:"bke_serve"(&BkeServer s,&BkeStack stack, $fn(&BkeCtx) -> int64 handler, uin
             $if (net_socket_accept(&s.lsock, &cs) != 0) { $continue; }
             accepted += 1;
             $if (s.fork_per_conn == 1) {
-                $if (s.children >= s.max_conns) {
+                $if (s.children >= s.max_conns || s.children >= BKE_CHILD_MOST) {
                     s.rejected += 1;
                     hc_hdr_init(&hh, hi[0:4], ha[0:256]);
                     bke_error_to_problem(ERR_BACKEND_OVERLOADED, 0, "", oj[0:512], &n, &st2);
@@ -396,7 +409,10 @@ $fn:"bke_serve"(&BkeServer s,&BkeStack stack, $fn(&BkeCtx) -> int64 handler, uin
                     bke_serve_connection(s, &cs, stack, handler);
                     bke_end_connection_process();
                 }
-                $if (pid > 0) { s.children += 1; }
+                $if (pid > 0) {
+                    bke_child_pids[s.children] <- pid;
+                    s.children += 1;
+                }
                 net_socket_close(&cs);
             } $else {
                 bke_serve_connection(s, &cs, stack, handler);
@@ -407,7 +423,7 @@ $fn:"bke_serve"(&BkeServer s,&BkeStack stack, $fn(&BkeCtx) -> int64 handler, uin
     $if (next != 99) { s.state <- next; }
     deadline <- bke_clock_ms(1) + s.drain_timeout_ms;
     $while (s.children > 0 && bke_clock_ms(1) < deadline) {
-        bke_reap(s, false);
+        bke_reap(s);
         $if (s.children > 0) { os_sys_sleep_ns(10000000); }
     }
     next <- bke_fsm_next(s.state, 7);
