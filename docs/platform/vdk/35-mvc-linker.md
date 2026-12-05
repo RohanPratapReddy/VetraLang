@@ -87,6 +87,21 @@ For the last two the ELF byte offsets and the processor's addresses differ; thei
 
 ## 7. What is written
 
-Nothing yet. Source files will be `output/link.vtra` (objects, symbols, layout, image), `output/link_script.vtra` and one relocation file per
-family. The check against LLD (same objects and script through both, loaded bytes and symbol values compared) is a test to be written for the
-runners; no workflow is started or changed by this page.
+The first family, Arm 32 bit (little endian): `output/link.vtra` (objects, symbols), `output/link_script.vtra` (Section 3, layout) and
+`output/link_arm.vtra` (relocations, debugging sections, image). `--ld=mvc` selects it; every link prints `note[own_linker]`. Further families
+get one relocation file each; every other target is refused by `--ld=mvc`.
+
+| Point | As built |
+| :--- | :--- |
+| relocations | those of Section 5 row 1 and `MOVW_ABS_NC` (43), `MOVT_ABS` (44), `THM_MOVW_ABS_NC` (47), `THM_MOVT_ABS` (48), which `clang` writes for Armv7-M |
+| weak references nothing defines | value 0; `THM_CALL` and `CALL` become no operations; relative words get the place; a jump to one is refused |
+| image | one loaded segment for each output section; local (with the code and data marks) and global symbols; `--format=binary` writes the loaded bytes by load address, gaps zero |
+| refused besides Section 3 | `--pic`, section garbage collection, `--format=efi` and `esp`, images without a script |
+| `.ARM.exidx` | `clang` writes it into C objects and the scripts of the chips have no pattern for it: such a link is refused until the program's script places or discards it |
+| input | `STB_GNU_UNIQUE` is refused as an unknown binding |
+
+Seen on 2026-12-05 (builds only, nothing run on a processor): a small program linked for the Arm chips of `library/chips`, with the settings a
+board has to give where a description asks; one link with a `clang` object with debug information (`llvm-dwarfdump --verify` accepted the
+image); for one chip the flat image equalled `llvm-objcopy -O binary` of the linked ELF. That is not a comparison with another linker. The
+check against LLD (same objects and script through both, loaded bytes and symbol values compared) is a test to be written for the runners; no
+workflow is started or changed by this page. The tests of what is written are `tests/vdk/tools/mvc/run/own_linker.vtra` (not yet run).

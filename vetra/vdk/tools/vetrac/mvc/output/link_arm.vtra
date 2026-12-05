@@ -1,0 +1,446 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of 32 bit Arm (names, numbers and operations: aaelf32.rst of ARM-software/abi-aa; the fields of the Thumb
+# and Arm branch instructions are checked against what the assembler of the build host writes), the debugging sections, the image and the
+# order of the work. No veneer is made and no call changes the instruction set: both are errors.
+
+$const: int64 R_ARM_NONE <- 0;
+$const: int64 R_ARM_ABS32 <- 2;
+$const: int64 R_ARM_REL32 <- 3;
+$const: int64 R_ARM_THM_CALL <- 10;
+$const: int64 R_ARM_CALL <- 28;
+$const: int64 R_ARM_JUMP24 <- 29;
+$const: int64 R_ARM_THM_JUMP24 <- 30;
+$const: int64 R_ARM_TARGET1 <- 38;
+$const: int64 R_ARM_V4BX <- 40;
+$const: int64 R_ARM_PREL31 <- 42;
+$const: int64 R_ARM_MOVW_ABS_NC <- 43;
+$const: int64 R_ARM_MOVT_ABS <- 44;
+$const: int64 R_ARM_THM_MOVW_ABS_NC <- 47;
+$const: int64 R_ARM_THM_MOVT_ABS <- 48;
+
+$fn: lk_sign(int64 v, int64 bits) -> int64 { $ret (v <&s (64 - bits)) >&s (64 - bits); }
+$fn: lk_placed(ptr s) -> bool {
+    $var: ptr u <- rdp(s, LS_OUT);
+    $if (u as int64 == 0) { $ret false; }
+    $ret rdp(u, LU_NAME) as int64 != 0;
+}
+$fn: lk_bad_relocation(ptr cx, ptr s, ptr what, int64 number) -> void {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, " (relocation ");
+    buf_dec(cx, b, number);
+    buf_str(cx, b, ", section ");
+    buf_str(cx, b, rdp(s, LS_NAME));
+    buf_str(cx, b, " of ");
+    buf_str(cx, b, rdp(rdp(s, LS_OBJECT), LO_PATH));
+    buf_str(cx, b, ")");
+    buf_byte(cx, b, 0);
+    lk_die("", what, buf_data(b));
+}
+# whether the symbol of a branch is a function of the other instruction set
+$fn: lk_other_set(ptr cx, ptr ln, ptr o, int64 k, int64 value, bool thumb) -> bool {
+    $var: ptr s <- lk_symbol(o, k);
+    $var: int64 type <- byte_at(s, 12) & 15;
+    $if ((byte_at(s, 12) >&s 4) != 0) { type <- rd(lk_global(cx, ln, lk_symbol_name(o, s)), LG_TYPE); }
+    $if (type != 2) { $ret false; }
+    $ret ((value & 1) != 0) != thumb;
+}
+# one relocation: at is the byte in the image, place its address, value that of the symbol (with the Thumb bit of a Thumb function)
+$fn: lk_apply(ptr cx, ptr ln, ptr s, ptr at, int64 place, int64 type, int64 symbol, int64 value) -> void {
+    $var: ptr o <- rdp(s, LS_OBJECT);
+    $if (type == R_ARM_ABS32 || type == R_ARM_TARGET1) { lk_put32(at, value + lk_sign(lk_u32(at), 32)); $ret; }
+    $if (type == R_ARM_REL32) { lk_put32(at, value + lk_sign(lk_u32(at), 32) - place); $ret; }
+    $if (type == R_ARM_PREL31) {
+        $var: int64 word <- lk_u32(at);
+        $var: int64 x <- value + lk_sign(word, 31) - place;
+        $if (x < -1073741824 || x > 1073741823) { lk_bad_relocation(cx, s, "a value that does not fit", type); }
+        lk_put32(at, (word & 2147483648) | (x & 2147483647));
+        $ret;
+    }
+    $if (type == R_ARM_THM_CALL || type == R_ARM_THM_JUMP24) {
+        $if (lk_other_set(cx, ln, o, symbol, value, true)) { lk_bad_relocation(cx, s, "a branch from Thumb code to Arm code, which is not linked", type); }
+        $var: int64 first <- lk_u16(at);
+        $var: int64 second <- lk_u16(at + 2);
+        $var: int64 sign <- (first >&s 10) & 1;
+        $var: int64 i1 <- 1 - (((second >&s 13) & 1) ^ sign);
+        $var: int64 i2 <- 1 - (((second >&s 11) & 1) ^ sign);
+        $var: int64 addend <- lk_sign((sign <&s 24) | (i1 <&s 23) | (i2 <&s 22) | ((first & 1023) <&s 12) | ((second & 2047) <&s 1), 25);
+        $var: int64 x <- (value & -2) + addend - place;
+        $if (x < -16777216 || x > 16777214 || (x & 1) != 0) { lk_bad_relocation(cx, s, "a branch that does not reach (no veneer is made)", type); }
+        sign <- (x >&s 24) & 1;
+        $var: int64 j1 <- (1 - ((x >&s 23) & 1)) ^ sign;
+        $var: int64 j2 <- (1 - ((x >&s 22) & 1)) ^ sign;
+        lk_put16(at, (first & 63488) | (sign <&s 10) | ((x >&s 12) & 1023));
+        lk_put16(at + 2, (second & 53248) | (j1 <&s 13) | (j2 <&s 11) | ((x >&s 1) & 2047));
+        $ret;
+    }
+    $if (type == R_ARM_CALL || type == R_ARM_JUMP24) {
+        $if ((value & 1) != 0 || lk_other_set(cx, ln, o, symbol, value, false)) { lk_bad_relocation(cx, s, "a branch from Arm code to Thumb code, which is not linked", type); }
+        $var: int64 word <- lk_u32(at);
+        $var: int64 x <- value + (lk_sign(word, 24) <&s 2) - place;
+        $if (x < -33554432 || x > 33554428 || (x & 3) != 0) { lk_bad_relocation(cx, s, "a branch that does not reach (no veneer is made)", type); }
+        lk_put32(at, (word & 4278190080) | ((x >&s 2) & 16777215));
+        $ret;
+    }
+    # the halves of an address in a pair of move instructions; the addend is the field in the instruction, read as signed
+    $if (type == R_ARM_THM_MOVW_ABS_NC || type == R_ARM_THM_MOVT_ABS) {
+        $var: int64 first <- lk_u16(at);
+        $var: int64 second <- lk_u16(at + 2);
+        $var: int64 field <- ((first & 15) <&s 12) | (((first >&s 10) & 1) <&s 11) | (((second >&s 12) & 7) <&s 8) | (second & 255);
+        $var: int64 x <- value + lk_sign(field, 16);
+        $if (type == R_ARM_THM_MOVT_ABS) { x <- x >&s 16; }
+        lk_put16(at, (first & 64496) | ((x >&s 12) & 15) | (((x >&s 11) & 1) <&s 10));
+        lk_put16(at + 2, (second & 36608) | (((x >&s 8) & 7) <&s 12) | (x & 255));
+        $ret;
+    }
+    $if (type == R_ARM_MOVW_ABS_NC || type == R_ARM_MOVT_ABS) {
+        $var: int64 word <- lk_u32(at);
+        $var: int64 x <- value + lk_sign((((word >&s 16) & 15) <&s 12) | (word & 4095), 16);
+        $if (type == R_ARM_MOVT_ABS) { x <- x >&s 16; }
+        lk_put32(at, (word & 4293980160) | (((x >&s 12) & 15) <&s 16) | (x & 4095));
+        $ret;
+    }
+    lk_bad_relocation(cx, s, "a relocation type this linker does not have", type);
+}
+$fn: lk_missing(ptr cx, ptr ln, ptr o, int64 k) -> bool {
+    $if (k == 0 || (byte_at(lk_symbol(o, k), 12) >&s 4) == 0) { $ret false; }
+    $ret rd(lk_global(cx, ln, lk_symbol_name(o, lk_symbol(o, k))), LG_KIND) == LK_UNDEFINED;
+}
+$fn: lk_relocate(ptr cx, ptr ln, ptr o) -> void {
+    $var: int64 k <- 1;
+    $while (k < rd(o, LO_COUNT)) {
+        $var: ptr table <- lk_record(o, k);
+        k <- k + 1;
+        $if (rd(table, LS_TYPE) != ELF_REL) { $continue; }
+        $if (rd(table, LS_INFO) <= 0 || rd(table, LS_INFO) >= rd(o, LO_COUNT) || rd(table, LS_LINK) != rd(o, LO_SYMTAB)) { lk_die("a damaged relocation table: ", rdp(o, LO_PATH), ""); }
+        $var: ptr s <- lk_record(o, rd(table, LS_INFO));
+        $if (!lk_placed(s)) { $continue; }
+        $var: ptr u <- rdp(s, LS_OUT);
+        $var: int64 i <- 0;
+        $while (i + 8 <= rd(table, LS_SIZE)) {
+            $var: ptr e <- rdp(o, LO_DATA) + rd(table, LS_OFFSET) + i;
+            i <- i + 8;
+            $var: int64 offset <- lk_u32(e);
+            $var: int64 type <- byte_at(e, 4);
+            $var: int64 symbol <- lk_u32(e + 4) >&s 8;
+            $if (type == R_ARM_NONE || type == R_ARM_V4BX) { $continue; }
+            $if (rd(s, LS_TYPE) == ELF_NOBITS || offset + 4 > rd(s, LS_SIZE)) { lk_bad_relocation(cx, s, "a relocation outside its section", type); }
+            $var: ptr at <- rdp(u, LU_DATA) + (rd(s, LS_ADDRESS) - rd(u, LU_ADDRESS)) + offset;
+            $var: int64 place <- rd(s, LS_ADDRESS) + offset;
+            $var: int64 value <- lk_value(cx, ln, o, symbol);
+            $if (lk_missing(cx, ln, o, symbol)) {
+                # a weak reference that nothing satisfies (aaelf32): a call becomes no operation, a relative word gets the place itself
+                $if (type == R_ARM_THM_CALL) { lk_put16(at, 48896); lk_put16(at + 2, 48896); $continue; }
+                $if (type == R_ARM_CALL) { lk_put32(at, 3785359360); $continue; }
+                $if (type == R_ARM_JUMP24 || type == R_ARM_THM_JUMP24) { lk_bad_relocation(cx, s, "a jump to a weak symbol that nothing defines", type); }
+                $if (type == R_ARM_REL32 || type == R_ARM_PREL31) { value <- place; }
+            }
+            lk_apply(cx, ln, s, at, place, type, symbol, value);
+        }
+    }
+}
+# debugging sections of one name are put behind one another, at address 0
+$fn: lk_debugging(ptr cx, ptr ln) -> void {
+    $var: ptr objects <- rdp(ln, LL_OBJECTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(objects)) {
+        $var: ptr o <- list_get(objects, i) as ptr;
+        $var: int64 k <- 1;
+        $while (k < rd(o, LO_COUNT)) {
+            $var: ptr s <- lk_record(o, k);
+            k <- k + 1;
+            $if (rdp(s, LS_OUT) as int64 != 0 || (rd(s, LS_FLAGS) & ELF_ALLOC) != 0 || rd(s, LS_TYPE) != ELF_PROGBITS || !starts_with(rdp(s, LS_NAME), ".debug_")) { $continue; }
+            $var: ptr u <- 0 as ptr;
+            $var: ptr all <- rdp(ln, LL_OUTPUTS);
+            $var: int64 j <- 0;
+            $while (j < list_len(all)) {
+                $var: ptr have <- list_get(all, j) as ptr;
+                $if (str_eq(rdp(have, LU_NAME), rdp(s, LS_NAME))) { u <- have; }
+                j <- j + 1;
+            }
+            $if (u as int64 == 0) {
+                u <- alloc(cx, LU_BYTES);
+                wrp(u, LU_NAME, rdp(s, LS_NAME));
+                wrp(u, LU_PIECES, list_new(cx));
+                wrp(u, LU_WORDS, list_new(cx));
+                wr(u, LU_ALIGN, 1);
+                list_push(cx, all, u as int64);
+            }
+            $var: int64 to <- rd(s, LS_ALIGN);
+            $if (to < 1) { to <- 1; }
+            wr(s, LS_ADDRESS, (rd(u, LU_SIZE) + to - 1) // to * to);
+            wrp(s, LS_OUT, u);
+            list_push(cx, rdp(u, LU_PIECES), s as int64);
+            wr(u, LU_SIZE, rd(s, LS_ADDRESS) + rd(s, LS_SIZE));
+        }
+        i <- i + 1;
+    }
+}
+$fn: lk_complete(ptr cx, ptr ln) -> void {
+    $var: ptr objects <- rdp(ln, LL_OBJECTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(objects)) {
+        $var: ptr o <- list_get(objects, i) as ptr;
+        $var: int64 k <- 1;
+        $while (k < rd(o, LO_COUNT)) {
+            $var: ptr s <- lk_record(o, k);
+            k <- k + 1;
+            $if ((rd(s, LS_FLAGS) & ELF_ALLOC) != 0 && rd(s, LS_SIZE) != 0 && rdp(s, LS_OUT) as int64 == 0) {
+                lk_die("no pattern of the script takes this section, which occupies memory: ", rdp(s, LS_NAME), "");
+            }
+        }
+        i <- i + 1;
+    }
+    $var: ptr globals <- rdp(ln, LL_GLOBALS);
+    i <- 0;
+    $while (i < list_len(globals)) {
+        $var: ptr g <- list_get(globals, i) as ptr;
+        $if (rd(g, LG_KIND) == LK_COMMON && rd(g, LG_SECTION) == 0) { lk_die("a common symbol, and the script has no *(COMMON): ", rdp(g, LG_NAME), ""); }
+        $if (rd(g, LG_KIND) == LK_UNDEFINED && rdp(g, LG_WANTED) as int64 != 0) {
+            put_str(2, "mvc: wanted by ");
+            put_str(2, rdp(rdp(g, LG_WANTED), LO_PATH));
+            put_str(2, "\n");
+            lk_die("undefined symbol: ", rdp(g, LG_NAME), "");
+        }
+        i <- i + 1;
+    }
+}
+# the bytes of every output section that holds some
+$fn: lk_contents(ptr cx, ptr ln) -> void {
+    $var: ptr all <- rdp(ln, LL_OUTPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr u <- list_get(all, i) as ptr;
+        i <- i + 1;
+        $if (rd(u, LU_SIZE) < 0 || rd(u, LU_SIZE) > 67108864) { lk_die("an output section of more than 64 MiB: ", rdp(u, LU_NAME), ""); }
+        wrp(u, LU_DATA, alloc(cx, rd(u, LU_SIZE) + 8));
+        $var: ptr pieces <- rdp(u, LU_PIECES);
+        $var: int64 k <- 0;
+        $while (k < list_len(pieces)) {
+            $var: ptr s <- list_get(pieces, k) as ptr;
+            k <- k + 1;
+            $if (rd(s, LS_TYPE) == ELF_NOBITS) { $continue; }
+            mem_copy(rdp(u, LU_DATA) + (rd(s, LS_ADDRESS) - rd(u, LU_ADDRESS)), rdp(rdp(s, LS_OBJECT), LO_DATA) + rd(s, LS_OFFSET), rd(s, LS_SIZE));
+        }
+        $var: ptr words <- rdp(u, LU_WORDS);
+        k <- 0;
+        $while (k < list_len(words)) {
+            $var: ptr at <- rdp(u, LU_DATA) + (list_get(words, k) - rd(u, LU_ADDRESS));
+            $var: int64 b <- 0;
+            $while (b < list_get(words, k + 1)) { byte_put(at, b, list_get(words, k + 2) >&s (8 * b)); b <- b + 1; }
+            k <- k + 3;
+        }
+    }
+}
+# ---- the image --------------------------------------------------------------------------------------------------------------------------
+$fn: lk_zeros(ptr cx, ptr b, int64 n) -> void { $var: int64 i <- 0; $while (i < n) { buf_byte(cx, b, 0); i <- i + 1; } }
+$fn: lk_add16(ptr cx, ptr b, int64 v) -> void { buf_byte(cx, b, v & 255); buf_byte(cx, b, (v >&s 8) & 255); }
+$fn: lk_add32(ptr cx, ptr b, int64 v) -> void { lk_add16(cx, b, v); lk_add16(cx, b, v >&s 16); }
+$fn: lk_name_in(ptr cx, ptr table, ptr name) -> int64 {
+    $var: int64 at <- buf_len(table);
+    buf_bytes(cx, table, name, str_len(name) + 1);
+    $ret at;
+}
+$fn: lk_section_header(ptr cx, ptr h, int64 name, int64 type, int64 flags, int64 address, int64 offset, int64 size, int64 link, int64 info, int64 to, int64 entry) -> void {
+    lk_add32(cx, h, name); lk_add32(cx, h, type); lk_add32(cx, h, flags); lk_add32(cx, h, address); lk_add32(cx, h, offset);
+    lk_add32(cx, h, size); lk_add32(cx, h, link); lk_add32(cx, h, info); lk_add32(cx, h, to); lk_add32(cx, h, entry);
+}
+# the number of the section header of an output section: they follow the empty one in order, those without bytes of memory left out
+$fn: lk_section_number(ptr ln, ptr u) -> int64 {
+    $var: ptr all <- rdp(ln, LL_OUTPUTS);
+    $var: int64 n <- 1;
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr have <- list_get(all, i) as ptr;
+        $if (have as int64 == u as int64) { $ret n; }
+        $if (rd(have, LU_SIZE) != 0) { n <- n + 1; }
+        i <- i + 1;
+    }
+    $ret SHN_ABSOLUTE;
+}
+$fn: lk_locals(ptr cx, ptr ln, ptr symbols, ptr strings) -> void {
+    $var: ptr objects <- rdp(ln, LL_OBJECTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(objects)) {
+        $var: ptr o <- list_get(objects, i) as ptr;
+        i <- i + 1;
+        $var: int64 k <- 1;
+        $while (k < lk_symbol_count(o)) {
+            $var: ptr s <- lk_symbol(o, k);
+            $var: int64 type <- byte_at(s, 12) & 15;
+            $var: int64 section <- lk_u16(s + 14);
+            k <- k + 1;
+            # section and file symbols are not carried over
+            $if ((byte_at(s, 12) >&s 4) != 0 || type > 2 || section == 0 || section >= rd(o, LO_COUNT)) { $continue; }
+            $var: ptr r <- lk_record(o, section);
+            $if (!lk_placed(r)) { $continue; }
+            lk_add32(cx, symbols, lk_name_in(cx, strings, lk_symbol_name(o, s)));
+            lk_add32(cx, symbols, rd(r, LS_ADDRESS) + lk_u32(s + 4));
+            lk_add32(cx, symbols, lk_u32(s + 8));
+            buf_byte(cx, symbols, type);
+            buf_byte(cx, symbols, 0);
+            lk_add16(cx, symbols, lk_section_number(ln, rdp(r, LS_OUT)));
+        }
+    }
+}
+$fn: lk_elf(ptr cx, ptr ln, int64 entry) -> ptr {
+    $var: ptr all <- rdp(ln, LL_OUTPUTS);
+    $var: int64 loaded <- 0;
+    $var: int64 sections <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr u <- list_get(all, i) as ptr;
+        $if (rd(u, LU_SIZE) != 0) {
+            sections <- sections + 1;
+            $if ((rd(u, LU_FLAGS) & ELF_ALLOC) != 0) { loaded <- loaded + 1; }
+        }
+        i <- i + 1;
+    }
+    $var: ptr body <- buf_new(cx, 65536);
+    $var: ptr headers <- buf_new(cx, 4096);
+    $var: ptr programs <- buf_new(cx, 1024);
+    $var: ptr names <- buf_new(cx, 1024);
+    buf_byte(cx, names, 0);
+    lk_zeros(cx, headers, 40);
+    $var: int64 start <- 52 + 32 * loaded;
+    i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr u <- list_get(all, i) as ptr;
+        i <- i + 1;
+        $if (rd(u, LU_SIZE) == 0) { $continue; }
+        $while ((start + buf_len(body)) % 4 != 0) { buf_byte(cx, body, 0); }
+        $var: int64 offset <- start + buf_len(body);
+        $var: bool empty <- rd(u, LU_EMPTY) != 0 && (rd(u, LU_FLAGS) & ELF_ALLOC) != 0;
+        $var: int64 type <- ELF_PROGBITS;
+        $if (empty) { type <- ELF_NOBITS; } $else { buf_bytes(cx, body, rdp(u, LU_DATA), rd(u, LU_SIZE)); }
+        lk_section_header(cx, headers, lk_name_in(cx, names, rdp(u, LU_NAME)), type, rd(u, LU_FLAGS), rd(u, LU_ADDRESS), offset, rd(u, LU_SIZE), 0, 0, rd(u, LU_ALIGN), 0);
+        $if ((rd(u, LU_FLAGS) & ELF_ALLOC) != 0) {
+            $var: int64 held <- rd(u, LU_SIZE);
+            $if (empty) { held <- 0; }
+            $var: int64 rights <- 4;
+            $if ((rd(u, LU_FLAGS) & 1) != 0) { rights <- rights + 2; }
+            $if ((rd(u, LU_FLAGS) & 4) != 0) { rights <- rights + 1; }
+            lk_add32(cx, programs, 1); lk_add32(cx, programs, offset); lk_add32(cx, programs, rd(u, LU_ADDRESS)); lk_add32(cx, programs, rd(u, LU_LOAD));
+            lk_add32(cx, programs, held); lk_add32(cx, programs, rd(u, LU_SIZE)); lk_add32(cx, programs, rights); lk_add32(cx, programs, 1);
+        }
+    }
+    # the symbols: first the local ones of the objects (among them the marks that tell code from data), then the global ones
+    $var: ptr symbols <- buf_new(cx, 4096);
+    $var: ptr strings <- buf_new(cx, 4096);
+    buf_byte(cx, strings, 0);
+    lk_zeros(cx, symbols, 16);
+    lk_locals(cx, ln, symbols, strings);
+    $var: int64 first_global <- buf_len(symbols) // 16;
+    $var: ptr globals <- rdp(ln, LL_GLOBALS);
+    i <- 0;
+    $while (i < list_len(globals)) {
+        $var: ptr g <- list_get(globals, i) as ptr;
+        i <- i + 1;
+        $var: int64 kind <- rd(g, LG_KIND);
+        $if (kind == LK_UNDEFINED) { $continue; }
+        $var: int64 section <- SHN_ABSOLUTE;
+        # a common symbol that took its room keeps the output section in the place of an object
+        $if (kind == LK_COMMON) { section <- lk_section_number(ln, rdp(g, LG_OBJECT)); }
+        $if (kind != LK_SCRIPT && kind != LK_COMMON && rd(g, LG_SECTION) != SHN_ABSOLUTE) {
+            $var: ptr r <- lk_record(rdp(g, LG_OBJECT), rd(g, LG_SECTION));
+            $if (!lk_placed(r)) { $continue; }
+            section <- lk_section_number(ln, rdp(r, LS_OUT));
+        }
+        $var: int64 binding <- 1;
+        $if (kind == LK_WEAK) { binding <- 2; }
+        lk_add32(cx, symbols, lk_name_in(cx, strings, rdp(g, LG_NAME)));
+        lk_add32(cx, symbols, lk_global_value(g));
+        lk_add32(cx, symbols, rd(g, LG_SIZE));
+        buf_byte(cx, symbols, binding * 16 + rd(g, LG_TYPE));
+        buf_byte(cx, symbols, 0);
+        lk_add16(cx, symbols, section);
+    }
+    $while ((start + buf_len(body)) % 4 != 0) { buf_byte(cx, body, 0); }
+    lk_section_header(cx, headers, lk_name_in(cx, names, ".symtab"), ELF_SYMTAB, 0, 0, start + buf_len(body), buf_len(symbols), sections + 2, first_global, 4, 16);
+    buf_bytes(cx, body, buf_data(symbols), buf_len(symbols));
+    lk_section_header(cx, headers, lk_name_in(cx, names, ".strtab"), ELF_STRTAB, 0, 0, start + buf_len(body), buf_len(strings), 0, 0, 1, 0);
+    buf_bytes(cx, body, buf_data(strings), buf_len(strings));
+    $var: int64 own <- lk_name_in(cx, names, ".shstrtab");
+    lk_section_header(cx, headers, own, ELF_STRTAB, 0, 0, start + buf_len(body), buf_len(names), 0, 0, 1, 0);
+    buf_bytes(cx, body, buf_data(names), buf_len(names));
+    $while ((start + buf_len(body)) % 4 != 0) { buf_byte(cx, body, 0); }
+    $var: ptr image <- buf_new(cx, 65536);
+    buf_byte(cx, image, 127);
+    buf_str(cx, image, "ELF");
+    buf_byte(cx, image, 1); buf_byte(cx, image, 1); buf_byte(cx, image, 1);
+    lk_zeros(cx, image, 9);
+    lk_add16(cx, image, 2); lk_add16(cx, image, EM_ARM_MACHINE); lk_add32(cx, image, 1); lk_add32(cx, image, entry);
+    lk_add32(cx, image, 52); lk_add32(cx, image, start + buf_len(body)); lk_add32(cx, image, rd(ln, LL_FLAGS));
+    lk_add16(cx, image, 52); lk_add16(cx, image, 32); lk_add16(cx, image, loaded);
+    lk_add16(cx, image, 40); lk_add16(cx, image, sections + 4); lk_add16(cx, image, sections + 3);
+    buf_bytes(cx, image, buf_data(programs), buf_len(programs));
+    buf_bytes(cx, image, buf_data(body), buf_len(body));
+    buf_bytes(cx, image, buf_data(headers), buf_len(headers));
+    $ret image;
+}
+# the loaded bytes alone, from the lowest load address on; gaps are zero
+$fn: lk_flat(ptr cx, ptr ln) -> ptr {
+    $var: ptr all <- rdp(ln, LL_OUTPUTS);
+    $var: int64 low <- -1;
+    $var: int64 high <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr u <- list_get(all, i) as ptr;
+        $if (rd(u, LU_SIZE) != 0 && rd(u, LU_EMPTY) == 0 && (rd(u, LU_FLAGS) & ELF_ALLOC) != 0) {
+            $if (low < 0 || rd(u, LU_LOAD) < low) { low <- rd(u, LU_LOAD); }
+            $if (rd(u, LU_LOAD) + rd(u, LU_SIZE) > high) { high <- rd(u, LU_LOAD) + rd(u, LU_SIZE); }
+        }
+        i <- i + 1;
+    }
+    $if (low < 0) { low <- 0; }
+    $if (high - low > 67108864) { lk_die("a flat image of more than 64 MiB: its sections lie far apart", "", ""); }
+    $var: ptr image <- buf_new(cx, 65536);
+    lk_zeros(cx, image, high - low);
+    i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr u <- list_get(all, i) as ptr;
+        $if (rd(u, LU_SIZE) != 0 && rd(u, LU_EMPTY) == 0 && (rd(u, LU_FLAGS) & ELF_ALLOC) != 0) {
+            mem_copy(buf_data(image) + (rd(u, LU_LOAD) - low), rdp(u, LU_DATA), rd(u, LU_SIZE));
+        }
+        i <- i + 1;
+    }
+    $ret image;
+}
+# links the object of the unit and those named behind it by the script into output
+$fn: own_link(ptr cx, ptr cf, ptr object, ptr output) -> bool {
+    $if (rd(cx, X_TARGET) != TARGET_THUMB) { lk_die("--ld=mvc links 32 bit Arm targets alone so far; name another linker with --ld=PATH or build an object with -c", "", ""); }
+    $if (rd(cf, CF_SCRIPT) == 0) { lk_die("--ld=mvc places an image by a linker script (-T) or that of a chip (--chip)", "", ""); }
+    $if (rd(cf, CF_PIC) != 0 || rd(cx, X_SECTIONS) != 0) { lk_die("--ld=mvc makes no position independent image and drops no section", "", ""); }
+    $if (rd(cf, CF_FORMAT) != 0 && rd(cf, CF_FORMAT) != FORMAT_BINARY) { lk_die("--ld=mvc writes an ELF image or --format=binary", "", ""); }
+    put_str(2, "note[own_linker]: this image is made by mvc's linker, which has not been compared with another linker: treat it as unverified\n");
+    $var: ptr ln <- alloc(cx, LL_BYTES);
+    wrp(ln, LL_OBJECTS, list_new(cx));
+    wrp(ln, LL_MAP, map_new(cx));
+    wrp(ln, LL_GLOBALS, list_new(cx));
+    wrp(ln, LL_OUTPUTS, list_new(cx));
+    wrp(ln, LL_REGIONS, list_new(cx));
+    lk_read(cx, ln, object);
+    $var: ptr more <- rdp(cf, CF_OBJECTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(more)) { lk_read(cx, ln, list_get(more, i) as ptr); i <- i + 1; }
+    $var: ptr objects <- rdp(ln, LL_OBJECTS);
+    i <- 0;
+    $while (i < list_len(objects)) { lk_symbols(cx, ln, list_get(objects, i) as ptr); i <- i + 1; }
+    ls_run(cx, ln, rdp(cf, CF_SCRIPT) as ptr);
+    lk_debugging(cx, ln);
+    lk_complete(cx, ln);
+    lk_contents(cx, ln);
+    i <- 0;
+    $while (i < list_len(objects)) { lk_relocate(cx, ln, list_get(objects, i) as ptr); i <- i + 1; }
+    $var: ptr name <- rdp(cf, CF_ENTRY);
+    $if (name as int64 == 0) { name <- rdp(ln, LL_ENTRY); }
+    $var: int64 entry <- 0;
+    $if (name as int64 != 0) {
+        $var: ptr g <- lk_global(cx, ln, name);
+        $if (rd(g, LG_KIND) == LK_UNDEFINED) { lk_die("the entry is not defined: ", name, ""); }
+        entry <- lk_global_value(g);
+    }
+    $var: ptr image <- 0 as ptr;
+    $if (rd(cf, CF_FORMAT) == FORMAT_BINARY) { image <- lk_flat(cx, ln); } $else { image <- lk_elf(cx, ln, entry); }
+    $ret write_file(output, buf_data(image), buf_len(image));
+}

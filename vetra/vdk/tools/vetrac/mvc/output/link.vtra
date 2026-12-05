@@ -1,0 +1,262 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: its own linker (--ld=mvc), first family: 32 bit Arm, least significant byte first (docs/platform/vdk/35-mvc-linker.md). Objects and
+# symbols; the linker script is link_script.vtra, the relocations link_arm.vtra. Images are unverified until they have been compared with
+# those of another linker.
+
+# an object file: path, bytes, count and records of its sections, index of its symbol table
+$const: int64 LO_PATH <- 0;
+$const: int64 LO_DATA <- 8;
+$const: int64 LO_LENGTH <- 16;
+$const: int64 LO_COUNT <- 24;
+$const: int64 LO_SECTIONS <- 32;
+$const: int64 LO_SYMTAB <- 40;
+$const: int64 LO_BYTES <- 48;
+# an input section: header fields, name, assigned run address and the output section that took it
+$const: int64 LS_TYPE <- 0;
+$const: int64 LS_FLAGS <- 8;
+$const: int64 LS_OFFSET <- 16;
+$const: int64 LS_SIZE <- 24;
+$const: int64 LS_ALIGN <- 32;
+$const: int64 LS_LINK <- 40;
+$const: int64 LS_INFO <- 48;
+$const: int64 LS_NAME <- 56;
+$const: int64 LS_ADDRESS <- 64;
+$const: int64 LS_OUT <- 72;
+$const: int64 LS_ENTRY <- 80;
+$const: int64 LS_OBJECT <- 88;
+$const: int64 LS_BYTES <- 96;
+# an output section: name, run and load address, size, whether it holds no bytes, input sections, bytes, ELF flags, alignment
+$const: int64 LU_NAME <- 0;
+$const: int64 LU_ADDRESS <- 8;
+$const: int64 LU_LOAD <- 16;
+$const: int64 LU_SIZE <- 24;
+$const: int64 LU_EMPTY <- 32;
+$const: int64 LU_PIECES <- 40;
+$const: int64 LU_DATA <- 48;
+$const: int64 LU_FLAGS <- 56;
+$const: int64 LU_ALIGN <- 64;
+$const: int64 LU_WORDS <- 72;
+$const: int64 LU_BYTES <- 80;
+# a global symbol: strength, defining object and section, value, size, alignment of a common symbol, name, ELF type, first object that
+# wants it by a strong reference, final value
+$const: int64 LG_KIND <- 0;
+$const: int64 LG_OBJECT <- 8;
+$const: int64 LG_SECTION <- 16;
+$const: int64 LG_VALUE <- 24;
+$const: int64 LG_SIZE <- 32;
+$const: int64 LG_ALIGN <- 40;
+$const: int64 LG_NAME <- 48;
+$const: int64 LG_TYPE <- 56;
+$const: int64 LG_WANTED <- 64;
+$const: int64 LG_BYTES <- 72;
+$const: int64 LK_UNDEFINED <- 0;
+$const: int64 LK_COMMON <- 1;
+$const: int64 LK_WEAK <- 2;
+$const: int64 LK_STRONG <- 3;
+$const: int64 LK_SCRIPT <- 4;
+# the linker: objects, map from name to global symbol, list of global symbols, output sections, entry name, processor flags, regions
+$const: int64 LL_OBJECTS <- 0;
+$const: int64 LL_MAP <- 8;
+$const: int64 LL_GLOBALS <- 16;
+$const: int64 LL_OUTPUTS <- 24;
+$const: int64 LL_ENTRY <- 32;
+$const: int64 LL_FLAGS <- 40;
+$const: int64 LL_REGIONS <- 48;
+$const: int64 LL_FAILED <- 56;
+$const: int64 LL_BYTES <- 64;
+# ELF
+$const: int64 ELF_PROGBITS <- 1;
+$const: int64 ELF_SYMTAB <- 2;
+$const: int64 ELF_STRTAB <- 3;
+$const: int64 ELF_RELA <- 4;
+$const: int64 ELF_NOTE <- 7;
+$const: int64 ELF_NOBITS <- 8;
+$const: int64 ELF_REL <- 9;
+$const: int64 ELF_ARM_UNWIND <- 1879048193;
+$const: int64 ELF_ALLOC <- 2;
+$const: int64 ELF_MERGE_TLS <- 1024;
+$const: int64 ELF_GROUPED <- 512;
+$const: int64 ELF_COMPRESSED <- 2048;
+$const: int64 SHN_ABSOLUTE <- 65521;
+$const: int64 SHN_COMMON_SYMBOL <- 65522;
+$const: int64 EM_ARM_MACHINE <- 40;
+
+$fn: lk_die(ptr what, ptr detail, ptr more) -> void {
+    put_str(2, "mvc: error[link]: ");
+    put_str(2, what);
+    put_str(2, detail);
+    put_str(2, more);
+    put_str(2, "\n");
+    $sys_exit(1);
+}
+$fn: lk_u16(ptr p) -> int64 { $ret byte_at(p, 0) | (byte_at(p, 1) <&s 8); }
+$fn: lk_u32(ptr p) -> int64 { $ret lk_u16(p) | (lk_u16(p + 2) <&s 16); }
+$fn: lk_put16(ptr p, int64 v) -> void { byte_put(p, 0, v); byte_put(p, 1, v >&s 8); }
+$fn: lk_put32(ptr p, int64 v) -> void { lk_put16(p, v); lk_put16(p + 2, v >&s 16); }
+$fn: lk_record(ptr o, int64 k) -> ptr { $ret rdp(o, LO_SECTIONS) + k * LS_BYTES; }
+# a range inside the file, or the end of the build
+$fn: lk_range(ptr o, int64 offset, int64 size) -> void {
+    $if (offset < 0 || size < 0 || offset > rd(o, LO_LENGTH) || size > rd(o, LO_LENGTH) - offset) { lk_die("a damaged object: ", rdp(o, LO_PATH), ""); }
+}
+# the text at an offset of a string table section, which must end inside it
+$fn: lk_string(ptr o, int64 table, int64 offset) -> ptr {
+    $if (table <= 0 || table >= rd(o, LO_COUNT)) { lk_die("a damaged object: ", rdp(o, LO_PATH), ""); }
+    $var: ptr s <- lk_record(o, table);
+    $var: int64 size <- rd(s, LS_SIZE);
+    $var: ptr base <- rdp(o, LO_DATA) + rd(s, LS_OFFSET);
+    $if (rd(s, LS_TYPE) != ELF_STRTAB || size < 1 || offset < 0 || offset >= size || byte_at(base, size - 1) != 0) { lk_die("a damaged string table: ", rdp(o, LO_PATH), ""); }
+    $ret base + offset;
+}
+$fn: lk_read(ptr cx, ptr ln, ptr path) -> void {
+    $var: ptr file <- read_file(cx, path);
+    $if (file as int64 == 0) { lk_die("cannot read ", path, ""); }
+    $var: ptr o <- alloc(cx, LO_BYTES);
+    wrp(o, LO_PATH, path);
+    wrp(o, LO_DATA, buf_data(file));
+    wr(o, LO_LENGTH, buf_len(file));
+    $var: ptr d <- buf_data(file);
+    $if (buf_len(file) >= 8 && mem_eq(d, "!<arch>\n", 8)) { lk_die("archives are not read; give the member objects: ", path, ""); }
+    $if (buf_len(file) < 52 || byte_at(d, 0) != 127 || !mem_eq(d + 1, "ELF", 3)) { lk_die("not an ELF object: ", path, ""); }
+    $if (byte_at(d, 4) != 1 || byte_at(d, 5) != 1 || lk_u16(d + 16) != 1 || lk_u16(d + 18) != EM_ARM_MACHINE) {
+        lk_die("not a relocatable 32 bit Arm object with the least significant byte first: ", path, "");
+    }
+    $var: int64 flags <- lk_u32(d + 36);
+    $if (list_len(rdp(ln, LL_OBJECTS)) == 0) { wr(ln, LL_FLAGS, flags); }
+    $else $if (rd(ln, LL_FLAGS) != flags) { lk_die("the processor flags of the objects differ: ", path, ""); }
+    $var: int64 shoff <- lk_u32(d + 32);
+    $var: int64 count <- lk_u16(d + 48);
+    $var: int64 names <- lk_u16(d + 50);
+    $if (lk_u16(d + 46) != 40 || count == 0 || names >= count) { lk_die("section headers this linker does not read: ", path, ""); }
+    lk_range(o, shoff, count * 40);
+    wr(o, LO_COUNT, count);
+    wrp(o, LO_SECTIONS, alloc(cx, count * LS_BYTES));
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $var: ptr h <- d + shoff + k * 40;
+        $var: ptr s <- lk_record(o, k);
+        wr(s, LS_TYPE, lk_u32(h + 4));
+        wr(s, LS_FLAGS, lk_u32(h + 8));
+        wr(s, LS_OFFSET, lk_u32(h + 16));
+        wr(s, LS_SIZE, lk_u32(h + 20));
+        wr(s, LS_LINK, lk_u32(h + 24));
+        wr(s, LS_INFO, lk_u32(h + 28));
+        wr(s, LS_ALIGN, lk_u32(h + 32));
+        wr(s, LS_ENTRY, lk_u32(h + 36));
+        wrp(s, LS_OBJECT, o);
+        $if (rd(s, LS_TYPE) != ELF_NOBITS) { lk_range(o, rd(s, LS_OFFSET), rd(s, LS_SIZE)); }
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < count) {
+        $var: ptr s <- lk_record(o, k);
+        wrp(s, LS_NAME, "");
+        $if (k > 0) { wrp(s, LS_NAME, lk_string(o, names, lk_u32(d + shoff + k * 40))); }
+        $var: int64 type <- rd(s, LS_TYPE);
+        $if (type == ELF_SYMTAB) {
+            $if (rd(o, LO_SYMTAB) != 0 || rd(s, LS_ENTRY) != 16) { lk_die("a symbol table this linker does not read: ", path, ""); }
+            wr(o, LO_SYMTAB, k);
+        }
+        $if (type == ELF_RELA) { lk_die("relocations with addends do not belong to 32 bit Arm objects of this linker: ", path, ""); }
+        $if (type == 17 || type == 18) { lk_die("section groups and extended section numbers are not read: ", path, ""); }
+        $if (type == 14 || type == 15 || type == 16) { lk_die("initialiser arrays are not placed: ", path, ""); }
+        $if ((rd(s, LS_FLAGS) & (ELF_MERGE_TLS | ELF_GROUPED | ELF_COMPRESSED)) != 0) { lk_die("thread local, grouped and compressed sections are not read: ", path, ""); }
+        k <- k + 1;
+    }
+    list_push(cx, rdp(ln, LL_OBJECTS), o as int64);
+}
+
+# ---- symbols ----------------------------------------------------------------------------------------------------------------------------
+$fn: lk_global(ptr cx, ptr ln, ptr name) -> ptr {
+    $var: int64 key <- sym_of(cx, name);
+    $var: ptr found <- map_find(rdp(ln, LL_MAP), key);
+    $if (found as int64 != 0) { $ret rdp(found, 0); }
+    $var: ptr g <- alloc(cx, LG_BYTES);
+    wrp(g, LG_NAME, name);
+    map_put(cx, rdp(ln, LL_MAP), key, g as int64);
+    list_push(cx, rdp(ln, LL_GLOBALS), g as int64);
+    $ret g;
+}
+$fn: lk_symbol_count(ptr o) -> int64 {
+    $if (rd(o, LO_SYMTAB) == 0) { $ret 0; }
+    $ret rd(lk_record(o, rd(o, LO_SYMTAB)), LS_SIZE) // 16;
+}
+$fn: lk_symbol(ptr o, int64 k) -> ptr {
+    $if (k < 0 || k >= lk_symbol_count(o)) { lk_die("a symbol number outside the table: ", rdp(o, LO_PATH), ""); }
+    $ret rdp(o, LO_DATA) + rd(lk_record(o, rd(o, LO_SYMTAB)), LS_OFFSET) + k * 16;
+}
+$fn: lk_symbol_name(ptr o, ptr s) -> ptr { $ret lk_string(o, rd(lk_record(o, rd(o, LO_SYMTAB)), LS_LINK), lk_u32(s)); }
+$fn: lk_define(ptr g, int64 kind, ptr o, ptr s) -> void {
+    wr(g, LG_KIND, kind);
+    wrp(g, LG_OBJECT, o);
+    wr(g, LG_SECTION, lk_u16(s + 14));
+    wr(g, LG_VALUE, lk_u32(s + 4));
+    wr(g, LG_SIZE, lk_u32(s + 8));
+    wr(g, LG_TYPE, byte_at(s, 12) & 15);
+}
+# enters the global and weak symbols of an object
+$fn: lk_symbols(ptr cx, ptr ln, ptr o) -> void {
+    $var: int64 k <- 1;
+    $while (k < lk_symbol_count(o)) {
+        $var: ptr s <- lk_symbol(o, k);
+        $var: int64 binding <- byte_at(s, 12) >&s 4;
+        $var: int64 type <- byte_at(s, 12) & 15;
+        $var: int64 section <- lk_u16(s + 14);
+        k <- k + 1;
+        $if (binding == 0) { $continue; }
+        $if (binding != 1 && binding != 2) { lk_die("a symbol binding this linker does not know in ", rdp(o, LO_PATH), ""); }
+        $if (type == 6 || type == 10) { lk_die("thread local symbols and indirect functions are not linked: ", rdp(o, LO_PATH), ""); }
+        $var: ptr name <- lk_symbol_name(o, s);
+        $var: ptr g <- lk_global(cx, ln, name);
+        $if (section == 0) {
+            $if (binding == 1 && rdp(g, LG_WANTED) as int64 == 0) { wrp(g, LG_WANTED, o); }
+        } $else $if (section == SHN_COMMON_SYMBOL) {
+            $if (rd(g, LG_KIND) < LK_WEAK) {
+                wr(g, LG_KIND, LK_COMMON);
+                wr(g, LG_TYPE, 1);
+                $if (lk_u32(s + 8) > rd(g, LG_SIZE)) { wr(g, LG_SIZE, lk_u32(s + 8)); }
+                $if (lk_u32(s + 4) > rd(g, LG_ALIGN)) { wr(g, LG_ALIGN, lk_u32(s + 4)); }
+                wrp(g, LG_OBJECT, o);
+            }
+        } $else {
+            $if (section != SHN_ABSOLUTE && section >= rd(o, LO_COUNT)) { lk_die("a symbol in a section that is not there: ", name, ""); }
+            $if (binding == 1) {
+                $if (rd(g, LG_KIND) == LK_STRONG) {
+                    put_str(2, "mvc: the other definition is in ");
+                    put_str(2, rdp(rdp(g, LG_OBJECT), LO_PATH));
+                    put_str(2, "\n");
+                    lk_die("defined twice: ", name, "");
+                }
+                lk_define(g, LK_STRONG, o, s);
+            } $else $if (rd(g, LG_KIND) < LK_WEAK) { lk_define(g, LK_WEAK, o, s); }
+        }
+    }
+}
+# the value of symbol k of an object after layout
+$fn: lk_value(ptr cx, ptr ln, ptr o, int64 k) -> int64 {
+    $if (k == 0) { $ret 0; }
+    $var: ptr s <- lk_symbol(o, k);
+    $var: int64 section <- lk_u16(s + 14);
+    $if ((byte_at(s, 12) >&s 4) != 0) {
+        $var: ptr g <- lk_global(cx, ln, lk_symbol_name(o, s));
+        $if (rd(g, LG_KIND) == LK_UNDEFINED) {
+            $if (rdp(g, LG_WANTED) as int64 != 0) { lk_die("undefined symbol: ", rdp(g, LG_NAME), ""); }
+            $ret 0;
+        }
+        $ret lk_global_value(g);
+    }
+    $if (section == SHN_ABSOLUTE) { $ret lk_u32(s + 4); }
+    $if (section == 0 || section >= rd(o, LO_COUNT)) { lk_die("a local symbol without a section in ", rdp(o, LO_PATH), ""); }
+    $var: ptr r <- lk_record(o, section);
+    $if (rdp(r, LS_OUT) as int64 == 0) { lk_die("a reference into a section that is not in the image: ", rdp(r, LS_NAME), ""); }
+    $ret rd(r, LS_ADDRESS) + lk_u32(s + 4);
+}
+$fn: lk_global_value(ptr g) -> int64 {
+    $var: int64 kind <- rd(g, LG_KIND);
+    $if (kind == LK_SCRIPT || kind == LK_COMMON) { $ret rd(g, LG_VALUE); }
+    $if (kind == LK_UNDEFINED) { $ret 0; }
+    $if (rd(g, LG_SECTION) == SHN_ABSOLUTE) { $ret rd(g, LG_VALUE); }
+    $var: ptr r <- lk_record(rdp(g, LG_OBJECT), rd(g, LG_SECTION));
+    $if (rdp(r, LS_OUT) as int64 == 0) { lk_die("defined in a section that is not in the image: ", rdp(g, LG_NAME), ""); }
+    $ret rd(r, LS_ADDRESS) + rd(g, LG_VALUE);
+}

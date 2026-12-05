@@ -1,0 +1,81 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# mvc's own linker (--ld=mvc, 32 bit Arm): chip images are linked twice to the same bytes, as ELF executables and as flat images; what it
+# does not read is refused. Nothing is run on a chip and no other linker is compared here.
+$import: user;
+$import: parts/tools;
+
+$var: Arr[uint8:4194304] kept;
+
+$fn: link(ptr mvc, ptr chip, ptr source, ptr first, ptr second, ptr third, ptr output) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word(source);
+    command_word(chip);
+    command_word("--ld=mvc");
+    $if (first as int64 != 0) { command_word(first); }
+    $if (second as int64 != 0) { command_word(second); }
+    $if (third as int64 != 0) { command_word(third); }
+    command_word("-o");
+    command_word(output);
+    $ret command_run("build.log");
+}
+$fn: twice(ptr mvc, ptr chip, ptr source, ptr first, ptr second, ptr third) -> int64 {
+    $if (link(mvc, chip, source, first, second, third, "first.out") != 0) {
+        $var: int64 n <- file_read("build.log");
+        $if (n > 0) { print_line(file_bytes()); }
+        check(false, "not linked:", chip);
+        $ret -1;
+    }
+    $var: int64 n <- file_read("first.out");
+    $if (n <= 0 || n > 4194304) { check(false, "no output:", chip); $ret -1; }
+    bytes_copy((&kept[0]) as ptr, file_bytes(), n);
+    check(link(mvc, chip, source, first, second, third, "second.out") == 0, "second link:", chip);
+    check(file_read("second.out") == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "two links differ:", chip);
+    $ret file_read("first.out");
+}
+# a 32 bit little endian ELF executable for Arm
+$fn: executable(int64 n) -> bool {
+    $var: ptr b <- file_bytes();
+    $ret n > 52 && bytes_equal(b + 1, "ELF", 3) && load_u8(b + 4) == 1 && load_u8(b + 5) == 1 && load_u8(b + 16) == 2 && load_u8(b + 18) == 40;
+}
+$fn: image(ptr mvc, ptr chip, ptr source) -> void {
+    check(executable(twice(mvc, chip, source, 0 as ptr, 0 as ptr, 0 as ptr)), "not an Arm executable:", chip);
+}
+$fn: refused(ptr mvc, ptr chip, ptr source, ptr first, ptr second, ptr piece) -> void {
+    check(link(mvc, chip, source, first, second, 0 as ptr, "refused.out") != 0, "accepted:", piece);
+    $var: int64 n <- file_read("build.log");
+    check(n > 0 && holds(file_bytes(), n, piece), "no such message:", piece);
+}
+$fn: script(ptr path, ptr text) -> void { check(file_write(path, text, text_length(text)), "not written:", path); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr own <- joined(folder, "/parts/linker_words.vtra");
+    image(mvc, "--chip=stm32f103c8", own);
+    image(mvc, "--chip=stm32f030r8", own);
+    image(mvc, "--chip=nrf52840", own);
+    image(mvc, "--chip=samd21g18a", own);
+    image(mvc, "--chip=bcm2835", own);
+    image(mvc, "--chip=sama5d27", own);
+    check(executable(twice(mvc, "--chip=rp2040", own, "--chip-set=code.size=0x200000", 0 as ptr, 0 as ptr)), "not an Arm executable:", "rp2040");
+    check(executable(twice(mvc, "--chip=imxrt1062-flash", own, "--chip-set=boot.words=1 2 3 4", "--chip-set=code.size=0x200000", 0 as ptr)), "not an Arm executable:", "imxrt1062-flash");
+    # the flat image of the STM32F103 begins with the initial stack pointer, the top of its 20 KiB of memory at 0x20000000
+    $var: int64 n <- twice(mvc, "--chip=stm32f103c8", own, "--format=binary", 0 as ptr, 0 as ptr);
+    $var: ptr b <- file_bytes();
+    check(n > 8 && load_u8(b) == 0 && load_u8(b + 1) == 80 && load_u8(b + 2) == 0 && load_u8(b + 3) == 32, "flat image:", "initial stack pointer");
+    # refusals
+    refused(mvc, "--chip=ch32v003", own, 0 as ptr, 0 as ptr, "links 32 bit Arm targets alone");
+    script("word.ld", "ENTRY(mvc_reset)\nPHDRS { text PT_LOAD; }\n");
+    refused(mvc, "--chip=stm32f103c8", own, "-T", "word.ld", "this word is not read");
+    script("orphan.ld", "ENTRY(mvc_reset)\nMEMORY { code : ORIGIN = 0x8000000, LENGTH = 64K }\nSECTIONS { .vectors : { KEEP(*(.vectors)) } > code }\n");
+    refused(mvc, "--chip=stm32f103c8", own, "-T", "orphan.ld", "no pattern of the script takes this section");
+    script("small.ld", "ENTRY(mvc_reset)\nMEMORY { code : ORIGIN = 0x8000000, LENGTH = 64 }\nSECTIONS { .vectors : { KEEP(*(.vectors)) } > code }\n");
+    refused(mvc, "--chip=stm32f103c8", own, "-T", "small.ld", "does not fit its memory region");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}
