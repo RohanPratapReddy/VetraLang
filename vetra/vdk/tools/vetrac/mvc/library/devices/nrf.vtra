@@ -67,6 +67,32 @@ $fn: nrf_crystal(uint32 clock, uint32 polls) -> bool {
 }
 
 # releases the network core of the nRF5340 (it starts from its own vector table in its own flash) or holds it off. Silicon with the maker's
-# erratum 161 needs the longer sequence of the maker's reset driver, which is not here.
+# erratum 161 is released by nrf5340_network_core_release_long instead.
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: nrf5340_network_core(bool run) -> void { nrf_write(NRF5340_NETWORK_FORCE_OFF, nrf_either(run, 0, 1)); }
+
+# at least count passes of a loop that reads a register, so at least count processor cycles
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf5340_pause(uint32 count) -> void {
+    $var: uint32 k <- 0;
+    $while (k < count) {
+        $var: uint32 seen <- nrf_read(NRF5340_NETWORK_FORCE_OFF);
+        k <- k +% 1;
+    }
+}
+# the release sequence of the maker's reset driver for silicon with erratum 161: release for at least 5 microseconds, hold for at least 1,
+# release again, between two writes of the register at offset 0x618 of the reset block. cycles_per_microsecond is the clock of the calling
+# core in MHz, or more. Which silicon has the erratum is for the program to decide; the maker's check of it is not here. False, with nothing
+# written, for 0 or more than 1000.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: nrf5340_network_core_release_long(uint32 cycles_per_microsecond) -> bool {
+    $if (cycles_per_microsecond == 0 || cycles_per_microsecond > 1000) { $ret false; }
+    nrf_write(0x50005618, 1);
+    nrf5340_network_core(true);
+    nrf5340_pause(cycles_per_microsecond * 5);
+    nrf5340_network_core(false);
+    nrf5340_pause(cycles_per_microsecond);
+    nrf5340_network_core(true);
+    nrf_write(0x50005618, 0);
+    $ret true;
+}

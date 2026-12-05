@@ -1,0 +1,94 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: watchdog and port pins of the SAM D21, from the maker's device file and component headers (ATSAMD21G18A). Every wait
+# is bounded by polls reads. Written from those files; never run on a chip.
+
+$const: uint32 SAMD21_GCLK <- 0x40000c00;
+$const: uint32 SAMD21_WDT <- 0x40001000;
+$const: uint32 SAMD21_PORT <- 0x41004400;
+
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_read8(uint32 address) -> uint8 { $ret read_volatile(address as usize as *uint8); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_write8(uint32 address, uint8 value) -> void { write_volatile(address as usize as *uint8, value); }
+
+# ---- watchdog --------------------------------------------------------------------------------------------------------------------------
+# waits for the synchronization busy bit (bit 7 of the status register of a block) to clear
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_synced(uint32 status, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((samd21_read8(status) & 0x80) == 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+
+# gives the watchdog (generic clock channel 3) the clock of a generator 0 to 8 and enables the channel. The program names a generator
+# it has running; the library sets none up.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_watchdog_clock(uint32 generator, uint32 polls) -> bool {
+    $if (generator > 8) { $ret false; }
+    $var: uint32 channel <- 3 | (generator <&s 8) | 0x4000;
+    write_volatile((SAMD21_GCLK + 2) as usize as *uint16, channel as uint16);
+    $ret samd21_synced(SAMD21_GCLK + 1, polls);
+}
+
+# stops the watchdog; false when it is in always-on mode (control bit 7), which only a reset leaves, or a wait ran out
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_watchdog_off(uint32 polls) -> bool {
+    $if ((samd21_read8(SAMD21_WDT) & 0x80) != 0) { $ret false; }
+    $if (!samd21_synced(SAMD21_WDT + 7, polls)) { $ret false; }
+    samd21_write8(SAMD21_WDT, 0);
+    $ret samd21_synced(SAMD21_WDT + 7, polls);
+}
+
+# period 0 to 11 selects 8 to 16384 cycles of the watchdog clock; no window, no early warning. The configuration is written while the
+# watchdog is off. False for a larger period, an always-on watchdog or a wait that ran out.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_watchdog_start(uint8 period, uint32 polls) -> bool {
+    $if (period > 11) { $ret false; }
+    $if (!samd21_watchdog_off(polls)) { $ret false; }
+    samd21_write8(SAMD21_WDT + 1, period);
+    $if (!samd21_synced(SAMD21_WDT + 7, polls)) { $ret false; }
+    samd21_write8(SAMD21_WDT, 0x02);
+    $ret samd21_synced(SAMD21_WDT + 7, polls);
+}
+
+# restarts the count (key 0xa5); false, with nothing written, while an earlier write is still synchronizing after polls reads
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_watchdog_feed(uint32 polls) -> bool {
+    $if (!samd21_synced(SAMD21_WDT + 7, polls)) { $ret false; }
+    samd21_write8(SAMD21_WDT + 8, 0xa5);
+    $ret true;
+}
+
+# ---- port pins -------------------------------------------------------------------------------------------------------------------------
+# port 0 is group A, 1 group B; pin 0 to 31. A port or pin outside these ranges does nothing and reads false.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_pin_register(uint32 port, uint32 offset) -> *uint32 { $ret (SAMD21_PORT + port * 0x80 + offset) as usize as *uint32; }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_pin_output(uint32 port, uint32 pin) -> void {
+    $if (port > 1 || pin > 31) { $ret; }
+    write_volatile(samd21_pin_register(port, 0x08), 1 <&s pin);
+}
+# makes the pin an input and switches its input buffer on (bit 1 of its configuration byte)
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_pin_input(uint32 port, uint32 pin) -> void {
+    $if (port > 1 || pin > 31) { $ret; }
+    write_volatile(samd21_pin_register(port, 0x04), 1 <&s pin);
+    $var: uint32 configuration <- SAMD21_PORT + port * 0x80 + 0x40 + pin;
+    samd21_write8(configuration, samd21_read8(configuration) | 0x02);
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_pin_write(uint32 port, uint32 pin, bool high) -> void {
+    $if (port > 1 || pin > 31) { $ret; }
+    $var: uint32 offset <- 0x14;
+    $if (high) { offset <- 0x18; }
+    write_volatile(samd21_pin_register(port, offset), 1 <&s pin);
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: samd21_pin_read(uint32 port, uint32 pin) -> bool {
+    $if (port > 1 || pin > 31) { $ret false; }
+    $ret (read_volatile(samd21_pin_register(port, 0x20)) & (1 <&s pin)) != 0;
+}

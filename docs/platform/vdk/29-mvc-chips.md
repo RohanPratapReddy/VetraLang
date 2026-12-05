@@ -346,22 +346,36 @@ No library sets up a phase locked loop, flash wait states or a system clock tree
 | `devices/stm32` | the six STM32 chips of Section 4 | independent watchdog: start, feed | port clock; input, output, set, read (F1 form separate) | external high speed oscillator | none on these parts as described |
 | `devices/rp2040` | `rp2040` | start, feed (erratum RP2040-E1 counted) | reset release, input, output, set, read | crystal oscillator | `core/pico_second` |
 | `devices/rp2350` | `rp2350`, `rp2350-riscv` | start, feed | the same, with the pad isolation lifted | not written | `core/pico_second`, both architectures |
-| `devices/nrf` | `nrf52840`, `nrf5340-*` (secure addresses on the application core) | start, feed | input, output, set, read | high frequency crystal | `nrf5340_network_core` releases or holds the network core; silicon with erratum 161 needs the maker's longer sequence |
+| `devices/nrf` | `nrf52840`, `nrf5340-*` (secure addresses on the application core) | start, feed | input, output, set, read | high frequency crystal | `nrf5340_network_core` releases or holds the network core; `nrf5340_network_core_release_long` is the sequence of the maker's reset driver for silicon with erratum 161 (the program decides whether its silicon has it) |
 | `devices/esp32c3` | `esp32c3` | switches off the three watchdogs of a flash boot | not written | not written | single core |
 | `devices/msp430` | the MSP430 chips | hold, start, feed | port 1; `msp430_pins_unlock` for FR parts | calibrated oscillator of the G2xx parts | single core |
 | `devices/pic32mx` | the PIC32MX chips | on, off, feed | port B | not written (configuration words) | single core |
 | `devices/arm_state` | `bcm2835`, `sam9x60`, `sama5d27` | disable (SAM parts) | BCM2835 | BCM2835 counter read | single core |
 | `devices/gr712rc` | `gr712rc` | timer 4: start, feed | serial port 1: start, send | timer scaler | `gr712rc_second_processor` |
 | `devices/mpc860` | `mpc860` | disable (write once), feed | not written | not written | single core |
+| `devices/avr_watchdog` | ATmega48A to 328P, 640 to 2560, 16U4, 32U4, ATtiny25/45/85, 24A/44A/84A; ATtiny1614, 1616, 1617 with functions of their own | start, set, off, feed (timed sequences with interrupts masked) | not written | not written | single core |
+| `devices/samd21` | `samd21g18a` | start, off, feed; clock channel from a generator the program runs | input, output, set, read | the watchdog's channel only | single core |
+| `devices/samd51` | `samd51j19a` | start, off, feed | input, output, set, read | not written | single core |
+| `devices/ch32v003` | `ch32v003` | independent watchdog: start (with the low speed oscillator), feed | port clock; input, output, set, read | the watchdog's oscillator only | single core |
+| `devices/gd32vf103` | `gd32vf103cb` | free watchdog: start (with the 40 kHz oscillator), feed | port clock; input, output, set, read | the watchdog's oscillator only | single core |
+| `devices/fe310` | `fe310` | start, off, feed | input, output, set, read | not written | single core |
+| `devices/imxrt1062` | `imxrt1062`, `imxrt1062-flash` | the two older watchdogs: start, feed; RTWDOG: start, off, feed | direction, set, read (no pin multiplexing) | not written (no clock gates) | single core |
+| `devices/esp_watchdog` | `esp32`, `esp32s2`, `esp32s3`, `esp32c6`, `esp8266` | switches off the watchdogs that guard a start; ESP8266: off, feed | not written | not written | `devices/esp_second` for `esp32` and `esp32s3` |
+| `devices/esp_second` | `esp32`, `esp32s3` | none | none | the second processor's clock gate | `esp32_second_start`, `esp32s3_second_start` through the ROM function the maker's start up code uses; for programs built with `--chip` and loaded to internal memory; no cache set up; the second stack must lie above `__mvc_stack_limit` in a development build |
 
 Not written, and why:
 
 | Item | Reason |
 | :--- | :--- |
-| AVR watchdog | the change is a timed instruction sequence that the data sheets give; the device packs give addresses only, and no data sheet was fetched |
-| second core of `esp32`, `esp32s3`; watchdogs of the other ESP parts | their reference manuals were not read |
-| `ch32v003`, `gd32vf103cb`, `fe310`, `samd21g18a`, `samd51j19a`, `imxrt1062` | no register description of the peripherals was read for them |
+| watchdog of the other AVR parts (among them ATmega8, ATtiny26, ATtiny3216, ATmega4809, AVR Dx, XMEGA) | their data sheets were not read (the maker's server refused two of them) |
+| window and early warning modes, always-on settings; the window watchdogs of CH32V003, GD32VF103 and the others | not written |
+| pins, clocks and second cores marked "not written" above | not written |
 | second cores of `stm32h7` dual core parts | no such chip is described |
+
+Sources of these (2026-12-05, reference only where the maker's copyright holds): AVR data sheets and device files; the SAM D21 and D51 device
+packs; `openwch/ch32v003` headers and drivers; the GD32VF103 User Manual 1.4 from the maker's site; `sifive/freedom-metal` drivers and the
+`freedom-e-sdk` platform header; `nxp-mcuxpresso` device headers (`mcux-devices-rt`) and watchdog drivers (`mcuxsdk-core`); register headers,
+`cpu_start.c`, `cpu_utility_ll.h` and ROM linker scripts of `esp-idf` release/v5.4 and `eagle_soc.h` of `ESP8266_RTOS_SDK`.
 
 Sources added: `nrfx` bit field headers and `hal/nrf_reset.h` (BSD-3-Clause, now at `nordicsemi/nrfx`); `stm32f4xx_hal_iwdg.h` of the maker's HAL
 driver repository (BSD-3-Clause); the ESP32-C3 Technical Reference Manual (the maker's copyright: reference only); the data sheets and manuals

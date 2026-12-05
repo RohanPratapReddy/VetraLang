@@ -1,0 +1,80 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: always-on watchdog and pins of the FE310, from the maker's driver sources (sifive/freedom-metal) and the platform
+# header of the HiFive1 Rev B board (sifive/freedom-e-sdk). Written from those files; never run on a chip.
+
+# the watchdog registers lie at the start of the always-on block
+$const: uint32 FE310_WATCHDOG <- 0x10000000;
+$const: uint32 FE310_GPIO <- 0x10012000;
+# configuration bits of the watchdog
+$const: uint32 FE310_WATCHDOG_RESET <- 0x100;
+$const: uint32 FE310_WATCHDOG_ZERO_ON_COMPARE <- 0x200;
+$const: uint32 FE310_WATCHDOG_ALWAYS <- 0x1000;
+$const: uint32 FE310_WATCHDOG_WHILE_AWAKE <- 0x2000;
+
+@cfg(target_arch = "riscv32")
+$fn: fe310_read(uint32 address) -> uint32 { $ret read_volatile(address as usize as *uint32); }
+@cfg(target_arch = "riscv32")
+$fn: fe310_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+
+# ---- watchdog --------------------------------------------------------------------------------------------------------------------------
+# every write of a watchdog register follows a write of the key
+@cfg(target_arch = "riscv32")
+$fn: fe310_watchdog_write(uint32 offset, uint32 value) -> void {
+    fe310_write(FE310_WATCHDOG + 0x1c, 0x51f15e);
+    fe310_write(FE310_WATCHDOG + offset, value);
+}
+@cfg(target_arch = "riscv32")
+$fn: fe310_watchdog_feed() -> void { fe310_watchdog_write(0x18, 0x0d09f00d); }
+@cfg(target_arch = "riscv32")
+$fn: fe310_watchdog_off() -> void {
+    fe310_watchdog_write(0, fe310_read(FE310_WATCHDOG) & ~(FE310_WATCHDOG_ALWAYS | FE310_WATCHDOG_WHILE_AWAKE));
+}
+# scale 0 to 7 (as far as the maker's driver reaches) divides the low frequency clock by a power of two; compare is 16 bits. With reset the
+# chip is reset at the compare value; without it the count starts again at zero there and the interrupt is pending. while_awake counts only
+# while the processor is not asleep. False, with nothing written, for a value out of range.
+@cfg(target_arch = "riscv32")
+$fn: fe310_watchdog_start(uint32 scale, uint32 compare, bool reset, bool while_awake) -> bool {
+    $if (scale > 7 || compare > 0xffff) { $ret false; }
+    fe310_watchdog_off();
+    fe310_watchdog_write(0x20, compare);
+    $var: uint32 configuration <- scale;
+    $if (reset) { configuration <- configuration | FE310_WATCHDOG_RESET; } $else { configuration <- configuration | FE310_WATCHDOG_ZERO_ON_COMPARE; }
+    fe310_watchdog_write(0, configuration);
+    fe310_watchdog_feed();
+    $var: uint32 run <- FE310_WATCHDOG_ALWAYS;
+    $if (while_awake) { run <- FE310_WATCHDOG_WHILE_AWAKE; }
+    fe310_watchdog_write(0, configuration | run);
+    $ret true;
+}
+
+# ---- pins ------------------------------------------------------------------------------------------------------------------------------
+# pin 0 to 31; another number does nothing and reads false. The changes read and write a register: not safe against an interrupt that
+# changes the same register.
+@cfg(target_arch = "riscv32")
+$fn: fe310_gpio_change(uint32 offset, uint32 pin, bool set) -> void {
+    $if (pin > 31) { $ret; }
+    $var: uint32 value <- fe310_read(FE310_GPIO + offset) & ~((1 as uint32) <&s pin);
+    $if (set) { value <- value | ((1 as uint32) <&s pin); }
+    fe310_write(FE310_GPIO + offset, value);
+}
+# offsets: input enable 0x04, output enable 0x08, output value 0x0c, pull-up 0x10, special function enable 0x38
+@cfg(target_arch = "riscv32")
+$fn: fe310_pin_output(uint32 pin) -> void {
+    fe310_gpio_change(0x38, pin, false);
+    fe310_gpio_change(0x08, pin, true);
+}
+@cfg(target_arch = "riscv32")
+$fn: fe310_pin_input(uint32 pin, bool pull_up) -> void {
+    fe310_gpio_change(0x38, pin, false);
+    fe310_gpio_change(0x08, pin, false);
+    fe310_gpio_change(0x10, pin, pull_up);
+    fe310_gpio_change(0x04, pin, true);
+}
+@cfg(target_arch = "riscv32")
+$fn: fe310_pin_write(uint32 pin, bool high) -> void { fe310_gpio_change(0x0c, pin, high); }
+@cfg(target_arch = "riscv32")
+$fn: fe310_pin_read(uint32 pin) -> bool {
+    $if (pin > 31) { $ret false; }
+    $ret (fe310_read(FE310_GPIO) & ((1 as uint32) <&s pin)) != 0;
+}

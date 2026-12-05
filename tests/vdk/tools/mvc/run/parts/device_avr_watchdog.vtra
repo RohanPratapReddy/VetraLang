@@ -1,0 +1,12 @@
+# [$sync]: [$all]
+$lang: 6;
+# the AVR watchdog library, classic design: compiled for the chips by run/chips, never run
+$import: devices/avr_watchdog;
+
+$fn: main() -> int64 {
+    avr_watchdog_off(AVR_WATCHDOG_AT_60);
+    $if (!avr_watchdog_start(AVR_WATCHDOG_AT_60, 9, true, false)) { $ret 1; }
+    $if (avr_watchdog_start(AVR_WATCHDOG_AT_41, 10, true, false)) { $ret 2; }
+    avr_watchdog_feed();
+    $ret 0;
+}

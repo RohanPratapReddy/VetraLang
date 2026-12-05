@@ -1,0 +1,14 @@
+# [$sync]: [$all]
+$lang: 6;
+# the CH32V003 device library: compiled for the chip by run/chips, never run
+$import: devices/ch32v003;
+
+$fn: main() -> int64 {
+    ch32v003_port_clock(CH32V003_GPIOC);
+    ch32v003_pin_output(CH32V003_GPIOC, 1);
+    ch32v003_pin_input(CH32V003_GPIOC, 2);
+    ch32v003_pin_write(CH32V003_GPIOC, 1, ch32v003_pin_read(CH32V003_GPIOC, 2));
+    $if (!ch32v003_watchdog_start(6, 0x0fff, 100000)) { $ret 1; }
+    ch32v003_watchdog_feed();
+    $ret 0;
+}

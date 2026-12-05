@@ -1,0 +1,14 @@
+# [$sync]: [$all]
+$lang: 6;
+# the GD32VF103 device library: compiled for the chip by run/chips, never run
+$import: devices/gd32vf103;
+
+$fn: main() -> int64 {
+    gd32vf103_port_clock(GD32VF103_GPIOC);
+    gd32vf103_pin_output(GD32VF103_GPIOC, 13);
+    gd32vf103_pin_input(GD32VF103_GPIOA, 0);
+    gd32vf103_pin_write(GD32VF103_GPIOC, 13, gd32vf103_pin_read(GD32VF103_GPIOA, 0));
+    $if (!gd32vf103_watchdog_start(6, 0x0fff, 100000)) { $ret 1; }
+    gd32vf103_watchdog_feed();
+    $ret 0;
+}

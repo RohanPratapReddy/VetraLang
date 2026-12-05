@@ -1,0 +1,14 @@
+# [$sync]: [$all]
+$lang: 6;
+# the FE310 device library: compiled for the chip by run/chips, never run
+$import: devices/fe310;
+
+$fn: main() -> int64 {
+    fe310_watchdog_off();
+    $if (!fe310_watchdog_start(7, 0xffff, true, true)) { $ret 1; }
+    fe310_watchdog_feed();
+    fe310_pin_output(22);
+    fe310_pin_input(19, true);
+    fe310_pin_write(22, fe310_pin_read(19));
+    $ret 0;
+}

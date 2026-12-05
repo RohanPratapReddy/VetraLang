@@ -1,0 +1,103 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: the watchdog of AVR parts, from the maker's data sheets and device files. A change of the watchdog is a timed
+# sequence: an unlocking write and the new value within four clock cycles, with interrupts masked; the status register is put back after.
+# Written from the documents; never run on a chip.
+#
+# Two designs are covered, each only for the parts whose documents were read:
+#   avr_watchdog_*       ATmega48A to ATmega328P, ATmega640 to ATmega2560, ATmega16U4 and ATmega32U4 (control register at data address
+#                        0x60), ATtiny25/45/85 and ATtiny24A/44A/84A (at 0x41). The program names the address; one of the two constants.
+#   attiny1614_watchdog_*  ATtiny1614, ATtiny1616 and ATtiny1617 (control block at 0x0100, unlocked through the configuration change
+#                        protection register). These functions must not be used on a part of the first group, or the other way round.
+# Other AVR parts (among them ATmega8, ATtiny26, ATmega4809, ATtiny3216 and the AVR Dx family) have no function here.
+
+# data address of the watchdog control register
+$const: usize AVR_WATCHDOG_AT_60 <- 0x60;
+$const: usize AVR_WATCHDOG_AT_41 <- 0x41;
+# bits of that register: reset enable, change enable, interrupt enable; the prescaler is split over bits 2 to 0 and bit 5
+$const: uint8 AVR_WATCHDOG_RESET <- 0x08;
+$const: uint8 AVR_WATCHDOG_CHANGE <- 0x10;
+$const: uint8 AVR_WATCHDOG_INTERRUPT <- 0x40;
+
+# restarts the count; the same instruction on both designs
+@cfg(target_arch = "avr")
+$fn: avr_watchdog_feed() -> void {
+    $unsafe { $asm: ($target <- "avr") { wdr } }
+}
+
+# writes settings (reset, interrupt and prescaler bits) by the timed sequence. The reset cause flag of the watchdog (bit 3 of the status
+# register at I/O address 0x34) is cleared first, since the reset enable bit cannot be cleared while it is set. With the always-on fuse
+# programmed the reset enable bit stays set whatever is written.
+@cfg(target_arch = "avr")
+$fn: avr_watchdog_set(usize control, uint8 settings) -> void {
+    $var: uint8 value <- settings & 0x6f;
+    $unsafe { $asm: ($target <- "avr", $in <- (control, value)) {
+        mov r30, r18
+        mov r31, r19
+        in r23, 0x3f
+        cli
+        wdr
+        in r24, 0x34
+        andi r24, 0xf7
+        out 0x34, r24
+        ld r24, Z
+        ori r24, 0x18
+        st Z, r24
+        st Z, r20
+        out 0x3f, r23
+    } }
+}
+
+# prescaler 0 to 9 selects 2K to 1024K cycles of the 128 kHz watchdog oscillator. With reset and interrupt both set, the first time-out
+# interrupts and the next one resets unless the interrupt enable bit was set again. False, with nothing written, for a prescaler above 9
+# or when neither reset nor interrupt is asked for.
+@cfg(target_arch = "avr")
+$fn: avr_watchdog_start(usize control, uint8 prescaler, bool reset, bool interrupt) -> bool {
+    $if (prescaler > 9) { $ret false; }
+    $if (!reset && !interrupt) { $ret false; }
+    $var: uint8 settings <- (prescaler & 7) | ((prescaler & 8) <&s 2);
+    $if (reset) { settings <- settings | AVR_WATCHDOG_RESET; }
+    $if (interrupt) { settings <- settings | AVR_WATCHDOG_INTERRUPT; }
+    avr_watchdog_set(control, settings);
+    $ret true;
+}
+
+@cfg(target_arch = "avr")
+$fn: avr_watchdog_off(usize control) -> void { avr_watchdog_set(control, 0); }
+
+# ---- ATtiny1614, ATtiny1616, ATtiny1617 ------------------------------------------------------------------------------------------------
+$const: usize ATTINY1614_WATCHDOG <- 0x0100;
+
+# waits at most polls reads for the last change to be taken over (status bit 0)
+@cfg(target_arch = "avr")
+$fn: attiny1614_watchdog_ready(uint16 polls) -> bool {
+    $var: uint16 k <- 0;
+    $while (k < polls) {
+        $if ((read_volatile((ATTINY1614_WATCHDOG + 1) as *uint8) & 0x01) == 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+
+# period and window are the field values of the data sheet, 0 (off) to 11 (8K cycles of the 1 kHz watchdog clock). False, with nothing
+# written, for a larger value, a locked register (status bit 7) or a change still pending after polls reads.
+@cfg(target_arch = "avr")
+$fn: attiny1614_watchdog_set(uint8 period, uint8 window, uint16 polls) -> bool {
+    $if (period > 11 || window > 11) { $ret false; }
+    $if (!attiny1614_watchdog_ready(polls)) { $ret false; }
+    $if ((read_volatile((ATTINY1614_WATCHDOG + 1) as *uint8) & 0x80) != 0) { $ret false; }
+    $var: usize control <- ATTINY1614_WATCHDOG;
+    $var: uint8 value <- (window <&s 4) | period;
+    # the key 0xd8 opens a protected write for the next four instructions
+    $unsafe { $asm: ($target <- "avr", $in <- (control, value)) {
+        mov r30, r18
+        mov r31, r19
+        in r23, 0x3f
+        cli
+        ldi r24, 0xd8
+        out 0x34, r24
+        st Z, r20
+        out 0x3f, r23
+    } }
+    $ret true;
+}

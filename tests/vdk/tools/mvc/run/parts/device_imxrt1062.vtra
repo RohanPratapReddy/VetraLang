@@ -1,0 +1,15 @@
+# [$sync]: [$all]
+$lang: 6;
+# the i.MX RT1062 device library: compiled for the chip by run/chips, never run
+$import: devices/imxrt1062;
+
+$fn: main() -> int64 {
+    $if (!imxrt1062_rtwdog_off(100000)) { $ret 1; }
+    $if (!imxrt1062_rtwdog_start(1, 0xffff, true, 100000)) { $ret 2; }
+    imxrt1062_rtwdog_feed();
+    $if (!imxrt1062_watchdog_start(IMXRT1062_WDOG1, 255)) { $ret 3; }
+    imxrt1062_watchdog_feed(IMXRT1062_WDOG1);
+    imxrt1062_pin_direction(2, 3, true);
+    imxrt1062_pin_write(2, 3, imxrt1062_pin_read(7, 3));
+    $ret 0;
+}

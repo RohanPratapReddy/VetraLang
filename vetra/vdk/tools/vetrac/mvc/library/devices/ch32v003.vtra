@@ -1,0 +1,86 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: independent watchdog and port pins of the CH32V003, from the maker's device header, peripheral headers and drivers
+# (openwch/ch32v003). Every wait is bounded by polls reads. Written from those files; never run on a chip.
+
+$const: uint32 CH32V003_IWDG <- 0x40003000;
+$const: uint32 CH32V003_GPIOA <- 0x40010800;
+$const: uint32 CH32V003_GPIOC <- 0x40011000;
+$const: uint32 CH32V003_GPIOD <- 0x40011400;
+# peripheral clock enable register of the second peripheral bus, and the reset status and clock register
+$const: uint32 CH32V003_APB2_CLOCKS <- 0x40021018;
+$const: uint32 CH32V003_RSTSCKR <- 0x40021024;
+
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_read(uint32 address) -> uint32 { $ret read_volatile(address as usize as *uint32); }
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_write(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint32, value); }
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_wait(uint32 address, uint32 mask, uint32 wanted, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((ch32v003_read(address) & mask) == wanted) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+
+# ---- independent watchdog --------------------------------------------------------------------------------------------------------------
+# restarts the count (key 0xaaaa)
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_watchdog_feed() -> void { ch32v003_write(CH32V003_IWDG, 0xaaaa); }
+
+# starts the independent watchdog on the low speed oscillator: prescaler 0 to 6 divides by 4 to 256, reload is 12 bits. False for a value
+# out of range (nothing written), an oscillator that did not become ready, or a register update still pending (status bits 0 and 1). The
+# watchdog has no function here to stop it.
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_watchdog_start(uint32 prescaler, uint32 reload, uint32 polls) -> bool {
+    $if (prescaler > 6 || reload > 0x0fff) { $ret false; }
+    ch32v003_write(CH32V003_RSTSCKR, ch32v003_read(CH32V003_RSTSCKR) | 0x1);
+    $if (!ch32v003_wait(CH32V003_RSTSCKR, 0x2, 0x2, polls)) { $ret false; }
+    $if (!ch32v003_wait(CH32V003_IWDG + 0x0c, 0x3, 0, polls)) { $ret false; }
+    ch32v003_write(CH32V003_IWDG, 0x5555);
+    ch32v003_write(CH32V003_IWDG + 0x04, prescaler);
+    ch32v003_write(CH32V003_IWDG + 0x08, reload);
+    ch32v003_watchdog_feed();
+    ch32v003_write(CH32V003_IWDG, 0xcccc);
+    $ret true;
+}
+
+# ---- port pins -------------------------------------------------------------------------------------------------------------------------
+# port is the address of one of the three blocks (CH32V003_GPIOA, C or D), pin 0 to 7; another pin number does nothing and reads false.
+# Switches the clock of a port on:
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_port_clock(uint32 port) -> void {
+    $var: uint32 bit <- 0;
+    $if (port == CH32V003_GPIOA) { bit <- 0x04; }
+    $if (port == CH32V003_GPIOC) { bit <- 0x10; }
+    $if (port == CH32V003_GPIOD) { bit <- 0x20; }
+    ch32v003_write(CH32V003_APB2_CLOCKS, ch32v003_read(CH32V003_APB2_CLOCKS) | bit);
+}
+# the four configuration bits of a pin; not safe against an interrupt that configures a pin of the same port
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_pin_configure(uint32 port, uint32 pin, uint32 configuration) -> void {
+    $if (pin > 7) { $ret; }
+    $var: uint32 place <- pin *% 4;
+    $var: uint32 value <- ch32v003_read(port) & ~((0x0f as uint32) <&s place);
+    ch32v003_write(port, value | ((configuration & 0x0f) <&s place));
+}
+# output, push-pull, 10 MHz
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_pin_output(uint32 port, uint32 pin) -> void { ch32v003_pin_configure(port, pin, 0x1); }
+# floating input
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_pin_input(uint32 port, uint32 pin) -> void { ch32v003_pin_configure(port, pin, 0x4); }
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_pin_write(uint32 port, uint32 pin, bool high) -> void {
+    $if (pin > 7) { $ret; }
+    $var: uint32 offset <- 0x14;
+    $if (high) { offset <- 0x10; }
+    ch32v003_write(port + offset, 1 <&s pin);
+}
+@cfg(target_arch = "riscv32")
+$fn: ch32v003_pin_read(uint32 port, uint32 pin) -> bool {
+    $if (pin > 7) { $ret false; }
+    $ret (ch32v003_read(port + 0x08) & (1 <&s pin)) != 0;
+}

@@ -1,0 +1,146 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: watchdogs and port pins of the i.MX RT1062, from the maker's device header, peripheral headers and watchdog drivers
+# (nxp-mcuxpresso). Clock gates and pin multiplexing are not set up here. Every wait is bounded by polls reads. Written from those files;
+# never run on a chip.
+
+$const: uint32 IMXRT1062_WDOG1 <- 0x400b8000;
+$const: uint32 IMXRT1062_WDOG2 <- 0x400d0000;
+$const: uint32 IMXRT1062_RTWDOG <- 0x400bc000;
+
+# ---- the two older watchdogs (16 bit registers) ----------------------------------------------------------------------------------------
+# interrupts masked, and the mask as it was put back
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_mask() -> uint32 {
+    $var: uint32 saved <- 0;
+    $unsafe { $asm: ($target <- "arm", $out <- saved) {
+        mrs r0, primask
+        cpsid i
+    } }
+    $ret saved;
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_unmask(uint32 saved) -> void { $unsafe { $asm: ($target <- "arm", $in <- (saved)) { msr primask, r0 } } }
+
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_write16(uint32 address, uint32 value) -> void { write_volatile(address as usize as *uint16, value as uint16); }
+
+# restarts the count of IMXRT1062_WDOG1 or IMXRT1062_WDOG2 (the two words 0x5555 and 0xaaaa, with interrupts masked)
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_watchdog_feed(uint32 watchdog) -> void {
+    $var: uint32 saved <- imxrt1062_mask();
+    imxrt1062_write16(watchdog + 2, 0x5555);
+    imxrt1062_write16(watchdog + 2, 0xaaaa);
+    imxrt1062_unmask(saved);
+}
+# starts one of the two with the time-out field of the control register, 0 to 255, in the unit the maker's manual gives it; the power down
+# counter is switched off. False, with nothing written, for a larger value. There is no function here to stop them.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_watchdog_start(uint32 watchdog, uint32 timeout) -> bool {
+    $if (timeout > 255) { $ret false; }
+    $var: uint32 saved <- imxrt1062_mask();
+    imxrt1062_write16(watchdog + 8, 0);
+    # time-out, enable (bit 2), no software reset (bit 4) and no assertion of the external signal (bit 5)
+    imxrt1062_write16(watchdog, (timeout <&s 8) | 0x34);
+    imxrt1062_unmask(saved);
+    $ret true;
+}
+
+# ---- the RTWDOG ------------------------------------------------------------------------------------------------------------------------
+# control and status bits: update allowed 0x20, enabled 0x80, reconfigured 0x400, unlocked 0x800, prescaler of 256 0x1000, 32 bit keys
+# 0x2000; the clock source is in bits 9 and 8
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_rtwdog_read() -> uint32 { $ret read_volatile(IMXRT1062_RTWDOG as usize as *uint32); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_rtwdog_write(uint32 offset, uint32 value) -> void { write_volatile((IMXRT1062_RTWDOG + offset) as usize as *uint32, value); }
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_rtwdog_wait(uint32 bit, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if ((imxrt1062_rtwdog_read() & bit) != 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+# a key: one 32 bit word, or two 16 bit halves (low first) when the watchdog is not in 32 bit command mode
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_rtwdog_key(uint32 key) -> void {
+    $if ((imxrt1062_rtwdog_read() & 0x2000) != 0) {
+        imxrt1062_rtwdog_write(4, key);
+    } $else {
+        imxrt1062_rtwdog_write(4, key & 0xffff);
+        imxrt1062_rtwdog_write(4, key >&s 16);
+    }
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_rtwdog_feed() -> void {
+    $var: uint32 saved <- imxrt1062_mask();
+    imxrt1062_rtwdog_key(0xb480a602);
+    imxrt1062_unmask(saved);
+}
+# unlocks and writes window 0, the time-out and the control word, then waits for the new setting to be taken over
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_rtwdog_configure(uint32 control, uint32 timeout, uint32 polls) -> bool {
+    $var: uint32 saved <- imxrt1062_mask();
+    imxrt1062_rtwdog_key(0xd928c520);
+    $var: bool done <- imxrt1062_rtwdog_wait(0x800, polls);
+    $if (done) {
+        imxrt1062_rtwdog_write(0x0c, 0);
+        imxrt1062_rtwdog_write(0x08, timeout);
+        imxrt1062_rtwdog_write(0, control);
+        done <- imxrt1062_rtwdog_wait(0x400, polls);
+    }
+    imxrt1062_unmask(saved);
+    $ret done;
+}
+# switches the RTWDOG off and leaves it open to later changes. False when a wait ran out; with updates disallowed since reset it cannot
+# be changed.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_rtwdog_off(uint32 polls) -> bool {
+    $var: uint32 control <- (imxrt1062_rtwdog_read() & ~(0x80 as uint32)) | 0x2020;
+    $ret imxrt1062_rtwdog_configure(control, 0xffff, polls);
+}
+# starts the RTWDOG: clock is the clock source field 0 to 3 of the maker's driver, timeout 16 bits, divided further by 256 when slow.
+# False, with nothing written, for a value out of range; also false when a wait ran out.
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_rtwdog_start(uint32 clock, uint32 timeout, bool slow, uint32 polls) -> bool {
+    $if (clock > 3 || timeout > 0xffff) { $ret false; }
+    $var: uint32 control <- 0x20a0 | (clock <&s 8);
+    $if (slow) { control <- control | 0x1000; }
+    $ret imxrt1062_rtwdog_configure(control, timeout, polls);
+}
+
+# ---- port pins -------------------------------------------------------------------------------------------------------------------------
+# port 1 to 9, pin 0 to 31; another number does nothing and reads false
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_port(uint32 port) -> uint32 {
+    $if (port >= 1 && port <= 4) { $ret 0x401b8000 + (port - 1) * 0x4000; }
+    $if (port == 5) { $ret 0x400c0000; }
+    $if (port >= 6 && port <= 9) { $ret 0x42000000 + (port - 6) * 0x4000; }
+    $ret 0;
+}
+# changes one bit of the direction register: not safe against an interrupt that changes the direction of a pin of the same port
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_pin_direction(uint32 port, uint32 pin, bool output) -> void {
+    $var: uint32 base <- imxrt1062_port(port);
+    $if (base == 0 || pin > 31) { $ret; }
+    $var: *uint32 direction <- (base + 4) as usize as *uint32;
+    $var: uint32 value <- read_volatile(direction) & ~((1 as uint32) <&s pin);
+    $if (output) { value <- value | ((1 as uint32) <&s pin); }
+    write_volatile(direction, value);
+}
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_pin_write(uint32 port, uint32 pin, bool high) -> void {
+    $var: uint32 base <- imxrt1062_port(port);
+    $if (base == 0 || pin > 31) { $ret; }
+    $var: uint32 offset <- 0x88;
+    $if (high) { offset <- 0x84; }
+    write_volatile((base + offset) as usize as *uint32, (1 as uint32) <&s pin);
+}
+# the level at the pad
+@cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
+$fn: imxrt1062_pin_read(uint32 port, uint32 pin) -> bool {
+    $var: uint32 base <- imxrt1062_port(port);
+    $if (base == 0 || pin > 31) { $ret false; }
+    $ret (read_volatile((base + 8) as usize as *uint32) & ((1 as uint32) <&s pin)) != 0;
+}

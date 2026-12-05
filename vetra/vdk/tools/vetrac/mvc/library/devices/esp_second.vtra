@@ -1,0 +1,130 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: starting the second processor of the ESP32 and the ESP32-S3, by the steps of the maker's start up code and register
+# headers (espressif/esp-idf): the processor is unstalled, its clock switched on and its reset pulsed (only if its clock was still off),
+# and the address of the entry handed to the ROM through ets_set_appcpu_boot_addr. Every wait is bounded. Written from those sources; never
+# run on a chip.
+#
+# For a program built with --chip (the second processor takes the vector table mvc_vectors of the start up code) and loaded to internal
+# memory as the descriptions place it; no cache or memory map of the second processor is set up for a program that runs from flash.
+# The program supplies the stack. The one stack limit of a development build is that of the linker script, so the stack must lie above
+# __mvc_stack_limit (memory kept out of data.size with --chip-set) or the program is built for production. A fault report on the second
+# processor moves to the first processor's stack, and the two processors share the report's state.
+
+$var: uint32 esp_second_stack_word <- 0;
+$var: uint32 esp_second_rom_word <- 0;
+$var: uint32 esp_second_entry_word <- 0;
+$var: uint32 esp_second_running_word <- 0;
+
+# the ROM function ets_set_appcpu_boot_addr, at the address the part's ROM linker script gives
+@cfg(target_arch = "xtensa")
+$fn: esp_second_boot_address(uint32 value) -> void {
+    $var: $fn(uint32) set <- (esp_second_rom_word as uint64) as ptr as $fn(uint32);
+    set(value);
+}
+
+# on the second processor: takes the address back from the ROM, reports that it runs and calls the program's entry
+@cfg(target_arch = "xtensa")
+$fn: esp_second_main() -> void {
+    esp_second_boot_address(0);
+    $var: $fn() entry <- (esp_second_entry_word as uint64) as ptr as $fn();
+    write_volatile((&esp_second_running_word) as *uint32, 1);
+    entry();
+    $loop { }
+}
+
+# where the ROM sends the second processor: interrupts masked, the vector table, one live register window and the program's stack
+@cfg(target_arch = "xtensa")
+@naked
+$fn: esp_second_reset() -> void {
+    $asm: ($target <- "xtensa") {
+        movi a2, 0x1f
+        wsr a2, ps
+        rsync
+        movi a2, 0
+        wsr a2, intenable
+        movi a2, mvc_vectors
+        wsr a2, vecbase
+        rsync
+        rsr a3, windowbase
+        ssl a3
+        movi a2, 1
+        sll a2, a2
+        wsr a2, windowstart
+        rsync
+        movi a2, 0x4002f
+        wsr a2, ps
+        rsync
+        movi a2, esp_second_stack_word
+        l32i a1, a2, 0
+        addi a1, a1, -48
+        movi a0, 0
+        call8 esp_second_main
+    1:
+        j 1b
+    }
+}
+
+@cfg(target_arch = "xtensa")
+$fn: esp_second_clear(uint32 address, uint32 bits) -> void {
+    write_volatile(address as usize as *uint32, read_volatile(address as usize as *uint32) & ~bits);
+}
+@cfg(target_arch = "xtensa")
+$fn: esp_second_set(uint32 address, uint32 bits) -> void {
+    write_volatile(address as usize as *uint32, read_volatile(address as usize as *uint32) | bits);
+}
+@cfg(target_arch = "xtensa")
+$fn: esp_second_prepare($fn() entry, ptr stack_top, uint32 rom) -> void {
+    esp_second_stack_word <- (stack_top as uint64) as uint32;
+    esp_second_entry_word <- (entry as uint64) as uint32;
+    esp_second_rom_word <- rom;
+    write_volatile((&esp_second_running_word) as *uint32, 0);
+    $unsafe { $asm: ($target <- "xtensa") { memw } }
+}
+# hands the entry to the ROM and waits until the second processor reports that it runs
+@cfg(target_arch = "xtensa")
+$fn: esp_second_release(uint32 polls) -> bool {
+    $var: $fn() reset <- esp_second_reset;
+    esp_second_boot_address((reset as uint64) as uint32);
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $if (read_volatile((&esp_second_running_word) as *uint32) != 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+
+# starts entry on the second processor of an ESP32 with the stack that ends at stack_top (a multiple of 16). entry must not return. False
+# for a misaligned stack (nothing done) or when the processor did not report within polls reads.
+@cfg(target_arch = "xtensa")
+$fn: esp32_second_start($fn() entry, ptr stack_top, uint32 polls) -> bool {
+    $if (((stack_top as uint64) & 15) != 0) { $ret false; }
+    esp_second_prepare(entry, stack_top, 0x4000689c);
+    # the two stall fields in the RTC block
+    esp_second_clear(0x3ff48000, 0x00000003);
+    esp_second_clear(0x3ff480ac, 0x03f00000);
+    # clock gate, run stall and reset of the application processor in the DPORT block
+    $if ((read_volatile(0x3ff00030 as usize as *uint32) & 1) == 0) {
+        esp_second_set(0x3ff00030, 1);
+        esp_second_clear(0x3ff00034, 1);
+        esp_second_set(0x3ff0002c, 1);
+        esp_second_clear(0x3ff0002c, 1);
+    }
+    $ret esp_second_release(polls);
+}
+# the same for an ESP32-S3
+@cfg(target_arch = "xtensa")
+$fn: esp32s3_second_start($fn() entry, ptr stack_top, uint32 polls) -> bool {
+    $if (((stack_top as uint64) & 15) != 0) { $ret false; }
+    esp_second_prepare(entry, stack_top, 0x40000720);
+    esp_second_clear(0x60008000, 0x00000003);
+    esp_second_clear(0x600080bc, 0x03f00000);
+    # control register of core 1: run stall bit 0, clock gate bit 1, reset bit 2
+    $if ((read_volatile(0x600c0000 as usize as *uint32) & 2) == 0) {
+        esp_second_set(0x600c0000, 2);
+        esp_second_clear(0x600c0000, 1);
+        esp_second_set(0x600c0000, 4);
+        esp_second_clear(0x600c0000, 4);
+    }
+    $ret esp_second_release(polls);
+}

@@ -1,0 +1,19 @@
+# [$sync]: [$all]
+$lang: 6;
+# the ESP32 second processor library: compiled for the chips by run/chips, never run
+$import: devices/esp_second;
+
+$var: Arr[uint8:4096] other_stack;
+$var: uint32 other_count <- 0;
+
+@cfg(target_arch = "xtensa")
+$fn: other() -> void {
+    $loop { write_volatile((&other_count) as *uint32, other_count +% 1); }
+}
+@cfg(target_arch = "xtensa")
+$fn: main() -> int64 {
+    $var: uint64 top <- (((&other_stack[0]) as ptr as uint64) + 4096) & ~(15 as uint64);
+    $if (!esp32_second_start(other, top as usize as ptr, 100000)) { $ret 1; }
+    $if (!esp32s3_second_start(other, top as usize as ptr, 100000)) { $ret 2; }
+    $ret 0;
+}
