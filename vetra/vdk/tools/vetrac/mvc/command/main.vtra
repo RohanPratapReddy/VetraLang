@@ -383,6 +383,19 @@ $fn: load_hooks(ptr cx) -> void {
         wr(cx, X_HOOKED_BUDGET, 1);
     }
 }
+# a program with an $async function gets the file that polls its tasks
+$fn: load_tasks(ptr cx) -> void {
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    $var: int64 i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (rd(d, N_KIND) == ND_FN && (rd(d, N_FLAGS) & FL_ASYNC) != 0) {
+            load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/task.vtra"));
+            $ret;
+        }
+        i <- i + 1;
+    }
+}
 # the 32 bit targets have no instructions for much of the 64 bit arithmetic: the functions that compute it are compiled with the program,
 # and only those the program reaches are written
 $fn: load_wide(ptr cx) -> void {
@@ -418,6 +431,7 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     $if (read_file(cx, input) as int64 == 0) { command_error("cannot read", input); }
     load_module(cx, 0 as ptr, input);
     load_development(cx);
+    load_tasks(cx);
     load_wide(cx);
     apply_changes(cx);
     check_exercised(cx);

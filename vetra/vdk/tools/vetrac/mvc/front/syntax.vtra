@@ -34,6 +34,12 @@ $const: int64 NT_FN <- 13;
 $const: int64 NT_ITEM <- 14;
 # "[T]" after "&" or "&mut": the elements of a slice
 $const: int64 NT_VIEW <- 15;
+# "$handle[T]", the type of a task variable
+$const: int64 NT_HANDLE <- 16;
+# "$yield;" in an $async function
+$const: int64 NS_YIELD <- 33;
+# "$await e"
+$const: int64 NE_AWAIT <- 60;
 # statements
 $const: int64 NS_BLOCK <- 20;
 $const: int64 NS_ASSIGN <- 21;
@@ -81,6 +87,8 @@ $const: int64 NF_LENGTH <- 64;
 $const: int64 FL_EXTERN <- 1;
 $const: int64 FL_UNSAFE <- 2;
 $const: int64 FL_WILDCARD <- 4;
+# "$async $fn" (FL_GENERATED is 8)
+$const: int64 FL_ASYNC <- 16;
 # set by the parser when a program writes a reference type, "&mut" or "$move": the borrow check then runs
 $const: int64 X_REFERENCES <- 80;
 
@@ -290,6 +298,12 @@ $fn: parse_type(ptr cx, ptr ps) -> ptr {
         $if (at_word(cx, ps, "mut") || at_word(cx, ps, "const")) { advance(ps); }
         n <- node(cx, ps, NT_PTR, at);
         wrp(n, N_A, parse_type(cx, ps));
+    } $else $if (at_word(cx, ps, "$handle")) {
+        advance(ps);
+        n <- node(cx, ps, NT_HANDLE, at);
+        expect(cx, ps, 91, "[ after $handle");
+        wrp(n, N_A, parse_type(cx, ps));
+        expect(cx, ps, 93, "] after the result type of a $handle");
     } $else $if (at_word(cx, ps, "$fn")) {
         advance(ps);
         n <- node(cx, ps, NT_FN, at);
@@ -423,6 +437,15 @@ $fn: parse_unary(ptr cx, ptr ps) -> ptr {
             leave(ps);
             $ret n;
         }
+    }
+    $if (at_word(cx, ps, "$await")) {
+        enter(cx, ps);
+        $var: ptr at <- advance(ps);
+        $var: ptr n <- node(cx, ps, NE_AWAIT, at);
+        wrp(n, N_A, parse_unary(cx, ps));
+        taller(cx, n, rdp(n, N_A));
+        leave(ps);
+        $ret n;
     }
     $if (at_word(cx, ps, "$move")) {
         enter(cx, ps);
@@ -839,6 +862,7 @@ $fn: parse_statement(ptr cx, ptr ps) -> ptr {
         }
         $if (accept_word(cx, ps, "$break")) { $var: ptr n <- node(cx, ps, NS_BREAK, at); end_statement(cx, ps); $ret n; }
         $if (accept_word(cx, ps, "$continue")) { $var: ptr n <- node(cx, ps, NS_CONTINUE, at); end_statement(cx, ps); $ret n; }
+        $if (accept_word(cx, ps, "$yield")) { $var: ptr n <- node(cx, ps, NS_YIELD, at); end_statement(cx, ps); $ret n; }
         $if (accept_word(cx, ps, "$ret")) {
             $var: ptr n <- node(cx, ps, NS_RET, at);
             $if (!at_punct(ps, 59) && !at_punct(ps, 125)) { wrp(n, N_A, parse_expr(cx, ps)); }
@@ -1084,6 +1108,11 @@ $fn: parse_declaration(ptr cx, ptr ps) -> void {
     $var: ptr at <- tok(ps);
     $var: int64 flags <- 0;
     $if (accept_word(cx, ps, "$unsafe")) { flags <- FL_UNSAFE; }
+    $if (accept_word(cx, ps, "$async")) {
+        $if (!accept_word(cx, ps, "$fn")) { fail(cx, tok(ps), "expected_token", "$async at module level is followed by $fn"); }
+        parse_function(cx, ps, attrs, flags | FL_ASYNC, at);
+        $ret;
+    }
     $if (accept_word(cx, ps, "$fn")) { parse_function(cx, ps, attrs, flags, at); $ret; }
     $if (flags != 0) { fail(cx, at, "expected_token", "$unsafe at module level is followed by $fn"); }
     $if (accept_word(cx, ps, "$extern")) {

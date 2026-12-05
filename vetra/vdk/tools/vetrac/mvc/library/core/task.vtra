@@ -1,0 +1,22 @@
+$lang: 6;
+# mvc core library: the task of an $async function as plain code sees it. mvc adds this file to a program that declares one. A pointer to a
+# task is the name of its $handle. Polling resumes the task until its next suspension. Nothing here guards against misuse: a task that is
+# polled from two places at once, copied, or used after its variable has ended is broken silently.
+$struct: MvcTask { uint32 state; uint32 flags; uint64 result; $fn(ptr) -> bool resume; }
+
+# true when the task is finished
+$fn: mvc_task_poll(ptr task) -> bool {
+    $var: *MvcTask t <- task as *MvcTask;
+    $if (t.state == 0) { $ret true; }
+    $var: $fn(ptr) -> bool step <- t.resume;
+    $ret step(task);
+}
+$fn: mvc_task_done(ptr task) -> bool {
+    $var: *MvcTask t <- task as *MvcTask;
+    $ret t.state == 0;
+}
+# the result of a finished task, as its bits
+$fn: mvc_task_result(ptr task) -> uint64 {
+    $var: *MvcTask t <- task as *MvcTask;
+    $ret t.result;
+}

@@ -1,0 +1,59 @@
+$lang: 6;
+# mvc core library: wakers, cancellation and a polling executor for tasks, over storage of the program. Import it above the $async functions
+# that use it. No operating system, heap, timer or interrupt of its own. Nothing here guards against misuse (docs/platform/vdk/30-mvc-async.md).
+$import: core/task;
+
+# set by an interrupt handler or by other code, consumed by one waiting task. Wakes that arrive before the task looks count once. One byte,
+# so that every target can write it whole; between processor cores use atomics of your own
+$struct: MvcWaker { uint8 woken; }
+$fn: mvc_wake(*MvcWaker w) -> void { write_volatile(&w.woken, 1); }
+$async $fn: mvc_woken(*MvcWaker w) -> void {
+    $while (read_volatile(&w.woken) == 0) { $yield; }
+    write_volatile(&w.woken, 0);
+}
+# waits for the waker so many times: a timer interrupt that wakes it makes this a delay in its periods
+$async $fn: mvc_woken_times(*MvcWaker w, uint32 times) -> void {
+    $var: uint32 left <- times;
+    $while (left != 0) {
+        $await mvc_woken(w);
+        left <- left - 1;
+    }
+}
+
+# cooperative cancellation: a task that is to stop early takes a pointer to a source and asks it between its steps. Nothing stops a task
+# that does not ask, and ceasing to poll a task releases nothing it holds
+$struct: CancelSource { uint8 cancelled; }
+$fn: cancel_source_new(*CancelSource s) -> void { write_volatile(&s.cancelled, 0); }
+$fn: cancel_source_cancel(*CancelSource s) -> void { write_volatile(&s.cancelled, 1); }
+$fn: cancel_source_is_cancelled(*CancelSource s) -> bool { $ret read_volatile(&s.cancelled) != 0; }
+
+# a round robin executor over an array of task pointers that the program supplies
+$struct: MvcExecutor { *ptr tasks; usize capacity; usize used; }
+$fn: mvc_executor_init(*MvcExecutor e, *ptr tasks, usize capacity) -> void {
+    e.tasks <- tasks;
+    e.capacity <- capacity;
+    e.used <- 0;
+}
+# false when the array is full of unfinished tasks
+$fn: mvc_executor_add(*MvcExecutor e, ptr task) -> bool {
+    $var: usize k <- 0;
+    $while (k < e.used) {
+        $if (mvc_task_done(e.tasks[k])) { e.tasks[k] <- task; $ret true; }
+        k <- k + 1;
+    }
+    $if (e.used >= e.capacity) { $ret false; }
+    e.tasks[e.used] <- task;
+    e.used <- e.used + 1;
+    $ret true;
+}
+# resumes every unfinished task once and answers how many are still unfinished; the program decides what to do between rounds (wait for an
+# interrupt, serve a watchdog)
+$fn: mvc_executor_poll(*MvcExecutor e) -> usize {
+    $var: usize waiting <- 0;
+    $var: usize k <- 0;
+    $while (k < e.used) {
+        $if (!mvc_task_poll(e.tasks[k])) { waiting <- waiting + 1; }
+        k <- k + 1;
+    }
+    $ret waiting;
+}

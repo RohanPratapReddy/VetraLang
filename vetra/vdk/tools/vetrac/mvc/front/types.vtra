@@ -285,6 +285,7 @@ $fn: resolve_type(ptr cx, ptr n) -> ptr {
     $var: int64 k <- rd(n, N_KIND);
     $var: ptr at <- rdp(n, N_TOK);
     $if (k == NT_PTR) { $ret ty_pointer_to(cx, resolve_type_shallow(cx, rdp(n, N_A))); }
+    $if (k == NT_HANDLE) { fail(cx, at, "async_handle", "$handle[T] stands only as the type of a local variable declared with a call of an $async function; elsewhere a task is a ptr"); }
     $if (k == NT_VIEW) { fail(cx, at, "slice_stored", "a slice is the type of a parameter only (not of a variable, a field, a result or a function pointer)"); }
     $if (k == NT_ARRAY) {
         $var: ptr elem <- resolve_type(cx, rdp(n, N_A));

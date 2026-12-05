@@ -1,0 +1,253 @@
+$lang: 6;
+# mvc: "$async $fn", "$handle[T]", "$await" and "$yield" (design: docs/platform/vdk/30-mvc-async.md).
+#
+# An asynchronous function is compiled into a resume function of one argument, the address of its task, that answers whether the task is
+# finished. Everything it keeps lives in the task: a header of 32 bytes (state at 0: 1 not started, 2 and on a place to resume, 0 finished;
+# flags at 4; result at 8; address of the resume function at 16) and the local variables behind it. The task is a variable of the program,
+# declared "$handle[T] name <- function(arguments)": nothing is allocated. The code is changed in the intermediate form alone, so every back
+# end has it. No operating system, heap or hidden scheduler is used.
+
+# what is kept of a lowered asynchronous function
+$const: int64 AS_G <- 0;
+# bytes of the local area, a multiple of 16
+$const: int64 AS_SIZE <- 8;
+# the local offsets of the parameters
+$const: int64 AS_OFFSETS <- 16;
+$const: int64 AS_RESULT <- 24;
+# the labels at which execution resumes, in the order of the states 2 and on
+$const: int64 AS_LABELS <- 32;
+# the one local that stays on the stack: the address of the task
+$const: int64 AS_FRAME <- 40;
+$const: int64 AS_BYTES <- 48;
+$const: int64 TASK_STATE <- 0;
+$const: int64 TASK_RESULT <- 8;
+$const: int64 TASK_RESUME <- 16;
+$const: int64 TASK_HEADER <- 32;
+
+$fn: async_function(ptr g) -> bool { $ret g as int64 != 0 && rd(g, G_KIND) == GK_FN && (rd(rdp(g, G_DECL), N_FLAGS) & FL_ASYNC) != 0; }
+$fn: async_inside(ptr cx) -> bool { $ret rdp(cx, X_ASYNC_NOW) as int64 != 0; }
+# the record of a function already lowered, or null
+$fn: async_record(ptr cx, ptr g) -> ptr {
+    $var: ptr all <- rdp(cx, X_ASYNCS);
+    $if (all as int64 == 0) { $ret 0 as ptr; }
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr r <- list_get(all, i) as ptr;
+        $if (rdp(r, AS_G) as int64 == g as int64) { $ret r; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+
+# ---- the function itself ----------------------------------------------------------------------------------------------------------------
+# in place of the parameters of an ordinary function: the address of the task arrives, and the parameters are locals the caller has filled
+$fn: async_begin(ptr cx, ptr g, ptr decl, ptr t, int64 bits) -> void {
+    $var: ptr at <- rdp(decl, N_TOK);
+    $if ((bits & (ATTR_NAKED | ATTR_INTERRUPT | ATTR_WIN64)) != 0) { fail(cx, at, "async_attribute", "an $async function is not @naked, @interrupt or @abi"); }
+    $if (str_eq(sym_text(cx, rd(decl, N_A)), "main")) { fail(cx, at, "async_attribute", "main is not $async: it declares tasks and awaits or polls them"); }
+    $var: ptr result <- rdp(t, TY_RETURN);
+    $if (ty_kind(result) != K_VOID && (ty_is_wide(result) || ty_size(result) > 8)) { fail(cx, at, "async_parameter", "the result of an $async function is a scalar of at most 8 bytes"); }
+    $var: ptr r <- alloc(cx, AS_BYTES);
+    wrp(r, AS_G, g);
+    wrp(r, AS_RESULT, result);
+    wrp(r, AS_OFFSETS, list_new(cx));
+    wrp(r, AS_LABELS, list_new(cx));
+    $var: int64 frame <- frame_space(cx, at, word_bytes(cx), word_bytes(cx));
+    wr(r, AS_FRAME, frame);
+    ir_emit(cx, at, IR_PARAMETER, 0, frame, 0, 0, word_bytes(cx));
+    $var: ptr params <- rdp(t, TY_PARAMS);
+    $var: ptr p <- rdp(decl, N_B);
+    $var: int64 k <- 0;
+    $while (p as int64 != 0) {
+        $var: ptr pt <- list_get(params, k) as ptr;
+        $if (ty_kind(pt) == K_VIEW || ty_is_wide(pt)) { fail(cx, rdp(p, N_TOK), "async_parameter", "$async functions take scalars and pointers (a slice is passed as a pointer and a count)"); }
+        $var: ptr l <- local_add(cx, rdp(p, N_TOK), rd(p, N_A), pt);
+        wr(l, LC_OFFSET, frame_space(cx, rdp(p, N_TOK), ty_size(pt), ty_align(pt)));
+        $if (reference_kind(rdp(p, N_B)) != 0) { wr(l, LC_REFERENCE, 1); }
+        list_push(cx, rdp(r, AS_OFFSETS), rd(l, LC_OFFSET));
+        p <- rdp(p, N_NEXT);
+        k <- k + 1;
+    }
+    wrp(cx, X_ASYNC_NOW, r);
+}
+# the address of the running task, as a new temporary
+$fn: async_task(ptr cx, ptr at) -> int64 {
+    $var: ptr r <- rdp(cx, X_ASYNC_NOW);
+    $ret ir_value(cx, at, IR_LOAD, local_address(cx, at, rd(r, AS_FRAME)), 0, 0, word_bytes(cx));
+}
+$fn: async_set_state(ptr cx, ptr at, int64 state) -> void {
+    $var: int64 where <- async_task(cx, at);
+    ir_emit(cx, at, IR_STORE, 0, where, ir_constant(cx, at, state), 0, 4);
+}
+$fn: async_answer(ptr cx, ptr at, int64 finished) -> void { ir_emit(cx, at, IR_RETURN, 0, ir_constant(cx, at, finished), 0, 0, 1); }
+# "$ret" and the end of the body: the result goes into the task, which is finished
+$fn: async_return(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    wr(cx, X_EXITS, rd(cx, X_EXITS) + 1);
+    $var: ptr t <- rdp(cx, X_RETURN);
+    $if (ty_kind(t) == K_VOID) {
+        $if (rd(n, N_A) != 0) { fail(cx, at, "type_mismatch", "this function returns nothing"); }
+    } $else {
+        $if (rd(n, N_A) == 0) { fail(cx, at, "missing_value", "this function returns a value"); }
+        $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, rdp(n, N_A), t)), t);
+        $var: int64 d <- load_value(cx, at, v);
+        $var: int64 where <- add_offset(cx, at, async_task(cx, at), TASK_RESULT);
+        ir_emit(cx, at, IR_STORE, 0, where, d, 0, width_of(t));
+    }
+    async_set_state(cx, at, 0);
+    async_answer(cx, at, 1);
+}
+# leaves the function unfinished; the next resume continues behind this place
+$fn: async_suspend(ptr cx, ptr at) -> void {
+    $var: ptr r <- rdp(cx, X_ASYNC_NOW);
+    $var: int64 label <- ir_label(cx);
+    list_push(cx, rdp(r, AS_LABELS), label);
+    async_set_state(cx, at, list_len(rdp(r, AS_LABELS)) + 1);
+    async_answer(cx, at, 0);
+    ir_mark(cx, at, label);
+}
+$fn: async_yield(ptr cx, ptr n) -> void {
+    $if (!async_inside(cx)) { fail(cx, rdp(n, N_TOK), "async_position", "$yield suspends an $async function; a plain function has no scheduler to hand over to"); }
+    async_suspend(cx, rdp(n, N_TOK));
+}
+# the end of the body, then the change of the code: locals move into the task, and the entry jumps to where the task stopped
+$fn: async_end(ptr cx, ptr at) -> void {
+    wr(cx, X_TEMP, 0);
+    async_set_state(cx, at, 0);
+    async_answer(cx, at, 1);
+}
+$fn: async_finish(ptr cx, ptr f) -> void {
+    $var: ptr r <- rdp(cx, X_ASYNC_NOW);
+    $var: int64 frame <- rd(r, AS_FRAME);
+    $var: int64 size <- round_up(rd(f, IF_LOCALS), 16);
+    wr(r, AS_SIZE, size);
+    $var: ptr old <- rdp(f, IF_CODE);
+    $var: int64 temps <- rd(f, IF_TEMPS);
+    $var: ptr code <- buf_new(cx, buf_len(old) + 4096);
+    $var: int64 word <- word_bytes(cx);
+    $var: int64 off <- 0;
+    $while (off < buf_len(old)) {
+        $var: ptr i <- buf_data(old) + off;
+        $var: int64 op <- rd(i, IR_OP);
+        $var: ptr here <- rdp(i, IR_AT);
+        $if (op == IR_LOCAL && rd(i, IR_A) != frame) {
+            null_put(cx, code, here, IR_LOCAL, temps, frame, 0, 0, 8);
+            null_put(cx, code, here, IR_LOAD, temps + 1, temps, 0, 0, word);
+            null_put(cx, code, here, IR_CONST, temps + 2, TASK_HEADER + size - rd(i, IR_A), 0, 0, 8);
+            null_put(cx, code, here, IR_BINARY, rd(i, IR_D), temps + 1, temps + 2, B_ADD, word);
+        } $else {
+            null_put(cx, code, here, op, rd(i, IR_D), rd(i, IR_A), rd(i, IR_B), rd(i, IR_C), rd(i, IR_W));
+            # the one parameter is the first instruction: the dispatch on the state follows it
+            $if (op == IR_PARAMETER) { async_dispatch(cx, code, here, r, temps); }
+        }
+        off <- off + IR_BYTES;
+    }
+    wrp(f, IF_CODE, code);
+    wr(f, IF_TEMPS, temps + 5);
+    wr(f, IF_LOCALS, round_up(frame, 8));
+    $if (rdp(cx, X_ASYNCS) as int64 == 0) { wrp(cx, X_ASYNCS, list_new(cx)); }
+    list_push(cx, rdp(cx, X_ASYNCS), r as int64);
+    wrp(cx, X_ASYNC_NOW, 0 as ptr);
+}
+$fn: async_dispatch(ptr cx, ptr code, ptr at, ptr r, int64 temps) -> void {
+    $var: ptr labels <- rdp(r, AS_LABELS);
+    $if (list_len(labels) == 0) { $ret; }
+    null_put(cx, code, at, IR_LOCAL, temps, rd(r, AS_FRAME), 0, 0, 8);
+    null_put(cx, code, at, IR_LOAD, temps + 1, temps, 0, 0, word_bytes(cx));
+    null_put(cx, code, at, IR_LOAD, temps + 2, temps + 1, 0, 0, 4);
+    $var: int64 k <- 0;
+    $while (k < list_len(labels)) {
+        null_put(cx, code, at, IR_CONST, temps + 3, k + 2, 0, 0, 8);
+        null_put(cx, code, at, IR_COMPARE, temps + 4, temps + 2, temps + 3, C_EQ, 4);
+        null_put(cx, code, at, IR_JUMP_NOT_ZERO, 0, temps + 4, 0, list_get(labels, k), 0);
+        k <- k + 1;
+    }
+}
+
+# ---- tasks ------------------------------------------------------------------------------------------------------------------------------
+# makes the task of the call n of the asynchronous function g in new local space and answers its offset; nothing runs yet
+$fn: async_start(ptr cx, ptr g, ptr n) -> int64 {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr r <- async_record(cx, g);
+    $if (r as int64 == 0) { fail(cx, at, "async_order", "the size of a task is known once its function is compiled: declare the $async function above the code that starts it (a function cannot start itself)"); }
+    $if ((rd(rdp(g, G_DECL), N_FLAGS) & FL_UNSAFE) != 0 && rd(cx, X_UNSAFE) == 0) { fail(cx, at, "unsafe_required", "an $unsafe function is started inside $unsafe only"); }
+    $var: ptr params <- rdp(rdp(g, G_TYPE), TY_PARAMS);
+    need_arguments(cx, n, list_len(params));
+    $var: int64 size <- TASK_HEADER + rd(r, AS_SIZE);
+    $var: int64 offset <- frame_space(cx, at, size, 8);
+    ir_emit(cx, at, IR_ZERO, 0, local_address(cx, at, offset), 0, size, 8);
+    $var: ptr item <- rdp(n, N_B);
+    $var: int64 k <- 0;
+    $while (k < list_len(params)) {
+        $var: ptr p <- list_get(params, k) as ptr;
+        $var: int64 d <- expression_as(cx, rdp(item, N_A), p);
+        $var: int64 place <- TASK_HEADER + rd(r, AS_SIZE) - list_get(rdp(r, AS_OFFSETS), k);
+        ir_emit(cx, at, IR_STORE, 0, add_offset(cx, at, local_address(cx, at, offset), place), d, 0, width_of(p));
+        item <- rdp(item, N_NEXT);
+        k <- k + 1;
+    }
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, offset), ir_constant(cx, at, 1), 0, 4);
+    $var: int64 resume <- symbol_address(cx, at, rd(rdp(g, G_DECL), N_A));
+    ir_emit(cx, at, IR_STORE, 0, add_offset(cx, at, local_address(cx, at, offset), TASK_RESUME), resume, 0, word_bytes(cx));
+    $ret offset;
+}
+# the asynchronous function a call expression names, or null
+$fn: async_callee(ptr cx, ptr n) -> ptr {
+    $if (n as int64 == 0 || rd(n, N_KIND) != NE_CALL) { $ret 0 as ptr; }
+    $var: ptr callee <- rdp(n, N_A);
+    $if (rd(callee, N_KIND) != NE_NAME || local_find(cx, rd(callee, N_A)) as int64 != 0) { $ret 0 as ptr; }
+    $var: ptr g <- global_find(cx, rd(callee, N_A));
+    $if (!async_function(g)) { $ret 0 as ptr; }
+    resolve_signature(cx, g);
+    $ret g;
+}
+# "$var: $handle[T] name <- function(arguments);"
+$fn: async_handle(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr init <- rdp(n, N_C);
+    $var: ptr g <- async_callee(cx, init);
+    $if (g as int64 == 0) { fail(cx, at, "async_handle", "a $handle is declared with the call of an $async function: $var: $handle[T] name <- function(arguments)"); }
+    $var: ptr wanted <- resolve_type(cx, rdp(rdp(n, N_B), N_A));
+    $var: ptr result <- rdp(rdp(g, G_TYPE), TY_RETURN);
+    $if (!ty_equal(wanted, result)) { fail_types(cx, at, "type_mismatch", "the handle names another result than the function returns", result, wanted); }
+    $var: int64 offset <- async_start(cx, g, init);
+    $var: ptr l <- local_add(cx, at, rd(n, N_A), t_ptr(cx));
+    wr(l, LC_OFFSET, offset);
+    wrp(l, LC_TASK, g);
+}
+# "$await handle" and "$await function(arguments)". In an asynchronous function the task suspends until the awaited one is finished; in a
+# plain function the awaited task is resumed in a loop, which blocks.
+$fn: async_await(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (async_inside(cx) && rdp(cx, X_AWAIT_OK) as int64 != n as int64) { fail(cx, at, "async_position", "in an $async function $await is a whole statement, the whole initial value of a $var or the whole value of $ret: values computed beside it would not survive the suspension"); }
+    $var: ptr operand <- rdp(n, N_A);
+    $var: ptr g <- async_callee(cx, operand);
+    $var: int64 offset <- 0;
+    $if (g as int64 != 0) { offset <- async_start(cx, g, operand); }
+    $else {
+        $var: ptr l <- 0 as ptr;
+        $if (rd(operand, N_KIND) == NE_NAME) { l <- local_find(cx, rd(operand, N_A)); }
+        $if (l as int64 == 0 || rdp(l, LC_TASK) as int64 == 0) { fail(cx, at, "async_operand", "$await takes a $handle of this function or the call of an $async function; a task held through a pointer is polled with mvc_task_poll"); }
+        g <- rdp(l, LC_TASK);
+        offset <- rd(l, LC_OFFSET);
+    }
+    $var: int64 top <- ir_label(cx);
+    $var: int64 done <- ir_label(cx);
+    $var: int64 again <- top;
+    ir_mark(cx, at, top);
+    $var: int64 task <- local_address(cx, at, offset);
+    ir_emit(cx, at, IR_ARGUMENT, 0, task, 0, 0, word_bytes(cx));
+    $var: int64 finished <- ir_temp(cx, at);
+    $var: int64 width <- 8;
+    $if (narrow_pointers(cx)) { width <- 1; }
+    ir_emit(cx, at, IR_CALL, finished, link_name(cx, "mvc_task_poll") as int64, 0, 1, width);
+    $if (rd(cx, X_TARGET) == TARGET_RISCV64) { finished <- ir_value(cx, at, IR_EXTEND, finished, 0, 0, 1); }
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, finished, 0, done, 0);
+    $if (async_inside(cx)) { async_suspend(cx, at); }
+    ir_jump(cx, at, again);
+    ir_mark(cx, at, done);
+    $var: ptr result <- rdp(rdp(g, G_TYPE), TY_RETURN);
+    $if (ty_kind(result) == K_VOID) { $ret value(cx, V_NONE, result, 0); }
+    $var: int64 where <- add_offset(cx, at, local_address(cx, at, offset), TASK_RESULT);
+    $ret temporary(cx, result, ir_value(cx, at, IR_LOAD, where, 0, 0, width_of(result)));
+}

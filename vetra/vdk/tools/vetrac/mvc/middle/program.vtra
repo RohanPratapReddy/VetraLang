@@ -306,8 +306,10 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     wr(cx, X_DROPS, rd(decl, N_DROPS));
     wrp(cx, X_RETURN, rdp(t, TY_RETURN));
     wrp(cx, X_LOOPS, list_new(cx));
+    wrp(cx, X_ASYNC_NOW, 0 as ptr);
     $var: ptr params <- rdp(t, TY_PARAMS);
-    $if ((bits & ATTR_NAKED) != 0) {
+    $var: bool asynchronous <- (rd(decl, N_FLAGS) & FL_ASYNC) != 0;
+    $if ((bits & ATTR_NAKED) != 0 && !asynchronous) {
         $var: ptr s <- rdp(rdp(decl, N_D), N_A);
         $while (s as int64 != 0) {
             $if (rd(s, N_KIND) != NS_ASM || rd(s, N_A) != 0 || rd(s, N_B) != 0) { fail(cx, rdp(s, N_TOK), "bad_naked", "a @naked function holds only $asm blocks without $in and $out"); }
@@ -334,6 +336,8 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     $var: int64 k <- 0;
     # the place among the passed words: a slice takes two
     $var: int64 word <- 0;
+    # an asynchronous function receives its task alone
+    $if (asynchronous) { async_begin(cx, g, decl, t, bits); p <- 0 as ptr; }
     $while (p as int64 != 0) {
         $var: ptr pt <- list_get(params, k) as ptr;
         $var: ptr l <- local_add(cx, rdp(p, N_TOK), rd(p, N_A), pt);
@@ -354,13 +358,17 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     $var: bool ends <- lower_block(cx, rdp(decl, N_D));
     $if (!ends) {
         $if (ty_kind(rdp(t, TY_RETURN)) != K_VOID) { fail_name(cx, at, "missing_return", "control can reach the end of this function without a value", rd(decl, N_A)); }
-        wr(cx, X_TEMP, 0);
-        ir_emit(cx, at, IR_RETURN, 0, 0 - 1, 0, 0, 8);
+        $if (asynchronous) { async_end(cx, at); }
+        $else {
+            wr(cx, X_TEMP, 0);
+            ir_emit(cx, at, IR_RETURN, 0, 0 - 1, 0, 0, 8);
+        }
     }
     # a function whose instructions are all for other targets would silently do none of them
     $if (rd(f, IF_ASSEMBLY) == 1) { fail(cx, at, "unsupported_target", "every $asm block of this function is for another target: write one for the build target, empty when nothing is needed, or put @cfg on the function"); }
     finding_locals(cx, at);
     finding_recursion(cx, f);
+    $if (asynchronous) { async_finish(cx, f); }
     list_push(cx, rdp(cx, X_FUNCTIONS), f as int64);
 }
 

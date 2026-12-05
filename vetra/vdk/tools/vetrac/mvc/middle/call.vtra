@@ -176,6 +176,7 @@ $fn: lower_call(ptr cx, ptr n) -> ptr {
         $if (local_find(cx, sym) as int64 == 0) {
             $var: ptr g <- global_find(cx, sym);
             $if (g as int64 != 0 && rd(g, G_KIND) == GK_FN) {
+                $if (async_function(g)) { fail_name(cx, at, "async_call", "an $async function does not run when called: declare its task ($var: $handle[T] name <- ...) or $await the call", sym); }
                 resolve_signature(cx, g);
                 $var: ptr decl <- rdp(g, G_DECL);
                 $var: bool extern <- (rd(decl, N_FLAGS) & FL_EXTERN) != 0;

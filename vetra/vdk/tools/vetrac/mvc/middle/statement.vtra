@@ -152,6 +152,7 @@ $fn: lower_variable(ptr cx, ptr n) -> void {
     $var: int64 sym <- rd(n, N_A);
     $var: ptr init <- rdp(n, N_C);
     finding_local(cx, at, sym);
+    $if (rd(n, N_B) != 0 && rd(rdp(n, N_B), N_KIND) == NT_HANDLE) { async_handle(cx, n); $ret; }
     $if (rd(n, N_B) == 0) {
         $var: ptr v <- settle(cx, at, lower(cx, init, 0 as ptr));
         $var: ptr t <- inferred_type(cx, at, v);
@@ -311,6 +312,7 @@ $fn: lower_jump(ptr cx, ptr n, bool leave_loop) -> void {
     $else { ir_jump(cx, at, rd(loop, LP_NEXT)); }
 }
 $fn: lower_return(ptr cx, ptr n) -> void {
+    $if (async_inside(cx)) { async_return(cx, n); $ret; }
     $var: ptr at <- rdp(n, N_TOK);
     wr(cx, X_EXITS, rd(cx, X_EXITS) + 1);
     $var: ptr t <- rdp(cx, X_RETURN);
@@ -460,15 +462,19 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
     wr(cx, X_DROPS, rd(n, N_DROPS));
     wr(cx, X_TEMP, 0);
     $var: bool ends <- false;
+    # where an $async function may suspend inside a statement: the statement itself, an initial value, a returned value
+    wrp(cx, X_AWAIT_OK, 0 as ptr);
+    $if (k == NS_EXPR || k == NS_RET) { wrp(cx, X_AWAIT_OK, rdp(n, N_A)); }
+    $else $if (k == ND_VAR) { wrp(cx, X_AWAIT_OK, rdp(n, N_C)); }
     $if (k == NS_BLOCK) { ends <- lower_block(cx, n); }
     $else $if (k == ND_VAR) { lower_variable(cx, n); }
     $else $if (k == ND_CONST) { lower_local_constant(cx, n); }
     $else $if (k == NS_ASSIGN) { lower_assignment(cx, n); }
     $else $if (k == NS_EXPR) {
         $var: ptr e <- rdp(n, N_A);
-        $if (rd(e, N_KIND) != NE_CALL && !seed(cx)) { fail(cx, at, "no_effect", "this expression does nothing"); }
+        $if (rd(e, N_KIND) != NE_CALL && rd(e, N_KIND) != NE_AWAIT && !seed(cx)) { fail(cx, at, "no_effect", "this expression does nothing"); }
         lower(cx, e, 0 as ptr);
-        ends <- leaves_program(cx, e);
+        ends <- rd(e, N_KIND) != NE_AWAIT && leaves_program(cx, e);
         $if (ends) { wr(cx, X_EXITS, rd(cx, X_EXITS) + 1); }
     }
     $else $if (k == NS_IF) { ends <- lower_if(cx, n); }
@@ -483,7 +489,11 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
         ends <- lower_branch(cx, rdp(n, N_B));
         wr(cx, X_UNSAFE, rd(cx, X_UNSAFE) - 1);
     }
-    $else $if (k == NS_ASM) { lower_assembly(cx, n); }
+    $else $if (k == NS_ASM) {
+        $if (async_inside(cx)) { fail(cx, at, "async_assembly", "$asm is not written in an $async function: put it in a plain function and call that"); }
+        lower_assembly(cx, n);
+    }
+    $else $if (k == NS_YIELD) { async_yield(cx, n); }
     $else { fail(cx, at, "unsupported_construct", "this statement is not part of mvc"); }
     wr(cx, X_DROPS, drops);
     $ret ends;

@@ -14,6 +14,12 @@ $fn: w_result_of(ptr t) -> int64 {
     $if (ty_kind(r) == K_VOID) { $ret -1; }
     $ret width_of(r);
 }
+# of a function with a body: the compiled form of an $async function answers a bool, whatever its declared result
+$fn: w_result_named(ptr cx, ptr name) -> int64 {
+    $var: ptr t <- w_global_type(cx, name);
+    $if (async_function(global_find(cx, sym_of(cx, name)))) { $ret 1; }
+    $ret w_result_of(t);
+}
 $fn: w_function_type(ptr cx, ptr name, ptr widths, int64 result) -> void {
     out_text(cx, "    .functype ");
     out_text(cx, name);
@@ -27,7 +33,7 @@ $fn: w_declarations(ptr cx) -> void {
     $while (i < list_len(fs)) {
         $var: ptr f <- list_get(fs, i) as ptr;
         $var: ptr name <- rdp(f, IF_NAME);
-        w_function_type(cx, name, parameter_widths(cx, f), w_result_of(w_global_type(cx, name)));
+        w_function_type(cx, name, parameter_widths(cx, f), w_result_named(cx, name));
         i <- i + 1;
     }
     $var: ptr decls <- rdp(cx, X_DECLS);
@@ -93,7 +99,7 @@ $fn: w_function(ptr cx, ptr f) -> void {
     $var: ptr attrs <- rdp(f, IF_ATTR);
     $var: int64 bits <- attribute_bits(attrs);
     $var: ptr widths <- parameter_widths(cx, f);
-    $var: int64 result <- w_result_of(w_global_type(cx, name));
+    $var: int64 result <- w_result_named(cx, name);
     out_named(cx, "    .section .text.", name, ",\"\",@");
     $if ((bits & ATTR_WEAK) != 0) { out_named(cx, "    .weak ", name, ""); }
     $else { out_named(cx, "    .globl ", name, ""); }
