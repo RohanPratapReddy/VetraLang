@@ -32,7 +32,7 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | logic and dead code warnings | **run** | produced by the shared front and middle end; no test of its own for these targets | the same, no test of its own |
 | bounds, overflow, shift, divide, conversion traps | **run**, with line and advice | **bytes**: with line and advice in development user programs, the reason only elsewhere | **bytes**: development hands kind, file and line to a hook (Section 6); production is an undefined instruction |
 | null and wild access report, stack budget, time budget | **run** (user programs) | **bytes** (user programs): the same runtime, with the Linux system call numbers, signal layout and register places of the target; never executed | **bytes**: a stack limit test at every function entry and a fault entry the program installs; null test and time budget in firmware **written, untested** (page 29, Section 5) |
-| memory budget, leaks | **run** (user programs with the user library) | none: there is no user library; `--budget-memory` is refused (`no_budget`) | memory budget over the program's allocator **written, untested**; no leak report |
+| memory budget, leaks | **run** (user programs with the user library) | the user library and the heap part of the runtime for these targets: **written, untested** (Section 5) | memory budget over the program's allocator **written, untested**; no leak report |
 | `--exercised` | **run** | **bytes** | firmware and kernels through a hook of the program: **written, untested** |
 | testing framework | **run** | builds for the target and starts through a program the user names; that logic is **run** with a stand in on x86-64, never with a program of these targets | none: it builds user programs, which these targets refuse |
 | `nano-debug` findings (source patterns) | **run** | produced by the shared front end (`--static`); no test of its own for these targets | produced with `--static`, no test of its own |
@@ -91,6 +91,12 @@ under a user mode emulator the program's stack is not sized by the limit the run
 
 Budgets given for a build that carries no runtime (no `main`, kernel or firmware profile) are refused (`no_budget`) instead of being ignored.
 
+Later (**written, untested**: never built): the user library for Linux AArch64 and RV64. Call numbers and the folder flag are in
+`library/user/numbers.vtra` (compared with `asm-generic/unistd.h`); where a call differs in form (remove, rename, fork, readiness, signal record,
+thread start in assembly) there is a function for each target. With it the memory budget and the leak report are admitted on both targets. The job
+`cross` names `development_leak` and `development_memory`; it has not run. The signal record, the folder flag of AArch64 and the thread start have
+not been confirmed on a system of these targets.
+
 Step 2: built. `mvc_testing --target=NAME --run-with=PROGRAM` is run in `mvc/run/testing_framework.vtra` with a stand in written in `mvc`; no emulator
 or board has been used. The processor budget then counts what the emulator spends as the system sees it.
 
@@ -134,7 +140,7 @@ keep them above it or build its own test; a second stack pointer limit register 
 | :--- | :--- |
 | bare metal firmware and kernels | x86-64: images linked and inspected, never booted; every other target: **bytes** (objects) |
 | UEFI | x86-64 only (`--format=efi`): linked and inspected, never started |
-| Linux user programs | x86-64 **run**; AArch64 and RV64 **bytes**, without a user library |
+| Linux user programs | x86-64 **run**; AArch64 and RV64 **bytes** without the user library; their user library **written, untested** |
 | FreeBSD (`--os=freebsd`; x86-64, AArch64, RV64) | user programs with direct system calls: static programs on x86-64, on the other two with `--ld`. **bytes** |
 | NetBSD (`--os=netbsd`) | x86-64: static programs with direct calls; AArch64: objects over the C library, linked there. `getrandom` and `mmap` are refused. **bytes** |
 | OpenBSD (`--os=openbsd`) | objects over the C library, linked there. **bytes** |

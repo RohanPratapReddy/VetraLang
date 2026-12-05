@@ -5,6 +5,7 @@ $lang: 6;
 $import: bytes;
 $import: system;
 $import: lock;
+$import: numbers;
 $const: int64 CLASSES <- 11;
 $const: int64 REGION_BYTES <- 1048576;
 $struct: Header { int64 kind; int64 size; }
@@ -79,7 +80,7 @@ $fn: memory_release(ptr p) -> void {
     $var: int64 k <- h.kind;
     # before the block can be taken again
     memory_given(p, h.size);
-    $if (k == CLASSES) { $sys_call(11, block, h.size + 16); $ret; }
+    $if (k == CLASSES) { $sys_call(SYSTEM_UNMAP, block, h.size + 16); $ret; }
     mutex_lock(&heap_lock);
     store_u64(p, heap_free[k] as uint64);
     heap_free[k] <- block;

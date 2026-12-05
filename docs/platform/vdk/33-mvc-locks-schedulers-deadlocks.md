@@ -170,7 +170,8 @@ builds.
 ### 5.3 What cannot be detected
 
 Waits on untracked or hand written synchronisation, channels and futures that nobody will settle, hardware that never answers, interrupt handlers,
-other cores and other processes, a sleeping holder that wakes only to wait for the waiter outside a lock, and a holder in an endless step.
+other cores and other processes, a sleeping holder that wakes only to wait for the waiter outside a lock, a holder further down the stack of nested
+synchronous waits (the inner wait ends with `MVC_SYNC_STALLED`), and a holder in an endless step.
 
 ## 6. Interrupts and cores
 

@@ -2,12 +2,13 @@
 $lang: 6;
 # mvc user library: pipes and shared memory
 $import: system;
+$import: numbers;
 $struct: Pipe { int32 reading; int32 writing; }
-$fn: pipe_open(*Pipe p) -> int64 { $ret $sys_call(293, p, 0); }
+$fn: pipe_open(*Pipe p) -> int64 { $ret $sys_call(SYSTEM_PIPE, p, 0); }
 # a mapping that this process and the children it forks afterwards all see; null when there is no memory
 $fn: shared_map(int64 n) -> ptr {
-    $var: int64 r <- $sys_call(9, 0, n, 3, 33, -1, 0);
+    $var: int64 r <- $sys_call(SYSTEM_MAP, 0, n, 3, 33, -1, 0);
     $if (failed(r)) { $ret 0 as ptr; }
     $ret r as ptr;
 }
-$fn: shared_unmap(ptr p, int64 n) -> int64 { $ret $sys_call(11, p, n); }
+$fn: shared_unmap(ptr p, int64 n) -> int64 { $ret $sys_call(SYSTEM_UNMAP, p, n); }

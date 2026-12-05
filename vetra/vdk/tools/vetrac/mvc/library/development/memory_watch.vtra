@@ -4,6 +4,7 @@ $lang: 6;
 # budget and, at return from main, names the lines whose blocks were not released. Blocks still reachable at the end count too.
 $import: runtime;
 $import: ../user/memory;
+$import: ../user/numbers;
 
 $const: int64 MVC_DEVELOPMENT_BLOCKS <- 32768;
 $const: int64 MVC_DEVELOPMENT_SITES <- 63;
@@ -16,11 +17,25 @@ $var: int64 mvc_development_kept_bytes;
 $var: int64 mvc_development_memory_budget;
 $var: int64 mvc_development_memory_busy;
 
-$fn: mvc_development_enter() -> void { $while (atomic_compare_exchange(&mvc_development_memory_busy, 0, 1, MemoryOrder::SeqCst) != 0) { $sys_call(24); } }
+$fn: mvc_development_enter() -> void { $while (atomic_compare_exchange(&mvc_development_memory_busy, 0, 1, MemoryOrder::SeqCst) != 0) { $sys_call(SYSTEM_GIVE_UP); } }
 $fn: mvc_development_exit() -> void { atomic_store(&mvc_development_memory_busy, 0, MemoryOrder::SeqCst); }
+# the frame pointer: each frame holds the caller's and above it the return address, on all three targets
+@cfg(target_arch = "x86_64")
 $fn: mvc_development_frame() -> uint64 {
     $var: uint64 value <- 0;
     $unsafe { $asm: ($target <- "x86_64", $out <- value) { mov rax, rbp } }
+    $ret value;
+}
+@cfg(target_arch = "aarch64")
+$fn: mvc_development_frame() -> uint64 {
+    $var: uint64 value <- 0;
+    $unsafe { $asm: ($target <- "arm64", $out <- value) { mov x0, x29 } }
+    $ret value;
+}
+@cfg(target_arch = "riscv64")
+$fn: mvc_development_frame() -> uint64 {
+    $var: uint64 value <- 0;
+    $unsafe { $asm: ($target <- "riscv64", $out <- value) { mv a0, s0 } }
     $ret value;
 }
 # the line of the program that led here: the first caller outside the library, else the nearest caller

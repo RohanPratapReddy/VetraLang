@@ -1,9 +1,10 @@
 # [$sync]: [$all]
 $lang: 6;
 # mvc user library: a mutex that sleeps in the operating system when contended. State: 0 free, 1 held, 2 held with sleepers.
+$import: numbers;
 $struct: Mutex { uint32 state; }
-$fn: wait_on(*uint32 word, uint32 expected) -> void { $sys_call(202, word, 128, expected, 0, 0, 0); }
-$fn: wake_one(*uint32 word) -> void { $sys_call(202, word, 129, 1, 0, 0, 0); }
+$fn: wait_on(*uint32 word, uint32 expected) -> void { $sys_call(SYSTEM_FUTEX, word, 128, expected, 0, 0, 0); }
+$fn: wake_one(*uint32 word) -> void { $sys_call(SYSTEM_FUTEX, word, 129, 1, 0, 0, 0); }
 $fn: mutex_init(*Mutex m) -> void { atomic_store(&m.state, 0, MemoryOrder::Release); }
 $fn: mutex_try(*Mutex m) -> bool { $ret atomic_compare_exchange(&m.state, 0, 1, MemoryOrder::Acquire) == 0; }
 $fn: mutex_lock(*Mutex m) -> void {

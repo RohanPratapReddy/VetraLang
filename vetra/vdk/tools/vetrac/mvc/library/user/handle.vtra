@@ -4,6 +4,7 @@ $lang: 6;
 # with the negated error code.
 $import: bytes;
 $import: system;
+$import: numbers;
 $const: int64 INPUT <- 0;
 $const: int64 OUTPUT <- 1;
 $const: int64 ERRORS <- 2;
@@ -35,7 +36,9 @@ $fn: handle_write(int64 handle, ptr from, int64 n) -> int64 {
     }
     $ret done;
 }
-$fn: handle_seek(int64 handle, int64 offset, int64 from) -> int64 { $ret $sys_call(8, handle, offset, from); }
-$fn: file_remove(ptr path) -> int64 { $ret $sys_call(87, path); }
+$fn: handle_seek(int64 handle, int64 offset, int64 from) -> int64 { $ret $sys_call(SYSTEM_SEEK, handle, offset, from); }
+@cfg(target_arch = "x86_64") $fn: file_remove(ptr path) -> int64 { $ret $sys_call(87, path); }
+@cfg(not(target_arch = "x86_64")) $fn: file_remove(ptr path) -> int64 { $ret $sys_call(35, SYSTEM_HERE, path, 0); }
 $fn: folder_create(ptr path) -> int64 { $ret $sys_mkdir(path, 493); }
-$fn: folder_remove(ptr path) -> int64 { $ret $sys_call(84, path); }
+@cfg(target_arch = "x86_64") $fn: folder_remove(ptr path) -> int64 { $ret $sys_call(84, path); }
+@cfg(not(target_arch = "x86_64")) $fn: folder_remove(ptr path) -> int64 { $ret $sys_call(35, SYSTEM_HERE, path, 512); }

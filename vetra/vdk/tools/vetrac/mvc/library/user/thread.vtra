@@ -6,6 +6,7 @@ $lang: 6;
 # same claim, and only one join of it (or of any copy, from any thread) is served. Every other join is refused with -ERROR_INVALID.
 $import: system;
 $import: lock;
+$import: numbers;
 $const: int64 THREAD_STACK <- 1048576;
 # threads started and not yet joined
 $const: int64 THREADS_MAX <- 1024;
@@ -16,7 +17,60 @@ $struct: ThreadRecord { uint64 ticket; int32 id; ptr stack; }
 $var: Arr[ThreadRecord:THREADS_MAX] thread_records;
 $var: uint64 thread_tickets;
 
-# the child has no frame to return into, so it is started by hand: it takes entry and argument from its new stack, calls and exits
+# the child has no frame to return into, so it is started by hand: it takes entry and argument from its new stack, calls and exits.
+# AArch64 and RISC-V 64 take the clone arguments in the order flags, stack, parent word, thread register, child word
+@cfg(target_arch = "aarch64")
+$fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
+    $var: int64 result <- 0;
+    $unsafe {
+        $asm: ($target <- "arm64", $in <- (0x350F00, top, id, entry as ptr, argument), $out <- result) {
+            sub x1, x1, 16
+            stp x3, x4, [x1]
+            mov x4, x2
+            mov x3, xzr
+            mov x8, 220
+            svc 0
+            cbnz x0, mvc_thread_started
+            mov x29, xzr
+            ldp x9, x0, [sp], 16
+            blr x9
+            mov x0, xzr
+            mov x8, 93
+            svc 0
+            udf 0
+        mvc_thread_started:
+        }
+    }
+    $ret result;
+}
+@cfg(target_arch = "riscv64")
+$fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
+    $var: int64 result <- 0;
+    $unsafe {
+        $asm: ($target <- "riscv64", $in <- (0x350F00, top, id, entry as ptr, argument), $out <- result) {
+            addi a1, a1, -16
+            sd a3, 0(a1)
+            sd a4, 8(a1)
+            mv a4, a2
+            li a3, 0
+            li a7, 220
+            ecall
+            bnez a0, mvc_thread_started
+            li s0, 0
+            ld t0, 0(sp)
+            ld a0, 8(sp)
+            addi sp, sp, 16
+            jalr ra, 0(t0)
+            li a0, 0
+            li a7, 93
+            ecall
+            unimp
+        mvc_thread_started:
+        }
+    }
+    $ret result;
+}
+@cfg(target_arch = "x86_64")
 $fn: start_thread(ptr top, *int32 id, $fn(ptr) entry, ptr argument) -> int64 {
     $var: int64 result <- 0;
     $unsafe {
@@ -69,7 +123,7 @@ $fn: thread_start(*Thread t, $fn(ptr) entry, ptr argument) -> int64 {
             thread_records[record].id <- 0;
             r <- start_thread((base + THREAD_STACK) as ptr, &thread_records[record].id, entry, argument);
         }
-        $if (failed(r)) { $sys_call(11, base, THREAD_STACK); }
+        $if (failed(r)) { $sys_call(SYSTEM_UNMAP, base, THREAD_STACK); }
     }
     $if (failed(r)) {
         atomic_store(&thread_records[record].ticket, 0, MemoryOrder::Release);
@@ -90,10 +144,10 @@ $fn: thread_join(*Thread t) -> int64 {
         $var: int32 id <- atomic_load(&held.id, MemoryOrder::Acquire);
         $if (id == 0) { $break; }
         # the operating system clears the word and wakes the waiters when the thread has gone
-        $sys_call(202, &held.id, 0, id, 0, 0, 0);
+        $sys_call(SYSTEM_FUTEX, &held.id, 0, id, 0, 0, 0);
     }
-    $sys_call(11, held.stack, THREAD_STACK);
+    $sys_call(SYSTEM_UNMAP, held.stack, THREAD_STACK);
     atomic_store(&held.ticket, 0, MemoryOrder::Release);
     $ret 0;
 }
-$fn: thread_yield() -> void { $sys_call(24); }
+$fn: thread_yield() -> void { $sys_call(SYSTEM_GIVE_UP); }

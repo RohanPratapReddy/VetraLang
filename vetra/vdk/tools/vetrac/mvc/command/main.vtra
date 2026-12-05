@@ -363,8 +363,8 @@ $fn: load_development(ptr cx) -> void {
     $if (!has_body_of(cx, "main") || has_body_of(cx, "_start")) { $ret; }
     $var: ptr root <- join_text(cx, rdp(cx, X_LIBRARY), "/");
     load_module(cx, 0 as ptr, join_text(cx, root, "development/runtime.vtra"));
-    # the user library and with it the heap record exist for x86_64 only
-    $if (rd(cx, X_TARGET) == TARGET_X86_64 && was_loaded(cx, join_text(cx, root, "user/memory.vtra"))) { load_module(cx, 0 as ptr, join_text(cx, root, "development/memory_watch.vtra")); }
+    # a program that uses the user library allocator gets the heap part
+    $if (was_loaded(cx, join_text(cx, root, "user/memory.vtra"))) { load_module(cx, 0 as ptr, join_text(cx, root, "development/memory_watch.vtra")); }
     $if (rd(cx, X_NANO_RUN) != 0) {
         # the report names places from the line table, which --gc-sections leaves out
         load_module(cx, 0 as ptr, join_text(cx, root, "development/nano.vtra"));
@@ -413,7 +413,7 @@ $fn: check_exercised(ptr cx) -> void {
     $if (rd(cx, X_EXERCISED) != 0 &&(rd(cx, X_RUNTIME) == 0 || system_by_library(cx))) { die("error[no_record]: --exercised needs a development program with main and without _start whose entry mvc writes (Linux, FreeBSD, NetBSD on x86_64)"); }
     $if ((rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0 || rd(cx, X_BUDGET_MEMORY) != 0) && other_system(cx)) { die("error[no_budget]: budgets are not carried by programs of this system"); }
     $if ((rd(cx, X_BUDGET_STACK) != 0 || rd(cx, X_BUDGET_SECONDS) != 0) && rd(cx, X_RUNTIME) == 0) { die("error[no_budget]: --budget-stack and --budget-seconds need a development program for Linux with main and without _start"); }
-    $if (rd(cx, X_BUDGET_MEMORY) != 0 && (rd(cx, X_RUNTIME) == 0 || rd(cx, X_TARGET) != TARGET_X86_64)) { die("error[no_budget]: --budget-memory needs a development program for x86_64 Linux, where the user library allocator is"); }
+    $if (rd(cx, X_BUDGET_MEMORY) != 0 && rd(cx, X_RUNTIME) == 0) { die("error[no_budget]: --budget-memory needs a development program for Linux with main and without _start, which uses the user library allocator"); }
 }
 $fn: check_hooked(ptr cx) -> void {
     $if (rd(cx, X_EXERCISED) != 0 && rd(cx, X_HOOKED_RECORD) == 0) { die("error[no_record]: --exercised in a firmware or kernel program needs the hook mvc_exercised_report(bool ran, *char8 name), and a call of mvc_exercised_dump()"); }

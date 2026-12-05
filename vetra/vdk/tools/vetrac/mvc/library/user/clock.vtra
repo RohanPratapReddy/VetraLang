@@ -1,9 +1,10 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc user library: clocks and sleeping, on Linux x86_64. Times are nanoseconds in a uint64 (584 years); the monotonic clock never goes
-# back and is the one to measure with, the wall clock says the date and may be set. Call numbers compared with asm/unistd_64.h, clock
-# numbers with linux/time.h.
+# mvc user library: clocks and sleeping, on Linux. Times are nanoseconds in a uint64 (584 years); the monotonic clock never goes
+# back and is the one to measure with, the wall clock says the date and may be set. Call numbers: numbers.vtra; clock
+# numbers compared with linux/time.h.
 $import: system;
+$import: numbers;
 
 $const: int64 CLOCK_OF_THE_WALL <- 0;
 $const: int64 CLOCK_THAT_ONLY_RISES <- 1;
@@ -14,7 +15,7 @@ $struct: ClockPair { int64 seconds; int64 nanoseconds; }
 $fn: clock_read(int64 which, &mut uint64 out) -> int64 {
     *out <- 0;
     $var: ClockPair pair;
-    $var: int64 r <- $sys_call(228, which, &pair);
+    $var: int64 r <- $sys_call(SYSTEM_CLOCK_READ, which, &pair);
     $if (r < 0) { $ret r; }
     $if (pair.seconds < 0 || pair.nanoseconds < 0) { $ret -ERROR_RANGE; }
     *out <- (pair.seconds as uint64) *% NANOSECONDS_PER_SECOND +% (pair.nanoseconds as uint64);
@@ -37,7 +38,7 @@ $fn: clock_sleep_until(uint64 deadline) -> int64 {
     pair.seconds <- (deadline // NANOSECONDS_PER_SECOND) as int64;
     pair.nanoseconds <- (deadline % NANOSECONDS_PER_SECOND) as int64;
     $loop {
-        $var: int64 r <- $sys_call(230, CLOCK_THAT_ONLY_RISES, 1, &pair, 0);
+        $var: int64 r <- $sys_call(SYSTEM_CLOCK_SLEEP, CLOCK_THAT_ONLY_RISES, 1, &pair, 0);
         $if (r != -ERROR_INTERRUPTED) { $ret r; }
     }
 }
