@@ -43,16 +43,63 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 | 3 scope law | partly | declaring `__x__` as a function, parameter, variable (`E801`) or member (`E802`) is refused; the closed registry of engine settings and its width limits are not checked |
 | other sections | not probed | |
 
-## 2. Files not probed yet
+## 2. Code blocks of the other files, checked as written
 
-`bare-metal-bypass.md`, `byte-dtype-and-operations.md`, `caching-and-model-state-cache-conventions.md`, `collections-and-data-structures.md`,
-`complex-dtype-and-operations.md`, `conditional,control-and-loops.md`, `constants,notations-and-operators.md`, `containers-and-constants.md`,
-`containers-vector,matrix,tensor-and-polynomials.md`, `datatypes,buffers,registers-and-containers.md`, `directives-and-build-profiles.md`,
-`dsa-containers-and-algorithms-conventions.md`, `error-handling-and-diagnostics.md`, `fraction-and-decimal-dtypes-and-operations.md`,
-`imports-and-exports.md`, `language-keywords-and-state-machines-reference.md`, `modules-and-package-manager.md`, `naming-and-identifiers.md`,
-`oop-and-meta-programming.md`, `operations.md`, `stack-container-and-operations.md`, `state-machine-v2-format.md`, `state-machines.md`,
-`string-dtype-and-operations.md`, `strings-and-encoding.md`, `sync-regions.md`, `unified-value-container-format.md`,
-`units-and-dimensional-analysis.md`.
+Every fenced `vetra` and `vetra eol` block of the convention files was cut out alone and compiled with `--lib --check` (compiler of
+d680d4712). A block that is accepted is only compiled, never run. A refused block is **not** proof that its construct is missing: most blocks
+are excerpts that name things declared elsewhere or put statements at the top of a file. No file below has been gone through section by
+section.
+
+| File | Blocks accepted / checked |
+| :--- | :--- |
+| `bare-metal-bypass.md` | 0 / 6 |
+| `byte-dtype-and-operations.md` | 0 / 1 |
+| `collections-and-data-structures.md` | 2 / 20 |
+| `complex-dtype-and-operations.md` | 0 / 1 |
+| `conditional,control-and-loops.md` | 0 / 48 |
+| `constants,notations-and-operators.md` | 1 / 26 |
+| `containers-and-constants.md` | 2 / 25 |
+| `containers-vector,matrix,tensor-and-polynomials.md` | 0 / 35 |
+| `datatypes,buffers,registers-and-containers.md` | 0 / 48 |
+| `directives-and-build-profiles.md` | 4 / 27 |
+| `dsa-containers-and-algorithms-conventions.md` | 0 / 5 |
+| `dunder-variables-and-special-identifiers.md` | 1 / 9 |
+| `error-handling-and-diagnostics.md` | 0 / 16 |
+| `fraction-and-decimal-dtypes-and-operations.md` | 0 / 2 |
+| `imports-and-exports.md` | 8 / 44 |
+| `language-keywords-and-state-machines-reference.md` | 0 / 9 |
+| `modules-and-package-manager.md` | 0 / 14 |
+| `naming-and-identifiers.md` | 4 / 5 |
+| `oop-and-meta-programming.md` | 0 / 21 |
+| `operations.md` | 1 / 57 |
+| `stack-container-and-operations.md` | 0 / 1 |
+| `state-machine-v2-format.md` | 0 / 4 |
+| `state-machines.md` | 7 / 36 |
+| `string-dtype-and-operations.md` | 0 / 1 |
+| `strings-and-encoding.md` | 1 / 19 |
+| `struct,classes-and-functions.md` | 5 / 79 |
+| `sync-regions.md` | 0 / 7 |
+
+Most frequent first errors: unknown type (111; the special container and number types such as `$heap`, `$btree_map`, `$frozen`, `cmplx`),
+statements or words unknown at the top of a file (`at`, `$pl`, `$bulk`, `$own`, `$profile`, `$ht`, `$arr`, `$cache_topology`), missing
+standard library modules named by `$import`. Importing `$std::collections` alone took 35 s and 165 MB to check (the same with the last
+verified compiler).
+
+### Forms that were taken and silently left out, found this pass
+
+| Form | Before | Now (written, untested) |
+| :--- | :--- | :--- |
+| `@cfg(..)` | every gated item compiled | applied (`bytecode/cfg.vtra`); keys `target_arch`, `target_os`, `target_endian`, `target_pointer_width`, `target_feature`, `profile`, `test`, `debug_assertions`, with `all`, `any`, `not`; `feature`, `target_env`, other keys and names refused |
+| attributes compl does not know (`@abi`, `@deprecated`, `@must_use`, the engine and tensor attributes, ...) | skipped | refused by name |
+| `@inline`, `@unroll`, `@hot`, `@cold`, `@likely`, `@unlikely`, `@noreturn` | skipped | warning `E12476`: not acted on |
+| `@error_band` | skipped | taken; it names the registry band and changes no program |
+| `$namespace`, `@namespace` | skipped | refused by name |
+| `$package`, `$pkg` declarations | skipped | refused by name |
+| `$lang:` with a value other than 6 | taken | refused |
+
+Still taken without effect: **export lists and `$pub`** (`$export {..}`, `$export:$all{..}`): names are not checked (a list may name things
+that do not exist) and every name of a module stays reachable. Enforcing them is not written; refusing them would refuse the package facades
+of the tree.
 
 ## 4. Written and not yet tested
 

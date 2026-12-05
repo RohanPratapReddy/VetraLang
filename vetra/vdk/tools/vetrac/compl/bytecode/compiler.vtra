@@ -13762,7 +13762,11 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$test")) { stmt_test(cx); $continue; }
         $if (at_word(cx, "$main")) { stmt_main(cx); $continue; }
         $if (at_word(cx, "$const")) { lex_next(cx); accept_op(cx, op1(58)); parse_top_const(cx); $continue; }
-        $if (at_word(cx, "$lang")) { lex_next(cx); accept_op(cx, op1(58)); lex_next(cx); end_stmt(cx); $continue; }
+        $if (at_word(cx, "$lang")) {
+            lex_next(cx); accept_op(cx, op1(58));
+            $if (!(rd(cx, L_KIND) == K_INT && rd(cx, L_VAL) == 6)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "this language version (compl reads \"$lang: 6;\")"); }
+            lex_next(cx); end_stmt(cx); $continue;
+        }
         $if (at_word(cx, "$struct")) {
             $var: ptr ssv <- arena_alloc(cx, LEX_SAVE_BYTES);
             lex_save(cx, ssv);
@@ -13805,6 +13809,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$mod")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         $if (at_word(cx, "$class")) { switch_refuse(cx, SW_CLASSES, rd(cx, L_START)); skip_to_brace(cx); skip_body(cx); $continue; }
         $if (at_word(cx, "$namespace")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "namespaces (\"$namespace\"): every name belongs to its module"); }
+        $if (at_word(cx, "$package") || at_word(cx, "$pkg")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "package declarations in a source file (the package is described by its package file, which compl does not read)"); }
         $if (at_word(cx, "$namespace") || at_word(cx, "$package") || at_word(cx, "$pkg")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), tok_cstr(cx));
         lex_next(cx);
