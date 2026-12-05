@@ -10,23 +10,53 @@ $lang: 6;
 # @section(".iram1") or a section name beginning ".iram1."; initialised and zeroed data stay in internal data memory. All other functions lie
 # in flash, as do constants and strings. Code that runs while the cache is off must not call into flash or read a constant.
 #
-# The two memories of code are farther apart than a direct call of Xtensa reaches, so every call goes through a register. A literal is
+# On Xtensa the two memories of code are farther apart than a direct call reaches, so every call goes through a register. A literal is
 # loaded from below the instruction that reads it and no farther than 256 KiB: each function has a section of its own, and the section of
 # its literals is named before it, so that the assembler lists it first and the linker script places each block right before its function.
+# On RISC-V (esp32c3, esp32c6) a call reaches both memories, and only the section a function is put into changes.
+#
+# The ESP8266 (CALL0) is different: its second stage boot loader (ESP8266_RTOS_SDK, bootloader_utility.c, bootloader_flash.c) maps the 1 MiB
+# of flash that holds the image at 0x40200000, loads nothing, and calls the entry, which therefore lies in flash, with the place of the image
+# in flash. The start up code reads the headers of the image and copies every segment behind the first into internal memory, by words, as the
+# kit's own start up code does (esp8266/source/startup.c). Flash is read by words alone there, so constants and strings stay in internal
+# data memory, and the image holds the code in flash as its first segment, no application description and no digest.
+#
+# esp.cache: esp32s2: the start up code of an ESP32-S2 sets the sizes of the two caches and turns the data cache on, by the calls into the
+# chip's ROM and the values with which the maker's own start up code does so with its default configuration, 8 KiB for each cache
+# (esp-idf, release/v5.4: cpu_start.c, spi_flash/cache_utils.c, esp32s2/rom/cache.h, esp32s2.rom.ld). The description's internal memory
+# begins behind those 16 KiB.
 # Never linked or booted.
 
 $fn: chip_flash_given(ptr cx) -> bool { $ret chip_has(cx, "flash.code.origin") || chip_has(cx, "flash.code.size") || chip_has(cx, "flash.data.origin") || chip_has(cx, "flash.data.size"); }
+# the form of the ESP8266: code alone, as the first segment of the image, in the 1 MiB of flash its boot loader maps at 0x40200000. An
+# application image begins on a sector of 4 KiB and holds 8 bytes of header and 8 of the segment before the code.
+$fn: chip_flash_apply_short(ptr cx) -> void {
+    $if (!chip_is(cx, "startup", "xtensa") || !chip_has(cx, "image.esp") || !chip_is(cx, "image.esp", "short")) { chip_bad_value(cx, "flash.code.origin", "with the CALL0 convention, code in flash is written for the ESP8266 (esp8266-flash)"); }
+    $if (!chip_is(cx, "data.load", "loaded") || !chip_is(cx, "boot", "none")) { chip_bad_value(cx, "data.load", "loaded, with boot: none: initialised data and constants lie in internal memory, where the start up code puts them"); }
+    $if (chip_has(cx, "flash.data.origin") || chip_has(cx, "flash.data.size")) { chip_bad_value(cx, "flash.data.origin", "no value: the flash of the ESP8266 is read by words alone, so constants and strings stay in internal data memory"); }
+    $var: int64 code <- chip_number(cx, "flash.code.origin");
+    $if ((code & 0xfff) != 16 || code < 0x40200000 || code + chip_number(cx, "flash.code.size") > 0x40300000) { chip_bad_value(cx, "flash.code.origin", "16 bytes past a multiple of 4 KiB, where the first segment of an image lies in its sector, and the code inside the window from 0x40200000 to 0x40300000"); }
+    wr(cx, X_CHIP_FLASH, 1);
+}
+# whether the constants and strings of a build with code in flash lie in flash too: in every form but that of the ESP8266
+$fn: chip_flash_constants(ptr cx) -> bool { $ret chip_flash(cx) && chip_has(cx, "flash.data.origin"); }
 # once the target and the convention of the chip are known
 $fn: chip_flash_apply(ptr cx) -> void {
+    $if (chip_has(cx, "esp.cache")) {
+        $if (!chip_is(cx, "esp.cache", "esp32s2") || rd(cx, X_TARGET) != TARGET_XTENSA || !chip_flash_given(cx)) { chip_bad_value(cx, "esp.cache", "esp32s2, in the description of that chip with code in flash"); }
+    }
     $if (!chip_flash_given(cx)) { $ret; }
-    $if (rd(cx, X_TARGET) != TARGET_XTENSA || rd(cx, X_XT_CALL0) != 0 || !chip_is(cx, "startup", "xtensa")) { chip_bad_value(cx, "flash.code.origin", "code and constants in flash are written for Xtensa with register windows and the start up code of mvc (esp32-flash, esp32s3-flash)"); }
+    $if (rd(cx, X_TARGET) == TARGET_XTENSA && rd(cx, X_XT_CALL0) != 0) { chip_flash_apply_short(cx); $ret; }
+    $var: bool windowed <- rd(cx, X_TARGET) == TARGET_XTENSA && rd(cx, X_XT_CALL0) == 0 && chip_is(cx, "startup", "xtensa");
+    $var: bool riscv <- rd(cx, X_TARGET) == TARGET_RISCV32 && chip_is(cx, "startup", "riscv") && (chip_is(cx, "trap", "table") || chip_is(cx, "trap", "direct"));
+    $if (!windowed && !riscv) { chip_bad_value(cx, "flash.code.origin", "code and constants in flash are written for Xtensa with register windows and for RV32 (trap table or direct), each with the start up code of mvc (esp32-flash, esp32s2-flash, esp32s3-flash, esp32c3-flash, esp32c6-flash)"); }
     $if (!chip_is(cx, "data.load", "loaded") || !chip_is(cx, "boot", "none")) { chip_bad_value(cx, "flash.code.origin", "it goes with data.load: loaded and boot: none, as the boot loader in flash loads the internal memories"); }
     $var: int64 code <- chip_number(cx, "flash.code.origin");
     $var: int64 data <- chip_number(cx, "flash.data.origin");
     $if (chip_number(cx, "flash.code.size") == 0 || (code & 3) != 0) { chip_bad_value(cx, "flash.code.origin", "a multiple of 4, with a size that is not 0"); }
     # the constants are the first segment of the image, behind its header of 24 bytes and the 8 bytes of the segment
     $if (chip_number(cx, "flash.data.size") < 256 || (data & 0xffff) != 32) { chip_bad_value(cx, "flash.data.origin", "32 bytes past a multiple of 64 KiB, where the first segment of an image lies in its page, with room for the 256 bytes of the application description"); }
-    wr(cx, X_XT_FLASH, 1);
+    wr(cx, X_CHIP_FLASH, 1);
 }
 
 # ---- sections of functions --------------------------------------------------------------------------------------------------------------
@@ -51,13 +81,16 @@ $fn: xt_literal_section(ptr cx, ptr stem, ptr name, ptr tail) -> void {
     out_text(cx, tail);
     out_line(cx, ",\"ax\",%progbits\n    .p2align 2");
 }
-# the section of a function of a build with code in flash
+# in a build with code in flash a function is placed in internal memory by its section or goes to flash: another section is refused
+$fn: flash_section_test(ptr cx, ptr attrs) -> void {
+    $if ((attribute_bits(attrs) & ATTR_SECTION) != 0 && !attributes_internal(attrs)) { fail(cx, rdp(attrs, AT_TOKEN), "unsupported_target", "in a build with code in flash the section of a function is .iram1 or begins .iram1. (internal memory); other functions go to flash"); }
+}
+# the section of an Xtensa function of a build with code in flash
 $fn: xt_flash_section(ptr cx, ptr name, ptr attrs) -> void {
     $var: int64 bits <- attribute_bits(attrs);
     $var: ptr flags <- "ax";
     $if ((bits & ATTR_USED) != 0) { flags <- "axR"; }
     $if ((bits & ATTR_SECTION) != 0) {
-        $if (!attributes_internal(attrs)) { fail(cx, rdp(attrs, AT_TOKEN), "unsupported_target", "in a build with code in flash the section of a function is .iram1 or begins .iram1. (internal memory); other functions go to flash"); }
         xt_literal_section(cx, "", rdp(attrs, AT_SECTION), ".literal");
         out_text(cx, "    .section ");
         out_text(cx, rdp(attrs, AT_SECTION));
@@ -71,12 +104,17 @@ $fn: xt_flash_section(ptr cx, ptr name, ptr attrs) -> void {
 
 # ---- linker script ----------------------------------------------------------------------------------------------------------------------
 $fn: chip_flash_sections(ptr cx, ptr b) -> void {
+    $var: bool xtensa <- rd(cx, X_TARGET) == TARGET_XTENSA;
     # the vector table may end anywhere, and the start up code asks for no alignment of its own: the literals need a multiple of 4
-    chip_line(cx, b, "  .text : ALIGN(4) { *(.mvc.init.literal .iram1.literal .iram1.*.literal) KEEP(*(.mvc.init)) *(.iram1 .iram1.*) . = ALIGN(8); } > code");
-    chip_line(cx, b, "  .flash.appdesc : { KEEP(*(.mvc.appdesc)) } > flashdata");
-    chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(8); } > flashdata");
+    $if (xtensa) { chip_line(cx, b, "  .text : ALIGN(4) { *(.mvc.init.literal .iram1.literal .iram1.*.literal) KEEP(*(.mvc.init)) *(.iram1 .iram1.*) . = ALIGN(8); } > code"); }
+    $else { chip_line(cx, b, "  .text : ALIGN(4) { KEEP(*(.mvc.init)) *(.iram1 .iram1.*) . = ALIGN(8); } > code"); }
+    $if (chip_flash_constants(cx)) {
+        chip_line(cx, b, "  .flash.appdesc : { KEEP(*(.mvc.appdesc)) } > flashdata");
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) . = ALIGN(8); } > flashdata");
+    }
     # one list of patterns, so that the order of the objects stays: each block of literals before its function
-    chip_line(cx, b, "  .flash.text : { *(.literal .literal.* .text .text.*) . = ALIGN(8); } > flashcode");
+    $if (xtensa) { chip_line(cx, b, "  .flash.text : { *(.literal .literal.* .text .text.*) . = ALIGN(8); } > flashcode"); }
+    $else { chip_line(cx, b, "  .flash.text : { *(.text .text.*) . = ALIGN(8); } > flashcode"); }
 }
 
 # ---- start up code ----------------------------------------------------------------------------------------------------------------------
@@ -85,6 +123,42 @@ $fn: chip_flash_sections(ptr cx, ptr b) -> void {
 # page size 0 (64 KiB)
 $fn: chip_flash_description(ptr cx, ptr b) -> void {
     chip_line(cx, b, "    .section .mvc.appdesc,\"a\",%progbits\n    .p2align 2\n    .long 0xabcd5432\n    .zero 172\n    .long 0xffff0000\n    .zero 76");
+}
+# a call into the ROM of an ESP32-S2 from its start up code: the address in a9, up to four arguments in a10 to a13, set before
+$fn: chip_rom_call(ptr cx, ptr b, ptr address) -> void { chip_text_line(cx, b, "    movi a9, ", address, "\n    callx8 a9"); }
+# the ESP8266: the segments behind the first, from the image in flash into internal memory. a2 holds the place of the image in flash; the
+# window begins with the 1 MiB that holds it. Word loads and stores alone; a2 to a8 are used, no stack.
+$fn: chip_flash_copy(ptr cx, ptr b) -> void {
+    # a2: the header of the image; a4: the segments, from its second byte; a2 then walks the segment headers
+    chip_line(cx, b, "    movi a3, 0x000fffff\n    and a2, a2, a3\n    movi a3, 0x40200000\n    add a2, a2, a3\n    l32i a4, a2, 0\n    extui a4, a4, 8, 8\n    addi a2, a2, 8");
+    chip_line(cx, b, "81:\n    addi a4, a4, -1\n    beqz a4, 84f\n    l32i a3, a2, 4\n    addi a2, a2, 8\n    add a2, a2, a3");
+    # a5: the load address, a3: the length; a segment of the window itself is not copied
+    chip_line(cx, b, "    l32i a5, a2, 0\n    l32i a3, a2, 4\n    movi a7, 0x40200000\n    bltu a5, a7, 82f\n    movi a7, 0x40300000\n    bltu a5, a7, 81b");
+    chip_line(cx, b, "82:\n    addi a8, a2, 8\n    add a3, a8, a3\n83:\n    bgeu a8, a3, 81b\n    l32i a7, a8, 0\n    s32i a7, a5, 0\n    addi a8, a8, 4\n    addi a5, a5, 4\n    j 83b");
+    chip_line(cx, b, "84:\n    memw\n    isync");
+}
+# esp.cache: esp32s2, before main, from internal memory
+$fn: chip_flash_cache(ptr cx, ptr b) -> void {
+    $if (!chip_has(cx, "esp.cache")) { $ret; }
+    # Cache_Allocate_SRAM(the first block for the instruction cache, none, none, none)
+    chip_line(cx, b, "    movi a10, 1\n    movi a11, 0\n    movi a12, 0\n    movi a13, 0");
+    chip_rom_call(cx, b, "0x40018d6c");
+    # Cache_Suspend_ICache; Cache_Set_ICache_Mode(8 KiB, 4 ways, lines of 32 bytes); Cache_Invalidate_ICache_All; Cache_Resume_ICache(0)
+    chip_rom_call(cx, b, "0x40018ca4");
+    chip_line(cx, b, "    movi a10, 0\n    movi a11, 0\n    movi a12, 1");
+    chip_rom_call(cx, b, "0x4001803c");
+    chip_rom_call(cx, b, "0x40018420");
+    chip_line(cx, b, "    movi a10, 0");
+    chip_rom_call(cx, b, "0x40018cdc");
+    # Cache_Allocate_SRAM(the first block for the instruction cache, the second for the data cache, none, none)
+    chip_line(cx, b, "    movi a10, 1\n    movi a11, 4\n    movi a12, 0\n    movi a13, 0");
+    chip_rom_call(cx, b, "0x40018d6c");
+    # Cache_Set_DCache_Mode(8 KiB, 4 ways, lines of 32 bytes); Cache_Invalidate_DCache_All; Cache_Enable_DCache(0)
+    chip_line(cx, b, "    movi a10, 0\n    movi a11, 0\n    movi a12, 1");
+    chip_rom_call(cx, b, "0x40018074");
+    chip_rom_call(cx, b, "0x4001842c");
+    chip_line(cx, b, "    movi a10, 0");
+    chip_rom_call(cx, b, "0x40018d58");
 }
 # the vector table jumps to the handlers of the program, and a jump does not reach from internal memory into flash
 $fn: chip_flash_handlers(ptr cx, ptr names) -> void {

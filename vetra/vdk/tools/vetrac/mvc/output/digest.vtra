@@ -1,0 +1,91 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: SHA-256 (FIPS 180-4), for the digest an Espressif boot loader image may carry behind its checksum. Words of 32 bits are held in int64
+# and cut after every sum.
+
+# the first 32 bits of the fractions of the square roots of the first 8 primes
+$fn: sha_start_words() -> ptr { $ret "6a09e667 bb67ae85 3c6ef372 a54ff53a 510e527f 9b05688c 1f83d9ab 5be0cd19"; }
+# the first 32 bits of the fractions of the cube roots of the first 64 primes, 16 to a function
+$fn: sha_round_words(int64 quarter) -> ptr {
+    $if (quarter == 0) { $ret "428a2f98 71374491 b5c0fbcf e9b5dba5 3956c25b 59f111f1 923f82a4 ab1c5ed5 d807aa98 12835b01 243185be 550c7dc3 72be5d74 80deb1fe 9bdc06a7 c19bf174"; }
+    $if (quarter == 1) { $ret "e49b69c1 efbe4786 0fc19dc6 240ca1cc 2de92c6f 4a7484aa 5cb0a9dc 76f988da 983e5152 a831c66d b00327c8 bf597fc7 c6e00bf3 d5a79147 06ca6351 14292967"; }
+    $if (quarter == 2) { $ret "27b70a85 2e1b2138 4d2c6dfc 53380d13 650a7354 766a0abb 81c2c92e 92722c85 a2bfe8a1 a81a664b c24b8b70 c76c51a3 d192e819 d6990624 f40e3585 106aa070"; }
+    $ret "19a4c116 1e376c08 2748774c 34b0bcb5 391c0cb3 4ed8aa4a 5b9cca4f 682e6ff3 748f82ee 78a5636f 84c87814 8cc70208 90befffa a4506ceb bef9a3f7 c67178f2";
+}
+# word number index of a list of words of 8 hexadecimal digits with one space between them
+$fn: sha_word(ptr list, int64 index) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 k <- 0;
+    $while (k < 8) {
+        $var: int64 c <- byte_at(list, index * 9 + k);
+        $if (c >= 97) { c <- c - 87; } $else { c <- c - 48; }
+        v <- (v <&s 4) | c;
+        k <- k + 1;
+    }
+    $ret v;
+}
+$fn: sha_rotate(int64 v, int64 n) -> int64 { $ret ((v >&s n) | (v <&s (32 - n))) & 0xffffffff; }
+# byte at of the padded message of total bytes: the data, one byte 0x80, zeros, and in the last 8 bytes the length in bits, highest first
+$fn: sha_byte(ptr data, int64 length, int64 total, int64 at) -> int64 {
+    $if (at < length) { $ret byte_at(data, at); }
+    $if (at == length) { $ret 0x80; }
+    $if (at < total - 8) { $ret 0; }
+    $ret ((length * 8) >&s (8 * (total - 1 - at))) & 255;
+}
+# appends the 32 bytes of the digest of the length bytes at data to the buffer out, which must not be the one that holds them
+$fn: sha_256(ptr cx, ptr data, int64 length, ptr out) -> void {
+    $var: ptr state <- alloc(cx, 64);
+    $var: ptr working <- alloc(cx, 64);
+    $var: ptr w <- alloc(cx, 512);
+    $var: int64 i <- 0;
+    $while (i < 8) { wr(state, i * 8, sha_word(sha_start_words(), i)); i <- i + 1; }
+    $var: int64 total <- ((length + 8) // 64 + 1) * 64;
+    $var: int64 block <- 0;
+    $while (block < total) {
+        i <- 0;
+        $while (i < 16) {
+            $var: int64 v <- 0;
+            $var: int64 k <- 0;
+            $while (k < 4) { v <- (v <&s 8) | sha_byte(data, length, total, block + i * 4 + k); k <- k + 1; }
+            wr(w, i * 8, v);
+            i <- i + 1;
+        }
+        $while (i < 64) {
+            $var: int64 x <- rd(w, (i - 15) * 8);
+            $var: int64 y <- rd(w, (i - 2) * 8);
+            $var: int64 s0 <- sha_rotate(x, 7) ^ sha_rotate(x, 18) ^ (x >&s 3);
+            $var: int64 s1 <- sha_rotate(y, 17) ^ sha_rotate(y, 19) ^ (y >&s 10);
+            wr(w, i * 8, (rd(w, (i - 16) * 8) + s0 + rd(w, (i - 7) * 8) + s1) & 0xffffffff);
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < 8) { wr(working, i * 8, rd(state, i * 8)); i <- i + 1; }
+        i <- 0;
+        $while (i < 64) {
+            $var: int64 a <- rd(working, 0);
+            $var: int64 b <- rd(working, 8);
+            $var: int64 c <- rd(working, 16);
+            $var: int64 e <- rd(working, 32);
+            $var: int64 f <- rd(working, 40);
+            $var: int64 g <- rd(working, 48);
+            $var: int64 big1 <- sha_rotate(e, 6) ^ sha_rotate(e, 11) ^ sha_rotate(e, 25);
+            $var: int64 choice <- (e & f) ^ ((e ^ 0xffffffff) & g);
+            $var: int64 first <- (rd(working, 56) + big1 + choice + sha_word(sha_round_words(i // 16), i % 16) + rd(w, i * 8)) & 0xffffffff;
+            $var: int64 big0 <- sha_rotate(a, 2) ^ sha_rotate(a, 13) ^ sha_rotate(a, 22);
+            $var: int64 majority <- (a & b) ^ (a & c) ^ (b & c);
+            $var: int64 k <- 7;
+            $while (k > 0) { wr(working, k * 8, rd(working, (k - 1) * 8)); k <- k - 1; }
+            wr(working, 32, (rd(working, 32) + first) & 0xffffffff);
+            wr(working, 0, (first + big0 + majority) & 0xffffffff);
+            i <- i + 1;
+        }
+        i <- 0;
+        $while (i < 8) { wr(state, i * 8, (rd(state, i * 8) + rd(working, i * 8)) & 0xffffffff); i <- i + 1; }
+        block <- block + 64;
+    }
+    i <- 0;
+    $while (i < 32) {
+        buf_byte(cx, out, (rd(state, (i // 4) * 8) >&s (24 - 8 * (i % 4))) & 255);
+        i <- i + 1;
+    }
+}

@@ -345,18 +345,25 @@ $fn: chip_startup_riscv(ptr cx, ptr b) -> void {
     $if (bare_on(cx)) { chip_line(cx, b, "    csrci mstatus, 8\n    la t0, mvc_bare_reporting\n    lbu t0, 0(t0)\n    bnez t0, 6f\n    tail mvc_fault_entry"); }
     $else { chip_line(cx, b, "    csrci mstatus, 8"); }
     chip_line(cx, b, "6:\n    j 6b");
-    $if (direct) { chip_handler(cx, b, "mvc_trap_handler"); }
+    $var: ptr names <- list_new(cx);
+    $if (direct) { list_push(cx, names, "mvc_trap_handler" as int64); }
     $else {
-        $if (table) { chip_handler(cx, b, "mvc_exception"); }
+        $if (table) { list_push(cx, names, "mvc_exception" as int64); }
         $var: int64 n <- 1;
         $while (n < count) {
             $var: ptr name <- chip_number_name(cx, "mvc_irq_", n);
             $if (wch) { name <- chip_place_wch(cx, n); }
-            $if (name as int64 != 0) { chip_handler(cx, b, name); }
+            $if (name as int64 != 0) { list_push(cx, names, name as int64); }
             n <- n + 1;
         }
     }
+    $var: int64 i <- 0;
+    $while (i < list_len(names)) { chip_handler(cx, b, list_get(names, i) as ptr); i <- i + 1; }
     chip_line(cx, b, "    .option pop");
+    $if (chip_flash(cx)) {
+        chip_flash_handlers(cx, names);
+        chip_flash_description(cx, b);
+    }
 }
 
 # ---- Xtensa -----------------------------------------------------------------------------------------------------------------------------
@@ -439,7 +446,13 @@ $fn: chip_xtensa_vectors(ptr cx, ptr b, ptr names) -> void {
 $fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
     $var: ptr names <- list_new(cx);
     chip_xtensa_vectors(cx, b, names);
-    chip_label(cx, b, ".mvc.init", "mvc_reset");
+    $if (chip_flash(cx) && xt_call0(cx)) {
+        # the ESP8266 with code in flash: its boot loader loads nothing, so the entry lies in flash and fills internal memory first
+        chip_line(cx, b, "    .section .literal.mvc_reset,\"ax\",%progbits\n    .p2align 2");
+        chip_label(cx, b, ".text.mvc_reset", "mvc_reset");
+        chip_line(cx, b, "    movi a3, 0\n    wsr a3, intenable\n    rsync");
+        chip_flash_copy(cx, b);
+    } $else { chip_label(cx, b, ".mvc.init", "mvc_reset"); }
     chip_line(cx, b, "    movi a2, 0x1f\n    wsr a2, ps\n    rsync\n    movi a2, 0\n    wsr a2, intenable\n    movi a2, mvc_vectors\n    wsr a2, vecbase\n    rsync");
     chip_xtensa_state(cx, b);
     chip_line(cx, b, "    movi a0, 0");
@@ -449,8 +462,10 @@ $fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
     }
     chip_line(cx, b, "    movi a2, __mvc_bss_start\n    movi a3, __mvc_bss_end\n    movi a5, 0\n    j 4f");
     chip_line(cx, b, "3:\n    s32i a5, a2, 0\n    addi a2, a2, 4\n4:\n    bltu a2, a3, 3b");
-    $if (xt_call0(cx)) { chip_line(cx, b, "    call0 main"); }
-    $else $if (xt_flash(cx)) { chip_line(cx, b, "    movi a9, main\n    callx8 a9"); }
+    chip_flash_cache(cx, b);
+    $if (xt_call0(cx) && chip_flash(cx)) { chip_line(cx, b, "    movi a0, main\n    callx0 a0"); }
+    $else $if (xt_call0(cx)) { chip_line(cx, b, "    call0 main"); }
+    $else $if (chip_flash(cx)) { chip_line(cx, b, "    movi a9, main\n    callx8 a9"); }
     $else { chip_line(cx, b, "    call8 main"); }
     chip_line(cx, b, "5:\n    j 5b");
     chip_label(cx, b, ".mvc.init", "mvc_default_vector");
@@ -463,14 +478,15 @@ $fn: chip_startup_xtensa(ptr cx, ptr b) -> void {
     chip_line(cx, b, "6:\n    j 6b");
     $var: int64 i <- 0;
     $while (i < list_len(names)) { chip_handler(cx, b, list_get(names, i) as ptr); i <- i + 1; }
-    $if (xt_flash(cx)) {
+    $if (chip_flash(cx)) {
         chip_flash_handlers(cx, names);
-        chip_flash_description(cx, b);
+        $if (chip_flash_constants(cx)) { chip_flash_description(cx, b); }
     }
 }
 $fn: xt_report_fault(ptr cx, ptr b) -> void {
-    $if (xt_call0(cx)) { chip_line(cx, b, "    movi a2, 8\n    movi a3, 0\n    rsr a4, epc1\n    call0 mvc_bare_report"); }
-    $else $if (xt_flash(cx)) { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    movi a9, mvc_bare_report\n    callx8 a9"); }
+    $if (xt_call0(cx) && chip_flash(cx)) { chip_line(cx, b, "    movi a2, 8\n    movi a3, 0\n    rsr a4, epc1\n    movi a0, mvc_bare_report\n    callx0 a0"); }
+    $else $if (xt_call0(cx)) { chip_line(cx, b, "    movi a2, 8\n    movi a3, 0\n    rsr a4, epc1\n    call0 mvc_bare_report"); }
+    $else $if (chip_flash(cx)) { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    movi a9, mvc_bare_report\n    callx8 a9"); }
     $else { chip_line(cx, b, "    movi a10, 8\n    movi a11, 0\n    rsr a12, epc1\n    call8 mvc_bare_report"); }
 }
 

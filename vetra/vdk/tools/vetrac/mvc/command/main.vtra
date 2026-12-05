@@ -50,7 +50,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --pic                   link a position independent image\n");
     put_str(fd, "  --format=elf|efi|binary firmware and kernel images: ELF, a PE32+ UEFI application, or the bytes alone (needs -T)\n");
     put_str(fd, "  --format=esp            with --chip of an ESP32 family chip or the ESP8266: the image its ROM boot loader reads; for\n");
-    put_str(fd, "                          esp32-flash and esp32s3-flash, the application image of the maker's second stage boot loader\n");
+    put_str(fd, "                          the descriptions ending -flash, the application image of the maker's second stage boot loader;\n");
+    put_str(fd, "                          flash settings: --chip-set=image.esp.mode=, .speed=, .size=, .digest=\n");
     put_str(fd, "  --bypass=refuse|permit  bypass tags (default refuse; permit in production only)\n");
     put_str(fd, "  --sync=honor|refuse     sync tags (default honor)\n");
     put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
@@ -396,10 +397,10 @@ $fn: check_format(ptr cx, ptr cf) -> void {
     wr(cf, CF_KIND, OUTPUT_PROGRAM);
     $if (format == FORMAT_ESP) {
         $if (!chip_given(cx) || rdp(cx, X_CHIP) as int64 == 0 || chip_setting(cx, "image.esp") as int64 == 0) { die("error[output_format]: --format=esp goes with --chip of an ESP32 family chip whose description gives image.esp"); }
-        $if (xt_flash(cx) && esp_short_header(cx)) { die("error[output_format]: --format=esp writes no image with code in flash for the ESP8266, whose boot loader's form of it was not read"); }
+        esp_settings(cx);
         $ret;
     }
-    $if (xt_flash(cx)) { die("error[output_format]: a chip with code in flash links to ELF or, with --format=esp, to the application image of the maker's boot loader"); }
+    $if (chip_flash(cx)) { die("error[output_format]: a chip with code in flash links to ELF or, with --format=esp, to the application image of the maker's boot loader"); }
     $if (format == FORMAT_BINARY) {
         $if (rd(cf, CF_SCRIPT) == 0 && !chip_given(cx)) { die("error[output_format]: a flat binary is placed by a linker script (-T), which also puts the entry first"); }
         $if (rd(cx, X_SECTIONS) != 0 && rd(cx, X_TARGET) != TARGET_X86_64) { die("error[output_format]: --gc-sections with --format=binary needs the host objcopy, which reads x86_64 images only"); }

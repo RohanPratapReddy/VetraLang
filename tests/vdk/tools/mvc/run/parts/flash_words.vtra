@@ -1,11 +1,11 @@
 # [$sync]: [$all]
 $lang: 6;
-# for the chips that run from flash (esp32-flash, esp32s3-flash): functions in flash and in internal memory, a handler of the vector table in
-# internal memory, calls both ways, constants in flash; compiled by run/chips, never run
+# for the chips that run from flash (esp32-flash, esp32s2-flash, esp32s3-flash, esp32c3-flash, esp32c6-flash, esp8266-flash): functions in
+# flash and in internal memory, a handler of the vector table in internal memory, calls both ways, constants; compiled by run/chips, never run
 $var: uint32 seen <- 0;
 $const: uint32 STEP <- 3;
 
-@cfg(target_arch = "xtensa")
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
 @section(".iram1")
 $fn: counted(uint32 by) -> uint32 { $ret seen +% by; }
 
@@ -19,14 +19,24 @@ $fn: mvc_user() -> void {
     }
 }
 
-@cfg(target_arch = "xtensa")
+@cfg(target_arch = "riscv32")
+@section(".iram1")
+@naked
+$fn: mvc_exception() -> void {
+    $asm: ($target <- "riscv32") {
+    1:
+        j 1b
+    }
+}
+
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
 @section(".iram1.words")
 $fn: both_ways(uint32 a, uint32 b) -> uint32 { $ret doubled(counted(a) *% b); }
 
-@cfg(target_arch = "xtensa")
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
 $fn: doubled(uint32 v) -> uint32 { $ret v +% v; }
 
-@cfg(target_arch = "xtensa")
+@cfg(any(target_arch = "xtensa", target_arch = "riscv32"))
 $fn: main() -> int64 {
     $var: ptr text <- "kept in flash";
     seen <- both_ways(STEP, load_u8(text) as uint32);

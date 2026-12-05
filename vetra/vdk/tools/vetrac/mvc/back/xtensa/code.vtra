@@ -57,8 +57,12 @@ $fn: xt_passing_base(ptr cx) -> int64 { $if (xt_call0(cx)) { $ret 2; } $ret 10; 
 # the k-th register of the arguments of a call, as the caller names it
 $fn: xt_passed(ptr cx, int64 k) -> ptr { $ret rv_numbered(cx, "a", xt_passing_base(cx) + k); }
 $fn: xt_call_name(ptr cx, ptr name) -> void {
-    $if (xt_call0(cx)) { xt_two(cx, "    call0 \"", name, "\""); }
-    $else $if (xt_flash(cx)) {
+    $if (xt_call0(cx) && chip_flash(cx)) {
+        # the return address overwrites a0 anyway, so it carries the address called
+        xt_two(cx, "    movi a0, \"", name, "\"");
+        out_line(cx, "    callx0 a0");
+    } $else $if (xt_call0(cx)) { xt_two(cx, "    call0 \"", name, "\""); }
+    $else $if (chip_flash(cx)) {
         # internal memory and flash lie farther apart than CALL8 reaches; a9 holds nothing at a call
         xt_two(cx, "    movi a9, \"", name, "\"");
         out_line(cx, "    callx8 a9");

@@ -157,6 +157,28 @@ $fn: device_libraries(ptr mvc, ptr folder) -> void {
     board(mvc, "--chip=gr712rc", "--chip-set=code.origin=0x40000000", "--chip-set=data.origin=0x40100000", joined(folder, "/parts/device_gr712rc.vtra"));
     board(mvc, "--chip=mpc860", "--chip-set=code.origin=0", "--chip-set=data.origin=0x100000", joined(folder, "/parts/device_mpc860.vtra"));
 }
+# the flash settings and the digest of --format=esp: a value that is not in the maker's tables is refused before anything is built
+$fn: image_refused(ptr mvc, ptr chip, ptr setting, ptr source) -> void {
+    command_start(mvc);
+    command_word("build");
+    command_word(chip);
+    command_word(setting);
+    command_word("--format=esp");
+    command_word("--ld=/bin/true");
+    command_word(source);
+    command_word("-o");
+    command_word("set.img");
+    check(command_run("build.log") != 0, "accepted:", setting);
+    check(file_has("build.log", "chip_value"), "other refusal than chip_value for", setting);
+}
+$fn: image_settings(ptr mvc, ptr source) -> void {
+    image_refused(mvc, "--chip=esp32c3", "--chip-set=image.esp.mode=octal", source);
+    image_refused(mvc, "--chip=esp32c3", "--chip-set=image.esp.speed=80m", source);
+    image_refused(mvc, "--chip=esp32c3", "--chip-set=image.esp.size=3M", source);
+    image_refused(mvc, "--chip=esp32c3", "--chip-set=image.esp.digest=1", source);
+    image_refused(mvc, "--chip=esp8266", "--chip-set=image.esp.digest=yes", source);
+    image_refused(mvc, "--chip=esp8266", "--chip-set=image.esp.speed=div2", source);
+}
 # the chips that run from flash: both modes, a call through a register in the start up code, the application description, the windows of
 # flash in the script; a handler or a section the layout cannot take is refused
 $fn: from_flash(ptr mvc, ptr folder) -> void {
@@ -171,7 +193,22 @@ $fn: from_flash(ptr mvc, ptr folder) -> void {
     check(file_has("chip.ld", "> flashcode") && file_has("chip.ld", ".flash.appdesc"), "script of", "esp32-flash");
     refused(mvc, "--chip=esp32-flash", "--build=development", joined(folder, "/parts/flash_handler.vtra"), "chip_section");
     refused(mvc, "--chip=esp32-flash", "--build=development", joined(folder, "/parts/flash_section.vtra"), "unsupported_target");
-    refused(mvc, "--chip=esp32c3", "--chip-set=flash.code.origin=0x42000020", source, "chip_value");
+    refused(mvc, "--chip=esp32c3-flash", "--chip-set=flash.data.origin=0x3c400000", source, "chip_value");
+    both(mvc, "--chip=esp32s2-flash", source);
+    check(build(mvc, "--chip=esp32s2-flash", "--build=production", source) == 0 && file_has("start.s", "0x40018d58"), "no cache set up:", "esp32s2-flash");
+    both(mvc, "--chip=esp32c3-flash", source);
+    both(mvc, "--chip=esp32c6-flash", source);
+    both(mvc, "--chip=esp32c3-flash", joined(folder, "/parts/chip_words.vtra"));
+    check(build(mvc, "--chip=esp32c6-flash", "--build=development", source) == 0 && file_has("start.s", ".long 0xabcd5432") && file_has("chip.ld", "> flashdata"), "layout of", "esp32c6-flash");
+    # the ESP8266: the entry lies in flash and copies the other segments, calls go through a0, constants stay in internal memory
+    both(mvc, "--chip=esp8266-flash", source);
+    both(mvc, "--chip=esp8266-flash", joined(folder, "/parts/device_esp_watchdog.vtra"));
+    check(build(mvc, "--chip=esp8266-flash", "--build=development", source) == 0 && file_has("start.s", "callx0 a0") && file_has("start.s", ".text.mvc_reset"), "start up code of", "esp8266-flash");
+    check(file_has("chip.ld", "> flashcode") && !file_has("chip.ld", "flashdata"), "script of", "esp8266-flash");
+    refused(mvc, "--chip=esp8266-flash", "--build=development", joined(folder, "/parts/flash_handler.vtra"), "chip_section");
+    refused(mvc, "--chip=esp8266-flash", "--chip-set=flash.data.origin=0x40200010", source, "chip_value");
+    refused(mvc, "--chip=esp32-flash", "--chip-set=esp.cache=esp32s2x", source, "chip_value");
+    image_settings(mvc, source);
 }
 $fn: further_families(ptr mvc, ptr source) -> void {
     both(mvc, "--chip=msp430g2553", source);

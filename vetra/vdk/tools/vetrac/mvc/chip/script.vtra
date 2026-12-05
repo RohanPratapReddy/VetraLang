@@ -108,9 +108,9 @@ $fn: chip_script_wide(ptr cx, ptr b) -> void {
     $if (apart) { chip_memory(cx, b, "  vectors", chip_number(cx, "vector.origin"), chip_number(cx, "vector.size")); }
     $if (pic32) { chip_memory(cx, b, "  bootflash", chip_number(cx, "bootflash.origin"), chip_number(cx, "bootflash.size")); }
     $if (configured) { chip_memory(cx, b, "  config", chip_number(cx, "config.origin"), chip_number(cx, "config.size")); }
-    $if (xt_flash(cx)) {
+    $if (chip_flash(cx)) {
         chip_memory(cx, b, "  flashcode", chip_number(cx, "flash.code.origin"), chip_number(cx, "flash.code.size"));
-        chip_memory(cx, b, "  flashdata", chip_number(cx, "flash.data.origin"), chip_number(cx, "flash.data.size"));
+        $if (chip_flash_constants(cx)) { chip_memory(cx, b, "  flashdata", chip_number(cx, "flash.data.origin"), chip_number(cx, "flash.data.size")); }
     }
     chip_line(cx, b, "}");
     chip_line(cx, b, "SECTIONS {");
@@ -127,11 +127,11 @@ $fn: chip_script_wide(ptr cx, ptr b) -> void {
     $else { chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code"); }
     $if (str_eq(boot, "rp2350")) { chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code"); }
     # the literals of Xtensa code are loaded from below the instruction that reads them
-    $if (xt_flash(cx)) { chip_flash_sections(cx, b); }
+    $if (chip_flash(cx)) { chip_flash_sections(cx, b); }
     $else $if (rd(cx, X_TARGET) == TARGET_XTENSA) { chip_line(cx, b, "  .text : ALIGN(4) { *(.literal .literal.* .mvc.init.literal .text.*.literal .iram1.literal .iram1.*.literal) KEEP(*(.mvc.init)) *(.iram1 .iram1.*) *(.text .text.*) . = ALIGN(8); } > code"); }
     $else { chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
     $if (loaded) {
-        $if (!xt_flash(cx)) { chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) } > data"); }
+        $if (!chip_flash_constants(cx)) { chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) } > data"); }
         chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data");
     } $else {
         chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(8); } > code");
