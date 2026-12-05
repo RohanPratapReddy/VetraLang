@@ -601,6 +601,7 @@ Owner words: "tell compiler to stop testing now, and start writing code and then
 Owner words: "also tell mvc to be mixture of sync + async as a feature since traditional kernel, Firmware, OS, drivers ... so on are coded only in sync based languages and needed a new functions and structs to wrap a process async manner since vetra provides this as built in !!!! but users must take caution since asyncs are hyperfast and memory and timing must be controlled since no guardrails are present in mvc and slight bug in async can cause panics and causes complete system to crash !!!"
 
 - Owner addition: "tell mvc to add/include these keywords as well for async operations along with $await, also keep: $future, $past, $present, $promise, $request,... so on !!!". Words without a convention get proposed meanings for the owner.
+- Owner, then: "send this to compiler as well" (the keyword order) "and also add additional keywords required as well since Vetra is a 100% async runtime language !!!". Compiler and `mvc` add the required words with one meaning; existing synchronous code keeps its meaning unless the owner rules otherwise.
 - `mvc`: built-in async beside sync, forms from the conventions, storage supplied by the program, no operating system needed; design page, then code.
 - The warning is documented. Existing development checks stay mandatory; the page lists the async faults they do not catch.
 
