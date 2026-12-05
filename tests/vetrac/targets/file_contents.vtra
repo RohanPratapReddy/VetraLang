@@ -1,0 +1,21 @@
+# [$sync]: [$all]
+$lang: 6;
+# a file written, read back and compared, in the folder the program is started in; opening a file that is not there fails
+$fn: main() -> int64 {
+    $unsafe {
+        $var: ptr back <- ($sys_mmap(4096) as ptr);
+        $var: int64 fd <- $sys_open("compl_target_file", 0x241, 420);
+        $if (fd < 0) { $ret 1; }
+        $if ($sys_write(fd, "written and read back\n", 22) != 22) { $ret 2; }
+        $sys_close(fd);
+        fd <- $sys_open("compl_target_file", 0, 0);
+        $if (fd < 0) { $ret 3; }
+        $var: int64 n <- $sys_read(fd, back, 4096);
+        $if (n != 22) { $ret 4; }
+        $if ($sys_read(fd, back + 64, 64) != 0) { $ret 5; }
+        $sys_close(fd);
+        $if ($sys_write(1, back, n) != n) { $ret 6; }
+        $if ($sys_open("compl_target_file_absent", 0, 0) >= 0) { $ret 7; }
+    }
+    $ret 0;
+}

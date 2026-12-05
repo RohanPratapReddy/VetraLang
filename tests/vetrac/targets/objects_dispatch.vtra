@@ -1,0 +1,53 @@
+# [$sync]: [$all]
+$lang: 6;
+# classes, a trait object, a dictionary, formatted text and floating arithmetic: tables of methods and stored addresses of the image
+$cls: ($name <- "Shape") {
+    $attr: sides: int64 = 0;
+    $mtd: area() -> int64 { $ret 0; }
+    $mtd: describe() -> int64 { $ret $cslf.area() + $cslf.sides; }
+}
+$cls: ($name <- "Square"; $parent <- "Shape") {
+    $attr: edge: int64 = 4;
+    $mtd: area() -> int64 { $ret $cslf.edge * $cslf.edge; }
+}
+$trait: Bump { $mtd: bump() -> void; $mtd: read() -> int64; }
+$struct: Tally { int64 v; }
+$impl: Bump for Tally {
+    $mtd: bump() -> void { $cslf.v <- $cslf.v + 4; }
+    $mtd: read() -> int64 { $ret $cslf.v; }
+}
+$fn: push(a: &mut dyn Bump) -> void { a.bump(); }
+$fn: through(s: &Shape) -> int64 { $ret s.describe(); }
+
+$fn: shapes() -> bool {
+    $var: Square sq;
+    $var: Shape sh;
+    $ret through(&sq) == 16 && through(&sh) == 0;
+}
+$fn: tallies() -> bool {
+    $var: Tally p <- Tally { v: 1 };
+    push(&mut p);
+    push(&mut p);
+    $ret p.v == 9;
+}
+$fn: names() -> bool {
+    $var: $dict[str, int64] d <- { "http": 80, "https": 443 };
+    d.put("ftp", 21);
+    $var: str half <- "ht";
+    $var: str same <- f"{half}tp";
+    $ret d.len() == 3 && d[same] == 80 && d.contains("ftp");
+}
+$fn: halves() -> bool {
+    $var: float64 x <- 1.0;
+    $var: float64 sum <- 0.0;
+    $for (i in 0..40) { sum <- sum + x; x <- x / 2.0; }
+    $ret sum > 1.999999 && sum < 2.0;
+}
+$fn: main() -> int64 {
+    $if (!shapes()) { $ret 1; }
+    $if (!tallies()) { $ret 2; }
+    $if (!names()) { $ret 3; }
+    $if (!halves()) { $ret 4; }
+    $sys_write(1, "objects good\n", 13);
+    $ret 0;
+}
