@@ -397,8 +397,12 @@ $fn: lower_match(ptr cx, ptr n) -> bool {
 $fn: assembly_word(ptr cx, ptr at, ptr v) -> void {
     $var: ptr t <- type_of(v);
     $var: bool wide <- false;
-    $if (ty_is_literal(t)) { wide <- rd(v, VL_BIG) != 0 || rd(v, VL_V) < -2147483648 || rd(v, VL_V) > 4294967295; }
+    $var: int64 lowest <- -2147483648;
+    $var: int64 highest <- 4294967295;
+    $if (word_bytes(cx) == 2) { lowest <- -32768; highest <- 65535; }
+    $if (ty_is_literal(t)) { wide <- rd(v, VL_BIG) != 0 || rd(v, VL_V) < lowest || rd(v, VL_V) > highest; }
     $else { wide <- ty_size(t) > word_bytes(cx) && !ty_is_aggregate(t); }
+    $if (wide && word_bytes(cx) == 2) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output on AVR is one register pair: no wider than 16 bits", t, 0 as ptr); }
     $if (wide) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output is one register: no wider than 32 bits on this target", t, 0 as ptr); }
 }
 $fn: lower_assembly(ptr cx, ptr n) -> void {
@@ -422,6 +426,7 @@ $fn: lower_assembly(ptr cx, ptr n) -> void {
         list_push(cx, inputs, load_value(cx, rdp(e, N_TOK), cast(cx, rdp(e, N_TOK), v, t_i64(cx))));
         item <- rdp(item, N_NEXT);
     }
+    $if (rd(cx, X_TARGET) == TARGET_AVR && list_len(inputs) > 4) { fail(cx, at, "bad_assembly", "an $asm block for AVR takes at most four inputs: r19:r18, r21:r20, r23:r22 and r25:r24"); }
     wrp(r, AS_INPUTS, inputs);
     wr(r, AS_OUT, 0 - 1);
     $if (rd(n, N_B) != 0) {
@@ -431,6 +436,7 @@ $fn: lower_assembly(ptr cx, ptr n) -> void {
         $var: ptr t <- type_of(v);
         $if (mode_of(v) != V_ADDRESS) { fail(cx, at, "not_assignable", "$out needs a variable"); }
         $if (!ty_is_scalar(t) || ty_is_float(t)) { fail_types(cx, at, "type_mismatch", "an assembly output is an integer, a pointer, a bool or an enum", t, 0 as ptr); }
+        $if (ty_size(t) > word_bytes(cx) && word_bytes(cx) == 2) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output on AVR is one register pair: no wider than 16 bits", t, 0 as ptr); }
         $if (ty_size(t) > word_bytes(cx)) { fail_types(cx, at, "assembly_too_wide", "an assembly input or output is one register: no wider than 32 bits on this target", t, 0 as ptr); }
         wr(r, AS_OUT, rd(v, VL_V));
         wr(r, AS_OUT_WIDTH, width_of(t));

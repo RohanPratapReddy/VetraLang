@@ -1,0 +1,199 @@
+$lang: 6;
+# mvc, AVR: functions of the avr-gcc convention, the assembly text, the multiplication routine, and the run time of a development build:
+# the stack limit tested at every function entry, a stub for every trap and the routines that report to the program. The program that links
+# these objects supplies what depends on the device: the I/O addresses __SREG__, __SP_L__ and __SP_H__, the start up code (it must put
+# .rodata and .data into the data space, clear .bss, set the stack pointer and keep r1 zero) and the linker script. A function saves r2 to
+# r17, r28 and r29, 18 bytes, before it tests the stack: the limit must leave room for them below it.
+
+# the largest frame, so that every place in it is a positive 16 bit displacement
+$const: int64 AVR_LARGEST_FRAME <- 32000;
+
+# whether the symbol is a function, whose address is a word address
+$fn: avr_function_name(ptr cx, ptr name) -> bool {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $if (str_eq(rdp(list_get(fs, i) as ptr, IF_NAME), name)) { $ret true; }
+        i <- i + 1;
+    }
+    $var: ptr decls <- rdp(cx, X_DECLS);
+    i <- 0;
+    $while (i < list_len(decls)) {
+        $var: ptr d <- list_get(decls, i) as ptr;
+        $if (rd(d, N_KIND) == ND_FN && str_eq(link_name(cx, sym_text(cx, rd(d, N_A))), name)) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# writes the stack pointer from Y with interrupts masked between its two bytes
+$fn: avr_set_stack(ptr cx) -> void {
+    avr_mask(cx);
+    out_line(cx, "    out __SP_H__, r29");
+    out_line(cx, "    out __SP_L__, r28");
+    avr_unmask(cx);
+}
+$fn: avr_prologue(ptr cx, ptr rf) -> void {
+    $var: int64 k <- 2;
+    $while (k <= 17) { avr_one(cx, "push", k); k <- k + 1; }
+    out_line(cx, "    push r28");
+    out_line(cx, "    push r29");
+    out_line(cx, "    in r28, __SP_L__");
+    out_line(cx, "    in r29, __SP_H__");
+    out_with(cx, "    subi r28, lo8(", rd(rf, RF_AVR_SIZE), ")");
+    out_with(cx, "    sbci r29, hi8(", rd(rf, RF_AVR_SIZE), ")");
+    $if (bare_on(cx)) {
+        $var: int64 site <- bare_site(cx, BARE_STACK);
+        $var: int64 below <- local_label(cx);
+        $var: int64 label <- local_label(cx);
+        avr_to(cx, "brcs", below);
+        out_line(cx, "    ldi r26, lo8(__mvc_stack_limit)");
+        out_line(cx, "    ldi r27, hi8(__mvc_stack_limit)");
+        out_line(cx, "    cp r28, r26");
+        out_line(cx, "    cpc r29, r27");
+        avr_to(cx, "brsh", label);
+        avr_ok(cx, below);
+        out_with(cx, "    jmp .Lbs", site, "");
+        avr_ok(cx, label);
+    }
+    avr_set_stack(cx);
+}
+$fn: avr_epilogue(ptr cx, ptr rf) -> void {
+    out_with(cx, "    subi r28, lo8(-(", rd(rf, RF_AVR_SIZE), "))");
+    out_with(cx, "    sbci r29, hi8(-(", rd(rf, RF_AVR_SIZE), "))");
+    avr_set_stack(cx);
+    out_line(cx, "    pop r29");
+    out_line(cx, "    pop r28");
+    $var: int64 k <- 17;
+    $while (k >= 2) { avr_one(cx, "pop", k); k <- k - 1; }
+    out_line(cx, "    ret");
+}
+# after the return: the stubs of the function. A report takes (uint32 kind, *char8 file, uint32 line): r25:r22, r21:r20, r19:r16.
+$fn: avr_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        out_line(cx, "    cli");
+        $if (rd(s, BS_KIND) == BARE_STACK) {
+            # the frame did not fit: report from the top of the stack
+            out_line(cx, "    ldi r28, lo8(__mvc_stack_top-1)");
+            out_line(cx, "    ldi r29, hi8(__mvc_stack_top-1)");
+            out_line(cx, "    out __SP_H__, r29");
+            out_line(cx, "    out __SP_L__, r28");
+        }
+        avr_constant(cx, 22, rd(s, BS_KIND), 4);
+        $if (rd(s, BS_FILE) < 0) { avr_constant(cx, 20, 0, 2); }
+        $else {
+            out_with(cx, "    ldi r20, lo8(.Lbf", rd(s, BS_FILE), ")");
+            out_with(cx, "    ldi r21, hi8(.Lbf", rd(s, BS_FILE), ")");
+        }
+        avr_constant(cx, 16, rd(s, BS_LINE), 4);
+        out_line(cx, "    call mvc_bare_report");
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: avr_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_line(cx, "    .p2align 1");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { avr_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, AVR_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+        wr(rf, RF_AVR_SIZE, rd(f, IF_LOCALS) + 8 * rd(f, IF_TEMPS));
+        $if (rd(rf, RF_AVR_SIZE) > AVR_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "AVR: the frame of this function is larger than 32000 bytes"); }
+        wrp(rf, RF_PARAMS, avr_places(cx, rdp(f, IF_AT), parameter_widths(cx, f)));
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        bare_location(cx, rdp(f, IF_AT));
+        avr_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            avr_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        avr_epilogue(cx, rf);
+        avr_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+# r25:r18 <- the low 64 bits of r25:r18 times r17:r10, by shifting and adding. r2 to r9, r26 and r10 to r17 are changed.
+$fn: avr_multiply_routine(ptr cx) -> void {
+    bare_routine(cx, "mvc_avr_multiply");
+    $var: int64 k <- 0;
+    $while (k < 8) { avr_pair(cx, "mov", 2 + k, 1); k <- k + 1; }
+    avr_load_constant(cx, 26, 64);
+    out_line(cx, "1:");
+    out_line(cx, "    sbrs r10, 0");
+    out_line(cx, "    rjmp 2f");
+    avr_chain(cx, "add", "adc", 2, AVR_A, 8);
+    out_line(cx, "2:");
+    avr_shift_once(cx, B_SHL, false);
+    avr_one(cx, "lsr", AVR_B + 7);
+    k <- 6;
+    $while (k >= 0) { avr_one(cx, "ror", AVR_B + k); k <- k - 1; }
+    out_line(cx, "    dec r26");
+    out_line(cx, "    brne 1b");
+    k <- 0;
+    $while (k < 8) { avr_pair(cx, "movw", AVR_A + k, 2 + k); k <- k + 2; }
+    out_line(cx, "    ret");
+    bare_routine_end(cx, "mvc_avr_multiply");
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line), once, then a loop with interrupts masked
+$fn: avr_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    out_line(cx, "    lds r26, mvc_bare_reporting");
+    out_line(cx, "    cpi r26, 0");
+    out_line(cx, "    brne 1f");
+    out_line(cx, "    ldi r26, 1");
+    out_line(cx, "    sts mvc_bare_reporting, r26");
+    out_line(cx, "    call mvc_trap_report");
+    out_line(cx, "1:");
+    out_line(cx, "    cli");
+    out_line(cx, "2:");
+    out_line(cx, "    rjmp 2b");
+    bare_routine_end(cx, "mvc_bare_report");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    ret");
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: avr_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { avr_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    avr_multiply_routine(cx);
+    avr_runtime(cx);
+    out_data(cx, ".short");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",%progbits");
+}

@@ -1,0 +1,76 @@
+$lang: 6;
+# built by run/avr_target for AVR and only assembled: every width of arithmetic with and without checks, products and quotients, shifts of
+# 32 and 64 bits, comparisons, loops, structures, slices, calls with values of every width, a call through an address in static data,
+# atomics of one and two bytes, an assembly block, and a function and a variable of another object
+$extern: "C" {
+    $fn: put(uint16 value, uint64 wide) -> uint32;
+    $var: uint16 shared;
+}
+$struct: Pair { uint32 low; uint64 wide; ptr next; }
+$var: Arr[uint8:600] room;
+$var: Pair pair;
+$var: ptr kept <- &room;
+$var: uint8 flag;
+$fn: add(uint16 a, uint16 b) -> uint16 { $ret a +% b; }
+$var: $fn(uint16, uint16) -> uint16 chosen <- add;
+
+$fn: small(int8 a, uint8 b, int16 c, uint16 d) -> int64 {
+    $var: int8 e <- a + 1;
+    $var: uint8 f <- b - 1;
+    $var: int16 g <- c * 3;
+    $var: uint16 h <- d // 3;
+    $var: int8 i <- -e;
+    $var: int8 m <- a // 5 + a % 5;
+    $ret e as int64 + f as int64 + g as int64 + h as int64 + i as int64 + m as int64 + div_trunc(a, e) as int64;
+}
+$fn: middle(int32 a, int32 b, uint32 c, uint32 d) -> int64 {
+    $var: int32 s <- a + b - 7 + a * b + a // b + a % b + -a;
+    $var: uint32 u <- c + d + c * d + c // d - 1 + (c *% d);
+    $var: int32 k <- (a <&s 3) + (a >&s 5);
+    $if (a < b || c >= d && a != 0) { $ret (s + k) as int64; }
+    $ret u as int64;
+}
+$fn: long(int64 a, int64 b, uint8 count) -> int64 {
+    $var: int64 s <- a + b - 7 + a * b;
+    $var: int64 q <- a // b + a % b + div_trunc(a, b) + rem_trunc(a, b) + -a;
+    $var: int64 k <- (a <&s count) + (a >&s count);
+    $if (a < b || a == b || a > b || a <= 0) { $ret s + q; }
+    $ret k;
+}
+$fn: unsigned_long(uint64 c, uint64 d) -> uint64 {
+    $var: uint64 u <- c + d + c * d + c // d + c % d - 1;
+    $ret u >&s (d & 7);
+}
+$fn: many(uint8 a, uint16 b, uint32 c, uint64 d) -> uint64 { $ret d +% a as uint64 +% b as uint64 +% c as uint64; }
+$fn: walk(bytes: &[uint8]) -> uint16 {
+    $var: uint16 total <- 0;
+    $var: usize k <- 0;
+    $while (k < bytes.len()) {
+        $if (bytes[k] == 0) { $break; }
+        k += 1;
+        $if (k == 3) { $continue; }
+        total <- total +% (bytes[k - 1] as uint16);
+    }
+    $ret total;
+}
+$fn: shared_value() -> uint16 {
+    atomic_store(&shared, 5, MemoryOrder::SeqCst);
+    atomic_fetch_add(&shared, 2, MemoryOrder::SeqCst);
+    atomic_compare_exchange(&flag, 0, 1, MemoryOrder::SeqCst);
+    write_volatile(&flag, read_volatile(&flag) +% 1);
+    $fence(MemoryOrder::SeqCst);
+    $ret atomic_load(&shared, MemoryOrder::Acquire);
+}
+$fn: next_of(uint16 x) -> uint16 {
+    $var: uint16 r <- 0;
+    $unsafe { $asm: ($target <- "avr", $in <- (x), $out <- r) { movw r24, r18 } }
+    $ret r;
+}
+$fn: all(int64 a) -> int64 {
+    $var: int16 k <- 0;
+    $while (k < 600) { room[k] <- k as uint8; k += 1; }
+    pair.wide <- many(1, 2, 3, 4);
+    pair.next <- kept;
+    $unsafe { pair.low <- put(chosen(walk(&room), next_of(shared_value())), pair.wide); }
+    $ret small(1, 2, 3, 4) + middle(1, 2, 3, 4) + long(a, 3, 2) + unsigned_long(9, 4) as int64 + pair.wide as int64;
+}

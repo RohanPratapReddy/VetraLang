@@ -125,8 +125,8 @@ $fn: t_i64(ptr cx) -> ptr { $ret rdp(cx, X_TI64); }
 $fn: t_u64(ptr cx) -> ptr { $ret rdp(cx, X_TU64); }
 $fn: t_u8(ptr cx) -> ptr { $ret rdp(cx, X_TU8); }
 # usize and isize: the integers of the pointer width
-$fn: t_usize(ptr cx) -> ptr { $if (narrow_pointers(cx)) { $ret rdp(cx, X_TU32); } $ret t_u64(cx); }
-$fn: t_isize(ptr cx) -> ptr { $if (narrow_pointers(cx)) { $ret rdp(cx, X_TI32); } $ret t_i64(cx); }
+$fn: t_usize(ptr cx) -> ptr { $if (word_bytes(cx) == 2) { $ret rdp(cx, X_TU16); } $if (narrow_pointers(cx)) { $ret rdp(cx, X_TU32); } $ret t_u64(cx); }
+$fn: t_isize(ptr cx) -> ptr { $if (word_bytes(cx) == 2) { $ret rdp(cx, X_TI16); } $if (narrow_pointers(cx)) { $ret rdp(cx, X_TI32); } $ret t_i64(cx); }
 
 # a typed pointer to elem; one record per element type
 $fn: ty_pointer_to(ptr cx, ptr elem) -> ptr {
@@ -290,7 +290,8 @@ $fn: resolve_type(ptr cx, ptr n) -> ptr {
         $var: ptr elem <- resolve_type(cx, rdp(n, N_A));
         $var: int64 count <- constant_integer(cx, rdp(n, N_B));
         $if (ty_size(elem) == 0) { fail(cx, at, "bad_array", "an array of this element type has no size"); }
-        $if (count < 1 || count > 268435456 || ty_size(elem) > 268435456 // count) { fail(cx, at, "bad_array", "the array length is not between 1 and the size limit"); }
+        $var: int64 limit <- type_size_limit(cx);
+        $if (count < 1 || count > limit || ty_size(elem) > limit // count) { fail(cx, at, "bad_array", "the array length is not between 1 and the size limit"); }
         $var: ptr t <- ty_new(cx, K_ARRAY, count * ty_size(elem), ty_align(elem));
         wrp(t, TY_ELEM, elem);
         wr(t, TY_COUNT, count);
@@ -419,7 +420,7 @@ $fn: layout(ptr cx, ptr at, ptr t) -> void {
             size <- offset;
         }
         $if (a > align) { align <- a; }
-        $if (size > 268435456) { fail(cx, at, "bad_field", "the type is too large"); }
+        $if (size > type_size_limit(cx)) { fail(cx, at, "bad_field", "the type is too large"); }
         list_push(cx, fields, fd as int64);
         f <- rdp(f, N_NEXT);
     }

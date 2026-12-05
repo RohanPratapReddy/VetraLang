@@ -281,7 +281,12 @@ $fn: out_data_values(ptr cx, ptr d, bool zero, ptr address_word) -> void {
             out_text(cx, "    ");
             out_text(cx, address_word);
             out_byte(cx, 32);
-            $if (rd(a, DA_KIND) == 1) { out_line(cx, rd(a, DA_VALUE) as ptr); }
+            # on AVR the address of a function is the word address the linker computes
+            $if (rd(a, DA_KIND) == 1 && rd(cx, X_TARGET) == TARGET_AVR && avr_function_name(cx, rd(a, DA_VALUE) as ptr)) {
+                out_text(cx, "gs(");
+                out_text(cx, rd(a, DA_VALUE) as ptr);
+                out_line(cx, ")");
+            } $else $if (rd(a, DA_KIND) == 1) { out_line(cx, rd(a, DA_VALUE) as ptr); }
             $else { out_with(cx, ".Lstr", rd(a, DA_VALUE), ""); }
             at_byte <- until + word_bytes(cx);
         }

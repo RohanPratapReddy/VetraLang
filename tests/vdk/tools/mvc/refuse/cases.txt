@@ -2438,7 +2438,32 @@ $fn: main() -> i32 { $ret 0; }
 === change_function_verb | unsupported_construct |
 $fn: go() -> void { }
 @fn: "go".add{ i32 a; }
-=== target_avr_not_built | unsupported_target | --profile=firmware --target=avr
+=== target_unknown_not_built | unsupported_target | --profile=firmware --target=msp430
+$fn: go() -> void { }
+=== avr_reduced_core | unsupported_target | --profile=firmware --target=avrrc
+$fn: go() -> void { }
+=== avr_user_profile | unsupported_target | --target=avr
+$fn: go() -> void { }
+=== avr_interrupt | unsupported_target | --profile=kernel --target=avr
+@interrupt
+$fn: go() -> void { }
+=== avr_wide_volatile | access_too_wide | --profile=firmware --target=avr
+$fn: go(*uint16 p) -> uint16 { $ret read_volatile(p); }
+=== avr_wide_atomic | access_too_wide | --profile=kernel --target=avr
+$var: uint32 word;
+$fn: go() -> uint32 { $ret atomic_load(&word, MemoryOrder::SeqCst); }
+=== avr_too_many_arguments | unsupported_target | --profile=firmware --target=avr
+$fn: go(uint64 a, uint64 b, uint32 c) -> void { }
+=== avr_array_too_large | bad_array | --profile=firmware --target=avr
+$var: Arr[uint8:40000] room;
+$fn: go() -> void { }
+=== avr_wide_assembly | assembly_too_wide | --profile=firmware --target=avr
+$fn: go(uint32 x) -> void { $unsafe { $asm: ($target <- "avr", $in <- (x)) { nop } } }
+=== avr_clobber | bad_assembly | --profile=firmware --target=avr
+$fn: go() -> void { $unsafe { $asm: ($target <- "avr", $clobber <- ("r1")) { nop } } }
+=== avr_linked | no_linker | --profile=kernel --target=avr --link
+$fn: go() -> void { }
+=== avr_position_independent | unsupported_target | --profile=firmware --target=avr --pic
 $fn: go() -> void { }
 === xtensa_user_profile | unsupported_target | --target=xtensa
 $fn: go() -> void { }

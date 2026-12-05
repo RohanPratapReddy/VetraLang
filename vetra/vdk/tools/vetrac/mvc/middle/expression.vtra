@@ -126,15 +126,21 @@ $fn: offset_checked(ptr cx, ptr at, ptr t, int64 d) -> void {
     $if (rd(cx, X_CHECKS) == 0 || (rd(cx, X_DROPS) & DROP_BOUNDS) != 0) { $ret; }
     $var: int64 x <- d;
     $var: int64 limit <- 4294967296;
+    $var: int64 half <- 2147483648;
+    # on a 16 bit target the same rule one size down: -2 to the 15 up to 2 to the 16
+    $if (word_bytes(cx) == 2) { limit <- 65536; half <- 32768; }
     $if (ty_signed(t)) {
-        x <- ir_value(cx, at, IR_BINARY, d, ir_constant(cx, at, 2147483648), B_ADD, 8);
-        limit <- limit + 2147483648;
+        x <- ir_value(cx, at, IR_BINARY, d, ir_constant(cx, at, half), B_ADD, 8);
+        limit <- limit + half;
     }
     ir_emit(cx, at, IR_BOUNDS, 0, x, 0, limit, 8);
 }
 $fn: constant_offset_fits(ptr cx, ptr at, ptr n) -> void {
     $if (!narrow_pointers(cx)) { $ret; }
-    $if (rd(n, VL_BIG) != 0 || rd(n, VL_V) < -2147483648 || rd(n, VL_V) > 4294967295) { fail(cx, at, "constant_out_of_range", "the constant offset is outside the address space of the target"); }
+    $var: int64 lowest <- -2147483648;
+    $var: int64 highest <- 4294967295;
+    $if (word_bytes(cx) == 2) { lowest <- -32768; highest <- 65535; }
+    $if (rd(n, VL_BIG) != 0 || rd(n, VL_V) < lowest || rd(n, VL_V) > highest) { fail(cx, at, "constant_out_of_range", "the constant offset is outside the address space of the target"); }
 }
 
 # a value of type t from the value v of another type, bit pattern truncated or extended

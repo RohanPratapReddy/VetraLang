@@ -1,0 +1,591 @@
+$lang: 6;
+# mvc, AVR: instruction selection for devices with a 16 bit program counter that have CALL, JMP, MOVW and displacement addressing (the
+# assembler family avr5). The instructions are those of the AVR Instruction Set Manual of Microchip (DS40002198); the registers a function
+# keeps, the zero register r1, the temporary r0 and the places of arguments and results follow the avr-gcc ABI page of the GCC wiki
+# (sections "Register Layout" and "Calling Convention"). Every temporary has a slot of 8 bytes in the frame and holds its value extended to
+# 64 bits, the low byte first. An instruction loads its first operand into r18 to r25 and its second into r10 to r17, computes byte by byte
+# and stores the 8 bytes. r28 and r29 (Y) point below the frame, r30 and r31 (Z) form the address of a slot, r26 and r27 (X) hold counts
+# and addresses, r2 to r9 are free. Z is formed with SUBI and SBCI, which change the flags: operands are loaded before arithmetic begins.
+# Pointers are 16 bit addresses of the data space; the address of a function is its word address, which the linker computes for gs().
+# The MUL instructions are not on every device and are not used. Interrupts are masked with SREG saved around accesses of two bytes.
+
+# the function being written: the fields every back end keeps, then the bytes of its frame and the operation being computed
+$const: int64 RF_AVR_SIZE <- 56;
+$const: int64 RF_AVR_OPERATION <- 64;
+$const: int64 AVR_FRAME_BYTES <- 72;
+# the registers of the two operands
+$const: int64 AVR_A <- 18;
+$const: int64 AVR_B <- 10;
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+# an instruction on registers: "op rD, rS"
+$fn: avr_pair(ptr cx, ptr op, int64 d, int64 s) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_text(cx, " r");
+    out_number(cx, d);
+    out_with(cx, ", r", s, "");
+}
+# "op rD"
+$fn: avr_one(ptr cx, ptr op, int64 d) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_with(cx, " r", d, "");
+}
+# "ldi rD, value" for r16 to r31
+$fn: avr_load_constant(ptr cx, int64 d, int64 v) -> void {
+    out_text(cx, "    ldi r");
+    out_number(cx, d);
+    out_with(cx, ", ", v & 255, "");
+}
+# "op rD, Z+k" and "op Z+k, rS"
+$fn: avr_from_z(ptr cx, int64 d, int64 k) -> void {
+    out_text(cx, "    ldd r");
+    out_number(cx, d);
+    out_with(cx, ", Z+", k, "");
+}
+$fn: avr_to_z(ptr cx, int64 k, int64 s) -> void {
+    out_text(cx, "    std Z+");
+    out_number(cx, k);
+    out_with(cx, ", r", s, "");
+}
+# an operation on n bytes of two register runs, with the carry going from byte to byte
+$fn: avr_chain(ptr cx, ptr first, ptr then, int64 d, int64 s, int64 n) -> void {
+    avr_pair(cx, first, d, s);
+    $var: int64 k <- 1;
+    $while (k < n) { avr_pair(cx, then, d + k, s + k); k <- k + 1; }
+}
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+# the place above Y that locals and temporaries are counted down from: the frame is the bytes Y+1 to Y+size
+$fn: avr_base(ptr rf) -> int64 { $ret rd(rf, RF_AVR_SIZE) + 1; }
+$fn: avr_place(ptr rf, int64 t) -> int64 { $ret avr_base(rf) - (rd(rf, RF_LOCALS) + 8 * (t + 1)); }
+# Z <- Y + place
+$fn: avr_point(ptr cx, int64 place) -> void {
+    out_line(cx, "    movw r30, r28");
+    out_with(cx, "    subi r30, lo8(-(", place, "))");
+    out_with(cx, "    sbci r31, hi8(-(", place, "))");
+}
+# n registers from "first" <- the low n bytes of the temporary
+$fn: avr_get(ptr cx, ptr rf, int64 t, int64 first, int64 n) -> void {
+    avr_point(cx, avr_place(rf, t));
+    $var: int64 k <- 0;
+    $while (k < n) { avr_from_z(cx, first + k, k); k <- k + 1; }
+}
+# the temporary <- the 8 registers from "first"
+$fn: avr_put(ptr cx, ptr rf, int64 d, int64 first) -> void {
+    avr_point(cx, avr_place(rf, d));
+    $var: int64 k <- 0;
+    $while (k < 8) { avr_to_z(cx, k, first + k); k <- k + 1; }
+}
+# cuts the 8 registers from "first" to n bytes and extends them again as the signedness says
+$fn: avr_extend(ptr cx, int64 first, int64 n, bool s) -> void {
+    $if (n >= 8) { $ret; }
+    $var: int64 fill <- 1;
+    $if (s) {
+        fill <- 0;
+        avr_pair(cx, "mov", 0, first + n - 1);
+        avr_one(cx, "lsl", 0);
+        avr_pair(cx, "sbc", 0, 0);
+    }
+    $var: int64 k <- n;
+    $while (k < 8) { avr_pair(cx, "mov", first + k, fill); k <- k + 1; }
+}
+# the result in the A registers, as a value of the width, into the temporary
+$fn: avr_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
+    avr_extend(cx, AVR_A, size_of_width(w), signed_width(w));
+    avr_put(cx, rf, d, AVR_A);
+}
+# the temporary <- the one byte in register r, the other bytes zero
+$fn: avr_store_flag(ptr cx, ptr rf, int64 d, int64 r) -> void {
+    avr_point(cx, avr_place(rf, d));
+    avr_to_z(cx, 0, r);
+    $var: int64 k <- 1;
+    $while (k < 8) { avr_to_z(cx, k, 1); k <- k + 1; }
+}
+# the registers from "first" <- the constant, n bytes; r26 carries each byte to a register LDI cannot name
+$fn: avr_constant(ptr cx, int64 first, int64 v, int64 n) -> void {
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $if (first + k >= 16) { avr_load_constant(cx, first + k, v >&s (8 * k)); }
+        $else { avr_load_constant(cx, 26, v >&s (8 * k)); avr_pair(cx, "mov", first + k, 26); }
+        k <- k + 1;
+    }
+}
+# sets Z when the n registers from "first" are all zero; r0 is used
+$fn: avr_test_zero(ptr cx, int64 first, int64 n) -> void {
+    avr_pair(cx, "mov", 0, first);
+    $var: int64 k <- 1;
+    $while (k < n) { avr_pair(cx, "or", 0, first + k); k <- k + 1; }
+    $if (n == 1) { avr_pair(cx, "and", 0, 0); }
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a jump to the stub of the line; otherwise, as AVR has no instruction that is certain to fault,
+# interrupts are masked and the processor stays at one place
+$fn: avr_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    jmp .Lbs", bare_site(cx, kind), ""); $ret; }
+    out_line(cx, "    cli");
+    out_line(cx, "98:");
+    out_line(cx, "    rjmp 98b");
+}
+$fn: avr_ok(ptr cx, int64 label) -> void { out_with(cx, ".Lok", label, ":"); }
+$fn: avr_to(ptr cx, ptr branch, int64 label) -> void {
+    out_text(cx, "    ");
+    out_text(cx, branch);
+    out_with(cx, " .Lok", label, "");
+}
+# continues when the branch is taken, else traps
+$fn: avr_check(ptr cx, ptr branch, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    avr_to(cx, branch, label);
+    avr_trap(cx, kind);
+    avr_ok(cx, label);
+}
+# continues when the 8 bytes in the A registers are the extension of their own low n bytes
+$fn: avr_check_fits(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n >= 8) { $ret; }
+    $var: int64 fill <- 1;
+    $if (signed_width(w)) {
+        fill <- 0;
+        avr_pair(cx, "mov", 0, AVR_A + n - 1);
+        avr_one(cx, "lsl", 0);
+        avr_pair(cx, "sbc", 0, 0);
+    }
+    avr_pair(cx, "cp", AVR_A + n, fill);
+    $var: int64 k <- n + 1;
+    $while (k < 8) { avr_pair(cx, "cpc", AVR_A + k, fill); k <- k + 1; }
+    avr_check(cx, "breq", TRAP_OVERFLOW);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# one bit of a shift of the A registers
+$fn: avr_shift_once(ptr cx, int64 op, bool s) -> void {
+    $var: int64 k <- 1;
+    $if (op == B_SHL) {
+        avr_one(cx, "lsl", AVR_A);
+        $while (k < 8) { avr_one(cx, "rol", AVR_A + k); k <- k + 1; }
+        $ret;
+    }
+    $if (s) { avr_one(cx, "asr", AVR_A + 7); } $else { avr_one(cx, "lsr", AVR_A + 7); }
+    k <- 6;
+    $while (k >= 0) { avr_one(cx, "ror", AVR_A + k); k <- k - 1; }
+}
+# compares the count in the B registers with "bits": the carry is set when the count is below it
+$fn: avr_compare_count(ptr cx, int64 bits) -> void {
+    avr_load_constant(cx, 26, bits);
+    avr_pair(cx, "cp", AVR_B, 26);
+    $var: int64 k <- 1;
+    $while (k < 8) { avr_pair(cx, "cpc", AVR_B + k, 1); k <- k + 1; }
+}
+# the A registers shifted by the 64 bit count in the B registers, one bit in each round
+$fn: avr_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic <- op == B_SHR && signed_width(w);
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        avr_compare_count(cx, bits);
+        avr_check(cx, "brlo", TRAP_SHIFT);
+        avr_pair(cx, "mov", 26, AVR_B);
+    } $else $if ((w & W_SHIFT_FILL) != 0) {
+        $var: int64 label <- local_label(cx);
+        avr_compare_count(cx, bits);
+        avr_pair(cx, "mov", 26, AVR_B);
+        avr_to(cx, "brlo", label);
+        # every sign bit, or nothing, is left once the count reaches the width
+        $if (arithmetic) { avr_load_constant(cx, 26, bits - 1); }
+        $else {
+            $var: int64 k <- 0;
+            $while (k < 8) { avr_pair(cx, "mov", AVR_A + k, 1); k <- k + 1; }
+            avr_load_constant(cx, 26, 0);
+        }
+        avr_ok(cx, label);
+    } $else {
+        avr_pair(cx, "mov", 26, AVR_B);
+        out_with(cx, "    andi r26, ", bits - 1, "");
+    }
+    $var: int64 again <- local_label(cx);
+    $var: int64 end <- local_label(cx);
+    avr_ok(cx, again);
+    out_line(cx, "    subi r26, 1");
+    avr_to(cx, "brlo", end);
+    avr_shift_once(cx, op, signed_width(w));
+    out_with(cx, "    rjmp .Lok", again, "");
+    avr_ok(cx, end);
+}
+# quotients and remainders come from functions of the core library, whose two arguments of 64 bits are passed in the A and B registers
+$fn: avr_computed(ptr cx, ptr rf, ptr helper, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 op <- rd(rf, RF_AVR_OPERATION);
+    $if ((w & W_CHECK_DIVIDE) != 0 && is_division(op)) {
+        avr_get(cx, rf, b, AVR_B, 8);
+        avr_test_zero(cx, AVR_B, 8);
+        avr_check(cx, "brne", TRAP_DIVIDE);
+    }
+    $if (size_of_width(w) > 4 && signed_width(w) && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+        # the smallest value divided by -1 does not fit
+        $var: int64 label <- local_label(cx);
+        avr_get(cx, rf, b, AVR_B, 8);
+        avr_pair(cx, "mov", 0, AVR_B);
+        $var: int64 k <- 1;
+        $while (k < 8) { avr_pair(cx, "and", 0, AVR_B + k); k <- k + 1; }
+        out_line(cx, "    inc r0");
+        avr_to(cx, "brne", label);
+        avr_get(cx, rf, a, AVR_A, 8);
+        avr_constant(cx, AVR_B, (1 as int64) <&s 63, 8);
+        avr_chain(cx, "cp", "cpc", AVR_A, AVR_B, 8);
+        avr_to(cx, "brne", label);
+        avr_trap(cx, TRAP_OVERFLOW);
+        avr_ok(cx, label);
+    }
+    avr_get(cx, rf, a, AVR_A, 8);
+    avr_get(cx, rf, b, AVR_B, 8);
+    out_named(cx, "    call ", helper, "");
+    # the 64 bit answer of a narrower division must be the extension of its own low part
+    $if ((w & W_CHECK_OVERFLOW) != 0) { avr_check_fits(cx, w); }
+    avr_store_result(cx, rf, w, d);
+}
+$fn: avr_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    wr(rf, RF_AVR_OPERATION, op);
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $if (helper as int64 != 0) { avr_computed(cx, rf, helper, d, a, b, w); $ret; }
+    $if (is_division(op)) { die("mvc: an operation without its function in the AVR back end"); }
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        avr_get(cx, rf, a, AVR_A, 8);
+        avr_get(cx, rf, b, AVR_B, 8);
+        out_named(cx, "    call ", test, "");
+        avr_test_zero(cx, 22, 4);
+        avr_check(cx, "breq", TRAP_OVERFLOW);
+    }
+    avr_get(cx, rf, a, AVR_A, 8);
+    avr_get(cx, rf, b, AVR_B, 8);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD) { avr_chain(cx, "add", "adc", AVR_A, AVR_B, 8); arithmetic <- true; }
+    $else $if (op == B_SUB) { avr_chain(cx, "sub", "sbc", AVR_A, AVR_B, 8); arithmetic <- true; }
+    $else $if (op == B_MUL) { out_line(cx, "    call mvc_avr_multiply"); }
+    $else $if (op == B_AND) { avr_chain(cx, "and", "and", AVR_A, AVR_B, 8); }
+    $else $if (op == B_OR) { avr_chain(cx, "or", "or", AVR_A, AVR_B, 8); }
+    $else $if (op == B_XOR) { avr_chain(cx, "eor", "eor", AVR_A, AVR_B, 8); }
+    $else { avr_shift(cx, op, w); }
+    # a sum or difference of 64 bits that does not fit sets the overflow flag when signed and the carry when unsigned
+    $if (arithmetic && check && n == 8) {
+        $if (signed_width(w)) { avr_check(cx, "brvc", TRAP_OVERFLOW); } $else { avr_check(cx, "brcc", TRAP_OVERFLOW); }
+    }
+    # narrower sums, differences and products are exact in 64 bits
+    $if (check && (arithmetic || op == B_MUL)) { avr_check_fits(cx, w); }
+    avr_store_result(cx, rf, w, d);
+}
+# comparisons of the extended 64 bit values; "greater" and "less or equal" are the others with the operands exchanged
+$fn: avr_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { avr_get(cx, rf, b, AVR_A, 8); avr_get(cx, rf, a, AVR_B, 8); }
+    $else { avr_get(cx, rf, a, AVR_A, 8); avr_get(cx, rf, b, AVR_B, 8); }
+    avr_chain(cx, "cp", "cpc", AVR_A, AVR_B, 8);
+    $var: ptr branch <- "breq";
+    $if (c == C_NE) { branch <- "brne"; }
+    $else $if (c == C_LT || c == C_GT) {
+        $if (signed_width(w)) { branch <- "brlt"; } $else { branch <- "brlo"; }
+    } $else $if (c == C_GE || c == C_LE) {
+        $if (signed_width(w)) { branch <- "brge"; } $else { branch <- "brsh"; }
+    }
+    # LDI leaves the flags alone
+    $var: int64 label <- local_label(cx);
+    avr_load_constant(cx, 26, 1);
+    avr_to(cx, branch, label);
+    avr_load_constant(cx, 26, 0);
+    avr_ok(cx, label);
+    avr_store_flag(cx, rf, d, 26);
+}
+$fn: avr_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    avr_get(cx, rf, a, AVR_B, 8);
+    $var: int64 k <- 0;
+    $while (k < 8) { avr_pair(cx, "mov", AVR_A + k, 1); k <- k + 1; }
+    avr_chain(cx, "sub", "sbc", AVR_A, AVR_B, 8);
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        $if (size_of_width(w) == 8) { avr_check(cx, "brvc", TRAP_OVERFLOW); }
+        $else { avr_check_fits(cx, w); }
+    }
+    avr_store_result(cx, rf, w, d);
+}
+# continues when the 64 bit value in the A registers is below the one in the B registers as unsigned numbers, else traps
+$fn: avr_check_below(ptr cx, int64 kind) -> void {
+    avr_chain(cx, "cp", "cpc", AVR_A, AVR_B, 8);
+    avr_check(cx, "brlo", kind);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# Z <- the address in the temporary; X holds it while Z forms the place of the slot
+$fn: avr_address(ptr cx, ptr rf, int64 t) -> void {
+    avr_get(cx, rf, t, 26, 2);
+    out_line(cx, "    movw r30, r26");
+}
+$fn: avr_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    avr_address(cx, rf, a);
+    $var: int64 k <- 0;
+    $while (k < size_of_width(w)) { avr_from_z(cx, AVR_A + k, k); k <- k + 1; }
+    avr_store_result(cx, rf, w, d);
+}
+$fn: avr_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    avr_get(cx, rf, b, AVR_A, 8);
+    avr_address(cx, rf, a);
+    $var: int64 k <- 0;
+    $while (k < size_of_width(w)) { avr_to_z(cx, k, AVR_A + k); k <- k + 1; }
+}
+# copies or clears count bytes: X is the destination, Z the source, r24 and r25 count down
+$fn: avr_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    $if (copy) { avr_get(cx, rf, b, 2, 2); }
+    avr_get(cx, rf, a, 26, 2);
+    $if (copy) { out_line(cx, "    movw r30, r2"); }
+    avr_load_constant(cx, 24, count);
+    avr_load_constant(cx, 25, count >&s 8);
+    $var: int64 again <- local_label(cx);
+    avr_ok(cx, again);
+    $if (copy) {
+        out_line(cx, "    ld r0, Z+");
+        out_line(cx, "    st X+, r0");
+    } $else { out_line(cx, "    st X+, r1"); }
+    out_line(cx, "    sbiw r24, 1");
+    avr_to(cx, "brne", again);
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+# the first register of each value with the given width words: counted down from r26 by its size rounded up to even, no lower than r8. A
+# value that does not fit would go on the stack, whose layout the ABI page does not state byte by byte: it is refused.
+$fn: avr_places(ptr cx, ptr at, ptr widths) -> ptr {
+    $var: ptr r <- list_new(cx);
+    $var: int64 next <- 26;
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) {
+        next <- next - round_up(size_of_width(list_get(widths, i)), 2);
+        $if (next < 8) { fail(cx, at, "unsupported_target", "AVR: more arguments than the registers r25 down to r8 hold are not passed (pass a pointer to a structure)"); }
+        list_push(cx, r, next);
+        i <- i + 1;
+    }
+    $ret r;
+}
+# the first register of a result of n bytes
+$fn: avr_result_register(int64 n) -> int64 { $ret 26 - round_up(n, 2); }
+$fn: avr_symbol(ptr cx, ptr part, ptr name) -> void {
+    out_text(cx, part);
+    $if (avr_function_name(cx, name)) {
+        out_text(cx, "(gs(\"");
+        out_text(cx, name);
+        out_line(cx, "\"))");
+    } $else {
+        out_text(cx, "(\"");
+        out_text(cx, name);
+        out_line(cx, "\")");
+    }
+}
+# collected arguments are pairs (temporary, width word)
+$fn: avr_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr places <- avr_places(cx, rdp(rdp(rf, RF_FN), IF_AT), widths);
+    i <- 0;
+    $while (i < list_len(places)) {
+        avr_get(cx, rf, list_get(args, 2 * i), list_get(places, i), round_up(size_of_width(list_get(widths, i)), 2));
+        i <- i + 1;
+    }
+    $if (name as int64 != 0) { out_named(cx, "    call ", name, ""); }
+    $else {
+        # ICALL takes the word address from Z
+        avr_address(cx, rf, target);
+        out_line(cx, "    icall");
+    }
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $var: int64 n <- size_of_width(w);
+    $var: int64 first <- avr_result_register(n);
+    $var: int64 k <- 0;
+    $while (k < n && first != AVR_A) { avr_pair(cx, "mov", AVR_A + k, first + k); k <- k + 1; }
+    avr_store_result(cx, rf, w, d);
+}
+# stores parameter number k into its local variable
+$fn: avr_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 first <- list_get(rdp(rf, RF_PARAMS), k);
+    avr_point(cx, avr_base(rf) - offset);
+    $var: int64 j <- 0;
+    $while (j < size_of_width(w)) { avr_to_z(cx, j, first + j); j <- j + 1; }
+}
+$fn: avr_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# inputs arrive in r19:r18, r21:r20, r23:r22 and r25:r24; the output is taken from r25:r24
+$fn: avr_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $if (list_len(inputs) > 4) { die("error[bad_assembly]: an $asm block for AVR takes at most four inputs"); }
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { avr_get(cx, rf, list_get(inputs, i), 18 + 2 * i, 2); i <- i + 1; }
+    avr_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        out_line(cx, "    movw r2, r24");
+        avr_address(cx, rf, rd(record, AS_OUT));
+        avr_to_z(cx, 0, 2);
+        $if (size_of_width(rd(record, AS_OUT_WIDTH)) > 1) { avr_to_z(cx, 1, 3); }
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# one processor and no instruction that exchanges: an access is made atomic against interrupts by masking them, and SREG is put back
+$fn: avr_mask(ptr cx) -> void {
+    out_line(cx, "    in r0, __SREG__");
+    out_line(cx, "    cli");
+}
+$fn: avr_unmask(ptr cx) -> void { out_line(cx, "    out __SREG__, r0"); }
+$fn: avr_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    avr_address(cx, rf, a);
+    avr_mask(cx);
+    $var: int64 k <- 0;
+    $while (k < size_of_width(w)) { avr_from_z(cx, AVR_A + k, k); k <- k + 1; }
+    avr_unmask(cx);
+    avr_store_result(cx, rf, w, d);
+}
+$fn: avr_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    avr_get(cx, rf, b, AVR_A, 8);
+    avr_address(cx, rf, a);
+    avr_mask(cx);
+    $var: int64 k <- 0;
+    $while (k < size_of_width(w)) { avr_to_z(cx, k, AVR_A + k); k <- k + 1; }
+    avr_unmask(cx);
+}
+# d <- the old value at a; c is stored when the old value equals b
+$fn: avr_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    avr_get(cx, rf, b, AVR_B, 8);
+    avr_get(cx, rf, c, 2, 8);
+    avr_address(cx, rf, a);
+    $var: int64 end <- local_label(cx);
+    avr_mask(cx);
+    $var: int64 k <- 0;
+    $while (k < n) { avr_from_z(cx, AVR_A + k, k); k <- k + 1; }
+    avr_chain(cx, "cp", "cpc", AVR_A, AVR_B, n);
+    avr_to(cx, "brne", end);
+    k <- 0;
+    $while (k < n) { avr_to_z(cx, k, 2 + k); k <- k + 1; }
+    avr_ok(cx, end);
+    avr_unmask(cx);
+    avr_store_result(cx, rf, w, d);
+}
+# d <- the old value at a; the sum with b is stored
+$fn: avr_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    avr_get(cx, rf, b, AVR_B, 8);
+    avr_address(cx, rf, a);
+    avr_mask(cx);
+    $var: int64 k <- 0;
+    $while (k < n) { avr_from_z(cx, AVR_A + k, k); k <- k + 1; }
+    $while (k > 0) { k <- k - 1; avr_pair(cx, "mov", 2 + k, AVR_A + k); }
+    avr_chain(cx, "add", "adc", 2, AVR_B, n);
+    k <- 0;
+    $while (k < n) { avr_to_z(cx, k, 2 + k); k <- k + 1; }
+    avr_unmask(cx);
+    avr_store_result(cx, rf, w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: avr_jump(ptr cx, ptr rf, ptr kind, int64 label) -> void {
+    out_text(cx, "    jmp ");
+    rv_local_label(cx, rf, kind, label);
+    out_byte(cx, 10);
+}
+$fn: avr_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        avr_constant(cx, AVR_A, a, 8);
+        avr_put(cx, rf, d, AVR_A);
+    } $else $if (op == IR_LOCAL) {
+        avr_point(cx, avr_base(rf) - a);
+        out_line(cx, "    movw r26, r30");
+        avr_point(cx, avr_place(rf, d));
+        avr_to_z(cx, 0, 26);
+        avr_to_z(cx, 1, 27);
+        $var: int64 k <- 2;
+        $while (k < 8) { avr_to_z(cx, k, 1); k <- k + 1; }
+    } $else $if (op == IR_SYMBOL || op == IR_STRING) {
+        $if (op == IR_SYMBOL) {
+            avr_symbol(cx, "    ldi r26, lo8", a as ptr);
+            avr_symbol(cx, "    ldi r27, hi8", a as ptr);
+        } $else {
+            out_with(cx, "    ldi r26, lo8(.Lstr", a, ")");
+            out_with(cx, "    ldi r27, hi8(.Lstr", a, ")");
+        }
+        avr_point(cx, avr_place(rf, d));
+        avr_to_z(cx, 0, 26);
+        avr_to_z(cx, 1, 27);
+        $var: int64 k <- 2;
+        $while (k < 8) { avr_to_z(cx, k, 1); k <- k + 1; }
+    } $else $if (op == IR_LOAD) { avr_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { avr_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { avr_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { avr_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { avr_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { avr_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        $var: int64 label <- local_label(cx);
+        avr_get(cx, rf, a, AVR_A, 8);
+        avr_test_zero(cx, AVR_A, 8);
+        avr_load_constant(cx, 26, 1);
+        avr_to(cx, "breq", label);
+        avr_load_constant(cx, 26, 0);
+        avr_ok(cx, label);
+        avr_store_flag(cx, rf, d, 26);
+    } $else $if (op == IR_INVERT) {
+        avr_get(cx, rf, a, AVR_A, 8);
+        $var: int64 k <- 0;
+        $while (k < 8) { avr_one(cx, "com", AVR_A + k); k <- k + 1; }
+        avr_store_result(cx, rf, w, d);
+    } $else $if (op == IR_NEGATE) { avr_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        avr_get(cx, rf, a, AVR_A, 8);
+        avr_store_result(cx, rf, w, d);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { avr_jump(cx, rf, "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        avr_get(cx, rf, a, AVR_A, 8);
+        avr_test_zero(cx, AVR_A, 8);
+        # conditional branches are short: the one that does not jump goes over a jump
+        $if (op == IR_JUMP_ZERO) { out_line(cx, "    brne 99f"); } $else { out_line(cx, "    breq 99f"); }
+        avr_jump(cx, rf, "b", c);
+        out_line(cx, "99:");
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { avr_call(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) {
+            $var: int64 n <- size_of_width(w);
+            avr_get(cx, rf, a, avr_result_register(n), round_up(n, 2));
+        }
+        avr_jump(cx, rf, "r", 0);
+    } $else $if (op == IR_PARAMETER) { avr_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { avr_atomic_load(cx, rf, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { avr_atomic_store(cx, rf, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { avr_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { avr_fetch_add(cx, rf, d, a, b, w); }
+    # one processor, and mvc keeps the order of its accesses
+    $else $if (op == IR_FENCE) { }
+    $else $if (op == IR_BOUNDS) {
+        avr_get(cx, rf, a, AVR_A, 8);
+        avr_constant(cx, AVR_B, c, 8);
+        avr_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        avr_get(cx, rf, a, AVR_A, 8);
+        avr_get(cx, rf, b, AVR_B, 8);
+        avr_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { avr_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { avr_trap(cx, c); }
+    $else { die("mvc: an instruction the AVR back end does not have"); }
+}

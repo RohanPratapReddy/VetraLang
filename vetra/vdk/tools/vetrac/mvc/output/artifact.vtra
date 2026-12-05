@@ -38,6 +38,7 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_THUMB) { th_emit(cx); }
     $else $if (target == TARGET_WASM32) { w_emit(cx); }
     $else $if (target == TARGET_XTENSA) { xt_emit(cx); }
+    $else $if (target == TARGET_AVR) { avr_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
     debug_finish(cx);
     $ret rdp(cx, X_OUT);
@@ -108,7 +109,10 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, "-mabi=ilp32");
         add_word(cx, l, "-mno-relax");
     } $else $if (target == TARGET_THUMB) { add_word(cx, l, thumb_triple(cx)); }
-    $else $if (target == TARGET_XTENSA) {
+    $else $if (target == TARGET_AVR) {
+        add_word(cx, l, "--target=avr");
+        add_word(cx, l, "-mmcu=avr5");
+    } $else $if (target == TARGET_XTENSA) {
         add_word(cx, l, "--target=xtensa");
         # entry, call8 and retw belong to the Windowed Register Option, which the assembler of clang is told through its own option
         add_word(cx, l, "-Xclangas");

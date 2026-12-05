@@ -327,6 +327,7 @@ $fn: scalar_pointer(ptr cx, ptr n, ptr out) -> ptr {
     $if (ty_kind(t) != K_PTR || rd(t, TY_ELEM) == 0 || !ty_is_scalar(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "a typed pointer to an integer, pointer, bool or enum is needed", t, 0 as ptr); }
     wr(out, 0, load_value(cx, at, v));
     $if (ty_is_wide(ty_elem(t))) { fail_types(cx, at, "type_mismatch", "float80 has no single volatile or atomic access", t, 0 as ptr); }
+    $if (ty_size(ty_elem(t)) > word_bytes(cx) && word_bytes(cx) == 2) { fail_types(cx, at, "access_too_wide", "AVR has no single volatile or atomic access wider than a pointer: use accesses of 8 bits in the order the device asks for", t, 0 as ptr); }
     $if (ty_size(ty_elem(t)) > word_bytes(cx)) { fail_types(cx, at, "access_too_wide", "this target has no single volatile or atomic access of this width: use two accesses of 32 bits and say what keeps them together", t, 0 as ptr); }
     $ret ty_elem(t);
 }
@@ -348,6 +349,10 @@ $fn: concurrency_allowed(ptr cx, ptr at) -> void {
 }
 $fn: volatile_allowed(ptr cx, ptr at) -> void {
     $if (rd(cx, X_PROFILE) == PROFILE_USER) { fail(cx, at, "profile_refused", "volatile access is not part of the user profile"); }
+}
+# AVR moves one byte at a time: a volatile access of two bytes would be two, in an order the device may care about
+$fn: volatile_single(ptr cx, ptr at, ptr t) -> void {
+    $if (rd(cx, X_TARGET) == TARGET_AVR && ty_size(t) > 1) { fail_types(cx, at, "access_too_wide", "AVR has no single volatile access wider than 8 bits: use accesses of 8 bits in the order the device asks for", t, 0 as ptr); }
 }
 $fn: atomic_word(ptr cx, ptr n, ptr name) -> ptr {
     $var: ptr at <- rdp(n, N_TOK);
@@ -481,6 +486,7 @@ $fn: builtin(ptr cx, ptr n, int64 sym) -> ptr {
         need_arguments(cx, n, 1);
         $var: ptr out <- alloc(cx, 8);
         $var: ptr t <- scalar_pointer(cx, n, out);
+        volatile_single(cx, at, t);
         $ret temporary(cx, t, ir_value(cx, at, IR_LOAD, rd(out, 0), 0, 0, width_of(t) + W_VOLATILE));
     }
     $if (str_eq(name, "write_volatile")) {
@@ -488,6 +494,7 @@ $fn: builtin(ptr cx, ptr n, int64 sym) -> ptr {
         need_arguments(cx, n, 2);
         $var: ptr out <- alloc(cx, 8);
         $var: ptr t <- scalar_pointer(cx, n, out);
+        volatile_single(cx, at, t);
         $var: int64 b <- argument_as(cx, n, 1, t);
         ir_emit(cx, at, IR_STORE, 0, rd(out, 0), b, 0, width_of(t) + W_VOLATILE);
         $ret value(cx, V_NONE, t_void(cx), 0);
