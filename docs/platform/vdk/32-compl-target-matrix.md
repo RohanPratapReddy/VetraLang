@@ -90,8 +90,13 @@ x86-64 layout (the fields of the generic `asm-generic/stat.h` layout are moved a
 `epoll_ctl` passes a 16-byte copy of the 12-byte event; `epoll_wait` is `epoll_pwait` without a mask into at most 64 events below the
 stack pointer, packed into the buffer of the program (a bad buffer faults instead of returning `EFAULT`).
 
-Refused by name on this target: foreign symbols, signal actions (the handler context differs) and `epoll_pwait` with a mask, system calls
-that have no translation, packed operations numbered 256 and up, sync regions that carry a target list.
+Added on 2026-12-05, **written, never run, and no word of it decoded**: `epoll_pwait` with a mask (as `epoll_wait`, the program's mask and its
+size passed on, at most 64 events), and the packed operations numbered 256 and up other than the memory forms: lane read and write,
+reductions, select, zip, the 16-byte operations and the byte mask over wider blocks (lanes one at a time in integer registers, no branch on
+lane values, results built below the stack pointer).
+
+Refused by name on this target: foreign symbols, signal actions (the handler context differs), system calls that have no translation, gather,
+scatter and masked loads and stores, sync regions that carry a target list.
 
 Not examined: libraries, engines and kernels of the tree under this target; memory ordering of the library's lock-free code, which was written
 for x86-64; thread creation. A `compl` that runs on ARM64 still targets x86-64 unless `--target=aarch64-linux` is given. There is no ARM64

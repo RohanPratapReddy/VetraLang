@@ -8738,6 +8738,7 @@ $fn: parse_primary(ptr cx) -> void {
     $var: int64 k <- rd(cx, L_KIND);
     $var: int64 want <- rd(cx, P_WANT);
     wr(cx, P_WANT, 0);
+    $if (k == K_IDENT && at_match_value(cx)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "\"match\" as a value is not built: assign inside its arms"); lex_next(cx); skip_group(cx); skip_braces(cx); p_err(cx); $ret; }
     $if ((k == K_STR || k == K_IDENT || k == K_DOLLAR) && cd_primary(cx)) { $ret; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$if")) { parse_if_expr(cx, want); $ret; }
     $if (k == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "if") && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0 && fn_find(cx, tok_ptr(cx), tok_len(cx)) < 0) { parse_if_expr(cx, want); $ret; }
@@ -10015,6 +10016,7 @@ $fn: stmt_for(ptr cx) -> void {
     $var: int64 vl <- tok_len(cx);
     lex_next(cx);
     $if (paren == 0 && rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "from")) { lex_next(cx); stmt_for_from(cx, vn, vl); $ret; }
+    $if (paren == 1 && tok_is_op(cx, op1(44))) { diag_emit(cx, E_UNSUPPORTED, at, "a loop over pairs, \"for (key, value) in\", is not built: walk the keys and read each value"); sync_stmt(cx); $ret; }
     $if (!(rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "in"))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "in"); sync_stmt(cx); $ret; }
     lex_next(cx);
     parse_expr(cx);
@@ -10719,11 +10721,39 @@ $fn: sync_stmt(ptr cx) -> void {
         lex_next(cx);
     }
 }
+# "match (" that names no variable or function of the program, where a value is wanted
+$fn: at_match_value(ptr cx) -> bool {
+    $if (!name_is(tok_ptr(cx), tok_len(cx), "match") || loc_find(cx, tok_ptr(cx), tok_len(cx)) >= 0 || fn_find(cx, tok_ptr(cx), tok_len(cx)) >= 0) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool r <- tok_is_op(cx, op1(40));
+    lex_restore(cx, sv);
+    $ret r;
+}
+$fn: skip_braces(ptr cx) -> void {
+    $if (!tok_is_op(cx, op1(123))) { $ret; }
+    $var: int64 depth <- 0;
+    $loop {
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth <= 0) { lex_next(cx); $break; } }
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        lex_next(cx);
+    }
+}
+# an operator with "@" in it left over behind an expression
+$fn: at_matrix_operator(ptr cx) -> bool {
+    $if (rd(cx, L_KIND) != K_OP) { $ret false; }
+    $var: int64 k <- 0;
+    $while (k < tok_len(cx)) { $if (load_u8(tok_ptr(cx) + k) == 64) { $ret true; } k <- k + 1; }
+    $ret false;
+}
 $fn: end_stmt(ptr cx) -> void {
     $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); $ret; }
     $if (tok_is_op(cx, op1(125)) || rd(cx, L_KIND) == K_EOF) { $ret; }
     $if (rd(cx, C_STEPEND) == 1 && tok_is_op(cx, op1(41))) { $ret; }
-    diag_emit(cx, E_EXPECTED, rd(cx, L_START), ";");
+    $if (at_matrix_operator(cx)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "the matrix and tensor operators \"@\", \"@*\", \"@@\" and \"*@\" are not built (a struct may define \"@\" itself)"); }
+    $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), ";"); }
     sync_stmt(cx);
     $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); }
 }

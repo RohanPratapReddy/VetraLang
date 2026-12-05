@@ -18,7 +18,7 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 
 | Section | State | Note |
 | :--- | :--- | :--- |
-| 1 namespace, 2.1 resource structs (new) | partly | compiles (`bytecode/namespaces.vtra`): `@namespace: "N"` before a function, struct, class or enum names it `N__name`; qualified access in its written forms; header namespaces (resource struct with `$env:$res`, `$namespace` block) cover their own file; resource declarations are recorded with a warning and nothing enforces them. Not built: `"H"::name` for a header namespace of another file, changing the namespace of a file after its start (refused), namespaces in files of the indented layout (refused) |
+| 1 namespace, 2.1 resource structs (new) | partly | compiles (`bytecode/namespaces.vtra`): `@namespace: "N"` before a function, struct, class or enum names it `N__name`; qualified access in its written forms; header namespaces (resource struct with `$env:$res`, `$namespace` block) cover their own file; resource declarations: native code enforces no limit, so one that states a size, cores, threads or a unit other than the processor is refused, and only `$type: "cpu"` or an empty `$type` is taken (probes compiled, nothing run). Not built: `"H"::name` for a header namespace of another file, changing the namespace of a file after its start (refused), namespaces in files of the indented layout (refused) |
 | 2.1 building a struct | partly | accepted but for array fields written `T[n] x` and `str{n} x`; resource form refused by name |
 | 2.2 modifying a struct (`@struct`, `.add`, `.chg`, `.rm`, `$vars`, `$overload`) | accepted | for a non generic struct of the same file, below its declaration; with namespace (2.2 f) not accepted |
 | 2.3 instances | partly | positional, named, default, literal and versioned (`"P.v"`) forms accepted; `.add/.rm/.chg` on instances, `p["x"]`, `$keys`, `$dtypes`, `(*values) = p` written, untested (Section 4); `{*kvs}` compiles (row 9 below); `.add/.rm` refused by name |
@@ -47,7 +47,7 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 | 15 queues (new: `$queue: ($name <- "x"; $dtype: T; $capacity <- n)`, `enqueue`, `dequeue`, `peek`, `count`, `is_empty`, `@queue: "x".chg{$capacity <- n}`) | partly | compiles (`$queue[T]` of the prelude). A full queue and `dequeue`/`peek` of an empty one stop the program; `peek` of elements that own storage refused. Queues without an element type refused |
 | 30.7 parameter packs (new) | partly | compiles, the three examples of 30.7.8 included (`bytecode/packs.vtra`). Not converted: packs in methods, classes and imported units, callable variables as elements, a pack function that calls one, typed packs, `pop` inside a loop; capacities 16 templates, 25 elements per pack, 128 instances |
 | 19 to 24 state machines to main block | partly | `$cl`, `$log`, `$sig` refused by name (written, untested); `$stmac` and `$main` earlier work; 19.2 not probed |
-| 25 to 31 routines, decorators, invariants, lambdas | partly | `$pl`, `$pipeline`, `$worker_pool`, `$callable`, `$obj`, `$ins` as type words refused by name (written, untested); decorators with hooks and `$lambda` accepted by earlier tests; 28, 29, 30.7 packs, 31 not probed |
+| 25 to 31 routines, decorators, invariants, lambdas | partly | `$pl`, `$pipeline`, `$worker_pool`, `$callable`, `$obj`, `$ins` as type words refused by name (written, untested); decorators with hooks and `$lambda` accepted by earlier tests; 19.2 `@stmac:` refused by name (probe of 2026-12-05); 25.2 `$"name".attribute <- v` refused (only as an unknown character); 28 tensor operators refused by name (operations 15 below), its tensor types do not exist; 29 and 31 not probed; 30.7 packs below |
 
 ### `conditional,control-and-loops.md`
 
@@ -60,7 +60,7 @@ says **accepted**. "Compiles" means the form was taken without a diagnostic.
 | 2.1 `if` / `else if` | compiles | |
 | 2.2 `c ? a : b` (new) | partly | numbers, `bool`, plain enums, addresses and texts; aggregate values refused; a `?` after a `Result` or `Option` stays the error test. Right-directional `value -> target` and group unpacking `<--` not accepted |
 | 3 `switch`, ranges, `fallthrough`, `default` | compiles | type patterns, tuple destructuring in `case` not probed |
-| 4.1 to 4.5, 4.7 loops | compiles | `for .. from .. to .. step`, `while`, `do`, completion `do`, `for .. in` an array; new: a `do { } while (c);` after a `while` loop is its own statement (it was read as the loop's completion block and refused). `for` over an `int32` total with an `int64` loop name needs a cast. `for (key, val) in` and `$yld` not probed |
+| 4.1 to 4.5, 4.7 loops | compiles | `for .. from .. to .. step`, `while`, `do`, completion `do`, `for .. in` an array; new: a `do { } while (c);` after a `while` loop is its own statement (it was read as the loop's completion block and refused). `for` over an `int32` total with an `int64` loop name needs a cast. `for (key, val) in` refused by name; `$yld` not probed |
 | 5 jumps, labels, `call`, `cmp` | not accepted | refused by name: the ownership checks do not follow arbitrary jumps |
 | 6.1 `try`/`except`/`catch`/`error` | compiles | |
 | 6.2, 6.3 `intr`, `en`, `dis-en`, `hlt` | not accepted | refused by name |
@@ -69,7 +69,7 @@ says **accepted**. "Compiles" means the form was taken without a diagnostic.
 | 9 `$bulk`, 10.3 `$par_for`, 10.4 pipeline words | not accepted | refused as unknown words |
 | 10.2 `$select` | accepted | earlier work |
 | 13, `for (first; condition; step)` and `name++`, `name--` as statements (new) | compiles | |
-| 14.1, 14.2 labelled loops, loops and `if` as values (new for loops and bare `if`) | partly | loop values: numbers, `bool`, plain enums, texts; references and owning values refused. `match` as a value not probed |
+| 14.1, 14.2 labelled loops, loops and `if` as values (new for loops and bare `if`) | partly | loop values: numbers, `bool`, plain enums, texts; references and owning values refused. `match` as a value not built, refused by name |
 | 14.3 `if let`, `while let` with `&&` chains and `do` (new) | partly | patterns over enums with values (`Option`, `Result`), copied out as `$match` copies them; other patterns and `||` refused |
 | 15.2 patterns marked pending in the document | not accepted | |
 
@@ -93,7 +93,13 @@ says **accepted**. "Compiles" means the form was taken without a diagnostic.
 | 4 logical `^^`, bitwise on `bool` (new) | partly | compiles: `^^` takes two truth values, both computed, binds between `\|\|` and `&&`; `&`, `\|`, `^`, `~` apply to `bool` |
 | 5 shifts and rotates | partly | scalar forms earlier work; element forms `<<&s`, `>>&s`, `<<&r`, `>>&r` and register micro-instructions refused by name |
 | 6.3, 6.4, 7.4, 10 to 12 allocation, `gc`, threads, `$bulk`, traffic controllers, cache control (new) | not accepted | refused by name |
-| 7.5 to 9, 13 to 17 | not probed | |
+| 7.5 hardware and lifecycle words, 7.4 `threads:`, `process` | not accepted | refused (probes of 2026-12-05): `en`, `dis-en`, `pause`, `threads`, `process` by name; `counter` and `ack` outside their places only as an unknown name |
+| 8 types and escapes | partly | unknown escapes and the types that do not exist are refused; the table was not walked type by type |
+| 9 state machine semantics, 14 the `$stmac` example | not probed | |
+| 13.1 `$yield`, channels, `$select` | partly | earlier work; `$yield` is taken; not probed again |
+| 13.2, 13.4 pipeline and stealing words (`$latch_push`, `$forward`, `$stall`, `$flush`, `$steal`) | not accepted | refused as unbuilt words |
+| 15 matrix and tensor operators and words | not accepted | `@`, `@*`, `@@`, `*@` on values that do not define them are refused by name (new); `$matmul`, `$einsum`, `$eigval`, `$diagconv` refused as unbuilt words; `$elemul`, `$tprod`, `$dotprod`, `$eigvec` not probed |
+| 16 tensor, vector, matrix, polynomial operations, 17 | not probed | |
 | 6.2 pointer relation operators | not accepted | refused by name (written, untested) |
 | other sections from 3 on | not probed | |
 
@@ -162,7 +168,7 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 
 | Written | State of checking |
 | :--- | :--- |
-| container inspection and `@` statements, `Arr[T:n, m]`, `m[i, j]`, `$queue`, prelude list `insert`/`remove`, parameter packs, bitwise on `bool`, `switch` duplicate and completeness checks, further refusals by name (`bytecode/sugar.vtra`, `bytecode/packs.vtra`), namespaces and resource structs (`bytecode/namespaces.vtra`), struct alignment up to 16, the `stat` family and `epoll` calls of aarch64-linux | compiled; the compiler rebuilds itself; probes compiled, nothing run; over 475 language test sources 275 same bytes and 198 same refusal against the compiler of `a0e164493`, 2 differ only in refusal text (alignment and attribute messages) |
+| container inspection and `@` statements, `Arr[T:n, m]`, `m[i, j]`, `$queue`, prelude list `insert`/`remove`, parameter packs, bitwise on `bool`, `switch` duplicate and completeness checks, further refusals by name (`bytecode/sugar.vtra`, `bytecode/packs.vtra`), namespaces and resource structs (`bytecode/namespaces.vtra`), struct alignment up to 16, the `stat` family and `epoll` calls of aarch64-linux, `epoll_pwait` with a mask and the lane and wide block operations of aarch64-linux | compiled; the compiler rebuilds itself; probes compiled, nothing run; over 475 language test sources 275 same bytes and 198 same refusal against the compiler of `a0e164493`, 2 differ only in refusal text (alignment and attribute messages) |
 | `@enum` modifications, enum conversions and `name()`, duplicate discriminants, text joining in constants, `^^`, container header declarations, set literals, refusals of pointer relation operators, `alloc`/`valloc`/`dealloc`, `tny-ptr`, `$cl`, `$log`, `$sig`, `$pl`, `$worker_pool`, `$callable`/`$obj`/`$ins`, parameter packs; unknown words and types are now named in their diagnostics; a negative enum value below -1 was silently replaced by the next one and is taken now | compiled; the compiler rebuilds itself; probes compiled, nothing run; comparison of the language test sources recorded in the commit |
 | constant and enum forms of `struct,classes-and-functions.md` 5 and 6 (`bytecode/declarations.vtra`) | compiled; the compiler rebuilds itself; the 475 sources of `tests/vetrac/compl/lang` give the same bytes or the same refusals as the compiler before; probes compiled, nothing run |
 | indented layout, step L1 (`bytecode/layout.vtra`, page 26 Section 7.1) | an official build ran its own `lang/layout_*` and part of the `lang/err_layout_*` programs (the others on the build before); the full verification was stopped before its end |

@@ -9,8 +9,8 @@ $lang: 6;
 #   $fn:"N::f", $struct:"N::S" and $cls:$name::"N::C". Unqualified use from outside is an unknown name.
 #   A header namespace (a resource struct "$struct: ($name <- "H"; $type::$env:$res){..}" or "$namespace: $name <- "H"{..}") covers its
 #   file: its elements keep their names and "H"::name is the name, in that file.
-#   Resource structs ($pu, $mem, $store) and "$namespace" blocks are recorded only: nothing in native code enforces them, and a warning
-#   says so. "@namespace:$default" and "@namespace:$std" change nothing here.
+#   Resource structs ($pu, $mem, $store) and "$namespace" blocks name namespaces. Native code enforces no resource limit, so one that
+#   states a limit is refused (ns_check_limits). "@namespace:$default" and "@namespace:$std" change nothing here.
 
 $const: int64 NS_NP <- 0;
 $const: int64 NS_NH <- 8;
@@ -193,6 +193,29 @@ $fn: ns_emit(ptr cx, ptr ly, ptr s, int64 a, int64 an, int64 b, int64 bn) -> voi
 $fn: ns_lines(ptr cx, ptr ly, int64 a, int64 b) -> void {
     $while (a < b) { $if (ly_at(ly, a) == 10) { ly_copy(cx, ly, a, a + 1); } a <- a + 1; }
 }
+# what "$pu", "$mem" and "$store" may state: native code enforces no limit, so only what holds of every program is taken: "$type: "cpu"" and an empty
+# "$type". A size, a number of cores or threads and another kind of unit or store are limits that nothing would hold to, and are refused
+$fn: ns_check_limits(ptr cx, ptr ly, int64 open, int64 close) -> bool {
+    $var: int64 a <- ly_lead(ly, open + 1, close);
+    $while (a < close) {
+        $if (ly_at(ly, a) == 59 || ly_at(ly, a) == 44) { a <- ly_lead(ly, a + 1, close); $continue; }
+        $var: bool fine <- false;
+        $if (ly_at(ly, a) == 36 && ly_is(ly, a + 1, ly_word_end(ly, a + 1, close), "type")) {
+            $var: int64 v <- ly_lead(ly, ly_word_end(ly, a + 1, close), close);
+            $if (ly_at(ly, v) == 58) {
+                v <- ly_lead(ly, v + 1, close);
+                $if (ly_at(ly, v) == 34 && ly_at(ly, v + 1) == 34) { fine <- true; a <- v + 2; }
+                $else $if (ly_at(ly, v) == 34 && ly_is(ly, v + 1, ly_word_end(ly, v + 1, close), "cpu") && ly_at(ly, ly_word_end(ly, v + 1, close)) == 34) { fine <- true; a <- ly_word_end(ly, v + 1, close) + 1; }
+            }
+        }
+        $if (!fine) {
+            ly_refuse(cx, ly, a, "a resource limit (a size, cores, threads or a unit other than the processor) is not enforced by compl, so a declaration that states one is refused");
+            $ret false;
+        }
+        a <- ly_lead(ly, a, close);
+    }
+    $ret true;
+}
 # the entries of a resource struct are $type, $pu, $mem and $store; of a "$namespace" block "$use"
 $fn: ns_check_body(ptr cx, ptr ly, int64 open, int64 close) -> void {
     $var: int64 a <- ly_lead(ly, open + 1, close);
@@ -202,13 +225,17 @@ $fn: ns_check_body(ptr cx, ptr ly, int64 open, int64 close) -> void {
             ly_refuse(cx, ly, a, "a resource struct holds $type, $pu, $mem and $store, a \"$namespace\" block holds $use");
             $ret;
         }
+        $var: bool limits <- ly_is(ly, a + 1, we, "pu") || ly_is(ly, a + 1, we, "mem") || ly_is(ly, a + 1, we, "store");
         $var: int64 k <- we;
+        $var: bool braced <- false;
         $while (k < close && ly_at(ly, k) != 59 && ly_at(ly, k) != 10) {
             $var: int64 j <- ly_skip_quoted(ly, k, close);
             $if (j != k) { k <- j; $continue; }
+            $if (ly_at(ly, k) == 123 && limits) { braced <- true; $if (!ns_check_limits(cx, ly, k, ly_match(ly, k, close))) { $ret; } }
             $if (ly_at(ly, k) == 123 || ly_at(ly, k) == 40) { k <- ly_match(ly, k, close); }
             k <- k + 1;
         }
+        $if (limits && !braced) { ly_refuse(cx, ly, a, "\"$pu\", \"$mem\" and \"$store\" are written with their entries in braces"); $ret; }
         a <- ly_lead(ly, k + 1, close);
     }
 }
@@ -248,7 +275,6 @@ $fn: ns_step(ptr cx, ptr ly, ptr s, int64 from, int64 i, int64 n) -> int64 {
         $var: int64 close <- ly_match(ly, open, n);
         $if (close >= n) { $ret i; }
         ns_check_body(cx, ly, open, close);
-        diag_emit(cx, E_HINT_UNUSED, i, "a resource struct or \"$namespace\" block: recorded, its limits are not enforced");
         ly_copy(cx, ly, from, i);
         ns_lines(cx, ly, i, close + 1);
         $ret close + 1;

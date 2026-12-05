@@ -540,9 +540,10 @@ $fn: a_gen_layout_syscall(ptr cx, ptr r, int64 imm) -> bool {
         ai(cx, 0x910043FF);
         a_st(cx, rd(r, 16)); $ret true;
     }
-    # epoll_wait: epoll_pwait without a signal mask into 64 events below the stack pointer, which are then packed into the buffer of the
-    # program. No more than 64 are taken in one call, which epoll_wait allows
-    $if (imm == 232) {
+    # epoll_wait and epoll_pwait: epoll_pwait (without a mask for the first, with the program's mask and its size for the second) into 64
+    # events below the stack pointer, which are then packed into the buffer of the program. No more than 64 are taken in one call, which
+    # both allow
+    $if (imm == 232 || imm == 281) {
         ai(cx, 0x7100001F | (64 <&s 10) | (2 <&s 5));
         $var: int64 few <- a_fwd(cx, 0x54000000 | 13);
         a_const(cx, 2, 64);
@@ -550,7 +551,7 @@ $fn: a_gen_layout_syscall(ptr cx, ptr r, int64 imm) -> bool {
         a_mov(cx, 11, 1);
         ai(cx, 0xD11003FF);
         ai(cx, 0x910003E1);
-        a_const(cx, 4, 0); a_const(cx, 5, 8);
+        $if (imm == 232) { a_const(cx, 4, 0); a_const(cx, 5, 8); }
         a_const(cx, 8, 22); ai(cx, 0xD4000001);
         ai(cx, 0xF100001F);
         $var: int64 empty <- a_fwd(cx, 0x54000000 | 13);
@@ -630,11 +631,172 @@ $fn: a_gen_syscall(ptr cx, ptr r) -> void {
     ai(cx, 0xD4000001);
     a_st(cx, rd(r, 16));
 }
+# the NEON word of a 16 byte operation named by its x86 opcode, 0 for another number
+$fn: a_simd_base(int64 sub) -> int64 {
+    $match (sub) {
+        0xFC => { $ret 0x4E208400; } 0xFD => { $ret 0x4E608400; } 0xFE => { $ret 0x4EA08400; } 0xD4 => { $ret 0x4EE08400; }
+        0xF8 => { $ret 0x6E208400; } 0xF9 => { $ret 0x6E608400; } 0xFA => { $ret 0x6EA08400; } 0xFB => { $ret 0x6EE08400; }
+        0xDB => { $ret 0x4E201C00; } 0xEB => { $ret 0x4EA01C00; } 0xEF => { $ret 0x6E201C00; }
+        0x74 => { $ret 0x6E208C00; } 0x75 => { $ret 0x6E608C00; } 0x76 => { $ret 0x6EA08C00; } 0xD5 => { $ret 0x4E609C00; }
+        _ => { }
+    }
+    $ret 0;
+}
+# ---- lane operations and blocks wider than 16 bytes (codes from 0x100; bits 12 and up give the block: 16 bytes doubled that often). Written,
+# never run. Lanes are taken one at a time in integer registers, without a branch on their values; what writes a block builds it below the stack
+# pointer first and then copies it, so a destination that overlaps an operand sees the operands as they were
+# the load of lane "k" of w = 2^wl bytes at [xn] into xt, extended with zeros or with the sign
+$fn: a_lane_load(ptr cx, int64 wl, bool sign, int64 t, int64 n, int64 k) -> void {
+    $var: int64 word <- 0x39400000;
+    $if (sign && wl < 3) { word <- 0x39800000; }
+    ai(cx, word | (wl <&s 30) | (k <&s 10) | (n <&s 5) | t);
+}
+$fn: a_lane_store(ptr cx, int64 wl, int64 t, int64 n, int64 k) -> void { ai(cx, 0x39000000 | (wl <&s 30) | (k <&s 10) | (n <&s 5) | t); }
+# "bytes" (a multiple of 8) from [sp] to [xn] through x9
+$fn: a_block_out(ptr cx, int64 n, int64 bytes) -> void {
+    $var: int64 k <- 0;
+    $while (k < bytes / 8) { a_lane_load(cx, 3, false, 9, 31, k); a_lane_store(cx, 3, 9, n, k); k <- k + 1; }
+}
+# 264 bytes would not keep the stack pointer on 16: the largest block is 256
+$fn: a_block_enter(ptr cx) -> void { ai(cx, 0xD10403FF); }
+$fn: a_block_leave(ptr cx) -> void { ai(cx, 0x910403FF); }
+# false: this code is not written here
+$fn: a_gen_simd_ext(ptr cx, ptr r, int64 base) -> bool {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 sub <- rd(r, 40);
+    $var: int64 oc <- sub & 4095;
+    $var: int64 sz <- sub >&s 12;
+    $var: int64 bytes <- 16 <&s sz;
+    $if (sz < 0 || sz > 4) { $ret false; }
+    $if (op == VO_SIMDMASK) {
+        $if (oc == 0xD7) {
+            # the top bits of up to 64 bytes at x0, sixteen at a time
+            $if (sz > 2) { $ret false; }
+            a_mov(cx, 11, 0);
+            a_const(cx, 0, 0);
+            a_const(cx, 3, 0x0101010101010101);
+            a_const(cx, 4, 0x0102040810204080);
+            $var: int64 j <- 0;
+            $while (j < bytes / 8) {
+                a_lane_load(cx, 3, false, 1, 11, j);
+                ai(cx, 0xD340FC00 | (7 <&s 16) | (1 <&s 5) | 1);
+                a3(cx, 0x8A000000, 1, 1, 3);
+                a3(cx, 0x9B007C00, 1, 1, 4);
+                ai(cx, 0xD340FC00 | (56 <&s 16) | (1 <&s 5) | 1);
+                ai(cx, 0xAA000000 | (1 <&s 16) | ((j * 8) <&s 10) | (0 <&s 5) | 0);
+                j <- j + 1;
+            }
+            a_st(cx, rd(r, 16)); $ret true;
+        }
+        $var: int64 wl <- 0;
+        $var: int64 k <- 0;
+        $if (oc >= 0x100 && oc < 0x200) {
+            wl <- (oc - 0x100) / 64; k <- (oc - 0x100) % 64;
+            a_lane_load(cx, wl, false, 0, 0, k);
+            a_st(cx, rd(r, 16)); $ret true;
+        }
+        $if (oc >= 0x300 && oc < 0x330) {
+            # 0 add, 1 mul, 2 and, 3 or, 4 xor, 5 smin, 6 smax, 7 umax, 8 umin
+            wl <- (oc - 0x300) % 4;
+            $var: int64 how <- (oc - 0x300) / 4;
+            $if (how > 8) { $ret false; }
+            $var: bool sign <- how == 5 || how == 6;
+            a_lane_load(cx, wl, sign, 9, 0, 0);
+            k <- 1;
+            $while (k < (bytes >&s wl)) {
+                a_lane_load(cx, wl, sign, 10, 0, k);
+                $if (how == 0) { a3(cx, 0x8B000000, 9, 9, 10); }
+                $else $if (how == 1) { a3(cx, 0x9B007C00, 9, 9, 10); }
+                $else $if (how == 2) { a3(cx, 0x8A000000, 9, 9, 10); }
+                $else $if (how == 3) { a3(cx, 0xAA000000, 9, 9, 10); }
+                $else $if (how == 4) { a3(cx, 0xCA000000, 9, 9, 10); }
+                $else {
+                    # compare, then take x9 while it is below (smin 11, umin 3) or above (smax 12, umax 8) the lane
+                    $var: int64 cond <- 11;
+                    $if (how == 6) { cond <- 12; } $else $if (how == 7) { cond <- 8; } $else $if (how == 8) { cond <- 3; }
+                    ai(cx, 0xEB00001F | (10 <&s 16) | (9 <&s 5));
+                    ai(cx, 0x9A800000 | (10 <&s 16) | (cond <&s 12) | (9 <&s 5) | 9);
+                }
+                k <- k + 1;
+            }
+            ai(cx, 0xD3400000 | (((8 <&s wl) - 1) <&s 10) | (9 <&s 5) | 0);
+            a_st(cx, rd(r, 16)); $ret true;
+        }
+        $ret false;
+    }
+    $if (oc < 0x100) {
+        # the 16 byte operation over a wider block: x0 the destination, x1 and x2 the operands
+        $if (base == 0) { $ret false; }
+        a_block_enter(cx);
+        $var: int64 c <- 0;
+        $while (c < bytes / 16) {
+            ai(cx, 0x3DC00020 | (c <&s 10));
+            ai(cx, 0x3DC00041 | (c <&s 10));
+            a3(cx, base, 0, 0, 1);
+            ai(cx, 0x3D800000 | (c <&s 10) | (31 <&s 5));
+            c <- c + 1;
+        }
+        a_block_out(cx, 0, bytes);
+        a_block_leave(cx);
+        $ret true;
+    }
+    $if (oc >= 0x200 && oc < 0x300) {
+        # put<w>_<k>(dst, a, value)
+        $var: int64 wl <- (oc - 0x200) / 64;
+        $var: int64 k <- (oc - 0x200) % 64;
+        a_block_enter(cx);
+        $var: int64 j <- 0;
+        $while (j < bytes / 8) { a_lane_load(cx, 3, false, 9, 1, j); a_lane_store(cx, 3, 9, 31, j); j <- j + 1; }
+        a_lane_store(cx, wl, 2, 31, k);
+        a_block_out(cx, 0, bytes);
+        a_block_leave(cx);
+        $ret true;
+    }
+    $if (oc >= 0x330 && oc < 0x334) {
+        # select<w>(dst, mask, a, b): the lane of a where the mask lane is not zero, else that of b
+        $var: int64 wl <- oc - 0x330;
+        a_block_enter(cx);
+        $var: int64 k <- 0;
+        $while (k < (bytes >&s wl)) {
+            a_lane_load(cx, wl, false, 9, 1, k);
+            a_lane_load(cx, wl, false, 10, 2, k);
+            a_lane_load(cx, wl, false, 11, 3, k);
+            ai(cx, 0xF100001F | (9 <&s 5));
+            ai(cx, 0x9A800000 | (11 <&s 16) | (1 <&s 12) | (10 <&s 5) | 10);
+            a_lane_store(cx, wl, 10, 31, k);
+            k <- k + 1;
+        }
+        a_block_out(cx, 0, bytes);
+        a_block_leave(cx);
+        $ret true;
+    }
+    $if (oc >= 0x340 && oc < 0x348) {
+        # zip_lo and zip_hi(dst, a, b): lanes of a and b in turn from the low or the high half
+        $var: int64 wl <- (oc - 0x340) % 4;
+        $var: int64 lanes <- bytes >&s wl;
+        $var: int64 half <- ((oc - 0x340) / 4) * (lanes / 2);
+        a_block_enter(cx);
+        $var: int64 j <- 0;
+        $while (j < lanes) {
+            a_lane_load(cx, wl, false, 9, 1 + j % 2, j / 2 + half);
+            a_lane_store(cx, wl, 9, 31, j);
+            j <- j + 1;
+        }
+        a_block_out(cx, 0, bytes);
+        a_block_leave(cx);
+        $ret true;
+    }
+    $ret false;
+}
 # packed operations on 16 bytes: x0 the destination, x1 and x2 the operands
 $fn: a_gen_simd(ptr cx, ptr r) -> void {
     $var: int64 op <- rd(r, 0);
     $var: int64 sub <- rd(r, 40);
     a_args(cx, rd(r, 32));
+    $if (sub >= 0x100) {
+        $if (!a_gen_simd_ext(cx, r, a_simd_base(sub & 4095))) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "gather, scatter and masked loads and stores on aarch64-linux"); }
+        $ret;
+    }
     $if (op == VO_SIMDMASK) {
         # the top bits of the 16 bytes at x0, gathered into 16 bits: eight at a time in an integer register
         ai(cx, 0xF9400000 | (0 <&s 5) | 1);
@@ -652,14 +814,7 @@ $fn: a_gen_simd(ptr cx, ptr r) -> void {
         ai(cx, 0xAA000000 | (2 <&s 16) | (8 <&s 10) | (1 <&s 5) | 0);
         a_st(cx, rd(r, 16)); $ret;
     }
-    $var: int64 base <- 0;
-    $match (sub) {
-        0xFC => { base <- 0x4E208400; } 0xFD => { base <- 0x4E608400; } 0xFE => { base <- 0x4EA08400; } 0xD4 => { base <- 0x4EE08400; }
-        0xF8 => { base <- 0x6E208400; } 0xF9 => { base <- 0x6E608400; } 0xFA => { base <- 0x6EA08400; } 0xFB => { base <- 0x6EE08400; }
-        0xDB => { base <- 0x4E201C00; } 0xEB => { base <- 0x4EA01C00; } 0xEF => { base <- 0x6E201C00; }
-        0x74 => { base <- 0x6E208C00; } 0x75 => { base <- 0x6E608C00; } 0x76 => { base <- 0x6EA08C00; } 0xD5 => { base <- 0x4E609C00; }
-        _ => { }
-    }
+    $var: int64 base <- a_simd_base(sub);
     $if (base == 0) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this packed operation on aarch64-linux"); $ret; }
     ai(cx, 0x3DC00020);
     ai(cx, 0x3DC00041);
