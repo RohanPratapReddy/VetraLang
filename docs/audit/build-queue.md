@@ -8,27 +8,27 @@ Pages under `docs/conventions`, `docs/audit` and `docs/std/ledger` are rules and
 | Id | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
 | compiler | compiler until complete | `docs/conventions`, `docs/platform/vdk` compiler pages, `vbf`, `dcvbf` | `vdk/tools/vetrac/compl` |
-| structures | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` |
 | mvc | `mvc`: `nano-debug`, struct and function forms, targets beyond x86-64 (checks and testing framework done on x86-64, 2787b31ac; new agent) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` |
-| executor | executor step 2 (owner, 2026-12-05): checked input, runs `compl --emit-vbf` output, two error codes | `docs/platform/vbf`, `docs/platform/vvm` | `vdk/vre/vvm` |
 
 ## Queued, in order
 Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | first make `engines/math/calculus/grad/gst` and `ag` clean under `compl --strict-tree` (second names and use after move first), then the other engine folders; report each clean folder to the compiler for its strict list (owner, 2026-12-05). Then: E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
-| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index fetch and memory probe 8c28c499d); package forms and add-on signature wait for the owner |
-| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (fourteenth pass e41e29ab2); recheck VF-60 once committed; review executor step 2 input checks |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (build signals 2ec7a6756); `$vetrac_version`, `$bench` and coverage wait for the compiler |
-| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (fourteenth pass 1ba19b0cd); switches for `vetra test`, rest of the explain registry, `doc --open`, `$shared_settings`, relocatable install, strict sandbox; let `VETRAC_FLAGS` add only restricting switch words, no manifest key (accepted 2026-12-05); `vcmd` unit tests wait for the owner |
-| 10 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (845f6bd3d, 6501ce2c4); about 66 `_base` modules without a direct test; signed and binary unsigned wrap review; `$sys_exit` users with threads |
-| 11 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (random engines, Brotli writer, XML paths, route table da1a76177); Brotli in pieces, address translation, rest of edge ingress, XML transform, columnar arrays, logging outputs |
-| 12 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go heap collection de7c0174d); Go shadow frames, array cuts, pointers, maps, methods; wider C++, Java, Rust; LLVM fma and wide integers; C emitter exceptions |
+| 1 | executor step 2 (owner, 2026-12-05): checked input, runs `compl --emit-vbf` output, two error codes | `docs/platform/vbf`, `docs/platform/vvm` | `vdk/vre/vvm` | stopped 2026-12-05 with uncommitted, unverified work in `vdk/vre/vvm` (4 files changed, `container_run.vtra` and its build script new) |
+| 2 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | stopped 2026-12-05 during a recheck; M list pushed through c6104233d and e5aaf23eb, report not received |
+| 3 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | first make `engines/math/calculus/grad/gst` and `ag` clean under `compl --strict-tree` (second names and use after move first), then the other engine folders; report each clean folder to the compiler for its strict list (owner, 2026-12-05). Then: E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
+| 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
+| 5 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 6 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
+| 7 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index fetch and memory probe 8c28c499d); package forms and add-on signature wait for the owner |
+| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (fourteenth pass e41e29ab2); recheck VF-60 once committed; review executor step 2 input checks |
+| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (build signals 2ec7a6756); `$vetrac_version`, `$bench` and coverage wait for the compiler |
+| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (fourteenth pass 1ba19b0cd); switches for `vetra test`, rest of the explain registry, `doc --open`, `$shared_settings`, relocatable install, strict sandbox; let `VETRAC_FLAGS` add only restricting switch words, no manifest key (accepted 2026-12-05); `vcmd` unit tests wait for the owner |
+| 12 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (845f6bd3d, 6501ce2c4); about 66 `_base` modules without a direct test; signed and binary unsigned wrap review; `$sys_exit` users with threads |
+| 13 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (random engines, Brotli writer, XML paths, route table da1a76177); Brotli in pieces, address translation, rest of edge ingress, XML transform, columnar arrays, logging outputs |
+| 14 | translation | `docs/platform/vdk/translational` | `vdk/tools/vetrac/translational` | X list (Go heap collection de7c0174d); Go shadow frames, array cuts, pointers, maps, methods; wider C++, Java, Rust; LLVM fma and wide integers; C emitter exceptions |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -574,6 +574,10 @@ Owner words: "and also build seeds v0.0.0, v0.0.1, v0.0.2 and compl on these arc
 
 - Compiler pass, after the Python style wrapper is done (owner: "tell it to start after python style wrapper is done !"): target matrix page, then code. No tests or bootstrap of the new targets yet; they are labelled written, never built or run. The existing x86-64 Linux path keeps its checks.
 - Tests, fixes and bootstrapping of these targets: later, queued after the coding.
+
+## Owner: only compiler and `mvc` run (2026-12-05)
+
+Owner words: "stop all other agents. keep only mvc and compiler agents working, may start other agents after this mvc and compiler coding across all architectures and platforms is done !!!" This replaces the four-agents rule until then. The whole queue above waits, the engines strict-check pass included.
 
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
