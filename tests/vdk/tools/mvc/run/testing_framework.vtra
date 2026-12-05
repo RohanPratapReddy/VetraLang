@@ -73,5 +73,48 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     n <- file_read("report.log");
     expect("the report lacks", n, "tests: passed 2, failed 0");
     $if (test_failures != 0) { $ret 1; }
+    # a program the user names starts the tests; here a stand in takes the place of an emulator: it checks the word given to it, says that
+    # it ran, and starts the test program
+    source_start();
+    add("$import: user;\n$fn: main(int64 argc, ptr argv) -> int64 {\n    $if (argc < 3 || !bytes_equal(load_u64(argv + 8) as ptr, \"-word\", 6)) { $ret 9; }\n");
+    add("    print_error(\"the stand in ran\\n\");\n    process_execute(load_u64(argv + 16) as ptr, (argv + 16) as ptr, (argv + (argc + 1) * 8) as ptr);\n    $ret 127;\n}\n");
+    put("standin.vtra");
+    command_start(compiler);
+    command_word("build");
+    command_word("standin.vtra");
+    command_word("-o");
+    command_word("standin");
+    $if (command_run("framework.log") != 0) { file_read("framework.log"); print_line(file_bytes()); $ret 1; }
+    source_start();
+    add("# stderr: the stand in ran\n$fn: main() -> int64 { $ret 0; }\n");
+    put("samples/h_started.vtra");
+    command_start("./mvc_testing");
+    command_word("--run-with=./standin");
+    command_word("--run-word=-word");
+    command_word("--build-word=--float=off");
+    command_word(compiler);
+    command_word("samples/h_started.vtra");
+    command_word("samples/b_fault.vtra");
+    check(command_run("report.log") == 0, "the exit status of a run through a named program", "");
+    n <- file_read("report.log");
+    expect("the report lacks", n, "tests: passed 2, failed 0");
+    # the word reaches the stand in: another word makes it refuse
+    command_start("./mvc_testing");
+    command_word("--run-with=./standin");
+    command_word("--run-word=-other");
+    command_word(compiler);
+    command_word("samples/h_started.vtra");
+    check(command_run("report.log") == 1, "the exit status when the named program refuses", "");
+    n <- file_read("report.log");
+    expect("the report lacks", n, "wrong exit status: 9");
+    # another target without a program that runs it: nothing is built or run
+    command_start("./mvc_testing");
+    command_word("--target=riscv64");
+    command_word(compiler);
+    command_word("samples/a_pass.vtra");
+    check(command_run("report.log") == 2, "the exit status for a target that cannot be started", "");
+    n <- file_read("report.log");
+    expect("the report lacks", n, "--run-with=");
+    $if (test_failures != 0) { $ret 1; }
     $ret 0;
 }

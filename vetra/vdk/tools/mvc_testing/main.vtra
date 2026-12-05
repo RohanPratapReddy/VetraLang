@@ -1,6 +1,11 @@
 $lang: 6;
 # mvc testing framework, a program of its own beside the compiler.
-#   mvc_testing <mvc> <test file or folder> ...
+#   mvc_testing [options] <mvc> <test file or folder> ...
+#   --target=NAME          programs are built for this target (mvc --target)
+#   --run-with=PROGRAM     every built test is started as: PROGRAM [words] test-program [arguments]; an emulator or a board loader the user
+#                          names. Needed when the target is not x86_64: this framework runs nothing it cannot start
+#   --run-word=WORD        a further word for that program, before the test program (may be repeated)
+#   --build-word=WORD      a further word for every mvc build, such as --ld=PATH (may be repeated)
 # Every .vtra file is one test program of the user profile. It is built by mvc in the development build and run in a process group of its
 # own under limits of wall time, processor time, address space and written bytes. What it expects stands in comment lines at its start:
 #   # status: N          exit status wanted (default 0, or 101 with a fault)
@@ -25,6 +30,7 @@ $const: int64 MOST_WORDS <- 64;
 $const: int64 MOST_TESTS <- 4096;
 $const: int64 MOST_SEEN <- 16384;
 $const: int64 SEEN_ROOM <- 2097152;
+$const: int64 MOST_GIVEN <- 16;
 
 $var: Arr[uint8:TEXT_ROOM] source_room;
 $var: Arr[uint8:TEXT_ROOM] read_room;
@@ -46,6 +52,12 @@ $var: int64 failed_tests;
 $var: int64 silent_runs;
 $var: uint64 compiler_word;
 $var: uint64 scratch_word;
+$var: uint64 target_word;
+$var: uint64 runner_word;
+$var: Arr[uint64:MOST_GIVEN] runner_words;
+$var: int64 runner_count;
+$var: Arr[uint64:MOST_GIVEN] build_words;
+$var: int64 build_count;
 
 $fn: stop(ptr why) -> void {
     print_error("mvc_testing: ");
@@ -291,6 +303,9 @@ $fn: run_test(ptr test, int64 number) -> void {
     word_add("--exercised");
     word_add(join("--budget-seconds=", number_text(processor)));
     $if (memory != 0) { word_add(join("--budget-memory=", number_text(memory))); }
+    $if (target_word != 0) { word_add(target_word as ptr); }
+    $var: int64 given <- 0;
+    $while (given < build_count) { word_add(build_words[given] as ptr); given += 1; }
     words_add(header(n, "flags"));
     word_add(test);
     word_add("-o");
@@ -309,10 +324,16 @@ $fn: run_test(ptr test, int64 number) -> void {
     $var: ptr warning <- header(n, "warning");
     $if (warning as int64 != 0) { $if (find_in(report, m, warning) < 0) { complain(test, "the build did not warn with ", warning); $ret; } }
     word_count <- 0;
+    $if (runner_word != 0) {
+        word_add(runner_word as ptr);
+        given <- 0;
+        $while (given < runner_count) { word_add(runner_words[given] as ptr); given += 1; }
+    }
     word_add(program);
     words_add(header(n, "arguments"));
-    # the budgets of the program report first; the limits of the system stand behind them
-    $var: int64 status <- run_limited(out, errors, seconds, processor + 2, true);
+    # the budgets of the program report first; the limits of the system stand behind them. An emulator needs address space of its own, so the
+    # narrow limit is for programs started directly only
+    $var: int64 status <- run_limited(out, errors, seconds, processor + 2, runner_word == 0);
     $if (status < 0) { complain(test, "wall time limit passed, seconds: ", number_text(seconds)); $ret; }
     $var: int64 wanted <- 0;
     $if (fault as int64 != 0) { wanted <- 101; }
@@ -372,11 +393,37 @@ $fn: environment_value(ptr name) -> ptr {
     }
     $ret 0 as ptr;
 }
+# what follows the prefix in the word, or null
+$fn: after(ptr word, ptr prefix) -> ptr {
+    $var: int64 n <- text_length(prefix);
+    $if (text_length(word) < n || !bytes_equal(word, prefix, n)) { $ret 0 as ptr; }
+    $ret word + n;
+}
+$fn: take_option(ptr word) -> void {
+    $if (after(word, "--target=") as int64 != 0) { target_word <- word as uint64; }
+    $else $if (after(word, "--run-with=") as int64 != 0) { runner_word <- after(word, "--run-with=") as uint64; }
+    $else $if (after(word, "--run-word=") as int64 != 0) {
+        $if (runner_count >= MOST_GIVEN) { stop("too many --run-word options"); }
+        runner_words[runner_count] <- after(word, "--run-word=") as uint64;
+        runner_count += 1;
+    } $else $if (after(word, "--build-word=") as int64 != 0) {
+        $if (build_count >= MOST_GIVEN) { stop("too many --build-word options"); }
+        build_words[build_count] <- after(word, "--build-word=") as uint64;
+        build_count += 1;
+    } $else { stop(join("unknown option ", word)); }
+}
 $fn: main(int64 argc, ptr argv) -> int64 {
-    $if (argc < 3) { stop("use: mvc_testing <mvc> <test file or folder> ..."); }
     environment_words <- (argv + (argc + 1) * 8) as uint64;
-    compiler_word <- load_u64(argv + 8);
-    $var: int64 i <- 2;
+    $var: int64 i <- 1;
+    $while (i < argc && after(load_u64(argv + i * 8) as ptr, "--") as int64 != 0) { take_option(load_u64(argv + i * 8) as ptr); i += 1; }
+    $if (argc - i < 2) { stop("use: mvc_testing [options] <mvc> <test file or folder> ..."); }
+    $if (target_word != 0) {
+        $var: ptr name <- after(target_word as ptr, "--target=");
+        $if (runner_word == 0 && !(text_length(name) == 6 && bytes_equal(name, "x86_64", 6))) { stop("programs of this target cannot be started here: name a program that runs them with --run-with="); }
+    }
+    $if (runner_count != 0 && runner_word == 0) { stop("--run-word needs --run-with"); }
+    compiler_word <- load_u64(argv + i * 8);
+    i += 1;
     $while (i < argc) { collect(load_u64(argv + i * 8) as ptr); i += 1; }
     $if (test_count == 0) { stop("no tests found"); }
     $var: ptr base <- environment_value("TMPDIR");

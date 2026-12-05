@@ -65,8 +65,14 @@ group of its own under limits (wall time, processor time, address space, written
 
 ```
 mvc build vetra/vdk/tools/mvc_testing/main.vtra -o mvc_testing
-mvc_testing <mvc> <test file or folder> ...
+mvc_testing [options] <mvc> <test file or folder> ...
 ```
+
+| Option | Meaning |
+| :--- | :--- |
+| `--target=NAME` | build the tests for this target; refused without `--run-with` unless it is `x86_64` |
+| `--run-with=PROGRAM` | start every built test as `PROGRAM [words] test [arguments]` (an emulator or loader the user names, by path). The address space limit is then left out, which an emulator needs |
+| `--run-word=WORD`, `--build-word=WORD` | a further word for that program, or for every build (repeatable) |
 
 | Line | Meaning |
 | :--- | :--- |

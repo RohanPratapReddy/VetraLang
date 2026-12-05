@@ -28,7 +28,7 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | null and wild access report, stack budget, time budget | **run** (user programs) | **bytes** (user programs): the same runtime, with the Linux system call numbers, signal layout and register places of the target; never executed | none |
 | memory budget, leaks | **run** (user programs with the user library) | none: there is no user library; `--budget-memory` is refused (`no_budget`) | none |
 | `--exercised` | **run** | **bytes** | none |
-| testing framework | **run** | none: the framework starts what it built on this host | none |
+| testing framework | **run** | builds for the target and starts through a program the user names; that logic is **run** with a stand in on x86-64, never with a program of these targets | none |
 | `nano-debug` findings (source patterns) | **run** | produced by the shared front end (`--static`); no test of its own for these targets | none |
 | `nano-debug` run report | **run** (user programs) | none | none |
 
@@ -76,4 +76,7 @@ under a user mode emulator the program's stack is not sized by the limit the run
 
 Budgets given for a build that carries no runtime (no `main`, kernel or firmware profile) are refused (`no_budget`) instead of being ignored.
 
-Steps 2 to 5: not started.
+Step 2: built. `mvc_testing --target=NAME --run-with=PROGRAM` is run in `mvc/run/testing_framework.vtra` with a stand in written in `mvc`; no emulator
+or board has been used. The processor budget then counts what the emulator spends as the system sees it.
+
+Steps 3 to 5: not started.
