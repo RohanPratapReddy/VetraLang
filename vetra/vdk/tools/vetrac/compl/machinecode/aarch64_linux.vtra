@@ -1156,10 +1156,10 @@ $fn: a64_finish(ptr cx) -> void {
     }
 }
 # ---- the back end of the chosen target ------------------------------------------------------------------------------------------------
-$fn: be_begin(ptr cx) -> void { $if (target_mac(cx)) { mac_begin(cx); } $else $if (target_win_a64(cx)) { win_a_begin(cx); } $else $if (target_a64(cx)) { a64_begin(cx); } $else $if (target_rv(cx)) { rv_begin(cx); } $else { x86_begin(cx); } }
-$fn: be_function(ptr cx, int64 fi) -> void { $if (target_a64(cx)) { a64_gen_function(cx, fi); } $else $if (target_rv(cx)) { rv_gen_function(cx, fi); } $else { x86_gen_function(cx, fi); } }
+$fn: be_begin(ptr cx) -> void { $if (target_ptx(cx)) { ptx_begin(cx); } $else $if (target_mac(cx)) { mac_begin(cx); } $else $if (target_win_a64(cx)) { win_a_begin(cx); } $else $if (target_a64(cx)) { a64_begin(cx); } $else $if (target_rv(cx)) { rv_begin(cx); } $else { x86_begin(cx); } }
+$fn: be_function(ptr cx, int64 fi) -> void { $if (target_ptx(cx)) { ptx_gen_function(cx, fi); } $else $if (target_a64(cx)) { a64_gen_function(cx, fi); } $else $if (target_rv(cx)) { rv_gen_function(cx, fi); } $else { x86_gen_function(cx, fi); } }
 $fn: be_finish(ptr cx) -> void {
-    $if (target_a64(cx)) { a64_finish(cx); } $else $if (target_rv(cx)) { rv_finish(cx); } $else { x86_finish(cx); }
+    $if (target_ptx(cx)) { ptx_finish(cx); } $else $if (target_a64(cx)) { a64_finish(cx); } $else $if (target_rv(cx)) { rv_finish(cx); } $else { x86_finish(cx); }
     $if (target_mac(cx) && rd(cx, C_ERRORS) == 0) { mac_routines(cx); }
 }
 # the largest page the system may run with: loadable segments are aligned to it

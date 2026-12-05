@@ -1,0 +1,1171 @@
+# [$sync]: [$all]
+# ============================================================================
+# SECTION: NVIDIA PTX 64-bit GPU back end (--target=nvptx64, PTX ISA 7.8 / sm_70,
+# address_size 64). WRITTEN, NEVER RUN: no program it produced has been executed
+# on a GPU. Text emitter following the published NVIDIA PTX ISA 7.8 specification.
+# ============================================================================
+# Target id: 16 in target_find -> C_TARGET == 17.
+# Model: every VIR local slot and temporary lives in the function's .local frame
+# (__local_depot), mirroring the linear layout of the CPU back ends so VO_LEASLOT
+# produces a generic 64-bit pointer (via cvta.local.u64) with identical field
+# offsets. Device helpers are emitted as .visible .func with .param .b64 ABI;
+# the entry function is emitted as .visible .entry (without a return parameter;
+# if it returns a scalar, the value is stored to .global __vetra_entry_ret).
+# Unreferenced host prelude functions are omitted; any reachable host-only
+# operation ($sys_* syscalls, $extern, $asm, host SIMD, exception unwinding,
+# 128-bit atomics) is refused cleanly by name with E_UNSUPPORTED.
+
+$const: int64 PTX_TARGET <- 17;
+
+$fn: target_ptx(ptr cx) -> bool { $ret rd(cx, C_TARGET) == PTX_TARGET; }
+
+# ptx_state layout (160 bytes, pointer stored in X_TRAP):
+#   0  fn_cap          8  fn_bufs         16 fn_lens         24 fn_defs
+#   32 fn_callees_off  40 fn_callees_cnt  48 callees         56 callees_len
+#   64 fn_err_pos      72 fn_err_msg      80 cur_buf         88 cur_len
+#   96 cur_cap        104 cur_fi         112 cur_frame      120 cur_is_entry
+#  128 cur_is_prelude 136 cur_lbl        144 need_entry_ret 152 entry_called
+
+$fn: ptx_state(ptr cx) -> ptr { $ret rd(cx, X_TRAP) as ptr; }
+
+$fn: ptx_grow(ptr cx, int64 extra) -> void {
+    $var: ptr ps <- ptx_state(cx);
+    $var: int64 len <- rd(ps, 88);
+    $var: int64 cap <- rd(ps, 96);
+    $if (len + extra <= cap) { $ret; }
+    $var: int64 ncap <- cap * 2;
+    $if (ncap < 4096) { ncap <- 4096; }
+    $while (ncap < len + extra) { ncap <- ncap * 2; }
+    $var: ptr nb <- perm_alloc(cx, ncap);
+    $if (len > 0) { mem_copy(nb, rd(ps, 80) as ptr, len); }
+    wr(ps, 80, nb as int64);
+    wr(ps, 96, ncap);
+}
+
+$fn: ptx_ch(ptr cx, int64 c) -> void {
+    ptx_grow(cx, 1);
+    $var: ptr ps <- ptx_state(cx);
+    $var: int64 len <- rd(ps, 88);
+    store_u8(rd(ps, 80) as ptr + len, (c & 255) as uint8);
+    wr(ps, 88, len + 1);
+}
+
+$fn: ptx_bytes(ptr cx, ptr s, int64 n) -> void {
+    $if (n <= 0) { $ret; }
+    ptx_grow(cx, n);
+    $var: ptr ps <- ptx_state(cx);
+    $var: int64 len <- rd(ps, 88);
+    mem_copy(rd(ps, 80) as ptr + len, s, n);
+    wr(ps, 88, len + n);
+}
+
+$fn: ptx_str(ptr cx, ptr s) -> void { ptx_bytes(cx, s, str_len(s)); }
+
+$fn: ptx_u64_dec(ptr cx, int64 v) -> void {
+    $if (v == 0) { ptx_ch(cx, 48); $ret; }
+    $var: ptr buf <- arena_alloc(cx, 32);
+    $var: int64 n <- 0;
+    $var: int64 x <- v;
+    $while (x != 0) {
+        # unsigned division by 10 via split if negative
+        $var: int64 q <- 0;
+        $var: int64 r <- 0;
+        $if (x >= 0) {
+            q <- x / 10;
+            r <- x % 10;
+        } $else {
+            # (x as uint64) = 2 * ((x >> 1) & 0x7fffffffffffffff) + (x & 1)
+            $var: int64 half <- (x >&s 1) & 0x7FFFFFFFFFFFFFFF;
+            $var: int64 qh <- half / 5;
+            $var: int64 rh <- (half % 5) * 2 + (x & 1);
+            $if (rh >= 10) { qh <- qh + 1; rh <- rh - 10; }
+            q <- qh;
+            r <- rh;
+        }
+        store_u8(buf + n, (48 + r) as uint8);
+        n <- n + 1;
+        x <- q;
+    }
+    $while (n > 0) {
+        n <- n - 1;
+        ptx_ch(cx, load_u8(buf + n) as int64);
+    }
+}
+
+$fn: ptx_dec(ptr cx, int64 v) -> void {
+    $if (v == -9223372036854775807 - 1) { ptx_str(cx, "-9223372036854775808"); $ret; }
+    $if (v < 0) { ptx_ch(cx, 45); ptx_u64_dec(cx, 0 - v); $ret; }
+    ptx_u64_dec(cx, v);
+}
+
+$fn: ptx_hex64(ptr cx, int64 v) -> void {
+    ptx_str(cx, "0x");
+    $var: int64 sh <- 60;
+    $while (sh >= 0) {
+        $var: int64 d <- (v >&s sh) & 15;
+        $if (d < 10) { ptx_ch(cx, 48 + d); } $else { ptx_ch(cx, 55 + d); }
+        sh <- sh - 4;
+    }
+}
+
+$fn: ptx_hex8(ptr cx, int64 v) -> void {
+    ptx_str(cx, "0x");
+    $var: int64 hi <- (v >&s 4) & 15;
+    $var: int64 lo <- v & 15;
+    $if (hi < 10) { ptx_ch(cx, 48 + hi); } $else { ptx_ch(cx, 55 + hi); }
+    $if (lo < 10) { ptx_ch(cx, 48 + lo); } $else { ptx_ch(cx, 55 + lo); }
+}
+
+$fn: ptx_next_lbl(ptr cx) -> int64 {
+    $var: ptr ps <- ptx_state(cx);
+    $var: int64 n <- rd(ps, 136);
+    wr(ps, 136, n + 1);
+    $ret n;
+}
+
+# emit a sanitized, unique PTX symbol name for function fi
+$fn: ptx_is_alnum(int64 c) -> bool {
+    $ret (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+}
+
+$fn: ptx_fn_name(ptr cx, int64 fi) -> void {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: ptr nm <- rd(fr, 0) as ptr;
+    $var: int64 nl <- rd(fr, 8);
+    $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
+    $if (fi == entry_fi && nl == 0 && rd(cx, C_FROM_VBF) == 0) {
+        $if (rd(cx, C_ENTRY) != 0) { nm <- rd(cx, C_ENTRY) as ptr; nl <- str_len(nm); }
+        $else { nm <- "main"; nl <- 4; }
+    }
+    # keep clean entry name when it is a plain identifier
+    $if (fi == entry_fi && nl > 0) {
+        $var: bool plain <- true;
+        $var: int64 c0 <- load_u8(nm) as int64;
+        $if (!((c0 >= 65 && c0 <= 90) || (c0 >= 97 && c0 <= 122) || c0 == 95)) { plain <- false; }
+        $var: int64 i <- 0;
+        $while (i < nl && plain) {
+            $if (!ptx_is_alnum(load_u8(nm + i) as int64)) { plain <- false; }
+            i <- i + 1;
+        }
+        $if (plain) { ptx_bytes(cx, nm, nl); $ret; }
+    }
+    ptx_str(cx, "vfn_");
+    ptx_dec(cx, fi);
+    $if (nl > 0) {
+        ptx_ch(cx, 95);
+        $var: int64 i <- 0;
+        $while (i < nl) {
+            $var: int64 c <- load_u8(nm + i) as int64;
+            $if (ptx_is_alnum(c)) { ptx_ch(cx, c); } $else { ptx_ch(cx, 95); }
+            i <- i + 1;
+        }
+    }
+}
+
+$fn: ptx_record_callee(ptr cx, int64 target_fi) -> void {
+    $var: ptr ps <- ptx_state(cx);
+    $var: int64 cur <- rd(ps, 104);
+    $var: int64 clen <- rd(ps, 56);
+    $if (clen >= 65536) { $ret; }
+    wr(rd(ps, 48) as ptr, clen * 8, target_fi);
+    wr(ps, 56, clen + 1);
+    $var: ptr cnts <- rd(ps, 40) as ptr;
+    wr(cnts, cur * 8, rd(cnts, cur * 8) + 1);
+    $if (target_fi == rd(cx, B_ENTRY) - 1) { wr(ps, 152, 1); }
+}
+
+# report an unsupported operation; deferred for prelude functions unless reachable
+$fn: ptx_unsupported(ptr cx, int64 pos, ptr msg) -> void {
+    $var: ptr ps <- ptx_state(cx);
+    $if (rd(ps, 128) != 0) {
+        $var: int64 fi <- rd(ps, 104);
+        $var: ptr msgs <- rd(ps, 72) as ptr;
+        $if (rd(msgs, fi * 8) == 0) {
+            wr(rd(ps, 64) as ptr, fi * 8, pos);
+            wr(msgs, fi * 8, msg as int64);
+        }
+        $ret;
+    }
+    diag_emit(cx, E_UNSUPPORTED, pos, msg);
+}
+
+# ---- frame slot / temporary access ------------------------------------------------------------------
+# Mirrors CPU negative offsets into positive offsets inside __local_depot[frame]:
+#   slot s  -> frame - 8 * (1 + s)
+#   temp t  -> frame - 8 * (ns + t)
+#   leaslot -> frame - 8 * (imm + b)
+$fn: ptx_slot_off(ptr cx, int64 s) -> int64 { $ret rd(ptx_state(cx), 112) - 8 * (1 + s); }
+$fn: ptx_temp_off(ptr cx, int64 t) -> int64 { $ret rd(ptx_state(cx), 112) - 8 * (rd(cx, X_NS) + t); }
+
+$fn: ptx_ld_local(ptr cx, ptr reg, int64 off) -> void {
+    ptx_str(cx, "    ld.local.b64 "); ptx_str(cx, reg); ptx_str(cx, ", [__local_depot");
+    $if (off != 0) { ptx_ch(cx, 43); ptx_dec(cx, off); }
+    ptx_str(cx, "];\n");
+}
+
+$fn: ptx_st_local(ptr cx, ptr reg, int64 off) -> void {
+    ptx_str(cx, "    st.local.b64 [__local_depot");
+    $if (off != 0) { ptx_ch(cx, 43); ptx_dec(cx, off); }
+    ptx_str(cx, "], "); ptx_str(cx, reg); ptx_str(cx, ";\n");
+}
+
+$fn: ptx_ld(ptr cx, ptr reg, int64 t) -> void { ptx_ld_local(cx, reg, ptx_temp_off(cx, t)); }
+$fn: ptx_st(ptr cx, int64 t) -> void { $if (t != 0) { ptx_st_local(cx, "%rd0", ptx_temp_off(cx, t)); } }
+
+$fn: ptx_mov_imm(ptr cx, ptr reg, int64 v) -> void {
+    $if (v == -9223372036854775807 - 1) {
+        ptx_str(cx, "    mov.b64 "); ptx_str(cx, reg); ptx_str(cx, ", 0x8000000000000000;\n");
+        $ret;
+    }
+    ptx_str(cx, "    mov.s64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_dec(cx, v); ptx_str(cx, ";\n");
+}
+
+# normalize reg to the width and signedness of machine type ty
+$fn: ptx_norm(ptr cx, ptr reg, int64 ty) -> void {
+    $match (ty) {
+        2 => {
+            ptx_str(cx, "    shl.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 56;\n");
+            ptx_str(cx, "    shr.s64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 56;\n");
+        }
+        3 => {
+            ptx_str(cx, "    shl.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 48;\n");
+            ptx_str(cx, "    shr.s64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 48;\n");
+        }
+        4 => {
+            ptx_str(cx, "    shl.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 32;\n");
+            ptx_str(cx, "    shr.s64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 32;\n");
+        }
+        6 => { ptx_str(cx, "    and.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 255;\n"); }
+        1 => { ptx_str(cx, "    and.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 255;\n"); }
+        7 => { ptx_str(cx, "    and.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 65535;\n"); }
+        8 => { ptx_str(cx, "    and.b64 "); ptx_str(cx, reg); ptx_str(cx, ", "); ptx_str(cx, reg); ptx_str(cx, ", 0xFFFFFFFF;\n"); }
+        _ => { }
+    }
+}
+
+# trap unless %rd0 already fits in narrower type ty
+$fn: ptx_fits(ptr cx, int64 ty) -> void {
+    ptx_str(cx, "    mov.b64 %rd3, %rd0;\n");
+    ptx_norm(cx, "%rd3", ty);
+    ptx_str(cx, "    setp.ne.b64 %p0, %rd3, %rd0;\n");
+    ptx_str(cx, "    @%p0 trap;\n");
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------
+$fn: ptx_gen_arith(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 chk <- rd(r, 40);
+    $var: int64 bits <- ty_bits(ty);
+    $var: bool sgn <- ty_is_signed(ty);
+    ptx_ld(cx, "%rd0", rd(r, 24));
+    ptx_ld(cx, "%rd1", rd(r, 32));
+    $if (op == VO_ADD || op == VO_SUB) {
+        $if (op == VO_ADD) { ptx_str(cx, "    add.s64 %rd2, %rd0, %rd1;\n"); }
+        $else { ptx_str(cx, "    sub.s64 %rd2, %rd0, %rd1;\n"); }
+        $if (chk == 1) {
+            $if (bits == 64) {
+                $if (sgn) {
+                    $if (op == VO_ADD) { ptx_str(cx, "    setp.lt.s64 %p0, %rd1, 0;\n"); }
+                    $else { ptx_str(cx, "    setp.gt.s64 %p0, %rd1, 0;\n"); }
+                    ptx_str(cx, "    setp.lt.s64 %p1, %rd2, %rd0;\n");
+                    ptx_str(cx, "    xor.pred %p0, %p0, %p1;\n");
+                    ptx_str(cx, "    @%p0 trap;\n");
+                } $else {
+                    $if (op == VO_ADD) { ptx_str(cx, "    setp.lt.u64 %p0, %rd2, %rd0;\n"); }
+                    $else { ptx_str(cx, "    setp.lt.u64 %p0, %rd0, %rd1;\n"); }
+                    ptx_str(cx, "    @%p0 trap;\n");
+                }
+                ptx_str(cx, "    mov.b64 %rd0, %rd2;\n");
+            } $else {
+                ptx_str(cx, "    mov.b64 %rd0, %rd2;\n");
+                ptx_fits(cx, ty);
+            }
+        } $else {
+            ptx_str(cx, "    mov.b64 %rd0, %rd2;\n");
+            ptx_norm(cx, "%rd0", ty);
+        }
+    }
+    $else $if (op == VO_MUL) {
+        $if (chk == 1 && bits == 64) {
+            $if (sgn) {
+                ptx_str(cx, "    mul.hi.s64 %rd3, %rd0, %rd1;\n");
+                ptx_str(cx, "    mul.lo.s64 %rd0, %rd0, %rd1;\n");
+                ptx_str(cx, "    shr.s64 %rd4, %rd0, 63;\n");
+                ptx_str(cx, "    setp.ne.b64 %p0, %rd3, %rd4;\n");
+                ptx_str(cx, "    @%p0 trap;\n");
+            } $else {
+                ptx_str(cx, "    mul.hi.u64 %rd3, %rd0, %rd1;\n");
+                ptx_str(cx, "    mul.lo.u64 %rd0, %rd0, %rd1;\n");
+                ptx_str(cx, "    setp.ne.u64 %p0, %rd3, 0;\n");
+                ptx_str(cx, "    @%p0 trap;\n");
+            }
+        } $else {
+            ptx_str(cx, "    mul.lo.s64 %rd0, %rd0, %rd1;\n");
+            $if (chk == 1) { ptx_fits(cx, ty); } $else { ptx_norm(cx, "%rd0", ty); }
+        }
+    }
+    $else $if (op == VO_AND) { ptx_str(cx, "    and.b64 %rd0, %rd0, %rd1;\n"); }
+    $else $if (op == VO_OR) { ptx_str(cx, "    or.b64 %rd0, %rd0, %rd1;\n"); }
+    $else $if (op == VO_XOR) { ptx_str(cx, "    xor.b64 %rd0, %rd0, %rd1;\n"); }
+    ptx_st(cx, rd(r, 16));
+}
+
+$fn: ptx_negate_checked(ptr cx, int64 ty, bool check) -> void {
+    $if (check && ty_bits(ty) == 64) {
+        ptx_str(cx, "    mov.b64 %rd4, 0x8000000000000000;\n");
+        ptx_str(cx, "    setp.eq.b64 %p0, %rd0, %rd4;\n");
+        ptx_str(cx, "    @%p0 trap;\n");
+    }
+    ptx_str(cx, "    neg.s64 %rd0, %rd0;\n");
+    $if (check && ty_bits(ty) < 64) { ptx_fits(cx, ty); }
+}
+
+$fn: ptx_gen_div(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    ptx_ld(cx, "%rd0", rd(r, 24));
+    ptx_ld(cx, "%rd1", rd(r, 32));
+    ptx_str(cx, "    setp.eq.u64 %p0, %rd1, 0;\n");
+    ptx_str(cx, "    @%p0 trap;\n");
+    $if (!ty_is_signed(ty)) {
+        $if (op == VO_REM) { ptx_str(cx, "    rem.u64 %rd0, %rd0, %rd1;\n"); }
+        $else { ptx_str(cx, "    div.u64 %rd0, %rd0, %rd1;\n"); }
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    $var: int64 lnorm <- ptx_next_lbl(cx);
+    $var: int64 ldone <- ptx_next_lbl(cx);
+    ptx_str(cx, "    setp.ne.s64 %p0, %rd1, -1;\n");
+    ptx_str(cx, "    @%p0 bra _L"); ptx_dec(cx, lnorm); ptx_str(cx, ";\n");
+    $if (op == VO_REM) {
+        $if (rd(r, 40) == REM_TRUNC) { ptx_negate_checked(cx, ty, true); }
+        ptx_str(cx, "    mov.s64 %rd0, 0;\n");
+    } $else {
+        ptx_negate_checked(cx, ty, rd(r, 40) == 1);
+        $if (rd(r, 40) != 1) { ptx_norm(cx, "%rd0", ty); }
+    }
+    ptx_str(cx, "    bra _L"); ptx_dec(cx, ldone); ptx_str(cx, ";\n");
+    ptx_str(cx, "_L"); ptx_dec(cx, lnorm); ptx_str(cx, ":\n");
+    ptx_str(cx, "    div.s64 %rd2, %rd0, %rd1;\n");
+    ptx_str(cx, "    rem.s64 %rd3, %rd0, %rd1;\n");
+    $if (op == VO_FDIV || (op == VO_REM && rd(r, 40) != REM_TRUNC)) {
+        $var: int64 lskip <- ptx_next_lbl(cx);
+        ptx_str(cx, "    setp.eq.s64 %p0, %rd3, 0;\n");
+        ptx_str(cx, "    @%p0 bra _L"); ptx_dec(cx, lskip); ptx_str(cx, ";\n");
+        ptx_str(cx, "    xor.b64 %rd4, %rd3, %rd1;\n");
+        ptx_str(cx, "    setp.ge.s64 %p0, %rd4, 0;\n");
+        ptx_str(cx, "    @%p0 bra _L"); ptx_dec(cx, lskip); ptx_str(cx, ";\n");
+        $if (op == VO_FDIV) { ptx_str(cx, "    sub.s64 %rd2, %rd2, 1;\n"); }
+        $else { ptx_str(cx, "    add.s64 %rd3, %rd3, %rd1;\n"); }
+        ptx_str(cx, "_L"); ptx_dec(cx, lskip); ptx_str(cx, ":\n");
+    }
+    $if (op == VO_REM) { ptx_str(cx, "    mov.b64 %rd0, %rd3;\n"); }
+    $else { ptx_str(cx, "    mov.b64 %rd0, %rd2;\n"); }
+    ptx_str(cx, "_L"); ptx_dec(cx, ldone); ptx_str(cx, ":\n");
+    ptx_st(cx, rd(r, 16));
+}
+
+$fn: ptx_gen_shift(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 bits <- ty_bits(ty);
+    ptx_ld(cx, "%rd0", rd(r, 24));
+    ptx_ld(cx, "%rd1", rd(r, 32));
+    $if (op == VO_SHL || op == VO_SHR) {
+        ptx_str(cx, "    setp.ge.u64 %p0, %rd1, "); ptx_dec(cx, bits); ptx_str(cx, ";\n");
+        $if (op == VO_SHR && ty_is_signed(ty)) {
+            ptx_str(cx, "    selp.u64 %rd1, "); ptx_dec(cx, bits - 1); ptx_str(cx, ", %rd1, %p0;\n");
+            ptx_str(cx, "    cvt.u32.u64 %r0, %rd1;\n");
+            ptx_str(cx, "    shr.s64 %rd0, %rd0, %r0;\n");
+        } $else {
+            ptx_str(cx, "    cvt.u32.u64 %r0, %rd1;\n");
+            $if (op == VO_SHL) { ptx_str(cx, "    shl.b64 %rd2, %rd0, %r0;\n"); }
+            $else { ptx_str(cx, "    shr.u64 %rd2, %rd0, %r0;\n"); }
+            ptx_str(cx, "    selp.b64 %rd0, 0, %rd2, %p0;\n");
+            $if (op == VO_SHL) { ptx_norm(cx, "%rd0", ty); }
+        }
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    # rotations: VO_ROL / VO_ROR
+    $if (op != VO_ROR) { ptx_str(cx, "    neg.s64 %rd1, %rd1;\n"); }
+    ptx_str(cx, "    and.b64 %rd1, %rd1, "); ptx_dec(cx, bits - 1); ptx_str(cx, ";\n");
+    $if (bits < 64) {
+        ptx_str(cx, "    shl.b64 %rd0, %rd0, "); ptx_dec(cx, 64 - bits); ptx_str(cx, ";\n");
+        ptx_str(cx, "    shr.u64 %rd0, %rd0, "); ptx_dec(cx, 64 - bits); ptx_str(cx, ";\n");
+    }
+    ptx_str(cx, "    cvt.u32.u64 %r0, %rd1;\n");
+    ptx_str(cx, "    mov.u32 %r1, "); ptx_dec(cx, bits); ptx_str(cx, ";\n");
+    ptx_str(cx, "    sub.u32 %r1, %r1, %r0;\n");
+    ptx_str(cx, "    and.b32 %r1, %r1, "); ptx_dec(cx, bits - 1); ptx_str(cx, ";\n");
+    ptx_str(cx, "    shr.u64 %rd2, %rd0, %r0;\n");
+    ptx_str(cx, "    shl.b64 %rd3, %rd0, %r1;\n");
+    ptx_str(cx, "    or.b64 %rd0, %rd2, %rd3;\n");
+    ptx_norm(cx, "%rd0", ty);
+    ptx_st(cx, rd(r, 16));
+}
+
+$fn: ptx_gen_cmp(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: bool sgn <- ty_is_signed(ty_mach(cx, rd(r, 8)));
+    ptx_ld(cx, "%rd0", rd(r, 24));
+    ptx_ld(cx, "%rd1", rd(r, 32));
+    ptx_str(cx, "    setp.");
+    $if (op == VO_EQ) { ptx_str(cx, "eq"); }
+    $else $if (op == VO_NE) { ptx_str(cx, "ne"); }
+    $else $if (op == VO_LT) { ptx_str(cx, "lt"); }
+    $else $if (op == VO_LE) { ptx_str(cx, "le"); }
+    $else $if (op == VO_GT) { ptx_str(cx, "gt"); }
+    $else { ptx_str(cx, "ge"); }
+    $if (sgn) { ptx_str(cx, ".s64"); } $else { ptx_str(cx, ".u64"); }
+    ptx_str(cx, " %p0, %rd0, %rd1;\n");
+    ptx_str(cx, "    selp.u64 %rd0, 1, 0, %p0;\n");
+    ptx_st(cx, rd(r, 16));
+}
+
+# ---- floating point ---------------------------------------------------------------------------------
+$fn: ptx_to_flt(ptr cx, int64 ty, ptr freg, ptr ireg) -> void {
+    $if (ty == T_F32) {
+        ptx_str(cx, "    cvt.u32.u64 %r0, "); ptx_str(cx, ireg); ptx_str(cx, ";\n");
+        ptx_str(cx, "    mov.b32 "); ptx_str(cx, freg); ptx_str(cx, ", %r0;\n");
+    } $else {
+        ptx_str(cx, "    mov.b64 "); ptx_str(cx, freg); ptx_str(cx, ", "); ptx_str(cx, ireg); ptx_str(cx, ";\n");
+    }
+}
+
+$fn: ptx_from_flt(ptr cx, int64 ty, ptr ireg, ptr freg) -> void {
+    $if (ty == T_F32) {
+        ptx_str(cx, "    mov.b32 %r0, "); ptx_str(cx, freg); ptx_str(cx, ";\n");
+        ptx_str(cx, "    cvt.u64.u32 "); ptx_str(cx, ireg); ptx_str(cx, ", %r0;\n");
+    } $else {
+        ptx_str(cx, "    mov.b64 "); ptx_str(cx, ireg); ptx_str(cx, ", "); ptx_str(cx, freg); ptx_str(cx, ";\n");
+    }
+}
+
+$fn: ptx_gen_float(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: bool f32 <- ty == T_F32;
+    $var: ptr f0 <- "%fd0"; $var: ptr f1 <- "%fd1"; $var: ptr sfx <- ".f64";
+    $if (f32) { f0 <- "%f0"; f1 <- "%f1"; sfx <- ".f32"; }
+    ptx_ld(cx, "%rd0", rd(r, 24));
+    $if (op == VO_NEG) {
+        ptx_to_flt(cx, ty, f0, "%rd0");
+        ptx_str(cx, "    neg"); ptx_str(cx, sfx); ptx_str(cx, " "); ptx_str(cx, f0); ptx_str(cx, ", "); ptx_str(cx, f0); ptx_str(cx, ";\n");
+        ptx_from_flt(cx, ty, "%rd0", f0);
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    ptx_ld(cx, "%rd1", rd(r, 32));
+    ptx_to_flt(cx, ty, f0, "%rd0");
+    ptx_to_flt(cx, ty, f1, "%rd1");
+    $if (op >= VO_ADD && op <= VO_DIV) {
+        $if (op == VO_ADD) { ptx_str(cx, "    add"); }
+        $else $if (op == VO_SUB) { ptx_str(cx, "    sub"); }
+        $else $if (op == VO_MUL) { ptx_str(cx, "    mul"); }
+        $else { ptx_str(cx, "    div.rn"); }
+        ptx_str(cx, sfx); ptx_str(cx, " "); ptx_str(cx, f0); ptx_str(cx, ", "); ptx_str(cx, f0); ptx_str(cx, ", "); ptx_str(cx, f1); ptx_str(cx, ";\n");
+        ptx_from_flt(cx, ty, "%rd0", f0);
+        ptx_st(cx, rd(r, 16)); $ret;
+    }
+    # 1 oeq, 2 ogt, 3 oge, 4 olt, 5 ole, 6 one, 7 ord, 8 uno, 9 ueq, 10 ugt, 11 uge, 12 ult, 13 ule, 14 une
+    $var: int64 pr <- rd(r, 40);
+    $if (pr == 0) {
+        pr <- 1;
+        $if (op == VO_NE) { pr <- 14; }
+        $else $if (op == VO_LT) { pr <- 4; }
+        $else $if (op == VO_LE) { pr <- 5; }
+        $else $if (op == VO_GT) { pr <- 2; }
+        $else $if (op == VO_GE) { pr <- 3; }
+    }
+    ptx_str(cx, "    setp.");
+    $match (pr) {
+        1 => { ptx_str(cx, "eq"); }
+        2 => { ptx_str(cx, "gt"); }
+        3 => { ptx_str(cx, "ge"); }
+        4 => { ptx_str(cx, "lt"); }
+        5 => { ptx_str(cx, "le"); }
+        6 => { ptx_str(cx, "ne"); }
+        7 => { ptx_str(cx, "num"); }
+        8 => { ptx_str(cx, "nan"); }
+        9 => { ptx_str(cx, "equ"); }
+        10 => { ptx_str(cx, "gtu"); }
+        11 => { ptx_str(cx, "geu"); }
+        12 => { ptx_str(cx, "ltu"); }
+        13 => { ptx_str(cx, "leu"); }
+        _ => { ptx_str(cx, "neu"); }
+    }
+    ptx_str(cx, sfx); ptx_str(cx, " %p0, "); ptx_str(cx, f0); ptx_str(cx, ", "); ptx_str(cx, f1); ptx_str(cx, ";\n");
+    ptx_str(cx, "    selp.u64 %rd0, 1, 0, %p0;\n");
+    ptx_st(cx, rd(r, 16));
+}
+
+$fn: ptx_clamp(ptr cx, int64 ty) -> void {
+    $var: int64 w <- ty_bits(ty);
+    $if (w >= 64) { $ret; }
+    $if (ty_is_signed(ty)) {
+        ptx_mov_imm(cx, "%rd1", (1 <&s (w - 1)) - 1);
+        ptx_str(cx, "    min.s64 %rd0, %rd0, %rd1;\n");
+        ptx_mov_imm(cx, "%rd1", 0 - (1 <&s (w - 1)));
+        ptx_str(cx, "    max.s64 %rd0, %rd0, %rd1;\n");
+    } $else {
+        ptx_mov_imm(cx, "%rd1", (1 <&s w) - 1);
+        ptx_str(cx, "    min.u64 %rd0, %rd0, %rd1;\n");
+    }
+}
+
+$fn: ptx_gen_fcast(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 sty <- ty_mach(cx, rd(r, 40) & (CAST_SAT - 1));
+    ptx_ld(cx, "%rd0", rd(r, 24));
+    $if (ty_is_float(ty) && ty_is_float(sty)) {
+        $if (sty == T_F32 && ty == T_F64) {
+            ptx_to_flt(cx, T_F32, "%f0", "%rd0");
+            ptx_str(cx, "    cvt.f64.f32 %fd0, %f0;\n");
+            ptx_from_flt(cx, T_F64, "%rd0", "%fd0");
+        } $else $if (sty == T_F64 && ty == T_F32) {
+            ptx_to_flt(cx, T_F64, "%fd0", "%rd0");
+            ptx_str(cx, "    cvt.rn.f32.f64 %f0, %fd0;\n");
+            ptx_from_flt(cx, T_F32, "%rd0", "%f0");
+        }
+    } $else $if (ty_is_float(ty)) {
+        $var: ptr src_t <- ".s64";
+        $if (sty == T_U64) { src_t <- ".u64"; }
+        $if (ty == T_F32) {
+            ptx_str(cx, "    cvt.rn.f32"); ptx_str(cx, src_t); ptx_str(cx, " %f0, %rd0;\n");
+            ptx_from_flt(cx, T_F32, "%rd0", "%f0");
+        } $else {
+            ptx_str(cx, "    cvt.rn.f64"); ptx_str(cx, src_t); ptx_str(cx, " %fd0, %rd0;\n");
+            ptx_from_flt(cx, T_F64, "%rd0", "%fd0");
+        }
+    } $else {
+        $if (sty == T_F32) {
+            ptx_to_flt(cx, T_F32, "%f0", "%rd0");
+            ptx_str(cx, "    cvt.f64.f32 %fd0, %f0;\n");
+        } $else {
+            ptx_to_flt(cx, T_F64, "%fd0", "%rd0");
+        }
+        $if (rd(r, 40) >= CAST_SAT) {
+            ptx_str(cx, "    setp.nan.f64 %p0, %fd0, %fd0;\n");
+            $if (ty_is_signed(ty)) { ptx_str(cx, "    cvt.rzi.s64.f64 %rd0, %fd0;\n"); }
+            $else { ptx_str(cx, "    cvt.rzi.u64.f64 %rd0, %fd0;\n"); }
+            ptx_str(cx, "    selp.b64 %rd0, 0, %rd0, %p0;\n");
+            ptx_clamp(cx, ty);
+        } $else {
+            ptx_str(cx, "    setp.nan.f64 %p0, %fd0, %fd0;\n");
+            ptx_str(cx, "    @%p0 trap;\n");
+            $if (!ty_is_signed(ty) && ty_bits(ty) == 64) {
+                ptx_str(cx, "    mov.b64 %rd4, 0xBFF0000000000000;\n");
+                ptx_str(cx, "    mov.b64 %fd1, %rd4;\n");
+                ptx_str(cx, "    setp.le.f64 %p0, %fd0, %fd1;\n");
+                ptx_str(cx, "    @%p0 trap;\n");
+                ptx_str(cx, "    mov.b64 %rd4, 0x43F0000000000000;\n");
+                ptx_str(cx, "    mov.b64 %fd1, %rd4;\n");
+                ptx_str(cx, "    setp.ge.f64 %p0, %fd0, %fd1;\n");
+                ptx_str(cx, "    @%p0 trap;\n");
+                ptx_str(cx, "    cvt.rzi.u64.f64 %rd0, %fd0;\n");
+            } $else {
+                ptx_str(cx, "    mov.b64 %rd4, 0x43E0000000000000;\n");
+                ptx_str(cx, "    mov.b64 %fd1, %rd4;\n");
+                ptx_str(cx, "    setp.ge.f64 %p0, %fd0, %fd1;\n");
+                ptx_str(cx, "    @%p0 trap;\n");
+                ptx_str(cx, "    cvt.rzi.s64.f64 %rd0, %fd0;\n");
+                ptx_str(cx, "    mov.b64 %rd4, 0x8000000000000000;\n");
+                ptx_str(cx, "    setp.eq.b64 %p0, %rd0, %rd4;\n");
+                ptx_str(cx, "    @%p0 trap;\n");
+                $if (ty_bits(ty) < 64) { ptx_fits(cx, ty); }
+            }
+        }
+    }
+    ptx_st(cx, rd(r, 16));
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------
+$fn: ptx_gen_atomic(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 sub <- rd(r, 40);
+    $var: int64 nargs <- rd(r, 32);
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: bool wide <- ty == T_U64;
+    $if (sub >= 9 && sub <= 12) { ptx_unsupported(cx, rd(r, 48), "a 128-bit atomic operation on nvptx64"); $ret; }
+    $if (nargs >= 1) { ptx_ld(cx, "%rd0", rd(args, 0)); }
+    $if (nargs >= 2) { ptx_ld(cx, "%rd1", rd(args, 8)); }
+    $if (nargs >= 3) { ptx_ld(cx, "%rd2", rd(args, 16)); }
+    $if (sub == 1) {
+        $if (wide) { ptx_str(cx, "    ld.acquire.gpu.u64 %rd0, [%rd0];\n"); }
+        $else {
+            ptx_str(cx, "    ld.acquire.gpu.u32 %r0, [%rd0];\n");
+            ptx_str(cx, "    cvt.u64.u32 %rd0, %r0;\n");
+        }
+    }
+    $else $if (sub == 2) {
+        $if (wide) { ptx_str(cx, "    st.release.gpu.u64 [%rd0], %rd1;\n"); }
+        $else {
+            ptx_str(cx, "    cvt.u32.u64 %r1, %rd1;\n");
+            ptx_str(cx, "    st.release.gpu.u32 [%rd0], %r1;\n");
+        }
+    }
+    $else $if (sub == 3) {
+        $if (wide) { ptx_str(cx, "    atom.add.u64 %rd0, [%rd0], %rd1;\n"); }
+        $else {
+            ptx_str(cx, "    cvt.u32.u64 %r1, %rd1;\n");
+            ptx_str(cx, "    atom.add.u32 %r0, [%rd0], %r1;\n");
+            ptx_str(cx, "    cvt.u64.u32 %rd0, %r0;\n");
+        }
+    }
+    $else $if (sub == 4) {
+        $if (wide) { ptx_str(cx, "    atom.exch.b64 %rd0, [%rd0], %rd1;\n"); }
+        $else {
+            ptx_str(cx, "    cvt.u32.u64 %r1, %rd1;\n");
+            ptx_str(cx, "    atom.exch.b32 %r0, [%rd0], %r1;\n");
+            ptx_str(cx, "    cvt.u64.u32 %rd0, %r0;\n");
+        }
+    }
+    $else $if (sub == 5) {
+        $if (wide) { ptx_str(cx, "    atom.cas.b64 %rd0, [%rd0], %rd1, %rd2;\n"); }
+        $else {
+            ptx_str(cx, "    cvt.u32.u64 %r1, %rd1;\n");
+            ptx_str(cx, "    cvt.u32.u64 %r2, %rd2;\n");
+            ptx_str(cx, "    atom.cas.b32 %r0, [%rd0], %r1, %r2;\n");
+            ptx_str(cx, "    cvt.u64.u32 %rd0, %r0;\n");
+        }
+    }
+    $else $if (sub == 7) { ptx_str(cx, "    mov.u64 %rd0, %globaltimer;\n"); }
+    $else $if (sub == 8) { ptx_str(cx, "    nanosleep.u32 64;\n"); }
+    $else { ptx_str(cx, "    membar.gl;\n"); }
+    $if (vir_atomic_result(sub)) { ptx_st(cx, rd(r, 16)); }
+}
+
+# ---- calls ------------------------------------------------------------------------------------------
+$fn: ptx_gen_call(ptr cx, ptr r, bool indirect) -> void {
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: bool has_ret <- rd(r, 8) != T_VOID;
+    $if (!indirect) {
+        ptx_record_callee(cx, imm);
+        has_ret <- rd(fn_rec(cx, imm), 16) != T_VOID;
+    }
+    $if (indirect) { ptx_ld(cx, "%rd5", a); }
+    ptx_str(cx, "    {\n");
+    $var: int64 k <- 0;
+    $while (k < b) {
+        ptx_str(cx, "        .param .b64 _ca"); ptx_dec(cx, k); ptx_str(cx, ";\n");
+        k <- k + 1;
+    }
+    $if (has_ret) { ptx_str(cx, "        .param .b64 _cr;\n"); }
+    k <- 0;
+    $while (k < b) {
+        ptx_ld(cx, "%rd0", rd(args, k * 8));
+        ptx_str(cx, "        st.param.b64 [_ca"); ptx_dec(cx, k); ptx_str(cx, "], %rd0;\n");
+        k <- k + 1;
+    }
+    $if (indirect) {
+        $var: int64 cpid <- ptx_next_lbl(cx);
+        ptx_str(cx, "    _cp_"); ptx_dec(cx, cpid); ptx_str(cx, ": .callprototype ");
+        $if (has_ret) { ptx_str(cx, "(.param .b64 _) "); } $else { ptx_str(cx, "() "); }
+        ptx_str(cx, "_ (");
+        k <- 0;
+        $while (k < b) {
+            $if (k > 0) { ptx_str(cx, ", "); }
+            ptx_str(cx, ".param .b64 _");
+            k <- k + 1;
+        }
+        ptx_str(cx, ");\n");
+        ptx_str(cx, "        call ");
+        $if (has_ret) { ptx_str(cx, "(_cr), "); }
+        ptx_str(cx, "%rd5, (");
+        k <- 0;
+        $while (k < b) {
+            $if (k > 0) { ptx_str(cx, ", "); }
+            ptx_str(cx, "_ca"); ptx_dec(cx, k);
+            k <- k + 1;
+        }
+        ptx_str(cx, "), _cp_"); ptx_dec(cx, cpid); ptx_str(cx, ";\n");
+    } $else {
+        ptx_str(cx, "        call.uni ");
+        $if (has_ret) { ptx_str(cx, "(_cr), "); }
+        ptx_fn_name(cx, imm);
+        ptx_str(cx, ", (");
+        k <- 0;
+        $while (k < b) {
+            $if (k > 0) { ptx_str(cx, ", "); }
+            ptx_str(cx, "_ca"); ptx_dec(cx, k);
+            k <- k + 1;
+        }
+        ptx_str(cx, ");\n");
+    }
+    $if (has_ret) { ptx_str(cx, "        ld.param.b64 %rd0, [_cr];\n"); }
+    ptx_str(cx, "    }\n");
+    $if (has_ret) { ptx_st(cx, dst); }
+}
+
+# ---- single VIR instruction -------------------------------------------------------------------------
+$fn: ptx_gen_instr(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $if (op == VO_CONST) { ptx_mov_imm(cx, "%rd0", imm); ptx_st(cx, dst); $ret; }
+    $if (op == VO_COPY) { ptx_ld(cx, "%rd0", a); ptx_st(cx, dst); $ret; }
+    $if (op == VO_LDLOC) { ptx_ld_local(cx, "%rd0", ptx_slot_off(cx, imm)); ptx_st(cx, dst); $ret; }
+    $if (op == VO_STLOC) { ptx_ld(cx, "%rd0", a); ptx_st_local(cx, "%rd0", ptx_slot_off(cx, imm)); $ret; }
+    $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG || (op >= VO_EQ && op <= VO_GE))) { ptx_gen_float(cx, r); $ret; }
+    $if (op == VO_CAST && (ty_is_float(ty) || ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1))))) { ptx_gen_fcast(cx, r); $ret; }
+    $if ((op >= VO_ADD && op <= VO_MUL) || (op >= VO_AND && op <= VO_XOR)) { ptx_gen_arith(cx, r); $ret; }
+    $if (op >= VO_DIV && op <= VO_FDIV) { ptx_gen_div(cx, r); $ret; }
+    $if (op >= VO_SHL && op <= VO_ROR) { ptx_gen_shift(cx, r); $ret; }
+    $if (op == VO_NEG) { ptx_ld(cx, "%rd0", a); ptx_str(cx, "    neg.s64 %rd0, %rd0;\n"); ptx_norm(cx, "%rd0", ty); ptx_st(cx, dst); $ret; }
+    $if (op == VO_NOT) { ptx_ld(cx, "%rd0", a); ptx_str(cx, "    not.b64 %rd0, %rd0;\n"); ptx_norm(cx, "%rd0", ty); ptx_st(cx, dst); $ret; }
+    $if (op == VO_LNOT) { ptx_ld(cx, "%rd0", a); ptx_str(cx, "    xor.b64 %rd0, %rd0, 1;\n"); ptx_st(cx, dst); $ret; }
+    $if (op >= VO_EQ && op <= VO_GE) { ptx_gen_cmp(cx, r); $ret; }
+    $if (op == VO_CAST || op == VO_BITCAST) { ptx_ld(cx, "%rd0", a); ptx_norm(cx, "%rd0", ty); ptx_st(cx, dst); $ret; }
+    $if (op == VO_LOAD) {
+        ptx_ld(cx, "%rd0", a);
+        $match (ty) {
+            2 => { ptx_str(cx, "    ld.s8 %r0, [%rd0];\n    cvt.s64.s32 %rd0, %r0;\n"); }
+            3 => { ptx_str(cx, "    ld.s16 %r0, [%rd0];\n    cvt.s64.s32 %rd0, %r0;\n"); }
+            4 => { ptx_str(cx, "    ld.s32 %r0, [%rd0];\n    cvt.s64.s32 %rd0, %r0;\n"); }
+            6 => { ptx_str(cx, "    ld.u8 %r0, [%rd0];\n    cvt.u64.u32 %rd0, %r0;\n"); }
+            1 => { ptx_str(cx, "    ld.u8 %r0, [%rd0];\n    cvt.u64.u32 %rd0, %r0;\n"); }
+            7 => { ptx_str(cx, "    ld.u16 %r0, [%rd0];\n    cvt.u64.u32 %rd0, %r0;\n"); }
+            8 => { ptx_str(cx, "    ld.u32 %r0, [%rd0];\n    cvt.u64.u32 %rd0, %r0;\n"); }
+            10 => { ptx_str(cx, "    ld.u32 %r0, [%rd0];\n    cvt.u64.u32 %rd0, %r0;\n"); }
+            _ => { ptx_str(cx, "    ld.u64 %rd0, [%rd0];\n"); }
+        }
+        ptx_st(cx, dst); $ret;
+    }
+    $if (op == VO_STORE) {
+        ptx_ld(cx, "%rd0", a);
+        ptx_ld(cx, "%rd1", b);
+        $var: int64 w <- ty_bits(ty);
+        $if (w == 8) { ptx_str(cx, "    cvt.u32.u64 %r0, %rd1;\n    st.u8 [%rd0], %r0;\n"); }
+        $else $if (w == 16) { ptx_str(cx, "    cvt.u32.u64 %r0, %rd1;\n    st.u16 [%rd0], %r0;\n"); }
+        $else $if (w == 32) { ptx_str(cx, "    cvt.u32.u64 %r0, %rd1;\n    st.u32 [%rd0], %r0;\n"); }
+        $else { ptx_str(cx, "    st.u64 [%rd0], %rd1;\n"); }
+        $ret;
+    }
+    $if (op == VO_ARG) { wr(rd(cx, X_ARGS) as ptr, imm * 8, a); $ret; }
+    $if (op == VO_CALL) { ptx_gen_call(cx, r, false); $ret; }
+    $if (op == VO_CALLI) { ptx_gen_call(cx, r, true); $ret; }
+    $if (op == VO_FNADDR) {
+        ptx_record_callee(cx, imm);
+        ptx_str(cx, "    mov.u64 %rd0, "); ptx_fn_name(cx, imm); ptx_str(cx, ";\n");
+        ptx_st(cx, dst); $ret;
+    }
+    $if (op == VO_STRADDR) {
+        ptx_str(cx, "    cvta.const.u64 %rd0, __vetra_rodata;\n");
+        $if (imm != 0) { ptx_str(cx, "    add.u64 %rd0, %rd0, "); ptx_dec(cx, imm); ptx_str(cx, ";\n"); }
+        ptx_st(cx, dst); $ret;
+    }
+    $if (op == VO_GADDR) {
+        ptx_str(cx, "    cvta.global.u64 %rd0, __vetra_globals;\n");
+        $if (imm != 0) { ptx_str(cx, "    add.u64 %rd0, %rd0, "); ptx_dec(cx, imm); ptx_str(cx, ";\n"); }
+        ptx_st(cx, dst); $ret;
+    }
+    $if (op == VO_FSQRT) {
+        ptx_ld(cx, "%rd0", a);
+        $if (ty == T_F32) {
+            ptx_to_flt(cx, T_F32, "%f0", "%rd0");
+            $if (imm == 1) { ptx_str(cx, "    abs.f32 %f0, %f0;\n"); }
+            $else { ptx_str(cx, "    sqrt.rn.f32 %f0, %f0;\n"); }
+            ptx_from_flt(cx, T_F32, "%rd0", "%f0");
+        } $else {
+            ptx_to_flt(cx, T_F64, "%fd0", "%rd0");
+            $if (imm == 1) { ptx_str(cx, "    abs.f64 %fd0, %fd0;\n"); }
+            $else { ptx_str(cx, "    sqrt.rn.f64 %fd0, %fd0;\n"); }
+            ptx_from_flt(cx, T_F64, "%rd0", "%fd0");
+        }
+        ptx_st(cx, dst); $ret;
+    }
+    $if (op == VO_ATOMIC) { ptx_gen_atomic(cx, r); $ret; }
+    $if (op == VO_SYSCALL) { ptx_unsupported(cx, rd(r, 48), "host system call ($sys_*) is not supported on nvptx64"); $ret; }
+    $if (op == VO_SIMD || op == VO_SIMDMASK) { ptx_unsupported(cx, rd(r, 48), "host packed SIMD operation is not supported on nvptx64"); $ret; }
+    $if (op == VO_LAND || op == VO_JUMPREC) { ptx_unsupported(cx, rd(r, 48), "host exception unwinding is not supported on nvptx64"); $ret; }
+    $if (op == VO_RET) {
+        $var: ptr ps <- ptx_state(cx);
+        $if (rd(ps, 120) != 0) {
+            $if (a != 0) {
+                ptx_ld(cx, "%rd0", a);
+                ptx_str(cx, "    st.global.u64 [__vetra_entry_ret], %rd0;\n");
+                wr(ps, 144, 1);
+            }
+            ptx_str(cx, "    ret;\n");
+        } $else {
+            $var: int64 cur_rt <- rd(fn_rec(cx, rd(ps, 104)), 16);
+            $if (cur_rt != T_VOID) {
+                $if (a != 0) { ptx_ld(cx, "%rd0", a); } $else { ptx_str(cx, "    mov.b64 %rd0, 0;\n"); }
+                ptx_str(cx, "    st.param.b64 [_ret], %rd0;\n");
+            }
+            ptx_str(cx, "    ret;\n");
+        }
+        $ret;
+    }
+    $if (op == VO_LABEL) { ptx_str(cx, "L"); ptx_dec(cx, imm); ptx_str(cx, ":\n"); $ret; }
+    $if (op == VO_JMP) { ptx_str(cx, "    bra L"); ptx_dec(cx, imm); ptx_str(cx, ";\n"); $ret; }
+    $if (op == VO_BRZ || op == VO_BRNZ) {
+        ptx_ld(cx, "%rd0", a);
+        $if (op == VO_BRZ) { ptx_str(cx, "    setp.eq.u64 %p0, %rd0, 0;\n"); }
+        $else { ptx_str(cx, "    setp.ne.u64 %p0, %rd0, 0;\n"); }
+        ptx_str(cx, "    @%p0 bra L"); ptx_dec(cx, imm); ptx_str(cx, ";\n");
+        $ret;
+    }
+    $if (op == VO_TRAP) { ptx_str(cx, "    trap;\n"); $ret; }
+    $if (op == VO_LEASLOT) {
+        $var: int64 off <- rd(ptx_state(cx), 112) - 8 * (imm + b);
+        ptx_str(cx, "    add.u64 %rd0, %rd15, "); ptx_dec(cx, off); ptx_str(cx, ";\n");
+        ptx_st(cx, dst); $ret;
+    }
+    $if (op == VO_MEMCPY || op == VO_MEMZERO) {
+        ptx_ld(cx, "%rd0", a);
+        $if (op == VO_MEMCPY) { ptx_ld(cx, "%rd1", b); }
+        ptx_mov_imm(cx, "%rd2", imm);
+        $var: int64 ltop <- ptx_next_lbl(cx);
+        $var: int64 lend <- ptx_next_lbl(cx);
+        ptx_str(cx, "_L"); ptx_dec(cx, ltop); ptx_str(cx, ":\n");
+        ptx_str(cx, "    setp.eq.u64 %p0, %rd2, 0;\n");
+        ptx_str(cx, "    @%p0 bra _L"); ptx_dec(cx, lend); ptx_str(cx, ";\n");
+        $if (op == VO_MEMCPY) {
+            ptx_str(cx, "    ld.u8 %r0, [%rd1];\n");
+            ptx_str(cx, "    st.u8 [%rd0], %r0;\n");
+            ptx_str(cx, "    add.u64 %rd1, %rd1, 1;\n");
+        } $else {
+            ptx_str(cx, "    mov.u32 %r0, 0;\n");
+            ptx_str(cx, "    st.u8 [%rd0], %r0;\n");
+        }
+        ptx_str(cx, "    add.u64 %rd0, %rd0, 1;\n");
+        ptx_str(cx, "    sub.u64 %rd2, %rd2, 1;\n");
+        ptx_str(cx, "    bra _L"); ptx_dec(cx, ltop); ptx_str(cx, ";\n");
+        ptx_str(cx, "_L"); ptx_dec(cx, lend); ptx_str(cx, ":\n");
+        $ret;
+    }
+    ptx_unsupported(cx, rd(r, 48), "this VIR operation on nvptx64");
+}
+
+# ---- function emission ------------------------------------------------------------------------------
+$fn: ptx_emit_sig(ptr cx, int64 fi, bool is_entry) -> void {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    $var: int64 rt <- rd(fr, 16);
+    $if (is_entry) {
+        ptx_str(cx, ".visible .entry ");
+    } $else {
+        ptx_str(cx, ".visible .func ");
+        $if (rt != T_VOID) { ptx_str(cx, "(.param .b64 _ret) "); }
+    }
+    ptx_fn_name(cx, fi);
+    ptx_ch(cx, 40);
+    $var: int64 k <- 0;
+    $while (k < np) {
+        $if (k > 0) { ptx_str(cx, ", "); }
+        $if (is_entry) { ptx_str(cx, ".param .u64 _p"); } $else { ptx_str(cx, ".param .b64 _p"); }
+        ptx_dec(cx, k);
+        k <- k + 1;
+    }
+    ptx_ch(cx, 41);
+}
+
+$fn: ptx_gen_function(ptr cx, int64 fi) -> void {
+    $var: ptr ps <- ptx_state(cx);
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
+    $var: bool is_entry <- fi == entry_fi;
+    $var: bool is_pre <- rd(cx, C_FROM_VBF) == 0 && rd(cx, P_PRELUDE) >= 0 && rd(fr, 128) == rd(cx, P_PRELUDE) && !is_entry;
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    wr(cx, X_NS, ns);
+    $var: int64 frame <- 8 * (ns + nt + 1);
+    $if (ns == 0 && nt == 0) { frame <- 0; }
+    wr(fr, 40, 1);
+
+    # switch current output buffer to a per-function persistent buffer
+    $var: int64 cap <- 4096;
+    $var: ptr fbuf <- perm_alloc(cx, cap);
+    wr(ps, 80, fbuf as int64);
+    wr(ps, 88, 0);
+    wr(ps, 96, cap);
+    wr(ps, 104, fi);
+    wr(ps, 112, frame);
+    $if (is_entry) { wr(ps, 120, 1); } $else { wr(ps, 120, 0); }
+    $if (is_pre) { wr(ps, 128, 1); } $else { wr(ps, 128, 0); }
+    wr(ps, 136, 0);
+    wr(rd(ps, 32) as ptr, fi * 8, rd(ps, 56));
+    wr(rd(ps, 40) as ptr, fi * 8, 0);
+
+    ptx_emit_sig(cx, fi, is_entry);
+    ptx_str(cx, "\n{\n");
+    ptx_str(cx, "    .reg .b64 %rd<16>;\n");
+    ptx_str(cx, "    .reg .b32 %r<8>;\n");
+    ptx_str(cx, "    .reg .f64 %fd<4>;\n");
+    ptx_str(cx, "    .reg .f32 %f<4>;\n");
+    ptx_str(cx, "    .reg .pred %p<4>;\n");
+    $if (frame > 0) {
+        ptx_str(cx, "    .local .align 8 .b8 __local_depot["); ptx_dec(cx, frame); ptx_str(cx, "];\n");
+        ptx_str(cx, "    cvta.local.u64 %rd15, __local_depot;\n");
+    }
+    # load parameters into local slots 0..np-1
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    $var: int64 k <- 0;
+    $while (k < np) {
+        $if (is_entry) { ptx_str(cx, "    ld.param.u64 %rd0, [_p"); }
+        $else { ptx_str(cx, "    ld.param.b64 %rd0, [_p"); }
+        ptx_dec(cx, k);
+        ptx_str(cx, "];\n");
+        ptx_st_local(cx, "%rd0", ptx_slot_off(cx, k));
+        k <- k + 1;
+    }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        ptx_gen_instr(cx, vir_rec(cx, i));
+        i <- i + 1;
+    }
+    ptx_str(cx, "}\n\n");
+
+    wr(rd(ps, 8) as ptr, fi * 8, rd(ps, 80));
+    wr(rd(ps, 16) as ptr, fi * 8, rd(ps, 88));
+    wr(rd(ps, 24) as ptr, fi * 8, 1);
+}
+
+# ---- global / constant data emission ----------------------------------------------------------------
+$fn: ptx_emit_byte_array(ptr cx, ptr data, int64 init_len, int64 total_len) -> void {
+    $if (init_len <= 0) { ptx_str(cx, ";\n"); $ret; }
+    ptx_str(cx, " = {\n    ");
+    $var: int64 i <- 0;
+    $while (i < total_len) {
+        $if (i > 0) {
+            ptx_str(cx, ", ");
+            $if ((i & 15) == 0) { ptx_str(cx, "\n    "); }
+        }
+        $var: int64 b <- 0;
+        $if (i < init_len) { b <- load_u8(data + i) as int64; }
+        ptx_hex8(cx, b);
+        i <- i + 1;
+    }
+    ptx_str(cx, "\n};\n");
+}
+
+$fn: ptx_emit_reloc_u64_array(ptr cx, ptr data, int64 init_len, int64 total_len, bool is_global) -> void {
+    $var: int64 nwords <- (total_len + 7) / 8;
+    ptx_str(cx, " = {\n    ");
+    $var: int64 w <- 0;
+    $while (w < nwords) {
+        $if (w > 0) {
+            ptx_str(cx, ", ");
+            $if ((w & 3) == 0) { ptx_str(cx, "\n    "); }
+        }
+        $var: int64 byte_off <- w * 8;
+        $var: int64 match_idx <- 0 - 1;
+        $var: int64 rl <- 0;
+        $while (rl < rd(cx, Y_NRELOC)) {
+            $var: int64 rat <- rd(rd(cx, Y_RELOC) as ptr, rl * 16);
+            $if (is_global) {
+                $if (rat >= RELOC_GLOBAL && rat - RELOC_GLOBAL == byte_off) { match_idx <- rl; $break; }
+            } $else {
+                $if (rat < RELOC_GLOBAL && rat == byte_off) { match_idx <- rl; $break; }
+            }
+            rl <- rl + 1;
+        }
+        $if (match_idx >= 0) {
+            $var: int64 rtg <- rd(rd(cx, Y_RELOC) as ptr, match_idx * 16 + 8);
+            $if (is_global) {
+                $if (rtg >= RELOC_DATA) {
+                    ptx_str(cx, "generic(__vetra_globals)");
+                    $if (rtg - RELOC_DATA != 0) { ptx_ch(cx, 43); ptx_dec(cx, rtg - RELOC_DATA); }
+                } $else $if (rtg >= RELOC_FN) {
+                    ptx_fn_name(cx, rtg - RELOC_FN);
+                } $else {
+                    ptx_str(cx, "generic(__vetra_rodata)");
+                    $if (rtg != 0) { ptx_ch(cx, 43); ptx_dec(cx, rtg); }
+                }
+            } $else {
+                $if (rtg >= 8589934592) {
+                    ptx_fn_name(cx, rtg - 8589934592);
+                } $else {
+                    ptx_str(cx, "generic(__vetra_rodata)");
+                    $if (rtg != 0) { ptx_ch(cx, 43); ptx_dec(cx, rtg); }
+                }
+            }
+        } $else {
+            $var: int64 val <- 0;
+            $var: int64 bi <- 0;
+            $while (bi < 8) {
+                $if (byte_off + bi < init_len) {
+                    val <- val | ((load_u8(data + byte_off + bi) as int64) <&s (bi * 8));
+                }
+                bi <- bi + 1;
+            }
+            ptx_hex64(cx, val);
+        }
+        w <- w + 1;
+    }
+    ptx_str(cx, "\n};\n");
+}
+
+# ---- module begin / finish / write ------------------------------------------------------------------
+$fn: ptx_begin(ptr cx) -> void {
+    $var: ptr ps <- arena_alloc(cx, 160);
+    mem_zero(ps, 160);
+    wr(cx, X_TRAP, ps as int64);
+    wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
+    $var: int64 fcap <- rd(cx, Y_FN_COUNT) + 16;
+    $if (fcap < 64) { fcap <- 64; }
+    wr(ps, 0, fcap);
+    wr(ps, 8, arena_alloc(cx, fcap * 8) as int64);
+    wr(ps, 16, arena_alloc(cx, fcap * 8) as int64);
+    wr(ps, 24, arena_alloc(cx, fcap * 8) as int64);
+    wr(ps, 32, arena_alloc(cx, fcap * 8) as int64);
+    wr(ps, 40, arena_alloc(cx, fcap * 8) as int64);
+    wr(ps, 48, arena_alloc(cx, 65536 * 8) as int64);
+    wr(ps, 64, arena_alloc(cx, fcap * 8) as int64);
+    wr(ps, 72, arena_alloc(cx, fcap * 8) as int64);
+}
+
+$fn: ptx_finish(ptr cx) -> void {
+    $if (ext_next(cx, 0) >= 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols (\"$extern\") and \"$asm\" blocks on nvptx64"); $ret; }
+    $var: ptr ps <- ptx_state(cx);
+    $var: int64 nf <- rd(cx, Y_FN_COUNT);
+    $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
+    $var: ptr defs <- rd(ps, 24) as ptr;
+    $if (entry_fi < 0 || entry_fi >= nf || rd(defs, entry_fi * 8) == 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
+    $if (rd(ps, 152) != 0) { diag_emit(cx, E_UNSUPPORTED, 0, "calling the PTX .entry function directly is not permitted in PTX ISA 7.8"); $ret; }
+
+    # reachability: all non-prelude functions + entry, plus transitively called prelude functions
+    $var: ptr reach <- arena_alloc(cx, nf * 8);
+    $var: ptr queue <- arena_alloc(cx, nf * 8);
+    $var: int64 qh <- 0;
+    $var: int64 qt <- 0;
+    $var: int64 i <- 0;
+    $while (i < nf) {
+        $if (rd(defs, i * 8) != 0) {
+            $var: ptr fr <- fn_rec(cx, i);
+            $var: bool is_pre <- rd(cx, C_FROM_VBF) == 0 && rd(cx, P_PRELUDE) >= 0 && rd(fr, 128) == rd(cx, P_PRELUDE) && i != entry_fi;
+            $if (!is_pre) {
+                wr(reach, i * 8, 1);
+                wr(queue, qt * 8, i);
+                qt <- qt + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $while (qh < qt) {
+        $var: int64 u <- rd(queue, qh * 8);
+        qh <- qh + 1;
+        $var: int64 off <- rd(rd(ps, 32) as ptr, u * 8);
+        $var: int64 cnt <- rd(rd(ps, 40) as ptr, u * 8);
+        $var: int64 c <- 0;
+        $while (c < cnt) {
+            $var: int64 v <- rd(rd(ps, 48) as ptr, (off + c) * 8);
+            $if (v >= 0 && v < nf && rd(defs, v * 8) != 0 && rd(reach, v * 8) == 0) {
+                wr(reach, v * 8, 1);
+                wr(queue, qt * 8, v);
+                qt <- qt + 1;
+            }
+            c <- c + 1;
+        }
+    }
+
+    # emit any deferred errors for reachable prelude functions
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0) {
+            $var: int64 msg <- rd(rd(ps, 72) as ptr, i * 8);
+            $if (msg != 0) {
+                diag_emit(cx, E_UNSUPPORTED, rd(rd(ps, 64) as ptr, i * 8), msg as ptr);
+            }
+        }
+        i <- i + 1;
+    }
+    $if (rd(cx, C_ERRORS) > 0) { $ret; }
+
+    # assemble final PTX module into output buffer
+    $var: int64 out_cap <- 65536;
+    $var: ptr out_buf <- arena_alloc(cx, out_cap);
+    wr(ps, 80, out_buf as int64);
+    wr(ps, 88, 0);
+    wr(ps, 96, out_cap);
+
+    ptx_str(cx, "// Generated by Vetra compl (--target=nvptx64)\n");
+    ptx_str(cx, ".version 7.8\n");
+    ptx_str(cx, ".target sm_70\n");
+    ptx_str(cx, ".address_size 64\n\n");
+
+    # check whether rodata or globals have relocations
+    $var: bool ro_reloc <- false;
+    $var: bool g_reloc <- false;
+    $var: int64 rl <- 0;
+    $while (rl < rd(cx, Y_NRELOC)) {
+        $if (rd(rd(cx, Y_RELOC) as ptr, rl * 16) >= RELOC_GLOBAL) { g_reloc <- true; }
+        $else { ro_reloc <- true; }
+        rl <- rl + 1;
+    }
+
+    # forward declarations for all reachable device helper functions
+    $var: bool any_decl <- false;
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0 && i != entry_fi) {
+            ptx_emit_sig(cx, i, false);
+            ptx_str(cx, ";\n");
+            any_decl <- true;
+        }
+        i <- i + 1;
+    }
+    $if (any_decl) { ptx_ch(cx, 10); }
+
+    # constant pool (__vetra_rodata)
+    $var: int64 ro_len <- rd(cx, Y_STR_LEN);
+    $if (ro_len > 0) {
+        $if (ro_reloc) {
+            $var: int64 nwords <- (ro_len + 7) / 8;
+            ptx_str(cx, ".const .align 8 .u64 __vetra_rodata["); ptx_dec(cx, nwords); ptx_ch(cx, 93);
+            ptx_emit_reloc_u64_array(cx, rd(cx, Y_STR_BASE) as ptr, ro_len, nwords * 8, false);
+        } $else {
+            ptx_str(cx, ".const .align 8 .b8 __vetra_rodata["); ptx_dec(cx, ro_len); ptx_ch(cx, 93);
+            ptx_emit_byte_array(cx, rd(cx, Y_STR_BASE) as ptr, ro_len, ro_len);
+        }
+        ptx_ch(cx, 10);
+    }
+
+    # global data (__vetra_globals)
+    $var: int64 gsize <- rd(cx, Y_GSIZE);
+    $if (gsize > 0) {
+        $var: int64 ginit <- rd(cx, Y_GINIT);
+        $if (g_reloc) {
+            $var: int64 nwords <- (gsize + 7) / 8;
+            ptx_str(cx, ".visible .global .align 8 .u64 __vetra_globals["); ptx_dec(cx, nwords); ptx_ch(cx, 93);
+            ptx_emit_reloc_u64_array(cx, rd(cx, Y_GDATA) as ptr, ginit, nwords * 8, true);
+        } $else {
+            ptx_str(cx, ".visible .global .align 8 .b8 __vetra_globals["); ptx_dec(cx, gsize); ptx_ch(cx, 93);
+            ptx_emit_byte_array(cx, rd(cx, Y_GDATA) as ptr, ginit, gsize);
+        }
+        ptx_ch(cx, 10);
+    }
+
+    # entry return slot if entry returns a value
+    $if (rd(ps, 144) != 0) {
+        ptx_str(cx, ".visible .global .align 8 .u64 __vetra_entry_ret;\n\n");
+    }
+
+    # emit device helper function definitions, then entry function
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0 && i != entry_fi) {
+            ptx_bytes(cx, rd(rd(ps, 8) as ptr, i * 8) as ptr, rd(rd(ps, 16) as ptr, i * 8));
+        }
+        i <- i + 1;
+    }
+    ptx_bytes(cx, rd(rd(ps, 8) as ptr, entry_fi * 8) as ptr, rd(rd(ps, 16) as ptr, entry_fi * 8));
+
+    wr(cx, X_CODE, rd(ps, 80));
+    wr(cx, X_LEN, rd(ps, 88));
+}
+
+$fn: ptx_write(ptr cx) -> void {
+    $if (!write_file(cx, rd(cx, C_OUT_PATH) as ptr, rd(cx, X_CODE) as ptr, rd(cx, X_LEN))) {
+        out_str(2, "compl: cannot write the PTX output file\n");
+        wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1);
+    }
+}

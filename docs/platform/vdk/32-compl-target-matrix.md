@@ -43,7 +43,8 @@ Three small programs say nothing about the rest of a target's calls.
 | ARM64 iOS, device and simulator | `aarch64-ios`, `aarch64-ios-simulator` | **bytes** (section 16) | not written |
 | RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6c); v0.0.1, v0.0.2 **bytes** (section 6b), nothing run |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | `riscv64-linux` (RVV 1.0) | RVV 1.0 **bytes** (section 7); x86-64 AVX/SVE not written | not written |
-| AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
+| NVIDIA GPU (PTX 7.8 / `sm_70`) | `nvptx64` (`nvptx64-nvidia-cuda`) | **written** (section 18; PTX text inspected, never run on a GPU) | not written |
+| AMD GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
 
 Besides `x86_64/LINUX`, the seed folders hold tracked sources for `aarch64/LINUX` (sections 6 and 6a). The x86-64 Linux first stage holds the
 emitters that its `--target=aarch64` and `--target=riscv64` use; the ARM64 seeds are built through the first of them.
@@ -381,3 +382,23 @@ with the `switch(save, load)` and initial trampoline machine code assembled with
 `aarch64-linux`, `riscv64-linux`, `aarch64-macos`, and `aarch64-windows` with the matching target switch bytes present, and all four switch and
 trampoline byte sequences disassemble cleanly with `llvm-mc-21`. Not examined: instruction cache flushing on Windows ARM64, and Apple's rules
 for pages made executable at run time on macOS/iOS.
+
+## 18. NVIDIA PTX (`nvptx64`) as written
+
+`machinecode/nvptx64.vtra` (2026-12-05). **Written, never assembled by `ptxas`, never run on a GPU.** Emits NVIDIA PTX ISA 7.8 text targeting
+`sm_70` with `.address_size 64` for `--target=nvptx64` (alias `--target=nvptx64-nvidia-cuda`).
+
+| Piece | Written |
+| :--- | :--- |
+| module header & data | `.version 7.8`, `.target sm_70`, `.address_size 64`; `.const` constant pool (`__vetra_rodata`), `.visible .global` data (`__vetra_globals`), and `.visible .global .align 8 .u64 __vetra_entry_ret` when the entry returns a scalar |
+| functions & ABI | entry function (`main` or `--entry=<name>`) emitted as `.visible .entry` (no return parameter); reachable device helpers emitted as `.visible .func` with `.param .b64` arguments/returns, forward declarations, `call.uni` for direct calls, and `.callprototype` + `call` for indirect calls |
+| frame & memory | per-function `.local .align 8 .b8 __local_depot[N]` converted to a generic 64-bit pointer via `cvta.local.u64` for `VO_LEASLOT`; generic 8/16/32/64-bit loads and stores (`ld.s8/u8/s16/u16/s32/u32/u64`, `st.u8/u16/u32/u64`) |
+| instructions | 64-bit integer arithmetic (`add.s64`, `sub.s64`, `mul.lo`/`mul.hi`, `div`/`rem` with checked overflow and div-by-zero `trap;`), bitwise (`and`/`or`/`xor`/`not`), shifts/rotates (`.u32` shift counts), `float32`/`float64` arithmetic (`add`/`sub`/`mul`/`div.rn`/`sqrt.rn`/`abs`/`neg`), all 14 IEEE 754 `setp` predicates, saturating and trapping `cvt` conversions, `memcopy`/`memzero` loops |
+| atomics | 32- and 64-bit `ld.acquire.gpu`, `st.release.gpu`, `atom.add`, `atom.exch`, `atom.cas`, `membar.gl`, `%globaltimer`, `nanosleep.u32` |
+| `@cfg` | `target_arch = "nvptx64"`, `target_os = "cuda"` and `target_os = "none"`, `target_pointer_width = "64"`, `target_endian = "little"`; no `target_feature` is true |
+| refused by name | host system calls (`$sys_*`), foreign host symbols (`$extern`), `$asm` blocks, host packed SIMD (`VO_SIMD`/`VO_SIMDMASK`), host exception unwinding (`VO_LAND`/`VO_JUMPREC`), 128-bit atomics, sync regions with target lists |
+
+Verified on 2026-12-05 (untested on hardware): `compl` builds from seed to its byte-identical fixpoint; compute probes (arithmetic, loops,
+branches, helper calls, globals, pointers, `float64`, `@cfg(target_arch = "nvptx64")` / `@cfg(target_os = "cuda")`, `--entry=vec_add`, and
+64-bit atomics) compile cleanly to valid PTX 7.8 text; host `$sys_write` is refused cleanly by name (`E11302`); and `x86_64-linux` and
+`aarch64-linux` outputs remain byte-identical to the compiler built before this change.

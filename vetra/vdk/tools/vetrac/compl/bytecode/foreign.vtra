@@ -408,6 +408,7 @@ $fn: stmt_asm(ptr cx) -> void {
                     targeted <- true;
                     $if (target_a64(cx)) { here <- name_is(rd(cx, L_VAL) as ptr, rd(cx, L_SFX), "aarch64"); }
                     $else $if (target_rv(cx)) { here <- name_is(rd(cx, L_VAL) as ptr, rd(cx, L_SFX), "riscv64"); }
+                    $else $if (target_ptx(cx)) { here <- name_is(rd(cx, L_VAL) as ptr, rd(cx, L_SFX), "nvptx64"); }
                     $else { here <- name_is(rd(cx, L_VAL) as ptr, rd(cx, L_SFX), "x86_64"); }
                     lex_next(cx);
                 }
@@ -456,6 +457,9 @@ $fn: stmt_asm(ptr cx) -> void {
     } $else $if (here && target_rv(cx)) {
         $if (targeted) { diag_emit(cx, E_UNSUPPORTED, at, "$asm for riscv64: compl has no assembler for this instruction set"); }
         $else { diag_emit(cx, E_UNSUPPORTED, at, "$asm without $target is x86-64 assembly: name the target (\"x86_64\") to leave the block out of a riscv64 build"); }
+    } $else $if (here && target_ptx(cx)) {
+        $if (targeted) { diag_emit(cx, E_UNSUPPORTED, at, "$asm for nvptx64: inline PTX assembly blocks are not supported yet"); }
+        $else { diag_emit(cx, E_UNSUPPORTED, at, "$asm without $target is x86-64 assembly: name the target (\"x86_64\") to leave the block out of an nvptx64 build"); }
     } $else $if (here) {
         $var: ptr a <- arena_alloc(cx, 48);
         wr(a, 0, arena_alloc(cx, ASM_MAX) as int64); wr(a, 16, src as int64); wr(a, 24, start); wr(a, 32, p);
