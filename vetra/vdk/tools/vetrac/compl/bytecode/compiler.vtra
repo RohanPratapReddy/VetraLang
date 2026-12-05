@@ -3773,7 +3773,8 @@ $fn: attrs_before_struct(ptr cx) -> bool {
 $fn: attr_check(ptr cx) -> void {
     $var: ptr p <- tok_ptr(cx);
     $var: int64 n <- tok_len(cx);
-    $if (name_is(p, n, "@align") || name_is(p, n, "@naked") || name_is(p, n, "@interrupt") || name_is(p, n, "@section") || name_is(p, n, "@used") || name_is(p, n, "@weak")) {
+    $if (name_is(p, n, "@namespace")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "namespaces (\"@namespace\"): every name belongs to its module"); $ret; }
+    $if (name_is(p, n, "@align") ||name_is(p, n, "@naked") || name_is(p, n, "@interrupt") || name_is(p, n, "@section") || name_is(p, n, "@used") || name_is(p, n, "@weak")) {
         diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "the attributes @align, @naked, @interrupt, @section, @used and @weak (the layout or code would differ without them)");
         $ret;
     }
@@ -13789,6 +13790,7 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$import") || at_word(cx, "$use")) { skip_import(cx); $continue; }
         $if (at_word(cx, "$mod")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         $if (at_word(cx, "$class")) { switch_refuse(cx, SW_CLASSES, rd(cx, L_START)); skip_to_brace(cx); skip_body(cx); $continue; }
+        $if (at_word(cx, "$namespace")) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "namespaces (\"$namespace\"): every name belongs to its module"); }
         $if (at_word(cx, "$namespace") || at_word(cx, "$package") || at_word(cx, "$pkg")) { $loop { $if (rd(cx, L_KIND) == K_SEMI || rd(cx, L_KIND) == K_EOF) { $break; } lex_next(cx); } $continue; }
         diag_emit(cx, E_UNEXPECTED, rd(cx, L_START), tok_cstr(cx));
         lex_next(cx);
