@@ -1,0 +1,105 @@
+$lang: 6;
+# mvc: the start up code of a chip, as assembly text: the vector table, the reset code that sets the stack, brings initialised data and
+# zeroed data into their state and calls main, and the handler of everything the program does not handle. A development build reports such
+# an event through the report of the bare runtime (kind 8); a production build stays in a loop.
+#
+# A program handles a vector by defining the function of its name; names without a definition stand for the common handler. They are weak,
+# so another object may define them as well.
+
+# whether the unit being built defines the function
+$fn: chip_defines(ptr cx, ptr name) -> bool { $ret find_function(cx, name) as int64 != 0; }
+$fn: chip_number_name(ptr cx, ptr stem, int64 n) -> ptr {
+    $var: ptr b <- buf_new(cx, 64);
+    buf_str(cx, b, stem);
+    buf_dec(cx, b, n);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: chip_text_line(ptr cx, ptr b, ptr before, ptr name, ptr after) -> void {
+    buf_str(cx, b, before);
+    buf_str(cx, b, name);
+    chip_line(cx, b, after);
+}
+# a handler name the program may define: otherwise it stands for the common handler
+$fn: chip_handler(ptr cx, ptr b, ptr name) -> void {
+    $if (chip_defines(cx, name)) {
+        chip_text_line(cx, b, "    .globl ", name, "");
+        $ret;
+    }
+    chip_text_line(cx, b, "    .weak ", name, "");
+    chip_text_line(cx, b, "    .set ", name, ", mvc_default_vector");
+}
+$fn: chip_label(ptr cx, ptr b, ptr section, ptr name) -> void {
+    chip_text_line(cx, b, "    .section ", section, ",\"ax\",%progbits");
+    chip_text_line(cx, b, "    .globl ", name, "");
+    chip_text_line(cx, b, "    .type ", name, ",%function");
+    chip_text_line(cx, b, "", name, ":");
+}
+
+# ---- AVR --------------------------------------------------------------------------------------------------------------------------------
+$fn: chip_avr_op(ptr cx, ptr b, bool call, ptr name) -> void {
+    $if (rd(cx, X_AVR_SHORT) != 0) { buf_str(cx, b, "    r"); } $else { buf_str(cx, b, "    "); }
+    $if (call) { chip_text_line(cx, b, "call ", name, ""); } $else { chip_text_line(cx, b, "jmp ", name, ""); }
+}
+# X <- start, r25:r24 <- end
+$fn: chip_avr_range(ptr cx, ptr b, ptr start, ptr end) -> void {
+    chip_text_line(cx, b, "    ldi r26, lo8(", start, ")");
+    chip_text_line(cx, b, "    ldi r27, hi8(", start, ")");
+    chip_text_line(cx, b, "    ldi r24, lo8(", end, ")");
+    chip_text_line(cx, b, "    ldi r25, hi8(", end, ")");
+}
+$fn: chip_avr_stack(ptr cx, ptr b) -> void {
+    chip_line(cx, b, "    ldi r28, lo8(__mvc_stack_top-1)");
+    chip_line(cx, b, "    ldi r29, hi8(__mvc_stack_top-1)");
+    chip_line(cx, b, "    out __SP_H__, r29");
+    chip_line(cx, b, "    out __SP_L__, r28");
+}
+$fn: chip_startup_avr(ptr cx, ptr b) -> void {
+    # the I/O addresses of the status register and the stack pointer, which are the same on every AVR core with this calling convention
+    chip_line(cx, b, "    .globl __SREG__\n    .globl __SP_L__\n    .globl __SP_H__");
+    chip_line(cx, b, "    .set __SREG__, 0x3f\n    .set __SP_L__, 0x3d\n    .set __SP_H__, 0x3e");
+    $var: int64 count <- chip_number(cx, "vectors");
+    $if (count < 1 || count > 256) { chip_bad_value(cx, "vectors", "from 1 to 256 vectors, the reset vector among them"); }
+    chip_label(cx, b, ".vectors", "mvc_vectors");
+    chip_avr_op(cx, b, false, "mvc_reset");
+    $var: int64 k <- 1;
+    $while (k < count) {
+        chip_avr_op(cx, b, false, chip_number_name(cx, "mvc_vector_", k));
+        k <- k + 1;
+    }
+    chip_label(cx, b, ".mvc.init", "mvc_reset");
+    # r1 is zero in compiled code; interrupts are masked
+    chip_line(cx, b, "    eor r1, r1\n    out __SREG__, r1");
+    chip_avr_stack(cx, b);
+    chip_avr_range(cx, b, "__mvc_data_start", "__mvc_data_end");
+    chip_line(cx, b, "    ldi r30, lo8(__mvc_data_load)\n    ldi r31, hi8(__mvc_data_load)\n    rjmp 2f");
+    chip_line(cx, b, "1:\n    lpm r0, Z+\n    st X+, r0\n2:\n    cp r26, r24\n    cpc r27, r25\n    brne 1b");
+    chip_avr_range(cx, b, "__mvc_bss_start", "__mvc_bss_end");
+    chip_line(cx, b, "    rjmp 4f\n3:\n    st X+, r1\n4:\n    cp r26, r24\n    cpc r27, r25\n    brne 3b");
+    chip_avr_op(cx, b, true, "main");
+    chip_line(cx, b, "5:\n    cli\n    rjmp 5b");
+    chip_label(cx, b, ".mvc.init", "mvc_default_vector");
+    chip_line(cx, b, "    cli");
+    $if (bare_on(cx)) {
+        # report(8, no file, 0) from the top of a fresh stack
+        chip_line(cx, b, "    eor r1, r1");
+        chip_avr_stack(cx, b);
+        chip_line(cx, b, "    ldi r22, 8\n    ldi r23, 0\n    ldi r24, 0\n    ldi r25, 0");
+        chip_line(cx, b, "    ldi r20, 0\n    ldi r21, 0\n    ldi r16, 0\n    ldi r17, 0\n    ldi r18, 0\n    ldi r19, 0");
+        chip_avr_op(cx, b, true, "mvc_bare_report");
+    }
+    chip_line(cx, b, "6:\n    rjmp 6b");
+    k <- 1;
+    $while (k < count) {
+        chip_handler(cx, b, chip_number_name(cx, "mvc_vector_", k));
+        k <- k + 1;
+    }
+}
+
+$fn: chip_startup(ptr cx, ptr b) -> void {
+    $var: ptr kind <- chip_need(cx, "startup");
+    $var: int64 target <- rd(cx, X_TARGET);
+    chip_text_line(cx, b, "# start up code written by mvc for the chip ", rdp(cx, X_CHIP_NAME), "");
+    $if (str_eq(kind, "avr") && target == TARGET_AVR) { chip_startup_avr(cx, b); }
+    $else { chip_bad_value(cx, "startup", "the start up code of the target (avr, cortex-m, riscv or xtensa), or none"); }
+}

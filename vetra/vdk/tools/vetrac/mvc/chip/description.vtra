@@ -1,0 +1,257 @@
+$lang: 6;
+# mvc: chip descriptions. A description is a text file of lines "key: value"; "#" starts a comment. --chip=NAME reads NAME.chip, first from
+# the folder given with --chip-folder, then from chips/ of the library; --chip=PATH (a word with "/" or ending in ".chip") reads that file.
+# "base: NAME", which must be the first setting, takes the settings of another description first; the lines after it replace them.
+# --chip-set=KEY=VALUE replaces one setting for this build. Nothing is guessed: an unknown chip, key or value is refused, and so is a
+# setting the chip's description leaves out or marks "unestablished" when the build needs it.
+
+# one setting: key, value
+$const: int64 CS_KEY <- 0;
+$const: int64 CS_VALUE <- 8;
+$const: int64 CS_BYTES <- 16;
+$const: int64 CHIP_MOST_BASES <- 4;
+$const: int64 CHIP_LARGEST <- 4294967296;
+
+$fn: chip_given(ptr cx) -> bool { $ret rd(cx, X_CHIP) != 0; }
+
+# a message of up to three parts, then the end of mvc
+$fn: chip_refuse(ptr cx, ptr code, ptr first, ptr second, ptr third) -> void {
+    put_str(2, "mvc: error[");
+    put_str(2, code);
+    put_str(2, "]: ");
+    put_str(2, first);
+    put_str(2, second);
+    put_str(2, third);
+    put_str(2, "\n");
+    $sys_exit(2);
+}
+$fn: chip_known_key(ptr key) -> bool {
+    $if (str_eq(key, "target") || str_eq(key, "startup") || str_eq(key, "cpu") || str_eq(key, "boot") || str_eq(key, "boot.words")) { $ret true; }
+    $if (str_eq(key, "code.origin") || str_eq(key, "code.size") || str_eq(key, "data.origin") || str_eq(key, "data.size")) { $ret true; }
+    $if (str_eq(key, "data.load") || str_eq(key, "rodata") || str_eq(key, "rodata.map")) { $ret true; }
+    $if (str_eq(key, "stack.least") || str_eq(key, "stack.margin")) { $ret true; }
+    $if (str_eq(key, "vectors") || str_eq(key, "vector.words") || str_eq(key, "avr.calls") || str_eq(key, "vtor")) { $ret true; }
+    $if (str_eq(key, "riscv.isa") || str_eq(key, "trap") || str_eq(key, "trap.align") || str_eq(key, "reset")) { $ret true; }
+    $if (str_eq(key, "xtensa.abi") || str_eq(key, "vector.align") || str_eq(key, "vector.window") || str_eq(key, "vector.exceptions")) { $ret true; }
+    $ret false;
+}
+$fn: chip_setting(ptr cx, ptr key) -> ptr {
+    $var: ptr list <- rdp(cx, X_CHIP);
+    $var: int64 i <- 0;
+    $while (i < list_len(list)) {
+        $var: ptr s <- list_get(list, i) as ptr;
+        $if (str_eq(rdp(s, CS_KEY), key)) { $ret s; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: chip_put(ptr cx, ptr key, ptr value) -> void {
+    $if (!chip_known_key(key)) { chip_refuse(cx, "chip_key", "unknown chip setting: ", key, ""); }
+    $var: ptr s <- chip_setting(cx, key);
+    $if (s as int64 == 0) {
+        s <- alloc(cx, CS_BYTES);
+        wrp(s, CS_KEY, key);
+        list_push(cx, rdp(cx, X_CHIP), s as int64);
+    }
+    wrp(s, CS_VALUE, value);
+}
+# the value of a setting the build needs
+$fn: chip_need(ptr cx, ptr key) -> ptr {
+    $var: ptr s <- chip_setting(cx, key);
+    $if (s as int64 == 0) { chip_refuse(cx, "chip_value", "the description of the chip has no setting ", key, "; mvc guesses none (give it in the file or with --chip-set=KEY=VALUE)"); }
+    $if (str_eq(rdp(s, CS_VALUE), "unestablished")) { chip_refuse(cx, "chip_value", "not established for this chip: ", key, " (it depends on the board or no source was found); give it with --chip-set=KEY=VALUE or a description of your own that takes this one as its base"); }
+    $ret rdp(s, CS_VALUE);
+}
+# whether the setting is there with this value
+$fn: chip_is(ptr cx, ptr key, ptr value) -> bool { $ret str_eq(chip_need(cx, key), value); }
+$fn: chip_bad_value(ptr cx, ptr key, ptr expected) -> void { chip_refuse(cx, "chip_value", key, ": ", expected); }
+# the number that starts at text: decimal or 0x and hexadecimal digits, with K or M behind it; -1 when the word is something else
+$fn: chip_digits(ptr text) -> int64 {
+    $var: int64 base <- 10;
+    $var: int64 i <- 0;
+    $if (byte_at(text, 0) == 48 && byte_at(text, 1) == 120) { base <- 16; i <- 2; }
+    $var: int64 v <- 0;
+    $var: int64 digits <- 0;
+    $loop {
+        $var: int64 c <- byte_at(text, i);
+        $var: int64 d <- -1;
+        $if (c >= 48 && c <= 57) { d <- c - 48; }
+        $else $if (base == 16 && c >= 97 && c <= 102) { d <- c - 87; }
+        $else $if (base == 16 && c >= 65 && c <= 70) { d <- c - 55; }
+        $if (d < 0) { $break; }
+        v <- v * base + d;
+        $if (v > CHIP_LARGEST) { $ret -1; }
+        digits <- digits + 1;
+        i <- i + 1;
+    }
+    $if (digits == 0) { $ret -1; }
+    $if (byte_at(text, i) == 75) { v <- v * 1024; i <- i + 1; }
+    $else $if (byte_at(text, i) == 77) { v <- v * 1048576; i <- i + 1; }
+    $if (byte_at(text, i) != 0 || v > CHIP_LARGEST) { $ret -1; }
+    $ret v;
+}
+$fn: chip_number(ptr cx, ptr key) -> int64 {
+    $var: int64 v <- chip_digits(chip_need(cx, key));
+    $if (v < 0) { chip_bad_value(cx, key, "a number from 0 to 4G is needed (decimal or 0x, with K or M)"); }
+    $ret v;
+}
+# the next word of a value that holds several, from *at; null at its end
+$fn: chip_word_at(ptr cx, ptr text, ptr at) -> ptr {
+    $var: int64 i <- rd(at, 0);
+    $while (byte_at(text, i) == 32 || byte_at(text, i) == 9) { i <- i + 1; }
+    $if (byte_at(text, i) == 0) { $ret 0 as ptr; }
+    $var: int64 start <- i;
+    $while (byte_at(text, i) != 0 && byte_at(text, i) != 32 && byte_at(text, i) != 9) { i <- i + 1; }
+    wr(at, 0, i);
+    $ret copy_text(cx, text + start, i - start);
+}
+$fn: chip_name_good(ptr name) -> bool {
+    $var: int64 i <- 0;
+    $while (byte_at(name, i) != 0) {
+        $var: int64 c <- byte_at(name, i);
+        $if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret i > 0 && i < 64;
+}
+$fn: chip_path_word(ptr name) -> bool {
+    $var: int64 i <- 0;
+    $while (byte_at(name, i) != 0) { $if (byte_at(name, i) == 47) { $ret true; } i <- i + 1; }
+    $ret ends_with(name, ".chip");
+}
+$fn: chip_file(ptr cx, ptr folder, ptr name) -> ptr { $ret join_text(cx, join_text(cx, folder, "/"), join_text(cx, name, ".chip")); }
+# the text of the description of a name, and its path through found
+$fn: chip_text(ptr cx, ptr name, ptr found) -> ptr {
+    $if (chip_path_word(name)) {
+        $var: ptr given <- read_file(cx, name);
+        $if (given as int64 == 0) { chip_refuse(cx, "unknown_chip", "cannot read the chip description ", name, ""); }
+        wrp(found, 0, name);
+        $ret given;
+    }
+    $if (!chip_name_good(name)) { chip_refuse(cx, "unknown_chip", "a chip name holds small letters, digits, - and _: ", name, ""); }
+    $var: ptr folder <- rdp(cx, X_CHIP_FOLDER);
+    $if (folder as int64 != 0) {
+        $var: ptr path <- chip_file(cx, folder, name);
+        $var: ptr own <- read_file(cx, path);
+        $if (own as int64 != 0) { wrp(found, 0, path); $ret own; }
+    }
+    $var: ptr path <- chip_file(cx, join_text(cx, rdp(cx, X_LIBRARY), "/chips"), name);
+    $var: ptr text <- read_file(cx, path);
+    $if (text as int64 == 0) { chip_refuse(cx, "unknown_chip", "no description of the chip ", name, ": mvc ships those in library/chips (see docs/platform/vdk/29-mvc-chips.md); describe another one in a file and name it, or its folder with --chip-folder"); }
+    wrp(found, 0, path);
+    $ret text;
+}
+# the text from "from" to "to" without blanks around it
+$fn: chip_trimmed(ptr cx, ptr text, int64 from, int64 to) -> ptr {
+    $while (from < to && (byte_at(text, from) == 32 || byte_at(text, from) == 9 || byte_at(text, from) == 13)) { from <- from + 1; }
+    $while (to > from && (byte_at(text, to - 1) == 32 || byte_at(text, to - 1) == 9 || byte_at(text, to - 1) == 13)) { to <- to - 1; }
+    $ret copy_text(cx, text + from, to - from);
+}
+$fn: chip_load(ptr cx, ptr name, int64 depth) -> void {
+    $if (depth > CHIP_MOST_BASES) { chip_refuse(cx, "chip_format", "descriptions take one another as base too deeply at ", name, ""); }
+    $var: ptr found <- alloc(cx, 8);
+    $var: ptr file <- chip_text(cx, name, found);
+    $var: ptr path <- rdp(found, 0);
+    $var: ptr text <- buf_data(file);
+    $var: int64 n <- buf_len(file);
+    $if (n > 65536) { chip_refuse(cx, "chip_format", "a chip description is at most 65536 bytes: ", path, ""); }
+    $var: ptr here <- list_new(cx);
+    $var: int64 at <- 0;
+    $var: int64 settings <- 0;
+    $while (at < n) {
+        $var: int64 end <- at;
+        $while (end < n && byte_at(text, end) != 10) { end <- end + 1; }
+        $var: int64 cut <- at;
+        $while (cut < end && byte_at(text, cut) != 35) { cut <- cut + 1; }
+        $var: ptr line <- chip_trimmed(cx, text, at, cut);
+        at <- end + 1;
+        $if (byte_at(line, 0) == 0) { $continue; }
+        $var: int64 colon <- 0;
+        $while (byte_at(line, colon) != 0 && byte_at(line, colon) != 58) { colon <- colon + 1; }
+        $if (byte_at(line, colon) == 0) { chip_refuse(cx, "chip_format", path, ": a line is \"key: value\": ", line); }
+        $var: ptr key <- chip_trimmed(cx, line, 0, colon);
+        $var: ptr value <- chip_trimmed(cx, line, colon + 1, str_len(line));
+        $if (byte_at(value, 0) == 0) { chip_refuse(cx, "chip_format", path, ": no value for ", key); }
+        $if (str_eq(key, "base")) {
+            $if (settings != 0) { chip_refuse(cx, "chip_format", path, ": base must be the first setting", ""); }
+            settings <- settings + 1;
+            chip_load(cx, value, depth + 1);
+            $continue;
+        }
+        settings <- settings + 1;
+        $var: int64 k <- 0;
+        $while (k < list_len(here)) {
+            $if (str_eq(list_get(here, k) as ptr, key)) { chip_refuse(cx, "chip_format", path, ": given twice: ", key); }
+            k <- k + 1;
+        }
+        list_push(cx, here, key as int64);
+        chip_put(cx, key, value);
+    }
+    $if (settings == 0) { chip_refuse(cx, "chip_format", "no settings in ", path, ""); }
+}
+# --chip-set=KEY=VALUE
+$fn: chip_override(ptr cx, ptr word) -> void {
+    $var: int64 i <- 0;
+    $while (byte_at(word, i) != 0 && byte_at(word, i) != 61) { i <- i + 1; }
+    $if (i == 0 || byte_at(word, i) == 0 || byte_at(word, i + 1) == 0) { chip_refuse(cx, "chip_format", "--chip-set takes KEY=VALUE: ", word, ""); }
+    chip_put(cx, copy_text(cx, word, i), word + i + 1);
+}
+# the target a description names, with the core of a Cortex-M one
+$fn: chip_target(ptr cx) -> void {
+    $var: ptr name <- chip_need(cx, "target");
+    $var: int64 target <- 0;
+    $var: int64 core <- 0;
+    $if (str_eq(name, "avr")) { target <- TARGET_AVR; }
+    $else $if (str_eq(name, "xtensa")) { target <- TARGET_XTENSA; }
+    $else $if (str_eq(name, "riscv32")) { target <- TARGET_RISCV32; }
+    $else {
+        core <- cortex_core(join_text(cx, "--target=", name));
+        $if (core != 0) { target <- TARGET_THUMB; }
+    }
+    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main"); }
+    $if (rd(cx, X_TARGET_GIVEN) != 0 && (rd(cx, X_TARGET) != target || (target == TARGET_THUMB && rd(cx, X_CORE) != core))) { chip_refuse(cx, "chip_conflict", "--target names another target than the chip ", rdp(cx, X_CHIP_NAME), "; leave it out"); }
+    wr(cx, X_TARGET, target);
+    wr(cx, X_CORE, core);
+}
+# rv32e or rv32i, then letters in this order; the letters m, a and c are known
+$fn: chip_riscv(ptr cx) -> void {
+    $var: ptr isa <- chip_need(cx, "riscv.isa");
+    $var: int64 lacks <- RV_NO_MULTIPLY | RV_NO_ATOMICS;
+    $if (str_eq(isa, "rv32imac") || str_eq(isa, "rv32ima")) { lacks <- 0; }
+    $else $if (str_eq(isa, "rv32imc") || str_eq(isa, "rv32im")) { lacks <- RV_NO_ATOMICS; }
+    $else $if (str_eq(isa, "rv32ic") || str_eq(isa, "rv32i")) { lacks <- RV_NO_MULTIPLY | RV_NO_ATOMICS; }
+    $else $if (str_eq(isa, "rv32emc") || str_eq(isa, "rv32em")) { lacks <- RV_NO_ATOMICS | RV_EMBEDDED; }
+    $else $if (str_eq(isa, "rv32ec") || str_eq(isa, "rv32e")) { lacks <- RV_NO_MULTIPLY | RV_NO_ATOMICS | RV_EMBEDDED; }
+    $else { chip_bad_value(cx, "riscv.isa", "one of rv32imac, rv32ima, rv32imc, rv32im, rv32ic, rv32i, rv32emc, rv32em, rv32ec, rv32e"); }
+    wr(cx, X_RV_FEATURES, lacks);
+    wrp(cx, X_ASSEMBLER_CPU, join_text(cx, "-march=", join_text(cx, isa, "_zicsr_zifencei")));
+}
+# reads the chip of the command line and sets what the compiler needs of it
+$fn: chip_apply(ptr cx) -> void {
+    $var: ptr name <- rdp(cx, X_CHIP_NAME);
+    $var: ptr sets <- rdp(cx, X_CHIP_SETS);
+    $if (name as int64 == 0) {
+        $if (list_len(sets) != 0 || rdp(cx, X_CHIP_FOLDER) as int64 != 0 || rdp(cx, X_STARTUP_OUT) as int64 != 0 || rdp(cx, X_SCRIPT_OUT) as int64 != 0) { chip_refuse(cx, "chip_conflict", "--chip-set, --chip-folder, --startup-out and --script-out go with --chip", "", ""); }
+        $ret;
+    }
+    wrp(cx, X_CHIP, list_new(cx));
+    chip_load(cx, name, 0);
+    $var: int64 i <- 0;
+    $while (i < list_len(sets)) { chip_override(cx, list_get(sets, i) as ptr); i <- i + 1; }
+    chip_target(cx);
+    # a chip runs firmware unless the build says it is a kernel
+    $if (rd(cx, X_PROFILE_GIVEN) == 0) { wr(cx, X_PROFILE, PROFILE_FIRMWARE); }
+    $var: int64 target <- rd(cx, X_TARGET);
+    $if (target == TARGET_AVR) {
+        wrp(cx, X_ASSEMBLER_CPU, join_text(cx, "-mmcu=", chip_need(cx, "cpu")));
+        $if (chip_is(cx, "avr.calls", "short")) { wr(cx, X_AVR_SHORT, 1); }
+        $else $if (!chip_is(cx, "avr.calls", "long")) { chip_bad_value(cx, "avr.calls", "long (CALL and JMP) or short (RCALL and RJMP alone)"); }
+    }
+    $if (target == TARGET_RISCV32) { chip_riscv(cx); }
+    $if (target == TARGET_XTENSA) {
+        $if (chip_is(cx, "xtensa.abi", "call0")) { wr(cx, X_XT_CALL0, 1); }
+        $else $if (!chip_is(cx, "xtensa.abi", "windowed")) { chip_bad_value(cx, "xtensa.abi", "windowed or call0"); }
+    }
+}
+# whether mvc writes start up code and a linker script for the images of this build
+$fn: chip_starts(ptr cx) -> bool { $ret chip_given(cx) && !chip_is(cx, "startup", "none"); }

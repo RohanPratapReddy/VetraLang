@@ -1,0 +1,108 @@
+$lang: 6;
+# mvc: the linker script of a chip. Two memories are named: code and data. data.load says how initialised data gets there: "copy" (it is kept
+# in the code memory and the start up code copies it) or "loaded" (a loader puts the whole image into memory; constants then lie in the data
+# memory, because some instruction memories take 32 bit accesses alone). The stack starts at the top of the data memory; below it the script
+# leaves stack.margin bytes over the zeroed data for the report of an overflow, and refuses an image that leaves less than stack.least.
+
+$fn: chip_hex(ptr cx, ptr b, int64 v) -> void {
+    buf_str(cx, b, "0x");
+    $var: int64 shift <- 60;
+    $while (shift > 0 && ((v >&s shift) & 15) == 0) { shift <- shift - 4; }
+    $while (shift >= 0) {
+        $var: int64 d <- (v >&s shift) & 15;
+        $if (d < 10) { buf_byte(cx, b, 48 + d); } $else { buf_byte(cx, b, 87 + d); }
+        shift <- shift - 4;
+    }
+}
+$fn: chip_line(ptr cx, ptr b, ptr text) -> void { buf_str(cx, b, text); buf_byte(cx, b, 10); }
+$fn: chip_with(ptr cx, ptr b, ptr before, int64 v, ptr after) -> void {
+    buf_str(cx, b, before);
+    chip_hex(cx, b, v);
+    chip_line(cx, b, after);
+}
+$fn: chip_memory(ptr cx, ptr b, ptr name, int64 origin, int64 size) -> void {
+    buf_str(cx, b, name);
+    buf_str(cx, b, " : ORIGIN = ");
+    chip_hex(cx, b, origin);
+    chip_with(cx, b, ", LENGTH = ", size, "");
+}
+# the symbols of the stack and the test of its room; top is the first address above it, as the processor counts addresses
+$fn: chip_stack_symbols(ptr cx, ptr b, ptr bss_end, int64 top) -> void {
+    $var: int64 margin <- chip_number(cx, "stack.margin");
+    buf_str(cx, b, "  __mvc_stack_limit = ALIGN(");
+    buf_str(cx, b, bss_end);
+    chip_with(cx, b, " + ", margin, ", 16);");
+    chip_with(cx, b, "  __mvc_stack_top = ", top, ";");
+    buf_str(cx, b, "  ASSERT(__mvc_stack_limit + ");
+    chip_hex(cx, b, chip_number(cx, "stack.least"));
+    chip_line(cx, b, " <= __mvc_stack_top, \"mvc: less room is left for the stack than the chip description asks for (stack.least)\")");
+}
+$fn: chip_bss(ptr cx, ptr b) -> void {
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(8); __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(8); __mvc_bss_end = .; } > data");
+}
+# AVR: the data space lies at 0x800000 for the linker. Constants are read as data, so they are copied there with the initialised data; a core
+# whose program memory is also seen in the data space (rodata: mapped, at rodata.map) reads them in place. The initialised data is loaded
+# right behind the vectors, where LPM reaches it on the large devices too.
+$fn: chip_script_avr(ptr cx, ptr b) -> void {
+    $var: int64 code <- chip_number(cx, "code.size");
+    $var: int64 origin <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $var: bool mapped <- chip_is(cx, "rodata", "mapped");
+    $if (!mapped && !chip_is(cx, "rodata", "copied")) { chip_bad_value(cx, "rodata", "copied or mapped for AVR"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", chip_number(cx, "code.origin"), code);
+    chip_memory(cx, b, "  data", 0x800000 + origin, size);
+    $if (mapped) { chip_memory(cx, b, "  mapped", 0x800000 + chip_number(cx, "rodata.map"), code); }
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
+    $if (mapped) { chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.data .data.*) . = ALIGN(2); __mvc_data_end = .; } > data AT> code"); }
+    $else { chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.data .data.*) *(.rodata .rodata.*) . = ALIGN(2); __mvc_data_end = .; } > data AT> code"); }
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code");
+    $if (mapped) {
+        chip_line(cx, b, "  .rodata ORIGIN(mapped) + ADDR(.text) + SIZEOF(.text) : AT(ADDR(.text) + SIZEOF(.text)) { *(.rodata .rodata.*) } > mapped");
+        chip_line(cx, b, "  ASSERT(ADDR(.text) + SIZEOF(.text) + SIZEOF(.rodata) <= LENGTH(code), \"mvc: the image is larger than the program memory\")");
+    }
+    chip_bss(cx, b);
+    chip_stack_symbols(cx, b, "(__mvc_bss_end & 0xffff)", origin + size);
+    chip_line(cx, b, "}");
+}
+# the 32 bit chips. Order in the code memory: boot block of the chip (rp2040), vector table, boot block (rp2350), start up code, code.
+$fn: chip_script_wide(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $if (!loaded && !chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy or loaded"); }
+    $var: ptr boot <- chip_need(cx, "boot");
+    $var: int64 size <- chip_number(cx, "data.size");
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", chip_number(cx, "code.origin"), chip_number(cx, "code.size"));
+    chip_memory(cx, b, "  data", chip_number(cx, "data.origin"), size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    $if (str_eq(boot, "rp2040")) { chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code"); }
+    chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
+    $if (str_eq(boot, "rp2350")) { chip_line(cx, b, "  .boot : { KEEP(*(.mvc.boot)) } > code"); }
+    # the literals of Xtensa code are loaded from below the instruction that reads them
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init.literal)) KEEP(*(.mvc.init)) *(.literal .literal.*) *(.text .text.*) . = ALIGN(8); } > code");
+    $if (loaded) {
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) } > data");
+        chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data");
+    } $else {
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(8); } > code");
+        chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data AT> code");
+    }
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_bss(cx, b);
+    chip_stack_symbols(cx, b, "__mvc_bss_end", chip_number(cx, "data.origin") + size);
+    $if (str_eq(boot, "rp2040")) { chip_line(cx, b, "  ASSERT(SIZEOF(.boot) == 256, \"mvc: the boot block of this chip is 256 bytes\")"); }
+    chip_line(cx, b, "}");
+}
+$fn: chip_script(ptr cx) -> ptr {
+    $var: ptr b <- buf_new(cx, 4096);
+    buf_str(cx, b, "/* written by mvc from the description of the chip ");
+    buf_str(cx, b, rdp(cx, X_CHIP_NAME));
+    chip_line(cx, b, " */");
+    chip_line(cx, b, "ENTRY(mvc_reset)");
+    $if (rd(cx, X_TARGET) == TARGET_AVR) { chip_script_avr(cx, b); } $else { chip_script_wide(cx, b); }
+    $ret b;
+}

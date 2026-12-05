@@ -8,6 +8,10 @@ $lang: 6;
 # the largest frame, so that every place in it is a positive 16 bit displacement
 $const: int64 AVR_LARGEST_FRAME <- 32000;
 
+# CALL and JMP, or RCALL and RJMP alone on a core without them: the linker refuses a target that is out of their reach
+$fn: avr_call_word(ptr cx) -> ptr { $if (rd(cx, X_AVR_SHORT) != 0) { $ret "    rcall "; } $ret "    call "; }
+$fn: avr_jump_word(ptr cx) -> ptr { $if (rd(cx, X_AVR_SHORT) != 0) { $ret "    rjmp "; } $ret "    jmp "; }
+$fn: avr_call_to(ptr cx, ptr name) -> void { out_named(cx, avr_call_word(cx), name, ""); }
 # whether the symbol is a function, whose address is a word address
 $fn: avr_function_name(ptr cx, ptr name) -> bool {
     $var: ptr fs <- rdp(cx, X_FUNCTIONS);
@@ -52,7 +56,8 @@ $fn: avr_prologue(ptr cx, ptr rf) -> void {
         out_line(cx, "    cpc r29, r27");
         avr_to(cx, "brsh", label);
         avr_ok(cx, below);
-        out_with(cx, "    jmp .Lbs", site, "");
+        out_text(cx, avr_jump_word(cx));
+        out_with(cx, ".Lbs", site, "");
         avr_ok(cx, label);
     }
     avr_set_stack(cx);
@@ -90,7 +95,7 @@ $fn: avr_stubs(ptr cx) -> void {
             out_with(cx, "    ldi r21, hi8(.Lbf", rd(s, BS_FILE), ")");
         }
         avr_constant(cx, 16, rd(s, BS_LINE), 4);
-        out_line(cx, "    call mvc_bare_report");
+        avr_call_to(cx, "mvc_bare_report");
         i <- i + 1;
     }
     list_cut(pending, 0);
@@ -171,7 +176,7 @@ $fn: avr_runtime(ptr cx) -> void {
     out_line(cx, "    brne 1f");
     out_line(cx, "    ldi r26, 1");
     out_line(cx, "    sts mvc_bare_reporting, r26");
-    out_line(cx, "    call mvc_trap_report");
+    avr_call_to(cx, "mvc_trap_report");
     out_line(cx, "1:");
     out_line(cx, "    cli");
     out_line(cx, "2:");

@@ -124,7 +124,7 @@ $fn: avr_test_zero(ptr cx, int64 first, int64 n) -> void {
 # the trap of a kind: in a development build a jump to the stub of the line; otherwise, as AVR has no instruction that is certain to fault,
 # interrupts are masked and the processor stays at one place
 $fn: avr_trap(ptr cx, int64 kind) -> void {
-    $if (bare_on(cx)) { out_with(cx, "    jmp .Lbs", bare_site(cx, kind), ""); $ret; }
+    $if (bare_on(cx)) { out_text(cx, avr_jump_word(cx)); out_with(cx, ".Lbs", bare_site(cx, kind), ""); $ret; }
     out_line(cx, "    cli");
     out_line(cx, "98:");
     out_line(cx, "    rjmp 98b");
@@ -239,7 +239,7 @@ $fn: avr_computed(ptr cx, ptr rf, ptr helper, int64 d, int64 a, int64 b, int64 w
     }
     avr_get(cx, rf, a, AVR_A, 8);
     avr_get(cx, rf, b, AVR_B, 8);
-    out_named(cx, "    call ", helper, "");
+    avr_call_to(cx, helper);
     # the 64 bit answer of a narrower division must be the extension of its own low part
     $if ((w & W_CHECK_OVERFLOW) != 0) { avr_check_fits(cx, w); }
     avr_store_result(cx, rf, w, d);
@@ -254,7 +254,7 @@ $fn: avr_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) ->
     $if (test as int64 != 0) {
         avr_get(cx, rf, a, AVR_A, 8);
         avr_get(cx, rf, b, AVR_B, 8);
-        out_named(cx, "    call ", test, "");
+        avr_call_to(cx, test);
         avr_test_zero(cx, 22, 4);
         avr_check(cx, "breq", TRAP_OVERFLOW);
     }
@@ -264,7 +264,7 @@ $fn: avr_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) ->
     $var: bool arithmetic <- false;
     $if (op == B_ADD) { avr_chain(cx, "add", "adc", AVR_A, AVR_B, 8); arithmetic <- true; }
     $else $if (op == B_SUB) { avr_chain(cx, "sub", "sbc", AVR_A, AVR_B, 8); arithmetic <- true; }
-    $else $if (op == B_MUL) { out_line(cx, "    call mvc_avr_multiply"); }
+    $else $if (op == B_MUL) { avr_call_to(cx, "mvc_avr_multiply"); }
     $else $if (op == B_AND) { avr_chain(cx, "and", "and", AVR_A, AVR_B, 8); }
     $else $if (op == B_OR) { avr_chain(cx, "or", "or", AVR_A, AVR_B, 8); }
     $else $if (op == B_XOR) { avr_chain(cx, "eor", "eor", AVR_A, AVR_B, 8); }
@@ -391,7 +391,7 @@ $fn: avr_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void 
         avr_get(cx, rf, list_get(args, 2 * i), list_get(places, i), round_up(size_of_width(list_get(widths, i)), 2));
         i <- i + 1;
     }
-    $if (name as int64 != 0) { out_named(cx, "    call ", name, ""); }
+    $if (name as int64 != 0) { avr_call_to(cx, name); }
     $else {
         # ICALL takes the word address from Z
         avr_address(cx, rf, target);
@@ -490,7 +490,7 @@ $fn: avr_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
 
 # ---- instructions -----------------------------------------------------------------------------------------------------------------------
 $fn: avr_jump(ptr cx, ptr rf, ptr kind, int64 label) -> void {
-    out_text(cx, "    jmp ");
+    out_text(cx, avr_jump_word(cx));
     rv_local_label(cx, rf, kind, label);
     out_byte(cx, 10);
 }
