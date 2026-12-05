@@ -22,18 +22,26 @@ if [ ! -x "$TC/dec" ]; then
   rm -rf "$TC"; mv "$W" "$TC"
 fi
 W=$TMP/compl_build_$$; mkdir -p "$W"; trap 'rm -rf "$W"' EXIT
-: > "$W/compl.vtra"
-parts boot | while read -r p; do
-  cat "$HERE/$p" >> "$W/compl.vtra"; printf '\n' >> "$W/compl.vtra"
-done
+# line 1 of a source file says how an executor runs it ("# [$sync]: [$all]" or "# [$async]: [$all]"). A joined unit has a tag on its first
+# line, and every part keeps its own tag line, which then marks the text up to the next one; a part without a tag gets the tag of the unit,
+# so that it does not take the tag of the part before it
+TAG='# [$sync]: [$all]'
+join() {
+  printf '%s\n' "$TAG" > "$2"
+  for p in $(parts "$1"); do
+    case $(sed -n 1p "$HERE/$p") in
+      '# [$sync]: [$all]'* | '# [$async]: [$all]'*) ;;
+      *) printf '%s\n' "$TAG" >> "$2" ;;
+    esac
+    cat "$HERE/$p" >> "$2"; printf '\n' >> "$2"
+  done
+}
+join boot "$W/compl.vtra"
 # the prelude is read from its source file at run time; the compiler knows where it was built from
 printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$HERE" >> "$W/compl.vtra"
 "$TC/dec" "$W/compl.vtra" -o "$W/boot"
 # the full compiler: the full parts of vpi.vtra, built with the bootstrap compiler in the first-stage dialect
-: > "$W/full.vtra"
-parts full | while read -r p; do
-  cat "$HERE/$p" >> "$W/full.vtra"; printf '\n' >> "$W/full.vtra"
-done
+join full "$W/full.vtra"
 printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$HERE" >> "$W/full.vtra"
 "$W/boot" --seed-dialect --profile=release "$W/full.vtra" -o "$W/stage2"
 # stage2 was built by the bootstrap compiler (function section back end); stage3 and stage4 are built by compilers whose back end reads the core, so

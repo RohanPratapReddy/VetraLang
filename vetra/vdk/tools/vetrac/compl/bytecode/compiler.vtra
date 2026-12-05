@@ -1,3 +1,4 @@
+# [$sync]: [$all]
 # ============================================================================
 # SECTION: exact decimal to binary floating point (was float.vtra)
 # ============================================================================
@@ -2066,6 +2067,8 @@ $fn: mod_load(ptr cx, ptr path) -> int64 {
     $if (rd(cx, C_MCAN) == 0) { wr(cx, C_MCAN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
     wr(rd(cx, C_MCAN) as ptr, n * 8, path_canon(cx, path) as int64);
     wr(cx, M_COUNT, n + 1);
+    # the tag of the file is read from the text as written, before a rewrite of the layout blanks it
+    file_tag_load(cx, n);
     layout_load(cx, n);
     $ret n;
 }
@@ -13315,6 +13318,7 @@ $fn: parse_top_level(ptr cx) -> void {
     wr(cx, P_IMPL, 0 - 1);
     wr(cx, P_SEEN_DECL, 0);
     lex_init(cx); lex_next(cx);
+    file_tag_said(cx);
     $loop {
         skip_semis(cx);
         $var: int64 k <- rd(cx, L_KIND);

@@ -92,7 +92,29 @@ All of it is Vetra source in `compl`'s library (`prelude.vtra`).
 A program that names none of these carries none of their code (checked for a trivial program: its output is byte for byte the one made before they
 were added). **Kernel preset:** refused. A runtime over storage that the program supplies is not written.
 
-## 6. `$sync` marks
+## 6. Marks: file tags and `$sync`
+
+### 6.0 The tag of a file (owner, 2026-12-05)
+
+```text
+# [$sync]: [$all]
+# [$async]: [$all]
+```
+
+| Rule | Meaning |
+| :--- | :--- |
+| place | line 1, column 1, alone (trailing blanks allowed); `$lang: 6;` follows. It is a comment: every stage that does not know it reads the file unchanged |
+| reach | marks everything in the file for the executor and the interpreter |
+| later lines | in a file whose line 1 is a tag, a later line of exactly the same form marks what follows it up to the next such line; in a file without a tag on line 1 such a line is an ordinary comment |
+| precedence | the nearest mark wins: the mark on a function, then the mark on its struct, class or `$impl` block (the block's before the struct's), then the tag line above it. A mark may be of the opposite kind to the tag |
+| a struct's mark | covers its methods, including those of `$impl` blocks that carry no mark of their own. A struct without methods has no code: the mark then says nothing about its data, layout or the functions that use it |
+| other selectors | only `[$all]` is defined; a line 1 that starts as a tag and is written otherwise is refused |
+| not the sync tag | `# <SYNC::..>` is a different comment, keeps its meaning and changes native code |
+| native code in `compl` | unchanged. `$sync` says what native code does, so nothing is said; an `$async` tag (and any tag when VBF or DCVBF is asked for) is answered with the warning `E1-2475` |
+| `$async $struct`, `$async $cls`, `$async $impl` | accepted as marks of the container, with the same warning; they make no method a task natively. `$async $fn` and `$async $mtd` written on the function itself behave as before |
+| joined units | the builder (`vcmd/build_compl.sh`) writes a tag as line 1 of the unit, every part keeps its own tag line, and a part without one gets the unit's tag so that it does not inherit the part before it |
+
+All sources of `compl`, its prelude and its word table are tagged `$sync`.
 
 ### 6.1 Grammar
 
@@ -108,11 +130,11 @@ target   = function | method | class | struct | variable or container declaratio
 
 | Place | Targets accepted |
 | :--- | :--- |
-| module level | `$fn` (also after `$unsafe`, `$const_time`, `$comptime`, `$extern`, decorators), `$cls`, `$struct`, `$var`, `$global`, `$main` |
+| module level | `$fn` (also after `$unsafe`, `$const_time`, `$comptime`, `$extern`, decorators), `$cls`, `$struct`, `$impl`, `$var`, `$global`, `$main` |
 | class or `$impl` body | `$mtd`, `$method`, `$fn`, `$static`, `$unsafe`, decorators |
 | inside a body | a block `{ }`, `$var`, `$global` |
 
-A thing is marked `$sync` or `$async`, never both (refused). Anything else after `$sync` is refused by name.
+One thing is marked `$sync` or `$async`, never both at once (refused). Anything else after `$sync` is refused by name.
 
 ### 6.2 Meanings (all proposed)
 
@@ -135,8 +157,9 @@ Further words (a barrier of all marked tasks, an "until" condition) are not defi
 and generates the same code. `$sync $async` and unknown clauses are errors. Names after `$from`, `$to` and `$with` are not resolved yet. Code that
 needs native waiting and joining uses the sync tag `# <SYNC::..>`.
 
-**VBF and DCVBF:** the record below is not written yet, so a request for either (`--emit-vbf`, `--emit-dcvbf`) with a mark in the program is
-refused: a mark is never dropped silently.
+**VBF and DCVBF:** the record below is not written yet, so a request for either (`--emit-vbf`, `--emit-dcvbf`) with a `$sync` mark in the
+program is refused: a mark is never dropped silently. A file tag is not recorded either; it is answered with the warning, not refused, because
+the library carries one.
 
 ### 6.4 Clashes with existing uses (all stay valid)
 
@@ -164,7 +187,8 @@ Requirements only; the executor is held and is not the compiler's work. None of 
 | blocking calls | every system or foreign call that may block, marked blocking; a foreign call counts as blocking unless declared otherwise | a blocking call must not stop the other tasks of a worker |
 | asynchronous functions | the function flag (and the feature bit) for `$async` | callers must know a handle comes back |
 | sync marks | proposed as rows of the core section of the sync tag ([`../vbf/36-sync-region-lowering.md`](../vbf/36-sync-region-lowering.md), kind 23) with a new form value `3` (mark): function, first instruction, count, region, flags (whole function), wait (`$on`), axis mask (`$at`, `$order`, `$timeout`), and name references for `$from`, `$to`, `$with` | the executor honours the mark without the source |
-| DCVBF | the written mark text with its extent | recovery of the source form |
+| file tags | the effective mark of every function after the precedence of Section 6.0, so that the executor needs no source | a tag is a comment and is lost with the source text |
+| DCVBF | the written mark text with its extent, tag lines included | recovery of the source form |
 
 **Meaning is fixed:** the executor may only reorder or run beside each other what the program's meaning allows. Effects of one task keep their
 order, a value is complete before its first use, and a program computes under the executor what it computes natively; where a program has several
@@ -175,5 +199,5 @@ routines, only interleavings at suspension and safe points are allowed.
 | Question | Taken until answered |
 | :--- | :--- |
 | the meanings of Sections 4 and 6.2 | as proposed |
-| whether the sources of `compl` and its library are to carry `$sync` and `$async` marks, as `mvc`'s must | not marked |
+| whether the library trees outside `compl` that `compl` compiles are to carry tags | their owners' work |
 | whether a native warning for marks is wanted, or silence with only this page | warning, once per file |

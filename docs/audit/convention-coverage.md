@@ -72,6 +72,7 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 | `@cls: "C"` with `$mtd:` (adds) and `@mtd:` (defines anew), bare and after `$overload` (the class `"C.v"`); parameter lists, attributes, `reload` and `$fslf` in them refused; a class or version called by quoted name `"C.v"(..)` | compiled into the compiler; a probe compiled, not run (`lang/class_modified`) |
 | asynchronous words ([`../platform/vdk/31-async-and-sync-words.md`](../platform/vdk/31-async-and-sync-words.md)): `$future`, `$promise`, `$present`, `$past`, `$request`, `$semaphore`, `$interval`, `handle.wait_ns`; further words refused by name | library in `prelude.vtra`; a probe compiled, not run (`lang/async_words`) |
 | `$sync` marks with clauses: checked, warned that native code is unchanged, refused when VBF or DCVBF is asked for | a probe compiled, not run (`lang/sync_marks`) |
+| the file tag `# [$sync]: [$all]` / `# [$async]: [$all]` on line 1, container marks `$async $struct`/`$cls`/`$impl`, `$sync $impl`; all `compl` sources tagged `$sync`; `vcmd/build_compl.sh` writes the tag of joined units | compiled; two probes compiled, not run; the build from the seed with the tagged sources is recorded in the commit |
 
 ## 3. Contradictions and questions for the owner
 

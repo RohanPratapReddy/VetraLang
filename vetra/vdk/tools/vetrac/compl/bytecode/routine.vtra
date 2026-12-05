@@ -1,3 +1,4 @@
+# [$sync]: [$all]
 # SECTION: routines
 # An "$async $fn" and a spawned expression ("$spawn e", "~> $routine:"f"(args)") run as tasks on stacks of their own (prelude: routines). The body becomes a
 # closure over the parameters (a spawned expression: over the variables it names, evaluated before the task first waits) and a handle is returned.
@@ -305,6 +306,64 @@ $fn: async_refused(ptr cx, ptr p, int64 n, int64 at) -> bool {
 
 # ---- "$sync" marks: the executor and the interpreter run the marked thing synchronously -------------------------------------
 $const: int64 C_SYNCSAID <- 4008;
+# ---- the tag of a file: line 1 "# [$sync]: [$all]" or "# [$async]: [$all]" marks everything in the file for an executor --------
+# in a file tagged so, a later line of the same form (column 1) marks what follows it up to the next one. A mark written on a function wins
+# over the mark of its struct or "$impl", which wins over a tag line. The tag is a comment: native code is the same with it and without it.
+# TAG_SYNC, TAG_ASYNC, TAG_BAD for a first line that starts like a tag and is not one, 0 without one
+$fn: tag_line(ptr src, int64 n, int64 i, ptr text) -> bool {
+    $var: int64 len <- str_len(text);
+    $if (i + len > n || !mem_eq(src + i, text, len)) { $ret false; }
+    i <- i + len;
+    $while (i < n && (load_u8(src + i) == 32 || load_u8(src + i) == 9 || load_u8(src + i) == 13)) { i <- i + 1; }
+    $ret i >= n || load_u8(src + i) == 10;
+}
+$fn: file_tag_of(ptr src, int64 n) -> int64 {
+    $var: int64 i <- 0;
+    $if (n >= 3 && load_u8(src) == 0xEF) { i <- 3; }
+    $if (tag_line(src, n, i, "# [$sync]: [$all]")) { $ret TAG_SYNC; }
+    $if (tag_line(src, n, i, "# [$async]: [$all]")) { $ret TAG_ASYNC; }
+    $if (i + 9 <= n && mem_eq(src + i, "# [$sync]", 9)) { $ret TAG_BAD; }
+    $if (i + 10 <= n && mem_eq(src + i, "# [$async]", 10)) { $ret TAG_BAD; }
+    $ret 0;
+}
+$fn: file_tag(ptr cx, int64 m) -> int64 {
+    $if (rd(cx, C_FILETAGS) == 0 || m < 0) { $ret 0; }
+    $ret rd(rd(cx, C_FILETAGS) as ptr, m * 8);
+}
+$fn: file_tag_load(ptr cx, int64 m) -> void {
+    $var: ptr rec <- mod_rec(cx, m);
+    $if (rd(cx, C_FILETAGS) == 0) { wr(cx, C_FILETAGS, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+    $var: ptr src <- rd(rec, 8) as ptr;
+    $var: int64 n <- rd(rec, 16);
+    $var: int64 tag <- file_tag_of(src, n);
+    # in a tagged file a later line that is a tag marks what follows it: one "$async" part is enough for the file to be said
+    $if (tag == TAG_SYNC) {
+        $var: int64 i <- 1;
+        $while (i < n && tag == TAG_SYNC) {
+            $if (load_u8(src + i - 1) == 10 && tag_line(src, n, i, "# [$async]: [$all]")) { tag <- TAG_ASYNC; }
+            i <- i + 1;
+        }
+    }
+    wr(rd(cx, C_FILETAGS) as ptr, m * 8, tag);
+}
+# when a module is read: a tag that changes nothing here is said. "# [$sync]: [$all]" is what native code does; "# [$async]: [$all]" changes
+# nothing in it; neither is recorded in VBF or DCVBF yet
+$fn: file_tag_said(ptr cx) -> void {
+    $var: int64 tag <- file_tag(cx, rd(cx, P_MOD));
+    $if (tag == 0 || rd(cx, C_QUIET) == 1) { $ret; }
+    $if (tag == TAG_BAD) { diag_emit(cx, E_UNSUPPORTED, 0, "the tag of a file is written \"# [$sync]: [$all]\" or \"# [$async]: [$all]\" alone on line 1"); $ret; }
+    $if (tag == TAG_ASYNC || rd(cx, C_EMIT_VBF) != 0 || rd(cx, C_DCV) != 0) { diag_emit(cx, E_SYNC_MARK_NATIVE, 0, "said at the tag of the file"); }
+}
+# at "$async" before a struct, a class or an "$impl": a mark of the container, which covers its methods and makes none of them a task here
+$fn: at_container_mark(ptr cx) -> bool {
+    $if (!at_word(cx, "$async")) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    lex_next(cx);
+    $var: bool yes <- at_word(cx, "$struct") || at_word(cx, "$cls") || at_word(cx, "$impl");
+    lex_restore(cx, sv);
+    $ret yes;
+}
 # "$sync [ ( clause, .. ) ]" before a function, a method, a class, a struct, a variable (a container) or a block. Compiled native code runs
 # as written, so a mark changes nothing there; this is said with a warning at each mark. A request for VBF or DCVBF with a mark is refused,
 # because the record the executor would read is not written yet (the sync tag "# <SYNC::..>" is the form that changes native code)
@@ -354,7 +413,7 @@ $fn: sync_mark(ptr cx, int64 where) -> bool {
         diag_emit(cx, E_UNSUPPORTED, at, "a thing is marked \"$sync\" or \"$async\", not both");
         $ret false;
     }
-    $if (where == 0) { fits <- fits || sync_one_of(cx, "$fn", "$cls", "$struct") || sync_one_of(cx, "$main", "$unsafe", "$const_time") || sync_one_of(cx, "$comptime", "$extern", "$@"); }
+    $if (where == 0) { fits <- fits || sync_one_of(cx, "$fn", "$cls", "$struct") || sync_one_of(cx, "$main", "$unsafe", "$const_time") || sync_one_of(cx, "$comptime", "$extern", "$@") || at_word(cx, "$impl"); }
     $if (where == 1) { fits <- sync_one_of(cx, "$fn", "$mtd", "$method") || sync_one_of(cx, "$static", "$unsafe", "$@"); }
     $if (where == 2) { fits <- fits || tok_is_op(cx, op1(123)); }
     $if (!fits) {
@@ -445,6 +504,10 @@ $fn: parse_chan_expr(ptr cx) -> void {
 
 # "$async" or "$comptime" before a declaration
 $fn: async_mark(ptr cx) -> void {
+    $if (at_container_mark(cx)) {
+        $if (rd(cx, C_QUIET) != 1) { diag_emit(cx, E_SYNC_MARK_NATIVE, rd(cx, L_START), "said at the mark of the container"); }
+        lex_next(cx); $ret;
+    }
     $if (at_word(cx, "$async")) { wr(cx, C_ASYNCW, 1); }
     $if (at_word(cx, "$const_time")) { wr(cx, C_CTNEXT, 1); wr(cx, C_SECUSED, 1); }
     lex_next(cx);
