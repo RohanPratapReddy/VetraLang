@@ -18,6 +18,7 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | RISC-V RV32IMAC, `ilp32` (`--target=riscv32`; `back/riscv32/`) | built, firmware and kernel profiles | **bytes**, the same test | none |
 | RV32 without M or A, RV32E | built, selected by a chip description ([29-mvc-chips.md](29-mvc-chips.md)) | images linked once; the routines that replace missing instructions never run | none |
 | RV32 with floating registers | none | | none |
+| 32 bit x86, 80486 and later (`--target=i386` or `x86`; `back/x86/`) | written 2026-12-05, firmware and kernel profiles; integer code, flat memory | **syntax**: test parts and the toolkit facades assembled with the host `as`, parts of the disassembly read; nothing linked or run. Section 9 | none |
 | WebAssembly `wasm32` with bulk memory and atomics (`--target=wasm32`; `back/wasm/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/wasm_target`); never linked (no WebAssembly linker here) or executed | none |
 | Xtensa, Core Architecture with the Windowed Register Option, little-endian (`--target=xtensa`; `back/xtensa/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/xtensa_target`); never linked or executed | none |
 | AVR: AVRe, AVRe+, AVRxm, AVRxt with a 16 bit program counter and `CALL`, `JMP` (`--target=avr`, assembled as `avr5`; `back/avr/`) | built, firmware and kernel profiles, relocatable objects | **bytes**: assembles with `clang` (`run/avr_target`); never linked or executed | none |
@@ -179,3 +180,19 @@ avr-gcc ABI; Cadence, Xtensa Instruction Set Architecture Summary (RI-2021.8), s
 
 Constant data of AVR lies in the data space (no use of program memory for data). The last row is what a build without a chip leaves to the program;
 with `--chip` `mvc` writes the start up code, vector table and linker script, and Xtensa may be built for CALL0: [29-mvc-chips.md](29-mvc-chips.md).
+
+## 9. 32 bit x86 (written 2026-12-05, syntax compiled only)
+
+| Subject | 32 bit x86 |
+| :--- | :--- |
+| processors | 80486 and later: generated code is assembled under `.arch i486` without the floating point unit; `$asm` blocks may use anything the assembler knows |
+| calls | System V i386: every argument on the stack (4 or 8 bytes), results in `eax` and `edx`, `ebx`, `esi`, `edi` and `ebp` kept by the called function, stack on 16 at a call |
+| layout | 64 bit integers in structures on a multiple of 4, as that convention has them; agreement with a C compiler is not tested |
+| `$asm` | `$target <- "x86"` (`i386`), Intel syntax; inputs in `eax`, `ecx`, `edx`, `ebx`, `esi`, `edi`, output from `eax` |
+| interrupts | `@interrupt` functions save the eight general registers and end in `IRETL`; `(frame, uint32 code)` for vectors with an error code. Segment registers are not reloaded |
+| atomics | one, two and four bytes (`LOCK CMPXCHG`, `LOCK XADD`, `XCHG`); 64 bit atomics and volatile accesses are refused |
+| development run time | as Section 6; `mvc_fault_entry` for vectors without an error code, `mvc_fault_entry_code` for those with; both take it that the privilege level did not change |
+| images | `-c` and `-S` use the host `as --32`; a link uses `ld -m elf_i386` (or `--ld`) with the program's script. No start up code, no multiboot header, no chip descriptions |
+| memory | one flat model; `ds` and `es` name the same memory (copies use string instructions) |
+| refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls |
+| core library | `ports`, `timer` (two word ticks) and the kernel spinlock have 32 bit x86 forms; `interrupts` (the table of x86_64), paging, privilege, faults and context switching do not |

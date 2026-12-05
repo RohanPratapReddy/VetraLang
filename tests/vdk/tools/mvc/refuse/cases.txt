@@ -2529,6 +2529,20 @@ $fn: go(*uint8 p) -> uint8 { $ret p[5000000000]; }
 $fn: go(f32 x) -> f32 { $ret x + x; }
 === narrow_system_call | profile_refused | --profile=firmware --target=riscv32
 $fn: go() -> i64 { $ret $sys_call(39); }
+=== x86_user_profile | unsupported_target | --target=i386
+$fn: go() -> void { }
+=== x86_position_independent | unsupported_target | --profile=kernel --target=x86 --pic
+$fn: go() -> void { }
+=== x86_wide_atomic | access_too_wide | --profile=kernel --target=i386
+$var: uint64 word;
+$fn: go() -> uint64 { $ret atomic_load(&word, MemoryOrder::SeqCst); }
+=== x86_frame_register_clobber | bad_assembly | --profile=kernel --target=i386
+$fn: go() -> void { $unsafe { $asm: ($target <- "x86", $clobber <- ("ebp")) { nop } } }
+=== x86_wide_error_code | bad_interrupt | --profile=kernel --target=i386
+@interrupt
+$fn: go(ptr frame, uint64 code) -> void { }
+=== x86_floating_point | floating_disabled | --profile=kernel --target=i386
+$fn: go(f32 x) -> f32 { $ret x + x; }
 === wasm_user_profile | unsupported_target | --target=wasm32
 $fn: go() -> void { }
 === wasm_assembly | unsupported_target | --profile=kernel --target=wasm32

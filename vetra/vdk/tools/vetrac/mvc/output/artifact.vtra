@@ -41,6 +41,7 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_WASM32) { w_emit(cx); }
     $else $if (target == TARGET_XTENSA) { xt_emit(cx); }
     $else $if (target == TARGET_AVR) { avr_emit(cx); }
+    $else $if (target == TARGET_X86) { i3_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
     debug_finish(cx);
     $ret rdp(cx, X_OUT);
@@ -103,9 +104,9 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, source);
         $ret run_tool(cx, l, "assembling");
     }
-    $if (target == TARGET_X86_64) {
+    $if (target == TARGET_X86_64 || target == TARGET_X86) {
         $var: ptr l <- command_list(cx, rdp(cf, CF_ASSEMBLER));
-        add_word(cx, l, "--64");
+        $if (target == TARGET_X86) { add_word(cx, l, "--32"); } $else { add_word(cx, l, "--64"); }
         add_word(cx, l, "-o");
         add_word(cx, l, object);
         add_word(cx, l, source);
@@ -219,6 +220,10 @@ $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $var: bool converted <- rd(cf, CF_FORMAT) == FORMAT_BINARY && rd(cx, X_SECTIONS) != 0;
     $var: bool esp <- rd(cf, CF_FORMAT) == FORMAT_ESP;
     $if (converted || esp) { output <- join_text(cx, whole, ".mvc.elf"); }
+    $if (rd(cx, X_TARGET) == TARGET_X86) {
+        add_word(cx, l, "-m");
+        add_word(cx, l, "elf_i386");
+    }
     $if (rd(cf, CF_FORMAT) == FORMAT_BINARY && !converted) { add_word(cx, l, "--oformat=binary"); }
     $if (rd(cf, CF_PIC) != 0) {
         # an image that can be placed anywhere: no relocation in the code; addresses held in data stay as relative relocations

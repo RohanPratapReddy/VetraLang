@@ -265,6 +265,11 @@ $fn: types_init(ptr cx) -> void {
     basic_type(cx, "u64", t_u64(cx));
     basic_type(cx, "usize", t_usize(cx));
     basic_type(cx, "isize", t_isize(cx));
+    # the System V convention of 32 bit x86 puts a 64 bit integer in a structure on a multiple of 4, as the C compilers there do
+    $if (rd(cx, X_TARGET) == TARGET_X86) {
+        wr(rdp(cx, X_TI64), TY_ALIGN, 4);
+        wr(rdp(cx, X_TU64), TY_ALIGN, 4);
+    }
     # char8 is a UTF-8 code unit: one unsigned byte on every target
     integer_type(cx, X_TCHAR, 1, 0, "char8");
     $var: ptr f32 <- ty_new(cx, K_FLOAT, 4, 4);

@@ -1,0 +1,65 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# The back end of 32 bit x86: freestanding code is compiled and assembled to relocatable i386 objects, development and production; the same
+# source must give the same bytes. Needs the assembler of the host. Nothing is linked and nothing is run (added 2026-12-05, not yet run).
+$import: user;
+$import: parts/tools;
+
+$var: Arr[uint8:4194304] kept;
+
+$fn: build(ptr mvc, ptr mode, ptr kind, ptr source, ptr output) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word("--target=i386");
+    command_word("--profile=kernel");
+    command_word(mode);
+    command_word(kind);
+    command_word(source);
+    command_word("-o");
+    command_word(output);
+    $ret command_run("build.log");
+}
+$fn: same(ptr mvc, ptr mode, ptr kind, ptr source) -> int64 {
+    $if (build(mvc, mode, kind, source, "first.out") != 0) {
+        $var: int64 n <- file_read("build.log");
+        $if (n > 0) { print_line(file_bytes()); }
+        check(false, "not built:", source);
+        $ret -1;
+    }
+    $var: int64 n <- file_read("first.out");
+    $if (n < 0 || n > 4194304) { check(false, "no output:", source); $ret -1; }
+    bytes_copy((&kept[0]) as ptr, file_bytes(), n);
+    check(build(mvc, mode, kind, source, "second.out") == 0, "second build:", source);
+    check(file_read("second.out") == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "two builds differ:", source);
+    $ret file_read("first.out");
+}
+# a 32 bit ELF relocatable file of the Intel 80386
+$fn: object(int64 n) -> bool {
+    $var: ptr b <- file_bytes();
+    $ret n > 52 && bytes_equal(b + 1, "ELF", 3) && load_u8(b + 4) == 1 && load_u16(b + 16) as int64 == 1 && load_u16(b + 18) as int64 == 3;
+}
+$fn: wants(int64 n, ptr piece) -> void { check(holds(file_bytes(), n, piece), "missing:", piece); }
+$fn: lacks(int64 n, ptr piece) -> void { check(!holds(file_bytes(), n, piece), "unwanted:", piece); }
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: ptr words <- joined(folder, "/parts/narrow_words.vtra");
+    check(object(same(mvc, "--build=development", "-c", words)), "not an i386 object", "words development");
+    check(object(same(mvc, "--build=production", "-c", words)), "not an i386 object", "words production");
+    check(object(same(mvc, "--build=development", "-c", joined(folder, "/parts/narrow_core.vtra"))), "not an i386 object", "core");
+    check(object(same(mvc, "--build=development", "-c", joined(folder, "/parts/narrow_atomics.vtra"))), "not an i386 object", "atomics");
+    $var: ptr own <- joined(folder, "/parts/x86_words.vtra");
+    check(object(same(mvc, "--build=development", "-c", own)), "not an i386 object", "own");
+    $var: int64 n <- same(mvc, "--build=development", "-S", own);
+    wants(n, "iretl");
+    wants(n, "addl $4, %esp");
+    wants(n, "mvc_bare_report");
+    wants(n, "__mvc_stack_limit");
+    n <- same(mvc, "--build=production", "-S", own);
+    lacks(n, "mvc_bare_report");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

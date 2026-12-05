@@ -1,7 +1,31 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc core library: input and output ports of x86_64. These instructions need privilege: not run on the build host. They exist in builds
-# for x86_64 only.
+# mvc core library: input and output ports of x86_64 and 32 bit x86. These instructions need privilege: not run on the build host. They
+# exist in builds for those two targets only.
+@cfg(target_arch = "x86")
+$fn: port_write_byte(uint16 port, uint8 value) -> void {
+    $unsafe { $asm: ($target <- "x86", $in <- (port, value)) {
+        mov edx, eax
+        mov eax, ecx
+        out dx, al
+    } }
+}
+@cfg(target_arch = "x86")
+$fn: port_read_byte(uint16 port) -> uint8 {
+    $var: uint8 value <- 0;
+    $unsafe { $asm: ($target <- "x86", $in <- (port), $out <- value) {
+        mov edx, eax
+        xor eax, eax
+        in al, dx
+    } }
+    $ret value;
+}
+@cfg(target_arch = "x86")
+$fn: processor_halt() -> void { $unsafe { $asm: ($target <- "x86") { hlt } } }
+@cfg(target_arch = "x86")
+$fn: interrupts_enable() -> void { $unsafe { $asm: ($target <- "x86") { sti } } }
+@cfg(target_arch = "x86")
+$fn: interrupts_disable() -> void { $unsafe { $asm: ($target <- "x86") { cli } } }
 @cfg(target_arch = "x86_64")
 $fn: port_write_byte(uint16 port, uint8 value) -> void {
     $unsafe { $asm: ($target <- "x86_64", $in <- (port, value)) {

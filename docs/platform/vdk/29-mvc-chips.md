@@ -171,7 +171,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | STM8 | a back end; no assembler for it is on the host |
 | original AVR core and AVRrc | another convention and instruction subset of the AVR back end |
 | ARM instruction set code for ARMv7-A, ARMv7-R and older (ARMv6, ARM9, ARM11) cores | a back end. ARMv7-A and ARMv7-R are built with Thumb code (page 28) |
-| 32 bit x86 | a back end |
+| 32 bit x86 boards and microcontrollers (PC firmware, Quark, Vortex86 and others) | the back end is written (page 28, Section 9); no chip descriptions, start up code or boot headers |
 | PowerPC, SPARC, m68k, RX, SuperH, TriCore, LoongArch, Hexagon, ARC, C2000 | back ends |
 | other chips of a built family | a description file; for a new vector or boot scheme, start up code |
 

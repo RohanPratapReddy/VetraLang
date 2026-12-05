@@ -1,0 +1,39 @@
+# [$sync]: [$all]
+$lang: 6;
+# what 32 bit x86 has beside the other 32 bit targets: a structure with a 64 bit member on a multiple of 4, interrupt handlers with and
+# without an error code, the input and output ports and a spinlock. Compiled only: nothing here is run.
+$import: core/ports;
+$import: kernel/spinlock;
+$struct: Record { uint32 first; uint64 second; uint32 third; }
+$var: Record record;
+$var: Spinlock lock;
+$var: uint32 seen_code;
+$var: ptr seen_frame;
+@interrupt
+$fn: without_code(ptr frame) -> void { seen_frame <- frame; }
+@interrupt
+$fn: with_code(ptr frame, uint32 code) -> void {
+    seen_frame <- frame;
+    seen_code <- code;
+}
+# the size is 16 on this target: the 64 bit member stands at 4
+$const: usize RECORD <- $sizeof(Record);
+$var: Arr[uint8:$sizeof(Record) - 15] size_is_sixteen;
+$fn: record_size() -> usize { $ret RECORD; }
+$fn: ports(uint16 port) -> uint8 {
+    $var: uint8 value <- 0;
+    $unsafe {
+        port_write_byte(port, 1);
+        value <- port_read_byte(port);
+        interrupts_disable();
+        interrupts_enable();
+    }
+    $ret value;
+}
+$fn: entry() -> uint64 {
+    spinlock_init(&lock);
+    spinlock_lock(&lock);
+    record.second <- record.second + 1;
+    spinlock_unlock(&lock);
+    $ret record.second + record_size() as uint64;
+}

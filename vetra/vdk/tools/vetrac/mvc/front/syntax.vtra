@@ -1235,6 +1235,7 @@ $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
                 $else $if (str_eq(t, "riscv64")) { target <- TARGET_RISCV64; }
                 $else $if (str_eq(t, "riscv32")) { target <- TARGET_RISCV32; }
                 $else $if (str_eq(t, "thumb") || str_eq(t, "arm")) { target <- TARGET_THUMB; }
+                $else $if (str_eq(t, "x86") || str_eq(t, "i386")) { target <- TARGET_X86; }
                 # read so that the block can be refused by name
                 $else $if (str_eq(t, "wasm32")) { target <- TARGET_WASM32; }
                 $else $if (str_eq(t, "xtensa")) { target <- TARGET_XTENSA; }
@@ -1289,6 +1290,11 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
         $if (str_eq(r, "r14")) { $ret 8; }
         $if (str_eq(r, "r15")) { $ret 16; }
         $if (str_eq(r, "rsp") || str_eq(r, "rbp")) { fail(cx, at, "bad_assembly", "the stack and frame pointers cannot be clobbered"); }
+        $ret 0;
+    }
+    # every function of a 32 bit x86 build saves ebx, esi and edi; the frame and stack pointers must stay
+    $if (t == TARGET_X86) {
+        $if (str_eq(r, "ebp") || str_eq(r, "esp")) { fail(cx, at, "bad_assembly", "the stack and frame pointers (esp, ebp) cannot be clobbered"); }
         $ret 0;
     }
     # a function of an Xtensa build keeps no value in a register across a block: only the return address and the stack pointer must stay

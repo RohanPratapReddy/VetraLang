@@ -1,0 +1,612 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, x86 (32 bits): instruction selection for the 80486 and later in AT&T syntax. Every temporary has a slot of 8 bytes in the frame
+# and holds its value extended to 64 bits, signed or unsigned as its type says, the low word first. An instruction loads its operands from
+# the frame, computes in the integer registers and stores both words. ebp is the frame pointer; ebx, esi and edi are saved by every
+# function, so an instruction may use every other register as it likes. No floating point instruction is written.
+
+# the function being written: record, index (for labels), bytes of the aligned local variables, bytes taken below the saved registers,
+# arguments collected for the next call, whether it is an interrupt handler
+$const: int64 I3F_FN <- 0;
+$const: int64 I3F_INDEX <- 8;
+$const: int64 I3F_LOCALS <- 16;
+$const: int64 I3F_FRAME <- 24;
+$const: int64 I3F_ARGUMENTS <- 32;
+$const: int64 I3F_INTERRUPT <- 40;
+$const: int64 I3F_BYTES <- 48;
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+# the distance below ebp of the local variables: three saved registers and four bytes that keep them on 8
+$const: int64 I3_BASE <- 16;
+$fn: i3_offset(ptr xf, int64 t) -> int64 { $ret I3_BASE + rd(xf, I3F_LOCALS) + 8 * (t + 1); }
+# "    op -offset(%ebp), reg"
+$fn: i3_from(ptr cx, ptr op, int64 offset, ptr reg) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_number(cx, 0 - offset);
+    out_named(cx, "(%ebp), ", reg, "");
+}
+# "    op reg, -offset(%ebp)"
+$fn: i3_to(ptr cx, ptr op, ptr reg, int64 offset) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, reg);
+    out_with(cx, ", ", 0 - offset, "(%ebp)");
+}
+$fn: i3_low(ptr cx, ptr xf, int64 t, ptr reg) -> void { i3_from(cx, "movl", i3_offset(xf, t), reg); }
+$fn: i3_high(ptr cx, ptr xf, int64 t, ptr reg) -> void { i3_from(cx, "movl", i3_offset(xf, t) - 4, reg); }
+$fn: i3_get(ptr cx, ptr xf, int64 t, ptr low, ptr high) -> void {
+    i3_low(cx, xf, t, low);
+    i3_high(cx, xf, t, high);
+}
+$fn: i3_put(ptr cx, ptr xf, ptr low, ptr high, int64 d) -> void {
+    i3_to(cx, "movl", low, i3_offset(xf, d));
+    i3_to(cx, "movl", high, i3_offset(xf, d) - 4);
+}
+# cuts eax to a width below 32 bits and extends it again
+$fn: i3_extend(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n == 1) { $if (signed_width(w)) { out_line(cx, "    movsbl %al, %eax"); } $else { out_line(cx, "    movzbl %al, %eax"); } }
+    $else $if (n == 2) { $if (signed_width(w)) { out_line(cx, "    movswl %ax, %eax"); } $else { out_line(cx, "    movzwl %ax, %eax"); } }
+}
+# the high word (edx) that belongs to the low word (eax) of a width up to 32 bits
+$fn: i3_widen(ptr cx, int64 w) -> void {
+    $if (signed_width(w)) { out_line(cx, "    cltd"); }
+    $else { out_line(cx, "    xorl %edx, %edx"); }
+}
+# stores eax, a value of the width w up to 32 bits, extended to both words
+$fn: i3_store_result(ptr cx, ptr xf, int64 w, int64 d) -> void {
+    i3_extend(cx, w);
+    i3_widen(cx, w);
+    i3_put(cx, xf, "%eax", "%edx", d);
+}
+$fn: i3_store_bool(ptr cx, ptr xf, ptr condition, int64 d) -> void {
+    out_named(cx, "    set", condition, " %al");
+    out_line(cx, "    movzbl %al, %eax");
+    out_line(cx, "    xorl %edx, %edx");
+    i3_put(cx, xf, "%eax", "%edx", d);
+}
+$fn: i3_local_label(ptr cx, ptr xf, ptr kind, int64 n) -> void {
+    out_text(cx, ".L");
+    out_text(cx, kind);
+    out_number(cx, rd(xf, I3F_INDEX));
+    out_byte(cx, 95);
+    out_number(cx, n);
+}
+$fn: i3_jump(ptr cx, ptr xf, ptr op, ptr kind, int64 n) -> void {
+    out_text(cx, op);
+    i3_local_label(cx, xf, kind, n);
+    out_byte(cx, 10);
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a jump to the stub of the line, otherwise the undefined instruction UD2, written as its bytes
+# so that the assembler holds the rest of the text to the 80486
+$fn: i3_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    jmp .Lbs", bare_site(cx, kind), ""); }
+    $else { out_line(cx, "    .byte 0x0f, 0x0b"); }
+}
+# continues when the condition holds ("ok" is a conditional jump and its space), else traps
+$fn: i3_check(ptr cx, ptr ok, int64 kind) -> void {
+    out_named(cx, "    ", ok, "90f");
+    i3_trap(cx, kind);
+    out_line(cx, "90:");
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# edx:eax (or eax) <- name(a, b), two 64 bit arguments on the stack; the temporaries are read again because a call keeps no register
+$fn: i3_helper(ptr cx, ptr xf, ptr name, int64 a, int64 b) -> void {
+    out_with(cx, "    pushl ", 0 - (i3_offset(xf, b) - 4), "(%ebp)");
+    out_with(cx, "    pushl ", 0 - i3_offset(xf, b), "(%ebp)");
+    out_with(cx, "    pushl ", 0 - (i3_offset(xf, a) - 4), "(%ebp)");
+    out_with(cx, "    pushl ", 0 - i3_offset(xf, a), "(%ebp)");
+    out_named(cx, "    call ", name, "");
+    out_line(cx, "    addl $16, %esp");
+}
+$fn: i3_flag_check(ptr cx, int64 w) -> void {
+    $if (signed_width(w)) { i3_check(cx, "jno ", TRAP_OVERFLOW); } $else { i3_check(cx, "jnc ", TRAP_OVERFLOW); }
+}
+# eax <- eax / ecx or the remainder, 32 bits
+$fn: i3_divide(ptr cx, int64 op, int64 w) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $var: bool floored <- op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER;
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        out_line(cx, "    testl %ecx, %ecx");
+        i3_check(cx, "jnz ", TRAP_DIVIDE);
+    }
+    $if (!signed_width(w)) {
+        out_line(cx, "    xorl %edx, %edx");
+        out_line(cx, "    divl %ecx");
+        $if (remainder) { out_line(cx, "    movl %edx, %eax"); }
+        $ret;
+    }
+    # division by -1 is a negation: the processor faults on the smallest value
+    out_line(cx, "    cmpl $-1, %ecx");
+    out_line(cx, "    jne 62f");
+    $if (remainder) { out_line(cx, "    xorl %eax, %eax"); }
+    $else {
+        out_line(cx, "    negl %eax");
+        $if ((w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4) { i3_check(cx, "jno ", TRAP_OVERFLOW); }
+    }
+    out_line(cx, "    jmp 64f");
+    out_line(cx, "62:");
+    out_line(cx, "    cltd");
+    out_line(cx, "    idivl %ecx");
+    $if (floored) {
+        # a remainder whose sign differs from the divisor's moves the quotient down by one
+        out_line(cx, "    testl %edx, %edx");
+        out_line(cx, "    jz 63f");
+        out_line(cx, "    movl %edx, %esi");
+        out_line(cx, "    xorl %ecx, %esi");
+        out_line(cx, "    jns 63f");
+        out_line(cx, "    decl %eax");
+        out_line(cx, "    addl %ecx, %edx");
+        out_line(cx, "63:");
+    }
+    $if (remainder) { out_line(cx, "    movl %edx, %eax"); }
+    out_line(cx, "64:");
+}
+# a shift: the count is the 64 bit value (ecx, high), the value is eax, or edx:eax when it has 64 bits. When the high word of the count is
+# not zero, the low word is made all ones, which is no smaller than any width. Afterwards ecx holds a count below the width.
+$fn: i3_shift_count(ptr cx, int64 op, int64 w, ptr high) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic_right <- op == B_SHR && signed_width(w);
+    $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) == 0) { out_with(cx, "    andl $", bits - 1, ", %ecx"); $ret; }
+    out_named(cx, "    testl ", high, "");
+    out_line(cx, "    jz 61f");
+    out_line(cx, "    movl $-1, %ecx");
+    out_line(cx, "61:");
+    out_with(cx, "    cmpl $", bits, ", %ecx");
+    $if ((w & W_CHECK_SHIFT) != 0) { i3_check(cx, "jb ", TRAP_SHIFT); $ret; }
+    out_line(cx, "    jb 65f");
+    $if (arithmetic_right) {
+        # every sign bit once the count reaches the width
+        out_with(cx, "    movl $", bits - 1, ", %ecx");
+    } $else {
+        # nothing is left once the count reaches the width
+        out_line(cx, "    xorl %eax, %eax");
+        $if (bits == 64) { out_line(cx, "    xorl %edx, %edx"); }
+        out_line(cx, "    xorl %ecx, %ecx");
+    }
+    out_line(cx, "65:");
+}
+$fn: i3_shift32(ptr cx, int64 op, int64 w) -> void {
+    i3_shift_count(cx, op, w, "%edx, %edx");
+    $if (op == B_SHL) { out_line(cx, "    shll %cl, %eax"); }
+    $else $if (signed_width(w)) { out_line(cx, "    sarl %cl, %eax"); }
+    $else { out_line(cx, "    shrl %cl, %eax"); }
+}
+# edx:eax shifted by ecx; the processor takes five bits of a count, so a count of 32 and more moves a whole word afterwards
+$fn: i3_shift64(ptr cx, int64 op, int64 w) -> void {
+    i3_shift_count(cx, op, w, "%ebx, %ebx");
+    $var: bool s <- signed_width(w);
+    $if (op == B_SHL) {
+        out_line(cx, "    shldl %cl, %eax, %edx");
+        out_line(cx, "    shll %cl, %eax");
+        out_line(cx, "    testb $32, %cl");
+        out_line(cx, "    jz 66f");
+        out_line(cx, "    movl %eax, %edx");
+        out_line(cx, "    xorl %eax, %eax");
+    } $else {
+        out_line(cx, "    shrdl %cl, %edx, %eax");
+        $if (s) { out_line(cx, "    sarl %cl, %edx"); } $else { out_line(cx, "    shrl %cl, %edx"); }
+        out_line(cx, "    testb $32, %cl");
+        out_line(cx, "    jz 66f");
+        out_line(cx, "    movl %edx, %eax");
+        $if (s) { out_line(cx, "    sarl $31, %edx"); } $else { out_line(cx, "    xorl %edx, %edx"); }
+    }
+    out_line(cx, "66:");
+}
+# edx:eax <- edx:eax op ebx:ecx for operations of 64 bits
+$fn: i3_wide(ptr cx, ptr xf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        i3_helper(cx, xf, test, a, b);
+        out_line(cx, "    testl %eax, %eax");
+        i3_check(cx, "jz ", TRAP_OVERFLOW);
+    }
+    i3_get(cx, xf, a, "%eax", "%edx");
+    i3_get(cx, xf, b, "%ecx", "%ebx");
+    $if (helper as int64 != 0) {
+        $if ((w & W_CHECK_DIVIDE) != 0) {
+            out_line(cx, "    movl %ecx, %esi");
+            out_line(cx, "    orl %ebx, %esi");
+            i3_check(cx, "jnz ", TRAP_DIVIDE);
+        }
+        $if (signed_width(w) && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+            out_line(cx, "    movl %ecx, %esi");
+            out_line(cx, "    andl %ebx, %esi");
+            out_line(cx, "    cmpl $-1, %esi");
+            out_line(cx, "    jne 92f");
+            out_line(cx, "    cmpl $0x80000000, %edx");
+            out_line(cx, "    jne 92f");
+            out_line(cx, "    testl %eax, %eax");
+            i3_check(cx, "jnz ", TRAP_OVERFLOW);
+            out_line(cx, "92:");
+        }
+        i3_helper(cx, xf, helper, a, b);
+        i3_put(cx, xf, "%eax", "%edx", d);
+        $ret;
+    }
+    $if (op == B_ADD || op == B_SUB) {
+        $if (op == B_ADD) { out_line(cx, "    addl %ecx, %eax"); out_line(cx, "    adcl %ebx, %edx"); }
+        $else { out_line(cx, "    subl %ecx, %eax"); out_line(cx, "    sbbl %ebx, %edx"); }
+        $if ((w & W_CHECK_OVERFLOW) != 0) { i3_flag_check(cx, w); }
+    } $else $if (op == B_MUL) {
+        # the low 64 bits: the two cross products go to the high word of the product of the low words
+        out_line(cx, "    imull %ecx, %edx");
+        out_line(cx, "    imull %eax, %ebx");
+        out_line(cx, "    addl %edx, %ebx");
+        out_line(cx, "    mull %ecx");
+        out_line(cx, "    addl %ebx, %edx");
+    } $else $if (op == B_AND) { out_line(cx, "    andl %ecx, %eax"); out_line(cx, "    andl %ebx, %edx"); }
+    $else $if (op == B_OR) { out_line(cx, "    orl %ecx, %eax"); out_line(cx, "    orl %ebx, %edx"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xorl %ecx, %eax"); out_line(cx, "    xorl %ebx, %edx"); }
+    $else { i3_shift64(cx, op, w); }
+    i3_put(cx, xf, "%eax", "%edx", d);
+}
+$fn: i3_binary(ptr cx, ptr xf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n > 4) { i3_wide(cx, xf, d, a, b, op, w); $ret; }
+    i3_low(cx, xf, a, "%eax");
+    i3_get(cx, xf, b, "%ecx", "%edx");
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB) {
+        $if (op == B_ADD) { out_line(cx, "    addl %ecx, %eax"); } $else { out_line(cx, "    subl %ecx, %eax"); }
+        $if (check && n == 4) { i3_flag_check(cx, w); }
+        arithmetic <- true;
+    } $else $if (op == B_MUL) {
+        $if (check && n == 4 && !signed_width(w)) {
+            out_line(cx, "    mull %ecx");
+            i3_check(cx, "jnc ", TRAP_OVERFLOW);
+        } $else {
+            out_line(cx, "    imull %ecx, %eax");
+            $if (check && n == 4) { i3_check(cx, "jno ", TRAP_OVERFLOW); }
+        }
+        arithmetic <- true;
+    } $else $if (is_division(op)) {
+        i3_divide(cx, op, w);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    andl %ecx, %eax"); }
+    $else $if (op == B_OR) { out_line(cx, "    orl %ecx, %eax"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xorl %ecx, %eax"); }
+    $else { i3_shift32(cx, op, w); }
+    # a narrow result that its width does not hold: cutting it and extending it again changes it. The product of two unsigned values of
+    # 16 bits may be negative as a signed value of 32 bits, which the comparison sees as well
+    $if (n < 4 && arithmetic && check) {
+        out_line(cx, "    movl %eax, %ecx");
+        i3_extend(cx, w);
+        out_line(cx, "    cmpl %ecx, %eax");
+        i3_check(cx, "je ", TRAP_OVERFLOW);
+    }
+    i3_store_result(cx, xf, w, d);
+}
+# comparisons of the extended 64 bit values by a subtraction of both words; "greater" and "less or equal" are "less" with the operands
+# exchanged
+$fn: i3_compare(ptr cx, ptr xf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: bool exchanged <- c == C_GT || c == C_LE;
+    $if (exchanged) { i3_get(cx, xf, b, "%eax", "%edx"); }
+    $else { i3_get(cx, xf, a, "%eax", "%edx"); }
+    $var: int64 other <- b;
+    $if (exchanged) { other <- a; }
+    $if (c == C_EQ || c == C_NE) {
+        i3_from(cx, "xorl", i3_offset(xf, other), "%eax");
+        i3_from(cx, "xorl", i3_offset(xf, other) - 4, "%edx");
+        out_line(cx, "    orl %edx, %eax");
+        $if (c == C_EQ) { i3_store_bool(cx, xf, "e", d); } $else { i3_store_bool(cx, xf, "ne", d); }
+        $ret;
+    }
+    i3_from(cx, "cmpl", i3_offset(xf, other), "%eax");
+    i3_from(cx, "sbbl", i3_offset(xf, other) - 4, "%edx");
+    $var: bool less <- c == C_LT || c == C_GT;
+    $if (signed_width(w)) { $if (less) { i3_store_bool(cx, xf, "l", d); } $else { i3_store_bool(cx, xf, "ge", d); } }
+    $else { $if (less) { i3_store_bool(cx, xf, "b", d); } $else { i3_store_bool(cx, xf, "ae", d); } }
+}
+$fn: i3_negate(ptr cx, ptr xf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    i3_get(cx, xf, a, "%eax", "%edx");
+    $if (n > 4) {
+        $if (check) {
+            out_line(cx, "    cmpl $0x80000000, %edx");
+            out_line(cx, "    jne 92f");
+            out_line(cx, "    testl %eax, %eax");
+            i3_check(cx, "jnz ", TRAP_OVERFLOW);
+            out_line(cx, "92:");
+        }
+        out_line(cx, "    negl %eax");
+        out_line(cx, "    adcl $0, %edx");
+        out_line(cx, "    negl %edx");
+        i3_put(cx, xf, "%eax", "%edx", d);
+        $ret;
+    }
+    out_line(cx, "    negl %eax");
+    $if (check && n == 4) { i3_check(cx, "jno ", TRAP_OVERFLOW); }
+    $if (check && n < 4) {
+        out_line(cx, "    movl %eax, %ecx");
+        i3_extend(cx, w);
+        out_line(cx, "    cmpl %ecx, %eax");
+        i3_check(cx, "je ", TRAP_OVERFLOW);
+    }
+    i3_store_result(cx, xf, w, d);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# eax <- the value of a width up to 32 bits at (%ecx)
+$fn: i3_load_memory(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n == 4) { out_line(cx, "    movl (%ecx), %eax"); }
+    $else $if (n == 2) { $if (s) { out_line(cx, "    movswl (%ecx), %eax"); } $else { out_line(cx, "    movzwl (%ecx), %eax"); } }
+    $else { $if (s) { out_line(cx, "    movsbl (%ecx), %eax"); } $else { out_line(cx, "    movzbl (%ecx), %eax"); } }
+}
+# "    op<suffix> <accumulator or count part>" for a width up to 32 bits
+$fn: i3_accumulator(int64 n) -> ptr { $if (n == 1) { $ret "%al"; } $if (n == 2) { $ret "%ax"; } $ret "%eax"; }
+$fn: i3_counter(int64 n) -> ptr { $if (n == 1) { $ret "%cl"; } $if (n == 2) { $ret "%cx"; } $ret "%ecx"; }
+$fn: i3_sized(ptr cx, ptr op, int64 n, ptr operands) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_text(cx, suffix_of(n));
+    out_named(cx, " ", operands, "");
+}
+$fn: i3_store_memory(ptr cx, int64 n) -> void {
+    $if (n == 1) { out_line(cx, "    movb %al, (%ecx)"); }
+    $else $if (n == 2) { out_line(cx, "    movw %ax, (%ecx)"); }
+    $else { out_line(cx, "    movl %eax, (%ecx)"); }
+}
+$fn: i3_load(ptr cx, ptr xf, int64 d, int64 a, int64 w) -> void {
+    i3_low(cx, xf, a, "%ecx");
+    $if (size_of_width(w) > 4) {
+        out_line(cx, "    movl (%ecx), %eax");
+        out_line(cx, "    movl 4(%ecx), %edx");
+        i3_put(cx, xf, "%eax", "%edx", d);
+        $ret;
+    }
+    i3_load_memory(cx, w);
+    i3_widen(cx, w);
+    i3_put(cx, xf, "%eax", "%edx", d);
+}
+$fn: i3_store(ptr cx, ptr xf, int64 a, int64 b, int64 w) -> void {
+    i3_low(cx, xf, a, "%ecx");
+    i3_get(cx, xf, b, "%eax", "%edx");
+    $if (size_of_width(w) > 4) {
+        out_line(cx, "    movl %eax, (%ecx)");
+        out_line(cx, "    movl %edx, 4(%ecx)");
+        $ret;
+    }
+    i3_store_memory(cx, size_of_width(w));
+}
+# copies or clears count bytes one at a time. The segment registers ds and es are taken to name the same memory (a flat model)
+$fn: i3_bytes(ptr cx, ptr xf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    i3_low(cx, xf, a, "%edi");
+    $if (copy) { i3_low(cx, xf, b, "%esi"); }
+    $else { out_line(cx, "    xorl %eax, %eax"); }
+    out_with(cx, "    movl $", count, ", %ecx");
+    out_line(cx, "    cld");
+    $if (copy) { out_line(cx, "    rep movsb"); } $else { out_line(cx, "    rep stosb"); }
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+# the System V i386 convention: every argument on the stack, in its order from the stack pointer, 4 bytes or 8
+$fn: i3_argument_bytes(int64 w) -> int64 { $if (size_of_width(w) > 4) { $ret 8; } $ret 4; }
+$fn: i3_call(ptr cx, ptr xf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(xf, I3F_ARGUMENTS);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { total <- total + i3_argument_bytes(list_get(args, i + 1)); i <- i + 2; }
+    total <- round_up(total, 16);
+    $if (total != 0) { out_with(cx, "    subl $", total, ", %esp"); }
+    $var: int64 place <- 0;
+    i <- 0;
+    $while (i < list_len(args)) {
+        $var: int64 t <- list_get(args, i);
+        i3_low(cx, xf, t, "%eax");
+        out_with(cx, "    movl %eax, ", place, "(%esp)");
+        $if (i3_argument_bytes(list_get(args, i + 1)) == 8) {
+            i3_high(cx, xf, t, "%eax");
+            out_with(cx, "    movl %eax, ", place + 4, "(%esp)");
+        }
+        place <- place + i3_argument_bytes(list_get(args, i + 1));
+        i <- i + 2;
+    }
+    $if (name as int64 != 0) { out_named(cx, "    call ", name, ""); }
+    $else {
+        i3_low(cx, xf, target, "%eax");
+        out_line(cx, "    call *%eax");
+    }
+    $if (total != 0) { out_with(cx, "    addl $", total, ", %esp"); }
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (size_of_width(w) > 4) { i3_put(cx, xf, "%eax", "%edx", d); }
+    $else { i3_store_result(cx, xf, w, d); }
+}
+# stores parameter number k into its local variable at offset
+$fn: i3_parameter(ptr cx, ptr xf, int64 offset, int64 k, int64 w) -> void {
+    $var: int64 to <- I3_BASE + offset;
+    $if (rd(xf, I3F_INTERRUPT) != 0) {
+        # above the frame pointer lie the eight registers of PUSHAL, then the error code where the vector has one, then what the
+        # processor pushed
+        $var: bool code <- rd(rdp(xf, I3F_FN), IF_ERRORCODE) != 0;
+        $if (k == 0) { $if (code) { out_line(cx, "    leal 40(%ebp), %eax"); } $else { out_line(cx, "    leal 36(%ebp), %eax"); } }
+        $else { out_line(cx, "    movl 36(%ebp), %eax"); }
+        i3_to(cx, "movl", "%eax", to);
+        $ret;
+    }
+    $var: ptr widths <- parameter_widths(cx, rdp(xf, I3F_FN));
+    $var: int64 from <- 8;
+    $var: int64 i <- 0;
+    $while (i < k) { from <- from + i3_argument_bytes(list_get(widths, i)); i <- i + 1; }
+    $var: int64 n <- size_of_width(w);
+    out_with(cx, "    movl ", from, "(%ebp), %eax");
+    $if (n > 4) {
+        i3_to(cx, "movl", "%eax", to);
+        out_with(cx, "    movl ", from + 4, "(%ebp), %eax");
+        i3_to(cx, "movl", "%eax", to - 4);
+    } $else $if (n == 4) { i3_to(cx, "movl", "%eax", to); }
+    $else $if (n == 2) { i3_to(cx, "movw", "%ax", to); }
+    $else { i3_to(cx, "movb", "%al", to); }
+}
+
+# ---- inline assembly --------------------------------------------------------------------------------------------------------------------
+# tells the assembler what generated code may use: the 80486 without a floating point unit
+$fn: i3_instruction_set(ptr cx) -> void {
+    out_line(cx, "    .arch i486");
+    out_line(cx, "    .arch .no87");
+}
+# the body is in Intel syntax, as on x86_64, and may use every instruction the assembler knows
+$fn: i3_assembly_block(ptr cx, ptr record) -> void {
+    out_line(cx, "    .arch default");
+    out_line(cx, "    .intel_syntax noprefix");
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+    out_line(cx, "    .att_syntax prefix");
+    i3_instruction_set(cx);
+}
+# inputs arrive in eax, ecx, edx, ebx, esi and edi; the output is taken from eax
+$fn: i3_assembly_register(int64 k) -> ptr {
+    $if (k == 0) { $ret "%eax"; }
+    $if (k == 1) { $ret "%ecx"; }
+    $if (k == 2) { $ret "%edx"; }
+    $if (k == 3) { $ret "%ebx"; }
+    $if (k == 4) { $ret "%esi"; }
+    $ret "%edi";
+}
+$fn: i3_assembly(ptr cx, ptr xf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { i3_low(cx, xf, list_get(inputs, i), i3_assembly_register(i)); i <- i + 1; }
+    i3_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        i3_low(cx, xf, rd(record, AS_OUT), "%ecx");
+        i3_store_memory(cx, size_of_width(rd(record, AS_OUT_WIDTH)));
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# values of one, two and four bytes; 64 bit atomics are refused before the back end
+$fn: i3_atomic_load(ptr cx, ptr xf, int64 d, int64 a, int64 w) -> void {
+    # an ordinary load of this processor already has acquire order
+    i3_load(cx, xf, d, a, w);
+}
+$fn: i3_atomic_store(ptr cx, ptr xf, int64 a, int64 b, int64 order, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    i3_low(cx, xf, a, "%ecx");
+    i3_low(cx, xf, b, "%eax");
+    # a sequentially consistent store is an exchange; every other store has release order already
+    $if (order == MO_SEQCST) {
+        out_text(cx, "    xchg");
+        out_text(cx, suffix_of(n));
+        out_byte(cx, 32);
+        out_named(cx, "", i3_accumulator(n), ", (%ecx)");
+    } $else { i3_store_memory(cx, n); }
+}
+$fn: i3_exchange_if(ptr cx, ptr xf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    i3_low(cx, xf, a, "%edi");
+    i3_low(cx, xf, b, "%eax");
+    i3_low(cx, xf, c, "%ecx");
+    out_text(cx, "    lock cmpxchg");
+    out_text(cx, suffix_of(n));
+    out_byte(cx, 32);
+    out_named(cx, "", i3_counter(n), ", (%edi)");
+    i3_store_result(cx, xf, w, d);
+}
+$fn: i3_fetch_add(ptr cx, ptr xf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    i3_low(cx, xf, a, "%edi");
+    i3_low(cx, xf, b, "%eax");
+    out_text(cx, "    lock xadd");
+    out_text(cx, suffix_of(n));
+    out_byte(cx, 32);
+    out_named(cx, "", i3_accumulator(n), ", (%edi)");
+    i3_store_result(cx, xf, w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: i3_instruction(ptr cx, ptr xf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        out_with(cx, "    movl $", (a <&s 32) >&s 32, ", %eax");
+        out_with(cx, "    movl $", a >&s 32, ", %edx");
+        i3_put(cx, xf, "%eax", "%edx", d);
+    } $else $if (op == IR_LOCAL) {
+        out_with(cx, "    leal ", 0 - (I3_BASE + a), "(%ebp), %eax");
+        out_line(cx, "    xorl %edx, %edx");
+        i3_put(cx, xf, "%eax", "%edx", d);
+    } $else $if (op == IR_SYMBOL) {
+        out_named(cx, "    movl $", a as ptr, ", %eax");
+        out_line(cx, "    xorl %edx, %edx");
+        i3_put(cx, xf, "%eax", "%edx", d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    movl $.Lstr", a, ", %eax");
+        out_line(cx, "    xorl %edx, %edx");
+        i3_put(cx, xf, "%eax", "%edx", d);
+    } $else $if (op == IR_LOAD) { i3_load(cx, xf, d, a, w); }
+    $else $if (op == IR_STORE) { i3_store(cx, xf, a, b, w); }
+    $else $if (op == IR_COPY) { i3_bytes(cx, xf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { i3_bytes(cx, xf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { i3_binary(cx, xf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { i3_compare(cx, xf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        i3_low(cx, xf, a, "%eax");
+        i3_from(cx, "orl", i3_offset(xf, a) - 4, "%eax");
+        i3_store_bool(cx, xf, "e", d);
+    } $else $if (op == IR_INVERT) {
+        i3_get(cx, xf, a, "%eax", "%edx");
+        out_line(cx, "    notl %eax");
+        out_line(cx, "    notl %edx");
+        $if (size_of_width(w) > 4) { i3_put(cx, xf, "%eax", "%edx", d); }
+        $else { i3_store_result(cx, xf, w, d); }
+    } $else $if (op == IR_NEGATE) { i3_negate(cx, xf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        i3_get(cx, xf, a, "%eax", "%edx");
+        $if (size_of_width(w) > 4) { i3_put(cx, xf, "%eax", "%edx", d); }
+        $else { i3_store_result(cx, xf, w, d); }
+    } $else $if (op == IR_LABEL) {
+        i3_local_label(cx, xf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { i3_jump(cx, xf, "    jmp ", "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        i3_low(cx, xf, a, "%eax");
+        i3_from(cx, "orl", i3_offset(xf, a) - 4, "%eax");
+        $if (op == IR_JUMP_ZERO) { i3_jump(cx, xf, "    jz ", "b", c); }
+        $else { i3_jump(cx, xf, "    jnz ", "b", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(xf, I3F_ARGUMENTS), a);
+        list_push(cx, rdp(xf, I3F_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { i3_call(cx, xf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { i3_get(cx, xf, a, "%eax", "%edx"); }
+        i3_jump(cx, xf, "    jmp ", "r", 0);
+    } $else $if (op == IR_PARAMETER) { i3_parameter(cx, xf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { i3_atomic_load(cx, xf, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { i3_atomic_store(cx, xf, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { i3_exchange_if(cx, xf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { i3_fetch_add(cx, xf, d, a, b, w); }
+    $else $if (op == IR_FENCE) {
+        # a locked operation orders what MFENCE orders for ordinary memory, and the 80486 has it
+        $if (c == MO_SEQCST) { out_line(cx, "    lock orl $0, (%esp)"); }
+    } $else $if (op == IR_BOUNDS) {
+        i3_get(cx, xf, a, "%eax", "%edx");
+        out_with(cx, "    cmpl $", (c <&s 32) >&s 32, ", %eax");
+        out_with(cx, "    sbbl $", c >&s 32, ", %edx");
+        i3_check(cx, "jc ", TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        i3_get(cx, xf, a, "%eax", "%edx");
+        i3_from(cx, "cmpl", i3_offset(xf, b), "%eax");
+        i3_from(cx, "sbbl", i3_offset(xf, b) - 4, "%edx");
+        i3_check(cx, "jc ", TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { i3_assembly(cx, xf, a as ptr); }
+    $else $if (op == IR_TRAP) { i3_trap(cx, c); }
+    $else { die("mvc: an instruction the x86 back end does not have"); }
+}

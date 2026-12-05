@@ -16,7 +16,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64; for firmware and kernels also riscv32,\n");
     put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M), armv7a, armv7r (Cortex-A and R,\n");
     put_str(fd, "                          Thumb code), wasm32 (WebAssembly objects),\n");
-    put_str(fd, "                          xtensa (objects, windowed registers), avr (objects, 16 bit addresses)\n");
+    put_str(fd, "                          xtensa (objects, windowed registers), avr (objects, 16 bit addresses), i386 or x86\n");
+    put_str(fd, "                          (32 bit x86, 80486 and later)\n");
     put_str(fd, "  --chip=NAME|FILE        a chip described by a file (library/chips): sets the target and, for a linked image, writes the\n");
     put_str(fd, "                          start up code and the linker script; firmware profile unless --profile says kernel\n");
     put_str(fd, "  --chip-folder=DIR       a folder of your own chip descriptions, searched first\n");
@@ -112,13 +113,14 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=wasm32")) { wr(cx, X_TARGET, TARGET_WASM32); }
         $else $if (str_eq(w, "--target=xtensa")) { wr(cx, X_TARGET, TARGET_XTENSA); }
         $else $if (str_eq(w, "--target=avr")) { wr(cx, X_TARGET, TARGET_AVR); }
+        $else $if (str_eq(w, "--target=i386") || str_eq(w, "--target=x86")) { wr(cx, X_TARGET, TARGET_X86); }
         $else $if (str_eq(w, "--target=avrrc") || str_eq(w, "--target=avr1")) {
             die("error[unsupported_target]: this AVR core is not built: the original core lacks MOVW and the reduced core (AVRrc) has 16 registers, no displacement addressing and another calling convention. --target=avr builds for AVRe, AVRe+, AVRxm and AVRxt devices with a 16 bit program counter that have CALL and JMP");
         }
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);
             put_str(2, "\n");
-            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr. Every other target is not built");
+            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, i386 (x86). Every other target is not built");
         }
         $else $if (value_of(w, "--os=") as int64 != 0) {
             $var: int64 system <- system_named(value_of(w, "--os="));
@@ -194,6 +196,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     }
     $if (rd(cx, X_TARGET) == TARGET_XTENSA && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Xtensa code of mvc holds absolute addresses in its literals"); }
     $if (rd(cx, X_TARGET) == TARGET_AVR && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: AVR code of mvc holds absolute addresses"); }
+    $if (rd(cx, X_TARGET) == TARGET_X86 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: 32 bit x86 code of mvc holds absolute addresses"); }
     # with a chip, mvc has a script and a start for these processors and hands the link to the linker named with --ld
     $if ((wasm_objects(cx) || ((rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_AVR) && !chip_given(cx))) &&(kind == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0)) {
         die("error[no_linker]: mvc links nothing for this target: build an object (-c) or assembly (-S) and link it with the tools of the processor");
@@ -595,7 +598,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (watching) { wr(cx, X_NANO, 1); }
     parse_command_line(cx, cf, argc, argv, executing || watching);
     $if (system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/x86_64-w64-mingw32-ld"); }
-    $if (rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/ld"); }
+    $if ((rd(cx, X_TARGET) == TARGET_X86_64 || rd(cx, X_TARGET) == TARGET_X86) && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/ld"); }
     $if (rd(cf, CF_INPUT) == 0) { command_error("a source file is needed", verb); }
     $if (executing) { $ret run_command(cx, cf); }
     $if (watching) { $ret nano_command(cx, cf); }

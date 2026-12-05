@@ -1,0 +1,179 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, x86 (32 bits): functions, interrupt entries, the assembly text, and the run time of a development build: the stack limit tested at
+# every function entry, a stub for every trap and the routines that report to the program.
+
+# the bytes of stack the arguments of the largest call of the function take
+$fn: i3_outgoing(ptr f) -> int64 {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 most <- 0;
+    $var: int64 now <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_ARGUMENT) { now <- now + i3_argument_bytes(rd(i, IR_W)); }
+        $if (rd(i, IR_OP) == IR_CALL) {
+            $if (now > most) { most <- now; }
+            now <- 0;
+        }
+        off <- off + IR_BYTES;
+    }
+    $ret round_up(most, 16);
+}
+# stops before the stack pointer would pass the limit of the linker script: need counts the saved registers, the frame and the arguments of
+# the largest call in the function. It changes eax only, which holds no argument.
+$fn: i3_stack_test(ptr cx, int64 need) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: int64 label <- local_label(cx);
+    $var: int64 site <- bare_site(cx, BARE_STACK);
+    out_with(cx, "    cmpl $", need, ", %esp");
+    out_with(cx, "    jb .Lno", label, "");
+    out_line(cx, "    movl %esp, %eax");
+    out_with(cx, "    subl $", need, ", %eax");
+    out_line(cx, "    cmpl $__mvc_stack_limit, %eax");
+    out_with(cx, "    jae .Lok", label, "");
+    out_with(cx, ".Lno", label, ":");
+    out_with(cx, "    jmp .Lbs", site, "");
+    out_with(cx, ".Lok", label, ":");
+}
+# after the epilogue: the stubs of the function. Kind, file and line travel in eax, ecx and edx
+$fn: i3_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        out_with(cx, "    movl $", rd(s, BS_KIND), ", %eax");
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    xorl %ecx, %ecx"); }
+        $else { out_with(cx, "    movl $.Lbf", rd(s, BS_FILE), ", %ecx"); }
+        out_with(cx, "    movl $", rd(s, BS_LINE), ", %edx");
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jmp mvc_bare_stack"); }
+        $else { out_line(cx, "    jmp mvc_bare_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: i3_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_line(cx, "    .p2align 4");
+    out_symbol_type(cx, "", name, "function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { i3_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr xf <- alloc(cx, I3F_BYTES);
+        wrp(xf, I3F_FN, f);
+        wr(xf, I3F_INDEX, index);
+        wr(xf, I3F_LOCALS, round_up(rd(f, IF_LOCALS), 16));
+        # the stack pointer is on 16 at a call: the return address, ebp and three registers are 20 bytes, so the block taken below them ends
+        # 12 above a multiple of 16 and holds four bytes of padding, the local variables and the temporaries
+        $var: int64 below <- round_up(4 + rd(xf, I3F_LOCALS) + 8 * rd(f, IF_TEMPS) + 4, 16) - 4;
+        wr(xf, I3F_FRAME, below);
+        wrp(xf, I3F_ARGUMENTS, list_new(cx));
+        $var: bool interrupt <- (bits & ATTR_INTERRUPT) != 0;
+        # an interrupt entry saves the eight general registers. The segment registers are left as the processor entered with them: a flat
+        # model whose data segments serve the handler
+        $if (interrupt) {
+            wr(xf, I3F_INTERRUPT, 1);
+            out_line(cx, "    pushal");
+            out_line(cx, "    cld");
+        }
+        bare_location(cx, rdp(f, IF_AT));
+        i3_stack_test(cx, 16 + below + i3_outgoing(f));
+        out_line(cx, "    pushl %ebp");
+        out_line(cx, "    movl %esp, %ebp");
+        out_line(cx, "    pushl %ebx");
+        out_line(cx, "    pushl %esi");
+        out_line(cx, "    pushl %edi");
+        out_with(cx, "    subl $", below, ", %esp");
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            i3_instruction(cx, xf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        i3_local_label(cx, xf, "r", 0);
+        out_line(cx, ":");
+        out_line(cx, "    leal -12(%ebp), %esp");
+        out_line(cx, "    popl %edi");
+        out_line(cx, "    popl %esi");
+        out_line(cx, "    popl %ebx");
+        out_line(cx, "    popl %ebp");
+        $if (interrupt) {
+            out_line(cx, "    popal");
+            $if (rd(f, IF_ERRORCODE) != 0) { out_line(cx, "    addl $4, %esp"); }
+            out_line(cx, "    iretl");
+        } $else { out_line(cx, "    ret"); }
+        i3_stubs(cx);
+    }
+    out_symbol_end(cx, "", name);
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line) with interrupts off, once; the same after the
+# stack pointer is set to the top of the stack (the stack limit was passed); and the entries the program may install for its faults, one
+# for the vectors without an error code and one for those with, which pass the address of the instruction the processor pushed as the line
+# and no file. The entries take it that the fault was taken without a change of privilege and that the segments are flat.
+$fn: i3_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    out_line(cx, "    cli");
+    out_line(cx, "    cmpb $0, mvc_bare_reporting");
+    out_line(cx, "    jne 1f");
+    out_line(cx, "    movb $1, mvc_bare_reporting");
+    out_line(cx, "    andl $-16, %esp");
+    out_line(cx, "    subl $4, %esp");
+    out_line(cx, "    pushl %edx");
+    out_line(cx, "    pushl %ecx");
+    out_line(cx, "    pushl %eax");
+    out_line(cx, "    call mvc_trap_report");
+    out_line(cx, "1:");
+    out_line(cx, "    .byte 0x0f, 0x0b");
+    bare_routine_end(cx, "mvc_bare_report");
+    bare_routine(cx, "mvc_bare_stack");
+    out_line(cx, "    movl $__mvc_stack_top, %esp");
+    out_line(cx, "    jmp mvc_bare_report");
+    bare_routine_end(cx, "mvc_bare_stack");
+    $var: int64 k <- 0;
+    $while (k < 2) {
+        $var: ptr entry <- "mvc_fault_entry";
+        $if (k == 1) { entry <- "mvc_fault_entry_code"; }
+        bare_routine(cx, entry);
+        $if (k == 1) { out_line(cx, "    movl 4(%esp), %edx"); } $else { out_line(cx, "    movl (%esp), %edx"); }
+        out_with(cx, "    movl $", BARE_FAULT, ", %eax");
+        out_line(cx, "    xorl %ecx, %ecx");
+        out_line(cx, "    jmp mvc_bare_stack");
+        bare_routine_end(cx, entry);
+        k <- k + 1;
+    }
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    ret");
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: i3_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    i3_instruction_set(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { i3_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    i3_runtime(cx);
+    out_data(cx, ".long");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",%progbits");
+}

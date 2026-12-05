@@ -331,7 +331,9 @@ $fn: lower_function(ptr cx, ptr g) -> void {
         $if (ty_kind(rdp(t, TY_RETURN)) != K_VOID || n > 2 || (n >= 1 && ty_kind(list_get(params, 0) as ptr) != K_PTR)) { fail(cx, at, "bad_interrupt", "an interrupt handler returns nothing and takes nothing, (frame) or (frame, error_code)"); }
         $if (n == 2) {
             $var: ptr code <- list_get(params, 1) as ptr;
-            $if (!ty_is_int(code) || ty_size(code) != 8 || rd(cx, X_TARGET) != TARGET_X86_64) { fail(cx, at, "bad_interrupt", "the error code is a 64 bit integer and exists on x86_64 only"); }
+            $if (rd(cx, X_TARGET) == TARGET_X86) {
+                $if (!ty_is_int(code) || ty_size(code) != 4) { fail(cx, at, "bad_interrupt", "the error code of 32 bit x86 is a 32 bit integer"); }
+            } $else $if (!ty_is_int(code) || ty_size(code) != 8 || rd(cx, X_TARGET) != TARGET_X86_64) { fail(cx, at, "bad_interrupt", "the error code is a 64 bit integer and exists on x86_64 only"); }
             wr(f, IF_ERRORCODE, 1);
         }
     }
