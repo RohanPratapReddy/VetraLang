@@ -70,11 +70,11 @@ made**: a branch that does not reach is an error. No relaxation: RISC-V and AVR 
 | 3 | AArch64 | `ADR_PREL_PG_HI21` (275), `ADD_ABS_LO12_NC` (277), `CALL26` (283); with them `ABS16` to `ABS64`, `PREL16` to `PREL64`, `PLT32`, `MOVW_UABS_G0` to `G3` (263 to 269), `LD_PREL_LO19`, `ADR_PREL_LO21`, `ADR_PREL_PG_HI21_NC`, `TSTBR14`, `CONDBR19`, `JUMP26`, the `LDST*_ABS_LO12_NC` | `aaelf64.rst` of `ARM-software/abi-aa` | **written** |
 | 4 | LoongArch64 | `B26`, `PCALA_HI20`, `PCALA_LO12`; with them `32`, `64`, `32_PCREL`, `64_PCREL`, `B16`, `B21`, `CALL36`, `PCREL20_S2`, the `ABS*` halves, `ADD*`/`SUB*` | `laelf.adoc` of `loongson/la-abi-specs`; the LoongArch reference manual, volume 1, for `CALL36` | **written** |
 | 5 | x86_64, 32 bit x86 | `PC32`, `PLT32`; `32`, `PC32`; with them `64`, `PC64`, `32`, `32S`, the 16 and 8 bit types | `object-files.tex` of `x86-psABIs/x86-64-ABI` and `x86-psABIs/i386-ABI` | **written** |
-| 6 | MSP430 | `16_BYTE` | TI MSP430 EABI, SLAA534 | at hand |
+| 6 | MSP430 | `16_BYTE` | **the numbers of the objects are not those of the maker's EABI (SLAA534)**; see below the table of Section 7 | owner |
 | 7 | MIPS (PIC32) | `26`, `HI16`, `LO16`; with them `16`, `32` | System V ABI, MIPS RISC Processor Supplement, 3rd edition (the address of its publisher, `sco.com/developers/devspecs`) | **written** |
 | 8 | PowerPC | `ADDR16_HA`, `ADDR16_LO`, `REL24`; with them `ADDR32`, `ADDR24`, `ADDR16`, `ADDR16_HI`, `ADDR14`, `REL14`, `UADDR32`, `UADDR16`, `REL32` | the maker's e500 ABI user's guide, Chapter 3 (it restates the 32 bit types; the base supplement was not found) | **written** |
 | 8 | SPARC V8 | `HI22`, `LO10`, `WDISP30`; with them `8`, `16`, `32`, `DISP8` to `DISP32`, `WDISP22`, `22`, `13`, `PC10`, `PC22`, `UA32` | System V ABI, SPARC Processor Supplement, 3rd edition | **written** |
-| 8 | Hexagon | `16_X`, `32_6_X`, `B22_PCREL` | the maker's ABI user guide | not written |
+| 8 | Hexagon | `16_X`, `32_6_X`, `B22_PCREL`; with them `32`, `16`, `8`, `32_PCREL`, `LO16`, `HI16`, `B7` to `B15_PCREL`, `B32_PCREL_X`, `B7` to `B22_PCREL_X`, `6_PCREL_X` | the maker's ABI user guide, Section 12.4; two instruction encodings from the maker's programmer's reference manual | **written** (`16_X` and `6_PCREL_X` on one instruction each) |
 | | AVR | `16`, `16_PM`, `CALL`, `HI8_LDI`, `LO8_LDI`, `PORT6` | **no ABI document of the maker**: the definitions exist in the sources of LLD and GNU | owner: allow LLD's published source as the definition |
 | | Xtensa | `32`, `SLOT0_OP` | **no published ABI**; `SLOT0_OP` needs the instruction to be decoded | owner |
 | | m68k | `68K_32` | the System V Motorola 68000 supplement was not obtained | owner |
@@ -96,7 +96,7 @@ For the last two the ELF byte offsets and the processor's addresses differ; thei
 
 `output/link.vtra` (objects of either class and data order, entries with or without addends, symbols), `output/link_script.vtra`
 (Section 3, layout), `output/link_image.vtra` (families, relocation entries, debugging sections, image, order of the work) and one relocation
-file for each family: `link_arm.vtra`, `link_riscv.vtra`, `link_aarch64.vtra`, `link_loongarch.vtra`, `link_x86.vtra`, `link_mips.vtra`, `link_powerpc.vtra`, `link_sparc.vtra`. `--ld=mvc` selects it; every link prints `note[own_linker]`. Every other target is
+file for each family: `link_arm.vtra`, `link_riscv.vtra`, `link_aarch64.vtra`, `link_loongarch.vtra`, `link_x86.vtra`, `link_mips.vtra`, `link_powerpc.vtra`, `link_sparc.vtra`, `link_hexagon.vtra`. `--ld=mvc` selects it; every link prints `note[own_linker]`. Every other target is
 refused by `--ld=mvc`.
 
 | Point | As built |
@@ -139,6 +139,16 @@ place them. Seen: a PIC32 image with hand written entries and a C object with de
 PowerPC and SPARC (most significant byte first): processor flags of all objects have to be equal; a weak reference that nothing defines is
 the address 0 and has to reach. Seen: images of the `mpc860` and `gr712rc` descriptions (memories given on the command line) with hand
 written entries, and C objects of the host's `clang` with debug information; nothing run.
+
+Hexagon: the six bit fields of `R_HEX_16_X` and `R_HEX_6_PCREL_X` depend on the instruction and the ABI guide gives no bitmap for
+them, so each is taken on the one instruction whose encoding was read (`Rd=#s16` and `Rd=add(pc,#u6)`); loads, stores and other
+arithmetic on extended constants, as C compilers write them, are refused. Seen: an image with hand written entries and a C object with
+debug information, its branch and address values read with the host's disassembler; nothing run.
+
+MSP430: not built. The objects the host's `clang` writes number their relocations as the GNU and LLVM tools do (number 5 is their
+16 bit byte relocation), which is not the numbering of the maker's EABI document (SLAA534: number 5 is a 20 bit call form, its 16 bit
+absolute is 2). Which source defines the relocations of the objects mvc builds for MSP430 is a question for the owner, together with
+AVR, Xtensa and m68k.
 
 Seen on 2026-12-05 for Arm (builds only, nothing run on a processor): a small program linked for the Arm chips of `library/chips`, with the settings a
 board has to give where a description asks; one link with a `clang` object with debug information (`llvm-dwarfdump --verify` accepted the

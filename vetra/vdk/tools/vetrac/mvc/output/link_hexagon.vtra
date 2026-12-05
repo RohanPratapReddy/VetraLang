@@ -1,0 +1,106 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of Hexagon (names, numbers, calculations, results, actions and the bitmaps of the fields: the maker's
+# Application Binary Interface user guide, Section 12.4, Tables 12-3 to 12-5). Entries carry addends. The bits of a value fill the set
+# bits of a field's bitmap from the least significant one upwards. The guide gives no bitmap for the six bit fields of the types whose
+# names end in 16_X or 6_PCREL_X, since they depend on the instruction: R_HEX_16_X is taken on the transfer of an immediate to a
+# register, Rd=#s16, and R_HEX_6_PCREL_X on Rd=add(pc,#u6), both encodings read from the maker's programmer's reference manual; every
+# other instruction there is refused. No veneer is made. The types of the global pointer, of the global offset table, of the procedure
+# linkage table, of thread local storage and of dynamic linking are refused by number.
+
+$const: int64 R_HEX_B22_PCREL <- 1;
+$const: int64 R_HEX_B15_PCREL <- 2;
+$const: int64 R_HEX_B7_PCREL <- 3;
+$const: int64 R_HEX_LO16 <- 4;
+$const: int64 R_HEX_HI16 <- 5;
+$const: int64 R_HEX_32 <- 6;
+$const: int64 R_HEX_16 <- 7;
+$const: int64 R_HEX_8 <- 8;
+$const: int64 R_HEX_B13_PCREL <- 14;
+$const: int64 R_HEX_B9_PCREL <- 15;
+$const: int64 R_HEX_B32_PCREL_X <- 16;
+$const: int64 R_HEX_32_6_X <- 17;
+$const: int64 R_HEX_B22_PCREL_X <- 18;
+$const: int64 R_HEX_B15_PCREL_X <- 19;
+$const: int64 R_HEX_B13_PCREL_X <- 20;
+$const: int64 R_HEX_B9_PCREL_X <- 21;
+$const: int64 R_HEX_B7_PCREL_X <- 22;
+$const: int64 R_HEX_16_X <- 23;
+$const: int64 R_HEX_32_PCREL <- 31;
+$const: int64 R_HEX_6_PCREL_X <- 65;
+
+$const: int64 HEX_LO <- 12599295;
+$const: int64 HEX_B7 <- 7960;
+$const: int64 HEX_B9 <- 3145982;
+$const: int64 HEX_B13 <- 2109694;
+$const: int64 HEX_B15 <- 14622974;
+$const: int64 HEX_B22 <- 33505278;
+$const: int64 HEX_X26 <- 268386303;
+
+# the word with the bits of the value placed in the set bits of the mask
+$fn: lk_hex_spread(int64 word, int64 mask, int64 v) -> int64 {
+    $var: int64 out <- word - (word & mask);
+    $var: int64 bit <- 0;
+    $var: int64 taken <- 0;
+    $while (bit < 32) {
+        $if (((mask >&s bit) & 1) != 0) {
+            out <- out | (((v >&s taken) & 1) <&s bit);
+            taken <- taken + 1;
+        }
+        bit <- bit + 1;
+    }
+    $ret out;
+}
+$fn: lk_hex_field(ptr cx, ptr f, int64 mask, int64 v) -> void {
+    lk_room(cx, f, 4);
+    $var: ptr at <- rdp(f, LF_AT);
+    lk_put32(at, lk_hex_spread(lk_u32(at), mask, v));
+}
+# a branch of a field of so many bits that counts words
+$fn: lk_hex_branch(ptr cx, ptr f, int64 mask, int64 bits, int64 x) -> void {
+    lk_check(cx, f, x, 0 - (1 <&s (bits + 1)), (1 <&s (bits + 1)) - 1, 4);
+    lk_hex_field(cx, f, mask, x >&s 2);
+}
+$fn: lk_hex_data(ptr cx, ptr f, int64 n, int64 v) -> void { lk_room(cx, f, n); lk_put(rdp(f, LF_AT), n, v, false); }
+$fn: lk_apply_hexagon(ptr cx, ptr ln, ptr f) -> void {
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 sum <- (rd(f, LF_VALUE) + rd(f, LF_ADDEND)) & 4294967295;
+    $var: int64 x <- lk_sign(sum - rd(f, LF_PLACE), 32);
+    $if (type == R_HEX_B22_PCREL) { lk_hex_branch(cx, f, HEX_B22, 22, x); $ret; }
+    $if (type == R_HEX_B15_PCREL) { lk_hex_branch(cx, f, HEX_B15, 15, x); $ret; }
+    $if (type == R_HEX_B13_PCREL) { lk_hex_branch(cx, f, HEX_B13, 13, x); $ret; }
+    $if (type == R_HEX_B9_PCREL) { lk_hex_branch(cx, f, HEX_B9, 9, x); $ret; }
+    $if (type == R_HEX_B7_PCREL) { lk_hex_branch(cx, f, HEX_B7, 7, x); $ret; }
+    $if (type == R_HEX_LO16) { lk_hex_field(cx, f, HEX_LO, sum); $ret; }
+    $if (type == R_HEX_HI16) { lk_hex_field(cx, f, HEX_LO, sum >&s 16); $ret; }
+    $if (type == R_HEX_32) { lk_hex_data(cx, f, 4, sum); $ret; }
+    $if (type == R_HEX_16) { lk_hex_data(cx, f, 2, sum); $ret; }
+    $if (type == R_HEX_8) { lk_hex_data(cx, f, 1, sum); $ret; }
+    $if (type == R_HEX_32_PCREL) { lk_hex_data(cx, f, 4, x); $ret; }
+    $if (type == R_HEX_32_6_X) { lk_hex_field(cx, f, HEX_X26, sum >&s 6); $ret; }
+    $if (type == R_HEX_B32_PCREL_X) { lk_hex_field(cx, f, HEX_X26, x >&s 6); $ret; }
+    # the low six bits of a branch whose upper bits stand in the constant extender before it
+    $if (type == R_HEX_B22_PCREL_X) { lk_hex_field(cx, f, HEX_B22, x & 63); $ret; }
+    $if (type == R_HEX_B15_PCREL_X) { lk_hex_field(cx, f, HEX_B15, x & 63); $ret; }
+    $if (type == R_HEX_B13_PCREL_X) { lk_hex_field(cx, f, HEX_B13, x & 63); $ret; }
+    $if (type == R_HEX_B9_PCREL_X) { lk_hex_field(cx, f, HEX_B9, x & 63); $ret; }
+    $if (type == R_HEX_B7_PCREL_X) { lk_hex_field(cx, f, HEX_B7, x & 63); $ret; }
+    $if (type == R_HEX_16_X) {
+        lk_room(cx, f, 4);
+        $var: int64 word <- lk_u32(rdp(f, LF_AT));
+        # Rd=#s16: the upper byte 0x78, and parse bits that are not those of a pair of short instructions
+        $if ((word >&s 24) != 120 || (word & 49152) == 0) { lk_refuse(cx, f, "R_HEX_16_X on an instruction whose field this linker does not know"); }
+        # the low six bits of the immediate are the bits 5 to 10
+        lk_hex_field(cx, f, 2016, sum & 63);
+        $ret;
+    }
+    $if (type == R_HEX_6_PCREL_X) {
+        lk_room(cx, f, 4);
+        $var: int64 word <- lk_u32(rdp(f, LF_AT));
+        # Rd=add(pc,#u6): the upper two bytes 0x6a49, the immediate in the bits 7 to 12
+        $if ((word >&s 16) != 27209 || (word & 49152) == 0) { lk_refuse(cx, f, "R_HEX_6_PCREL_X on an instruction whose field this linker does not know"); }
+        lk_hex_field(cx, f, 8064, x & 63);
+        $ret;
+    }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}

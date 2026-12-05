@@ -2,8 +2,8 @@
 $lang: 6;
 # status: 0
 # WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
-# mvc's own linker (--ld=mvc, 32 bit Arm and RISC-V): chip images are linked twice to the same bytes, as ELF executables and as flat
-# images; what it does not read is refused. Nothing is run on a chip and no other linker is compared here.
+# mvc's own linker (--ld=mvc): chip and script images of every family it links are linked twice to the same bytes, as ELF executables and,
+# for one, as a flat image; what it does not read is refused. Nothing is run on a chip and no other linker is compared here.
 $import: user;
 $import: parts/tools;
 
@@ -134,6 +134,10 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     # PowerPC and SPARC chips, whose memories the board gives
     placed(mvc, "--chip=mpc860", own, 20);
     placed(mvc, "--chip=gr712rc", own, 2);
+    # Hexagon
+    n <- twice(mvc, "--target=hexagon", own, "--profile=firmware", "-T", "top.ld");
+    b <- file_bytes();
+    check(n > 52 && load_u8(b + 4) == 1 && load_u8(b + 18) == 164, "not a Hexagon image:", "top.ld");
     # refusals
     refused(mvc, "--chip=atmega328p", own, 0 as ptr, 0 as ptr, "does not link this target");
     script("word.ld", "ENTRY(mvc_reset)\nPHDRS { text PT_LOAD; }\n");
