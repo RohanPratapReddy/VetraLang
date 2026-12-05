@@ -50,7 +50,40 @@ $fn:"conc_thread_main"() {
     atomic_store_release_u64(conc_hand_lock(), 0);
     r <- entry(arg);
     atomic_store_u64((((t as uint64) + 24) as ptr as &uint8), r as uint64);
-    $ret;
+    # the thread ends here: nothing stands below this frame on its stack
+    $sys_call(60, 0);
+}
+
+# The raw clone call. The new thread must not run on in the frame of the spawner: both would store the answer of the call into the same slots. So the call is
+# the whole of an assembly block, and the function return the compiler places behind it (it restores saved registers, at most seven words, and returns) is what
+# both threads run next: the spawner returns here, and the new thread takes its words from its own stack, every one of which holds the address of
+# conc_thread_main. This depends on that return taking nothing through the frame pointer; tests/vdk/vre/exit_threads and conc_threads show it.
+$fn:"conc_clone_start"(uint64 flags, uint64 stack, uint64 tid_word) -> int64 {
+    $var: int64 r <- 0;
+    $unsafe {
+        $asm: ($target <- "x86_64", $in <- (flags, stack, tid_word), $out <- r) {
+            mov r10, rdx
+            xor r8, r8
+            mov rax, 56
+            syscall
+        }
+    }
+    $ret r;
+}
+
+# fills the words the new thread starts on and answers its stack pointer, eight bytes off a sixteen byte boundary
+$fn:"conc_start_stack"(uint64 limit) -> uint64 {
+    $var: uint64 top <- ((limit - 128) & ~15) + 8;
+    $var: $fn() start <- &conc_thread_main;
+    $var: uint64 i <- 0;
+    $unsafe {
+        $while (i < 8) {
+            $var: &mut uint64 word <- (top + i * 8) as ptr as &mut uint64;
+            *word <- start as ptr as uint64;
+            i += 1;
+        }
+    }
+    $ret top;
 }
 
 $fn:"conc_thread_spawn"(&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, uint64 stack_bytes) -> int64 {
@@ -64,17 +97,13 @@ $fn:"conc_thread_spawn"(&ConcThread t, $fn(uint64) -> int64 entry, uint64 arg, u
     base <- $sys_call(9, 0, len, 3, 0x20022, -1, 0);
     $if (base < 0 && base > -4096) { $ret CONC_E_THREAD_SPAWN_FAILED; }
     $sys_call(10, base, CONC_PAGE, 0);
-    top <- (base as uint64) + len - 64;
+    top <- conc_start_stack((base as uint64) + len);
     t.tid <- 1; t.thread_id <- 0; t.state <- 0; t.result <- 0; t.stack_base <- base as uint64; t.stack_len <- len;
     $while (atomic_compare_exchange_u64(conc_hand_lock(), 0, 1) != 0) { sync_yield(); }
     ch.entry <- entry;
     ch.arg <- arg;
     ch.thread <- t as uint64;
-    $if ($sys_call(56, CONC_CLONE_FLAGS, top, t as &uint8, t as &uint8, 0) == 0) {
-        conc_thread_main();
-        $sys_call(60, 0);
-    }
-    $if (atomic_load_u64(t as &uint8) == 1) {
+    $if (conc_clone_start(CONC_CLONE_FLAGS, top, t as uint64) < 0) {
         atomic_store_u64(conc_hand_lock(), 0);
         $sys_call(11, t.stack_base, t.stack_len);
         $ret CONC_E_THREAD_SPAWN_FAILED;

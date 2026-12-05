@@ -2,8 +2,9 @@ $lang: 6;
 # process_end.vtra : what the handler registries of the libraries share: the way into the runtime's end of process hooks (it stands alone because
 # handling.vtra has an at_exit of its own, which would hide the runtime's), and the lock and owner of a registry.
 #   errs_end_hook(run) -> bool                       true when run will be called at the end of the process (return of main or process_exit)
-#   errs_process_id() -> uint64
+#   errs_process_id() -> uint64, errs_thread_id() -> uint64
 #   errs_registry_lock(&uint64 word), errs_registry_unlock(&uint64 word)
+#   errs_end_process(status)                         ends every thread of the process (the raw $sys_exit ends only the calling one)
 # A lock word holds 0 or the process whose thread holds it. A value of another process is a lock that fork copied: nobody holds it here.
 $import: ../../sync/primitives/base/word_ops;
 
@@ -13,6 +14,15 @@ $fn:"errs_end_hook"($fn() run) -> bool {
 
 $fn:"errs_process_id"() -> uint64 {
     $ret $sys_call(39) as uint64;
+}
+
+$fn:"errs_thread_id"() -> uint64 {
+    $ret $sys_call(186) as uint64;
+}
+
+$fn:"errs_end_process"(int64 status) {
+    $sys_call(231, status);
+    $ret;
 }
 
 $fn:"errs_registry_lock"(&uint64 word) {

@@ -100,6 +100,8 @@ $static: uint64 errs_registry_word;
 $static: uint64 errs_registry_owner;
 # set while the handlers wait for the end of the process
 $static: bool errs_end_armed;
+# the thread that is ending the process, 0 none: from then on only it registers, so that other threads cannot keep the handlers from running out
+$static: uint64 errs_ending;
 
 # takes the lock; in a forked child the inherited handlers are dropped first
 $fn:"errs_registry_enter"() {
@@ -110,6 +112,7 @@ $fn:"errs_registry_enter"() {
         errs_at_exit_count <- 0;
         errs_quick_exit_count <- 0;
         errs_end_armed <- false;
+        errs_ending <- 0;
     }
     $ret;
 }
@@ -117,6 +120,18 @@ $fn:"errs_registry_enter"() {
 $fn:"errs_registry_leave"() {
     errs_registry_unlock(&errs_registry_word);
     $ret;
+}
+
+$fn:"errs_begin_end"() {
+    errs_registry_enter();
+    $if (errs_ending == 0) { errs_ending <- errs_thread_id(); }
+    errs_registry_leave();
+    $ret;
+}
+
+# under the lock: true when the process is being ended by another thread
+$fn:"errs_closed"() -> bool {
+    $ret errs_ending != 0 && errs_ending != errs_thread_id();
 }
 
 # runs the at-exit handlers, newest first; at_end: this is the runtime's hook, so the next registration has to ask for a new one
@@ -139,17 +154,20 @@ $fn:"errs_drain"(bool at_end) -> uint64 {
 }
 
 $fn:"errs_run_at_end"() {
+    errs_begin_end();
     errs_drain(true);
     $ret;
 }
 
 # at_exit(handler) -> status (capacity 32, ERR_ERRORS_CHAIN_TOO_DEEP when full or when the runtime takes no more hooks). The handlers run when main
-# returns and in exit_process, newest first; not after quick_exit_process, abort, a panic or a trap.
+# returns and in exit_process, newest first; not after quick_exit_process, abort, a panic or a trap. While one thread ends the process a registration
+# from another thread is refused with the same status.
 $fn:"at_exit"($fn() handler) -> int64 {
     $var: int64 status <- ERRS_OK;
     errs_registry_enter();
-    $if (errs_at_exit_count < AT_EXIT_CAPACITY && !errs_end_armed) { errs_end_armed <- errs_end_hook(errs_run_at_end); }
-    $if (errs_at_exit_count >= AT_EXIT_CAPACITY || !errs_end_armed) {
+    $var: bool closed <- errs_closed();
+    $if (!closed && errs_at_exit_count < AT_EXIT_CAPACITY && !errs_end_armed) { errs_end_armed <- errs_end_hook(errs_run_at_end); }
+    $if (closed || errs_at_exit_count >= AT_EXIT_CAPACITY || !errs_end_armed) {
         status <- ERRS_E_CHAIN_TOO_DEEP;
     } $else {
         errs_at_exit_table[errs_at_exit_count] <- handler;
@@ -162,7 +180,7 @@ $fn:"at_exit"($fn() handler) -> int64 {
 $fn:"at_quick_exit"($fn() handler) -> int64 {
     $var: int64 status <- ERRS_OK;
     errs_registry_enter();
-    $if (errs_quick_exit_count >= AT_EXIT_CAPACITY) {
+    $if (errs_closed() || errs_quick_exit_count >= AT_EXIT_CAPACITY) {
         status <- ERRS_E_CHAIN_TOO_DEEP;
     } $else {
         errs_quick_exit_table[errs_quick_exit_count] <- handler;
@@ -197,21 +215,24 @@ $fn:"quick_exit_run"() -> uint64 {
 # exit_process(status): runs the registered at-exit handlers (LIFO) and the other end of process work (buffered output), then ends the process with
 # status truncated to 0..255
 $fn:"exit_process"(int32 status) {
+    errs_begin_end();
     at_exit_run();
-    process_exit((status as int64) & 0xFF);
+    exit_hooks_run();
+    errs_end_process((status as int64) & 0xFF);
     $ret;
 }
 
 # quick_exit_process(status): only the at_quick_exit handlers run
 $fn:"quick_exit_process"(int32 status) {
+    errs_begin_end();
     quick_exit_run();
-    $sys_exit((status as int64) & 0xFF);
+    errs_end_process((status as int64) & 0xFF);
     $ret;
 }
 
 # abort(): ends the process at once with the status of SIGABRT (134); no handler runs. The halt instruction and the minidump need the
 $fn:"abort"() {
-    $sys_exit(134);
+    errs_end_process(134);
     $ret;
 }
 

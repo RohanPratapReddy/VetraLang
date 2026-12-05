@@ -2,7 +2,7 @@ $lang: 6;
 # process.vtra : program termination, assertions, signals and the locale of doc sections 3.2 and 3.4. c_exit ends through the runtime's process_exit, so
 # buffered output is written; c_quick_exit, c_abort and c_raise end with the raw call. The c_atexit hooks also run when main returns. Hooks may be
 # registered while another thread ends the process, and a hook belongs to the process that registered it: unlike C, a forked child runs none of the
-# hooks it inherited (the runtime's rule).
+# hooks it inherited (the runtime's rule). While one thread ends the process, a registration from another thread is refused.
 #   c_atexit($fn() hook) -> int64, c_at_quick_exit($fn() hook) -> int64     0, or 0 - 12 (ENOMEM) when the 32 slots of the kind are used (C11: at least 32)
 #   c_exit(int32 code) -> never returns   runs the c_atexit hooks last registered first (a hook that registers one makes it run next), then ends the
 #   c_quick_exit(int32 code)              runs only the c_at_quick_exit hooks, then ends the process
@@ -30,6 +30,8 @@ $static: uint64 clib_registry_word;
 $static: uint64 clib_registry_owner;
 # set while the c_atexit hooks wait for the end of the process
 $static: bool clib_end_armed;
+# the thread that is ending the process, 0 none: from then on only it registers, so that other threads cannot keep the hooks from running out
+$static: uint64 clib_ending;
 
 $fn:"clib_registry_enter"() {
     errs_registry_lock(&clib_registry_word);
@@ -39,6 +41,7 @@ $fn:"clib_registry_enter"() {
         clib_exit_count <- 0;
         clib_quick_count <- 0;
         clib_end_armed <- false;
+        clib_ending <- 0;
     }
     $ret;
 }
@@ -46,6 +49,18 @@ $fn:"clib_registry_enter"() {
 $fn:"clib_registry_leave"() {
     errs_registry_unlock(&clib_registry_word);
     $ret;
+}
+
+$fn:"clib_begin_end"() {
+    clib_registry_enter();
+    $if (clib_ending == 0) { clib_ending <- errs_thread_id(); }
+    clib_registry_leave();
+    $ret;
+}
+
+# under the lock: true when the process is being ended by another thread
+$fn:"clib_closed"() -> bool {
+    $ret clib_ending != 0 && clib_ending != errs_thread_id();
 }
 
 # runs the c_atexit hooks, or with quick the c_at_quick_exit hooks; at_end: this is the runtime's hook
@@ -72,6 +87,7 @@ $fn:"clib_drain"(bool quick, bool at_end) {
 }
 
 $fn:"clib_run_at_end"() {
+    clib_begin_end();
     clib_drain(false, true);
     $ret;
 }
@@ -79,8 +95,9 @@ $fn:"clib_run_at_end"() {
 $fn:"c_atexit"($fn() hook) -> int64 {
     $var: int64 status <- 0;
     clib_registry_enter();
-    $if (clib_exit_count < CLIB_HOOK_MAX && !clib_end_armed) { clib_end_armed <- errs_end_hook(clib_run_at_end); }
-    $if (clib_exit_count >= CLIB_HOOK_MAX || !clib_end_armed) {
+    $var: bool closed <- clib_closed();
+    $if (!closed && clib_exit_count < CLIB_HOOK_MAX && !clib_end_armed) { clib_end_armed <- errs_end_hook(clib_run_at_end); }
+    $if (closed || clib_exit_count >= CLIB_HOOK_MAX || !clib_end_armed) {
         status <- 0 - 12;
     } $else {
         clib_exit_hooks[clib_exit_count] <- hook;
@@ -93,7 +110,7 @@ $fn:"c_atexit"($fn() hook) -> int64 {
 $fn:"c_at_quick_exit"($fn() hook) -> int64 {
     $var: int64 status <- 0;
     clib_registry_enter();
-    $if (clib_quick_count >= CLIB_HOOK_MAX) {
+    $if (clib_closed() || clib_quick_count >= CLIB_HOOK_MAX) {
         status <- 0 - 12;
     } $else {
         clib_quick_hooks[clib_quick_count] <- hook;
@@ -104,19 +121,22 @@ $fn:"c_at_quick_exit"($fn() hook) -> int64 {
 }
 
 $fn:"c_exit"(int32 code) {
+    clib_begin_end();
     clib_drain(false, false);
-    process_exit(code as int64);
+    exit_hooks_run();
+    errs_end_process(code as int64);
     $ret;
 }
 
 $fn:"c_quick_exit"(int32 code) {
+    clib_begin_end();
     clib_drain(true, false);
-    $sys_exit(code as int64);
+    errs_end_process(code as int64);
     $ret;
 }
 
 $fn:"c_abort"() {
-    $sys_exit(134);
+    errs_end_process(134);
     $ret;
 }
 
@@ -176,7 +196,7 @@ $fn:"c_raise"(int32 sig) -> int64 {
     $if (sig == C_SIGABRT) {
         c_abort();
     }
-    $sys_exit(128 + sig as int64);
+    errs_end_process(128 + sig as int64);
     $ret 0;
 }
 
