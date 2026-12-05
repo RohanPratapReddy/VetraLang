@@ -1,0 +1,75 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of 32 bit MIPS, least significant byte first, for images that are not position independent (names, numbers,
+# calculations and the pairing of R_MIPS_HI16 with R_MIPS_LO16: System V Application Binary Interface, MIPS RISC Processor Supplement,
+# 3rd edition). Entries keep the addend in the field. The types of the global offset table, of the global pointer and of literal tables,
+# R_MIPS_REL32 and R_MIPS_PC16 (whose scaling that edition does not state) are refused by number.
+
+$const: int64 R_MIPS_16 <- 1;
+$const: int64 R_MIPS_32 <- 2;
+$const: int64 R_MIPS_26 <- 4;
+$const: int64 R_MIPS_HI16 <- 5;
+$const: int64 R_MIPS_LO16 <- 6;
+# debugging sections have a type of their own in the objects of clang
+$const: int64 ELF_MIPS_DWARF <- 1879048222;
+
+# the flags of two objects: the mark of unreordered code is joined, position independent code is refused, the rest has to agree
+$fn: lk_flags_mips(ptr ln, int64 flags, ptr path) -> void {
+    $var: int64 held <- rd(ln, LL_FLAGS);
+    $if ((flags & 2) != 0) { lk_die("a position independent object, which this linker does not link: ", path, ""); }
+    $if (held - (held & 1) != flags - (flags & 1)) { lk_die("the processor flags of the objects differ: ", path, ""); }
+    wr(ln, LL_FLAGS, held | (flags & 1));
+}
+# the addend of the low half that follows a high half: the first later entry of type R_MIPS_LO16 against the same symbol; its field is
+# read from the object, where nothing has patched it
+$fn: lk_mips_low(ptr cx, ptr f) -> int64 {
+    $var: ptr s <- rdp(f, LF_SECTION);
+    $var: ptr o <- rdp(s, LS_OBJECT);
+    $var: ptr table <- rdp(f, LF_TABLE);
+    $var: int64 each <- lk_relocation_bytes(o, ELF_REL);
+    $var: int64 i <- rd(f, LF_ENTRY) + each;
+    $while (i + each <= rd(table, LS_SIZE)) {
+        $var: ptr e <- rdp(o, LO_DATA) + rd(table, LS_OFFSET) + i;
+        i <- i + each;
+        $if (lk_entry_type(o, e) != R_MIPS_LO16 || lk_entry_symbol(o, e) != rd(f, LF_SYMBOL)) { $continue; }
+        $var: int64 offset <- lk_entry_offset(o, e);
+        $if (offset < 0 || offset > rd(s, LS_SIZE) - 4) { lk_refuse(cx, f, "a paired low half outside its section"); }
+        $ret lk_sign(lk_u16(rdp(o, LO_DATA) + rd(s, LS_OFFSET) + offset), 16);
+    }
+    lk_refuse(cx, f, "a high half without a following R_MIPS_LO16 of the same symbol");
+    $ret 0;
+}
+$fn: lk_apply_mips(ptr cx, ptr ln, ptr f) -> void {
+    $var: ptr s <- rdp(f, LF_SECTION);
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 value <- rd(f, LF_VALUE);
+    lk_room(cx, f, 2);
+    $if (type == R_MIPS_16) {
+        $var: int64 x <- value + lk_sign(lk_u16(at), 16);
+        lk_check(cx, f, x, -32768, 65535, 1);
+        lk_put16(at, x);
+        $ret;
+    }
+    lk_room(cx, f, 4);
+    $var: int64 word <- lk_u32(at);
+    $if (type == R_MIPS_32) { lk_put32(at, value + word); $ret; }
+    $if (type == R_MIPS_26) {
+        $var: int64 addend <- (word & 67108863) <&s 2;
+        # against a local symbol the field is an offset in the section; against any other it is signed
+        $if ((lk_symbol_info(rdp(s, LS_OBJECT), lk_symbol(rdp(s, LS_OBJECT), rd(f, LF_SYMBOL))) >&s 4) != 0) { addend <- lk_sign(addend, 28); }
+        $var: int64 target <- value + addend;
+        # J and JAL keep the upper four bits of the address of the instruction that follows them
+        $if ((target & 4026531840) != ((rd(f, LF_PLACE) + 4) & 4026531840)) { lk_refuse(cx, f, "a jump that leaves its 256 MiB region (no veneer is made)"); }
+        $if ((target & 3) != 0) { lk_refuse(cx, f, "a value that is not aligned"); }
+        lk_put32(at, word - (word & 67108863) + ((target >&s 2) & 67108863));
+        $ret;
+    }
+    $if (type == R_MIPS_HI16) {
+        $var: int64 x <- ((word & 65535) <&s 16) + lk_mips_low(cx, f) + value;
+        lk_put32(at, word - (word & 65535) + (((x + 32768) >&s 16) & 65535));
+        $ret;
+    }
+    $if (type == R_MIPS_LO16) { lk_put32(at, word - (word & 65535) + ((lk_sign(word & 65535, 16) + value) & 65535)); $ret; }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}

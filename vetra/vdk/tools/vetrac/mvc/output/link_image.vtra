@@ -17,6 +17,7 @@ $fn: lk_family(ptr cx, ptr ln) -> void {
     $else $if (target == TARGET_LOONGARCH64) { machine <- EM_LOONGARCH_MACHINE; wide <- true; }
     $else $if (target == TARGET_X86_64) { machine <- EM_X86_64_MACHINE; wide <- true; }
     $else $if (target == TARGET_X86) { machine <- EM_386_MACHINE; rela <- false; }
+    $else $if (target == TARGET_MIPS) { machine <- EM_MIPS_MACHINE; rela <- false; }
     $if (machine == 0 || !elf_objects(cx)) { lk_die("--ld=mvc does not link this target (35-mvc-linker.md, Section 5); name another linker with --ld=PATH or build an object with -c", "", ""); }
     wr(ln, LL_MACHINE, machine);
     $if (wide) { wr(ln, LL_WIDE, 1); }
@@ -26,6 +27,7 @@ $fn: lk_family(ptr cx, ptr ln) -> void {
 # the processor flags of a further object against those of the image so far
 $fn: lk_merge_flags(ptr ln, int64 flags, ptr path) -> void {
     $if (rd(ln, LL_MACHINE) == EM_RISCV_MACHINE) { lk_flags_riscv(ln, flags, path); $ret; }
+    $if (rd(ln, LL_MACHINE) == EM_MIPS_MACHINE) { lk_flags_mips(ln, flags, path); $ret; }
     $if (rd(ln, LL_FLAGS) != flags) { lk_die("the processor flags of the objects differ: ", path, ""); }
 }
 $fn: lk_apply(ptr cx, ptr ln, ptr f) -> void {
@@ -36,6 +38,7 @@ $fn: lk_apply(ptr cx, ptr ln, ptr f) -> void {
     $if (machine == EM_LOONGARCH_MACHINE) { lk_apply_loongarch(cx, ln, f); $ret; }
     $if (machine == EM_X86_64_MACHINE) { lk_apply_x86_64(cx, ln, f); $ret; }
     $if (machine == EM_386_MACHINE) { lk_apply_386(cx, ln, f); $ret; }
+    $if (machine == EM_MIPS_MACHINE) { lk_apply_mips(cx, ln, f); $ret; }
     lk_refuse(cx, f, "no relocations for this machine");
 }
 # ---- relocation entries -----------------------------------------------------------------------------------------------------------------
@@ -106,7 +109,8 @@ $fn: lk_debugging(ptr cx, ptr ln) -> void {
         $while (k < rd(o, LO_COUNT)) {
             $var: ptr s <- lk_record(o, k);
             k <- k + 1;
-            $if (rdp(s, LS_OUT) as int64 != 0 || (rd(s, LS_FLAGS) & ELF_ALLOC) != 0 || rd(s, LS_TYPE) != ELF_PROGBITS || !starts_with(rdp(s, LS_NAME), ".debug_")) { $continue; }
+            $var: bool bytes <- rd(s, LS_TYPE) == ELF_PROGBITS || (rd(ln, LL_MACHINE) == EM_MIPS_MACHINE && rd(s, LS_TYPE) == ELF_MIPS_DWARF);
+            $if (rdp(s, LS_OUT) as int64 != 0 || (rd(s, LS_FLAGS) & ELF_ALLOC) != 0 || !bytes || !starts_with(rdp(s, LS_NAME), ".debug_")) { $continue; }
             $var: ptr u <- 0 as ptr;
             $var: ptr all <- rdp(ln, LL_OUTPUTS);
             $var: int64 j <- 0;
