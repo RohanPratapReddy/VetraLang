@@ -171,6 +171,8 @@ $fn: declared_public(ptr name_token) -> bool {
 $fn: function_is_root(ptr cx, ptr d) -> bool {
     $var: ptr name <- sym_text(cx, rd(d, N_A));
     $if (str_eq(name, "main") || str_eq(name, "_start") || str_eq(name, "efi_main")) { $ret true; }
+    # the run time of a development build for a 32 bit target reports through it
+    $if (narrow_pointers(cx) && str_eq(name, "mvc_trap_report")) { $ret true; }
     $if (rd(d, N_ATTR) != 0 || (rd(d, N_FLAGS) & FL_EXTERN) != 0) { $ret true; }
     $ret declared_public(rdp(d, N_TOK));
 }

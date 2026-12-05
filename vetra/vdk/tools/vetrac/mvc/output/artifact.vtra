@@ -34,6 +34,8 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $if (target == TARGET_X86_64) { x86_emit(cx); }
     $else $if (target == TARGET_ARM64) { arm_emit(cx); }
     $else $if (target == TARGET_RISCV64) { rv_emit(cx); }
+    $else $if (target == TARGET_RISCV32) { r32_emit(cx); }
+    $else $if (target == TARGET_THUMB) { th_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
     debug_finish(cx);
     $ret rdp(cx, X_OUT);
@@ -61,6 +63,15 @@ $fn: run_tool(ptr cx, ptr argv, ptr what) -> bool {
     put_str(2, "\n");
     $ret false;
 }
+# the assembler's name of the Cortex-M core
+$fn: thumb_triple(ptr cx) -> ptr {
+    $var: int64 core <- rd(cx, X_CORE);
+    $if (core == CORE_ARMV6M) { $ret "--target=thumbv6m-none-eabi"; }
+    $if (core == CORE_ARMV7M) { $ret "--target=thumbv7m-none-eabi"; }
+    $if (core == CORE_ARMV7EM) { $ret "--target=thumbv7em-none-eabi"; }
+    $if (core == CORE_ARMV8M_BASE) { $ret "--target=thumbv8m.base-none-eabi"; }
+    $ret "--target=thumbv8m.main-none-eabi";
+}
 $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     $var: int64 target <- rd(cx, X_TARGET);
     $if (target == TARGET_X86_64) {
@@ -73,6 +84,12 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     }
     $var: ptr l <- command_list(cx, rdp(cf, CF_CLANG));
     $if (target == TARGET_ARM64) { add_word(cx, l, "--target=aarch64-unknown-none-elf"); }
+    $else $if (target == TARGET_RISCV32) {
+        add_word(cx, l, "--target=riscv32-unknown-elf");
+        add_word(cx, l, "-march=rv32imac_zicsr_zifencei");
+        add_word(cx, l, "-mabi=ilp32");
+        add_word(cx, l, "-mno-relax");
+    } $else $if (target == TARGET_THUMB) { add_word(cx, l, thumb_triple(cx)); }
     $else {
         add_word(cx, l, "--target=riscv64-unknown-elf");
         # without --float=scalar: no floating registers, and the integer calling convention

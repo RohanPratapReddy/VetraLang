@@ -119,9 +119,22 @@ $fn: add_offset(ptr cx, ptr at, int64 base, int64 offset) -> int64 {
 }
 # arithmetic on addresses, offsets and counts: unchecked, in the pointer width, so that the result is again a whole address
 $fn: address_math(ptr cx, ptr at, int64 op, int64 a, int64 b) -> int64 { $ret ir_value(cx, at, IR_BINARY, a, b, op, word_bytes(cx)); }
-# an offset that moves a pointer is no wider than the pointer: nothing would notice the bits that are lost
-$fn: offset_fits(ptr cx, ptr at, ptr t) -> void {
-    $if (ty_is_int(t) && ty_size(t) > word_bytes(cx)) { fail_types(cx, at, "offset_too_wide", "an offset of a pointer is no wider than usize on this target: cast it", t, t_usize(cx)); }
+# an offset of a pointer that is wider than the pointer (a 64 bit integer on a narrow target) would lose bits unseen: with the bounds
+# checks on it traps unless it lies in -2 to the 31 up to 2 to the 32 (unsigned types: below 2 to the 32)
+$fn: offset_checked(ptr cx, ptr at, ptr t, int64 d) -> void {
+    $if (!ty_is_int(t) || ty_size(t) <= word_bytes(cx)) { $ret; }
+    $if (rd(cx, X_CHECKS) == 0 || (rd(cx, X_DROPS) & DROP_BOUNDS) != 0) { $ret; }
+    $var: int64 x <- d;
+    $var: int64 limit <- 4294967296;
+    $if (ty_signed(t)) {
+        x <- ir_value(cx, at, IR_BINARY, d, ir_constant(cx, at, 2147483648), B_ADD, 8);
+        limit <- limit + 2147483648;
+    }
+    ir_emit(cx, at, IR_BOUNDS, 0, x, 0, limit, 8);
+}
+$fn: constant_offset_fits(ptr cx, ptr at, ptr n) -> void {
+    $if (!narrow_pointers(cx)) { $ret; }
+    $if (rd(n, VL_BIG) != 0 || rd(n, VL_V) < -2147483648 || rd(n, VL_V) > 4294967295) { fail(cx, at, "constant_out_of_range", "the constant offset is outside the address space of the target"); }
 }
 
 # a value of type t from the value v of another type, bit pattern truncated or extended
@@ -303,9 +316,12 @@ $fn: scaled(ptr cx, ptr at, ptr n, int64 size) -> int64 {
     $var: ptr t <- type_of(n);
     $if (ty_is_literal(t)) { t <- t_isize(cx); n <- convert(cx, at, n, t); }
     $if (!ty_is_int(t)) { fail_types(cx, at, "type_mismatch", "an integer is needed here", t, 0 as ptr); }
-    offset_fits(cx, at, t);
-    $if (mode_of(n) == V_CONST) { $ret ir_constant(cx, at, rd(n, VL_V) *% size); }
+    $if (mode_of(n) == V_CONST) {
+        constant_offset_fits(cx, at, n);
+        $ret ir_constant(cx, at, rd(n, VL_V) *% size);
+    }
     $var: int64 d <- load_value(cx, at, n);
+    offset_checked(cx, at, t, d);
     $if (size == 1) { $ret d; }
     $ret address_math(cx, at, B_MUL, d, ir_constant(cx, at, size));
 }

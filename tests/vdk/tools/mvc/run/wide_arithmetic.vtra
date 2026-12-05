@@ -1,0 +1,117 @@
+$lang: 6;
+# status: 0
+# The functions that compute 64 bit products, quotients and remainders for the targets with 32 bit registers, run on the host against the
+# processor's own results: chosen edge values in every pair, then pairs from a fixed generator.
+$import: user;
+$import: core/wide;
+
+$const: int64 EDGES <- 18;
+$var: uint64 state <- 0x2545F4914F6CDD1D;
+$var: int64 wrong;
+
+$fn: edge(int64 k) -> uint64 {
+    $if (k < 4) { $ret k as uint64; }
+    $if (k == 4) { $ret 7; }
+    $if (k == 5) { $ret 0xFFFF; }
+    $if (k == 6) { $ret 0x10000; }
+    $if (k == 7) { $ret 0x7FFFFFFF; }
+    $if (k == 8) { $ret 0x80000000; }
+    $if (k == 9) { $ret 0xFFFFFFFF; }
+    $if (k == 10) { $ret 0x100000000; }
+    $if (k == 11) { $ret 0x100000001; }
+    $if (k == 12) { $ret 0x7FFFFFFFFFFFFFFF; }
+    $if (k == 13) { $ret 0x8000000000000000; }
+    $if (k == 14) { $ret 0x8000000000000001; }
+    $if (k == 15) { $ret 0xFFFFFFFFFFFFFFFF; }
+    $if (k == 16) { $ret 0xFFFFFFFFFFFFFFFE; }
+    $ret 0xFFFFFFFF00000000;
+}
+$fn: random() -> uint64 {
+    state <- state ^ (state <&s 13);
+    state <- state ^ (state >&s 7);
+    state <- state ^ (state <&s 17);
+    # values of every length, so that quotients and products of every size appear
+    $ret state >&s (state & 63);
+}
+$fn: expect(bool good, ptr what, uint64 a, uint64 b) -> void {
+    $if (good) { $ret; }
+    wrong <- wrong + 1;
+    $if (wrong > 20) { $ret; }
+    print("wrong ");
+    print(what);
+    print(" of ");
+    print_integer(load_i64((&a) as ptr));
+    print(" and ");
+    print_integer(load_i64((&b) as ptr));
+    print_line("");
+}
+$fn: signed_of(uint64 a) -> int64 {
+    $var: uint64 copy <- a;
+    $ret load_i64((&copy) as ptr);
+}
+$fn: bits_of(int64 a) -> uint64 {
+    $var: int64 copy <- a;
+    $ret load_u64((&copy) as ptr);
+}
+$fn: unsigned_pair(uint64 a, uint64 b) -> void {
+    expect(mvc_wide_multiply(a, b) == a *% b, "product", a, b);
+    $var: bool over <- b != 0 && (a *% b) // b != a;
+    expect((mvc_wide_multiply_overflows(a, b) != 0) == over, "unsigned overflow", a, b);
+    $if (b == 0) {
+        expect(mvc_wide_divide(a, b) == 0xFFFFFFFFFFFFFFFF, "quotient by zero", a, b);
+        expect(mvc_wide_remainder(a, b) == a, "remainder by zero", a, b);
+        $ret;
+    }
+    expect(mvc_wide_divide(a, b) == a // b, "unsigned quotient", a, b);
+    expect(mvc_wide_remainder(a, b) == a % b, "unsigned remainder", a, b);
+}
+$fn: signed_pair(uint64 a, uint64 b) -> void {
+    $var: int64 x <- signed_of(a);
+    $var: int64 y <- signed_of(b);
+    $var: bool smallest <- a == 0x8000000000000000 && b == 0xFFFFFFFFFFFFFFFF;
+    $var: bool over <- smallest || (b == 0x8000000000000000 && a == 0xFFFFFFFFFFFFFFFF);
+    $if (!over && y != 0 && x != 0) { over <- div_trunc(x *% y, y) != x; }
+    expect((mvc_wide_signed_multiply_overflows(a, b) != 0) == over, "signed overflow", a, b);
+    $if (y == 0) {
+        expect(mvc_wide_signed_divide(a, b) == 0xFFFFFFFFFFFFFFFF, "signed quotient by zero", a, b);
+        expect(mvc_wide_floor_divide(a, b) == 0xFFFFFFFFFFFFFFFF, "floored quotient by zero", a, b);
+        expect(mvc_wide_signed_remainder(a, b) == a, "signed remainder by zero", a, b);
+        expect(mvc_wide_floor_remainder(a, b) == a, "floored remainder by zero", a, b);
+        $ret;
+    }
+    $if (smallest) {
+        # the processor has no result for this pair: the functions answer the dividend and no remainder
+        expect(mvc_wide_signed_divide(a, b) == a, "smallest quotient", a, b);
+        expect(mvc_wide_floor_divide(a, b) == a, "smallest floored quotient", a, b);
+        expect(mvc_wide_signed_remainder(a, b) == 0, "smallest remainder", a, b);
+        expect(mvc_wide_floor_remainder(a, b) == 0, "smallest floored remainder", a, b);
+        $ret;
+    }
+    expect(mvc_wide_signed_divide(a, b) == bits_of(div_trunc(x, y)), "signed quotient", a, b);
+    expect(mvc_wide_signed_remainder(a, b) == bits_of(rem_trunc(x, y)), "signed remainder", a, b);
+    expect(mvc_wide_floor_divide(a, b) == bits_of(x // y), "floored quotient", a, b);
+    expect(mvc_wide_floor_remainder(a, b) == bits_of(x % y), "floored remainder", a, b);
+}
+$fn: pair(uint64 a, uint64 b) -> void {
+    unsigned_pair(a, b);
+    signed_pair(a, b);
+}
+$fn: main() -> int64 {
+    $var: int64 i <- 0;
+    $while (i < EDGES) {
+        $var: int64 j <- 0;
+        $while (j < EDGES) { pair(edge(i), edge(j)); j <- j + 1; }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < 20000) {
+        $var: uint64 a <- random();
+        $var: uint64 b <- random();
+        pair(a, b);
+        pair(0 -% a, b);
+        pair(a, 0 -% b);
+        i <- i + 1;
+    }
+    $if (wrong != 0) { $ret 1; }
+    $ret 0;
+}

@@ -1,0 +1,156 @@
+$lang: 6;
+# mvc, Thumb: functions, the assembly text, and the run time of a development build: the stack limit tested at every function entry, a stub
+# for every trap and the routines that report to the program. An interrupt handler of a Cortex-M core is an ordinary function: the
+# processor stacks what a call may change and returns from the exception when the saved link register is taken into the program counter.
+
+# stops before the stack pointer would pass the limit of the linker script: need counts the frame and the largest block of stack arguments
+# of a call in the function; the registers saved on entry are already on the stack. It changes r4 and r5.
+$fn: th_stack_test(ptr cx, int64 need) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: int64 bad <- local_label(cx);
+    $var: int64 good <- local_label(cx);
+    $var: int64 site <- bare_site(cx, BARE_STACK);
+    th_constant(cx, "r5", need);
+    out_line(cx, "    mov r4, sp");
+    out_line(cx, "    subs r4, r4, r5");
+    th_branch(cx, "blo", bad);
+    th_address(cx, "r5", "__mvc_stack_limit");
+    out_line(cx, "    cmp r4, r5");
+    th_branch(cx, "bhs", good);
+    th_label(cx, bad);
+    out_with(cx, "    bl .Lbs", site, "");
+    th_label(cx, good);
+}
+# after the epilogue: the stubs of the function
+$fn: th_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        th_constant(cx, "r0", rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    movs r1, #0"); }
+        $else { th_numbered_address(cx, "r1", ".Lbf", rd(s, BS_FILE)); }
+        th_constant(cx, "r2", rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    bl mvc_bare_stack"); }
+        $else { out_line(cx, "    bl mvc_bare_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: th_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl \"";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak \""; }
+    out_named(cx, binding, name, "\"");
+    out_line(cx, "    .p2align 2");
+    out_named(cx, "    .type \"", name, "\",%function");
+    out_line(cx, "    .thumb_func");
+    out_named(cx, "\"", name, "\":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { th_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr tf <- alloc(cx, TF_BYTES);
+        # the label names are those of the riscv back ends: kind, function number, label number
+        $var: ptr rf <- alloc(cx, RF_BYTES);
+        wr(rf, RF_INDEX, index);
+        wrp(tf, TF_FN, f);
+        wr(tf, TF_FRAME, 8 * rd(f, IF_TEMPS) + round_up(rd(f, IF_LOCALS), 8));
+        $var: ptr out <- alloc(cx, 8);
+        wrp(tf, TF_PARAMS, narrow_places(cx, parameter_widths(cx, f), 4, true, out));
+        wrp(tf, TF_ARGUMENTS, list_new(cx));
+        $if ((bits & ATTR_INTERRUPT) != 0) { wr(tf, TF_INTERRUPT, 1); }
+        out_line(cx, "    push {r3, r4, r5, r6, r7, lr}");
+        bare_location(cx, rdp(f, IF_AT));
+        th_stack_test(cx, rd(tf, TF_FRAME) + narrow_outgoing(cx, f, 4, true));
+        th_stack(cx, rd(tf, TF_FRAME), true);
+        out_line(cx, "    mov r7, sp");
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            th_instruction(cx, tf, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        out_line(cx, "    mov sp, r7");
+        th_stack(cx, rd(tf, TF_FRAME), false);
+        out_line(cx, "    pop {r3, r4, r5, r6, r7, pc}");
+        th_stubs(cx);
+    }
+    out_text(cx, "    .size \"");
+    out_text(cx, name);
+    out_named(cx, "\", .-\"", name, "\"");
+}
+# the weak routines of a development build, as for riscv32: the report with interrupts off, once; the same on a fresh stack after the stack
+# limit was passed; and the entry the program may put into its vector table for HardFault and the other faults, which passes the address of
+# the faulting instruction as the line and no file
+$fn: th_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    out_line(cx, "    cpsid i");
+    th_address(cx, "r3", "mvc_bare_reporting");
+    out_line(cx, "    ldrb r4, [r3]");
+    out_line(cx, "    cmp r4, #0");
+    out_line(cx, "    bne 1f");
+    out_line(cx, "    movs r4, #1");
+    out_line(cx, "    strb r4, [r3]");
+    out_line(cx, "    mov r4, sp");
+    out_line(cx, "    movs r5, #7");
+    out_line(cx, "    bics r4, r4, r5");
+    out_line(cx, "    mov sp, r4");
+    out_line(cx, "    bl mvc_trap_report");
+    out_line(cx, "1:");
+    out_line(cx, "    udf #0");
+    bare_routine_end(cx, "mvc_bare_report");
+    bare_routine(cx, "mvc_bare_stack");
+    th_address(cx, "r3", "__mvc_stack_top");
+    out_line(cx, "    mov sp, r3");
+    out_line(cx, "    bl mvc_bare_report");
+    bare_routine_end(cx, "mvc_bare_stack");
+    bare_routine(cx, "mvc_fault_entry");
+    out_line(cx, "    movs r0, #4");
+    out_line(cx, "    mov r1, lr");
+    out_line(cx, "    tst r1, r0");
+    out_line(cx, "    bne 1f");
+    out_line(cx, "    mrs r2, msp");
+    out_line(cx, "    b 2f");
+    out_line(cx, "1:");
+    out_line(cx, "    mrs r2, psp");
+    out_line(cx, "2:");
+    out_line(cx, "    ldr r2, [r2, #24]");
+    th_constant(cx, "r0", BARE_FAULT);
+    out_line(cx, "    movs r1, #0");
+    out_line(cx, "    bl mvc_bare_stack");
+    bare_routine_end(cx, "mvc_fault_entry");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    bx lr");
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: th_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    out_line(cx, "    .syntax unified");
+    out_line(cx, "    .thumb");
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { th_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    th_runtime(cx);
+    out_data(cx, ".word");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",%progbits");
+}

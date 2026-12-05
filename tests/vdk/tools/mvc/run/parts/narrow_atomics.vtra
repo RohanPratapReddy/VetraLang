@@ -1,0 +1,16 @@
+$lang: 6;
+# atomic reads and writes of one, two and four bytes with exclusive access, for the 32 bit targets that have it. Compiled only.
+$var: uint8 narrow_byte;
+$var: int16 narrow_half;
+$var: uint32 narrow_word;
+$fn: entry() -> uint32 {
+    atomic_store(&narrow_byte, 1, MemoryOrder::Relaxed);
+    $var: uint32 s <- atomic_load(&narrow_half, MemoryOrder::Acquire) as uint32;
+    s <- s +% atomic_fetch_add(&narrow_byte, 1, MemoryOrder::SeqCst) as uint32;
+    s <- s +% atomic_fetch_add(&narrow_half, 1, MemoryOrder::SeqCst) as uint32;
+    s <- s +% atomic_fetch_add(&narrow_word, 1, MemoryOrder::SeqCst);
+    s <- s +% atomic_compare_exchange(&narrow_byte, 1, 2, MemoryOrder::SeqCst) as uint32;
+    s <- s +% atomic_compare_exchange(&narrow_half, -1, 2, MemoryOrder::SeqCst) as uint32;
+    s <- s +% atomic_compare_exchange(&narrow_word, 1, 2, MemoryOrder::SeqCst);
+    $ret s;
+}

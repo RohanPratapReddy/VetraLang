@@ -1,7 +1,7 @@
 $lang: 6;
 # mvc: conditional compilation, the @cfg attribute of the conventions. It stands before a declaration (also inside an $extern block), an
 # $import or a $module, before the other attributes; a false predicate removes the item, whose tokens must read but are not parsed further.
-#   @cfg(target_arch = "x86_64" | "aarch64" | "riscv64")      the build target
+#   @cfg(target_arch = "x86_64" | "aarch64" | "riscv64" | "riscv32" | "arm")      the build target
 #   @cfg(target_os = "linux" | "none")                         linux for the user profile, none for firmware and kernel
 #   @cfg(all(p, ...))  @cfg(any(p, ...))  @cfg(not(p))
 # Other keys and unknown values are errors: a misspelt predicate never silently removes code.
@@ -14,8 +14,10 @@ $fn: cfg_value(ptr cx, ptr at, ptr key, ptr value) -> bool {
         $if (str_eq(value, "x86_64")) { $ret t == TARGET_X86_64; }
         $if (str_eq(value, "aarch64")) { $ret t == TARGET_ARM64; }
         $if (str_eq(value, "riscv64")) { $ret t == TARGET_RISCV64; }
+        $if (str_eq(value, "riscv32")) { $ret t == TARGET_RISCV32; }
+        $if (str_eq(value, "arm")) { $ret t == TARGET_THUMB; }
         $if (str_eq(value, "nvptx64") || str_eq(value, "wasm32")) { $ret false; }
-        cfg_fail(cx, at, "target_arch is \"x86_64\", \"aarch64\" or \"riscv64\" (\"nvptx64\" and \"wasm32\" are never true)");
+        cfg_fail(cx, at, "target_arch is \"x86_64\", \"aarch64\", \"riscv64\", \"riscv32\" or \"arm\" (\"nvptx64\" and \"wasm32\" are never true)");
     }
     $if (str_eq(key, "target_os")) {
         $var: bool hosted <- rd(cx, X_PROFILE) == PROFILE_USER;

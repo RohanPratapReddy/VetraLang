@@ -1,0 +1,803 @@
+$lang: 6;
+# mvc, Thumb: instruction selection for the Cortex-M cores. One selection serves every core: the instructions of ARMv6-M, and beside them
+# division, exclusive access and the long multiplication where the core has them. Every temporary has a slot of 8 bytes in the frame and
+# holds its value extended to 64 bits, signed or unsigned as its type says: the low word first. r7 points at the bottom of the frame, where
+# the slots lie, with the local variables above them. An instruction loads its operands (the first into r0 and r1, the second into r2 and
+# r3), computes and stores both words. r4 and r5 are free for the computation, r6 forms far slot offsets; r4 to r7 are saved by every
+# function. Constants and addresses stand in the instruction stream, jumped over, so that no literal pool is ever out of reach; jumps
+# within a function are made with bl (the link register is saved on entry), which reaches further than any function.
+
+# the function being written: record, bytes of the frame, parameter places, arguments collected for the next call
+$const: int64 TF_FN <- 0;
+$const: int64 TF_FRAME <- 8;
+$const: int64 TF_PARAMS <- 16;
+$const: int64 TF_ARGUMENTS <- 24;
+$const: int64 TF_INTERRUPT <- 32;
+$const: int64 TF_RETURN <- 40;
+$const: int64 TF_BYTES <- 48;
+# the bytes the registers saved on entry take: r3 (for the alignment), r4 to r7 and the link register
+$const: int64 TF_SAVED <- 24;
+
+# a line made of three texts
+$fn: th_line(ptr cx, ptr a, ptr b, ptr c) -> void {
+    out_text(cx, a);
+    out_text(cx, b);
+    out_line(cx, c);
+}
+$fn: th_label(ptr cx, int64 n) -> void { out_with(cx, ".Lt", n, ":"); }
+# "<branch> .Lt<n>"
+$fn: th_branch(ptr cx, ptr branch, int64 n) -> void {
+    out_text(cx, "    ");
+    out_text(cx, branch);
+    out_with(cx, " .Lt", n, "");
+}
+# a word in the instruction stream: the caller writes its value between the two halves
+$fn: th_word_open(ptr cx, ptr reg) -> int64 {
+    $var: int64 label <- local_label(cx);
+    out_text(cx, "    ldr ");
+    out_text(cx, reg);
+    out_with(cx, ", .Lt", label, "");
+    out_with(cx, "    b .Lt", label, "_past");
+    out_line(cx, "    .p2align 2");
+    th_label(cx, label);
+    out_text(cx, "    .word ");
+    $ret label;
+}
+$fn: th_word_close(ptr cx, int64 label) -> void {
+    out_byte(cx, 10);
+    out_with(cx, ".Lt", label, "_past:");
+}
+# reg <- the low 32 bits of v. It may change the flags.
+$fn: th_constant(ptr cx, ptr reg, int64 v) -> void {
+    $var: int64 u <- v & 0xffffffff;
+    $if (u <= 255) {
+        out_text(cx, "    movs ");
+        out_text(cx, reg);
+        out_with(cx, ", #", u, "");
+        $ret;
+    }
+    $if (u >= 0xffffff01) {
+        out_text(cx, "    movs ");
+        out_text(cx, reg);
+        out_with(cx, ", #", 0x100000000 - u, "");
+        out_text(cx, "    rsbs ");
+        out_text(cx, reg);
+        out_text(cx, ", ");
+        out_text(cx, reg);
+        out_line(cx, ", #0");
+        $ret;
+    }
+    $var: int64 label <- th_word_open(cx, reg);
+    out_number(cx, u);
+    th_word_close(cx, label);
+}
+$fn: th_address(ptr cx, ptr reg, ptr name) -> void {
+    $var: int64 label <- th_word_open(cx, reg);
+    out_text(cx, "\"");
+    out_text(cx, name);
+    out_text(cx, "\"");
+    th_word_close(cx, label);
+}
+$fn: th_numbered_address(ptr cx, ptr reg, ptr prefix, int64 n) -> void {
+    $var: int64 label <- th_word_open(cx, reg);
+    out_text(cx, prefix);
+    out_number(cx, n);
+    th_word_close(cx, label);
+}
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+# "op reg, <memory off bytes above r7>"
+$fn: th_frame(ptr cx, ptr op, ptr reg, int64 off) -> void {
+    $if (off > 124) { th_constant(cx, "r6", off); }
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, reg);
+    $if (off > 124) { out_line(cx, ", [r7, r6]"); }
+    $else { out_with(cx, ", [r7, #", off, "]"); }
+}
+$fn: th_low(ptr cx, int64 t, ptr reg) -> void { th_frame(cx, "ldr", reg, 8 * t); }
+$fn: th_high(ptr cx, int64 t, ptr reg) -> void { th_frame(cx, "ldr", reg, 8 * t + 4); }
+$fn: th_get(ptr cx, int64 t, ptr low, ptr high) -> void {
+    th_low(cx, t, low);
+    th_high(cx, t, high);
+}
+$fn: th_put(ptr cx, ptr low, ptr high, int64 d) -> void {
+    th_frame(cx, "str", low, 8 * d);
+    th_frame(cx, "str", high, 8 * d + 4);
+}
+# target <- source cut to the width and extended again
+$fn: th_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: ptr op <- "mov";
+    $if (n == 1) { $if (signed_width(w)) { op <- "sxtb"; } $else { op <- "uxtb"; } }
+    $if (n == 2) { $if (signed_width(w)) { op <- "sxth"; } $else { op <- "uxth"; } }
+    $if (n >= 4 && str_eq(target, source)) { $ret; }
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, target);
+    th_line(cx, ", ", source, "");
+}
+$fn: th_store_result(ptr cx, ptr reg, int64 w, int64 d) -> void {
+    th_extend(cx, w, "r0", reg);
+    $if (signed_width(w)) { out_line(cx, "    asrs r1, r0, #31"); }
+    $else { out_line(cx, "    movs r1, #0"); }
+    th_put(cx, "r0", "r1", d);
+}
+# a bool from the flags: 1 when the condition holds
+$fn: th_store_condition(ptr cx, ptr condition, int64 d) -> void {
+    $var: int64 label <- local_label(cx);
+    out_text(cx, "    b");
+    out_text(cx, condition);
+    out_with(cx, " .Lt", label, "");
+    out_line(cx, "    movs r0, #0");
+    out_with(cx, "    b .Lt", label, "_past");
+    th_label(cx, label);
+    out_line(cx, "    movs r0, #1");
+    out_with(cx, ".Lt", label, "_past:");
+    out_line(cx, "    movs r1, #0");
+    th_put(cx, "r0", "r1", d);
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a call of the stub of the line, otherwise an undefined instruction
+$fn: th_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    bl .Lbs", bare_site(cx, kind), ""); }
+    $else { out_with(cx, "    udf #", kind, ""); }
+}
+# traps unless the condition holds
+$fn: th_check(ptr cx, ptr condition, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    out_text(cx, "    b");
+    out_text(cx, condition);
+    out_with(cx, " .Lt", label, "");
+    th_trap(cx, kind);
+    th_label(cx, label);
+}
+# continues when r0:r1 is below r2:r3 as unsigned numbers, else traps
+$fn: th_check_below(ptr cx, int64 kind) -> void {
+    out_line(cx, "    mov r4, r1");
+    out_line(cx, "    cmp r0, r2");
+    out_line(cx, "    sbcs r4, r3");
+    th_check(cx, "lo", kind);
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+$fn: th_arithmetic32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4;
+    $if (op == B_ADD) {
+        out_line(cx, "    adds r0, r0, r2");
+        $if (check) { $if (s) { th_check(cx, "vc", TRAP_OVERFLOW); } $else { th_check(cx, "cc", TRAP_OVERFLOW); } }
+    } $else $if (op == B_SUB) {
+        out_line(cx, "    subs r0, r0, r2");
+        # no borrow leaves the carry set
+        $if (check) { $if (s) { th_check(cx, "vc", TRAP_OVERFLOW); } $else { th_check(cx, "cs", TRAP_OVERFLOW); } }
+    } $else $if (!check) { out_line(cx, "    muls r0, r2, r0"); }
+    $else {
+        $if (s) { out_line(cx, "    smull r4, r5, r0, r2"); out_line(cx, "    asrs r1, r4, #31"); out_line(cx, "    cmp r5, r1"); }
+        $else { out_line(cx, "    umull r4, r5, r0, r2"); out_line(cx, "    cmp r5, #0"); }
+        th_check(cx, "eq", TRAP_OVERFLOW);
+        out_line(cx, "    mov r0, r4");
+    }
+}
+$fn: th_smallest_by_minus_one(ptr cx) -> void {
+    $var: int64 label <- local_label(cx);
+    out_line(cx, "    movs r4, #0");
+    out_line(cx, "    mvns r4, r4");
+    out_line(cx, "    cmp r2, r4");
+    th_branch(cx, "bne", label);
+    out_line(cx, "    movs r4, #1");
+    out_line(cx, "    lsls r4, r4, #31");
+    out_line(cx, "    cmp r0, r4");
+    th_check(cx, "ne", TRAP_OVERFLOW);
+    th_label(cx, label);
+}
+# division of values up to 32 bits on the cores that have the instructions; a divisor of zero that no check stops answers zero
+$fn: th_divide32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $var: bool floored <- op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER;
+    $var: bool s <- signed_width(w);
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        out_line(cx, "    cmp r2, #0");
+        th_check(cx, "ne", TRAP_DIVIDE);
+    }
+    $if (s && !remainder && (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4) { th_smallest_by_minus_one(cx); }
+    $if (s) { out_line(cx, "    sdiv r4, r0, r2"); } $else { out_line(cx, "    udiv r4, r0, r2"); }
+    out_line(cx, "    mov r5, r4");
+    out_line(cx, "    muls r5, r2, r5");
+    out_line(cx, "    subs r5, r0, r5");
+    $if (s && floored) {
+        # a remainder whose sign differs from the divisor's moves the quotient down by one
+        $var: int64 label <- local_label(cx);
+        out_line(cx, "    cmp r5, #0");
+        th_branch(cx, "beq", label);
+        out_line(cx, "    mov r1, r5");
+        out_line(cx, "    eors r1, r1, r2");
+        th_branch(cx, "bpl", label);
+        out_line(cx, "    subs r4, r4, #1");
+        out_line(cx, "    adds r5, r5, r2");
+        th_label(cx, label);
+    }
+    $if (remainder) { out_line(cx, "    mov r0, r5"); } $else { out_line(cx, "    mov r0, r4"); }
+}
+# the count of a shift is the 64 bit value r2:r3: when the high word is not zero the count is made 255, which is no smaller than any width
+$fn: th_saturate_count(ptr cx) -> void {
+    $var: int64 label <- local_label(cx);
+    out_line(cx, "    cmp r3, #0");
+    th_branch(cx, "beq", label);
+    out_line(cx, "    movs r2, #255");
+    th_label(cx, label);
+}
+$fn: th_shift_count(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic_right <- op == B_SHR && signed_width(w);
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        th_saturate_count(cx);
+        out_with(cx, "    cmp r2, #", bits, "");
+        th_check(cx, "lo", TRAP_SHIFT);
+    } $else $if ((w & W_SHIFT_FILL) != 0) {
+        $var: int64 label <- local_label(cx);
+        th_saturate_count(cx);
+        out_with(cx, "    cmp r2, #", bits, "");
+        th_branch(cx, "blo", label);
+        $if (arithmetic_right) { out_with(cx, "    movs r2, #", bits - 1, ""); }
+        $else {
+            out_line(cx, "    movs r0, #0");
+            out_line(cx, "    movs r1, #0");
+            out_line(cx, "    movs r2, #0");
+        }
+        th_label(cx, label);
+    } $else {
+        out_with(cx, "    movs r4, #", bits - 1, "");
+        out_line(cx, "    ands r2, r2, r4");
+    }
+}
+$fn: th_shift32(ptr cx, int64 op, int64 w) -> void {
+    th_shift_count(cx, op, w);
+    $if (op == B_SHL) { out_line(cx, "    lsls r0, r0, r2"); }
+    $else $if (signed_width(w)) { out_line(cx, "    asrs r0, r0, r2"); }
+    $else { out_line(cx, "    lsrs r0, r0, r2"); }
+}
+# r0:r1 shifted by r2, which is below 64 here. A shift by register answers 0 (or the sign) for counts of 32 to 255.
+$fn: th_shift64(ptr cx, int64 op, int64 w) -> void {
+    th_shift_count(cx, op, w);
+    $var: bool s <- signed_width(w);
+    $var: int64 large <- local_label(cx);
+    $var: int64 end <- local_label(cx);
+    out_line(cx, "    cmp r2, #32");
+    th_branch(cx, "bhs", large);
+    $if (op == B_SHL) {
+        out_line(cx, "    mov r4, r0");
+        out_line(cx, "    movs r5, #32");
+        out_line(cx, "    subs r5, r5, r2");
+        out_line(cx, "    lsrs r4, r4, r5");
+        out_line(cx, "    lsls r1, r1, r2");
+        out_line(cx, "    orrs r1, r1, r4");
+        out_line(cx, "    lsls r0, r0, r2");
+        th_branch(cx, "b", end);
+        th_label(cx, large);
+        out_line(cx, "    subs r2, r2, #32");
+        out_line(cx, "    lsls r0, r0, r2");
+        out_line(cx, "    mov r1, r0");
+        out_line(cx, "    movs r0, #0");
+    } $else {
+        out_line(cx, "    mov r4, r1");
+        out_line(cx, "    movs r5, #32");
+        out_line(cx, "    subs r5, r5, r2");
+        out_line(cx, "    lsls r4, r4, r5");
+        out_line(cx, "    lsrs r0, r0, r2");
+        out_line(cx, "    orrs r0, r0, r4");
+        $if (s) { out_line(cx, "    asrs r1, r1, r2"); } $else { out_line(cx, "    lsrs r1, r1, r2"); }
+        th_branch(cx, "b", end);
+        th_label(cx, large);
+        out_line(cx, "    subs r2, r2, #32");
+        out_line(cx, "    mov r0, r1");
+        $if (s) {
+            out_line(cx, "    asrs r0, r0, r2");
+            out_line(cx, "    asrs r1, r1, #31");
+        } $else {
+            out_line(cx, "    lsrs r0, r0, r2");
+            out_line(cx, "    movs r1, #0");
+        }
+    }
+    th_label(cx, end);
+}
+# r0:r1 <- helper(r0:r1, r2:r3); the temporaries are read again because a call keeps no argument register
+$fn: th_helper(ptr cx, ptr name, int64 a, int64 b) -> void {
+    th_get(cx, a, "r0", "r1");
+    th_get(cx, b, "r2", "r3");
+    th_line(cx, "    bl ", name, "");
+}
+# an operation that a helper function computes
+$fn: th_helped(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w, ptr helper) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $var: bool overflow <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        th_helper(cx, test, a, b);
+        out_line(cx, "    cmp r0, #0");
+        th_check(cx, "eq", TRAP_OVERFLOW);
+    }
+    th_get(cx, a, "r0", "r1");
+    th_get(cx, b, "r2", "r3");
+    $if (is_division(op)) {
+        $if ((w & W_CHECK_DIVIDE) != 0) {
+            out_line(cx, "    mov r4, r2");
+            out_line(cx, "    orrs r4, r4, r3");
+            th_check(cx, "ne", TRAP_DIVIDE);
+        }
+        $if (s && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && overflow && n == 8) {
+            $var: int64 label <- local_label(cx);
+            out_line(cx, "    mov r4, r2");
+            out_line(cx, "    ands r4, r4, r3");
+            out_line(cx, "    adds r4, r4, #1");
+            th_branch(cx, "bne", label);
+            out_line(cx, "    movs r4, #1");
+            out_line(cx, "    lsls r4, r4, #31");
+            out_line(cx, "    cmp r1, r4");
+            th_branch(cx, "bne", label);
+            out_line(cx, "    cmp r0, #0");
+            th_check(cx, "ne", TRAP_OVERFLOW);
+            th_label(cx, label);
+        }
+    }
+    th_helper(cx, helper, a, b);
+    $if (n == 8) { th_put(cx, "r0", "r1", d); $ret; }
+    $if (overflow) {
+        # the exact result of the operands extended to 64 bits has to be its own extension from the width
+        $if (n == 4) {
+            $if (s) { out_line(cx, "    asrs r2, r0, #31"); out_line(cx, "    cmp r1, r2"); }
+            $else { out_line(cx, "    cmp r1, #0"); }
+        } $else {
+            th_extend(cx, w, "r2", "r0");
+            out_line(cx, "    cmp r0, r2");
+        }
+        th_check(cx, "eq", TRAP_OVERFLOW);
+    }
+    th_store_result(cx, "r0", w, d);
+}
+$fn: th_wide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    th_get(cx, a, "r0", "r1");
+    th_get(cx, b, "r2", "r3");
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $if (op == B_ADD) {
+        out_line(cx, "    adds r0, r0, r2");
+        out_line(cx, "    adcs r1, r1, r3");
+        $if (check) { $if (s) { th_check(cx, "vc", TRAP_OVERFLOW); } $else { th_check(cx, "cc", TRAP_OVERFLOW); } }
+    } $else $if (op == B_SUB) {
+        out_line(cx, "    subs r0, r0, r2");
+        out_line(cx, "    sbcs r1, r1, r3");
+        $if (check) { $if (s) { th_check(cx, "vc", TRAP_OVERFLOW); } $else { th_check(cx, "cs", TRAP_OVERFLOW); } }
+    } $else $if (op == B_MUL) {
+        # the cores with the long multiplication; the others use a helper
+        $var: ptr test <- narrow_check_helper(op, w);
+        $if (test as int64 != 0) {
+            th_helper(cx, test, a, b);
+            out_line(cx, "    cmp r0, #0");
+            th_check(cx, "eq", TRAP_OVERFLOW);
+            th_get(cx, a, "r0", "r1");
+            th_get(cx, b, "r2", "r3");
+        }
+        out_line(cx, "    umull r4, r5, r0, r2");
+        out_line(cx, "    muls r3, r0, r3");
+        out_line(cx, "    muls r1, r2, r1");
+        out_line(cx, "    adds r5, r5, r3");
+        out_line(cx, "    adds r5, r5, r1");
+        out_line(cx, "    mov r0, r4");
+        out_line(cx, "    mov r1, r5");
+    } $else $if (op == B_AND) { out_line(cx, "    ands r0, r0, r2"); out_line(cx, "    ands r1, r1, r3"); }
+    $else $if (op == B_OR) { out_line(cx, "    orrs r0, r0, r2"); out_line(cx, "    orrs r1, r1, r3"); }
+    $else $if (op == B_XOR) { out_line(cx, "    eors r0, r0, r2"); out_line(cx, "    eors r1, r1, r3"); }
+    $else { th_shift64(cx, op, w); }
+    th_put(cx, "r0", "r1", d);
+}
+$fn: th_binary(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $if (helper as int64 != 0) { th_helped(cx, d, a, b, op, w, helper); $ret; }
+    $if (n > 4) { th_wide(cx, d, a, b, op, w); $ret; }
+    th_get(cx, a, "r0", "r1");
+    th_get(cx, b, "r2", "r3");
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB || op == B_MUL) {
+        th_arithmetic32(cx, op, w);
+        arithmetic <- true;
+    } $else $if (is_division(op)) {
+        th_divide32(cx, op, w);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    ands r0, r0, r2"); }
+    $else $if (op == B_OR) { out_line(cx, "    orrs r0, r0, r2"); }
+    $else $if (op == B_XOR) { out_line(cx, "    eors r0, r0, r2"); }
+    $else { th_shift32(cx, op, w); }
+    $if (n < 4 && arithmetic && (w & W_CHECK_OVERFLOW) != 0) {
+        th_extend(cx, w, "r4", "r0");
+        out_line(cx, "    cmp r0, r4");
+        th_check(cx, "eq", TRAP_OVERFLOW);
+    }
+    th_store_result(cx, "r0", w, d);
+}
+# comparisons of the extended 64 bit values; "greater" and "less or equal" are "less" with the operands exchanged
+$fn: th_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { th_get(cx, b, "r0", "r1"); th_get(cx, a, "r2", "r3"); }
+    $else { th_get(cx, a, "r0", "r1"); th_get(cx, b, "r2", "r3"); }
+    $if (c == C_EQ || c == C_NE) {
+        out_line(cx, "    eors r0, r0, r2");
+        out_line(cx, "    eors r1, r1, r3");
+        out_line(cx, "    orrs r0, r0, r1");
+        $if (c == C_EQ) { th_store_condition(cx, "eq", d); } $else { th_store_condition(cx, "ne", d); }
+        $ret;
+    }
+    out_line(cx, "    mov r4, r1");
+    out_line(cx, "    cmp r0, r2");
+    out_line(cx, "    sbcs r4, r3");
+    $var: ptr condition <- "lo";
+    $if (signed_width(w)) { condition <- "lt"; }
+    $if (c == C_LE || c == C_GE) { $if (signed_width(w)) { condition <- "ge"; } $else { condition <- "hs"; } }
+    th_store_condition(cx, condition, d);
+}
+$fn: th_negate(ptr cx, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    th_get(cx, a, "r0", "r1");
+    $if (check && n >= 4) {
+        $var: int64 label <- local_label(cx);
+        out_line(cx, "    movs r4, #1");
+        out_line(cx, "    lsls r4, r4, #31");
+        $if (n == 8) {
+            out_line(cx, "    cmp r1, r4");
+            th_branch(cx, "bne", label);
+            out_line(cx, "    cmp r0, #0");
+        } $else { out_line(cx, "    cmp r0, r4"); }
+        th_check(cx, "ne", TRAP_OVERFLOW);
+        th_label(cx, label);
+    }
+    out_line(cx, "    rsbs r0, r0, #0");
+    $if (n == 8) {
+        # moving a constant leaves the carry of the line before
+        out_line(cx, "    movs r4, #0");
+        out_line(cx, "    sbcs r4, r1");
+        out_line(cx, "    mov r1, r4");
+        th_put(cx, "r0", "r1", d);
+        $ret;
+    }
+    $if (check && n < 4) {
+        th_extend(cx, w, "r4", "r0");
+        out_line(cx, "    cmp r0, r4");
+        th_check(cx, "eq", TRAP_OVERFLOW);
+    }
+    th_store_result(cx, "r0", w, d);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+$fn: th_access(ptr cx, ptr op, int64 n) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    $if (n == 1) { out_byte(cx, 98); }
+    $if (n == 2) { out_byte(cx, 104); }
+}
+$fn: th_load(ptr cx, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    th_low(cx, a, "r4");
+    $if (n > 4) {
+        out_line(cx, "    ldr r0, [r4]");
+        out_line(cx, "    ldr r1, [r4, #4]");
+        th_put(cx, "r0", "r1", d);
+        $ret;
+    }
+    th_access(cx, "ldr", n);
+    out_line(cx, " r0, [r4]");
+    th_store_result(cx, "r0", w, d);
+}
+$fn: th_store(ptr cx, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    th_low(cx, a, "r4");
+    th_get(cx, b, "r0", "r1");
+    $if (n > 4) {
+        out_line(cx, "    str r0, [r4]");
+        out_line(cx, "    str r1, [r4, #4]");
+        $ret;
+    }
+    th_access(cx, "str", n);
+    out_line(cx, " r0, [r4]");
+}
+# copies or clears count bytes, one at a time so that no alignment is assumed
+$fn: th_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    th_low(cx, a, "r4");
+    $if (copy) { th_low(cx, b, "r5"); }
+    th_constant(cx, "r2", count);
+    out_line(cx, "    movs r0, #0");
+    $var: int64 label <- local_label(cx);
+    th_label(cx, label);
+    $if (copy) {
+        out_line(cx, "    ldrb r0, [r5]");
+        out_line(cx, "    adds r5, r5, #1");
+    }
+    out_line(cx, "    strb r0, [r4]");
+    out_line(cx, "    adds r4, r4, #1");
+    out_line(cx, "    subs r2, r2, #1");
+    th_branch(cx, "bne", label);
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+# moves the stack pointer; a large step uses r4
+$fn: th_stack(ptr cx, int64 bytes, bool allocate) -> void {
+    $if (bytes == 0) { $ret; }
+    $if (bytes <= 508) {
+        $if (allocate) { out_with(cx, "    sub sp, #", bytes, ""); } $else { out_with(cx, "    add sp, #", bytes, ""); }
+        $ret;
+    }
+    $if (allocate) { th_constant(cx, "r4", 0 - bytes); } $else { th_constant(cx, "r4", bytes); }
+    out_line(cx, "    add sp, r4");
+}
+$fn: th_register(ptr cx, int64 k) -> ptr { $ret rv_numbered(cx, "r", k); }
+# collected arguments are pairs (temporary, width word); the stack words are stored first, then the registers are loaded
+$fn: th_call(ptr cx, ptr tf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(tf, TF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr places <- narrow_places(cx, widths, 4, true, out);
+    $var: int64 stack <- rd(out, 0);
+    th_stack(cx, stack, true);
+    i <- 0;
+    $while (i < list_len(places)) {
+        $var: int64 place <- list_get(places, i);
+        $if (place >= 0 && place // LOC_UNIT == LOC_STACK) {
+            $var: int64 t <- list_get(args, i // 2 * 2);
+            $if (i % 2 != 0) { th_high(cx, t, "r4"); } $else { th_low(cx, t, "r4"); }
+            $var: int64 off <- place % LOC_UNIT;
+            $if (off <= 1020) { out_with(cx, "    str r4, [sp, #", off, "]"); }
+            $else {
+                th_constant(cx, "r5", off);
+                out_line(cx, "    add r5, sp, r5");
+                out_line(cx, "    str r4, [r5]");
+            }
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < list_len(places)) {
+        $var: int64 place <- list_get(places, i);
+        $if (place >= 0 && place // LOC_UNIT == LOC_GENERAL) {
+            $var: int64 t <- list_get(args, i // 2 * 2);
+            $if (i % 2 != 0) { th_high(cx, t, th_register(cx, place % LOC_UNIT)); } $else { th_low(cx, t, th_register(cx, place % LOC_UNIT)); }
+        }
+        i <- i + 1;
+    }
+    $if (name as int64 != 0) { th_line(cx, "    bl \"", name, "\""); }
+    $else {
+        th_low(cx, target, "r4");
+        out_line(cx, "    blx r4");
+    }
+    th_stack(cx, stack, false);
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (size_of_width(w) > 4) { th_put(cx, "r0", "r1", d); }
+    $else { th_store_result(cx, "r0", w, d); }
+}
+# one word of a parameter: its register, or the incoming stack, which starts above the saved registers (read into r5)
+$fn: th_incoming(ptr cx, ptr tf, int64 place) -> ptr {
+    $if (place // LOC_UNIT == LOC_GENERAL) { $ret th_register(cx, place % LOC_UNIT); }
+    th_constant(cx, "r5", rd(tf, TF_FRAME) + TF_SAVED + place % LOC_UNIT);
+    out_line(cx, "    ldr r5, [r7, r5]");
+    $ret "r5";
+}
+# stores parameter number k into its local variable; only r4 to r6 are changed (and r0 in an interrupt handler, which the processor has
+# saved)
+$fn: th_parameter(ptr cx, ptr tf, int64 offset, int64 k, int64 w) -> void {
+    th_constant(cx, "r4", rd(tf, TF_FRAME) - offset);
+    out_line(cx, "    add r4, r4, r7");
+    $if (rd(tf, TF_INTERRUPT) != 0) {
+        # the frame the processor stacked: on the main stack above the registers saved here, or on the process stack, as the value of the
+        # link register on entry says
+        $var: int64 label <- local_label(cx);
+        th_constant(cx, "r5", rd(tf, TF_FRAME) + TF_SAVED);
+        out_line(cx, "    add r5, r5, r7");
+        th_constant(cx, "r6", rd(tf, TF_FRAME) + TF_SAVED - 4);
+        out_line(cx, "    ldr r6, [r7, r6]");
+        out_line(cx, "    movs r0, #4");
+        out_line(cx, "    tst r6, r0");
+        th_branch(cx, "beq", label);
+        out_line(cx, "    mrs r5, psp");
+        th_label(cx, label);
+        out_line(cx, "    str r5, [r4]");
+        $ret;
+    }
+    $var: int64 n <- size_of_width(w);
+    $var: ptr source <- th_incoming(cx, tf, list_get(rdp(tf, TF_PARAMS), 2 * k));
+    $if (n <= 4) {
+        th_access(cx, "str", n);
+        th_line(cx, " ", source, ", [r4]");
+        $ret;
+    }
+    th_line(cx, "    str ", source, ", [r4]");
+    source <- th_incoming(cx, tf, list_get(rdp(tf, TF_PARAMS), 2 * k + 1));
+    th_line(cx, "    str ", source, ", [r4, #4]");
+}
+
+# ---- inline assembly --------------------------------------------------------------------------------------------------------------------
+$fn: th_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+    out_line(cx, "    .syntax unified");
+    out_line(cx, "    .thumb");
+}
+# inputs arrive in r0 to r3, the output is taken from r0
+$fn: th_assembly(ptr cx, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $if (list_len(inputs) > 4) { die("error[bad_assembly]: an assembly block takes at most four inputs on Cortex-M (r0 to r3)"); }
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { th_low(cx, list_get(inputs, i), th_register(cx, i)); i <- i + 1; }
+    th_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        th_low(cx, rd(record, AS_OUT), "r4");
+        th_access(cx, "str", size_of_width(rd(record, AS_OUT_WIDTH)));
+        out_line(cx, " r0, [r4]");
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+$fn: th_barrier(ptr cx, bool needed) -> void { $if (needed) { out_line(cx, "    dmb"); } }
+$fn: th_atomic_load(ptr cx, int64 d, int64 a, int64 order, int64 w) -> void {
+    th_low(cx, a, "r4");
+    th_barrier(cx, order == MO_SEQCST);
+    th_access(cx, "ldr", size_of_width(w));
+    out_line(cx, " r0, [r4]");
+    th_barrier(cx, order != MO_RELAXED);
+    th_store_result(cx, "r0", w, d);
+}
+$fn: th_atomic_store(ptr cx, int64 a, int64 b, int64 order, int64 w) -> void {
+    th_low(cx, a, "r4");
+    th_low(cx, b, "r0");
+    th_barrier(cx, order != MO_RELAXED);
+    th_access(cx, "str", size_of_width(w));
+    out_line(cx, " r0, [r4]");
+    th_barrier(cx, order == MO_SEQCST);
+}
+# ARMv6-M has no exclusive access, so no read and write of one location is indivisible there
+$fn: th_exclusive_needed(ptr cx) -> void {
+    $if (rd(cx, X_CORE) == CORE_ARMV6M) { die("error[unsupported_target]: ARMv6-M has no exclusive access: atomic_fetch_add and atomic_compare_exchange are not built for it (mask the interrupts around plain accesses)"); }
+}
+# compare and exchange with the strongest order (ARMv7-M and ARMv8-M): stores c when the value equals b, answers the value that was there
+$fn: th_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    th_exclusive_needed(cx);
+    th_low(cx, a, "r4");
+    th_low(cx, b, "r1");
+    th_low(cx, c, "r2");
+    $var: int64 again <- local_label(cx);
+    $var: int64 end <- local_label(cx);
+    out_line(cx, "    dmb");
+    th_label(cx, again);
+    th_access(cx, "ldrex", size_of_width(w));
+    out_line(cx, " r0, [r4]");
+    th_extend(cx, w, "r0", "r0");
+    out_line(cx, "    cmp r0, r1");
+    th_branch(cx, "bne", end);
+    th_access(cx, "strex", size_of_width(w));
+    out_line(cx, " r3, r2, [r4]");
+    out_line(cx, "    cmp r3, #0");
+    th_branch(cx, "bne", again);
+    th_label(cx, end);
+    out_line(cx, "    dmb");
+    th_store_result(cx, "r0", w, d);
+}
+$fn: th_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
+    th_exclusive_needed(cx);
+    th_low(cx, a, "r4");
+    th_low(cx, b, "r1");
+    $var: int64 again <- local_label(cx);
+    out_line(cx, "    dmb");
+    th_label(cx, again);
+    th_access(cx, "ldrex", size_of_width(w));
+    out_line(cx, " r0, [r4]");
+    out_line(cx, "    adds r5, r0, r1");
+    th_access(cx, "strex", size_of_width(w));
+    out_line(cx, " r3, r5, [r4]");
+    out_line(cx, "    cmp r3, #0");
+    th_branch(cx, "bne", again);
+    out_line(cx, "    dmb");
+    th_store_result(cx, "r0", w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+# a jump to a label of the function, when the condition "skip" does not hold (null: always)
+$fn: th_jump(ptr cx, ptr rf, ptr skip, int64 label) -> void {
+    $var: int64 past <- 0;
+    $if (skip as int64 != 0) {
+        past <- local_label(cx);
+        th_branch(cx, skip, past);
+    }
+    out_text(cx, "    bl ");
+    rv_local_label(cx, rf, "b", label);
+    out_byte(cx, 10);
+    $if (skip as int64 != 0) { th_label(cx, past); }
+}
+# tf is the record of this file, rf the record of the label names (function number)
+$fn: th_instruction(ptr cx, ptr tf, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) {
+        th_constant(cx, "r0", a);
+        th_constant(cx, "r1", a >&s 32);
+        th_put(cx, "r0", "r1", d);
+    } $else $if (op == IR_LOCAL) {
+        th_constant(cx, "r0", rd(tf, TF_FRAME) - a);
+        out_line(cx, "    add r0, r0, r7");
+        out_line(cx, "    movs r1, #0");
+        th_put(cx, "r0", "r1", d);
+    } $else $if (op == IR_SYMBOL) {
+        th_address(cx, "r0", a as ptr);
+        out_line(cx, "    movs r1, #0");
+        th_put(cx, "r0", "r1", d);
+    } $else $if (op == IR_STRING) {
+        th_numbered_address(cx, "r0", ".Lstr", a);
+        out_line(cx, "    movs r1, #0");
+        th_put(cx, "r0", "r1", d);
+    } $else $if (op == IR_LOAD) { th_load(cx, d, a, w); }
+    $else $if (op == IR_STORE) { th_store(cx, a, b, w); }
+    $else $if (op == IR_COPY) { th_bytes(cx, true, a, b, c); }
+    $else $if (op == IR_ZERO) { th_bytes(cx, false, a, b, c); }
+    $else $if (op == IR_BINARY) { th_binary(cx, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { th_compare(cx, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        th_get(cx, a, "r0", "r1");
+        out_line(cx, "    orrs r0, r0, r1");
+        th_store_condition(cx, "eq", d);
+    } $else $if (op == IR_INVERT) {
+        th_get(cx, a, "r0", "r1");
+        out_line(cx, "    mvns r0, r0");
+        out_line(cx, "    mvns r1, r1");
+        $if (size_of_width(w) > 4) { th_put(cx, "r0", "r1", d); }
+        $else { th_store_result(cx, "r0", w, d); }
+    } $else $if (op == IR_NEGATE) { th_negate(cx, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        th_get(cx, a, "r0", "r1");
+        $if (size_of_width(w) > 4) { th_put(cx, "r0", "r1", d); }
+        $else { th_store_result(cx, "r0", w, d); }
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { th_jump(cx, rf, 0 as ptr, c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        th_get(cx, a, "r0", "r1");
+        out_line(cx, "    orrs r0, r0, r1");
+        $if (op == IR_JUMP_ZERO) { th_jump(cx, rf, "bne", c); }
+        $else { th_jump(cx, rf, "beq", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(tf, TF_ARGUMENTS), a);
+        list_push(cx, rdp(tf, TF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { th_call(cx, tf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { th_get(cx, a, "r0", "r1"); }
+        out_text(cx, "    bl ");
+        rv_local_label(cx, rf, "r", 0);
+        out_byte(cx, 10);
+    } $else $if (op == IR_PARAMETER) { th_parameter(cx, tf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { th_atomic_load(cx, d, a, c, w); }
+    $else $if (op == IR_ATOMIC_STORE) { th_atomic_store(cx, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { th_exchange_if(cx, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { th_fetch_add(cx, d, a, b, w); }
+    $else $if (op == IR_FENCE) { th_barrier(cx, c != MO_RELAXED); }
+    $else $if (op == IR_BOUNDS) {
+        th_get(cx, a, "r0", "r1");
+        th_constant(cx, "r2", c);
+        th_constant(cx, "r3", c >&s 32);
+        th_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        th_get(cx, a, "r0", "r1");
+        th_get(cx, b, "r2", "r3");
+        th_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { th_assembly(cx, a as ptr); }
+    $else $if (op == IR_TRAP) { th_trap(cx, c); }
+    $else { die("mvc: an instruction the Thumb back end does not have"); }
+}

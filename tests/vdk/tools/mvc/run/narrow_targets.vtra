@@ -1,0 +1,77 @@
+$lang: 6;
+# status: 0
+# The RV32 and Cortex-M back ends: freestanding code and the core library are compiled and assembled for every 32 bit target, development
+# and production, and the objects must be 32 bit ELF relocatable files of the target; the same source must give the same bytes. Needs
+# clang. Nothing for those targets is run: the build host has no emulator.
+$import: user;
+$import: parts/tools;
+
+$const: int64 TARGETS <- 6;
+$const: int64 RISCV <- 243;
+$const: int64 ARM <- 40;
+$var: Arr[uint8:4194304] kept;
+
+$fn: target_option(int64 k) -> ptr {
+    $if (k == 0) { $ret "--target=riscv32"; }
+    $if (k == 1) { $ret "--target=armv6m"; }
+    $if (k == 2) { $ret "--target=armv7m"; }
+    $if (k == 3) { $ret "--target=armv7em"; }
+    $if (k == 4) { $ret "--target=armv8m-base"; }
+    $ret "--target=armv8m-main";
+}
+$fn: build(ptr mvc, ptr target, ptr kind, ptr source, ptr output) -> int64 {
+    command_start(mvc);
+    command_word("build");
+    command_word(target);
+    command_word("--profile=kernel");
+    command_word(kind);
+    command_word("-c");
+    command_word(source);
+    command_word("-o");
+    command_word(output);
+    $ret command_run("build.log");
+}
+# a 32 bit little endian relocatable ELF file of the machine
+$fn: object_of(ptr path, int64 machine) -> bool {
+    $var: int64 n <- file_read(path);
+    $if (n < 52) { $ret false; }
+    $var: ptr b <- file_bytes();
+    $ret bytes_equal(b + 1, "ELF", 3) && load_u8(b + 4) == 1 && load_u8(b + 5) == 1 && load_u16(b + 16) == 1 && load_u16(b + 18) as int64 == machine;
+}
+$fn: one(ptr mvc, ptr folder, int64 k, ptr kind, ptr name) -> void {
+    $var: ptr target <- target_option(k);
+    $var: int64 machine <- ARM;
+    $if (k == 0) { machine <- RISCV; }
+    $var: ptr source <- joined(joined(folder, "/parts/"), name);
+    $if (build(mvc, target, kind, source, "first.o") != 0) {
+        $var: int64 n <- file_read("build.log");
+        $if (n > 0) { print(file_bytes()); }
+        check(false, name, target);
+        $ret;
+    }
+    check(object_of("first.o", machine), "not an object of the target:", target);
+    $var: int64 n <- file_read("first.o");
+    bytes_copy((&kept[0]) as ptr, file_bytes(), n);
+    check(build(mvc, target, kind, source, "second.o") == 0, "second build of", name);
+    check(file_read("second.o") == n && bytes_equal((&kept[0]) as ptr, file_bytes(), n), "two builds differ:", name);
+}
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr root <- setting(argc, argv, "VETRA_ROOT");
+    $var: ptr folder <- setting(argc, argv, "VETRA_TEST_DIR");
+    $if (root as int64 == 0 || folder as int64 == 0) { print_line("VETRA_ROOT and VETRA_TEST_DIR are needed"); $ret 2; }
+    $var: ptr mvc <- joined(root, "/bin/mvc");
+    $var: int64 k <- 0;
+    $while (k < TARGETS) {
+        one(mvc, folder, k, "--build=development", "narrow_words.vtra");
+        one(mvc, folder, k, "--build=production", "narrow_words.vtra");
+        one(mvc, folder, k, "--build=development", "narrow_core.vtra");
+        # ARMv6-M has no exclusive access, which the refusal cases name
+        $if (k != 1) {
+            one(mvc, folder, k, "--build=development", "narrow_atomics.vtra");
+            one(mvc, folder, k, "--build=production", "narrow_atomics.vtra");
+        }
+        k += 1;
+    }
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}

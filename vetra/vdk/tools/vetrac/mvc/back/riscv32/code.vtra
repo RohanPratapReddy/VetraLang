@@ -1,0 +1,683 @@
+$lang: 6;
+# mvc, riscv32: instruction selection for RV32 with the M and A extensions. Every temporary has a slot of 8 bytes in the frame and holds
+# its value extended to 64 bits, signed or unsigned as its type says, as on the 64 bit targets: the low word first. An instruction loads its
+# operands (the first into t0 and t1, the second into t2 and t3), computes in the integer registers and stores both words. Between two
+# calls t4, t5, a0 to a5 are free for the computation; t6 forms far addresses and far jump targets. It reuses the text helpers of the
+# riscv64 back end.
+
+# ---- slots ------------------------------------------------------------------------------------------------------------------------------
+$fn: r32_offset(ptr rf, int64 t) -> int64 { $ret rd(rf, RF_LOCALS) + 8 * (t + 1); }
+$fn: r32_low(ptr cx, ptr rf, int64 t, ptr reg) -> void { rv_at(cx, "lw", reg, "s0", r32_offset(rf, t), true); }
+$fn: r32_high(ptr cx, ptr rf, int64 t, ptr reg) -> void { rv_at(cx, "lw", reg, "s0", r32_offset(rf, t) - 4, true); }
+$fn: r32_get(ptr cx, ptr rf, int64 t, ptr low, ptr high) -> void {
+    r32_low(cx, rf, t, low);
+    r32_high(cx, rf, t, high);
+}
+$fn: r32_put(ptr cx, ptr rf, ptr low, ptr high, int64 d) -> void {
+    rv_at(cx, "sw", low, "s0", r32_offset(rf, d), true);
+    rv_at(cx, "sw", high, "s0", r32_offset(rf, d) - 4, true);
+}
+# cuts the low word to a width below 32 bits and extends it again
+$fn: r32_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n >= 4) {
+        $if (!str_eq(target, source)) { out_text(cx, "    mv "); out_text(cx, target); rv_two(cx, ", ", source, ""); }
+        $ret;
+    }
+    $if (n == 1 && !s) { out_text(cx, "    andi "); out_text(cx, target); rv_two(cx, ", ", source, ", 255"); $ret; }
+    out_text(cx, "    slli ");
+    out_text(cx, target);
+    out_text(cx, ", ");
+    out_text(cx, source);
+    out_with(cx, ", ", 32 - n * 8, "");
+    $if (s) { out_text(cx, "    srai "); } $else { out_text(cx, "    srli "); }
+    out_text(cx, target);
+    out_text(cx, ", ");
+    out_text(cx, target);
+    out_with(cx, ", ", 32 - n * 8, "");
+}
+# the high word that belongs to a low word of a width up to 32 bits
+$fn: r32_widen(ptr cx, int64 w, ptr high, ptr low) -> void {
+    $if (signed_width(w)) { out_text(cx, "    srai "); out_text(cx, high); rv_two(cx, ", ", low, ", 31"); }
+    $else { out_text(cx, "    li "); out_text(cx, high); out_line(cx, ", 0"); }
+}
+$fn: r32_store_result(ptr cx, ptr rf, ptr reg, int64 w, int64 d) -> void {
+    r32_extend(cx, w, "t0", reg);
+    r32_widen(cx, w, "t1", "t0");
+    r32_put(cx, rf, "t0", "t1", d);
+}
+# a condition that is true or false in a register, stored as a bool
+$fn: r32_store_bool(ptr cx, ptr rf, ptr reg, int64 d) -> void { r32_put(cx, rf, reg, "zero", d); }
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a jump to the stub of the line, otherwise an undefined instruction
+$fn: r32_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    jump .Lbs", bare_site(cx, kind), ", t6"); }
+    $else { out_line(cx, "    unimp"); }
+}
+# traps unless the branch "ok" is taken
+$fn: r32_trap_unless(ptr cx, ptr ok) -> void { rv_two(cx, "    ", ok, "90f"); }
+$fn: r32_trap_end(ptr cx, int64 kind) -> void {
+    r32_trap(cx, kind);
+    out_line(cx, "90:");
+}
+$fn: r32_check(ptr cx, ptr ok, int64 kind) -> void {
+    r32_trap_unless(cx, ok);
+    r32_trap_end(cx, kind);
+}
+# continues when the 64 bit value (a_low, a_high) is below (b_low, b_high) as unsigned numbers, else traps
+$fn: r32_check_below(ptr cx, ptr al, ptr ah, ptr bl, ptr bh, int64 kind) -> void {
+    $var: int64 label <- local_label(cx);
+    out_text(cx, "    bltu ");
+    out_text(cx, ah);
+    out_text(cx, ", ");
+    out_text(cx, bh);
+    out_with(cx, ", .Lok", label, "");
+    out_text(cx, "    bne ");
+    out_text(cx, ah);
+    out_text(cx, ", ");
+    out_text(cx, bh);
+    out_with(cx, ", .Lno", label, "");
+    out_text(cx, "    bltu ");
+    out_text(cx, al);
+    out_text(cx, ", ");
+    out_text(cx, bl);
+    out_with(cx, ", .Lok", label, "");
+    out_with(cx, ".Lno", label, ":");
+    r32_trap(cx, kind);
+    out_with(cx, ".Lok", label, ":");
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# t0:t1 <- helper(t0:t1, t2:t3); the temporaries a and b are read again because a call keeps no register
+$fn: r32_helper(ptr cx, ptr rf, ptr name, int64 a, int64 b) -> void {
+    r32_get(cx, rf, a, "a0", "a1");
+    r32_get(cx, rf, b, "a2", "a3");
+    rv_two(cx, "    call ", name, "");
+}
+$fn: r32_arithmetic32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4;
+    $if (!check) {
+        $if (op == B_ADD) { out_line(cx, "    add t0, t0, t2"); }
+        $else $if (op == B_SUB) { out_line(cx, "    sub t0, t0, t2"); }
+        $else { out_line(cx, "    mul t0, t0, t2"); }
+        $ret;
+    }
+    $if (op == B_ADD) {
+        out_line(cx, "    add t4, t0, t2");
+        $if (s) {
+            # the sum is below the first operand exactly when the second is negative
+            out_line(cx, "    slti t5, t2, 0");
+            out_line(cx, "    slt a4, t4, t0");
+            r32_check(cx, "beq t5, a4, ", TRAP_OVERFLOW);
+        } $else { r32_check(cx, "bgeu t4, t0, ", TRAP_OVERFLOW); }
+        out_line(cx, "    mv t0, t4");
+    } $else $if (op == B_SUB) {
+        out_line(cx, "    sub t4, t0, t2");
+        $if (s) {
+            out_line(cx, "    sgtz t5, t2");
+            out_line(cx, "    slt a4, t4, t0");
+            r32_check(cx, "beq t5, a4, ", TRAP_OVERFLOW);
+        } $else { r32_check(cx, "bgeu t0, t2, ", TRAP_OVERFLOW); }
+        out_line(cx, "    mv t0, t4");
+    } $else $if (s) {
+        out_line(cx, "    mulh t4, t0, t2");
+        out_line(cx, "    mul t0, t0, t2");
+        out_line(cx, "    srai t5, t0, 31");
+        r32_check(cx, "beq t4, t5, ", TRAP_OVERFLOW);
+    } $else {
+        out_line(cx, "    mulhu t4, t0, t2");
+        out_line(cx, "    mul t0, t0, t2");
+        r32_check(cx, "beqz t4, ", TRAP_OVERFLOW);
+    }
+}
+$fn: r32_divide32(ptr cx, int64 op, int64 w) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $var: bool floored <- op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER;
+    $if ((w & W_CHECK_DIVIDE) != 0) { r32_check(cx, "bnez t2, ", TRAP_DIVIDE); }
+    $if (!signed_width(w)) {
+        $if (remainder) { out_line(cx, "    remu t0, t0, t2"); } $else { out_line(cx, "    divu t0, t0, t2"); }
+        $ret;
+    }
+    $if (!remainder && (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 4) {
+        # the smallest value divided by -1 does not fit; the processor answers it unchanged
+        out_line(cx, "    li t4, -1");
+        out_line(cx, "    bne t2, t4, 92f");
+        out_line(cx, "    li t4, -2147483648");
+        r32_check(cx, "bne t0, t4, ", TRAP_OVERFLOW);
+        out_line(cx, "92:");
+    }
+    out_line(cx, "    div t4, t0, t2");
+    out_line(cx, "    rem t5, t0, t2");
+    $if (floored) {
+        # a remainder whose sign differs from the divisor's moves the quotient down by one
+        out_line(cx, "    beqz t5, 93f");
+        out_line(cx, "    xor a4, t5, t2");
+        out_line(cx, "    bgez a4, 93f");
+        out_line(cx, "    addi t4, t4, -1");
+        out_line(cx, "    add t5, t5, t2");
+        out_line(cx, "93:");
+    }
+    $if (remainder) { out_line(cx, "    mv t0, t5"); } $else { out_line(cx, "    mv t0, t4"); }
+}
+# the count of a shift is a 64 bit value: when its high word is not zero, the low word is made all ones, which is no smaller than any width
+$fn: r32_saturate_count(ptr cx) -> void {
+    out_line(cx, "    snez t4, t3");
+    out_line(cx, "    neg t4, t4");
+    out_line(cx, "    or t2, t2, t4");
+}
+$fn: r32_shift_count(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: int64 bits <- n * 8;
+    $var: bool arithmetic_right <- op == B_SHR && signed_width(w);
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        r32_saturate_count(cx);
+        rv_constant(cx, "t4", bits);
+        r32_check(cx, "bltu t2, t4, ", TRAP_SHIFT);
+    } $else $if ((w & W_SHIFT_FILL) != 0 && arithmetic_right) {
+        # every sign bit once the count reaches the width
+        r32_saturate_count(cx);
+        rv_constant(cx, "t4", bits);
+        out_line(cx, "    bltu t2, t4, 94f");
+        out_with(cx, "    li t2, ", bits - 1, "");
+        out_line(cx, "94:");
+    } $else $if ((w & W_SHIFT_FILL) != 0) {
+        # nothing is left once the count reaches the width
+        r32_saturate_count(cx);
+        rv_constant(cx, "t4", bits);
+        out_line(cx, "    bltu t2, t4, 94f");
+        out_line(cx, "    li t0, 0");
+        out_line(cx, "    li t1, 0");
+        out_line(cx, "    li t2, 0");
+        out_line(cx, "94:");
+    } $else { out_with(cx, "    andi t2, t2, ", bits - 1, ""); }
+}
+$fn: r32_shift32(ptr cx, int64 op, int64 w) -> void {
+    r32_shift_count(cx, op, w);
+    $if (op == B_SHL) { out_line(cx, "    sll t0, t0, t2"); }
+    $else $if (signed_width(w)) { out_line(cx, "    sra t0, t0, t2"); }
+    $else { out_line(cx, "    srl t0, t0, t2"); }
+}
+# t0:t1 shifted by t2, which is below 64 here. A shift by register uses the low five bits of the count.
+$fn: r32_shift64(ptr cx, int64 op, int64 w) -> void {
+    r32_shift_count(cx, op, w);
+    $var: bool s <- signed_width(w);
+    out_line(cx, "    beqz t2, 63f");
+    out_line(cx, "    li t4, 32");
+    out_line(cx, "    bgeu t2, t4, 62f");
+    out_line(cx, "    sub t4, t4, t2");
+    $if (op == B_SHL) {
+        out_line(cx, "    sll t1, t1, t2");
+        out_line(cx, "    srl t5, t0, t4");
+        out_line(cx, "    or t1, t1, t5");
+        out_line(cx, "    sll t0, t0, t2");
+        out_line(cx, "    j 63f");
+        out_line(cx, "62:");
+        out_line(cx, "    sll t1, t0, t2");
+        out_line(cx, "    li t0, 0");
+    } $else {
+        out_line(cx, "    srl t0, t0, t2");
+        out_line(cx, "    sll t5, t1, t4");
+        out_line(cx, "    or t0, t0, t5");
+        $if (s) { out_line(cx, "    sra t1, t1, t2"); } $else { out_line(cx, "    srl t1, t1, t2"); }
+        out_line(cx, "    j 63f");
+        out_line(cx, "62:");
+        $if (s) {
+            out_line(cx, "    sra t0, t1, t2");
+            out_line(cx, "    srai t1, t1, 31");
+        } $else {
+            out_line(cx, "    srl t0, t1, t2");
+            out_line(cx, "    li t1, 0");
+        }
+    }
+    out_line(cx, "63:");
+}
+# t0:t1 <- t0:t1 op t2:t3 for addition and subtraction; the flags the processor lacks are computed from the signs and the carry
+$fn: r32_add64(ptr cx, int64 op, int64 w) -> void {
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $if (op == B_ADD) {
+        out_line(cx, "    add a4, t0, t2");
+        out_line(cx, "    sltu t4, a4, t0");
+        out_line(cx, "    add a5, t1, t3");
+        out_line(cx, "    add a5, a5, t4");
+    } $else {
+        out_line(cx, "    sub a4, t0, t2");
+        out_line(cx, "    sltu t4, t0, t2");
+        out_line(cx, "    sub a5, t1, t3");
+        out_line(cx, "    sub a5, a5, t4");
+    }
+    $if (check && signed_width(w)) {
+        $if (op == B_ADD) {
+            out_line(cx, "    xor t4, t1, a5");
+            out_line(cx, "    xor t5, t3, a5");
+        } $else {
+            out_line(cx, "    xor t4, t1, t3");
+            out_line(cx, "    xor t5, t1, a5");
+        }
+        out_line(cx, "    and t4, t4, t5");
+        r32_check(cx, "bgez t4, ", TRAP_OVERFLOW);
+    } $else $if (check && op == B_ADD) {
+        # a carry out: the sum is below the first operand
+        $var: int64 label <- local_label(cx);
+        out_with(cx, "    bltu t1, a5, .Lsum", label, "");
+        out_line(cx, "    bne t1, a5, 91f");
+        out_with(cx, "    bgeu a4, t0, .Lsum", label, "");
+        out_line(cx, "91:");
+        r32_trap(cx, TRAP_OVERFLOW);
+        out_with(cx, ".Lsum", label, ":");
+    } $else $if (check) {
+        # a borrow: the first operand is below the second
+        $var: int64 label <- local_label(cx);
+        out_with(cx, "    bltu t3, t1, .Lsum", label, "");
+        out_line(cx, "    bne t3, t1, 91f");
+        out_with(cx, "    bgeu t0, t2, .Lsum", label, "");
+        out_line(cx, "91:");
+        r32_trap(cx, TRAP_OVERFLOW);
+        out_with(cx, ".Lsum", label, ":");
+    }
+    out_line(cx, "    mv t0, a4");
+    out_line(cx, "    mv t1, a5");
+}
+$fn: r32_wide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: ptr helper <- narrow_operation_helper(cx, op, w);
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        r32_helper(cx, rf, test, a, b);
+        r32_check(cx, "beqz a0, ", TRAP_OVERFLOW);
+    }
+    r32_get(cx, rf, a, "t0", "t1");
+    r32_get(cx, rf, b, "t2", "t3");
+    $if (helper as int64 != 0) {
+        $if ((w & W_CHECK_DIVIDE) != 0) {
+            out_line(cx, "    or t4, t2, t3");
+            r32_check(cx, "bnez t4, ", TRAP_DIVIDE);
+        }
+        $if (signed_width(w) && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+            out_line(cx, "    and t4, t2, t3");
+            out_line(cx, "    li t5, -1");
+            out_line(cx, "    bne t4, t5, 92f");
+            out_line(cx, "    li t5, -2147483648");
+            out_line(cx, "    bne t1, t5, 92f");
+            r32_check(cx, "bnez t0, ", TRAP_OVERFLOW);
+            out_line(cx, "92:");
+        }
+        r32_helper(cx, rf, helper, a, b);
+        r32_put(cx, rf, "a0", "a1", d);
+        $ret;
+    }
+    $if (op == B_ADD || op == B_SUB) { r32_add64(cx, op, w); }
+    $else $if (op == B_MUL) {
+        out_line(cx, "    mulhu t4, t0, t2");
+        out_line(cx, "    mul t5, t0, t3");
+        out_line(cx, "    add t4, t4, t5");
+        out_line(cx, "    mul t5, t1, t2");
+        out_line(cx, "    add t1, t4, t5");
+        out_line(cx, "    mul t0, t0, t2");
+    } $else $if (op == B_AND) { out_line(cx, "    and t0, t0, t2"); out_line(cx, "    and t1, t1, t3"); }
+    $else $if (op == B_OR) { out_line(cx, "    or t0, t0, t2"); out_line(cx, "    or t1, t1, t3"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xor t0, t0, t2"); out_line(cx, "    xor t1, t1, t3"); }
+    $else { r32_shift64(cx, op, w); }
+    r32_put(cx, rf, "t0", "t1", d);
+}
+$fn: r32_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n > 4) { r32_wide(cx, rf, d, a, b, op, w); $ret; }
+    r32_get(cx, rf, a, "t0", "t1");
+    r32_get(cx, rf, b, "t2", "t3");
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB || op == B_MUL) {
+        r32_arithmetic32(cx, op, w);
+        arithmetic <- true;
+    } $else $if (is_division(op)) {
+        r32_divide32(cx, op, w);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    and t0, t0, t2"); }
+    $else $if (op == B_OR) { out_line(cx, "    or t0, t0, t2"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xor t0, t0, t2"); }
+    $else { r32_shift32(cx, op, w); }
+    $if (n < 4 && arithmetic && (w & W_CHECK_OVERFLOW) != 0) {
+        r32_extend(cx, w, "t4", "t0");
+        r32_check(cx, "beq t0, t4, ", TRAP_OVERFLOW);
+    }
+    r32_store_result(cx, rf, "t0", w, d);
+}
+# comparisons of the extended 64 bit values; "greater" and "less or equal" are "less" with the operands exchanged
+$fn: r32_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { r32_get(cx, rf, b, "t0", "t1"); r32_get(cx, rf, a, "t2", "t3"); }
+    $else { r32_get(cx, rf, a, "t0", "t1"); r32_get(cx, rf, b, "t2", "t3"); }
+    $if (c == C_EQ || c == C_NE) {
+        out_line(cx, "    xor t0, t0, t2");
+        out_line(cx, "    xor t1, t1, t3");
+        out_line(cx, "    or t0, t0, t1");
+        $if (c == C_EQ) { out_line(cx, "    seqz t0, t0"); } $else { out_line(cx, "    snez t0, t0"); }
+    } $else {
+        out_line(cx, "    bne t1, t3, 70f");
+        out_line(cx, "    sltu t4, t0, t2");
+        out_line(cx, "    j 71f");
+        out_line(cx, "70:");
+        $if (signed_width(w)) { out_line(cx, "    slt t4, t1, t3"); } $else { out_line(cx, "    sltu t4, t1, t3"); }
+        out_line(cx, "71:");
+        $if (c == C_LE || c == C_GE) { out_line(cx, "    xori t4, t4, 1"); }
+        out_line(cx, "    mv t0, t4");
+    }
+    r32_store_bool(cx, rf, "t0", d);
+}
+$fn: r32_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    r32_get(cx, rf, a, "t0", "t1");
+    $if (n > 4) {
+        $if (check) {
+            out_line(cx, "    li t4, -2147483648");
+            out_line(cx, "    bne t1, t4, 92f");
+            r32_check(cx, "bnez t0, ", TRAP_OVERFLOW);
+            out_line(cx, "92:");
+        }
+        out_line(cx, "    neg t4, t0");
+        out_line(cx, "    snez t5, t0");
+        out_line(cx, "    neg t1, t1");
+        out_line(cx, "    sub t1, t1, t5");
+        r32_put(cx, rf, "t4", "t1", d);
+        $ret;
+    }
+    $if (check && n == 4) {
+        out_line(cx, "    li t4, -2147483648");
+        r32_check(cx, "bne t0, t4, ", TRAP_OVERFLOW);
+    }
+    out_line(cx, "    neg t0, t0");
+    $if (check && n < 4) {
+        r32_extend(cx, w, "t4", "t0");
+        r32_check(cx, "beq t0, t4, ", TRAP_OVERFLOW);
+    }
+    r32_store_result(cx, rf, "t0", w, d);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# t0 <- address (temporary a); the value of the width at it goes to temporary d
+$fn: r32_load(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    r32_low(cx, rf, a, "t4");
+    $if (size_of_width(w) > 4) {
+        out_line(cx, "    lw t0, 0(t4)");
+        out_line(cx, "    lw t1, 4(t4)");
+        r32_put(cx, rf, "t0", "t1", d);
+        $ret;
+    }
+    $var: ptr name <- rv_load_name(w);
+    # a word fills the register of this target
+    $if (size_of_width(w) == 4) { name <- "lw"; }
+    rv_two(cx, "    ", name, " t0, 0(t4)");
+    r32_widen(cx, w, "t1", "t0");
+    r32_put(cx, rf, "t0", "t1", d);
+}
+$fn: r32_store(ptr cx, ptr rf, int64 a, int64 b, int64 w) -> void {
+    r32_low(cx, rf, a, "t4");
+    r32_get(cx, rf, b, "t0", "t1");
+    $if (size_of_width(w) > 4) {
+        out_line(cx, "    sw t0, 0(t4)");
+        out_line(cx, "    sw t1, 4(t4)");
+        $ret;
+    }
+    rv_two(cx, "    ", rv_store_name(size_of_width(w)), " t0, 0(t4)");
+}
+# copies or clears count bytes, one at a time so that no alignment is assumed
+$fn: r32_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    r32_low(cx, rf, a, "t0");
+    $if (copy) { r32_low(cx, rf, b, "t1"); }
+    rv_constant(cx, "t2", count);
+    out_line(cx, "89:");
+    $if (copy) {
+        out_line(cx, "    lbu t3, 0(t1)");
+        out_line(cx, "    sb t3, 0(t0)");
+        out_line(cx, "    addi t1, t1, 1");
+    } $else { out_line(cx, "    sb zero, 0(t0)"); }
+    out_line(cx, "    addi t0, t0, 1");
+    out_line(cx, "    addi t2, t2, -1");
+    out_line(cx, "    bnez t2, 89b");
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+$fn: r32_stack(ptr cx, int64 bytes, bool allocate) -> void {
+    $if (bytes == 0) { $ret; }
+    $if (bytes <= 2032) {
+        $if (allocate) { out_with(cx, "    addi sp, sp, -", bytes, ""); } $else { out_with(cx, "    addi sp, sp, ", bytes, ""); }
+        $ret;
+    }
+    rv_constant(cx, "t6", bytes);
+    $if (allocate) { out_line(cx, "    sub sp, sp, t6"); } $else { out_line(cx, "    add sp, sp, t6"); }
+}
+$fn: r32_argument(ptr cx, ptr rf, int64 t, int64 place, bool high) -> void {
+    $var: ptr reg <- "t0";
+    $if (place // LOC_UNIT == LOC_GENERAL) { reg <- rv_numbered(cx, "a", place % LOC_UNIT); }
+    $if (high) { r32_high(cx, rf, t, reg); } $else { r32_low(cx, rf, t, reg); }
+    $if (place // LOC_UNIT == LOC_STACK) { rv_at(cx, "sw", "t0", "sp", place % LOC_UNIT, false); }
+}
+# collected arguments are pairs (temporary, width word); the stack words are stored first, then the registers are loaded
+$fn: r32_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr widths <- list_new(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr places <- narrow_places(cx, widths, 8, false, out);
+    $var: int64 stack <- round_up(rd(out, 0), 16);
+    r32_stack(cx, stack, true);
+    $var: int64 kind <- LOC_STACK;
+    $loop {
+        i <- 0;
+        $while (i < list_len(places)) {
+            $var: int64 place <- list_get(places, i);
+            $if (place >= 0 && place // LOC_UNIT == kind) { r32_argument(cx, rf, list_get(args, i // 2 * 2), place, i % 2 != 0); }
+            i <- i + 1;
+        }
+        $if (kind == LOC_GENERAL) { $break; }
+        kind <- LOC_GENERAL;
+    }
+    $if (name as int64 != 0) { rv_two(cx, "    call ", name, ""); }
+    $else {
+        r32_low(cx, rf, target, "t1");
+        out_line(cx, "    jalr t1");
+    }
+    r32_stack(cx, stack, false);
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    $if (size_of_width(w) > 4) { r32_put(cx, rf, "a0", "a1", d); }
+    $else { r32_store_result(cx, rf, "a0", w, d); }
+}
+# one word of parameter from its place into t0: a register, the incoming stack, which starts above the frame record
+$fn: r32_incoming(ptr cx, int64 place) -> ptr {
+    $if (place // LOC_UNIT == LOC_GENERAL) { $ret rv_numbered(cx, "a", place % LOC_UNIT); }
+    rv_at(cx, "lw", "t0", "s0", 16 + place % LOC_UNIT, false);
+    $ret "t0";
+}
+# stores parameter number k into its local variable; t0 and t6 are the only registers changed, so no parameter register is lost
+$fn: r32_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        # the saved registers lie above the frame record
+        out_line(cx, "    addi t0, s0, 16");
+        rv_at(cx, "sw", "t0", "s0", offset, true);
+        $ret;
+    }
+    $var: int64 n <- size_of_width(w);
+    $var: ptr source <- r32_incoming(cx, list_get(rdp(rf, RF_PARAMS), 2 * k));
+    $if (n <= 4) { rv_at(cx, rv_store_name(n), source, "s0", offset, true); $ret; }
+    rv_at(cx, "sw", source, "s0", offset, true);
+    source <- r32_incoming(cx, list_get(rdp(rf, RF_PARAMS), 2 * k + 1));
+    rv_at(cx, "sw", source, "s0", offset - 4, true);
+}
+# inputs arrive in a0 to a5, the output is taken from a0
+$fn: r32_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { r32_low(cx, rf, list_get(inputs, i), rv_numbered(cx, "a", i)); i <- i + 1; }
+    rv_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        r32_low(cx, rf, rd(record, AS_OUT), "t0");
+        rv_two(cx, "    ", rv_store_name(size_of_width(rd(record, AS_OUT_WIDTH))), " a0, 0(t0)");
+    }
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+$fn: r32_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 order, int64 w) -> void {
+    r32_low(cx, rf, a, "t0");
+    $if (order == MO_SEQCST) { out_line(cx, "    fence rw, rw"); }
+    $var: ptr name <- "lw";
+    $if (size_of_width(w) < 4) { name <- rv_load_name(w); }
+    rv_two(cx, "    ", name, " t0, 0(t0)");
+    $if (order != MO_RELAXED) { out_line(cx, "    fence r, rw"); }
+    r32_widen(cx, w, "t1", "t0");
+    r32_put(cx, rf, "t0", "t1", d);
+}
+$fn: r32_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 order, int64 w) -> void {
+    r32_low(cx, rf, a, "t0");
+    r32_low(cx, rf, b, "t1");
+    $if (order != MO_RELAXED) { out_line(cx, "    fence rw, w"); }
+    rv_two(cx, "    ", rv_store_name(size_of_width(w)), " t1, 0(t0)");
+    $if (order == MO_SEQCST) { out_line(cx, "    fence rw, rw"); }
+}
+# compare and exchange with the strongest order: stores c when the value equals b, answers the value that was there. A one or two byte value
+# works on the word around it (the helpers of riscv64 form the place and the mask).
+$fn: r32_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    r32_low(cx, rf, a, "t0");
+    r32_low(cx, rf, b, "t1");
+    r32_low(cx, rf, c, "t2");
+    $if (n == 4) {
+        out_line(cx, "96:");
+        out_line(cx, "    lr.w.aqrl t3, (t0)");
+        out_line(cx, "    bne t3, t1, 97f");
+        out_line(cx, "    sc.w.rl t4, t2, (t0)");
+        out_line(cx, "    bnez t4, 96b");
+        out_line(cx, "97:");
+        r32_store_result(cx, rf, "t3", w, d);
+        $ret;
+    }
+    rv_narrow_place(cx, n);
+    rv_narrow_operand(cx, "t1");
+    rv_narrow_operand(cx, "t2");
+    out_line(cx, "    sll t5, t5, t4");
+    out_line(cx, "96:");
+    out_line(cx, "    lr.w.aqrl a1, (t3)");
+    out_line(cx, "    and a2, a1, t5");
+    out_line(cx, "    bne a2, t1, 97f");
+    out_line(cx, "    not a2, t5");
+    out_line(cx, "    and a2, a1, a2");
+    out_line(cx, "    or a2, a2, t2");
+    out_line(cx, "    sc.w.rl a3, a2, (t3)");
+    out_line(cx, "    bnez a3, 96b");
+    out_line(cx, "97:");
+    out_line(cx, "    and a1, a1, t5");
+    out_line(cx, "    srl a1, a1, t4");
+    r32_store_result(cx, rf, "a1", w, d);
+}
+$fn: r32_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    r32_low(cx, rf, a, "t0");
+    r32_low(cx, rf, b, "t1");
+    $if (n == 4) {
+        out_line(cx, "    amoadd.w.aqrl t2, t1, (t0)");
+        r32_store_result(cx, rf, "t2", w, d);
+        $ret;
+    }
+    rv_narrow_place(cx, n);
+    rv_narrow_operand(cx, "t1");
+    out_line(cx, "    sll t5, t5, t4");
+    out_line(cx, "98:");
+    out_line(cx, "    lr.w.aqrl a1, (t3)");
+    out_line(cx, "    add a2, a1, t1");
+    out_line(cx, "    and a2, a2, t5");
+    out_line(cx, "    not a3, t5");
+    out_line(cx, "    and a3, a1, a3");
+    out_line(cx, "    or a2, a2, a3");
+    out_line(cx, "    sc.w.rl a3, a2, (t3)");
+    out_line(cx, "    bnez a3, 98b");
+    out_line(cx, "    and a1, a1, t5");
+    out_line(cx, "    srl a1, a1, t4");
+    r32_store_result(cx, rf, "a1", w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: r32_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
+    rv_constant(cx, "t0", (v <&s 32) >&s 32);
+    rv_constant(cx, "t1", v >&s 32);
+    r32_put(cx, rf, "t0", "t1", d);
+}
+$fn: r32_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) { r32_constant(cx, rf, d, a); }
+    $else $if (op == IR_LOCAL) {
+        rv_constant(cx, "t0", a);
+        out_line(cx, "    sub t0, s0, t0");
+        r32_put(cx, rf, "t0", "zero", d);
+    } $else $if (op == IR_SYMBOL) {
+        rv_two(cx, "    la t0, \"", a as ptr, "\"");
+        r32_put(cx, rf, "t0", "zero", d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    la t0, .Lstr", a, "");
+        r32_put(cx, rf, "t0", "zero", d);
+    } $else $if (op == IR_LOAD) { r32_load(cx, rf, d, a, w); }
+    $else $if (op == IR_STORE) { r32_store(cx, rf, a, b, w); }
+    $else $if (op == IR_COPY) { r32_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { r32_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { r32_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { r32_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        r32_get(cx, rf, a, "t0", "t1");
+        out_line(cx, "    or t0, t0, t1");
+        out_line(cx, "    seqz t0, t0");
+        r32_store_bool(cx, rf, "t0", d);
+    } $else $if (op == IR_INVERT) {
+        r32_get(cx, rf, a, "t0", "t1");
+        out_line(cx, "    not t0, t0");
+        out_line(cx, "    not t1, t1");
+        $if (size_of_width(w) > 4) { r32_put(cx, rf, "t0", "t1", d); }
+        $else { r32_store_result(cx, rf, "t0", w, d); }
+    } $else $if (op == IR_NEGATE) { r32_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        r32_get(cx, rf, a, "t0", "t1");
+        $if (size_of_width(w) > 4) { r32_put(cx, rf, "t0", "t1", d); }
+        $else { r32_store_result(cx, rf, "t0", w, d); }
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { rv_branch(cx, rf, 0 as ptr, c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        r32_get(cx, rf, a, "t0", "t1");
+        out_line(cx, "    or t0, t0, t1");
+        $if (op == IR_JUMP_ZERO) { rv_branch(cx, rf, "bnez t0, ", c); }
+        $else { rv_branch(cx, rf, "beqz t0, ", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { r32_call(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { r32_get(cx, rf, a, "a0", "a1"); }
+        out_text(cx, "    jump ");
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ", t6");
+    } $else $if (op == IR_PARAMETER) { r32_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { r32_atomic_load(cx, rf, d, a, c, w); }
+    $else $if (op == IR_ATOMIC_STORE) { r32_atomic_store(cx, rf, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { r32_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { r32_fetch_add(cx, rf, d, a, b, w); }
+    $else $if (op == IR_FENCE) { rv_fence(cx, c); }
+    $else $if (op == IR_BOUNDS) {
+        r32_get(cx, rf, a, "t0", "t1");
+        rv_constant(cx, "t2", (c <&s 32) >&s 32);
+        rv_constant(cx, "t3", c >&s 32);
+        r32_check_below(cx, "t0", "t1", "t2", "t3", TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        r32_get(cx, rf, a, "t0", "t1");
+        r32_get(cx, rf, b, "t2", "t3");
+        r32_check_below(cx, "t0", "t1", "t2", "t3", TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { r32_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { r32_trap(cx, c); }
+    $else { die("mvc: an instruction the riscv32 back end does not have"); }
+}

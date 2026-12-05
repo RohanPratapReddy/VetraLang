@@ -1,0 +1,255 @@
+$lang: 6;
+# mvc: what the back ends of the targets with 32 bit registers share: places of arguments, the helper functions a program needs, and what a
+# development build adds to firmware and kernel code: a stub for every trap that hands kind, file and line to a function of the program,
+# and the names of the files.
+
+# a development build for a narrow target; the trap stubs of the function being written; the names of the files named by stubs; the number
+# of the next stub and of the next local label; the ARM core
+$const: int64 X_BARE <- 816;
+$const: int64 X_BARE_PENDING <- 824;
+$const: int64 X_BARE_FILES <- 832;
+$const: int64 X_BARE_SITES <- 840;
+$const: int64 X_LOCAL_LABEL <- 848;
+# a stub: its number, kind, file number and line
+$const: int64 BS_NUMBER <- 0;
+$const: int64 BS_KIND <- 8;
+$const: int64 BS_FILE <- 16;
+$const: int64 BS_LINE <- 24;
+$const: int64 BS_BYTES <- 32;
+# kinds of the report beside the traps of generated code
+$const: int64 BARE_STACK <- 7;
+$const: int64 BARE_FAULT <- 8;
+
+$fn: bare_on(ptr cx) -> bool { $ret rd(cx, X_BARE) != 0; }
+$fn: bare_start(ptr cx) -> void {
+    wrp(cx, X_BARE_PENDING, list_new(cx));
+    wrp(cx, X_BARE_FILES, list_new(cx));
+    wr(cx, X_BARE_SITES, 0);
+    wr(cx, X_LOCAL_LABEL, 0);
+}
+# a number for a label used once
+$fn: local_label(ptr cx) -> int64 {
+    wr(cx, X_LOCAL_LABEL, rd(cx, X_LOCAL_LABEL) + 1);
+    $ret rd(cx, X_LOCAL_LABEL);
+}
+$fn: bare_location(ptr cx, ptr tok) -> void { $if (bare_on(cx) && development_has_token(tok)) { wrp(cx, X_AT_TOKEN, tok); } }
+$fn: bare_file(ptr cx, ptr tok) -> int64 {
+    $var: ptr b <- buf_new(cx, 128);
+    $var: ptr path <- rdp(rdp(tok, TK_FILE), F_PATH);
+    $if (in_library(cx, tok)) {
+        buf_str(cx, b, "library/");
+        path <- path + str_len(normal_path(cx, rdp(cx, X_LIBRARY))) + 1;
+    }
+    buf_str(cx, b, path);
+    buf_byte(cx, b, 0);
+    $var: ptr files <- rdp(cx, X_BARE_FILES);
+    $var: int64 i <- 0;
+    $while (i < list_len(files)) {
+        $if (str_eq(list_get(files, i) as ptr, buf_data(b))) { $ret i; }
+        i <- i + 1;
+    }
+    list_push(cx, files, buf_data(b) as int64);
+    $ret i;
+}
+# the number of the stub for a report of this kind at the current line
+$fn: bare_site(ptr cx, int64 kind) -> int64 {
+    $var: ptr tok <- rdp(cx, X_AT_TOKEN);
+    $var: int64 file <- -1;
+    $var: int64 line <- 0;
+    $if (development_has_token(tok)) { file <- bare_file(cx, tok); line <- debug_line_of(cx, tok); }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        $if (rd(s, BS_KIND) == kind && rd(s, BS_FILE) == file && rd(s, BS_LINE) == line) { $ret rd(s, BS_NUMBER); }
+        i <- i + 1;
+    }
+    $var: ptr s <- alloc(cx, BS_BYTES);
+    wr(s, BS_NUMBER, rd(cx, X_BARE_SITES));
+    wr(s, BS_KIND, kind);
+    wr(s, BS_FILE, file);
+    wr(s, BS_LINE, line);
+    wr(cx, X_BARE_SITES, rd(cx, X_BARE_SITES) + 1);
+    list_push(cx, pending, s as int64);
+    $ret rd(s, BS_NUMBER);
+}
+$fn: bare_file_names(ptr cx) -> void {
+    $var: ptr files <- rdp(cx, X_BARE_FILES);
+    $var: int64 i <- 0;
+    $while (i < list_len(files)) {
+        $var: ptr text <- list_get(files, i) as ptr;
+        out_with(cx, "    .section .rodata.mvc_file.", i, ",\"a\",%progbits");
+        out_with(cx, ".Lbf", i, ":");
+        out_bytes(cx, text, str_len(text) + 1);
+        i <- i + 1;
+    }
+}
+# a section of its own for a weak routine, so that a link that drops unused sections can drop it
+$fn: bare_routine(ptr cx, ptr name) -> void {
+    out_named(cx, "    .section .text.", name, ",\"ax\",%progbits");
+    out_line(cx, "    .p2align 2");
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    $if (rd(cx, X_TARGET) == TARGET_THUMB) { out_line(cx, "    .thumb_func"); }
+    out_named(cx, "", name, ":");
+}
+$fn: bare_routine_end(ptr cx, ptr name) -> void { out_text(cx, "    .size "); out_text(cx, name); out_named(cx, ", .-", name, ""); }
+# the byte that stops a report that itself traps from reporting again
+$fn: bare_flag(ptr cx) -> void {
+    out_line(cx, "    .section .bss.mvc_bare_reporting,\"aw\",%nobits");
+    out_line(cx, "    .weak mvc_bare_reporting");
+    out_line(cx, "    .type mvc_bare_reporting,%object");
+    out_line(cx, "    .size mvc_bare_reporting,1");
+    out_line(cx, "mvc_bare_reporting:");
+    out_line(cx, "    .zero 1");
+}
+
+# ---- arguments --------------------------------------------------------------------------------------------------------------------------
+# the places of values with the given width words in the conventions ilp32 (eight registers, a 64 bit value in any two, split between the
+# last register and the stack) and AAPCS32 (four registers, a 64 bit value in an even and odd pair, never split). The result holds two
+# places for each value, the second -1 when one register holds it. out receives the bytes of the stack.
+$fn: narrow_places(ptr cx, ptr widths, int64 registers, bool even, ptr out) -> ptr {
+    $var: ptr r <- list_new(cx);
+    $var: int64 general <- 0;
+    $var: int64 stack <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(widths)) {
+        $var: int64 low <- 0;
+        $var: int64 high <- -1;
+        $if (size_of_width(list_get(widths, i)) <= 4) {
+            $if (general < registers) { low <- LOC_GENERAL * LOC_UNIT + general; general <- general + 1; }
+            $else { low <- LOC_STACK * LOC_UNIT + stack; stack <- stack + 4; }
+        } $else {
+            $if (even && general < registers) { general <- round_up(general, 2); }
+            $if (general + 2 <= registers) {
+                low <- LOC_GENERAL * LOC_UNIT + general;
+                high <- low + 1;
+                general <- general + 2;
+            } $else $if (general + 1 == registers && !even) {
+                low <- LOC_GENERAL * LOC_UNIT + general;
+                high <- LOC_STACK * LOC_UNIT + stack;
+                general <- registers;
+                stack <- stack + 4;
+            } $else {
+                general <- registers;
+                stack <- round_up(stack, 8);
+                low <- LOC_STACK * LOC_UNIT + stack;
+                high <- low + 4;
+                stack <- stack + 8;
+            }
+        }
+        list_push(cx, r, low);
+        list_push(cx, r, high);
+        i <- i + 1;
+    }
+    wr(out, 0, round_up(stack, 8));
+    $ret r;
+}
+# the largest block of arguments any call of the function puts on the stack
+$fn: narrow_outgoing(ptr cx, ptr f, int64 registers, bool even) -> int64 {
+    $var: ptr widths <- list_new(cx);
+    $var: ptr out <- alloc(cx, 8);
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 most <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_ARGUMENT) { list_push(cx, widths, rd(i, IR_W)); }
+        $if (rd(i, IR_OP) == IR_CALL) {
+            narrow_places(cx, widths, registers, even, out);
+            $if (rd(out, 0) > most) { most <- rd(out, 0); }
+            list_cut(widths, 0);
+        }
+        off <- off + IR_BYTES;
+    }
+    $ret most;
+}
+
+# ---- helper functions -------------------------------------------------------------------------------------------------------------------
+# whether the target divides 32 bit integers, and whether it has the 64 bit product of two of them
+$fn: hardware_divide(ptr cx) -> bool { $ret rd(cx, X_TARGET) != TARGET_THUMB || rd(cx, X_CORE) != CORE_ARMV6M; }
+$fn: long_multiply(ptr cx) -> bool {
+    $if (rd(cx, X_TARGET) != TARGET_THUMB) { $ret true; }
+    $ret rd(cx, X_CORE) == CORE_ARMV7M || rd(cx, X_CORE) == CORE_ARMV7EM || rd(cx, X_CORE) == CORE_ARMV8M_MAIN;
+}
+$fn: is_division(int64 op) -> bool { $ret op == B_DIVIDE || op == B_REMAINDER || op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER; }
+# the function that computes a binary operation the target has no instructions for, or null
+$fn: narrow_operation_helper(ptr cx, int64 op, int64 w) -> ptr {
+    $var: int64 n <- size_of_width(w);
+    $if (is_division(op)) {
+        $if (n < 8 && hardware_divide(cx)) { $ret 0 as ptr; }
+        $if (!signed_width(w)) {
+            $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) { $ret "mvc_wide_remainder"; }
+            $ret "mvc_wide_divide";
+        }
+        $if (op == B_DIVIDE) { $ret "mvc_wide_signed_divide"; }
+        $if (op == B_REMAINDER) { $ret "mvc_wide_signed_remainder"; }
+        $if (op == B_FLOOR_DIVIDE) { $ret "mvc_wide_floor_divide"; }
+        $ret "mvc_wide_floor_remainder";
+    }
+    $if (op == B_MUL && !long_multiply(cx) && (n == 8 || (n == 4 && (w & W_CHECK_OVERFLOW) != 0))) { $ret "mvc_wide_multiply"; }
+    $ret 0 as ptr;
+}
+# the function that tests a checked 64 bit product, or null
+$fn: narrow_check_helper(int64 op, int64 w) -> ptr {
+    $if (op != B_MUL || size_of_width(w) != 8 || (w & W_CHECK_OVERFLOW) == 0) { $ret 0 as ptr; }
+    $if (signed_width(w)) { $ret "mvc_wide_signed_multiply_overflows"; }
+    $ret "mvc_wide_multiply_overflows";
+}
+$fn: helper_wanted(ptr cx, ptr wanted, ptr name) -> void {
+    $if (name as int64 == 0) { $ret; }
+    $var: int64 sym <- sym_of(cx, name);
+    $if (map_find(wanted, sym) as int64 == 0) { map_put(cx, wanted, sym, 1); }
+}
+$fn: helper_function(ptr cx, ptr f) -> bool { $ret rd(f, IF_LIBRARY) != 0 && starts_with(rdp(f, IF_NAME), "mvc_wide_"); }
+$fn: helper_needs(ptr cx, ptr wanted, ptr f) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_BINARY) {
+            helper_wanted(cx, wanted, narrow_operation_helper(cx, rd(i, IR_C), rd(i, IR_W)));
+            helper_wanted(cx, wanted, narrow_check_helper(rd(i, IR_C), rd(i, IR_W)));
+        }
+        $if (rd(i, IR_OP) == IR_CALL && rd(i, IR_A) != 0 && starts_with(rd(i, IR_A) as ptr, "mvc_wide_")) { helper_wanted(cx, wanted, rd(i, IR_A) as ptr); }
+        off <- off + IR_BYTES;
+    }
+}
+# of the helper functions only those the program reaches are written
+$fn: narrow_prune(ptr cx) -> void {
+    $if (!narrow_pointers(cx)) { $ret; }
+    $var: ptr wanted <- map_new(cx);
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $if (!helper_function(cx, f)) { helper_needs(cx, wanted, f); }
+        i <- i + 1;
+    }
+    $var: ptr done <- map_new(cx);
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        i <- 0;
+        $while (i < list_len(fs)) {
+            $var: ptr f <- list_get(fs, i) as ptr;
+            $if (helper_function(cx, f)) {
+                $var: int64 sym <- sym_of(cx, rdp(f, IF_NAME));
+                $if (map_find(wanted, sym) as int64 != 0 && map_find(done, sym) as int64 == 0) {
+                    map_put(cx, done, sym, 1);
+                    helper_needs(cx, wanted, f);
+                    changed <- true;
+                }
+            }
+            i <- i + 1;
+        }
+    }
+    $var: ptr kept <- list_new(cx);
+    i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $if (!helper_function(cx, f) || map_find(wanted, sym_of(cx, rdp(f, IF_NAME))) as int64 != 0) { list_push(cx, kept, f as int64); }
+        i <- i + 1;
+    }
+    wrp(cx, X_FUNCTIONS, kept);
+}

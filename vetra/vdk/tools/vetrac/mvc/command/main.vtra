@@ -12,7 +12,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  -o FILE                 output file\n");
     put_str(fd, "  -S | -c | --link        write assembly | an object | a linked program\n");
     put_str(fd, "  --profile=NAME          firmware, kernel or user (default user)\n");
-    put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64\n");
+    put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64; for firmware and kernels also riscv32,\n");
+    put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M)\n");
     put_str(fd, "  --build=development|production  development (default): every check on, switches that remove one are refused\n");
     put_str(fd, "  --budget-stack=BYTES    stack of the first thread of a development program (default 7340032)\n");
     put_str(fd, "  --budget-seconds=N      processor time of a development program (default 60)\n");
@@ -79,6 +80,8 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=x86_64")) { wr(cx, X_TARGET, TARGET_X86_64); }
         $else $if (str_eq(w, "--target=arm64") || str_eq(w, "--target=aarch64")) { wr(cx, X_TARGET, TARGET_ARM64); }
         $else $if (str_eq(w, "--target=riscv64")) { wr(cx, X_TARGET, TARGET_RISCV64); }
+        $else $if (str_eq(w, "--target=riscv32")) { wr(cx, X_TARGET, TARGET_RISCV32); }
+        $else $if (cortex_core(w) != 0) { wr(cx, X_TARGET, TARGET_THUMB); wr(cx, X_CORE, cortex_core(w)); }
         $else $if (str_eq(w, "--float=scalar")) { wr(cx, X_FLOAT, 1); }
         $else $if (str_eq(w, "--float=off")) { wr(cx, X_FLOAT, 0); }
         $else $if (str_eq(w, "--red-zone=off")) { }
@@ -125,7 +128,30 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (rd(cf, CF_MODEL) != 0 && rd(cx, X_PROFILE) == PROFILE_USER) { command_error("a code model places firmware and kernel images; a user program has none to choose", "--code-model"); }
     $if (rd(cf, CF_MODEL) != 0 && rd(cf, CF_PIC) != 0) { command_error("a position independent image has no fixed place", "--code-model with --pic"); }
     check_format(cx, cf);
+    check_narrow(cx);
+    $if (rd(cx, X_TARGET) == TARGET_THUMB && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: Cortex-M code of mvc holds absolute addresses"); }
     check_build(cx);
+}
+# the core named by a Cortex-M target option, or 0
+$fn: cortex_core(ptr w) -> int64 {
+    $if (str_eq(w, "--target=armv6m")) { $ret CORE_ARMV6M; }
+    $if (str_eq(w, "--target=armv7m")) { $ret CORE_ARMV7M; }
+    $if (str_eq(w, "--target=armv7em")) { $ret CORE_ARMV7EM; }
+    $if (str_eq(w, "--target=armv8m-base")) { $ret CORE_ARMV8M_BASE; }
+    $if (str_eq(w, "--target=armv8m-main")) { $ret CORE_ARMV8M_MAIN; }
+    $ret 0;
+}
+# what the 32 bit targets do not have is refused by name; their development build says what it does not carry
+$fn: check_narrow(ptr cx) -> void {
+    $if (!narrow_pointers(cx)) { $ret; }
+    $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[unsupported_target]: the 32 bit targets build firmware and kernel code only (--profile=firmware or kernel); there is no user run time for them"); }
+    $if (rd(cx, X_SEED) != 0) { die("error[unsupported_target]: the seed dialect is not accepted for the 32 bit targets"); }
+    $if (rd(cx, X_DEBUG) != 0) { die("error[unsupported_target]: -g: debug information is not written for the 32 bit targets"); }
+    $if (rd(cx, X_PROBE) != 0) { die("error[unsupported_target]: --stack-probe is not built for the 32 bit targets; their development build tests the stack limit at every function entry"); }
+    $if (rd(cx, X_BUILD) == BUILD_DEVELOPMENT) {
+        wr(cx, X_BARE, 1);
+        put_str(2, "mvc: development build for a 32 bit target: the stack limit and every check are tested; not carried: time, memory and leak budgets, record of exercised functions\n");
+    }
 }
 # a budget is a plain number inside its range: no value switches a budget off
 $fn: budget_value(ptr text, int64 least, int64 most, ptr word) -> int64 {
@@ -227,6 +253,11 @@ $fn: load_development(ptr cx) -> void {
     }
     wr(cx, X_RUNTIME, 1);
 }
+# the 32 bit targets have no instructions for much of the 64 bit arithmetic: the functions that compute it are compiled with the program,
+# and only those the program reaches are written
+$fn: load_wide(ptr cx) -> void {
+    $if (narrow_pointers(cx)) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/wide.vtra")); }
+}
 # asked for, but this build carries no runtime that could write the record, or none that could hold the program to the budget
 $fn: check_exercised(ptr cx) -> void {
     $if (rd(cx, X_EXERCISED) != 0 && rd(cx, X_RUNTIME) == 0) { die("error[no_record]: --exercised needs a development program for Linux with main and without _start"); }
@@ -249,9 +280,11 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     $if (read_file(cx, input) as int64 == 0) { command_error("cannot read", input); }
     load_module(cx, 0 as ptr, input);
     load_development(cx);
+    load_wide(cx);
     apply_changes(cx);
     check_exercised(cx);
     lower_program(cx);
+    narrow_prune(cx);
     $if (rd(cx, X_REFERENCES) != 0) { borrow_check(cx); }
     # nothing can be added to a program linked from this unit alone, so only there is an unnamed declaration proven dead
     finding_declarations(cx, rd(cf, CF_KIND) == OUTPUT_PROGRAM && list_len(rdp(cf, CF_OBJECTS)) == 0 && rd(cf, CF_SCRIPT) == 0);

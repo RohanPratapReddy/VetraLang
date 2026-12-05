@@ -2438,3 +2438,36 @@ $fn: main() -> i32 { $ret 0; }
 === change_function_verb | unsupported_construct |
 $fn: go() -> void { }
 @fn: "go".add{ i32 a; }
+=== narrow_user_profile | unsupported_target | --target=riscv32
+$fn: go() -> void { }
+=== narrow_debug_information | unsupported_target | --profile=firmware --target=armv7m -g
+$fn: go() -> void { }
+=== narrow_seed_dialect | unsupported_target | --profile=firmware --target=riscv32 --build=production --seed-dialect
+$fn: go() -> void { }
+=== narrow_stack_probe | unsupported_target | --profile=kernel --target=armv6m --stack-probe
+$fn: go() -> void { }
+=== narrow_position_independent | unsupported_target | --profile=firmware --target=armv7em --pic
+$fn: go() -> void { }
+=== narrow_no_exclusive_access | unsupported_target | --profile=kernel --target=armv6m
+$var: uint32 word;
+$fn: go() -> uint32 { $ret atomic_fetch_add(&word, 1, MemoryOrder::SeqCst); }
+=== narrow_wide_volatile | access_too_wide | --profile=firmware --target=riscv32
+$fn: go(*uint64 p) -> uint64 { $ret read_volatile(p); }
+=== narrow_wide_atomic | access_too_wide | --profile=kernel --target=armv8m-main
+$var: uint64 word;
+$fn: go() -> uint64 { $ret atomic_load(&word, MemoryOrder::SeqCst); }
+=== narrow_wide_assembly_input | assembly_too_wide | --profile=firmware --target=riscv32
+$fn: go(uint64 x) -> void { $unsafe { $asm: ($target <- "riscv32", $in <- (x)) { nop } } }
+=== narrow_frame_register_clobber | bad_assembly | --profile=firmware --target=armv7m
+$fn: go() -> void { $unsafe { $asm: ($target <- "thumb", $clobber <- ("r7")) { nop } } }
+=== narrow_assembly_inputs | bad_assembly | --profile=firmware --target=armv7m
+$fn: go(uint32 a) -> void { $unsafe { $asm: ($target <- "thumb", $in <- (a, a, a, a, a)) { nop } } }
+=== narrow_interrupt_error_code | bad_interrupt | --profile=kernel --target=riscv32
+@interrupt
+$fn: go(ptr frame, uint64 code) -> void { }
+=== narrow_offset_constant | constant_out_of_range | --profile=firmware --target=armv6m
+$fn: go(*uint8 p) -> uint8 { $ret p[5000000000]; }
+=== narrow_floating_point | floating_disabled | --profile=firmware --target=armv7em
+$fn: go(f32 x) -> f32 { $ret x + x; }
+=== narrow_system_call | profile_refused | --profile=firmware --target=riscv32
+$fn: go() -> i64 { $ret $sys_call(39); }
