@@ -1,0 +1,236 @@
+$lang: 6;
+# The three term controller of docs/std/math/std-control-library.md section 5: the sampled update with setpoint
+# weights, a filtered derivative, output limits, a slew limit and the anti windup modes, bumpless return from manual
+# operation, and the tuning rules from a first order model with dead time or from the ultimate gain and period.
+$import: ../kernel/real;
+$import: ./statespace::{StateFault};
+
+$const: float64 _RG_PI <- 3.141592653589793;
+
+$enum: WindupGuard { Unguarded, Clamping, BackCalculation, Incremental }
+
+$fn: _rg_held(value: float64, low: float64, high: float64) -> float64 { $ret r_min(r_max(value, low), high); }
+
+# parallel gains. filter_ratio divides the derivative time into the filter time; weight_proportional and
+# weight_derivative weigh the setpoint in those terms; slew bounds the change of the output per second; tracking is the
+# time constant of back calculation
+$struct: ControllerGains {
+    float64 proportional;
+    float64 integral;
+    float64 derivative;
+    float64 filter_ratio;
+    float64 weight_proportional;
+    float64 weight_derivative;
+    float64 low;
+    float64 high;
+    float64 slew;
+    float64 tracking;
+    WindupGuard guard;
+}
+
+$struct: Controller {
+    ControllerGains gains;
+    float64 period;
+    float64 integral_state;
+    float64 derivative_state;
+    float64 previous_weighted;
+    float64 previous_input;
+    float64 previous_output;
+    float64 previous_bias;
+    bool started;
+}
+
+$enum: ControllerTerms { Proportional, ProportionalIntegral, Full }
+
+# the first four read a first order model with dead time, the two ultimate rules the gain and period of a limit cycle
+$enum: CurveRule { ReactionCurve, DelayRatio, TrackingWithoutOvershoot, TrackingWithOvershoot, Robust }
+$enum: CycleRule { UltimateClassic, UltimateDamped }
+
+# integral_time is infinite without integral action, derivative_time zero without derivative action
+$struct: TunedGains {
+    float64 gain;
+    float64 integral_time;
+    float64 derivative_time;
+}
+
+# unit gains with setpoint on the measurement for the derivative, no limits and back calculation
+$fn: controller_gains(proportional: float64, integral: float64, derivative: float64) -> ControllerGains {
+    $ret ControllerGains { proportional: proportional, integral: integral, derivative: derivative, filter_ratio: 20.0,
+        weight_proportional: 1.0, weight_derivative: 0.0, low: -1000000000.0, high: 1000000000.0, slew: 1000000000000.0,
+        tracking: 1.0, guard: WindupGuard::BackCalculation };
+}
+
+$fn: controller_make(gains: ControllerGains, period: float64) -> Result[Controller, StateFault] {
+    $if (!r_is_finite(gains.proportional) || !r_is_finite(gains.integral) || !r_is_finite(gains.derivative)) { $ret Result[Controller, StateFault]::Err(StateFault::InvalidArgument); }
+    $if (!(period > 0.0) || !r_is_finite(period) || !(gains.low < gains.high) || !(gains.slew > 0.0) || !(gains.filter_ratio > 0.0) || !(gains.tracking > 0.0)) {
+        $ret Result[Controller, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    # the filter time is taken from the derivative time, which needs a proportional gain of the same sign
+    $if (gains.derivative != 0.0 && !(gains.derivative * gains.proportional > 0.0)) { $ret Result[Controller, StateFault]::Err(StateFault::InvalidArgument); }
+    $ret Result[Controller, StateFault]::Ok(Controller { gains: gains, period: period, integral_state: 0.0, derivative_state: 0.0,
+        previous_weighted: 0.0, previous_input: 0.0, previous_output: _rg_held(0.0, gains.low, gains.high), previous_bias: 0.0, started: false });
+}
+
+# one sample: the output for the setpoint and the measurement, with a value added ahead of the limits. A value that is
+# not finite leaves the controller as it was and repeats its last output
+$fn: controller_update(c: &mut Controller, setpoint: float64, measurement: float64, bias: float64) -> float64 {
+    $if (!r_is_finite(setpoint) || !r_is_finite(measurement) || !r_is_finite(bias)) { $ret c.previous_output; }
+    $var: float64 error <- setpoint - measurement;
+    $var: float64 weighted <- c.gains.proportional * (c.gains.weight_proportional * setpoint - measurement);
+    $var: float64 input <- c.gains.weight_derivative * setpoint - measurement;
+    $var: float64 slope <- 0.0;
+    $if (c.gains.derivative != 0.0 && c.started) {
+        $var: float64 filter <- c.gains.derivative / c.gains.proportional / c.gains.filter_ratio;
+        slope <- (filter * c.derivative_state + c.gains.derivative * (input - c.previous_input)) / (filter + c.period);
+    }
+    $var: float64 wanted <- weighted + c.integral_state + slope + bias;
+    $var: bool incremental <- false;
+    $match (c.gains.guard) {
+        WindupGuard::Incremental => { incremental <- true; }
+        _ => {}
+    }
+    $if (incremental) {
+        $var: float64 before <- 0.0;
+        $if (c.started) { before <- c.previous_weighted + c.derivative_state; }
+        wanted <- c.previous_output + (weighted + slope - before) + c.gains.integral * c.period * error + (bias - c.previous_bias);
+    }
+    $var: float64 reach <- c.gains.slew * c.period;
+    $var: float64 given <- _rg_held(wanted, c.gains.low, c.gains.high);
+    given <- _rg_held(given, c.previous_output - reach, c.previous_output + reach);
+    $var: float64 step <- c.gains.integral * error;
+    $match (c.gains.guard) {
+        WindupGuard::BackCalculation => { step <- step + (given - wanted) / c.gains.tracking; }
+        WindupGuard::Clamping => { $if ((wanted - given) * c.gains.integral * error > 0.0) { step <- 0.0; } }
+        _ => {}
+    }
+    $if (!incremental) { c.integral_state <- c.integral_state + c.period * step; }
+    c.derivative_state <- slope;
+    c.previous_weighted <- weighted;
+    c.previous_input <- input;
+    c.previous_output <- given;
+    c.previous_bias <- bias;
+    c.started <- true;
+    $ret given;
+}
+
+# leaves the controller as if it had produced the manual output at this setpoint, measurement and added value, so that
+# the next automatic output starts from it
+$fn: controller_resume(c: &mut Controller, manual: float64, setpoint: float64, measurement: float64, bias: float64) -> Result[bool, StateFault] {
+    $if (!r_is_finite(manual) || !r_is_finite(setpoint) || !r_is_finite(measurement) || !r_is_finite(bias)) { $ret Result[bool, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: float64 held <- _rg_held(manual, c.gains.low, c.gains.high);
+    $var: float64 weighted <- c.gains.proportional * (c.gains.weight_proportional * setpoint - measurement);
+    c.integral_state <- held - weighted - bias;
+    c.previous_bias <- bias;
+    c.derivative_state <- 0.0;
+    c.previous_weighted <- weighted;
+    c.previous_input <- c.gains.weight_derivative * setpoint - measurement;
+    c.previous_output <- held;
+    c.started <- true;
+    $ret Result[bool, StateFault]::Ok(true);
+}
+
+# parallel gains for a tuned gain and times
+$fn: gains_from_times(tuned: &TunedGains) -> Result[ControllerGains, StateFault] {
+    $if (!r_is_finite(tuned.gain) || !(tuned.integral_time > 0.0) || !(tuned.derivative_time >= 0.0)) { $ret Result[ControllerGains, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: float64 integral <- 0.0;
+    $if (r_is_finite(tuned.integral_time)) { integral <- tuned.gain / tuned.integral_time; }
+    $ret Result[ControllerGains, StateFault]::Ok(controller_gains(tuned.gain, integral, tuned.gain * tuned.derivative_time));
+}
+
+$fn: _rg_tuned(gain: float64, integral_time: float64, derivative_time: float64) -> Result[TunedGains, StateFault] {
+    $ret Result[TunedGains, StateFault]::Ok(TunedGains { gain: gain, integral_time: integral_time, derivative_time: derivative_time });
+}
+
+# a model of gain, time constant and dead time. A rule without the wanted set of terms answers InvalidArgument
+$fn: tune_from_curve(rule: CurveRule, terms: ControllerTerms, gain: float64, constant: float64, delay: float64) -> Result[TunedGains, StateFault] {
+    $if (gain == 0.0 || !r_is_finite(gain) || !(constant > 0.0) || !(delay > 0.0) || !r_is_finite(constant) || !r_is_finite(delay)) {
+        $ret Result[TunedGains, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: float64 base <- constant / (gain * delay);
+    $var: float64 ratio <- delay / constant;
+    $var: float64 none <- r_inf();
+    $match (rule) {
+        CurveRule::ReactionCurve => {
+            $match (terms) {
+                ControllerTerms::Proportional => { $ret _rg_tuned(base, none, 0.0); }
+                ControllerTerms::ProportionalIntegral => { $ret _rg_tuned(0.9 * base, 3.33 * delay, 0.0); }
+                ControllerTerms::Full => { $ret _rg_tuned(1.2 * base, 2.0 * delay, 0.5 * delay); }
+            }
+        }
+        CurveRule::DelayRatio => {
+            $match (terms) {
+                ControllerTerms::Proportional => { $ret Result[TunedGains, StateFault]::Err(StateFault::InvalidArgument); }
+                ControllerTerms::ProportionalIntegral => {
+                    $ret _rg_tuned((0.9 + ratio / 12.0) / (gain * ratio), delay * (30.0 + 3.0 * ratio) / (9.0 + 20.0 * ratio), 0.0);
+                }
+                ControllerTerms::Full => {
+                    $ret _rg_tuned((4.0 / 3.0 + ratio / 4.0) / (gain * ratio), delay * (32.0 + 6.0 * ratio) / (13.0 + 8.0 * ratio), 4.0 * delay / (11.0 + 2.0 * ratio));
+                }
+            }
+        }
+        CurveRule::TrackingWithoutOvershoot => {
+            $match (terms) {
+                ControllerTerms::Proportional => { $ret _rg_tuned(0.3 * base, none, 0.0); }
+                ControllerTerms::ProportionalIntegral => { $ret _rg_tuned(0.35 * base, 1.2 * constant, 0.0); }
+                ControllerTerms::Full => { $ret _rg_tuned(0.6 * base, constant, 0.5 * delay); }
+            }
+        }
+        CurveRule::TrackingWithOvershoot => {
+            $match (terms) {
+                ControllerTerms::Proportional => { $ret _rg_tuned(0.7 * base, none, 0.0); }
+                ControllerTerms::ProportionalIntegral => { $ret _rg_tuned(0.6 * base, constant, 0.0); }
+                ControllerTerms::Full => { $ret _rg_tuned(0.95 * base, 1.357 * constant, 0.473 * delay); }
+            }
+        }
+        CurveRule::Robust => {
+            $match (terms) {
+                ControllerTerms::Proportional => { $ret Result[TunedGains, StateFault]::Err(StateFault::InvalidArgument); }
+                ControllerTerms::ProportionalIntegral => {
+                    $var: float64 sum <- delay + constant;
+                    $var: float64 k <- 0.15 / gain + (0.35 - delay * constant / (sum * sum)) * base;
+                    $var: float64 below <- constant * constant + 12.0 * delay * constant + 7.0 * delay * delay;
+                    $ret _rg_tuned(k, 0.35 * delay + 13.0 * delay * constant * constant / below, 0.0);
+                }
+                ControllerTerms::Full => {
+                    $ret _rg_tuned((0.2 + 0.45 * constant / delay) / gain, (0.4 * delay + 0.8 * constant) / (delay + 0.1 * constant) * delay, 0.5 * delay * constant / (0.3 * delay + constant));
+                }
+            }
+        }
+    }
+}
+
+# the rule from a wanted closed loop time constant; a second time constant above zero adds derivative action
+$fn: tune_from_closed_loop(gain: float64, constant: float64, second: float64, delay: float64, wanted: float64) -> Result[TunedGains, StateFault] {
+    $if (gain == 0.0 || !r_is_finite(gain) || !(constant > 0.0) || !(second >= 0.0) || !(delay >= 0.0) || !(wanted > 0.0) || !r_is_finite(constant + second + delay + wanted)) {
+        $ret Result[TunedGains, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: float64 reach <- wanted + delay;
+    $ret _rg_tuned(constant / (gain * reach), r_min(constant, 4.0 * reach), second);
+}
+
+$fn: tune_from_ultimate(rule: CycleRule, terms: ControllerTerms, ultimate: float64, period: float64) -> Result[TunedGains, StateFault] {
+    $if (ultimate == 0.0 || !r_is_finite(ultimate) || !(period > 0.0) || !r_is_finite(period)) { $ret Result[TunedGains, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: float64 none <- r_inf();
+    $match (rule) {
+        CycleRule::UltimateClassic => {
+            $match (terms) {
+                ControllerTerms::Proportional => { $ret _rg_tuned(0.5 * ultimate, none, 0.0); }
+                ControllerTerms::ProportionalIntegral => { $ret _rg_tuned(0.45 * ultimate, period / 1.2, 0.0); }
+                ControllerTerms::Full => { $ret _rg_tuned(0.6 * ultimate, period / 2.0, period / 8.0); }
+            }
+        }
+        CycleRule::UltimateDamped => {
+            $match (terms) {
+                ControllerTerms::Proportional => { $ret Result[TunedGains, StateFault]::Err(StateFault::InvalidArgument); }
+                ControllerTerms::ProportionalIntegral => { $ret _rg_tuned(ultimate / 3.2, 2.2 * period, 0.0); }
+                ControllerTerms::Full => { $ret _rg_tuned(ultimate / 2.2, 2.2 * period, period / 6.3); }
+            }
+        }
+    }
+}
+
+# the ultimate gain from a limit cycle of the given amplitude under a relay of the given level and hysteresis
+$fn: ultimate_gain_from_relay(level: float64, amplitude: float64, hysteresis: float64) -> Result[float64, StateFault] {
+    $if (!(level > 0.0) || !(hysteresis >= 0.0) || !(amplitude > hysteresis) || !r_is_finite(level + amplitude)) { $ret Result[float64, StateFault]::Err(StateFault::InvalidArgument); }
+    $ret Result[float64, StateFault]::Ok(4.0 * level / (_RG_PI * r_sqrt(amplitude * amplitude - hysteresis * hysteresis)));
+}

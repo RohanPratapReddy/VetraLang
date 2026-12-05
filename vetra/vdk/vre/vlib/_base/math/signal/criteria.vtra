@@ -1,0 +1,175 @@
+$lang: 6;
+# Algebraic stability criteria and response measures of docs/std/math/std-control-library.md: the Routh table of a
+# continuous characteristic polynomial, the step down test of a discrete one and the measures of a sampled step
+# response.
+$import: ../kernel/real;
+$import: ./statespace::{StateFault};
+
+# first_column of the table from the highest power down; on_axis counts the roots on the imaginary axis; auxiliary is
+# the last polynomial built for a vanishing row (highest power first), empty if no row vanished
+$struct: RouthResult {
+    $list[float64] first_column;
+    uint64 right_half;
+    uint64 on_axis;
+    bool stable;
+    $list[float64] auxiliary;
+}
+
+# times are in sample periods times the period; overshoot is a percentage of the final value
+$struct: StepMeasures {
+    float64 rise_time;
+    float64 settling_time;
+    float64 overshoot;
+    float64 peak;
+    float64 peak_time;
+    float64 final_value;
+}
+
+$fn: _ct_finite(x: &$list[float64]) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < x.len()) { $if (!r_is_finite(x[i])) { $ret false; } i <- i + 1; }
+    $ret true;
+}
+
+# coefficients highest power first. A zero leading entry in a row that does not vanish is replaced by a small positive
+# number, one ten millionth of the largest coefficient
+$fn: routh_table(coefficients: &$list[float64]) -> Result[RouthResult, StateFault] {
+    $if (coefficients.len() < 2 || !_ct_finite(coefficients) || coefficients[0] == 0.0) { $ret Result[RouthResult, StateFault]::Err(StateFault::InvalidArgument); }
+    $if (coefficients.len() > 64) { $ret Result[RouthResult, StateFault]::Err(StateFault::TooLarge); }
+    $var: uint64 degree <- coefficients.len() - 1;
+    $var: float64 largest <- 0.0;
+    $var: uint64 i <- 0;
+    $while (i <= degree) { largest <- r_max(largest, r_abs(coefficients[i])); i <- i + 1; }
+    $var: float64 tiny <- 0.0000001 * largest;
+    $var: uint64 width <- degree // 2 + 2;
+    $var: $list[float64] upper <- $list[float64]::new();
+    $var: $list[float64] lower <- $list[float64]::new();
+    i <- 0;
+    $while (i < width) {
+        $var: float64 even <- 0.0;
+        $var: float64 odd <- 0.0;
+        $if (2 * i <= degree) { even <- coefficients[2 * i]; }
+        $if (2 * i + 1 <= degree) { odd <- coefficients[2 * i + 1]; }
+        upper.push(even);
+        lower.push(odd);
+        i <- i + 1;
+    }
+    $var: $list[float64] column <- $list[float64]::new();
+    column.push(upper[0]);
+    $var: $list[float64] auxiliary <- $list[float64]::new();
+    $var: uint64 auxiliary_degree <- 0;
+    $var: uint64 auxiliary_at <- 0;
+    $var: uint64 row <- 1;
+    $while (row <= degree) {
+        $var: bool vanishing <- true;
+        i <- 0;
+        $while (i < width) { $if (r_abs(lower[i]) > 0.000000000001 * largest) { vanishing <- false; } i <- i + 1; }
+        $if (vanishing) {
+            # the row above is a polynomial in every second power; its derivative continues the table
+            $var: uint64 top <- degree - row + 1;
+            auxiliary <- $list[float64]::new();
+            auxiliary_degree <- top;
+            auxiliary_at <- row - 1;
+            $var: uint64 power <- 0;
+            $while (power <= top) {
+                $if (power % 2 == 0) { auxiliary.push(upper[power // 2]); } $else { auxiliary.push(0.0); }
+                power <- power + 1;
+            }
+            i <- 0;
+            $while (i < width) {
+                $var: float64 next <- 0.0;
+                $if (2 * i < top) { next <- upper[i] * ((top - 2 * i) as float64); }
+                lower[i] <- next;
+                i <- i + 1;
+            }
+        }
+        $if (r_abs(lower[0]) <= 0.000000000001 * largest) { lower[0] <- tiny; }
+        column.push(lower[0]);
+        $var: $list[float64] made <- $list[float64]::new();
+        i <- 0;
+        $while (i < width) {
+            $var: float64 a <- 0.0;
+            $var: float64 b <- 0.0;
+            $if (i + 1 < width) { a <- upper[i + 1]; b <- lower[i + 1]; }
+            made.push(a - upper[0] / lower[0] * b);
+            i <- i + 1;
+        }
+        upper <- lower;
+        lower <- made;
+        row <- row + 1;
+    }
+    $var: uint64 changes <- 0;
+    $var: uint64 below <- 0;
+    i <- 1;
+    $while (i < column.len()) {
+        $if ((column[i] < 0.0) != (column[i - 1] < 0.0)) {
+            changes <- changes + 1;
+            $if (i > auxiliary_at) { below <- below + 1; }
+        }
+        i <- i + 1;
+    }
+    $var: uint64 on_axis <- 0;
+    $if (auxiliary.len() > 0) { on_axis <- auxiliary_degree - 2 * below; }
+    $var: bool stable <- changes == 0 && on_axis == 0;
+    $ret Result[RouthResult, StateFault]::Ok(RouthResult { first_column: column, right_half: changes, on_axis: on_axis, stable: stable, auxiliary: auxiliary });
+}
+
+# whether every root of the polynomial (highest power first) lies strictly inside the unit circle, by stepping the
+# degree down
+$fn: roots_inside_unit_circle(coefficients: &$list[float64]) -> Result[bool, StateFault] {
+    $if (coefficients.len() < 2 || !_ct_finite(coefficients) || coefficients[0] == 0.0) { $ret Result[bool, StateFault]::Err(StateFault::InvalidArgument); }
+    $var: $list[float64] a <- coefficients.clone();
+    $while (a.len() > 1) {
+        $var: uint64 m <- a.len() - 1;
+        $var: float64 k <- a[m] / a[0];
+        $if (!(r_abs(k) < 1.0)) { $ret Result[bool, StateFault]::Ok(false); }
+        $var: $list[float64] next <- $list[float64]::new();
+        $var: uint64 i <- 0;
+        $while (i < m) { next.push((a[i] - k * a[m - i]) / (1.0 - k * k)); i <- i + 1; }
+        a <- next;
+    }
+    $ret Result[bool, StateFault]::Ok(true);
+}
+
+# the first time the response reaches the share of the final value, by linear interpolation between samples
+$fn: _ct_reaches(y: &$list[float64], final_value: float64, share: float64) -> float64 {
+    $var: uint64 i <- 0;
+    $while (i < y.len()) {
+        $var: float64 now <- y[i] / final_value;
+        $if (now >= share) {
+            $if (i == 0) { $ret 0.0; }
+            $var: float64 before <- y[i - 1] / final_value;
+            $ret ((i - 1) as float64) + (share - before) / (now - before);
+        }
+        i <- i + 1;
+    }
+    $ret r_inf();
+}
+
+# the rise time from ten to ninety percent, the time after which the response stays within the band (a share of the
+# final value), the overshoot and the peak. The final value must be given and not zero; a response that has not
+# settled by the last sample reports an infinite settling time
+$fn: step_measures(response: &$list[float64], period: float64, final_value: float64, band: float64) -> Result[StepMeasures, StateFault] {
+    $if (response.len() < 2 || !_ct_finite(response) || !(period > 0.0) || !r_is_finite(final_value) || final_value == 0.0 || !(band > 0.0)) {
+        $ret Result[StepMeasures, StateFault]::Err(StateFault::InvalidArgument);
+    }
+    $var: float64 low <- _ct_reaches(response, final_value, 0.1);
+    $var: float64 high <- _ct_reaches(response, final_value, 0.9);
+    $var: float64 rise <- r_inf();
+    $if (r_is_finite(high)) { rise <- (high - low) * period; }
+    $var: uint64 settled <- 0;
+    $var: float64 best <- response[0] / final_value;
+    $var: uint64 at <- 0;
+    $var: uint64 i <- 0;
+    $while (i < response.len()) {
+        $var: float64 share <- response[i] / final_value;
+        $if (r_abs(share - 1.0) > band) { settled <- i + 1; }
+        $if (share > best) { best <- share; at <- i; }
+        i <- i + 1;
+    }
+    $var: float64 settling <- r_inf();
+    $if (settled < response.len()) { settling <- (settled as float64) * period; }
+    $ret Result[StepMeasures, StateFault]::Ok(StepMeasures {
+        rise_time: rise, settling_time: settling, overshoot: 100.0 * r_max(0.0, best - 1.0), peak: response[at],
+        peak_time: (at as float64) * period, final_value: final_value });
+}
