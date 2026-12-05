@@ -891,8 +891,8 @@ Codable, **not written**:
 | Item | What it takes |
 | :--- | :--- |
 | window, early warning and always-on modes of the watchdogs; window watchdogs; pins, clocks and second cores marked not written in page 29, Section 13 | the maker documents of each |
-| the ESP32 second processor for programs that run from flash (cache and memory map) and a stack limit of its own | the maker's start up sources; several cores in the stack limit test |
-| thread stack limit on several cores, on the 64 bit targets other than LoongArch64, and installed hooks for systems other than RT-Thread | per core storage of the limit; the switch hooks of each system |
+| the second processor of `esp32s3` for programs that run from flash; a chip description and loader for an `esp32` image in flash | code placed both in flash and in internal memory, which no description of mvc does |
+| thread stack limit on several cores, and installed hooks for systems other than RT-Thread | per core storage of the limit (owner choice, see the last section); the switch hooks of each system |
 
 Needs the owner: the data sheets of ATmega4808/4809 and AVR128DA (the maker's server refused them) for those watchdogs; the open questions
 (`$race` semantics, interrupt masked atomics on ARMv6-M, channel alignment, the default limit of shield drop, page 30 word meanings, page 33,
@@ -932,6 +932,61 @@ Not reviewed file by file: `back/x86_64`, `back/arm64` and `back/riscv64` (their
 `back/system.vtra`, `back/threads.vtra`, `back/debug.vtra`, `back/layout.vtra`, `chip/`, and the libraries other than those named here and in
 the targeted reading above. A reading finds some defects, not all: none of this shows behaviour.
 
-Still not written are the remaining rows of the last table above (the watchdog modes wait for maker documents; the second processor of
-`esp32` for programs run from flash and the thread stack limit on several cores and further 64 bit targets are not coded), and the review of
-the files named as not reviewed.
+Still not written at the end of that pass were the remaining rows of the last table above and the review of the files named as not reviewed;
+the next section takes both further.
+
+## Pass of 2026-12-05: the review continued, `esp32` from flash, stack limits, the user library off x86-64
+
+**Written, compiled and assembled only, nothing linked or run.**
+
+Written:
+
+* `library/devices/esp_second`: `esp32_second_start_from_flash` gives the second processor of an `esp32` program that already runs from flash
+  its flash map, buses and cache by the steps of the maker's start up sources (d6613cd5e; page 29). mvc still writes no chip description or
+  loader for such an image.
+* `--thread-stack-limit` on `x86_64`, `arm64` and `riscv64` firmware and kernel builds: a development build tests every function entry and
+  executes an undefined instruction, without a report (7e4016522; page 29).
+* The user library on Linux AArch64 and RV64: written earlier (3c16833e1) but never reachable, fixed here (see below).
+
+Defects found and fixed:
+
+| Where | Defect |
+| :--- | :--- |
+| `front/syntax.vtra` | other spellings of preserved registers passed the clobber test: narrow x86-64 forms were not saved; ARM64 and RISC-V names were accepted (f78ba34fe) |
+| `middle/foreign.vtra` | `library/user` was still left out as x86-64 code on AArch64 and RV64, so no function of it could be reached there (0c38c434f) |
+| `back/arm64/development.vtra`, `back/riscv64/development.vtra` | the heap part of the development runtime was never started or finished: no memory budget and no leak report (0c38c434f) |
+| `command/main.vtra` | help text and layout of `--thread-stack-limit` (79b068af8). A refusal of `--budget-memory` off x86-64 added in f78ba34fe rested on the first defect of the library above and is taken back (0c38c434f) |
+
+After the last two fixes `development_leak`, `development_memory`, `library_models`, `library_clock_and_directories`, `many_writers`,
+`many_names` and `threads_joined_once` of `tests/vdk/tools/mvc/run/` were compiled for `arm64` and `riscv64` (the first two for `x86_64` too)
+and assembled with the host's `clang`; the AArch64 and RV64 objects checked have no undefined symbol. The thread start in assembly was read
+against the argument order of `clone`. None of this shows behaviour.
+
+Further files read, with no other defect found:
+
+| Files under `vetra/vdk/tools/vetrac/mvc/` | How |
+| :--- | :--- |
+| `back/x86_64` (`code`, `function`, `development`, `nano`), `back/arm64` and `back/riscv64` (`code`, `function`, `development`), `back/system`, `threads`, `debug`, `layout` | read |
+| `chip/description`, `families`, `script`, `startup` | read |
+| `middle/marks`, `tasks`, `channels`, `defers`, `generators`, `words`, `pointer_test`, `flash`, `hooks`, `times` | read |
+| other files of `middle/` changed since 13224fc7f (`findings`, `nano`, `borrow`, `call`, `expression`, `statement`, `program`, `foreign`, `intermediate`, `real`, `system`, `vpi`) | the changes read |
+| `back/avr/reduced.vtra`, the whole file again | no further defect |
+| `library/core/task`, `async`, `channel`, `permits`, `pace`, `ticks`, `selecttime`, `spawn`, `executor`, `fairness`, `deadlock`, `synctypes`, `locks`, `sched`, `queuelocks`, `cores`, `pico_second`, `timer`, `farmemory`, `flashfar`, `flags`; changes of `core/ports`, `kernel/context`, `kernel/spinlock` | read |
+| `library/kernel/adapter`, every file of `library/development/`, `library/rtos/` and `library/devices/` | read |
+| the changes of 3c16833e1 to `library/user/thread`, `signal`, `ready`, `process`, `handle`, `memory` | read |
+
+Not reviewed file by file: the other files of `library/user/`, the files of `library/core/` and `library/kernel/` not named in any table of
+this note, and the parts of `front/`, `common/` and `command/` that no pass named.
+
+Not written, and why:
+
+* The thread stack limit on several cores. `mvc_stack_limit` is one word, so it serves one processor. A word for each processor must be found
+  through a register or an address that differs between targets and that the system also uses (`gs`, `TPIDR_EL1`, `tp`, a processor number
+  register): which one, and who sets it, is an owner decision.
+* The second processor of `esp32s3` for programs run from flash: the maker's steps change caches that both processors share while those are
+  suspended, from code in internal memory.
+* The reduced AVR core refuses `--thread-stack-limit` (`unsupported_target`).
+* The watchdog modes and the other items that wait for maker documents, and everything listed above as needing the owner.
+
+The user library for AArch64 and RV64 has not been linked or run; the signal record, the folder flag of AArch64 and the thread start remain
+unconfirmed on a system of these targets.
