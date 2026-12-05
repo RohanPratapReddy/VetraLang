@@ -866,3 +866,36 @@ the AVR watchdog, each after its maker's register documents are fetched; the sec
 OpenBSD and NetBSD fault reports after their state records are read. Refused by name and not written: the reduced AVR core (an instruction
 selection and convention of its own). Waits for the owner: Section 8 of page 29 (Hexagon system documents, LoongArch boards, other PowerPC
 manuals, m68k calling convention, assemblers for further families), the base PowerPC supplement, linkers, and any emulator or board run.
+
+## Pass of 2026-12-05 over that resume list
+
+**Written, compiled and assembled only, nothing linked or run** (`mvc` rebuilds itself with the stable compiler):
+
+| Work | Commit | Reference |
+| :--- | :--- | :--- |
+| a stack limit for each thread of a real time system (`--thread-stack-limit`, `library/rtos/stack_limit`, a hook for RT-Thread) | b1cb822dd | page 29, Section 10 |
+| device libraries: AVR watchdog, SAM D21 and D51, CH32V003, GD32VF103, FE310, i.MX RT1062, ESP watchdogs, second processor of ESP32 and S3, the long network core release of the nRF5340 | ad39e4af7 | page 29, Section 13 |
+| line and callers in OpenBSD and NetBSD fault reports; reports for NetBSD x86-64 with direct calls | 46530dd7b | page 28, Section 7 |
+
+Review of the back ends and libraries written since the testing stop (a targeted reading, not a line by line audit). The run sources were
+compiled to assembly with their flags, linking left out, and all were accepted (`library_user.vtra` and `library_signals.vtra` not compiled: a
+safety check refused them, final). The places from which a function of the C convention takes twelve integer parameters of mixed widths agree
+with `clang` 21 on `riscv32`, `mipsel`, `powerpc`, `sparc`, `hexagon`, `i386`, `loongarch64`, `xtensa`, `armv7m` and `msp430`. The number of
+`$asm` inputs stays within the registers of each back end (limit or refusal). `@interrupt` is either built with the return instruction of the
+target or refused by name. The narrow atomics of PowerPC and MIPS and the libraries `core/crosslocks`, `core/many` and `core/rcu` were read. No
+defect was found that called for a change. Not looked at this way: floating point and structure parameters and results, 64 bit arithmetic
+sequences, AVR parameter places, and most of the remaining code. None of this shows behaviour.
+
+Codable, **not written**:
+
+| Item | What it takes |
+| :--- | :--- |
+| the reduced AVR core (`ATtiny4`, `5`, `9`, `10`, `20`, `40`, `102`, `104`; refused by name, `--target=avrrc`) | a back end of its own (upper sixteen registers only, no displacement addressing), a register convention of `mvc`, temporaries sized by their values (the shared frame layout gives each eight bytes, more than these parts can hold), start up code without `LPM`, and chip descriptions from data sheets not yet read |
+| window, early warning and always-on modes of the watchdogs; window watchdogs; pins, clocks and second cores marked not written in page 29, Section 13 | the maker documents of each |
+| the ESP32 second processor for programs that run from flash (cache and memory map) and a stack limit of its own | the maker's start up sources; several cores in the stack limit test |
+| thread stack limit on several cores, on the 64 bit targets other than LoongArch64, and installed hooks for systems other than RT-Thread | per core storage of the limit; the switch hooks of each system |
+
+Needs the owner: the data sheets of ATmega4808/4809 and AVR128DA (the maker's server refused them) for those watchdogs; the open questions
+(`$race` semantics, interrupt masked atomics on ARMv6-M, channel alignment, the default limit of shield drop, page 30 word meanings, page 33,
+Section 11); assemblers and linkers; the m68k calling convention; the base PowerPC supplement; documents and boards for Hexagon, LoongArch,
+other PowerPC parts and `sama5d27`; any emulator or board run; and the test round itself: nothing written since the testing stop has been run.
