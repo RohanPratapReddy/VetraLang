@@ -1,0 +1,95 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc library: bindings to the CMSIS-RTOS2 interface (functions of the system the program is linked with; written from the signatures of its
+# published header, version of the CMSIS 6 repository) and an adapter that runs asynchronous tasks on its threads. Firmware profile objects.
+# For targets with 32 bit pointers on which the C types uint32_t, int32_t and enumerations take 32 bits (docs/platform/vdk/29-mvc-chips.md, Section 10).
+# Nothing here has been linked with or run on a system.
+$import: core/task;
+
+$const: uint32 CMSIS_WAIT_FOREVER <- 0xFFFFFFFF;
+$const: int32 CMSIS_OK <- 0;
+$const: int32 CMSIS_ERROR <- -1;
+$const: int32 CMSIS_TIMEOUT <- -2;
+$const: int32 CMSIS_RESOURCE <- -3;
+$const: int32 CMSIS_PARAMETER <- -4;
+$const: int32 CMSIS_NO_MEMORY <- -5;
+$const: int32 CMSIS_IN_INTERRUPT <- -6;
+$const: int32 CMSIS_PRIORITY_LOW <- 8;
+$const: int32 CMSIS_PRIORITY_NORMAL <- 24;
+$const: int32 CMSIS_PRIORITY_HIGH <- 40;
+
+# the attributes of a thread; zero a whole record, then set what is meant: with stack and control block memory the system allocates nothing
+$struct: CmsisThreadAttributes {
+    ptr name;
+    uint32 attributes;
+    ptr control_memory;
+    uint32 control_size;
+    ptr stack_memory;
+    uint32 stack_size;
+    int32 priority;
+    uint32 trust_module;
+    uint32 affinity;
+}
+
+$extern: "C" {
+    $fn: osKernelInitialize() -> int32;
+    $fn: osKernelGetState() -> int32;
+    $fn: osKernelStart() -> int32;
+    $fn: osKernelGetTickCount() -> uint32;
+    $fn: osKernelGetTickFreq() -> uint32;
+    $fn: osThreadNew($fn(ptr) entry, ptr argument, ptr attributes) -> ptr;
+    $fn: osThreadGetId() -> ptr;
+    $fn: osThreadGetState(ptr thread) -> int32;
+    $fn: osThreadSetPriority(ptr thread, int32 priority) -> int32;
+    $fn: osThreadYield() -> int32;
+    $fn: osThreadJoin(ptr thread) -> int32;
+    $fn: osThreadExit() -> void;
+    $fn: osThreadTerminate(ptr thread) -> int32;
+    $fn: osDelay(uint32 ticks) -> int32;
+    $fn: osDelayUntil(uint32 tick) -> int32;
+    $fn: osMutexNew(ptr attributes) -> ptr;
+    $fn: osMutexAcquire(ptr mutex, uint32 timeout) -> int32;
+    $fn: osMutexRelease(ptr mutex) -> int32;
+    $fn: osMutexDelete(ptr mutex) -> int32;
+    $fn: osSemaphoreNew(uint32 most, uint32 initial, ptr attributes) -> ptr;
+    $fn: osSemaphoreAcquire(ptr semaphore, uint32 timeout) -> int32;
+    $fn: osSemaphoreRelease(ptr semaphore) -> int32;
+    $fn: osSemaphoreGetCount(ptr semaphore) -> uint32;
+    $fn: osSemaphoreDelete(ptr semaphore) -> int32;
+    $fn: osMessageQueueNew(uint32 messages, uint32 message_size, ptr attributes) -> ptr;
+    $fn: osMessageQueuePut(ptr queue, ptr message, uint8 priority, uint32 timeout) -> int32;
+    $fn: osMessageQueueGet(ptr queue, ptr message, ptr priority, uint32 timeout) -> int32;
+    $fn: osMessageQueueGetCount(ptr queue) -> uint32;
+    $fn: osMessageQueueDelete(ptr queue) -> int32;
+}
+
+# ---- asynchronous tasks on threads -----------------------------------------------------------------------------------------------------
+# a thread drives one asynchronous task and sleeps one tick each time it suspends, so that threads of any priority run meanwhile. The task
+# variable must stay until the thread has ended; its stack must hold every poll. Tracked locks and channels are not safe between threads
+$extern: "C" $fn: mvc_cmsis_task_entry(ptr task) -> void {
+    $while (!mvc_task_poll(task)) { $unsafe { osDelay(1); } }
+    $unsafe { osThreadExit(); }
+}
+# the new thread, or null
+$fn: mvc_cmsis_task_start(ptr task, *CmsisThreadAttributes attributes) -> ptr {
+    $var: ptr thread <- 0 as ptr;
+    $unsafe { thread <- osThreadNew(mvc_cmsis_task_entry, task, attributes as ptr); }
+    $ret thread;
+}
+# inside a thread: runs the task to its end, sleeping the given ticks between polls (0: only yields to equal priority)
+$fn: mvc_cmsis_await(ptr task, uint32 ticks) -> bool {
+    $while (!mvc_task_poll(task)) {
+        $unsafe { $if (ticks == 0) { osThreadYield(); } $else { osDelay(ticks); } }
+    }
+    $ret mvc_task_present(task);
+}
+# inside an asynchronous task: takes a semaphore without blocking the thread
+$async $fn: mvc_cmsis_acquire(ptr semaphore) -> bool {
+    $loop {
+        $var: int32 got <- 0;
+        $unsafe { got <- osSemaphoreAcquire(semaphore, 0); }
+        $if (got == CMSIS_OK) { $ret true; }
+        $if (got != CMSIS_RESOURCE) { $ret false; }
+        $yield;
+    }
+}

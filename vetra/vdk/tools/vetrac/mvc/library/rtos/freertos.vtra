@@ -1,0 +1,86 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc library: bindings to functions of the FreeRTOS kernel (written from the signatures of its published headers, V11.1.0) and an adapter
+# that runs asynchronous tasks in its tasks. Firmware profile objects. The kernel is configured by each program, so this assumes: a port with
+# 32 bit pointers, BaseType_t of 32 bits, ticks of 32 bits, a stack depth of 32 bits counted in words, and for each function the setting
+# that compiles it (dynamic or static allocation, counting semaphores). The ESP-IDF form of the kernel declares task creation differently
+# and is not covered. Macros of the headers (xQueueSend, xSemaphoreTake and others) are written here as functions with an mvc_ name.
+# Nothing here has been linked with or run on a system.
+$import: core/task;
+
+$const: int32 FREERTOS_FALSE <- 0;
+$const: int32 FREERTOS_TRUE <- 1;
+$const: uint32 FREERTOS_WAIT_FOREVER <- 0xFFFFFFFF;
+
+$extern: "C" {
+    $fn: xTaskCreate($fn(ptr) entry, ptr name, uint32 stack_words, ptr argument, uint32 priority, ptr handle_out) -> int32;
+    $fn: xTaskCreateStatic($fn(ptr) entry, ptr name, uint32 stack_words, ptr argument, uint32 priority, ptr stack, ptr control) -> ptr;
+    $fn: vTaskDelete(ptr task) -> void;
+    $fn: vTaskDelay(uint32 ticks) -> void;
+    $fn: vTaskStartScheduler() -> void;
+    $fn: xTaskGetTickCount() -> uint32;
+    $fn: xTaskGetCurrentTaskHandle() -> ptr;
+    $fn: uxTaskPriorityGet(ptr task) -> uint32;
+    $fn: xQueueGenericCreate(uint32 length, uint32 item_size, uint8 kind) -> ptr;
+    $fn: xQueueGenericSend(ptr queue, ptr item, uint32 ticks, int32 position) -> int32;
+    $fn: xQueueReceive(ptr queue, ptr item, uint32 ticks) -> int32;
+    $fn: xQueueSemaphoreTake(ptr queue, uint32 ticks) -> int32;
+    $fn: xQueueCreateMutex(uint8 kind) -> ptr;
+    $fn: xQueueCreateCountingSemaphore(uint32 most, uint32 initial) -> ptr;
+    $fn: uxQueueMessagesWaiting(ptr queue) -> uint32;
+    $fn: vQueueDelete(ptr queue) -> void;
+}
+
+# the kinds of a queue object, as the header numbers them
+$const: uint8 FREERTOS_KIND_QUEUE <- 0;
+$const: uint8 FREERTOS_KIND_MUTEX <- 1;
+
+$fn: mvc_freertos_queue(uint32 length, uint32 item_size) -> ptr {
+    $var: ptr queue <- 0 as ptr;
+    $unsafe { queue <- xQueueGenericCreate(length, item_size, FREERTOS_KIND_QUEUE); }
+    $ret queue;
+}
+$fn: mvc_freertos_send(ptr queue, ptr item, uint32 ticks) -> bool {
+    $var: int32 got <- 0;
+    $unsafe { got <- xQueueGenericSend(queue, item, ticks, 0); }
+    $ret got == FREERTOS_TRUE;
+}
+$fn: mvc_freertos_receive(ptr queue, ptr item, uint32 ticks) -> bool {
+    $var: int32 got <- 0;
+    $unsafe { got <- xQueueReceive(queue, item, ticks); }
+    $ret got == FREERTOS_TRUE;
+}
+$fn: mvc_freertos_mutex() -> ptr {
+    $var: ptr mutex <- 0 as ptr;
+    $unsafe { mutex <- xQueueCreateMutex(FREERTOS_KIND_MUTEX); }
+    $ret mutex;
+}
+$fn: mvc_freertos_take(ptr semaphore, uint32 ticks) -> bool {
+    $var: int32 got <- 0;
+    $unsafe { got <- xQueueSemaphoreTake(semaphore, ticks); }
+    $ret got == FREERTOS_TRUE;
+}
+# not for recursive mutexes and not from an interrupt handler
+$fn: mvc_freertos_give(ptr semaphore) -> bool { $ret mvc_freertos_send(semaphore, 0 as ptr, 0); }
+
+# ---- asynchronous tasks in tasks of the kernel ----------------------------------------------------------------------------------------
+# a task of the kernel drives one asynchronous task, sleeping one tick each time it suspends, and deletes itself at the end. The task
+# variable must stay until then; the stack must hold every poll. Tracked locks and channels of mvc are not safe between tasks of the kernel
+$extern: "C" $fn: mvc_freertos_task_entry(ptr task) -> void {
+    $while (!mvc_task_poll(task)) { $unsafe { vTaskDelay(1); } }
+    $unsafe { vTaskDelete(0 as ptr); }
+}
+# stack and control memory are the program's (static allocation)
+$fn: mvc_freertos_task_start(ptr task, ptr name, uint32 priority, ptr stack, uint32 stack_words, ptr control) -> ptr {
+    $var: ptr thread <- 0 as ptr;
+    $unsafe { thread <- xTaskCreateStatic(mvc_freertos_task_entry, name, stack_words, task, priority, stack, control); }
+    $ret thread;
+}
+# inside a task of the kernel: runs the asynchronous task to its end, sleeping the given ticks between polls
+$fn: mvc_freertos_await(ptr task, uint32 ticks) -> bool {
+    $while (!mvc_task_poll(task)) { $unsafe { vTaskDelay(ticks); } }
+    $ret mvc_task_present(task);
+}
+$async $fn: mvc_freertos_receive_async(ptr queue, ptr item) -> void {
+    $while (!mvc_freertos_receive(queue, item, 0)) { $yield; }
+}

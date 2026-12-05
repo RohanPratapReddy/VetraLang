@@ -146,7 +146,7 @@ keep them above it or build its own test; a second stack pointer limit register 
 | OpenBSD (`--os=openbsd`) | objects over the C library, linked there. **bytes** |
 | macOS, Apple Silicon included (`--os=macos`) | Mach-O objects over the system library, linked there. Arguments on the stack of a narrow type, `-g`, `@weak`, `@used` and sections are refused. **bytes** |
 | Windows (`--os=windows`) | x86-64: PE programs linked with the MinGW linker and `kernel32` where the host has them; AArch64: COFF objects. No unwind tables, fault reports or data imports from libraries. **bytes** |
-| real time operating systems | no code generation of their own: firmware profile objects use the C convention through `$extern`. No bindings: no interface document of such a system is in the repository. One stack limit for all tasks |
+| real time operating systems | no code generation of their own: firmware profile objects use the C convention through `$extern`. Bindings for CMSIS-RTOS2 and the FreeRTOS kernel with adapters for asynchronous tasks (page 29, Section 10): **bytes**, never linked with a system. One stack limit for all tasks |
 | WebAssembly | Section 1; objects only. **bytes** |
 
 In development, programs of the other systems carry the traps of generated code with their line, and the build names what is missing: null and wild

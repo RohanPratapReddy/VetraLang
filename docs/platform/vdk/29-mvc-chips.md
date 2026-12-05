@@ -74,6 +74,12 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `atmega32u4` | AVRe+ | flash | image links |
 | `attiny85` | AVR 2.5 (no `CALL`, `JMP`, `MUL`) | flash | image links for a small program only: the larger test program exceeded the 8 KiB by 2024 bytes in development; reset and vectors read |
 | `attiny1614` | AVRxt | flash | image links; sections read |
+| `atmega168`, `atmega328pb` | AVRe+ | flash | written; a probe compiled to an object, never linked |
+| `atmega16u2` | AVR 3.5 (`CALL`, `JMP`, no `MUL`) | flash | the same |
+| `atmega8` | AVR 4 (no `CALL`, `JMP`) | flash | the same |
+| `attiny84`, `attiny2313a` | AVR 2.5 | flash | the same; the smaller one holds little |
+| `atmega1284p` | AVR 5.1 (128 KiB) | flash | the same |
+| `attiny3216`, `atmega4809` | AVRxt | flash | the same |
 | `esp8266` | LX106, CALL0 | RAM | written, untested |
 | `esp32` | LX6, windowed, first core | RAM | written, untested |
 | `esp32s2` | LX7, windowed | RAM | written, untested; the split of internal memory is `mvc`'s choice for a 16 KiB cache |
@@ -113,7 +119,8 @@ On by default in the development build; `--build=production` leaves them out.
 | time budget | define `mvc_budget_exceeded(uint32 what)`, call `mvc_budget_tick(per_second)` from a periodic timer interrupt; `--budget-seconds` (60); `mvc_budget_restart()` starts it again |
 | memory budget | the same hook; the program's allocator calls `mvc_budget_take(bytes)` and `mvc_budget_give(bytes)`; `--budget-memory` (default: `data.size` of the chip, without a chip the largest value of a word) |
 
-Not for `wasm32` (refused). A leak report is not built for firmware.
+Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_budget_outstanding()` answers the bytes taken and not given back
+(0 in production), for the program to test where it should hold nothing.
 
 ## 6. Written and untested
 
@@ -169,3 +176,31 @@ Read into a folder that git ignores; no text, table or figure of them is in the 
 | GigaDevice | GD32VF103 data sheet | copyright notice, no licence granted |
 | SiFive | `freedom-e-sdk` repository | Apache-2.0 and MIT |
 | Cadence | Xtensa instruction set manual already in the repository's private folder | proprietary: reference only |
+| Arm | `CMSIS_6` repository (`cmsis_os2.h`) | Apache-2.0 |
+| FreeRTOS | `FreeRTOS-Kernel` repository, tag V11.1.0 (`task.h`, `queue.h`, `semphr.h`, `projdefs.h`) | MIT |
+
+## 10. Real time systems (written, syntax compiled only)
+
+Added 2026-12-05. Declarations written from the published headers; nothing has been linked with a system. Probes compiled to objects for
+`armv6m`, `armv7m`, `riscv32` and `xtensa`.
+
+| Library | Contents | Assumptions and limits |
+| :--- | :--- | :--- |
+| `library/rtos/cmsis.vtra` | CMSIS-RTOS2: kernel, threads, delays, mutexes, semaphores, message queues; thread attributes record | 32 bit pointers, `uint32_t` and enumerations |
+| `library/rtos/freertos.vtra` | FreeRTOS kernel: static and dynamic task creation, delays, queues, mutexes, counting semaphores; the header macros as `mvc_freertos_*` functions | `BaseType_t`, ticks and stack depth of 32 bits; each function needs the configuration that compiles it; not the ESP-IDF form |
+
+Calls of the system's own functions need `$unsafe`. Each library has a thread or task that drives one asynchronous task, sleeping a tick at each
+suspension (`mvc_cmsis_task_start`, `mvc_freertos_task_start`), an await inside a thread, and an asynchronous wait that does not block. Tracked
+locks, channels, futures and promises of `mvc` stay inside one thread. Not written: interrupt forms of the calls, event flags, timers, memory pools,
+the interfaces of other systems (Zephyr, ThreadX, NuttX and others), and a stack limit for each thread.
+
+## 11. AVR program memory
+
+| Item | Behaviour |
+| :--- | :--- |
+| `@section(".progmem.data")` on a global array | stays in the program memory; the chip script places it behind the load image of `.data` and refuses one that ends past 64 KiB |
+| `library/core/flash` | `mvc_flash_u8`, `mvc_flash_u16`, `mvc_flash_copy` (`LPM`). A plain read or write of such a variable reaches the data memory instead; `mvc` does not detect it |
+| `library/core/flashfar` | `mvc_flash_far_u8(address)` with `ELPM` and `RAMPZ`; chips above 64 KiB only (others fail in the assembler). `mvc` cannot form the address of an object up there |
+
+Not built: the original AVR core and AVRrc, the XMEGA extended addressing registers, AVR-Dx parts (no device pack for them was read), constant data
+above 64 KiB, and a check of function addresses beyond 128 KiB on `atmega2560`.

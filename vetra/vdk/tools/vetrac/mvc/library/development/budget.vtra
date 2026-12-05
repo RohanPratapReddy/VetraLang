@@ -51,6 +51,8 @@ $fn: mvc_budget_take(usize bytes) -> bool {
     mvc_budget_live <- mvc_budget_live + bytes;
     $ret true;
 }
+# bytes taken and not given back: at a point where a program holds nothing, anything above 0 was leaked
+$fn: mvc_budget_outstanding() -> usize { $ret mvc_budget_live; }
 $fn: mvc_budget_give(usize bytes) -> void {
     $if (bytes > mvc_budget_live) { mvc_budget_live <- 0; }
     $else { mvc_budget_live <- mvc_budget_live - bytes; }

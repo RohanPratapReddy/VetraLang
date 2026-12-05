@@ -60,6 +60,9 @@ $fn: chip_script_avr(ptr cx, ptr b) -> void {
     $if (mapped) { chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.data .data.*) . = ALIGN(2); __mvc_data_end = .; } > data AT> code"); }
     $else { chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.data .data.*) *(.rodata .rodata.*) . = ALIGN(2); __mvc_data_end = .; } > data AT> code"); }
     chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    # data the program leaves in the program memory (library/core/flash), where a 16 bit address reaches it
+    chip_line(cx, b, "  .progmem : { *(.progmem.data .progmem.data.*) . = ALIGN(2); __mvc_progmem_end = .; } > code");
+    chip_line(cx, b, "  ASSERT(__mvc_progmem_end <= 0x10000, \"mvc: the data left in the program memory reaches past its first 64 KiB\")");
     chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code");
     $if (mapped) {
         chip_line(cx, b, "  .rodata ORIGIN(mapped) + ADDR(.text) + SIZEOF(.text) : AT(ADDR(.text) + SIZEOF(.text)) { *(.rodata .rodata.*) } > mapped");

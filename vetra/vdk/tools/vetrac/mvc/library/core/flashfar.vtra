@@ -1,0 +1,19 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library, AVR with ELPM (program memory above 64 KiB, build with --chip): reading the program memory by its 32 bit byte address.
+# mvc has no way to ask for the address of an object up there: the program computes it from its own linker script. RAMPZ (I/O address 0x3b) is
+# left zero; an interrupt handler that uses it must keep it.
+
+@cfg(target_arch = "avr") $fn: mvc_flash_far_u8(uint32 address) -> uint8 {
+    $var: uint16 low <- address as uint16;
+    $var: uint16 high <- (address >&s 16) as uint16;
+    $var: uint8 value <- 0;
+    $unsafe { $asm: ($target <- "avr", $in <- (low, high), $out <- value) {
+        movw r30, r18
+        out 0x3b, r20
+        elpm r24, Z
+        out 0x3b, r1
+        clr r25
+    } }
+    $ret value;
+}

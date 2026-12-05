@@ -1,0 +1,27 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library, AVR: constant data left in the program memory (docs/platform/vdk/29-mvc-chips.md, Section 11). Declare it
+# "@section(".progmem.data") $var: Arr[uint8:N] name <- [...];" and read it only through the functions here: a plain read of such a variable reads
+# the data memory at the same number, which is something else, and a write to it writes there. The script of a chip keeps the section within
+# the first 64 KiB, which a 16 bit address reaches. For chips with an LPM that takes a register (not the original core or AVRrc).
+
+@cfg(target_arch = "avr") $fn: mvc_flash_u8(ptr address) -> uint8 {
+    $var: uint8 value <- 0;
+    $unsafe { $asm: ($target <- "avr", $in <- (address), $out <- value) {
+        movw r30, r18
+        lpm r24, Z
+        clr r25
+    } }
+    $ret value;
+}
+# little endian
+@cfg(target_arch = "avr") $fn: mvc_flash_u16(ptr address) -> uint16 {
+    $ret (mvc_flash_u8(address) as uint16) | ((mvc_flash_u8(address + 1) as uint16) <&s 8);
+}
+@cfg(target_arch = "avr") $fn: mvc_flash_copy(*uint8 to, ptr from, usize count) -> void {
+    $var: usize k <- 0;
+    $while (k < count) {
+        to[k] <- mvc_flash_u8(from + k);
+        k <- k + 1;
+    }
+}
