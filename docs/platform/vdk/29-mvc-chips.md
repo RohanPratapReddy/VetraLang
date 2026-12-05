@@ -59,7 +59,9 @@ Lines `key: value`; `#` starts a comment. `base: NAME`, first, takes another des
 | `stack.exception`, `arm.vectors`, `arm.boot_size` | ARM state: bytes of each exception mode stack; `origin`, `copy` (to address 0) or `vbar`; `yes` puts the image size into the sixth vector |
 | `windows`, `sparc.index` | SPARC: register windows; whether `%asr17` gives the processor number |
 | `image.esp` | the chip number of the image header of `--format=esp`, or `short` (ESP8266) |
-| `flash.code.origin`, `flash.code.size`, `flash.data.origin`, `flash.data.size` | Xtensa with register windows: the windows code and constants in flash are reached through (Section 4.2) |
+| `image.esp.mode`, `image.esp.speed`, `image.esp.size`, `image.esp.digest` | flash settings of that header and the appended digest (below the tables of Section 4.1); `--chip-set` changes them for a board |
+| `flash.code.origin`, `flash.code.size`, `flash.data.origin`, `flash.data.size` | the Espressif descriptions that run from flash: the windows code and constants in flash are reached through (Section 4.2); `esp8266-flash` names the code window alone |
+| `esp.cache` | `esp32s2`: the start up code configures the caches that the boot loader of that chip leaves to the application |
 
 ## 3. Handlers and development reports
 
@@ -96,7 +98,7 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `esp32` | LX6, windowed, first core | RAM | written, untested |
 | `esp32s2` | LX7, windowed | RAM | written, untested; the split of internal memory is `mvc`'s choice for a 16 KiB cache |
 | `esp32s3` | LX7, windowed, first core | RAM | written, untested |
-| `esp32-flash`, `esp32s3-flash` | as `esp32`, `esp32s3` | flash and internal memory (Section 4.2) | objects and start up text assembled; nothing linked |
+| `esp32-flash`, `esp32s2-flash`, `esp32s3-flash`, `esp32c3-flash`, `esp32c6-flash`, `esp8266-flash` | as the RAM description of the same name | flash and internal memory (Section 4.2) | objects and start up text assembled; nothing linked |
 | `esp32c3` | RV32IMC | RAM | image links (development and production) |
 | `esp32c6` | RV32IMAC, high performance core | RAM | image links |
 | `ch32v003` | RV32EC | flash | image links; one `ilp32e` call compared with `clang`; software multiply and divide and the masked atomics never run |
@@ -146,7 +148,7 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 
 Left to the program there: clocks, caches, memory management, interrupt controllers, memory controllers, and every watchdog but MSP430's.
 
-Not written for any chip: caches, floating point and DSP instructions. Clocks, watchdogs, peripheral registers and second cores are in the
+Not written for any chip: caches (but the set up of `esp32s2-flash`, Section 4.2), floating point and DSP instructions. Clocks, watchdogs, peripheral registers and second cores are in the
 libraries of Section 13 only; start up code touches none of them but the MSP430 watchdog.
 
 `imxrt1062-flash` (`boot: imxrt`, written 2026-12-05, nothing linked): the image boots from serial NOR flash and runs there. The program's
@@ -154,36 +156,50 @@ description supplies the board's flash configuration block (`boot.words`) and fl
 data at 4 KiB, as the maker's boot header sources lay them out, without device configuration data or signature.
 
 `--format=esp` (written 2026-12-05, syntax compiled only, no image has been made) turns the linked ELF of `esp32`, `esp32s2`, `esp32s3`, `esp32c3` or
-`esp32c6` into the image of the ROM boot loader as the maker's `esp_app_format.h` describes it: 24 byte header (chip number from the key `image.esp`,
-flash settings fixed at DIO, half clock, 4 MB; no digest), one segment for each group of neighbouring sections, checksum. It needs a linker like any
-image. A conversion that is refused removes the linked ELF, the object and the linker script made for the build. For `esp8266`
-(`image.esp: short`) the header is the 8 byte one of `esp_image_format.h` of the maker's ESP8266_RTOS_SDK (DIO, 40 MHz, 4 MB). Not written: the
-appended digest, other flash settings. Whether a ROM accepts these RAM only images is unconfirmed.
+`esp32c6` into the image of the ROM boot loader as the maker's `esp_app_format.h` describes it: 24 byte header (chip number from the key
+`image.esp`), one segment for each group of neighbouring sections, checksum, and unless `image.esp.digest: no` the SHA-256 digest of those bytes,
+announced in the header (`output/digest.vtra`; its constants were compared with computed values by static assertions, the function was never run).
+It needs a linker like any image. A conversion that is refused removes the linked ELF, the object and the linker script made for the build. For
+`esp8266` (`image.esp: short`) the header is the 8 byte one of `esp_image_format.h` of the maker's ESP8266_RTOS_SDK, without a digest. Whether a
+ROM accepts these images is unconfirmed.
 
-### 4.2 `esp32` and `esp32s3` running from flash (written 2026-12-05; objects and start up text assembled, no image linked, nothing run)
+| Key | `esp32` family | `esp8266` |
+| :--- | :--- | :--- |
+| `image.esp.mode` | `qio`, `qout`, `dio` (default), `dout` | the same |
+| `image.esp.speed` | `div1`, `div2` (default), `div3`, `div4` of the source clock | `80m`, `40m` (default), `26m`, `20m` |
+| `image.esp.size` | `1M`, `2M`, `4M` (default), `8M`, `16M`, `32M`, `64M`, `128M` | `256K`, `512K`, `1M`, `2M`, `4M` (default), `2M-c1`, `4M-c1`, `8M`, `16M` |
+| `image.esp.digest` | `yes` (default), `no` | `yes` is refused |
 
-`esp32-flash` and `esp32s3-flash` describe a program that is started by the **maker's second stage boot loader** (`esp-idf`, release/v5.4): the
-owner of the board puts that loader and a partition table into flash, and writes the image of `--format=esp` to an application partition. The
+### 4.2 Espressif chips running from flash (written 2026-12-05; objects and start up text assembled, no image linked, nothing run)
+
+The `-flash` descriptions of `esp32`, `esp32s2`, `esp32s3`, `esp32c3` and `esp32c6` describe a program that is started by the
+**maker's second stage boot loader** (`esp-idf`, release/v5.4): the owner of the board puts that loader and a partition table into flash, and writes the image of `--format=esp` to an application partition. The
 loader sets up the flash, the cache and its map, loads the internal memories and jumps to `mvc_reset`. `mvc` writes no second stage loader of
 its own and no image for the ROM loader that runs from flash: the set up of the flash interface that such a loader does was not established.
 
 | Subject | What `mvc` does |
 | :--- | :--- |
-| internal memory | the vector table, the reset code, the common handler, every function with `@section(".iram1")` or a section name beginning `.iram1.`, initialised and zeroed data. Any other `@section` on a function is refused (`unsupported_target`) |
+| internal memory | the vector table or trap code, the reset code, the common handler, every function with `@section(".iram1")` or a section name beginning `.iram1.`, initialised and zeroed data. Any other `@section` on a function is refused (`unsupported_target`) |
 | flash | every other function (code window), constants and strings (data window) |
-| calls | every call goes through a register (`movi a9`, `callx8`), as the two memories are farther apart than `CALL8` reaches |
-| literals | each function has a section of its own and the section of its literals is listed before it, so that each block lies right before its function (`L32R` reaches 256 KiB back) |
+| calls | Xtensa: every call goes through a register (`movi a9`, `callx8`; `a0` and `callx0` on `esp8266-flash`), as the two memories are farther apart than the direct calls reach |
+| literals | Xtensa: each function has a section of its own and the section of its literals is listed before it, so that each block lies right before its function (`L32R` reaches 256 KiB back) |
 | handlers of the vector table | must be in `.iram1` (`chip_section` otherwise): the table jumps to them |
 | application description | the start up code holds the 256 bytes of `esp_app_desc_t`: magic word, empty texts, any eFuse block revision; the script puts them first among the constants |
-| image | first one segment with the constants (its bytes at offset `0x20`, as `flash.data.origin` is `0x20` past a page), then internal memory, then a segment of zeros at address 0 that fills the way, then one segment with the code; checksum, no digest. `--format=binary` and `.efi` are refused |
+| image | first one segment with the constants (its bytes at offset `0x20`, as `flash.data.origin` is `0x20` past a page), then internal memory, then a segment of zeros at address 0 that fills the way, then one segment with the code; checksum and digest. `--format=binary` and `.efi` are refused |
 | watchdogs | the boot loader leaves the watchdog of the RTC block running: the program switches it off or feeds it (`devices/esp_watchdog`) |
-| caches | as the boot loader leaves them; on the `esp32s3` their sizes are not changed |
+| caches | as the boot loader leaves them; on the `esp32s3` their sizes are not changed. On the `esp32s2` the start up code calls the ROM functions the maker's start up uses (`esp.cache`) before `main` |
 | code that runs with the cache off | the program's own duty: it must lie in `.iram1`, call nothing in flash and read no constant. Nothing checks this, and the multiply routine and the report of a development build lie in flash |
-| `esp32s3` windows | code at `0x42000020`, constants at `0x3c400020`: the two share one map of pages, so they are kept 4 MiB apart in it |
+| `esp32s3`, `esp32c3` windows | code at `0x42000020`, constants at `0x3c400020`; on the `esp32s3` the two share one map of pages, so they are kept 4 MiB apart in it |
+| `esp32c6` windows | one window: constants at `0x42000020`, code at `0x42400020`; its loader expects exactly these two flash segments, constants first |
+| `esp32c3`, `esp32c6` | RISC-V: trap table or direct trap code and the handlers in internal memory, the application description first among the constants |
 
-Unconfirmed: that the maker's loader accepts the image, that a linker for Xtensa keeps the order of the input sections as the script expects
-(none is on the development host), and everything the program does after the jump. Other chips have no such description; the `esp32c3` and
-`esp32c6` forms are not written.
+`esp8266-flash` is for the **second stage loader of the maker's ESP8266_RTOS_SDK** (version 3), which maps one megabyte of flash at `0x40200000`,
+loads nothing and calls the entry with the place of the image. The image holds the code of the flash window first (`0x40210010`, an application at
+offset `0x10000`), then the segments of internal memory, which the reset code copies by words. Constants stay in data memory, because flash can be
+read by words alone; there is no application description, and the loader switches no watchdog for the program (`devices/esp_watchdog`).
+
+Unconfirmed: that the maker's loaders accept the images, that a linker keeps the order of the input sections as the scripts expect (none for Xtensa
+is on the development host, and no RISC-V image of these forms was linked), and everything the program does after the jump.
 
 ## 5. Firmware development checks added for chips (written, untested)
 
@@ -392,31 +408,34 @@ No library sets up a phase locked loop, flash wait states or a system clock tree
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `devices/stm32` | the six STM32 chips of Section 4 | independent watchdog: start, feed | port clock; input, output, set, read (F1 form separate) | external high speed oscillator | none on these parts as described |
 | `devices/rp2040` | `rp2040` | start, feed (erratum RP2040-E1 counted) | reset release, input, output, set, read | crystal oscillator | `core/pico_second` |
-| `devices/rp2350` | `rp2350`, `rp2350-riscv` | start, feed | the same, with the pad isolation lifted | not written | `core/pico_second`, both architectures |
+| `devices/rp2350` | `rp2350`, `rp2350-riscv` | start, feed | the same, with the pad isolation lifted | crystal oscillator | `core/pico_second`, both architectures |
 | `devices/nrf` | `nrf52840`, `nrf5340-*` (secure addresses on the application core) | start, feed | input, output, set, read | high frequency crystal | `nrf5340_network_core` releases or holds the network core; `nrf5340_network_core_release_long` is the sequence of the maker's reset driver for silicon with erratum 161 (the program decides whether its silicon has it) |
-| `devices/esp32c3` | `esp32c3` | switches off the three watchdogs of a flash boot | not written | not written | single core |
+| `devices/esp32c3` | `esp32c3` | switches off the three watchdogs of a flash boot | `devices/esp_pins` | not written | single core |
 | `devices/msp430` | the MSP430 chips | hold, start, feed | port 1; `msp430_pins_unlock` for FR parts | calibrated oscillator of the G2xx parts | single core |
 | `devices/pic32mx` | the PIC32MX chips | on, off, feed | port B | not written (configuration words) | single core |
 | `devices/arm_state` | `bcm2835`, `sam9x60`, `sama5d27` | disable (SAM parts) | BCM2835 | BCM2835 counter read | single core |
 | `devices/gr712rc` | `gr712rc` | timer 4: start, feed | serial port 1: start, send | timer scaler | `gr712rc_second_processor` |
 | `devices/mpc860` | `mpc860` | disable (write once), feed | not written | not written | single core |
-| `devices/avr_watchdog` | ATmega48A to 328P, 640 to 2560, 16U4, 32U4, ATtiny25/45/85, 24A/44A/84A; ATtiny1614, 1616, 1617 with functions of their own | start, set, off, feed (timed sequences with interrupts masked) | not written | not written | single core |
+| `devices/avr_watchdog` | ATmega48A to 328P, 640 to 2560, 16U4, 32U4, ATtiny25/45/85, 24A/44A/84A; ATmega8A, ATtiny26; ATtiny1614/1616/1617, 3216/3217, AVR128DB, AVR32DB, AVR64DD; XMEGA AU (four designs, functions of their own) | start, set, off, feed (timed sequences with interrupts masked); window on XMEGA AU | `devices/avr_pins`: input, output, set, read (classic and port module forms) | `devices/avr_clock`: the clock prescaler | single core |
+| `devices/esp_pins` | `esp32`, `esp32s2`, `esp32s3`, `esp32c3`, `esp32c6`, `esp8266` (functions named after the part) | see `devices/esp_watchdog` | input, output, set, read | none | none |
 | `devices/samd21` | `samd21g18a` | start, off, feed; clock channel from a generator the program runs | input, output, set, read | the watchdog's channel only | single core |
 | `devices/samd51` | `samd51j19a` | start, off, feed | input, output, set, read | not written | single core |
-| `devices/ch32v003` | `ch32v003` | independent watchdog: start (with the low speed oscillator), feed | port clock; input, output, set, read | the watchdog's oscillator only | single core |
-| `devices/gd32vf103` | `gd32vf103cb` | free watchdog: start (with the 40 kHz oscillator), feed | port clock; input, output, set, read | the watchdog's oscillator only | single core |
-| `devices/fe310` | `fe310` | start, off, feed | input, output, set, read | not written | single core |
+| `devices/ch32v003` | `ch32v003` | independent watchdog: start (with the low speed oscillator), feed; window watchdog: start, feed, counter, early warning | port clock; input, output, set, read | the watchdog's oscillator only | single core |
+| `devices/gd32vf103` | `gd32vf103cb` | free watchdog: start (with the 40 kHz oscillator), feed; window watchdog: start, feed, counter, early warning | port clock; input, output, set, read | the watchdog's oscillator only | single core |
+| `devices/fe310` | `fe310` | start, off, feed | input, output, set, read | crystal oscillator, loop bypassed | single core |
 | `devices/imxrt1062` | `imxrt1062`, `imxrt1062-flash` | the two older watchdogs: start, feed; RTWDOG: start, off, feed | direction, set, read (no pin multiplexing) | not written (no clock gates) | single core |
-| `devices/esp_watchdog` | `esp32`, `esp32s2`, `esp32s3`, `esp32c6`, `esp8266` | switches off the watchdogs that guard a start; ESP8266: off, feed | not written | not written | `devices/esp_second` for `esp32` and `esp32s3` |
+| `devices/esp_watchdog` | `esp32`, `esp32s2`, `esp32s3`, `esp32c6`, `esp8266` | switches off the watchdogs that guard a start; ESP8266: off, feed | `devices/esp_pins` | not written | `devices/esp_second` for `esp32` and `esp32s3` |
 | `devices/esp_second` | `esp32`, `esp32s3` | none | none | the second processor's clock gate | `esp32_second_start`, `esp32s3_second_start` through the ROM function the maker's start up code uses; for programs built with `--chip`; programs that run from flash (Section 4.2) take `esp32_second_start_from_flash`, which first gives the second processor of an ESP32 the first one's flash map and buses and turns its cache on through the ROM functions, or `esp32s3_second_start_from_flash`, which opens the second processor's buses to the shared caches from internal memory, with the caches off, if the boot loader left them shut (assembled only); the second stack must lie above `__mvc_stack_limit` in a development build |
 
 Not written, and why:
 
 | Item | Reason |
 | :--- | :--- |
-| watchdog of the other AVR parts (among them ATmega8, ATtiny26, ATtiny3216, ATmega4809, AVR Dx, XMEGA) | their data sheets were not read (the maker's server refused two of them) |
-| window and early warning modes, always-on settings; the window watchdogs of CH32V003, GD32VF103 and the others | not written |
-| pins, clocks and second cores marked "not written" above | not written |
+| watchdog of ATmega4808/4809 and AVR128DA | the maker's server refused their data sheets |
+| watchdog, pins and clocks of other AVR parts (among them XMEGA outside the AU family, the reduced core parts) | their documents were not read; codable from them |
+| window watchdogs of the STM32 chips and others; window and early warning modes of the independent watchdogs, SAM D21 and D51; always-on settings | codable from maker documents; not written |
+| clocks of SAM D21 and D51, i.MX RT, MPC860, SAM9X60, SAMA5D2, PIC32MX, ESP chips, ESP32-C3; pins of MPC860, SAM9X60 and SAMA5D2; pin multiplexing and clock gates of i.MX RT | codable where the documents can be had; not written |
+| phase locked loops, flash wait states, clock trees | depend on the board; not written |
 | second cores of `stm32h7` dual core parts | no such chip is described |
 
 Sources of these (2026-12-05, reference only where the maker's copyright holds): AVR data sheets and device files; the SAM D21 and D51 device
@@ -430,3 +449,9 @@ of Section 9; `esp32/rom/cache.h` and the ESP32's `hal/cache_ll.h` of `esp-idf` 
 For Section 4.2 (same repository and release): `bootloader_utility.c`, `esp_image_format.c`, `bootloader_common_loader.c`, `esp_app_desc.h`,
 `soc.h`, the linker script templates of the two chips, and for the ESP32-S3 `hal/cache_ll.h`, `rom/cache.h`, `extmem_reg.h` and the ROM linker
 script.
+
+Sources added later the same day: for the other flash forms `cpu_start.c`, `spi_flash/cache_utils.c`, `rom/cache.h`, the ROM linker script of the
+ESP32-S2, loader sources and linker script templates of `esp-idf` release/v5.4, and the boot loader and start up sources of `ESP8266_RTOS_SDK`;
+pin registers `gpio_reg.h`, `io_mux_reg.h`, `gpio_sig_map.h`, `reg_base.h` of `esp-idf` and `gpio_register.h`, `pin_mux_register.h` of
+`ESP8266_RTOS_SDK`; data sheets and manuals of ATmega8A, ATtiny26, ATtiny3216, AVR128DB, AVR32DB, AVR64DD and XMEGA AU from the maker's site;
+`ch32v00x_wwdg.c` of `openwch/ch32v003`; `sifive_fe310-g000_pll.c` and `_hfxosc.c` of `sifive/freedom-metal`.

@@ -1046,3 +1046,53 @@ Not written:
 | the open questions of the owner (`$race`, interrupt masked atomics on ARMv6-M, channel alignment, the shield drop limit, page 30 word meanings, page 33 Section 11, assemblers, linkers, the m68k convention, the base PowerPC supplement) | the owner |
 
 All tests written in this and the earlier passes since the testing stop wait for the final test round.
+
+## Pass of 2026-12-05: system values compared, Espressif flash forms, device libraries
+
+**Written and compiled only; no test program was run, nothing was linked for a chip.** This section replaces the list "Not written" of the
+section above.
+
+System values of `library/user/` and the development runtime, compared with files this time; no difference was found and nothing changed:
+
+| Targets | Compared with | How |
+| :--- | :--- | :--- |
+| Linux `x86_64`, `arm64`, `riscv64` | the host's installed system and kernel headers | system call numbers, flags, signal and error numbers and record layouts by static assertions under `clang -fsyntax-only`; the directory record and the argument order of `clone` read |
+| FreeBSD, NetBSD, OpenBSD, macOS | maker headers in the private folder | system call numbers, signal flags and numbers, record offsets read |
+| Windows `x86_64`, `arm64` | the host's MinGW headers | exception and context record offsets, status codes read |
+
+Not compared with a file: the version numbers of the BSD ELF notes and the names of the NetBSD `arm64` C library functions. A comparison of
+headers is not a run: the unconfirmed items of the sections above stay unconfirmed on a system.
+
+Written:
+
+| Commit | What |
+| :--- | :--- |
+| 7019b645a | `esp32s2-flash`, `esp32c3-flash`, `esp32c6-flash`, `esp8266-flash`; `--format=esp` appends the SHA-256 digest and takes the flash mode, speed and size from the description; the cache set up of the ESP32-S2 (page 29, Section 4.2) |
+| c6f316ec9 | `--thread-stack-limit` on the reduced AVR core, with `library/rtos/stack_word` |
+| c18da0319 | `devices/avr_pins`, `devices/avr_clock`; watchdogs of ATmega8A, ATtiny26, ATtiny3216/3217, AVR DB and DD, XMEGA AU |
+| 49eb0a52a | `devices/esp_pins` for six Espressif chips; window watchdogs of CH32V003 and GD32VF103 |
+| 91c808d33 | crystal oscillator of the FE310 and the RP2350 |
+
+Checked by compiling alone: mvc rebuilt by itself after the compiler changes; the probes and test parts of the new chips and libraries compiled
+for their chips; the start up text of the six flash chips assembled with the host's `clang`; the new refusals compiled. The constants of the
+digest were compared with computed values by static assertions; the digest itself was never computed by mvc. Every register value comes from the
+maker documents listed on page 29; none was tried on a chip or a model of one.
+
+Can still be written without a decision of the owner (so work that needs no owner input remains):
+
+| Item | Where the facts are |
+| :--- | :--- |
+| window watchdogs of the STM32 chips and others, window and early warning modes of the independent, SAM D21 and SAM D51 watchdogs | maker headers, drivers and manuals |
+| clocks of SAM D21 and D51, i.MX RT, MPC860, SAM9X60, SAMA5D2, PIC32MX and the ESP chips; pins of MPC860, SAM9X60 and SAMA5D2; pin multiplexing and clock gates of i.MX RT | maker documents, as far as the makers' sites give them; this pass did not read them for this |
+| libraries for further AVR parts | their data sheets |
+
+Waits for the owner, or for something only the owner can provide:
+
+| Item | What it waits for |
+| :--- | :--- |
+| the thread stack limit on several cores | a decision: through what each processor finds its limit word, and who sets it |
+| watchdog of ATmega4808/4809 and AVR128DA | their data sheets: the maker's server refused them |
+| an Espressif image that the ROM boot loader starts from flash without the maker's second stage loader | the set up of the flash interface was not established |
+| the open questions (`$race`, interrupt masked atomics on ARMv6-M, channel alignment, the shield drop limit, page 30 word meanings, page 33 Section 11, assemblers, linkers, the m68k convention, the base PowerPC supplement) | the owner |
+| the families of page 29, Section 8 and Section 12, that name a missing document, assembler or linker | the owner |
+| linking and running anything | linkers, boards or models, and the final test round |
