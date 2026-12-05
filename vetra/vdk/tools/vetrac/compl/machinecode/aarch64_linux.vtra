@@ -1,0 +1,811 @@
+# [$sync]: [$all]
+# ============================================================================
+# SECTION: AArch64 Linux back end (target matrix page 32, step 1). WRITTEN, NEVER BUILT OR RUN: no program of it was executed, no
+# instruction encoding was checked by an assembler or a disassembler. Encodings follow the Arm Architecture Reference Manual (A64).
+# ============================================================================
+# The model is that of the x86-64 back end: every temporary and local lives in a frame slot below x29; each operation loads its operands
+# into x0 and x1, computes and stores. x16, x17 are scratch for addresses and constants. Calls between functions of the program pass the
+# first eight arguments in x0..x7 and the rest on the stack. Atomics use exclusive pairs (Armv8.0, no LSE needed).
+# Not written for this target, and refused by name: foreign symbols ("$extern"), system calls whose structures or arguments differ and have
+# no translation below, the packed operations numbered 256 and up.
+
+$fn: target_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 2; }
+
+$fn: a_get32(ptr cx, int64 at) -> int64 {
+    $var: ptr c <- rd(cx, X_CODE) as ptr;
+    $ret load_u8(c + at) as int64 | (load_u8(c + at + 1) as int64 <&s 8) | (load_u8(c + at + 2) as int64 <&s 16) | (load_u8(c + at + 3) as int64 <&s 24);
+}
+# one instruction word
+$fn: ai(ptr cx, int64 w) -> void { e32(cx, w); }
+# an operation on three registers
+$fn: a3(ptr cx, int64 base, int64 d, int64 n, int64 m) -> void { ai(cx, base | (m <&s 16) | (n <&s 5) | d); }
+$fn: a2r(ptr cx, int64 base, int64 d, int64 n) -> void { ai(cx, base | (n <&s 5) | d); }
+$fn: a_const(ptr cx, int64 d, int64 v) -> void {
+    $var: int64 k <- 0;
+    $if (v < 0) {
+        # movn, then movk for the halves that are not all ones
+        ai(cx, 0x92800000 | (((~v) & 65535) <&s 5) | d);
+        k <- 1;
+        $while (k < 4) {
+            $var: int64 h <- (v >&s (16 * k)) & 65535;
+            $if (h != 65535) { ai(cx, 0xF2800000 | (k <&s 21) | (h <&s 5) | d); }
+            k <- k + 1;
+        }
+        $ret;
+    }
+    ai(cx, 0xD2800000 | ((v & 65535) <&s 5) | d);
+    k <- 1;
+    $while (k < 4) {
+        $var: int64 h <- (v >&s (16 * k)) & 65535;
+        $if (h != 0) { ai(cx, 0xF2800000 | (k <&s 21) | (h <&s 5) | d); }
+        k <- k + 1;
+    }
+}
+$fn: a_mov(ptr cx, int64 d, int64 s) -> void { a3(cx, 0xAA0003E0, d, 0, s); }
+# d = x29 - n
+$fn: a_below(ptr cx, int64 d, int64 n) -> void {
+    $if (n <= 4095) { ai(cx, 0xD1000000 | (n <&s 10) | (29 <&s 5) | d); $ret; }
+    a_const(cx, 17, n);
+    a3(cx, 0xCB000000, d, 29, 17);
+}
+$fn: a_load_at(ptr cx, int64 reg, int64 off) -> void {
+    $var: int64 n <- 0 - off;
+    $if (n <= 256) { ai(cx, 0xF8400000 | (((0 - n) & 511) <&s 12) | (29 <&s 5) | reg); $ret; }
+    a_below(cx, 16, n);
+    ai(cx, 0xF9400000 | (16 <&s 5) | reg);
+}
+$fn: a_store_at(ptr cx, int64 reg, int64 off) -> void {
+    $var: int64 n <- 0 - off;
+    $if (n <= 256) { ai(cx, 0xF8000000 | (((0 - n) & 511) <&s 12) | (29 <&s 5) | reg); $ret; }
+    a_below(cx, 16, n);
+    ai(cx, 0xF9000000 | (16 <&s 5) | reg);
+}
+$fn: a_ld(ptr cx, int64 reg, int64 t) -> void { a_load_at(cx, reg, temp_off(cx, t)); }
+$fn: a_st(ptr cx, int64 t) -> void { a_store_at(cx, 0, temp_off(cx, t)); }
+# d = s extended from the width of the type
+$fn: a_norm(ptr cx, int64 d, int64 s, int64 ty) -> void {
+    $match (ty) {
+        2 => { a2r(cx, 0x93401C00, d, s); }
+        3 => { a2r(cx, 0x93403C00, d, s); }
+        4 => { a2r(cx, 0x93407C00, d, s); }
+        6 => { a2r(cx, 0x53001C00, d, s); }
+        1 => { a2r(cx, 0x53001C00, d, s); }
+        7 => { a2r(cx, 0x53003C00, d, s); }
+        8 => { a3(cx, 0x2A0003E0, d, 0, s); }
+        _ => { $if (d != s) { a_mov(cx, d, s); } }
+    }
+}
+# condition codes: 0 eq, 1 ne, 2 hs, 3 lo, 4 mi, 5 pl, 6 vs, 7 vc, 8 hi, 9 ls, 10 ge, 11 lt, 12 gt, 13 le
+$fn: a_cset(ptr cx, int64 d, int64 cond) -> void { ai(cx, 0x9A9F07E0 | ((cond ^ 1) <&s 12) | d); }
+$fn: a_cmp(ptr cx, int64 n, int64 m) -> void { a3(cx, 0xEB000000, 31, n, m); }
+# a branch of "words" instructions from this one, on a condition
+$fn: a_bcond(ptr cx, int64 cond, int64 words) -> void { ai(cx, 0x54000000 | ((words & 0x7FFFF) <&s 5) | cond); }
+$fn: a_b(ptr cx, int64 words) -> void { ai(cx, 0x14000000 | (words & 0x3FFFFFF)); }
+# forward branches inside one operation: the position of the instruction, patched when the target is reached
+$fn: a_fwd(ptr cx, int64 word) -> int64 { ai(cx, word); $ret x_pos(cx) - 4; }
+$fn: a_here(ptr cx, int64 at) -> void {
+    $var: int64 w <- a_get32(cx, at);
+    $var: int64 d <- (x_pos(cx) - at) / 4;
+    $if ((w & 0xFC000000) == 0x14000000) { patch32(cx, at, w | (d & 0x3FFFFFF)); $ret; }
+    $if ((w & 0x7E000000) == 0x36000000) { patch32(cx, at, w | ((d & 0x3FFF) <&s 5)); $ret; }
+    patch32(cx, at, w | ((d & 0x7FFFF) <&s 5));
+}
+$fn: a_trap_if(ptr cx, int64 cond, int64 kind) -> void {
+    a_bcond(cx, cond ^ 1, 2);
+    a_b(cx, (rd(rd(cx, X_TRAP) as ptr, kind * 8) - x_pos(cx)) / 4);
+}
+$fn: a_trap(ptr cx, int64 kind) -> void { a_b(cx, (rd(rd(cx, X_TRAP) as ptr, kind * 8) - x_pos(cx)) / 4); }
+# trap unless x0 already has the form of the narrower type
+$fn: a_fits(ptr cx, int64 ty) -> void {
+    a_norm(cx, 1, 0, ty);
+    a_cmp(cx, 1, 0);
+    a_trap_if(cx, 1, TRAP_OVERFLOW);
+}
+$fn: a_gen_arith(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 chk <- rd(r, 40);
+    $var: int64 bits <- ty_bits(ty);
+    $var: bool sgn <- ty_is_signed(ty);
+    a_ld(cx, 0, rd(r, 24)); a_ld(cx, 1, rd(r, 32));
+    $if (op == VO_ADD || op == VO_SUB) {
+        $var: int64 base <- 0xAB000000;
+        $if (op == VO_SUB) { base <- 0xEB000000; }
+        a3(cx, base, 0, 0, 1);
+        $if (chk == 1) {
+            $if (bits == 64) {
+                # signed: overflow set; unsigned: a carry out of an addition, a borrow of a subtraction
+                $if (sgn) { a_trap_if(cx, 6, TRAP_OVERFLOW); }
+                $else $if (op == VO_ADD) { a_trap_if(cx, 2, TRAP_OVERFLOW); }
+                $else { a_trap_if(cx, 3, TRAP_OVERFLOW); }
+            } $else { a_fits(cx, ty); }
+        } $else { a_norm(cx, 0, 0, ty); }
+    }
+    $else $if (op == VO_MUL) {
+        $if (chk == 1 && bits == 64) {
+            $if (sgn) {
+                a3(cx, 0x9B407C00, 2, 0, 1);
+                a3(cx, 0x9B007C00, 0, 0, 1);
+                # the high half must be the sign of the low half
+                ai(cx, 0xEB80FC1F | (0 <&s 16) | (2 <&s 5));
+                a_trap_if(cx, 1, TRAP_OVERFLOW);
+            } $else {
+                a3(cx, 0x9BC07C00, 2, 0, 1);
+                a3(cx, 0x9B007C00, 0, 0, 1);
+                a_cmp(cx, 2, 31);
+                a_trap_if(cx, 1, TRAP_OVERFLOW);
+            }
+        } $else {
+            a3(cx, 0x9B007C00, 0, 0, 1);
+            $if (chk == 1) { a_fits(cx, ty); } $else { a_norm(cx, 0, 0, ty); }
+        }
+    }
+    $else $if (op == VO_AND) { a3(cx, 0x8A000000, 0, 0, 1); }
+    $else $if (op == VO_OR) { a3(cx, 0xAA000000, 0, 0, 1); }
+    $else $if (op == VO_XOR) { a3(cx, 0xCA000000, 0, 0, 1); }
+    a_st(cx, rd(r, 16));
+}
+$fn: a_negate_checked(ptr cx, int64 ty, bool check) -> void {
+    a3(cx, 0xEB0003E0, 0, 0, 0);
+    $if (check) { $if (ty_bits(ty) == 64) { a_trap_if(cx, 6, TRAP_OVERFLOW); } $else { a_fits(cx, ty); } }
+}
+$fn: a_gen_div(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    a_ld(cx, 0, rd(r, 24)); a_ld(cx, 1, rd(r, 32));
+    # cbnz x1 past the trap
+    ai(cx, 0xB5000000 | (2 <&s 5) | 1);
+    a_trap(cx, TRAP_DIVZERO);
+    $if (!ty_is_signed(ty)) {
+        a3(cx, 0x9AC00800, 2, 0, 1);
+        $if (op == VO_REM) { ai(cx, 0x9B008000 | (1 <&s 16) | (0 <&s 10) | (2 <&s 5) | 0); }
+        $else { a_mov(cx, 0, 2); }
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    # divisor -1: the quotient is the negation (overflow for the minimum value), the remainder is 0
+    ai(cx, 0xB100043F);
+    $var: int64 normal <- a_fwd(cx, 0x54000000 | 1);
+    $if (op == VO_REM) {
+        $if (rd(r, 40) == REM_TRUNC) { a_negate_checked(cx, ty, true); }
+        a_const(cx, 0, 0);
+    } $else {
+        a_negate_checked(cx, ty, rd(r, 40) == 1);
+        $if (rd(r, 40) != 1) { a_norm(cx, 0, 0, ty); }
+    }
+    $var: int64 done <- a_fwd(cx, 0x14000000);
+    a_here(cx, normal);
+    # x2 quotient, x3 remainder = x0 - x2 * x1
+    a3(cx, 0x9AC00C00, 2, 0, 1);
+    ai(cx, 0x9B008000 | (1 <&s 16) | (0 <&s 10) | (2 <&s 5) | 3);
+    $if (op == VO_FDIV || (op == VO_REM && rd(r, 40) != REM_TRUNC)) {
+        # floor: with a remainder whose sign differs from the divisor's
+        $var: int64 exact <- a_fwd(cx, 0xB4000000 | 3);
+        a3(cx, 0xCA000000, 4, 3, 1);
+        $var: int64 same <- a_fwd(cx, 0x36000000 | 0x80000000 | 0x00F80000 | 4);
+        $if (op == VO_FDIV) { ai(cx, 0xD1000400 | (2 <&s 5) | 2); }
+        $else { a3(cx, 0x8B000000, 3, 3, 1); }
+        a_here(cx, exact); a_here(cx, same);
+    }
+    $if (op == VO_REM) { a_mov(cx, 0, 3); } $else { a_mov(cx, 0, 2); }
+    a_here(cx, done);
+    a_st(cx, rd(r, 16));
+}
+$fn: a_gen_shift(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 bits <- ty_bits(ty);
+    a_ld(cx, 0, rd(r, 24)); a_ld(cx, 1, rd(r, 32));
+    $if (op == VO_SHL || op == VO_SHR) {
+        # a count of the width or more: zero (the sign for an arithmetic right shift)
+        ai(cx, 0xF100001F | (bits <&s 10) | (1 <&s 5));
+        $var: int64 ok <- a_fwd(cx, 0x54000000 | 3);
+        $var: int64 done <- 0;
+        $if (op == VO_SHR && ty_is_signed(ty)) { a_const(cx, 1, bits - 1); }
+        $else { a_const(cx, 0, 0); done <- a_fwd(cx, 0x14000000); }
+        a_here(cx, ok);
+        $if (op == VO_SHL) { a3(cx, 0x9AC02000, 0, 0, 1); }
+        $else $if (ty_is_signed(ty)) { a3(cx, 0x9AC02800, 0, 0, 1); }
+        $else { a3(cx, 0x9AC02400, 0, 0, 1); }
+        $if (done != 0) { a_here(cx, done); }
+        $if (op == VO_SHL) { a_norm(cx, 0, 0, ty); }
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if (bits == 64 || bits == 32) {
+        $if (op != VO_ROR) { a3(cx, 0xCB0003E0, 1, 0, 1); }
+        $if (bits == 64) { a3(cx, 0x9AC02C00, 0, 0, 1); } $else { a3(cx, 0x1AC02C00, 0, 0, 1); }
+    } $else {
+        # 8 and 16 bits: two copies of the value side by side, shifted right
+        $if (op != VO_ROR) { a3(cx, 0xCB0003E0, 1, 0, 1); }
+        $var: int64 k <- 2;
+        $if (bits == 16) { k <- 3; }
+        ai(cx, 0x92400000 | (k <&s 10) | (1 <&s 5) | 1);
+        $if (bits == 8) { a2r(cx, 0x53001C00, 0, 0); } $else { a2r(cx, 0x53003C00, 0, 0); }
+        ai(cx, 0xAA000000 | (0 <&s 16) | (bits <&s 10) | (0 <&s 5) | 0);
+        a3(cx, 0x9AC02400, 0, 0, 1);
+    }
+    a_norm(cx, 0, 0, ty);
+    a_st(cx, rd(r, 16));
+}
+$fn: a_gen_cmp(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: bool sgn <- ty_is_signed(ty_mach(cx, rd(r, 8)));
+    a_ld(cx, 0, rd(r, 24)); a_ld(cx, 1, rd(r, 32));
+    a_cmp(cx, 0, 1);
+    $var: int64 cc <- 0;
+    $if (op == VO_NE) { cc <- 1; }
+    $else $if (op == VO_LT) { cc <- 3; $if (sgn) { cc <- 11; } }
+    $else $if (op == VO_LE) { cc <- 9; $if (sgn) { cc <- 13; } }
+    $else $if (op == VO_GT) { cc <- 8; $if (sgn) { cc <- 12; } }
+    $else $if (op == VO_GE) { cc <- 2; $if (sgn) { cc <- 10; } }
+    a_cset(cx, 0, cc);
+    a_st(cx, rd(r, 16));
+}
+$fn: a_to_float(ptr cx, int64 ty, int64 f, int64 x) -> void { $if (ty == T_F32) { a2r(cx, 0x1E270000, f, x); } $else { a2r(cx, 0x9E670000, f, x); } }
+$fn: a_from_float(ptr cx, int64 ty, int64 x, int64 f) -> void { $if (ty == T_F32) { a2r(cx, 0x1E260000, x, f); } $else { a2r(cx, 0x9E660000, x, f); } }
+$fn: a_gen_float(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 single <- 0;
+    $if (ty == T_F32) { single <- 0x00400000; }
+    a_ld(cx, 0, rd(r, 24));
+    $if (op == VO_NEG) {
+        $if (ty == T_F32) { a_const(cx, 1, 0x80000000); } $else { a_const(cx, 1, -9223372036854775807 - 1); }
+        a3(cx, 0xCA000000, 0, 0, 1);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    a_ld(cx, 1, rd(r, 32));
+    a_to_float(cx, ty, 0, 0); a_to_float(cx, ty, 1, 1);
+    $if (op >= VO_ADD && op <= VO_DIV) {
+        $var: int64 base <- 0x1E602800;
+        $if (op == VO_SUB) { base <- 0x1E603800; }
+        $else $if (op == VO_MUL) { base <- 0x1E600800; }
+        $else $if (op == VO_DIV) { base <- 0x1E601800; }
+        a3(cx, base - single, 0, 0, 1);
+        a_from_float(cx, ty, 0, 0);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    # the predicates are numbered as for x86-64: 1 oeq, 2 ogt, 3 oge, 4 olt, 5 ole, 6 one, 7 ord, 8 uno, 9 ueq, 10 ugt, 11 uge, 12 ult, 13 ule, 14 une
+    $var: int64 pr <- rd(r, 40);
+    $if (pr == 0) {
+        pr <- 1;
+        $if (op == VO_NE) { pr <- 14; } $else $if (op == VO_LT) { pr <- 4; } $else $if (op == VO_LE) { pr <- 5; } $else $if (op == VO_GT) { pr <- 2; } $else $if (op == VO_GE) { pr <- 3; }
+    }
+    a3(cx, 0x1E602000 - single, 0, 0, 1);
+    $if (pr == 6 || pr == 9) {
+        $if (pr == 6) { a_cset(cx, 0, 4); a_cset(cx, 1, 12); } $else { a_cset(cx, 0, 0); a_cset(cx, 1, 6); }
+        a3(cx, 0xAA000000, 0, 0, 1);
+    } $else {
+        $var: int64 cc <- 0;
+        $if (pr == 2) { cc <- 12; } $else $if (pr == 3) { cc <- 10; } $else $if (pr == 4) { cc <- 4; } $else $if (pr == 5) { cc <- 9; }
+        $else $if (pr == 7) { cc <- 7; } $else $if (pr == 8) { cc <- 6; } $else $if (pr == 10) { cc <- 8; } $else $if (pr == 11) { cc <- 5; }
+        $else $if (pr == 12) { cc <- 11; } $else $if (pr == 13) { cc <- 13; } $else $if (pr == 14) { cc <- 1; }
+        a_cset(cx, 0, cc);
+    }
+    a_st(cx, rd(r, 16));
+}
+$fn: a_clamp(ptr cx, int64 ty) -> void {
+    $var: int64 w <- ty_bits(ty);
+    $if (w >= 64) { $ret; }
+    $if (ty_is_signed(ty)) {
+        a_const(cx, 1, (1 <&s (w - 1)) - 1);
+        a_cmp(cx, 0, 1);
+        ai(cx, 0x9A800000 | (0 <&s 16) | (12 <&s 12) | (1 <&s 5) | 0);
+        a_const(cx, 1, 0 - (1 <&s (w - 1)));
+        a_cmp(cx, 0, 1);
+        ai(cx, 0x9A800000 | (0 <&s 16) | (11 <&s 12) | (1 <&s 5) | 0);
+    } $else {
+        a_const(cx, 1, (1 <&s w) - 1);
+        a_cmp(cx, 0, 1);
+        ai(cx, 0x9A800000 | (0 <&s 16) | (8 <&s 12) | (1 <&s 5) | 0);
+    }
+}
+# conversions between integers and floats and between the two float widths. The conversions of A64 saturate and give 0 for not-a-number
+$fn: a_gen_fcast(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 sty <- ty_mach(cx, rd(r, 40) & (CAST_SAT - 1));
+    a_ld(cx, 0, rd(r, 24));
+    $if (ty_is_float(ty) && ty_is_float(sty)) {
+        a_to_float(cx, sty, 0, 0);
+        $if (sty != ty) { $if (sty == T_F32) { a2r(cx, 0x1E22C000, 0, 0); } $else { a2r(cx, 0x1E624000, 0, 0); } }
+        a_from_float(cx, ty, 0, 0);
+    } $else $if (ty_is_float(ty)) {
+        $var: int64 base <- 0x9E620000;
+        $if (sty == T_U64) { base <- 0x9E630000; }
+        $if (ty == T_F32) { base <- base - 0x00400000; }
+        a2r(cx, base, 0, 0);
+        a_from_float(cx, ty, 0, 0);
+    } $else {
+        a_to_float(cx, sty, 0, 0);
+        $if (sty == T_F32) { a2r(cx, 0x1E22C000, 0, 0); }
+        $if (rd(r, 40) >= CAST_SAT) {
+            $if (ty_is_signed(ty)) { a2r(cx, 0x9E780000, 0, 0); } $else { a2r(cx, 0x9E790000, 0, 0); }
+            a_clamp(cx, ty);
+        } $else {
+            a3(cx, 0x1E602000, 0, 0, 0);
+            a_trap_if(cx, 6, TRAP_OVERFLOW);
+            $if (!ty_is_signed(ty) && ty_bits(ty) == 64) {
+                a_const(cx, 1, 0xBFF0000000000000); a_to_float(cx, T_F64, 1, 1);
+                a3(cx, 0x1E602000, 0, 0, 1); a_trap_if(cx, 9, TRAP_OVERFLOW);
+                a_const(cx, 1, 0x43F0000000000000); a_to_float(cx, T_F64, 1, 1);
+                a3(cx, 0x1E602000, 0, 0, 1); a_trap_if(cx, 10, TRAP_OVERFLOW);
+                a2r(cx, 0x9E790000, 0, 0);
+            } $else {
+                a_const(cx, 1, 0x43E0000000000000); a_to_float(cx, T_F64, 1, 1);
+                a3(cx, 0x1E602000, 0, 0, 1); a_trap_if(cx, 10, TRAP_OVERFLOW);
+                a2r(cx, 0x9E780000, 0, 0);
+                # the lowest value is refused as x86-64 refuses it
+                a_const(cx, 1, -9223372036854775807 - 1);
+                a_cmp(cx, 0, 1); a_trap_if(cx, 0, TRAP_OVERFLOW);
+                $if (ty_bits(ty) < 64) { a_fits(cx, ty); }
+            }
+        }
+    }
+    a_st(cx, rd(r, 16));
+}
+# the address of something in the image: "adrp d, page" and "add d, d, #low", filled when the layout is known
+$fn: a_address(ptr cx, int64 d, int64 list, int64 count, int64 value) -> void {
+    $var: int64 n <- rd(cx, count);
+    $if (n >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "address fixups"); $sys_exit(1); }
+    wr(rd(cx, list) as ptr, n * 16, x_pos(cx)); wr(rd(cx, list) as ptr, n * 16 + 8, value);
+    wr(cx, count, n + 1);
+    ai(cx, 0x90000000 | d);
+    ai(cx, 0x91000000 | (d <&s 5) | d);
+}
+# "at" and "target" are offsets in the image, whose base is aligned to a page
+$fn: a_patch_address(ptr cx, int64 at, int64 target) -> void {
+    $var: int64 pd <- (target >&s 12) - (at >&s 12);
+    patch32(cx, at, a_get32(cx, at) | ((pd & 3) <&s 29) | (((pd >&s 2) & 0x7FFFF) <&s 5));
+    patch32(cx, at + 4, a_get32(cx, at + 4) | ((target & 4095) <&s 10));
+}
+$fn: a_args(ptr cx, int64 b) -> void {
+    $var: int64 k <- 0;
+    $while (k < b && k < 8) { a_ld(cx, k, rd(rd(cx, X_ARGS) as ptr, k * 8)); k <- k + 1; }
+}
+# the arguments from the ninth on are stored at the stack pointer, which stays aligned to 16; the answer is the room taken
+$fn: a_extra_args(ptr cx, int64 b) -> int64 {
+    $if (b <= 8) { $ret 0; }
+    $var: int64 room <- (8 * (b - 8) + 15) & -16;
+    ai(cx, 0xD10003FF | (room <&s 10));
+    $var: int64 k <- 8;
+    $while (k < b) {
+        a_ld(cx, 9, rd(rd(cx, X_ARGS) as ptr, k * 8));
+        ai(cx, 0xF9000000 | ((k - 8) <&s 10) | (31 <&s 5) | 9);
+        k <- k + 1;
+    }
+    $ret room;
+}
+$fn: a_add_sp(ptr cx, int64 room) -> void { $if (room > 0) { ai(cx, 0x910003FF | (room <&s 10)); } }
+# ldaxr / stlxr of 32 or 64 bits
+$fn: a_ldaxr(ptr cx, bool wide, int64 t, int64 n) -> void { $if (wide) { a2r(cx, 0xC85FFC00, t, n); } $else { a2r(cx, 0x885FFC00, t, n); } }
+$fn: a_stlxr(ptr cx, bool wide, int64 status, int64 t, int64 n) -> void { $if (wide) { a3(cx, 0xC800FC00, t, n, status); } $else { a3(cx, 0x8800FC00, t, n, status); } }
+# "cbnz w, back": to the instruction at "top"
+$fn: a_again(ptr cx, int64 reg, int64 top) -> void { ai(cx, 0x35000000 | ((((top - x_pos(cx)) / 4) & 0x7FFFF) <&s 5) | reg); }
+$fn: a_pair_load(ptr cx) -> void { ai(cx, 0xC87F8000 | (7 <&s 10) | (0 <&s 5) | 6); }
+$fn: a_pair_store(ptr cx, int64 lo, int64 hi) -> void { ai(cx, 0xC8208000 | (8 <&s 16) | (hi <&s 10) | (0 <&s 5) | lo); }
+$fn: a_gen_atomic(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 b <- rd(r, 32);
+    $var: int64 sub <- rd(r, 40);
+    a_args(cx, b);
+    $var: bool wide <- ty == T_U64;
+    $if (sub == 1) { $if (wide) { a2r(cx, 0xC8DFFC00, 0, 0); } $else { a2r(cx, 0x88DFFC00, 0, 0); } }
+    $else $if (sub == 2) { $if (wide) { a2r(cx, 0xC89FFC00, 1, 0); } $else { a2r(cx, 0x889FFC00, 1, 0); } ai(cx, 0xD5033BBF); }
+    $else $if (sub == 3 || sub == 4) {
+        $var: int64 top <- x_pos(cx);
+        a_ldaxr(cx, wide, 3, 0);
+        $var: int64 put <- 1;
+        $if (sub == 3) { $if (wide) { a3(cx, 0x8B000000, 4, 3, 1); } $else { a3(cx, 0x0B000000, 4, 3, 1); } put <- 4; }
+        a_stlxr(cx, wide, 5, put, 0);
+        a_again(cx, 5, top);
+        a_mov(cx, 0, 3);
+    }
+    $else $if (sub == 5) {
+        # x1 expected, x2 new; the value found is the result
+        $var: int64 top <- x_pos(cx);
+        a_ldaxr(cx, wide, 3, 0);
+        $if (wide) { a_cmp(cx, 3, 1); } $else { a3(cx, 0x6B000000, 31, 3, 1); }
+        $var: int64 differ <- a_fwd(cx, 0x54000000 | 1);
+        a_stlxr(cx, wide, 5, 2, 0);
+        a_again(cx, 5, top);
+        a_here(cx, differ);
+        ai(cx, 0xD5033F5F);
+        a_mov(cx, 0, 3);
+    }
+    $else $if (sub >= 9 && sub <= 12) {
+        # 128 bits: x0 the address, which must be aligned to 16
+        ai(cx, 0xF2400C1F | (0 <&s 5));
+        a_bcond(cx, 0, 2);
+        ai(cx, 0xD4200000);
+        $var: int64 top <- x_pos(cx);
+        a_pair_load(cx);
+        $if (sub == 9 || sub == 10) {
+            # x1, x2 expected, x3, x4 new, x5 where the value found goes (10)
+            a_cmp(cx, 6, 1);
+            ai(cx, 0xFA400000 | (2 <&s 16) | (0 <&s 12) | (7 <&s 5));
+            $var: int64 differ <- a_fwd(cx, 0x54000000 | 1);
+            a_pair_store(cx, 3, 4);
+            a_again(cx, 8, top);
+            a_const(cx, 9, 1);
+            $var: int64 done <- a_fwd(cx, 0x14000000);
+            a_here(cx, differ);
+            # the pair is written back, so that what was read was read as one value
+            a_pair_store(cx, 6, 7);
+            a_again(cx, 8, top);
+            a_const(cx, 9, 0);
+            a_here(cx, done);
+            $if (sub == 10) { ai(cx, 0xF9000000 | (5 <&s 5) | 6); ai(cx, 0xF9000000 | (1 <&s 10) | (5 <&s 5) | 7); }
+            a_mov(cx, 0, 9);
+        } $else $if (sub == 11) {
+            a_pair_store(cx, 6, 7);
+            a_again(cx, 8, top);
+            ai(cx, 0xF9000000 | (1 <&s 5) | 6); ai(cx, 0xF9000000 | (1 <&s 10) | (1 <&s 5) | 7);
+        } $else {
+            a_pair_store(cx, 1, 2);
+            a_again(cx, 8, top);
+        }
+    }
+    # the counter of the generic timer, the spin hint, and the full fence
+    $else $if (sub == 7) { ai(cx, 0xD53BE040); }
+    $else $if (sub == 8) { ai(cx, 0xD503203F); }
+    $else { ai(cx, 0xD5033BBF); }
+    $if (vir_atomic_result(sub)) { a_st(cx, rd(r, 16)); }
+}
+# ---- system calls ------------------------------------------------------------------------------------------------------------------------
+# The intermediate code names calls by their x86-64 Linux numbers. This gives the AArch64 number of the same call, -1 for a call that has none
+# here: the structures it passes differ (the stat family, signal actions, epoll events) or its arguments have no translation below.
+$fn: a_syscall_same(int64 n) -> int64 {
+    $match (n) {
+        0 => { $ret 63; } 1 => { $ret 64; } 3 => { $ret 57; } 8 => { $ret 62; } 9 => { $ret 222; } 10 => { $ret 226; } 11 => { $ret 215; }
+        12 => { $ret 214; } 14 => { $ret 135; } 16 => { $ret 29; } 17 => { $ret 67; } 18 => { $ret 68; } 19 => { $ret 65; } 20 => { $ret 66; }
+        24 => { $ret 124; } 25 => { $ret 216; } 26 => { $ret 227; } 28 => { $ret 233; } 32 => { $ret 23; } 35 => { $ret 101; } 39 => { $ret 172; }
+        41 => { $ret 198; } 42 => { $ret 203; } 43 => { $ret 202; } 44 => { $ret 206; } 45 => { $ret 207; } 46 => { $ret 211; } 47 => { $ret 212; }
+        48 => { $ret 210; } 49 => { $ret 200; } 50 => { $ret 201; } 51 => { $ret 204; } 52 => { $ret 205; } 53 => { $ret 199; } 54 => { $ret 208; }
+        55 => { $ret 209; } 59 => { $ret 221; } 60 => { $ret 93; } 61 => { $ret 260; } 62 => { $ret 129; } 72 => { $ret 25; } 73 => { $ret 32; }
+        74 => { $ret 82; } 75 => { $ret 83; } 77 => { $ret 46; } 79 => { $ret 17; } 80 => { $ret 49; } 81 => { $ret 50; } 91 => { $ret 52; }
+        93 => { $ret 55; } 95 => { $ret 166; } 96 => { $ret 169; } 99 => { $ret 179; } 102 => { $ret 174; } 104 => { $ret 176; } 107 => { $ret 175; }
+        108 => { $ret 177; } 109 => { $ret 154; } 110 => { $ret 173; } 112 => { $ret 157; } 121 => { $ret 155; } 157 => { $ret 167; }
+        186 => { $ret 178; } 202 => { $ret 98; } 203 => { $ret 122; } 204 => { $ret 123; } 217 => { $ret 61; } 218 => { $ret 96; }
+        228 => { $ret 113; } 229 => { $ret 114; } 230 => { $ret 115; } 231 => { $ret 94; } 234 => { $ret 131; } 258 => { $ret 34; }
+        263 => { $ret 35; } 264 => { $ret 38; } 266 => { $ret 36; } 267 => { $ret 78; } 268 => { $ret 53; } 269 => { $ret 48; } 273 => { $ret 99; }
+        288 => { $ret 242; } 290 => { $ret 19; } 291 => { $ret 20; } 292 => { $ret 24; } 293 => { $ret 59; } 302 => { $ret 261; }
+        318 => { $ret 278; } 319 => { $ret 279; } 332 => { $ret 291; } 425 => { $ret 425; } 426 => { $ret 426; } 427 => { $ret 427; }
+        435 => { $ret 435; }
+        _ => { }
+    }
+    $ret 0 - 1;
+}
+# O_DIRECT, O_LARGEFILE, O_DIRECTORY and O_NOFOLLOW sit in bits 14 to 17 on both, in two pairs that change places
+$fn: a_open_flags(ptr cx, int64 reg) -> void {
+    ai(cx, 0xD340FC00 | (14 <&s 16) | (reg <&s 5) | 9);
+    ai(cx, 0xD340FC00 | (16 <&s 16) | (reg <&s 5) | 10);
+    a3(cx, 0xCA000000, 9, 9, 10);
+    ai(cx, 0x92400400 | (9 <&s 5) | 9);
+    ai(cx, 0xCA000000 | (9 <&s 16) | (14 <&s 10) | (reg <&s 5) | reg);
+    ai(cx, 0xCA000000 | (9 <&s 16) | (16 <&s 10) | (reg <&s 5) | reg);
+}
+# arguments move one register up and the first becomes "the working folder"
+$fn: a_at_cwd(ptr cx) -> void { a_mov(cx, 3, 2); a_mov(cx, 2, 1); a_mov(cx, 1, 0); a_const(cx, 0, -100); }
+$fn: a_gen_syscall(ptr cx, ptr r) -> void {
+    $var: int64 imm <- rd(r, 40);
+    $var: int64 b <- rd(r, 32);
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $if (imm == SYS_EXC_SWAP) {
+        a_ld(cx, 2, rd(args, 0));
+        a_address(cx, 1, X_GFIX, X_NGFIX, rd(cx, Y_GSIZE) - 16);
+        ai(cx, 0xF9400000 | (1 <&s 5) | 0);
+        ai(cx, 0xF9000000 | (1 <&s 5) | 2);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this short form of mmap on aarch64-linux"); $ret; }
+    a_args(cx, b);
+    $if (imm == 201) {
+        # time(pointer or null): the wall clock read into 16 bytes below the stack pointer, its seconds returned and stored
+        ai(cx, 0xD10043FF);
+        a_mov(cx, 9, 0);
+        a_const(cx, 0, 0); ai(cx, 0x910003E1);
+        a_const(cx, 8, 113); ai(cx, 0xD4000001);
+        ai(cx, 0xF94003E0);
+        ai(cx, 0xB4000000 | (2 <&s 5) | 9);
+        ai(cx, 0xF9000120);
+        ai(cx, 0x910043FF);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $var: int64 nr <- a_syscall_same(imm);
+    # open, openat: the flags; the calls AArch64 has only in their "at" form
+    $if (imm == 2) { a_open_flags(cx, 1); a_at_cwd(cx); nr <- 56; }
+    $else $if (imm == 257) { a_open_flags(cx, 2); nr <- 56; }
+    $else $if (imm == 83) { a_at_cwd(cx); nr <- 34; }
+    $else $if (imm == 84) { a_at_cwd(cx); a_const(cx, 2, 0x200); nr <- 35; }
+    $else $if (imm == 87) { a_at_cwd(cx); a_const(cx, 2, 0); nr <- 35; }
+    $else $if (imm == 89) { a_at_cwd(cx); nr <- 78; }
+    $else $if (imm == 21) { a_at_cwd(cx); nr <- 48; }
+    $else $if (imm == 90) { a_at_cwd(cx); nr <- 53; }
+    $else $if (imm == 82) { a_mov(cx, 3, 1); a_mov(cx, 1, 0); a_const(cx, 0, -100); a_const(cx, 2, -100); nr <- 38; }
+    $else $if (imm == 86) { a_mov(cx, 3, 1); a_mov(cx, 1, 0); a_const(cx, 0, -100); a_const(cx, 2, -100); a_const(cx, 4, 0); nr <- 37; }
+    $else $if (imm == 88) { a_mov(cx, 2, 1); a_const(cx, 1, -100); nr <- 36; }
+    $else $if (imm == 22) { a_const(cx, 1, 0); nr <- 59; }
+    # fork is a clone that reports its end with SIGCHLD
+    $else $if (imm == 57) { a_const(cx, 0, 17); a_const(cx, 1, 0); a_const(cx, 2, 0); a_const(cx, 3, 0); a_const(cx, 4, 0); nr <- 220; }
+    # clone: the thread pointer and the child's id word change places
+    $else $if (imm == 56) { a_mov(cx, 9, 3); a_mov(cx, 3, 4); a_mov(cx, 4, 9); nr <- 220; }
+    $if (nr < 0) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this system call on aarch64-linux (its number or its structures differ and no translation is written)"); $ret; }
+    a_const(cx, 8, nr);
+    ai(cx, 0xD4000001);
+    a_st(cx, rd(r, 16));
+}
+# packed operations on 16 bytes: x0 the destination, x1 and x2 the operands
+$fn: a_gen_simd(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 sub <- rd(r, 40);
+    a_args(cx, rd(r, 32));
+    $if (op == VO_SIMDMASK) {
+        # the top bits of the 16 bytes at x0, gathered into 16 bits: eight at a time in an integer register
+        ai(cx, 0xF9400000 | (0 <&s 5) | 1);
+        ai(cx, 0xF9400000 | (1 <&s 10) | (0 <&s 5) | 2);
+        a_const(cx, 3, 0x0101010101010101);
+        a_const(cx, 4, 0x0102040810204080);
+        $var: int64 k <- 1;
+        $while (k <= 2) {
+            ai(cx, 0xD340FC00 | (7 <&s 16) | (k <&s 5) | k);
+            a3(cx, 0x8A000000, k, k, 3);
+            a3(cx, 0x9B007C00, k, k, 4);
+            ai(cx, 0xD340FC00 | (56 <&s 16) | (k <&s 5) | k);
+            k <- k + 1;
+        }
+        ai(cx, 0xAA000000 | (2 <&s 16) | (8 <&s 10) | (1 <&s 5) | 0);
+        a_st(cx, rd(r, 16)); $ret;
+    }
+    $var: int64 base <- 0;
+    $match (sub) {
+        0xFC => { base <- 0x4E208400; } 0xFD => { base <- 0x4E608400; } 0xFE => { base <- 0x4EA08400; } 0xD4 => { base <- 0x4EE08400; }
+        0xF8 => { base <- 0x6E208400; } 0xF9 => { base <- 0x6E608400; } 0xFA => { base <- 0x6EA08400; } 0xFB => { base <- 0x6EE08400; }
+        0xDB => { base <- 0x4E201C00; } 0xEB => { base <- 0x4EA01C00; } 0xEF => { base <- 0x6E201C00; }
+        0x74 => { base <- 0x6E208C00; } 0x75 => { base <- 0x6E608C00; } 0x76 => { base <- 0x6EA08C00; } 0xD5 => { base <- 0x4E609C00; }
+        _ => { }
+    }
+    $if (base == 0) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this packed operation on aarch64-linux"); $ret; }
+    ai(cx, 0x3DC00020);
+    ai(cx, 0x3DC00041);
+    a3(cx, base, 0, 0, 1);
+    ai(cx, 0x3D800000);
+}
+$fn: a_gen_instr(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $if (op == VO_CONST) { a_const(cx, 0, imm); a_st(cx, dst); $ret; }
+    $if (op == VO_COPY) { a_ld(cx, 0, a); a_st(cx, dst); $ret; }
+    $if (op == VO_LDLOC) { a_load_at(cx, 0, slot_off(cx, imm)); a_st(cx, dst); $ret; }
+    $if (op == VO_STLOC) { a_ld(cx, 0, a); a_store_at(cx, 0, slot_off(cx, imm)); $ret; }
+    $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG || (op >= VO_EQ && op <= VO_GE))) { a_gen_float(cx, r); $ret; }
+    $if (op == VO_CAST && (ty_is_float(ty) || ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1))))) { a_gen_fcast(cx, r); $ret; }
+    $if (op >= VO_ADD && op <= VO_MUL) { a_gen_arith(cx, r); $ret; }
+    $if (op >= VO_DIV && op <= VO_FDIV) { a_gen_div(cx, r); $ret; }
+    $if (op >= VO_AND && op <= VO_XOR) { a_gen_arith(cx, r); $ret; }
+    $if (op >= VO_SHL && op <= VO_ROR) { a_gen_shift(cx, r); $ret; }
+    $if (op == VO_NEG) { a_ld(cx, 0, a); a3(cx, 0xCB0003E0, 0, 0, 0); a_norm(cx, 0, 0, ty); a_st(cx, dst); $ret; }
+    $if (op == VO_NOT) { a_ld(cx, 0, a); a3(cx, 0xAA2003E0, 0, 0, 0); a_norm(cx, 0, 0, ty); a_st(cx, dst); $ret; }
+    $if (op == VO_LNOT) { a_ld(cx, 0, a); ai(cx, 0xD2400000); a_st(cx, dst); $ret; }
+    $if (op >= VO_EQ && op <= VO_GE) { a_gen_cmp(cx, r); $ret; }
+    $if (op == VO_CAST || op == VO_BITCAST) { a_ld(cx, 0, a); a_norm(cx, 0, 0, ty); a_st(cx, dst); $ret; }
+    $if (op == VO_LOAD) {
+        a_ld(cx, 0, a);
+        $match (ty) {
+            2 => { ai(cx, 0x39800000); }
+            3 => { ai(cx, 0x79800000); }
+            4 => { ai(cx, 0xB9800000); }
+            6 => { ai(cx, 0x39400000); }
+            1 => { ai(cx, 0x39400000); }
+            7 => { ai(cx, 0x79400000); }
+            8 => { ai(cx, 0xB9400000); }
+            10 => { ai(cx, 0xB9400000); }
+            _ => { ai(cx, 0xF9400000); }
+        }
+        a_st(cx, dst); $ret;
+    }
+    $if (op == VO_STORE) {
+        a_ld(cx, 0, a); a_ld(cx, 1, b);
+        $var: int64 w <- ty_bits(ty);
+        $if (w == 8) { ai(cx, 0x39000001); }
+        $else $if (w == 16) { ai(cx, 0x79000001); }
+        $else $if (w == 32) { ai(cx, 0xB9000001); }
+        $else { ai(cx, 0xF9000001); }
+        $ret;
+    }
+    $if (op == VO_ARG) { wr(rd(cx, X_ARGS) as ptr, imm * 8, a); $ret; }
+    $if (op == VO_CALL) {
+        $var: int64 room <- a_extra_args(cx, b);
+        a_args(cx, b);
+        $var: int64 n <- rd(cx, X_NCFIX);
+        $if (n >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "calls"); $sys_exit(1); }
+        wr(rd(cx, X_CFIX) as ptr, n * 16, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, n * 16 + 8, imm);
+        wr(cx, X_NCFIX, n + 1);
+        ai(cx, 0x94000000);
+        a_add_sp(cx, room);
+        a_st(cx, dst); $ret;
+    }
+    $if (op == VO_CALLI) {
+        $var: int64 room <- a_extra_args(cx, b);
+        a_args(cx, b);
+        a_ld(cx, 9, a);
+        a2r(cx, 0xD63F0000, 0, 9);
+        a_add_sp(cx, room);
+        a_st(cx, dst); $ret;
+    }
+    $if (op == VO_FNADDR) { a_address(cx, 0, X_CFIX, X_NCFIX, imm); a_st(cx, dst); $ret; }
+    $if (op == VO_STRADDR) { a_address(cx, 0, X_SFIX, X_NSFIX, imm); a_st(cx, dst); $ret; }
+    $if (op == VO_GADDR) { a_address(cx, 0, X_GFIX, X_NGFIX, imm); a_st(cx, dst); $ret; }
+    $if (op == VO_SIMD || op == VO_SIMDMASK) { a_gen_simd(cx, r); $ret; }
+    $if (op == VO_FSQRT) {
+        a_ld(cx, 0, a);
+        $if (imm == 1) {
+            $if (ty == T_F32) { a_const(cx, 1, 0x7FFFFFFF); } $else { a_const(cx, 1, 9223372036854775807); }
+            a3(cx, 0x8A000000, 0, 0, 1);
+        } $else {
+            a_to_float(cx, ty, 0, 0);
+            $if (ty == T_F32) { a2r(cx, 0x1E21C000, 0, 0); } $else { a2r(cx, 0x1E61C000, 0, 0); }
+            a_from_float(cx, ty, 0, 0);
+        }
+        a_st(cx, dst); $ret;
+    }
+    $if (op == VO_ATOMIC) { a_gen_atomic(cx, r); $ret; }
+    $if (op == VO_SYSCALL) { a_gen_syscall(cx, r); $ret; }
+    $if (op == VO_RET) {
+        $if (a != 0) { a_ld(cx, 0, a); }
+        # mov sp, x29; ldp x29, x30, [sp], #16; ret
+        ai(cx, 0x910003BF); ai(cx, 0xA8C17BFD); ai(cx, 0xD65F03C0); $ret;
+    }
+    $if (op == VO_LABEL) { wr(rd(cx, X_LPOS) as ptr, imm * 8, x_pos(cx)); $ret; }
+    $if (op == VO_JMP) { add_jfix(cx, x_pos(cx), imm); ai(cx, 0x14000000); $ret; }
+    $if (op == VO_BRZ || op == VO_BRNZ) {
+        a_ld(cx, 0, a);
+        # the opposite test skips an unconditional branch, whose reach is far greater
+        $if (op == VO_BRZ) { ai(cx, 0xB5000000 | (2 <&s 5)); } $else { ai(cx, 0xB4000000 | (2 <&s 5)); }
+        add_jfix(cx, x_pos(cx), imm); ai(cx, 0x14000000); $ret;
+    }
+    $if (op == VO_TRAP) { a_trap(cx, imm); $ret; }
+    $if (op == VO_LEASLOT) { a_below(cx, 0, 8 * (imm + b)); a_st(cx, dst); $ret; }
+    $if (op == VO_MEMCPY || op == VO_MEMZERO) {
+        a_ld(cx, 0, a);
+        $if (op == VO_MEMCPY) { a_ld(cx, 1, b); }
+        a_const(cx, 2, imm);
+        # cbz x2, end; one byte at a time, forwards
+        $var: int64 end <- a_fwd(cx, 0xB4000000 | 2);
+        $var: int64 top <- x_pos(cx);
+        $if (op == VO_MEMCPY) { ai(cx, 0x38401423); ai(cx, 0x38001403); }
+        $else { ai(cx, 0x3800141F); }
+        ai(cx, 0xF1000442);
+        a_bcond(cx, 1, (top - x_pos(cx)) / 4);
+        a_here(cx, end);
+        $ret;
+    }
+    $if (op == VO_LAND) {
+        # the frame of a handler: stack pointer, frame pointer and the address of the landing label go into the record at a
+        a_ld(cx, 0, a);
+        ai(cx, 0x910003E1); ai(cx, 0xF9000401); ai(cx, 0xF900081D);
+        add_jfix(cx, x_pos(cx), imm); ai(cx, 0x10000001);
+        ai(cx, 0xF9000C01);
+        $ret;
+    }
+    $if (op == VO_JUMPREC) {
+        a_ld(cx, 0, a);
+        ai(cx, 0xF9400401); ai(cx, 0x9100003F); ai(cx, 0xF940081D); ai(cx, 0xF9400C01); ai(cx, 0xD61F0020);
+        $ret;
+    }
+    diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this VIR operation on aarch64-linux");
+}
+$fn: a_frame_reserve(ptr cx, int64 frame) -> void {
+    $if (frame >= 4096) {
+        # a page at a time, each one read, so that the guard page is met
+        a_const(cx, 9, frame / 4096);
+        ai(cx, 0xD14007FF);
+        ai(cx, 0xB94003FF);
+        ai(cx, 0xF1000529);
+        a_bcond(cx, 1, 0 - 3);
+    }
+    $if (frame % 4096 > 0) { ai(cx, 0xD10003FF | ((frame % 4096) <&s 10)); ai(cx, 0xB94003FF); }
+}
+$fn: a64_gen_function(ptr cx, int64 fi) -> void {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    wr(cx, X_NS, ns);
+    $var: int64 frame <- (8 * (ns + rd(cx, V_NTEMP)) + 15) & -16;
+    wr(fr, 40, x_pos(cx));
+    $var: int64 mark <- arena_mark(cx);
+    wr(cx, X_LPOS, arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8) as int64);
+    wr(cx, X_NJFIX, 0);
+    wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
+    wr(cx, X_JFIX, arena_alloc(cx, rd(cx, V_COUNT) * 16 + 16) as int64);
+    # stp x29, x30, [sp, #-16]!; mov x29, sp
+    ai(cx, 0xA9BF7BFD); ai(cx, 0x910003FD);
+    a_frame_reserve(cx, frame);
+    $if ((rd(cx, C_FLAGS) & F_POISON) != 0 && frame > 0) {
+        ai(cx, 0x910003E9);
+        a_const(cx, 10, frame / 8);
+        a_const(cx, 11, 0 - 0x5454545454545455);
+        ai(cx, 0xF8008400 | (9 <&s 5) | 11);
+        ai(cx, 0xF100054A);
+        a_bcond(cx, 1, 0 - 2);
+    }
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    $var: int64 k <- 0;
+    $while (k < np && k < 8) { a_store_at(cx, k, slot_off(cx, k)); k <- k + 1; }
+    # parameters beyond the eighth lie above the saved pair
+    $while (k < np) { ai(cx, 0xF9400000 | ((2 + k - 8) <&s 10) | (29 <&s 5) | 9); a_store_at(cx, 9, slot_off(cx, k)); k <- k + 1; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 i <- 0;
+    $while (i < n) { a_gen_instr(cx, vir_rec(cx, i)); i <- i + 1; }
+    i <- 0;
+    $while (i < rd(cx, X_NJFIX)) {
+        $var: int64 at <- rd(rd(cx, X_JFIX) as ptr, i * 16);
+        $var: int64 to <- rd(rd(cx, X_LPOS) as ptr, rd(rd(cx, X_JFIX) as ptr, i * 16 + 8) * 8);
+        $var: int64 w <- a_get32(cx, at);
+        $if ((w & 0xFC000000) == 0x14000000) { patch32(cx, at, w | (((to - at) / 4) & 0x3FFFFFF)); }
+        $else {
+            # "adr" of a landing label: bytes, at most a megabyte either way
+            $var: int64 d <- to - at;
+            $if (d >= 1048576 || d < 0 - 1048576) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "a landing label farther than a megabyte"); }
+            patch32(cx, at, w | ((d & 3) <&s 29) | (((d >&s 2) & 0x7FFFF) <&s 5));
+        }
+        i <- i + 1;
+    }
+    arena_release(cx, mark);
+}
+# the runtime entry and the trap stubs, emitted before any function
+$fn: a64_begin(ptr cx) -> void {
+    wr(cx, X_CODE, arena_alloc(cx, CODE_CAP) as int64);
+    wr(cx, X_LEN, CODE_BASE);
+    wr(cx, X_CFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
+    wr(cx, X_START, x_pos(cx));
+    # ldr x0, [sp]; add x1, sp, #8; mov x29, #0; bl main; mov x8, #94 (exit_group); svc #0
+    ai(cx, 0xF94003E0); ai(cx, 0x910023E1); a_const(cx, 29, 0);
+    wr(cx, X_NCFIX, 1);
+    wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, 8, 0 - 1);
+    ai(cx, 0x94000000);
+    a_const(cx, 8, 94); ai(cx, 0xD4000001);
+    # trap stubs: the same exit codes as x86-64
+    $var: int64 k <- 1;
+    $while (k <= 5) {
+        wr(rd(cx, X_TRAP) as ptr, k * 8, x_pos(cx));
+        a_const(cx, 0, 132 + k); a_const(cx, 8, 93); ai(cx, 0xD4000001);
+        k <- k + 1;
+    }
+}
+$fn: a64_finish(ptr cx) -> void {
+    $if (ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols (\"$extern\") on aarch64-linux"); $ret; }
+    $var: int64 mi <- rd(cx, B_ENTRY) - 1;
+    $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
+    $var: ptr mr <- fn_rec(cx, mi);
+    $if (rd(mr, 24) != 2 || fn_ptype(mr, 0) != T_I64 || fn_ptype(mr, 1) != T_PTR || rd(mr, 16) != T_I64) { diag_emit(cx, E_MAIN_SIG, rd(mr, 104), "main(int64 argc, ptr argv) -> int64"); }
+    $var: int64 i <- 0;
+    $while (i < rd(cx, X_NCFIX)) {
+        $var: int64 at <- rd(rd(cx, X_CFIX) as ptr, i * 16);
+        $var: int64 fi <- rd(rd(cx, X_CFIX) as ptr, i * 16 + 8);
+        $var: int64 target <- at;
+        $if (fi < 0) { target <- rd(mr, 40); }
+        $else {
+            target <- rd(fn_rec(cx, fi), 40);
+            $if (target < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, rd(fn_rec(cx, fi), 104), "function has no body"); target <- at; }
+        }
+        $if ((a_get32(cx, at) & 0xFC000000) == 0x94000000) {
+            $var: int64 d <- (target - at) / 4;
+            $if (d >= 33554432 || d < 0 - 33554432) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "a call farther than 128 megabytes"); }
+            patch32(cx, at, 0x94000000 | (d & 0x3FFFFFF));
+        } $else { a_patch_address(cx, at, target); }
+        i <- i + 1;
+    }
+}
+# ---- the back end of the chosen target ------------------------------------------------------------------------------------------------
+$fn: be_begin(ptr cx) -> void { $if (target_a64(cx)) { a64_begin(cx); } $else { x86_begin(cx); } }
+$fn: be_function(ptr cx, int64 fi) -> void { $if (target_a64(cx)) { a64_gen_function(cx, fi); } $else { x86_gen_function(cx, fi); } }
+$fn: be_finish(ptr cx) -> void { $if (target_a64(cx)) { a64_finish(cx); } $else { x86_finish(cx); } }
+# the largest page the system may run with: loadable segments are aligned to it
+$fn: be_page(ptr cx) -> int64 { $if (target_a64(cx)) { $ret 65536; } $ret 4096; }
+$fn: be_machine(ptr cx) -> int64 { $if (target_a64(cx)) { $ret 183; } $ret 0x3E; }
+$fn: be_data_fix(ptr cx, int64 at, int64 target) -> void { $if (target_a64(cx)) { a_patch_address(cx, at, target); } $else { patch32(cx, at, target - (at + 4)); } }

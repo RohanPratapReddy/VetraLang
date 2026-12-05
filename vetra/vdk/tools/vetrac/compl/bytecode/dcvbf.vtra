@@ -7025,7 +7025,7 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
         }
     }
     wr(cx, B_ENTRY, rd(vx, 144) - nimp);
-    x86_begin(cx);
+    be_begin(cx);
     wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
     f <- 0;
     r <- nimp;
@@ -7035,13 +7035,13 @@ $fn: core_backend(ptr cx, ptr file, int64 len) -> int64 {
         $var: int64 after <- rd(cx, B_RPOS) + bl;
         $var: int64 mark <- lw_function(cx, vx, nat, r, bp, bl);
         $if (mark < 0) { $ret 1; }
-        x86_gen_function(cx, f);
+        be_function(cx, f);
         vir_end(cx, mark);
         wr(cx, B_RPOS, after); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
         f <- f + 1; r <- r + 1;
     }
     $if (rd(cx, C_ERRORS) > 0) { $ret 1; }
-    x86_finish(cx);
+    be_finish(cx);
     $if (rd(cx, C_ERRORS) > 0) { $ret 1; }
     $ret 0;
 }

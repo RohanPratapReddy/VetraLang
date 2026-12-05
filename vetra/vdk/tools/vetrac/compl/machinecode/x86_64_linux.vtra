@@ -817,19 +817,19 @@ $fn: backend_run(ptr cx, ptr file, int64 len) -> int64 {
     $var: int64 k <- 0;
     # pass 2: verify, generate
     wr(cx, B_RPOS, rd(cx, RD_BODY));
-    x86_begin(cx);
+    be_begin(cx);
     k <- 0;
     $while (k < nf) {
         $var: int64 mark2 <- vir_begin(cx, 0);
         $var: int64 uid2 <- virb_function(cx, total);
         $if (uid2 < 0) { $ret 1; }
         $if (vir_verify(cx, uid2) != 0) { $ret 1; }
-        x86_gen_function(cx, uid2);
+        be_function(cx, uid2);
         vir_end(cx, mark2);
         k <- k + 1;
     }
     $if (rd(cx, C_ERRORS) > 0) { $ret 1; }
-    x86_finish(cx);
+    be_finish(cx);
     $if (rd(cx, C_ERRORS) > 0) { $ret 1; }
     $ret 0;
 }
@@ -862,7 +862,7 @@ $fn: elf_write(ptr cx) -> void {
     $var: int64 ro_off <- (code_len + 15) & -16;
     $var: int64 ro_len <- rd(cx, Y_STR_LEN);
     $var: int64 ro_end <- ro_off + ro_len;
-    $var: int64 data_off <- (ro_end + 4095) & -4096;
+    $var: int64 data_off <- (ro_end + be_page(cx) - 1) & (0 - be_page(cx));
     $var: int64 total <- ro_end;
     $if (rd(cx, Y_GSIZE) > 0) { total <- data_off + rd(cx, Y_GINIT); }
     $if (total > CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret; }
@@ -894,7 +894,7 @@ $fn: elf_write(ptr cx) -> void {
         $while (gi < rd(cx, X_NGFIX)) {
             $var: int64 gat <- rd(rd(cx, X_GFIX) as ptr, gi * 16);
             $var: int64 goff <- rd(rd(cx, X_GFIX) as ptr, gi * 16 + 8);
-            patch32(cx, gat, (data_off + goff) - (gat + 4));
+            be_data_fix(cx, gat, data_off + goff);
             gi <- gi + 1;
         }
     }
@@ -903,23 +903,23 @@ $fn: elf_write(ptr cx) -> void {
     $while (i < rd(cx, X_NSFIX)) {
         $var: int64 at <- rd(rd(cx, X_SFIX) as ptr, i * 16);
         $var: int64 off <- rd(rd(cx, X_SFIX) as ptr, i * 16 + 8);
-        patch32(cx, at, (ro_off + off) - (at + 4));
+        be_data_fix(cx, at, ro_off + off);
         i <- i + 1;
     }
     # headers
     mem_zero(c, CODE_BASE);
     store_u8(c, 0x7F); store_u8(c + 1, 0x45); store_u8(c + 2, 0x4C); store_u8(c + 3, 0x46);
     store_u8(c + 4, 2); store_u8(c + 5, 1); store_u8(c + 6, 1);
-    put16(c, 16, 2); put16(c, 18, 0x3E); put32(c, 20, 1);
+    put16(c, 16, 2); put16(c, 18, be_machine(cx)); put32(c, 20, 1);
     put64(c, 24, ELF_BASE + rd(cx, X_START));
     put64(c, 32, 64); put64(c, 40, 0); put32(c, 48, 0);
     put16(c, 52, 64); put16(c, 54, 56); put16(c, 56, 3); put16(c, 58, 64); put16(c, 60, 0); put16(c, 62, 0);
     # PT_LOAD, flags R+X
     put32(c, 64, 1); put32(c, 68, 5); put64(c, 72, 0); put64(c, 80, ELF_BASE); put64(c, 88, ELF_BASE);
-    put64(c, 96, ro_end); put64(c, 104, ro_end); put64(c, 112, 4096);
+    put64(c, 96, ro_end); put64(c, 104, ro_end); put64(c, 112, be_page(cx));
     # PT_LOAD for the global data, flags R+W (never executable); memory size covers the part that is not stored in the file
     put32(c, 120, 1); put32(c, 124, 6); put64(c, 128, data_off); put64(c, 136, ELF_BASE + data_off); put64(c, 144, ELF_BASE + data_off);
-    put64(c, 152, rd(cx, Y_GINIT)); put64(c, 160, (rd(cx, Y_GSIZE) + 15) & -16); put64(c, 168, 4096);
+    put64(c, 152, rd(cx, Y_GINIT)); put64(c, 160, (rd(cx, Y_GSIZE) + 15) & -16); put64(c, 168, be_page(cx));
     # PT_GNU_STACK, flags R+W
     put32(c, 176, 0x6474E551); put32(c, 180, 6); put64(c, 184, 0); put64(c, 192, 0); put64(c, 200, 0);
     put64(c, 208, 0); put64(c, 216, 0); put64(c, 224, 16);

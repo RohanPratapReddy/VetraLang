@@ -21,7 +21,7 @@ installed.
 | x86-64 macOS | `x86_64-macos` (refused) | not written | not written |
 | x86-64 FreeBSD | `x86_64-freebsd` (refused) | not written | not written |
 | x86-64 NetBSD, OpenBSD | no name yet (refused as unknown) | not written | not written |
-| ARM64 Linux | `aarch64-linux` (refused) | not written | not written |
+| ARM64 Linux | `aarch64-linux` | **written** (section 5) | not written |
 | ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
 | ARM64 NetBSD, OpenBSD, Android, iOS | no name yet | not written | not written |
 | RISC-V 64 Linux | `riscv64-linux` (refused) | not written | not written |
@@ -66,3 +66,27 @@ Until a target's source is written its name stays refused. A target that is writ
 | Apple developer identity and signing on a Mac | macOS and iOS images that will start |
 | Android device or runner image and its toolkit terms | Android |
 | vendor manuals that are not freely published, if any turn out to be required | GPU encodings |
+
+## 5. ARM64 Linux as written
+
+`machinecode/aarch64_linux.vtra`. No program it produced has been executed, and no instruction encoding has been checked by an assembler or a
+disassembler (the development host has none for ARM64). What has been done: `compl` built for x86-64 compiled a small program and its own
+sources with `--target=aarch64-linux` and wrote ELF files with machine type AArch64; that shows only that the back end covers the operations
+those inputs use.
+
+| Piece | Written |
+| :--- | :--- |
+| instructions | Armv8.0-A: integer, checked arithmetic with the x86-64 trap kinds and exit codes, division and shift rules, floats, conversions, loads and stores, copies, the 16-byte packed operations (NEON) |
+| calls | between compiled functions: eight arguments in registers, the rest on the stack; not the platform's foreign calling convention |
+| atomics | exclusive load and store loops, 32, 64 and 128 bits; counter of the generic timer |
+| exceptions | handler records with stack pointer, frame pointer and landing address |
+| system calls | the x86-64 numbers of the intermediate code translated; `open` flags, calls that exist only in their directory-relative form, `fork`, `clone`, `time` rewritten |
+| image | static ELF, 64 KiB segment alignment |
+| `@cfg` | `target_arch = "aarch64"`, `target_feature = "neon"` |
+
+Refused by name on this target: foreign symbols, system calls whose structures differ (the `stat` family, signal actions, `epoll` events) or
+that have no translation, packed operations numbered 256 and up, sync regions that carry a target list.
+
+Not examined: libraries, engines and kernels of the tree under this target; memory ordering of the library's lock-free code, which was written
+for x86-64; thread creation. A `compl` that runs on ARM64 still targets x86-64 unless `--target=aarch64-linux` is given. There is no ARM64
+assembler seed.
