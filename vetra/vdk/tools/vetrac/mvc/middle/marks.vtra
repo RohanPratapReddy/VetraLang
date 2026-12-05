@@ -1,0 +1,34 @@
+$sync;
+$lang: 6;
+# mvc: the record of "$sync" and "$async" carried into what is emitted, so that an executor can tell the functions apart. It is a section
+# that is not loaded (".mvc.marks" in ELF objects, a custom section in WebAssembly, "__DATA,__mvc_marks" in Mach-O, ".mvcmk" in Windows
+# objects) holding one line of text for each function compiled from source: "sync name", "async name" or, for a source accepted without
+# marks, "unmarked name". Routines that mvc writes itself in assembly are not listed. A raw binary or HEX image does not hold the section.
+
+$fn: marks_section(ptr cx) -> ptr {
+    $if (wasm_objects(cx)) { $ret "    .section .custom_section.mvc_marks,\"\",@\n"; }
+    $if (elf_objects(cx)) { $ret "    .section .mvc.marks,\"\",%progbits\n"; }
+    $if (system_windows(cx)) { $ret "    .section .mvcmk,\"dr\"\n"; }
+    $ret "    .section __DATA,__mvc_marks\n";
+}
+$fn: marks_data(ptr cx, ptr text) -> void {
+    $var: ptr all <- rdp(cx, X_FUNCTIONS);
+    $if (list_len(all) == 0) { $ret; }
+    buf_str(cx, text, marks_section(cx));
+    $var: int64 i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr f <- list_get(all, i) as ptr;
+        $var: ptr name <- rdp(f, IF_NAME);
+        $var: ptr g <- global_find(cx, sym_of(cx, name));
+        $if (g as int64 != 0 && rd(g, G_KIND) == GK_FN) {
+            $var: int64 flags <- rd(rdp(g, G_DECL), N_FLAGS);
+            buf_str(cx, text, "    .ascii \"");
+            $if ((flags & FL_ASYNC) != 0) { buf_str(cx, text, "async "); }
+            $else $if ((flags & FL_SYNC) != 0) { buf_str(cx, text, "sync "); }
+            $else { buf_str(cx, text, "unmarked "); }
+            buf_str(cx, text, name);
+            buf_str(cx, text, "\\n\"\n");
+        }
+        i <- i + 1;
+    }
+}

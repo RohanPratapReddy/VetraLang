@@ -1,3 +1,4 @@
+$sync;
 $lang: 6;
 # mvc: the command line. "mvc build" writes assembly, an object or a linked program; "mvc run" builds a Linux program in scratch and runs it.
 
@@ -34,6 +35,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --null-below=N          firmware development builds trap a plain access to an address below N (default 32; volatile\n");
     put_str(fd, "                          accesses are never tested)\n");
     put_str(fd, "  --seed-dialect          the relaxed conversions of the first stage dialect; checks off (production only)\n");
+    put_str(fd, "  --unmarked-sources=compl  accept functions of compl and seed sources without $sync or $async; each such file is listed\n");
     put_str(fd, "  --checks=on|off         overflow, shift and index checks (default on; off in production only)\n");
     put_str(fd, "  --float=off|scalar      floating point (default off; user profile only); scalar operations, never vector instructions\n");
     put_str(fd, "  --red-zone=off          the x86_64 red zone is never used, so no other value exists\n");
@@ -96,6 +98,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (value_of(w, "--startup-out=") as int64 != 0) { wrp(cx, X_STARTUP_OUT, value_of(w, "--startup-out=")); }
         $else $if (value_of(w, "--script-out=") as int64 != 0) { wrp(cx, X_SCRIPT_OUT, value_of(w, "--script-out=")); }
         $else $if (str_eq(w, "--seed-dialect")) { wr(cx, X_SEED, 1); wr(cx, X_CHECKS, 0); }
+        $else $if (str_eq(w, "--unmarked-sources=compl")) { wr(cx, X_UNMARKED, 1); }
         $else $if (str_eq(w, "--profile=firmware")) { wr(cx, X_PROFILE, PROFILE_FIRMWARE); }
         $else $if (str_eq(w, "--profile=kernel")) { wr(cx, X_PROFILE, PROFILE_KERNEL); }
         $else $if (str_eq(w, "--profile=user")) { wr(cx, X_PROFILE, PROFILE_USER); }
@@ -273,6 +276,9 @@ $fn: budget_value(ptr text, int64 least, int64 most, ptr word) -> int64 {
 }
 # development is the default and keeps every check: a switch that removes one needs the production build, which says what is left out
 $fn: check_build(ptr cx) -> void {
+    # unmarked functions are accepted for the compl and seed sources alone, which are hosted programs: named by one word of the command line,
+    # which no other word implies, never for firmware, kernels or chips, and listed by the build
+    $if (rd(cx, X_UNMARKED) != 0 && (rd(cx, X_PROFILE) != PROFILE_USER || chip_given(cx))) { die("error[unmarked_exception]: --unmarked-sources=compl names the compl and seed sources, hosted programs: firmware, kernel and chip code is marked"); }
     $if (rd(cx, X_NULL_BELOW) != 0 && (rd(cx, X_PROFILE) != PROFILE_FIRMWARE || rd(cx, X_BUILD) != BUILD_DEVELOPMENT)) { die("error[no_null_test]: --null-below sets the null pointer test of a firmware development build, which no other build has"); }
     # the heap of a user program is not budgeted below 64 KiB
     $if (rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_BUDGET_MEMORY) != 0 && rd(cx, X_BUDGET_MEMORY) < 65536) { die("error[budget_range]: --budget-memory of a user program is at least 65536"); }
@@ -444,6 +450,8 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     null_checks(cx);
     $var: ptr text <- emit_assembly(cx);
     hooks_data(cx, text);
+    marks_data(cx, text);
+    unmarked_listed(cx);
     $if (chip_given(cx)) { chip_outputs(cx, cf, text); }
     $ret text;
 }
