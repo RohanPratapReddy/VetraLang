@@ -106,7 +106,8 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `samd51j19a` | Cortex-M4 (integer code) | flash | image links |
 | `imxrt1062` | Cortex-M7 | RAM | image links; no flash configuration block |
 
-Not written for any chip: clocks, watchdogs, caches, peripheral registers, second cores, floating point and DSP instructions.
+Not written for any chip: clocks, watchdogs, caches, peripheral registers, floating point and DSP instructions, and second cores other than that
+of `rp2040` (`library/core/pico_second`, written 2026-12-05 from the data sheet's launch procedure, bounded waits, compiled only).
 
 `imxrt1062-flash` (`boot: imxrt`, written 2026-12-05, nothing linked): the image boots from serial NOR flash and runs there. The program's
 description supplies the board's flash configuration block (`boot.words`) and flash size (`code.size`); mvc writes the image vector table and boot
