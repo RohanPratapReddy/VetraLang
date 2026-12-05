@@ -159,8 +159,12 @@ diagnostic names the line and column the user wrote. Only the forms of step L1 a
 | `a < b < c` | the middle operand is a name or a number |
 | `while` / `for` with `else` | a flag around the loop |
 | `with value as name:` | the value lives to the end of the block, where it is released; there is no `__exit__` |
-| `try`, `except Kind:`, `except Exception:`, `except:`, `raise Kind("text")`, bare `raise` | the built in kinds of Section 10; the message is written text; `except .. as e` and `finally` are not yet translated |
-| `y: list[T] = [e for x in v if c]`, `y: dict[K, V] = {k: v for ..}`, `y: set[T] = {e for ..}` | a comprehension with one loop, as the value of a new annotated list, dictionary or set (the last two written, compiled only) |
+| `try`, `except Kind:`, `except Exception:`, `except:`, `except Kind as e:`, `finally:`, `raise Kind("text")`, bare `raise` | the built in kinds of Section 10 and `EOFError`; the message is written text; `e` is that text (empty when the error came from brace code, or when another indented `raise` ran in between); `finally` runs on every way out, and `return`, `break` and `continue` that would leave it are refused (written, compiled only) |
+| `[e for x in v if c]`, `{k: v for ..}`, `{e for ..}`, `list(..)`, `set(..)`, `sum(..)`, `any(..)`, `all(..)` of a generator expression, with any number of `for` and `if` parts | as the value of a new annotated name, of an assignment to a name whose type was written, or of `return` (the function's result type is used); `any` and `all` stop at the answer (written, compiled only) |
+| `None`, `return None`, a bare `return`; `Optional[T]` values | `None` is the empty option; a written literal, or a name of a written type that is not optional, given to an optional name, field default, parameter default or result is wrapped; anything else is written `Some(x)`; `== None` is refused in favour of `is None` (written, compiled only) |
+| `del a, b` | for a local of the function, in the block that first assigned it: the value is moved away; reading the name later is refused; assigning it again in that block brings it back (written, compiled only) |
+| `def` inside a function, `nonlocal` | a closure held by a local (parameters without defaults and `*`; no `async`; it cannot call itself); names around it are read as they are when it runs; assigning one needs `nonlocal`; `nonlocal` is refused in a function that returns a function (written, compiled only) |
+| `print(a, b, sep=.., end=.., flush=..)`, `input(prompt)` | each value is turned into text the core way (`true`, not `True`) and written to the standard output at once, so `flush` has nothing left to do; `file=` and `*values` are refused; `input` raises `EOFError` at the end of the input; a file that defines `print` or `input` keeps its own (written, compiled only) |
 | `and`, `or`, `not`, `True`, `False`, `==`, `!=` (exact), `<<`, `>>`, `//`, `%`, `a, b` as a result | `not` takes the following comparisons, as in Python |
 | `list[T]`, `dict[K, V]`, `set[T]`, `tuple[A, B]`, `Optional[T]`, `T \| None`, `int`, `float`, `&T`, `&mut T` | |
 | `assert c, "m"`, lines joined by brackets or `\`, `;` between simple statements, `#` and `/? ?/` comments | |
@@ -171,9 +175,10 @@ Method names of lists, dictionaries and texts are those of the core (`push`, not
 Tools: `vfmt` gives an indented file back unchanged, so that the brace formatter never rewrites it; a formatter of its own rules is not written.
 
 Refused by name, because the core would read them otherwise or they are not translated yet: a bit operation next to a comparison without
-parentheses, `-a ** b`, other comprehensions and generator expressions, `None` as a value, `lambda x:`, `finally`, `del`, `nonlocal`,
-`import` in Python spelling, slices with a step, a precision without a type letter in a format, strings inside the braces
-of a formatted string, a block body on the line of its header, tabs in indentation, and the mark in a kernel or with `dynamic`.
+parentheses, `-a ** b`, a comprehension anywhere else (as an argument, a generator expression kept in a name, `min` and `max` of one),
+`del` of an element or attribute, `lambda x:`, `import` in Python spelling, slices with a step, a precision without a type letter in a
+format, strings inside the braces of a formatted string, a block body on the line of its header, tabs in indentation, and the mark in a
+kernel or with `dynamic`.
 
 ## 7a. Structs, functions and classes
 

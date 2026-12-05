@@ -2951,3 +2951,57 @@ $fn: swide_from_float(float64 f) -> int128 {
     $if (!(m < 170141183460469231731687303715884105728.0) && f != -170141183460469231731687303715884105728.0) { panic("a float outside the range of int128", 35); $unreachable; }
     $ret swide_signed_value(wide_from_float(m), f <= -1.0, false);
 }
+
+# indented layout (python style files): "print", "input" and the message of "except .. as name". Compiled only into programs that use them.
+# "print" writes to the standard output at once; nothing is held back
+$fn: ly_write[](s: str) -> void {
+    $var: uint64 done <- 0;
+    $while (done < s.length) {
+        $var: int64 w <- $sys_write(1, s.data + done, (s.length - done) as int64);
+        $if (w == -4) { $continue; }
+        $if (w <= 0) { panic("print could not write", 21); $unreachable; }
+        done <- done + w as uint64;
+    }
+}
+# one line from the standard input, without its newline, read byte by byte so that nothing behind the line is taken; at the end of the input
+# with nothing read, the error "EOFError". The text keeps its memory until the program ends
+$fn: ly_input[](prompt: str) -> str {
+    ly_write(prompt);
+    $var: uint64 room <- 4096;
+    $var: str line <- str_alloc(room);
+    $var: uint64 n <- 0;
+    $var: bool ended <- false;
+    $loop {
+        $var: int64 r <- $sys_read(0, line.data + n, 1);
+        $if (r == -4) { $continue; }
+        $if (r <= 0) { ended <- true; $break; }
+        $if (load_u8(line.data + n) == 10) { $break; }
+        n <- n + 1;
+        $if (n == room) {
+            $var: str more <- str_alloc(room * 2);
+            raw_copy(more.data, line.data, n);
+            line <- more;
+            room <- room * 2;
+        }
+    }
+    $if (ended && n == 0) { error "EOFError: end of the input"; }
+    line.length <- n;
+    $ret line;
+}
+# the message of the error whose thrown value is "payload": the text behind "Kind: " of the last "error" statement of an indented file, when that
+# statement threw this value; an empty text otherwise
+$fn: ly_error_text[](payload: int64) -> str {
+    $var: str r;
+    r.data <- 0 as ptr; r.length <- 0; r.capacity <- 0; r.encoding <- 0;
+    $var: uint64 word <- load_i64(__errtext_cell__()) as uint64;
+    $var: uint64 at <- word & 0x0000FFFFFFFFFFFF;
+    $var: uint64 n <- word // 0x0001000000000000;
+    $if (at == 0 || at != payload as uint64) { $ret r; }
+    $var: ptr text <- at as ptr;
+    $var: uint64 i <- 0;
+    $while (i < n && load_u8(text + i) != 58) { i <- i + 1; }
+    $if (i < n) { i <- i + 1; }
+    $while (i < n && load_u8(text + i) == 32) { i <- i + 1; }
+    r.data <- text + i; r.length <- n - i;
+    $ret r;
+}

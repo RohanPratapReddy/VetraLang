@@ -65,6 +65,7 @@ read as working. The last fully verified compiler is the one of commit `2170b986
 | indented layout, step L2 and parts of L3: inferred locals, literals, classes and data classes, `global`, conditional expressions, `in`, `is None`, truth of conditions, negative index, formatted and single quoted strings, decorators | compiled into the compiler; no program run |
 | `T[n] name` and `T{n} name` as array fields, `char[n]`; quoted type names after `$impl` | compiled into the compiler; no program run |
 | indented layout: dictionary and set comprehensions with one loop | a probe compiled, not run (`lang/layout_comprehensions`) |
+| indented layout: `finally`, `except .. as e`, `EOFError`, `del`, functions inside functions and `nonlocal`, `None` and optional values, comprehensions with several loops and `sum`/`any`/`all`/`list`/`set` of generator expressions, `print`, `input` (page 26 Section 7.1); prelude `ly_write`, `ly_input`, `ly_error_text` | compiled into the compiler; one probe program compiled, nothing run, refusals not exercised |
 | `vfmt` leaves indented files unchanged | compiled; not run |
 | member names ending `_$` and `E0810` (`struct,classes-and-functions.md` 4.4) | compiled; not run |
 | static class attributes `$static $attr`, reached as `Class::name` | compiled; not run |

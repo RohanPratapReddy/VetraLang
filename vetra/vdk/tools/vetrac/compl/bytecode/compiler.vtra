@@ -6744,6 +6744,7 @@ $fn: intrinsic_kind(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "__atomic_store128__")) { $ret 1303; }
     $if (name_is(p, n, "__task_cell__")) { $ret 1400; }
     $if (name_is(p, n, "__exit_cell__")) { $ret 1407; }
+    $if (name_is(p, n, "__errtext_cell__")) { $ret 1408; }
     $if (name_is(p, n, "__sys_nanosleep__")) { $ret 1401; }
     $if (name_is(p, n, "__sys_clock_ns__")) { $ret 1402; }
     $if (name_is(p, n, "__sched_yield__")) { $ret 1403; }
@@ -7257,7 +7258,7 @@ $fn: parse_intrinsic(ptr cx, int64 kind, int64 at) -> void {
     }
     $if (kind == 1405) { hash_intrinsic(cx, at); $ret; }
     $if (kind == 1406) { raw_syscall(cx, at); $ret; }
-    $if ((kind >= 1400 && kind <= 1404) || kind == 1407) { task_intrinsic(cx, kind, at); $ret; }
+    $if ((kind >= 1400 && kind <= 1404) || kind == 1407 || kind == 1408) { task_intrinsic(cx, kind, at); $ret; }
     $if (kind >= 1300 && kind <= 1303) {
         # 128-bit atomics (lock cmpxchg16b; the pointer must be 16-byte aligned, otherwise the program traps):
         #   __atomic_cas128__(p, exp_lo, exp_hi, new_lo, new_hi) -> bool          1300  (processor service 3)
@@ -10689,6 +10690,16 @@ $fn: exc_payload(ptr cx) -> int64 {
     }
     $ret rd(cx, C_EXCP) - 1;
 }
+# the word that remembers the text of the last "error" statement of an indented file: its address below, its length in the upper 16 bits, so
+# that it is read and written whole and always names a written text of the program
+$const: int64 C_ERRCELL <- 4032;
+$fn: err_text_cell(ptr cx) -> int64 {
+    $if (rd(cx, C_ERRCELL) == 0) {
+        global_add(cx, "$err_text", 9, T_I64, 0, 0);
+        wr(cx, C_ERRCELL, rd(const_rec(cx, rd(cx, Y_CONST_COUNT) - 1), 24) + 1);
+    }
+    $ret rd(cx, C_ERRCELL) - 1;
+}
 $fn: dfr_rec(ptr cx, int64 i) -> ptr {
     $if (rd(cx, C_DFR) == 0) { wr(cx, C_DFR, perm_alloc(cx, DFR_MAX * 48) as int64); }
     $ret (rd(cx, C_DFR) + i * 48) as ptr;
@@ -10835,23 +10846,71 @@ $fn: stmt_error(ptr cx) -> void {
     $var: int64 pay <- exc_payload(cx);
     $if (rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "the text of the error"); sync_stmt(cx); end_stmt(cx); $ret; }
     $var: int64 kv <- exc_hash(rd(cx, L_VAL) as ptr, rd(cx, L_SFX));
+    $var: int64 length <- rd(cx, L_SFX);
     parse_expr(cx);
     $if (rd(cx, P_T) == T_SLIT) {
         $var: int64 sa <- vir_def(cx, VO_STRADDR | (T_PTR <&s 8), T_PTR, 0, 0, rd(cx, P_V));
         $var: int64 pi <- vir_def(cx, VO_CAST | (T_I64 <&s 8), T_I64, sa, 0, T_PTR);
         $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
         vir_emit(cx, VO_STORE | (T_I64 <&s 8), 0, ga, pi, 0);
+        $if (rd(cx, C_LAYCUR) != 0) {
+            # "except .. as name" of an indented file reads the text back
+            $if (length > 65535) { length <- 65535; }
+            $var: int64 high <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, length <&s 48);
+            $var: int64 word <- vir_def(cx, VO_OR | (T_I64 <&s 8), T_I64, pi, high, 0);
+            $var: int64 cell <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, err_text_cell(cx));
+            vir_emit(cx, VO_STORE | (T_I64 <&s 8), 0, cell, word, 0);
+        }
         $var: int64 kt <- vir_def(cx, VO_CONST | (T_I64 <&s 8), T_I64, 0, 0, kv);
         vir_emit(cx, VO_THROW | ((0) <&s 8), 0, kt, 0, 0);
     } $else { diag_emit(cx, E_TYPE_MISMATCH, rd(cx, L_START), "error takes a string literal"); }
     wr(cx, P_REACH, 0);
     end_stmt(cx);
 }
+# skips a block in braces, from its "{"
+$fn: skip_brace_group(ptr cx) -> void {
+    $var: int64 depth <- 0;
+    $loop {
+        $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(125))) { depth <- depth - 1; $if (depth <= 0) { lex_next(cx); $break; } }
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        lex_next(cx);
+    }
+}
+$fn: at_ly_finally(ptr cx) -> bool { $ret rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "ly_finally"); }
+# "finally" of an indented file: at the block of a "$try", is there a "ly_finally" behind it and its clauses? out: the place of that block
+$fn: try_finally_find(ptr cx, ptr out) -> bool {
+    $if (rd(cx, C_LAYCUR) == 0 || !tok_is_op(cx, op1(123))) { $ret false; }
+    $var: ptr cur <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, cur);
+    skip_brace_group(cx);
+    $loop {
+        skip_semis(cx);
+        $if (!exc_clause_start(cx)) { $break; }
+        lex_next(cx);
+        skip_group_if(cx);
+        $while (!tok_is_op(cx, op1(123)) && rd(cx, L_KIND) != K_EOF) { $if (tok_is_op(cx, op1(40))) { skip_group(cx); } $else { lex_next(cx); } }
+        skip_brace_group(cx);
+    }
+    $var: bool found <- at_ly_finally(cx);
+    $if (found) { lex_next(cx); lex_save(cx, out); }
+    lex_restore(cx, cur);
+    $ret found;
+}
 $fn: stmt_try(ptr cx) -> void {
     switch_refuse(cx, SW_EXCEPTIONS, rd(cx, L_START));
     lex_next(cx);
     wr(cx, C_EXC, 1);
     $var: int64 pay <- exc_payload(cx);
+    # the finally block is a deferred statement around the whole of the try and its clauses
+    $var: ptr last <- arena_alloc(cx, LEX_SAVE_BYTES);
+    $var: bool fin <- try_finally_find(cx, last);
+    $var: int64 fmark <- rd(cx, C_NDFR);
+    $if (fin) {
+        $var: int64 fpad <- vir_new_label(cx);
+        vir_emit(cx, VO_TRY | ((0) <&s 8), 0, 0, 0, fpad);
+        dfr_push(cx, last as int64, fpad);
+    }
     $var: int64 lpad <- vir_new_label(cx);
     $var: int64 lend <- vir_new_label(cx);
     vir_emit(cx, VO_TRY | ((0) <&s 8), 0, 0, 0, lpad);
@@ -10864,7 +10923,8 @@ $fn: stmt_try(ptr cx) -> void {
     vir_emit(cx, VO_TRYEND | ((0) <&s 8), 0, 0, 0, 0);
     $if (r1 == 1) { vir_emit(cx, VO_JMP | ((0) <&s 8), 0, 0, 0, lend); }
     skip_semis(cx);
-    $if (!exc_clause_start(cx)) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$catch after the $try block"); sync_stmt(cx); $ret; }
+    $var: bool bare <- !exc_clause_start(cx);
+    $if (bare && !fin) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "$catch after the $try block"); sync_stmt(cx); $ret; }
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lpad);
     $var: int64 kind <- vir_def(cx, VO_CATCH | ((T_I64) <&s 8), T_I64, 0, 0, 0);
     $var: int64 ga <- vir_def(cx, VO_GADDR | (T_PTR <&s 8), T_PTR, 0, 0, pay);
@@ -10875,7 +10935,7 @@ $fn: stmt_try(ptr cx) -> void {
     vir_emit(cx, VO_STLOC | ((T_I64) <&s 8), 0, pv, 0, ps);
     $var: int64 any <- r1;
     $var: int64 all <- 0;
-    $loop {
+    $while (!bare) {
         $var: bool isexc <- exc_is_except(cx);
         lex_next(cx);
         expect_op(cx, op1(40), "(");
@@ -10963,6 +11023,11 @@ $fn: stmt_try(ptr cx) -> void {
     }
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lend);
     $if (any == 1) { wr(cx, P_REACH, 1); } $else { wr(cx, P_REACH, 0); }
+    $if (fin) {
+        dfr_block_end(cx, fmark);
+        skip_semis(cx);
+        $if (at_ly_finally(cx)) { lex_next(cx); skip_brace_group(cx); }
+    }
 }
 $fn: stmt_throw(ptr cx) -> void {
     switch_refuse(cx, SW_EXCEPTIONS, rd(cx, L_START));
