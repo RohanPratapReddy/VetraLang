@@ -27,7 +27,7 @@ installed.
 | ARM64 FreeBSD, NetBSD, OpenBSD | `aarch64-freebsd`, `aarch64-netbsd`, `aarch64-openbsd` | **bytes** (section 11) | not written |
 | ARM64 Android | `aarch64-android` | **bytes** (section 12) | not written |
 | ARM64 iOS | no name yet | not written | not written |
-| RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | v0.0.0 not written; v0.0.1, v0.0.2 **bytes** (section 6b), nothing run |
+| RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6c); v0.0.1, v0.0.2 **bytes** (section 6b), nothing run |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | none | not written | not written |
 | AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
 
@@ -154,9 +154,19 @@ page stop at `brk` (the x86-64 stage does not check); `--cpu` is not read; the l
 `seed/v0.0.1/riscv64/LINUX/` and `seed/v0.0.2/riscv64/LINUX/`, made and checked as section 6a describes for ARM64 (RV64I with M and A, no
 compressed forms, ELF machine 243): both compile with the earlier stages, their cross builds on x86-64 wrote RISC-V images for the smoke
 programs and their own sources, `llvm-objdump-21` decodes the code without unknown words, and stream replay gives the same bytes. **No RISC-V
-program of either has been executed.** A zero divisor and the signed quotient that does not fit stop at `ebreak`. There is **no RISC-V
-assembler seed** (v0.0.0): the two `build.sh` chains start from a first stage for RISC-V that another host makes from the x86-64 chain, so a
-RISC-V system cannot yet be brought up from assembly alone.
+program of either has been executed.** A zero divisor and the signed quotient that does not fit stop at `ebreak`. The two `build.sh` chains
+start from the assembler seed of section 6c, or from a first stage given as their argument.
+
+## 6c. RISC-V 64 Linux seed v0.0.0 as written
+
+`seed/v0.0.0/riscv64/LINUX/` (2026-12-05). **Written, never linked, never run.** `seed.s` with `lexer.inc`, `tables.inc`, `decl.inc`,
+`stmt.inc` and `expr.inc` follows the ARM64 seed function by function in RV64I with M, without compressed forms. It was assembled with
+`llvm-mc-21` without errors or undefined symbols, and the instruction words it emits were decoded with `llvm-objdump-21`; the host has no
+RISC-V linker. Differences from the ARM64 seed: a call is `auipc` and `jalr`; a jump inside a function is one `jal` and is refused beyond one
+megabyte; a condition is a `bnez` over such a jump; rotations are made of the base shifts; a constant that does not fit 32 bits is built byte
+by byte; a field beyond byte 2040 of a structure is refused. `build.sh` assembles it with `as -march=rv64im -mno-relax` and links with
+`ld --no-relax` (the global pointer is not set), builds the first stage with it and takes that to a fixpoint with `--target=riscv64`; it
+stops on any other host.
 
 ## 7. RISC-V 64 Linux as written
 
@@ -177,7 +187,7 @@ identical text, no difference.
 | image | static ELF, machine 243, header flags for the double floating calling convention |
 | `@cfg` | `target_arch = "riscv64"`; no `target_feature` is true |
 | refused by name | foreign symbols, `$asm` blocks meant for the target or naming none, packed operations that reach the back end, 128-bit atomics, `rt_sigaction`, epoll calls, other system calls without translation, sync regions with a target list |
-| seeds | **not written** |
+| seeds | sections 6b and 6c |
 
 Not examined: as for ARM64 (section 5); unaligned accesses, which a system may emulate slowly or refuse.
 
@@ -268,4 +278,6 @@ The x86-64 Linux output of the compiler with the targets of sections 8 to 12 was
 34d8d0525: 274 images identical, 201 refusals with identical text, no difference.
 
 Not written after this: Windows (x86-64, ARM64), macOS on both processors, iOS, the vector extensions, the GPU targets, a RISC-V assembler
-seed, and seeds for any of the systems of sections 8 to 12.
+seed (written since, section 6c), and seeds for the BSDs of sections 8 to 11. Android needs no seed sources of its own: the image and the
+calls into the kernel are those of ARM64 Linux, so the seeds of sections 6 and 6a are the ones; assembling and linking them for a device,
+and a scratch folder named in `TMPDIR`, are for whoever has the Android toolkit. Nothing of this has run on Android.

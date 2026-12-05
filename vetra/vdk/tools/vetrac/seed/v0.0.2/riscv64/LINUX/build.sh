@@ -1,8 +1,8 @@
 #!/bin/sh
-# v0.0.2 on Linux RISC-V 64: a first stage -> the first stage rebuilds itself -> v0.0.1 -> this stage, which then builds itself until the bytes
+# v0.0.2 on Linux RISC-V 64: assembler seed -> first stage (fixpoint) -> v0.0.1 -> this stage, which then builds itself until the bytes
 # stay the same.
 # WRITTEN, NEVER RUN: no step of this chain has been executed on a RISC-V system.
-# There is no RISC-V assembler seed (v0.0.0) yet; see v0.0.1/riscv64/LINUX/build.sh for the first stage the chain starts from.
+# An argument names a first stage for RISC-V that another host made; see v0.0.1/riscv64/LINUX/build.sh.
 set -eu
 
 DIR=$(cd "$(dirname "$0")" && pwd)
@@ -11,7 +11,8 @@ V1=$DIR/../../../v0.0.1/riscv64/LINUX
 X=$DIR/../../x86_64/LINUX
 T=${TMPDIR:-/root/.tmp}
 W=$T/vetra_seed2_riscv64_$$
-FIRST=${1:?usage: build.sh first-stage-for-riscv64}
+ZERO=$DIR/../../../v0.0.0/riscv64/LINUX
+FIRST=${1:-}
 
 case $(uname -m) in
     riscv64) ;;
@@ -23,6 +24,12 @@ trap 'rm -rf "$W"' EXIT
 
 # 1. the first stage and v0.0.1
 sh "$ONE/assemble.sh" "$W/stage1.vtra"
+if [ -z "$FIRST" ]; then
+    as -march=rv64im -mno-relax -I "$ZERO" "$ZERO/seed.s" -o "$W/seed.o"
+    ld --no-relax "$W/seed.o" -o "$W/seed"
+    "$W/seed" "$W/stage1.vtra" -o "$W/stage1"
+    FIRST=$W/stage1
+fi
 "$FIRST" "$W/stage1.vtra" --target=riscv64 -o "$W/stage2"
 "$W/stage2" "$W/stage1.vtra" --target=riscv64 -o "$W/stage3"
 sh "$V1/assemble.sh" "$W/vetrac1.vtra"
