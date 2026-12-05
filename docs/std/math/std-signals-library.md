@@ -315,6 +315,8 @@ $cls: "IirDesigner" {
 
 Standard test vectors: Butterworth LP $N=2$, $f_c=f_s/4$ gives the bilinear biquad $b=(0.2929,0.5858,0.2929)$, $a=(1,0,0.1716)$; a 4th-order Butterworth low-pass with normalised cutoff 0.2 (fraction of Nyquist) has -3.01 dB at 0.2 and about -28 dB at 0.4 (pre-warped ratio 2.236, 10 log10(1+2.236^8) = 28.0 dB).
 
+Representation conversions are built in `_base/math/signal/forms.vtra`: cascade to ratio and to poles and zeros, ratio to poles and zeros and back, response and group delay of a ratio, the impulse invariant map (strictly proper, distinct poles; no aliasing warning), comb ratios and the two halves of a crossover. Roots of a ratio that repeat k times are found only to about the k-th root of the working precision; the cascade conversion has no such limit.
+
 
 ---
 
