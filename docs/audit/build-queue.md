@@ -530,6 +530,10 @@ Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast in
 - Compiler feature switches: no manifest key yet; `VETRAC_FLAGS` may add only restricting words (command line).
 - GPU communication: the compiler designs a construct after the wrapper work.
 
+## Owner: structs and functions first (2026-12-05)
+
+Owner: follow the recommendations on the wrapper conflicts and check structs and functions first. Record: [structs-and-functions.md](structs-and-functions.md). Compiler order: its Section 3, then the receiver rule, then constructors and parent calls, then the other spellings, together with the wrapper steps that need them. Mixed type values and run time attributes only in dynamic files; native builds refuse them.
+
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
