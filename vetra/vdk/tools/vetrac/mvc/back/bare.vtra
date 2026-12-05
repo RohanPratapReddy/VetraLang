@@ -178,12 +178,13 @@ $fn: narrow_outgoing(ptr cx, ptr f, int64 registers, bool even) -> int64 {
 $fn: hardware_divide(ptr cx) -> bool {
     # on Xtensa divide and multiply instructions are options of the configuration
     $if (rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_AVR) { $ret false; }
-    $ret rd(cx, X_TARGET) != TARGET_THUMB || rd(cx, X_CORE) != CORE_ARMV6M;
+    # the divide instructions of the application profile of ARMv7 are optional; mvc uses them on neither it nor the real time profile
+    $ret rd(cx, X_TARGET) != TARGET_THUMB || (rd(cx, X_CORE) != CORE_ARMV6M && !arm_application_or_real_time(cx));
 }
 $fn: long_multiply(ptr cx) -> bool {
     $if (rd(cx, X_TARGET) == TARGET_XTENSA) { $ret false; }
     $if (rd(cx, X_TARGET) != TARGET_THUMB) { $ret true; }
-    $ret rd(cx, X_CORE) == CORE_ARMV7M || rd(cx, X_CORE) == CORE_ARMV7EM || rd(cx, X_CORE) == CORE_ARMV8M_MAIN;
+    $ret rd(cx, X_CORE) == CORE_ARMV7M || rd(cx, X_CORE) == CORE_ARMV7EM || rd(cx, X_CORE) == CORE_ARMV8M_MAIN || arm_application_or_real_time(cx);
 }
 $fn: is_division(int64 op) -> bool { $ret op == B_DIVIDE || op == B_REMAINDER || op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER; }
 # the function that computes a binary operation the target has no instructions for, or null

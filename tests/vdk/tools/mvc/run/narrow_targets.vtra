@@ -7,7 +7,7 @@ $lang: 6;
 $import: user;
 $import: parts/tools;
 
-$const: int64 TARGETS <- 6;
+$const: int64 TARGETS <- 8;
 $const: int64 RISCV <- 243;
 $const: int64 ARM <- 40;
 $var: Arr[uint8:4194304] kept;
@@ -18,7 +18,10 @@ $fn: target_option(int64 k) -> ptr {
     $if (k == 2) { $ret "--target=armv7m"; }
     $if (k == 3) { $ret "--target=armv7em"; }
     $if (k == 4) { $ret "--target=armv8m-base"; }
-    $ret "--target=armv8m-main";
+    $if (k == 5) { $ret "--target=armv8m-main"; }
+    # Cortex-A and Cortex-R, Thumb code (added 2026-12-05, not yet run)
+    $if (k == 6) { $ret "--target=armv7a"; }
+    $ret "--target=armv7r";
 }
 $fn: build(ptr mvc, ptr target, ptr kind, ptr source, ptr output) -> int64 {
     command_start(mvc);
@@ -63,8 +66,11 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: ptr mvc <- joined(root, "/bin/mvc");
     $var: int64 k <- 0;
     $while (k < TARGETS) {
-        one(mvc, folder, k, "--build=development", "narrow_words.vtra");
-        one(mvc, folder, k, "--build=production", "narrow_words.vtra");
+        # it has an @interrupt handler, which ARMv7-A and ARMv7-R refuse
+        $if (k < 6) {
+            one(mvc, folder, k, "--build=development", "narrow_words.vtra");
+            one(mvc, folder, k, "--build=production", "narrow_words.vtra");
+        }
         one(mvc, folder, k, "--build=development", "narrow_core.vtra");
         # the core facade of the toolkit, with the standstill of the target
         built(mvc, k, "--build=development", "core toolkit", joined(root, "/vetra/vdk/vre/vlib/mvc/core/vpi.vtra"));

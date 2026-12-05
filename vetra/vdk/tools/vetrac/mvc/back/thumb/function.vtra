@@ -70,7 +70,11 @@ $fn: th_function(ptr cx, ptr f, int64 index) -> void {
         $var: ptr out <- alloc(cx, 8);
         wrp(tf, TF_PARAMS, narrow_places(cx, parameter_widths(cx, f), 4, true, out));
         wrp(tf, TF_ARGUMENTS, list_new(cx));
-        $if ((bits & ATTR_INTERRUPT) != 0) { wr(tf, TF_INTERRUPT, 1); }
+        $if ((bits & ATTR_INTERRUPT) != 0) {
+            # entering and leaving an exception of these profiles depends on the exception and on how the program uses the modes
+            $if (arm_application_or_real_time(cx)) { fail(cx, rdp(f, IF_AT), "unsupported_target", "@interrupt is not built for ARMv7-A and ARMv7-R: write the exception entry as a @naked function in $asm"); }
+            wr(tf, TF_INTERRUPT, 1);
+        }
         out_line(cx, "    push {r3, r4, r5, r6, r7, lr}");
         bare_location(cx, rdp(f, IF_AT));
         th_stack_test(cx, rd(tf, TF_FRAME) + narrow_outgoing(cx, f, 4, true));
@@ -120,16 +124,23 @@ $fn: th_runtime(ptr cx) -> void {
     out_line(cx, "    bl mvc_bare_report");
     bare_routine_end(cx, "mvc_bare_stack");
     bare_routine(cx, "mvc_fault_entry");
-    out_line(cx, "    movs r0, #4");
-    out_line(cx, "    mov r1, lr");
-    out_line(cx, "    tst r1, r0");
-    out_line(cx, "    bne 1f");
-    out_line(cx, "    mrs r2, msp");
-    out_line(cx, "    b 2f");
-    out_line(cx, "1:");
-    out_line(cx, "    mrs r2, psp");
-    out_line(cx, "2:");
-    out_line(cx, "    ldr r2, [r2, #24]");
+    $if (arm_application_or_real_time(cx)) {
+        # reached from the exception table of the program, in an exception mode: both interrupt kinds off; the line reported is the link
+        # register of that mode, which lies past the instruction by an amount that depends on the exception
+        out_line(cx, "    cpsid if");
+        out_line(cx, "    mov r2, lr");
+    } $else {
+        out_line(cx, "    movs r0, #4");
+        out_line(cx, "    mov r1, lr");
+        out_line(cx, "    tst r1, r0");
+        out_line(cx, "    bne 1f");
+        out_line(cx, "    mrs r2, msp");
+        out_line(cx, "    b 2f");
+        out_line(cx, "1:");
+        out_line(cx, "    mrs r2, psp");
+        out_line(cx, "2:");
+        out_line(cx, "    ldr r2, [r2, #24]");
+    }
     th_constant(cx, "r0", BARE_FAULT);
     out_line(cx, "    movs r1, #0");
     out_line(cx, "    bl mvc_bare_stack");

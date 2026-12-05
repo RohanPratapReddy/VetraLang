@@ -61,13 +61,18 @@ $const: int64 TARGET_THUMB <- 5;
 $const: int64 TARGET_WASM32 <- 6;
 $const: int64 TARGET_XTENSA <- 7;
 $const: int64 TARGET_AVR <- 8;
-# the core of a Cortex-M build
+# the core of a 32 bit Arm build, whose code is Thumb: the Cortex-M cores, then the application and real time profiles of ARMv7
 $const: int64 X_CORE <- 856;
 $const: int64 CORE_ARMV6M <- 1;
 $const: int64 CORE_ARMV7M <- 2;
 $const: int64 CORE_ARMV7EM <- 3;
 $const: int64 CORE_ARMV8M_BASE <- 4;
 $const: int64 CORE_ARMV8M_MAIN <- 5;
+$const: int64 CORE_ARMV7A <- 6;
+$const: int64 CORE_ARMV7R <- 7;
+# whether the core takes exceptions as the application and real time profiles do, with banked registers and a table of instructions, and
+# not as a Cortex-M does
+$fn: arm_application_or_real_time(ptr cx) -> bool { $ret load_i64(cx + X_CORE) == CORE_ARMV7A || load_i64(cx + X_CORE) == CORE_ARMV7R; }
 
 $fn: rd(ptr p, int64 off) -> int64 { $ret load_i64(p + off); }
 $fn: wr(ptr p, int64 off, int64 v) -> void { store_i64(p + off, v); }
