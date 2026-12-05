@@ -17,17 +17,18 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
-| 4 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
-| 5 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
-| 6 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index fetch and memory probe 8c28c499d); package forms and add-on signature wait for the owner |
-| 7 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (fourteenth pass e41e29ab2); recheck VF-60 once committed |
-| 8 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (build signals 2ec7a6756); `$vetrac_version`, `$bench` and coverage wait for the compiler |
-| 9 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (fourteenth pass 1ba19b0cd); switches for `vetra test`, rest of the explain registry, `doc --open`, `$shared_settings`, relocatable install, strict sandbox; let `VETRAC_FLAGS` add only restricting switch words, no manifest key (accepted 2026-12-05); `vcmd` unit tests wait for the owner |
-| 10 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (845f6bd3d, 6501ce2c4); about 66 `_base` modules without a direct test; signed and binary unsigned wrap review; `$sys_exit` users with threads |
-| 11 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (random engines, Brotli writer, XML paths, route table da1a76177); Brotli in pieces, address translation, rest of edge ingress, XML transform, columnar arrays, logging outputs |
+| 1 | `mvc`: struct and function modification forms (owner, 2026-12-05) | `docs/conventions/struct,classes-and-functions.md` | `vdk/tools/vetrac/mvc`, `vlib/mvc` | add, update, remove and create for structs and functions; takes the next free slot |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
+| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
+| 6 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
+| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index fetch and memory probe 8c28c499d); package forms and add-on signature wait for the owner |
+| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (fourteenth pass e41e29ab2); recheck VF-60 once committed |
+| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (build signals 2ec7a6756); `$vetrac_version`, `$bench` and coverage wait for the compiler |
+| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (fourteenth pass 1ba19b0cd); switches for `vetra test`, rest of the explain registry, `doc --open`, `$shared_settings`, relocatable install, strict sandbox; let `VETRAC_FLAGS` add only restricting switch words, no manifest key (accepted 2026-12-05); `vcmd` unit tests wait for the owner |
+| 11 | system libraries | [library-plan.md](library-plan.md), `docs/std/core`, `docs/std/systems`, `docs/non-std/sys`, `system.vcf` | `vlib/_base` except math | Y list (845f6bd3d, 6501ce2c4); about 66 `_base` modules without a direct test; signed and binary unsigned wrap review; `$sys_exit` users with threads |
+| 12 | service libraries | `docs/std` service families, `docs/non-std/net`, `services.vcf` | `vlib/stdlib` | L list (random engines, Brotli writer, XML paths, route table da1a76177); Brotli in pieces, address translation, rest of edge ingress, XML transform, columnar arrays, logging outputs |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
@@ -534,6 +535,11 @@ Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast in
 ## Owner: structs and functions first (2026-12-05)
 
 Owner: follow the recommendations on the wrapper conflicts and check structs and functions first. Record: [structs-and-functions.md](structs-and-functions.md). Compiler order: its Section 3, then the receiver rule, then constructors and parent calls, then the other spellings, together with the wrapper steps that need them. Mixed type values and run time attributes only in dynamic files; native builds refuse them.
+
+## Owner: compiler accepts all conventions; `mvc` struct and function updates (2026-12-05)
+
+- `compl` accepts and implements every language convention of `docs/conventions`: structs and functions first, then file by file, recorded in `convention-coverage.md`; nothing is accepted as a silent no-op.
+- Later, `mvc` also accepts creating, updating, removing and adding to structs and functions (the `$` creates, `@` modifies forms). `mvc` stays minimal otherwise.
 
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
