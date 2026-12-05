@@ -392,6 +392,7 @@ $fn: stmt_asm(ptr cx) -> void {
     lex_next(cx);
     accept_op(cx, op1(58));
     $var: bool here <- true;
+    $var: bool targeted <- false;
     $var: ptr ins <- arena_alloc(cx, 6 * 8);
     $var: int64 ni <- 0;
     $var: int64 out <- 0 - 1;
@@ -403,7 +404,12 @@ $fn: stmt_asm(ptr cx) -> void {
             lex_next(cx);
             $if (!accept_op(cx, op2(60, 45)) && !accept_op(cx, op1(58))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "<-"); }
             $if (name_is(kp, kn, "$target")) {
-                $if (rd(cx, L_KIND) == K_STR) { here <- name_is(rd(cx, L_VAL) as ptr, rd(cx, L_SFX), "x86_64"); lex_next(cx); }
+                $if (rd(cx, L_KIND) == K_STR) {
+                    targeted <- true;
+                    $if (target_a64(cx)) { here <- name_is(rd(cx, L_VAL) as ptr, rd(cx, L_SFX), "aarch64"); }
+                    $else { here <- name_is(rd(cx, L_VAL) as ptr, rd(cx, L_SFX), "x86_64"); }
+                    lex_next(cx);
+                }
             } $else $if (name_is(kp, kn, "$in")) {
                 $var: bool paren <- accept_op(cx, op1(40));
                 $loop {
@@ -441,7 +447,12 @@ $fn: stmt_asm(ptr cx) -> void {
     lex_next(cx);
     lex_next(cx);
     $if (rd(cx, C_UNSAFE) == 0) { diag_emit(cx, E_BAD_STATEMENT, at, "$asm is written inside $unsafe only"); }
-    $if (here) {
+    # the assembler below writes x86-64 instructions only: on another target a block meant for it (or for no named target) is refused, never
+    # assembled into the wrong instruction set
+    $if (here && target_a64(cx)) {
+        $if (targeted) { diag_emit(cx, E_UNSUPPORTED, at, "$asm for aarch64: compl has no assembler for this instruction set"); }
+        $else { diag_emit(cx, E_UNSUPPORTED, at, "$asm without $target is x86-64 assembly: name the target (\"x86_64\") to leave the block out of an aarch64 build"); }
+    } $else $if (here) {
         $var: ptr a <- arena_alloc(cx, 48);
         wr(a, 0, arena_alloc(cx, ASM_MAX) as int64); wr(a, 16, src as int64); wr(a, 24, start); wr(a, 32, p);
         $if (assemble(cx, a, at)) {

@@ -7,9 +7,10 @@
 # The model is that of the x86-64 back end: every temporary and local lives in a frame slot below x29; each operation loads its operands
 # into x0 and x1, computes and stores. x16, x17 are scratch for addresses and constants. Calls between functions of the program pass the
 # first eight arguments in x0..x7 and the rest on the stack. Atomics use exclusive pairs (Armv8.0, no LSE needed).
-# Not written for this target, and refused by name: foreign symbols ("$extern"), system calls whose structures or arguments differ and have
-# no translation below, the packed operations numbered 256 and up that reach this file without a form below (the full compiler lowers gather,
-# scatter and masked loads and stores to lane code before this file is reached).
+# Foreign symbols ("$extern") are called through the dynamic loader. Not written for this target, and refused by name: "$asm" blocks
+# meant for it, system calls whose structures or arguments differ and have no translation below, the packed operations numbered 256 and up
+# that reach this file without a form below (the full compiler lowers gather, scatter and masked loads and stores to lane code before this
+# file is reached).
 
 $fn: target_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 2; }
 
@@ -1032,6 +1033,58 @@ $fn: a64_gen_function(ptr cx, int64 fi) -> void {
     }
     arena_release(cx, mark);
 }
+# ---- foreign symbols (Linux AArch64, the procedure call standard of the architecture) ----------------------------------------------
+# From the compiler's convention (parameter i in x_i) to the C convention: integers in x0.. in order, floating values in d0.. in order, narrow
+# signed integers extended. Variadic arguments of this system go in the same registers as named ones, so a variadic call keeps its registers.
+# The address of the symbol is read from the word of the record the loader fills. The result is left in x0 in the form compiled code holds.
+$fn: a_ext_thunk(ptr cx, ptr rec, int64 off) -> void {
+    $var: int64 n <- load_u8(rec + 40) as int64;
+    $var: int64 variadic <- load_u8(rec + 49) as int64;
+    # stp x29, x30, [sp, #-16]!; mov x29, sp
+    ai(cx, 0xA9BF7BFD); ai(cx, 0x910003FD);
+    $var: int64 ni <- 0;
+    $var: int64 nf <- 0;
+    $var: int64 k <- 0;
+    $while (k < n) {
+        $var: int64 c <- load_u8(rec + 41 + k) as int64;
+        $if (c == 102) {
+            # a fixed floating parameter of a variadic function would move the variadic ones
+            $if (variadic != 0) { diag_emit(cx, E_UNSUPPORTED, 0, "a variadic foreign function with a floating parameter on aarch64-linux"); }
+            # fmov d_nf, x_k
+            a2r(cx, 0x9E670000, nf, k);
+            nf <- nf + 1;
+        } $else {
+            # sources never lie below their destinations, so moving in order overwrites nothing still needed
+            $var: int64 ty <- 0;
+            $if (c == 98) { ty <- 2; } $else $if (c == 119) { ty <- 3; } $else $if (c == 100) { ty <- 4; }
+            a_norm(cx, ni, k, ty);
+            ni <- ni + 1;
+        }
+        k <- k + 1;
+    }
+    # adrp x16, add x16 (the record's loader word); ldr x16, [x16]; blr x16
+    a_address(cx, 16, X_GFIX, X_NGFIX, off + 16);
+    ai(cx, 0xF9400210); ai(cx, 0xD63F0200);
+    $var: int64 r <- load_u8(rec + 48) as int64;
+    $if (r == 102) { ai(cx, 0x9E660000); }
+    $else $if (r == 98 || r == 66) { ai(cx, 0x53001C00); }
+    $else $if (r == 119 || r == 87) { ai(cx, 0x53003C00); }
+    $else $if (r == 100 || r == 68) { ai(cx, 0x2A0003E0); }
+    $else $if (r == 111) { ai(cx, 0x12000000); }
+    # ldp x29, x30, [sp], #16; ret
+    ai(cx, 0xA8C17BFD); ai(cx, 0xD65F03C0);
+}
+$fn: a64_foreign(ptr cx) -> void {
+    $var: int64 o <- ext_next(cx, 0);
+    $while (o >= 0) {
+        $var: ptr rec <- rd(cx, Y_GDATA) as ptr + o;
+        $if (rd(rec, 32) == 1) {
+            store_i64(rec + 8, ELF_BASE + x_pos(cx));
+            a_ext_thunk(cx, rec, o);
+        } $else { diag_emit(cx, E_UNSUPPORTED, 0, "\"$asm\" blocks on aarch64-linux (compl assembles x86-64 instructions only)"); }
+        o <- ext_next(cx, o + 16);
+    }
+}
 # the runtime entry and the trap stubs, emitted before any function
 $fn: a64_begin(ptr cx) -> void {
     wr(cx, X_CODE, arena_alloc(cx, CODE_CAP) as int64);
@@ -1046,6 +1099,16 @@ $fn: a64_begin(ptr cx) -> void {
     wr(cx, X_NCFIX, 1);
     wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx)); wr(rd(cx, X_CFIX) as ptr, 8, 0 - 1);
     ai(cx, 0x94000000);
+    # with foreign symbols the C streams are flushed before the process ends: the result is kept in x19, fflush(0) is called through the
+    # slot the loader fills (adrp and add patched when the dynamic segment is laid out)
+    $if (ext_symbols(cx) > 0) {
+        a_mov(cx, 19, 0);
+        a_const(cx, 0, 0);
+        wr(cx, C_DYNFIX, x_pos(cx));
+        ai(cx, 0x90000010); ai(cx, 0x91000210);
+        ai(cx, 0xF9400210); ai(cx, 0xD63F0200);
+        a_mov(cx, 0, 19);
+    }
     a_const(cx, 8, 94); ai(cx, 0xD4000001);
     # trap stubs: the same exit codes as x86-64
     $var: int64 k <- 1;
@@ -1056,7 +1119,7 @@ $fn: a64_begin(ptr cx) -> void {
     }
 }
 $fn: a64_finish(ptr cx) -> void {
-    $if (ext_symbols(cx) > 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols (\"$extern\") on aarch64-linux"); $ret; }
+    a64_foreign(cx);
     $var: int64 mi <- rd(cx, B_ENTRY) - 1;
     $if (mi < 0 || mi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, mi), 40) < 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
     $var: ptr mr <- fn_rec(cx, mi);

@@ -21,14 +21,14 @@ installed.
 | x86-64 macOS | `x86_64-macos` (refused) | not written | not written |
 | x86-64 FreeBSD | `x86_64-freebsd` (refused) | not written | not written |
 | x86-64 NetBSD, OpenBSD | no name yet (refused as unknown) | not written | not written |
-| ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | not written |
+| ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 not written |
 | ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
 | ARM64 NetBSD, OpenBSD, Android, iOS | no name yet | not written | not written |
 | RISC-V 64 Linux | `riscv64-linux` (refused) | not written | not written |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | none | not written | not written |
 | AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
 
-The seed folders hold tracked sources only for `x86_64/LINUX`. The x86-64 Linux first stage contains parts named for ARM and RISC-V emitters;
+Besides `x86_64/LINUX`, the seed folders hold tracked sources for `v0.0.0/aarch64/LINUX` (section 6). The x86-64 Linux first stage contains parts named for ARM and RISC-V emitters;
 what they cover has not been examined and nothing is claimed for them.
 
 ## 2. What a new target needs
@@ -100,8 +100,31 @@ code a program names is x86-64 code; a handler with `SA_SIGINFO`, whose context 
 instruction when it is installed. Gather, scatter and masked loads and stores are not refused: the full compiler lowers them lane by lane before
 this back end (seen on 2026-12-05: `lang/simd_memory.vtra` compiles for `aarch64-linux`, with the compiler before this change too).
 
-Refused by name on this target: foreign symbols, system calls that have no translation, sync regions that carry a target list.
+Foreign symbols (`$extern`), **bytes** (a probe compiled, its pieces decoded, the dynamic section and relocations read with the host's
+tools; never run): the image names the loader `/lib/ld-linux-aarch64.so.1` and `libc.so.6`, `libm.so.6`, each symbol has an
+`R_AARCH64_GLOB_DAT` relocation on a word of the record, loadable segments of the dynamic part are aligned to 64 KiB, and the C streams are
+flushed before the process ends. For each symbol a piece of code moves the compiler's argument registers to the procedure call standard
+(integers in `x0`.., floating values in `d0`.., narrow signed integers extended) and calls through that word. Limits as on x86-64 (at most
+six scalar parameters, variadic arguments integers or pointers); a variadic function with a floating fixed parameter is refused. A 32-bit
+float result is passed back with the whole register, as on x86-64.
+
+Refused by name on this target: `$asm` blocks that are meant for it or name no target (compl assembles x86-64 instructions only; a block
+with `$target <- "x86_64"` is left out of an ARM64 build), system calls that have no translation, sync regions that carry a target list.
 
 Not examined: libraries, engines and kernels of the tree under this target; memory ordering of the library's lock-free code, which was written
-for x86-64; thread creation. A `compl` that runs on ARM64 still targets x86-64 unless `--target=aarch64-linux` is given. There is no ARM64
-assembler seed.
+for x86-64; thread creation. A `compl` that runs on ARM64 still targets x86-64 unless `--target=aarch64-linux` is given.
+
+## 6. ARM64 Linux seed v0.0.0 as written
+
+`vetra/vdk/tools/vetrac/seed/v0.0.0/aarch64/LINUX/`. **Written, never run.** The assembler seed (`seed.s` with `lexer.inc`, `tables.inc`,
+`decl.inc`, `stmt.inc`, `expr.inc`) follows the x86-64 seed function by function, in A64: the same language, a single pass that emits code,
+a static ELF image. It was assembled on the x86-64 host with `llvm-mc-21` without errors or undefined symbols, and the instruction words it
+emits were decoded one by one with the same tool. It has not been linked or executed.
+
+| Piece | State |
+| :--- | :--- |
+| `seed.s` and parts | **written**; assembles |
+| first stage | no copy: `build.sh` joins the x86-64 parts, which already hold the first stage's ARM64 emitter, and names `--target=aarch64` on every call |
+| `build.sh` | **written**: seed, smoke program, first stage built by the seed and then by itself to a fixpoint, bytecode replay, one refusal; stops on any host that is not ARM64 Linux |
+| differences from the x86-64 seed | a call with more than six arguments or parameters is refused (the x86-64 seed emits wrong code for it); tables have bounds checks; the output's segment is aligned to 64 KiB; a division by zero stops at `brk` |
+| v0.0.1, v0.0.2 | **not written**: both emit x86-64 only; each needs an ARM64 emitter in place of its x86-64 parts |
