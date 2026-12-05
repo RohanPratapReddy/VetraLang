@@ -795,3 +795,8 @@ Not built, and what each needs:
    AVR vector tables and I/O addresses.
 4. Needs an owner decision on a configuration: Xtensa `@interrupt` functions and exchanging atomics; the original and reduced AVR cores.
 5. Families without a back end: page 29, Section 8.
+
+Later on 2026-12-05, all **written and syntax compiled only, nothing run** (`mvc` rebuilds itself with the stable compiler): generators, time types
+and literals, further asynchronous words, rendezvous channels (79a2fad0b, page 30); a work stealing pool for several cores, queue and sequence locks,
+a reservation for the lower scheduling bands, source lines in lock reports, a kernel task adapter (e1f1a9745, page 33); CMSIS-RTOS2 and FreeRTOS
+bindings, AVR program memory reads, nine more AVR chips (0eb069e1c) and `--format=esp` (7318e5c46, page 29).
