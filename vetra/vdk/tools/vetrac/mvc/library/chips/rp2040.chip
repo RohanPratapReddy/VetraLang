@@ -1,0 +1,21 @@
+# RP2040 (two Cortex-M0+; the start up code runs one). Facts from the maker's data sheet.
+# The flash is on the board: give its size with --chip-set=code.size=... or in a description of your own.
+target: armv6m
+startup: cortex-m
+vtor: yes
+vectors: 32
+code.origin: 0x10000000
+code.size: unestablished
+# the six banks of SRAM seen as one block
+data.origin: 0x20000000
+data.size: 264K
+data.load: copy
+stack.least: 2K
+stack.margin: 64
+# The boot ROM copies the first 256 bytes of the flash into SRAM, checks the CRC in the last four and runs them. These words are mvc's own
+# boot block, written from the register descriptions of the data sheet. It sets the serial interface for plain reads (command 0x03, 24 bit
+# address, 32 bit frames, clock divided by 4), which every serial NOR flash knows, then enters the program behind the block:
+#   SSI at 0x18000000: SSIENR=0, BAUDR=4, CTRLR0=0x001f0300, SPI_CTRLR0 (0x180000f4)=0x03000218, CTRLR1=0, SER=1, SSIENR=1
+#   VTOR=0x10000100; the stack pointer and the entry are the first two words there
+boot: rp2040
+boot.words: 0x21004b0a 0x21046099 0x49096159 0x49096019 0x60014809 0x60592100 0x61192101 0x48076099 0x60084907 0xf380c803 0x47088808 0x18000000 0x001f0300 0x03000218 0x180000f4 0x10000100 0xe000ed08

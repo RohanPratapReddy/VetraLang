@@ -96,10 +96,135 @@ $fn: chip_startup_avr(ptr cx, ptr b) -> void {
     }
 }
 
+# ---- what the 32 bit chips share --------------------------------------------------------------------------------------------------------
+$fn: chip_copies(ptr cx) -> bool { $ret chip_is(cx, "data.load", "copy"); }
+# the CRC-32 of the polynomial 0x04c11db7, bits from the top, starting with all ones and not inverted: the check of the boot block of rp2040
+$fn: chip_crc(int64 crc, int64 byte) -> int64 {
+    crc <- crc ^ (byte <&s 24);
+    $var: int64 k <- 0;
+    $while (k < 8) {
+        $var: int64 top <- crc & 0x80000000;
+        crc <- (crc <&s 1) & 0xffffffff;
+        $if (top != 0) { crc <- crc ^ 0x04c11db7; }
+        k <- k + 1;
+    }
+    $ret crc;
+}
+$fn: chip_word_line(ptr cx, ptr b, int64 v) -> void { chip_with(cx, b, "    .word ", v, ""); }
+# the boot block, given as words in the description (boot.words). rp2040: at most 63 words, filled up to 252 bytes and followed by their CRC.
+$fn: chip_boot_block(ptr cx, ptr b) -> void {
+    $var: ptr boot <- chip_need(cx, "boot");
+    $if (str_eq(boot, "none")) { $ret; }
+    $var: bool checked <- str_eq(boot, "rp2040");
+    $if (!checked && !str_eq(boot, "rp2350")) { chip_bad_value(cx, "boot", "none, rp2040 or rp2350"); }
+    $var: ptr words <- chip_need(cx, "boot.words");
+    chip_line(cx, b, "    .section .mvc.boot,\"a\",%progbits\n    .p2align 2");
+    $var: ptr at <- alloc(cx, 8);
+    $var: int64 count <- 0;
+    $var: int64 crc <- 0xffffffff;
+    $loop {
+        $var: ptr word <- chip_word_at(cx, words, at);
+        $if (word as int64 == 0) { $break; }
+        $var: int64 v <- chip_digits(word);
+        $if (v < 0 || v > 0xffffffff) { chip_bad_value(cx, "boot.words", "numbers of 32 bits"); }
+        chip_word_line(cx, b, v);
+        $var: int64 k <- 0;
+        $while (k < 4) { crc <- chip_crc(crc, (v >&s (8 * k)) & 255); k <- k + 1; }
+        count <- count + 1;
+    }
+    $if (!checked) { $ret; }
+    $if (count > 63) { chip_bad_value(cx, "boot.words", "at most 63 words for the boot block of rp2040"); }
+    $while (count < 63) {
+        chip_word_line(cx, b, 0);
+        $var: int64 k <- 0;
+        $while (k < 4) { crc <- chip_crc(crc, 0); k <- k + 1; }
+        count <- count + 1;
+    }
+    chip_word_line(cx, b, crc);
+}
+
+# ---- Cortex-M ---------------------------------------------------------------------------------------------------------------------------
+# the name of the handler of a system exception, or null for a reserved place
+$fn: chip_exception_name(ptr cx, int64 n) -> ptr {
+    $var: int64 core <- rd(cx, X_CORE);
+    $var: bool main_line <- core == CORE_ARMV7M || core == CORE_ARMV7EM || core == CORE_ARMV8M_MAIN;
+    $if (n == 2) { $ret "mvc_nmi"; }
+    $if (n == 3) { $ret "mvc_hard_fault"; }
+    $if (n == 4 && main_line) { $ret "mvc_mem_manage"; }
+    $if (n == 5 && main_line) { $ret "mvc_bus_fault"; }
+    $if (n == 6 && main_line) { $ret "mvc_usage_fault"; }
+    $if (n == 7 && core == CORE_ARMV8M_MAIN) { $ret "mvc_secure_fault"; }
+    $if (n == 11) { $ret "mvc_svc_call"; }
+    $if (n == 12 && main_line) { $ret "mvc_debug_monitor"; }
+    $if (n == 14) { $ret "mvc_pend_sv"; }
+    $if (n == 15) { $ret "mvc_sys_tick"; }
+    $ret 0 as ptr;
+}
+$fn: chip_thumb_handler(ptr cx, ptr b, ptr name) -> void {
+    $if (chip_defines(cx, name)) {
+        chip_text_line(cx, b, "    .globl ", name, "");
+        $ret;
+    }
+    chip_text_line(cx, b, "    .weak ", name, "");
+    chip_text_line(cx, b, "    .thumb_set ", name, ", mvc_default_vector");
+}
+$fn: chip_thumb_function(ptr cx, ptr b, ptr name) -> void {
+    chip_text_line(cx, b, "    .section .mvc.init,\"ax\",%progbits\n    .p2align 2\n    .globl ", name, "");
+    chip_text_line(cx, b, "    .type ", name, ",%function\n    .thumb_func");
+    chip_text_line(cx, b, "", name, ":");
+}
+# r0 up to r1 <- zero, or copied from r2
+$fn: chip_thumb_memory(ptr cx, ptr b) -> void {
+    $if (chip_copies(cx)) {
+        chip_line(cx, b, "    ldr r0, =__mvc_data_start\n    ldr r1, =__mvc_data_end\n    ldr r2, =__mvc_data_load\n    b 2f");
+        chip_line(cx, b, "1:\n    ldr r3, [r2]\n    str r3, [r0]\n    adds r2, #4\n    adds r0, #4\n2:\n    cmp r0, r1\n    blo 1b");
+    }
+    chip_line(cx, b, "    ldr r0, =__mvc_bss_start\n    ldr r1, =__mvc_bss_end\n    movs r2, #0\n    b 4f");
+    chip_line(cx, b, "3:\n    str r2, [r0]\n    adds r0, #4\n4:\n    cmp r0, r1\n    blo 3b");
+}
+$fn: chip_startup_cortex(ptr cx, ptr b) -> void {
+    $var: int64 irqs <- chip_number(cx, "vectors");
+    $if (irqs > 480) { chip_bad_value(cx, "vectors", "the number of external interrupts, at most 480"); }
+    $var: bool relocates <- chip_is(cx, "vtor", "yes");
+    $if (!relocates && !chip_is(cx, "vtor", "no")) { chip_bad_value(cx, "vtor", "yes or no"); }
+    chip_line(cx, b, "    .syntax unified\n    .thumb");
+    chip_boot_block(cx, b);
+    chip_line(cx, b, "    .section .vectors,\"a\",%progbits\n    .p2align 2\n    .globl mvc_vectors\nmvc_vectors:");
+    chip_line(cx, b, "    .word __mvc_stack_top\n    .word mvc_reset");
+    $var: int64 n <- 2;
+    $while (n < 16) {
+        $var: ptr name <- chip_exception_name(cx, n);
+        $if (name as int64 != 0) { chip_text_line(cx, b, "    .word ", name, ""); }
+        $else { chip_line(cx, b, "    .word 0"); }
+        n <- n + 1;
+    }
+    $var: int64 k <- 0;
+    $while (k < irqs) { chip_text_line(cx, b, "    .word ", chip_number_name(cx, "mvc_irq_", k), ""); k <- k + 1; }
+    chip_thumb_function(cx, b, "mvc_reset");
+    # a loader or a boot block may arrive here with another stack and another vector table
+    chip_line(cx, b, "    ldr r0, =__mvc_stack_top\n    mov sp, r0");
+    $if (relocates) { chip_line(cx, b, "    ldr r0, =mvc_vectors\n    ldr r1, =0xe000ed08\n    str r0, [r1]"); }
+    chip_thumb_memory(cx, b);
+    chip_line(cx, b, "    bl main\n5:\n    b 5b\n    .ltorg");
+    chip_thumb_function(cx, b, "mvc_default_vector");
+    # the fault entry of the bare runtime reads the link register of the exception, which this branch keeps
+    $if (bare_on(cx)) { chip_line(cx, b, "    ldr r0, =mvc_fault_entry\n    bx r0\n    .ltorg"); }
+    $else { chip_line(cx, b, "    cpsid i\n6:\n    b 6b"); }
+    n <- 2;
+    $while (n < 16) {
+        $var: ptr name <- chip_exception_name(cx, n);
+        $if (name as int64 != 0) { chip_thumb_handler(cx, b, name); }
+        n <- n + 1;
+    }
+    k <- 0;
+    $while (k < irqs) { chip_thumb_handler(cx, b, chip_number_name(cx, "mvc_irq_", k)); k <- k + 1; }
+}
+
 $fn: chip_startup(ptr cx, ptr b) -> void {
     $var: ptr kind <- chip_need(cx, "startup");
     $var: int64 target <- rd(cx, X_TARGET);
     chip_text_line(cx, b, "# start up code written by mvc for the chip ", rdp(cx, X_CHIP_NAME), "");
     $if (str_eq(kind, "avr") && target == TARGET_AVR) { chip_startup_avr(cx, b); }
+    $else $if (str_eq(kind, "cortex-m") && target == TARGET_THUMB) { chip_startup_cortex(cx, b); }
     $else { chip_bad_value(cx, "startup", "the start up code of the target (avr, cortex-m, riscv or xtensa), or none"); }
 }
