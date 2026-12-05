@@ -1,0 +1,339 @@
+$lang: 6;
+# route_table.vtra : the route table of a gateway (docs/non-std/net/lib-net-edge-library.md section 4.1): which route a
+# request with a host, a method and a path belongs to. Pure computation over a table that holds its own copy of the
+# text. A route has a host ("" for any, a name, or "*." and a suffix for any name below it), a path pattern, a kind, a
+# set of methods as bits the caller assigns, a priority and the caller's number of the upstream cluster.
+# Kinds: GW_EXACT (the whole path), GW_TEMPLATE (segments, where "{name}" stands for one segment that is not empty; at
+# most eight) and GW_PREFIX (the start of the path, ending at a segment boundary). Regular expression routes, the
+# request pipeline, header changes and rewriting are not built.
+# Precedence: a route with a host before one without (a whole name before a wildcard, a longer suffix before a shorter
+# one), then exact before template before the longest prefix, then the lowest priority. A method that fits none of the
+# best routes of a path is answered GW_METHOD_NOT_ALLOWED with the methods they take; shorter routes are not tried.
+#   gw_table_clear(&mut GwTable t)
+#   gw_route_add(&mut t, host, pattern, kind, methods, priority, cluster) -> int64
+#       0; ERR_EDGE_INVALID_CONFIG (text, kind, no method, table full); ERR_EDGE_ROUTE_CONFLICT (the same host and
+#       pattern for a method already routed, or two templates of one priority that some path would match both)
+#   gw_route_match(&t, host, method, path, &mut GwMatch m) -> int64
+#       path is the normalised path without query: it starts with "/", has no empty, "." or ".." segment before its end
+#       and no blank, control, "?" or "#" octet; host is without port and compares without regard to ASCII case.
+#       0, GW_METHOD_NOT_ALLOWED, ERR_EDGE_GATEWAY_ROUTE_NOT_FOUND or ERR_EDGE_INVALID_CONFIG (host or path not as said)
+#   gw_route_cluster(&t, route) -> uint64          gw_param_name(&t, route, k) -> &[uint8]
+#       the k-th captured value of a match is path[m.param_at[k] : m.param_at[k] + m.param_length[k]]
+
+$import: ./errors;
+
+$const: int64 GW_METHOD_NOT_ALLOWED <- 405;
+
+$const: uint64 GW_EXACT <- 0;
+$const: uint64 GW_TEMPLATE <- 1;
+$const: uint64 GW_PREFIX <- 2;
+
+$const: uint64 GW_MOST_ROUTES <- 64;
+$const: uint64 GW_MOST_TEXT <- 8192;
+$const: uint64 GW_MOST_PATTERN <- 512;
+$const: uint64 GW_MOST_HOST <- 255;
+$const: uint64 GW_MOST_PARAMS <- 8;
+$const: uint64 GW_MOST_PATH <- 8192;
+
+$struct: GwRoute {
+    uint64 host_at;
+    uint64 host_length;
+    uint64 pattern_at;
+    uint64 pattern_length;
+    uint64 kind;
+    uint64 methods;
+    uint64 priority;
+    uint64 cluster;
+}
+
+$struct: GwTable {
+    uint64 count;
+    uint64 used;
+    Arr[uint8:8192] text;
+    Arr[GwRoute:64] routes;
+}
+
+$struct: GwMatch {
+    uint64 route;
+    uint64 allowed;
+    uint64 params;
+    Arr[uint64:8] param_at;
+    Arr[uint64:8] param_length;
+}
+
+$fn: _gw_fold(c: uint8) -> uint8 {
+    $if (c >= 'A' && c <= 'Z') { $ret c + 32; }
+    $ret c;
+}
+
+$fn: _gw_name_octet(c: uint8) -> bool {
+    $ret (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+# a normalised path
+$fn: _gw_path_ok(path: &[uint8], most: uint64) -> bool {
+    $var: uint64 n <- path.len();
+    $if (n == 0 || n > most || path[0] != '/') { $ret false; }
+    $var: uint64 start <- 1;
+    $var: uint64 i <- 1;
+    $while (i <= n) {
+        $if (i == n || path[i] == '/') {
+            $var: uint64 size <- i - start;
+            $if (size == 0 && i < n) { $ret false; }
+            $if (size == 1 && path[start] == '.') { $ret false; }
+            $if (size == 2 && path[start] == '.' && path[start + 1] == '.') { $ret false; }
+            start <- i + 1;
+        } $elif (path[i] <= 32 || path[i] == 127 || path[i] == '?' || path[i] == '#') {
+            $ret false;
+        }
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: _gw_host_ok(host: &[uint8], route: bool) -> bool {
+    $var: uint64 n <- host.len();
+    $if (n > GW_MOST_HOST) { $ret false; }
+    $var: uint64 i <- 0;
+    $if (route && n > 0 && host[0] == '*') {
+        $if (n < 3 || host[1] != '.') { $ret false; }
+        i <- 2;
+    }
+    $while (i < n) {
+        $var: uint8 c <- host[i];
+        $if (c <= 32 || c >= 127 || c == '*' || c == '/') { $ret false; }
+        $if (route && c == ':') { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+# the end of the segment that starts at "at"
+$fn: _gw_segment_end(text: &[uint8], at: uint64, end: uint64) -> uint64 {
+    $var: uint64 i <- at;
+    $while (i < end && text[i] != '/') { i += 1; }
+    $ret i;
+}
+
+# braces stand only around a whole segment, with a name between them
+$fn: _gw_template_ok(pattern: &[uint8]) -> bool {
+    $var: uint64 n <- pattern.len();
+    $var: uint64 at <- 1;
+    $var: uint64 params <- 0;
+    $while (at <= n) {
+        $var: uint64 end <- _gw_segment_end(pattern, at, n);
+        $if (end > at && pattern[at] == '{') {
+            $if (end - at < 3 || pattern[end - 1] != '}') { $ret false; }
+            $var: uint64 i <- at + 1;
+            $while (i < end - 1) { $if (!_gw_name_octet(pattern[i])) { $ret false; } i += 1; }
+            params += 1;
+        } $else {
+            $var: uint64 i <- at;
+            $while (i < end) { $if (pattern[i] == '{' || pattern[i] == '}') { $ret false; } i += 1; }
+        }
+        at <- end + 1;
+    }
+    $ret params <= GW_MOST_PARAMS;
+}
+
+# how two templates relate: 0 no path matches both, 1 some path does, 2 they match the same paths
+$fn: _gw_templates(t: &GwTable, a_at: uint64, a_length: uint64, b: &[uint8]) -> uint64 {
+    $var: uint64 a_end <- a_at + a_length;
+    $var: uint64 x <- a_at + 1;
+    $var: uint64 y <- 1;
+    $var: bool same <- true;
+    $loop {
+        $var: uint64 xe <- _gw_segment_end(t.text[0:8192], x, a_end);
+        $var: uint64 ye <- _gw_segment_end(b, y, b.len());
+        $var: bool xp <- xe > x && t.text[x] == '{';
+        $var: bool yp <- ye > y && b[y] == '{';
+        $if (xp != yp) {
+            # a value is never empty
+            $if ((xp && ye == y) || (yp && xe == x)) { $ret 0; }
+            same <- false;
+        } $elif (!xp) {
+            $if (xe - x != ye - y) { $ret 0; }
+            $var: uint64 i <- 0;
+            $while (i < xe - x) { $if (t.text[x + i] != b[y + i]) { $ret 0; } i += 1; }
+        }
+        $if (xe >= a_end || ye >= b.len()) {
+            $if (xe < a_end || ye < b.len()) { $ret 0; }
+            $break;
+        }
+        x <- xe + 1;
+        y <- ye + 1;
+    }
+    $if (same) { $ret 2; }
+    $ret 1;
+}
+
+$fn: _gw_same(t: &GwTable, at: uint64, length: uint64, other: &[uint8], fold: bool) -> bool {
+    $if (other.len() != length) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < length) {
+        $var: uint8 a <- t.text[at + i];
+        $var: uint8 b <- other[i];
+        $if (fold) { a <- _gw_fold(a); b <- _gw_fold(b); }
+        $if (a != b) { $ret false; }
+        i += 1;
+    }
+    $ret true;
+}
+
+$pub $fn: gw_table_clear(t: &mut GwTable) {
+    t.count <- 0;
+    t.used <- 0;
+    $ret;
+}
+
+$pub $fn: gw_route_add(t: &mut GwTable, host: &[uint8], pattern: &[uint8], kind: uint64, methods: uint64, priority: uint64, cluster: uint64) -> int64 {
+    $if (kind > GW_PREFIX || methods == 0 || !_gw_host_ok(host, true) || !_gw_path_ok(pattern, GW_MOST_PATTERN)) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $if (kind == GW_TEMPLATE && !_gw_template_ok(pattern)) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $if (t.count >= GW_MOST_ROUTES || t.used > GW_MOST_TEXT || host.len() + pattern.len() > GW_MOST_TEXT - t.used) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $var: uint64 i <- 0;
+    $while (i < t.count) {
+        $if (t.routes[i].kind == kind && (t.routes[i].methods & methods) != 0 && _gw_same(t, t.routes[i].host_at, t.routes[i].host_length, host, true)) {
+            $if (kind == GW_TEMPLATE) {
+                $var: uint64 relation <- _gw_templates(t, t.routes[i].pattern_at, t.routes[i].pattern_length, pattern);
+                $if (relation == 2 || (relation == 1 && t.routes[i].priority == priority)) { $ret ERR_EDGE_ROUTE_CONFLICT; }
+            } $elif (_gw_same(t, t.routes[i].pattern_at, t.routes[i].pattern_length, pattern, false)) {
+                $ret ERR_EDGE_ROUTE_CONFLICT;
+            }
+        }
+        i += 1;
+    }
+    $var: uint64 n <- t.count;
+    t.routes[n].host_at <- t.used;
+    t.routes[n].host_length <- host.len();
+    i <- 0;
+    $while (i < host.len()) { t.text[t.used] <- host[i]; t.used <- t.used + 1; i += 1; }
+    t.routes[n].pattern_at <- t.used;
+    t.routes[n].pattern_length <- pattern.len();
+    i <- 0;
+    $while (i < pattern.len()) { t.text[t.used] <- pattern[i]; t.used <- t.used + 1; i += 1; }
+    t.routes[n].kind <- kind;
+    t.routes[n].methods <- methods;
+    t.routes[n].priority <- priority;
+    t.routes[n].cluster <- cluster;
+    t.count <- n + 1;
+    $ret 0;
+}
+
+# 0 when the host does not fit; otherwise a rank that is higher for a more particular host
+$fn: _gw_host_rank(t: &GwTable, route: uint64, host: &[uint8]) -> uint64 {
+    $var: uint64 at <- t.routes[route].host_at;
+    $var: uint64 n <- t.routes[route].host_length;
+    $if (n == 0) { $ret 1; }
+    $if (t.text[at] != '*') {
+        $if (_gw_same(t, at, n, host, true)) { $ret 1000; }
+        $ret 0;
+    }
+    # the suffix with its leading dot, after at least one octet
+    $var: uint64 suffix <- n - 1;
+    $if (host.len() <= suffix || !_gw_same(t, at + 1, suffix, host[host.len() - suffix:host.len()], true)) { $ret 0; }
+    $ret 1 + suffix;
+}
+
+$fn: _gw_path_fits(t: &GwTable, route: uint64, path: &[uint8]) -> bool {
+    $var: uint64 at <- t.routes[route].pattern_at;
+    $var: uint64 n <- t.routes[route].pattern_length;
+    $if (t.routes[route].kind == GW_EXACT) { $ret _gw_same(t, at, n, path, false); }
+    $if (t.routes[route].kind == GW_PREFIX) {
+        $if (path.len() < n || !_gw_same(t, at, n, path[0:n], false)) { $ret false; }
+        $ret path.len() == n || t.text[at + n - 1] == '/' || path[n] == '/';
+    }
+    $var: uint64 end <- at + n;
+    $var: uint64 x <- at + 1;
+    $var: uint64 y <- 1;
+    $loop {
+        $var: uint64 xe <- _gw_segment_end(t.text[0:8192], x, end);
+        $var: uint64 ye <- _gw_segment_end(path, y, path.len());
+        $if (xe > x && t.text[x] == '{') {
+            $if (ye == y) { $ret false; }
+        } $elif (!_gw_same(t, x, xe - x, path[y:ye], false)) {
+            $ret false;
+        }
+        $if (xe >= end || ye >= path.len()) { $ret xe >= end && ye >= path.len(); }
+        x <- xe + 1;
+        y <- ye + 1;
+    }
+    $ret false;
+}
+
+# the captured values of a template route that fits the path
+$fn: _gw_capture(t: &GwTable, route: uint64, path: &[uint8], m: &mut GwMatch) {
+    $var: uint64 end <- t.routes[route].pattern_at + t.routes[route].pattern_length;
+    $var: uint64 x <- t.routes[route].pattern_at + 1;
+    $var: uint64 y <- 1;
+    $loop {
+        $var: uint64 xe <- _gw_segment_end(t.text[0:8192], x, end);
+        $var: uint64 ye <- _gw_segment_end(path, y, path.len());
+        $if (xe > x && t.text[x] == '{' && m.params < GW_MOST_PARAMS) {
+            m.param_at[m.params] <- y;
+            m.param_length[m.params] <- ye - y;
+            m.params <- m.params + 1;
+        }
+        $if (xe >= end || ye >= path.len()) { $break; }
+        x <- xe + 1;
+        y <- ye + 1;
+    }
+    $ret;
+}
+
+$pub $fn: gw_route_match(t: &GwTable, host: &[uint8], method: uint64, path: &[uint8], m: &mut GwMatch) -> int64 {
+    m.route <- 0;
+    m.allowed <- 0;
+    m.params <- 0;
+    $if (method == 0 || !_gw_host_ok(host, false) || !_gw_path_ok(path, GW_MOST_PATH)) { $ret ERR_EDGE_INVALID_CONFIG; }
+    $var: uint64 best <- 0;
+    $var: uint64 chosen <- GW_MOST_ROUTES;
+    $var: uint64 i <- 0;
+    $while (i < t.count && i < GW_MOST_ROUTES) {
+        $var: uint64 rank <- _gw_host_rank(t, i, host);
+        $if (rank != 0 && _gw_path_fits(t, i, path)) {
+            # host first, then the kind, then the length of a prefix
+            $var: uint64 score <- rank * 1048576 + (3 - t.routes[i].kind) * 65536;
+            $if (t.routes[i].kind == GW_PREFIX) { score += t.routes[i].pattern_length; }
+            $if (score > best) {
+                best <- score;
+                chosen <- GW_MOST_ROUTES;
+                m.allowed <- 0;
+            }
+            $if (score == best) {
+                m.allowed <- m.allowed | t.routes[i].methods;
+                $if ((t.routes[i].methods & method) != 0 && (chosen == GW_MOST_ROUTES || t.routes[i].priority < t.routes[chosen].priority)) { chosen <- i; }
+            }
+        }
+        i += 1;
+    }
+    $if (best == 0) { $ret ERR_EDGE_GATEWAY_ROUTE_NOT_FOUND; }
+    $if (chosen == GW_MOST_ROUTES) { $ret GW_METHOD_NOT_ALLOWED; }
+    m.route <- chosen;
+    $if (t.routes[chosen].kind == GW_TEMPLATE) { _gw_capture(t, chosen, path, m); }
+    $ret 0;
+}
+
+$pub $fn: gw_route_cluster(t: &GwTable, route: uint64) -> uint64 {
+    $if (route >= t.count || route >= GW_MOST_ROUTES) { $ret 0; }
+    $ret t.routes[route].cluster;
+}
+
+# the name between the braces of the k-th value of a template route; empty past the last one
+$pub $fn: gw_param_name(t: &GwTable, route: uint64, k: uint64) -> &[uint8] {
+    $if (route >= t.count || route >= GW_MOST_ROUTES || t.routes[route].kind != GW_TEMPLATE) { $ret t.text[0:0]; }
+    $var: uint64 end <- t.routes[route].pattern_at + t.routes[route].pattern_length;
+    $var: uint64 x <- t.routes[route].pattern_at + 1;
+    $var: uint64 seen <- 0;
+    $loop {
+        $var: uint64 xe <- _gw_segment_end(t.text[0:8192], x, end);
+        $if (xe > x && t.text[x] == '{') {
+            $if (seen == k) { $ret t.text[x + 1:xe - 1]; }
+            seen += 1;
+        }
+        $if (xe >= end) { $break; }
+        x <- xe + 1;
+    }
+    $ret t.text[0:0];
+}
+
+$export: $all;
