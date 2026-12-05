@@ -840,3 +840,15 @@ header; MIPS and PowerPC are unconfirmed for device registers), and the kernel l
 barriers on SPARC, MSP430, AVR, Xtensa, WebAssembly and, refused by the assembler, ARMv4T, ARMv5TE and ARMv6K; `hardware/mmio` and
 `kernel/deferred` on MSP430 (32 bit accesses); the `library/kernel` facade where compare and swap or 32 bit atomics are missing. The
 firmware facade stays x86_64 only by design.
+
+Following pass of 2026-12-05, **written, compiled and assembled only, nothing run**: the original AVR instruction set, far AVR program memory,
+XMEGA (0a2d8a715; the reduced AVRrc core is **not built** and stays refused by name); RV32 with floating registers (bd8090a23); tracked mutexes
+across cores and read copy update (60a6a55f6, page 33, Sections 6.3, 6.4); bindings for ThreadX and RT-Thread (c737c0177, page 29, Section 10);
+fault reports of Windows development programs (b7fb69a87, page 28); device barriers on SPARC, Xtensa, AVR and MSP430 (526febf1f); the memory
+mapped bus and deferred work on MSP430 and a refusal by name for the `library/kernel` facade without 32 bit compare and swap (1872fccea).
+Still open of the ordered list: null and wild access reports on macOS and the BSD systems (their signal records have to be established from their
+headers); Zephyr, NuttX and other systems, and interrupt forms, event flags, timers and memory pools of the bound ones; chip descriptions, start
+up code and linker scripts for x86, ARM state, MSP430, MIPS, LoongArch, Hexagon, PowerPC and SPARC (none written in this pass; TI's MSP430x2xx
+guide is at hand, a part's memory map from its data sheet is still to be fetched); chip clocks, watchdogs, peripherals and second cores; lock free
+structures with several writers; whatever else pages 28 and 29 list as not written. Not possible as things stand: device barriers on WebAssembly
+(no device) and on ARMv4T, ARMv5TE and ARMv6K (no maker document for the coprocessor operation was read).
