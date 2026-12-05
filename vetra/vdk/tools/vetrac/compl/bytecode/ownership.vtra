@@ -67,7 +67,14 @@ $fn: mod_in(ptr cx, int64 m, ptr part, int64 pl) -> bool {
 # for the storage of a list made key material change under its owner)
 $fn: own_strict(ptr cx) -> bool {
     $var: int64 m <- rd(cx, P_MOD);
-    $ret m != rd(cx, P_PRELUDE) && (rd(cx, C_FLAGS) & F_SEED) == 0 && (!mod_trusted(cx, m) || mod_crypto(cx, m));
+    $ret m != rd(cx, P_PRELUDE) && (rd(cx, C_FLAGS) & F_SEED) == 0 && (!own_lenient(cx, m) || mod_crypto(cx, m));
+}
+# "--strict-tree": the ownership and shared reference rules of program sources for the libraries, engines, kernels and tools of the tree too, the
+# compiler's own sources aside. For finding what stands in the way of narrowing the exemption; nothing asks for it by itself
+$const: int64 F_STRICTTREE <- 8192;
+$fn: own_lenient(ptr cx, int64 m) -> bool {
+    $if (!mod_trusted(cx, m)) { $ret false; }
+    $ret (rd(cx, C_FLAGS) & F_STRICTTREE) == 0 || mod_in(cx, m, "/vetrac/compl/", 14);
 }
 $fn: mod_crypto(ptr cx, int64 m) -> bool {
     $if (m < 0 || m >= rd(cx, M_COUNT)) { $ret false; }
@@ -197,6 +204,11 @@ $fn: own_place_shape(ptr cx) -> bool {
     $if (tok_is_op(cx, op1(42))) { part <- true; lex_next(cx); }
     $var: bool place <- false;
     $if (rd(cx, L_KIND) == K_IDENT || at_word(cx, "$cslf")) {
+        # a variable of a module is never moved out of it: naming it whole takes what it owns just as a part does
+        $if (rd(cx, L_KIND) == K_IDENT && loc_find(cx, tok_ptr(cx), tok_len(cx)) < 0) {
+            $var: int64 ci <- const_find(cx, tok_ptr(cx), tok_len(cx));
+            $if (ci >= 0 && rd(const_rec(cx, ci), 56) == 1) { part <- true; }
+        }
         lex_next(cx);
         $loop {
             $if (tok_is_op(cx, op1(46))) {
@@ -388,7 +400,7 @@ $fn: dyn_expand(ptr cx) -> void {
             $if (rd(rd(s, 16) as ptr, i * 16) == rd(c, 0)) {
                 mod_select(cx, rd(c, 24) >&s 40);
                 $var: int64 fi <- find_method(cx, rd(rd(s, 16) as ptr, i * 16 + 8), rd(c, 8) as ptr, rd(c, 16));
-                $if (fi >= 0 && !mod_trusted(cx, rd(fn_rec(cx, fi), 128))) { recv_check(cx, fi, rd(c, 24) & 1099511627775, 0); }
+                $if (fi >= 0 && !own_lenient(cx, rd(fn_rec(cx, fi), 128))) { recv_check(cx, fi, rd(c, 24) & 1099511627775, 0); }
             }
             i <- i + 1;
         }
@@ -428,7 +440,7 @@ $fn: own_mutates_name(ptr np, int64 nl) -> bool {
         || name_is(np, nl, "drain") || name_is(np, nl, "swap_remove") || name_is(np, nl, "retain") || name_is(np, nl, "grow") || name_is(np, nl, "release");
 }
 $fn: own_shared_diag(ptr cx, int64 at) -> void { diag_emit(cx, E_BORROW, at, "nothing may be changed through a shared reference; take &mut (E0596)"); }
-$fn: own_shared_rule(ptr cx) -> bool { $ret own_strict(cx) && !mod_trusted(cx, rd(cx, P_MOD)); }
+$fn: own_shared_rule(ptr cx) -> bool { $ret own_strict(cx) && !own_lenient(cx, rd(cx, P_MOD)); }
 $fn: ty_is_shared_ref(ptr cx, int64 t) -> bool { $ret t >= T_USER && ty_is_ref(cx, t) && rd(ty_rec(cx, t), 48) == 0; }
 $fn: own_slot_shared(ptr cx, int64 slot) -> bool {
     $if (!own_shared_rule(cx)) { $ret false; }
@@ -633,7 +645,7 @@ $fn: own_call_note(ptr cx) -> void {
     # a trait object for reading only
     $if (rd(w, OW_SLICE) != 0 && rd(w, OW_HOPS) == 0 && ty_is_dyn(cx, t)) { own_dyn_call(cx, t, np, nl, rd(w, OW_AT)); $ret; }
     $var: int64 fi <- find_method(cx, t, np, nl);
-    $if (fi >= 0 && !mod_trusted(cx, rd(fn_rec(cx, fi), 128))) {
+    $if (fi >= 0 && !own_lenient(cx, rd(fn_rec(cx, fi), 128))) {
         $if (rd(w, OW_SELF) != 0) { recv_edge(cx, rd(cx, P_FN), fi); }
         $if (rd(w, OW_SHARED) != 0) { recv_check(cx, fi, rd(w, OW_AT), 0); }
         $if (held) { recv_check(cx, fi, rd(w, OW_AT), 1); }
@@ -1578,7 +1590,7 @@ $fn: slw_source(ptr cx) -> int64 {
 }
 # the expression that starts here is handed to the plain "[T]" parameter k of the function recorded at callee
 $fn: slw_argument(ptr cx, ptr callee, int64 k) -> void {
-    $if (!own_shared_rule(cx) || mod_trusted(cx, rd(callee, 128))) { $ret; }
+    $if (!own_shared_rule(cx) || own_lenient(cx, rd(callee, 128))) { $ret; }
     $var: int64 from <- slw_source(cx);
     $if (from == 0) { $ret; }
     $var: ptr s <- slw_state(cx);
@@ -1596,7 +1608,7 @@ $fn: slw_argument(ptr cx, ptr callee, int64 k) -> void {
 # written has to be declared "&mut [T]"
 $const: int64 SLW_AS_VALUE <- 1099511627776;
 $fn: slw_as_value(ptr cx, ptr callee) -> void {
-    $if (!own_shared_rule(cx) || mod_trusted(cx, rd(callee, 128))) { $ret; }
+    $if (!own_shared_rule(cx) || own_lenient(cx, rd(callee, 128))) { $ret; }
     $var: int64 k <- 0;
     $while (k < rd(callee, 24) && k < MAX_PARAMS) {
         $var: int64 pt <- fn_ptype(callee, k);

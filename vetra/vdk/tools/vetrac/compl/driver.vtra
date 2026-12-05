@@ -43,6 +43,7 @@ $fn: driver_usage() -> void {
     out_str(2, "  --poison                 fill every stack frame with 0xAB at function entry (finds slots read before they are written)\n");
     out_str(2, "  --library-copies         refuse \"<- *reference\" of a value that holds containers in the libraries of the tree too\n");
     out_str(2, "  --integer-slash          refuse \"/\" between integers in the libraries and tools of the tree too\n");
+    out_str(2, "  --strict-tree            the ownership and shared reference rules of programs for the libraries, engines, kernels and tools of the tree too\n");
     out_str(2, "  --disable=name,name      switch language features off in the program: exceptions classes inheritance dynamic_dispatch containers\n                           generics state_machines async floats simd tensors gpu python_layout dynamic_values\n  --enable=name            switch on a feature that is off by default (python_layout, dynamic_values)\n  --preset=kernel          the kernel rules for the program (always on for the kernels of the tree)\n");
     out_str(2, "  -o file                  output file\n  --target=name            x86_64-linux (default)\n  -O0 .. -O3               optimisation level\n");
     out_str(2, "  --profile=dev|release    checks of the generated code\n  --check                  compile and check, write nothing\n  --ssa                    block parameters from the frame slots\n");
@@ -273,6 +274,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         $else $if (name_is(arg, str_len(arg), "--poison")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_POISON); }
         $else $if (name_is(arg, str_len(arg), "--library-copies")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_LIBCOPY); }
         $else $if (name_is(arg, str_len(arg), "--integer-slash")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_INTSLASH); }
+        $else $if (name_is(arg, str_len(arg), "--strict-tree")) { wr(cx, C_FLAGS, rd(cx, C_FLAGS) | F_STRICTTREE); }
         $else $if (name_is(arg, str_len(arg), "--preset=kernel")) { wr(cx, C_SWOFF, rd(cx, C_SWOFF) | SW_KERNEL); }
         $else $if (str_len(arg) > 10 && mem_eq(arg, "--disable=", 10)) {
             $var: int64 swb <- switch_list((arg + 10) as ptr);

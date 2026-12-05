@@ -4781,7 +4781,7 @@ $fn: coerce(ptr cx, int64 want) -> bool {
         $if (ty_pointee(cx, t) == ty_pointee(cx, want) && (rd(ty_rec(cx, t), 48) == 1 || rd(ty_rec(cx, want), 48) == 0)) { wr(cx, P_T, want); $ret true; }
         $if (cls_derives(cx, ty_pointee(cx, t), ty_pointee(cx, want)) && (rd(ty_rec(cx, t), 48) == 1 || rd(ty_rec(cx, want), 48) == 0)) { wr(cx, P_T, want); $ret true; }
         # the libraries of the toolchain tree may pass "&x" where "&mut" is taken: their output parameters move from "&T" to "&mut T" one signature at a time
-        $if (ty_pointee(cx, t) == ty_pointee(cx, want) && mod_trusted(cx, rd(cx, P_MOD))) { wr(cx, P_T, want); $ret true; }
+        $if (ty_pointee(cx, t) == ty_pointee(cx, want) && own_lenient(cx, rd(cx, P_MOD))) { wr(cx, P_T, want); $ret true; }
         p_fail(cx, E_TYPE_MISMATCH, "reference types differ"); $ret false;
     }
     $if (ty_is_ref(cx, t) && want == T_PTR) { wr(cx, P_T, want); $ret true; }

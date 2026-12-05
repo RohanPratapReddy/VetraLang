@@ -86,6 +86,7 @@
 | `<*&>`, `<&*>` into a declared scalar dropped the secret mark (VF-58) | fixed | a scalar local named alone is written as a variable; `lang/err_bits_secret_assign`, `_mirror`. A write through `&mut` still loses the mark (the documented limit). A target in parentheses is refused (`lang/err_bits_paren_target*`) |
 | A borrow of a local left its function through a call (VF-60, VP-LIB-43) | fixed for program sources | results and written arguments of a call count as holding what could be borrowed for them; each function records which parameters it stores in statics or into other parameters, settled over the whole program (function values by signature, overridable methods by name); `lang/err_borrow_*`, `lang/borrow_*`. The rule is conservative: a result that can hold a view of an argument counts as holding it even when the body builds it otherwise. Not followed: raw pointers, the trusted library tree, views of local lists (the list is kept) |
 | A sliced local list was never released (VF-59) | fixed where the views are provably local | views are followed through the function: element access, `len`, sub-slices, copies into other variables, and functions that keep the slice (or `&$list`) parameter private; facts now hold across modules (dependencies are compiled first), so lists returned by library functions are released too: 20,000 `Sha256Hasher::oneshot` and `HmacSha256::compute` pairs peak at 0.4 MB (160 MB before). A list stays (leaks, safely) when a view is stored outside the frame, returned, captured, passed to a function judged later or not private, walked by `$for`, or when the list is filled more than once or a view variable is declared before the list. `lang/list_sliced_released`, `lang/list_view_escapes_kept`. **Found:** the borrow checker accepts a slice of a local list that is stored in a static, returned or boxed (the program is only safe because such a list is not released); refusing these is open |
+| A module variable that owns storage could be copied whole (`$var: Held two <- one;`), giving a second name; growth through one then faulted the other | fixed for program sources | a module variable named whole counts as a place that owns its storage: copying, returning or passing it by value is refused (E11340), borrowing and `clone()` stay; `lang/err_module_value_*`, `lang/module_value_borrowed_and_cloned` |
 | A constant changed through a field, element or `&mut`; an element of a constant array assigned (faulted at run time) | fixed | refused (E11207); what lies behind a pointer, reference or slice held by a constant is not part of it; `lang/err_const_*`, `lang/const_holds_pointer`. Methods that change their receiver are not judged against constants (open) |
 | `at_exit` races and forked children | fixed | places are claimed and filled by compare and exchange; one thread runs the hooks and another one ending the process waits; a hook belongs to the process that registered it; `lang/at_exit_fork` |
 | Feature switches and the kernel profile (owner, 2026-12-04) | built and applied to the tree's kernels | below; `lang/err_switch_*`, `lang/switch_kernel_allowed` |
@@ -94,6 +95,45 @@
 Library causes fixed: float members `to_bits()`, `is_nan()`, `is_infinite()`, `is_finite()`, `abs()`; text and byte slices convert both ways (one type in the level one B rules); `$await call()?` waits before it tries; `&function`; `$slice(pointer, count)`; `$buf[T:n]` types; `$fence(...)`; the wrapping operators `+% -% *%` and their compound forms; arguments of the numbered system call builtins take any integer.
 
 Library sources reported, not edited: `_base/ucf/ucf.vtra` imports standard library modules that do not exist (`core::value_container`, `core::hash::digest`, ...); `_base/stdio/direct/terminal.vtra` calls `io_is_tty` without importing `console`; `_base/stdio/scan.vtra` and `_base/crypto/os_entropy.vtra` use `-w`, which is no operator (`-%` is).
+
+## What files of the toolchain tree are exempt from (report and proposal, 2026-12-05)
+
+A file below the folder `vetra` that holds the prelude is trusted. The compiler's own sources, the prelude and seed builds are exempt as well. In a
+trusted file, unless it belongs to the cryptographic libraries (`vlib/stdlib/crypto`, `vlib/_base/crypto`):
+
+| Not checked in the tree | Refusal a program gets |
+| :--- | :--- |
+| a second name for storage a container owns: copying out of a field, element, reference or module variable (`<- *reference` is checked with `--library-copies`) | E11340 (E0507) |
+| use of a container, or of a structure holding one, after it was moved | E11340 (E0382) |
+| a container moved, grown or shrunk while an element of it is borrowed | E11340 (E0505 and the element rules) |
+| a borrow of a local leaving through a call, a container or a static (VF-60); a closure with references put into a container | E11340 (E0597) |
+
+Exempt for every trusted file, the cryptographic libraries included:
+
+| Not checked in the tree | Refusal a program gets |
+| :--- | :--- |
+| writing or calling a changing method through `&T`, trait objects included; `&[T]` is read only; a function that writes a plain `[T]` parameter declares `&mut [T]` | E11340 (E0596) |
+| `&x` where `&mut T` is taken | E11202 |
+| raw loads, stores and atomic operations, a pointer made from a number, a reference or slice made from a pointer, outside `$unsafe` (foreign calls and `$asm` need `$unsafe` everywhere) | E11125 |
+| a reference left without a value: unset variables, structure literals and constructor fields | E11125 |
+| `/` between integers (checked with `--integer-slash`) | E11210 |
+
+The command line feature switches do not restrict tree files either; that is by design. Checked everywhere: types, one level `clone()` of elements
+that own storage, returning a reference to a local directly, closures that leave their frame, and every run time trap.
+
+Measured: `--strict-tree` (new, off by default, for finding the work) applies the first table and the first two rows of the second (shared
+references, `&x` for `&mut`) to tree files, the compiler's own sources aside; raw memory, null references and `/` are not part of it. `--lib --check --strict-tree` of `engines/math/calculus/grad/ag` stops at the limit of 100 errors (56 second names, 37
+writes through shared references, 7 uses after a move); `grad/gst` gives 81 (42 shared writes, 15 second names, 13 uses after a move, 11 changing
+methods on shared receivers). Each check takes about 95 s with or without the switch.
+
+Proposed narrowing, in this order, nothing tightened yet (owner or main session to decide):
+
+1. Each package owner clears its folder under `--strict-tree`; a cleared folder is added to a list of strict folders in the compiler (as the
+   cryptographic libraries are listed today), so that it cannot fall back. Engines first (`gst`, `ag`), then service libraries, system libraries,
+   tools, kernels.
+2. Within a folder that is not clean yet, second names and uses after a move come first: that is where real shared storage faults were found.
+3. When the list covers the tree, the default is reversed: strict everywhere, and the raw memory, null reference and `/` exemptions are removed one
+   by one as the sources are annotated. The compiler's own sources stay exempt while the seed stage builds them.
 
 ## Work at the end of a process (`at_exit`, `process_exit`)
 
