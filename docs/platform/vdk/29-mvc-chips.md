@@ -227,3 +227,19 @@ AVR-Dx (written 2026-12-05 from the maker's AVR-Dx device pack, objects assemble
 
 Not built: the original AVR core and AVRrc, the XMEGA extended addressing registers, constant data above 64 KiB, and a check of function addresses
 beyond 128 KiB on `atmega2560`.
+
+## 12. Families without a back end: what stands in the way (2026-12-05)
+
+The host linker (GNU `ld` 2.46) links x86 formats only; for every other target an image needs a linker the owner installs, or `--ld`. The pass that
+wrote this list retrieved no documents for these families, so nothing is said about the terms of their makers' sites.
+
+| Family | Assembler on the host | Blocked | What the owner must provide |
+| :--- | :--- | :--- | :--- |
+| MSP430 | `clang` (marked experimental there) | no: work not done | to go beyond objects: a linker; permission to use the maker's instruction set guide, calling convention (EABI) document and device files, if their terms ask for acceptance |
+| MIPS, PIC32 | `clang` (`mips`, `mipsel`) | no: work not done | a linker; for PIC32 the maker's device files and family manuals |
+| PowerPC, SPARC, m68k, LoongArch, Hexagon | `clang` | no: work not done | a linker; a choice of the parts and boards that matter |
+| 8051 and derivatives | none | yes | an assembler and linker (for example the SDCC tools), installed by the owner, or an order that `mvc` write its own assembler and object format; a decision how the language names the code, internal and external memory spaces |
+| PIC10, PIC12, PIC16, PIC18 | none | yes | the maker's assembler (its licence is the owner's to accept) or another one, or the same order for an own assembler; a decision on the banked memory and the hardware call stack |
+| PIC24, dsPIC | none | yes | an assembler and linker; the maker's programmer reference and device files |
+| STM8 | none | yes | an assembler and linker, or the same order; the programming manual and reference manuals |
+| RX, SuperH, TriCore, ARC, C2000 | none | yes | the maker's or another assembler and linker, with the owner's acceptance of any licence; instruction set and calling convention documents |

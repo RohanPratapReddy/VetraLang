@@ -809,3 +809,8 @@ serial flash (b19ad2e94), four AVR-Dx chips (0f051f81a) and the start of the sec
 Still not built after it: the original AVR core and AVRrc, XMEGA extended addressing, AVR constant data above 64 KiB and a check of function
 addresses beyond 128 KiB, RV32 floating registers, tracked locks across cores, read copy update, further real time systems, null and wild pointer
 reports on other operating systems, chip clocks, watchdogs and peripherals, and the families of page 29, Section 8.
+
+Back end pass of 2026-12-05, **written, compiled and assembled only, nothing linked or run**: 32 bit x86 (6c1fecda6, page 28, Section 9) and ARM
+instruction set code for ARMv4T, ARMv5TE, ARMv6K, ARMv7-A and ARMv7-R (51011eee1, page 28, Section 10), with the predicate
+`target_feature = "thumb-mode"`. The next family by popularity is MSP430, then MIPS and PIC32; page 29, Section 12 says which families wait for
+the owner. The other items of the paragraph above are unchanged.
