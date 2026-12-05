@@ -1,0 +1,180 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: generators (meanings: docs/platform/vdk/30-mvc-async.md). A function that returns "$iter[T]" is compiled into a task like an $async
+# function. "$yld value;" puts the value where a result would lie, marks the task and suspends it. A caller pulls the next value by
+# resuming the task: "$var: $iter[T] g <- f(a);" with "g.next(&v)", or "$for x in f(a) { }". A generator that is also $async (by its own
+# mark or the file's) is a stream: it may $await and $yield, so a pull may answer "nothing yet", and "$for $await" is how it is read.
+
+# "$var: $iter[T] name <- generator(arguments);"
+$fn: generator_declare(ptr cx, ptr n, ptr wanted) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr init <- rdp(n, N_C);
+    $var: ptr g <- async_callee(cx, init);
+    $if (!generator_function(g)) { fail(cx, at, "async_handle", "$var: $iter[T] name <- generator(arguments); names the call of a function that returns $iter[T]"); }
+    $var: ptr result <- rdp(rdp(g, G_TYPE), TY_RETURN);
+    $if (!ty_equal(wanted, result)) { fail_types(cx, at, "type_mismatch", "the variable names another value than the generator hands out", result, wanted); }
+    $var: int64 offset <- async_start(cx, g, init);
+    $var: ptr l <- local_add(cx, at, rd(n, N_A), t_ptr(cx));
+    wr(l, LC_OFFSET, offset);
+    task_note(cx, l, TQ_ITER, wanted, 1);
+    wr(rdp(l, LC_TASK), TQ_SOURCE, generator_source(g));
+    defer_task(cx, DF_DROP, offset);
+}
+$fn: generator_source(ptr g) -> int64 {
+    $if ((rd(rdp(g, G_DECL), N_FLAGS) & FL_ASYNC) != 0) { $ret 2; }
+    $ret 1;
+}
+
+# changes bits of the flags of the running task
+$fn: async_flags(ptr cx, ptr at, int64 op, int64 bits) -> void {
+    $var: int64 flags <- ir_value(cx, at, IR_LOAD, add_offset(cx, at, async_task(cx, at), TASK_FLAGS), 0, 0, 4);
+    $var: int64 changed <- ir_value(cx, at, IR_BINARY, flags, ir_constant(cx, at, bits), op, 4);
+    ir_emit(cx, at, IR_STORE, 0, add_offset(cx, at, async_task(cx, at), TASK_FLAGS), changed, 0, 4);
+}
+# "$yld value;"
+$fn: generator_yield(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (async_kind(cx) <= 0) { fail(cx, at, "yield_outside_generator", "$yld value; is a statement of a function that returns $iter[T]"); }
+    async_may_suspend(cx, at);
+    $var: ptr t <- rdp(cx, X_RETURN);
+    $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, rdp(n, N_A), t)), t);
+    $var: int64 d <- load_value(cx, at, v);
+    ir_emit(cx, at, IR_STORE, 0, add_offset(cx, at, async_task(cx, at), TASK_RESULT), d, 0, width_of(t));
+    async_flags(cx, at, B_OR, TASK_YIELDED);
+    async_suspend(cx, at, 0 - 1);
+}
+
+# resumes the generator at the address kept in the local once: 0 it is at its end, 1 a value lies in it, 2 a stream that has none yet
+$fn: generator_pull(ptr cx, ptr at, int64 kept) -> int64 {
+    $var: int64 d <- channel_call(cx, at, "mvc_iter_pull", channel_arguments(cx, channel_word(cx, at, kept), 0, 0, 1), word_bytes(cx));
+    $ret channel_keep(cx, at, d, word_bytes(cx), word_bytes(cx));
+}
+$fn: generator_pulled(ptr cx, ptr at, int64 pulled, int64 which) -> int64 {
+    $ret ir_value(cx, at, IR_COMPARE, channel_word(cx, at, pulled), ir_constant(cx, at, which), C_EQ, word_bytes(cx));
+}
+$fn: generator_value(ptr cx, ptr at, ptr t, int64 kept) -> int64 {
+    $var: int64 where <- add_offset(cx, at, channel_word(cx, at, kept), TASK_RESULT);
+    $ret ir_value(cx, at, IR_LOAD, where, 0, 0, width_of(t));
+}
+
+# "g.next(&v)": true with the next value written to v, false at the end
+$fn: generator_next(ptr cx, ptr n, ptr l) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    wr(rdp(n, N_A), N_FLAGS, NF_LENGTH);
+    $if (rd(rdp(l, LC_TASK), TQ_SOURCE) == 2) { fail(cx, at, "iter_async", "this generator suspends: read it with $for $await"); }
+    need_arguments(cx, n, 1);
+    $var: ptr t <- task_result(l);
+    $var: int64 kept <- channel_keep(cx, at, task_address(cx, at, l), word_bytes(cx), word_bytes(cx));
+    $var: int64 out <- channel_keep(cx, at, expression_as(cx, argument(n, 0), ty_pointer_to(cx, t)), 8, word_bytes(cx));
+    $var: int64 result <- channel_keep(cx, at, ir_constant(cx, at, 0), 1, 1);
+    $var: int64 pulled <- generator_pull(cx, at, kept);
+    $var: int64 done <- ir_label(cx);
+    # a parameter may name a stream after all: a pull without a value and without an end stops the program
+    $var: int64 settled <- ir_label(cx);
+    ir_emit(cx, at, IR_JUMP_ZERO, 0, generator_pulled(cx, at, pulled, 2), 0, settled, 0);
+    channel_trap(cx, at);
+    ir_mark(cx, at, settled);
+    ir_emit(cx, at, IR_JUMP_ZERO, 0, generator_pulled(cx, at, pulled, 1), 0, done, 0);
+    $var: int64 d <- generator_value(cx, at, t, kept);
+    ir_emit(cx, at, IR_STORE, 0, channel_word(cx, at, out), d, 0, width_of(t));
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, result), ir_constant(cx, at, 1), 0, 1);
+    ir_mark(cx, at, done);
+    $ret temporary(cx, t_bool(cx), channel_kept(cx, at, result, 1));
+}
+
+# "$for x in source { }": the source is a generator call, a $iter of this function, or with $await a channel
+$fn: lower_for(ptr cx, ptr n) -> bool {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr source <- rdp(n, N_A);
+    $var: bool awaiting <- (rd(n, N_FLAGS) & 1) != 0;
+    $if (awaiting) { async_may_suspend(cx, at); }
+    $var: int64 names <- list_len(rdp(cx, X_SCOPE));
+    $var: int64 block <- rd(cx, X_BLOCK);
+    $var: int64 space <- rd(cx, X_LOCALS_NEXT);
+    wr(cx, X_BLOCK, names);
+    $var: int64 owed <- defer_count(cx);
+    $var: ptr g <- async_callee(cx, source);
+    $var: ptr l <- task_local(cx, source);
+    $var: ptr t <- 0 as ptr;
+    $var: ptr channel <- 0 as ptr;
+    $var: int64 kind <- 0;
+    $var: int64 kept <- frame_space(cx, at, word_bytes(cx), word_bytes(cx));
+    $var: int64 address <- 0;
+    $if (generator_function(g)) {
+        # a generator made for the loop ends with it
+        $var: int64 offset <- async_start(cx, g, source);
+        defer_task(cx, DF_DROP, offset);
+        address <- local_address(cx, at, offset);
+        t <- rdp(rdp(g, G_TYPE), TY_RETURN);
+        kind <- generator_source(g);
+    } $else $if (l as int64 != 0 && task_kind(l) == TQ_ITER) {
+        address <- task_address(cx, at, l);
+        t <- task_result(l);
+        kind <- rd(rdp(l, LC_TASK), TQ_SOURCE);
+    } $else $if (awaiting && l as int64 == 0 && g as int64 == 0) {
+        $var: ptr v <- lower(cx, source, 0 as ptr);
+        channel <- channel_type(v);
+        $if (channel as int64 == 0) { fail(cx, at, "for_source", "$for $await reads a stream or a channel"); }
+        $if (!async_waits(cx)) { fail(cx, at, "channel_wait", "waiting on a channel suspends an $async function"); }
+        address <- channel_address(cx, at, v);
+        t <- ty_elem(channel);
+    } $else {
+        fail(cx, at, "for_source", "$for reads a generator (a call of a function that returns $iter[T], or a $iter of this function) and with $await a channel; ranges and collections are not built: count with $while");
+    }
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, kept), address, 0, word_bytes(cx));
+    $if (kind == 2 && !awaiting) { fail(cx, at, "iter_async", "this generator suspends: write $for $await"); }
+    $var: int64 slot <- frame_space(cx, at, ty_size(t), ty_align(t));
+    $var: ptr wait <- 0 as ptr;
+    $if (channel as int64 != 0) { wait <- channel_receiver(cx, at, channel, kept); }
+    $var: ptr loop <- alloc(cx, LP_BYTES);
+    wr(loop, LP_NEXT, ir_label(cx));
+    wr(loop, LP_END, ir_label(cx));
+    ir_mark(cx, at, rd(loop, LP_NEXT));
+    wr(cx, X_TEMP, 0);
+    $var: int64 have <- ir_label(cx);
+    $if (channel as int64 != 0) {
+        $var: int64 none <- ir_label(cx);
+        $var: int64 place <- channel_place(cx, at, "mvc_chan_take", channel, kept);
+        channel_jump_null(cx, at, place, none);
+        $var: int64 d <- ir_value(cx, at, IR_LOAD, place, 0, 0, width_of(t));
+        ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, slot), d, 0, width_of(t));
+        channel_received(cx, at, wait);
+        ir_jump(cx, at, have);
+        ir_mark(cx, at, none);
+        # closed and drained: the loop is over
+        $var: int64 closed <- channel_ask(cx, at, "mvc_chan_is_closed", channel_arguments(cx, channel_word(cx, at, kept), 0, 0, 1));
+        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, closed, 0, rd(loop, LP_END), 0);
+        channel_waiting(cx, at, wait);
+        async_suspend(cx, at, 0 - 1);
+        ir_jump(cx, at, rd(loop, LP_NEXT));
+    } $else {
+        $var: int64 pulled <- generator_pull(cx, at, kept);
+        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, generator_pulled(cx, at, pulled, 0), 0, rd(loop, LP_END), 0);
+        $var: int64 settled <- ir_label(cx);
+        ir_emit(cx, at, IR_JUMP_ZERO, 0, generator_pulled(cx, at, pulled, 2), 0, settled, 0);
+        $if (!awaiting) { channel_trap(cx, at); }
+        $else {
+            $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }
+            ir_jump(cx, at, rd(loop, LP_NEXT));
+        }
+        ir_mark(cx, at, settled);
+        $var: int64 d <- generator_value(cx, at, t, kept);
+        ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, slot), d, 0, width_of(t));
+    }
+    ir_mark(cx, at, have);
+    finding_local(cx, at, rd(n, N_D));
+    $var: ptr name <- local_add(cx, at, rd(n, N_D), t);
+    wr(name, LC_OFFSET, slot);
+    $var: ptr loops <- rdp(cx, X_LOOPS);
+    wr(loop, LP_DEFERS, defer_count(cx));
+    list_push(cx, loops, loop as int64);
+    lower_branch(cx, rdp(n, N_B));
+    list_cut(loops, list_len(loops) - 1);
+    ir_jump(cx, at, rd(loop, LP_NEXT));
+    ir_mark(cx, at, rd(loop, LP_END));
+    defers_close(cx, at, owed, false);
+    scope_cut(cx, names);
+    wr(cx, X_BLOCK, block);
+    wr(cx, X_LOCALS_NEXT, space);
+    $ret false;
+}

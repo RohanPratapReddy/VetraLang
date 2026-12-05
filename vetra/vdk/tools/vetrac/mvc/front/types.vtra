@@ -38,6 +38,11 @@ $const: int64 K_FLOAT_LITERAL <- 12;
 $const: int64 K_VIEW <- 13;
 # a typed channel "$chan[T, cap: N]": element and count as in an array, 16 bytes of counts before the places (library/core/channel)
 $const: int64 K_CHAN <- 14;
+# "Duration", "Instant", "Deadline": 64 bits of nanoseconds, each a type of its own (TY_COUNT tells which)
+$const: int64 K_TIME <- 15;
+$const: int64 TM_DURATION <- 1;
+$const: int64 TM_INSTANT <- 2;
+$const: int64 TM_DEADLINE <- 3;
 
 $const: int64 FD_SYM <- 0;
 $const: int64 FD_TYPE <- 8;
@@ -112,7 +117,31 @@ $fn: ty_view(ptr cx, ptr elem) -> ptr {
 }
 $fn: ty_is_scalar(ptr t) -> bool {
     $var: int64 k <- ty_kind(t);
-    $ret k == K_INT || k == K_BOOL || k == K_PTR || k == K_FN || k == K_ENUM || k == K_FLOAT;
+    $ret k == K_INT || k == K_BOOL || k == K_PTR || k == K_FN || k == K_ENUM || k == K_FLOAT || k == K_TIME;
+}
+$fn: time_kind(ptr t) -> int64 { $if (ty_kind(t) != K_TIME) { $ret 0; } $ret rd(t, TY_COUNT); }
+# the time type of a kind, one record each
+$fn: t_time(ptr cx, int64 which) -> ptr {
+    $var: ptr t <- rdp(cx, X_TIME_TYPES + (which - 1) * 8);
+    $if (t as int64 != 0) { $ret t; }
+    t <- ty_new(cx, K_TIME, 8, 8);
+    # 32 bit targets align 64 bit values to their stacks and layouts as they do uint64
+    wr(t, TY_ALIGN, ty_align(t_u64(cx)));
+    wr(t, TY_COUNT, which);
+    wrp(cx, X_TIME_TYPES + (which - 1) * 8, t);
+    $ret t;
+}
+$fn: time_name(int64 which) -> ptr {
+    $if (which == TM_DURATION) { $ret "Duration"; }
+    $if (which == TM_INSTANT) { $ret "Instant"; }
+    $ret "Deadline";
+}
+# the built in time type a name means, or 0: a declaration of the program with the same name comes first
+$fn: time_named(ptr w) -> int64 {
+    $if (str_eq(w, "Duration")) { $ret TM_DURATION; }
+    $if (str_eq(w, "Instant")) { $ret TM_INSTANT; }
+    $if (str_eq(w, "Deadline")) { $ret TM_DEADLINE; }
+    $ret 0;
 }
 $fn: ty_is_float(ptr t) -> bool { $ret ty_kind(t) == K_FLOAT; }
 $fn: ty_is_float_literal(ptr t) -> bool { $ret ty_kind(t) == K_FLOAT_LITERAL; }
@@ -145,6 +174,7 @@ $fn: ty_equal(ptr a, ptr b) -> bool {
     $if (ty_kind(a) != ty_kind(b)) { $ret false; }
     $if (ty_kind(a) == K_INT) { $ret rd(a, TY_SIZE) == rd(b, TY_SIZE) && rd(a, TY_SIGNED) == rd(b, TY_SIGNED); }
     $if (ty_kind(a) == K_FLOAT) { $ret rd(a, TY_SIZE) == rd(b, TY_SIZE); }
+    $if (ty_kind(a) == K_TIME) { $ret rd(a, TY_COUNT) == rd(b, TY_COUNT); }
     $if (ty_kind(a) == K_PTR) {
         $if (rd(a, TY_ELEM) == 0 || rd(b, TY_ELEM) == 0) { $ret rd(a, TY_ELEM) == rd(b, TY_ELEM); }
         $ret ty_equal(ty_elem(a), ty_elem(b));
@@ -165,6 +195,7 @@ $fn: ty_equal(ptr a, ptr b) -> bool {
 $fn: ty_describe(ptr cx, ptr b, ptr t) -> void {
     $var: int64 k <- ty_kind(t);
     $if (k == K_VOID) { buf_str(cx, b, "void"); }
+    $else $if (k == K_TIME) { buf_str(cx, b, time_name(rd(t, TY_COUNT))); }
     $else $if (k == K_BOOL) { buf_str(cx, b, "bool"); }
     $else $if (k == K_LITERAL) { buf_str(cx, b, "integer literal"); }
     $else $if (k == K_INT) { $if (rd(t, TY_SIGNED) != 0) { buf_str(cx, b, "int"); } $else { buf_str(cx, b, "uint"); } buf_dec(cx, b, ty_size(t) * 8); }
@@ -289,16 +320,19 @@ $fn: resolve_type(ptr cx, ptr n) -> ptr {
     $var: int64 k <- rd(n, N_KIND);
     $var: ptr at <- rdp(n, N_TOK);
     $if (k == NT_PTR) { $ret ty_pointer_to(cx, resolve_type_shallow(cx, rdp(n, N_A))); }
-    $if (k >= NT_HANDLE && k <= NT_REQUEST) { fail(cx, at, "async_handle", "$handle, $future, $promise and $request are types of local variables and parameters; elsewhere a task is a ptr"); }
+    $if ((k >= NT_HANDLE && k <= NT_REQUEST) || k == NT_ITER) { fail(cx, at, "async_handle", "$handle, $future, $promise, $request and $iter are types of local variables and parameters; elsewhere a task is a ptr"); }
     $if (k == NT_VIEW) { fail(cx, at, "slice_stored", "a slice is the type of a parameter only (not of a variable, a field, a result or a function pointer)"); }
     $if (k == NT_CHAN) {
         $var: ptr elem <- resolve_type(cx, rdp(n, N_A));
+        $if (rd(n, N_B) == 0) { fail(cx, at, "bad_channel", "a channel states its room: $chan[T, cap: N] (a variable may take it from $chan::new(N))"); }
         $var: int64 count <- constant_integer(cx, rdp(n, N_B));
         $if (!ty_is_scalar(elem) || ty_is_wide(elem) || ty_size(elem) > 8) { fail(cx, at, "bad_channel", "a channel carries scalars and pointers of at most 8 bytes"); }
         $var: int64 limit <- type_size_limit(cx);
-        $if (count == 0) { fail(cx, at, "bad_channel", "a channel without room (cap: 0, a rendezvous) is not built: give it room for one value or more"); }
         $if (count < 0 || count > (limit - 16) // ty_size(elem) || count > 2147483647) { fail(cx, at, "bad_channel", "the room of this channel is above the size limit"); }
-        $var: ptr t <- ty_new(cx, K_CHAN, round_up(16 + count * ty_size(elem), 8), 8);
+        # without room (cap: 0) one place holds the value on its way from the sender to the receiver
+        $var: int64 places <- count;
+        $if (places == 0) { places <- 1; }
+        $var: ptr t <- ty_new(cx, K_CHAN, round_up(16 + places * ty_size(elem), 8), 8);
         wrp(t, TY_ELEM, elem);
         wr(t, TY_COUNT, count);
         $ret t;
@@ -385,6 +419,7 @@ $fn: resolve_type_shallow(ptr cx, ptr n) -> ptr {
     $if (rd(n, N_KIND) != NT_NAME) { $ret resolve_type(cx, n); }
     $var: int64 sym <- rd(n, N_A);
     $var: ptr g <- global_find(cx, sym);
+    $if (g as int64 == 0 && time_named(sym_text(cx, sym)) != 0) { $ret t_time(cx, time_named(sym_text(cx, sym))); }
     $if (g as int64 == 0) { refuse_type_name(cx, rdp(n, N_TOK), sym); }
     $if (rd(g, G_KIND) != GK_TYPE) { fail_name(cx, rdp(n, N_TOK), "unknown_type", "this name is not a type", sym); }
     $if (rd(g, G_STATE) != 2 && rd(rdp(g, G_DECL), N_KIND) == ND_ENUM) { resolve_enum(cx, g); }

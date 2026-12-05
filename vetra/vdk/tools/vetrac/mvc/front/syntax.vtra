@@ -59,6 +59,22 @@ $const: int64 NE_RACE <- 65;
 $const: int64 NT_CHAN <- 66;
 $const: int64 NS_SELECT <- 67;
 $const: int64 NS_SARM <- 68;
+# generators: "$iter[T]", "$for name in source { }" (flags: 1 $await; operands source, body; the name's symbol in the fourth), "$yld value;"
+$const: int64 NT_ITER <- 69;
+$const: int64 NS_FOR <- 70;
+$const: int64 NS_YLD <- 71;
+# "$timeout(d) task", "$deadline(t) task", "$any(a, b)", a literal with a time suffix (nanoseconds in the first operand)
+$const: int64 NE_TIMEOUT <- 72;
+$const: int64 NE_DEADLINE <- 73;
+$const: int64 NE_ANY <- 74;
+$const: int64 NE_TIME <- 75;
+# "$task_group(count) { }", "$shield { }", "$detach storage <- call;", "$backpressure channel;"
+$const: int64 NS_GROUP <- 76;
+$const: int64 NS_SHIELD <- 77;
+$const: int64 NS_DETACH <- 78;
+$const: int64 NS_BACK <- 79;
+# "$var: $semaphore s <- $semaphore::new(n);" and the same of $interval: the initial value is an argument of the library's init
+$const: int64 NF_MADE <- 128;
 # statements
 $const: int64 NS_BLOCK <- 20;
 $const: int64 NS_ASSIGN <- 21;
@@ -110,6 +126,8 @@ $const: int64 FL_WILDCARD <- 4;
 $const: int64 FL_ASYNC <- 16;
 # "$sync $fn"
 $const: int64 FL_SYNC <- 32;
+# a function that returns "$iter[T]": a generator, compiled into a task whatever its mark says
+$const: int64 FL_ITERATOR <- 64;
 # set by the parser when a program writes a reference type, "&mut" or "$move": the borrow check then runs
 $const: int64 X_REFERENCES <- 80;
 
@@ -227,6 +245,7 @@ $fn: task_word(ptr cx, ptr ps) -> int64 {
     $if (at_word(cx, ps, "$future")) { $ret NT_FUTURE; }
     $if (at_word(cx, ps, "$promise")) { $ret NT_PROMISE; }
     $if (at_word(cx, ps, "$request")) { $ret NT_REQUEST; }
+    $if (at_word(cx, ps, "$iter")) { $ret NT_ITER; }
     $ret 0;
 }
 # the node kind of the asynchronous word that stands before an expression, or 0
@@ -278,8 +297,11 @@ $fn: sync_clause(ptr cx, ptr ps) -> void {
     $if (kind == 2) { ok <- sync_one(cx, ps, "$entry", "$exit", "$each"); }
     $if (kind == 3) { ok <- sync_one(cx, ps, "$program", "$seqcst", "$fenced"); }
     $if (kind == 4) {
-        ok <- tok_kind(ps) == T_INT;
-        $if (ok) { advance(ps); $if (tok_kind(ps) == T_IDENT) { advance(ps); } }
+        $if (tok_kind(ps) == T_TIME) { advance(ps); ok <- true; }
+        $else {
+            ok <- tok_kind(ps) == T_INT;
+            $if (ok) { advance(ps); $if (tok_kind(ps) == T_IDENT) { advance(ps); } }
+        }
     }
     $if (kind == 5) { ok <- tok_kind(ps) == T_IDENT || tok_kind(ps) == T_STR; $if (ok) { advance(ps); } }
     $if (!ok) { fail(cx, at, "sync_clause", "this clause of $sync takes: $on a $task, $worker or $process; $at $entry, $exit or $each; $order $program, $seqcst or $fenced; $from, $to and $with a name; $timeout a number and a unit written apart"); }
@@ -432,9 +454,9 @@ $fn: refuse_word(ptr cx, ptr ps) -> void {
     $var: ptr w <- sym_text(cx, tok_val(ps));
     $if (str_eq(w, "$chan")) { fail_name(cx, tok(ps), "unsupported_construct", "a channel is a variable, $var: $chan[T, cap: N] name; mvc has no $chan::new", tok_val(ps)); }
     $if (str_eq(w, "$select")) { fail_name(cx, tok(ps), "unsupported_construct", "$select is a statement of a function", tok_val(ps)); }
-    $if (str_eq(w, "$yld") || str_eq(w, "$iter")) { fail_name(cx, tok(ps), "async_unbuilt", "generators are not built in mvc yet", tok_val(ps)); }
-    $if (str_eq(w, "$timeout") || str_eq(w, "$deadline")) { fail_name(cx, tok(ps), "async_unbuilt", "time limits as words need a time type, which mvc has not: use mvc_within of core/async over a timer of the program", tok_val(ps)); }
-    $if (str_eq(w, "$channel") || str_eq(w, "$stream") || str_eq(w, "$detach") || str_eq(w, "$shield")) { fail_name(cx, tok(ps), "async_unbuilt", "this asynchronous word is proposed and not built", tok_val(ps)); }
+    $if (str_eq(w, "$yld")) { fail_name(cx, tok(ps), "yield_outside_generator", "$yld value; is a statement of a function that returns $iter[T]", tok_val(ps)); }
+    $if (str_eq(w, "$channel") || str_eq(w, "$stream")) { fail_name(cx, tok(ps), "async_unbuilt", "this asynchronous word is proposed and not built: a channel is $chan, a source of many values is a generator read by $for $await", tok_val(ps)); }
+    $if (str_eq(w, "$async_drop")) { fail_name(cx, tok(ps), "async_unbuilt", "asynchronous drop is not built: write the closing steps as an $async function and await it before the scope ends", tok_val(ps)); }
     fail_name(cx, tok(ps), "unsupported_construct", "this construct is not part of mvc", tok_val(ps));
 }
 
@@ -536,11 +558,24 @@ $fn: parse_type(ptr cx, ptr ps) -> ptr {
         n <- node(cx, ps, NT_CHAN, at);
         expect(cx, ps, 91, "[ of $chan[T, cap: N]");
         wrp(n, N_A, parse_type(cx, ps));
-        expect(cx, ps, 44, ", cap: N of $chan[T, cap: N] (a channel always states its room)");
-        $if (!accept_word(cx, ps, "cap")) { fail(cx, tok(ps), "expected_token", "cap: N of $chan[T, cap: N]"); }
-        expect(cx, ps, 58, ": of $chan[T, cap: N]");
-        wrp(n, N_B, parse_expr(cx, ps));
-        expect(cx, ps, 93, "] of $chan[T, cap: N]");
+        # without a room here the binding states it: $var: $chan[T] name <- $chan::new(N);
+        $if (!accept(ps, 93)) {
+            expect(cx, ps, 44, ", cap: N of $chan[T, cap: N]");
+            $if (!accept_word(cx, ps, "cap")) { fail(cx, tok(ps), "expected_token", "cap: N of $chan[T, cap: N]"); }
+            expect(cx, ps, 58, ": of $chan[T, cap: N]");
+            wrp(n, N_B, parse_expr(cx, ps));
+            expect(cx, ps, 93, "] of $chan[T, cap: N]");
+        }
+    } $else $if (at_word(cx, ps, "$semaphore") || at_word(cx, ps, "$interval")) {
+        n <- node(cx, ps, NT_NAME, at);
+        $if (accept_word(cx, ps, "$semaphore")) {
+            wr(cx, X_PERMITS_USED, 1);
+            wr(n, N_A, sym_of(cx, "MvcSemaphore"));
+        } $else {
+            advance(ps);
+            wr(cx, X_TICKS_USED, 1);
+            wr(n, N_A, sym_of(cx, "MvcInterval"));
+        }
     } $else $if (task_word(cx, ps) != 0) {
         $var: int64 kind <- task_word(cx, ps);
         advance(ps);
@@ -663,6 +698,14 @@ $fn: parse_cast(ptr cx, ptr ps) -> ptr {
         $var: ptr n <- node(cx, ps, NE_CAST, at);
         wrp(n, N_A, v);
         wrp(n, N_B, parse_type(cx, ps));
+        # "duration as uint64 in ms": the count of whole units
+        $if (accept_word(cx, ps, "in")) {
+            $var: int64 scale <- 0;
+            $if (tok_kind(ps) == T_IDENT) { scale <- time_unit(sym_text(cx, tok_val(ps))); }
+            $if (scale == 0) { fail(cx, tok(ps), "bad_unit", "a time unit of ns or more is expected after in: ns, us, ms, s, Min, Hr, Day or Wk"); }
+            advance(ps);
+            wr(n, N_C, scale);
+        }
         taller(cx, n, v);
         v <- n;
     }
@@ -695,14 +738,30 @@ $fn: parse_unary(ptr cx, ptr ps) -> ptr {
         leave(ps);
         $ret n;
     }
-    $if (at_word(cx, ps, "$race")) {
+    $if (at_word(cx, ps, "$race") || at_word(cx, ps, "$any")) {
         enter(cx, ps);
         wr(cx, X_TASKS_USED, 1);
+        $var: int64 kind <- NE_ANY;
+        $if (at_word(cx, ps, "$race")) { kind <- NE_RACE; }
         $var: ptr at <- advance(ps);
-        $var: ptr n <- node(cx, ps, NE_RACE, at);
-        expect(cx, ps, 40, "( after $race");
+        $var: ptr n <- node(cx, ps, kind, at);
+        expect(cx, ps, 40, "( after $race or $any");
         wrp(n, N_A, parse_items(cx, ps, n));
         expect(cx, ps, 41, ")");
+        leave(ps);
+        $ret n;
+    }
+    $if (at_word(cx, ps, "$timeout") || at_word(cx, ps, "$deadline")) {
+        enter(cx, ps);
+        wr(cx, X_TASKS_USED, 1);
+        $var: int64 kind <- NE_DEADLINE;
+        $if (at_word(cx, ps, "$timeout")) { kind <- NE_TIMEOUT; }
+        $var: ptr at <- advance(ps);
+        $var: ptr n <- node(cx, ps, kind, at);
+        wrp(n, N_A, parse_limit(cx, ps));
+        wrp(n, N_B, parse_unary(cx, ps));
+        taller(cx, n, rdp(n, N_A));
+        taller(cx, n, rdp(n, N_B));
         leave(ps);
         $ret n;
     }
@@ -780,6 +839,12 @@ $fn: parse_primary(ptr cx, ptr ps) -> ptr {
         $var: ptr n <- node(cx, ps, NE_INT, at);
         wr(n, N_A, tok_val(ps));
         wr(n, N_B, rd(at, TK_FLAGS));
+        advance(ps);
+        $ret n;
+    }
+    $if (k == T_TIME) {
+        $var: ptr n <- node(cx, ps, NE_TIME, at);
+        wr(n, N_A, tok_val(ps));
         advance(ps);
         $ret n;
     }
@@ -903,6 +968,15 @@ $fn: end_statement(ptr cx, ptr ps) -> void {
     $if (at_punct(ps, 125)) { $ret; }
     fail(cx, tok(ps), "expected_token", "; after the statement");
 }
+# "$chan::new(n)", "$semaphore::new(n)" or "$interval::new(period)": the argument
+$fn: parse_made(ptr cx, ptr ps, ptr word) -> ptr {
+    $var: ptr at <- tok(ps);
+    $if (!accept_word(cx, ps, word) || !accept(ps, OP_PATH) || !accept_word(cx, ps, "new")) { fail(cx, at, "expected_token", "the initial value of this variable is written word::new(argument)"); }
+    expect(cx, ps, 40, "( after new");
+    $var: ptr v <- parse_expr(cx, ps);
+    expect(cx, ps, 41, ") after the argument of new");
+    $ret v;
+}
 # "$var:" or "$const:" after the keyword: optional type, name, optional initial value
 $fn: parse_binding(ptr cx, ptr ps, int64 kind, ptr at) -> ptr {
     expect(cx, ps, 58, ": after $var or $const");
@@ -912,9 +986,22 @@ $fn: parse_binding(ptr cx, ptr ps, int64 kind, ptr at) -> ptr {
         $var: ptr nx <- tok(ps) + TK_BYTES;
         $if (rd(nx, TK_KIND) == T_PUNCT && (rd(nx, TK_VAL) == OP_ASSIGN || rd(nx, TK_VAL) == 59)) { untyped <- true; }
     }
+    $var: ptr maker <- 0 as ptr;
+    $if (at_word(cx, ps, "$semaphore")) { maker <- "$semaphore"; }
+    $if (at_word(cx, ps, "$interval")) { maker <- "$interval"; }
+    $var: bool channel <- at_word(cx, ps, "$chan");
     $if (!untyped) { wrp(n, N_B, parse_reference_type(cx, ps)); }
     wr(n, N_A, expect_name(cx, ps));
-    $if (accept(ps, OP_ASSIGN)) { wrp(n, N_C, parse_expr(cx, ps)); }
+    $if (channel && rd(rdp(n, N_B), N_KIND) == NT_CHAN && rd(rdp(n, N_B), N_B) == 0) {
+        $if (!accept(ps, OP_ASSIGN)) { fail(cx, tok(ps), "expected_token", "a channel states its room: $chan[T, cap: N], or <- $chan::new(N)"); }
+        wrp(rdp(n, N_B), N_B, parse_made(cx, ps, "$chan"));
+    }
+    $else $if (maker as int64 != 0 && at_punct(ps, OP_ASSIGN)) {
+        advance(ps);
+        wrp(n, N_C, parse_made(cx, ps, maker));
+        wr(n, N_FLAGS, rd(n, N_FLAGS) | NF_MADE);
+    }
+    $else $if (accept(ps, OP_ASSIGN)) { wrp(n, N_C, parse_expr(cx, ps)); }
     $else $if (at_punct(ps, 61)) { fail(cx, tok(ps), "expected_token", "a binding is written with <-"); }
     $if (kind == ND_CONST && rd(n, N_C) == 0) { fail(cx, at, "missing_value", "a constant needs a value"); }
     $if (untyped && rd(n, N_C) == 0) { fail(cx, at, "missing_type", "a variable without a value needs a type"); }
@@ -994,9 +1081,10 @@ $fn: parse_match(ptr cx, ptr ps, ptr at) -> ptr {
     leave(ps);
     $ret n;
 }
-# "$timeout(d)" of a $select arm: d counts nanoseconds, or a unit stands apart behind it: ns, us, ms, s
+# "$timeout(d)" and "$deadline(t)": a Duration (10ms), a Deadline or Instant, or a count of nanoseconds; behind a count a unit may stand
+# apart: ns, us, ms, s
 $fn: parse_limit(ptr cx, ptr ps) -> ptr {
-    expect(cx, ps, 40, "( of $timeout");
+    expect(cx, ps, 40, "( of $timeout or $deadline");
     $var: ptr d <- parse_expr(cx, ps);
     $var: ptr at <- tok(ps);
     $var: int64 scale <- 0;
@@ -1004,16 +1092,82 @@ $fn: parse_limit(ptr cx, ptr ps) -> ptr {
     $else $if (accept_word(cx, ps, "us")) { scale <- 1000; }
     $else $if (accept_word(cx, ps, "ms")) { scale <- 1000000; }
     $else $if (accept_word(cx, ps, "s")) { scale <- 1000000000; }
-    expect(cx, ps, 41, ") of $timeout (a number and its unit ns, us, ms or s are written apart)");
+    expect(cx, ps, 41, ") of $timeout or $deadline");
     $if (scale <= 1) { $ret d; }
+    # the unit apart scales a plain count only: the cast refuses a value that is a time already
+    $var: ptr plain <- node(cx, ps, NT_NAME, at);
+    wr(plain, N_A, sym_of(cx, "uint64"));
+    $var: ptr count <- node(cx, ps, NE_CAST, at);
+    wrp(count, N_A, d);
+    wrp(count, N_B, plain);
+    taller(cx, count, d);
     $var: ptr factor <- node(cx, ps, NE_INT, at);
     wr(factor, N_A, scale);
     $var: ptr n <- node(cx, ps, NE_BINARY, at);
-    wrp(n, N_A, d);
+    wrp(n, N_A, count);
     wrp(n, N_B, factor);
     wr(n, N_C, 42);
-    taller(cx, n, d);
+    taller(cx, n, count);
     $ret n;
+}
+# "$for name in source { }" and "$for $await name in source { }", with or without parentheses around "name in source"
+$fn: parse_for(ptr cx, ptr ps, ptr at) -> ptr {
+    $var: ptr n <- node(cx, ps, NS_FOR, at);
+    wr(cx, X_TASKS_USED, 1);
+    $if (accept_word(cx, ps, "$await")) { wr(n, N_FLAGS, 1); }
+    $var: bool paren <- accept(ps, 40);
+    wr(n, N_D, expect_name(cx, ps));
+    $if (!accept_word(cx, ps, "in")) { fail(cx, at, "unsupported_construct", "$for reads a generator or a channel: $for name in source { }; counting loops are written with $while"); }
+    wrp(n, N_A, parse_expr(cx, ps));
+    $if (paren) { expect(cx, ps, 41, ") after the source of $for"); }
+    wrp(n, N_B, parse_block(cx, ps));
+    taller(cx, n, rdp(n, N_A));
+    $ret n;
+}
+# the asynchronous statements that are a word and their operands, or null
+$fn: parse_async_statement(ptr cx, ptr ps, ptr at) -> ptr {
+    $if (accept_word(cx, ps, "$for")) { $ret parse_for(cx, ps, at); }
+    $if (accept_word(cx, ps, "$yld")) {
+        $var: ptr n <- node(cx, ps, NS_YLD, at);
+        wrp(n, N_A, parse_expr(cx, ps));
+        end_statement(cx, ps);
+        $ret n;
+    }
+    $if (accept_word(cx, ps, "$task_group")) {
+        wr(cx, X_TASKS_USED, 1);
+        $var: ptr n <- node(cx, ps, NS_GROUP, at);
+        $if (accept(ps, 40)) {
+            wrp(n, N_A, parse_expr(cx, ps));
+            expect(cx, ps, 41, ") after the count of $task_group");
+        }
+        wrp(n, N_B, parse_block(cx, ps));
+        accept(ps, 59);
+        $ret n;
+    }
+    $if (accept_word(cx, ps, "$shield")) {
+        wr(cx, X_TASKS_USED, 1);
+        $var: ptr n <- node(cx, ps, NS_SHIELD, at);
+        wrp(n, N_B, parse_block(cx, ps));
+        accept(ps, 59);
+        $ret n;
+    }
+    $if (accept_word(cx, ps, "$detach")) {
+        wr(cx, X_TASKS_USED, 1);
+        $var: ptr n <- node(cx, ps, NS_DETACH, at);
+        wrp(n, N_A, parse_unary(cx, ps));
+        $if (!accept(ps, OP_ASSIGN)) { fail(cx, tok(ps), "expected_token", "$detach storage <- function(arguments);"); }
+        wrp(n, N_B, parse_expr(cx, ps));
+        end_statement(cx, ps);
+        $ret n;
+    }
+    $if (accept_word(cx, ps, "$backpressure")) {
+        wr(cx, X_TASKS_USED, 1);
+        $var: ptr n <- node(cx, ps, NS_BACK, at);
+        wrp(n, N_A, parse_expr(cx, ps));
+        end_statement(cx, ps);
+        $ret n;
+    }
+    $ret 0 as ptr;
 }
 # $select { case a <- b: { } $timeout(d): { } $default: { } }
 $fn: parse_select(ptr cx, ptr ps, ptr at) -> ptr {
@@ -1179,6 +1333,8 @@ $fn: parse_statement(ptr cx, ptr ps) -> ptr {
         $if (accept_word(cx, ps, "$break")) { $var: ptr n <- node(cx, ps, NS_BREAK, at); end_statement(cx, ps); $ret n; }
         $if (accept_word(cx, ps, "$continue")) { $var: ptr n <- node(cx, ps, NS_CONTINUE, at); end_statement(cx, ps); $ret n; }
         $if (accept_word(cx, ps, "$yield")) { $var: ptr n <- node(cx, ps, NS_YIELD, at); end_statement(cx, ps); $ret n; }
+        $var: ptr word <- parse_async_statement(cx, ps, at);
+        $if (word as int64 != 0) { $ret word; }
         $if (accept_word(cx, ps, "$sync")) {
             sync_clauses(cx, ps);
             sync_noted(cx, at);
@@ -1342,6 +1498,12 @@ $fn: parse_function(ptr cx, ptr ps, ptr attrs, int64 flags, ptr at) -> void {
     $if (at_punct(ps, 91) || at_punct(ps, 60)) { fail(cx, tok(ps), "unsupported_construct", "generic functions are not part of mvc"); }
     wr(n, N_B, parse_parameters(cx, ps) as int64);
     $if (accept(ps, OP_ARROW)) { wrp(n, N_C, parse_reference_type(cx, ps)); }
+    # a function that returns $iter[T] is a generator: its values are T
+    $if (rd(n, N_C) != 0 && rd(rdp(n, N_C), N_KIND) == NT_ITER) {
+        $if ((flags & FL_EXTERN) != 0) { fail(cx, at, "unsupported_construct", "an $extern function is not a generator"); }
+        wr(n, N_FLAGS, rd(n, N_FLAGS) | FL_ITERATOR);
+        wr(n, N_C, rd(rdp(n, N_C), N_A));
+    }
     $if (at_punct(ps, 123)) {
         wrp(n, N_D, parse_block(cx, ps));
     } $else {
@@ -1501,6 +1663,7 @@ $fn: parse_declaration(ptr cx, ptr ps) -> void {
     $if (fixed && !at_punct(ps, 58)) { fail(cx, at, "unsupported_construct", "a static variable of a module is written $static: T name"); }
     $if (fixed || accept_word(cx, ps, "$var")) {
         $var: ptr n <- parse_binding(cx, ps, ND_VAR, at);
+        $if ((rd(n, N_FLAGS) & NF_MADE) != 0) { fail(cx, at, "bad_initialiser", "a module variable starts as zero: call its init method in the program (s.init(n))"); }
         wrp(n, N_ATTR, attrs);
         end_statement(cx, ps);
         add_declaration(cx, n);

@@ -1,0 +1,220 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the time types "Duration", "Instant" and "Deadline" (design and rules: docs/platform/vdk/30-mvc-async.md). Each is 64 bits of
+# nanoseconds on the program's monotonic clock and a type of its own: only operations that keep the meaning are accepted, and no number
+# becomes a time or a time a number unless the program writes how. The clock is the program's "$fn: mvc_time_now() -> uint64". A Deadline
+# of all ones is "none": it is never reached.
+
+$const: int64 DEADLINE_NONE <- -1;
+
+$fn: time_plain(ptr cx, ptr at, ptr v) -> ptr {
+    $if (time_kind(type_of(v)) != 0) { $ret retype(cx, at, v, t_u64(cx)); }
+    $ret convert(cx, at, v, t_u64(cx));
+}
+# the kind of the result of "left operation right", -1 for a count, or 0 when the pair has no meaning
+$fn: time_result(int64 op, int64 a, int64 b) -> int64 {
+    $if (op == 43 || op == OP_WADD) {
+        $if (a == TM_DURATION && b == TM_DURATION) { $ret TM_DURATION; }
+        $if ((a == TM_INSTANT && b == TM_DURATION) || (a == TM_DURATION && b == TM_INSTANT)) { $ret TM_INSTANT; }
+    }
+    $if (op == 45 || op == OP_WSUB) {
+        $if (a == TM_DURATION && b == TM_DURATION) { $ret TM_DURATION; }
+        $if (a == TM_INSTANT && b == TM_DURATION) { $ret TM_INSTANT; }
+        $if (a == TM_INSTANT && b == TM_INSTANT) { $ret TM_DURATION; }
+    }
+    $if (op == 42 || op == OP_WMUL) {
+        $if ((a == TM_DURATION && b == 0) || (a == 0 && b == TM_DURATION)) { $ret TM_DURATION; }
+    }
+    $if (op == OP_FDIV) {
+        $if (a == TM_DURATION && b == 0) { $ret TM_DURATION; }
+        $if (a == TM_DURATION && b == TM_DURATION) { $ret 0 - 1; }
+    }
+    $if (op == 37 && a == TM_DURATION && b == TM_DURATION) { $ret TM_DURATION; }
+    $ret 0;
+}
+$fn: time_binary(ptr cx, ptr at, int64 op, ptr left, ptr right) -> ptr {
+    $var: int64 a <- time_kind(type_of(left));
+    $var: int64 b <- time_kind(type_of(right));
+    $if (comparison_of(op) != 0) {
+        $if (a == 0 || a != b) { fail_types(cx, at, "dimension_mismatch", "a time is compared with a time of the same type", type_of(left), type_of(right)); }
+        $ret binary(cx, at, op, time_plain(cx, at, left), time_plain(cx, at, right));
+    }
+    $var: int64 r <- time_result(op, a, b);
+    $if (r == 0) { fail_types(cx, at, "dimension_mismatch", "this operation on a time has no meaning: Duration + - Duration, Instant + - Duration, Instant - Instant, Duration * count, Duration // count or Duration, Duration % Duration", type_of(left), type_of(right)); }
+    $var: ptr v <- binary(cx, at, op, time_plain(cx, at, left), time_plain(cx, at, right));
+    $if (r < 0) { $ret v; }
+    $ret retype(cx, at, v, t_time(cx, r));
+}
+# "value as T in unit" and "value as T": a time becomes a count only with its unit; a count becomes a time by multiplication (n * 1ms)
+$fn: time_cast(ptr cx, ptr at, ptr v, ptr want, int64 scale) -> ptr {
+    $var: ptr t <- type_of(v);
+    $if (scale == 0) {
+        $if (ty_equal(t, want)) { $ret v; }
+        fail_types(cx, at, "quantity_conversion", "a time is not a number: write d as uint64 in ms (any time unit) for a count, and n * 1ms for a Duration", t, want);
+    }
+    $if (time_kind(t) != TM_DURATION || !ty_is_int(want)) { fail_types(cx, at, "quantity_conversion", "\"in unit\" takes a Duration and an integer type", t, want); }
+    $var: ptr units <- binary(cx, at, OP_FDIV, settle(cx, at, retype(cx, at, v, t_u64(cx))), constant(cx, t_u64(cx), scale, 0));
+    $ret cast(cx, at, units, want);
+}
+
+# ---- the clock --------------------------------------------------------------------------------------------------------------------------
+# a call of the program's mvc_time_now, kept in new local space: answers the offset
+$fn: time_now_kept(ptr cx, ptr at) -> int64 {
+    $var: ptr g <- global_find(cx, sym_of(cx, "mvc_time_now"));
+    $if (g as int64 == 0 || rd(g, G_KIND) != GK_FN) { fail(cx, at, "time_hook", "this reads the clock of the program: define $fn: mvc_time_now() -> uint64, nanoseconds that never go back"); }
+    resolve_signature(cx, g);
+    $var: ptr t <- rdp(g, G_TYPE);
+    $if (list_len(rdp(t, TY_PARAMS)) != 0 || !ty_equal(rdp(t, TY_RETURN), t_u64(cx))) { fail(cx, at, "time_hook", "the clock is $fn: mvc_time_now() -> uint64"); }
+    $var: int64 d <- channel_call(cx, at, "mvc_time_now", list_new(cx), 8);
+    $ret channel_keep(cx, at, d, 8, 8);
+}
+$fn: time_load(ptr cx, ptr at, int64 offset) -> int64 { $ret channel_kept(cx, at, offset, 8); }
+$fn: time_store(ptr cx, ptr at, int64 offset, int64 d) -> void { ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, offset), d, 0, 8); }
+# now plus the span kept at the offset; a sum that would pass the end of the range is "none"
+$fn: time_due(ptr cx, ptr at, int64 span) -> int64 {
+    $var: int64 now <- time_now_kept(cx, at);
+    $var: int64 sum <- ir_value(cx, at, IR_BINARY, time_load(cx, at, now), time_load(cx, at, span), B_ADD, 8);
+    $var: int64 due <- channel_keep(cx, at, sum, 8, 8);
+    $var: int64 good <- ir_label(cx);
+    $var: int64 whole <- ir_value(cx, at, IR_COMPARE, time_load(cx, at, due), time_load(cx, at, now), C_GE, 8);
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, whole, 0, good, 0);
+    time_store(cx, at, due, ir_constant(cx, at, DEADLINE_NONE));
+    ir_mark(cx, at, good);
+    $ret due;
+}
+# goes to the label unless the deadline kept at the offset has passed
+$fn: time_unless_passed(ptr cx, ptr at, int64 due, int64 label) -> void {
+    $var: int64 none <- ir_value(cx, at, IR_COMPARE, time_load(cx, at, due), ir_constant(cx, at, DEADLINE_NONE), C_EQ, 8);
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, none, 0, label, 0);
+    $var: int64 now <- time_now_kept(cx, at);
+    $var: int64 early <- ir_value(cx, at, IR_COMPARE, time_load(cx, at, now), time_load(cx, at, due), C_LT, 8);
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, early, 0, label, 0);
+}
+# the span a limit means, in nanoseconds, as a value of uint64: a Duration, a count, or what is left until a Deadline or Instant
+$fn: time_span(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr v <- settle(cx, at, lower(cx, n, 0 as ptr));
+    $var: int64 k <- time_kind(type_of(v));
+    $if (k == TM_DURATION) { $ret retype(cx, at, v, t_u64(cx)); }
+    $if (k != 0) { $ret retype(cx, at, time_remaining(cx, at, v), t_u64(cx)); }
+    $ret convert(cx, at, v, t_u64(cx));
+}
+# the absolute time, kept in local space, that a Deadline or Instant value names
+$fn: time_absolute(ptr cx, ptr n) -> int64 {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr v <- settle(cx, at, lower(cx, n, 0 as ptr));
+    $var: int64 k <- time_kind(type_of(v));
+    $if (k != TM_DEADLINE && k != TM_INSTANT) { fail_types(cx, at, "type_mismatch", "$deadline takes a Deadline or an Instant ($timeout takes a span)", type_of(v), 0 as ptr); }
+    $ret channel_keep(cx, at, load_value(cx, at, retype(cx, at, v, t_u64(cx))), 8, 8);
+}
+$fn: time_remaining(ptr cx, ptr at, ptr v) -> ptr {
+    $var: int64 due <- channel_keep(cx, at, load_value(cx, at, retype(cx, at, v, t_u64(cx))), 8, 8);
+    $var: int64 left <- channel_keep(cx, at, ir_constant(cx, at, DEADLINE_NONE), 8, 8);
+    $var: int64 end <- ir_label(cx);
+    $var: int64 passed <- ir_label(cx);
+    $var: int64 none <- ir_value(cx, at, IR_COMPARE, time_load(cx, at, due), ir_constant(cx, at, DEADLINE_NONE), C_EQ, 8);
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, none, 0, end, 0);
+    $var: int64 now <- time_now_kept(cx, at);
+    $var: int64 late <- ir_value(cx, at, IR_COMPARE, time_load(cx, at, now), time_load(cx, at, due), C_GE, 8);
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, late, 0, passed, 0);
+    time_store(cx, at, left, ir_value(cx, at, IR_BINARY, time_load(cx, at, due), time_load(cx, at, now), B_SUB, 8));
+    ir_jump(cx, at, end);
+    ir_mark(cx, at, passed);
+    time_store(cx, at, left, ir_constant(cx, at, 0));
+    ir_mark(cx, at, end);
+    $ret temporary(cx, t_time(cx, TM_DURATION), time_load(cx, at, left));
+}
+
+# ---- "Duration::from_millis(n)", "Instant::now()", "Deadline::after(d)" -------------------------------------------------------------------
+$fn: time_path(ptr cx, ptr callee) -> int64 {
+    $if (rd(callee, N_KIND) != NE_PATH || global_find(cx, rd(callee, N_A)) as int64 != 0) { $ret 0; }
+    $ret time_named(sym_text(cx, rd(callee, N_A)));
+}
+$fn: time_scaled(ptr cx, ptr n, int64 scale) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    need_arguments(cx, n, 1);
+    $var: ptr count <- convert(cx, at, settle(cx, at, lower(cx, argument(n, 0), t_u64(cx))), t_u64(cx));
+    $ret retype(cx, at, binary(cx, at, 42, count, constant(cx, t_u64(cx), scale, 0)), t_time(cx, TM_DURATION));
+}
+$fn: time_path_call(ptr cx, ptr n, int64 which) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr w <- sym_text(cx, rd(rdp(n, N_A), N_B));
+    $if (which == TM_DURATION) {
+        $if (str_eq(w, "from_nanos")) { $ret time_scaled(cx, n, 1); }
+        $if (str_eq(w, "from_micros")) { $ret time_scaled(cx, n, 1000); }
+        $if (str_eq(w, "from_millis")) { $ret time_scaled(cx, n, 1000000); }
+        $if (str_eq(w, "from_secs")) { $ret time_scaled(cx, n, 1000000000); }
+    }
+    $if (which == TM_INSTANT && str_eq(w, "now")) {
+        need_arguments(cx, n, 0);
+        $var: int64 now <- time_now_kept(cx, at);
+        $ret temporary(cx, t_time(cx, TM_INSTANT), time_load(cx, at, now));
+    }
+    $if (which == TM_DEADLINE && str_eq(w, "none")) {
+        need_arguments(cx, n, 0);
+        $ret constant(cx, t_time(cx, TM_DEADLINE), DEADLINE_NONE, 0);
+    }
+    $if (which == TM_DEADLINE && str_eq(w, "at")) {
+        need_arguments(cx, n, 1);
+        $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, argument(n, 0), t_time(cx, TM_INSTANT))), t_time(cx, TM_INSTANT));
+        $ret retype(cx, at, v, t_time(cx, TM_DEADLINE));
+    }
+    $if (which == TM_DEADLINE && str_eq(w, "after")) {
+        need_arguments(cx, n, 1);
+        $var: ptr span <- convert(cx, at, settle(cx, at, lower(cx, argument(n, 0), t_time(cx, TM_DURATION))), t_time(cx, TM_DURATION));
+        $var: int64 kept <- channel_keep(cx, at, load_value(cx, at, span), 8, 8);
+        $var: int64 due <- time_due(cx, at, kept);
+        $ret temporary(cx, t_time(cx, TM_DEADLINE), time_load(cx, at, due));
+    }
+    fail(cx, at, "unknown_name", "a time type has Duration::from_nanos, from_micros, from_millis, from_secs, Instant::now and Deadline::after, at, none");
+    $ret 0 as ptr;
+}
+
+# ---- methods of a time value --------------------------------------------------------------------------------------------------------------
+$fn: time_method_name(ptr w) -> bool { $ret word_in(w, str_len(w), "as_nanos as_micros as_millis as_secs elapsed remaining is_expired min"); }
+$fn: time_method(ptr cx, ptr n, ptr base) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr field <- rdp(n, N_A);
+    $var: ptr w <- sym_text(cx, rd(field, N_B));
+    $var: ptr v <- settle(cx, at, base);
+    $var: int64 k <- time_kind(type_of(v));
+    wr(field, N_FLAGS, NF_LENGTH);
+    $if (str_eq(w, "min") && (k == TM_DEADLINE || k == TM_DURATION || k == TM_INSTANT)) {
+        need_arguments(cx, n, 1);
+        $var: int64 mine <- channel_keep(cx, at, load_value(cx, at, retype(cx, at, v, t_u64(cx))), 8, 8);
+        $var: ptr other <- convert(cx, at, settle(cx, at, lower(cx, argument(n, 0), type_of(v))), type_of(v));
+        $var: int64 theirs <- channel_keep(cx, at, load_value(cx, at, retype(cx, at, other, t_u64(cx))), 8, 8);
+        $var: int64 end <- ir_label(cx);
+        $var: int64 smaller <- ir_value(cx, at, IR_COMPARE, time_load(cx, at, mine), time_load(cx, at, theirs), C_LE, 8);
+        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, smaller, 0, end, 0);
+        time_store(cx, at, mine, time_load(cx, at, theirs));
+        ir_mark(cx, at, end);
+        $ret temporary(cx, type_of(v), time_load(cx, at, mine));
+    }
+    need_arguments(cx, n, 0);
+    $if (k == TM_DURATION) {
+        $var: int64 scale <- 0;
+        $if (str_eq(w, "as_nanos")) { scale <- 1; }
+        $if (str_eq(w, "as_micros")) { scale <- 1000; }
+        $if (str_eq(w, "as_millis")) { scale <- 1000000; }
+        $if (str_eq(w, "as_secs")) { scale <- 1000000000; }
+        $if (scale != 0) { $ret time_cast(cx, at, v, t_u64(cx), scale); }
+    }
+    $if (k == TM_INSTANT && str_eq(w, "elapsed")) {
+        $var: int64 start <- channel_keep(cx, at, load_value(cx, at, retype(cx, at, v, t_u64(cx))), 8, 8);
+        $var: int64 now <- time_now_kept(cx, at);
+        $ret temporary(cx, t_time(cx, TM_DURATION), ir_value(cx, at, IR_BINARY, time_load(cx, at, now), time_load(cx, at, start), B_SUB, 8));
+    }
+    $if (k == TM_DEADLINE && str_eq(w, "remaining")) { $ret time_remaining(cx, at, v); }
+    $if (k == TM_DEADLINE && str_eq(w, "is_expired")) {
+        $var: int64 due <- channel_keep(cx, at, load_value(cx, at, retype(cx, at, v, t_u64(cx))), 8, 8);
+        $var: int64 result <- channel_keep(cx, at, ir_constant(cx, at, 0), 1, 1);
+        $var: int64 end <- ir_label(cx);
+        time_unless_passed(cx, at, due, end);
+        ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, result), ir_constant(cx, at, 1), 0, 1);
+        ir_mark(cx, at, end);
+        $ret temporary(cx, t_bool(cx), channel_kept(cx, at, result, 1));
+    }
+    fail_types(cx, at, "unknown_name", "this type has no such method: Duration has as_nanos, as_micros, as_millis, as_secs, min; Instant elapsed, min; Deadline remaining, is_expired, min", type_of(v), 0 as ptr);
+    $ret 0 as ptr;
+}

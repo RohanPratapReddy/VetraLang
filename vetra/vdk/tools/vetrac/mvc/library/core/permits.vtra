@@ -1,0 +1,19 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc core library: the permits of "$semaphore", shared by the tasks and functions of one flow of control. mvc adds this file to a program
+# that names the type. All zero is an open semaphore without permits. Nothing here guards against an interrupt handler, another thread or
+# another processor (core/synctypes has locks for those).
+$struct: MvcSemaphore { uint32 permits; uint32 closed; }
+$fn: mvc_semaphore_init(*MvcSemaphore s, uint32 permits) -> void {
+    s.permits <- permits;
+    s.closed <- 0;
+}
+$fn: mvc_semaphore_make(*MvcSemaphore s, *uint32 permits) -> void { mvc_semaphore_init(s, permits[0]); }
+$fn: mvc_semaphore_try_acquire(*MvcSemaphore s) -> bool {
+    $if (s.closed != 0 || s.permits == 0) { $ret false; }
+    s.permits <- s.permits - 1;
+    $ret true;
+}
+$fn: mvc_semaphore_release(*MvcSemaphore s) -> void { s.permits <- s.permits + 1; }
+$fn: mvc_semaphore_close(*MvcSemaphore s) -> void { s.closed <- 1; }
+$fn: mvc_semaphore_is_closed(*MvcSemaphore s) -> bool { $ret s.closed != 0; }

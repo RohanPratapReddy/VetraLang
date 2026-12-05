@@ -25,7 +25,13 @@ $const: int64 TSK_FRAME <- 40;
 # declared locals as pairs of record and token
 $const: int64 TSK_PLACES <- 48;
 $const: int64 TSK_LOCALS <- 56;
-$const: int64 TSK_BYTES <- 64;
+# 0: an $async function; 1: a generator that is pulled; 2: a stream, a generator that also suspends
+$const: int64 TSK_KIND <- 64;
+$const: int64 TSK_BYTES <- 72;
+# bits of the flags of a task: cancellation asked, ended without a result, a value was handed out by $yld, inside $shield
+$const: int64 TASK_ASKED <- 1;
+$const: int64 TASK_YIELDED <- 4;
+$const: int64 TASK_SHIELDED <- 8;
 $const: int64 TASK_STATE <- 0;
 $const: int64 TASK_FLAGS <- 4;
 $const: int64 TASK_RESULT <- 8;
@@ -37,14 +43,23 @@ $const: int64 TQ_KIND <- 0;
 $const: int64 TQ_TYPE <- 8;
 # 1: the local is the task itself; 0: it holds the address of one
 $const: int64 TQ_STORAGE <- 16;
-$const: int64 TQ_BYTES <- 24;
+# of a generator: 1 pulled, 2 a stream, 0 not known (a parameter)
+$const: int64 TQ_SOURCE <- 24;
+$const: int64 TQ_BYTES <- 32;
+$const: int64 TQ_ITER <- 5;
 $const: int64 TQ_HANDLE <- 1;
 $const: int64 TQ_REQUEST <- 2;
 $const: int64 TQ_FUTURE <- 3;
 $const: int64 TQ_PROMISE <- 4;
 
-$fn: async_function(ptr g) -> bool { $ret g as int64 != 0 && rd(g, G_KIND) == GK_FN && (rd(rdp(g, G_DECL), N_FLAGS) & FL_ASYNC) != 0; }
+# compiled into a task: an $async function or a generator
+$fn: async_function(ptr g) -> bool { $ret g as int64 != 0 && rd(g, G_KIND) == GK_FN && (rd(rdp(g, G_DECL), N_FLAGS) & (FL_ASYNC | FL_ITERATOR)) != 0; }
+$fn: generator_function(ptr g) -> bool { $ret g as int64 != 0 && rd(g, G_KIND) == GK_FN && (rd(rdp(g, G_DECL), N_FLAGS) & FL_ITERATOR) != 0; }
+# the code being lowered is a task, so its locals live in one
 $fn: async_inside(ptr cx) -> bool { $ret rdp(cx, X_ASYNC_NOW) as int64 != 0; }
+$fn: async_kind(ptr cx) -> int64 { $if (!async_inside(cx)) { $ret 0 - 1; } $ret rd(rdp(cx, X_ASYNC_NOW), TSK_KIND); }
+# waiting suspends here; in a plain function and in a pulled generator it blocks
+$fn: async_waits(ptr cx) -> bool { $ret async_inside(cx) && async_kind(cx) != 1; }
 # remembers a local of the asynchronous function being lowered; its offset is read when the code is written
 $fn: async_local(ptr cx, ptr at, ptr l) -> void {
     $if (!async_inside(cx)) { $ret; }
@@ -97,6 +112,12 @@ $fn: async_begin(ptr cx, ptr g, ptr decl, ptr t, int64 bits) -> void {
     $var: ptr result <- rdp(t, TY_RETURN);
     $if (ty_kind(result) != K_VOID && (ty_is_wide(result) || ty_size(result) > 8)) { fail(cx, at, "async_parameter", "the result of an $async function is a scalar of at most 8 bytes"); }
     $var: ptr r <- alloc(cx, TSK_BYTES);
+    $if ((rd(decl, N_FLAGS) & FL_ITERATOR) != 0) {
+        $if (ty_kind(result) == K_VOID) { fail(cx, at, "async_parameter", "a generator hands out values: $iter[T] names their type"); }
+        $var: int64 kind <- 1;
+        $if ((rd(decl, N_FLAGS) & FL_ASYNC) != 0) { kind <- 2; }
+        wr(r, TSK_KIND, kind);
+    }
     wrp(r, TSK_G, g);
     wrp(r, TSK_RESULT, result);
     wrp(r, TSK_OFFSETS, list_new(cx));
@@ -143,7 +164,8 @@ $fn: async_answer(ptr cx, ptr at, int64 finished) -> void { ir_emit(cx, at, IR_R
 $fn: async_cancel_point(ptr cx, ptr at, int64 child) -> void {
     $var: int64 go <- ir_label(cx);
     $var: int64 flags <- ir_value(cx, at, IR_LOAD, add_offset(cx, at, async_task(cx, at), TASK_FLAGS), 0, 0, 4);
-    $var: int64 none <- ir_value(cx, at, IR_COMPARE, flags, ir_constant(cx, at, 0), C_EQ, 4);
+    $var: int64 asked <- ir_value(cx, at, IR_BINARY, flags, ir_constant(cx, at, TASK_ASKED), B_AND, 4);
+    $var: int64 none <- ir_value(cx, at, IR_COMPARE, asked, ir_constant(cx, at, 0), C_EQ, 4);
     ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, none, 0, go, 0);
     $if (child >= 0) { task_call_void(cx, at, "mvc_task_drop", local_address(cx, at, child)); }
     defers_run(cx, at, 0);
@@ -158,7 +180,9 @@ $fn: async_return(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
     wr(cx, X_EXITS, rd(cx, X_EXITS) + 1);
     $var: ptr t <- rdp(cx, X_RETURN);
-    $if (ty_kind(t) == K_VOID) {
+    $if (async_kind(cx) > 0) {
+        $if (rd(n, N_A) != 0) { fail(cx, at, "generator_return", "a generator ends with $ret; and hands out values with $yld value;"); }
+    } $else $if (ty_kind(t) == K_VOID) {
         $if (rd(n, N_A) != 0) { fail(cx, at, "type_mismatch", "this function returns nothing"); }
     } $else {
         $if (rd(n, N_A) == 0) { fail(cx, at, "missing_value", "this function returns a value"); }
@@ -182,7 +206,8 @@ $fn: async_suspend(ptr cx, ptr at, int64 child) -> void {
     async_set(cx, at, TASK_STATE, list_len(rdp(r, TSK_LABELS)) + 1);
     async_answer(cx, at, 0);
     ir_mark(cx, at, label);
-    async_cancel_point(cx, at, child);
+    # inside $shield a request to stop waits for the end of the block
+    $if (rd(cx, X_SHIELD) == 0) { async_cancel_point(cx, at, child); }
 }
 # a statement that may suspend does not stand in a deferred block of an asynchronous function: the block also runs while a task is ending
 $fn: async_may_suspend(ptr cx, ptr at) -> void {
@@ -190,7 +215,7 @@ $fn: async_may_suspend(ptr cx, ptr at) -> void {
     $if (async_inside(cx) && rd(cx, X_IN_SYNC) != 0) { fail(cx, at, "sync_suspends", "a $sync block of an $async function does not suspend: what runs synchronously is not interrupted by its own task"); }
 }
 $fn: async_yield(ptr cx, ptr n) -> void {
-    $if (!async_inside(cx)) { fail(cx, rdp(n, N_TOK), "async_position", "$yield suspends an $async function; a plain function has no scheduler to hand over to"); }
+    $if (!async_waits(cx)) { fail(cx, rdp(n, N_TOK), "async_position", "$yield suspends an $async function; a plain function and a pulled generator have no scheduler to hand over to ($yld value; hands out a value)"); }
     async_may_suspend(cx, rdp(n, N_TOK));
     async_suspend(cx, rdp(n, N_TOK), 0 - 1);
 }
@@ -258,6 +283,7 @@ $fn: task_type_kind(ptr written) -> int64 {
     $if (k == NT_REQUEST) { $ret TQ_REQUEST; }
     $if (k == NT_FUTURE) { $ret TQ_FUTURE; }
     $if (k == NT_PROMISE) { $ret TQ_PROMISE; }
+    $if (k == NT_ITER) { $ret TQ_ITER; }
     $ret 0;
 }
 $fn: task_note(ptr cx, ptr local, int64 kind, ptr t, int64 storage) -> void {
@@ -289,7 +315,7 @@ $fn: task_address(ptr cx, ptr at, ptr l) -> int64 {
 # a task variable that can be waited on or looked at: not the writing side
 $fn: task_readable(ptr cx, ptr at, ptr n) -> ptr {
     $var: ptr l <- task_local(cx, n);
-    $if (l as int64 == 0 || task_kind(l) == TQ_PROMISE) { fail(cx, at, "async_operand", "a $handle, $request or $future of this function is expected (a $promise is the writing side)"); }
+    $if (l as int64 == 0 || task_kind(l) == TQ_PROMISE || task_kind(l) == TQ_ITER) { fail(cx, at, "async_operand", "a $handle, $request or $future of this function is expected (a $promise is the writing side; a generator is read by $for or next)"); }
     $ret l;
 }
 # the asynchronous function a call expression names, or null
@@ -305,33 +331,52 @@ $fn: async_callee(ptr cx, ptr n) -> ptr {
 # makes the task of the call n of the asynchronous function g in new local space and answers its offset; nothing runs yet
 $fn: async_start(ptr cx, ptr g, ptr n) -> int64 {
     $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr r <- async_started(cx, at, g);
+    $var: int64 offset <- frame_space(cx, at, TASK_HEADER + rd(r, TSK_SIZE), 8);
+    async_fill(cx, g, n, r, offset, 0 - 1);
+    $ret offset;
+}
+# the record of a function whose task may be made here
+$fn: async_started(ptr cx, ptr at, ptr g) -> ptr {
     $var: ptr r <- async_record(cx, g);
-    $if (r as int64 == 0) { fail(cx, at, "async_order", "the size of a task is known once its function is compiled: declare the $async function above the code that starts it (a function cannot start itself)"); }
+    $if (r as int64 == 0) { fail(cx, at, "async_order", "the size of a task is known once its function is compiled: declare the $async function or generator above the code that starts it (a function cannot start itself)"); }
     $if ((rd(rdp(g, G_DECL), N_FLAGS) & FL_UNSAFE) != 0 && rd(cx, X_UNSAFE) == 0) { fail(cx, at, "unsafe_required", "an $unsafe function is started inside $unsafe only"); }
+    $ret r;
+}
+# a place in a task being made: in the local space at offset, or behind the address kept in the local kept
+$fn: async_made(ptr cx, ptr at, int64 offset, int64 kept, int64 field) -> int64 {
+    $var: int64 base <- 0;
+    $if (kept < 0) { base <- local_address(cx, at, offset); }
+    $else { base <- channel_word(cx, at, kept); }
+    $if (field == 0) { $ret base; }
+    $ret add_offset(cx, at, base, field);
+}
+# the task of the call n: zeroed, its parameters filled, its header written
+$fn: async_fill(ptr cx, ptr g, ptr n, ptr r, int64 offset, int64 kept) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
     $var: ptr params <- rdp(rdp(g, G_TYPE), TY_PARAMS);
     need_arguments(cx, n, list_len(params));
     $var: int64 size <- TASK_HEADER + rd(r, TSK_SIZE);
-    $var: int64 offset <- frame_space(cx, at, size, 8);
-    ir_emit(cx, at, IR_ZERO, 0, local_address(cx, at, offset), 0, size, 8);
+    ir_emit(cx, at, IR_ZERO, 0, async_made(cx, at, offset, kept, 0), 0, size, 8);
     $var: ptr item <- rdp(n, N_B);
     $var: int64 k <- 0;
     $while (k < list_len(params)) {
         $var: ptr p <- list_get(params, k) as ptr;
         $var: int64 d <- expression_as(cx, rdp(item, N_A), p);
         $var: int64 place <- TASK_HEADER + rd(r, TSK_SIZE) - list_get(rdp(r, TSK_OFFSETS), k);
-        ir_emit(cx, at, IR_STORE, 0, add_offset(cx, at, local_address(cx, at, offset), place), d, 0, width_of(p));
+        ir_emit(cx, at, IR_STORE, 0, async_made(cx, at, offset, kept, place), d, 0, width_of(p));
         item <- rdp(item, N_NEXT);
         k <- k + 1;
     }
-    task_ready(cx, at, offset, rd(rdp(g, G_DECL), N_A));
-    $ret offset;
+    task_header(cx, at, offset, kept, rd(rdp(g, G_DECL), N_A));
 }
 # the header of a new task: not finished, resumed by the function of the symbol
-$fn: task_ready(ptr cx, ptr at, int64 offset, int64 resume) -> void {
-    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, offset), ir_constant(cx, at, 1), 0, 4);
+$fn: task_header(ptr cx, ptr at, int64 offset, int64 kept, int64 resume) -> void {
     $var: int64 code <- symbol_address(cx, at, resume);
-    ir_emit(cx, at, IR_STORE, 0, add_offset(cx, at, local_address(cx, at, offset), TASK_RESUME), code, 0, word_bytes(cx));
+    ir_emit(cx, at, IR_STORE, 0, async_made(cx, at, offset, kept, TASK_RESUME), code, 0, word_bytes(cx));
+    ir_emit(cx, at, IR_STORE, 0, async_made(cx, at, offset, kept, TASK_STATE), ir_constant(cx, at, 1), 0, 4);
 }
+$fn: task_ready(ptr cx, ptr at, int64 offset, int64 resume) -> void { task_header(cx, at, offset, 0 - 1, resume); }
 # the program, or library/core/spawn, says where spawned tasks run
 $fn: spawn_hook(ptr cx, ptr at, ptr name) -> void {
     $var: ptr g <- global_find(cx, sym_of(cx, name));
@@ -370,13 +415,14 @@ $fn: task_declare(ptr cx, ptr n) -> void {
         task_note(cx, l, kind, wanted, 0);
         $ret;
     }
+    $if (kind == TQ_ITER) { generator_declare(cx, n, wanted); $ret; }
     $var: bool spawned <- init as int64 != 0 && rd(init, N_KIND) == NE_SPAWN;
     $if (spawned) {
         $if (kind != TQ_HANDLE) { fail(cx, at, "async_handle", "$spawn gives a $handle"); }
         init <- rdp(init, N_A);
     }
     $var: ptr g <- async_callee(cx, init);
-    $if (g as int64 == 0) { fail(cx, at, "async_handle", "a $handle or $request is declared with the call of an $async function: $var: $handle[T] name <- function(arguments)"); }
+    $if (g as int64 == 0 || generator_function(g)) { fail(cx, at, "async_handle", "a $handle or $request is declared with the call of an $async function: $var: $handle[T] name <- function(arguments) (a generator is a $iter[T])"); }
     $var: ptr result <- rdp(rdp(g, G_TYPE), TY_RETURN);
     $if (!ty_equal(wanted, result)) { fail_types(cx, at, "type_mismatch", "the variable names another result than the function returns", result, wanted); }
     $var: int64 offset <- async_start(cx, g, init);
@@ -384,6 +430,8 @@ $fn: task_declare(ptr cx, ptr n) -> void {
     wr(l, LC_OFFSET, offset);
     task_note(cx, l, kind, wanted, 1);
     defer_task(cx, DF_DROP, offset);
+    # a $task_group waits for what its block declares
+    defer_joinable(cx);
     # a request is submitted at once: it runs to its first suspension
     $if (kind == TQ_REQUEST) { task_ask(cx, at, "mvc_task_poll", local_address(cx, at, offset)); }
     $if (spawned) {
@@ -397,7 +445,7 @@ $fn: task_declare(ptr cx, ptr n) -> void {
 # ---- waiting ----------------------------------------------------------------------------------------------------------------------------
 $fn: async_place(ptr cx, ptr at, ptr n) -> void {
     async_may_suspend(cx, at);
-    $if (async_inside(cx) && rdp(cx, X_AWAIT_OK) as int64 != n as int64) { fail(cx, at, "async_position", "in an $async function $await and $race are a whole statement, the whole initial value of a $var or the whole value of $ret: values computed beside them would not survive the suspension"); }
+    $if (async_waits(cx) && rdp(cx, X_AWAIT_OK) as int64 != n as int64) { fail(cx, at, "async_position", "in an $async function $await, $race, $any, $timeout and $deadline are a whole statement, the whole initial value of a $var or the whole value of $ret: values computed beside them would not survive the suspension"); }
 }
 # "$await task" and "$await function(arguments)". In an asynchronous function the task suspends until the awaited one is finished; in a
 # plain function the awaited task is resumed in a loop, which blocks. A task that ended without a result stops the program here.
@@ -407,7 +455,9 @@ $fn: async_await(ptr cx, ptr n) -> ptr {
     $var: ptr operand <- rdp(n, N_A);
     # what is neither a call nor a task variable is waited on as a channel
     $if (rd(operand, N_KIND) != NE_CALL && task_local(cx, operand) as int64 == 0) { $ret channel_await(cx, n, lower(cx, operand, 0 as ptr)); }
+    $if (permit_await_name(cx, operand)) { $ret permit_await(cx, n, operand); }
     $var: ptr g <- async_callee(cx, operand);
+    $if (generator_function(g)) { fail(cx, at, "async_operand", "a generator is read by $for or next, not awaited"); }
     $var: ptr l <- 0 as ptr;
     $var: int64 child <- 0 - 1;
     $var: ptr result <- 0 as ptr;
@@ -423,7 +473,7 @@ $fn: async_await(ptr cx, ptr n) -> ptr {
     ir_mark(cx, at, top);
     $var: int64 finished <- task_ask(cx, at, "mvc_task_poll", awaited_address(cx, at, l, child));
     ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, finished, 0, done, 0);
-    $if (async_inside(cx)) { async_suspend(cx, at, child); }
+    $if (async_waits(cx)) { async_suspend(cx, at, child); }
     ir_jump(cx, at, top);
     ir_mark(cx, at, done);
     $var: int64 failed <- task_ask(cx, at, "mvc_task_failed", awaited_address(cx, at, l, child));
@@ -464,7 +514,7 @@ $fn: async_join(ptr cx, ptr n) -> void {
     wr(cx, X_TEMP, 0);
     $var: int64 left <- ir_value(cx, at, IR_LOAD, local_address(cx, at, waiting), 0, 0, 4);
     ir_emit(cx, at, IR_JUMP_ZERO, 0, left, 0, done, 0);
-    $if (async_inside(cx)) { async_suspend(cx, at, 0 - 1); }
+    $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }
     ir_jump(cx, at, top);
     ir_mark(cx, at, done);
 }
@@ -488,7 +538,7 @@ $fn: async_race(ptr cx, ptr n) -> ptr {
         item <- rdp(item, N_NEXT);
         k <- k + 1;
     }
-    $if (async_inside(cx)) { async_suspend(cx, at, 0 - 1); }
+    $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }
     ir_jump(cx, at, top);
     ir_mark(cx, at, won);
     $ret temporary(cx, t_usize(cx), ir_value(cx, at, IR_LOAD, local_address(cx, at, first), 0, 0, word_bytes(cx)));
@@ -511,7 +561,7 @@ $fn: async_look(ptr cx, ptr n) -> ptr {
 $fn: async_cancel(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
     $var: ptr l <- task_local(cx, rdp(n, N_A));
-    $if (l as int64 == 0 || (task_kind(l) != TQ_HANDLE && task_kind(l) != TQ_REQUEST)) { fail(cx, at, "async_operand", "$cancel takes a $handle or a $request; a future is ended by its writing side ($fail)"); }
+    $if (l as int64 == 0 || (task_kind(l) != TQ_HANDLE && task_kind(l) != TQ_REQUEST && task_kind(l) != TQ_ITER)) { fail(cx, at, "async_operand", "$cancel takes a $handle, a $request or a $iter; a future is ended by its writing side ($fail)"); }
     task_call_void(cx, at, "mvc_task_cancel", task_address(cx, at, l));
 }
 # a promise settles its future exactly once: "p <- value;" fulfils it, "$fail p <- code;" ends it without a value. A second time stops the

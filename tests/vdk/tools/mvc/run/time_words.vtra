@@ -1,0 +1,70 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# the time types and time literals, $timeout and $deadline over a clock the test moves by hand, $interval and $semaphore as words.
+$import: user;
+$import: parts/tools;
+
+$var: uint64 clock_now;
+$fn: mvc_time_now() -> uint64 { $ret clock_now; }
+
+$const: Duration PERIOD <- 5ms;
+
+$async $fn: forever() -> uint32 {
+    $loop { $yield; }
+}
+$async $fn: quick() -> uint32 {
+    $yield;
+    $ret 4;
+}
+$async $fn: bounded() -> bool {
+    $var: $handle[uint32] work <- quick();
+    $var: bool done <- $timeout(1s) work;
+    $ret done && $past work == 4;
+}
+$async $fn: permits(*MvcSemaphore s) -> bool {
+    $var: bool got <- $await s.acquire();
+    $ret got;
+}
+$async $fn: two_ticks() -> void {
+    $var: $interval every <- $interval::new(100ns);
+    $await every.tick();
+    $await every.tick();
+}
+$fn: main() -> int64 {
+    check(1s == 1000ms && 1ms == 1000us && 1Min == 60s && 1.5us == 1500ns && 2Hr + 30Min == 150Min, "literals", "time");
+    check(PERIOD * 3 == 15ms && 3 * PERIOD == 15ms && 15ms // PERIOD == 3 && 16ms % PERIOD == 1ms && 15ms // 3 == PERIOD, "arithmetic", "time");
+    check(PERIOD as uint64 in us == 5000 && PERIOD.as_millis() == 5 && Duration::from_secs(2) == 2s, "counts", "time");
+    clock_now <- 1000;
+    $var: Instant start <- Instant::now();
+    $var: Deadline limit <- Deadline::after(50ns);
+    check(!limit.is_expired() && limit.remaining() == 50ns, "fresh deadline", "deadline");
+    clock_now <- 1060;
+    check(limit.is_expired() && limit.remaining() == 0ns && start.elapsed() == 60ns, "passed deadline", "deadline");
+    check(Deadline::none().min(limit).is_expired() && !Deadline::none().is_expired(), "none", "deadline");
+    check($await bounded(), "a quick task ran out of time", "timeout");
+    {
+        $var: $handle[uint32] stuck <- forever();
+        $var: Deadline soon <- Deadline::after(0ns);
+        $var: bool done <- $deadline(soon) stuck;
+        check(!done && $failed stuck, "an endless task survived its deadline", "deadline");
+    }
+    {
+        $var: $semaphore s <- $semaphore::new(1);
+        check(s.try_acquire() && !s.try_acquire(), "one permit", "semaphore");
+        s.release();
+        $var: bool got <- $await permits(&s);
+        check(got, "no permit", "semaphore");
+        s.close();
+        got <- s.try_acquire();
+        check(!got, "a closed semaphore gave a permit", "semaphore");
+    }
+    {
+        $var: $handle[void] ticking <- two_ticks();
+        check(!mvc_task_poll(ticking), "ticked early", "interval");
+        clock_now <- clock_now + 250;
+        check(mvc_task_poll(ticking), "two ticks are due", "interval");
+    }
+    $ret test_failures;
+}

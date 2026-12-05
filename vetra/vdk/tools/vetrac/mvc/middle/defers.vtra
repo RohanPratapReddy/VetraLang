@@ -14,8 +14,12 @@ $const: int64 DF_SLOT <- 24;
 $const: int64 DF_BACKS <- 32;
 # the local space of the task a scope owns
 $const: int64 DF_TASK <- 40;
-$const: int64 DF_BYTES <- 48;
+# a task a $task_group of its block waits for
+$const: int64 DF_JOINABLE <- 48;
+$const: int64 DF_BYTES <- 56;
 $const: int64 DF_BLOCK <- 0;
+# a receiver announced at a rendezvous channel is withdrawn: DF_SLOT says whether it is announced, DF_TASK holds the channel's address
+$const: int64 DF_WAIT <- 3;
 # an owned task ends with its scope: one that is unfinished is cancelled and resumed once, so that its own deferred blocks run
 $const: int64 DF_DROP <- 1;
 # a spawned task is taken back from the program's scheduler
@@ -26,6 +30,7 @@ $fn: defer_begin_function(ptr cx) -> void {
     wrp(cx, X_DEFERS, list_new(cx));
     wr(cx, X_IN_DEFER, 0);
     wr(cx, X_IN_SYNC, 0);
+    wr(cx, X_SHIELD, 0);
 }
 $fn: defer_block(ptr cx, ptr n) -> void {
     $var: ptr at <- rdp(n, N_TOK);
@@ -59,11 +64,17 @@ $fn: defer_run(ptr cx, ptr at, ptr r) -> void {
     $var: int64 kind <- rd(r, DF_KIND);
     $if (kind == DF_DROP) { task_call_void(cx, at, "mvc_task_drop", local_address(cx, at, rd(r, DF_TASK))); $ret; }
     $if (kind == DF_UNSPAWN) { task_call_void(cx, at, "mvc_spawn_end", local_address(cx, at, rd(r, DF_TASK))); $ret; }
+    $if (kind == DF_WAIT) { channel_received(cx, at, r); $ret; }
     $var: int64 back <- ir_label(cx);
     list_push(cx, rdp(r, DF_BACKS), back);
     ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, rd(r, DF_SLOT)), ir_constant(cx, at, list_len(rdp(r, DF_BACKS))), 0, 4);
     ir_jump(cx, at, rd(r, DF_START));
     ir_mark(cx, at, back);
+}
+# the task owed last was declared by the program: a $task_group waits for it
+$fn: defer_joinable(ptr cx) -> void {
+    $var: ptr all <- rdp(cx, X_DEFERS);
+    wr(list_get(all, list_len(all) - 1) as ptr, DF_JOINABLE, 1);
 }
 # everything owed above the first base entries, last first, on one way out
 $fn: defers_run(ptr cx, ptr at, int64 base) -> void {

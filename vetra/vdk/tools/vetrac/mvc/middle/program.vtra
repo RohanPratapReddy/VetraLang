@@ -311,7 +311,7 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     wrp(cx, X_ASYNC_NOW, 0 as ptr);
     defer_begin_function(cx);
     $var: ptr params <- rdp(t, TY_PARAMS);
-    $var: bool asynchronous <- (rd(decl, N_FLAGS) & FL_ASYNC) != 0;
+    $var: bool asynchronous <- (rd(decl, N_FLAGS) & (FL_ASYNC | FL_ITERATOR)) != 0;
     $if ((bits & ATTR_NAKED) != 0 && !asynchronous) {
         $var: ptr s <- rdp(rdp(decl, N_D), N_A);
         $while (s as int64 != 0) {
@@ -361,7 +361,7 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     hooks_entered(cx, f, at);
     $var: bool ends <- lower_block(cx, rdp(decl, N_D));
     $if (!ends) {
-        $if (ty_kind(rdp(t, TY_RETURN)) != K_VOID) { fail_name(cx, at, "missing_return", "control can reach the end of this function without a value", rd(decl, N_A)); }
+        $if (ty_kind(rdp(t, TY_RETURN)) != K_VOID && (rd(decl, N_FLAGS) & FL_ITERATOR) == 0) { fail_name(cx, at, "missing_return", "control can reach the end of this function without a value", rd(decl, N_A)); }
         $if (asynchronous) { async_end(cx, at); }
         $else {
             wr(cx, X_TEMP, 0);

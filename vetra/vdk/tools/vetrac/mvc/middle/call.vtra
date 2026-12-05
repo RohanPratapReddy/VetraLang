@@ -177,6 +177,7 @@ $fn: lower_call(ptr cx, ptr n) -> ptr {
         $if (local_find(cx, sym) as int64 == 0) {
             $var: ptr g <- global_find(cx, sym);
             $if (g as int64 != 0 && rd(g, G_KIND) == GK_FN) {
+                $if (generator_function(g)) { fail_name(cx, at, "async_call", "a generator does not run when called: read it with $for, or declare it ($var: $iter[T] name <- ...)", sym); }
                 $if (async_function(g)) { fail_name(cx, at, "async_call", "an $async function does not run when called: declare its task ($var: $handle[T] name <- ...) or $await the call", sym); }
                 resolve_signature(cx, g);
                 $var: ptr decl <- rdp(g, G_DECL);
@@ -189,10 +190,18 @@ $fn: lower_call(ptr cx, ptr n) -> ptr {
             $if (g as int64 == 0) { $ret builtin(cx, n, sym); }
         }
     }
+    $if (time_path(cx, callee) != 0) { $ret time_path_call(cx, n, time_path(cx, callee)); }
     $if (rd(callee, N_KIND) == NE_PATH) { fail(cx, at, "unsupported_construct", "associated functions and methods are not part of mvc"); }
-    $if (rd(callee, N_KIND) == NE_FIELD && channel_method_name(sym_text(cx, rd(callee, N_B)))) {
+    $if (rd(callee, N_KIND) == NE_FIELD && str_eq(sym_text(cx, rd(callee, N_B)), "next")) {
+        $var: ptr source <- task_local(cx, rdp(callee, N_A));
+        $if (source as int64 != 0 && task_kind(source) == TQ_ITER) { $ret generator_next(cx, n, source); }
+    }
+    $if (rd(callee, N_KIND) == NE_FIELD && (channel_method_name(sym_text(cx, rd(callee, N_B))) || time_method_name(sym_text(cx, rd(callee, N_B))) || permit_method_name(sym_text(cx, rd(callee, N_B))))) {
         $var: ptr base <- lower(cx, rdp(callee, N_A), 0 as ptr);
-        $if (channel_type(base) as int64 != 0) { $ret channel_method(cx, n, base); }
+        $var: ptr w <- sym_text(cx, rd(callee, N_B));
+        $if (channel_type(base) as int64 != 0 && channel_method_name(w)) { $ret channel_method(cx, n, base); }
+        $if (time_kind(type_of(base)) != 0) { $ret time_method(cx, n, base); }
+        $if (permit_kind(cx, type_of(base)) != 0 && permit_method_name(w)) { $ret permit_method(cx, n, base); }
         $if (str_eq(sym_text(cx, rd(callee, N_B)), "len")) {
             $var: ptr length <- length_call(cx, n, base);
             $if (length as int64 != 0) { $ret length; }

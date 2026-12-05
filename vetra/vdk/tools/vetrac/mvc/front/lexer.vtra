@@ -28,6 +28,8 @@ $const: int64 T_STR <- 4;
 $const: int64 T_PUNCT <- 5;
 $const: int64 T_TAG <- 6;
 $const: int64 T_FLOAT <- 7;
+# a number with a time suffix: the value is the count of nanoseconds, the flag says that it is 2^63 or more
+$const: int64 T_TIME <- 8;
 
 # punctuation codes: a single character is its own code
 $const: int64 OP_ASSIGN <- 128;
@@ -238,11 +240,104 @@ $fn: float_end(ptr s, int64 start) -> int64 {
     $if (!floating) { $ret 0; }
     $ret p;
 }
+# the time units of the literal suffix table. A unit is answered as one number, (power + 100) * 1000000 + multiple, where the unit is
+# multiple * 10^power nanoseconds; 0: no time unit
+$fn: time_scale(int64 power, int64 multiple) -> int64 { $ret (power + 100) * 1000000 + multiple; }
+$fn: time_suffix(ptr w) -> int64 {
+    $if (str_eq(w, "s")) { $ret time_scale(9, 1); }
+    $if (str_eq(w, "Min")) { $ret time_scale(9, 60); }
+    $if (str_eq(w, "Hr")) { $ret time_scale(9, 3600); }
+    $if (str_eq(w, "Day")) { $ret time_scale(9, 86400); }
+    $if (str_eq(w, "Wk")) { $ret time_scale(9, 604800); }
+    $if (str_len(w) != 2 || byte_at(w, 1) != 115) { $ret 0; }
+    $var: ptr prefixes <- "yzafpnumKMGTPEZY";
+    $var: int64 i <- 0;
+    $while (byte_at(prefixes, i) != 0) {
+        $if (byte_at(prefixes, i) == byte_at(w, 0)) {
+            # y to m go down in steps of three from -24, K to Y up from 3
+            $if (i < 8) { $ret time_scale(9 - 24 + 3 * i, 1); }
+            $ret time_scale(9 + 3 * (i - 7), 1);
+        }
+        i <- i + 1;
+    }
+    $ret 0;
+}
+# the nanoseconds of one unit, for "as uint64 in ms": 0 when the name is no time unit or the unit is finer than a nanosecond
+$fn: time_unit(ptr w) -> int64 {
+    $var: int64 unit <- time_suffix(w);
+    $if (unit == 0) { $ret 0; }
+    $var: int64 power <- unit // 1000000 - 100;
+    $if (power < 0) { $ret 0; }
+    $var: int64 v <- unit % 1000000;
+    $while (power > 0) {
+        $if (v > 900000000000000000) { $ret 0; }
+        v <- v * 10;
+        power <- power - 1;
+    }
+    $ret v;
+}
+# a decimal literal start to body followed by a time suffix: an exact count of nanoseconds. False when what follows is no time unit
+$fn: lex_time(ptr cx, ptr lx, ptr s, int64 start, int64 body) -> bool {
+    $var: int64 q <- body;
+    $while (is_name_char(byte_at(s, q))) { q <- q + 1; }
+    $if (q == body) { $ret false; }
+    $var: int64 unit <- time_suffix(copy_text(cx, s + body, q - body));
+    $if (unit == 0) { $ret false; }
+    $var: int64 power <- unit // 1000000 - 100;
+    $var: int64 multiple <- unit % 1000000;
+    $var: uint64 limit <- 18446744073709551615;
+    $var: uint64 v <- 0;
+    $var: int64 shift <- 0;
+    $var: bool fraction <- false;
+    $var: int64 p <- start;
+    $while (p < body) {
+        $var: int64 c <- byte_at(s, p);
+        $if (c == 46) { fraction <- true; }
+        $else $if (is_digit(c)) {
+            $if (v > (limit - 9) // 10) { lex_fail(cx, lx, start, "literal_out_of_range", "this time literal has too many digits"); }
+            v <- v * 10 + ((c - 48) as uint64);
+            $if (fraction) { shift <- shift - 1; }
+        } $else $if (c == 101 || c == 69) {
+            $var: int64 sign <- 1;
+            $var: int64 e <- 0;
+            p <- p + 1;
+            $if (byte_at(s, p) == 43) { p <- p + 1; }
+            $else $if (byte_at(s, p) == 45) { sign <- 0 - 1; p <- p + 1; }
+            $while (p < body) {
+                $if (is_digit(byte_at(s, p)) && e < 100000) { e <- e * 10 + byte_at(s, p) - 48; }
+                p <- p + 1;
+            }
+            shift <- shift + sign * e;
+            $break;
+        }
+        p <- p + 1;
+    }
+    $while (v != 0 && v % 10 == 0) { v <- v // 10; shift <- shift + 1; }
+    $if (v > limit // (multiple as uint64)) { lex_fail(cx, lx, start, "literal_out_of_range", "this time is above 2^64 nanoseconds"); }
+    v <- v * (multiple as uint64);
+    shift <- shift + power;
+    $while (shift > 0 && v != 0) {
+        $if (v > limit // 10) { lex_fail(cx, lx, start, "literal_out_of_range", "this time is above 2^64 nanoseconds"); }
+        v <- v * 10;
+        shift <- shift - 1;
+    }
+    $while (shift < 0 && v != 0) {
+        $if (v % 10 != 0) { lex_fail(cx, lx, start, "inexact_time", "a Duration counts whole nanoseconds: this literal is not one"); }
+        v <- v // 10;
+        shift <- shift + 1;
+    }
+    $var: int64 big <- 0;
+    $if (v >= 9223372036854775808) { big <- 1; }
+    lex_add(lx, T_TIME, start, q - start, v as int64, big);
+    wr(lx, LX_POS, q);
+    $ret true;
+}
 # integer literals; the value is the 64 bit pattern, the flag says that it is 2^63 or more. A floating literal keeps its text.
 $fn: lex_number(ptr cx, ptr lx, ptr s, int64 start) -> void {
     $var: int64 end <- float_end(s, start);
     $if (end != 0) {
-        $if (is_name_char(byte_at(s, end))) { lex_fail(cx, lx, start, "malformed_number", "numeric suffixes are not part of mvc"); }
+        $if (lex_time(cx, lx, s, start, end)) { $ret; }
+        $if (is_name_char(byte_at(s, end))) { lex_fail(cx, lx, start, "malformed_number", "of the numeric suffixes mvc has the time units only (ns, us, ms, s, Min, Hr, Day, Wk and the other prefixes of s)"); }
         lex_add(lx, T_FLOAT, start, end - start, copy_text(cx, s + start, end - start) as int64, end - start);
         wr(lx, LX_POS, end);
         $ret;
@@ -271,7 +366,8 @@ $fn: lex_number(ptr cx, ptr lx, ptr s, int64 start) -> void {
         p <- p + 1;
     }
     $if (digits == 0) { lex_fail(cx, lx, start, "malformed_number", "malformed numeric literal"); }
-    $if (is_name_char(byte_at(s, p))) { lex_fail(cx, lx, start, "malformed_number", "numeric suffixes are not part of mvc"); }
+    $if (base == 10 && lex_time(cx, lx, s, start, p)) { $ret; }
+    $if (is_name_char(byte_at(s, p))) { lex_fail(cx, lx, start, "malformed_number", "of the numeric suffixes mvc has the time units only (ns, us, ms, s, Min, Hr, Day, Wk and the other prefixes of s)"); }
     $if (byte_at(s, p) == 46 && is_digit(byte_at(s, p + 1))) { lex_fail(cx, lx, start, "malformed_number", "floating literals are decimal"); }
     $var: int64 big <- 0;
     $if (hi >= 0x80000000) { big <- 1; }

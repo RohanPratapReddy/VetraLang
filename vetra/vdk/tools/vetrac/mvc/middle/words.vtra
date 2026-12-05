@@ -1,0 +1,316 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the further asynchronous words (meanings: docs/platform/vdk/30-mvc-async.md): "$timeout(d) task", "$deadline(t) task", "$any",
+# "$task_group", "$shield", "$detach", and the permits and ticks of "$semaphore" and "$interval". Whatever they keep across a suspension
+# lies in local variables of the task or in storage the program gives.
+
+# ---- limits -----------------------------------------------------------------------------------------------------------------------------
+# "$timeout(span) task" and "$deadline(when) task": resumes the task until it is finished or the time has come; then an unfinished one is
+# cancelled and resumed, so that its scopes are left. True when the task ended with a result
+$fn: async_bounded(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    async_place(cx, at, n);
+    $var: ptr l <- task_local(cx, rdp(n, N_B));
+    $if (l as int64 == 0 || (task_kind(l) != TQ_HANDLE && task_kind(l) != TQ_REQUEST)) { fail(cx, at, "async_operand", "$timeout and $deadline take a $handle or a $request of this function: declare one, then bound it (a future is ended by its writing side)"); }
+    $var: int64 due <- 0;
+    $if (rd(n, N_KIND) == NE_TIMEOUT) {
+        $var: int64 span <- channel_keep(cx, at, load_value(cx, at, time_span(cx, rdp(n, N_A))), 8, 8);
+        due <- time_due(cx, at, span);
+    } $else { due <- time_absolute(cx, rdp(n, N_A)); }
+    $var: int64 top <- ir_label(cx);
+    $var: int64 early <- ir_label(cx);
+    $var: int64 done <- ir_label(cx);
+    ir_mark(cx, at, top);
+    ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "mvc_task_poll", task_address(cx, at, l)), 0, done, 0);
+    time_unless_passed(cx, at, due, early);
+    task_call_void(cx, at, "mvc_task_drop", task_address(cx, at, l));
+    ir_jump(cx, at, done);
+    ir_mark(cx, at, early);
+    $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }
+    ir_jump(cx, at, top);
+    ir_mark(cx, at, done);
+    $ret temporary(cx, t_bool(cx), task_ask(cx, at, "mvc_task_present", task_address(cx, at, l)));
+}
+# "$any(a, b)": the position of the first task, from 0, that finished with a result; the number of tasks when all ended without one
+$fn: async_any(ptr cx, ptr n) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    async_place(cx, at, n);
+    $var: int64 word <- word_bytes(cx);
+    $var: int64 first <- frame_space(cx, at, 8, 8);
+    $var: int64 waiting <- frame_space(cx, at, 4, 4);
+    $var: int64 top <- ir_label(cx);
+    $var: int64 won <- ir_label(cx);
+    ir_mark(cx, at, top);
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, waiting), ir_constant(cx, at, 0), 0, 4);
+    $var: ptr item <- rdp(n, N_A);
+    $var: int64 k <- 0;
+    $while (item as int64 != 0) {
+        $var: ptr l <- task_readable(cx, at, rdp(item, N_A));
+        $var: int64 finished <- ir_label(cx);
+        $var: int64 next <- ir_label(cx);
+        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "mvc_task_poll", task_address(cx, at, l)), 0, finished, 0);
+        ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, waiting), ir_constant(cx, at, 1), 0, 4);
+        ir_jump(cx, at, next);
+        ir_mark(cx, at, finished);
+        ir_emit(cx, at, IR_JUMP_ZERO, 0, task_ask(cx, at, "mvc_task_present", task_address(cx, at, l)), 0, next, 0);
+        ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, first), ir_constant(cx, at, k), 0, word);
+        ir_jump(cx, at, won);
+        ir_mark(cx, at, next);
+        item <- rdp(item, N_NEXT);
+        k <- k + 1;
+    }
+    $var: int64 left <- ir_value(cx, at, IR_LOAD, local_address(cx, at, waiting), 0, 0, 4);
+    $var: int64 failed <- ir_label(cx);
+    ir_emit(cx, at, IR_JUMP_ZERO, 0, left, 0, failed, 0);
+    $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }
+    ir_jump(cx, at, top);
+    ir_mark(cx, at, failed);
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, first), ir_constant(cx, at, k), 0, word);
+    ir_mark(cx, at, won);
+    $ret temporary(cx, t_usize(cx), ir_value(cx, at, IR_LOAD, local_address(cx, at, first), 0, 0, word));
+}
+
+# ---- groups -----------------------------------------------------------------------------------------------------------------------------
+# resumes the tasks the block declared until all are finished
+$fn: group_join(ptr cx, ptr at, int64 owed) -> void {
+    $var: ptr all <- rdp(cx, X_DEFERS);
+    $var: int64 waiting <- frame_space(cx, at, 4, 4);
+    $var: int64 top <- ir_label(cx);
+    $var: int64 done <- ir_label(cx);
+    ir_mark(cx, at, top);
+    wr(cx, X_TEMP, 0);
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, waiting), ir_constant(cx, at, 0), 0, 4);
+    $var: int64 i <- owed;
+    $while (i < list_len(all)) {
+        $var: ptr r <- list_get(all, i) as ptr;
+        $if (rd(r, DF_JOINABLE) != 0) {
+            $var: int64 next <- ir_label(cx);
+            ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, task_ask(cx, at, "mvc_task_poll", local_address(cx, at, rd(r, DF_TASK))), 0, next, 0);
+            ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, waiting), ir_constant(cx, at, 1), 0, 4);
+            ir_mark(cx, at, next);
+        }
+        i <- i + 1;
+    }
+    ir_emit(cx, at, IR_JUMP_ZERO, 0, ir_value(cx, at, IR_LOAD, local_address(cx, at, waiting), 0, 0, 4), 0, done, 0);
+    $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }
+    ir_jump(cx, at, top);
+    ir_mark(cx, at, done);
+}
+# how many of them ended without a result, kept in the local at the offset
+$fn: group_count(ptr cx, ptr at, int64 owed, int64 count) -> void {
+    $var: ptr all <- rdp(cx, X_DEFERS);
+    $var: int64 word <- word_bytes(cx);
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, count), ir_constant(cx, at, 0), 0, word);
+    $var: int64 i <- owed;
+    $while (i < list_len(all)) {
+        $var: ptr r <- list_get(all, i) as ptr;
+        $if (rd(r, DF_JOINABLE) != 0) {
+            $var: int64 next <- ir_label(cx);
+            ir_emit(cx, at, IR_JUMP_ZERO, 0, task_ask(cx, at, "mvc_task_failed", local_address(cx, at, rd(r, DF_TASK))), 0, next, 0);
+            $var: int64 more <- ir_value(cx, at, IR_BINARY, channel_word(cx, at, count), ir_constant(cx, at, 1), B_ADD, word);
+            ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, count), more, 0, word);
+            ir_mark(cx, at, next);
+        }
+        i <- i + 1;
+    }
+}
+# "$task_group { }" and "$task_group(n) { }": a block whose end waits for every $handle and $request it declares itself; n then holds how
+# many of them ended without a result. Leaving the block early cancels them, as any block does
+$fn: lower_group(ptr cx, ptr n) -> bool {
+    $var: ptr at <- rdp(n, N_TOK);
+    async_may_suspend(cx, at);
+    $var: int64 names <- list_len(rdp(cx, X_SCOPE));
+    $var: int64 block <- rd(cx, X_BLOCK);
+    $var: int64 space <- rd(cx, X_LOCALS_NEXT);
+    wr(cx, X_BLOCK, names);
+    $var: int64 owed <- defer_count(cx);
+    $var: bool ends <- false;
+    $var: ptr s <- rdp(rdp(n, N_B), N_A);
+    $while (s as int64 != 0) {
+        $if (lower_statement(cx, s)) { ends <- true; }
+        s <- rdp(s, N_NEXT);
+    }
+    $var: int64 count <- 0;
+    $if (!ends) {
+        group_join(cx, at, owed);
+        $if (rdp(n, N_A) as int64 != 0) {
+            count <- frame_space(cx, at, word_bytes(cx), word_bytes(cx));
+            group_count(cx, at, owed, count);
+        }
+    }
+    defers_close(cx, at, owed, ends);
+    scope_cut(cx, names);
+    wr(cx, X_BLOCK, block);
+    $if (!ends && rdp(n, N_A) as int64 != 0) {
+        wr(cx, X_TEMP, 0);
+        $var: ptr target <- lower(cx, rdp(n, N_A), 0 as ptr);
+        $if (mode_of(target) != V_ADDRESS || !ty_is_int(type_of(target))) { fail(cx, at, "async_operand", "$task_group(n) names an integer variable that receives the count of tasks that ended without a result"); }
+        $var: ptr counted <- cast(cx, at, temporary(cx, t_usize(cx), channel_word(cx, at, count)), type_of(target));
+        store_scalar(cx, at, rd(target, VL_V), type_of(target), counted);
+    }
+    wr(cx, X_LOCALS_NEXT, space);
+    $ret ends;
+}
+
+# ---- shielding and detaching ------------------------------------------------------------------------------------------------------------
+# "$shield { }": a request to stop the task waits until the block has ended
+$fn: lower_shield(ptr cx, ptr n) -> bool {
+    $var: ptr at <- rdp(n, N_TOK);
+    $if (!async_waits(cx)) { fail(cx, at, "shield_position", "$shield holds off the cancellation of an $async function; plain code is not cancelled"); }
+    async_may_suspend(cx, at);
+    $if (rd(cx, X_SHIELD) != 0) { $ret lower_branch(cx, rdp(n, N_B)); }
+    wr(cx, X_SHIELD, list_len(rdp(cx, X_LOOPS)) + 1);
+    async_flags(cx, at, B_OR, TASK_SHIELDED);
+    $var: bool ends <- lower_branch(cx, rdp(n, N_B));
+    wr(cx, X_SHIELD, 0);
+    $if (!ends) {
+        wr(cx, X_TEMP, 0);
+        async_flags(cx, at, B_AND, ~TASK_SHIELDED);
+        async_cancel_point(cx, at, 0 - 1);
+    }
+    $ret ends;
+}
+# the module level variable an expression indexes into, or false
+$fn: module_storage(ptr cx, ptr e) -> bool {
+    $while (rd(e, N_KIND) == NE_INDEX) { e <- rdp(e, N_A); }
+    $if (rd(e, N_KIND) != NE_NAME || local_find(cx, rd(e, N_A)) as int64 != 0) { $ret false; }
+    $var: ptr g <- global_find(cx, rd(e, N_A));
+    $ret g as int64 != 0 && rd(g, G_KIND) == GK_VAR;
+}
+# "$detach storage <- function(arguments);": the task lives in a module level array of the program and is handed to mvc_spawn_task; no scope
+# owns it and nothing ends it but itself. The storage must not hold an unfinished task
+$fn: async_detach(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr call <- rdp(n, N_B);
+    $var: ptr g <- async_callee(cx, call);
+    $if (g as int64 == 0 || generator_function(g)) { fail(cx, at, "async_operand", "$detach storage <- function(arguments); starts an $async function"); }
+    $var: ptr r <- async_started(cx, at, g);
+    $var: ptr p <- rdp(rdp(g, G_DECL), N_B);
+    $while (p as int64 != 0) {
+        $if (reference_kind(rdp(p, N_B)) != 0) { fail(cx, at, "detach_reference", "a detached task outlives this scope: its function takes no reference (pass a ptr to storage that lasts)"); }
+        p <- rdp(p, N_NEXT);
+    }
+    $var: int64 size <- TASK_HEADER + rd(r, TSK_SIZE);
+    $var: bool fixed <- module_storage(cx, rdp(n, N_A));
+    $var: ptr v <- lower(cx, rdp(n, N_A), 0 as ptr);
+    $var: ptr t <- type_of(v);
+    $if (!fixed || mode_of(v) != V_ADDRESS || ty_kind(t) != K_ARRAY || ty_size(t) < size || ty_align(t) < ty_align(t_u64(cx))) {
+        fail_name(cx, at, "detach_storage", "the task of this function needs a module level array aligned as uint64 of at least this many bytes (declare $var: Arr[uint64:count])", sym_decimal(cx, size));
+    }
+    $var: int64 kept <- channel_keep(cx, at, rd(v, VL_V), word_bytes(cx), word_bytes(cx));
+    $var: int64 state <- ir_value(cx, at, IR_LOAD, channel_word(cx, at, kept), 0, 0, 4);
+    task_require(cx, at, ir_value(cx, at, IR_COMPARE, state, ir_constant(cx, at, 0), C_EQ, 4));
+    async_fill(cx, g, call, r, 0, kept);
+    spawn_hook(cx, at, "mvc_spawn_task");
+    task_call_void(cx, at, "mvc_spawn_task", channel_word(cx, at, kept));
+}
+$fn: sym_decimal(ptr cx, int64 v) -> int64 {
+    $var: ptr b <- buf_new(cx, 32);
+    buf_dec(cx, b, v);
+    $ret sym_intern(cx, buf_data(b), buf_len(b));
+}
+
+# ---- permits and ticks ------------------------------------------------------------------------------------------------------------------
+# 1 for a $semaphore or a pointer to one, 2 for a $interval, else 0
+$fn: permit_kind(ptr cx, ptr t) -> int64 {
+    $if (ty_kind(t) == K_PTR && rd(t, TY_ELEM) != 0) { t <- ty_elem(t); }
+    $if (ty_kind(t) != K_STRUCT) { $ret 0; }
+    $var: ptr name <- sym_text(cx, rd(t, TY_NAME));
+    $if (str_eq(name, "MvcSemaphore")) { $ret 1; }
+    $if (str_eq(name, "MvcInterval")) { $ret 2; }
+    $ret 0;
+}
+$fn: permit_method_name(ptr w) -> bool { $ret word_in(w, str_len(w), "try_acquire release close init"); }
+$fn: permit_address(ptr cx, ptr at, ptr v) -> int64 {
+    $var: int64 d <- 0;
+    $if (ty_kind(type_of(v)) == K_STRUCT) { d <- rd(v, VL_V); }
+    $else { d <- load_value(cx, at, v); }
+    $ret channel_keep(cx, at, d, word_bytes(cx), word_bytes(cx));
+}
+# mvc_semaphore_make or mvc_interval_make: the permits or the period go through a local, so that every target passes a pointer
+$fn: permit_make(ptr cx, ptr at, int64 kind, int64 address, ptr given) -> void {
+    $if (kind == 1) {
+        $var: ptr word <- rdp(cx, X_TU32);
+        $var: ptr v <- convert(cx, at, settle(cx, at, lower(cx, given, word)), word);
+        $var: int64 held <- channel_keep(cx, at, load_value(cx, at, v), 4, 4);
+        $var: int64 a <- channel_word(cx, at, address);
+        channel_call(cx, at, "mvc_semaphore_make", channel_arguments(cx, a, local_address(cx, at, held), 0, 2), 0);
+        $ret;
+    }
+    $var: int64 span <- channel_keep(cx, at, load_value(cx, at, time_span(cx, given)), 8, 8);
+    $var: int64 a <- channel_word(cx, at, address);
+    channel_call(cx, at, "mvc_interval_make", channel_arguments(cx, a, local_address(cx, at, span), 0, 2), 0);
+}
+# "s.try_acquire()", "s.release()", "s.close()", "s.init(permits)", "every.init(period)"; v is the value of s
+$fn: permit_method(ptr cx, ptr n, ptr v) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr field <- rdp(n, N_A);
+    $var: ptr w <- sym_text(cx, rd(field, N_B));
+    $var: int64 kind <- permit_kind(cx, type_of(v));
+    wr(field, N_FLAGS, NF_LENGTH);
+    $var: int64 address <- permit_address(cx, at, v);
+    $if (str_eq(w, "init")) {
+        need_arguments(cx, n, 1);
+        permit_make(cx, at, kind, address, argument(n, 0));
+        $ret value(cx, V_NONE, t_void(cx), 0);
+    }
+    $if (kind != 1) { fail(cx, at, "unknown_name", "an $interval has init and $await every.tick()"); }
+    need_arguments(cx, n, 0);
+    $var: ptr one <- channel_arguments(cx, channel_word(cx, at, address), 0, 0, 1);
+    $if (str_eq(w, "try_acquire")) { $ret temporary(cx, t_bool(cx), channel_ask(cx, at, "mvc_semaphore_try_acquire", one)); }
+    $if (str_eq(w, "release")) { channel_call(cx, at, "mvc_semaphore_release", one, 0); }
+    $else { channel_call(cx, at, "mvc_semaphore_close", one, 0); }
+    $ret value(cx, V_NONE, t_void(cx), 0);
+}
+# "$var: $semaphore s <- $semaphore::new(n);" and the same of $interval
+$fn: permit_variable(ptr cx, ptr n) -> void {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr t <- resolve_type(cx, rdp(n, N_B));
+    layout(cx, at, t);
+    $var: int64 offset <- frame_space(cx, at, ty_size(t), ty_align(t));
+    ir_emit(cx, at, IR_ZERO, 0, local_address(cx, at, offset), 0, ty_size(t), 8);
+    $var: int64 address <- channel_keep(cx, at, local_address(cx, at, offset), word_bytes(cx), word_bytes(cx));
+    permit_make(cx, at, permit_kind(cx, t), address, rdp(n, N_C));
+    $var: ptr l <- local_add(cx, at, rd(n, N_A), t);
+    wr(l, LC_OFFSET, offset);
+}
+$fn: permit_await_name(ptr cx, ptr operand) -> bool {
+    $if (rd(operand, N_KIND) != NE_CALL || rd(rdp(operand, N_A), N_KIND) != NE_FIELD) { $ret false; }
+    $var: ptr w <- sym_text(cx, rd(rdp(operand, N_A), N_B));
+    $ret str_eq(w, "acquire") || str_eq(w, "tick");
+}
+# "$await s.acquire()": true with a permit, false when the semaphore is closed. "$await every.tick()": until the next tick is due. Waiters
+# are not queued: whoever is resumed first takes what became free
+$fn: permit_await(ptr cx, ptr n, ptr operand) -> ptr {
+    $var: ptr at <- rdp(n, N_TOK);
+    $var: ptr field <- rdp(operand, N_A);
+    $var: ptr v <- lower(cx, rdp(field, N_A), 0 as ptr);
+    $var: bool acquire <- str_eq(sym_text(cx, rd(field, N_B)), "acquire");
+    $var: int64 kind <- 2;
+    $if (acquire) { kind <- 1; }
+    $if (permit_kind(cx, type_of(v)) != kind) { fail(cx, at, "async_operand", "$await s.acquire() takes a $semaphore, $await every.tick() a $interval"); }
+    wr(field, N_FLAGS, NF_LENGTH);
+    need_arguments(cx, operand, 0);
+    $var: int64 address <- permit_address(cx, at, v);
+    $var: int64 result <- channel_keep(cx, at, ir_constant(cx, at, 0), 1, 1);
+    $var: int64 top <- ir_label(cx);
+    $var: int64 wait <- ir_label(cx);
+    $var: int64 done <- ir_label(cx);
+    ir_mark(cx, at, top);
+    $var: ptr ask <- "mvc_interval_due";
+    $if (acquire) { ask <- "mvc_semaphore_try_acquire"; }
+    $var: int64 got <- channel_ask(cx, at, ask, channel_arguments(cx, channel_word(cx, at, address), 0, 0, 1));
+    ir_emit(cx, at, IR_JUMP_ZERO, 0, got, 0, wait, 0);
+    ir_emit(cx, at, IR_STORE, 0, local_address(cx, at, result), ir_constant(cx, at, 1), 0, 1);
+    ir_jump(cx, at, done);
+    ir_mark(cx, at, wait);
+    $if (acquire) {
+        $var: int64 closed <- channel_ask(cx, at, "mvc_semaphore_is_closed", channel_arguments(cx, channel_word(cx, at, address), 0, 0, 1));
+        ir_emit(cx, at, IR_JUMP_NOT_ZERO, 0, closed, 0, done, 0);
+    }
+    $if (async_waits(cx)) { async_suspend(cx, at, 0 - 1); }
+    ir_jump(cx, at, top);
+    ir_mark(cx, at, done);
+    $if (!acquire) { $ret value(cx, V_NONE, t_void(cx), 0); }
+    $ret temporary(cx, t_bool(cx), channel_kept(cx, at, result, 1));
+}

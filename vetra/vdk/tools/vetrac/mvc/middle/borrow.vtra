@@ -58,7 +58,9 @@ $fn: operand_mask(ptr n) -> int64 {
     $var: int64 k <- rd(n, N_KIND);
     $if (k == NS_ASSIGN || k == NS_WHILE || k == NE_INDEX || k == NE_BINARY || k == NE_REPEAT || k == NE_CALL || k == NS_ASM || k == NS_MATCH) { $ret 3; }
     $if (k == NS_BLOCK || k == NE_LIST || k == NS_EXPR || k == NS_RET || k == NE_FIELD || k == NE_UNARY || k == NE_CAST || k == NE_ITEM || k == NE_MOVE || k == NE_AWAIT || k == NE_SPAWN || k == NE_PRESENT || k == NE_PAST || k == NE_FAILED || k == NE_RACE || k == NS_JOIN || k == NS_CANCEL) { $ret 1; }
-    $if (k == NS_FAIL) { $ret 3; }
+    $if (k == NS_FAIL || k == NE_TIMEOUT || k == NE_DEADLINE || k == NS_FOR || k == NS_GROUP || k == NS_DETACH) { $ret 3; }
+    $if (k == NE_ANY || k == NS_YLD || k == NS_BACK) { $ret 1; }
+    $if (k == NS_SHIELD) { $ret 2; }
     $if (k == NS_SELECT) { $ret 2; }
     $if (k == NS_SARM) { $ret 7; }
     $if (k == NS_DEFER || k == NS_SYNC) { $ret 2; }
@@ -595,7 +597,16 @@ $fn: walk(ptr cx, ptr bf, ptr n) -> bool {
         $if (all) { wrp(bf, BF_STATE, before); } $else { wrp(bf, BF_STATE, joined); }
         $ret all;
     }
-    $if (k == NS_WHILE || k == NS_LOOP) {
+    $if (k == NS_YLD || k == NS_BACK) { look(cx, bf, rdp(n, N_A)); $ret false; }
+    $if (k == NS_DETACH) { look(cx, bf, rdp(n, N_A)); look(cx, bf, rdp(n, N_B)); $ret false; }
+    $if (k == NS_SHIELD) { $ret walk(cx, bf, rdp(n, N_B)); }
+    $if (k == NS_GROUP) {
+        $var: bool left <- walk(cx, bf, rdp(n, N_B));
+        $if (rdp(n, N_A) as int64 != 0) { look(cx, bf, rdp(n, N_A)); }
+        $ret left;
+    }
+    $if (k == NS_FOR) { look(cx, bf, rdp(n, N_A)); }
+    $if (k == NS_WHILE || k == NS_LOOP || k == NS_FOR) {
         $var: ptr outer <- rdp(bf, BF_POOL);
         $var: int64 outer_visible <- rd(bf, BF_LOOP);
         wr(bf, BF_LOOP, rd(bf, BF_VISIBLE));

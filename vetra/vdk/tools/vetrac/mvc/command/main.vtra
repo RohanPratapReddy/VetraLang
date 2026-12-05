@@ -396,11 +396,16 @@ $fn: load_tasks(ptr cx) -> void {
     $var: int64 i <- 0;
     $while (i < list_len(decls)) {
         $var: ptr d <- list_get(decls, i) as ptr;
-        $if (rd(d, N_KIND) == ND_FN && (rd(d, N_FLAGS) & FL_ASYNC) != 0) { wanted <- true; }
+        $if (rd(d, N_KIND) == ND_FN && (rd(d, N_FLAGS) & (FL_ASYNC | FL_ITERATOR)) != 0) { wanted <- true; }
         i <- i + 1;
     }
     $if (wanted) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/task.vtra")); }
     $if (rd(cx, X_CHANNELS_USED) != 0) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/channel.vtra")); }
+    $if (rd(cx, X_PERMITS_USED) != 0) { load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/permits.vtra")); }
+    $if (rd(cx, X_TICKS_USED) != 0) {
+        $if (!has_body_of(cx, "mvc_time_now")) { die("error[time_hook]: $interval reads the clock of the program: define $fn: mvc_time_now() -> uint64, nanoseconds that never go back"); }
+        load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/ticks.vtra"));
+    }
     $if (rd(cx, X_CLOCK_USED) != 0) {
         $if (!has_body_of(cx, "mvc_time_now")) { die("error[time_hook]: a $timeout arm reads the clock of the program: define $fn: mvc_time_now() -> uint64, nanoseconds that never go back"); }
         load_module(cx, 0 as ptr, join_text(cx, rdp(cx, X_LIBRARY), "/core/selecttime.vtra"));

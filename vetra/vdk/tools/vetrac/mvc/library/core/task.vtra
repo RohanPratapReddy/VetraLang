@@ -3,6 +3,7 @@ $lang: 6;
 # mvc core library: a task as plain code sees it ($handle, $request, $future and $promise are pointers to one). mvc adds this file to a
 # program that uses the asynchronous words. Polling resumes a task until its next suspension. Nothing here guards against misuse: a task that
 # is polled from two places at once, copied, or used after its variable has ended is broken silently.
+# The bits of flags: 1 a request to stop, 2 ended without a result, 4 a generator handed out a value, 8 inside $shield.
 $struct: MvcTask { uint32 state; uint32 flags; uint64 result; $fn(ptr) -> bool resume; }
 
 # true when the task is finished
@@ -19,12 +20,12 @@ $fn: mvc_task_done(ptr task) -> bool {
 # finished with a result
 $fn: mvc_task_present(ptr task) -> bool {
     $var: *MvcTask t <- task as *MvcTask;
-    $ret t.state == 0 && t.flags != 2;
+    $ret t.state == 0 && (t.flags & 2) == 0;
 }
 # finished without one: cancelled, or a promise that failed
 $fn: mvc_task_failed(ptr task) -> bool {
     $var: *MvcTask t <- task as *MvcTask;
-    $ret t.state == 0 && t.flags == 2;
+    $ret t.state == 0 && (t.flags & 2) != 0;
 }
 # the result of a finished task as its bits; the code of a failed promise
 $fn: mvc_task_result(ptr task) -> uint64 {
@@ -34,15 +35,26 @@ $fn: mvc_task_result(ptr task) -> uint64 {
 # asks an unfinished task to stop when it is next resumed
 $fn: mvc_task_cancel(ptr task) -> void {
     $var: *MvcTask t <- task as *MvcTask;
-    $if (t.state != 0) { t.flags <- 1; }
+    $if (t.state != 0) { t.flags <- t.flags | 1; }
 }
-# the end of the scope that owns a task: an unfinished one is cancelled and resumed, so that its deferred blocks run
+# the end of the scope that owns a task: an unfinished one is cancelled and resumed, so that its deferred blocks run. A task inside $shield
+# is resumed until it has left the block: if it waits there for something that only code behind this scope brings about, this does not end
 $fn: mvc_task_drop(ptr task) -> void {
     $var: *MvcTask t <- task as *MvcTask;
     $if (t.state != 0) {
-        t.flags <- 1;
+        t.flags <- t.flags | 1;
         mvc_task_poll(task);
+        $while (t.state != 0 && (t.flags & 8) != 0) { mvc_task_poll(task); }
     }
 }
 # the resume function of a future: only its promise finishes it
 $fn: mvc_future_pending(ptr task) -> bool { $ret mvc_task_done(task); }
+# resumes a generator once: 0 it is at its end, 1 a value lies in the result, 2 it suspended without one
+$fn: mvc_iter_pull(ptr task) -> usize {
+    $var: *MvcTask t <- task as *MvcTask;
+    $if (t.state == 0) { $ret 0; }
+    t.flags <- t.flags & 9;
+    $if (mvc_task_poll(task)) { $ret 0; }
+    $if ((t.flags & 4) != 0) { $ret 1; }
+    $ret 2;
+}

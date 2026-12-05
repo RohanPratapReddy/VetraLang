@@ -1,0 +1,107 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# $any, $task_group, $shield, $detach, $backpressure, rendezvous channels, recv_value and $chan::new.
+$import: user;
+$import: parts/tools;
+$import: core/spawn;
+
+$var: uint32 steps;
+$var: uint32 closed_down;
+
+$async $fn: after(uint32 rounds) -> uint32 {
+    $var: uint32 k <- 0;
+    $while (k < rounds) { $yield; k <- k + 1; }
+    $ret rounds;
+}
+$async $fn: careful() -> void {
+    $defer { closed_down <- closed_down + 1; }
+    $shield {
+        $yield;
+        $yield;
+        steps <- steps + 1;
+    }
+    $yield;
+    steps <- steps + 100;
+}
+$async $fn: group() -> uint32 {
+    $var: uint32 lost <- 0;
+    $task_group(lost) {
+        $var: $handle[uint32] a <- after(3);
+        $var: $handle[uint32] b <- after(1);
+        $cancel a;
+    }
+    $ret lost;
+}
+$async $fn: first_value() -> usize {
+    $var: $handle[uint32] a <- after(3);
+    $var: $handle[uint32] b <- after(1);
+    $cancel b;
+    $var: usize who <- $any(a, b);
+    $ret who;
+}
+$var: $chan[uint32, cap: 0] meet;
+$async $fn: give(uint32 count) -> uint32 {
+    $var: uint32 k <- 0;
+    $while (k < count) {
+        $var: bool went <- meet.send(k + 1);
+        $if (!went) { $break; }
+        k <- k + 1;
+    }
+    meet.close();
+    $ret k;
+}
+$async $fn: collect() -> uint32 {
+    $var: uint32 total <- 0;
+    $for $await x in meet { total <- total + x; }
+    $ret total;
+}
+$async $fn: local_channel() -> uint32 {
+    $var: $chan[uint32] c <- $chan::new(1);
+    $backpressure c;
+    check(c.try_send(9), "no room", "backpressure");
+    $var: uint32 got <- c.recv_value();
+    $ret got;
+}
+$var: uint32 ran;
+$async $fn: background(uint32 add) -> void {
+    $yield;
+    ran <- ran + add;
+}
+$var: Arr[uint64:32] background_storage;
+
+$fn: main() -> int64 {
+    {
+        $var: $handle[void] c <- careful();
+        mvc_task_poll(c);
+        $cancel c;
+        mvc_task_poll(c);
+        check(steps == 0 && !mvc_task_done(c), "the shield did not hold", "shield");
+        mvc_task_poll(c);
+        check(steps == 1 && mvc_task_failed(c) && closed_down == 1, "cancellation after the shield", "shield");
+    }
+    $var: uint32 lost <- $await group();
+    check(lost == 1, "the group did not count the cancelled task", "group");
+    $var: usize who <- $await first_value();
+    check(who == 0, "$any chose a task without a value", "any");
+    {
+        check(!meet.try_send(7), "a rendezvous took a value without a receiver", "rendezvous");
+        $var: $handle[uint32] sender <- give(3);
+        $var: $handle[uint32] receiver <- collect();
+        $join sender, receiver;
+        check($past sender == 3 && $past receiver == 6, "values through a rendezvous", "rendezvous");
+    }
+    $var: uint32 got <- $await local_channel();
+    check(got == 9, "a channel made by $chan::new", "channel");
+    $var: Arr[ptr:4] places;
+    $var: MvcExecutor executor;
+    mvc_executor_init(&executor, &places[0], 4);
+    mvc_spawn_use(&executor);
+    $detach background_storage <- background(5);
+    $while (mvc_executor_poll(&executor) != 0) { }
+    $detach background_storage <- background(6);
+    $while (mvc_executor_poll(&executor) != 0) { }
+    check(ran == 11, "the detached tasks did not run", "detach");
+    $ret test_failures;
+}

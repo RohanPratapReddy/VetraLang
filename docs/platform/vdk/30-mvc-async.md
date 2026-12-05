@@ -16,8 +16,9 @@ Owner words (2026-12-05), in order:
 By statement 4, native code made by `mvc` runs as written: nothing in synchronous programs changes, and `mvc` has no hidden asynchronous runtime.
 
 **State: written, untested.** A syntax compile was made on 2026-12-05: `mvc`, compiled by the stable compiler, rebuilt itself byte for byte, and
-the sources of its tests, of the libraries named here and of small probe programs were compiled to assembly or objects. **No program was run**, so
-no behaviour described here is confirmed.
+the sources of its asynchronous tests and of a small probe program were compiled to assembly or objects (the probe for every target but
+`armv7em` and the two `armv8m`), and samples of the new refusals were refused by the named error. **No program was run**, so no behaviour
+described here is confirmed.
 
 ## 1. Warning
 
@@ -66,16 +67,25 @@ pass is asked to keep one meaning for both.
 | `$present` | proposed (given by the owner) | `$present x` is `bool` | non-blocking look: finished with a value. Never resumes, never waits |
 | `$past` | proposed (given by the owner) | `$past x` is the value | the settled result of a finished operation, read only, kept in its variable (no history without storage); traps if not present |
 | `$failed` | proposed, required: ask without trapping | `$failed x` is `bool` | finished without a value (cancelled, or `$fail`) |
+| `$yld`, `$iter[T]` | convention | Section 2.3 | generators |
+| `$for`, `$for $await` | convention | Section 2.3 | the values of a generator or channel |
+| `$timeout`, `$deadline` | convention proposals | `$var: bool ok <- $timeout(10ms) h;`, `$deadline(limit) h` | Section 2.5 |
+| `$any` | proposed | `$var: usize k <- $any(a, b);` | Section 2.5 |
+| `$task_group` | proposed | `$task_group(lost) { }` | Section 2.5 |
+| `$shield` | proposed | `$shield { }` in `$async` | Section 2.5 |
+| `$detach` | proposed | `$detach storage <- f(a);` | Section 2.5 |
+| `$backpressure` | proposed | `$backpressure ch;` | Section 2.5 |
+| `$semaphore`, `$interval` | shared page | types; `::new`; `$await s.acquire()`, `$await t.tick()` | Section 2.5 |
 | `$sync` | owner (statement 5); [shared page](31-async-and-sync-words.md) section 6 | the mark of a function (Section 2.1), also before `$struct`, `$union`, `$enum`, a variable, an `$extern` block, or a block | for executor and interpreter; **`mvc`'s native code is the same with and without it**, and the build says so once for clauses, blocks, containers and variables (`note[sync_native]`). In an `$async` function a `$sync` block does not suspend (`sync_suspends`) |
 
 Refused by name (`async_unbuilt` unless noted):
 
 | Word | Why |
 | :--- | :--- |
-| `$yld`, `$iter[T]` | convention (generators); not written |
-| `$timeout` outside `$select`, `$deadline` | convention proposals needing a time type; use `mvc_within` over the program's timer. `$timeout` as an arm of `$select` is written (Section 2.2) |
-| `$chan::new`, `ch.recv()`, `cap: 0` | a channel is a variable; `recv` answers an `Option`, which `mvc` has not (`channel_recv`); a rendezvous channel is not built (`bad_channel`) |
-| `$channel`, `$stream`, `$detach`, `$shield` | recommended further words, proposals only: `$stream` a source of many values; `$detach` a spawned task that outlives its scope (needs storage that is not a local); `$shield` a region that defers cancellation |
+| `ch.recv()` | answers an `Option`, which `mvc` has not (`channel_recv`) |
+| `$channel`, `$stream` | proposals only: a channel is `$chan`, a source of many values is a generator read by `$for $await` |
+| `$async_drop` | not written: await a closing function before the scope ends |
+| `$for` over ranges or collections | not written (`for_source`) |
 | `~>` | convention (launches routines, which `mvc` has not) |
 | `ack`, `await` without `$`, `$async name = e`, `$routine` | statement aliases and routine forms `mvc` does not take |
 
@@ -112,8 +122,7 @@ since tagged its sources, prelude and word table, so **the exception is probably
 until a verified build or the owner removes it. `build_mvc.sh` does not use it.
 
 **Differences from the shared page, to be settled:** natively `compl` leaves the code under an `$async` tag unchanged (warning `E1-2475`), while `mvc`
-makes tasks of it, because `mvc`'s `$async` is native. `$timeout` takes a number and a unit written apart (`250 ms`), since `mvc` has no suffixed
-numbers.
+makes tasks of it, because `mvc`'s `$async` is native.
 
 ### 2.2 Typed channels and `$select`
 
@@ -125,18 +134,81 @@ or other processor may touch it.**
 | Form | Where | Meaning |
 | :--- | :--- | :--- |
 | `ch.send(v)` | `$async` | wait for room; `true` when the value went in, `false` when the channel is closed (`compl` answers a `Result`) |
-| `$await ch` | `$async` | wait for the oldest value; a closed channel with nothing left traps, as `recv_value` of `compl` panics |
+| `$await ch`, `ch.recv_value()` | `$async` | wait for the oldest value; a closed channel with nothing left traps, as `recv_value` of `compl` panics |
+| `$for $await x in ch { }` | `$async` | each value until the channel is closed and drained |
 | `ch.try_send(v)`, `ch.try_recv(&v)` | anywhere | `bool`; never wait. `try_recv` fills `v` (`compl` answers an `Option`) |
 | `ch.close()`, `ch.is_closed()`, `ch.len()`, `ch.capacity()` | anywhere | as in `compl` |
-| `$select { arms }` | `$async`; anywhere with `$default` | the first ready arm runs; each evaluation starts one arm further on (`compl` picks at random) |
+| `$select { arms }` | `$async`; anywhere with `$default` | one of the ready arms, taken at random as in `compl` (a fixed xorshift sequence: no secret) |
 | `case x <- ch: { }`, `case _ <- ch: { }` | arm | ready when a value waits or the channel is closed. A closed, drained channel traps for a name and is simply taken with `_` |
 | `case ch <- v: { }` | arm | ready with room or when closed; sending into a closed channel traps. `v` is computed once, before waiting |
-| `$timeout(d): { }`, `case $timeout(d): { }` | arm | `d` nanoseconds, or a unit apart (`ns`, `us`, `ms`, `s`). The program defines `$fn: mvc_time_now() -> uint64` (`time_hook`) |
+| `$timeout(d): { }`, `case $timeout(d): { }` | arm | `d` a `Duration`, a `Deadline` (what is left of it), or nanoseconds, also with a unit apart (`ns`, `us`, `ms`, `s`). The program defines `$fn: mvc_time_now() -> uint64` (`time_hook`) |
 | `$default: { }` | arm | taken when nothing is ready; excludes `$timeout` |
 
 Refusals: `channel_wait` (waiting in a plain function), `select_arm`, `bad_channel`, `channel_recv`, `time_hook`. Waiting follows the placing rule
 of `$await` (`async_position`). Files: `middle/channels.vtra`, `library/core/channel.vtra`, `library/core/selecttime.vtra`; tests `run/channels`,
 cases `channel_*` of `refuse/cases.txt`.
+
+**Without room (`cap: 0`), built as `compl` has it.** `try_send` and a sending arm succeed only while a receiver waits (in `$await ch`,
+`$for $await` or a waiting `$select`; a receiver that is cancelled withdraws). `send` waits for the one place, puts the value and waits until it is
+taken or the channel is closed, and then answers `true`; a sender cancelled in between leaves the value to the next receiver. A `$select` that both
+sends and receives on one such channel may hand a value to itself: do not write one.
+
+**Left different from `compl`:** `send` answers `bool`, not `Result`; there is no `recv` with `Option`; `try_recv` fills a pointer.
+
+## 2.3 Generators
+
+**Written; syntax compiled only.** `$fn: name(..) -> $iter[T]` is a generator: it is compiled into a task like an `$async` function. `$yld v;` hands
+out a value and suspends; `$ret;` or the end of the body ends it (`generator_return` for `$ret v`). `T` is a scalar or pointer of at most 8 bytes.
+
+| Form | Meaning |
+| :--- | :--- |
+| `$for x in f(a) { }`, `$for (x in g) { }` | each value in turn; a generator made for the loop ends with it, running its `$defer` blocks, also on `$break` and `$ret` |
+| `$var: $iter[T] g <- f(a);`, parameter `$iter[T]` | the variable is the storage; `$cancel g;` asks it to stop |
+| `g.next(&v)` | `bool`; the next value written to `v`, false at the end |
+| `$async $fn: .. -> $iter[T]` | a **stream**: it may also `$await` and `$yield`; read by `$for $await` only (`iter_async`; a stream handed on as a parameter and read otherwise traps) |
+| `$for $await x in stream_or_channel` | in `$async` it suspends while there is nothing; in a plain function it blocks on a stream (a channel is refused) |
+
+In a `$sync` generator `$await` blocks. Declare a generator above the code that uses it (`async_order`). Ranges and collections are not read by
+`$for` (`for_source`). Files: `middle/generators.vtra`; test `run/generators`.
+
+## 2.4 Time types and time literals
+
+**Written; syntax compiled only.** `Duration`, `Instant` and `Deadline` are built in 64 bit types of nanoseconds (a declaration of the program with
+one of these names comes first, as `vlib/mvc/core/deadline.vtra` has). A number with a time suffix of the conventions' table (`ns`, `us`, `ms`, `s`,
+`Min`, `Hr`, `Day`, `Wk` and the other prefixes of `s`; `K` is kilo) is a `Duration`; it must be a whole number of nanoseconds below 2^64
+(`inexact_time`, `literal_out_of_range`). No other suffix is read (`malformed_number`).
+
+| Operation | Result |
+| :--- | :--- |
+| `D + D`, `D - D`, `D * n`, `n * D`, `D // n`, `D % D` | `Duration` |
+| `D // D` | `uint64` |
+| `I + D`, `D + I`, `I - D` / `I - I` | `Instant` / `Duration` |
+| comparisons of two values of one type | `bool` |
+| anything else | `dimension_mismatch` |
+| `d as uint64 in ms` (whole units, rounded down); a number becomes a time by `n * 1ms` | any other conversion is `quantity_conversion` |
+
+`Duration::from_nanos`, `from_micros`, `from_millis`, `from_secs`; `d.as_nanos()`, `as_micros()`, `as_millis()`, `as_secs()`, `d.min(e)`.
+`Instant::now()`, `i.elapsed()`, `i.min(j)`. `Deadline::after(d)`, `at(i)`, `none()`, `l.remaining()`, `l.is_expired()`, `l.min(m)`. What reads the
+clock needs the program's `mvc_time_now` (`time_hook`): monotonic nanoseconds. Arithmetic traps on overflow like any `uint64`, except that
+`Deadline::after` stops at "none". Files: `middle/times.vtra`; test `run/time_words`.
+
+## 2.5 Further words
+
+**Written; syntax compiled only. The meanings of proposed words wait for the owner.** The placing rule of `$await` (`async_position`) holds for
+`$timeout`, `$deadline` and `$any` too.
+
+| Form | Meaning |
+| :--- | :--- |
+| `$timeout(d) h`, `$deadline(l) h` | `bool`. `h` a `$handle` or `$request`; `d` as in a `$select` arm, `l` a `Deadline` or `Instant`. Resumes `h` until it ends or the time comes; then it is cancelled and resumed. True when it ended with a value |
+| `$any(a, b)` | position of the first that finished **with a value**; the number of operands when all ended without. `$race` takes the first that finished in any way. Neither cancels the others (`compl`'s page proposes that `$race` cancel them: open) |
+| `$task_group { }`, `$task_group(n) { }` | the end of the block waits for every `$handle` and `$request` declared directly in it; `n` receives how many ended without a value. `$break`, `$ret` and cancellation cancel them as in any block |
+| `$shield { }` | `$async` only (`shield_position`): a request to stop waits until the block ends; `$ret`, and `$break`/`$continue` of a loop around it, are refused (`shield_escapes`). A scope that drops a shielded task resumes it until it leaves the block: **if it waits there for something only code behind that scope does, the program hangs** |
+| `$detach s <- f(a);` | the task lives in `s`, a module level array aligned as `uint64` and large enough (`detach_storage` states the bytes), is handed to `mvc_spawn_task` and is never ended by a scope. Traps if `s` holds an unfinished task. Reference parameters are refused (`detach_reference`); pointers are the program's care |
+| `$backpressure ch;` | `$async`: wait until a send would not wait (room, a waiting receiver, or closed) |
+| `$semaphore`; `$var: $semaphore s <- $semaphore::new(n);` | `MvcSemaphore` of `core/permits`; `s.try_acquire()`, `release()`, `close()`, `init(n)`; `$await s.acquire()` is `false` when closed. Waiters are not queued. A module variable starts as zero: call `init` |
+| `$interval`; `$var: $interval t <- $interval::new(d);` | `MvcInterval` of `core/ticks` (needs the clock); `$await t.tick()`; `t.init(d)` |
+
+Files: `middle/words.vtra`; test `run/async_scopes`.
 
 ## 3. Compared with the conventions and `compl`
 
@@ -147,7 +219,7 @@ cases `channel_*` of `refuse/cases.txt`.
 | a second `$await` | a type error | answers the value again |
 | failure | `Result`, `JoinError` | no such types: `$await` and `$past` trap, `$failed` and `$present` ask |
 | dropping a handle | cancels | the same: the end of the scope cancels an unfinished `$handle` or `$request` and resumes it once, so its `$defer` blocks run |
-| cancellation | `CancelToken`, `Deadline` parameters | `$cancel`; `CancelSource` and `cancel_source_*` functions; no deadline type |
+| cancellation | `CancelToken`, `Deadline` parameters | `$cancel`; `CancelSource` and `cancel_source_*` functions; `Deadline` with `$deadline` |
 
 In an `$async` function `$await` and `$race` stand as a whole statement, a whole initial value of a `$var` or a whole value of `$ret`
 (`async_position`): a value computed beside them would be lost over the suspension.
@@ -157,7 +229,7 @@ In an `$async` function `$await` and `$race` stand as a whole statement, a whole
 | Offset | Field |
 | :--- | :--- |
 | 0 | state, 32 bits: 1 not finished, not suspended; 2 and on: after the corresponding suspension; 0 finished |
-| 4 | flags, 32 bits: 1 cancellation asked; 2 ended without a value |
+| 4 | flags, 32 bits: 1 cancellation asked; 2 ended without a value; 4 a generator handed out a value; 8 inside `$shield` |
 | 8 | result, 8 bytes (code of a failed promise) |
 | 16 | address of the resume function |
 | 32 | parameters and local variables |
@@ -174,10 +246,11 @@ A `$defer` block is compiled once; each way out of its scope jumps into it and b
 
 | File | Contents |
 | :--- | :--- |
-| `library/core/task.vtra` (added by `mvc`) | `MvcTask`; `mvc_task_poll`, `_done`, `_present`, `_failed`, `_result`, `_cancel`, `_drop` |
+| `library/core/task.vtra` (added by `mvc`) | `MvcTask`; `mvc_task_poll`, `_done`, `_present`, `_failed`, `_result`, `_cancel`, `_drop`; `mvc_iter_pull` |
+| `library/core/permits.vtra`, `ticks.vtra` (added by `mvc` for `$semaphore`, `$interval`) | `MvcSemaphore`, `MvcInterval` and their plain functions |
 | `library/core/async.vtra` (imported) | `MvcWaker`, `mvc_wake`, `mvc_woken`, `mvc_woken_times`; `CancelSource`; `MvcExecutor` (`_init`, `_add`, `_poll`, `_remove`) over an array of task pointers of the program; `mvc_within` (time limit counted in wakes of the program's timer); `MvcChannel` (`_init`, `_close`, `_try_send`, `_try_receive`, `_send`, `_receive`) over bytes of the program |
 | `library/core/spawn.vtra` (imported) | `mvc_spawn_use`, `mvc_spawn_task`, `mvc_spawn_end` over an executor; a spawn without one, or into a full one, traps. A program may define its own two functions instead |
-| `library/core/pace.vtra` (imported; the program defines `mvc_time_now`) | for `$semaphore`, `sleep_ns`, `$interval` and a deadline of the shared page: `MvcSemaphore` (`mvc_semaphore_init`, `_try_acquire`, `_acquire`, `_release`, `_close`), `mvc_sleep_ns`, `MvcInterval` (`mvc_interval_init`, `_tick`), `mvc_deadline`. These are library names, not the words; one flow of control. Syntax compiled only (test `run/pace`, not run) |
+| `library/core/pace.vtra` (imported; the program defines `mvc_time_now`) | waiting as functions to start or await: `mvc_semaphore_acquire`, `mvc_sleep_ns`, `mvc_interval_tick`, `mvc_deadline` (imports `permits` and `ticks`); one flow of control. Syntax compiled only (test `run/pace`, not run) |
 | `library/core/channel.vtra`, `selecttime.vtra` (added by `mvc`) | what Section 2.2 needs at run time |
 
 **Executor and wakers.** The executor polls every unfinished task once per round; a waker is a byte that a waiting task tests when it is polled.
@@ -208,5 +281,6 @@ All of it: `middle/tasks.vtra`, `middle/defers.vtra`; the parser, lowering, borr
 (`middle/marks.vtra`, lines in `front/syntax.vtra` and `command/main.vtra`); the tag on the sources of `mvc`, its libraries, `vlib/mvc` and the
 tests; the refusal cases `unmarked_*` and `sync_*`. `tests/vdk/tools/mvc/{bootstrap.sh,subset.sh,run_tests.sh}` are not tracked and were not
 updated. Also written and untested: the `-g` record of tasks (`back/debug.vtra`, test `run/task_debug`); typed channels and `$select`
-(Section 2.2). Not written: generators, time types, DWARF types and variables (for tasks and plain functions), a leak or re-entrancy check (none is planned:
-Section 1). Locks, schedulers and deadlock handling: [`33-mvc-locks-schedulers-deadlocks.md`](33-mvc-locks-schedulers-deadlocks.md).
+(Section 2.2). Added later on 2026-12-05, written and syntax compiled only: generators, time types and literals, the words of Section 2.5,
+rendezvous channels (tests `run/generators`, `run/time_words`, `run/async_scopes` and new cases of `refuse/cases.txt`, none run). Not written:
+DWARF types and variables (for tasks and plain functions), a leak or re-entrancy check (none is planned: Section 1). Locks, schedulers and deadlock handling: [`33-mvc-locks-schedulers-deadlocks.md`](33-mvc-locks-schedulers-deadlocks.md).

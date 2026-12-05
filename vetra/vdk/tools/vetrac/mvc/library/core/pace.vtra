@@ -1,45 +1,23 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc core library: permits and time for the tasks of one flow of control, the forms mvc has for "$semaphore", "sleep_ns" and "$interval" of
-# the shared page. Time is a count of nanoseconds in a uint64. mvc has no clock of its own: a program that imports this file defines
+# mvc core library: waiting on permits and time as functions to start or await; the words "$await s.acquire()" and "$await every.tick()"
+# do the same in place. Time is a count of nanoseconds in a uint64. mvc has no clock of its own: a program that imports this file defines
 # "$fn: mvc_time_now() -> uint64", which never goes back. Waiting yields until the condition holds: it is looked at each time the task is
 # polled. Nothing here guards against an interrupt handler, another thread or another processor (core/synctypes has locks for those).
+$import: core/permits;
+$import: core/ticks;
 
-# ---- semaphore --------------------------------------------------------------------------------------------------------------------------
-$struct: MvcSemaphore { uint32 permits; uint32 closed; }
-$fn: mvc_semaphore_init(*MvcSemaphore s, uint32 permits) -> void {
-    s.permits <- permits;
-    s.closed <- 0;
-}
-$fn: mvc_semaphore_try_acquire(*MvcSemaphore s) -> bool {
-    $if (s.closed != 0 || s.permits == 0) { $ret false; }
-    s.permits <- s.permits - 1;
-    $ret true;
-}
 # true with a permit; false when the semaphore is closed. Waiters are not queued: whoever is polled first takes a freed permit
 $async $fn: mvc_semaphore_acquire(*MvcSemaphore s) -> bool {
     $while (s.closed == 0 && s.permits == 0) { $yield; }
     $ret mvc_semaphore_try_acquire(s);
 }
-$fn: mvc_semaphore_release(*MvcSemaphore s) -> void { s.permits <- s.permits + 1; }
-$fn: mvc_semaphore_close(*MvcSemaphore s) -> void { s.closed <- 1; }
-
-# ---- time -------------------------------------------------------------------------------------------------------------------------------
 $async $fn: mvc_sleep_ns(uint64 span) -> void {
     $var: uint64 start <- mvc_time_now();
     $while (mvc_time_now() -% start < span) { $yield; }
 }
-# ticks one period apart, counted from the start: a late tick does not move the ones behind it
-$struct: MvcInterval { uint64 period; uint64 next; }
-$fn: mvc_interval_init(*MvcInterval every, uint64 period) -> void {
-    every.period <- period;
-    every.next <- mvc_time_now() +% period;
-}
-# the time before the due one counts as more than half of the range, so that the clock may wrap
-$fn: mvc_time_before(uint64 now, uint64 due) -> bool { $ret now -% due > 0x7FFFFFFFFFFFFFFF; }
 $async $fn: mvc_interval_tick(*MvcInterval every) -> void {
-    $while (mvc_time_before(mvc_time_now(), every.next)) { $yield; }
-    every.next <- every.next +% every.period;
+    $while (!mvc_interval_due(every)) { $yield; }
 }
 # resumes the task until it is finished or the span is over; an unfinished one is then cancelled. True when it ended with a result
 $async $fn: mvc_deadline(ptr task, uint64 span) -> bool {

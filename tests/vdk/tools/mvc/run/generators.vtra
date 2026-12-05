@@ -1,0 +1,67 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# generators: $iter[T], $yld, next, $for over a generator and over a stream, $for $await over a channel.
+$import: user;
+$import: parts/tools;
+
+$var: uint32 closed_count;
+
+$fn: count_up(uint32 limit) -> $iter[uint32] {
+    $defer { closed_count <- closed_count + 1; }
+    $var: uint32 k <- 0;
+    $while (k < limit) {
+        $yld k;
+        k <- k + 1;
+    }
+}
+$async $fn: slow_pair(uint32 first) -> $iter[uint32] {
+    $yld first;
+    $yield;
+    $yld first + 1;
+}
+$fn: pulled($iter[uint32] source) -> uint32 {
+    $var: uint32 v <- 0;
+    $if (source.next(&v)) { $ret v; }
+    $ret 99;
+}
+$async $fn: read_stream() -> uint32 {
+    $var: uint32 total <- 0;
+    $for $await (x in slow_pair(10)) { total <- total + x; }
+    $ret total;
+}
+$var: $chan[uint32, cap: 4] numbers;
+$async $fn: read_channel() -> uint32 {
+    $var: uint32 total <- 0;
+    $for $await x in numbers { total <- total + x; }
+    $ret total;
+}
+$fn: first_of_three() -> uint32 {
+    $for x in count_up(3) { $ret x + 7; }
+    $ret 0;
+}
+$fn: main() -> int64 {
+    $var: uint32 total <- 0;
+    $for x in count_up(5) { total <- total + x; }
+    check(total == 10, "sum of a generator", "for");
+    check(closed_count == 1, "the generator of the loop did not end", "defer");
+    total <- 0;
+    $for x in count_up(100) {
+        $if (x == 3) { $break; }
+        total <- total + x;
+    }
+    check(total == 3 && closed_count == 2, "break did not end the generator", "break");
+    check(first_of_three() == 7 && closed_count == 3, "return did not end the generator", "return");
+    {
+        $var: $iter[uint32] g <- count_up(2);
+        check(pulled(g) == 0 && pulled(g) == 1 && pulled(g) == 99 && pulled(g) == 99, "next", "next");
+    }
+    $var: uint32 streamed <- $await read_stream();
+    check(streamed == 21, "sum of a stream", "stream");
+    check(numbers.try_send(1) && numbers.try_send(2), "no room", "channel");
+    numbers.close();
+    $var: uint32 drained <- $await read_channel();
+    check(drained == 3, "a closed channel was not drained", "channel");
+    $ret test_failures;
+}

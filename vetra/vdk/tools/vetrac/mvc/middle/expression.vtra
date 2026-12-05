@@ -161,6 +161,7 @@ $fn: convert(ptr cx, ptr at, ptr v, ptr want) -> ptr {
     $var: ptr t <- type_of(v);
     $if (mode_of(v) == V_NONE) { fail(cx, at, "no_value", "this expression has no value"); }
     $if (ty_equal(t, want)) { $ret v; }
+    $if (time_kind(t) != 0 || time_kind(want) != 0) { fail_types(cx, at, "quantity_conversion", "a time is a type of its own: a count becomes one by n * 1ms, a time becomes a count by d as uint64 in ms", t, want); }
     $if (floating_kind(t) || floating_kind(want)) { $ret float_convert(cx, at, v, want); }
     $if (ty_is_literal(t)) {
         $var: int64 n <- rd(v, VL_V);
@@ -188,6 +189,7 @@ $fn: cast(ptr cx, ptr at, ptr v, ptr want) -> ptr {
     $var: int64 from <- ty_kind(t);
     $var: int64 to <- ty_kind(want);
     $var: bool ok <- false;
+    $if (time_kind(t) != 0 || time_kind(want) != 0) { $ret time_cast(cx, at, v, want, 0); }
     $if (floating_kind(t) || floating_kind(want)) { $ret float_cast(cx, at, v, want); }
     $if (to == K_INT) { ok <- from == K_INT || from == K_BOOL || from == K_ENUM || from == K_PTR || from == K_FN || from == K_LITERAL; }
     $if (to == K_PTR || to == K_FN) { ok <- from == K_INT || from == K_PTR || from == K_FN || from == K_LITERAL; }
@@ -381,6 +383,7 @@ $fn: binary(ptr cx, ptr at, int64 op, ptr left, ptr right) -> ptr {
     $var: ptr lt <- type_of(left);
     $var: ptr rt <- type_of(right);
     $if (mode_of(left) == V_NONE || mode_of(right) == V_NONE) { fail(cx, at, "no_value", "this expression has no value"); }
+    $if (time_kind(lt) != 0 || time_kind(rt) != 0) { $ret time_binary(cx, at, op, left, right); }
     $if (op == OP_SHL || op == OP_SHR) { $ret shift(cx, at, op, left, right); }
     $if (floating_kind(lt) || floating_kind(rt)) { $ret float_binary(cx, at, op, left, right); }
     $var: int64 cond <- comparison_of(op);
@@ -711,7 +714,13 @@ $fn: lower_expression(ptr cx, ptr n, ptr want) -> ptr {
     }
     $if (k == NE_CAST) {
         $var: ptr t <- resolve_type(cx, rdp(n, N_B));
+        $if (rd(n, N_C) != 0) { $ret time_cast(cx, at, lower(cx, rdp(n, N_A), 0 as ptr), t, rd(n, N_C)); }
         $ret cast(cx, at, lower(cx, rdp(n, N_A), t), t);
+    }
+    $if (k == NE_TIME) {
+        $var: int64 big <- 0;
+        $if (rd(n, N_A) < 0) { big <- 1; }
+        $ret constant(cx, t_time(cx, TM_DURATION), rd(n, N_A), big);
     }
     $if (k == NE_UNARY) { $ret unary(cx, n, want); }
     $if (k == NE_MOVE) { $ret lower(cx, rdp(n, N_A), want); }
@@ -727,6 +736,8 @@ $fn: lower_expression(ptr cx, ptr n, ptr want) -> ptr {
     $if (k == NE_CALL) { $ret lower_call(cx, n); }
     $if (k == NE_AWAIT) { $ret async_await(cx, n); }
     $if (k == NE_RACE) { $ret async_race(cx, n); }
+    $if (k == NE_ANY) { $ret async_any(cx, n); }
+    $if (k == NE_TIMEOUT || k == NE_DEADLINE) { $ret async_bounded(cx, n); }
     $if (k == NE_PRESENT || k == NE_PAST || k == NE_FAILED) { $ret async_look(cx, n); }
     $if (k == NE_SPAWN) { fail(cx, rdp(n, N_TOK), "async_handle", "$spawn is the initial value of a $handle variable: $var: $handle[T] name <- $spawn function(arguments)"); }
     $if (k == NE_SLICE) { fail(cx, at, "slice_value", "a sub-slice a[lo:hi] stands only as the argument of a slice parameter"); }

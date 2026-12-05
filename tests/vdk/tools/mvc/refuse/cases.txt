@@ -2635,8 +2635,9 @@ $fn: main() -> i64 { $var: $chan[u32, cap: 1] c; $select { case v <- c: { } $tim
 $fn: main() -> i64 { $var: $chan[u32, cap: 1] c; $select { case v <- c: { } $timeout(1 ms): { } } $ret 0; }
 === channel_without_room | expected_token |
 $fn: main() -> i64 { $var: $chan[u32] c; $ret 0; }
-=== channel_rendezvous | bad_channel |
-$fn: main() -> i64 { $var: $chan[u32, cap: 0] c; $ret 0; }
+=== channel_without_stated_room | bad_channel |
+$fn: take($chan[u32] c) -> void { }
+$fn: main() -> i64 { $ret 0; }
 === channel_of_aggregate | bad_channel |
 $struct: Pair { u32 a; u32 b; }
 $fn: main() -> i64 { $var: $chan[Pair, cap: 1] c; $ret 0; }
@@ -2648,10 +2649,45 @@ $fn: main() -> i64 { $var: $chan[u32, cap: 1] c; $var: u32 x <- $await c; $ret 0
 $fn: main() -> i64 { $var: $chan[u32, cap: 1] c; c.recv(); $ret 0; }
 === channel_initial | bad_channel |
 $fn: main() -> i64 { $var: $chan[u32, cap: 1] c <- 0; $ret 0; }
-=== async_generator | async_unbuilt |
+=== yield_outside | yield_outside_generator |
 $fn: main() -> i64 { $yld 1; $ret 0; }
-=== async_timeout | async_unbuilt |
-$fn: main() -> i64 { $timeout(1); $ret 0; }
+=== generator_returns_value | generator_return |
+$fn: one() -> $iter[u32] { $ret 1; }
+$fn: main() -> i64 { $ret 0; }
+=== generator_called | async_call |
+$fn: one() -> $iter[u32] { $yld 1; }
+$fn: main() -> i64 { one(); $ret 0; }
+=== stream_without_await | iter_async |
+$async $fn: one() -> $iter[u32] { $yld 1; }
+$fn: main() -> i64 { $for x in one() { } $ret 0; }
+=== for_over_number | for_source |
+$fn: main() -> i64 { $for x in 3 { } $ret 0; }
+=== time_without_unit | quantity_conversion |
+$fn: main() -> i64 { $var: u64 x <- 5ms; $ret 0; }
+=== time_plus_instant | dimension_mismatch |
+$fn: mvc_time_now() -> u64 { $ret 0; }
+$fn: main() -> i64 { $var: Instant a <- Instant::now(); $var: Instant b <- a + a; $ret 0; }
+=== time_too_fine | inexact_time |
+$const: Duration X <- 1ps;
+=== other_suffix | malformed_number |
+$const: u64 X <- 1kg;
+=== timeout_no_clock | time_hook |
+$async $fn: one() -> void { }
+$fn: main() -> i64 { $var: $handle[void] h <- one(); $var: bool x <- $timeout(1ms) h; $ret 0; }
+=== shield_plain | shield_position |
+$fn: main() -> i64 { $shield { } $ret 0; }
+=== shield_left | shield_escapes |
+$async $fn: one() -> void { $shield { $ret; } }
+$fn: main() -> i64 { $ret 0; }
+=== detach_small | detach_storage |
+$async $fn: one() -> void { }
+$var: Arr[u64:1] s;
+$fn: mvc_spawn_task(ptr t) -> void { }
+$fn: mvc_spawn_end(ptr t) -> void { }
+$fn: main() -> i64 { $detach s <- one(); $ret 0; }
+=== semaphore_module_initial | bad_initialiser |
+$var: $semaphore s <- $semaphore::new(1);
+$fn: main() -> i64 { $ret 0; }
 === async_launch_operator | async_unbuilt |
 $fn: one() -> void { }
 $fn: main() -> i64 { ~> one(); $ret 0; }

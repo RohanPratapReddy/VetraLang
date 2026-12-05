@@ -156,6 +156,7 @@ $fn: lower_variable(ptr cx, ptr n) -> void {
     $var: ptr init <- rdp(n, N_C);
     finding_local(cx, at, sym);
     $if (task_type_kind(rdp(n, N_B)) != 0) { task_declare(cx, n); $ret; }
+    $if ((rd(n, N_FLAGS) & NF_MADE) != 0) { permit_variable(cx, n); $ret; }
     $if (rd(n, N_B) == 0) {
         $var: ptr v <- settle(cx, at, lower(cx, init, 0 as ptr));
         $var: ptr t <- inferred_type(cx, at, v);
@@ -317,6 +318,7 @@ $fn: lower_jump(ptr cx, ptr n, bool leave_loop) -> void {
     $var: ptr at <- rdp(n, N_TOK);
     $var: ptr loops <- rdp(cx, X_LOOPS);
     $if (list_len(loops) == 0) { fail(cx, at, "outside_loop", "$break and $continue belong inside a loop"); }
+    $if (rd(cx, X_SHIELD) != 0 && list_len(loops) < rd(cx, X_SHIELD)) { fail(cx, at, "shield_escapes", "a $shield block is left at its end: no $break or $continue of a loop around it, no $ret"); }
     $if (rd(cx, X_IN_DEFER) != 0 && list_len(loops) < rd(cx, X_IN_DEFER)) { fail(cx, at, "defer_escapes", "a $defer block does not leave itself: no $break or $continue of a loop around it, no $ret"); }
     $var: ptr loop <- list_get(loops, list_len(loops) - 1) as ptr;
     defers_run(cx, at, rd(loop, LP_DEFERS));
@@ -325,6 +327,7 @@ $fn: lower_jump(ptr cx, ptr n, bool leave_loop) -> void {
 }
 $fn: lower_return(ptr cx, ptr n) -> void {
     $if (rd(cx, X_IN_DEFER) != 0) { fail(cx, rdp(n, N_TOK), "defer_escapes", "a $defer block does not leave itself: no $break or $continue of a loop around it, no $ret"); }
+    $if (rd(cx, X_SHIELD) != 0) { fail(cx, rdp(n, N_TOK), "shield_escapes", "a $shield block is left at its end: no $break or $continue of a loop around it, no $ret"); }
     $if (async_inside(cx)) { async_return(cx, n); $ret; }
     $var: ptr at <- rdp(n, N_TOK);
     wr(cx, X_EXITS, rd(cx, X_EXITS) + 1);
@@ -491,6 +494,7 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
     wrp(cx, X_AWAIT_OK, 0 as ptr);
     $if (k == NS_EXPR || k == NS_RET) { wrp(cx, X_AWAIT_OK, rdp(n, N_A)); }
     $else $if (k == ND_VAR) { wrp(cx, X_AWAIT_OK, rdp(n, N_C)); }
+    $else $if (k == NS_YLD) { wrp(cx, X_AWAIT_OK, rdp(n, N_A)); }
     $if (k == NS_BLOCK) { ends <- lower_block(cx, n); }
     $else $if (k == ND_VAR) { lower_variable(cx, n); }
     $else $if (k == ND_CONST) { lower_local_constant(cx, n); }
@@ -498,7 +502,7 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
     $else $if (k == NS_EXPR) {
         $var: ptr e <- rdp(n, N_A);
         $var: int64 ek <- rd(e, N_KIND);
-        $if (ek != NE_CALL && ek != NE_AWAIT && ek != NE_RACE && ek != NE_SPAWN && !seed(cx)) { fail(cx, at, "no_effect", "this expression does nothing"); }
+        $if (ek != NE_CALL && ek != NE_AWAIT && ek != NE_RACE && ek != NE_ANY && ek != NE_TIMEOUT && ek != NE_DEADLINE && ek != NE_SPAWN && !seed(cx)) { fail(cx, at, "no_effect", "this expression does nothing"); }
         lower(cx, e, 0 as ptr);
         ends <- ek == NE_CALL && leaves_program(cx, e);
         $if (ends) { wr(cx, X_EXITS, rd(cx, X_EXITS) + 1); }
@@ -511,6 +515,12 @@ $fn: lower_statement(ptr cx, ptr n) -> bool {
     $else $if (k == NS_RET) { lower_return(cx, n); ends <- true; }
     $else $if (k == NS_MATCH) { ends <- lower_match(cx, n); }
     $else $if (k == NS_SELECT) { ends <- lower_select(cx, n); }
+    $else $if (k == NS_FOR) { ends <- lower_for(cx, n); }
+    $else $if (k == NS_YLD) { generator_yield(cx, n); }
+    $else $if (k == NS_GROUP) { ends <- lower_group(cx, n); }
+    $else $if (k == NS_SHIELD) { ends <- lower_shield(cx, n); }
+    $else $if (k == NS_DETACH) { async_detach(cx, n); }
+    $else $if (k == NS_BACK) { channel_backpressure(cx, n); }
     $else $if (k == NS_UNSAFE) {
         wr(cx, X_UNSAFE, rd(cx, X_UNSAFE) + 1);
         ends <- lower_branch(cx, rdp(n, N_B));

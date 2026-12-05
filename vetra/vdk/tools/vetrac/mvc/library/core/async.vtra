@@ -43,6 +43,12 @@ $sync $fn: mvc_executor_free(ptr task) -> bool {
 # false when the array is full of unfinished tasks
 $sync $fn: mvc_executor_add(*MvcExecutor e, ptr task) -> bool {
     $var: usize k <- 0;
+    # storage that is detached into again after its task finished keeps its place
+    $while (k < e.used) {
+        $if (e.tasks[k] == task) { $ret true; }
+        k <- k + 1;
+    }
+    k <- 0;
     $while (k < e.used) {
         $if (mvc_executor_free(e.tasks[k])) { e.tasks[k] <- task; $ret true; }
         k <- k + 1;
