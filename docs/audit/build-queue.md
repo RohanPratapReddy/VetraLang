@@ -612,6 +612,7 @@ Owner words: "also tell mvc to be mixture of sync + async as a feature since tra
 
 Owner words: "also tell mvc executor to have this locks and deadlocks resolvers and schedulers since concurrency and async produces these, similarly queue this in executor and interpreter as well !!!"
 
+- Owner: "no EEVDF + other approaches not just EEVDF !!!": the line below means Earliest Eligible Virtual Deadline First together with other schedulers, lock protocols and deadlock methods, selectable, in `mvc`, executor and interpreter.
 - Owner: "for locks, deadlocks and scheduling use Earliest Eligible Virtual Deadline First based approach. message mvc agent and also queue this for executor and interpreter as well !!!": EEVDF is the basis and default scheduler, lock waiter order and the information for deadlock victims and starvation, in `mvc` now and in the executor and interpreter when resumed.
 - `mvc` executor: now (locks for sync and async code, selectable schedulers, deadlock prevention, detection and chosen resolution).
 - Executor and interpreter (`vdk/vre/vvm`, held): queued with their asynchronous execution; the same behaviour, designed once and reused where possible.
