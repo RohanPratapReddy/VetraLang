@@ -1,0 +1,178 @@
+$lang: 6;
+# mvc, riscv32: the cores that have less than RV32IMAC, as a chip description says (riscv.isa).
+#   no M: the mnemonics of multiplication and division become assembler macros that call routines written with the unit.
+#   no A: exchange and addition are made indivisible by masking interrupts; these chips have one hart.
+#   E: sixteen registers and the convention ilp32e (six argument registers, a 64 bit argument on the stack aligned to 4). The generated text
+#      is written as for RV32I; then t3, t4, t5 and t6 are renamed to s1, a2, a3 and ra, which do not meet in one sequence, and s1, which the
+#      convention keeps for the caller, is saved in the frame record. The text of $asm blocks is the programmer's and is left as it is.
+
+# whether traps are handled in machine mode: firmware, and every program of a chip, which has no supervisor mode below it
+$fn: r32_machine(ptr cx) -> bool { $ret rd(cx, X_PROFILE) == PROFILE_FIRMWARE || rd(cx, X_CHIP) != 0; }
+$fn: r32_argument_registers(ptr cx) -> int64 { $if (rv_lacks(cx, RV_EMBEDDED)) { $ret 6; } $ret 8; }
+
+# ---- sixteen registers ------------------------------------------------------------------------------------------------------------------
+# the registers an interrupt entry saves: ra, t0 to t2, s1 (which stands for t3) and a0 to a5
+$const: int64 R32_EMBEDDED_SAVED_BYTES <- 48;
+$fn: r32_embedded_saved(ptr cx, ptr op) -> void {
+    $var: int64 k <- 0;
+    $while (k < 11) {
+        $var: ptr reg <- "ra";
+        $if (k >= 1 && k <= 3) { reg <- rv_numbered(cx, "t", k - 1); }
+        $else $if (k == 4) { reg <- "s1"; }
+        $else $if (k >= 5) { reg <- rv_numbered(cx, "a", k - 5); }
+        out_text(cx, "    ");
+        out_text(cx, op);
+        out_byte(cx, 32);
+        out_text(cx, reg);
+        out_with(cx, ", ", k * 4, "(sp)");
+        k <- k + 1;
+    }
+}
+$fn: r32_assembly_text(ptr cx, ptr record) -> void {
+    $if (!rv_lacks(cx, RV_EMBEDDED)) { rv_assembly_block(cx, record); $ret; }
+    out_line(cx, "#mvc-asm");
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+    out_line(cx, "#mvc-end");
+}
+$fn: r32_name_byte(int64 c) -> bool { $ret (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || (c >= 48 && c <= 57) || c == 95 || c == 46 || c == 36; }
+# whether the line from at (n bytes) starts with the text
+$fn: r32_line_starts(ptr at, int64 n, ptr text) -> bool {
+    $var: int64 i <- 0;
+    $while (byte_at(text, i) != 0) {
+        $if (i >= n || byte_at(at, i) != byte_at(text, i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+# renames the registers in one line of generated instructions; quoted names are left alone
+$fn: r32_rename_line(ptr at, int64 n) -> void {
+    $var: bool quoted <- false;
+    $var: int64 i <- 4;
+    $while (i < n) {
+        $var: int64 c <- byte_at(at, i);
+        $if (c == 34) { quoted <- !quoted; }
+        $if (!quoted && c == 116 && i + 1 < n && !r32_name_byte(byte_at(at, i - 1)) && (i + 2 >= n || !r32_name_byte(byte_at(at, i + 2)))) {
+            $var: int64 digit <- byte_at(at, i + 1);
+            $if (digit == 51) { byte_put(at, i, 115); byte_put(at, i + 1, 49); }
+            $else $if (digit == 52) { byte_put(at, i, 97); byte_put(at, i + 1, 50); }
+            $else $if (digit == 53) { byte_put(at, i, 97); byte_put(at, i + 1, 51); }
+            $else $if (digit == 54) { byte_put(at, i, 114); byte_put(at, i + 1, 97); }
+        }
+        i <- i + 1;
+    }
+}
+$fn: r32_rename_registers(ptr cx) -> void {
+    $if (!rv_lacks(cx, RV_EMBEDDED)) { $ret; }
+    $var: ptr out <- rdp(cx, X_OUT);
+    $var: ptr text <- buf_data(out);
+    $var: int64 n <- buf_len(out);
+    $var: int64 from <- 0;
+    $var: bool written <- false;
+    $while (from < n) {
+        $var: int64 to <- from;
+        $while (to < n && byte_at(text, to) != 10) { to <- to + 1; }
+        $var: ptr line <- text + from;
+        $var: int64 length <- to - from;
+        $if (r32_line_starts(line, length, "#mvc-asm")) { written <- true; }
+        $else $if (r32_line_starts(line, length, "#mvc-end")) { written <- false; }
+        $else $if (!written && length > 4 && r32_line_starts(line, length, "    ") && byte_at(line, 4) >= 97 && byte_at(line, 4) <= 122) {
+            # the operand of a call is a name, which may look like a register
+            $if (!r32_line_starts(line, length, "    call ") && !r32_line_starts(line, length, "    tail ")) { r32_rename_line(line, length); }
+        }
+        from <- to + 1;
+    }
+}
+
+# ---- no multiplication and no division ----------------------------------------------------------------------------------------------------
+# a macro of the name of the instruction: the operands go to the stack, a routine that keeps every register but ra computes two words
+$fn: r32_macro(ptr cx, ptr name, ptr routine, int64 at) -> void {
+    out_named(cx, "    .macro ", name, " rd, rs1, rs2");
+    out_line(cx, "    addi sp, sp, -16\n    sw \\rs1, 0(sp)\n    sw \\rs2, 4(sp)");
+    out_named(cx, "    call ", routine, "");
+    out_with(cx, "    lw \\rd, ", at, "(sp)");
+    out_line(cx, "    addi sp, sp, 16\n    .endm");
+}
+$fn: r32_macros(ptr cx) -> void {
+    $if (!rv_lacks(cx, RV_NO_MULTIPLY)) { $ret; }
+    r32_macro(cx, "mul", "__mvc_mul32", 8);
+    r32_macro(cx, "mulhu", "__mvc_mul32", 12);
+    r32_macro(cx, "mulh", "__mvc_mul32_signed", 12);
+    r32_macro(cx, "divu", "__mvc_div32", 8);
+    r32_macro(cx, "remu", "__mvc_div32", 12);
+    r32_macro(cx, "div", "__mvc_div32_signed", 8);
+    r32_macro(cx, "rem", "__mvc_div32_signed", 12);
+}
+# the registers a0 to a5 are kept; afterwards the operands are at 32 and 36(sp) and the results go to 40 and 44(sp)
+$fn: r32_routine_start(ptr cx, ptr name) -> void {
+    bare_routine(cx, name);
+    out_line(cx, "    addi sp, sp, -32\n    sw a0, 0(sp)\n    sw a1, 4(sp)\n    sw a2, 8(sp)\n    sw a3, 12(sp)\n    sw a4, 16(sp)\n    sw a5, 20(sp)");
+}
+$fn: r32_routine_end(ptr cx, ptr name) -> void {
+    out_line(cx, "    lw a0, 0(sp)\n    lw a1, 4(sp)\n    lw a2, 8(sp)\n    lw a3, 12(sp)\n    lw a4, 16(sp)\n    lw a5, 20(sp)\n    addi sp, sp, 32\n    ret");
+    bare_routine_end(cx, name);
+}
+# the 64 bit product by adding and shifting; the high word of a signed product is the unsigned one less each operand whose partner is negative
+$fn: r32_multiply_routine(ptr cx, ptr name, bool signed) -> void {
+    r32_routine_start(cx, name);
+    out_line(cx, "    lw a0, 32(sp)\n    li a1, 0\n    lw a2, 36(sp)\n    li a3, 0\n    li a4, 0");
+    out_line(cx, "1:\n    beqz a2, 3f\n    andi a5, a2, 1\n    beqz a5, 2f\n    add a3, a3, a0\n    sltu a5, a3, a0\n    add a4, a4, a1\n    add a4, a4, a5");
+    out_line(cx, "2:\n    srli a5, a0, 31\n    slli a1, a1, 1\n    or a1, a1, a5\n    slli a0, a0, 1\n    srli a2, a2, 1\n    j 1b\n3:");
+    $if (signed) { out_line(cx, "    lw a0, 32(sp)\n    lw a1, 36(sp)\n    bgez a0, 4f\n    sub a4, a4, a1\n4:\n    bgez a1, 5f\n    sub a4, a4, a0\n5:"); }
+    out_line(cx, "    sw a3, 40(sp)\n    sw a4, 44(sp)");
+    r32_routine_end(cx, name);
+}
+# quotient and remainder, one bit at a time, with the answers of the M extension for a zero divisor and for the smallest value by -1
+$fn: r32_divide_routine(ptr cx, ptr name, bool signed) -> void {
+    r32_routine_start(cx, name);
+    # a0 dividend, a1 divisor, a2 remainder, a3 quotient, a4 count; a5 bit 0: negate the quotient, bit 1: negate the remainder
+    out_line(cx, "    lw a0, 32(sp)\n    lw a1, 36(sp)\n    li a5, 0\n    beqz a1, 11f");
+    $if (signed) { out_line(cx, "    bgez a0, 1f\n    neg a0, a0\n    li a5, 3\n1:\n    bgez a1, 2f\n    neg a1, a1\n    xori a5, a5, 1\n2:"); }
+    out_line(cx, "    li a2, 0\n    li a3, 0\n    li a4, 32");
+    # a remainder whose top bit is set exceeds every divisor once it is shifted
+    out_line(cx, "3:\n    slli a3, a3, 1\n    bltz a2, 4f\n    slli a2, a2, 1\n    bgez a0, 5f\n    ori a2, a2, 1\n5:\n    slli a0, a0, 1\n    bltu a2, a1, 6f\n    j 7f");
+    out_line(cx, "4:\n    slli a2, a2, 1\n    bgez a0, 8f\n    ori a2, a2, 1\n8:\n    slli a0, a0, 1\n7:\n    sub a2, a2, a1\n    ori a3, a3, 1\n6:\n    addi a4, a4, -1\n    bnez a4, 3b");
+    out_line(cx, "    andi a4, a5, 1\n    beqz a4, 9f\n    neg a3, a3\n9:\n    andi a4, a5, 2\n    beqz a4, 10f\n    neg a2, a2\n10:\n    j 12f");
+    out_line(cx, "11:\n    li a3, -1\n    mv a2, a0\n12:\n    sw a3, 40(sp)\n    sw a2, 44(sp)");
+    r32_routine_end(cx, name);
+}
+$fn: r32_routines(ptr cx) -> void {
+    $if (!rv_lacks(cx, RV_NO_MULTIPLY)) { $ret; }
+    r32_multiply_routine(cx, "__mvc_mul32", false);
+    r32_multiply_routine(cx, "__mvc_mul32_signed", true);
+    r32_divide_routine(cx, "__mvc_div32", false);
+    r32_divide_routine(cx, "__mvc_div32_signed", true);
+}
+
+# ---- no atomic instructions ---------------------------------------------------------------------------------------------------------------
+# a4 <- the status register, whose interrupt enable is cleared; and the enable put back as it was
+$fn: r32_mask(ptr cx) -> void {
+    $if (r32_machine(cx)) { out_line(cx, "    csrrci a4, mstatus, 8"); } $else { out_line(cx, "    csrrci a4, sstatus, 2"); }
+}
+$fn: r32_unmask(ptr cx) -> void {
+    $if (r32_machine(cx)) { out_line(cx, "    andi a4, a4, 8\n    csrs mstatus, a4"); }
+    $else { out_line(cx, "    andi a4, a4, 2\n    csrs sstatus, a4"); }
+}
+# t0 address, t1 expected, t2 new value: the value that was there goes to temporary d
+$fn: r32_masked_exchange(ptr cx, ptr rf, int64 d, int64 w) -> void {
+    $var: ptr load <- "lw";
+    $if (size_of_width(w) < 4) { load <- rv_load_name(w); }
+    r32_mask(cx);
+    rv_two(cx, "    ", load, " a1, 0(t0)");
+    out_line(cx, "    bne a1, t1, 97f");
+    rv_two(cx, "    ", rv_store_name(size_of_width(w)), " t2, 0(t0)");
+    out_line(cx, "97:");
+    r32_unmask(cx);
+    r32_store_result(cx, rf, "a1", w, d);
+}
+# t0 address, t1 addend
+$fn: r32_masked_add(ptr cx, ptr rf, int64 d, int64 w) -> void {
+    $var: ptr load <- "lw";
+    $if (size_of_width(w) < 4) { load <- rv_load_name(w); }
+    r32_mask(cx);
+    rv_two(cx, "    ", load, " a1, 0(t0)");
+    out_line(cx, "    add a5, a1, t1");
+    rv_two(cx, "    ", rv_store_name(size_of_width(w)), " a5, 0(t0)");
+    r32_unmask(cx);
+    r32_store_result(cx, rf, "a1", w, d);
+}

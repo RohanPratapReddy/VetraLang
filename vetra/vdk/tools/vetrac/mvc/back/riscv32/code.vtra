@@ -461,7 +461,7 @@ $fn: r32_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void 
     $var: int64 i <- 0;
     $while (i < list_len(args)) { list_push(cx, widths, list_get(args, i + 1)); i <- i + 2; }
     $var: ptr out <- alloc(cx, 8);
-    $var: ptr places <- narrow_places(cx, widths, 8, false, out);
+    $var: ptr places <- narrow_places(cx, widths, r32_argument_registers(cx), false, out);
     $var: int64 stack <- round_up(rd(out, 0), 16);
     r32_stack(cx, stack, true);
     $var: int64 kind <- LOC_STACK;
@@ -512,7 +512,7 @@ $fn: r32_assembly(ptr cx, ptr rf, ptr record) -> void {
     $var: ptr inputs <- rdp(record, AS_INPUTS);
     $var: int64 i <- 0;
     $while (i < list_len(inputs)) { r32_low(cx, rf, list_get(inputs, i), rv_numbered(cx, "a", i)); i <- i + 1; }
-    rv_assembly_block(cx, record);
+    r32_assembly_text(cx, record);
     $if (rd(record, AS_OUT) >= 0) {
         r32_low(cx, rf, rd(record, AS_OUT), "t0");
         rv_two(cx, "    ", rv_store_name(size_of_width(rd(record, AS_OUT_WIDTH))), " a0, 0(t0)");
@@ -544,6 +544,7 @@ $fn: r32_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w
     r32_low(cx, rf, a, "t0");
     r32_low(cx, rf, b, "t1");
     r32_low(cx, rf, c, "t2");
+    $if (rv_lacks(cx, RV_NO_ATOMICS)) { r32_masked_exchange(cx, rf, d, w); $ret; }
     $if (n == 4) {
         out_line(cx, "96:");
         out_line(cx, "    lr.w.aqrl t3, (t0)");
@@ -576,6 +577,7 @@ $fn: r32_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
     $var: int64 n <- size_of_width(w);
     r32_low(cx, rf, a, "t0");
     r32_low(cx, rf, b, "t1");
+    $if (rv_lacks(cx, RV_NO_ATOMICS)) { r32_masked_add(cx, rf, d, w); $ret; }
     $if (n == 4) {
         out_line(cx, "    amoadd.w.aqrl t2, t1, (t0)");
         r32_store_result(cx, rf, "t2", w, d);

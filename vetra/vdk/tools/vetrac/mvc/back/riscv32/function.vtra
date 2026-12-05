@@ -4,7 +4,9 @@ $lang: 6;
 
 # the registers an interrupt entry saves (the sixteen of the riscv64 back end) as words
 $const: int64 R32_SAVED_BYTES <- 64;
+$fn: r32_saved_bytes(ptr cx) -> int64 { $if (rv_lacks(cx, RV_EMBEDDED)) { $ret R32_EMBEDDED_SAVED_BYTES; } $ret R32_SAVED_BYTES; }
 $fn: r32_save_all(ptr cx, ptr op) -> void {
+    $if (rv_lacks(cx, RV_EMBEDDED)) { r32_embedded_saved(cx, op); $ret; }
     $var: int64 k <- 0;
     $while (k < 16) {
         out_text(cx, "    ");
@@ -64,7 +66,7 @@ $fn: r32_function(ptr cx, ptr f, int64 index) -> void {
         $var: int64 off <- 0;
         $while (off < buf_len(code)) {
             $var: ptr i <- buf_data(code) + off;
-            $if (rd(i, IR_OP) == IR_ASSEMBLY) { rv_assembly_block(cx, rd(i, IR_A) as ptr); }
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { r32_assembly_text(cx, rd(i, IR_A) as ptr); }
             off <- off + IR_BYTES;
         }
     } $else {
@@ -74,19 +76,20 @@ $fn: r32_function(ptr cx, ptr f, int64 index) -> void {
         wr(rf, RF_LOCALS, round_up(rd(f, IF_LOCALS), 16));
         wr(rf, RF_FRAME, round_up(rd(rf, RF_LOCALS) + 8 * rd(f, IF_TEMPS), 16));
         $var: ptr out <- alloc(cx, 8);
-        wrp(rf, RF_PARAMS, narrow_places(cx, parameter_widths(cx, f), 8, false, out));
+        wrp(rf, RF_PARAMS, narrow_places(cx, parameter_widths(cx, f), r32_argument_registers(cx), false, out));
         wrp(rf, RF_ARGUMENTS, list_new(cx));
         $var: bool interrupt <- (bits & ATTR_INTERRUPT) != 0;
         $if (interrupt) {
             wr(rf, RF_INTERRUPT, 1);
-            r32_stack(cx, R32_SAVED_BYTES, true);
+            r32_stack(cx, r32_saved_bytes(cx), true);
             r32_save_all(cx, "sw");
         }
         bare_location(cx, rdp(f, IF_AT));
-        r32_stack_test(cx, 16 + rd(rf, RF_FRAME) + round_up(narrow_outgoing(cx, f, 8, false), 16));
+        r32_stack_test(cx, 16 + rd(rf, RF_FRAME) + round_up(narrow_outgoing(cx, f, r32_argument_registers(cx), false), 16));
         out_line(cx, "    addi sp, sp, -16");
         out_line(cx, "    sw ra, 12(sp)");
         out_line(cx, "    sw s0, 8(sp)");
+        $if (rv_lacks(cx, RV_EMBEDDED)) { out_line(cx, "    sw s1, 4(sp)"); }
         out_line(cx, "    addi s0, sp, 0");
         r32_stack(cx, rd(rf, RF_FRAME), true);
         $var: int64 off <- 0;
@@ -100,12 +103,13 @@ $fn: r32_function(ptr cx, ptr f, int64 index) -> void {
         out_line(cx, "    mv sp, s0");
         out_line(cx, "    lw ra, 12(sp)");
         out_line(cx, "    lw s0, 8(sp)");
+        $if (rv_lacks(cx, RV_EMBEDDED)) { out_line(cx, "    lw s1, 4(sp)"); }
         out_line(cx, "    addi sp, sp, 16");
         $if (interrupt) {
             r32_save_all(cx, "lw");
-            r32_stack(cx, R32_SAVED_BYTES, false);
-            # firmware handles traps in machine mode, a kernel in supervisor mode
-            $if (rd(cx, X_PROFILE) == PROFILE_FIRMWARE) { out_line(cx, "    mret"); } $else { out_line(cx, "    sret"); }
+            r32_stack(cx, r32_saved_bytes(cx), false);
+            # firmware handles traps in machine mode, a kernel in supervisor mode (a chip has machine mode alone)
+            $if (r32_machine(cx)) { out_line(cx, "    mret"); } $else { out_line(cx, "    sret"); }
         } $else { out_line(cx, "    ret"); }
         r32_stubs(cx);
     }
@@ -118,7 +122,7 @@ $fn: r32_function(ptr cx, ptr f, int64 index) -> void {
 # passes the address of the faulting instruction as the line and no file
 $fn: r32_runtime(ptr cx) -> void {
     $if (!bare_on(cx)) { $ret; }
-    $var: bool machine <- rd(cx, X_PROFILE) == PROFILE_FIRMWARE;
+    $var: bool machine <- r32_machine(cx);
     bare_routine(cx, "mvc_bare_report");
     $if (machine) { out_line(cx, "    csrci mstatus, 8"); } $else { out_line(cx, "    csrci sstatus, 2"); }
     out_line(cx, "    la t0, mvc_bare_reporting");
@@ -151,9 +155,12 @@ $fn: r32_runtime(ptr cx) -> void {
 $fn: r32_emit(ptr cx) -> void {
     $var: ptr fs <- rdp(cx, X_FUNCTIONS);
     bare_start(cx);
+    r32_macros(cx);
     $var: int64 i <- 0;
     $while (i < list_len(fs)) { r32_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
     r32_runtime(cx);
+    r32_routines(cx);
+    r32_rename_registers(cx);
     out_data(cx, ".word");
     out_strings(cx);
     bare_file_names(cx);

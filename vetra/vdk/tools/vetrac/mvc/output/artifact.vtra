@@ -105,8 +105,9 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     $if (target == TARGET_ARM64) { add_word(cx, l, "--target=aarch64-unknown-none-elf"); }
     $else $if (target == TARGET_RISCV32) {
         add_word(cx, l, "--target=riscv32-unknown-elf");
-        add_word(cx, l, "-march=rv32imac_zicsr_zifencei");
-        add_word(cx, l, "-mabi=ilp32");
+        $if (rdp(cx, X_ASSEMBLER_CPU) as int64 != 0) { add_word(cx, l, rdp(cx, X_ASSEMBLER_CPU)); }
+        $else { add_word(cx, l, "-march=rv32imac_zicsr_zifencei"); }
+        $if (rv_lacks(cx, RV_EMBEDDED)) { add_word(cx, l, "-mabi=ilp32e"); } $else { add_word(cx, l, "-mabi=ilp32"); }
         add_word(cx, l, "-mno-relax");
     } $else $if (target == TARGET_THUMB) { add_word(cx, l, thumb_triple(cx)); }
     $else $if (target == TARGET_AVR) {
