@@ -1,0 +1,18 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc library: the word mvc_stack_limit of --thread-stack-limit and its setter alone, with no argument list longer than every target passes
+# (the reduced AVR core passes six bytes of arguments). rtos/stack_limit imports this file and adds a table of threads; its text states the
+# rules of a switch hook, which hold for these calls too.
+$extern: "C" $var: usize mvc_stack_limit;
+
+# the lowest address mvc code may use on the stack in use now; false (and nothing stored) for 0, which would end the test
+$fn: mvc_stack_limit_set(usize lowest) -> bool {
+    $if (lowest == 0) { $ret false; }
+    $unsafe { mvc_stack_limit <- lowest; }
+    $ret true;
+}
+$fn: mvc_stack_limit_get() -> usize {
+    $var: usize now <- 0;
+    $unsafe { now <- mvc_stack_limit; }
+    $ret now;
+}

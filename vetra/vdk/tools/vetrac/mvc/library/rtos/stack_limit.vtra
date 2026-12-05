@@ -20,19 +20,11 @@ $lang: 6;
 # Switch hooks of the bound systems: RT-Thread has rt_scheduler_sethook (rtos/rtthread_stacks). Zephyr, ThreadX, FreeRTOS and NuttX take
 # their hooks from their configuration, in C or assembly: the program writes the few lines there that call mvc_thread_stacks_switch. The
 # CMSIS-RTOS2 header declares no switch hook.
-$extern: "C" $var: usize mvc_stack_limit;
-
-# the lowest address mvc code may use on the stack in use now; false (and nothing stored) for 0, which would end the test
-$fn: mvc_stack_limit_set(usize lowest) -> bool {
-    $if (lowest == 0) { $ret false; }
-    $unsafe { mvc_stack_limit <- lowest; }
-    $ret true;
-}
-$fn: mvc_stack_limit_get() -> usize {
-    $var: usize now <- 0;
-    $unsafe { now <- mvc_stack_limit; }
-    $ret now;
-}
+#
+# The word itself with mvc_stack_limit_set and mvc_stack_limit_get is in rtos/stack_word, which this file imports. The reduced AVR core
+# imports that file alone: the table below takes more argument bytes than that core passes. Its margin is 4 bytes of kept registers and the
+# 2 of the return address.
+$import: rtos/stack_word;
 
 # ---- a table of threads -----------------------------------------------------------------------------------------------------------------
 # the limits of the threads, in storage of the program. thread is whatever the hook of the system names a thread by (the address of its

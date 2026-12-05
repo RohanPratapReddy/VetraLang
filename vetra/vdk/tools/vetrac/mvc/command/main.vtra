@@ -57,7 +57,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  -T SCRIPT  --entry=SYM  linker script and entry symbol\n");
     put_str(fd, "  --gc-sections           a section for each function and variable; the link drops the unused ones\n");
     put_str(fd, "  --stack-probe           probe large frames in firmware and kernel code too (user programs always do)\n");
-    put_str(fd, "  --thread-stack-limit    firmware and kernel builds (not wasm32 or avrrc): the stack test reads the limit of the running thread from\n");
+    put_str(fd, "  --thread-stack-limit    firmware and kernel builds (not wasm32):the stack test reads the limit of the running thread from\n");
     put_str(fd, "                          the word mvc_stack_limit, which the program sets at every switch (library/rtos/stack_limit)\n");
     put_str(fd, "  -g                      debug information: line table and functions (DWARF); the code does not change\n");
     put_str(fd, "  --library=DIR           library root\n");
@@ -545,7 +545,7 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     load_tasks(cx);
     load_wide(cx);
     # without the option the stack tests would not read what the library writes
-    $if (rd(cx, X_THREAD_LIMIT) == 0 && !wasm_objects(cx) && was_loaded(cx, join_text(cx, rdp(cx, X_LIBRARY), "/rtos/stack_limit.vtra"))) { die("error[thread_stack_limit]: library/rtos/stack_limit sets the word that only a build with --thread-stack-limit tests: give the option"); }
+    $if (rd(cx, X_THREAD_LIMIT) == 0 && !wasm_objects(cx) && was_loaded(cx, join_text(cx, rdp(cx, X_LIBRARY), "/rtos/stack_word.vtra"))) { die("error[thread_stack_limit]: library/rtos/stack_limit and library/rtos/stack_word set the word that only a build with --thread-stack-limit tests: give the option"); }
     apply_changes(cx);
     check_exercised(cx);
     lower_program(cx);

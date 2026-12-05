@@ -736,10 +736,19 @@ $fn: rc_prologue(ptr cx, ptr rf) -> void {
         $var: int64 below <- local_label(cx);
         $var: int64 label <- local_label(cx);
         avr_to(cx, "brcs", below);
-        out_line(cx, "    ldi r30, lo8(__mvc_stack_limit)");
-        out_line(cx, "    ldi r31, hi8(__mvc_stack_limit)");
-        out_line(cx, "    cp r28, r30");
-        out_line(cx, "    cpc r29, r31");
+        $if (thread_limit_on(cx)) {
+            # the word of a thread, read through Z (LDS of this core does not reach all of data memory); a switch between the two reads
+            # restores this thread's value before it goes on. X holds nothing here
+            out_line(cx, "    ldi r30, lo8(mvc_stack_limit)");
+            out_line(cx, "    ldi r31, hi8(mvc_stack_limit)");
+            out_line(cx, "    ld r26, Z+");
+            out_line(cx, "    ld r27, Z");
+        } $else {
+            out_line(cx, "    ldi r26, lo8(__mvc_stack_limit)");
+            out_line(cx, "    ldi r27, hi8(__mvc_stack_limit)");
+        }
+        out_line(cx, "    cp r28, r26");
+        out_line(cx, "    cpc r29, r27");
         avr_to(cx, "brsh", label);
         avr_ok(cx, below);
         out_with(cx, "    rjmp .Lbs", site, "");
@@ -769,7 +778,15 @@ $fn: rc_stubs(ptr cx) -> void {
         out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
         out_line(cx, "    cli");
         $if (rd(s, BS_KIND) == BARE_STACK) {
-            # the frame did not fit: report from the top of the stack
+            # the frame did not fit: report from the top of the stack, with the limit of the script back in the word
+            $if (thread_limit_on(cx)) {
+                out_line(cx, "    ldi r30, lo8(mvc_stack_limit)");
+                out_line(cx, "    ldi r31, hi8(mvc_stack_limit)");
+                out_line(cx, "    ldi r28, lo8(__mvc_stack_limit)");
+                out_line(cx, "    ldi r29, hi8(__mvc_stack_limit)");
+                out_line(cx, "    st Z+, r28");
+                out_line(cx, "    st Z, r29");
+            }
             out_line(cx, "    ldi r28, lo8(__mvc_stack_top-1)");
             out_line(cx, "    ldi r29, hi8(__mvc_stack_top-1)");
             out_line(cx, "    out __SP_H__, r29");
@@ -924,7 +941,6 @@ $fn: rc_needs(ptr cx, bool division) -> bool {
     $ret false;
 }
 $fn: rc_emit(ptr cx) -> void {
-    $if (thread_limit_on(cx)) { die("error[unsupported_target]: --thread-stack-limit is not built for the reduced AVR core"); }
     $var: ptr fs <- rdp(cx, X_FUNCTIONS);
     bare_start(cx);
     $var: int64 i <- 0;

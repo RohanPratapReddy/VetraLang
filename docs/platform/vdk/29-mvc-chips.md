@@ -313,8 +313,10 @@ every function that is not `@naked` that its frame, 16 bytes for each argument o
 executes an undefined instruction when they do not. There is no report and no change of stack: the program's exception setup decides what
 happens, and its handler needs room under the limit or a stack of its own above it. The word starts as `__mvc_stack_limit` where the program
 or its script defines the symbol, else as 0, which every stack passes. Refused by name (`thread_stack_limit`) in the user profile, on
-`wasm32`, which always reads a word of that name, and for a program that imports the library without the option; the reduced AVR core
-refuses it too (`unsupported_target`). `library/rtos/stack_limit` holds the setter, a table of threads in the program's storage and the rules
+`wasm32`, which always reads a word of that name, and for a program that imports the library without the option. On the reduced AVR core
+(written 2026-12-05, objects built, nothing linked or run) the word is two bytes of its small data memory, read through Z before the frame is
+taken; `library/rtos/stack_word` holds the word and its setter alone, which is what that core can import, because the table of threads takes
+more argument bytes than it passes. `library/rtos/stack_limit` imports it and adds a table of threads in the program's storage and the rules
 of the switch hook;
 `library/rtos/rtthread_stacks` installs it through `rt_scheduler_sethook`. The other bound systems take switch hooks from their configuration in
 C or assembly, or declare none (CMSIS-RTOS2), so the program writes those few lines. Not covered: several cores, code of other compilers, and
@@ -357,7 +359,7 @@ The reduced core (AVRrc; written 2026-12-05, objects and start up text assembled
 | values | 8, 16 and 32 bits; a temporary takes the size of its values. 64 bits are refused, and with them what needs them: the time types, a pointer offset of 32 bits with the bounds checks on, `core/memory` and other library files written with `int64` |
 | refused as not fitting | arguments beyond `r25` to `r20` (their stack places are not stated); a frame that, with the saved registers and the return address, exceeds the data memory of the chip, or 250 bytes |
 | products, quotients | two routines of the object, written when used; a checked product of 32 bits is confirmed by a division |
-| development build | every check and the stack limit at every function entry. The report is `mvc_trap_report(uint8 kind, *char8 file, uint16 line)`: the form of the other targets does not fit the argument registers. `--thread-stack-limit` is refused |
+| development build | every check and the stack limit at every function entry. The report is `mvc_trap_report(uint8 kind, *char8 file, uint16 line)`: the form of the other targets does not fit the argument registers. With `--thread-stack-limit` the test reads the word of `library/rtos/stack_word` |
 | constants, program memory | the program memory is read in the data space from 0x4000: constants stay there (`rodata: mapped`), the start up code copies `.data` with `LD`, and `library/core/flash` reads `.progmem.data` through the same window. `mvc_flash_address` is refused |
 | room | the code is large (every access to a slot forms its address in `Z`): the 512 byte and 1 KiB parts hold little, a development build less still. The stack margin and least stack of the descriptions are choices of `mvc` |
 
