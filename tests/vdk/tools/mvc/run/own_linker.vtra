@@ -87,6 +87,11 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     n <- twice(mvc, "--target=riscv64", own, "--profile=firmware", "-T", "high.ld");
     b <- file_bytes();
     check(n > 64 && load_u8(b + 4) == 2 && load_u8(b + 18) == 243 && load_u8(b + 31) == 255 && load_u8(b + 28) == 192, "not a 64 bit RISC-V image:", "high half entry");
+    # AArch64: a firmware image placed in memory
+    script("low.ld", "ENTRY(main)\nMEMORY { ram : ORIGIN = 0x40000000, LENGTH = 16M }\nSECTIONS {\n  .text : { KEEP(*(.mvc.init)) *(.text .text.*) } > ram\n  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) } > ram\n  .data : { *(.data .data.* .sdata .sdata.*) } > ram\n  .bss (NOLOAD) : { *(.sbss .sbss.* .bss .bss.*) *(COMMON) } > ram\n}\n");
+    n <- twice(mvc, "--target=arm64", own, "--profile=firmware", "-T", "low.ld");
+    b <- file_bytes();
+    check(n > 64 && load_u8(b + 4) == 2 && load_u8(b + 18) == 183 && load_u8(b + 27) == 64, "not an AArch64 image:", "entry");
     # refusals
     refused(mvc, "--chip=atmega328p", own, 0 as ptr, 0 as ptr, "does not link this target");
     script("word.ld", "ENTRY(mvc_reset)\nPHDRS { text PT_LOAD; }\n");

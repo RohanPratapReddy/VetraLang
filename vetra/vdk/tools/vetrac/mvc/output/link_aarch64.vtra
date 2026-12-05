@@ -1,0 +1,105 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of AArch64, least significant byte first, ELF64 (names, numbers, operations and overflow checks:
+# aaelf64.rst of ARM-software/abi-aa; the immediate fields of the instructions are checked against what the assembler of the build host
+# writes). Entries carry addends. No veneer is made. Types of the global offset table, of thread local data, of signed pointers and the
+# signed move groups are refused by number.
+
+$const: int64 R_A64_WITHDRAWN <- 256;
+$const: int64 R_A64_ABS64 <- 257;
+$const: int64 R_A64_ABS32 <- 258;
+$const: int64 R_A64_ABS16 <- 259;
+$const: int64 R_A64_PREL64 <- 260;
+$const: int64 R_A64_PREL32 <- 261;
+$const: int64 R_A64_PREL16 <- 262;
+# 263 to 269: the unsigned move groups G0, G0_NC, G1, G1_NC, G2, G2_NC, G3
+$const: int64 R_A64_MOVW_UABS_G0 <- 263;
+$const: int64 R_A64_MOVW_UABS_G3 <- 269;
+$const: int64 R_A64_LD_PREL_LO19 <- 273;
+$const: int64 R_A64_ADR_PREL_LO21 <- 274;
+$const: int64 R_A64_ADR_PREL_PG_HI21 <- 275;
+$const: int64 R_A64_ADR_PREL_PG_HI21_NC <- 276;
+$const: int64 R_A64_ADD_ABS_LO12_NC <- 277;
+$const: int64 R_A64_LDST8_ABS_LO12_NC <- 278;
+$const: int64 R_A64_TSTBR14 <- 279;
+$const: int64 R_A64_CONDBR19 <- 280;
+$const: int64 R_A64_JUMP26 <- 282;
+$const: int64 R_A64_CALL26 <- 283;
+$const: int64 R_A64_LDST16_ABS_LO12_NC <- 284;
+$const: int64 R_A64_LDST32_ABS_LO12_NC <- 285;
+$const: int64 R_A64_LDST64_ABS_LO12_NC <- 286;
+$const: int64 R_A64_LDST128_ABS_LO12_NC <- 299;
+$const: int64 R_A64_PLT32 <- 314;
+
+# replaces the bits of an instruction that the mask names
+$fn: lk_a64_field(ptr at, int64 mask, int64 bits) -> void {
+    $var: int64 word <- lk_u32(at);
+    lk_put32(at, word - (word & mask) + (bits & mask));
+}
+# the immediate of ADR and ADRP: two low bits at 29, the other nineteen at 5
+$fn: lk_a64_adr(ptr at, int64 x) -> void { lk_a64_field(at, 1627389920, ((x & 3) <&s 29) | (((x >&s 2) & 524287) <&s 5)); }
+$fn: lk_apply_aarch64(ptr cx, ptr ln, ptr f) -> void {
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 place <- rd(f, LF_PLACE);
+    $var: int64 sum <- rd(f, LF_VALUE) + rd(f, LF_ADDEND);
+    $if (type == R_A64_WITHDRAWN) { $ret; }
+    $var: bool relative <- (type >= R_A64_PREL64 && type <= R_A64_PREL16) || type == R_A64_PLT32 || (type >= R_A64_LD_PREL_LO19 && type <= R_A64_ADR_PREL_PG_HI21_NC) || (type >= R_A64_TSTBR14 && type <= R_A64_CALL26);
+    $if (rd(f, LF_MISSING) != 0 && relative) {
+        # a weak reference that nothing satisfies (aaelf64): a call becomes no operation, a relative word gets the place itself. What a
+        # jump does is not specified, and a page address cannot give zero: both are refused
+        $if (type == R_A64_CALL26) { lk_room(cx, f, 4); lk_put32(at, 3573751839); $ret; }
+        $if (!(type >= R_A64_PREL64 && type <= R_A64_PREL16)) { lk_refuse(cx, f, "a program counter relative reference to a weak symbol that nothing defines"); }
+        sum <- place;
+    }
+    $var: int64 x <- sum - place;
+    $if (type == R_A64_ABS64) { lk_room(cx, f, 8); lk_put(at, 8, sum, false); $ret; }
+    $if (type == R_A64_ABS32) { lk_room(cx, f, 4); lk_check(cx, f, sum, -2147483648, 4294967295, 1); lk_put32(at, sum); $ret; }
+    $if (type == R_A64_ABS16) { lk_room(cx, f, 2); lk_check(cx, f, sum, -32768, 65535, 1); lk_put16(at, sum); $ret; }
+    $if (type == R_A64_PREL64) { lk_room(cx, f, 8); lk_put(at, 8, x, false); $ret; }
+    $if (type == R_A64_PREL32 || type == R_A64_PLT32) { lk_room(cx, f, 4); lk_check(cx, f, x, -2147483648, 2147483647, 1); lk_put32(at, x); $ret; }
+    $if (type == R_A64_PREL16) { lk_room(cx, f, 2); lk_check(cx, f, x, -32768, 32767, 1); lk_put16(at, x); $ret; }
+    lk_room(cx, f, 4);
+    $if (type >= R_A64_MOVW_UABS_G0 && type <= R_A64_MOVW_UABS_G3) {
+        $var: int64 k <- type - R_A64_MOVW_UABS_G0;
+        $var: int64 group <- k // 2;
+        # G0, G1 and G2 without _NC require the value to end inside their group
+        $if (k % 2 == 0 && group < 3) { lk_check(cx, f, sum, 0, (1 <&s (16 * group + 16)) - 1, 1); }
+        lk_a64_field(at, 2097120, ((sum >&s (16 * group)) & 65535) <&s 5);
+        $ret;
+    }
+    $if (type == R_A64_LD_PREL_LO19 || type == R_A64_CONDBR19) {
+        lk_check(cx, f, x, -1048576, 1048575, 4);
+        lk_a64_field(at, 16777184, ((x >&s 2) & 524287) <&s 5);
+        $ret;
+    }
+    $if (type == R_A64_ADR_PREL_LO21) { lk_check(cx, f, x, -1048576, 1048575, 1); lk_a64_adr(at, x); $ret; }
+    $if (type == R_A64_ADR_PREL_PG_HI21 || type == R_A64_ADR_PREL_PG_HI21_NC) {
+        $var: int64 pages <- (sum & -4096) - (place & -4096);
+        $if (type == R_A64_ADR_PREL_PG_HI21) { lk_check(cx, f, pages, -4294967296, 4294967295, 1); }
+        lk_a64_adr(at, pages >&s 12);
+        $ret;
+    }
+    $var: int64 scale <- -1;
+    $if (type == R_A64_ADD_ABS_LO12_NC || type == R_A64_LDST8_ABS_LO12_NC) { scale <- 0; }
+    $if (type == R_A64_LDST16_ABS_LO12_NC) { scale <- 1; }
+    $if (type == R_A64_LDST32_ABS_LO12_NC) { scale <- 2; }
+    $if (type == R_A64_LDST64_ABS_LO12_NC) { scale <- 3; }
+    $if (type == R_A64_LDST128_ABS_LO12_NC) { scale <- 4; }
+    $if (scale >= 0) {
+        $if ((sum & ((1 <&s scale) - 1)) != 0) { lk_refuse(cx, f, "a value that is not aligned to the datum"); }
+        lk_a64_field(at, 4193280, ((sum & 4095) >&s scale) <&s 10);
+        $ret;
+    }
+    $if (type == R_A64_TSTBR14) {
+        lk_check(cx, f, x, -32768, 32767, 4);
+        lk_a64_field(at, 524256, ((x >&s 2) & 16383) <&s 5);
+        $ret;
+    }
+    $if (type == R_A64_JUMP26 || type == R_A64_CALL26) {
+        lk_check(cx, f, x, -134217728, 134217727, 4);
+        lk_a64_field(at, 67108863, x >&s 2);
+        $ret;
+    }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}

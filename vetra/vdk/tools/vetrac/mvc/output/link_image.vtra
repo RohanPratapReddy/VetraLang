@@ -13,6 +13,7 @@ $fn: lk_family(ptr cx, ptr ln) -> void {
     $if (target == TARGET_THUMB) { machine <- EM_ARM_MACHINE; rela <- false; }
     $else $if (target == TARGET_RISCV32) { machine <- EM_RISCV_MACHINE; }
     $else $if (target == TARGET_RISCV64) { machine <- EM_RISCV_MACHINE; wide <- true; }
+    $else $if (target == TARGET_ARM64) { machine <- EM_AARCH64_MACHINE; wide <- true; }
     $if (machine == 0 || !elf_objects(cx)) { lk_die("--ld=mvc does not link this target (35-mvc-linker.md, Section 5); name another linker with --ld=PATH or build an object with -c", "", ""); }
     wr(ln, LL_MACHINE, machine);
     $if (wide) { wr(ln, LL_WIDE, 1); }
@@ -28,6 +29,7 @@ $fn: lk_apply(ptr cx, ptr ln, ptr f) -> void {
     $var: int64 machine <- rd(ln, LL_MACHINE);
     $if (machine == EM_ARM_MACHINE) { lk_apply_arm(cx, ln, f); $ret; }
     $if (machine == EM_RISCV_MACHINE) { lk_apply_riscv(cx, ln, f); $ret; }
+    $if (machine == EM_AARCH64_MACHINE) { lk_apply_aarch64(cx, ln, f); $ret; }
     lk_refuse(cx, f, "no relocations for this machine");
 }
 # ---- relocation entries -----------------------------------------------------------------------------------------------------------------

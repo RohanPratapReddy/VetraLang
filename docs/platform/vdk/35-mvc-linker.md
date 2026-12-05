@@ -62,7 +62,7 @@ made**: a branch that does not reach is an error. No relaxation: RISC-V and AVR 
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | Arm, 32 bit | `ABS32` (2), `THM_CALL` (10), `CALL` (28); to accept with them `NONE`, `REL32`, `JUMP24` (29), `THM_JUMP24` (30), `PREL31`, `TARGET1`, `V4BX` | `aaelf32.rst` of `ARM-software/abi-aa` | at hand |
 | 2 | RISC-V 32 and 64 | `CALL_PLT` (19), `PCREL_HI20` (23), `PCREL_LO12_I` (24); with them `32`, `64`, `BRANCH`, `JAL`, `CALL`, `HI20`, `LO12_I`, `LO12_S`, `PCREL_LO12_S`, `RVC_BRANCH`, `RVC_JUMP`, `RELAX` (ignored), and for debugging sections `ADD8` to `SUB64`, `SUB6`, `SET6` to `SET32`, `32_PCREL`, `PLT32` | `riscv-elf.adoc` of `riscv-non-isa/riscv-elf-psabi-doc` | **written** |
-| 3 | AArch64 | `ADR_PREL_PG_HI21` (275), `ADD_ABS_LO12_NC` (277), `CALL26` (283); with them `ABS64`, `ABS32`, `PREL32`, `JUMP26`, the `LDST*_ABS_LO12_NC` | `aaelf64.rst` of `ARM-software/abi-aa` | at hand |
+| 3 | AArch64 | `ADR_PREL_PG_HI21` (275), `ADD_ABS_LO12_NC` (277), `CALL26` (283); with them `ABS16` to `ABS64`, `PREL16` to `PREL64`, `PLT32`, `MOVW_UABS_G0` to `G3` (263 to 269), `LD_PREL_LO19`, `ADR_PREL_LO21`, `ADR_PREL_PG_HI21_NC`, `TSTBR14`, `CONDBR19`, `JUMP26`, the `LDST*_ABS_LO12_NC` | `aaelf64.rst` of `ARM-software/abi-aa` | **written** |
 | 4 | LoongArch64 | `B26`, `PCALA_HI20`, `PCALA_LO12` | `laelf.adoc` of `loongson/la-abi-specs` | at hand |
 | 5 | x86_64, 32 bit x86 | `PC32`; `32`, `PC32` | the x86-64 and i386 psABIs of their maintainers | to retrieve |
 | 6 | MSP430 | `16_BYTE` | TI MSP430 EABI, SLAA534 | at hand |
@@ -89,7 +89,7 @@ For the last two the ELF byte offsets and the processor's addresses differ; thei
 
 `output/link.vtra` (objects of either class and data order, entries with or without addends, symbols), `output/link_script.vtra`
 (Section 3, layout), `output/link_image.vtra` (families, relocation entries, debugging sections, image, order of the work) and one relocation
-file for each family: `link_arm.vtra`, `link_riscv.vtra`. `--ld=mvc` selects it; every link prints `note[own_linker]`. Every other target is
+file for each family: `link_arm.vtra`, `link_riscv.vtra`, `link_aarch64.vtra`. `--ld=mvc` selects it; every link prints `note[own_linker]`. Every other target is
 refused by `--ld=mvc`.
 
 | Point | As built |
@@ -107,6 +107,11 @@ RISC-V, seen on 2026-12-05 (builds only): the test program linked for the RISC-V
 `0xffffffc000000000`; hand written entries of the branch, jump, upper and low immediate types read back with `llvm-objdump` at the intended
 targets; C objects of the host's `clang` with debug information for both classes (`llvm-dwarfdump --verify` reported no errors); the Arm
 images of seven chips stayed byte identical through the rewrite.
+
+AArch64: little endian only. A weak reference that nothing defines is 0 in absolute types; a `CALL26` becomes no operation and a relative
+data word gets its own place; `JUMP26`, the load, address and branch types and the page pair are refused for such a symbol (the document
+leaves the jump unspecified, and a page address cannot give 0). Seen: a firmware image with hand written entries of the types above and a C
+object with debug information, read with `llvm-objdump` and `llvm-dwarfdump`; nothing run.
 
 Seen on 2026-12-05 for Arm (builds only, nothing run on a processor): a small program linked for the Arm chips of `library/chips`, with the settings a
 board has to give where a description asks; one link with a `clang` object with debug information (`llvm-dwarfdump --verify` accepted the
