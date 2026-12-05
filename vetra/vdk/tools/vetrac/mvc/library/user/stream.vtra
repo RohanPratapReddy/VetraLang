@@ -5,11 +5,12 @@ $import: handle;
 $fn: print(ptr text) -> void { handle_write(OUTPUT, text, text_length(text)); }
 $fn: print_line(ptr text) -> void { print(text); print("\n"); }
 $fn: print_error(ptr text) -> void { handle_write(ERRORS, text, text_length(text)); }
-# writes the digits of value in a base from 2 to 16 into the 72 bytes at room and answers where they start
+# writes the digits of value in a base from 2 to 16 into the 72 bytes at room and answers where they start; nothing for another base
 $fn: format_unsigned(uint64 value, uint64 base, ptr room) -> ptr {
     $var: ptr digits <- "0123456789abcdef";
     $var: int64 at_digit <- 71;
     store_u8(room + at_digit, 0);
+    $if (base < 2 || base > 16) { $ret room + at_digit; }
     $var: uint64 v <- value;
     $loop {
         at_digit -= 1;
@@ -32,8 +33,10 @@ $fn: print_integer(int64 value) -> void {
     print("-");
     print_unsigned((0 -% value) as uint64);
 }
-# one line of standard input without its newline, at most capacity - 1 bytes; the length, or -1 when the input has ended
+# one line of standard input without its newline, at most capacity - 1 bytes; the length, or -1 when the input has ended. Without room
+# for the closing zero nothing is read and -1 answered
 $fn: read_line(ptr into, int64 capacity) -> int64 {
+    $if (capacity < 1) { $ret -1; }
     $var: int64 n <- 0;
     $var: uint8 one <- 0;
     $loop {

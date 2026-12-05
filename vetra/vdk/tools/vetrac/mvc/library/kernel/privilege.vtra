@@ -59,8 +59,10 @@ $var: uint64 system_kernel_stack;
 $var: uint64 system_user_stack;
 @used
 $var: uint64 system_handler;
-# the entry of the system call instruction: number in rax, arguments in rdi, rsi, rdx, r10, r8, r9; the handler is
-# $fn(number, first, second, third, fourth, fifth) -> int64
+# the entry of the system call instruction: number in rax, arguments in rdi, rsi, rdx, r10, r8 (a sixth one in r9 is not handed on); the
+# handler is $fn(number, first, second, third, fourth, fifth) -> int64. A return address outside the lower half stops at an invalid
+# instruction in the kernel: SYSRET would fault on a non canonical one while still privileged and already on the stack of the user (a
+# system call instruction in the last bytes of the lower half leaves such an address)
 @naked
 $fn: system_entry() -> void {
     $asm: ($target <- "x86_64") {
@@ -90,8 +92,13 @@ $fn: system_entry() -> void {
         pop rbp
         pop r11
         pop rcx
+        mov rdi, rcx
+        shr rdi, 47
+        jnz .Lmvc_system_stray
         pop rsp
         sysretq
+    .Lmvc_system_stray:
+        ud2
     }
 }
 # kernel_base and user_base are the selectors the processor derives the others from; interrupts stay off on entry

@@ -9,6 +9,7 @@ $fn: queue_slot(*Queue q, int64 k) -> ptr { $ret q.data + ((q.first + k) % q.cap
 $fn: queue_put(*Queue q, ptr element) -> bool {
     $if (q.length == q.capacity) {
         $var: int64 grown <- q.capacity * 2 + 8;
+        $if (!memory_fits(grown, q.width)) { $ret false; }
         $var: ptr data <- memory_allocate(grown * q.width);
         $if (data as int64 == 0) { $ret false; }
         $var: int64 i <- 0;

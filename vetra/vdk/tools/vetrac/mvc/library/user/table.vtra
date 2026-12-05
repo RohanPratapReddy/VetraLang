@@ -61,6 +61,8 @@ $fn: table_grow(*Table t) -> bool {
     $ret true;
 }
 $fn: table_put(*Table t, ptr key, ptr value) -> bool {
+    # widths that no block could hold, before they are added up
+    $if (!memory_fits(1, t.key_width) || !memory_fits(1, t.value_width)) { $ret false; }
     $var: *Entry e <- table_find(t, key);
     $if (e as int64 == 0) {
         $if (t.length >= t.slots && !table_grow(t)) { $ret false; }

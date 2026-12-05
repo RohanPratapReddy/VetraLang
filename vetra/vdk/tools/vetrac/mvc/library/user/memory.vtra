@@ -8,6 +8,10 @@ $import: lock;
 $import: numbers;
 $const: int64 CLASSES <- 11;
 $const: int64 REGION_BYTES <- 1048576;
+# the largest block there is
+$const: int64 MEMORY_MOST <- 0x10000000000;
+# whether count elements of width bytes are a size a block can have, asked before the two are multiplied
+$fn: memory_fits(int64 count, int64 width) -> bool { $ret count >= 0 && width >= 0 && count <= MEMORY_MOST && (width == 0 || count <= MEMORY_MOST // width); }
 $struct: Header { int64 kind; int64 size; }
 $var: Mutex heap_lock;
 $var: Arr[ptr:CLASSES] heap_free;
@@ -37,7 +41,7 @@ $fn: map_memory(int64 n) -> ptr {
 }
 # a block of at least n bytes aligned to 16, or null when there is no memory
 $fn: memory_allocate(int64 n) -> ptr {
-    $if (n < 0 || n > 0x10000000000) { $ret 0 as ptr; }
+    $if (n < 0 || n > MEMORY_MOST) { $ret 0 as ptr; }
     $if (!memory_admitted(n)) { $ret 0 as ptr; }
     $var: int64 k <- class_of(n);
     $if (k == CLASSES) {

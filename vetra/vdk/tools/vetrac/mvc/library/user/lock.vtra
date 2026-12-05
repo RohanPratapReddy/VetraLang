@@ -1,6 +1,8 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc user library: a mutex that sleeps in the operating system when contended. State: 0 free, 1 held, 2 held with sleepers.
+# mvc user library: a mutex that sleeps in the operating system when contended. State: 0 free, 1 held, 2 held with sleepers. For the
+# threads of one process: the sleep and the wake are of the private kind, so a Mutex in memory shared with another process (shared_map)
+# must not be used between the two, a waiter there is never woken.
 $import: numbers;
 $struct: Mutex { uint32 state; }
 $fn: wait_on(*uint32 word, uint32 expected) -> void { $sys_call(SYSTEM_FUTEX, word, 128, expected, 0, 0, 0); }

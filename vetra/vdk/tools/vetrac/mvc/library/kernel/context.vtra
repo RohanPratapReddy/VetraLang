@@ -242,7 +242,9 @@ $fn: context_begin() -> void {
 $fn: context_make(*Context c, ptr base, int64 bytes, $fn(ptr) entry, ptr argument) -> bool {
     $if (bytes < 256) { $ret false; }
     $var: int64 top <- ((base as int64) + bytes) & -16;
-    $var: *uint64 s <- (top - 64) as *uint64;
+    # context_begin is reached with the stack pointer 16 below top, so that its call leaves the entry the alignment the x86-64 calling
+    # convention gives a function (8 past a multiple of 16)
+    $var: *uint64 s <- (top - 72) as *uint64;
     s[0] <- 0;
     s[1] <- 0;
     s[2] <- argument as uint64;

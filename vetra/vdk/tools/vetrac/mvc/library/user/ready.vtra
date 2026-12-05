@@ -4,6 +4,7 @@ $lang: 6;
 # written without blocking. There are no language level asynchronous functions.
 $import: system;
 $import: numbers;
+$import: clock;
 $const: uint32 READY_READ <- 1;
 $const: uint32 READY_WRITE <- 4;
 $const: uint32 READY_ERROR <- 8;
@@ -24,11 +25,21 @@ $fn: ready_drop(int64 set, int64 handle) -> int64 { $ret ready_control(set, 2, h
 @cfg(target_arch = "x86_64") $fn: ready_once(int64 set, *Event events, int64 limit, int64 milliseconds) -> int64 { $ret $sys_call(232, set, events, limit, milliseconds); }
 # the generic targets have only the form that takes a signal mask: none
 @cfg(not(target_arch = "x86_64")) $fn: ready_once(int64 set, *Event events, int64 limit, int64 milliseconds) -> int64 { $ret $sys_call(22, set, events, limit, milliseconds, 0, 8); }
-# fills at most limit events; milliseconds below zero waits without end
+# fills at most limit events; milliseconds below zero waits without end, and a longer wait than the system's 32 bit number holds is cut to
+# that. A signal that interrupts the wait does not start the time again
 $fn: ready_wait(int64 set, *Event events, int64 limit, int64 milliseconds) -> int64 {
+    $var: int64 left <- milliseconds;
+    $if (left > 0x7FFFFFFF) { left <- 0x7FFFFFFF; }
+    $var: uint64 deadline <- 0;
+    $if (left > 0) { deadline <- clock_monotonic() + (left as uint64) * 1000000; }
     $loop {
-        $var: int64 n <- ready_once(set, events, limit, milliseconds);
+        $var: int64 n <- ready_once(set, events, limit, left);
         $if (n != -ERROR_INTERRUPTED) { $ret n; }
+        $if (left > 0) {
+            $var: uint64 now <- clock_monotonic();
+            left <- 0;
+            $if (now < deadline) { left <- ((deadline - now + 999999) // 1000000) as int64; }
+        }
     }
 }
 $fn: ready_unblocked(int64 handle) -> int64 {

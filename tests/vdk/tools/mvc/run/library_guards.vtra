@@ -1,0 +1,31 @@
+# [$sync]: [$all]
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN: compiled only (owner order of 2026-12-05).
+# Guards of the user library: widths whose product with a count leaves the range of a size are refused instead of wrapping, a base no
+# digits exist for writes nothing, a line has no room in a capacity of 0, and a wait on an empty set ends after its time.
+$import: user;
+
+$fn: main() -> int64 {
+    $var: Array a;
+    array_init(&a, 0x4000000000000000);
+    $if (array_reserve(&a, 4)) { $ret 1; }
+    $var: Queue q;
+    queue_init(&q, 0x2000000000000000);
+    $var: uint64 element <- 0;
+    $if (queue_put(&q, &element)) { $ret 2; }
+    $var: Table t;
+    table_init(&t, 0x7FFFFFFFFFFFFFF0, 8);
+    $if (table_put(&t, &element, &element)) { $ret 3; }
+    $var: Tree tree;
+    tree_init(&tree, 0x7FFFFFFFFFFFFFF0);
+    $if (tree_put(&tree, 1, &element)) { $ret 4; }
+    $var: Arr[uint8:72] room;
+    $if (load_u8(format_unsigned(5, 1, &room[0])) != 0) { $ret 5; }
+    $if (read_line(&room[0], 0) != -1) { $ret 6; }
+    $var: int64 set <- ready_open();
+    $if (set < 0) { $ret 7; }
+    $var: Arr[Event:2] events;
+    $if (ready_wait(set, &events[0], 2, 5) != 0) { $ret 8; }
+    $ret 0;
+}

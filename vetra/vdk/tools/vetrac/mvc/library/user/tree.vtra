@@ -51,6 +51,7 @@ $fn: tree_get(*Tree t, uint64 key) -> ptr {
 }
 $fn: branch_put(*Tree t, *Branch b, uint64 key, ptr value, *bool done) -> *Branch {
     $if (b as int64 == 0) {
+        $if (!memory_fits(1, t.width)) { *done <- false; $ret b; }
         $var: *Branch fresh <- memory_allocate($sizeof(Branch) as int64 + t.width) as *Branch;
         $if (fresh as int64 == 0) { *done <- false; $ret fresh; }
         fresh.left <- 0 as *Branch;

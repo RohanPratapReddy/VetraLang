@@ -7,9 +7,10 @@ $fn: array_init(*Array a, int64 width) -> void { a.data <- 0 as ptr; a.length <-
 $fn: array_free(*Array a) -> void { memory_release(a.data); array_init(a, a.width); }
 $fn: array_reserve(*Array a, int64 capacity) -> bool {
     $if (capacity <= a.capacity) { $ret true; }
+    $if (!memory_fits(capacity, a.width)) { $ret false; }
     $var: int64 grown <- a.capacity * 2;
     $if (grown < 8) { grown <- 8; }
-    $if (grown < capacity) { grown <- capacity; }
+    $if (grown < capacity || !memory_fits(grown, a.width)) { grown <- capacity; }
     $var: ptr data <- memory_resize(a.data, grown * a.width);
     $if (data as int64 == 0) { $ret false; }
     a.data <- data;
