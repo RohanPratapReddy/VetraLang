@@ -15,6 +15,8 @@ $fn: lk_family(ptr cx, ptr ln) -> void {
     $else $if (target == TARGET_RISCV64) { machine <- EM_RISCV_MACHINE; wide <- true; }
     $else $if (target == TARGET_ARM64) { machine <- EM_AARCH64_MACHINE; wide <- true; }
     $else $if (target == TARGET_LOONGARCH64) { machine <- EM_LOONGARCH_MACHINE; wide <- true; }
+    $else $if (target == TARGET_X86_64) { machine <- EM_X86_64_MACHINE; wide <- true; }
+    $else $if (target == TARGET_X86) { machine <- EM_386_MACHINE; rela <- false; }
     $if (machine == 0 || !elf_objects(cx)) { lk_die("--ld=mvc does not link this target (35-mvc-linker.md, Section 5); name another linker with --ld=PATH or build an object with -c", "", ""); }
     wr(ln, LL_MACHINE, machine);
     $if (wide) { wr(ln, LL_WIDE, 1); }
@@ -32,6 +34,8 @@ $fn: lk_apply(ptr cx, ptr ln, ptr f) -> void {
     $if (machine == EM_RISCV_MACHINE) { lk_apply_riscv(cx, ln, f); $ret; }
     $if (machine == EM_AARCH64_MACHINE) { lk_apply_aarch64(cx, ln, f); $ret; }
     $if (machine == EM_LOONGARCH_MACHINE) { lk_apply_loongarch(cx, ln, f); $ret; }
+    $if (machine == EM_X86_64_MACHINE) { lk_apply_x86_64(cx, ln, f); $ret; }
+    $if (machine == EM_386_MACHINE) { lk_apply_386(cx, ln, f); $ret; }
     lk_refuse(cx, f, "no relocations for this machine");
 }
 # ---- relocation entries -----------------------------------------------------------------------------------------------------------------

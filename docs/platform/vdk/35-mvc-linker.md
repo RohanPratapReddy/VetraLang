@@ -50,6 +50,11 @@ patterns before the parentheses, `INPUT`, `GROUP`) is refused by name. An input 
 An ELF executable with program headers for the loaded segments (load address as physical address), section headers and the symbol table; the
 existing image writers (`--format=bin`, `hex`, `esp`) read it as they read another linker's. Same inputs, same bytes.
 
+An output section placed in a region starts at the largest alignment its input sections ask for (as GNU `ld` places it); one with an address
+of its own starts there. Gaps between input sections are zero in every section, where GNU `ld` and LLD fill gaps of code with no operation or
+trap bytes. Sections marked mergeable (`SHF_MERGE`) are taken whole: equal strings and constants are not merged, so images with such
+sections differ in places from those of linkers that merge.
+
 ## 5. Relocations
 
 A family is linked only when its relocations are taken from a published document of the owner of its ABI. The lists are what `mvc`'s objects
@@ -64,7 +69,7 @@ made**: a branch that does not reach is an error. No relaxation: RISC-V and AVR 
 | 2 | RISC-V 32 and 64 | `CALL_PLT` (19), `PCREL_HI20` (23), `PCREL_LO12_I` (24); with them `32`, `64`, `BRANCH`, `JAL`, `CALL`, `HI20`, `LO12_I`, `LO12_S`, `PCREL_LO12_S`, `RVC_BRANCH`, `RVC_JUMP`, `RELAX` (ignored), and for debugging sections `ADD8` to `SUB64`, `SUB6`, `SET6` to `SET32`, `32_PCREL`, `PLT32` | `riscv-elf.adoc` of `riscv-non-isa/riscv-elf-psabi-doc` | **written** |
 | 3 | AArch64 | `ADR_PREL_PG_HI21` (275), `ADD_ABS_LO12_NC` (277), `CALL26` (283); with them `ABS16` to `ABS64`, `PREL16` to `PREL64`, `PLT32`, `MOVW_UABS_G0` to `G3` (263 to 269), `LD_PREL_LO19`, `ADR_PREL_LO21`, `ADR_PREL_PG_HI21_NC`, `TSTBR14`, `CONDBR19`, `JUMP26`, the `LDST*_ABS_LO12_NC` | `aaelf64.rst` of `ARM-software/abi-aa` | **written** |
 | 4 | LoongArch64 | `B26`, `PCALA_HI20`, `PCALA_LO12`; with them `32`, `64`, `32_PCREL`, `64_PCREL`, `B16`, `B21`, `CALL36`, `PCREL20_S2`, the `ABS*` halves, `ADD*`/`SUB*` | `laelf.adoc` of `loongson/la-abi-specs`; the LoongArch reference manual, volume 1, for `CALL36` | **written** |
-| 5 | x86_64, 32 bit x86 | `PC32`; `32`, `PC32` | the x86-64 and i386 psABIs of their maintainers | to retrieve |
+| 5 | x86_64, 32 bit x86 | `PC32`, `PLT32`; `32`, `PC32`; with them `64`, `PC64`, `32`, `32S`, the 16 and 8 bit types | `object-files.tex` of `x86-psABIs/x86-64-ABI` and `x86-psABIs/i386-ABI` | **written** |
 | 6 | MSP430 | `16_BYTE` | TI MSP430 EABI, SLAA534 | at hand |
 | 7 | MIPS (PIC32) | `26`, `HI16`, `LO16` | System V ABI MIPS processor supplement | to retrieve |
 | 8 | PowerPC, SPARC, Hexagon | `ADDR16_HA`, `ADDR16_LO`, `REL24`; `HI22`, `LO10`, `WDISP30`; `16_X`, `32_6_X`, `B22_PCREL` | the processor supplements; Hexagon's maker ABI | to retrieve; PowerPC's base supplement was not found before |
@@ -89,7 +94,7 @@ For the last two the ELF byte offsets and the processor's addresses differ; thei
 
 `output/link.vtra` (objects of either class and data order, entries with or without addends, symbols), `output/link_script.vtra`
 (Section 3, layout), `output/link_image.vtra` (families, relocation entries, debugging sections, image, order of the work) and one relocation
-file for each family: `link_arm.vtra`, `link_riscv.vtra`, `link_aarch64.vtra`, `link_loongarch.vtra`. `--ld=mvc` selects it; every link prints `note[own_linker]`. Every other target is
+file for each family: `link_arm.vtra`, `link_riscv.vtra`, `link_aarch64.vtra`, `link_loongarch.vtra`, `link_x86.vtra`. `--ld=mvc` selects it; every link prints `note[own_linker]`. Every other target is
 refused by `--ld=mvc`.
 
 | Point | As built |
@@ -118,6 +123,11 @@ defined in the reference manual: the upper part takes the offset rounded by `0x2
 part; the table of the ABI document writes the bits without that rounding. A weak reference that nothing defines is the address 0 (the
 document says nothing more) and has to reach. `ALIGN` and the ULEB128 types are refused. Seen: a firmware image with hand written entries,
 a C object of the host's `clang` with debug information and the reset chip's image; nothing run.
+
+x86: seen on 2026-12-05 (builds only) against the build host's GNU `ld`: the test program for `x86_64` and, with the same script, for 32 bit
+x86 and the `pc-multiboot` chip, and a `x86_64` C object of the host's `gcc` with debug information and without mergeable sections: section
+addresses and sizes, global symbol values and the bytes of `.text`, `.rodata` and `.data` were equal except for the filling of gaps in code.
+That is one comparison on the host, not the test against LLD.
 
 Seen on 2026-12-05 for Arm (builds only, nothing run on a processor): a small program linked for the Arm chips of `library/chips`, with the settings a
 board has to give where a description asks; one link with a `clang` object with debug information (`llvm-dwarfdump --verify` accepted the

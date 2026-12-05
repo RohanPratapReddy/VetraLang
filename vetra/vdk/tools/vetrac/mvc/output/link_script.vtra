@@ -341,6 +341,27 @@ $fn: ls_statement(ptr cx, ptr ln, ptr t, ptr u) -> void {
         wr(t, LT_DOT, v);
     } $else { ls_define(cx, ln, name, v); }
 }
+# gives back what an output section took
+$fn: ls_undo(ptr cx, ptr ln, ptr u) -> void {
+    $var: ptr pieces <- rdp(u, LU_PIECES);
+    $var: int64 i <- 0;
+    $while (i < list_len(pieces)) {
+        $var: ptr s <- list_get(pieces, i) as ptr;
+        wrp(s, LS_OUT, 0 as ptr);
+        i <- i + 1;
+    }
+    $var: ptr all <- rdp(ln, LL_GLOBALS);
+    i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr g <- list_get(all, i) as ptr;
+        $if (rd(g, LG_KIND) == LK_COMMON && rd(g, LG_SECTION) == SHN_COMMON_SYMBOL && rdp(g, LG_OBJECT) as int64 == u as int64) { wr(g, LG_SECTION, 0); }
+        i <- i + 1;
+    }
+    wrp(u, LU_PIECES, list_new(cx));
+    wrp(u, LU_WORDS, list_new(cx));
+    wr(u, LU_EMPTY, 1);
+    wr(u, LU_FLAGS, 0);
+}
 # one output section, after its name
 $fn: ls_section(ptr cx, ptr ln, ptr t, ptr name) -> void {
     $if (str_eq(name, "/DISCARD/")) {
@@ -400,29 +421,27 @@ $fn: ls_section(ptr cx, ptr ln, ptr t, ptr name) -> void {
     $var: ptr next <- rdp(t, LT_WORD);
     $var: int64 next_kind <- rd(t, LT_KIND);
     $var: int64 next_value <- rd(t, LT_VALUE);
-    $if (address < 0) {
+    $var: bool given <- address >= 0;
+    $if (!given) {
         $if (region as int64 == 0) { ls_die("an output section without an address or a region: ", name); }
         address <- rd(region, LR_NEXT);
     }
     address <- (address + to - 1) // to * to;
-    wr(t, LT_DOT, address);
-    wr(u, LU_ADDRESS, address);
     wr(u, LU_ALIGN, to);
     list_push(cx, rdp(ln, LL_OUTPUTS), u as int64);
-    # carry out the braces
-    wr(t, LT_AT, inside);
-    wrp(t, LT_WORD, first);
-    wr(t, LT_KIND, first_kind);
-    wr(t, LT_VALUE, first_value);
-    $while (!ls_is(t, "}")) { ls_statement(cx, ln, t, u); }
-    # the first input section may ask for more alignment than the start has: the section begins where its first byte lies
-    $if (list_len(rdp(u, LU_PIECES)) > 0 && list_len(rdp(u, LU_WORDS)) == 0) {
-        $var: ptr s <- list_get(rdp(u, LU_PIECES), 0) as ptr;
-        $var: int64 a <- rd(s, LS_ALIGN);
-        $if (a > 1) {
-            $var: int64 moved <- (address + a - 1) // a * a;
-            $if (moved == rd(s, LS_ADDRESS)) { wr(u, LU_ADDRESS, moved); }
-        }
+    # carry out the braces. A section placed in a region starts at the largest alignment its input sections ask for, as GNU ld and LLD place
+    # it; which sections it takes is known only afterwards, so a start that turns out too low is raised and the braces carried out once more
+    $loop {
+        wr(u, LU_ADDRESS, address);
+        wr(t, LT_DOT, address);
+        wr(t, LT_AT, inside);
+        wrp(t, LT_WORD, first);
+        wr(t, LT_KIND, first_kind);
+        wr(t, LT_VALUE, first_value);
+        $while (!ls_is(t, "}")) { ls_statement(cx, ln, t, u); }
+        $if (given || address % rd(u, LU_ALIGN) == 0) { $break; }
+        address <- (address + rd(u, LU_ALIGN) - 1) // rd(u, LU_ALIGN) * rd(u, LU_ALIGN);
+        ls_undo(cx, ln, u);
     }
     wr(u, LU_SIZE, rd(t, LT_DOT) - rd(u, LU_ADDRESS));
     $if (noload) { wr(u, LU_EMPTY, 1); }

@@ -1,0 +1,63 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of x86, 32 and 64 bit (names, numbers, fields, calculations and the extension rule of R_X86_64_32 and
+# R_X86_64_32S: object-files.tex of x86-psABIs/x86-64-ABI and of x86-psABIs/i386-ABI). 64 bit entries carry addends; 32 bit ones keep the
+# addend in the field. There is no procedure linkage table: R_*_PLT32 reaches the symbol itself. The types of the global offset table, of
+# thread local data and of dynamic linking are refused by number. The 8 and 16 bit types, which the documents let truncate, are range
+# checked here.
+
+$const: int64 R_X86_64_64 <- 1;
+$const: int64 R_X86_64_PC32 <- 2;
+$const: int64 R_X86_64_PLT32 <- 4;
+$const: int64 R_X86_64_32 <- 10;
+$const: int64 R_X86_64_32S <- 11;
+$const: int64 R_X86_64_16 <- 12;
+$const: int64 R_X86_64_PC16 <- 13;
+$const: int64 R_X86_64_8 <- 14;
+$const: int64 R_X86_64_PC8 <- 15;
+$const: int64 R_X86_64_PC64 <- 24;
+$const: int64 R_386_32 <- 1;
+$const: int64 R_386_PC32 <- 2;
+$const: int64 R_386_PLT32 <- 4;
+$const: int64 R_386_16 <- 20;
+$const: int64 R_386_PC16 <- 21;
+$const: int64 R_386_8 <- 22;
+$const: int64 R_386_PC8 <- 23;
+
+# a value of n bytes: signed alone for the relative types, signed or unsigned for the absolute ones
+$fn: lk_x86_narrow(ptr cx, ptr f, int64 n, int64 v, bool relative) -> void {
+    $var: int64 top <- (1 <&s (8 * n)) - 1;
+    $if (relative) { top <- top >&s 1; }
+    lk_room(cx, f, n);
+    lk_check(cx, f, v, 0 - (1 <&s (8 * n - 1)), top, 1);
+    lk_put(rdp(f, LF_AT), n, v, false);
+}
+$fn: lk_apply_x86_64(ptr cx, ptr ln, ptr f) -> void {
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 sum <- rd(f, LF_VALUE) + rd(f, LF_ADDEND);
+    $var: int64 x <- sum - rd(f, LF_PLACE);
+    $if (type == R_X86_64_64) { lk_room(cx, f, 8); lk_put(at, 8, sum, false); $ret; }
+    $if (type == R_X86_64_PC64) { lk_room(cx, f, 8); lk_put(at, 8, x, false); $ret; }
+    $if (type == R_X86_64_PC32 || type == R_X86_64_PLT32) { lk_x86_narrow(cx, f, 4, x, true); $ret; }
+    $if (type == R_X86_64_32) { lk_room(cx, f, 4); lk_check(cx, f, sum, 0, 4294967295, 1); lk_put32(at, sum); $ret; }
+    $if (type == R_X86_64_32S) { lk_room(cx, f, 4); lk_check(cx, f, sum, -2147483648, 2147483647, 1); lk_put32(at, sum); $ret; }
+    $if (type == R_X86_64_16) { lk_x86_narrow(cx, f, 2, sum, false); $ret; }
+    $if (type == R_X86_64_PC16) { lk_x86_narrow(cx, f, 2, x, true); $ret; }
+    $if (type == R_X86_64_8) { lk_x86_narrow(cx, f, 1, sum, false); $ret; }
+    $if (type == R_X86_64_PC8) { lk_x86_narrow(cx, f, 1, x, true); $ret; }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}
+$fn: lk_apply_386(ptr cx, ptr ln, ptr f) -> void {
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 value <- rd(f, LF_VALUE);
+    $var: int64 place <- rd(f, LF_PLACE);
+    $if (type == R_386_32) { lk_room(cx, f, 4); lk_put32(at, value + lk_u32(at)); $ret; }
+    $if (type == R_386_PC32 || type == R_386_PLT32) { lk_room(cx, f, 4); lk_put32(at, value + lk_u32(at) - place); $ret; }
+    $if (type == R_386_16) { lk_room(cx, f, 2); lk_x86_narrow(cx, f, 2, value + lk_sign(lk_u16(at), 16), false); $ret; }
+    $if (type == R_386_PC16) { lk_room(cx, f, 2); lk_x86_narrow(cx, f, 2, value + lk_sign(lk_u16(at), 16) - place, true); $ret; }
+    $if (type == R_386_8) { lk_room(cx, f, 1); lk_x86_narrow(cx, f, 1, value + lk_sign(byte_at(at, 0), 8), false); $ret; }
+    $if (type == R_386_PC8) { lk_room(cx, f, 1); lk_x86_narrow(cx, f, 1, value + lk_sign(byte_at(at, 0), 8) - place, true); $ret; }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}
