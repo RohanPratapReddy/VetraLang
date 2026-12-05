@@ -24,6 +24,10 @@
 # 4096 bytes, neither of which Apple silicon takes).
 $const: int64 MAC_X86 <- 6;
 $const: int64 MAC_A64 <- 7;
+# iOS on a device (15) and in the simulator (16). A device starts only images signed by Apple's certificates: the ad hoc signature written
+# here is not enough on a device that is not changed
+$const: int64 MAC_IOS <- 15;
+$const: int64 MAC_IOS_SIM <- 16;
 $const: int64 MAC_STATE_SLOT <- 56;
 $const: int64 MAC_ERRNO_LAST <- 105;
 # the base address of the image and the room of the header and load commands before the code
@@ -43,7 +47,9 @@ $const: int64 MS_CALLS <- 48;
 $const: int64 MS_GOT <- 56;
 
 $fn: target_mac_x86(ptr cx) -> bool { $ret rd(cx, C_TARGET) == MAC_X86; }
-$fn: target_mac_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == MAC_A64; }
+$fn: target_ios(ptr cx) -> bool { $ret rd(cx, C_TARGET) == MAC_IOS || rd(cx, C_TARGET) == MAC_IOS_SIM; }
+# Apple's ARM64 systems: macOS on Apple silicon, iOS and its simulator share the instructions, the calling rules and the image
+$fn: target_mac_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == MAC_A64 || target_ios(cx); }
 $fn: target_mac(ptr cx) -> bool { $ret target_mac_x86(cx) || target_mac_a64(cx); }
 $fn: mac_state(ptr cx) -> ptr { $ret rd(rd(cx, X_TRAP) as ptr, MAC_STATE_SLOT) as ptr; }
 
@@ -742,8 +748,12 @@ $fn: macho_write(ptr cx) -> void {
     $var: int64 uuid_at <- at + 8;
     put32(h, at, 0x1B); put32(h, at + 4, 24);
     at <- at + 24;
-    # LC_BUILD_VERSION: macOS, 11.0 or later
-    put32(h, at, 0x32); put32(h, at + 4, 24); put32(h, at + 8, 1); put32(h, at + 12, 0x000B0000); put32(h, at + 16, 0x000B0000);
+    # LC_BUILD_VERSION: macOS 11.0 or later (platform 1); iOS 14.0 or later, a device (2) or the simulator (7)
+    $var: int64 platform <- 1;
+    $var: int64 oldest <- 0x000B0000;
+    $if (rd(cx, C_TARGET) == MAC_IOS) { platform <- 2; oldest <- 0x000E0000; }
+    $if (rd(cx, C_TARGET) == MAC_IOS_SIM) { platform <- 7; oldest <- 0x000E0000; }
+    put32(h, at, 0x32); put32(h, at + 4, 24); put32(h, at + 8, platform); put32(h, at + 12, oldest); put32(h, at + 16, oldest);
     at <- at + 24;
     # LC_MAIN: the place of the entry in the file
     put32(h, at, 0x80000028); put32(h, at + 4, 24); put64(h, at + 8, MAC_HEAD + rd(cx, X_START));

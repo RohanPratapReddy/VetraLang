@@ -40,7 +40,7 @@ Three small programs say nothing about the rest of a target's calls.
 | ARM64 Windows | `aarch64-windows` | **bytes** (section 15) | not written |
 | ARM64 FreeBSD, NetBSD, OpenBSD | `aarch64-freebsd`, `aarch64-netbsd`, `aarch64-openbsd` | **bytes** (section 11) | not written |
 | ARM64 Android | `aarch64-android` | **bytes** (section 12) | not written |
-| ARM64 iOS | no name yet | not written | not written |
+| ARM64 iOS, device and simulator | `aarch64-ios`, `aarch64-ios-simulator` | **bytes** (section 16) | not written |
 | RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6c); v0.0.1, v0.0.2 **bytes** (section 6b), nothing run |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | none | not written | not written |
 | AMD GPU, NVIDIA GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
@@ -348,3 +348,11 @@ of `tests/vetrac/targets`.
 | `@cfg` | `target_os = "windows"`, `target_arch = "aarch64"` |
 | refused by name | every other system call, foreign symbols, `$asm` blocks |
 | not written, not examined | as section 13; coroutines and routines (section 14); seeds |
+
+## 16. iOS as written
+
+The image of section 14 for Apple Silicon with the platform and oldest version of iOS 14.0: `aarch64-ios` (platform 2) and
+`aarch64-ios-simulator` (platform 7), `@cfg` `target_os = "ios"`. Read: the build version command and the signature hashes of the images of
+the programs of `tests/vetrac/targets`. **Nothing has run, in a simulator or on a device.** A device that has not been changed starts only
+programs signed through Apple's certificates and a provisioning profile; the ad hoc signature `compl` writes does not satisfy it, and no such
+signing is written. The simulator on a Mac is where these images could first be tried. No application bundle is written.
