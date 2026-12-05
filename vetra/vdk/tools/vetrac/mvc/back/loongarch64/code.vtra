@@ -1,0 +1,562 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, LoongArch64 (the LA64 base instructions): instruction selection. Every temporary has a slot of 8 bytes in the frame; narrow integers
+# are kept extended to 64 bits, signed or unsigned as their type says. An instruction loads its operands into $t0 and $t1, computes in $t0
+# to $t7 (and $a1 to $a3 in the narrow atomics) and stores the result. $t8 forms far addresses and holds an indirect call target. At a call
+# the convention (LP64S: integer registers only) wants every 32 bit value sign extended, signed or not.
+
+# ---- text -------------------------------------------------------------------------------------------------------------------------------
+$fn: la_two(ptr cx, ptr before, ptr middle, ptr after) -> void {
+    out_text(cx, before);
+    out_text(cx, middle);
+    out_line(cx, after);
+}
+# "op target, source, number"
+$fn: la_immediate(ptr cx, ptr op, ptr target, ptr source, int64 v) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, target);
+    out_text(cx, ", ");
+    out_text(cx, source);
+    out_with(cx, ", ", v, "");
+}
+# "op target, source"
+$fn: la_pair(ptr cx, ptr op, ptr target, ptr source) -> void {
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, target);
+    la_two(cx, ", ", source, "");
+}
+$fn: la_constant(ptr cx, ptr reg, int64 v) -> void {
+    out_text(cx, "    li.d ");
+    out_text(cx, reg);
+    out_with(cx, ", ", v, "");
+}
+# "op reg, base, off"; an offset outside the 12 bits of a load or store is added in $t8
+$fn: la_at(ptr cx, ptr op, ptr reg, ptr base, int64 off) -> void {
+    $var: bool near <- off >= -2048 && off <= 2047;
+    $if (!near) {
+        la_constant(cx, "$t8", off);
+        la_two(cx, "    add.d $t8, ", base, ", $t8");
+    }
+    out_text(cx, "    ");
+    out_text(cx, op);
+    out_byte(cx, 32);
+    out_text(cx, reg);
+    $if (near) {
+        out_text(cx, ", ");
+        out_text(cx, base);
+        out_with(cx, ", ", off, "");
+    } $else { out_line(cx, ", $t8, 0"); }
+}
+$fn: la_slot(ptr rf, int64 t) -> int64 { $ret rd(rf, RF_LOCALS) + 8 * (t + 1); }
+$fn: la_get(ptr cx, ptr rf, int64 t, ptr reg) -> void { la_at(cx, "ld.d", reg, "$fp", 0 - la_slot(rf, t)); }
+$fn: la_put(ptr cx, ptr rf, ptr reg, int64 t) -> void { la_at(cx, "st.d", reg, "$fp", 0 - la_slot(rf, t)); }
+
+# truncates the source register to the width and extends it again into the target register
+$fn: la_extend(ptr cx, int64 w, ptr target, ptr source) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n >= 8) { la_pair(cx, "move", target, source); $ret; }
+    $if (n == 4 && s) { la_immediate(cx, "addi.w", target, source, 0); $ret; }
+    $if (n == 1 && s) { la_pair(cx, "ext.w.b", target, source); $ret; }
+    $if (n == 2 && s) { la_pair(cx, "ext.w.h", target, source); $ret; }
+    out_text(cx, "    bstrpick.d ");
+    out_text(cx, target);
+    out_text(cx, ", ");
+    out_text(cx, source);
+    out_with(cx, ", ", n * 8 - 1, ", 0");
+}
+$fn: la_load_name(int64 w) -> ptr {
+    $var: int64 n <- size_of_width(w);
+    $var: bool s <- signed_width(w);
+    $if (n == 8) { $ret "ld.d"; }
+    $if (n == 4) { $if (s) { $ret "ld.w"; } $ret "ld.wu"; }
+    $if (n == 2) { $if (s) { $ret "ld.h"; } $ret "ld.hu"; }
+    $if (s) { $ret "ld.b"; }
+    $ret "ld.bu";
+}
+$fn: la_store_name(int64 n) -> ptr { $if (n == 8) { $ret "st.d"; } $if (n == 4) { $ret "st.w"; } $if (n == 2) { $ret "st.h"; } $ret "st.b"; }
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+# the trap of a kind: in a development build a branch to the stub of the line, otherwise a breakpoint exception
+$fn: la_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    b .Lbs", bare_site(cx, kind), ""); }
+    $else { out_line(cx, "    break 0"); }
+}
+# traps unless the branch "ok" is taken
+$fn: la_check(ptr cx, ptr ok, int64 kind) -> void {
+    la_two(cx, "    ", ok, "90f");
+    la_trap(cx, kind);
+    out_line(cx, "90:");
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------------------------------------------
+# the divide instructions answer an unspecified value, without an exception, for a divisor of zero; the 64 bit forms serve every width,
+# whose values are already extended
+$fn: la_divide(ptr cx, int64 op, int64 w) -> void {
+    $var: bool remainder <- op == B_REMAINDER || op == B_FLOOR_REMAINDER;
+    $var: bool floored <- op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER;
+    $if ((w & W_CHECK_DIVIDE) != 0) { la_check(cx, "bnez $t1, ", TRAP_DIVIDE); }
+    $if (!signed_width(w)) {
+        $if (remainder) { out_line(cx, "    mod.du $t0, $t0, $t1"); } $else { out_line(cx, "    div.du $t0, $t0, $t1"); }
+        $ret;
+    }
+    # a divisor of -1 is answered without the divide instruction, whose result for the smallest value mvc does not rely on
+    out_line(cx, "    li.d $t2, -1");
+    out_line(cx, "    bne $t1, $t2, 92f");
+    $if (!remainder && (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 8) {
+        la_constant(cx, "$t2", smallest_integer());
+        la_check(cx, "bne $t0, $t2, ", TRAP_OVERFLOW);
+    }
+    out_line(cx, "    sub.d $t2, $zero, $t0");
+    out_line(cx, "    move $t3, $zero");
+    out_line(cx, "    b 93f");
+    out_line(cx, "92:");
+    out_line(cx, "    div.d $t2, $t0, $t1");
+    out_line(cx, "    mod.d $t3, $t0, $t1");
+    $if (floored) {
+        # a remainder whose sign differs from the divisor's moves the quotient down by one
+        out_line(cx, "    beqz $t3, 93f");
+        out_line(cx, "    xor $t4, $t3, $t1");
+        out_line(cx, "    bge $t4, $zero, 93f");
+        out_line(cx, "    addi.d $t2, $t2, -1");
+        out_line(cx, "    add.d $t3, $t3, $t1");
+    }
+    out_line(cx, "93:");
+    $if (remainder) { out_line(cx, "    move $t0, $t3"); } $else { out_line(cx, "    move $t0, $t2"); }
+}
+# a shift by register uses the low six bits of the count
+$fn: la_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool s <- signed_width(w);
+    $var: bool fill <- (w & W_SHIFT_FILL) != 0;
+    $var: bool arithmetic_right <- op == B_SHR && s;
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        la_constant(cx, "$t2", bits);
+        la_check(cx, "bltu $t1, $t2, ", TRAP_SHIFT);
+    } $else $if (fill && arithmetic_right) {
+        # every sign bit once the count reaches the width
+        la_constant(cx, "$t2", bits);
+        out_line(cx, "    bltu $t1, $t2, 94f");
+        out_line(cx, "    li.d $t1, 63");
+        out_line(cx, "94:");
+    } $else $if (!fill) { la_immediate(cx, "andi", "$t1", "$t1", bits - 1); }
+    $var: bool emptied <- (w & W_CHECK_SHIFT) == 0 && fill && !arithmetic_right;
+    $if (emptied) { la_constant(cx, "$t2", bits); out_line(cx, "    sltu $t3, $t1, $t2"); }
+    $if (op == B_SHL) { out_line(cx, "    sll.d $t0, $t0, $t1"); }
+    $else $if (s) { out_line(cx, "    sra.d $t0, $t0, $t1"); }
+    $else { out_line(cx, "    srl.d $t0, $t0, $t1"); }
+    # nothing is left once the count reaches the width
+    $if (emptied) { out_line(cx, "    maskeqz $t0, $t0, $t3"); }
+}
+# addition, subtraction and multiplication; there are no flags, so the overflow of 64 bit values is computed
+$fn: la_arithmetic(ptr cx, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 8;
+    $if (!check) {
+        $if (op == B_ADD) { out_line(cx, "    add.d $t0, $t0, $t1"); }
+        $else $if (op == B_SUB) { out_line(cx, "    sub.d $t0, $t0, $t1"); }
+        $else { out_line(cx, "    mul.d $t0, $t0, $t1"); }
+        $ret;
+    }
+    $if (op == B_ADD) {
+        out_line(cx, "    add.d $t2, $t0, $t1");
+        $if (s) {
+            # the sum is below the first operand exactly when the second is negative
+            out_line(cx, "    slti $t3, $t1, 0");
+            out_line(cx, "    slt $t4, $t2, $t0");
+            la_check(cx, "beq $t3, $t4, ", TRAP_OVERFLOW);
+        } $else { la_check(cx, "bgeu $t2, $t0, ", TRAP_OVERFLOW); }
+        out_line(cx, "    move $t0, $t2");
+    } $else $if (op == B_SUB) {
+        out_line(cx, "    sub.d $t2, $t0, $t1");
+        $if (s) {
+            out_line(cx, "    slt $t3, $zero, $t1");
+            out_line(cx, "    slt $t4, $t2, $t0");
+            la_check(cx, "beq $t3, $t4, ", TRAP_OVERFLOW);
+        } $else { la_check(cx, "bgeu $t0, $t1, ", TRAP_OVERFLOW); }
+        out_line(cx, "    move $t0, $t2");
+    } $else $if (s) {
+        out_line(cx, "    mulh.d $t2, $t0, $t1");
+        out_line(cx, "    mul.d $t0, $t0, $t1");
+        out_line(cx, "    srai.d $t3, $t0, 63");
+        la_check(cx, "beq $t2, $t3, ", TRAP_OVERFLOW);
+    } $else {
+        out_line(cx, "    mulh.du $t2, $t0, $t1");
+        out_line(cx, "    mul.d $t0, $t0, $t1");
+        la_check(cx, "beqz $t2, ", TRAP_OVERFLOW);
+    }
+}
+$fn: la_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    la_get(cx, rf, a, "$t0");
+    la_get(cx, rf, b, "$t1");
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD || op == B_SUB || op == B_MUL) {
+        la_arithmetic(cx, op, w);
+        arithmetic <- true;
+    } $else $if (is_division(op)) {
+        la_divide(cx, op, w);
+        arithmetic <- true;
+    } $else $if (op == B_AND) { out_line(cx, "    and $t0, $t0, $t1"); }
+    $else $if (op == B_OR) { out_line(cx, "    or $t0, $t0, $t1"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xor $t0, $t0, $t1"); }
+    $else { la_shift(cx, op, w); }
+    $if (n < 8) {
+        $if (arithmetic && check) {
+            la_extend(cx, w, "$t1", "$t0");
+            la_check(cx, "beq $t0, $t1, ", TRAP_OVERFLOW);
+        }
+        la_extend(cx, w, "$t0", "$t0");
+    }
+    la_put(cx, rf, "$t0", d);
+}
+$fn: la_compare(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    la_get(cx, rf, a, "$t0");
+    la_get(cx, rf, b, "$t1");
+    $if (c == C_EQ || c == C_NE) {
+        out_line(cx, "    xor $t0, $t0, $t1");
+        $if (c == C_EQ) { out_line(cx, "    sltui $t0, $t0, 1"); } $else { out_line(cx, "    sltu $t0, $zero, $t0"); }
+    } $else {
+        # "greater" and "less or equal" are "less" with the operands exchanged
+        $if (signed_width(w)) { out_text(cx, "    slt $t0, "); } $else { out_text(cx, "    sltu $t0, "); }
+        $if (c == C_GT || c == C_LE) { out_line(cx, "$t1, $t0"); } $else { out_line(cx, "$t0, $t1"); }
+        $if (c == C_LE || c == C_GE) { out_line(cx, "    xori $t0, $t0, 1"); }
+    }
+    la_put(cx, rf, "$t0", d);
+}
+$fn: la_negate(ptr cx, ptr rf, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    la_get(cx, rf, a, "$t0");
+    $if (check && n == 8) {
+        la_constant(cx, "$t1", smallest_integer());
+        la_check(cx, "bne $t0, $t1, ", TRAP_OVERFLOW);
+    }
+    out_line(cx, "    sub.d $t0, $zero, $t0");
+    $if (check && n < 8) {
+        la_extend(cx, w, "$t1", "$t0");
+        la_check(cx, "beq $t0, $t1, ", TRAP_OVERFLOW);
+    }
+    la_extend(cx, w, "$t0", "$t0");
+    la_put(cx, rf, "$t0", d);
+}
+
+# ---- calls ------------------------------------------------------------------------------------------------------------------------------
+$const: int64 LA_ARGUMENT_REGISTERS <- 8;
+$fn: la_stack(ptr cx, int64 bytes, bool allocate) -> void {
+    $if (bytes == 0) { $ret; }
+    $if (bytes <= 2047) {
+        $if (allocate) { la_immediate(cx, "addi.d", "$sp", "$sp", 0 - bytes); } $else { la_immediate(cx, "addi.d", "$sp", "$sp", bytes); }
+        $ret;
+    }
+    la_constant(cx, "$t8", bytes);
+    $if (allocate) { out_line(cx, "    sub.d $sp, $sp, $t8"); } $else { out_line(cx, "    add.d $sp, $sp, $t8"); }
+}
+# the bytes of the stack arguments of a call with this many values
+$fn: la_stack_arguments(int64 count) -> int64 {
+    $if (count <= LA_ARGUMENT_REGISTERS) { $ret 0; }
+    $ret round_up(8 * (count - LA_ARGUMENT_REGISTERS), 16);
+}
+$fn: la_register(ptr cx, ptr letters, int64 k) -> ptr {
+    $var: ptr b <- buf_new(cx, 8);
+    buf_byte(cx, b, 36);
+    buf_str(cx, b, letters);
+    buf_dec(cx, b, k);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+# collected arguments are pairs (temporary, width word); every value takes one register or one word of 8 bytes on the stack
+$fn: la_call(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: int64 count <- list_len(args) // 2;
+    $var: int64 stack <- la_stack_arguments(count);
+    la_stack(cx, stack, true);
+    $var: int64 i <- LA_ARGUMENT_REGISTERS;
+    $while (i < count) {
+        la_get(cx, rf, list_get(args, i * 2), "$t0");
+        $if (size_of_width(list_get(args, i * 2 + 1)) == 4) { out_line(cx, "    addi.w $t0, $t0, 0"); }
+        la_at(cx, "st.d", "$t0", "$sp", 8 * (i - LA_ARGUMENT_REGISTERS));
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < count && i < LA_ARGUMENT_REGISTERS) {
+        $var: ptr reg <- la_register(cx, "a", i);
+        la_get(cx, rf, list_get(args, i * 2), reg);
+        $if (size_of_width(list_get(args, i * 2 + 1)) == 4) { la_immediate(cx, "addi.w", reg, reg, 0); }
+        i <- i + 1;
+    }
+    $if (name as int64 != 0) { la_two(cx, "    bl \"", name, "\""); }
+    $else {
+        la_get(cx, rf, target, "$t8");
+        out_line(cx, "    jirl $ra, $t8, 0");
+    }
+    la_stack(cx, stack, false);
+    list_cut(args, 0);
+    $if (d < 0) { $ret; }
+    la_put(cx, rf, "$a0", d);
+}
+# stores parameter number k into its local variable; $t0 and $t8 are the only registers changed, so no parameter register is lost
+$fn: la_parameter(ptr cx, ptr rf, int64 offset, int64 k, int64 w) -> void {
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        # the saved registers lie above the frame record
+        out_line(cx, "    addi.d $t0, $fp, 16");
+        la_at(cx, "st.d", "$t0", "$fp", 0 - offset);
+        $ret;
+    }
+    $var: ptr source <- "$t0";
+    $if (k < LA_ARGUMENT_REGISTERS) { source <- la_register(cx, "a", k); }
+    $else { la_at(cx, "ld.d", "$t0", "$fp", 16 + 8 * (k - LA_ARGUMENT_REGISTERS)); }
+    la_at(cx, la_store_name(size_of_width(w)), source, "$fp", 0 - offset);
+}
+
+# ---- inline assembly --------------------------------------------------------------------------------------------------------------------
+# the programmer's own text; what it changes of the settings of the assembler ends with it
+$fn: la_assembly_text(ptr cx, ptr record) -> void {
+    out_line(cx, "    .option push");
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+    out_line(cx, "    .option pop");
+}
+# inputs arrive in $a0 to $a5, the output is taken from $a0
+$fn: la_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(inputs)) { la_get(cx, rf, list_get(inputs, i), la_register(cx, "a", i)); i <- i + 1; }
+    la_assembly_text(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        la_get(cx, rf, rd(record, AS_OUT), "$t0");
+        la_two(cx, "    ", la_store_name(size_of_width(rd(record, AS_OUT_WIDTH))), " $a0, $t0, 0");
+    }
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+# copies or clears count bytes, one at a time so that no alignment is assumed
+$fn: la_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    la_get(cx, rf, a, "$t0");
+    $if (copy) { la_get(cx, rf, b, "$t1"); }
+    la_constant(cx, "$t2", count);
+    out_line(cx, "89:");
+    $if (copy) {
+        out_line(cx, "    ld.bu $t3, $t1, 0");
+        out_line(cx, "    st.b $t3, $t0, 0");
+        out_line(cx, "    addi.d $t1, $t1, 1");
+    } $else { out_line(cx, "    st.b $zero, $t0, 0"); }
+    out_line(cx, "    addi.d $t0, $t0, 1");
+    out_line(cx, "    addi.d $t2, $t2, -1");
+    out_line(cx, "    bnez $t2, 89b");
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------------------------------------------
+# every ordering but the relaxed one takes the full barrier "dbar 0"; the exchanges are loops of the load linked and store conditional
+# instructions between two such barriers
+$fn: la_atomic_load(ptr cx, ptr rf, int64 d, int64 a, int64 order, int64 w) -> void {
+    la_get(cx, rf, a, "$t0");
+    $if (order == MO_SEQCST) { out_line(cx, "    dbar 0"); }
+    la_two(cx, "    ", la_load_name(w), " $t0, $t0, 0");
+    $if (order != MO_RELAXED) { out_line(cx, "    dbar 0"); }
+    la_put(cx, rf, "$t0", d);
+}
+$fn: la_atomic_store(ptr cx, ptr rf, int64 a, int64 b, int64 order, int64 w) -> void {
+    la_get(cx, rf, a, "$t0");
+    la_get(cx, rf, b, "$t1");
+    $if (order != MO_RELAXED) { out_line(cx, "    dbar 0"); }
+    la_two(cx, "    ", la_store_name(size_of_width(w)), " $t1, $t0, 0");
+    $if (order == MO_SEQCST) { out_line(cx, "    dbar 0"); }
+}
+# a one or two byte atomic works on the aligned word around it: $t3 <- the word address, $t4 <- the bit position, $t5 <- the mask there. A
+# two byte value on an odd address would work on other bytes: a development build traps it.
+$fn: la_narrow_place(ptr cx, int64 n) -> void {
+    $if (n == 2 && bare_on(cx)) {
+        out_line(cx, "    andi $t4, $t0, 1");
+        la_check(cx, "beqz $t4, ", TRAP_UNDEFINED);
+    }
+    out_line(cx, "    li.d $t5, -4");
+    out_line(cx, "    and $t3, $t0, $t5");
+    out_line(cx, "    andi $t4, $t0, 3");
+    out_line(cx, "    slli.d $t4, $t4, 3");
+    $if (n == 1) { out_line(cx, "    li.d $t5, 255"); } $else { out_line(cx, "    li.d $t5, 65535"); }
+    out_line(cx, "    sll.d $t5, $t5, $t4");
+}
+$fn: la_narrow_operand(ptr cx, ptr reg) -> void {
+    out_text(cx, "    sll.d ");
+    out_text(cx, reg);
+    la_two(cx, ", ", reg, ", $t4");
+    out_text(cx, "    and ");
+    out_text(cx, reg);
+    la_two(cx, ", ", reg, ", $t5");
+}
+$fn: la_narrow_answer(ptr cx, ptr rf, int64 d, int64 w) -> void {
+    out_line(cx, "    and $a1, $a1, $t5");
+    out_line(cx, "    srl.d $a1, $a1, $t4");
+    la_extend(cx, w, "$t0", "$a1");
+    la_put(cx, rf, "$t0", d);
+}
+# compare and exchange with the strongest order: stores c when the value equals b, answers the value that was there
+$fn: la_exchange_if(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    la_get(cx, rf, a, "$t0");
+    la_get(cx, rf, b, "$t1");
+    la_get(cx, rf, c, "$t2");
+    $if (n >= 4) {
+        # the load of a word answers it sign extended, so the value compared with it is extended the same way
+        $if (n == 4) { out_line(cx, "    addi.w $t1, $t1, 0"); }
+        out_line(cx, "    dbar 0");
+        out_line(cx, "96:");
+        $if (n == 4) { out_line(cx, "    ll.w $t3, $t0, 0"); } $else { out_line(cx, "    ll.d $t3, $t0, 0"); }
+        out_line(cx, "    bne $t3, $t1, 97f");
+        out_line(cx, "    move $t4, $t2");
+        $if (n == 4) { out_line(cx, "    sc.w $t4, $t0, 0"); } $else { out_line(cx, "    sc.d $t4, $t0, 0"); }
+        out_line(cx, "    beqz $t4, 96b");
+        out_line(cx, "97:");
+        out_line(cx, "    dbar 0");
+        la_extend(cx, w, "$t0", "$t3");
+        la_put(cx, rf, "$t0", d);
+        $ret;
+    }
+    la_narrow_place(cx, n);
+    la_narrow_operand(cx, "$t1");
+    la_narrow_operand(cx, "$t2");
+    out_line(cx, "    dbar 0");
+    out_line(cx, "96:");
+    out_line(cx, "    ll.w $a1, $t3, 0");
+    out_line(cx, "    and $a2, $a1, $t5");
+    out_line(cx, "    bne $a2, $t1, 97f");
+    out_line(cx, "    andn $a2, $a1, $t5");
+    out_line(cx, "    or $a2, $a2, $t2");
+    out_line(cx, "    sc.w $a2, $t3, 0");
+    out_line(cx, "    beqz $a2, 96b");
+    out_line(cx, "97:");
+    out_line(cx, "    dbar 0");
+    la_narrow_answer(cx, rf, d, w);
+}
+$fn: la_fetch_add(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    la_get(cx, rf, a, "$t0");
+    la_get(cx, rf, b, "$t1");
+    $if (n >= 4) {
+        out_line(cx, "    dbar 0");
+        out_line(cx, "98:");
+        $if (n == 4) { out_line(cx, "    ll.w $t2, $t0, 0"); } $else { out_line(cx, "    ll.d $t2, $t0, 0"); }
+        out_line(cx, "    add.d $t3, $t2, $t1");
+        $if (n == 4) { out_line(cx, "    sc.w $t3, $t0, 0"); } $else { out_line(cx, "    sc.d $t3, $t0, 0"); }
+        out_line(cx, "    beqz $t3, 98b");
+        out_line(cx, "    dbar 0");
+        la_extend(cx, w, "$t0", "$t2");
+        la_put(cx, rf, "$t0", d);
+        $ret;
+    }
+    la_narrow_place(cx, n);
+    la_narrow_operand(cx, "$t1");
+    out_line(cx, "    dbar 0");
+    out_line(cx, "98:");
+    out_line(cx, "    ll.w $a1, $t3, 0");
+    out_line(cx, "    add.d $a2, $a1, $t1");
+    out_line(cx, "    and $a2, $a2, $t5");
+    out_line(cx, "    andn $a3, $a1, $t5");
+    out_line(cx, "    or $a2, $a2, $a3");
+    out_line(cx, "    sc.w $a2, $t3, 0");
+    out_line(cx, "    beqz $a2, 98b");
+    out_line(cx, "    dbar 0");
+    la_narrow_answer(cx, rf, d, w);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+# a conditional branch reaches only part of the program, so it goes around an unconditional one
+$fn: la_branch(ptr cx, ptr rf, ptr test, int64 label) -> void {
+    $if (test as int64 != 0) { la_two(cx, "    ", test, "99f"); }
+    out_text(cx, "    b ");
+    rv_local_label(cx, rf, "b", label);
+    out_byte(cx, 10);
+    $if (test as int64 != 0) { out_line(cx, "99:"); }
+}
+$fn: la_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $var: int64 n <- size_of_width(w);
+    $if (op == IR_CONST) {
+        la_constant(cx, "$t0", a);
+        la_put(cx, rf, "$t0", d);
+    } $else $if (op == IR_LOCAL) {
+        la_constant(cx, "$t0", a);
+        out_line(cx, "    sub.d $t0, $fp, $t0");
+        la_put(cx, rf, "$t0", d);
+    } $else $if (op == IR_SYMBOL) {
+        la_two(cx, "    la.local $t0, \"", a as ptr, "\"");
+        la_put(cx, rf, "$t0", d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    la.local $t0, .Lstr", a, "");
+        la_put(cx, rf, "$t0", d);
+    } $else $if (op == IR_LOAD) {
+        la_get(cx, rf, a, "$t0");
+        la_two(cx, "    ", la_load_name(w), " $t0, $t0, 0");
+        la_put(cx, rf, "$t0", d);
+    } $else $if (op == IR_STORE) {
+        la_get(cx, rf, a, "$t0");
+        la_get(cx, rf, b, "$t1");
+        la_two(cx, "    ", la_store_name(n), " $t1, $t0, 0");
+    } $else $if (op == IR_COPY) { la_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { la_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { la_binary(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { la_compare(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        la_get(cx, rf, a, "$t0");
+        out_line(cx, "    sltui $t0, $t0, 1");
+        la_put(cx, rf, "$t0", d);
+    } $else $if (op == IR_INVERT) {
+        la_get(cx, rf, a, "$t0");
+        out_line(cx, "    nor $t0, $t0, $zero");
+        la_extend(cx, w, "$t0", "$t0");
+        la_put(cx, rf, "$t0", d);
+    } $else $if (op == IR_NEGATE) { la_negate(cx, rf, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        la_get(cx, rf, a, "$t0");
+        la_extend(cx, w, "$t0", "$t0");
+        la_put(cx, rf, "$t0", d);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { la_branch(cx, rf, 0 as ptr, c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        la_get(cx, rf, a, "$t0");
+        $if (op == IR_JUMP_ZERO) { la_branch(cx, rf, "bnez $t0, ", c); }
+        $else { la_branch(cx, rf, "beqz $t0, ", c); }
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { la_call(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) {
+            la_get(cx, rf, a, "$a0");
+            $if (n == 4) { out_line(cx, "    addi.w $a0, $a0, 0"); }
+        }
+        out_text(cx, "    b ");
+        rv_local_label(cx, rf, "r", 0);
+        out_byte(cx, 10);
+    } $else $if (op == IR_PARAMETER) { la_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { la_atomic_load(cx, rf, d, a, c, w); }
+    $else $if (op == IR_ATOMIC_STORE) { la_atomic_store(cx, rf, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { la_exchange_if(cx, rf, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { la_fetch_add(cx, rf, d, a, b, w); }
+    $else $if (op == IR_FENCE) { $if (c != MO_RELAXED) { out_line(cx, "    dbar 0"); } }
+    $else $if (op == IR_BOUNDS) {
+        la_get(cx, rf, a, "$t0");
+        la_constant(cx, "$t1", c);
+        la_check(cx, "bltu $t0, $t1, ", TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        la_get(cx, rf, a, "$t0");
+        la_get(cx, rf, b, "$t1");
+        la_check(cx, "bltu $t0, $t1, ", TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { la_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { la_trap(cx, c); }
+    $else { die("mvc: an instruction the LoongArch back end does not have"); }
+}

@@ -66,6 +66,8 @@ $const: int64 TARGET_X86 <- 9;
 $const: int64 TARGET_MSP430 <- 10;
 # MIPS32 release 2, little endian
 $const: int64 TARGET_MIPS <- 11;
+# LoongArch64: pointers of 64 bits, numbered after the narrow targets
+$const: int64 TARGET_LOONGARCH64 <- 12;
 # the core of a 32 bit Arm build, whose code is Thumb: the Cortex-M cores, then the application and real time profiles of ARMv7
 $const: int64 X_CORE <- 856;
 $const: int64 CORE_ARMV6M <- 1;
@@ -95,10 +97,14 @@ $fn: rdp(ptr p, int64 off) -> ptr { $ret load_i64(p + off) as ptr; }
 $fn: wrp(ptr p, int64 off, ptr v) -> void { store_i64(p + off, v as int64); }
 # the pointer width of the build target in bytes: the size of a pointer, of usize and isize and of a slice's count. It says nothing about
 # the compiler itself, which keeps every value of the target in 64 bits.
-$fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430) { $ret 2; }$if (rd(cx, X_TARGET) >= TARGET_RISCV32) { $ret 4; } $ret 8; }
+$fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430) { $ret 2; }$if (rd(cx, X_TARGET) >= TARGET_RISCV32 && rd(cx, X_TARGET) != TARGET_LOONGARCH64) { $ret 4; } $ret 8; }
 # the largest size a type may have: what the isize of a 16 bit target counts, and a fixed limit elsewhere
 $fn: type_size_limit(ptr cx) -> int64 { $if (word_bytes(cx) == 2) { $ret 32767; } $ret 268435456; }
 $fn: narrow_pointers(ptr cx) -> bool { $ret word_bytes(cx) < 8; }
+# the 64 bit conventions that keep a 32 bit value, unsigned ones included, sign extended in its register
+$fn: sign_extends_words(ptr cx) -> bool { $ret rd(cx, X_TARGET) == TARGET_RISCV64 || rd(cx, X_TARGET) == TARGET_LOONGARCH64; }
+# the targets that build firmware and kernel code alone, whose development build reports through the program's own hook (back/bare)
+$fn: bare_targets_only(ptr cx) -> bool { $ret narrow_pointers(cx) || rd(cx, X_TARGET) == TARGET_LOONGARCH64; }
 $fn: byte_at(ptr p, int64 off) -> int64 { $var: int64 b <- load_u8(p + off); $ret b; }
 $fn: byte_put(ptr p, int64 off, int64 v) -> void { store_u8(p + off, (v & 255) as uint8); }
 

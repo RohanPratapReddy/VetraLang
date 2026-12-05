@@ -44,6 +44,7 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_X86) { i3_emit(cx); }
     $else $if (target == TARGET_MSP430) { msp_emit(cx); }
     $else $if (target == TARGET_MIPS) { mips_emit(cx); }
+    $else $if (target == TARGET_LOONGARCH64) { la_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
     debug_finish(cx);
     $ret rdp(cx, X_OUT);
@@ -136,6 +137,12 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
         add_word(cx, l, "-msoft-float");
         add_word(cx, l, "-mno-abicalls");
         add_word(cx, l, "-fno-pic");
+    }
+    $else $if (target == TARGET_LOONGARCH64) {
+        add_word(cx, l, "--target=loongarch64-unknown-elf");
+        add_word(cx, l, "-msoft-float");
+        add_word(cx, l, "-mabi=lp64s");
+        add_word(cx, l, "-mno-relax");
     }
     $else $if (target == TARGET_AVR) {
         add_word(cx, l, "--target=avr");

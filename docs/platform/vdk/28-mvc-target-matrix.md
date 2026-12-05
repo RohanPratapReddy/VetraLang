@@ -26,7 +26,8 @@ Labels, used strictly: **run** (built and executed in a test), **bytes** (built 
 | AVR without `CALL` and `JMP` (ATtiny85) and the ATmega2560, selected by a chip description; Xtensa with the CALL0 convention (ESP8266) | built for the AVR parts (images linked once); CALL0 **written, untested** | page 29 | none |
 | MSP430, small model, 16 bit addresses (`--target=msp430`; `back/msp430/`) | written 2026-12-05, firmware and kernel profiles; Section 11 | **syntax**: a part and the toolkit core assembled with `clang`; nothing linked or run | none |
 | MIPS32 release 2, little endian: PIC32 (`--target=mipsel`; `back/mips/`) | written 2026-12-05, firmware and kernel profiles; Section 12 | **syntax**: a part, the shared narrow parts and the toolkit core assembled with `clang`; nothing linked or run | none |
-| the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); Xtensa big-endian; the large model of MSP430X (refused: `msp430x`); big endian and 64 bit MIPS (refused: `mips`, `mips64`, `mips64el`); every other processor (8, 12, 16 and 18 series PIC, 8051, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals made before 2026-12-05) | none |
+| LoongArch64, LA64 base instructions (`--target=loongarch64`; `back/loongarch64/`) | written 2026-12-05, firmware and kernel profiles; Section 13 | **syntax**: a part, the shared narrow parts and the toolkit facades assembled with `clang`; nothing linked or run | none |
+| the original AVR core and AVRrc (refused: `--target=avr1`, `avrrc`); 32 bit LoongArch (refused: `loongarch32`); Xtensa big-endian; the large model of MSP430X (refused: `msp430x`); big endian and 64 bit MIPS (refused: `mips`, `mips64`, `mips64el`); every other processor (8, 12, 16 and 18 series PIC, 8051, STM8 and others) | none; `--target` refuses an unknown name (`unsupported_target`) | **run** (the refusals made before 2026-12-05) | none |
 
 ## 2. Checks per target, today
 
@@ -255,3 +256,23 @@ stack; the finer rules of the O32 convention (a 64 bit value in an even and odd 
 | refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls, volatile and atomic accesses of 64 bits |
 | library | the core facade; no `library/kernel`, no chip descriptions or start up code; the toolkit core facade compiles, the rest of the toolkit was not tried |
 | unconfirmed | no instruction sequence has been executed; PIC32 errata were not read; agreement with another compiler is not tested |
+
+## 13. LoongArch64 (written 2026-12-05, syntax compiled only)
+
+Sources, read as reference only and not part of the repository: Loongson, LoongArch Reference Manual, Volume 1 (v1.10) and the Procedure Call
+Standard for the LoongArch Architecture (version 20251210), from Loongson's own repositories `LoongArch-Documentation` and `la-abi-specs`.
+
+| Subject | LoongArch64 |
+| :--- | :--- |
+| processors | the LA64 base integer instructions. LA32 (`loongarch32`) is refused; no floating point, LSX, LASX, binary translation or virtualization instructions are written |
+| calls | LP64S: `$a0` to `$a7`, further arguments in words of 8 bytes on the stack, stack on 16; result in `$a0`; every 32 bit value, unsigned ones included, sign extended |
+| frames | `$fp` is the frame pointer; no static register is changed |
+| memory | loads and stores are single instructions at any address. Whether an access that is not aligned works or faults depends on the core, and `mvc` does not test for it |
+| atomics | one, two, four and eight bytes by `LL` and `SC` loops (the narrow ones on the word around them) between `DBAR 0`; a development build traps a two byte read and write atomic at an odd address |
+| interrupts | `@interrupt` functions save `$ra`, `$a0` to `$a7` and `$t0` to `$t8` on the current stack and end in `ERTN`; the one parameter is the address of those registers. Exception entry registers, vectors and nesting are the program's |
+| `$asm` | `$target <- "loongarch64"`; at most six inputs in `$a0` to `$a5`, output from `$a0`; the static registers, `$sp`, `$tp`, `$r21` and `$zero` cannot be clobbered |
+| development run time | as Section 6; the report clears `CRMD.IE`; `mvc_fault_entry` for an exception entry of the program passes the low 32 bits of `ERA` as the line |
+| images | `-c` and `-S` use `clang` (`lp64s`, soft float, no relaxation); a link needs `--ld` and the program's script, and has never been made |
+| refused by name | the user profile, `--pic`, `-g`, `--stack-probe`, floating point, system calls |
+| library | the core facade and the toolkit facades compile; `library/kernel` has the spinlock only; no chip descriptions or start up code |
+| unconfirmed | no instruction sequence has been executed; agreement with another compiler is not tested; processor errata were not read |

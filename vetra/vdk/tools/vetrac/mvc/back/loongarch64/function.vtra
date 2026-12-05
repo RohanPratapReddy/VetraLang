@@ -1,0 +1,186 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, LoongArch64: functions, interrupt entries, the assembly text, and the run time of a development build: the stack limit tested at
+# every function entry, a stub for every trap and the routines that report to the program.
+
+# an interrupt entry saves every register generated code or a called function may change: $ra, then $a0 to $a7 and $t0 to $t8 ($r4 to
+# $r20), in this order from the stack pointer
+$const: int64 LA_SAVED_BYTES <- 144;
+$const: int64 LA_SAVED_REGISTERS <- 18;
+$fn: la_saved_registers(ptr cx, ptr op) -> void {
+    $var: int64 k <- 0;
+    $while (k < LA_SAVED_REGISTERS) {
+        $var: int64 number <- k + 3;
+        $if (k == 0) { number <- 1; }
+        out_text(cx, "    ");
+        out_text(cx, op);
+        out_text(cx, " $r");
+        out_number(cx, number);
+        out_with(cx, ", $sp, ", k * 8, "");
+        k <- k + 1;
+    }
+}
+# stops before the stack pointer would pass the limit of the linker script: need counts the frame record, the frame and the largest block
+# of stack arguments of a call in the function. It changes $t0 and $t1 only.
+$fn: la_stack_test(ptr cx, int64 need) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: int64 label <- local_label(cx);
+    $var: int64 site <- bare_site(cx, BARE_STACK);
+    la_constant(cx, "$t1", need);
+    out_with(cx, "    bltu $sp, $t1, .Lno", label, "");
+    out_line(cx, "    sub.d $t1, $sp, $t1");
+    out_line(cx, "    la.local $t0, __mvc_stack_limit");
+    out_with(cx, "    bgeu $t1, $t0, .Lok", label, "");
+    out_with(cx, ".Lno", label, ":");
+    out_with(cx, "    b .Lbs", site, "");
+    out_with(cx, ".Lok", label, ":");
+}
+# after the epilogue: the stubs of the function
+$fn: la_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        la_constant(cx, "$a0", rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    move $a1, $zero"); }
+        $else { out_with(cx, "    la.local $a1, .Lbf", rd(s, BS_FILE), ""); }
+        la_constant(cx, "$a2", rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    b mvc_bare_stack"); }
+        $else { out_line(cx, "    b mvc_bare_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+# the largest block of stack arguments of a call in the function
+$fn: la_outgoing(ptr f) -> int64 {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 count <- 0;
+    $var: int64 most <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_ARGUMENT) { count <- count + 1; }
+        $if (rd(i, IR_OP) == IR_CALL) {
+            $if (la_stack_arguments(count) > most) { most <- la_stack_arguments(count); }
+            count <- 0;
+        }
+        off <- off + IR_BYTES;
+    }
+    $ret most;
+}
+$fn: la_body(ptr cx, ptr f, int64 index, int64 bits) -> void {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: ptr rf <- alloc(cx, RF_BYTES);
+    wrp(rf, RF_FN, f);
+    wr(rf, RF_INDEX, index);
+    wr(rf, RF_LOCALS, round_up(rd(f, IF_LOCALS), 16));
+    wr(rf, RF_FRAME, round_up(rd(rf, RF_LOCALS) + 8 * rd(f, IF_TEMPS), 16));
+    wrp(rf, RF_ARGUMENTS, list_new(cx));
+    $var: bool interrupt <- (bits & ATTR_INTERRUPT) != 0;
+    $if (interrupt) {
+        wr(rf, RF_INTERRUPT, 1);
+        la_stack(cx, LA_SAVED_BYTES, true);
+        la_saved_registers(cx, "st.d");
+    }
+    bare_location(cx, rdp(f, IF_AT));
+    la_stack_test(cx, 16 + rd(rf, RF_FRAME) + la_outgoing(f));
+    out_line(cx, "    addi.d $sp, $sp, -16");
+    out_line(cx, "    st.d $ra, $sp, 8");
+    out_line(cx, "    st.d $fp, $sp, 0");
+    out_line(cx, "    move $fp, $sp");
+    la_stack(cx, rd(rf, RF_FRAME), true);
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+        la_instruction(cx, rf, buf_data(code) + off);
+        off <- off + IR_BYTES;
+    }
+    rv_local_label(cx, rf, "r", 0);
+    out_line(cx, ":");
+    out_line(cx, "    move $sp, $fp");
+    out_line(cx, "    ld.d $ra, $sp, 8");
+    out_line(cx, "    ld.d $fp, $sp, 0");
+    out_line(cx, "    addi.d $sp, $sp, 16");
+    $if (interrupt) {
+        la_saved_registers(cx, "ld.d");
+        la_stack(cx, LA_SAVED_BYTES, false);
+        out_line(cx, "    ertn");
+    } $else { out_line(cx, "    jr $ra"); }
+    la_stubs(cx);
+}
+$fn: la_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl \"";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak \""; }
+    out_named(cx, binding, name, "\"");
+    out_line(cx, "    .p2align 2");
+    out_named(cx, "    .type \"", name, "\",@function");
+    out_named(cx, "\"", name, "\":");
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: ptr code <- rdp(f, IF_CODE);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { la_assembly_text(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else { la_body(cx, f, index, bits); }
+    out_text(cx, "    .size \"");
+    out_text(cx, name);
+    out_named(cx, "\", .-\"", name, "\"");
+}
+# the weak routines of a development build: the report to mvc_trap_report(kind, file, line) with interrupts off (CRMD.IE, bit 2 of control
+# register 0, cleared), once; the same after the stack pointer is set to the top of the stack (the stack limit was passed); and the entry
+# the program may install for its exceptions, which passes the low half of the address in ERA (control register 6) as the line and no file
+$fn: la_runtime(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    bare_routine(cx, "mvc_bare_report");
+    out_line(cx, "    move $t0, $zero");
+    out_line(cx, "    li.d $t1, 4");
+    out_line(cx, "    csrxchg $t0, $t1, 0x0");
+    out_line(cx, "    la.local $t0, mvc_bare_reporting");
+    out_line(cx, "    ld.bu $t1, $t0, 0");
+    out_line(cx, "    bnez $t1, 1f");
+    out_line(cx, "    li.d $t1, 1");
+    out_line(cx, "    st.b $t1, $t0, 0");
+    out_line(cx, "    bstrins.d $sp, $zero, 3, 0");
+    out_line(cx, "    bl mvc_trap_report");
+    out_line(cx, "1:");
+    out_line(cx, "    break 0");
+    out_line(cx, "    b 1b");
+    bare_routine_end(cx, "mvc_bare_report");
+    bare_routine(cx, "mvc_bare_stack");
+    out_line(cx, "    la.local $sp, __mvc_stack_top");
+    out_line(cx, "    b mvc_bare_report");
+    bare_routine_end(cx, "mvc_bare_stack");
+    bare_routine(cx, "mvc_fault_entry");
+    out_line(cx, "    csrrd $a2, 0x6");
+    out_line(cx, "    addi.w $a2, $a2, 0");
+    la_constant(cx, "$a0", BARE_FAULT);
+    out_line(cx, "    move $a1, $zero");
+    out_line(cx, "    b mvc_bare_stack");
+    bare_routine_end(cx, "mvc_fault_entry");
+    $if (find_function(cx, "mvc_trap_report") as int64 == 0) {
+        bare_routine(cx, "mvc_trap_report");
+        out_line(cx, "    jr $ra");
+        bare_routine_end(cx, "mvc_trap_report");
+    }
+    bare_flag(cx);
+}
+$fn: la_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { la_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    la_runtime(cx);
+    out_data(cx, ".quad");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+    out_line(cx, "    .section .note.GNU-stack,\"\",@progbits");
+}

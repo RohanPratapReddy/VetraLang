@@ -67,6 +67,16 @@ $fn: panic_stand() -> void {
         wait
     } } }
 }
+# the global interrupt enable (bit 2 of control register 0, CRMD) is cleared first
+@cfg(target_arch = "loongarch64")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "loongarch64", $clobber <- ("$t0", "$t1")) {
+        move $t0, $zero
+        li.d $t1, 4
+        csrxchg $t0, $t1, 0x0
+        idle 0
+    } } }
+}
 # Thumb code, written for the Cortex-M: interrupts of configurable priority are masked first
 @cfg(all(target_arch = "arm", target_feature = "thumb-mode"))
 $fn: panic_stand() -> void {

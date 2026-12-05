@@ -19,7 +19,7 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "                          xtensa (objects, windowed registers), avr (objects, 16 bit addresses), i386 or x86\n");
     put_str(fd, "                          (32 bit x86, 80486 and later), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm (ARM\n");
     put_str(fd, "                          instruction set code), msp430 (16 bit addresses), mipsel (MIPS32 release 2, little\n");
-    put_str(fd, "                          endian: PIC32)\n");
+    put_str(fd, "                          endian: PIC32), loongarch64 (LA64, integer code)\n");
     put_str(fd, "  --chip=NAME|FILE        a chip described by a file (library/chips): sets the target and, for a linked image, writes the\n");
     put_str(fd, "                          start up code and the linker script; firmware profile unless --profile says kernel\n");
     put_str(fd, "  --chip-folder=DIR       a folder of your own chip descriptions, searched first\n");
@@ -121,6 +121,10 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=mips") || str_eq(w, "--target=mips64") || str_eq(w, "--target=mips64el")) {
             die("error[unsupported_target]: big endian and 64 bit MIPS are not built. --target=mipsel builds for little endian MIPS32 release 2, the cores of PIC32 microcontrollers");
         }
+        $else $if (str_eq(w, "--target=loongarch64")) { wr(cx, X_TARGET, TARGET_LOONGARCH64); }
+        $else $if (str_eq(w, "--target=loongarch32") || str_eq(w, "--target=loongarch")) {
+            die("error[unsupported_target]: 32 bit LoongArch (LA32) is not built. --target=loongarch64 builds for LA64 processors");
+        }
         $else $if (str_eq(w, "--target=msp430x")) {
             die("error[unsupported_target]: the large model of MSP430X (20 bit addresses) is not built. --target=msp430 builds for the 16 bit CPU in the small model, which MSP430X parts run with code and data below 64 KiB");
         }
@@ -130,7 +134,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (value_of(w, "--target=") as int64 != 0) {
             put_str(2, w);
             put_str(2, "\n");
-            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, i386 (x86), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm, msp430, mipsel. Every other target is not built");
+            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, wasm32, xtensa, avr, i386 (x86), armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm, msp430, mipsel, loongarch64. Every other target is not built");
         }
         $else $if (value_of(w, "--os=") as int64 != 0) {
             $var: int64 system <- system_named(value_of(w, "--os="));
@@ -209,6 +213,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (rd(cx, X_TARGET) == TARGET_X86 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: 32 bit x86 code of mvc holds absolute addresses"); }
     $if (rd(cx, X_TARGET) == TARGET_MSP430 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: MSP430 code of mvc holds absolute addresses"); }
     $if (rd(cx, X_TARGET) == TARGET_MIPS && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: MIPS code of mvc holds absolute addresses"); }
+    $if (rd(cx, X_TARGET) == TARGET_LOONGARCH64 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: position independent LoongArch images are not built"); }
     # with a chip, mvc has a script and a start for these processors and hands the link to the linker named with --ld
     $if ((wasm_objects(cx) || ((rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_AVR) && !chip_given(cx))) &&(kind == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0)) {
         die("error[no_linker]: mvc links nothing for this target: build an object (-c) or assembly (-S) and link it with the tools of the processor");
@@ -272,8 +277,20 @@ $fn: cortex_core(ptr w) -> int64 {
     $if (str_eq(w, "--target=armv8m-main")) { $ret CORE_ARMV8M_MAIN; }
     $ret 0;
 }
+# LoongArch64 builds firmware and kernel code, as the narrow targets do, with their development run time
+$fn: check_loongarch(ptr cx) -> void {
+    $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[unsupported_target]: loongarch64 builds firmware and kernel code only (--profile=firmware or kernel); there is no user run time for it"); }
+    $if (rd(cx, X_SEED) != 0) { die("error[unsupported_target]: the seed dialect is not accepted for loongarch64"); }
+    $if (rd(cx, X_DEBUG) != 0) { die("error[unsupported_target]: -g: debug information is not written for loongarch64"); }
+    $if (rd(cx, X_PROBE) != 0) { die("error[unsupported_target]: --stack-probe is not built for loongarch64; its development build tests the stack limit at every function entry"); }
+    $if (rd(cx, X_BUILD) == BUILD_DEVELOPMENT) {
+        wr(cx, X_BARE, 1);
+        put_str(2, "mvc: development build for loongarch64: the stack limit and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n");
+    }
+}
 # what the 32 bit targets do not have is refused by name; their development build says what it does not carry
 $fn: check_narrow(ptr cx) -> void {
+    $if (rd(cx, X_TARGET) == TARGET_LOONGARCH64) { check_loongarch(cx); $ret; }
     $if (!narrow_pointers(cx)) { $ret; }
     $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[unsupported_target]: the 32 bit targets build firmware and kernel code only (--profile=firmware or kernel); there is no user run time for them"); }
     $if (rd(cx, X_SEED) != 0) { die("error[unsupported_target]: the seed dialect is not accepted for the 32 bit targets"); }

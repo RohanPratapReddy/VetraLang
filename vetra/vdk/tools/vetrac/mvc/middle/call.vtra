@@ -157,9 +157,9 @@ $fn: call_of(ptr cx, ptr n, ptr fnt, ptr name, int64 target, bool extend) -> ptr
     # a back end of a narrow target takes the result from one register or two and extends it as the type says
     $if (ty_is_float(r) || narrow_pointers(cx)) { w <- width_of(r); }
     ir_emit(cx, at, IR_CALL, d, name as int64, target, list_len(temps), w | convention);
-    # a function compiled elsewhere may leave the upper bits of a narrow result undefined; the RISC-V convention returns every 32 bit value
-    # sign extended, so there each narrow result is extended again as its type says
-    $if ((extend || rd(cx, X_TARGET) == TARGET_RISCV64) && !ty_is_float(r) && ty_size(r) < 8) { d <- ir_value(cx, at, IR_EXTEND, d, 0, 0, width_of(r)); }
+    # a function compiled elsewhere may leave the upper bits of a narrow result undefined; the conventions of RISC-V and LoongArch return
+    # every 32 bit value sign extended, so there each narrow result is extended again as its type says
+    $if ((extend || sign_extends_words(cx)) &&!ty_is_float(r) && ty_size(r) < 8) { d <- ir_value(cx, at, IR_EXTEND, d, 0, 0, width_of(r)); }
     $ret temporary(cx, r, d);
 }
 $fn: call_indirect(ptr cx, ptr n, ptr v) -> ptr {
