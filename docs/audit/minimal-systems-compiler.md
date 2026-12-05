@@ -814,3 +814,10 @@ Back end pass of 2026-12-05, **written, compiled and assembled only, nothing lin
 instruction set code for ARMv4T, ARMv5TE, ARMv6K, ARMv7-A and ARMv7-R (51011eee1, page 28, Section 10), with the predicate
 `target_feature = "thumb-mode"`. The next family by popularity is MSP430, then MIPS and PIC32; page 29, Section 12 says which families wait for
 the owner. The other items of the paragraph above are unchanged.
+
+Next back end pass of 2026-12-05, **written, compiled and assembled only, nothing linked or run**: the run set (76 sources, the two refused files
+left out) and the test parts compiled after the families above with nothing broken; MSP430 (2c6a9a6de, page 28, Section 11) and little endian MIPS32
+release 2 for PIC32 (b002eb9b4, page 28, Section 12). Not started: PowerPC, SPARC and m68k, which are big endian, and LoongArch and Hexagon. For
+the big endian families the known places that assume little endian order are the bytes of static data (`data_put` in `middle/program.vtra`), the
+two word tick counter of `library/core/timer` and the place of a narrow atomic inside its word in a back end; the middle end and the library have
+not been audited for others.
