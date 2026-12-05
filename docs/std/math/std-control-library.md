@@ -413,6 +413,8 @@ $cls: "LaplaceStateSpaceEngine" {
 
 # 4. CLASSICAL CONTROL ANALYSIS, STABILITY CRITERIA & FREQUENCY DOMAIN (`$std::control::analysis`)
 
+Built so far in `vetra/vdk/vre/vlib/_base/math/signal/criteria.vtra`: the Routh table with both special rows (a zero leading entry is replaced by a small number, $10^{-7}$ of the largest coefficient, not by a symbolic limit), the discrete unit circle test by stepping the degree down (equivalent to the Jury conditions, no table returned) and rise time, settling time, overshoot and peak of a sampled step response with a given final value. State space models, discretisation, simulation, gramians and Riccati designs are in `signal/statespace.vtra` and single loop margins in `signal/margins.vtra`; the other contents of this section are not built.
+
 - **Time-Domain Simulation & Step Metrics (`TimeResponseEngine`)**: Computes `step_response`, `impulse_response`, `initial_response`, and `forced_response` (`lsim` via matrix-exponential ZOH/FOH for LTI or `OdeSolver` / `ConvolveEngine` for continuous/delayed plants) plus complete `StepInfoMetrics` and static error constants ($K_p, K_v, K_a$).
 - **Exact Algebraic & Uncertain Polynomial Stability (`StabilityEngine`)**:
   - **Routh–Hurwitz Array (`routh_hurwitz`)**: Constructs full table, handles Case 1 (zero leading pivot $\to \varepsilon$ limit) and Case 2 (all-zero row $\to$ auxiliary polynomial derivative exposing symmetric & $j\omega$ imaginary roots), and counts exact RHP poles $Z_+$.
@@ -561,6 +563,8 @@ $cls: "FrequencyControlEngine" {
 ---
 
 # 5. INDUSTRIAL PID CONTROLLERS, AUTO-TUNERS & CLASSICAL COMPENSATORS (`$std::control::pid`)
+
+Built so far in `vetra/vdk/vre/vlib/_base/math/signal/regulation.vtra`, with parallel gains: the backward difference update of section 5.1 with setpoint weights, limits and a slew limit; the clamping, back calculation and incremental anti windup modes; return from manual operation; the tuning rules of the table below (named by their method in the code) and the ultimate gain from a relay cycle. The observer anti windup mode, other discretisations, series form conversion, identification from recorded oscillations, compensators, the delay predictor and the compound loop structures are not built.
 
 - **Complete PID Topology Coverage**: Ideal/Standard ISA ($K_p(1 + \frac{1}{T_i s} + \frac{T_d s}{\frac{T_d}{N}s + 1})$), Parallel ($K_p + \frac{K_i}{s} + \frac{K_d s}{\tau_f s + 1}$), Series/Interacting, **2-DOF PID** with setpoint weighting $(b, c)$, **Derivative-on-Measurement** & **Proportional-on-Measurement** (zero kick on step setpoints), **Anti-Windup** (`BackCalculation` tracking time $T_t$, `ConditionalClamping`, `ObserverApproach`, `IncrementalVelocityForm`), **Bumpless Manual $\leftrightarrow$ Auto Mode Switching**, Output Rate Slew Limiter, and **8 Industrial Tuning Engines** (`ZieglerNicholsOpenLoop`, `ZieglerNicholsUltimateGain`, `CohenCoon`, `TyreusLuyben`, `ChienHronesReswick`, `IMC_Skogestad`, `AMIGO`, `RelayFeedbackAutoTune` Åström–Hägglund limit-cycle identification).
 - **Process & Frequency Compensators**: `PhaseLead`, `PhaseLag`, `LeadLagCompensator`, `NotchCompensator`, `WashoutFilter`, **`SmithPredictor`** (eliminates dead-time $e^{-s\tau}$ from feedback characteristic equation $1 + C(s)G_0(s)$!), **`InternalModelController` (`IMC`)**, **`FeedforwardController`**, **`CascadeControlLoop`**, **`OverrideSelectorControl`**, and **`SplitRangeControl`**.
