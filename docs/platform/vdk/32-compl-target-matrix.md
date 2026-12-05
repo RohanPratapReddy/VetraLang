@@ -95,8 +95,12 @@ size passed on, at most 64 events), and the packed operations numbered 256 and u
 reductions, select, zip, the 16-byte operations and the byte mask over wider blocks (lanes one at a time in integer registers, no branch on
 lane values, results built below the stack pointer).
 
-Refused by name on this target: foreign symbols, signal actions (the handler context differs), system calls that have no translation, gather,
-scatter and masked loads and stores, sync regions that carry a target list.
+`rt_sigaction`, **bytes** (a probe compiled and decoded, never run): the action is passed in a copy without `SA_RESTORER`, since the return
+code a program names is x86-64 code; a handler with `SA_SIGINFO`, whose context has another layout here, stops the program at an undefined
+instruction when it is installed. Gather, scatter and masked loads and stores are not refused: the full compiler lowers them lane by lane before
+this back end (seen on 2026-12-05: `lang/simd_memory.vtra` compiles for `aarch64-linux`, with the compiler before this change too).
+
+Refused by name on this target: foreign symbols, system calls that have no translation, sync regions that carry a target list.
 
 Not examined: libraries, engines and kernels of the tree under this target; memory ordering of the library's lock-free code, which was written
 for x86-64; thread creation. A `compl` that runs on ARM64 still targets x86-64 unless `--target=aarch64-linux` is given. There is no ARM64

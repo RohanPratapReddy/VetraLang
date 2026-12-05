@@ -8,7 +8,8 @@
 # into x0 and x1, computes and stores. x16, x17 are scratch for addresses and constants. Calls between functions of the program pass the
 # first eight arguments in x0..x7 and the rest on the stack. Atomics use exclusive pairs (Armv8.0, no LSE needed).
 # Not written for this target, and refused by name: foreign symbols ("$extern"), system calls whose structures or arguments differ and have
-# no translation below, the packed operations numbered 256 and up.
+# no translation below, the packed operations numbered 256 and up that reach this file without a form below (the full compiler lowers gather,
+# scatter and masked loads and stores to lane code before this file is reached).
 
 $fn: target_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 2; }
 
@@ -454,7 +455,7 @@ $fn: a_gen_atomic(ptr cx, ptr r) -> void {
 }
 # ---- system calls ------------------------------------------------------------------------------------------------------------------------
 # The intermediate code names calls by their x86-64 Linux numbers. This gives the AArch64 number of the same call, -1 for a call that has none
-# here: the structures it passes differ (signal actions; the stat family and epoll events are translated below) or it has no translation.
+# here: the structures it passes differ (signal actions, the stat family and epoll events are translated below) or it has no translation.
 $fn: a_syscall_same(int64 n) -> int64 {
     $match (n) {
         0 => { $ret 63; } 1 => { $ret 64; } 3 => { $ret 57; } 8 => { $ret 62; } 9 => { $ret 222; } 10 => { $ret 226; } 11 => { $ret 215; }
@@ -522,6 +523,31 @@ $fn: a_gen_layout_syscall(ptr cx, ptr r, int64 imm) -> bool {
     $if (imm == 5) {
         a_const(cx, 8, 80); ai(cx, 0xD4000001);
         a_stat_layout(cx, 1);
+        a_st(cx, rd(r, 16)); $ret true;
+    }
+    # Written, never run. "rt_sigaction": the structure of the kernel is the same (handler, flags, restorer, mask; "arch/arm64" and
+    # "asm-generic/signal.h"), but the return code the program names is x86-64 machine code: a copy below the stack pointer is passed without
+    # SA_RESTORER, so that the kernel returns through its own. The context a handler with SA_SIGINFO is given has another layout here, so a
+    # handler (not SIG_DFL or SIG_IGN) that asks for it stops the program at an undefined instruction
+    $if (imm == 13) {
+        ai(cx, 0xD10083FF);
+        $var: int64 none <- a_fwd(cx, 0xB4000000 | 1);
+        $var: int64 k <- 0;
+        $while (k < 4) { ai(cx, 0xF9400000 | (k <&s 10) | (1 <&s 5) | 9); ai(cx, 0xF9000000 | (k <&s 10) | (31 <&s 5) | 9); k <- k + 1; }
+        ai(cx, 0xF94003EA);
+        ai(cx, 0xF100055F);
+        ai(cx, 0x54000000 | (4 <&s 5) | 9);
+        ai(cx, 0xF94007E9);
+        ai(cx, 0x36000000 | (2 <&s 19) | (2 <&s 5) | 9);
+        ai(cx, 0);
+        ai(cx, 0xF94007E9);
+        a_const(cx, 11, ~0x04000000);
+        a3(cx, 0x8A000000, 9, 9, 11);
+        ai(cx, 0xF90007E9);
+        ai(cx, 0x910003E1);
+        a_here(cx, none);
+        a_const(cx, 8, 134); ai(cx, 0xD4000001);
+        ai(cx, 0x910083FF);
         a_st(cx, rd(r, 16)); $ret true;
     }
     # epoll_create has its flags form only

@@ -1041,6 +1041,7 @@ $fn: own_call_borrows(ptr cx, int64 callee, ptr cr, int64 dst, int64 nt, ptr arg
             $if (pk >= 0 && pk < rd(cr, 24) && ((holding && own_holds_arg(cx, t, region, held, rd(args, j * 16), fn_ptype(cr, pk))) || (!holding && own_arg_lends(cx, t, region, held, rd(args, j * 16), fn_ptype(cr, pk), crt)))) {
                 $if (made > 0) { wr(held, (made - 1) * 8, rd(held, (made - 1) * 8) | (OE_LOCAL | OE_BORROWED)); }
                 $else $if (sret == 0 && dst > 0 && dst < nt) { wr(t, dst * 8, rd(t, dst * 8) | OE_LOCAL); }
+                $if (pass_no == 1 && ty_instance_of(cx, crt, "$handle")) { hl_mark(cx, rd(cx, V_FN), rd(r, 16)); }
             }
             j <- j + 1;
         }
@@ -1341,6 +1342,7 @@ $fn: keep_call(ptr cx, ptr k, int64 fi, ptr r, int64 callee, ptr cr, ptr args, i
             $continue;
         }
         $if ((aa | ac) != 0) {
+            $if (rd(cr, 16) >= T_USER && ty_instance_of(cx, rd(cr, 16), "$handle")) { hl_mark(cx, fi, dst); }
             # passed on; the upper part of the last word says where the other arguments the callee may write into are: 1 storage that stays, 2 a parameter
             $var: int64 outs <- 0;
             $var: int64 m <- 0;
@@ -1410,6 +1412,285 @@ $fn: keep_verify(ptr cx) -> void {
             wr(cx, V_SRCOFF, rd(c, 32));
             $if ((bad & 3) != 0) { diag_emit(cx, E_BORROW, rd(c, 32), "the function called here keeps what it is given in storage that stays, and this argument borrows a local variable (E0597)"); }
             $else { diag_emit(cx, E_BORROW, rd(c, 32), "the function called here stores this argument into another one that outlives this frame, and it borrows a local variable (E0597)"); }
+        }
+        n <- n + 1;
+    }
+}
+
+# ---- routines that were lent storage of their caller --------------------------------------------------------------
+# A handle made by an asynchronous call or a spawn that was lent a local (or a reference, view or the like that this function was given) stands for a
+# routine that reads that storage until it is waited for. On every path from the call to an exit of the function the handle must be waited for
+# ("take", or a sync region that waits or takes the task). Between the two it may be copied from one variable to another, not into a part of a
+# value; and while it runs nothing may raise an error that would leave the function around the wait. What cannot be shown is refused.
+# the state: 0 marks (function, temporary of the call), 24 calls between functions (caller, callee), 48 calls made while a routine runs
+# (caller, callee or -1, module, place), 72 a word for each function: 1 raises, 2 calls through a value, 4 hands on the error of a routine;
+# each list is (records of 32 bytes, count, room)
+$const: int64 HL_REC <- 32;
+$fn: hl_state(ptr cx) -> ptr {
+    $if (rd(cx, C_HOBL) == 0) {
+        $var: ptr s <- perm_alloc(cx, 80);
+        mem_zero(s, 80);
+        $var: int64 at <- 0;
+        $while (at < 72) { wr(s, at, perm_alloc(cx, 256 * HL_REC) as int64); wr(s, at + 16, 256); at <- at + 24; }
+        $var: ptr f <- perm_alloc(cx, MAX_FNS * 8);
+        wr(s, 72, f as int64);
+        wr(cx, C_HOBL, s as int64);
+    }
+    $ret rd(cx, C_HOBL) as ptr;
+}
+$fn: hl_record(ptr cx, int64 at) -> ptr {
+    $var: ptr s <- hl_state(cx);
+    $var: int64 n <- rd(s, at + 8);
+    $if (n >= rd(s, at + 16)) {
+        $var: ptr more <- perm_alloc(cx, 2 * n * HL_REC);
+        mem_copy(more, rd(s, at) as ptr, n * HL_REC);
+        wr(s, at, more as int64); wr(s, at + 16, 2 * n);
+    }
+    wr(s, at + 8, n + 1);
+    $ret (rd(s, at) + n * HL_REC) as ptr;
+}
+$fn: hl_flag(ptr cx, int64 fi, int64 bit) -> void {
+    $if (fi < 0 || fi >= MAX_FNS) { $ret; }
+    $var: ptr f <- rd(hl_state(cx), 72) as ptr;
+    wr(f, fi * 8, rd(f, fi * 8) | bit);
+}
+# the call that defines temporary dst of function fi leaves a handle of a routine that was lent storage
+$fn: hl_mark(ptr cx, int64 fi, int64 dst) -> void {
+    $var: ptr e <- hl_record(cx, 0);
+    wr(e, 0, fi); wr(e, 8, dst);
+}
+$fn: hl_marked(ptr cx, int64 fi, int64 dst) -> bool {
+    $if (rd(cx, C_HOBL) == 0) { $ret false; }
+    $var: ptr s <- hl_state(cx);
+    $var: int64 i <- rd(s, 8) - 1;
+    $while (i >= 0) {
+        $var: ptr e <- (rd(s, 0) + i * HL_REC) as ptr;
+        $if (rd(e, 0) == fi && (dst < 0 || rd(e, 8) == dst)) { $ret true; }
+        i <- i - 1;
+    }
+    $ret false;
+}
+# what a finished function raises and whom it calls
+$fn: hl_calls(ptr cx, int64 fi) -> void {
+    $if ((rd(cx, C_FLAGS) & F_SEED) != 0) { $ret; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 last <- 0 - 1;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $if (op == VO_CALL && rd(r, 40) != last) {
+            last <- rd(r, 40);
+            $var: ptr e <- hl_record(cx, 24);
+            wr(e, 0, fi); wr(e, 8, last);
+        }
+        $if (op == VO_CALLI) { hl_flag(cx, fi, HL_INDIRECT); }
+        i <- i + 1;
+    }
+}
+# is the callee a way of waiting for the handle it is given: "take", or what a sync region calls to wait or to take the task over
+$fn: hl_waits(ptr cx, int64 callee) -> bool {
+    $var: ptr fr <- fn_rec(cx, callee);
+    $if (rd(fr, 128) != rd(cx, P_PRELUDE) || rd(fr, 24) < 1) { $ret false; }
+    $var: int64 p <- fn_ptype(fr, 0);
+    $if (p < T_USER || !ty_is_ref(cx, p) || !ty_instance_of(cx, ty_pointee(cx, p), "$handle")) { $ret false; }
+    $var: int64 at <- keep_short_name(fr);
+    $var: ptr nm <- rd(fr, 0) as ptr + at;
+    $var: int64 l <- rd(fr, 8) - at;
+    $ret name_is(nm, l, "take") || name_is(nm, l, "sync_settle") || name_is(nm, l, "sync_task");
+}
+$fn: hl_refuse(ptr cx, int64 at) -> void {
+    wr(cx, V_SRCOFF, at);
+    diag_emit(cx, E_BORROW, at, "this routine is lent storage that may not outlive it, and it cannot be shown to be waited for on every path: \"$await\" its handle, or spawn it in a region that joins (E0597)");
+}
+# a call made while routines are running: judged when every function is known
+$fn: hl_while(ptr cx, int64 fi, int64 callee, int64 at) -> void {
+    $var: ptr e <- hl_record(cx, 48);
+    wr(e, 0, fi); wr(e, 8, callee); wr(e, 16, rd(cx, P_MOD)); wr(e, 24, at);
+}
+$fn: hl_any(ptr state, int64 words, ptr bit, int64 except) -> int64 {
+    $var: int64 w <- 0;
+    $var: int64 skip <- 0 - 1;
+    $if (except >= 0) { skip <- rd(bit, except * 8) - 1; }
+    $while (w < words) {
+        $var: int64 v <- rd(state, w * 8);
+        $if (skip >= 0 && skip / 63 == w) { v <- v & ~(1 <&s (skip % 63)); }
+        $if (v != 0) {
+            $var: int64 b <- 0;
+            $while ((v & (1 <&s b)) == 0) { b <- b + 1; }
+            $ret w * 63 + b;
+        }
+        w <- w + 1;
+    }
+    $ret 0 - 1;
+}
+# the slot a temporary is the address of, when it is the address of the whole slot; -1 else
+$fn: hl_whole(ptr region, ptr dir, int64 x) -> int64 {
+    $if (x <= 0 || rd(dir, x * 8) == 0) { $ret 0 - 1; }
+    $ret rd(region, x * 8) - 1;
+}
+# forward flow over the blocks of function fi: the set of slots that hold the handle of a running routine
+$fn: hl_handles(ptr cx, int64 fi, ptr region) -> void {
+    $if (!hl_marked(cx, fi, 0 - 1)) { $ret; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 nt <- rd(cx, V_NTEMP) + 1;
+    $var: int64 ns <- rd(cx, V_NSLOT) + 1;
+    $var: int64 rty <- rd(fn_rec(cx, fi), 16);
+    $var: bool hret <- rd(fn_rec(cx, fi), 112) == 1 && rty >= T_USER && ty_instance_of(cx, rty, "$handle");
+    # which temporaries address a whole slot (no offset was added), and which the result being built
+    $var: ptr dir <- arena_alloc(cx, nt * 8);
+    $var: ptr res <- arena_alloc(cx, nt * 8);
+    $var: ptr sdir <- arena_alloc(cx, ns * 8);
+    mem_zero(dir, nt * 8); mem_zero(res, nt * 8); mem_zero(sdir, ns * 8);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 dst <- rd(r, 16);
+        $var: int64 a <- rd(r, 24);
+        $if (op == VO_LEASLOT) { wr(dir, dst * 8, 1); }
+        $else $if (op == VO_COPY || op == VO_CAST || op == VO_BITCAST) { wr(dir, dst * 8, rd(dir, a * 8)); wr(res, dst * 8, rd(res, a * 8)); }
+        $else $if (op == VO_STLOC) { $var: int64 s <- rd(r, 40); $if (rd(dir, a * 8) == 1 && rd(sdir, s * 8) != 2) { wr(sdir, s * 8, 1); } $else { wr(sdir, s * 8, 2); } }
+        $else $if (op == VO_LDLOC) { $if (rd(sdir, rd(r, 40) * 8) == 1) { wr(dir, dst * 8, 1); } $if (hret && rd(r, 40) == 0) { wr(res, dst * 8, 1); } }
+        i <- i + 1;
+    }
+    # the slots that can hold such a handle
+    $var: ptr bit <- arena_alloc(cx, ns * 8);
+    $var: ptr origin <- arena_alloc(cx, ns * 8);
+    mem_zero(bit, ns * 8); mem_zero(origin, ns * 8);
+    $var: int64 count <- 0;
+    $var: ptr made <- arena_alloc(cx, nt * 8);
+    mem_zero(made, nt * 8);
+    $var: bool grew <- true;
+    $while (grew) {
+        grew <- false;
+        $var: int64 sret <- 0 - 1;
+        i <- 0;
+        $while (i < n) {
+            $var: ptr r <- vir_rec(cx, i);
+            $var: int64 op <- rd(r, 0);
+            $if (op == VO_ARG && rd(r, 40) == 0) { sret <- rd(r, 24); }
+            $if ((op == VO_CALL || op == VO_CALLI) && rd(made, rd(r, 16) * 8) == 0 && hl_marked(cx, fi, rd(r, 16))) {
+                $var: int64 s <- 0 - 1;
+                $if (sret >= 0) { s <- hl_whole(region, dir, sret); }
+                $if (s < 0) { hl_refuse(cx, rd(r, 48)); $ret; }
+                wr(made, rd(r, 16) * 8, s + 1);
+                $if (rd(bit, s * 8) == 0) { count <- count + 1; wr(bit, s * 8, count); wr(origin, s * 8, rd(r, 48)); grew <- true; }
+            }
+            $if (op == VO_CALL || op == VO_CALLI || op == VO_SYSCALL) { sret <- 0 - 1; }
+            $if (op == VO_MEMCPY) {
+                $var: int64 sb <- rd(region, rd(r, 32) * 8) - 1;
+                $var: int64 sa <- hl_whole(region, dir, rd(r, 24));
+                $if (sb >= 0 && sa >= 0 && rd(dir, rd(r, 32) * 8) == 1 && rd(bit, sb * 8) != 0 && rd(bit, sa * 8) == 0) { count <- count + 1; wr(bit, sa * 8, count); wr(origin, sa * 8, rd(origin, sb * 8)); grew <- true; }
+            }
+            i <- i + 1;
+        }
+    }
+    $if (count == 0) { $ret; }
+    $var: ptr slot_of <- arena_alloc(cx, count * 8);
+    i <- 0;
+    $while (i < ns) { $if (rd(bit, i * 8) != 0) { wr(slot_of, (rd(bit, i * 8) - 1) * 8, i); } i <- i + 1; }
+    $var: int64 words <- (count + 62) / 63;
+    $var: ptr iblk <- arena_alloc(cx, (n + 1) * 8);
+    $var: ptr bstart <- arena_alloc(cx, (n + 2) * 8);
+    $var: int64 nb <- own_blocks(cx, iblk, bstart);
+    $var: ptr lblock <- arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8);
+    i <- 0;
+    $while (i < n) { $var: ptr r <- vir_rec(cx, i); $if (rd(r, 0) == VO_LABEL) { wr(lblock, rd(r, 40) * 8, rd(iblk, i * 8)); } i <- i + 1; }
+    $if (nb > OWN_STATE_MAX / words) { hl_refuse(cx, rd(vir_rec(cx, 0), 48)); $ret; }
+    $var: ptr in <- arena_alloc(cx, (nb + 1) * words * 8);
+    $var: ptr seen <- arena_alloc(cx, (nb + 1) * 8);
+    $var: ptr state <- arena_alloc(cx, words * 8);
+    mem_zero(in, (nb + 1) * words * 8); mem_zero(seen, (nb + 1) * 8);
+    wr(seen, 0, 1);
+    $var: int64 report <- 0;
+    $var: int64 changed <- 1;
+    $while (changed == 1 || report == 0) {
+        $if (changed == 0) { report <- 1; }
+        changed <- 0;
+        $var: int64 b <- 0;
+        $while (b < nb) {
+            $if (rd(seen, b * 8) == 1) {
+                mem_copy(state, in + b * words * 8, words * 8);
+                $var: int64 end <- rd(bstart, (b + 1) * 8);
+                $var: int64 a0 <- 0 - 1;
+                $var: int64 sret <- 0 - 1;
+                i <- rd(bstart, b * 8);
+                $while (i < end) {
+                    $var: ptr r <- vir_rec(cx, i);
+                    $var: int64 op <- rd(r, 0);
+                    $var: int64 bad <- 0 - 1;
+                    $if (op == VO_ARG) { $if (rd(r, 40) == 0) { sret <- rd(r, 24); a0 <- rd(r, 24); } }
+                    $if (op == VO_CALL || op == VO_CALLI) {
+                        $var: int64 callee <- 0 - 1;
+                        $if (op == VO_CALL) { callee <- rd(r, 40); }
+                        $var: int64 done <- 0 - 1;
+                        $if (callee >= 0 && a0 >= 0 && hl_waits(cx, callee)) { done <- hl_whole(region, dir, a0); }
+                        $if (done >= 0) { own_bit(cx, bit, state, done, 0); }
+                        $if (report == 1 && hl_any(state, words, bit, 0 - 1) >= 0) { hl_while(cx, fi, callee, rd(r, 48)); }
+                        $var: int64 s <- rd(made, rd(r, 16) * 8) - 1;
+                        $if (s >= 0) {
+                            $if (own_is_set(cx, bit, state, s)) { bad <- s; }
+                            own_bit(cx, bit, state, s, 1);
+                        }
+                    }
+                    $if (op == VO_CALL || op == VO_CALLI || op == VO_SYSCALL) { a0 <- 0 - 1; sret <- 0 - 1; }
+                    $if (op == VO_MEMCPY || op == VO_MEMZERO) {
+                        $var: int64 d <- rd(r, 24);
+                        $var: int64 sa <- hl_whole(region, dir, d);
+                        $var: int64 sb <- 0 - 1;
+                        $if (op == VO_MEMCPY && rd(dir, rd(r, 32) * 8) == 1) { sb <- rd(region, rd(r, 32) * 8) - 1; }
+                        $if (sb >= 0 && own_is_set(cx, bit, state, sb)) {
+                            $if (rd(res, d * 8) == 1) { own_bit(cx, bit, state, sb, 0); }
+                            $else $if (sa < 0 || (sa != sb && own_is_set(cx, bit, state, sa))) { bad <- sb; }
+                            $else $if (sa != sb) { own_bit(cx, bit, state, sb, 0); own_bit(cx, bit, state, sa, 1); }
+                        } $else $if (sa >= 0 && own_is_set(cx, bit, state, sa)) { bad <- sa; }
+                    }
+                    $if (op == VO_RET || op == VO_THROW) {
+                        $var: int64 left <- hl_any(state, words, bit, 0 - 1);
+                        $if (left >= 0) { bad <- rd(slot_of, left * 8); }
+                    }
+                    $if (report == 1 && bad >= 0) { hl_refuse(cx, rd(origin, bad * 8)); $ret; }
+                    $if (op == VO_TRY) { changed <- changed | own_edge(in, seen, rd(lblock, rd(r, 40) * 8), state, words); }
+                    i <- i + 1;
+                }
+                $var: ptr lr <- vir_rec(cx, end - 1);
+                $var: int64 lop <- rd(lr, 0);
+                $if (lop == VO_JMP || lop == VO_BRZ || lop == VO_BRNZ) { changed <- changed | own_edge(in, seen, rd(lblock, rd(lr, 40) * 8), state, words); }
+                $if (lop != VO_JMP && lop != VO_RET && lop != VO_TRAP && b + 1 < nb) { changed <- changed | own_edge(in, seen, b + 1, state, words); }
+            }
+            b <- b + 1;
+        }
+        $if (report == 1) { $break; }
+    }
+}
+# every function is compiled: a call made while a lent routine runs is refused when it may raise an error
+$fn: hl_verify(ptr cx) -> void {
+    $if (rd(cx, C_HOBL) == 0 || rd(cx, C_RAISES) == 0) { $ret; }
+    $var: ptr s <- hl_state(cx);
+    $var: ptr f <- rd(s, 72) as ptr;
+    $var: ptr may <- perm_alloc(cx, MAX_FNS);
+    mem_zero(may, MAX_FNS);
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        $var: int64 i <- 0;
+        $while (i < rd(s, 32)) {
+            $var: ptr e <- (rd(s, 24) + i * HL_REC) as ptr;
+            $var: int64 c <- rd(e, 8);
+            $var: int64 g <- rd(e, 0);
+            $if (g >= 0 && g < MAX_FNS && c >= 0 && c < MAX_FNS && load_u8(may + g) == 0 && (load_u8(may + c) != 0 || rd(f, c * 8) != 0)) { store_u8(may + g, 1); changed <- true; }
+            i <- i + 1;
+        }
+    }
+    $var: int64 n <- 0;
+    $while (n < rd(s, 56)) {
+        $var: ptr e <- (rd(s, 48) + n * HL_REC) as ptr;
+        $var: int64 c <- rd(e, 8);
+        $if (c < 0 || c >= MAX_FNS || load_u8(may + c) != 0 || rd(f, c * 8) != 0) {
+            mod_select(cx, rd(e, 16));
+            wr(cx, V_SRCOFF, rd(e, 24));
+            diag_emit(cx, E_BORROW, rd(e, 24), "a routine that was lent storage of this function is still running here, and this call may raise an error that leaves the function around the wait: wait for the routine first, or spawn it in a region that joins (E0597)");
         }
         n <- n + 1;
     }
@@ -1542,12 +1823,14 @@ $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
         }
         pass_no <- pass_no + 1;
     }
+    $if (strict) { hl_handles(cx, fi, region); }
 }
 # the checks on a finished function; its events and closures are forgotten
 $fn: own_check(ptr cx, int64 fi, int64 ev0, int64 c0) -> void {
     $var: int64 mark <- arena_mark(cx);
     $if (rd(cx, C_OWN_NEV) > ev0) { own_moves(cx, ev0); }
     own_escapes(cx, fi, c0);
+    hl_calls(cx, fi);
     arena_release(cx, mark);
 }
 

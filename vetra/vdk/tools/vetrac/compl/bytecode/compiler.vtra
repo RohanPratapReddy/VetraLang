@@ -901,7 +901,8 @@ $fn: lex_next(ptr cx) -> void {
         lex_set(cx, K_ERR, start, k, 0);
         $ret;
     }
-    diag_emit(cx, E_UNKNOWN_CHAR, start, 0);
+    $if (c0 == 36 && c1 == 34) { diag_emit(cx, E_UNSUPPORTED, start, "\"$\" before a quoted name: changing a property of a routine, pool or machine by its name (\"struct,classes-and-functions.md\" 25.2) is not built"); }
+    $else { diag_emit(cx, E_UNKNOWN_CHAR, start, 0); }
     wr(cx, L_POS, start + 1);
     lex_set(cx, K_ERR, start, 1, c0);
 }
@@ -3021,6 +3022,12 @@ $const: int64 C_SPAWN <- 3440;
 $const: int64 C_STMTAT <- 4720;
 $const: int64 C_INBORROW <- 4728;
 $const: int64 C_SPBORROW <- 4736;
+# routines lent storage of their caller (ownership.vtra): the state, and whether any statement of the program raises an error
+$const: int64 C_HOBL <- 4744;
+$const: int64 C_RAISES <- 4752;
+$const: int64 HL_SOURCE <- 1;
+$const: int64 HL_INDIRECT <- 2;
+$const: int64 HL_RELAY <- 4;
 $const: int64 C_SPAWNTY <- 3448;
 $const: int64 C_TASKCELL <- 3456;
 # the word that holds the work registered for the end of the process (global number + 1), and the instance that runs it (function + 1)
@@ -11316,7 +11323,8 @@ $fn: low_word(ptr p, int64 n) -> int64 {
     $if (name_is(p, n, "jmp") || name_is(p, n, "goto") || name_is(p, n, "label") || name_is(p, n, "call") || name_is(p, n, "cmp")) { $ret 1; }
     $if (name_is(p, n, "jz") || name_is(p, n, "jnz") || name_is(p, n, "jc") || name_is(p, n, "jnc") || name_is(p, n, "jp") || name_is(p, n, "jn") || name_is(p, n, "jpe") || name_is(p, n, "jpo")) { $ret 1; }
     $if (name_is(p, n, "intr") || name_is(p, n, "hlt") || name_is(p, n, "en") || name_is(p, n, "dis")) { $ret 2; }
-    $if (name_is(p, n, "start") || name_is(p, n, "pause") || name_is(p, n, "restart") || name_is(p, n, "clock") || name_is(p, n, "trigger") || name_is(p, n, "enable") || name_is(p, n, "disable")) { $ret 3; }
+    $if (name_is(p, n, "start") || name_is(p, n, "pause") || name_is(p, n, "restart") || name_is(p, n, "clock") || name_is(p, n, "trigger") || name_is(p, n, "enable") || name_is(p, n, "disable") || name_is(p, n, "counter") || name_is(p, n, "reset")) { $ret 3; }
+    $if (name_is(p, n, "ack")) { $ret 4; }
     $ret 0;
 }
 $fn: stmt_not_built(ptr cx) -> bool {
@@ -11324,6 +11332,8 @@ $fn: stmt_not_built(ptr cx) -> bool {
     $if (w == 0) { $ret false; }
     $var: ptr p <- tok_ptr(cx);
     $var: int64 n <- tok_len(cx);
+    # a type of the program with this name makes it a declaration
+    $if (ty_find_named(cx, p, n) >= 0) { $ret false; }
     $var: int64 at <- rd(cx, L_START);
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
@@ -11336,7 +11346,8 @@ $fn: stmt_not_built(ptr cx) -> bool {
     $if (!operand) { $ret false; }
     $if (w == 1) { diag_emit(cx, E_UNSUPPORTED, at, "labels, jumps, \"call\" and processor flags (section 5): the ownership checks do not follow arbitrary jumps"); }
     $else $if (w == 2) { diag_emit(cx, E_UNSUPPORTED, at, "interrupts and halting (\"intr\", \"hlt\", \"en\", \"dis-en\"): no hardware profile gives them a meaning in a program"); }
-    $else { diag_emit(cx, E_UNSUPPORTED, at, "clock, trigger and lifecycle statements (section 7): they drive devices and machines that are not part of a program"); }
+    $else $if (w == 3) { diag_emit(cx, E_UNSUPPORTED, at, "counter, clock, trigger and lifecycle statements (section 7): they drive devices and machines that are not part of a program"); }
+    $else { diag_emit(cx, E_UNSUPPORTED, at, "\"ack\" (operations 7.4): no completion latch is defined for it; the result of a routine is received with \"$await\""); }
     sync_stmt(cx); end_stmt(cx);
     $ret true;
 }
@@ -11677,6 +11688,8 @@ $fn: exc_clause_start(ptr cx) -> bool { $ret kw2(cx, "$catch", "catch") || exc_i
 $fn: stmt_error(ptr cx) -> void {
     lex_next(cx);
     wr(cx, C_EXC, 1);
+    wr(cx, C_RAISES, 1);
+    hl_flag(cx, rd(cx, V_FN), HL_SOURCE);
     $var: int64 pay <- exc_payload(cx);
     $if (rd(cx, L_KIND) != K_STR) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "the text of the error"); sync_stmt(cx); end_stmt(cx); $ret; }
     $var: int64 kv <- exc_hash(rd(cx, L_VAL) as ptr, rd(cx, L_SFX));
@@ -11867,6 +11880,9 @@ $fn: stmt_throw(ptr cx) -> void {
     switch_refuse(cx, SW_EXCEPTIONS, rd(cx, L_START));
     lex_next(cx);
     wr(cx, C_EXC, 1);
+    # the prelude hands on the error a routine ended with; anywhere else this raises one
+    $if (rd(cx, P_MOD) == rd(cx, P_PRELUDE)) { hl_flag(cx, rd(cx, V_FN), HL_RELAY); }
+    $else { wr(cx, C_RAISES, 1); hl_flag(cx, rd(cx, V_FN), HL_SOURCE); }
     $var: int64 pay <- exc_payload(cx);
     parse_expr_want(cx, T_I64);
     $if (rd(cx, P_T) != T_ERR && coerce(cx, T_I64)) {
