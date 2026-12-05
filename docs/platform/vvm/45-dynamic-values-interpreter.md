@@ -13,6 +13,9 @@ So a dynamic module is a file marked `$layout: indented dynamic;`, built with `p
 interpreter. "Not type safe" means that type mistakes appear when the program runs, not when it is built. It does **not** mean that memory can be
 corrupted: a wrong type raises an error.
 
+Owner (2026-12-05): the loosely typed forms of the conventions, mixed type values (`$list[any]`, `**kwargs` as a dictionary of `any`) and
+attributes added or removed at run time (the class `$attr` stage), also exist only here. Native builds refuse them.
+
 ## 2. Approach: no new instructions
 
 A dynamic operation lowers to a call into a **dynamic runtime** written in Vetra, in typed brace source. The bytecode format keeps its

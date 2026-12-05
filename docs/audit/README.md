@@ -13,6 +13,7 @@ name matches) and have not been recounted. **The libraries are not complete and 
 | [syscall-common-operations.md](syscall-common-operations.md) | system calls that do the same job across Linux, the BSD family, macOS and Windows NT, with kernel neutral names |
 | [library-plan.md](library-plan.md) | plan for all libraries: one operating system layer with Vetra above it, flush at exit, phases and decisions |
 | [library-audit.md](library-audit.md) | one row per module of all libraries: kernel calls, buffers, repeated jobs, tests, design page gaps (a scan, 2026-12-04) |
+| [structs-and-functions.md](structs-and-functions.md) | struct, function and class convention against `compl`: works, not accepted, wrong behaviour |
 | [next-steps.md](next-steps.md) | ordered plan and open decisions |
 | [minimal-systems-compiler.md](minimal-systems-compiler.md) | `mvc`: state, limits, gaps for the engines, verification, resume list |
 | [notes/](notes/) | raw progress notes and the missing-name list, as written by the builders (dated snapshots) |

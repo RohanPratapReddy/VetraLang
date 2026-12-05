@@ -92,8 +92,10 @@ it has to be built.
 | :--- | :--- | :--- |
 | `def add(a: int, b: int = 0) -> int:` | `$fn: add(int64 a, int64 b <- 0) -> int64 { }` | tested |
 | `def f(*names: str)` | variadic parameter `...str names` | tested |
-| `f(b=2, a=1)` | keyword arguments | check |
-| `return x` | `$ret x;` | tested |
+| `def f(**options)` | dictionary of `any`: dynamic level only | missing |
+| `f(a, b=2)` | named argument `b <- 2` (the rewrite turns `=` into `<-`) | `<-` built; `=` is not accepted by the core |
+| `return x` | `$ret x;`. `return` is a spelling of indented files only | tested |
+| `return a, b` | `$ret (a, b);` | tested; unpacking `a, b = f()` is missing |
 | `x = 1` (first time) / again | `$var:` declaration with inferred type / `x <- 1;` | tested |
 | `x += 1` | compound assignment | tested |
 | `if` / `elif` / `else` | `$if` / `else $if` / `else` | tested |
@@ -114,11 +116,11 @@ it has to be built.
 | `f"{x}"` | f-string | tested |
 | `a[i]`, `a[i:j]`, `a[-1]` | index, slice; negative index counted from the end | slices tested; negative index check |
 | `[x*x for x in v if x > 0]` | a loop filling a new list | missing |
-| `lambda x: x + 1` | `$lambda` | tested |
-| `yield v` | `$yld v;` | tested |
+| `$lambda(x): x + 1` | the core lambda, used as it is; `lambda x:` is refused with this spelling in the message (Section 7a) | tested with parameter types |
+| `yield v` | `$yld v;`. `yield` is a spelling of indented files only | tested |
 | `match` / `case` | `$match` | tested for enums |
-| `class C:` with `self` | `$cls` / `$struct` with `$impl`; the `self` parameter is dropped and reads as `$cslf` | check |
-| `@decorator` | `$@ decorator` | tested for some forms |
+| `class C:` with `self` | Section 7a | partly |
+| `@decorator` | `$@ decorator` (Section 7a for the other `@` lines) | tested with hook blocks |
 | `with x as n:` | scope with release at its end | check |
 | `try` / `except` / `finally` | `$try` / `$catch`; `finally` through a deferred block | see Section 10 |
 | `raise E(...)` | `$throw` | see Section 10 |
@@ -130,6 +132,28 @@ it has to be built.
 | `async def`, `await` | `$async $fn`, `$await` | tested |
 
 A Python spelling that is not in this table is a compile error that says so. It is never silently given a different meaning.
+
+## 7a. Structs, functions and classes
+
+Follows [`../../conventions/struct,classes-and-functions.md`](../../conventions/struct,classes-and-functions.md). What `compl` accepts of that
+document today is recorded in [`../../audit/structs-and-functions.md`](../../audit/structs-and-functions.md); several rows below need the core
+work listed there first.
+
+| Topic | Rule in indented files |
+| :--- | :--- |
+| methods | `def m(self, x: int) -> int:`. `self` as the first parameter is a spelling of indented files (the core has no receiver parameter, Section 4.5 of the convention); it reads as `$cslf`. A method without `self` needs `@staticmethod` |
+| classes | `class C:` is `$cls`; `class C(P):` sets `$parent`; one parent only |
+| `__init__`, `__del__` | the class constructor and destructor (`$init`, `$drop`; today the compiler accepts `$build` and `drop()`) |
+| other `__x__` names | refused (`E0802`) until each is given a core meaning |
+| `super().m()` | `$super.m()`; missing in the core today |
+| privacy | `_x`, `x_`, `$_x` keep the convention's meaning (Section 4.4) |
+| returning the receiver | `-> C` returns a new value; `return self` for chaining is written `-> &$cslf`; missing in the core today |
+| data classes | `@dataclass class P:` with annotated fields is a `$struct`; instances are built with named fields |
+| same name twice | refused: no overloading by types or count |
+| defaults | evaluated at each call, unlike Python; a defaulted parameter may not precede a required one |
+| `*args` | one element type, `...T`; the compile time packs of the convention (Section 30.7) keep their `$var *name` spelling |
+| brace bodied `$` constructs | after a `$` construct (`$stmac:`, `$pl:`, `$struct:` resource forms) braces open a core block that is copied unchanged; otherwise braces are dictionary and set literals |
+| `@` lines | the core attributes (`@repr`, `@align`, `@inline`, `@cold`, `@namespace`, ...) and the modification forms `@fn:`, `@struct:`, `@cls:` keep their core meaning; every other `@name` before a definition is a decorator |
 
 ## 8. Types in the layout level
 
@@ -214,3 +238,7 @@ rewritten program: `class` needs `classes`, a parent needs `inheritance`, list a
 | `eval`, `exec`, loading code or objects from data | never, in either level; follows the rule against remote execution and injected input | allow in the dynamic level behind another switch |
 | Aliasing in the layout level | keep ownership; ask for `clone()` | copy silently (hidden cost, surprising results) |
 | `$` forms in indented files | allowed | refused |
+| Lambdas | the core `$lambda` spelling (owner decision R3-4 of the convention) | accept `lambda x:` |
+| `self`, `return`, `yield`, `__init__` | accepted as spellings of indented files only | require `$cslf`, `$ret`, `$yld`, `$init` |
+| `$list[any]`, `**kwargs` of `any`, run time `$attr` | dynamic files only; native builds refuse them | keep them in brace source |
+| Braces and `@` lines | as in Section 7a | braces only for literals |
