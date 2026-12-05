@@ -118,6 +118,15 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     lacks(n, ".type", "a directive of ELF:");
     lacks(n, ":lo12:", "the address of ELF:");
     lacks(n, "_start", "an entry of mvc:");
+    # the fault reports are installed by a constructor where the system's start files call main, by the entry where mvc writes it
+    n <- same(mvc, "--os=macos", "--target=arm64", "--build=development", "-S", through);
+    wants(n, "__mod_init_func", "the constructor of macOS:");
+    n <- same(mvc, "--os=openbsd", "--target=riscv64", "--build=development", "-S", through);
+    wants(n, ".init_array", "the constructor:");
+    n <- same(mvc, "--os=freebsd", "--target=riscv64", "--build=development", "-S", direct);
+    wants(n, "call mvc_development_system_start", "the start of the fault reports:");
+    n <- same(mvc, "--os=macos", "--target=arm64", "--build=production", "-S", through);
+    lacks(n, "__mod_init_func", "a constructor in a production build:");
     n <- same(mvc, "--os=macos", "--target=arm64", "--build=development", "-c", through);
     check(object_of(n, 4277009103, 16777228), "not a Mach-O object", "macos arm64");
     n <- same(mvc, "--os=macos", "--target=x86_64", "--build=production", "-c", through);

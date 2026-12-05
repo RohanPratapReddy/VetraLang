@@ -276,13 +276,15 @@ $fn: check_system(ptr cx, ptr cf) -> void {
         die("error[no_linker]: programs of this system are linked there, with its start files and libraries: build an object (-c) or assembly (-S)");
     }
 }
-# a development program of another system carries the trap reports alone; what is missing is said at every build
+# what a development program of another system carries beyond the trap reports, and what is missing, is said at every build
 $fn: say_system_checks(ptr cx) -> void {
     $if (!other_system(cx)) { $ret; }
     put_str(2, "mvc: development build for ");
     put_str(2, system_name(cx));
-    $if (system_windows(cx)) {
+    $if (system_windows(cx) || rd(cx, X_OS) == OS_FREEBSD || rd(cx, X_OS) == OS_MACOS) {
         put_str(2, ": every check of the generated code reports its line, and faults of null and wild accesses are reported; not carried: stack, processor time and memory budgets, leak report, nano-debug run");
+    } $else $if (rd(cx, X_OS) == OS_OPENBSD || rd(cx, X_TARGET) == TARGET_ARM64) {
+        put_str(2, ": every check of the generated code reports its line; faults of null and wild accesses are named without a line; not carried: stack, processor time and memory budgets, leak report, nano-debug run");
     } $else {
         put_str(2, ": every check of the generated code reports its line; not carried: reports of null and wild accesses, stack, processor time and memory budgets, leak report, nano-debug run");
     }

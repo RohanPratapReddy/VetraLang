@@ -155,6 +155,24 @@ $fn: system_glue(ptr cx) -> void {
     system_symbol(cx, "mvc_system_line_count");
     system_lines_body(cx, true);
     system_symbol_end(cx, "mvc_system_line_count");
+    system_fault_constructor(cx);
+}
+# where the start files of the system call main, the fault reports are installed by a constructor of the program that holds main
+$fn: system_fault_constructor(ptr cx) -> void {
+    $if (!system_fault_reports(cx) || system_entry_written(cx)) { $ret; }
+    $if (find_function(cx, "main") as int64 == 0) { $ret; }
+    $if (system_apple(cx)) { out_line(cx, "    .section __DATA,__mod_init_func,mod_init_funcs"); }
+    $else { out_line(cx, "    .section .init_array,\"aw\""); }
+    out_line(cx, "    .p2align 3");
+    system_branch(cx, "    .quad ", "mvc_development_system_start");
+    out_line(cx, "    .text");
+}
+# whether the development runtime of this system reports hardware faults (library/development/runtime): FreeBSD, macOS, OpenBSD, and NetBSD
+# where the C library is linked (its direct form would need a way back from the handler that mvc does not write)
+$fn: system_fault_reports(ptr cx) -> bool {
+    $if (!other_system(cx) || rd(cx, X_RUNTIME) == 0) { $ret false; }
+    $var: int64 os <- rd(cx, X_OS);
+    $ret os == OS_FREEBSD || os == OS_MACOS || os == OS_OPENBSD || (os == OS_NETBSD && rd(cx, X_TARGET) == TARGET_ARM64);
 }
 # the entry of a user program on a system whose entry mvc writes: main runs, a development program built with --exercised writes its
 # record, and the result of main is the exit status
@@ -174,6 +192,11 @@ $fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
     $if (rd(cx, X_OS) == OS_FREEBSD) { out_line(cx, "    movq %rdi, %rax"); }
     $else { out_line(cx, "    movq %rsp, %rax"); }
     out_line(cx, "    andq $-16, %rsp");
+    $if (system_fault_reports(cx)) {
+        out_line(cx, "    movq %rax, %rbx");
+        system_branch(cx, "    call ", "mvc_development_system_start");
+        out_line(cx, "    movq %rbx, %rax");
+    }
     out_line(cx, "    movq (%rax), %rdi");
     out_line(cx, "    leaq 8(%rax), %rsi");
     out_line(cx, "    call main");
@@ -203,6 +226,11 @@ $fn: arm_system_entry(ptr cx, bool returns_nothing) -> void {
     out_line(cx, "    mov x10, sp");
     out_line(cx, "    and x10, x10, #-16");
     out_line(cx, "    mov sp, x10");
+    $if (system_fault_reports(cx)) {
+        out_line(cx, "    mov x20, x9");
+        system_branch(cx, "    bl ", "mvc_development_system_start");
+        out_line(cx, "    mov x9, x20");
+    }
     out_line(cx, "    ldr x0, [x9]");
     out_line(cx, "    add x1, x9, #8");
     out_line(cx, "    bl \"main\"");
@@ -222,6 +250,11 @@ $fn: arm_system_entry(ptr cx, bool returns_nothing) -> void {
 $fn: rv_system_entry(ptr cx, bool returns_nothing) -> void {
     out_line(cx, "    mv t1, a0");
     out_line(cx, "    andi sp, sp, -16");
+    $if (system_fault_reports(cx)) {
+        out_line(cx, "    mv s2, t1");
+        out_line(cx, "    call mvc_development_system_start");
+        out_line(cx, "    mv t1, s2");
+    }
     out_line(cx, "    ld a0, 0(t1)");
     out_line(cx, "    addi a1, t1, 8");
     out_line(cx, "    call main");

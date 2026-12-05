@@ -160,8 +160,20 @@ keep them above it or build its own test; a second stack pointer limit register 
 | WebAssembly | Section 1; objects only. **bytes** |
 
 In development, programs of the other systems carry the traps of generated code with their line, and the build names what is missing: stack, time
-and memory budgets, leak report and the `nano-debug` run; and, except on Windows, null and wild access reports (the signal layouts of macOS and
-the BSD systems are not established here).
+and memory budgets, leak report and the `nano-debug` run.
+
+Signal fault reports on macOS and the BSD systems (written 2026-12-05, objects assembled, never run on any of these systems; records, flags and
+numbers from `freebsd/freebsd-src` release 14.2.0, `apple-oss-distributions/xnu`, `openbsd/src`, `NetBSD/src`):
+
+| System | Installed by | Report |
+| :--- | :--- | :--- |
+| FreeBSD (x86-64, AArch64, RV64) | the entry mvc writes | null, wild, stack exhausted, calls through null, illegal instructions and arithmetic faults, with the line and the callers |
+| macOS (AArch64, x86-64) | a constructor (`__mod_init_func`) of the program that holds `main` | the same; the runtime declares `sigaction` and `sigaltstack`, so a program's own declarations must agree. `arm64e` is not covered |
+| OpenBSD | a constructor (`.init_array`) | kind and null or wild only, no line (the state records are not read); no signal stack, so a used up stack ends the program silently |
+| NetBSD, AArch64 | a constructor (`.init_array`) | kind and null or wild only, no line; signal stack set |
+| NetBSD, x86-64 with direct calls | not installed | the handler's way back would have to be written by mvc |
+
+A handler the program installs for one of these signals replaces the report.
 
 Windows fault reports (written 2026-12-05, a program linked here, never started): the entry mvc writes installs a filter with
 `SetUnhandledExceptionFilter` and asks `SetThreadStackGuarantee` for 64 KiB on the first thread. Access violations are reported as null (below
