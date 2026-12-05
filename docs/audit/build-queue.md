@@ -15,7 +15,7 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | executor step 2 (owner, 2026-12-05): checked input, runs `compl --emit-vbf` output, two error codes | `docs/platform/vbf`, `docs/platform/vvm` | `vdk/vre/vvm` | stopped 2026-12-05 with uncommitted, unverified work in `vdk/vre/vvm` (4 files changed, `container_run.vtra` and its build script new) |
+| 1 | executor step 2 (owner, 2026-12-05): checked input, runs `compl --emit-vbf` output, two error codes | `docs/platform/vbf`, `docs/platform/vvm` | `vdk/vre/vvm` | stopped 2026-12-05 with uncommitted, unverified work in `vdk/vre/vvm` (4 files changed, `container_run.vtra` and its build script new); then asynchronous execution, sync marks, locks, deadlock resolvers and schedulers in executor and interpreter (owner, 2026-12-05) |
 | 2 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | stopped 2026-12-05 during a recheck; M list pushed through c6104233d and e5aaf23eb, report not received |
 | 3 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | first make `engines/math/calculus/grad/gst` and `ag` clean under `compl --strict-tree` (second names and use after move first), then the other engine folders; report each clean folder to the compiler for its strict list (owner, 2026-12-05). Then: E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
 | 4 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
@@ -607,6 +607,13 @@ Owner words: "also tell mvc to be mixture of sync + async as a feature since tra
 - Owner: "also tell mvc compiler to have strict $sync and $async tag and reject if not present since mvc compiler's executor must be able to recognize what to run async and what to run sync !!!". `mvc` refuses unmarked functions; its libraries and tests are migrated; building `compl` (unmarked) uses a named exception. Owner: "keep option A."; `compl` sources are marked later, after they are written and tested. Then the owner: "also this is not a big change since mvc supports sync and async tags so if all compiler files with first line as sync tag or async tag will tell mvc to compile this as synchronously or asynchronously !!!": a first line file tag, added to the `compl` sources now; it replaces marking them later. On a comment spelling for older stages, the owner: "there is no backwards compatibility here since this is the root and in future this will be merged into base root version v0.0.0 so it will not break anything !!!": the tag is a real first line `$sync;` or `$async;`, and the seed stages learn it in the same work. Replaced by the owner: "no it should be like comment style # [$async]: [$all] or # [$sync]: [$all] to define all as async or sync respectively !!! still if functions are structs still define a separate tags for them then those tags takes the precedence !!!": line one is `# [$sync]: [$all]` or `# [$async]: [$all]`; a mark on a function or struct takes precedence.
 - `mvc`: built-in async beside sync, forms from the conventions, storage supplied by the program, no operating system needed; design page, then code.
 - The warning is documented. Existing development checks stay mandatory; the page lists the async faults they do not catch.
+
+## Owner: locks, deadlock resolution and schedulers (2026-12-05)
+
+Owner words: "also tell mvc executor to have this locks and deadlocks resolvers and schedulers since concurrency and async produces these, similarly queue this in executor and interpreter as well !!!"
+
+- `mvc` executor: now (locks for sync and async code, selectable schedulers, deadlock prevention, detection and chosen resolution).
+- Executor and interpreter (`vdk/vre/vvm`, held): queued with their asynchronous execution; the same behaviour, designed once and reused where possible.
 
 ## For the owner
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
