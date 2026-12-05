@@ -125,7 +125,8 @@ $fn: vjp_to_ast(tree: &GradShadowTree, arena: &AstArena, f: AstFunction, wrt: &$
             $var: uint32 x <- tree.ast_of[c0 as uint64];
             $var: uint32 y <- tree.ast_of[c1 as uint64];
             $var: uint16 op <- tree.op[r as uint64];
-            $if (op == (GstOp::Add as uint16)) { acc_adj(arena, &a, c0, g); acc_adj(arena, &a, c1, g); }
+            $if (op == (GstOp::Mod as uint16)) { acc_adj(arena, &a, c0, g); }
+            $else $if (op == (GstOp::Add as uint16)) { acc_adj(arena, &a, c0, g); acc_adj(arena, &a, c1, g); }
             $else $if (op == (GstOp::Sub as uint16)) { acc_adj(arena, &a, c0, g); acc_adj(arena, &a, c1, ast_bin(arena, GstOp::Sub, ast_const(arena, 0.0), g)); }
             $else $if (op == (GstOp::Mul as uint16)) { acc_adj(arena, &a, c0, ast_bin(arena, GstOp::Mul, g, y)); acc_adj(arena, &a, c1, ast_bin(arena, GstOp::Mul, g, x)); }
             $else $if (op == (GstOp::Div as uint16)) {
@@ -157,23 +158,39 @@ $fn: vjp_to_ast(tree: &GradShadowTree, arena: &AstArena, f: AstFunction, wrt: &$
                     Option[uint32]::None => { $ret Result[AstFunction, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "no symbolic derivative for " + name)); }
                 }
             }
-        } $else {
+        } $else $if (k == 18 && nc == 2) {
+            # elementwise product
+            acc_adj(arena, &a, tree.child(r, 0), ast_bin(arena, GstOp::Mul, g, tree.ast_of[tree.child(r, 1) as uint64]));
+            acc_adj(arena, &a, tree.child(r, 1), ast_bin(arena, GstOp::Mul, g, tree.ast_of[tree.child(r, 0) as uint64]));
+        } $else $if (k == 1 || k == 2 || k == 13 || k == 16 || k == 25) {
+            # alias, field, cast, pipe, await: the adjoint passes to the first operand
             acc_adj(arena, &a, tree.child(r, 0), g);
+        } $else $if (!(k == 9 || (k == 7 && tree.op[r as uint64] == (GstOp::Not as uint16)))) {
+            # comparisons and negation of truth carry no gradient; any other kind has no rule here
+            $ret Result[AstFunction, AgFault]::Err(AgFault::autograd(AutogradError::ERR_AUTOGRAD_INVALID_MODE, "no symbolic adjoint for this kind of expression"));
         }
     }
-    # outputs: adjoints of the requested leaves
+    # outputs: adjoints of the requested leaves, in the order asked; an input without a path has the adjoint zero
     $var: $list[uint32] outs <- [];
+    $var: uint64 found <- 0;
     $var: uint64 w <- 0;
     $while (w < wrt.len()) {
+        $var: uint32 e <- GST_NONE_U32;
         $var: uint32 rr <- 0;
         $while (rr < tree.region_nodes) {
-            $if (tree.n_child[rr as uint64] == 0 && tree.param_slot[rr as uint64] == wrt[w] && a.expr[rr as uint64] != GST_NONE_U32) { outs.push(a.expr[rr as uint64]); $break; }
+            # an input may stand in several places: its adjoint is the sum over all of them
+            $if (tree.n_child[rr as uint64] == 0 && tree.param_slot[rr as uint64] == wrt[w] && a.expr[rr as uint64] != GST_NONE_U32) {
+                $if (e == GST_NONE_U32) { e <- a.expr[rr as uint64]; } $else { e <- ast_bin(arena, GstOp::Add, e, a.expr[rr as uint64]); }
+            }
             rr <- rr + 1;
         }
+        $if (e == GST_NONE_U32) { e <- ast_const(arena, 0.0); } $else { found <- found + 1; }
+        outs.push(e);
         w <- w + 1;
     }
-    $if (outs.len() == 0) { $ret Result[AstFunction, AgFault]::Err(AgFault::ag(AgError::ERR_AG_UNUSED_INPUT, "no requested input has an adjoint")); }
-    $ret Result[AstFunction, AgFault]::Ok(AstFunction { def_id: f.def_id ^ 0xD1FF, body_root: outs[0], n_inputs: f.n_inputs, input_nodes: f.input_nodes, output_nodes: outs, class_id: 0 });
+    $if (found == 0) { $ret Result[AstFunction, AgFault]::Err(AgFault::ag(AgError::ERR_AG_UNUSED_INPUT, "no requested input has an adjoint")); }
+    # every order has an id of its own: the arena and the plan cache find functions by it
+    $ret Result[AstFunction, AgFault]::Ok(AstFunction { def_id: f.def_id + (1 <&s 48), body_root: outs[0], n_inputs: f.n_inputs, input_nodes: f.input_nodes, output_nodes: outs, class_id: 0 });
 }
 
 $struct: RecursiveGradTree {
