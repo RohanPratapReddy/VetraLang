@@ -1,0 +1,21 @@
+# [$sync]: [$all]
+$lang: 6;
+# the AVR pin and clock libraries and the reset only watchdog: compiled for the chips by run/chips, never run
+$import: devices/avr_pins;
+$import: devices/avr_clock;
+$import: devices/avr_watchdog;
+
+$fn: main() -> int64 {
+    $if (!avr_pin_output(0x23, 5)) { $ret 1; }
+    $if (!avr_pin_input(0x23, 4, true)) { $ret 2; }
+    $if (!avr_pin_set(0x23, 5, true)) { $ret 3; }
+    $if (avr_pin_read(0x23, 8)) { $ret 4; }
+    $if (!avr_port_output(0x0400, 1)) { $ret 5; }
+    $if (!avr_port_input(0x0400, 2)) { $ret 6; }
+    $if (!avr_port_set(0x0400, 1, false)) { $ret 7; }
+    $if (avr_port_read(0x0400, 9)) { $ret 8; }
+    $if (!avr_clock_prescale(AVR_CLOCK_AT_61, 1)) { $ret 9; }
+    $if (avr_main_clock_prescale(6, true)) { $ret 10; }
+    $if (!avr_reset_watchdog_start(7)) { $ret 11; }
+    $ret 0;
+}

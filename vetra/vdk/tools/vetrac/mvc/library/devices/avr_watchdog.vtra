@@ -4,12 +4,16 @@ $lang: 6;
 # sequence: an unlocking write and the new value within four clock cycles, with interrupts masked; the status register is put back after.
 # Written from the documents; never run on a chip.
 #
-# Two designs are covered, each only for the parts whose documents were read:
+# Four designs are covered, each only for the parts whose documents were read; the functions of one must not be used on a part of another:
 #   avr_watchdog_*       ATmega48A to ATmega328P, ATmega640 to ATmega2560, ATmega16U4 and ATmega32U4 (control register at data address
 #                        0x60), ATtiny25/45/85 and ATtiny24A/44A/84A (at 0x41). The program names the address; one of the two constants.
-#   attiny1614_watchdog_*  ATtiny1614, ATtiny1616 and ATtiny1617 (control block at 0x0100, unlocked through the configuration change
-#                        protection register). These functions must not be used on a part of the first group, or the other way round.
-# Other AVR parts (among them ATmega8, ATtiny26, ATmega4809, ATtiny3216 and the AVR Dx family) have no function here.
+#   avr_reset_watchdog_start (with avr_watchdog_off and avr_watchdog_feed, address 0x41)
+#                        ATmega8A and ATtiny26: reset alone, eight periods, no interrupt.
+#   attiny1614_watchdog_*  ATtiny1614, ATtiny1616, ATtiny1617, ATtiny3216, ATtiny3217, AVR128DB28/32/48/64, AVR32DB28/32/48 and
+#                        AVR64DD28/32 (control block at 0x0100, unlocked through the configuration change protection register). The name
+#                        is that of the first part it was written for.
+#   xmega_watchdog_*     XMEGA AU (control block at 0x0080, the same protection, with change enable bits of its own).
+# Other AVR parts (among them ATmega4808/4809 and AVR128DA, whose data sheets the maker's server refused) have no function here.
 
 # data address of the watchdog control register
 $const: usize AVR_WATCHDOG_AT_60 <- 0x60;
@@ -65,6 +69,17 @@ $fn: avr_watchdog_start(usize control, uint8 prescaler, bool reset, bool interru
 @cfg(target_arch = "avr")
 $fn: avr_watchdog_off(usize control) -> void { avr_watchdog_set(control, 0); }
 
+# ---- ATmega8A, ATtiny26 -----------------------------------------------------------------------------------------------------------------
+# reset after a period: prescaler 0 to 7 selects 16K to 2048K cycles of the watchdog oscillator (1 MHz at 5 V). The same timed sequence at
+# data address 0x41; these parts have neither an interrupt of the watchdog nor a fourth prescaler bit. The reset cause flag is cleared on
+# the way, which does no harm here. False, with nothing written, for a larger value
+@cfg(target_arch = "avr")
+$fn: avr_reset_watchdog_start(uint8 prescaler) -> bool {
+    $if (prescaler > 7) { $ret false; }
+    avr_watchdog_set(AVR_WATCHDOG_AT_41, prescaler | AVR_WATCHDOG_RESET);
+    $ret true;
+}
+
 # ---- ATtiny1614, ATtiny1616, ATtiny1617 ------------------------------------------------------------------------------------------------
 $const: usize ATTINY1614_WATCHDOG <- 0x0100;
 
@@ -88,8 +103,15 @@ $fn: attiny1614_watchdog_set(uint8 period, uint8 window, uint16 polls) -> bool {
     $if ((read_volatile((ATTINY1614_WATCHDOG + 1) as *uint8) & 0x80) != 0) { $ret false; }
     $var: usize control <- ATTINY1614_WATCHDOG;
     $var: uint8 value <- (window <&s 4) | period;
-    # the key 0xd8 opens a protected write for the next four instructions
-    $unsafe { $asm: ($target <- "avr", $in <- (control, value)) {
+    avr_watchdog_protected(control, value);
+    $ret true;
+}
+
+# a write to a register under configuration change protection: the key 0xd8 into CCP (I/O address 0x34) opens a protected write for the
+# next four instructions
+@cfg(target_arch = "avr")
+$fn: avr_watchdog_protected(usize address, uint8 value) -> void {
+    $unsafe { $asm: ($target <- "avr", $in <- (address, value)) {
         mov r30, r18
         mov r31, r19
         in r23, 0x3f
@@ -99,5 +121,41 @@ $fn: attiny1614_watchdog_set(uint8 period, uint8 window, uint16 polls) -> bool {
         st Z, r20
         out 0x3f, r23
     } }
+}
+
+# ---- XMEGA AU ---------------------------------------------------------------------------------------------------------------------------
+# CTRL at 0x0080: the period in bits 5 to 2, enable in bit 1, change enable in bit 0; WINCTRL at 0x0081 the same for the closed window;
+# STATUS at 0x0082, bit 0: a change still being taken over. With the lock fuse programmed CTRL cannot be changed, which no status bit
+# tells; the window can still be switched on and off.
+$const: usize XMEGA_WATCHDOG <- 0x0080;
+
+@cfg(target_feature = "avr-xmega")
+$fn: xmega_watchdog_ready(uint16 polls) -> bool {
+    $var: uint16 k <- 0;
+    $while (k < polls) {
+        $if ((read_volatile((XMEGA_WATCHDOG + 2) as *uint8) & 0x01) == 0) { $ret true; }
+        k <- k +% 1;
+    }
+    $ret false;
+}
+# period 0 to 10 selects 8 to 8192 cycles of the 1 kHz watchdog clock. False, with nothing written, for a larger value or a change still
+# pending after polls reads
+@cfg(target_feature = "avr-xmega")
+$fn: xmega_watchdog_set(uint8 period, bool enable, uint16 polls) -> bool {
+    $if (period > 10) { $ret false; }
+    $if (!xmega_watchdog_ready(polls)) { $ret false; }
+    $var: uint8 value <- (period <&s 2) | 1;
+    $if (enable) { value <- value | 2; }
+    avr_watchdog_protected(XMEGA_WATCHDOG, value);
+    $ret true;
+}
+# window mode of a running watchdog: a restart inside the closed period of 8 to 8192 cycles (period 0 to 10) resets
+@cfg(target_feature = "avr-xmega")
+$fn: xmega_watchdog_window(uint8 period, bool enable, uint16 polls) -> bool {
+    $if (period > 10) { $ret false; }
+    $if (!xmega_watchdog_ready(polls)) { $ret false; }
+    $var: uint8 value <- (period <&s 2) | 1;
+    $if (enable) { value <- value | 2; }
+    avr_watchdog_protected(XMEGA_WATCHDOG + 1, value);
     $ret true;
 }

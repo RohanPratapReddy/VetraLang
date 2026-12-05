@@ -1,0 +1,17 @@
+# [$sync]: [$all]
+$lang: 6;
+# the XMEGA watchdog, pins and clock: compiled for the chips by run/chips, never run
+$import: devices/avr_pins;
+$import: devices/avr_clock;
+$import: devices/avr_watchdog;
+
+$fn: main() -> int64 {
+    $if (!xmega_watchdog_set(5, true, 1000)) { $ret 1; }
+    $if (!xmega_watchdog_window(3, false, 1000)) { $ret 2; }
+    $if (xmega_watchdog_set(11, true, 1000)) { $ret 3; }
+    $if (xmega_clock_prescale(2, 0)) { $ret 4; }
+    $if (!xmega_clock_prescale(1, 1)) { $ret 5; }
+    $if (!avr_port_output(0x0600, 0)) { $ret 6; }
+    avr_watchdog_feed();
+    $ret 0;
+}

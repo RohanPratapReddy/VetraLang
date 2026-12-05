@@ -1,0 +1,67 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc device library: the clock prescaler of AVR parts, from the maker's data sheets and manuals. Each change is a timed sequence with
+# interrupts masked, and the status register is put back after. Only the prescaler is written: choosing a clock source, tuning it, and the
+# flash and voltage limits of a frequency are the program's. Written from the documents; never run on a chip.
+#
+#   avr_clock_prescale         classic parts with CLKPR: ATmega48A to 328P, ATmega640 to 2560, ATmega16U4/32U4 (control 0x61),
+#                              ATtiny25/45/85 and ATtiny24A/44A/84A (control 0x46)
+#   avr_main_clock_prescale    ATtiny1614/1616/1617 and 3216/3217, AVR128DB28/32/48/64, AVR32DB28/32/48, AVR64DD28/32
+#   xmega_clock_prescale       XMEGA AU
+
+$const: usize AVR_CLOCK_AT_61 <- 0x61;
+$const: usize AVR_CLOCK_AT_46 <- 0x46;
+
+# divides the system clock by 2 to the power of select (0 to 8): CLKPR gets the change enable bit alone, then the value within four cycles.
+# False, with nothing written, for a larger value
+@cfg(target_arch = "avr")
+$fn: avr_clock_prescale(usize control, uint8 select) -> bool {
+    $if (select > 8) { $ret false; }
+    $unsafe { $asm: ($target <- "avr", $in <- (control, select)) {
+        mov r30, r18
+        mov r31, r19
+        in r23, 0x3f
+        cli
+        ldi r24, 0x80
+        st Z, r24
+        st Z, r20
+        out 0x3f, r23
+    } }
+    $ret true;
+}
+
+# a write to a register under configuration change protection: the key 0xd8 into CCP (I/O address 0x34), then the value within four
+# instructions
+@cfg(target_arch = "avr")
+$fn: avr_protected_write(usize address, uint8 value) -> void {
+    $unsafe { $asm: ($target <- "avr", $in <- (address, value)) {
+        mov r30, r18
+        mov r31, r19
+        in r23, 0x3f
+        cli
+        ldi r24, 0xd8
+        out 0x34, r24
+        st Z, r20
+        out 0x3f, r23
+    } }
+}
+
+# MCLKCTRLB at 0x61: division is the field PDIV (0 to 5: by 2, 4, 8, 16, 32, 64; 8 to 12: by 6, 10, 12, 24, 48), used while enable is set.
+# False, with nothing written, for another value
+@cfg(target_arch = "avr")
+$fn: avr_main_clock_prescale(uint8 division, bool enable) -> bool {
+    $if (division > 12 || division == 6 || division == 7) { $ret false; }
+    $var: uint8 value <- division <&s 1;
+    $if (enable) { value <- value | 1; }
+    avr_protected_write(0x61, value);
+    $ret true;
+}
+
+# PSCTRL at 0x41: a is the field of prescaler A (0: by 1; the odd values 1 to 17: by 2, 4, 8, up to 512), bc that of prescalers B and C
+# (0 to 3). False, with nothing written, for another value
+@cfg(target_feature = "avr-xmega")
+$fn: xmega_clock_prescale(uint8 a, uint8 bc) -> bool {
+    $if (bc > 3 || a > 17 || (a != 0 && (a & 1) == 0)) { $ret false; }
+    avr_protected_write(0x41, (a <&s 2) | bc);
+    $ret true;
+}
