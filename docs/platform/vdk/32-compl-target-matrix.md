@@ -21,7 +21,7 @@ installed.
 | x86-64 macOS | `x86_64-macos` (refused) | not written | not written |
 | x86-64 FreeBSD | `x86_64-freebsd` (refused) | not written | not written |
 | x86-64 NetBSD, OpenBSD | no name yet (refused as unknown) | not written | not written |
-| ARM64 Linux | `aarch64-linux` | **written** (section 5) | not written |
+| ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | not written |
 | ARM64 Windows, macOS (Apple Silicon), FreeBSD | `aarch64-windows`, `aarch64-macos`, `aarch64-freebsd` (refused) | not written | not written |
 | ARM64 NetBSD, OpenBSD, Android, iOS | no name yet | not written | not written |
 | RISC-V 64 Linux | `riscv64-linux` (refused) | not written | not written |
@@ -69,10 +69,11 @@ Until a target's source is written its name stays refused. A target that is writ
 
 ## 5. ARM64 Linux as written
 
-`machinecode/aarch64_linux.vtra`. No program it produced has been executed, and no instruction encoding has been checked by an assembler or a
-disassembler (the development host has none for ARM64). What has been done: `compl` built for x86-64 compiled a small program and its own
-sources with `--target=aarch64-linux` and wrote ELF files with machine type AArch64; that shows only that the back end covers the operations
-those inputs use.
+`machinecode/aarch64_linux.vtra`. No program it produced has been executed. What has been done: the encoder was read against the published
+A64 encodings; the programs of `tests/vetrac/compl/lang` (without the refusal cases) were compiled with `--target=aarch64-linux` — 261 wrote
+an image, 7 were refused by name (layout under kernel rules, two system calls without translation, one foreign symbol) — and their code
+parts were decoded by the disassembler present on the host (`llvm-objdump-21`) without an unknown word. This is the **bytes** level: it says
+the words are instructions, not that they compute the right results. The two short forms of `mmap` were added afterwards.
 
 | Piece | Written |
 | :--- | :--- |

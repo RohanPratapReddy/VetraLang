@@ -1,7 +1,8 @@
 # [$sync]: [$all]
 # ============================================================================
-# SECTION: AArch64 Linux back end (target matrix page 32, step 1). WRITTEN, NEVER BUILT OR RUN: no program of it was executed, no
-# instruction encoding was checked by an assembler or a disassembler. Encodings follow the Arm Architecture Reference Manual (A64).
+# SECTION: AArch64 Linux back end (target matrix page 32, step 1). BYTES ONLY, NEVER RUN: no program of it was executed. Encodings follow
+# the Arm Architecture Reference Manual (A64); they were read against it, and the code of compiled test programs was decoded by a
+# disassembler without unknown words. That shows the words are instructions, not that they compute the right results.
 # ============================================================================
 # The model is that of the x86-64 back end: every temporary and local lives in a frame slot below x29; each operation loads its operands
 # into x0 and x1, computes and stores. x16, x17 are scratch for addresses and constants. Calls between functions of the program pass the
@@ -415,7 +416,8 @@ $fn: a_gen_atomic(ptr cx, ptr r) -> void {
         # 128 bits: x0 the address, which must be aligned to 16
         ai(cx, 0xF2400C1F | (0 <&s 5));
         a_bcond(cx, 0, 2);
-        ai(cx, 0xD4200000);
+        # "udf #0": the illegal instruction signal, as on x86-64
+        ai(cx, 0x00000000);
         $var: int64 top <- x_pos(cx);
         a_pair_load(cx);
         $if (sub == 9 || sub == 10) {
@@ -496,8 +498,16 @@ $fn: a_gen_syscall(ptr cx, ptr r) -> void {
         ai(cx, 0xF9000000 | (1 <&s 5) | 2);
         a_st(cx, rd(r, 16)); $ret;
     }
-    $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) { diag_emit(cx, E_UNSUPPORTED, rd(r, 48), "this short form of mmap on aarch64-linux"); $ret; }
     a_args(cx, b);
+    # the two short forms of mmap of the intermediate code: at a fixed address (address, length, protection) and anonymous memory (length)
+    $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) {
+        $var: int64 flags <- 0x32;
+        $if (b == 1) { a_mov(cx, 1, 0); a_const(cx, 0, 0); a_const(cx, 2, 3); flags <- 0x22; }
+        a_const(cx, 3, flags); a_const(cx, 4, 0 - 1); a_const(cx, 5, 0);
+        a_const(cx, 8, 222);
+        ai(cx, 0xD4000001);
+        a_st(cx, rd(r, 16)); $ret;
+    }
     $if (imm == 201) {
         # time(pointer or null): the wall clock read into 16 bytes below the stack pointer, its seconds returned and stored
         ai(cx, 0xD10043FF);

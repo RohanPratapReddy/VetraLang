@@ -10727,6 +10727,21 @@ $fn: stmt_keyword(ptr cx) -> bool {
     $if (name_is(p, n, "unsafe")) { lex_next(cx); parse_block(cx); $ret true; }
     $ret false;
 }
+# the current token is the "{" after a "do" that follows a "while" loop: is it a "do { } while (c);" statement of its own rather than the
+# completion block of the loop? It is when a "while (c)" follows the block and no "{" follows that condition. The place is left unchanged
+$fn: do_block_is_loop(ptr cx) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    skip_brace_group(cx);
+    skip_semis(cx);
+    $var: bool own <- false;
+    $if (kw2(cx, "$while", "while")) {
+        lex_next(cx);
+        $if (tok_is_op(cx, op1(40))) { skip_group(cx); own <- !tok_is_op(cx, op1(123)); }
+    }
+    lex_restore(cx, sv);
+    $ret own;
+}
 $fn: stmt_while(ptr cx) -> void {
     $var: int64 lhead <- vir_new_label(cx);
     $var: int64 lnat <- vir_new_label(cx);
@@ -10755,7 +10770,7 @@ $fn: stmt_while(ptr cx) -> void {
     skip_semis(cx);
     $if (kw2(cx, "$do", "do")) {
         lex_next(cx);
-        $if (tok_is_op(cx, op1(123))) {
+        $if (tok_is_op(cx, op1(123)) && !do_block_is_loop(cx)) {
             wr(cx, P_REACH, 1);
             parse_block(cx);
         } $else { lex_restore(cx, wsv); }
