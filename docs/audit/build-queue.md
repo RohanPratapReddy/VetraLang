@@ -17,21 +17,22 @@ Items with new owner decisions come first.
 
 | Order | Item | Design | Code | Open work |
 | :--- | :--- | :--- | :--- | :--- |
-| 1 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
-| 2 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
-| 3 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
-| 4 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal units f984b25f7, e8d01c0ad); rest of signals and the other `docs/std/math` pages; self test case 10 |
-| 5 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
-| 6 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
-| 7 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index fetch and memory probe 8c28c499d); package forms and add-on signature wait for the owner |
-| 8 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (fourteenth pass e41e29ab2); recheck VF-60 once committed |
-| 9 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (build signals 2ec7a6756); `$vetrac_version`, `$bench` and coverage wait for the compiler |
-| 10 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (fourteenth pass 1ba19b0cd); switches for `vetra test`, rest of the explain registry, `doc --open`, `$shared_settings`, relocatable install, strict sandbox; manifest key, `VETRAC_FLAGS` and `vcmd` unit tests wait for the owner |
+| 1 | executor step D1 (owner, 2026-12-05) | `docs/platform/vvm` pages 36 to 39 and 45 | `vdk/vre/vvm` | the present executor sources build again and their tests pass; takes the next free slot |
+| 2 | sealing | `docs/platform/seal` | `vdk/tools/vetrac/{encrypt,ec,seal}` | S list; not resumed: the permission check refused the request, waits for the owner |
+| 3 | installation key limits | `docs/audit/installation-key.md`, `docs/platform/seal` | `vdk/tools/vetrac/{seal,encrypt}`, `.github/workflows/release-key.yml` | K list |
+| 4 | naming and directory | `docs/platform/vndi` | `vlib/vndi` | N list (9952f8023); directory attributes stay unauthenticated until an authenticated transport exists |
+| 5 | structures and mathematics | `structures.vcf`, `docs/std/math` outside adv-math-calc | `vlib/_base/{algorithm,container,math}` | M list (signal units f984b25f7, e8d01c0ad); rest of signals and the other `docs/std/math` pages; self test case 10 |
+| 6 | virtualization | `docs/non-std/virt` | `vetra/others/virt` | V list (module serialization 3e82858f2); module descriptor and listings, host function memory access; compiler tiers and vendor roots blocked; `wasm_test.vtra` waits for the owner |
+| 7 | engines (built by `compl`, kept minimal) and lookups | `docs/engines` | `vdk/engines`, `vdk/lookups` | E list (pass 11, 5c0e260b4, 231ad235c); `gst` and `ag` pass only under the in-tree leniency: make them pass the strict checks; `ag/qz`, most of `ag/al`, forward mode unexercised |
+| 8 | runtime environment | `docs/platform/vre` | `vdk/vre` except vlib and vvm | V list (index fetch and memory probe 8c28c499d); package forms and add-on signature wait for the owner |
+| 9 | vulnerability prevention | `docs/vulnerability-prevention` | areas no running item owns | P list (fourteenth pass e41e29ab2); recheck VF-60 once committed |
+| 10 | development tools | `docs/platform/vdk` tool pages | `vdk/tools` | T list (build signals 2ec7a6756); `$vetrac_version`, `$bench` and coverage wait for the compiler |
+| 11 | `vetra` command line | `docs/cli` | `vdk/tools/vcmd` | C list (fourteenth pass 1ba19b0cd); switches for `vetra test`, rest of the explain registry, `doc --open`, `$shared_settings`, relocatable install, strict sandbox; let `VETRAC_FLAGS` add only restricting switch words, no manifest key (accepted 2026-12-05); `vcmd` unit tests wait for the owner |
 
 ## Held until the compiler is complete
 | Order | Item | Design | Code |
 | :--- | :--- | :--- | :--- |
-| A | debugger and executor | `docs/platform/vvm` pages 1 to 15 and 36 to 39, `docs/cli/vetra-debug-execute-and-checkpoint-cli.md`, `docs/engines/{debug,execution,interpreter}-engine.md` | `vdk/vre/vvm`, `vdk/tools/vdb` |
+| A | debugger and executor (step D1 released 2026-12-05) | `docs/platform/vvm` pages 1 to 15 and 36 to 39, `docs/cli/vetra-debug-execute-and-checkpoint-cli.md`, `docs/engines/{debug,execution,interpreter}-engine.md` | `vdk/vre/vvm`, `vdk/tools/vdb` |
 | B | rest of the virtual machine | `docs/platform/vvm` compression, compute and memory, model pages | `vdk/vre/vvm` |
 | C | bootstrap | `docs/vetra` | `vdk/tools/vetrac/seed` |
 | D | library plan phases C to G | [library-plan.md](library-plan.md) | all libraries |
@@ -513,9 +514,14 @@ Compiler pass, after the exit hook: the effect of C `*(T*)&x` (as in the fast in
 - WebAssembly: one `deterministic` switch stays for clocks and random bytes. The other choices the passes made and marked as theirs (`mvc` types, runtime release layout, virtualization) stand.
 - Ledger: revert the weak `vetra_module` rewrites (family folder evidence that defines none of the old names, `docs-and-data.md`), keeping a copy of the edited files outside the repository first (done 2026-12-04: 56,333 rows; copies in `/root/vetra_backups/ledger-2026-12-04/`).
 
+## Owner decisions of 2026-12-05 ("follow recommended")
+
+- Python style wrapper: the recommendations of [indented layout](../platform/vdk/26-indented-layout-front-end.md) Section 13 and [dynamic values](../platform/vvm/45-dynamic-values-interpreter.md) Section 10 are accepted. The compiler pass codes it now, before its other pending items.
+- Executor step D1 (make `vdk/vre/vvm` build again) starts in the next free slot, without waiting for the compiler to be complete. The rest of the debugger and executor stays held.
+- Compiler feature switches: no manifest key yet; `VETRAC_FLAGS` may add only restricting words (command line).
+- GPU communication: the compiler designs a construct after the wrapper work.
+
 ## For the owner
-- Compiler feature switches in manifests: no design defines a key. Recommended: no manifest key yet; let `VETRAC_FLAGS` add only the restricting words (`--disable`, `--preset=kernel`).
-- GPU communication: `compl` has no construct for GPU calls, so the kernels cannot use any yet. Recommended: the compiler designs one after the python style design page.
 - `$shared_settings` in workspace manifests stays refused: the design gives no order between it and the profiles (development tools, 1a4f111b0).
 - Compiler regression programs and the security pass: not run by it (ninth pass); an approval passed on by the coordinating session does not clear a refusal made to that pass. Needs the owner's own word ("run the regression programs"). The compiler and `mvc` passes run these programs in their own checks.
 - Integer `/`, stage two: after the compiler's stage one (c88184eeb), `vlib`, engines, lookups, translational, `mvc` sources, `vcmd`, development tools, runtime programs and `others/virt` still need migrating (`compl --lib --check --integer-slash` lists places) before `/` can give a float.

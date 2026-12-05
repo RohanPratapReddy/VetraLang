@@ -3,7 +3,8 @@
 Status: **design, nothing built** (2026-12-05). Compiler switches `python_layout` and `dynamic_values` exist, are off, and `--enable` of either is
 refused. Interpreter side: [`../vvm/45-dynamic-values-interpreter.md`](../vvm/45-dynamic-values-interpreter.md).
 
-Rows marked **proposed** are choices of this design, not owner decisions. They are collected in Section 13.
+Rows marked **proposed** were choices of this design. The owner accepted the recommendations on 2026-12-05 (Section 13); building them is queued
+for the compiler pass.
 
 ## 1. What the owner asked (2026-12-04)
 
@@ -203,9 +204,9 @@ rewritten program: `class` needs `classes`, a parent needs `inheritance`, list a
 | L5 | formatter and tools | L2 | formatting twice changes nothing |
 | D1 to D4 | dynamic level | interpreter page, Section 9 | see there |
 
-## 13. Open decisions (recommendation first)
+## 13. Decisions (recommendations accepted by the owner, 2026-12-05)
 
-| Question | Recommendation | Other choice |
+| Question | Decision | Not taken |
 | :--- | :--- | :--- |
 | How a file is marked | a `$layout:` first statement in a `.vtra` file | a second file ending |
 | Annotations in the layout level | required on parameters and results | infer across functions (slow, unclear errors) |

@@ -3,7 +3,7 @@
 Status: **design, nothing built** (2026-12-05). The executor in `vdk/vre/vvm` is held until the compiler is complete, and on 2026-12-04 parts of it
 did not compile. Source layout and spellings: [`../vdk/26-indented-layout-front-end.md`](../vdk/26-indented-layout-front-end.md).
 
-Rows marked **proposed** are choices of this design, not owner decisions.
+Rows marked **proposed** were choices of this design. The owner accepted the recommendations on 2026-12-05 (Section 10).
 
 ## 1. Scope
 
@@ -124,9 +124,9 @@ Speed is not a goal of the first version: every operation is a checked call. An 
 Section 17.1) as 12 to 16 times slower than native code on loop and call heavy typed programs; that is not a measurement of the present sources,
 and dynamic programs can be expected to be slower again.
 
-## 10. Open decisions (recommendation first)
+## 10. Decisions (recommendations accepted by the owner, 2026-12-05)
 
-| Question | Recommendation | Other choice |
+| Question | Decision | Not taken |
 | :--- | :--- | :--- |
 | Integer size | 64 bits, overflow raises | unlimited integers from the start |
 | Release of memory | counting with a cycle collector | tracing collector only |
