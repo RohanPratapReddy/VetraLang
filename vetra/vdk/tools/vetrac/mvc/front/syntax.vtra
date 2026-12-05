@@ -1329,6 +1329,11 @@ $fn: listed_name(ptr list, ptr r) -> bool {
 # register nobody keeps): the narrow forms of the saved x86_64 registers, and names of ARM64 and RISC-V that saved_register_bit does not see
 $fn: other_spelling_bit(ptr cx, ptr at, ptr r) -> int64 {
     $var: int64 t <- rd(cx, X_TARGET);
+    $if (t == TARGET_X86) {
+        $if (byte_at(r, 0) == 37) { r <- r + 1; }
+        $if (listed_name("esp sp spl ebp bp bpl ", r)) { fail(cx, at, "bad_assembly", "the stack and frame pointers (esp, ebp) cannot be clobbered"); }
+        $ret 0;
+    }
     $if (t == TARGET_X86_64) {
         $if (byte_at(r, 0) == 37) { r <- r + 1; }
         $if (listed_name("rbx ebx bx bl bh ", r)) { $ret 1; }
