@@ -38,11 +38,11 @@ $fn: object_of(ptr path, int64 machine) -> bool {
     $var: ptr b <- file_bytes();
     $ret bytes_equal(b + 1, "ELF", 3) && load_u8(b + 4) == 1 && load_u8(b + 5) == 1 && load_u16(b + 16) == 1 && load_u16(b + 18) as int64 == machine;
 }
-$fn: one(ptr mvc, ptr folder, int64 k, ptr kind, ptr name) -> void {
+$fn: one(ptr mvc, ptr folder, int64 k, ptr kind, ptr name) -> void { built(mvc, k, kind, name, joined(joined(folder, "/parts/"), name)); }
+$fn: built(ptr mvc, int64 k, ptr kind, ptr name, ptr source) -> void {
     $var: ptr target <- target_option(k);
     $var: int64 machine <- ARM;
     $if (k == 0) { machine <- RISCV; }
-    $var: ptr source <- joined(joined(folder, "/parts/"), name);
     $if (build(mvc, target, kind, source, "first.o") != 0) {
         $var: int64 n <- file_read("build.log");
         $if (n > 0) { print(file_bytes()); }
@@ -65,6 +65,8 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         one(mvc, folder, k, "--build=development", "narrow_words.vtra");
         one(mvc, folder, k, "--build=production", "narrow_words.vtra");
         one(mvc, folder, k, "--build=development", "narrow_core.vtra");
+        # the core facade of the toolkit, with the standstill of the target
+        built(mvc, k, "--build=development", "core toolkit", joined(root, "/vetra/vdk/vre/vlib/mvc/core/vpi.vtra"));
         # ARMv6-M has no exclusive access, which the refusal cases name
         $if (k != 1) {
             one(mvc, folder, k, "--build=development", "narrow_atomics.vtra");

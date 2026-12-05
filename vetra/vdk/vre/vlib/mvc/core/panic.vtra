@@ -36,6 +36,20 @@ $fn: panic_stand() -> void {
         wfi
     } } }
 }
+@cfg(target_arch = "riscv32")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "riscv32") {
+        wfi
+    } } }
+}
+# Cortex-M: interrupts of configurable priority are masked first
+@cfg(target_arch = "arm")
+$fn: panic_stand() -> void {
+    $loop { $unsafe { $asm: ($target <- "thumb") {
+        cpsid i
+        wfi
+    } } }
+}
 
 $fn: panic(&mut PanicReport r, ptr message) -> void {
     $if (!r.saying) {

@@ -82,6 +82,11 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=riscv64")) { wr(cx, X_TARGET, TARGET_RISCV64); }
         $else $if (str_eq(w, "--target=riscv32")) { wr(cx, X_TARGET, TARGET_RISCV32); }
         $else $if (cortex_core(w) != 0) { wr(cx, X_TARGET, TARGET_THUMB); wr(cx, X_CORE, cortex_core(w)); }
+        $else $if (value_of(w, "--target=") as int64 != 0) {
+            put_str(2, w);
+            put_str(2, "\n");
+            die("error[unsupported_target]: no back end for this target. Built: x86_64, arm64 (aarch64), riscv64, riscv32, armv6m, armv7m, armv7em, armv8m-base, armv8m-main. AVR, Xtensa and every other target are not built");
+        }
         $else $if (str_eq(w, "--float=scalar")) { wr(cx, X_FLOAT, 1); }
         $else $if (str_eq(w, "--float=off")) { wr(cx, X_FLOAT, 0); }
         $else $if (str_eq(w, "--red-zone=off")) { }
