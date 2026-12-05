@@ -1,0 +1,67 @@
+$lang: 6;
+# status: 0
+# WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
+# $async functions, $handle, $await and $yield; wakers, cancellation and the polling executor of library/core/async.
+$import: user;
+$import: parts/tools;
+$import: core/async;
+
+$async $fn: sum_later(uint32 a, uint32 b) -> uint32 {
+    $yield;
+    $ret a + b;
+}
+# a local and a loop that must survive suspensions
+$async $fn: count_up(uint32 limit) -> uint32 {
+    $var: uint32 total <- 0;
+    $var: uint32 k <- 0;
+    $while (k < limit) {
+        $var: uint32 next <- $await sum_later(total, k);
+        total <- next;
+        k <- k + 1;
+    }
+    $ret total;
+}
+$async $fn: stoppable(*CancelSource stop, *uint32 turns) -> void {
+    $while (!cancel_source_is_cancelled(stop)) {
+        turns[0] <- turns[0] + 1;
+        $yield;
+    }
+}
+$fn: main() -> int64 {
+    $var: $handle[uint32] first <- count_up(10);
+    $var: uint32 total <- $await first;
+    check(total == 45, "wrong sum", "count_up");
+    check($await first == 45, "a finished task answers again", "count_up");
+    $var: $handle[uint32] second <- sum_later(2, 3);
+    check(!mvc_task_poll(second), "finished before the suspension", "sum_later");
+    check(mvc_task_poll(second), "not finished after it", "sum_later");
+    check(mvc_task_result(second) == 5, "wrong result", "sum_later");
+    $var: MvcWaker waker;
+    waker.woken <- 0;
+    $var: $handle[void] waiting <- mvc_woken_times(&waker, 2);
+    check(!mvc_task_poll(waiting), "done without a wake", "waker");
+    mvc_wake(&waker);
+    check(!mvc_task_poll(waiting), "done after one wake of two", "waker");
+    mvc_wake(&waker);
+    check(mvc_task_poll(waiting), "not done after two wakes", "waker");
+    $var: CancelSource stop;
+    cancel_source_new(&stop);
+    $var: uint32 turns <- 0;
+    $var: $handle[void] runner <- stoppable(&stop, &turns);
+    $var: $handle[uint32] third <- count_up(3);
+    $var: Arr[ptr:2] slots;
+    $var: MvcExecutor executor;
+    mvc_executor_init(&executor, (&slots[0]) as *ptr, 2);
+    check(mvc_executor_add(&executor, runner), "no room", "executor");
+    check(mvc_executor_add(&executor, third), "no room", "executor");
+    $var: uint32 rounds <- 0;
+    $while (mvc_executor_poll(&executor) != 0 && rounds < 100) {
+        rounds <- rounds + 1;
+        $if (rounds == 5) { cancel_source_cancel(&stop); }
+    }
+    check(rounds < 100, "never finished", "executor");
+    check(turns == 5, "wrong number of turns", "cancel");
+    check(mvc_task_result(third) == 3, "wrong sum", "executor");
+    $if (test_failures != 0) { $ret 1; }
+    $ret 0;
+}
