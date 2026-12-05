@@ -55,7 +55,7 @@ $fn: driver_usage() -> void {
     out_str(2, "  --integer-slash          refuse \"/\" between integers in the libraries and tools of the tree too\n");
     out_str(2, "  --strict-tree            the ownership and shared reference rules of programs for the libraries, engines, kernels and tools of the tree too\n");
     out_str(2, "  --disable=name,name      switch language features off in the program: exceptions classes inheritance dynamic_dispatch containers\n                           generics state_machines async floats simd tensors gpu python_layout dynamic_values\n  --enable=name            switch on a feature that is off by default (python_layout, dynamic_values)\n  --preset=kernel          the kernel rules for the program (always on for the kernels of the tree)\n");
-    out_str(2, "  -o file                  output file\n  --target=name            x86_64-linux (default); aarch64-linux, riscv64-linux, x86_64 and aarch64 -freebsd,\n                           -netbsd, -openbsd, aarch64-android, x86_64-windows (written, never run)\n  -O0 .. -O3               optimisation level\n");
+    out_str(2, "  -o file                  output file\n  --target=name            x86_64-linux (default); aarch64-linux, riscv64-linux, x86_64 and aarch64 -freebsd,\n                           -netbsd, -openbsd, aarch64-android, x86_64-windows, x86_64 and aarch64\n                           -macos (written, never run)\n  -O0 .. -O3               optimisation level\n");
     out_str(2, "  --profile=dev|release    checks of the generated code\n  --check                  compile and check, write nothing\n  --ssa                    block parameters from the frame slots\n");
     out_str(2, "  --emit-vbf file          write the VBF container\n  --from-vbf file          back end alone, on a container (trusted as native code: check its signature first)\n  --emit-dcvbf             write the DCVBF recovery sections\n  --no-tree                no source tree sections\n");
     out_str(2, "  --lib                    a library (no main)\n  --no-prelude             without the prelude\n  --stats                  statistics\n  --help                   this text\n");
@@ -317,11 +317,12 @@ $fn: main(int64 argc, ptr argv) -> int64 {
         i <- i + 1;
     }
     $if (target_android(cx)) { out_str(2, "compl: note: the aarch64-android target is written and has never been run on a device; do not trust its output\n"); }
-    $if (rd(cx, C_TARGET) > 3 && !target_bsd(cx) && !target_android(cx) && !target_win(cx)) {
-        out_str(2, "compl: the back end for the target '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is not part of this build (built: x86_64-linux; written, never run: aarch64-linux, riscv64-linux, and x86_64 and aarch64 -freebsd, -netbsd, -openbsd, aarch64-android, x86_64-windows)\n");
+    $if (rd(cx, C_TARGET) > 3 && !target_bsd(cx) && !target_android(cx) && !target_win(cx) && !target_mac(cx)) {
+        out_str(2, "compl: the back end for the target '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is not part of this build (built: x86_64-linux; written, never run: aarch64-linux, riscv64-linux, and x86_64 and aarch64 -freebsd, -netbsd, -openbsd, aarch64-android, x86_64-windows, x86_64-macos, aarch64-macos)\n");
         $ret 2;
     }
     $if (target_win(cx)) { out_str(2, "compl: note: the back end for 'x86_64-windows' is written and has never been run on that system; do not trust its output\n"); }
+    $if (target_mac(cx)) { out_str(2, "compl: note: the back end for '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is written and has never been run on that system; do not trust its output\n"); }
     $if (target_bsd(cx)) { out_str(2, "compl: note: the back end for '"); out_str(2, target_name(rd(cx, C_TARGET) - 1)); out_str(2, "' is written and has never been run on that system; do not trust its output\n"); }
     $if (rd(cx, C_TARGET) == 2) { out_str(2, "compl: note: the aarch64-linux back end is written and has never been run or checked; do not trust its output\n"); }
     $if (rd(cx, C_TARGET) == 3) { out_str(2, "compl: note: the riscv64-linux back end is written and has never been run or checked; do not trust its output\n"); }

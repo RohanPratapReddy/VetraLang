@@ -1,0 +1,796 @@
+# [$sync]: [$all]
+# compl: macOS on x86-64 (target number 6) and on Apple silicon (7). WRITTEN, NEVER RUN ON A MAC. The instruction selection, frames and
+# calls between compiled functions are those of the x86-64 and the ARM64 back ends. A program calls no kernel directly: the calls the
+# intermediate code names by their x86-64 Linux numbers go to routines of this file, which call the functions of "libSystem" through a table
+# the system's loader fills, or they are refused by name.
+# The image is a position independent Mach-O executable with an ad hoc code signature this file computes: SHA-256 of every 4096 bytes, no
+# identity, no key. Nothing of an Apple developer account is used, and the signature proves nothing about who built the program.
+# Layout and values: "mach-o/loader.h", "mach/machine.h", "osfmk/kern/cs_blobs.h", "bsd/sys/fcntl.h", "mman.h", "errno.h" and the checks of
+# the kernel's loader and of dyld, read from the published sources of Apple on 2026-12-05; clock numbers from "time.h" of its C library.
+#
+# What a program gets, in the numbers of the intermediate code:
+#   read, write, pread, pwrite, readv, writev, close, lseek, dup, dup2, pipe, fsync, fdatasync (as fsync), ftruncate
+#   open, openat      the flags are translated; O_DIRECT and every flag without a counterpart refuse the call (-22)
+#   chdir, getcwd, mkdir, rmdir, unlink, rename, readlink, access, chmod, fchmod
+#   mmap              flags translated; "fixed without replacing" refuses the call
+#   munmap, mprotect  the pages of Apple silicon are 16384 bytes: an address that is not a multiple of that is refused by the system
+#   sched_yield, getpid, getppid, getuid, getgid, geteuid, getegid, gettid, exit and exit_group (both end the process)
+#   getrandom         "getentropy", at most 256 bytes a call
+#   clock_gettime     real time and monotonic; time; nanosleep
+#   $extern           symbols bound from libSystem when the program starts; on Apple silicon a variadic function is refused (its variadic
+#                     arguments travel on the stack there, which is not written)
+# Not written: file information (stat), directory entries, sockets, signals, events, process and thread creation, "$asm" blocks that enter a
+# kernel. Not examined: coroutines and routines (their stack switch is x86-64 code written into a page at run time and their guard page is
+# 4096 bytes, neither of which Apple silicon takes).
+$const: int64 MAC_X86 <- 6;
+$const: int64 MAC_A64 <- 7;
+$const: int64 MAC_STATE_SLOT <- 56;
+$const: int64 MAC_ERRNO_LAST <- 105;
+# the base address of the image and the room of the header and load commands before the code
+$const: int64 MAC_BASE <- 4294967296;
+$const: int64 MAC_HEAD <- 16384;
+$const: int64 MAC_PAGE <- 16384;
+$const: int64 MAC_NAMES_CAP <- 128;
+$const: int64 MAC_NUMBERS <- 512;
+# the state record
+$const: int64 MS_NIMP <- 0;
+$const: int64 MS_NCALL <- 8;
+$const: int64 MS_NGOT <- 16;
+$const: int64 MS_ERRNO <- 24;
+$const: int64 MS_NAMES <- 32;
+$const: int64 MS_ROUT <- 40;
+$const: int64 MS_CALLS <- 48;
+$const: int64 MS_GOT <- 56;
+
+$fn: target_mac_x86(ptr cx) -> bool { $ret rd(cx, C_TARGET) == MAC_X86; }
+$fn: target_mac_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == MAC_A64; }
+$fn: target_mac(ptr cx) -> bool { $ret target_mac_x86(cx) || target_mac_a64(cx); }
+$fn: mac_state(ptr cx) -> ptr { $ret rd(rd(cx, X_TRAP) as ptr, MAC_STATE_SLOT) as ptr; }
+
+# the index of an imported function in the table the loader fills
+$fn: mac_import(ptr cx, ptr name) -> int64 {
+    $var: ptr s <- mac_state(cx);
+    $var: ptr names <- rd(s, MS_NAMES) as ptr;
+    $var: int64 n <- rd(s, MS_NIMP);
+    $var: int64 len <- str_len(name);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr have <- rd(names, i * 8) as ptr;
+        $if (str_len(have) == len && mem_eq(have, name, len)) { $ret i; }
+        i <- i + 1;
+    }
+    $if (n >= MAC_NAMES_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "imported functions"); $sys_exit(1); }
+    wr(names, n * 8, name as int64);
+    wr(s, MS_NIMP, n + 1);
+    $ret n;
+}
+# a call of an imported function: through its word of the table, whose address is filled in when the image is laid out
+$fn: mac_got_call(ptr cx, ptr name) -> void {
+    $var: int64 imp <- mac_import(cx, name);
+    $var: ptr s <- mac_state(cx);
+    $var: int64 n <- rd(s, MS_NGOT);
+    $if (n >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "calls of the system"); $sys_exit(1); }
+    $var: ptr list <- rd(s, MS_GOT) as ptr;
+    $if (target_mac_a64(cx)) {
+        wr(list, n * 16, x_pos(cx));
+        # adrp x16; add x16, x16; ldr x16, [x16]; blr x16
+        ai(cx, 0x90000010); ai(cx, 0x91000210); ai(cx, 0xF9400210); ai(cx, 0xD63F0200);
+    } $else {
+        ebytes2(cx, 0xFF, 0x15);
+        wr(list, n * 16, x_pos(cx));
+        e32(cx, 0);
+    }
+    wr(list, n * 16 + 8, imp);
+    wr(s, MS_NGOT, n + 1);
+}
+
+# the function of libSystem behind the call with the Linux number nr, 0 when there is none
+$fn: mac_function(int64 nr) -> ptr {
+    $match (nr) {
+        0 => { $ret "_read"; } 1 => { $ret "_write"; } 2 => { $ret "_open"; } 3 => { $ret "_close"; } 8 => { $ret "_lseek"; }
+        9 => { $ret "_mmap"; } 10 => { $ret "_mprotect"; } 11 => { $ret "_munmap"; } 17 => { $ret "_pread"; } 18 => { $ret "_pwrite"; }
+        19 => { $ret "_readv"; } 20 => { $ret "_writev"; } 21 => { $ret "_access"; } 22 => { $ret "_pipe"; } 24 => { $ret "_sched_yield"; }
+        32 => { $ret "_dup"; } 33 => { $ret "_dup2"; } 35 => { $ret "_nanosleep"; } 39 => { $ret "_getpid"; } 60 => { $ret "__exit"; }
+        74 => { $ret "_fsync"; } 75 => { $ret "_fsync"; } 77 => { $ret "_ftruncate"; } 79 => { $ret "_getcwd"; } 80 => { $ret "_chdir"; }
+        82 => { $ret "_rename"; } 83 => { $ret "_mkdir"; } 84 => { $ret "_rmdir"; } 87 => { $ret "_unlink"; } 89 => { $ret "_readlink"; }
+        90 => { $ret "_chmod"; } 91 => { $ret "_fchmod"; } 102 => { $ret "_getuid"; } 104 => { $ret "_getgid"; }
+        107 => { $ret "_geteuid"; } 108 => { $ret "_getegid"; } 110 => { $ret "_getppid"; } 186 => { $ret "_pthread_threadid_np"; }
+        201 => { $ret "_clock_gettime"; } 228 => { $ret "_clock_gettime"; } 231 => { $ret "__exit"; } 257 => { $ret "_openat"; }
+        318 => { $ret "_getentropy"; }
+        _ => { }
+    }
+    $ret 0 as ptr;
+}
+# how the result comes back: 0 a 32 bit integer, -1 with "errno" on failure; 1 the same in 64 bits; 2 an unsigned 32 bit value that cannot fail
+$fn: mac_result_kind(int64 nr) -> int64 {
+    $if (nr == 0 || nr == 1 || nr == 8 || nr == 9 || nr == 17 || nr == 18 || nr == 19 || nr == 20 || nr == 89) { $ret 1; }
+    $if (nr == 39 || nr == 102 || nr == 104 || nr == 107 || nr == 108 || nr == 110) { $ret 2; }
+    $ret 0;
+}
+# the Linux number of the macOS error n; an error Linux has no name for becomes the nearest one, or EIO
+$fn: mac_errno(int64 n) -> int64 {
+    $if (n <= 10 || (n >= 12 && n <= 34)) { $ret n; }
+    $if (n >= 36 && n <= 61) {
+        $if (n == 36) { $ret 115; }
+        $if (n == 37) { $ret 114; }
+        $ret n + 50;
+    }
+    $match (n) {
+        11 => { $ret 35; } 35 => { $ret 11; } 62 => { $ret 40; } 63 => { $ret 36; } 64 => { $ret 112; } 65 => { $ret 113; } 66 => { $ret 39; }
+        67 => { $ret 11; } 68 => { $ret 87; } 69 => { $ret 122; } 70 => { $ret 116; } 71 => { $ret 66; } 77 => { $ret 37; } 78 => { $ret 38; }
+        79 => { $ret 22; } 80 => { $ret 13; } 81 => { $ret 13; } 84 => { $ret 75; } 89 => { $ret 125; } 90 => { $ret 43; } 91 => { $ret 42; }
+        92 => { $ret 84; } 93 => { $ret 61; } 94 => { $ret 74; } 95 => { $ret 72; } 96 => { $ret 61; } 97 => { $ret 67; } 98 => { $ret 63; }
+        99 => { $ret 60; } 100 => { $ret 71; } 101 => { $ret 62; } 102 => { $ret 95; } 104 => { $ret 131; } 105 => { $ret 130; }
+        _ => { }
+    }
+    $ret 5;
+}
+# takes the positive error number in rax or x0 and gives the negative Linux one
+$fn: mac_errno_stub(ptr cx) -> void {
+    wr(mac_state(cx), MS_ERRNO, x_pos(cx));
+    $if (target_mac_a64(cx)) {
+        # cmp x0, #last; b.hi beyond; adr x1, table; ldrb w0, [x1, x0]; neg x0, x0; ret; beyond: mov x0, #-5; ret
+        ai(cx, 0xF100001F | (MAC_ERRNO_LAST <&s 10));
+        a_bcond(cx, 8, 5);
+        ai(cx, 0x100000C1); ai(cx, 0x38606820); ai(cx, 0xCB0003E0); ai(cx, 0xD65F03C0);
+        ai(cx, 0x92800080); ai(cx, 0xD65F03C0);
+    } $else {
+        # cmp rax, last; ja beyond; lea rcx, [table]; movzx eax, byte [rcx + rax]; neg rax; ret; beyond: mov rax, -5; ret
+        ebytes3(cx, 0x48, 0x83, 0xF8); eb(cx, MAC_ERRNO_LAST);
+        ebytes2(cx, 0x77, 0x0F);
+        ebytes3(cx, 0x48, 0x8D, 0x0D); e32(cx, 16);
+        ebytes4(cx, 0x0F, 0xB6, 0x04, 0x01);
+        ebytes3(cx, 0x48, 0xF7, 0xD8);
+        eb(cx, 0xC3);
+        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 5);
+        eb(cx, 0xC3);
+    }
+    $var: int64 k <- 0;
+    $while (k <= MAC_ERRNO_LAST) { eb(cx, mac_errno(k)); k <- k + 1; }
+    $while ((x_pos(cx) & 15) != 0) { eb(cx, 0); }
+}
+
+# the pairs "Linux flag bit, macOS value" of "open" by index; the bit is -1 beyond the last
+$fn: mac_open_bit(int64 i) -> int64 {
+    $match (i) { 0 => { $ret 6; } 1 => { $ret 7; } 2 => { $ret 8; } 3 => { $ret 9; } 4 => { $ret 10; } 5 => { $ret 11; } 6 => { $ret 12; }
+        7 => { $ret 16; } 8 => { $ret 17; } 9 => { $ret 19; } 10 => { $ret 20; } _ => { } }
+    $ret 0 - 1;
+}
+$fn: mac_open_value(int64 i) -> int64 {
+    $match (i) { 0 => { $ret 0x200; } 1 => { $ret 0x800; } 2 => { $ret 0x20000; } 3 => { $ret 0x400; } 4 => { $ret 0x8; } 5 => { $ret 0x4; }
+        6 => { $ret 0x400000; } 7 => { $ret 0x100000; } 8 => { $ret 0x100; } 9 => { $ret 0x1000000; } 10 => { $ret 0x80; } _ => { } }
+    $ret 0;
+}
+# the Linux flags that have a translation: the access mode, the bits above and O_LARGEFILE, which says nothing on a 64 bit system
+$fn: mac_open_known() -> int64 {
+    $var: int64 m <- 3 | 0x8000;
+    $var: int64 i <- 0;
+    $while (mac_open_bit(i) >= 0) { m <- m | (1 <&s mac_open_bit(i)); i <- i + 1; }
+    $ret m;
+}
+
+# ---- x86-64 -------------------------------------------------------------------------------------------------------------------------------
+# the open flags in ecx translated into eax; the place of the jump to the refusal is returned
+$fn: mac_x_open_flags(ptr cx) -> int64 {
+    ebytes2(cx, 0x89, 0xC8);
+    ebytes3(cx, 0x83, 0xE0, 0x03);
+    $var: int64 i <- 0;
+    $while (mac_open_bit(i) >= 0) { fb_flag(cx, 1 <&s mac_open_bit(i), mac_open_value(i)); i <- i + 1; }
+    ebytes2(cx, 0xF7, 0xC1); e32(cx, ~mac_open_known());
+    $ret fb_refuse_if(cx);
+}
+# the mmap flags in ecx translated into eax: shared, private and fixed stay, anonymous moves; the hints for reserving, populating, growing and
+# stacks are left out; anything else ("fixed without replacing" included) refuses the call
+$fn: mac_x_map_flags(ptr cx) -> int64 {
+    ebytes2(cx, 0x89, 0xC8);
+    ebytes3(cx, 0x83, 0xE0, 0x13);
+    fb_flag(cx, 0x20, 0x1000);
+    ebytes2(cx, 0xF7, 0xC1); e32(cx, ~(0x1 | 0x2 | 0x10 | 0x20 | 0x100 | 0x4000 | 0x8000 | 0x20000));
+    $ret fb_refuse_if(cx);
+}
+# a near jump with the given first bytes ("0F 8x" or "E9"), patched by mac_x_here
+$fn: mac_x_jcc(ptr cx, int64 cond) -> int64 { ebytes2(cx, 0x0F, cond); $var: int64 at <- x_pos(cx); e32(cx, 0); $ret at; }
+$fn: mac_x_jmp(ptr cx) -> int64 { eb(cx, 0xE9); $var: int64 at <- x_pos(cx); e32(cx, 0); $ret at; }
+$fn: mac_x_here(ptr cx, int64 at) -> void { patch32(cx, at, x_pos(cx) - (at + 4)); }
+# the error of a call of libSystem: "*__error()" through the table of numbers, into rax
+$fn: mac_x_errno(ptr cx) -> void {
+    mac_got_call(cx, "___error");
+    ebytes2(cx, 0x8B, 0x00);
+    eb(cx, 0xE8); e32(cx, rd(mac_state(cx), MS_ERRNO) - (x_pos(cx) + 4));
+}
+# One routine: rdi, rsi, rdx, r10, r8, r9 hold the arguments as for the Linux kernel and are kept, as the kernel keeps them; rcx and r11 are
+# lost; the result is in rax, a failure as a negative Linux number
+$fn: mac_x_routine(ptr cx, int64 nr) -> void {
+    # push rbp; mov rbp, rsp; push rdi, rsi, rdx, r10, r8, r9; and rsp, -16; sub rsp, 32
+    eb(cx, 0x55); ebytes3(cx, 0x48, 0x89, 0xE5);
+    ebytes3(cx, 0x57, 0x56, 0x52); ebytes2(cx, 0x41, 0x52); ebytes2(cx, 0x41, 0x50); ebytes2(cx, 0x41, 0x51);
+    ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0); ebytes4(cx, 0x48, 0x83, 0xEC, 0x20);
+    $var: int64 bad <- 0 - 1;
+    $if (nr == 2) {
+        ebytes2(cx, 0x89, 0xF1); bad <- mac_x_open_flags(cx); ebytes2(cx, 0x89, 0xC6);
+    } $else $if (nr == 257) {
+        # cmp edi, -100; jne over; mov edi, -2 (the working folder)
+        ebytes3(cx, 0x83, 0xFF, 0x9C); ebytes2(cx, 0x75, 0x05); eb(cx, 0xBF); e32(cx, 0 - 2);
+        ebytes2(cx, 0x89, 0xD1); bad <- mac_x_open_flags(cx); ebytes2(cx, 0x89, 0xC2);
+    } $else $if (nr == 9) {
+        ebytes3(cx, 0x44, 0x89, 0xD1); bad <- mac_x_map_flags(cx); ebytes3(cx, 0x41, 0x89, 0xC2);
+    } $else $if (nr == 228) {
+        # test edi, edi; je done; cmp edi, 1; jne refuse; mov edi, 6
+        ebytes2(cx, 0x85, 0xFF); ebytes2(cx, 0x74, 0x0E); ebytes3(cx, 0x83, 0xFF, 0x01);
+        bad <- fb_refuse_if(cx);
+        eb(cx, 0xBF); e32(cx, 6);
+    } $else $if (nr == 318) {
+        # at most 256 bytes: cmp rsi, 256; jbe over; mov esi, 256; mov [rsp], rsi
+        ebytes3(cx, 0x48, 0x81, 0xFE); e32(cx, 256); ebytes2(cx, 0x76, 0x05); eb(cx, 0xBE); e32(cx, 256);
+        ebytes4(cx, 0x48, 0x89, 0x34, 0x24);
+    } $else $if (nr == 186) {
+        # mov rsi, rsp; xor edi, edi
+        ebytes3(cx, 0x48, 0x89, 0xE6); ebytes2(cx, 0x31, 0xFF);
+    } $else $if (nr == 201) {
+        ebytes3(cx, 0x48, 0x89, 0xE6); ebytes2(cx, 0x31, 0xFF);
+    }
+    # the fourth argument of a C function is in rcx
+    ebytes3(cx, 0x4C, 0x89, 0xD1);
+    # a variadic function ("open", "openat") is told that no vector register is used
+    ebytes2(cx, 0x31, 0xC0);
+    mac_got_call(cx, mac_function(nr));
+    $if (nr == 60 || nr == 231) { ebytes2(cx, 0x0F, 0x0B); $ret; }
+    $var: int64 kind <- mac_result_kind(nr);
+    $if (nr == 79) {
+        # test rax, rax; jnz fine
+        ebytes3(cx, 0x48, 0x85, 0xC0);
+        $var: int64 fine <- mac_x_jcc(cx, 0x85);
+        mac_x_errno(cx);
+        $var: int64 over <- mac_x_jmp(cx);
+        mac_x_here(cx, fine);
+        # the Linux call answers the length with the end byte: mov rdi, rax; call strlen; inc rax
+        ebytes3(cx, 0x48, 0x89, 0xC7);
+        mac_got_call(cx, "_strlen");
+        ebytes3(cx, 0x48, 0xFF, 0xC0);
+        mac_x_here(cx, over);
+    } $else $if (kind == 2) {
+        ebytes2(cx, 0x89, 0xC0);
+    } $else {
+        $if (kind == 0) { ebytes3(cx, 0x48, 0x63, 0xC0); }
+        # cmp rax, -1; jne fine
+        ebytes4(cx, 0x48, 0x83, 0xF8, 0xFF);
+        $var: int64 fine2 <- mac_x_jcc(cx, 0x85);
+        mac_x_errno(cx);
+        $var: int64 over2 <- mac_x_jmp(cx);
+        mac_x_here(cx, fine2);
+        $if (nr == 318 || nr == 186) { ebytes4(cx, 0x48, 0x8B, 0x04, 0x24); }
+        $if (nr == 201) {
+            # mov rax, [rsp]; mov rcx, [rbp-8]; test rcx, rcx; jz over; mov [rcx], rax
+            ebytes4(cx, 0x48, 0x8B, 0x04, 0x24); ebytes4(cx, 0x48, 0x8B, 0x4D, 0xF8);
+            ebytes3(cx, 0x48, 0x85, 0xC9); ebytes2(cx, 0x74, 0x03); ebytes3(cx, 0x48, 0x89, 0x01);
+        }
+        mac_x_here(cx, over2);
+    }
+    # lea rsp, [rbp-48]; pop r9, r8, r10, rdx, rsi, rdi, rbp; ret
+    $var: int64 leave <- x_pos(cx);
+    ebytes4(cx, 0x48, 0x8D, 0x65, 0xD0);
+    ebytes2(cx, 0x41, 0x59); ebytes2(cx, 0x41, 0x58); ebytes2(cx, 0x41, 0x5A); ebytes3(cx, 0x5A, 0x5E, 0x5F); ebytes2(cx, 0x5D, 0xC3);
+    $if (bad >= 0) {
+        mac_x_here(cx, bad);
+        # mov rax, -22; jmp leave
+        ebytes3(cx, 0x48, 0xC7, 0xC0); e32(cx, 0 - 22);
+        eb(cx, 0xE9); e32(cx, leave - (x_pos(cx) + 4));
+    }
+}
+
+# ---- ARM64 --------------------------------------------------------------------------------------------------------------------------------
+# the open flags in register s translated in place; the place of the branch to the refusal is returned
+$fn: mac_a_open_flags(ptr cx, int64 s) -> int64 {
+    # and x10, xs, #3
+    ai(cx, 0x92400400 | (s <&s 5) | 10);
+    $var: int64 i <- 0;
+    $while (mac_open_bit(i) >= 0) {
+        # tbz xs, #bit, over
+        $var: int64 skip <- a_fwd(cx, 0x36000000 | (mac_open_bit(i) <&s 19) | s);
+        a_const(cx, 11, mac_open_value(i));
+        a3(cx, 0xAA000000, 10, 10, 11);
+        a_here(cx, skip);
+        i <- i + 1;
+    }
+    # tst xs, x11; b.ne refuse
+    a_const(cx, 11, 0xFFFFFFFF & ~mac_open_known());
+    a3(cx, 0xEA000000, 31, s, 11);
+    $var: int64 bad <- a_fwd(cx, 0x54000001);
+    a_mov(cx, s, 10);
+    $ret bad;
+}
+# the mmap flags in x3, as for x86-64
+$fn: mac_a_map_flags(ptr cx) -> int64 {
+    a_const(cx, 11, 0xFFFFFFFF & ~(0x1 | 0x2 | 0x10 | 0x20 | 0x100 | 0x4000 | 0x8000 | 0x20000));
+    a3(cx, 0xEA000000, 31, 3, 11);
+    $var: int64 bad <- a_fwd(cx, 0x54000001);
+    # and x10, x3, #3; and x9, x3, #0x10; orr
+    ai(cx, 0x92400400 | (3 <&s 5) | 10);
+    ai(cx, 0x927C0000 | (3 <&s 5) | 9);
+    a3(cx, 0xAA000000, 10, 10, 9);
+    # tbz x3, #5, over; orr x10, x10, #0x1000 through x11
+    $var: int64 skip <- a_fwd(cx, 0x36000000 | (5 <&s 19) | 3);
+    a_const(cx, 11, 0x1000);
+    a3(cx, 0xAA000000, 10, 10, 11);
+    a_here(cx, skip);
+    a_mov(cx, 3, 10);
+    $ret bad;
+}
+$fn: mac_a_errno(ptr cx) -> void {
+    mac_got_call(cx, "___error");
+    # ldr w0, [x0]; bl translate
+    ai(cx, 0xB9400000);
+    $var: int64 at <- x_pos(cx);
+    ai(cx, 0x94000000 | (((rd(mac_state(cx), MS_ERRNO) - at) / 4) & 0x3FFFFFF));
+}
+# One routine: x0.. hold the arguments, the result is in x0, a failure as a negative Linux number. Compiled code keeps nothing in registers
+# across a call
+$fn: mac_a_routine(ptr cx, int64 nr) -> void {
+    # stp x29, x30, [sp, #-48]!; mov x29, sp
+    ai(cx, 0xA9BD7BFD); ai(cx, 0x910003FD);
+    $var: int64 bad <- 0 - 1;
+    $if (nr == 2) {
+        bad <- mac_a_open_flags(cx, 1);
+        # the mode is a variadic argument, which this system takes on the stack: sub sp, #16; str x2, [sp]
+        ai(cx, 0xD10043FF); ai(cx, 0xF90003E2);
+    } $else $if (nr == 257) {
+        # cmn w0, #100; b.ne over; mov x0, #-2 (the working folder)
+        ai(cx, 0x3100001F | (100 <&s 10));
+        $var: int64 other <- a_fwd(cx, 0x54000001);
+        a_const(cx, 0, 0 - 2);
+        a_here(cx, other);
+        bad <- mac_a_open_flags(cx, 2);
+        ai(cx, 0xD10043FF); ai(cx, 0xF90003E3);
+    } $else $if (nr == 9) {
+        bad <- mac_a_map_flags(cx);
+    } $else $if (nr == 228) {
+        # cbz x0, done; cmp w0, #1; b.ne refuse; mov x0, #6
+        $var: int64 real <- a_fwd(cx, 0xB4000000);
+        ai(cx, 0x7100001F | (1 <&s 10));
+        bad <- a_fwd(cx, 0x54000001);
+        a_const(cx, 0, 6);
+        a_here(cx, real);
+    } $else $if (nr == 318) {
+        # cmp x1, #256; b.ls over; mov x1, #256; str x1, [sp, #16]
+        ai(cx, 0xF100001F | (256 <&s 10) | (1 <&s 5));
+        $var: int64 few <- a_fwd(cx, 0x54000009);
+        a_const(cx, 1, 256);
+        a_here(cx, few);
+        ai(cx, 0xF9000BE1);
+    } $else $if (nr == 186) {
+        # add x1, sp, #16; mov x0, #0
+        ai(cx, 0x910043E1); a_const(cx, 0, 0);
+    } $else $if (nr == 201) {
+        # str x0, [sp, #32]; mov x0, #0; add x1, sp, #16
+        ai(cx, 0xF90013E0); a_const(cx, 0, 0); ai(cx, 0x910043E1);
+    }
+    mac_got_call(cx, mac_function(nr));
+    $if (nr == 60 || nr == 231) { ai(cx, 0xD4200000); $ret; }
+    $var: int64 kind <- mac_result_kind(nr);
+    $if (nr == 79) {
+        # cbnz x0, fine
+        $var: int64 fine <- a_fwd(cx, 0xB5000000);
+        mac_a_errno(cx);
+        $var: int64 over <- a_fwd(cx, 0x14000000);
+        a_here(cx, fine);
+        mac_got_call(cx, "_strlen");
+        # add x0, x0, #1
+        ai(cx, 0x91000400);
+        a_here(cx, over);
+    } $else $if (kind == 2) {
+        ai(cx, 0x2A0003E0);
+    } $else {
+        $if (kind == 0) { ai(cx, 0x93407C00); }
+        # cmn x0, #1; b.ne fine
+        ai(cx, 0xB100041F);
+        $var: int64 fine2 <- a_fwd(cx, 0x54000001);
+        mac_a_errno(cx);
+        $var: int64 over2 <- a_fwd(cx, 0x14000000);
+        a_here(cx, fine2);
+        $if (nr == 318 || nr == 186) { ai(cx, 0xF9400BE0); }
+        $if (nr == 201) {
+            # ldr x0, [sp, #16]; ldr x9, [sp, #32]; cbz x9, over; str x0, [x9]
+            ai(cx, 0xF9400BE0); ai(cx, 0xF94013E9); ai(cx, 0xB4000000 | (2 <&s 5) | 9); ai(cx, 0xF9000120);
+        }
+        a_here(cx, over2);
+    }
+    # mov sp, x29; ldp x29, x30, [sp], #48; ret
+    $var: int64 leave <- x_pos(cx);
+    ai(cx, 0x910003BF); ai(cx, 0xA8C37BFD); ai(cx, 0xD65F03C0);
+    $if (bad >= 0) {
+        a_here(cx, bad);
+        a_const(cx, 0, 0 - 22);
+        a_b(cx, (leave - x_pos(cx)) / 4);
+    }
+}
+
+# ---- the calls of a program ----------------------------------------------------------------------------------------------------------------
+# remembers that the instruction about to be written (ARM64 "bl") or the distance at the given place (x86-64 "call") calls the routine of nr
+$fn: mac_note_call(ptr cx, int64 at, int64 nr) -> void {
+    $var: ptr s <- mac_state(cx);
+    $var: int64 n <- rd(s, MS_NCALL);
+    $if (n >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "calls of the system"); $sys_exit(1); }
+    $var: ptr list <- rd(s, MS_CALLS) as ptr;
+    wr(list, n * 16, at); wr(list, n * 16 + 8, nr);
+    wr(s, MS_NCALL, n + 1);
+}
+$fn: mac_known(ptr cx, int64 nr, int64 pos) -> bool {
+    $if (nr >= 0 && nr < MAC_NUMBERS && mac_function(nr) as int64 != 0) { $ret true; }
+    out_str(2, "compl: macos: no routine for the system call with the x86-64 Linux number "); out_dec(cx, 2, nr); out_str(2, "\n");
+    diag_emit(cx, E_UNSUPPORTED, pos, "this system call on macos (no routine over the functions of libSystem is written for it)");
+    $ret false;
+}
+# x86-64: the arguments are in the registers of the Linux call
+$fn: mac_x_call(ptr cx, int64 nr, int64 pos) -> void {
+    $if (!mac_known(cx, nr, pos)) { $ret; }
+    eb(cx, 0xE8);
+    mac_note_call(cx, x_pos(cx), nr);
+    e32(cx, 0);
+}
+# ARM64: the whole VIR instruction
+$fn: mac_a_syscall(ptr cx, ptr r) -> void {
+    $var: int64 imm <- rd(r, 40);
+    $var: int64 b <- rd(r, 32);
+    a_args(cx, b);
+    $var: int64 nr <- imm;
+    # the two short forms of mmap of the intermediate code: at a fixed address (address, length, protection) and anonymous memory (length)
+    $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) {
+        $var: int64 flags <- 0x32;
+        $if (b == 1) { a_mov(cx, 1, 0); a_const(cx, 0, 0); a_const(cx, 2, 3); flags <- 0x22; }
+        a_const(cx, 3, flags); a_const(cx, 4, 0 - 1); a_const(cx, 5, 0);
+        nr <- 9;
+    }
+    $if (!mac_known(cx, nr, rd(r, 48))) { $ret; }
+    mac_note_call(cx, x_pos(cx), nr);
+    ai(cx, 0x94000000);
+    a_st(cx, rd(r, 16));
+}
+
+# ---- start and end of the code ---------------------------------------------------------------------------------------------------------------
+# the call of "_exit": the process ends with all its threads; nothing of the C library runs
+$fn: mac_leave(ptr cx) -> void {
+    mac_got_call(cx, "__exit");
+    $if (target_mac_a64(cx)) { ai(cx, 0xD4200000); } $else { ebytes2(cx, 0x0F, 0x0B); }
+}
+# the entry and the trap stubs. dyld calls the entry as a C function with the argument count and vector; the environment follows the vector
+$fn: mac_begin(ptr cx) -> void {
+    wr(cx, X_CODE, arena_alloc(cx, CODE_CAP) as int64);
+    wr(cx, X_LEN, CODE_BASE);
+    wr(cx, X_CFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_SFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_GFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_TRAP, arena_alloc(cx, 64) as int64);
+    $var: ptr s <- arena_alloc(cx, 64);
+    mem_zero(s, 64);
+    wr(rd(cx, X_TRAP) as ptr, MAC_STATE_SLOT, s as int64);
+    wr(s, MS_NAMES, arena_alloc(cx, MAC_NAMES_CAP * 8) as int64);
+    $var: ptr rout <- arena_alloc(cx, MAC_NUMBERS * 8);
+    mem_zero(rout, MAC_NUMBERS * 8);
+    wr(s, MS_ROUT, rout as int64);
+    wr(s, MS_CALLS, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(s, MS_GOT, arena_alloc(cx, FIX_CAP * 16) as int64);
+    wr(cx, X_START, x_pos(cx));
+    $var: bool arm <- target_mac_a64(cx);
+    $if (arm) { a_const(cx, 29, 0); } $else { ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0); }
+    wr(cx, X_NCFIX, 1);
+    $if (arm) {
+        wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx));
+        ai(cx, 0x94000000);
+    } $else {
+        eb(cx, 0xE8);
+        wr(rd(cx, X_CFIX) as ptr, 0, x_pos(cx));
+        e32(cx, 0);
+    }
+    wr(rd(cx, X_CFIX) as ptr, 8, 0 - 1);
+    # with foreign symbols the C streams are flushed before the process ends
+    $if (ext_symbols(cx) > 0) {
+        $if (arm) { a_mov(cx, 19, 0); a_const(cx, 0, 0); mac_got_call(cx, "_fflush"); a_mov(cx, 0, 19); }
+        $else { ebytes3(cx, 0x48, 0x89, 0xC3); ebytes2(cx, 0x31, 0xFF); mac_got_call(cx, "_fflush"); ebytes3(cx, 0x48, 0x89, 0xD8); }
+    }
+    $if (!arm) { ebytes3(cx, 0x48, 0x89, 0xC7); }
+    mac_leave(cx);
+    # trap stubs: the same exit codes as on Linux
+    $var: int64 k <- 1;
+    $while (k <= 5) {
+        wr(rd(cx, X_TRAP) as ptr, k * 8, x_pos(cx));
+        $if (arm) { a_const(cx, 0, 132 + k); } $else { ebytes4(cx, 0x48, 0x83, 0xE4, 0xF0); eb(cx, 0xBF); e32(cx, 132 + k); }
+        mac_leave(cx);
+        k <- k + 1;
+    }
+}
+# after the functions: the translation of errors, a routine for every call the program makes, and the calls of them
+$fn: mac_routines(ptr cx) -> void {
+    $var: bool arm <- target_mac_a64(cx);
+    $if (!arm) { $while ((x_pos(cx) & 15) != 0) { eb(cx, 0xCC); } }
+    mac_errno_stub(cx);
+    $var: ptr s <- mac_state(cx);
+    $var: ptr rout <- rd(s, MS_ROUT) as ptr;
+    $var: ptr calls <- rd(s, MS_CALLS) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(s, MS_NCALL)) {
+        $var: int64 at <- rd(calls, i * 16);
+        $var: int64 nr <- rd(calls, i * 16 + 8);
+        $if (rd(rout, nr * 8) == 0) {
+            wr(rout, nr * 8, x_pos(cx));
+            $if (arm) { mac_a_routine(cx, nr); } $else { mac_x_routine(cx, nr); }
+        }
+        $var: int64 to <- rd(rout, nr * 8);
+        $if (arm) {
+            $var: int64 d <- (to - at) / 4;
+            $if (d >= 33554432 || d < 0 - 33554432) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "a call farther than 128 megabytes"); }
+            patch32(cx, at, 0x94000000 | (d & 0x3FFFFFF));
+        } $else { patch32(cx, at, to - (at + 4)); }
+        i <- i + 1;
+    }
+    $while ((x_pos(cx) & 15) != 0) { eb(cx, 0); }
+}
+
+# ---- the image ---------------------------------------------------------------------------------------------------------------------------
+$fn: mac_up(int64 v) -> int64 { $ret (v + MAC_PAGE - 1) & (0 - MAC_PAGE); }
+$fn: mac_be32(ptr c, int64 at, int64 v) -> void {
+    store_u8(c + at, ((v >&s 24) & 255) as uint8); store_u8(c + at + 1, ((v >&s 16) & 255) as uint8);
+    store_u8(c + at + 2, ((v >&s 8) & 255) as uint8); store_u8(c + at + 3, (v & 255) as uint8);
+}
+$fn: mac_be64(ptr c, int64 at, int64 v) -> void { mac_be32(c, at, (v >&s 32) & 0xFFFFFFFF); mac_be32(c, at + 4, v & 0xFFFFFFFF); }
+# an unsigned number in groups of seven bits; the place behind it is returned
+$fn: mac_uleb(ptr c, int64 at, int64 v) -> int64 {
+    $loop {
+        $var: int64 b <- v & 127;
+        v <- v >&s 7;
+        $if (v == 0) { store_u8(c + at, b as uint8); $break; }
+        store_u8(c + at, (b | 128) as uint8);
+        at <- at + 1;
+    }
+    $ret at + 1;
+}
+# one rebase of a pointer at the offset in the segment
+$fn: mac_rebase(ptr c, int64 at, int64 seg, int64 off) -> int64 {
+    store_u8(c + at, (0x20 | seg) as uint8);
+    at <- mac_uleb(c, at + 1, off);
+    store_u8(c + at, 0x51);
+    $ret at + 1;
+}
+# the binding of the word at the offset in the segment to a symbol of the first library; "under" asks for the underscore of C names
+$fn: mac_bind(ptr c, int64 at, int64 seg, int64 off, ptr name, bool under) -> int64 {
+    store_u8(c + at, 0x11); store_u8(c + at + 1, 0x40);
+    at <- at + 2;
+    $if (under) { store_u8(c + at, 95); at <- at + 1; }
+    $var: int64 n <- str_len(name);
+    mem_copy(c + at, name, n);
+    store_u8(c + at + n, 0);
+    at <- at + n + 1;
+    store_u8(c + at, 0x51); store_u8(c + at + 1, (0x70 | seg) as uint8);
+    at <- mac_uleb(c, at + 2, off);
+    store_u8(c + at, 0x90);
+    $ret at + 1;
+}
+# the head of a segment command with n sections; the place of the first section is returned
+$fn: mac_segment(ptr h, int64 at, ptr name, int64 vm, int64 vsize, int64 off, int64 fsize, int64 prot, int64 n, int64 flags) -> int64 {
+    put32(h, at, 0x19); put32(h, at + 4, 72 + n * 80);
+    mem_copy(h + at + 8, name, str_len(name));
+    put64(h, at + 24, vm); put64(h, at + 32, vsize); put64(h, at + 40, off); put64(h, at + 48, fsize);
+    put32(h, at + 56, prot); put32(h, at + 60, prot); put32(h, at + 64, n); put32(h, at + 68, flags);
+    $ret at + 72;
+}
+$fn: mac_section(ptr h, int64 at, ptr name, ptr seg, int64 addr, int64 size, int64 off, int64 align, int64 flags) -> int64 {
+    mem_copy(h + at, name, str_len(name)); mem_copy(h + at + 16, seg, str_len(seg));
+    put64(h, at + 32, addr); put64(h, at + 40, size); put32(h, at + 48, off); put32(h, at + 52, align); put32(h, at + 64, flags);
+    $ret at + 80;
+}
+# the address in the image that a stored pointer of the compiler's relocation list stands for
+$fn: mac_target(ptr cx, int64 t, int64 pool_vm, int64 data_vm) -> int64 {
+    $if (t >= RELOC_DATA) { $ret data_vm + (t - RELOC_DATA); }
+    $if (t >= RELOC_FN) {
+        $var: int64 fi <- t - RELOC_FN;
+        $if (fi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, fi), 40) < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, 0, "a global holds the address of a function without code"); $ret 0; }
+        $ret MAC_BASE + MAC_HEAD + rd(fn_rec(cx, fi), 40);
+    }
+    $ret pool_vm + t;
+}
+# The image: __TEXT (header, load commands, code; read and execute), __DATA_CONST (the constant data with the method tables and the table of
+# imports; written by the loader alone, then read only), __DATA (globals; never executable), __LINKEDIT (rebases, bindings, the signature)
+$fn: macho_write(ptr cx) -> void {
+    $var: ptr c <- rd(cx, X_CODE) as ptr;
+    $var: int64 code_len <- rd(cx, X_LEN);
+    $var: ptr s <- mac_state(cx);
+    $var: bool arm <- target_mac_a64(cx);
+    $var: int64 ro_len <- rd(cx, Y_STR_LEN);
+    $var: int64 got_off <- (ro_len + 15) & -16;
+    $var: int64 nimp <- rd(s, MS_NIMP);
+    $var: int64 gsize <- rd(cx, Y_GSIZE);
+    $var: int64 ginit <- 0;
+    $if (gsize > 0) { ginit <- rd(cx, Y_GINIT); }
+    $var: int64 text_size <- mac_up(MAC_HEAD + code_len);
+    $var: int64 const_size <- mac_up(got_off + nimp * 8 + 1);
+    $var: int64 data_off <- text_size + const_size;
+    $var: int64 data_file <- mac_up(ginit + 1);
+    $var: int64 data_vsize <- mac_up(gsize + 1);
+    $if (data_vsize < data_file) { data_vsize <- data_file; }
+    $var: int64 link_off <- data_off + data_file;
+    $var: int64 link_vm <- MAC_BASE + data_off + data_vsize;
+    $var: int64 pool_vm <- MAC_BASE + text_size;
+    $var: int64 data_vm <- MAC_BASE + data_off;
+    $if (text_size > CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret; }
+    # the pointers the loader has to move and the words it has to fill: their number bounds the room of the link tables
+    $var: int64 nbind <- nimp;
+    $var: int64 nreb <- rd(cx, Y_NRELOC);
+    $var: int64 name_bytes <- nimp * 40;
+    $var: int64 o <- ext_next(cx, 0);
+    $while (o >= 0) {
+        $var: ptr rec <- rd(cx, Y_GDATA) as ptr + o;
+        nreb <- nreb + 1;
+        $if (rd(rec, 32) == 1) { nbind <- nbind + 1; name_bytes <- name_bytes + str_len(rec + 56) + 2; }
+        o <- ext_next(cx, o + 16);
+    }
+    $var: int64 link_cap <- nreb * 16 + nbind * 24 + name_bytes + 4096;
+    $var: int64 hashed_max <- link_off + link_cap;
+    $var: int64 total_cap <- hashed_max + (hashed_max / 4096 + 2) * 32 + 4096;
+    $if (total_cap > 2 * CODE_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, 0); $ret; }
+    $var: ptr img <- arena_alloc(cx, total_cap);
+    mem_zero(img, total_cap);
+    # code, constants and globals; the references of the code to constants, globals and imports are filled while it is still apart
+    $var: int64 gi <- 0;
+    $while (gi < rd(cx, X_NGFIX)) {
+        be_data_fix(cx, rd(rd(cx, X_GFIX) as ptr, gi * 16), data_off - MAC_HEAD + rd(rd(cx, X_GFIX) as ptr, gi * 16 + 8));
+        gi <- gi + 1;
+    }
+    $var: int64 si <- 0;
+    $while (si < rd(cx, X_NSFIX)) {
+        be_data_fix(cx, rd(rd(cx, X_SFIX) as ptr, si * 16), text_size - MAC_HEAD + rd(rd(cx, X_SFIX) as ptr, si * 16 + 8));
+        si <- si + 1;
+    }
+    $var: ptr got <- rd(s, MS_GOT) as ptr;
+    $var: int64 ni <- 0;
+    $while (ni < rd(s, MS_NGOT)) {
+        be_data_fix(cx, rd(got, ni * 16), text_size - MAC_HEAD + got_off + rd(got, ni * 16 + 8) * 8);
+        ni <- ni + 1;
+    }
+    mem_copy(img + MAC_HEAD + CODE_BASE, c + CODE_BASE, code_len - CODE_BASE);
+    mem_copy(img + text_size, rd(cx, Y_STR_BASE) as ptr, ro_len);
+    $if (ginit > 0) { mem_copy(img + data_off, rd(cx, Y_GDATA) as ptr, ginit); }
+    # every stored pointer gets its address at the preferred base and an entry in the rebase list; segment 2 is __DATA_CONST, 3 is __DATA
+    $var: ptr link <- img + link_off;
+    store_u8(link, 0x11);
+    $var: int64 lp <- 1;
+    $var: int64 rl <- 0;
+    $while (rl < rd(cx, Y_NRELOC)) {
+        $var: int64 rat <- rd(rd(cx, Y_RELOC) as ptr, rl * 16);
+        $var: int64 rtg <- rd(rd(cx, Y_RELOC) as ptr, rl * 16 + 8);
+        $if (rat >= RELOC_GLOBAL) {
+            $var: int64 ga <- rat - RELOC_GLOBAL;
+            $if (ga + 8 > ginit) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "an address in a global without a stored value"); $ret; }
+            put64(img, data_off + ga, mac_target(cx, rtg, pool_vm, data_vm));
+            lp <- mac_rebase(link, lp, 3, ga);
+        } $else $if (rtg >= 8589934592) {
+            $var: int64 rfi <- rtg - 8589934592;
+            $if (rfi >= rd(cx, Y_FN_COUNT) || rd(fn_rec(cx, rfi), 40) < 0) { diag_emit(cx, E_UNDEFINED_SYMBOL, 0, "method table entry has no code"); }
+            $else { put64(img, text_size + rat, MAC_BASE + MAC_HEAD + rd(fn_rec(cx, rfi), 40)); lp <- mac_rebase(link, lp, 2, rat); }
+        } $else { put64(img, text_size + rat, pool_vm + rtg); lp <- mac_rebase(link, lp, 2, rat); }
+        rl <- rl + 1;
+    }
+    # the records of foreign symbols and assembly blocks hold the address of their piece of code, written for the fixed base of an ELF image
+    o <- ext_next(cx, 0);
+    $while (o >= 0) {
+        $var: ptr rec2 <- rd(cx, Y_GDATA) as ptr + o;
+        put64(img, data_off + o + 8, rd(rec2, 8) - ELF_BASE + MAC_BASE + MAC_HEAD);
+        lp <- mac_rebase(link, lp, 3, o + 8);
+        o <- ext_next(cx, o + 16);
+    }
+    store_u8(link + lp, 0);
+    $var: int64 rebase_size <- (lp + 8) & -8;
+    # the bindings: the imports of the run time, then the symbols of the program
+    $var: int64 bp <- rebase_size;
+    $var: ptr names <- rd(s, MS_NAMES) as ptr;
+    ni <- 0;
+    $while (ni < nimp) {
+        bp <- mac_bind(link, bp, 2, got_off + ni * 8, rd(names, ni * 8) as ptr, false);
+        ni <- ni + 1;
+    }
+    o <- ext_next(cx, 0);
+    $while (o >= 0) {
+        $var: ptr rec3 <- rd(cx, Y_GDATA) as ptr + o;
+        $if (rd(rec3, 32) == 1) { bp <- mac_bind(link, bp, 3, o + 16, rec3 + 56, true); }
+        o <- ext_next(cx, o + 16);
+    }
+    store_u8(link + bp, 0);
+    $var: int64 bind_end <- (bp + 8) & -8;
+    # an empty symbol table (the loader goes by the bindings) with a string table of eight bytes; the signature starts at a multiple of 16
+    $var: int64 sym_off <- bind_end;
+    $var: int64 sig_off <- link_off + ((sym_off + 8 + 15) & -16);
+    $var: ptr ident <- "compl-output";
+    $var: int64 ident_len <- str_len(ident) + 1;
+    $var: int64 slots <- (sig_off + 4095) / 4096;
+    $var: int64 hash_at <- 88 + ident_len;
+    $var: int64 cd_len <- hash_at + slots * 32;
+    $var: int64 sig_len <- (20 + cd_len + 15) & -16;
+    $var: int64 total <- sig_off + sig_len;
+    $if (total > total_cap) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "the signature"); $ret; }
+    # ---- header and load commands
+    $var: ptr h <- img;
+    put32(h, 0, 0xFEEDFACF);
+    $if (arm) { put32(h, 4, 0x0100000C); put32(h, 8, 0); } $else { put32(h, 4, 0x01000007); put32(h, 8, 3); }
+    # an executable: no undefined references left to the static linker, for dyld, two level names, position independent
+    put32(h, 12, 2); put32(h, 24, 0x200085);
+    $var: int64 at <- 32;
+    at <- mac_segment(h, at, "__PAGEZERO", 0, MAC_BASE, 0, 0, 0, 0, 0);
+    at <- mac_segment(h, at, "__TEXT", MAC_BASE, text_size, 0, text_size, 5, 1, 0);
+    at <- mac_section(h, at, "__text", "__TEXT", MAC_BASE + MAC_HEAD + CODE_BASE, code_len - CODE_BASE, MAC_HEAD + CODE_BASE, 4, 0x80000400);
+    at <- mac_segment(h, at, "__DATA_CONST", pool_vm, const_size, text_size, const_size, 3, 2, 0x10);
+    at <- mac_section(h, at, "__const", "__DATA_CONST", pool_vm, ro_len, text_size, 4, 0);
+    at <- mac_section(h, at, "__got", "__DATA_CONST", pool_vm + got_off, nimp * 8, text_size + got_off, 3, 0);
+    at <- mac_segment(h, at, "__DATA", data_vm, data_vsize, data_off, data_file, 3, 2, 0);
+    $var: int64 first <- (ginit + 15) & -16;
+    $var: int64 rest <- 0;
+    $if (gsize > first) { rest <- gsize - first; }
+    at <- mac_section(h, at, "__data", "__DATA", data_vm, ginit, data_off, 4, 0);
+    # the zero filled rest of the globals; its place in the file is none
+    at <- mac_section(h, at, "__bss", "__DATA", data_vm + first, rest, 0, 4, 1);
+    at <- mac_segment(h, at, "__LINKEDIT", link_vm, mac_up(total - link_off), link_off, total - link_off, 1, 0, 0);
+    # LC_DYLD_INFO_ONLY
+    put32(h, at, 0x80000022); put32(h, at + 4, 48);
+    put32(h, at + 8, link_off); put32(h, at + 12, rebase_size); put32(h, at + 16, link_off + rebase_size); put32(h, at + 20, bind_end - rebase_size);
+    at <- at + 48;
+    # LC_SYMTAB, LC_DYSYMTAB
+    put32(h, at, 2); put32(h, at + 4, 24); put32(h, at + 8, link_off + sym_off); put32(h, at + 12, 0); put32(h, at + 16, link_off + sym_off); put32(h, at + 20, 8);
+    at <- at + 24;
+    put32(h, at, 0xB); put32(h, at + 4, 80);
+    at <- at + 80;
+    # LC_LOAD_DYLINKER
+    put32(h, at, 0xE); put32(h, at + 4, 32); put32(h, at + 8, 12); mem_copy(h + at + 12, "/usr/lib/dyld", 13);
+    at <- at + 32;
+    # LC_UUID, filled from the hash of the image below
+    $var: int64 uuid_at <- at + 8;
+    put32(h, at, 0x1B); put32(h, at + 4, 24);
+    at <- at + 24;
+    # LC_BUILD_VERSION: macOS, 11.0 or later
+    put32(h, at, 0x32); put32(h, at + 4, 24); put32(h, at + 8, 1); put32(h, at + 12, 0x000B0000); put32(h, at + 16, 0x000B0000);
+    at <- at + 24;
+    # LC_MAIN: the place of the entry in the file
+    put32(h, at, 0x80000028); put32(h, at + 4, 24); put64(h, at + 8, MAC_HEAD + rd(cx, X_START));
+    at <- at + 24;
+    # LC_LOAD_DYLIB: libSystem
+    put32(h, at, 0xC); put32(h, at + 4, 56); put32(h, at + 8, 24); put32(h, at + 12, 2); put32(h, at + 16, 0x00010000); put32(h, at + 20, 0x00010000);
+    mem_copy(h + at + 24, "/usr/lib/libSystem.B.dylib", 26);
+    at <- at + 56;
+    # LC_CODE_SIGNATURE
+    put32(h, at, 0x1D); put32(h, at + 4, 16); put32(h, at + 8, sig_off); put32(h, at + 12, sig_len);
+    at <- at + 16;
+    put32(h, 16, 14); put32(h, 20, at - 32);
+    $if (at > MAC_HEAD) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "load commands"); $ret; }
+    $if (rd(cx, C_ERRORS) > 0) { $ret; }
+    # the identifier of the image: 16 bytes of the hash of everything before the signature, marked as a name made from a hash
+    $var: ptr digest <- arena_alloc(cx, 32);
+    $var: ptr sha <- sha_new(cx);
+    sha_update(sha, img, sig_off as uint64);
+    sha_final(sha, digest);
+    mem_copy(img + uuid_at, digest, 16);
+    store_u8(img + uuid_at + 6, ((load_u8(digest + 6) as int64 & 15) | 0x50) as uint8);
+    store_u8(img + uuid_at + 8, ((load_u8(digest + 8) as int64 & 63) | 0x80) as uint8);
+    # ---- the signature: a superblob holding one code directory; all its numbers have the high byte first
+    $var: ptr sig <- img + sig_off;
+    mac_be32(sig, 0, 0xFADE0CC0); mac_be32(sig, 4, 20 + cd_len); mac_be32(sig, 8, 1); mac_be32(sig, 12, 0); mac_be32(sig, 16, 20);
+    $var: ptr cd <- sig + 20;
+    # version 0x20400; ad hoc and marked as made by the linker
+    mac_be32(cd, 0, 0xFADE0C02); mac_be32(cd, 4, cd_len); mac_be32(cd, 8, 0x20400); mac_be32(cd, 12, 0x20002);
+    mac_be32(cd, 16, hash_at); mac_be32(cd, 20, 88); mac_be32(cd, 24, 0); mac_be32(cd, 28, slots); mac_be32(cd, 32, sig_off);
+    # hashes of 32 bytes, SHA-256, no platform, pages of 4096 bytes
+    store_u8(cd + 36, 32); store_u8(cd + 37, 2); store_u8(cd + 39, 12);
+    # the executable segment: its place and size in the file; this is the main program
+    mac_be64(cd, 64, 0); mac_be64(cd, 72, text_size); mac_be64(cd, 80, 1);
+    mem_copy(cd + 88, ident, ident_len);
+    $var: int64 k <- 0;
+    $while (k < slots) {
+        $var: int64 n <- sig_off - k * 4096;
+        $if (n > 4096) { n <- 4096; }
+        $var: int64 mark <- arena_mark(cx);
+        $var: ptr page <- sha_new(cx);
+        sha_update(page, img + k * 4096, n as uint64);
+        sha_final(page, cd + hash_at + k * 32);
+        arena_release(cx, mark);
+        k <- k + 1;
+    }
+    $var: int64 fd <- $sys_open(rd(cx, C_OUT_PATH) as ptr, 0x241, 493);
+    $if (fd < 0) { out_str(2, "compl: cannot create the output file\n"); wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1); $ret; }
+    win_write(cx, fd, img, total);
+    $sys_close(fd);
+}

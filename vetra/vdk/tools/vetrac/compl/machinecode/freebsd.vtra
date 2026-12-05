@@ -138,10 +138,11 @@ $fn: fb_map_flags(ptr cx) -> int64 {
 # an assembled block that enters the kernel by itself would do it under x86-64 Linux numbers: it is refused. The bytes are searched for
 # "syscall", "sysenter" and "int 0x80" wherever they stand
 $fn: fb_asm_check(ptr cx, ptr b, int64 n, int64 pos) -> void {
-    $if (!target_bsd(cx) && !target_win(cx)) { $ret; }
+    $if (!target_bsd(cx) && !target_win(cx) && !target_mac(cx)) { $ret; }
     $var: int64 i <- 0;
     $while (i + 1 < n) {
         $var: int64 w <- (load_u8(b + i) as int64) <&s 8 | (load_u8(b + i + 1) as int64);
+        $if ((w == 0x0F05 || w == 0x0F34 || w == 0xCD80) && target_mac(cx)) { diag_emit(cx, E_UNSUPPORTED, pos, "$asm that enters the kernel on macos (leave the block out of this build and use $sys_call)"); $ret; }
         $if ((w == 0x0F05 || w == 0x0F34 || w == 0xCD80) && target_win(cx)) { diag_emit(cx, E_UNSUPPORTED, pos, "$asm that enters the kernel on x86_64-windows (leave the block out of this build and use $sys_call)"); $ret; }
         $if (w == 0x0F05 || w == 0x0F34 || w == 0xCD80) { diag_emit(cx, E_UNSUPPORTED, pos, "$asm that enters the kernel on a BSD target (leave the block out of this build and use $sys_call)"); $ret; }
         i <- i + 1;

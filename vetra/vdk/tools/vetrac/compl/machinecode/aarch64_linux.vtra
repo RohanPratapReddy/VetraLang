@@ -12,7 +12,7 @@
 # that reach this file without a form below (the full compiler lowers gather, scatter and masked loads and stores to lane code before this
 # file is reached).
 
-$fn: target_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 2 || rd(cx, C_TARGET) == FB_A64 || rd(cx, C_TARGET) == NB_A64 || rd(cx, C_TARGET) == OB_A64 || rd(cx, C_TARGET) == AN_A64; }
+$fn: target_a64(ptr cx) -> bool { $ret rd(cx, C_TARGET) == 2 || rd(cx, C_TARGET) == FB_A64 || rd(cx, C_TARGET) == NB_A64 || rd(cx, C_TARGET) == OB_A64 || rd(cx, C_TARGET) == AN_A64 || target_mac_a64(cx); }
 
 $fn: a_get32(ptr cx, int64 at) -> int64 {
     $var: ptr c <- rd(cx, X_CODE) as ptr;
@@ -614,6 +614,7 @@ $fn: a_gen_syscall(ptr cx, ptr r) -> void {
     }
     # a BSD kernel takes its own way (machinecode/bsd_arm64.vtra): nothing below reaches it
     $if (target_bsd(cx)) { ab_gen_syscall(cx, r); $ret; }
+    $if (target_mac(cx)) { mac_a_syscall(cx, r); $ret; }
     a_args(cx, b);
     # the two short forms of mmap of the intermediate code: at a fixed address (address, length, protection) and anonymous memory (length)
     $if ((imm == 109 && b == 3) || (imm == 9 && b == 1)) {
@@ -1042,6 +1043,7 @@ $fn: a64_gen_function(ptr cx, int64 fi) -> void {
 $fn: a_ext_thunk(ptr cx, ptr rec, int64 off) -> void {
     $var: int64 n <- load_u8(rec + 40) as int64;
     $var: int64 variadic <- load_u8(rec + 49) as int64;
+    $if (variadic != 0 && target_mac(cx)) { diag_emit(cx, E_UNSUPPORTED, 0, "a variadic foreign function on aarch64-macos (this system takes variadic arguments on the stack, which is not written)"); }
     # stp x29, x30, [sp, #-16]!; mov x29, sp
     ai(cx, 0xA9BF7BFD); ai(cx, 0x910003FD);
     $var: int64 ni <- 0;
@@ -1151,9 +1153,12 @@ $fn: a64_finish(ptr cx) -> void {
     }
 }
 # ---- the back end of the chosen target ------------------------------------------------------------------------------------------------
-$fn: be_begin(ptr cx) -> void { $if (target_a64(cx)) { a64_begin(cx); } $else $if (target_rv(cx)) { rv_begin(cx); } $else { x86_begin(cx); } }
+$fn: be_begin(ptr cx) -> void { $if (target_mac(cx)) { mac_begin(cx); } $else $if (target_a64(cx)) { a64_begin(cx); } $else $if (target_rv(cx)) { rv_begin(cx); } $else { x86_begin(cx); } }
 $fn: be_function(ptr cx, int64 fi) -> void { $if (target_a64(cx)) { a64_gen_function(cx, fi); } $else $if (target_rv(cx)) { rv_gen_function(cx, fi); } $else { x86_gen_function(cx, fi); } }
-$fn: be_finish(ptr cx) -> void { $if (target_a64(cx)) { a64_finish(cx); } $else $if (target_rv(cx)) { rv_finish(cx); } $else { x86_finish(cx); } }
+$fn: be_finish(ptr cx) -> void {
+    $if (target_a64(cx)) { a64_finish(cx); } $else $if (target_rv(cx)) { rv_finish(cx); } $else { x86_finish(cx); }
+    $if (target_mac(cx) && rd(cx, C_ERRORS) == 0) { mac_routines(cx); }
+}
 # the largest page the system may run with: loadable segments are aligned to it
 $fn: be_page(ptr cx) -> int64 { $if (target_a64(cx)) { $ret 65536; } $ret 4096; }
 $fn: be_machine(ptr cx) -> int64 { $if (target_a64(cx)) { $ret 183; } $if (target_rv(cx)) { $ret 243; } $ret 0x3E; }

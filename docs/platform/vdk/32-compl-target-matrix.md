@@ -31,12 +31,13 @@ Three small programs say nothing about the rest of a target's calls.
 | :--- | :--- | :--- | :--- |
 | x86-64 Linux | `x86_64-linux` | **run** | **run** |
 | x86-64 Windows | `x86_64-windows` | **bytes** (section 13) | not written |
-| x86-64 macOS | `x86_64-macos` (refused) | not written | not written |
+| x86-64 macOS | `x86_64-macos` | **bytes** (section 14) | not written |
 | x86-64 FreeBSD | `x86_64-freebsd` | **bytes** (section 8) | not written |
 | x86-64 NetBSD | `x86_64-netbsd` | **bytes** (section 9) | not written |
 | x86-64 OpenBSD | `x86_64-openbsd` | **bytes** (section 10) | not written |
 | ARM64 Linux | `aarch64-linux` | **bytes** (section 5) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6); v0.0.1, v0.0.2 **bytes** (section 6a), nothing run |
-| ARM64 Windows, macOS (Apple Silicon) | `aarch64-windows`, `aarch64-macos` (refused) | not written | not written |
+| ARM64 macOS (Apple Silicon) | `aarch64-macos` | **bytes** (section 14) | not written |
+| ARM64 Windows | `aarch64-windows` (refused) | not written | not written |
 | ARM64 FreeBSD, NetBSD, OpenBSD | `aarch64-freebsd`, `aarch64-netbsd`, `aarch64-openbsd` | **bytes** (section 11) | not written |
 | ARM64 Android | `aarch64-android` | **bytes** (section 12) | not written |
 | ARM64 iOS | no name yet | not written | not written |
@@ -312,3 +313,22 @@ directories and the import tables of one image, its entry code and the calls of 
 | `@cfg` | `target_os = "windows"`, `target_arch = "x86_64"` |
 | refused by name | every other system call, foreign symbols, `$asm` blocks that enter a kernel |
 | not written, not examined | other file flags, directories, sockets, events, threads and processes, ARM64 Windows, seeds; calls made from the stack of a generator or routine (the system knows the bounds of the first stack only); signing |
+
+## 14. macOS on x86-64 and Apple Silicon as written
+
+`machinecode/macos.vtra`, over the x86-64 and the ARM64 back ends (2026-12-05). **No program it produced has been executed, and no Mac has
+loaded an image.** Layouts and values were read from Apple's published sources (loader and signature headers, the kernel's loader, `dyld`).
+Read on the development host with `llvm-otool-21`, `llvm-readobj-21` and `llvm-objdump-21`: headers, load commands, the bind table, the
+entry, the trap stubs and the system routines of the images of both processors. A script in scratch recomputed the page hashes of the code
+signatures.
+
+| Piece | Written |
+| :--- | :--- |
+| image | position independent Mach-O executable at `0x100000000`, segments of 16384 bytes: text (headers, code), constants and the table of imports (read only after the loader's work), globals, link information; stored addresses are listed for the loader; minimum system 11.0 |
+| signature | ad hoc code signature computed by `compl`: SHA-256 of every 4096 bytes, no identity, no key, no Apple account. It lets the system load the image and proves nothing about its origin |
+| calls into the system | no kernel calls: routines over `libSystem` for read, write, pread, pwrite, readv, writev, open, openat (current directory), close, lseek, dup, dup2, pipe, fsync, fdatasync, ftruncate, chdir, getcwd, mkdir, rmdir, unlink, rename, readlink, access, chmod, fchmod, mmap, munmap, mprotect, sched_yield, getpid, getppid, the user and group numbers, gettid, exit, exit_group, getrandom (at most 256 bytes a call), clock_gettime (real time, monotonic), time, nanosleep |
+| values | error numbers, open flags and mapping flags translated to and from the Linux values; a flag without a counterpart refuses the call |
+| foreign symbols | bound from `libSystem` at start; on Apple Silicon a variadic function is refused |
+| `@cfg` | `target_os = "macos"` |
+| refused by name | every other system call, `$asm` blocks that enter a kernel |
+| not written, not examined | file information, directory entries, sockets, signals, events, processes and threads, seeds, iOS; coroutines and routines (the stack switch of the prelude is x86-64 code written into a page at run time) |
