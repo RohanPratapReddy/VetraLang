@@ -2,8 +2,8 @@
 $lang: 6;
 # status: 0
 # WRITTEN, NOT YET RUN (owner order of 2026-12-05: code first, tests after).
-# mvc's own linker (--ld=mvc, 32 bit Arm): chip images are linked twice to the same bytes, as ELF executables and as flat images; what it
-# does not read is refused. Nothing is run on a chip and no other linker is compared here.
+# mvc's own linker (--ld=mvc, 32 bit Arm and RISC-V): chip images are linked twice to the same bytes, as ELF executables and as flat
+# images; what it does not read is refused. Nothing is run on a chip and no other linker is compared here.
 $import: user;
 $import: parts/tools;
 
@@ -44,6 +44,12 @@ $fn: executable(int64 n) -> bool {
 $fn: image(ptr mvc, ptr chip, ptr source) -> void {
     check(executable(twice(mvc, chip, source, 0 as ptr, 0 as ptr, 0 as ptr)), "not an Arm executable:", chip);
 }
+# a 32 bit little endian ELF executable for RISC-V
+$fn: riscv(ptr mvc, ptr chip, ptr source, ptr setting_word) -> void {
+    $var: int64 n <- twice(mvc, chip, source, setting_word, 0 as ptr, 0 as ptr);
+    $var: ptr b <- file_bytes();
+    check(n > 52 && bytes_equal(b + 1, "ELF", 3) && load_u8(b + 4) == 1 && load_u8(b + 16) == 2 && load_u8(b + 18) == 243, "not a RISC-V executable:", chip);
+}
 $fn: refused(ptr mvc, ptr chip, ptr source, ptr first, ptr second, ptr piece) -> void {
     check(link(mvc, chip, source, first, second, 0 as ptr, "refused.out") != 0, "accepted:", piece);
     $var: int64 n <- file_read("build.log");
@@ -69,8 +75,20 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $var: int64 n <- twice(mvc, "--chip=stm32f103c8", own, "--format=binary", 0 as ptr, 0 as ptr);
     $var: ptr b <- file_bytes();
     check(n > 8 && load_u8(b) == 0 && load_u8(b + 1) == 80 && load_u8(b + 2) == 0 && load_u8(b + 3) == 32, "flat image:", "initial stack pointer");
+    # RISC-V chips
+    riscv(mvc, "--chip=ch32v003", own, 0 as ptr);
+    riscv(mvc, "--chip=gd32vf103cb", own, 0 as ptr);
+    riscv(mvc, "--chip=esp32c3", own, 0 as ptr);
+    riscv(mvc, "--chip=esp32c6", own, 0 as ptr);
+    riscv(mvc, "--chip=rp2350-riscv", own, "--chip-set=code.size=0x200000");
+    riscv(mvc, "--chip=fe310", own, "--chip-set=code.size=0x200000");
+    # a kernel placed in the highest half of a 64 bit address space
+    script("high.ld", "ENTRY(main)\nMEMORY { ram : ORIGIN = 0xffffffc000000000, LENGTH = 16M }\nSECTIONS {\n  .text : { KEEP(*(.mvc.init)) *(.text .text.*) } > ram\n  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) } > ram\n  .data : { *(.data .data.* .sdata .sdata.*) } > ram\n  .bss (NOLOAD) : { *(.sbss .sbss.* .bss .bss.*) *(COMMON) } > ram\n}\n");
+    n <- twice(mvc, "--target=riscv64", own, "--profile=firmware", "-T", "high.ld");
+    b <- file_bytes();
+    check(n > 64 && load_u8(b + 4) == 2 && load_u8(b + 18) == 243 && load_u8(b + 31) == 255 && load_u8(b + 28) == 192, "not a 64 bit RISC-V image:", "high half entry");
     # refusals
-    refused(mvc, "--chip=ch32v003", own, 0 as ptr, 0 as ptr, "links 32 bit Arm targets alone");
+    refused(mvc, "--chip=atmega328p", own, 0 as ptr, 0 as ptr, "does not link this target");
     script("word.ld", "ENTRY(mvc_reset)\nPHDRS { text PT_LOAD; }\n");
     refused(mvc, "--chip=stm32f103c8", own, "-T", "word.ld", "this word is not read");
     script("orphan.ld", "ENTRY(mvc_reset)\nMEMORY { code : ORIGIN = 0x8000000, LENGTH = 64K }\nSECTIONS { .vectors : { KEEP(*(.vectors)) } > code }\n");

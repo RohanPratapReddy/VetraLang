@@ -87,6 +87,9 @@ register maps and device files needed for chip descriptions.
 
 ## 5. What each family needs from the language and the back end
 
+**Accepted** (2026-12-05, under the owner's standing order to follow recommendations): the conventions, memory models and refusals of this
+section are the ones the back ends are written to.
+
 No calling convention of a maker or standard owner was read for any of them, and no compiler for them is on the host. **mvc therefore defines
 its own convention for each; code of other compilers cannot be called.** These are the proposals the first back ends are written to; each is
 recorded for the owner.

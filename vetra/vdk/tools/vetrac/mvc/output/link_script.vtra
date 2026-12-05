@@ -67,7 +67,8 @@ $fn: ls_next(ptr cx, ptr t, bool patterns) -> void {
             $else $if (base == 16 && d >= 97 && d <= 102) { n <- d - 87; }
             $else $if (base == 16 && d >= 65 && d <= 70) { n <- d - 55; }
             $if (n < 0) { $break; }
-            v <- v * base + n;
+            # hexadecimal numbers may use all 64 bits, as the addresses of a kernel in the highest half do
+            $if (base == 16) { v <- (v <&s 4) | n; } $else { v <- v * base + n; }
             at <- at + 1;
         }
         $if (ls_byte(t, at) == 75) { v <- v * 1024; at <- at + 1; }

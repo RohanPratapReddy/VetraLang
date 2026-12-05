@@ -61,7 +61,7 @@ made**: a branch that does not reach is an error. No relaxation: RISC-V and AVR 
 | Order | Family | Relocations in mvc objects | Document | State |
 | :--- | :--- | :--- | :--- | :--- |
 | 1 | Arm, 32 bit | `ABS32` (2), `THM_CALL` (10), `CALL` (28); to accept with them `NONE`, `REL32`, `JUMP24` (29), `THM_JUMP24` (30), `PREL31`, `TARGET1`, `V4BX` | `aaelf32.rst` of `ARM-software/abi-aa` | at hand |
-| 2 | RISC-V 32 and 64 | `CALL_PLT` (19), `PCREL_HI20` (23), `PCREL_LO12_I` (24); with them `32`, `64`, `BRANCH`, `JAL`, `HI20`, `LO12_I`, `LO12_S`, `PCREL_LO12_S`, `RVC_BRANCH`, `RVC_JUMP`, `RELAX` (ignored) | `riscv-elf.adoc` of `riscv-non-isa/riscv-elf-psabi-doc` | at hand |
+| 2 | RISC-V 32 and 64 | `CALL_PLT` (19), `PCREL_HI20` (23), `PCREL_LO12_I` (24); with them `32`, `64`, `BRANCH`, `JAL`, `CALL`, `HI20`, `LO12_I`, `LO12_S`, `PCREL_LO12_S`, `RVC_BRANCH`, `RVC_JUMP`, `RELAX` (ignored), and for debugging sections `ADD8` to `SUB64`, `SUB6`, `SET6` to `SET32`, `32_PCREL`, `PLT32` | `riscv-elf.adoc` of `riscv-non-isa/riscv-elf-psabi-doc` | **written** |
 | 3 | AArch64 | `ADR_PREL_PG_HI21` (275), `ADD_ABS_LO12_NC` (277), `CALL26` (283); with them `ABS64`, `ABS32`, `PREL32`, `JUMP26`, the `LDST*_ABS_LO12_NC` | `aaelf64.rst` of `ARM-software/abi-aa` | at hand |
 | 4 | LoongArch64 | `B26`, `PCALA_HI20`, `PCALA_LO12` | `laelf.adoc` of `loongson/la-abi-specs` | at hand |
 | 5 | x86_64, 32 bit x86 | `PC32`; `32`, `PC32` | the x86-64 and i386 psABIs of their maintainers | to retrieve |
@@ -87,9 +87,10 @@ For the last two the ELF byte offsets and the processor's addresses differ; thei
 
 ## 7. What is written
 
-The first family, Arm 32 bit (little endian): `output/link.vtra` (objects, symbols), `output/link_script.vtra` (Section 3, layout) and
-`output/link_arm.vtra` (relocations, debugging sections, image). `--ld=mvc` selects it; every link prints `note[own_linker]`. Further families
-get one relocation file each; every other target is refused by `--ld=mvc`.
+`output/link.vtra` (objects of either class and data order, entries with or without addends, symbols), `output/link_script.vtra`
+(Section 3, layout), `output/link_image.vtra` (families, relocation entries, debugging sections, image, order of the work) and one relocation
+file for each family: `link_arm.vtra`, `link_riscv.vtra`. `--ld=mvc` selects it; every link prints `note[own_linker]`. Every other target is
+refused by `--ld=mvc`.
 
 | Point | As built |
 | :--- | :--- |
@@ -97,10 +98,17 @@ get one relocation file each; every other target is refused by `--ld=mvc`.
 | weak references nothing defines | value 0; `THM_CALL` and `CALL` become no operations; relative words get the place; a jump to one is refused |
 | image | one loaded segment for each output section; local (with the code and data marks) and global symbols; `--format=binary` writes the loaded bytes by load address, gaps zero |
 | refused besides Section 3 | `--pic`, section garbage collection, `--format=efi` and `esp`, images without a script |
-| `.ARM.exidx` | `clang` writes it into C objects and the scripts of the chips have no pattern for it: such a link is refused until the program's script places or discards it |
+| `.ARM.exidx` | `clang` writes it into C objects. Its entries have to lie in the order of the code they describe, which this linker does not arrange, so a link that places one, or has no pattern for it, is refused with that reason; `/DISCARD/ : { *(.ARM.exidx .ARM.exidx.*) }` in the program's script drops it (nothing of `mvc` unwinds) |
+| other sections of C compilers | the scripts of the chips take `.sdata`, `.sbss` and `.srodata` with `.data`, `.bss` and `.rodata` |
 | input | `STB_GNU_UNIQUE` is refused as an unknown binding |
+| RISC-V | flags: compressed instructions and total store order are joined, all others have to agree. A low half finds its high half through the label's `R_RISCV_PCREL_HI20` entry. A weak reference that nothing defines is the address 0 and has to reach. Objects made with relaxation link, `R_RISCV_ALIGN` and `SET_ULEB128`/`SUB_ULEB128` are refused. The immediate fields of the instruction formats are taken from what the host's assembler writes, not from the psABI |
 
-Seen on 2026-12-05 (builds only, nothing run on a processor): a small program linked for the Arm chips of `library/chips`, with the settings a
+RISC-V, seen on 2026-12-05 (builds only): the test program linked for the RISC-V chips of `library/chips` and as a 64 bit image placed at
+`0xffffffc000000000`; hand written entries of the branch, jump, upper and low immediate types read back with `llvm-objdump` at the intended
+targets; C objects of the host's `clang` with debug information for both classes (`llvm-dwarfdump --verify` reported no errors); the Arm
+images of seven chips stayed byte identical through the rewrite.
+
+Seen on 2026-12-05 for Arm (builds only, nothing run on a processor): a small program linked for the Arm chips of `library/chips`, with the settings a
 board has to give where a description asks; one link with a `clang` object with debug information (`llvm-dwarfdump --verify` accepted the
 image); for one chip the flat image equalled `llvm-objcopy -O binary` of the linked ELF. That is not a comparison with another linker. The
 check against LLD (same objects and script through both, loaded bytes and symbol values compared) is a test to be written for the runners; no

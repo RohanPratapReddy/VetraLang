@@ -1,17 +1,19 @@
 # [$sync]: [$all]
 $lang: 6;
-# mvc: its own linker (--ld=mvc), first family: 32 bit Arm, least significant byte first (docs/platform/vdk/35-mvc-linker.md). Objects and
-# symbols; the linker script is link_script.vtra, the relocations link_arm.vtra. Images are unverified until they have been compared with
-# those of another linker.
+# mvc: its own linker (--ld=mvc), docs/platform/vdk/35-mvc-linker.md. This file reads objects and symbols; the linker script is
+# link_script.vtra, the image and the order of the work link_image.vtra, and each family's relocations have a file of their own. Images are
+# unverified until they have been compared with those of another linker.
 
-# an object file: path, bytes, count and records of its sections, index of its symbol table
+# an object file: path, bytes, count and records of its sections, index of its symbol table, class and data order
 $const: int64 LO_PATH <- 0;
 $const: int64 LO_DATA <- 8;
 $const: int64 LO_LENGTH <- 16;
 $const: int64 LO_COUNT <- 24;
 $const: int64 LO_SECTIONS <- 32;
 $const: int64 LO_SYMTAB <- 40;
-$const: int64 LO_BYTES <- 48;
+$const: int64 LO_WIDE <- 48;
+$const: int64 LO_BIG <- 56;
+$const: int64 LO_BYTES <- 64;
 # an input section: header fields, name, assigned run address and the output section that took it
 $const: int64 LS_TYPE <- 0;
 $const: int64 LS_FLAGS <- 8;
@@ -55,7 +57,8 @@ $const: int64 LK_COMMON <- 1;
 $const: int64 LK_WEAK <- 2;
 $const: int64 LK_STRONG <- 3;
 $const: int64 LK_SCRIPT <- 4;
-# the linker: objects, map from name to global symbol, list of global symbols, output sections, entry name, processor flags, regions
+# the linker: objects, map from name to global symbol, list of global symbols, output sections, entry name, processor flags, regions; the
+# machine of the family, its class (64 bit), data order (most significant byte first) and whether its relocations carry addends
 $const: int64 LL_OBJECTS <- 0;
 $const: int64 LL_MAP <- 8;
 $const: int64 LL_GLOBALS <- 16;
@@ -63,8 +66,11 @@ $const: int64 LL_OUTPUTS <- 24;
 $const: int64 LL_ENTRY <- 32;
 $const: int64 LL_FLAGS <- 40;
 $const: int64 LL_REGIONS <- 48;
-$const: int64 LL_FAILED <- 56;
-$const: int64 LL_BYTES <- 64;
+$const: int64 LL_MACHINE <- 56;
+$const: int64 LL_WIDE <- 64;
+$const: int64 LL_BIG <- 72;
+$const: int64 LL_RELA <- 80;
+$const: int64 LL_BYTES <- 88;
 # ELF
 $const: int64 ELF_PROGBITS <- 1;
 $const: int64 ELF_SYMTAB <- 2;
@@ -74,13 +80,17 @@ $const: int64 ELF_NOTE <- 7;
 $const: int64 ELF_NOBITS <- 8;
 $const: int64 ELF_REL <- 9;
 $const: int64 ELF_ARM_UNWIND <- 1879048193;
+$const: int64 ELF_WRITE <- 1;
 $const: int64 ELF_ALLOC <- 2;
+$const: int64 ELF_EXECUTE <- 4;
 $const: int64 ELF_MERGE_TLS <- 1024;
 $const: int64 ELF_GROUPED <- 512;
 $const: int64 ELF_COMPRESSED <- 2048;
 $const: int64 SHN_ABSOLUTE <- 65521;
 $const: int64 SHN_COMMON_SYMBOL <- 65522;
+# the machines, as the gABI registers them and the family documents repeat
 $const: int64 EM_ARM_MACHINE <- 40;
+$const: int64 EM_RISCV_MACHINE <- 243;
 
 $fn: lk_die(ptr what, ptr detail, ptr more) -> void {
     put_str(2, "mvc: error[link]: ");
@@ -90,10 +100,36 @@ $fn: lk_die(ptr what, ptr detail, ptr more) -> void {
     put_str(2, "\n");
     $sys_exit(1);
 }
+# fields of the instructions of the families whose instructions are stored least significant byte first
 $fn: lk_u16(ptr p) -> int64 { $ret byte_at(p, 0) | (byte_at(p, 1) <&s 8); }
 $fn: lk_u32(ptr p) -> int64 { $ret lk_u16(p) | (lk_u16(p + 2) <&s 16); }
 $fn: lk_put16(ptr p, int64 v) -> void { byte_put(p, 0, v); byte_put(p, 1, v >&s 8); }
 $fn: lk_put32(ptr p, int64 v) -> void { lk_put16(p, v); lk_put16(p + 2, v >&s 16); }
+# n bytes as a number in the data order of the target
+$fn: lk_get(ptr p, int64 n, bool big) -> int64 {
+    $var: int64 v <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 at <- n - 1 - i;
+        $if (big) { at <- i; }
+        v <- (v <&s 8) | byte_at(p, at);
+        i <- i + 1;
+    }
+    $ret v;
+}
+$fn: lk_put(ptr p, int64 n, int64 v, bool big) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 at <- i;
+        $if (big) { at <- n - 1 - i; }
+        byte_put(p, at, v >&s (8 * i));
+        i <- i + 1;
+    }
+}
+$fn: lk_sign(int64 v, int64 bits) -> int64 { $ret (v <&s (64 - bits)) >&s (64 - bits); }
+# a field of an object, in its data order
+$fn: lk_field(ptr o, ptr p, int64 n) -> int64 { $ret lk_get(p, n, rd(o, LO_BIG) != 0); }
+$fn: lk_wide(ptr o) -> bool { $ret rd(o, LO_WIDE) != 0; }
 $fn: lk_record(ptr o, int64 k) -> ptr { $ret rdp(o, LO_SECTIONS) + k * LS_BYTES; }
 # a range inside the file, or the end of the build
 $fn: lk_range(ptr o, int64 offset, int64 size) -> void {
@@ -108,6 +144,27 @@ $fn: lk_string(ptr o, int64 table, int64 offset) -> ptr {
     $if (rd(s, LS_TYPE) != ELF_STRTAB || size < 1 || offset < 0 || offset >= size || byte_at(base, size - 1) != 0) { lk_die("a damaged string table: ", rdp(o, LO_PATH), ""); }
     $ret base + offset;
 }
+$fn: lk_symbol_bytes(ptr o) -> int64 { $if (lk_wide(o)) { $ret 24; } $ret 16; }
+$fn: lk_relocation_bytes(ptr o, int64 type) -> int64 {
+    $var: int64 n <- 8;
+    $if (type == ELF_RELA) { n <- 12; }
+    $if (lk_wide(o)) { n <- n * 2; }
+    $ret n;
+}
+# one section header: type, flags, offset, size, link, info, alignment, entry size
+$fn: lk_header(ptr o, ptr h, ptr s) -> void {
+    $var: int64 w <- 4;
+    $if (lk_wide(o)) { w <- 8; }
+    wr(s, LS_TYPE, lk_field(o, h + 4, 4));
+    wr(s, LS_FLAGS, lk_field(o, h + 8, w));
+    wr(s, LS_OFFSET, lk_field(o, h + 8 + 2 * w, w));
+    wr(s, LS_SIZE, lk_field(o, h + 8 + 3 * w, w));
+    wr(s, LS_LINK, lk_field(o, h + 8 + 4 * w, 4));
+    wr(s, LS_INFO, lk_field(o, h + 12 + 4 * w, 4));
+    wr(s, LS_ALIGN, lk_field(o, h + 16 + 4 * w, w));
+    wr(s, LS_ENTRY, lk_field(o, h + 16 + 5 * w, w));
+    wrp(s, LS_OBJECT, o);
+}
 $fn: lk_read(ptr cx, ptr ln, ptr path) -> void {
     $var: ptr file <- read_file(cx, path);
     $if (file as int64 == 0) { lk_die("cannot read ", path, ""); }
@@ -115,49 +172,54 @@ $fn: lk_read(ptr cx, ptr ln, ptr path) -> void {
     wrp(o, LO_PATH, path);
     wrp(o, LO_DATA, buf_data(file));
     wr(o, LO_LENGTH, buf_len(file));
+    wr(o, LO_WIDE, rd(ln, LL_WIDE));
+    wr(o, LO_BIG, rd(ln, LL_BIG));
     $var: ptr d <- buf_data(file);
     $if (buf_len(file) >= 8 && mem_eq(d, "!<arch>\n", 8)) { lk_die("archives are not read; give the member objects: ", path, ""); }
     $if (buf_len(file) < 52 || byte_at(d, 0) != 127 || !mem_eq(d + 1, "ELF", 3)) { lk_die("not an ELF object: ", path, ""); }
-    $if (byte_at(d, 4) != 1 || byte_at(d, 5) != 1 || lk_u16(d + 16) != 1 || lk_u16(d + 18) != EM_ARM_MACHINE) {
-        lk_die("not a relocatable 32 bit Arm object with the least significant byte first: ", path, "");
+    $var: bool wide <- rd(ln, LL_WIDE) != 0;
+    $var: int64 class <- 1;
+    $var: int64 order <- 1;
+    $if (wide) { class <- 2; }
+    $if (rd(ln, LL_BIG) != 0) { order <- 2; }
+    $if (byte_at(d, 4) != class || byte_at(d, 5) != order || (wide && buf_len(file) < 64) || lk_field(o, d + 16, 2) != 1 || lk_field(o, d + 18, 2) != rd(ln, LL_MACHINE)) {
+        lk_die("not a relocatable object of the machine, class and data order of this build: ", path, "");
     }
-    $var: int64 flags <- lk_u32(d + 36);
+    $var: int64 w <- 4;
+    $if (wide) { w <- 8; }
+    $var: int64 flags <- lk_field(o, d + 24 + 3 * w, 4);
     $if (list_len(rdp(ln, LL_OBJECTS)) == 0) { wr(ln, LL_FLAGS, flags); }
-    $else $if (rd(ln, LL_FLAGS) != flags) { lk_die("the processor flags of the objects differ: ", path, ""); }
-    $var: int64 shoff <- lk_u32(d + 32);
-    $var: int64 count <- lk_u16(d + 48);
-    $var: int64 names <- lk_u16(d + 50);
-    $if (lk_u16(d + 46) != 40 || count == 0 || names >= count) { lk_die("section headers this linker does not read: ", path, ""); }
-    lk_range(o, shoff, count * 40);
+    $else { lk_merge_flags(ln, flags, path); }
+    $var: int64 shoff <- lk_field(o, d + 24 + 2 * w, w);
+    $var: ptr tail <- d + 28 + 3 * w;
+    $var: int64 each <- lk_field(o, tail + 6, 2);
+    $var: int64 count <- lk_field(o, tail + 8, 2);
+    $var: int64 names <- lk_field(o, tail + 10, 2);
+    $var: int64 header <- 40;
+    $if (wide) { header <- 64; }
+    $if (each != header || count == 0 || names >= count) { lk_die("section headers this linker does not read: ", path, ""); }
+    lk_range(o, shoff, count * header);
     wr(o, LO_COUNT, count);
     wrp(o, LO_SECTIONS, alloc(cx, count * LS_BYTES));
     $var: int64 k <- 0;
     $while (k < count) {
-        $var: ptr h <- d + shoff + k * 40;
         $var: ptr s <- lk_record(o, k);
-        wr(s, LS_TYPE, lk_u32(h + 4));
-        wr(s, LS_FLAGS, lk_u32(h + 8));
-        wr(s, LS_OFFSET, lk_u32(h + 16));
-        wr(s, LS_SIZE, lk_u32(h + 20));
-        wr(s, LS_LINK, lk_u32(h + 24));
-        wr(s, LS_INFO, lk_u32(h + 28));
-        wr(s, LS_ALIGN, lk_u32(h + 32));
-        wr(s, LS_ENTRY, lk_u32(h + 36));
-        wrp(s, LS_OBJECT, o);
-        $if (rd(s, LS_TYPE) != ELF_NOBITS) { lk_range(o, rd(s, LS_OFFSET), rd(s, LS_SIZE)); }
+        lk_header(o, d + shoff + k * header, s);
+        $if (rd(s, LS_TYPE) != ELF_NOBITS && rd(s, LS_TYPE) != 0) { lk_range(o, rd(s, LS_OFFSET), rd(s, LS_SIZE)); }
         k <- k + 1;
     }
     k <- 0;
     $while (k < count) {
         $var: ptr s <- lk_record(o, k);
         wrp(s, LS_NAME, "");
-        $if (k > 0) { wrp(s, LS_NAME, lk_string(o, names, lk_u32(d + shoff + k * 40))); }
+        $if (k > 0) { wrp(s, LS_NAME, lk_string(o, names, lk_field(o, d + shoff + k * header, 4))); }
         $var: int64 type <- rd(s, LS_TYPE);
         $if (type == ELF_SYMTAB) {
-            $if (rd(o, LO_SYMTAB) != 0 || rd(s, LS_ENTRY) != 16) { lk_die("a symbol table this linker does not read: ", path, ""); }
+            $if (rd(o, LO_SYMTAB) != 0 || rd(s, LS_ENTRY) != lk_symbol_bytes(o)) { lk_die("a symbol table this linker does not read: ", path, ""); }
             wr(o, LO_SYMTAB, k);
         }
-        $if (type == ELF_RELA) { lk_die("relocations with addends do not belong to 32 bit Arm objects of this linker: ", path, ""); }
+        $if (type == ELF_RELA && rd(ln, LL_RELA) == 0) { lk_die("relocations with addends do not belong to the objects of this machine in this linker: ", path, ""); }
+        $if (type == ELF_REL && rd(ln, LL_RELA) != 0) { lk_die("relocations without addends do not belong to the objects of this machine in this linker: ", path, ""); }
         $if (type == 17 || type == 18) { lk_die("section groups and extended section numbers are not read: ", path, ""); }
         $if (type == 14 || type == 15 || type == 16) { lk_die("initialiser arrays are not placed: ", path, ""); }
         $if ((rd(s, LS_FLAGS) & (ELF_MERGE_TLS | ELF_GROUPED | ELF_COMPRESSED)) != 0) { lk_die("thread local, grouped and compressed sections are not read: ", path, ""); }
@@ -179,29 +241,34 @@ $fn: lk_global(ptr cx, ptr ln, ptr name) -> ptr {
 }
 $fn: lk_symbol_count(ptr o) -> int64 {
     $if (rd(o, LO_SYMTAB) == 0) { $ret 0; }
-    $ret rd(lk_record(o, rd(o, LO_SYMTAB)), LS_SIZE) // 16;
+    $ret rd(lk_record(o, rd(o, LO_SYMTAB)), LS_SIZE) // lk_symbol_bytes(o);
 }
 $fn: lk_symbol(ptr o, int64 k) -> ptr {
     $if (k < 0 || k >= lk_symbol_count(o)) { lk_die("a symbol number outside the table: ", rdp(o, LO_PATH), ""); }
-    $ret rdp(o, LO_DATA) + rd(lk_record(o, rd(o, LO_SYMTAB)), LS_OFFSET) + k * 16;
+    $ret rdp(o, LO_DATA) + rd(lk_record(o, rd(o, LO_SYMTAB)), LS_OFFSET) + k * lk_symbol_bytes(o);
 }
-$fn: lk_symbol_name(ptr o, ptr s) -> ptr { $ret lk_string(o, rd(lk_record(o, rd(o, LO_SYMTAB)), LS_LINK), lk_u32(s)); }
+$fn: lk_symbol_name(ptr o, ptr s) -> ptr { $ret lk_string(o, rd(lk_record(o, rd(o, LO_SYMTAB)), LS_LINK), lk_field(o, s, 4)); }
+# the fields of a symbol, which the two classes keep in different orders
+$fn: lk_symbol_info(ptr o, ptr s) -> int64 { $if (lk_wide(o)) { $ret byte_at(s, 4); } $ret byte_at(s, 12); }
+$fn: lk_symbol_section(ptr o, ptr s) -> int64 { $if (lk_wide(o)) { $ret lk_field(o, s + 6, 2); } $ret lk_field(o, s + 14, 2); }
+$fn: lk_symbol_value(ptr o, ptr s) -> int64 { $if (lk_wide(o)) { $ret lk_field(o, s + 8, 8); } $ret lk_field(o, s + 4, 4); }
+$fn: lk_symbol_size(ptr o, ptr s) -> int64 { $if (lk_wide(o)) { $ret lk_field(o, s + 16, 8); } $ret lk_field(o, s + 8, 4); }
 $fn: lk_define(ptr g, int64 kind, ptr o, ptr s) -> void {
     wr(g, LG_KIND, kind);
     wrp(g, LG_OBJECT, o);
-    wr(g, LG_SECTION, lk_u16(s + 14));
-    wr(g, LG_VALUE, lk_u32(s + 4));
-    wr(g, LG_SIZE, lk_u32(s + 8));
-    wr(g, LG_TYPE, byte_at(s, 12) & 15);
+    wr(g, LG_SECTION, lk_symbol_section(o, s));
+    wr(g, LG_VALUE, lk_symbol_value(o, s));
+    wr(g, LG_SIZE, lk_symbol_size(o, s));
+    wr(g, LG_TYPE, lk_symbol_info(o, s) & 15);
 }
 # enters the global and weak symbols of an object
 $fn: lk_symbols(ptr cx, ptr ln, ptr o) -> void {
     $var: int64 k <- 1;
     $while (k < lk_symbol_count(o)) {
         $var: ptr s <- lk_symbol(o, k);
-        $var: int64 binding <- byte_at(s, 12) >&s 4;
-        $var: int64 type <- byte_at(s, 12) & 15;
-        $var: int64 section <- lk_u16(s + 14);
+        $var: int64 binding <- lk_symbol_info(o, s) >&s 4;
+        $var: int64 type <- lk_symbol_info(o, s) & 15;
+        $var: int64 section <- lk_symbol_section(o, s);
         k <- k + 1;
         $if (binding == 0) { $continue; }
         $if (binding != 1 && binding != 2) { lk_die("a symbol binding this linker does not know in ", rdp(o, LO_PATH), ""); }
@@ -214,8 +281,8 @@ $fn: lk_symbols(ptr cx, ptr ln, ptr o) -> void {
             $if (rd(g, LG_KIND) < LK_WEAK) {
                 wr(g, LG_KIND, LK_COMMON);
                 wr(g, LG_TYPE, 1);
-                $if (lk_u32(s + 8) > rd(g, LG_SIZE)) { wr(g, LG_SIZE, lk_u32(s + 8)); }
-                $if (lk_u32(s + 4) > rd(g, LG_ALIGN)) { wr(g, LG_ALIGN, lk_u32(s + 4)); }
+                $if (lk_symbol_size(o, s) > rd(g, LG_SIZE)) { wr(g, LG_SIZE, lk_symbol_size(o, s)); }
+                $if (lk_symbol_value(o, s) > rd(g, LG_ALIGN)) { wr(g, LG_ALIGN, lk_symbol_value(o, s)); }
                 wrp(g, LG_OBJECT, o);
             }
         } $else {
@@ -236,8 +303,8 @@ $fn: lk_symbols(ptr cx, ptr ln, ptr o) -> void {
 $fn: lk_value(ptr cx, ptr ln, ptr o, int64 k) -> int64 {
     $if (k == 0) { $ret 0; }
     $var: ptr s <- lk_symbol(o, k);
-    $var: int64 section <- lk_u16(s + 14);
-    $if ((byte_at(s, 12) >&s 4) != 0) {
+    $var: int64 section <- lk_symbol_section(o, s);
+    $if ((lk_symbol_info(o, s) >&s 4) != 0) {
         $var: ptr g <- lk_global(cx, ln, lk_symbol_name(o, s));
         $if (rd(g, LG_KIND) == LK_UNDEFINED) {
             $if (rdp(g, LG_WANTED) as int64 != 0) { lk_die("undefined symbol: ", rdp(g, LG_NAME), ""); }
@@ -245,11 +312,11 @@ $fn: lk_value(ptr cx, ptr ln, ptr o, int64 k) -> int64 {
         }
         $ret lk_global_value(g);
     }
-    $if (section == SHN_ABSOLUTE) { $ret lk_u32(s + 4); }
+    $if (section == SHN_ABSOLUTE) { $ret lk_symbol_value(o, s); }
     $if (section == 0 || section >= rd(o, LO_COUNT)) { lk_die("a local symbol without a section in ", rdp(o, LO_PATH), ""); }
     $var: ptr r <- lk_record(o, section);
     $if (rdp(r, LS_OUT) as int64 == 0) { lk_die("a reference into a section that is not in the image: ", rdp(r, LS_NAME), ""); }
-    $ret rd(r, LS_ADDRESS) + lk_u32(s + 4);
+    $ret rd(r, LS_ADDRESS) + lk_symbol_value(o, s);
 }
 $fn: lk_global_value(ptr g) -> int64 {
     $var: int64 kind <- rd(g, LG_KIND);
@@ -259,4 +326,41 @@ $fn: lk_global_value(ptr g) -> int64 {
     $var: ptr r <- lk_record(rdp(g, LG_OBJECT), rd(g, LG_SECTION));
     $if (rdp(r, LS_OUT) as int64 == 0) { lk_die("defined in a section that is not in the image: ", rdp(g, LG_NAME), ""); }
     $ret rd(r, LS_ADDRESS) + rd(g, LG_VALUE);
+}
+# ---- what the families share ------------------------------------------------------------------------------------------------------------
+# one relocation being applied: the input section, the byte in the image, its address, the type, the symbol number and its value, the addend
+# of the entry (0 for the families that keep it in the field), whether nothing defines the symbol (a weak reference), the bytes left in the
+# section from the place on, the relocation section and the offset of the entry in it
+$const: int64 LF_SECTION <- 0;
+$const: int64 LF_AT <- 8;
+$const: int64 LF_PLACE <- 16;
+$const: int64 LF_TYPE <- 24;
+$const: int64 LF_SYMBOL <- 32;
+$const: int64 LF_VALUE <- 40;
+$const: int64 LF_ADDEND <- 48;
+$const: int64 LF_MISSING <- 56;
+$const: int64 LF_ROOM <- 64;
+$const: int64 LF_TABLE <- 72;
+$const: int64 LF_ENTRY <- 80;
+$const: int64 LF_BYTES <- 88;
+
+$fn: lk_bad_relocation(ptr cx, ptr s, ptr what, int64 number) -> void {
+    $var: ptr b <- buf_new(cx, 256);
+    buf_str(cx, b, " (relocation ");
+    buf_dec(cx, b, number);
+    buf_str(cx, b, ", section ");
+    buf_str(cx, b, rdp(s, LS_NAME));
+    buf_str(cx, b, " of ");
+    buf_str(cx, b, rdp(rdp(s, LS_OBJECT), LO_PATH));
+    buf_str(cx, b, ")");
+    buf_byte(cx, b, 0);
+    lk_die("", what, buf_data(b));
+}
+$fn: lk_refuse(ptr cx, ptr f, ptr what) -> void { lk_bad_relocation(cx, rdp(f, LF_SECTION), what, rd(f, LF_TYPE)); }
+# the field of n bytes at the place lies inside the section
+$fn: lk_room(ptr cx, ptr f, int64 n) -> void { $if (rd(f, LF_ROOM) < n) { lk_refuse(cx, f, "a relocation outside its section"); } }
+# a value from low up to and including high, a multiple of step
+$fn: lk_check(ptr cx, ptr f, int64 v, int64 low, int64 high, int64 step) -> void {
+    $if (v < low || v > high) { lk_refuse(cx, f, "a value that does not fit (no veneer or longer form is made)"); }
+    $if (v % step != 0) { lk_refuse(cx, f, "a value that is not aligned"); }
 }

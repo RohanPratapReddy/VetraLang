@@ -39,7 +39,8 @@ $fn: chip_stack_symbols(ptr cx, ptr b, ptr bss_end, int64 top) -> void {
     chip_line(cx, b, " <= __mvc_stack_top, \"mvc: less room is left for the stack than the chip description asks for (stack.least)\")");
 }
 $fn: chip_bss(ptr cx, ptr b) -> void {
-    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(8); __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(8); __mvc_bss_end = .; } > data");
+    # .sbss, .srodata and .sdata are the small data sections that C compilers of several targets write
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(8); __mvc_bss_start = .; *(.sbss .sbss.* .bss .bss.*) *(COMMON) . = ALIGN(8); __mvc_bss_end = .; } > data");
 }
 # AVR: the data space lies at 0x800000 for the linker. Constants are read as data, so they are copied there with the initialised data; a core
 # whose program memory is also seen in the data space (rodata: mapped, at rodata.map) reads them in place. The initialised data is loaded
@@ -131,10 +132,10 @@ $fn: chip_script_wide(ptr cx, ptr b) -> void {
     $else $if (rd(cx, X_TARGET) == TARGET_XTENSA) { chip_line(cx, b, "  .text : ALIGN(4) { *(.literal .literal.* .mvc.init.literal .text.*.literal .iram1.literal .iram1.*.literal) KEEP(*(.mvc.init)) *(.iram1 .iram1.*) *(.text .text.*) . = ALIGN(8); } > code"); }
     $else { chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(8); } > code"); }
     $if (loaded) {
-        $if (!chip_flash_constants(cx)) { chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) } > data"); }
+        $if (!chip_flash_constants(cx)) { chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) } > data"); }
         chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data");
     } $else {
-        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(8); } > code");
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.* .srodata .srodata.*) . = ALIGN(8); } > code");
         chip_line(cx, b, "  .data : { . = ALIGN(8); __mvc_data_start = .; *(.data .data.* .sdata .sdata.*) . = ALIGN(8); __mvc_data_end = .; } > data AT> code");
     }
     chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");

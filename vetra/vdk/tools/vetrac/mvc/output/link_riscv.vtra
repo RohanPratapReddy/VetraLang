@@ -1,0 +1,177 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's linker: the relocations of RISC-V, 32 and 64 bit, least significant byte first (names, numbers, calculations and the pairing of the
+# low halves with their high halves: riscv-elf.adoc of riscv-non-isa/riscv-elf-psabi-doc; the immediate fields of the instruction formats
+# are checked against what the assembler of the build host writes). Entries carry addends. Nothing is relaxed: R_RISCV_RELAX is ignored and
+# R_RISCV_ALIGN, which asks for bytes to be removed, is refused, as are the table, thread local and vendor types.
+
+$const: int64 R_RISCV_NONE <- 0;
+$const: int64 R_RISCV_32 <- 1;
+$const: int64 R_RISCV_64 <- 2;
+$const: int64 R_RISCV_BRANCH <- 16;
+$const: int64 R_RISCV_JAL <- 17;
+$const: int64 R_RISCV_CALL <- 18;
+$const: int64 R_RISCV_CALL_PLT <- 19;
+$const: int64 R_RISCV_PCREL_HI20 <- 23;
+$const: int64 R_RISCV_PCREL_LO12_I <- 24;
+$const: int64 R_RISCV_PCREL_LO12_S <- 25;
+$const: int64 R_RISCV_HI20 <- 26;
+$const: int64 R_RISCV_LO12_I <- 27;
+$const: int64 R_RISCV_LO12_S <- 28;
+$const: int64 R_RISCV_ADD8 <- 33;
+$const: int64 R_RISCV_ADD64 <- 36;
+$const: int64 R_RISCV_SUB8 <- 37;
+$const: int64 R_RISCV_SUB64 <- 40;
+$const: int64 R_RISCV_ALIGN <- 43;
+$const: int64 R_RISCV_RVC_BRANCH <- 44;
+$const: int64 R_RISCV_RVC_JUMP <- 45;
+$const: int64 R_RISCV_RELAX <- 51;
+$const: int64 R_RISCV_SUB6 <- 52;
+$const: int64 R_RISCV_SET6 <- 53;
+$const: int64 R_RISCV_SET8 <- 54;
+$const: int64 R_RISCV_SET16 <- 55;
+$const: int64 R_RISCV_SET32 <- 56;
+$const: int64 R_RISCV_32_PCREL <- 57;
+$const: int64 R_RISCV_PLT32 <- 59;
+
+# the flags of two objects: compressed instructions and total store order are joined, everything else must agree
+$fn: lk_flags_riscv(ptr ln, int64 flags, ptr path) -> void {
+    $var: int64 joined <- 17;
+    $var: int64 held <- rd(ln, LL_FLAGS);
+    $if (held - (held & joined) != flags - (flags & joined)) { lk_die("the float calling convention, the register set or the base of the objects differ: ", path, ""); }
+    wr(ln, LL_FLAGS, rd(ln, LL_FLAGS) | (flags & joined));
+}
+# the difference or sum as the processor of the build takes it: 32 bit addresses wrap, 64 bit ones do not
+$fn: lk_narrowed(ptr ln, int64 x) -> int64 { $if (rd(ln, LL_WIDE) == 0) { $ret lk_sign(x, 32); } $ret x; }
+# a value reached by an upper immediate and a signed 12 bit one
+$fn: lk_check_pair(ptr cx, ptr ln, ptr f, int64 x) -> void {
+    $if (rd(ln, LL_WIDE) != 0) { lk_check(cx, f, x, -2147485696, 2147481599, 1); }
+}
+$fn: lk_riscv_upper(ptr at, int64 x) -> void { lk_put32(at, (lk_u32(at) & 4095) | ((x + 2048) & 4294963200)); }
+$fn: lk_riscv_low_i(ptr at, int64 x) -> void { lk_put32(at, (lk_u32(at) & 1048575) | ((x & 4095) <&s 20)); }
+$fn: lk_riscv_low_s(ptr at, int64 x) -> void { lk_put32(at, (lk_u32(at) & 33550463) | (((x >&s 5) & 127) <&s 25) | ((x & 31) <&s 7)); }
+# the value of the high half that a low half points to: its symbol is a label at the instruction that carries R_RISCV_PCREL_HI20 in the
+# same section. The entries are searched from the low half backwards, then forwards
+$fn: lk_riscv_paired(ptr cx, ptr ln, ptr f) -> int64 {
+    $var: ptr s <- rdp(f, LF_SECTION);
+    $var: ptr o <- rdp(s, LS_OBJECT);
+    $var: ptr table <- rdp(f, LF_TABLE);
+    $var: int64 offset <- rd(f, LF_VALUE) - rd(s, LS_ADDRESS);
+    $var: int64 each <- lk_relocation_bytes(o, ELF_RELA);
+    $var: int64 count <- rd(table, LS_SIZE) // each;
+    $var: int64 mine <- rd(f, LF_ENTRY) // each;
+    $var: int64 n <- 0;
+    $while (n < count) {
+        $var: int64 i <- mine - n;
+        $if (i < 0) { i <- n; }
+        n <- n + 1;
+        $var: ptr e <- rdp(o, LO_DATA) + rd(table, LS_OFFSET) + i * each;
+        $if (lk_entry_offset(o, e) != offset || lk_entry_type(o, e) != R_RISCV_PCREL_HI20) { $continue; }
+        $var: int64 symbol <- lk_entry_symbol(o, e);
+        $var: int64 target <- lk_value(cx, ln, o, symbol);
+        $var: int64 x <- lk_narrowed(ln, target + lk_entry_addend(o, e) - (rd(s, LS_ADDRESS) + offset));
+        $ret x;
+    }
+    lk_refuse(cx, f, "a low half whose label carries no R_RISCV_PCREL_HI20");
+    $ret 0;
+}
+$fn: lk_apply_riscv(ptr cx, ptr ln, ptr f) -> void {
+    $var: ptr at <- rdp(f, LF_AT);
+    $var: int64 type <- rd(f, LF_TYPE);
+    $var: int64 value <- rd(f, LF_VALUE);
+    $var: int64 addend <- rd(f, LF_ADDEND);
+    $var: int64 sum <- value + addend;
+    $var: int64 relative <- lk_narrowed(ln, sum - rd(f, LF_PLACE));
+    $if (type == R_RISCV_NONE || type == R_RISCV_RELAX) { $ret; }
+    $if (type == R_RISCV_ALIGN) { lk_refuse(cx, f, "an alignment that asks for bytes to be removed (assemble with -mno-relax)"); }
+    $if (type == R_RISCV_32) {
+        lk_room(cx, f, 4);
+        $if (rd(ln, LL_WIDE) != 0) { lk_check(cx, f, sum, -2147483648, 4294967295, 1); }
+        lk_put32(at, sum);
+        $ret;
+    }
+    $if (type == R_RISCV_64) { lk_room(cx, f, 8); lk_put(at, 8, sum, false); $ret; }
+    $if (type == R_RISCV_32_PCREL || type == R_RISCV_PLT32) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, relative, -2147483648, 2147483647, 1);
+        lk_put32(at, relative);
+        $ret;
+    }
+    $if (type >= R_RISCV_ADD8 && type <= R_RISCV_ADD64) {
+        $var: int64 n <- 1 <&s (type - R_RISCV_ADD8);
+        lk_room(cx, f, n);
+        lk_put(at, n, lk_get(at, n, false) + sum, false);
+        $ret;
+    }
+    $if (type >= R_RISCV_SUB8 && type <= R_RISCV_SUB64) {
+        $var: int64 n <- 1 <&s (type - R_RISCV_SUB8);
+        lk_room(cx, f, n);
+        lk_put(at, n, lk_get(at, n, false) - sum, false);
+        $ret;
+    }
+    $if (type == R_RISCV_SUB6) { lk_room(cx, f, 1); byte_put(at, 0, (byte_at(at, 0) & 192) | ((byte_at(at, 0) - sum) & 63)); $ret; }
+    $if (type == R_RISCV_SET6) { lk_room(cx, f, 1); byte_put(at, 0, (byte_at(at, 0) & 192) | (sum & 63)); $ret; }
+    $if (type >= R_RISCV_SET8 && type <= R_RISCV_SET32) {
+        $var: int64 n <- 1 <&s (type - R_RISCV_SET8);
+        lk_room(cx, f, n);
+        lk_put(at, n, sum, false);
+        $ret;
+    }
+    $if (type == R_RISCV_BRANCH) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, relative, -4096, 4094, 2);
+        lk_put32(at, (lk_u32(at) & 33550463) | (((relative >&s 12) & 1) <&s 31) | (((relative >&s 5) & 63) <&s 25) | (((relative >&s 1) & 15) <&s 8) | (((relative >&s 11) & 1) <&s 7));
+        $ret;
+    }
+    $if (type == R_RISCV_JAL) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, relative, -1048576, 1048574, 2);
+        lk_put32(at, (lk_u32(at) & 4095) | (((relative >&s 20) & 1) <&s 31) | (((relative >&s 1) & 1023) <&s 21) | (((relative >&s 11) & 1) <&s 20) | (((relative >&s 12) & 255) <&s 12));
+        $ret;
+    }
+    $if (type == R_RISCV_RVC_BRANCH) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, relative, -256, 254, 2);
+        $var: int64 x <- (((relative >&s 8) & 1) <&s 12) | (((relative >&s 3) & 3) <&s 10) | (((relative >&s 6) & 3) <&s 5) | (((relative >&s 1) & 3) <&s 3) | (((relative >&s 5) & 1) <&s 2);
+        lk_put16(at, (lk_u16(at) & 58243) | x);
+        $ret;
+    }
+    $if (type == R_RISCV_RVC_JUMP) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, relative, -2048, 2046, 2);
+        $var: int64 x <- (((relative >&s 11) & 1) <&s 12) | (((relative >&s 4) & 1) <&s 11) | (((relative >&s 8) & 3) <&s 9) | (((relative >&s 10) & 1) <&s 8);
+        x <- x | (((relative >&s 6) & 1) <&s 7) | (((relative >&s 7) & 1) <&s 6) | (((relative >&s 1) & 7) <&s 3) | (((relative >&s 5) & 1) <&s 2);
+        lk_put16(at, (lk_u16(at) & 57347) | x);
+        $ret;
+    }
+    $if (type == R_RISCV_CALL || type == R_RISCV_CALL_PLT) {
+        # the pair AUIPC and JALR; there is no procedure linkage table, the symbol itself is reached
+        lk_room(cx, f, 8);
+        lk_check_pair(cx, ln, f, relative);
+        lk_riscv_upper(at, relative);
+        lk_riscv_low_i(at + 4, relative);
+        $ret;
+    }
+    $if (type == R_RISCV_PCREL_HI20) {
+        lk_room(cx, f, 4);
+        lk_check_pair(cx, ln, f, relative);
+        lk_riscv_upper(at, relative);
+        $ret;
+    }
+    $if (type == R_RISCV_PCREL_LO12_I || type == R_RISCV_PCREL_LO12_S) {
+        lk_room(cx, f, 4);
+        $if (addend != 0) { lk_refuse(cx, f, "a low half with an addend, which the ABI does not allow"); }
+        $var: int64 x <- lk_riscv_paired(cx, ln, f);
+        $if (type == R_RISCV_PCREL_LO12_I) { lk_riscv_low_i(at, x); } $else { lk_riscv_low_s(at, x); }
+        $ret;
+    }
+    $if (type == R_RISCV_HI20) {
+        lk_room(cx, f, 4);
+        lk_check_pair(cx, ln, f, sum);
+        lk_riscv_upper(at, sum);
+        $ret;
+    }
+    $if (type == R_RISCV_LO12_I) { lk_room(cx, f, 4); lk_riscv_low_i(at, sum); $ret; }
+    $if (type == R_RISCV_LO12_S) { lk_room(cx, f, 4); lk_riscv_low_s(at, sum); $ret; }
+    lk_refuse(cx, f, "a relocation type this linker does not have");
+}
