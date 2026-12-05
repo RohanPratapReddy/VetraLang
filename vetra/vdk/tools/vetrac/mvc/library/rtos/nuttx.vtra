@@ -1,0 +1,41 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc library: bindings to functions of Apache NuttX (written from include/sched.h, semaphore.h, unistd.h and sys/types.h of the official
+# repository, tag nuttx-12.8.0). Firmware profile objects. Assumes int and pid_t of 32 bits. The storage of a semaphore is the program's, of
+# the size of sem_t in its build; nothing tests this. Answers below zero are errors, whose number the system keeps in errno, which is not
+# bound here. Message queues are not bound: mq_open takes variable arguments. A new task receives strings only, so no asynchronous task is
+# handed to it; mvc_nuttx_await runs one inside any task. Nothing here has been linked with or run on a system.
+$import: core/task;
+
+$extern: "C" {
+    $fn: task_create(ptr name, int32 priority, int32 stack_bytes, $fn(int32, ptr) -> int32 entry, ptr arguments) -> int32;
+    $fn: task_delete(int32 task) -> int32;
+    $fn: getpid() -> int32;
+    $fn: sched_yield() -> int32;
+    $fn: sched_lock() -> int32;
+    $fn: sched_unlock() -> int32;
+    $fn: usleep(uint32 microseconds) -> int32;
+    $fn: sem_init(ptr semaphore, int32 shared, uint32 value) -> int32;
+    $fn: sem_destroy(ptr semaphore) -> int32;
+    $fn: sem_wait(ptr semaphore) -> int32;
+    $fn: sem_trywait(ptr semaphore) -> int32;
+    $fn: sem_post(ptr semaphore) -> int32;
+}
+
+# runs the asynchronous task to its end inside the calling task, sleeping the given microseconds between polls
+$fn: mvc_nuttx_await(ptr task, uint32 microseconds) -> bool {
+    $while (!mvc_task_poll(task)) { $unsafe { usleep(microseconds); } }
+    $ret mvc_task_present(task);
+}
+# inside an asynchronous task: takes a semaphore without blocking; at most polls attempts
+$async $fn: mvc_nuttx_take(ptr semaphore, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $var: int32 got <- 0;
+        $unsafe { got <- sem_trywait(semaphore); }
+        $if (got == 0) { $ret true; }
+        k <- k +% 1;
+        $yield;
+    }
+    $ret false;
+}

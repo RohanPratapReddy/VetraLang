@@ -276,6 +276,11 @@ calls of FreeRTOS (the switch request at the end of a handler is a macro of the 
 `rt_interrupt_leave`. CMSIS-RTOS2 and ThreadX use the same calls in handlers, without waiting. Each library has an asynchronous wait for event
 flags. Not written: a stack limit for each thread, and interfaces of systems not named here.
 
+| Library | Contents | Assumptions and limits |
+| :--- | :--- | :--- |
+| `library/rtos/zephyr.vtra` | Zephyr: threads, sleep, mutexes, semaphores, message queues, timers, events, memory slabs, an asynchronous task adapter (`zephyrproject-rtos/zephyr`, tag v4.1.0, Apache-2.0) | binds the implementation functions (`z_impl_*`) behind the inline wrappers: supervisor mode threads only; `CONFIG_TIMEOUT_64BIT`; kernel records are the program's storage |
+| `library/rtos/nuttx.vtra` | Apache NuttX: tasks, scheduling calls, `usleep`, semaphores, an asynchronous wait (`apache/nuttx`, tag nuttx-12.8.0, Apache-2.0) | not `errno`, not message queues (`mq_open` takes variable arguments), no adapter that starts a task with a pointer |
+
 ## 11. AVR program memory
 
 | Item | Behaviour |

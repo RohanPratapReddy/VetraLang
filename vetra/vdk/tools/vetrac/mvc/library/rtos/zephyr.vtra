@@ -1,0 +1,78 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc library: bindings to functions of the Zephyr kernel (written from include/zephyr/kernel.h and sys_clock.h of the official repository,
+# tag v4.1.0) and an adapter that runs asynchronous tasks in its threads. Firmware or kernel profile objects.
+# Zephyr declares most calls as inline wrappers; the functions bound here are their implementations (z_impl_*), which supervisor code calls
+# directly. So: threads in supervisor mode only. Assumes CONFIG_TIMEOUT_64BIT (the default): a timeout is a record of one signed tick count
+# of 64 bits, which the C conventions of Arm, RISC-V 32 and x86 pass like that number. int and unsigned of 32 bits. Records of the kernel
+# (threads, stacks, semaphores and others) are the program's storage, of the sizes and alignment of its build; nothing tests this. Events
+# need CONFIG_EVENTS. Nothing here has been linked with or run on a system.
+$import: core/task;
+
+$const: int64 ZEPHYR_NO_WAIT <- 0;
+$const: int64 ZEPHYR_FOREVER <- -1;
+$const: int32 ZEPHYR_OK <- 0;
+
+$extern: "C" {
+    # stack: a stack object of the kernel's form; the answer names the thread
+    $fn: z_impl_k_thread_create(ptr thread, ptr stack, usize stack_bytes, $fn(ptr, ptr, ptr) entry, ptr first, ptr second, ptr third, int32 priority, uint32 options, int64 delay) -> ptr;
+    $fn: z_impl_k_thread_abort(ptr thread) -> void;
+    $fn: z_impl_k_thread_join(ptr thread, int64 timeout) -> int32;
+    $fn: z_impl_k_sleep(int64 timeout) -> int32;
+    $fn: z_impl_k_yield() -> void;
+    $fn: z_impl_k_sched_current_thread_query() -> ptr;
+    $fn: z_impl_k_uptime_ticks() -> int64;
+    $fn: k_is_in_isr() -> bool;
+    $fn: z_impl_k_mutex_init(ptr mutex) -> int32;
+    $fn: z_impl_k_mutex_lock(ptr mutex, int64 timeout) -> int32;
+    $fn: z_impl_k_mutex_unlock(ptr mutex) -> int32;
+    $fn: z_impl_k_sem_init(ptr semaphore, uint32 initial, uint32 limit) -> int32;
+    $fn: z_impl_k_sem_take(ptr semaphore, int64 timeout) -> int32;
+    $fn: z_impl_k_sem_give(ptr semaphore) -> void;
+    $fn: z_impl_k_sem_reset(ptr semaphore) -> void;
+    $fn: k_msgq_init(ptr queue, ptr buffer, usize message_bytes, uint32 messages) -> void;
+    $fn: z_impl_k_msgq_put(ptr queue, ptr message, int64 timeout) -> int32;
+    $fn: z_impl_k_msgq_get(ptr queue, ptr message, int64 timeout) -> int32;
+    $fn: z_impl_k_msgq_purge(ptr queue) -> void;
+    $fn: k_timer_init(ptr timer, $fn(ptr) expired, $fn(ptr) stopped) -> void;
+    $fn: z_impl_k_timer_start(ptr timer, int64 first, int64 period) -> void;
+    $fn: z_impl_k_timer_stop(ptr timer) -> void;
+    $fn: z_impl_k_timer_status_get(ptr timer) -> uint32;
+    $fn: z_impl_k_event_init(ptr event) -> void;
+    $fn: z_impl_k_event_post(ptr event, uint32 events) -> uint32;
+    $fn: z_impl_k_event_set(ptr event, uint32 events) -> uint32;
+    $fn: z_impl_k_event_clear(ptr event, uint32 events) -> uint32;
+    $fn: z_impl_k_event_wait(ptr event, uint32 events, bool reset, int64 timeout) -> uint32;
+    $fn: k_mem_slab_init(ptr slab, ptr buffer, usize block_bytes, uint32 blocks) -> int32;
+    $fn: k_mem_slab_alloc(ptr slab, *ptr block, int64 timeout) -> int32;
+    $fn: k_mem_slab_free(ptr slab, ptr block) -> void;
+}
+# From an interrupt handler the same functions are called with ZEPHYR_NO_WAIT, where the kernel's documentation allows them there.
+
+# ---- asynchronous tasks in threads of the kernel -------------------------------------------------------------------------------------
+# a thread drives one asynchronous task, sleeping one tick each time it suspends, and ends by returning
+$extern: "C" $fn: mvc_zephyr_thread_entry(ptr task, ptr second, ptr third) -> void {
+    $while (!mvc_task_poll(task)) { $unsafe { z_impl_k_sleep(1); } }
+}
+$fn: mvc_zephyr_task_start(ptr task, int32 priority, ptr stack, usize stack_bytes, ptr thread) -> ptr {
+    $var: ptr made <- 0 as ptr;
+    $unsafe { made <- z_impl_k_thread_create(thread, stack, stack_bytes, mvc_zephyr_thread_entry, task, 0 as ptr, 0 as ptr, priority, 0, ZEPHYR_NO_WAIT); }
+    $ret made;
+}
+# inside a thread: runs the asynchronous task to its end, sleeping the given ticks between polls
+$fn: mvc_zephyr_await(ptr task, int64 ticks) -> bool {
+    $while (!mvc_task_poll(task)) { $unsafe { z_impl_k_sleep(ticks); } }
+    $ret mvc_task_present(task);
+}
+# inside an asynchronous task: takes a semaphore without blocking the thread; at most polls attempts
+$async $fn: mvc_zephyr_take(ptr semaphore, uint32 polls) -> bool {
+    $var: uint32 k <- 0;
+    $while (k < polls) {
+        $var: int32 got <- 0;
+        $unsafe { got <- z_impl_k_sem_take(semaphore, ZEPHYR_NO_WAIT); }
+        $if (got == ZEPHYR_OK) { $ret true; }
+        k <- k +% 1;
+        $yield;
+    }
+    $ret false;
+}
