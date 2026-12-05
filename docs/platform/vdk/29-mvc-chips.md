@@ -219,11 +219,15 @@ Added 2026-12-05. Declarations written from the published headers; nothing has b
 | :--- | :--- | :--- |
 | `library/rtos/cmsis.vtra` | CMSIS-RTOS2: kernel, threads, delays, mutexes, semaphores, message queues; thread attributes record | 32 bit pointers, `uint32_t` and enumerations |
 | `library/rtos/freertos.vtra` | FreeRTOS kernel: static and dynamic task creation, delays, queues, mutexes, counting semaphores; the header macros as `mvc_freertos_*` functions | `BaseType_t`, ticks and stack depth of 32 bits; each function needs the configuration that compiles it; not the ESP-IDF form |
+| `library/rtos/threadx.vtra` | Eclipse ThreadX: threads, sleep, mutexes, semaphores, message queues (`_txe_` names, the checked defaults of the header) | `ULONG` and `UINT` of 32 bits; no multi error checking, no modules; the program states the size of each control block; the task adapter only on targets with 32 bit pointers |
+| `library/rtos/rtthread.vtra` | RT-Thread: threads, delays, mutexes, semaphores, message queues in the program's storage (`rt_*_init`) | the sizes of the kernel's records are not checked by anything: the program must supply records at least that large; no heap forms |
 
 Calls of the system's own functions need `$unsafe`. Each library has a thread or task that drives one asynchronous task, sleeping a tick at each
-suspension (`mvc_cmsis_task_start`, `mvc_freertos_task_start`), an await inside a thread, and an asynchronous wait that does not block. Tracked
-locks, channels, futures and promises of `mvc` stay inside one thread. Not written: interrupt forms of the calls, event flags, timers, memory pools,
-the interfaces of other systems (Zephyr, ThreadX, NuttX and others), and a stack limit for each thread.
+suspension (`mvc_cmsis_task_start`, `mvc_freertos_task_start`, `mvc_threadx_task_start`, `mvc_rtthread_task_start`), an await inside a thread,
+and an asynchronous wait that does not block. Tracked locks, channels, futures and promises of `mvc` stay inside one thread. ThreadX and
+RT-Thread sources: `tx_api.h`, `ports/cortex_m4/gnu/inc/tx_port.h` of `eclipse-threadx/threadx` (MIT); `include/rtthread.h`, `rttypes.h`,
+`rtdef.h` of `RT-Thread/rt-thread` (Apache-2.0), both read 2026-12-05. Not written: interrupt forms of the calls, event flags, timers, memory
+pools, the interfaces of other systems (Zephyr, NuttX and others), and a stack limit for each thread.
 
 ## 11. AVR program memory
 

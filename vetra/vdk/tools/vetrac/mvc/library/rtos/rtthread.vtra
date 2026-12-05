@@ -1,0 +1,78 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc library: bindings to functions of the RT-Thread kernel (written from the signatures of its published headers, include/rtthread.h,
+# rttypes.h and rtdef.h of the official repository) and an adapter that runs asynchronous tasks in its threads. Firmware profile objects.
+# Only the forms that work in storage of the program (rt_*_init) are declared, and each function needs the configuration that compiles it.
+# The sizes of the kernel's records depend on that configuration and the kernel cannot be told how large a record is: the program must
+# supply records at least as large as the structures of its build. Nothing tests this.
+# Nothing here has been linked with or run on a system.
+$import: core/task;
+
+$const: isize RTTHREAD_EOK <- 0;
+$const: int32 RTTHREAD_NO_WAIT <- 0;
+$const: int32 RTTHREAD_WAIT_FOREVER <- -1;
+$const: uint8 RTTHREAD_FLAG_FIFO <- 0;
+$const: uint8 RTTHREAD_FLAG_PRIO <- 1;
+
+$extern: "C" {
+    $fn: rt_thread_init(ptr thread, ptr name, $fn(ptr) entry, ptr parameter, ptr stack, uint32 stack_bytes, uint8 priority, uint32 slice) -> isize;
+    $fn: rt_thread_startup(ptr thread) -> isize;
+    $fn: rt_thread_detach(ptr thread) -> isize;
+    $fn: rt_thread_self() -> ptr;
+    $fn: rt_thread_yield() -> isize;
+    $fn: rt_thread_delay(uint32 ticks) -> isize;
+    $fn: rt_thread_mdelay(int32 milliseconds) -> isize;
+    $fn: rt_tick_get() -> uint32;
+    $fn: rt_mutex_init(ptr mutex, ptr name, uint8 flag) -> isize;
+    $fn: rt_mutex_take(ptr mutex, int32 timeout) -> isize;
+    $fn: rt_mutex_release(ptr mutex) -> isize;
+    $fn: rt_mutex_detach(ptr mutex) -> isize;
+    $fn: rt_sem_init(ptr semaphore, ptr name, uint32 value, uint8 flag) -> isize;
+    $fn: rt_sem_take(ptr semaphore, int32 timeout) -> isize;
+    $fn: rt_sem_release(ptr semaphore) -> isize;
+    $fn: rt_sem_detach(ptr semaphore) -> isize;
+    $fn: rt_mq_init(ptr queue, ptr name, ptr pool, usize message_bytes, usize pool_bytes, uint8 flag) -> isize;
+    $fn: rt_mq_send_wait(ptr queue, ptr message, usize bytes, int32 timeout) -> isize;
+    $fn: rt_mq_recv(ptr queue, ptr message, usize bytes, int32 timeout) -> isize;
+    $fn: rt_mq_detach(ptr queue) -> isize;
+}
+
+$fn: mvc_rtthread_take(ptr semaphore, int32 timeout) -> bool {
+    $var: isize got <- 0;
+    $unsafe { got <- rt_sem_take(semaphore, timeout); }
+    $ret got == RTTHREAD_EOK;
+}
+$fn: mvc_rtthread_lock(ptr mutex, int32 timeout) -> bool {
+    $var: isize got <- 0;
+    $unsafe { got <- rt_mutex_take(mutex, timeout); }
+    $ret got == RTTHREAD_EOK;
+}
+# the kernel answers the count of bytes received or a negative error
+$fn: mvc_rtthread_receive(ptr queue, ptr message, usize bytes, int32 timeout) -> bool {
+    $var: isize got <- 0;
+    $unsafe { got <- rt_mq_recv(queue, message, bytes, timeout); }
+    $ret got >= 0;
+}
+
+# ---- asynchronous tasks in threads of the kernel -------------------------------------------------------------------------------------
+# a thread drives one asynchronous task, waiting one tick each time it suspends, and ends by returning. The task variable must stay until
+# the thread has ended. Tracked locks and channels of mvc are not safe between threads of the kernel
+$extern: "C" $fn: mvc_rtthread_thread_entry(ptr task) -> void {
+    $while (!mvc_task_poll(task)) { $unsafe { rt_thread_delay(1); } }
+}
+# stack and thread record are the program's; slice: ticks of one turn among equal priorities
+$fn: mvc_rtthread_task_start(ptr task, ptr name, uint8 priority, ptr stack, uint32 stack_bytes, ptr record, uint32 slice) -> bool {
+    $var: isize got <- 0;
+    $unsafe { got <- rt_thread_init(record, name, mvc_rtthread_thread_entry, task, stack, stack_bytes, priority, slice); }
+    $if (got != RTTHREAD_EOK) { $ret false; }
+    $unsafe { got <- rt_thread_startup(record); }
+    $ret got == RTTHREAD_EOK;
+}
+# inside a thread of the kernel: runs the asynchronous task to its end, waiting the given ticks between polls
+$fn: mvc_rtthread_await(ptr task, uint32 ticks) -> bool {
+    $while (!mvc_task_poll(task)) { $unsafe { rt_thread_delay(ticks); } }
+    $ret mvc_task_present(task);
+}
+$async $fn: mvc_rtthread_receive_async(ptr queue, ptr message, usize bytes) -> void {
+    $while (!mvc_rtthread_receive(queue, message, bytes, RTTHREAD_NO_WAIT)) { $yield; }
+}

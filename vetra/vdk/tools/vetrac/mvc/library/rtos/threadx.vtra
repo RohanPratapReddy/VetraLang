@@ -1,0 +1,84 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc library: bindings to functions of the Eclipse ThreadX kernel (written from the signatures of its published headers, tx_api.h and the
+# Cortex-M4 tx_port.h of the official repository) and an adapter that runs asynchronous tasks in its threads. Firmware profile objects.
+# Assumes: a port whose ULONG and UINT have 32 bits, a kernel built with its argument checks (the default: the _txe_ names), without multi
+# error checking and without module protection. Control blocks, stacks and queue memory are the program's; their sizes depend on how the
+# kernel is configured, so the program states the size of each control block of its build and the kernel refuses a wrong one.
+# Nothing here has been linked with or run on a system.
+$import: core/task;
+
+$const: uint32 THREADX_SUCCESS <- 0;
+$const: uint32 THREADX_NO_WAIT <- 0;
+$const: uint32 THREADX_WAIT_FOREVER <- 0xFFFFFFFF;
+$const: uint32 THREADX_AUTO_START <- 1;
+$const: uint32 THREADX_DONT_START <- 0;
+$const: uint32 THREADX_NO_TIME_SLICE <- 0;
+$const: uint32 THREADX_INHERIT <- 1;
+$const: uint32 THREADX_NO_INHERIT <- 0;
+
+$extern: "C" {
+    $fn: _tx_initialize_kernel_enter() -> void;
+    $fn: _txe_thread_create(ptr thread, ptr name, $fn(uint32) entry, uint32 input, ptr stack, uint32 stack_bytes, uint32 priority, uint32 threshold, uint32 time_slice, uint32 auto_start, uint32 control_bytes) -> uint32;
+    $fn: _txe_thread_terminate(ptr thread) -> uint32;
+    $fn: _txe_thread_delete(ptr thread) -> uint32;
+    $fn: _txe_thread_relinquish() -> void;
+    $fn: _tx_thread_sleep(uint32 ticks) -> uint32;
+    $fn: _tx_thread_identify() -> ptr;
+    $fn: _tx_time_get() -> uint32;
+    $fn: _txe_mutex_create(ptr mutex, ptr name, uint32 inherit, uint32 control_bytes) -> uint32;
+    $fn: _txe_mutex_get(ptr mutex, uint32 wait) -> uint32;
+    $fn: _txe_mutex_put(ptr mutex) -> uint32;
+    $fn: _txe_mutex_delete(ptr mutex) -> uint32;
+    $fn: _txe_semaphore_create(ptr semaphore, ptr name, uint32 initial, uint32 control_bytes) -> uint32;
+    $fn: _txe_semaphore_get(ptr semaphore, uint32 wait) -> uint32;
+    $fn: _txe_semaphore_put(ptr semaphore) -> uint32;
+    $fn: _txe_semaphore_delete(ptr semaphore) -> uint32;
+    # message_words: the size of one message in words of 32 bits
+    $fn: _txe_queue_create(ptr queue, ptr name, uint32 message_words, ptr memory, uint32 memory_bytes, uint32 control_bytes) -> uint32;
+    $fn: _txe_queue_send(ptr queue, ptr message, uint32 wait) -> uint32;
+    $fn: _txe_queue_receive(ptr queue, ptr message, uint32 wait) -> uint32;
+    $fn: _txe_queue_delete(ptr queue) -> uint32;
+}
+
+$fn: mvc_threadx_take(ptr semaphore, uint32 wait) -> bool {
+    $var: uint32 got <- 0;
+    $unsafe { got <- _txe_semaphore_get(semaphore, wait); }
+    $ret got == THREADX_SUCCESS;
+}
+$fn: mvc_threadx_lock(ptr mutex, uint32 wait) -> bool {
+    $var: uint32 got <- 0;
+    $unsafe { got <- _txe_mutex_get(mutex, wait); }
+    $ret got == THREADX_SUCCESS;
+}
+$fn: mvc_threadx_receive(ptr queue, ptr message, uint32 wait) -> bool {
+    $var: uint32 got <- 0;
+    $unsafe { got <- _txe_queue_receive(queue, message, wait); }
+    $ret got == THREADX_SUCCESS;
+}
+
+# ---- asynchronous tasks in threads of the kernel -------------------------------------------------------------------------------------
+# a thread drives one asynchronous task, sleeping one tick each time it suspends, and ends by returning. The entry of a thread takes one
+# word of 32 bits, so the adapter exists for targets with 32 bit pointers only. The task variable must stay until the thread has ended.
+# Tracked locks and channels of mvc are not safe between threads of the kernel
+@cfg(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa", target_arch = "x86", target_arch = "mips", target_arch = "powerpc", target_arch = "sparc", target_arch = "hexagon"))
+$extern: "C" $fn: mvc_threadx_thread_entry(uint32 input) -> void {
+    $var: ptr task <- (input as usize) as ptr;
+    $while (!mvc_task_poll(task)) { $unsafe { _tx_thread_sleep(1); } }
+}
+# stack and control block are the program's. Priority and preemption threshold are equal (no threshold)
+@cfg(any(target_arch = "arm", target_arch = "riscv32", target_arch = "xtensa", target_arch = "x86", target_arch = "mips", target_arch = "powerpc", target_arch = "sparc", target_arch = "hexagon"))
+$fn: mvc_threadx_task_start(ptr task, ptr name, uint32 priority, ptr stack, uint32 stack_bytes, ptr control, uint32 control_bytes) -> bool {
+    $var: uint32 input <- (task as usize) as uint32;
+    $var: uint32 got <- 0;
+    $unsafe { got <- _txe_thread_create(control, name, mvc_threadx_thread_entry, input, stack, stack_bytes, priority, priority, THREADX_NO_TIME_SLICE, THREADX_AUTO_START, control_bytes); }
+    $ret got == THREADX_SUCCESS;
+}
+# inside a thread of the kernel: runs the asynchronous task to its end, sleeping the given ticks between polls
+$fn: mvc_threadx_await(ptr task, uint32 ticks) -> bool {
+    $while (!mvc_task_poll(task)) { $unsafe { _tx_thread_sleep(ticks); } }
+    $ret mvc_task_present(task);
+}
+$async $fn: mvc_threadx_receive_async(ptr queue, ptr message) -> void {
+    $while (!mvc_threadx_receive(queue, message, THREADX_NO_WAIT)) { $yield; }
+}
