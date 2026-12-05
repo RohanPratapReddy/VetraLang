@@ -352,6 +352,8 @@ $fn: xt_binary(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> 
     wr(rf, RF_OPERATION, op);
     $var: ptr helper <- narrow_operation_helper(cx, op, w);
     $if (helper as int64 != 0) { xt_computed(cx, rf, helper, d, a, b, w); $ret; }
+    # none of these have instructions here: reaching the shifts below with one of them would be wrong code
+    $if (is_division(op) || (n > 4 && op == B_MUL)) { die("mvc: an operation without its function in the xtensa back end"); }
     xt_get(cx, rf, a, "a8", "a9");
     xt_get(cx, rf, b, "a10", "a11");
     $if (n > 4) {
