@@ -821,3 +821,11 @@ release 2 for PIC32 (b002eb9b4, page 28, Section 12). Not started: PowerPC, SPAR
 the big endian families the known places that assume little endian order are the bytes of static data (`data_put` in `middle/program.vtra`), the
 two word tick counter of `library/core/timer` and the place of a narrow atomic inside its word in a back end; the middle end and the library have
 not been audited for others.
+
+Following back end pass of 2026-12-05, **written, compiled and assembled only, nothing linked or run**: LoongArch64 (fcfaa02f1, page 28, Section 13),
+Hexagon scalar integer code (d2f1f61b4, Section 14) and the byte order of the target (14b649a1c, Section 15): static data, `@cfg(target_endian)`,
+the two word tick counter, and the little endian rings of virtio and NVM Express left out of a big endian build. No target is big endian yet, so
+those paths have not been compiled as big endian. A search of the middle end and the libraries for numbers viewed as narrower parts found no other
+place; it was a search, not a proof. A new big endian back end still has to put the high word of a 64 bit value first (arguments, results, memory)
+and to place a narrow atomic inside its word itself. Afterwards 79 run set sources were compiled to objects for the host: 74 compiled and five were
+refused for flags the script did not give (`--float=scalar`, the bypass permit). Not started: PowerPC, SPARC, m68k, and the other items listed above.
