@@ -6938,6 +6938,7 @@ $fn: parse_member(ptr cx) -> void {
     $if (!base_address(cx)) { $ret; }
     $var: int64 t <- rd(cx, P_T);
     $var: int64 addr <- rd(cx, P_V);
+    $if (tok_is_op(cx, op1(40))) { own_payload_method(cx, addr, t, np, nl, at); }
     $if (ty_is_array(cx, t) && tok_is_op(cx, op1(40)) && name_is(np, nl, "len")) {
         lex_next(cx);
         expect_op(cx, op1(41), ")");
@@ -9829,7 +9830,7 @@ $fn: parse_tag_alt(ptr cx, int64 st, int64 slot, int64 lbody, int64 lnext) -> bo
 }
 
 # the arms of a match over a tagged enum; the scrutinee address is in the hidden slot
-$fn: match_tagged(ptr cx, int64 st, int64 slot) -> void {
+$fn: match_tagged(ptr cx, int64 st, int64 slot, int64 taken) -> void {
     $var: int64 lend <- vir_new_label(cx);
     $var: int64 any <- 0;
     $var: int64 has_default <- 0;
@@ -9861,6 +9862,7 @@ $fn: match_tagged(ptr cx, int64 st, int64 slot) -> void {
         }
         cover <- cover | rd(cx, P_COVER);
         vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lbody);
+        own_arm_takes(cx, taken, rd(cx, L_START));
         expect_op(cx, op2(61, 62), "=>");
         wr(cx, P_REACH, 1);
         parse_block(cx);
@@ -9945,6 +9947,7 @@ $fn: parse_try(ptr cx) -> void {
     $if (name_is(rd(gr, 24) as ptr, rd(gr, 32), "Result")) { is_result <- 1; }
     $if (name_is(rd(gr, 24) as ptr, rd(gr, 32), "Option")) { is_option <- 1; }
     $if (is_result == 0 && is_option == 0) { p_fail(cx, E_BAD_OPERAND, "? needs a Result or an Option"); $ret; }
+    own_payload_taken(cx, rd(cx, P_V), t, 3, at);
     $if (!ty_is_tagged(cx, rt) || rd(ty_rec(cx, rt), 96) != 2 || rd(ty_rec(cx, rt), 104) != g) {
         p_fail(cx, E_TYPE_MISMATCH, "the function must return the same kind of value as the one tested with ?"); $ret;
     }
@@ -10982,9 +10985,13 @@ $fn: let_clause(ptr cx, int64 lnext) -> bool {
     lex_next(cx);
     parse_binary(cx, 2);
     $var: int64 st <- rd(cx, P_T);
+    $var: bool looked <- st != T_ERR && ty_is_ref(cx, st);
     $if (st != T_ERR && ty_is_ref(cx, st) && ty_is_tagged(cx, ty_pointee(cx, st))) { $var: int64 rv <- mat(cx); p_set(cx, 2, ty_pointee(cx, st), rv); st <- rd(cx, P_T); }
     $if (st == T_ERR) { $ret false; }
     $if (!ty_is_tagged(cx, st)) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "\"let\" patterns over anything but an enum with values, Option or Result"); $ret false; }
+    $var: int64 taken <- 0 - 1;
+    $if (!looked) { taken <- own_payload_local(cx, rd(cx, P_V), st); }
+    $var: int64 sat <- rd(cx, L_START);
     $var: int64 sa <- mat(cx);
     $var: int64 slot <- vir_new_slot(cx, T_PTR);
     vir_emit(cx, VO_STLOC | (T_PTR <&s 8), 0, sa, 0, slot);
@@ -11001,6 +11008,7 @@ $fn: let_clause(ptr cx, int64 lnext) -> bool {
     lex_restore(cx, after);
     $if (!ok) { wr(cx, P_NBINDS, 0); $ret false; }
     vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lbody);
+    own_arm_takes(cx, taken, sat);
     bind_pending(cx);
     $ret true;
 }
@@ -12686,6 +12694,8 @@ $fn: match_tuple(ptr cx, int64 st, int64 slot) -> void {
 $fn: stmt_match(ptr cx) -> void {
     parse_expr(cx);
     $var: int64 st <- rd(cx, P_T);
+    # "$match (&r)" looks at the value and takes nothing
+    $var: bool looked <- st != T_ERR && ty_is_ref(cx, st);
     $if (st != T_ERR && ty_is_ref(cx, st) && ty_is_tagged(cx, ty_pointee(cx, st))) {
         $var: int64 rv <- mat(cx);
         p_set(cx, 2, ty_pointee(cx, st), rv);
@@ -12697,12 +12707,14 @@ $fn: stmt_match(ptr cx) -> void {
         st <- rd(cx, P_T);
     }
     $if (st != T_ERR && ty_is_tagged(cx, st)) {
+        $var: int64 taken <- 0 - 1;
+        $if (!looked) { taken <- own_payload_local(cx, rd(cx, P_V), st); }
         $var: int64 sa <- mat(cx);
         $var: int64 sslot <- vir_new_slot(cx, T_PTR);
         vir_emit(cx, VO_STLOC | (T_PTR <&s 8), 0, sa, 0, sslot);
         skip_semis(cx);
         $if (!expect_op(cx, op1(123), "{")) { $ret; }
-        match_tagged(cx, st, sslot);
+        match_tagged(cx, st, sslot, taken);
         $ret;
     }
     $if (st != T_ERR && ty_is_tuple(cx, st) && rd(cx, P_K) == 2) {

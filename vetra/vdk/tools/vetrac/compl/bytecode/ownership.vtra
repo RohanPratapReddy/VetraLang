@@ -270,6 +270,66 @@ $fn: own_element_of(ptr cx) -> int64 {
     $ret rd(loc_rec(cx, li), 24) + 1;
 }
 # the slot of the variable at the token when nothing follows that selects a part of it, else -1
+# ---- taking the payload of a Result or an Option is a move -----------------------------------------------------------------------------
+# In program sources, taking a payload that holds a container out of a variable that is a "Result" or an "Option" (a "$match" or "let" arm that binds
+# it, "?", "unwrap", "unwrap_or", "unwrap_err", "ok") moves the variable: afterwards it is gone, so one list has one name at a time. Looking is not
+# taking: "is_ok", "is_some", "$match (&r)". A value reached through a reference, a field or an element is not a variable and is not judged here
+$fn: own_is_result_or_option(ptr cx, int64 t) -> bool {
+    $ret t >= T_USER && t < CONSTARG_BASE && ty_is_tagged(cx, t) && (ty_instance_of(cx, t, "Option") || ty_instance_of(cx, t, "Result"));
+}
+# the local Result or Option of type t that is the whole value whose address is in the temporary address, else -1
+$fn: own_payload_local(ptr cx, int64 address, int64 t) -> int64 {
+    $if (!own_strict(cx) || !own_is_result_or_option(cx, t)) { $ret 0 - 1; }
+    $var: int64 i <- rd(cx, V_COUNT) - 1;
+    $var: int64 slot <- 0 - 1;
+    $while (i >= 0 && slot < 0) {
+        $var: ptr r <- vir_rec(cx, i);
+        $if (rd(r, 0) == VO_LEASLOT && rd(r, 16) == address) { slot <- rd(r, 40); }
+        i <- i - 1;
+    }
+    $if (slot < 0) { $ret 0 - 1; }
+    $var: int64 li <- rd(cx, Y_LOC_COUNT) - 1;
+    $while (li >= rd(cx, Y_LOC_BASE)) {
+        $if (rd(loc_rec(cx, li), 24) == slot) { $if (rd(loc_rec(cx, li), 16) == t) { $ret li; } $ret 0 - 1; }
+        li <- li - 1;
+    }
+    $ret 0 - 1;
+}
+# does the payload of a variant of the enum t whose bit is set in mask hold a container
+$fn: own_variant_holds(ptr cx, int64 t, int64 mask) -> bool {
+    $var: ptr vars <- rd(ty_rec(cx, t), 48) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(ty_rec(cx, t), 56) && i < 2) {
+        $if (((mask >&s i) & 1) != 0) {
+            $var: ptr pf <- rd(vars, i * 64 + 24) as ptr;
+            $var: int64 k <- 0;
+            $while (k < rd(vars, i * 64 + 32)) { $if (own_holds_container(cx, rd(pf, k * 48 + 16), 0)) { $ret true; } k <- k + 1; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# "?" and the prelude's methods that give a payload away; mask says which of the two variants
+$fn: own_payload_taken(ptr cx, int64 address, int64 t, int64 mask, int64 at) -> void {
+    $var: int64 li <- own_payload_local(cx, address, t);
+    $if (li >= 0 && own_variant_holds(cx, t, mask)) { own_event(cx, OWN_MOVE, li, at); }
+}
+$fn: own_payload_method(ptr cx, int64 address, int64 t, ptr np, int64 nl, int64 at) -> void {
+    $var: int64 mask <- 0;
+    $if (name_is(np, nl, "unwrap") || name_is(np, nl, "unwrap_or") || name_is(np, nl, "ok")) { mask <- 1; }
+    $if (name_is(np, nl, "unwrap_err")) { mask <- 2; }
+    $if (mask != 0) { own_payload_taken(cx, address, t, mask, at); }
+}
+# at the body of a "$match" or "let" arm whose names are waiting to be bound: the variable matched on, local li, is taken apart if one of them holds a container
+$fn: own_arm_takes(ptr cx, int64 li, int64 at) -> void {
+    $if (li < 0) { $ret; }
+    $var: ptr bt <- rd(cx, P_BINDS) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, P_NBINDS)) {
+        $if (own_holds_container(cx, rd(bt, i * 40 + 16), 0)) { own_event(cx, OWN_MOVE, li, at); $ret; }
+        i <- i + 1;
+    }
+}
 $fn: own_whole_root(ptr cx) -> int64 {
     $if ((rd(cx, L_KIND) != K_IDENT && !at_word(cx, "$cslf")) || !own_strict(cx)) { $ret -1; }
     $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
