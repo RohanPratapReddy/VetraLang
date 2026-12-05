@@ -19,15 +19,15 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 | Section | State | Note |
 | :--- | :--- | :--- |
 | 1 namespace | not accepted | `@namespace`, resource structs (their fields are refused by name), `::` across namespaces |
-| 2.1 building a struct | accepted | resource form refused by name |
-| 2.2 modifying a struct (`@struct`, `.add`, `.chg`, `.rm`, `$overload`) | not accepted | |
-| 2.3 instances | partly | positional, named, default and literal forms accepted; versioned names, `.add/.rm/.chg` on instances, `p["x"]`, `$keys`, `$dtypes`, unpacking not accepted |
+| 2.1 building a struct | partly | accepted but for array fields written `T[n] x` and `str{n} x`; resource form refused by name |
+| 2.2 modifying a struct (`@struct`, `.add`, `.chg`, `.rm`, `$vars`, `$overload`) | accepted | for a non generic struct of the same file, below its declaration; with namespace (2.2 f) not accepted |
+| 2.3 instances | partly | positional, named, default, literal and versioned (`"P.v"`) forms accepted; `.add/.rm/.chg` on instances, `p["x"]`, `$keys`, `$dtypes`, unpacking not accepted |
 | 2.4 layout and ABI | not probed | `@repr(packed)` refused by name |
 | 2.5 derives and methods | partly | `Clone`, `PartialEq`, `Debug`, `Default` and the receiver rule accepted; `Ord`, `Hash`, `Copy` rules not probed |
 | 3.1 building a function | partly | quoted and `$name <-` names accepted; micro and nano routine spellings, `ack` not probed |
-| 3.2 modifying a function | not accepted | |
-| 3.3 calling | partly | plain calls accepted; `$fn:"f"(..)` as a call, versioned names, `func(&(*args))` not accepted |
-| 3.4 parameters | partly | defaults, order of defaults, named arguments, typed variadics accepted; `**kwargs`, `...any` dynamic only; tuple destructuring and compile time packs not accepted |
+| 3.2 modifying a function (`@fn`, `$fslf`, `$overload`) | accepted | for a plain function of the same file, below its declaration; with namespace (3.2 c) not accepted |
+| 3.3 calling | partly | plain calls, `"f"(..)`, `$fn:"f"(..)` and versions `"f.v"(..)` accepted; `func(&(*args))` not accepted |
+| 3.4 parameters | partly | defaults, order of defaults, named arguments, typed variadics, taking tuples apart accepted; `**kwargs`, `...any` dynamic only; compile time packs not accepted |
 | 3.5, 3.6 execution classes, calling convention | not probed | |
 | 4.1 building a class | partly | headers, `$init`, `$drop`, static methods, parent calls accepted; static attributes, `$iht`/`$idep`, the `$attr` stage (dynamic only) not |
 | 4.2, 4.3 updating, instantiating | partly | `C(..)`, `C.$init(..)` accepted; `@cls`, `$obj:new::`, versions not |
@@ -58,4 +58,6 @@ Detail and test names: [`structs-and-functions.md`](structs-and-functions.md).
 
 | Documents | Contradiction | Taken |
 | :--- | :--- | :--- |
-| `struct,classes-and-functions.md` 2.2 `@struct` examples use `cmplx32:x4` order; 2.4 uses type first | field spelling inside `$vars` | to be decided when modification forms are built: both orders accepted, as for fields |
+| `struct,classes-and-functions.md` 2.2 `$vars` writes `cmplx32:x4`, other struct forms write type first | field spelling inside `$vars` | `$vars` takes `type:name`; `.add` takes the spellings of a struct body |
+| `struct,classes-and-functions.md` 2.2, 3.2 say "modify" without saying from where it holds | whether earlier uses see a bare modification | they do: a modification is part of compiling the file, so every use sees one definition |
+| `struct,classes-and-functions.md` 2.1, 2.2 write array fields `char[100] x7` and `str{100} x4` | `compl` writes `Arr[char:100]` | not yet accepted; listed under 2.1 |

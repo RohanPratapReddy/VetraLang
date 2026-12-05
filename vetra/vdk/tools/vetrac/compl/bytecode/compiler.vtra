@@ -3824,6 +3824,13 @@ $fn: parse_type_raw(ptr cx) -> int64 {
         lex_next(cx); $ret T_ERR;
     }
     $if (at_word(cx, "$void")) { lex_next(cx); $ret T_VOID; }
+    # a quoted name written as a type, the way to an overload "P.v" of a struct
+    $if (rd(cx, L_KIND) == K_STR && ty_find_named(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)) >= T_USER) {
+        $var: int64 qt <- ty_find_named(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX));
+        lex_next(cx);
+        ty_need(cx, qt, rd(cx, L_START));
+        $ret qt;
+    }
     # "$cslf" written as a type is the type the impl or class is about, as in "-> &$cslf"
     $if (at_word(cx, "$cslf")) {
         $if (rd(cx, P_IMPL) < 0) { diag_emit(cx, E_UNKNOWN_TYPE, rd(cx, L_START), "$cslf names a type inside an impl or class only"); lex_next(cx); $ret T_ERR; }
@@ -4103,6 +4110,12 @@ $fn: complete_struct(ptr cx, int64 t) -> void {
             }
         } $else $if (ft == T_VOID) { diag_emit(cx, E_TYPE_MISMATCH, at, "a field cannot be void"); }
         $if (!accept_op(cx, op1(44))) { $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); } }
+    }
+    $if (rd(rec, 136) == 0) {
+        $var: ptr laid <- arena_alloc(cx, 32);
+        wr(laid, 0, n); wr(laid, 8, off); wr(laid, 16, al); wr(laid, 24, has_def);
+        smod_apply(cx, t, fields, laid);
+        n <- rd(laid, 0); off <- rd(laid, 8); al <- rd(laid, 16); has_def <- rd(laid, 24);
     }
     wr(rec, 40, fields as int64); wr(rec, 48, n); wr(rec, 160, has_def);
     wr(rec, 16, al); wr(rec, 8, align_up(off, al));
@@ -7299,8 +7312,453 @@ $fn: skip_to_paren(ptr cx) -> void {
         lex_next(cx);
     }
 }
+# ---- modifying a function: "@fn: "f" { @args: (..) @body: { .. } }", with "$overload <- "v"" before it ---------------------------------------
+# A bare modification replaces what the name stands for: the declaration and each modification before the last compile under the names
+# "f$was0", "f$was1", .. and the last one is "f". An overload leaves "f" as it is and adds "f.v". "$fslf" in a new body calls the function that
+# was modified, with the first parameters of the new one.
+# entry: module, name, length, number of bare modifications, modifications read by the signature pass, by the body pass, and in each of the two
+# passes the place of the "(" of the parameters in force
+$const: int64 C_MODT <- 3840;
+$const: int64 C_NMODT <- 3848;
+$const: int64 C_MODSIG <- 3856;
+$const: int64 C_MODRET <- 3864;
+$const: int64 C_SIGBLOB <- 3872;
+$const: int64 C_OVRONCE <- 3880;
+$const: int64 C_FSLF <- 3888;
+$const: int64 MOD_MAX <- 128;
+$const: int64 MOD_BYTES <- 64;
+$fn: mod_entry(ptr cx, ptr np, int64 nl) -> ptr {
+    $var: ptr t <- rd(cx, C_MODT) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, C_NMODT)) {
+        $var: ptr e <- t + i * MOD_BYTES;
+        $if (rd(e, 0) == rd(cx, P_MOD) && rd(e, 16) == nl && mem_eq(rd(e, 8) as ptr, np, nl)) { $ret e; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+$fn: mod_join(ptr cx, ptr np, int64 nl, ptr sep, int64 sl, ptr tail, int64 tl) -> ptr {
+    $var: ptr s <- perm_alloc(cx, nl + sl + tl);
+    mem_copy(s, np, nl);
+    mem_copy(s + nl, sep, sl);
+    mem_copy(s + nl + sl, tail, tl);
+    $ret s;
+}
+# the name modification k compiles under, of `count` bare ones (k = 0: the declaration); the length goes to P_MANGLED_LEN
+$fn: mod_version(ptr cx, ptr np, int64 nl, int64 k, int64 count) -> ptr {
+    $if (k >= count) { wr(cx, P_MANGLED_LEN, nl); $ret np; }
+    $var: ptr digits <- arena_alloc(cx, 8);
+    $var: int64 nd <- 0;
+    $if (k >= 100) { store_u8(digits, (48 + k / 100) as uint8); nd <- 1; }
+    $if (k >= 10) { store_u8(digits + nd, (48 + (k / 10) % 10) as uint8); nd <- nd + 1; }
+    store_u8(digits + nd, (48 + k % 10) as uint8);
+    nd <- nd + 1;
+    wr(cx, P_MANGLED_LEN, nl + 4 + nd);
+    $ret mod_join(cx, np, nl, "$was", 4, digits, nd);
+}
+$fn: at_attr(ptr cx, ptr word) -> bool { $ret rd(cx, L_KIND) == K_ATTR && name_is(tok_ptr(cx), tok_len(cx), word); }
+$fn: at_modification(ptr cx) -> bool {
+    $ret at_word(cx, "$overload") || at_word(cx, "$override") || at_attr(cx, "@fn") || at_attr(cx, "@struct");
+}
+# reads "[$overload <- "v"] @word: name". h: version, its length, name, its length. False, with the lexer where it was, when this is not it
+$fn: mod_words(ptr cx, ptr h, ptr word) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    wr(h, 0, 0); wr(h, 8, 0);
+    $if (at_word(cx, "$overload") || at_word(cx, "$override")) {
+        lex_next(cx); accept_op(cx, op1(58));
+        decl_name(cx);
+        $if (!accept_op(cx, op2(60, 45))) { accept_op(cx, op1(61)); }
+        $if (rd(cx, L_KIND) != K_STR) { lex_restore(cx, sv); $ret false; }
+        wr(h, 0, perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)) as int64); wr(h, 8, rd(cx, L_SFX));
+        lex_next(cx);
+        skip_semis(cx);
+    }
+    $if (!at_attr(cx, word)) { lex_restore(cx, sv); $ret false; }
+    lex_next(cx); accept_op(cx, op1(58));
+    decl_name(cx);
+    $if (rd(cx, L_KIND) == K_STR) { wr(h, 16, perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)) as int64); wr(h, 24, rd(cx, L_SFX)); }
+    $else $if (rd(cx, L_KIND) == K_IDENT) { wr(h, 16, tok_ptr(cx) as int64); wr(h, 24, tok_len(cx)); }
+    $else { lex_restore(cx, sv); $ret false; }
+    lex_next(cx);
+    $ret true;
+}
+# a modification of a function, up to the "{"
+$fn: mod_header(ptr cx, ptr h) -> bool {
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $if (!mod_words(cx, h, "@fn")) { $ret false; }
+    skip_semis(cx);
+    $if (!tok_is_op(cx, op1(123))) { lex_restore(cx, sv); $ret false; }
+    $ret true;
+}
+
+# ---- modifying a struct: "@struct: "P".add{ }", ".chg{ }", ".rm{ }" and "@struct: "P" { $vars: (type:name, ..); }" -------------------------------
+# A bare modification changes the type itself: it is applied in the order written when the fields are laid out, so every use sees the result.
+# After "$overload <- "v"" it makes the type "P.v" instead. Entry: module, name, length, the type an overload makes (-1: bare), the place after
+# the name, and the place of the modification
+$const: int64 C_SMODT <- 3896;
+$const: int64 C_NSMODT <- 3904;
+$const: int64 SMOD_BYTES <- 48;
+# after the name: ".add", ".chg", ".rm" or the "{" of "$vars", and the body behind it
+$fn: smod_skip(ptr cx) -> void {
+    $if (accept_op(cx, op1(46))) { lex_next(cx); }
+    skip_semis(cx);
+    $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+}
+# the first pass records the modification and declares the type an overload makes
+$fn: smod_record(ptr cx) -> bool {
+    $var: ptr h <- arena_alloc(cx, 32);
+    $var: int64 at <- rd(cx, L_START);
+    $if (!mod_words(cx, h, "@struct")) { $ret false; }
+    $if (rd(cx, C_SMODT) == 0) { wr(cx, C_SMODT, perm_alloc(cx, MOD_MAX * SMOD_BYTES) as int64); }
+    $if (rd(cx, C_NSMODT) >= MOD_MAX) { diag_emit(cx, E_UNSUPPORTED, at, "more than 128 modifications of structs"); smod_skip(cx); $ret true; }
+    $var: ptr e <- rd(cx, C_SMODT) as ptr + rd(cx, C_NSMODT) * SMOD_BYTES;
+    $var: int64 target <- 0 - 1;
+    $if (rd(h, 0) != 0) {
+        $var: int64 base <- ty_find_mod(cx, rd(h, 16) as ptr, rd(h, 24), rd(cx, P_MOD));
+        $if (base >= T_USER && rd(ty_rec(cx, base), 0) == TK_STRUCT && rd(ty_rec(cx, base), 96) == 0) {
+            $var: ptr full <- mod_join(cx, rd(h, 16) as ptr, rd(h, 24), ".", 1, rd(h, 0) as ptr, rd(h, 8));
+            $var: int64 fl <- rd(h, 24) + 1 + rd(h, 8);
+            $if (ty_find_mod(cx, full, fl, rd(cx, P_MOD)) < 0) {
+                target <- ty_new(cx, TK_STRUCT, full, fl);
+                wr(ty_rec(cx, target), 64, rd(ty_rec(cx, base), 64));
+                wr(ty_rec(cx, target), 72, 0);
+            }
+        }
+        # an overload that cannot be made is reported by the second pass
+        $if (target < 0) { smod_skip(cx); $ret true; }
+    }
+    $var: ptr place <- perm_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, place);
+    wr(e, 0, rd(cx, P_MOD)); wr(e, 8, rd(h, 16)); wr(e, 16, rd(h, 24)); wr(e, 24, target); wr(e, 32, place as int64); wr(e, 40, at);
+    wr(cx, C_NSMODT, rd(cx, C_NSMODT) + 1);
+    smod_skip(cx);
+    $ret true;
+}
+# the second pass: reports what cannot be applied
+$fn: smod_check(ptr cx) -> void {
+    $var: ptr h <- arena_alloc(cx, 32);
+    $var: int64 at <- rd(cx, L_START);
+    $if (!mod_words(cx, h, "@struct")) { $ret; }
+    $var: int64 base <- ty_find_mod(cx, rd(h, 16) as ptr, rd(h, 24), rd(cx, P_MOD));
+    $if (base < T_USER || rd(ty_rec(cx, base), 0) != TK_STRUCT || rd(ty_rec(cx, base), 96) != 0 || rd(ty_rec(cx, base), 136) != 0) {
+        diag_emit(cx, E_UNSUPPORTED, at, "only a struct of this file that is not generic can be modified, below its declaration");
+    } $else $if (rd(h, 0) != 0) {
+        $var: ptr full <- mod_join(cx, rd(h, 16) as ptr, rd(h, 24), ".", 1, rd(h, 0) as ptr, rd(h, 8));
+        $var: int64 target <- ty_find_mod(cx, full, rd(h, 24) + 1 + rd(h, 8), rd(cx, P_MOD));
+        $if (target >= T_USER) { wr(ty_rec(cx, target), 72, 0); ty_complete(cx, target); }
+        $else { diag_emit(cx, E_UNSUPPORTED, at, "the overload comes after the declaration of its struct"); }
+    }
+    smod_skip(cx);
+}
+$fn: smod_find(ptr fields, int64 n, ptr cx) -> int64 {
+    $if (rd(cx, L_KIND) != K_IDENT) { $ret 0 - 1; }
+    $ret ty_field_find_in(fields, n, tok_ptr(cx), tok_len(cx));
+}
+$fn: smod_field(ptr cx, ptr fields, int64 n, ptr name, int64 nl, int64 ft, int64 dblob, int64 at) -> int64 {
+    $if (ft == T_ERR || !ty_need(cx, ft, at)) { $ret n; }
+    $if (ft == T_VOID) { diag_emit(cx, E_TYPE_MISMATCH, at, "a field cannot be void"); $ret n; }
+    $if (n >= 96) { diag_emit(cx, E_UNSUPPORTED, at, "more than 96 fields in one type"); $ret n; }
+    $if (ty_field_find_in(fields, n, name, nl) >= 0) { diag_emit(cx, E_DUPLICATE, at, "field"); $ret n; }
+    wr(fields, n * 48, name as int64); wr(fields, n * 48 + 8, nl); wr(fields, n * 48 + 16, ft); wr(fields, n * 48 + 24, 0);
+    wr(fields, n * 48 + 32, dblob); wr(fields, n * 48 + 40, rd(cx, P_MOD));
+    $ret n + 1;
+}
+# applies one modification, the lexer being after the name; the result is the new number of fields
+$fn: smod_apply_one(ptr cx, ptr fields, int64 n) -> int64 {
+    $var: ptr tmp <- arena_alloc(cx, 32);
+    $var: int64 op <- 0;
+    $if (accept_op(cx, op1(46))) {
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "add")) { op <- 1; }
+        $else $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "chg")) { op <- 2; }
+        $else $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "rm")) { op <- 3; }
+        $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), ".add, .chg or .rm"); $ret n; }
+        lex_next(cx);
+    }
+    skip_semis(cx);
+    $if (!expect_op(cx, op1(123), "{")) { $ret n; }
+    $loop {
+        skip_semis(cx);
+        $if (tok_is_op(cx, op1(125))) { lex_next(cx); $break; }
+        $if (rd(cx, L_KIND) == K_EOF) { diag_emit(cx, E_EOF, rd(cx, L_START), "}"); $break; }
+        $var: int64 at <- rd(cx, L_START);
+        $if (op == 1) {
+            $if (!parse_field_type_name(cx, tmp)) { sync_stmt(cx); accept_op(cx, op1(44)); $continue; }
+            $var: int64 dblob <- 0;
+            $if (tok_is_op(cx, op1(61)) || tok_is_op(cx, op2(60, 45))) {
+                lex_next(cx);
+                $var: ptr bb <- perm_alloc(cx, LEX_SAVE_BYTES);
+                lex_save(cx, bb);
+                dblob <- bb as int64;
+                skip_member(cx);
+            }
+            dunder_check(cx, rd(tmp, 8) as ptr, rd(tmp, 16), at, true);
+            n <- smod_field(cx, fields, n, rd(tmp, 8) as ptr, rd(tmp, 16), rd(tmp, 0), dblob, at);
+        } $else $if (op == 2) {
+            $var: int64 i <- smod_find(fields, n, cx);
+            $if (i < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "field"); sync_stmt(cx); $continue; }
+            lex_next(cx);
+            $if (!accept_op(cx, op1(46))) { diag_emit(cx, E_EXPECTED, at, ".$dtype:set(type) or .$qty <- n"); sync_stmt(cx); $continue; }
+            $if (at_word(cx, "$dtype")) {
+                lex_next(cx); accept_op(cx, op1(58));
+                $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "set")) { lex_next(cx); }
+                expect_op(cx, op1(40), "(");
+                $var: int64 ft <- parse_type(cx);
+                expect_op(cx, op1(41), ")");
+                $if (ft != T_ERR && ft != T_VOID && ty_need(cx, ft, at)) { wr(fields, i * 48 + 16, ft); }
+            } $else $if (at_word(cx, "$qty")) {
+                lex_next(cx);
+                $if (!accept_op(cx, op2(60, 45))) { accept_op(cx, op1(61)); }
+                $var: int64 cnt <- const_int(cx);
+                $var: int64 old <- rd(fields, i * 48 + 16);
+                $if (old < T_USER || rd(ty_rec(cx, old), 0) != TK_ARRAY) { diag_emit(cx, E_TYPE_MISMATCH, at, "$qty changes the size of an array field"); }
+                $else $if (cnt < 1) { diag_emit(cx, E_CONST_RANGE, at, "the size of an array"); }
+                $else { wr(fields, i * 48 + 16, ty_array(cx, rd(ty_rec(cx, old), 40), cnt)); }
+            } $else { diag_emit(cx, E_EXPECTED, at, "$dtype:set(type) or $qty <- n"); sync_stmt(cx); $continue; }
+        } $else $if (op == 3) {
+            $var: int64 i <- smod_find(fields, n, cx);
+            $if (i < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "field"); sync_stmt(cx); $continue; }
+            lex_next(cx);
+            mem_copy(fields + i * 48, fields + (i + 1) * 48, (n - i - 1) * 48);
+            n <- n - 1;
+        } $else {
+            $if (!at_word(cx, "$vars")) { diag_emit(cx, E_EXPECTED, at, "$vars: (type:name, ..)"); sync_stmt(cx); $continue; }
+            lex_next(cx); accept_op(cx, op1(58));
+            expect_op(cx, op1(40), "(");
+            n <- 0;
+            $while (!tok_is_op(cx, op1(41)) && rd(cx, L_KIND) != K_EOF) {
+                $var: int64 vat <- rd(cx, L_START);
+                $var: int64 ft <- parse_type(cx);
+                $if (!expect_op(cx, op1(58), ":") || rd(cx, L_KIND) != K_IDENT) { diag_emit(cx, E_EXPECTED, vat, "type:name"); sync_stmt(cx); $break; }
+                dunder_check(cx, tok_ptr(cx), tok_len(cx), vat, true);
+                n <- smod_field(cx, fields, n, tok_ptr(cx), tok_len(cx), ft, 0, vat);
+                lex_next(cx);
+                $if (!accept_op(cx, op1(44))) { $break; }
+            }
+            expect_op(cx, op1(41), ")");
+        }
+        $if (!accept_op(cx, op1(44))) { $if (rd(cx, L_KIND) == K_SEMI) { lex_next(cx); } }
+    }
+    $ret n;
+}
+# applies the modifications of type t to the fields of its declaration and lays them out again; o: number of fields, size reached, alignment,
+# has defaults
+$fn: smod_apply(ptr cx, int64 t, ptr fields, ptr o) -> void {
+    $if (rd(cx, C_NSMODT) == 0) { $ret; }
+    $var: ptr rec <- ty_rec(cx, t);
+    $var: ptr table <- rd(cx, C_SMODT) as ptr;
+    # an overload type has the name "P.v": the bare modifications of P apply to it, then its own
+    $var: int64 own <- 0 - 1;
+    $var: int64 i <- 0;
+    $while (i < rd(cx, C_NSMODT)) {
+        $if (rd(table + i * SMOD_BYTES, 24) == t) { own <- i; }
+        i <- i + 1;
+    }
+    $var: ptr name <- rd(rec, 24) as ptr;
+    $var: int64 nl <- rd(rec, 32);
+    $if (own >= 0) { name <- rd(table + own * SMOD_BYTES, 8) as ptr; nl <- rd(table + own * SMOD_BYTES, 16); }
+    $var: int64 n <- rd(o, 0);
+    $var: bool changed <- false;
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    i <- 0;
+    $while (i < rd(cx, C_NSMODT)) {
+        $var: ptr e <- table + i * SMOD_BYTES;
+        $if (rd(e, 0) == rd(cx, P_MOD) && rd(e, 16) == nl && mem_eq(rd(e, 8) as ptr, name, nl) && (rd(e, 24) < 0 || i == own)) {
+            lex_save(cx, sv);
+            lex_restore(cx, rd(e, 32) as ptr);
+            n <- smod_apply_one(cx, fields, n);
+            lex_restore(cx, sv);
+            changed <- true;
+        }
+        i <- i + 1;
+    }
+    $if (!changed) { $ret; }
+    $var: int64 off <- 0;
+    $var: int64 al <- 1;
+    $var: int64 has_def <- 0;
+    i <- 0;
+    $while (i < n) {
+        $var: int64 ft <- rd(fields, i * 48 + 16);
+        $var: int64 fa <- ty_align_of(cx, ft);
+        off <- align_up(off, fa);
+        wr(fields, i * 48 + 24, off);
+        off <- off + ty_size_of(cx, ft);
+        $if (fa > al) { al <- fa; }
+        $if (rd(fields, i * 48 + 32) != 0 || (ty_is_struct(cx, ft) && rd(ty_rec(cx, ft), 160) == 1)) { has_def <- 1; }
+        i <- i + 1;
+    }
+    wr(o, 0, n); wr(o, 8, off); wr(o, 16, al); wr(o, 24, has_def);
+}
+# the first pass counts the modifications of each function, so that the declaration is compiled under the right name
+$fn: mod_count(ptr cx) -> bool {
+    $var: ptr h <- arena_alloc(cx, 32);
+    $if (!mod_header(cx, h)) { $ret false; }
+    $var: ptr e <- mod_entry(cx, rd(h, 16) as ptr, rd(h, 24));
+    $if (e as int64 == 0) {
+        $if (rd(cx, C_MODT) == 0) { wr(cx, C_MODT, perm_alloc(cx, MOD_MAX * MOD_BYTES) as int64); }
+        $if (rd(cx, C_NMODT) >= MOD_MAX) { diag_emit(cx, E_UNSUPPORTED, rd(cx, L_START), "more than 128 modified functions"); skip_body(cx); $ret true; }
+        e <- rd(cx, C_MODT) as ptr + rd(cx, C_NMODT) * MOD_BYTES;
+        mem_zero(e, MOD_BYTES);
+        wr(e, 0, rd(cx, P_MOD)); wr(e, 8, rd(h, 16)); wr(e, 16, rd(h, 24));
+        wr(cx, C_NMODT, rd(cx, C_NMODT) + 1);
+    }
+    $if (rd(h, 0) == 0) { wr(e, 24, rd(e, 24) + 1); }
+    skip_body(cx);
+    $ret true;
+}
+# at the name of a declared function: one that is modified later is compiled under its first version name
+$fn: mod_declared(ptr cx, int64 register) -> void {
+    $if (rd(cx, C_NMODT) == 0) { $ret; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    decl_name(cx);
+    $var: ptr e <- 0 as ptr;
+    $if (rd(cx, L_KIND) == K_STR) { e <- mod_entry(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); }
+    $else $if (rd(cx, L_KIND) == K_IDENT) { e <- mod_entry(cx, tok_ptr(cx), tok_len(cx)); }
+    lex_restore(cx, sv);
+    $if (e as int64 == 0) { $ret; }
+    $var: int64 slot <- 48;
+    $if (register == 0) { slot <- 56; }
+    wr(cx, C_SIGBLOB, (e + slot) as int64);
+    $if (rd(e, 24) > 0) {
+        $var: ptr nm <- mod_version(cx, rd(e, 8) as ptr, rd(e, 16), 0, rd(e, 24));
+        wr(cx, P_NAMEOVR, nm as int64); wr(cx, P_NAMEOVRL, rd(cx, P_MANGLED_LEN)); wr(cx, C_OVRONCE, 1);
+    }
+}
+$fn: mod_skip(ptr cx) -> void {
+    $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
+}
+# one modification; register = 1 in the signature pass, 0 when the body is compiled
+$fn: top_modification(ptr cx, int64 register) -> void {
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 err0 <- rd(cx, C_ERRORS);
+    $var: ptr h <- arena_alloc(cx, 32);
+    $var: ptr first <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, first);
+    $if (mod_words(cx, h, "@struct")) {
+        # recorded by the first pass and applied when the fields are laid out
+        lex_restore(cx, first);
+        $if (register == 0) { smod_check(cx); }
+        $else { mod_words(cx, h, "@struct"); smod_skip(cx); }
+        $ret;
+    }
+    $if (!mod_header(cx, h)) {
+        diag_emit(cx, E_UNSUPPORTED, at, "this modification form; \"@fn:\" and \"@struct:\" modifications are accepted, after \"$overload <- \"v\"\" too");
+        lex_next(cx);
+        $loop { $if (rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(123))) { $break; } lex_next(cx); }
+        mod_skip(cx);
+        $ret;
+    }
+    $var: ptr np <- rd(h, 16) as ptr;
+    $var: int64 nl <- rd(h, 24);
+    $var: ptr e <- mod_entry(cx, np, nl);
+    $if (e as int64 == 0) { mod_skip(cx); $ret; }
+    $var: int64 count <- rd(e, 24);
+    $var: int64 cursor <- 32;
+    $var: int64 slot <- 48;
+    $if (register == 0) { cursor <- 40; slot <- 56; }
+    $var: ptr prev <- np;
+    $var: int64 pl <- nl;
+    $var: ptr target <- np;
+    $var: int64 tl <- nl;
+    $if (rd(h, 0) != 0) {
+        target <- mod_join(cx, np, nl, ".", 1, rd(h, 0) as ptr, rd(h, 8));
+        tl <- nl + 1 + rd(h, 8);
+    } $else {
+        $var: int64 k <- rd(e, cursor) + 1;
+        wr(e, cursor, k);
+        prev <- mod_version(cx, np, nl, k - 1, count); pl <- rd(cx, P_MANGLED_LEN);
+        target <- mod_version(cx, np, nl, k, count); tl <- rd(cx, P_MANGLED_LEN);
+    }
+    $var: int64 pf <- fn_find_mod(cx, prev, pl, rd(cx, P_MOD));
+    $if (pf < 0 || rd(e, slot) == 0 || rd(fn_rec(cx, pf), 136) != 0 || rd(fn_rec(cx, pf), 264) != 0) {
+        diag_emit(cx, E_UNSUPPORTED, at, "only a plain function declared above in this file can be modified (not generic, asynchronous or decorated), and overloads follow the bare modifications");
+        mod_skip(cx); $ret;
+    }
+    $if (rd(h, 0) != 0 && register == 1 && fn_find_mod(cx, target, tl, rd(cx, P_MOD)) >= 0) { diag_emit(cx, E_DUPLICATE, at, "version"); mod_skip(cx); $ret; }
+    lex_next(cx);
+    skip_semis(cx);
+    $var: ptr resume <- arena_alloc(cx, LEX_SAVE_BYTES);
+    $var: bool own_args <- rd(cx, L_KIND) == K_ATTR && name_is(tok_ptr(cx), tok_len(cx), "@args");
+    $if (own_args) {
+        lex_next(cx); accept_op(cx, op1(58));
+        # a bare modification puts new parameters in force
+        $if (rd(h, 0) == 0) { wr(cx, C_SIGBLOB, (e + slot) as int64); }
+    } $else {
+        lex_save(cx, resume);
+        lex_restore(cx, rd(e, slot) as ptr);
+    }
+    wr(cx, C_MODSIG, 1); wr(cx, C_MODRET, rd(fn_rec(cx, pf), 16));
+    wr(cx, P_NAMEOVR, target as int64); wr(cx, P_NAMEOVRL, tl); wr(cx, C_OVRONCE, 1);
+    $var: int64 fi <- parse_signature(cx, register);
+    $if (!own_args) { lex_restore(cx, resume); }
+    skip_semis(cx);
+    $if (fi < 0 || !(rd(cx, L_KIND) == K_ATTR && name_is(tok_ptr(cx), tok_len(cx), "@body"))) {
+        diag_emit(cx, E_EXPECTED, rd(cx, L_START), "@body");
+        $loop { $if (rd(cx, L_KIND) == K_EOF || tok_is_op(cx, op1(125))) { $break; } $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $else { lex_next(cx); } }
+        accept_op(cx, op1(125)); $ret;
+    }
+    lex_next(cx); accept_op(cx, op1(58));
+    skip_semis(cx);
+    $if (!tok_is_op(cx, op1(123))) { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "{"); sync_stmt(cx); $ret; }
+    $if (register == 1) { skip_body(cx); }
+    $else {
+        wr(cx, P_PROCEED, pf + 1); wr(cx, C_FSLF, 1);
+        function_rest(cx, fi, err0, 0);
+        wr(cx, P_PROCEED, 0); wr(cx, C_FSLF, 0);
+    }
+    skip_semis(cx);
+    expect_op(cx, op1(125), "}");
+}
+# "$fslf" in the body of a modification: one call of the function as it was, with the first parameters of this one
+$fn: parse_fslf(ptr cx, int64 at) -> void {
+    lex_next(cx);
+    $var: int64 target <- rd(cx, P_PROCEED) - 1;
+    $if (rd(cx, C_FSLF) == 0 || target < 0) { p_fail(cx, E_BAD_OPERAND, "$fslf is written in the @body of a modification of a function"); $ret; }
+    $if (rd(cx, C_FSLF) == 2) { p_fail(cx, E_UNSUPPORTED, "a second $fslf runs nothing again: keep the value of the first in a variable"); $ret; }
+    wr(cx, C_FSLF, 2);
+    $var: ptr tfr <- fn_rec(cx, target);
+    $var: int64 np <- rd(tfr, 24);
+    $var: ptr mine <- fn_rec(cx, rd(cx, P_FN));
+    $var: bool fits <- rd(mine, 24) >= np;
+    $var: int64 k <- 0;
+    $while (fits && k < np) {
+        $var: int64 t <- fn_ptype(tfr, k);
+        fits <- fn_ptype(mine, k) == t;
+        $if (fits && own_strict(cx) && own_holds_container(cx, t, 0)) { p_fail(cx, E_UNSUPPORTED, "$fslf with a parameter that owns storage: both bodies would own it"); $ret; }
+        k <- k + 1;
+    }
+    $if (!fits) { p_fail(cx, E_TYPE_MISMATCH, "$fslf needs the parameters of the function that was modified first, with their types"); $ret; }
+    emit_proceed(cx, at);
+}
+# ""name"(..)" and "$fn:"name"(..)" call the function of that name; the way to a version "name.v"
+$fn: at_quoted_call(ptr cx) -> bool {
+    $var: bool word <- at_word(cx, "$fn");
+    $if (!word && rd(cx, L_KIND) != K_STR) { $ret false; }
+    $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
+    lex_save(cx, sv);
+    $var: bool r <- true;
+    $if (word) { lex_next(cx); r <- accept_op(cx, op1(58)) && (rd(cx, L_KIND) == K_STR || rd(cx, L_KIND) == K_IDENT); }
+    $if (r) { lex_next(cx); r <- tok_is_op(cx, op1(40)); }
+    lex_restore(cx, sv);
+    $ret r;
+}
+$fn: parse_quoted_call(ptr cx) -> void {
+    $if (at_word(cx, "$fn")) { lex_next(cx); accept_op(cx, op1(58)); }
+    $var: int64 at <- rd(cx, L_START);
+    $var: int64 fi <- 0 - 1;
+    $if (rd(cx, L_KIND) == K_STR) { fi <- fn_find(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); }
+    $else { fi <- fn_find(cx, tok_ptr(cx), tok_len(cx)); }
+    lex_next(cx);
+    $if (fi < 0) { diag_emit(cx, E_UNKNOWN_NAME, at, "function"); skip_group(cx); p_err(cx); $ret; }
+    $if (rd(fn_rec(cx, fi), 136) != 0) { diag_emit(cx, E_UNSUPPORTED, at, "a generic function called by a quoted name"); skip_group(cx); p_err(cx); $ret; }
+    parse_call(cx, fi, at);
+}
+
 # the call of the function below with the wrapper's own parameters
 $fn: emit_proceed(ptr cx, int64 at) -> void {
+
     $var: int64 target <- rd(cx, P_PROCEED) - 1;
     $if (target < 0) { p_err(cx); $ret; }
     $var: ptr tfr <- fn_rec(cx, target);
@@ -7606,6 +8064,8 @@ $fn: parse_primary(ptr cx) -> void {
     wr(cx, P_WANT, 0);
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$if")) { parse_if_expr(cx, want); $ret; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$proceed")) { parse_proceed(cx, rd(cx, L_START)); $ret; }
+    $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$fslf")) { parse_fslf(cx, rd(cx, L_START)); $ret; }
+    $if ((k == K_STR || k == K_DOLLAR) && at_quoted_call(cx)) { parse_quoted_call(cx); $ret; }
     $if (k == K_DOLLAR && name_is(tok_ptr(cx), tok_len(cx), "$comptime")) {
         # "$comptime expr": the expression is evaluated by the compiler (calls run the compile-time interpreter)
         lex_next(cx);
@@ -11159,8 +11619,13 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     wr(cx, C_CTNEXT, 0);
     $var: ptr np <- 0 as ptr;
     $var: int64 nl <- 0;
-    $if (rd(cx, P_LAMBDA) == 0) { decl_name(cx); }
-    $if (rd(cx, P_LAMBDA) >= 1) { np <- "$lambda" as ptr; nl <- 7; }
+    # the signature of a modification starts at the "(" of its parameters; the name is given
+    $var: bool modsig <- rd(cx, C_MODSIG) != 0;
+    $var: int64 modret <- rd(cx, C_MODRET);
+    wr(cx, C_MODSIG, 0);
+    $if (rd(cx, P_LAMBDA) == 0 && !modsig) { decl_name(cx); }
+    $if (modsig) { np <- "$mod" as ptr; nl <- 4; }
+    $else $if (rd(cx, P_LAMBDA) >= 1) { np <- "$lambda" as ptr; nl <- 7; }
     $else $if (rd(cx, L_KIND) == K_STR) { np <- perm_copy(cx, rd(cx, L_VAL) as ptr, rd(cx, L_SFX)); nl <- rd(cx, L_SFX); }
     $else $if (rd(cx, L_KIND) == K_IDENT) { np <- tok_ptr(cx); nl <- tok_len(cx); }
     $else $if (rd(cx, P_MTD) == 2 && at_word(cx, "$build")) { np <- "$build" as ptr; nl <- 6; }
@@ -11169,8 +11634,9 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $else $if (rd(cx, P_MTD) == 1 && at_word(cx, "$drop")) { np <- "drop" as ptr; nl <- 4; }
     $else { diag_emit(cx, E_EXPECTED, rd(cx, L_START), "a function name"); $ret 0 - 1; }
     $if (rd(cx, P_NAMEOVR) != 0) { np <- rd(cx, P_NAMEOVR) as ptr; nl <- rd(cx, P_NAMEOVRL); }
+    $if (rd(cx, C_OVRONCE) != 0) { wr(cx, P_NAMEOVR, 0); wr(cx, C_OVRONCE, 0); }
     $var: int64 at <- rd(cx, L_START);
-    $if (rd(cx, P_LAMBDA) == 0) { lex_next(cx); }
+    $if (rd(cx, P_LAMBDA) == 0 && !modsig) { lex_next(cx); }
     $if (rd(cx, P_MTD) == 2 && rd(cx, P_LAMBDA) == 0) { accept_op(cx, op1(58)); }
     $var: int64 impl_t <- rd(cx, P_IMPL);
     $var: int64 forced <- rd(cx, P_FORCEFN);
@@ -11231,6 +11697,12 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
     $var: int64 musl <- 0;
     $var: int64 dflt_seen <- 0;
     mem_zero(pdefs, MAX_PARAMS * 8);
+    $if (rd(cx, C_SIGBLOB) != 0) {
+        $var: ptr sb <- perm_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, sb);
+        wr(rd(cx, C_SIGBLOB) as ptr, 0, sb as int64);
+        wr(cx, C_SIGBLOB, 0);
+    }
     expect_op(cx, op1(40), "(");
     $if (!tok_is_op(cx, op1(41))) {
         $loop {
@@ -11306,6 +11778,7 @@ $fn: parse_signature(ptr cx, int64 register) -> int64 {
         rty <- parse_type(cx);
         $if (slice && rty != T_ERR && ty_is_slice(cx, rty)) { shsl <- shsl | (1 <&s FN_RET_SHARED); }
     }
+    $else $if (modsig) { rty <- modret; }
     $else $if (rd(cx, P_MTD) == 2 && rd(cx, P_LAMBDA) == 0 && impl_t >= 0) { rty <- impl_t; }
     elision_check(cx, rty, types, n, has_recv, at);
     $var: ptr ainfo <- arena_alloc(cx, 8);
@@ -12365,6 +12838,7 @@ $fn: prescan_types(ptr cx) -> void {
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
         }
+        $if (depth == 0 && at_modification(cx) && (mod_count(cx) || smod_record(cx))) { $continue; }
         $if (tok_is_op(cx, op1(123))) { depth <- depth + 1; }
         $if (tok_is_op(cx, op1(125)) && depth > 0) { depth <- depth - 1; }
         lex_next(cx);
@@ -12473,11 +12947,14 @@ $fn: prescan_sigs(ptr cx) -> void {
         $if (rd(cx, L_KIND) == K_EOF) { $break; }
         $if (depth == 0 && at_word(cx, "$fn")) {
             lex_next(cx); accept_op(cx, op1(58));
+            mod_declared(cx, 1);
             parse_signature(cx, 1);
+            wr(cx, C_SIGBLOB, 0);
             skip_semis(cx);
             $if (tok_is_op(cx, op1(123))) { skip_body(cx); }
             $continue;
         }
+        $if (depth == 0 && at_modification(cx)) { top_modification(cx, 1); wr(cx, C_SIGBLOB, 0); $continue; }
         $if (depth == 0 && (at_word(cx, "$async") || at_word(cx, "$const_time"))) { async_mark(cx); $continue; }
         $if (depth == 0 && at_routine_decl(cx)) { lex_next(cx); accept_op(cx, op1(58)); parse_signature(cx, 1); skip_semis(cx); $if (tok_is_op(cx, op1(123))) { skip_body(cx); } $continue; }
         $if (depth == 0 && at_word(cx, "$extern")) { decl_extern(cx, 1); $continue; }
@@ -12506,7 +12983,8 @@ $fn: parse_top_level(ptr cx) -> void {
         $if (at_word(cx, "$@") && skip_derive(cx)) { $continue; }
         $if (at_word(cx, "$@")) { decorated_function(cx, 0); $continue; }
         $if (at_routine_decl(cx)) { switch_refuse(cx, SW_ASYNC, rd(cx, L_START)); }
-        $if (at_word(cx, "$fn") || at_routine_decl(cx)) { lex_next(cx); accept_op(cx, op1(58)); parse_function(cx); $continue; }
+        $if (at_word(cx, "$fn") || at_routine_decl(cx)) { lex_next(cx); accept_op(cx, op1(58)); mod_declared(cx, 0); parse_function(cx); wr(cx, C_SIGBLOB, 0); $continue; }
+        $if (at_modification(cx)) { top_modification(cx, 0); wr(cx, C_SIGBLOB, 0); $continue; }
         $if (at_word(cx, "$extern")) { decl_extern(cx, 0); $continue; }
         $if (at_word(cx, "$atomic")) { top_atomic(cx); $continue; }
         $if (at_word(cx, "$unsafe")) { top_unsafe(cx, 0); $continue; }

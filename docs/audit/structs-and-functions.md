@@ -12,6 +12,7 @@ shows that the spelling tried was not accepted; another spelling may exist where
 | building a struct | `P(1, 2)`, `P(a <- 1)`, `P(1, b = 2)`, `P()`, `$struct: "P"(1)`, `$struct: "P"` (defaults); values by position follow the declared order, then named ones; too many values (`E11204`) and a field given twice (`E11123`) are refused. A type with a constructor is built through it (`lang/struct_built_by_call`) |
 | classes | `$cls: ($name <- "A")`, `$cls: A`, `$cls: "A"`, `$cls:$name <- "A"`; `$parent`; overriding a method; `$mtd: $init(..)` (the same as `$build`), called as `A(1)`, `A.$init(1)`, `A::$build(1)`; `$mtd: $drop()` (the same as `drop()`), parents run after the child; `$super.$init(..)`, `$super.m()`, `$parent.$mtd:m()`, `$pcls.m()`; `$static $mtd: f(..)` called `A.f(..)` (`lang/class_init_drop_and_parent`, `lang/err_static_method_instance`) |
 | functions | parameters as `int64 a` or `a: int64`; quoted names and `$fn: $name <- "f"`; defaults, evaluated at each call; named arguments `c <- 2` and `c = 2`; variadic `...int64 xs`; spread `f(*v)`; tuple results read as `t.0`; `Result` with `?`; generators; function values; `$lambda`; generic functions; lifetimes; `&mut` parameters; use before declaration; docstrings; decorators with hooks; results `-> $cslf`, `-> &$cslf` |
+| modifying | `@struct: "P".add{ }`, `.chg{ x.$dtype:set(T); a.$qty <- n; }`, `.rm{ }`, `@struct: "P" { $vars: (T:name, ..) }`; `@fn: "f" { @args: (..) @body: { } }` with `$fslf` once; `$overload <- "v"` and `$override:$name <- "v"` before either make `"P.v"` and `"f.v"`; quoted names as types and calls, `$fn:"f"(..)` (`lang/struct_modified`, `lang/function_modified`, `lang/err_modify_*`, `lang/err_fslf_twice`). Only a non generic struct or plain function of the same file, below its declaration |
 | functions in `$impl` | a `$fn` or `$mtd` takes the instance without listing it (`$fn` only when its body names `$cslf`; one that does not is a function of the type, `B::make()`); the listed form `($cslf, ..)` still works (`lang/impl_function_reaches_instance`) |
 
 ## 2. Written in the convention, not accepted yet
@@ -19,10 +20,11 @@ shows that the spelling tried was not accepted; another spelling may exist where
 | Section | Form | What happens now |
 | :--- | :--- | :--- |
 | 1, 2.1 | namespaces, resource structs (`$type: $env:$resource`, `$pu:`, `$mem:`, `$store:`) | resource struct fields refused by name; `@namespace` not built |
-| 2.2, 2.3 | `@struct:"P".add{ }`, `.chg`, `.rm`, `$vars` modification; `p.chg({x1: 2})`, `p["x1"]`, `p.add(..)`, `p.rm(..)`, `$keys`, `$dtypes`, unpacking | not built |
-| 2.3, 3.3, 4.3 | versioned names `"P.0.0.1"`; `$obj:new::"o" <- $cls:$name::"C"(..)`, `$cls:C(..)` | not built |
+| 2.1 | array fields written `char[100] x7`, `str{100} x4` | not accepted; `Arr[T:n] x` is |
+| 2.3 | `p.chg({x1: 2})`, `p["x1"]`, `p.add(..)`, `p.rm(..)`, `$keys`, `$dtypes`, unpacking | not built |
+| 2.3, 4.3 | `$obj:new::"o" <- $cls:$name::"C"(..)`, `$cls:C(..)` | not built |
 | 2.4 | `@repr(packed)` | refused by name (`E11302`) |
-| 3.2, 4.2 | `$overload`, `@fn:`, `@cls:`, `@mtd:` modification, `$fslf` | not built |
+| 4.2 | `@cls:`, `@mtd:` modification; `@namespace` with any modification | not built |
 | 3.4 | `**kwargs`, `...any` | refused by name: mixed types exist in dynamic files only (`lang/err_kwargs_native`) |
 | 3.4 | `(a, b) <- two()` into existing variables of a compound type; taking apart elements that hold references (in program sources) | refused by name; `$var: (a, b) <- two()`, `(a, b) <- two()` for scalar variables, `_`, and `$ret [1, 2]` are accepted (`lang/tuple_destructured`) |
 | 3.4, 30.7 | compile-time packs `$var *a`, `$callable *f` | not built |
@@ -52,4 +54,4 @@ builds refuse them.
 | 1 | wrong behaviour | done |
 | 2 | the receiver rule of 2.5 and 4.5 | done; the tree may keep listing `$cslf` |
 | 3 | constructors and construction | done except static attributes |
-| 4 | remaining spellings of Section 2; `$overload`, `@struct`, `@fn`, `@cls` modification; parameter packs | declaration spellings done; the rest open |
+| 4 | remaining spellings of Section 2; `$overload`, `@struct`, `@fn`, `@cls` modification; parameter packs | declaration spellings, `@struct`, `@fn` and `$overload` done; the rest open |
