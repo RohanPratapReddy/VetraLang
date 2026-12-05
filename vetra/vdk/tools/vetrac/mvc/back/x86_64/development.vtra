@@ -64,7 +64,7 @@ $fn: development_record_tables(ptr cx) -> void {
     }
     i <- 0;
     $while (i < n) { out_with(cx, ".Lcv", i, ":"); out_line(cx, "    .byte 0"); i <- i + 1; }
-    out_line(cx, "    .section .rodata");
+    out_constants(cx);
     i <- 0;
     $while (i < n) {
         $var: ptr text <- list_get(list, i) as ptr;
@@ -143,7 +143,7 @@ $fn: development_function_end(ptr cx) -> void {
             out_with(cx, "    leaq .Ldm", n, "(%rip), %rdi");
             out_line(cx, "    movq %rbp, %rsi");
             out_line(cx, "    andq $-16, %rsp");
-            out_line(cx, "    call mvc_development_trap");
+            out_named(cx, "    call ", link_name(cx, "mvc_development_trap"), "");
             out_line(cx, "    ud2");
         } $else $if (rd(cx, X_TARGET) == TARGET_ARM64) { arm_trap_stub(cx, n); }
         $else { rv_trap_stub(cx, n); }
@@ -205,7 +205,7 @@ $fn: development_tables(ptr cx) -> void {
         out_with(cx, "    .quad ", list_get(table, 2 * i + 1), "");
         i <- i + 1;
     }
-    out_line(cx, "    .section .rodata");
+    out_constants(cx);
     i <- 0;
     $while (i < n) {
         $var: ptr text <- list_get(table, 2 * i) as ptr;

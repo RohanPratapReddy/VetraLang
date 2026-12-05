@@ -586,12 +586,10 @@ $fn: arm_instruction(ptr cx, ptr af, ptr i) -> void {
         out_line(cx, "    mov x9, x16");
         arm_put(cx, af, "x9", d);
     } $else $if (op == IR_SYMBOL) {
-        arm_two(cx, "    adrp x9, \"", a as ptr, "\"");
-        arm_two(cx, "    add x9, x9, :lo12:\"", a as ptr, "\"");
+        out_page(cx, "x9", "\"", a as ptr, 0 - 1);
         arm_put(cx, af, "x9", d);
     } $else $if (op == IR_STRING) {
-        out_with(cx, "    adrp x9, .Lstr", a, "");
-        out_with(cx, "    add x9, x9, :lo12:.Lstr", a, "");
+        out_page(cx, "x9", "", ".Lstr", a);
         arm_put(cx, af, "x9", d);
     } $else $if (op == IR_LOAD) {
         arm_get(cx, af, a, "x9");

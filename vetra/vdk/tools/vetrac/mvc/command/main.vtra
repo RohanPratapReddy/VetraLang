@@ -15,7 +15,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "  --target=NAME           x86_64 (default), arm64 or aarch64, riscv64; for firmware and kernels also riscv32,\n");
     put_str(fd, "                          armv6m, armv7m, armv7em, armv8m-base, armv8m-main (Cortex-M)\n");
     put_str(fd, "  --os=NAME               the system of a user program: linux (default), freebsd, netbsd (static programs on x86_64, and\n");
-    put_str(fd, "                          freebsd on arm64 and riscv64 with --ld); openbsd and netbsd on arm64: objects, linked there\n");
+    put_str(fd, "                          freebsd on arm64 and riscv64 with --ld); openbsd, netbsd on arm64 and macos: objects, linked\n");
+    put_str(fd, "                          there; windows: programs on x86_64 (kernel32), objects on arm64\n");
     put_str(fd, "  --build=development|production  development (default): every check on, switches that remove one are refused\n");
     put_str(fd, "  --budget-stack=BYTES    stack of the first thread of a development program (default 7340032)\n");
     put_str(fd, "  --budget-seconds=N      processor time of a development program (default 60)\n");
@@ -94,7 +95,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
             $if (system < 0) {
                 put_str(2, w);
                 put_str(2, "\n");
-                die("error[unsupported_target]: no support for this system. Built: linux, freebsd (x86_64, arm64, riscv64), netbsd (x86_64, arm64), openbsd (x86_64, arm64, riscv64)");
+                die("error[unsupported_target]: no support for this system. Built: linux, freebsd (x86_64, arm64, riscv64), netbsd (x86_64, arm64), openbsd (x86_64, arm64, riscv64), macos (x86_64, arm64), windows (x86_64, arm64)");
             }
             wr(cx, X_OS, system);
             wr(cx, X_OS_GIVEN, 1);
@@ -156,9 +157,18 @@ $fn: check_system(ptr cx, ptr cf) -> void {
     $if (!other_system(cx)) { $ret; }
     $if (rd(cx, X_OS) == OS_NETBSD && rd(cx, X_TARGET) == TARGET_RISCV64) { die("error[unsupported_target]: netbsd is built for x86_64 and arm64"); }
     $if (rd(cx, X_SEED) != 0) { die("error[unsupported_target]: the seed dialect is not accepted for another system"); }
-    $if (!system_by_library(cx)) { $ret; }
+    $if (!elf_objects(cx)) {
+        $if (rd(cx, X_TARGET) == TARGET_RISCV64) { die("error[unsupported_target]: macos and windows are built for x86_64 and arm64"); }
+        $if (rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: a section for each function is written for ELF objects only"); }
+        $if (rd(cx, X_DEBUG) != 0) { die("error[unsupported_target]: -g: debug information is written for ELF objects only"); }
+        $if (rd(cf, CF_PIC) != 0 || rd(cf, CF_FORMAT) != 0) { die("error[unsupported_target]: --pic and --format are about ELF images, not programs of macOS or Windows"); }
+    }
+    $if (system_linked(cx)) {
+        $if (system_windows(cx) && (rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0)) { die("error[no_linker]: the entry and the layout of a Windows program are the compiler's: no -T and no --entry"); }
+        $ret;
+    }
     $if (rd(cf, CF_KIND) == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0) {
-        die("error[no_linker]: programs of this system are linked there, with its start files and C library: build an object (-c) or assembly (-S)");
+        die("error[no_linker]: programs of this system are linked there, with its start files and libraries: build an object (-c) or assembly (-S)");
     }
 }
 # a development program of another system carries the trap reports alone; what is missing is said at every build
@@ -348,7 +358,7 @@ $fn: build_command(ptr cx, ptr cf) -> int64 {
     $if (rd(cf, CF_KIND) == 0) {
         # a hosted program is linked; firmware and kernel code becomes an object unless a script or an entry asks for an image
         wr(cf, CF_KIND, OUTPUT_OBJECT);
-        $if ((rd(cx, X_PROFILE) == PROFILE_USER && !system_by_library(cx)) || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }
+        $if ((rd(cx, X_PROFILE) == PROFILE_USER && (!other_system(cx) || system_linked(cx))) || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0) { wr(cf, CF_KIND, OUTPUT_PROGRAM); }
     }
     $if (rd(cf, CF_OUTPUT) == 0) { wrp(cf, CF_OUTPUT, default_output(cx, cf)); }
     $if (str_eq(rdp(cf, CF_OUTPUT), rdp(cf, CF_INPUT))) { command_error("the output would overwrite the source", rdp(cf, CF_INPUT)); }
@@ -424,6 +434,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     initialise(cx, cf);
     $if (watching) { wr(cx, X_NANO, 1); }
     parse_command_line(cx, cf, argc, argv, executing || watching);
+    $if (system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/x86_64-w64-mingw32-ld"); }
     $if (rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/ld"); }
     $if (rd(cf, CF_INPUT) == 0) { command_error("a source file is needed", verb); }
     $if (executing) { $ret run_command(cx, cf); }

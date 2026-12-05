@@ -1,11 +1,13 @@
 $lang: 6;
 # mvc, back ends: what a user program for a system other than Linux gets from the compiler. Two ways out that the trap blocks and the
 # development runtime use, whatever the system: mvc_system_write(text, length) to the error output and mvc_system_end(status); the line table
-# of a development program; and, for the systems that take calls directly, the entry and the note that names the system.
+# of a development program; for the systems whose entry mvc writes, that entry; and for those that want one, the note that names the system.
 #
 # FreeBSD and NetBSD: write is call 4 and exit call 1; the carry flag marks an error (RISC-V: a register t0 that is not zero) and the number
 # of a failed call is answered as a negative value, as on Linux. FreeBSD hands _start the address of the argument block in the first argument
 # register; NetBSD leaves it at the stack pointer.
+# OpenBSD, macOS and NetBSD on ARM64: write and _exit of the C library.
+# Windows: GetStdHandle(-12), WriteFile and ExitProcess of kernel32, called in the C convention of the system; main takes nothing.
 
 # whether the build writes the glue: a user program of another system that reports something
 $fn: system_glue_wanted(ptr cx) -> bool {
@@ -13,21 +15,37 @@ $fn: system_glue_wanted(ptr cx) -> bool {
     $ret rd(cx, X_RUNTIME) != 0 || rd(cx, X_TRAPS) != 0 || list_len(rdp(cx, X_UNDEFINED)) != 0;
 }
 $fn: system_symbol(ptr cx, ptr name) -> void {
+    $var: ptr full <- link_name(cx, name);
     out_line(cx, "    .text");
-    out_named(cx, "    .globl ", name, "");
-    out_named(cx, "    .type ", name, ",%function");
-    out_named(cx, "", name, ":");
+    out_named(cx, "    .globl ", full, "");
+    out_symbol_type(cx, "", full, "function");
+    out_named(cx, "", full, ":");
 }
-$fn: system_symbol_end(ptr cx, ptr name) -> void {
-    out_text(cx, "    .size ");
-    out_text(cx, name);
-    out_named(cx, ", .-", name, "");
-}
+$fn: system_symbol_end(ptr cx, ptr name) -> void { out_symbol_end(cx, "", link_name(cx, name)); }
+# a call or jump from the glue to a function by its C name
+$fn: system_branch(ptr cx, ptr instruction, ptr name) -> void { out_named(cx, instruction, link_name(cx, name), ""); }
 $fn: x_system_write_body(ptr cx) -> void {
+    $if (system_windows(cx)) {
+        # rcx is the text, rdx the length; below the call: the 32 bytes of the callee, the fifth argument, the two kept values and the count
+        out_line(cx, "    subq $72, %rsp");
+        out_line(cx, "    movq %rcx, 48(%rsp)");
+        out_line(cx, "    movq %rdx, 56(%rsp)");
+        out_line(cx, "    movl $-12, %ecx");
+        system_branch(cx, "    call ", "GetStdHandle");
+        out_line(cx, "    movq %rax, %rcx");
+        out_line(cx, "    movq 48(%rsp), %rdx");
+        out_line(cx, "    movq 56(%rsp), %r8");
+        out_line(cx, "    leaq 64(%rsp), %r9");
+        out_line(cx, "    movq $0, 32(%rsp)");
+        system_branch(cx, "    call ", "WriteFile");
+        out_line(cx, "    addq $72, %rsp");
+        out_line(cx, "    ret");
+        $ret;
+    }
     out_line(cx, "    movq %rsi, %rdx");
     out_line(cx, "    movq %rdi, %rsi");
     out_line(cx, "    movl $2, %edi");
-    $if (system_by_library(cx)) { out_line(cx, "    jmp write"); $ret; }
+    $if (system_by_library(cx)) { system_branch(cx, "    jmp ", "write"); $ret; }
     out_line(cx, "    movl $4, %eax");
     out_line(cx, "    syscall");
     out_line(cx, "    jnc 1f");
@@ -36,9 +54,12 @@ $fn: x_system_write_body(ptr cx) -> void {
     out_line(cx, "    ret");
 }
 $fn: x_system_end_body(ptr cx) -> void {
-    $if (system_by_library(cx)) {
+    $if (system_windows(cx)) {
+        out_line(cx, "    subq $40, %rsp");
+        system_branch(cx, "    call ", "ExitProcess");
+    } $else $if (system_by_library(cx)) {
         out_line(cx, "    andq $-16, %rsp");
-        out_line(cx, "    call _exit");
+        system_branch(cx, "    call ", "_exit");
     } $else {
         out_line(cx, "    movl $1, %eax");
         out_line(cx, "    syscall");
@@ -46,10 +67,24 @@ $fn: x_system_end_body(ptr cx) -> void {
     out_line(cx, "    ud2");
 }
 $fn: arm_system_write_body(ptr cx) -> void {
+    $if (system_windows(cx)) {
+        out_line(cx, "    stp x29, x30, [sp, #-48]!");
+        out_line(cx, "    mov x29, sp");
+        out_line(cx, "    stp x0, x1, [sp, #16]");
+        out_line(cx, "    movn x0, #11");
+        system_branch(cx, "    bl ", "GetStdHandle");
+        out_line(cx, "    ldp x1, x2, [sp, #16]");
+        out_line(cx, "    add x3, sp, #32");
+        out_line(cx, "    mov x4, #0");
+        system_branch(cx, "    bl ", "WriteFile");
+        out_line(cx, "    ldp x29, x30, [sp], #48");
+        out_line(cx, "    ret");
+        $ret;
+    }
     out_line(cx, "    mov x2, x1");
     out_line(cx, "    mov x1, x0");
     out_line(cx, "    mov x0, #2");
-    $if (system_by_library(cx)) { out_line(cx, "    b write"); $ret; }
+    $if (system_by_library(cx)) { system_branch(cx, "    b ", "write"); $ret; }
     out_line(cx, "    mov x8, #4");
     out_line(cx, "    svc #0");
     out_line(cx, "    b.cc 1f");
@@ -58,7 +93,8 @@ $fn: arm_system_write_body(ptr cx) -> void {
     out_line(cx, "    ret");
 }
 $fn: arm_system_end_body(ptr cx) -> void {
-    $if (system_by_library(cx)) { out_line(cx, "    bl _exit"); }
+    $if (system_windows(cx)) { system_branch(cx, "    bl ", "ExitProcess"); }
+    $else $if (system_by_library(cx)) { system_branch(cx, "    bl ", "_exit"); }
     $else {
         out_line(cx, "    mov x8, #1");
         out_line(cx, "    svc #0");
@@ -92,10 +128,7 @@ $fn: system_lines_body(ptr cx, bool count) -> void {
         $if (count) { x_constant(cx, n, "%rax"); } $else { out_line(cx, "    leaq .Ldl_table(%rip), %rax"); }
     } $else $if (target == TARGET_ARM64) {
         $if (count) { arm_constant(cx, "x0", n); }
-        $else {
-            out_line(cx, "    adrp x0, .Ldl_table");
-            out_line(cx, "    add x0, x0, :lo12:.Ldl_table");
-        }
+        $else { out_page(cx, "x0", "", ".Ldl_table", 0 - 1); }
     } $else {
         $if (count) { rv_constant(cx, "a0", n); } $else { out_line(cx, "    la a0, .Ldl_table"); }
     }
@@ -122,10 +155,20 @@ $fn: system_glue(ptr cx) -> void {
     system_lines_body(cx, true);
     system_symbol_end(cx, "mvc_system_line_count");
 }
-# the entry of a user program on a system that takes calls directly: main runs, a development program built with --exercised writes its
+# the entry of a user program on a system whose entry mvc writes: main runs, a development program built with --exercised writes its
 # record, and the result of main is the exit status
 $fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
     out_line(cx, "    xorl %ebp, %ebp");
+    $if (system_windows(cx)) {
+        out_line(cx, "    andq $-16, %rsp");
+        out_line(cx, "    subq $32, %rsp");
+        out_line(cx, "    call main");
+        $if (returns_nothing) { out_line(cx, "    xorl %ecx, %ecx"); }
+        $else { out_line(cx, "    movq %rax, %rcx"); }
+        system_branch(cx, "    call ", "ExitProcess");
+        out_line(cx, "    ud2");
+        $ret;
+    }
     $if (rd(cx, X_OS) == OS_FREEBSD) { out_line(cx, "    movq %rdi, %rax"); }
     $else { out_line(cx, "    movq %rsp, %rax"); }
     out_line(cx, "    andq $-16, %rsp");
@@ -145,6 +188,13 @@ $fn: x_system_entry(ptr cx, bool returns_nothing) -> void {
     out_line(cx, "    ud2");
 }
 $fn: arm_system_entry(ptr cx, bool returns_nothing) -> void {
+    $if (system_windows(cx)) {
+        out_line(cx, "    bl \"main\"");
+        $if (returns_nothing) { out_line(cx, "    mov x0, #0"); }
+        system_branch(cx, "    bl ", "ExitProcess");
+        out_line(cx, "    udf #0");
+        $ret;
+    }
     $if (rd(cx, X_OS) == OS_FREEBSD) { out_line(cx, "    mov x9, x0"); }
     $else { out_line(cx, "    mov x9, sp"); }
     out_line(cx, "    mov x10, sp");
@@ -156,8 +206,7 @@ $fn: arm_system_entry(ptr cx, bool returns_nothing) -> void {
     $if (returns_nothing) { out_line(cx, "    mov x19, #0"); }
     $else { out_line(cx, "    mov x19, x0"); }
     $if (rd(cx, X_EXERCISED) != 0) {
-        out_line(cx, "    adrp x0, .Lcv_table");
-        out_line(cx, "    add x0, x0, :lo12:.Lcv_table");
+        out_page(cx, "x0", "", ".Lcv_table", 0 - 1);
         arm_constant(cx, "x1", list_len(rdp(cx, X_EXERCISED_LIST)));
         out_line(cx, "    bl \"mvc_development_record\"");
     }
@@ -187,7 +236,7 @@ $fn: rv_system_entry(ptr cx, bool returns_nothing) -> void {
 }
 # the note by which FreeBSD and NetBSD know a program of theirs: name, description (the system version the program asks for) and type
 $fn: system_note(ptr cx) -> void {
-    $if (!other_system(cx) || system_by_library(cx)) { $ret; }
+    $if (!system_direct(cx)) { $ret; }
     $if (find_function(cx, "main") as int64 == 0 && find_function(cx, "_start") as int64 == 0) { $ret; }
     $if (rd(cx, X_OS) == OS_FREEBSD) {
         out_line(cx, "    .section .note.tag,\"a\",%note");
@@ -207,20 +256,30 @@ $fn: system_note(ptr cx) -> void {
 }
 # the shared end of the trap blocks of a production program: the text and its length are where the Linux write would take them
 $fn: x_system_trap_leave(ptr cx) -> void {
+    $if (system_windows(cx)) {
+        out_line(cx, "    movq %rsi, %rcx");
+        out_line(cx, "    andq $-16, %rsp");
+        out_line(cx, "    subq $32, %rsp");
+        system_branch(cx, "    call ", "mvc_system_write");
+        out_line(cx, "    movl $101, %ecx");
+        system_branch(cx, "    call ", "mvc_system_end");
+        out_line(cx, "    ud2");
+        $ret;
+    }
     out_line(cx, "    movq %rsi, %rdi");
     out_line(cx, "    movq %rdx, %rsi");
     out_line(cx, "    andq $-16, %rsp");
-    out_line(cx, "    call mvc_system_write");
+    system_branch(cx, "    call ", "mvc_system_write");
     out_line(cx, "    movl $101, %edi");
-    out_line(cx, "    call mvc_system_end");
+    system_branch(cx, "    call ", "mvc_system_end");
     out_line(cx, "    ud2");
 }
 $fn: arm_system_trap_leave(ptr cx) -> void {
     out_line(cx, "    mov x0, x1");
     out_line(cx, "    mov x1, x2");
-    out_line(cx, "    bl mvc_system_write");
+    system_branch(cx, "    bl ", "mvc_system_write");
     out_line(cx, "    mov x0, #101");
-    out_line(cx, "    bl mvc_system_end");
+    system_branch(cx, "    bl ", "mvc_system_end");
     out_line(cx, "    udf #0");
 }
 $fn: rv_system_trap_leave(ptr cx) -> void {

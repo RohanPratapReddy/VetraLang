@@ -1,9 +1,10 @@
 $lang: 6;
 # mvc: the operating system a user program is built for (--os). Firmware and kernel code has none.
 #
-# Two kinds of system. Where the system accepts calls made directly (Linux, FreeBSD, NetBSD on x86_64) mvc writes the entry and the calls
-# itself. Where it asks for its C library (OpenBSD, which records the places that may call it; NetBSD on other processors, whose place for the
-# call number is not established here) mvc writes objects whose main is a C function, to be linked on that system with its own start files.
+# Where the system accepts calls made directly (Linux, FreeBSD, NetBSD on x86_64) mvc writes the entry and the calls itself. Everywhere else
+# the program reaches the system through its libraries: Windows through kernel32 (mvc writes the entry, and links on x86_64), macOS through
+# libSystem and OpenBSD (which records the places that may call it) and NetBSD on other processors (whose place for the call number is not
+# established here) through the C library; for the last three mvc writes objects whose main is a C function, linked on that system.
 
 $const: int64 X_OS <- 864;
 # set when --os was written
@@ -12,6 +13,8 @@ $const: int64 OS_LINUX <- 0;
 $const: int64 OS_FREEBSD <- 1;
 $const: int64 OS_NETBSD <- 2;
 $const: int64 OS_OPENBSD <- 3;
+$const: int64 OS_MACOS <- 4;
+$const: int64 OS_WINDOWS <- 5;
 
 # the system an option names, or -1
 $fn: system_named(ptr name) -> int64 {
@@ -19,6 +22,8 @@ $fn: system_named(ptr name) -> int64 {
     $if (str_eq(name, "freebsd")) { $ret OS_FREEBSD; }
     $if (str_eq(name, "netbsd")) { $ret OS_NETBSD; }
     $if (str_eq(name, "openbsd")) { $ret OS_OPENBSD; }
+    $if (str_eq(name, "macos")) { $ret OS_MACOS; }
+    $if (str_eq(name, "windows")) { $ret OS_WINDOWS; }
     $ret 0 - 1;
 }
 $fn: system_name(ptr cx) -> ptr {
@@ -26,13 +31,30 @@ $fn: system_name(ptr cx) -> ptr {
     $if (os == OS_FREEBSD) { $ret "freebsd"; }
     $if (os == OS_NETBSD) { $ret "netbsd"; }
     $if (os == OS_OPENBSD) { $ret "openbsd"; }
+    $if (os == OS_MACOS) { $ret "macos"; }
+    $if (os == OS_WINDOWS) { $ret "windows"; }
     $ret "linux";
 }
 # a user program for a system that is not Linux
 $fn: other_system(ptr cx) -> bool { $ret rd(cx, X_PROFILE) == PROFILE_USER && rd(cx, X_OS) != OS_LINUX; }
-# the program reaches the system through its C library alone: mvc writes neither an entry nor calls into the system
-$fn: system_by_library(ptr cx) -> bool {
+$fn: system_windows(ptr cx) -> bool { $ret other_system(cx) && rd(cx, X_OS) == OS_WINDOWS; }
+$fn: system_apple(ptr cx) -> bool { $ret other_system(cx) && rd(cx, X_OS) == OS_MACOS; }
+# calls into the system are written by mvc
+$fn: system_direct(ptr cx) -> bool {
     $if (!other_system(cx)) { $ret false; }
     $var: int64 os <- rd(cx, X_OS);
-    $ret os == OS_OPENBSD || (os == OS_NETBSD && rd(cx, X_TARGET) != TARGET_X86_64);
+    $ret os == OS_FREEBSD || (os == OS_NETBSD && rd(cx, X_TARGET) == TARGET_X86_64);
 }
+# the program reaches the system through its libraries alone: no system call word
+$fn: system_by_library(ptr cx) -> bool { $ret other_system(cx) && !system_direct(cx); }
+# mvc writes the entry of the program; otherwise main is a C function that the start files of the system call
+$fn: system_entry_written(ptr cx) -> bool { $ret system_direct(cx) || system_windows(cx); }
+# mvc can link a whole program: its own calls and entry, or Windows on x86_64 with the kernel32 import library of this host
+$fn: system_linked(ptr cx) -> bool { $ret system_direct(cx) || (system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64); }
+# on Windows x86_64 every function has the Microsoft x64 convention: it is the C convention there
+$fn: system_win64(ptr cx) -> bool { $ret system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64; }
+# what the C compilers of the system put before the name of a symbol; every name of a function or a module variable carries it
+$fn: system_prefix(ptr cx) -> ptr { $if (system_apple(cx)) { $ret "_"; } $ret ""; }
+$fn: link_name(ptr cx, ptr name) -> ptr { $if (system_apple(cx)) { $ret join_text(cx, "_", name); } $ret name; }
+# the object files are ELF files everywhere but on macOS (Mach-O) and Windows (COFF)
+$fn: elf_objects(ptr cx) -> bool { $ret !system_apple(cx) && !system_windows(cx); }

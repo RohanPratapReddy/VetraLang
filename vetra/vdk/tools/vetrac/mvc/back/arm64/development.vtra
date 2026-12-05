@@ -7,26 +7,11 @@ $fn: arm_to_trap(ptr cx, int64 kind) -> void {
     $if (rd(cx, X_RUNTIME) != 0) { out_with(cx, "    b .Ldt", development_site(cx, kind), ""); }
     $else { out_with(cx, "    b .Ltrap", kind, ""); }
 }
-$fn: arm_address(ptr cx, ptr reg, ptr label, int64 n) -> void {
-    out_text(cx, "    adrp ");
-    out_text(cx, reg);
-    out_text(cx, ", ");
-    out_text(cx, label);
-    out_number(cx, n);
-    out_byte(cx, 10);
-    out_text(cx, "    add ");
-    out_text(cx, reg);
-    out_text(cx, ", ");
-    out_text(cx, reg);
-    out_text(cx, ", :lo12:");
-    out_text(cx, label);
-    out_number(cx, n);
-    out_byte(cx, 10);
-}
+$fn: arm_address(ptr cx, ptr reg, ptr label, int64 n) -> void { out_page(cx, reg, "", label, n); }
 $fn: arm_trap_stub(ptr cx, int64 n) -> void {
     arm_address(cx, "x0", ".Ldm", n);
     out_line(cx, "    mov x1, x29");
-    out_line(cx, "    bl \"mvc_development_trap\"");
+    out_named(cx, "    bl \"", link_name(cx, "mvc_development_trap"), "\"");
     out_line(cx, "    udf #0");
 }
 # the entry of a development program, after the arguments are in reach: the runtime starts, main runs, the runtime finishes; leaves the exit

@@ -250,6 +250,23 @@ $fn: types_init(ptr cx) -> void {
     basic_type(cx, "void", t_void(cx));
 }
 
+# Apple packs narrow arguments on the stack of 64 bit ARM by their own sizes; mvc writes eight bytes for each, so a convention shared with
+# C code (an $extern function, a function pointer type) takes nothing narrower than eight bytes beyond the registers
+$fn: apple_signature(ptr cx, ptr at, ptr t) -> void {
+    $if (!system_apple(cx) || rd(cx, X_TARGET) != TARGET_ARM64) { $ret; }
+    $var: ptr params <- rdp(t, TY_PARAMS);
+    $var: int64 i <- 0;
+    $var: int64 general <- 0;
+    $var: int64 vector <- 0;
+    $while (i < list_len(params)) {
+        $var: ptr p <- list_get(params, i) as ptr;
+        $var: int64 place <- 0;
+        $if (ty_is_float(p)) { vector <- vector + 1; place <- vector; }
+        $else { general <- general + 1; place <- general; }
+        $if (place > 8 && ty_size(p) < 8) { fail(cx, at, "unsupported_construct", "on Apple ARM64 an argument beyond the eight registers of a C convention is eight bytes wide"); }
+        i <- i + 1;
+    }
+}
 # marks a function type as Microsoft x64; floating values have their own places there, which mvc does not generate
 $fn: win64_signature(ptr cx, ptr at, ptr t) -> void {
     $var: ptr params <- rdp(t, TY_PARAMS);
@@ -292,6 +309,7 @@ $fn: resolve_type(ptr cx, ptr n) -> ptr {
         wrp(t, TY_RETURN, t_void(cx));
         $if (rd(n, N_C) != 0) { wrp(t, TY_RETURN, resolve_type_shallow(cx, rdp(n, N_C))); }
         $if (rd(n, N_A) != 0) { win64_signature(cx, at, t); }
+        apple_signature(cx, at, t);
         $ret t;
     }
     $var: ptr t <- resolve_type_shallow(cx, n);

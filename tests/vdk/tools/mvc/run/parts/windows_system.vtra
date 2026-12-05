@@ -1,0 +1,15 @@
+$lang: 6;
+# built by run/system_targets for Windows (and linked there for x86_64) and never started: calls into kernel32 with five arguments, a checked
+# index and a checked division
+$extern: "C" {
+    $fn: GetStdHandle(int32 which) -> ptr;
+    $fn: WriteFile(ptr file, ptr bytes, uint32 count, ptr written, ptr overlapped) -> int32;
+}
+$var: Arr[uint8:16] room;
+$var: uint32 written;
+$var: int64 place;
+$fn: main() -> int64 {
+    $unsafe { WriteFile(GetStdHandle(-11), "text\n", 5, (&written) as ptr, 0 as ptr); }
+    room[place] <- 1;
+    $ret 100 // place;
+}

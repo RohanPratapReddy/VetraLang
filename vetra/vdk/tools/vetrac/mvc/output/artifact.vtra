@@ -74,6 +74,22 @@ $fn: thumb_triple(ptr cx) -> ptr {
 }
 $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     $var: int64 target <- rd(cx, X_TARGET);
+    # Mach-O and COFF objects: the assembler of clang writes them
+    $if (!elf_objects(cx)) {
+        $var: ptr triple <- "--target=x86_64-apple-macos10.15";
+        $if (system_apple(cx) && target == TARGET_ARM64) { triple <- "--target=arm64-apple-macos11"; }
+        $if (system_windows(cx)) {
+            triple <- "--target=x86_64-pc-windows-gnu";
+            $if (target == TARGET_ARM64) { triple <- "--target=aarch64-pc-windows-gnu"; }
+        }
+        $var: ptr l <- command_list(cx, rdp(cf, CF_CLANG));
+        add_word(cx, l, triple);
+        add_word(cx, l, "-c");
+        add_word(cx, l, "-o");
+        add_word(cx, l, object);
+        add_word(cx, l, source);
+        $ret run_tool(cx, l, "assembling");
+    }
     $if (target == TARGET_X86_64) {
         $var: ptr l <- command_list(cx, rdp(cf, CF_ASSEMBLER));
         add_word(cx, l, "--64");
@@ -112,6 +128,25 @@ $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
 $fn: link_program(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $if (rd(cf, CF_LINKER) == 0) { die("there is no linker for this target on this host; give one with --ld=PATH or build an object with -c"); }
     $var: ptr l <- command_list(cx, rdp(cf, CF_LINKER));
+    # a console program of Windows x86_64 from the objects and the import library of kernel32; no time stamp
+    $if (system_windows(cx)) {
+        add_word(cx, l, "-m");
+        add_word(cx, l, "i386pep");
+        add_word(cx, l, "--subsystem");
+        add_word(cx, l, "console");
+        add_word(cx, l, "--no-insert-timestamp");
+        add_word(cx, l, "-e");
+        add_word(cx, l, "_start");
+        add_word(cx, l, "-o");
+        add_word(cx, l, output);
+        add_word(cx, l, object);
+        $var: ptr others <- rdp(cf, CF_OBJECTS);
+        $var: int64 k <- 0;
+        $while (k < list_len(others)) { add_word(cx, l, list_get(others, k) as ptr); k <- k + 1; }
+        add_word(cx, l, "-L/usr/x86_64-w64-mingw32/lib");
+        add_word(cx, l, "-lkernel32");
+        $ret run_tool(cx, l, "linking");
+    }
     $if (rd(cf, CF_FORMAT) == FORMAT_EFI) {
         # the PE emulation cannot drop sections of an ELF object (references are lost): a relocatable ELF link drops them first
         $var: ptr stripped <- 0 as ptr;

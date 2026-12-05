@@ -260,13 +260,14 @@ $fn: regions_closed(ptr cx, ptr ps) -> void {
 }
 
 # ---- types ------------------------------------------------------------------------------------------------------------------------------
-# the text after $extern: or inside @abi( ): whether it names the Microsoft x64 convention. "C" is the convention of the target.
+# the text after $extern: or inside @abi( ): whether it names the Microsoft x64 convention. "C" is the convention of the target, which on
+# Windows x86_64 is that one.
 $fn: parse_abi_name(ptr cx, ptr ps) -> bool {
     $var: ptr at <- tok(ps);
     $if (tok_kind(ps) != T_STR) { fail(cx, at, "unsupported_abi", "a calling convention is \"C\", \"sysv64\" or \"win64\""); }
     $var: ptr w <- tok_val(ps) as ptr;
     advance(ps);
-    $if (str_eq(w, "C")) { $ret false; }
+    $if (str_eq(w, "C")) { $ret system_win64(cx); }
     $if (!str_eq(w, "sysv64") && !str_eq(w, "win64")) { fail(cx, at, "unsupported_abi", "a calling convention is \"C\", \"sysv64\" or \"win64\""); }
     $if (rd(cx, X_TARGET) != TARGET_X86_64) { fail(cx, at, "unsupported_target", "sysv64 and win64 are conventions of x86_64; other targets have \"C\" only"); }
     $ret str_eq(w, "win64");
@@ -914,6 +915,9 @@ $fn: parse_attributes(ptr cx, ptr ps) -> ptr {
     $if (a as int64 != 0 && rd(cx, X_PROFILE) == PROFILE_USER && (rd(a, AT_BITS) & (ATTR_NAKED | ATTR_INTERRUPT | ATTR_SECTION)) != 0) {
         fail(cx, rdp(a, AT_TOKEN), "profile_refused", "sections, naked functions and interrupt handlers are not part of the user profile");
     }
+    $if (a as int64 != 0 && !elf_objects(cx) && (rd(a, AT_BITS) & (ATTR_USED | ATTR_WEAK)) != 0) {
+        fail(cx, rdp(a, AT_TOKEN), "unsupported_target", "@used and @weak are written for ELF objects only, not for macOS or Windows");
+    }
     $ret a;
 }
 $fn: add_declaration(ptr cx, ptr n) -> void { list_push(cx, rdp(cx, X_DECLS), n as int64); }
@@ -1036,7 +1040,7 @@ $fn: parse_foreign(ptr cx, ptr ps, ptr attrs, bool win) -> void {
         $ret;
     }
     $if (!accept_word(cx, ps, "$var")) { fail(cx, at, "unsupported_construct", "$extern is followed by a function or a variable"); }
-    $if (win || (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_WIN64) != 0)) { fail(cx, at, "bad_attribute", "a calling convention belongs to a function"); }
+    $if ((win && !system_win64(cx)) || (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_WIN64) != 0)) { fail(cx, at, "bad_attribute", "a calling convention belongs to a function"); }
     $var: ptr n <- parse_binding(cx, ps, ND_VAR, at);
     wr(n, N_FLAGS, FL_EXTERN);
     wrp(n, N_ATTR, attrs);

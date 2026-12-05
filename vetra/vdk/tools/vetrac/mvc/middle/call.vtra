@@ -182,7 +182,7 @@ $fn: lower_call(ptr cx, ptr n) -> ptr {
                 $if ((rd(decl, N_FLAGS) & (FL_EXTERN | FL_UNSAFE)) != 0 && rd(cx, X_UNSAFE) == 0) { fail_name(cx, at, "unsafe_required", "an $extern or $unsafe function is called inside $unsafe only", sym); }
                 $var: ptr attrs <- rdp(decl, N_ATTR);
                 $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_INTERRUPT) != 0) { fail_name(cx, at, "not_callable", "an interrupt handler is entered by the hardware, not called", sym); }
-                $ret call_of(cx, n, rdp(g, G_TYPE), sym_text(cx, sym), 0, extern);
+                $ret call_of(cx, n, rdp(g, G_TYPE), link_name(cx, sym_text(cx, sym)), 0, extern);
             }
             $if (g as int64 == 0) { $ret builtin(cx, n, sym); }
         }
@@ -424,7 +424,7 @@ $fn: undefined_call(ptr cx, ptr n, int64 sym) -> ptr {
     $var: ptr item <- rdp(n, N_B);
     $while (item as int64 != 0) { list_push(cx, temps, expression_word(cx, rdp(item, N_A))); item <- rdp(item, N_NEXT); }
     emit_arguments(cx, at, temps);
-    $ret temporary(cx, t_i64(cx), ir_value(cx, at, IR_CALL, sym_text(cx, sym) as int64, 0, count, 8));
+    $ret temporary(cx, t_i64(cx), ir_value(cx, at, IR_CALL, link_name(cx, sym_text(cx, sym)) as int64, 0, count, 8));
 }
 
 # div_trunc(a, b) and rem_trunc(a, b): the quotient cut toward zero and the remainder with the sign of a, of integers

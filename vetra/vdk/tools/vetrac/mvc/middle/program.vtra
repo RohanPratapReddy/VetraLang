@@ -152,7 +152,7 @@ $fn: data_value(ptr cx, ptr d, int64 offset, ptr t, ptr n) -> void {
     $if (f as int64 != 0) {
         resolve_signature(cx, f);
         address_fits(cx, at, t, rdp(f, G_TYPE));
-        data_address(cx, d, offset, 1, sym_text(cx, rd(n, N_A)) as int64);
+        data_address(cx, d, offset, 1, link_name(cx, sym_text(cx, rd(n, N_A))) as int64);
         $ret;
     }
     $if (k == NE_UNARY && rd(n, N_C) == 38) {
@@ -161,7 +161,7 @@ $fn: data_value(ptr cx, ptr d, int64 offset, ptr t, ptr n) -> void {
         $if (v as int64 == 0) { fail(cx, at, "constant_required", "a static address names a module level variable or function"); }
         resolve_global(cx, v);
         address_fits(cx, at, t, ty_pointer_to(cx, rdp(v, G_TYPE)));
-        data_address(cx, d, offset, 1, sym_text(cx, rd(operand, N_A)) as int64);
+        data_address(cx, d, offset, 1, link_name(cx, sym_text(cx, rd(operand, N_A))) as int64);
         $ret;
     }
     $var: ptr v <- constant_value(cx, n, t);
@@ -195,7 +195,7 @@ $fn: emit_global(ptr cx, ptr g) -> void {
     }
     $var: ptr t <- rdp(g, G_TYPE);
     $var: ptr d <- alloc(cx, DT_RECORD);
-    wrp(d, DT_NAME, sym_text(cx, rd(decl, N_A)));
+    wrp(d, DT_NAME, link_name(cx, sym_text(cx, rd(decl, N_A))));
     wrp(d, DT_AT, rdp(decl, N_TOK));
     wr(d, DT_SIZE, ty_size(t));
     $var: ptr held <- enter_module(cx, decl);
@@ -250,6 +250,7 @@ $fn: resolve_signature(ptr cx, ptr g) -> void {
     }
     $var: ptr attrs <- rdp(decl, N_ATTR);
     $if (attrs as int64 != 0 && (rd(attrs, AT_BITS) & ATTR_WIN64) != 0) { win64_signature(cx, rdp(decl, N_TOK), t); }
+    $if ((rd(decl, N_FLAGS) & FL_EXTERN) != 0) { apple_signature(cx, rdp(decl, N_TOK), t); }
     wrp(g, G_TYPE, t);
     leave_module(cx, held);
     wr(g, G_STATE, 2);
@@ -265,6 +266,7 @@ $fn: check_main(ptr cx, ptr at, ptr t) -> void {
     $var: ptr params <- rdp(t, TY_PARAMS);
     $var: ptr r <- rdp(t, TY_RETURN);
     $var: bool good <- ty_is_int(r) || ty_kind(r) == K_VOID;
+    $if (list_len(params) != 0 && system_windows(cx)) { fail(cx, at, "bad_main", "main takes nothing on Windows: ask the system for the command line through $extern"); }
     $if (list_len(params) == 2) {
         $var: ptr a <- list_get(params, 0) as ptr;
         $var: ptr b <- list_get(params, 1) as ptr;
@@ -289,7 +291,7 @@ $fn: lower_function(ptr cx, ptr g) -> void {
     $if (str_eq(name, "main") && rd(cx, X_PROFILE) == PROFILE_USER) { check_main(cx, at, t); }
     $if (rd(t, TY_ABI) != 0) { check_win64(cx, at, name, bits); }
     $var: ptr f <- alloc(cx, IF_BYTES);
-    wrp(f, IF_NAME, name);
+    wrp(f, IF_NAME, link_name(cx, name));
     wrp(f, IF_AT, at);
     $if (in_library(cx, at)) { wr(f, IF_LIBRARY, 1); }
     wrp(f, IF_CODE, buf_new(cx, 4096));

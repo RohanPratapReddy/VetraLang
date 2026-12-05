@@ -34,6 +34,59 @@ $fn: out_with(ptr cx, ptr before, int64 v, ptr after) -> void { out_text(cx, bef
 $fn: out_named(ptr cx, ptr before, ptr name, ptr after) -> void { out_text(cx, before); out_text(cx, name); out_line(cx, after); }
 $fn: attribute_bits(ptr attrs) -> int64 { $if (attrs as int64 == 0) { $ret 0; } $ret rd(attrs, AT_BITS); }
 
+# what differs between ELF, Mach-O (macOS) and COFF (Windows) assembly. The kind and size of a symbol are written for ELF alone; quote is
+# what stands around a name
+$fn: out_symbol_type(ptr cx, ptr quote, ptr name, ptr kind) -> void {
+    $if (!elf_objects(cx)) { $ret; }
+    out_text(cx, "    .type ");
+    out_text(cx, quote);
+    out_text(cx, name);
+    out_named(cx, quote, ",%", kind);
+}
+# the size of a function that ends here
+$fn: out_symbol_end(ptr cx, ptr quote, ptr name) -> void {
+    $if (!elf_objects(cx)) { $ret; }
+    out_text(cx, "    .size ");
+    out_text(cx, quote);
+    out_text(cx, name);
+    out_text(cx, quote);
+    out_text(cx, ", .-");
+    out_text(cx, quote);
+    out_text(cx, name);
+    out_line(cx, quote);
+}
+# the section of constant bytes
+$fn: out_constants(ptr cx) -> void {
+    $if (system_apple(cx)) { out_line(cx, "    .section __TEXT,__const"); }
+    $else $if (system_windows(cx)) { out_line(cx, "    .section .rdata,\"dr\""); }
+    $else { out_line(cx, "    .section .rodata"); }
+}
+# the 64 bit ARM address of a symbol or of a local label followed by a number (number below zero: none): Mach-O names the two halves its way
+$fn: out_page(ptr cx, ptr reg, ptr quote, ptr name, int64 n) -> void {
+    $var: int64 half <- 0;
+    $while (half < 2) {
+        $if (half == 0) {
+            out_text(cx, "    adrp ");
+            out_text(cx, reg);
+            out_text(cx, ", ");
+        } $else {
+            out_text(cx, "    add ");
+            out_text(cx, reg);
+            out_text(cx, ", ");
+            out_text(cx, reg);
+            out_text(cx, ", ");
+            $if (!system_apple(cx)) { out_text(cx, ":lo12:"); }
+        }
+        out_text(cx, quote);
+        out_text(cx, name);
+        $if (n >= 0) { out_number(cx, n); }
+        out_text(cx, quote);
+        $if (system_apple(cx)) { $if (half == 0) { out_text(cx, "@PAGE"); } $else { out_text(cx, "@PAGEOFF"); } }
+        out_byte(cx, 10);
+        half <- half + 1;
+    }
+}
+
 $fn: out_bytes(ptr cx, ptr bytes, int64 len) -> void {
     $var: int64 i <- 0;
     $while (i < len) {
@@ -47,7 +100,7 @@ $fn: out_bytes(ptr cx, ptr bytes, int64 len) -> void {
 $fn: out_strings(ptr cx) -> void {
     $var: ptr s <- rdp(cx, X_STRINGS);
     $if (list_len(s) == 0) { $ret; }
-    out_line(cx, "    .section .rodata");
+    out_constants(cx);
     $var: int64 i <- 0;
     $while (i < list_len(s) // 2) {
         $if (rd(cx, X_SECTIONS) != 0) { out_with(cx, "    .section .rodata.mvc_string.", i, ",\"a\",%progbits"); }
@@ -90,7 +143,8 @@ $fn: parameter_widths(ptr cx, ptr f) -> ptr {
     }
     $ret widths;
 }
-$fn: find_function(ptr cx, ptr name) -> ptr {
+$fn: find_function(ptr cx, ptr source_name) -> ptr {
+    $var: ptr name <- link_name(cx, source_name);
     $var: ptr fs <- rdp(cx, X_FUNCTIONS);
     $var: int64 i <- 0;
     $while (i < list_len(fs)) {
@@ -152,17 +206,32 @@ $fn: out_data_record(ptr cx, ptr d, ptr address_word) -> void {
         out_text(cx, base);
         out_text(cx, name);
         out_named(cx, ",\"", flags, kind);
-    } $else $if (constant_data) { out_line(cx, "    .section .rodata"); }
+    } $else $if (system_apple(cx) && zero && !constant_data) {
+        # zeroed memory that takes no room in the object file
+        out_named(cx, "    .globl ", name, "");
+        out_text(cx, "    .zerofill __DATA,__bss,");
+        out_text(cx, name);
+        out_text(cx, ",");
+        out_number(cx, rd(d, DT_SIZE));
+        out_with(cx, ",", power_of(rd(d, DT_ALIGN)), "");
+        $ret;
+    } $else $if (system_apple(cx)) {
+        # a constant may hold addresses, which the loader writes: it lies in the data segment
+        $if (constant_data) { out_line(cx, "    .section __DATA,__const"); } $else { out_line(cx, "    .data"); }
+    } $else $if (constant_data) { out_constants(cx); }
+    $else $if (system_windows(cx)) { $if (zero) { out_line(cx, "    .bss"); } $else { out_line(cx, "    .data"); } }
     $else $if (zero) { out_line(cx, "    .section .bss"); }
     $else { out_line(cx, "    .section .data"); }
     $var: ptr binding <- "    .globl ";
     $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
     out_named(cx, binding, name, "");
     out_with(cx, "    .p2align ", power_of(rd(d, DT_ALIGN)), "");
-    out_named(cx, "    .type ", name, ",%object");
-    out_text(cx, "    .size ");
-    out_text(cx, name);
-    out_with(cx, ",", rd(d, DT_SIZE), "");
+    out_symbol_type(cx, "", name, "object");
+    $if (elf_objects(cx)) {
+        out_text(cx, "    .size ");
+        out_text(cx, name);
+        out_with(cx, ",", rd(d, DT_SIZE), "");
+    }
     out_named(cx, "", name, ":");
     $var: int64 size <- rd(d, DT_SIZE);
     $if (zero) { out_with(cx, "    .zero ", size, ""); $ret; }
@@ -200,7 +269,7 @@ $fn: out_weak_declarations(ptr cx) -> void {
     $var: int64 i <- 0;
     $while (i < list_len(decls)) {
         $var: ptr d <- list_get(decls, i) as ptr;
-        $if (rd(d, N_KIND) == ND_FN && rd(d, N_D) == 0 && (attribute_bits(rdp(d, N_ATTR)) & ATTR_WEAK) != 0) { out_named(cx, "    .weak ", sym_text(cx, rd(d, N_A)), ""); }
+        $if (rd(d, N_KIND) == ND_FN && rd(d, N_D) == 0 && (attribute_bits(rdp(d, N_ATTR)) & ATTR_WEAK) != 0) { out_named(cx, "    .weak ", link_name(cx, sym_text(cx, rd(d, N_A))), ""); }
         i <- i + 1;
     }
 }

@@ -29,7 +29,7 @@ $fn: arm_function(ptr cx, ptr f, int64 index) -> void {
     $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak \""; }
     out_named(cx, binding, name, "\"");
     out_line(cx, "    .p2align 4");
-    out_named(cx, "    .type \"", name, "\",%function");
+    out_symbol_type(cx, "\"", name, "function");
     out_named(cx, "\"", name, "\":");
     debug_function_begin(cx, f, index);
     development_function_begin(cx, f);
@@ -79,25 +79,23 @@ $fn: arm_function(ptr cx, ptr f, int64 index) -> void {
     }
     development_function_end(cx);
     debug_function_end(cx, index);
-    out_text(cx, "    .size \"");
-    out_text(cx, name);
-    out_named(cx, "\", .-\"", name, "\"");
+    out_symbol_end(cx, "\"", name);
 }
 # a hosted program starts here: argc and argv come from the stack, the result of main is the exit status
 $fn: arm_entry(ptr cx) -> void {
     $if (rd(cx, X_PROFILE) != PROFILE_USER) { $ret; }
     $if (find_function(cx, "main") as int64 == 0 || find_function(cx, "_start") as int64 != 0) { $ret; }
-    $if (system_by_library(cx)) { $ret; }
+    $if (other_system(cx) && !system_entry_written(cx)) { $ret; }
     $var: ptr t <- rdp(global_find(cx, sym_of(cx, "main")), G_TYPE);
     out_line(cx, "    .text");
     out_line(cx, "    .globl _start");
-    out_line(cx, "    .type _start,%function");
+    out_symbol_type(cx, "", "_start", "function");
     out_line(cx, "_start:");
     out_line(cx, "    mov x29, #0");
     $var: bool nothing <- ty_kind(rdp(t, TY_RETURN)) == K_VOID;
     $if (other_system(cx)) {
         arm_system_entry(cx, nothing);
-        out_line(cx, "    .size _start, .-_start");
+        out_symbol_end(cx, "", "_start");
         $ret;
     }
     $if (rd(cx, X_RUNTIME) != 0) { arm_development_entry(cx, nothing); }
@@ -116,20 +114,13 @@ $fn: arm_entry(ptr cx) -> void {
     out_line(cx, "    .size _start, .-_start");
 }
 $fn: arm_message(ptr cx, ptr label, int64 n, ptr text) -> void {
-    out_line(cx, "    .section .rodata");
+    out_constants(cx);
     out_with(cx, label, n, ":");
     out_bytes(cx, text, str_len(text));
     out_line(cx, "    .text");
 }
 $fn: arm_print_and_leave(ptr cx, ptr label, int64 n, int64 len) -> void {
-    out_text(cx, "    adrp x1, ");
-    out_text(cx, label);
-    out_number(cx, n);
-    out_byte(cx, 10);
-    out_text(cx, "    add x1, x1, :lo12:");
-    out_text(cx, label);
-    out_number(cx, n);
-    out_byte(cx, 10);
+    arm_address(cx, "x1", label, n);
     arm_constant(cx, "x2", len);
     out_line(cx, "    b .Ltrap_leave");
 }
@@ -154,7 +145,7 @@ $fn: arm_traps(ptr cx) -> void {
     }
     $var: int64 i <- 0;
     $while (i < list_len(undefined)) {
-        $var: ptr name <- sym_text(cx, list_get(undefined, i));
+        $var: ptr name <- link_name(cx, sym_text(cx, list_get(undefined, i)));
         $var: ptr text <- undefined_message(cx, name);
         $if (hosted) { arm_message(cx, ".Lmissing", i, text); }
         out_line(cx, "    .text");
@@ -193,5 +184,5 @@ $fn: arm_emit(ptr cx) -> void {
     out_data(cx, ".quad");
     out_strings(cx);
     out_weak_declarations(cx);
-    out_line(cx, "    .section .note.GNU-stack,\"\",%progbits");
+    $if (elf_objects(cx)) { out_line(cx, "    .section .note.GNU-stack,\"\",%progbits"); }
 }
