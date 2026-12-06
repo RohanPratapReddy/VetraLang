@@ -1,0 +1,1564 @@
+# [$sync]: [$all]
+# ============================================================================
+# SECTION: AMD GPU GCN5 / Vega (gfx900) AMDHSA ELF64 HSACO back end
+# (--target=amdgcn, alias --target=amdgcn-amd-amdhsa).
+# WRITTEN, NEVER RUN: no program it produced has been executed on a GPU.
+# Machine encodings verified against llvm-mc-21 --triple=amdgcn-amd-amdhsa
+# --mcpu=gfx900; ELF64 HSACO layout (ET_DYN, EM_AMDGPU=224, EI_OSABI=64,
+# EI_ABIVERSION=2, e_flags=0x2c) with 64-byte AMDHSA kernel descriptor (.kd).
+# ============================================================================
+# Target id: 17 in target_find -> C_TARGET == 18.
+#
+# Register allocation (64-bit values in aligned SGPR pairs s[2k:2k+1]):
+#   s[0:3]   AMDHSA private segment buffer (incoming to entry kernel)
+#   s[4:5]   AMDHSA kernarg segment pointer (incoming to entry kernel)
+#   s[6:7]   scratch pair (shift count, bit counter, PC-rel helper)
+#   s[8:9]   primary operand / return value / arg0
+#   s[10:11] secondary operand / arg1
+#   s[12:13] arg2 / scratch
+#   s[14:15] arg3 / scratch
+#   s[16:17] call target address (PC-relative or indirect)
+#   s[18:19] arg4
+#   s[20:21] arg5
+#   s[22:23] scratch
+#   s[24:25] address / arithmetic scratch
+#   s[26:27] stack pointer (sp)
+#   s[28:29] frame pointer (fp)
+#   s[30:31] return address (saved PC via s_swappc_b64 / s_setpc_b64)
+#   s[32:37] scratch pairs for 64-bit mul/div/rem
+#   v[0:1]   flat load/store data, float result
+#   v[2:3]   flat 64-bit address, float operand A
+#   v[4:5]   float operand B, atomic operand
+#   v[6:7]   atomic cmpswap / scratch
+#
+# Frame layout:
+#   Every VIR local slot and temporary lives in private scratch memory below
+#   fp (s[28:29]), accessed via 64-bit flat_load_dwordx2 / flat_store_dwordx2.
+#   Slot s -> fp - 8*(1+s); temp t -> fp - 8*(ns+t); leaslot -> fp - 8*(imm+b).
+#   Caller fp is saved at [fp + 8], return PC at [fp + 0].
+#
+# Unreferenced host prelude functions are omitted; any reachable host-only
+# operation ($sys_* syscalls, $extern, $asm, host SIMD, exception unwinding,
+# 128-bit atomics) is refused cleanly by name with E_UNSUPPORTED.
+
+$const: int64 AMDGCN_TARGET <- 18;
+
+$fn: target_amd(ptr cx) -> bool { $ret rd(cx, C_TARGET) == AMDGCN_TARGET; }
+
+# amd_state layout (240 bytes, pointer stored in X_TRAP):
+#    0 fn_cap           8 fn_bufs         16 fn_lens         24 fn_defs
+#   32 fn_callees_off  40 fn_callees_cnt  48 callees         56 callees_len
+#   64 fn_err_pos      72 fn_err_msg      80 cur_buf         88 cur_len
+#   96 cur_cap        104 cur_fi         112 cur_frame      120 cur_is_entry
+#  128 cur_is_prelude 136 need_entry_ret 144 pcfix_buf      152 pcfix_len
+#  160 fn_pcfix_off   168 fn_pcfix_cnt   176 fn_text_off    184 fn_frame_sz
+#  192 out_buf        200 out_len        208 max_frame      216 entry_ret_off
+#  224 cur_jfix_cnt   232 fn_entry_called
+#
+# pcfix record (24 bytes each):
+#   0: offset inside function buffer of s_getpc_b64 (literal deltas at +8 and +16)
+#   8: kind (0 = fn addr/call, 1 = rodata offset, 2 = data offset, 3 = entry_ret)
+#  16: target (fi for kind 0; byte offset for kind 1/2; 0 for kind 3)
+
+$fn: amd_state(ptr cx) -> ptr { $ret rd(cx, X_TRAP) as ptr; }
+
+$fn: amd_grow(ptr cx, int64 extra) -> void {
+    $var: ptr st <- amd_state(cx);
+    $var: int64 len <- rd(st, 88);
+    $var: int64 cap <- rd(st, 96);
+    $if (len + extra <= cap) { $ret; }
+    $var: int64 ncap <- cap * 2;
+    $if (ncap < 4096) { ncap <- 4096; }
+    $while (ncap < len + extra) { ncap <- ncap * 2; }
+    $var: ptr nb <- perm_alloc(cx, ncap);
+    $if (len > 0) { mem_copy(nb, rd(st, 80) as ptr, len); }
+    wr(st, 80, nb as int64);
+    wr(st, 96, ncap);
+}
+
+$fn: amd_pos(ptr cx) -> int64 { $ret rd(amd_state(cx), 88); }
+
+$fn: amd_e32(ptr cx, int64 w) -> void {
+    amd_grow(cx, 4);
+    $var: ptr st <- amd_state(cx);
+    $var: int64 len <- rd(st, 88);
+    $var: ptr b <- rd(st, 80) as ptr;
+    store_u8(b + len, (w & 255) as uint8);
+    store_u8(b + len + 1, ((w >&s 8) & 255) as uint8);
+    store_u8(b + len + 2, ((w >&s 16) & 255) as uint8);
+    store_u8(b + len + 3, ((w >&s 24) & 255) as uint8);
+    wr(st, 88, len + 4);
+}
+
+$fn: amd_e64(ptr cx, int64 dw0, int64 dw1) -> void {
+    amd_e32(cx, dw0);
+    amd_e32(cx, dw1);
+}
+
+$fn: amd_patch32_buf(ptr b, int64 at, int64 w) -> void {
+    store_u8(b + at, (w & 255) as uint8);
+    store_u8(b + at + 1, ((w >&s 8) & 255) as uint8);
+    store_u8(b + at + 2, ((w >&s 16) & 255) as uint8);
+    store_u8(b + at + 3, ((w >&s 24) & 255) as uint8);
+}
+
+$fn: amd_get32_buf(ptr b, int64 at) -> int64 {
+    $ret (load_u8(b + at) as int64) | ((load_u8(b + at + 1) as int64) <&s 8) | ((load_u8(b + at + 2) as int64) <&s 16) | ((load_u8(b + at + 3) as int64) <&s 24);
+}
+
+$fn: amd_patch_sopp(ptr cx, int64 at, int64 target) -> void {
+    $var: ptr b <- rd(amd_state(cx), 80) as ptr;
+    $var: int64 rel <- (target - (at + 4)) / 4;
+    $var: int64 w <- amd_get32_buf(b, at) & 0xFFFF0000;
+    amd_patch32_buf(b, at, w | (rel & 0xFFFF));
+}
+
+$fn: amd_record_callee(ptr cx, int64 target_fi) -> void {
+    $var: ptr st <- amd_state(cx);
+    $var: int64 cur <- rd(st, 104);
+    $var: int64 clen <- rd(st, 56);
+    $if (clen >= 65536) { $ret; }
+    wr(rd(st, 48) as ptr, clen * 8, target_fi);
+    wr(st, 56, clen + 1);
+    $var: ptr cnts <- rd(st, 40) as ptr;
+    wr(cnts, cur * 8, rd(cnts, cur * 8) + 1);
+}
+
+$fn: amd_add_pcfix(ptr cx, int64 at, int64 kind, int64 target) -> void {
+    $var: ptr st <- amd_state(cx);
+    $var: int64 cur <- rd(st, 104);
+    $var: int64 n <- rd(st, 152);
+    $if (n >= 65536) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "amdgcn pc-relative fixups"); $ret; }
+    $var: ptr p <- rd(st, 144) as ptr;
+    wr(p, n * 24, at);
+    wr(p, n * 24 + 8, kind);
+    wr(p, n * 24 + 16, target);
+    wr(st, 152, n + 1);
+    $var: ptr cnts <- rd(st, 168) as ptr;
+    wr(cnts, cur * 8, rd(cnts, cur * 8) + 1);
+}
+
+$fn: amd_add_jfix(ptr cx, int64 at, int64 label) -> void {
+    $var: ptr st <- amd_state(cx);
+    $var: int64 n <- rd(st, 224);
+    $if (n >= FIX_CAP) { diag_emit(cx, E_CODE_TOO_LARGE, 0, "amdgcn branch fixups"); $ret; }
+    $var: ptr jf <- rd(cx, X_JFIX) as ptr;
+    wr(jf, n * 16, at);
+    wr(jf, n * 16 + 8, label);
+    wr(st, 224, n + 1);
+}
+
+$fn: amd_unsupported(ptr cx, int64 pos, ptr msg) -> void {
+    $var: ptr st <- amd_state(cx);
+    $if (rd(st, 128) != 0) {
+        $var: int64 fi <- rd(st, 104);
+        $var: ptr msgs <- rd(st, 72) as ptr;
+        $if (rd(msgs, fi * 8) == 0) {
+            wr(rd(st, 64) as ptr, fi * 8, pos);
+            wr(msgs, fi * 8, msg as int64);
+        }
+        $ret;
+    }
+    diag_emit(cx, E_UNSUPPORTED, pos, msg);
+}
+
+# ---- verified gfx900 instruction encoders -----------------------------------------------------------
+
+# inline constant encoding if v in [-16..64], else -1
+$fn: amd_inline_const(int64 v) -> int64 {
+    $if (v >= 0 && v <= 64) { $ret 128 + v; }
+    $if (v >= -16 && v <= -1) { $ret 192 + (0 - v); }
+    $ret 0 - 1;
+}
+
+# SOP2: (2 << 30) | (op << 23) | (sdst << 16) | (ssrc1 << 8) | ssrc0
+$fn: amd_sop2(ptr cx, int64 op, int64 sdst, int64 ssrc0, int64 ssrc1) -> void {
+    amd_e32(cx, 0x80000000 | ((op & 0x7F) <&s 23) | ((sdst & 0x7F) <&s 16) | ((ssrc1 & 0xFF) <&s 8) | (ssrc0 & 0xFF));
+}
+$fn: amd_sop2_lit(ptr cx, int64 op, int64 sdst, int64 ssrc0, int64 imm32) -> void {
+    $var: int64 ic <- amd_inline_const(imm32);
+    $if (ic >= 0) { amd_sop2(cx, op, sdst, ssrc0, ic); $ret; }
+    amd_sop2(cx, op, sdst, ssrc0, 0xFF);
+    amd_e32(cx, imm32 & 0xFFFFFFFF);
+}
+
+# SOP1: 0xBE800000 | (sdst << 16) | (op << 8) | ssrc0
+$fn: amd_sop1(ptr cx, int64 op, int64 sdst, int64 ssrc0) -> void {
+    amd_e32(cx, 0xBE800000 | ((sdst & 0x7F) <&s 16) | ((op & 0xFF) <&s 8) | (ssrc0 & 0xFF));
+}
+
+# SOPC: 0xBF000000 | (op << 16) | (ssrc1 << 8) | ssrc0
+$fn: amd_sopc(ptr cx, int64 op, int64 ssrc0, int64 ssrc1) -> void {
+    amd_e32(cx, 0xBF000000 | ((op & 0x7F) <&s 16) | ((ssrc1 & 0xFF) <&s 8) | (ssrc0 & 0xFF));
+}
+
+# SOPP: 0xBF800000 | (op << 16) | (simm16 & 0xFFFF)
+$fn: amd_sopp(ptr cx, int64 op, int64 simm16) -> void {
+    amd_e32(cx, 0xBF800000 | ((op & 0x7F) <&s 16) | (simm16 & 0xFFFF));
+}
+
+# scalar moves and immediates
+$fn: amd_s_mov32(ptr cx, int64 d, int64 s) -> void { amd_sop1(cx, 0, d, s); }
+$fn: amd_s_mov64(ptr cx, int64 d, int64 s) -> void { amd_sop1(cx, 1, d, s); }
+$fn: amd_s_mov32_imm(ptr cx, int64 d, int64 v) -> void {
+    $var: int64 sv <- v & 0xFFFFFFFF;
+    $if (sv >= 0x80000000) { sv <- sv - 0x100000000; }
+    $var: int64 ic <- amd_inline_const(sv);
+    $if (ic >= 0) { amd_sop1(cx, 0, d, ic); $ret; }
+    amd_sop1(cx, 0, d, 0xFF);
+    amd_e32(cx, v & 0xFFFFFFFF);
+}
+$fn: amd_s_mov64_imm(ptr cx, int64 d, int64 v) -> void {
+    amd_s_mov32_imm(cx, d, v & 0xFFFFFFFF);
+    amd_s_mov32_imm(cx, d + 1, (v >&s 32) & 0xFFFFFFFF);
+}
+
+# 64-bit scalar add/sub (reg + reg, reg + imm64)
+$fn: amd_s_add64(ptr cx, int64 d, int64 a, int64 b) -> void {
+    amd_sop2(cx, 0, d, a, b);           # s_add_u32
+    amd_sop2(cx, 4, d + 1, a + 1, b + 1); # s_addc_u32
+}
+$fn: amd_s_sub64(ptr cx, int64 d, int64 a, int64 b) -> void {
+    amd_sop2(cx, 1, d, a, b);           # s_sub_u32
+    amd_sop2(cx, 5, d + 1, a + 1, b + 1); # s_subb_u32
+}
+$fn: amd_s_add64_imm(ptr cx, int64 d, int64 a, int64 imm) -> void {
+    $var: int64 lo <- imm & 0xFFFFFFFF;
+    $if (lo >= 0x80000000) { lo <- lo - 0x100000000; }
+    $var: int64 hi <- (imm >&s 32) & 0xFFFFFFFF;
+    $if (hi >= 0x80000000) { hi <- hi - 0x100000000; }
+    amd_sop2_lit(cx, 0, d, a, lo);
+    amd_sop2_lit(cx, 4, d + 1, a + 1, hi);
+}
+$fn: amd_s_neg64(ptr cx, int64 d, int64 a) -> void {
+    amd_sop2(cx, 1, d, 0x80, a);        # s_sub_u32 d, 0, a
+    amd_sop2(cx, 5, d + 1, 0x80, a + 1); # s_subb_u32 d+1, 0, a+1
+}
+
+# SMEM: s_load_dwordx2 s[sdst:sdst+1], s[sbase:sbase+1], offset
+$fn: amd_s_load_x2(ptr cx, int64 sdst, int64 sbase, int64 off) -> void {
+    amd_e64(cx, 0xC0060000 | ((sdst & 0x7F) <&s 6) | ((sbase >&s 1) & 0x3F), off & 0xFFFFFFFF);
+}
+$fn: amd_s_memtime(ptr cx, int64 sdst) -> void {
+    amd_e64(cx, 0xC0900000 | ((sdst & 0x7F) <&s 6), 0);
+}
+
+# VOP1: 0x7E000000 | (vdst << 17) | (op << 9) | src0
+$fn: amd_vop1(ptr cx, int64 op, int64 vdst, int64 src0) -> void {
+    amd_e32(cx, 0x7E000000 | ((vdst & 0xFF) <&s 17) | ((op & 0xFF) <&s 9) | (src0 & 0x1FF));
+}
+$fn: amd_v_mov_from_s(ptr cx, int64 vdst, int64 ssrc) -> void { amd_vop1(cx, 1, vdst, ssrc); }
+$fn: amd_v_mov64_from_s(ptr cx, int64 vdst, int64 ssrc) -> void {
+    amd_v_mov_from_s(cx, vdst, ssrc);
+    amd_v_mov_from_s(cx, vdst + 1, ssrc + 1);
+}
+$fn: amd_v_readfirstlane(ptr cx, int64 sdst, int64 vsrc) -> void { amd_vop1(cx, 2, sdst, 256 + vsrc); }
+$fn: amd_v_read64_to_s(ptr cx, int64 sdst, int64 vsrc) -> void {
+    amd_v_readfirstlane(cx, sdst, vsrc);
+    amd_v_readfirstlane(cx, sdst + 1, vsrc + 1);
+}
+
+# VOP2: (op << 25) | (vdst << 17) | (vsrc1 << 9) | src0
+$fn: amd_vop2_vv(ptr cx, int64 op, int64 vdst, int64 vsrc0, int64 vsrc1) -> void {
+    amd_e32(cx, ((op & 0x3F) <&s 25) | ((vdst & 0xFF) <&s 17) | ((vsrc1 & 0xFF) <&s 9) | (256 + (vsrc0 & 0xFF)));
+}
+
+# VOP3a (2-op or 3-op VGPR): dw0 = 0xD0000000 | (op << 16) | vdst
+$fn: amd_vop3_vv(ptr cx, int64 op, int64 vdst, int64 vsrc0, int64 vsrc1, int64 neg) -> void {
+    amd_e64(cx, 0xD0000000 | ((op & 0x3FF) <&s 16) | (vdst & 0xFF), ((neg & 7) <&s 29) | ((256 + (vsrc1 & 0xFF)) <&s 9) | (256 + (vsrc0 & 0xFF)));
+}
+$fn: amd_vop3_vvv(ptr cx, int64 op, int64 vdst, int64 vsrc0, int64 vsrc1, int64 vsrc2, int64 neg) -> void {
+    amd_e64(cx, 0xD0000000 | ((op & 0x3FF) <&s 16) | (vdst & 0xFF), ((neg & 7) <&s 29) | ((256 + (vsrc2 & 0xFF)) <&s 18) | ((256 + (vsrc1 & 0xFF)) <&s 9) | (256 + (vsrc0 & 0xFF)));
+}
+
+# VOPC (writes vcc): 0x7C000000 | (op << 17) | (vsrc1 << 9) | (256 + vsrc0)
+$fn: amd_vopc_vv(ptr cx, int64 op, int64 vsrc0, int64 vsrc1) -> void {
+    amd_e32(cx, 0x7C000000 | ((op & 0xFF) <&s 17) | ((vsrc1 & 0xFF) <&s 9) | (256 + (vsrc0 & 0xFF)));
+}
+
+# FLAT load/store/atomic (64-bit)
+$fn: amd_flat(ptr cx, int64 op, int64 glc, int64 vdst, int64 data, int64 addr) -> void {
+    amd_e64(cx, 0xDC000000 | ((op & 0x7F) <&s 18) | ((glc & 1) <&s 16), ((vdst & 0xFF) <&s 24) | ((data & 0xFF) <&s 8) | (addr & 0xFF));
+}
+
+# waitcnt / barrier / trap / branches
+$fn: amd_wait_all(ptr cx) -> void { amd_sopp(cx, 12, 0x0070); }    # s_waitcnt vmcnt(0) lgkmcnt(0)
+$fn: amd_wait_lgkm(ptr cx) -> void { amd_sopp(cx, 12, 0xC07F); }   # s_waitcnt lgkmcnt(0)
+$fn: amd_fence(ptr cx) -> void { amd_e64(cx, 0xE0FC0000, 0); amd_wait_all(cx); } # buffer_wbinvl1_vol
+$fn: amd_trap(ptr cx) -> void { amd_sopp(cx, 18, 2); }             # s_trap 2
+$fn: amd_endpgm(ptr cx) -> void { amd_sopp(cx, 1, 0); }            # s_endpgm
+
+$fn: amd_br_fwd(ptr cx, int64 sopp_op) -> int64 {
+    $var: int64 at <- amd_pos(cx);
+    amd_sopp(cx, sopp_op, 0);
+    $ret at;
+}
+$fn: amd_br_here(ptr cx, int64 at) -> void { amd_patch_sopp(cx, at, amd_pos(cx)); }
+$fn: amd_br_back(ptr cx, int64 sopp_op, int64 top) -> void {
+    $var: int64 at <- amd_pos(cx);
+    $var: int64 rel <- (top - (at + 4)) / 4;
+    amd_sopp(cx, sopp_op, rel);
+}
+
+# PC-relative 64-bit address calculation (20 bytes, patched in amd_finish):
+#   +0:  s_getpc_b64 s[dst:dst+1]
+#   +4:  s_add_u32 s[dst], s[dst], lit32 (at +8)
+#   +12: s_addc_u32 s[dst+1], s[dst+1], lit32 (at +16)
+$fn: amd_emit_pcrel(ptr cx, int64 dst, int64 kind, int64 target) -> void {
+    $var: int64 at <- amd_pos(cx);
+    amd_add_pcfix(cx, at, kind, target);
+    amd_sop1(cx, 28, dst, 0);            # s_getpc_b64 s[dst:dst+1]
+    amd_sop2(cx, 0, dst, dst, 0xFF);     # s_add_u32 s[dst], s[dst], lit32
+    amd_e32(cx, 0);
+    amd_sop2(cx, 4, dst + 1, dst + 1, 0xFF); # s_addc_u32 s[dst+1], s[dst+1], lit32
+    amd_e32(cx, 0);
+}
+
+# ---- flat memory & frame slot helpers ---------------------------------------------------------------
+$fn: amd_flat_ld64(ptr cx, int64 dst_s, int64 addr_s) -> void {
+    amd_v_mov64_from_s(cx, 2, addr_s);
+    amd_flat(cx, 0x15, 0, 0, 0, 2); # flat_load_dwordx2 v[0:1], v[2:3]
+    amd_wait_all(cx);
+    amd_v_read64_to_s(cx, dst_s, 0);
+}
+
+$fn: amd_flat_st64(ptr cx, int64 val_s, int64 addr_s) -> void {
+    amd_v_mov64_from_s(cx, 2, addr_s);
+    amd_v_mov64_from_s(cx, 0, val_s);
+    amd_flat(cx, 0x1D, 0, 0, 0, 2); # flat_store_dwordx2 v[2:3], v[0:1]
+    amd_wait_all(cx);
+}
+
+$fn: amd_ld_fp(ptr cx, int64 dst_s, int64 off) -> void {
+    amd_s_add64_imm(cx, 24, 28, off);
+    amd_flat_ld64(cx, dst_s, 24);
+}
+
+$fn: amd_st_fp(ptr cx, int64 val_s, int64 off) -> void {
+    amd_s_add64_imm(cx, 24, 28, off);
+    amd_flat_st64(cx, val_s, 24);
+}
+
+$fn: amd_ld(ptr cx, int64 dst_s, int64 t) -> void { amd_ld_fp(cx, dst_s, temp_off(cx, t)); }
+$fn: amd_st(ptr cx, int64 t) -> void { $if (t != 0) { amd_st_fp(cx, 8, temp_off(cx, t)); } }
+
+# normalize s[r:r+1] to the width and signedness of machine type ty
+$fn: amd_norm(ptr cx, int64 r, int64 ty) -> void {
+    $match (ty) {
+        2 => { amd_sop2(cx, 29, r, r, 128 + 56); amd_sop2(cx, 33, r, r, 128 + 56); } # i8: shl 56, ashr 56
+        3 => { amd_sop2(cx, 29, r, r, 128 + 48); amd_sop2(cx, 33, r, r, 128 + 48); } # i16: shl 48, ashr 48
+        4 => { amd_sop2(cx, 29, r, r, 128 + 32); amd_sop2(cx, 33, r, r, 128 + 32); } # i32: shl 32, ashr 32
+        6 => { amd_sop2_lit(cx, 12, r, r, 255); amd_s_mov32_imm(cx, r + 1, 0); }     # u8
+        1 => { amd_sop2_lit(cx, 12, r, r, 255); amd_s_mov32_imm(cx, r + 1, 0); }     # bool
+        7 => { amd_sop2_lit(cx, 12, r, r, 65535); amd_s_mov32_imm(cx, r + 1, 0); }   # u16
+        8 => { amd_s_mov32_imm(cx, r + 1, 0); }                                      # u32
+        _ => { }
+    }
+}
+
+# trap unless s[8:9] already fits in narrower type ty
+$fn: amd_fits(ptr cx, int64 ty) -> void {
+    amd_s_mov64(cx, 24, 8);
+    amd_norm(cx, 24, ty);
+    amd_sopc(cx, 18, 24, 8); # s_cmp_eq_u64 s[24:25], s[8:9]
+    $var: int64 ok <- amd_br_fwd(cx, 5); # s_cbranch_scc1
+    amd_trap(cx);
+    amd_br_here(cx, ok);
+}
+
+# ---- 64-bit integer comparisons (sets SCC or produces 0/1 in s[8:9]) --------------------------------
+# Sets SCC=1 iff (s[a:a+1] < s[b:b+1]) for signed (sgn=true) or unsigned (sgn=false).
+# Clobbers nothing except SCC.
+$fn: amd_cmp_lt64_scc(ptr cx, int64 a, int64 b, bool sgn) -> void {
+    $if (sgn) { amd_sopc(cx, 4, a + 1, b + 1); }  # s_cmp_lt_i32 a_hi, b_hi
+    $else { amd_sopc(cx, 10, a + 1, b + 1); }     # s_cmp_lt_u32 a_hi, b_hi
+    $var: int64 br_true <- amd_br_fwd(cx, 5);     # if a_hi < b_hi -> done (SCC=1)
+    amd_sopc(cx, 6, a + 1, b + 1);                # s_cmp_eq_u32 a_hi, b_hi
+    $var: int64 br_false <- amd_br_fwd(cx, 4);    # if a_hi != b_hi -> done (SCC=0)
+    amd_sopc(cx, 10, a, b);                       # s_cmp_lt_u32 a_lo, b_lo
+    amd_br_here(cx, br_true);
+    amd_br_here(cx, br_false);
+}
+
+$fn: amd_gen_cmp(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: bool sgn <- ty_is_signed(ty_mach(cx, rd(r, 8)));
+    amd_ld(cx, 8, rd(r, 24));
+    amd_ld(cx, 10, rd(r, 32));
+    $if (op == VO_EQ) {
+        amd_sopc(cx, 18, 8, 10);              # s_cmp_eq_u64
+        amd_sop2(cx, 11, 8, 0x81, 0x80);      # s_cselect_b64 s[8:9], 1, 0
+    } $else $if (op == VO_NE) {
+        amd_sopc(cx, 19, 8, 10);              # s_cmp_lg_u64
+        amd_sop2(cx, 11, 8, 0x81, 0x80);
+    } $else $if (op == VO_LT) {
+        amd_cmp_lt64_scc(cx, 8, 10, sgn);
+        amd_sop2(cx, 11, 8, 0x81, 0x80);
+    } $else $if (op == VO_GE) {
+        amd_cmp_lt64_scc(cx, 8, 10, sgn);
+        amd_sop2(cx, 11, 8, 0x80, 0x81);      # inverted
+    } $else $if (op == VO_GT) {
+        amd_cmp_lt64_scc(cx, 10, 8, sgn);     # b < a
+        amd_sop2(cx, 11, 8, 0x81, 0x80);
+    } $else {                                 # VO_LE: !(b < a)
+        amd_cmp_lt64_scc(cx, 10, 8, sgn);
+        amd_sop2(cx, 11, 8, 0x80, 0x81);
+    }
+    amd_st(cx, rd(r, 16));
+}
+
+# ---- integer arithmetic -----------------------------------------------------------------------------
+$fn: amd_gen_arith(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 chk <- rd(r, 40);
+    $var: int64 bits <- ty_bits(ty);
+    $var: bool sgn <- ty_is_signed(ty);
+    amd_ld(cx, 8, rd(r, 24));
+    amd_ld(cx, 10, rd(r, 32));
+    $if (op == VO_ADD || op == VO_SUB) {
+        $if (op == VO_ADD) { amd_s_add64(cx, 24, 8, 10); }
+        $else { amd_s_sub64(cx, 24, 8, 10); }
+        $if (chk == 1) {
+            $if (bits == 64) {
+                $if (sgn) {
+                    # signed overflow: ((a ^ res) & (b ^ res)) < 0 for add; ((a ^ b) & (a ^ res)) < 0 for sub
+                    $if (op == VO_ADD) {
+                        amd_sop2(cx, 16, 32, 9, 25);  # a_hi ^ res_hi
+                        amd_sop2(cx, 16, 33, 11, 25); # b_hi ^ res_hi
+                        amd_sop2(cx, 12, 32, 32, 33);
+                    } $else {
+                        amd_sop2(cx, 16, 32, 9, 11);  # a_hi ^ b_hi
+                        amd_sop2(cx, 16, 33, 9, 25);  # a_hi ^ res_hi
+                        amd_sop2(cx, 12, 32, 32, 33);
+                    }
+                    amd_sopc(cx, 4, 32, 0x80);        # s_cmp_lt_i32 s32, 0
+                    $var: int64 ok <- amd_br_fwd(cx, 4); # s_cbranch_scc0
+                    amd_trap(cx);
+                    amd_br_here(cx, ok);
+                } $else {
+                    $if (op == VO_ADD) { amd_cmp_lt64_scc(cx, 24, 8, false); }
+                    $else { amd_cmp_lt64_scc(cx, 8, 10, false); }
+                    $var: int64 ok <- amd_br_fwd(cx, 4); # s_cbranch_scc0
+                    amd_trap(cx);
+                    amd_br_here(cx, ok);
+                }
+                amd_s_mov64(cx, 8, 24);
+            } $else {
+                amd_s_mov64(cx, 8, 24);
+                amd_fits(cx, ty);
+            }
+        } $else {
+            amd_s_mov64(cx, 8, 24);
+            amd_norm(cx, 8, ty);
+        }
+    } $else $if (op == VO_MUL) {
+        # 64-bit low product:
+        #   lo = s_mul_i32(a_lo, b_lo)
+        #   hi = s_mul_hi_u32(a_lo, b_lo) + s_mul_i32(a_lo, b_hi) + s_mul_i32(a_hi, b_lo)
+        amd_sop2(cx, 36, 24, 8, 10);  # s_mul_i32 s24, s8, s10
+        amd_sop2(cx, 44, 25, 8, 10);  # s_mul_hi_u32 s25, s8, s10
+        amd_sop2(cx, 36, 32, 8, 11);  # s_mul_i32 s32, s8, s11
+        amd_sop2(cx, 0, 25, 25, 32);  # s_add_u32 s25, s25, s32
+        amd_sop2(cx, 36, 32, 9, 10);  # s_mul_i32 s32, s9, s10
+        amd_sop2(cx, 0, 25, 25, 32);  # s_add_u32 s25, s25, s32
+        amd_s_mov64(cx, 8, 24);
+        $if (chk == 1 && bits < 64) { amd_fits(cx, ty); }
+        $else { amd_norm(cx, 8, ty); }
+    } $else $if (op == VO_AND) {
+        amd_sop2(cx, 13, 8, 8, 10);   # s_and_b64
+    } $else $if (op == VO_OR) {
+        amd_sop2(cx, 15, 8, 8, 10);   # s_or_b64
+    } $else $if (op == VO_XOR) {
+        amd_sop2(cx, 17, 8, 8, 10);   # s_xor_b64
+    }
+    amd_st(cx, rd(r, 16));
+}
+
+# ---- 64-bit integer division / remainder (scalar restoring division loop) ---------------------------
+# Inputs: s[8:9] = dividend, s[10:11] = divisor.
+# Outputs: s[32:33] = unsigned quotient, s[34:35] = unsigned remainder.
+$fn: amd_udiv64_loop(ptr cx) -> void {
+    amd_s_mov64(cx, 36, 8);           # dividend in s[36:37]
+    amd_s_mov64_imm(cx, 32, 0);       # quot = 0
+    amd_s_mov64_imm(cx, 34, 0);       # rem = 0
+    amd_s_mov32_imm(cx, 6, 64);       # counter = 64
+    $var: int64 top <- amd_pos(cx);
+    # rem = (rem << 1) | (dividend >> 63)
+    amd_sop2(cx, 29, 34, 34, 0x81);   # s_lshl_b64 rem, rem, 1
+    amd_sop2(cx, 31, 24, 36, 128 + 63); # s_lshr_b64 t, dividend, 63
+    amd_sop2(cx, 15, 34, 34, 24);     # s_or_b64 rem, rem, t
+    amd_sop2(cx, 29, 36, 36, 0x81);   # dividend <<= 1
+    amd_sop2(cx, 29, 32, 32, 0x81);   # quot <<= 1
+    # if rem >= divisor: rem -= divisor; quot |= 1
+    amd_cmp_lt64_scc(cx, 34, 10, false);
+    $var: int64 skip <- amd_br_fwd(cx, 5); # s_cbranch_scc1 (if rem < divisor, skip)
+    amd_s_sub64(cx, 34, 34, 10);
+    amd_sop2(cx, 14, 32, 32, 0x81);   # s_or_b32 quot_lo, quot_lo, 1
+    amd_br_here(cx, skip);
+    amd_sop2(cx, 1, 6, 6, 0x81);      # s_sub_u32 s6, s6, 1
+    amd_sopc(cx, 7, 6, 0x80);         # s_cmp_lg_u32 s6, 0
+    amd_br_back(cx, 5, top);          # s_cbranch_scc1 top
+}
+
+$fn: amd_gen_div(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    amd_ld(cx, 8, rd(r, 24));
+    amd_ld(cx, 10, rd(r, 32));
+    # trap on divide by zero
+    amd_sopc(cx, 19, 10, 0x80);       # s_cmp_lg_u64 divisor, 0
+    $var: int64 nz <- amd_br_fwd(cx, 5);
+    amd_trap(cx);
+    amd_br_here(cx, nz);
+    $if (!ty_is_signed(ty)) {
+        amd_udiv64_loop(cx);
+        $if (op == VO_REM) { amd_s_mov64(cx, 8, 34); }
+        $else { amd_s_mov64(cx, 8, 32); }
+        amd_st(cx, rd(r, 16));
+        $ret;
+    }
+    # signed: record signs in s22 (a_hi) and s23 (b_hi), take abs of both
+    amd_s_mov32(cx, 22, 9);
+    amd_s_mov32(cx, 23, 11);
+    amd_sopc(cx, 4, 9, 0x80);         # a < 0?
+    $var: int64 a_pos <- amd_br_fwd(cx, 4);
+    amd_s_neg64(cx, 8, 8);
+    amd_br_here(cx, a_pos);
+    amd_sopc(cx, 4, 11, 0x80);        # b < 0?
+    $var: int64 b_pos <- amd_br_fwd(cx, 4);
+    amd_s_neg64(cx, 10, 10);
+    amd_br_here(cx, b_pos);
+    amd_udiv64_loop(cx);
+    # restore signs: quot negated if (a_hi ^ b_hi) < 0; rem negated if a_hi < 0
+    amd_sop2(cx, 16, 7, 22, 23);      # s7 = a_hi ^ b_hi
+    amd_sopc(cx, 4, 7, 0x80);
+    $var: int64 q_ok <- amd_br_fwd(cx, 4);
+    amd_s_neg64(cx, 32, 32);
+    amd_br_here(cx, q_ok);
+    amd_sopc(cx, 4, 22, 0x80);
+    $var: int64 r_ok <- amd_br_fwd(cx, 4);
+    amd_s_neg64(cx, 34, 34);
+    amd_br_here(cx, r_ok);
+    # floor adjustment for VO_FDIV or floored VO_REM
+    $if (op == VO_FDIV || (op == VO_REM && rd(r, 40) != REM_TRUNC)) {
+        amd_sopc(cx, 18, 34, 0x80);   # rem == 0?
+        $var: int64 fskip1 <- amd_br_fwd(cx, 5);
+        amd_sop2(cx, 16, 7, 35, 23);  # rem_hi ^ orig_b_hi
+        amd_sopc(cx, 3, 7, 0x80);     # >= 0?
+        $var: int64 fskip2 <- amd_br_fwd(cx, 5);
+        $if (op == VO_FDIV) {
+            amd_s_add64_imm(cx, 32, 32, 0 - 1);
+        } $else {
+            # reload original divisor b into s[10:11]
+            amd_ld(cx, 10, rd(r, 32));
+            amd_s_add64(cx, 34, 34, 10);
+        }
+        amd_br_here(cx, fskip1);
+        amd_br_here(cx, fskip2);
+    }
+    $if (op == VO_REM) { amd_s_mov64(cx, 8, 34); }
+    $else { amd_s_mov64(cx, 8, 32); }
+    amd_norm(cx, 8, ty);
+    amd_st(cx, rd(r, 16));
+}
+
+# ---- shifts and rotations ---------------------------------------------------------------------------
+$fn: amd_gen_shift(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 bits <- ty_bits(ty);
+    amd_ld(cx, 8, rd(r, 24));
+    amd_ld(cx, 10, rd(r, 32));
+    $if (op == VO_SHL || op == VO_SHR) {
+        # check if shift count >= bits (either s11 != 0 or s10 >= bits)
+        amd_s_mov64_imm(cx, 24, bits);
+        amd_cmp_lt64_scc(cx, 10, 24, false); # SCC=1 iff count < bits
+        $if (op == VO_SHR && ty_is_signed(ty)) {
+            $var: int64 ok <- amd_br_fwd(cx, 5);
+            amd_s_mov32_imm(cx, 10, bits - 1);
+            amd_br_here(cx, ok);
+            amd_sop2(cx, 33, 8, 8, 10); # s_ashr_i64
+        } $else {
+            $var: int64 ok <- amd_br_fwd(cx, 5);
+            amd_s_mov64_imm(cx, 8, 0);
+            $var: int64 done <- amd_br_fwd(cx, 2); # s_branch
+            amd_br_here(cx, ok);
+            $if (op == VO_SHL) {
+                amd_sop2(cx, 29, 8, 8, 10); # s_lshl_b64
+                amd_norm(cx, 8, ty);
+            } $else {
+                amd_sop2(cx, 31, 8, 8, 10); # s_lshr_b64
+            }
+            amd_br_here(cx, done);
+        }
+        amd_st(cx, rd(r, 16));
+        $ret;
+    }
+    # VO_ROL / VO_ROR
+    $if (op != VO_ROR) { amd_sop2(cx, 1, 10, 0x80, 10); } # s10 = -s10
+    amd_sop2_lit(cx, 12, 10, 10, bits - 1);
+    $if (bits < 64) {
+        amd_sop2(cx, 29, 8, 8, 128 + (64 - bits));
+        amd_sop2(cx, 31, 8, 8, 128 + (64 - bits));
+    }
+    amd_s_mov32_imm(cx, 6, bits);
+    amd_sop2(cx, 1, 6, 6, 10);            # s6 = bits - r
+    amd_sop2_lit(cx, 12, 6, 6, bits - 1);
+    amd_sop2(cx, 31, 24, 8, 10);          # s[24:25] = x >> r
+    amd_sop2(cx, 29, 32, 8, 6);           # s[32:33] = x << (bits - r)
+    amd_sop2(cx, 15, 8, 24, 32);          # s_or_b64
+    amd_norm(cx, 8, ty);
+    amd_st(cx, rd(r, 16));
+}
+
+# ---- floating point (f32 / f64 via VGPRs) -----------------------------------------------------------
+$fn: amd_gen_float(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: bool f32 <- ty == T_F32;
+    amd_ld(cx, 8, rd(r, 24));
+    $if (op == VO_NEG) {
+        $if (f32) { amd_sop2_lit(cx, 16, 8, 8, 0x80000000); amd_s_mov32_imm(cx, 9, 0); }
+        $else { amd_sop2_lit(cx, 16, 9, 9, 0x80000000); }
+        amd_st(cx, rd(r, 16));
+        $ret;
+    }
+    amd_ld(cx, 10, rd(r, 32));
+    $if (f32) {
+        amd_v_mov_from_s(cx, 2, 8);
+        amd_v_mov_from_s(cx, 4, 10);
+    } $else {
+        amd_v_mov64_from_s(cx, 2, 8);
+        amd_v_mov64_from_s(cx, 4, 10);
+    }
+    $if (op >= VO_ADD && op <= VO_DIV) {
+        $if (f32) {
+            $if (op == VO_ADD) { amd_vop2_vv(cx, 1, 0, 2, 4); }        # v_add_f32
+            $else $if (op == VO_SUB) { amd_vop2_vv(cx, 2, 0, 2, 4); }  # v_sub_f32
+            $else $if (op == VO_MUL) { amd_vop2_vv(cx, 5, 0, 2, 4); }  # v_mul_f32
+            $else {
+                amd_vop1(cx, 34, 6, 256 + 4);                          # v_rcp_f32 v6, v4
+                amd_vop2_vv(cx, 5, 0, 2, 6);                           # v_mul_f32 v0, v2, v6
+            }
+            amd_v_readfirstlane(cx, 8, 0);
+            amd_s_mov32_imm(cx, 9, 0);
+        } $else {
+            $if (op == VO_ADD) { amd_vop3_vv(cx, 0x280, 0, 2, 4, 0); }       # v_add_f64
+            $else $if (op == VO_SUB) { amd_vop3_vv(cx, 0x280, 0, 2, 4, 2); } # v_add_f64 v[0:1], v[2:3], -v[4:5]
+            $else $if (op == VO_MUL) { amd_vop3_vv(cx, 0x281, 0, 2, 4, 0); } # v_mul_f64
+            $else {
+                amd_vop1(cx, 37, 6, 256 + 4);                                # v_rcp_f64 v[6:7], v[4:5]
+                amd_vop3_vv(cx, 0x281, 0, 2, 6, 0);                          # v_mul_f64 v[0:1], v[2:3], v[6:7]
+            }
+            amd_v_read64_to_s(cx, 8, 0);
+        }
+        amd_st(cx, rd(r, 16));
+        $ret;
+    }
+    # 14 IEEE 754 float comparisons
+    $var: int64 pr <- rd(r, 40);
+    $if (pr == 0) {
+        pr <- 1;
+        $if (op == VO_NE) { pr <- 14; }
+        $else $if (op == VO_LT) { pr <- 4; }
+        $else $if (op == VO_LE) { pr <- 5; }
+        $else $if (op == VO_GT) { pr <- 2; }
+        $else $if (op == VO_GE) { pr <- 3; }
+    }
+    # map predicate 1..14 to VOPC low nibble 1..14
+    $var: int64 code <- 2; # eq
+    $match (pr) {
+        1 => { code <- 2; }   # oeq -> eq
+        2 => { code <- 4; }   # ogt -> gt
+        3 => { code <- 6; }   # oge -> ge
+        4 => { code <- 1; }   # olt -> lt
+        5 => { code <- 3; }   # ole -> le
+        6 => { code <- 5; }   # one -> lg
+        7 => { code <- 7; }   # ord -> o
+        8 => { code <- 8; }   # uno -> u
+        9 => { code <- 10; }  # ueq -> nlg
+        10 => { code <- 12; } # ugt -> nle
+        11 => { code <- 14; } # uge -> nlt
+        12 => { code <- 9; }  # ult -> nge
+        13 => { code <- 11; } # ule -> ngt
+        _ => { code <- 13; }  # une -> neq
+    }
+    $var: int64 base_op <- 0x60;
+    $if (f32) { base_op <- 0x40; }
+    amd_vopc_vv(cx, base_op + code, 2, 4);
+    # test if any active lane matched: s_and_b64 s[24:25], vcc(0x6A), exec(0x7E)
+    amd_sop2(cx, 13, 24, 0x6A, 0x7E);
+    amd_sopc(cx, 19, 24, 0x80);       # s_cmp_lg_u64 s[24:25], 0
+    amd_sop2(cx, 11, 8, 0x81, 0x80);  # s_cselect_b64 s[8:9], 1, 0
+    amd_st(cx, rd(r, 16));
+}
+
+$fn: amd_gen_fcast(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 sty <- ty_mach(cx, rd(r, 40) & (CAST_SAT - 1));
+    amd_ld(cx, 8, rd(r, 24));
+    $if (ty_is_float(ty) && ty_is_float(sty)) {
+        $if (sty == T_F32 && ty == T_F64) {
+            amd_v_mov_from_s(cx, 2, 8);
+            amd_vop1(cx, 16, 0, 256 + 2); # v_cvt_f64_f32 v[0:1], v2
+            amd_v_read64_to_s(cx, 8, 0);
+        } $else $if (sty == T_F64 && ty == T_F32) {
+            amd_v_mov64_from_s(cx, 2, 8);
+            amd_vop1(cx, 15, 0, 256 + 2); # v_cvt_f32_f64 v0, v[2:3]
+            amd_v_readfirstlane(cx, 8, 0);
+            amd_s_mov32_imm(cx, 9, 0);
+        }
+    } $else $if (ty_is_float(ty)) {
+        amd_v_mov_from_s(cx, 2, 8);
+        $if (ty == T_F32) {
+            $if (ty_is_signed(sty)) { amd_vop1(cx, 5, 0, 256 + 2); }  # v_cvt_f32_i32
+            $else { amd_vop1(cx, 6, 0, 256 + 2); }                    # v_cvt_f32_u32
+            amd_v_readfirstlane(cx, 8, 0);
+            amd_s_mov32_imm(cx, 9, 0);
+        } $else {
+            $if (ty_is_signed(sty)) { amd_vop1(cx, 4, 0, 256 + 2); }  # v_cvt_f64_i32
+            $else { amd_vop1(cx, 22, 0, 256 + 2); }                   # v_cvt_f64_u32
+            amd_v_read64_to_s(cx, 8, 0);
+        }
+    } $else {
+        $if (sty == T_F32) {
+            amd_v_mov_from_s(cx, 2, 8);
+            $if (ty_is_signed(ty)) { amd_vop1(cx, 8, 0, 256 + 2); }   # v_cvt_i32_f32
+            $else { amd_vop1(cx, 7, 0, 256 + 2); }                    # v_cvt_u32_f32
+        } $else {
+            amd_v_mov64_from_s(cx, 2, 8);
+            $if (ty_is_signed(ty)) { amd_vop1(cx, 3, 0, 256 + 2); }   # v_cvt_i32_f64
+            $else { amd_vop1(cx, 21, 0, 256 + 2); }                   # v_cvt_u32_f64
+        }
+        amd_v_readfirstlane(cx, 8, 0);
+        $if (ty_is_signed(ty)) { amd_sop2(cx, 32, 9, 8, 128 + 31); }  # sign-extend s8 to s9
+        $else { amd_s_mov32_imm(cx, 9, 0); }
+        amd_norm(cx, 8, ty);
+    }
+    amd_st(cx, rd(r, 16));
+}
+
+# ---- atomics ----------------------------------------------------------------------------------------
+$fn: amd_gen_atomic(ptr cx, ptr r) -> void {
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 sub <- rd(r, 40);
+    $var: int64 nargs <- rd(r, 32);
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: bool wide <- ty == T_U64;
+    $if (sub >= 9 && sub <= 12) { amd_unsupported(cx, rd(r, 48), "a 128-bit atomic operation on amdgcn"); $ret; }
+    $if (nargs >= 1) { amd_ld(cx, 8, rd(args, 0)); }
+    $if (nargs >= 2) { amd_ld(cx, 10, rd(args, 8)); }
+    $if (nargs >= 3) { amd_ld(cx, 12, rd(args, 16)); }
+    $if (sub == 1) { # load acquire
+        amd_v_mov64_from_s(cx, 2, 8);
+        $if (wide) { amd_flat(cx, 0x15, 1, 0, 0, 2); }
+        $else { amd_flat(cx, 0x14, 1, 0, 0, 2); }
+        amd_wait_all(cx);
+        amd_fence(cx);
+        $if (wide) { amd_v_read64_to_s(cx, 8, 0); }
+        $else { amd_v_readfirstlane(cx, 8, 0); amd_s_mov32_imm(cx, 9, 0); }
+    } $else $if (sub == 2) { # store release
+        amd_fence(cx);
+        amd_v_mov64_from_s(cx, 2, 8);
+        amd_v_mov64_from_s(cx, 0, 10);
+        $if (wide) { amd_flat(cx, 0x1D, 1, 0, 0, 2); }
+        $else { amd_flat(cx, 0x1C, 1, 0, 0, 2); }
+        amd_wait_all(cx);
+    } $else $if (sub == 3) { # atomic add
+        amd_v_mov64_from_s(cx, 2, 8);
+        amd_v_mov64_from_s(cx, 4, 10);
+        $if (wide) { amd_flat(cx, 0x62, 1, 0, 4, 2); } # flat_atomic_add_x2
+        $else { amd_flat(cx, 0x42, 1, 0, 4, 2); }      # flat_atomic_add
+        amd_wait_all(cx);
+        $if (wide) { amd_v_read64_to_s(cx, 8, 0); }
+        $else { amd_v_readfirstlane(cx, 8, 0); amd_s_mov32_imm(cx, 9, 0); }
+    } $else $if (sub == 4) { # atomic swap
+        amd_v_mov64_from_s(cx, 2, 8);
+        amd_v_mov64_from_s(cx, 4, 10);
+        $if (wide) { amd_flat(cx, 0x60, 1, 0, 4, 2); } # flat_atomic_swap_x2
+        $else { amd_flat(cx, 0x40, 1, 0, 4, 2); }      # flat_atomic_swap
+        amd_wait_all(cx);
+        $if (wide) { amd_v_read64_to_s(cx, 8, 0); }
+        $else { amd_v_readfirstlane(cx, 8, 0); amd_s_mov32_imm(cx, 9, 0); }
+    } $else $if (sub == 5) { # atomic cmpswap (data = {new, cmp})
+        amd_v_mov64_from_s(cx, 2, 8);
+        $if (wide) {
+            amd_v_mov64_from_s(cx, 4, 12);             # new in v[4:5]
+            amd_v_mov64_from_s(cx, 6, 10);             # cmp in v[6:7]
+            amd_flat(cx, 0x61, 1, 0, 4, 2);            # flat_atomic_cmpswap_x2
+            amd_wait_all(cx);
+            amd_v_read64_to_s(cx, 8, 0);
+        } $else {
+            amd_v_mov_from_s(cx, 4, 12);               # new in v4
+            amd_v_mov_from_s(cx, 5, 10);               # cmp in v5
+            amd_flat(cx, 0x41, 1, 0, 4, 2);            # flat_atomic_cmpswap
+            amd_wait_all(cx);
+            amd_v_readfirstlane(cx, 8, 0);
+            amd_s_mov32_imm(cx, 9, 0);
+        }
+    } $else $if (sub == 7) {
+        amd_s_memtime(cx, 8);
+        amd_wait_lgkm(cx);
+    } $else $if (sub == 8) {
+        amd_sopp(cx, 14, 1); # s_sleep 1
+    } $else {
+        amd_fence(cx);
+    }
+    $if (vir_atomic_result(sub)) { amd_st(cx, rd(r, 16)); }
+}
+
+# ---- calls ------------------------------------------------------------------------------------------
+# Calling convention for device helpers:
+#   args 0..5 -> s[8:9], s[10:11], s[12:13], s[14:15], s[18:19], s[20:21]
+#   args 6..  -> pushed on stack above sp before call (at [sp + (k-6)*8])
+#   call target -> s[16:17], invoked via s_swappc_b64 s[30:31], s[16:17]
+#   return value -> s[8:9]
+$fn: amd_arg_sreg(int64 k) -> int64 {
+    $if (k == 0) { $ret 8; }
+    $if (k == 1) { $ret 10; }
+    $if (k == 2) { $ret 12; }
+    $if (k == 3) { $ret 14; }
+    $if (k == 4) { $ret 18; }
+    $ret 20;
+}
+
+$fn: amd_gen_call(ptr cx, ptr r, bool indirect) -> void {
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $var: ptr args <- rd(cx, X_ARGS) as ptr;
+    $var: int64 extra <- 0;
+    $if (b > 6) {
+        extra <- (b - 6) * 8;
+        amd_s_add64_imm(cx, 26, 26, 0 - extra);
+        $var: int64 k <- 6;
+        $while (k < b) {
+            amd_ld(cx, 8, rd(args, k * 8));
+            amd_s_add64_imm(cx, 24, 26, (k - 6) * 8);
+            amd_flat_st64(cx, 8, 24);
+            k <- k + 1;
+        }
+    }
+    $if (indirect) {
+        amd_ld(cx, 16, a);
+    } $else {
+        amd_record_callee(cx, imm);
+        amd_emit_pcrel(cx, 16, 0, imm);
+    }
+    $var: int64 nreg <- b;
+    $if (nreg > 6) { nreg <- 6; }
+    $var: int64 k <- 0;
+    $while (k < nreg) {
+        amd_ld(cx, amd_arg_sreg(k), rd(args, k * 8));
+        k <- k + 1;
+    }
+    amd_sop1(cx, 30, 30, 16); # s_swappc_b64 s[30:31], s[16:17]
+    $if (extra > 0) { amd_s_add64_imm(cx, 26, 26, extra); }
+    $if (rd(r, 8) != T_VOID) { amd_st(cx, dst); }
+}
+
+# ---- single VIR instruction -------------------------------------------------------------------------
+$fn: amd_gen_instr(ptr cx, ptr r) -> void {
+    $var: int64 op <- rd(r, 0);
+    $var: int64 ty <- ty_mach(cx, rd(r, 8));
+    $var: int64 dst <- rd(r, 16);
+    $var: int64 a <- rd(r, 24);
+    $var: int64 b <- rd(r, 32);
+    $var: int64 imm <- rd(r, 40);
+    $if (op == VO_CONST) { amd_s_mov64_imm(cx, 8, imm); amd_st(cx, dst); $ret; }
+    $if (op == VO_COPY) { amd_ld(cx, 8, a); amd_st(cx, dst); $ret; }
+    $if (op == VO_LDLOC) { amd_ld_fp(cx, 8, slot_off(cx, imm)); amd_st(cx, dst); $ret; }
+    $if (op == VO_STLOC) { amd_ld(cx, 8, a); amd_st_fp(cx, 8, slot_off(cx, imm)); $ret; }
+    $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG || (op >= VO_EQ && op <= VO_GE))) { amd_gen_float(cx, r); $ret; }
+    $if (op == VO_CAST && (ty_is_float(ty) || ty_is_float(ty_mach(cx, imm & (CAST_SAT - 1))))) { amd_gen_fcast(cx, r); $ret; }
+    $if ((op >= VO_ADD && op <= VO_MUL) || (op >= VO_AND && op <= VO_XOR)) { amd_gen_arith(cx, r); $ret; }
+    $if (op >= VO_DIV && op <= VO_FDIV) { amd_gen_div(cx, r); $ret; }
+    $if (op >= VO_SHL && op <= VO_ROR) { amd_gen_shift(cx, r); $ret; }
+    $if (op == VO_NEG) { amd_ld(cx, 8, a); amd_s_neg64(cx, 8, 8); amd_norm(cx, 8, ty); amd_st(cx, dst); $ret; }
+    $if (op == VO_NOT) { amd_ld(cx, 8, a); amd_sop1(cx, 5, 8, 8); amd_norm(cx, 8, ty); amd_st(cx, dst); $ret; }
+    $if (op == VO_LNOT) { amd_ld(cx, 8, a); amd_sop2(cx, 16, 8, 8, 0x81); amd_st(cx, dst); $ret; }
+    $if (op >= VO_EQ && op <= VO_GE) { amd_gen_cmp(cx, r); $ret; }
+    $if (op == VO_CAST || op == VO_BITCAST) { amd_ld(cx, 8, a); amd_norm(cx, 8, ty); amd_st(cx, dst); $ret; }
+    $if (op == VO_LOAD) {
+        amd_ld(cx, 8, a);
+        amd_v_mov64_from_s(cx, 2, 8);
+        $match (ty) {
+            2 => { amd_flat(cx, 0x11, 0, 0, 0, 2); amd_wait_all(cx); amd_v_readfirstlane(cx, 8, 0); amd_sop2(cx, 32, 9, 8, 128 + 31); } # sbyte
+            3 => { amd_flat(cx, 0x13, 0, 0, 0, 2); amd_wait_all(cx); amd_v_readfirstlane(cx, 8, 0); amd_sop2(cx, 32, 9, 8, 128 + 31); } # sshort
+            4 => { amd_flat(cx, 0x14, 0, 0, 0, 2); amd_wait_all(cx); amd_v_readfirstlane(cx, 8, 0); amd_sop2(cx, 32, 9, 8, 128 + 31); } # s32
+            6 => { amd_flat(cx, 0x10, 0, 0, 0, 2); amd_wait_all(cx); amd_v_readfirstlane(cx, 8, 0); amd_s_mov32_imm(cx, 9, 0); } # ubyte
+            1 => { amd_flat(cx, 0x10, 0, 0, 0, 2); amd_wait_all(cx); amd_v_readfirstlane(cx, 8, 0); amd_s_mov32_imm(cx, 9, 0); } # bool
+            7 => { amd_flat(cx, 0x12, 0, 0, 0, 2); amd_wait_all(cx); amd_v_readfirstlane(cx, 8, 0); amd_s_mov32_imm(cx, 9, 0); } # ushort
+            8 => { amd_flat(cx, 0x14, 0, 0, 0, 2); amd_wait_all(cx); amd_v_readfirstlane(cx, 8, 0); amd_s_mov32_imm(cx, 9, 0); } # u32
+            10 => { amd_flat(cx, 0x14, 0, 0, 0, 2); amd_wait_all(cx); amd_v_readfirstlane(cx, 8, 0); amd_s_mov32_imm(cx, 9, 0); } # f32
+            _ => { amd_flat(cx, 0x15, 0, 0, 0, 2); amd_wait_all(cx); amd_v_read64_to_s(cx, 8, 0); } # u64/i64/f64/ptr
+        }
+        amd_st(cx, dst);
+        $ret;
+    }
+    $if (op == VO_STORE) {
+        amd_ld(cx, 8, a);
+        amd_ld(cx, 10, b);
+        amd_v_mov64_from_s(cx, 2, 8);
+        amd_v_mov64_from_s(cx, 0, 10);
+        $var: int64 w <- ty_bits(ty);
+        $if (w == 8) { amd_flat(cx, 0x18, 0, 0, 0, 2); }
+        $else $if (w == 16) { amd_flat(cx, 0x1A, 0, 0, 0, 2); }
+        $else $if (w == 32) { amd_flat(cx, 0x1C, 0, 0, 0, 2); }
+        $else { amd_flat(cx, 0x1D, 0, 0, 0, 2); }
+        amd_wait_all(cx);
+        $ret;
+    }
+    $if (op == VO_ARG) { wr(rd(cx, X_ARGS) as ptr, imm * 8, a); $ret; }
+    $if (op == VO_CALL) { amd_gen_call(cx, r, false); $ret; }
+    $if (op == VO_CALLI) { amd_gen_call(cx, r, true); $ret; }
+    $if (op == VO_FNADDR) {
+        amd_record_callee(cx, imm);
+        amd_emit_pcrel(cx, 8, 0, imm);
+        amd_st(cx, dst);
+        $ret;
+    }
+    $if (op == VO_STRADDR) {
+        amd_emit_pcrel(cx, 8, 1, imm);
+        amd_st(cx, dst);
+        $ret;
+    }
+    $if (op == VO_GADDR) {
+        amd_emit_pcrel(cx, 8, 2, imm);
+        amd_st(cx, dst);
+        $ret;
+    }
+    $if (op == VO_FSQRT) {
+        amd_ld(cx, 8, a);
+        $if (ty == T_F32) {
+            $if (imm == 1) {
+                amd_sop2_lit(cx, 12, 8, 8, 0x7FFFFFFF);
+                amd_s_mov32_imm(cx, 9, 0);
+            } $else {
+                amd_v_mov_from_s(cx, 2, 8);
+                amd_vop1(cx, 39, 0, 256 + 2); # v_sqrt_f32
+                amd_v_readfirstlane(cx, 8, 0);
+                amd_s_mov32_imm(cx, 9, 0);
+            }
+        } $else {
+            $if (imm == 1) {
+                amd_sop2_lit(cx, 12, 9, 9, 0x7FFFFFFF);
+            } $else {
+                amd_v_mov64_from_s(cx, 2, 8);
+                amd_vop1(cx, 40, 0, 256 + 2); # v_sqrt_f64
+                amd_v_read64_to_s(cx, 8, 0);
+            }
+        }
+        amd_st(cx, dst);
+        $ret;
+    }
+    $if (op == VO_ATOMIC) { amd_gen_atomic(cx, r); $ret; }
+    $if (op == VO_SYSCALL) { amd_unsupported(cx, rd(r, 48), "host system call ($sys_*) is not supported on amdgcn"); $ret; }
+    $if (op == VO_SIMD || op == VO_SIMDMASK) { amd_unsupported(cx, rd(r, 48), "host packed SIMD operation is not supported on amdgcn"); $ret; }
+    $if (op == VO_LAND || op == VO_JUMPREC) { amd_unsupported(cx, rd(r, 48), "host exception unwinding is not supported on amdgcn"); $ret; }
+    $if (op == VO_RET) {
+        $var: ptr st <- amd_state(cx);
+        $if (a != 0) { amd_ld(cx, 8, a); }
+        $else { amd_s_mov64_imm(cx, 8, 0); }
+        $if (rd(st, 120) != 0) {
+            $if (a != 0) {
+                amd_emit_pcrel(cx, 24, 3, 0);
+                amd_flat_st64(cx, 8, 24);
+                wr(st, 136, 1);
+            }
+            amd_endpgm(cx);
+        } $else {
+            # restore sp = fp + 16, lr = [fp], fp = [fp + 8], return via s_setpc_b64
+            amd_s_add64_imm(cx, 26, 28, 16);
+            amd_flat_ld64(cx, 30, 28);
+            amd_s_add64_imm(cx, 24, 28, 8);
+            amd_flat_ld64(cx, 28, 24);
+            amd_sop1(cx, 29, 0, 30); # s_setpc_b64 s[30:31]
+        }
+        $ret;
+    }
+    $if (op == VO_LABEL) {
+        wr(rd(cx, X_LPOS) as ptr, imm * 8, amd_pos(cx));
+        $ret;
+    }
+    $if (op == VO_JMP) {
+        amd_add_jfix(cx, amd_pos(cx), imm);
+        amd_sopp(cx, 2, 0); # s_branch
+        $ret;
+    }
+    $if (op == VO_BRZ || op == VO_BRNZ) {
+        amd_ld(cx, 8, a);
+        $if (op == VO_BRZ) { amd_sopc(cx, 18, 8, 0x80); } # s_cmp_eq_u64 s[8:9], 0
+        $else { amd_sopc(cx, 19, 8, 0x80); }              # s_cmp_lg_u64 s[8:9], 0
+        amd_add_jfix(cx, amd_pos(cx), imm);
+        amd_sopp(cx, 5, 0); # s_cbranch_scc1
+        $ret;
+    }
+    $if (op == VO_TRAP) { amd_trap(cx); $ret; }
+    $if (op == VO_LEASLOT) {
+        amd_s_add64_imm(cx, 8, 28, 0 - 8 * (imm + b));
+        amd_st(cx, dst);
+        $ret;
+    }
+    $if (op == VO_MEMCPY || op == VO_MEMZERO) {
+        amd_ld(cx, 8, a);
+        $if (op == VO_MEMCPY) { amd_ld(cx, 10, b); }
+        amd_s_mov64_imm(cx, 12, imm);
+        $var: int64 top <- amd_pos(cx);
+        amd_sopc(cx, 18, 12, 0x80);       # count == 0?
+        $var: int64 done <- amd_br_fwd(cx, 5);
+        $if (op == VO_MEMCPY) {
+            amd_v_mov64_from_s(cx, 2, 10);
+            amd_flat(cx, 0x10, 0, 0, 0, 2); # flat_load_ubyte v0, v[2:3]
+            amd_wait_all(cx);
+            amd_v_mov64_from_s(cx, 2, 8);
+            amd_flat(cx, 0x18, 0, 0, 0, 2); # flat_store_byte v[2:3], v0
+            amd_wait_all(cx);
+            amd_s_add64_imm(cx, 10, 10, 1);
+        } $else {
+            amd_s_mov32_imm(cx, 24, 0);
+            amd_v_mov_from_s(cx, 0, 24);
+            amd_v_mov64_from_s(cx, 2, 8);
+            amd_flat(cx, 0x18, 0, 0, 0, 2); # flat_store_byte v[2:3], v0
+            amd_wait_all(cx);
+        }
+        amd_s_add64_imm(cx, 8, 8, 1);
+        amd_s_add64_imm(cx, 12, 12, 0 - 1);
+        amd_br_back(cx, 2, top);
+        amd_br_here(cx, done);
+        $ret;
+    }
+    amd_unsupported(cx, rd(r, 48), "this VIR operation on amdgcn");
+}
+
+# ---- function emission ------------------------------------------------------------------------------
+$fn: amd_gen_function(ptr cx, int64 fi) -> void {
+    $var: ptr st <- amd_state(cx);
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
+    $var: bool is_entry <- fi == entry_fi;
+    $var: bool is_pre <- rd(cx, C_FROM_VBF) == 0 && rd(cx, P_PRELUDE) >= 0 && rd(fr, 128) == rd(cx, P_PRELUDE) && !is_entry;
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    wr(cx, X_NS, ns);
+    $var: int64 frame <- ((8 * (ns + nt + 1) + 15) & -16);
+    $if (frame < 16) { frame <- 16; }
+    wr(fr, 40, 1);
+
+    $var: int64 cap <- 4096;
+    $var: ptr fbuf <- perm_alloc(cx, cap);
+    wr(st, 80, fbuf as int64);
+    wr(st, 88, 0);
+    wr(st, 96, cap);
+    wr(st, 104, fi);
+    wr(st, 112, frame);
+    $if (is_entry) { wr(st, 120, 1); } $else { wr(st, 120, 0); }
+    $if (is_pre) { wr(st, 128, 1); } $else { wr(st, 128, 0); }
+    wr(st, 224, 0);
+    wr(rd(st, 32) as ptr, fi * 8, rd(st, 56));
+    wr(rd(st, 40) as ptr, fi * 8, 0);
+    wr(rd(st, 160) as ptr, fi * 8, rd(st, 152));
+    wr(rd(st, 168) as ptr, fi * 8, 0);
+    wr(rd(st, 184) as ptr, fi * 8, frame);
+    $if (frame + 64 > rd(st, 208)) { wr(st, 208, frame + 64); }
+
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    $if (is_entry) {
+        # AMDHSA kernel prologue: initialize stack/frame pointer from private segment buffer base s[0:1] (48-bit flat addr)
+        amd_s_mov64(cx, 26, 0);
+        amd_sop2_lit(cx, 12, 27, 27, 0xFFFF);     # mask upper 16 bits of V# descriptor
+        amd_s_add64_imm(cx, 28, 26, 4096);        # top of private scratch frame
+        amd_s_add64_imm(cx, 26, 28, 0 - frame);
+        # load kernel arguments from kernarg_segment_ptr s[4:5] into slots 0..np-1
+        $var: int64 k <- 0;
+        $while (k < np) {
+            amd_s_load_x2(cx, 8, 4, k * 8);
+            amd_wait_lgkm(cx);
+            amd_st_fp(cx, 8, slot_off(cx, k));
+            k <- k + 1;
+        }
+    } $else {
+        # device helper prologue: save caller fp at [sp-8] and return pc at [sp-16]
+        amd_s_add64_imm(cx, 24, 26, 0 - 8);
+        amd_flat_st64(cx, 28, 24);
+        amd_s_add64_imm(cx, 28, 26, 0 - 16);
+        amd_flat_st64(cx, 30, 28);
+        amd_s_add64_imm(cx, 26, 28, 0 - frame);
+        $var: int64 k <- 0;
+        $while (k < np) {
+            $if (k < 6) {
+                amd_st_fp(cx, amd_arg_sreg(k), slot_off(cx, k));
+            } $else {
+                amd_ld_fp(cx, 8, 16 + (k - 6) * 8);
+                amd_st_fp(cx, 8, slot_off(cx, k));
+            }
+            k <- k + 1;
+        }
+    }
+
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        amd_gen_instr(cx, vir_rec(cx, i));
+        i <- i + 1;
+    }
+
+    # fallback epilogue in case function falls through without explicit VO_RET
+    $if (is_entry) {
+        amd_endpgm(cx);
+    } $else {
+        amd_s_add64_imm(cx, 26, 28, 16);
+        amd_flat_ld64(cx, 30, 28);
+        amd_s_add64_imm(cx, 24, 28, 8);
+        amd_flat_ld64(cx, 28, 24);
+        amd_sop1(cx, 29, 0, 30);
+    }
+
+    # resolve intra-function branch fixups
+    $var: int64 nj <- rd(st, 224);
+    $var: ptr jf <- rd(cx, X_JFIX) as ptr;
+    $var: ptr lpos <- rd(cx, X_LPOS) as ptr;
+    i <- 0;
+    $while (i < nj) {
+        $var: int64 jat <- rd(jf, i * 16);
+        $var: int64 jlb <- rd(jf, i * 16 + 8);
+        amd_patch_sopp(cx, jat, rd(lpos, jlb * 8));
+        i <- i + 1;
+    }
+
+    wr(rd(st, 8) as ptr, fi * 8, rd(st, 80));
+    wr(rd(st, 16) as ptr, fi * 8, rd(st, 88));
+    wr(rd(st, 24) as ptr, fi * 8, 1);
+}
+
+# ---- symbol name helpers for ELF64 HSACO ------------------------------------------------------------
+$fn: amd_strtab_add(ptr buf, int64 pos, ptr s, int64 n) -> int64 {
+    $if (n > 0) { mem_copy(buf + pos, s, n); }
+    store_u8(buf + pos + n, 0 as uint8);
+    $ret pos + n + 1;
+}
+
+$fn: amd_strtab_add_c(ptr buf, int64 pos, ptr s) -> int64 {
+    $ret amd_strtab_add(buf, pos, s, str_len(s));
+}
+
+$fn: amd_fn_sym_name(ptr cx, int64 fi, ptr dst, bool kd_suffix) -> int64 {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: ptr nm <- rd(fr, 0) as ptr;
+    $var: int64 nl <- rd(fr, 8);
+    $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
+    $if (fi == entry_fi && nl == 0 && rd(cx, C_FROM_VBF) == 0) {
+        $if (rd(cx, C_ENTRY) != 0) { nm <- rd(cx, C_ENTRY) as ptr; nl <- str_len(nm); }
+        $else { nm <- "main"; nl <- 4; }
+    }
+    $var: int64 len <- 0;
+    $if (fi == entry_fi && nl > 0) {
+        $var: int64 i <- 0;
+        $while (i < nl && len < 120) {
+            store_u8(dst + len, load_u8(nm + i));
+            len <- len + 1;
+            i <- i + 1;
+        }
+    } $else {
+        mem_copy(dst, "vfn_", 4);
+        len <- 4;
+        # append fi decimal
+        $var: int64 x <- fi;
+        $var: ptr tmp <- arena_alloc(cx, 24);
+        $var: int64 tn <- 0;
+        $if (x == 0) { store_u8(tmp, 48 as uint8); tn <- 1; }
+        $while (x > 0) {
+            store_u8(tmp + tn, (48 + (x % 10)) as uint8);
+            tn <- tn + 1;
+            x <- x / 10;
+        }
+        $while (tn > 0) {
+            tn <- tn - 1;
+            store_u8(dst + len, load_u8(tmp + tn));
+            len <- len + 1;
+        }
+        $if (nl > 0) {
+            store_u8(dst + len, 95 as uint8);
+            len <- len + 1;
+            $var: int64 i <- 0;
+            $while (i < nl && len < 120) {
+                $var: int64 c <- load_u8(nm + i) as int64;
+                $if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95) { store_u8(dst + len, c as uint8); }
+                $else { store_u8(dst + len, 95 as uint8); }
+                len <- len + 1;
+                i <- i + 1;
+            }
+        }
+    }
+    $if (kd_suffix) {
+        mem_copy(dst + len, ".kd", 3);
+        len <- len + 3;
+    }
+    store_u8(dst + len, 0 as uint8);
+    $ret len;
+}
+
+$fn: amd_put_sym(ptr buf, int64 off, int64 name_off, int64 info, int64 other, int64 shndx, int64 val, int64 sz) -> void {
+    put32(buf, off, name_off);
+    store_u8(buf + off + 4, (info & 255) as uint8);
+    store_u8(buf + off + 5, (other & 255) as uint8);
+    put16(buf, off + 6, shndx);
+    put64(buf, off + 8, val);
+    put64(buf, off + 16, sz);
+}
+
+$fn: amd_put_shdr(ptr buf, int64 off, int64 name_off, int64 sht, int64 flags, int64 addr, int64 foff, int64 sz, int64 link, int64 info, int64 align, int64 entsz) -> void {
+    put32(buf, off, name_off);
+    put32(buf, off + 4, sht);
+    put64(buf, off + 8, flags);
+    put64(buf, off + 16, addr);
+    put64(buf, off + 24, foff);
+    put64(buf, off + 32, sz);
+    put32(buf, off + 40, link);
+    put32(buf, off + 44, info);
+    put64(buf, off + 48, align);
+    put64(buf, off + 56, entsz);
+}
+
+$fn: amd_put_phdr(ptr buf, int64 off, int64 ptype, int64 flags, int64 foff, int64 vaddr, int64 filesz, int64 memsz, int64 align) -> void {
+    put32(buf, off, ptype);
+    put32(buf, off + 4, flags);
+    put64(buf, off + 8, foff);
+    put64(buf, off + 16, vaddr);
+    put64(buf, off + 24, vaddr);
+    put64(buf, off + 32, filesz);
+    put64(buf, off + 40, memsz);
+    put64(buf, off + 48, align);
+}
+
+# ---- module begin / finish / write ------------------------------------------------------------------
+$fn: amd_begin(ptr cx) -> void {
+    $var: ptr st <- arena_alloc(cx, 240);
+    mem_zero(st, 240);
+    wr(cx, X_TRAP, st as int64);
+    wr(cx, X_ARGS, arena_alloc(cx, 256) as int64);
+    wr(cx, X_LPOS, arena_alloc(cx, 65536 * 8) as int64);
+    wr(cx, X_JFIX, arena_alloc(cx, FIX_CAP * 16) as int64);
+    $var: int64 fcap <- rd(cx, Y_FN_COUNT) + 16;
+    $if (fcap < 64) { fcap <- 64; }
+    wr(st, 0, fcap);
+    wr(st, 8, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 16, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 24, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 32, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 40, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 48, arena_alloc(cx, 65536 * 8) as int64);
+    wr(st, 64, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 72, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 144, arena_alloc(cx, 65536 * 24) as int64);
+    wr(st, 160, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 168, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 176, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 184, arena_alloc(cx, fcap * 8) as int64);
+    wr(st, 208, 4096);
+}
+
+$fn: amd_finish(ptr cx) -> void {
+    $if (ext_next(cx, 0) >= 0) { diag_emit(cx, E_UNSUPPORTED, 0, "foreign symbols (\"$extern\") and \"$asm\" blocks on amdgcn"); $ret; }
+    $var: ptr st <- amd_state(cx);
+    $var: int64 nf <- rd(cx, Y_FN_COUNT);
+    $var: int64 entry_fi <- rd(cx, B_ENTRY) - 1;
+    $var: ptr defs <- rd(st, 24) as ptr;
+    $if (entry_fi < 0 || entry_fi >= nf || rd(defs, entry_fi * 8) == 0) { diag_emit(cx, E_ENTRY_MISSING, 0, 0); $ret; }
+
+    # reachability: all non-prelude functions + entry, plus transitively called prelude functions
+    $var: ptr reach <- arena_alloc(cx, nf * 8);
+    $var: ptr queue <- arena_alloc(cx, nf * 8);
+    mem_zero(reach, nf * 8);
+    $var: int64 qh <- 0;
+    $var: int64 qt <- 0;
+    $var: int64 i <- 0;
+    $while (i < nf) {
+        $if (rd(defs, i * 8) != 0) {
+            $var: ptr fr <- fn_rec(cx, i);
+            $var: bool is_pre <- rd(cx, C_FROM_VBF) == 0 && rd(cx, P_PRELUDE) >= 0 && rd(fr, 128) == rd(cx, P_PRELUDE) && i != entry_fi;
+            $if (!is_pre) {
+                wr(reach, i * 8, 1);
+                wr(queue, qt * 8, i);
+                qt <- qt + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $while (qh < qt) {
+        $var: int64 u <- rd(queue, qh * 8);
+        qh <- qh + 1;
+        $var: int64 off <- rd(rd(st, 32) as ptr, u * 8);
+        $var: int64 cnt <- rd(rd(st, 40) as ptr, u * 8);
+        $var: int64 c <- 0;
+        $while (c < cnt) {
+            $var: int64 v <- rd(rd(st, 48) as ptr, (off + c) * 8);
+            $if (v >= 0 && v < nf && rd(defs, v * 8) != 0 && rd(reach, v * 8) == 0) {
+                wr(reach, v * 8, 1);
+                wr(queue, qt * 8, v);
+                qt <- qt + 1;
+            }
+            c <- c + 1;
+        }
+    }
+
+    # emit any deferred errors for reachable prelude functions
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0) {
+            $var: int64 msg <- rd(rd(st, 72) as ptr, i * 8);
+            $if (msg != 0) {
+                diag_emit(cx, E_UNSUPPORTED, rd(rd(st, 64) as ptr, i * 8), msg as ptr);
+            }
+        }
+        i <- i + 1;
+    }
+    $if (rd(cx, C_ERRORS) > 0) { $ret; }
+
+    # ---- lay out ELF64 HSACO image -----------------------------------------
+    # .text starts at file offset / vaddr 0x1000 (256-byte aligned for AMDHSA kernels)
+    $var: int64 text_off <- 4096;
+    $var: int64 text_cur <- 0;
+    $var: ptr fn_toff <- rd(st, 176) as ptr;
+    $var: ptr fn_lens <- rd(st, 16) as ptr;
+    $var: ptr fn_bufs <- rd(st, 8) as ptr;
+
+    # place entry kernel first at offset 0 of .text (256-byte aligned)
+    wr(fn_toff, entry_fi * 8, 0);
+    text_cur <- rd(fn_lens, entry_fi * 8);
+    # place reachable helper functions after entry (aligned to 16 bytes with s_nop padding)
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0 && i != entry_fi) {
+            text_cur <- (text_cur + 15) & -16;
+            wr(fn_toff, i * 8, text_cur);
+            text_cur <- text_cur + rd(fn_lens, i * 8);
+        }
+        i <- i + 1;
+    }
+    $var: int64 text_size <- text_cur;
+
+    # .rodata: page-aligned after .text; contains 64-byte <entry>.kd followed by constant pool
+    $var: int64 ro_off <- (text_off + text_size + 4095) & -4096;
+    $var: int64 str_len_bytes <- rd(cx, Y_STR_LEN);
+    $var: int64 ro_size <- 64 + str_len_bytes;
+    $var: int64 ro_str_vaddr <- ro_off + 64;
+
+    # count symbols: NULL + entry + entry.kd + reachable helpers
+    $var: int64 nsyms <- 3;
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0 && i != entry_fi) { nsyms <- nsyms + 1; }
+        i <- i + 1;
+    }
+
+    # build .dynstr / .strtab and .shstrtab in scratch buffers
+    $var: ptr strtab <- arena_alloc(cx, nsyms * 140 + 256);
+    $var: int64 str_pos <- 1;
+    store_u8(strtab, 0 as uint8);
+    $var: ptr sym_name_offs <- arena_alloc(cx, nsyms * 8);
+    $var: ptr name_tmp <- arena_alloc(cx, 140);
+
+    $var: int64 elen <- amd_fn_sym_name(cx, entry_fi, name_tmp, false);
+    wr(sym_name_offs, 8, str_pos);
+    str_pos <- amd_strtab_add(strtab, str_pos, name_tmp, elen);
+
+    $var: int64 klen <- amd_fn_sym_name(cx, entry_fi, name_tmp, true);
+    wr(sym_name_offs, 16, str_pos);
+    str_pos <- amd_strtab_add(strtab, str_pos, name_tmp, klen);
+
+    $var: int64 si <- 3;
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0 && i != entry_fi) {
+            $var: int64 hlen <- amd_fn_sym_name(cx, i, name_tmp, false);
+            wr(sym_name_offs, si * 8, str_pos);
+            str_pos <- amd_strtab_add(strtab, str_pos, name_tmp, hlen);
+            si <- si + 1;
+        }
+        i <- i + 1;
+    }
+    $var: int64 strtab_size <- str_pos;
+
+    $var: ptr shstr <- arena_alloc(cx, 256);
+    $var: int64 shp <- 1;
+    store_u8(shstr, 0 as uint8);
+    $var: int64 sh_text_nm <- shp;     shp <- amd_strtab_add_c(shstr, shp, ".text");
+    $var: int64 sh_ro_nm <- shp;       shp <- amd_strtab_add_c(shstr, shp, ".rodata");
+    $var: int64 sh_data_nm <- shp;     shp <- amd_strtab_add_c(shstr, shp, ".data");
+    $var: int64 sh_dynsym_nm <- shp;   shp <- amd_strtab_add_c(shstr, shp, ".dynsym");
+    $var: int64 sh_dynstr_nm <- shp;   shp <- amd_strtab_add_c(shstr, shp, ".dynstr");
+    $var: int64 sh_symtab_nm <- shp;   shp <- amd_strtab_add_c(shstr, shp, ".symtab");
+    $var: int64 sh_strtab_nm <- shp;   shp <- amd_strtab_add_c(shstr, shp, ".strtab");
+    $var: int64 sh_shstr_nm <- shp;    shp <- amd_strtab_add_c(shstr, shp, ".shstrtab");
+    $var: int64 shstr_size <- shp;
+
+    # .dynsym and .dynstr live inside the read-only PT_LOAD segment right after .rodata
+    $var: int64 dynsym_off <- (ro_off + ro_size + 7) & -8;
+    $var: int64 dynsym_size <- nsyms * 24;
+    $var: int64 dynstr_off <- dynsym_off + dynsym_size;
+    $var: int64 ro_seg_end <- dynstr_off + strtab_size;
+
+    # .data: page-aligned after read-only segment
+    $var: int64 data_off <- (ro_seg_end + 4095) & -4096;
+    $var: int64 gsize <- rd(cx, Y_GSIZE);
+    $var: int64 ginit <- rd(cx, Y_GINIT);
+    $var: int64 entry_ret_off <- (gsize + 7) & -8;
+    $var: int64 data_size <- entry_ret_off + 8;
+    wr(st, 216, entry_ret_off);
+
+    # non-alloc sections: .symtab, .strtab, .shstrtab, then section headers
+    $var: int64 symtab_off <- (data_off + data_size + 7) & -8;
+    $var: int64 symtab_size <- nsyms * 24;
+    $var: int64 strtab_off <- symtab_off + symtab_size;
+    $var: int64 shstr_off <- strtab_off + strtab_size;
+    $var: int64 shdr_off <- (shstr_off + shstr_size + 7) & -8;
+    $var: int64 total_size <- shdr_off + 9 * 64;
+
+    $var: ptr img <- perm_alloc(cx, total_size);
+    mem_zero(img, total_size);
+
+    # copy .text functions and fill inter-function padding with s_nop 0 (0xBF800000)
+    $var: int64 p <- 0;
+    $while (p + 4 <= text_size) {
+        amd_patch32_buf(img + text_off, p, 0xBF800000);
+        p <- p + 4;
+    }
+    mem_copy(img + text_off, rd(fn_bufs, entry_fi * 8) as ptr, rd(fn_lens, entry_fi * 8));
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0 && i != entry_fi) {
+            mem_copy(img + text_off + rd(fn_toff, i * 8), rd(fn_bufs, i * 8) as ptr, rd(fn_lens, i * 8));
+        }
+        i <- i + 1;
+    }
+
+    # resolve all PC-relative fixups across reachable functions
+    $var: ptr pcfix <- rd(st, 144) as ptr;
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0) {
+            $var: int64 foff <- rd(fn_toff, i * 8);
+            $var: int64 poff <- rd(rd(st, 160) as ptr, i * 8);
+            $var: int64 pcnt <- rd(rd(st, 168) as ptr, i * 8);
+            $var: int64 k <- 0;
+            $while (k < pcnt) {
+                $var: int64 idx <- (poff + k) * 24;
+                $var: int64 at <- rd(pcfix, idx);
+                $var: int64 kind <- rd(pcfix, idx + 8);
+                $var: int64 tgt <- rd(pcfix, idx + 16);
+                $var: int64 pc_next <- text_off + foff + at + 4;
+                $var: int64 target_vaddr <- 0;
+                $if (kind == 0) { target_vaddr <- text_off + rd(fn_toff, tgt * 8); }
+                $else $if (kind == 1) { target_vaddr <- ro_str_vaddr + tgt; }
+                $else $if (kind == 2) { target_vaddr <- data_off + tgt; }
+                $else { target_vaddr <- data_off + entry_ret_off; }
+                $var: int64 delta <- target_vaddr - pc_next;
+                amd_patch32_buf(img + text_off + foff, at + 8, delta & 0xFFFFFFFF);
+                amd_patch32_buf(img + text_off + foff, at + 16, (delta >&s 32) & 0xFFFFFFFF);
+                k <- k + 1;
+            }
+        }
+        i <- i + 1;
+    }
+
+    # write 64-byte AMDHSA kernel descriptor (<entry>.kd) at ro_off
+    $var: ptr efr <- fn_rec(cx, entry_fi);
+    $var: int64 entry_np <- rd(efr, 24) + rd(efr, 112);
+    $var: int64 priv_sz <- (rd(st, 208) + 63) & -64;
+    put32(img, ro_off + 0, 0);                        # group_segment_fixed_size
+    put32(img, ro_off + 4, priv_sz);                  # private_segment_fixed_size
+    put32(img, ro_off + 8, entry_np * 8);             # kernarg_size
+    put32(img, ro_off + 12, 0);                       # reserved0
+    put64(img, ro_off + 16, text_off - ro_off);       # kernel_code_entry_byte_offset (signed)
+    put32(img, ro_off + 48, 0x00AC0183);              # compute_pgm_rsrc1 (16 VGPRs, 48 SGPRs, IEEE, DX10_CLAMP)
+    put32(img, ro_off + 52, 0x0000008C);              # compute_pgm_rsrc2 (user_sgpr_count=6, workgroup_id_x=1)
+    put16(img, ro_off + 56, 0x0009);                  # kernel_code_properties (private_seg_buf + kernarg_ptr)
+
+    # copy .rodata constant pool and .data globals
+    $if (str_len_bytes > 0) { mem_copy(img + ro_off + 64, rd(cx, Y_STR_BASE) as ptr, str_len_bytes); }
+    $if (ginit > 0) { mem_copy(img + data_off, rd(cx, Y_GDATA) as ptr, ginit); }
+
+    # apply static data relocations in .rodata / .data
+    $var: int64 rl <- 0;
+    $while (rl < rd(cx, Y_NRELOC)) {
+        $var: int64 rat <- rd(rd(cx, Y_RELOC) as ptr, rl * 16);
+        $var: int64 rtg <- rd(rd(cx, Y_RELOC) as ptr, rl * 16 + 8);
+        $if (rat >= RELOC_GLOBAL) {
+            $var: int64 go <- rat - RELOC_GLOBAL;
+            $if (rtg >= RELOC_DATA) { put64(img, data_off + go, data_off + (rtg - RELOC_DATA)); }
+            $else $if (rtg >= RELOC_FN) { put64(img, data_off + go, text_off + rd(fn_toff, (rtg - RELOC_FN) * 8)); }
+            $else { put64(img, data_off + go, ro_str_vaddr + rtg); }
+        } $else {
+            $if (rtg >= 8589934592) { put64(img, ro_str_vaddr + rat, text_off + rd(fn_toff, (rtg - 8589934592) * 8)); }
+            $else { put64(img, ro_str_vaddr + rat, ro_str_vaddr + rtg); }
+        }
+        rl <- rl + 1;
+    }
+
+    # populate .dynsym and .symtab (identical symbol list)
+    # STB_GLOBAL=1 -> info = (1<<4)|type; STT_FUNC=2 -> 0x12; STT_OBJECT=1 -> 0x11; STV_PROTECTED=3
+    amd_put_sym(img, dynsym_off + 24, rd(sym_name_offs, 8), 0x12, 3, 1, text_off, rd(fn_lens, entry_fi * 8));
+    amd_put_sym(img, dynsym_off + 48, rd(sym_name_offs, 16), 0x11, 0, 2, ro_off, 64);
+    si <- 3;
+    i <- 0;
+    $while (i < nf) {
+        $if (rd(reach, i * 8) != 0 && i != entry_fi) {
+            amd_put_sym(img, dynsym_off + si * 24, rd(sym_name_offs, si * 8), 0x12, 0, 1, text_off + rd(fn_toff, i * 8), rd(fn_lens, i * 8));
+            si <- si + 1;
+        }
+        i <- i + 1;
+    }
+    mem_copy(img + symtab_off, img + dynsym_off, dynsym_size);
+    mem_copy(img + dynstr_off, strtab, strtab_size);
+    mem_copy(img + strtab_off, strtab, strtab_size);
+    mem_copy(img + shstr_off, shstr, shstr_size);
+
+    # ELF64 header: ET_DYN (3), EM_AMDGPU (224), EI_OSABI = 64 (AMDGPU HSA), EI_ABIVERSION = 2, e_flags = 0x2c (gfx900)
+    store_u8(img, 0x7F as uint8); store_u8(img + 1, 0x45 as uint8); store_u8(img + 2, 0x4C as uint8); store_u8(img + 3, 0x46 as uint8);
+    store_u8(img + 4, 2 as uint8);   # ELFCLASS64
+    store_u8(img + 5, 1 as uint8);   # ELFDATA2LSB
+    store_u8(img + 6, 1 as uint8);   # EV_CURRENT
+    store_u8(img + 7, 64 as uint8);  # ELFOSABI_AMDGPU_HSA
+    store_u8(img + 8, 2 as uint8);   # EI_ABIVERSION = 2
+    put16(img, 16, 3);               # ET_DYN
+    put16(img, 18, 224);             # EM_AMDGPU
+    put32(img, 20, 1);               # EV_CURRENT
+    put64(img, 24, 0);               # e_entry
+    put64(img, 32, 64);              # e_phoff
+    put64(img, 40, shdr_off);        # e_shoff
+    put32(img, 48, 0x2C);            # EF_AMDGPU_MACH_AMDGCN_GFX900
+    put16(img, 52, 64);              # e_ehsize
+    put16(img, 54, 56);              # e_phentsize
+    put16(img, 56, 3);               # e_phnum
+    put16(img, 58, 64);              # e_shentsize
+    put16(img, 60, 9);               # e_shnum
+    put16(img, 62, 8);               # e_shstrndx
+
+    # Program headers: 3 PT_LOAD segments (.text RX, .rodata+.dynsym+.dynstr R, .data RW)
+    amd_put_phdr(img, 64, 1, 5, text_off, text_off, text_size, text_size, 4096);
+    amd_put_phdr(img, 120, 1, 4, ro_off, ro_off, ro_seg_end - ro_off, ro_seg_end - ro_off, 4096);
+    amd_put_phdr(img, 176, 1, 6, data_off, data_off, data_size, data_size, 4096);
+
+    # Section headers (9 entries: 0=NULL, 1=.text, 2=.rodata, 3=.data, 4=.dynsym, 5=.dynstr, 6=.symtab, 7=.strtab, 8=.shstrtab)
+    amd_put_shdr(img, shdr_off + 1 * 64, sh_text_nm, 1, 6, text_off, text_off, text_size, 0, 0, 256, 0);
+    amd_put_shdr(img, shdr_off + 2 * 64, sh_ro_nm, 1, 2, ro_off, ro_off, ro_size, 0, 0, 64, 0);
+    amd_put_shdr(img, shdr_off + 3 * 64, sh_data_nm, 1, 3, data_off, data_off, data_size, 0, 0, 8, 0);
+    amd_put_shdr(img, shdr_off + 4 * 64, sh_dynsym_nm, 11, 2, dynsym_off, dynsym_off, dynsym_size, 5, 1, 8, 24);
+    amd_put_shdr(img, shdr_off + 5 * 64, sh_dynstr_nm, 3, 2, dynstr_off, dynstr_off, strtab_size, 0, 0, 1, 0);
+    amd_put_shdr(img, shdr_off + 6 * 64, sh_symtab_nm, 2, 0, 0, symtab_off, symtab_size, 7, 1, 8, 24);
+    amd_put_shdr(img, shdr_off + 7 * 64, sh_strtab_nm, 3, 0, 0, strtab_off, strtab_size, 0, 0, 1, 0);
+    amd_put_shdr(img, shdr_off + 8 * 64, sh_shstr_nm, 3, 0, 0, shstr_off, shstr_size, 0, 0, 1, 0);
+
+    wr(cx, X_CODE, img as int64);
+    wr(cx, X_LEN, total_size);
+}
+
+$fn: amd_write(ptr cx) -> void {
+    $if (!write_file(cx, rd(cx, C_OUT_PATH) as ptr, rd(cx, X_CODE) as ptr, rd(cx, X_LEN))) {
+        out_str(2, "compl: cannot write the AMDGCN ELF64 HSACO output file\n");
+        wr(cx, C_ERRORS, rd(cx, C_ERRORS) + 1);
+    }
+}

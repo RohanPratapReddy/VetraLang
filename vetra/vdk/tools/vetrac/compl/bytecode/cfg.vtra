@@ -95,15 +95,16 @@ $fn: cfg_listed(ptr s, int64 a, int64 e, ptr list) -> bool {
 # "key = value": 1 true, 0 false, -1 refused
 $fn: cfg_pair(ptr cx, ptr s, int64 a, int64 e, int64 va, int64 ve) -> int64 {
     $if (cfg_is(s, a, e, "target_arch")) {
-        $if (!cfg_listed(s, va, ve, " x86_64 x86 aarch64 arm riscv64 riscv32 wasm32 wasm64 powerpc64 mips64 loongarch64 amdgpu nvptx64 avr ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: an unknown target_arch value"); $ret 0 - 1; }
+        $if (!cfg_listed(s, va, ve, " x86_64 x86 aarch64 arm riscv64 riscv32 wasm32 wasm64 powerpc64 mips64 loongarch64 amdgpu amdgcn nvptx64 avr ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: an unknown target_arch value"); $ret 0 - 1; }
         $if (target_a64(cx)) { $if (cfg_is(s, va, ve, "aarch64")) { $ret 1; } $ret 0; }
         $if (target_rv(cx)) { $if (cfg_is(s, va, ve, "riscv64")) { $ret 1; } $ret 0; }
         $if (target_ptx(cx)) { $if (cfg_is(s, va, ve, "nvptx64")) { $ret 1; } $ret 0; }
+        $if (target_amd(cx)) { $if (cfg_is(s, va, ve, "amdgcn") || cfg_is(s, va, ve, "amdgpu")) { $ret 1; } $ret 0; }
         $if (cfg_is(s, va, ve, "x86_64")) { $ret 1; }
         $ret 0;
     }
     $if (cfg_is(s, a, e, "target_os")) {
-        $if (!cfg_listed(s, va, ve, " linux windows macos ios android freebsd netbsd openbsd wasi cuda none ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: an unknown target_os value"); $ret 0 - 1; }
+        $if (!cfg_listed(s, va, ve, " linux windows macos ios android freebsd netbsd openbsd wasi cuda amdhsa none ")) { diag_emit(cx, E_UNSUPPORTED, va, "@cfg: an unknown target_os value"); $ret 0 - 1; }
         $if (target_fbsd(cx)) { $if (cfg_is(s, va, ve, "freebsd")) { $ret 1; } $ret 0; }
         $if (target_nbsd(cx)) { $if (cfg_is(s, va, ve, "netbsd")) { $ret 1; } $ret 0; }
         $if (target_obsd(cx)) { $if (cfg_is(s, va, ve, "openbsd")) { $ret 1; } $ret 0; }
@@ -112,6 +113,7 @@ $fn: cfg_pair(ptr cx, ptr s, int64 a, int64 e, int64 va, int64 ve) -> int64 {
         $if (target_ios(cx)) { $if (cfg_is(s, va, ve, "ios")) { $ret 1; } $ret 0; }
         $if (target_mac(cx)) { $if (cfg_is(s, va, ve, "macos")) { $ret 1; } $ret 0; }
         $if (target_ptx(cx)) { $if (cfg_is(s, va, ve, "cuda") || cfg_is(s, va, ve, "none")) { $ret 1; } $ret 0; }
+        $if (target_amd(cx)) { $if (cfg_is(s, va, ve, "amdhsa") || cfg_is(s, va, ve, "none")) { $ret 1; } $ret 0; }
         $if (cfg_is(s, va, ve, "linux")) { $ret 1; }
         $ret 0;
     }
@@ -130,6 +132,7 @@ $fn: cfg_pair(ptr cx, ptr s, int64 a, int64 e, int64 va, int64 ve) -> int64 {
         $if (target_a64(cx)) { $if (cfg_is(s, va, ve, "neon")) { $ret 1; } $ret 0; }
         $if (target_rv(cx)) { $ret 0; }
         $if (target_ptx(cx)) { $ret 0; }
+        $if (target_amd(cx)) { $ret 0; }
         $if (cfg_is(s, va, ve, "sse") || cfg_is(s, va, ve, "sse2")) { $ret 1; }
         $ret 0;
     }

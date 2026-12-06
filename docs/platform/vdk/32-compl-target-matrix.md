@@ -44,7 +44,7 @@ Three small programs say nothing about the rest of a target's calls.
 | RISC-V 64 Linux | `riscv64-linux` | **bytes** (section 7) | v0.0.0 **written**: the assembler seed assembles, nothing of it has run (section 6c); v0.0.1, v0.0.2 **bytes** (section 6b), nothing run |
 | vector extensions: x86-64 (beyond what `compl` emits today), NEON/SVE, RVV | `riscv64-linux` (RVV 1.0) | RVV 1.0 **bytes** (section 7); x86-64 AVX/SVE not written | not written |
 | NVIDIA GPU (PTX 7.8 / `sm_70`) | `nvptx64` (`nvptx64-nvidia-cuda`) | **written** (section 18; PTX text inspected, never run on a GPU) | not written |
-| AMD GPU | none | not written for host programs; the kernel and translation trees have their own state | not written |
+| AMD GPU (GCN5 / `gfx900` AMDHSA ELF64) | `amdgcn` (`amdgcn-amd-amdhsa`) | **bytes** (section 19; ELF64 HSACO inspected with `llvm-readelf-21` and disassembled with `llvm-objdump-21 -d --mcpu=gfx900`, never run on a GPU) | not written |
 
 Besides `x86_64/LINUX`, the seed folders hold tracked sources for `aarch64/LINUX` (sections 6 and 6a). The x86-64 Linux first stage holds the
 emitters that its `--target=aarch64` and `--target=riscv64` use; the ARM64 seeds are built through the first of them.
@@ -402,3 +402,25 @@ Verified on 2026-12-05 (untested on hardware): `compl` builds from seed to its b
 branches, helper calls, globals, pointers, `float64`, `@cfg(target_arch = "nvptx64")` / `@cfg(target_os = "cuda")`, `--entry=vec_add`, and
 64-bit atomics) compile cleanly to valid PTX 7.8 text; host `$sys_write` is refused cleanly by name (`E11302`); and `x86_64-linux` and
 `aarch64-linux` outputs remain byte-identical to the compiler built before this change.
+
+## 19. AMD GPU (`amdgcn`, `gfx900` AMDHSA ELF64) as written
+
+`machinecode/amdgcn.vtra` (2026-12-06). **Untested: never run on a GPU.** Emits AMD GCN5 / Vega (`gfx900`) AMDHSA ELF64 HSACO shared objects
+for `--target=amdgcn` (alias `--target=amdgcn-amd-amdhsa`).
+
+| Piece | Written |
+| :--- | :--- |
+| ELF64 HSACO container | `ET_DYN` (3), `EM_AMDGPU` (224), `EI_OSABI = 64` (`ELFOSABI_AMDGPU_HSA`), `EI_ABIVERSION = 2`, `e_flags = 0x2c` (`gfx900`); three `PT_LOAD` segments (`.text` RX, `.rodata`/`.dynsym`/`.dynstr` R, `.data` RW); `.symtab`, `.strtab`, `.shstrtab`; 64-byte AMDHSA kernel descriptor `<entry>.kd` in `.rodata` (`STT_OBJECT`, size 64) with `kernel_code_entry_byte_offset`, `compute_pgm_rsrc1 = 0x00ac0183`, `compute_pgm_rsrc2 = 0x0000008c`, and `kernel_code_properties = 0x0009` |
+| functions & ABI | entry kernel (`main` or `--entry=<name>`, 256-byte aligned in `.text`) reads kernel arguments from AMDHSA kernarg pointer `s[4:5]` via `s_load_dwordx2` + `s_waitcnt lgkmcnt(0)` and terminates with `s_endpgm`; reachable device helpers use SGPR pair arguments (`s[8:9]..s[20:21]` + stack overflow), PC-relative `s_getpc_b64` + `s_add_u32`/`s_addc_u32` addressing, `s_swappc_b64 s[30:31], s[16:17]` calls, and `s_setpc_b64 s[30:31]` returns |
+| frame & memory | private scratch stack/frame pointer (`s[26:27]`/`s[28:29]`) initialized from the 48-bit base of `s[0:1]`; flat 8/16/32/64-bit loads and stores (`flat_load_sbyte/ubyte/sshort/ushort/dword/dwordx2`, `flat_store_byte/short/dword/dwordx2`) with `s_waitcnt vmcnt(0) lgkmcnt(0)` |
+| instructions | 64-bit scalar integer arithmetic (`s_add_u32`/`s_addc_u32`, `s_sub_u32`/`s_subb_u32`, `s_mul_i32`/`s_mul_hi_u32`, software 64-bit division/remainder with divide-by-zero `s_trap 2`), bitwise (`s_and/or/xor/not_b64`), shifts/rotates (`s_lshl/lshr/ashr`), 64-bit comparisons (`s_cmp_*`, `s_cselect_b64`), branches (`s_branch`, `s_cbranch_scc0/scc1`), `float32`/`float64` vector arithmetic (`v_add/sub/mul/rcp/sqrt_f32`, `v_add/mul/rcp/sqrt_f64`), all 14 IEEE 754 `v_cmp_*` predicates, `v_cvt_*` conversions, `memcopy`/`memzero` loops |
+| atomics | 32- and 64-bit `flat_atomic_add`/`_x2`, `flat_atomic_swap`/`_x2`, `flat_atomic_cmpswap`/`_x2`, `buffer_wbinvl1_vol` fences, `s_memtime`, `s_sleep 1` |
+| `@cfg` | `target_arch = "amdgcn"` (and `"amdgpu"`), `target_os = "amdhsa"` and `target_os = "none"`, `target_pointer_width = "64"`, `target_endian = "little"`; no `target_feature` is true |
+| refused by name | host system calls (`$sys_*`), foreign host symbols (`$extern`), `$asm` blocks, host packed SIMD (`VO_SIMD`/`VO_SIMDMASK`), host exception unwinding (`VO_LAND`/`VO_JUMPREC`), 128-bit atomics, sync regions with target lists |
+
+Verified on 2026-12-06 (untested on hardware): `compl` builds from seed to its byte-identical fixpoint; all instruction encodings were verified
+with `llvm-mc-21 --triple=amdgcn-amd-amdhsa --mcpu=gfx900 --show-encoding`; five compute probes (integer arithmetic/loops/branches, helper calls,
+globals/flat pointers with `--entry=vec_add`, `float64`, and `@cfg(target_arch = "amdgcn")` / `@cfg(target_os = "amdhsa")`) compile to valid
+ELF64 HSACO images verified with `llvm-readelf-21 -h -S -s` and disassembled with `llvm-objdump-21 -d --mcpu=gfx900` (3,748 instructions total,
+0 unknown/invalid instructions); host `$sys_write` is refused cleanly by name (`E11302`); and `x86_64-linux` and `aarch64-linux` outputs remain
+byte-identical to the compiler built before this change.
