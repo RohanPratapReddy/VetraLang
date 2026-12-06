@@ -59,6 +59,7 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_SH4) { sh_emit(cx); }
     $else $if (target == TARGET_RX) { rx_emit(cx); }
     $else $if (target == TARGET_TRICORE) { tc_emit(cx); }
+    $else $if (target == TARGET_ARC) { arc_emit(cx); }
     $else { die("this build of mvc has no back end for the requested target"); }
     thread_limit_word(cx);
     debug_finish(cx);
@@ -111,8 +112,8 @@ $fn: assembler_feature(ptr cx, ptr l, ptr feature) -> void {
 }
 $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     $var: int64 target <- rd(cx, X_TARGET);
-    # no tool of the build host assembles the 8051, STM8, PIC10, PIC16, PIC18, PIC24, C2000, SH-4, RX or TriCore: mvc's own assembler does (34-mvc-assembler-and-objects.md)
-    $if (target == TARGET_8051 || target == TARGET_STM8 || target == TARGET_PIC10 || target == TARGET_PIC16 || target == TARGET_PIC18 || target == TARGET_PIC24 || target == TARGET_C2000 || target == TARGET_SH4 || target == TARGET_RX || target == TARGET_TRICORE) { $ret as_file(cx, source, object); }
+    # no tool of the build host assembles the 8051, STM8, PIC10, PIC16, PIC18, PIC24, C2000, SH-4, RX, TriCore or ARC: mvc's own assembler does (34-mvc-assembler-and-objects.md)
+    $if (target == TARGET_8051 || target == TARGET_STM8 || target == TARGET_PIC10 || target == TARGET_PIC16 || target == TARGET_PIC18 || target == TARGET_PIC24 || target == TARGET_C2000 || target == TARGET_SH4 || target == TARGET_RX || target == TARGET_TRICORE || target == TARGET_ARC) { $ret as_file(cx, source, object); }
     # Mach-O and COFF objects: the assembler of clang writes them
     $if (!elf_objects(cx)) {
         $var: ptr triple <- "--target=x86_64-apple-macos10.15";

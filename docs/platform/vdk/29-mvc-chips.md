@@ -310,6 +310,15 @@ Written 2026-12-06 (**untested**; images linked and reset entry, CSA free-list i
 | `tc275` | 4 MiB cached PFLASH0 (`0x80000000..0x803FFFFF`); 112 KiB CPU0 DSPR (`0x70000000..0x7001BFFF`, first 4 KiB `.csa` for 64 CSAs); 64 interrupt vectors (`BIV`) + 8 trap classes (`BTV`) | Infineon TriCore TC1.6.2 Vol. 2 V1.2.2 and AURIX TC275 memory map |
 | `tricore` | generic TriCore at `0x80000000`, `data.origin` `0x70000000`, 64 vectors; `code.size` and `data.size` by `--chip-set` | Infineon TriCore TC1.6.2 Vol. 2 V1.2.2 |
 
+#### 4.13 The Synopsys ARC / ARCv2 HS & EM (`chip/arc.vtra`)
+
+Written 2026-12-06 (**untested**; images linked and vector table, `INT_VECTOR_BASE` (`sr r0, [0x25]`), middle-endian `limm` words, `bl main`, `rtie`, `clri r12`/`seti r12`, and `.data` bytes read against Synopsys ARCv2 ISA PRM Ver. 6359-004, ARCv2 ABI Ver. 4092-006, and HSDK User Guide Ver. 5793-002, nothing run). The 1024-byte-aligned Interrupt/Exception Vector Table `.vectors` sits at `code.origin` (`0x80000000` on `arc_hsdk`, in the upper 2 GiB non-translated DDR[0] region as required when an MMU is configured) and holds 32-bit little-endian handler addresses (not branch instructions, ARCv2 PRM Table 5-3): vector 0 = `mvc_reset`, vectors 1..14 = `mvc_mem_error`, `mvc_inst_error`, `mvc_machine_check`, `mvc_itlb_miss`, `mvc_dtlb_miss`, `mvc_prot_v`, `mvc_privilege_v`, `mvc_swi`, `mvc_trap`, `mvc_extension`, `mvc_div_zero`, `mvc_dc_error`, `mvc_misaligned`, `mvc_vec_unit`, vector 15 unused, vectors 16..`N-1` = `mvc_irq_16`..`mvc_irq_{N-1}`. Startup masks interrupts (`clri`), initializes the downward stack pointer `sp` (`r28`) to `__mvc_stack_top`, writes `__mvc_vectors` to `INT_VECTOR_BASE` (aux `0x25`), copies `.data` (when `data.load = copy`), clears `.bss`, calls `main` (`bl main`), and masks interrupts on return. No clock, cache, MMU, or peripheral register is touched.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `arc_hsdk` | 256 KiB code (`0x80000000..0x8003FFFF`) and 256 KiB data/BSS/stack (`0x80040000..0x8007FFFF`) in HSDK non-translated DDR[0]; 64 vectors (`INT_VECTOR_BASE` aux `0x25`) | Synopsys DesignWare ARC HSDK User Guide Ver. 5793-002, Section 4.1 Figure 23 |
+| `arc` | generic ARCv2 HS / EM at `0x80000000`, `data.origin` `0x80040000`, 64 vectors; `code.size` and `data.size` by `--chip-set` | Synopsys ARCv2 ISA PRM Ver. 6359-004 and ARCv2 ABI Ver. 4092-006 |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |

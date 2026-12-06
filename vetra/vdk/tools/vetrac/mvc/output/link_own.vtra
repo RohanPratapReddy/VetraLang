@@ -324,5 +324,57 @@ $fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
         lk_put32(rdp(f, LF_AT), w | ((lo & 63) <&s 16) | (((lo >&s 10) & 63) <&s 22) | (((lo >&s 6) & 15) <&s 28));
         $ret;
     }
+    # ARCv2 32-bit middle-endian limm word (R_ARC_32_ME): high halfword LE first, low halfword LE second
+    $if (type == MVC_ARC_ME32 && rd(ln, LL_MACHINE) == EM_ARC_COMPACT2_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, (sum >&s 16) & 255);
+        byte_put(at, 1, (sum >&s 24) & 255);
+        byte_put(at, 2, sum & 255);
+        byte_put(at, 3, (sum >&s 8) & 255);
+        $ret;
+    }
+    # ARCv2 BL s25 word-aligned PC-relative (R_ARC_S25W_PCREL): target = (P & ~3) + s25
+    $if (type == MVC_ARC_S25W_PCREL && rd(ln, LL_MACHINE) == EM_ARC_COMPACT2_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: ptr at <- rdp(f, LF_AT);
+        $var: int64 diff <- sum - (rd(f, LF_PLACE) & -4);
+        lk_check(cx, f, diff, -16777216, 16777212, 4);
+        $var: int64 w <- (((byte_at(at, 0) & 255) <&s 16) | ((byte_at(at, 1) & 255) <&s 24) | (byte_at(at, 2) & 255) | ((byte_at(at, 3) & 255) <&s 8)) & 4160946224;
+        w <- w | (((diff >&s 2) & 511) <&s 18) | (((diff >&s 11) & 1023) <&s 6) | ((diff >&s 21) & 15);
+        byte_put(at, 0, (w >&s 16) & 255);
+        byte_put(at, 1, (w >&s 24) & 255);
+        byte_put(at, 2, w & 255);
+        byte_put(at, 3, (w >&s 8) & 255);
+        $ret;
+    }
+    # ARCv2 B s25 halfword-aligned PC-relative (R_ARC_S25H_PCREL): target = (P & ~3) + s25
+    $if (type == MVC_ARC_S25H_PCREL && rd(ln, LL_MACHINE) == EM_ARC_COMPACT2_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: ptr at <- rdp(f, LF_AT);
+        $var: int64 diff <- sum - (rd(f, LF_PLACE) & -4);
+        lk_check(cx, f, diff, -16777216, 16777214, 2);
+        $var: int64 w <- (((byte_at(at, 0) & 255) <&s 16) | ((byte_at(at, 1) & 255) <&s 24) | (byte_at(at, 2) & 255) | ((byte_at(at, 3) & 255) <&s 8)) & 4160815152;
+        w <- w | (((diff >&s 1) & 1023) <&s 17) | (((diff >&s 11) & 1023) <&s 6) | ((diff >&s 21) & 15);
+        byte_put(at, 0, (w >&s 16) & 255);
+        byte_put(at, 1, (w >&s 24) & 255);
+        byte_put(at, 2, w & 255);
+        byte_put(at, 3, (w >&s 8) & 255);
+        $ret;
+    }
+    # ARCv2 Bcc s21 halfword-aligned PC-relative (R_ARC_S21H_PCREL): target = (P & ~3) + s21
+    $if (type == MVC_ARC_S21H_PCREL && rd(ln, LL_MACHINE) == EM_ARC_COMPACT2_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: ptr at <- rdp(f, LF_AT);
+        $var: int64 diff <- sum - (rd(f, LF_PLACE) & -4);
+        lk_check(cx, f, diff, -1048576, 1048574, 2);
+        $var: int64 w <- (((byte_at(at, 0) & 255) <&s 16) | ((byte_at(at, 1) & 255) <&s 24) | (byte_at(at, 2) & 255) | ((byte_at(at, 3) & 255) <&s 8)) & 4160815167;
+        w <- w | (((diff >&s 1) & 1023) <&s 17) | (((diff >&s 11) & 1023) <&s 6);
+        byte_put(at, 0, (w >&s 16) & 255);
+        byte_put(at, 1, (w >&s 24) & 255);
+        byte_put(at, 2, w & 255);
+        byte_put(at, 3, (w >&s 8) & 255);
+        $ret;
+    }
     lk_refuse(cx, f, "a relocation type this linker does not have");
 }

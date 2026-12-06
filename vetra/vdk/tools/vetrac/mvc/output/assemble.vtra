@@ -81,6 +81,10 @@ $const: int64 MVC_TC_DISP15 <- 47;
 $const: int64 MVC_TC_HI16 <- 48;
 $const: int64 MVC_TC_LO16_RLC <- 49;
 $const: int64 MVC_TC_LO16_BOL <- 50;
+$const: int64 MVC_ARC_ME32 <- 51;
+$const: int64 MVC_ARC_S25W_PCREL <- 52;
+$const: int64 MVC_ARC_S25H_PCREL <- 53;
+$const: int64 MVC_ARC_S21H_PCREL <- 54;
 
 $fn: as_fail(ptr cx, ptr a, ptr what, ptr word) -> void {
     $var: ptr b <- buf_new(cx, 256);
@@ -515,6 +519,7 @@ $fn: as_line(ptr cx, ptr a, ptr s, int64 n) -> void {
     $else $if (rd(a, AS_MACHINE) == EM_SH_MACHINE) { as_sh4(cx, a, word, ops); }
     $else $if (rd(a, AS_MACHINE) == EM_RX_MACHINE) { as_rx(cx, a, word, ops); }
     $else $if (rd(a, AS_MACHINE) == EM_TRICORE_MACHINE) { as_tricore(cx, a, word, ops); }
+    $else $if (rd(a, AS_MACHINE) == EM_ARC_COMPACT2_MACHINE) { as_arc(cx, a, word, ops); }
     $else { as_8051(cx, a, word, ops); }
 }
 $fn: as_pass(ptr cx, ptr a, ptr source, int64 n, int64 pass) -> void {
@@ -554,6 +559,7 @@ $fn: as_file(ptr cx, ptr path, ptr output) -> bool {
     $else $if (rd(cx, X_TARGET) == TARGET_SH4) { machine <- EM_SH_MACHINE; big <- 0; }
     $else $if (rd(cx, X_TARGET) == TARGET_RX) { machine <- EM_RX_MACHINE; big <- 0; }
     $else $if (rd(cx, X_TARGET) == TARGET_TRICORE) { machine <- EM_TRICORE_MACHINE; big <- 0; }
+    $else $if (rd(cx, X_TARGET) == TARGET_ARC) { machine <- EM_ARC_COMPACT2_MACHINE; big <- 0; }
     wr(a, AS_MACHINE, machine);
     wr(a, AS_BIG, big);
     # each pass begins in .text, which every object holds, empty or not

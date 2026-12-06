@@ -1,0 +1,133 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and the start up code of a Synopsys ARC (ARCv2 HS / EM) chip (docs/platform/vdk/29-mvc-chips.md).
+# Vector table (.vectors, 1024-byte aligned for INT_VECTOR_BASE aux 0x25, ARCv2 PRM Table 5-3) sits at code.origin
+# and holds 32-bit little-endian handler addresses (NOT branch instructions):
+#   0  (0x00) : Reset -> mvc_reset
+#   1  (0x04) : MemoryError -> mvc_mem_error
+#   2  (0x08) : InstructionError -> mvc_inst_error
+#   3  (0x0C) : EV_MachineCheck -> mvc_machine_check
+#   4  (0x10) : EV_ITLBMiss -> mvc_itlb_miss
+#   5  (0x14) : EV_DTLBMiss -> mvc_dtlb_miss
+#   6  (0x18) : EV_ProtV -> mvc_prot_v
+#   7  (0x1C) : EV_PrivilegeV -> mvc_privilege_v
+#   8  (0x20) : EV_SWI -> mvc_swi
+#   9  (0x24) : EV_Trap -> mvc_trap
+#   10 (0x28) : EV_Extension -> mvc_extension
+#   11 (0x2C) : EV_DivZero -> mvc_div_zero
+#   12 (0x30) : EV_DCError -> mvc_dc_error
+#   13 (0x34) : EV_Misaligned -> mvc_misaligned
+#   14 (0x38) : EV_VecUnit -> mvc_vec_unit
+#   15 (0x3C) : Unused -> mvc_default_vector
+#   16..N-1   : IRQ16..IRQ(N-1) -> mvc_irq_16 .. mvc_irq_(N-1)
+# Stack pointer sp (r28) grows DOWNWARD from __mvc_stack_top toward __mvc_stack_limit.
+# No clock, cache, MMU, or peripheral I/O register is touched.
+
+$fn: chip_script_arc(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $if (!loaded && !chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy or loaded"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 code_size <- chip_number(cx, "code.size");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $var: int64 margin <- chip_number(cx, "stack.margin");
+    $var: int64 vecs <- chip_number(cx, "vectors");
+    $if ((code & 1023) != 0 || code < 0) { chip_bad_value(cx, "code.origin", "1024-byte aligned (for INT_VECTOR_BASE) and non-negative"); }
+    $if (code_size < 0x800 || (code_size & 3) != 0) { chip_bad_value(cx, "code.size", "4-byte aligned and at least 2048 bytes"); }
+    $if ((data & 3) != 0 || data < 4) { chip_bad_value(cx, "data.origin", "4-byte aligned and at least 4 (keeping address 0 null)"); }
+    $if ((size & 3) != 0 || size <= 0) { chip_bad_value(cx, "data.size", "4-byte aligned and positive"); }
+    $if (margin < 4 || margin >= size) { chip_bad_value(cx, "stack.margin", "at least 4 and smaller than data.size"); }
+    $if (vecs < 16 || vecs > 256) { chip_bad_value(cx, "vectors", "between 16 and 256"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, code_size);
+    chip_memory(cx, b, "  data", data, size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .vectors : { . = ALIGN(1024); __mvc_vectors = .; KEEP(*(.vectors)) . = ALIGN(4); } > code");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(4); } > code");
+    $if (loaded) {
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > data");
+        chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data");
+    } $else {
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > code");
+        chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data AT> code");
+    }
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(4); __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(4); __mvc_bss_end = .; } > data");
+    chip_stack_symbols(cx, b, "__mvc_bss_end", data + size);
+    chip_line(cx, b, "}");
+}
+$fn: chip_arc_irq_name(ptr cx, int64 k) -> ptr {
+    $var: ptr b <- buf_new(cx, 24);
+    buf_str(cx, b, "mvc_irq_");
+    buf_dec(cx, b, k);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: chip_arc_exc_name(int64 k) -> ptr {
+    $if (k == 1) { $ret "mvc_mem_error"; }
+    $if (k == 2) { $ret "mvc_inst_error"; }
+    $if (k == 3) { $ret "mvc_machine_check"; }
+    $if (k == 4) { $ret "mvc_itlb_miss"; }
+    $if (k == 5) { $ret "mvc_dtlb_miss"; }
+    $if (k == 6) { $ret "mvc_prot_v"; }
+    $if (k == 7) { $ret "mvc_privilege_v"; }
+    $if (k == 8) { $ret "mvc_swi"; }
+    $if (k == 9) { $ret "mvc_trap"; }
+    $if (k == 10) { $ret "mvc_extension"; }
+    $if (k == 11) { $ret "mvc_div_zero"; }
+    $if (k == 12) { $ret "mvc_dc_error"; }
+    $if (k == 13) { $ret "mvc_misaligned"; }
+    $if (k == 14) { $ret "mvc_vec_unit"; }
+    $ret 0 as ptr;
+}
+$fn: chip_startup_arc(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $var: int64 vecs <- chip_number(cx, "vectors");
+    # Vector table (.vectors, 1024-byte aligned, 32-bit LE handler addresses)
+    chip_section(cx, b, ".vectors", ",\"a\",%progbits");
+    chip_line(cx, b, "    .p2align 10\n    .4byte mvc_reset");
+    $var: int64 k <- 1;
+    $while (k < 16) {
+        $var: ptr nm <- chip_arc_exc_name(k);
+        $if (nm as int64 != 0 && chip_defines(cx, nm)) { chip_text_line(cx, b, "    .4byte ", nm, ""); }
+        $else { chip_line(cx, b, "    .4byte mvc_default_vector"); }
+        k <- k + 1;
+    }
+    $while (k < vecs) {
+        $var: ptr nm <- chip_arc_irq_name(cx, k);
+        $if (chip_defines(cx, nm)) { chip_text_line(cx, b, "    .4byte ", nm, ""); }
+        $else { chip_line(cx, b, "    .4byte mvc_default_vector"); }
+        k <- k + 1;
+    }
+    # Startup code
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # disable interrupts, set downward stack pointer sp (r28), program INT_VECTOR_BASE (aux 0x25)
+    chip_line(cx, b, "    clri\n    mov sp, __mvc_stack_top\n    mov r0, __mvc_vectors\n    sr r0, [0x25]");
+    $if (!loaded) {
+        # copy .data from __mvc_data_load to __mvc_data_start .. __mvc_data_end (4-byte aligned)
+        chip_line(cx, b, "    mov r2, __mvc_data_load\n    mov r3, __mvc_data_start\n    mov r4, __mvc_data_end\n.Larc_copy:\n    cmp r3, r4\n    bhs .Larc_copied\n    ld.ab r0, [r2, 4]\n    st.ab r0, [r3, 4]\n    b .Larc_copy\n.Larc_copied:");
+    }
+    # clear .bss (__mvc_bss_start .. __mvc_bss_end, 4-byte aligned)
+    chip_line(cx, b, "    mov r3, __mvc_bss_start\n    mov r4, __mvc_bss_end\n    mov r0, 0\n.Larc_clear:\n    cmp r3, r4\n    bhs .Larc_cleared\n    st.ab r0, [r3, 4]\n    b .Larc_clear\n.Larc_cleared:\n    bl main\n    clri\n.Larc_halt:\n    b .Larc_halt");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_line(cx, b, "    clri");
+    $if (bare_on(cx)) {
+        chip_line(cx, b, "    mov r4, 8\n    mov r5, 0\n    mov r6, 0\n    b mvc_arc_report_stack");
+    } $else {
+        chip_line(cx, b, ".Larc_stay:\n    b .Larc_stay");
+    }
+    k <- 1;
+    $while (k < 15) {
+        $var: ptr nm <- chip_arc_exc_name(k);
+        $if (nm as int64 != 0 && chip_defines(cx, nm)) { chip_text_line(cx, b, "    .globl ", nm, ""); }
+        k <- k + 1;
+    }
+    k <- 16;
+    $while (k < vecs) {
+        $var: ptr nm <- chip_arc_irq_name(cx, k);
+        $if (chip_defines(cx, nm)) { chip_text_line(cx, b, "    .globl ", nm, ""); }
+        k <- k + 1;
+    }
+}

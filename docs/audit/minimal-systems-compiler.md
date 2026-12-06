@@ -1449,3 +1449,19 @@ What remains:
 | :--- | :--- |
 | checking TriCore encodings and routines against an independent assembler, simulator, or board | none on this host |
 | `--gc-sections`, `-g`; ARC back end | not built |
+
+## Pass of 2026-12-06: the Synopsys ARC (ARCv2 HS / EM) back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; production firmware, development firmware, and kernel probes were built into ELF32 LE and flat binary images with `--chip=arc_hsdk`, `--chip=arc --chip-set=...`, and `--target=arcv2`, and via `mvc assemble --target=arc`/`--target=arcv2` + `mvc link --target=arc --format=binary` (matching `mvc build --format=binary` byte-for-byte); refusals (`>32-bit` volatile `access_too_wide`, `$asm` clobber of `sp`/`r28`/`fp`/`r27`/`blink`/`r31`/`ilink`/`r29`, `$asm` >4 inputs, `@interrupt` with parameters, `--pic`, `--gc-sections`, `--thread-stack-limit`) were verified; the ELF32 little-endian header (`EM_ARC_COMPACT2 = 195`), 1024-byte-aligned `.vectors` table (`0x80000000`, reset vector 0, `mvc_irq_16` vector 16), `INT_VECTOR_BASE` (`sr r0, [0x25]`), middle-endian `limm` words, `bl main` (`MVC_ARC_S25W_PCREL`), `rtie`, `clri r12`/`seti r12`, and `.data` load image (`0x12345678`) were hand-verified against Synopsys ARCv2 ISA PRM Ver. 6359-004, ARCv2 System V ABI Ver. 4092-006, and DesignWare ARC HSDK User Guide Ver. 5793-002. Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=arc` (`--target=arcv2`), `mvc link --target=arc`, `mvc build --target=arc`: ARCv2 32-bit middle-endian assembler (`assemble_arc.vtra`), `EM_ARC_COMPACT2` (195, ELF32 little endian), `MVC_ARC_ME32` (51), `MVC_ARC_S25W_PCREL` (52), `MVC_ARC_S25H_PCREL` (53), `MVC_ARC_S21H_PCREL` (54), back end (`back/arc/`) with downward `sp`/`fp` frames, `blink` save/restore (`st.aw`/`ld.ab`/`j [blink]`), `r0:r1`/`r2:r3` 64-bit arithmetic (`add.f`/`adc.f`, `sub.f`/`sbc.f`, `mpyu`+`mpymu`+`mpy`, `asl`/`lsr`/`asr`, restoring 64-bit div), `@interrupt` (`rtie`), `clri r12`/`seti r12` atomics, 8/16/32-bit volatile, `$asm` (`"arc"`/`"arcv2"`, `@cfg(target_arch = "arc")`, `r0..r3`), and development stack checks (`sp >= __mvc_stack_limit + frame + outgoing + 64`) | page 34, Section 18 |
+| start up code, linker script (`chip/arc.vtra`), and descriptions `arc` and `arc_hsdk` (256 KiB code `0x80000000..0x8003FFFF` and 256 KiB data `0x80040000..0x8007FFFF` in HSDK DDR[0], 1024-byte-aligned `.vectors` for `INT_VECTOR_BASE` aux `0x25`) | page 29, Section 4.13 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking ARC encodings and routines against an independent assembler, simulator, or board | none on this host |
+| `--gc-sections`, `-g` | not built |

@@ -33,6 +33,7 @@ $fn: lk_family(ptr cx, ptr ln) -> void {
     $else $if (target == TARGET_SH4) { machine <- EM_SH_MACHINE; }
     $else $if (target == TARGET_RX) { machine <- EM_RX_MACHINE; }
     $else $if (target == TARGET_TRICORE) { machine <- EM_TRICORE_MACHINE; }
+    $else $if (target == TARGET_ARC) { machine <- EM_ARC_COMPACT2_MACHINE; }
     $if (machine == 0 || !elf_objects(cx)) { lk_die("--ld=mvc does not link this target (35-mvc-linker.md, Section 5); name another linker with --ld=PATH or build an object with -c", "", ""); }
     wr(ln, LL_MACHINE, machine);
     $if (wide) { wr(ln, LL_WIDE, 1); }
@@ -62,7 +63,7 @@ $fn: lk_apply(ptr cx, ptr ln, ptr f) -> void {
     $if (machine == EM_AVR_MACHINE) { lk_apply_avr(cx, ln, f); $ret; }
     $if (machine == EM_XTENSA_MACHINE) { lk_apply_xtensa(cx, ln, f); $ret; }
     $if (machine == EM_68K_MACHINE) { lk_apply_m68k(cx, ln, f); $ret; }
-    $if (machine == EM_8051_MACHINE || machine == EM_STM8_MACHINE || machine == EM_MCHP_PIC_MACHINE || machine == EM_DSPIC30F_MACHINE || machine == EM_TI_C2000_MACHINE || machine == EM_SH_MACHINE || machine == EM_RX_MACHINE || machine == EM_TRICORE_MACHINE) { lk_apply_own(cx, ln, f); $ret; }
+    $if (machine == EM_8051_MACHINE || machine == EM_STM8_MACHINE || machine == EM_MCHP_PIC_MACHINE || machine == EM_DSPIC30F_MACHINE || machine == EM_TI_C2000_MACHINE || machine == EM_SH_MACHINE || machine == EM_RX_MACHINE || machine == EM_TRICORE_MACHINE || machine == EM_ARC_COMPACT2_MACHINE) { lk_apply_own(cx, ln, f); $ret; }
     lk_refuse(cx, f, "no relocations for this machine");
 }
 # ---- relocation entries -----------------------------------------------------------------------------------------------------------------
@@ -474,7 +475,7 @@ $fn: lk_run(ptr cx, ptr cf, ptr object, ptr output) -> bool {
     $var: ptr objects <- rdp(ln, LL_OBJECTS);
     i <- 0;
     $while (i < list_len(objects)) {
-        $if (rd(ln, LL_MACHINE) == EM_8051_MACHINE || rd(ln, LL_MACHINE) == EM_STM8_MACHINE || rd(ln, LL_MACHINE) == EM_MCHP_PIC_MACHINE || rd(ln, LL_MACHINE) == EM_DSPIC30F_MACHINE || rd(ln, LL_MACHINE) == EM_TI_C2000_MACHINE || rd(ln, LL_MACHINE) == EM_SH_MACHINE || rd(ln, LL_MACHINE) == EM_RX_MACHINE || rd(ln, LL_MACHINE) == EM_TRICORE_MACHINE) { lk_own_note(ln, list_get(objects, i) as ptr); }
+        $if (rd(ln, LL_MACHINE) == EM_8051_MACHINE || rd(ln, LL_MACHINE) == EM_STM8_MACHINE || rd(ln, LL_MACHINE) == EM_MCHP_PIC_MACHINE || rd(ln, LL_MACHINE) == EM_DSPIC30F_MACHINE || rd(ln, LL_MACHINE) == EM_TI_C2000_MACHINE || rd(ln, LL_MACHINE) == EM_SH_MACHINE || rd(ln, LL_MACHINE) == EM_RX_MACHINE || rd(ln, LL_MACHINE) == EM_TRICORE_MACHINE || rd(ln, LL_MACHINE) == EM_ARC_COMPACT2_MACHINE) { lk_own_note(ln, list_get(objects, i) as ptr); }
         lk_symbols(cx, ln, list_get(objects, i) as ptr);
         i <- i + 1;
     }

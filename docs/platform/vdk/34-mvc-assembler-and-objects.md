@@ -46,7 +46,7 @@ ELF relocatable files (the container of the System V gABI), machine numbers as t
 | SuperH (SH-4) | 42 (`EM_SH`) | ELF32, least significant first |
 | Renesas RX (RXv1 / RXv2) | 173 (`EM_RX`) | ELF32, least significant first |
 | Infineon TriCore (TC1.6.x / AURIX) | 44 (`EM_TRICORE`) | ELF32, least significant first |
-| ARC | 93 | ELF32; order fixed with each back end |
+| ARC (ARCv2 HS / EM) | 195 (`EM_ARC_COMPACT2`) | ELF32, least significant first (data); middle-endian halfword order for 32-bit instructions and `limm` words |
 
 **Relocation numbers and meanings are mvc's own.** No ELF processor supplement of a maker or standard owner for these families was read, so
 objects of this page are **not** to be mixed with objects of SDCC, of a maker's tools or of GNU tools, even where the machine number matches.
@@ -89,6 +89,10 @@ Every object carries a section `.note.mvc` naming the form and its version, and 
 | 48 | `MVC_TC_HI16` | 32-bit LE TriCore `RLC`-format (`MOVH`/`MOVH.A`) signed-adjusted high 16-bit immediate (`((S+A+0x8000)>>16)&0xFFFF` at `[27:12]`) | Infineon TriCore |
 | 49 | `MVC_TC_LO16_RLC` | 32-bit LE TriCore `RLC`-format (`ADDI`) low 16-bit immediate (`(S+A)&0xFFFF` at `[27:12]`) | Infineon TriCore |
 | 50 | `MVC_TC_LO16_BOL` | 32-bit LE TriCore `BOL`-format (`LEA`/`LD.*`/`ST.*`) split low 16-bit offset (`lo[5:0]` at `[21:16]`, `lo[15:10]` at `[27:22]`, `lo[9:6]` at `[31:28]`) | Infineon TriCore |
+| 51 | `MVC_ARC_ME32` | 32-bit middle-endian ARCv2 `limm` word (`S+A`, high halfword LE first, low halfword LE second) | Synopsys ARC (ARCv2) |
+| 52 | `MVC_ARC_S25W_PCREL` | 32-bit ME ARCv2 `BL s25` word-aligned PC-relative displacement (`(S+A)-(P&~3)`, `s[10:2]` at `[26:18]`, `s[20:11]` at `[15:6]`, `s[24:21]` at `[3:0]`) | Synopsys ARC (ARCv2) |
+| 53 | `MVC_ARC_S25H_PCREL` | 32-bit ME ARCv2 `B s25` halfword-aligned PC-relative displacement (`(S+A)-(P&~3)`, `s[10:1]` at `[26:17]`, `s[20:11]` at `[15:6]`, `s[24:21]` at `[3:0]`) | Synopsys ARC (ARCv2) |
+| 54 | `MVC_ARC_S21H_PCREL` | 32-bit ME ARCv2 `Bcc s21` halfword-aligned PC-relative displacement (`(S+A)-(P&~3)`, `s[10:1]` at `[26:17]`, `s[20:11]` at `[15:6]`) | Synopsys ARC (ARCv2) |
 
 Further numbers are added with each family, on this page.
 
@@ -109,7 +113,7 @@ Every table is copied by hand from the maker's own publication. Texts are kept i
 | SuperH | SH-4 Software Manual, Rev. 6.00 | instruction descriptions |
 | RX | RX Family User's Manual: Software Rev. 1.20 (R01US0032EJ0120) and RX62N/RX621 Hardware Manual Rev. 1.30 (R01UH0033EJ0130) | Section 3.2, Section 4.2, Figs. 2.8 and 4.1 |
 | TriCore | Infineon TriCore TC1.6.2 Core Architecture Manual - Instruction Set, Volume 2 (of 2), V1.2.2 (2020-01-15) | Section 1.2 (Table 6), Section 3.1 |
-| ARC | **not tried**: no openly published manual is known to this page | owner |
+| ARC (ARCv2 HS / EM) | Synopsys ARCv2 ISA Public Programmer's Reference Manual for ARC HS Processors (Ver. 6359-004, Aug. 2024), ARCv2 System V ABI Supplement (Ver. 4092-006, Dec. 2018), and DesignWare ARC HSDK User Guide (Ver. 5793-002, Jan. 2018) | Chapters 4, 5, 6, 7; ABI Tables 2-3, 3-2; HSDK Section 4.1 Fig. 23 |
 
 Not covered by these: the PIC12 and PIC16 "enhanced mid range" core (its data sheet is not yet read), PIC18 extended instruction set, the
 register maps and device files needed for chip descriptions.
@@ -413,3 +417,19 @@ bytes were checked by hand against Renesas R01US0032EJ0120 Rev. 1.20 and R01UH00
 | development checks | downward hardware stack check (`a10 >= __mvc_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `d4..d6` to `mvc_tc_report(_stack)` |
 
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.12. **No simulator, board, or independent assembler was used**: the ELF32 little-endian header (`EM_TRICORE = 44`), reset entry (`0x80000000`), CSA free-list init (`FCX`/`LCX`/`PCXI`), `BTV` `.traps` (256-byte aligned), `BIV` `.vectors` (8192-byte aligned), `call main`, `@interrupt` (`svlcx`/`rslcx`/`rfe`), atomics (`disable d13`/`restore d13`), and `.data` load bytes were checked by hand against Infineon TriCore TC1.6.2 Core Architecture Manual Vol. 2 V1.2.2 (2020-01-15).
+
+## 18. The Synopsys ARC (ARCv2 HS / EM) back end (written 2026-12-06; images linked and bytes read, nothing run)
+
+`mvc build --target=arc` (alias `--target=arcv2`; firmware and kernel profiles) writes Synopsys ARCv2 32-bit assembly, assembles it with `mvc`'s own ARCv2 assembler (`output/assemble_arc.vtra`, emitting 32-bit instructions and 32-bit `limm` words in Middle-Endian Storage: high halfword LE first, low halfword LE second), and links ELF32 little-endian objects (`EM_ARC_COMPACT2 = 195`, relocations `MVC_ABS32`, `MVC_ARC_ME32`, `MVC_ARC_S25W_PCREL`, `MVC_ARC_S25H_PCREL`, `MVC_ARC_S21H_PCREL`) with `mvc`'s own linker. `-S`, `-c`, `--format=binary`, and `--chip` work; `--pic`, `--gc-sections`, `--thread-stack-limit`, and `-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers and data | 32-bit little-endian pointers (`word_bytes = 4`), linear 4 GiB address space; `data.origin >= 4` keeps address 0 null |
+| registers and frames | `sp` (`r28`) downward-growing hardware stack (4-byte aligned), `fp` (`r27`) frame pointer (bottom of frame, up to 262136 bytes), `blink` (`r31`) link register saved/restored via `st.aw blink, [sp, -4]` / `ld.ab blink, [sp, 4]` and returned via `j [blink]`; 64-bit accumulator A and return value in `r0:r1`, operand B in `r2:r3`, working/remainder in `r4:r5`, pointer scratch `r6`, count/indirect-call target `r7` (`jl [r6]`), helper scratch `r8..r11`, saved atomic interrupt state in `r12` |
+| arithmetic | weak helpers in `back/arc/routines.vtra`: native `add.f`/`adc.f` and `sub.f`/`sbc.f` (borrow-set carry polarity on ARCv2), `mpyu`+`mpymu`+`mpy` 64-bit multiply, `asl`/`lsr`/`asr` 64-bit shifts, restoring 64-bit unsigned/signed/floor divide |
+| interrupts & atomics | `@interrupt` saves/restores `r0..r12`, `r30`, `blink`, and `fp` and returns with `rtie`; single-processor atomics mask and restore interrupts via `clri r12` / `seti r12` |
+| volatile | native 8/16/32-bit (`ldb`/`ldh`/`ld` and `stb`/`sth`/`st`); accesses > 4 bytes refused with `access_too_wide` |
+| `$asm` | target `"arc"` / `"arcv2"`; `@cfg(target_arch = "arc")`; up to 4 inputs in `r0..r3`; output from `r0` (or `r1:r0`); `sp`/`r28`, `fp`/`r27`, `blink`/`r31`, and `ilink`/`r29` cannot be clobbered |
+| development checks | downward hardware stack check (`sp >= __mvc_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `r4..r6` to `mvc_arc_report(_stack)` |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.13. **No simulator, board, or independent assembler was used**: the ELF32 little-endian header (`EM_ARC_COMPACT2 = 195`), 1024-byte-aligned `.vectors` table (`INT_VECTOR_BASE` aux `0x25`), startup (`clri`, `mov sp`, `mov r0`, `sr r0, [0x25]`, `.data` copy, `.bss` clear, `bl main`), middle-endian `limm` halfword order, `rtie`, `clri r12`/`seti r12`, and `.data` load bytes were checked by hand against Synopsys ARCv2 ISA PRM Ver. 6359-004, ARCv2 ABI Ver. 4092-006, and HSDK User Guide Ver. 5793-002.

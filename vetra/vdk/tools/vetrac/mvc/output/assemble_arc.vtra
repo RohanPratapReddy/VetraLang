@@ -1,0 +1,455 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the Synopsys ARCv2 (HS3x/4x & EM) 32-bit instruction set
+# (ARCv2 ISA Public Programmer's Reference Manual for ARC HS Processors, Ver. 6359-004,
+#  Chapters 6 & 7, and ARCv2 System V ABI Supplement, Ver. 4092-006).
+# All 32-bit instructions and 32-bit limm words are emitted in Middle-Endian Storage (MES):
+# high halfword (bits 31..16) in LE byte order first, then low halfword (bits 15..0) in LE byte order.
+
+$fn: as_arc_me32(ptr cx, ptr a, int64 w) -> void {
+    as_byte(cx, a, (w >&s 16) & 255);
+    as_byte(cx, a, (w >&s 24) & 255);
+    as_byte(cx, a, w & 255);
+    as_byte(cx, a, (w >&s 8) & 255);
+}
+# parse ARCv2 core register name: r0..r31, r58..r60, r62, r63, and ABI aliases; returns 0..63 or -1
+$fn: as_arc_reg(ptr text) -> int64 {
+    $var: ptr s <- text;
+    $if (byte_at(s, 0) == 37) { s <- s + 1; }
+    $if (as_same(s, "gp")) { $ret 26; }
+    $if (as_same(s, "fp")) { $ret 27; }
+    $if (as_same(s, "sp")) { $ret 28; }
+    $if (as_same(s, "ilink") || as_same(s, "ilink1")) { $ret 29; }
+    $if (as_same(s, "blink")) { $ret 31; }
+    $if (as_same(s, "lp_count")) { $ret 60; }
+    $if (as_same(s, "limm")) { $ret 62; }
+    $if (as_same(s, "pcl")) { $ret 63; }
+    $var: int64 n <- str_len(s);
+    $if (n < 2 || n > 3 || as_lower(byte_at(s, 0)) != 114) { $ret -1; }
+    $var: int64 d0 <- byte_at(s, 1) - 48;
+    $if (d0 < 0 || d0 > 9) { $ret -1; }
+    $if (n == 2) { $ret d0; }
+    $var: int64 d1 <- byte_at(s, 2) - 48;
+    $if (d1 < 0 || d1 > 9) { $ret -1; }
+    $var: int64 r <- d0 * 10 + d1;
+    $if (r <= 31 || (r >= 58 && r <= 60) || r == 62 || r == 63) { $ret r; }
+    $ret -1;
+}
+$fn: as_arc_req_reg(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 r <- as_arc_reg(text);
+    $if (r < 0) { as_fail(cx, a, "an ARCv2 register (r0..r31, sp, fp, blink) is needed here", text); }
+    $ret r;
+}
+# encode F32_GEN4 / F32_EXT5 register-register (P=00): op<.f> a, b, c
+$fn: as_arc_gen_reg(int64 maj, int64 sub, int64 fbit, int64 a_reg, int64 b_reg, int64 c_reg) -> int64 {
+    $ret ((maj & 31) <&s 27) | ((b_reg & 7) <&s 24) | ((sub & 63) <&s 16) | ((fbit & 1) <&s 15) | (((b_reg >&s 3) & 7) <&s 12) | ((c_reg & 63) <&s 6) | (a_reg & 63);
+}
+# encode F32_GEN4 / F32_EXT5 register-u6 (P=01): op<.f> a, b, u6
+$fn: as_arc_gen_u6(int64 maj, int64 sub, int64 fbit, int64 a_reg, int64 b_reg, int64 u6) -> int64 {
+    $ret ((maj & 31) <&s 27) | ((b_reg & 7) <&s 24) | (1 <&s 22) | ((sub & 63) <&s 16) | ((fbit & 1) <&s 15) | (((b_reg >&s 3) & 7) <&s 12) | ((u6 & 63) <&s 6) | (a_reg & 63);
+}
+# encode F32_GEN4 / F32_EXT5 register-s12 (P=10): op<.f> b, b, s12
+$fn: as_arc_gen_s12(int64 maj, int64 sub, int64 fbit, int64 b_reg, int64 s12) -> int64 {
+    $var: int64 u <- s12 & 4095;
+    $ret ((maj & 31) <&s 27) | ((b_reg & 7) <&s 24) | (2 <&s 22) | ((sub & 63) <&s 16) | ((fbit & 1) <&s 15) | (((b_reg >&s 3) & 7) <&s 12) | ((u & 63) <&s 6) | ((u >&s 6) & 63);
+}
+# emit a 32-bit middle-endian limm word (constant or symbolic with MVC_ARC_ME32 relocation)
+$fn: as_arc_limm(ptr cx, ptr a, ptr e) -> void {
+    $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+    $var: int64 v <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $if (as_is_number(e)) { v <- rd(e, EX_VALUE); }
+        $else { as_relocation(cx, a, at, MVC_ARC_ME32, rdp(e, EX_PLUS), rd(e, EX_VALUE)); }
+    }
+    as_arc_me32(cx, a, v);
+}
+# emit 3-operand ALU instruction: op<.f> a, b, c/u6/s12/limm (major 0x04 or 0x05)
+$fn: as_arc_dop3(ptr cx, ptr a, int64 maj, int64 sub, int64 fbit, ptr ops) -> void {
+    $if (list_len(ops) != 3) { as_fail(cx, a, "this ARCv2 instruction takes three operands", ""); }
+    $var: int64 ra <- as_arc_req_reg(cx, a, list_get(ops, 0) as ptr);
+    $var: int64 rb <- as_arc_req_reg(cx, a, list_get(ops, 1) as ptr);
+    $var: ptr op2 <- list_get(ops, 2) as ptr;
+    $var: int64 rc <- as_arc_reg(op2);
+    $if (rc >= 0) {
+        as_arc_me32(cx, a, as_arc_gen_reg(maj, sub, fbit, ra, rb, rc));
+        $ret;
+    }
+    $var: ptr e <- as_expression(cx, a, op2);
+    $if (as_is_number(e)) {
+        $var: int64 v <- rd(e, EX_VALUE);
+        $if (v >= 0 && v <= 63) {
+            as_arc_me32(cx, a, as_arc_gen_u6(maj, sub, fbit, ra, rb, v));
+            $ret;
+        }
+        $if (ra == rb && v >= -2048 && v <= 2047) {
+            as_arc_me32(cx, a, as_arc_gen_s12(maj, sub, fbit, rb, v));
+            $ret;
+        }
+    }
+    as_arc_me32(cx, a, as_arc_gen_reg(maj, sub, fbit, ra, rb, 62));
+    as_arc_limm(cx, a, e);
+}
+# emit 2-operand MOV (sub=0x0A) or CMP (sub=0x0C, F=1): op b, c/u6/s12/limm
+$fn: as_arc_mov_cmp(ptr cx, ptr a, int64 sub, int64 fbit, ptr ops) -> void {
+    $if (list_len(ops) != 2) { as_fail(cx, a, "this ARCv2 instruction takes two operands", ""); }
+    $var: int64 rb <- as_arc_req_reg(cx, a, list_get(ops, 0) as ptr);
+    $var: ptr op1 <- list_get(ops, 1) as ptr;
+    $var: int64 rc <- as_arc_reg(op1);
+    $if (rc >= 0) {
+        as_arc_me32(cx, a, as_arc_gen_reg(4, sub, fbit, 0, rb, rc));
+        $ret;
+    }
+    $var: ptr e <- as_expression(cx, a, op1);
+    $if (as_is_number(e)) {
+        $var: int64 v <- rd(e, EX_VALUE);
+        $if (v >= 0 && v <= 63) {
+            as_arc_me32(cx, a, as_arc_gen_u6(4, sub, fbit, 0, rb, v));
+            $ret;
+        }
+        $if (v >= -2048 && v <= 2047) {
+            as_arc_me32(cx, a, as_arc_gen_s12(4, sub, fbit, rb, v));
+            $ret;
+        }
+    }
+    as_arc_me32(cx, a, as_arc_gen_reg(4, sub, fbit, 0, rb, 62));
+    as_arc_limm(cx, a, e);
+}
+# emit 2-operand SOP instruction in major 0x04 (sub1=0x2F, a=sop_code): op<.f> b, c/u6/limm
+$fn: as_arc_sop(ptr cx, ptr a, int64 sop, int64 fbit, ptr ops) -> void {
+    $if (list_len(ops) != 2) { as_fail(cx, a, "this ARCv2 single-operand instruction takes two operands", ""); }
+    $var: int64 rb <- as_arc_req_reg(cx, a, list_get(ops, 0) as ptr);
+    $var: ptr op1 <- list_get(ops, 1) as ptr;
+    $var: int64 rc <- as_arc_reg(op1);
+    $if (rc >= 0) {
+        as_arc_me32(cx, a, as_arc_gen_reg(4, 47, fbit, sop, rb, rc));
+        $ret;
+    }
+    $var: ptr e <- as_expression(cx, a, op1);
+    $if (as_is_number(e)) {
+        $var: int64 v <- rd(e, EX_VALUE);
+        $if (v >= 0 && v <= 63) {
+            as_arc_me32(cx, a, as_arc_gen_u6(4, 47, fbit, sop, rb, v));
+            $ret;
+        }
+    }
+    as_arc_me32(cx, a, as_arc_gen_reg(4, 47, fbit, sop, rb, 62));
+    as_arc_limm(cx, a, e);
+}
+# strip surrounding brackets [text] -> inner text, or null
+$fn: as_arc_brackets(ptr cx, ptr text) -> ptr {
+    $var: int64 n <- str_len(text);
+    $if (n < 2 || byte_at(text, 0) != 91 || byte_at(text, n - 1) != 93) { $ret 0 as ptr; }
+    $ret as_trimmed(cx, text + 1, n - 2);
+}
+# emit LR b, [aux] (sub=0x2A) or SR b, [aux] (sub=0x2B)
+$fn: as_arc_aux(ptr cx, ptr a, int64 sub, ptr ops) -> void {
+    $if (list_len(ops) != 2) { as_fail(cx, a, "lr/sr takes two operands: reg, [aux]", ""); }
+    $var: int64 rb <- as_arc_req_reg(cx, a, list_get(ops, 0) as ptr);
+    $var: ptr inner <- as_arc_brackets(cx, list_get(ops, 1) as ptr);
+    $if (inner as int64 == 0) { as_fail(cx, a, "lr/sr auxiliary operand must be in [brackets]", list_get(ops, 1) as ptr); }
+    $var: int64 rc <- as_arc_reg(inner);
+    $if (rc >= 0) {
+        as_arc_me32(cx, a, as_arc_gen_reg(4, sub, 0, 0, rb, rc));
+        $ret;
+    }
+    $var: ptr e <- as_expression(cx, a, inner);
+    $if (as_is_number(e)) {
+        $var: int64 v <- rd(e, EX_VALUE);
+        $if (v >= 0 && v <= 63) {
+            as_arc_me32(cx, a, as_arc_gen_u6(4, sub, 0, 0, rb, v));
+            $ret;
+        }
+        $if (v >= -2048 && v <= 2047) {
+            as_arc_me32(cx, a, as_arc_gen_s12(4, sub, 0, rb, v));
+            $ret;
+        }
+    }
+    as_arc_me32(cx, a, as_arc_gen_reg(4, sub, 0, 0, rb, 62));
+    as_arc_limm(cx, a, e);
+}
+# emit LD<zz><.x><.aa><.di> (is_store=0, major 0x02) or ST<zz><.aa><.di> (is_store=1, major 0x03)
+# accepts 2 operands: reg, [base] / [limm] OR 3 operands (split on comma): reg, [base, s9]
+$fn: as_arc_ldst(ptr cx, ptr a, int64 is_store, int64 zz, int64 xbit, int64 aa, int64 di, ptr ops) -> void {
+    $var: int64 nops <- list_len(ops);
+    $if (nops != 2 && nops != 3) { as_fail(cx, a, "ARCv2 load/store takes reg, [base] or reg, [base, s9]", ""); }
+    $var: int64 reg <- as_arc_req_reg(cx, a, list_get(ops, 0) as ptr);
+    $var: int64 rb <- 0;
+    $var: int64 s9 <- 0;
+    $var: int64 has_limm <- 0;
+    $var: ptr limm_e <- 0 as ptr;
+    $if (nops == 2) {
+        $var: ptr inner <- as_arc_brackets(cx, list_get(ops, 1) as ptr);
+        $if (inner as int64 == 0) { as_fail(cx, a, "ARCv2 memory operand must be in [brackets]", list_get(ops, 1) as ptr); }
+        rb <- as_arc_reg(inner);
+        $if (rb < 0) {
+            $if (aa != 0) { as_fail(cx, a, "address writeback (.aw/.ab) cannot use a long immediate base", inner); }
+            rb <- 62;
+            has_limm <- 1;
+            limm_e <- as_expression(cx, a, inner);
+        }
+    } $else {
+        $var: ptr p1 <- list_get(ops, 1) as ptr;
+        $var: ptr p2 <- list_get(ops, 2) as ptr;
+        $var: int64 n1 <- str_len(p1);
+        $var: int64 n2 <- str_len(p2);
+        $if (n1 < 2 || byte_at(p1, 0) != 91 || n2 < 2 || byte_at(p2, n2 - 1) != 93) {
+            as_fail(cx, a, "ARCv2 memory operand must be [base, s9]", p1);
+        }
+        $var: ptr btext <- as_trimmed(cx, p1 + 1, n1 - 1);
+        $var: ptr otext <- as_trimmed(cx, p2, n2 - 1);
+        rb <- as_arc_req_reg(cx, a, btext);
+        s9 <- as_constant(cx, a, otext, -256, 255);
+    }
+    $var: int64 u9 <- s9 & 511;
+    $var: int64 w <- 0;
+    $if (is_store == 0) {
+        # F32_LD_OFFSET: 00010 bbb s[7:0] s8 BBB D aa ZZ X AAAAAA
+        w <- (2 <&s 27) | ((rb & 7) <&s 24) | ((u9 & 255) <&s 16) | (((u9 >&s 8) & 1) <&s 15) | (((rb >&s 3) & 7) <&s 12) | ((di & 1) <&s 11) | ((aa & 3) <&s 9) | ((zz & 3) <&s 7) | ((xbit & 1) <&s 6) | (reg & 63);
+    } $else {
+        # F32_ST_OFFSET: 00011 bbb s[7:0] s8 BBB CCCCCC D aa ZZ 0
+        w <- (3 <&s 27) | ((rb & 7) <&s 24) | ((u9 & 255) <&s 16) | (((u9 >&s 8) & 1) <&s 15) | (((rb >&s 3) & 7) <&s 12) | ((reg & 63) <&s 6) | ((di & 1) <&s 5) | ((aa & 3) <&s 3) | ((zz & 3) <&s 1);
+    }
+    as_arc_me32(cx, a, w);
+    $if (has_limm != 0) { as_arc_limm(cx, a, limm_e); }
+}
+# emit B s25 (kind=0, MVC_ARC_S25H_PCREL), BL s25 (kind=1, MVC_ARC_S25W_PCREL), or Bcc s21 (kind=2, MVC_ARC_S21H_PCREL)
+$fn: as_arc_branch(ptr cx, ptr a, int64 kind, int64 cc, ptr target) -> void {
+    $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+    $var: int64 pcl <- at & -4;
+    $var: ptr e <- as_expression(cx, a, target);
+    $var: int64 diff <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr p <- rdp(e, EX_PLUS);
+        $if (p as int64 != 0 && rdp(p, SY_SECTION) as int64 == rdp(a, AS_CURRENT) as int64 && rd(p, SY_BINDING) == 0) {
+            diff <- rd(p, SY_VALUE) + rd(e, EX_VALUE) - pcl;
+            $if (kind == 1) {
+                $if ((diff & 3) != 0) { as_fail(cx, a, "an ARCv2 bl target must be 4-byte aligned", target); }
+                $if (diff < -16777216 || diff > 16777212) { as_fail(cx, a, "an ARCv2 bl target is out of s25 range", target); }
+            } $else $if (kind == 0) {
+                $if ((diff & 1) != 0) { as_fail(cx, a, "an ARCv2 branch target must be 2-byte aligned", target); }
+                $if (diff < -16777216 || diff > 16777214) { as_fail(cx, a, "an ARCv2 b target is out of s25 range", target); }
+            } $else {
+                $if ((diff & 1) != 0) { as_fail(cx, a, "an ARCv2 branch target must be 2-byte aligned", target); }
+                $if (diff < -1048576 || diff > 1048574) { as_fail(cx, a, "an ARCv2 bcc target is out of s21 range", target); }
+            }
+        } $else $if (as_is_number(e)) {
+            diff <- rd(e, EX_VALUE) - pcl;
+            $if (kind == 1) {
+                $if ((diff & 3) != 0) { as_fail(cx, a, "an ARCv2 bl target must be 4-byte aligned", target); }
+                $if (diff < -16777216 || diff > 16777212) { as_fail(cx, a, "an ARCv2 bl target is out of s25 range", target); }
+            } $else $if (kind == 0) {
+                $if ((diff & 1) != 0) { as_fail(cx, a, "an ARCv2 branch target must be 2-byte aligned", target); }
+                $if (diff < -16777216 || diff > 16777214) { as_fail(cx, a, "an ARCv2 b target is out of s25 range", target); }
+            } $else {
+                $if ((diff & 1) != 0) { as_fail(cx, a, "an ARCv2 branch target must be 2-byte aligned", target); }
+                $if (diff < -1048576 || diff > 1048574) { as_fail(cx, a, "an ARCv2 bcc target is out of s21 range", target); }
+            }
+        } $else {
+            $var: int64 rtype <- MVC_ARC_S21H_PCREL;
+            $if (kind == 0) { rtype <- MVC_ARC_S25H_PCREL; }
+            $else $if (kind == 1) { rtype <- MVC_ARC_S25W_PCREL; }
+            as_relocation(cx, a, at, rtype, p, rd(e, EX_VALUE));
+        }
+    }
+    $var: int64 w <- 0;
+    $if (kind == 0) {
+        # B s25: 00000 s[10:1] 1 s[20:11] 0 0 s[24:21]
+        w <- (((diff >&s 1) & 1023) <&s 17) | (1 <&s 16) | (((diff >&s 11) & 1023) <&s 6) | ((diff >&s 21) & 15);
+    } $else $if (kind == 1) {
+        # BL s25: 00001 s[10:2] 10 s[20:11] 0 0 s[24:21]
+        w <- (1 <&s 27) | (((diff >&s 2) & 511) <&s 18) | (2 <&s 16) | (((diff >&s 11) & 1023) <&s 6) | ((diff >&s 21) & 15);
+    } $else {
+        # Bcc s21: 00000 s[10:1] 0 s[20:11] 0 Q[4:0]
+        w <- (((diff >&s 1) & 1023) <&s 17) | (((diff >&s 11) & 1023) <&s 6) | (cc & 31);
+    }
+    as_arc_me32(cx, a, w);
+}
+# map condition suffix to ARCv2 Q[4:0] (Table 6-7), or -1
+$fn: as_arc_cc(ptr name) -> int64 {
+    $if (as_same(name, "al") || as_same(name, "ra")) { $ret 0; }
+    $if (as_same(name, "eq") || as_same(name, "z")) { $ret 1; }
+    $if (as_same(name, "ne") || as_same(name, "nz")) { $ret 2; }
+    $if (as_same(name, "pl") || as_same(name, "p")) { $ret 3; }
+    $if (as_same(name, "mi") || as_same(name, "n")) { $ret 4; }
+    $if (as_same(name, "cs") || as_same(name, "c") || as_same(name, "lo")) { $ret 5; }
+    $if (as_same(name, "cc") || as_same(name, "nc") || as_same(name, "hs")) { $ret 6; }
+    $if (as_same(name, "vs") || as_same(name, "v")) { $ret 7; }
+    $if (as_same(name, "vc") || as_same(name, "nv")) { $ret 8; }
+    $if (as_same(name, "gt")) { $ret 9; }
+    $if (as_same(name, "ge")) { $ret 10; }
+    $if (as_same(name, "lt")) { $ret 11; }
+    $if (as_same(name, "le")) { $ret 12; }
+    $if (as_same(name, "hi")) { $ret 13; }
+    $if (as_same(name, "ls")) { $ret 14; }
+    $if (as_same(name, "pnz")) { $ret 15; }
+    $ret -1;
+}
+# parse load/store mnemonic suffixes: ld/ldb/ldh/st/stb/sth with optional .x, .a/.aw, .ab, .di
+$fn: as_arc_try_ldst(ptr cx, ptr a, ptr word, ptr ops) -> bool {
+    $var: int64 n <- str_len(word);
+    $if (n < 2) { $ret false; }
+    $var: int64 c0 <- as_lower(byte_at(word, 0));
+    $var: int64 c1 <- as_lower(byte_at(word, 1));
+    $var: int64 is_store <- -1;
+    $if (c0 == 108 && c1 == 100) { is_store <- 0; }
+    $else $if (c0 == 115 && c1 == 116) { is_store <- 1; }
+    $else { $ret false; }
+    $var: int64 pos <- 2;
+    $var: int64 zz <- 0;
+    $if (pos < n && byte_at(word, pos) != 46) {
+        $var: int64 c2 <- as_lower(byte_at(word, pos));
+        $if (c2 == 98) { zz <- 1; pos <- pos + 1; }
+        $else $if (c2 == 104 || c2 == 119) { zz <- 2; pos <- pos + 1; }
+        $else { $ret false; }
+    }
+    $if (pos < n && byte_at(word, pos) != 46) { $ret false; }
+    $var: int64 xbit <- 0;
+    $var: int64 aa <- 0;
+    $var: int64 di <- 0;
+    $while (pos < n) {
+        $if (byte_at(word, pos) != 46) { $ret false; }
+        pos <- pos + 1;
+        $var: int64 start <- pos;
+        $while (pos < n && byte_at(word, pos) != 46) { pos <- pos + 1; }
+        $var: ptr suf <- as_trimmed(cx, word + start, pos - start);
+        $if (as_same(suf, "x")) {
+            $if (is_store != 0 || zz == 0) { as_fail(cx, a, ".x sign-extension is only valid on ldb/ldh", word); }
+            xbit <- 1;
+        } $else $if (as_same(suf, "aw") || as_same(suf, "a")) { aa <- 1; }
+        $else $if (as_same(suf, "ab")) { aa <- 2; }
+        $else $if (as_same(suf, "di")) { di <- 1; }
+        $else { $ret false; }
+    }
+    as_arc_ldst(cx, a, is_store, zz, xbit, aa, di, ops);
+    $ret true;
+}
+# ---- instruction dispatch ----------------------------------------------------------------------------------------------------------------
+$fn: as_arc(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    $var: int64 nops <- list_len(ops);
+    # zero-operand system / nop instructions
+    $if (as_same(word, "nop")) {
+        $if (nops != 0) { as_fail(cx, a, "nop takes no operands", ""); }
+        as_arc_me32(cx, a, 642412544);
+        $ret;
+    }
+    $if (as_same(word, "rtie")) {
+        $if (nops != 0) { as_fail(cx, a, "rtie takes no operands", ""); }
+        as_arc_me32(cx, a, 611254335);
+        $ret;
+    }
+    $if (as_same(word, "clri")) {
+        $if (nops == 0) { as_arc_me32(cx, a, as_arc_gen_u6(4, 47, 0, 63, 7, 0)); $ret; }
+        $if (nops != 1) { as_fail(cx, a, "clri takes 0 or 1 operand", ""); }
+        $var: int64 rc <- as_arc_reg(list_get(ops, 0) as ptr);
+        $if (rc >= 0) { as_arc_me32(cx, a, as_arc_gen_reg(4, 47, 0, 63, 7, rc)); $ret; }
+        $var: int64 u6 <- as_constant(cx, a, list_get(ops, 0) as ptr, 0, 63);
+        as_arc_me32(cx, a, as_arc_gen_u6(4, 47, 0, 63, 7, u6));
+        $ret;
+    }
+    $if (as_same(word, "seti")) {
+        $if (nops == 0) { as_arc_me32(cx, a, as_arc_gen_u6(4, 47, 0, 63, 6, 0)); $ret; }
+        $if (nops != 1) { as_fail(cx, a, "seti takes 0 or 1 operand", ""); }
+        $var: int64 rc <- as_arc_reg(list_get(ops, 0) as ptr);
+        $if (rc >= 0) { as_arc_me32(cx, a, as_arc_gen_reg(4, 47, 0, 63, 6, rc)); $ret; }
+        $var: int64 u6 <- as_constant(cx, a, list_get(ops, 0) as ptr, 0, 63);
+        as_arc_me32(cx, a, as_arc_gen_u6(4, 47, 0, 63, 6, u6));
+        $ret;
+    }
+    $if (as_same(word, "flag")) {
+        $if (nops != 1) { as_fail(cx, a, "flag takes one operand", ""); }
+        $var: int64 rc <- as_arc_reg(list_get(ops, 0) as ptr);
+        $if (rc >= 0) { as_arc_me32(cx, a, as_arc_gen_reg(4, 41, 0, 0, 0, rc)); $ret; }
+        $var: int64 u6 <- as_constant(cx, a, list_get(ops, 0) as ptr, 0, 63);
+        as_arc_me32(cx, a, as_arc_gen_u6(4, 41, 0, 0, 0, u6));
+        $ret;
+    }
+    # branches and calls
+    $if (as_same(word, "b")) {
+        $if (nops != 1) { as_fail(cx, a, "b takes one target operand", ""); }
+        as_arc_branch(cx, a, 0, 0, list_get(ops, 0) as ptr);
+        $ret;
+    }
+    $if (as_same(word, "bl")) {
+        $if (nops != 1) { as_fail(cx, a, "bl takes one target operand", ""); }
+        as_arc_branch(cx, a, 1, 0, list_get(ops, 0) as ptr);
+        $ret;
+    }
+    $if (as_same(word, "j") || as_same(word, "jl")) {
+        $if (nops != 1) { as_fail(cx, a, "j/jl takes one operand", ""); }
+        $var: int64 sub <- 32;
+        $if (as_same(word, "jl")) { sub <- 34; }
+        $var: ptr op0 <- list_get(ops, 0) as ptr;
+        $var: ptr inner <- as_arc_brackets(cx, op0);
+        $if (inner as int64 != 0) {
+            $var: int64 rc <- as_arc_req_reg(cx, a, inner);
+            as_arc_me32(cx, a, as_arc_gen_reg(4, sub, 0, 0, 0, rc));
+            $ret;
+        }
+        $var: ptr e <- as_expression(cx, a, op0);
+        as_arc_me32(cx, a, as_arc_gen_reg(4, sub, 0, 0, 0, 62));
+        as_arc_limm(cx, a, e);
+        $ret;
+    }
+    # auxiliary register loads/stores
+    $if (as_same(word, "lr")) { as_arc_aux(cx, a, 42, ops); $ret; }
+    $if (as_same(word, "sr")) { as_arc_aux(cx, a, 43, ops); $ret; }
+    # loads and stores
+    $if (as_arc_try_ldst(cx, a, word, ops)) { $ret; }
+    # strip optional trailing .f for ALU / SOP instructions
+    $var: int64 wn <- str_len(word);
+    $var: int64 fbit <- 0;
+    $var: ptr base <- word;
+    $if (wn > 2 && byte_at(word, wn - 2) == 46 && as_lower(byte_at(word, wn - 1)) == 102) {
+        fbit <- 1;
+        base <- as_trimmed(cx, word, wn - 2);
+    }
+    # 2-operand mov / cmp
+    $if (as_same(base, "mov")) { as_arc_mov_cmp(cx, a, 10, fbit, ops); $ret; }
+    $if (as_same(base, "cmp")) { as_arc_mov_cmp(cx, a, 12, 1, ops); $ret; }
+    # 3-operand ALU (major 0x04)
+    $if (as_same(base, "add")) { as_arc_dop3(cx, a, 4, 0, fbit, ops); $ret; }
+    $if (as_same(base, "adc")) { as_arc_dop3(cx, a, 4, 1, fbit, ops); $ret; }
+    $if (as_same(base, "sub")) { as_arc_dop3(cx, a, 4, 2, fbit, ops); $ret; }
+    $if (as_same(base, "sbc")) { as_arc_dop3(cx, a, 4, 3, fbit, ops); $ret; }
+    $if (as_same(base, "and")) { as_arc_dop3(cx, a, 4, 4, fbit, ops); $ret; }
+    $if (as_same(base, "or")) { as_arc_dop3(cx, a, 4, 5, fbit, ops); $ret; }
+    $if (as_same(base, "bic")) { as_arc_dop3(cx, a, 4, 6, fbit, ops); $ret; }
+    $if (as_same(base, "xor")) { as_arc_dop3(cx, a, 4, 7, fbit, ops); $ret; }
+    $if (as_same(base, "rsub")) { as_arc_dop3(cx, a, 4, 14, fbit, ops); $ret; }
+    $if (as_same(base, "mpy") || as_same(base, "mpylo")) { as_arc_dop3(cx, a, 4, 26, fbit, ops); $ret; }
+    $if (as_same(base, "mpym") || as_same(base, "mpyhi")) { as_arc_dop3(cx, a, 4, 27, fbit, ops); $ret; }
+    $if (as_same(base, "mpymu") || as_same(base, "mpyhiu")) { as_arc_dop3(cx, a, 4, 28, fbit, ops); $ret; }
+    $if (as_same(base, "mpyu") || as_same(base, "mpylou")) { as_arc_dop3(cx, a, 4, 29, fbit, ops); $ret; }
+    # shifts: 3-operand multi-bit (major 0x05) or 2-operand 1-bit (major 0x04 SOP)
+    $if (as_same(base, "asl")) {
+        $if (nops == 3) { as_arc_dop3(cx, a, 5, 0, fbit, ops); $ret; }
+        as_arc_sop(cx, a, 0, fbit, ops);
+        $ret;
+    }
+    $if (as_same(base, "lsr")) {
+        $if (nops == 3) { as_arc_dop3(cx, a, 5, 1, fbit, ops); $ret; }
+        as_arc_sop(cx, a, 2, fbit, ops);
+        $ret;
+    }
+    $if (as_same(base, "asr")) {
+        $if (nops == 3) { as_arc_dop3(cx, a, 5, 2, fbit, ops); $ret; }
+        as_arc_sop(cx, a, 1, fbit, ops);
+        $ret;
+    }
+    # 2-operand SOP (major 0x04)
+    $if (as_same(base, "not")) { as_arc_sop(cx, a, 10, fbit, ops); $ret; }
+    $if (as_same(base, "sexb")) { as_arc_sop(cx, a, 5, fbit, ops); $ret; }
+    $if (as_same(base, "sexh") || as_same(base, "sexw")) { as_arc_sop(cx, a, 6, fbit, ops); $ret; }
+    $if (as_same(base, "extb")) { as_arc_sop(cx, a, 7, fbit, ops); $ret; }
+    $if (as_same(base, "exth") || as_same(base, "extw")) { as_arc_sop(cx, a, 8, fbit, ops); $ret; }
+    # conditional branches b<cc> (e.g. beq, bne, blt, bge, ble, bgt, blo, bhs, bls, bhi)
+    $if (fbit == 0 && wn >= 2 && as_lower(byte_at(word, 0)) == 98) {
+        $var: int64 cc <- as_arc_cc(word + 1);
+        $if (cc >= 0) {
+            $if (nops != 1) { as_fail(cx, a, "a conditional branch takes one target operand", word); }
+            as_arc_branch(cx, a, 2, cc, list_get(ops, 0) as ptr);
+            $ret;
+        }
+    }
+    as_fail(cx, a, "an ARCv2 instruction this assembler does not know", word);
+}

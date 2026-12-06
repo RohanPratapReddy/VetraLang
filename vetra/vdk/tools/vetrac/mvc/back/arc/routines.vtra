@@ -1,0 +1,115 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Synopsys ARC (ARCv2 HS / EM): the weak routines emitted into every assembly unit.
+# Register layout (32-bit little-endian data, 32-bit middle-endian instructions):
+#   r0:r1   : 64-bit accumulator A and return value (r0 = bits 31..0, r1 = bits 63..32)
+#   r2:r3   : 64-bit operand B (r2 = bits 31..0, r3 = bits 63..32)
+#   r4:r5   : 64-bit working / remainder / scratch
+#   r6      : address / pointer scratch
+#   r7      : byte count / shift count / indirect call target (jl [r7])
+#   r8..r11 : helper scratch (r12 is preserved for atomic clri/seti save/restore)
+#   r12     : saved interrupt state across atomic critical sections (clri r12 / seti r12)
+#   r27 (fp): frame pointer (bottom of frame)
+#   r28 (sp): downward-growing hardware stack pointer (4-byte aligned)
+#   r29     : ilink (interrupt link register)
+#   r31     : blink (branch link register)
+
+$fn: arc_routine(ptr cx, ptr name, ptr body) -> void {
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    out_line(cx, body);
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+# ---- alignment-safe memory access, width extensions and fits checks ---------------------------------------------------------------------
+$fn: arc_routines_move(ptr cx) -> void {
+    # load r7 bytes (1, 2, 4, or 8) from [r6] into r1:r0 (zero-extended, byte-by-byte for alignment safety; preserves r12)
+    arc_routine(cx, "mvc_arc_load",
+        "    ldb.ab r0, [r6, 1]\n    mov r1, 0\n    sub.f r7, r7, 1\n    beq .Larc_ld_done\n    ldb.ab r8, [r6, 1]\n    asl r8, r8, 8\n    or r0, r0, r8\n    sub.f r7, r7, 1\n    beq .Larc_ld_done\n    ldb.ab r8, [r6, 1]\n    asl r8, r8, 16\n    or r0, r0, r8\n    ldb.ab r8, [r6, 1]\n    asl r8, r8, 24\n    or r0, r0, r8\n    sub.f r7, r7, 2\n    beq .Larc_ld_done\n    ldb.ab r1, [r6, 1]\n    ldb.ab r8, [r6, 1]\n    asl r8, r8, 8\n    or r1, r1, r8\n    ldb.ab r8, [r6, 1]\n    asl r8, r8, 16\n    or r1, r1, r8\n    ldb.ab r8, [r6, 1]\n    asl r8, r8, 24\n    or r1, r1, r8\n.Larc_ld_done:\n    j [blink]");
+    # store r7 bytes (1, 2, 4, or 8) from r1:r0 to [r6] (preserves r1:r0 and r12, byte-by-byte for alignment safety)
+    arc_routine(cx, "mvc_arc_store",
+        "    mov r8, r0\n    stb.ab r8, [r6, 1]\n    sub.f r7, r7, 1\n    beq .Larc_st_done\n    lsr r8, r8, 8\n    stb.ab r8, [r6, 1]\n    sub.f r7, r7, 1\n    beq .Larc_st_done\n    lsr r8, r8, 8\n    stb.ab r8, [r6, 1]\n    lsr r8, r8, 8\n    stb.ab r8, [r6, 1]\n    sub.f r7, r7, 2\n    beq .Larc_st_done\n    mov r8, r1\n    stb.ab r8, [r6, 1]\n    lsr r8, r8, 8\n    stb.ab r8, [r6, 1]\n    lsr r8, r8, 8\n    stb.ab r8, [r6, 1]\n    lsr r8, r8, 8\n    stb.ab r8, [r6, 1]\n.Larc_st_done:\n    j [blink]");
+    # copy r7 bytes (> 0) from [r4] to [r6]
+    arc_routine(cx, "mvc_arc_copy",
+        ".Larc_cp:\n    ldb.ab r8, [r4, 1]\n    stb.ab r8, [r6, 1]\n    sub.f r7, r7, 1\n    bne .Larc_cp\n    j [blink]");
+    # clear r7 bytes (> 0) at [r6]
+    arc_routine(cx, "mvc_arc_clear",
+        "    mov r8, 0\n.Larc_cl:\n    stb.ab r8, [r6, 1]\n    sub.f r7, r7, 1\n    bne .Larc_cl\n    j [blink]");
+    # zero/sign extend r1:r0 from 1, 2, or 4 bytes
+    arc_routine(cx, "mvc_arc_zx1", "    extb r0, r0\n    mov r1, 0\n    j [blink]");
+    arc_routine(cx, "mvc_arc_zx2", "    exth r0, r0\n    mov r1, 0\n    j [blink]");
+    arc_routine(cx, "mvc_arc_zx4", "    mov r1, 0\n    j [blink]");
+    arc_routine(cx, "mvc_arc_sx1", "    sexb r0, r0\n    asr r1, r0, 31\n    j [blink]");
+    arc_routine(cx, "mvc_arc_sx2", "    sexh r0, r0\n    asr r1, r0, 31\n    j [blink]");
+    arc_routine(cx, "mvc_arc_sx4", "    asr r1, r0, 31\n    j [blink]");
+    # fits checks: set Z=1 (beq) iff r1:r0 fits width, Z=0 if overflow (preserves r1:r0)
+    arc_routine(cx, "mvc_arc_fits_u1",
+        "    extb r8, r0\n    xor r8, r8, r0\n    or.f r8, r8, r1\n    j [blink]");
+    arc_routine(cx, "mvc_arc_fits_u2",
+        "    exth r8, r0\n    xor r8, r8, r0\n    or.f r8, r8, r1\n    j [blink]");
+    arc_routine(cx, "mvc_arc_fits_u4",
+        "    cmp r1, 0\n    j [blink]");
+    arc_routine(cx, "mvc_arc_fits_s1",
+        "    sexb r8, r0\n    asr r9, r8, 31\n    xor r8, r8, r0\n    xor r9, r9, r1\n    or.f r8, r8, r9\n    j [blink]");
+    arc_routine(cx, "mvc_arc_fits_s2",
+        "    sexh r8, r0\n    asr r9, r8, 31\n    xor r8, r8, r0\n    xor r9, r9, r1\n    or.f r8, r8, r9\n    j [blink]");
+    arc_routine(cx, "mvc_arc_fits_s4",
+        "    asr r8, r0, 31\n    cmp r8, r1\n    j [blink]");
+}
+# ---- 64-bit arithmetic, comparisons, shifts, multiply, divide ---------------------------------------------------------------------------
+$fn: arc_routines_math(ptr cx) -> void {
+    # A <- A + B; C=1 iff unsigned carry, V=1 iff signed 64-bit overflow (preserves r12)
+    arc_routine(cx, "mvc_arc_add",
+        "    add.f r0, r0, r2\n    adc.f r1, r1, r3\n    j [blink]");
+    # A <- A - B; C=1 iff unsigned borrow (A < B), V=1 iff signed 64-bit overflow (preserves r12)
+    arc_routine(cx, "mvc_arc_sub",
+        "    sub.f r0, r0, r2\n    sbc.f r1, r1, r3\n    j [blink]");
+    # A <- -A; V=1 iff A was INT64_MIN (signed 64-bit overflow)
+    arc_routine(cx, "mvc_arc_neg",
+        "    mov r8, 0\n    sub.f r0, r8, r0\n    sbc.f r1, r8, r1\n    j [blink]");
+    # signed 64-bit A < B: sets r0 = 1 iff signed A < B else 0
+    arc_routine(cx, "mvc_arc_cmp_slt",
+        "    cmp r1, r3\n    bne .Larc_slt_hi\n    cmp r0, r2\n    blo .Larc_slt_yes\n    mov r0, 0\n    j [blink]\n.Larc_slt_hi:\n    blt .Larc_slt_yes\n    mov r0, 0\n    j [blink]\n.Larc_slt_yes:\n    mov r0, 1\n    j [blink]");
+    # shift count check: r7 holds bit limit; checks unsigned 64-bit r3:r2 < r7; if ok sets r7=r2 and Z=0 (bne), else Z=1 (beq)
+    arc_routine(cx, "mvc_arc_count",
+        "    cmp r3, 0\n    bne .Larc_cnt_bad\n    cmp r2, r7\n    bhs .Larc_cnt_bad\n    mov r7, r2\n    mov r8, 1\n    cmp r8, 0\n    j [blink]\n.Larc_cnt_bad:\n    mov r8, 0\n    cmp r8, 0\n    j [blink]");
+    # 64-bit shifts of r1:r0 by r7 bits
+    arc_routine(cx, "mvc_arc_shl",
+        "    cmp r7, 0\n    beq .Larc_shl_done\n.Larc_shl:\n    lsr r8, r0, 31\n    asl r0, r0, 1\n    asl r1, r1, 1\n    or r1, r1, r8\n    sub.f r7, r7, 1\n    bne .Larc_shl\n.Larc_shl_done:\n    j [blink]");
+    arc_routine(cx, "mvc_arc_shr",
+        "    cmp r7, 0\n    beq .Larc_shr_done\n.Larc_shr:\n    asl r8, r1, 31\n    lsr r0, r0, 1\n    lsr r1, r1, 1\n    or r0, r0, r8\n    sub.f r7, r7, 1\n    bne .Larc_shr\n.Larc_shr_done:\n    j [blink]");
+    arc_routine(cx, "mvc_arc_sar",
+        "    cmp r7, 0\n    beq .Larc_sar_done\n.Larc_sar:\n    asl r8, r1, 31\n    lsr r0, r0, 1\n    asr r1, r1, 1\n    or r0, r0, r8\n    sub.f r7, r7, 1\n    bne .Larc_sar\n.Larc_sar_done:\n    j [blink]");
+    # 64-bit multiply: r1:r0 <- r1:r0 * r3:r2 (low 64 bits via MPYU + MPYMU + MPY)
+    arc_routine(cx, "mvc_arc_mul",
+        "    mov r8, r0\n    mov r9, r1\n    mpyu r0, r8, r2\n    mpymu r1, r8, r2\n    mpy r10, r8, r3\n    add r1, r1, r10\n    mpy r10, r9, r2\n    add r1, r1, r10\n    j [blink]");
+    # test INT64_MIN / -1: returns Z=1 iff A == 0x8000000000000000 && B == -1 (preserves r1:r0, r3:r2)
+    arc_routine(cx, "mvc_arc_smallest",
+        "    cmp r0, 0\n    bne .Larc_sm_no\n    cmp r1, -2147483648\n    bne .Larc_sm_no\n    and r8, r2, r3\n    cmp r8, -1\n    j [blink]\n.Larc_sm_no:\n    mov r8, 1\n    cmp r8, 0\n    j [blink]");
+    # 64-bit unsigned restoring divide: r1:r0 / r3:r2 -> quotient in r1:r0, remainder in r5:r4
+    arc_routine(cx, "mvc_arc_div",
+        "    mov r4, 0\n    mov r5, 0\n    mov r8, 64\n.Larc_div:\n    lsr r9, r1, 31\n    lsr r10, r0, 31\n    asl r0, r0, 1\n    asl r1, r1, 1\n    or r1, r1, r10\n    lsr r10, r4, 31\n    asl r4, r4, 1\n    or r4, r4, r9\n    asl r5, r5, 1\n    or r5, r5, r10\n    sub.f r9, r4, r2\n    sbc.f r10, r5, r3\n    blo .Larc_div_next\n    mov r4, r9\n    mov r5, r10\n    or r0, r0, 1\n.Larc_div_next:\n    sub.f r8, r8, 1\n    bne .Larc_div\n    j [blink]");
+    # signed truncating divide: r1:r0 / r3:r2 -> quotient in r1:r0, remainder in r5:r4
+    arc_routine(cx, "mvc_arc_div_signed",
+        "    st.aw blink, [sp, -4]\n    mov r11, 0\n    cmp r1, 0\n    bge .Larc_ds_apos\n    mov r11, 3\n    mov r8, 0\n    sub.f r0, r8, r0\n    sbc r1, r8, r1\n.Larc_ds_apos:\n    cmp r3, 0\n    bge .Larc_ds_bpos\n    xor r11, r11, 1\n    mov r8, 0\n    sub.f r2, r8, r2\n    sbc r3, r8, r3\n.Larc_ds_bpos:\n    st.aw r11, [sp, -4]\n    bl mvc_arc_div\n    ld.ab r11, [sp, 4]\n    and.f r8, r11, 1\n    beq .Larc_ds_qok\n    mov r8, 0\n    sub.f r0, r8, r0\n    sbc r1, r8, r1\n.Larc_ds_qok:\n    and.f r8, r11, 2\n    beq .Larc_ds_done\n    mov r8, 0\n    sub.f r4, r8, r4\n    sbc r5, r8, r5\n.Larc_ds_done:\n    ld.ab blink, [sp, 4]\n    j [blink]");
+    # signed floor divide: r1:r0 // r3:r2 -> quotient in r1:r0, remainder in r5:r4
+    arc_routine(cx, "mvc_arc_div_floor",
+        "    st.aw blink, [sp, -4]\n    st.aw r2, [sp, -4]\n    st.aw r3, [sp, -4]\n    xor r8, r1, r3\n    st.aw r8, [sp, -4]\n    bl mvc_arc_div_signed\n    ld.ab r8, [sp, 4]\n    ld.ab r3, [sp, 4]\n    ld.ab r2, [sp, 4]\n    or.f r9, r4, r5\n    beq .Larc_df_done\n    cmp r8, 0\n    bge .Larc_df_done\n    add.f r4, r4, r2\n    adc r5, r5, r3\n    sub.f r0, r0, 1\n    sbc r1, r1, 0\n.Larc_df_done:\n    ld.ab blink, [sp, 4]\n    j [blink]");
+}
+# ---- development trap report ------------------------------------------------------------------------------------------------------------
+$fn: arc_routines_report(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    # r4 = kind (u32), r5 = file (*char8), r6 = line (u32)
+    arc_routine(cx, "mvc_arc_report_stack",
+        "    mov sp, __mvc_stack_top\n    b mvc_arc_report");
+    arc_routine(cx, "mvc_arc_report",
+        "    clri\n    st.aw r6, [sp, -4]\n    st.aw r5, [sp, -4]\n    st.aw r4, [sp, -4]\n    bl mvc_trap_report\n.Larc_rep_stay:\n    b .Larc_rep_stay");
+}
+$fn: arc_runtime(ptr cx) -> void {
+    out_line(cx, "    .section .text,\"ax\",%progbits");
+    arc_routines_move(cx);
+    arc_routines_math(cx);
+    arc_routines_report(cx);
+}
