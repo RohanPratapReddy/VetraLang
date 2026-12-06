@@ -1,0 +1,517 @@
+# --- macOS x86_64 OS helpers, SHA-256 ad-hoc signer & Mach-O 64-bit PIE writer (v0.0.1) ---
+# Links /usr/lib/libSystem.B.dylib via __DATA_CONST,__got (7 slots):
+#   0: _open   1: _read   2: _write   3: _close   4: _fchmod   5: _mmap   6: _exit
+#
+# Scalar state slots used (free in v0.0.1 & v0.0.2):
+#   704: mac_got_pcnt   712: mac_entry_off
+#   720: mac_rt_open    728: mac_rt_read   736: mac_rt_write
+#   744: mac_rt_close   752: mac_rt_fchmod 760: mac_rt_mmap   768: mac_rt_exit
+# Scratch memory used:
+#   st + 0xA4000 : SHA-256 K[64] (512B), W[64] (512B), H[8] (64B), blk (64B), digest (32B)
+#   st + 0xA6000 : GOT patch table (code_off, slot) pairs (16 bytes each)
+
+$fn: mac_up(int64 v) -> int64 {
+    $ret (v + 16383) & (0 - 16384);
+}
+
+$fn: mac_store_u32(ptr p, int64 v) -> void {
+    store_u8(p + 0, v & 255);
+    store_u8(p + 1, (v >&s 8) & 255);
+    store_u8(p + 2, (v >&s 16) & 255);
+    store_u8(p + 3, (v >&s 24) & 255);
+}
+
+$fn: mac_store_be32(ptr p, int64 v) -> void {
+    store_u8(p + 0, (v >&s 24) & 255);
+    store_u8(p + 1, (v >&s 16) & 255);
+    store_u8(p + 2, (v >&s 8) & 255);
+    store_u8(p + 3, v & 255);
+}
+
+$fn: mac_store_be64(ptr p, int64 v) -> void {
+    mac_store_be32(p + 0, (v >&s 32) & 0xFFFFFFFF);
+    mac_store_be32(p + 4, v & 0xFFFFFFFF);
+}
+
+$fn: mac_load_be32(ptr p) -> int64 {
+    $var: int64 b0 <- load_u8(p + 0);
+    $var: int64 b1 <- load_u8(p + 1);
+    $var: int64 b2 <- load_u8(p + 2);
+    $var: int64 b3 <- load_u8(p + 3);
+    $ret (b0 <&s 24) | (b1 <&s 16) | (b2 <&s 8) | b3;
+}
+
+$fn: mac_hex_digit(int64 c) -> int64 {
+    $if (c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+$fn: mac_got_patch_add(ptr st, int64 off, int64 slot) -> void {
+    $var: int64 n <- sg(st, 704);
+    store_i64(st + 0xA6000 + n * 16, off);
+    store_i64(st + 0xA6000 + n * 16 + 8, slot);
+    ss(st, 704, n + 1);
+}
+
+$fn: mac_hex(ptr st, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        $var: int64 c <- load_u8(s + i);
+        $var: int64 d <- load_u8(s + i + 1);
+        $if (c == 33) {
+            emit_u8(st, 0xFF); emit_u8(st, 0x15);
+            mac_got_patch_add(st, sg(st, 72), d - 48);
+            emit_u32(st, 0);
+        } $else {
+            emit_u8(st, (mac_hex_digit(c) <&s 4) | mac_hex_digit(d));
+        }
+        i <- i + 2;
+    }
+}
+
+$fn: mac_call_rt(ptr st, int64 rt_off) -> void {
+    emit_u8(st, 0xE8);
+    emit_u32(st, rt_off - (sg(st, 72) + 4));
+}
+
+$fn: mac_emit_runtimes(ptr st) -> void {
+    ss(st, 704, 0);
+
+    # rt_open(rdi=path, rsi=flags, rdx=mode) -> rax = fd or -1
+    # Translates Linux O_CREAT(0x40)->0x200, O_TRUNC(0x200)->0x400, O_EXCL(0x80)->0x800, O_APPEND(0x400)->0x8
+    ss(st, 720, sg(st, 72));
+    mac_hex(st, "554889e54883e4f089f083e003f7c64000000074050d00020000f7c60002000074050d00040000f7c68000000074050d00080000f7c600040000740383c80889c631c0!04863c04889ec5dc3");
+
+    # rt_read(rdi=fd, rsi=buf, rdx=len) -> rax
+    ss(st, 728, sg(st, 72));
+    mac_hex(st, "554889e54883e4f0!14889ec5dc3");
+
+    # rt_write(rdi=fd, rsi=buf, rdx=len) -> rax
+    ss(st, 736, sg(st, 72));
+    mac_hex(st, "554889e54883e4f0!24889ec5dc3");
+
+    # rt_close(rdi=fd) -> rax
+    ss(st, 744, sg(st, 72));
+    mac_hex(st, "554889e54883e4f0!34863c04889ec5dc3");
+
+    # rt_fchmod(rdi=fd, rsi=mode) -> rax
+    ss(st, 752, sg(st, 72));
+    mac_hex(st, "554889e54883e4f0!44863c04889ec5dc3");
+
+    # rt_mmap(rdi=len) -> rax = _mmap(0, len, 3, 0x1002, -1, 0)
+    ss(st, 760, sg(st, 72));
+    mac_hex(st, "554889e54883e4f04889fe31ffba03000000b90210000049c7c0ffffffff4531c9!54889ec5dc3");
+
+    # rt_exit(rdi=code) -> noreturn
+    ss(st, 768, sg(st, 72));
+    mac_hex(st, "4883e4f0!60f0b");
+}
+
+$fn: mac_emit_sys_open(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC2);
+    emit_u8(st, 0x5E); emit_u8(st, 0x5F);
+    mac_call_rt(st, sg(st, 720));
+}
+
+$fn: mac_emit_sys_rw(ptr st, int64 is_write) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC2);
+    emit_u8(st, 0x5E); emit_u8(st, 0x5F);
+    $if (is_write == 1) { mac_call_rt(st, sg(st, 736)); }
+    $else { mac_call_rt(st, sg(st, 728)); }
+}
+
+$fn: mac_emit_sys_close(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+    mac_call_rt(st, sg(st, 744));
+}
+
+$fn: mac_emit_sys_fchmod(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC6);
+    emit_u8(st, 0x5F);
+    mac_call_rt(st, sg(st, 752));
+}
+
+$fn: mac_emit_sys_mmap(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+    mac_call_rt(st, sg(st, 760));
+}
+
+$fn: mac_emit_sys_exit(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+    mac_call_rt(st, sg(st, 768));
+}
+
+$fn: mac_emit_entry_args(ptr st) -> void {
+    mac_emit_runtimes(st);
+    ss(st, 712, sg(st, 72));
+    # dyld LC_MAIN passes rdi=argc, rsi=argv; align rsp to 16 before call main
+    emit_u8(st, 0x48); emit_u8(st, 0x83); emit_u8(st, 0xE4); emit_u8(st, 0xF0);
+}
+
+$fn: mac_patch_str(ptr st, int64 pos, int64 cpos, int64 ro) -> void {
+    $var: int64 text_size <- mac_up(16384 + cpos);
+    $var: int64 disp <- (text_size + ro) - (16384 + pos + 4);
+    mac_store_u32(st + 0x1000000 + pos, disp);
+}
+
+# --- Pure L0 SHA-256 (FIPS 180-4) for LC_UUID and LC_CODE_SIGNATURE ---
+$fn: mac_rotr32(int64 x, int64 n) -> int64 {
+    $var: int64 u <- x & 0xFFFFFFFF;
+    $ret ((u >&s n) | ((u <&s (32 - n)) & 0xFFFFFFFF)) & 0xFFFFFFFF;
+}
+
+$fn: mac_sha_init_k(ptr kt) -> void {
+    store_i64(kt + 0, 0x428a2f98); store_i64(kt + 8, 0x71374491); store_i64(kt + 16, 0xb5c0fbcf); store_i64(kt + 24, 0xe9b5dba5);
+    store_i64(kt + 32, 0x3956c25b); store_i64(kt + 40, 0x59f111f1); store_i64(kt + 48, 0x923f82a4); store_i64(kt + 56, 0xab1c5ed5);
+    store_i64(kt + 64, 0xd807aa98); store_i64(kt + 72, 0x12835b01); store_i64(kt + 80, 0x243185be); store_i64(kt + 88, 0x550c7dc3);
+    store_i64(kt + 96, 0x72be5d74); store_i64(kt + 104, 0x80deb1fe); store_i64(kt + 112, 0x9bdc06a7); store_i64(kt + 120, 0xc19bf174);
+    store_i64(kt + 128, 0xe49b69c1); store_i64(kt + 136, 0xefbe4786); store_i64(kt + 144, 0x0fc19dc6); store_i64(kt + 152, 0x240ca1cc);
+    store_i64(kt + 160, 0x2de92c6f); store_i64(kt + 168, 0x4a7484aa); store_i64(kt + 176, 0x5cb0a9dc); store_i64(kt + 184, 0x76f988da);
+    store_i64(kt + 192, 0x983e5152); store_i64(kt + 200, 0xa831c66d); store_i64(kt + 208, 0xb00327c8); store_i64(kt + 216, 0xbf597fc7);
+    store_i64(kt + 224, 0xc6e00bf3); store_i64(kt + 232, 0xd5a79147); store_i64(kt + 240, 0x06ca6351); store_i64(kt + 248, 0x14292967);
+    store_i64(kt + 256, 0x27b70a85); store_i64(kt + 264, 0x2e1b2138); store_i64(kt + 272, 0x4d2c6dfc); store_i64(kt + 280, 0x53380d13);
+    store_i64(kt + 288, 0x650a7354); store_i64(kt + 296, 0x766a0abb); store_i64(kt + 304, 0x81c2c92e); store_i64(kt + 312, 0x92722c85);
+    store_i64(kt + 320, 0xa2bfe8a1); store_i64(kt + 328, 0xa81a664b); store_i64(kt + 336, 0xc24b8b70); store_i64(kt + 344, 0xc76c51a3);
+    store_i64(kt + 352, 0xd192e819); store_i64(kt + 360, 0xd6990624); store_i64(kt + 368, 0xf40e3585); store_i64(kt + 376, 0x106aa070);
+    store_i64(kt + 384, 0x19a4c116); store_i64(kt + 392, 0x1e376c08); store_i64(kt + 400, 0x2748774c); store_i64(kt + 408, 0x34b0bcb5);
+    store_i64(kt + 416, 0x391c0cb3); store_i64(kt + 424, 0x4ed8aa4a); store_i64(kt + 432, 0x5b9cca4f); store_i64(kt + 440, 0x682e6ff3);
+    store_i64(kt + 448, 0x748f82ee); store_i64(kt + 456, 0x78a5636f); store_i64(kt + 464, 0x84c87814); store_i64(kt + 472, 0x8cc70208);
+    store_i64(kt + 480, 0x90befffa); store_i64(kt + 488, 0xa4506ceb); store_i64(kt + 496, 0xbef9a3f7); store_i64(kt + 504, 0xc67178f2);
+}
+
+$fn: mac_sha_compress(ptr st, ptr blk) -> void {
+    $var: ptr kt <- st + 0xA4000;
+    $var: ptr wt <- st + 0xA4200;
+    $var: ptr ht <- st + 0xA4400;
+    $var: int64 i <- 0;
+    $while (i < 16) {
+        store_i64(wt + i * 8, mac_load_be32(blk + i * 4));
+        i <- i + 1;
+    }
+    $while (i < 64) {
+        $var: int64 w15 <- load_i64(wt + (i - 15) * 8);
+        $var: int64 s0 <- mac_rotr32(w15, 7) ^ mac_rotr32(w15, 18) ^ ((w15 & 0xFFFFFFFF) >&s 3);
+        $var: int64 w2 <- load_i64(wt + (i - 2) * 8);
+        $var: int64 s1 <- mac_rotr32(w2, 17) ^ mac_rotr32(w2, 19) ^ ((w2 & 0xFFFFFFFF) >&s 10);
+        $var: int64 wv <- (load_i64(wt + (i - 16) * 8) + s0 + load_i64(wt + (i - 7) * 8) + s1) & 0xFFFFFFFF;
+        store_i64(wt + i * 8, wv);
+        i <- i + 1;
+    }
+    $var: int64 a <- load_i64(ht + 0);
+    $var: int64 b <- load_i64(ht + 8);
+    $var: int64 c <- load_i64(ht + 16);
+    $var: int64 d <- load_i64(ht + 24);
+    $var: int64 e <- load_i64(ht + 32);
+    $var: int64 f <- load_i64(ht + 40);
+    $var: int64 g <- load_i64(ht + 48);
+    $var: int64 h <- load_i64(ht + 56);
+    i <- 0;
+    $while (i < 64) {
+        $var: int64 S1 <- mac_rotr32(e, 6) ^ mac_rotr32(e, 11) ^ mac_rotr32(e, 25);
+        $var: int64 ch <- (e & f) ^ ((e ^ 0xFFFFFFFF) & g);
+        $var: int64 t1 <- (h + S1 + ch + load_i64(kt + i * 8) + load_i64(wt + i * 8)) & 0xFFFFFFFF;
+        $var: int64 S0 <- mac_rotr32(a, 2) ^ mac_rotr32(a, 13) ^ mac_rotr32(a, 22);
+        $var: int64 maj <- (a & b) ^ (a & c) ^ (b & c);
+        $var: int64 t2 <- (S0 + maj) & 0xFFFFFFFF;
+        h <- g; g <- f; f <- e;
+        e <- (d + t1) & 0xFFFFFFFF;
+        d <- c; c <- b; b <- a;
+        a <- (t1 + t2) & 0xFFFFFFFF;
+        i <- i + 1;
+    }
+    store_i64(ht + 0, (load_i64(ht + 0) + a) & 0xFFFFFFFF);
+    store_i64(ht + 8, (load_i64(ht + 8) + b) & 0xFFFFFFFF);
+    store_i64(ht + 16, (load_i64(ht + 16) + c) & 0xFFFFFFFF);
+    store_i64(ht + 24, (load_i64(ht + 24) + d) & 0xFFFFFFFF);
+    store_i64(ht + 32, (load_i64(ht + 32) + e) & 0xFFFFFFFF);
+    store_i64(ht + 40, (load_i64(ht + 40) + f) & 0xFFFFFFFF);
+    store_i64(ht + 48, (load_i64(ht + 48) + g) & 0xFFFFFFFF);
+    store_i64(ht + 56, (load_i64(ht + 56) + h) & 0xFFFFFFFF);
+}
+
+$fn: mac_sha256(ptr st, ptr data, int64 len, ptr out32) -> void {
+    $var: ptr ht <- st + 0xA4400;
+    store_i64(ht + 0, 0x6a09e667); store_i64(ht + 8, 0xbb67ae85);
+    store_i64(ht + 16, 0x3c6ef372); store_i64(ht + 24, 0xa54ff53a);
+    store_i64(ht + 32, 0x510e527f); store_i64(ht + 40, 0x9b05688c);
+    store_i64(ht + 48, 0x1f83d9ab); store_i64(ht + 56, 0x5be0cd19);
+    $var: int64 pos <- 0;
+    $while (pos + 64 <= len) {
+        mac_sha_compress(st, data + pos);
+        pos <- pos + 64;
+    }
+    $var: ptr blk <- st + 0xA4440;
+    $var: int64 i <- 0;
+    $while (i < 64) { store_u8(blk + i, 0); i <- i + 1; }
+    $var: int64 rem <- len - pos;
+    i <- 0;
+    $while (i < rem) { store_u8(blk + i, load_u8(data + pos + i)); i <- i + 1; }
+    store_u8(blk + rem, 0x80);
+    $if (rem >= 56) {
+        mac_sha_compress(st, blk);
+        i <- 0;
+        $while (i < 64) { store_u8(blk + i, 0); i <- i + 1; }
+    }
+    mac_store_be64(blk + 56, len * 8);
+    mac_sha_compress(st, blk);
+    i <- 0;
+    $while (i < 8) {
+        mac_store_be32(out32 + i * 4, load_i64(ht + i * 8));
+        i <- i + 1;
+    }
+}
+
+# --- Mach-O 64-bit PIE image builder ---
+$fn: mac_copy_str(ptr dst, ptr s) -> int64 {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        store_u8(dst + i, load_u8(s + i));
+        i <- i + 1;
+    }
+    $ret i;
+}
+
+$fn: mac_uleb(ptr c, int64 at, int64 v) -> int64 {
+    $loop {
+        $var: int64 b <- v & 127;
+        v <- v >&s 7;
+        $if (v == 0) { store_u8(c + at, b); $break; }
+        store_u8(c + at, b | 128);
+        at <- at + 1;
+    }
+    $ret at + 1;
+}
+
+$fn: mac_imp_name(int64 slot) -> ptr {
+    $if (slot == 0) { $ret "_open"; }
+    $if (slot == 1) { $ret "_read"; }
+    $if (slot == 2) { $ret "_write"; }
+    $if (slot == 3) { $ret "_close"; }
+    $if (slot == 4) { $ret "_fchmod"; }
+    $if (slot == 5) { $ret "_mmap"; }
+    $ret "_exit";
+}
+
+$fn: mac_bind(ptr c, int64 at, int64 seg, int64 off, ptr name) -> int64 {
+    store_u8(c + at, 0x11); store_u8(c + at + 1, 0x40);
+    at <- at + 2;
+    $var: int64 n <- mac_copy_str(c + at, name);
+    store_u8(c + at + n, 0);
+    at <- at + n + 1;
+    store_u8(c + at, 0x51); store_u8(c + at + 1, 0x70 | seg);
+    at <- mac_uleb(c, at + 2, off);
+    store_u8(c + at, 0x90);
+    $ret at + 1;
+}
+
+$fn: mac_seg_hdr(ptr h, int64 at, ptr name, int64 vm, int64 vsize, int64 n) -> void {
+    mac_store_u32(h + at, 0x19);
+    mac_store_u32(h + at + 4, 72 + n * 80);
+    mac_copy_str(h + at + 8, name);
+    store_i64(h + at + 24, vm);
+    store_i64(h + at + 32, vsize);
+    mac_store_u32(h + at + 64, n);
+}
+
+$fn: mac_seg_file(ptr h, int64 at, int64 off, int64 fsize, int64 prot, int64 flags) -> int64 {
+    store_i64(h + at + 40, off);
+    store_i64(h + at + 48, fsize);
+    mac_store_u32(h + at + 56, prot);
+    mac_store_u32(h + at + 60, prot);
+    mac_store_u32(h + at + 68, flags);
+    $ret at + 72;
+}
+
+$fn: mac_sect_hdr(ptr h, int64 at, ptr name, ptr seg, int64 addr, int64 size) -> void {
+    mac_copy_str(h + at, name);
+    mac_copy_str(h + at + 16, seg);
+    store_i64(h + at + 32, addr);
+    store_i64(h + at + 40, size);
+}
+
+$fn: mac_sect_meta(ptr h, int64 at, int64 off, int64 align, int64 flags) -> int64 {
+    mac_store_u32(h + at + 48, off);
+    mac_store_u32(h + at + 52, align);
+    mac_store_u32(h + at + 64, flags);
+    $ret at + 80;
+}
+
+$fn: mac_write_all(int64 fd, ptr buf, int64 len) -> void {
+    $var: int64 done <- 0;
+    $while (done < len) {
+        $var: int64 w <- $sys_write(fd, buf + done, len - done);
+        $if (w <= 0) { die_msg("[ERR_BOOT_006] macho write\n", 27); }
+        done <- done + w;
+    }
+}
+
+$fn: write_elf64(ptr st) -> void {
+    $var: int64 cpos <- sg(st, 72);
+    $var: int64 rpos <- sg(st, 80);
+    $var: int64 mac_base <- 4294967296;
+    $var: int64 text_size <- mac_up(16384 + cpos);
+    $var: int64 got_off <- (rpos + 15) & (0 - 16);
+    $var: int64 const_size <- mac_up(got_off + 56 + 1);
+    $var: int64 link_off <- text_size + const_size;
+    $var: int64 pool_vm <- mac_base + text_size;
+    $var: int64 link_vm <- mac_base + link_off;
+
+    # Patch all GOT call [rip + disp32] displacements in code_buf
+    $var: int64 gpc <- sg(st, 704);
+    $var: int64 i <- 0;
+    $while (i < gpc) {
+        $var: int64 poff <- load_i64(st + 0xA6000 + i * 16);
+        $var: int64 slot <- load_i64(st + 0xA6000 + i * 16 + 8);
+        $var: int64 disp <- (text_size + got_off + slot * 8) - (16384 + poff + 4);
+        mac_store_u32(st + 0x1000000 + poff, disp);
+        i <- i + 1;
+    }
+
+    # Allocate contiguous zero-filled image buffer via $sys_mmap
+    $var: int64 max_total <- link_off + 4096 + ((link_off + 4096) / 4096 + 2) * 32 + 4096;
+    $var: ptr img <- $sys_mmap(mac_up(max_total));
+
+    # Copy code and rodata into image
+    i <- 0;
+    $while (i < cpos) { store_u8(img + 16384 + i, load_u8(st + 0x1000000 + i)); i <- i + 1; }
+    i <- 0;
+    $while (i < rpos) { store_u8(img + text_size + i, load_u8(st + 0x1600000 + i)); i <- i + 1; }
+
+    # Build __LINKEDIT bind opcodes for the 7 libSystem.B.dylib GOT slots in segment 2 (__DATA_CONST)
+    $var: ptr link <- img + link_off;
+    $var: int64 bp <- 0;
+    i <- 0;
+    $while (i < 7) {
+        bp <- mac_bind(link, bp, 2, got_off + i * 8, mac_imp_name(i));
+        i <- i + 1;
+    }
+    store_u8(link + bp, 0);
+    $var: int64 bind_end <- (bp + 8) & (0 - 8);
+    $var: int64 sym_off <- bind_end;
+    $var: int64 sig_off <- link_off + ((sym_off + 8 + 15) & (0 - 16));
+    $var: int64 ident_len <- 12;
+    $var: int64 slots <- (sig_off + 4095) / 4096;
+    $var: int64 hash_at <- 88 + ident_len;
+    $var: int64 cd_len <- hash_at + slots * 32;
+    $var: int64 sig_len <- (20 + cd_len + 15) & (0 - 16);
+    $var: int64 total <- sig_off + sig_len;
+
+    # Mach-O 64-bit header (CPU_TYPE_X86_64 = 0x01000007, MH_EXECUTE = 2, MH_PIE | MH_TWOLEVEL | MH_DYLDLINK | MH_NOUNDEFS = 0x200085)
+    mac_store_u32(img + 0, 0xFEEDFACF);
+    mac_store_u32(img + 4, 0x01000007);
+    mac_store_u32(img + 8, 3);
+    mac_store_u32(img + 12, 2);
+    mac_store_u32(img + 24, 0x200085);
+
+    $var: int64 at <- 32;
+    mac_seg_hdr(img, at, "__PAGEZERO", 0, mac_base, 0);
+    at <- mac_seg_file(img, at, 0, 0, 0, 0);
+    mac_seg_hdr(img, at, "__TEXT", mac_base, text_size, 1);
+    at <- mac_seg_file(img, at, 0, text_size, 5, 0);
+    mac_sect_hdr(img, at, "__text", "__TEXT", mac_base + 16384, cpos);
+    at <- mac_sect_meta(img, at, 16384, 4, 0x80000400);
+    mac_seg_hdr(img, at, "__DATA_CONST", pool_vm, const_size, 2);
+    at <- mac_seg_file(img, at, text_size, const_size, 3, 0x10);
+    mac_sect_hdr(img, at, "__const", "__DATA_CONST", pool_vm, rpos);
+    at <- mac_sect_meta(img, at, text_size, 4, 0);
+    mac_sect_hdr(img, at, "__got", "__DATA_CONST", pool_vm + got_off, 56);
+    at <- mac_sect_meta(img, at, text_size + got_off, 3, 0);
+    mac_seg_hdr(img, at, "__LINKEDIT", link_vm, mac_up(total - link_off), 0);
+    at <- mac_seg_file(img, at, link_off, total - link_off, 1, 0);
+
+    # LC_DYLD_INFO_ONLY (0x80000022)
+    mac_store_u32(img + at, 0x80000022); mac_store_u32(img + at + 4, 48);
+    mac_store_u32(img + at + 16, link_off); mac_store_u32(img + at + 20, bind_end);
+    at <- at + 48;
+
+    # LC_SYMTAB (0x2) & LC_DYSYMTAB (0xB)
+    mac_store_u32(img + at, 2); mac_store_u32(img + at + 4, 24);
+    mac_store_u32(img + at + 8, link_off + sym_off);
+    mac_store_u32(img + at + 16, link_off + sym_off); mac_store_u32(img + at + 20, 8);
+    at <- at + 24;
+    mac_store_u32(img + at, 0xB); mac_store_u32(img + at + 4, 80);
+    at <- at + 80;
+
+    # LC_LOAD_DYLINKER (0xE)
+    mac_store_u32(img + at, 0xE); mac_store_u32(img + at + 4, 32); mac_store_u32(img + at + 8, 12);
+    mac_copy_str(img + at + 12, "/usr/lib/dyld");
+    at <- at + 32;
+
+    # LC_UUID (0x1B)
+    $var: int64 uuid_at <- at + 8;
+    mac_store_u32(img + at, 0x1B); mac_store_u32(img + at + 4, 24);
+    at <- at + 24;
+
+    # LC_BUILD_VERSION (0x32): macOS 11.0 (platform 1, minos/sdk 0x000B0000)
+    mac_store_u32(img + at, 0x32); mac_store_u32(img + at + 4, 24);
+    mac_store_u32(img + at + 8, 1); mac_store_u32(img + at + 12, 0x000B0000); mac_store_u32(img + at + 16, 0x000B0000);
+    at <- at + 24;
+
+    # LC_MAIN (0x80000028)
+    mac_store_u32(img + at, 0x80000028); mac_store_u32(img + at + 4, 24);
+    store_i64(img + at + 8, 16384 + sg(st, 712));
+    at <- at + 24;
+
+    # LC_LOAD_DYLIB (0xC): /usr/lib/libSystem.B.dylib
+    mac_store_u32(img + at, 0xC); mac_store_u32(img + at + 4, 56); mac_store_u32(img + at + 8, 24);
+    mac_store_u32(img + at + 12, 2); mac_store_u32(img + at + 16, 0x00010000); mac_store_u32(img + at + 20, 0x00010000);
+    mac_copy_str(img + at + 24, "/usr/lib/libSystem.B.dylib");
+    at <- at + 56;
+
+    # LC_CODE_SIGNATURE (0x1D)
+    mac_store_u32(img + at, 0x1D); mac_store_u32(img + at + 4, 16);
+    mac_store_u32(img + at + 8, sig_off); mac_store_u32(img + at + 12, sig_len);
+    at <- at + 16;
+
+    mac_store_u32(img + 16, 13);
+    mac_store_u32(img + 20, at - 32);
+
+    # Compute LC_UUID from SHA-256 of everything before the signature
+    mac_sha_init_k(st + 0xA4000);
+    $var: ptr digest <- st + 0xA4480;
+    mac_sha256(st, img, sig_off, digest);
+    i <- 0;
+    $while (i < 16) { store_u8(img + uuid_at + i, load_u8(digest + i)); i <- i + 1; }
+    store_u8(img + uuid_at + 6, (load_u8(digest + 6) & 15) | 0x50);
+    store_u8(img + uuid_at + 8, (load_u8(digest + 8) & 63) | 0x80);
+
+    # Build ad-hoc SHA-256 LC_CODE_SIGNATURE (SuperBlob + CodeDirectory, 4096-byte page hashes)
+    $var: ptr sig <- img + sig_off;
+    mac_store_be32(sig + 0, 0xFADE0CC0);
+    mac_store_be32(sig + 4, 20 + cd_len);
+    mac_store_be32(sig + 8, 1);
+    mac_store_be32(sig + 12, 0);
+    mac_store_be32(sig + 16, 20);
+    $var: ptr cd <- sig + 20;
+    mac_store_be32(cd + 0, 0xFADE0C02);
+    mac_store_be32(cd + 4, cd_len);
+    mac_store_be32(cd + 8, 0x20400);
+    mac_store_be32(cd + 12, 0x20002);
+    mac_store_be32(cd + 16, hash_at);
+    mac_store_be32(cd + 20, 88);
+    mac_store_be32(cd + 24, 0);
+    mac_store_be32(cd + 28, slots);
+    mac_store_be32(cd + 32, sig_off);
+    store_u8(cd + 36, 32);
+    store_u8(cd + 37, 2);
+    store_u8(cd + 39, 12);
+    mac_store_be64(cd + 64, 0);
+    mac_store_be64(cd + 72, text_size);
+    mac_store_be64(cd + 80, 1);
+    mac_copy_str(cd + 88, "vetra-seed1");
+    store_u8(cd + 88 + 11, 0);
+
+    $var: int64 k <- 0;
+    $while (k < slots) {
+        $var: int64 n <- sig_off - k * 4096;
+        $if (n > 4096) { n <- 4096; }
+        mac_sha256(st, img + k * 4096, n, cd + hash_at + k * 32);
+        k <- k + 1;
+    }
+
+    $var: int64 fd <- $sys_open(sg(st, 24), 0x241, 0x1ED);
+    $if (fd < 0) { die_msg("[ERR_BOOT_006] macho open\n", 26); }
+    mac_write_all(fd, img, total);
+    $sys_fchmod(fd, 0x1ED);
+    $sys_close(fd);
+}

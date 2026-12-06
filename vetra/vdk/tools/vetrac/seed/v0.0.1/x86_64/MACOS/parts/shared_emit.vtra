@@ -1,0 +1,88 @@
+# --- shared byte emitters (macOS x86_64 PIE: RIP-relative strings + libSystem syscalls) ---
+$fn: x_const(ptr st, int64 v) -> void { emit_u8(st, 0x48); emit_u8(st, 0xB8); emit_u64(st, v); }
+$fn: x_str(ptr st, int64 ro) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x05);
+    add_str_patch(st, sg(st, 72), ro);
+    emit_u32(st, 0);
+}
+$fn: x_bool(ptr st, int64 v) -> void {
+    $if (v == 1) { emit_u8(st, 0xB8); emit_u32(st, 1); }
+    $else { emit_u8(st, 0x31); emit_u8(st, 0xC0); }
+}
+$fn: x_loadfld(ptr st, int64 foff) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x80); emit_u32(st, foff);
+}
+$fn: x_storefld(ptr st, int64 foff) -> void {
+    emit_u8(st, 0x5B);
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x98); emit_u32(st, foff);
+}
+$fn: x_fnaddr(ptr st, ptr nm) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x05);
+    add_call_patch(st, sg(st, 72), nm);
+    emit_u32(st, 0);
+}
+$fn: x_callptr(ptr st) -> void {
+    emit_u8(st, 0x41); emit_u8(st, 0x5B);
+    emit_u8(st, 0x41); emit_u8(st, 0xFF); emit_u8(st, 0xD3);
+}
+$fn: x_neg(ptr st) -> void { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD8); }
+$fn: x_notb(ptr st) -> void { emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xD0); }
+$fn: x_lnot(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+    emit_u8(st, 0x0F); emit_u8(st, 0x94); emit_u8(st, 0xC0);
+    emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+}
+$fn: x_booleanize(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x85); emit_u8(st, 0xC0);
+    emit_u8(st, 0x0F); emit_u8(st, 0x95); emit_u8(st, 0xC0);
+    emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xB6); emit_u8(st, 0xC0);
+}
+$fn: x_bin(ptr st, int64 op, int64 lw, int64 ls) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC1); emit_u8(st, 0x58);
+    $if (op == 43) { emit_u8(st, 0x48); emit_u8(st, 0x01); emit_u8(st, 0xC8); $ret; }
+    $if (op == 45) { emit_u8(st, 0x48); emit_u8(st, 0x29); emit_u8(st, 0xC8); $ret; }
+    $if (op == 42) { emit_u8(st, 0x48); emit_u8(st, 0x0F); emit_u8(st, 0xAF); emit_u8(st, 0xC1); $ret; }
+    $if (op == 47 || op == 140) {
+        emit_u8(st, 0x48); emit_u8(st, 0x99); emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF9);
+        $ret;
+    }
+    $if (op == 37) {
+        emit_u8(st, 0x48); emit_u8(st, 0x99); emit_u8(st, 0x48); emit_u8(st, 0xF7); emit_u8(st, 0xF9);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xD0);
+        $ret;
+    }
+    $if (op == 38) { emit_u8(st, 0x48); emit_u8(st, 0x21); emit_u8(st, 0xC8); $ret; }
+    $if (op == 124) { emit_u8(st, 0x48); emit_u8(st, 0x09); emit_u8(st, 0xC8); $ret; }
+    $if (op == 94) { emit_u8(st, 0x48); emit_u8(st, 0x31); emit_u8(st, 0xC8); $ret; }
+    $if (op == 136) { emit_u8(st, 0x48); emit_u8(st, 0xD3); emit_u8(st, 0xE0); $ret; }
+    $if (op == 137) {
+        emit_u8(st, 0x48); emit_u8(st, 0xD3);
+        $if (ls == 1) { emit_u8(st, 0xF8); } $else { emit_u8(st, 0xE8); }
+        $ret;
+    }
+    $if (op == 138) { emit_rot(st, 0, lw); $ret; }
+    $if (op == 139) { emit_rot(st, 1, lw); $ret; }
+    $if (op == 130) { emit_cmp_setcc(st, 0x94); }
+    $else $if (op == 131) { emit_cmp_setcc(st, 0x95); }
+    $else $if (op == 60) { emit_cmp_setcc(st, 0x9C); }
+    $else $if (op == 132) { emit_cmp_setcc(st, 0x9E); }
+    $else $if (op == 62) { emit_cmp_setcc(st, 0x9F); }
+    $else { emit_cmp_setcc(st, 0x9D); }
+}
+$fn: x_sys(ptr st, int64 iid) -> void {
+    $if (iid >= 10) { emit_op_tail(st, iid); $ret; }
+    $if (iid == 4) { mac_emit_sys_open(st); $ret; }
+    $if (iid == 5) { mac_emit_sys_rw(st, 0); $ret; }
+    $if (iid == 6) { mac_emit_sys_rw(st, 1); $ret; }
+    $if (iid == 7) { mac_emit_sys_close(st); $ret; }
+    $if (iid == 8) { mac_emit_sys_mmap(st); $ret; }
+    mac_emit_sys_fchmod(st);
+}
+$fn: x_entry(ptr st) -> void {
+    mac_emit_entry_args(st);
+    emit_u8(st, 0xE8); add_call_patch(st, sg(st, 72), "main"); emit_u32(st, 0);
+    mac_emit_sys_exit(st);
+}
+$fn: x_exit(ptr st) -> void {
+    mac_emit_sys_exit(st);
+}
