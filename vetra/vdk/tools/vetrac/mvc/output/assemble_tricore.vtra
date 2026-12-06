@@ -1,0 +1,497 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the Infineon TriCore (TC1.6.x / AURIX) 32-bit instruction set
+# (Infineon TriCore TC1.6.2 Core Architecture Manual - Instruction Set, Volume 2, V1.2.2, 2020-01-15, Table 6 and Section 3.1).
+# All instructions emitted here are 32-bit little-endian words (bit[0] of op1 = 1).
+
+$fn: as_tc_u32(ptr cx, ptr a, int64 v) -> void {
+    as_byte(cx, a, v & 255);
+    as_byte(cx, a, (v >&s 8) & 255);
+    as_byte(cx, a, (v >&s 16) & 255);
+    as_byte(cx, a, (v >&s 24) & 255);
+}
+# parse data register d0..d15, returns 0..15 or -1
+$fn: as_tc_dreg(ptr text) -> int64 {
+    $var: int64 n <- str_len(text);
+    $if (n < 2 || n > 3 || as_lower(byte_at(text, 0)) != 100) { $ret -1; }
+    $var: int64 d0 <- byte_at(text, 1) - 48;
+    $if (d0 < 0 || d0 > 9) { $ret -1; }
+    $if (n == 2) { $ret d0; }
+    $var: int64 d1 <- byte_at(text, 2) - 48;
+    $if (d0 != 1 || d1 < 0 || d1 > 5) { $ret -1; }
+    $ret 10 + d1;
+}
+# parse extended data register pair e0, e2, ..., e14, returns even 0..14 or -1
+$fn: as_tc_ereg(ptr text) -> int64 {
+    $var: int64 n <- str_len(text);
+    $if (n < 2 || n > 3 || as_lower(byte_at(text, 0)) != 101) { $ret -1; }
+    $var: int64 d0 <- byte_at(text, 1) - 48;
+    $if (d0 < 0 || d0 > 9) { $ret -1; }
+    $var: int64 r <- d0;
+    $if (n == 3) {
+        $var: int64 d1 <- byte_at(text, 2) - 48;
+        $if (d0 != 1 || d1 < 0 || d1 > 5) { $ret -1; }
+        r <- 10 + d1;
+    }
+    $if ((r & 1) != 0) { $ret -1; }
+    $ret r;
+}
+# parse address register a0..a15 (aliases sp -> a10, ra -> a11, fp -> a14), returns 0..15 or -1
+$fn: as_tc_areg(ptr text) -> int64 {
+    $if (as_same(text, "sp")) { $ret 10; }
+    $if (as_same(text, "ra")) { $ret 11; }
+    $if (as_same(text, "fp")) { $ret 14; }
+    $var: int64 n <- str_len(text);
+    $if (n < 2 || n > 3 || as_lower(byte_at(text, 0)) != 97) { $ret -1; }
+    $var: int64 d0 <- byte_at(text, 1) - 48;
+    $if (d0 < 0 || d0 > 9) { $ret -1; }
+    $if (n == 2) { $ret d0; }
+    $var: int64 d1 <- byte_at(text, 2) - 48;
+    $if (d0 != 1 || d1 < 0 || d1 > 5) { $ret -1; }
+    $ret 10 + d1;
+}
+$fn: as_tc_req_d(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 r <- as_tc_dreg(text);
+    $if (r < 0) { as_fail(cx, a, "a TriCore data register (d0..d15) is needed here", text); }
+    $ret r;
+}
+$fn: as_tc_req_e(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 r <- as_tc_ereg(text);
+    $if (r < 0) { as_fail(cx, a, "a TriCore 64-bit data register pair (e0, e2, ..., e14) is needed here", text); }
+    $ret r;
+}
+$fn: as_tc_req_a(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 r <- as_tc_areg(text);
+    $if (r < 0) { as_fail(cx, a, "a TriCore address register (a0..a15) is needed here", text); }
+    $ret r;
+}
+# strip optional leading '#' from immediate operand
+$fn: as_tc_strip_hash(ptr text) -> ptr {
+    $if (byte_at(text, 0) == 35) { $ret text + 1; }
+    $ret text;
+}
+# check for hi(expr) or lo(expr); returns inner text or null
+$fn: as_tc_unwrap(ptr cx, ptr text, ptr prefix) -> ptr {
+    $var: int64 n <- str_len(text);
+    $var: int64 p <- str_len(prefix);
+    $if (n <= p + 1 || byte_at(text, n - 1) != 41) { $ret 0 as ptr; }
+    $var: int64 i <- 0;
+    $while (i < p) {
+        $if (as_lower(byte_at(text, i)) != byte_at(prefix, i)) { $ret 0 as ptr; }
+        i <- i + 1;
+    }
+    $ret as_trimmed(cx, text + p, n - p - 1);
+}
+# encode BOL 16-bit split offset: off16[5:0] at 21:16, off16[15:10] at 27:22, off16[9:6] at 31:28 (Vol. 2 Table 6)
+$fn: as_tc_bol_word(int64 op1, int64 a_reg, int64 b_reg, int64 off16) -> int64 {
+    $var: int64 u <- off16 & 65535;
+    $ret (op1 & 255) | ((a_reg & 15) <&s 8) | ((b_reg & 15) <&s 12) | ((u & 63) <&s 16) | (((u >&s 10) & 63) <&s 22) | (((u >&s 6) & 15) <&s 28);
+}
+# encode BO 10-bit split offset: off10[5:0] at 21:16, op2 at 27:22, off10[9:6] at 31:28 (Vol. 2 Table 6)
+$fn: as_tc_bo_word(int64 op1, int64 op2, int64 a_reg, int64 b_reg, int64 off10) -> int64 {
+    $var: int64 u <- off10 & 1023;
+    $ret (op1 & 255) | ((a_reg & 15) <&s 8) | ((b_reg & 15) <&s 12) | ((u & 63) <&s 16) | ((op2 & 63) <&s 22) | (((u >&s 6) & 15) <&s 28);
+}
+# encode RR word: op1 [7:0], s1 [11:8], s2 [15:12], op2 [27:20], d [31:28] (Vol. 2 Table 6)
+$fn: as_tc_rr(int64 op1, int64 op2, int64 d, int64 s1, int64 s2) -> int64 {
+    $ret (op1 & 255) | ((s1 & 15) <&s 8) | ((s2 & 15) <&s 12) | ((op2 & 255) <&s 20) | ((d & 15) <&s 28);
+}
+# encode RR2 word: op1 [7:0], s1 [11:8], s2 [15:12], op2 [27:16], d [31:28] (Vol. 2 Table 6)
+$fn: as_tc_rr2(int64 op1, int64 op2, int64 d, int64 s1, int64 s2) -> int64 {
+    $ret (op1 & 255) | ((s1 & 15) <&s 8) | ((s2 & 15) <&s 12) | ((op2 & 4095) <&s 16) | ((d & 15) <&s 28);
+}
+# encode RC word: op1 [7:0], s1 [11:8], const9 [20:12], op2 [27:21], d [31:28] (Vol. 2 Table 6)
+$fn: as_tc_rc(int64 op1, int64 op2, int64 d, int64 s1, int64 c9) -> int64 {
+    $ret (op1 & 255) | ((s1 & 15) <&s 8) | ((c9 & 511) <&s 12) | ((op2 & 127) <&s 21) | ((d & 15) <&s 28);
+}
+# encode RLC word: op1 [7:0], s1 [11:8], const16 [27:12], d [31:28] (Vol. 2 Table 6)
+$fn: as_tc_rlc(int64 op1, int64 d, int64 s1, int64 c16) -> int64 {
+    $ret (op1 & 255) | ((s1 & 15) <&s 8) | ((c16 & 65535) <&s 12) | ((d & 15) <&s 28);
+}
+# encode SYS word: op1 [7:0], s1 [11:8], op2 [27:22] (Vol. 2 Table 6)
+$fn: as_tc_sys(int64 op1, int64 op2, int64 s1) -> int64 {
+    $ret (op1 & 255) | ((s1 & 15) <&s 8) | ((op2 & 63) <&s 22);
+}
+# emit B-format branch/call (CALL 0x6D, J 0x1D): PC = PC + sign_ext(disp24) * 2
+$fn: as_tc_branch24(ptr cx, ptr a, int64 op1, ptr target) -> void {
+    $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+    $var: ptr e <- as_expression(cx, a, target);
+    $var: int64 disp <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr p <- rdp(e, EX_PLUS);
+        $if (p as int64 != 0 && rdp(p, SY_SECTION) as int64 == rdp(a, AS_CURRENT) as int64 && rd(p, SY_BINDING) == 0) {
+            $var: int64 diff <- rd(p, SY_VALUE) + rd(e, EX_VALUE) - at;
+            $if ((diff & 1) != 0) { as_fail(cx, a, "a TriCore branch target must be 2-byte aligned", target); }
+            disp <- diff >&s 1;
+            $if (disp < -8388608 || disp > 8388607) { as_fail(cx, a, "a TriCore disp24 branch is out of range", target); }
+        } $else $if (as_is_number(e)) {
+            $var: int64 diff <- rd(e, EX_VALUE) - at;
+            $if ((diff & 1) != 0) { as_fail(cx, a, "a TriCore branch target must be 2-byte aligned", target); }
+            disp <- diff >&s 1;
+            $if (disp < -8388608 || disp > 8388607) { as_fail(cx, a, "a TriCore disp24 branch is out of range", target); }
+        } $else {
+            as_relocation(cx, a, at, MVC_TC_DISP24, p, rd(e, EX_VALUE));
+        }
+    }
+    $var: int64 u <- disp & 16777215;
+    as_tc_u32(cx, a, (op1 & 255) | (((u >&s 16) & 255) <&s 8) | ((u & 65535) <&s 16));
+}
+# emit BRR/BRC-format conditional branch: PC = PC + sign_ext(disp15) * 2
+$fn: as_tc_branch15(ptr cx, ptr a, int64 op1, int64 op2, int64 s1, int64 s2_or_c4, ptr target) -> void {
+    $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+    $var: ptr e <- as_expression(cx, a, target);
+    $var: int64 disp <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr p <- rdp(e, EX_PLUS);
+        $if (p as int64 != 0 && rdp(p, SY_SECTION) as int64 == rdp(a, AS_CURRENT) as int64 && rd(p, SY_BINDING) == 0) {
+            $var: int64 diff <- rd(p, SY_VALUE) + rd(e, EX_VALUE) - at;
+            $if ((diff & 1) != 0) { as_fail(cx, a, "a TriCore branch target must be 2-byte aligned", target); }
+            disp <- diff >&s 1;
+            $if (disp < -16384 || disp > 16383) { as_fail(cx, a, "a TriCore disp15 branch is out of range", target); }
+        } $else $if (as_is_number(e)) {
+            $var: int64 diff <- rd(e, EX_VALUE) - at;
+            $if ((diff & 1) != 0) { as_fail(cx, a, "a TriCore branch target must be 2-byte aligned", target); }
+            disp <- diff >&s 1;
+            $if (disp < -16384 || disp > 16383) { as_fail(cx, a, "a TriCore disp15 branch is out of range", target); }
+        } $else {
+            as_relocation(cx, a, at, MVC_TC_DISP15, p, rd(e, EX_VALUE));
+        }
+    }
+    as_tc_u32(cx, a, (op1 & 255) | ((s1 & 15) <&s 8) | ((s2_or_c4 & 15) <&s 12) | ((disp & 32767) <&s 16) | ((op2 & 1) <&s 31));
+}
+# emit RLC immediate with optional hi(sym) or lo(sym)
+$fn: as_tc_emit_rlc(ptr cx, ptr a, int64 op1, int64 d, int64 s1, ptr imm_text, int64 low, int64 high) -> void {
+    $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+    $var: ptr t <- as_tc_strip_hash(imm_text);
+    $var: ptr inner_hi <- as_tc_unwrap(cx, t, "hi(");
+    $var: ptr inner_lo <- as_tc_unwrap(cx, t, "lo(");
+    $var: int64 c16 <- 0;
+    $if (inner_hi as int64 != 0) {
+        $var: ptr e <- as_expression(cx, a, inner_hi);
+        $if (rd(a, AS_PASS) == 2) {
+            $if (as_is_number(e)) { c16 <- ((rd(e, EX_VALUE) + 32768) >&s 16) & 65535; }
+            $else { as_relocation(cx, a, at, MVC_TC_HI16, rdp(e, EX_PLUS), rd(e, EX_VALUE)); }
+        }
+    } $else $if (inner_lo as int64 != 0) {
+        $var: ptr e <- as_expression(cx, a, inner_lo);
+        $if (rd(a, AS_PASS) == 2) {
+            $if (as_is_number(e)) { c16 <- rd(e, EX_VALUE) & 65535; }
+            $else { as_relocation(cx, a, at, MVC_TC_LO16_RLC, rdp(e, EX_PLUS), rd(e, EX_VALUE)); }
+        }
+    } $else {
+        $var: ptr e <- as_expression(cx, a, t);
+        $if (rd(a, AS_PASS) == 2) {
+            $if (!as_is_number(e)) { as_fail(cx, a, "use hi(sym) or lo(sym) for symbolic 16-bit immediates", imm_text); }
+            $var: int64 v <- rd(e, EX_VALUE);
+            $if (v < low || v > high) { as_fail(cx, a, "a 16-bit TriCore immediate is out of range", imm_text); }
+            c16 <- v & 65535;
+        }
+    }
+    as_tc_u32(cx, a, as_tc_rlc(op1, d, s1, c16));
+}
+# parse memory operand: [aB], [aB]off16, [aB]lo(sym), or [aB+]off10
+# returns 24-byte record: [0]=postinc (0 or 1), [8]=base_areg, [16]=off_text (ptr)
+$fn: as_tc_mem(ptr cx, ptr a, ptr text) -> ptr {
+    $var: int64 n <- str_len(text);
+    $if (n < 4 || byte_at(text, 0) != 91) { as_fail(cx, a, "a TriCore memory operand [aN]offset is needed here", text); }
+    $var: int64 close <- 1;
+    $while (close < n && byte_at(text, close) != 93) { close <- close + 1; }
+    $if (close >= n) { as_fail(cx, a, "missing ']' in TriCore memory operand", text); }
+    $var: ptr inside <- as_trimmed(cx, text + 1, close - 1);
+    $var: int64 in_len <- str_len(inside);
+    $var: int64 postinc <- 0;
+    $if (in_len > 1 && byte_at(inside, in_len - 1) == 43) {
+        postinc <- 1;
+        inside <- as_trimmed(cx, inside, in_len - 1);
+    }
+    $var: int64 base <- as_tc_req_a(cx, a, inside);
+    $var: ptr off_text <- as_trimmed(cx, text + close + 1, n - close - 1);
+    $if (str_len(off_text) == 0) { off_text <- "0"; }
+    $var: ptr m <- alloc(cx, 24);
+    wr(m, 0, postinc);
+    wr(m, 8, base);
+    wrp(m, 16, off_text);
+    $ret m;
+}
+# emit BOL (base+off16 or base+lo(sym)) or BO post-increment (base+off10) load/store/lea
+$fn: as_tc_emit_mem(ptr cx, ptr a, int64 bol_op1, int64 bo_op1, int64 bo_op2, int64 a_reg, ptr mem_text) -> void {
+    $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+    $var: ptr m <- as_tc_mem(cx, a, mem_text);
+    $var: int64 postinc <- rd(m, 0);
+    $var: int64 base <- rd(m, 8);
+    $var: ptr off_text <- rdp(m, 16);
+    $if (postinc != 0) {
+        $if (bo_op1 == 0) { as_fail(cx, a, "post-increment is not valid for this instruction", mem_text); }
+        $var: ptr e <- as_expression(cx, a, off_text);
+        $var: int64 off10 <- 0;
+        $if (rd(a, AS_PASS) == 2) {
+            $if (!as_is_number(e)) { as_fail(cx, a, "a constant 10-bit offset is needed for post-increment", mem_text); }
+            off10 <- rd(e, EX_VALUE);
+            $if (off10 < -512 || off10 > 511) { as_fail(cx, a, "a TriCore 10-bit offset is out of range", mem_text); }
+        }
+        as_tc_u32(cx, a, as_tc_bo_word(bo_op1, bo_op2, a_reg, base, off10));
+        $ret;
+    }
+    $var: ptr inner_lo <- as_tc_unwrap(cx, off_text, "lo(");
+    $var: int64 off16 <- 0;
+    $if (inner_lo as int64 != 0) {
+        $var: ptr e <- as_expression(cx, a, inner_lo);
+        $if (rd(a, AS_PASS) == 2) {
+            $if (as_is_number(e)) { off16 <- rd(e, EX_VALUE) & 65535; }
+            $else { as_relocation(cx, a, at, MVC_TC_LO16_BOL, rdp(e, EX_PLUS), rd(e, EX_VALUE)); }
+        }
+    } $else {
+        $var: ptr e <- as_expression(cx, a, off_text);
+        $if (rd(a, AS_PASS) == 2) {
+            $if (!as_is_number(e)) { as_fail(cx, a, "use lo(sym) for a symbolic memory offset", mem_text); }
+            off16 <- rd(e, EX_VALUE);
+            $if (off16 < -32768 || off16 > 32767) { as_fail(cx, a, "a TriCore 16-bit offset is out of range", mem_text); }
+        }
+    }
+    as_tc_u32(cx, a, as_tc_bol_word(bol_op1, a_reg, base, off16));
+}
+# emit RR or RC 3-operand ALU instruction
+$fn: as_tc_alu3(ptr cx, ptr a, int64 rr_op1, int64 rc_op1, int64 op2, ptr ops, bool unsign_imm) -> void {
+    $var: int64 d <- as_tc_req_d(cx, a, as_operand(ops, 0));
+    $var: int64 s1 <- as_tc_req_d(cx, a, as_operand(ops, 1));
+    $var: ptr op3 <- as_operand(ops, 2);
+    $var: int64 s2 <- as_tc_dreg(op3);
+    $if (s2 >= 0) {
+        as_tc_u32(cx, a, as_tc_rr(rr_op1, op2, d, s1, s2));
+        $ret;
+    }
+    $var: int64 low <- -256;
+    $var: int64 high <- 255;
+    $if (unsign_imm) { low <- 0; high <- 511; }
+    $var: int64 c9 <- as_constant(cx, a, as_tc_strip_hash(op3), low, high);
+    as_tc_u32(cx, a, as_tc_rc(rc_op1, op2, d, s1, c9));
+}
+# emit BRR or BRC conditional data branch
+$fn: as_tc_jcond(ptr cx, ptr a, int64 brr_op1, int64 brc_op1, int64 op2, ptr ops, bool unsign_c4) -> void {
+    $var: int64 s1 <- as_tc_req_d(cx, a, as_operand(ops, 0));
+    $var: ptr op2_text <- as_operand(ops, 1);
+    $var: ptr target <- as_operand(ops, 2);
+    $var: int64 s2 <- as_tc_dreg(op2_text);
+    $if (s2 >= 0) {
+        as_tc_branch15(cx, a, brr_op1, op2, s1, s2, target);
+        $ret;
+    }
+    $var: int64 low <- -8;
+    $var: int64 high <- 7;
+    $if (unsign_c4) { low <- 0; high <- 15; }
+    $var: int64 c4 <- as_constant(cx, a, as_tc_strip_hash(op2_text), low, high);
+    as_tc_branch15(cx, a, brc_op1, op2, s1, c4, target);
+}
+# ---- main TriCore instruction dispatcher ------------------------------------------------------------------------------------------------
+$fn: as_tricore(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    # 0-operand SYS instructions (Vol. 2 Section 3.1)
+    $if (as_same(word, "nop")) { as_count(cx, a, ops, 0, 0, word); as_tc_u32(cx, a, as_tc_sys(13, 0, 0)); $ret; }
+    $if (as_same(word, "ret")) { as_count(cx, a, ops, 0, 0, word); as_tc_u32(cx, a, as_tc_sys(13, 6, 0)); $ret; }
+    $if (as_same(word, "rfe")) { as_count(cx, a, ops, 0, 0, word); as_tc_u32(cx, a, as_tc_sys(13, 7, 0)); $ret; }
+    $if (as_same(word, "svlcx")) { as_count(cx, a, ops, 0, 0, word); as_tc_u32(cx, a, as_tc_sys(13, 8, 0)); $ret; }
+    $if (as_same(word, "rslcx")) { as_count(cx, a, ops, 0, 0, word); as_tc_u32(cx, a, as_tc_sys(13, 9, 0)); $ret; }
+    $if (as_same(word, "enable")) { as_count(cx, a, ops, 0, 0, word); as_tc_u32(cx, a, as_tc_sys(13, 12, 0)); $ret; }
+    $if (as_same(word, "dsync")) { as_count(cx, a, ops, 0, 0, word); as_tc_u32(cx, a, as_tc_sys(13, 18, 0)); $ret; }
+    $if (as_same(word, "isync")) { as_count(cx, a, ops, 0, 0, word); as_tc_u32(cx, a, as_tc_sys(13, 19, 0)); $ret; }
+    $if (as_same(word, "disable")) {
+        as_count(cx, a, ops, 0, 1, word);
+        $if (list_len(ops) == 0) { as_tc_u32(cx, a, as_tc_sys(13, 13, 0)); $ret; }
+        as_tc_u32(cx, a, as_tc_sys(13, 15, as_tc_req_d(cx, a, as_operand(ops, 0))));
+        $ret;
+    }
+    $if (as_same(word, "restore")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_tc_u32(cx, a, as_tc_sys(13, 14, as_tc_req_d(cx, a, as_operand(ops, 0))));
+        $ret;
+    }
+    # branches, calls, indirect jumps
+    $if (as_same(word, "call")) { as_count(cx, a, ops, 1, 1, word); as_tc_branch24(cx, a, 109, as_operand(ops, 0)); $ret; }
+    $if (as_same(word, "j")) { as_count(cx, a, ops, 1, 1, word); as_tc_branch24(cx, a, 29, as_operand(ops, 0)); $ret; }
+    $if (as_same(word, "calli")) { as_count(cx, a, ops, 1, 1, word); as_tc_u32(cx, a, as_tc_rr(45, 0, 0, as_tc_req_a(cx, a, as_operand(ops, 0)), 0)); $ret; }
+    $if (as_same(word, "ji")) { as_count(cx, a, ops, 1, 1, word); as_tc_u32(cx, a, as_tc_rr(45, 3, 0, as_tc_req_a(cx, a, as_operand(ops, 0)), 0)); $ret; }
+    $if (as_same(word, "jeq")) { as_count(cx, a, ops, 3, 3, word); as_tc_jcond(cx, a, 95, 223, 0, ops, false); $ret; }
+    $if (as_same(word, "jne")) { as_count(cx, a, ops, 3, 3, word); as_tc_jcond(cx, a, 95, 223, 1, ops, false); $ret; }
+    $if (as_same(word, "jlt")) { as_count(cx, a, ops, 3, 3, word); as_tc_jcond(cx, a, 63, 191, 0, ops, false); $ret; }
+    $if (as_same(word, "jlt.u")) { as_count(cx, a, ops, 3, 3, word); as_tc_jcond(cx, a, 63, 191, 1, ops, true); $ret; }
+    $if (as_same(word, "jge")) { as_count(cx, a, ops, 3, 3, word); as_tc_jcond(cx, a, 127, 255, 0, ops, false); $ret; }
+    $if (as_same(word, "jge.u")) { as_count(cx, a, ops, 3, 3, word); as_tc_jcond(cx, a, 127, 255, 1, ops, true); $ret; }
+    $if (as_same(word, "jeq.a")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_branch15(cx, a, 125, 0, as_tc_req_a(cx, a, as_operand(ops, 0)), as_tc_req_a(cx, a, as_operand(ops, 1)), as_operand(ops, 2));
+        $ret;
+    }
+    $if (as_same(word, "jne.a")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_branch15(cx, a, 125, 1, as_tc_req_a(cx, a, as_operand(ops, 0)), as_tc_req_a(cx, a, as_operand(ops, 1)), as_operand(ops, 2));
+        $ret;
+    }
+    # moves and CSFRs
+    $if (as_same(word, "mov")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 d <- as_tc_req_d(cx, a, as_operand(ops, 0));
+        $var: int64 s2 <- as_tc_dreg(as_operand(ops, 1));
+        $if (s2 >= 0) { as_tc_u32(cx, a, as_tc_rr(11, 31, d, 0, s2)); $ret; }
+        as_tc_emit_rlc(cx, a, 59, d, 0, as_operand(ops, 1), -32768, 32767);
+        $ret;
+    }
+    $if (as_same(word, "mov.u")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_rlc(cx, a, 187, as_tc_req_d(cx, a, as_operand(ops, 0)), 0, as_operand(ops, 1), 0, 65535);
+        $ret;
+    }
+    $if (as_same(word, "movh")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_rlc(cx, a, 123, as_tc_req_d(cx, a, as_operand(ops, 0)), 0, as_operand(ops, 1), 0, 65535);
+        $ret;
+    }
+    $if (as_same(word, "movh.a")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_rlc(cx, a, 145, as_tc_req_a(cx, a, as_operand(ops, 0)), 0, as_operand(ops, 1), 0, 65535);
+        $ret;
+    }
+    $if (as_same(word, "addi")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_emit_rlc(cx, a, 27, as_tc_req_d(cx, a, as_operand(ops, 0)), as_tc_req_d(cx, a, as_operand(ops, 1)), as_operand(ops, 2), -32768, 32767);
+        $ret;
+    }
+    $if (as_same(word, "mov.a")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_u32(cx, a, as_tc_rr(1, 99, as_tc_req_a(cx, a, as_operand(ops, 0)), 0, as_tc_req_d(cx, a, as_operand(ops, 1))));
+        $ret;
+    }
+    $if (as_same(word, "mov.aa")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_u32(cx, a, as_tc_rr(1, 0, as_tc_req_a(cx, a, as_operand(ops, 0)), 0, as_tc_req_a(cx, a, as_operand(ops, 1))));
+        $ret;
+    }
+    $if (as_same(word, "mov.d")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_u32(cx, a, as_tc_rr(1, 76, as_tc_req_d(cx, a, as_operand(ops, 0)), 0, as_tc_req_a(cx, a, as_operand(ops, 1))));
+        $ret;
+    }
+    $if (as_same(word, "mfcr")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_rlc(cx, a, 77, as_tc_req_d(cx, a, as_operand(ops, 0)), 0, as_operand(ops, 1), 0, 65535);
+        $ret;
+    }
+    $if (as_same(word, "mtcr")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_rlc(cx, a, 205, 0, as_tc_req_d(cx, a, as_operand(ops, 1)), as_operand(ops, 0), 0, 65535);
+        $ret;
+    }
+    # LEA, loads, stores (BOL off16 and BO post-increment off10)
+    $if (as_same(word, "lea")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 217, 0, 0, as_tc_req_a(cx, a, as_operand(ops, 0)), as_operand(ops, 1));
+        $ret;
+    }
+    $if (as_same(word, "ld.b")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 121, 9, 0, as_tc_req_d(cx, a, as_operand(ops, 0)), as_operand(ops, 1));
+        $ret;
+    }
+    $if (as_same(word, "ld.bu")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 57, 9, 1, as_tc_req_d(cx, a, as_operand(ops, 0)), as_operand(ops, 1));
+        $ret;
+    }
+    $if (as_same(word, "ld.h")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 201, 9, 2, as_tc_req_d(cx, a, as_operand(ops, 0)), as_operand(ops, 1));
+        $ret;
+    }
+    $if (as_same(word, "ld.hu")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 185, 9, 3, as_tc_req_d(cx, a, as_operand(ops, 0)), as_operand(ops, 1));
+        $ret;
+    }
+    $if (as_same(word, "ld.w")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 25, 9, 4, as_tc_req_d(cx, a, as_operand(ops, 0)), as_operand(ops, 1));
+        $ret;
+    }
+    $if (as_same(word, "ld.a")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 153, 9, 6, as_tc_req_a(cx, a, as_operand(ops, 0)), as_operand(ops, 1));
+        $ret;
+    }
+    $if (as_same(word, "st.b")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 233, 137, 0, as_tc_req_d(cx, a, as_operand(ops, 1)), as_operand(ops, 0));
+        $ret;
+    }
+    $if (as_same(word, "st.h")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 249, 137, 2, as_tc_req_d(cx, a, as_operand(ops, 1)), as_operand(ops, 0));
+        $ret;
+    }
+    $if (as_same(word, "st.w")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 89, 137, 4, as_tc_req_d(cx, a, as_operand(ops, 1)), as_operand(ops, 0));
+        $ret;
+    }
+    $if (as_same(word, "st.a")) {
+        as_count(cx, a, ops, 2, 2, word);
+        as_tc_emit_mem(cx, a, 181, 137, 6, as_tc_req_a(cx, a, as_operand(ops, 1)), as_operand(ops, 0));
+        $ret;
+    }
+    # arithmetic, address arithmetic, bitwise, shifts, multiply, comparisons
+    $if (as_same(word, "add")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 11, 139, 0, ops, false); $ret; }
+    $if (as_same(word, "addx")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 11, 139, 4, ops, false); $ret; }
+    $if (as_same(word, "addc")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 11, 139, 5, ops, false); $ret; }
+    $if (as_same(word, "rsub")) {
+        as_count(cx, a, ops, 3, 3, word);
+        $var: int64 d <- as_tc_req_d(cx, a, as_operand(ops, 0));
+        $var: int64 s1 <- as_tc_req_d(cx, a, as_operand(ops, 1));
+        $var: int64 c9 <- as_constant(cx, a, as_tc_strip_hash(as_operand(ops, 2)), -256, 255);
+        as_tc_u32(cx, a, as_tc_rc(139, 8, d, s1, c9));
+        $ret;
+    }
+    $if (as_same(word, "sub")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_u32(cx, a, as_tc_rr(11, 8, as_tc_req_d(cx, a, as_operand(ops, 0)), as_tc_req_d(cx, a, as_operand(ops, 1)), as_tc_req_d(cx, a, as_operand(ops, 2))));
+        $ret;
+    }
+    $if (as_same(word, "subx")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_u32(cx, a, as_tc_rr(11, 12, as_tc_req_d(cx, a, as_operand(ops, 0)), as_tc_req_d(cx, a, as_operand(ops, 1)), as_tc_req_d(cx, a, as_operand(ops, 2))));
+        $ret;
+    }
+    $if (as_same(word, "subc")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_u32(cx, a, as_tc_rr(11, 13, as_tc_req_d(cx, a, as_operand(ops, 0)), as_tc_req_d(cx, a, as_operand(ops, 1)), as_tc_req_d(cx, a, as_operand(ops, 2))));
+        $ret;
+    }
+    $if (as_same(word, "add.a")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_u32(cx, a, as_tc_rr(1, 1, as_tc_req_a(cx, a, as_operand(ops, 0)), as_tc_req_a(cx, a, as_operand(ops, 1)), as_tc_req_a(cx, a, as_operand(ops, 2))));
+        $ret;
+    }
+    $if (as_same(word, "sub.a")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_u32(cx, a, as_tc_rr(1, 2, as_tc_req_a(cx, a, as_operand(ops, 0)), as_tc_req_a(cx, a, as_operand(ops, 1)), as_tc_req_a(cx, a, as_operand(ops, 2))));
+        $ret;
+    }
+    $if (as_same(word, "and")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 15, 143, 8, ops, true); $ret; }
+    $if (as_same(word, "or")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 15, 143, 10, ops, true); $ret; }
+    $if (as_same(word, "xor")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 15, 143, 12, ops, true); $ret; }
+    $if (as_same(word, "sh")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 15, 143, 0, ops, false); $ret; }
+    $if (as_same(word, "sha")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 15, 143, 1, ops, false); $ret; }
+    $if (as_same(word, "mul")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_u32(cx, a, as_tc_rr2(115, 10, as_tc_req_d(cx, a, as_operand(ops, 0)), as_tc_req_d(cx, a, as_operand(ops, 1)), as_tc_req_d(cx, a, as_operand(ops, 2))));
+        $ret;
+    }
+    $if (as_same(word, "mul.u")) {
+        as_count(cx, a, ops, 3, 3, word);
+        as_tc_u32(cx, a, as_tc_rr2(115, 104, as_tc_req_e(cx, a, as_operand(ops, 0)), as_tc_req_d(cx, a, as_operand(ops, 1)), as_tc_req_d(cx, a, as_operand(ops, 2))));
+        $ret;
+    }
+    $if (as_same(word, "eq")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 11, 139, 16, ops, false); $ret; }
+    $if (as_same(word, "ne")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 11, 139, 17, ops, false); $ret; }
+    $if (as_same(word, "lt")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 11, 139, 18, ops, false); $ret; }
+    $if (as_same(word, "lt.u")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 11, 139, 19, ops, true); $ret; }
+    $if (as_same(word, "ge")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 11, 139, 20, ops, false); $ret; }
+    $if (as_same(word, "ge.u")) { as_count(cx, a, ops, 3, 3, word); as_tc_alu3(cx, a, 11, 139, 21, ops, true); $ret; }
+    as_fail(cx, a, "unknown TriCore instruction", word);
+}

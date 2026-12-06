@@ -301,6 +301,15 @@ Written 2026-12-06 (**untested**; images linked and Fixed/Relocatable Vector Tab
 | `rx62n` | 512 KiB on-chip program ROM (`0xFFF80000..0xFFFFFFFF`, Fixed Vector Table `0xFFFFFFD0..0xFFFFFFFF`, reset `0xFFFFFFFC`); 96 KiB on-chip RAM (`data.origin` `0x00000004`, `data.size` `0x17FFC` keeping address 0 null); 256 relocatable interrupt vectors (`INTB`) | Renesas R01UH0033EJ0130 Rev. 1.30 (RX62N/RX621 Hardware Manual), Figs. 2.8 and 4.1 |
 | `rx` | generic RX at `0xFFF80000`, `data.origin` `0x00000004`; `code.size` and `data.size` by `--chip-set` | Renesas R01US0032EJ0120 Rev. 1.20 |
 
+#### 4.12 The Infineon TriCore / TC1.6.x AURIX (`chip/tricore.vtra`)
+
+Written 2026-12-06 (**untested**; images linked and reset entry, CSA free-list init, `.traps`/`.vectors` tables, `call main`, `svlcx`/`rslcx`/`rfe`, `disable d13`/`restore d13`, and `.data` bytes read against Infineon TriCore TC1.6.2 Core Architecture Manual Vol. 2 V1.2.2, nothing run). Program flash begins at `code.origin` (`0x80000000` on AURIX TC275 cached PFLASH0; uncached mirror `0xA0000000`) with `mvc_reset` at `code.origin`, followed by `.text`, the 256-byte-aligned Trap Vector Table `.traps` (`BTV = 0xFE24`, 8 trap classes x 32 bytes: `mvc_trap_mmu`, `mvc_trap_protection`, `mvc_trap_instruction`, `mvc_trap_context`, `mvc_trap_bus`, `mvc_trap_assertion`, `mvc_trap_syscall`, `mvc_nmi`), and the 8192-byte-aligned Interrupt Vector Table `.vectors` (`BIV = 0xFE20`, `vectors` x 32 bytes: `mvc_irq_0`..`mvc_irq_{N-1}`). Data RAM (`DSPR`, `0x70000000` on TC275, keeping address 0 null) begins with the 64-byte-aligned Context Save Area pool `.csa` (64 CSAs x 64 bytes = 4096 bytes). Startup masks interrupts, sets `PSW` (`0x0980`), `a10`/`ISP` (`__mvc_stack_top`), `PCXI = 0`, `BTV`, and `BIV`, chains the 64 CSAs into `FCX` (`0xFE38`) and `LCX` (`0xFE3C`, 2 CSAs before end) with `dsync; isync`, copies `.data` (when `data.load = copy`), clears `.bss`, calls `main`, and masks interrupts on return. No clock, PLL, flash wait-state, safety watchdog, or peripheral register is touched.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `tc275` | 4 MiB cached PFLASH0 (`0x80000000..0x803FFFFF`); 112 KiB CPU0 DSPR (`0x70000000..0x7001BFFF`, first 4 KiB `.csa` for 64 CSAs); 64 interrupt vectors (`BIV`) + 8 trap classes (`BTV`) | Infineon TriCore TC1.6.2 Vol. 2 V1.2.2 and AURIX TC275 memory map |
+| `tricore` | generic TriCore at `0x80000000`, `data.origin` `0x70000000`, 64 vectors; `code.size` and `data.size` by `--chip-set` | Infineon TriCore TC1.6.2 Vol. 2 V1.2.2 |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |

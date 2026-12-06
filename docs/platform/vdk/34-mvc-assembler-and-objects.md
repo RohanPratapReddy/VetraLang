@@ -45,7 +45,8 @@ ELF relocatable files (the container of the System V gABI), machine numbers as t
 | C2000 (TMS320C28x) | 141 (`EM_TI_C2000`) | ELF32, least significant first |
 | SuperH (SH-4) | 42 (`EM_SH`) | ELF32, least significant first |
 | Renesas RX (RXv1 / RXv2) | 173 (`EM_RX`) | ELF32, least significant first |
-| TriCore, ARC | 44, 93 | ELF32; order fixed with each back end |
+| Infineon TriCore (TC1.6.x / AURIX) | 44 (`EM_TRICORE`) | ELF32, least significant first |
+| ARC | 93 | ELF32; order fixed with each back end |
 
 **Relocation numbers and meanings are mvc's own.** No ELF processor supplement of a maker or standard owner for these families was read, so
 objects of this page are **not** to be mixed with objects of SDCC, of a maker's tools or of GNU tools, even where the machine number matches.
@@ -83,6 +84,11 @@ Every object carries a section `.note.mvc` naming the form and its version, and 
 | 43 | `MVC_RX_PCREL8` | 8-bit signed RX `BCnd.B`/`BRA.B` PC-relative displacement (`S+A-(P-1)`, `-128..127`) | Renesas RX |
 | 44 | `MVC_RX_PCREL16` | 16-bit LE signed RX `BRA.W`/`BSR.W`/`BEQ.W`/`BNE.W` PC-relative displacement (`S+A-(P-1)`, `-32768..32767`) | Renesas RX |
 | 45 | `MVC_RX_PCREL24` | 24-bit LE signed RX `BRA.A`/`BSR.A` PC-relative displacement (`S+A-(P-1)`, `-8388608..8388607`) | Renesas RX |
+| 46 | `MVC_TC_DISP24` | 32-bit LE TriCore `B`-format (`CALL`/`J`) signed 24-bit halfword PC-relative displacement (`(S+A-P)>>1`, `disp24[23:16]` at `[15:8]`, `disp24[15:0]` at `[31:16]`) | Infineon TriCore |
+| 47 | `MVC_TC_DISP15` | 32-bit LE TriCore `BRR`/`BRC`-format conditional branch signed 15-bit halfword displacement (`(S+A-P)>>1` at `[30:16]`) | Infineon TriCore |
+| 48 | `MVC_TC_HI16` | 32-bit LE TriCore `RLC`-format (`MOVH`/`MOVH.A`) signed-adjusted high 16-bit immediate (`((S+A+0x8000)>>16)&0xFFFF` at `[27:12]`) | Infineon TriCore |
+| 49 | `MVC_TC_LO16_RLC` | 32-bit LE TriCore `RLC`-format (`ADDI`) low 16-bit immediate (`(S+A)&0xFFFF` at `[27:12]`) | Infineon TriCore |
+| 50 | `MVC_TC_LO16_BOL` | 32-bit LE TriCore `BOL`-format (`LEA`/`LD.*`/`ST.*`) split low 16-bit offset (`lo[5:0]` at `[21:16]`, `lo[15:10]` at `[27:22]`, `lo[9:6]` at `[31:28]`) | Infineon TriCore |
 
 Further numbers are added with each family, on this page.
 
@@ -102,7 +108,7 @@ Every table is copied by hand from the maker's own publication. Texts are kept i
 | C2000 (C28x) | TMS320C28x CPU and Instruction Set Reference Guide, SPRU430F | instruction descriptions |
 | SuperH | SH-4 Software Manual, Rev. 6.00 | instruction descriptions |
 | RX | RX Family User's Manual: Software Rev. 1.20 (R01US0032EJ0120) and RX62N/RX621 Hardware Manual Rev. 1.30 (R01UH0033EJ0130) | Section 3.2, Section 4.2, Figs. 2.8 and 4.1 |
-| TriCore | **not obtained** (the address tried answered 404) | owner |
+| TriCore | Infineon TriCore TC1.6.2 Core Architecture Manual - Instruction Set, Volume 2 (of 2), V1.2.2 (2020-01-15) | Section 1.2 (Table 6), Section 3.1 |
 | ARC | **not tried**: no openly published manual is known to this page | owner |
 
 Not covered by these: the PIC12 and PIC16 "enhanced mid range" core (its data sheet is not yet read), PIC18 extended instruction set, the
@@ -391,3 +397,19 @@ Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.11. **No simulat
 little-endian header (`EM_RX = 173`), Fixed Vector Table (`0xFFFFFFD0..0xFFFFFFFF`, reset vector at `0xFFFFFFFC`), Relocatable Vector Table
 (`INTB`), startup sequence (`mov.l`, `mvtc`, `.data` copy, `.bss` clear, `bsr.a main`), `@interrupt` (`pushm`/`popm`/`rte`), and `.data` load
 bytes were checked by hand against Renesas R01US0032EJ0120 Rev. 1.20 and R01UH0033EJ0130 Rev. 1.30.
+
+## 17. The Infineon TriCore back end (written 2026-12-06; images linked and bytes read, nothing run)
+
+`mvc build --target=tricore` (firmware and kernel profiles) writes Infineon TriCore TC1.6.x 32-bit assembly, assembles it with `mvc`'s own TriCore assembler (`output/assemble_tricore.vtra`, 32-bit little-endian instruction words), and links ELF32 little-endian objects (`EM_TRICORE = 44`, relocations `MVC_ABS32`, `MVC_TC_DISP24`, `MVC_TC_DISP15`, `MVC_TC_HI16`, `MVC_TC_LO16_RLC`, `MVC_TC_LO16_BOL`) with `mvc`'s own linker. `-S`, `-c`, `--format=binary`, and `--chip` work; `--pic`, `--gc-sections`, `--thread-stack-limit`, and `-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers and data | 32-bit little-endian pointers (`word_bytes = 4`), linear 4 GiB address space; `data.origin >= 64` (64-byte aligned for CSA pool) keeps address 0 null |
+| registers and frames | split data (`d0..d15`, pairs `e0..e14`) and address (`a0..a15`) registers; `a10` (`sp`) downward-growing hardware stack (4-byte aligned), `a14` (`fp`) frame pointer (bottom of frame, up to 262136 bytes); `CALL`/`RET` save and restore upper context (`PCXI`, `PSW`, `a10..a15`, `d8..d15`) in hardware CSAs; 64-bit accumulator A and return value in `d2:d3` (`e2`), operand B in `d4:d5` (`e4`), working/remainder in `d6:d7` (`e6`), helper status/flags in `d0`/`d1` (since `RET` restores caller `PSW`), pointers in `a2`/`a3`/`a4`, saved atomic `ICR.IE` in upper-context `d13` |
+| arithmetic | weak helpers in `back/tricore/routines.vtra`: native `addx`/`addc` and `subx`/`subc` (reading `PSW.C`/`PSW.V` via `mfcr #0xFE04` before `ret`), `mul.u e8`+`mul` 64-bit multiply, `sh`/`sha` 64-bit shifts, restoring 64-bit unsigned/signed/floor divide using CSA-saved `d8..d12` |
+| interrupts & atomics | `@interrupt` saves/restores lower context via `svlcx`/`rslcx` and returns with `rfe` (upper context saved/restored by hardware); single-processor atomics mask interrupts via `disable d13` / `restore d13` (preserved across helper calls by CSA) |
+| volatile | native 8/16/32-bit (`ld.bu`/`ld.hu`/`ld.w` and `st.b`/`st.h`/`st.w`); accesses > 4 bytes refused with `access_too_wide` |
+| `$asm` | target `"tricore"`; `@cfg(target_arch = "tricore")`; up to 4 inputs in `d4..d7`; output from `d2` (or `d2:d3`); `a10`/`sp`, `a11`/`ra`, `a14`/`fp`, `psw`, and `pcxi` cannot be clobbered |
+| development checks | downward hardware stack check (`a10 >= __mvc_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `d4..d6` to `mvc_tc_report(_stack)` |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.12. **No simulator, board, or independent assembler was used**: the ELF32 little-endian header (`EM_TRICORE = 44`), reset entry (`0x80000000`), CSA free-list init (`FCX`/`LCX`/`PCXI`), `BTV` `.traps` (256-byte aligned), `BIV` `.vectors` (8192-byte aligned), `call main`, `@interrupt` (`svlcx`/`rslcx`/`rfe`), atomics (`disable d13`/`restore d13`), and `.data` load bytes were checked by hand against Infineon TriCore TC1.6.2 Core Architecture Manual Vol. 2 V1.2.2 (2020-01-15).

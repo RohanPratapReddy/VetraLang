@@ -1,0 +1,120 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Infineon TriCore (TC1.6.x / AURIX): the weak routines emitted into every assembly unit.
+# Register layout (32-bit little endian, split data d0..d15 and address a0..a15 registers):
+#   Lower context (caller-saved; saved/restored by SVLCX/RSLCX in @interrupt):
+#     d2:d3 (e2) : 64-bit accumulator A and return value (d2 = bits 31..0, d3 = bits 63..32)
+#     d4:d5 (e4) : 64-bit operand B (d4 = bits 31..0, d5 = bits 63..32)
+#     d6:d7 (e6) : 64-bit working / remainder
+#     d0         : status / carry / comparison result returned from helpers (RET overwrites PSW!)
+#     d1         : byte count / shift count / signed-overflow return from add/sub/neg
+#     a2         : destination / primary address scratch
+#     a3         : source address scratch (copy)
+#     a4         : indirect call target (calli a4) / address scratch
+#   Upper context (automatically saved/restored in CSA by hardware CALL/RET and interrupt/RFE):
+#     a10 (sp)   : downward-growing hardware stack pointer (4-byte aligned)
+#     a11 (ra)   : return address
+#     a14 (fp)   : frame pointer (bottom of frame)
+#     d8..d15    : hardware callee-saved (d13 holds saved ICR.IE across atomic critical sections;
+#                  helpers freely use d8..d12 as scratch because CALL/RET saves/restores them)
+#     a12..a15   : hardware callee-saved (a12 saves pointer across atomic load/store helpers)
+
+$fn: tc_routine(ptr cx, ptr name, ptr body) -> void {
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    out_line(cx, body);
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+# ---- alignment-safe memory access, width extensions and fits checks ---------------------------------------------------------------------
+$fn: tc_routines_move(ptr cx) -> void {
+    # load d1 bytes (1, 2, 4, or 8) from [a2] into d2:d3 (zero-extended, byte-by-byte for alignment safety)
+    tc_routine(cx, "mvc_tc_load",
+        "    ld.bu d2, [a2+]1\n    mov d3, #0\n    add d1, d1, #-1\n    jeq d1, #0, .Ltc_ld_done\n    ld.bu d8, [a2+]1\n    sh d8, d8, #8\n    or d2, d2, d8\n    add d1, d1, #-1\n    jeq d1, #0, .Ltc_ld_done\n    ld.bu d8, [a2+]1\n    sh d8, d8, #16\n    or d2, d2, d8\n    ld.bu d8, [a2+]1\n    sh d8, d8, #24\n    or d2, d2, d8\n    add d1, d1, #-2\n    jeq d1, #0, .Ltc_ld_done\n    ld.bu d3, [a2+]1\n    ld.bu d8, [a2+]1\n    sh d8, d8, #8\n    or d3, d3, d8\n    ld.bu d8, [a2+]1\n    sh d8, d8, #16\n    or d3, d3, d8\n    ld.bu d8, [a2+]1\n    sh d8, d8, #24\n    or d3, d3, d8\n.Ltc_ld_done:\n    ret");
+    # store d1 bytes (1, 2, 4, or 8) from d2:d3 to [a2] (preserves d2:d3, byte-by-byte for alignment safety)
+    tc_routine(cx, "mvc_tc_store",
+        "    mov d8, d2\n    st.b [a2+]1, d8\n    add d1, d1, #-1\n    jeq d1, #0, .Ltc_st_done\n    sh d8, d8, #-8\n    st.b [a2+]1, d8\n    add d1, d1, #-1\n    jeq d1, #0, .Ltc_st_done\n    sh d8, d8, #-8\n    st.b [a2+]1, d8\n    sh d8, d8, #-8\n    st.b [a2+]1, d8\n    add d1, d1, #-2\n    jeq d1, #0, .Ltc_st_done\n    mov d8, d3\n    st.b [a2+]1, d8\n    sh d8, d8, #-8\n    st.b [a2+]1, d8\n    sh d8, d8, #-8\n    st.b [a2+]1, d8\n    sh d8, d8, #-8\n    st.b [a2+]1, d8\n.Ltc_st_done:\n    ret");
+    # copy d1 bytes (> 0) from [a3] to [a2]
+    tc_routine(cx, "mvc_tc_copy",
+        ".Ltc_cp:\n    ld.bu d8, [a3+]1\n    st.b [a2+]1, d8\n    add d1, d1, #-1\n    jne d1, #0, .Ltc_cp\n    ret");
+    # clear d1 bytes (> 0) at [a2]
+    tc_routine(cx, "mvc_tc_clear",
+        "    mov d8, #0\n.Ltc_cl:\n    st.b [a2+]1, d8\n    add d1, d1, #-1\n    jne d1, #0, .Ltc_cl\n    ret");
+    # zero/sign extend d2:d3 from 1, 2, or 4 bytes
+    tc_routine(cx, "mvc_tc_zx1", "    and d2, d2, #255\n    mov d3, #0\n    ret");
+    tc_routine(cx, "mvc_tc_zx2", "    sh d2, d2, #16\n    sh d2, d2, #-16\n    mov d3, #0\n    ret");
+    tc_routine(cx, "mvc_tc_zx4", "    mov d3, #0\n    ret");
+    tc_routine(cx, "mvc_tc_sx1", "    sh d2, d2, #24\n    sha d2, d2, #-24\n    sha d3, d2, #-31\n    ret");
+    tc_routine(cx, "mvc_tc_sx2", "    sh d2, d2, #16\n    sha d2, d2, #-16\n    sha d3, d2, #-31\n    ret");
+    tc_routine(cx, "mvc_tc_sx4", "    sha d3, d2, #-31\n    ret");
+    # fits checks: return d0 = 0 iff d2:d3 fits width, non-zero if overflow (preserves d2:d3)
+    tc_routine(cx, "mvc_tc_fits_u1",
+        "    and d8, d2, #255\n    xor d8, d8, d2\n    or d0, d8, d3\n    ret");
+    tc_routine(cx, "mvc_tc_fits_u2",
+        "    sh d8, d2, #16\n    sh d8, d8, #-16\n    xor d8, d8, d2\n    or d0, d8, d3\n    ret");
+    tc_routine(cx, "mvc_tc_fits_u4",
+        "    mov d0, d3\n    ret");
+    tc_routine(cx, "mvc_tc_fits_s1",
+        "    sh d8, d2, #24\n    sha d8, d8, #-24\n    sha d9, d8, #-31\n    xor d8, d8, d2\n    xor d9, d9, d3\n    or d0, d8, d9\n    ret");
+    tc_routine(cx, "mvc_tc_fits_s2",
+        "    sh d8, d2, #16\n    sha d8, d8, #-16\n    sha d9, d8, #-31\n    xor d8, d8, d2\n    xor d9, d9, d3\n    or d0, d8, d9\n    ret");
+    tc_routine(cx, "mvc_tc_fits_s4",
+        "    sha d8, d2, #-31\n    xor d0, d8, d3\n    ret");
+}
+# ---- 64-bit arithmetic, comparisons, shifts, multiply, divide ---------------------------------------------------------------------------
+$fn: tc_routines_math(ptr cx) -> void {
+    # A <- A + B; returns d0 = PSW.C (1 iff unsigned carry), d1 = PSW.V (1 iff signed overflow)
+    tc_routine(cx, "mvc_tc_add",
+        "    addx d2, d2, d4\n    addc d3, d3, d5\n    mfcr d8, #0xFE04\n    sh d0, d8, #-31\n    sh d1, d8, #-30\n    and d1, d1, #1\n    ret");
+    # A <- A - B; returns d0 = PSW.C (1 iff unsigned A >= B / no borrow, 0 iff A < B), d1 = PSW.V (1 iff signed overflow)
+    tc_routine(cx, "mvc_tc_sub",
+        "    subx d2, d2, d4\n    subc d3, d3, d5\n    mfcr d8, #0xFE04\n    sh d0, d8, #-31\n    sh d1, d8, #-30\n    and d1, d1, #1\n    ret");
+    # A <- -A; returns d1 = PSW.V (1 iff A was INT64_MIN)
+    tc_routine(cx, "mvc_tc_neg",
+        "    mov d8, #0\n    subx d2, d8, d2\n    subc d3, d8, d3\n    mfcr d9, #0xFE04\n    sh d1, d9, #-30\n    and d1, d1, #1\n    ret");
+    # signed 64-bit A < B: sets d2 = 1 iff signed d2:d3 < d4:d5 else 0
+    tc_routine(cx, "mvc_tc_cmp_slt",
+        "    jne d3, d5, .Ltc_slt_hi\n    lt.u d2, d2, d4\n    ret\n.Ltc_slt_hi:\n    lt d2, d3, d5\n    ret");
+    # shift count check: d1 holds bit limit; checks unsigned 64-bit d4:d5 < d1; if ok sets d1 = d4 and d0 = 1, else d0 = 0
+    tc_routine(cx, "mvc_tc_count",
+        "    jne d5, #0, .Ltc_cnt_bad\n    jge.u d4, d1, .Ltc_cnt_bad\n    mov d1, d4\n    mov d0, #1\n    ret\n.Ltc_cnt_bad:\n    mov d0, #0\n    ret");
+    # 64-bit shifts of d2:d3 by d1 bits (0..63)
+    tc_routine(cx, "mvc_tc_shl",
+        "    jeq d1, #0, .Ltc_shl_done\n.Ltc_shl:\n    sh d8, d2, #-31\n    sh d2, d2, #1\n    sh d3, d3, #1\n    or d3, d3, d8\n    add d1, d1, #-1\n    jne d1, #0, .Ltc_shl\n.Ltc_shl_done:\n    ret");
+    tc_routine(cx, "mvc_tc_shr",
+        "    jeq d1, #0, .Ltc_shr_done\n.Ltc_shr:\n    sh d8, d3, #31\n    sh d3, d3, #-1\n    sh d2, d2, #-1\n    or d2, d2, d8\n    add d1, d1, #-1\n    jne d1, #0, .Ltc_shr\n.Ltc_shr_done:\n    ret");
+    tc_routine(cx, "mvc_tc_sar",
+        "    jeq d1, #0, .Ltc_sar_done\n.Ltc_sar:\n    sh d8, d3, #31\n    sha d3, d3, #-1\n    sh d2, d2, #-1\n    or d2, d2, d8\n    add d1, d1, #-1\n    jne d1, #0, .Ltc_sar\n.Ltc_sar_done:\n    ret");
+    # 64-bit multiply: d2:d3 <- d2:d3 * d4:d5 (low 64 bits via native MUL.U e8 + MUL)
+    tc_routine(cx, "mvc_tc_mul",
+        "    mul.u e8, d2, d4\n    mul d10, d2, d5\n    add d9, d9, d10\n    mul d10, d3, d4\n    add d3, d9, d10\n    mov d2, d8\n    ret");
+    # test INT64_MIN / -1: returns d0 = 1 iff A == 0x8000000000000000 && B == -1 else 0 (preserves d2:d3, d4:d5)
+    tc_routine(cx, "mvc_tc_smallest",
+        "    jne d2, #0, .Ltc_sm_no\n    movh d8, #0x8000\n    jne d3, d8, .Ltc_sm_no\n    and d8, d4, d5\n    jne d8, #-1, .Ltc_sm_no\n    mov d0, #1\n    ret\n.Ltc_sm_no:\n    mov d0, #0\n    ret");
+    # 64-bit unsigned restoring divide: d2:d3 / d4:d5 -> quotient in d2:d3, remainder in d6:d7
+    tc_routine(cx, "mvc_tc_div",
+        "    mov d6, #0\n    mov d7, #0\n    mov d8, #64\n.Ltc_div:\n    sh d9, d2, #-31\n    sh d2, d2, #1\n    sh d10, d3, #-31\n    sh d3, d3, #1\n    or d3, d3, d9\n    sh d9, d6, #-31\n    sh d6, d6, #1\n    or d6, d6, d10\n    sh d7, d7, #1\n    or d7, d7, d9\n    subx d10, d6, d4\n    subc d11, d7, d5\n    mfcr d9, #0xFE04\n    jge d9, #0, .Ltc_div_next\n    mov d6, d10\n    mov d7, d11\n    or d2, d2, #1\n.Ltc_div_next:\n    add d8, d8, #-1\n    jne d8, #0, .Ltc_div\n    ret");
+    # signed truncating divide: d2:d3 / d4:d5 -> quotient in d2:d3, remainder in d6:d7 (d12 saved across CALL by CSA)
+    tc_routine(cx, "mvc_tc_div_signed",
+        "    mov d12, #0\n    jge d3, #0, .Ltc_ds_apos\n    mov d12, #3\n    mov d8, #0\n    subx d2, d8, d2\n    subc d3, d8, d3\n.Ltc_ds_apos:\n    jge d5, #0, .Ltc_ds_bpos\n    xor d12, d12, #1\n    mov d8, #0\n    subx d4, d8, d4\n    subc d5, d8, d5\n.Ltc_ds_bpos:\n    call mvc_tc_div\n    and d8, d12, #1\n    jeq d8, #0, .Ltc_ds_qok\n    mov d8, #0\n    subx d2, d8, d2\n    subc d3, d8, d3\n.Ltc_ds_qok:\n    and d8, d12, #2\n    jeq d8, #0, .Ltc_ds_done\n    mov d8, #0\n    subx d6, d8, d6\n    subc d7, d8, d7\n.Ltc_ds_done:\n    ret");
+    # signed floor divide: d2:d3 // d4:d5 -> quotient in d2:d3, remainder in d6:d7 (d8..d10 saved across CALL by CSA)
+    tc_routine(cx, "mvc_tc_div_floor",
+        "    mov d8, d4\n    mov d9, d5\n    xor d10, d3, d5\n    call mvc_tc_div_signed\n    or d11, d6, d7\n    jeq d11, #0, .Ltc_df_done\n    jge d10, #0, .Ltc_df_done\n    addx d6, d6, d8\n    addc d7, d7, d9\n    mov d11, #1\n    subx d2, d2, d11\n    mov d11, #0\n    subc d3, d3, d11\n.Ltc_df_done:\n    ret");
+}
+# ---- development trap report ------------------------------------------------------------------------------------------------------------
+$fn: tc_routines_report(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    # d4 = kind (u32), d5 = file (*char8), d6 = line (u32)
+    tc_routine(cx, "mvc_tc_report_stack",
+        "    movh.a a10, hi(__mvc_stack_top)\n    lea a10, [a10]lo(__mvc_stack_top)\n    j mvc_tc_report");
+    tc_routine(cx, "mvc_tc_report",
+        "    disable\n    lea a10, [a10]-12\n    st.w [a10]0, d4\n    st.w [a10]4, d5\n    st.w [a10]8, d6\n    call mvc_trap_report\n.Ltc_rep_stay:\n    j .Ltc_rep_stay");
+}
+$fn: tc_runtime(ptr cx) -> void {
+    out_line(cx, "    .section .text,\"ax\",%progbits");
+    tc_routines_move(cx);
+    tc_routines_math(cx);
+    tc_routines_report(cx);
+}

@@ -1,0 +1,152 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and the start up code of an Infineon TriCore (TC1.6.x / AURIX) chip (docs/platform/vdk/29-mvc-chips.md).
+# Program flash starts at code.origin (0x80000000 on AURIX TC275 PFLASH0; reset entry mvc_reset at code.origin).
+# Trap Vector Table (.traps, 256-byte aligned, pointed to by BTV = 0xFE24): 8 trap classes, 32 bytes each:
+#   +0x00 (Class 0): MMU -> mvc_trap_mmu (or mvc_default_vector)
+#   +0x20 (Class 1): Internal Protection -> mvc_trap_protection (or mvc_default_vector)
+#   +0x40 (Class 2): Instruction Error -> mvc_trap_instruction (or mvc_default_vector)
+#   +0x60 (Class 3): Context Management -> mvc_trap_context (or mvc_default_vector)
+#   +0x80 (Class 4): System Bus / Peripheral -> mvc_trap_bus (or mvc_default_vector)
+#   +0xA0 (Class 5): Assertion -> mvc_trap_assertion (or mvc_default_vector)
+#   +0xC0 (Class 6): System Call -> mvc_trap_syscall (or mvc_default_vector)
+#   +0xE0 (Class 7): Non-Maskable Interrupt -> mvc_nmi (or mvc_default_vector)
+# Interrupt Vector Table (.vectors, 8192-byte aligned, pointed to by BIV = 0xFE20): `vectors` entries (32 bytes each) -> mvc_irq_N.
+# Data RAM (DSPR, 0x70000000 on TC275) starts with the 64-byte-aligned Context Save Area pool (.csa, 64 CSAs = 4096 bytes)
+# chained into the hardware FCX/LCX free-list at startup before any CALL is executed.
+# Stack pointer A10 (and ISP = 0xFE28) grows DOWNWARD from __mvc_stack_top toward __mvc_stack_limit.
+# No clock, PLL, flash wait-state, safety watchdog, or peripheral register is touched.
+
+$fn: chip_script_tricore(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $if (!loaded && !chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy or loaded"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 code_size <- chip_number(cx, "code.size");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $var: int64 margin <- chip_number(cx, "stack.margin");
+    $var: int64 vecs <- chip_number(cx, "vectors");
+    $if ((code & 3) != 0 || code < 0) { chip_bad_value(cx, "code.origin", "4-byte aligned and non-negative"); }
+    $if (code_size < 16384 || (code_size & 3) != 0) { chip_bad_value(cx, "code.size", "4-byte aligned and at least 16384 bytes"); }
+    $if ((data & 63) != 0 || data < 64) { chip_bad_value(cx, "data.origin", "64-byte aligned and non-zero (for CSA pool, keeping address 0 null)"); }
+    $if ((size & 63) != 0 || size < 8192) { chip_bad_value(cx, "data.size", "64-byte aligned and at least 8192 bytes (4 KiB CSA pool + data/stack)"); }
+    $if (margin < 4 || margin >= size - 4096) { chip_bad_value(cx, "stack.margin", "at least 4 and smaller than data.size minus 4096-byte CSA pool"); }
+    $if (vecs < 1 || vecs > 256) { chip_bad_value(cx, "vectors", "between 1 and 256"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, code_size);
+    chip_memory(cx, b, "  data", data, size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(4); } > code");
+    chip_line(cx, b, "  .traps : ALIGN(256) { __mvc_traps = .; KEEP(*(.traps)) } > code");
+    chip_line(cx, b, "  .vectors : ALIGN(8192) { __mvc_vectors = .; KEEP(*(.vectors)) } > code");
+    $if (loaded) {
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > data");
+        chip_line(cx, b, "  .csa (NOLOAD) : ALIGN(64) { __mvc_csa_start = .; KEEP(*(.csa)) . = ALIGN(64); __mvc_csa_end = .; } > data");
+        chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data");
+    } $else {
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > code");
+        chip_line(cx, b, "  .csa (NOLOAD) : ALIGN(64) { __mvc_csa_start = .; KEEP(*(.csa)) . = ALIGN(64); __mvc_csa_end = .; } > data");
+        chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data AT> code");
+    }
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(4); __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(4); __mvc_bss_end = .; } > data");
+    chip_stack_symbols(cx, b, "__mvc_bss_end", data + size);
+    chip_line(cx, b, "}");
+}
+$fn: chip_tc_irq_name(ptr cx, int64 k) -> ptr {
+    $var: ptr b <- buf_new(cx, 24);
+    buf_str(cx, b, "mvc_irq_");
+    buf_dec(cx, b, k);
+    buf_byte(cx, b, 0);
+    $ret buf_data(b);
+}
+$fn: chip_tc_slot(ptr cx, ptr b, ptr target) -> void {
+    chip_text_line(cx, b, "    j ", target, "");
+    chip_line(cx, b, "    .zero 28");
+}
+$fn: chip_startup_tricore(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $var: int64 vecs <- chip_number(cx, "vectors");
+    $var: ptr t0 <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_trap_mmu")) { t0 <- "mvc_trap_mmu"; }
+    $var: ptr t1 <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_trap_protection")) { t1 <- "mvc_trap_protection"; }
+    $var: ptr t2 <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_trap_instruction")) { t2 <- "mvc_trap_instruction"; }
+    $var: ptr t3 <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_trap_context")) { t3 <- "mvc_trap_context"; }
+    $var: ptr t4 <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_trap_bus")) { t4 <- "mvc_trap_bus"; }
+    $var: ptr t5 <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_trap_assertion")) { t5 <- "mvc_trap_assertion"; }
+    $var: ptr t6 <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_trap_syscall")) { t6 <- "mvc_trap_syscall"; }
+    $var: ptr t7 <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_nmi")) { t7 <- "mvc_nmi"; }
+    # Context Save Area pool (64 CSAs x 64 bytes = 4096 bytes, 64-byte aligned)
+    chip_section(cx, b, ".csa", ",\"aw\",%nobits");
+    chip_line(cx, b, "    .p2align 6\n    .zero 4096");
+    # Trap Vector Table (BTV, 256-byte aligned, 8 classes x 32 bytes)
+    chip_section(cx, b, ".traps", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .p2align 8");
+    chip_tc_slot(cx, b, t0);
+    chip_tc_slot(cx, b, t1);
+    chip_tc_slot(cx, b, t2);
+    chip_tc_slot(cx, b, t3);
+    chip_tc_slot(cx, b, t4);
+    chip_tc_slot(cx, b, t5);
+    chip_tc_slot(cx, b, t6);
+    chip_tc_slot(cx, b, t7);
+    # Interrupt Vector Table (BIV, 8192-byte aligned, `vectors` x 32 bytes)
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    chip_line(cx, b, "    .p2align 13");
+    $var: int64 k <- 0;
+    $while (k < vecs) {
+        $var: ptr nm <- chip_tc_irq_name(cx, k);
+        $if (chip_defines(cx, nm)) { chip_tc_slot(cx, b, nm); }
+        $else { chip_tc_slot(cx, b, "mvc_default_vector"); }
+        k <- k + 1;
+    }
+    # Reset entry and startup code (placed at code.origin)
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # mask interrupts, set PSW (Supervisor IO=10, GW=1, CDE=1, CDC=0), A10/ISP, PCXI=0, BTV, BIV
+    chip_line(cx, b, "    disable\n    mov.u d0, #0x0980\n    mtcr #0xFE04, d0\n    isync");
+    chip_line(cx, b, "    movh.a a10, hi(__mvc_stack_top)\n    lea a10, [a10]lo(__mvc_stack_top)\n    mov.d d0, a10\n    mtcr #0xFE28, d0");
+    chip_line(cx, b, "    mov d0, #0\n    mtcr #0xFE00, d0");
+    chip_line(cx, b, "    movh d0, hi(__mvc_traps)\n    addi d0, d0, lo(__mvc_traps)\n    mtcr #0xFE24, d0");
+    chip_line(cx, b, "    movh d0, hi(__mvc_vectors)\n    addi d0, d0, lo(__mvc_vectors)\n    mtcr #0xFE20, d0\n    isync");
+    # initialize CSA free-list (__mvc_csa_start .. __mvc_csa_end), FCX (0xFE38), LCX (0xFE3C)
+    chip_line(cx, b, "    movh d2, hi(__mvc_csa_start)\n    addi d2, d2, lo(__mvc_csa_start)\n    movh d3, hi(__mvc_csa_end)\n    addi d3, d3, lo(__mvc_csa_end)");
+    chip_line(cx, b, "    sh d0, d2, #-28\n    sh d0, d0, #16\n    sh d1, d2, #10\n    sh d1, d1, #-16\n    or d0, d0, d1\n    mtcr #0xFE38, d0");
+    chip_line(cx, b, "    add d4, d3, #-128\n    sh d0, d4, #-28\n    sh d0, d0, #16\n    sh d1, d4, #10\n    sh d1, d1, #-16\n    or d0, d0, d1\n    mtcr #0xFE3C, d0");
+    chip_line(cx, b, "    mov.a a2, d2\n.Ltc_csa_loop:\n    add d2, d2, #64\n    jge.u d2, d3, .Ltc_csa_last\n    sh d0, d2, #-28\n    sh d0, d0, #16\n    sh d1, d2, #10\n    sh d1, d1, #-16\n    or d0, d0, d1\n    st.w [a2+]64, d0\n    j .Ltc_csa_loop\n.Ltc_csa_last:\n    mov d0, #0\n    st.w [a2]0, d0\n    dsync\n    isync");
+    $if (!loaded) {
+        # copy .data from __mvc_data_load to __mvc_data_start .. __mvc_data_end (4-byte aligned)
+        chip_line(cx, b, "    movh.a a3, hi(__mvc_data_load)\n    lea a3, [a3]lo(__mvc_data_load)\n    movh.a a2, hi(__mvc_data_start)\n    lea a2, [a2]lo(__mvc_data_start)\n    movh d3, hi(__mvc_data_end)\n    addi d3, d3, lo(__mvc_data_end)\n.Ltc_copy:\n    mov.d d2, a2\n    jge.u d2, d3, .Ltc_copied\n    ld.w d0, [a3+]4\n    st.w [a2+]4, d0\n    j .Ltc_copy\n.Ltc_copied:");
+    }
+    # clear .bss (__mvc_bss_start .. __mvc_bss_end, 4-byte aligned)
+    chip_line(cx, b, "    movh.a a2, hi(__mvc_bss_start)\n    lea a2, [a2]lo(__mvc_bss_start)\n    movh d3, hi(__mvc_bss_end)\n    addi d3, d3, lo(__mvc_bss_end)\n    mov d0, #0\n.Ltc_clear:\n    mov.d d2, a2\n    jge.u d2, d3, .Ltc_cleared\n    st.w [a2+]4, d0\n    j .Ltc_clear\n.Ltc_cleared:\n    call main\n    disable\n.Ltc_halt:\n    j .Ltc_halt");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_line(cx, b, "    disable");
+    $if (bare_on(cx)) {
+        chip_line(cx, b, "    mov d4, #8\n    mov d5, #0\n    mov d6, #0\n    j mvc_tc_report_stack");
+    } $else {
+        chip_line(cx, b, ".Ltc_stay:\n    j .Ltc_stay");
+    }
+    $if (chip_defines(cx, "mvc_trap_mmu")) { chip_line(cx, b, "    .globl mvc_trap_mmu"); }
+    $if (chip_defines(cx, "mvc_trap_protection")) { chip_line(cx, b, "    .globl mvc_trap_protection"); }
+    $if (chip_defines(cx, "mvc_trap_instruction")) { chip_line(cx, b, "    .globl mvc_trap_instruction"); }
+    $if (chip_defines(cx, "mvc_trap_context")) { chip_line(cx, b, "    .globl mvc_trap_context"); }
+    $if (chip_defines(cx, "mvc_trap_bus")) { chip_line(cx, b, "    .globl mvc_trap_bus"); }
+    $if (chip_defines(cx, "mvc_trap_assertion")) { chip_line(cx, b, "    .globl mvc_trap_assertion"); }
+    $if (chip_defines(cx, "mvc_trap_syscall")) { chip_line(cx, b, "    .globl mvc_trap_syscall"); }
+    $if (chip_defines(cx, "mvc_nmi")) { chip_line(cx, b, "    .globl mvc_nmi"); }
+    k <- 0;
+    $while (k < vecs) {
+        $var: ptr nm <- chip_tc_irq_name(cx, k);
+        $if (chip_defines(cx, nm)) { chip_text_line(cx, b, "    .globl ", nm, ""); }
+        k <- k + 1;
+    }
+}

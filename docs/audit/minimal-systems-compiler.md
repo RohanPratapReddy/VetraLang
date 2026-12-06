@@ -1433,3 +1433,19 @@ What remains:
 | :--- | :--- |
 | checking RX encodings and routines against an independent assembler, simulator, or board | none on this host |
 | `--gc-sections`, `-g`; TriCore and ARC back ends | not built |
+
+## Pass of 2026-12-06: the Infineon TriCore (TC1.6.x / AURIX) back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; production firmware, development firmware, and kernel probes were built into ELF32 LE and flat binary images with `--chip=tc275` and `--chip=tricore --chip-set=...`, and via `mvc assemble --target=tricore` + `mvc link --target=tricore --format=binary` (matching `mvc build --format=binary` byte-for-byte); refusals (`>32-bit` volatile `access_too_wide`, `$asm` clobber of `a10`/`sp`/`a11`/`ra`/`a14`/`fp`/`psw`/`pcxi`, `@interrupt` with parameters, `--pic`, `--gc-sections`, `--thread-stack-limit`) were verified; the ELF32 little-endian header (`EM_TRICORE = 44`), reset entry (`0x80000000`), CSA free-list initialization (`FCX`/`LCX`/`PCXI`), `BTV` `.traps` (256-byte aligned), `BIV` `.vectors` (8192-byte aligned), `call main`, `svlcx`/`rslcx`/`rfe`, `disable d13`/`restore d13`, and `.data` load image (`0x12345678`, `-1234567890123`) were hand-verified against Infineon TriCore TC1.6.2 Core Architecture Manual Vol. 2 V1.2.2 (2020-01-15). Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=tricore`, `mvc link --target=tricore`, `mvc build --target=tricore`: TriCore TC1.6.x 32-bit LE assembler (`assemble_tricore.vtra`), `EM_TRICORE` (44, ELF32 little endian), `MVC_TC_DISP24` (46), `MVC_TC_DISP15` (47), `MVC_TC_HI16` (48), `MVC_TC_LO16_RLC` (49), `MVC_TC_LO16_BOL` (50), back end (`back/tricore/`) with downward `a10`/`a14` frames, hardware CSA upper/lower contexts, `d2:d3`/`d4:d5` 64-bit arithmetic (`addx`/`addc`, `subx`/`subc`, `mul.u e8`+`mul`, `sh`/`sha`, restoring 64-bit div), `@interrupt` (`svlcx`/`rslcx`/`rfe`), `disable d13`/`restore d13` atomics, 8/16/32-bit volatile, `$asm` (`"tricore"`, `@cfg(target_arch = "tricore")`, `d4..d7`), and development stack checks (`a10 >= __mvc_stack_limit + frame + outgoing + 64`) | page 34, Section 17 |
+| start up code, linker script (`chip/tricore.vtra`), and descriptions `tricore` and `tc275` (4 MiB PFLASH0 `0x80000000..0x803FFFFF`, 112 KiB DSPR `0x70000000..0x7001BFFF`, 64-CSA pool in `.csa`, 256-byte-aligned `.traps` for `BTV`, 8192-byte-aligned `.vectors` for `BIV`) | page 29, Section 4.12 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking TriCore encodings and routines against an independent assembler, simulator, or board | none on this host |
+| `--gc-sections`, `-g`; ARC back end | not built |

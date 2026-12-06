@@ -280,5 +280,49 @@ $fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
         byte_put(at, 2, (d >&s 16) & 255);
         $ret;
     }
+    # TriCore B-format 24-bit signed halfword PC-relative branch/call (CALL / J): target = P + sign_ext(disp24) * 2
+    $if (type == MVC_TC_DISP24 && rd(ln, LL_MACHINE) == EM_TRICORE_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: int64 diff <- sum - rd(f, LF_PLACE);
+        lk_check(cx, f, diff, -16777216, 16777214, 2);
+        $var: int64 d <- (diff >&s 1) & 16777215;
+        $var: int64 w <- lk_u32(rdp(f, LF_AT)) & 255;
+        lk_put32(rdp(f, LF_AT), w | (((d >&s 16) & 255) <&s 8) | ((d & 65535) <&s 16));
+        $ret;
+    }
+    # TriCore BRR/BRC-format 15-bit signed halfword PC-relative conditional branch: target = P + sign_ext(disp15) * 2
+    $if (type == MVC_TC_DISP15 && rd(ln, LL_MACHINE) == EM_TRICORE_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: int64 diff <- sum - rd(f, LF_PLACE);
+        lk_check(cx, f, diff, -32768, 32766, 2);
+        $var: int64 d <- (diff >&s 1) & 32767;
+        $var: int64 w <- lk_u32(rdp(f, LF_AT)) & -2147418113;
+        lk_put32(rdp(f, LF_AT), w | (d <&s 16));
+        $ret;
+    }
+    # TriCore RLC-format hi16 (MOVH / MOVH.A): const16 = ((S + A + 0x8000) >> 16) & 0xFFFF in bits [27:12]
+    $if (type == MVC_TC_HI16 && rd(ln, LL_MACHINE) == EM_TRICORE_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: int64 hi <- ((sum + 32768) >&s 16) & 65535;
+        $var: int64 w <- lk_u32(rdp(f, LF_AT)) & -268431361;
+        lk_put32(rdp(f, LF_AT), w | (hi <&s 12));
+        $ret;
+    }
+    # TriCore RLC-format lo16 (ADDI): const16 = (S + A) & 0xFFFF in bits [27:12]
+    $if (type == MVC_TC_LO16_RLC && rd(ln, LL_MACHINE) == EM_TRICORE_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: int64 lo <- sum & 65535;
+        $var: int64 w <- lk_u32(rdp(f, LF_AT)) & -268431361;
+        lk_put32(rdp(f, LF_AT), w | (lo <&s 12));
+        $ret;
+    }
+    # TriCore BOL-format lo16 (LEA / LD.* / ST.*): off16[5:0] at 21:16, off16[15:10] at 27:22, off16[9:6] at 31:28
+    $if (type == MVC_TC_LO16_BOL && rd(ln, LL_MACHINE) == EM_TRICORE_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: int64 lo <- sum & 65535;
+        $var: int64 w <- lk_u32(rdp(f, LF_AT)) & 65535;
+        lk_put32(rdp(f, LF_AT), w | ((lo & 63) <&s 16) | (((lo >&s 10) & 63) <&s 22) | (((lo >&s 6) & 15) <&s 28));
+        $ret;
+    }
     lk_refuse(cx, f, "a relocation type this linker does not have");
 }

@@ -152,6 +152,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=c2000")) { wr(cx, X_TARGET, TARGET_C2000); }
         $else $if (str_eq(w, "--target=sh4") || str_eq(w, "--target=superh")) { wr(cx, X_TARGET, TARGET_SH4); }
         $else $if (str_eq(w, "--target=rx")) { wr(cx, X_TARGET, TARGET_RX); }
+        $else $if (str_eq(w, "--target=tricore")) { wr(cx, X_TARGET, TARGET_TRICORE); }
         $else $if (str_eq(w, "--target=mipsel")) { wr(cx, X_TARGET, TARGET_MIPS); }
         $else $if (str_eq(w, "--target=mips") || str_eq(w, "--target=mips64") || str_eq(w, "--target=mips64el")) {
             die("error[unsupported_target]: big endian and 64 bit MIPS are not built. --target=mipsel builds for little endian MIPS32 release 2, the cores of PIC32 microcontrollers");
@@ -290,6 +291,8 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (rd(cx, X_TARGET) == TARGET_SH4 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the SH-4, keeps every section"); }
     $if (rd(cx, X_TARGET) == TARGET_RX && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: RX code of mvc holds absolute addresses"); }
     $if (rd(cx, X_TARGET) == TARGET_RX && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the RX, keeps every section"); }
+    $if (rd(cx, X_TARGET) == TARGET_TRICORE && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: TriCore code of mvc holds absolute addresses"); }
+    $if (rd(cx, X_TARGET) == TARGET_TRICORE && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links TriCore, keeps every section"); }
     # with a chip or --ld=mvc, mvc links these processors
     $if ((wasm_objects(cx) || ((rd(cx, X_TARGET) == TARGET_XTENSA || rd(cx, X_TARGET) == TARGET_AVR) && !chip_given(cx) && !(rd(cf, CF_LINKER) != 0 && str_eq(rdp(cf, CF_LINKER), "mvc")))) && (kind == OUTPUT_PROGRAM || rd(cf, CF_SCRIPT) != 0 || rd(cf, CF_ENTRY) != 0 || list_len(rdp(cf, CF_OBJECTS)) != 0)) {
         die("error[no_linker]: mvc links nothing for this target: build an object (-c) or assembly (-S) and link it with the tools of the processor");
@@ -397,6 +400,7 @@ $fn: check_narrow(ptr cx) -> void {
         $else $if (rd(cx, X_TARGET) == TARGET_C2000) { put_str(2, "mvc: development build for c2000: the upward hardware stack limit (SP against __mvc_stack_limit >> 1) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_SH4) { put_str(2, "mvc: development build for sh4: the downward hardware stack limit (R15 against __mvc_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_RX) { put_str(2, "mvc: development build for rx: the downward hardware stack limit (R0 against __mvc_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_TRICORE) { put_str(2, "mvc: development build for tricore: the downward hardware stack limit (A10 against __mvc_stack_limit) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_HEXAGON) { put_str(2, "mvc: development build for hexagon: the stack limit and every check are tested; not carried: a report of faults and the masking of interrupts while reporting, a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else { put_str(2, "mvc: development build for a 32 bit target: the stack limit and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
     }
@@ -416,6 +420,7 @@ $fn: check_thread_limit(ptr cx) -> void {
     $if (rd(cx, X_TARGET) == TARGET_C2000) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the C2000, whose stack is tested against __mvc_stack_limit"); }
     $if (rd(cx, X_TARGET) == TARGET_SH4) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the SH-4, whose stack is tested against __mvc_stack_limit"); }
     $if (rd(cx, X_TARGET) == TARGET_RX) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the RX, whose stack is tested against __mvc_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_TRICORE) { die("error[thread_stack_limit]: --thread-stack-limit is not built for TriCore, whose stack is tested against __mvc_stack_limit"); }
     $if (thread_limit_core(cx)) { check_core_limit(cx); }
 }
 # --thread-stack-limit=core needs a register of each core that software may set, as its maker documents it
@@ -790,7 +795,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/x86_64-w64-mingw32-ld"); }
     $if ((rd(cx, X_TARGET) == TARGET_X86_64 || rd(cx, X_TARGET) == TARGET_X86) && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/ld"); }
     # no linker of the build host takes the objects of the 8051 or STM8, which are mvc's own
-    $if ((rd(cx, X_TARGET) == TARGET_8051 || rd(cx, X_TARGET) == TARGET_STM8 || rd(cx, X_TARGET) == TARGET_PIC10 || rd(cx, X_TARGET) == TARGET_PIC16 || rd(cx, X_TARGET) == TARGET_PIC18 || rd(cx, X_TARGET) == TARGET_PIC24 || rd(cx, X_TARGET) == TARGET_C2000 || rd(cx, X_TARGET) == TARGET_SH4 || rd(cx, X_TARGET) == TARGET_RX) && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "mvc"); }
+    $if ((rd(cx, X_TARGET) == TARGET_8051 || rd(cx, X_TARGET) == TARGET_STM8 || rd(cx, X_TARGET) == TARGET_PIC10 || rd(cx, X_TARGET) == TARGET_PIC16 || rd(cx, X_TARGET) == TARGET_PIC18 || rd(cx, X_TARGET) == TARGET_PIC24 || rd(cx, X_TARGET) == TARGET_C2000 || rd(cx, X_TARGET) == TARGET_SH4 || rd(cx, X_TARGET) == TARGET_RX || rd(cx, X_TARGET) == TARGET_TRICORE) && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "mvc"); }
     $if (rd(cf, CF_INPUT) == 0) { command_error("a source file is needed", verb); }
     $if (executing) { $ret run_command(cx, cf); }
     $if (watching) { $ret nano_command(cx, cf); }
