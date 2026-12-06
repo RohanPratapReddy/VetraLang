@@ -98,6 +98,10 @@ $const: int64 TARGET_RX <- 25;
 $const: int64 TARGET_TRICORE <- 26;
 # the Synopsys ARC (ARCv2 HS / EM): little-endian data, 32-bit middle-endian instructions, 32-bit pointers
 $const: int64 TARGET_ARC <- 27;
+# the TI PRU (PRU-ICSS): little-endian 32-bit data & instructions, 32-bit pointers, Harvard IMEM/DMEM
+$const: int64 TARGET_PRU <- 28;
+# the Maxim MAXQ (MAXQ20 / MAXQ2000): little-endian 16-bit data & instruction words, 16-bit pointers
+$const: int64 TARGET_MAXQ <- 29;
 # the core of a 32 bit Arm build, whose code is Thumb: the Cortex-M cores, then the application and real time profiles of ARMv7
 $const: int64 X_CORE <- 856;
 $const: int64 CORE_ARMV6M <- 1;
@@ -127,9 +131,9 @@ $fn: rdp(ptr p, int64 off) -> ptr { $ret load_i64(p + off) as ptr; }
 $fn: wrp(ptr p, int64 off, ptr v) -> void { store_i64(p + off, v as int64); }
 # the pointer width of the build target in bytes: the size of a pointer, of usize and isize and of a slice's count. It says nothing about
 # the compiler itself, which keeps every value of the target in 64 bits.
-$fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430 || rd(cx, X_TARGET) == TARGET_8051 || rd(cx, X_TARGET) == TARGET_STM8 || rd(cx, X_TARGET) == TARGET_PIC18 || rd(cx, X_TARGET) == TARGET_PIC24 || rd(cx, X_TARGET) == TARGET_PIC16 || rd(cx, X_TARGET) == TARGET_PIC10) { $ret 2; }$if (rd(cx, X_TARGET) >= TARGET_RISCV32 && rd(cx, X_TARGET) != TARGET_LOONGARCH64) { $ret 4; } $ret 8; }
-# whether the target keeps the most significant byte of a number first in memory: such targets are numbered after Hexagon, except PIC10, PIC16, PIC18, PIC24, C2000 and SH-4
-$fn: big_endian(ptr cx) -> bool { $ret rd(cx, X_TARGET) > TARGET_HEXAGON && rd(cx, X_TARGET) != TARGET_PIC18 && rd(cx, X_TARGET) != TARGET_PIC24 && rd(cx, X_TARGET) != TARGET_C2000 && rd(cx, X_TARGET) != TARGET_SH4 && rd(cx, X_TARGET) != TARGET_PIC16 && rd(cx, X_TARGET) != TARGET_PIC10 && rd(cx, X_TARGET) != TARGET_RX && rd(cx, X_TARGET) != TARGET_TRICORE && rd(cx, X_TARGET) != TARGET_ARC; }
+$fn: word_bytes(ptr cx) -> int64 { $if (rd(cx, X_TARGET) == TARGET_AVR || rd(cx, X_TARGET) == TARGET_MSP430 || rd(cx, X_TARGET) == TARGET_8051 || rd(cx, X_TARGET) == TARGET_STM8 || rd(cx, X_TARGET) == TARGET_PIC18 || rd(cx, X_TARGET) == TARGET_PIC24 || rd(cx, X_TARGET) == TARGET_PIC16 || rd(cx, X_TARGET) == TARGET_PIC10 || rd(cx, X_TARGET) == TARGET_MAXQ) { $ret 2; }$if (rd(cx, X_TARGET) >= TARGET_RISCV32 && rd(cx, X_TARGET) != TARGET_LOONGARCH64) { $ret 4; } $ret 8; }
+# whether the target keeps the most significant byte of a number first in memory: such targets are numbered after Hexagon, except PIC10, PIC16, PIC18, PIC24, C2000, SH-4, RX, TriCore, ARC, PRU and MAXQ
+$fn: big_endian(ptr cx) -> bool { $ret rd(cx, X_TARGET) > TARGET_HEXAGON && rd(cx, X_TARGET) != TARGET_PIC18 && rd(cx, X_TARGET) != TARGET_PIC24 && rd(cx, X_TARGET) != TARGET_C2000 && rd(cx, X_TARGET) != TARGET_SH4 && rd(cx, X_TARGET) != TARGET_PIC16 && rd(cx, X_TARGET) != TARGET_PIC10 && rd(cx, X_TARGET) != TARGET_RX && rd(cx, X_TARGET) != TARGET_TRICORE && rd(cx, X_TARGET) != TARGET_ARC && rd(cx, X_TARGET) != TARGET_PRU && rd(cx, X_TARGET) != TARGET_MAXQ; }
 # the largest size a type may have: what the isize of a 16 bit target counts, and a fixed limit elsewhere
 $fn: type_size_limit(ptr cx) -> int64 { $if (word_bytes(cx) == 2) { $ret 32767; } $ret 268435456; }
 $fn: narrow_pointers(ptr cx) -> bool { $ret word_bytes(cx) < 8; }

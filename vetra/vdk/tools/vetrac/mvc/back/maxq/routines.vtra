@@ -1,0 +1,121 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Maxim MAXQ (MAXQ20 / MAXQ2000): weak runtime routines emitted into every assembly unit.
+# Register layout (16-bit little-endian data & 16-bit instruction words, byte-addressed Data SRAM via DPC=0):
+#   A[0..3]  : 64-bit accumulator A and return value (A[0] = bits 15..0 .. A[3] = bits 63..48)
+#   A[4..7]  : 64-bit operand B (A[4] = bits 15..0 .. A[7] = bits 63..48)
+#   A[8..11] : 64-bit working / remainder / scratch
+#   A[12]    : 16-bit data pointer scratch (loaded into DP[0])
+#   A[13]    : byte count / shift count / status scratch (0 = ok, nonzero = carry/overflow)
+#   A[14]    : 16-bit downward-growing software stack pointer sp in Data SRAM
+#   A[15]    : 16-bit software frame pointer fp (bottom of current frame)
+#   Hardware @SP is used solely for CALL / RET / RETI return addresses and short PUSH/POP saves.
+
+$fn: maxq_routine(ptr cx, ptr name, ptr body) -> void {
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    out_line(cx, body);
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+
+$fn: maxq_routines_move(ptr cx) -> void {
+    # load A[13] bytes (1, 2, 4, or 8) from Data SRAM [A[12]] into A[3..0] (little-endian, zero-extended)
+    maxq_routine(cx, "mvc_maxq_load",
+        "    move dp[0], a[12]\n    move a[0], #0\n    move a[1], #0\n    move a[2], #0\n    move a[3], #0\n    move ap, #0\n    move grl, @dp[0]++\n    move a[0], gr\n    move ap, #13\n    cmp #1\n    jump e, .Lmq_ld_done\n    move grh, @dp[0]++\n    move a[0], gr\n    cmp #2\n    jump e, .Lmq_ld_done\n    move grl, @dp[0]++\n    move grh, @dp[0]++\n    move a[1], gr\n    cmp #4\n    jump e, .Lmq_ld_done\n    move grl, @dp[0]++\n    move grh, @dp[0]++\n    move a[2], gr\n    move grl, @dp[0]++\n    move grh, @dp[0]++\n    move a[3], gr\n.Lmq_ld_done:\n    ret");
+    # store A[13] bytes (1, 2, 4, or 8) from A[3..0] to Data SRAM [A[12]] (preserves A[3..0])
+    maxq_routine(cx, "mvc_maxq_store",
+        "    move dp[0], a[12]\n    move gr, a[0]\n    move @dp[0]++, grl\n    move ap, #13\n    cmp #1\n    jump e, .Lmq_st_done\n    move @dp[0]++, grh\n    cmp #2\n    jump e, .Lmq_st_done\n    move gr, a[1]\n    move @dp[0]++, grl\n    move @dp[0]++, grh\n    cmp #4\n    jump e, .Lmq_st_done\n    move gr, a[2]\n    move @dp[0]++, grl\n    move @dp[0]++, grh\n    move gr, a[3]\n    move @dp[0]++, grl\n    move @dp[0]++, grh\n.Lmq_st_done:\n    ret");
+    # copy A[13] bytes (> 0) from [A[8]] to [A[12]]
+    maxq_routine(cx, "mvc_maxq_copy",
+        "    move dp[1], a[8]\n    move dp[0], a[12]\n    move lc[0], a[13]\n.Lmq_cp:\n    move grl, @dp[1]++\n    move @dp[0]++, grl\n    djnz lc[0], .Lmq_cp\n    ret");
+    # clear A[13] bytes (> 0) at [A[12]]
+    maxq_routine(cx, "mvc_maxq_clear",
+        "    move dp[0], a[12]\n    move lc[0], a[13]\n.Lmq_cl:\n    move @dp[0]++, #0\n    djnz lc[0], .Lmq_cl\n    ret");
+    # zero/sign extend A[3..0] from 1, 2, or 4 bytes
+    maxq_routine(cx, "mvc_maxq_zx1",
+        "    move ap, #0\n    and #255\n    move a[1], #0\n    move a[2], #0\n    move a[3], #0\n    ret");
+    maxq_routine(cx, "mvc_maxq_zx2",
+        "    move a[1], #0\n    move a[2], #0\n    move a[3], #0\n    ret");
+    maxq_routine(cx, "mvc_maxq_zx4",
+        "    move a[2], #0\n    move a[3], #0\n    ret");
+    maxq_routine(cx, "mvc_maxq_sx1",
+        "    move gr, a[0]\n    move a[0], grxl\n    move ap, #0\n    or #0\n    jump s, .Lmq_sx1_neg\n    move a[1], #0\n    move a[2], #0\n    move a[3], #0\n    ret\n.Lmq_sx1_neg:\n    move a[1], #65535\n    move a[2], #65535\n    move a[3], #65535\n    ret");
+    maxq_routine(cx, "mvc_maxq_sx2",
+        "    move ap, #0\n    or #0\n    jump s, .Lmq_sx2_neg\n    move a[1], #0\n    move a[2], #0\n    move a[3], #0\n    ret\n.Lmq_sx2_neg:\n    move a[1], #65535\n    move a[2], #65535\n    move a[3], #65535\n    ret");
+    maxq_routine(cx, "mvc_maxq_sx4",
+        "    move ap, #1\n    or #0\n    jump s, .Lmq_sx4_neg\n    move a[2], #0\n    move a[3], #0\n    ret\n.Lmq_sx4_neg:\n    move a[2], #65535\n    move a[3], #65535\n    ret");
+    # fits checks: set A[13] = 0 iff A[3..0] fits width, else nonzero (preserves A[3..0])
+    maxq_routine(cx, "mvc_maxq_fits_u1",
+        "    move a[13], a[0]\n    move ap, #13\n    and #65280\n    or a[1]\n    or a[2]\n    or a[3]\n    ret");
+    maxq_routine(cx, "mvc_maxq_fits_u2",
+        "    move a[13], a[1]\n    move ap, #13\n    or a[2]\n    or a[3]\n    ret");
+    maxq_routine(cx, "mvc_maxq_fits_u4",
+        "    move a[13], a[2]\n    move ap, #13\n    or a[3]\n    ret");
+    maxq_routine(cx, "mvc_maxq_fits_s1",
+        "    move gr, a[0]\n    move a[8], grxl\n    move ap, #8\n    xor a[0]\n    move a[13], a[8]\n    move a[8], grxl\n    move ap, #8\n    or #0\n    jump s, .Lmq_fs1_neg\n    move ap, #13\n    or a[1]\n    or a[2]\n    or a[3]\n    ret\n.Lmq_fs1_neg:\n    move a[8], a[1]\n    move ap, #8\n    cpl\n    move ap, #13\n    or a[8]\n    move a[8], a[2]\n    move ap, #8\n    cpl\n    move ap, #13\n    or a[8]\n    move a[8], a[3]\n    move ap, #8\n    cpl\n    move ap, #13\n    or a[8]\n    ret");
+    maxq_routine(cx, "mvc_maxq_fits_s2",
+        "    move a[13], #0\n    move ap, #0\n    or #0\n    jump s, .Lmq_fs2_neg\n    move ap, #13\n    or a[1]\n    or a[2]\n    or a[3]\n    ret\n.Lmq_fs2_neg:\n    move a[8], a[1]\n    move ap, #8\n    cpl\n    move ap, #13\n    or a[8]\n    move a[8], a[2]\n    move ap, #8\n    cpl\n    move ap, #13\n    or a[8]\n    move a[8], a[3]\n    move ap, #8\n    cpl\n    move ap, #13\n    or a[8]\n    ret");
+    maxq_routine(cx, "mvc_maxq_fits_s4",
+        "    move a[13], #0\n    move ap, #1\n    or #0\n    jump s, .Lmq_fs4_neg\n    move ap, #13\n    or a[2]\n    or a[3]\n    ret\n.Lmq_fs4_neg:\n    move a[8], a[2]\n    move ap, #8\n    cpl\n    move ap, #13\n    or a[8]\n    move a[8], a[3]\n    move ap, #8\n    cpl\n    move ap, #13\n    or a[8]\n    ret");
+}
+
+$fn: maxq_routines_math(ptr cx) -> void {
+    # A <- A + B; C flag holds unsigned 64-bit carry, A[13] = 1 iff signed 64-bit overflow else 0
+    maxq_routine(cx, "mvc_maxq_add",
+        "    move a[8], a[3]\n    move ap, #0\n    add a[4]\n    move ap, #1\n    addc a[5]\n    move ap, #2\n    addc a[6]\n    move ap, #3\n    addc a[7]\n    move a[13], #0\n    jump nc, .Lmq_add_v\n    move a[13], #1\n.Lmq_add_v:\n    move a[9], a[3]\n    move ap, #9\n    xor a[8]\n    move a[10], a[3]\n    move ap, #10\n    xor a[7]\n    move ap, #9\n    and a[10]\n    jump s, .Lmq_add_ov\n    move a[8], #0\n    ret\n.Lmq_add_ov:\n    move a[8], #1\n    ret");
+    # A <- A - B; A[13] = 1 iff unsigned borrow (A < B), A[8] = 1 iff signed 64-bit overflow
+    maxq_routine(cx, "mvc_maxq_sub",
+        "    move a[8], a[3]\n    move ap, #0\n    sub a[4]\n    move ap, #1\n    subb a[5]\n    move ap, #2\n    subb a[6]\n    move ap, #3\n    subb a[7]\n    move a[13], #0\n    jump nc, .Lmq_sub_v\n    move a[13], #1\n.Lmq_sub_v:\n    move a[9], a[8]\n    move ap, #9\n    xor a[7]\n    move a[10], a[8]\n    move ap, #10\n    xor a[3]\n    move ap, #9\n    and a[10]\n    jump s, .Lmq_sub_ov\n    move a[8], #0\n    ret\n.Lmq_sub_ov:\n    move a[8], #1\n    ret");
+    # A <- -A; A[8] = 1 iff A was INT64_MIN
+    maxq_routine(cx, "mvc_maxq_neg",
+        "    move a[9], a[3]\n    move ap, #0\n    cpl\n    add #1\n    move ap, #1\n    cpl\n    addc #0\n    move ap, #2\n    cpl\n    addc #0\n    move ap, #3\n    cpl\n    addc #0\n    move ap, #9\n    and a[3]\n    jump s, .Lmq_neg_ov\n    move a[8], #0\n    ret\n.Lmq_neg_ov:\n    move a[8], #1\n    ret");
+    # signed 64-bit A < B: sets A[0] = 1 iff signed A < B else 0
+    maxq_routine(cx, "mvc_maxq_cmp_slt",
+        "    call mvc_maxq_sub\n    move ap, #3\n    or #0\n    jump s, .Lmq_slt_n\n    move a[0], a[8]\n    ret\n.Lmq_slt_n:\n    move a[0], a[8]\n    move ap, #0\n    xor #1\n    ret");
+    # shift count check: A[13] = bit limit; checks unsigned B < A[13]; sets A[13] = B0 and A[8] = 1 if ok else A[8] = 0
+    maxq_routine(cx, "mvc_maxq_count",
+        "    move a[8], a[5]\n    move ap, #8\n    or a[6]\n    or a[7]\n    jump nz, .Lmq_cnt_bad\n    move ap, #4\n    sub a[13]\n    jump nc, .Lmq_cnt_bad\n    move a[13], a[4]\n    move a[8], #1\n    ret\n.Lmq_cnt_bad:\n    move a[8], #0\n    ret");
+    # 64-bit left shift of A[3..0] by A[13] bits
+    maxq_routine(cx, "mvc_maxq_shl",
+        "    move ap, #13\n    or #0\n    jump z, .Lmq_shl_done\n    move lc[0], a[13]\n.Lmq_shl:\n    move ap, #0\n    sla\n    move ap, #1\n    rlc\n    move ap, #2\n    rlc\n    move ap, #3\n    rlc\n    djnz lc[0], .Lmq_shl\n.Lmq_shl_done:\n    ret");
+    # 64-bit logical right shift of A[3..0] by A[13] bits
+    maxq_routine(cx, "mvc_maxq_shr",
+        "    move ap, #13\n    or #0\n    jump z, .Lmq_shr_done\n    move lc[0], a[13]\n.Lmq_shr:\n    move ap, #3\n    sr\n    move ap, #2\n    rrc\n    move ap, #1\n    rrc\n    move ap, #0\n    rrc\n    djnz lc[0], .Lmq_shr\n.Lmq_shr_done:\n    ret");
+    # 64-bit arithmetic right shift of A[3..0] by A[13] bits
+    maxq_routine(cx, "mvc_maxq_sar",
+        "    move ap, #13\n    or #0\n    jump z, .Lmq_sar_done\n    move lc[0], a[13]\n.Lmq_sar:\n    move ap, #3\n    sra\n    move ap, #2\n    rrc\n    move ap, #1\n    rrc\n    move ap, #0\n    rrc\n    djnz lc[0], .Lmq_sar\n.Lmq_sar_done:\n    ret");
+    # 64x64 -> 64-bit multiply: A <- A * B (shift-and-add, 64 steps)
+    maxq_routine(cx, "mvc_maxq_mul",
+        "    move a[8], #0\n    move a[9], #0\n    move a[10], #0\n    move a[11], #0\n    move lc[0], #64\n.Lmq_mul_lp:\n    move ap, #4\n    move c, acc.0\n    jump nc, .Lmq_mul_skip\n    move ap, #8\n    add a[0]\n    move ap, #9\n    addc a[1]\n    move ap, #10\n    addc a[2]\n    move ap, #11\n    addc a[3]\n.Lmq_mul_skip:\n    move ap, #0\n    sla\n    move ap, #1\n    rlc\n    move ap, #2\n    rlc\n    move ap, #3\n    rlc\n    move ap, #7\n    sr\n    move ap, #6\n    rrc\n    move ap, #5\n    rrc\n    move ap, #4\n    rrc\n    djnz lc[0], .Lmq_mul_lp\n    move a[0], a[8]\n    move a[1], a[9]\n    move a[2], a[10]\n    move a[3], a[11]\n    ret");
+    # INT64_MIN / -1 check: A[8] = 0 iff overflow else 1
+    maxq_routine(cx, "mvc_maxq_smallest",
+        "    move ap, #0\n    or a[1]\n    or a[2]\n    jump nz, .Lmq_sm_ok\n    move ap, #3\n    cmp #32768\n    jump ne, .Lmq_sm_ok\n    move ap, #4\n    cmp #65535\n    jump ne, .Lmq_sm_ok\n    move ap, #5\n    cmp #65535\n    jump ne, .Lmq_sm_ok\n    move ap, #6\n    cmp #65535\n    jump ne, .Lmq_sm_ok\n    move ap, #7\n    cmp #65535\n    jump ne, .Lmq_sm_ok\n    move a[8], #0\n    ret\n.Lmq_sm_ok:\n    move a[8], #1\n    ret");
+    # unsigned 64-bit restoring division: quotient -> A[3..0], remainder -> A[11..8]
+    maxq_routine(cx, "mvc_maxq_div",
+        "    move a[8], #0\n    move a[9], #0\n    move a[10], #0\n    move a[11], #0\n    move lc[0], #64\n.Lmq_div_lp:\n    move ap, #0\n    sla\n    move ap, #1\n    rlc\n    move ap, #2\n    rlc\n    move ap, #3\n    rlc\n    move ap, #8\n    rlc\n    move ap, #9\n    rlc\n    move ap, #10\n    rlc\n    move ap, #11\n    rlc\n    move ap, #8\n    sub a[4]\n    move ap, #9\n    subb a[5]\n    move ap, #10\n    subb a[6]\n    move ap, #11\n    subb a[7]\n    jump c, .Lmq_div_restore\n    move ap, #0\n    or #1\n    jump .Lmq_div_next\n.Lmq_div_restore:\n    move ap, #8\n    add a[4]\n    move ap, #9\n    addc a[5]\n    move ap, #10\n    addc a[6]\n    move ap, #11\n    addc a[7]\n.Lmq_div_next:\n    djnz lc[0], .Lmq_div_lp\n    ret");
+    # signed truncating 64-bit division: quotient -> A[3..0], remainder -> A[11..8]
+    maxq_routine(cx, "mvc_maxq_div_signed",
+        "    move a[13], #0\n    move ap, #3\n    or #0\n    jump s, .Lmq_ds_na\n    jump .Lmq_ds_chk_b\n.Lmq_ds_na:\n    move a[13], #1\n    call mvc_maxq_neg\n.Lmq_ds_chk_b:\n    move ap, #7\n    or #0\n    jump s, .Lmq_ds_nb\n    jump .Lmq_ds_go\n.Lmq_ds_nb:\n    move ap, #13\n    or #2\n    move ap, #4\n    cpl\n    add #1\n    move ap, #5\n    cpl\n    addc #0\n    move ap, #6\n    cpl\n    addc #0\n    move ap, #7\n    cpl\n    addc #0\n.Lmq_ds_go:\n    push a[13]\n    call mvc_maxq_div\n    pop a[13]\n    move ap, #13\n    cmp #1\n    jump e, .Lmq_ds_negq\n    cmp #2\n    jump e, .Lmq_ds_negq\n    jump .Lmq_ds_chkr\n.Lmq_ds_negq:\n    call mvc_maxq_neg\n.Lmq_ds_chkr:\n    move ap, #13\n    move c, acc.0\n    jump nc, .Lmq_ds_done\n    move ap, #8\n    cpl\n    add #1\n    move ap, #9\n    cpl\n    addc #0\n    move ap, #10\n    cpl\n    addc #0\n    move ap, #11\n    cpl\n    addc #0\n.Lmq_ds_done:\n    ret");
+    # signed flooring 64-bit division: quotient -> A[3..0], remainder -> A[11..8]
+    maxq_routine(cx, "mvc_maxq_div_floor",
+        "    push a[4]\n    push a[5]\n    push a[6]\n    push a[7]\n    move a[12], a[3]\n    move ap, #12\n    xor a[7]\n    push a[12]\n    call mvc_maxq_div_signed\n    pop a[12]\n    pop a[7]\n    pop a[6]\n    pop a[5]\n    pop a[4]\n    move a[13], a[8]\n    move ap, #13\n    or a[9]\n    or a[10]\n    or a[11]\n    jump z, .Lmq_df_done\n    move ap, #12\n    or #0\n    jump s, .Lmq_df_adj\n    ret\n.Lmq_df_adj:\n    move ap, #0\n    sub #1\n    move ap, #1\n    subb #0\n    move ap, #2\n    subb #0\n    move ap, #3\n    subb #0\n    move ap, #8\n    add a[4]\n    move ap, #9\n    addc a[5]\n    move ap, #10\n    addc a[6]\n    move ap, #11\n    addc a[7]\n.Lmq_df_done:\n    ret");
+}
+
+$fn: maxq_routines_bare(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    # mvc_maxq_report(A[8]=kind, A[9]=file, A[10]=line) -> calls mvc_bare_report(kind, file, line) with 6 bytes on software sp
+    maxq_routine(cx, "mvc_maxq_report_stack",
+        "    move a[14], #__mvc_stack_top\n    jump mvc_maxq_report");
+    maxq_routine(cx, "mvc_maxq_report",
+        "    move ap, #14\n    sub #6\n    move dp[0], a[14]\n    move gr, a[8]\n    move @dp[0]++, grl\n    move @dp[0]++, grh\n    move gr, a[9]\n    move @dp[0]++, grl\n    move @dp[0]++, grh\n    move gr, a[10]\n    move @dp[0]++, grl\n    move @dp[0]++, grh\n    call mvc_bare_report\n.Lmq_rep_halt:\n    jump .Lmq_rep_halt");
+}
+
+$fn: maxq_runtime(ptr cx) -> void {
+    out_line(cx, "    .text");
+    maxq_routines_move(cx);
+    maxq_routines_math(cx);
+    maxq_routines_bare(cx);
+}

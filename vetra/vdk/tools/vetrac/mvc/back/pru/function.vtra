@@ -1,0 +1,108 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, TI PRU (PRU-ICSS): functions, assembly unit emission, and development trap stubs.
+# Stack sp (r2) grows DOWNWARD in DMEM (4-byte aligned); fp (r4) is the frame pointer.
+
+$const: int64 PRU_LARGEST_FRAME <- 65528;
+
+$fn: pru_prologue(ptr cx, ptr rf) -> void {
+    $var: int64 frame <- rd(rf, RF_PRU_FRAME);
+    $if (bare_on(cx)) {
+        $var: int64 need <- frame + rd(rf, RF_PRU_OUTGOING) + 64;
+        $var: int64 site <- bare_site(cx, BARE_STACK);
+        $var: int64 fine <- local_label(cx);
+        pru_load_sym(cx, 22, "__mvc_stack_limit");
+        pru_load_u32(cx, 23, need);
+        out_line(cx, "    add r22, r22, r23");
+        out_with(cx, "    qbge .Lok", fine, ", r22, r2");
+        out_with(cx, "    jmp .Lbs", site, "");
+        pru_ok(cx, fine);
+    }
+    out_line(cx, "    sub r2, r2, 8\n    sbbo &r4.b0, r2, 0, 4\n    sbbo &r3.b0, r2, 4, 4");
+    pru_sp_add(cx, 0 - frame);
+    out_line(cx, "    mov r4, r2");
+}
+$fn: pru_epilogue(ptr cx, ptr rf) -> void {
+    $var: int64 frame <- rd(rf, RF_PRU_FRAME);
+    out_line(cx, "    mov r2, r4");
+    pru_sp_add(cx, frame);
+    out_line(cx, "    lbbo &r4.b0, r2, 0, 4\n    lbbo &r3.b0, r2, 4, 4\n    add r2, r2, 8\n    jmp r3");
+}
+$fn: pru_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        pru_load_u32(cx, 18, rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    ldi r19, 0"); }
+        $else { out_with(cx, "    ldi32 r19, .Lbf", rd(s, BS_FILE), ""); }
+        pru_load_u32(cx, 20, rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jmp mvc_pru_report_stack"); }
+        $else { out_line(cx, "    jmp mvc_pru_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: pru_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { pru_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, PRU_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+        $var: int64 temps_end <- 8 * rd(f, IF_TEMPS);
+        wr(rf, RF_PRU_TEMPS_END, temps_end);
+        $var: int64 frame <- (temps_end + rd(rf, RF_LOCALS) + 3) & -4;
+        $if (frame > PRU_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "PRU: the frame of this function is larger than 65528 bytes"); }
+        wr(rf, RF_PRU_FRAME, frame);
+        wr(rf, RF_PRU_OUTGOING, pru_outgoing(cx, f));
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        $if ((bits & ATTR_INTERRUPT) != 0) {
+            fail(cx, rdp(f, IF_AT), "bad_interrupt", "PRU has no hardware interrupt entry (poll r31 host event bits instead)");
+        }
+        bare_location(cx, rdp(f, IF_AT));
+        pru_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            pru_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        pru_epilogue(cx, rf);
+        pru_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: pru_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { pru_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    pru_runtime(cx);
+    out_data(cx, ".4byte");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+}

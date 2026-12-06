@@ -1,0 +1,256 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the Maxim MAXQ (MAXQ20 / MAXQ2000, EM_MAXQ30 = 169) 16-bit Transport-Triggered Architecture
+# (Maxim MAXQ Family User's Guide, Section 18: Tables 18-1, 18-2, 18-3; MAXQ2000 Supplement).
+# All instruction words are 16-bit little-endian: f ddd dddd ssss ssss (f=0 immediate src, f=1 register src).
+
+$fn: as_maxq_word(ptr cx, ptr a, int64 w) -> void {
+    as_byte(cx, a, w & 255);
+    as_byte(cx, a, (w >&s 8) & 255);
+}
+# emit MOVE PFX[0], #hi8 (0x0B00 | hi8)
+$fn: as_maxq_pfx(ptr cx, ptr a, int64 hi8) -> void {
+    as_maxq_word(cx, a, 2816 | (hi8 & 255)); # 0x0B00
+}
+# parse a[0..15] index; returns 0..15 or -1
+$fn: as_maxq_acc_idx(ptr s) -> int64 {
+    $if (as_lower(byte_at(s, 0)) != 97 || byte_at(s, 1) != 91) { $ret -1; }
+    $var: int64 d0 <- byte_at(s, 2) - 48;
+    $if (d0 < 0 || d0 > 9) { $ret -1; }
+    $if (byte_at(s, 3) == 93 && byte_at(s, 4) == 0) { $ret d0; }
+    $var: int64 d1 <- byte_at(s, 3) - 48;
+    $if (d1 < 0 || d1 > 9 || byte_at(s, 4) != 93 || byte_at(s, 5) != 0) { $ret -1; }
+    $var: int64 n <- d0 * 10 + d1;
+    $if (n <= 15) { $ret n; }
+    $ret -1;
+}
+# Table 18-2 source specifier codes (8-bit ssss ssss); returns 0..255 or -1
+$fn: as_maxq_src(ptr s) -> int64 {
+    $var: int64 an <- as_maxq_acc_idx(s);
+    $if (an >= 0) { $ret (an <&s 4) | 9; } # 1 nnnn 1001
+    $if (as_same(s, "ap"))   { $ret 8; }   # 0000 1000
+    $if (as_same(s, "apc"))  { $ret 24; }  # 0001 1000
+    $if (as_same(s, "psf"))  { $ret 72; }  # 0100 1000
+    $if (as_same(s, "ic"))   { $ret 88; }  # 0101 1000
+    $if (as_same(s, "imr"))  { $ret 104; } # 0110 1000
+    $if (as_same(s, "sc"))   { $ret 136; } # 1000 1000
+    $if (as_same(s, "iir"))  { $ret 184; } # 1011 1000
+    $if (as_same(s, "ckcn")) { $ret 232; } # 1110 1000
+    $if (as_same(s, "wdcn")) { $ret 248; } # 1111 1000
+    $if (as_same(s, "acc"))  { $ret 10; }  # 0000 1010
+    $if (as_same(s, "a[ap]")){ $ret 26; }  # 0001 1010
+    $if (as_same(s, "ip"))   { $ret 12; }  # 0000 1100
+    $if (as_same(s, "@sp--")){ $ret 13; }  # 0000 1101
+    $if (as_same(s, "sp"))   { $ret 29; }  # 0001 1101
+    $if (as_same(s, "iv"))   { $ret 45; }  # 0010 1101
+    $if (as_same(s, "lc[0]")){ $ret 109; } # 0110 1101
+    $if (as_same(s, "lc[1]")){ $ret 125; } # 0111 1101
+    $if (as_same(s, "offs")) { $ret 62; }  # 0011 1110
+    $if (as_same(s, "dpc"))  { $ret 78; }  # 0100 1110
+    $if (as_same(s, "gr"))   { $ret 94; }  # 0101 1110
+    $if (as_same(s, "grl"))  { $ret 110; } # 0110 1110
+    $if (as_same(s, "bp"))   { $ret 126; } # 0111 1110
+    $if (as_same(s, "grs"))  { $ret 142; } # 1000 1110
+    $if (as_same(s, "grh"))  { $ret 158; } # 1001 1110
+    $if (as_same(s, "grxl")) { $ret 174; } # 1010 1110
+    $if (as_same(s, "fp"))   { $ret 190; } # 1011 1110
+    $if (as_same(s, "@dp[0]"))   { $ret 15; }  # 0000 1111
+    $if (as_same(s, "@dp[0]++")) { $ret 31; }  # 0001 1111
+    $if (as_same(s, "@dp[0]--")) { $ret 47; }  # 0010 1111
+    $if (as_same(s, "dp[0]"))    { $ret 63; }  # 0011 1111
+    $if (as_same(s, "@dp[1]"))   { $ret 79; }  # 0100 1111
+    $if (as_same(s, "@dp[1]++")) { $ret 95; }  # 0101 1111
+    $if (as_same(s, "@dp[1]--")) { $ret 111; } # 0110 1111
+    $if (as_same(s, "dp[1]"))    { $ret 127; } # 0111 1111
+    $ret -1;
+}
+# Table 18-3 destination specifier codes: returns (pfx_needed << 8) | dst7, or -1.
+# When pfx_needed == 1, caller must emit MOVE PFX[0], #1 (0x0B01) immediately before the MOVE.
+$fn: as_maxq_dst(ptr s) -> int64 {
+    $var: int64 an <- as_maxq_acc_idx(s);
+    $if (an >= 0) {
+        $if (an < 8) { $ret (an <&s 4) | 9; }
+        $ret 256 | (((an - 8) <&s 4) | 9); # PFX[0] = 1 for A[8..15]
+    }
+    $if (as_same(s, "nul"))   { $ret 118; } # 111 0110
+    $if (as_same(s, "ap"))    { $ret 8; }   # 000 1000
+    $if (as_same(s, "apc"))   { $ret 24; }  # 001 1000
+    $if (as_same(s, "psf"))   { $ret 72; }  # 100 1000
+    $if (as_same(s, "ic"))    { $ret 88; }  # 101 1000
+    $if (as_same(s, "imr"))   { $ret 104; } # 110 1000
+    $if (as_same(s, "sc"))    { $ret 256 | 8; }   # PFX=1, 000 1000
+    $if (as_same(s, "ckcn"))  { $ret 256 | 104; } # PFX=1, 110 1000
+    $if (as_same(s, "wdcn"))  { $ret 256 | 120; } # PFX=1, 111 1000
+    $if (as_same(s, "acc"))   { $ret 10; }  # 000 1010
+    $if (as_same(s, "pfx[0]")){ $ret 11; }  # 000 1011
+    $if (as_same(s, "@++sp")) { $ret 13; }  # 000 1101
+    $if (as_same(s, "sp"))    { $ret 29; }  # 001 1101
+    $if (as_same(s, "iv"))    { $ret 45; }  # 010 1101
+    $if (as_same(s, "lc[0]")) { $ret 109; } # 110 1101
+    $if (as_same(s, "lc[1]")) { $ret 125; } # 111 1101
+    $if (as_same(s, "offs"))  { $ret 62; }  # 011 1110
+    $if (as_same(s, "dpc"))   { $ret 78; }  # 100 1110
+    $if (as_same(s, "gr"))    { $ret 94; }  # 101 1110
+    $if (as_same(s, "grl"))   { $ret 110; } # 110 1110
+    $if (as_same(s, "bp"))    { $ret 126; } # 111 1110
+    $if (as_same(s, "grh"))   { $ret 256 | 30; }  # PFX=1, 001 1110
+    $if (as_same(s, "@dp[0]"))   { $ret 15; }  # 000 1111
+    $if (as_same(s, "@dp[0]++")) { $ret 31; }  # 001 1111
+    $if (as_same(s, "@++dp[0]")) { $ret 31; }
+    $if (as_same(s, "@--dp[0]")) { $ret 47; }  # 010 1111
+    $if (as_same(s, "dp[0]"))    { $ret 63; }  # 011 1111
+    $if (as_same(s, "@dp[1]"))   { $ret 79; }  # 100 1111
+    $if (as_same(s, "@dp[1]++")) { $ret 95; }  # 101 1111
+    $if (as_same(s, "@++dp[1]")) { $ret 95; }
+    $if (as_same(s, "@--dp[1]")) { $ret 111; } # 110 1111
+    $if (as_same(s, "dp[1]"))    { $ret 127; } # 111 1111
+    $ret -1;
+}
+# emit 16-bit immediate or register operand with a fixed 7-bit dst field (used for ALU, CMP, PUSH, MOVE)
+$fn: as_maxq_op_src(ptr cx, ptr a, int64 dst_full, ptr srct) -> void {
+    $var: int64 pfx_dst <- (dst_full >&s 8) & 1;
+    $var: int64 dst7 <- dst_full & 127;
+    $if (byte_at(srct, 0) == 35) {
+        # immediate #expr: always emit 2 words (PFX[0] + op) when symbolic or > 255 or pfx_dst != 0
+        $var: ptr expr_t <- srct + 1;
+        $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+        $var: int64 hi <- 0;
+        $var: int64 lo <- 0;
+        $var: bool need_pfx <- true;
+        $if (pfx_dst == 0 && rd(a, AS_PASS) == 2) {
+            $var: ptr e <- as_expression(cx, a, expr_t);
+            $if (as_is_number(e)) {
+                $var: int64 v <- rd(e, EX_VALUE) & 65535;
+                hi <- (v >&s 8) & 255;
+                lo <- v & 255;
+            } $else {
+                as_relocation(cx, a, at, MVC_MAXQ_PFX16, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+            }
+        } $else $if (pfx_dst != 0 && rd(a, AS_PASS) == 2) {
+            # For A[8..15] dst with immediate: PFX[1] carries dst-bank=1? On MAXQ, PFX[0] bits[7:0] extend immediate
+            # while PFX[1] selects dst bank 1 (Table 18-3 Note: PFX[n] = nnn 1011, n=1 -> 0x1B00 | hi8).
+            $var: ptr e <- as_expression(cx, a, expr_t);
+            $if (as_is_number(e)) {
+                $var: int64 v <- rd(e, EX_VALUE) & 65535;
+                hi <- (v >&s 8) & 255;
+                lo <- v & 255;
+            } $else {
+                as_relocation(cx, a, at, MVC_MAXQ_PFX16, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+            }
+        }
+        $if (need_pfx) {
+            # PFX[0] = 0x0B00 (dst bank 0), PFX[1] = 0x1B00 (dst bank 1, e.g. A[8..15])
+            $var: int64 pfx_op <- 2816;
+            $if (pfx_dst != 0) { pfx_op <- 6912; } # 0x1B00
+            as_maxq_word(cx, a, pfx_op | hi);
+        }
+        as_maxq_word(cx, a, (dst7 <&s 8) | lo);
+        $ret;
+    }
+    $var: int64 src8 <- as_maxq_src(srct);
+    $if (src8 < 0) { as_fail(cx, a, "a MAXQ source register or #immediate is needed here", srct); }
+    $if (pfx_dst != 0) { as_maxq_word(cx, a, 2817); } # MOVE PFX[0], #1
+    as_maxq_word(cx, a, 32768 | (dst7 <&s 8) | src8);
+}
+# emit absolute 16-bit word-addressed JUMP/CALL/DJNZ using PFX[0] + MVC_MAXQ_WORD16
+$fn: as_maxq_branch(ptr cx, ptr a, int64 dst7, ptr target_t) -> void {
+    $var: int64 r <- as_maxq_src(target_t);
+    $if (r >= 0) {
+        as_maxq_word(cx, a, 32768 | (dst7 <&s 8) | r);
+        $ret;
+    }
+    $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+    $var: int64 hi <- 0;
+    $var: int64 lo <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr e <- as_expression(cx, a, target_t);
+        $if (as_is_number(e)) {
+            $var: int64 wa <- (rd(e, EX_VALUE) >&s 1) & 65535;
+            hi <- (wa >&s 8) & 255;
+            lo <- wa & 255;
+        } $else {
+            as_relocation(cx, a, at, MVC_MAXQ_WORD16, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+        }
+    }
+    as_maxq_pfx(cx, a, hi);
+    as_maxq_word(cx, a, (dst7 <&s 8) | lo);
+}
+
+$fn: as_maxq(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    # 0-operand ALU & control instructions (Table 18-1)
+    $if (as_same(word, "nop"))  { as_maxq_word(cx, a, 55866); $ret; } # 0xDA3A
+    $if (as_same(word, "ret"))  { as_maxq_word(cx, a, 35853); $ret; } # 0x8C0D
+    $if (as_same(word, "reti")) { as_maxq_word(cx, a, 35981); $ret; } # 0x8C8D
+    $if (as_same(word, "cpl"))  { as_maxq_word(cx, a, 35354); $ret; } # 0x8A1A
+    $if (as_same(word, "neg"))  { as_maxq_word(cx, a, 35482); $ret; } # 0x8A9A
+    $if (as_same(word, "sla"))  { as_maxq_word(cx, a, 35370); $ret; } # 0x8A2A
+    $if (as_same(word, "rlc"))  { as_maxq_word(cx, a, 35418); $ret; } # 0x8A5A
+    $if (as_same(word, "sra"))  { as_maxq_word(cx, a, 35578); $ret; } # 0x8AFA
+    $if (as_same(word, "sr"))   { as_maxq_word(cx, a, 35498); $ret; } # 0x8AAA
+    $if (as_same(word, "rrc"))  { as_maxq_word(cx, a, 35546); $ret; } # 0x8ADA
+    $if (as_same(word, "xch"))  { as_maxq_word(cx, a, 35466); $ret; } # 0x8A8A
+
+    # 1-operand ALU / CMP / PUSH / POP / CALL
+    $if (as_same(word, "and"))  { as_maxq_op_src(cx, a, 26, list_get(ops, 0) as ptr); $ret; }  # 001 1010
+    $if (as_same(word, "or"))   { as_maxq_op_src(cx, a, 42, list_get(ops, 0) as ptr); $ret; }  # 010 1010
+    $if (as_same(word, "xor"))  { as_maxq_op_src(cx, a, 58, list_get(ops, 0) as ptr); $ret; }  # 011 1010
+    $if (as_same(word, "add"))  { as_maxq_op_src(cx, a, 74, list_get(ops, 0) as ptr); $ret; }  # 100 1010
+    $if (as_same(word, "sub"))  { as_maxq_op_src(cx, a, 90, list_get(ops, 0) as ptr); $ret; }  # 101 1010
+    $if (as_same(word, "addc")) { as_maxq_op_src(cx, a, 106, list_get(ops, 0) as ptr); $ret; } # 110 1010
+    $if (as_same(word, "subb")) { as_maxq_op_src(cx, a, 122, list_get(ops, 0) as ptr); $ret; } # 111 1010
+    $if (as_same(word, "cmp"))  { as_maxq_op_src(cx, a, 120, list_get(ops, 0) as ptr); $ret; } # 111 1000
+    $if (as_same(word, "push")) { as_maxq_op_src(cx, a, 13, list_get(ops, 0) as ptr); $ret; }  # 000 1101
+    $if (as_same(word, "pop")) {
+        $var: int64 d <- as_maxq_dst(list_get(ops, 0) as ptr);
+        $if (d < 0) { as_fail(cx, a, "a MAXQ destination register is needed for pop", list_get(ops, 0) as ptr); }
+        $if ((d >&s 8) != 0) { as_maxq_word(cx, a, 2817); }
+        as_maxq_word(cx, a, 32768 | ((d & 127) <&s 8) | 13);
+        $ret;
+    }
+    $if (as_same(word, "call")) {
+        $if (list_len(ops) != 1) { as_fail(cx, a, "MAXQ call takes one operand", ""); }
+        as_maxq_branch(cx, a, 61, list_get(ops, 0) as ptr); # 011 1101
+        $ret;
+    }
+    $if (as_same(word, "djnz")) {
+        $if (list_len(ops) != 2) { as_fail(cx, a, "MAXQ djnz takes two operands: lc[n], target", ""); }
+        $var: ptr lct <- list_get(ops, 0) as ptr;
+        $var: int64 dst7 <- 77; # 100 1101 (LC[0])
+        $if (as_same(lct, "lc[1]")) { dst7 <- 93; } # 101 1101 (LC[1])
+        as_maxq_branch(cx, a, dst7, list_get(ops, 1) as ptr);
+        $ret;
+    }
+    $if (as_same(word, "jump")) {
+        $if (list_len(ops) == 1) {
+            as_maxq_branch(cx, a, 12, list_get(ops, 0) as ptr); # 000 1100
+            $ret;
+        }
+        $if (list_len(ops) != 2) { as_fail(cx, a, "MAXQ jump takes one or two operands", ""); }
+        $var: ptr cc <- list_get(ops, 0) as ptr;
+        $var: int64 dst7 <- -1;
+        $if (as_same(cc, "z"))  { dst7 <- 28; }  # 001 1100
+        $else $if (as_same(cc, "c"))  { dst7 <- 44; }  # 010 1100
+        $else $if (as_same(cc, "e"))  { dst7 <- 60; }  # 011 1100
+        $else $if (as_same(cc, "s"))  { dst7 <- 76; }  # 100 1100
+        $else $if (as_same(cc, "nz")) { dst7 <- 92; }  # 101 1100
+        $else $if (as_same(cc, "nc")) { dst7 <- 108; } # 110 1100
+        $else $if (as_same(cc, "ne")) { dst7 <- 124; } # 111 1100
+        $if (dst7 < 0) { as_fail(cx, a, "an unknown MAXQ jump condition", cc); }
+        as_maxq_branch(cx, a, dst7, list_get(ops, 1) as ptr);
+        $ret;
+    }
+    $if (as_same(word, "move")) {
+        $if (list_len(ops) != 2) { as_fail(cx, a, "MAXQ move takes two operands", ""); }
+        $var: ptr dt <- list_get(ops, 0) as ptr;
+        $var: ptr st <- list_get(ops, 1) as ptr;
+        # Special bit moves: move c, acc.0 ; move ic.0, #0 ; move ic.0, #1
+        $if (as_same(dt, "c") && as_same(st, "acc.0")) { as_maxq_word(cx, a, 59914); $ret; } # 0xEA0A
+        $if (as_same(dt, "ic.0") && as_same(st, "#0")) { as_maxq_word(cx, a, 55303); $ret; } # 0xD807 (dst=0x58, b=0, val=0)
+        $if (as_same(dt, "ic.0") && as_same(st, "#1")) { as_maxq_word(cx, a, 55431); $ret; } # 0xD887 (dst=0x58, b=0, val=1)
+        $var: int64 d <- as_maxq_dst(dt);
+        $if (d < 0) { as_fail(cx, a, "a MAXQ destination register is needed here", dt); }
+        as_maxq_op_src(cx, a, d, st);
+        $ret;
+    }
+    as_fail(cx, a, "an unknown MAXQ instruction", word);
+}

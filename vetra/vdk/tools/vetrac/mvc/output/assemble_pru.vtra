@@ -1,0 +1,268 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the TI PRU (PRU-ICSS, EM_TI_PRU = 144) 32-bit little-endian instruction set
+# (TI SPRUIJ2 "PRU Assembly Instruction User Guide", April 2018; GNU/LLVM PRU encoding).
+
+$fn: as_pru_word(ptr cx, ptr a, int64 w) -> void {
+    as_byte(cx, a, w & 255);
+    as_byte(cx, a, (w >&s 8) & 255);
+    as_byte(cx, a, (w >&s 16) & 255);
+    as_byte(cx, a, (w >&s 24) & 255);
+}
+# parse PRU register: r0..r31 with optional .b0..b3 (sel 0..3) or .w0..w2 (sel 4..6); full 32-bit is sel 7.
+# returns (sel << 5) | reg (0..255) or -1.
+$fn: as_pru_reg(ptr text) -> int64 {
+    $var: ptr s <- text;
+    $if (byte_at(s, 0) == 38) { s <- s + 1; } # optional '&' for LBBO/SBBO
+    $if (as_lower(byte_at(s, 0)) != 114) { $ret -1; }
+    $var: int64 i <- 1;
+    $var: int64 d0 <- byte_at(s, i) - 48;
+    $if (d0 < 0 || d0 > 9) { $ret -1; }
+    $var: int64 r <- d0;
+    i <- i + 1;
+    $var: int64 d1 <- byte_at(s, i) - 48;
+    $if (d1 >= 0 && d1 <= 9) {
+        r <- r * 10 + d1;
+        i <- i + 1;
+    }
+    $if (r > 31) { $ret -1; }
+    $var: int64 sel <- 7;
+    $if (byte_at(s, i) == 46) {
+        $var: int64 kind <- as_lower(byte_at(s, i + 1));
+        $var: int64 idx <- byte_at(s, i + 2) - 48;
+        $if (byte_at(s, i + 3) != 0) { $ret -1; }
+        $if (kind == 98 && idx >= 0 && idx <= 3) { sel <- idx; }
+        $else $if (kind == 119 && idx >= 0 && idx <= 2) { sel <- 4 + idx; }
+        $else { $ret -1; }
+    } $else $if (byte_at(s, i) != 0) {
+        $ret -1;
+    }
+    $ret (sel <&s 5) | r;
+}
+$fn: as_pru_req_reg(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 r <- as_pru_reg(text);
+    $if (r < 0) { as_fail(cx, a, "a PRU register (r0..r31, optional .b0..b3/.w0..w2) is needed here", text); }
+    $ret r;
+}
+# encode 10-bit signed word offset into bits[26:25] and bits[7:0]
+$fn: as_pru_s10(int64 off) -> int64 {
+    $ret (((off >&s 8) & 3) <&s 25) | (off & 255);
+}
+# emit quick branch (QBA, QBEQ, QBNE, QBLT, QBLE, QBGT, QBGE, QBBC, QBBS)
+$fn: as_pru_qbr(ptr cx, ptr a, int64 top5, int64 rs1, int64 op2, int64 io, ptr target_text) -> void {
+    $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+    $var: int64 off <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr e <- as_expression(cx, a, target_text);
+        $if (as_is_number(e)) {
+            $var: int64 d <- rd(e, EX_VALUE) - at;
+            $if ((d & 3) != 0) { as_fail(cx, a, "PRU branch target is not 4-byte aligned", target_text); }
+            off <- d >&s 2;
+            $if (off < -512 || off > 511) { as_fail(cx, a, "PRU quick branch target is out of 10-bit word range", target_text); }
+        } $else {
+            as_relocation(cx, a, at, MVC_PRU_S10_PCREL, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+        }
+    }
+    $var: int64 w <- ((top5 & 31) <&s 27) | ((io & 1) <&s 24) | ((op2 & 255) <&s 16) | ((rs1 & 255) <&s 8) | as_pru_s10(off);
+    as_pru_word(cx, a, w);
+}
+# Format 1 ALU (3 operands: op rd, rs1, rs2|imm8)
+$fn: as_pru_alu(ptr cx, ptr a, int64 alu_op, ptr ops) -> void {
+    $if (list_len(ops) != 3) { as_fail(cx, a, "this PRU ALU instruction takes three operands", ""); }
+    $var: int64 rd8 <- as_pru_req_reg(cx, a, list_get(ops, 0) as ptr);
+    $var: int64 rs1 <- as_pru_req_reg(cx, a, list_get(ops, 1) as ptr);
+    $var: ptr op2t <- list_get(ops, 2) as ptr;
+    $var: int64 rs2 <- as_pru_reg(op2t);
+    $if (rs2 >= 0) {
+        as_pru_word(cx, a, ((alu_op & 15) <&s 25) | (rs2 <&s 16) | (rs1 <&s 8) | rd8);
+        $ret;
+    }
+    $var: int64 imm <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr e <- as_expression(cx, a, op2t);
+        $if (!as_is_number(e)) { as_fail(cx, a, "PRU ALU immediate must be a constant 0..255", op2t); }
+        imm <- rd(e, EX_VALUE);
+        $if (imm < 0 || imm > 255) { as_fail(cx, a, "PRU ALU immediate out of 0..255 range", op2t); }
+    }
+    as_pru_word(cx, a, ((alu_op & 15) <&s 25) | (1 <&s 24) | ((imm & 255) <&s 16) | (rs1 <&s 8) | rd8);
+}
+# Format 6 LBBO / SBBO: op &rd[.bN], rb, off, len
+$fn: as_pru_xbo(ptr cx, ptr a, int64 base_op, ptr ops) -> void {
+    $if (list_len(ops) != 4) { as_fail(cx, a, "PRU lbbo/sbbo takes four operands: &rd, rb, off, len", ""); }
+    $var: int64 rd8 <- as_pru_req_reg(cx, a, list_get(ops, 0) as ptr);
+    $var: int64 rb8 <- as_pru_req_reg(cx, a, list_get(ops, 1) as ptr);
+    $var: int64 rd_reg <- rd8 & 31;
+    $var: int64 rd_byte <- (rd8 >&s 5) & 3;
+    $if (((rd8 >&s 5) & 7) == 7) { rd_byte <- 0; }
+    $var: int64 rb_reg <- rb8 & 31;
+    $var: ptr offt <- list_get(ops, 2) as ptr;
+    $var: ptr lent <- list_get(ops, 3) as ptr;
+    $var: int64 io <- 1;
+    $var: int64 off8 <- 0;
+    $var: int64 len <- 4;
+    $var: int64 off_reg <- as_pru_reg(offt);
+    $if (off_reg >= 0) {
+        io <- 0;
+        off8 <- off_reg;
+    } $else $if (rd(a, AS_PASS) == 2) {
+        $var: ptr eo <- as_expression(cx, a, offt);
+        $if (!as_is_number(eo)) { as_fail(cx, a, "PRU lbbo/sbbo offset must be 0..255", offt); }
+        off8 <- rd(eo, EX_VALUE);
+        $if (off8 < 0 || off8 > 255) { as_fail(cx, a, "PRU lbbo/sbbo offset out of 0..255 range", offt); }
+    }
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr el <- as_expression(cx, a, lent);
+        $if (!as_is_number(el)) { as_fail(cx, a, "PRU lbbo/sbbo length must be 1..8", lent); }
+        len <- rd(el, EX_VALUE);
+        $if (len < 1 || len > 8) { as_fail(cx, a, "PRU lbbo/sbbo length out of 1..8 range", lent); }
+    }
+    $var: int64 bl <- len - 1;
+    $var: int64 w <- base_op | ((bl & 7) <&s 25) | (io <&s 24) | ((off8 & 255) <&s 16) | (rb_reg <&s 8) | (rd_byte <&s 5) | rd_reg;
+    as_pru_word(cx, a, w);
+}
+
+$fn: as_pru(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    $if (as_same(word, "add")) { as_pru_alu(cx, a, 0, ops); $ret; }
+    $if (as_same(word, "adc")) { as_pru_alu(cx, a, 1, ops); $ret; }
+    $if (as_same(word, "sub")) { as_pru_alu(cx, a, 2, ops); $ret; }
+    $if (as_same(word, "suc")) { as_pru_alu(cx, a, 3, ops); $ret; }
+    $if (as_same(word, "lsl")) { as_pru_alu(cx, a, 4, ops); $ret; }
+    $if (as_same(word, "lsr")) { as_pru_alu(cx, a, 5, ops); $ret; }
+    $if (as_same(word, "rsb")) { as_pru_alu(cx, a, 6, ops); $ret; }
+    $if (as_same(word, "rsc")) { as_pru_alu(cx, a, 7, ops); $ret; }
+    $if (as_same(word, "and")) { as_pru_alu(cx, a, 8, ops); $ret; }
+    $if (as_same(word, "or"))  { as_pru_alu(cx, a, 9, ops); $ret; }
+    $if (as_same(word, "xor")) { as_pru_alu(cx, a, 10, ops); $ret; }
+    $if (as_same(word, "min")) { as_pru_alu(cx, a, 12, ops); $ret; }
+    $if (as_same(word, "max")) { as_pru_alu(cx, a, 13, ops); $ret; }
+    $if (as_same(word, "clr")) { as_pru_alu(cx, a, 14, ops); $ret; }
+    $if (as_same(word, "set")) { as_pru_alu(cx, a, 15, ops); $ret; }
+    $if (as_same(word, "not")) {
+        $if (list_len(ops) != 2) { as_fail(cx, a, "PRU not takes two operands", ""); }
+        $var: int64 rd8 <- as_pru_req_reg(cx, a, list_get(ops, 0) as ptr);
+        $var: int64 rs2 <- as_pru_req_reg(cx, a, list_get(ops, 1) as ptr);
+        as_pru_word(cx, a, (11 <&s 25) | (rs2 <&s 16) | rd8);
+        $ret;
+    }
+    $if (as_same(word, "mov")) {
+        $if (list_len(ops) != 2) { as_fail(cx, a, "PRU mov takes two operands", ""); }
+        $var: int64 rd8 <- as_pru_req_reg(cx, a, list_get(ops, 0) as ptr);
+        $var: int64 rs1 <- as_pru_req_reg(cx, a, list_get(ops, 1) as ptr);
+        # ADD rd, rs1, 0
+        as_pru_word(cx, a, (1 <&s 24) | (rs1 <&s 8) | rd8);
+        $ret;
+    }
+    $if (as_same(word, "ldi")) {
+        $if (list_len(ops) != 2) { as_fail(cx, a, "PRU ldi takes two operands", ""); }
+        $var: int64 rd8 <- as_pru_req_reg(cx, a, list_get(ops, 0) as ptr);
+        $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+        $var: int64 imm <- 0;
+        $if (rd(a, AS_PASS) == 2) {
+            $var: ptr e <- as_expression(cx, a, list_get(ops, 1) as ptr);
+            $if (as_is_number(e)) {
+                imm <- rd(e, EX_VALUE) & 65535;
+            } $else {
+                as_relocation(cx, a, at, MVC_PRU_LO16, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+            }
+        }
+        as_pru_word(cx, a, (36 <&s 24) | ((imm & 65535) <&s 8) | rd8);
+        $ret;
+    }
+    $if (as_same(word, "ldi32")) {
+        $if (list_len(ops) != 2) { as_fail(cx, a, "PRU ldi32 takes two operands", ""); }
+        $var: int64 rd8 <- as_pru_req_reg(cx, a, list_get(ops, 0) as ptr);
+        $var: int64 r <- rd8 & 31;
+        $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+        $var: int64 lo <- 0;
+        $var: int64 hi <- 0;
+        $if (rd(a, AS_PASS) == 2) {
+            $var: ptr e <- as_expression(cx, a, list_get(ops, 1) as ptr);
+            $if (as_is_number(e)) {
+                lo <- rd(e, EX_VALUE) & 65535;
+                hi <- (rd(e, EX_VALUE) >&s 16) & 65535;
+            } $else {
+                as_relocation(cx, a, at, MVC_PRU_LO16, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+                as_relocation(cx, a, at + 4, MVC_PRU_HI16, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+            }
+        }
+        # ldi rN.w0, lo16 (sel=4) ; ldi rN.w2, hi16 (sel=6)
+        as_pru_word(cx, a, (36 <&s 24) | (lo <&s 8) | (4 <&s 5) | r);
+        as_pru_word(cx, a, (36 <&s 24) | (hi <&s 8) | (6 <&s 5) | r);
+        $ret;
+    }
+    $if (as_same(word, "jmp")) {
+        $if (list_len(ops) != 1) { as_fail(cx, a, "PRU jmp takes one operand", ""); }
+        $var: ptr t <- list_get(ops, 0) as ptr;
+        $var: int64 r <- as_pru_reg(t);
+        $if (r >= 0) {
+            as_pru_word(cx, a, (32 <&s 24) | (r <&s 16));
+            $ret;
+        }
+        $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+        $var: int64 wa <- 0;
+        $if (rd(a, AS_PASS) == 2) {
+            $var: ptr e <- as_expression(cx, a, t);
+            $if (as_is_number(e)) { wa <- (rd(e, EX_VALUE) >&s 2) & 65535; }
+            $else { as_relocation(cx, a, at, MVC_PRU_U16_PMEMIMM, rdp(e, EX_PLUS), rd(e, EX_VALUE)); }
+        }
+        as_pru_word(cx, a, (33 <&s 24) | (wa <&s 8));
+        $ret;
+    }
+    $if (as_same(word, "jal")) {
+        $if (list_len(ops) != 2) { as_fail(cx, a, "PRU jal takes two operands", ""); }
+        $var: int64 rd8 <- as_pru_req_reg(cx, a, list_get(ops, 0) as ptr);
+        $var: ptr t <- list_get(ops, 1) as ptr;
+        $var: int64 r <- as_pru_reg(t);
+        $if (r >= 0) {
+            as_pru_word(cx, a, (34 <&s 24) | (r <&s 16) | rd8);
+            $ret;
+        }
+        $var: int64 at <- rd(rdp(a, AS_CURRENT), SE_AT);
+        $var: int64 wa <- 0;
+        $if (rd(a, AS_PASS) == 2) {
+            $var: ptr e <- as_expression(cx, a, t);
+            $if (as_is_number(e)) { wa <- (rd(e, EX_VALUE) >&s 2) & 65535; }
+            $else { as_relocation(cx, a, at, MVC_PRU_U16_PMEMIMM, rdp(e, EX_PLUS), rd(e, EX_VALUE)); }
+        }
+        as_pru_word(cx, a, (35 <&s 24) | (wa <&s 8) | rd8);
+        $ret;
+    }
+    $if (as_same(word, "qba")) {
+        $if (list_len(ops) != 1) { as_fail(cx, a, "PRU qba takes one operand", ""); }
+        as_pru_qbr(cx, a, 15, 0, 0, 1, list_get(ops, 0) as ptr);
+        $ret;
+    }
+    $if (as_same(word, "qbeq") || as_same(word, "qbne") || as_same(word, "qblt") || as_same(word, "qble") || as_same(word, "qbgt") || as_same(word, "qbge") || as_same(word, "qbbc") || as_same(word, "qbbs")) {
+        $if (list_len(ops) != 3) { as_fail(cx, a, "PRU conditional quick branch takes three operands", word); }
+        $var: int64 top5 <- 10;
+        $if (as_same(word, "qbne")) { top5 <- 13; }
+        $else $if (as_same(word, "qblt")) { top5 <- 9; }
+        $else $if (as_same(word, "qble")) { top5 <- 11; }
+        $else $if (as_same(word, "qbgt")) { top5 <- 12; }
+        $else $if (as_same(word, "qbge")) { top5 <- 14; }
+        $else $if (as_same(word, "qbbc")) { top5 <- 25; }
+        $else $if (as_same(word, "qbbs")) { top5 <- 26; }
+        $var: int64 rs1 <- as_pru_req_reg(cx, a, list_get(ops, 1) as ptr);
+        $var: ptr op2t <- list_get(ops, 2) as ptr;
+        $var: int64 rs2 <- as_pru_reg(op2t);
+        $if (rs2 >= 0) {
+            as_pru_qbr(cx, a, top5, rs1, rs2, 0, list_get(ops, 0) as ptr);
+        } $else {
+            $var: int64 imm <- 0;
+            $if (rd(a, AS_PASS) == 2) {
+                $var: ptr e <- as_expression(cx, a, op2t);
+                $if (!as_is_number(e)) { as_fail(cx, a, "PRU quick branch immediate must be a constant 0..255", op2t); }
+                imm <- rd(e, EX_VALUE);
+                $if (imm < 0 || imm > 255) { as_fail(cx, a, "PRU quick branch immediate out of 0..255 range", op2t); }
+            }
+            as_pru_qbr(cx, a, top5, rs1, imm, 1, list_get(ops, 0) as ptr);
+        }
+        $ret;
+    }
+    $if (as_same(word, "lbbo")) { as_pru_xbo(cx, a, 4026531840, ops); $ret; } # 0xF0000000
+    $if (as_same(word, "sbbo")) { as_pru_xbo(cx, a, 3758096384, ops); $ret; } # 0xE0000000
+    $if (as_same(word, "halt")) { as_pru_word(cx, a, 704643072); $ret; } # 0x2A000000
+    $if (as_same(word, "slp"))  { as_pru_word(cx, a, 1040187392); $ret; } # 0x3E000000
+    $if (as_same(word, "nop"))  { as_pru_word(cx, a, 16777216); $ret; } # ADD r0.b0, r0.b0, 0
+    as_fail(cx, a, "an unknown PRU instruction", word);
+}

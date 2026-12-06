@@ -1,0 +1,121 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, TI PRU (PRU-ICSS / AM335x / AM437x / AM57xx): weak runtime routines emitted into every assembly unit.
+# Register layout (32-bit little-endian data & instructions, Harvard IMEM/DMEM, word-addressed PC):
+#   r14:r15 : 64-bit accumulator A and return value (r14 = low 32 bits, r15 = high 32 bits)
+#   r16:r17 : 64-bit operand B (r16 = low 32 bits, r17 = high 32 bits)
+#   r18:r19 : 64-bit working / remainder / scratch
+#   r20     : address / pointer scratch (base register for lbbo/sbbo)
+#   r21     : byte count / shift count / indirect call target
+#   r22..r25: helper scratch
+#   r26     : unsigned carry/borrow flag returned by add/sub (0 = ok, nonzero = carry/borrow)
+#   r27     : signed overflow flag returned by add/sub/neg (0 = ok, 1 = overflow)
+#   r2 (sp) : downward-growing 4-byte aligned stack pointer in DMEM
+#   r3 (lr) : link register (jal r3, target / jmp r3)
+#   r4 (fp) : frame pointer (bottom of frame)
+
+$fn: pru_routine(ptr cx, ptr name, ptr body) -> void {
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    out_line(cx, body);
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+
+$fn: pru_routines_move(ptr cx) -> void {
+    # load r21 bytes (1, 2, 4, or 8) from [r20] into r15:r14 (zero-extended)
+    pru_routine(cx, "mvc_pru_load",
+        "    ldi r14, 0\n    ldi r15, 0\n    qbne .Lpru_ld2, r21, 1\n    lbbo &r14.b0, r20, 0, 1\n    jmp r3\n.Lpru_ld2:\n    qbne .Lpru_ld4, r21, 2\n    lbbo &r14.b0, r20, 0, 2\n    jmp r3\n.Lpru_ld4:\n    qbne .Lpru_ld8, r21, 4\n    lbbo &r14.b0, r20, 0, 4\n    jmp r3\n.Lpru_ld8:\n    lbbo &r14.b0, r20, 0, 8\n    jmp r3");
+    # store r21 bytes (1, 2, 4, or 8) from r15:r14 to [r20] (preserves r15:r14)
+    pru_routine(cx, "mvc_pru_store",
+        "    qbne .Lpru_st2, r21, 1\n    sbbo &r14.b0, r20, 0, 1\n    jmp r3\n.Lpru_st2:\n    qbne .Lpru_st4, r21, 2\n    sbbo &r14.b0, r20, 0, 2\n    jmp r3\n.Lpru_st4:\n    qbne .Lpru_st8, r21, 4\n    sbbo &r14.b0, r20, 0, 4\n    jmp r3\n.Lpru_st8:\n    sbbo &r14.b0, r20, 0, 8\n    jmp r3");
+    # copy r21 bytes (> 0) from [r18] to [r20]
+    pru_routine(cx, "mvc_pru_copy",
+        ".Lpru_cp:\n    lbbo &r22.b0, r18, 0, 1\n    sbbo &r22.b0, r20, 0, 1\n    add r18, r18, 1\n    add r20, r20, 1\n    sub r21, r21, 1\n    qbne .Lpru_cp, r21, 0\n    jmp r3");
+    # clear r21 bytes (> 0) at [r20]
+    pru_routine(cx, "mvc_pru_clear",
+        "    ldi r22, 0\n.Lpru_cl:\n    sbbo &r22.b0, r20, 0, 1\n    add r20, r20, 1\n    sub r21, r21, 1\n    qbne .Lpru_cl, r21, 0\n    jmp r3");
+    # zero/sign extend r15:r14 from 1, 2, or 4 bytes
+    pru_routine(cx, "mvc_pru_zx1", "    and r14, r14, 255\n    ldi r15, 0\n    jmp r3");
+    pru_routine(cx, "mvc_pru_zx2", "    ldi r22, 0\n    ldi r15, 0\n    mov r14.w2, r22.w0\n    jmp r3");
+    pru_routine(cx, "mvc_pru_zx4", "    ldi r15, 0\n    jmp r3");
+    pru_routine(cx, "mvc_pru_sx1",
+        "    and r14, r14, 255\n    ldi r15, 0\n    qbbc .Lpru_sx1_ok, r14, 7\n    ldi32 r22, 0xffffff00\n    or r14, r14, r22\n    ldi32 r15, 0xffffffff\n.Lpru_sx1_ok:\n    jmp r3");
+    pru_routine(cx, "mvc_pru_sx2",
+        "    ldi r22, 0\n    mov r14.w2, r22.w0\n    ldi r15, 0\n    qbbc .Lpru_sx2_ok, r14, 15\n    ldi32 r22, 0xffff0000\n    or r14, r14, r22\n    ldi32 r15, 0xffffffff\n.Lpru_sx2_ok:\n    jmp r3");
+    pru_routine(cx, "mvc_pru_sx4",
+        "    ldi r15, 0\n    qbbc .Lpru_sx4_ok, r14, 31\n    ldi32 r15, 0xffffffff\n.Lpru_sx4_ok:\n    jmp r3");
+    # fits checks: set r26 = 0 iff r15:r14 fits width, else nonzero (preserves r15:r14)
+    pru_routine(cx, "mvc_pru_fits_u1",
+        "    and r22, r14, 255\n    xor r22, r22, r14\n    or r26, r22, r15\n    jmp r3");
+    pru_routine(cx, "mvc_pru_fits_u2",
+        "    lsr r22, r14, 16\n    or r26, r22, r15\n    jmp r3");
+    pru_routine(cx, "mvc_pru_fits_u4",
+        "    mov r26, r15\n    jmp r3");
+    pru_routine(cx, "mvc_pru_fits_s1",
+        "    and r22, r14, 255\n    ldi r23, 0\n    qbbc .Lpru_fs1_pos, r22, 7\n    ldi32 r24, 0xffffff00\n    or r22, r22, r24\n    ldi32 r23, 0xffffffff\n.Lpru_fs1_pos:\n    xor r22, r22, r14\n    xor r23, r23, r15\n    or r26, r22, r23\n    jmp r3");
+    pru_routine(cx, "mvc_pru_fits_s2",
+        "    mov r22, r14\n    ldi r24, 0\n    mov r22.w2, r24.w0\n    ldi r23, 0\n    qbbc .Lpru_fs2_pos, r22, 15\n    ldi32 r24, 0xffff0000\n    or r22, r22, r24\n    ldi32 r23, 0xffffffff\n.Lpru_fs2_pos:\n    xor r22, r22, r14\n    xor r23, r23, r15\n    or r26, r22, r23\n    jmp r3");
+    pru_routine(cx, "mvc_pru_fits_s4",
+        "    ldi r22, 0\n    qbbc .Lpru_fs4_pos, r14, 31\n    ldi32 r22, 0xffffffff\n.Lpru_fs4_pos:\n    xor r26, r22, r15\n    jmp r3");
+}
+
+$fn: pru_routines_math(ptr cx) -> void {
+    # A <- A + B; r26 = unsigned carry (0/1), r27 = signed 64-bit overflow (0/1)
+    pru_routine(cx, "mvc_pru_add",
+        "    mov r22, r15\n    add r14, r14, r16\n    adc r15, r15, r17\n    ldi r26, 0\n    adc r26, r26, 0\n    xor r23, r15, r22\n    xor r24, r15, r17\n    and r23, r23, r24\n    lsr r27, r23, 31\n    jmp r3");
+    # A <- A - B; r26 = unsigned borrow (0 = no borrow, nonzero = A < B), r27 = signed 64-bit overflow (0/1)
+    pru_routine(cx, "mvc_pru_sub",
+        "    mov r22, r15\n    sub r14, r14, r16\n    suc r15, r15, r17\n    ldi r26, 0\n    suc r26, r26, 0\n    xor r23, r22, r17\n    xor r24, r22, r15\n    and r23, r23, r24\n    lsr r27, r23, 31\n    jmp r3");
+    # A <- -A; r27 = 1 iff A was INT64_MIN
+    pru_routine(cx, "mvc_pru_neg",
+        "    mov r22, r15\n    ldi r23, 0\n    sub r14, r23, r14\n    suc r15, r23, r15\n    and r23, r22, r15\n    lsr r27, r23, 31\n    jmp r3");
+    # signed 64-bit A < B: sets r14 = 1 iff signed A < B else 0
+    pru_routine(cx, "mvc_pru_cmp_slt",
+        "    ldi32 r22, 0x80000000\n    xor r23, r15, r22\n    xor r24, r17, r22\n    qbeq .Lpru_slt_lo, r23, r24\n    qblt .Lpru_slt_yes, r24, r23\n    ldi r14, 0\n    jmp r3\n.Lpru_slt_lo:\n    qblt .Lpru_slt_yes, r16, r14\n    ldi r14, 0\n    jmp r3\n.Lpru_slt_yes:\n    ldi r14, 1\n    jmp r3");
+    # shift count check: r21 holds bit limit; checks unsigned 64-bit r17:r16 < r21; sets r26 = 0 if bad, 1 if ok (and r21 = r16)
+    pru_routine(cx, "mvc_pru_count",
+        "    qbne .Lpru_cnt_bad, r17, 0\n    qbge .Lpru_cnt_bad, r21, r16\n    mov r21, r16\n    ldi r26, 1\n    jmp r3\n.Lpru_cnt_bad:\n    ldi r26, 0\n    jmp r3");
+    # 64-bit logical left shift of r15:r14 by r21 bits
+    pru_routine(cx, "mvc_pru_shl",
+        "    qbeq .Lpru_shl_done, r21, 0\n.Lpru_shl:\n    lsr r22, r14, 31\n    lsl r14, r14, 1\n    lsl r15, r15, 1\n    or r15, r15, r22\n    sub r21, r21, 1\n    qbne .Lpru_shl, r21, 0\n.Lpru_shl_done:\n    jmp r3");
+    # 64-bit logical right shift of r15:r14 by r21 bits
+    pru_routine(cx, "mvc_pru_shr",
+        "    qbeq .Lpru_shr_done, r21, 0\n.Lpru_shr:\n    lsl r22, r15, 31\n    lsr r14, r14, 1\n    or r14, r14, r22\n    lsr r15, r15, 1\n    sub r21, r21, 1\n    qbne .Lpru_shr, r21, 0\n.Lpru_shr_done:\n    jmp r3");
+    # 64-bit arithmetic right shift of r15:r14 by r21 bits
+    pru_routine(cx, "mvc_pru_sar",
+        "    qbeq .Lpru_sar_done, r21, 0\n    ldi r23, 0\n    qbbc .Lpru_sar, r15, 31\n    ldi32 r23, 0x80000000\n.Lpru_sar:\n    lsl r22, r15, 31\n    lsr r14, r14, 1\n    or r14, r14, r22\n    lsr r15, r15, 1\n    or r15, r15, r23\n    sub r21, r21, 1\n    qbne .Lpru_sar, r21, 0\n.Lpru_sar_done:\n    jmp r3");
+    # 64x64 -> 64-bit multiply: r15:r14 <- r15:r14 * r17:r16 (shift-and-add, 64 steps)
+    pru_routine(cx, "mvc_pru_mul",
+        "    ldi r18, 0\n    ldi r19, 0\n    ldi r21, 64\n.Lpru_mul_lp:\n    qbbc .Lpru_mul_skip, r16, 0\n    add r18, r18, r14\n    adc r19, r19, r15\n.Lpru_mul_skip:\n    lsr r22, r14, 31\n    lsl r14, r14, 1\n    lsl r15, r15, 1\n    or r15, r15, r22\n    lsl r22, r17, 31\n    lsr r16, r16, 1\n    or r16, r16, r22\n    lsr r17, r17, 1\n    sub r21, r21, 1\n    qbne .Lpru_mul_lp, r21, 0\n    mov r14, r18\n    mov r15, r19\n    jmp r3");
+    # INT64_MIN / -1 check: r26 = 0 iff A == 0x8000000000000000 && B == -1 (overflow), else 1
+    pru_routine(cx, "mvc_pru_smallest",
+        "    qbne .Lpru_sm_ok, r14, 0\n    ldi32 r22, 0x80000000\n    qbne .Lpru_sm_ok, r15, r22\n    ldi32 r22, 0xffffffff\n    qbne .Lpru_sm_ok, r16, r22\n    qbne .Lpru_sm_ok, r17, r22\n    ldi r26, 0\n    jmp r3\n.Lpru_sm_ok:\n    ldi r26, 1\n    jmp r3");
+    # unsigned 64-bit restoring division: quotient -> r15:r14, remainder -> r19:r18
+    pru_routine(cx, "mvc_pru_div",
+        "    ldi r18, 0\n    ldi r19, 0\n    ldi r21, 64\n.Lpru_div_lp:\n    lsr r22, r15, 31\n    lsr r23, r14, 31\n    lsl r14, r14, 1\n    lsl r15, r15, 1\n    or r15, r15, r23\n    lsr r23, r18, 31\n    lsl r18, r18, 1\n    or r18, r18, r22\n    lsl r19, r19, 1\n    or r19, r19, r23\n    sub r24, r18, r16\n    suc r25, r19, r17\n    ldi r26, 0\n    suc r26, r26, 0\n    qbne .Lpru_div_next, r26, 0\n    mov r18, r24\n    mov r19, r25\n    or r14, r14, 1\n.Lpru_div_next:\n    sub r21, r21, 1\n    qbne .Lpru_div_lp, r21, 0\n    jmp r3");
+    # signed truncating 64-bit division: quotient -> r15:r14, remainder -> r19:r18
+    pru_routine(cx, "mvc_pru_div_signed",
+        "    sub r2, r2, 12\n    sbbo &r3.b0, r2, 0, 4\n    ldi r22, 0\n    qbbc .Lpru_ds_a, r15, 31\n    or r22, r22, 1\n    ldi r23, 0\n    sub r14, r23, r14\n    suc r15, r23, r15\n.Lpru_ds_a:\n    qbbc .Lpru_ds_b, r17, 31\n    or r22, r22, 2\n    ldi r23, 0\n    sub r16, r23, r16\n    suc r17, r23, r17\n.Lpru_ds_b:\n    sbbo &r22.b0, r2, 4, 4\n    jal r3, mvc_pru_div\n    lbbo &r22.b0, r2, 4, 4\n    lsr r23, r22, 1\n    xor r23, r23, r22\n    qbbc .Lpru_ds_q, r23, 0\n    ldi r24, 0\n    sub r14, r24, r14\n    suc r15, r24, r15\n.Lpru_ds_q:\n    qbbc .Lpru_ds_r, r22, 0\n    ldi r24, 0\n    sub r18, r24, r18\n    suc r19, r24, r19\n.Lpru_ds_r:\n    lbbo &r3.b0, r2, 0, 4\n    add r2, r2, 12\n    jmp r3");
+    # signed flooring 64-bit division: quotient -> r15:r14, remainder -> r19:r18
+    pru_routine(cx, "mvc_pru_div_floor",
+        "    sub r2, r2, 16\n    sbbo &r3.b0, r2, 0, 4\n    sbbo &r16.b0, r2, 4, 8\n    xor r22, r15, r17\n    sbbo &r22.b0, r2, 12, 4\n    jal r3, mvc_pru_div_signed\n    or r22, r18, r19\n    qbeq .Lpru_df_done, r22, 0\n    lbbo &r22.b0, r2, 12, 4\n    qbbc .Lpru_df_done, r22, 31\n    ldi r23, 1\n    ldi r24, 0\n    sub r14, r14, r23\n    suc r15, r15, r24\n    lbbo &r16.b0, r2, 4, 8\n    add r18, r18, r16\n    adc r19, r19, r17\n.Lpru_df_done:\n    lbbo &r3.b0, r2, 0, 4\n    add r2, r2, 16\n    jmp r3");
+}
+
+$fn: pru_routines_bare(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    # mvc_pru_report(r18=kind, r19=file, r20=line) -> calls mvc_bare_report(kind, file, line) with 12 bytes on sp
+    pru_routine(cx, "mvc_pru_report_stack",
+        "    ldi32 r2, __mvc_stack_top\n    qba mvc_pru_report");
+    pru_routine(cx, "mvc_pru_report",
+        "    sub r2, r2, 12\n    sbbo &r18.b0, r2, 0, 4\n    sbbo &r19.b0, r2, 4, 4\n    sbbo &r20.b0, r2, 8, 4\n    jal r3, mvc_bare_report\n    halt");
+}
+
+$fn: pru_runtime(ptr cx) -> void {
+    out_line(cx, "    .text");
+    pru_routines_move(cx);
+    pru_routines_math(cx);
+    pru_routines_bare(cx);
+}

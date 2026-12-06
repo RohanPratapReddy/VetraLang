@@ -1248,6 +1248,8 @@ $fn: parse_asm(ptr cx, ptr ps, ptr at) -> ptr {
                 $else $if (str_eq(t, "rx")) { target <- TARGET_RX; }
                 $else $if (str_eq(t, "tricore")) { target <- TARGET_TRICORE; }
                 $else $if (str_eq(t, "arc") || str_eq(t, "arcv2")) { target <- TARGET_ARC; }
+                $else $if (str_eq(t, "pru")) { target <- TARGET_PRU; }
+                $else $if (str_eq(t, "maxq") || str_eq(t, "maxq20")) { target <- TARGET_MAXQ; }
                 $else $if (str_eq(t, "mips")) { target <- TARGET_MIPS; }
                 $else $if (str_eq(t, "loongarch64")) { target <- TARGET_LOONGARCH64; }
                 $else $if (str_eq(t, "hexagon")) { target <- TARGET_HEXAGON; }
@@ -1459,6 +1461,14 @@ $fn: saved_register_bit(ptr cx, ptr at, ptr r) -> int64 {
     }
     $if (t == TARGET_ARC) {
         $if (str_eq(r, "r28") || str_eq(r, "sp") || str_eq(r, "r27") || str_eq(r, "fp") || str_eq(r, "r31") || str_eq(r, "blink") || str_eq(r, "r29") || str_eq(r, "ilink")) { fail(cx, at, "bad_assembly", "the stack pointer (r28/sp), frame pointer (r27/fp), link register (r31/blink) and interrupt link (r29/ilink) cannot be clobbered on ARC"); }
+        $ret 0;
+    }
+    $if (t == TARGET_PRU) {
+        $if (str_eq(r, "r2") || str_eq(r, "sp") || str_eq(r, "r3") || str_eq(r, "lr") || str_eq(r, "r4") || str_eq(r, "fp")) { fail(cx, at, "bad_assembly", "the stack pointer (r2/sp), link register (r3/lr) and frame pointer (r4/fp) cannot be clobbered on PRU"); }
+        $ret 0;
+    }
+    $if (t == TARGET_MAXQ) {
+        $if (str_eq(r, "a[14]") || str_eq(r, "a[15]") || str_eq(r, "sp") || str_eq(r, "fp") || str_eq(r, "dpc") || str_eq(r, "ic")) { fail(cx, at, "bad_assembly", "the software stack (a[14]), frame pointer (a[15]), hardware SP, DPC and IC cannot be clobbered on MAXQ"); }
         $ret 0;
     }
     # every function of an m68k build saves d2 to d7; nothing saves a2 to a5, and a6 and a7 are the frame and stack pointers
@@ -2047,7 +2057,7 @@ $fn: layer_admitted(ptr cx, ptr at, ptr path) -> void {
 }
 $fn: lacks_word_exchange(ptr cx) -> bool {
     $var: int64 target <- rd(cx, X_TARGET);
-    $if (target == TARGET_SPARC || target == TARGET_XTENSA || target == TARGET_AVR || target == TARGET_MSP430 || target == TARGET_M68K || target == TARGET_8051 || target == TARGET_STM8 || target == TARGET_PIC10 || target == TARGET_PIC16 || target == TARGET_PIC18 || target == TARGET_PIC24 || target == TARGET_C2000 || target == TARGET_SH4 || target == TARGET_RX || target == TARGET_TRICORE || target == TARGET_ARC) { $ret true; }
+    $if (target == TARGET_SPARC || target == TARGET_XTENSA || target == TARGET_AVR || target == TARGET_MSP430 || target == TARGET_M68K || target == TARGET_8051 || target == TARGET_STM8 || target == TARGET_PIC10 || target == TARGET_PIC16 || target == TARGET_PIC18 || target == TARGET_PIC24 || target == TARGET_C2000 || target == TARGET_SH4 || target == TARGET_RX || target == TARGET_TRICORE || target == TARGET_ARC || target == TARGET_PRU || target == TARGET_MAXQ) { $ret true; }
     $ret target == TARGET_THUMB && (rd(cx, X_CORE) == CORE_ARMV6M || arm_before_v6(cx));
 }
 $fn: load_module(ptr cx, ptr at, ptr path) -> void {

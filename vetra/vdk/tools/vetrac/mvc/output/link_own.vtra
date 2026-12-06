@@ -376,5 +376,64 @@ $fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
         byte_put(at, 3, (w >&s 8) & 255);
         $ret;
     }
+    # TI PRU 16-bit word address in bits[23:8] of JMP/JAL (S >> 2)
+    $if (type == MVC_PRU_U16_PMEMIMM && rd(ln, LL_MACHINE) == EM_TI_PRU_MACHINE) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, sum, 0, 262140, 4);
+        $var: ptr at <- rdp(f, LF_AT);
+        $var: int64 wa <- (sum >&s 2) & 65535;
+        byte_put(at, 1, wa & 255);
+        byte_put(at, 2, (wa >&s 8) & 255);
+        $ret;
+    }
+    # TI PRU low 16 bits of 32-bit address in bits[23:8] of LDI
+    $if (type == MVC_PRU_LO16 && rd(ln, LL_MACHINE) == EM_TI_PRU_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: ptr at <- rdp(f, LF_AT);
+        $var: int64 lo <- sum & 65535;
+        byte_put(at, 1, lo & 255);
+        byte_put(at, 2, (lo >&s 8) & 255);
+        $ret;
+    }
+    # TI PRU high 16 bits of 32-bit address in bits[23:8] of LDI
+    $if (type == MVC_PRU_HI16 && rd(ln, LL_MACHINE) == EM_TI_PRU_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: ptr at <- rdp(f, LF_AT);
+        $var: int64 hi <- (sum >&s 16) & 65535;
+        byte_put(at, 1, hi & 255);
+        byte_put(at, 2, (hi >&s 8) & 255);
+        $ret;
+    }
+    # TI PRU 10-bit signed word PC-relative offset in bits[26:25] and bits[7:0] of QBA/QBEQ/...
+    $if (type == MVC_PRU_S10_PCREL && rd(ln, LL_MACHINE) == EM_TI_PRU_MACHINE) {
+        lk_room(cx, f, 4);
+        $var: ptr at <- rdp(f, LF_AT);
+        $var: int64 diff <- sum - rd(f, LF_PLACE);
+        lk_check(cx, f, diff, -2048, 2044, 4);
+        $var: int64 off <- diff >&s 2;
+        byte_put(at, 0, off & 255);
+        $var: int64 b3 <- byte_at(at, 3) & 249;
+        byte_put(at, 3, b3 | (((off >&s 8) & 3) <&s 1));
+        $ret;
+    }
+    # Maxim MAXQ 16-bit byte address across 2-word PFX + op pair (hi8 at offset+0, lo8 at offset+2)
+    $if (type == MVC_MAXQ_PFX16 && rd(ln, LL_MACHINE) == EM_MAXQ30_MACHINE) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, sum, 0, 65535, 1);
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, (sum >&s 8) & 255);
+        byte_put(at, 2, sum & 255);
+        $ret;
+    }
+    # Maxim MAXQ 16-bit word address (S >> 1) across 2-word PFX + JUMP/CALL/DJNZ pair
+    $if (type == MVC_MAXQ_WORD16 && rd(ln, LL_MACHINE) == EM_MAXQ30_MACHINE) {
+        lk_room(cx, f, 4);
+        lk_check(cx, f, sum, 0, 131070, 2);
+        $var: ptr at <- rdp(f, LF_AT);
+        $var: int64 wa <- (sum >&s 1) & 65535;
+        byte_put(at, 0, (wa >&s 8) & 255);
+        byte_put(at, 2, wa & 255);
+        $ret;
+    }
     lk_refuse(cx, f, "a relocation type this linker does not have");
 }

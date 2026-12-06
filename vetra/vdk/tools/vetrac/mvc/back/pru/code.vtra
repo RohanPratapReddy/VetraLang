@@ -1,0 +1,509 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, TI PRU (PRU-ICSS): instruction selection (docs/platform/vdk/34-mvc-assembler-and-objects.md).
+# 32-bit little-endian data and 32-bit little-endian instructions, Harvard IMEM/DMEM, word-addressed PC.
+# Downward-growing stack sp (r2, 4-byte aligned in DMEM); fp (r4) is the frame pointer (bottom of frame).
+# Frame layout relative to fp (r4):
+#   [0 .. 8*IF_TEMPS - 1]                         : 8-byte temporary slots (4-byte aligned)
+#   [8*IF_TEMPS .. 8*IF_TEMPS + IF_LOCALS - 1]    : local variables
+#   [frame .. frame + 3]                          : saved fp (r4)
+#   [frame + 4 .. frame + 7]                      : saved lr (r3)
+#   [frame + 8 + at ..]                           : incoming arguments (packed by size, padded to multiple of 4 bytes)
+# Results return in r15:r14 (r14 = low 32 bits, r15 = high 32 bits).
+
+$const: int64 RF_PRU_FRAME <- 56;
+$const: int64 RF_PRU_OUTGOING <- 64;
+$const: int64 RF_PRU_TEMPS_END <- 72;
+$const: int64 PRU_FRAME_BYTES <- 80;
+
+# ---- helpers ----------------------------------------------------------------------------------------------------------------------------
+$fn: pru_load_u32(ptr cx, int64 reg, int64 val) -> void {
+    $var: int64 u <- val & 4294967295;
+    $if (u <= 65535) {
+        out_text(cx, "    ldi r");
+        out_number(cx, reg);
+        out_text(cx, ", ");
+        buf_dec(cx, rdp(cx, X_OUT), u);
+        out_byte(cx, 10);
+    } $else {
+        out_text(cx, "    ldi32 r");
+        out_number(cx, reg);
+        out_text(cx, ", ");
+        buf_dec(cx, rdp(cx, X_OUT), u);
+        out_byte(cx, 10);
+    }
+}
+$fn: pru_load_sym(ptr cx, int64 reg, ptr name) -> void {
+    out_text(cx, "    ldi32 r");
+    out_number(cx, reg);
+    out_text(cx, ", ");
+    out_line(cx, name);
+}
+$fn: pru_call(ptr cx, ptr routine) -> void {
+    out_named(cx, "    jal r3, ", routine, "");
+}
+$fn: pru_ok(ptr cx, int64 label) -> void { out_with(cx, ".Lok", label, ":"); }
+$fn: pru_jump(ptr cx, ptr rf, ptr kind, int64 label) -> void {
+    out_text(cx, "    jmp ");
+    rv_local_label(cx, rf, kind, label);
+    out_byte(cx, 10);
+}
+# r<reg> <- fp + byte_off
+$fn: pru_addr_fp(ptr cx, int64 reg, int64 off) -> void {
+    $if (off == 0) {
+        out_with(cx, "    mov r", reg, ", r4");
+    } $else $if (off <= 255) {
+        out_text(cx, "    add r");
+        out_number(cx, reg);
+        out_with(cx, ", r4, ", off, "");
+    } $else {
+        pru_load_u32(cx, 25, off);
+        out_with(cx, "    add r", reg, ", r4, r25");
+    }
+}
+$fn: pru_local_off(ptr rf, int64 a) -> int64 { $ret rd(rf, RF_PRU_TEMPS_END) + rd(rf, RF_LOCALS) - a; }
+# load 64-bit temporary slot t into r<lo> and r<lo+1>
+$fn: pru_get_pair(ptr cx, int64 t, int64 lo) -> void {
+    $var: int64 off <- 8 * t;
+    $if (off <= 255) {
+        out_text(cx, "    lbbo &r");
+        out_number(cx, lo);
+        out_with(cx, ".b0, r4, ", off, ", 8");
+    } $else {
+        pru_addr_fp(cx, 25, off);
+        out_with(cx, "    lbbo &r", lo, ".b0, r25, 0, 8");
+    }
+}
+$fn: pru_get_a(ptr cx, int64 t) -> void { pru_get_pair(cx, t, 14); }
+$fn: pru_get_b(ptr cx, int64 t) -> void { pru_get_pair(cx, t, 16); }
+$fn: pru_put_a(ptr cx, int64 t) -> void {
+    $var: int64 off <- 8 * t;
+    $if (off <= 255) {
+        out_with(cx, "    sbbo &r14.b0, r4, ", off, ", 8");
+    } $else {
+        pru_addr_fp(cx, 25, off);
+        out_line(cx, "    sbbo &r14.b0, r25, 0, 8");
+    }
+}
+$fn: pru_put_u32(ptr cx, int64 d) -> void {
+    out_line(cx, "    ldi r15, 0");
+    pru_put_a(cx, d);
+}
+# r20 <- 32-bit pointer held in low 32 bits of temporary t
+$fn: pru_pointer(ptr cx, int64 t) -> void {
+    $var: int64 off <- 8 * t;
+    $if (off <= 255) {
+        out_with(cx, "    lbbo &r20.b0, r4, ", off, ", 4");
+    } $else {
+        pru_addr_fp(cx, 25, off);
+        out_line(cx, "    lbbo &r20.b0, r25, 0, 4");
+    }
+}
+# sets r14 = 0 iff temporary t is zero
+$fn: pru_test_zero(ptr cx, int64 t) -> void {
+    pru_get_a(cx, t);
+    out_line(cx, "    or r14, r14, r15");
+}
+$fn: pru_by_width(int64 n, ptr one, ptr two, ptr four) -> ptr {
+    $if (n == 1) { $ret one; }
+    $if (n == 2) { $ret two; }
+    $ret four;
+}
+$fn: pru_store_result(ptr cx, int64 w, int64 d) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n < 8) {
+        $if (signed_width(w)) { pru_call(cx, pru_by_width(n, "mvc_pru_sx1", "mvc_pru_sx2", "mvc_pru_sx4")); }
+        $else { pru_call(cx, pru_by_width(n, "mvc_pru_zx1", "mvc_pru_zx2", "mvc_pru_zx4")); }
+    }
+    pru_put_a(cx, d);
+}
+# adjust sp (r2) by delta (positive or negative)
+$fn: pru_sp_add(ptr cx, int64 delta) -> void {
+    $if (delta == 0) { $ret; }
+    $if (delta > 0) {
+        $if (delta <= 255) { out_with(cx, "    add r2, r2, ", delta, ""); }
+        $else { pru_load_u32(cx, 25, delta); out_line(cx, "    add r2, r2, r25"); }
+    } $else {
+        $var: int64 mag <- 0 - delta;
+        $if (mag <= 255) { out_with(cx, "    sub r2, r2, ", mag, ""); }
+        $else { pru_load_u32(cx, 25, mag); out_line(cx, "    sub r2, r2, r25"); }
+    }
+}
+
+# ---- traps & checks ---------------------------------------------------------------------------------------------------------------------
+$fn: pru_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    jmp .Lbs", bare_site(cx, kind), ""); }
+    $else { out_line(cx, "    halt"); }
+}
+# continues when reg == 0 (if want_zero) or reg != 0 (if !want_zero), else traps
+$fn: pru_check_reg(ptr cx, int64 reg, bool want_zero, int64 kind) -> void {
+    $var: int64 ok <- local_label(cx);
+    $if (want_zero) { out_text(cx, "    qbeq .Lok"); }
+    $else { out_text(cx, "    qbne .Lok"); }
+    out_number(cx, ok);
+    out_with(cx, ", r", reg, ", 0");
+    pru_trap(cx, kind);
+    pru_ok(cx, ok);
+}
+$fn: pru_check_fits(ptr cx, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n >= 8) { $ret; }
+    $if (signed_width(w)) { pru_call(cx, pru_by_width(n, "mvc_pru_fits_s1", "mvc_pru_fits_s2", "mvc_pru_fits_s4")); }
+    $else { pru_call(cx, pru_by_width(n, "mvc_pru_fits_u1", "mvc_pru_fits_u2", "mvc_pru_fits_u4")); }
+    pru_check_reg(cx, 26, true, TRAP_OVERFLOW);
+}
+
+# ---- arithmetic & shifts ----------------------------------------------------------------------------------------------------------------
+$fn: pru_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- 8 * size_of_width(w);
+    $if ((w & W_CHECK_SHIFT) != 0) {
+        pru_load_u32(cx, 21, bits);
+        pru_call(cx, "mvc_pru_count");
+        pru_check_reg(cx, 26, false, TRAP_SHIFT);
+    } $else {
+        out_line(cx, "    mov r21, r16");
+    }
+    $if (op == B_SHL) { pru_call(cx, "mvc_pru_shl"); }
+    $else $if (signed_width(w)) { pru_call(cx, "mvc_pru_sar"); }
+    $else { pru_call(cx, "mvc_pru_shr"); }
+}
+$fn: pru_divide(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        pru_test_zero(cx, b);
+        pru_check_reg(cx, 14, false, TRAP_DIVIDE);
+    }
+    pru_get_a(cx, a);
+    pru_get_b(cx, b);
+    $if (s && size_of_width(w) == 8 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+        pru_call(cx, "mvc_pru_smallest");
+        pru_check_reg(cx, 26, false, TRAP_OVERFLOW);
+    }
+    $if (!s) { pru_call(cx, "mvc_pru_div"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { pru_call(cx, "mvc_pru_div_floor"); }
+    $else { pru_call(cx, "mvc_pru_div_signed"); }
+    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
+        out_line(cx, "    mov r14, r18\n    mov r15, r19");
+    }
+    $if ((w & W_CHECK_OVERFLOW) != 0) { pru_check_fits(cx, w); }
+    pru_store_result(cx, w, d);
+}
+$fn: pru_call_pair(ptr cx, ptr helper, int64 a, int64 b) -> void {
+    out_line(cx, "    sub r2, r2, 16");
+    pru_get_a(cx, a);
+    out_line(cx, "    sbbo &r14.b0, r2, 0, 8");
+    pru_get_a(cx, b);
+    out_line(cx, "    sbbo &r14.b0, r2, 8, 8");
+    pru_call(cx, helper);
+    out_line(cx, "    add r2, r2, 16");
+}
+$fn: pru_binary(ptr cx, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $if (is_division(op)) { pru_divide(cx, d, a, b, op, w); $ret; }
+    $var: ptr test <- narrow_check_helper(op, w);
+    $if (test as int64 != 0) {
+        pru_call_pair(cx, test, a, b);
+        out_line(cx, "    or r14, r14, r15");
+        pru_check_reg(cx, 14, true, TRAP_OVERFLOW);
+    }
+    pru_get_a(cx, a);
+    pru_get_b(cx, b);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool s <- signed_width(w);
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD) {
+        pru_call(cx, "mvc_pru_add");
+        arithmetic <- true;
+    } $else $if (op == B_SUB) {
+        pru_call(cx, "mvc_pru_sub");
+        arithmetic <- true;
+    } $else $if (op == B_MUL) { pru_call(cx, "mvc_pru_mul"); }
+    $else $if (op == B_AND) { out_line(cx, "    and r14, r14, r16\n    and r15, r15, r17"); }
+    $else $if (op == B_OR) { out_line(cx, "    or r14, r14, r16\n    or r15, r15, r17"); }
+    $else $if (op == B_XOR) { out_line(cx, "    xor r14, r14, r16\n    xor r15, r15, r17"); }
+    $else { pru_shift(cx, op, w); }
+    $if (arithmetic && check && size_of_width(w) == 8) {
+        $if (s) { pru_check_reg(cx, 27, true, TRAP_OVERFLOW); }
+        $else { pru_check_reg(cx, 26, true, TRAP_OVERFLOW); }
+    }
+    $if (check && (arithmetic || op == B_MUL)) { pru_check_fits(cx, w); }
+    pru_store_result(cx, w, d);
+}
+$fn: pru_compare(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $if (c == C_GT || c == C_LE) { pru_get_a(cx, b); pru_get_b(cx, a); }
+    $else { pru_get_a(cx, a); pru_get_b(cx, b); }
+    $if (c == C_EQ || c == C_NE) {
+        $var: int64 done <- local_label(cx);
+        out_line(cx, "    xor r14, r14, r16\n    xor r15, r15, r17\n    or r22, r14, r15\n    ldi r14, 1");
+        $if (c == C_EQ) { out_with(cx, "    qbeq .Lok", done, ", r22, 0"); }
+        $else { out_with(cx, "    qbne .Lok", done, ", r22, 0"); }
+        out_line(cx, "    ldi r14, 0");
+        pru_ok(cx, done);
+    } $else {
+        $var: bool s <- signed_width(w);
+        $var: bool want_less <- c == C_LT || c == C_GT;
+        $if (s) {
+            pru_call(cx, "mvc_pru_cmp_slt");
+            $if (!want_less) { out_line(cx, "    xor r14, r14, 1"); }
+        } $else {
+            $var: int64 done <- local_label(cx);
+            pru_call(cx, "mvc_pru_sub");
+            out_line(cx, "    ldi r14, 1");
+            $if (want_less) { out_with(cx, "    qbne .Lok", done, ", r26, 0"); }
+            $else { out_with(cx, "    qbeq .Lok", done, ", r26, 0"); }
+            out_line(cx, "    ldi r14, 0");
+            pru_ok(cx, done);
+        }
+    }
+    pru_put_u32(cx, d);
+}
+$fn: pru_negate(ptr cx, int64 d, int64 a, int64 w) -> void {
+    pru_get_a(cx, a);
+    pru_call(cx, "mvc_pru_neg");
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        $if (size_of_width(w) == 8) { pru_check_reg(cx, 27, true, TRAP_OVERFLOW); }
+        $else { pru_check_fits(cx, w); }
+    }
+    pru_store_result(cx, w, d);
+}
+$fn: pru_constant(ptr cx, int64 d, int64 v) -> void {
+    pru_load_u32(cx, 14, v & 4294967295);
+    pru_load_u32(cx, 15, (v >&s 32) & 4294967295);
+    pru_put_a(cx, d);
+}
+$fn: pru_check_below(ptr cx, int64 kind) -> void {
+    pru_call(cx, "mvc_pru_sub");
+    pru_check_reg(cx, 26, false, kind);
+}
+
+# ---- memory -----------------------------------------------------------------------------------------------------------------------------
+$fn: pru_load(ptr cx, int64 d, int64 a, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    pru_pointer(cx, a);
+    $if ((w & W_VOLATILE) != 0 && n <= 4) {
+        out_line(cx, "    ldi r14, 0\n    ldi r15, 0");
+        out_with(cx, "    lbbo &r14.b0, r20, 0, ", n, "");
+    } $else {
+        pru_load_u32(cx, 21, n);
+        pru_call(cx, "mvc_pru_load");
+    }
+    pru_store_result(cx, w, d);
+}
+$fn: pru_store(ptr cx, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    pru_get_a(cx, b);
+    pru_pointer(cx, a);
+    $if ((w & W_VOLATILE) != 0 && n <= 4) {
+        out_with(cx, "    sbbo &r14.b0, r20, 0, ", n, "");
+    } $else {
+        pru_load_u32(cx, 21, n);
+        pru_call(cx, "mvc_pru_store");
+    }
+}
+$fn: pru_bytes(ptr cx, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    $if (copy) {
+        pru_pointer(cx, b);
+        out_line(cx, "    mov r18, r20");
+    }
+    pru_pointer(cx, a);
+    pru_load_u32(cx, 21, count);
+    $if (copy) { pru_call(cx, "mvc_pru_copy"); }
+    $else { pru_call(cx, "mvc_pru_clear"); }
+}
+
+# ---- calls & parameters -----------------------------------------------------------------------------------------------------------------
+$fn: pru_outgoing(ptr cx, ptr f) -> int64 {
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 most <- 0;
+    $var: int64 now <- 0;
+    $var: int64 off <- 0;
+    $while (off < buf_len(code)) {
+        $var: ptr i <- buf_data(code) + off;
+        $if (rd(i, IR_OP) == IR_ARGUMENT) { now <- now + size_of_width(rd(i, IR_W)); }
+        $if (rd(i, IR_OP) == IR_CALL) {
+            $var: int64 even4 <- (now + 3) & -4;
+            $if (even4 > most) { most <- even4; }
+            now <- 0;
+        }
+        $if (rd(i, IR_OP) == IR_BINARY && narrow_check_helper(rd(i, IR_C), rd(i, IR_W)) as int64 != 0 && most < 16) { most <- 16; }
+        off <- off + IR_BYTES;
+    }
+    $ret most;
+}
+$fn: pru_invoke(ptr cx, ptr rf, int64 d, ptr name, int64 target, int64 w) -> void {
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: int64 total <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) { total <- total + size_of_width(list_get(args, i + 1)); i <- i + 2; }
+    $var: int64 even4 <- (total + 3) & -4;
+    pru_sp_add(cx, 0 - even4);
+    $var: int64 at <- 0;
+    i <- 0;
+    $while (i < list_len(args)) {
+        $var: int64 n <- size_of_width(list_get(args, i + 1));
+        pru_get_a(cx, list_get(args, i));
+        $if (at == 0) { out_line(cx, "    mov r20, r2"); }
+        $else $if (at <= 255) { out_with(cx, "    add r20, r2, ", at, ""); }
+        $else { pru_load_u32(cx, 25, at); out_line(cx, "    add r20, r2, r25"); }
+        pru_load_u32(cx, 21, n);
+        pru_call(cx, "mvc_pru_store");
+        at <- at + n;
+        i <- i + 2;
+    }
+    list_cut(args, 0);
+    $if (name as int64 != 0) { pru_call(cx, name); }
+    $else {
+        pru_pointer(cx, target);
+        out_line(cx, "    lsr r21, r20, 2\n    jal r3, r21");
+    }
+    pru_sp_add(cx, even4);
+    $if (d >= 0) { pru_store_result(cx, w, d); }
+}
+$fn: pru_parameter(ptr cx, ptr rf, int64 local_off, int64 arg_off, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    pru_addr_fp(cx, 20, rd(rf, RF_PRU_FRAME) + 8 + arg_off);
+    pru_load_u32(cx, 21, n);
+    pru_call(cx, "mvc_pru_load");
+    pru_addr_fp(cx, 20, pru_local_off(rf, local_off));
+    pru_load_u32(cx, 21, n);
+    pru_call(cx, "mvc_pru_store");
+}
+
+# ---- $asm & atomics (PRU is single-core deterministic: atomic ops are indivisible) -------------------------------------------------------
+$fn: pru_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+$fn: pru_assembly(ptr cx, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $var: int64 count <- list_len(inputs);
+    $if (count > 4) { die("error[bad_assembly]: an $asm block for PRU takes at most four inputs: r14 to r17"); }
+    $var: int64 k <- count - 1;
+    $while (k >= 0) {
+        pru_pointer(cx, list_get(inputs, k));
+        out_with(cx, "    mov r", 14 + k, ", r20");
+        k <- k - 1;
+    }
+    pru_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
+        pru_pointer(cx, rd(record, AS_OUT));
+        pru_load_u32(cx, 21, n);
+        pru_call(cx, "mvc_pru_store");
+    }
+}
+$fn: pru_atomic_load(ptr cx, int64 d, int64 a, int64 w) -> void { pru_load(cx, d, a, w); }
+$fn: pru_atomic_store(ptr cx, int64 a, int64 b, int64 w) -> void { pru_store(cx, a, b, w); }
+$fn: pru_exchange_if(ptr cx, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    $var: int64 end <- local_label(cx);
+    pru_pointer(cx, a);
+    out_line(cx, "    sub r2, r2, 4\n    sbbo &r20.b0, r2, 0, 4");
+    pru_load_u32(cx, 21, n);
+    pru_call(cx, "mvc_pru_load");
+    pru_get_b(cx, b);
+    out_line(cx, "    xor r22, r14, r16\n    xor r23, r15, r17\n    or r22, r22, r23");
+    out_with(cx, "    qbne .Lok", end, ", r22, 0");
+    out_line(cx, "    mov r18, r14\n    mov r19, r15");
+    pru_get_a(cx, c);
+    out_line(cx, "    lbbo &r20.b0, r2, 0, 4");
+    pru_load_u32(cx, 21, n);
+    pru_call(cx, "mvc_pru_store");
+    out_line(cx, "    mov r14, r18\n    mov r15, r19");
+    pru_ok(cx, end);
+    out_line(cx, "    add r2, r2, 4");
+    pru_store_result(cx, w, d);
+}
+$fn: pru_fetch_add(ptr cx, int64 d, int64 a, int64 b, int64 w) -> void {
+    $var: int64 n <- size_of_width(w);
+    pru_get_b(cx, b);
+    pru_pointer(cx, a);
+    out_line(cx, "    sub r2, r2, 4\n    sbbo &r20.b0, r2, 0, 4");
+    pru_load_u32(cx, 21, n);
+    pru_call(cx, "mvc_pru_load");
+    out_line(cx, "    mov r18, r14\n    mov r19, r15");
+    pru_call(cx, "mvc_pru_add");
+    out_line(cx, "    lbbo &r20.b0, r2, 0, 4\n    add r2, r2, 4");
+    pru_load_u32(cx, 21, n);
+    pru_call(cx, "mvc_pru_store");
+    out_line(cx, "    mov r14, r18\n    mov r15, r19");
+    pru_store_result(cx, w, d);
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: pru_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) { pru_constant(cx, d, a); }
+    $else $if (op == IR_LOCAL) {
+        pru_addr_fp(cx, 14, pru_local_off(rf, a));
+        pru_put_u32(cx, d);
+    } $else $if (op == IR_SYMBOL) {
+        pru_load_sym(cx, 14, a as ptr);
+        pru_put_u32(cx, d);
+    } $else $if (op == IR_STRING) {
+        out_with(cx, "    ldi32 r14, .Lstr", a, "");
+        pru_put_u32(cx, d);
+    } $else $if (op == IR_LOAD) { pru_load(cx, d, a, w); }
+    $else $if (op == IR_STORE) { pru_store(cx, a, b, w); }
+    $else $if (op == IR_COPY) { pru_bytes(cx, true, a, b, c); }
+    $else $if (op == IR_ZERO) { pru_bytes(cx, false, a, b, c); }
+    $else $if (op == IR_BINARY) { pru_binary(cx, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { pru_compare(cx, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        $var: int64 done <- local_label(cx);
+        pru_test_zero(cx, a);
+        out_line(cx, "    mov r22, r14\n    ldi r14, 1");
+        out_with(cx, "    qbeq .Lok", done, ", r22, 0");
+        out_line(cx, "    ldi r14, 0");
+        pru_ok(cx, done);
+        pru_put_u32(cx, d);
+    } $else $if (op == IR_INVERT) {
+        pru_get_a(cx, a);
+        out_line(cx, "    not r14, r14\n    not r15, r15");
+        pru_store_result(cx, w, d);
+    } $else $if (op == IR_NEGATE) { pru_negate(cx, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        pru_get_a(cx, a);
+        pru_store_result(cx, w, d);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { pru_jump(cx, rf, "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        pru_test_zero(cx, a);
+        $var: int64 skip <- local_label(cx);
+        $if (op == IR_JUMP_ZERO) { out_with(cx, "    qbne .Lok", skip, ", r14, 0"); }
+        $else { out_with(cx, "    qbeq .Lok", skip, ", r14, 0"); }
+        pru_jump(cx, rf, "b", c);
+        pru_ok(cx, skip);
+    } $else $if (op == IR_ARGUMENT) {
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { pru_invoke(cx, rf, d, a as ptr, b, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { pru_get_a(cx, a); }
+        pru_jump(cx, rf, "r", 0);
+    } $else $if (op == IR_PARAMETER) { pru_parameter(cx, rf, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { pru_atomic_load(cx, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { pru_atomic_store(cx, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { pru_exchange_if(cx, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { pru_fetch_add(cx, d, a, b, w); }
+    $else $if (op == IR_FENCE) { }
+    $else $if (op == IR_BOUNDS) {
+        pru_load_u32(cx, 16, c & 4294967295);
+        pru_load_u32(cx, 17, (c >&s 32) & 4294967295);
+        pru_get_a(cx, a);
+        pru_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        pru_get_a(cx, a);
+        pru_get_b(cx, b);
+        pru_check_below(cx, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { pru_assembly(cx, a as ptr); }
+    $else $if (op == IR_TRAP) { pru_trap(cx, c); }
+    $else { die("mvc: an instruction the PRU back end does not have"); }
+}

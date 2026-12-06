@@ -1,0 +1,116 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Maxim MAXQ (MAXQ20 / MAXQ2000): functions, interrupt handlers, assembly emission, and development trap stubs.
+# Software stack sp (A[14]) grows DOWNWARD in Data SRAM (2-byte aligned); fp (A[15]) is frame pointer.
+
+$const: int64 MAXQ_LARGEST_FRAME <- 16382;
+
+$fn: maxq_prologue(ptr cx, ptr rf) -> void {
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        out_line(cx, "    push psf\n    push ap\n    push dpc\n    push dp[0]\n    push dp[1]\n    push a[0]\n    push a[1]\n    push a[2]\n    push a[3]\n    move dpc, #0");
+    }
+    $var: int64 frame <- rd(rf, RF_MAXQ_FRAME);
+    $if (bare_on(cx)) {
+        $var: int64 need <- frame + rd(rf, RF_MAXQ_OUTGOING) + 32;
+        $var: int64 site <- bare_site(cx, BARE_STACK);
+        $var: int64 fine <- local_label(cx);
+        maxq_load_sym(cx, 12, "__mvc_stack_limit");
+        out_line(cx, "    move ap, #12");
+        out_text(cx, "    add #");
+        buf_dec(cx, rdp(cx, X_OUT), need & 65535);
+        out_line(cx, "\n    move a[13], a[14]\n    move ap, #13\n    sub a[12]");
+        out_with(cx, "    jump nc, .Lok", fine, "");
+        out_with(cx, "    jump .Lbs", site, "");
+        maxq_ok(cx, fine);
+    }
+    out_line(cx, "    move ap, #14\n    sub #2\n    move dp[0], a[14]\n    move gr, a[15]\n    move @dp[0]++, grl\n    move @dp[0]++, grh");
+    maxq_sp_add(cx, 0 - frame);
+    out_line(cx, "    move a[15], a[14]");
+}
+$fn: maxq_epilogue(ptr cx, ptr rf) -> void {
+    $var: int64 frame <- rd(rf, RF_MAXQ_FRAME);
+    out_line(cx, "    move a[14], a[15]");
+    maxq_sp_add(cx, frame);
+    out_line(cx, "    move dp[0], a[14]\n    move grl, @dp[0]++\n    move grh, @dp[0]++\n    move a[15], gr\n    move ap, #14\n    add #2");
+    $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    ret"); $ret; }
+    out_line(cx, "    pop a[3]\n    pop a[2]\n    pop a[1]\n    pop a[0]\n    pop dp[1]\n    pop dp[0]\n    pop dpc\n    pop ap\n    pop psf\n    reti");
+}
+$fn: maxq_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        maxq_load_u16(cx, 8, rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    move a[9], #0"); }
+        $else { out_with(cx, "    move a[9], #.Lbf", rd(s, BS_FILE), ""); }
+        maxq_load_u16(cx, 10, rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    jump mvc_maxq_report_stack"); }
+        $else { out_line(cx, "    jump mvc_maxq_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: maxq_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { maxq_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, MAXQ_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+        $var: int64 temps_end <- 8 * rd(f, IF_TEMPS);
+        wr(rf, RF_MAXQ_TEMPS_END, temps_end);
+        $var: int64 frame <- (temps_end + rd(rf, RF_LOCALS) + 1) & -2;
+        $if (frame > MAXQ_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "MAXQ: the frame of this function is larger than 16382 bytes"); }
+        wr(rf, RF_MAXQ_FRAME, frame);
+        wr(rf, RF_MAXQ_OUTGOING, maxq_outgoing(cx, f));
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        $if ((bits & ATTR_INTERRUPT) != 0) {
+            $if (list_len(parameter_widths(cx, f)) != 0) { fail(cx, rdp(f, IF_AT), "bad_interrupt", "MAXQ: an interrupt handler takes nothing"); }
+            wr(rf, RF_INTERRUPT, 1);
+        }
+        bare_location(cx, rdp(f, IF_AT));
+        maxq_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            maxq_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        maxq_epilogue(cx, rf);
+        maxq_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: maxq_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { maxq_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    maxq_runtime(cx);
+    out_data(cx, ".2byte");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+}

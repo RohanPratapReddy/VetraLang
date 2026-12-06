@@ -1,0 +1,47 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and start up code of a Maxim MAXQ (MAXQ20 / MAXQ2000) chip.
+# Harvard architecture: Program Flash starts at code.origin (0x0000); Data SRAM starts at data.origin (0x0002, keeping 0 null).
+# Reset enters at word 0 (byte 0x0000). Interrupt vector register IV points to mvc_irq_handler if defined.
+# DPC is initialized to 0 (byte mode for DP[0]/DP[1]); software stack sp (A[14]) grows downward from __mvc_stack_top.
+
+$fn: chip_script_maxq(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $if (!loaded && !chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy or loaded"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 code_size <- chip_number(cx, "code.size");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $var: int64 margin <- chip_number(cx, "stack.margin");
+    $if ((code & 1) != 0 || code < 0) { chip_bad_value(cx, "code.origin", "2-byte aligned and non-negative"); }
+    $if (code_size < 256 || (code_size & 1) != 0) { chip_bad_value(cx, "code.size", "2-byte aligned and at least 256 bytes"); }
+    $if ((data & 1) != 0 || data < 2) { chip_bad_value(cx, "data.origin", "2-byte aligned and at least 2 (keeping address 0 null)"); }
+    $if ((size & 1) != 0 || size <= 0) { chip_bad_value(cx, "data.size", "2-byte aligned and positive"); }
+    $if (margin < 2 || margin >= size) { chip_bad_value(cx, "stack.margin", "at least 2 and smaller than data.size"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, code_size);
+    chip_memory(cx, b, "  data", data, size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(2); } > code");
+    chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(2); } > data");
+    chip_line(cx, b, "  .data : { . = ALIGN(2); __mvc_data_start = .; *(.data .data.*) . = ALIGN(2); __mvc_data_end = .; } > data");
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(2); __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(2); __mvc_bss_end = .; } > data");
+    chip_stack_symbols(cx, b, "__mvc_bss_end", data + size);
+    chip_line(cx, b, "}");
+}
+
+$fn: chip_startup_maxq(ptr cx, ptr b) -> void {
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # disable global interrupts (IC.0=0), set byte-mode DPC=0, set software stack A[14]=__mvc_stack_top, clear .bss
+    chip_line(cx, b, "    move ic.0, #0\n    move dpc, #0\n    move apc, #0\n    move a[14], #__mvc_stack_top");
+    $if (chip_defines(cx, "mvc_irq_handler")) {
+        chip_line(cx, b, "    move iv, #mvc_irq_handler");
+    }
+    chip_line(cx, b, "    move a[12], #__mvc_bss_start\n    move a[13], #__mvc_bss_end\n    move dp[0], a[12]\n.Lmq_clear:\n    move ap, #12\n    cmp a[13]\n    jump e, .Lmq_cleared\n    move @dp[0]++, #0\n    move ap, #12\n    add #1\n    jump .Lmq_clear\n.Lmq_cleared:\n    call main\n    move ic.0, #0\n.Lmq_halt:\n    jump .Lmq_halt");
+    $if (chip_defines(cx, "mvc_irq_handler")) {
+        chip_line(cx, b, "    .globl mvc_irq_handler");
+    }
+}

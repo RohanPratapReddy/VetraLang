@@ -1,0 +1,40 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and start up code of a TI PRU (PRU-ICSS) chip.
+# Harvard architecture: IMEM starts at code.origin (typically 0x00000000, entry at word 0);
+# DMEM starts at data.origin (typically 0x00000100, keeping byte 0 null).
+# Stack pointer sp (r2) grows DOWNWARD from __mvc_stack_top toward __mvc_stack_limit.
+
+$fn: chip_script_pru(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $if (!loaded && !chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy or loaded"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 code_size <- chip_number(cx, "code.size");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $var: int64 margin <- chip_number(cx, "stack.margin");
+    $if ((code & 3) != 0 || code < 0) { chip_bad_value(cx, "code.origin", "4-byte aligned and non-negative"); }
+    $if (code_size < 256 || (code_size & 3) != 0) { chip_bad_value(cx, "code.size", "4-byte aligned and at least 256 bytes"); }
+    $if ((data & 3) != 0 || data < 4) { chip_bad_value(cx, "data.origin", "4-byte aligned and at least 4 (keeping address 0 null)"); }
+    $if ((size & 3) != 0 || size <= 0) { chip_bad_value(cx, "data.size", "4-byte aligned and positive"); }
+    $if (margin < 4 || margin >= size) { chip_bad_value(cx, "stack.margin", "at least 4 and smaller than data.size"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, code_size);
+    chip_memory(cx, b, "  data", data, size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(4); } > code");
+    chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > data");
+    chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data");
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(4); __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(4); __mvc_bss_end = .; } > data");
+    chip_stack_symbols(cx, b, "__mvc_bss_end", data + size);
+    chip_line(cx, b, "}");
+}
+
+$fn: chip_startup_pru(ptr cx, ptr b) -> void {
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # initialize downward stack pointer r2 (sp) and clear .bss in DMEM
+    chip_line(cx, b, "    ldi32 r2, __mvc_stack_top\n    ldi32 r20, __mvc_bss_start\n    ldi32 r21, __mvc_bss_end\n    ldi r22, 0\n.Lpru_clear:\n    qbge .Lpru_cleared, r21, r20\n    sbbo &r22.b0, r20, 0, 4\n    add r20, r20, 4\n    qba .Lpru_clear\n.Lpru_cleared:\n    jal r3, main\n    halt");
+}
