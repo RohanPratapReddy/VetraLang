@@ -1,0 +1,530 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the Renesas SuperH (SH-4) 16-bit fixed-width instruction set
+# (Renesas SH-4 Software Manual Rev. 6.00, REJ09B0318-0600, Section 7, Tables 7.3-7.8).
+# Every 16-bit instruction word is stored little endian (low byte first, high byte second).
+
+$fn: as_sh4_word(ptr cx, ptr a, int64 w) -> void {
+    as_byte(cx, a, w & 255);
+    as_byte(cx, a, (w >&s 8) & 255);
+}
+# parse general register r0..r15 (and aliases sp -> r15, fp -> r14), returns 0..15 or -1
+$fn: as_sh4_reg(ptr text) -> int64 {
+    $if (as_same(text, "sp")) { $ret 15; }
+    $if (as_same(text, "fp")) { $ret 14; }
+    $var: int64 n <- str_len(text);
+    $if (n < 2 || n > 3 || as_lower(byte_at(text, 0)) != 114) { $ret -1; }
+    $var: int64 d0 <- byte_at(text, 1) - 48;
+    $if (d0 < 0 || d0 > 9) { $ret -1; }
+    $if (n == 2) { $ret d0; }
+    $var: int64 d1 <- byte_at(text, 2) - 48;
+    $if (d0 != 1 || d1 < 0 || d1 > 5) { $ret -1; }
+    $ret 10 + d1;
+}
+$fn: as_sh4_require_reg(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 r <- as_sh4_reg(text);
+    $if (r < 0) { as_fail(cx, a, "an SH-4 general register (r0..r15) is needed here", text); }
+    $ret r;
+}
+# control registers: sr=0, gbr=1, vbr=2, ssr=3, spc=4
+$fn: as_sh4_ctrl(ptr text) -> int64 {
+    $if (as_same(text, "sr")) { $ret 0; }
+    $if (as_same(text, "gbr")) { $ret 1; }
+    $if (as_same(text, "vbr")) { $ret 2; }
+    $if (as_same(text, "ssr")) { $ret 3; }
+    $if (as_same(text, "spc")) { $ret 4; }
+    $ret -1;
+}
+# system registers: mach=0, macl=1, pr=2
+$fn: as_sh4_sys(ptr text) -> int64 {
+    $if (as_same(text, "mach")) { $ret 0; }
+    $if (as_same(text, "macl")) { $ret 1; }
+    $if (as_same(text, "pr")) { $ret 2; }
+    $ret -1;
+}
+# @rn -> 0..15 or -1
+$fn: as_sh4_at_reg(ptr text) -> int64 {
+    $if (byte_at(text, 0) != 64) { $ret -1; }
+    $ret as_sh4_reg(text + 1);
+}
+# @-rn -> 0..15 or -1
+$fn: as_sh4_at_pre(ptr text) -> int64 {
+    $if (byte_at(text, 0) != 64 || byte_at(text, 1) != 45) { $ret -1; }
+    $ret as_sh4_reg(text + 2);
+}
+# @rn+ -> 0..15 or -1
+$fn: as_sh4_at_post(ptr cx, ptr text) -> int64 {
+    $var: int64 n <- str_len(text);
+    $if (n < 4 || byte_at(text, 0) != 64 || byte_at(text, n - 1) != 43) { $ret -1; }
+    $ret as_sh4_reg(copy_text(cx, text + 1, n - 2));
+}
+# split @(left,right) into two trimmed pieces, or return null if not @(...,...)
+$fn: as_sh4_at_pair(ptr cx, ptr text) -> ptr {
+    $var: int64 n <- str_len(text);
+    $if (n < 6 || byte_at(text, 0) != 64 || byte_at(text, 1) != 40 || byte_at(text, n - 1) != 41) { $ret 0 as ptr; }
+    $var: int64 comma <- -1;
+    $var: int64 i <- 2;
+    $while (i < n - 1) {
+        $if (byte_at(text, i) == 44) { comma <- i; $break; }
+        i <- i + 1;
+    }
+    $if (comma < 0) { $ret 0 as ptr; }
+    $var: ptr pair <- alloc(cx, 16);
+    wrp(pair, 0, as_trimmed(cx, text + 2, comma - 2));
+    wrp(pair, 8, as_trimmed(cx, text + comma + 1, n - 1 - (comma + 1)));
+    $ret pair;
+}
+$fn: as_sh4_imm(ptr cx, ptr a, ptr text, int64 low, int64 high) -> int64 {
+    $if (byte_at(text, 0) != 35) { as_fail(cx, a, "an immediate operand must begin with #", text); }
+    $ret as_constant(cx, a, as_trimmed(cx, text + 1, str_len(text) - 1), low, high);
+}
+# PC-relative branch (wide12: BRA/BSR 12-bit signed, else BT/BF/BT/S/BF/S 8-bit signed)
+$fn: as_sh4_branch(ptr cx, ptr a, ptr target, int64 op_hi, bool wide12) -> void {
+    $var: ptr e <- as_expression(cx, a, target);
+    $var: int64 disp <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr y <- rdp(e, EX_PLUS);
+        $var: int64 low <- -128;
+        $var: int64 high <- 127;
+        $var: int64 rtype <- MVC_SH_DISP8;
+        $if (wide12) { low <- -2048; high <- 2047; rtype <- MVC_SH_DISP12; }
+        $if (as_is_number(e)) {
+            $var: int64 diff <- rd(e, EX_VALUE) - (rd(a, AS_START) + 4);
+            $if ((diff & 1) != 0) { as_fail(cx, a, "an SH-4 branch target must be 2-byte aligned", target); }
+            disp <- diff >&s 1;
+            $if (disp < low || disp > high) { as_fail(cx, a, "an SH-4 branch target is out of range", target); }
+        } $else $if (y as int64 != 0 && rdp(y, SY_SECTION) == rdp(a, AS_CURRENT) && rd(y, SY_BINDING) == 0) {
+            $var: int64 diff <- rd(y, SY_VALUE) + rd(e, EX_VALUE) - (rd(a, AS_START) + 4);
+            $if ((diff & 1) != 0) { as_fail(cx, a, "an SH-4 branch target must be 2-byte aligned", target); }
+            disp <- diff >&s 1;
+            $if (disp < low || disp > high) { as_fail(cx, a, "an SH-4 branch target is out of range", target); }
+        } $else $if (y as int64 != 0) {
+            as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), rtype, y, rd(e, EX_VALUE));
+        }
+    }
+    $if (wide12) { as_sh4_word(cx, a, op_hi | (disp & 0x0FFF)); }
+    $else { as_sh4_word(cx, a, op_hi | (disp & 255)); }
+}
+# PC-relative 32-bit literal load / MOVA: target = disp * 4 + (PC & ~3) + 4
+$fn: as_sh4_pcrel8l(ptr cx, ptr a, ptr target, int64 op_hi) -> void {
+    $var: ptr s <- rdp(a, AS_CURRENT);
+    $if (rd(s, SE_ALIGN) < 4) { wr(s, SE_ALIGN, 4); }
+    $var: ptr e <- as_expression(cx, a, target);
+    $var: int64 disp <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr y <- rdp(e, EX_PLUS);
+        $var: int64 base <- (rd(a, AS_START) & -4) + 4;
+        $if (as_is_number(e)) {
+            $var: int64 v <- rd(e, EX_VALUE);
+            $if ((v & 3) != 0) { as_fail(cx, a, "an SH-4 32-bit PC-relative target must be 4-byte aligned", target); }
+            disp <- (v - base) >&s 2;
+            $if (disp < 0 || disp > 255) { as_fail(cx, a, "an SH-4 32-bit PC-relative displacement is out of range (0..1020)", target); }
+        } $else $if (y as int64 != 0 && rdp(y, SY_SECTION) == s && rd(y, SY_BINDING) == 0) {
+            $var: int64 v <- rd(y, SY_VALUE) + rd(e, EX_VALUE);
+            $if ((v & 3) != 0) { as_fail(cx, a, "an SH-4 32-bit PC-relative target must be 4-byte aligned", target); }
+            disp <- (v - base) >&s 2;
+            $if (disp < 0 || disp > 255) { as_fail(cx, a, "an SH-4 32-bit PC-relative displacement is out of range (0..1020)", target); }
+        } $else $if (y as int64 != 0) {
+            as_relocation(cx, a, rd(s, SE_AT), MVC_SH_PCREL8L, y, rd(e, EX_VALUE));
+        }
+    }
+    as_sh4_word(cx, a, op_hi | (disp & 255));
+}
+# PC-relative 16-bit literal load: target = disp * 2 + PC + 4
+$fn: as_sh4_pcrel8w(ptr cx, ptr a, ptr target, int64 op_hi) -> void {
+    $var: ptr s <- rdp(a, AS_CURRENT);
+    $if (rd(s, SE_ALIGN) < 2) { wr(s, SE_ALIGN, 2); }
+    $var: ptr e <- as_expression(cx, a, target);
+    $var: int64 disp <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr y <- rdp(e, EX_PLUS);
+        $var: int64 base <- rd(a, AS_START) + 4;
+        $if (as_is_number(e)) {
+            $var: int64 v <- rd(e, EX_VALUE);
+            $if ((v & 1) != 0) { as_fail(cx, a, "an SH-4 16-bit PC-relative target must be 2-byte aligned", target); }
+            disp <- (v - base) >&s 1;
+            $if (disp < 0 || disp > 255) { as_fail(cx, a, "an SH-4 16-bit PC-relative displacement is out of range (0..510)", target); }
+        } $else $if (y as int64 != 0 && rdp(y, SY_SECTION) == s && rd(y, SY_BINDING) == 0) {
+            $var: int64 v <- rd(y, SY_VALUE) + rd(e, EX_VALUE);
+            $if ((v & 1) != 0) { as_fail(cx, a, "an SH-4 16-bit PC-relative target must be 2-byte aligned", target); }
+            disp <- (v - base) >&s 1;
+            $if (disp < 0 || disp > 255) { as_fail(cx, a, "an SH-4 16-bit PC-relative displacement is out of range (0..510)", target); }
+        } $else $if (y as int64 != 0) {
+            as_relocation(cx, a, rd(s, SE_AT), MVC_SH_PCREL8W, y, rd(e, EX_VALUE));
+        }
+    }
+    as_sh4_word(cx, a, op_hi | (disp & 255));
+}
+# MOV.B / MOV.W / MOV.L (size: 0=.B, 1=.W, 2=.L)
+$fn: as_sh4_mov_mem(ptr cx, ptr a, int64 size, ptr ops, ptr word) -> void {
+    as_count(cx, a, ops, 2, 2, word);
+    $var: ptr src <- as_operand(ops, 0);
+    $var: ptr dst <- as_operand(ops, 1);
+    $var: int64 rm <- as_sh4_reg(src);
+    $var: int64 rn <- as_sh4_reg(dst);
+    # store forms: Rm, <mem>
+    $if (rm >= 0) {
+        $var: int64 an <- as_sh4_at_reg(dst);
+        $if (an >= 0) { as_sh4_word(cx, a, 0x2000 | (an <&s 8) | (rm <&s 4) | size); $ret; }
+        an <- as_sh4_at_pre(dst);
+        $if (an >= 0) { as_sh4_word(cx, a, 0x2004 | (an <&s 8) | (rm <&s 4) | size); $ret; }
+        $var: ptr pair <- as_sh4_at_pair(cx, dst);
+        $if (pair as int64 != 0) {
+            $var: ptr left <- rdp(pair, 0);
+            $var: ptr right <- rdp(pair, 8);
+            # Rm, @(r0, Rn)
+            $if (as_same(left, "r0")) {
+                $var: int64 br <- as_sh4_require_reg(cx, a, right);
+                as_sh4_word(cx, a, 0x0004 | (br <&s 8) | (rm <&s 4) | size);
+                $ret;
+            }
+            # R0, @(disp, GBR)
+            $if (as_same(right, "gbr")) {
+                $if (rm != 0) { as_fail(cx, a, "GBR-relative store requires r0 as source", src); }
+                $var: int64 scale <- 1 <&s size;
+                $var: int64 d <- as_constant(cx, a, left, 0, 255 * scale);
+                $if ((d & (scale - 1)) != 0) { as_fail(cx, a, "unaligned GBR displacement", left); }
+                as_sh4_word(cx, a, 0xC000 | (size <&s 8) | ((d >&s size) & 255));
+                $ret;
+            }
+            # @(disp, Rn)
+            $var: int64 br <- as_sh4_require_reg(cx, a, right);
+            $var: int64 scale <- 1 <&s size;
+            $var: int64 d <- as_constant(cx, a, left, 0, 15 * scale);
+            $if ((d & (scale - 1)) != 0) { as_fail(cx, a, "unaligned displacement", left); }
+            $var: int64 dd <- (d >&s size) & 15;
+            $if (size == 2) { as_sh4_word(cx, a, 0x1000 | (br <&s 8) | (rm <&s 4) | dd); $ret; }
+            $if (rm != 0) { as_fail(cx, a, "MOV.B/MOV.W @(disp,Rn) store requires r0 as source", src); }
+            as_sh4_word(cx, a, 0x8000 | (size <&s 8) | (br <&s 4) | dd);
+            $ret;
+        }
+        as_fail(cx, a, "bad destination for MOV.B/W/L", dst);
+    }
+    # load forms: <mem>, Rn
+    $if (rn >= 0) {
+        $var: int64 am <- as_sh4_at_reg(src);
+        $if (am >= 0) { as_sh4_word(cx, a, 0x6000 | (rn <&s 8) | (am <&s 4) | size); $ret; }
+        am <- as_sh4_at_post(cx, src);
+        $if (am >= 0) { as_sh4_word(cx, a, 0x6004 | (rn <&s 8) | (am <&s 4) | size); $ret; }
+        $var: ptr pair <- as_sh4_at_pair(cx, src);
+        $if (pair as int64 != 0) {
+            $var: ptr left <- rdp(pair, 0);
+            $var: ptr right <- rdp(pair, 8);
+            # @(r0, Rm), Rn
+            $if (as_same(left, "r0")) {
+                $var: int64 br <- as_sh4_require_reg(cx, a, right);
+                as_sh4_word(cx, a, 0x000C | (rn <&s 8) | (br <&s 4) | size);
+                $ret;
+            }
+            # @(disp, PC), Rn
+            $if (as_same(right, "pc")) {
+                $if (size == 2) { as_sh4_pcrel8l(cx, a, left, 0xD000 | (rn <&s 8)); $ret; }
+                $if (size == 1) { as_sh4_pcrel8w(cx, a, left, 0x9000 | (rn <&s 8)); $ret; }
+                as_fail(cx, a, "MOV.B does not support PC-relative addressing", src);
+            }
+            # @(disp, GBR), R0
+            $if (as_same(right, "gbr")) {
+                $if (rn != 0) { as_fail(cx, a, "GBR-relative load requires r0 as destination", dst); }
+                $var: int64 scale <- 1 <&s size;
+                $var: int64 d <- as_constant(cx, a, left, 0, 255 * scale);
+                $if ((d & (scale - 1)) != 0) { as_fail(cx, a, "unaligned GBR displacement", left); }
+                as_sh4_word(cx, a, 0xC400 | (size <&s 8) | ((d >&s size) & 255));
+                $ret;
+            }
+            # @(disp, Rm), Rn
+            $var: int64 br <- as_sh4_require_reg(cx, a, right);
+            $var: int64 scale <- 1 <&s size;
+            $var: int64 d <- as_constant(cx, a, left, 0, 15 * scale);
+            $if ((d & (scale - 1)) != 0) { as_fail(cx, a, "unaligned displacement", left); }
+            $var: int64 dd <- (d >&s size) & 15;
+            $if (size == 2) { as_sh4_word(cx, a, 0x5000 | (rn <&s 8) | (br <&s 4) | dd); $ret; }
+            $if (rn != 0) { as_fail(cx, a, "MOV.B/MOV.W @(disp,Rm) load requires r0 as destination", dst); }
+            as_sh4_word(cx, a, 0x8400 | (size <&s 8) | (br <&s 4) | dd);
+            $ret;
+        }
+        # bare label: MOV.L label, Rn / MOV.W label, Rn (PC-relative literal pool load)
+        $if (size == 2) { as_sh4_pcrel8l(cx, a, src, 0xD000 | (rn <&s 8)); $ret; }
+        $if (size == 1) { as_sh4_pcrel8w(cx, a, src, 0x9000 | (rn <&s 8)); $ret; }
+    }
+    as_fail(cx, a, "bad operands for MOV.B/W/L", word);
+}
+# two-register helper: op Rm, Rn -> base | (n << 8) | (m << 4)
+$fn: as_sh4_rr(ptr cx, ptr a, ptr ops, ptr word, int64 base) -> void {
+    as_count(cx, a, ops, 2, 2, word);
+    $var: int64 m <- as_sh4_require_reg(cx, a, as_operand(ops, 0));
+    $var: int64 n <- as_sh4_require_reg(cx, a, as_operand(ops, 1));
+    as_sh4_word(cx, a, base | (n <&s 8) | (m <&s 4));
+}
+# one-register helper: op Rn -> base | (n << 8)
+$fn: as_sh4_r(ptr cx, ptr a, ptr ops, ptr word, int64 base) -> void {
+    as_count(cx, a, ops, 1, 1, word);
+    $var: int64 n <- as_sh4_require_reg(cx, a, as_operand(ops, 0));
+    as_sh4_word(cx, a, base | (n <&s 8));
+}
+# one-@register helper: op @Rn -> base | (n << 8)
+$fn: as_sh4_atr(ptr cx, ptr a, ptr ops, ptr word, int64 base) -> void {
+    as_count(cx, a, ops, 1, 1, word);
+    $var: int64 n <- as_sh4_at_reg(as_operand(ops, 0));
+    $if (n < 0) { as_fail(cx, a, "an @rn operand is needed here", as_operand(ops, 0)); }
+    as_sh4_word(cx, a, base | (n <&s 8));
+}
+$fn: as_sh4(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    # zero-operand instructions
+    $if (as_same(word, "nop")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x0009); $ret; }
+    $if (as_same(word, "rts")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x000B); $ret; }
+    $if (as_same(word, "rte")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x002B); $ret; }
+    $if (as_same(word, "clrt")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x0008); $ret; }
+    $if (as_same(word, "sett")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x0018); $ret; }
+    $if (as_same(word, "clrmac")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x0028); $ret; }
+    $if (as_same(word, "clrs")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x0048); $ret; }
+    $if (as_same(word, "sets")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x0058); $ret; }
+    $if (as_same(word, "div0u")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x0019); $ret; }
+    $if (as_same(word, "sleep")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x001B); $ret; }
+    $if (as_same(word, "ldtlb")) { as_count(cx, a, ops, 0, 0, word); as_sh4_word(cx, a, 0x0038); $ret; }
+
+    # data transfer
+    $if (as_same(word, "mov")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- as_operand(ops, 0);
+        $var: int64 n <- as_sh4_require_reg(cx, a, as_operand(ops, 1));
+        $if (byte_at(src, 0) == 35) {
+            $var: int64 v <- as_sh4_imm(cx, a, src, -128, 127);
+            as_sh4_word(cx, a, 0xE000 | (n <&s 8) | (v & 255));
+            $ret;
+        }
+        $var: int64 m <- as_sh4_require_reg(cx, a, src);
+        as_sh4_word(cx, a, 0x6003 | (n <&s 8) | (m <&s 4));
+        $ret;
+    }
+    $if (as_same(word, "mov.b")) { as_sh4_mov_mem(cx, a, 0, ops, word); $ret; }
+    $if (as_same(word, "mov.w")) { as_sh4_mov_mem(cx, a, 1, ops, word); $ret; }
+    $if (as_same(word, "mov.l")) { as_sh4_mov_mem(cx, a, 2, ops, word); $ret; }
+    $if (as_same(word, "mova")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $if (!as_same(as_operand(ops, 1), "r0")) { as_fail(cx, a, "MOVA destination must be r0", as_operand(ops, 1)); }
+        $var: ptr src <- as_operand(ops, 0);
+        $var: ptr pair <- as_sh4_at_pair(cx, src);
+        $if (pair as int64 != 0 && as_same(rdp(pair, 8), "pc")) { as_sh4_pcrel8l(cx, a, rdp(pair, 0), 0xC700); $ret; }
+        as_sh4_pcrel8l(cx, a, src, 0xC700);
+        $ret;
+    }
+    $if (as_same(word, "movt")) { as_sh4_r(cx, a, ops, word, 0x0029); $ret; }
+    $if (as_same(word, "swap.b")) { as_sh4_rr(cx, a, ops, word, 0x6008); $ret; }
+    $if (as_same(word, "swap.w")) { as_sh4_rr(cx, a, ops, word, 0x6009); $ret; }
+    $if (as_same(word, "xtrct")) { as_sh4_rr(cx, a, ops, word, 0x200D); $ret; }
+    $if (as_same(word, "exts.b")) { as_sh4_rr(cx, a, ops, word, 0x600E); $ret; }
+    $if (as_same(word, "exts.w")) { as_sh4_rr(cx, a, ops, word, 0x600F); $ret; }
+    $if (as_same(word, "extu.b")) { as_sh4_rr(cx, a, ops, word, 0x600C); $ret; }
+    $if (as_same(word, "extu.w")) { as_sh4_rr(cx, a, ops, word, 0x600D); $ret; }
+
+    # arithmetic
+    $if (as_same(word, "add")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- as_operand(ops, 0);
+        $var: int64 n <- as_sh4_require_reg(cx, a, as_operand(ops, 1));
+        $if (byte_at(src, 0) == 35) {
+            $var: int64 v <- as_sh4_imm(cx, a, src, -128, 127);
+            as_sh4_word(cx, a, 0x7000 | (n <&s 8) | (v & 255));
+            $ret;
+        }
+        $var: int64 m <- as_sh4_require_reg(cx, a, src);
+        as_sh4_word(cx, a, 0x300C | (n <&s 8) | (m <&s 4));
+        $ret;
+    }
+    $if (as_same(word, "addc")) { as_sh4_rr(cx, a, ops, word, 0x300E); $ret; }
+    $if (as_same(word, "addv")) { as_sh4_rr(cx, a, ops, word, 0x300F); $ret; }
+    $if (as_same(word, "sub")) { as_sh4_rr(cx, a, ops, word, 0x3008); $ret; }
+    $if (as_same(word, "subc")) { as_sh4_rr(cx, a, ops, word, 0x300A); $ret; }
+    $if (as_same(word, "subv")) { as_sh4_rr(cx, a, ops, word, 0x300B); $ret; }
+    $if (as_same(word, "neg")) { as_sh4_rr(cx, a, ops, word, 0x600B); $ret; }
+    $if (as_same(word, "negc")) { as_sh4_rr(cx, a, ops, word, 0x600A); $ret; }
+    $if (as_same(word, "dt")) { as_sh4_r(cx, a, ops, word, 0x4010); $ret; }
+    $if (as_same(word, "mul.l")) { as_sh4_rr(cx, a, ops, word, 0x0007); $ret; }
+    $if (as_same(word, "muls.w")) { as_sh4_rr(cx, a, ops, word, 0x200F); $ret; }
+    $if (as_same(word, "mulu.w")) { as_sh4_rr(cx, a, ops, word, 0x200E); $ret; }
+    $if (as_same(word, "dmuls.l")) { as_sh4_rr(cx, a, ops, word, 0x300D); $ret; }
+    $if (as_same(word, "dmulu.l")) { as_sh4_rr(cx, a, ops, word, 0x3005); $ret; }
+    $if (as_same(word, "div0s")) { as_sh4_rr(cx, a, ops, word, 0x2007); $ret; }
+    $if (as_same(word, "div1")) { as_sh4_rr(cx, a, ops, word, 0x3004); $ret; }
+
+    # comparisons
+    $if (as_same(word, "cmp/eq")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- as_operand(ops, 0);
+        $if (byte_at(src, 0) == 35) {
+            $if (!as_same(as_operand(ops, 1), "r0")) { as_fail(cx, a, "CMP/EQ #imm requires r0", as_operand(ops, 1)); }
+            $var: int64 v <- as_sh4_imm(cx, a, src, -128, 127);
+            as_sh4_word(cx, a, 0x8800 | (v & 255));
+            $ret;
+        }
+        as_sh4_rr(cx, a, ops, word, 0x3000);
+        $ret;
+    }
+    $if (as_same(word, "cmp/hs")) { as_sh4_rr(cx, a, ops, word, 0x3002); $ret; }
+    $if (as_same(word, "cmp/ge")) { as_sh4_rr(cx, a, ops, word, 0x3003); $ret; }
+    $if (as_same(word, "cmp/hi")) { as_sh4_rr(cx, a, ops, word, 0x3006); $ret; }
+    $if (as_same(word, "cmp/gt")) { as_sh4_rr(cx, a, ops, word, 0x3007); $ret; }
+    $if (as_same(word, "cmp/str")) { as_sh4_rr(cx, a, ops, word, 0x200C); $ret; }
+    $if (as_same(word, "cmp/pz")) { as_sh4_r(cx, a, ops, word, 0x4011); $ret; }
+    $if (as_same(word, "cmp/pl")) { as_sh4_r(cx, a, ops, word, 0x4015); $ret; }
+
+    # logic
+    $if (as_same(word, "and")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- as_operand(ops, 0);
+        $if (byte_at(src, 0) == 35) {
+            $if (!as_same(as_operand(ops, 1), "r0")) { as_fail(cx, a, "AND #imm requires r0", as_operand(ops, 1)); }
+            as_sh4_word(cx, a, 0xC900 | (as_sh4_imm(cx, a, src, 0, 255) & 255));
+            $ret;
+        }
+        as_sh4_rr(cx, a, ops, word, 0x2009);
+        $ret;
+    }
+    $if (as_same(word, "or")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- as_operand(ops, 0);
+        $if (byte_at(src, 0) == 35) {
+            $if (!as_same(as_operand(ops, 1), "r0")) { as_fail(cx, a, "OR #imm requires r0", as_operand(ops, 1)); }
+            as_sh4_word(cx, a, 0xCB00 | (as_sh4_imm(cx, a, src, 0, 255) & 255));
+            $ret;
+        }
+        as_sh4_rr(cx, a, ops, word, 0x200B);
+        $ret;
+    }
+    $if (as_same(word, "xor")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- as_operand(ops, 0);
+        $if (byte_at(src, 0) == 35) {
+            $if (!as_same(as_operand(ops, 1), "r0")) { as_fail(cx, a, "XOR #imm requires r0", as_operand(ops, 1)); }
+            as_sh4_word(cx, a, 0xCA00 | (as_sh4_imm(cx, a, src, 0, 255) & 255));
+            $ret;
+        }
+        as_sh4_rr(cx, a, ops, word, 0x200A);
+        $ret;
+    }
+    $if (as_same(word, "tst")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- as_operand(ops, 0);
+        $if (byte_at(src, 0) == 35) {
+            $if (!as_same(as_operand(ops, 1), "r0")) { as_fail(cx, a, "TST #imm requires r0", as_operand(ops, 1)); }
+            as_sh4_word(cx, a, 0xC800 | (as_sh4_imm(cx, a, src, 0, 255) & 255));
+            $ret;
+        }
+        as_sh4_rr(cx, a, ops, word, 0x2008);
+        $ret;
+    }
+    $if (as_same(word, "not")) { as_sh4_rr(cx, a, ops, word, 0x6007); $ret; }
+    $if (as_same(word, "tas.b")) { as_sh4_atr(cx, a, ops, word, 0x401B); $ret; }
+
+    # shifts & rotates
+    $if (as_same(word, "shll")) { as_sh4_r(cx, a, ops, word, 0x4000); $ret; }
+    $if (as_same(word, "shlr")) { as_sh4_r(cx, a, ops, word, 0x4001); $ret; }
+    $if (as_same(word, "shal")) { as_sh4_r(cx, a, ops, word, 0x4020); $ret; }
+    $if (as_same(word, "shar")) { as_sh4_r(cx, a, ops, word, 0x4021); $ret; }
+    $if (as_same(word, "shll2")) { as_sh4_r(cx, a, ops, word, 0x4008); $ret; }
+    $if (as_same(word, "shlr2")) { as_sh4_r(cx, a, ops, word, 0x4009); $ret; }
+    $if (as_same(word, "shll8")) { as_sh4_r(cx, a, ops, word, 0x4018); $ret; }
+    $if (as_same(word, "shlr8")) { as_sh4_r(cx, a, ops, word, 0x4019); $ret; }
+    $if (as_same(word, "shll16")) { as_sh4_r(cx, a, ops, word, 0x4028); $ret; }
+    $if (as_same(word, "shlr16")) { as_sh4_r(cx, a, ops, word, 0x4029); $ret; }
+    $if (as_same(word, "rotl")) { as_sh4_r(cx, a, ops, word, 0x4004); $ret; }
+    $if (as_same(word, "rotr")) { as_sh4_r(cx, a, ops, word, 0x4005); $ret; }
+    $if (as_same(word, "rotcl")) { as_sh4_r(cx, a, ops, word, 0x4024); $ret; }
+    $if (as_same(word, "rotcr")) { as_sh4_r(cx, a, ops, word, 0x4025); $ret; }
+    $if (as_same(word, "shad")) { as_sh4_rr(cx, a, ops, word, 0x400C); $ret; }
+    $if (as_same(word, "shld")) { as_sh4_rr(cx, a, ops, word, 0x400D); $ret; }
+
+    # branches & jumps
+    $if (as_same(word, "bra")) { as_count(cx, a, ops, 1, 1, word); as_sh4_branch(cx, a, as_operand(ops, 0), 0xA000, true); $ret; }
+    $if (as_same(word, "bsr")) { as_count(cx, a, ops, 1, 1, word); as_sh4_branch(cx, a, as_operand(ops, 0), 0xB000, true); $ret; }
+    $if (as_same(word, "bt")) { as_count(cx, a, ops, 1, 1, word); as_sh4_branch(cx, a, as_operand(ops, 0), 0x8900, false); $ret; }
+    $if (as_same(word, "bf")) { as_count(cx, a, ops, 1, 1, word); as_sh4_branch(cx, a, as_operand(ops, 0), 0x8B00, false); $ret; }
+    $if (as_same(word, "bt/s")) { as_count(cx, a, ops, 1, 1, word); as_sh4_branch(cx, a, as_operand(ops, 0), 0x8D00, false); $ret; }
+    $if (as_same(word, "bf/s")) { as_count(cx, a, ops, 1, 1, word); as_sh4_branch(cx, a, as_operand(ops, 0), 0x8F00, false); $ret; }
+    $if (as_same(word, "braf")) { as_sh4_r(cx, a, ops, word, 0x0023); $ret; }
+    $if (as_same(word, "bsrf")) { as_sh4_r(cx, a, ops, word, 0x0003); $ret; }
+    $if (as_same(word, "jmp")) { as_sh4_atr(cx, a, ops, word, 0x402B); $ret; }
+    $if (as_same(word, "jsr")) { as_sh4_atr(cx, a, ops, word, 0x400B); $ret; }
+    $if (as_same(word, "trapa")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_sh4_word(cx, a, 0xC300 | (as_sh4_imm(cx, a, as_operand(ops, 0), 0, 255) & 255));
+        $ret;
+    }
+
+    # system & control register transfers
+    $if (as_same(word, "sts")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 sr <- as_sh4_sys(as_operand(ops, 0));
+        $if (sr < 0) { as_fail(cx, a, "STS requires mach, macl or pr", as_operand(ops, 0)); }
+        $var: int64 n <- as_sh4_require_reg(cx, a, as_operand(ops, 1));
+        as_sh4_word(cx, a, 0x000A | (n <&s 8) | (sr <&s 4));
+        $ret;
+    }
+    $if (as_same(word, "sts.l")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 sr <- as_sh4_sys(as_operand(ops, 0));
+        $if (sr < 0) { as_fail(cx, a, "STS.L requires mach, macl or pr", as_operand(ops, 0)); }
+        $var: int64 n <- as_sh4_at_pre(as_operand(ops, 1));
+        $if (n < 0) { as_fail(cx, a, "STS.L requires @-rn destination", as_operand(ops, 1)); }
+        as_sh4_word(cx, a, 0x4002 | (n <&s 8) | (sr <&s 4));
+        $ret;
+    }
+    $if (as_same(word, "lds")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 m <- as_sh4_require_reg(cx, a, as_operand(ops, 0));
+        $var: int64 sr <- as_sh4_sys(as_operand(ops, 1));
+        $if (sr < 0) { as_fail(cx, a, "LDS requires mach, macl or pr", as_operand(ops, 1)); }
+        as_sh4_word(cx, a, 0x400A | (m <&s 8) | (sr <&s 4));
+        $ret;
+    }
+    $if (as_same(word, "lds.l")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 m <- as_sh4_at_post(cx, as_operand(ops, 0));
+        $if (m < 0) { as_fail(cx, a, "LDS.L requires @rm+ source", as_operand(ops, 0)); }
+        $var: int64 sr <- as_sh4_sys(as_operand(ops, 1));
+        $if (sr < 0) { as_fail(cx, a, "LDS.L requires mach, macl or pr", as_operand(ops, 1)); }
+        as_sh4_word(cx, a, 0x4006 | (m <&s 8) | (sr <&s 4));
+        $ret;
+    }
+    $if (as_same(word, "stc")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 cr <- as_sh4_ctrl(as_operand(ops, 0));
+        $if (cr < 0) { as_fail(cx, a, "STC requires sr, gbr, vbr, ssr or spc", as_operand(ops, 0)); }
+        $var: int64 n <- as_sh4_require_reg(cx, a, as_operand(ops, 1));
+        as_sh4_word(cx, a, 0x0002 | (n <&s 8) | (cr <&s 4));
+        $ret;
+    }
+    $if (as_same(word, "stc.l")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 cr <- as_sh4_ctrl(as_operand(ops, 0));
+        $if (cr < 0) { as_fail(cx, a, "STC.L requires sr, gbr, vbr, ssr or spc", as_operand(ops, 0)); }
+        $var: int64 n <- as_sh4_at_pre(as_operand(ops, 1));
+        $if (n < 0) { as_fail(cx, a, "STC.L requires @-rn destination", as_operand(ops, 1)); }
+        as_sh4_word(cx, a, 0x4003 | (n <&s 8) | (cr <&s 4));
+        $ret;
+    }
+    $if (as_same(word, "ldc")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 m <- as_sh4_require_reg(cx, a, as_operand(ops, 0));
+        $var: int64 cr <- as_sh4_ctrl(as_operand(ops, 1));
+        $if (cr < 0) { as_fail(cx, a, "LDC requires sr, gbr, vbr, ssr or spc", as_operand(ops, 1)); }
+        as_sh4_word(cx, a, 0x400E | (m <&s 8) | (cr <&s 4));
+        $ret;
+    }
+    $if (as_same(word, "ldc.l")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 m <- as_sh4_at_post(cx, as_operand(ops, 0));
+        $if (m < 0) { as_fail(cx, a, "LDC.L requires @rm+ source", as_operand(ops, 0)); }
+        $var: int64 cr <- as_sh4_ctrl(as_operand(ops, 1));
+        $if (cr < 0) { as_fail(cx, a, "LDC.L requires sr, gbr, vbr, ssr or spc", as_operand(ops, 1)); }
+        as_sh4_word(cx, a, 0x4007 | (m <&s 8) | (cr <&s 4));
+        $ret;
+    }
+
+    # cache / prefetch
+    $if (as_same(word, "pref")) { as_sh4_atr(cx, a, ops, word, 0x0083); $ret; }
+    $if (as_same(word, "ocbi")) { as_sh4_atr(cx, a, ops, word, 0x0093); $ret; }
+    $if (as_same(word, "ocbp")) { as_sh4_atr(cx, a, ops, word, 0x00A3); $ret; }
+    $if (as_same(word, "ocbwb")) { as_sh4_atr(cx, a, ops, word, 0x00B3); $ret; }
+    as_fail(cx, a, "an unknown SH-4 instruction", word);
+}

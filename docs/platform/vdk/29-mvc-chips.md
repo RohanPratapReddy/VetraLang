@@ -254,6 +254,15 @@ Written 2026-12-06 (**untested**; images linked and vector table/startup/LCR mai
 | `tms320f28379d` | 512 KiB Flash Bank 0 (`code.origin` `0x100000` = word `0x080000`); 24 KiB LS0..LS5 RAM (`data.origin` `0x10000` = word `0x008000`, `data.size` `24K`); 31 CPU interrupt vectors | Texas Instruments SPRU430F and TMS320F2837xD memory map |
 | `c2000` | generic TMS320C28x at `0x0000`, `data.origin` `0x10000`, 31 vectors; `code.size` and `data.size` by `--chip-set` | Texas Instruments SPRU430F |
 
+#### 4.8 The Renesas SuperH / SH-4 (`chip/sh4.vtra`)
+
+Written 2026-12-06 (**untested**; images linked and vector stubs/startup/literal pools/`RTE`/`.data` bytes read against Renesas SH-4 Software Manual Rev. 6.00, nothing run). Program memory begins at `code.origin` (`0xA0000000` on SH-4 hardware reset, Area 0 P2 uncached boot ROM) with the SH-4 exception/interrupt vector table (`+0x000`: reset entry stub to `mvc_reset`; `+0x100`: `VBR + H'0100` general exception vector to `mvc_exception` if defined else `mvc_default_vector`; `+0x400`: `VBR + H'0400` TLB miss vector to `mvc_tlb_miss` if defined else `mvc_default_vector`; `+0x600`: `VBR + H'0600` interrupt vector to `mvc_irq` if defined else `mvc_default_vector`). Startup sets `VBR` to `__mvc_vectors` (`ldc r0,vbr`), initializes downward-growing `r15` (`sp`) to `__mvc_stack_top`, copies `.data` from `__mvc_data_load` to `__mvc_data_start..__mvc_data_end` (when `data.load = copy`), clears `.bss`, calls `main`, and halts with `SR.IMASK = 15`. No MMU, cache, bus state controller, watchdog, or clock register is touched.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `sh7750` | 2 MiB Area 0 P2 boot ROM at hardware reset vector `0xA0000000`; 16 MiB Area 3 P1 SDRAM at `0x8C000000` | Renesas SH-4 Software Manual Rev. 6.00 and SH7750 memory map |
+| `sh4` | generic SH-4 at `0xA0000000`, `data.origin` `0x8C000000`; `code.size` and `data.size` by `--chip-set` | Renesas SH-4 Software Manual Rev. 6.00 |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |

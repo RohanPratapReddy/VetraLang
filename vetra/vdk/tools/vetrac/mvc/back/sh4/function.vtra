@@ -1,0 +1,123 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Renesas SuperH (SH-4): functions, interrupt handlers, the assembly text and the development trap stubs.
+# Hardware stack R15 grows DOWNWARD (4-byte aligned); R14 is the frame pointer (bottom of frame).
+
+$const: int64 SH_LARGEST_FRAME <- 262144;
+
+$fn: sh_prologue(ptr cx, ptr rf) -> void {
+    # an interrupt handler saves PR, MACH, MACL, and r0..r13 (r14 is saved by the normal frame prologue)
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        out_line(cx, "    sts.l pr,@-r15\n    sts.l mach,@-r15\n    sts.l macl,@-r15\n    mov.l r0,@-r15\n    mov.l r1,@-r15\n    mov.l r2,@-r15\n    mov.l r3,@-r15\n    mov.l r4,@-r15\n    mov.l r5,@-r15\n    mov.l r6,@-r15\n    mov.l r7,@-r15\n    mov.l r8,@-r15\n    mov.l r9,@-r15\n    mov.l r10,@-r15\n    mov.l r11,@-r15\n    mov.l r12,@-r15\n    mov.l r13,@-r15");
+    }
+    $var: int64 frame <- rd(rf, RF_SH_FRAME);
+    $if (bare_on(cx)) {
+        # development build: check R15 >= (__mvc_stack_limit + frame + outgoing + 64) (downward stack)
+        $var: int64 need <- frame + rd(rf, RF_SH_OUTGOING) + 64;
+        $var: int64 site <- bare_site(cx, BARE_STACK);
+        $var: int64 fine <- local_label(cx);
+        sh_load_sym(cx, rf, 6, "__mvc_stack_limit");
+        sh_load_u32(cx, rf, 7, need);
+        out_line(cx, "    add r7,r6\n    cmp/hs r6,r15");
+        out_with(cx, "    bt .Lok", fine, "");
+        sh_load_sym(cx, rf, 7, sh_num_name(cx, ".Lbs", site));
+        out_line(cx, "    jmp @r7\n    nop");
+        sh_ok(cx, fine);
+    }
+    out_line(cx, "    sts.l pr,@-r15\n    mov.l r14,@-r15");
+    sh_sp_add(cx, rf, 0 - frame);
+    out_line(cx, "    mov r15,r14");
+}
+$fn: sh_epilogue(ptr cx, ptr rf) -> void {
+    $var: int64 frame <- rd(rf, RF_SH_FRAME);
+    out_line(cx, "    mov r14,r15");
+    sh_sp_add(cx, rf, frame);
+    out_line(cx, "    mov.l @r15+,r14\n    lds.l @r15+,pr");
+    $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    rts\n    nop"); $ret; }
+    out_line(cx, "    mov.l @r15+,r13\n    mov.l @r15+,r12\n    mov.l @r15+,r11\n    mov.l @r15+,r10\n    mov.l @r15+,r9\n    mov.l @r15+,r8\n    mov.l @r15+,r7\n    mov.l @r15+,r6\n    mov.l @r15+,r5\n    mov.l @r15+,r4\n    mov.l @r15+,r3\n    mov.l @r15+,r2\n    mov.l @r15+,r1\n    mov.l @r15+,r0\n    lds.l @r15+,macl\n    lds.l @r15+,mach\n    lds.l @r15+,pr\n    rte\n    nop");
+}
+# development trap stubs: pass (kind, file, line) in r4, r5, r6 and jump to mvc_sh4_report(_stack)
+$fn: sh_stubs(ptr cx, ptr rf) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        sh_pool_maybe_flush(cx, rf);
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        sh_load_u32(cx, rf, 4, rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    mov #0,r5"); }
+        $else { sh_load_sym(cx, rf, 5, sh_num_name(cx, ".Lbf", rd(s, BS_FILE))); }
+        sh_load_u32(cx, rf, 6, rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { sh_load_sym(cx, rf, 7, "mvc_sh4_report_stack"); }
+        $else { sh_load_sym(cx, rf, 7, "mvc_sh4_report"); }
+        out_line(cx, "    jmp @r7\n    nop");
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: sh_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { sh_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, SH_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+        $var: int64 temps_end <- 8 * rd(f, IF_TEMPS);
+        wr(rf, RF_SH_TEMPS_END, temps_end);
+        $var: int64 frame <- (temps_end + rd(rf, RF_LOCALS) + 3) & -4;
+        $if (frame > SH_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "SH-4: the frame of this function is larger than 262144 bytes"); }
+        wr(rf, RF_SH_FRAME, frame);
+        wr(rf, RF_SH_OUTGOING, sh_outgoing(cx, f));
+        wrp(rf, RF_SH_POOL, list_new(cx));
+        wr(rf, RF_SH_POOL_BYTES, 0);
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        $if ((bits & ATTR_INTERRUPT) != 0) {
+            $if (list_len(parameter_widths(cx, f)) != 0) { fail(cx, rdp(f, IF_AT), "bad_interrupt", "SH-4: an interrupt handler takes nothing"); }
+            wr(rf, RF_INTERRUPT, 1);
+        }
+        bare_location(cx, rdp(f, IF_AT));
+        sh_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            sh_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        sh_epilogue(cx, rf);
+        sh_stubs(cx, rf);
+        sh_pool_emit(cx, rf);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: sh_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { sh_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    sh_runtime(cx);
+    out_data(cx, ".4byte");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+}

@@ -1320,3 +1320,26 @@ What remains:
 | C2000: FPU32/TMU/VCM/CLA instructions, PIE peripheral vector table setup, `--gc-sections`, `-g` | not built |
 | PIC (baseline, mid-range, enhanced mid-range), SuperH: tables, relocations, back ends | nothing written |
 | wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |
+
+## Pass of 2026-12-06: the Renesas SuperH (SH-4) back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; firmware (production and development) and kernel probes were built into ELF and flat binary
+images with `--chip=sh7750` (and generic `--chip=sh4` with `--chip-set`, plus `--target=superh` alias) and via `mvc assemble --target=sh4` +
+`mvc link --target=sh4` (byte-identical to `mvc build`); the ELF32 little-endian header (`EM_SH = 42`), reset/`VBR` exception/interrupt vector
+stubs (`+0x000`/`+0x100`/`+0x400`/`+0x600`), startup sequence (`LDC R0,VBR`, downward `R15` setup, `.data` copy, `.bss` clear, `JSR @R7` to
+`main`), literal pools, `RTE; NOP`, and little-endian `.data` bytes were read against Renesas SH-4 Software Manual Rev. 6.00 (REJ09B0318-0600).
+Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=sh4`, `mvc link --target=sh4`, `mvc build --target=sh4` (and `--target=superh` alias): assembler table (`assemble_sh4.vtra`, fixed 16-bit LE SH-4 instruction words), `EM_SH` (42, little endian), `MVC_SH_DISP12`/`DISP8`/`PCREL8L`/`PCREL8W`, back end (`back/sh4/`), downward `R15`/`R14` frames, automatic PC-relative literal pools, native `ADDC`/`SUBC`/`NEGC` and `DMULU.L`+`MUL.L` 64-bit arithmetic routines, development stack checks (`R15` vs `__mvc_stack_limit`), interrupts (`RTE; NOP` saving `PR`/`MACH`/`MACL`/`r0`..`r13`), atomics (`SR.IMASK=15`), 8/16/32-bit volatile, `$asm` (`"sh4"`/`"superh"`, `@cfg(target_arch = "sh4")`) | page 34, Section 13 |
+| start up code, linker script, descriptions `sh4` and `sh7750` | page 29, Section 4.8 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking SH-4 encodings and routines against anything independent | no `sh-elf-as`, simulator, or board was used |
+| SH-4: hardware FPU (`FR0`..`FR15`/`DR0`..`DR14`), MMU/cache setup, `--gc-sections`, `-g` | not built |
+| PIC (baseline, mid-range, enhanced mid-range): tables, relocations, back ends | nothing written |
+| wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |

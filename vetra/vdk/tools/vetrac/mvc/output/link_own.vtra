@@ -166,5 +166,47 @@ $fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
         lk_put32(rdp(f, LF_AT), (sum >&s 1) & 4194303);
         $ret;
     }
+    # SH-4 12-bit signed PC-relative branch (BRA / BSR): target = disp * 2 + PC + 4
+    $if (type == MVC_SH_DISP12 && rd(ln, LL_MACHINE) == EM_SH_MACHINE) {
+        lk_room(cx, f, 2);
+        $var: int64 diff <- sum - (rd(f, LF_PLACE) + 4);
+        $if ((diff & 1) != 0) { lk_refuse(cx, f, "an SH-4 branch target is not 2 byte aligned"); }
+        $var: int64 disp <- diff >&s 1;
+        lk_check(cx, f, disp, -2048, 2047, 1);
+        $var: ptr at <- rdp(f, LF_AT);
+        lk_put16(at, (lk_u16(at) & 0xF000) | (disp & 0x0FFF));
+        $ret;
+    }
+    # SH-4 8-bit signed PC-relative conditional branch (BT / BF / BT/S / BF/S): target = disp * 2 + PC + 4
+    $if (type == MVC_SH_DISP8 && rd(ln, LL_MACHINE) == EM_SH_MACHINE) {
+        lk_room(cx, f, 2);
+        $var: int64 diff <- sum - (rd(f, LF_PLACE) + 4);
+        $if ((diff & 1) != 0) { lk_refuse(cx, f, "an SH-4 conditional branch target is not 2 byte aligned"); }
+        $var: int64 disp <- diff >&s 1;
+        lk_check(cx, f, disp, -128, 127, 1);
+        byte_put(rdp(f, LF_AT), 0, disp & 255);
+        $ret;
+    }
+    # SH-4 8-bit unsigned 4-byte-scaled PC-relative load/address (MOV.L @(disp,PC),Rn / MOVA @(disp,PC),R0)
+    $if (type == MVC_SH_PCREL8L && rd(ln, LL_MACHINE) == EM_SH_MACHINE) {
+        lk_room(cx, f, 2);
+        $if ((sum & 3) != 0) { lk_refuse(cx, f, "an SH-4 32-bit literal pool entry is not 4 byte aligned"); }
+        $var: int64 base <- (rd(f, LF_PLACE) & -4) + 4;
+        $var: int64 diff <- sum - base;
+        $var: int64 disp <- diff >&s 2;
+        lk_check(cx, f, disp, 0, 255, 1);
+        byte_put(rdp(f, LF_AT), 0, disp & 255);
+        $ret;
+    }
+    # SH-4 8-bit unsigned 2-byte-scaled PC-relative word load (MOV.W @(disp,PC),Rn)
+    $if (type == MVC_SH_PCREL8W && rd(ln, LL_MACHINE) == EM_SH_MACHINE) {
+        lk_room(cx, f, 2);
+        $if ((sum & 1) != 0) { lk_refuse(cx, f, "an SH-4 16-bit literal pool entry is not 2 byte aligned"); }
+        $var: int64 diff <- sum - (rd(f, LF_PLACE) + 4);
+        $var: int64 disp <- diff >&s 1;
+        lk_check(cx, f, disp, 0, 255, 1);
+        byte_put(rdp(f, LF_AT), 0, disp & 255);
+        $ret;
+    }
     lk_refuse(cx, f, "a relocation type this linker does not have");
 }

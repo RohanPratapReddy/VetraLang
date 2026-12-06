@@ -1,0 +1,99 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and the start up code of a Renesas SuperH (SH-4) chip (docs/platform/vdk/29-mvc-chips.md).
+# Program memory begins at code.origin (0xA0000000 on SH-4 hardware reset, Area 0 P2 uncached boot ROM) with the
+# SH-4 exception/interrupt vector table:
+#   +0x000 : reset entry stub -> mvc_reset
+#   +0x100 : general exception vector (VBR + H'0100) -> mvc_exception (if defined) or mvc_default_vector
+#   +0x400 : TLB miss exception vector (VBR + H'0400) -> mvc_tlb_miss (if defined) or mvc_default_vector
+#   +0x600 : interrupt vector (VBR + H'0600) -> mvc_irq (if defined) or mvc_default_vector
+# Stack pointer R15 grows DOWNWARD from __mvc_stack_top toward __mvc_stack_limit.
+# No MMU, cache, bus state controller, watchdog, or clock register is touched.
+
+$fn: chip_script_sh4(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $if (!loaded && !chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy or loaded"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 code_size <- chip_number(cx, "code.size");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $var: int64 margin <- chip_number(cx, "stack.margin");
+    $if ((code & 3) != 0 || code < 0) { chip_bad_value(cx, "code.origin", "4-byte aligned and non-negative"); }
+    $if (code_size < 0x800 || (code_size & 3) != 0) { chip_bad_value(cx, "code.size", "4-byte aligned and at least 2048 bytes (for vectors + startup)"); }
+    $if ((data & 3) != 0 || data < 0) { chip_bad_value(cx, "data.origin", "4-byte aligned and non-negative"); }
+    $if ((size & 3) != 0 || size <= 0) { chip_bad_value(cx, "data.size", "4-byte aligned and positive"); }
+    $if (margin < 4 || margin >= size) { chip_bad_value(cx, "stack.margin", "at least 4 and smaller than data.size"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, code_size);
+    chip_memory(cx, b, "  data", data, size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .vectors : { __mvc_vectors = .; KEEP(*(.vectors)) } > code");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) . = ALIGN(4); } > code");
+    $if (loaded) {
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > data");
+        chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data");
+    } $else {
+        chip_line(cx, b, "  .rodata : { *(.rodata .rodata.*) . = ALIGN(4); } > code");
+        chip_line(cx, b, "  .data : { . = ALIGN(4); __mvc_data_start = .; *(.data .data.*) . = ALIGN(4); __mvc_data_end = .; } > data AT> code");
+    }
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { . = ALIGN(4); __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) . = ALIGN(4); __mvc_bss_end = .; } > data");
+    chip_stack_symbols(cx, b, "__mvc_bss_end", data + size);
+    chip_line(cx, b, "}");
+}
+$fn: chip_sh4_vec_stub(ptr cx, ptr b, ptr label, ptr target) -> void {
+    chip_text_line(cx, b, "    mov.l ", label, ",r0");
+    chip_line(cx, b, "    jmp @r0\n    nop\n    .p2align 2");
+    chip_text_line(cx, b, "", label, ":");
+    chip_text_line(cx, b, "    .4byte ", target, "");
+}
+$fn: chip_startup_sh4(ptr cx, ptr b) -> void {
+    $var: bool loaded <- chip_is(cx, "data.load", "loaded");
+    $var: ptr exc <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_exception")) { exc <- "mvc_exception"; }
+    $var: ptr tlb <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_tlb_miss")) { tlb <- "mvc_tlb_miss"; }
+    $var: ptr irq <- "mvc_default_vector";
+    $if (chip_defines(cx, "mvc_irq")) { irq <- "mvc_irq"; }
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    # +0x000: reset stub (12 bytes) + 244 bytes -> +0x100
+    chip_sh4_vec_stub(cx, b, ".Lsh_v0", "mvc_reset");
+    chip_line(cx, b, "    .zero 244");
+    # +0x100: general exception vector (VBR + H'0100, 12 bytes) + 756 bytes -> +0x400
+    chip_sh4_vec_stub(cx, b, ".Lsh_v1", exc);
+    chip_line(cx, b, "    .zero 756");
+    # +0x400: TLB miss exception vector (VBR + H'0400, 12 bytes) + 500 bytes -> +0x600
+    chip_sh4_vec_stub(cx, b, ".Lsh_v4", tlb);
+    chip_line(cx, b, "    .zero 500");
+    # +0x600: interrupt vector (VBR + H'0600, 12 bytes)
+    chip_sh4_vec_stub(cx, b, ".Lsh_v6", irq);
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # set VBR to __mvc_vectors and initialize downward stack pointer R15 = __mvc_stack_top
+    chip_line(cx, b, "    mov.l .Lsh_c_vbr,r0\n    ldc r0,vbr\n    mov.l .Lsh_c_sp,r15");
+    $if (!loaded) {
+        # copy .data from __mvc_data_load to __mvc_data_start .. __mvc_data_end (4-byte aligned)
+        chip_line(cx, b, "    mov.l .Lsh_c_dload,r3\n    mov.l .Lsh_c_dstart,r4\n    mov.l .Lsh_c_dend,r5\n.Lsh_copy:\n    cmp/hs r5,r4\n    bt .Lsh_copied\n    mov.l @r3+,r0\n    mov.l r0,@r4\n    add #4,r4\n    bra .Lsh_copy\n    nop\n.Lsh_copied:");
+    }
+    # clear .bss (__mvc_bss_start .. __mvc_bss_end, 4-byte aligned)
+    chip_line(cx, b, "    mov.l .Lsh_c_bstart,r4\n    mov.l .Lsh_c_bend,r5\n    mov #0,r0\n.Lsh_clear:\n    cmp/hs r5,r4\n    bt .Lsh_cleared\n    mov.l r0,@r4\n    add #4,r4\n    bra .Lsh_clear\n    nop\n.Lsh_cleared:\n    mov.l .Lsh_c_main,r7\n    jsr @r7\n    nop\n    stc sr,r0\n    or #0xf0,r0\n    ldc r0,sr\n.Lsh_halt:\n    bra .Lsh_halt\n    nop");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_line(cx, b, "    stc sr,r0\n    or #0xf0,r0\n    ldc r0,sr");
+    $if (bare_on(cx)) {
+        chip_line(cx, b, "    mov #8,r4\n    mov #0,r5\n    mov #0,r6\n    mov.l .Lsh_c_rep,r7\n    jmp @r7\n    nop");
+    } $else {
+        chip_line(cx, b, ".Lsh_stay:\n    bra .Lsh_stay\n    nop");
+    }
+    chip_line(cx, b, "    .p2align 2\n.Lsh_c_vbr:\n    .4byte __mvc_vectors\n.Lsh_c_sp:\n    .4byte __mvc_stack_top");
+    $if (!loaded) {
+        chip_line(cx, b, ".Lsh_c_dload:\n    .4byte __mvc_data_load\n.Lsh_c_dstart:\n    .4byte __mvc_data_start\n.Lsh_c_dend:\n    .4byte __mvc_data_end");
+    }
+    chip_line(cx, b, ".Lsh_c_bstart:\n    .4byte __mvc_bss_start\n.Lsh_c_bend:\n    .4byte __mvc_bss_end\n.Lsh_c_main:\n    .4byte main");
+    $if (bare_on(cx)) {
+        chip_line(cx, b, ".Lsh_c_rep:\n    .4byte mvc_sh4_report_stack");
+    }
+    $if (chip_defines(cx, "mvc_exception")) { chip_line(cx, b, "    .globl mvc_exception"); }
+    $if (chip_defines(cx, "mvc_tlb_miss")) { chip_line(cx, b, "    .globl mvc_tlb_miss"); }
+    $if (chip_defines(cx, "mvc_irq")) { chip_line(cx, b, "    .globl mvc_irq"); }
+}

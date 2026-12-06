@@ -65,6 +65,10 @@ $const: int64 MVC_C2000_IMM22 <- 32;
 $const: int64 MVC_C2000_REL16 <- 33;
 $const: int64 MVC_C2000_REL8 <- 34;
 $const: int64 MVC_C2000_VEC22 <- 35;
+$const: int64 MVC_SH_DISP12 <- 36;
+$const: int64 MVC_SH_DISP8 <- 37;
+$const: int64 MVC_SH_PCREL8L <- 38;
+$const: int64 MVC_SH_PCREL8W <- 39;
 
 $fn: as_fail(ptr cx, ptr a, ptr what, ptr word) -> void {
     $var: ptr b <- buf_new(cx, 256);
@@ -492,6 +496,7 @@ $fn: as_line(ptr cx, ptr a, ptr s, int64 n) -> void {
     $else $if (rd(a, AS_MACHINE) == EM_MCHP_PIC_MACHINE) { as_pic18(cx, a, word, ops); }
     $else $if (rd(a, AS_MACHINE) == EM_DSPIC30F_MACHINE) { as_pic24(cx, a, word, ops); }
     $else $if (rd(a, AS_MACHINE) == EM_TI_C2000_MACHINE) { as_c2000(cx, a, word, ops); }
+    $else $if (rd(a, AS_MACHINE) == EM_SH_MACHINE) { as_sh4(cx, a, word, ops); }
     $else { as_8051(cx, a, word, ops); }
 }
 $fn: as_pass(ptr cx, ptr a, ptr source, int64 n, int64 pass) -> void {
@@ -528,6 +533,7 @@ $fn: as_file(ptr cx, ptr path, ptr output) -> bool {
     $else $if (rd(cx, X_TARGET) == TARGET_PIC18) { machine <- EM_MCHP_PIC_MACHINE; big <- 0; }
     $else $if (rd(cx, X_TARGET) == TARGET_PIC24) { machine <- EM_DSPIC30F_MACHINE; big <- 0; }
     $else $if (rd(cx, X_TARGET) == TARGET_C2000) { machine <- EM_TI_C2000_MACHINE; big <- 0; }
+    $else $if (rd(cx, X_TARGET) == TARGET_SH4) { machine <- EM_SH_MACHINE; big <- 0; }
     wr(a, AS_MACHINE, machine);
     wr(a, AS_BIG, big);
     # each pass begins in .text, which every object holds, empty or not

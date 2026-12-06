@@ -43,7 +43,8 @@ ELF relocatable files (the container of the System V gABI), machine numbers as t
 | STM8 | 186 (`EM_STM8`) | ELF32, most significant first |
 | PIC24, dsPIC | 118 (`EM_DSPIC30F`) | ELF32, least significant first |
 | C2000 (TMS320C28x) | 141 (`EM_TI_C2000`) | ELF32, least significant first |
-| RX, SuperH, TriCore, ARC | 173, 42, 44, 93 | ELF32; order fixed with each back end |
+| SuperH (SH-4) | 42 (`EM_SH`) | ELF32, least significant first |
+| RX, TriCore, ARC | 173, 44, 93 | ELF32; order fixed with each back end |
 
 **Relocation numbers and meanings are mvc's own.** No ELF processor supplement of a maker or standard owner for these families was read, so
 objects of this page are **not** to be mixed with objects of SDCC, of a maker's tools or of GNU tools, even where the machine number matches.
@@ -71,6 +72,10 @@ Every object carries a section `.note.mvc` naming the form and its version, and 
 | 33 | `MVC_C2000_REL16` | 32-bit C28x `B target, COND` signed 16-bit word offset (`(S+A-P) >> 1`, relative to instruction PC) | C2000 (TMS320C28x) |
 | 34 | `MVC_C2000_REL8` | 16-bit C28x `SB target, COND` signed 8-bit word offset (`(S+A-P) >> 1`, relative to instruction PC) | C2000 (TMS320C28x) |
 | 35 | `MVC_C2000_VEC22` | 4-byte LE C28x CPU vector entry (`(S+A) >> 1` in bits 21..0), written via `pc22(expr)` | C2000 (TMS320C28x) |
+| 36 | `MVC_SH_DISP12` | 16-bit LE SH-4 `BRA`/`BSR` signed 12-bit word offset (`(S+A-(P+4)) >> 1`) | SuperH (SH-4) |
+| 37 | `MVC_SH_DISP8` | 16-bit LE SH-4 `BT`/`BF`/`BT/S`/`BF/S` signed 8-bit word offset (`(S+A-(P+4)) >> 1`) | SuperH (SH-4) |
+| 38 | `MVC_SH_PCREL8L` | 16-bit LE SH-4 `MOV.L @(disp,PC),Rn`/`MOVA` unsigned 8-bit 4-byte-scaled offset (`(S+A-((P&~3)+4)) >> 2`) | SuperH (SH-4) |
+| 39 | `MVC_SH_PCREL8W` | 16-bit LE SH-4 `MOV.W @(disp,PC),Rn` unsigned 8-bit 2-byte-scaled offset (`(S+A-(P+4)) >> 1`) | SuperH (SH-4) |
 
 Further numbers are added with each family, on this page.
 
@@ -156,7 +161,7 @@ of this page has a table or a back end. The assembler is also reached by two ver
 Seen (nothing run): every instruction form once, assembled and linked, and the flat bytes compared by hand with the opcode maps. Test,
 written and not yet run: `tests/vdk/tools/mvc/run/own_assembler.vtra`.
 
-PIC10/PIC12/PIC16 and SuperH have no table and no back end.
+PIC10/PIC12/PIC16 have no table and no back end.
 
 ## 8. The 8051 back end (written 2026-12-05; images linked and bytes read, nothing run)
 
@@ -279,3 +284,30 @@ Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.7. **No simulato
 was used**: the ELF32 little-endian header (`EM_TI_C2000 = 141`), CPU vector table, startup sequence (`C28OBJ`, `C28ADDR`, `C28MAP`,
 `SETC INTM`, `CLRC SXM`, `CLRC OVM`, `SP` setup, `.data`/`.bss` loops, `LCR main`), and `.data` load bytes were checked by hand against
 Texas Instruments SPRU430F.
+
+## 13. The Renesas SuperH (SH-4) back end (written 2026-12-06; images linked and bytes read, nothing run)
+
+`mvc build --target=sh4` (alias `--target=superh`, firmware and kernel profiles), `mvc assemble --target=sh4`, and `mvc link --target=sh4`
+use `mvc`'s own assembler (`output/assemble_sh4.vtra`, following Renesas SH-4 Software Manual Rev. 6.00 Section 7, Tables 7.3–7.8) and own
+linker (`EM_SH = 42`, ELF32 little endian, `.note.mvc`, `MVC_SH_DISP12 = 36`, `MVC_SH_DISP8 = 37`, `MVC_SH_PCREL8L = 38`,
+`MVC_SH_PCREL8W = 39`, plus `MVC_ABS32 = 4` for 32-bit literal pools). Every instruction is a fixed 16-bit little-endian word; delayed
+branches (`BRA`, `BSR`, `JMP`, `JSR`, `RTS`, `RTE`) emit an explicit delay-slot `NOP`. `-S`, `-c`, `--format=binary`, and `--chip` work;
+`--pic`, `--gc-sections`, `--thread-stack-limit`, and `-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers & memory | 32-bit little-endian pointers (`word_bytes = 4`); general loads/stores (`mvc_sh4_load`/`mvc_sh4_store`) copy byte-by-byte so unaligned accesses never trigger an SH-4 Address Error; volatile accesses use native `MOV.B`/`MOV.W`/`MOV.L` |
+| literal pools | 32-bit constants, symbol addresses, and branch/call targets load via `MOV.L @(disp,PC),Rn` from 4-byte-aligned literal pools automatically flushed within 512 bytes (well within the 1020-byte hardware limit) and at function end |
+| registers | `r1:r0` 64-bit accumulator A and return value (`r0` = low 32 bits, `r1` = high 32 bits); `r3:r2` 64-bit operand B; `r5:r4` 64-bit working/remainder scratch; `r6` address scratch; `r7` count/indirect call target (`JSR @r7; NOP`); `r8`..`r13` helper scratch; `r14` frame pointer (bottom of frame); `r15` downward-growing hardware stack pointer (4-byte aligned); `pr` link register |
+| frames | downward `r15` stack (`STS.L PR,@-R15`, `MOV.L R14,@-R15`, allocate frame, `MOV R15,R14`; up to 262144 bytes); temporaries `t=0..7` accessed directly via `MOV.L @(disp,R14)`; incoming arguments at `R14 + frame + 8 + at`; epilogue restores `R14`/`PR` and returns with `RTS; NOP` |
+| arithmetic | weak routines (`back/sh4/routines.vtra`) using native `ADDC`/`SUBC`/`NEGC` 64-bit add/sub/negate, `DMULU.L`+`MUL.L` hardware 64-bit multiply, `SHLL`/`SHLR`/`SHAR`+`ROTCL`/`ROTCR` shifts, and 64-round restoring divide |
+| interrupts | `@interrupt` functions (`mvc_irq`, `mvc_exception`, `mvc_tlb_miss`) save `PR`, `MACH`, `MACL`, and `r0`..`r13` (plus `r14` in the frame prologue) and return with `RTE; NOP` |
+| atomics | saves `SR` (`STC.L SR,@-R15`), masks interrupts via `SR.IMASK = 15` (`STC SR,R0; OR #0xF0,R0; LDC R0,SR`), performs the operation, and restores `SR` via `LDC.L @R15+,SR` (single processor) |
+| volatile | native 8-bit (`MOV.B`), 16-bit (`MOV.W`), and 32-bit (`MOV.L`) accesses (`access_too_wide` for 64-bit) |
+| `$asm` | target `"sh4"` or `"superh"`; `@cfg(target_arch = "sh4")`; up to 4 inputs of 32 bits in `r4`..`r7`; output from `r0` (1, 2, or 4 bytes) or `r1:r0` (8 bytes); `r14`/`r15`/`fp`/`sp`/`pr`/`sr` cannot be clobbered |
+| development checks | every check of generated code; at every function entry checks `R15 >= __mvc_stack_limit + frame + outgoing + 64`; reports reach `mvc_trap_report` |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.8. **No simulator, board, or independent assembler (such as `sh-elf-as`)
+was used**: the ELF32 little-endian header (`EM_SH = 42`), reset/`VBR` vector stubs (`+0x000`/`+0x100`/`+0x400`/`+0x600`), startup sequence
+(`LDC R0,VBR`, `R15` setup, `.data`/`.bss` loops, `JSR @R7` to `main`), literal pools, `RTE; NOP`, and `.data` load bytes were checked by
+hand against Renesas SH-4 Software Manual Rev. 6.00 (REJ09B0318-0600).

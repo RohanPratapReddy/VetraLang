@@ -233,11 +233,12 @@ $fn: chip_target(ptr cx) -> void {
     $else $if (str_eq(name, "pic18")) { target <- TARGET_PIC18; }
     $else $if (str_eq(name, "pic24")) { target <- TARGET_PIC24; }
     $else $if (str_eq(name, "c2000")) { target <- TARGET_C2000; }
+    $else $if (str_eq(name, "sh4") || str_eq(name, "superh")) { target <- TARGET_SH4; }
     $else {
         core <- cortex_core(join_text(cx, "--target=", name));
         $if (core != 0) { target <- TARGET_THUMB; }
     }
-    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, msp430, mipsel, i386, loongarch64, powerpc, sparc, 8051, stm8, pic18, pic24, c2000, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm"); }
+    $if (target == 0) { chip_bad_value(cx, "target", "one of avr, xtensa, riscv32, msp430, mipsel, i386, loongarch64, powerpc, sparc, 8051, stm8, pic18, pic24, c2000, sh4, armv6m, armv7m, armv7em, armv8m-base, armv8m-main, armv7a, armv7r, armv4t, armv5te, armv6k, armv7a-arm, armv7r-arm"); }
     $if (rd(cx, X_TARGET_GIVEN) != 0 && (rd(cx, X_TARGET) != target || (target == TARGET_THUMB && rd(cx, X_CORE) != core))) { chip_refuse(cx, "chip_conflict", "--target names another target than the chip ", rdp(cx, X_CHIP_NAME), "; leave it out"); }
     wr(cx, X_TARGET, target);
     wr(cx, X_CORE, core);
