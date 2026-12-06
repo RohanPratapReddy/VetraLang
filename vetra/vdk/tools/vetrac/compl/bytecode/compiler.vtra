@@ -2458,6 +2458,7 @@ $fn: vir_begin(ptr cx, int64 fn_idx) -> int64 {
         wr(e, 8, perm_alloc(cx, V_MAX_TEMP * 8) as int64);
         wr(e, 16, perm_alloc(cx, MAX_SLOTS * 8) as int64);
         wr(e, 24, perm_alloc(cx, V_MAX_LABEL * 8) as int64);
+        wr(e, 32, perm_alloc(cx, MAX_SLOTS * 8) as int64);
     }
     wr(cx, C_VDEPTH, d + 1);
     wr(cx, V_BUF, rd(e, 0)); wr(cx, V_COUNT, 0); wr(cx, V_CAP, V_MAX_INSTR);
@@ -2477,9 +2478,19 @@ $fn: vir_end(ptr cx, int64 mark) -> void {
         vir_clear(rd(cx, V_TEMPTY) as ptr, (rd(cx, V_NTEMP) + 1) * 8);
         vir_clear(rd(cx, V_SLOTTY) as ptr, (rd(cx, V_NSLOT) + 1) * 8);
         vir_clear(rd(cx, V_LABDEF) as ptr, (rd(cx, V_NLABEL) + 1) * 8);
+        vir_clear(rd((rd(cx, C_VPOOL) + (d - 1) * 40) as ptr, 32) as ptr, (rd(cx, V_NSLOT) + 1) * 8);
         wr(cx, C_VDEPTH, d - 1);
     }
     arena_release(cx, mark);
+}
+$fn: vir_regty(ptr cx, int64 s, int64 ty) -> void {
+    $var: int64 d <- rd(cx, C_VDEPTH);
+    $if (d > 0 && s >= 0 && s < MAX_SLOTS) { wr(rd((rd(cx, C_VPOOL) + (d - 1) * 40) as ptr, 32) as ptr, s * 8, ty); }
+}
+$fn: vir_get_regty(ptr cx, int64 s) -> int64 {
+    $var: int64 d <- rd(cx, C_VDEPTH);
+    $if (d <= 0 || s < 0 || s >= MAX_SLOTS) { $ret 0; }
+    $ret rd(rd((rd(cx, C_VPOOL) + (d - 1) * 40) as ptr, 32) as ptr, s * 8);
 }
 
 $fn: vir_rec(ptr cx, int64 i) -> ptr { $ret (rd(cx, V_BUF) + i * V_REC) as ptr; }
@@ -7781,6 +7792,7 @@ $fn: agg_copy(ptr cx) -> int64 {
     $if (n < 1) { n <- 1; }
     $var: int64 src <- rd(cx, P_V);
     $var: int64 base <- vir_new_region(cx, n);
+    vir_regty(cx, base, t);
     $var: int64 dst <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, n, base);
     vir_emit(cx, VO_MEMCPY, 0, dst, src, sz);
     $ret dst;
@@ -7789,6 +7801,7 @@ $fn: new_region_addr(ptr cx, int64 t) -> int64 {
     $var: int64 n <- (ty_size_of(cx, t) + 7) / 8;
     $if (n < 1) { n <- 1; }
     $var: int64 base <- vir_new_region(cx, n);
+    vir_regty(cx, base, t);
     $ret vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, n, base);
 }
 
@@ -9595,6 +9608,7 @@ $fn: bind_pending(ptr cx) -> void {
             $var: int64 nsl <- (ty_size_of(cx, ty) + 7) / 8;
             $if (nsl < 1) { nsl <- 1; }
             slot <- vir_new_region(cx, nsl);
+            vir_regty(cx, slot, ty);
             $var: int64 dst <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, slot);
             vir_emit(cx, VO_MEMCPY, 0, dst, addr, ty_size_of(cx, ty));
         } $else $if (ty != T_VOID) {
@@ -10045,25 +10059,6 @@ $fn: stmt_for_three(ptr cx) -> void {
     lex_next(cx);
     $var: ptr step <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, step);
-    $var: bool has_step <- !tok_is_op(cx, op1(41));
-    $var: int64 depth <- 1;
-    $loop {
-        $if (tok_is_op(cx, op1(40))) { depth <- depth + 1; }
-        $if (tok_is_op(cx, op1(41))) { depth <- depth - 1; $if (depth == 0) { lex_next(cx); $break; } }
-        $if (rd(cx, L_KIND) == K_EOF) { $break; }
-        lex_next(cx);
-    }
-    loop_push(cx, lexit, lcont);
-    wr(cx, P_REACH, 1);
-    parse_block(cx);
-    $var: int64 used <- loop_pop(cx);
-    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lcont);
-    $if (has_step) {
-        $var: ptr after <- arena_alloc(cx, LEX_SAVE_BYTES);
-        lex_save(cx, after);
-        lex_restore(cx, step);
-        wr(cx, P_REACH, 1);
-        wr(cx, C_STEPEND, 1);
         sy_boundary(cx);
         parse_stmt(cx);
         wr(cx, C_STEPEND, 0);
@@ -12442,6 +12437,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
                     $if (isl < 1) { isl <- 1; }
                     $var: int64 value <- mat(cx);
                     region <- vir_new_region(cx, isl);
+                    vir_regty(cx, region, t);
                     raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, isl, region);
                     vir_emit(cx, VO_MEMCPY, 0, raddr, value, ty_size_of(cx, t));
                 } $else { val <- mat(cx); }
@@ -12451,6 +12447,7 @@ $fn: stmt_decl(ptr cx, int64 is_const) -> void {
         $var: int64 nsl <- (ty_size_of(cx, ty) + 7) / 8;
         $if (nsl < 1) { nsl <- 1; }
         region <- vir_new_region(cx, nsl);
+        vir_regty(cx, region, ty);
         raddr <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, region);
         $if (accept_op(cx, op_bits_in())) {
             parse_bits_value(cx, ty);
@@ -13789,6 +13786,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
             $var: int64 nsl <- (ty_size_of(cx, pty) + 7) / 8;
             $if (nsl < 1) { nsl <- 1; }
             $var: int64 reg <- vir_new_region(cx, nsl);
+            vir_regty(cx, reg, pty);
             $var: int64 dstp <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, nsl, reg);
             $var: int64 srcp <- vir_def(cx, VO_LDLOC | (T_PTR <&s 8), T_PTR, 0, 0, pslot);
             vir_emit(cx, VO_MEMCPY, 0, dstp, srcp, ty_size_of(cx, pty));

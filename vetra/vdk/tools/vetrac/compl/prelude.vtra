@@ -1949,6 +1949,13 @@ $impl: $dict[K, V] {
         $cslf.keys_.count <- 0; $cslf.vals_.count <- 0; $cslf.hashes_.count <- 0;
         $if ($cslf.slots_ > 0) { $cslf.rehash($cslf.slots_); }
     }
+    $mtd: release() -> void {
+        $cslf.keys_.release();
+        $cslf.vals_.release();
+        $cslf.hashes_.release();
+        $if ($cslf.slots_ > 0) { $sys_munmap($cslf.table_, ($cslf.slots_ * 8) as int64); }
+        $cslf.table_ <- 0 as ptr; $cslf.slots_ <- 0; $cslf.used_ <- 0; $cslf.seed_ <- 0;
+    }
     # entries by position, in the order of insertion
     $mtd: key_at(i: uint64) -> K { $ret $cslf.keys_[i]; }
     $mtd: value_at(i: uint64) -> V { $ret $cslf.vals_[i]; }
@@ -2024,6 +2031,7 @@ $impl: $set[T] {
     $mtd: has(v: T) -> bool { $ret $cslf.d_.contains(v); }
     $mtd: remove(v: T) -> bool { $var: uint64 i <- $cslf.d_.probe(v); $if (i == DICT_GONE) { $ret false; } $var: bool gone <- $cslf.d_.drop_entry(i); $ret true; }
     $mtd: clear() -> void { $cslf.d_.clear(); }
+    $mtd: release() -> void { $cslf.d_.release(); }
     $mtd: at(i: uint64) -> T { $ret $cslf.d_.key_at(i); }
     $mtd: iter_at(i: uint64) -> &mut T { $ret $cslf.d_.iter_at(i); }
     # the members of this set that "other" contains (want = true) or lacks

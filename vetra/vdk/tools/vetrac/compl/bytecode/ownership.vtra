@@ -2288,26 +2288,50 @@ $fn: slw_verify(ptr cx) -> void {
     }
 }
 
-# ---- lists released when their storage can no longer be named --------------------------------------------------------------------------
-# Judged on the finished instructions of each function. A list in a frame region is private when its address is only the receiver of the list's own methods below,
-# the result place of a function whose result is a new list, or an argument that the called function keeps private; and when the address of an element is only read
-# from, written to, copied from or into, and moved by a field offset. Anything else (a second name, a copy, a kept reference, a capture, a raw address) leaves the
-# list as it was. A private region is filled again only with a new list (empty, from a function that returns a new list, or moved out of a temporary); its old
-# storage is released just before, and what it holds is released before every return unless it was moved on or returned.
-# For every function two facts are kept for its later callers (the modules are compiled dependencies first): whether its result is a new list, and which list
-# parameters it keeps private.
-# A function that is compiled later than its caller counts as unknown. An exception that leaves a function releases nothing.
-# Views. A region of the frame that is given a pointer into the storage of a list (a slice of it, or a structure holding one) is followed as well: it may be read,
-# copied into other regions, and handed to the slice methods and to functions that keep that slice parameter private (a third fact). Any other use of it counts
-# against the list. A list that has views is released only when it is filled once and every view is first used after that, so that no view made for an earlier
-# filling is still in a variable.
+# ---- containers released when their storage can no longer be named (VF-19) -------------------------------------------------------------
+# Judged on the finished instructions of each function. Manages direct containers ($list, $dict, $set) and Option/Result holding a container
+# in variant 0 (Some/Ok, when variant 1 is not a container). A slot is private when its address is only used by safe container/wrapper methods,
+# known-owned constructors/callees, or moves verified by CFG deadness (the source is never read again before overwrite or exit).
+# Move-zeros-source: after every verified move out of an owned slot (including returns, assignments, Result/Option construction, and payload
+# extraction via match/let/?/unwrap/ok), the moved container header in the source slot is zeroed so any later release of the source is a
+# guaranteed no-op. Wrapped slots (Option/Result) are released behind a discriminant check (tag == 0).
+# For every function FN_LREL keeps: bit 0 its result (or Ok/Some payload) is a freshly owned container, bit k + 1 it keeps its &container
+# parameter k private, bit 32 + k its slice parameter k. Functions without VO_TRY also release before VO_THROW.
 $fn: lrel_active(ptr cx) -> bool { $ret (rd(cx, C_FLAGS) & F_SEED) == 0 && rd(cx, P_MOD) != rd(cx, P_PRELUDE); }
 $fn: lrel_islist(ptr cx, int64 t) -> bool { $ret t >= T_USER && ty_instance_of(cx, t, "$list"); }
+$fn: lrel_is_container(ptr cx, int64 t) -> bool {
+    $ret t >= T_USER && t < CONSTARG_BASE && (ty_instance_of(cx, t, "$list") || ty_instance_of(cx, t, "$dict") || ty_instance_of(cx, t, "$set"));
+}
+# variant-0 container payload type of Option[C] or Result[C, E] (when variant 1 is not a container), else 0
+$fn: lrel_wrap_payload(ptr cx, int64 t) -> int64 {
+    $if (!own_is_result_or_option(cx, t)) { $ret 0; }
+    $var: ptr rec <- ty_rec(cx, t);
+    $if (rd(rec, 56) < 2) { $ret 0; }
+    $var: ptr vars <- rd(rec, 48) as ptr;
+    $if (rd(vars, 32) != 1) { $ret 0; }
+    $var: int64 pt <- rd(rd(vars, 24) as ptr, 16);
+    $if (!lrel_is_container(cx, pt)) { $ret 0; }
+    # if variant 1 (Err) also holds a container, skip to avoid ambiguity
+    $if (rd(vars, 64 + 32) > 0) {
+        $var: ptr ef <- rd(vars, 64 + 24) as ptr;
+        $var: int64 k <- 0;
+        $while (k < rd(vars, 64 + 32)) { $if (own_holds_container(cx, rd(ef, k * 48 + 16), 0)) { $ret 0; } k <- k + 1; }
+    }
+    $ret pt;
+}
+$fn: lrel_is_wrap(ptr cx, int64 t) -> bool { $ret lrel_wrap_payload(cx, t) != 0; }
+$fn: lrel_is_managed(ptr cx, int64 t) -> bool { $ret lrel_is_container(cx, t) || lrel_is_wrap(cx, t); }
+$fn: lrel_wrap_poff(ptr cx, int64 t) -> int64 {
+    $var: ptr vars <- rd(ty_rec(cx, t), 48) as ptr;
+    $ret rd(vars, 40) + rd(rd(vars, 24) as ptr, 24);
+}
+$fn: lrel_wrap_tagty(ptr cx, int64 t) -> int64 { $ret rd(ty_rec(cx, t), 40); }
+$fn: lrel_wrap_tagval(ptr cx, int64 t) -> int64 { $ret rd(rd(ty_rec(cx, t), 48) as ptr, 16); }
 $fn: lrel_suffix(ptr n, int64 l, ptr s) -> bool {
     $var: int64 k <- str_len(s);
     $ret l > k && mem_eq(n + l - k, s, k);
 }
-# 0 not a method that leaves the list private, 1 such a method, 2 the method that returns the address of an element
+# 0 not a method that leaves the container private, 1 such a method, 2 returns the address of an element
 $fn: lrel_method(ptr cx, int64 fi, int64 ty, int64 at) -> int64 {
     $var: ptr fr <- fn_rec(cx, fi);
     $if (rd(fr, 128) != rd(cx, P_PRELUDE) || at != rd(fr, 112) || rd(fr, 24) < 1) { $ret 0; }
@@ -2315,8 +2339,41 @@ $fn: lrel_method(ptr cx, int64 fi, int64 ty, int64 at) -> int64 {
     $if (!(self >= T_USER && ty_is_ref(cx, self) && ty_pointee(cx, self) == ty)) { $ret 0; }
     $var: ptr n <- rd(fr, 0) as ptr;
     $var: int64 l <- rd(fr, 8);
-    $if (lrel_suffix(n, l, "::index")) { $ret 2; }
-    $if (lrel_suffix(n, l, "::push") || lrel_suffix(n, l, "::pop") || lrel_suffix(n, l, "::len") || lrel_suffix(n, l, "::capacity") || lrel_suffix(n, l, "::release") || lrel_suffix(n, l, "::clone")) { $ret 1; }
+    $if (ty_instance_of(cx, ty, "$list")) {
+        $if (lrel_suffix(n, l, "::index")) { $ret 2; }
+        $if (lrel_suffix(n, l, "::push") || lrel_suffix(n, l, "::pop") || lrel_suffix(n, l, "::len") || lrel_suffix(n, l, "::capacity")
+            || lrel_suffix(n, l, "::release") || lrel_suffix(n, l, "::clone") || lrel_suffix(n, l, "::insert") || lrel_suffix(n, l, "::clear")
+            || lrel_suffix(n, l, "::is_empty") || lrel_suffix(n, l, "::get") || lrel_suffix(n, l, "::first") || lrel_suffix(n, l, "::last")) { $ret 1; }
+        $ret 0;
+    }
+    $if (ty_instance_of(cx, ty, "$dict")) {
+        $if (lrel_suffix(n, l, "::index") || lrel_suffix(n, l, "::iter_at")) { $ret 2; }
+        $if (lrel_suffix(n, l, "::len") || lrel_suffix(n, l, "::is_empty") || lrel_suffix(n, l, "::contains") || lrel_suffix(n, l, "::contains_key")
+            || lrel_suffix(n, l, "::find") || lrel_suffix(n, l, "::put") || lrel_suffix(n, l, "::put_literal") || lrel_suffix(n, l, "::insert")
+            || lrel_suffix(n, l, "::remove") || lrel_suffix(n, l, "::clear") || lrel_suffix(n, l, "::release") || lrel_suffix(n, l, "::get")
+            || lrel_suffix(n, l, "::get_or_default") || lrel_suffix(n, l, "::key_at") || lrel_suffix(n, l, "::value_at")
+            || lrel_suffix(n, l, "::keys") || lrel_suffix(n, l, "::values")) { $ret 1; }
+        $ret 0;
+    }
+    $if (ty_instance_of(cx, ty, "$set")) {
+        $if (lrel_suffix(n, l, "::iter_at")) { $ret 2; }
+        $if (lrel_suffix(n, l, "::len") || lrel_suffix(n, l, "::is_empty") || lrel_suffix(n, l, "::insert") || lrel_suffix(n, l, "::push_literal")
+            || lrel_suffix(n, l, "::contains") || lrel_suffix(n, l, "::has") || lrel_suffix(n, l, "::remove") || lrel_suffix(n, l, "::clear")
+            || lrel_suffix(n, l, "::at") || lrel_suffix(n, l, "::release")) { $ret 1; }
+        $ret 0;
+    }
+    $ret 0;
+}
+# prelude method on Option[C] or Result[C, E]: 1 read-only tag check, 2 payload move-out (unwrap, ok), 0 other
+$fn: lrel_wrap_method(ptr cx, int64 fi, int64 ty, int64 at) -> int64 {
+    $var: ptr fr <- fn_rec(cx, fi);
+    $if (rd(fr, 128) != rd(cx, P_PRELUDE) || at != rd(fr, 112) || rd(fr, 24) < 1) { $ret 0; }
+    $var: int64 self <- fn_ptype(fr, 0);
+    $if (!(self >= T_USER && ty_is_ref(cx, self) && ty_pointee(cx, self) == ty)) { $ret 0; }
+    $var: ptr n <- rd(fr, 0) as ptr;
+    $var: int64 l <- rd(fr, 8);
+    $if (lrel_suffix(n, l, "::is_some") || lrel_suffix(n, l, "::is_none") || lrel_suffix(n, l, "::is_ok") || lrel_suffix(n, l, "::is_err")) { $ret 1; }
+    $if (lrel_suffix(n, l, "::unwrap") || lrel_suffix(n, l, "::ok")) { $ret 2; }
     $ret 0;
 }
 $fn: lrel_quiet(int64 op) -> bool {
@@ -2326,30 +2383,44 @@ $fn: lrel_abs(int64 v) -> int64 { $if (v < 0) { $ret 0 - v; } $ret v; }
 # a mark is slot + 1 (negative: an address inside the storage); LR_HDR on a positive one: an address a fixed distance into the region
 $const: int64 LR_HDR <- 4294967296;
 $fn: lrel_of(int64 m) -> int64 { $ret (lrel_abs(m) & 4294967295) - 1; }
-# per slot, the list (slot + 1) whose storage the region holds a pointer into, 0 none; a slice parameter views itself
+# per slot, the container (slot + 1) whose storage the region holds a pointer into, 0 none; a slice parameter views itself
 $fn: lrel_view(ptr g, int64 s) -> int64 { $ret rd(rd(g, 64) as ptr, s * 8); }
-# per frame slot: 0 flags, 8 the list type (0 unknown), 16 how many times its contents are copied into another place, 24 first and 32 last instruction that uses
-# it, 40 number of fill points, 48 the last of them, 56 it was copied away right after its only fill
+# per frame slot: 0 flags, 8 the container/wrap type (0 unknown), 16 how many times its contents are moved out, 24 first and 32 last instruction that uses
+# it, 40 number of fill points, 48 the last of them, 56 reserved
 $const: int64 LR_BAD <- 1;
+$const: int64 LR_WRAP <- 2;      # Option[C] or Result[C, E] holding a container in variant 0
 $const: int64 LR_RET <- 4;       # copied into the result
-$const: int64 LR_MOVED <- 8;     # copied into another region
+$const: int64 LR_MOVED <- 8;     # moved out into another region or call
 $const: int64 LR_FILL <- 16;
-$const: int64 LR_PARAM <- 32;    # not a region: the slot of a "&$list" parameter or of the result place
+$const: int64 LR_PARAM <- 32;    # not a region: the slot of a "&container" parameter or of the result place
 $const: int64 LR_SRET <- 64;
 $const: int64 LR_REGION <- 128;
 $const: int64 LR_SLOT <- 64;
 $const: int64 LR_VIEW <- 256;    # not a region of its own: the slot of a slice parameter
 $const: int64 LR_EDGES <- 2048;
+$const: int64 LR_EDGE_REC <- 48;
 $const: int64 LR_FILLS <- 4096;
 $const: int64 LREL_MAX <- 256;
-# the work area: 0 slot table, 8 edges (instruction, to, from), 16 their number, 24 fill points (instruction, slot, next), 32 their number, 40 first fill point per
-# instruction (plus one), 48 too much to follow, 56 the last label passed (plus one)
+# the work area (128 bytes): 0 slot table, 8 edges (at, to, from, from_off, move_sz, znext), 16 their number, 24 fill points (at, slot, next),
+# 32 their number, 40 first fill point per instruction (+1), 48 overflow, 56 last label (+1), 64 view table, 72 view grew,
+# 80 pdef (single-def pointer slot -> region + 1), 88 iu1 (use slot + 1 per instr), 96 iu2 (second use slot + 1 per instr), 104 ikill (kill slot + 1 per instr),
+# 112 zhead (first move-zero edge + 1 per instr), 120 has_try flag
 $fn: lrel_slot(ptr g, int64 s) -> ptr { $ret (rd(g, 0) + s * LR_SLOT) as ptr; }
 $fn: lrel_use(ptr g, int64 m, int64 at) -> void {
     $if (m == 0) { $ret; }
     $var: ptr e <- lrel_slot(g, lrel_of(m));
     $if (rd(e, 24) == 0) { wr(e, 24, at + 1); }
     wr(e, 32, at + 1);
+}
+$fn: lrel_rec_use(ptr g, int64 at, int64 s) -> void {
+    $if (s < 0) { $ret; }
+    $var: ptr u1 <- rd(g, 88) as ptr;
+    $var: ptr u2 <- rd(g, 96) as ptr;
+    $if (rd(u1, at * 8) == 0 || rd(u1, at * 8) == s + 1) { wr(u1, at * 8, s + 1); }
+    $else { wr(u2, at * 8, s + 1); }
+}
+$fn: lrel_rec_kill(ptr g, int64 at, int64 s) -> void {
+    $if (s >= 0) { wr(rd(g, 104) as ptr, at * 8, s + 1); }
 }
 $fn: lrel_flag(ptr g, int64 s, int64 f) -> void { $var: ptr e <- lrel_slot(g, s); wr(e, 0, rd(e, 0) | f); }
 $fn: lrel_has(ptr g, int64 s, int64 f) -> bool { $ret (rd(lrel_slot(g, s), 0) & f) != 0; }
@@ -2383,9 +2454,12 @@ $fn: lrel_slice_method(ptr cx, int64 fi, int64 at) -> int64 {
     $if (lrel_suffix(n, l, "::len") || lrel_suffix(n, l, "::is_empty")) { $ret 1; }
     $ret 0;
 }
-$fn: lrel_type(ptr g, int64 s, int64 t) -> void {
+$fn: lrel_type(ptr cx, ptr g, int64 s, int64 t) -> void {
     $var: ptr e <- lrel_slot(g, s);
-    $if (rd(e, 8) == 0) { wr(e, 8, t); } $else $if (rd(e, 8) != t) { lrel_flag(g, s, LR_BAD); }
+    $if (rd(e, 8) == 0) {
+        wr(e, 8, t);
+        $if (lrel_is_wrap(cx, t)) { lrel_flag(g, s, LR_WRAP); }
+    } $else $if (rd(e, 8) != t) { lrel_flag(g, s, LR_BAD); }
 }
 $fn: lrel_fill(ptr g, int64 at, int64 s) -> void {
     lrel_flag(g, s, LR_FILL);
@@ -2398,42 +2472,46 @@ $fn: lrel_fill(ptr g, int64 at, int64 s) -> void {
     wr(g, 32, n + 1);
     $var: ptr se <- lrel_slot(g, s);
     wr(se, 40, rd(se, 40) + 1); wr(se, 48, at + 1);
+    lrel_rec_kill(g, at, s);
 }
-$fn: lrel_edge(ptr g, int64 at, int64 to, int64 from) -> void {
+$fn: lrel_edge(ptr g, int64 at, int64 to, int64 from, int64 from_off, int64 move_sz) -> void {
     $var: int64 n <- rd(g, 16);
     $if (n >= LR_EDGES) { wr(g, 48, 1); $ret; }
-    $var: ptr e <- (rd(g, 8) + n * 24) as ptr;
-    wr(e, 0, at); wr(e, 8, to); wr(e, 16, from);
+    $var: ptr e <- (rd(g, 8) + n * LR_EDGE_REC) as ptr;
+    wr(e, 0, at); wr(e, 8, to); wr(e, 16, from); wr(e, 24, from_off); wr(e, 32, move_sz); wr(e, 40, 0);
     wr(g, 16, n + 1);
     wr(lrel_slot(g, from), 16, rd(lrel_slot(g, from), 16) + 1);
 }
-# what is known about a called function: bit 0 its result is a new list, bit k + 1 it keeps its list parameter k private, bit 32 + k its slice
-# parameter k. A function has facts once its body was judged; before that (and in the prelude) there are none
+# what is known about a called function: bit 0 its result (or Ok/Some payload) is a freshly owned container, bit k + 1 it keeps its &container
+# parameter k private, bit 32 + k its slice parameter k. A function has facts once its body was judged; before that (and in the prelude) there are none
 $fn: lrel_facts(ptr cx, int64 fi) -> int64 { $ret rd(fn_rec(cx, fi), FN_LREL); }
-# the list type that a method of the prelude is called on, 0 for another function
+# the container or wrapped type that a prelude method is called on, 0 for another function
 $fn: lrel_self(ptr cx, int64 fi) -> int64 {
     $var: ptr fr <- fn_rec(cx, fi);
     $if (rd(fr, 128) != rd(cx, P_PRELUDE) || rd(fr, 24) < 1) { $ret 0; }
     $var: int64 self <- fn_ptype(fr, 0);
-    $if (!(self >= T_USER && ty_is_ref(cx, self) && lrel_islist(cx, ty_pointee(cx, self)))) { $ret 0; }
+    $if (!(self >= T_USER && ty_is_ref(cx, self) && lrel_is_managed(cx, ty_pointee(cx, self)))) { $ret 0; }
     $ret ty_pointee(cx, self);
 }
-# "$list[T]::new" and "clone" of the prelude return a list with storage of its own
+# prelude constructors/makers that return a container with storage of its own
 $fn: lrel_maker(ptr cx, int64 fi) -> bool {
     $var: ptr fr <- fn_rec(cx, fi);
-    $if (rd(fr, 128) != rd(cx, P_PRELUDE) || rd(fr, 112) != 1 || !lrel_islist(cx, rd(fr, 16))) { $ret false; }
-    $ret lrel_suffix(rd(fr, 0) as ptr, rd(fr, 8), "::new") || lrel_suffix(rd(fr, 0) as ptr, rd(fr, 8), "::clone");
+    $if (rd(fr, 128) != rd(cx, P_PRELUDE) || rd(fr, 112) != 1 || !lrel_is_container(cx, rd(fr, 16))) { $ret false; }
+    $var: ptr n <- rd(fr, 0) as ptr;
+    $var: int64 l <- rd(fr, 8);
+    $ret lrel_suffix(n, l, "::new") || lrel_suffix(n, l, "::clone") || lrel_suffix(n, l, "::with_capacity")
+        || lrel_suffix(n, l, "::keys") || lrel_suffix(n, l, "::values") || name_is(n, l, "dict_of_fields");
 }
-# argument number k of the call at instruction j has the address of the list in slot s
-$fn: lrel_argument(ptr cx, ptr g, ptr mark, int64 i, int64 j, int64 s, int64 k) -> void {
+# argument number k of the call at instruction j has the address of slot s (at byte offset off)
+$fn: lrel_argument(ptr cx, ptr g, ptr mark, int64 i, int64 j, int64 s, int64 k, int64 off) -> void {
     $var: ptr c <- vir_rec(cx, j);
     $var: int64 fi <- rd(c, 40);
     $var: ptr callee <- fn_rec(cx, fi);
     $var: int64 sret <- rd(callee, 112);
     $var: int64 viewed <- lrel_view(g, s);
     $if (viewed != 0) {
-        # a view handed on: as the place of a result it is written, not read
         $if (sret == 1 && k == 0) { $ret; }
+        lrel_rec_use(g, i, s);
         $var: int64 how <- lrel_slice_method(cx, fi, k);
         $if (how == 2) { wr(mark, rd(c, 16) * 8, 0 - viewed); $ret; }
         $if (how == 1) { $ret; }
@@ -2441,58 +2519,211 @@ $fn: lrel_argument(ptr cx, ptr g, ptr mark, int64 i, int64 j, int64 s, int64 k) 
         lrel_bad(g, s + 1);
         $ret;
     }
+    # calling a safe container method on the payload of a wrapped slot (e.g. make_res()?.len())
+    $if (off > 0) {
+        $var: int64 sty <- rd(lrel_slot(g, s), 8);
+        $if (lrel_is_wrap(cx, sty) && off == lrel_wrap_poff(cx, sty)) {
+            $var: int64 pty <- lrel_wrap_payload(cx, sty);
+            $var: int64 pkind <- lrel_method(cx, fi, pty, k);
+            $if (pkind == 1) { lrel_rec_use(g, i, s); $ret; }
+            $if (pkind == 2) { lrel_rec_use(g, i, s); wr(mark, rd(c, 16) * 8, 0 - (s + 1)); $ret; }
+        }
+        lrel_rec_use(g, i, s);
+        lrel_flag(g, s, LR_BAD);
+        $ret;
+    }
     $var: int64 self <- lrel_self(cx, fi);
     $if (self != 0 && k == sret) {
+        lrel_rec_use(g, i, s);
+        $if (lrel_is_wrap(cx, self)) {
+            $var: int64 wkind <- lrel_wrap_method(cx, fi, self, k);
+            $if (wkind == 1) { lrel_type(cx, g, s, self); $ret; }
+            $if (wkind == 2 && sret == 1) {
+                # unwrap() or ok() on a wrapped slot: moves payload into the sret destination
+                lrel_type(cx, g, s, self);
+                $var: int64 first <- j - rd(c, 32);
+                $var: int64 dstm <- rd(mark, rd(vir_rec(cx, first), 24) * 8);
+                $var: int64 pty <- lrel_wrap_payload(cx, self);
+                $var: int64 poff <- lrel_wrap_poff(cx, self);
+                $if (dstm > 0 && dstm < LR_HDR && lrel_of(dstm) != s) {
+                    $var: int64 to <- dstm - 1;
+                    lrel_type(cx, g, to, rd(callee, 16));
+                    lrel_edge(g, j, to, s, poff, ty_size_of(cx, pty));
+                    lrel_flag(g, s, LR_MOVED);
+                    $if (lrel_has(g, to, LR_SRET)) { lrel_flag(g, s, LR_RET); lrel_flag(g, to, LR_FILL); }
+                    $else { lrel_fill(g, first, to); }
+                } $else {
+                    lrel_edge(g, j, 0 - 1, s, poff, ty_size_of(cx, pty));
+                    lrel_flag(g, s, LR_MOVED);
+                }
+                $ret;
+            }
+            lrel_flag(g, s, LR_BAD);
+            $ret;
+        }
         $var: int64 kind <- lrel_method(cx, fi, self, k);
         $if (kind == 0) { lrel_flag(g, s, LR_BAD); $ret; }
-        lrel_type(g, s, self);
+        lrel_type(cx, g, s, self);
         $if (kind == 2) { wr(mark, rd(c, 16) * 8, 0 - (s + 1)); }
         $ret;
     }
     $var: int64 facts <- lrel_facts(cx, fi);
     $if (lrel_maker(cx, fi)) { facts <- 1; }
+    # sret of unwrap()/ok() is handled when processing the receiver argument (k == 1)
+    $if (k == 0 && sret == 1 && self != 0 && lrel_is_wrap(cx, self) && lrel_wrap_method(cx, fi, self, 1) == 2) {
+        lrel_type(cx, g, s, rd(callee, 16));
+        $ret;
+    }
     $if (k == 0 && sret == 1 && (facts & 1) != 0) {
-        lrel_type(g, s, rd(callee, 16));
+        lrel_type(cx, g, s, rd(callee, 16));
         $var: int64 first <- j - rd(c, 32);
-        # the call must not read the list that it is about to replace
+        # the call must not read the container that it is about to replace
         $var: int64 q <- first + 1;
         $while (q < j) { $var: int64 qm <- rd(mark, rd(vir_rec(cx, q), 24) * 8); $if (qm > 0 && lrel_of(qm) == s) { lrel_flag(g, s, LR_BAD); } q <- q + 1; }
         $if (lrel_has(g, s, LR_SRET)) { lrel_flag(g, s, LR_FILL); } $else { lrel_fill(g, first, s); }
         $ret;
     }
-    $if (k >= sret && k - sret < MAX_PARAMS && (facts & (2 <&s (k - sret))) != 0) { lrel_type(g, s, ty_pointee(cx, fn_ptype(callee, k - sret))); $ret; }
+    lrel_rec_use(g, i, s);
+    $if (k >= sret && k - sret < MAX_PARAMS && (facts & (2 <&s (k - sret))) != 0) { lrel_type(cx, g, s, ty_pointee(cx, fn_ptype(callee, k - sret))); $ret; }
+    # passing an owned container/wrapper by value to a callee: moves out of s (zeroed after call if dead)
+    $if (k >= sret && k - sret < rd(callee, 24)) {
+        $var: int64 pt <- fn_ptype(callee, k - sret);
+        $if (lrel_is_managed(cx, pt) && !lrel_has(g, s, LR_PARAM)) {
+            lrel_type(cx, g, s, pt);
+            $var: int64 zoff <- 0;
+            $var: int64 zsz <- ty_size_of(cx, pt);
+            $if (lrel_is_wrap(cx, pt)) { zoff <- lrel_wrap_poff(cx, pt); zsz <- ty_size_of(cx, lrel_wrap_payload(cx, pt)); }
+            lrel_edge(g, j, 0 - 1, s, zoff, zsz);
+            lrel_flag(g, s, LR_MOVED);
+            $ret;
+        }
+    }
     lrel_flag(g, s, LR_BAD);
 }
-$fn: lrel_copy(ptr cx, ptr g, int64 i, int64 ma, int64 mb) -> void {
-    $if (ma > 0 && mb > 0) {
+$fn: lrel_copy(ptr cx, ptr g, int64 i, int64 ma, int64 mb, int64 oa, int64 ob, int64 sz, ptr wtag) -> void {
+    $if (ma > 0 && mb > 0 && oa == 0 && ob == 0) {
         $var: int64 to <- ma - 1;
         $var: int64 from <- mb - 1;
-        lrel_edge(g, i, to, from);
+        $if (to == from) { $ret; }
+        lrel_rec_use(g, i, from);
+        $var: int64 zoff <- 0;
+        $var: int64 zsz <- sz;
+        $var: int64 fty <- rd(lrel_slot(g, from), 8);
+        $if (lrel_is_wrap(cx, fty)) { zoff <- lrel_wrap_poff(cx, fty); zsz <- ty_size_of(cx, lrel_wrap_payload(cx, fty)); }
+        lrel_edge(g, i, to, from, zoff, zsz);
         $if (lrel_has(g, to, LR_SRET)) { lrel_flag(g, from, LR_RET); lrel_flag(g, to, LR_FILL); }
         $else $if (lrel_has(g, to, LR_PARAM)) { lrel_flag(g, to, LR_BAD); lrel_flag(g, from, LR_BAD); }
         $else {
-            # a list that is moved on was filled once, here in a straight line, and used nowhere before that
-            $var: ptr e <- lrel_slot(g, from);
-            $if (rd(e, 40) == 1 && rd(e, 24) == rd(e, 48) && rd(g, 56) < rd(e, 48)) { wr(e, 56, i + 1); }
             lrel_flag(g, from, LR_MOVED);
             lrel_fill(g, i, to);
         }
         $ret;
     }
-    # a list filled with something unknown, or copied to an unknown place; elements are copied out and in freely
+    # moving a container into variant-0 (Ok/Some) payload of a wrapped slot, or storing Err payload
+    $if (ma > 0 && oa > 0) {
+        $var: int64 to <- lrel_of(ma);
+        $var: int64 tty <- rd(lrel_slot(g, to), 8);
+        $if (lrel_is_wrap(cx, tty)) {
+            $if (rd(wtag, to * 8) > 0) {
+                # constructing Err/None with an aggregate error value: does not touch variant-0 container
+                $if (mb > 0) { lrel_rec_use(g, i, lrel_of(mb)); }
+                $ret;
+            }
+            $if (rd(wtag, to * 8) == 0 && oa == lrel_wrap_poff(cx, tty) && mb > 0 && ob == 0 && sz == ty_size_of(cx, lrel_wrap_payload(cx, tty))) {
+                $var: int64 from <- mb - 1;
+                lrel_rec_use(g, i, from);
+                lrel_type(cx, g, from, lrel_wrap_payload(cx, tty));
+                lrel_edge(g, i, to, from, 0, sz);
+                lrel_flag(g, from, LR_MOVED);
+                $ret;
+            }
+        }
+    }
+    # extracting variant-0 (Ok/Some) container payload from a wrapped slot (match/let/?)
+    $if (mb > 0 && ob > 0) {
+        $var: int64 from <- lrel_of(mb);
+        $var: int64 fty <- rd(lrel_slot(g, from), 8);
+        $if (lrel_is_wrap(cx, fty)) {
+            $var: int64 pty <- lrel_wrap_payload(cx, fty);
+            $var: int64 poff <- lrel_wrap_poff(cx, fty);
+            # copying Err payload into an Err-tagged destination (e.g. ? forwarding Err)
+            $if (ma > 0 && oa > 0 && rd(wtag, lrel_of(ma) * 8) > 0) { lrel_rec_use(g, i, from); $ret; }
+            # copying into a container region of type pty: payload extraction!
+            $if (ma > 0 && oa == 0 && ob == poff && sz == ty_size_of(cx, pty)) {
+                $var: int64 to <- ma - 1;
+                $var: int64 tty <- rd(lrel_slot(g, to), 8);
+                $if (tty == 0 || tty == pty) {
+                    lrel_rec_use(g, i, from);
+                    lrel_type(cx, g, to, pty);
+                    lrel_edge(g, i, to, from, poff, sz);
+                    $if (lrel_has(g, to, LR_SRET)) { lrel_flag(g, from, LR_RET); lrel_flag(g, to, LR_FILL); }
+                    $else $if (lrel_has(g, to, LR_PARAM)) { lrel_flag(g, to, LR_BAD); lrel_flag(g, from, LR_BAD); }
+                    $else {
+                        lrel_flag(g, from, LR_MOVED);
+                        lrel_fill(g, i, to);
+                    }
+                    $ret;
+                }
+            }
+            # copying a non-container Err payload out of an Err arm into a local of type E != pty
+            $if (ma > 0 && oa == 0 && rd(lrel_slot(g, ma - 1), 8) != pty && !lrel_is_container(cx, vir_get_regty(cx, ma - 1))) {
+                lrel_rec_use(g, i, from);
+                $ret;
+            }
+        }
+    }
+    # escaping move of an owned container/wrapper into an unknown place (e.g. struct field, array element)
+    $if (mb > 0 && ob == 0 && !lrel_has(g, mb - 1, LR_PARAM)) {
+        $var: int64 from <- mb - 1;
+        $var: int64 fty <- rd(lrel_slot(g, from), 8);
+        $if (lrel_is_managed(cx, fty)) {
+            lrel_rec_use(g, i, from);
+            $var: int64 zoff <- 0;
+            $var: int64 zsz <- sz;
+            $if (lrel_is_wrap(cx, fty)) { zoff <- lrel_wrap_poff(cx, fty); zsz <- ty_size_of(cx, lrel_wrap_payload(cx, fty)); }
+            lrel_edge(g, i, 0 - 1, from, zoff, zsz);
+            lrel_flag(g, from, LR_MOVED);
+            $if (ma > 0) { lrel_bad(g, ma); }
+            $ret;
+        }
+    }
     $if (ma > 0) { lrel_bad(g, ma); }
-    $if (mb > 0) { lrel_bad(g, mb); }
+    $if (mb > 0) { lrel_rec_use(g, i, lrel_of(mb)); lrel_bad(g, mb); }
 }
-# mark: per temporary, slot + 1 for the address of the list of that slot, minus (slot + 1) for an address inside its storage
+# mark: per temporary, slot + 1 for the address of the region of that slot, minus (slot + 1) for an address inside its storage
 $fn: lrel_judge(ptr cx, ptr g) -> void {
     $var: int64 n <- rd(cx, V_COUNT);
     $var: int64 ns <- rd(cx, V_NSLOT);
-    $var: ptr mark <- arena_alloc(cx, rd(cx, V_NTEMP) * 8 + 8);
-    mem_zero(mark, rd(cx, V_NTEMP) * 8 + 8);
+    $var: int64 nt <- rd(cx, V_NTEMP) + 1;
+    $var: ptr mark <- arena_alloc(cx, nt * 8);
+    $var: ptr moff <- arena_alloc(cx, nt * 8);
+    $var: ptr cval <- arena_alloc(cx, nt * 8);
+    $var: ptr chas <- arena_alloc(cx, nt * 8);
+    $var: ptr wtag <- arena_alloc(cx, (ns + 1) * 8);
+    $var: ptr pdef <- rd(g, 80) as ptr;
+    mem_zero(mark, nt * 8); mem_zero(moff, nt * 8); mem_zero(cval, nt * 8); mem_zero(chas, nt * 8); mem_zero(pdef, (ns + 1) * 8);
     $var: int64 i <- 0;
+    $while (i <= ns) { wr(wtag, i * 8, 0 - 1); i <- i + 1; }
+    # pre-pass: regions, VO_TRY detection, and single-def pointer slots (for match/let scrutinee slots)
+    $var: ptr leat <- arena_alloc(cx, nt * 8);
+    mem_zero(leat, nt * 8);
+    i <- 0;
     $while (i < n) {
         $var: ptr r <- vir_rec(cx, i);
-        $if (rd(r, 0) == VO_LEASLOT && rd(r, 40) < ns) { lrel_flag(g, rd(r, 40), LR_REGION); }
+        $var: int64 op <- rd(r, 0);
+        $if (op == VO_LEASLOT && rd(r, 40) < ns) {
+            lrel_flag(g, rd(r, 40), LR_REGION);
+            wr(leat, rd(r, 16) * 8, rd(r, 40) + 1);
+            $var: int64 rt <- vir_get_regty(cx, rd(r, 40));
+            $if (lrel_is_managed(cx, rt)) { lrel_type(cx, g, rd(r, 40), rt); }
+        }
+        $if (op == VO_TRY) { wr(g, 120, 1); }
+        $if (op == VO_STLOC && rd(r, 40) >= 0 && rd(r, 40) < ns) {
+            $var: int64 ps <- rd(r, 40);
+            $var: int64 src <- rd(leat, rd(r, 24) * 8);
+            $if (src > 0 && rd(pdef, ps * 8) == 0) { wr(pdef, ps * 8, src); }
+            $else $if (src == 0 || rd(pdef, ps * 8) != src) { wr(pdef, ps * 8, 0 - 1); }
+        }
         i <- i + 1;
     }
     i <- 0;
@@ -2505,36 +2736,44 @@ $fn: lrel_judge(ptr cx, ptr g) -> void {
         $var: int64 imm <- rd(r, 40);
         $var: int64 ma <- 0;
         $var: int64 mb <- 0;
+        $var: int64 oa <- 0;
+        $var: int64 ob <- 0;
+        $if (op == VO_CONST && dst > 0 && dst < nt) { wr(chas, dst * 8, 1); wr(cval, dst * 8, imm); }
         $if (!lrel_quiet(op)) {
-            $if ((vop_uses_a(op) || op == VO_RET) && a > 0) { ma <- rd(mark, a * 8); }
-            $if (vop_uses_b(op) && b > 0) { mb <- rd(mark, b * 8); }
+            $if ((vop_uses_a(op) || op == VO_RET) && a > 0) { ma <- rd(mark, a * 8); oa <- rd(moff, a * 8); }
+            $if (vop_uses_b(op) && b > 0) { mb <- rd(mark, b * 8); ob <- rd(moff, b * 8); }
         }
         $if (op == VO_LEASLOT && imm < ns) {
-            # the address of a list parameter slot itself is not followed
-            $if (lrel_has(g, imm, LR_PARAM)) { lrel_flag(g, imm, LR_BAD); } $else { wr(mark, dst * 8, imm + 1); }
+            $if (lrel_has(g, imm, LR_PARAM)) { lrel_flag(g, imm, LR_BAD); } $else { wr(mark, dst * 8, imm + 1); wr(moff, dst * 8, 0); }
         }
         $if (op == VO_LDLOC && imm >= 0 && imm < ns) {
-            $if (lrel_has(g, imm, LR_PARAM | LR_VIEW)) { wr(mark, dst * 8, imm + 1); }
+            $if (lrel_has(g, imm, LR_PARAM | LR_VIEW)) { wr(mark, dst * 8, imm + 1); wr(moff, dst * 8, 0); }
+            $else $if (rd(pdef, imm * 8) > 0) { wr(mark, dst * 8, rd(pdef, imm * 8)); wr(moff, dst * 8, 0); }
             $else $if (lrel_has(g, imm, LR_REGION)) { lrel_bad(g, imm + 1); }
         }
-        $if (op == VO_STLOC && imm >= 0 && imm < ns && lrel_has(g, imm, LR_PARAM | LR_REGION | LR_VIEW)) { lrel_bad(g, imm + 1); }
-        $if (op == VO_LABEL) { wr(g, 56, i + 1); }
-        # these read their operands without saying so above: an address of ours given to them is not followed
+        $if (op == VO_STLOC && imm >= 0 && imm < ns) {
+            $if (lrel_has(g, imm, LR_PARAM | LR_REGION | LR_VIEW)) { lrel_bad(g, imm + 1); }
+            $if (ma != 0 && rd(pdef, imm * 8) > 0 && ma == rd(pdef, imm * 8)) { ma <- 0; }
+        }
+        $if (op == VO_LABEL) {
+            wr(g, 56, i + 1);
+            $var: int64 wi <- 0;
+            $while (wi <= ns) { wr(wtag, wi * 8, 0 - 1); wi <- wi + 1; }
+        }
         $if (op == VO_ATOMIC || op == VO_SIMD || op == VO_SIMDMASK || op == VO_AGGGET || op == VO_AGGPUT) {
-            $if (a > 0 && a < rd(cx, V_NTEMP)) { lrel_bad(g, rd(mark, a * 8)); }
-            $if (b > 0 && b < rd(cx, V_NTEMP)) { lrel_bad(g, rd(mark, b * 8)); }
+            $if (a > 0 && a < nt) { lrel_bad(g, rd(mark, a * 8)); }
+            $if (b > 0 && b < nt) { lrel_bad(g, rd(mark, b * 8)); }
         }
         $if (ma != 0 || mb != 0) {
             lrel_use(g, ma, i); lrel_use(g, mb, i);
             $if (op == VO_ARG) {
                 $var: int64 j <- i + 1;
                 $while (j < n && rd(vir_rec(cx, j), 0) == VO_ARG) { j <- j + 1; }
-                $if (ma > 0 && ma < LR_HDR && j < n && rd(vir_rec(cx, j), 0) == VO_CALL) { lrel_argument(cx, g, mark, i, j, ma - 1, imm); }
-                $else { lrel_bad(g, ma); }
+                $if (ma > 0 && j < n && rd(vir_rec(cx, j), 0) == VO_CALL) { lrel_argument(cx, g, mark, i, j, lrel_of(ma), imm, oa); }
+                $else { lrel_rec_use(g, i, lrel_of(ma)); lrel_bad(g, ma); }
             }
             $else $if (op == VO_LOAD) {
-                # a pointer read out of a region: out of a list it is the address of its storage, out of a viewing region that of the list viewed.
-                # What is read through an address inside a storage is an element
+                $if (ma != 0) { lrel_rec_use(g, i, lrel_of(ma)); }
                 $if (ma > 0 && rd(r, 8) == T_PTR) {
                     $var: int64 seen <- lrel_view(g, lrel_of(ma));
                     $if (seen != 0) { wr(mark, dst * 8, 0 - seen); }
@@ -2542,73 +2781,240 @@ $fn: lrel_judge(ptr cx, ptr g) -> void {
                 }
             }
             $else $if (op == VO_STORE) {
-                $if (ma > 0) { lrel_flag(g, lrel_of(ma), LR_BAD); }
-                # a pointer into a storage put into a region of the frame makes it a view; put anywhere else it is not followed
-                $if (mb < 0 && ma > 0) { lrel_taint(g, lrel_of(ma), 0 - mb); } $else { lrel_bad(g, mb); }
+                $if (mb != 0) { lrel_rec_use(g, i, lrel_of(mb)); }
+                $if (ma > 0) {
+                    $var: int64 ms <- lrel_of(ma);
+                    $var: int64 mty <- rd(lrel_slot(g, ms), 8);
+                    $if (lrel_is_wrap(cx, mty) && oa == 0 && rd(r, 8) != T_PTR && b > 0 && rd(chas, b * 8) == 1) {
+                        # tag store in construct_variant or ? error path
+                        wr(wtag, ms * 8, rd(cval, b * 8));
+                    } $else $if (lrel_is_wrap(cx, mty) && oa > 0 && rd(wtag, ms * 8) > 0 && mb == 0) {
+                        # scalar Err payload store
+                    } $else {
+                        lrel_flag(g, ms, LR_BAD);
+                    }
+                }
+                $if (mb < 0 && ma > 0) { lrel_taint(g, lrel_of(ma), 0 - mb); }
+                $else $if (mb != 0) { lrel_bad(g, mb); }
             }
             $else $if (op == VO_MEMCPY) {
                 $var: int64 seen <- 0;
                 $if (mb > 0) { seen <- lrel_view(g, lrel_of(mb)); }
                 $if (seen != 0) {
-                    # a view copied: into a region of the frame it stays one, anywhere else it is not followed
+                    lrel_rec_use(g, i, lrel_of(mb));
                     $if (ma > 0 && !lrel_has(g, lrel_of(ma), LR_PARAM | LR_VIEW)) { lrel_flag(g, lrel_of(ma), LR_BAD); lrel_taint(g, lrel_of(ma), seen); }
                     $else { lrel_bad(g, mb); lrel_bad(g, ma); }
                 }
-                $else $if (ma >= LR_HDR || mb >= LR_HDR) { lrel_bad(g, ma); lrel_bad(g, mb); }
-                $else { lrel_copy(cx, g, i, ma, mb); }
+                $else { lrel_copy(cx, g, i, ma, mb, oa, ob, imm, wtag); }
             }
             $else $if (op == VO_MEMZERO) {
-                $if (ma > 0) { $if (ma >= LR_HDR || lrel_has(g, ma - 1, LR_PARAM | LR_VIEW)) { lrel_bad(g, ma); } $else { lrel_fill(g, i, ma - 1); } }
-                $else { lrel_bad(g, ma); }
+                $if (ma > 0 && oa == 0 && !lrel_has(g, ma - 1, LR_PARAM | LR_VIEW)) {
+                    lrel_fill(g, i, ma - 1);
+                    wr(wtag, (ma - 1) * 8, 0);
+                } $else $if (ma > 0 && oa == 0 && lrel_has(g, ma - 1, LR_SRET)) {
+                    lrel_flag(g, ma - 1, LR_FILL);
+                    wr(wtag, (ma - 1) * 8, 0);
+                } $else { lrel_bad(g, ma); }
             }
-            $else $if (op == VO_RET) { $if (!(ma > 0 && ma < LR_HDR && lrel_has(g, ma - 1, LR_SRET))) { lrel_bad(g, ma); } }
+            $else $if (op == VO_RET) { $if (!(ma > 0 && oa == 0 && lrel_has(g, ma - 1, LR_SRET))) { lrel_rec_use(g, i, lrel_of(ma)); lrel_bad(g, ma); } }
             $else $if (op == VO_ADD && ma < 0 && mb == 0 && rd(r, 8) == T_PTR) { wr(mark, dst * 8, ma); }
-            $else $if (op == VO_ADD && ma > 0 && mb == 0 && rd(r, 8) == T_PTR) { wr(mark, dst * 8, (ma & (LR_HDR - 1)) + LR_HDR); }
-            $else { lrel_bad(g, ma); lrel_bad(g, mb); }
+            $else $if (op == VO_ADD && ma > 0 && mb == 0 && rd(r, 8) == T_PTR) {
+                wr(mark, dst * 8, (ma & (LR_HDR - 1)) + LR_HDR);
+                $if (b > 0 && rd(chas, b * 8) == 1) { wr(moff, dst * 8, oa + rd(cval, b * 8)); }
+                $else { wr(moff, dst * 8, 0 - 1); }
+            }
+            $else $if (op == VO_COPY && ma != 0 && mb == 0) { wr(mark, dst * 8, ma); wr(moff, dst * 8, oa); }
+            $else {
+                $if (ma != 0) { lrel_rec_use(g, i, lrel_of(ma)); }
+                $if (mb != 0) { lrel_rec_use(g, i, lrel_of(mb)); }
+                lrel_bad(g, ma); lrel_bad(g, mb);
+            }
         }
         i <- i + 1;
     }
 }
-# a list that is filled by a copy is only as good as what is copied: a temporary with a new list of its own that goes nowhere else (into the result also a variable)
-$fn: lrel_resolve(ptr g) -> void {
+# CFG deadness check: is slot s never read on any path after instruction at before being killed (fully overwritten) or exiting?
+$fn: lrel_uses_slot(ptr g, int64 k, int64 s) -> bool {
+    $var: int64 u1 <- rd(rd(g, 88) as ptr, k * 8);
+    $if (u1 == s + 1 || (u1 > 0 && lrel_view(g, u1 - 1) == s + 1)) { $ret true; }
+    $var: int64 u2 <- rd(rd(g, 96) as ptr, k * 8);
+    $if (u2 == s + 1 || (u2 > 0 && lrel_view(g, u2 - 1) == s + 1)) { $ret true; }
+    $ret false;
+}
+$fn: lrel_dead_after(ptr cx, ptr g, ptr iblk, ptr bstart, ptr lblock, int64 nb, int64 s, int64 at) -> bool {
+    $var: int64 b0 <- rd(iblk, at * 8);
+    $var: int64 end0 <- rd(bstart, (b0 + 1) * 8);
+    $var: ptr ikill <- rd(g, 104) as ptr;
+    $var: int64 k <- at + 1;
+    $while (k < end0) {
+        $if (lrel_uses_slot(g, k, s)) { $ret false; }
+        $if (rd(ikill, k * 8) == s + 1) { $ret true; }
+        k <- k + 1;
+    }
+    $var: ptr vis <- arena_alloc(cx, (nb + 1) * 8);
+    $var: ptr que <- arena_alloc(cx, (nb + 1) * 8);
+    mem_zero(vis, (nb + 1) * 8);
+    $var: int64 qh <- 0;
+    $var: int64 qt <- 0;
+    # enqueue successors of b0
+    $var: int64 ti <- at + 1;
+    $while (ti < end0) {
+        $if (rd(vir_rec(cx, ti), 0) == VO_TRY) {
+            $var: int64 tb <- rd(lblock, rd(vir_rec(cx, ti), 40) * 8);
+            $if (tb >= 0 && tb < nb && rd(vis, tb * 8) == 0) { wr(vis, tb * 8, 1); wr(que, qt * 8, tb); qt <- qt + 1; }
+        }
+        ti <- ti + 1;
+    }
+    $var: ptr lr0 <- vir_rec(cx, end0 - 1);
+    $var: int64 lop0 <- rd(lr0, 0);
+    $if (lop0 == VO_JMP || lop0 == VO_BRZ || lop0 == VO_BRNZ) {
+        $var: int64 tb <- rd(lblock, rd(lr0, 40) * 8);
+        $if (tb >= 0 && tb < nb && rd(vis, tb * 8) == 0) { wr(vis, tb * 8, 1); wr(que, qt * 8, tb); qt <- qt + 1; }
+    }
+    $if (lop0 != VO_JMP && lop0 != VO_RET && lop0 != VO_TRAP && b0 + 1 < nb) {
+        $if (rd(vis, (b0 + 1) * 8) == 0) { wr(vis, (b0 + 1) * 8, 1); wr(que, qt * 8, b0 + 1); qt <- qt + 1; }
+    }
+    $while (qh < qt) {
+        $var: int64 b <- rd(que, qh * 8);
+        qh <- qh + 1;
+        $var: int64 bs <- rd(bstart, b * 8);
+        $var: int64 be <- rd(bstart, (b + 1) * 8);
+        $var: bool killed <- false;
+        k <- bs;
+        $while (k < be) {
+            $if (lrel_uses_slot(g, k, s)) { $ret false; }
+            $if (rd(ikill, k * 8) == s + 1) { killed <- true; $break; }
+            $if (rd(vir_rec(cx, k), 0) == VO_TRY) {
+                $var: int64 tb <- rd(lblock, rd(vir_rec(cx, k), 40) * 8);
+                $if (tb >= 0 && tb < nb && rd(vis, tb * 8) == 0) { wr(vis, tb * 8, 1); wr(que, qt * 8, tb); qt <- qt + 1; }
+            }
+            k <- k + 1;
+        }
+        $if (killed) { $continue; }
+        $var: ptr lr <- vir_rec(cx, be - 1);
+        $var: int64 lop <- rd(lr, 0);
+        $if (lop == VO_JMP || lop == VO_BRZ || lop == VO_BRNZ) {
+            $var: int64 tb <- rd(lblock, rd(lr, 40) * 8);
+            $if (tb >= 0 && tb < nb && rd(vis, tb * 8) == 0) { wr(vis, tb * 8, 1); wr(que, qt * 8, tb); qt <- qt + 1; }
+        }
+        $if (lop != VO_JMP && lop != VO_RET && lop != VO_TRAP && b + 1 < nb) {
+            $if (rd(vis, (b + 1) * 8) == 0) { wr(vis, (b + 1) * 8, 1); wr(que, qt * 8, b + 1); qt <- qt + 1; }
+        }
+    }
+    $ret true;
+}
+# verify every move edge with CFG deadness and propagate ownership & types across edges
+$fn: lrel_resolve(ptr cx, ptr g) -> void {
+    $var: int64 ne <- rd(g, 16);
+    $if (ne == 0) { $ret; }
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: ptr iblk <- arena_alloc(cx, (n + 1) * 8);
+    $var: ptr bstart <- arena_alloc(cx, (n + 2) * 8);
+    $var: int64 nb <- own_blocks(cx, iblk, bstart);
+    $var: ptr lblock <- arena_alloc(cx, (rd(cx, V_NLABEL) + 1) * 8);
+    $var: int64 i <- 0;
+    $while (i < n) { $var: ptr r <- vir_rec(cx, i); $if (rd(r, 0) == VO_LABEL) { wr(lblock, rd(r, 40) * 8, rd(iblk, i * 8)); } i <- i + 1; }
+    # check CFG deadness of every move's source slot
+    $var: ptr dead <- arena_alloc(cx, (ne + 1) * 8);
+    $var: int64 k <- 0;
+    $while (k < ne) {
+        $var: ptr e <- (rd(g, 8) + k * LR_EDGE_REC) as ptr;
+        $var: int64 to <- rd(e, 8);
+        $var: int64 from <- rd(e, 16);
+        $var: bool ok <- lrel_dead_after(cx, g, iblk, bstart, lblock, nb, from, rd(e, 0));
+        $if (ok) { wr(dead, k * 8, 1); }
+        $else {
+            wr(dead, k * 8, 0);
+            lrel_flag(g, from, LR_BAD);
+            $if (to >= 0) { lrel_flag(g, to, LR_BAD); }
+        }
+        k <- k + 1;
+    }
     $var: bool changed <- true;
     $while (changed) {
         changed <- false;
-        $var: int64 k <- 0;
-        $while (k < rd(g, 16)) {
-            $var: ptr e <- (rd(g, 8) + k * 24) as ptr;
+        k <- 0;
+        $while (k < ne) {
+            $var: ptr e <- (rd(g, 8) + k * LR_EDGE_REC) as ptr;
             $var: int64 to <- rd(e, 8);
             $var: int64 from <- rd(e, 16);
+            $var: int64 from_off <- rd(e, 24);
+            $var: int64 is_dead <- rd(dead, k * 8);
             k <- k + 1;
-            $if (lrel_has(g, to, LR_BAD)) { $continue; }
-            $var: bool fine <- !lrel_has(g, from, LR_BAD | LR_PARAM) && lrel_has(g, from, LR_FILL);
-            $if (lrel_has(g, to, LR_SRET)) { fine <- fine && !lrel_has(g, from, LR_MOVED); }
-            $else { fine <- fine && rd(lrel_slot(g, from), 16) == 1 && rd(lrel_slot(g, from), 56) == rd(e, 0) + 1 && rd(lrel_slot(g, from), 32) == rd(e, 0) + 1; }
+            $if (to < 0 || lrel_has(g, to, LR_BAD)) { $continue; }
+            $var: bool fine <- is_dead == 1 && !lrel_has(g, from, LR_BAD | LR_PARAM) && lrel_has(g, from, LR_FILL);
             $var: int64 tt <- rd(lrel_slot(g, to), 8);
             $var: int64 tf <- rd(lrel_slot(g, from), 8);
-            $if (tt == 0 && tf != 0) { wr(lrel_slot(g, to), 8, tf); changed <- true; }
-            $if (tf == 0 && tt != 0) { wr(lrel_slot(g, from), 8, tt); changed <- true; }
-            $if (tt != 0 && tf != 0 && tt != tf) { fine <- false; }
+            # propagate type only for whole-slot moves (same type)
+            $if (from_off == 0 && !lrel_is_wrap(cx, tt) && !lrel_is_wrap(cx, tf)) {
+                $if (tt == 0 && tf != 0) { wr(lrel_slot(g, to), 8, tf); changed <- true; }
+                $if (tf == 0 && tt != 0) { wr(lrel_slot(g, from), 8, tt); changed <- true; }
+                $if (tt != 0 && tf != 0 && tt != tf) { fine <- false; }
+            } $else $if (from_off == 0 && lrel_is_wrap(cx, tt) && lrel_is_wrap(cx, tf)) {
+                $if (tt != tf) { fine <- false; }
+            }
             $if (!fine) { lrel_flag(g, to, LR_BAD); changed <- true; }
         }
     }
+    # link active move-zero edges into zhead[at]
+    $var: ptr zhead <- rd(g, 112) as ptr;
+    k <- 0;
+    $while (k < ne) {
+        $var: ptr e <- (rd(g, 8) + k * LR_EDGE_REC) as ptr;
+        $var: int64 from <- rd(e, 16);
+        $if (rd(dead, k * 8) == 1 && !lrel_has(g, from, LR_BAD | LR_PARAM) && lrel_has(g, from, LR_FILL)) {
+            $var: int64 at <- rd(e, 0);
+            wr(e, 40, rd(zhead, at * 8));
+            wr(zhead, at * 8, k + 1);
+        }
+        k <- k + 1;
+    }
 }
-# the call "release" on the list in region s
+# emits the release of slot s (direct container call, or discriminant-guarded release for Option/Result)
 $fn: lrel_call(ptr cx, ptr g, int64 s, int64 rf) -> void {
-    $var: int64 ns <- (ty_size_of(cx, rd(lrel_slot(g, s), 8)) + 7) / 8;
+    $var: int64 ty <- rd(lrel_slot(g, s), 8);
+    $var: int64 ns <- (ty_size_of(cx, ty) + 7) / 8;
     $var: int64 ad <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, ns, s);
+    $if (lrel_has(g, s, LR_WRAP)) {
+        $var: int64 tagty <- lrel_wrap_tagty(cx, ty);
+        $var: int64 tagv <- lrel_wrap_tagval(cx, ty);
+        $var: int64 poff <- lrel_wrap_poff(cx, ty);
+        $var: int64 tg <- vir_def(cx, VO_LOAD | (tagty <&s 8), tagty, ad, 0, 0);
+        $var: int64 tc <- vir_def(cx, VO_CONST | (tagty <&s 8), tagty, 0, 0, tagv);
+        $var: int64 eq <- vir_def(cx, VO_EQ | (tagty <&s 8), T_BOOL, tg, tc, 0);
+        $var: int64 lskip <- vir_new_label(cx);
+        vir_emit(cx, VO_BRZ | (T_BOOL <&s 8), 0, eq, 0, lskip);
+        $var: int64 pad <- ptr_plus(cx, ad, poff);
+        vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, pad, 0, 0);
+        wr(fn_rec(cx, rf), 184, 1);
+        vir_def(cx, VO_CALL | (T_VOID <&s 8), T_VOID, 0, 1, rf);
+        vir_emit(cx, VO_LABEL | (0 <&s 8), 0, 0, 0, lskip);
+        $ret;
+    }
     vir_emit(cx, VO_ARG | (T_PTR <&s 8), 0, ad, 0, 0);
     wr(fn_rec(cx, rf), 184, 1);
     vir_def(cx, VO_CALL | (T_VOID <&s 8), T_VOID, 0, 1, rf);
 }
-# rewrites the instructions with the releases of the regions in list (count entries of slot and release function)
+# emits VO_MEMZERO on slot s at byte offset off for sz bytes (move-zeros-source)
+$fn: lrel_emit_zero(ptr cx, ptr g, int64 s, int64 off, int64 sz) -> void {
+    $var: int64 ty <- rd(lrel_slot(g, s), 8);
+    $var: int64 ns <- (ty_size_of(cx, ty) + 7) / 8;
+    $var: int64 ad <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, ns, s);
+    $if (off > 0) { ad <- ptr_plus(cx, ad, off); }
+    vir_emit(cx, VO_MEMZERO, 0, ad, 0, sz);
+}
+# rewrites the instructions with entry zeroing, pre-fill releases, post-move zeroing, and exit releases
 $fn: lrel_rewrite(ptr cx, ptr g, ptr list, int64 count, ptr rf) -> void {
     $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 ns <- rd(cx, V_NSLOT);
     $var: ptr old <- arena_alloc(cx, n * V_REC);
     mem_copy(old, rd(cx, V_BUF) as ptr, n * V_REC);
+    $var: ptr jz <- arena_alloc(cx, (ns + 1) * 8);
+    mem_zero(jz, (ns + 1) * 8);
     $var: int64 src <- rd(cx, V_SRCOFF);
+    $var: bool rel_throw <- rd(g, 120) == 0;
     wr(cx, V_COUNT, 0);
-    # every such region starts as an empty list, also on paths that never fill it
+    # every managed region starts zeroed, also on paths that never fill it
     $var: int64 k <- 0;
     $while (k < count) {
         $var: int64 s <- rd(list, k * 8);
@@ -2616,46 +3022,82 @@ $fn: lrel_rewrite(ptr cx, ptr g, ptr list, int64 count, ptr rf) -> void {
         wr(cx, V_SRCOFF, rd(old, 48));
         $var: int64 ad <- vir_def(cx, VO_LEASLOT | (T_PTR <&s 8), T_PTR, 0, (size + 7) / 8, s);
         vir_emit(cx, VO_MEMZERO, 0, ad, 0, size);
+        wr(jz, s * 8, 1);
         k <- k + 1;
     }
+    $var: ptr zhead <- rd(g, 112) as ptr;
     $var: int64 i <- 0;
     $while (i < n) {
         $var: ptr r <- old + i * V_REC;
+        $var: int64 op <- rd(r, 0);
         wr(cx, V_SRCOFF, rd(r, 48));
+        $if (op == VO_LABEL) { mem_zero(jz, (ns + 1) * 8); }
+        # release old value before a fill point (unless already known zeroed in this block)
         $var: int64 q <- rd((rd(g, 40) + i * 8) as ptr, 0);
         $while (q > 0) {
             $var: ptr e <- (rd(g, 24) + (q - 1) * 24) as ptr;
             $var: int64 s <- rd(e, 8);
-            $if (rd(rf, s * 8) > 0) { lrel_call(cx, g, s, rd(rf, s * 8) - 1); }
+            $if (rd(rf, s * 8) > 0 && rd(jz, s * 8) == 0) { lrel_call(cx, g, s, rd(rf, s * 8) - 1); }
+            wr(jz, s * 8, 0);
             q <- rd(e, 16);
         }
-        $if (rd(r, 0) == VO_RET) {
+        $if (op == VO_RET || (rel_throw && op == VO_THROW)) {
             k <- 0;
             $while (k < count) {
                 $var: int64 s <- rd(list, k * 8);
-                $if (!lrel_has(g, s, LR_RET)) { lrel_call(cx, g, s, rd(rf, s * 8) - 1); }
+                $if (rd(jz, s * 8) == 0) { lrel_call(cx, g, s, rd(rf, s * 8) - 1); }
                 k <- k + 1;
             }
         }
         mem_copy(vir_rec(cx, rd(cx, V_COUNT)), r, V_REC);
         wr(cx, V_COUNT, rd(cx, V_COUNT) + 1);
+        # zero moved-out sources immediately after the move instruction
+        $var: int64 z <- rd(zhead, i * 8);
+        $while (z > 0) {
+            $var: ptr ze <- (rd(g, 8) + (z - 1) * LR_EDGE_REC) as ptr;
+            $var: int64 from <- rd(ze, 16);
+            $if (rd(rf, from * 8) > 0) {
+                lrel_emit_zero(cx, g, from, rd(ze, 24), rd(ze, 32));
+                wr(jz, from * 8, 1);
+            }
+            z <- rd(ze, 40);
+        }
         i <- i + 1;
     }
     wr(cx, V_SRCOFF, src);
 }
-# do the instructions and temporaries of the rewritten function fit the buffers; a function that is too large for its releases is left as it is. Every region
-# takes two instructions at the start, every release three (one temporary pair): one per fill point and one per region at every return.
+# do the instructions, temporaries and labels of the rewritten function fit the buffers; a function that is too large is left as it is
 $fn: lrel_fits(ptr cx, ptr g, ptr list, int64 count, ptr rf) -> bool {
     $var: int64 n <- rd(cx, V_COUNT);
-    $var: int64 calls <- 0;
+    $var: bool rel_throw <- rd(g, 120) == 0;
+    $var: int64 dcalls <- 0;
+    $var: int64 wcalls <- 0;
     $var: int64 q <- 0;
-    $while (q < rd(g, 32)) { $if (rd(rf, rd((rd(g, 24) + q * 24) as ptr, 8) * 8) > 0) { calls <- calls + 1; } q <- q + 1; }
-    $var: int64 live <- 0;
+    $while (q < rd(g, 32)) {
+        $var: int64 s <- rd((rd(g, 24) + q * 24) as ptr, 8);
+        $if (rd(rf, s * 8) > 0) {
+            $if (lrel_has(g, s, LR_WRAP)) { wcalls <- wcalls + 1; } $else { dcalls <- dcalls + 1; }
+        }
+        q <- q + 1;
+    }
+    $var: int64 dlive <- 0;
+    $var: int64 wlive <- 0;
     $var: int64 k <- 0;
-    $while (k < count) { $if (!lrel_has(g, rd(list, k * 8), LR_RET)) { live <- live + 1; } k <- k + 1; }
+    $while (k < count) {
+        $if (lrel_has(g, rd(list, k * 8), LR_WRAP)) { wlive <- wlive + 1; } $else { dlive <- dlive + 1; }
+        k <- k + 1;
+    }
     $var: int64 i <- 0;
-    $while (i < n) { $if (rd(vir_rec(cx, i), 0) == VO_RET) { calls <- calls + live; } i <- i + 1; }
-    $ret n + count * 2 + calls * 3 < V_MAX_INSTR && rd(cx, V_NTEMP) + count + calls * 2 + 8 < V_MAX_TEMP;
+    $while (i < n) {
+        $var: int64 op <- rd(vir_rec(cx, i), 0);
+        $if (op == VO_RET || (rel_throw && op == VO_THROW)) { dcalls <- dcalls + dlive; wcalls <- wcalls + wlive; }
+        i <- i + 1;
+    }
+    $var: int64 zeros <- rd(g, 16);
+    $var: int64 add_i <- count * 2 + dcalls * 3 + wcalls * 10 + zeros * 4;
+    $var: int64 add_t <- count + dcalls * 2 + wcalls * 7 + zeros * 3 + 8;
+    $var: int64 add_l <- wcalls + 4;
+    $ret n + add_i < V_MAX_INSTR && rd(cx, V_NTEMP) + add_t < V_MAX_TEMP && rd(cx, V_NLABEL) + add_l < V_MAX_LABEL;
 }
 # a target that is reached through a call which hands out a reference (an element of a list or a dictionary) is addressed only after the value has been made: a
 # value that grows or replaces the container would otherwise leave the target at its old place. The instructions from s0 to s1 made the target, from s1 on the
@@ -2755,15 +3197,20 @@ $fn: store_closed(ptr cx, int64 k, int64 s1, int64 s0) -> bool {
     }
     $ret true;
 }
-# is there anything to judge: a list parameter or result, a call that returns a new list or a method of a list
+# is there anything to judge: a container/wrap parameter, result, local region, or call
 $fn: lrel_wanted(ptr cx, int64 fi) -> bool {
     $var: ptr fr <- fn_rec(cx, fi);
-    $if (rd(fr, 112) == 1 && lrel_islist(cx, rd(fr, 16))) { $ret true; }
+    $if (rd(fr, 112) == 1 && lrel_is_managed(cx, rd(fr, 16))) { $ret true; }
     $var: int64 k <- 0;
     $while (k < rd(fr, 24)) {
         $var: int64 t <- fn_ptype(fr, k);
-        $if (t >= T_USER && ty_is_ref(cx, t) && lrel_islist(cx, ty_pointee(cx, t))) { $ret true; }
+        $if (t >= T_USER && ty_is_ref(cx, t) && lrel_is_container(cx, ty_pointee(cx, t))) { $ret true; }
         $if (t >= T_USER && ty_is_slice(cx, t)) { $ret true; }
+        k <- k + 1;
+    }
+    k <- 0;
+    $while (k < rd(cx, V_NSLOT)) {
+        $if (lrel_is_managed(cx, vir_get_regty(cx, k))) { $ret true; }
         k <- k + 1;
     }
     k <- 0;
@@ -2781,24 +3228,34 @@ $fn: lrel_apply(ptr cx, int64 fi) -> void {
     $var: int64 ns <- rd(cx, V_NSLOT);
     $var: ptr fr <- fn_rec(cx, fi);
     $var: int64 sret <- rd(fr, 112);
-    $var: ptr g <- arena_alloc(cx, 80);
+    $var: ptr g <- arena_alloc(cx, 128);
+    mem_zero(g, 128);
     wr(g, 0, arena_alloc(cx, ns * LR_SLOT + LR_SLOT) as int64);
-    wr(g, 8, arena_alloc(cx, LR_EDGES * 24) as int64);
+    wr(g, 8, arena_alloc(cx, LR_EDGES * LR_EDGE_REC) as int64);
     wr(g, 24, arena_alloc(cx, LR_FILLS * 24) as int64);
     wr(g, 40, arena_alloc(cx, n * 8 + 8) as int64);
     wr(g, 64, arena_alloc(cx, ns * 8 + 8) as int64); mem_zero(rd(g, 64) as ptr, ns * 8 + 8);
+    wr(g, 80, arena_alloc(cx, ns * 8 + 8) as int64);
+    wr(g, 88, arena_alloc(cx, n * 8 + 8) as int64);
+    wr(g, 96, arena_alloc(cx, n * 8 + 8) as int64);
+    wr(g, 104, arena_alloc(cx, n * 8 + 8) as int64);
+    wr(g, 112, arena_alloc(cx, n * 8 + 8) as int64);
     # judged until no further region turns out to hold a view (a loop uses a region before the instruction that fills it)
     $var: int64 pass <- 0;
     $var: int64 k <- 0;
     $loop {
         mem_zero(rd(g, 0) as ptr, ns * LR_SLOT + LR_SLOT);
         mem_zero(rd(g, 40) as ptr, n * 8 + 8);
-        wr(g, 16, 0); wr(g, 32, 0); wr(g, 48, 0); wr(g, 56, 0); wr(g, 72, 0);
-        $if (sret == 1) { lrel_flag(g, 0, LR_PARAM | LR_SRET); wr(lrel_slot(g, 0), 8, rd(fr, 16)); }
+        mem_zero(rd(g, 88) as ptr, n * 8 + 8);
+        mem_zero(rd(g, 96) as ptr, n * 8 + 8);
+        mem_zero(rd(g, 104) as ptr, n * 8 + 8);
+        mem_zero(rd(g, 112) as ptr, n * 8 + 8);
+        wr(g, 16, 0); wr(g, 32, 0); wr(g, 48, 0); wr(g, 56, 0); wr(g, 72, 0); wr(g, 120, 0);
+        $if (sret == 1) { lrel_flag(g, 0, LR_PARAM | LR_SRET); lrel_type(cx, g, 0, rd(fr, 16)); }
         k <- 0;
         $while (k < rd(fr, 24)) {
             $var: int64 t <- fn_ptype(fr, k);
-            $if (t >= T_USER && ty_is_ref(cx, t) && lrel_islist(cx, ty_pointee(cx, t))) { lrel_flag(g, sret + k, LR_PARAM); wr(lrel_slot(g, sret + k), 8, ty_pointee(cx, t)); }
+            $if (t >= T_USER && ty_is_ref(cx, t) && lrel_is_container(cx, ty_pointee(cx, t))) { lrel_flag(g, sret + k, LR_PARAM); lrel_type(cx, g, sret + k, ty_pointee(cx, t)); }
             $if (t >= T_USER && ty_is_slice(cx, t) && sret + k < ns) { lrel_flag(g, sret + k, LR_VIEW); wr(rd(g, 64) as ptr, (sret + k) * 8, sret + k + 1); }
             k <- k + 1;
         }
@@ -2808,7 +3265,7 @@ $fn: lrel_apply(ptr cx, int64 fi) -> void {
         pass <- pass + 1;
         $if (pass > 12) { $ret; }
     }
-    # a view of an earlier filling must not be left in a variable: see above
+    # a view of an earlier filling must not be left in a variable
     k <- 0;
     $while (k < ns) {
         $var: int64 v <- lrel_view(g, k);
@@ -2818,9 +3275,9 @@ $fn: lrel_apply(ptr cx, int64 fi) -> void {
         }
         k <- k + 1;
     }
-    lrel_resolve(g);
+    lrel_resolve(cx, g);
     $var: int64 facts <- 0;
-    $if (sret == 1 && lrel_islist(cx, rd(fr, 16)) && !lrel_has(g, 0, LR_BAD) && lrel_has(g, 0, LR_FILL)) { facts <- 1; }
+    $if (sret == 1 && lrel_is_managed(cx, rd(fr, 16)) && !lrel_has(g, 0, LR_BAD) && lrel_has(g, 0, LR_FILL)) { facts <- 1; }
     k <- 0;
     $while (k < rd(fr, 24) && k < MAX_PARAMS) {
         $var: int64 s <- sret + k;
@@ -2837,8 +3294,11 @@ $fn: lrel_apply(ptr cx, int64 fi) -> void {
     $var: int64 count <- 0;
     $var: int64 s <- 0;
     $while (s < ns) {
-        $if (lrel_has(g, s, LR_FILL) && !lrel_has(g, s, LR_BAD | LR_MOVED | LR_PARAM) && lrel_islist(cx, rd(lrel_slot(g, s), 8)) && count < LREL_MAX) {
-            $var: int64 f <- find_method(cx, rd(lrel_slot(g, s), 8), "release", 7);
+        $var: int64 sty <- rd(lrel_slot(g, s), 8);
+        $if (lrel_has(g, s, LR_FILL) && !lrel_has(g, s, LR_BAD | LR_PARAM) && lrel_is_managed(cx, sty) && count < LREL_MAX) {
+            $var: int64 rty <- sty;
+            $if (lrel_has(g, s, LR_WRAP)) { rty <- lrel_wrap_payload(cx, sty); }
+            $var: int64 f <- find_method(cx, rty, "release", 7);
             $if (f >= 0) { wr(rf, s * 8, f + 1); wr(list, count * 8, s); count <- count + 1; }
         }
         s <- s + 1;
