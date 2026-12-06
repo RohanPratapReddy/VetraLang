@@ -1364,3 +1364,18 @@ What remains:
 | checking PIC16 encodings and routines against anything independent | no `gpasm`/`mpasm`, simulator, or board was used |
 | PIC10/PIC12 baseline and PIC16 enhanced mid-range cores; cross-page `PCLATH` trampolines; `--gc-sections`, `-g` | not built |
 | wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |
+
+## Pass of 2026-12-06: `.ARM.exidx` placement, sorting, and `PT_ARM_EXIDX` in `mvc`'s linker
+
+**Untested.** `mvc` rebuilds itself byte for byte; 32-bit Arm (`thumbv7m-none-eabi`) C objects from `clang` (covering `EXIDX_CANTUNWIND`, compact inline unwind entries with `R_ARM_NONE`, and `.ARM.extab` entries with `R_ARM_PREL31`, including deliberately scrambled `.text.*` vs `.ARM.exidx.*` order moving an `.ARM.extab` entry across slots) were linked with `--ld=mvc` (both auto-placed on `--chip=stm32f103c8` and explicitly placed with `__exidx_start`/`__exidx_end`, plus `/DISCARD/`), and inspected with `llvm-readelf-21 -h -l -S -s -u`. Non-`.ARM.exidx` Cortex-M and `/DISCARD/` links stayed byte-identical to the prior `mvc` binary. Nothing was run on hardware or an emulator, and no LLD comparison was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `SHT_ARM_EXIDX` (`0x70000001`) acceptance, auto-placement when unmentioned in script, stable ascending sort by resolved function address with `prel31` recomputation of word0 and `.ARM.extab` word1, `SHT_ARM_EXIDX` section header (`sh_link` + `SHF_LINK_ORDER`), `PT_ARM_EXIDX` (`0x70000001`, `PF_R`) program header, and `__exidx_start`/`__exidx_end` preservation/synthesis (`link_arm.vtra`, `link_image.vtra`, `link_script.vtra`) | page 35, Section 7 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| comparing `.ARM.exidx` output with LLD on a runner | host has no LLD |
+| wider device coverage; further Hexagon relocation forms | as listed above |

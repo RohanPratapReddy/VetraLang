@@ -99,3 +99,223 @@ $fn: lk_apply_arm(ptr cx, ptr ln, ptr f) -> void {
     }
     lk_refuse(cx, f, "a relocation type this linker does not have");
 }
+
+# ---- .ARM.exidx placement, sorting, and ELF metadata (aaelf32.rst, EHABI32) -------------------------------------------------------------
+$fn: lk_is_exidx(ptr ln, ptr u) -> bool {
+    $if (rd(ln, LL_MACHINE) != EM_ARM_MACHINE) { $ret false; }
+    $var: ptr pieces <- rdp(u, LU_PIECES);
+    $var: int64 i <- 0;
+    $while (i < list_len(pieces)) {
+        $if (rd(list_get(pieces, i) as ptr, LS_TYPE) == ELF_ARM_UNWIND) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+# output section index of the code section linked by the first .ARM.exidx piece (for sh_link)
+$fn: lk_exidx_link(ptr ln, ptr u) -> int64 {
+    $var: ptr pieces <- rdp(u, LU_PIECES);
+    $if (list_len(pieces) == 0) { $ret 0; }
+    $var: ptr s <- list_get(pieces, 0) as ptr;
+    $var: ptr o <- rdp(s, LS_OBJECT);
+    $var: int64 tidx <- rd(s, LS_LINK);
+    $if (tidx <= 0 || tidx >= rd(o, LO_COUNT)) { $ret 0; }
+    $var: ptr target <- lk_record(o, tidx);
+    $if (!lk_placed(target)) { $ret 0; }
+    $var: ptr out <- rdp(target, LS_OUT);
+    $if (rd(out, LU_SIZE) == 0) { $ret 0; }
+    $ret lk_section_number(ln, out);
+}
+# defines __exidx_start / __exidx_end if referenced and not already defined by the script or an object
+$fn: lk_exidx_define_if_missing(ptr cx, ptr ln, ptr name, int64 v) -> void {
+    $var: ptr found <- map_find(rdp(ln, LL_MAP), sym_of(cx, name));
+    $if (found as int64 == 0) { $ret; }
+    $var: ptr g <- rdp(found, 0);
+    $if (rd(g, LG_KIND) == LK_UNDEFINED) {
+        wr(g, LG_KIND, LK_SCRIPT);
+        wr(g, LG_VALUE, v);
+    }
+}
+# auto-places unplaced SHT_ARM_EXIDX input sections into a synthesized .ARM.exidx output section
+$fn: lk_exidx_auto(ptr cx, ptr ln) -> void {
+    $if (rd(ln, LL_MACHINE) != EM_ARM_MACHINE) { $ret; }
+    $var: ptr pending <- list_new(cx);
+    $var: int64 max_align <- 4;
+    $var: ptr objects <- rdp(ln, LL_OBJECTS);
+    $var: int64 i <- 0;
+    $while (i < list_len(objects)) {
+        $var: ptr o <- list_get(objects, i) as ptr;
+        $var: int64 k <- 1;
+        $while (k < rd(o, LO_COUNT)) {
+            $var: ptr s <- lk_record(o, k);
+            k <- k + 1;
+            $if (rd(s, LS_TYPE) == ELF_ARM_UNWIND && (rd(s, LS_FLAGS) & ELF_ALLOC) != 0 && rd(s, LS_SIZE) != 0 && rdp(s, LS_OUT) as int64 == 0) {
+                list_push(cx, pending, s as int64);
+                $if (rd(s, LS_ALIGN) > max_align) { max_align <- rd(s, LS_ALIGN); }
+            }
+        }
+        i <- i + 1;
+    }
+    $if (list_len(pending) != 0) {
+        $var: ptr region <- 0 as ptr;
+        $var: ptr regions <- rdp(ln, LL_REGIONS);
+        i <- 0;
+        $while (i < list_len(regions)) {
+            $var: ptr r <- list_get(regions, i) as ptr;
+            $if (str_eq(rdp(r, LR_NAME), "code")) { region <- r; }
+            i <- i + 1;
+        }
+        $if (region as int64 == 0 && list_len(regions) > 0) { region <- list_get(regions, 0) as ptr; }
+        $var: int64 start <- 0;
+        $if (region as int64 != 0) {
+            start <- (rd(region, LR_NEXT) + max_align - 1) // max_align * max_align;
+        } $else {
+            $var: ptr all <- rdp(ln, LL_OUTPUTS);
+            i <- 0;
+            $while (i < list_len(all)) {
+                $var: ptr have <- list_get(all, i) as ptr;
+                $if ((rd(have, LU_FLAGS) & ELF_ALLOC) != 0 && rd(have, LU_SIZE) != 0) {
+                    $var: int64 end <- rd(have, LU_ADDRESS) + rd(have, LU_SIZE);
+                    $if (end > start) { start <- end; }
+                }
+                i <- i + 1;
+            }
+            start <- (start + max_align - 1) // max_align * max_align;
+        }
+        $var: ptr u <- alloc(cx, LU_BYTES);
+        wrp(u, LU_NAME, ".ARM.exidx");
+        wr(u, LU_ADDRESS, start);
+        wr(u, LU_LOAD, start);
+        wr(u, LU_EMPTY, 0);
+        wrp(u, LU_PIECES, list_new(cx));
+        wrp(u, LU_WORDS, list_new(cx));
+        wr(u, LU_FLAGS, ELF_ALLOC);
+        wr(u, LU_ALIGN, max_align);
+        $var: int64 dot <- start;
+        i <- 0;
+        $while (i < list_len(pending)) {
+            $var: ptr s <- list_get(pending, i) as ptr;
+            $var: int64 to <- rd(s, LS_ALIGN);
+            $if (to < 4) { to <- 4; }
+            dot <- (dot + to - 1) // to * to;
+            wr(s, LS_ADDRESS, dot);
+            wrp(s, LS_OUT, u);
+            list_push(cx, rdp(u, LU_PIECES), s as int64);
+            dot <- dot + rd(s, LS_SIZE);
+            i <- i + 1;
+        }
+        wr(u, LU_SIZE, dot - start);
+        $if (region as int64 != 0) { ls_fill(cx, region, start, rd(u, LU_SIZE), ".ARM.exidx"); }
+        list_push(cx, rdp(ln, LL_OUTPUTS), u as int64);
+    }
+    # provide __exidx_start / __exidx_end for any placed .ARM.exidx output section if referenced and undefined
+    $var: ptr all <- rdp(ln, LL_OUTPUTS);
+    i <- 0;
+    $while (i < list_len(all)) {
+        $var: ptr u <- list_get(all, i) as ptr;
+        $if (lk_is_exidx(ln, u) && rd(u, LU_SIZE) != 0) {
+            lk_exidx_define_if_missing(cx, ln, "__exidx_start", rd(u, LU_ADDRESS));
+            lk_exidx_define_if_missing(cx, ln, "__exidx_end", rd(u, LU_ADDRESS) + rd(u, LU_SIZE));
+        }
+        i <- i + 1;
+    }
+}
+# sorts every placed .ARM.exidx output section by ascending resolved function address and recomputes prel31 offsets
+$fn: lk_exidx_sort(ptr cx, ptr ln) -> void {
+    $if (rd(ln, LL_MACHINE) != EM_ARM_MACHINE) { $ret; }
+    $var: ptr all <- rdp(ln, LL_OUTPUTS);
+    $var: int64 ui <- 0;
+    $while (ui < list_len(all)) {
+        $var: ptr u <- list_get(all, ui) as ptr;
+        ui <- ui + 1;
+        $if (!lk_is_exidx(ln, u) || rd(u, LU_SIZE) == 0) { $continue; }
+        $var: ptr pieces <- rdp(u, LU_PIECES);
+        $var: int64 total <- 0;
+        $var: int64 pi <- 0;
+        $while (pi < list_len(pieces)) {
+            $var: ptr s <- list_get(pieces, pi) as ptr;
+            $if (rd(s, LS_TYPE) != ELF_ARM_UNWIND) { lk_die("an .ARM.exidx output section mixes unwind and non-unwind inputs: ", rdp(u, LU_NAME), ""); }
+            $if (rd(s, LS_SIZE) % 8 != 0) { lk_die("an .ARM.exidx input section whose size is not a multiple of 8 bytes: ", rdp(s, LS_NAME), ""); }
+            total <- total + rd(s, LS_SIZE);
+            pi <- pi + 1;
+        }
+        $if (list_len(rdp(u, LU_WORDS)) != 0 || rd(u, LU_SIZE) % 8 != 0 || total != rd(u, LU_SIZE)) {
+            lk_die("an .ARM.exidx output section must contain only contiguous 8-byte unwind entries: ", rdp(u, LU_NAME), "");
+        }
+        $var: int64 n <- rd(u, LU_SIZE) // 8;
+        $if (n <= 1) { $continue; }
+        $var: int64 base <- rd(u, LU_ADDRESS);
+        $var: ptr data <- rdp(u, LU_DATA);
+        # each record: [0]=fn_addr (u32), [8]=old_addr, [16]=w0, [24]=w1
+        $var: ptr a <- alloc(cx, n * 32);
+        $var: ptr tmp <- alloc(cx, n * 32);
+        $var: int64 i <- 0;
+        $while (i < n) {
+            $var: int64 old_addr <- base + i * 8;
+            $var: int64 w0 <- lk_u32(data + i * 8);
+            $var: int64 w1 <- lk_u32(data + i * 8 + 4);
+            $var: int64 fn_addr <- (old_addr + lk_sign(w0, 31)) & 4294967295;
+            wr(a + i * 32, 0, fn_addr);
+            wr(a + i * 32, 8, old_addr);
+            wr(a + i * 32, 16, w0);
+            wr(a + i * 32, 24, w1);
+            i <- i + 1;
+        }
+        # stable bottom-up merge sort by ascending fn_addr
+        $var: int64 width <- 1;
+        $while (width < n) {
+            $var: int64 left <- 0;
+            $while (left < n) {
+                $var: int64 mid <- left + width;
+                $if (mid > n) { mid <- n; }
+                $var: int64 right <- left + width * 2;
+                $if (right > n) { right <- n; }
+                $var: int64 p <- left;
+                $var: int64 q <- mid;
+                $var: int64 out <- left;
+                $while (p < mid && q < right) {
+                    $if (rd(a + p * 32, 0) <= rd(a + q * 32, 0)) {
+                        mem_copy(tmp + out * 32, a + p * 32, 32);
+                        p <- p + 1;
+                    } $else {
+                        mem_copy(tmp + out * 32, a + q * 32, 32);
+                        q <- q + 1;
+                    }
+                    out <- out + 1;
+                }
+                $while (p < mid) {
+                    mem_copy(tmp + out * 32, a + p * 32, 32);
+                    p <- p + 1;
+                    out <- out + 1;
+                }
+                $while (q < right) {
+                    mem_copy(tmp + out * 32, a + q * 32, 32);
+                    q <- q + 1;
+                    out <- out + 1;
+                }
+                left <- right;
+            }
+            mem_copy(a, tmp, n * 32);
+            width <- width * 2;
+        }
+        # write sorted entries back, adjusting prel31 offsets relative to each new slot address
+        i <- 0;
+        $while (i < n) {
+            $var: int64 old_addr <- rd(a + i * 32, 8);
+            $var: int64 w0 <- rd(a + i * 32, 16);
+            $var: int64 w1 <- rd(a + i * 32, 24);
+            $var: int64 new_addr <- base + i * 8;
+            $var: int64 delta <- old_addr - new_addr;
+            $var: int64 off0 <- lk_sign(w0, 31) + delta;
+            $if (off0 < -1073741824 || off0 > 1073741823) { lk_die("an .ARM.exidx function offset overflows prel31 after sorting: ", rdp(u, LU_NAME), ""); }
+            lk_put32(data + i * 8, (w0 & 2147483648) | (off0 & 2147483647));
+            $if ((w1 & 2147483648) == 0 && w1 != 1) {
+                $var: int64 off1 <- lk_sign(w1, 31) + delta;
+                $if (off1 < -1073741824 || off1 > 1073741823) { lk_die("an .ARM.exidx extab offset overflows prel31 after sorting: ", rdp(u, LU_NAME), ""); }
+                lk_put32(data + i * 8 + 4, off1 & 2147483647);
+            } $else {
+                lk_put32(data + i * 8 + 4, w1);
+            }
+            i <- i + 1;
+        }
+    }
+}

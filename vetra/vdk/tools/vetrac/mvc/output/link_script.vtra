@@ -262,7 +262,8 @@ $fn: ls_take(ptr cx, ptr ln, ptr t, ptr u, ptr patterns) -> void {
             $var: int64 type <- rd(s, LS_TYPE);
             k <- k + 1;
             $if (rdp(s, LS_OUT) as int64 != 0) { $continue; }
-            $if (type != ELF_PROGBITS && type != ELF_NOBITS && type != ELF_NOTE && type != ELF_ARM_UNWIND && !(u as int64 == 0)) { $continue; }
+            $var: bool unwind <- rd(ln, LL_MACHINE) == EM_ARM_MACHINE && type == ELF_ARM_UNWIND;
+            $if (type != ELF_PROGBITS && type != ELF_NOBITS && type != ELF_NOTE && !unwind && !(u as int64 == 0)) { $continue; }
             $var: int64 j <- 0;
             $var: bool taken <- false;
             $while (j < list_len(patterns)) {

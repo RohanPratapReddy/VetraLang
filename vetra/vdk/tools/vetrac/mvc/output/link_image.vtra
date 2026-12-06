@@ -160,13 +160,7 @@ $fn: lk_complete(ptr cx, ptr ln) -> void {
             $var: ptr s <- lk_record(o, k);
             k <- k + 1;
             $if ((rd(s, LS_FLAGS) & ELF_ALLOC) != 0 && rd(s, LS_SIZE) != 0 && rdp(s, LS_OUT) as int64 == 0) {
-                $if (rd(ln, LL_MACHINE) == EM_ARM_MACHINE && rd(s, LS_TYPE) == ELF_ARM_UNWIND) {
-                    lk_die("the unwind index table of an object (.ARM.exidx) must be sorted by the addresses of the code, which this linker does not do: name it under /DISCARD/ in the script, or use another linker: ", rdp(o, LO_PATH), "");
-                }
                 lk_die("no pattern of the script takes this section, which occupies memory: ", rdp(s, LS_NAME), "");
-            }
-            $if (rd(ln, LL_MACHINE) == EM_ARM_MACHINE && rd(s, LS_TYPE) == ELF_ARM_UNWIND && rd(s, LS_SIZE) != 0 && lk_placed(s)) {
-                lk_die("the unwind index table of an object (.ARM.exidx) must be sorted by the addresses of the code, which this linker does not do: name it under /DISCARD/ in the script, or use another linker: ", rdp(o, LO_PATH), "");
             }
         }
         i <- i + 1;
@@ -236,12 +230,15 @@ $fn: lk_section_header(ptr cx, ptr ln, ptr h, int64 name, int64 type, int64 flag
     lk_add32(cx, ln, h, name); lk_add32(cx, ln, h, type); lk_addw(cx, ln, h, flags); lk_addw(cx, ln, h, address); lk_addw(cx, ln, h, offset);
     lk_addw(cx, ln, h, size); lk_add32(cx, ln, h, link); lk_add32(cx, ln, h, info); lk_addw(cx, ln, h, to); lk_addw(cx, ln, h, entry);
 }
-$fn: lk_program_header(ptr cx, ptr ln, ptr h, int64 offset, int64 address, int64 load, int64 held, int64 size, int64 rights) -> void {
-    lk_add32(cx, ln, h, 1);
+$fn: lk_program_header_typed(ptr cx, ptr ln, ptr h, int64 ptype, int64 offset, int64 address, int64 load, int64 held, int64 size, int64 rights, int64 align) -> void {
+    lk_add32(cx, ln, h, ptype);
     $if (rd(ln, LL_WIDE) != 0) { lk_add32(cx, ln, h, rights); }
     lk_addw(cx, ln, h, offset); lk_addw(cx, ln, h, address); lk_addw(cx, ln, h, load); lk_addw(cx, ln, h, held); lk_addw(cx, ln, h, size);
     $if (rd(ln, LL_WIDE) == 0) { lk_add32(cx, ln, h, rights); }
-    lk_addw(cx, ln, h, 1);
+    lk_addw(cx, ln, h, align);
+}
+$fn: lk_program_header(ptr cx, ptr ln, ptr h, int64 offset, int64 address, int64 load, int64 held, int64 size, int64 rights) -> void {
+    lk_program_header_typed(cx, ln, h, 1, offset, address, load, held, size, rights, 1);
 }
 $fn: lk_symbol_entry(ptr cx, ptr ln, ptr b, int64 name, int64 value, int64 size, int64 info, int64 section) -> void {
     lk_add32(cx, ln, b, name);
@@ -300,13 +297,17 @@ $fn: lk_elf(ptr cx, ptr ln, int64 entry) -> ptr {
         $var: ptr u <- list_get(all, i) as ptr;
         $if (rd(u, LU_SIZE) != 0) {
             sections <- sections + 1;
-            $if ((rd(u, LU_FLAGS) & ELF_ALLOC) != 0) { loaded <- loaded + 1; }
+            $if ((rd(u, LU_FLAGS) & ELF_ALLOC) != 0) {
+                loaded <- loaded + 1;
+                $if (lk_is_exidx(ln, u) && rd(u, LU_EMPTY) == 0) { loaded <- loaded + 1; }
+            }
         }
         i <- i + 1;
     }
     $var: ptr body <- buf_new(cx, 65536);
     $var: ptr headers <- buf_new(cx, 4096);
     $var: ptr programs <- buf_new(cx, 1024);
+    $var: ptr extra_programs <- buf_new(cx, 128);
     $var: ptr names <- buf_new(cx, 1024);
     buf_byte(cx, names, 0);
     lk_zeros(cx, headers, header);
@@ -318,10 +319,20 @@ $fn: lk_elf(ptr cx, ptr ln, int64 entry) -> ptr {
         $if (rd(u, LU_SIZE) == 0) { $continue; }
         $while ((start + buf_len(body)) % word != 0) { buf_byte(cx, body, 0); }
         $var: int64 offset <- start + buf_len(body);
+        $var: bool exidx <- lk_is_exidx(ln, u);
         $var: bool empty <- rd(u, LU_EMPTY) != 0 && (rd(u, LU_FLAGS) & ELF_ALLOC) != 0;
         $var: int64 type <- ELF_PROGBITS;
-        $if (empty) { type <- ELF_NOBITS; } $else { buf_bytes(cx, body, rdp(u, LU_DATA), rd(u, LU_SIZE)); }
-        lk_section_header(cx, ln, headers, lk_name_in(cx, names, rdp(u, LU_NAME)), type, rd(u, LU_FLAGS), rd(u, LU_ADDRESS), offset, rd(u, LU_SIZE), 0, 0, rd(u, LU_ALIGN), 0);
+        $var: int64 flags <- rd(u, LU_FLAGS);
+        $var: int64 link <- 0;
+        $if (empty) { type <- ELF_NOBITS; } $else {
+            $if (exidx) {
+                type <- ELF_ARM_UNWIND;
+                link <- lk_exidx_link(ln, u);
+                $if (link != 0) { flags <- flags | 128; }
+            }
+            buf_bytes(cx, body, rdp(u, LU_DATA), rd(u, LU_SIZE));
+        }
+        lk_section_header(cx, ln, headers, lk_name_in(cx, names, rdp(u, LU_NAME)), type, flags, rd(u, LU_ADDRESS), offset, rd(u, LU_SIZE), link, 0, rd(u, LU_ALIGN), 0);
         $if ((rd(u, LU_FLAGS) & ELF_ALLOC) != 0) {
             $var: int64 held <- rd(u, LU_SIZE);
             $if (empty) { held <- 0; }
@@ -329,8 +340,12 @@ $fn: lk_elf(ptr cx, ptr ln, int64 entry) -> ptr {
             $if ((rd(u, LU_FLAGS) & ELF_WRITE) != 0) { rights <- rights + 2; }
             $if ((rd(u, LU_FLAGS) & ELF_EXECUTE) != 0) { rights <- rights + 1; }
             lk_program_header(cx, ln, programs, offset, rd(u, LU_ADDRESS), rd(u, LU_LOAD), held, rd(u, LU_SIZE), rights);
+            $if (exidx && !empty) {
+                lk_program_header_typed(cx, ln, extra_programs, ELF_ARM_UNWIND, offset, rd(u, LU_ADDRESS), rd(u, LU_LOAD), rd(u, LU_SIZE), rd(u, LU_SIZE), 4, rd(u, LU_ALIGN));
+            }
         }
     }
+    $if (buf_len(extra_programs) != 0) { buf_bytes(cx, programs, buf_data(extra_programs), buf_len(extra_programs)); }
     # the symbols: first the local ones of the objects (among them the marks that tell code from data), then the global ones
     $var: ptr symbols <- buf_new(cx, 4096);
     $var: ptr strings <- buf_new(cx, 4096);
@@ -453,11 +468,13 @@ $fn: lk_run(ptr cx, ptr cf, ptr object, ptr output) -> bool {
         i <- i + 1;
     }
     ls_run(cx, ln, rdp(cf, CF_SCRIPT) as ptr);
+    lk_exidx_auto(cx, ln);
     lk_debugging(cx, ln);
     lk_complete(cx, ln);
     lk_contents(cx, ln);
     i <- 0;
     $while (i < list_len(objects)) { lk_relocate(cx, ln, list_get(objects, i) as ptr); i <- i + 1; }
+    lk_exidx_sort(cx, ln);
     $var: ptr name <- rdp(cf, CF_ENTRY);
     $if (name as int64 == 0) { name <- rdp(ln, LL_ENTRY); }
     $var: int64 entry <- 0;
