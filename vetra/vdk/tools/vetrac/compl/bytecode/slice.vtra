@@ -111,7 +111,9 @@ $fn: slice_source(ptr cx, int64 t, int64 addr, ptr out) -> bool {
     $if (t == str_type(cx)) { elem <- T_U8; }
     $else $if (ty_is_slice(cx, t) || ty_instance_of(cx, t, "$list")) { elem <- ty_first_arg(cx, t); }
     $if (elem < 0) { $ret false; }
-    wr(out, 0, vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, addr, 0, 0));
+    $var: int64 data <- vir_def(cx, VO_LOAD | (T_PTR <&s 8), T_PTR, addr, 0, 0);
+    $if (ty_instance_of(cx, t, "$list")) { own_note_listview(cx, data); }
+    wr(out, 0, data);
     wr(out, 8, vir_def(cx, VO_LOAD | (T_U64 <&s 8), T_U64, ptr_plus(cx, addr, 8), 0, 0));
     wr(out, 16, elem);
     $ret true;

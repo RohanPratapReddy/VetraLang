@@ -3066,6 +3066,9 @@ $const: int64 C_OWN_EV <- 3344;
 $const: int64 C_OWN_NEV <- 3352;
 $const: int64 C_CLOS <- 3360;
 $const: int64 C_NCLOS <- 3368;
+$const: int64 C_LVIEW <- 4784;
+$const: int64 C_NLVIEW <- 4792;
+$const: int64 C_SPWAIT <- 4800;
 $const: int64 C_SAWLT <- 3376;
 $const: int64 C_OWNDECL <- 3384;
 # a declaration whose type and name a container header gave (bytecode/declarations.vtra): ty, name, name length, place
@@ -12236,7 +12239,11 @@ $fn: stmt_ret(ptr cx) -> void {
         $var: int64 rat <- rd(cx, L_START);
         # a function declared "-> &[T]" hands a reading view on; one declared "-> [T]" gives its caller a view that may be written through
         $var: bool shared <- rd(cx, P_FN) >= 0 && ((rd(fn_rec(cx, rd(cx, P_FN)), FN_SHSLICES) >&s FN_RET_SHARED) & 1) != 0;
-        $if (!shared && rty >= T_USER && ty_is_slice(cx, rty) && !ty_is_reading(cx, rty) && own_declared_view(cx)) { own_view_diag(cx, rat); shared <- true; }
+        $if (!shared && rty >= T_USER && ty_is_slice(cx, rty) && !ty_is_reading(cx, rty)) {
+            $var: int64 rfrom <- slw_source(cx);
+            $if (rfrom < 0) { own_view_diag(cx, rat); shared <- true; }
+            $else $if (rfrom > 0) { slw_mark(cx, rfrom); }
+        }
         $if (rty >= T_USER && ty_is_tuple(cx, rty) && tok_is_op(cx, op1(91))) {
             # "$ret [a, b];" gives a tuple result too
             lex_next(cx);
@@ -13752,6 +13759,7 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
     $var: int64 keep_evb <- rd(cx, C_EVBASE);
     wr(cx, C_EVBASE, ev0);
     $var: int64 c0 <- rd(cx, C_NCLOS);
+    $var: int64 lv0 <- rd(cx, C_NLVIEW);
     $var: int64 mark <- vir_begin(cx, fi);
     $var: int64 keep_ops <- rd(cx, P_OPSP);
     $var: int64 keep_loops <- rd(cx, P_LOOPD);
@@ -13825,8 +13833,8 @@ $fn: function_rest(ptr cx, int64 fi, int64 err0, int64 kind) -> void {
         }
     }
     $if (rd(cx, C_ERRORS) == err0) { sec_check(cx, fi); }
-    $if (rd(cx, C_ERRORS) == err0) { own_check(cx, fi, ev0, c0); }
-    wr(cx, C_OWN_NEV, ev0); wr(cx, C_NCLOS, c0); wr(cx, C_EVBASE, keep_evb);
+    $if (rd(cx, C_ERRORS) == err0) { own_check(cx, fi, ev0, c0, lv0); }
+    wr(cx, C_OWN_NEV, ev0); wr(cx, C_NCLOS, c0); wr(cx, C_NLVIEW, lv0); wr(cx, C_EVBASE, keep_evb);
     $if (rd(cx, C_ERRORS) == err0) { lrel_apply(cx, fi); }
     $if (rd(cx, C_ERRORS) == err0) {
         $if (vir_verify(cx, fi) == 0) { vbf_add_function(cx, fi); }

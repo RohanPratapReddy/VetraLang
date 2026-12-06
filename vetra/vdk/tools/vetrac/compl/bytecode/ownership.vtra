@@ -576,6 +576,11 @@ $fn: global_holds_reading(ptr cx) -> bool {
     $if (ci < 0 || rd(const_rec(cx, ci), 56) != 1) { $ret false; }
     $ret ty_holds_reading(cx, rd(const_rec(cx, ci), 16), 0);
 }
+# the token here names a $const (read-only value or aggregate, not a mutable $static)
+$fn: const_is_readonly(ptr cx) -> bool {
+    $var: int64 ci <- const_find(cx, tok_ptr(cx), tok_len(cx));
+    $ret ci >= 0 && rd(const_rec(cx, ci), 56) != 1;
+}
 # is the method declared "-> &[T]"
 $fn: method_gives_view(ptr cx, int64 mi) -> bool {
     $var: ptr r <- fn_rec(cx, mi);
@@ -589,13 +594,23 @@ $fn: own_walk(ptr cx, ptr w) -> bool {
     $while (tok_is_op(cx, op1(42)) || tok_is_op(cx, op1(40))) { $if (tok_is_op(cx, op1(42))) { wr(w, OW_INNER, 1); } lex_next(cx); }
     $if (rd(cx, L_KIND) != K_IDENT && !at_word(cx, "$cslf")) { $ret false; }
     $var: int64 li <- loc_find(cx, tok_ptr(cx), tok_len(cx));
+    $var: bool captured <- false;
+    $if (li < 0 && rd(cx, P_LAMDEPTH) >= 1 && rd(cx, P_CAPS) != 0 && loc_find(cx, "$env", 4) >= 0) {
+        $var: int64 oi <- rd(cx, Y_LOC_BASE) - 1;
+        $while (oi >= rd(cx, C_PBASE) && !(rd(loc_rec(cx, oi), 8) == tok_len(cx) && mem_eq(rd(loc_rec(cx, oi), 0) as ptr, tok_ptr(cx), tok_len(cx)))) { oi <- oi - 1; }
+        $if (oi >= rd(cx, C_PBASE)) { li <- oi; captured <- true; }
+    }
     $var: int64 t <- T_ERR;
     $if (li >= 0) {
-        $if (at_word(cx, "$cslf")) { wr(w, OW_SELF, 1); }
+        $if (!captured && at_word(cx, "$cslf")) { wr(w, OW_SELF, 1); }
         $var: int64 mark <- rd(loc_rec(cx, li), LOC_SHSLICE);
         $if (mark == 1) { wr(w, OW_SLICE, 1); }
-        $if (mark >= 2) { wr(w, OW_PARAM, mark - 1); }
+        $if (!captured && mark >= 2) { wr(w, OW_PARAM, mark - 1); }
         t <- rd(loc_rec(cx, li), 16);
+        lex_next(cx);
+    } $else $if (const_is_readonly(cx)) {
+        t <- rd(const_rec(cx, const_find(cx, tok_ptr(cx), tok_len(cx))), 16);
+        wr(w, OW_SHARED, 1);
         lex_next(cx);
     } $else $if (global_holds_reading(cx)) {
         t <- rd(const_rec(cx, const_find(cx, tok_ptr(cx), tok_len(cx))), 16);
@@ -858,6 +873,20 @@ $fn: clos_note(ptr cx, int64 temp) -> void {
     wr(rd(cx, C_CLOS) as ptr, n * 8, temp);
     wr(cx, C_NCLOS, n + 1);
 }
+# the temporary temp is the data pointer loaded from a $list in slice_source: if the list is local, temp borrows it (VF-59)
+$fn: own_note_listview(ptr cx, int64 temp) -> void {
+    $if (!own_strict(cx)) { $ret; }
+    $if (rd(cx, C_LVIEW) == 0) { wr(cx, C_LVIEW, perm_alloc(cx, CLOS_MAX * 8) as int64); }
+    $var: int64 n <- rd(cx, C_NLVIEW);
+    $if (n >= CLOS_MAX) { own_full(cx, rd(cx, L_START), "the function has more list views than the analysis records"); $ret; }
+    wr(rd(cx, C_LVIEW) as ptr, n * 8, temp);
+    wr(cx, C_NLVIEW, n + 1);
+}
+$fn: own_is_listview(ptr cx, int64 lv0, int64 dst) -> bool {
+    $var: int64 i <- lv0;
+    $while (i < rd(cx, C_NLVIEW)) { $if (rd(rd(cx, C_LVIEW) as ptr, i * 8) == dst) { $ret true; } i <- i + 1; }
+    $ret false;
+}
 
 # the basic blocks of the finished function: block of every instruction in iblk, first instruction of every block in bstart; returns the number of blocks
 $fn: own_blocks(ptr cx, ptr iblk, ptr bstart) -> int64 {
@@ -1045,6 +1074,7 @@ $fn: own_lies_in(ptr cx, int64 q, int64 want, int64 depth) -> bool {
     $if (q == want) { $ret true; }
     $if (q < T_USER || depth > 8 || ty_is_ref(cx, q) || ty_is_slice(cx, q)) { $ret false; }
     $if (ty_kind(cx, q) == TK_ARRAY) { $ret own_lies_in(cx, ty_pointee(cx, q), want, depth + 1); }
+    $if (ty_instance_of(cx, q, "$list")) { $ret own_lies_in(cx, ty_first_arg(cx, q), want, depth + 1); }
     $var: int64 i <- 0;
     $while (i < own_parts(cx, q)) {
         $if (own_lies_in(cx, own_part(cx, q, i), want, depth + 1)) { $ret true; }
@@ -1164,11 +1194,11 @@ $const: int64 KEEP_REC <- 40;
 $const: int64 KEEP_INTO <- 16;
 $fn: keep_state(ptr cx) -> ptr {
     $if (rd(cx, C_KEEP) == 0) {
-        $var: ptr s <- perm_alloc(cx, 128);
-        mem_zero(s, 128);
+        $var: ptr s <- perm_alloc(cx, 152);
+        mem_zero(s, 152);
         wr(s, 0, perm_alloc(cx, MAX_FNS * 32) as int64);
         $var: int64 at <- 8;
-        $while (at < 128) { wr(s, at, perm_alloc(cx, 256 * KEEP_REC) as int64); wr(s, at + 16, 256); at <- at + 24; }
+        $while (at < 152) { wr(s, at, perm_alloc(cx, 256 * KEEP_REC) as int64); wr(s, at + 16, 256); at <- at + 24; }
         wr(cx, C_KEEP, s as int64);
     }
     $ret rd(cx, C_KEEP) as ptr;
@@ -1223,6 +1253,39 @@ $fn: keep_holder(ptr cx, int64 fi) -> bool {
     $var: int64 i <- rd(s, 112) - 1;
     $while (i >= 0) { $if (rd(rd(s, 104) as ptr, i * KEEP_REC) == fi) { $ret true; } i <- i - 1; }
     $ret false;
+}
+# the closure body lf of an async or generator function fi: its parameter 0 ($env) holds the captured parameters of fi (VF-03, VF-60)
+$fn: own_note_body(ptr cx, int64 lf, int64 fi) -> void {
+    $if (!own_strict(cx)) { $ret; }
+    $var: ptr e <- keep_record(cx, 128);
+    wr(e, 0, lf); wr(e, 8, fi);
+}
+$fn: keep_is_body(ptr cx, int64 lf) -> bool {
+    $if (rd(cx, C_KEEP) == 0) { $ret false; }
+    $var: ptr s <- keep_state(cx);
+    $var: int64 i <- rd(s, 136) - 1;
+    $while (i >= 0) { $if (rd(rd(s, 128) as ptr, i * KEEP_REC) == lf) { $ret true; } i <- i - 1; }
+    $ret false;
+}
+# link every captured borrowing parameter of async/generator function fi to parameter 0 ($env) of its body lf
+$fn: keep_body_link(ptr cx, int64 fi, int64 lf, ptr caps, int64 ncaps) -> void {
+    $if (!own_strict(cx) || ncaps <= 0) { $ret; }
+    $var: ptr fr <- fn_rec(cx, fi);
+    $var: int64 np <- rd(fr, 24);
+    $var: int64 base <- rd(cx, Y_LOC_BASE);
+    $var: int64 ci <- 0;
+    $while (ci < ncaps) {
+        $var: int64 cslot <- rd(caps, ci * 16);
+        $var: int64 p <- 0;
+        $while (p < np && p < 62 && base + p < rd(cx, Y_LOC_COUNT)) {
+            $if (rd(loc_rec(cx, base + p), 24) == cslot && own_may_borrow(cx, fn_ptype(fr, p), 0)) {
+                $var: ptr e <- keep_record(cx, 8);
+                wr(e, 0, fi); wr(e, 8, 1 <&s p); wr(e, 16, 1 <&s p); wr(e, 24, lf); wr(e, 32, 0);
+            }
+            p <- p + 1;
+        }
+        ci <- ci + 1;
+    }
 }
 # a call of fn "cr" with the arguments collected in "args": does its handle or iterator result hold something that borrows
 $fn: own_holds_arg(ptr cx, ptr t, ptr region, ptr held, int64 x, int64 p) -> bool {
@@ -1335,7 +1398,7 @@ $fn: keep_step(ptr cx, ptr k, int64 fi, ptr r, ptr args, int64 nargs, ptr t, ptr
         kor(k, 0, dst, kget(k, 16, imm));
         kor(k, 8, dst, kget(k, 24, imm));
         $var: int64 p <- imm - sret;
-        $if (p >= 0 && p < rd(fr, 24) && p < 62 && own_may_borrow(cx, fn_ptype(fr, p), 0)) { kor(k, 0, dst, 1 <&s p); }
+        $if (p >= 0 && p < rd(fr, 24) && p < 62 && (own_may_borrow(cx, fn_ptype(fr, p), 0) || (p == 0 && keep_is_body(cx, fi)))) { kor(k, 0, dst, 1 <&s p); }
         $if (agret && imm == 0) { kor(k, 48, dst, 1); }
     }
     $else $if (op == VO_STLOC) { kor(k, 16, imm, kget(k, 0, a)); kor(k, 24, imm, kget(k, 8, a)); }
@@ -1402,6 +1465,7 @@ $fn: keep_call(ptr cx, ptr k, int64 fi, ptr r, int64 callee, ptr cr, ptr args, i
         $if (!byref) { ac <- ac | aa; aa <- 0; }
         alla <- alla | aa; allc <- allc | ac;
         $var: bool laddr <- byref && (rd(t, x * 8) & (OE_LOCAL | OE_RAW)) == OE_LOCAL;
+        $if (laddr && ty_instance_of(cx, ty_pointee(cx, p), "$list")) { lcont <- true; }
         $if (pass_no != 1) { $continue; }
         $if (store) {
             # a list or table that stays, or is reached through a parameter, takes the value
@@ -1773,7 +1837,7 @@ $fn: hl_verify(ptr cx) -> void {
 
 # taint of a value: 1 it is (or holds) a closure that captured by reference, 2 it is the address of a local of this function. 4 marks an address that
 # was cast to a raw pointer or number, 8 (in what a region holds) a reference that was not
-$fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
+$fn: own_escapes(ptr cx, int64 fi, int64 c0, int64 lv0) -> void {
     $var: int64 rty <- rd(fn_rec(cx, fi), 16);
     $var: bool refret <- rty >= T_USER && ty_is_ref(cx, rty);
     $var: bool strict <- own_strict(cx);
@@ -1823,6 +1887,9 @@ $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
                     # a number read out of such storage is not a reference
                     $if (rd(r, 8) != T_PTR) { h <- h & OE_CLOSURE; }
                     wr(t, dst * 8, h);
+                }
+                $if (strict && own_is_listview(cx, lv0, dst) && (rd(region, a * 8) != 0 || (rd(t, a * 8) & (OE_LOCAL | OE_RAW)) == OE_LOCAL)) {
+                    wr(t, dst * 8, (rd(t, dst * 8) & ~OE_RAW) | OE_LOCAL);
                 }
             }
             $else $if (op == VO_STORE || op == VO_MEMCPY) {
@@ -1901,10 +1968,10 @@ $fn: own_escapes(ptr cx, int64 fi, int64 c0) -> void {
     $if (strict) { hl_handles(cx, fi, region); }
 }
 # the checks on a finished function; its events and closures are forgotten
-$fn: own_check(ptr cx, int64 fi, int64 ev0, int64 c0) -> void {
+$fn: own_check(ptr cx, int64 fi, int64 ev0, int64 c0, int64 lv0) -> void {
     $var: int64 mark <- arena_mark(cx);
     $if (rd(cx, C_OWN_NEV) > ev0) { own_moves(cx, ev0); }
-    own_escapes(cx, fi, c0);
+    own_escapes(cx, fi, c0, lv0);
     hl_calls(cx, fi);
     arena_release(cx, mark);
 }
@@ -2128,9 +2195,11 @@ $fn: own_view_store_check(ptr cx) -> void {
     $var: int64 at <- rd(cx, L_START);
     $var: ptr sv <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, sv);
+    $var: bool amp <- false;
+    $var: bool mut <- false;
     $if (tok_is_op(cx, op1(38))) {
-        lex_next(cx);
-        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); }
+        lex_next(cx); amp <- true;
+        $if (rd(cx, L_KIND) == K_IDENT && name_is(tok_ptr(cx), tok_len(cx), "mut")) { lex_next(cx); mut <- true; }
     }
     $var: ptr w <- arena_alloc(cx, OW_BYTES);
     $var: bool bad <- false;
@@ -2138,7 +2207,7 @@ $fn: own_view_store_check(ptr cx) -> void {
     $if (own_walk(cx, w)) {
         $if (rd(w, OW_GIVES) != 0) { bad <- true; }
         $else $if (rd(w, OW_NAME) == 0) {
-            bad <- rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || rd(w, OW_VIEWFIELD) != 0 || ty_is_reading(cx, rd(w, OW_TYPE)) || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE)));
+            bad <- rd(w, OW_SLICE) != 0 || rd(w, OW_SHARED) != 0 || rd(w, OW_VIEWFIELD) != 0 || ty_is_reading(cx, rd(w, OW_TYPE)) || (amp && !mut) || (rd(w, OW_HOPS) == 0 && ty_is_shared_ref(cx, rd(w, OW_TYPE)));
             param <- rd(w, OW_PARAM);
         }
     }

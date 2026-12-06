@@ -73,6 +73,7 @@ $fn: async_body(ptr cx, int64 fi) -> void {
     wr(cx, P_NPARAM, 1); wr(cx, P_SRET, sret);
     $var: int64 s_alf <- rd(cx, C_ASYNCLF);
     wr(cx, C_ASYNCLF, lf + 1);
+    own_note_body(cx, lf, fi);
     function_rest(cx, lf, err0, 1);
     wr(cx, C_ASYNCLF, s_alf);
     $var: int64 ncaps <- rd(cx, P_NCAPS);
@@ -80,6 +81,7 @@ $fn: async_body(ptr cx, int64 fi) -> void {
     outer_restore(cx, save1, save2);
     wr(cx, C_PBASE, s_pbase);
     wr(cx, Y_LOC_BASE, s_base); wr(cx, Y_LOC_COUNT, s_cnt); wr(cx, P_MTD, s_mtd); wr(cx, P_IMPL, s_impl);
+    keep_body_link(cx, fi, lf, caps, ncaps);
     wr(fn_rec(cx, lf), 184, 1);
     wr(cx, V_SRCOFF, at);
     $var: int64 env <- closure_object(cx, lf, caps, ncaps, 0, 1);
@@ -140,9 +142,14 @@ $fn: spawn_expr(ptr cx) -> void {
     wr(cx, P_NPARAM, 2); wr(cx, P_SRET, 0);
     wr(cx, C_SPAWN, lf + 1); wr(cx, C_SPAWNTY, T_ERR);
     $var: int64 s_borrow <- rd(cx, C_SPBORROW);
+    $var: int64 s_wait <- rd(cx, C_SPWAIT);
     wr(cx, C_SPBORROW, 0);
+    wr(cx, C_SPWAIT, 0);
     function_rest(cx, lf, err0, 1);
     $var: int64 ncaps <- rd(cx, P_NCAPS);
+    # a spawned expression that waits and captures any variable by address may read that frame after it has returned (VF-03)
+    $if (ncaps > 0 && rd(cx, C_SPWAIT) != 0) { wr(cx, C_SPBORROW, 1); }
+    wr(cx, C_SPWAIT, s_wait);
     # a captured reference, view or array (held by address) lends the routine storage of this frame, as a "&" of a captured variable does
     $var: int64 ci <- 0;
     $while (ci < ncaps) {
@@ -223,6 +230,7 @@ $fn: await_value(ptr cx, int64 ht, int64 at) -> void {
 }
 # "$await e": a handle is waited for; the results of channel operations (which wait by themselves) pass through
 $fn: parse_await(ptr cx) -> void {
+    $if (rd(cx, C_SPAWN) != 0) { wr(cx, C_SPWAIT, 1); }
     $var: int64 at <- rd(cx, L_START);
     lex_next(cx);
     # "$await call()?" waits first and then tries the result
