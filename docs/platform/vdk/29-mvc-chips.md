@@ -89,7 +89,7 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `atmega16u2` | AVR 3.5 (`CALL`, `JMP`, no `MUL`) | flash | the same |
 | `atmega8` | AVR 4 (no `CALL`, `JMP`) | flash | the same |
 | `attiny84`, `attiny2313a` | AVR 2.5 | flash | the same; the smaller one holds little |
-| `atmega1284p` | AVR 5.1 (128 KiB) | flash | the same |
+| `atmega1284p`, `atmega128a`, `atmega1280` | AVR 5.1 (128 KiB) | flash | `atmega1284p` probe compiled to object; `atmega128a` and `atmega1280` probes linked with `--ld=mvc` (untested, nothing run) |
 | `attiny3216`, `atmega4809` | AVRxt | flash | the same |
 | `atmega164a`, `atmega324a`, `atmega644a` | AVRe+ | flash | untested: device parts and the chip probe compiled to objects; nothing linked or run |
 | `atmega32a` | enhanced core with `MUL`, internal memory from 0x60 | flash | the same |
@@ -97,7 +97,7 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `attiny4313` | AVR 2.5 | flash | the same |
 | `attiny13a` | AVR 2.5, 8 bit stack pointer; 1 KiB and 64 bytes of data | flash | the same; only very small programs fit |
 | `attiny212`, `attiny214`, `attiny412`, `attiny414`, `attiny416` | AVRxt, `RJMP` in the vectors (8 KiB or less) | flash | the same; 128 or 256 bytes of data |
-| `avr128da48`, `avr128db48`, `avr64dd32`, `avr32db32` | AVRxt (AVR-Dx) | flash | objects assembled; nothing linked |
+| `avr128da48`, `avr128db48`, `avr64da48`, `avr64dd32`, `avr32db32` | AVRxt (AVR-Dx) | flash | objects assembled; `avr64da48` probe linked with `--ld=mvc` (untested, nothing run) |
 | `attiny26` | original AVR, 8 bit stack pointer | flash | a probe assembled; nothing linked |
 | `attiny4`, `attiny5`, `attiny9`, `attiny10`, `attiny20`, `attiny40`, `attiny102`, `attiny104` | AVRrc (Section 11) | flash | a probe and the start up text assembled for `attiny40`; nothing linked |
 | `atxmega32a4u`, `atxmega128a1u` | AVRxm | flash | probes assembled; nothing linked |
@@ -112,14 +112,22 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 | `gd32vf103cb` | RV32IMAC | flash | image links; parts read. Interrupts need the program to set up the controller |
 | `fe310` | RV32IMAC | flash | image links; `code.size` depends on the board |
 | `rp2350-riscv` | Hazard3 as RV32IMAC, one core | flash | image links; parts read; `code.size` depends on the board |
+| `rp2350-riscv-sram` | Hazard3 as RV32IMAC, one core | SRAM (256 KiB code / 264 KiB data) | probe linked with `--ld=mvc` (untested, nothing run) |
 | `stm32f030r8` | Cortex-M0 | flash | image links |
+| `stm32l053r8` | Cortex-M0+ | flash | probe linked with `--ld=mvc` (untested, nothing run) |
 | `stm32f103c8` | Cortex-M3 | flash | image links |
 | `stm32f407vg` | Cortex-M4 (integer code) | flash | image links |
+| `stm32f411ce`, `stm32g431cb` | Cortex-M4 (integer code) | flash | probe linked with `--ld=mvc` (untested, nothing run) |
 | `stm32g071rb` | Cortex-M0+ | flash | image links |
 | `stm32l476rg` | Cortex-M4 (integer code) | flash | image links |
+| `stm32f746ng` | Cortex-M7 (integer code) | flash | probe linked with `--ld=mvc` (untested, nothing run) |
 | `stm32h743zi` | Cortex-M7 (integer code) | flash | image links |
+| `stm32u575zi` | Cortex-M33 (integer code, 768 KiB contiguous SRAM1–3) | flash | probe linked with `--ld=mvc` (untested, nothing run) |
 | `rp2040` | Cortex-M0+, one core | flash | image links; boot block CRC recomputed separately and equal; `code.size` depends on the board |
 | `rp2350` | Cortex-M33, one core | flash | image links; `code.size` depends on the board |
+| `rp2350-sram` | Cortex-M33, one core | SRAM (256 KiB code / 264 KiB data) | probe linked with `--ld=mvc` (untested, nothing run) |
+| `nrf52810` | Cortex-M4 (no FPU) | flash | probe linked with `--ld=mvc` (untested, nothing run) |
+| `nrf52832`, `nrf52833` | Cortex-M4 (integer code) | flash | probe linked with `--ld=mvc` (untested, nothing run) |
 | `nrf52840` | Cortex-M4 (integer code) | flash | image links |
 | `nrf5340-application` | Cortex-M33, Secure | flash | image links |
 | `nrf5340-network` | Cortex-M33 | flash | image links |
@@ -131,10 +139,12 @@ reports kind 8 through `mvc_trap_report` (Section 6 of page 28) and then stays i
 
 | Chip (`--chip=`) | Core as built | Image | Notes |
 | :--- | :--- | :--- | :--- |
-| `msp430g2553`, `msp430g2452` | MSP430 | flash | watchdog held at the start |
-| `msp430f5529` | MSP430X below 64 KiB | flash | the flash above `0xffff` is not used |
-| `msp430fr5969`, `msp430fr2433` | MSP430X below 64 KiB | FRAM | the signature words from `0xff80` stay erased |
+| `msp430g2553`, `msp430g2452`, `msp430f149` | MSP430 | flash | watchdog held at the start (`msp430f149` probe linked with `--ld=mvc`, untested) |
+| `msp430f5529`, `msp430f2618` | MSP430X below 64 KiB | flash | the flash above `0xffff` is not used (`msp430f2618` probe linked with `--ld=mvc`, untested) |
+| `msp430fr5969`, `msp430fr2433`, `msp430fr2355`, `msp430fr6989` | MSP430X below 64 KiB | FRAM | the signature words from `0xff80` stay erased (`msp430fr2355`, `msp430fr6989` probes linked with `--ld=mvc`, untested) |
 | `pic32mx795f512l`, `pic32mx250f128b` | MIPS32 release 2 | flash | reset code in the boot flash; the program supplies the configuration words (`.devcfg`) |
+| `pic32mz2048efh144`, `pic32mz2048efm144` | MIPS32 release 2 (microAptiv/M5150) | flash (2 MiB @ `0x9d000000`, 512 KiB SRAM @ `0x80000000`) | reuses `pic32mx` start up (caches, prefetch and TLB stay at reset state); `.devcfg` at `0xbfc0ffc0`; probes linked with `--ld=mvc` (untested) |
+| `rm48l952`, `cortex-r5` | Cortex-R4F / Cortex-R5 (`armv7r-arm`) | flash (RM48L952: 3 MiB @ `0x00000000`, 256 KiB SRAM @ `0x08000000`; `cortex-r5`: sizes via `--chip-set`) | `startup: arm`, low vectors (`arm.vectors: origin`); clocks, MPU, ECC and VIM left to the program; probes linked with `--ld=mvc` (untested) |
 | `bcm2835` | ARM1176 (`armv6k`) | RAM, `kernel.img` | with `--format=binary`; vectors copied to 0 |
 | `sam9x60` | ARM926 (`armv5te`) | internal SRAM, boot ROM | image size in the sixth vector; below 32 KiB |
 | `sama5d27` | Cortex-A5 (`armv7a-arm`) | internal SRAM | for a debugger or loader; the boot ROM's rules were not read (the maker's site refused the data sheet) |
@@ -338,11 +348,11 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 | Family | What it needs |
 | :--- | :--- |
 | enhanced mid-range PIC16 | a back end from the instruction set manual, a calling convention, an assembler and linker, device descriptions (baseline PIC10 is built in Section 4.10; mid-range PIC16 in Section 4.9; PIC18 in Section 4.5; PIC24/dsPIC in Section 4.6) |
-| PIC32MZ (microMIPS capable), PIC32MM and other little endian MIPS32 release 2 parts | PIC32MX parts are described (Section 4.1); the others need descriptions, PIC32MZ a start up for its caches and translation, PIC32MM microMIPS code; other MIPS parts need their own forms |
+| PIC32MZ (cache/TLB init, microMIPS), PIC32MM and other little endian MIPS32 release 2 parts | PIC32MX and PIC32MZ EF (`pic32mz2048efh144`, `pic32mz2048efm144`, reusing `pic32mx` startup with caches/TLB at reset state) are described (Section 4.1); PIC32MZ cache/TLB initialization and PIC32MM microMIPS code are not built |
 | 8051 derivatives | the back end and three descriptions are written (Section 4.3); further parts need descriptions, and banked or extended memories their own forms |
 | MSP430X large model | not built; five MSP430 parts are described for the small model (Section 4.1) |
 | STM8 | the back end and two descriptions (`stm8`, `stm8s003f3`) are written (Section 4.4); further parts need descriptions, and code above 64 KiB (medium/large models) is not built |
-| other parts with ARM instruction set cores (ARM7TDMI as the LPC2000 and SAM7 parts, XScale, BCM2836 and later in 32 bit mode, Cortex-R) | a description; for BCM2836 and later the mode the maker's firmware starts them in, and their further cores, were not established; Cortex-R has no description. StrongARM and other ARMv4 parts without Thumb are not selected by any target |
+| other parts with ARM instruction set cores (ARM7TDMI as the LPC2000 and SAM7 parts, XScale, BCM2836 and later in 32 bit mode, other Cortex-R) | a description; for BCM2836 and later the mode the maker's firmware starts them in, and their further cores, were not established; Cortex-R has `rm48l952` and generic `cortex-r5` (Section 4.1). StrongARM and other ARMv4 parts without Thumb are not selected by any target |
 | 32 bit x86 microcontrollers and PC firmware (Quark, Vortex86, BIOS option and boot sectors) | a Multiboot image is described (Section 4.1); legacy 16 bit code is excluded (owner); other starts need their own start up |
 | LoongArch64 parts | only the reset state form (Section 4.1): the parts found boot through firmware that sets up their memory; the owner names the boards and gives the documents. LA32 parts need a back end |
 | Hexagon cores | no document of a system start, event vectors or memory map was found on the maker's open site; the owner provides the system level specification and the part's memory map |

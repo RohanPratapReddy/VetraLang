@@ -1409,3 +1409,11 @@ What remains:
 | Done | Where it is stated |
 | :--- | :--- |
 | own linker relocations and dispatch for MSP430 (`link_msp430.vtra`), AVR (`link_avr.vtra`), Xtensa (`link_xtensa.vtra`), and m68k (`link_m68k.vtra`), plus `--ld=mvc` CLI allowance for AVR and Xtensa without `--chip` (`command/main.vtra`) | page 35, Sections 5 and 7 |
+
+## Pass of 2026-12-06: wider device `.chip` descriptions (21 parts across 7 families)
+
+**Untested.** Added 21 datasheet-verified `.chip` descriptions in `library/chips/` across STM32 (`stm32f411ce`, `stm32f746ng`, `stm32g431cb`, `stm32l053r8`, `stm32u575zi`), nRF52 (`nrf52810`, `nrf52832`, `nrf52833`), RP2350 SRAM (`rp2350-sram`, `rp2350-riscv-sram`), PIC32MZ EF (`pic32mz2048efh144`, `pic32mz2048efm144`, reusing `startup: pic32mx` with caches/TLB left at reset state), Cortex-R (`rm48l952`, generic `cortex-r5` with `target: armv7r-arm`, `startup: arm`, `arm.vectors: origin`), AVR (`atmega128a`, `atmega1280`, `avr64da48`), and MSP430 (`msp430f149`, `msp430f2618`, `msp430fr2355`, `msp430fr6989`). A minimal firmware probe (`probe.vtra`) was compiled and linked with `--ld=mvc` for every single new chip (`cortex-r5` with `--chip-set` memory overrides), and all 21 ELF32 headers and section addresses were inspected with `llvm-readelf-21 -h -S`. No compiler `.vtra` files were modified; nothing was run on hardware or an emulator.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| 21 new `.chip` descriptions across STM32, nRF52, RP2350 SRAM, PIC32MZ EF, Cortex-R (`rm48l952`, `cortex-r5`), AVR, and MSP430 | page 29, Sections 4, 4.1, and 8 |
