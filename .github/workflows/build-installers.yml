@@ -69,17 +69,70 @@ jobs:
           fi
           sudo sysctl -w vm.overcommit_memory=1
 
-      - name: Bootstrap compl and mvc
+      - name: Bootstrap compl and mvc from bare assembly seed
         run: |
-          export TMPDIR="$RUNNER_TEMP/tc"; mkdir -p "$TMPDIR"
-          COMPL_SH="$VETRA_ROOT/.dmp/.scripts/vdk/tools/vcmd/build_compl.sh"
-          [ -f "$COMPL_SH" ] || COMPL_SH="$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh"
-          MVC_SH="$VETRA_ROOT/.dmp/.scripts/vdk/tools/vetrac/mvc/build_mvc.sh"
-          [ -f "$MVC_SH" ] || MVC_SH="$VETRA_ROOT/vetra/vdk/tools/vetrac/mvc/build_mvc.sh"
-          sh "$COMPL_SH" "$VETRA_ROOT/bin/compl"
-          sh "$MVC_SH" "$VETRA_ROOT/bin/mvc" "$VETRA_ROOT/bin/compl"
+          set -eu
+          WORK="$RUNNER_TEMP/tc"; mkdir -p "$WORK/s0" "$WORK/s1" "$WORK/s2" "$WORK/s3"
+          SEEDS="$VETRA_ROOT/vetra/vdk/tools/vetrac/seed"
+          COMPL_DIR="$VETRA_ROOT/vetra/vdk/tools/vetrac/compl"
+          MVC_DIR="$VETRA_ROOT/vetra/vdk/tools/vetrac/mvc"
+
+          # Stage 0: seed.s -> seed -> stage_a
+          (cd "$WORK/s0" && as --64 "$SEEDS/v0.0.0/x86_64/LINUX/seed.s" -o seed.o && ld seed.o -o seed && ./seed "$SEEDS/v0.0.0/x86_64/LINUX/stage1.vtra" -o stage_a)
+
+          # Stage 1: parts.list -> v1
+          S1="$SEEDS/v0.0.1/x86_64/LINUX"
+          : > "$WORK/s1/vetrac1.vtra"
+          while IFS= read -r part; do
+            [ -n "$part" ] || continue
+            cat "$S1/parts/$part.vtra" >> "$WORK/s1/vetrac1.vtra"
+          done < "$S1/parts.list"
+          "$WORK/s0/stage_a" "$WORK/s1/vetrac1.vtra" -o "$WORK/s1/v1"
+
+          # Stage 2: vetrac2.vtra -> dec_a -> dec
+          SRC2="$SEEDS/v0.0.2/x86_64/LINUX/vetrac2.vtra"
+          "$WORK/s1/v1" "$SRC2" -o "$WORK/s2/dec_a"
+          "$WORK/s2/dec_a" "$SRC2" -o "$WORK/s2/dec"
+
+          # Stage 3a: assemble compl_boot & compl_full
+          TAG='# [$sync]: [$all]'
+          join_compl() {
+            mode="$1"; out="$2"
+            printf '%s\n' "$TAG" > "$out"
+            for p in $(sed -n -E "s/^\\\$module: ([^;]+);[[:space:]]*#[[:space:]]*(both|$mode)[[:space:]]*\$/\\1/p" "$COMPL_DIR/vpi.vtra"); do
+              case $(sed -n 1p "$COMPL_DIR/$p") in
+                '# [$sync]: [$all]'* | '# [$async]: [$all]'*) ;;
+                *) printf '%s\n' "$TAG" >> "$out" ;;
+              esac
+              cat "$COMPL_DIR/$p" >> "$out"; printf '\n' >> "$out"
+            done
+            printf '$fn: prelude_path() -> ptr { $ret "%s/prelude.vtra"; }\n' "$COMPL_DIR" >> "$out"
+          }
+          join_compl boot "$WORK/s3/compl_boot.vtra"
+          join_compl full "$WORK/s3/compl_full.vtra"
+          "$WORK/s2/dec" "$WORK/s3/compl_boot.vtra" -o "$WORK/s3/compl_boot"
+          "$WORK/s3/compl_boot" --seed-dialect --profile=release "$WORK/s3/compl_full.vtra" -o "$WORK/s3/compl_s2"
+          "$WORK/s3/compl_s2" --seed-dialect --profile=release "$WORK/s3/compl_full.vtra" -o "$VETRA_ROOT/bin/compl"
+
+          # Stage 3b: assemble mvc_unit -> mvc_first -> self-hosted mvc
+          mvc_sources() {
+            for name in $(sed -n 's/^\$module: *\([^;]*\);.*$/\1/p' "$1/vpi.vtra"); do
+              if [ -f "$1/$name.vtra" ]; then echo "$1/$name.vtra"
+              elif [ -f "$1/$name/vpi.vtra" ]; then (mvc_sources "$1/$name")
+              fi
+            done
+          }
+          {
+            printf '%s\n$lang: 6;\n' "$TAG"
+            for f in $(mvc_sources "$MVC_DIR"); do sed '/^\$lang:/d' "$f"; done
+            printf '$fn: library_root() -> ptr { $ret "%s/library"; }\n' "$MVC_DIR"
+          } > "$WORK/s3/mvc_unit.vtra"
+          "$VETRA_ROOT/bin/compl" --seed-dialect "$WORK/s3/mvc_unit.vtra" -o "$WORK/s3/mvc_first"
+          "$WORK/s3/mvc_first" build --build=production "$WORK/s3/mvc_unit.vtra" -o "$VETRA_ROOT/bin/mvc"
+
           mkdir -p tc_out
           cp "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin/mvc" tc_out/
+          ls -lh tc_out/
 
       - uses: actions/upload-artifact@v4
         with:
@@ -109,23 +162,25 @@ jobs:
           - { group: bsd,     arch: ARM64,  os_dir: netbsd,  target: aarch64-netbsd,  compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
           - { group: bsd,     arch: x86_64, os_dir: openbsd, target: x86_64-openbsd,  compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
           - { group: bsd,     arch: ARM64,  os_dir: openbsd, target: aarch64-openbsd, compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
-    if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group
     steps:
       - uses: actions/checkout@v4
+        if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group
         with:
           ref: ${{ inputs.ref || github.sha }}
 
       - uses: actions/download-artifact@v4
+        if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group
         with:
           name: installer-toolchain
           path: tc_in
 
       - name: Install cross-linker for ARM64 targets
-        if: matrix.compiler == 'mvc' && matrix.mvc_arch == 'arm64'
+        if: (inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group) && matrix.compiler == 'mvc' && matrix.mvc_arch == 'arm64'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq lld
 
       - name: Compile vetra-installer for ${{ matrix.target }}
         id: compile
+        if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group
         continue-on-error: ${{ matrix.experimental }}
         run: |
           chmod +x tc_in/compl tc_in/mvc
@@ -167,14 +222,26 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: installer-toolchain
-          path: tc_in
+          name: installer-x86_64-linux
+          path: inst_in
 
-      - name: Run full installer bootstrap and keygen test suite
+      - name: Run full installer bootstrap, ML-DSA-87 keygen, and verify
         run: |
-          chmod +x tc_in/mvc
+          set -eu
+          chmod +x inst_in/vetra-installer
           sudo sysctl -w vm.overcommit_memory=1
-          sh tests/vdk/tools/vcmd/run_installer_tests.sh "$PWD/tc_in/mvc" "$RUNNER_TEMP/installer_test"
+          WORK="$RUNNER_TEMP/installer_verify"
+          PREFIX="$WORK/prefix"
+          BINDIR="$WORK/user_bin"
+          mkdir -p "$WORK"
+          ./inst_in/vetra-installer version
+          ./inst_in/vetra-installer install --repo="$PWD" --prefix="$PREFIX" --bin-dir="$BINDIR" --work="$WORK/build_work" --minimal --link-stdlib
+          test "$(stat -c %a "$PREFIX/share/vetra/key/install_key.private")" = 600
+          test -s "$PREFIX/share/vetra/key/install_key.public"
+          "$BINDIR/vetra" keys status
+          ./inst_in/vetra-installer verify --prefix="$PREFIX" --work="$WORK/verify_work"
+          ./inst_in/vetra-installer uninstall --prefix="$PREFIX" --bin-dir="$BINDIR"
+          test ! -e "$PREFIX"
 
   assemble-and-publish:
     name: Assemble vetra/vdk/tools/installer/bin/ and checksums
