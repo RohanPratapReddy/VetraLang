@@ -1,0 +1,206 @@
+# --- OPENBSD aarch64 OS helpers & ELF64 writer (v0.0.1) ---
+$fn: bsd_store_u32(ptr p, int64 v) -> void {
+    store_u8(p + 0, v & 255);
+    store_u8(p + 1, (v >&s 8) & 255);
+    store_u8(p + 2, (v >&s 16) & 255);
+    store_u8(p + 3, (v >&s 24) & 255);
+}
+
+$fn: bsd_load_u32(ptr p) -> int64 {
+    $var: int64 b0 <- load_u8(p + 0);
+    $var: int64 b1 <- load_u8(p + 1);
+    $var: int64 b2 <- load_u8(p + 2);
+    $var: int64 b3 <- load_u8(p + 3);
+    $ret b0 | (b1 <&s 8) | (b2 <&s 16) | (b3 <&s 24);
+}
+
+$fn: bsd_pin_reset(ptr st) -> void {
+    store_i64(st + 0xA5000, 0);
+}
+
+$fn: bsd_pin_add(ptr st, int64 sysno) -> void {
+    $var: ptr tbl <- st + 0xA5000;
+    $var: int64 cnt <- load_i64(tbl);
+    $var: int64 i <- 0;
+    $var: int64 seen <- 0;
+    $while (i < cnt) {
+        $if (bsd_load_u32(tbl + 8 + i * 8 + 4) == sysno) { seen <- seen + 1; }
+        i <- i + 1;
+    }
+    $if (seen < 2 && cnt < 511) {
+        bsd_store_u32(tbl + 8 + cnt * 8, 0x4001A8 + sg(st, 72));
+        bsd_store_u32(tbl + 8 + cnt * 8 + 4, sysno);
+        store_i64(tbl, cnt + 1);
+    }
+}
+
+$fn: bsd_emit_cf_neg(ptr st) -> void {
+    emit_u32(st, 0x54000043);
+    emit_u32(st, 0xCB0003E0);
+}
+
+$fn: bsd_emit_open_flags(ptr st) -> void {
+    emit_u32(st, 0xAA0103E9);
+    emit_u32(st, 0x9240052A);
+    emit_u32(st, 0x36300049);
+    emit_u32(st, 0xB277014A);
+    emit_u32(st, 0x36480049);
+    emit_u32(st, 0xB276014A);
+    emit_u32(st, 0x36380049);
+    emit_u32(st, 0xB275014A);
+    emit_u32(st, 0x36500049);
+    emit_u32(st, 0xB27D014A);
+    emit_u32(st, 0xAA0A03E1);
+}
+
+$fn: bsd_emit_trap(ptr st, int64 nr) -> void {
+    a64_mov_imm(st, 8, nr);
+    bsd_pin_add(st, nr);
+    emit_u32(st, 0xD4000001);
+    emit_u32(st, 0xD503379F);
+    emit_u32(st, 0xD5033FDF);
+}
+
+$fn: a64_sys_openat(ptr st) -> void {
+    a64_mov_reg(st, 2, 0);
+    a64_pop(st, 1);
+    a64_pop(st, 0);
+    bsd_emit_open_flags(st);
+    bsd_emit_trap(st, 5);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: a64_sys_io(ptr st, int64 num) -> void {
+    a64_mov_reg(st, 2, 0);
+    a64_pop(st, 1);
+    a64_pop(st, 0);
+    $var: int64 nr <- 3;
+    $if (num == 64 || num == 4) { nr <- 4; }
+    bsd_emit_trap(st, nr);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: a64_sys_close(ptr st) -> void {
+    bsd_emit_trap(st, 6);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: a64_sys_mmap(ptr st) -> void {
+    a64_mov_reg(st, 1, 0);
+    a64_mov_imm(st, 0, 0);
+    a64_mov_imm(st, 2, 3);
+    a64_mov_imm(st, 3, 0x1002);
+    a64_mov_imm(st, 4, -1);
+    a64_mov_imm(st, 5, 0);
+    bsd_emit_trap(st, 49);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: a64_sys_fchmod(ptr st) -> void {
+    a64_mov_reg(st, 1, 0);
+    a64_pop(st, 0);
+    bsd_emit_trap(st, 124);
+    bsd_emit_cf_neg(st);
+}
+
+$fn: a64_sys_exit(ptr st) -> void {
+    bsd_emit_trap(st, 1);
+}
+
+$fn: a64_word(ptr st, int64 iid, int64 n) -> int64 {
+    $if (n == 2) { a64_mov_reg(st, 1, 0); a64_pop(st, 0); }
+    $if (n == 3) { a64_mov_reg(st, 2, 0); a64_pop(st, 1); a64_pop(st, 0); }
+    $ret wt_emit_arm(st, iid);
+}
+
+$fn: a64_entry_args(ptr st) -> void {
+    bsd_pin_reset(st);
+    emit_u32(st, 0xF94003E0);
+    emit_u32(st, 0x910023E1);
+}
+
+$fn: bsd_code_vaddr() -> int64 {
+    $ret 0x4001A8;
+}
+
+$fn: bsd_rodata_vaddr(int64 cpos) -> int64 {
+    $ret 0x400000 + ((424 + cpos + 65535) & (0 - 65536));
+}
+
+$fn: bsd_write_zeros(int64 fd, ptr zbuf, int64 n) -> void {
+    $var: int64 rem <- n;
+    $while (rem > 0) {
+        $var: int64 ch <- rem;
+        $if (ch > 4096) { ch <- 4096; }
+        $sys_write(fd, zbuf, ch);
+        rem <- rem - ch;
+    }
+}
+
+$fn: write_elf64(ptr st) -> void {
+    $var: ptr hdr <- st + 0xA3000;
+    $var: int64 i <- 0;
+    $while (i < 424) { store_u8(hdr + i, 0); i <- i + 1; }
+
+    $var: int64 cpos <- sg(st, 72);
+    $var: int64 rpos <- sg(st, 80);
+    $var: int64 code_end <- 424 + cpos;
+    $var: int64 ro_off <- (code_end + 65535) & (0 - 65536);
+    $var: int64 ro_sz <- rpos;
+    $if (ro_sz < 16) { ro_sz <- 16; }
+    $var: int64 ro_end <- ro_off + ro_sz;
+    $var: int64 pin_off <- (ro_end + 7) & (0 - 8);
+    $var: int64 pin_cnt <- load_i64(st + 0xA5000);
+    $var: int64 pin_sz <- pin_cnt * 8;
+
+    store_u8(hdr + 0, 0x7F); store_u8(hdr + 1, 69); store_u8(hdr + 2, 76); store_u8(hdr + 3, 70);
+    store_u8(hdr + 4, 2); store_u8(hdr + 5, 1); store_u8(hdr + 6, 1);
+    store_u8(hdr + 16, 2); store_u8(hdr + 18, 0xB7); store_u8(hdr + 20, 1);
+    store_i64(hdr + 24, 0x4001A8);
+    store_i64(hdr + 32, 64);
+    store_u8(hdr + 52, 64); store_u8(hdr + 54, 56); store_u8(hdr + 56, 6);
+
+    # Phdr[0]: PT_LOAD code (PF_R | PF_X)
+    bsd_store_u32(hdr + 64, 1); bsd_store_u32(hdr + 68, 5);
+    store_i64(hdr + 72, 0); store_i64(hdr + 80, 0x400000); store_i64(hdr + 88, 0x400000);
+    store_i64(hdr + 96, code_end); store_i64(hdr + 104, code_end); store_i64(hdr + 112, 65536);
+
+    # Phdr[1]: PT_LOAD rodata (PF_R only, non-executable, >= 16 bytes)
+    bsd_store_u32(hdr + 120, 1); bsd_store_u32(hdr + 124, 4);
+    store_i64(hdr + 128, ro_off); store_i64(hdr + 136, 0x400000 + ro_off); store_i64(hdr + 144, 0x400000 + ro_off);
+    store_i64(hdr + 152, ro_sz); store_i64(hdr + 160, ro_sz); store_i64(hdr + 168, 65536);
+
+    # Phdr[2]: PT_GNU_STACK (PF_R | PF_W)
+    bsd_store_u32(hdr + 176, 0x6474E551); bsd_store_u32(hdr + 180, 6);
+    store_i64(hdr + 224, 16);
+
+    # Phdr[3]: PT_NOTE (OpenBSD identity note)
+    bsd_store_u32(hdr + 232, 4); bsd_store_u32(hdr + 236, 4);
+    store_i64(hdr + 240, 400); store_i64(hdr + 248, 0x400190); store_i64(hdr + 256, 0x400190);
+    store_i64(hdr + 264, 24); store_i64(hdr + 272, 24); store_i64(hdr + 280, 4);
+
+    # Phdr[4]: PT_OPENBSD_SYSCALLS (0x65A3DBE9)
+    bsd_store_u32(hdr + 288, 0x65A3DBE9); bsd_store_u32(hdr + 292, 4);
+    store_i64(hdr + 296, pin_off);
+    store_i64(hdr + 320, pin_sz); store_i64(hdr + 336, 4);
+
+    # Phdr[5]: PT_OPENBSD_NOBTCFI (0x65A3DBE8)
+    bsd_store_u32(hdr + 344, 0x65A3DBE8);
+
+    # OpenBSD identity note at +400
+    bsd_store_u32(hdr + 400, 8); bsd_store_u32(hdr + 404, 4); bsd_store_u32(hdr + 408, 1);
+    bsd_store_u32(hdr + 412, 0x6E65704F); bsd_store_u32(hdr + 416, 0x00445342);
+    bsd_store_u32(hdr + 420, 0);
+
+    $var: int64 fd <- $sys_open(sg(st, 24), 0x241, 0x1ED);
+    $if (fd < 0) { die_msg("[ERR_BOOT_006] elf open\n", 24); }
+    $sys_write(fd, hdr, 424);
+    $sys_write(fd, st + 0x1000000, cpos);
+    bsd_write_zeros(fd, st + 0xA6000, ro_off - code_end);
+    $if (rpos > 0) { $sys_write(fd, st + 0x1600000, rpos); }
+    bsd_write_zeros(fd, st + 0xA6000, ro_sz - rpos);
+    bsd_write_zeros(fd, st + 0xA6000, pin_off - ro_end);
+    $if (pin_sz > 0) { $sys_write(fd, st + 0xA5008, pin_sz); }
+    $sys_fchmod(fd, 0x1ED);
+    $sys_close(fd);
+}
