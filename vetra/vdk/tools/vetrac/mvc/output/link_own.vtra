@@ -253,5 +253,32 @@ $fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
         byte_put(rdp(f, LF_AT), 0, disp & 255);
         $ret;
     }
+    # RX 8-bit signed PC-relative branch (BCnd.B / BRA.B): target = P_instr + pcdsp:8, where P_instr = LF_PLACE - 1
+    $if (type == MVC_RX_PCREL8 && rd(ln, LL_MACHINE) == EM_RX_MACHINE) {
+        lk_room(cx, f, 1);
+        $var: int64 d <- sum - (rd(f, LF_PLACE) - 1);
+        lk_check(cx, f, d, -128, 127, 1);
+        byte_put(rdp(f, LF_AT), 0, d & 255);
+        $ret;
+    }
+    # RX 16-bit LE signed PC-relative branch/call (BRA.W / BSR.W / BEQ.W / BNE.W): target = P_instr + pcdsp:16
+    $if (type == MVC_RX_PCREL16 && rd(ln, LL_MACHINE) == EM_RX_MACHINE) {
+        lk_room(cx, f, 2);
+        $var: int64 d <- sum - (rd(f, LF_PLACE) - 1);
+        lk_check(cx, f, d, -32768, 32767, 1);
+        lk_put16(rdp(f, LF_AT), d & 65535);
+        $ret;
+    }
+    # RX 24-bit LE signed PC-relative branch/call (BRA.A / BSR.A): target = P_instr + pcdsp:24
+    $if (type == MVC_RX_PCREL24 && rd(ln, LL_MACHINE) == EM_RX_MACHINE) {
+        lk_room(cx, f, 3);
+        $var: int64 d <- sum - (rd(f, LF_PLACE) - 1);
+        lk_check(cx, f, d, -8388608, 8388607, 1);
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, d & 255);
+        byte_put(at, 1, (d >&s 8) & 255);
+        byte_put(at, 2, (d >&s 16) & 255);
+        $ret;
+    }
     lk_refuse(cx, f, "a relocation type this linker does not have");
 }

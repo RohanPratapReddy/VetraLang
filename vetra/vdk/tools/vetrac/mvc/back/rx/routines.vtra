@@ -1,0 +1,114 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Renesas RX (RXv1 / RXv2): the weak routines emitted into every assembly unit.
+# Register layout (32-bit little endian, variable-length 1..8 byte instructions):
+#   r0 (sp) : downward-growing hardware stack pointer (4-byte aligned)
+#   r1:r2   : 64-bit accumulator A and return value (r1 = bits 31..0, r2 = bits 63..32)
+#   r3:r4   : 64-bit operand B (r3 = bits 31..0, r4 = bits 63..32)
+#   r5:r6   : 64-bit working / remainder / scratch
+#   r7      : address / pointer scratch
+#   r8      : byte count / shift count / indirect call target (jsr r8)
+#   r9..r12 : helper scratch (r13 is preserved for atomic PSW save/restore)
+#   r13     : saved PSW across atomic critical sections
+#   r14 (fp): frame pointer (bottom of frame)
+#   r15     : scratch
+
+$fn: rx_routine(ptr cx, ptr name, ptr body) -> void {
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    out_line(cx, body);
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+# ---- alignment-safe memory access, width extensions and fits checks ---------------------------------------------------------------------
+$fn: rx_routines_move(ptr cx) -> void {
+    # load r8 bytes (1, 2, 4, or 8) from [r7] into r2:r1 (zero-extended, byte-by-byte for alignment safety; preserves r13)
+    rx_routine(cx, "mvc_rx_load",
+        "    movu.b [r7+],r1\n    mov.l #0,r2\n    sub #1,r8\n    beq.b .Lrx_ld_done\n    movu.b [r7+],r9\n    shll #8,r9\n    or r9,r1\n    sub #1,r8\n    beq.b .Lrx_ld_done\n    movu.b [r7+],r9\n    shll #16,r9\n    or r9,r1\n    movu.b [r7+],r9\n    shll #24,r9\n    or r9,r1\n    sub #2,r8\n    beq.b .Lrx_ld_done\n    movu.b [r7+],r2\n    movu.b [r7+],r9\n    shll #8,r9\n    or r9,r2\n    movu.b [r7+],r9\n    shll #16,r9\n    or r9,r2\n    movu.b [r7+],r9\n    shll #24,r9\n    or r9,r2\n.Lrx_ld_done:\n    rts");
+    # store r8 bytes (1, 2, 4, or 8) from r2:r1 to [r7] (preserves r2:r1 and r13, byte-by-byte for alignment safety)
+    rx_routine(cx, "mvc_rx_store",
+        "    mov.l r1,r9\n    mov.b r9,[r7+]\n    sub #1,r8\n    beq.b .Lrx_st_done\n    shlr #8,r9\n    mov.b r9,[r7+]\n    sub #1,r8\n    beq.b .Lrx_st_done\n    shlr #8,r9\n    mov.b r9,[r7+]\n    shlr #8,r9\n    mov.b r9,[r7+]\n    sub #2,r8\n    beq.b .Lrx_st_done\n    mov.l r2,r9\n    mov.b r9,[r7+]\n    shlr #8,r9\n    mov.b r9,[r7+]\n    shlr #8,r9\n    mov.b r9,[r7+]\n    shlr #8,r9\n    mov.b r9,[r7+]\n.Lrx_st_done:\n    rts");
+    # copy r8 bytes (> 0) from [r5] to [r7]
+    rx_routine(cx, "mvc_rx_copy",
+        ".Lrx_cp:\n    movu.b [r5+],r9\n    mov.b r9,[r7+]\n    sub #1,r8\n    bne.b .Lrx_cp\n    rts");
+    # clear r8 bytes (> 0) at [r7]
+    rx_routine(cx, "mvc_rx_clear",
+        "    mov.l #0,r9\n.Lrx_cl:\n    mov.b r9,[r7+]\n    sub #1,r8\n    bne.b .Lrx_cl\n    rts");
+    # zero/sign extend r2:r1 from 1, 2, or 4 bytes
+    rx_routine(cx, "mvc_rx_zx1", "    movu.b r1,r1\n    mov.l #0,r2\n    rts");
+    rx_routine(cx, "mvc_rx_zx2", "    movu.w r1,r1\n    mov.l #0,r2\n    rts");
+    rx_routine(cx, "mvc_rx_zx4", "    mov.l #0,r2\n    rts");
+    rx_routine(cx, "mvc_rx_sx1", "    mov.b r1,r1\n    shar #31,r1,r2\n    rts");
+    rx_routine(cx, "mvc_rx_sx2", "    mov.w r1,r1\n    shar #31,r1,r2\n    rts");
+    rx_routine(cx, "mvc_rx_sx4", "    shar #31,r1,r2\n    rts");
+    # fits checks: set Z=1 (beq.b) iff r2:r1 fits width, Z=0 if overflow (preserves r2:r1)
+    rx_routine(cx, "mvc_rx_fits_u1",
+        "    movu.b r1,r9\n    xor r1,r9\n    or r2,r9\n    cmp #0,r9\n    rts");
+    rx_routine(cx, "mvc_rx_fits_u2",
+        "    movu.w r1,r9\n    xor r1,r9\n    or r2,r9\n    cmp #0,r9\n    rts");
+    rx_routine(cx, "mvc_rx_fits_u4",
+        "    cmp #0,r2\n    rts");
+    rx_routine(cx, "mvc_rx_fits_s1",
+        "    mov.b r1,r9\n    shar #31,r9,r10\n    xor r1,r9\n    xor r2,r10\n    or r10,r9\n    cmp #0,r9\n    rts");
+    rx_routine(cx, "mvc_rx_fits_s2",
+        "    mov.w r1,r9\n    shar #31,r9,r10\n    xor r1,r9\n    xor r2,r10\n    or r10,r9\n    cmp #0,r9\n    rts");
+    rx_routine(cx, "mvc_rx_fits_s4",
+        "    shar #31,r1,r9\n    cmp r2,r9\n    rts");
+}
+# ---- 64-bit arithmetic, comparisons, shifts, multiply, divide ---------------------------------------------------------------------------
+$fn: rx_routines_math(ptr cx) -> void {
+    # A <- A + B; C=1 iff unsigned carry, O=1 iff signed 64-bit overflow (preserves r13)
+    rx_routine(cx, "mvc_rx_add",
+        "    add r3,r1\n    adc r4,r2\n    rts");
+    # A <- A - B; C=0 iff unsigned borrow (A < B), O=1 iff signed 64-bit overflow (preserves r13)
+    rx_routine(cx, "mvc_rx_sub",
+        "    sub r3,r1\n    sbb r4,r2\n    rts");
+    # A <- -A; O=1 iff A was INT64_MIN (signed 64-bit overflow)
+    rx_routine(cx, "mvc_rx_neg",
+        "    mov.l #0,r9\n    sub r1,r9\n    mov.l r9,r1\n    mov.l #0,r9\n    sbb r2,r9\n    mov.l r9,r2\n    rts");
+    # signed 64-bit A < B: sets r1 = 1 iff signed A < B else 0
+    rx_routine(cx, "mvc_rx_cmp_slt",
+        "    cmp r4,r2\n    bne.b .Lrx_slt_hi\n    cmp r3,r1\n    bltu.b .Lrx_slt_yes\n    mov.l #0,r1\n    rts\n.Lrx_slt_hi:\n    blt.b .Lrx_slt_yes\n    mov.l #0,r1\n    rts\n.Lrx_slt_yes:\n    mov.l #1,r1\n    rts");
+    # shift count check: r8 holds bit limit; checks unsigned 64-bit r4:r3 < r8; if ok sets r8=r3 and C=1, else C=0
+    rx_routine(cx, "mvc_rx_count",
+        "    cmp #0,r4\n    bne.b .Lrx_cnt_bad\n    cmp r8,r3\n    bgeu.b .Lrx_cnt_bad\n    mov.l r3,r8\n    setpsw c\n    rts\n.Lrx_cnt_bad:\n    clrpsw c\n    rts");
+    # 64-bit shifts of r2:r1 by r8 bits
+    rx_routine(cx, "mvc_rx_shl",
+        "    cmp #0,r8\n    beq.b .Lrx_shl_done\n.Lrx_shl:\n    shll #1,r1\n    rolc r2\n    sub #1,r8\n    bne.b .Lrx_shl\n.Lrx_shl_done:\n    rts");
+    rx_routine(cx, "mvc_rx_shr",
+        "    cmp #0,r8\n    beq.b .Lrx_shr_done\n.Lrx_shr:\n    shlr #1,r2\n    rorc r1\n    sub #1,r8\n    bne.b .Lrx_shr\n.Lrx_shr_done:\n    rts");
+    rx_routine(cx, "mvc_rx_sar",
+        "    cmp #0,r8\n    beq.b .Lrx_sar_done\n.Lrx_sar:\n    shar #1,r2\n    rorc r1\n    sub #1,r8\n    bne.b .Lrx_sar\n.Lrx_sar_done:\n    rts");
+    # 64-bit multiply: r2:r1 <- r2:r1 * r4:r3 (low 64 bits via EMULU + MUL)
+    rx_routine(cx, "mvc_rx_mul",
+        "    mov.l r1,r9\n    mov.l r2,r10\n    emulu r3,r1\n    mul r4,r9\n    add r9,r2\n    mul r3,r10\n    add r10,r2\n    rts");
+    # test INT64_MIN / -1: returns Z=1 iff A == 0x8000000000000000 && B == -1 (preserves r2:r1, r4:r3)
+    rx_routine(cx, "mvc_rx_smallest",
+        "    cmp #0,r1\n    bne.b .Lrx_sm_no\n    cmp #0x80000000,r2\n    bne.b .Lrx_sm_no\n    mov.l r3,r9\n    and r4,r9\n    cmp #-1,r9\n    rts\n.Lrx_sm_no:\n    mov.l #1,r9\n    cmp #0,r9\n    rts");
+    # 64-bit unsigned restoring divide: r2:r1 / r4:r3 -> quotient in r2:r1, remainder in r6:r5
+    rx_routine(cx, "mvc_rx_div",
+        "    mov.l #0,r5\n    mov.l #0,r6\n    mov.l #64,r9\n.Lrx_div:\n    shll #1,r1\n    rolc r2\n    rolc r5\n    rolc r6\n    mov.l r5,r10\n    mov.l r6,r11\n    sub r3,r10\n    sbb r4,r11\n    bnc.b .Lrx_div_next\n    mov.l r10,r5\n    mov.l r11,r6\n    or #1,r1\n.Lrx_div_next:\n    sub #1,r9\n    bne.b .Lrx_div\n    rts");
+    # signed truncating divide: r2:r1 / r4:r3 -> quotient in r2:r1, remainder in r6:r5
+    rx_routine(cx, "mvc_rx_div_signed",
+        "    mov.l #0,r12\n    cmp #0,r2\n    bpz.b .Lrx_ds_apos\n    mov.l #3,r12\n    mov.l #0,r9\n    sub r1,r9\n    mov.l r9,r1\n    mov.l #0,r9\n    sbb r2,r9\n    mov.l r9,r2\n.Lrx_ds_apos:\n    cmp #0,r4\n    bpz.b .Lrx_ds_bpos\n    xor #1,r12\n    mov.l #0,r9\n    sub r3,r9\n    mov.l r9,r3\n    mov.l #0,r9\n    sbb r4,r9\n    mov.l r9,r4\n.Lrx_ds_bpos:\n    push.l r12\n    bsr.a mvc_rx_div\n    pop r12\n    tst #1,r12\n    beq.b .Lrx_ds_qok\n    mov.l #0,r9\n    sub r1,r9\n    mov.l r9,r1\n    mov.l #0,r9\n    sbb r2,r9\n    mov.l r9,r2\n.Lrx_ds_qok:\n    tst #2,r12\n    beq.b .Lrx_ds_done\n    mov.l #0,r9\n    sub r5,r9\n    mov.l r9,r5\n    mov.l #0,r9\n    sbb r6,r9\n    mov.l r9,r6\n.Lrx_ds_done:\n    rts");
+    # signed floor divide: r2:r1 // r4:r3 -> quotient in r2:r1, remainder in r6:r5
+    rx_routine(cx, "mvc_rx_div_floor",
+        "    push.l r3\n    push.l r4\n    mov.l r2,r9\n    xor r4,r9\n    push.l r9\n    bsr.a mvc_rx_div_signed\n    pop r9\n    pop r4\n    pop r3\n    mov.l r5,r10\n    or r6,r10\n    cmp #0,r10\n    beq.b .Lrx_df_done\n    cmp #0,r9\n    bpz.b .Lrx_df_done\n    add r3,r5\n    adc r4,r6\n    sub #1,r1\n    mov.l #0,r10\n    sbb r10,r2\n.Lrx_df_done:\n    rts");
+}
+# ---- development trap report ------------------------------------------------------------------------------------------------------------
+$fn: rx_routines_report(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    # r5 = kind (u32), r6 = file (*char8), r7 = line (u32)
+    rx_routine(cx, "mvc_rx_report_stack",
+        "    mov.l #__mvc_stack_top,r0\n    bra.a mvc_rx_report");
+    rx_routine(cx, "mvc_rx_report",
+        "    clrpsw i\n    push.l r7\n    push.l r6\n    push.l r5\n    bsr.a mvc_trap_report\n.Lrx_rep_stay:\n    bra.b .Lrx_rep_stay");
+}
+$fn: rx_runtime(ptr cx) -> void {
+    out_line(cx, "    .section .text,\"ax\",%progbits");
+    rx_routines_move(cx);
+    rx_routines_math(cx);
+    rx_routines_report(cx);
+}

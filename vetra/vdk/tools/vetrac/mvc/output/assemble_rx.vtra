@@ -1,0 +1,620 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: the Renesas RX (RXv1 / RXv2) variable-length (1 to 8 byte) instruction set
+# (Renesas RX Family User's Manual: Software Rev. 1.20, R01US0032EJ0120, Section 4.2).
+# Instruction bytes are emitted in order; multi-byte immediates and displacements are little endian (Figure 4.1).
+
+$fn: as_rx_u16(ptr cx, ptr a, int64 v) -> void {
+    as_byte(cx, a, v & 255);
+    as_byte(cx, a, (v >&s 8) & 255);
+}
+$fn: as_rx_u24(ptr cx, ptr a, int64 v) -> void {
+    as_byte(cx, a, v & 255);
+    as_byte(cx, a, (v >&s 8) & 255);
+    as_byte(cx, a, (v >&s 16) & 255);
+}
+$fn: as_rx_u32(ptr cx, ptr a, int64 v) -> void {
+    as_byte(cx, a, v & 255);
+    as_byte(cx, a, (v >&s 8) & 255);
+    as_byte(cx, a, (v >&s 16) & 255);
+    as_byte(cx, a, (v >&s 24) & 255);
+}
+# parse general register r0..r15 (and aliases sp -> r0, fp -> r14), returns 0..15 or -1
+$fn: as_rx_reg(ptr text) -> int64 {
+    $if (as_same(text, "sp")) { $ret 0; }
+    $if (as_same(text, "fp")) { $ret 14; }
+    $var: int64 n <- str_len(text);
+    $if (n < 2 || n > 3 || as_lower(byte_at(text, 0)) != 114) { $ret -1; }
+    $var: int64 d0 <- byte_at(text, 1) - 48;
+    $if (d0 < 0 || d0 > 9) { $ret -1; }
+    $if (n == 2) { $ret d0; }
+    $var: int64 d1 <- byte_at(text, 2) - 48;
+    $if (d0 != 1 || d1 < 0 || d1 > 5) { $ret -1; }
+    $ret 10 + d1;
+}
+$fn: as_rx_require_reg(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 r <- as_rx_reg(text);
+    $if (r < 0) { as_fail(cx, a, "an RX general register (r0..r15) is needed here", text); }
+    $ret r;
+}
+# control registers (R01US0032EJ0120 p.225-227): psw=0, pc=1, usp=2, fpsw=3, bpsw=8, bpc=9, isp=10, fintv=11, intb=12
+$fn: as_rx_ctrl(ptr text) -> int64 {
+    $if (as_same(text, "psw")) { $ret 0; }
+    $if (as_same(text, "pc")) { $ret 1; }
+    $if (as_same(text, "usp")) { $ret 2; }
+    $if (as_same(text, "fpsw")) { $ret 3; }
+    $if (as_same(text, "bpsw")) { $ret 8; }
+    $if (as_same(text, "bpc")) { $ret 9; }
+    $if (as_same(text, "isp")) { $ret 10; }
+    $if (as_same(text, "fintv")) { $ret 11; }
+    $if (as_same(text, "intb")) { $ret 12; }
+    $ret -1;
+}
+# PSW flags (R01US0032EJ0120 p.196, 244): c=0, z=1, s=2, o=3, i=8, u=9
+$fn: as_rx_flag(ptr text) -> int64 {
+    $if (as_same(text, "c")) { $ret 0; }
+    $if (as_same(text, "z")) { $ret 1; }
+    $if (as_same(text, "s")) { $ret 2; }
+    $if (as_same(text, "o")) { $ret 3; }
+    $if (as_same(text, "i")) { $ret 8; }
+    $if (as_same(text, "u")) { $ret 9; }
+    $ret -1;
+}
+# true iff text contains no identifier characters (only digits, hex, signs, spaces), so its value is identical in Pass 1 and Pass 2
+$fn: as_rx_pure_num(ptr text) -> bool {
+    $var: int64 n <- str_len(text);
+    $if (n == 0) { $ret false; }
+    $var: int64 i <- 0;
+    $var: bool has_digit <- false;
+    $while (i < n) {
+        $var: int64 c <- byte_at(text, i);
+        $if (as_blank(c) || c == 43 || c == 45) { i <- i + 1; $continue; }
+        $if (c == 48 && i + 1 < n && (byte_at(text, i + 1) == 120 || byte_at(text, i + 1) == 88)) {
+            i <- i + 2;
+            $while (i < n) {
+                $var: int64 h <- byte_at(text, i);
+                $if ((h >= 48 && h <= 57) || (h >= 65 && h <= 70) || (h >= 97 && h <= 102)) { has_digit <- true; i <- i + 1; }
+                $else { $break; }
+            }
+            $continue;
+        }
+        $if (c >= 48 && c <= 57) { has_digit <- true; i <- i + 1; $continue; }
+        $ret false;
+    }
+    $ret has_digit;
+}
+# classify immediate length li[1:0] deterministically across Pass 1 and Pass 2:
+# 1 = #SIMM:8, 2 = #SIMM:16, 3 = #SIMM:24, 0 = #IMM:32
+$fn: as_rx_li(ptr cx, ptr a, ptr expr_text) -> int64 {
+    $if (!as_rx_pure_num(expr_text)) { $ret 0; }
+    $var: ptr e <- as_expression(cx, a, expr_text);
+    $var: int64 v <- rd(e, EX_VALUE);
+    $if (v >= -128 && v <= 127) { $ret 1; }
+    $if (v >= -32768 && v <= 32767) { $ret 2; }
+    $if (v >= -8388608 && v <= 8388607) { $ret 3; }
+    $ret 0;
+}
+# emit immediate bytes for li (1, 2, 3, or 0 for 32-bit); attaches MVC_ABS32 when symbolic
+$fn: as_rx_emit_imm(ptr cx, ptr a, ptr expr_text, int64 li) -> void {
+    $var: ptr e <- as_expression(cx, a, expr_text);
+    $var: int64 v <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $if (as_is_number(e)) {
+            v <- rd(e, EX_VALUE);
+            $if (li == 0 && (v < -2147483648 || v > 4294967295)) { as_fail(cx, a, "a 32-bit RX immediate is out of range", expr_text); }
+        } $else {
+            $if (li != 0) { as_fail(cx, a, "a symbolic immediate requires 32-bit encoding", expr_text); }
+            $if (rdp(e, EX_PLUS) as int64 != 0) {
+                as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_ABS32, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+            }
+        }
+    }
+    $if (li == 1) { as_byte(cx, a, v & 255); }
+    $else $if (li == 2) { as_rx_u16(cx, a, v); }
+    $else $if (li == 3) { as_rx_u24(cx, a, v); }
+    $else { as_rx_u32(cx, a, v); }
+}
+# parse memory operand: [Rs], dsp[Rs], [Rs+], [-Rs]
+# returns record of 32 bytes: [0]=kind (1=[Rs]/dsp[Rs], 2=[Rs+], 3=[-Rs]), [8]=reg, [16]=ld (0/1/2), [24]=scaled_dsp; or null
+$fn: as_rx_mem(ptr cx, ptr a, ptr text, int64 scale) -> ptr {
+    $var: int64 n <- str_len(text);
+    $if (n < 4 || byte_at(text, n - 1) != 93) { $ret 0 as ptr; }
+    $var: int64 lb <- -1;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (byte_at(text, i) == 91) { lb <- i; $break; }
+        i <- i + 1;
+    }
+    $if (lb < 0) { $ret 0 as ptr; }
+    $var: ptr inside <- as_trimmed(cx, text + lb + 1, n - 1 - (lb + 1));
+    $var: int64 in_len <- str_len(inside);
+    $var: ptr m <- alloc(cx, 32);
+    $if (lb == 0) {
+        # [Rs+]
+        $if (in_len >= 3 && byte_at(inside, in_len - 1) == 43) {
+            $var: int64 r <- as_rx_reg(as_trimmed(cx, inside, in_len - 1));
+            $if (r < 0) { $ret 0 as ptr; }
+            wr(m, 0, 2);
+            wr(m, 8, r);
+            $ret m;
+        }
+        # [-Rs]
+        $if (in_len >= 3 && byte_at(inside, 0) == 45) {
+            $var: int64 r <- as_rx_reg(as_trimmed(cx, inside + 1, in_len - 1));
+            $if (r < 0) { $ret 0 as ptr; }
+            wr(m, 0, 3);
+            wr(m, 8, r);
+            $ret m;
+        }
+        # [Rs]
+        $var: int64 r <- as_rx_reg(inside);
+        $if (r < 0) { $ret 0 as ptr; }
+        wr(m, 0, 1);
+        wr(m, 8, r);
+        wr(m, 16, 0);
+        wr(m, 24, 0);
+        $ret m;
+    }
+    # dsp[Rs]
+    $var: int64 r <- as_rx_reg(inside);
+    $if (r < 0) { $ret 0 as ptr; }
+    $var: ptr dsp_text <- as_trimmed(cx, text, lb);
+    $if (!as_rx_pure_num(dsp_text)) { as_fail(cx, a, "an RX memory displacement must be a constant number", text); }
+    $var: ptr e <- as_expression(cx, a, dsp_text);
+    $var: int64 dsp <- rd(e, EX_VALUE);
+    $if (dsp < 0 || (dsp % scale) != 0) { as_fail(cx, a, "an RX memory displacement must be non-negative and aligned to the access size", text); }
+    $var: int64 scaled <- dsp // scale;
+    $var: int64 ld <- 0;
+    $if (scaled == 0) { ld <- 0; }
+    $else $if (scaled <= 255) { ld <- 1; }
+    $else $if (scaled <= 65535) { ld <- 2; }
+    $else { as_fail(cx, a, "an RX memory displacement exceeds dsp:16 range", text); }
+    wr(m, 0, 1);
+    wr(m, 8, r);
+    wr(m, 16, ld);
+    wr(m, 24, scaled);
+    $ret m;
+}
+$fn: as_rx_emit_dsp(ptr cx, ptr a, ptr m) -> void {
+    $var: int64 ld <- rd(m, 16);
+    $var: int64 scaled <- rd(m, 24);
+    $if (ld == 1) { as_byte(cx, a, scaled & 255); }
+    $else $if (ld == 2) { as_rx_u16(cx, a, scaled); }
+}
+# PC-relative branch/call: width = 1 (pcdsp:8), 2 (pcdsp:16), 3 (pcdsp:24); displacement = target - P_instr
+$fn: as_rx_branch(ptr cx, ptr a, int64 opcode, ptr target, int64 width) -> void {
+    as_byte(cx, a, opcode);
+    $var: ptr e <- as_expression(cx, a, target);
+    $var: int64 disp <- 0;
+    $if (rd(a, AS_PASS) == 2) {
+        $var: ptr y <- rdp(e, EX_PLUS);
+        $var: int64 low <- -128;
+        $var: int64 high <- 127;
+        $var: int64 rtype <- MVC_RX_PCREL8;
+        $if (width == 2) { low <- -32768; high <- 32767; rtype <- MVC_RX_PCREL16; }
+        $else $if (width == 3) { low <- -8388608; high <- 8388607; rtype <- MVC_RX_PCREL24; }
+        $if (as_is_number(e)) {
+            disp <- rd(e, EX_VALUE) - rd(a, AS_START);
+            $if (disp < low || disp > high) { as_fail(cx, a, "an RX branch target is out of range", target); }
+        } $else $if (y as int64 != 0 && rdp(y, SY_SECTION) == rdp(a, AS_CURRENT) && rd(y, SY_BINDING) == 0) {
+            disp <- rd(y, SY_VALUE) + rd(e, EX_VALUE) - rd(a, AS_START);
+            $if (disp < low || disp > high) { as_fail(cx, a, "an RX branch target is out of range", target); }
+        } $else $if (y as int64 != 0) {
+            as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), rtype, y, rd(e, EX_VALUE));
+        }
+    }
+    $if (width == 1) { as_byte(cx, a, disp & 255); }
+    $else $if (width == 2) { as_rx_u16(cx, a, disp); }
+    $else { as_rx_u24(cx, a, disp); }
+}
+# BCnd.B condition code (R01US0032EJ0120 p.185), returns 0..13 or -1
+$fn: as_rx_bcnd_b(ptr word) -> int64 {
+    $if (as_same(word, "beq.b") || as_same(word, "bz.b")) { $ret 0; }
+    $if (as_same(word, "bne.b") || as_same(word, "bnz.b")) { $ret 1; }
+    $if (as_same(word, "bgeu.b") || as_same(word, "bc.b")) { $ret 2; }
+    $if (as_same(word, "bltu.b") || as_same(word, "bnc.b")) { $ret 3; }
+    $if (as_same(word, "bgtu.b")) { $ret 4; }
+    $if (as_same(word, "bleu.b")) { $ret 5; }
+    $if (as_same(word, "bpz.b")) { $ret 6; }
+    $if (as_same(word, "bn.b")) { $ret 7; }
+    $if (as_same(word, "bge.b")) { $ret 8; }
+    $if (as_same(word, "blt.b")) { $ret 9; }
+    $if (as_same(word, "bgt.b")) { $ret 10; }
+    $if (as_same(word, "ble.b")) { $ret 11; }
+    $if (as_same(word, "bo.b")) { $ret 12; }
+    $if (as_same(word, "bno.b")) { $ret 13; }
+    $ret -1;
+}
+# parse register range "Ra-Rb" for PUSHM / POPM (1 <= a < b <= 15)
+$fn: as_rx_reg_range(ptr cx, ptr a, ptr text) -> int64 {
+    $var: int64 n <- str_len(text);
+    $var: int64 dash <- -1;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (byte_at(text, i) == 45) { dash <- i; $break; }
+        i <- i + 1;
+    }
+    $if (dash <= 0 || dash >= n - 1) { as_fail(cx, a, "expected a register range Ra-Rb", text); }
+    $var: int64 r1 <- as_rx_require_reg(cx, a, as_trimmed(cx, text, dash));
+    $var: int64 r2 <- as_rx_require_reg(cx, a, as_trimmed(cx, text + dash + 1, n - dash - 1));
+    $if (r1 < 1 || r1 > 14 || r2 < 2 || r2 > 15 || r1 >= r2) { as_fail(cx, a, "PUSHM/POPM register range must satisfy R1 <= Ra < Rb <= R15", text); }
+    $ret (r1 <&s 4) | r2;
+}
+# MOV.size src, dest (sz: 0=B, 1=W, 2=L)
+$fn: as_rx_mov(ptr cx, ptr a, ptr word, ptr ops, int64 sz) -> void {
+    as_count(cx, a, ops, 2, 2, word);
+    $var: ptr src <- list_get(ops, 0) as ptr;
+    $var: ptr dst <- list_get(ops, 1) as ptr;
+    $var: int64 scale <- 1 <&s sz;
+    $var: int64 src_r <- as_rx_reg(src);
+    $var: int64 dst_r <- as_rx_reg(dst);
+    # MOV.L #imm, Rd (p.216-217)
+    $if (byte_at(src, 0) == 35 && dst_r >= 0) {
+        $if (sz != 2) { as_fail(cx, a, "use mov.l for immediate to register loads", src); }
+        $var: ptr expr <- as_trimmed(cx, src + 1, str_len(src) - 1);
+        $if (as_rx_pure_num(expr)) {
+            $var: int64 v <- rd(as_expression(cx, a, expr), EX_VALUE);
+            $if (v >= 0 && v <= 15) {
+                as_byte(cx, a, 0x66);
+                as_byte(cx, a, (v <&s 4) | dst_r);
+                $ret;
+            }
+        }
+        $var: int64 li <- as_rx_li(cx, a, expr);
+        as_byte(cx, a, 0xFB);
+        as_byte(cx, a, (dst_r <&s 4) | (li <&s 2) | 2);
+        as_rx_emit_imm(cx, a, expr, li);
+        $ret;
+    }
+    # MOV.size Rs, Rd (p.217 form 7)
+    $if (src_r >= 0 && dst_r >= 0) {
+        as_byte(cx, a, 0xCF | (sz <&s 4));
+        as_byte(cx, a, (src_r <&s 4) | dst_r);
+        $ret;
+    }
+    # MOV.size mem, Rd (p.218 form 9, p.219 form 15)
+    $if (dst_r >= 0) {
+        $var: ptr m <- as_rx_mem(cx, a, src, scale);
+        $if (m as int64 != 0) {
+            $var: int64 kind <- rd(m, 0);
+            $var: int64 mr <- rd(m, 8);
+            $if (kind == 1) {
+                as_byte(cx, a, 0xCC | (sz <&s 4) | rd(m, 16));
+                as_byte(cx, a, (mr <&s 4) | dst_r);
+                as_rx_emit_dsp(cx, a, m);
+                $ret;
+            }
+            $if (kind == 2) {
+                as_byte(cx, a, 0xFD);
+                as_byte(cx, a, 0x28 | sz);
+                as_byte(cx, a, (mr <&s 4) | dst_r);
+                $ret;
+            }
+            as_byte(cx, a, 0xFD);
+            as_byte(cx, a, 0x2C | sz);
+            as_byte(cx, a, (mr <&s 4) | dst_r);
+            $ret;
+        }
+    }
+    # MOV.size Rs, mem (p.218 form 11, p.219 form 14)
+    $if (src_r >= 0) {
+        $var: ptr m <- as_rx_mem(cx, a, dst, scale);
+        $if (m as int64 != 0) {
+            $var: int64 kind <- rd(m, 0);
+            $var: int64 mr <- rd(m, 8);
+            $if (kind == 1) {
+                as_byte(cx, a, 0xC3 | (sz <&s 4) | (rd(m, 16) <&s 2));
+                as_byte(cx, a, (mr <&s 4) | src_r);
+                as_rx_emit_dsp(cx, a, m);
+                $ret;
+            }
+            $if (kind == 2) {
+                as_byte(cx, a, 0xFD);
+                as_byte(cx, a, 0x20 | sz);
+                as_byte(cx, a, (mr <&s 4) | src_r);
+                $ret;
+            }
+            as_byte(cx, a, 0xFD);
+            as_byte(cx, a, 0x24 | sz);
+            as_byte(cx, a, (mr <&s 4) | src_r);
+            $ret;
+        }
+    }
+    as_fail(cx, a, "unsupported MOV operand combination", src);
+}
+# MOVU.size src, dest (sz: 0=B, 1=W; p.220-221)
+$fn: as_rx_movu(ptr cx, ptr a, ptr word, ptr ops, int64 sz) -> void {
+    as_count(cx, a, ops, 2, 2, word);
+    $var: ptr src <- list_get(ops, 0) as ptr;
+    $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+    $var: int64 src_r <- as_rx_reg(src);
+    $if (src_r >= 0) {
+        as_byte(cx, a, 0x5B | (sz <&s 2));
+        as_byte(cx, a, (src_r <&s 4) | dst_r);
+        $ret;
+    }
+    $var: ptr m <- as_rx_mem(cx, a, src, 1 <&s sz);
+    $if (m as int64 == 0) { as_fail(cx, a, "unsupported MOVU source operand", src); }
+    $var: int64 kind <- rd(m, 0);
+    $var: int64 mr <- rd(m, 8);
+    $if (kind == 1) {
+        as_byte(cx, a, 0x58 | (sz <&s 2) | rd(m, 16));
+        as_byte(cx, a, (mr <&s 4) | dst_r);
+        as_rx_emit_dsp(cx, a, m);
+        $ret;
+    }
+    $if (kind == 2) {
+        as_byte(cx, a, 0xFD);
+        as_byte(cx, a, 0x38 | sz);
+        as_byte(cx, a, (mr <&s 4) | dst_r);
+        $ret;
+    }
+    as_byte(cx, a, 0xFD);
+    as_byte(cx, a, 0x3C | sz);
+    as_byte(cx, a, (mr <&s 4) | dst_r);
+}
+# shift instructions: SHLR (kind=0), SHAR (kind=1), SHLL (kind=2) (p.245-247)
+$fn: as_rx_shift(ptr cx, ptr a, ptr ops, int64 kind) -> void {
+    $var: int64 n <- list_len(ops);
+    $if (n == 2) {
+        $var: ptr src <- list_get(ops, 0) as ptr;
+        $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+        $if (byte_at(src, 0) == 35) {
+            $var: int64 k <- as_constant(cx, a, as_trimmed(cx, src + 1, str_len(src) - 1), 0, 31);
+            as_byte(cx, a, 0x68 | (kind <&s 1) | ((k >&s 4) & 1));
+            as_byte(cx, a, ((k & 15) <&s 4) | dst_r);
+            $ret;
+        }
+        $var: int64 src_r <- as_rx_require_reg(cx, a, src);
+        as_byte(cx, a, 0xFD);
+        as_byte(cx, a, 0x60 | kind);
+        as_byte(cx, a, (src_r <&s 4) | dst_r);
+        $ret;
+    }
+    $if (n == 3) {
+        $var: ptr src <- list_get(ops, 0) as ptr;
+        $if (byte_at(src, 0) != 35) { as_fail(cx, a, "3-operand shift requires an immediate count #0..#31", src); }
+        $var: int64 k <- as_constant(cx, a, as_trimmed(cx, src + 1, str_len(src) - 1), 0, 31);
+        $var: int64 rs2 <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+        $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 2) as ptr);
+        as_byte(cx, a, 0xFD);
+        as_byte(cx, a, 0x80 | (kind <&s 5) | (k & 31));
+        as_byte(cx, a, (rs2 <&s 4) | dst_r);
+        $ret;
+    }
+    as_fail(cx, a, "shift expects 2 or 3 operands", "");
+}
+# common 2/3-operand ALU with #uimm4, #imm(0x74|li, subop|rd), Rs(op_rr), and optional 3-op(0xFF)
+$fn: as_rx_alu74(ptr cx, ptr a, ptr word, ptr ops, int64 op_u4, int64 sub74, int64 op_rr, int64 op_3) -> void {
+    $var: int64 n <- list_len(ops);
+    $if (n == 3 && op_3 >= 0) {
+        $var: int64 src_r <- as_rx_require_reg(cx, a, list_get(ops, 0) as ptr);
+        $var: int64 rs2 <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+        $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 2) as ptr);
+        as_byte(cx, a, 0xFF);
+        as_byte(cx, a, (op_3 <&s 4) | dst_r);
+        as_byte(cx, a, (src_r <&s 4) | rs2);
+        $ret;
+    }
+    as_count(cx, a, ops, 2, 2, word);
+    $var: ptr src <- list_get(ops, 0) as ptr;
+    $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+    $if (byte_at(src, 0) == 35) {
+        $var: ptr expr <- as_trimmed(cx, src + 1, str_len(src) - 1);
+        $if (as_rx_pure_num(expr)) {
+            $var: int64 v <- rd(as_expression(cx, a, expr), EX_VALUE);
+            $if (v >= 0 && v <= 15) {
+                as_byte(cx, a, op_u4);
+                as_byte(cx, a, (v <&s 4) | dst_r);
+                $ret;
+            }
+        }
+        $var: int64 li <- as_rx_li(cx, a, expr);
+        as_byte(cx, a, 0x74 | li);
+        as_byte(cx, a, (sub74 <&s 4) | dst_r);
+        as_rx_emit_imm(cx, a, expr, li);
+        $ret;
+    }
+    $var: int64 src_r <- as_rx_require_reg(cx, a, src);
+    as_byte(cx, a, op_rr);
+    as_byte(cx, a, (src_r <&s 4) | dst_r);
+}
+# common 2-operand ALU with #imm(0xFD, 0x70|(li<<2), sub|rd) and Rs(0xFC, op_rr, (rs<<4)|rd)
+$fn: as_rx_alufd(ptr cx, ptr a, ptr word, ptr ops, int64 subfd, int64 op_rr, bool max14) -> void {
+    as_count(cx, a, ops, 2, 2, word);
+    $var: ptr src <- list_get(ops, 0) as ptr;
+    $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+    $if (max14 && dst_r > 14) { as_fail(cx, a, "EMUL/EMULU destination register must be r0..r14", list_get(ops, 1) as ptr); }
+    $if (byte_at(src, 0) == 35) {
+        $var: ptr expr <- as_trimmed(cx, src + 1, str_len(src) - 1);
+        $var: int64 li <- as_rx_li(cx, a, expr);
+        as_byte(cx, a, 0xFD);
+        as_byte(cx, a, 0x70 | (li <&s 2));
+        as_byte(cx, a, (subfd <&s 4) | dst_r);
+        as_rx_emit_imm(cx, a, expr, li);
+        $ret;
+    }
+    $var: int64 src_r <- as_rx_require_reg(cx, a, src);
+    as_byte(cx, a, 0xFC);
+    as_byte(cx, a, op_rr);
+    as_byte(cx, a, (src_r <&s 4) | dst_r);
+}
+$fn: as_rx(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    # zero-operand control instructions
+    $if (as_same(word, "nop")) { as_count(cx, a, ops, 0, 0, word); as_byte(cx, a, 0x03); $ret; }
+    $if (as_same(word, "rts")) { as_count(cx, a, ops, 0, 0, word); as_byte(cx, a, 0x02); $ret; }
+    $if (as_same(word, "rte")) { as_count(cx, a, ops, 0, 0, word); as_byte(cx, a, 0x7F); as_byte(cx, a, 0x95); $ret; }
+    $if (as_same(word, "wait")) { as_count(cx, a, ops, 0, 0, word); as_byte(cx, a, 0x7F); as_byte(cx, a, 0x96); $ret; }
+    # branches and calls
+    $if (as_same(word, "bra.b")) { as_count(cx, a, ops, 1, 1, word); as_rx_branch(cx, a, 0x2E, list_get(ops, 0) as ptr, 1); $ret; }
+    $if (as_same(word, "bra.w")) { as_count(cx, a, ops, 1, 1, word); as_rx_branch(cx, a, 0x38, list_get(ops, 0) as ptr, 2); $ret; }
+    $if (as_same(word, "bra.a") || as_same(word, "bra")) { as_count(cx, a, ops, 1, 1, word); as_rx_branch(cx, a, 0x04, list_get(ops, 0) as ptr, 3); $ret; }
+    $if (as_same(word, "bsr.w")) { as_count(cx, a, ops, 1, 1, word); as_rx_branch(cx, a, 0x39, list_get(ops, 0) as ptr, 2); $ret; }
+    $if (as_same(word, "bsr.a") || as_same(word, "bsr")) { as_count(cx, a, ops, 1, 1, word); as_rx_branch(cx, a, 0x05, list_get(ops, 0) as ptr, 3); $ret; }
+    $if (as_same(word, "beq.w") || as_same(word, "bz.w")) { as_count(cx, a, ops, 1, 1, word); as_rx_branch(cx, a, 0x3A, list_get(ops, 0) as ptr, 2); $ret; }
+    $if (as_same(word, "bne.w") || as_same(word, "bnz.w")) { as_count(cx, a, ops, 1, 1, word); as_rx_branch(cx, a, 0x3B, list_get(ops, 0) as ptr, 2); $ret; }
+    $var: int64 cd <- as_rx_bcnd_b(word);
+    $if (cd >= 0) { as_count(cx, a, ops, 1, 1, word); as_rx_branch(cx, a, 0x20 | cd, list_get(ops, 0) as ptr, 1); $ret; }
+    $if (as_same(word, "jmp")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x7F); as_byte(cx, a, as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    $if (as_same(word, "jsr")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x7F); as_byte(cx, a, 0x10 | as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    $if (as_same(word, "bsr.l")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x7F); as_byte(cx, a, 0x50 | as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    # stack push / pop
+    $if (as_same(word, "push.b")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x7E); as_byte(cx, a, 0x80 | as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    $if (as_same(word, "push.w")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x7E); as_byte(cx, a, 0x90 | as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    $if (as_same(word, "push.l")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x7E); as_byte(cx, a, 0xA0 | as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    $if (as_same(word, "pop")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x7E); as_byte(cx, a, 0xB0 | as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    $if (as_same(word, "pushm")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x6E); as_byte(cx, a, as_rx_reg_range(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    $if (as_same(word, "popm")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x6F); as_byte(cx, a, as_rx_reg_range(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    $if (as_same(word, "pushc")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 cr <- as_rx_ctrl(list_get(ops, 0) as ptr);
+        $if (cr < 0) { as_fail(cx, a, "an RX control register is needed here", list_get(ops, 0) as ptr); }
+        as_byte(cx, a, 0x7E); as_byte(cx, a, 0xC0 | cr); $ret;
+    }
+    $if (as_same(word, "popc")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 cr <- as_rx_ctrl(list_get(ops, 0) as ptr);
+        $if (cr < 0 || cr == 1) { as_fail(cx, a, "a writable RX control register is needed here", list_get(ops, 0) as ptr); }
+        as_byte(cx, a, 0x7E); as_byte(cx, a, 0xE0 | cr); $ret;
+    }
+    # PSW flags and control registers
+    $if (as_same(word, "setpsw")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 cb <- as_rx_flag(list_get(ops, 0) as ptr);
+        $if (cb < 0) { as_fail(cx, a, "an RX PSW flag (c, z, s, o, i, u) is needed here", list_get(ops, 0) as ptr); }
+        as_byte(cx, a, 0x7F); as_byte(cx, a, 0xA0 | cb); $ret;
+    }
+    $if (as_same(word, "clrpsw")) {
+        as_count(cx, a, ops, 1, 1, word);
+        $var: int64 cb <- as_rx_flag(list_get(ops, 0) as ptr);
+        $if (cb < 0) { as_fail(cx, a, "an RX PSW flag (c, z, s, o, i, u) is needed here", list_get(ops, 0) as ptr); }
+        as_byte(cx, a, 0x7F); as_byte(cx, a, 0xB0 | cb); $ret;
+    }
+    $if (as_same(word, "mvfc")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 cr <- as_rx_ctrl(list_get(ops, 0) as ptr);
+        $if (cr < 0) { as_fail(cx, a, "an RX control register is needed here", list_get(ops, 0) as ptr); }
+        $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+        as_byte(cx, a, 0xFD); as_byte(cx, a, 0x6A); as_byte(cx, a, (cr <&s 4) | dst_r); $ret;
+    }
+    $if (as_same(word, "mvtc")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- list_get(ops, 0) as ptr;
+        $var: int64 cr <- as_rx_ctrl(list_get(ops, 1) as ptr);
+        $if (cr < 0 || cr == 1) { as_fail(cx, a, "a writable RX control register is needed here", list_get(ops, 1) as ptr); }
+        $if (byte_at(src, 0) == 35) {
+            $var: ptr expr <- as_trimmed(cx, src + 1, str_len(src) - 1);
+            $var: int64 li <- as_rx_li(cx, a, expr);
+            as_byte(cx, a, 0xFD); as_byte(cx, a, 0x73 | (li <&s 2)); as_byte(cx, a, cr);
+            as_rx_emit_imm(cx, a, expr, li);
+            $ret;
+        }
+        $var: int64 src_r <- as_rx_require_reg(cx, a, src);
+        as_byte(cx, a, 0xFD); as_byte(cx, a, 0x68); as_byte(cx, a, (src_r <&s 4) | cr); $ret;
+    }
+    # MOV / MOVU
+    $if (as_same(word, "mov.b")) { as_rx_mov(cx, a, word, ops, 0); $ret; }
+    $if (as_same(word, "mov.w")) { as_rx_mov(cx, a, word, ops, 1); $ret; }
+    $if (as_same(word, "mov.l") || as_same(word, "mov")) { as_rx_mov(cx, a, word, ops, 2); $ret; }
+    $if (as_same(word, "movu.b")) { as_rx_movu(cx, a, word, ops, 0); $ret; }
+    $if (as_same(word, "movu.w")) { as_rx_movu(cx, a, word, ops, 1); $ret; }
+    # ADD
+    $if (as_same(word, "add")) {
+        $var: int64 n <- list_len(ops);
+        $if (n == 3) {
+            $var: ptr src <- list_get(ops, 0) as ptr;
+            $var: int64 rs2 <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+            $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 2) as ptr);
+            $if (byte_at(src, 0) == 35) {
+                $var: ptr expr <- as_trimmed(cx, src + 1, str_len(src) - 1);
+                $var: int64 li <- as_rx_li(cx, a, expr);
+                as_byte(cx, a, 0x70 | li);
+                as_byte(cx, a, (rs2 <&s 4) | dst_r);
+                as_rx_emit_imm(cx, a, expr, li);
+                $ret;
+            }
+            $var: int64 src_r <- as_rx_require_reg(cx, a, src);
+            as_byte(cx, a, 0xFF); as_byte(cx, a, 0x20 | dst_r); as_byte(cx, a, (src_r <&s 4) | rs2); $ret;
+        }
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- list_get(ops, 0) as ptr;
+        $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+        $if (byte_at(src, 0) == 35) {
+            $var: ptr expr <- as_trimmed(cx, src + 1, str_len(src) - 1);
+            $if (as_rx_pure_num(expr)) {
+                $var: int64 v <- rd(as_expression(cx, a, expr), EX_VALUE);
+                $if (v >= 0 && v <= 15) {
+                    as_byte(cx, a, 0x62); as_byte(cx, a, (v <&s 4) | dst_r); $ret;
+                }
+            }
+            $var: int64 li <- as_rx_li(cx, a, expr);
+            as_byte(cx, a, 0x70 | li);
+            as_byte(cx, a, (dst_r <&s 4) | dst_r);
+            as_rx_emit_imm(cx, a, expr, li);
+            $ret;
+        }
+        $var: int64 src_r <- as_rx_require_reg(cx, a, src);
+        as_byte(cx, a, 0x4B); as_byte(cx, a, (src_r <&s 4) | dst_r); $ret;
+    }
+    # SUB
+    $if (as_same(word, "sub")) {
+        $var: int64 n <- list_len(ops);
+        $if (n == 3) {
+            $var: int64 src_r <- as_rx_require_reg(cx, a, list_get(ops, 0) as ptr);
+            $var: int64 rs2 <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+            $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 2) as ptr);
+            as_byte(cx, a, 0xFF); as_byte(cx, a, dst_r); as_byte(cx, a, (src_r <&s 4) | rs2); $ret;
+        }
+        as_count(cx, a, ops, 2, 2, word);
+        $var: ptr src <- list_get(ops, 0) as ptr;
+        $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+        $if (byte_at(src, 0) == 35) {
+            $var: int64 v <- as_constant(cx, a, as_trimmed(cx, src + 1, str_len(src) - 1), 0, 15);
+            as_byte(cx, a, 0x60); as_byte(cx, a, (v <&s 4) | dst_r); $ret;
+        }
+        $var: int64 src_r <- as_rx_require_reg(cx, a, src);
+        as_byte(cx, a, 0x43); as_byte(cx, a, (src_r <&s 4) | dst_r); $ret;
+    }
+    # SBB Rs, Rd (p.242)
+    $if (as_same(word, "sbb")) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 src_r <- as_rx_require_reg(cx, a, list_get(ops, 0) as ptr);
+        $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+        as_byte(cx, a, 0xFC); as_byte(cx, a, 0x03); as_byte(cx, a, (src_r <&s 4) | dst_r); $ret;
+    }
+    # ADC, EMUL, EMULU, DIV, DIVU, TST, XOR
+    $if (as_same(word, "adc")) { as_rx_alufd(cx, a, word, ops, 2, 0x0B, false); $ret; }
+    $if (as_same(word, "emul")) { as_rx_alufd(cx, a, word, ops, 6, 0x1B, true); $ret; }
+    $if (as_same(word, "emulu")) { as_rx_alufd(cx, a, word, ops, 7, 0x1F, true); $ret; }
+    $if (as_same(word, "div")) { as_rx_alufd(cx, a, word, ops, 8, 0x23, false); $ret; }
+    $if (as_same(word, "divu")) { as_rx_alufd(cx, a, word, ops, 9, 0x27, false); $ret; }
+    $if (as_same(word, "tst")) { as_rx_alufd(cx, a, word, ops, 12, 0x33, false); $ret; }
+    $if (as_same(word, "xor")) { as_rx_alufd(cx, a, word, ops, 13, 0x37, false); $ret; }
+    # CMP, MUL, AND, OR
+    $if (as_same(word, "cmp")) { as_rx_alu74(cx, a, word, ops, 0x61, 0, 0x47, -1); $ret; }
+    $if (as_same(word, "mul")) { as_rx_alu74(cx, a, word, ops, 0x63, 1, 0x4F, 3); $ret; }
+    $if (as_same(word, "and")) { as_rx_alu74(cx, a, word, ops, 0x64, 2, 0x53, 4); $ret; }
+    $if (as_same(word, "or")) { as_rx_alu74(cx, a, word, ops, 0x65, 3, 0x57, 5); $ret; }
+    # NEG, NOT
+    $if (as_same(word, "neg")) {
+        $if (list_len(ops) == 1) { as_byte(cx, a, 0x7E); as_byte(cx, a, 0x10 | as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 src_r <- as_rx_require_reg(cx, a, list_get(ops, 0) as ptr);
+        $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+        as_byte(cx, a, 0xFC); as_byte(cx, a, 0x07); as_byte(cx, a, (src_r <&s 4) | dst_r); $ret;
+    }
+    $if (as_same(word, "not")) {
+        $if (list_len(ops) == 1) { as_byte(cx, a, 0x7E); as_byte(cx, a, as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 src_r <- as_rx_require_reg(cx, a, list_get(ops, 0) as ptr);
+        $var: int64 dst_r <- as_rx_require_reg(cx, a, list_get(ops, 1) as ptr);
+        as_byte(cx, a, 0xFC); as_byte(cx, a, 0x3B); as_byte(cx, a, (src_r <&s 4) | dst_r); $ret;
+    }
+    # shifts and rotates
+    $if (as_same(word, "shlr")) { as_rx_shift(cx, a, ops, 0); $ret; }
+    $if (as_same(word, "shar")) { as_rx_shift(cx, a, ops, 1); $ret; }
+    $if (as_same(word, "shll")) { as_rx_shift(cx, a, ops, 2); $ret; }
+    $if (as_same(word, "rorc")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x7E); as_byte(cx, a, 0x40 | as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    $if (as_same(word, "rolc")) { as_count(cx, a, ops, 1, 1, word); as_byte(cx, a, 0x7E); as_byte(cx, a, 0x50 | as_rx_require_reg(cx, a, list_get(ops, 0) as ptr)); $ret; }
+    as_fail(cx, a, "an RX instruction this assembler does not know", word);
+}

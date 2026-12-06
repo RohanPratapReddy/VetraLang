@@ -292,6 +292,15 @@ Written 2026-12-06 (**untested**; images linked and reset vector, startup sequen
 | `pic10f202` | 511 usable x 12-bit words flash (`code.size` `1022` ELF bytes at `0x0000`, preserving OSCCAL at `0x1FF`); 24 bytes GPR (`0x08..0x19` user `0x12` B, `0x1A..0x1F` `mvc`); 0 vectors | Microchip DS40001239F, Section 4 |
 | `pic10` | generic baseline PIC10 at `0x0000`, `data.origin` `0x08`, 0 vectors; `code.size` (up to `1022`) and `data.size` (up to `0x12`) by `--chip-set` | Microchip DS40001239F, Section 4 |
 
+#### 4.11 The Renesas RX / RXv1–RXv2 (`chip/rx.vtra`)
+
+Written 2026-12-06 (**untested**; images linked and Fixed/Relocatable Vector Tables, startup sequence, `bsr.a main`, `rte`, and `.data` bytes read against Renesas R01US0032EJ0120 Rev. 1.20 and R01UH0033EJ0130 Rev. 1.30, nothing run). Program ROM ends at `code.origin + code.size` (`0xFFFFFFFF` on RX62N: 512 KiB ROM at `0xFFF80000..0xFFFFFFFF`). The Fixed Vector Table (`.fixed_vectors`, 48 bytes) sits in the top 48 bytes (`0xFFFFFFD0..0xFFFFFFFF`: privileged instruction exception `mvc_privileged` at `0xFFFFFFD0`, access exception `mvc_access` at `0xFFFFFFD4`, undefined instruction `mvc_undefined` at `0xFFFFFFDC`, floating-point `mvc_fpu` at `0xFFFFFFE4`, NMI `mvc_nmi` at `0xFFFFFFF8`, and Reset `mvc_reset` at `0xFFFFFFFC`). The Relocatable Vector Table (`.vectors`, 256 x 4 = 1024 bytes, `mvc_irq_0`..`mvc_irq_255`) sits at `code.origin` and is loaded into `INTB` (`mvtc #__mvc_vectors,intb`) at startup. On-chip RAM starts at `data.origin` (`0x00000004` on RX62N, keeping address 0 null); downward-growing `r0` (`sp`/ISP) is initialized to `__mvc_stack_top`, `.data` is copied from `__mvc_data_load` to `__mvc_data_start..__mvc_data_end` (when `data.load = copy`), `.bss` is cleared, `main` is called via `bsr.a main`, and interrupts are masked (`clrpsw i`) on return. No clock, flash, watchdog, or peripheral I/O register is touched.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `rx62n` | 512 KiB on-chip program ROM (`0xFFF80000..0xFFFFFFFF`, Fixed Vector Table `0xFFFFFFD0..0xFFFFFFFF`, reset `0xFFFFFFFC`); 96 KiB on-chip RAM (`data.origin` `0x00000004`, `data.size` `0x17FFC` keeping address 0 null); 256 relocatable interrupt vectors (`INTB`) | Renesas R01UH0033EJ0130 Rev. 1.30 (RX62N/RX621 Hardware Manual), Figs. 2.8 and 4.1 |
+| `rx` | generic RX at `0xFFF80000`, `data.origin` `0x00000004`; `code.size` and `data.size` by `--chip-set` | Renesas R01US0032EJ0120 Rev. 1.20 |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |

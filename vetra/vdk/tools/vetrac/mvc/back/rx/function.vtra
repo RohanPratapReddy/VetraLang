@@ -1,0 +1,118 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, Renesas RX (RXv1 / RXv2): functions, interrupt handlers, the assembly text and the development trap stubs.
+# Hardware stack R0 (SP) grows DOWNWARD (4-byte aligned); R14 (FP) is the frame pointer (bottom of frame).
+
+$const: int64 RX_LARGEST_FRAME <- 262136;
+
+$fn: rx_prologue(ptr cx, ptr rf) -> void {
+    # an interrupt handler saves r1..r15 in a single 2-byte PUSHM (PSW and PC are already saved by hardware)
+    $if (rd(rf, RF_INTERRUPT) != 0) {
+        out_line(cx, "    pushm r1-r15");
+    }
+    $var: int64 frame <- rd(rf, RF_RX_FRAME);
+    $if (bare_on(cx)) {
+        # development build: check R0 >= (__mvc_stack_limit + frame + outgoing + 64) (downward stack)
+        $var: int64 need <- frame + rd(rf, RF_RX_OUTGOING) + 64;
+        $var: int64 site <- bare_site(cx, BARE_STACK);
+        $var: int64 fine <- local_label(cx);
+        rx_load_sym(cx, 7, "__mvc_stack_limit");
+        out_text(cx, "    add #");
+        buf_dec(cx, rdp(cx, X_OUT), need);
+        out_line(cx, ",r7\n    cmp r7,r0");
+        out_with(cx, "    bgeu.b .Lok", fine, "");
+        out_with(cx, "    bra.a .Lbs", site, "");
+        rx_ok(cx, fine);
+    }
+    out_line(cx, "    push.l r14");
+    rx_sp_add(cx, 0 - frame);
+    out_line(cx, "    mov.l r0,r14");
+}
+$fn: rx_epilogue(ptr cx, ptr rf) -> void {
+    $var: int64 frame <- rd(rf, RF_RX_FRAME);
+    out_line(cx, "    mov.l r14,r0");
+    rx_sp_add(cx, frame);
+    out_line(cx, "    pop r14");
+    $if (rd(rf, RF_INTERRUPT) == 0) { out_line(cx, "    rts"); $ret; }
+    out_line(cx, "    popm r1-r15\n    rte");
+}
+# development trap stubs: pass (kind, file, line) in r5, r6, r7 and jump to mvc_rx_report(_stack)
+$fn: rx_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        rx_load_u32(cx, 5, rd(s, BS_KIND));
+        $if (rd(s, BS_FILE) < 0) { out_line(cx, "    mov.l #0,r6"); }
+        $else { out_with(cx, "    mov.l #.Lbf", rd(s, BS_FILE), ",r6"); }
+        rx_load_u32(cx, 7, rd(s, BS_LINE));
+        $if (rd(s, BS_KIND) == BARE_STACK) { out_line(cx, "    bra.a mvc_rx_report_stack"); }
+        $else { out_line(cx, "    bra.a mvc_rx_report"); }
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+$fn: rx_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $var: ptr code <- rdp(f, IF_CODE);
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { rx_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        $var: ptr rf <- alloc(cx, RX_FRAME_BYTES);
+        wrp(rf, RF_FN, f);
+        wr(rf, RF_INDEX, index);
+        wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+        $var: int64 temps_end <- 8 * rd(f, IF_TEMPS);
+        wr(rf, RF_RX_TEMPS_END, temps_end);
+        $var: int64 frame <- (temps_end + rd(rf, RF_LOCALS) + 3) & -4;
+        $if (frame > RX_LARGEST_FRAME) { fail(cx, rdp(f, IF_AT), "unsupported_target", "RX: the frame of this function is larger than 262136 bytes"); }
+        wr(rf, RF_RX_FRAME, frame);
+        wr(rf, RF_RX_OUTGOING, rx_outgoing(cx, f));
+        wrp(rf, RF_ARGUMENTS, list_new(cx));
+        $if ((bits & ATTR_INTERRUPT) != 0) {
+            $if (list_len(parameter_widths(cx, f)) != 0) { fail(cx, rdp(f, IF_AT), "bad_interrupt", "RX: an interrupt handler takes nothing"); }
+            wr(rf, RF_INTERRUPT, 1);
+        }
+        bare_location(cx, rdp(f, IF_AT));
+        rx_prologue(cx, rf);
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            rx_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":");
+        rx_epilogue(cx, rf);
+        rx_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: rx_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { rx_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    rx_runtime(cx);
+    out_data(cx, ".4byte");
+    out_strings(cx);
+    bare_file_names(cx);
+    out_weak_declarations(cx);
+}

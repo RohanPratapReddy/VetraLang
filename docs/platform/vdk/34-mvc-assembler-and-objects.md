@@ -44,7 +44,8 @@ ELF relocatable files (the container of the System V gABI), machine numbers as t
 | PIC24, dsPIC | 118 (`EM_DSPIC30F`) | ELF32, least significant first |
 | C2000 (TMS320C28x) | 141 (`EM_TI_C2000`) | ELF32, least significant first |
 | SuperH (SH-4) | 42 (`EM_SH`) | ELF32, least significant first |
-| RX, TriCore, ARC | 173, 44, 93 | ELF32; order fixed with each back end |
+| Renesas RX (RXv1 / RXv2) | 173 (`EM_RX`) | ELF32, least significant first |
+| TriCore, ARC | 44, 93 | ELF32; order fixed with each back end |
 
 **Relocation numbers and meanings are mvc's own.** No ELF processor supplement of a maker or standard owner for these families was read, so
 objects of this page are **not** to be mixed with objects of SDCC, of a maker's tools or of GNU tools, even where the machine number matches.
@@ -79,6 +80,9 @@ Every object carries a section `.note.mvc` naming the form and its version, and 
 | 40 | `MVC_PIC10_CALL8` | 12-bit LE PIC10 `CALL` 8-bit word address (`(S+A) >> 1`, `0..510` even; hardware clears `PC<8>`) | PIC10 baseline |
 | 41 | `MVC_PIC10_GOTO9` | 12-bit LE PIC10 `GOTO` 9-bit word address (`(S+A) >> 1`, `0..1022` even) | PIC10 baseline |
 | 42 | `MVC_PIC10_FILE5` | 12-bit LE PIC10 5-bit file register field `f<4:0>` (`0..31` in byte 0 bits `4..0`) | PIC10 baseline |
+| 43 | `MVC_RX_PCREL8` | 8-bit signed RX `BCnd.B`/`BRA.B` PC-relative displacement (`S+A-(P-1)`, `-128..127`) | Renesas RX |
+| 44 | `MVC_RX_PCREL16` | 16-bit LE signed RX `BRA.W`/`BSR.W`/`BEQ.W`/`BNE.W` PC-relative displacement (`S+A-(P-1)`, `-32768..32767`) | Renesas RX |
+| 45 | `MVC_RX_PCREL24` | 24-bit LE signed RX `BRA.A`/`BSR.A` PC-relative displacement (`S+A-(P-1)`, `-8388608..8388607`) | Renesas RX |
 
 Further numbers are added with each family, on this page.
 
@@ -97,7 +101,7 @@ Every table is copied by hand from the maker's own publication. Texts are kept i
 | STM8 | PM0044, STM8 CPU programming manual, Doc ID 13590 Rev 3 | Section 7 |
 | C2000 (C28x) | TMS320C28x CPU and Instruction Set Reference Guide, SPRU430F | instruction descriptions |
 | SuperH | SH-4 Software Manual, Rev. 6.00 | instruction descriptions |
-| RX | **not obtained** (the address tried answered 404) | owner |
+| RX | RX Family User's Manual: Software Rev. 1.20 (R01US0032EJ0120) and RX62N/RX621 Hardware Manual Rev. 1.30 (R01UH0033EJ0130) | Section 3.2, Section 4.2, Figs. 2.8 and 4.1 |
 | TriCore | **not obtained** (the address tried answered 404) | owner |
 | ARC | **not tried**: no openly published manual is known to this page | owner |
 
@@ -365,3 +369,25 @@ Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.10. **No simulat
 was used**: the ELF32 little-endian header (`EM_MCHP_PIC = 204`), all 33 12-bit instruction encodings, reset vector (`0x0000`), startup
 `FSR`/`INDF` clear loop (`andlw 0x1f`), `.mvc.data_init`, and `CALL main` bytes were checked by hand against Microchip DS40001239F
 (PIC10F200/202/204/206 Data Sheet).
+
+## 16. The Renesas RX back end (written 2026-12-06; images linked and bytes read, nothing run)
+
+`mvc build --target=rx` (firmware and kernel profiles) writes Renesas RXv1/RXv2 assembly, assembles it with `mvc`'s own RX assembler
+(`output/assemble_rx.vtra`, variable-length 1..8 byte instructions, multi-byte immediates and displacements little endian), and links ELF32
+little-endian objects (`EM_RX = 173`, relocations `MVC_ABS32`, `MVC_RX_PCREL8`, `MVC_RX_PCREL16`, `MVC_RX_PCREL24`) with `mvc`'s own linker.
+`-S`, `-c`, `--format=binary`, and `--chip` work; `--pic`, `--gc-sections`, `--thread-stack-limit`, and `-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers and data | 32-bit little-endian pointers (`word_bytes = 4`), linear 4 GiB address space; `data.origin >= 4` keeps address 0 null |
+| registers and frames | `r0` (`sp`) downward-growing hardware stack (4-byte aligned); `r14` (`fp`) frame pointer (bottom of frame, up to 262136 bytes via direct `disp[r14]` addressing); 64-bit accumulator A and return value in `r2:r1` (`r1` low, `r2` high), operand B in `r4:r3`, remainder/working in `r6:r5`, pointer scratch `r7`, count/indirect call `r8`, helper scratch `r9..r12`, atomic PSW save `r13` |
+| arithmetic | weak helpers in `back/rx/routines.vtra`: native `add`/`adc` and `sub`/`sbb` (RX carry = no-borrow), `emulu`+`mul` 64-bit multiply, `shll`/`shlr`/`shar`+`rolc`/`rorc` 64-bit shifts, restoring 64-bit unsigned/signed/floor divide |
+| interrupts & atomics | `@interrupt` saves/restores `r1..r15` via `pushm r1-r15` / `popm r1-r15` and returns with `rte`; single-processor atomics mask interrupts via `mvfc psw,r13` / `clrpsw i` / `mvtc r13,psw` |
+| volatile | native 8/16/32-bit (`movu.b`/`movu.w`/`mov.l` and `mov.b`/`mov.w`/`mov.l`); accesses > 4 bytes refused with `access_too_wide` |
+| `$asm` | target `"rx"`; `@cfg(target_arch = "rx")`; up to 4 inputs in `r1..r4`; output from `r1` (or `r2:r1`); `r0`/`sp`, `r14`/`fp`, and `psw` cannot be clobbered |
+| development checks | downward hardware stack check (`r0 >= __mvc_stack_limit + frame + outgoing + 64`) at every function entry plus every overflow/divide/shift/bounds check, reporting `(kind, file, line)` in `r5..r7` to `mvc_rx_report(_stack)` |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.11. **No simulator, board, or independent assembler was used**: the ELF32
+little-endian header (`EM_RX = 173`), Fixed Vector Table (`0xFFFFFFD0..0xFFFFFFFF`, reset vector at `0xFFFFFFFC`), Relocatable Vector Table
+(`INTB`), startup sequence (`mov.l`, `mvtc`, `.data` copy, `.bss` clear, `bsr.a main`), `@interrupt` (`pushm`/`popm`/`rte`), and `.data` load
+bytes were checked by hand against Renesas R01US0032EJ0120 Rev. 1.20 and R01UH0033EJ0130 Rev. 1.30.

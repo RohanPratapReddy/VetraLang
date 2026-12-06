@@ -1417,3 +1417,19 @@ What remains:
 | Done | Where it is stated |
 | :--- | :--- |
 | 21 new `.chip` descriptions across STM32, nRF52, RP2350 SRAM, PIC32MZ EF, Cortex-R (`rm48l952`, `cortex-r5`), AVR, and MSP430 | page 29, Sections 4, 4.1, and 8 |
+
+## Pass of 2026-12-06: the Renesas RX (RXv1 / RXv2) back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; production firmware, development firmware, and kernel probes were built into ELF32 LE and flat binary images with `--chip=rx62n` and `--chip=rx --chip-set=...`, and via `mvc assemble --target=rx` + `mvc link --target=rx --format=binary` (matching `mvc build --format=binary` byte-for-byte); refusals (`>32-bit` volatile `access_too_wide`, `$asm` clobber of `r0`/`sp`/`r14`/`fp`/`psw`, `--pic`, `--gc-sections`, `--thread-stack-limit`, `-g`) were verified; the ELF32 little-endian header (`EM_RX = 173`), Fixed Vector Table (`0xFFFFFFD0..0xFFFFFFFF`, reset `0xFFFFFFFC`), Relocatable Vector Table (`INTB`), startup sequence, `bsr.a main`, `pushm`/`popm`/`rte`, and `.data` load image (`0x12345678`) were hand-verified against Renesas R01US0032EJ0120 Rev. 1.20 and R01UH0033EJ0130 Rev. 1.30. Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=rx`, `mvc link --target=rx`, `mvc build --target=rx`: RXv1/RXv2 variable-length (1..8 byte) assembler (`assemble_rx.vtra`), `EM_RX` (173, ELF32 little endian), `MVC_RX_PCREL8` (43), `MVC_RX_PCREL16` (44), `MVC_RX_PCREL24` (45), back end (`back/rx/`) with downward `r0`/`r14` frames, `r2:r1`/`r4:r3` 64-bit arithmetic (`add`/`adc`, `sub`/`sbb`, `emulu`+`mul`, `shll`/`shlr`/`shar`+`rolc`/`rorc`, restoring 64-bit div), `@interrupt` (`pushm r1-r15`/`popm r1-r15`/`rte`), PSW-masked atomics (`mvfc`/`clrpsw i`/`mvtc`), 8/16/32-bit volatile, `$asm` (`"rx"`, `@cfg(target_arch = "rx")`, `r1..r4`), and development stack checks (`r0 >= __mvc_stack_limit + frame + outgoing + 64`) | page 34, Section 16 |
+| start up code, linker script (`chip/rx.vtra`), and descriptions `rx` and `rx62n` (512 KiB ROM `0xFFF80000..0xFFFFFFFF` with Fixed Vector Table `0xFFFFFFD0..0xFFFFFFFF`, 96 KiB RAM `0x00000004..0x00017FFF`, 256-entry `INTB` table) | page 29, Section 4.11 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking RX encodings and routines against an independent assembler, simulator, or board | none on this host |
+| `--gc-sections`, `-g`; TriCore and ARC back ends | not built |
