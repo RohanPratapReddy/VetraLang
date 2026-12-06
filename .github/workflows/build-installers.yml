@@ -69,7 +69,6 @@ jobs:
           fi
           sudo sysctl -w vm.overcommit_memory=1
 
-      - name: Bootstrap compl and mvc from bare assembly seed
         run: |
           set -eu
           WORK="$RUNNER_TEMP/tc"; mkdir -p "$WORK/s0" "$WORK/s1" "$WORK/s2" "$WORK/s3"
@@ -254,24 +253,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ inputs.ref || github.ref_name }}
 
       - uses: actions/download-artifact@v4
         with:
           pattern: installer-*
           path: collected
 
-      - name: Populate vetra/vdk/tools/installer/bin/ layout and SHA256SUMS
+      - name: Populate vetra/vdk/tools/installer/bin/ layout and checksums
         run: |
           DEST="vetra/vdk/tools/installer/bin"
           for dir in collected/installer-*; do
             [ -d "$dir" ] || continue
             base=$(basename "$dir")
+            case "$base" in
+              installer-x86_64-*|installer-ARM64-*) ;;
+              *) continue ;;
+            esac
             rest=${base#installer-}
             arch=${rest%%-*}
             os=${rest#*-}
             mkdir -p "$DEST/$arch/$os"
             cp -a "$dir"/* "$DEST/$arch/$os/"
+            chmod +x "$DEST/$arch/$os"/vetra-installer* || true
           done
           # Guard: ensure zero private keys exist anywhere under installer/bin
           if find "$DEST" -name '*.private' | grep -q .; then
@@ -296,5 +300,5 @@ jobs:
             echo "No changes to installer binaries."
           else
             git commit -m "chore(installer): rebuild multi-platform vetra-installer binaries"
-            git push
+            git push origin "HEAD:${{ github.ref_name }}"
           fi
