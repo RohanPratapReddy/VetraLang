@@ -10059,6 +10059,25 @@ $fn: stmt_for_three(ptr cx) -> void {
     lex_next(cx);
     $var: ptr step <- arena_alloc(cx, LEX_SAVE_BYTES);
     lex_save(cx, step);
+    $var: bool has_step <- !tok_is_op(cx, op1(41));
+    $var: int64 depth <- 1;
+    $loop {
+        $if (tok_is_op(cx, op1(40))) { depth <- depth + 1; }
+        $if (tok_is_op(cx, op1(41))) { depth <- depth - 1; $if (depth == 0) { lex_next(cx); $break; } }
+        $if (rd(cx, L_KIND) == K_EOF) { $break; }
+        lex_next(cx);
+    }
+    loop_push(cx, lexit, lcont);
+    wr(cx, P_REACH, 1);
+    parse_block(cx);
+    $var: int64 used <- loop_pop(cx);
+    vir_emit(cx, VO_LABEL | ((0) <&s 8), 0, 0, 0, lcont);
+    $if (has_step) {
+        $var: ptr after <- arena_alloc(cx, LEX_SAVE_BYTES);
+        lex_save(cx, after);
+        lex_restore(cx, step);
+        wr(cx, P_REACH, 1);
+        wr(cx, C_STEPEND, 1);
         sy_boundary(cx);
         parse_stmt(cx);
         wr(cx, C_STEPEND, 0);
