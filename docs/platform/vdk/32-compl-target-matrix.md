@@ -221,11 +221,13 @@ read with the host's `llvm-objdump-21` (header, entry, the error stub and its ta
 | :--- | :--- |
 | image | static ELF with the system byte 9; no notes |
 | entry | argument count and vector from the address in `rdi`, stack aligned |
-| calls into the system | read, write, open, openat, close, lseek, mmap, mprotect, munmap, pread, pwrite, access, pipe, pipe2, sched_yield, dup, dup2, nanosleep, process and user identifiers, thread identifier (`thr_self`), exit, fsync, fdatasync, ftruncate, chdir, rename, mkdir, rmdir, unlink, readlink, chmod, fchmod, umask, clock_gettime (real time and monotonic), getrandom |
-| values | open and map flags translated at run time, an unknown flag or clock gives the invalid argument error; errors returned as negative Linux numbers |
+| calls into the system | read, write, open, openat, close, lseek, mmap, mprotect, munmap, pread, pwrite, access, pipe, pipe2, sched_yield, dup, dup2, nanosleep, process and user identifiers, thread identifier (`thr_self`), exit, fsync, fdatasync, ftruncate, chdir, rename, mkdir, rmdir, unlink, readlink, chmod, fchmod, umask, clock_gettime (real time and monotonic), getrandom, socket, bind, listen, accept, connect, shutdown, fork, execve, wait4, kill |
+| values | open and map flags translated at run time, an unknown flag or clock gives the invalid argument error; `socket` translates `AF_INET6` (10 -> 28) and refuses `SOCK_NONBLOCK`/`SOCK_CLOEXEC` and unknown domains/types (`-EINVAL`); `wait4` translates `WCONTINUED` (8 -> 4); `kill` translates Linux signals 0..31 to 4.4BSD signal numbers; errors returned as negative Linux numbers |
 | `@cfg` | `target_os = "freebsd"`, `target_arch = "x86_64"` |
-| refused by name | every other system call (stat family, directory entries, sockets, signals, events, process and thread creation, waiting), foreign symbols, `$asm` blocks containing a system call instruction |
+| refused by name | every other system call (stat family, directory entries, remaining socket calls, signal handlers, events, thread creation), foreign symbols, `$asm` blocks containing a system call instruction |
 | not written | ARM64 FreeBSD, seeds, threads and routines that need thread creation, the dynamic image |
+
+Added on 2026-12-06, **bytes** (untested: never executed on FreeBSD): `socket` (97), `connect` (98), `accept` (30), `shutdown` (134), `bind` (104), `listen` (106), `fork` (2), `execve` (59), `wait4` (7), and `kill` (37). Verified ELF headers and disassembly with `llvm-readelf-21` and `llvm-objdump-21`.
 
 ## 9. NetBSD x86-64 as written
 
@@ -237,7 +239,7 @@ with the host's tools (`readelf` shows the identity note, `llvm-objdump-21` a tr
 | :--- | :--- |
 | image | static ELF with the identity note (version 10.0) |
 | entry | argument count and vector from the record of argument strings whose address is in `rbx` |
-| calls into the system | as FreeBSD, with `pipe2`; `getrandom` and the thread identifier (`_lwp_self`) are calls; the unused word before a file offset, and the offset of `mmap` as a seventh argument on the stack |
+| calls into the system | as FreeBSD, with `pipe2`; `getrandom` and the thread identifier (`_lwp_self`) are calls; the unused word before a file offset, and the offset of `mmap` as a seventh argument on the stack; `socket` (`__socket30`, 394, `AF_INET6` 10 -> 24), `connect` (98), `accept` (30), `shutdown` (134), `bind` (104), `listen` (106), `fork` (2, zeroing `rax` when `rdx != 0` in the child), `execve` (59), `wait4` (`__wait450`, 449, `WCONTINUED` 8 -> 0x10), `kill` (37) (added 2026-12-06, **bytes**, untested: never executed on NetBSD) |
 | values | open and map flags translated at run time ("fixed without replacing" is refused), errors returned as negative Linux numbers |
 | `@cfg` | `target_os = "netbsd"` |
 | refused by name, not written | as FreeBSD; ARM64 NetBSD |
@@ -253,7 +255,7 @@ In one image the identity note and the program headers were read with `readelf`,
 | :--- | :--- |
 | image | static ELF with the identity note, the table of system call places and numbers (`PT_OPENBSD_SYSCALLS`; a number used in several places is listed twice) and `PT_OPENBSD_NOBTCFI`, because `compl` writes no landing instructions for indirect branches; code, constants (read only, not executable, a segment of their own) and globals in three loadable segments |
 | entry | as Linux, the stack aligned |
-| calls into the system | as NetBSD without the unused offset words; `getrandom` is `getentropy` of at most 256 bytes; `fdatasync` is `fsync` |
+| calls into the system | as NetBSD without the unused offset words; `getrandom` is `getentropy` of at most 256 bytes; `fdatasync` is `fsync`; `socket` (97, `AF_INET6` 10 -> 24), `connect` (98), `accept` (30), `shutdown` (134), `bind` (104), `listen` (106), `fork` (2), `execve` (59), `wait4` (11, `WCONTINUED` 8 -> 8), `kill` (122) — all entered into `PT_OPENBSD_SYSCALLS` (added 2026-12-06, **bytes**, untested: never executed on OpenBSD; pin table coverage verified with `llvm-readelf-21` and `llvm-objdump-21`) |
 | values | open and map flags translated at run time (direct input and output and "fixed without replacing" are refused; a stack mapping is marked as one), errors returned as negative Linux numbers |
 | `@cfg` | `target_os = "openbsd"` |
 | refused by name, not written | as FreeBSD; ARM64 OpenBSD |
@@ -279,6 +281,7 @@ was read with the host's `llvm-objdump-21` and `readelf` (entry, call instructio
 | OpenBSD | as Linux | number in `x8`, `svc #0` followed by `dsb nsh` and `isb`; the instruction is in the pin table |
 
 A failed call sets the carry flag on all three; the positive number is turned into the negative Linux one. Images are static, as on x86-64.
+Added on 2026-12-06, **bytes** (untested: never executed on ARM64 BSD): `socket`, `connect`, `accept`, `shutdown`, `bind`, `listen`, `fork` (with NetBSD `x1 != 0` child return zeroing), `execve`, `wait4`, and `kill` across `aarch64-freebsd`, `aarch64-netbsd`, and `aarch64-openbsd` (with full `PT_OPENBSD_SYSCALLS` pin table coverage verified via `llvm-readelf-21` and `llvm-objdump-21`).
 The ARM64 Linux output of the compiler with these targets is identical to that of the one before them over the 268 sources (260 images, 8
 refusals on both sides).
 
@@ -338,12 +341,14 @@ signatures.
 | :--- | :--- |
 | image | position independent Mach-O executable at `0x100000000`, segments of 16384 bytes: text (headers, code), constants and the table of imports (read only after the loader's work), globals, link information; stored addresses are listed for the loader; minimum system 11.0 |
 | signature | ad hoc code signature computed by `compl`: SHA-256 of every 4096 bytes, no identity, no key, no Apple account. It lets the system load the image and proves nothing about its origin |
-| calls into the system | no kernel calls: routines over `libSystem` for read, write, pread, pwrite, readv, writev, open, openat (current directory), close, lseek, dup, dup2, pipe, fsync, fdatasync, ftruncate, chdir, getcwd, mkdir, rmdir, unlink, rename, readlink, access, chmod, fchmod, mmap, munmap, mprotect, sched_yield, getpid, getppid, the user and group numbers, gettid, exit, exit_group, getrandom (at most 256 bytes a call), clock_gettime (real time, monotonic), time, nanosleep |
-| values | error numbers, open flags and mapping flags translated to and from the Linux values; a flag without a counterpart refuses the call |
+| calls into the system | no kernel calls: routines over `libSystem` for read, write, pread, pwrite, readv, writev, open, openat (current directory), close, lseek, dup, dup2, pipe, fsync, fdatasync, ftruncate, chdir, getcwd, mkdir, rmdir, unlink, rename, readlink, access, chmod, fchmod, umask, mmap, munmap, mprotect, sched_yield, getpid, getppid, the user and group numbers, gettid, exit, exit_group, getrandom (at most 256 bytes a call), clock_gettime (real time, monotonic), time, nanosleep, socket, bind, listen, accept, connect, sendto, recvfrom, shutdown, setsockopt, getsockopt, getsockname, getpeername, fork, execve, wait4, kill |
+| values | error numbers, open flags, mapping flags, socket domains/options/message flags (`AF_INET6` 10 -> 30, `SOL_SOCKET` 1 -> `0xffff`, `SO_REUSEADDR` 2 -> 4, `SO_KEEPALIVE` 9 -> 8, `SO_RCVBUF` 8 -> `0x1002`, `SO_SNDBUF` 7 -> `0x1001`, `SO_ERROR` 4 -> `0x1007`, `MSG_DONTWAIT` `0x40` -> `0x80`, `MSG_WAITALL` `0x100` -> `0x40`), `wait4` options (`WCONTINUED` 8 -> `0x10`), and `kill` signals (0..31 -> 4.4BSD/Darwin) translated to and from the Linux values; `SOCK_NONBLOCK`/`SOCK_CLOEXEC` and any unknown domain, level, option, signal, or flag refuse the call (`-EINVAL`) |
 | foreign symbols | bound from `libSystem` at start; on Apple Silicon a variadic function is refused |
 | `@cfg` | `target_os = "macos"` |
 | refused by name | every other system call, `$asm` blocks that enter a kernel |
-| not written, not examined | file information, directory entries, sockets, signals, events, processes and threads, seeds, iOS; Apple executable-page rules for coroutine stack switches (see section 17) |
+| not written, not examined | file information, directory entries, signal handlers, events, thread creation, seeds, iOS; Apple executable-page rules for coroutine stack switches (see section 17) |
+
+Added on 2026-12-06, **bytes** (untested: never executed on macOS): `socket`, `bind`, `listen`, `accept`, `connect`, `sendto`, `recvfrom`, `shutdown`, `setsockopt`, `getsockopt`, `getsockname`, `getpeername`, `fork`, `execve`, `wait4`, `kill`, and `umask` over `libSystem` for both `x86_64-macos` and `aarch64-macos` (and shared by `aarch64-ios` / `aarch64-ios-simulator`). Verified Mach-O bind tables, ad-hoc SHA-256 code signature page hashes, and disassembly (zero unknown code instructions) with `llvm-objdump-21` and `llvm-readobj-21`; unsupported syscalls remain refused by name, and `x86_64-linux` / `aarch64-linux` outputs remain byte-identical.
 
 ## 15. Windows on ARM64 as written
 

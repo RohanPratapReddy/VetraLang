@@ -107,6 +107,67 @@ $fn: ab_map_flags(ptr cx) -> int64 {
     a_mov(cx, 3, 10);
     $ret bad;
 }
+# socket(domain, type, protocol) on ARM64 BSD/macOS: AF_UNSPEC/AF_UNIX/AF_INET (0..2) stay, AF_INET6 (10) -> af6;
+# type 1..5 stays, anything else (including SOCK_NONBLOCK/SOCK_CLOEXEC) refuses with -22
+$fn: bsd_a_socket_args(ptr cx, int64 af6) -> int64 {
+    # cmp w0, #2; b.ls dom_ok; cmp w0, #10; b.ne f1; mov x0, #af6
+    ai(cx, 0x7100081F);
+    $var: int64 dom_ok <- a_fwd(cx, 0x54000009);
+    ai(cx, 0x7100281F);
+    $var: int64 f1 <- a_fwd(cx, 0x54000001);
+    a_const(cx, 0, af6);
+    a_here(cx, dom_ok);
+    # sub w9, w1, #1; cmp w9, #4; b.hi f2; b ok
+    ai(cx, 0x51000429);
+    ai(cx, 0x7100113F);
+    $var: int64 f2 <- a_fwd(cx, 0x54000008);
+    $var: int64 ok <- a_fwd(cx, 0x14000000);
+    a_here(cx, f1); a_here(cx, f2);
+    $var: int64 bad <- a_fwd(cx, 0x14000000);
+    a_here(cx, ok);
+    $ret bad;
+}
+# wait4 options in x2 translated for ARM64 BSD/macOS: WNOHANG (1) and WUNTRACED (2) stay, WCONTINUED (8) -> wcont; other bits refuse
+$fn: bsd_a_wait_opts(ptr cx, int64 wcont) -> int64 {
+    a_mov(cx, 9, 2);
+    a_const(cx, 11, 3);
+    ai(cx, 0x8A0B012A);
+    ab_flag(cx, 3, wcont);
+    $var: int64 bad <- ab_refuse_outside(cx, 0xB);
+    a_mov(cx, 2, 10);
+    $ret bad;
+}
+# one Linux -> 4.4BSD/Darwin signal remap on ARM64: if w9 == from, mov w1, #to
+$fn: bsd_a_sig_one(ptr cx, int64 from, int64 to) -> void {
+    ai(cx, 0x7100013F | (from <&s 10));
+    a_bcond(cx, 1, 2);
+    ai(cx, 0x52800001 | (to <&s 5));
+}
+# kill(pid, sig) signal number in x1 translated from Linux 0..31 to 4.4BSD/Darwin; 16, 30 and >31 refuse
+$fn: bsd_a_kill_sig(ptr cx) -> int64 {
+    a_mov(cx, 9, 1);
+    # cmp w9, #31; b.hi f1; cmp w9, #16; b.eq f2; cmp w9, #30; b.eq f3
+    ai(cx, 0x71007D3F);
+    $var: int64 f1 <- a_fwd(cx, 0x54000008);
+    ai(cx, 0x7100413F);
+    $var: int64 f2 <- a_fwd(cx, 0x54000000);
+    ai(cx, 0x7100793F);
+    $var: int64 f3 <- a_fwd(cx, 0x54000000);
+    bsd_a_sig_one(cx, 7, 10);
+    bsd_a_sig_one(cx, 10, 30);
+    bsd_a_sig_one(cx, 12, 31);
+    bsd_a_sig_one(cx, 17, 20);
+    bsd_a_sig_one(cx, 18, 19);
+    bsd_a_sig_one(cx, 19, 17);
+    bsd_a_sig_one(cx, 20, 18);
+    bsd_a_sig_one(cx, 23, 16);
+    bsd_a_sig_one(cx, 29, 23);
+    bsd_a_sig_one(cx, 31, 12);
+    a_b(cx, 2);
+    a_here(cx, f1); a_here(cx, f2); a_here(cx, f3);
+    $var: int64 bad <- a_fwd(cx, 0x14000000);
+    $ret bad;
+}
 # the call with the x86-64 Linux number nr, its arguments in x0 to x5; the result is left in x0
 $fn: ab_call(ptr cx, int64 nr, int64 pos) -> void {
     # FreeBSD's thread identifier is stored through a pointer
@@ -129,6 +190,18 @@ $fn: ab_call(ptr cx, int64 nr, int64 pos) -> void {
         # NetBSD: an unused argument before the offset
         $if (target_nbsd(cx)) { a_mov(cx, 6, 5); }
     }
+    $else $if (nr == 41) {
+        $var: int64 af6 <- 24;
+        $if (target_fbsd(cx)) { af6 <- 28; }
+        bad <- bsd_a_socket_args(cx, af6);
+    }
+    $else $if (nr == 61) {
+        $var: int64 wcont <- 8;
+        $if (target_fbsd(cx)) { wcont <- 4; }
+        $if (target_nbsd(cx)) { wcont <- 0x10; }
+        bad <- bsd_a_wait_opts(cx, wcont);
+    }
+    $else $if (nr == 62) { bad <- bsd_a_kill_sig(cx); }
     $else $if ((nr == 17 || nr == 18) && target_nbsd(cx)) { a_mov(cx, 4, 3); }
     $else $if (nr == 8 && target_nbsd(cx)) { a_mov(cx, 3, 2); a_mov(cx, 2, 1); }
     $else $if (nr == 77 && target_nbsd(cx)) { a_mov(cx, 2, 1); }
@@ -155,12 +228,18 @@ $fn: ab_call(ptr cx, int64 nr, int64 pos) -> void {
         ai(cx, 0x94000000 | (((rd(rd(cx, X_TRAP) as ptr, FB_RET_SLOT) - at) / 4) & 0x3FFFFFF));
     } $else {
         ab_trap(cx, n);
+        $if (nr == 57 && target_nbsd(cx)) {
+            # NetBSD fork returns (parent_pid, 1) in (x0, x1) in the child; if CS=0 and x1 != 0, set x0 = 0
+            a_bcond(cx, 2, 3);
+            ai(cx, 0xB4000041);
+            a_const(cx, 0, 0);
+        }
         ab_check(cx);
     }
     $if (bad >= 0) {
         # over the refusal; refusal: mov x0, #-22
         a_b(cx, 2);
-        patch32(cx, bad, a_get32(cx, bad) | ((((x_pos(cx) - bad) / 4) & 0x7FFFF) <&s 5));
+        a_here(cx, bad);
         ai(cx, 0x928002A0);
     }
 }

@@ -11,7 +11,10 @@
 # What a program gets, in the numbers of the intermediate code:
 #   read, write, pread, pwrite, readv, writev, close, lseek, dup, dup2, pipe, fsync, fdatasync (as fsync), ftruncate
 #   open, openat      the flags are translated; O_DIRECT and every flag without a counterpart refuse the call (-22)
-#   chdir, getcwd, mkdir, rmdir, unlink, rename, readlink, access, chmod, fchmod
+#   chdir, getcwd, mkdir, rmdir, unlink, rename, readlink, access, chmod, fchmod, umask
+#   socket, bind, listen, accept, connect, sendto, recvfrom, shutdown, setsockopt, getsockopt, getsockname, getpeername
+#                     domain/option/msg-flag values translated; SOCK_NONBLOCK/SOCK_CLOEXEC and unknown domains/options/flags refuse (-22)
+#   fork, execve, wait4 (options translated), kill (signal numbers translated)
 #   mmap              flags translated; "fixed without replacing" refuses the call
 #   munmap, mprotect  the pages of Apple silicon are 16384 bytes: an address that is not a multiple of that is refused by the system
 #   sched_yield, getpid, getppid, getuid, getgid, geteuid, getegid, gettid, exit and exit_group (both end the process)
@@ -19,7 +22,7 @@
 #   clock_gettime     real time and monotonic; time; nanosleep
 #   $extern           symbols bound from libSystem when the program starts; on Apple silicon a variadic function is refused (its variadic
 #                     arguments travel on the stack there, which is not written)
-# Not written: file information (stat), directory entries, sockets, signals, events, process and thread creation, "$asm" blocks that enter a
+# Not written: file information (stat), directory entries, signal handlers, events, thread creation, "$asm" blocks that enter a
 # kernel. Not examined: coroutines and routines (their stack switch is x86-64 code written into a page at run time and their guard page is
 # 4096 bytes, neither of which Apple silicon takes).
 $const: int64 MAC_X86 <- 6;
@@ -96,10 +99,14 @@ $fn: mac_function(int64 nr) -> ptr {
         0 => { $ret "_read"; } 1 => { $ret "_write"; } 2 => { $ret "_open"; } 3 => { $ret "_close"; } 8 => { $ret "_lseek"; }
         9 => { $ret "_mmap"; } 10 => { $ret "_mprotect"; } 11 => { $ret "_munmap"; } 17 => { $ret "_pread"; } 18 => { $ret "_pwrite"; }
         19 => { $ret "_readv"; } 20 => { $ret "_writev"; } 21 => { $ret "_access"; } 22 => { $ret "_pipe"; } 24 => { $ret "_sched_yield"; }
-        32 => { $ret "_dup"; } 33 => { $ret "_dup2"; } 35 => { $ret "_nanosleep"; } 39 => { $ret "_getpid"; } 60 => { $ret "__exit"; }
+        32 => { $ret "_dup"; } 33 => { $ret "_dup2"; } 35 => { $ret "_nanosleep"; } 39 => { $ret "_getpid"; } 41 => { $ret "_socket"; }
+        42 => { $ret "_connect"; } 43 => { $ret "_accept"; } 44 => { $ret "_sendto"; } 45 => { $ret "_recvfrom"; } 48 => { $ret "_shutdown"; }
+        49 => { $ret "_bind"; } 50 => { $ret "_listen"; } 51 => { $ret "_getsockname"; } 52 => { $ret "_getpeername"; }
+        54 => { $ret "_setsockopt"; } 55 => { $ret "_getsockopt"; } 57 => { $ret "_fork"; } 59 => { $ret "_execve"; }
+        60 => { $ret "__exit"; } 61 => { $ret "_wait4"; } 62 => { $ret "_kill"; }
         74 => { $ret "_fsync"; } 75 => { $ret "_fsync"; } 77 => { $ret "_ftruncate"; } 79 => { $ret "_getcwd"; } 80 => { $ret "_chdir"; }
         82 => { $ret "_rename"; } 83 => { $ret "_mkdir"; } 84 => { $ret "_rmdir"; } 87 => { $ret "_unlink"; } 89 => { $ret "_readlink"; }
-        90 => { $ret "_chmod"; } 91 => { $ret "_fchmod"; } 102 => { $ret "_getuid"; } 104 => { $ret "_getgid"; }
+        90 => { $ret "_chmod"; } 91 => { $ret "_fchmod"; } 95 => { $ret "_umask"; } 102 => { $ret "_getuid"; } 104 => { $ret "_getgid"; }
         107 => { $ret "_geteuid"; } 108 => { $ret "_getegid"; } 110 => { $ret "_getppid"; } 186 => { $ret "_pthread_threadid_np"; }
         201 => { $ret "_clock_gettime"; } 228 => { $ret "_clock_gettime"; } 231 => { $ret "__exit"; } 257 => { $ret "_openat"; }
         318 => { $ret "_getentropy"; }
@@ -109,8 +116,8 @@ $fn: mac_function(int64 nr) -> ptr {
 }
 # how the result comes back: 0 a 32 bit integer, -1 with "errno" on failure; 1 the same in 64 bits; 2 an unsigned 32 bit value that cannot fail
 $fn: mac_result_kind(int64 nr) -> int64 {
-    $if (nr == 0 || nr == 1 || nr == 8 || nr == 9 || nr == 17 || nr == 18 || nr == 19 || nr == 20 || nr == 89) { $ret 1; }
-    $if (nr == 39 || nr == 102 || nr == 104 || nr == 107 || nr == 108 || nr == 110) { $ret 2; }
+    $if (nr == 0 || nr == 1 || nr == 8 || nr == 9 || nr == 17 || nr == 18 || nr == 19 || nr == 20 || nr == 44 || nr == 45 || nr == 89) { $ret 1; }
+    $if (nr == 39 || nr == 95 || nr == 102 || nr == 104 || nr == 107 || nr == 108 || nr == 110) { $ret 2; }
     $ret 0;
 }
 # the Linux number of the macOS error n; an error Linux has no name for becomes the nearest one, or EIO
@@ -204,6 +211,43 @@ $fn: mac_x_errno(ptr cx) -> void {
     ebytes2(cx, 0x8B, 0x00);
     eb(cx, 0xE8); e32(cx, rd(mac_state(cx), MS_ERRNO) - (x_pos(cx) + 4));
 }
+# sendto/recvfrom msg flags in r10d translated for Darwin: MSG_OOB/PEEK/DONTROUTE (0x7) stay, MSG_DONTWAIT (0x40->0x80), MSG_WAITALL (0x100->0x40)
+$fn: mac_x_msg_flags(ptr cx) -> int64 {
+    ebytes3(cx, 0x44, 0x89, 0xD1);
+    ebytes2(cx, 0x89, 0xC8);
+    ebytes3(cx, 0x83, 0xE0, 0x07);
+    fb_flag(cx, 0x40, 0x80);
+    fb_flag(cx, 0x100, 0x40);
+    ebytes2(cx, 0xF7, 0xC1); e32(cx, ~0x147);
+    $var: int64 bad <- fb_refuse_if(cx);
+    ebytes3(cx, 0x41, 0x89, 0xC2);
+    $ret bad;
+}
+# setsockopt/getsockopt level (esi) and optname (edx) translated from Linux to Darwin; unknown levels/options refuse (-22)
+$fn: mac_x_sockopt_args(ptr cx) -> int64 {
+    # cmp esi, 1 (SOL_SOCKET); je sol_socket
+    ebytes3(cx, 0x83, 0xFE, 0x01);
+    $var: int64 sol <- mac_x_jcc(cx, 0x84);
+    # cmp esi, 6 (IPPROTO_TCP); jne f1; cmp edx, 1 (TCP_NODELAY); jne f2; jmp ok1
+    ebytes3(cx, 0x83, 0xFE, 0x06);
+    $var: int64 f1 <- mac_x_jcc(cx, 0x85);
+    ebytes3(cx, 0x83, 0xFA, 0x01);
+    $var: int64 f2 <- mac_x_jcc(cx, 0x85);
+    $var: int64 ok1 <- mac_x_jmp(cx);
+    mac_x_here(cx, sol);
+    # mov esi, 0xffff (Darwin SOL_SOCKET)
+    eb(cx, 0xBE); e32(cx, 0xFFFF);
+    # SO_REUSEADDR (2 -> 4), SO_ERROR (4 -> 0x1007), SO_SNDBUF (7 -> 0x1001), SO_RCVBUF (8 -> 0x1002), SO_KEEPALIVE (9 -> 8)
+    ebytes3(cx, 0x83, 0xFA, 2); $var: int64 n1 <- mac_x_jcc(cx, 0x85); eb(cx, 0xBA); e32(cx, 4); $var: int64 ok2 <- mac_x_jmp(cx); mac_x_here(cx, n1);
+    ebytes3(cx, 0x83, 0xFA, 4); $var: int64 n2 <- mac_x_jcc(cx, 0x85); eb(cx, 0xBA); e32(cx, 0x1007); $var: int64 ok3 <- mac_x_jmp(cx); mac_x_here(cx, n2);
+    ebytes3(cx, 0x83, 0xFA, 7); $var: int64 n3 <- mac_x_jcc(cx, 0x85); eb(cx, 0xBA); e32(cx, 0x1001); $var: int64 ok4 <- mac_x_jmp(cx); mac_x_here(cx, n3);
+    ebytes3(cx, 0x83, 0xFA, 8); $var: int64 n4 <- mac_x_jcc(cx, 0x85); eb(cx, 0xBA); e32(cx, 0x1002); $var: int64 ok5 <- mac_x_jmp(cx); mac_x_here(cx, n4);
+    ebytes3(cx, 0x83, 0xFA, 9); $var: int64 n5 <- mac_x_jcc(cx, 0x85); eb(cx, 0xBA); e32(cx, 8); $var: int64 ok6 <- mac_x_jmp(cx); mac_x_here(cx, n5);
+    mac_x_here(cx, f1); mac_x_here(cx, f2);
+    $var: int64 bad <- mac_x_jmp(cx);
+    mac_x_here(cx, ok1); mac_x_here(cx, ok2); mac_x_here(cx, ok3); mac_x_here(cx, ok4); mac_x_here(cx, ok5); mac_x_here(cx, ok6);
+    $ret bad;
+}
 # One routine: rdi, rsi, rdx, r10, r8, r9 hold the arguments as for the Linux kernel and are kept, as the kernel keeps them; rcx and r11 are
 # lost; the result is in rax, a failure as a negative Linux number
 $fn: mac_x_routine(ptr cx, int64 nr) -> void {
@@ -220,6 +264,16 @@ $fn: mac_x_routine(ptr cx, int64 nr) -> void {
         ebytes2(cx, 0x89, 0xD1); bad <- mac_x_open_flags(cx); ebytes2(cx, 0x89, 0xC2);
     } $else $if (nr == 9) {
         ebytes3(cx, 0x44, 0x89, 0xD1); bad <- mac_x_map_flags(cx); ebytes3(cx, 0x41, 0x89, 0xC2);
+    } $else $if (nr == 41) {
+        bad <- bsd_x_socket_args(cx, 30);
+    } $else $if (nr == 44 || nr == 45) {
+        bad <- mac_x_msg_flags(cx);
+    } $else $if (nr == 54 || nr == 55) {
+        bad <- mac_x_sockopt_args(cx);
+    } $else $if (nr == 61) {
+        bad <- bsd_x_wait_opts(cx, 0x10);
+    } $else $if (nr == 62) {
+        bad <- bsd_x_kill_sig(cx);
     } $else $if (nr == 228) {
         # test edi, edi; je done; cmp edi, 1; jne refuse; mov edi, 6
         ebytes2(cx, 0x85, 0xFF); ebytes2(cx, 0x74, 0x0E); ebytes3(cx, 0x83, 0xFF, 0x01);
@@ -329,6 +383,41 @@ $fn: mac_a_errno(ptr cx) -> void {
     $var: int64 at <- x_pos(cx);
     ai(cx, 0x94000000 | (((rd(mac_state(cx), MS_ERRNO) - at) / 4) & 0x3FFFFFF));
 }
+# sendto/recvfrom msg flags in x3 translated for ARM64 Darwin
+$fn: mac_a_msg_flags(ptr cx) -> int64 {
+    a_mov(cx, 9, 3);
+    a_const(cx, 11, 7);
+    ai(cx, 0x8A0B012A);
+    ab_flag(cx, 6, 0x80);
+    ab_flag(cx, 8, 0x40);
+    $var: int64 bad <- ab_refuse_outside(cx, 0x147);
+    a_mov(cx, 3, 10);
+    $ret bad;
+}
+# setsockopt/getsockopt level (w1) and optname (w2) translated from Linux to ARM64 Darwin; unknown levels/options refuse (-22)
+$fn: mac_a_sockopt_args(ptr cx) -> int64 {
+    # cmp w1, #1 (SOL_SOCKET); b.eq sol_socket
+    ai(cx, 0x7100043F);
+    $var: int64 sol <- a_fwd(cx, 0x54000000);
+    # cmp w1, #6 (IPPROTO_TCP); b.ne f1; cmp w2, #1 (TCP_NODELAY); b.ne f2; b ok1
+    ai(cx, 0x7100183F);
+    $var: int64 f1 <- a_fwd(cx, 0x54000001);
+    ai(cx, 0x7100045F);
+    $var: int64 f2 <- a_fwd(cx, 0x54000001);
+    $var: int64 ok1 <- a_fwd(cx, 0x14000000);
+    a_here(cx, sol);
+    a_const(cx, 1, 0xFFFF);
+    # SO_REUSEADDR (2 -> 4), SO_ERROR (4 -> 0x1007), SO_SNDBUF (7 -> 0x1001), SO_RCVBUF (8 -> 0x1002), SO_KEEPALIVE (9 -> 8)
+    ai(cx, 0x7100085F); $var: int64 n1 <- a_fwd(cx, 0x54000001); a_const(cx, 2, 4); $var: int64 ok2 <- a_fwd(cx, 0x14000000); a_here(cx, n1);
+    ai(cx, 0x7100105F); $var: int64 n2 <- a_fwd(cx, 0x54000001); a_const(cx, 2, 0x1007); $var: int64 ok3 <- a_fwd(cx, 0x14000000); a_here(cx, n2);
+    ai(cx, 0x71001C5F); $var: int64 n3 <- a_fwd(cx, 0x54000001); a_const(cx, 2, 0x1001); $var: int64 ok4 <- a_fwd(cx, 0x14000000); a_here(cx, n3);
+    ai(cx, 0x7100205F); $var: int64 n4 <- a_fwd(cx, 0x54000001); a_const(cx, 2, 0x1002); $var: int64 ok5 <- a_fwd(cx, 0x14000000); a_here(cx, n4);
+    ai(cx, 0x7100245F); $var: int64 n5 <- a_fwd(cx, 0x54000001); a_const(cx, 2, 8); $var: int64 ok6 <- a_fwd(cx, 0x14000000); a_here(cx, n5);
+    a_here(cx, f1); a_here(cx, f2);
+    $var: int64 bad <- a_fwd(cx, 0x14000000);
+    a_here(cx, ok1); a_here(cx, ok2); a_here(cx, ok3); a_here(cx, ok4); a_here(cx, ok5); a_here(cx, ok6);
+    $ret bad;
+}
 # One routine: x0.. hold the arguments, the result is in x0, a failure as a negative Linux number. Compiled code keeps nothing in registers
 # across a call
 $fn: mac_a_routine(ptr cx, int64 nr) -> void {
@@ -349,6 +438,16 @@ $fn: mac_a_routine(ptr cx, int64 nr) -> void {
         ai(cx, 0xD10043FF); ai(cx, 0xF90003E3);
     } $else $if (nr == 9) {
         bad <- mac_a_map_flags(cx);
+    } $else $if (nr == 41) {
+        bad <- bsd_a_socket_args(cx, 30);
+    } $else $if (nr == 44 || nr == 45) {
+        bad <- mac_a_msg_flags(cx);
+    } $else $if (nr == 54 || nr == 55) {
+        bad <- mac_a_sockopt_args(cx);
+    } $else $if (nr == 61) {
+        bad <- bsd_a_wait_opts(cx, 0x10);
+    } $else $if (nr == 62) {
+        bad <- bsd_a_kill_sig(cx);
     } $else $if (nr == 228) {
         # cbz x0, done; cmp w0, #1; b.ne refuse; mov x0, #6
         $var: int64 real <- a_fwd(cx, 0xB4000000);

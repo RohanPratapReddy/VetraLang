@@ -37,7 +37,9 @@ $fn: fb_number(int64 n) -> int64 {
     $match (n) {
         0 => { $ret 3; } 1 => { $ret 4; } 2 => { $ret 5; } 3 => { $ret 6; } 8 => { $ret 478; } 9 => { $ret 477; } 10 => { $ret 74; }
         11 => { $ret 73; } 17 => { $ret 475; } 18 => { $ret 476; } 21 => { $ret 33; } 22 => { $ret 542; } 24 => { $ret 331; }
-        32 => { $ret 41; } 33 => { $ret 90; } 35 => { $ret 240; } 39 => { $ret 20; } 60 => { $ret 1; } 74 => { $ret 95; }
+        32 => { $ret 41; } 33 => { $ret 90; } 35 => { $ret 240; } 39 => { $ret 20; } 41 => { $ret 97; } 42 => { $ret 98; }
+        43 => { $ret 30; } 48 => { $ret 134; } 49 => { $ret 104; } 50 => { $ret 106; } 57 => { $ret 2; } 59 => { $ret 59; }
+        60 => { $ret 1; } 61 => { $ret 7; } 62 => { $ret 37; } 74 => { $ret 95; }
         75 => { $ret 550; } 77 => { $ret 480; } 80 => { $ret 12; } 82 => { $ret 128; } 83 => { $ret 136; } 84 => { $ret 137; }
         87 => { $ret 10; } 89 => { $ret 58; } 90 => { $ret 15; } 91 => { $ret 124; } 95 => { $ret 60; } 102 => { $ret 24; }
         104 => { $ret 47; } 107 => { $ret 25; } 108 => { $ret 43; } 110 => { $ret 39; } 228 => { $ret 232; } 231 => { $ret 1; }
@@ -148,6 +150,70 @@ $fn: fb_asm_check(ptr cx, ptr b, int64 n, int64 pos) -> void {
         i <- i + 1;
     }
 }
+# socket(domain, type, protocol) on x86-64 BSD/macOS: AF_UNSPEC/AF_UNIX/AF_INET (0..2) stay, AF_INET6 (10) -> af6;
+# type 1..5 stays, anything else (including SOCK_NONBLOCK/SOCK_CLOEXEC) refuses with -22
+$fn: bsd_x_socket_args(ptr cx, int64 af6) -> int64 {
+    # cmp edi, 2; jbe dom_ok (+10); cmp edi, 10; jne fail (+15); mov edi, af6
+    ebytes3(cx, 0x83, 0xFF, 0x02);
+    ebytes2(cx, 0x76, 0x0A);
+    ebytes3(cx, 0x83, 0xFF, 0x0A);
+    ebytes2(cx, 0x75, 0x0F);
+    eb(cx, 0xBF); e32(cx, af6);
+    # dom_ok: lea eax, [rsi - 1]; cmp eax, 4; ja fail (+2); jmp ok (+5)
+    ebytes3(cx, 0x8D, 0x46, 0xFF);
+    ebytes3(cx, 0x83, 0xF8, 0x04);
+    ebytes2(cx, 0x77, 0x02);
+    ebytes2(cx, 0xEB, 0x05);
+    # fail: jmp <bad>
+    eb(cx, 0xE9);
+    $var: int64 at <- x_pos(cx);
+    e32(cx, 0);
+    $ret at;
+}
+# wait4 options in edx translated for BSD/macOS: WNOHANG (1) and WUNTRACED (2) stay, WCONTINUED (8) -> wcont; other bits refuse
+$fn: bsd_x_wait_opts(ptr cx, int64 wcont) -> int64 {
+    ebytes2(cx, 0x89, 0xD1);
+    ebytes2(cx, 0x89, 0xC8);
+    ebytes3(cx, 0x83, 0xE0, 0x03);
+    fb_flag(cx, 0x8, wcont);
+    ebytes2(cx, 0xF7, 0xC1); e32(cx, ~0xB);
+    $var: int64 bad <- fb_refuse_if(cx);
+    ebytes2(cx, 0x89, 0xC2);
+    $ret bad;
+}
+# one Linux -> 4.4BSD/Darwin signal remap: if ecx == from, esi = to
+$fn: bsd_x_sig_one(ptr cx, int64 from, int64 to) -> void {
+    ebytes3(cx, 0x83, 0xF9, from);
+    ebytes2(cx, 0x75, 0x05);
+    eb(cx, 0xBE); e32(cx, to);
+}
+# kill(pid, sig) signal number in esi translated from Linux 0..31 to 4.4BSD/Darwin; 16, 30 and >31 refuse
+$fn: bsd_x_kill_sig(ptr cx) -> int64 {
+    # mov ecx, esi; cmp ecx, 31; ja fail; cmp ecx, 16; je fail; cmp ecx, 30; je fail
+    ebytes2(cx, 0x89, 0xF1);
+    ebytes3(cx, 0x83, 0xF9, 31);
+    ebytes2(cx, 0x0F, 0x87); $var: int64 f1 <- x_pos(cx); e32(cx, 0);
+    ebytes3(cx, 0x83, 0xF9, 16);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 f2 <- x_pos(cx); e32(cx, 0);
+    ebytes3(cx, 0x83, 0xF9, 30);
+    ebytes2(cx, 0x0F, 0x84); $var: int64 f3 <- x_pos(cx); e32(cx, 0);
+    bsd_x_sig_one(cx, 7, 10);
+    bsd_x_sig_one(cx, 10, 30);
+    bsd_x_sig_one(cx, 12, 31);
+    bsd_x_sig_one(cx, 17, 20);
+    bsd_x_sig_one(cx, 18, 19);
+    bsd_x_sig_one(cx, 19, 17);
+    bsd_x_sig_one(cx, 20, 18);
+    bsd_x_sig_one(cx, 23, 16);
+    bsd_x_sig_one(cx, 29, 23);
+    bsd_x_sig_one(cx, 31, 12);
+    ebytes2(cx, 0xEB, 0x05);
+    patch32(cx, f1, x_pos(cx) - (f1 + 4));
+    patch32(cx, f2, x_pos(cx) - (f2 + 4));
+    patch32(cx, f3, x_pos(cx) - (f3 + 4));
+    eb(cx, 0xE9); $var: int64 bad <- x_pos(cx); e32(cx, 0);
+    $ret bad;
+}
 # the call with the Linux number nr, its arguments already in rdi, rsi, rdx, r10, r8, r9 (FreeBSD takes them in the same registers); the
 # result is in rax, a failure as the negative Linux error number
 $fn: fb_call(ptr cx, int64 nr, int64 pos) -> void {
@@ -176,6 +242,12 @@ $fn: fb_call(ptr cx, int64 nr, int64 pos) -> void {
         ebytes3(cx, 0x44, 0x89, 0xD1);
         bad <- fb_map_flags(cx);
         ebytes3(cx, 0x41, 0x89, 0xC2);
+    } $else $if (nr == 41) {
+        bad <- bsd_x_socket_args(cx, 28);
+    } $else $if (nr == 61) {
+        bad <- bsd_x_wait_opts(cx, 4);
+    } $else $if (nr == 62) {
+        bad <- bsd_x_kill_sig(cx);
     } $else $if (nr == 228) {
         # the clocks: the real time clock keeps its number, the monotonic one is 4; others are refused
         ebytes2(cx, 0x85, 0xFF);
