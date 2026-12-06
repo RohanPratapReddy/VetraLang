@@ -30,7 +30,7 @@ Three small programs say nothing about the rest of a target's calls.
 | Target | `compl --target` name | `compl` back end | seeds v0.0.0, v0.0.1, v0.0.2 |
 | :--- | :--- | :--- | :--- |
 | x86-64 Linux | `x86_64-linux` | **run** | **run** |
-| x86-64 Windows | `x86_64-windows` | **bytes** (section 13) | not written |
+| x86-64 Windows | `x86_64-windows` | **bytes** (section 13) | v0.0.1, v0.0.2 **bytes** (section 22; cross-emitted and PE32+ headers/imports/disassembly read on Linux, nothing run on Windows); v0.0.0 not written here |
 | x86-64 macOS | `x86_64-macos` | **bytes** (section 14) | not written |
 | x86-64 FreeBSD | `x86_64-freebsd` | **bytes** (section 8) | **bytes** (section 20; assembled and headers/notes/disassembly read on Linux, nothing run on BSD) |
 | x86-64 NetBSD | `x86_64-netbsd` | **bytes** (section 9) | **bytes** (section 20; assembled and headers/notes/disassembly read on Linux, nothing run on BSD) |
@@ -459,3 +459,19 @@ Static verification on Linux (2026-12-06; no BSD or ARM64 binary executed):
 - `v0.0.0` `seed.s` for FreeBSD, NetBSD, and OpenBSD assembled with `clang --target=aarch64-none-elf -c` with zero errors; identity notes, `.openbsd.syscalls` relocations (11 entries), and disassembly verified with `llvm-readelf-21` and `llvm-objdump-21 -d` (0 `<unknown>` instructions).
 - `v0.0.0` `stage1.vtra`, `v0.0.1` (`assemble.sh`), and `v0.0.2` `vetrac2.vtra` for all three BSDs compiled cleanly with the Linux host seed stages into cross-compilers; all 18 emitted ARM64 BSD ELF64 images (`smoke0`/`stage1`/`smoke1`/`vetrac1`/`smoke2`/`vetrac2` across FreeBSD, NetBSD, OpenBSD) passed byte-identical bytecode / VBF / DCVBF round-trips and were verified with `llvm-readelf-21` and `llvm-mc-21 --disassemble --triple=aarch64-none-elf` (0 unknown/invalid instructions; 100% `PT_OPENBSD_SYSCALLS` pin-table coverage and `dsb nsh; isb` barrier pairs across all 1/28/2/26/2/33 `svc #0` sites in OpenBSD `smoke0`/`stage1`/`smoke1`/`vetrac1`/`smoke2`/`vetrac2`).
 - Existing `LINUX/` and `x86_64/` seeds were untouched and `build_compl.sh` reached its byte-identical fixpoint.
+
+## 22. x86-64 Windows seed stages (`v0.0.1`, `v0.0.2`) as written
+
+`vetra/vdk/tools/vetrac/seed/v0.0.{1,2}/x86_64/WINDOWS/` (2026-12-06). **Bytes only — untested: cross-emitted on Linux and PE32+ headers, imports, IAT slots, and disassembly verified with `llvm-readobj-21` and `llvm-objdump-21`; nothing run on Windows.**
+
+| Piece | Written |
+| :--- | :--- |
+| directories & assembly | `seed/v0.0.1/x86_64/WINDOWS/` (`parts/win_os.vtra`, `parts/shared_emit.vtra`, `assemble.sh`, `build.sh`) and `seed/v0.0.2/x86_64/WINDOWS/` (`parts/win_os.vtra`, `assemble.sh`, `vetrac2.vtra`, `build.sh`); both join the shared `x86_64/LINUX` front end with Windows OS/PE32+ overrides |
+| PE32+ image | fixed-base (`0x400000`, `IMAGE_FILE_MACHINE_AMD64`, `Magic = 0x20B`, console subsystem 3, `NX_COMPAT`, 8 MiB stack reserve), 4096-byte headers, two 4096-byte-aligned sections: `.text` (`0x60000020`, pure x86-64 code) and `.rdata` (`0x40000040`, 512-byte `KERNEL32.dll` import directory / ILT / IAT / Hint-Name table followed by string constants) |
+| imports (`KERNEL32.dll`) | 8 IAT slots: `GetCommandLineA`, `GetStdHandle`, `CreateFileA`, `ReadFile`, `WriteFile`, `CloseHandle`, `VirtualAlloc`, `ExitProcess` |
+| entry & Win64 thunks | `_start` (`AddressOfEntryPoint = 0x1257`) parses the command line from `GetCommandLineA` into `VirtualAlloc`-backed `(argc, argv)` using MSVC CRT quoting rules, calls `main(argc, argv)`, and exits via `ExitProcess`; shared Win64 helper routines (`rt_open`, `rt_read`, `rt_write`, `rt_close`, `rt_mmap`, `rt_exit`) preserve System V registers, align `rsp` to 16 bytes with 32-byte Win64 shadow space, map descriptors `0..2` via `GetStdHandle` and files as `handle + 3`, translate Linux `open` flags to `CreateFileA`, allocate memory via `VirtualAlloc`, and treat `$sys_fchmod` as a no-op returning `0` |
+
+Static verification on Linux (2026-12-06; no Windows binary executed):
+- `v0.0.1` (`assemble.sh`) and `v0.0.2` (`vetrac2.vtra`) compiled cleanly with the Linux host seed stages into cross-compilers; all four emitted PE32+ images (`smoke1.exe`, `vetrac1.exe`, `smoke2.exe`, `vetrac2.exe`) passed byte-identical VBF (`--emit-vbf`/`--from-vbf`) and DCVBF (`--emit-dcvbf`/`--from-vbf`) round-trips.
+- Inspected all four `.exe` images with `llvm-readobj-21 --file-headers --sections --coff-imports` and `llvm-objdump-21 -d`: valid PE32+ headers, `IMAGE_FILE_MACHINE_AMD64`, all 8 `KERNEL32.dll` imports and IAT call targets resolved cleanly, and 0 unknown/invalid instructions across `smoke1.exe` (503 insns), `vetrac1.exe` (52,262 insns), `smoke2.exe` (493 insns), and `vetrac2.exe` (46,659 insns).
+- Existing `x86_64/LINUX` seeds were untouched and `build_compl.sh` reached its byte-identical fixpoint.

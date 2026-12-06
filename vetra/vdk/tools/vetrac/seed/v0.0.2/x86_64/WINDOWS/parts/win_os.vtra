@@ -1,0 +1,356 @@
+# --- WINDOWS x86_64 OS helpers & PE32+ writer (v0.0.2) ---
+# Imports KERNEL32.dll:
+#   0: GetCommandLineA  1: GetStdHandle  2: CreateFileA  3: ReadFile
+#   4: WriteFile        5: CloseHandle   6: VirtualAlloc 7: ExitProcess
+#
+# Scalar state slots used (free in v0.0.2):
+#   704: win_iat_pcnt   712: win_entry_off
+#   720: win_rt_open    728: win_rt_read   736: win_rt_write
+#   744: win_rt_close   752: win_rt_mmap   760: win_rt_exit
+# Scratch memory used:
+#   st + 0xA3000 : PE32+ headers (4096 bytes)
+#   st + 0xA4000 : .rdata import tables (512 bytes)
+#   st + 0xA5000 : zero padding page (4096 bytes)
+#   st + 0xA6000 : IAT patch table (code_off, slot) pairs (16 bytes each)
+
+$fn: win_store_u16(ptr p, int64 v) -> void {
+    store_u8(p + 0, v & 255);
+    store_u8(p + 1, (v >&s 8) & 255);
+}
+
+$fn: win_store_u32(ptr p, int64 v) -> void {
+    store_u8(p + 0, v & 255);
+    store_u8(p + 1, (v >&s 8) & 255);
+    store_u8(p + 2, (v >&s 16) & 255);
+    store_u8(p + 3, (v >&s 24) & 255);
+}
+
+$fn: win_hex_digit(int64 c) -> int64 {
+    $if (c <= 57) { $ret c - 48; }
+    $ret c - 87;
+}
+
+$fn: win_iat_patch_add(ptr st, int64 off, int64 slot) -> void {
+    $var: int64 n <- sg(st, 704);
+    store_i64(st + 0xA6000 + n * 16, off);
+    store_i64(st + 0xA6000 + n * 16 + 8, slot);
+    ss(st, 704, n + 1);
+}
+
+$fn: win_hex(ptr st, ptr s) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        $var: int64 c <- load_u8(s + i);
+        $var: int64 d <- load_u8(s + i + 1);
+        $if (c == 33) {
+            emit_u8(st, 0xFF); emit_u8(st, 0x15);
+            win_iat_patch_add(st, sg(st, 72), d - 48);
+            emit_u32(st, 0);
+        } $else {
+            emit_u8(st, (win_hex_digit(c) <&s 4) | win_hex_digit(d));
+        }
+        i <- i + 2;
+    }
+}
+
+$fn: win_call_rt(ptr st, int64 rt_off) -> void {
+    emit_u8(st, 0xE8);
+    emit_u32(st, rt_off - (sg(st, 72) + 4));
+}
+
+$fn: win_emit_runtimes(ptr st) -> void {
+    ss(st, 704, 0);
+
+    # rt_open(rdi=path, rsi=flags, rdx=mode) -> rax = handle+3 or -1
+    ss(st, 720, sg(st, 72));
+    win_hex(st, "554889e55756524150415141524883e4f04883ec4089f083e003ba0000008085c0740fba0000004083f8017405ba0000");
+    win_hex(st, "00c0b803000000f7c6400000007423b804000000f7c6800000007407b801000000eb1cf7c6000200007414b802000000");
+    win_hex(st, "eb0df7c6000200007405b805000000488944242048c74424288000000048c7442430000000004889f941b80300000045");
+    win_hex(st, "31c9!24883f8ff74044883c003488d65d0415a415941585a5e5f5dc3");
+
+    # rt_read(rdi=fd, rsi=buf, rdx=len) -> rax = bytes or -1
+    ss(st, 728, sg(st, 72));
+    win_hex(st, "554889e55756524150415141524883e4f04883ec404883ff02770fb9f6ffffff29f9!1eb04488d47fd4889c1488b55f0");
+    win_hex(st, "4c8b45e84981f800000040760641b8000000404c8d4c243049c7010000000048c744242000000000!385c074068b4424");
+    win_hex(st, "30eb0748c7c0ffffffff488d65d0415a415941585a5e5f5dc3");
+
+    # rt_write(rdi=fd, rsi=buf, rdx=len) -> rax = bytes or -1
+    ss(st, 736, sg(st, 72));
+    win_hex(st, "554889e55756524150415141524883e4f04883ec404883ff02770fb9f6ffffff29f9!1eb04488d47fd4889c1488b55f0");
+    win_hex(st, "4c8b45e84981f800000040760641b8000000404c8d4c243049c7010000000048c744242000000000!485c074068b4424");
+    win_hex(st, "30eb0748c7c0ffffffff488d65d0415a415941585a5e5f5dc3");
+
+    # rt_close(rdi=fd) -> rax = 0 or -1
+    ss(st, 744, sg(st, 72));
+    win_hex(st, "554889e55756524150415141524883e4f04883ec4031c04883ff02761c488d4ffd!585c048c7c000000000750748c7c0");
+    win_hex(st, "ffffffff488d65d0415a415941585a5e5f5dc3");
+
+    # rt_mmap(rdi=size) -> rax = ptr or -12
+    ss(st, 752, sg(st, 72));
+    win_hex(st, "554889e55756524150415141524883e4f04883ec4031c94889fa41b80030000041b904000000!64885c0750748c7c0f4");
+    win_hex(st, "ffffff488d65d0415a415941585a5e5f5dc3");
+
+    # rt_exit(rdi=code) -> noreturn
+    ss(st, 760, sg(st, 72));
+    win_hex(st, "4883e4f04883ec2089f9!7cc");
+}
+
+$fn: win_emit_sys_open(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC2);
+    emit_u8(st, 0x5E); emit_u8(st, 0x5F);
+    win_call_rt(st, sg(st, 720));
+}
+
+$fn: win_emit_sys_rw(ptr st, int64 is_write) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC2);
+    emit_u8(st, 0x5E); emit_u8(st, 0x5F);
+    $if (is_write == 1) { win_call_rt(st, sg(st, 736)); }
+    $else { win_call_rt(st, sg(st, 728)); }
+}
+
+$fn: win_emit_sys_close(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+    win_call_rt(st, sg(st, 744));
+}
+
+$fn: win_emit_sys_mmap(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+    win_call_rt(st, sg(st, 752));
+}
+
+$fn: win_emit_sys_fchmod(ptr st) -> void {
+    emit_u8(st, 0x5F);
+    emit_u8(st, 0x31); emit_u8(st, 0xC0);
+}
+
+$fn: win_emit_sys_exit(ptr st) -> void {
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0xC7);
+    win_call_rt(st, sg(st, 760));
+}
+
+$fn: win_emit_entry_args(ptr st) -> void {
+    win_emit_runtimes(st);
+    ss(st, 712, sg(st, 72));
+    win_hex(st, "4883e4f04883ec20!04989c44531ed43803c2c00740549ffc5ebf4498d5504486bd20a31c941b80030000041b9040000");
+    win_hex(st, "00!64885c0750bb901000000!74889c34e8d74e8204c89e64c8933803e22751848ffc68a0684c0742848ffc63c227421");
+    win_hex(st, "41880649ffc6ebeb8a0684c074133c20740f3c09740b41880649ffc648ffc6ebe741c6060049ffc641bf010000008a06");
+    win_hex(st, "3c2074043c09750548ffc6ebf184c00f84b60000004e8934fb49ffc731ff8a0684c00f849700000085ff75103c200f84");
+    win_hex(st, "8b0000003c090f84830000003c5c754831d2803e5c750748ffc6ffc2ebf4803e22752689d1d1e983e20185c9740b41c6");
+    win_hex(st, "065c49ffc6ffc9ebf185d274b141c6062249ffc648ffc6eba585d274a141c6065c49ffc6ffcaebf13c22752585ff7416");
+    win_hex(st, "807e0122751041c6062249ffc64883c602e978ffffff83f70148ffc6e96dffffff41880649ffc648ffc6e95fffffff41");
+    win_hex(st, "c6060049ffc6e933ffffff4ac704fb000000004ac744fb08000000004c89ff4889de");
+}
+
+$fn: win_rodata_vaddr(int64 cpos) -> int64 {
+    $var: int64 text_raw <- (cpos + 4095) & (0 - 4096);
+    $ret 0x401000 + text_raw + 512;
+}
+
+$fn: win_put_str(ptr dst, int64 off, ptr s, int64 with_hint) -> int64 {
+    $if ((off & 1) != 0) {
+        store_u8(dst + off, 0);
+        off <- off + 1;
+    }
+    $if (with_hint == 1) {
+        store_u8(dst + off, 0);
+        store_u8(dst + off + 1, 0);
+        off <- off + 2;
+    }
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        store_u8(dst + off, load_u8(s + i));
+        off <- off + 1;
+        i <- i + 1;
+    }
+    store_u8(dst + off, 0);
+    $ret off + 1;
+}
+
+$fn: win_imp_name(int64 slot) -> ptr {
+    $if (slot == 0) { $ret "GetCommandLineA"; }
+    $if (slot == 1) { $ret "GetStdHandle"; }
+    $if (slot == 2) { $ret "CreateFileA"; }
+    $if (slot == 3) { $ret "ReadFile"; }
+    $if (slot == 4) { $ret "WriteFile"; }
+    $if (slot == 5) { $ret "CloseHandle"; }
+    $if (slot == 6) { $ret "VirtualAlloc"; }
+    $ret "ExitProcess";
+}
+
+$fn: win_write_sect_hdr(ptr h, int64 at, ptr name, int64 vsize, int64 rva, int64 rsize) -> void {
+    $var: int64 i <- 0;
+    $while (load_u8(name + i) != 0) {
+        store_u8(h + at + i, load_u8(name + i));
+        i <- i + 1;
+    }
+    win_store_u32(h + at + 8, vsize);
+    win_store_u32(h + at + 12, rva);
+    win_store_u32(h + at + 16, rsize);
+    win_store_u32(h + at + 20, rva);
+}
+
+$fn: win_write_all(ptr st, int64 fd, ptr buf, int64 len) -> void {
+    $var: int64 done <- 0;
+    $while (done < len) {
+        $var: int64 w <- $sys_write(fd, buf + done, len - done);
+        $if (w <= 0) { die_msg(st, "[ERR_BOOT_006] pe write\n", 24); }
+        done <- done + w;
+    }
+}
+
+$fn: write_elf64(ptr st) -> void {
+    $var: int64 cpos <- sg(st, 72);
+    $var: int64 rpos <- sg(st, 80);
+    $var: int64 text_raw <- (cpos + 4095) & (0 - 4096);
+    $var: int64 rdata_rva <- 4096 + text_raw;
+    $var: int64 rdata_vsize <- 512 + rpos;
+    $var: int64 rdata_raw <- (rdata_vsize + 4095) & (0 - 4096);
+    $var: int64 image_size <- rdata_rva + rdata_raw;
+
+    # Patch all IAT call [rip + disp32] displacements in code_buf
+    $var: int64 ipc <- sg(st, 704);
+    $var: int64 i <- 0;
+    $while (i < ipc) {
+        $var: int64 poff <- load_i64(st + 0xA6000 + i * 16);
+        $var: int64 slot <- load_i64(st + 0xA6000 + i * 16 + 8);
+        $var: int64 disp <- (rdata_rva + slot * 8) - (4096 + poff + 4);
+        win_store_u32(st + OFF_CODE_BUF + poff, disp);
+        i <- i + 1;
+    }
+
+    # Build .rdata import table (512 bytes): IAT[0..71], ILT[72..143], IDT[144..183], Hint/Names + DLL name[184..]
+    $var: ptr imp <- st + 0xA4000;
+    i <- 0;
+    $while (i < 512) { store_u8(imp + i, 0); i <- i + 1; }
+    $var: int64 pos <- 184;
+    i <- 0;
+    $while (i < 8) {
+        $if ((pos & 1) != 0) { pos <- pos + 1; }
+        $var: int64 hn_rva <- rdata_rva + pos;
+        store_i64(imp + i * 8, hn_rva);
+        store_i64(imp + 72 + i * 8, hn_rva);
+        pos <- win_put_str(imp, pos, win_imp_name(i), 1);
+        i <- i + 1;
+    }
+    $if ((pos & 1) != 0) { pos <- pos + 1; }
+    $var: int64 dll_rva <- rdata_rva + pos;
+    pos <- win_put_str(imp, pos, "KERNEL32.dll", 0);
+    win_store_u32(imp + 144 + 0, rdata_rva + 72);
+    win_store_u32(imp + 144 + 12, dll_rva);
+    win_store_u32(imp + 144 + 16, rdata_rva + 0);
+
+    # Build 4096-byte PE32+ headers
+    $var: ptr hdr <- st + 0xA3000;
+    i <- 0;
+    $while (i < 4096) { store_u8(hdr + i, 0); i <- i + 1; }
+    store_u8(hdr + 0, 0x4D); store_u8(hdr + 1, 0x5A);
+    win_store_u32(hdr + 60, 64);
+    store_u8(hdr + 64, 0x50); store_u8(hdr + 65, 0x45);
+    win_store_u16(hdr + 68, 0x8664);
+    win_store_u16(hdr + 70, 2);
+    win_store_u16(hdr + 84, 240);
+    win_store_u16(hdr + 86, 0x0023);
+    win_store_u16(hdr + 88, 0x020B);
+    win_store_u32(hdr + 92, text_raw);
+    win_store_u32(hdr + 96, rdata_raw);
+    win_store_u32(hdr + 104, 4096 + sg(st, 712));
+    win_store_u32(hdr + 108, 4096);
+    store_i64(hdr + 112, 0x400000);
+    win_store_u32(hdr + 120, 4096);
+    win_store_u32(hdr + 124, 4096);
+    win_store_u16(hdr + 128, 6);
+    win_store_u16(hdr + 136, 6);
+    win_store_u32(hdr + 144, image_size);
+    win_store_u32(hdr + 148, 4096);
+    win_store_u16(hdr + 156, 3);
+    win_store_u16(hdr + 158, 0x0100);
+    store_i64(hdr + 160, 8388608);
+    store_i64(hdr + 168, 4096);
+    store_i64(hdr + 176, 1048576);
+    store_i64(hdr + 184, 4096);
+    win_store_u32(hdr + 196, 16);
+    win_store_u32(hdr + 208, rdata_rva + 144);
+    win_store_u32(hdr + 212, 40);
+    win_store_u32(hdr + 296, rdata_rva + 0);
+    win_store_u32(hdr + 300, 72);
+    win_write_sect_hdr(hdr, 328, ".text", cpos, 4096, text_raw);
+    win_store_u32(hdr + 328 + 36, 0x60000020);
+    win_write_sect_hdr(hdr, 368, ".rdata", rdata_vsize, rdata_rva, rdata_raw);
+    win_store_u32(hdr + 368 + 36, 0x40000040);
+
+    $var: ptr zpad <- st + 0xA5000;
+    i <- 0;
+    $while (i < 4096) { store_u8(zpad + i, 0); i <- i + 1; }
+
+    $var: int64 fd <- $sys_open(sg(st, 24), 0x241, 0x1ED);
+    $if (fd < 0) { die_msg(st, "[ERR_BOOT_006] pe\n", 18); }
+    win_write_all(st, fd, hdr, 4096);
+    win_write_all(st, fd, st + OFF_CODE_BUF, cpos);
+    $if (text_raw > cpos) { win_write_all(st, fd, zpad, text_raw - cpos); }
+    win_write_all(st, fd, imp, 512);
+    $if (rpos > 0) { win_write_all(st, fd, st + OFF_RODATA_BUF, rpos); }
+    $if (rdata_raw > rdata_vsize) { win_write_all(st, fd, zpad, rdata_raw - rdata_vsize); }
+    $sys_fchmod(fd, 0x1ED);
+    $sys_close(fd);
+}
+
+$fn: lower_vop_syscall(ptr st, int64 sid) -> void {
+    $if (sid >= 110) { emit_op_tail(st, sid - 100); $ret; }
+    $if (sid == 1) { win_emit_sys_open(st); $ret; }
+    $if (sid == 2) { win_emit_sys_rw(st, 0); $ret; }
+    $if (sid == 3) { win_emit_sys_rw(st, 1); $ret; }
+    $if (sid == 4) { win_emit_sys_close(st); $ret; }
+    $if (sid == 5) { win_emit_sys_mmap(st); $ret; }
+    $if (sid == 6) { win_emit_sys_fchmod(st); $ret; }
+    win_emit_sys_exit(st);
+}
+
+$fn: lower_vop_list(ptr st, int64 vop) -> void {
+    $if (vop == 24) {
+        emit_u8(st, 0x48); emit_u8(st, 0xC7); emit_u8(st, 0xC0); emit_u32(st, 4096);
+        win_emit_sys_mmap(st);
+        emit_u8(st, 0x48); emit_u8(st, 0x8D); emit_u8(st, 0x58); emit_u8(st, 32);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x18);
+        emit_u8(st, 0x48); emit_u8(st, 0xC7); emit_u8(st, 0x40); emit_u8(st, 8); emit_u32(st, 0);
+        emit_u8(st, 0x48); emit_u8(st, 0xC7); emit_u8(st, 0x40); emit_u8(st, 16); emit_u32(st, 500);
+        $ret;
+    }
+    $if (vop == 25) {
+        emit_u8(st, 0x5B);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x4B); emit_u8(st, 8);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x13);
+        emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x04); emit_u8(st, 0xCA);
+        emit_u8(st, 0x48); emit_u8(st, 0xFF); emit_u8(st, 0x43); emit_u8(st, 8);
+        $ret;
+    }
+    $if (vop == 26) {
+        emit_u8(st, 0x48); emit_u8(st, 0xFF); emit_u8(st, 0x48); emit_u8(st, 8);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x48); emit_u8(st, 8);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x10);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x04); emit_u8(st, 0xCA);
+        $ret;
+    }
+    $if (vop == 27) {
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x40); emit_u8(st, 8); $ret;
+    }
+    $if (vop == 28) {
+        emit_u8(st, 0x5B);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x1B);
+        emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x04); emit_u8(st, 0xC3);
+        $ret;
+    }
+    emit_u8(st, 0x59); emit_u8(st, 0x5B);
+    emit_u8(st, 0x48); emit_u8(st, 0x8B); emit_u8(st, 0x1B);
+    emit_u8(st, 0x48); emit_u8(st, 0x89); emit_u8(st, 0x04); emit_u8(st, 0xCB);
+}
+
+$fn: win_emit_start_v2(ptr st) -> void {
+    win_emit_entry_args(st);
+    emit_u8(st, 0xE8);
+    $var: int64 cpc <- sg(st, 136);
+    store_i64(st + OFF_CALL_PATCH + cpc * 16, sg(st, 72));
+    store_i64(st + OFF_CALL_PATCH + cpc * 16 + 8, sg(st, 280));
+    ss(st, 136, cpc + 1);
+    emit_u32(st, 0);
+    win_emit_sys_exit(st);
+}
