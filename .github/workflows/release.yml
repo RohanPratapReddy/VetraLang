@@ -42,7 +42,7 @@ jobs:
     outputs:
       tag: ${{ steps.ver.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
 
@@ -55,7 +55,7 @@ jobs:
           case "$version" in *[!0-9A-Za-z._-]*) echo "unsupported version branch name"; exit 1 ;; esac
           echo "tag=vetra-$version-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: vetra-toolchain
           path: toolchain
@@ -130,7 +130,7 @@ jobs:
           tar -C /opt --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -cf - vetra | gzip -n > "out/$name"
           (cd out && sha256sum "$name" > SHA256SUMS && cat SHA256SUMS)
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: vetra-release
           path: out/
@@ -143,7 +143,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: vetra-release
           path: out
