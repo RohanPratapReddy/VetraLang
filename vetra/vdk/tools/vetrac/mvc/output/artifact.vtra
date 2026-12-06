@@ -51,6 +51,7 @@ $fn: emit_assembly(ptr cx) -> ptr {
     $else $if (target == TARGET_M68K) { m68_emit(cx); }
     $else $if (target == TARGET_8051) { x5_emit(cx); }
     $else $if (target == TARGET_STM8) { s8_emit(cx); }
+    $else $if (target == TARGET_PIC16) { p16_emit(cx); }
     $else $if (target == TARGET_PIC18) { p18_emit(cx); }
     $else $if (target == TARGET_PIC24) { p24_emit(cx); }
     $else $if (target == TARGET_C2000) { c2_emit(cx); }
@@ -107,8 +108,8 @@ $fn: assembler_feature(ptr cx, ptr l, ptr feature) -> void {
 }
 $fn: assemble(ptr cx, ptr cf, ptr source, ptr object) -> bool {
     $var: int64 target <- rd(cx, X_TARGET);
-    # no tool of the build host assembles the 8051, STM8, PIC18, PIC24, C2000 or SH-4: mvc's own assembler does (34-mvc-assembler-and-objects.md)
-    $if (target == TARGET_8051 || target == TARGET_STM8 || target == TARGET_PIC18 || target == TARGET_PIC24 || target == TARGET_C2000 || target == TARGET_SH4) { $ret as_file(cx, source, object); }
+    # no tool of the build host assembles the 8051, STM8, PIC16, PIC18, PIC24, C2000 or SH-4: mvc's own assembler does (34-mvc-assembler-and-objects.md)
+    $if (target == TARGET_8051 || target == TARGET_STM8 || target == TARGET_PIC16 || target == TARGET_PIC18 || target == TARGET_PIC24 || target == TARGET_C2000 || target == TARGET_SH4) { $ret as_file(cx, source, object); }
     # Mach-O and COFF objects: the assembler of clang writes them
     $if (!elf_objects(cx)) {
         $var: ptr triple <- "--target=x86_64-apple-macos10.15";

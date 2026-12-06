@@ -1343,3 +1343,24 @@ What remains:
 | SH-4: hardware FPU (`FR0`..`FR15`/`DR0`..`DR14`), MMU/cache setup, `--gc-sections`, `-g` | not built |
 | PIC (baseline, mid-range, enhanced mid-range): tables, relocations, back ends | nothing written |
 | wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |
+
+## Pass of 2026-12-06: the PIC16 mid-range (14-bit core) back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; production and development firmware probes were built into ELF32 LE and flat binary images
+with `--chip=pic16f877a` and via `mvc assemble --target=pic16` + `mvc link --target=pic16` (byte-identical to `mvc build`); static call-graph
+refusals (recursion, indirect calls, shared `main`+`@interrupt` callee, depth > 6) and PIC18 (`--chip=pic18f45k22`) regression were verified;
+the ELF32 little-endian header (`EM_MCHP_PIC = 204`), reset vector (`0x0000`: `goto mvc_reset`), IRQ vector (`0x0004`: `goto mvc_irq`),
+startup sequence, and `.data` load bytes were read against Microchip DS39582C (PIC16F87XA Data Sheet). Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=pic16`, `mvc link --target=pic16`, `mvc build --target=pic16`: all 35 mid-range 14-bit instructions (`assemble_pic16.vtra`, 2-byte LE words), `EM_MCHP_PIC` (204, little endian), `MVC_PIC_ADDR11` (24, with 2K-word page check) and `MVC_PIC_FILE` (26, 7-bit file register), back end (`back/pic16/`), Common RAM `0x70..0x7F` scratch, static per-function frames with loop-safe liveness slot reuse (`.p16frame` Bank 1, `.p16irqframe` Bank 2), strict leaf 64-bit arithmetic routines, static call-graph checks (no recursion, no indirect calls, depth <= 6, disjoint `main`/`@interrupt`), `@interrupt` (`retfie`, DS39582C Example 14-1), `INTCON.GIE` atomics, 8-bit volatile only, `$asm` (`"pic16"`, `@cfg(target_arch = "pic16")`) | page 34, Section 14 |
+| start up code, linker script, descriptions `pic16` and `pic16f877a` | page 29, Section 4.9 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking PIC16 encodings and routines against anything independent | no `gpasm`/`mpasm`, simulator, or board was used |
+| PIC10/PIC12 baseline and PIC16 enhanced mid-range cores; cross-page `PCLATH` trampolines; `--gc-sections`, `-g` | not built |
+| wider device coverage; `.ARM.exidx`; further Hexagon relocation forms | as listed above |

@@ -6,8 +6,8 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "mvc: minimal compiler and executor for firmware, operating system kernels and system software\n");
     put_str(fd, "  mvc build [options] file.vtra [more.o ...]\n");
     put_str(fd, "  mvc run [options] file.vtra [-- arguments ...]\n");
-    put_str(fd, "  mvc assemble --target=8051|stm8|pic18|pic24|c2000|sh4 file.asm -o file.o   mvc's own assembler; unverified\n");
-    put_str(fd, "  mvc link --target=8051|stm8|pic18|pic24|c2000|sh4 -T SCRIPT [--format=binary] [--entry=SYM] -o FILE file.o ...\n");
+    put_str(fd, "  mvc assemble --target=8051|stm8|pic16|pic18|pic24|c2000|sh4 file.asm -o file.o   mvc's own assembler; unverified\n");
+    put_str(fd, "  mvc link --target=8051|stm8|pic16|pic18|pic24|c2000|sh4 -T SCRIPT [--format=binary] [--entry=SYM] -o FILE file.o ...\n");
     put_str(fd, "  mvc nano-debug [--static] [options] file.vtra [-- arguments ...]\n");
     put_str(fd, "      findings: named vulnerability and denial of service patterns, heuristic hidden triggers (any profile);\n");
     put_str(fd, "      then, for a user program for this host, a run that reports time, system calls, shared data, heap and the last events\n");
@@ -26,8 +26,9 @@ $fn: usage(int64 fd) -> void {
     put_str(fd, "                          endian: PIC32), loongarch64 (LA64, integer code), hexagon (scalar integer code), powerpc\n");
     put_str(fd, "                          (32 bit, big endian, integer code), sparc (SPARC Version 8, integer code), m68k or\n");
     put_str(fd, "                          coldfire (68000 family and ColdFire; calling convention of the host's clang), 8051\n");
-    put_str(fd, "                          (data in external memory; mvc's own assembler and linker), stm8 (16 bit pointers),\n");
-    put_str(fd, "                          pic18 (little endian 12 bit data pointers; mvc's own assembler and linker), pic24\n");
+    put_str(fd, "                          (data in external memory; mvc's own assembler and linker), stm8 (16 bit pointers), pic16\n");
+    put_str(fd, "                          (mid range 14 bit core, static frames; mvc's own assembler and linker), pic18 (little endian\n");
+    put_str(fd, "                          12 bit data pointers; mvc's own assembler and linker), pic24 (PIC24/dsPIC, little endian 16\n");
     put_str(fd, "                          (PIC24/dsPIC, little endian 16 bit pointers; mvc's own assembler and linker), c2000\n");
     put_str(fd, "                          (TI C2000 TMS320C28x, little endian 32 bit byte pointers; mvc's own assembler and linker),\n");
     put_str(fd, "                          sh4 (superh; Renesas SH-4, little endian 32 bit pointers; mvc's own assembler and linker)\n");
@@ -143,6 +144,7 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--target=msp430")) { wr(cx, X_TARGET, TARGET_MSP430); }
         $else $if (str_eq(w, "--target=8051")) { wr(cx, X_TARGET, TARGET_8051); }
         $else $if (str_eq(w, "--target=stm8")) { wr(cx, X_TARGET, TARGET_STM8); }
+        $else $if (str_eq(w, "--target=pic16")) { wr(cx, X_TARGET, TARGET_PIC16); }
         $else $if (str_eq(w, "--target=pic18")) { wr(cx, X_TARGET, TARGET_PIC18); }
         $else $if (str_eq(w, "--target=pic24")) { wr(cx, X_TARGET, TARGET_PIC24); }
         $else $if (str_eq(w, "--target=c2000")) { wr(cx, X_TARGET, TARGET_C2000); }
@@ -271,6 +273,8 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
     $if (rd(cx, X_TARGET) == TARGET_8051 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the 8051, keeps every section"); }
     $if (rd(cx, X_TARGET) == TARGET_STM8 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: STM8 code of mvc holds absolute addresses"); }
     $if (rd(cx, X_TARGET) == TARGET_STM8 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the STM8, keeps every section"); }
+    $if (rd(cx, X_TARGET) == TARGET_PIC16 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PIC16 code of mvc holds absolute addresses"); }
+    $if (rd(cx, X_TARGET) == TARGET_PIC16 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the PIC16, keeps every section"); }
     $if (rd(cx, X_TARGET) == TARGET_PIC18 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PIC18 code of mvc holds absolute addresses"); }
     $if (rd(cx, X_TARGET) == TARGET_PIC18 && rd(cx, X_SECTIONS) != 0) { die("error[unsupported_target]: --gc-sections: mvc's linker, which alone links the PIC18, keeps every section"); }
     $if (rd(cx, X_TARGET) == TARGET_PIC24 && rd(cf, CF_PIC) != 0) { die("error[unsupported_target]: --pic: PIC24 code of mvc holds absolute addresses"); }
@@ -379,6 +383,7 @@ $fn: check_narrow(ptr cx) -> void {
         $else $if (rd(cx, X_TARGET) == TARGET_MSP430) { put_str(2, "mvc: development build for msp430: the stack limit and every check are tested; not carried: a report of faults (the MSP430 resets on them), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_8051) { put_str(2, "mvc: development build for 8051: every check is tested, and at every function entry the stack of the processor and the stack of the frames; not carried: a report of faults (the 8051 has none), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_STM8) { put_str(2, "mvc: development build for stm8: the stack limit and every check are tested; not carried: a report of faults (the STM8 has none), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
+        $else $if (rd(cx, X_TARGET) == TARGET_PIC16) { put_str(2, "mvc: development build for pic16: static call-graph depth (<= 6), non-recursion and every check are tested; not carried: a report of faults (the PIC16 has none), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_PIC18) { put_str(2, "mvc: development build for pic18: the return stack depth, the frame stack limit and every check are tested; not carried: a report of faults (the PIC18 has none), a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_PIC24) { put_str(2, "mvc: development build for pic24: the upward hardware stack limit (W15 against __mvc_stack_limit and SPLIM) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
         $else $if (rd(cx, X_TARGET) == TARGET_C2000) { put_str(2, "mvc: development build for c2000: the upward hardware stack limit (SP against __mvc_stack_limit >> 1) and every check are tested; not carried: a leak report; time and memory budgets and the record of exercised functions only through the hooks of the program\n"); }
@@ -395,6 +400,7 @@ $fn: check_thread_limit(ptr cx) -> void {
     $if (rd(cx, X_PROFILE) == PROFILE_USER) { die("error[thread_stack_limit]: --thread-stack-limit belongs to firmware and kernel builds; the threads of a user program have the guard pages of the system"); }
     $if (rd(cx, X_TARGET) == TARGET_8051) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the 8051, whose two stacks are tested against the symbols of the linker script"); }
     $if (rd(cx, X_TARGET) == TARGET_STM8) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the STM8, whose stack is tested against __mvc_stack_limit"); }
+    $if (rd(cx, X_TARGET) == TARGET_PIC16) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the PIC16, which uses statically allocated frames"); }
     $if (rd(cx, X_TARGET) == TARGET_PIC18) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the PIC18, whose stack is tested against __mvc_stack_limit"); }
     $if (rd(cx, X_TARGET) == TARGET_PIC24) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the PIC24, whose stack is tested against __mvc_stack_limit and SPLIM"); }
     $if (rd(cx, X_TARGET) == TARGET_C2000) { die("error[thread_stack_limit]: --thread-stack-limit is not built for the C2000, whose stack is tested against __mvc_stack_limit"); }
@@ -773,7 +779,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/x86_64-w64-mingw32-ld"); }
     $if ((rd(cx, X_TARGET) == TARGET_X86_64 || rd(cx, X_TARGET) == TARGET_X86) && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/ld"); }
     # no linker of the build host takes the objects of the 8051 or STM8, which are mvc's own
-    $if ((rd(cx, X_TARGET) == TARGET_8051 || rd(cx, X_TARGET) == TARGET_STM8 || rd(cx, X_TARGET) == TARGET_PIC18 || rd(cx, X_TARGET) == TARGET_PIC24 || rd(cx, X_TARGET) == TARGET_C2000 || rd(cx, X_TARGET) == TARGET_SH4) && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "mvc"); }
+    $if ((rd(cx, X_TARGET) == TARGET_8051 || rd(cx, X_TARGET) == TARGET_STM8 || rd(cx, X_TARGET) == TARGET_PIC16 || rd(cx, X_TARGET) == TARGET_PIC18 || rd(cx, X_TARGET) == TARGET_PIC24 || rd(cx, X_TARGET) == TARGET_C2000 || rd(cx, X_TARGET) == TARGET_SH4) && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "mvc"); }
     $if (rd(cf, CF_INPUT) == 0) { command_error("a source file is needed", verb); }
     $if (executing) { $ret run_command(cx, cf); }
     $if (watching) { $ret nano_command(cx, cf); }

@@ -1,0 +1,90 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and the start up code of a PIC16 mid-range (14-bit core) chip (docs/platform/vdk/29-mvc-chips.md).
+# code.origin is 0x0000, where Microchip DS39582C places the reset vector (word 0x0000 = byte 0x0000) and the interrupt vector
+# (word 0x0004 = byte 0x0008). code.size is in ELF bytes (2 bytes per 14-bit word, at most 16K = 8K words). data.origin is Bank 0 RAM
+# (0x0020..0x006F; Common RAM 0x0070..0x007F belongs to mvc). Optional bank1.origin/bank1.size places static function frames (.bss.p16frame)
+# in Bank 1 (0x00A0..0x00EF on PIC16F877A). No watchdog, clock or configuration word is touched.
+
+$fn: chip_script_pic16(ptr cx, ptr b) -> void {
+    $if (!chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy: initialised data and constants are copied from program memory into RAM"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $if (code != 0) { chip_bad_value(cx, "code.origin", "0x0000, where the PIC16 places its reset and interrupt vectors"); }
+    $if (code + chip_number(cx, "code.size") > 0x4000) { chip_bad_value(cx, "code.size", "at most 16K ELF bytes (8K 14-bit program words on mid-range PIC16)"); }
+    $if (data < 0x20 || data + size > 0x70) { chip_bad_value(cx, "data.origin", "Bank 0 GPR lies in 0x20..0x6F (0x70..0x7F is Common RAM reserved for mvc)"); }
+    $var: bool has_b1 <- chip_has(cx, "bank1.origin") && chip_has(cx, "bank1.size");
+    $var: int64 b1 <- 0;
+    $var: int64 b1_size <- 0;
+    $if (has_b1) {
+        b1 <- chip_number(cx, "bank1.origin");
+        b1_size <- chip_number(cx, "bank1.size");
+        $if (b1 < 0xa0 || b1 + b1_size > 0xf0) { chip_bad_value(cx, "bank1.origin", "Bank 1 GPR lies in 0xA0..0xEF"); }
+    }
+    $var: bool has_b2 <- chip_has(cx, "bank2.origin") && chip_has(cx, "bank2.size");
+    $var: int64 b2 <- 0;
+    $var: int64 b2_size <- 0;
+    $if (has_b2) {
+        b2 <- chip_number(cx, "bank2.origin");
+        b2_size <- chip_number(cx, "bank2.size");
+        $if (b2 < 0x110 || b2 + b2_size > 0x170) { chip_bad_value(cx, "bank2.origin", "Bank 2 GPR lies in 0x110..0x16F"); }
+    }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, chip_number(cx, "code.size"));
+    chip_memory(cx, b, "  data", data, size);
+    $if (has_b1) { chip_memory(cx, b, "  bank1", b1, b1_size); }
+    $if (has_b2) { chip_memory(cx, b, "  bank2", b2, b2_size); }
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.text .text.*) } > code");
+    chip_line(cx, b, "  .data : { __mvc_data_start = .; *(.rodata .rodata.*) *(.data .data.*) __mvc_data_end = .; } > data AT> code");
+    chip_line(cx, b, "  __mvc_data_load = LOADADDR(.data);");
+    chip_line(cx, b, "  .bss (NOLOAD) : { __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) __mvc_bss_end = .; } > data");
+    $if (has_b1) {
+        chip_line(cx, b, "  .p16frame (NOLOAD) : { __mvc_frame_start = .; *(.p16frame .p16frame.*) __mvc_frame_end = .; } > bank1");
+    } $else {
+        chip_line(cx, b, "  .p16frame (NOLOAD) : { __mvc_frame_start = .; *(.p16frame .p16frame.*) __mvc_frame_end = .; } > data");
+    }
+    $if (has_b2) {
+        chip_line(cx, b, "  .p16irqframe (NOLOAD) : { __mvc_irqframe_start = .; *(.p16irqframe .p16irqframe.*) __mvc_irqframe_end = .; } > bank2");
+    } $else $if (has_b1) {
+        chip_line(cx, b, "  .p16irqframe (NOLOAD) : { __mvc_irqframe_start = .; *(.p16irqframe .p16irqframe.*) __mvc_irqframe_end = .; } > bank1");
+    } $else {
+        chip_line(cx, b, "  .p16irqframe (NOLOAD) : { __mvc_irqframe_start = .; *(.p16irqframe .p16irqframe.*) __mvc_irqframe_end = .; } > data");
+    }
+    chip_line(cx, b, "}");
+}
+$fn: chip_startup_pic16(ptr cx, ptr b) -> void {
+    $var: int64 count <- chip_number(cx, "vectors");
+    $if (count != 1) { chip_bad_value(cx, "vectors", "1: mid-range PIC16 has one interrupt vector at word 0x0004 (byte 0x0008)"); }
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    # word 0x0000 (byte 0x0000): reset; words 0x0001..0x0003: nop; word 0x0004 (byte 0x0008): interrupt vector mvc_irq
+    chip_line(cx, b, "    goto mvc_reset\n    nop\n    nop\n    nop\n    goto mvc_irq");
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # disable GIE, select Bank 0 (RP1:RP0 = 00), IRP = 0, PCLATH = 0
+    chip_line(cx, b, "    bcf 0x0b,7\n    bcf 0x03,5\n    bcf 0x03,6\n    bcf 0x03,7\n    clrf 0x0a");
+    # copy .data/.rodata from flash (__mvc_data_load >> 1) via PIC16F87XA program memory read (EEADR/EEADRH/EECON1/EEDATA/EEDATH)
+    chip_line(cx, b, "    movlw lo8(__mvc_data_start)\n    movwf 0x04\n    movlw hi8(__mvc_data_load)\n    movwf 0x79\n    movlw lo8(__mvc_data_load)\n    movwf 0x78\n    bcf 0x03,0\n    rrf 0x79,1\n    rrf 0x78,1\n.Lrp16_copy:\n    movf 0x04,0\n    xorlw lo8(__mvc_data_end)\n    btfsc 0x03,2\n    goto .Lrp16_copied\n    bsf 0x03,6\n    bcf 0x03,5\n    movf 0x78,0\n    movwf 0x0d\n    movf 0x79,0\n    movwf 0x0f\n    bsf 0x03,5\n    bsf 0x0c,7\n    bsf 0x0c,0\n    nop\n    nop\n    bcf 0x03,5\n    movf 0x0c,0\n    movwf 0x7a\n    movf 0x0e,0\n    movwf 0x7b\n    bcf 0x03,6\n    movf 0x7a,0\n    movwf 0x00\n    incf 0x04,1\n    movf 0x04,0\n    xorlw lo8(__mvc_data_end)\n    btfsc 0x03,2\n    goto .Lrp16_copied\n    movf 0x7b,0\n    movwf 0x00\n    incf 0x04,1\n    incf 0x78,1\n    btfsc 0x03,2\n    incf 0x79,1\n    goto .Lrp16_copy");
+    # clear .bss in Bank 0
+    chip_line(cx, b, ".Lrp16_copied:\n    bcf 0x03,7\n    movlw lo8(__mvc_bss_start)\n    movwf 0x04\n.Lrp16_bss:\n    movf 0x04,0\n    xorlw lo8(__mvc_bss_end)\n    btfsc 0x03,2\n    goto .Lrp16_frames\n    clrf 0x00\n    incf 0x04,1\n    goto .Lrp16_bss");
+    # clear .p16frame (Bank 0 or Bank 1; IRP = 0 for both 0x20..0x6F and 0xA0..0xEF)
+    chip_line(cx, b, ".Lrp16_frames:\n    bcf 0x03,7\n    movlw lo8(__mvc_frame_start)\n    movwf 0x04\n.Lrp16_fclr:\n    movf 0x04,0\n    xorlw lo8(__mvc_frame_end)\n    btfsc 0x03,2\n    goto .Lrp16_iframes\n    clrf 0x00\n    incf 0x04,1\n    goto .Lrp16_fclr");
+    # clear .p16irqframe (Bank 2 0x110..0x16F when bank2 is present, else Bank 1/0)
+    chip_line(cx, b, ".Lrp16_iframes:\n    bcf 0x03,7\n    movlw hi8(__mvc_irqframe_start)\n    movwf 0x7b\n    btfsc 0x7b,0\n    bsf 0x03,7\n    movlw lo8(__mvc_irqframe_start)\n    movwf 0x04\n.Lrp16_iclr:\n    movf 0x04,0\n    xorlw lo8(__mvc_irqframe_end)\n    btfsc 0x03,2\n    goto .Lrp16_go\n    clrf 0x00\n    incf 0x04,1\n    goto .Lrp16_iclr");
+    chip_line(cx, b, ".Lrp16_go:\n    bcf 0x03,7\n    call main\n.Lrp16_halt:\n    bcf 0x0b,7\n    goto .Lrp16_halt");
+    chip_entry_label(cx, b, "mvc_default_vector");
+    chip_line(cx, b, "    bcf 0x0b,7\n    bcf 0x03,5\n    bcf 0x03,6\n    clrf 0x0a");
+    $if (bare_on(cx)) {
+        chip_line(cx, b, "    movlw 8\n    movwf 0x70\n    clrf 0x71\n    clrf 0x72\n    clrf 0x73\n    clrf 0x74\n    clrf 0x75\n    movlw lo8(mvc_trap_report__p16p)\n    movwf 0x78\n    movlw hi8(mvc_trap_report__p16p)\n    movwf 0x79\n    movlw 6\n    call mvc_p16_store\n    clrf 0x70\n    movlw lo8(mvc_trap_report__p16p+6)\n    movwf 0x78\n    movlw hi8(mvc_trap_report__p16p+6)\n    movwf 0x79\n    movlw 4\n    call mvc_p16_store\n    goto mvc_p16_report");
+    } $else {
+        chip_line(cx, b, ".Lrp16_stay:\n    goto .Lrp16_stay");
+    }
+    $if (!chip_defines(cx, "mvc_irq")) {
+        chip_line(cx, b, "    .weak mvc_irq\nmvc_irq:\n    goto mvc_default_vector");
+    } $else {
+        chip_line(cx, b, "    .globl mvc_irq");
+    }
+}

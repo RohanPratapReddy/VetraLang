@@ -1,0 +1,161 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc's assembler: all 35 mid-range 14-bit instructions of the PIC16 (Microchip PIC16F87XA Data Sheet, DS39582C, Section 15, Table 15-2).
+# Each 14-bit instruction word is stored as 2 little-endian bytes (bits 13..0 in a 16-bit word, upper 2 bits 0), matching Microchip HEX/ELF
+# conventions where program word address = byte offset >> 1.
+
+$fn: as_pic16_word(ptr cx, ptr a, int64 w) -> void {
+    as_byte(cx, a, w & 255);
+    as_byte(cx, a, (w >&s 8) & 63);
+}
+# destination flag d: w or 0 -> 0 (W), f or 1 -> 1 (file register)
+$fn: as_pic16_d(ptr cx, ptr a, ptr text) -> int64 {
+    $if (as_same(text, "w")) { $ret 0; }
+    $if (as_same(text, "f")) { $ret 1; }
+    $ret as_constant(cx, a, text, 0, 1);
+}
+# 7-bit file register operand f (0..511 direct address using low 7 bits, or a symbol relocated with MVC_PIC_FILE)
+$fn: as_pic16_file(ptr cx, ptr a, ptr text, int64 base_word) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "a file register operand does not take a part operator", text); }
+    $var: int64 f <- 0;
+    $if (as_is_number(e)) {
+        f <- rd(e, EX_VALUE);
+        $if (f < 0 || f > 511) { as_fail(cx, a, "a PIC16 file register out of range (0..511)", text); }
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_PIC_FILE, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    as_pic16_word(cx, a, base_word | (f & 127));
+}
+# 8-bit literal operand k (number -128..255, or symbol with lo8/hi8/up8 or MVC_ABS8)
+$fn: as_pic16_lit8(ptr cx, ptr a, ptr text, int64 base_word) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $var: int64 part <- rd(e, EX_PART);
+    $var: int64 v <- 0;
+    $if (as_is_number(e)) {
+        v <- rd(e, EX_VALUE);
+        $if (part == MVC_LOW8) { v <- v & 255; }
+        $else $if (part == MVC_HIGH8) { v <- (v >&s 8) & 255; }
+        $else $if (part == MVC_UPPER8) { v <- (v >&s 16) & 255; }
+        $else $if (v < -128 || v > 255) { as_fail(cx, a, "an 8 bit literal out of range", text); }
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        $var: int64 type <- MVC_ABS8;
+        $if (part != 0) { type <- part; }
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), type, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    as_pic16_word(cx, a, base_word | (v & 255));
+}
+# 11-bit program word address for CALL and GOTO (byte address >> 1), relocated with MVC_PIC_ADDR11 when symbolic
+$fn: as_pic16_addr11(ptr cx, ptr a, ptr text, int64 base_word) -> void {
+    $var: ptr e <- as_expression(cx, a, text);
+    $if (rd(e, EX_PART) != 0) { as_fail(cx, a, "goto and call do not take a part operator", text); }
+    $var: int64 k <- 0;
+    $if (as_is_number(e)) {
+        $var: int64 v <- rd(e, EX_VALUE);
+        $if (v < 0 || v > 16382 || (v & 1) != 0) { as_fail(cx, a, "a PIC16 program address must be even and within 8K words (0..16382)", text); }
+        k <- v >&s 1;
+        $var: int64 place_word <- rd(a, AS_START) >&s 1;
+        $if (k // 2048 != place_word // 2048) { as_fail(cx, a, "a PIC16 call or goto target outside the current 2K-word page", text); }
+    } $else $if (rdp(e, EX_PLUS) as int64 != 0) {
+        as_relocation(cx, a, rd(rdp(a, AS_CURRENT), SE_AT), MVC_PIC_ADDR11, rdp(e, EX_PLUS), rd(e, EX_VALUE));
+    }
+    as_pic16_word(cx, a, base_word | (k & 2047));
+}
+# byte-oriented f {,d} opcode base (DS39582C Table 15-2), or -1
+$fn: as_pic16_fd(ptr word) -> int64 {
+    $if (as_same(word, "subwf")) { $ret 0x0200; }
+    $if (as_same(word, "decf")) { $ret 0x0300; }
+    $if (as_same(word, "iorwf")) { $ret 0x0400; }
+    $if (as_same(word, "andwf")) { $ret 0x0500; }
+    $if (as_same(word, "xorwf")) { $ret 0x0600; }
+    $if (as_same(word, "addwf")) { $ret 0x0700; }
+    $if (as_same(word, "movf")) { $ret 0x0800; }
+    $if (as_same(word, "comf")) { $ret 0x0900; }
+    $if (as_same(word, "incf")) { $ret 0x0a00; }
+    $if (as_same(word, "decfsz")) { $ret 0x0b00; }
+    $if (as_same(word, "rrf")) { $ret 0x0c00; }
+    $if (as_same(word, "rlf")) { $ret 0x0d00; }
+    $if (as_same(word, "swapf")) { $ret 0x0e00; }
+    $if (as_same(word, "incfsz")) { $ret 0x0f00; }
+    $ret -1;
+}
+# bit-oriented f, b opcode base (DS39582C Table 15-2), or -1
+$fn: as_pic16_fb(ptr word) -> int64 {
+    $if (as_same(word, "bcf")) { $ret 0x1000; }
+    $if (as_same(word, "bsf")) { $ret 0x1400; }
+    $if (as_same(word, "btfsc")) { $ret 0x1800; }
+    $if (as_same(word, "btfss")) { $ret 0x1c00; }
+    $ret -1;
+}
+# literal 8-bit k opcode base (DS39582C Table 15-2), or -1
+$fn: as_pic16_lit(ptr word) -> int64 {
+    $if (as_same(word, "movlw")) { $ret 0x3000; }
+    $if (as_same(word, "retlw")) { $ret 0x3400; }
+    $if (as_same(word, "iorlw")) { $ret 0x3800; }
+    $if (as_same(word, "andlw")) { $ret 0x3900; }
+    $if (as_same(word, "xorlw")) { $ret 0x3a00; }
+    $if (as_same(word, "sublw")) { $ret 0x3c00; }
+    $if (as_same(word, "addlw")) { $ret 0x3e00; }
+    $ret -1;
+}
+# zero-operand instructions (DS39582C Table 15-2), or -1
+$fn: as_pic16_zero(ptr word) -> int64 {
+    $if (as_same(word, "nop")) { $ret 0x0000; }
+    $if (as_same(word, "return")) { $ret 0x0008; }
+    $if (as_same(word, "retfie")) { $ret 0x0009; }
+    $if (as_same(word, "sleep")) { $ret 0x0063; }
+    $if (as_same(word, "clrwdt")) { $ret 0x0064; }
+    $if (as_same(word, "clrw")) { $ret 0x0100; }
+    $ret -1;
+}
+$fn: as_pic16(ptr cx, ptr a, ptr word, ptr ops) -> void {
+    $var: int64 n <- list_len(ops);
+    $var: int64 op <- as_pic16_zero(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 0, 0, word);
+        as_pic16_word(cx, a, op);
+        $ret;
+    }
+    $if (as_same(word, "movwf")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic16_file(cx, a, as_operand(ops, 0), 0x0080);
+        $ret;
+    }
+    $if (as_same(word, "clrf")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic16_file(cx, a, as_operand(ops, 0), 0x0180);
+        $ret;
+    }
+    op <- as_pic16_fd(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 1, 2, word);
+        $var: int64 d <- 1;
+        $if (n == 2) { d <- as_pic16_d(cx, a, as_operand(ops, 1)); }
+        as_pic16_file(cx, a, as_operand(ops, 0), op | (d <&s 7));
+        $ret;
+    }
+    op <- as_pic16_fb(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 2, 2, word);
+        $var: int64 b <- as_constant(cx, a, as_operand(ops, 1), 0, 7);
+        as_pic16_file(cx, a, as_operand(ops, 0), op | (b <&s 7));
+        $ret;
+    }
+    op <- as_pic16_lit(word);
+    $if (op >= 0) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic16_lit8(cx, a, as_operand(ops, 0), op);
+        $ret;
+    }
+    $if (as_same(word, "call")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic16_addr11(cx, a, as_operand(ops, 0), 0x2000);
+        $ret;
+    }
+    $if (as_same(word, "goto")) {
+        as_count(cx, a, ops, 1, 1, word);
+        as_pic16_addr11(cx, a, as_operand(ops, 0), 0x2800);
+        $ret;
+    }
+    as_fail(cx, a, "an instruction this PIC16 assembler does not know", word);
+}

@@ -161,7 +161,7 @@ of this page has a table or a back end. The assembler is also reached by two ver
 Seen (nothing run): every instruction form once, assembled and linked, and the flat bytes compared by hand with the opcode maps. Test,
 written and not yet run: `tests/vdk/tools/mvc/run/own_assembler.vtra`.
 
-PIC10/PIC12/PIC16 have no table and no back end.
+PIC10/PIC12 (baseline) and enhanced mid-range PIC16 have no table and no back end; mid-range PIC16 is built in Section 14.
 
 ## 8. The 8051 back end (written 2026-12-05; images linked and bytes read, nothing run)
 
@@ -311,3 +311,28 @@ Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.8. **No simulato
 was used**: the ELF32 little-endian header (`EM_SH = 42`), reset/`VBR` vector stubs (`+0x000`/`+0x100`/`+0x400`/`+0x600`), startup sequence
 (`LDC R0,VBR`, `R15` setup, `.data`/`.bss` loops, `JSR @R7` to `main`), literal pools, `RTE; NOP`, and `.data` load bytes were checked by
 hand against Renesas SH-4 Software Manual Rev. 6.00 (REJ09B0318-0600).
+
+## 14. The PIC16 mid-range (14-bit core) back end (written 2026-12-06; images linked and bytes read, nothing run)
+
+`mvc build --target=pic16` (firmware and kernel profiles), `mvc assemble --target=pic16`, and `mvc link --target=pic16` use `mvc`'s own
+assembler (`output/assemble_pic16.vtra`, covering all 35 instructions of Microchip DS39582C Section 15, Table 15-2) and own linker
+(`EM_MCHP_PIC = 204`, ELF32 little endian, `.note.mvc`, `MVC_PIC_ADDR11 = 24` for 11-bit word-addressed `CALL`/`GOTO` with 2K-word page
+checking, `MVC_PIC_FILE = 26` for 7-bit file register fields, plus `MVC_LOW8`/`MVC_HIGH8`/`MVC_UPPER8`/`MVC_ABS8`). Each 14-bit instruction
+word is stored as 2 little-endian bytes (bits 13..0, upper 2 bits 0), where program word address = byte offset `>> 1`. `-S`, `-c`,
+`--format=binary`, and `--chip` work; `--pic`, `--gc-sections`, `--thread-stack-limit`, and `-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers and data | 16-bit little-endian pointers (`word_bytes = 2`) holding 9-bit data addresses (`STATUS.IRP` + `FSR`, `0x000..0x1FF` across all 4 banks) |
+| Common RAM & scratch | Common RAM `0x70..0x7F` (accessible from all banks): `0x70..0x77` 64-bit accumulator A / return value, `0x78..0x7B` pointer/count/scratch, `0x7C..0x7F` IRQ context save (`W`, swapped `STATUS`, `PCLATH`, `FSR`); Bank 0 `.bss` holds `__mvc_p16_b` (8B), `__mvc_p16_r` (8B), `__mvc_p16_tmp` (4B) |
+| static frames & call graph | no data stack; 8-deep hardware return stack; static whole-module call-graph analysis refuses recursion, indirect calls, call depth > 6 (or combined `main + @interrupt + 1 > 6`), and functions reachable from both `main` and `@interrupt`. Each function gets a static frame `.Lp16f_<idx>` (aliased `<name>__p16p` for incoming parameters) with loop-safe liveness-reused 8-byte temporary slots in `.p16frame` (Bank 1) or `.p16irqframe` (Bank 2) |
+| arithmetic | strict leaf routines (`back/pic16/routines.vtra`, 0 nested `CALL`s so helpers consume at most 1 hardware return stack level) for 64-bit add, subtract, negate, bitwise, shifts, shift-and-add multiply, and unified restoring unsigned/signed/floor divide |
+| interrupts | `@interrupt` (`mvc_irq` at word `0x0004` = byte `0x0008`) saves `W`/`STATUS`/`PCLATH`/`FSR` in Common RAM `0x7C..0x7F` per DS39582C Example 14-1, saves `A`/`S`/`B`/`R`/`tmp` into `__mvc_p16_irqsave` (`.p16irqframe`), restores on exit, and returns with `retfie` |
+| atomics | saves `INTCON` (`0x0B`), clears `GIE` (`bcf 0x0b,7`), performs operation, restores prior `GIE` (single processor) |
+| volatile | accesses of 8 bits only (`access_too_wide`) |
+| `$asm` | target `"pic16"`; `@cfg(target_arch = "pic16")`; up to 2 inputs (`W` and `IRP:FSR`); output from `W` (1 byte) or `0x70:0x71` (2 bytes); `pcl`/`pclath` cannot be clobbered |
+| development checks | every check of generated code plus static call-graph verification; trap stubs write `(kind, file, line)` to `mvc_trap_report__p16p` and jump to `mvc_p16_report` |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.9. **No simulator, board, or independent assembler (such as `gpasm` or `mpasm`)
+was used**: the ELF32 little-endian header (`EM_MCHP_PIC = 204`), reset (`0x0000`) and IRQ (`0x0004`) vectors, startup sequence, and `.data`
+load bytes were checked by hand against Microchip DS39582C (PIC16F87XA Data Sheet).

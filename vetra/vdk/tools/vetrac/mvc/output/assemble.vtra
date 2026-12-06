@@ -54,6 +54,7 @@ $const: int64 MVC_HIGH8 <- 6;
 $const: int64 MVC_UPPER8 <- 7;
 $const: int64 MVC_REL8 <- 8;
 $const: int64 MVC_51_ADDR11 <- 16;
+$const: int64 MVC_PIC_ADDR11 <- 24;
 $const: int64 MVC_PIC_ADDR20 <- 25;
 $const: int64 MVC_PIC_FILE <- 26;
 $const: int64 MVC_PIC24_ADDR23 <- 27;
@@ -493,7 +494,10 @@ $fn: as_line(ptr cx, ptr a, ptr s, int64 n) -> void {
     $if (byte_at(word, 0) == 46) { as_directive(cx, a, word, ops); $ret; }
     $if (rd(rdp(a, AS_CURRENT), SE_NOBITS) != 0) { as_fail(cx, a, "an instruction in a section without bytes", word); }
     $if (rd(a, AS_MACHINE) == EM_STM8_MACHINE) { as_stm8(cx, a, word, ops); }
-    $else $if (rd(a, AS_MACHINE) == EM_MCHP_PIC_MACHINE) { as_pic18(cx, a, word, ops); }
+    $else $if (rd(a, AS_MACHINE) == EM_MCHP_PIC_MACHINE) {
+        $if (rd(cx, X_TARGET) == TARGET_PIC16) { as_pic16(cx, a, word, ops); }
+        $else { as_pic18(cx, a, word, ops); }
+    }
     $else $if (rd(a, AS_MACHINE) == EM_DSPIC30F_MACHINE) { as_pic24(cx, a, word, ops); }
     $else $if (rd(a, AS_MACHINE) == EM_TI_C2000_MACHINE) { as_c2000(cx, a, word, ops); }
     $else $if (rd(a, AS_MACHINE) == EM_SH_MACHINE) { as_sh4(cx, a, word, ops); }
@@ -530,7 +534,7 @@ $fn: as_file(ptr cx, ptr path, ptr output) -> bool {
     $var: int64 machine <- EM_8051_MACHINE;
     $var: int64 big <- 1;
     $if (rd(cx, X_TARGET) == TARGET_STM8) { machine <- EM_STM8_MACHINE; }
-    $else $if (rd(cx, X_TARGET) == TARGET_PIC18) { machine <- EM_MCHP_PIC_MACHINE; big <- 0; }
+    $else $if (rd(cx, X_TARGET) == TARGET_PIC16 || rd(cx, X_TARGET) == TARGET_PIC18) { machine <- EM_MCHP_PIC_MACHINE; big <- 0; }
     $else $if (rd(cx, X_TARGET) == TARGET_PIC24) { machine <- EM_DSPIC30F_MACHINE; big <- 0; }
     $else $if (rd(cx, X_TARGET) == TARGET_C2000) { machine <- EM_TI_C2000_MACHINE; big <- 0; }
     $else $if (rd(cx, X_TARGET) == TARGET_SH4) { machine <- EM_SH_MACHINE; big <- 0; }

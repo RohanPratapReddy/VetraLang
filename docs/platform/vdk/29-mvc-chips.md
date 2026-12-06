@@ -263,6 +263,15 @@ Written 2026-12-06 (**untested**; images linked and vector stubs/startup/literal
 | `sh7750` | 2 MiB Area 0 P2 boot ROM at hardware reset vector `0xA0000000`; 16 MiB Area 3 P1 SDRAM at `0x8C000000` | Renesas SH-4 Software Manual Rev. 6.00 and SH7750 memory map |
 | `sh4` | generic SH-4 at `0xA0000000`, `data.origin` `0x8C000000`; `code.size` and `data.size` by `--chip-set` | Renesas SH-4 Software Manual Rev. 6.00 |
 
+#### 4.9 The PIC16 Mid-Range 14-Bit Core (`chip/pic16.vtra`)
+
+Written 2026-12-06 (**untested**; images linked and reset/IRQ vectors, startup sequence, and `.data` bytes read against Microchip DS39582C, nothing run). Program memory begins at `0x0000` (reset vector `goto mvc_reset` at word `0x0000` = byte `0x0000`; interrupt vector `goto mvc_irq` at word `0x0004` = byte `0x0008`) and ends at `16K` ELF bytes (`8K` 14-bit words, 2 little-endian bytes per word) or below. Bank 0 GPR (`data.origin` `0x0020`, `data.size` up to `0x0050`) holds `.data`, `.rodata`, and `.bss`; Common RAM (`0x70..0x7F`, 16 bytes) is reserved for `mvc`. Optional `bank1.origin`/`bank1.size` (`0x00A0..0x00EF`) places main-side static function frames (`.p16frame`) in Bank 1, and optional `bank2.origin`/`bank2.size` (`0x0110..0x016F`) places interrupt-side static frames and IRQ scratch save (`.p16irqframe`) in Bank 2. Startup copies `.data`/`.rodata` from `__mvc_data_load >> 1` via PIC16F87XA program memory read (`EEADR`/`EEADRH`/`EECON1.EEPGD`/`EEDATA`/`EEDATH`), clears `.bss`, `.p16frame`, and `.p16irqframe`, and calls `main`. No watchdog, clock, or configuration word is touched.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `pic16f877a` | 8K x 14-bit words flash (`code.size` `16K` ELF bytes at `0x0000`); Bank 0 GPR `0x0020..0x006F` (`0x50` B), Common RAM `0x0070..0x007F` (`mvc`), Bank 1 GPR `0x00A0..0x00EF` (`0x50` B, `.p16frame`), Bank 2 GPR `0x0110..0x016F` (`0x60` B, `.p16irqframe`); 1 interrupt vector (`0x0004`) | Microchip DS39582C, Section 2 |
+| `pic16` | generic mid-range PIC16 at `0x0000`, `data.origin` `0x0020`, 1 vector; `code.size` and `data.size` (and optional `bank1.*`/`bank2.*`) by `--chip-set` | Microchip DS39582C, Section 2 |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |
@@ -318,7 +327,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 
 | Family | What it needs |
 | :--- | :--- |
-| PIC10, PIC12, PIC16 | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions (PIC18 is built in Section 4.5; PIC24/dsPIC is built in Section 4.6) |
+| PIC10, PIC12, enhanced mid-range PIC16 | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions (mid-range PIC16 is built in Section 4.9; PIC18 in Section 4.5; PIC24/dsPIC in Section 4.6) |
 | PIC32MZ (microMIPS capable), PIC32MM and other little endian MIPS32 release 2 parts | PIC32MX parts are described (Section 4.1); the others need descriptions, PIC32MZ a start up for its caches and translation, PIC32MM microMIPS code; other MIPS parts need their own forms |
 | 8051 derivatives | the back end and three descriptions are written (Section 4.3); further parts need descriptions, and banked or extended memories their own forms |
 | MSP430X large model | not built; five MSP430 parts are described for the small model (Section 4.1) |
