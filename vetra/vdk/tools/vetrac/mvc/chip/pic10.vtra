@@ -1,0 +1,45 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc: the linker script and the start up code of a PIC10 baseline (12-bit core) chip (docs/platform/vdk/29-mvc-chips.md).
+# code.origin is 0x0000 (effective reset vector after the factory OSCCAL MOVLW at 0x0FF on PIC10F200 or 0x1FF on PIC10F202 rolls over to 0x000).
+# code.size is in ELF bytes (2 bytes per 12-bit word, at most 1022 = 511 words on PIC10F202 or 510 = 255 words on PIC10F200 so the factory
+# OSCCAL word at the top of flash is never overwritten).
+# data.origin..data.origin+data.size lies in 0x08..0x19 (0x00..0x07 are SFRs; 0x1A..0x1F is mvc's 6-byte scratch area).
+# Baseline PIC10 has no interrupt hardware (vectors: 0). No watchdog, clock (OSCCAL), OPTION, or configuration word is touched.
+
+$fn: chip_script_pic10(ptr cx, ptr b) -> void {
+    $if (!chip_is(cx, "data.load", "copy")) { chip_bad_value(cx, "data.load", "copy: initialised globals are written into RAM by .mvc.data_init at startup"); }
+    $var: int64 code <- chip_number(cx, "code.origin");
+    $var: int64 code_size <- chip_number(cx, "code.size");
+    $var: int64 data <- chip_number(cx, "data.origin");
+    $var: int64 size <- chip_number(cx, "data.size");
+    $if (code != 0) { chip_bad_value(cx, "code.origin", "0x0000, the effective reset vector of baseline PIC10"); }
+    $if (code + code_size > 0x400) { chip_bad_value(cx, "code.size", "at most 1024 ELF bytes (512 12-bit program words on baseline PIC10)"); }
+    $if (data < 0x08 || data + size > 0x1a) { chip_bad_value(cx, "data.origin", "user GPR lies in 0x08..0x19 (0x00..0x07 are SFRs; 0x1A..0x1F is reserved for mvc)"); }
+    chip_line(cx, b, "MEMORY {");
+    chip_memory(cx, b, "  code", code, code_size);
+    chip_memory(cx, b, "  data", data, size);
+    chip_line(cx, b, "}");
+    chip_line(cx, b, "SECTIONS {");
+    chip_line(cx, b, "  .vectors : { KEEP(*(.vectors)) } > code");
+    chip_line(cx, b, "  .text : { KEEP(*(.mvc.init)) *(.mvc.data_init) KEEP(*(.mvc.init_end)) *(.text .text.*) } > code");
+    chip_line(cx, b, "  .bss (NOLOAD) : { __mvc_bss_start = .; *(.bss .bss.*) *(COMMON) __mvc_bss_end = .; } > data");
+    chip_line(cx, b, "  .p10frame (NOLOAD) : { __mvc_frame_start = .; *(.p10frame .p10frame.*) __mvc_frame_end = .; } > data");
+    chip_line(cx, b, "}");
+}
+$fn: chip_startup_pic10(ptr cx, ptr b) -> void {
+    $var: int64 count <- chip_number(cx, "vectors");
+    $if (count != 0) { chip_bad_value(cx, "vectors", "0: baseline PIC10 has no interrupt hardware"); }
+    chip_section(cx, b, ".vectors", ",\"ax\",%progbits");
+    # word 0x0000 (byte 0x0000): effective reset vector after factory OSCCAL MOVLW rolls over from top of flash
+    chip_line(cx, b, "    goto mvc_reset");
+    chip_section(cx, b, ".mvc.init", ",\"ax\",%progbits");
+    chip_entry_label(cx, b, "mvc_reset");
+    # clear .bss using FSR/INDF (DS40001239F Section 4.10: FSR<7:5> read back as 1s on PIC10F200/202, so mask with andlw 0x1f)
+    chip_line(cx, b, "    movlw lo8(__mvc_bss_start)\n    movwf 0x04\n.Lrp10_bss:\n    movf 0x04,0\n    andlw 0x1f\n    xorlw lo8(__mvc_bss_end)\n    btfsc 0x03,2\n    goto .Lrp10_frames\n    clrf 0x00\n    incf 0x04,1\n    goto .Lrp10_bss");
+    # clear .p10frame using FSR/INDF
+    chip_line(cx, b, ".Lrp10_frames:\n    movlw lo8(__mvc_frame_start)\n    movwf 0x04\n.Lrp10_fclr:\n    movf 0x04,0\n    andlw 0x1f\n    xorlw lo8(__mvc_frame_end)\n    btfsc 0x03,2\n    goto .Lrp10_init_done\n    clrf 0x00\n    incf 0x04,1\n    goto .Lrp10_fclr\n.Lrp10_init_done:");
+    # falls through into .mvc.data_init (if any initialized globals exist), then .mvc.init_end calls main and halts
+    chip_section(cx, b, ".mvc.init_end", ",\"ax\",%progbits");
+    chip_line(cx, b, "    call main\n.Lrp10_halt:\n    goto .Lrp10_halt");
+}

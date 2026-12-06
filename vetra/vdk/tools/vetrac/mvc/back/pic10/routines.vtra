@@ -1,0 +1,86 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, PIC10 baseline (12-bit core): lean, on-demand strict-leaf 16-bit runtime routines emitted weakly only when referenced.
+# All routines have 0 nested CALLs (strict leaf, ending in RETLW 0) so calling any routine consumes at most 1 level of the 2-deep hardware
+# return stack.
+#
+# Reserved scratch RAM at 0x1A..0x1F (6 bytes, valid on both PIC10F200 0x10..0x1F and PIC10F202 0x08..0x1F):
+#   0x1A : A0 (16-bit accumulator / return value low byte)
+#   0x1B : A1 (16-bit accumulator / return value high byte)
+#   0x1C : B0 (16-bit second operand low byte)
+#   0x1D : B1 (16-bit second operand high byte)
+#   0x1E : S0 (count / flags: bit 0 = carry, bit 1 = signed overflow)
+#   0x1F : S1 (scratch)
+
+$const: int64 P10_A0 <- 0x1a;
+$const: int64 P10_A1 <- 0x1b;
+$const: int64 P10_B0 <- 0x1c;
+$const: int64 P10_B1 <- 0x1d;
+$const: int64 P10_S0 <- 0x1e;
+$const: int64 P10_S1 <- 0x1f;
+
+$const: int64 P10_NEED_MUL <- 1;
+$const: int64 P10_NEED_DIV <- 2;
+$const: int64 P10_NEED_SDIV <- 4;
+$const: int64 P10_NEED_SHL <- 8;
+$const: int64 P10_NEED_SHR <- 16;
+$const: int64 P10_NEED_SAR <- 32;
+
+$fn: p10_routine(ptr cx, ptr name, ptr body) -> void {
+    out_line(cx, ".section .text,\"ax\",%progbits");
+    out_named(cx, "    .weak ", name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    out_line(cx, body);
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+
+$fn: p10_runtime(ptr cx, int64 need_mask) -> void {
+    $if ((need_mask & (P10_NEED_MUL | P10_NEED_DIV | P10_NEED_SDIV)) != 0) {
+        out_line(cx, ".section .bss,\"aw\",%nobits\n    .weak __mvc_p10_r\n__mvc_p10_r:\n    .zero 2");
+    }
+    $if ((need_mask & P10_NEED_SDIV) != 0) {
+        out_line(cx, ".section .bss,\"aw\",%nobits\n    .weak __mvc_p10_f\n__mvc_p10_f:\n    .zero 1");
+    }
+    $if ((need_mask & P10_NEED_SHL) != 0) {
+        p10_routine(cx, "mvc_p10_shl",
+            "    movf 0x1e,1\n    btfsc 0x03,2\n    retlw 0\n.Lp10_shl:\n    bcf 0x03,0\n    rlf 0x1a,1\n    rlf 0x1b,1\n    decfsz 0x1e,1\n    goto .Lp10_shl\n    retlw 0");
+    }
+    $if ((need_mask & P10_NEED_SHR) != 0) {
+        p10_routine(cx, "mvc_p10_shr",
+            "    movf 0x1e,1\n    btfsc 0x03,2\n    retlw 0\n.Lp10_shr:\n    bcf 0x03,0\n    rrf 0x1b,1\n    rrf 0x1a,1\n    decfsz 0x1e,1\n    goto .Lp10_shr\n    retlw 0");
+    }
+    $if ((need_mask & P10_NEED_SAR) != 0) {
+        p10_routine(cx, "mvc_p10_sar",
+            "    movf 0x1e,1\n    btfsc 0x03,2\n    retlw 0\n.Lp10_sar:\n    bcf 0x03,0\n    btfsc 0x1b,7\n    bsf 0x03,0\n    rrf 0x1b,1\n    rrf 0x1a,1\n    decfsz 0x1e,1\n    goto .Lp10_sar\n    retlw 0");
+    }
+    $if ((need_mask & P10_NEED_MUL) != 0) {
+        # 16-bit shift-and-add multiply: A <- A * B; S0 bit 0 = unsigned overflow (non-zero shifted out)
+        p10_routine(cx, "mvc_p10_mul",
+            "    clrf __mvc_p10_r+0\n    clrf __mvc_p10_r+1\n    movlw 16\n    movwf 0x1e\n.Lp10_mul:\n    btfss 0x1a,0\n    goto .Lp10_mul_sh\n    movf 0x1c,0\n    addwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfsc 0x03,0\n    incfsz 0x1d,0\n    addwf __mvc_p10_r+1,1\n.Lp10_mul_sh:\n    bcf 0x03,0\n    rrf 0x1b,1\n    rrf 0x1a,1\n    bcf 0x03,0\n    rlf 0x1c,1\n    rlf 0x1d,1\n    decfsz 0x1e,1\n    goto .Lp10_mul\n    movf __mvc_p10_r+0,0\n    movwf 0x1a\n    movf __mvc_p10_r+1,0\n    movwf 0x1b\n    retlw 0");
+    }
+    $if ((need_mask & (P10_NEED_DIV | P10_NEED_SDIV)) != 0) {
+        # 16-bit restoring unsigned divide: A <- A / B, __mvc_p10_r <- A % B (strict leaf)
+        $if ((need_mask & P10_NEED_SDIV) == 0) {
+            p10_routine(cx, "mvc_p10_div",
+                "    clrf __mvc_p10_r+0\n    clrf __mvc_p10_r+1\n    movlw 16\n    movwf 0x1e\n.Lp10_div:\n    bcf 0x03,0\n    rlf 0x1a,1\n    rlf 0x1b,1\n    rlf __mvc_p10_r+0,1\n    rlf __mvc_p10_r+1,1\n    movf 0x1d,0\n    subwf __mvc_p10_r+1,0\n    btfss 0x03,2\n    goto .Lp10_div_c\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,0\n.Lp10_div_c:\n    btfss 0x03,0\n    goto .Lp10_div_n\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf __mvc_p10_r+1,1\n    bsf 0x1a,0\n.Lp10_div_n:\n    decfsz 0x1e,1\n    goto .Lp10_div\n    retlw 0");
+        } $else {
+            # Unified 16-bit unsigned, signed (truncating), and floor division (strict leaf)
+            # __mvc_p10_f: bit 0 = A neg, bit 1 = B neg, bit 2 = floor mode, bit 3 = signed mode
+            p10_routine(cx, "mvc_p10_div", "    clrf __mvc_p10_f\n    goto .Lp10_div_core");
+            p10_routine(cx, "mvc_p10_sdiv", "    movlw 8\n    movwf __mvc_p10_f\n    goto .Lp10_sdiv_go");
+            p10_routine(cx, "mvc_p10_fdiv",
+                "    movlw 12\n    movwf __mvc_p10_f\n.Lp10_sdiv_go:\n    btfss 0x1b,7\n    goto .Lp10_sd_b\n    bsf __mvc_p10_f,0\n    comf 0x1a,1\n    comf 0x1b,1\n    incfsz 0x1a,1\n    goto .Lp10_sd_b\n    incf 0x1b,1\n.Lp10_sd_b:\n    btfss 0x1d,7\n    goto .Lp10_div_core\n    bsf __mvc_p10_f,1\n    comf 0x1c,1\n    comf 0x1d,1\n    incfsz 0x1c,1\n    goto .Lp10_div_core\n    incf 0x1d,1\n.Lp10_div_core:\n    clrf __mvc_p10_r+0\n    clrf __mvc_p10_r+1\n    movlw 16\n    movwf 0x1e\n.Lp10_sd_bit:\n    bcf 0x03,0\n    rlf 0x1a,1\n    rlf 0x1b,1\n    rlf __mvc_p10_r+0,1\n    rlf __mvc_p10_r+1,1\n    movf 0x1d,0\n    subwf __mvc_p10_r+1,0\n    btfss 0x03,2\n    goto .Lp10_sd_cmp\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,0\n.Lp10_sd_cmp:\n    btfss 0x03,0\n    goto .Lp10_sd_nx\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf __mvc_p10_r+1,1\n    bsf 0x1a,0\n.Lp10_sd_nx:\n    decfsz 0x1e,1\n    goto .Lp10_sd_bit\n    btfss __mvc_p10_f,3\n    retlw 0\n    movlw 0\n    btfsc __mvc_p10_f,0\n    xorlw 1\n    btfsc __mvc_p10_f,1\n    xorlw 1\n    movwf 0x1f\n    btfss 0x1f,0\n    goto .Lp10_sd_rem\n    comf 0x1a,1\n    comf 0x1b,1\n    incfsz 0x1a,1\n    goto .Lp10_sd_rem\n    incf 0x1b,1\n.Lp10_sd_rem:\n    btfss __mvc_p10_f,0\n    goto .Lp10_sd_fl\n    comf __mvc_p10_r+0,1\n    comf __mvc_p10_r+1,1\n    incfsz __mvc_p10_r+0,1\n    goto .Lp10_sd_fl\n    incf __mvc_p10_r+1,1\n.Lp10_sd_fl:\n    btfss __mvc_p10_f,2\n    retlw 0\n    btfss 0x1f,0\n    retlw 0\n    movf __mvc_p10_r+0,0\n    iorwf __mvc_p10_r+1,0\n    btfsc 0x03,2\n    retlw 0\n    movlw 1\n    subwf 0x1a,1\n    btfss 0x03,0\n    decf 0x1b,1\n    btfss __mvc_p10_f,1\n    goto .Lp10_sd_addb\n    movf 0x1c,0\n    subwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf __mvc_p10_r+1,1\n    retlw 0\n.Lp10_sd_addb:\n    movf 0x1c,0\n    addwf __mvc_p10_r+0,1\n    movf 0x1d,0\n    btfsc 0x03,0\n    incfsz 0x1d,0\n    addwf __mvc_p10_r+1,1\n    retlw 0");
+        }
+    }
+    # development build trap reporter: A0 holds trap kind; halts in place (or jumps to user mvc_trap_report if defined)
+    $if (bare_on(cx)) {
+        $if (find_function(cx, "mvc_trap_report") as int64 != 0) {
+            p10_routine(cx, "mvc_p10_report", "    goto mvc_trap_report");
+        } $else {
+            p10_routine(cx, "mvc_p10_report", ".Lp10_rep_stay:\n    goto .Lp10_rep_stay");
+        }
+    }
+}

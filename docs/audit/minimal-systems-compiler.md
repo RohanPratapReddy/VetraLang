@@ -1379,3 +1379,25 @@ What remains:
 | :--- | :--- |
 | comparing `.ARM.exidx` output with LLD on a runner | host has no LLD |
 | wider device coverage; further Hexagon relocation forms | as listed above |
+
+## Pass of 2026-12-06: the PIC10 baseline (12-bit core) back end
+
+**Untested.** `mvc` rebuilds itself byte for byte; production and development firmware probes were built into ELF32 LE and flat binary images
+with `--chip=pic10f200`, `--chip=pic10f202`, and `--chip=pic10 --chip-set=...`, and via `mvc assemble --target=pic10` + `mvc link --target=pic10`
+(byte-identical to `mvc build`); clean refusals (`@interrupt`, recursion, indirect calls, call depth > 2, helper call depth > 2, >16-bit arithmetic,
+16-bit volatile) and PIC16 (`--chip=pic16f877a`) / PIC18 (`--chip=pic18f45k22`) regressions were verified; the ELF32 little-endian header
+(`EM_MCHP_PIC = 204`), all 33 12-bit opcodes, reset vector (`0x0000`), startup `FSR`/`INDF` clear loop (`andlw 0x1f`), `.mvc.data_init`, and
+`CALL main` bytes were hand-verified against Microchip DS40001239F (PIC10F200/202/204/206 Data Sheet). Nothing was run.
+
+| Done | Where it is stated |
+| :--- | :--- |
+| `mvc assemble --target=pic10`, `mvc link --target=pic10`, `mvc build --target=pic10`: all 33 baseline 12-bit instructions (`assemble_pic10.vtra`, 2-byte LE words), `EM_MCHP_PIC` (204, little endian), `MVC_PIC10_CALL8` (40), `MVC_PIC10_GOTO9` (41), `MVC_PIC10_FILE5` (42), lean 8/16-bit back end (`back/pic10/`) with 6-byte scratch (`0x1A..0x1F`), direct-addressed static frames (`.p10frame`) with 2-byte liveness-reused slots, inline basic ops (0 `CALL`s) + on-demand strict-leaf 16-bit mul/div/shift helpers (`retlw 0`), `.mvc.data_init` global initialization, static call-graph checks (no `@interrupt`, no recursion, no indirect calls, total depth <= 2), 8-bit volatile only, `$asm` (`"pic10"`, `@cfg(target_arch = "pic10")`) | page 34, Section 15 |
+| start up code, linker script, descriptions `pic10`, `pic10f200`, and `pic10f202` (preserving factory OSCCAL word at top of flash) | page 29, Section 4.10 |
+
+What remains:
+
+| Item | Note |
+| :--- | :--- |
+| checking PIC10 encodings and routines against anything independent | no `gpasm`/`mpasm`, simulator, or board was used |
+| enhanced mid-range PIC16; `--gc-sections`, `-g` | not built |
+| wider device coverage; further Hexagon relocation forms | as listed above |

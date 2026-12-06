@@ -47,6 +47,34 @@ $fn: lk_apply_own(ptr cx, ptr ln, ptr f) -> void {
         byte_put(at, 1, sum);
         $ret;
     }
+    # PIC10 baseline CALL: 12-bit word holding 8-bit word address (PC<7:0>, PC<8> forced to 0)
+    $if (type == MVC_PIC10_CALL8 && rd(ln, LL_MACHINE) == EM_MCHP_PIC_MACHINE) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 510, 2);
+        $var: int64 k <- sum >&s 1;
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, k & 255);
+        byte_put(at, 1, 9);
+        $ret;
+    }
+    # PIC10 baseline GOTO: 12-bit word holding 9-bit word address (PC<8:0>)
+    $if (type == MVC_PIC10_GOTO9 && rd(ln, LL_MACHINE) == EM_MCHP_PIC_MACHINE) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 1022, 2);
+        $var: int64 k <- sum >&s 1;
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, k & 255);
+        byte_put(at, 1, 10 | ((k >&s 8) & 1));
+        $ret;
+    }
+    # PIC10 baseline 5-bit file register field (bits 4..0 of byte 0, preserving bits 7..5)
+    $if (type == MVC_PIC10_FILE5 && rd(ln, LL_MACHINE) == EM_MCHP_PIC_MACHINE) {
+        lk_room(cx, f, 2);
+        lk_check(cx, f, sum, 0, 31, 1);
+        $var: ptr at <- rdp(f, LF_AT);
+        byte_put(at, 0, (byte_at(at, 0) & 224) | (sum & 31));
+        $ret;
+    }
     # PIC16 mid-range CALL and GOTO: 14-bit word holding 11-bit word address (PC<10:0>); target must share 2K-word page with instruction
     $if (type == MVC_PIC_ADDR11 && rd(ln, LL_MACHINE) == EM_MCHP_PIC_MACHINE) {
         lk_room(cx, f, 2);

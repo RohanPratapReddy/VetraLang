@@ -1,0 +1,374 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, PIC10 baseline (12-bit core): whole-module static call-graph verification (no @interrupt, no recursion, no indirect calls, max hardware
+# return stack depth <= 2 including startup's CALL main and any leaf runtime helper), 2-byte liveness-reused temporary slot allocator,
+# static per-function frames (.p10frame), and .mvc.data_init code for initialized globals.
+
+$const: int64 P10_MAX_DEPTH <- 1;
+
+# ---- static call-graph & helper analysis ------------------------------------------------------------------------------------------------
+$fn: p10_dfs(ptr cx, ptr fs, ptr edges, ptr helper_d, ptr state, ptr depth, int64 u) -> int64 {
+    $var: int64 st <- load_i64(state + 8 * u);
+    $if (st == 1) {
+        $var: ptr fu <- list_get(fs, u) as ptr;
+        fail(cx, rdp(fu, IF_AT), "unsupported_target", "PIC10: recursion is not supported (the 12-bit baseline core has no data stack and a 2-deep hardware return stack)");
+    }
+    $if (st == 2) { $ret load_i64(depth + 8 * u); }
+    store_i64(state + 8 * u, 1);
+    $var: int64 best <- load_i64(helper_d + 8 * u);
+    $var: ptr adj <- list_get(edges, u) as ptr;
+    $var: int64 k <- 0;
+    $while (k < list_len(adj)) {
+        $var: int64 v <- list_get(adj, k);
+        $var: int64 d <- 1 + p10_dfs(cx, fs, edges, helper_d, state, depth, v);
+        $if (d > best) { best <- d; }
+        k <- k + 1;
+    }
+    store_i64(state + 8 * u, 2);
+    store_i64(depth + 8 * u, best);
+    $ret best;
+}
+$fn: p10_find_fn(ptr fs, ptr name) -> int64 {
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $if (str_eq(rdp(f, IF_NAME), name)) { $ret i; }
+        i <- i + 1;
+    }
+    $ret -1;
+}
+# checks call graph and returns bitmask of needed leaf runtime helpers
+$fn: p10_analyze(ptr cx, ptr fs) -> int64 {
+    $var: int64 n <- list_len(fs);
+    $var: ptr edges <- list_new(cx);
+    $var: ptr helper_d <- alloc(cx, (n + 1) * 8);
+    $var: int64 need_mask <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        list_push(cx, edges, list_new(cx) as int64);
+        $if ((attribute_bits(rdp(f, IF_ATTR)) & ATTR_INTERRUPT) != 0) {
+            fail(cx, rdp(f, IF_AT), "unsupported_target", "PIC10: @interrupt is not supported (the 12-bit baseline PIC10 core has no interrupt hardware)");
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: ptr f <- list_get(fs, i) as ptr;
+        $var: ptr code <- rdp(f, IF_CODE);
+        $var: ptr adj <- list_get(edges, i) as ptr;
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr ins <- buf_data(code) + off;
+            $var: int64 op <- rd(ins, IR_OP);
+            $if (op == IR_CALL) {
+                $var: ptr cname <- rd(ins, IR_A) as ptr;
+                $if (cname as int64 == 0) {
+                    fail(cx, rdp(ins, IR_AT), "unsupported_target", "PIC10: indirect calls through function values are not supported on the 12-bit baseline core");
+                }
+                $var: int64 hit <- p10_find_fn(fs, cname);
+                $if (hit >= 0) { list_push(cx, adj, hit); }
+                $else {
+                    # external call consumes at least 1 hardware stack level
+                    store_i64(helper_d + 8 * i, 1);
+                }
+            } $else $if (op == IR_BINARY) {
+                $var: int64 bop <- rd(ins, IR_C);
+                $var: int64 bw <- rd(ins, IR_W);
+                $if (bop == B_MUL) { need_mask <- need_mask | P10_NEED_MUL; store_i64(helper_d + 8 * i, 1); }
+                $else $if (is_division(bop)) {
+                    $if (signed_width(bw)) { need_mask <- need_mask | P10_NEED_SDIV; }
+                    $else { need_mask <- need_mask | P10_NEED_DIV; }
+                    store_i64(helper_d + 8 * i, 1);
+                } $else $if (bop == B_SHL) { need_mask <- need_mask | P10_NEED_SHL; store_i64(helper_d + 8 * i, 1); }
+                $else $if (bop == B_SHR) {
+                    $if (signed_width(bw)) { need_mask <- need_mask | P10_NEED_SAR; }
+                    $else { need_mask <- need_mask | P10_NEED_SHR; }
+                    store_i64(helper_d + 8 * i, 1);
+                }
+            }
+            off <- off + IR_BYTES;
+        }
+        i <- i + 1;
+    }
+    $var: ptr state <- alloc(cx, (n + 1) * 8);
+    $var: ptr depth <- alloc(cx, (n + 1) * 8);
+    i <- 0;
+    $while (i < n) {
+        $var: int64 d <- p10_dfs(cx, fs, edges, helper_d, state, depth, i);
+        $if (d > P10_MAX_DEPTH) {
+            $var: ptr f <- list_get(fs, i) as ptr;
+            fail(cx, rdp(f, IF_AT), "unsupported_target", "PIC10: call depth exceeds the 2-deep hardware return stack (1 level for CALL main + at most 1 level for a leaf call or arithmetic helper)");
+        }
+        i <- i + 1;
+    }
+    $ret need_mask;
+}
+
+# ---- loop-safe 2-byte temporary slot allocator ------------------------------------------------------------------------------------------
+$fn: p10_touch(ptr first_def, ptr last_use, int64 nt, int64 t, int64 pos) -> void {
+    $if (t < 0 || t >= nt) { $ret; }
+    $var: int64 fd <- load_i64(first_def + 8 * t);
+    $if (fd < 0 || pos < fd) { store_i64(first_def + 8 * t, pos); }
+    $var: int64 lu <- load_i64(last_use + 8 * t);
+    $if (pos > lu) { store_i64(last_use + 8 * t, pos); }
+}
+$fn: p10_alloc_slots(ptr cx, ptr f, ptr rf) -> void {
+    $var: int64 nt <- rd(f, IF_TEMPS);
+    $var: ptr slots <- alloc(cx, (nt + 1) * 8);
+    wrp(rf, RF_P10_SLOTS, slots);
+    $if (nt <= 0) { wr(rf, RF_P10_NSLOTS, 0); $ret; }
+    $var: ptr first_def <- alloc(cx, nt * 8);
+    $var: ptr last_use <- alloc(cx, nt * 8);
+    $var: int64 t <- 0;
+    $while (t < nt) { store_i64(first_def + 8 * t, -1); store_i64(last_use + 8 * t, -1); t <- t + 1; }
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: int64 nins <- buf_len(code) // IR_BYTES;
+    $var: int64 max_lbl <- 0;
+    $var: int64 idx <- 0;
+    $while (idx < nins) {
+        $var: ptr ins <- buf_data(code) + idx * IR_BYTES;
+        $if (rd(ins, IR_OP) == IR_LABEL && rd(ins, IR_C) > max_lbl) { max_lbl <- rd(ins, IR_C); }
+        idx <- idx + 1;
+    }
+    $var: ptr lbl_pos <- alloc(cx, (max_lbl + 2) * 8);
+    $var: int64 l <- 0;
+    $while (l <= max_lbl) { store_i64(lbl_pos + 8 * l, -1); l <- l + 1; }
+    $var: ptr pending_args <- list_new(cx);
+    idx <- 0;
+    $while (idx < nins) {
+        $var: ptr ins <- buf_data(code) + idx * IR_BYTES;
+        $var: int64 op <- rd(ins, IR_OP);
+        $var: int64 d <- rd(ins, IR_D);
+        $var: int64 a <- rd(ins, IR_A);
+        $var: int64 b <- rd(ins, IR_B);
+        $var: int64 c <- rd(ins, IR_C);
+        $if (op == IR_LABEL) { store_i64(lbl_pos + 8 * c, idx); }
+        $else $if (op == IR_CONST || op == IR_LOCAL || op == IR_SYMBOL || op == IR_STRING) { p10_touch(first_def, last_use, nt, d, idx); }
+        $else $if (op == IR_LOAD || op == IR_NOT || op == IR_INVERT || op == IR_NEGATE || op == IR_EXTEND || op == IR_ATOMIC_LOAD) {
+            p10_touch(first_def, last_use, nt, d, idx);
+            p10_touch(first_def, last_use, nt, a, idx);
+        } $else $if (op == IR_STORE || op == IR_COPY || op == IR_ATOMIC_STORE) {
+            p10_touch(first_def, last_use, nt, a, idx);
+            p10_touch(first_def, last_use, nt, b, idx);
+        } $else $if (op == IR_ZERO || op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO || op == IR_RETURN || op == IR_BOUNDS) {
+            p10_touch(first_def, last_use, nt, a, idx);
+        } $else $if (op == IR_ARGUMENT) {
+            p10_touch(first_def, last_use, nt, a, idx);
+            list_push(cx, pending_args, a);
+        } $else $if (op == IR_BOUNDS_WITHIN) {
+            p10_touch(first_def, last_use, nt, a, idx);
+            p10_touch(first_def, last_use, nt, b, idx);
+        } $else $if (op == IR_BINARY || op == IR_COMPARE || op == IR_ATOMIC_ADD) {
+            p10_touch(first_def, last_use, nt, d, idx);
+            p10_touch(first_def, last_use, nt, a, idx);
+            p10_touch(first_def, last_use, nt, b, idx);
+        } $else $if (op == IR_ATOMIC_EXCHANGE_IF) {
+            p10_touch(first_def, last_use, nt, d, idx);
+            p10_touch(first_def, last_use, nt, a, idx);
+            p10_touch(first_def, last_use, nt, b, idx);
+            p10_touch(first_def, last_use, nt, c, idx);
+        } $else $if (op == IR_CALL) {
+            $var: int64 pa <- 0;
+            $while (pa < list_len(pending_args)) { p10_touch(first_def, last_use, nt, list_get(pending_args, pa), idx); pa <- pa + 1; }
+            list_cut(pending_args, 0);
+            $if (d >= 0) { p10_touch(first_def, last_use, nt, d, idx); }
+            $if (a == 0) { p10_touch(first_def, last_use, nt, b, idx); }
+        } $else $if (op == IR_ASSEMBLY) {
+            $var: ptr rec <- a as ptr;
+            $var: ptr inputs <- rdp(rec, AS_INPUTS);
+            $var: int64 k <- 0;
+            $while (k < list_len(inputs)) { p10_touch(first_def, last_use, nt, list_get(inputs, k), idx); k <- k + 1; }
+            $if (rd(rec, AS_OUT) >= 0) { p10_touch(first_def, last_use, nt, rd(rec, AS_OUT), idx); }
+        }
+        idx <- idx + 1;
+    }
+    $var: bool changed <- true;
+    $while (changed) {
+        changed <- false;
+        idx <- 0;
+        $while (idx < nins) {
+            $var: ptr ins <- buf_data(code) + idx * IR_BYTES;
+            $var: int64 op <- rd(ins, IR_OP);
+            $if (op == IR_JUMP || op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+                $var: int64 c <- rd(ins, IR_C);
+                $if (c >= 0 && c <= max_lbl) {
+                    $var: int64 lp <- load_i64(lbl_pos + 8 * c);
+                    $if (lp >= 0 && lp < idx) {
+                        t <- 0;
+                        $while (t < nt) {
+                            $var: int64 fd <- load_i64(first_def + 8 * t);
+                            $var: int64 lu <- load_i64(last_use + 8 * t);
+                            $if (fd >= 0 && fd < lp && lu >= lp && lu < idx) {
+                                store_i64(last_use + 8 * t, idx);
+                                changed <- true;
+                            }
+                            t <- t + 1;
+                        }
+                    }
+                }
+            }
+            idx <- idx + 1;
+        }
+    }
+    $var: ptr slot_end <- alloc(cx, nt * 8);
+    $var: int64 nslots <- 0;
+    t <- 0;
+    $while (t < nt) {
+        $var: int64 fd <- load_i64(first_def + 8 * t);
+        $var: int64 lu <- load_i64(last_use + 8 * t);
+        $if (fd < 0) { store_i64(slots + 8 * t, 0); t <- t + 1; $continue; }
+        $var: int64 chosen <- -1;
+        $var: int64 s <- 0;
+        $while (s < nslots) {
+            $if (load_i64(slot_end + 8 * s) <= fd) { chosen <- s; $break; }
+            s <- s + 1;
+        }
+        $if (chosen < 0) { chosen <- nslots; nslots <- nslots + 1; }
+        store_i64(slot_end + 8 * chosen, lu);
+        store_i64(slots + 8 * t, chosen);
+        t <- t + 1;
+    }
+    wr(rf, RF_P10_NSLOTS, nslots);
+}
+
+# ---- development trap stubs & globals (.mvc.data_init) ----------------------------------------------------------------------------------
+$fn: p10_stubs(ptr cx) -> void {
+    $if (!bare_on(cx)) { $ret; }
+    $var: ptr pending <- rdp(cx, X_BARE_PENDING);
+    $var: int64 i <- 0;
+    $while (i < list_len(pending)) {
+        $var: ptr s <- list_get(pending, i) as ptr;
+        out_with(cx, ".Lbs", rd(s, BS_NUMBER), ":");
+        out_with(cx, "    movlw ", rd(s, BS_KIND) & 255, "\n    movwf 0x1a\n    goto mvc_p10_report");
+        i <- i + 1;
+    }
+    list_cut(pending, 0);
+}
+# Places all globals in .bss (RAM) and emits movlw/movwf initializers in .mvc.data_init for any non-zero bytes (PIC10 has no TBLRD/EEADR)
+$fn: p10_out_data(ptr cx) -> void {
+    $var: ptr list <- rdp(cx, X_DATA);
+    $var: int64 i <- 0;
+    $while (i < list_len(list)) {
+        $var: ptr d <- list_get(list, i) as ptr;
+        $var: ptr attrs <- rdp(d, DT_ATTR);
+        $var: int64 bits <- attribute_bits(attrs);
+        $var: ptr name <- rdp(d, DT_NAME);
+        $var: int64 size <- rd(d, DT_SIZE);
+        $var: ptr addresses <- rdp(d, DT_ADDRESSES);
+        out_line(cx, ".section .bss,\"aw\",%nobits");
+        $if ((bits & ATTR_WEAK) != 0) { out_named(cx, "    .weak ", name, ""); }
+        $else { out_named(cx, "    .globl ", name, ""); }
+        out_named(cx, "    .type ", name, ",%object");
+        out_text(cx, "    .size ");
+        out_text(cx, name);
+        out_with(cx, ",", size, "");
+        out_named(cx, "", name, ":");
+        $if (size > 0) { out_with(cx, "    .zero ", size, ""); }
+        $if (rd(d, DT_BYTES) != 0 || list_len(addresses) != 0) {
+            out_line(cx, ".section .mvc.data_init,\"ax\",%progbits");
+            $var: ptr bytes <- data_bytes(cx, d);
+            $var: int64 k <- 0;
+            $while (k < size) {
+                $var: int64 b <- byte_at(bytes, k);
+                $if (b != 0) {
+                    out_with(cx, "    movlw ", b, "");
+                    out_text(cx, "    movwf ");
+                    out_text(cx, name);
+                    $if (k != 0) { out_byte(cx, 43); out_number(cx, k); }
+                    out_byte(cx, 10);
+                }
+                k <- k + 1;
+            }
+            $var: int64 ai <- 0;
+            $while (ai < list_len(addresses)) {
+                $var: ptr a <- list_get(addresses, ai) as ptr;
+                $var: int64 off <- rd(a, DA_OFFSET);
+                $if (rd(a, DA_KIND) == 1) {
+                    out_named(cx, "    movlw lo8(", rd(a, DA_VALUE) as ptr, ")");
+                    out_text(cx, "    movwf ");
+                    out_text(cx, name);
+                    $if (off != 0) { out_byte(cx, 43); out_number(cx, off); }
+                    out_byte(cx, 10);
+                }
+                ai <- ai + 1;
+            }
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: p10_param_bytes(ptr cx, ptr f) -> int64 {
+    $var: ptr widths <- parameter_widths(cx, f);
+    $var: int64 total <- 0;
+    $var: int64 k <- 0;
+    $while (k < list_len(widths)) {
+        p10_check_width(cx, rdp(f, IF_AT), list_get(widths, k));
+        total <- total + size_of_width(list_get(widths, k));
+        k <- k + 1;
+    }
+    $ret total;
+}
+$fn: p10_function(ptr cx, ptr f, int64 index) -> void {
+    $var: ptr name <- rdp(f, IF_NAME);
+    $var: ptr attrs <- rdp(f, IF_ATTR);
+    $var: int64 bits <- attribute_bits(attrs);
+    $var: ptr code <- rdp(f, IF_CODE);
+    $var: ptr rf <- alloc(cx, P10_FRAME_BYTES);
+    wrp(rf, RF_FN, f);
+    wr(rf, RF_INDEX, index);
+    wr(rf, RF_LOCALS, rd(f, IF_LOCALS));
+    wr(rf, RF_P10_PARAMS, p10_param_bytes(cx, f));
+    wrp(rf, RF_ARGUMENTS, list_new(cx));
+    $if ((bits & ATTR_NAKED) == 0) {
+        p10_alloc_slots(cx, f, rf);
+        $var: int64 total <- rd(rf, RF_P10_PARAMS) + rd(rf, RF_LOCALS) + 2 * rd(rf, RF_P10_NSLOTS);
+        wr(rf, RF_P10_TOTAL, total);
+        $if (total > 18) { fail(cx, rdp(f, IF_AT), "unsupported_target", "PIC10: the static frame of this function exceeds 18 bytes (maximum user RAM on PIC10F202)"); }
+        out_line(cx, ".section .p10frame,\"aw\",%nobits");
+        $var: ptr psym <- join_text(cx, name, "__p10p");
+        $if ((bits & ATTR_WEAK) != 0) { out_named(cx, "    .weak ", psym, ""); }
+        $else { out_named(cx, "    .globl ", psym, ""); }
+        out_named(cx, "", psym, ":");
+        out_with(cx, ".Lp10f_", index, ":");
+        $if (total > 0) { out_with(cx, "    .zero ", total, ""); }
+    }
+    out_section(cx, name, attrs);
+    $var: ptr binding <- "    .globl ";
+    $if ((bits & ATTR_WEAK) != 0) { binding <- "    .weak "; }
+    out_named(cx, binding, name, "");
+    out_named(cx, "    .type ", name, ",%function");
+    out_named(cx, "", name, ":");
+    $if ((bits & ATTR_NAKED) != 0) {
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            $var: ptr i <- buf_data(code) + off;
+            $if (rd(i, IR_OP) == IR_ASSEMBLY) { p10_assembly_block(cx, rd(i, IR_A) as ptr); }
+            off <- off + IR_BYTES;
+        }
+    } $else {
+        bare_location(cx, rdp(f, IF_AT));
+        $var: int64 off <- 0;
+        $while (off < buf_len(code)) {
+            bare_location(cx, rdp(buf_data(code) + off, IR_AT));
+            p10_instruction(cx, rf, buf_data(code) + off);
+            off <- off + IR_BYTES;
+        }
+        rv_local_label(cx, rf, "r", 0);
+        out_line(cx, ":\n    retlw 0");
+        p10_stubs(cx);
+    }
+    out_text(cx, "    .size ");
+    out_text(cx, name);
+    out_named(cx, ", .-", name, "");
+}
+$fn: p10_emit(ptr cx) -> void {
+    $var: ptr fs <- rdp(cx, X_FUNCTIONS);
+    $var: int64 need_mask <- p10_analyze(cx, fs);
+    bare_start(cx);
+    $var: int64 i <- 0;
+    $while (i < list_len(fs)) { p10_function(cx, list_get(fs, i) as ptr, i); i <- i + 1; }
+    p10_runtime(cx, need_mask);
+    p10_out_data(cx);
+    out_weak_declarations(cx);
+}

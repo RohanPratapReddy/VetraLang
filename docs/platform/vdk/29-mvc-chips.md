@@ -272,6 +272,16 @@ Written 2026-12-06 (**untested**; images linked and reset/IRQ vectors, startup s
 | `pic16f877a` | 8K x 14-bit words flash (`code.size` `16K` ELF bytes at `0x0000`); Bank 0 GPR `0x0020..0x006F` (`0x50` B), Common RAM `0x0070..0x007F` (`mvc`), Bank 1 GPR `0x00A0..0x00EF` (`0x50` B, `.p16frame`), Bank 2 GPR `0x0110..0x016F` (`0x60` B, `.p16irqframe`); 1 interrupt vector (`0x0004`) | Microchip DS39582C, Section 2 |
 | `pic16` | generic mid-range PIC16 at `0x0000`, `data.origin` `0x0020`, 1 vector; `code.size` and `data.size` (and optional `bank1.*`/`bank2.*`) by `--chip-set` | Microchip DS39582C, Section 2 |
 
+#### 4.10 The PIC10 Baseline 12-Bit Core (`chip/pic10.vtra`)
+
+Written 2026-12-06 (**untested**; images linked and reset vector, startup sequence, `.mvc.data_init`, `CALL main`, and all 33 opcodes read against Microchip DS40001239F, nothing run). Program memory begins at `0x0000` (effective reset vector `goto mvc_reset` after the factory OSCCAL `MOVLW` at `0x0FF` on PIC10F200 or `0x1FF` on PIC10F202 rolls over to `0x000`) and reserves the top OSCCAL word (`code.size` = `510` = 255 words on `pic10f200`, `1022` = 511 words on `pic10f202`, 2 little-endian bytes per 12-bit word). Baseline PIC10 has no interrupt hardware (`vectors: 0`). GPR `0x1A..0x1F` (6 bytes) is reserved for `mvc` scratch; user `.bss` and static frames (`.p10frame`) occupy `0x10..0x19` (10 bytes on `pic10f200`) or `0x08..0x19` (18 bytes on `pic10f202`). Startup clears `.bss` and `.p10frame` via `FSR`/`INDF` (masking `FSR<7:5>` with `andlw 0x1f` per DS40001239F Section 4.10), falls through into `.mvc.data_init` (`movlw`/`movwf` initializers for non-zero globals), calls `main`, and halts. No watchdog, `OSCCAL`, `OPTION`, or configuration word is touched.
+
+| Chip | Memory | Basis |
+| :--- | :--- | :--- |
+| `pic10f200` | 255 usable x 12-bit words flash (`code.size` `510` ELF bytes at `0x0000`, preserving OSCCAL at `0x0FF`); 16 bytes GPR (`0x10..0x19` user `0x0a` B, `0x1A..0x1F` `mvc`); 0 vectors | Microchip DS40001239F, Section 4 |
+| `pic10f202` | 511 usable x 12-bit words flash (`code.size` `1022` ELF bytes at `0x0000`, preserving OSCCAL at `0x1FF`); 24 bytes GPR (`0x08..0x19` user `0x12` B, `0x1A..0x1F` `mvc`); 0 vectors | Microchip DS40001239F, Section 4 |
+| `pic10` | generic baseline PIC10 at `0x0000`, `data.origin` `0x08`, 0 vectors; `code.size` (up to `1022`) and `data.size` (up to `0x12`) by `--chip-set` | Microchip DS40001239F, Section 4 |
+
 | Key | Meaning |
 | :--- | :--- |
 | `iram.size` | 128 or 256 |
@@ -327,7 +337,7 @@ Not for `wasm32` (refused). No leak report is made by itself for firmware; `mvc_
 
 | Family | What it needs |
 | :--- | :--- |
-| PIC10, PIC12, enhanced mid-range PIC16 | a back end each from the instruction set manuals, a calling convention, an assembler and linker, device descriptions (mid-range PIC16 is built in Section 4.9; PIC18 in Section 4.5; PIC24/dsPIC in Section 4.6) |
+| enhanced mid-range PIC16 | a back end from the instruction set manual, a calling convention, an assembler and linker, device descriptions (baseline PIC10 is built in Section 4.10; mid-range PIC16 in Section 4.9; PIC18 in Section 4.5; PIC24/dsPIC in Section 4.6) |
 | PIC32MZ (microMIPS capable), PIC32MM and other little endian MIPS32 release 2 parts | PIC32MX parts are described (Section 4.1); the others need descriptions, PIC32MZ a start up for its caches and translation, PIC32MM microMIPS code; other MIPS parts need their own forms |
 | 8051 derivatives | the back end and three descriptions are written (Section 4.3); further parts need descriptions, and banked or extended memories their own forms |
 | MSP430X large model | not built; five MSP430 parts are described for the small model (Section 4.1) |

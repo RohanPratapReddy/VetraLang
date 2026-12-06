@@ -76,6 +76,9 @@ Every object carries a section `.note.mvc` naming the form and its version, and 
 | 37 | `MVC_SH_DISP8` | 16-bit LE SH-4 `BT`/`BF`/`BT/S`/`BF/S` signed 8-bit word offset (`(S+A-(P+4)) >> 1`) | SuperH (SH-4) |
 | 38 | `MVC_SH_PCREL8L` | 16-bit LE SH-4 `MOV.L @(disp,PC),Rn`/`MOVA` unsigned 8-bit 4-byte-scaled offset (`(S+A-((P&~3)+4)) >> 2`) | SuperH (SH-4) |
 | 39 | `MVC_SH_PCREL8W` | 16-bit LE SH-4 `MOV.W @(disp,PC),Rn` unsigned 8-bit 2-byte-scaled offset (`(S+A-(P+4)) >> 1`) | SuperH (SH-4) |
+| 40 | `MVC_PIC10_CALL8` | 12-bit LE PIC10 `CALL` 8-bit word address (`(S+A) >> 1`, `0..510` even; hardware clears `PC<8>`) | PIC10 baseline |
+| 41 | `MVC_PIC10_GOTO9` | 12-bit LE PIC10 `GOTO` 9-bit word address (`(S+A) >> 1`, `0..1022` even) | PIC10 baseline |
+| 42 | `MVC_PIC10_FILE5` | 12-bit LE PIC10 5-bit file register field `f<4:0>` (`0..31` in byte 0 bits `4..0`) | PIC10 baseline |
 
 Further numbers are added with each family, on this page.
 
@@ -161,7 +164,7 @@ of this page has a table or a back end. The assembler is also reached by two ver
 Seen (nothing run): every instruction form once, assembled and linked, and the flat bytes compared by hand with the opcode maps. Test,
 written and not yet run: `tests/vdk/tools/mvc/run/own_assembler.vtra`.
 
-PIC10/PIC12 (baseline) and enhanced mid-range PIC16 have no table and no back end; mid-range PIC16 is built in Section 14.
+Enhanced mid-range PIC16 has no table and no back end; mid-range PIC16 is built in Section 14 and baseline PIC10 in Section 15.
 
 ## 8. The 8051 back end (written 2026-12-05; images linked and bytes read, nothing run)
 
@@ -336,3 +339,29 @@ word is stored as 2 little-endian bytes (bits 13..0, upper 2 bits 0), where prog
 Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.9. **No simulator, board, or independent assembler (such as `gpasm` or `mpasm`)
 was used**: the ELF32 little-endian header (`EM_MCHP_PIC = 204`), reset (`0x0000`) and IRQ (`0x0004`) vectors, startup sequence, and `.data`
 load bytes were checked by hand against Microchip DS39582C (PIC16F87XA Data Sheet).
+
+## 15. The PIC10 baseline (12-bit core) back end (written 2026-12-06; images linked and bytes read, nothing run)
+
+`mvc build --target=pic10` (firmware and kernel profiles), `mvc assemble --target=pic10`, and `mvc link --target=pic10` use `mvc`'s own
+assembler (`output/assemble_pic10.vtra`, covering all 33 baseline 12-bit instructions of Microchip DS40001239F Section 10, Table 10-2) and
+own linker (`EM_MCHP_PIC = 204`, ELF32 little endian, `.note.mvc`, `MVC_PIC10_CALL8 = 40` for 8-bit word-addressed `CALL` in `0x000..0x0FF`,
+`MVC_PIC10_GOTO9 = 41` for 9-bit word-addressed `GOTO` in `0x000..0x1FF`, `MVC_PIC10_FILE5 = 42` for 5-bit file register fields `0..31`,
+plus `MVC_LOW8`/`MVC_HIGH8`/`MVC_UPPER8`/`MVC_ABS8`). Each 12-bit instruction word is stored as 2 little-endian bytes (bits 11..0, upper 4
+bits 0), where program word address = byte offset `>> 1`. `-S`, `-c`, `--format=binary`, and `--chip` work; `--pic`, `--gc-sections`,
+`--thread-stack-limit`, and `-g` are refused.
+
+| Point | As built |
+| :--- | :--- |
+| pointers and data | 16-bit little-endian pointers (`word_bytes = 2`) whose low byte holds a 5-bit single-bank file register address (`0x00..0x1F`, no banking); supports 8-bit and 16-bit integer operations (`>16-bit` operations and RAM string literals are cleanly refused with `unsupported_target`) |
+| scratch RAM & globals | 6 bytes at `0x1A..0x1F` (`A0:A1`, `B0:B1`, `S0:S1`, valid on both PIC10F200 `0x10..0x1F` and PIC10F202 `0x08..0x1F`); initialized globals live in `.bss` and are populated at startup via `.mvc.data_init` (`movlw`/`movwf`) because baseline PIC10 has no `TBLRD`/`EEADR` instruction |
+| static frames & call graph | no data stack; 2-deep hardware return stack; static whole-module analysis refuses `@interrupt`, recursion, indirect calls, and call depth > 1 from `main` (including any leaf helper, so total hardware depth `CALL main` + callee/helper <= 2). Every function gets a static frame `.Lp10f_<idx>` (aliased `<name>__p10p`) in `.p10frame` with 2-byte liveness-reused temp slots accessed directly by 5-bit file register address |
+| arithmetic | load, store, add, sub, bitwise, negate, invert, compare, extend, copy, zero, and calls are fully inlined (0 `CALL`s) so `main` can call leaf user functions within the 2-deep stack; 16-bit multiply, restoring unsigned/signed/floor divide, and variable shifts call on-demand strict-leaf helpers (`back/pic10/routines.vtra`, ending in `retlw 0`) emitted only when referenced |
+| interrupts & atomics | baseline PIC10 has no interrupt hardware (`@interrupt` refused by name); single-core with no interrupts makes atomic operations inherently atomic |
+| volatile | accesses of 8 bits only (`access_too_wide`) |
+| `$asm` | target `"pic10"`; `@cfg(target_arch = "pic10")`; up to 2 inputs (`W` and `FSR`); output from `W` (1 byte) or `0x1A:0x1B` (2 bytes); `pcl` cannot be clobbered |
+| development checks | every 8/16-bit check of generated code plus static call-graph verification; compact 3-word trap stubs store trap kind in `0x1A` and jump to `mvc_p10_report` |
+
+Images of a chip: [29-mvc-chips.md](29-mvc-chips.md), Section 4.10. **No simulator, board, or independent assembler (such as `gpasm` or `mpasm`)
+was used**: the ELF32 little-endian header (`EM_MCHP_PIC = 204`), all 33 12-bit instruction encodings, reset vector (`0x0000`), startup
+`FSR`/`INDF` clear loop (`andlw 0x1f`), `.mvc.data_init`, and `CALL main` bytes were checked by hand against Microchip DS40001239F
+(PIC10F200/202/204/206 Data Sheet).

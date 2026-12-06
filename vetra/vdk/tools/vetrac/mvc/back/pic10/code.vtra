@@ -1,0 +1,557 @@
+# [$sync]: [$all]
+$lang: 6;
+# mvc, PIC10 baseline (12-bit core): instruction selection (docs/platform/vdk/34-mvc-assembler-and-objects.md).
+# Pointers are 16-bit values whose low byte holds a 5-bit file register address (0x00..0x1F, single bank, no banking).
+# Value operations support 8-bit and 16-bit integers cleanly; operations wider than 16 bits are refused by name (unsupported_target).
+# There is no data stack: every function has a statically allocated frame .Lp10f_<index> (aliased <name>__p10p for incoming parameters)
+# in .p10frame, holding incoming parameters (offset 0), local variables, and liveness-reused 2-byte temporary slots.
+# Basic operations (load, store, add, sub, bitwise, negate, invert, compare, extend, copy, zero, calls) are fully inlined (0 CALLs) so
+# main can call leaf user functions within the 2-deep hardware return stack; only multiply, divide, and variable-count shifts call a leaf helper.
+
+$const: int64 RF_P10_PARAMS <- 56;
+$const: int64 RF_P10_SLOTS <- 64;
+$const: int64 RF_P10_NSLOTS <- 72;
+$const: int64 RF_P10_TOTAL <- 80;
+$const: int64 P10_FRAME_BYTES <- 88;
+
+# ---- text helpers -----------------------------------------------------------------------------------------------------------------------
+$fn: p10_call(ptr cx, ptr routine) -> void { out_named(cx, "    call ", routine, ""); }
+$fn: p10_ok(ptr cx, int64 label) -> void { out_with(cx, ".Lok", label, ":"); }
+$fn: p10_goto_ok(ptr cx, int64 label) -> void { out_with(cx, "    goto .Lok", label, ""); }
+$fn: p10_set_w(ptr cx, int64 v) -> void { out_with(cx, "    movlw ", v & 255, ""); }
+
+$fn: p10_check_width(ptr cx, ptr at, int64 w) -> void {
+    $if (size_of_width(w) > 2) {
+        fail(cx, at, "unsupported_target", "PIC10: operations wider than 16 bits are not supported on the 12-bit baseline core (16-24 bytes of RAM)");
+    }
+}
+$fn: p10_slot_off(ptr rf, int64 t) -> int64 {
+    $var: ptr slots <- rdp(rf, RF_P10_SLOTS);
+    $var: int64 s <- load_i64(slots + 8 * t);
+    $ret rd(rf, RF_P10_PARAMS) + rd(rf, RF_LOCALS) + 2 * s;
+}
+$fn: p10_local_off(ptr rf, int64 a) -> int64 { $ret rd(rf, RF_P10_PARAMS) + rd(rf, RF_LOCALS) - a; }
+$fn: p10_frame_ref(ptr cx, ptr rf, int64 off) -> void {
+    out_text(cx, ".Lp10f_");
+    out_number(cx, rd(rf, RF_INDEX));
+    $if (off != 0) { out_byte(cx, 43); out_number(cx, off); }
+}
+$fn: p10_movf_slot(ptr cx, ptr rf, int64 off, int64 d) -> void {
+    out_text(cx, "    movf ");
+    p10_frame_ref(cx, rf, off);
+    out_with(cx, ",", d, "");
+}
+$fn: p10_movwf_slot(ptr cx, ptr rf, int64 off) -> void {
+    out_text(cx, "    movwf ");
+    p10_frame_ref(cx, rf, off);
+    out_byte(cx, 10);
+}
+$fn: p10_clrf_slot(ptr cx, ptr rf, int64 off) -> void {
+    out_text(cx, "    clrf ");
+    p10_frame_ref(cx, rf, off);
+    out_byte(cx, 10);
+}
+$fn: p10_get_a(ptr cx, ptr rf, int64 t) -> void {
+    $var: int64 off <- p10_slot_off(rf, t);
+    p10_movf_slot(cx, rf, off, 0);
+    out_line(cx, "    movwf 0x1a");
+    p10_movf_slot(cx, rf, off + 1, 0);
+    out_line(cx, "    movwf 0x1b");
+}
+$fn: p10_get_b(ptr cx, ptr rf, int64 t) -> void {
+    $var: int64 off <- p10_slot_off(rf, t);
+    p10_movf_slot(cx, rf, off, 0);
+    out_line(cx, "    movwf 0x1c");
+    p10_movf_slot(cx, rf, off + 1, 0);
+    out_line(cx, "    movwf 0x1d");
+}
+$fn: p10_put_a(ptr cx, ptr rf, int64 t) -> void {
+    $var: int64 off <- p10_slot_off(rf, t);
+    out_line(cx, "    movf 0x1a,0");
+    p10_movwf_slot(cx, rf, off);
+    out_line(cx, "    movf 0x1b,0");
+    p10_movwf_slot(cx, rf, off + 1);
+}
+$fn: p10_put_byte_w(ptr cx, ptr rf, int64 d) -> void {
+    $var: int64 off <- p10_slot_off(rf, d);
+    p10_movwf_slot(cx, rf, off);
+    p10_clrf_slot(cx, rf, off + 1);
+}
+# sets STATUS.Z = 1 iff 16-bit slot t is zero
+$fn: p10_test(ptr cx, ptr rf, int64 t) -> void {
+    $var: int64 off <- p10_slot_off(rf, t);
+    p10_movf_slot(cx, rf, off, 0);
+    out_text(cx, "    iorwf ");
+    p10_frame_ref(cx, rf, off + 1);
+    out_line(cx, ",0");
+}
+# cuts A to width w, extends as signedness says, stores to slot d
+$fn: p10_store_result(ptr cx, ptr rf, int64 w, int64 d) -> void {
+    $var: int64 n <- size_of_width(w);
+    $if (n == 1) {
+        $if (signed_width(w)) {
+            out_line(cx, "    movlw 0\n    btfsc 0x1a,7\n    movlw 255\n    movwf 0x1b");
+        } $else {
+            out_line(cx, "    clrf 0x1b");
+        }
+    }
+    p10_put_a(cx, rf, d);
+}
+$fn: p10_constant(ptr cx, ptr rf, int64 d, int64 v) -> void {
+    $var: int64 off <- p10_slot_off(rf, d);
+    $var: int64 lo <- v & 255;
+    $var: int64 hi <- (v >&s 8) & 255;
+    $if (lo == 0) { p10_clrf_slot(cx, rf, off); }
+    $else { p10_set_w(cx, lo); p10_movwf_slot(cx, rf, off); }
+    $if (hi == 0) { p10_clrf_slot(cx, rf, off + 1); }
+    $else { p10_set_w(cx, hi); p10_movwf_slot(cx, rf, off + 1); }
+}
+
+# ---- traps ------------------------------------------------------------------------------------------------------------------------------
+$fn: p10_trap(ptr cx, int64 kind) -> void {
+    $if (bare_on(cx)) { out_with(cx, "    goto .Lbs", bare_site(cx, kind), ""); $ret; }
+    $var: int64 label <- local_label(cx);
+    p10_ok(cx, label);
+    p10_goto_ok(cx, label);
+}
+$fn: p10_check_bit(ptr cx, int64 reg, int64 bit, bool trap_if_set, int64 kind) -> void {
+    $if (bare_on(cx)) {
+        $if (trap_if_set) { out_text(cx, "    btfsc "); } $else { out_text(cx, "    btfss "); }
+        out_number(cx, reg);
+        out_with(cx, ",", bit, "");
+        out_with(cx, "    goto .Lbs", bare_site(cx, kind), "");
+        $ret;
+    }
+    $var: int64 ok <- local_label(cx);
+    $if (trap_if_set) { out_text(cx, "    btfss "); } $else { out_text(cx, "    btfsc "); }
+    out_number(cx, reg);
+    out_with(cx, ",", bit, "");
+    p10_goto_ok(cx, ok);
+    p10_trap(cx, kind);
+    p10_ok(cx, ok);
+}
+# checks that 16-bit A fits in 8-bit width w (traps with TRAP_OVERFLOW otherwise)
+$fn: p10_check_fits(ptr cx, int64 w) -> void {
+    $if (size_of_width(w) >= 2) { $ret; }
+    $if (signed_width(w)) {
+        out_line(cx, "    movlw 0\n    btfsc 0x1a,7\n    movlw 255\n    xorwf 0x1b,0\n    bcf 0x03,0\n    btfss 0x03,2\n    bsf 0x03,0");
+    } $else {
+        out_line(cx, "    movf 0x1b,0\n    bcf 0x03,0\n    btfss 0x03,2\n    bsf 0x03,0");
+    }
+    p10_check_bit(cx, 0x03, 0, true, TRAP_OVERFLOW);
+}
+
+# ---- inline 16-bit arithmetic -----------------------------------------------------------------------------------------------------------
+# A <- A + B; sets S0 bit 0 = C, S0 bit 1 = signed OV
+$fn: p10_emit_add(ptr cx, bool flags) -> void {
+    $if (flags) {
+        out_line(cx, "    movf 0x1b,0\n    movwf 0x1f\n    xorwf 0x1d,0\n    movwf 0x1e");
+    }
+    out_line(cx, "    movf 0x1c,0\n    addwf 0x1a,1\n    movf 0x1d,0\n    btfsc 0x03,0\n    incfsz 0x1d,0\n    addwf 0x1b,1");
+    $if (flags) {
+        $var: int64 done <- local_label(cx);
+        out_line(cx, "    movf 0x1e,0\n    clrf 0x1e\n    btfsc 0x03,0\n    bsf 0x1e,0\n    andlw 128\n    btfss 0x03,2");
+        p10_goto_ok(cx, done);
+        out_line(cx, "    movf 0x1b,0\n    xorwf 0x1f,0\n    andlw 128\n    btfss 0x03,2\n    bsf 0x1e,1");
+        p10_ok(cx, done);
+    }
+}
+# A <- A - B; sets S0 bit 0 = C (1 = no borrow, 0 = borrow), S0 bit 1 = signed OV
+$fn: p10_emit_sub(ptr cx, bool flags) -> void {
+    $if (flags) {
+        out_line(cx, "    movf 0x1b,0\n    movwf 0x1f\n    xorwf 0x1d,0\n    movwf 0x1e");
+    }
+    out_line(cx, "    movf 0x1c,0\n    subwf 0x1a,1\n    movf 0x1d,0\n    btfss 0x03,0\n    incfsz 0x1d,0\n    subwf 0x1b,1");
+    $if (flags) {
+        $var: int64 done <- local_label(cx);
+        out_line(cx, "    movf 0x1e,0\n    clrf 0x1e\n    btfsc 0x03,0\n    bsf 0x1e,0\n    andlw 128\n    btfsc 0x03,2");
+        p10_goto_ok(cx, done);
+        out_line(cx, "    movf 0x1b,0\n    xorwf 0x1f,0\n    andlw 128\n    btfss 0x03,2\n    bsf 0x1e,1");
+        p10_ok(cx, done);
+    }
+}
+$fn: p10_shift(ptr cx, int64 op, int64 w) -> void {
+    $var: int64 bits <- size_of_width(w) * 8;
+    $var: bool arithmetic <- op == B_SHR && signed_width(w);
+    $if ((w & (W_CHECK_SHIFT | W_SHIFT_FILL)) != 0) {
+        $var: int64 bad <- local_label(cx);
+        $var: int64 ok <- local_label(cx);
+        out_line(cx, "    movf 0x1c,0\n    movwf 0x1e\n    movf 0x1d,0\n    btfss 0x03,2");
+        p10_goto_ok(cx, bad);
+        p10_set_w(cx, bits);
+        out_line(cx, "    subwf 0x1e,0\n    btfss 0x03,0");
+        p10_goto_ok(cx, ok);
+        p10_ok(cx, bad);
+        $if ((w & W_CHECK_SHIFT) != 0) { p10_trap(cx, TRAP_SHIFT); }
+        $else {
+            $if (arithmetic) { p10_set_w(cx, bits - 1); out_line(cx, "    movwf 0x1e"); }
+            $else { out_line(cx, "    clrf 0x1a\n    clrf 0x1b\n    clrf 0x1e"); }
+        }
+        p10_ok(cx, ok);
+    } $else {
+        out_line(cx, "    movf 0x1c,0");
+        out_with(cx, "    andlw ", bits - 1, "");
+        out_line(cx, "    movwf 0x1e");
+    }
+    $if (op == B_SHL) { p10_call(cx, "mvc_p10_shl"); }
+    $else $if (arithmetic) { p10_call(cx, "mvc_p10_sar"); }
+    $else { p10_call(cx, "mvc_p10_shr"); }
+}
+$fn: p10_divide(ptr cx, ptr rf, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    $var: bool s <- signed_width(w);
+    $if ((w & W_CHECK_DIVIDE) != 0) {
+        p10_test(cx, rf, b);
+        p10_check_bit(cx, 0x03, 2, true, TRAP_DIVIDE);
+    }
+    p10_get_a(cx, rf, a);
+    p10_get_b(cx, rf, b);
+    $if (s && size_of_width(w) == 2 && (op == B_DIVIDE || op == B_FLOOR_DIVIDE) && (w & W_CHECK_OVERFLOW) != 0) {
+        # trap if A == 0x8000 and B == 0xFFFF (-32768 / -1)
+        $var: int64 fine <- local_label(cx);
+        out_line(cx, "    movf 0x1b,0\n    xorlw 128\n    iorwf 0x1a,0\n    btfss 0x03,2");
+        p10_goto_ok(cx, fine);
+        out_line(cx, "    movf 0x1c,0\n    andwf 0x1d,0\n    xorlw 255\n    btfss 0x03,2");
+        p10_goto_ok(cx, fine);
+        p10_trap(cx, TRAP_OVERFLOW);
+        p10_ok(cx, fine);
+    }
+    $if (!s) { p10_call(cx, "mvc_p10_div"); }
+    $else $if (op == B_FLOOR_DIVIDE || op == B_FLOOR_REMAINDER) { p10_call(cx, "mvc_p10_fdiv"); }
+    $else { p10_call(cx, "mvc_p10_sdiv"); }
+    $if (op == B_REMAINDER || op == B_FLOOR_REMAINDER) {
+        out_line(cx, "    movf __mvc_p10_r+0,0\n    movwf 0x1a\n    movf __mvc_p10_r+1,0\n    movwf 0x1b");
+    }
+    $if ((w & W_CHECK_OVERFLOW) != 0) { p10_check_fits(cx, w); }
+    p10_store_result(cx, rf, w, d);
+}
+$fn: p10_binary(ptr cx, ptr rf, ptr at, int64 d, int64 a, int64 b, int64 op, int64 w) -> void {
+    p10_check_width(cx, at, w);
+    $if (is_division(op)) { p10_divide(cx, rf, d, a, b, op, w); $ret; }
+    p10_get_a(cx, rf, a);
+    p10_get_b(cx, rf, b);
+    $var: bool check <- (w & W_CHECK_OVERFLOW) != 0;
+    $var: bool arithmetic <- false;
+    $if (op == B_ADD) { p10_emit_add(cx, check && size_of_width(w) == 2); arithmetic <- true; }
+    $else $if (op == B_SUB) { p10_emit_sub(cx, check && size_of_width(w) == 2); arithmetic <- true; }
+    $else $if (op == B_MUL) { p10_call(cx, "mvc_p10_mul"); }
+    $else $if (op == B_AND) { out_line(cx, "    movf 0x1c,0\n    andwf 0x1a,1\n    movf 0x1d,0\n    andwf 0x1b,1"); }
+    $else $if (op == B_OR) { out_line(cx, "    movf 0x1c,0\n    iorwf 0x1a,1\n    movf 0x1d,0\n    iorwf 0x1b,1"); }
+    $else $if (op == B_XOR) { out_line(cx, "    movf 0x1c,0\n    xorwf 0x1a,1\n    movf 0x1d,0\n    xorwf 0x1b,1"); }
+    $else { p10_shift(cx, op, w); }
+    $if (arithmetic && check && size_of_width(w) == 2) {
+        $if (signed_width(w)) { p10_check_bit(cx, P10_S0, 1, true, TRAP_OVERFLOW); }
+        $else $if (op == B_ADD) { p10_check_bit(cx, P10_S0, 0, true, TRAP_OVERFLOW); }
+        $else { p10_check_bit(cx, P10_S0, 0, false, TRAP_OVERFLOW); }
+    }
+    $if (check && (arithmetic || op == B_MUL)) { p10_check_fits(cx, w); }
+    p10_store_result(cx, rf, w, d);
+}
+$fn: p10_truth(ptr cx, bool turned) -> void {
+    out_line(cx, "    movlw 0");
+    $if (turned) { out_line(cx, "    btfsc 0x03,2"); }
+    $else { out_line(cx, "    btfss 0x03,2"); }
+    out_line(cx, "    movlw 1");
+}
+$fn: p10_compare(ptr cx, ptr rf, ptr at, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    p10_check_width(cx, at, w);
+    $if (c == C_GT || c == C_LE) { p10_get_a(cx, rf, b); p10_get_b(cx, rf, a); }
+    $else { p10_get_a(cx, rf, a); p10_get_b(cx, rf, b); }
+    $if (c == C_EQ || c == C_NE) {
+        out_line(cx, "    movf 0x1c,0\n    xorwf 0x1a,0\n    movwf 0x1e\n    movf 0x1d,0\n    xorwf 0x1b,0\n    iorwf 0x1e,0");
+        p10_truth(cx, c == C_EQ);
+    } $else {
+        $var: bool s <- signed_width(w);
+        p10_emit_sub(cx, s);
+        $var: bool want_c <- (c == C_LT || c == C_GT) == s;
+        $if (s) {
+            # signed less: (A1<7> ^ S0<1>) == 1
+            out_line(cx, "    movlw 0\n    btfsc 0x1b,7\n    xorlw 1\n    btfsc 0x1e,1\n    xorlw 1\n    iorlw 0\n    bcf 0x03,0\n    btfss 0x03,2\n    bsf 0x03,0");
+            out_line(cx, "    movlw 0");
+            $if (want_c) { out_line(cx, "    btfsc 0x03,0"); }
+            $else { out_line(cx, "    btfss 0x03,0"); }
+            out_line(cx, "    movlw 1");
+        } $else {
+            # unsigned sub without flags leaves borrow directly in STATUS.C (C=0 means less)
+            out_line(cx, "    movlw 0");
+            $if (want_c) { out_line(cx, "    btfsc 0x03,0"); }
+            $else { out_line(cx, "    btfss 0x03,0"); }
+            out_line(cx, "    movlw 1");
+        }
+    }
+    p10_put_byte_w(cx, rf, d);
+}
+$fn: p10_negate(ptr cx, ptr rf, ptr at, int64 d, int64 a, int64 w) -> void {
+    p10_check_width(cx, at, w);
+    p10_get_a(cx, rf, a);
+    $if ((w & W_CHECK_OVERFLOW) != 0 && size_of_width(w) == 2) {
+        out_line(cx, "    clrf 0x1e\n    movf 0x1b,0\n    xorlw 128\n    iorwf 0x1a,0\n    btfsc 0x03,2\n    bsf 0x1e,1");
+    }
+    $var: int64 done <- local_label(cx);
+    out_line(cx, "    comf 0x1a,1\n    comf 0x1b,1\n    incfsz 0x1a,1");
+    p10_goto_ok(cx, done);
+    out_line(cx, "    incf 0x1b,1");
+    p10_ok(cx, done);
+    $if ((w & W_CHECK_OVERFLOW) != 0) {
+        $if (size_of_width(w) == 2) { p10_check_bit(cx, P10_S0, 1, true, TRAP_OVERFLOW); }
+        $else { p10_check_fits(cx, w); }
+    }
+    p10_store_result(cx, rf, w, d);
+}
+
+# ---- memory (all inline, 0 CALLs) -------------------------------------------------------------------------------------------------------
+$fn: p10_load(ptr cx, ptr rf, ptr at, int64 d, int64 a, int64 w) -> void {
+    p10_check_width(cx, at, w);
+    $var: int64 n <- size_of_width(w);
+    p10_movf_slot(cx, rf, p10_slot_off(rf, a), 0);
+    out_line(cx, "    movwf 0x04\n    movf 0x00,0\n    movwf 0x1a");
+    $if (n == 2) { out_line(cx, "    incf 0x04,1\n    movf 0x00,0\n    movwf 0x1b"); }
+    p10_store_result(cx, rf, w, d);
+}
+$fn: p10_store(ptr cx, ptr rf, ptr at, int64 a, int64 b, int64 w) -> void {
+    p10_check_width(cx, at, w);
+    $var: int64 n <- size_of_width(w);
+    $var: int64 off_b <- p10_slot_off(rf, b);
+    p10_movf_slot(cx, rf, p10_slot_off(rf, a), 0);
+    out_line(cx, "    movwf 0x04");
+    p10_movf_slot(cx, rf, off_b, 0);
+    out_line(cx, "    movwf 0x00");
+    $if (n == 2) {
+        out_line(cx, "    incf 0x04,1");
+        p10_movf_slot(cx, rf, off_b + 1, 0);
+        out_line(cx, "    movwf 0x00");
+    }
+}
+$fn: p10_bytes(ptr cx, ptr rf, bool copy, int64 a, int64 b, int64 count) -> void {
+    $if (count <= 0) { $ret; }
+    $if (count > 24) { die("error[unsupported_target]: PIC10: an object copy or zero exceeds the 24 bytes of RAM on the 12-bit baseline core"); }
+    $var: int64 lp <- local_label(cx);
+    $if (copy) {
+        p10_movf_slot(cx, rf, p10_slot_off(rf, b), 0);
+        out_line(cx, "    movwf 0x1a");
+        p10_movf_slot(cx, rf, p10_slot_off(rf, a), 0);
+        out_line(cx, "    movwf 0x1b");
+        p10_set_w(cx, count);
+        out_line(cx, "    movwf 0x1e");
+        p10_ok(cx, lp);
+        out_line(cx, "    movf 0x1a,0\n    movwf 0x04\n    movf 0x00,0\n    movwf 0x1f\n    movf 0x1b,0\n    movwf 0x04\n    movf 0x1f,0\n    movwf 0x00\n    incf 0x1a,1\n    incf 0x1b,1\n    decfsz 0x1e,1");
+        p10_goto_ok(cx, lp);
+    } $else {
+        p10_movf_slot(cx, rf, p10_slot_off(rf, a), 0);
+        out_line(cx, "    movwf 0x04");
+        p10_set_w(cx, count);
+        out_line(cx, "    movwf 0x1e");
+        p10_ok(cx, lp);
+        out_line(cx, "    clrf 0x00\n    incf 0x04,1\n    decfsz 0x1e,1");
+        p10_goto_ok(cx, lp);
+    }
+}
+
+# ---- calls & inline assembly ------------------------------------------------------------------------------------------------------------
+$fn: p10_invoke(ptr cx, ptr rf, ptr at, int64 d, ptr name, int64 w) -> void {
+    $if (name as int64 == 0) { fail(cx, at, "unsupported_target", "PIC10: indirect calls through function values are not supported on the 12-bit baseline core"); }
+    $if (d >= 0) { p10_check_width(cx, at, w); }
+    $var: ptr args <- rdp(rf, RF_ARGUMENTS);
+    $var: ptr psym <- join_text(cx, name, "__p10p");
+    $var: int64 pos <- 0;
+    $var: int64 i <- 0;
+    $while (i < list_len(args)) {
+        $var: int64 aw <- list_get(args, i + 1);
+        p10_check_width(cx, at, aw);
+        $var: int64 n <- size_of_width(aw);
+        $var: int64 off <- p10_slot_off(rf, list_get(args, i));
+        p10_movf_slot(cx, rf, off, 0);
+        out_text(cx, "    movwf ");
+        out_text(cx, psym);
+        $if (pos != 0) { out_byte(cx, 43); out_number(cx, pos); }
+        out_byte(cx, 10);
+        $if (n == 2) {
+            p10_movf_slot(cx, rf, off + 1, 0);
+            out_text(cx, "    movwf ");
+            out_text(cx, psym);
+            out_byte(cx, 43);
+            out_number(cx, pos + 1);
+            out_byte(cx, 10);
+        }
+        pos <- pos + n;
+        i <- i + 2;
+    }
+    p10_call(cx, name);
+    list_cut(args, 0);
+    $if (d >= 0) { p10_store_result(cx, rf, w, d); }
+}
+$fn: p10_parameter(ptr cx, ptr rf, ptr at, int64 offset, int64 k, int64 w) -> void {
+    p10_check_width(cx, at, w);
+    $var: ptr widths <- parameter_widths(cx, rdp(rf, RF_FN));
+    $var: int64 pos <- 0;
+    $var: int64 j <- 0;
+    $while (j < k) { pos <- pos + size_of_width(list_get(widths, j)); j <- j + 1; }
+    $var: int64 dst <- p10_local_off(rf, offset);
+    $var: int64 n <- size_of_width(w);
+    p10_movf_slot(cx, rf, pos, 0);
+    p10_movwf_slot(cx, rf, dst);
+    $if (n == 2) {
+        p10_movf_slot(cx, rf, pos + 1, 0);
+        p10_movwf_slot(cx, rf, dst + 1);
+    }
+}
+$fn: p10_assembly_block(ptr cx, ptr record) -> void {
+    buf_bytes(cx, rdp(cx, X_OUT), rdp(record, AS_BODY), rd(record, AS_LEN));
+    out_byte(cx, 10);
+}
+# up to two inputs: input 0 in W (8-bit), input 1 in FSR (5-bit); output of 1 byte from W or 2 bytes from A (0x1A:0x1B)
+$fn: p10_assembly(ptr cx, ptr rf, ptr record) -> void {
+    $var: ptr inputs <- rdp(record, AS_INPUTS);
+    $if (list_len(inputs) > 2) { die("error[bad_assembly]: an $asm block for the PIC10 takes at most two inputs: W and FSR"); }
+    $if (list_len(inputs) == 2) {
+        p10_movf_slot(cx, rf, p10_slot_off(rf, list_get(inputs, 1)), 0);
+        out_line(cx, "    movwf 0x04");
+    }
+    $if (list_len(inputs) >= 1) {
+        p10_movf_slot(cx, rf, p10_slot_off(rf, list_get(inputs, 0)), 0);
+    }
+    p10_assembly_block(cx, record);
+    $if (rd(record, AS_OUT) >= 0) {
+        $var: int64 n <- size_of_width(rd(record, AS_OUT_WIDTH));
+        $if (n > 2) { die("error[bad_assembly]: an $asm block for the PIC10 gives an output of one byte (W) or two (0x1A:0x1B)"); }
+        $if (n == 1) { out_line(cx, "    movwf 0x1a"); }
+        p10_movf_slot(cx, rf, p10_slot_off(rf, rd(record, AS_OUT)), 0);
+        out_line(cx, "    movwf 0x04\n    movf 0x1a,0\n    movwf 0x00");
+        $if (n == 2) { out_line(cx, "    incf 0x04,1\n    movf 0x1b,0\n    movwf 0x00"); }
+    }
+}
+
+# ---- atomics (baseline PIC10 is single-core with no interrupts) -------------------------------------------------------------------------
+$fn: p10_exchange_if(ptr cx, ptr rf, ptr at, int64 d, int64 a, int64 b, int64 c, int64 w) -> void {
+    p10_check_width(cx, at, w);
+    $var: int64 n <- size_of_width(w);
+    $var: int64 end <- local_label(cx);
+    $var: int64 off_a <- p10_slot_off(rf, a);
+    $var: int64 off_b <- p10_slot_off(rf, b);
+    $var: int64 off_c <- p10_slot_off(rf, c);
+    p10_movf_slot(cx, rf, off_a, 0);
+    out_line(cx, "    movwf 0x04\n    movf 0x00,0\n    movwf 0x1a");
+    $if (n == 2) { out_line(cx, "    incf 0x04,1\n    movf 0x00,0\n    movwf 0x1b"); }
+    p10_movf_slot(cx, rf, off_b, 0);
+    out_line(cx, "    xorwf 0x1a,0\n    btfss 0x03,2");
+    p10_goto_ok(cx, end);
+    $if (n == 2) {
+        p10_movf_slot(cx, rf, off_b + 1, 0);
+        out_line(cx, "    xorwf 0x1b,0\n    btfss 0x03,2");
+        p10_goto_ok(cx, end);
+    }
+    p10_movf_slot(cx, rf, off_a, 0);
+    out_line(cx, "    movwf 0x04");
+    p10_movf_slot(cx, rf, off_c, 0);
+    out_line(cx, "    movwf 0x00");
+    $if (n == 2) {
+        out_line(cx, "    incf 0x04,1");
+        p10_movf_slot(cx, rf, off_c + 1, 0);
+        out_line(cx, "    movwf 0x00");
+    }
+    p10_ok(cx, end);
+    p10_store_result(cx, rf, w, d);
+}
+$fn: p10_fetch_add(ptr cx, ptr rf, ptr at, int64 d, int64 a, int64 b, int64 w) -> void {
+    p10_check_width(cx, at, w);
+    $var: int64 n <- size_of_width(w);
+    p10_get_b(cx, rf, b);
+    p10_movf_slot(cx, rf, p10_slot_off(rf, a), 0);
+    out_line(cx, "    movwf 0x1f\n    movwf 0x04\n    movf 0x00,0\n    movwf 0x1a");
+    $if (n == 2) { out_line(cx, "    incf 0x04,1\n    movf 0x00,0\n    movwf 0x1b"); }
+    $else { out_line(cx, "    clrf 0x1b"); }
+    p10_store_result(cx, rf, w, d);
+    p10_emit_add(cx, false);
+    out_line(cx, "    movf 0x1f,0\n    movwf 0x04\n    movf 0x1a,0\n    movwf 0x00");
+    $if (n == 2) { out_line(cx, "    incf 0x04,1\n    movf 0x1b,0\n    movwf 0x00"); }
+}
+
+# ---- instructions -----------------------------------------------------------------------------------------------------------------------
+$fn: p10_jump(ptr cx, ptr rf, ptr kind, int64 label) -> void {
+    out_text(cx, "    goto ");
+    rv_local_label(cx, rf, kind, label);
+    out_byte(cx, 10);
+}
+$fn: p10_instruction(ptr cx, ptr rf, ptr i) -> void {
+    $var: ptr at <- rdp(i, IR_AT);
+    $var: int64 op <- rd(i, IR_OP);
+    $var: int64 d <- rd(i, IR_D);
+    $var: int64 a <- rd(i, IR_A);
+    $var: int64 b <- rd(i, IR_B);
+    $var: int64 c <- rd(i, IR_C);
+    $var: int64 w <- rd(i, IR_W);
+    $if (op == IR_CONST) { p10_constant(cx, rf, d, a); }
+    $else $if (op == IR_LOCAL) {
+        $var: int64 loff <- p10_local_off(rf, a);
+        $var: int64 doff <- p10_slot_off(rf, d);
+        out_text(cx, "    movlw lo8(");
+        p10_frame_ref(cx, rf, loff);
+        out_line(cx, ")");
+        p10_movwf_slot(cx, rf, doff);
+        p10_clrf_slot(cx, rf, doff + 1);
+    } $else $if (op == IR_SYMBOL) {
+        $var: int64 doff <- p10_slot_off(rf, d);
+        out_named(cx, "    movlw lo8(", a as ptr, ")");
+        p10_movwf_slot(cx, rf, doff);
+        p10_clrf_slot(cx, rf, doff + 1);
+    } $else $if (op == IR_STRING) {
+        fail(cx, at, "unsupported_target", "PIC10: string literals in RAM are not supported on the 12-bit baseline core (16-24 bytes of RAM)");
+    } $else $if (op == IR_LOAD) { p10_load(cx, rf, at, d, a, w); }
+    $else $if (op == IR_STORE) { p10_store(cx, rf, at, a, b, w); }
+    $else $if (op == IR_COPY) { p10_bytes(cx, rf, true, a, b, c); }
+    $else $if (op == IR_ZERO) { p10_bytes(cx, rf, false, a, b, c); }
+    $else $if (op == IR_BINARY) { p10_binary(cx, rf, at, d, a, b, c, w); }
+    $else $if (op == IR_COMPARE) { p10_compare(cx, rf, at, d, a, b, c, w); }
+    $else $if (op == IR_NOT) {
+        p10_test(cx, rf, a);
+        p10_truth(cx, true);
+        p10_put_byte_w(cx, rf, d);
+    } $else $if (op == IR_INVERT) {
+        p10_check_width(cx, at, w);
+        p10_get_a(cx, rf, a);
+        out_line(cx, "    comf 0x1a,1\n    comf 0x1b,1");
+        p10_store_result(cx, rf, w, d);
+    } $else $if (op == IR_NEGATE) { p10_negate(cx, rf, at, d, a, w); }
+    $else $if (op == IR_EXTEND) {
+        p10_check_width(cx, at, w);
+        p10_get_a(cx, rf, a);
+        p10_store_result(cx, rf, w, d);
+    } $else $if (op == IR_LABEL) {
+        rv_local_label(cx, rf, "b", c);
+        out_line(cx, ":");
+    } $else $if (op == IR_JUMP) { p10_jump(cx, rf, "b", c); }
+    $else $if (op == IR_JUMP_ZERO || op == IR_JUMP_NOT_ZERO) {
+        p10_test(cx, rf, a);
+        $if (op == IR_JUMP_ZERO) { out_line(cx, "    btfsc 0x03,2"); }
+        $else { out_line(cx, "    btfss 0x03,2"); }
+        p10_jump(cx, rf, "b", c);
+    } $else $if (op == IR_ARGUMENT) {
+        p10_check_width(cx, at, w);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), a);
+        list_push(cx, rdp(rf, RF_ARGUMENTS), w);
+    } $else $if (op == IR_CALL) { p10_invoke(cx, rf, at, d, a as ptr, w); }
+    $else $if (op == IR_RETURN) {
+        $if (a >= 0) { p10_get_a(cx, rf, a); }
+        p10_jump(cx, rf, "r", 0);
+    } $else $if (op == IR_PARAMETER) { p10_parameter(cx, rf, at, a, c, w); }
+    $else $if (op == IR_ATOMIC_LOAD) { p10_load(cx, rf, at, d, a, w); }
+    $else $if (op == IR_ATOMIC_STORE) { p10_store(cx, rf, at, a, b, w); }
+    $else $if (op == IR_ATOMIC_EXCHANGE_IF) { p10_exchange_if(cx, rf, at, d, a, b, c, w); }
+    $else $if (op == IR_ATOMIC_ADD) { p10_fetch_add(cx, rf, at, d, a, b, w); }
+    $else $if (op == IR_FENCE) { }
+    $else $if (op == IR_BOUNDS) {
+        p10_get_a(cx, rf, a);
+        p10_set_w(cx, c & 255);
+        out_line(cx, "    movwf 0x1c");
+        p10_set_w(cx, (c >&s 8) & 255);
+        out_line(cx, "    movwf 0x1d");
+        p10_emit_sub(cx, false);
+        p10_check_bit(cx, 0x03, 0, true, TRAP_BOUNDS);
+    } $else $if (op == IR_BOUNDS_WITHIN) {
+        p10_get_a(cx, rf, a);
+        p10_get_b(cx, rf, b);
+        p10_emit_sub(cx, false);
+        p10_check_bit(cx, 0x03, 0, true, TRAP_BOUNDS);
+    } $else $if (op == IR_ASSEMBLY) { p10_assembly(cx, rf, a as ptr); }
+    $else $if (op == IR_TRAP) { p10_trap(cx, c); }
+    $else { die("mvc: an instruction the PIC10 back end does not have"); }
+}
