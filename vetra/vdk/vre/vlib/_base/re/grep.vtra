@@ -1,0 +1,221 @@
+$lang: 6;
+# ============================================================================
+# GREP REGEX STDLIB MODULE (vetra/vdk/vre/vlib/_base/re/grep.vtra)
+# Backend: vetra/vdk/engines/re/linear (rxl_compile, rxl_search, rxl_full_match)
+# ============================================================================
+# Provides ERE (-E), BRE (-G), Fixed (-F), and PCRE-subset (-P) compilation,
+# line matching with span extraction, and filename glob matching over the
+# linear-time, ReDoS-proof byte regex engine.
+
+$import: ../../../../engines/re/linear/vpi;
+$import: ./re;
+
+$const: int64 RE_GREP_ERE <- 0;
+$const: int64 RE_GREP_BRE <- 1;
+$const: int64 RE_GREP_FIXED <- 2;
+$const: int64 RE_GREP_PCRE <- 3;
+
+$fn: re_is_ere_meta(b: uint8) -> bool {
+    $if (b == 46 || b == 94 || b == 36 || b == 42 || b == 43 || b == 63) { $ret true; }
+    $if (b == 40 || b == 41 || b == 91 || b == 93 || b == 123 || b == 125 || b == 124 || b == 92) { $ret true; }
+    $ret false;
+}
+
+# escape every regex metacharacter so a fixed string compiles cleanly into rxl_compile
+$fn: re_grep_escape_fixed(pat: str) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < pat.length) {
+        $var: uint8 b <- pat.byte_at(i);
+        $if (re_is_ere_meta(b)) {
+            out.push(92);
+        }
+        out.push(b);
+        i <- i + 1;
+    }
+    $var: str s <- str_alloc(out.len());
+    $var: uint64 k <- 0;
+    $while (k < out.len()) {
+        store_u8(s.data + k, out[k]);
+        k <- k + 1;
+    }
+    s.length <- out.len();
+    $ret s;
+}
+
+# translate POSIX BRE into ERE for rxl_compile:
+# outside [...]: \+ \? \| \( \) \{ \} -> + ? | ( ) { }, while bare + ? | ( ) { } -> escaped
+$fn: re_grep_bre_to_ere(pat: str) -> str {
+    $var: $list[uint8] out <- [];
+    $var: bool in_bracket <- false;
+    $var: uint64 i <- 0;
+    $while (i < pat.length) {
+        $var: uint8 b <- pat.byte_at(i);
+        $if (in_bracket) {
+            out.push(b);
+            $if (b == 93) { in_bracket <- false; }
+            i <- i + 1;
+            $continue;
+        }
+        $if (b == 91) {
+            in_bracket <- true;
+            out.push(b);
+            i <- i + 1;
+            $continue;
+        }
+        $if (b == 92 && i + 1 < pat.length) {
+            $var: uint8 nxt <- pat.byte_at(i + 1);
+            $if (nxt == 43 || nxt == 63 || nxt == 124 || nxt == 40 || nxt == 41 || nxt == 123 || nxt == 125) {
+                out.push(nxt);
+                i <- i + 2;
+                $continue;
+            }
+            out.push(b);
+            out.push(nxt);
+            i <- i + 2;
+            $continue;
+        }
+        $if (b == 43 || b == 63 || b == 124 || b == 40 || b == 41 || b == 123 || b == 125) {
+            out.push(92);
+            out.push(b);
+            i <- i + 1;
+            $continue;
+        }
+        out.push(b);
+        i <- i + 1;
+    }
+    $var: str s <- str_alloc(out.len());
+    $var: uint64 k <- 0;
+    $while (k < out.len()) {
+        store_u8(s.data + k, out[k]);
+        k <- k + 1;
+    }
+    s.length <- out.len();
+    $ret s;
+}
+
+# compile a grep pattern according to syntax mode and matching flags into caller-owned RxlProgram
+$fn: re_grep_compile(pat: str, mode: int64, ignore_case: bool, word_re: bool, line_re: bool, prog: &mut RxlProgram) -> int32 {
+    $var: str eff <- pat;
+    $if (mode == RE_GREP_FIXED) {
+        eff <- re_grep_escape_fixed(pat);
+    } $elif (mode == RE_GREP_BRE) {
+        eff <- re_grep_bre_to_ere(pat);
+    }
+    $if (word_re) {
+        eff <- "\\b(?:" + eff + ")\\b";
+    }
+    $var: uint32 flags <- 0;
+    $if (ignore_case) {
+        flags <- flags | RXL_FOLD_CASE;
+    }
+    $if (line_re) {
+        flags <- flags | RXL_ANCHORED;
+    }
+    $ret rxl_compile(eff.data, eff.length as int64, flags, prog);
+}
+
+# match a single line against a compiled RxlProgram, appending all non-overlapping (start, end) spans
+$fn: re_grep_match_line(prog: &RxlProgram, line: str, line_re: bool, w: &mut RxlScratch, m: &mut RxlMatch, starts: &mut $list[int64], ends: &mut $list[int64]) -> bool {
+    $if (line_re) {
+        $var: int32 r <- rxl_full_match(prog, line.data, line.length as int64, w, m);
+        $if (r == 1) {
+            starts.push(0);
+            ends.push(line.length as int64);
+            $ret true;
+        }
+        $ret false;
+    }
+    $var: bool matched <- false;
+    $var: int64 at <- 0;
+    $var: int64 len <- line.length as int64;
+    $while (at <= len) {
+        $var: int32 r <- rxl_search(prog, line.data, len, at, w, m);
+        $if (r != 1) {
+            $break;
+        }
+        $var: int64 gs <- rxl_group_start(m, 0);
+        $var: int64 ge <- rxl_group_end(m, 0);
+        starts.push(gs);
+        ends.push(ge);
+        matched <- true;
+        at <- rxl_next_start(m);
+    }
+    $ret matched;
+}
+
+# lightweight filename glob matcher supporting *, ?, and [abc] / [^abc] / [a-z]
+$fn: re_glob_match_at(glob: str, gi: uint64, name: str, ni: uint64) -> bool {
+    $var: uint64 g <- gi;
+    $var: uint64 n <- ni;
+    $while (g < glob.length) {
+        $var: uint8 gc <- glob.byte_at(g);
+        $if (gc == 42) {
+            # '*' matches zero or more chars
+            $while (g < glob.length && glob.byte_at(g) == 42) {
+                g <- g + 1;
+            }
+            $if (g == glob.length) {
+                $ret true;
+            }
+            $var: uint64 k <- n;
+            $while (k <= name.length) {
+                $if (re_glob_match_at(glob, g, name, k)) {
+                    $ret true;
+                }
+                k <- k + 1;
+            }
+            $ret false;
+        }
+        $if (n >= name.length) {
+            $ret false;
+        }
+        $var: uint8 nc <- name.byte_at(n);
+        $if (gc == 63) {
+            g <- g + 1;
+            n <- n + 1;
+            $continue;
+        }
+        $if (gc == 91) {
+            # [...] character class
+            $var: uint64 end <- g + 1;
+            $var: bool neg <- false;
+            $if (end < glob.length && (glob.byte_at(end) == 94 || glob.byte_at(end) == 33)) {
+                neg <- true;
+                end <- end + 1;
+            }
+            $var: bool hit <- false;
+            $while (end < glob.length && glob.byte_at(end) != 93) {
+                $var: uint8 lo <- glob.byte_at(end);
+                $if (end + 2 < glob.length && glob.byte_at(end + 1) == 45 && glob.byte_at(end + 2) != 93) {
+                    $var: uint8 hi <- glob.byte_at(end + 2);
+                    $if (nc >= lo && nc <= hi) { hit <- true; }
+                    end <- end + 3;
+                } $else {
+                    $if (nc == lo) { hit <- true; }
+                    end <- end + 1;
+                }
+            }
+            $if (end >= glob.length) {
+                $ret false;
+            }
+            $if (neg) { hit <- !hit; }
+            $if (!hit) { $ret false; }
+            g <- end + 1;
+            n <- n + 1;
+            $continue;
+        }
+        $if (gc != nc) {
+            $ret false;
+        }
+        g <- g + 1;
+        n <- n + 1;
+    }
+    $ret n == name.length;
+}
+
+$fn: re_glob_match(glob: str, name: str) -> bool {
+    $ret re_glob_match_at(glob, 0, name, 0);
+}
+
+$export: $all;

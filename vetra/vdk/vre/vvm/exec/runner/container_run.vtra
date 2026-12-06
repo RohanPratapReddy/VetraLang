@@ -1,0 +1,1023 @@
+$lang: 6;
+# ============================================================================
+# container_run: the executor for the container that "compl --emit-vbf" writes (VBF format 2, docs/platform/vbf).
+#
+# Use:    container_run [--verify-only] file [arguments of the program]
+# Build:  compl --prelude=<compl>/prelude.vtra --profile=release --seed-dialect --compiler-library
+#         --entry=container_main container_run.vtra -o container_run            (build_container_run.sh)
+#
+# The container is checked and verified before anything runs: the outer layer against the length of the file, then the
+# verifier of the core sections (docs/platform/vbf/13), then the lowering to the linear intermediate form and its verifier.
+# The checks and the lowering are the ones of the compiler (used as a library, not copied); this file interprets the result.
+# Nothing is turned into machine code. Memory is reached only inside the regions of the program (frames, data image,
+# string pool, arguments, its own anonymous mappings), indirect calls go only to functions of the module, and only the
+# system calls listed in xr_syscall are passed on: no new program, no executable memory, no sockets, no new threads.
+#
+# Status: 65 the input is refused; 70 the program was stopped by the executor; 133 to 137 the traps of the compiled
+# program; otherwise the status of the program.
+# ============================================================================
+$const: int64 XR_REFUSED <- 65;
+$const: int64 XR_STOPPED <- 70;
+$const: int64 XR_MAX_FILE <- 268435456;
+$const: int64 XR_STACK_BYTES <- 8388608;
+$const: int64 XR_MAX_DEPTH <- 65536;
+$const: int64 XR_ARG_BYTES <- 262144;
+$const: int64 XR_MAX_MAPS <- 4096;
+$const: int64 XR_MAX_ARGS <- 256;
+$const: int64 XR_FN_REC <- 64;
+$const: int64 XR_CTL_REC <- 48;
+# a function address is a token outside every address a program can hold memory at
+$const: int64 XR_TOKEN <- 0x00F5000000000000;
+$const: int64 XR_TOKEN_STEP <- 16;
+
+# state (words of the block st)
+$const: int64 XS_CX <- 0;
+$const: int64 XS_FNS <- 8;
+$const: int64 XS_NFN <- 16;
+$const: int64 XS_POOL <- 24;
+$const: int64 XS_POOLLEN <- 32;
+$const: int64 XS_DATA <- 40;
+$const: int64 XS_DATALEN <- 48;
+$const: int64 XS_STACK <- 56;
+$const: int64 XS_ARGMEM <- 64;
+$const: int64 XS_MAPS <- 72;
+$const: int64 XS_NMAPS <- 80;
+$const: int64 XS_CTL <- 88;
+$const: int64 XS_ARGS <- 96;
+$const: int64 XS_SERIAL <- 104;
+$const: int64 XS_SCRATCH <- 112;
+$const: int64 XS_ENTRY <- 120;
+
+$fn: xr_say(ptr text) -> void { $sys_write(2, text, str_len(text)); }
+$fn: xr_num(int64 v) -> void {
+    $var: ptr b <- $sys_mmap(4096) as ptr;
+    $var: int64 i <- 40;
+    $var: int64 neg <- 0;
+    $var: uint64 u <- v as uint64;
+    $if (v < 0) { neg <- 1; u <- (0 - v) as uint64; }
+    $loop {
+        i <- i - 1;
+        store_u8(b + i, (48 + ((u % (10 as uint64)) as int64)) as uint8);
+        u <- u / (10 as uint64);
+        $if (u == (0 as uint64)) { $break; }
+    }
+    $if (neg == 1) { i <- i - 1; store_u8(b + i, 45 as uint8); }
+    $sys_write(2, b + i, 40 - i);
+}
+$fn: xr_refuse(ptr why) -> void { xr_say("[ERR_VBF_REFUSED] "); xr_say(why); xr_say("\n"); $sys_exit(XR_REFUSED); }
+$fn: xr_refuse_at(ptr why, int64 value) -> void { xr_say("[ERR_VBF_REFUSED] "); xr_say(why); xr_say(" "); xr_num(value); xr_say("\n"); $sys_exit(XR_REFUSED); }
+$fn: xr_stop(ptr why) -> void { xr_say("[ERR_VBF_STOPPED] "); xr_say(why); xr_say("\n"); $sys_exit(XR_STOPPED); }
+$fn: xr_stop_at(ptr why, int64 value) -> void { xr_say("[ERR_VBF_STOPPED] "); xr_say(why); xr_say(" "); xr_num(value); xr_say("\n"); $sys_exit(XR_STOPPED); }
+$fn: xr_map(int64 n) -> ptr {
+    $var: ptr p <- $sys_mmap((n + 4095) & -4096) as ptr;
+    $if ((p as int64) <= 0) { xr_stop("no memory for the executor"); }
+    $ret p;
+}
+
+# ---- the input ------------------------------------------------------------------------------------------------------
+# the whole file, after its length and its first bytes have been looked at; the length is the one of the file system
+$fn: xr_read(ptr st, ptr path, ptr lenout) -> ptr {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { xr_refuse("the file cannot be opened"); }
+    $var: ptr sb <- xr_map(4096);
+    $if ($sys_call(5, fd, sb as int64, 0) != 0) { xr_refuse("the file cannot be examined"); }
+    $if ((rd(sb, 24) & 0xF000) != 0x8000) { xr_refuse("not a regular file"); }
+    $var: int64 n <- rd(sb, 48);
+    $if (n < 8) { xr_refuse_at("the file is shorter than a magic number, length", n); }
+    $if (n > XR_MAX_FILE) { xr_refuse_at("the file is larger than the executor reads, length", n); }
+    $var: ptr data <- xr_map(n + 16);
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 got <- $sys_read(fd, data + done, n - done);
+        $if (got <= 0) { xr_refuse_at("the file ends early, bytes read", done); }
+        done <- done + got;
+    }
+    $sys_close(fd);
+    $if (!vbf_magic_ok(data)) { xr_refuse("not a version 2 container (bad magic); first stage bytecode runs with vbf_run, images with the virtual machine"); }
+    $if (n < 96) { xr_refuse_at("the file is shorter than the header of 96 bytes, length", n); }
+    $if (get_le(data + 24, 4) != n) { xr_refuse_at("the size field of the header differs from the length of the file", n); }
+    # the format admits 64; with 64 the check of the compiler overwrites the entry of the last section with a hash and may then
+    # read outside the file, so one less is accepted here
+    $if (get_le(data + 28, 2) > 63) { xr_refuse("more than 63 sections"); }
+    wr(lenout, 0, n);
+    $ret data;
+}
+
+# ---- the tables of the module (the same steps as the back end of the compiler, up to the first function body) --------
+$fn: xr_tables(ptr cx) -> int64 {
+    $var: ptr vx <- rd(cx, Y_VX) as ptr;
+    $var: int64 nrows <- rd(vx, 16);
+    $var: int64 nimp <- rd(vx, 40);
+    $var: int64 nglob <- rd(vx, 240);
+    $if (nglob > 1) { xr_refuse("more than one global data image"); }
+    nrows <- nrows - nglob;
+    $var: ptr nat <- arena_alloc(cx, nrows * 8 + 8);
+    $var: int64 r <- 0;
+    $var: int64 nloc <- 0;
+    $while (r < nrows) {
+        $if (r >= nimp) { wr(nat, r * 8, nloc); nloc <- nloc + 1; } $else { wr(nat, r * 8, 0); }
+        r <- r + 1;
+    }
+    $if (nimp > 0) {
+        wr(cx, B_RPOS, rd(vx, 168)); wr(cx, B_REND, rd(vx, 168) + rd(vx, 176)); wr(cx, B_RERR, 0);
+        $var: int64 nmod <- br_uleb(cx, 5) as int64;
+        $var: int64 row <- 0;
+        $var: int64 m <- 0;
+        $while (m < nmod) {
+            br_byte(cx);
+            $var: int64 ns <- get_le(rd(cx, B_RPOS) as ptr, 4);
+            wr(cx, B_RPOS, rd(cx, B_RPOS) + 4);
+            $var: int64 nu <- br_uleb(cx, 5) as int64;
+            $var: int64 ord <- 0 - 1;
+            $var: int64 q <- 0;
+            $while (q < nu) {
+                $var: int64 dv <- br_uleb(cx, 5) as int64;
+                $if (ord < 0) { ord <- dv; } $else { ord <- ord + dv + 1; }
+                $if (row >= nimp) { xr_refuse("more imported services than import rows"); }
+                wr(nat, row * 8, (ns - 1) * 1024 + ord);
+                row <- row + 1; q <- q + 1;
+            }
+            m <- m + 1;
+        }
+    }
+    fn_table_clear(cx);
+    wr(cx, Y_FN_COUNT, nloc);
+    $var: int64 f <- 0;
+    r <- nimp;
+    $while (r < nrows) {
+        $var: ptr ft <- (rd(vx, 8) + rd(rd(vx, 32) as ptr, r * 8) * VC_REC) as ptr;
+        $var: ptr fr <- fn_rec(cx, f);
+        wr(fr, 16, T_VOID); wr(fr, 24, rd(ft, 24)); wr(fr, 112, 0); wr(fr, 32, 2);
+        $var: int64 rk <- cv_tkey(vx, rd(ft, 8));
+        $if (!cv_is(rk, CK_VOID)) { wr(fr, 16, lw_pm(rk)); }
+        $if (lw_isreg(rk)) { wr(fr, 112, 1); }
+        $var: int64 k <- 0;
+        $while (k < rd(ft, 24)) { fn_set_ptype(cx, fr, k, lw_pm(cv_tkey(vx, rd(rd(ft, 32) as ptr, k * 8)))); k <- k + 1; }
+        f <- f + 1; r <- r + 1;
+    }
+    wr(cx, Y_STR_BASE, 0); wr(cx, Y_STR_LEN, 0);
+    wr(cx, Y_GSIZE, 0); wr(cx, Y_GLOW, 0); wr(cx, Y_GINIT, 0); wr(cx, Y_NRELOC, 0);
+    $var: int64 pblob <- 0 - 1;
+    $var: int64 kq <- 0;
+    $while (kq < rd(vx, 48)) {
+        $if (rd(rd(vx, 208) as ptr, kq * 8) == 2) {
+            $if (pblob >= 0 && pblob != rd(rd(vx, 56) as ptr, kq * 8)) { xr_refuse("data addresses into more than one blob"); }
+            pblob <- rd(rd(vx, 56) as ptr, kq * 8);
+        }
+        kq <- kq + 1;
+    }
+    $var: int64 gblob <- 0 - 1;
+    $if (nglob == 1 && rd(vx, 232) == 1) { gblob <- rd(rd(vx, 56) as ptr, (rd(vx, 224) - 1) * 8); }
+    $if (gblob >= 0 && rd(rd(vx, 200) as ptr, gblob * 8) > 0) {
+        $var: ptr grel <- rd(rd(vx, 192) as ptr, gblob * 8) as ptr;
+        $var: int64 gq <- 0;
+        $while (gq < rd(rd(vx, 200) as ptr, gblob * 8)) {
+            $var: int64 gk <- rd(grel, gq * 32 + 8);
+            $var: int64 ga <- rd(grel, gq * 32 + 16);
+            $var: int64 gb <- rd(grel, gq * 32 + 24);
+            $var: int64 where <- RELOC_GLOBAL + rd(grel, gq * 32);
+            $if (gk != 0) { reloc_add(cx, where, RELOC_FN + (ga - nimp)); }
+            $else $if (ga == gblob) { reloc_add(cx, where, RELOC_DATA + gb); }
+            $else {
+                $if (pblob < 0) { pblob <- ga; }
+                $if (ga != pblob) { xr_refuse("a global holds addresses of a second pool"); }
+                reloc_add(cx, where, gb);
+            }
+            gq <- gq + 1;
+        }
+    }
+    $if (pblob >= 0) { wr(cx, Y_STR_BASE, rd(rd(vx, 184) as ptr, pblob * 8)); wr(cx, Y_STR_LEN, rd(rd(vx, 80) as ptr, pblob * 8)); }
+    $if (pblob >= 0) {
+        $var: ptr rel0 <- rd(rd(vx, 192) as ptr, pblob * 8) as ptr;
+        $var: int64 rq <- 0;
+        $while (rq < rd(rd(vx, 200) as ptr, pblob * 8)) {
+            $var: int64 rtk <- rd(rel0, rq * 32 + 8);
+            $var: int64 rta <- rd(rel0, rq * 32 + 16);
+            $var: int64 rtb <- rd(rel0, rq * 32 + 24);
+            $if (rtk == 0) {
+                $if (rta != pblob) { xr_refuse("a relocation to a blob other than the pool"); }
+                reloc_add(cx, rd(rel0, rq * 32), rtb);
+            } $else { reloc_add(cx, rd(rel0, rq * 32), 8589934592 + (rta - nimp)); }
+            rq <- rq + 1;
+        }
+    }
+    $if (nglob == 1) {
+        $var: ptr gty <- (rd(vx, 8) + rd(rd(vx, 32) as ptr, nrows * 8) * VC_REC) as ptr;
+        $if (rd(gty, 0) != 6) { xr_refuse("the data image is not an array of bytes"); }
+        wr(cx, Y_GSIZE, rd(gty, 16));
+        $if (rd(vx, 232) == 1) {
+            $var: int64 gic <- rd(vx, 224) - 1;
+            wr(cx, Y_GINIT, rd(rd(vx, 80) as ptr, rd(rd(vx, 56) as ptr, gic * 8) * 8));
+            wr(cx, Y_GDATA, rd(rd(vx, 184) as ptr, rd(rd(vx, 56) as ptr, gic * 8) * 8));
+        }
+    }
+    wr(cx, B_ENTRY, rd(vx, 144) - nimp);
+    $ret nat as int64;
+}
+
+# ---- loading: every body is lowered, verified and kept; a construct that the executor does not run is refused here ----
+$fn: xr_keep(ptr st, int64 f) -> void {
+    $var: ptr cx <- rd(st, XS_CX) as ptr;
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: ptr code <- xr_map(n * V_REC + 64);
+    mem_copy(code, rd(cx, V_BUF) as ptr, n * V_REC);
+    $var: ptr lab <- rd(st, XS_SCRATCH) as ptr;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- code + i * V_REC;
+        $var: int64 op <- rd(r, 0);
+        $if (op == VO_SIMD || op == VO_SIMDMASK) { xr_refuse_at("packed vector operations are not run by this executor, function", f); }
+        $if (op >= VO_TRY && op <= VO_CATCH) { xr_refuse_at("this exception operation is not run by this executor, function", f); }
+        $if (op == VO_AGGGET || op == VO_AGGPUT || op < 1 || op >= VO_MAX) { xr_refuse_at("unknown operation in function", f); }
+        $if (op == VO_ATOMIC && rd(r, 40) == 7) { xr_refuse_at("reading the time stamp counter is not run by this executor, function", f); }
+        $if (op == VO_STRADDR && (rd(r, 40) < 0 || rd(r, 40) > rd(cx, Y_STR_LEN))) { xr_refuse_at("a string address outside the pool, function", f); }
+        $if (op == VO_ARG && (rd(r, 40) < 0 || rd(r, 40) >= XR_MAX_ARGS)) { xr_refuse_at("too many arguments, function", f); }
+        $if (op == VO_LABEL) {
+            $if (rd(r, 40) < 0 || rd(r, 40) >= V_MAX_LABEL) { xr_refuse_at("a label out of range, function", f); }
+            wr(lab, rd(r, 40) * 8, i + 1);
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r2 <- code + i * V_REC;
+        $var: int64 op2 <- rd(r2, 0);
+        $if (op2 == VO_JMP || op2 == VO_BRZ || op2 == VO_BRNZ || op2 == VO_LAND) {
+            $var: int64 l <- rd(r2, 40);
+            $if (l < 0 || l >= V_MAX_LABEL || rd(lab, l * 8) == 0) { xr_refuse_at("a jump to a label that is not defined, function", f); }
+            wr(r2, 40, rd(lab, l * 8) - 1);
+        }
+        i <- i + 1;
+    }
+    i <- 0;
+    $while (i < n) {
+        $var: ptr r3 <- rd(cx, V_BUF) as ptr + i * V_REC;
+        $if (rd(r3, 0) == VO_LABEL) { wr(lab, rd(r3, 40) * 8, 0); }
+        i <- i + 1;
+    }
+    $var: ptr fr <- fn_rec(cx, f);
+    $var: ptr rec <- rd(st, XS_FNS) as ptr + f * XR_FN_REC;
+    $var: int64 frame <- (8 * (ns + nt) + 31) & -16;
+    $var: int64 np <- rd(fr, 24) + rd(fr, 112);
+    $if (np > ns) { xr_refuse_at("fewer frame slots than parameters, function", f); }
+    wr(rec, 0, code as int64); wr(rec, 8, n); wr(rec, 16, ns); wr(rec, 24, nt); wr(rec, 32, frame); wr(rec, 40, np);
+}
+
+$fn: xr_table_of_functions(ptr st, int64 nfn) -> void {
+    wr(st, XS_NFN, nfn);
+    wr(st, XS_FNS, xr_map(nfn * XR_FN_REC + 64) as int64);
+    wr(st, XS_SCRATCH, xr_map(V_MAX_LABEL * 8) as int64);
+}
+
+# what the interpreter relies on: every operand, slot, region, argument list and callee of a body is inside its bounds
+$fn: xr_shape(ptr st, int64 f) -> void {
+    $var: ptr cx <- rd(st, XS_CX) as ptr;
+    $var: int64 n <- rd(cx, V_COUNT);
+    $var: int64 ns <- rd(cx, V_NSLOT);
+    $var: int64 nt <- rd(cx, V_NTEMP);
+    $var: int64 nfn <- rd(st, XS_NFN);
+    $var: int64 args <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: ptr r <- vir_rec(cx, i);
+        $var: int64 op <- rd(r, 0);
+        $var: int64 dst <- rd(r, 16);
+        $var: int64 a <- rd(r, 24);
+        $var: int64 b <- rd(r, 32);
+        $var: int64 imm <- rd(r, 40);
+        $var: bool bad <- op < 1 || op >= VO_MAX;
+        $if (vop_uses_a(op) && (a < 1 || a >= nt)) { bad <- true; }
+        $if (vop_uses_b(op) && (b < 1 || b >= nt)) { bad <- true; }
+        $if ((vop_defines(op) || (op == VO_ATOMIC && vir_atomic_result(imm))) && (dst < 1 || dst >= nt)) { bad <- true; }
+        $if ((op == VO_LDLOC || op == VO_STLOC) && (imm < 0 || imm >= ns)) { bad <- true; }
+        $if (op == VO_LEASLOT && (imm < 0 || b < 1 || imm > ns - b)) { bad <- true; }
+        $if ((op == VO_MEMCPY || op == VO_MEMZERO) && imm < 0) { bad <- true; }
+        $if (op == VO_FNADDR && (imm < 0 || imm >= nfn)) { bad <- true; }
+        $if (op == VO_CALL && (imm < 0 || imm >= nfn)) { bad <- true; }
+        $if (op == VO_GADDR && (imm < 0 || imm >= rd(cx, Y_GSIZE))) { bad <- true; }
+        $if (op == VO_RET && (a < 0 || a >= nt)) { bad <- true; }
+        $if (op == VO_ATOMIC && (imm < 1 || imm > 12)) { bad <- true; }
+        $if (op == VO_ARG) {
+            $if (imm != args || args >= XR_MAX_ARGS) { bad <- true; }
+            args <- args + 1;
+        } $else $if (op == VO_CALL || op == VO_CALLI || op == VO_SYSCALL || op == VO_ATOMIC) {
+            $if (b != args) { bad <- true; }
+            args <- 0;
+        } $else $if (args != 0) { bad <- true; }
+        $if (bad) { xr_refuse_at("a malformed instruction in function", f); }
+        i <- i + 1;
+    }
+}
+$fn: xr_has_atomics(ptr cx) -> bool {
+    $var: int64 i <- 0;
+    $while (i < rd(cx, V_COUNT)) { $if (rd(vir_rec(cx, i), 0) == VO_ATOMIC) { $ret true; } i <- i + 1; }
+    $ret false;
+}
+
+# the core form (section FLOW): the verifier of the core, then each body lowered and checked
+$fn: xr_load_core(ptr st, ptr data, int64 len) -> void {
+    $var: ptr cx <- rd(st, XS_CX) as ptr;
+    $if (core_verify(cx, data, len, 0) != 0 || rd(cx, C_ERRORS) > 0) { xr_refuse("verification of the container failed"); }
+    $var: ptr vx <- rd(cx, Y_VX) as ptr;
+    $var: ptr nat <- xr_tables(cx) as ptr;
+    $var: int64 nimp <- rd(vx, 40);
+    $var: int64 nrows <- rd(vx, 16) - rd(vx, 240);
+    $var: int64 nfn <- nrows - nimp;
+    xr_table_of_functions(st, nfn);
+    wr(cx, B_RPOS, rd(vx, 128)); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+    $var: int64 f <- 0;
+    $var: int64 r <- nimp;
+    $while (r < nrows) {
+        $var: int64 bl <- br_uleb(cx, 5) as int64;
+        $var: ptr bp <- rd(cx, B_RPOS) as ptr;
+        $var: int64 after <- rd(cx, B_RPOS) + bl;
+        $var: int64 mark <- lw_function(cx, vx, nat, r, bp, bl);
+        $if (mark < 0 || rd(cx, C_ERRORS) > 0) { xr_refuse_at("a function body cannot be lowered, function", f); }
+        xr_shape(st, f);
+        # the verifier of the linear form refuses the operand types the lowering writes for atomics; those bodies rest on the core verifier and xr_shape
+        $if (!xr_has_atomics(cx) && vir_verify(cx, f) != 0) { xr_refuse_at("verification of the lowered body failed, function", f); }
+        xr_keep(st, f);
+        vir_end(cx, mark);
+        wr(cx, B_RPOS, after); wr(cx, B_REND, rd(vx, 128) + rd(vx, 136)); wr(cx, B_RERR, 0);
+        f <- f + 1; r <- r + 1;
+    }
+    $if (rd(vx, 144) == 0) { xr_refuse("the module is a library: it has no entry"); }
+}
+
+# the linear form (section 21, written when the core form cannot express a module): the reader and the verifier of that form
+$fn: xr_load_linear(ptr st, ptr data, int64 len) -> void {
+    $var: ptr cx <- rd(st, XS_CX) as ptr;
+    $if (module_open(cx, data, len) != 0 || rd(cx, C_ERRORS) > 0) { xr_refuse("verification of the container failed"); }
+    $var: int64 count <- rd(cx, RD_NF);
+    $var: int64 total <- rd(cx, RD_TOTAL);
+    xr_table_of_functions(st, total);
+    wr(cx, B_RPOS, rd(cx, RD_BODY));
+    $var: int64 k <- 0;
+    $while (k < count) {
+        $var: int64 mark <- vir_begin(cx, 0);
+        $var: int64 f <- virb_function(cx, total);
+        $if (f < 0) { xr_refuse_at("a function record cannot be read, record", k); }
+        $if (rd(rd(st, XS_FNS) as ptr + f * XR_FN_REC, 0) != 0) { xr_refuse_at("a function with two bodies, function", f); }
+        $if (vir_verify(cx, f) != 0) { xr_refuse_at("verification of the body failed, function", f); }
+        xr_shape(st, f);
+        xr_keep(st, f);
+        vir_end(cx, mark);
+        k <- k + 1;
+    }
+    $if (rd(cx, B_ENTRY) == 0) { xr_refuse("the module is a library: it has no entry"); }
+}
+
+$fn: xr_load(ptr st, ptr data, int64 len) -> void {
+    $var: ptr cx <- rd(st, XS_CX) as ptr;
+    $if (vbf_has_flow(cx, data, len)) { xr_load_core(st, data, len); }
+    $else {
+        $if (rd(cx, C_ERRORS) > 0) { xr_refuse("the container is malformed"); }
+        xr_load_linear(st, data, len);
+    }
+    $var: int64 entry <- rd(cx, B_ENTRY) - 1;
+    $if (entry < 0 || entry >= rd(st, XS_NFN) || rd(rd(st, XS_FNS) as ptr + entry * XR_FN_REC, 0) == 0) { xr_refuse("the entry is not a function of the module"); }
+    $var: ptr mr <- fn_rec(cx, entry);
+    $if (rd(mr, 24) != 2 || rd(mr, 112) != 0 || ty_mach(cx, fn_ptype(mr, 0)) != T_I64 || ty_mach(cx, fn_ptype(mr, 1)) != T_PTR || ty_mach(cx, rd(mr, 16)) != T_I64) {
+        xr_refuse("the entry is not main(int64 argc, ptr argv) -> int64");
+    }
+    wr(st, XS_ENTRY, entry);
+}
+
+$fn: xr_token(ptr st, int64 f) -> int64 {
+    $if (f < 0 || f >= rd(st, XS_NFN)) { xr_refuse_at("a relocation names a function that is not in the module", f); }
+    $ret XR_TOKEN + f * XR_TOKEN_STEP;
+}
+
+# the string pool (read only for the program) and the data image with the addresses they hold
+$fn: xr_image(ptr st) -> void {
+    $var: ptr cx <- rd(st, XS_CX) as ptr;
+    $var: int64 pl <- rd(cx, Y_STR_LEN);
+    $var: ptr pool <- xr_map(pl + 64);
+    mem_copy(pool, rd(cx, Y_STR_BASE) as ptr, pl);
+    $var: int64 gs <- (rd(cx, Y_GSIZE) + 15) & -16;
+    $var: int64 gi <- rd(cx, Y_GINIT);
+    $if (gi < 0 || gi > rd(cx, Y_GSIZE) || gs > XR_MAX_FILE) { xr_refuse("the data image is larger than the executor holds"); }
+    $var: ptr data <- xr_map(gs + 64);
+    $if (gi > 0) { mem_copy(data, rd(cx, Y_GDATA) as ptr, gi); }
+    wr(st, XS_POOL, pool as int64); wr(st, XS_POOLLEN, (pl + 15) & -16);
+    wr(st, XS_DATA, data as int64); wr(st, XS_DATALEN, gs);
+    $var: int64 i <- 0;
+    $while (i < rd(cx, Y_NRELOC)) {
+        $var: int64 at <- rd(rd(cx, Y_RELOC) as ptr, i * 16);
+        $var: int64 tg <- rd(rd(cx, Y_RELOC) as ptr, i * 16 + 8);
+        $var: int64 v <- 0;
+        $if (at >= RELOC_GLOBAL) {
+            $var: int64 off <- at - RELOC_GLOBAL;
+            $if (off < 0 || off + 8 > gs) { xr_refuse("a relocation outside the data image"); }
+            $if (tg >= RELOC_DATA) { $if (tg - RELOC_DATA > gs) { xr_refuse("a relocation target outside the data image"); } v <- (data as int64) + (tg - RELOC_DATA); }
+            $else $if (tg >= RELOC_FN) { v <- xr_token(st, tg - RELOC_FN); }
+            $else { $if (tg < 0 || tg > pl) { xr_refuse("a relocation target outside the pool"); } v <- (pool as int64) + tg; }
+            store_i64(data + off, v);
+        } $else {
+            $if (at < 0 || at + 8 > pl) { xr_refuse("a relocation outside the pool"); }
+            $if (tg >= 8589934592) { v <- xr_token(st, tg - 8589934592); }
+            $else { $if (tg < 0 || tg > pl) { xr_refuse("a relocation target outside the pool"); } v <- (pool as int64) + tg; }
+            store_i64(pool + at, v);
+        }
+        i <- i + 1;
+    }
+}
+
+# ---- the memory of the program ---------------------------------------------------------------------------------------
+$fn: xr_in(int64 a, int64 n, int64 base, int64 size) -> bool { $ret a >= base && n <= size && a - base <= size - n; }
+$fn: xr_ok(ptr st, int64 a, int64 n, int64 write) -> bool {
+    $if (n == 0) { $ret true; }
+    $if (n < 0 || a <= 0) { $ret false; }
+    $if (xr_in(a, n, rd(st, XS_STACK), XR_STACK_BYTES)) { $ret true; }
+    $if (xr_in(a, n, rd(st, XS_DATA), rd(st, XS_DATALEN))) { $ret true; }
+    $var: ptr maps <- rd(st, XS_MAPS) as ptr;
+    $var: int64 i <- rd(st, XS_NMAPS) - 1;
+    $while (i >= 0) {
+        $if (xr_in(a, n, rd(maps, i * 16), rd(maps, i * 16 + 8))) { $ret true; }
+        i <- i - 1;
+    }
+    $if (write == 0 && xr_in(a, n, rd(st, XS_POOL), rd(st, XS_POOLLEN))) { $ret true; }
+    $ret xr_in(a, n, rd(st, XS_ARGMEM), XR_ARG_BYTES);
+}
+$fn: xr_need(ptr st, int64 a, int64 n, int64 write) -> ptr {
+    $if (!xr_ok(st, a, n, write)) {
+        $if (write == 1) { xr_stop_at("a write outside the memory of the program, address", a); }
+        xr_stop_at("a read outside the memory of the program, address", a);
+    }
+    $ret a as ptr;
+}
+$fn: xr_cstring(ptr st, int64 a) -> ptr {
+    $var: int64 i <- 0;
+    $while (i < 4096) {
+        $var: ptr p <- xr_need(st, a + i, 1, 0);
+        $if (load_u8(p) == 0) { $ret a as ptr; }
+        i <- i + 1;
+    }
+    xr_stop("a path without an end");
+    $ret 0 as ptr;
+}
+$fn: xr_add_map(ptr st, int64 a, int64 n) -> void {
+    $var: int64 k <- rd(st, XS_NMAPS);
+    $if (k >= XR_MAX_MAPS) { xr_stop("more mappings than the executor tracks"); }
+    $var: ptr maps <- rd(st, XS_MAPS) as ptr;
+    wr(maps, k * 16, a); wr(maps, k * 16 + 8, n);
+    wr(st, XS_NMAPS, k + 1);
+}
+$fn: xr_mmap(ptr st, int64 addr, int64 n, int64 prot, int64 flags, int64 fd, int64 off) -> int64 {
+    $if ((prot & 4) != 0) { xr_stop("executable memory is refused"); }
+    $if (addr != 0 || (flags & 0x10) != 0) { xr_stop("a mapping at a chosen address is refused"); }
+    $if ((flags & 0x20) == 0) { xr_stop("a mapping of a file is not supported"); }
+    $if (n <= 0) { $ret 0 - 22; }
+    $var: int64 a <- $sys_call(9, 0, n, prot & 3, flags, 0 - 1, 0);
+    $if (a > 0) { xr_add_map(st, a, (n + 4095) & -4096); }
+    $ret a;
+}
+# takes the pages [a, a + len) out of the table when one entry holds them all
+$fn: xr_cut(ptr st, int64 a, int64 len) -> bool {
+    $var: ptr maps <- rd(st, XS_MAPS) as ptr;
+    $var: int64 i <- 0;
+    $while (i < rd(st, XS_NMAPS)) {
+        $var: int64 base <- rd(maps, i * 16);
+        $var: int64 size <- rd(maps, i * 16 + 8);
+        $if (xr_in(a, len, base, size)) {
+            $var: int64 last <- rd(st, XS_NMAPS) - 1;
+            wr(maps, i * 16, rd(maps, last * 16)); wr(maps, i * 16 + 8, rd(maps, last * 16 + 8));
+            wr(st, XS_NMAPS, last);
+            $if (a > base) { xr_add_map(st, base, a - base); }
+            $if (a + len < base + size) { xr_add_map(st, a + len, base + size - (a + len)); }
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+$fn: xr_munmap(ptr st, int64 a, int64 n) -> int64 {
+    $var: int64 len <- (n + 4095) & -4096;
+    $if (n <= 0 || (a & 4095) != 0 || !xr_cut(st, a, len)) { xr_stop_at("unmapping memory that the program did not map, address", a); }
+    $ret $sys_call(11, a, len, 0);
+}
+# protection changes of the program's own mappings: no access (a guard page leaves the table) or read and write
+$fn: xr_mprotect(ptr st, int64 a, int64 n, int64 prot) -> int64 {
+    $var: int64 len <- (n + 4095) & -4096;
+    $if ((prot & 4) != 0) { xr_stop("executable memory is refused (coroutines, and with them generators and routines, build their stack switch from machine code)"); }
+    $if (prot != 0 && prot != 3) { xr_stop_at("this memory protection is refused, value", prot); }
+    $if (n <= 0 || (a & 4095) != 0 || !xr_cut(st, a, len)) { xr_stop_at("changing the protection of memory that the program did not map, address", a); }
+    $if (prot == 3) { xr_add_map(st, a, len); }
+    $ret $sys_call(10, a, len, prot);
+}
+# the system calls that reach the host; anything else stops the program with its number
+$fn: xr_syscall(ptr st, int64 num, ptr a, int64 n) -> int64 {
+    $var: int64 a0 <- rd(a, 0); $var: int64 a1 <- rd(a, 8); $var: int64 a2 <- rd(a, 16);
+    $if (num == 1) { xr_need(st, a1, a2, 0); $ret $sys_call(1, a0, a1, a2); }
+    $if (num == 0) { xr_need(st, a1, a2, 1); $ret $sys_call(0, a0, a1, a2); }
+    $if (num == 9 && n == 1) { $ret xr_mmap(st, 0, a0, 3, 0x22, 0 - 1, 0); }
+    $if (num == 9 && n == 6) { $ret xr_mmap(st, a0, a1, a2, rd(a, 24), rd(a, 32), rd(a, 40)); }
+    $if (num == 11) { $ret xr_munmap(st, a0, a1); }
+    $if (num == 10) { $ret xr_mprotect(st, a0, a1, a2); }
+    $if (num == 60 || num == 231) { $sys_exit(a0); }
+    $if (num == 2) {
+        xr_cstring(st, a0);
+        $var: int64 fd <- $sys_call(2, a0, a1, a2);
+        $if (fd >= 0 && (a1 & 3) != 0) {
+            # a file opened for writing must not be a window into a process (procfs)
+            $var: ptr fs <- xr_map(4096);
+            $if ($sys_call(138, fd, fs as int64, 0) != 0 || rd(fs, 0) == 0x9FA0) { xr_stop("writing into the process file system is refused"); }
+            $sys_call(11, fs as int64, 4096, 0);
+        }
+        $ret fd;
+    }
+    $if (num == 3) { $ret $sys_call(3, a0, 0, 0); }
+    $if (num == 4) { xr_cstring(st, a0); xr_need(st, a1, 144, 1); $ret $sys_call(4, a0, a1, 0); }
+    $if (num == 5) { xr_need(st, a1, 144, 1); $ret $sys_call(5, a0, a1, 0); }
+    $if (num == 8) { $ret $sys_call(8, a0, a1, a2); }
+    $if (num == 24) { $ret $sys_call(24, 0, 0, 0); }
+    $if (num == 39) { $ret $sys_call(39); }
+    $if (num == 186) { $ret $sys_call(186); }
+    $if (num == 228) { xr_need(st, a1, 16, 1); $ret $sys_call(228, a0, a1, 0); }
+    $if (num == 318) { xr_need(st, a0, a1, 1); $ret $sys_call(318, a0, a1, a2); }
+    xr_stop_at("this system call is not passed on by the executor, number", num);
+    $ret 0;
+}
+
+# ---- values ----------------------------------------------------------------------------------------------------------
+$fn: xr_norm(int64 v, int64 ty) -> int64 {
+    $if (ty == T_I64 || ty == T_U64 || ty == T_PTR) { $ret v; }
+    $if (ty == T_U8 || ty == T_BOOL) { $ret v & 0xFF; }
+    $if (ty == T_U32) { $ret v & 0xFFFFFFFF; }
+    $if (ty == T_U16) { $ret v & 0xFFFF; }
+    $if (ty == T_I32) { $var: int64 w <- v & 0xFFFFFFFF; $if ((w & 0x80000000) != 0) { w <- w - 0x100000000; } $ret w; }
+    $if (ty == T_I8) { $var: int64 b <- v & 0xFF; $if ((b & 0x80) != 0) { b <- b - 0x100; } $ret b; }
+    $if (ty == T_I16) { $var: int64 h <- v & 0xFFFF; $if ((h & 0x8000) != 0) { h <- h - 0x10000; } $ret h; }
+    $ret v;
+}
+$fn: xr_ult(int64 a, int64 b) -> bool { $ret (a as uint64) < (b as uint64); }
+$fn: xr_trap(int64 kind) -> void { $sys_exit(132 + kind); }
+$fn: xr_min() -> int64 { $ret 0 - 9223372036854775807 - 1; }
+$fn: xr_arith(int64 op, int64 ty, int64 chk, int64 a, int64 b) -> int64 {
+    $if (op == VO_AND) { $ret a & b; }
+    $if (op == VO_OR) { $ret a | b; }
+    $if (op == VO_XOR) { $ret a ^ b; }
+    $var: int64 r <- 0;
+    $if (op == VO_ADD) { r <- a + b; } $else $if (op == VO_SUB) { r <- a - b; } $else { r <- a * b; }
+    $if (chk != 1) { $ret xr_norm(r, ty); }
+    $if (ty_bits(ty) != 64) { $if (xr_norm(r, ty) != r) { xr_trap(TRAP_OVERFLOW); } $ret r; }
+    $var: bool sgn <- ty_is_signed(ty);
+    $var: bool bad <- false;
+    $if (op == VO_ADD) { $if (sgn) { bad <- ((a ^ r) & (b ^ r)) < 0; } $else { bad <- xr_ult(r, a); } }
+    $else $if (op == VO_SUB) { $if (sgn) { bad <- ((a ^ b) & (a ^ r)) < 0; } $else { bad <- xr_ult(a, b); } }
+    $else $if (a != 0 && b != 0) {
+        $var: uint64 ma <- a as uint64;
+        $var: uint64 mb <- b as uint64;
+        $if (!sgn) { bad <- ((r as uint64) / ma) != mb; }
+        $else {
+            $if (a < 0) { ma <- (0 - a) as uint64; }
+            $if (b < 0) { mb <- (0 - b) as uint64; }
+            $var: uint64 lim <- 0x7FFFFFFFFFFFFFFF as uint64;
+            $if ((a < 0) != (b < 0)) { lim <- lim + (1 as uint64); }
+            bad <- ma > lim / mb;
+        }
+    }
+    $if (bad) { xr_trap(TRAP_OVERFLOW); }
+    $ret r;
+}
+$fn: xr_negated(int64 a, int64 ty, int64 chk) -> int64 {
+    $var: int64 q <- 0 - a;
+    $if (chk == 1) {
+        $if (ty_bits(ty) == 64) { $if (a == xr_min()) { xr_trap(TRAP_OVERFLOW); } }
+        $else $if (xr_norm(q, ty) != q) { xr_trap(TRAP_OVERFLOW); }
+        $ret q;
+    }
+    $ret xr_norm(q, ty);
+}
+$fn: xr_divide(int64 op, int64 ty, int64 mode, int64 a, int64 b) -> int64 {
+    $if (b == 0) { xr_trap(TRAP_DIVZERO); }
+    $if (!ty_is_signed(ty)) {
+        $if (op == VO_REM) { $ret ((a as uint64) % (b as uint64)) as int64; }
+        $ret ((a as uint64) / (b as uint64)) as int64;
+    }
+    $if (b == 0 - 1) {
+        $if (op == VO_REM) { $if (mode == REM_TRUNC) { xr_negated(a, ty, 1); } $ret 0; }
+        $ret xr_negated(a, ty, mode & 1);
+    }
+    $var: uint64 ma <- a as uint64;
+    $var: uint64 mb <- b as uint64;
+    $if (a < 0) { ma <- (0 - a) as uint64; }
+    $if (b < 0) { mb <- (0 - b) as uint64; }
+    $var: int64 q <- (ma / mb) as int64;
+    $if ((a < 0) != (b < 0)) { q <- 0 - q; }
+    $var: int64 rem <- a - q * b;
+    $if (op == VO_DIV) { $ret q; }
+    $if (op == VO_FDIV) { $if (rem != 0 && (rem ^ b) < 0) { $ret q - 1; } $ret q; }
+    $if (mode == REM_TRUNC) { $ret rem; }
+    $if (rem != 0 && (rem ^ b) < 0) { $ret rem + b; }
+    $ret rem;
+}
+$fn: xr_shift(int64 op, int64 ty, int64 a, int64 b) -> int64 {
+    $var: int64 w <- ty_bits(ty);
+    $if (op == VO_SHL) { $if (!xr_ult(b, w)) { $ret 0; } $ret xr_norm(a <&s b, ty); }
+    $if (op == VO_SHR) {
+        $if (ty_is_signed(ty)) { $if (!xr_ult(b, w)) { $ret a >&s 63; } $ret a >&s b; }
+        $if (!xr_ult(b, w)) { $ret 0; }
+        $ret ((a as uint64) >&s b) as int64;
+    }
+    $var: int64 c <- b & 63;
+    $if (w < 64) { c <- (b & 31) % w; }
+    $if (c == 0) { $ret xr_norm(a, ty); }
+    $var: uint64 u <- a as uint64;
+    $if (w < 64) { u <- u & (((1 <&s w) - 1) as uint64); }
+    $if (op == VO_ROR) { c <- w - c; }
+    $ret xr_norm(((u <&s c) | (u >&s (w - c))) as int64, ty);
+}
+$fn: xr_compare(int64 op, int64 ty, int64 a, int64 b) -> int64 {
+    $var: bool r <- false;
+    $if (op == VO_EQ) { r <- a == b; }
+    $else $if (op == VO_NE) { r <- a != b; }
+    $else $if (ty_is_signed(ty)) {
+        $if (op == VO_LT) { r <- a < b; } $else $if (op == VO_LE) { r <- a <= b; } $else $if (op == VO_GT) { r <- a > b; } $else { r <- a >= b; }
+    } $else {
+        $if (op == VO_LT) { r <- xr_ult(a, b); } $else $if (op == VO_LE) { r <- !xr_ult(b, a); } $else $if (op == VO_GT) { r <- xr_ult(b, a); } $else { r <- !xr_ult(a, b); }
+    }
+    $if (r) { $ret 1; }
+    $ret 0;
+}
+# floating point: a value is its bit pattern
+$fn: xr_double(int64 v, int64 ty) -> float64 {
+    $if (ty == T_F32) { $var: float32 s <- bitcast<float32>(v as uint32); $ret s as float64; }
+    $ret __bitcast_f64__(v);
+}
+$fn: xr_single(int64 v) -> float32 { $ret bitcast<float32>(v as uint32); }
+$fn: xr_sbits(float32 f) -> int64 { $ret (bitcast<uint32>(f)) as int64; }
+$fn: xr_predicate(int64 pr, float64 x, float64 y) -> bool {
+    $var: bool uno <- !(x == x) || !(y == y);
+    $if (pr == 7) { $ret !uno; }
+    $if (pr == 8) { $ret uno; }
+    $if (pr <= 6) {
+        $if (uno) { $ret false; }
+        $if (pr == 1) { $ret x == y; }
+        $if (pr == 2) { $ret x > y; }
+        $if (pr == 3) { $ret x >= y; }
+        $if (pr == 4) { $ret x < y; }
+        $if (pr == 5) { $ret x <= y; }
+        $ret !(x == y);
+    }
+    $if (uno) { $ret true; }
+    $if (pr == 9) { $ret x == y; }
+    $if (pr == 10) { $ret x > y; }
+    $if (pr == 11) { $ret x >= y; }
+    $if (pr == 12) { $ret x < y; }
+    $if (pr == 13) { $ret x <= y; }
+    $ret !(x == y);
+}
+$fn: xr_float(int64 op, int64 ty, int64 pred, int64 a, int64 b) -> int64 {
+    $if (op == VO_NEG) { $if (ty == T_F32) { $ret (a ^ 0x80000000) & 0xFFFFFFFF; } $ret a ^ xr_min(); }
+    $if (op >= VO_ADD && op <= VO_DIV) {
+        $if (ty == T_F32) {
+            $var: float32 s <- xr_single(a);
+            $var: float32 t <- xr_single(b);
+            $if (op == VO_ADD) { s <- s + t; } $else $if (op == VO_SUB) { s <- s - t; } $else $if (op == VO_MUL) { s <- s * t; } $else { s <- s / t; }
+            $ret xr_sbits(s);
+        }
+        $var: float64 x <- __bitcast_f64__(a);
+        $var: float64 y <- __bitcast_f64__(b);
+        $if (op == VO_ADD) { x <- x + y; } $else $if (op == VO_SUB) { x <- x - y; } $else $if (op == VO_MUL) { x <- x * y; } $else { x <- x / y; }
+        $ret __bitcast_i64__(x);
+    }
+    $var: int64 pr <- pred;
+    $if (pr == 0) {
+        pr <- 1;
+        $if (op == VO_NE) { pr <- 14; } $else $if (op == VO_LT) { pr <- 4; } $else $if (op == VO_LE) { pr <- 5; } $else $if (op == VO_GT) { pr <- 2; } $else $if (op == VO_GE) { pr <- 3; }
+    }
+    $if (xr_predicate(pr, xr_double(a, ty), xr_double(b, ty))) { $ret 1; }
+    $ret 0;
+}
+$fn: xr_two63() -> float64 { $ret __bitcast_f64__(0x43E0000000000000); }
+# the truncating conversion of the processor: everything outside the signed 64-bit range (and not-a-number) gives the lowest value
+$fn: xr_trunc(float64 x) -> int64 {
+    $if (!(x == x) || x >= xr_two63() || x < (0.0 - xr_two63())) { $ret xr_min(); }
+    $ret x as int64;
+}
+$fn: xr_saturate(float64 x, int64 ty) -> int64 {
+    $var: int64 w <- ty_bits(ty);
+    $if (!(x == x)) { $ret 0; }
+    $if (!ty_is_signed(ty)) {
+        $if (x <= 0.0) { $ret 0; }
+        $if (w < 64) { $var: int64 v <- xr_trunc(x); $var: int64 top <- (1 <&s w) - 1; $if (xr_ult(top, v)) { $ret top; } $ret v; }
+        $if (x >= (xr_two63() + xr_two63())) { $ret 0 - 1; }
+        $if (x >= xr_two63()) { $ret xr_trunc(x - xr_two63()) ^ xr_min(); }
+        $ret xr_trunc(x);
+    }
+    $var: int64 s <- xr_trunc(x);
+    $if (s == xr_min() && x > 0.0) { s <- 9223372036854775807; }
+    $if (w < 64) {
+        $var: int64 hi <- (1 <&s (w - 1)) - 1;
+        $if (s > hi) { s <- hi; }
+        $if (s < 0 - hi - 1) { s <- 0 - hi - 1; }
+    }
+    $ret s;
+}
+$fn: xr_convert(int64 ty, int64 imm, int64 a) -> int64 {
+    $var: int64 sty <- imm & (CAST_SAT - 1);
+    $if (ty_is_float(ty) && ty_is_float(sty)) {
+        $if (sty == T_F32) { $var: float64 wide <- xr_double(a, T_F32); $if (ty == T_F32) { $ret xr_sbits(wide as float32); } $ret __bitcast_i64__(wide); }
+        $if (ty == T_F32) { $ret xr_sbits(__bitcast_f64__(a) as float32); }
+        $ret a;
+    }
+    $if (ty_is_float(ty)) {
+        $if (sty == T_U64) {
+            $if (ty == T_F32) { $ret xr_sbits((a as uint64) as float32); }
+            $ret __bitcast_i64__((a as uint64) as float64);
+        }
+        $if (ty == T_F32) { $ret xr_sbits(a as float32); }
+        $ret __bitcast_i64__(a as float64);
+    }
+    $var: float64 x <- xr_double(a, sty);
+    $if (imm >= CAST_SAT || (!ty_is_signed(ty) && ty_bits(ty) == 64)) {
+        $if (imm < CAST_SAT) {
+            $if (!(x == x) || x <= (0.0 - 1.0) || x >= (xr_two63() + xr_two63())) { xr_trap(TRAP_OVERFLOW); }
+        }
+        $ret xr_saturate(x, ty);
+    }
+    $var: int64 v <- xr_trunc(x);
+    $if (ty_bits(ty) == 64) { $if (v == xr_min()) { xr_trap(TRAP_OVERFLOW); } $ret v; }
+    $if (xr_norm(v, ty) != v) { xr_trap(TRAP_OVERFLOW); }
+    $ret v;
+}
+
+# ---- the atomic operations; there is one thread, so each is the plain operation --------------------------------------
+$fn: xr_atomic(ptr st, int64 sub, int64 ty, ptr a) -> int64 {
+    $if (sub == 6 || sub == 8) { $ret 0; }
+    $var: int64 at <- rd(a, 0);
+    $if (sub >= 9) {
+        # the compiled program stops with an illegal instruction here: the same status
+        $if ((at & 15) != 0) { xr_say("[ERR_VBF_STOPPED] a 128-bit atomic operation on an address that is not 16-byte aligned\n"); $sys_exit(132); }
+        $var: ptr p <- xr_need(st, at, 16, 1);
+        $var: int64 lo <- rd(p, 0);
+        $var: int64 hi <- rd(p, 8);
+        $if (sub == 9 || sub == 10) {
+            $var: int64 hit <- 0;
+            $if (lo == rd(a, 8) && hi == rd(a, 16)) { wr(p, 0, rd(a, 24)); wr(p, 8, rd(a, 32)); hit <- 1; }
+            $if (sub == 10) { $var: ptr o <- xr_need(st, rd(a, 40), 16, 1); wr(o, 0, lo); wr(o, 8, hi); }
+            $ret hit;
+        }
+        $if (sub == 11) { $var: ptr o2 <- xr_need(st, rd(a, 8), 16, 1); wr(o2, 0, lo); wr(o2, 8, hi); $ret 0; }
+        wr(p, 0, rd(a, 8)); wr(p, 8, rd(a, 16));
+        $ret 0;
+    }
+    $var: int64 n <- 4;
+    $var: int64 mt <- T_U32;
+    $if (ty == T_U64) { n <- 8; mt <- T_U64; }
+    $var: int64 wr0 <- 1;
+    $if (sub == 1) { wr0 <- 0; }
+    $var: ptr q <- xr_need(st, at, n, wr0);
+    $var: int64 old <- 0;
+    $if (n == 8) { old <- load_i64(q); } $else { old <- load_u32(q) as int64; }
+    $var: int64 neu <- old;
+    $if (sub == 1) { $ret old; }
+    $if (sub == 2 || sub == 4) { neu <- rd(a, 8); }
+    $else $if (sub == 3) { neu <- old + rd(a, 8); }
+    $else $if (sub == 5) { $if (old == xr_norm(rd(a, 8), mt)) { neu <- rd(a, 16); } }
+    $else { xr_stop_at("unknown atomic operation", sub); }
+    $if (n == 8) { store_i64(q, neu); } $else { store_u32(q, neu as uint32); }
+    $ret old;
+}
+
+# ---- the interpreter ---------------------------------------------------------------------------------------------------
+# a frame: slot s at top - 8 * (1 + s), temporary t below the slots at top - 8 * (slots + t); the frames lie in the stack
+# region of the program, the return information in a table that the program cannot reach
+$fn: xr_enter(ptr st, int64 depth, int64 f, int64 below, int64 nargs) -> int64 {
+    $if (depth >= XR_MAX_DEPTH) { xr_stop("the calls are nested deeper than the executor allows"); }
+    $var: ptr rec <- rd(st, XS_FNS) as ptr + f * XR_FN_REC;
+    $if (rd(rec, 0) == 0) { xr_stop_at("a call of a function without a body (foreign code is not run), function", f); }
+    $var: int64 top <- below;
+    $if (top - rd(rec, 32) < rd(st, XS_STACK)) { xr_stop("the stack of the program is exhausted"); }
+    $if (nargs != rd(rec, 40)) { xr_stop_at("a call with a different number of arguments than the function takes, function", f); }
+    $var: ptr args <- rd(st, XS_ARGS) as ptr;
+    $var: int64 k <- 0;
+    $while (k < nargs) { store_i64((top - 8 * (1 + k)) as ptr, rd(args, k * 8)); k <- k + 1; }
+    $var: ptr c <- rd(st, XS_CTL) as ptr + depth * XR_CTL_REC;
+    wr(st, XS_SERIAL, rd(st, XS_SERIAL) + 1);
+    wr(c, 0, f); wr(c, 8, 0); wr(c, 16, top); wr(c, 24, 0); wr(c, 32, rd(st, XS_SERIAL));
+    $ret top;
+}
+
+$fn: xr_run(ptr st) -> int64 {
+    $var: ptr args <- rd(st, XS_ARGS) as ptr;
+    $var: ptr fns <- rd(st, XS_FNS) as ptr;
+    $var: ptr ctl <- rd(st, XS_CTL) as ptr;
+    $var: int64 depth <- 0;
+    $var: int64 f <- rd(st, XS_ENTRY);
+    $var: int64 top <- xr_enter(st, 0, f, rd(st, XS_STACK) + XR_STACK_BYTES - 64, 2);
+    $var: ptr rec <- fns + f * XR_FN_REC;
+    $var: ptr code <- rd(rec, 0) as ptr;
+    $var: int64 count <- rd(rec, 8);
+    $var: int64 tbase <- top - 8 * rd(rec, 16);
+    $var: int64 pc <- 0;
+    $loop {
+        $if (pc < 0 || pc >= count) { xr_stop_at("execution left the body of function", f); }
+        $var: ptr r <- code + pc * V_REC;
+        pc <- pc + 1;
+        $var: int64 op <- rd(r, 0);
+        $var: int64 ty <- rd(r, 8);
+        $var: int64 dst <- rd(r, 16);
+        $var: int64 a <- rd(r, 24);
+        $var: int64 b <- rd(r, 32);
+        $var: int64 imm <- rd(r, 40);
+        $var: ptr d <- (tbase - 8 * dst) as ptr;
+        $var: int64 va <- 0;
+        $var: int64 vb <- 0;
+        $if (vop_uses_a(op) || (op == VO_RET && a != 0)) { va <- load_i64((tbase - 8 * a) as ptr); }
+        $if (vop_uses_b(op)) { vb <- load_i64((tbase - 8 * b) as ptr); }
+        $if (op == VO_LDLOC) { store_i64(d, load_i64((top - 8 * (1 + imm)) as ptr)); }
+        $else $if (op == VO_STLOC) { store_i64((top - 8 * (1 + imm)) as ptr, va); }
+        $else $if (op == VO_CONST) { store_i64(d, imm); }
+        $else $if (op == VO_COPY) { store_i64(d, va); }
+        $else $if (ty_is_float(ty) && ((op >= VO_ADD && op <= VO_DIV) || op == VO_NEG || (op >= VO_EQ && op <= VO_GE))) { store_i64(d, xr_float(op, ty, imm, va, vb)); }
+        $else $if (op == VO_CAST) {
+            $if (ty_is_float(ty) || ty_is_float(imm & (CAST_SAT - 1))) { store_i64(d, xr_convert(ty, imm, va)); }
+            $else { store_i64(d, xr_norm(va, ty)); }
+        }
+        $else $if (op >= VO_ADD && op <= VO_MUL) { store_i64(d, xr_arith(op, ty, imm, va, vb)); }
+        $else $if (op >= VO_DIV && op <= VO_FDIV) { store_i64(d, xr_divide(op, ty, imm, va, vb)); }
+        $else $if (op >= VO_AND && op <= VO_XOR) { store_i64(d, xr_arith(op, ty, 0, va, vb)); }
+        $else $if (op >= VO_SHL && op <= VO_ROR) { store_i64(d, xr_shift(op, ty, va, vb)); }
+        $else $if (op >= VO_EQ && op <= VO_GE) { store_i64(d, xr_compare(op, ty, va, vb)); }
+        $else $if (op == VO_BRZ) { $if (va == 0) { pc <- imm; } }
+        $else $if (op == VO_BRNZ) { $if (va != 0) { pc <- imm; } }
+        $else $if (op == VO_JMP) { pc <- imm; }
+        $else $if (op == VO_LABEL) { }
+        $else $if (op == VO_LOAD) {
+            $var: int64 w <- ty_bits(ty) / 8;
+            $var: ptr p <- xr_need(st, va, w, 0);
+            $var: int64 v <- 0;
+            $if (w == 8) { v <- load_i64(p); }
+            $else $if (w == 1) { v <- load_u8(p) as int64; }
+            $else $if (w == 4) { v <- load_u32(p) as int64; }
+            $else { v <- (load_u8(p) as int64) | ((load_u8(p + 1) as int64) <&s 8); }
+            $if (ty != T_BOOL && ty != T_F32) { v <- xr_norm(v, ty); }
+            store_i64(d, v);
+        }
+        $else $if (op == VO_STORE) {
+            $var: int64 w2 <- ty_bits(ty) / 8;
+            $var: ptr q <- xr_need(st, va, w2, 1);
+            $if (w2 == 8) { store_i64(q, vb); }
+            $else $if (w2 == 1) { store_u8(q, (vb & 255) as uint8); }
+            $else $if (w2 == 4) { store_u32(q, (vb & 0xFFFFFFFF) as uint32); }
+            $else { store_u8(q, (vb & 255) as uint8); store_u8(q + 1, ((vb >&s 8) & 255) as uint8); }
+        }
+        $else $if (op == VO_ARG) { wr(args, imm * 8, va); }
+        $else $if (op == VO_CALL || op == VO_CALLI) {
+            $var: int64 callee <- imm;
+            $if (op == VO_CALLI) {
+                $var: int64 off <- va - XR_TOKEN;
+                $if (off < 0 || (off % XR_TOKEN_STEP) != 0 || off / XR_TOKEN_STEP >= rd(st, XS_NFN)) { xr_stop_at("an indirect call to a value that is not a function of the module", va); }
+                callee <- off / XR_TOKEN_STEP;
+            }
+            $if (callee < 0 || callee >= rd(st, XS_NFN)) { xr_stop_at("a call of an unknown function", callee); }
+            $var: ptr cur <- ctl + depth * XR_CTL_REC;
+            wr(cur, 8, pc); wr(cur, 24, dst);
+            top <- xr_enter(st, depth + 1, callee, top - rd(rec, 32), b);
+            depth <- depth + 1;
+            f <- callee;
+            rec <- fns + f * XR_FN_REC;
+            code <- rd(rec, 0) as ptr;
+            count <- rd(rec, 8);
+            tbase <- top - 8 * rd(rec, 16);
+            pc <- 0;
+        }
+        $else $if (op == VO_RET) {
+            $if (depth == 0) { $ret va; }
+            depth <- depth - 1;
+            $var: ptr up <- ctl + depth * XR_CTL_REC;
+            f <- rd(up, 0);
+            pc <- rd(up, 8);
+            top <- rd(up, 16);
+            rec <- fns + f * XR_FN_REC;
+            code <- rd(rec, 0) as ptr;
+            count <- rd(rec, 8);
+            tbase <- top - 8 * rd(rec, 16);
+            $if (rd(up, 24) != 0) { store_i64((tbase - 8 * rd(up, 24)) as ptr, va); }
+        }
+        $else $if (op == VO_SYSCALL) {
+            $if (imm == SYS_EXC_SWAP) {
+                $var: ptr cell <- xr_need(st, rd(st, XS_DATA) + rd(rd(st, XS_CX) as ptr, Y_GSIZE) - 16, 8, 1);
+                $var: int64 was <- load_i64(cell);
+                store_i64(cell, rd(args, 0));
+                store_i64(d, was);
+            } $else { store_i64(d, xr_syscall(st, imm, args, b)); }
+        }
+        $else $if (op == VO_LEASLOT) { store_i64(d, top - 8 * (imm + b)); }
+        $else $if (op == VO_STRADDR) { store_i64(d, rd(st, XS_POOL) + imm); }
+        $else $if (op == VO_GADDR) { store_i64(d, rd(st, XS_DATA) + imm); }
+        $else $if (op == VO_FNADDR) { store_i64(d, XR_TOKEN + imm * XR_TOKEN_STEP); }
+        $else $if (op == VO_NEG) { store_i64(d, xr_norm(0 - va, ty)); }
+        $else $if (op == VO_NOT) { store_i64(d, xr_norm(va ^ (0 - 1), ty)); }
+        $else $if (op == VO_LNOT) { store_i64(d, va ^ 1); }
+        $else $if (op == VO_BITCAST) { store_i64(d, xr_norm(va, ty)); }
+        $else $if (op == VO_FSQRT) {
+            $if (imm == 1) { $if (ty == T_F32) { store_i64(d, va & 0x7FFFFFFF); } $else { store_i64(d, va & 0x7FFFFFFFFFFFFFFF); } }
+            $else $if (ty == T_F32) { store_i64(d, xr_sbits(__fsqrt64__(xr_double(va, T_F32)) as float32)); }
+            $else { store_i64(d, __bitcast_i64__(__fsqrt64__(__bitcast_f64__(va)))); }
+        }
+        $else $if (op == VO_MEMCPY) {
+            $if (imm > 0) {
+                $var: ptr from <- xr_need(st, vb, imm, 0);
+                $var: ptr to <- xr_need(st, va, imm, 1);
+                $var: int64 i <- 0;
+                $while (i < imm) { store_u8(to + i, load_u8(from + i)); i <- i + 1; }
+            }
+        }
+        $else $if (op == VO_MEMZERO) {
+            $if (imm > 0) {
+                $var: ptr z <- xr_need(st, va, imm, 1);
+                $var: int64 j <- 0;
+                $while (j < imm) { store_u8(z + j, 0 as uint8); j <- j + 1; }
+            }
+        }
+        $else $if (op == VO_ATOMIC) {
+            $var: int64 res <- xr_atomic(st, imm, ty, args);
+            $if (vir_atomic_result(imm)) { store_i64(d, res); }
+        }
+        $else $if (op == VO_TRAP) {
+            $if (imm < 1 || imm > 5) { xr_stop_at("unknown trap", imm); }
+            xr_trap(imm);
+        }
+        $else $if (op == VO_LAND) {
+            # the record of a handler: the chain link at 0 is the program's; depth, frame serial and landing position follow
+            $var: ptr h <- xr_need(st, va, 32, 1);
+            wr(h, 8, depth); wr(h, 16, rd(ctl + depth * XR_CTL_REC, 32)); wr(h, 24, XR_TOKEN + imm * XR_TOKEN_STEP);
+        }
+        $else $if (op == VO_JUMPREC) {
+            $var: ptr h2 <- xr_need(st, va, 32, 0);
+            $var: int64 to_depth <- rd(h2, 8);
+            $if (to_depth < 0 || to_depth > depth || rd(ctl + to_depth * XR_CTL_REC, 32) != rd(h2, 16)) { xr_stop("a handler record that belongs to no active frame"); }
+            depth <- to_depth;
+            $var: ptr hc <- ctl + depth * XR_CTL_REC;
+            f <- rd(hc, 0);
+            top <- rd(hc, 16);
+            rec <- fns + f * XR_FN_REC;
+            code <- rd(rec, 0) as ptr;
+            count <- rd(rec, 8);
+            tbase <- top - 8 * rd(rec, 16);
+            $var: int64 land <- rd(h2, 24) - XR_TOKEN;
+            $if (land < 0 || (land % XR_TOKEN_STEP) != 0 || land / XR_TOKEN_STEP >= count) { xr_stop("a handler record with a bad landing position"); }
+            pc <- land / XR_TOKEN_STEP;
+        }
+        $else { xr_stop_at("an operation that the executor does not run", op); }
+    }
+    $ret 0;
+}
+
+# the arguments and the environment of the program: the layout the compiled program gets from the system
+$fn: xr_arguments(ptr st, int64 argc, ptr argv, int64 first) -> int64 {
+    $var: ptr mem <- rd(st, XS_ARGMEM) as ptr;
+    $var: int64 pargc <- argc - first;
+    $var: int64 envc <- 0;
+    $while (load_i64(argv + (argc + 1 + envc) * 8) != 0) { envc <- envc + 1; }
+    $var: int64 vec <- (pargc + envc + 3) * 8;
+    $if (vec >= XR_ARG_BYTES) { xr_stop("the arguments and the environment are too large"); }
+    $var: int64 at <- vec;
+    $var: int64 k <- 0;
+    $var: int64 slot <- 0;
+    $while (k < pargc + envc) {
+        $var: int64 src <- first + k;
+        $if (k >= pargc) { src <- argc + 1 + (k - pargc); }
+        $var: ptr s <- load_i64(argv + src * 8) as ptr;
+        $var: int64 n <- str_len(s) + 1;
+        $if (n > XR_ARG_BYTES - at - 16) { xr_stop("the arguments and the environment are too large"); }
+        mem_copy(mem + at, s, n);
+        store_i64(mem + slot * 8, (mem + at) as int64);
+        at <- at + n;
+        slot <- slot + 1;
+        $if (k == pargc - 1) { store_i64(mem + slot * 8, 0); slot <- slot + 1; }
+        k <- k + 1;
+    }
+    store_i64(mem + slot * 8, 0);
+    $ret pargc;
+}
+
+$fn: container_main(int64 argc, ptr argv) -> int64 {
+    $var: int64 first <- 1;
+    $var: int64 only <- 0;
+    $if (argc > 1) { $var: ptr o <- load_i64(argv + 8) as ptr; $if (name_is(o, str_len(o), "--verify-only")) { only <- 1; first <- 2; } }
+    $if (argc <= first) { xr_say("usage: container_run [--verify-only] file [arguments]\n"); $ret 2; }
+    $var: ptr st <- xr_map(4096);
+    $var: ptr cx <- $sys_mmap(65536) as ptr;
+    init_compiler(cx);
+    wr(st, XS_CX, cx as int64);
+    $var: ptr lenbox <- xr_map(4096);
+    $var: ptr data <- xr_read(st, load_i64(argv + first * 8) as ptr, lenbox);
+    xr_load(st, data, rd(lenbox, 0));
+    xr_image(st);
+    $if (only == 1) { out_str(1, "verified\n"); $ret 0; }
+    wr(st, XS_STACK, xr_map(XR_STACK_BYTES) as int64);
+    wr(st, XS_ARGMEM, xr_map(XR_ARG_BYTES) as int64);
+    wr(st, XS_MAPS, xr_map(XR_MAX_MAPS * 16) as int64);
+    wr(st, XS_CTL, xr_map(XR_MAX_DEPTH * XR_CTL_REC) as int64);
+    wr(st, XS_ARGS, xr_map(XR_MAX_ARGS * 8) as int64);
+    $var: int64 pargc <- xr_arguments(st, argc, argv, first);
+    wr(rd(st, XS_ARGS) as ptr, 0, pargc);
+    wr(rd(st, XS_ARGS) as ptr, 8, rd(st, XS_ARGMEM));
+    $ret xr_run(st);
+}

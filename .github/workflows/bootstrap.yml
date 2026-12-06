@@ -113,7 +113,7 @@ jobs:
         env:
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          found=$(find "$VETRA_ROOT" \( -name '*.private' -o -path '*/vetrac/seal/key' \) -print)
+          found=$(find "$VETRA_ROOT" \( -name '*.private' -o -path '*/vetrac/seal/key' -o -path '*/share/vetra/key' \) -print)
           text=$(grep -rIl -x -e '-----BEGIN VETRA PRIVATE KEY-----' "$VETRA_ROOT" || true)
           if [ -n "$found$text" ]; then echo "::error title=key material in the package::$found $text"; exit 1; fi
           mkdir -p out
@@ -160,6 +160,6 @@ jobs:
             'Both were bootstrapped from the assembly seed and rebuild themselves byte for byte.' \
             '' \
             'Install: sha256sum -c SHA256SUMS, then sudo tar -C /opt -xzf vetra-toolchain-*.tar.gz (the binaries expect /opt/vetra).' \
-            'No key is shipped: make your installation key with sudo /opt/vetra/bin/vetra_key init.' \
+            'No key is shipped: vetra-installer install automatically generates a unique ML-DSA-87 installation key on the target machine.' \
             'Pre-release: not a complete or security reviewed toolchain; see docs/audit in the repository.' > notes.md
           gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md --prerelease

@@ -1,0 +1,572 @@
+$lang: 6;
+# ============================================================================
+# eval: inline & multi-line Vetra code execution (--eval, --eval-expr,
+# --eval-stdin, vetra eval) and interactive REPL (vetra repl / vetra -i).
+# Compiles via vetra_libexec/compl into an ephemeral private scratch directory
+# cleaned up on exit, honouring --profile, -D/--disable, --enable, --preset,
+# -0..-7 stream bindings, SETENV, and -- APP_ARGS.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+$import: ./switches::*;
+
+$fn: eval_starts_top_decl(t: str) -> bool {
+    $if (t.starts_with("$lang:") || t.starts_with("$import:") || t.starts_with("$const:") || t.starts_with("$struct:") || t.starts_with("$enum:") || t.starts_with("$fn:") || t.starts_with("$pub ") || t.starts_with("$impl:") || t.starts_with("$export:")) {
+        $ret true;
+    }
+    $ret false;
+}
+
+$fn: eval_brace_delta(line: str) -> int64 {
+    $var: int64 d <- 0;
+    $var: uint8 q <- 0;
+    $var: uint64 i <- 0;
+    $while (i < line.length) {
+        $var: uint8 b <- line.byte_at(i);
+        $if (q != 0) {
+            $if (b == 92 && i + 1 < line.length) {
+                i <- i + 2;
+                $continue;
+            }
+            $if (b == q) {
+                q <- 0;
+            }
+        } $else {
+            $if (b == 35) {
+                $break;
+            }
+            $if (b == 34 || b == 39) {
+                q <- b;
+            } $elif (b == 123) {
+                d <- d + 1;
+            } $elif (b == 125) {
+                d <- d - 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret d;
+}
+
+$fn: eval_paren_delta(line: str) -> int64 {
+    $var: int64 d <- 0;
+    $var: uint8 q <- 0;
+    $var: uint64 i <- 0;
+    $while (i < line.length) {
+        $var: uint8 b <- line.byte_at(i);
+        $if (q != 0) {
+            $if (b == 92 && i + 1 < line.length) {
+                i <- i + 2;
+                $continue;
+            }
+            $if (b == q) {
+                q <- 0;
+            }
+        } $else {
+            $if (b == 35) {
+                $break;
+            }
+            $if (b == 34 || b == 39) {
+                q <- b;
+            } $elif (b == 40 || b == 91) {
+                d <- d + 1;
+            } $elif (b == 41 || b == 93) {
+                d <- d - 1;
+            }
+        }
+        i <- i + 1;
+    }
+    $ret d;
+}
+
+$fn: eval_helper_block(src: str) -> str {
+    $var: str h <- "";
+    $if (!src.contains("$fn: println(")) {
+        h <- h + "$fn: println(s: str) -> void { $sys_write(1, s.data, s.length as int64); $sys_write(1, \"\\n\", 1); }\n";
+    }
+    $if (!src.contains("$fn: println_i64(")) {
+        h <- h + "$fn: println_i64(v: int64) -> void { $var: str s <- str_from_i64(v); $sys_write(1, s.data, s.length as int64); $sys_write(1, \"\\n\", 1); }\n";
+    }
+    $ret h;
+}
+
+$fn: eval_import_lines(imports: &$list[str]) -> str {
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < imports.len()) {
+        $var: $list[str] mods <- h_split(imports[i], 44);
+        $var: uint64 k <- 0;
+        $while (k < mods.len()) {
+            $var: str m <- trim(mods[k]);
+            $if (m.length > 0) {
+                out <- out + "$import: " + m + ";\n";
+            }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+# wraps inline Vetra code according to --eval-wrap=<auto|stmt|expr|raw>
+$fn: wrap_eval_source(code: str, wrap: str, imports: &$list[str]) -> str {
+    $var: str imp <- eval_import_lines(imports);
+    $var: str helpers <- eval_helper_block(code);
+    $if (wrap == "raw") {
+        $if (code.contains("$lang:")) {
+            $ret code;
+        }
+        $ret "$lang: 6;\n" + imp + code + "\n";
+    }
+    $if (wrap == "expr") {
+        $var: str t <- trim(code);
+        $var: bool is_str <- t.starts_with("\"") || t.starts_with("str_");
+        $var: str out <- "$lang: 6;\n" + imp + helpers + "$fn: main(argc: int64, argv: ptr) -> int64 {\n";
+        $if (is_str) {
+            out <- out + "    println(" + t + ");\n";
+        } $else {
+            out <- out + "    println_i64((" + t + ") as int64);\n";
+        }
+        $ret out + "    $ret 0;\n}\n";
+    }
+    $if (wrap == "stmt") {
+        $ret "$lang: 6;\n" + imp + helpers + "$fn: main(argc: int64, argv: ptr) -> int64 {\n" + code + "\n    $ret 0;\n}\n";
+    }
+    # wrap == "auto"
+    $if (code.contains("$fn: main(") || code.contains("$fn: main (")) {
+        $if (code.contains("$lang:")) {
+            $ret code;
+        }
+        $ret "$lang: 6;\n" + imp + helpers + code + "\n";
+    }
+    $var: $list[str] lines <- h_split(code, 10);
+    $var: str top <- "";
+    $var: str body <- "";
+    $var: bool has_lang <- false;
+    $var: bool in_decl <- false;
+    $var: int64 depth <- 0;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        $var: str tr <- trim(line);
+        i <- i + 1;
+        $if (tr.length == 0) {
+            $continue;
+        }
+        $if (in_decl) {
+            top <- top + line + "\n";
+            depth <- depth + eval_brace_delta(line);
+            $if (depth <= 0) {
+                in_decl <- false;
+                depth <- 0;
+            }
+            $continue;
+        }
+        $if (eval_starts_top_decl(tr)) {
+            $if (tr.starts_with("$lang:")) {
+                has_lang <- true;
+            }
+            top <- top + line + "\n";
+            $var: int64 d <- eval_brace_delta(line);
+            $if (d > 0) {
+                in_decl <- true;
+                depth <- d;
+            }
+            $continue;
+        }
+        body <- body + "    " + line + "\n";
+    }
+    $var: str head <- "";
+    $if (!has_lang) {
+        head <- "$lang: 6;\n";
+    }
+    $ret head + imp + helpers + top + "$fn: main(argc: int64, argv: ptr) -> int64 {\n" + body + "    $ret 0;\n}\n";
+}
+
+$fn: eval_scratch_dir(c: &Ctx) -> str {
+    $var: str base <- ctx_env(c, "TMPDIR");
+    $if (base.length == 0) {
+        base <- "/tmp";
+    }
+    $ret h_join(base, "vetra_eval_" + str_from_i64(h_pid()) + "_" + str_from_i64(h_now()));
+}
+
+# compiles and runs a Vetra source snippet in an ephemeral scratch folder
+$fn: eval_compile_and_run(c: &mut Ctx, source: str, sw_args: &$list[str], app_args: &$list[str]) -> int64 {
+    $if (!tool_present(c, "compl")) {
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", "compl is not part of this installation; cannot run --eval");
+    }
+    $var: str dir <- eval_scratch_dir(c);
+    $if (!h_mkdir_all(dir)) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", dir + ": cannot create scratch directory for eval");
+    }
+    $var: str src_path <- h_join(dir, "eval_unit.vtra");
+    $var: str bin_path <- h_join(dir, "eval_bin");
+    $var: $list[uint8] bytes <- h_bytes(source);
+    $if (!h_write_new(src_path, bytes.data, bytes.len(), 384)) {
+        h_remove_tree(dir, 0);
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", src_path + ": cannot write eval source");
+    }
+    $var: $list[str] cargs <- [];
+    $if (c.profile.length > 0) {
+        cargs.push("--profile=" + c.profile);
+    }
+    $var: uint64 i <- 0;
+    $while (i < sw_args.len()) {
+        cargs.push(sw_args[i]);
+        i <- i + 1;
+    }
+    cargs.push(src_path);
+    cargs.push("-o");
+    cargs.push(bin_path);
+    # compile without consuming -0..-7 streams (those belong to the evaluated program)
+    $var: $list[str] saved_streams <- [];
+    i <- 0;
+    $while (i < c.streams.len()) {
+        saved_streams.push(c.streams[i]);
+        c.streams[i] <- "";
+        i <- i + 1;
+    }
+    $var: int64 cstatus <- run_tool(c, "compl", &cargs, c.json == 1);
+    i <- 0;
+    $while (i < saved_streams.len()) {
+        c.streams[i] <- saved_streams[i];
+        i <- i + 1;
+    }
+    $if (cstatus != ST_OK) {
+        h_remove_tree(dir, 0);
+        $ret cstatus;
+    }
+    $var: $list[str] rargs <- [bin_path];
+    i <- 0;
+    $while (i < app_args.len()) {
+        rargs.push(app_args[i]);
+        i <- i + 1;
+    }
+    $var: int64 rstatus <- spawn_with_streams(c, &rargs, false);
+    h_remove_tree(dir, 0);
+    $ret rstatus;
+}
+
+# interactive / multi-line REPL loop (vetra repl / vetra -i / --interactive-after)
+$fn: repl_loop(c: &mut Ctx, seed_decls: str, imports: &$list[str], sw_args: &$list[str], multiline: bool) -> int64 {
+    $var: str acc_decls <- seed_decls;
+    $var: str pending <- "";
+    $var: int64 bdepth <- 0;
+    $var: int64 pdepth <- 0;
+    $var: str raw <- read_all_fd(0, 4194304);
+    $var: $list[str] lines <- h_split(raw, 10);
+    $var: int64 last_status <- ST_OK;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: str line <- lines[i];
+        i <- i + 1;
+        $if (line.ends_with("\r")) {
+            line <- line.slice(0, line.length - 1);
+        }
+        $var: str tr <- trim(line);
+        $if (pending.length == 0 && (tr == ":quit" || tr == ":q" || tr == "exit")) {
+            $break;
+        }
+        $if (pending.length == 0 && tr == ":reset") {
+            acc_decls <- "";
+            $continue;
+        }
+        $if (pending.length == 0 && tr.starts_with("SETENV ")) {
+            $var: $list[str] sa <- [trim(tr.slice(7, tr.length))];
+            setenv_command(c, &sa);
+            $continue;
+        }
+        $if (pending.length == 0 && tr.length == 0) {
+            $continue;
+        }
+        $if (tr.ends_with("\\")) {
+            pending <- pending + line.slice(0, line.length - 1) + "\n";
+            $continue;
+        }
+        pending <- pending + line + "\n";
+        bdepth <- bdepth + eval_brace_delta(line);
+        pdepth <- pdepth + eval_paren_delta(line);
+        $if ((multiline || bdepth > 0 || pdepth > 0) && (bdepth > 0 || pdepth > 0)) {
+            $continue;
+        }
+        $var: str block <- trim(pending);
+        pending <- "";
+        bdepth <- 0;
+        pdepth <- 0;
+        $if (block.length == 0) {
+            $continue;
+        }
+        $if (eval_starts_top_decl(block)) {
+            acc_decls <- acc_decls + block + "\n";
+            $continue;
+        }
+        $var: str full <- wrap_eval_source(acc_decls + block, "auto", imports);
+        $var: $list[str] none <- [];
+        last_status <- eval_compile_and_run(c, full, sw_args, &none);
+    }
+    $ret last_status;
+}
+
+# `vetra eval ...` / `vetra --eval ...` / `vetra --eval-expr ...` / `vetra --eval-stdin`
+$fn: eval_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] snippets <- [];
+    $var: $list[str] imports <- [];
+    $var: $list[str] disabled <- [];
+    $var: $list[str] enabled <- [];
+    $var: $list[str] app_args <- [];
+    $var: uint64 kernel <- 0;
+    $var: str wrap <- "auto";
+    $var: bool from_stdin <- false;
+    $var: bool is_expr <- false;
+    $var: bool multiline <- false;
+    $var: bool interactive_after <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (a == "--") {
+            i <- i + 1;
+            $while (i < args.len()) {
+                app_args.push(args[i]);
+                i <- i + 1;
+            }
+            $break;
+        }
+        $var: int64 got <- take_value(args, &mut i, "--eval", &mut v);
+        $if (got != 0) {
+            $if (got == 2) {
+                $ret bad_flag(c, "--eval needs Vetra source code");
+            }
+            snippets.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--eval-expr", &mut v);
+        $if (got != 0) {
+            $if (got == 2) {
+                $ret bad_flag(c, "--eval-expr needs an expression");
+            }
+            snippets.push(v);
+            is_expr <- true;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--eval-import", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--eval-import needs module names");
+            }
+            imports.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--eval-wrap", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || !(v == "auto" || v == "stmt" || v == "expr" || v == "raw")) {
+                $ret bad_flag(c, "--eval-wrap takes auto, stmt, expr or raw");
+            }
+            wrap <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--disable", &mut v);
+        $if (got == 0) {
+            got <- take_value(args, &mut i, "-D", &mut v);
+        }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--disable (-D) needs switch names");
+            }
+            disabled.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--enable", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--enable needs switch names");
+            }
+            enabled.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--preset", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v != "kernel") {
+                $ret bad_flag(c, "--preset takes kernel");
+            }
+            kernel <- 1;
+            $continue;
+        }
+        $if (a == "--eval-stdin" || a == "-") {
+            from_stdin <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--multiline") {
+            multiline <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--interactive-after") {
+            interactive_after <- true;
+            i <- i + 1;
+            $continue;
+        }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag for eval");
+        }
+        snippets.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: $list[str] sw_args <- [];
+    status <- sw_arguments(c, &disabled, &enabled, kernel, &mut sw_args);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (from_stdin) {
+        $var: str stdin_code <- read_all_fd(0, 4194304);
+        snippets.push(stdin_code);
+    }
+    $if (snippets.len() == 0) {
+        $ret bad_flag(c, "eval needs inline code, --eval-expr, or --eval-stdin");
+    }
+    $var: str combined <- "";
+    i <- 0;
+    $while (i < snippets.len()) {
+        $if (i > 0) {
+            combined <- combined + "\n";
+        }
+        combined <- combined + snippets[i];
+        i <- i + 1;
+    }
+    $if (is_expr && wrap == "auto") {
+        wrap <- "expr";
+    }
+    $var: str wrapped <- wrap_eval_source(combined, wrap, &imports);
+    status <- eval_compile_and_run(c, wrapped, &sw_args, &app_args);
+    $if (status == ST_OK && interactive_after) {
+        $ret repl_loop(c, "", &imports, &sw_args, multiline);
+    }
+    $ret status;
+}
+
+# `vetra repl [file.vtra] [--multiline] [--eval-import=...]` / `vetra -i`
+$fn: repl_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] imports <- [];
+    $var: $list[str] disabled <- [];
+    $var: $list[str] enabled <- [];
+    $var: $list[str] app_args <- [];
+    $var: uint64 kernel <- 0;
+    $var: str input_file <- "";
+    $var: bool multiline <- false;
+    $var: bool interactive_after <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (a == "--") {
+            i <- i + 1;
+            $while (i < args.len()) {
+                app_args.push(args[i]);
+                i <- i + 1;
+            }
+            $break;
+        }
+        $var: int64 got <- take_value(args, &mut i, "--eval-import", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--eval-import needs module names");
+            }
+            imports.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--disable", &mut v);
+        $if (got == 0) {
+            got <- take_value(args, &mut i, "-D", &mut v);
+        }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--disable (-D) needs switch names");
+            }
+            disabled.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--enable", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--enable needs switch names");
+            }
+            enabled.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--preset", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v != "kernel") {
+                $ret bad_flag(c, "--preset takes kernel");
+            }
+            kernel <- 1;
+            $continue;
+        }
+        $if (a == "--multiline") {
+            multiline <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--interactive-after") {
+            interactive_after <- true;
+            i <- i + 1;
+            $continue;
+        }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) {
+            $continue;
+        }
+        $if (got == 2) {
+            $ret ST_USAGE;
+        }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag for repl");
+        }
+        $if (input_file.length > 0) {
+            $ret bad_flag(c, "repl takes at most one source file");
+        }
+        input_file <- a;
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: $list[str] sw_args <- [];
+    status <- sw_arguments(c, &disabled, &enabled, kernel, &mut sw_args);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $if (input_file.length > 0) {
+        $var: $list[uint8] data <- [];
+        $if (h_read_file(input_file, 16777216, &mut data) != H_READ_OK) {
+            $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", input_file + ": cannot read source file");
+        }
+        $var: str src <- h_str_range(&data, 0, data.len());
+        $var: str wrapped <- wrap_eval_source(src, "auto", &imports);
+        status <- eval_compile_and_run(c, wrapped, &sw_args, &app_args);
+        $if (status == ST_OK && interactive_after) {
+            $ret repl_loop(c, "", &imports, &sw_args, multiline);
+        }
+        $ret status;
+    }
+    $ret repl_loop(c, "", &imports, &sw_args, multiline);
+}
+
+$export: $all;

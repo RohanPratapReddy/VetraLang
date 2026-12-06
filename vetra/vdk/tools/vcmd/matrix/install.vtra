@@ -1,21 +1,25 @@
 $lang: 6;
-# ============================================================================
-# install: where the helper programs are and how they are started. A helper is a regular file in the folder vetra_libexec beside the running
-# `vetra`; PATH, the current folder and environment variables are never searched. Arguments are passed as a vector, no shell is used.
-# ============================================================================
 
 $import: ../../tool_support/host_io::*;
 $import: ./report::*;
+$import: ./session::*;
 
-# the folder of the running program, from the kernel's record of it; empty when it cannot be read
-$fn: own_folder() -> str {
+$fn: own_exe() -> str {
     $var: int64 buf <- $sys_mmap(8192);
     $var: int64 n <- $sys_call(89, h_cstr("/proc/self/exe"), buf as ptr, 4096);
     $if (n <= 0 || n >= 4096) {
         $ret "";
     }
     store_u8((buf as ptr) + n, 0);
-    $ret h_parent(h_str(buf as ptr));
+    $ret h_str(buf as ptr);
+}
+# the folder of the running program, from the kernel's record of it; empty when it cannot be read
+$fn: own_folder() -> str {
+    $var: str p <- own_exe();
+    $if (p.length == 0) {
+        $ret "";
+    }
+    $ret h_parent(p);
 }
 $fn: current_folder() -> str {
     $var: int64 buf <- $sys_mmap(8192);
@@ -65,6 +69,11 @@ $fn: child_environment(c: &Ctx) -> $list[str] {
         }
         out.push(e);
     }
+    i <- 0;
+    $while (i < c.session_keys.len()) {
+        out.push(c.session_keys[i] + "=" + c.session_vals[i]);
+        i <- i + 1;
+    }
     out.push("PWD=" + current_folder());
     $ret out;
 }
@@ -106,10 +115,150 @@ $fn: spawn(c: &Ctx, args: &$list[str], quiet_output: bool) -> int64 {
     $ret h_wait(child);
 }
 
+# opens a file or /dev/null for stream redirection; returns fd or -1
+$fn: open_stream_target(target: str, is_input: bool) -> int64 {
+    $if (target == "NULL") {
+        $if (is_input) {
+            $ret $sys_open(h_cstr("/dev/null"), 0, 0);
+        }
+        $ret $sys_open(h_cstr("/dev/null"), 1, 0);
+    }
+    $if (is_input) {
+        $ret $sys_open(h_cstr(target), 0, 0);
+    }
+    # O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW = 1 | 64 | 512 | 131072 = 131649
+    $ret $sys_open(h_cstr(target), 131649, 420);
+}
+
+$fn: read_all_fd(fd: int64, limit: uint64) -> str {
+    $var: $list[uint8] out <- [];
+    $var: int64 buf <- $sys_mmap(16384);
+    $loop {
+        $var: int64 n <- $sys_read(fd, buf as ptr, 16384);
+        $if (n <= 0) {
+            $break;
+        }
+        $var: int64 i <- 0;
+        $while (i < n && out.len() < limit) {
+            out.push(load_u8((buf as ptr) + i));
+            i <- i + 1;
+        }
+        $if (out.len() >= limit) {
+            $break;
+        }
+    }
+    $sys_munmap(buf as ptr, 16384);
+    $ret h_str_range(&out, 0, out.len());
+}
+
+# runs args[0] with optional -0..-7 stream bindings (file, SETENV variable capture, or NULL)
+$fn: spawn_with_streams(c: &mut Ctx, args: &$list[str], quiet_output: bool) -> int64 {
+    $if (!has_stream_bindings(c)) {
+        $ret spawn(c, args, quiet_output);
+    }
+    $var: $list[str] env <- child_environment(c);
+    $var: int64 block <- $sys_mmap(((args.len() + env.len() + 2) * 8) as int64);
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        store_i64((block as ptr) + i * 8, h_cstr(args[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64((block as ptr) + args.len() * 8, 0);
+    $var: ptr environment <- (block as ptr) + (args.len() + 1) * 8;
+    i <- 0;
+    $while (i < env.len()) {
+        store_i64(environment + i * 8, h_cstr(env[i]) as int64);
+        i <- i + 1;
+    }
+    store_i64(environment + env.len() * 8, 0);
+    $var: ptr program <- h_cstr(args[0]);
+    # prepare pipes/fds for 0..7
+    $var: $list[int64] child_fds <- [0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1];
+    $var: $list[int64] parent_read_fds <- [0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1, 0 - 1];
+    $var: $list[str] capture_vars <- ["", "", "", "", "", "", "", ""];
+    $var: int64 pbuf <- $sys_mmap(4096);
+    i <- 0;
+    $while (i < 8) {
+        $var: str tgt <- c.streams[i];
+        $if (tgt.length > 0) {
+            $var: str vname <- stream_var_name(c, tgt);
+            $if (vname.length > 0) {
+                $if ($sys_call(22, pbuf as ptr) == 0) {
+                    $var: int64 rfd <- load_u32(pbuf as ptr) as int64;
+                    $var: int64 wfd <- load_u32((pbuf as ptr) + 4) as int64;
+                    $if (i == 0) {
+                        $var: str data <- session_get(c, vname);
+                        $if (data.length > 0) {
+                            h_write_fd(wfd, data.data, data.length);
+                        }
+                        $sys_close(wfd);
+                        child_fds[0] <- rfd;
+                    } $else {
+                        child_fds[i] <- wfd;
+                        parent_read_fds[i] <- rfd;
+                        capture_vars[i] <- vname;
+                    }
+                }
+            } $else {
+                $var: int64 f <- open_stream_target(tgt, i == 0);
+                $if (f >= 0) {
+                    child_fds[i] <- f;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $sys_munmap(pbuf as ptr, 4096);
+    $var: int64 own <- $sys_call(39);
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $sys_call(157, 1, 15, 0, 0, 0);
+        $if ($sys_call(110) != own) {
+            $sys_exit(143);
+        }
+        $if (quiet_output && child_fds[1] < 0) {
+            $sys_call(33, 2, 1);
+        }
+        $var: uint64 k <- 0;
+        $while (k < 8) {
+            $if (parent_read_fds[k] >= 0) {
+                $sys_close(parent_read_fds[k]);
+            }
+            $if (child_fds[k] >= 0) {
+                $if (child_fds[k] != k as int64) {
+                    $sys_call(33, child_fds[k], k as int64);
+                    $sys_close(child_fds[k]);
+                }
+            }
+            k <- k + 1;
+        }
+        $sys_call(59, program, block as ptr, environment);
+        $sys_exit(127);
+    }
+    # parent closes child ends and drains any variable-capture pipes
+    i <- 0;
+    $while (i < 8) {
+        $if (child_fds[i] >= 0) {
+            $sys_close(child_fds[i]);
+        }
+        i <- i + 1;
+    }
+    i <- 1;
+    $while (i < 8) {
+        $if (parent_read_fds[i] >= 0) {
+            $var: str cap <- read_all_fd(parent_read_fds[i], 4194304);
+            $sys_close(parent_read_fds[i]);
+            session_set(c, capture_vars[i], cap);
+        }
+        i <- i + 1;
+    }
+    $ret h_wait(child);
+}
+
 # starts the helper `name` with the given arguments; a helper that is not part of this installation is a refusal
 $fn: run_tool(c: &mut Ctx, name: str, args: &$list[str], quiet_output: bool) -> int64 {
     $if (!tool_present(c, name)) {
-        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", name + " is not part of this installation (looked in " + c.tools + "); build it with vcmd/build_front.sh");
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", name + " is not part of this installation (looked in " + c.tools + "); build it with .dmp/.scripts/vdk/tools/vcmd/build_front.sh");
     }
     $var: $list[str] full <- [tool_path(c, name)];
     $var: uint64 i <- 0;
@@ -120,7 +269,7 @@ $fn: run_tool(c: &mut Ctx, name: str, args: &$list[str], quiet_output: bool) -> 
     $if (c.verbose > 1) {
         h_err("vetra: " + full[0] + "\n");
     }
-    $var: int64 status <- spawn(c, &full, quiet_output);
+    $var: int64 status <- spawn_with_streams(c, &full, quiet_output);
     $if (status < 0 || status == 127) {
         $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", name + " could not be started");
     }

@@ -1,0 +1,343 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# sys: low-level arena, string/path utilities, file I/O, and process control
+# written strictly in mvc's systems Vetra subset (zero compl prelude).
+# ============================================================================
+
+# Arena state: 0=base, 8=used, 16=cap, 24=envp, 32=quiet
+$const: int64 MC_BASE <- 0;
+$const: int64 MC_USED <- 8;
+$const: int64 MC_CAP <- 16;
+$const: int64 MC_ENVP <- 24;
+$const: int64 MC_QUIET <- 32;
+$const: int64 MC_CTX_BYTES <- 64;
+
+$fn: mc_rd(ptr p, int64 off) -> int64 { $ret load_i64(p + off); }
+$fn: mc_wr(ptr p, int64 off, int64 v) -> void { store_i64(p + off, v); }
+$fn: mc_rdp(ptr p, int64 off) -> ptr { $ret load_i64(p + off) as ptr; }
+$fn: mc_wrp(ptr p, int64 off, ptr v) -> void { store_i64(p + off, v as int64); }
+
+$fn: mc_init(ptr envp) -> ptr {
+    $var: ptr cx <- $sys_mmap(4096) as ptr;
+    $var: int64 cap <- 16777216; # 16 MiB bump arena for source concatenation
+    $var: ptr mem <- $sys_mmap(cap) as ptr;
+    mc_wrp(cx, MC_BASE, mem);
+    mc_wr(cx, MC_USED, 0);
+    mc_wr(cx, MC_CAP, cap);
+    mc_wrp(cx, MC_ENVP, envp);
+    mc_wr(cx, MC_QUIET, 0);
+    $ret cx;
+}
+
+$fn: mc_alloc(ptr cx, int64 n) -> ptr {
+    $var: int64 aligned <- (n + 7) & (0 - 8);
+    $var: int64 used <- mc_rd(cx, MC_USED);
+    $var: int64 cap <- mc_rd(cx, MC_CAP);
+    $if (used + aligned > cap) {
+        $var: int64 ncap <- cap * 2;
+        $if (ncap < aligned + 65536) { ncap <- aligned + 65536; }
+        $var: ptr nmem <- $sys_mmap(ncap) as ptr;
+        mc_wrp(cx, MC_BASE, nmem);
+        mc_wr(cx, MC_USED, aligned);
+        mc_wr(cx, MC_CAP, ncap);
+        $ret nmem;
+    }
+    $var: ptr out <- mc_rdp(cx, MC_BASE) + used;
+    mc_wr(cx, MC_USED, used + aligned);
+    $ret out;
+}
+
+$fn: mc_len(ptr s) -> int64 {
+    $if (s as int64 == 0) { $ret 0; }
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $ret n;
+}
+
+$fn: mc_copy(ptr dst, ptr src, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) {
+        store_u8(dst + i, load_u8(src + i));
+        i <- i + 1;
+    }
+}
+
+$fn: mc_eq(ptr a, ptr b) -> bool {
+    $var: int64 la <- mc_len(a);
+    $var: int64 lb <- mc_len(b);
+    $if (la != lb) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < la) {
+        $if (load_u8(a + i) != load_u8(b + i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: mc_starts(ptr s, ptr pfx) -> bool {
+    $var: int64 lp <- mc_len(pfx);
+    $if (mc_len(s) < lp) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < lp) {
+        $if (load_u8(s + i) != load_u8(pfx + i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: mc_ends(ptr s, ptr sfx) -> bool {
+    $var: int64 ls <- mc_len(s);
+    $var: int64 lx <- mc_len(sfx);
+    $if (ls < lx) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < lx) {
+        $if (load_u8(s + (ls - lx) + i) != load_u8(sfx + i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: mc_has_char(ptr s, int64 ch) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        $if (load_u8(s + i) as int64 == ch) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: mc_parse_i64(ptr s) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 neg <- 0;
+    $if (load_u8(s) == 45) { neg <- 1; i <- 1; }
+    $var: int64 v <- 0;
+    $while (load_u8(s + i) >= 48 && load_u8(s + i) <= 57) {
+        v <- v * 10 + (load_u8(s + i) as int64 - 48);
+        i <- i + 1;
+    }
+    $if (neg == 1) { $ret 0 - v; }
+    $ret v;
+}
+
+$fn: mc_stat_kind(ptr cx, ptr path) -> int64 {
+    # 0=missing, 1=file, 2=dir, 3=other
+    $var: ptr stbuf <- mc_alloc(cx, 256);
+    $if ($sys_call(262, 0 - 100, path, stbuf, 0) != 0) { $ret 0; }
+    $var: int64 mode <- load_u32(stbuf + 24) as int64;
+    $var: int64 ft <- mode & 61440;
+    $if (ft == 32768) { $ret 1; }
+    $if (ft == 16384) { $ret 2; }
+    $ret 3;
+}
+
+$fn: mc_env_get(ptr envp, ptr name) -> ptr {
+    $var: int64 nl <- mc_len(name);
+    $var: int64 i <- 0;
+    $loop {
+        $var: ptr e <- mc_rdp(envp, i * 8);
+        $if (e as int64 == 0) { $break; }
+        $if (mc_starts(e, name) && load_u8(e + nl) == 61) { $ret e + nl + 1; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+
+$fn: mc_resolve_bin(ptr cx, ptr envp, ptr name) -> ptr {
+    $if (mc_has_char(name, 47)) { $ret name; }
+    $var: ptr penv <- mc_env_get(envp, "PATH");
+    $if (penv as int64 == 0) { penv <- "/usr/local/bin:/usr/bin:/bin"; }
+    $var: int64 n <- mc_len(penv);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 s <- i;
+        $while (i < n && load_u8(penv + i) != 58) { i <- i + 1; }
+        $if (i > s) {
+            $var: ptr dir <- mc_dup(cx, penv + s, i - s);
+            $var: ptr cand <- mc_join(cx, dir, name);
+            $if (mc_is_exec(cand)) { $ret cand; }
+        }
+        i <- i + 1;
+    }
+    $ret name;
+}
+
+$fn: mc_dup(ptr cx, ptr s, int64 n) -> ptr {
+    $var: ptr out <- mc_alloc(cx, n + 1);
+    mc_copy(out, s, n);
+    store_u8(out + n, 0);
+    $ret out;
+}
+
+$fn: mc_cat2(ptr cx, ptr a, ptr b) -> ptr {
+    $var: int64 la <- mc_len(a);
+    $var: int64 lb <- mc_len(b);
+    $var: ptr out <- mc_alloc(cx, la + lb + 1);
+    mc_copy(out, a, la);
+    mc_copy(out + la, b, lb);
+    store_u8(out + la + lb, 0);
+    $ret out;
+}
+
+$fn: mc_cat3(ptr cx, ptr a, ptr b, ptr c) -> ptr {
+    $ret mc_cat2(cx, mc_cat2(cx, a, b), c);
+}
+
+$fn: mc_join(ptr cx, ptr dir, ptr name) -> ptr {
+    $var: int64 ld <- mc_len(dir);
+    $if (ld == 0) { $ret name; }
+    $if (load_u8(dir + ld - 1) == 47) { $ret mc_cat2(cx, dir, name); }
+    $ret mc_cat3(cx, dir, "/", name);
+}
+
+$fn: mc_write_all(int64 fd, ptr p, int64 n) -> bool {
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 w <- $sys_write(fd, p + done, n - done);
+        $if (w <= 0) { $ret false; }
+        done <- done + w;
+    }
+    $ret true;
+}
+
+$fn: mc_out(ptr s) -> void { mc_write_all(1, s, mc_len(s)); }
+$fn: mc_err(ptr s) -> void { mc_write_all(2, s, mc_len(s)); }
+
+$fn: mc_log(ptr cx, ptr s) -> void {
+    $if (mc_rd(cx, MC_QUIET) == 0) {
+        mc_err("[mvc-cmd] ");
+        mc_err(s);
+        mc_err("\n");
+    }
+}
+
+$fn: mc_i64_str(ptr cx, int64 v) -> ptr {
+    $var: ptr tmp <- mc_alloc(cx, 32);
+    $if (v == 0) { store_u8(tmp, 48); store_u8(tmp + 1, 0); $ret tmp; }
+    $var: int64 neg <- 0;
+    $var: int64 x <- v;
+    $if (x < 0) { neg <- 1; x <- 0 - x; }
+    $var: int64 k <- 0;
+    $while (x > 0) {
+        store_u8(tmp + k, (48 + (x % 10)) as uint8);
+        x <- x // 10;
+        k <- k + 1;
+    }
+    $var: ptr out <- mc_alloc(cx, k + neg + 2);
+    $var: int64 o <- 0;
+    $if (neg == 1) { store_u8(out, 45); o <- 1; }
+    $var: int64 i <- 0;
+    $while (i < k) {
+        store_u8(out + o + i, load_u8(tmp + (k - 1 - i)));
+        i <- i + 1;
+    }
+    store_u8(out + o + k, 0);
+    $ret out;
+}
+
+$fn: mc_cwd(ptr cx) -> ptr {
+    $var: ptr buf <- mc_alloc(cx, 4096);
+    $var: int64 r <- $sys_call(79, buf, 4096);
+    $if (r <= 1) { $ret "."; }
+    $ret buf;
+}
+
+$fn: mc_pid() -> int64 { $ret $sys_call(39); }
+$fn: mc_exists(ptr path) -> bool { $ret $sys_call(21, path, 0) == 0; }
+$fn: mc_is_exec(ptr path) -> bool { $ret $sys_call(21, path, 1) == 0; }
+
+$fn: mc_mkdir_p(ptr cx, ptr path) -> bool {
+    $var: int64 n <- mc_len(path);
+    $if (n == 0) { $ret false; }
+    $var: int64 i <- 1;
+    $while (i <= n) {
+        $if (i == n || load_u8(path + i) == 47) {
+            $var: ptr part <- mc_dup(cx, path, i);
+            $sys_call(83, part, 493); # mkdir 0755 (ignore EEXIST)
+        }
+        i <- i + 1;
+    }
+    $ret mc_exists(path);
+}
+
+# Reads whole file into arena; writes byte length to *out_len; returns 0 on error
+$fn: mc_read_file(ptr cx, ptr path, ptr out_len) -> ptr {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { mc_wr(out_len, 0, 0); $ret 0 as ptr; }
+    $var: ptr stbuf <- mc_alloc(cx, 256);
+    $var: int64 sz <- 65536;
+    $if ($sys_call(5, fd, stbuf) == 0) {
+        $var: int64 fsz <- load_i64(stbuf + 48);
+        $if (fsz >= 0) { sz <- fsz; }
+    }
+    $var: ptr buf <- mc_alloc(cx, sz + 16);
+    $var: int64 got <- 0;
+    $loop {
+        $var: int64 rem <- sz - got;
+        $if (rem <= 0) { $break; }
+        $var: int64 r <- $sys_read(fd, buf + got, rem);
+        $if (r <= 0) { $break; }
+        got <- got + r;
+    }
+    $sys_close(fd);
+    store_u8(buf + got, 0);
+    mc_wr(out_len, 0, got);
+    $ret buf;
+}
+
+$fn: mc_copy_file(ptr cx, ptr src, ptr dst, int64 mode) -> bool {
+    $var: ptr lb <- mc_alloc(cx, 8);
+    $var: ptr data <- mc_read_file(cx, src, lb);
+    $if (data as int64 == 0) { $ret false; }
+    $var: int64 n <- mc_rd(lb, 0);
+    $sys_call(87, dst); # unlink existing first (safe if running binary)
+    $var: int64 fd <- $sys_open(dst, 577, mode); # O_WRONLY | O_CREAT | O_TRUNC
+    $if (fd < 0) { $ret false; }
+    $var: bool ok <- mc_write_all(fd, data, n);
+    $sys_close(fd);
+    $if (ok) { $sys_call(90, dst, mode); }
+    $ret ok;
+}
+
+$fn: mc_files_equal(ptr cx, ptr a, ptr b) -> bool {
+    $var: ptr la <- mc_alloc(cx, 8);
+    $var: ptr lb <- mc_alloc(cx, 8);
+    $var: ptr da <- mc_read_file(cx, a, la);
+    $var: ptr db <- mc_read_file(cx, b, lb);
+    $if (da as int64 == 0 || db as int64 == 0) { $ret false; }
+    $var: int64 na <- mc_rd(la, 0);
+    $var: int64 nb <- mc_rd(lb, 0);
+    $if (na != nb) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < na) {
+        $if (load_u8(da + i) != load_u8(db + i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# Spawns prog with NULL-terminated argv array; returns exit code (0..255)
+$fn: mc_spawn(ptr cx, ptr prog, ptr argv) -> int64 {
+    $var: int64 pid <- $sys_call(57); # fork
+    $if (pid < 0) { $ret 127; }
+    $if (pid == 0) {
+        $sys_call(59, prog, argv, mc_rdp(cx, MC_ENVP)); # execve
+        $sys_exit(127);
+    }
+    $var: ptr stbuf <- mc_alloc(cx, 16);
+    mc_wr(stbuf, 0, 0);
+    $sys_call(61, pid, stbuf, 0, 0); # wait4
+    $var: int64 raw <- load_i64(stbuf);
+    $ret (raw >&s 8) & 255;
+}
+
+# Replaces current process in-place with prog(argv, envp); returns only on error
+$fn: mc_exec_handoff(ptr cx, ptr prog, ptr argv) -> int64 {
+    $sys_call(59, prog, argv, mc_rdp(cx, MC_ENVP));
+    mc_err("[mvc-cmd] execve handoff failed: ");
+    mc_err(prog);
+    mc_err("\n");
+    $ret 127;
+}
+
+$export: $all;

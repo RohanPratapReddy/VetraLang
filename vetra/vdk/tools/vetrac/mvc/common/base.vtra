@@ -323,7 +323,15 @@ $fn: list_cut(ptr l, int64 n) -> void { wr(l, B_LEN, n * 8); }
 # the whole file as a buffer with a zero byte behind it; the null pointer when it cannot be read
 $fn: read_file(ptr cx, ptr path) -> ptr {
     $var: int64 fd <- $sys_open(path, 0, 0);
-    $if (fd < 0) { $ret 0 as ptr; }
+    $if (fd < 0) { wr(cx, X_TMP_ERR, fd); $ret 0 as ptr; }
+    $var: ptr stbuf <- alloc(cx, 256);
+    $if ($sys_call(5, fd, stbuf) == 0) {
+        wr(cx, X_TMP_DEV, rd(stbuf, 0));
+        wr(cx, X_TMP_INO, rd(stbuf, 8));
+    } $else {
+        wr(cx, X_TMP_DEV, 0);
+        wr(cx, X_TMP_INO, 0);
+    }
     $var: ptr b <- buf_new(cx, 65536);
     $loop {
         buf_reserve(cx, b, 65536);

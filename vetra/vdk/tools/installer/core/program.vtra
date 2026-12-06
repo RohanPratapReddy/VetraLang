@@ -1,0 +1,141 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# program: CLI entry point for `vetra-installer` (vetra/vdk/tools/installer/core)
+# ============================================================================
+
+$import: ./sys;
+$import: ./assemble;
+$import: ./bootstrap;
+$import: ./keygen;
+$import: ./install;
+
+$fn: inst_usage() -> void {
+    in_out("vetra-installer 0.2.0 — pure-Vetra full-ecosystem bootstrap installer\n");
+    in_out("usage: vetra-installer <install|bootstrap|keygen|verify|uninstall|version|help> [OPTIONS]\n\n");
+    in_out("commands:\n");
+    in_out("  install       Bootstrap v0.0.0->v0.0.1->v0.0.2->mvc->mvc-cmd->compl->vcmd->extras, install, generate ML-DSA-87 key, and verify\n");
+    in_out("  bootstrap     Run Stages 0..7 into --work without installing to --prefix\n");
+    in_out("  keygen        Generate or verify the ML-DSA-87 installation key for an existing --prefix\n");
+    in_out("  verify        Run smoke tests against an existing --prefix installation\n");
+    in_out("  uninstall     Strip installation key and remove --prefix and any --bin-dir symlinks\n");
+    in_out("  version       Print installer version\n");
+    in_out("  help          Show this help\n\n");
+    in_out("options:\n");
+    in_out("  --repo=<DIR>              Vetra repository root (default: current directory)\n");
+    in_out("  --prefix=<DIR>            Install prefix (default: $HOME/.local/vetra)\n");
+    in_out("  --bin-dir=<DIR>           Optional dir for atomic symlinks (vetra, vetrac, mvc-cmd)\n");
+    in_out("  --work=<DIR>              Scratch build directory\n");
+    in_out("  --from-stage=<N>          Resume from stage N (0..7) using cached --work artifacts\n");
+    in_out("  --minimal                 Build core chain only (skip optional tools & extras)\n");
+    in_out("  --link-stdlib             Symlink lib/vetra/* to repo instead of copying\n");
+    in_out("  --verify-fixpoint         Enforce byte-for-byte fixpoint checks on mvc and compl\n");
+    in_out("  --no-keygen               Skip installation key generation (for relocatable/container images)\n");
+    in_out("  --key-password-file=<F>   Protect the generated installation private key with passphrase file F (mode 0600)\n");
+    in_out("  --download-index=<HEX>    Optional 32-hex-digit download index recorded in key record.txt\n");
+    in_out("  --no-verify               Skip post-install smoke verification\n");
+    in_out("  --quiet                   Suppress progress banners\n");
+}
+
+$fn: inst_opt(ptr arg, ptr prefix) -> ptr {
+    $if (!in_starts(arg, prefix)) { $ret 0 as ptr; }
+    $ret arg + in_len(prefix);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr envp <- argv + (argc + 1) * 8;
+    $var: ptr cx <- in_init(envp);
+    $if (argc < 2) { inst_usage(); $ret 2; }
+
+    $var: ptr cmd <- in_rdp(argv, 8);
+    $if (in_eq(cmd, "help") || in_eq(cmd, "--help") || in_eq(cmd, "-h")) { inst_usage(); $ret 0; }
+    $if (in_eq(cmd, "version") || in_eq(cmd, "--version")) {
+        in_out("vetra-installer 0.2.0 (pure-Vetra mvc-compiled bootstrap installer)\n");
+        $ret 0;
+    }
+
+    $var: ptr repo <- in_cwd(cx);
+    $var: ptr home <- in_env_get(cx, "HOME");
+    $if (home as int64 == 0) { home <- "/tmp"; }
+    $var: ptr prefix <- in_join(cx, home, ".local/vetra");
+    $var: ptr bin_dir <- 0 as ptr;
+    $var: ptr work_dir <- in_cat2(cx, "/tmp/vetra_install_", in_i64_str(cx, in_pid()));
+    $var: int64 from_stage <- 0;
+    $var: int64 minimal <- 0;
+    $var: int64 link_stdlib <- 0;
+    $var: int64 verify_fp <- 0;
+    $var: int64 do_verify <- 1;
+    $var: int64 do_keygen <- 1;
+    $var: ptr pw_file <- 0 as ptr;
+    $var: ptr dl_idx <- 0 as ptr;
+
+    $var: int64 i <- 2;
+    $while (i < argc) {
+        $var: ptr a <- in_rdp(argv, i * 8);
+        $var: ptr v <- inst_opt(a, "--repo=");
+        $if (v as int64 != 0) { repo <- v; i <- i + 1; $continue; }
+        v <- inst_opt(a, "--prefix=");
+        $if (v as int64 != 0) { prefix <- v; i <- i + 1; $continue; }
+        v <- inst_opt(a, "--bin-dir=");
+        $if (v as int64 != 0) { bin_dir <- v; i <- i + 1; $continue; }
+        v <- inst_opt(a, "--work=");
+        $if (v as int64 != 0) { work_dir <- v; i <- i + 1; $continue; }
+        v <- inst_opt(a, "--from-stage=");
+        $if (v as int64 != 0) { from_stage <- in_parse_i64(v); i <- i + 1; $continue; }
+        $if (in_eq(a, "--minimal")) { minimal <- 1; i <- i + 1; $continue; }
+        $if (in_eq(a, "--link-stdlib")) { link_stdlib <- 1; i <- i + 1; $continue; }
+        $if (in_eq(a, "--verify-fixpoint")) { verify_fp <- 1; i <- i + 1; $continue; }
+        $if (in_eq(a, "--no-keygen")) { do_keygen <- 0; i <- i + 1; $continue; }
+        v <- inst_opt(a, "--key-password-file=");
+        $if (v as int64 != 0) { pw_file <- v; i <- i + 1; $continue; }
+        v <- inst_opt(a, "--download-index=");
+        $if (v as int64 != 0) { dl_idx <- v; i <- i + 1; $continue; }
+        $if (in_eq(a, "--no-verify")) { do_verify <- 0; i <- i + 1; $continue; }
+        $if (in_eq(a, "--quiet")) { in_wr(cx, IN_QUIET, 1); i <- i + 1; $continue; }
+        $if (in_eq(a, "--help") || in_eq(a, "-h")) { inst_usage(); $ret 0; }
+        in_err("[vetra-installer] unknown option: ");
+        in_err(a);
+        in_err("\n");
+        $ret 2;
+    }
+
+    $if (in_eq(cmd, "keygen")) {
+        $ret kg_generate(cx, prefix, pw_file, dl_idx, 0 as ptr);
+    }
+    $if (in_eq(cmd, "verify")) {
+        $if (!in_mkdir_p(cx, work_dir)) { $ret 1; }
+        $ret inst_verify(cx, prefix, work_dir);
+    }
+    $if (in_eq(cmd, "uninstall")) {
+        $ret inst_uninstall(cx, prefix, bin_dir);
+    }
+    $if (in_eq(cmd, "bootstrap") || in_eq(cmd, "install")) {
+        $var: ptr bc <- in_alloc(cx, 128);
+        in_wrp(bc, BC_REPO, repo);
+        in_wrp(bc, BC_WORK, work_dir);
+        in_wr(bc, BC_FROM, from_stage);
+        in_wr(bc, BC_MINIMAL, minimal);
+        in_wr(bc, BC_FIXPT, verify_fp);
+        $var: int64 rc <- bootstrap_run_all(cx, bc);
+        $if (rc != 0) { $ret rc; }
+        $if (in_eq(cmd, "bootstrap")) {
+            in_log(cx, in_cat2(cx, "Bootstrap complete in ", work_dir));
+            $ret 0;
+        }
+        rc <- inst_deploy(cx, bc, prefix, bin_dir, link_stdlib, do_keygen, pw_file, dl_idx);
+        $if (rc != 0) { $ret rc; }
+        $if (do_verify != 0) {
+            rc <- inst_verify(cx, prefix, work_dir);
+            $if (rc != 0) { $ret rc; }
+        }
+        in_out("Vetra ecosystem installed successfully at ");
+        in_out(prefix);
+        in_out("\n");
+        $ret 0;
+    }
+
+    in_err("[vetra-installer] unknown command: ");
+    in_err(cmd);
+    in_err(" (run 'vetra-installer help')\n");
+    $ret 2;
+}

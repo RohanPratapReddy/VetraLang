@@ -1,0 +1,1374 @@
+$lang: 6;
+# ============================================================================
+# shell_ops: cross-platform lexer, parser, and executor for all vcmd
+# pipeline, tee, xargs, redirection, chaining, grouping, SETOPT, and
+# substitution operators.
+#
+# Vetra-native rules:
+# - Variable & command substitution uses `#` (#VAR, #{VAR:-def}, #(...)) and
+#   legacy backticks (`...`); `$`-prefixed Vetra keywords pass through untouched.
+# - Comments use C-style /* ... */ block comments and assembly-style single-line
+#   comments (leading `; ...` or inline `;; ...`); `//` is integer division.
+# - SETOPT uses zero-collision named options (+opt / -opt / opt=on|off).
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$const: uint64 SH_WORD <- 1;
+$const: uint64 SH_OP <- 2;
+
+$struct: ShState {
+    int64 last_exit;
+    bool errexit;
+    bool pipefail;
+    bool nounset;
+    bool trace;
+    bool sandbox;
+    bool noclobber;
+    bool noexec;
+    bool verbose;
+    bool allexport;
+    bool noglob;
+    str script_path;
+    $list[str] script_args;
+}
+
+$fn: sh_state_new(script_path: str, script_args: &$list[str]) -> ShState {
+    $var: $list[str] sa <- [];
+    $var: uint64 i <- 0;
+    $while (i < script_args.len()) {
+        sa.push(script_args[i]);
+        i <- i + 1;
+    }
+    $ret ShState { last_exit: 0, errexit: false, pipefail: false, nounset: false, trace: false, sandbox: false, noclobber: false, noexec: false, verbose: false, allexport: false, noglob: false, script_path: script_path, script_args: sa };
+}
+
+$struct: ShTokens {
+    $list[uint64] kinds;
+    $list[str] texts;
+    $list[uint64] quotes;
+}
+
+$fn: sh_tokens_new() -> ShTokens {
+    $var: $list[uint64] k <- [];
+    $var: $list[str] t <- [];
+    $var: $list[uint64] q <- [];
+    $ret ShTokens { kinds: k, texts: t, quotes: q };
+}
+
+$fn: sh_is_space(b: uint8) -> bool {
+    $ret b == 32 || b == 9 || b == 13;
+}
+
+$fn: sh_is_fd_digit(b: uint8) -> bool {
+    $ret b >= 48 && b <= 55;
+}
+
+# greedy lexer: /* ... */ and leading `;` / inline `;;` comments, operators, quotes, #{...}, #(...), `...`, <(...), >(...)
+$fn: sh_lex(line: str, out: &mut ShTokens, err: &mut str) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- line.length;
+    $while (i < n) {
+        $while (i < n && sh_is_space(line.byte_at(i))) {
+            i <- i + 1;
+        }
+        $if (i >= n) {
+            $break;
+        }
+        $var: uint8 b <- line.byte_at(i);
+        # C-style block comment /* ... */
+        $if (b == 47 && i + 1 < n && line.byte_at(i + 1) == 42) {
+            i <- i + 2;
+            $var: bool closed <- false;
+            $while (i + 1 < n) {
+                $if (line.byte_at(i) == 42 && line.byte_at(i + 1) == 47) {
+                    i <- i + 2;
+                    closed <- true;
+                    $break;
+                }
+                i <- i + 1;
+            }
+            $if (!closed) {
+                *err <- "unterminated /* ... */ comment";
+                $ret false;
+            }
+            $continue;
+        }
+        # assembly-style single-line comment: leading `;` at start of line or inline `;;`
+        $if (b == 59 && (out.kinds.len() == 0 || (i + 1 < n && line.byte_at(i + 1) == 59))) {
+            $break;
+        }
+        # 4-char operator: [0-7]>&[0-7] (e.g. 2>&1, 1>&2)
+        $if (i + 4 <= n && sh_is_fd_digit(b) && line.byte_at(i + 1) == 62 && line.byte_at(i + 2) == 38 && sh_is_fd_digit(line.byte_at(i + 3))) {
+            out.kinds.push(SH_OP);
+            out.texts.push(line.slice(i, i + 4));
+            out.quotes.push(0);
+            i <- i + 4;
+            $continue;
+        }
+        # 3-char operators: <<<, &>>, [0-7]>>, [0-7]<>
+        $if (i + 3 <= n) {
+            $var: str t3 <- line.slice(i, i + 3);
+            $if (t3 == "<<<" || t3 == "&>>" || (sh_is_fd_digit(b) && (line.slice(i + 1, i + 3) == ">>" || line.slice(i + 1, i + 3) == "<>"))) {
+                out.kinds.push(SH_OP);
+                out.texts.push(t3);
+                out.quotes.push(0);
+                i <- i + 3;
+                $continue;
+            }
+        }
+        # 2-char operators: |&, |>, >|, >>, <<, <>, &>, &&, ||, [0-7]>, [0-7]<
+        $if (i + 2 <= n) {
+            $var: str t2 <- line.slice(i, i + 2);
+            $if (t2 == "|&" || t2 == "|>" || t2 == ">|" || t2 == ">>" || t2 == "<<" || t2 == "<>" || t2 == "&>" || t2 == "&&" || t2 == "||") {
+                out.kinds.push(SH_OP);
+                out.texts.push(t2);
+                out.quotes.push(0);
+                i <- i + 2;
+                $continue;
+            }
+            $if (sh_is_fd_digit(b) && (line.byte_at(i + 1) == 62 || line.byte_at(i + 1) == 60)) {
+                out.kinds.push(SH_OP);
+                out.texts.push(t2);
+                out.quotes.push(0);
+                i <- i + 2;
+                $continue;
+            }
+        }
+        # process substitution <(...) or >(...) kept as a single word token
+        $if ((b == 60 || b == 62) && i + 1 < n && line.byte_at(i + 1) == 40) {
+            $var: uint64 start <- i;
+            $var: int64 depth <- 1;
+            i <- i + 2;
+            $while (i < n && depth > 0) {
+                $if (line.byte_at(i) == 40) {
+                    depth <- depth + 1;
+                } $elif (line.byte_at(i) == 41) {
+                    depth <- depth - 1;
+                }
+                i <- i + 1;
+            }
+            $if (depth != 0) {
+                *err <- "unterminated process substitution";
+                $ret false;
+            }
+            out.kinds.push(SH_WORD);
+            out.texts.push(line.slice(start, i));
+            out.quotes.push(0);
+            $continue;
+        }
+        # 1-char operators: |, >, <, ;, &, !, (, ); `{` and `}` only when standalone (not `{}` as in `xargs -I {}`)
+        $if (b == 124 || b == 62 || b == 60 || b == 59 || b == 38 || b == 33 || b == 40 || b == 41) {
+            out.kinds.push(SH_OP);
+            out.texts.push(line.slice(i, i + 1));
+            out.quotes.push(0);
+            i <- i + 1;
+            $continue;
+        }
+        $if (b == 123 && (i + 1 >= n || sh_is_space(line.byte_at(i + 1)))) {
+            out.kinds.push(SH_OP);
+            out.texts.push("{");
+            out.quotes.push(0);
+            i <- i + 1;
+            $continue;
+        }
+        $if (b == 125 && (i + 1 >= n || sh_is_space(line.byte_at(i + 1)) || line.byte_at(i + 1) == 59 || line.byte_at(i + 1) == 62)) {
+            out.kinds.push(SH_OP);
+            out.texts.push("}");
+            out.quotes.push(0);
+            i <- i + 1;
+            $continue;
+        }
+        # word token (may combine unquoted, '...', "...", #{...}, #(...), `...`)
+        $var: $list[uint8] buf <- [];
+        $var: uint64 qmode <- 0;
+        $while (i < n) {
+            $var: uint8 ch <- line.byte_at(i);
+            $if (sh_is_space(ch) || ch == 124 || ch == 62 || ch == 60 || ch == 59 || ch == 38 || ch == 40 || ch == 41) {
+                $break;
+            }
+            # C-style block comment breaks word
+            $if (ch == 47 && i + 1 < n && line.byte_at(i + 1) == 42) {
+                $break;
+            }
+            $if (ch == 39) {
+                # single quote: literal until matching '
+                qmode <- 1;
+                i <- i + 1;
+                $while (i < n && line.byte_at(i) != 39) {
+                    buf.push(line.byte_at(i));
+                    i <- i + 1;
+                }
+                $if (i >= n) {
+                    *err <- "unterminated single quote";
+                    $ret false;
+                }
+                i <- i + 1;
+                $continue;
+            }
+            $if (ch == 34) {
+                # double quote
+                $if (qmode == 0) {
+                    qmode <- 2;
+                }
+                i <- i + 1;
+                $while (i < n && line.byte_at(i) != 34) {
+                    $if (line.byte_at(i) == 92 && i + 1 < n) {
+                        i <- i + 1;
+                    }
+                    buf.push(line.byte_at(i));
+                    i <- i + 1;
+                }
+                $if (i >= n) {
+                    *err <- "unterminated double quote";
+                    $ret false;
+                }
+                i <- i + 1;
+                $continue;
+            }
+            $if (ch == 35 && i + 1 < n && line.byte_at(i + 1) == 123) {
+                # #{ ... } parameter expansion embedded in word
+                $var: int64 depth <- 1;
+                buf.push(35);
+                buf.push(123);
+                i <- i + 2;
+                $while (i < n && depth > 0) {
+                    $var: uint8 cc <- line.byte_at(i);
+                    buf.push(cc);
+                    $if (cc == 123) {
+                        depth <- depth + 1;
+                    } $elif (cc == 125) {
+                        depth <- depth - 1;
+                    }
+                    i <- i + 1;
+                }
+                $if (depth != 0) {
+                    *err <- "unterminated #{...} expansion";
+                    $ret false;
+                }
+                $continue;
+            }
+            $if (ch == 35 && i + 1 < n && line.byte_at(i + 1) == 40) {
+                # #( ... ) command substitution embedded in word
+                $var: int64 depth <- 1;
+                buf.push(35);
+                buf.push(40);
+                i <- i + 2;
+                $while (i < n && depth > 0) {
+                    $var: uint8 cc <- line.byte_at(i);
+                    buf.push(cc);
+                    $if (cc == 40) {
+                        depth <- depth + 1;
+                    } $elif (cc == 41) {
+                        depth <- depth - 1;
+                    }
+                    i <- i + 1;
+                }
+                $if (depth != 0) {
+                    *err <- "unterminated #(...) command substitution";
+                    $ret false;
+                }
+                $continue;
+            }
+            $if (ch == 96) {
+                # `...` backtick command substitution embedded in word
+                buf.push(96);
+                i <- i + 1;
+                $while (i < n && line.byte_at(i) != 96) {
+                    $if (line.byte_at(i) == 92 && i + 1 < n) {
+                        i <- i + 1;
+                    }
+                    buf.push(line.byte_at(i));
+                    i <- i + 1;
+                }
+                $if (i >= n) {
+                    *err <- "unterminated backtick command substitution";
+                    $ret false;
+                }
+                buf.push(96);
+                i <- i + 1;
+                $continue;
+            }
+            $if (ch == 92 && i + 1 < n) {
+                i <- i + 1;
+                buf.push(line.byte_at(i));
+                i <- i + 1;
+                $continue;
+            }
+            buf.push(ch);
+            i <- i + 1;
+        }
+        out.kinds.push(SH_WORD);
+        out.texts.push(h_str_range(&buf, 0, buf.len()));
+        out.quotes.push(qmode);
+    }
+    $ret true;
+}
+
+# lookup #0..#N, #@, ##, #?, SETENV, or host env
+$fn: sh_lookup_var(c: &Ctx, st: &ShState, name: str, found: &mut bool) -> str {
+    $if (name == "?") {
+        *found <- true;
+        $ret str_from_i64(st.last_exit);
+    }
+    $if (name == "0") {
+        *found <- true;
+        $ret st.script_path;
+    }
+    $if (name == "#") {
+        *found <- true;
+        $ret str_from_u64(st.script_args.len());
+    }
+    $if (name == "@") {
+        *found <- true;
+        $var: str joined <- "";
+        $var: uint64 k <- 0;
+        $while (k < st.script_args.len()) {
+            $if (k > 0) {
+                joined <- joined + " ";
+            }
+            joined <- joined + st.script_args[k];
+            k <- k + 1;
+        }
+        $ret joined;
+    }
+    $var: int64 idx <- h_parse_count(name);
+    $if (idx >= 1) {
+        $if ((idx - 1) as uint64 < st.script_args.len()) {
+            *found <- true;
+            $ret st.script_args[(idx - 1) as uint64];
+        }
+        *found <- false;
+        $ret "";
+    }
+    $if (session_has(c, name)) {
+        *found <- true;
+        $ret session_get(c, name);
+    }
+    *found <- false;
+    $ret "";
+}
+
+# resolve external binary via PATH (blocked when sandbox is on)
+$fn: sh_resolve_exec(c: &Ctx, st: &ShState, name: str) -> str {
+    $if (name == "vetra" || name == "vetrac" || name == "grep" || name == "vgrep" || name == "var" || name == "tar" || name == "cat" || name == "head" || name == "tail" || name == "sed" || name == "awk" || name == "nano" || name == "edit" || name == "crypto" || name == "encrypt" || name == "decrypt" || name == "shred" || name == "find" || name == "ln" || name == "readlink") {
+        $ret own_exe();
+    }
+    $if (st.sandbox) {
+        $ret "";
+    }
+    $if (name.contains("/")) {
+        $if ($sys_call(21, h_cstr(name), 1) == 0) {
+            $ret name;
+        }
+        $ret "";
+    }
+    $var: str path_env <- session_get(c, "PATH");
+    $if (path_env.length == 0) {
+        path_env <- "/usr/local/bin:/usr/bin:/bin";
+    }
+    $var: $list[str] dirs <- h_split(path_env, 58);
+    $var: uint64 i <- 0;
+    $while (i < dirs.len()) {
+        $var: str cand <- h_join(dirs[i], name);
+        $if ($sys_call(21, h_cstr(cand), 1) == 0) {
+            $ret cand;
+        }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+# built-in `SETOPT` (zero-collision alternative to Bash `set -euo pipefail`)
+$fn: sh_opt_on_off(b: bool) -> str {
+    $if (b) { $ret "on"; }
+    $ret "off";
+}
+
+$fn: sh_apply_opt(st: &mut ShState, name: str, val: bool) -> bool {
+    $if (name == "strict") {
+        st.errexit <- val;
+        st.nounset <- val;
+        st.pipefail <- val;
+        $ret true;
+    }
+    $if (name == "errexit") { st.errexit <- val; $ret true; }
+    $if (name == "nounset") { st.nounset <- val; $ret true; }
+    $if (name == "pipefail") { st.pipefail <- val; $ret true; }
+    $if (name == "trace" || name == "xtrace") { st.trace <- val; $ret true; }
+    $if (name == "noclobber") { st.noclobber <- val; $ret true; }
+    $if (name == "noexec") { st.noexec <- val; $ret true; }
+    $if (name == "verbose") { st.verbose <- val; $ret true; }
+    $if (name == "allexport") { st.allexport <- val; $ret true; }
+    $if (name == "noglob") { st.noglob <- val; $ret true; }
+    $ret false;
+}
+
+$fn: sh_builtin_setopt(c: &mut Ctx, st: &mut ShState, args: &$list[str]) -> int64 {
+    $if (args.len() <= 1 || (args.len() == 2 && args[1] == "--list")) {
+        h_out("errexit\t" + sh_opt_on_off(st.errexit) + "\n");
+        h_out("nounset\t" + sh_opt_on_off(st.nounset) + "\n");
+        h_out("pipefail\t" + sh_opt_on_off(st.pipefail) + "\n");
+        h_out("trace\t" + sh_opt_on_off(st.trace) + "\n");
+        h_out("noclobber\t" + sh_opt_on_off(st.noclobber) + "\n");
+        h_out("noexec\t" + sh_opt_on_off(st.noexec) + "\n");
+        h_out("verbose\t" + sh_opt_on_off(st.verbose) + "\n");
+        h_out("allexport\t" + sh_opt_on_off(st.allexport) + "\n");
+        h_out("noglob\t" + sh_opt_on_off(st.noglob) + "\n");
+        $ret ST_OK;
+    }
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (a == "--") {
+            $var: $list[str] new_args <- [];
+            i <- i + 1;
+            $while (i < args.len()) {
+                new_args.push(args[i]);
+                i <- i + 1;
+            }
+            st.script_args <- new_args;
+            $ret ST_OK;
+        }
+        $if (a.starts_with("+") && a.length > 1) {
+            $var: str opt <- a.slice(1, a.length);
+            $if (!sh_apply_opt(st, opt, true)) {
+                $ret bad_flag(c, "SETOPT: unknown option " + a);
+            }
+        } $elif (a.starts_with("-") && a.length > 1) {
+            $var: str opt <- a.slice(1, a.length);
+            $if (!sh_apply_opt(st, opt, false)) {
+                $ret bad_flag(c, "SETOPT: unknown option " + a);
+            }
+        } $elif (a.find("=") > 0) {
+            $var: uint64 eq <- a.find("=") as uint64;
+            $var: str opt <- a.slice(0, eq);
+            $var: str v <- a.slice(eq + 1, a.length);
+            $if (!(v == "on" || v == "off" || v == "true" || v == "false")) {
+                $ret bad_flag(c, "SETOPT: " + opt + " takes on or off");
+            }
+            $if (!sh_apply_opt(st, opt, v == "on" || v == "true")) {
+                $ret bad_flag(c, "SETOPT: unknown option " + opt);
+            }
+        } $else {
+            $ret bad_flag(c, "SETOPT: expected +opt, -opt, opt=on|off, --list, or -- args");
+        }
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
+
+# built-in `tee [-a] <file|var|NULL>...`
+$fn: sh_builtin_tee(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool append <- false;
+    $var: $list[str] targets <- [];
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $if (args[i] == "-a" || args[i] == "--append") {
+            append <- true;
+        } $else {
+            targets.push(args[i]);
+        }
+        i <- i + 1;
+    }
+    $var: str data <- read_all_fd(0, 16777216);
+    $if (data.length > 0) {
+        h_write_fd(1, data.data, data.length);
+    }
+    i <- 0;
+    $while (i < targets.len()) {
+        $var: str tgt <- targets[i];
+        $if (tgt == "NULL") {
+            i <- i + 1;
+            $continue;
+        }
+        $if (tgt.starts_with("/dev/fd/")) {
+            $var: int64 pfd <- h_parse_count(tgt.slice(8, tgt.length));
+            $if (pfd < 0) {
+                $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "tee: invalid fd " + tgt);
+            }
+            $if (data.length > 0) {
+                h_write_fd(pfd, data.data, data.length);
+            }
+            i <- i + 1;
+            $continue;
+        }
+        $var: str vname <- stream_var_name(c, tgt);
+        $if (vname.length > 0) {
+            $if (append) {
+                session_set(c, vname, session_get(c, vname) + data);
+            } $else {
+                session_set(c, vname, data);
+            }
+        } $else {
+            $var: int64 flags <- 131649;
+            $if (append) {
+                flags <- 132161;
+            }
+            $var: int64 fd <- $sys_open(h_cstr(tgt), flags, 420);
+            $if (fd < 0) {
+                $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "tee: cannot open " + tgt);
+            }
+            $if (data.length > 0) {
+                h_write_fd(fd, data.data, data.length);
+            }
+            $sys_close(fd);
+        }
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
+
+# replace all occurrences of needle with repl in s
+$fn: sh_replace_all(s: str, needle: str, repl: str) -> str {
+    $if (needle.length == 0) { $ret s; }
+    $var: str out <- "";
+    $var: str rem <- s;
+    $loop {
+        $var: int64 at <- rem.find(needle);
+        $if (at < 0) {
+            $ret out + rem;
+        }
+        out <- out + rem.slice(0, at as uint64) + repl;
+        rem <- rem.slice((at as uint64) + needle.length, rem.length);
+    }
+    $ret out;
+}
+
+# run a concrete argv directly (used by xargs)
+$fn: sh_run_argv(c: &mut Ctx, st: &mut ShState, argv: &$list[str]) -> int64 {
+    $if (argv.len() == 0) { $ret ST_OK; }
+    $if (argv[0] == "echo") {
+        $var: uint64 k <- 1;
+        $while (k < argv.len()) {
+            $if (k > 1) { h_out(" "); }
+            h_out(argv[k]);
+            k <- k + 1;
+        }
+        h_out("\n");
+        $ret ST_OK;
+    }
+    $if (argv[0] == "true") { $ret ST_OK; }
+    $if (argv[0] == "false") { $ret ST_FAILURE; }
+    $var: str exe <- sh_resolve_exec(c, st, argv[0]);
+    $if (exe.length == 0) {
+        $if (st.sandbox) {
+            $ret bad_flag(c, "--vsh-sandbox: external command refused in xargs: " + argv[0]);
+        }
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "xargs: " + argv[0] + ": command not found");
+    }
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $var: $list[str] exec_argv <- [];
+        $if (argv[0] == "grep" || argv[0] == "vgrep") {
+            exec_argv.push("vetra");
+            exec_argv.push("grep");
+            $var: uint64 g <- 1;
+            $while (g < argv.len()) { exec_argv.push(argv[g]); g <- g + 1; }
+        } $elif (argv[0] == "var" || argv[0] == "tar") {
+            exec_argv.push("vetra");
+            exec_argv.push("var");
+            $var: uint64 g <- 1;
+            $while (g < argv.len()) { exec_argv.push(argv[g]); g <- g + 1; }
+        } $elif (argv[0] == "cat" || argv[0] == "head" || argv[0] == "tail" || argv[0] == "sed" || argv[0] == "awk" || argv[0] == "nano" || argv[0] == "edit" || argv[0] == "crypto" || argv[0] == "encrypt" || argv[0] == "decrypt" || argv[0] == "shred" || argv[0] == "find" || argv[0] == "ln" || argv[0] == "readlink") {
+            exec_argv.push("vetra");
+            exec_argv.push(argv[0]);
+            $var: uint64 g <- 1;
+            $while (g < argv.len()) { exec_argv.push(argv[g]); g <- g + 1; }
+        } $else {
+            $var: uint64 g <- 0;
+            $while (g < argv.len()) { exec_argv.push(argv[g]); g <- g + 1; }
+        }
+        $var: $list[str] env <- child_environment(c);
+        $var: int64 block <- $sys_mmap(((exec_argv.len() + env.len() + 2) * 8) as int64);
+        $var: uint64 k <- 0;
+        $while (k < exec_argv.len()) {
+            store_i64((block as ptr) + k * 8, h_cstr(exec_argv[k]) as int64);
+            k <- k + 1;
+        }
+        store_i64((block as ptr) + exec_argv.len() * 8, 0);
+        $var: ptr environment <- (block as ptr) + (exec_argv.len() + 1) * 8;
+        k <- 0;
+        $while (k < env.len()) {
+            store_i64(environment + k * 8, h_cstr(env[k]) as int64);
+            k <- k + 1;
+        }
+        store_i64(environment + env.len() * 8, 0);
+        $sys_call(59, h_cstr(exe), block as ptr, environment);
+        $sys_exit(127);
+    }
+    $ret h_wait(child);
+}
+
+# built-in `xargs [-n N] [-I REPL] [-0] [-r|--no-run-if-empty] [cmd [args...]]`
+$fn: sh_builtin_xargs(c: &mut Ctx, st: &mut ShState, args: &$list[str]) -> int64 {
+    $var: int64 max_args <- 0;
+    $var: str repl_str <- "";
+    $var: bool nul_delim <- false;
+    $var: bool no_empty <- false;
+    $var: $list[str] cmd <- [];
+    $var: uint64 i <- 1;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (cmd.len() == 0 && a == "-0") {
+            nul_delim <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $if (cmd.len() == 0 && (a == "-r" || a == "--no-run-if-empty")) {
+            no_empty <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $if (cmd.len() == 0 && a == "-n" && i + 1 < args.len()) {
+            max_args <- h_parse_count(args[i + 1]);
+            $if (max_args <= 0) { $ret bad_flag(c, "xargs -n takes a positive integer"); }
+            i <- i + 2;
+            $continue;
+        }
+        $if (cmd.len() == 0 && a == "-I" && i + 1 < args.len()) {
+            repl_str <- args[i + 1];
+            i <- i + 2;
+            $continue;
+        }
+        cmd.push(a);
+        i <- i + 1;
+    }
+    $if (cmd.len() == 0) {
+        cmd.push("echo");
+    }
+    $var: str raw <- read_all_fd(0, 16777216);
+    $var: $list[str] items <- [];
+    $if (nul_delim) {
+        $var: $list[str] parts <- h_split(raw, 0);
+        i <- 0;
+        $while (i < parts.len()) {
+            $if (parts[i].length > 0) { items.push(parts[i]); }
+            i <- i + 1;
+        }
+    } $elif (repl_str.length > 0) {
+        $var: $list[str] lines <- h_split(raw, 10);
+        i <- 0;
+        $while (i < lines.len()) {
+            $var: str tr <- trim(lines[i]);
+            $if (tr.length > 0) { items.push(tr); }
+            i <- i + 1;
+        }
+    } $else {
+        $var: uint64 p <- 0;
+        $while (p < raw.length) {
+            $while (p < raw.length && (sh_is_space(raw.byte_at(p)) || raw.byte_at(p) == 10)) { p <- p + 1; }
+            $if (p >= raw.length) { $break; }
+            $var: uint64 stp <- p;
+            $while (p < raw.length && !(sh_is_space(raw.byte_at(p)) || raw.byte_at(p) == 10)) { p <- p + 1; }
+            items.push(raw.slice(stp, p));
+        }
+    }
+    $if (items.len() == 0) {
+        $if (no_empty) { $ret ST_OK; }
+        $ret sh_run_argv(c, st, &cmd);
+    }
+    $var: int64 last_rc <- ST_OK;
+    $if (repl_str.length > 0) {
+        i <- 0;
+        $while (i < items.len()) {
+            $var: $list[str] run_a <- [];
+            $var: uint64 k <- 0;
+            $while (k < cmd.len()) {
+                run_a.push(sh_replace_all(cmd[k], repl_str, items[i]));
+                k <- k + 1;
+            }
+            $var: int64 rc <- sh_run_argv(c, st, &run_a);
+            $if (rc != 0) { last_rc <- rc; }
+            i <- i + 1;
+        }
+        $ret last_rc;
+    }
+    $var: uint64 chunk <- items.len();
+    $if (max_args > 0) {
+        chunk <- max_args as uint64;
+    }
+    i <- 0;
+    $while (i < items.len()) {
+        $var: $list[str] run_a <- [];
+        $var: uint64 k <- 0;
+        $while (k < cmd.len()) { run_a.push(cmd[k]); k <- k + 1; }
+        $var: uint64 taken <- 0;
+        $while (i < items.len() && taken < chunk) {
+            run_a.push(items[i]);
+            i <- i + 1;
+            taken <- taken + 1;
+        }
+        $var: int64 rc <- sh_run_argv(c, st, &run_a);
+        $if (rc != 0) { last_rc <- rc; }
+    }
+    $ret last_rc;
+}
+
+# capture stdout of a command string for #(...) and `...`
+$fn: sh_eval_capture(c: &mut Ctx, st: &mut ShState, cmd: str) -> str {
+    $var: int64 pbuf <- $sys_mmap(4096);
+    $if ($sys_call(22, pbuf as ptr) != 0) {
+        $sys_munmap(pbuf as ptr, 4096);
+        $ret "";
+    }
+    $var: int64 rfd <- load_u32(pbuf as ptr) as int64;
+    $var: int64 wfd <- load_u32((pbuf as ptr) + 4) as int64;
+    $sys_munmap(pbuf as ptr, 4096);
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $sys_close(rfd);
+        $sys_call(33, wfd, 1);
+        $sys_close(wfd);
+        $var: int64 rc <- sh_eval_line(c, st, cmd);
+        $sys_exit(rc);
+    }
+    $sys_close(wfd);
+    $var: str out <- read_all_fd(rfd, 4194304);
+    $sys_close(rfd);
+    h_wait(child);
+    $while (out.length > 0 && (out.ends_with("\n") || out.ends_with("\r"))) {
+        out <- out.slice(0, out.length - 1);
+    }
+    $ret out;
+}
+
+# expand #VAR, #{VAR:-def}, #(cmd), and `cmd` in a word (skipped if single-quoted; `$` untouched)
+$fn: sh_expand_word(c: &mut Ctx, st: &mut ShState, word: str, qmode: uint64, err: &mut str) -> str {
+    $if (qmode == 1) {
+        $ret word;
+    }
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $var: uint64 n <- word.length;
+    $while (i < n) {
+        $var: uint8 b <- word.byte_at(i);
+        # legacy backtick command substitution `...`
+        $if (b == 96) {
+            $var: uint64 start <- i + 1;
+            i <- i + 1;
+            $while (i < n && word.byte_at(i) != 96) {
+                i <- i + 1;
+            }
+            $if (i >= n) {
+                *err <- "unterminated backtick command substitution";
+                $ret "";
+            }
+            $var: str inner <- word.slice(start, i);
+            i <- i + 1;
+            h_push_str(&mut out, sh_eval_capture(c, st, inner));
+            $continue;
+        }
+        # Vetra `#` variable & command substitution
+        $if (b == 35 && i + 1 < n) {
+            $var: uint8 nxt <- word.byte_at(i + 1);
+            $if (nxt == 40) {
+                # #( ... )
+                $var: uint64 start <- i + 2;
+                $var: int64 depth <- 1;
+                i <- i + 2;
+                $while (i < n && depth > 0) {
+                    $if (word.byte_at(i) == 40) { depth <- depth + 1; }
+                    $elif (word.byte_at(i) == 41) { depth <- depth - 1; }
+                    i <- i + 1;
+                }
+                $var: str inner <- word.slice(start, i - 1);
+                h_push_str(&mut out, sh_eval_capture(c, st, inner));
+                $continue;
+            }
+            $if (nxt == 123) {
+                # #{VAR} or #{VAR:-default}
+                $var: uint64 start <- i + 2;
+                $var: uint64 close <- start;
+                $while (close < n && word.byte_at(close) != 125) {
+                    close <- close + 1;
+                }
+                $if (close >= n) {
+                    *err <- "unterminated #{...} expansion";
+                    $ret "";
+                }
+                $var: str spec <- word.slice(start, close);
+                i <- close + 1;
+                $var: int64 sep <- spec.find(":-");
+                $var: str vname <- spec;
+                $var: str defv <- "";
+                $var: bool has_def <- false;
+                $if (sep > 0) {
+                    vname <- spec.slice(0, sep as uint64);
+                    defv <- spec.slice(sep as uint64 + 2, spec.length);
+                    has_def <- true;
+                }
+                $var: bool found <- false;
+                $var: str val <- sh_lookup_var(c, st, vname, &found);
+                $if (!found || val.length == 0) {
+                    $if (has_def) {
+                        val <- defv;
+                    } $elif (st.nounset && !found) {
+                        *err <- "unset variable: " + vname;
+                        $ret "";
+                    }
+                }
+                h_push_str(&mut out, val);
+                $continue;
+            }
+            $if (nxt == 63 || nxt == 64 || nxt == 35 || (nxt >= 48 && nxt <= 57)) {
+                $var: str vname <- word.slice(i + 1, i + 2);
+                $var: bool found <- false;
+                $var: str val <- sh_lookup_var(c, st, vname, &found);
+                $if (!found && st.nounset) {
+                    *err <- "unset variable: #" + vname;
+                    $ret "";
+                }
+                h_push_str(&mut out, val);
+                i <- i + 2;
+                $continue;
+            }
+            $if ((nxt >= 65 && nxt <= 90) || (nxt >= 97 && nxt <= 122) || nxt == 95) {
+                $var: uint64 start <- i + 1;
+                $var: uint64 end <- start;
+                $while (end < n) {
+                    $var: uint8 cc <- word.byte_at(end);
+                    $if ((cc >= 65 && cc <= 90) || (cc >= 97 && cc <= 122) || (cc >= 48 && cc <= 57) || cc == 95) {
+                        end <- end + 1;
+                    } $else {
+                        $break;
+                    }
+                }
+                $var: str vname <- word.slice(start, end);
+                $var: bool found <- false;
+                $var: str val <- sh_lookup_var(c, st, vname, &found);
+                $if (!found && st.nounset) {
+                    *err <- "unset variable: #" + vname;
+                    $ret "";
+                }
+                h_push_str(&mut out, val);
+                i <- end;
+                $continue;
+            }
+        }
+        out.push(b);
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$fn: sh_is_redir_op(op: str) -> bool {
+    $if (op == ">" || op == ">>" || op == "<" || op == "<<" || op == "<<<" || op == "&>" || op == "&>>" || op == "<>" || op == ">|") {
+        $ret true;
+    }
+    $if (op.length == 4 && sh_is_fd_digit(op.byte_at(0)) && op.byte_at(1) == 62 && op.byte_at(2) == 38 && sh_is_fd_digit(op.byte_at(3))) {
+        $ret true;
+    }
+    $if (op.length == 3 && sh_is_fd_digit(op.byte_at(0)) && (op.slice(1, 3) == ">>" || op.slice(1, 3) == "<>")) {
+        $ret true;
+    }
+    $if (op.length == 2 && sh_is_fd_digit(op.byte_at(0)) && (op.byte_at(1) == 62 || op.byte_at(1) == 60)) {
+        $ret true;
+    }
+    $ret false;
+}
+
+# apply redirections in the current (child) process; exits 1 on failure
+$fn: sh_apply_redirs(st: &ShState, redir_ops: &$list[str], redir_tgts: &$list[str]) -> void {
+    $var: uint64 r <- 0;
+    $while (r < redir_ops.len()) {
+        $var: str op <- redir_ops[r];
+        $var: str tgt <- redir_tgts[r];
+        r <- r + 1;
+        # [0-7]>&[0-7] fd duplication (e.g. 2>&1, 1>&2)
+        $if (op.length == 4 && op.byte_at(1) == 62 && op.byte_at(2) == 38) {
+            $var: int64 dst_fd <- (op.byte_at(0) - 48) as int64;
+            $var: int64 src_fd <- (op.byte_at(3) - 48) as int64;
+            $sys_call(33, src_fd, dst_fd);
+            $continue;
+        }
+        $if (op == "<<<") {
+            $var: int64 pbuf <- $sys_mmap(4096);
+            $if ($sys_call(22, pbuf as ptr) == 0) {
+                $var: int64 pr <- load_u32(pbuf as ptr) as int64;
+                $var: int64 pw <- load_u32((pbuf as ptr) + 4) as int64;
+                $var: str line_in <- tgt + "\n";
+                h_write_fd(pw, line_in.data, line_in.length);
+                $sys_close(pw);
+                $sys_call(33, pr, 0);
+                $sys_close(pr);
+            }
+            $sys_munmap(pbuf as ptr, 4096);
+            $continue;
+        }
+        $if (op == "<" || (op.length == 2 && op.byte_at(1) == 60)) {
+            $var: int64 tfd <- 0;
+            $if (op.length == 2) { tfd <- (op.byte_at(0) - 48) as int64; }
+            $var: int64 f <- open_stream_target(tgt, true);
+            $if (f < 0) { $sys_exit(1); }
+            $sys_call(33, f, tfd);
+            $sys_close(f);
+            $continue;
+        }
+        $if (op == "<>" || (op.length == 3 && op.slice(1, 3) == "<>")) {
+            $var: int64 tfd <- 0;
+            $if (op.length == 3) { tfd <- (op.byte_at(0) - 48) as int64; }
+            # O_RDWR | O_CREAT | O_NOFOLLOW = 2 | 64 | 131072 = 131138
+            $var: int64 f <- $sys_open(h_cstr(tgt), 131138, 420);
+            $if (f < 0) { $sys_exit(1); }
+            $sys_call(33, f, tfd);
+            $sys_close(f);
+            $continue;
+        }
+        # output redirection: >, >>, >|, &>, &>>, [0-7]>, [0-7]>>
+        $var: bool is_append <- op == ">>" || op == "&>>" || (op.length == 3 && op.slice(1, 3) == ">>");
+        $var: bool is_clobber <- op == ">|";
+        $var: int64 flags <- 131649; # O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW
+        $if (is_append) {
+            flags <- 132161; # O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW
+        } $elif (st.noclobber && !is_clobber && tgt != "NULL") {
+            # O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW = 131265
+            flags <- 131265;
+        }
+        $var: int64 f <- 0 - 1;
+        $if (tgt == "NULL") {
+            f <- $sys_open(h_cstr("/dev/null"), 1, 0);
+        } $else {
+            f <- $sys_open(h_cstr(tgt), flags, 420);
+        }
+        $if (f < 0) {
+            $if (st.noclobber && !is_clobber && !is_append) {
+                h_err("noclobber: cannot overwrite existing file " + tgt + " (use >| to force)\n");
+            }
+            $sys_exit(1);
+        }
+        $if (op == ">" || op == ">>" || op == ">|") {
+            $sys_call(33, f, 1);
+        } $elif (op == "&>" || op == "&>>") {
+            $sys_call(33, f, 1);
+            $sys_call(33, f, 2);
+        } $elif (sh_is_fd_digit(op.byte_at(0))) {
+            $var: int64 tfd <- (op.byte_at(0) - 48) as int64;
+            $sys_call(33, f, tfd);
+        }
+        $sys_close(f);
+    }
+}
+
+# execute a single simple command with redirections and process substitutions
+$fn: sh_exec_simple(c: &mut Ctx, st: &mut ShState, toks: &ShTokens, from: uint64, to: uint64, in_fd: int64, out_fd: int64, err_to_out: bool) -> int64 {
+    $var: $list[str] argv <- [];
+    $var: $list[str] redir_ops <- [];
+    $var: $list[str] redir_tgts <- [];
+    $var: $list[int64] psub_wfds <- [];
+    $var: $list[int64] psub_pids <- [];
+    $var: uint64 i <- from;
+    $while (i < to) {
+        $if (toks.kinds[i] == SH_OP && sh_is_redir_op(toks.texts[i])) {
+            $var: str op <- toks.texts[i];
+            $if (op.length == 4 && op.byte_at(1) == 62 && op.byte_at(2) == 38) {
+                redir_ops.push(op);
+                redir_tgts.push("");
+                i <- i + 1;
+                $continue;
+            }
+            $if (i + 1 >= to) {
+                $ret bad_flag(c, "redirection " + op + " missing target");
+            }
+            $var: str exp_err <- "";
+            $var: str tgt <- sh_expand_word(c, st, toks.texts[i + 1], toks.quotes[i + 1], &mut exp_err);
+            $if (exp_err.length > 0) {
+                $ret bad_flag(c, exp_err);
+            }
+            redir_ops.push(op);
+            redir_tgts.push(tgt);
+            i <- i + 2;
+            $continue;
+        }
+        $var: str w <- toks.texts[i];
+        # process substitution <(...) -> capture to temp file
+        $if (toks.quotes[i] == 0 && w.starts_with("<(") && w.ends_with(")")) {
+            $var: str inner <- w.slice(2, w.length - 1);
+            $var: str cap <- sh_eval_capture(c, st, inner) + "\n";
+            $var: str ppath <- "/tmp/vetra_psub_" + str_from_i64(h_pid()) + "_" + str_from_u64(i);
+            $var: $list[uint8] cb <- h_bytes(cap);
+            h_write_atomic(ppath, &cb, 384);
+            argv.push(ppath);
+            i <- i + 1;
+            $continue;
+        }
+        # process substitution >(...) -> pipe to background reader child, pass /dev/fd/<wfd>
+        $if (toks.quotes[i] == 0 && w.starts_with(">(") && w.ends_with(")")) {
+            $var: str inner <- w.slice(2, w.length - 1);
+            $var: int64 pbuf <- $sys_mmap(4096);
+            $if ($sys_call(22, pbuf as ptr) == 0) {
+                $var: int64 rfd <- load_u32(pbuf as ptr) as int64;
+                $var: int64 wfd <- load_u32((pbuf as ptr) + 4) as int64;
+                $var: int64 pchild <- h_fork();
+                $if (pchild == 0) {
+                    $sys_close(wfd);
+                    $sys_call(33, rfd, 0);
+                    $sys_close(rfd);
+                    $sys_exit(sh_eval_line(c, st, inner));
+                }
+                $sys_close(rfd);
+                psub_wfds.push(wfd);
+                psub_pids.push(pchild);
+                argv.push("/dev/fd/" + str_from_i64(wfd));
+            }
+            $sys_munmap(pbuf as ptr, 4096);
+            i <- i + 1;
+            $continue;
+        }
+        $var: str exp_err <- "";
+        $var: str ex <- sh_expand_word(c, st, w, toks.quotes[i], &mut exp_err);
+        $if (exp_err.length > 0) {
+            $ret bad_flag(c, exp_err);
+        }
+        argv.push(ex);
+        i <- i + 1;
+    }
+    $if (argv.len() == 0) {
+        $ret ST_OK;
+    }
+    $if (st.trace) {
+        $var: str tr <- "+";
+        i <- 0;
+        $while (i < argv.len()) {
+            tr <- tr + " " + argv[i];
+            i <- i + 1;
+        }
+        h_err(tr + "\n");
+    }
+    # in-process built-ins when not pipelined and no redirections
+    $if (in_fd < 0 && out_fd < 0 && redir_ops.len() == 0) {
+        $if (argv[0] == "SETENV") {
+            $var: $list[str] rest <- [];
+            i <- 1;
+            $while (i < argv.len()) { rest.push(argv[i]); i <- i + 1; }
+            $ret setenv_command(c, &rest);
+        }
+        $if ((argv[0] == "vetra" || argv[0] == "vetrac") && argv.len() >= 2 && argv[1] == "SETENV") {
+            $var: $list[str] rest <- [];
+            i <- 2;
+            $while (i < argv.len()) { rest.push(argv[i]); i <- i + 1; }
+            $ret setenv_command(c, &rest);
+        }
+        $if (argv[0] == "SETOPT") {
+            $ret sh_builtin_setopt(c, st, &argv);
+        }
+        $if (argv[0] == "cd") {
+            $var: str dir <- "";
+            $if (argv.len() >= 2) {
+                dir <- argv[1];
+            } $else {
+                dir <- session_get(c, "HOME");
+            }
+            $if (dir.length == 0 || $sys_call(80, h_cstr(dir)) != 0) {
+                $ret fail(c, "ERR_CLI_CWD_INVALID", "cd: " + dir + ": cannot enter directory");
+            }
+            $ret ST_OK;
+        }
+        $if (argv[0] == "true") { $ret ST_OK; }
+        $if (argv[0] == "false") { $ret ST_FAILURE; }
+    }
+    $var: bool is_builtin <- argv[0] == "tee" || argv[0] == "xargs" || argv[0] == "echo" || argv[0] == "true" || argv[0] == "false" || argv[0] == "SETENV" || argv[0] == "SETOPT" || argv[0] == "cd";
+    $var: str exe <- "";
+    $if (!is_builtin) {
+        exe <- sh_resolve_exec(c, st, argv[0]);
+        $if (exe.length == 0) {
+            $if (st.sandbox) {
+                $ret bad_flag(c, "--vsh-sandbox: external command refused: " + argv[0]);
+            }
+            $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", argv[0] + ": command not found");
+        }
+    }
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $if (in_fd >= 0) {
+            $sys_call(33, in_fd, 0);
+            $sys_close(in_fd);
+        }
+        $if (out_fd >= 0) {
+            $sys_call(33, out_fd, 1);
+            $if (err_to_out) {
+                $sys_call(33, out_fd, 2);
+            }
+            $sys_close(out_fd);
+        }
+        sh_apply_redirs(st, &redir_ops, &redir_tgts);
+        $if (argv[0] == "tee") {
+            $sys_exit(sh_builtin_tee(c, &argv));
+        }
+        $if (argv[0] == "xargs") {
+            $sys_exit(sh_builtin_xargs(c, st, &argv));
+        }
+        $if (argv[0] == "echo") {
+            $var: uint64 k <- 1;
+            $while (k < argv.len()) {
+                $if (k > 1) { h_out(" "); }
+                h_out(argv[k]);
+                k <- k + 1;
+            }
+            h_out("\n");
+            $sys_exit(0);
+        }
+        $if (argv[0] == "true") { $sys_exit(0); }
+        $if (argv[0] == "false") { $sys_exit(1); }
+        $if (argv[0] == "SETENV") {
+            $var: $list[str] rest <- [];
+            $var: uint64 k <- 1;
+            $while (k < argv.len()) { rest.push(argv[k]); k <- k + 1; }
+            $sys_exit(setenv_command(c, &rest));
+        }
+        $if (argv[0] == "SETOPT") {
+            $sys_exit(sh_builtin_setopt(c, st, &argv));
+        }
+        $if (argv[0] == "cd") {
+            $var: str dir <- "";
+            $if (argv.len() >= 2) { dir <- argv[1]; }
+            $if (dir.length == 0 || $sys_call(80, h_cstr(dir)) != 0) { $sys_exit(2); }
+            $sys_exit(0);
+        }
+        $var: $list[str] exec_argv <- [];
+        $if (argv[0] == "grep" || argv[0] == "vgrep") {
+            exec_argv.push("vetra");
+            exec_argv.push("grep");
+            $var: uint64 g <- 1;
+            $while (g < argv.len()) { exec_argv.push(argv[g]); g <- g + 1; }
+        } $elif (argv[0] == "var" || argv[0] == "tar") {
+            exec_argv.push("vetra");
+            exec_argv.push("var");
+            $var: uint64 g <- 1;
+            $while (g < argv.len()) { exec_argv.push(argv[g]); g <- g + 1; }
+        } $elif (argv[0] == "cat" || argv[0] == "head" || argv[0] == "tail" || argv[0] == "sed" || argv[0] == "awk" || argv[0] == "nano" || argv[0] == "edit" || argv[0] == "crypto" || argv[0] == "encrypt" || argv[0] == "decrypt" || argv[0] == "shred" || argv[0] == "find" || argv[0] == "ln" || argv[0] == "readlink") {
+            exec_argv.push("vetra");
+            exec_argv.push(argv[0]);
+            $var: uint64 g <- 1;
+            $while (g < argv.len()) { exec_argv.push(argv[g]); g <- g + 1; }
+        } $else {
+            $var: uint64 g <- 0;
+            $while (g < argv.len()) { exec_argv.push(argv[g]); g <- g + 1; }
+        }
+        $var: $list[str] env <- child_environment(c);
+        $var: int64 block <- $sys_mmap(((exec_argv.len() + env.len() + 2) * 8) as int64);
+        $var: uint64 k <- 0;
+        $while (k < exec_argv.len()) {
+            store_i64((block as ptr) + k * 8, h_cstr(exec_argv[k]) as int64);
+            k <- k + 1;
+        }
+        store_i64((block as ptr) + exec_argv.len() * 8, 0);
+        $var: ptr environment <- (block as ptr) + (exec_argv.len() + 1) * 8;
+        k <- 0;
+        $while (k < env.len()) {
+            store_i64(environment + k * 8, h_cstr(env[k]) as int64);
+            k <- k + 1;
+        }
+        store_i64(environment + env.len() * 8, 0);
+        $sys_call(59, h_cstr(exe), block as ptr, environment);
+        $sys_exit(127);
+    }
+    $if (in_fd >= 0) { $sys_close(in_fd); }
+    $if (out_fd >= 0) { $sys_close(out_fd); }
+    # close parent copies of process-sub write fds so readers see EOF once main child closes them
+    $var: uint64 p <- 0;
+    $while (p < psub_wfds.len()) {
+        $sys_close(psub_wfds[p]);
+        p <- p + 1;
+    }
+    $var: int64 rc <- h_wait(child);
+    p <- 0;
+    $while (p < psub_pids.len()) {
+        h_wait(psub_pids[p]);
+        p <- p + 1;
+    }
+    $ret rc;
+}
+
+# execute a pipeline: [! ] stage1 (| | |& | |>) stage2 ..., including ( ... ) and { ...; } with trailing redirections
+$fn: sh_exec_pipeline(c: &mut Ctx, st: &mut ShState, toks: &ShTokens, from: uint64, to: uint64) -> int64 {
+    $if (from >= to) {
+        $ret ST_OK;
+    }
+    $var: bool negate <- false;
+    $var: uint64 start <- from;
+    $if (toks.kinds[start] == SH_OP && toks.texts[start] == "!") {
+        negate <- true;
+        start <- start + 1;
+    }
+    # handle subshell ( ... ) or compound { ...; } with optional trailing redirections
+    $if (start < to && toks.kinds[start] == SH_OP && (toks.texts[start] == "(" || toks.texts[start] == "{")) {
+        $var: str open_tok <- toks.texts[start];
+        $var: str close_tok <- ")";
+        $if (open_tok == "{") { close_tok <- "}"; }
+        $var: uint64 depth <- 1;
+        $var: uint64 end <- start + 1;
+        $while (end < to && depth > 0) {
+            $if (toks.kinds[end] == SH_OP && toks.texts[end] == open_tok) { depth <- depth + 1; }
+            $elif (toks.kinds[end] == SH_OP && toks.texts[end] == close_tok) { depth <- depth - 1; }
+            $if (depth > 0) { end <- end + 1; }
+        }
+        # collect any trailing redirections after ) or }
+        $var: $list[str] r_ops <- [];
+        $var: $list[str] r_tgts <- [];
+        $var: uint64 rpos <- end + 1;
+        $while (rpos < to) {
+            $if (toks.kinds[rpos] == SH_OP && sh_is_redir_op(toks.texts[rpos])) {
+                $var: str rop <- toks.texts[rpos];
+                $if (rop.length == 4 && rop.byte_at(1) == 62 && rop.byte_at(2) == 38) {
+                    r_ops.push(rop);
+                    r_tgts.push("");
+                    rpos <- rpos + 1;
+                    $continue;
+                }
+                $if (rpos + 1 < to) {
+                    $var: str eerr <- "";
+                    $var: str rtgt <- sh_expand_word(c, st, toks.texts[rpos + 1], toks.quotes[rpos + 1], &mut eerr);
+                    $if (eerr.length > 0) { $ret bad_flag(c, eerr); }
+                    r_ops.push(rop);
+                    r_tgts.push(rtgt);
+                    rpos <- rpos + 2;
+                    $continue;
+                }
+            }
+            rpos <- rpos + 1;
+        }
+        $var: int64 rc <- ST_OK;
+        $if (open_tok == "(" || r_ops.len() > 0) {
+            $var: int64 sub <- h_fork();
+            $if (sub == 0) {
+                $if (r_ops.len() > 0) {
+                    sh_apply_redirs(st, &r_ops, &r_tgts);
+                }
+                $sys_exit(sh_exec_list(c, st, toks, start + 1, end));
+            }
+            rc <- h_wait(sub);
+        } $else {
+            rc <- sh_exec_list(c, st, toks, start + 1, end);
+        }
+        $if (negate) {
+            $if (rc == 0) { $ret 1; }
+            $ret 0;
+        }
+        $ret rc;
+    }
+    # split into pipeline stages at top-level |, |&, |>
+    $var: $list[uint64] s_from <- [];
+    $var: $list[uint64] s_to <- [];
+    $var: $list[uint64] s_err <- [];
+    $var: uint64 seg <- start;
+    $var: uint64 i <- start;
+    $while (i < to) {
+        $if (toks.kinds[i] == SH_OP && (toks.texts[i] == "|" || toks.texts[i] == "|&" || toks.texts[i] == "|>")) {
+            s_from.push(seg);
+            s_to.push(i);
+            $if (toks.texts[i] == "|&") {
+                s_err.push(1);
+            } $else {
+                s_err.push(0);
+            }
+            seg <- i + 1;
+        }
+        i <- i + 1;
+    }
+    s_from.push(seg);
+    s_to.push(to);
+    s_err.push(0);
+    $var: int64 rc <- ST_OK;
+    $if (s_from.len() == 1) {
+        rc <- sh_exec_simple(c, st, toks, s_from[0], s_to[0], 0 - 1, 0 - 1, false);
+    } $else {
+        $var: int64 prev_read <- 0 - 1;
+        $var: int64 fail_rc <- 0;
+        $var: uint64 k <- 0;
+        $while (k < s_from.len()) {
+            $var: int64 next_read <- 0 - 1;
+            $var: int64 cur_write <- 0 - 1;
+            $if (k + 1 < s_from.len()) {
+                $var: int64 pbuf <- $sys_mmap(4096);
+                $if ($sys_call(22, pbuf as ptr) == 0) {
+                    next_read <- load_u32(pbuf as ptr) as int64;
+                    cur_write <- load_u32((pbuf as ptr) + 4) as int64;
+                }
+                $sys_munmap(pbuf as ptr, 4096);
+            }
+            $var: int64 st_rc <- sh_exec_simple(c, st, toks, s_from[k], s_to[k], prev_read, cur_write, s_err[k] == 1);
+            $if (st_rc != 0) {
+                fail_rc <- st_rc;
+            }
+            rc <- st_rc;
+            prev_read <- next_read;
+            k <- k + 1;
+        }
+        $if (st.pipefail && fail_rc != 0) {
+            rc <- fail_rc;
+        }
+    }
+    $if (negate) {
+        $if (rc == 0) { $ret 1; }
+        $ret 0;
+    }
+    $ret rc;
+}
+
+# execute a list of pipelines joined by ;, &, &&, ||
+$fn: sh_exec_list(c: &mut Ctx, st: &mut ShState, toks: &ShTokens, from: uint64, to: uint64) -> int64 {
+    $var: int64 rc <- ST_OK;
+    $var: uint64 pos <- from;
+    $var: str prev_op <- "";
+    $while (pos < to) {
+        $var: uint64 end <- pos;
+        $var: uint64 pdepth <- 0;
+        $var: uint64 bdepth <- 0;
+        $var: str op <- "";
+        $while (end < to) {
+            $if (toks.kinds[end] == SH_OP) {
+                $var: str t <- toks.texts[end];
+                $if (t == "(") { pdepth <- pdepth + 1; }
+                $elif (t == ")" && pdepth > 0) { pdepth <- pdepth - 1; }
+                $elif (t == "{") { bdepth <- bdepth + 1; }
+                $elif (t == "}" && bdepth > 0) { bdepth <- bdepth - 1; }
+                $elif (pdepth == 0 && bdepth == 0 && (t == ";" || t == "&" || t == "&&" || t == "||")) {
+                    op <- t;
+                    $break;
+                }
+            }
+            end <- end + 1;
+        }
+        $var: bool should_run <- true;
+        $if (prev_op == "&&" && rc != 0) { should_run <- false; }
+        $if (prev_op == "||" && rc == 0) { should_run <- false; }
+        $if (should_run && pos < end) {
+            $if (op == "&") {
+                $var: int64 bg <- h_fork();
+                $if (bg == 0) {
+                    $sys_exit(sh_exec_pipeline(c, st, toks, pos, end));
+                }
+                rc <- ST_OK;
+            } $else {
+                rc <- sh_exec_pipeline(c, st, toks, pos, end);
+            }
+            st.last_exit <- rc;
+        }
+        prev_op <- op;
+        $if (end < to) {
+            pos <- end + 1;
+        } $else {
+            pos <- to;
+        }
+    }
+    $ret rc;
+}
+
+$fn: sh_eval_line(c: &mut Ctx, st: &mut ShState, line: str) -> int64 {
+    $var: ShTokens toks <- sh_tokens_new();
+    $var: str lex_err <- "";
+    $if (!sh_lex(line, &mut toks, &mut lex_err)) {
+        $ret bad_flag(c, "syntax error: " + lex_err);
+    }
+    $if (toks.kinds.len() == 0) {
+        $ret ST_OK;
+    }
+    $ret sh_exec_list(c, st, &toks, 0, toks.kinds.len());
+}
+
+$export: $all;

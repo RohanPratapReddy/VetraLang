@@ -1,6 +1,6 @@
 # [$sync]: [$all]
 # ============================================================================
-# SECTION: exact decimal to binary floating point (was float.vtra)
+# SECTION: exact decimal to binary floating point
 # ============================================================================
 # compl: exact decimal to binary floating point (round to nearest even) with arbitrary-precision integers.
 # A number is an array of 32-bit limbs held in 64-bit words, least significant first; word FL_LIMBS holds the used length.
@@ -1869,6 +1869,125 @@ $const: int64 C_CAPREF <- 3248;
 $const: int64 P_MOVE <- 3256;
 $const: int64 C_CAPADDR <- 3264;
 $const: int64 C_MCAN <- 3224;
+$const: int64 C_SYMPOL <- 4096;
+$const: int64 C_MDEV <- 4104;
+$const: int64 C_MINO <- 4112;
+$const: int64 C_TMP_ERR <- 4120;
+$const: int64 C_TMP_DEV <- 4128;
+$const: int64 C_TMP_INO <- 4136;
+$const: int64 C_LIBPATHS <- 4144;
+$const: int64 C_NLIBP <- 4152;
+
+$fn: lib_path_add(ptr cx, ptr dir) -> void {
+    $if (dir as int64 == 0 || str_len(dir) == 0) { $ret; }
+    $if (rd(cx, C_LIBPATHS) == 0) { wr(cx, C_LIBPATHS, perm_alloc(cx, 32 * 8) as int64); }
+    $var: int64 n <- rd(cx, C_NLIBP);
+    $if (n >= 32) { $ret; }
+    wr(rd(cx, C_LIBPATHS) as ptr, n * 8, dir as int64);
+    wr(cx, C_NLIBP, n + 1);
+}
+
+# resolves symlinks component-by-component with a 40-hop ELOOP limit; returns canonical absolute path or 0 (with C_TMP_ERR set)
+$fn: path_realpath(ptr cx, ptr path) -> ptr {
+    wr(cx, C_TMP_ERR, 0);
+    $if (!host_has_symlinks()) { $ret path_canon(cx, path); }
+    $var: ptr canon <- path_canon(cx, path);
+    $var: int64 n <- str_len(canon);
+    $if (n <= 0) { wr(cx, C_TMP_ERR, 0 - 2); $ret 0 as ptr; }
+    # if still relative (no PWD in env), prepend getcwd
+    $if (load_u8(canon) != 47) {
+        $var: ptr cwdb <- arena_alloc(cx, 4096);
+        $var: int64 gr <- host_getcwd(cwdb, 4096);
+        $if (gr > 1) {
+            $var: int64 cl <- str_len(cwdb);
+            $var: ptr joined <- arena_alloc(cx, cl + n + 4);
+            mem_copy(joined, cwdb, cl);
+            store_u8(joined + cl, 47);
+            mem_copy(joined + cl + 1, canon, n);
+            store_u8(joined + cl + 1 + n, 0);
+            canon <- path_canon(cx, joined);
+            n <- str_len(canon);
+        }
+    }
+    $var: ptr work <- arena_alloc(cx, 8192);
+    $if (n >= 8190) { wr(cx, C_TMP_ERR, 0 - 36); $ret 0 as ptr; }
+    mem_copy(work, canon, n);
+    store_u8(work + n, 0);
+    $var: int64 wlen <- n;
+    $var: ptr out <- arena_alloc(cx, 8192);
+    $var: int64 olen <- 0;
+    $var: ptr stbuf <- arena_alloc(cx, 256);
+    $var: ptr rbuf <- arena_alloc(cx, 4096);
+    $var: int64 hops <- 0;
+    $var: int64 pos <- 0;
+    $if (wlen > 0 && load_u8(work) == 47) { pos <- 1; }
+    $while (pos <= wlen) {
+        $var: int64 s <- pos;
+        $while (pos < wlen && load_u8(work + pos) != 47) { pos <- pos + 1; }
+        $var: int64 sl <- pos - s;
+        $var: int64 next_pos <- pos + 1;
+        $if (sl == 0 || (sl == 1 && load_u8(work + s) == 46)) {
+            pos <- next_pos;
+            $continue;
+        }
+        $if (sl == 2 && load_u8(work + s) == 46 && load_u8(work + s + 1) == 46) {
+            $if (olen > 0) {
+                $while (olen > 0 && load_u8(out + olen - 1) != 47) { olen <- olen - 1; }
+                $if (olen > 0 && load_u8(out + olen - 1) == 47) { olen <- olen - 1; }
+            }
+            pos <- next_pos;
+            $continue;
+        }
+        $if (olen + 1 + sl >= 8190) { wr(cx, C_TMP_ERR, 0 - 36); $ret 0 as ptr; }
+        $var: int64 saved_olen <- olen;
+        store_u8(out + olen, 47); olen <- olen + 1;
+        mem_copy(out + olen, work + s, sl); olen <- olen + sl;
+        store_u8(out + olen, 0);
+        $var: int64 sr <- host_lstat(out, stbuf);
+        $if (sr < 0) {
+            $if (hops > 0) { wr(cx, C_TMP_ERR, 0 - 98); }
+            $else { wr(cx, C_TMP_ERR, sr); }
+            $ret 0 as ptr;
+        }
+        $var: int64 mode <- load_u32(stbuf + 24) as int64;
+        $if ((mode & 61440) == 40960) {
+            $if (rd(cx, C_SYMPOL) == 2) { wr(cx, C_TMP_ERR, 0 - 99); $ret 0 as ptr; }
+            hops <- hops + 1;
+            $if (hops > 40) { wr(cx, C_TMP_ERR, 0 - 40); $ret 0 as ptr; }
+            $var: int64 rl <- host_readlink(out, rbuf, 4095);
+            $if (rl < 0) { wr(cx, C_TMP_ERR, rl); $ret 0 as ptr; }
+            $var: int64 rem_start <- pos;
+            $if (rem_start < wlen && load_u8(work + rem_start) == 47) { rem_start <- rem_start + 1; }
+            $var: int64 rem_len <- 0;
+            $if (rem_start < wlen) { rem_len <- wlen - rem_start; }
+            $var: ptr nwork <- arena_alloc(cx, rl + rem_len + 8);
+            mem_copy(nwork, rbuf, rl);
+            $var: int64 nw <- rl;
+            $if (rem_len > 0) {
+                $if (nw > 0 && load_u8(nwork + nw - 1) != 47) { store_u8(nwork + nw, 47); nw <- nw + 1; }
+                mem_copy(nwork + nw, work + rem_start, rem_len); nw <- nw + rem_len;
+            }
+            store_u8(nwork + nw, 0);
+            $if (rl > 0 && load_u8(rbuf) == 47) {
+                olen <- 0;
+                pos <- 1;
+            } $else {
+                olen <- saved_olen;
+                pos <- 0;
+            }
+            work <- nwork;
+            wlen <- nw;
+            $continue;
+        }
+        pos <- next_pos;
+    }
+    $if (olen == 0) { store_u8(out, 47); olen <- 1; }
+    store_u8(out + olen, 0);
+    $var: ptr res <- perm_alloc(cx, olen + 2);
+    mem_copy(res, out, olen);
+    store_u8(res + olen, 0);
+    $ret res;
+}
 $fn: path_canon(ptr cx, ptr path) -> ptr {
     $var: int64 il <- str_len(path);
     $var: int64 cl <- 0;
@@ -2040,42 +2159,52 @@ $fn: switch_list(ptr s) -> int64 {
     }
     $ret bits;
 }
-$fn: path_find(ptr cx, ptr path) -> int64 {
+$fn: path_find_canon(ptr cx, ptr canon) -> int64 {
     $var: int64 n <- rd(cx, M_COUNT);
+    $if (rd(cx, C_MCAN) == 0) { $ret 0 - 1; }
     $var: int64 i <- 0;
-    $var: ptr canon <- path_canon(cx, path);
     $var: int64 len <- str_len(canon);
     $while (i < n) {
         $var: ptr p <- rd(rd(cx, C_MCAN) as ptr, i * 8) as ptr;
-        $if (str_len(p) == len && mem_eq(p, canon, len)) { $ret i; }
+        $if (p as int64 != 0 && str_len(p) == len && mem_eq(p, canon, len)) { $ret i; }
         i <- i + 1;
     }
     $ret -1;
 }
+$fn: path_find(ptr cx, ptr path) -> int64 {
+    $ret path_find_canon(cx, path_canon(cx, path));
+}
 
 # loads a file as a new module (or returns the existing one); -1 when it cannot be read
 $fn: mod_load(ptr cx, ptr path) -> int64 {
-    $var: int64 have <- path_find(cx, path);
+    $var: ptr rp <- path_realpath(cx, path);
+    $if (rp as int64 == 0) { $ret 0 - 1; }
+    $var: int64 have <- path_find_canon(cx, rp);
     $if (have >= 0) { $ret have; }
     $var: int64 n <- rd(cx, M_COUNT);
     $if (n >= MAX_MODULES) { fatal(cx, "too many modules", 16); }
-    $var: ptr src <- read_file(cx, path);
+    $var: ptr src <- read_file(cx, rp);
     $if (src as int64 == 0) { $ret 0 - 1; }
-    # a symbolic link names the same module as the file it points to: a link is detected by opening without following it, and a link matches a loaded module with the same content
     $var: int64 slen <- rd(cx, C_TMP_LEN);
-    $var: int64 lk <- 0;
-    $var: int64 lfd <- $sys_open(path, 0x20000, 0);
-    $if (lfd < 0) { lk <- 1; } $else { $sys_close(lfd); }
-    $var: int64 mi <- 0;
-    $while (mi < n) {
-        $var: ptr om <- mod_rec(cx, mi);
-        $if ((lk == 1 || rd(om, 48) == 1) && rd(om, 16) == slen && mem_eq(rd(om, 8) as ptr, src, slen)) { $ret mi; }
-        mi <- mi + 1;
+    $var: int64 dev <- rd(cx, C_TMP_DEV);
+    $var: int64 ino <- rd(cx, C_TMP_INO);
+    $if (rd(cx, C_MDEV) == 0) { wr(cx, C_MDEV, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+    $if (rd(cx, C_MINO) == 0) { wr(cx, C_MINO, perm_alloc(cx, MAX_MODULES * 8) as int64); }
+    $if (dev != 0 && ino != 0) {
+        $var: int64 mi <- 0;
+        $while (mi < n) {
+            $if (rd(rd(cx, C_MDEV) as ptr, mi * 8) == dev && rd(rd(cx, C_MINO) as ptr, mi * 8) == ino) { $ret mi; }
+            mi <- mi + 1;
+        }
     }
     $var: ptr m <- mod_rec(cx, n);
-    wr(m, 0, path as int64); wr(m, 8, src as int64); wr(m, 16, slen); wr(m, 24, 0); wr(m, 48, lk);
+    $var: ptr stored_path <- rp;
+    $if (rd(cx, C_SYMPOL) == 1) { stored_path <- path; }
+    wr(m, 0, stored_path as int64); wr(m, 8, src as int64); wr(m, 16, slen); wr(m, 24, 0); wr(m, 48, 0);
     $if (rd(cx, C_MCAN) == 0) { wr(cx, C_MCAN, perm_alloc(cx, MAX_MODULES * 8) as int64); }
-    wr(rd(cx, C_MCAN) as ptr, n * 8, path_canon(cx, path) as int64);
+    wr(rd(cx, C_MCAN) as ptr, n * 8, rp as int64);
+    wr(rd(cx, C_MDEV) as ptr, n * 8, dev);
+    wr(rd(cx, C_MINO) as ptr, n * 8, ino);
     wr(cx, M_COUNT, n + 1);
     # the tag of the file is read from the text as written, before a rewrite of the layout blanks it
     file_tag_load(cx, n);
@@ -2184,8 +2313,36 @@ $fn: process_import(ptr cx, int64 m) -> void {
     }
     $var: int64 saved_quiet <- rd(cx, C_QUIET);
     dest <- mod_load(cx, path);
-    $if (dest < 0) { dest <- import_fallback(cx, rd(mod_rec(cx, m), 0) as ptr, rel, plen); }
-    $if (dest < 0) { wr(cx, C_QUIET, 0); diag_emit(cx, E_IMPORT_FAIL, start, path); wr(cx, C_QUIET, saved_quiet); $ret; }
+    $var: int64 sym_err <- rd(cx, C_TMP_ERR);
+    $if (dest < 0 && sym_err != 0 - 40 && sym_err != 0 - 98 && sym_err != 0 - 99) {
+        # try directory facade (<path_without_.vtra>/vpi.vtra) directly before ancestor fallback
+        $var: int64 pl <- str_len(path);
+        $if (pl > 5 && mem_eq(path + pl - 5, ".vtra", 5)) {
+            $var: ptr dirvpi <- arena_alloc(cx, pl + 12);
+            mem_copy(dirvpi, path, pl - 5);
+            mem_copy(dirvpi + pl - 5, "/vpi.vtra", 9);
+            store_u8(dirvpi + pl + 4, 0);
+            dest <- mod_load(cx, dirvpi);
+            $if (dest < 0 && (rd(cx, C_TMP_ERR) == 0 - 40 || rd(cx, C_TMP_ERR) == 0 - 98 || rd(cx, C_TMP_ERR) == 0 - 99)) {
+                sym_err <- rd(cx, C_TMP_ERR);
+            }
+        }
+    }
+    $if (dest < 0 && sym_err != 0 - 40 && sym_err != 0 - 98 && sym_err != 0 - 99) {
+        dest <- import_fallback(cx, rd(mod_rec(cx, m), 0) as ptr, rel, plen);
+        $if (dest < 0 && (rd(cx, C_TMP_ERR) == 0 - 40 || rd(cx, C_TMP_ERR) == 0 - 98 || rd(cx, C_TMP_ERR) == 0 - 99)) {
+            sym_err <- rd(cx, C_TMP_ERR);
+        }
+    }
+    $if (dest < 0) {
+        wr(cx, C_QUIET, 0);
+        $if (sym_err == 0 - 40) { diag_emit(cx, E_IMPORT_FAIL, start, "circular symbolic link (ELOOP)"); }
+        $else $if (sym_err == 0 - 98) { diag_emit(cx, E_IMPORT_FAIL, start, "broken (dangling) symbolic link"); }
+        $else $if (sym_err == 0 - 99) { diag_emit(cx, E_IMPORT_FAIL, start, "symbolic link refused by --symlink-policy=refuse"); }
+        $else { diag_emit(cx, E_IMPORT_FAIL, start, path); }
+        wr(cx, C_QUIET, saved_quiet);
+        $ret;
+    }
     import_finish(cx, m, dest, glob, listbuf, nn, start, path);
 }
 
@@ -2263,7 +2420,31 @@ $fn: discover(ptr cx, int64 m) -> void {
     wr(cx, M_NORDER, k + 1);
 }
 
-# workspace-style resolution: the path without its leading ../ segments, tried against every ancestor directory of the importer
+$fn: try_load_under(ptr cx, ptr base, int64 blen, ptr rel, int64 rl) -> int64 {
+    $var: int64 need_slash <- 0;
+    $if (blen > 0 && load_u8(base + blen - 1) != 47) { need_slash <- 1; }
+    $var: ptr cand <- arena_alloc(cx, blen + rl + 24);
+    $if (blen > 0) { mem_copy(cand, base, blen); }
+    $var: int64 o <- blen;
+    $if (need_slash == 1) { store_u8(cand + o, 47); o <- o + 1; }
+    mem_copy(cand + o, rel, rl); o <- o + rl;
+    mem_copy(cand + o, ".vtra", 5); store_u8(cand + o + 5, 0);
+    $var: int64 r <- mod_load(cx, cand);
+    $if (r >= 0) { $ret r; }
+    $var: int64 err <- rd(cx, C_TMP_ERR);
+    $if (err == 0 - 40 || err == 0 - 98 || err == 0 - 99) { $ret 0 - 1; }
+    mem_copy(cand + o, "/vpi.vtra", 9); store_u8(cand + o + 9, 0);
+    r <- mod_load(cx, cand);
+    $if (r >= 0) { $ret r; }
+    err <- rd(cx, C_TMP_ERR);
+    $if (err == 0 - 40 || err == 0 - 98 || err == 0 - 99) { $ret 0 - 1; }
+    mem_copy(cand + o, "/src/vpi.vtra", 13); store_u8(cand + o + 13, 0);
+    r <- mod_load(cx, cand);
+    $ret r;
+}
+
+# workspace-style resolution: the path without its leading ../ segments, tried against every ancestor directory,
+# ancestor .vetra/links/ directories, and --lib-path / VETRA_LIB_PATH search roots
 $fn: import_fallback(ptr cx, ptr importer, ptr rel, int64 rel_len) -> int64 {
     $var: int64 s <- 0;
     $loop {
@@ -2279,26 +2460,34 @@ $fn: import_fallback(ptr cx, ptr importer, ptr rel, int64 rel_len) -> int64 {
     $var: int64 pos <- il - 1;
     $while (pos >= 0 && load_u8(importer + pos) != 47) { pos <- pos - 1; }
     $loop {
-        # prefix = importer[0 .. pos]  (the directory with its trailing slash), then the stripped path
         $var: int64 plen <- pos + 1;
-        $var: ptr cand <- arena_alloc(cx, plen + rl + 8);
-        $if (plen > 0) { mem_copy(cand, importer, plen); }
-        mem_copy(cand + plen, rel + s, rl);
-        mem_copy(cand + plen + rl, ".vtra", 5);
-        store_u8(cand + plen + rl + 5, 0);
-        $var: int64 r <- mod_load(cx, cand);
+        $var: int64 r <- try_load_under(cx, importer, plen, rel + s, rl);
         $if (r >= 0) { $ret r; }
-        # a directory names its facade file vpi.vtra
-        $var: ptr cand2 <- arena_alloc(cx, plen + rl + 16);
-        $if (plen > 0) { mem_copy(cand2, importer, plen); }
-        mem_copy(cand2 + plen, rel + s, rl);
-        mem_copy(cand2 + plen + rl, "/vpi.vtra", 9);
-        store_u8(cand2 + plen + rl + 9, 0);
-        r <- mod_load(cx, cand2);
+        $var: int64 err <- rd(cx, C_TMP_ERR);
+        $if (err == 0 - 40 || err == 0 - 98 || err == 0 - 99) { $ret 0 - 1; }
+        # also check <ancestor>/.vetra/links/<rel> for packages linked via `vetra pkg link`
+        $var: ptr lbase <- arena_alloc(cx, plen + 16);
+        $if (plen > 0) { mem_copy(lbase, importer, plen); }
+        mem_copy(lbase + plen, ".vetra/links/", 13);
+        store_u8(lbase + plen + 13, 0);
+        r <- try_load_under(cx, lbase, plen + 13, rel + s, rl);
         $if (r >= 0) { $ret r; }
+        err <- rd(cx, C_TMP_ERR);
+        $if (err == 0 - 40 || err == 0 - 98 || err == 0 - 99) { $ret 0 - 1; }
         $if (pos < 0) { $break; }
         pos <- pos - 1;
         $while (pos >= 0 && load_u8(importer + pos) != 47) { pos <- pos - 1; }
+    }
+    # --lib-path / VETRA_LIB_PATH search roots for 3rd-party libraries in other directories
+    $var: int64 nl <- rd(cx, C_NLIBP);
+    $var: int64 li <- 0;
+    $while (li < nl) {
+        $var: ptr lp <- rd(rd(cx, C_LIBPATHS) as ptr, li * 8) as ptr;
+        $var: int64 r <- try_load_under(cx, lp, str_len(lp), rel + s, rl);
+        $if (r >= 0) { $ret r; }
+        $var: int64 err <- rd(cx, C_TMP_ERR);
+        $if (err == 0 - 40 || err == 0 - 98 || err == 0 - 99) { $ret 0 - 1; }
+        li <- li + 1;
     }
     $ret 0 - 1;
 }
@@ -9942,8 +10131,8 @@ $fn: index_by_method(ptr cx, int64 t, int64 addr, int64 mfi, int64 at) -> void {
     $var: int64 rt <- rd(cx, P_T);
     $if (!ty_is_ref(cx, rt)) { diag_emit(cx, E_TYPE_MISMATCH, at, "an index method returns a reference"); p_err(cx); $ret; }
     $var: int64 pv <- rd(cx, P_V);
-    set_at_address(cx, pv, ty_pointee(cx, rt));
     $if (ty_is_reading(cx, t) && own_shared_rule(cx)) { wr(cx, C_RDELEM, reading_element_key(cx, pv)); }
+    set_at_address(cx, pv, ty_pointee(cx, rt));
 }
 
 # the postfix ? on Result and Option: an error or None returns from the function, otherwise the value is the payload

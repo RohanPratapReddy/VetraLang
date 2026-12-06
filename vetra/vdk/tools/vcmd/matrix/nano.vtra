@@ -1,0 +1,458 @@
+$lang: 6;
+# ============================================================================
+# nano: `vetra nano` / `vetra edit` — conflict-free native terminal text
+# editor over raw Linux termios + ANSI escapes, with regex search via
+# vetra/vdk/engines/re/linear and --script-keys for deterministic testing.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ../../../vre/vlib/_base/re/grep::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$const: int64 NANO_TCGETS <- 21505;    # 0x5401
+$const: int64 NANO_TCSETS <- 21506;    # 0x5402
+$const: int64 NANO_TIOCGWINSZ <- 21523; # 0x5413
+
+$struct: NanoBuf {
+    str filename;
+    $list[str] lines;
+    uint64 row;
+    uint64 col;
+    uint64 scroll;
+    bool modified;
+    $list[str] cutbuf;
+    $list[str] undo_lines;
+    bool has_undo;
+    str status_msg;
+    str last_search;
+}
+
+$fn: nano_buf_new(fname: str) -> NanoBuf {
+    $var: $list[str] ls <- [""];
+    $var: $list[str] cb <- [];
+    $var: $list[str] ul <- [];
+    $ret NanoBuf { filename: fname, lines: ls, row: 0, col: 0, scroll: 0, modified: false, cutbuf: cb, undo_lines: ul, has_undo: false, status_msg: "", last_search: "" };
+}
+
+$fn: nano_load_file(b: &mut NanoBuf, fname: str) -> void {
+    b.filename <- fname;
+    $if (fname.length == 0 || fname == "-") {
+        $if (fname == "-") {
+            $var: str raw <- read_all_fd(0, 16777216);
+            b.lines <- h_split(raw, 10);
+            $if (b.lines.len() == 0) { b.lines.push(""); }
+        }
+        $ret;
+    }
+    $var: $list[uint8] data <- [];
+    $if (h_read_file(fname, 16777216, &mut data) == H_READ_OK) {
+        $var: str text <- h_str_range(&data, 0, data.len());
+        $var: $list[str] rows <- h_split(text, 10);
+        $if (rows.len() > 1 && rows[rows.len() - 1].length == 0) {
+            rows.pop();
+        }
+        $if (rows.len() == 0) { rows.push(""); }
+        b.lines <- rows;
+        b.status_msg <- "[ Read " + str_from_u64(rows.len()) + " lines ]";
+    } $else {
+        b.status_msg <- "[ New File ]";
+    }
+}
+
+$fn: nano_save_file(b: &mut NanoBuf, backup: bool, view_only: bool) -> bool {
+    $if (view_only) {
+        b.status_msg <- "[ View mode: read-only ]";
+        $ret false;
+    }
+    $if (b.filename.length == 0 || b.filename == "-") {
+        b.status_msg <- "[ No file name ]";
+        $ret false;
+    }
+    $if (backup && h_stat(b.filename).kind == H_FILE) {
+        $var: $list[uint8] old <- [];
+        $if (h_read_file(b.filename, 16777216, &mut old) == H_READ_OK) {
+            h_write_atomic(b.filename + "~", &old, 420);
+        }
+    }
+    $var: str out <- "";
+    $var: uint64 i <- 0;
+    $while (i < b.lines.len()) {
+        out <- out + b.lines[i] + "\n";
+        i <- i + 1;
+    }
+    $var: $list[uint8] bytes <- h_bytes(out);
+    $if (!h_write_atomic(b.filename, &bytes, 420)) {
+        b.status_msg <- "[ Error writing " + b.filename + " ]";
+        $ret false;
+    }
+    b.modified <- false;
+    b.status_msg <- "[ Wrote " + str_from_u64(b.lines.len()) + " lines ]";
+    $ret true;
+}
+
+$fn: nano_snapshot_undo(b: &mut NanoBuf) -> void {
+    $var: $list[str] cp <- [];
+    $var: uint64 i <- 0;
+    $while (i < b.lines.len()) { cp.push(b.lines[i]); i <- i + 1; }
+    b.undo_lines <- cp;
+    b.has_undo <- true;
+}
+
+$fn: nano_clamp(b: &mut NanoBuf) -> void {
+    $if (b.lines.len() == 0) { b.lines.push(""); }
+    $if (b.row >= b.lines.len()) { b.row <- b.lines.len() - 1; }
+    $if (b.col > b.lines[b.row].length) { b.col <- b.lines[b.row].length; }
+}
+
+$fn: nano_insert_text(b: &mut NanoBuf, text: str, view_only: bool) -> void {
+    $if (view_only) { b.status_msg <- "[ View mode: read-only ]"; $ret; }
+    nano_snapshot_undo(b);
+    nano_clamp(b);
+    $var: str cur <- b.lines[b.row];
+    b.lines[b.row] <- cur.slice(0, b.col) + text + cur.slice(b.col, cur.length);
+    b.col <- b.col + text.length;
+    b.modified <- true;
+}
+
+$fn: nano_newline(b: &mut NanoBuf, autoindent: bool, view_only: bool) -> void {
+    $if (view_only) { b.status_msg <- "[ View mode: read-only ]"; $ret; }
+    nano_snapshot_undo(b);
+    nano_clamp(b);
+    $var: str cur <- b.lines[b.row];
+    $var: str left <- cur.slice(0, b.col);
+    $var: str right <- cur.slice(b.col, cur.length);
+    $var: str indent <- "";
+    $if (autoindent) {
+        $var: uint64 k <- 0;
+        $while (k < left.length && (left.byte_at(k) == 32 || left.byte_at(k) == 9)) { k <- k + 1; }
+        indent <- left.slice(0, k);
+    }
+    b.lines[b.row] <- left;
+    $var: $list[str] nl <- [];
+    $var: uint64 i <- 0;
+    $while (i <= b.row) { nl.push(b.lines[i]); i <- i + 1; }
+    nl.push(indent + right);
+    $while (i < b.lines.len()) { nl.push(b.lines[i]); i <- i + 1; }
+    b.lines <- nl;
+    b.row <- b.row + 1;
+    b.col <- indent.length;
+    b.modified <- true;
+}
+
+$fn: nano_backspace(b: &mut NanoBuf, view_only: bool) -> void {
+    $if (view_only) { $ret; }
+    nano_snapshot_undo(b);
+    nano_clamp(b);
+    $if (b.col > 0) {
+        $var: str cur <- b.lines[b.row];
+        b.lines[b.row] <- cur.slice(0, b.col - 1) + cur.slice(b.col, cur.length);
+        b.col <- b.col - 1;
+        b.modified <- true;
+    } $elif (b.row > 0) {
+        $var: uint64 prev_len <- b.lines[b.row - 1].length;
+        b.lines[b.row - 1] <- b.lines[b.row - 1] + b.lines[b.row];
+        $var: $list[str] nl <- [];
+        $var: uint64 i <- 0;
+        $while (i < b.lines.len()) {
+            $if (i != b.row) { nl.push(b.lines[i]); }
+            i <- i + 1;
+        }
+        b.lines <- nl;
+        b.row <- b.row - 1;
+        b.col <- prev_len;
+        b.modified <- true;
+    }
+}
+
+$fn: nano_cut_line(b: &mut NanoBuf, view_only: bool) -> void {
+    $if (view_only) { b.status_msg <- "[ View mode: read-only ]"; $ret; }
+    nano_snapshot_undo(b);
+    nano_clamp(b);
+    b.cutbuf <- [b.lines[b.row]];
+    $if (b.lines.len() == 1) {
+        b.lines[0] <- "";
+    } $else {
+        $var: $list[str] nl <- [];
+        $var: uint64 i <- 0;
+        $while (i < b.lines.len()) {
+            $if (i != b.row) { nl.push(b.lines[i]); }
+            i <- i + 1;
+        }
+        b.lines <- nl;
+    }
+    nano_clamp(b);
+    b.col <- 0;
+    b.modified <- true;
+}
+
+$fn: nano_paste(b: &mut NanoBuf, view_only: bool) -> void {
+    $if (view_only || b.cutbuf.len() == 0) { $ret; }
+    nano_snapshot_undo(b);
+    nano_clamp(b);
+    $var: $list[str] nl <- [];
+    $var: uint64 i <- 0;
+    $while (i < b.row) { nl.push(b.lines[i]); i <- i + 1; }
+    $var: uint64 k <- 0;
+    $while (k < b.cutbuf.len()) { nl.push(b.cutbuf[k]); k <- k + 1; }
+    $while (i < b.lines.len()) { nl.push(b.lines[i]); i <- i + 1; }
+    b.lines <- nl;
+    b.row <- b.row + b.cutbuf.len();
+    nano_clamp(b);
+    b.modified <- true;
+}
+
+$fn: nano_search_forward(b: &mut NanoBuf, pat: str, w: &mut RxlScratch, m: &mut RxlMatch) -> bool {
+    $if (pat.length == 0) { $ret false; }
+    b.last_search <- pat;
+    $var: RxlProgram prog;
+    $if (re_grep_compile(pat, RE_GREP_ERE, true, false, false, &mut prog) != 0) {
+        b.status_msg <- "[ Bad regex ]";
+        $ret false;
+    }
+    $var: uint64 i <- b.row;
+    $while (i < b.lines.len()) {
+        $var: int64 start <- 0;
+        $if (i == b.row && b.col + 1 <= b.lines[i].length) { start <- (b.col + 1) as int64; }
+        $if (rxl_search(&prog, b.lines[i].data, b.lines[i].length as int64, start, w, m) == 1) {
+            b.row <- i;
+            b.col <- rxl_group_start(m, 0) as uint64;
+            b.status_msg <- "[ Found ]";
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    b.status_msg <- "[ Not found ]";
+    $ret false;
+}
+
+$fn: nano_render(b: &mut NanoBuf, rows: uint64, cols: uint64, line_nums: bool, nohelp: bool, constant_show: bool) -> void {
+    $var: uint64 body_rows <- rows - 4;
+    $if (nohelp) { body_rows <- rows - 2; }
+    $if (body_rows < 1) { body_rows <- 1; }
+    $if (b.row < b.scroll) { b.scroll <- b.row; }
+    $if (b.row >= b.scroll + body_rows) { b.scroll <- b.row - body_rows + 1; }
+    $var: str frame <- "\x1b[H\x1b[2J";
+    # title bar
+    $var: str mod_mark <- "";
+    $if (b.modified) { mod_mark <- " [Modified]"; }
+    frame <- frame + "\x1b[7m  vetra nano  |  " + b.filename + mod_mark + "\x1b[K\x1b[0m\r\n";
+    # text area
+    $var: uint64 r <- 0;
+    $while (r < body_rows) {
+        $var: uint64 idx <- b.scroll + r;
+        $if (idx < b.lines.len()) {
+            $if (line_nums) {
+                $var: str ln <- str_from_u64(idx + 1);
+                $while (ln.length < 4) { ln <- " " + ln; }
+                frame <- frame + ln + " ";
+            }
+            $var: str line <- b.lines[idx];
+            $var: uint64 maxw <- cols;
+            $if (line_nums && maxw > 5) { maxw <- maxw - 5; }
+            $if (line.length > maxw) { line <- line.slice(0, maxw); }
+            frame <- frame + line;
+        }
+        frame <- frame + "\x1b[K\r\n";
+        r <- r + 1;
+    }
+    # status bar
+    $var: str st <- b.status_msg;
+    $if (constant_show || st.length == 0) {
+        st <- "line " + str_from_u64(b.row + 1) + "/" + str_from_u64(b.lines.len()) + ", col " + str_from_u64(b.col + 1);
+    }
+    frame <- frame + "\x1b[7m " + st + " \x1b[K\x1b[0m\r\n";
+    $if (!nohelp) {
+        frame <- frame + "^G Help  ^O Write Out  ^S Save  ^W Where Is  ^K Cut  ^U Paste  ^X Exit\r\n";
+    }
+    $var: uint64 crow <- (b.row - b.scroll) + 2;
+    $var: uint64 ccol <- b.col + 1;
+    $if (line_nums) { ccol <- ccol + 5; }
+    frame <- frame + "\x1b[" + str_from_u64(crow) + ";" + str_from_u64(ccol) + "H";
+    h_write_fd(1, frame.data, frame.length);
+}
+
+# execute a scripted key sequence (tokens separated by ';': INS:text, NL, CUT, PASTE, UNDO, FIND:pat, SAVE, GOTO:r:c, EXIT)
+$fn: nano_run_scripted(b: &mut NanoBuf, seq: str, backup: bool, view_only: bool, autoindent: bool, w: &mut RxlScratch, m: &mut RxlMatch) -> int64 {
+    $var: $list[str] ops <- h_split(seq, 59);
+    $var: uint64 i <- 0;
+    $while (i < ops.len()) {
+        $var: str op <- trim(ops[i]);
+        i <- i + 1;
+        $if (op.length == 0) { $continue; }
+        $if (op.starts_with("INS:")) { nano_insert_text(b, op.slice(4, op.length), view_only); }
+        $elif (op == "NL") { nano_newline(b, autoindent, view_only); }
+        $elif (op == "BS") { nano_backspace(b, view_only); }
+        $elif (op == "CUT") { nano_cut_line(b, view_only); }
+        $elif (op == "PASTE") { nano_paste(b, view_only); }
+        $elif (op == "UNDO" && b.has_undo) { b.lines <- b.undo_lines; nano_clamp(b); }
+        $elif (op.starts_with("FIND:")) { nano_search_forward(b, op.slice(5, op.length), w, m); }
+        $elif (op == "SAVE") {
+            $if (!nano_save_file(b, backup, view_only) && view_only) { $ret ST_FAILURE; }
+        }
+        $elif (op == "EXIT") { $break; }
+    }
+    $ret ST_OK;
+}
+
+# `vetra nano [FLAGS] [+LINE[,COL]] [FILE...]`
+$fn: nano_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool line_nums <- false;
+    $var: bool backup <- false;
+    $var: bool view_only <- false;
+    $var: bool constant_show <- false;
+    $var: bool autoindent <- false;
+    $var: bool tabs_to_spaces <- false;
+    $var: bool nohelp <- false;
+    $var: int64 tabsize <- 8;
+    $var: uint64 start_line <- 1;
+    $var: uint64 start_col <- 1;
+    $var: str script_keys <- "";
+    $var: $list[str] files <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (a == "--") {
+            i <- i + 1;
+            $while (i < args.len()) { files.push(args[i]); i <- i + 1; }
+            $break;
+        }
+        # +LINE[,COL] jump on open
+        $if (a.starts_with("+") && a.length > 1) {
+            $var: str rest <- a.slice(1, a.length);
+            $var: int64 comma <- rest.find(",");
+            $if (comma > 0) {
+                $var: int64 r <- h_parse_count(rest.slice(0, comma as uint64));
+                $var: int64 cl <- h_parse_count(rest.slice(comma as uint64 + 1, rest.length));
+                $if (r > 0) { start_line <- r as uint64; }
+                $if (cl > 0) { start_col <- cl as uint64; }
+            } $else {
+                $var: int64 r <- h_parse_count(rest);
+                $if (r > 0) { start_line <- r as uint64; }
+            }
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--linenumbers") { line_nums <- true; i <- i + 1; $continue; }
+        $if (a == "--backup") { backup <- true; i <- i + 1; $continue; }
+        $if (a == "--view") { view_only <- true; i <- i + 1; $continue; }
+        $if (a == "--constantshow") { constant_show <- true; i <- i + 1; $continue; }
+        $if (a == "--autoindent") { autoindent <- true; i <- i + 1; $continue; }
+        $if (a == "--tabstospaces") { tabs_to_spaces <- true; i <- i + 1; $continue; }
+        $if (a == "--nohelp") { nohelp <- true; i <- i + 1; $continue; }
+        $if (a == "--mouse" || a == "--nowrap" || a == "--softwrap" || a == "--smooth" || a == "--historylog" || a == "--positionlog" || a == "--ignorercfiles") { i <- i + 1; $continue; }
+        $var: int64 got <- take_value(args, &mut i, "--tabsize", &mut v);
+        $if (got != 0) {
+            $var: int64 ts <- h_parse_count(v);
+            $if (got == 2 || ts <= 0 || ts > 32) { $ret bad_flag(c, "--tabsize takes 1..32"); }
+            tabsize <- ts;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--syntax", &mut v);
+        $if (got != 0) { $continue; }
+        got <- take_value(args, &mut i, "--rcfile", &mut v);
+        $if (got != 0) { $continue; }
+        got <- take_value(args, &mut i, "--script-keys", &mut v);
+        $if (got != 0) {
+            $if (got == 2) { $ret bad_flag(c, "--script-keys needs a command sequence"); }
+            script_keys <- v;
+            $continue;
+        }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-") && a != "-") {
+            $ret bad_flag(c, a + ": unknown flag for nano (use long flags --linenumbers, --backup, --view, --tabsize; see vetra nano --help)");
+        }
+        files.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $var: str fname <- "";
+    $if (files.len() > 0) { fname <- files[0]; }
+    $var: NanoBuf buf <- nano_buf_new(fname);
+    nano_load_file(&mut buf, fname);
+    $if (start_line > 1) { buf.row <- start_line - 1; }
+    $if (start_col > 1) { buf.col <- start_col - 1; }
+    nano_clamp(&mut buf);
+    $var: RxlScratch scratch;
+    $var: RxlMatch m;
+    # deterministic scripted mode (for automation & tests)
+    $if (script_keys.length > 0) {
+        $ret nano_run_scripted(&mut buf, script_keys, backup, view_only, autoindent, &mut scratch, &mut m);
+    }
+    # enter raw terminal mode via ioctl TCGETS/TCSETS (syscall 16)
+    $var: int64 orig_term <- $sys_mmap(4096);
+    $var: int64 raw_term <- $sys_mmap(4096);
+    $var: bool is_tty <- $sys_call(16, 0, NANO_TCGETS, orig_term as ptr) == 0;
+    $if (!is_tty) {
+        $sys_munmap(orig_term as ptr, 4096);
+        $sys_munmap(raw_term as ptr, 4096);
+        $ret bad_flag(c, "vetra nano: standard input is not a TTY (use --script-keys=... for non-interactive mode)");
+    }
+    raw_copy(raw_term as ptr, orig_term as ptr, 64);
+    # clear ICANON (2) | ECHO (8) | ISIG (1) | IEXTEN (32768) in c_lflag (offset 12)
+    $var: uint32 lflag <- load_u32((raw_term as ptr) + 12);
+    store_u32((raw_term as ptr) + 12, lflag & (4294967295 - 32779));
+    $sys_call(16, 0, NANO_TCSETS, raw_term as ptr);
+    $var: int64 ws <- $sys_mmap(4096);
+    $var: uint64 rows <- 24;
+    $var: uint64 cols <- 80;
+    $if ($sys_call(16, 1, NANO_TIOCGWINSZ, ws as ptr) == 0) {
+        $var: uint64 r <- (load_u8(ws as ptr) as uint64) | ((load_u8((ws as ptr) + 1) as uint64) * 256);
+        $var: uint64 cl <- (load_u8((ws as ptr) + 2) as uint64) | ((load_u8((ws as ptr) + 3) as uint64) * 256);
+        $if (r >= 6) { rows <- r; }
+        $if (cl >= 20) { cols <- cl; }
+    }
+    $var: int64 kbuf <- $sys_mmap(4096);
+    $loop {
+        nano_render(&mut buf, rows, cols, line_nums, nohelp, constant_show);
+        $var: int64 n <- $sys_read(0, kbuf as ptr, 8);
+        $if (n <= 0) { $break; }
+        $var: uint8 ch <- load_u8(kbuf as ptr);
+        $if (ch == 24) { $break; } # Ctrl+X Exit
+        $if (ch == 19 || ch == 15) { nano_save_file(&mut buf, backup, view_only); $continue; } # Ctrl+S / Ctrl+O
+        $if (ch == 11) { nano_cut_line(&mut buf, view_only); $continue; } # Ctrl+K
+        $if (ch == 21) { nano_paste(&mut buf, view_only); $continue; } # Ctrl+U
+        $if (ch == 1) { buf.col <- 0; $continue; } # Ctrl+A
+        $if (ch == 5) { buf.col <- buf.lines[buf.row].length; $continue; } # Ctrl+E
+        $if (ch == 13 || ch == 10) { nano_newline(&mut buf, autoindent, view_only); $continue; }
+        $if (ch == 127 || ch == 8) { nano_backspace(&mut buf, view_only); $continue; }
+        $if (ch == 9) {
+            $if (tabs_to_spaces) {
+                $var: str sp <- "";
+                $var: int64 t <- 0;
+                $while (t < tabsize) { sp <- sp + " "; t <- t + 1; }
+                nano_insert_text(&mut buf, sp, view_only);
+            } $else {
+                nano_insert_text(&mut buf, "\t", view_only);
+            }
+            $continue;
+        }
+        $if (ch == 27 && n >= 3 && load_u8((kbuf as ptr) + 1) == 91) {
+            $var: uint8 dir <- load_u8((kbuf as ptr) + 2);
+            $if (dir == 65 && buf.row > 0) { buf.row <- buf.row - 1; nano_clamp(&mut buf); } # Up
+            $elif (dir == 66 && buf.row + 1 < buf.lines.len()) { buf.row <- buf.row + 1; nano_clamp(&mut buf); } # Down
+            $elif (dir == 67 && buf.col < buf.lines[buf.row].length) { buf.col <- buf.col + 1; } # Right
+            $elif (dir == 68 && buf.col > 0) { buf.col <- buf.col - 1; } # Left
+            $continue;
+        }
+        $if (ch >= 32 && ch < 127) {
+            $var: $list[uint8] one <- [ch];
+            nano_insert_text(&mut buf, h_str_range(&one, 0, 1), view_only);
+        }
+    }
+    $sys_call(16, 0, NANO_TCSETS, orig_term as ptr);
+    h_out("\x1b[H\x1b[2J");
+    $sys_munmap(orig_term as ptr, 4096);
+    $sys_munmap(raw_term as ptr, 4096);
+    $sys_munmap(ws as ptr, 4096);
+    $sys_munmap(kbuf as ptr, 4096);
+    $ret ST_OK;
+}
+
+$export: $all;

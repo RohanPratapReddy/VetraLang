@@ -1,0 +1,200 @@
+$lang: 6;
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./globals::*;
+
+$fn: sym_parent_dir(path: str) -> str {
+    $var: str p <- h_strip_trailing_slash(path);
+    $var: uint64 i <- p.length;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (p.byte_at(i) == 47) {
+            $if (i == 0) { $ret "/"; }
+            $ret p.slice(0, i);
+        }
+    }
+    $ret ".";
+}
+
+$fn: sym_basename(path: str) -> str {
+    $var: str p <- h_strip_trailing_slash(path);
+    $var: uint64 i <- p.length;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (p.byte_at(i) == 47) {
+            $ret p.slice(i + 1, p.length);
+        }
+    }
+    $ret p;
+}
+
+# `vetra ln [-s|--symbolic|--hard] [-f|--force] [-n|--no-dereference] [--relative] [--atomic] TARGET LINK_NAME`
+$fn: ln_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool symbolic <- true;
+    $var: bool hard <- false;
+    $var: bool force <- false;
+    $var: bool no_deref <- false;
+    $var: bool make_rel <- false;
+    $var: bool atomic <- false;
+    $var: $list[str] pos <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (a == "--") {
+            i <- i + 1;
+            $while (i < args.len()) { pos.push(args[i]); i <- i + 1; }
+            $break;
+        }
+        $if (a == "-s" || a == "--symbolic") { symbolic <- true; hard <- false; i <- i + 1; $continue; }
+        $if (a == "--hard") { hard <- true; symbolic <- false; i <- i + 1; $continue; }
+        $if (a == "-f" || a == "--force") { force <- true; i <- i + 1; $continue; }
+        $if (a == "-n" || a == "--no-dereference") { no_deref <- true; i <- i + 1; $continue; }
+        $if (a == "--relative") { make_rel <- true; i <- i + 1; $continue; }
+        $if (a == "--atomic") { atomic <- true; force <- true; no_deref <- true; i <- i + 1; $continue; }
+        # bundled short flags like -sf, -sfn, -fn
+        $if (a.length > 2 && a.starts_with("-") && !a.starts_with("--")) {
+            $var: bool all_ok <- true;
+            $var: uint64 k <- 1;
+            $while (k < a.length) {
+                $var: uint8 ch <- a.byte_at(k);
+                $if (!(ch == 115 || ch == 102 || ch == 110)) { all_ok <- false; $break; }
+                k <- k + 1;
+            }
+            $if (all_ok) {
+                k <- 1;
+                $while (k < a.length) {
+                    $var: uint8 ch <- a.byte_at(k);
+                    $if (ch == 115) { symbolic <- true; hard <- false; }
+                    $elif (ch == 102) { force <- true; }
+                    $elif (ch == 110) { no_deref <- true; }
+                    k <- k + 1;
+                }
+                i <- i + 1;
+                $continue;
+            }
+        }
+        $var: int64 got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag for ln (use -s/--symbolic, --hard, -f/--force, -n/--no-dereference, --relative, --atomic)");
+        }
+        pos.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $if (pos.len() != 2) {
+        $ret bad_flag(c, "ln expects TARGET and LINK_NAME");
+    }
+    $var: str target <- pos[0];
+    $var: str link_name <- h_strip_trailing_slash(pos[1]);
+    # If link_name is an existing directory (and not bypassed by -n on a dir symlink), place link inside it
+    $var: HostStat dst_lstat <- h_stat(link_name);
+    $var: HostStat dst_stat <- h_stat_follow(link_name);
+    $if (dst_lstat.kind == H_DIR || (!no_deref && dst_lstat.kind == H_SYMLINK && dst_stat.kind == H_DIR)) {
+        link_name <- h_join(link_name, sym_basename(target));
+        dst_lstat <- h_stat(link_name);
+    }
+    $if (hard) {
+        $if (h_stat(target).kind == H_DIR) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "ln --hard: hard links to directories are not allowed: " + target);
+        }
+        $if (force && dst_lstat.kind != H_MISSING) {
+            h_unlink(link_name);
+        }
+        $var: int64 hr <- h_hardlink(target, link_name);
+        $if (hr != 0) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "ln --hard failed (errno " + str_from_i64(0 - hr) + "): " + link_name);
+        }
+        $ret ST_OK;
+    }
+    $var: str stored_target <- target;
+    $if (make_rel) {
+        stored_target <- h_relpath(sym_parent_dir(link_name), target);
+    }
+    $var: int64 sr <- 0;
+    $if (atomic) {
+        sr <- h_symlink_atomic(stored_target, link_name);
+    } $else {
+        $if (force && dst_lstat.kind != H_MISSING) {
+            h_unlink(link_name);
+        }
+        sr <- h_symlink(stored_target, link_name);
+    }
+    $if (sr != 0) {
+        $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "ln -s failed (errno " + str_from_i64(0 - sr) + "): " + link_name);
+    }
+    $ret ST_OK;
+}
+
+# `vetra readlink [--canonicalize|--canonicalize-existing] [--no-newline] [--check-broken] PATH...`
+$fn: readlink_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool canon <- false;
+    $var: bool no_nl <- false;
+    $var: bool check_broken <- false;
+    $var: $list[str] paths <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (a == "--") {
+            i <- i + 1;
+            $while (i < args.len()) { paths.push(args[i]); i <- i + 1; }
+            $break;
+        }
+        $if (a == "-f" || a == "--canonicalize" || a == "--canonicalize-existing") { canon <- true; i <- i + 1; $continue; }
+        $if (a == "-n" || a == "--no-newline") { no_nl <- true; i <- i + 1; $continue; }
+        $if (a == "--check-broken") { check_broken <- true; i <- i + 1; $continue; }
+        $var: int64 got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag for readlink (use -f/--canonicalize, -n/--no-newline, --check-broken)");
+        }
+        paths.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $if (paths.len() == 0) {
+        $ret bad_flag(c, "readlink needs at least one path");
+    }
+    $var: int64 rc <- ST_OK;
+    i <- 0;
+    $while (i < paths.len()) {
+        $var: str p <- paths[i];
+        $if (check_broken) {
+            $var: str resolved <- "";
+            $var: int64 rr <- h_realpath(p, &mut resolved);
+            $if (rr != 0) {
+                rc <- 1;
+            }
+        } $elif (canon) {
+            $var: str resolved <- "";
+            $var: int64 rr <- h_realpath(p, &mut resolved);
+            $if (rr != 0) {
+                $if (rr == 0 - 40) {
+                    h_err("readlink: circular symbolic link (ELOOP): " + p + "\n");
+                }
+                rc <- 1;
+            } $else {
+                h_out(resolved);
+                $if (!no_nl) { h_out("\n"); }
+            }
+        } $else {
+            $var: str tgt <- "";
+            $var: int64 rr <- h_readlink(p, &mut tgt);
+            $if (rr != 0) {
+                rc <- 1;
+            } $else {
+                h_out(tgt);
+                $if (!no_nl) { h_out("\n"); }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret rc;
+}
+
+$export: $all;

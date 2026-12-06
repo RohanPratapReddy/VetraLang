@@ -1,0 +1,92 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# fs: pure-Vetra vpi.vtra parser and compl unit concatenator.
+# Replaces build_compl.sh's sed/cat loop so mvc-cmd needs zero shell scripts.
+# ============================================================================
+
+$import: ./sys;
+
+$fn: fs_has_sync_tag(ptr data, int64 n) -> bool {
+    $if (n >= 17 && mc_starts(data, "# [$sync]: [$all]")) { $ret true; }
+    $if (n >= 18 && mc_starts(data, "# [$async]: [$all]")) { $ret true; }
+    $ret false;
+}
+
+# Concatenates modules from <compl_dir>/vpi.vtra matching tag "both" (or "both" + "full" when include_full != 0)
+# into out_path, appending prelude_path(). Returns true on success.
+$fn: fs_join_compl_unit(ptr cx, ptr compl_dir, int64 include_full, ptr out_path) -> bool {
+    $var: ptr vpi_path <- mc_join(cx, compl_dir, "vpi.vtra");
+    $var: ptr lb <- mc_alloc(cx, 8);
+    $var: ptr vpi <- mc_read_file(cx, vpi_path, lb);
+    $if (vpi as int64 == 0) {
+        mc_err("[mvc-cmd] cannot read ");
+        mc_err(vpi_path);
+        mc_err("\n");
+        $ret false;
+    }
+    $var: int64 vn <- mc_rd(lb, 0);
+    $var: int64 ofd <- $sys_open(out_path, 577, 420); # O_WRONLY|O_CREAT|O_TRUNC, 0644
+    $if (ofd < 0) {
+        mc_err("[mvc-cmd] cannot create ");
+        mc_err(out_path);
+        mc_err("\n");
+        $ret false;
+    }
+    $var: ptr tag_line <- "# [$sync]: [$all]\n";
+    mc_write_all(ofd, tag_line, mc_len(tag_line));
+
+    $var: int64 pos <- 0;
+    $while (pos < vn) {
+        $var: int64 ls <- pos;
+        $while (pos < vn && load_u8(vpi + pos) != 10) { pos <- pos + 1; }
+        $var: int64 le <- pos;
+        $if (pos < vn) { pos <- pos + 1; }
+        $var: int64 llen <- le - ls;
+        # Match lines starting with "$module: "
+        $if (llen > 10 && mc_starts(vpi + ls, "$module: ")) {
+            $var: int64 ms <- ls + 9;
+            $var: int64 me <- ms;
+            $while (me < le && load_u8(vpi + me) != 59) { me <- me + 1; }
+            $if (me < le) {
+                # Find '#' tag after ';'
+                $var: int64 hs <- me + 1;
+                $while (hs < le && load_u8(vpi + hs) != 35) { hs <- hs + 1; }
+                $if (hs < le) {
+                    hs <- hs + 1;
+                    $while (hs < le && (load_u8(vpi + hs) == 32 || load_u8(vpi + hs) == 9)) { hs <- hs + 1; }
+                    $var: int64 he <- le;
+                    $while (he > hs && (load_u8(vpi + he - 1) == 32 || load_u8(vpi + he - 1) == 9 || load_u8(vpi + he - 1) == 13)) { he <- he - 1; }
+                    $var: ptr tag <- mc_dup(cx, vpi + hs, he - hs);
+                    $var: bool take <- mc_eq(tag, "both") || (include_full == 0 && mc_eq(tag, "boot")) || (include_full != 0 && mc_eq(tag, "full"));
+                    $if (take) {
+                        $var: ptr rel <- mc_dup(cx, vpi + ms, me - ms);
+                        $var: ptr full_p <- mc_join(cx, compl_dir, rel);
+                        $var: ptr mlb <- mc_alloc(cx, 8);
+                        $var: ptr mdata <- mc_read_file(cx, full_p, mlb);
+                        $if (mdata as int64 == 0) {
+                            $sys_close(ofd);
+                            mc_err("[mvc-cmd] missing compl module: ");
+                            mc_err(full_p);
+                            mc_err("\n");
+                            $ret false;
+                        }
+                        $var: int64 mn <- mc_rd(mlb, 0);
+                        $if (!fs_has_sync_tag(mdata, mn)) {
+                            mc_write_all(ofd, tag_line, mc_len(tag_line));
+                        }
+                        mc_write_all(ofd, mdata, mn);
+                        mc_write_all(ofd, "\n", 1);
+                    }
+                }
+            }
+        }
+    }
+    # Append prelude_path() pointing to <compl_dir>/prelude.vtra
+    $var: ptr pfn <- mc_cat3(cx, "$fn: prelude_path() -> ptr { $ret \"", compl_dir, "/prelude.vtra\"; }\n");
+    mc_write_all(ofd, pfn, mc_len(pfn));
+    $sys_close(ofd);
+    $ret true;
+}
+
+$export: $all;

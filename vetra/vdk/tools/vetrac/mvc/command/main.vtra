@@ -234,6 +234,11 @@ $fn: parse_command_line(ptr cx, ptr cf, int64 argc, ptr argv, bool executing) ->
         $else $if (str_eq(w, "--sync=refuse")) { wr(cx, X_SYNC_GATE, 0); }
         $else $if (value_of(w, "--entry=") as int64 != 0) { wrp(cf, CF_ENTRY, value_of(w, "--entry=")); }
         $else $if (value_of(w, "--library=") as int64 != 0) { wrp(cx, X_LIBRARY, value_of(w, "--library=")); }
+        $else $if (value_of(w, "--lib-path=") as int64 != 0) { list_push(cx, rdp(cx, X_LIB_PATHS), value_of(w, "--lib-path=") as int64); }
+        $else $if (str_eq(w, "--symlink-policy=realpath")) { wr(cx, X_SYMPOL, 0); }
+        $else $if (str_eq(w, "--symlink-policy=logical")) { wr(cx, X_SYMPOL, 1); }
+        $else $if (str_eq(w, "--symlink-policy=refuse")) { wr(cx, X_SYMPOL, 2); }
+        $else $if (starts_with(w, "--symlink-policy=")) { command_error("--symlink-policy takes realpath, logical, or refuse", w); }
         $else $if (value_of(w, "--as=") as int64 != 0) { wrp(cf, CF_ASSEMBLER, value_of(w, "--as=")); }
         $else $if (value_of(w, "--ld=") as int64 != 0) { wrp(cf, CF_LINKER, value_of(w, "--ld=")); }
         $else $if (value_of(w, "--clang=") as int64 != 0) { wrp(cf, CF_CLANG, value_of(w, "--clang=")); }
@@ -561,7 +566,8 @@ $fn: has_body_of(ptr cx, ptr name) -> bool {
     $ret false;
 }
 $fn: was_loaded(ptr cx, ptr path) -> bool {
-    $var: ptr want <- normal_path(cx, path);
+    $var: ptr want <- mvc_realpath(cx, path);
+    $if (want as int64 == 0) { want <- normal_path(cx, path); }
     $var: ptr loaded <- rdp(cx, X_LOADED);
     $var: int64 i <- 0;
     $while (i < list_len(loaded)) {
@@ -650,6 +656,8 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     program_init(cx);
     wrp(cx, X_DECLS, list_new(cx));
     wrp(cx, X_LOADED, list_new(cx));
+    wrp(cx, X_LOADED_DEV, list_new(cx));
+    wrp(cx, X_LOADED_INO, list_new(cx));
     wrp(cx, X_NAMED, list_new(cx));
     wrp(cx, X_SELECTIONS, list_new(cx));
     wrp(cx, X_TOKEN_LISTS, list_new(cx));
@@ -657,7 +665,15 @@ $fn: compile(ptr cx, ptr cf) -> ptr {
     wrp(cx, X_LOCAL_SEEN, list_new(cx));
     wrp(cx, X_CHANGES, list_new(cx));
     $var: ptr input <- rdp(cf, CF_INPUT);
-    $if (read_file(cx, input) as int64 == 0) { command_error("cannot read", input); }
+    $var: ptr in_real <- mvc_realpath(cx, input);
+    $if (in_real as int64 == 0) {
+        $var: int64 rerr <- rd(cx, X_TMP_ERR);
+        $if (rerr == 0 - 40) { command_error("circular symbolic link (ELOOP)", input); }
+        $if (rerr == 0 - 98) { command_error("broken (dangling) symbolic link", input); }
+        $if (rerr == 0 - 99) { command_error("symbolic link refused by --symlink-policy=refuse", input); }
+        command_error("cannot read", input);
+    }
+    $if (read_file(cx, in_real) as int64 == 0) { command_error("cannot read", input); }
     load_module(cx, 0 as ptr, input);
     load_development(cx);
     load_tasks(cx);
@@ -805,6 +821,18 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (str_eq(verb, "link")) { initialise(cx, cf); $ret link_command(cx, cf, argc, argv); }
     $if (!executing && !watching && !str_eq(verb, "build")) { usage(2); $ret 2; }
     initialise(cx, cf);
+    wrp(cx, X_LIB_PATHS, list_new(cx));
+    $var: ptr vlp <- environment(cx, "VETRA_LIB_PATH");
+    $if (vlp as int64 != 0) {
+        $var: int64 vi <- 0;
+        $var: int64 vn <- str_len(vlp);
+        $while (vi < vn) {
+            $var: int64 vs <- vi;
+            $while (vi < vn && byte_at(vlp, vi) != 58) { vi <- vi + 1; }
+            $if (vi > vs) { list_push(cx, rdp(cx, X_LIB_PATHS), copy_text(cx, vlp + vs, vi - vs) as int64); }
+            vi <- vi + 1;
+        }
+    }
     $if (watching) { wr(cx, X_NANO, 1); }
     parse_command_line(cx, cf, argc, argv, executing || watching);
     $if (system_windows(cx) && rd(cx, X_TARGET) == TARGET_X86_64 && rd(cf, CF_LINKER) == 0) { wrp(cf, CF_LINKER, "/usr/bin/x86_64-w64-mingw32-ld"); }

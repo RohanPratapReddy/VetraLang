@@ -1,0 +1,88 @@
+$lang: 6;
+# resolve_link.vtra : symlink-aware runtime module and package resolver for user code, 3rd-party libraries, and .vetra/links/ directories.
+#   imp_resolve_module(str search_dirs, str mod_name, &[uint8] out, &uint64 n) -> int64
+#     Resolves dotted or slash-separated mod_name across NUL-separated search_dirs (and <dir>/.vetra/links/),
+#     trying <cand>.vtra, <cand>/vpi.vtra, and <cand>/src/vpi.vtra, and returns its canonical realpath.
+#     Returns 0 on success, IMP_E_SYMLINK_LOOP (-14770) on circular symlinks (ELOOP), IMP_E_BROKEN_SYMLINK (-14771) on dangling symlinks,
+#     or -14760 (ERR_IMPORT_NOT_FOUND) when absent.
+#   imp_same_module(str a, str b) -> bool
+#     True when paths a and b refer to the same physical module inode (follows symlinks and hard links).
+$import: ./errors;
+$import: ./distributions;
+$import: ../../fs/native;
+
+$fn:"imp_try_canon_file"(str cand, &[uint8] out, &uint64 n) -> int64 {
+    $var: int64 r <- fs_sc_realpath(cand, out, n);
+    $if (r == 0) {
+        $var: FsBackend b;
+        FsBackend_native(&b);
+        $if (fs_is_file(&b, out[0:*n])) { $ret 0; }
+        *n <- 0;
+        $ret 0 - 14760;
+    }
+    *n <- 0;
+    $if (r == 0 - 40) { $ret IMP_E_SYMLINK_LOOP; }
+    $if (fs_sc_is_broken_symlink(cand)) { $ret IMP_E_BROKEN_SYMLINK; }
+    $ret 0 - 14760;
+}
+
+$fn:"imp_try_under_dir"(str base, str rel, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:1024] stem;
+    $var: Arr[uint8:1024] cand;
+    $var: uint64 sn <- 0;
+    $var: uint64 cn <- 0;
+    $if (!imp_join(stem[0:1024], base, rel, &sn)) { $ret 0 - 14760; }
+    # check if stem itself is a broken or cyclic symlink before probing extensions
+    $var: int64 probe <- fs_sc_realpath(stem[0:sn], out, n);
+    $if (probe == 0 - 40) { *n <- 0; $ret IMP_E_SYMLINK_LOOP; }
+    $if (probe != 0 && fs_sc_is_broken_symlink(stem[0:sn])) { *n <- 0; $ret IMP_E_BROKEN_SYMLINK; }
+    *n <- 0;
+    # 1. <stem>.vtra
+    $if (sn + 5 < 1024) {
+        $var: uint64 i <- 0;
+        $while (i < sn) { cand[i] <- stem[i]; i += 1; }
+        cand[sn] <- '.'; cand[sn + 1] <- 'v'; cand[sn + 2] <- 't'; cand[sn + 3] <- 'r'; cand[sn + 4] <- 'a';
+        $var: int64 r <- imp_try_canon_file(cand[0:sn + 5], out, n);
+        $if (r == 0 || r == IMP_E_SYMLINK_LOOP || r == IMP_E_BROKEN_SYMLINK) { $ret r; }
+    }
+    # 2. <stem>/vpi.vtra
+    $if (imp_join(cand[0:1024], stem[0:sn], "vpi.vtra", &cn)) {
+        $var: int64 r <- imp_try_canon_file(cand[0:cn], out, n);
+        $if (r == 0 || r == IMP_E_SYMLINK_LOOP || r == IMP_E_BROKEN_SYMLINK) { $ret r; }
+    }
+    # 3. <stem>/src/vpi.vtra
+    $if (imp_join(cand[0:1024], stem[0:sn], "src/vpi.vtra", &cn)) {
+        $var: int64 r <- imp_try_canon_file(cand[0:cn], out, n);
+        $if (r == 0 || r == IMP_E_SYMLINK_LOOP || r == IMP_E_BROKEN_SYMLINK) { $ret r; }
+    }
+    $ret 0 - 14760;
+}
+
+$fn:"imp_resolve_module"(str search_dirs, str mod_name, &[uint8] out, &uint64 n) -> int64 {
+    $var: Arr[uint8:512] rel;
+    $var: Arr[uint8:1024] ldir;
+    $var: uint64 i <- 0;
+    $var: uint64 d <- 0;
+    $var: uint64 ln <- 0;
+    *n <- 0;
+    $if (mod_name.len == 0 || mod_name.len > 500) { $ret 0 - 14760; }
+    $while (i < mod_name.len) {
+        $if (mod_name[i] == '.') { rel[i] <- '/'; } $else { rel[i] <- mod_name[i]; }
+        i += 1;
+    }
+    $while (d < imp_path_count(search_dirs)) {
+        $var: str base <- imp_path_at(search_dirs, d);
+        $var: int64 r <- imp_try_under_dir(base, rel[0:mod_name.len], out, n);
+        $if (r == 0 || r == IMP_E_SYMLINK_LOOP || r == IMP_E_BROKEN_SYMLINK) { $ret r; }
+        $if (imp_join(ldir[0:1024], base, ".vetra/links", &ln)) {
+            r <- imp_try_under_dir(ldir[0:ln], rel[0:mod_name.len], out, n);
+            $if (r == 0 || r == IMP_E_SYMLINK_LOOP || r == IMP_E_BROKEN_SYMLINK) { $ret r; }
+        }
+        d += 1;
+    }
+    $ret 0 - 14760;
+}
+
+$fn:"imp_same_module"(str a, str b) -> bool {
+    $ret fs_sc_same_inode(a, b);
+}

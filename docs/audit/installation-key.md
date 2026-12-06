@@ -16,9 +16,9 @@ The secrecy of the key rests on the 64 random bytes alone: the record can be kno
 
 ## 2. Files and commands
 
-Default folder: `<root>/vetra/vdk/tools/vetrac/seal/key` (`--keys` for another folder, such as a user's own `$HOME/.vetra/key`).
+Default folder: `<root>/share/vetra/key` (`--keys` for another folder, such as a user's own `$HOME/.vetra/key`).
 
-The root is `--root=DIR`. Without it, `vetra_key` takes the installation it lies in: the folder above its own `bin` (or `bin/vetra_libexec`) folder, read from `/proc/self/exe`, provided it holds `vetra/vdk/tools/vetrac/seal`. No fixed folder is assumed (`/opt/vetra` was the default until 2026-12-04, `VF-34`). When the root cannot be determined, `init`, `renew`, `sign` and every use of the default key folder start nothing (exit 2); `status`, `public`, `strip`, `protect` and `unprotect` with `--keys`, and `verify`, need no root. An empty `--root=` or `--keys=` is refused. So the release commands `/opt/vetra/bin/vetra_key init` keep working unchanged, and a copy of the program outside an installation needs `--root`.
+The root is `--root=DIR`. Without it, `vetra_key` takes the installation it lies in: the folder above its own `bin` (or `bin/vetra_libexec`) folder, read from `/proc/self/exe`, provided it holds `share/vetra` (or legacy `vetra/vdk/tools/vetrac/seal`). No fixed folder is assumed. During installation, `vetra-installer` automatically generates the unique ML-DSA-87 installation keypair into `<prefix>/share/vetra/key` and records its `key_id` in `<prefix>/share/vetra/install-manifest.json` (unless `--no-keygen` is passed).
 
 `strip` removes `install_key.private`, the draft a cut off write may have left, and `record.txt`, keeps the public key under its retired name, and prints the folder. It fails when the key folder is not there (1), when `install_key.private` is a link or not a regular file (11, nothing removed: the key behind a link would stay), and when a file cannot be looked at or removed (4). It speaks for that one folder only.
 
@@ -90,15 +90,15 @@ Install a release, then `K=/opt/vetra/bin/vetra_key`.
 
 ## 4. Workflows
 
-`release-key.yml` checks the tool with throwaway keys (both key files, signing, verifying, a comparison with OpenSSL where it has ML-DSA-87, copying, stripping, password protection, and containers made on the runner: restart, an image made from a container with a key, a key folder in a volume, an image made after `strip`) and uploads nothing; `release.yml` calls it. `release.yml` and `bootstrap.yml` build `bin/vetra_key` into their packages, write `VERSION`, and fail packaging if a private key file or a key folder is present. No key is in the repository, an artifact or a release. None of these workflows has run on GitHub.
+`release-key.yml` and the dual/hybrid Ed25519+ML-DSA keygen (`seal/hybrid.vtra`) have been removed. Installation key generation is now performed automatically by `vetra-installer` during Stage 8 installation on the user's machine. `build-installers.yml` builds the multi-platform `vetra-installer` executables across all supported architectures and operating systems (`vetra/vdk/tools/installer/bin/<arch>/<os>/`) and verifies that no private key material exists in any artifact or release.
 
 ## 5. Verification (this host)
 
-Public key identical to OpenSSL 3.5 for the same seed; OpenSSL accepts `vetra_key` signatures and `vetra_key` accepts OpenSSL signatures; changed files and other signers are refused; a copied installation gets a new key while the original keeps its own; `strip` leaves no private key. Primes and seeds equal the known answers; making a key takes about half a second (release). `recipe_test`, `keys_test`, `clone_marks_test`, `lock_test`, `key_file_test` and `hybrid_test` pass in both build profiles; Argon2d, Argon2i and Argon2id give the RFC 9106 tags; the Ed25519 half and signer identifier of `hybrid_test` equal values computed with OpenSSL. A key protected by the previous build is signed with by this one. A linked password file, a readable private key file and `renew` of a damaged protected key without a password are refused. Passwords typed at a pseudo terminal were tried with the previous build: they work, and Ctrl-C and a mismatch are refused. The hex digits of a seed are converted by functions the compiler checks as constant time; the generated machine code was not inspected, and the library's signature code was not reviewed for timing. Not run: any container, a virtual machine move, WSL, the workflows on GitHub.
+Public key identical to OpenSSL 3.5 for the same seed; OpenSSL accepts `vetra_key` signatures and `vetra_key` accepts OpenSSL signatures; changed files and other signers are refused; a copied installation gets a new key while the original keeps its own; `strip` leaves no private key. Primes and seeds equal the known answers; making a key takes about half a second (release). `recipe_test`, `keys_test`, `clone_marks_test`, `lock_test`, `key_file_test`, `strip_test`, and `run_installer_tests.sh` (which verifies installer-owned ML-DSA-87 key generation, `--no-keygen`, and `--key-password-file`) pass.
 
-## 6. Hybrid signatures (suite 2)
+## 6. Single-Key Policy
 
-Format: [`../platform/seal/2-cryptographic-design.md`](../platform/seal/2-cryptographic-design.md) Section 3.1 and the record layout in `3-container-format.md`. Built: `seal/hybrid.vtra` (Ed25519 seed from the installation seed, signer identifier, record signing and strict verification of both signatures, publisher and countersignature). Not built: suite 2 in the container writer, parser, trust store and commands of `vetrac/encrypt` (its units are built in the seed dialect and cannot use the library's ML-DSA), certificates for hybrid signers. The suite 1 code is unchanged.
+Vetra uses a single post-quantum ML-DSA-87 (FIPS 204) installation keypair generated by `vetra-installer` at installation time. The previous dual/hybrid Ed25519+ML-DSA derivation (`seal/hybrid.vtra`) has been removed.
 
 ## 7. Open
 

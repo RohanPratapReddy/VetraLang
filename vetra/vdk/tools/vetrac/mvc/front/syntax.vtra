@@ -1989,29 +1989,158 @@ $fn: module_text(ptr cx, ptr ps, int64 import_form) -> ptr {
     buf_byte(cx, b, 0);
     $ret buf_data(b);
 }
-$fn: file_exists(ptr path) -> bool {
-    $var: int64 fd <- $sys_open(path, 0, 0);
-    $if (fd < 0) { $ret false; }
+$fn: mvc_realpath(ptr cx, ptr path) -> ptr {
+    wr(cx, X_TMP_ERR, 0);
+    $var: ptr norm <- normal_path(cx, path);
+    $var: int64 n <- str_len(norm);
+    $if (n <= 0) { wr(cx, X_TMP_ERR, 0 - 2); $ret 0 as ptr; }
+    $if (byte_at(norm, 0) != 47) {
+        $var: ptr cwdb <- alloc(cx, 4096);
+        $var: int64 gr <- $sys_call(79, cwdb, 4096);
+        $if (gr > 1) {
+            norm <- normal_path(cx, join_text(cx, join_text(cx, cwdb, "/"), norm));
+            n <- str_len(norm);
+        }
+    }
+    $var: ptr work <- alloc(cx, 8192);
+    $if (n >= 8190) { wr(cx, X_TMP_ERR, 0 - 36); $ret 0 as ptr; }
+    mem_copy(work, norm, n);
+    byte_put(work, n, 0);
+    $var: int64 wlen <- n;
+    $var: ptr out <- alloc(cx, 8192);
+    $var: int64 olen <- 0;
+    $var: ptr stbuf <- alloc(cx, 256);
+    $var: ptr rbuf <- alloc(cx, 4096);
+    $var: int64 hops <- 0;
+    $var: int64 pos <- 0;
+    $if (wlen > 0 && byte_at(work, 0) == 47) { pos <- 1; }
+    $while (pos <= wlen) {
+        $var: int64 s <- pos;
+        $while (pos < wlen && byte_at(work, pos) != 47) { pos <- pos + 1; }
+        $var: int64 sl <- pos - s;
+        $var: int64 next_pos <- pos + 1;
+        $if (sl == 0 || (sl == 1 && byte_at(work, s) == 46)) { pos <- next_pos; $continue; }
+        $if (sl == 2 && byte_at(work, s) == 46 && byte_at(work, s + 1) == 46) {
+            $if (olen > 0) {
+                $while (olen > 0 && byte_at(out, olen - 1) != 47) { olen <- olen - 1; }
+                $if (olen > 0 && byte_at(out, olen - 1) == 47) { olen <- olen - 1; }
+            }
+            pos <- next_pos;
+            $continue;
+        }
+        $if (olen + 1 + sl >= 8190) { wr(cx, X_TMP_ERR, 0 - 36); $ret 0 as ptr; }
+        $var: int64 saved_olen <- olen;
+        byte_put(out, olen, 47); olen <- olen + 1;
+        mem_copy(out + olen, work + s, sl); olen <- olen + sl;
+        byte_put(out, olen, 0);
+        $var: int64 sr <- $sys_call(262, 0 - 100, out, stbuf, 256);
+        $if (sr < 0) {
+            $if (hops > 0) { wr(cx, X_TMP_ERR, 0 - 98); }
+            $else { wr(cx, X_TMP_ERR, sr); }
+            $ret 0 as ptr;
+        }
+        $var: int64 mode <- load_u32(stbuf + 24) as int64;
+        $if ((mode & 61440) == 40960) {
+            $if (rd(cx, X_SYMPOL) == 2) { wr(cx, X_TMP_ERR, 0 - 99); $ret 0 as ptr; }
+            hops <- hops + 1;
+            $if (hops > 40) { wr(cx, X_TMP_ERR, 0 - 40); $ret 0 as ptr; }
+            $var: int64 rl <- $sys_call(89, out, rbuf, 4095);
+            $if (rl < 0) { wr(cx, X_TMP_ERR, rl); $ret 0 as ptr; }
+            $var: int64 rem_start <- pos;
+            $if (rem_start < wlen && byte_at(work, rem_start) == 47) { rem_start <- rem_start + 1; }
+            $var: int64 rem_len <- 0;
+            $if (rem_start < wlen) { rem_len <- wlen - rem_start; }
+            $var: ptr nwork <- alloc(cx, rl + rem_len + 8);
+            mem_copy(nwork, rbuf, rl);
+            $var: int64 nw <- rl;
+            $if (rem_len > 0) {
+                $if (nw > 0 && byte_at(nwork, nw - 1) != 47) { byte_put(nwork, nw, 47); nw <- nw + 1; }
+                mem_copy(nwork + nw, work + rem_start, rem_len); nw <- nw + rem_len;
+            }
+            byte_put(nwork, nw, 0);
+            $if (rl > 0 && byte_at(rbuf, 0) == 47) { olen <- 0; pos <- 1; }
+            $else { olen <- saved_olen; pos <- 0; }
+            work <- nwork; wlen <- nw;
+            $continue;
+        }
+        pos <- next_pos;
+    }
+    $if (olen == 0) { byte_put(out, 0, 47); olen <- 1; }
+    byte_put(out, olen, 0);
+    $ret copy_text(cx, out, olen);
+}
+$fn: file_exists_checked(ptr cx, ptr path) -> bool {
+    $var: ptr rp <- mvc_realpath(cx, path);
+    $if (rp as int64 == 0) { $ret false; }
+    $var: int64 fd <- $sys_open(rp, 0, 0);
+    $if (fd < 0) { wr(cx, X_TMP_ERR, fd); $ret false; }
     $sys_close(fd);
     $ret true;
 }
-# a module named in a file: beside that file as path.vtra, path/vpi.vtra or the path itself; an import is also looked up in the library
+$fn: try_module_base(ptr cx, ptr base, ptr name) -> ptr {
+    $var: ptr stem <- join_text(cx, base, name);
+    $var: int64 n <- str_len(name);
+    $if (n > 5 && str_eq(name + n - 5, ".vtra")) {
+        $if (file_exists_checked(cx, stem)) { $ret stem; }
+        $ret 0 as ptr;
+    }
+    $var: ptr one <- join_text(cx, stem, ".vtra");
+    $if (file_exists_checked(cx, one)) { $ret one; }
+    $var: int64 err <- rd(cx, X_TMP_ERR);
+    $if (err == 0 - 40 || err == 0 - 98 || err == 0 - 99) { $ret 0 as ptr; }
+    $var: ptr facade <- join_text(cx, stem, "/vpi.vtra");
+    $if (file_exists_checked(cx, facade)) { $ret facade; }
+    $ret 0 as ptr;
+}
+# a module named in a file: beside that file, in ancestor .vetra/links/, in --lib-path/VETRA_LIB_PATH, or in X_LIBRARY
 $fn: module_path(ptr cx, ptr at, ptr from, ptr name, int64 library) -> ptr {
     $var: ptr base <- dir_of(cx, from);
-    $var: int64 round <- 0;
-    $while (round <= library) {
-        $if (round == 1) { base <- join_text(cx, rdp(cx, X_LIBRARY), "/"); }
-        $var: ptr stem <- join_text(cx, base, name);
-        $var: int64 n <- str_len(name);
-        $if (n > 5 && str_eq(name + n - 5, ".vtra")) {
-            $if (file_exists(stem)) { $ret stem; }
-        } $else {
-            $var: ptr one <- join_text(cx, stem, ".vtra");
-            $if (file_exists(one)) { $ret one; }
-            $var: ptr facade <- join_text(cx, stem, "/vpi.vtra");
-            $if (file_exists(facade)) { $ret facade; }
+    $var: ptr hit <- try_module_base(cx, base, name);
+    $if (hit as int64 != 0) { $ret hit; }
+    $var: int64 err <- rd(cx, X_TMP_ERR);
+    $if (err == 0 - 40) { fail(cx, at, "circular_symlink", name); $ret name; }
+    $if (err == 0 - 98) { fail(cx, at, "broken_symlink", name); $ret name; }
+    $if (err == 0 - 99) { fail(cx, at, "symlink_refused", name); $ret name; }
+    # ancestor .vetra/links/ search for packages linked via `vetra pkg link`
+    $var: ptr cur <- mvc_realpath(cx, from);
+    $if (cur as int64 == 0) { cur <- normal_path(cx, from); }
+    $var: int64 pos <- str_len(cur) - 1;
+    $while (pos >= 0 && byte_at(cur, pos) != 47) { pos <- pos - 1; }
+    $while (pos >= 0) {
+        $var: ptr pref <- copy_text(cx, cur, pos + 1);
+        hit <- try_module_base(cx, join_text(cx, pref, ".vetra/links/"), name);
+        $if (hit as int64 != 0) { $ret hit; }
+        err <- rd(cx, X_TMP_ERR);
+        $if (err == 0 - 40) { fail(cx, at, "circular_symlink", name); $ret name; }
+        $if (err == 0 - 98) { fail(cx, at, "broken_symlink", name); $ret name; }
+        $if (err == 0 - 99) { fail(cx, at, "symlink_refused", name); $ret name; }
+        pos <- pos - 1;
+        $while (pos >= 0 && byte_at(cur, pos) != 47) { pos <- pos - 1; }
+    }
+    # --lib-path / VETRA_LIB_PATH search roots
+    $var: ptr lps <- rdp(cx, X_LIB_PATHS);
+    $if (lps as int64 != 0) {
+        $var: int64 li <- 0;
+        $while (li < list_len(lps)) {
+            $var: ptr lp <- list_get(lps, li) as ptr;
+            $var: ptr lb <- lp;
+            $if (str_len(lp) > 0 && byte_at(lp, str_len(lp) - 1) != 47) { lb <- join_text(cx, lp, "/"); }
+            hit <- try_module_base(cx, lb, name);
+            $if (hit as int64 != 0) { $ret hit; }
+            err <- rd(cx, X_TMP_ERR);
+            $if (err == 0 - 40) { fail(cx, at, "circular_symlink", name); $ret name; }
+            $if (err == 0 - 98) { fail(cx, at, "broken_symlink", name); $ret name; }
+            $if (err == 0 - 99) { fail(cx, at, "symlink_refused", name); $ret name; }
+            li <- li + 1;
         }
-        round <- round + 1;
+    }
+    $if (library != 0) {
+        hit <- try_module_base(cx, join_text(cx, rdp(cx, X_LIBRARY), "/"), name);
+        $if (hit as int64 != 0) { $ret hit; }
+        err <- rd(cx, X_TMP_ERR);
+        $if (err == 0 - 40) { fail(cx, at, "circular_symlink", name); $ret name; }
+        $if (err == 0 - 98) { fail(cx, at, "broken_symlink", name); $ret name; }
+        $if (err == 0 - 99) { fail(cx, at, "symlink_refused", name); $ret name; }
     }
     fail(cx, at, "cannot_read_module", name);
     $ret name;
@@ -2046,7 +2175,9 @@ $fn: normal_path(ptr cx, ptr path) -> ptr {
 # the library layers a profile has: the kernel library (heap, frames, scheduler) is not for firmware, and the user library, which stands on
 # Linux, is for user programs only
 $fn: layer_admitted(ptr cx, ptr at, ptr path) -> void {
-    $var: ptr root <- join_text(cx, normal_path(cx, rdp(cx, X_LIBRARY)), "/");
+    $var: ptr lroot <- mvc_realpath(cx, rdp(cx, X_LIBRARY));
+    $if (lroot as int64 == 0) { lroot <- normal_path(cx, rdp(cx, X_LIBRARY)); }
+    $var: ptr root <- join_text(cx, lroot, "/");
     $var: int64 profile <- rd(cx, X_PROFILE);
     $if (profile == PROFILE_FIRMWARE && starts_with(path, join_text(cx, root, "kernel/"))) { fail(cx, at, "profile_refused", "the kernel library is not part of the firmware profile"); }
     $if (profile != PROFILE_USER && starts_with(path, join_text(cx, root, "user/"))) { fail(cx, at, "profile_refused", "the user library is part of the user profile only"); }
@@ -2061,19 +2192,44 @@ $fn: lacks_word_exchange(ptr cx) -> bool {
     $ret target == TARGET_THUMB && (rd(cx, X_CORE) == CORE_ARMV6M || arm_before_v6(cx));
 }
 $fn: load_module(ptr cx, ptr at, ptr path) -> void {
-    $var: ptr p <- normal_path(cx, path);
+    $var: ptr rp <- mvc_realpath(cx, path);
+    $if (rp as int64 == 0) {
+        $var: int64 err <- rd(cx, X_TMP_ERR);
+        $if (err == 0 - 40) { fail(cx, at, "circular_symlink", path); $ret; }
+        $if (err == 0 - 98) { fail(cx, at, "broken_symlink", path); $ret; }
+        $if (err == 0 - 99) { fail(cx, at, "symlink_refused", path); $ret; }
+        fail(cx, at, "cannot_read_module", path);
+        $ret;
+    }
+    $var: ptr p <- rp;
+    $if (rd(cx, X_SYMPOL) == 1) { p <- normal_path(cx, path); }
     # the file named on the command line has no token: it is built as what it is
-    $if (at as int64 != 0) { layer_admitted(cx, at, p); }
+    $if (at as int64 != 0) { layer_admitted(cx, at, rp); }
     $var: ptr loaded <- rdp(cx, X_LOADED);
     $var: int64 i <- 0;
     $while (i < list_len(loaded)) {
-        $if (str_eq(list_get(loaded, i) as ptr, p)) { $ret; }
+        $if (str_eq(list_get(loaded, i) as ptr, rp)) { $ret; }
         i <- i + 1;
     }
-    list_push(cx, loaded, p as int64);
+    $var: ptr data <- read_file(cx, rp);
+    $if (data as int64 == 0) { fail(cx, at, "cannot_read_module", path); }
+    $var: int64 dev <- rd(cx, X_TMP_DEV);
+    $var: int64 ino <- rd(cx, X_TMP_INO);
+    $var: ptr ldev <- rdp(cx, X_LOADED_DEV);
+    $var: ptr lino <- rdp(cx, X_LOADED_INO);
+    $if (dev != 0 && ino != 0 && ldev as int64 != 0 && lino as int64 != 0) {
+        i <- 0;
+        $while (i < list_len(ldev)) {
+            $if (list_get(ldev, i) == dev && list_get(lino, i) == ino) { $ret; }
+            i <- i + 1;
+        }
+    }
+    list_push(cx, loaded, rp as int64);
+    $if (ldev as int64 != 0 && lino as int64 != 0) {
+        list_push(cx, ldev, dev);
+        list_push(cx, lino, ino);
+    }
     $if (list_len(loaded) > 16384) { fail(cx, at, "too_many_modules", "more than 16384 modules"); }
-    $var: ptr data <- read_file(cx, p);
-    $if (data as int64 == 0) { fail(cx, at, "cannot_read_module", p); }
     $if (buf_len(data) > 268435456) { fail(cx, at, "source_too_large", p); }
     $var: ptr file <- alloc(cx, F_BYTES);
     wrp(file, F_PATH, p);

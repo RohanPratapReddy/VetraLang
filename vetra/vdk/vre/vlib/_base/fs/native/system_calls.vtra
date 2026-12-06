@@ -163,3 +163,39 @@ $fn:"fs_sc_chmod"(str path, uint64 mode) -> int64 {
     $if (r != 0) { $ret r; }
     $ret $sys_call(90, fa.ptr, mode);
 }
+
+# read (st_dev, st_ino) from stat/lstat on Linux x86-64 (offsets 0 and 8)
+$fn:"fs_sc_stat_dev_ino"(str path, bool follow, &uint64 dev, &uint64 ino) -> int64 {
+    $var: Arr[uint8:144] st;
+    $var: int64 r <- fs_sc_stat(path, follow, st[0:144]);
+    $if (r != 0) { *dev <- 0; *ino <- 0; $ret r; }
+    *dev <- load_u64(st.ptr);
+    *ino <- load_u64(st.ptr + 8);
+    $ret 0;
+}
+
+# true when path itself is a symbolic link (S_IFLNK = 0120000 = 40960)
+$fn:"fs_sc_is_symlink"(str path) -> bool {
+    $var: Arr[uint8:144] st;
+    $if (fs_sc_stat(path, false, st[0:144]) != 0) { $ret false; }
+    $var: uint64 mode <- load_u32(st.ptr + 24) as uint64;
+    $ret (mode & 61440) == 40960;
+}
+
+# true when path is a symlink whose target cannot be resolved (dangling or ELOOP)
+$fn:"fs_sc_is_broken_symlink"(str path) -> bool {
+    $if (!fs_sc_is_symlink(path)) { $ret false; }
+    $var: Arr[uint8:144] st;
+    $ret fs_sc_stat(path, true, st[0:144]) != 0;
+}
+
+# true when two paths resolve to the same physical file/directory inode (follows symlinks)
+$fn:"fs_sc_same_inode"(str a, str b) -> bool {
+    $var: uint64 da <- 0;
+    $var: uint64 ia <- 0;
+    $var: uint64 db <- 0;
+    $var: uint64 ib <- 0;
+    $if (fs_sc_stat_dev_ino(a, true, &da, &ia) != 0) { $ret false; }
+    $if (fs_sc_stat_dev_ino(b, true, &db, &ib) != 0) { $ret false; }
+    $ret da == db && ia == ib && ia != 0;
+}

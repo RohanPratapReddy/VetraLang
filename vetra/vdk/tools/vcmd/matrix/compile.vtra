@@ -176,9 +176,12 @@ $fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> i
             $continue;
         }
         got <- take_value(args, &mut i, "--disable", &mut v);
+        $if (got == 0) {
+            got <- take_value(args, &mut i, "-D", &mut v);
+        }
         $if (got != 0) {
             $if (got == 2 || v.length == 0) {
-                $ret bad_flag(c, "--disable needs switch names separated by commas");
+                $ret bad_flag(c, "--disable (-D) needs switch names separated by commas");
             }
             u.disabled.push(v);
             $continue;
@@ -197,6 +200,22 @@ $fn: parse_unit(c: &mut Ctx, args: &$list[str], mode: uint64, u: &mut Unit) -> i
                 $ret bad_flag(c, "--preset takes kernel");
             }
             u.kernel <- 1;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--symlink-policy", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || !(v == "realpath" || v == "logical" || v == "refuse")) {
+                $ret bad_flag(c, "--symlink-policy takes realpath, logical, or refuse");
+            }
+            u.pass.push("--symlink-policy=" + v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--lib-path", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) {
+                $ret bad_flag(c, "--lib-path needs a directory");
+            }
+            u.pass.push("--lib-path=" + v);
             $continue;
         }
         got <- take_value(args, &mut i, "--lto", &mut v);

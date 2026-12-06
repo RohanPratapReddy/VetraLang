@@ -1,0 +1,1218 @@
+$lang: 6;
+# ============================================================================
+# find: full GNU-find-equivalent filesystem search engine (`vetra find`)
+# Conflict-free Vetra flags (zero collisions with vcmd.csv):
+#   --or (not -o), --and (not -a), --follow/--follow-cli/--no-follow (not -L/-H/-P),
+#   --not / !, ( ... ), --prune, --maxdepth, --mindepth, --xdev, --depth, --daystart,
+#   --regextype, --ignore-readdir-race, --name, --iname, --not-name, --path, --ipath,
+#   --regex, --iregex, --lname, --ilname, --samefile, --inum, --type, --xtype, --broken,
+#   --size, --empty, --links, --mtime, --mmin, --atime, --amin, --ctime, --cmin,
+#   --newer, --newermt, --perm, --user, --group, --nouser, --nogroup,
+#   --readable, --writable, --executable, --print, --print0/-Z, --printf, --ls,
+#   --delete, --exec, --execdir, --ok, --quit.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ../../../vre/vlib/_base/re/grep::*;
+$import: ./report::*;
+$import: ./globals::*;
+
+# ---- AST node kinds ----
+$const: int64 FN_TRUE <- 0;
+$const: int64 FN_AND <- 1;
+$const: int64 FN_OR <- 2;
+$const: int64 FN_NOT <- 3;
+$const: int64 FN_NAME <- 4;
+$const: int64 FN_INAME <- 5;
+$const: int64 FN_PATH <- 6;
+$const: int64 FN_IPATH <- 7;
+$const: int64 FN_REGEX <- 8;
+$const: int64 FN_IREGEX <- 9;
+$const: int64 FN_LNAME <- 10;
+$const: int64 FN_ILNAME <- 11;
+$const: int64 FN_SAMEFILE <- 12;
+$const: int64 FN_INUM <- 13;
+$const: int64 FN_TYPE <- 14;
+$const: int64 FN_XTYPE <- 15;
+$const: int64 FN_BROKEN <- 16;
+$const: int64 FN_SIZE <- 17;
+$const: int64 FN_EMPTY <- 18;
+$const: int64 FN_LINKS <- 19;
+$const: int64 FN_MTIME <- 20;
+$const: int64 FN_MMIN <- 21;
+$const: int64 FN_ATIME <- 22;
+$const: int64 FN_AMIN <- 23;
+$const: int64 FN_CTIME <- 24;
+$const: int64 FN_CMIN <- 25;
+$const: int64 FN_NEWER <- 26;
+$const: int64 FN_PERM <- 27;
+$const: int64 FN_USER <- 28;
+$const: int64 FN_GROUP <- 29;
+$const: int64 FN_NOUSER <- 30;
+$const: int64 FN_NOGROUP <- 31;
+$const: int64 FN_READABLE <- 32;
+$const: int64 FN_WRITABLE <- 33;
+$const: int64 FN_EXECUTABLE <- 34;
+$const: int64 FN_PRUNE <- 35;
+$const: int64 FN_PRINT <- 36;
+$const: int64 FN_PRINT0 <- 37;
+$const: int64 FN_PRINTF <- 38;
+$const: int64 FN_LS <- 39;
+$const: int64 FN_DELETE <- 40;
+$const: int64 FN_EXEC <- 41;
+$const: int64 FN_EXECDIR <- 42;
+$const: int64 FN_OK <- 43;
+$const: int64 FN_QUIT <- 44;
+
+# Numeric comparison modes: 0 exact, 1 strictly greater (+N), 2 strictly less (-N)
+$const: int64 CMP_EQ <- 0;
+$const: int64 CMP_GT <- 1;
+$const: int64 CMP_LT <- 2;
+
+# Permission match modes: 0 exact, 1 all bits (-MODE), 2 any bit (/MODE)
+$const: int64 PERM_EXACT <- 0;
+$const: int64 PERM_ALL <- 1;
+$const: int64 PERM_ANY <- 2;
+
+$struct: FindNode {
+    int64 kind;
+    int64 left;
+    int64 right;
+    str sval;
+    int64 cmp;
+    int64 num;
+    int64 num2;
+    $list[str] cmd;
+    bool batch;
+    $list[str] queued;
+}
+
+$struct: FindCfg {
+    int64 maxdepth;
+    int64 mindepth;
+    int64 follow_mode;   # 0 never (-P), 1 cli (-H), 2 all (-L)
+    bool xdev;
+    bool depth_first;
+    bool daystart;
+    bool ignore_race;
+    int64 regextype;     # RE_GREP_ERE or RE_GREP_BRE
+    int64 now_epoch;
+    int64 daystart_epoch;
+    bool has_action;
+    bool quit_now;
+    bool prune_this;
+    int64 exit_code;
+    $list[str] passwd_lines;
+    $list[str] group_lines;
+    bool loaded_ug;
+    $list[uint64] anc_dev;
+    $list[uint64] anc_ino;
+}
+
+$fn: fn_node_new(kind: int64) -> FindNode {
+    $var: $list[str] c <- [];
+    $var: $list[str] q <- [];
+    $ret FindNode { kind: kind, left: 0 - 1, right: 0 - 1, sval: "", cmp: 0, num: 0, num2: 0, cmd: c, batch: false, queued: q };
+}
+
+$fn: find_lower(s: str) -> str {
+    $var: str out <- str_alloc(s.length);
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b >= 65 && b <= 90) { b <- b + 32; }
+        store_u8(out.data + i, b);
+        i <- i + 1;
+    }
+    out.length <- s.length;
+    $ret out;
+}
+
+$fn: find_basename(path: str) -> str {
+    $var: str p <- h_strip_trailing_slash(path);
+    $var: uint64 i <- p.length;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (p.byte_at(i) == 47) { $ret p.slice(i + 1, p.length); }
+    }
+    $ret p;
+}
+
+$fn: find_dirname(path: str) -> str {
+    $var: str p <- h_strip_trailing_slash(path);
+    $var: uint64 i <- p.length;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (p.byte_at(i) == 47) {
+            $if (i == 0) { $ret "/"; }
+            $ret p.slice(0, i);
+        }
+    }
+    $ret ".";
+}
+
+$fn: find_parse_num_cmp(s: str, cmp: &mut int64, val: &mut int64) -> bool {
+    $if (s.length == 0) { $ret false; }
+    $var: uint64 pos <- 0;
+    *cmp <- CMP_EQ;
+    $if (s.byte_at(0) == 43) { *cmp <- CMP_GT; pos <- 1; }
+    $elif (s.byte_at(0) == 45) { *cmp <- CMP_LT; pos <- 1; }
+    $if (pos >= s.length) { $ret false; }
+    $var: int64 n <- h_parse_count(s.slice(pos, s.length));
+    $if (n < 0) { $ret false; }
+    *val <- n;
+    $ret true;
+}
+
+$fn: find_cmp_i64(actual: int64, cmp: int64, target: int64) -> bool {
+    $if (cmp == CMP_GT) { $ret actual > target; }
+    $if (cmp == CMP_LT) { $ret actual < target; }
+    $ret actual == target;
+}
+
+$fn: find_parse_size(s: str, cmp: &mut int64, val: &mut int64, unit: &mut int64) -> bool {
+    $if (s.length == 0) { $ret false; }
+    $var: uint64 pos <- 0;
+    *cmp <- CMP_EQ;
+    $if (s.byte_at(0) == 43) { *cmp <- CMP_GT; pos <- 1; }
+    $elif (s.byte_at(0) == 45) { *cmp <- CMP_LT; pos <- 1; }
+    $if (pos >= s.length) { $ret false; }
+    $var: uint8 last <- s.byte_at(s.length - 1);
+    $var: uint64 end <- s.length;
+    *unit <- 512;
+    $if (last == 99) { *unit <- 1; end <- end - 1; }             # c: bytes
+    $elif (last == 98) { *unit <- 512; end <- end - 1; }         # b: 512B blocks
+    $elif (last == 107 || last == 75) { *unit <- 1024; end <- end - 1; } # k: KiB
+    $elif (last == 77 || last == 109) { *unit <- 1048576; end <- end - 1; } # M: MiB
+    $elif (last == 71 || last == 103) { *unit <- 1073741824; end <- end - 1; } # G: GiB
+    $elif (last == 119) { *unit <- 2; end <- end - 1; }          # w: 2B words
+    $if (pos >= end) { $ret false; }
+    $var: int64 n <- h_parse_count(s.slice(pos, end));
+    $if (n < 0) { $ret false; }
+    *val <- n;
+    $ret true;
+}
+
+$fn: find_parse_octal(s: str) -> int64 {
+    $if (s.length == 0) { $ret 0 - 1; }
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b < 48 || b > 55) { $ret 0 - 1; }
+        v <- v * 8 + (b - 48) as int64;
+        i <- i + 1;
+    }
+    $ret v;
+}
+
+$fn: find_parse_perm(s: str, pmode: &mut int64, bits: &mut int64) -> bool {
+    $if (s.length == 0) { $ret false; }
+    $var: uint64 pos <- 0;
+    *pmode <- PERM_EXACT;
+    $if (s.byte_at(0) == 45) { *pmode <- PERM_ALL; pos <- 1; }
+    $elif (s.byte_at(0) == 47 || s.byte_at(0) == 43) { *pmode <- PERM_ANY; pos <- 1; }
+    $var: str body <- s.slice(pos, s.length);
+    $if (body.length == 0) { $ret false; }
+    $var: int64 oct <- find_parse_octal(body);
+    $if (oct >= 0) { *bits <- oct & 4095; $ret true; }
+    # symbolic mode: comma-separated [ugoa]*[+=][rwxst]+
+    $var: int64 mask <- 0;
+    $var: $list[str] clauses <- h_split(body, 44);
+    $var: uint64 ci <- 0;
+    $while (ci < clauses.len()) {
+        $var: str cl <- clauses[ci];
+        ci <- ci + 1;
+        $if (cl.length == 0) { $ret false; }
+        $var: int64 who <- 0;
+        $var: uint64 k <- 0;
+        $while (k < cl.length) {
+            $var: uint8 ch <- cl.byte_at(k);
+            $if (ch == 117) { who <- who | 1; k <- k + 1; }      # u
+            $elif (ch == 103) { who <- who | 2; k <- k + 1; }    # g
+            $elif (ch == 111) { who <- who | 4; k <- k + 1; }    # o
+            $elif (ch == 97) { who <- who | 7; k <- k + 1; }     # a
+            $else { $break; }
+        }
+        $if (who == 0) { who <- 7; }
+        $if (k >= cl.length) { $ret false; }
+        $var: uint8 op <- cl.byte_at(k);
+        $if (!(op == 43 || op == 61)) { $ret false; }
+        k <- k + 1;
+        $while (k < cl.length) {
+            $var: uint8 p <- cl.byte_at(k);
+            $if (p == 114) {
+                $if ((who & 1) != 0) { mask <- mask | 256; }
+                $if ((who & 2) != 0) { mask <- mask | 32; }
+                $if ((who & 4) != 0) { mask <- mask | 4; }
+            } $elif (p == 119) {
+                $if ((who & 1) != 0) { mask <- mask | 128; }
+                $if ((who & 2) != 0) { mask <- mask | 16; }
+                $if ((who & 4) != 0) { mask <- mask | 2; }
+            } $elif (p == 120) {
+                $if ((who & 1) != 0) { mask <- mask | 64; }
+                $if ((who & 2) != 0) { mask <- mask | 8; }
+                $if ((who & 4) != 0) { mask <- mask | 1; }
+            } $elif (p == 115) {
+                $if ((who & 1) != 0) { mask <- mask | 2048; }
+                $if ((who & 2) != 0) { mask <- mask | 1024; }
+            } $elif (p == 116) {
+                mask <- mask | 512;
+            } $else {
+                $ret false;
+            }
+            k <- k + 1;
+        }
+    }
+    *bits <- mask;
+    $ret true;
+}
+
+# Gregorian YYYY-MM-DD[ HH:MM:SS] to Unix epoch seconds (UTC)
+$fn: find_is_leap(y: int64) -> bool {
+    $ret (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+}
+$fn: find_parse_date(s: str, epoch: &mut int64) -> bool {
+    # format: YYYY-MM-DD or YYYY-MM-DD HH:MM:SS or YYYY-MM-DDTHH:MM:SS
+    $if (s.length < 10 || s.byte_at(4) != 45 || s.byte_at(7) != 45) { $ret false; }
+    $var: int64 y <- h_parse_count(s.slice(0, 4));
+    $var: int64 mo <- h_parse_count(s.slice(5, 7));
+    $var: int64 d <- h_parse_count(s.slice(8, 10));
+    $if (y < 1970 || mo < 1 || mo > 12 || d < 1 || d > 31) { $ret false; }
+    $var: int64 hh <- 0;
+    $var: int64 mm <- 0;
+    $var: int64 ss <- 0;
+    $if (s.length >= 19 && (s.byte_at(10) == 32 || s.byte_at(10) == 84) && s.byte_at(13) == 58 && s.byte_at(16) == 58) {
+        hh <- h_parse_count(s.slice(11, 13));
+        mm <- h_parse_count(s.slice(14, 16));
+        ss <- h_parse_count(s.slice(17, 19));
+        $if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) { $ret false; }
+    }
+    $var: int64 days <- 0;
+    $var: int64 yr <- 1970;
+    $while (yr < y) {
+        $if (find_is_leap(yr)) { days <- days + 366; } $else { days <- days + 365; }
+        yr <- yr + 1;
+    }
+    $var: $list[int64] mdays <- [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    $var: int64 mi <- 1;
+    $while (mi < mo) {
+        days <- days + mdays[(mi - 1) as uint64];
+        $if (mi == 2 && find_is_leap(y)) { days <- days + 1; }
+        mi <- mi + 1;
+    }
+    days <- days + (d - 1);
+    *epoch <- days * 86400 + hh * 3600 + mm * 60 + ss;
+    $ret true;
+}
+
+$fn: find_epoch_to_ymd(epoch: int64, oy: &mut int64, om: &mut int64, od: &mut int64) -> void {
+    $var: int64 days <- epoch / 86400;
+    $if (days < 0) { days <- 0; }
+    $var: int64 y <- 1970;
+    $loop {
+        $var: int64 dy <- 365;
+        $if (find_is_leap(y)) { dy <- 366; }
+        $if (days < dy) { $break; }
+        days <- days - dy;
+        y <- y + 1;
+    }
+    $var: $list[int64] mdays <- [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    $var: int64 m <- 1;
+    $while (m <= 12) {
+        $var: int64 dm <- mdays[(m - 1) as uint64];
+        $if (m == 2 && find_is_leap(y)) { dm <- 29; }
+        $if (days < dm) { $break; }
+        days <- days - dm;
+        m <- m + 1;
+    }
+    *oy <- y;
+    *om <- m;
+    *od <- days + 1;
+}
+
+$fn: find_pad2(n: int64) -> str {
+    $if (n < 10) { $ret "0" + str_from_i64(n); }
+    $ret str_from_i64(n);
+}
+
+$fn: find_octal_str(m: uint64) -> str {
+    $var: $list[uint8] rev <- [];
+    $var: uint64 v <- m;
+    $if (v == 0) { $ret "0"; }
+    $while (v > 0) {
+        rev.push((48 + (v % 8)) as uint8);
+        v <- v / 8;
+    }
+    $var: str out <- str_alloc(rev.len());
+    $var: uint64 i <- 0;
+    $while (i < rev.len()) {
+        store_u8(out.data + i, rev[rev.len() - 1 - i]);
+        i <- i + 1;
+    }
+    out.length <- rev.len();
+    $ret out;
+}
+
+$fn: find_type_char(kind: int64) -> str {
+    $if (kind == H_FILE) { $ret "f"; }
+    $if (kind == H_DIR) { $ret "d"; }
+    $if (kind == H_SYMLINK) { $ret "l"; }
+    $if (kind == H_FIFO) { $ret "p"; }
+    $if (kind == H_CHAR) { $ret "c"; }
+    $if (kind == H_BLOCK) { $ret "b"; }
+    $if (kind == H_SOCK) { $ret "s"; }
+    $ret "?";
+}
+
+$fn: find_mode_ls(kind: int64, mode: uint64) -> str {
+    $var: str s <- "-";
+    $if (kind == H_DIR) { s <- "d"; }
+    $elif (kind == H_SYMLINK) { s <- "l"; }
+    $elif (kind == H_FIFO) { s <- "p"; }
+    $elif (kind == H_CHAR) { s <- "c"; }
+    $elif (kind == H_BLOCK) { s <- "b"; }
+    $elif (kind == H_SOCK) { s <- "s"; }
+    $if ((mode & 256) != 0) { s <- s + "r"; } $else { s <- s + "-"; }
+    $if ((mode & 128) != 0) { s <- s + "w"; } $else { s <- s + "-"; }
+    $if ((mode & 64) != 0) { s <- s + "x"; } $else { s <- s + "-"; }
+    $if ((mode & 32) != 0) { s <- s + "r"; } $else { s <- s + "-"; }
+    $if ((mode & 16) != 0) { s <- s + "w"; } $else { s <- s + "-"; }
+    $if ((mode & 8) != 0) { s <- s + "x"; } $else { s <- s + "-"; }
+    $if ((mode & 4) != 0) { s <- s + "r"; } $else { s <- s + "-"; }
+    $if ((mode & 2) != 0) { s <- s + "w"; } $else { s <- s + "-"; }
+    $if ((mode & 1) != 0) { s <- s + "x"; } $else { s <- s + "-"; }
+    $ret s;
+}
+
+# ---- /etc/passwd & /etc/group lookup ----
+$fn: find_load_ug(cfg: &mut FindCfg) -> void {
+    $if (cfg.loaded_ug) { $ret; }
+    cfg.loaded_ug <- true;
+    $var: $list[uint8] pb <- [];
+    $if (h_read_file_follow("/etc/passwd", 1048576, &mut pb) == H_READ_OK) {
+        cfg.passwd_lines <- h_split(h_str_range(&pb, 0, pb.len()), 10);
+    }
+    $var: $list[uint8] gb <- [];
+    $if (h_read_file_follow("/etc/group", 1048576, &mut gb) == H_READ_OK) {
+        cfg.group_lines <- h_split(h_str_range(&gb, 0, gb.len()), 10);
+    }
+}
+
+$fn: find_lookup_id(lines: &$list[str], name: str) -> int64 {
+    $var: int64 num <- h_parse_count(name);
+    $if (num >= 0) { $ret num; }
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[str] f <- h_split(lines[i], 58);
+        $if (f.len() >= 3 && f[0] == name) {
+            $ret h_parse_count(f[2]);
+        }
+        i <- i + 1;
+    }
+    $ret 0 - 1;
+}
+
+$fn: find_id_known(lines: &$list[str], id: uint64) -> bool {
+    $var: str want <- str_from_u64(id);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[str] f <- h_split(lines[i], 58);
+        $if (f.len() >= 3 && f[2] == want) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: find_id_name(lines: &$list[str], id: uint64) -> str {
+    $var: str want <- str_from_u64(id);
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: $list[str] f <- h_split(lines[i], 58);
+        $if (f.len() >= 3 && f[2] == want) { $ret f[0]; }
+        i <- i + 1;
+    }
+    $ret want;
+}
+
+# ---- Subprocess execution for --exec / --execdir / --ok ----
+$fn: find_resolve_bin(c: &Ctx, name: str) -> str {
+    $if (name.contains("/")) { $ret name; }
+    $var: str path_env <- "";
+    $var: uint64 hi <- 0;
+    $while (hi < c.host.len()) {
+        $if (c.host[hi].starts_with("PATH=")) {
+            path_env <- c.host[hi].slice(5, c.host[hi].length);
+            $break;
+        }
+        hi <- hi + 1;
+    }
+    $if (path_env.length == 0) { path_env <- "/usr/local/bin:/usr/bin:/bin"; }
+    $var: $list[str] dirs <- h_split(path_env, 58);
+    $var: uint64 i <- 0;
+    $while (i < dirs.len()) {
+        $if (dirs[i].length > 0) {
+            $var: str cand <- h_join(dirs[i], name);
+            $if (h_access(cand, 1)) { $ret cand; }
+        }
+        i <- i + 1;
+    }
+    $ret name;
+}
+
+$fn: find_run_cmd(c: &Ctx, argv: &$list[str], workdir: str) -> int64 {
+    $if (argv.len() == 0) { $ret 1; }
+    $var: str prog <- find_resolve_bin(c, argv[0]);
+    $var: int64 pid <- $sys_call(57); # fork
+    $if (pid < 0) { $ret 1; }
+    $if (pid == 0) {
+        $if (workdir.length > 0) {
+            $if ($sys_call(80, h_cstr(workdir)) != 0) { $sys_exit(127); }
+        }
+        $var: int64 abuf <- $sys_mmap(8192);
+        $var: uint64 i <- 0;
+        $while (i < argv.len() && i < 1020) {
+            store_i64((abuf as ptr) + (i * 8) as int64, h_cstr(argv[i]) as int64);
+            i <- i + 1;
+        }
+        store_i64((abuf as ptr) + (i * 8) as int64, 0);
+        $var: int64 ebuf <- $sys_mmap(16384);
+        $var: uint64 ei <- 0;
+        $while (ei < c.host.len() && ei < 2040) {
+            store_i64((ebuf as ptr) + (ei * 8) as int64, h_cstr(c.host[ei]) as int64);
+            ei <- ei + 1;
+        }
+        store_i64((ebuf as ptr) + (ei * 8) as int64, 0);
+        $sys_call(59, h_cstr(prog), abuf as ptr, ebuf as ptr);
+        $sys_exit(127);
+    }
+    $var: int64 stbuf <- $sys_mmap(64);
+    store_i64(stbuf as ptr, 0);
+    $sys_call(61, pid, stbuf as ptr, 0, 0);
+    $var: int64 raw_st <- load_u32(stbuf as ptr) as int64;
+    $sys_munmap(stbuf as ptr, 64);
+    $ret (raw_st >&s 8) & 255;
+}
+
+# ---- Format printer for --printf ----
+$fn: find_do_printf(cfg: &mut FindCfg, fmt: str, path: str, st: &HostStat) -> void {
+    $var: uint64 i <- 0;
+    $while (i < fmt.length) {
+        $var: uint8 b <- fmt.byte_at(i);
+        $if (b == 92 && i + 1 < fmt.length) {
+            $var: uint8 nx <- fmt.byte_at(i + 1);
+            $if (nx == 110) { h_out("\n"); }
+            $elif (nx == 116) { h_out("\t"); }
+            $elif (nx == 114) { h_out("\r"); }
+            $elif (nx == 48) { $var: $list[uint8] z <- [0]; h_out_bytes(&z); }
+            $elif (nx == 92) { h_out("\\"); }
+            $else { h_out(fmt.slice(i, i + 2)); }
+            i <- i + 2;
+            $continue;
+        }
+        $if (b == 37 && i + 1 < fmt.length) {
+            $var: uint8 sp <- fmt.byte_at(i + 1);
+            $if (sp == 37) { h_out("%"); i <- i + 2; $continue; }
+            $if (sp == 112) { h_out(path); i <- i + 2; $continue; } # %p
+            $if (sp == 102) { h_out(find_basename(path)); i <- i + 2; $continue; } # %f
+            $if (sp == 104) { h_out(find_dirname(path)); i <- i + 2; $continue; }  # %h
+            $if (sp == 115) { h_out(str_from_u64(st.size)); i <- i + 2; $continue; } # %s
+            $if (sp == 105) { h_out(str_from_u64(st.ino)); i <- i + 2; $continue; }  # %i
+            $if (sp == 110) { h_out(str_from_u64(st.nlink)); i <- i + 2; $continue; } # %n
+            $if (sp == 109) { h_out(find_octal_str(st.mode)); i <- i + 2; $continue; } # %m
+            $if (sp == 85) { h_out(str_from_u64(st.uid)); i <- i + 2; $continue; } # %U
+            $if (sp == 71) { h_out(str_from_u64(st.gid)); i <- i + 2; $continue; } # %G
+            $if (sp == 117) { find_load_ug(cfg); h_out(find_id_name(&cfg.passwd_lines, st.uid)); i <- i + 2; $continue; } # %u
+            $if (sp == 103) { find_load_ug(cfg); h_out(find_id_name(&cfg.group_lines, st.gid)); i <- i + 2; $continue; } # %g
+            $if (sp == 121) { h_out(find_type_char(st.kind)); i <- i + 2; $continue; } # %y
+            $if (sp == 89) {
+                $var: HostStat fst <- h_stat_follow(path);
+                h_out(find_type_char(fst.kind));
+                i <- i + 2;
+                $continue;
+            }
+            $if (sp == 108) {
+                $var: str tgt <- "";
+                $if (st.kind == H_SYMLINK && h_readlink(path, &mut tgt) == 0) { h_out(tgt); }
+                i <- i + 2;
+                $continue;
+            }
+            $if (sp == 84 && i + 2 < fmt.length) {
+                $var: uint8 sub <- fmt.byte_at(i + 2);
+                $var: int64 yy <- 0; $var: int64 mm <- 0; $var: int64 dd <- 0;
+                find_epoch_to_ymd(st.mtime, &mut yy, &mut mm, &mut dd);
+                $if (sub == 64) { h_out(str_from_i64(st.mtime)); }
+                $elif (sub == 89) { h_out(str_from_i64(yy)); }
+                $elif (sub == 109) { h_out(find_pad2(mm)); }
+                $elif (sub == 100) { h_out(find_pad2(dd)); }
+                $elif (sub == 70) { h_out(str_from_i64(yy) + "-" + find_pad2(mm) + "-" + find_pad2(dd)); }
+                i <- i + 3;
+                $continue;
+            }
+        }
+        h_out(fmt.slice(i, i + 1));
+        i <- i + 1;
+    }
+}
+
+# ---- Expression parser (OR -> AND -> NOT -> PRIMARY) ----
+$fn: find_split_flag(tok: str, name: &mut str, val: &mut str, has_eq: &mut bool) -> void {
+    $var: int64 eq <- tok.find("=");
+    $if (eq > 0 && tok.starts_with("--")) {
+        *name <- tok.slice(0, eq as uint64);
+        *val <- tok.slice((eq + 1) as uint64, tok.length);
+        *has_eq <- true;
+    } $else {
+        *name <- tok;
+        *val <- "";
+        *has_eq <- false;
+    }
+}
+
+$fn: find_take_arg(toks: &$list[str], pos: &mut uint64, has_eq: bool, eq_val: str, out: &mut str) -> bool {
+    $if (has_eq) { *out <- eq_val; *pos <- *pos + 1; $ret true; }
+    $if (*pos + 1 >= toks.len()) { $ret false; }
+    *out <- toks[*pos + 1];
+    *pos <- *pos + 2;
+    $ret true;
+}
+
+$fn: find_parse_or(c: &mut Ctx, cfg: &mut FindCfg, toks: &$list[str], pos: &mut uint64, nodes: &mut $list[FindNode], err: &mut str) -> int64 {
+    $var: int64 lhs <- find_parse_and(c, cfg, toks, pos, nodes, err);
+    $if (err.length > 0) { $ret 0 - 1; }
+    $while (*pos < toks.len() && toks[*pos] == "--or") {
+        *pos <- *pos + 1;
+        $var: int64 rhs <- find_parse_and(c, cfg, toks, pos, nodes, err);
+        $if (err.length > 0) { $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_OR);
+        n.left <- lhs;
+        n.right <- rhs;
+        nodes.push(n);
+        lhs <- (nodes.len() - 1) as int64;
+    }
+    $ret lhs;
+}
+
+$fn: find_parse_and(c: &mut Ctx, cfg: &mut FindCfg, toks: &$list[str], pos: &mut uint64, nodes: &mut $list[FindNode], err: &mut str) -> int64 {
+    $var: int64 lhs <- find_parse_not(c, cfg, toks, pos, nodes, err);
+    $if (err.length > 0) { $ret 0 - 1; }
+    $while (*pos < toks.len()) {
+        $var: str tk <- toks[*pos];
+        $if (tk == "--or" || tk == ")") { $break; }
+        $if (tk == "--and") { *pos <- *pos + 1; }
+        $var: int64 rhs <- find_parse_not(c, cfg, toks, pos, nodes, err);
+        $if (err.length > 0) { $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_AND);
+        n.left <- lhs;
+        n.right <- rhs;
+        nodes.push(n);
+        lhs <- (nodes.len() - 1) as int64;
+    }
+    $ret lhs;
+}
+
+$fn: find_parse_not(c: &mut Ctx, cfg: &mut FindCfg, toks: &$list[str], pos: &mut uint64, nodes: &mut $list[FindNode], err: &mut str) -> int64 {
+    $if (*pos < toks.len() && (toks[*pos] == "--not" || toks[*pos] == "!")) {
+        *pos <- *pos + 1;
+        $var: int64 sub <- find_parse_not(c, cfg, toks, pos, nodes, err);
+        $if (err.length > 0) { $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_NOT);
+        n.left <- sub;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $ret find_parse_primary(c, cfg, toks, pos, nodes, err);
+}
+
+$fn: find_parse_primary(c: &mut Ctx, cfg: &mut FindCfg, toks: &$list[str], pos: &mut uint64, nodes: &mut $list[FindNode], err: &mut str) -> int64 {
+    $if (*pos >= toks.len()) {
+        *err <- "unexpected end of find expression";
+        $ret 0 - 1;
+    }
+    $var: str raw <- toks[*pos];
+    $if (raw == "(") {
+        *pos <- *pos + 1;
+        $var: int64 inner <- find_parse_or(c, cfg, toks, pos, nodes, err);
+        $if (err.length > 0) { $ret 0 - 1; }
+        $if (*pos >= toks.len() || toks[*pos] != ")") {
+            *err <- "missing closing ')' in find expression";
+            $ret 0 - 1;
+        }
+        *pos <- *pos + 1;
+        $ret inner;
+    }
+    $var: str fname <- "";
+    $var: str eqv <- "";
+    $var: bool has_eq <- false;
+    find_split_flag(raw, &mut fname, &mut eqv, &mut has_eq);
+    $var: str val <- "";
+
+    # Global options that may appear inside the expression
+    $if (fname == "--maxdepth") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--maxdepth needs N"; $ret 0 - 1; }
+        $var: int64 md <- h_parse_count(val);
+        $if (md < 0) { *err <- "--maxdepth takes a non-negative integer"; $ret 0 - 1; }
+        cfg.maxdepth <- md;
+        nodes.push(fn_node_new(FN_TRUE));
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--mindepth") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--mindepth needs N"; $ret 0 - 1; }
+        $var: int64 md <- h_parse_count(val);
+        $if (md < 0) { *err <- "--mindepth takes a non-negative integer"; $ret 0 - 1; }
+        cfg.mindepth <- md;
+        nodes.push(fn_node_new(FN_TRUE));
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--xdev" || fname == "--mount") { cfg.xdev <- true; *pos <- *pos + 1; nodes.push(fn_node_new(FN_TRUE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--depth") { cfg.depth_first <- true; *pos <- *pos + 1; nodes.push(fn_node_new(FN_TRUE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--daystart") { cfg.daystart <- true; *pos <- *pos + 1; nodes.push(fn_node_new(FN_TRUE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--ignore-readdir-race" || fname == "--ignore_readdir_race") { cfg.ignore_race <- true; *pos <- *pos + 1; nodes.push(fn_node_new(FN_TRUE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--follow") { cfg.follow_mode <- 2; *pos <- *pos + 1; nodes.push(fn_node_new(FN_TRUE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--follow-cli") { cfg.follow_mode <- 1; *pos <- *pos + 1; nodes.push(fn_node_new(FN_TRUE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--no-follow") { cfg.follow_mode <- 0; *pos <- *pos + 1; nodes.push(fn_node_new(FN_TRUE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--regextype") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--regextype needs a type"; $ret 0 - 1; }
+        $if (val == "basic" || val == "posix-basic") { cfg.regextype <- RE_GREP_BRE; }
+        $else { cfg.regextype <- RE_GREP_ERE; }
+        nodes.push(fn_node_new(FN_TRUE));
+        $ret (nodes.len() - 1) as int64;
+    }
+
+    # Name & path tests
+    $if (fname == "--name" || fname == "--iname" || fname == "--path" || fname == "--wholename" || fname == "--ipath" || fname == "--regex" || fname == "--iregex" || fname == "--lname" || fname == "--ilname") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- fname + " needs a pattern"; $ret 0 - 1; }
+        $var: int64 nk <- FN_NAME;
+        $if (fname == "--iname") { nk <- FN_INAME; }
+        $elif (fname == "--path" || fname == "--wholename") { nk <- FN_PATH; }
+        $elif (fname == "--ipath") { nk <- FN_IPATH; }
+        $elif (fname == "--regex") { nk <- FN_REGEX; }
+        $elif (fname == "--iregex") { nk <- FN_IREGEX; }
+        $elif (fname == "--lname") { nk <- FN_LNAME; }
+        $elif (fname == "--ilname") { nk <- FN_ILNAME; }
+        $var: FindNode n <- fn_node_new(nk);
+        n.sval <- val;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--not-name") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--not-name needs a glob"; $ret 0 - 1; }
+        $var: FindNode inner <- fn_node_new(FN_NAME);
+        inner.sval <- val;
+        nodes.push(inner);
+        $var: FindNode neg <- fn_node_new(FN_NOT);
+        neg.left <- (nodes.len() - 1) as int64;
+        nodes.push(neg);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--samefile") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--samefile needs a file path"; $ret 0 - 1; }
+        $var: HostStat ref_st <- h_stat_follow(val);
+        $if (ref_st.kind == H_MISSING) { *err <- "--samefile: cannot stat " + val; $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_SAMEFILE);
+        n.num <- ref_st.dev as int64;
+        n.num2 <- ref_st.ino as int64;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--inum" || fname == "--links" || fname == "--mtime" || fname == "--mmin" || fname == "--atime" || fname == "--amin" || fname == "--ctime" || fname == "--cmin") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- fname + " needs a number"; $ret 0 - 1; }
+        $var: int64 cm <- 0; $var: int64 nv <- 0;
+        $if (!find_parse_num_cmp(val, &mut cm, &mut nv)) { *err <- fname + ": invalid numeric argument " + val; $ret 0 - 1; }
+        $var: int64 nk <- FN_INUM;
+        $if (fname == "--links") { nk <- FN_LINKS; }
+        $elif (fname == "--mtime") { nk <- FN_MTIME; }
+        $elif (fname == "--mmin") { nk <- FN_MMIN; }
+        $elif (fname == "--atime") { nk <- FN_ATIME; }
+        $elif (fname == "--amin") { nk <- FN_AMIN; }
+        $elif (fname == "--ctime") { nk <- FN_CTIME; }
+        $elif (fname == "--cmin") { nk <- FN_CMIN; }
+        $var: FindNode n <- fn_node_new(nk);
+        n.cmp <- cm;
+        n.num <- nv;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--type" || fname == "--xtype") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- fname + " needs a type list (f,d,l,b,c,p,s)"; $ret 0 - 1; }
+        $var: int64 nk <- FN_TYPE;
+        $if (fname == "--xtype") { nk <- FN_XTYPE; }
+        $var: FindNode n <- fn_node_new(nk);
+        n.sval <- val;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--broken") { *pos <- *pos + 1; nodes.push(fn_node_new(FN_BROKEN)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--empty") { *pos <- *pos + 1; nodes.push(fn_node_new(FN_EMPTY)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--size") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--size needs N[c|k|M|G|b]"; $ret 0 - 1; }
+        $var: int64 cm <- 0; $var: int64 nv <- 0; $var: int64 unit <- 512;
+        $if (!find_parse_size(val, &mut cm, &mut nv, &mut unit)) { *err <- "--size: invalid size " + val; $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_SIZE);
+        n.cmp <- cm;
+        n.num <- nv;
+        n.num2 <- unit;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--newer") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--newer needs a reference file"; $ret 0 - 1; }
+        $var: HostStat ref_st <- h_stat_follow(val);
+        $if (ref_st.kind == H_MISSING) { *err <- "--newer: cannot stat " + val; $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_NEWER);
+        n.num <- ref_st.mtime;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--newermt") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--newermt needs YYYY-MM-DD[ HH:MM:SS]"; $ret 0 - 1; }
+        $var: int64 ep <- 0;
+        $if (!find_parse_date(val, &mut ep)) { *err <- "--newermt: invalid date " + val + " (expected YYYY-MM-DD)"; $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_NEWER);
+        n.num <- ep;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--perm") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--perm needs MODE"; $ret 0 - 1; }
+        $var: int64 pm <- 0; $var: int64 bits <- 0;
+        $if (!find_parse_perm(val, &mut pm, &mut bits)) { *err <- "--perm: invalid mode " + val; $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_PERM);
+        n.cmp <- pm;
+        n.num <- bits;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--user") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--user needs NAME or UID"; $ret 0 - 1; }
+        find_load_ug(cfg);
+        $var: int64 uid <- find_lookup_id(&cfg.passwd_lines, val);
+        $if (uid < 0) { *err <- "--user: unknown user " + val; $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_USER);
+        n.num <- uid;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--group") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--group needs NAME or GID"; $ret 0 - 1; }
+        find_load_ug(cfg);
+        $var: int64 gid <- find_lookup_id(&cfg.group_lines, val);
+        $if (gid < 0) { *err <- "--group: unknown group " + val; $ret 0 - 1; }
+        $var: FindNode n <- fn_node_new(FN_GROUP);
+        n.num <- gid;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--nouser") { *pos <- *pos + 1; nodes.push(fn_node_new(FN_NOUSER)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--nogroup") { *pos <- *pos + 1; nodes.push(fn_node_new(FN_NOGROUP)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--readable") { *pos <- *pos + 1; nodes.push(fn_node_new(FN_READABLE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--writable") { *pos <- *pos + 1; nodes.push(fn_node_new(FN_WRITABLE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--executable") { *pos <- *pos + 1; nodes.push(fn_node_new(FN_EXECUTABLE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--prune") { *pos <- *pos + 1; nodes.push(fn_node_new(FN_PRUNE)); $ret (nodes.len() - 1) as int64; }
+
+    # Actions
+    $if (fname == "--print") { cfg.has_action <- true; *pos <- *pos + 1; nodes.push(fn_node_new(FN_PRINT)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--print0" || fname == "-Z") { cfg.has_action <- true; *pos <- *pos + 1; nodes.push(fn_node_new(FN_PRINT0)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--printf") {
+        $if (!find_take_arg(toks, pos, has_eq, eqv, &mut val)) { *err <- "--printf needs a format string"; $ret 0 - 1; }
+        cfg.has_action <- true;
+        $var: FindNode n <- fn_node_new(FN_PRINTF);
+        n.sval <- val;
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    $if (fname == "--ls") { cfg.has_action <- true; *pos <- *pos + 1; nodes.push(fn_node_new(FN_LS)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--delete") { cfg.has_action <- true; cfg.depth_first <- true; *pos <- *pos + 1; nodes.push(fn_node_new(FN_DELETE)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--quit") { cfg.has_action <- true; *pos <- *pos + 1; nodes.push(fn_node_new(FN_QUIT)); $ret (nodes.len() - 1) as int64; }
+    $if (fname == "--exec" || fname == "--execdir" || fname == "--ok") {
+        cfg.has_action <- true;
+        $var: int64 nk <- FN_EXEC;
+        $if (fname == "--execdir") { nk <- FN_EXECDIR; }
+        $elif (fname == "--ok") { nk <- FN_OK; }
+        $var: FindNode n <- fn_node_new(nk);
+        *pos <- *pos + 1;
+        $var: bool closed <- false;
+        $while (*pos < toks.len()) {
+            $var: str t <- toks[*pos];
+            *pos <- *pos + 1;
+            $if (t == ";") { closed <- true; $break; }
+            $if (t == "+" && nk != FN_OK) { n.batch <- true; closed <- true; $break; }
+            n.cmd.push(t);
+        }
+        $if (!closed || n.cmd.len() == 0) { *err <- fname + " must end with ';' or '+'"; $ret 0 - 1; }
+        nodes.push(n);
+        $ret (nodes.len() - 1) as int64;
+    }
+    *err <- raw + ": unknown find option or test (see vetra find --help)";
+    $ret 0 - 1;
+}
+
+# ---- Evaluation ----
+$fn: find_type_matches(list_str: str, kind: int64) -> bool {
+    $var: str kc <- find_type_char(kind);
+    $var: $list[str] parts <- h_split(list_str, 44);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i] == kc) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: find_regex_match(pat: str, text: str, mode: int64, icase: bool) -> bool {
+    $var: RxlProgram prog;
+    $if (re_grep_compile(pat, mode, icase, false, true, &mut prog) != 0) { $ret false; }
+    $var: RxlScratch w;
+    $var: RxlMatch m;
+    $var: $list[int64] starts <- [];
+    $var: $list[int64] ends <- [];
+    $var: bool hit <- re_grep_match_line(&prog, text, true, &mut w, &mut m, &mut starts, &mut ends);
+    $ret hit;
+}
+
+$fn: find_eval(c: &Ctx, cfg: &mut FindCfg, nodes: &mut $list[FindNode], idx: int64, path: str, st: &HostStat) -> bool {
+    $if (idx < 0 || cfg.quit_now) { $ret true; }
+    $var: int64 k <- nodes[idx as uint64].kind;
+    $if (k == FN_TRUE) { $ret true; }
+    $if (k == FN_AND) {
+        $if (!find_eval(c, cfg, nodes, nodes[idx as uint64].left, path, st)) { $ret false; }
+        $ret find_eval(c, cfg, nodes, nodes[idx as uint64].right, path, st);
+    }
+    $if (k == FN_OR) {
+        $if (find_eval(c, cfg, nodes, nodes[idx as uint64].left, path, st)) { $ret true; }
+        $ret find_eval(c, cfg, nodes, nodes[idx as uint64].right, path, st);
+    }
+    $if (k == FN_NOT) {
+        $ret !find_eval(c, cfg, nodes, nodes[idx as uint64].left, path, st);
+    }
+    $if (k == FN_NAME) { $ret re_glob_match(nodes[idx as uint64].sval, find_basename(path)); }
+    $if (k == FN_INAME) { $ret re_glob_match(find_lower(nodes[idx as uint64].sval), find_lower(find_basename(path))); }
+    $if (k == FN_PATH) { $ret re_glob_match(nodes[idx as uint64].sval, path); }
+    $if (k == FN_IPATH) { $ret re_glob_match(find_lower(nodes[idx as uint64].sval), find_lower(path)); }
+    $if (k == FN_REGEX) { $ret find_regex_match(nodes[idx as uint64].sval, path, cfg.regextype, false); }
+    $if (k == FN_IREGEX) { $ret find_regex_match(nodes[idx as uint64].sval, path, cfg.regextype, true); }
+    $if (k == FN_LNAME || k == FN_ILNAME) {
+        $if (st.kind != H_SYMLINK) { $ret false; }
+        $var: str tgt <- "";
+        $if (h_readlink(path, &mut tgt) != 0) { $ret false; }
+        $if (k == FN_ILNAME) { $ret re_glob_match(find_lower(nodes[idx as uint64].sval), find_lower(tgt)); }
+        $ret re_glob_match(nodes[idx as uint64].sval, tgt);
+    }
+    $if (k == FN_SAMEFILE) {
+        $ret st.dev == nodes[idx as uint64].num as uint64 && st.ino == nodes[idx as uint64].num2 as uint64;
+    }
+    $if (k == FN_INUM) { $ret find_cmp_i64(st.ino as int64, nodes[idx as uint64].cmp, nodes[idx as uint64].num); }
+    $if (k == FN_TYPE) { $ret find_type_matches(nodes[idx as uint64].sval, st.kind); }
+    $if (k == FN_XTYPE) {
+        $var: int64 xk <- st.kind;
+        $if (st.kind == H_SYMLINK) {
+            $var: HostStat fst <- h_stat_follow(path);
+            $if (fst.kind == H_MISSING) { xk <- H_SYMLINK; } # broken symlink reports 'l' for -xtype
+            $else { xk <- fst.kind; }
+        }
+        $ret find_type_matches(nodes[idx as uint64].sval, xk);
+    }
+    $if (k == FN_BROKEN) {
+        $if (st.kind != H_SYMLINK) { $ret false; }
+        $var: str resolved <- "";
+        $ret h_realpath(path, &mut resolved) != 0;
+    }
+    $if (k == FN_SIZE) {
+        $var: int64 unit <- nodes[idx as uint64].num2;
+        $var: int64 sz <- st.size as int64;
+        $var: int64 units <- sz;
+        $if (unit > 1) {
+            $if (sz == 0) { units <- 0; }
+            $else { units <- (sz + unit - 1) / unit; }
+        }
+        $ret find_cmp_i64(units, nodes[idx as uint64].cmp, nodes[idx as uint64].num);
+    }
+    $if (k == FN_EMPTY) {
+        $if (st.kind == H_FILE) { $ret st.size == 0; }
+        $if (st.kind == H_DIR) {
+            $var: $list[str] ents <- [];
+            $if (!h_list_dir(path, 2, &mut ents)) { $ret false; }
+            $ret ents.len() == 0;
+        }
+        $ret false;
+    }
+    $if (k == FN_LINKS) { $ret find_cmp_i64(st.nlink as int64, nodes[idx as uint64].cmp, nodes[idx as uint64].num); }
+    $if (k == FN_MTIME || k == FN_MMIN || k == FN_ATIME || k == FN_AMIN || k == FN_CTIME || k == FN_CMIN) {
+        $var: int64 ts <- st.mtime;
+        $if (k == FN_ATIME || k == FN_AMIN) { ts <- st.atime; }
+        $elif (k == FN_CTIME || k == FN_CMIN) { ts <- st.ctime; }
+        $var: int64 ref_now <- cfg.now_epoch;
+        $if (cfg.daystart && (k == FN_MTIME || k == FN_ATIME || k == FN_CTIME)) { ref_now <- cfg.daystart_epoch; }
+        $var: int64 diff <- ref_now - ts;
+        $var: int64 div <- 86400;
+        $if (k == FN_MMIN || k == FN_AMIN || k == FN_CMIN) { div <- 60; }
+        $var: int64 age <- diff / div;
+        $if (diff < 0) { age <- 0 - 1; }
+        $ret find_cmp_i64(age, nodes[idx as uint64].cmp, nodes[idx as uint64].num);
+    }
+    $if (k == FN_NEWER) { $ret st.mtime > nodes[idx as uint64].num; }
+    $if (k == FN_PERM) {
+        $var: uint64 want <- nodes[idx as uint64].num as uint64;
+        $var: int64 pm <- nodes[idx as uint64].cmp;
+        $if (pm == PERM_EXACT) { $ret st.mode == want; }
+        $if (pm == PERM_ALL) { $ret (st.mode & want) == want; }
+        $if (want == 0) { $ret true; }
+        $ret (st.mode & want) != 0;
+    }
+    $if (k == FN_USER) { $ret st.uid == nodes[idx as uint64].num as uint64; }
+    $if (k == FN_GROUP) { $ret st.gid == nodes[idx as uint64].num as uint64; }
+    $if (k == FN_NOUSER) { find_load_ug(cfg); $ret !find_id_known(&cfg.passwd_lines, st.uid); }
+    $if (k == FN_NOGROUP) { find_load_ug(cfg); $ret !find_id_known(&cfg.group_lines, st.gid); }
+    $if (k == FN_READABLE) { $ret h_access(path, 4); }
+    $if (k == FN_WRITABLE) { $ret h_access(path, 2); }
+    $if (k == FN_EXECUTABLE) { $ret h_access(path, 1); }
+    $if (k == FN_PRUNE) { cfg.prune_this <- true; $ret true; }
+    $if (k == FN_PRINT) { h_out(path + "\n"); $ret true; }
+    $if (k == FN_PRINT0) {
+        h_out(path);
+        $var: $list[uint8] z <- [0];
+        h_out_bytes(&z);
+        $ret true;
+    }
+    $if (k == FN_PRINTF) {
+        find_do_printf(cfg, nodes[idx as uint64].sval, path, st);
+        $ret true;
+    }
+    $if (k == FN_LS) {
+        find_load_ug(cfg);
+        $var: int64 yy <- 0; $var: int64 mm <- 0; $var: int64 dd <- 0;
+        find_epoch_to_ymd(st.mtime, &mut yy, &mut mm, &mut dd);
+        $var: str line <- str_from_u64(st.ino) + " " + str_from_u64(st.blocks / 2) + " " + find_mode_ls(st.kind, st.mode) + " " + str_from_u64(st.nlink) + " " + find_id_name(&cfg.passwd_lines, st.uid) + " " + find_id_name(&cfg.group_lines, st.gid) + " " + str_from_u64(st.size) + " " + str_from_i64(yy) + "-" + find_pad2(mm) + "-" + find_pad2(dd) + " " + path;
+        $if (st.kind == H_SYMLINK) {
+            $var: str tgt <- "";
+            $if (h_readlink(path, &mut tgt) == 0) { line <- line + " -> " + tgt; }
+        }
+        h_out(line + "\n");
+        $ret true;
+    }
+    $if (k == FN_DELETE) {
+        $var: bool ok <- false;
+        $if (st.kind == H_DIR) { ok <- h_rmdir(path); }
+        $else { ok <- h_unlink(h_strip_trailing_slash(path)); }
+        $if (!ok && !cfg.ignore_race) {
+            h_err("vetra find: cannot delete " + path + "\n");
+            cfg.exit_code <- 1;
+        }
+        $ret ok;
+    }
+    $if (k == FN_QUIT) { cfg.quit_now <- true; $ret true; }
+    $if (k == FN_EXEC || k == FN_EXECDIR || k == FN_OK) {
+        $if (nodes[idx as uint64].batch) {
+            nodes[idx as uint64].queued.push(path);
+            $ret true;
+        }
+        $var: str repl <- path;
+        $var: str wdir <- "";
+        $if (k == FN_EXECDIR) {
+            wdir <- find_dirname(path);
+            repl <- "./" + find_basename(path);
+        }
+        $var: $list[str] argv <- [];
+        $var: uint64 ai <- 0;
+        $while (ai < nodes[idx as uint64].cmd.len()) {
+            $var: str arg <- nodes[idx as uint64].cmd[ai];
+            $if (arg == "{}") { argv.push(repl); }
+            $else { argv.push(arg); }
+            ai <- ai + 1;
+        }
+        $if (k == FN_OK) {
+            h_err("< " + argv[0] + " ... " + path + " > ? ");
+            $var: $list[uint8] ans <- [];
+            $var: int64 buf <- $sys_mmap(64);
+            $var: int64 rn <- $sys_read(0, buf as ptr, 63);
+            $var: bool yes <- rn > 0 && (load_u8(buf as ptr) == 121 || load_u8(buf as ptr) == 89);
+            $sys_munmap(buf as ptr, 64);
+            $if (!yes) { $ret false; }
+        }
+        $ret find_run_cmd(c, &argv, wdir) == 0;
+    }
+    $ret true;
+}
+
+$fn: find_flush_batches(c: &Ctx, cfg: &mut FindCfg, nodes: &mut $list[FindNode]) -> void {
+    $var: uint64 i <- 0;
+    $while (i < nodes.len()) {
+        $if ((nodes[i].kind == FN_EXEC || nodes[i].kind == FN_EXECDIR) && nodes[i].batch && nodes[i].queued.len() > 0) {
+            $if (nodes[i].kind == FN_EXEC) {
+                $var: $list[str] argv <- [];
+                $var: uint64 ai <- 0;
+                $while (ai < nodes[i].cmd.len()) {
+                    $if (nodes[i].cmd[ai] == "{}") {
+                        $var: uint64 qi <- 0;
+                        $while (qi < nodes[i].queued.len()) { argv.push(nodes[i].queued[qi]); qi <- qi + 1; }
+                    } $else {
+                        argv.push(nodes[i].cmd[ai]);
+                    }
+                    ai <- ai + 1;
+                }
+                $if (find_run_cmd(c, &argv, "") != 0) { cfg.exit_code <- 1; }
+            } $else {
+                # --execdir ... {} +: run per item in its parent directory
+                $var: uint64 qi <- 0;
+                $while (qi < nodes[i].queued.len()) {
+                    $var: str p <- nodes[i].queued[qi];
+                    $var: $list[str] argv <- [];
+                    $var: uint64 ai <- 0;
+                    $while (ai < nodes[i].cmd.len()) {
+                        $if (nodes[i].cmd[ai] == "{}") { argv.push("./" + find_basename(p)); }
+                        $else { argv.push(nodes[i].cmd[ai]); }
+                        ai <- ai + 1;
+                    }
+                    $if (find_run_cmd(c, &argv, find_dirname(p)) != 0) { cfg.exit_code <- 1; }
+                    qi <- qi + 1;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: find_anc_seen(cfg: &FindCfg, dev: uint64, ino: uint64) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < cfg.anc_dev.len()) {
+        $if (cfg.anc_dev[i] == dev && cfg.anc_ino[i] == ino) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: find_apply(c: &Ctx, cfg: &mut FindCfg, nodes: &mut $list[FindNode], root_expr: int64, path: str, st: &HostStat, depth: uint64) -> void {
+    $if (cfg.quit_now) { $ret; }
+    $if (depth < cfg.mindepth as uint64) { $ret; }
+    cfg.prune_this <- false;
+    $var: bool matched <- find_eval(c, cfg, nodes, root_expr, path, st);
+    $if (matched && !cfg.has_action && !cfg.quit_now) {
+        h_out(path + "\n");
+    }
+}
+
+$fn: find_walk_expr(c: &Ctx, cfg: &mut FindCfg, nodes: &mut $list[FindNode], root_expr: int64, path: str, depth: uint64, root_dev: uint64) -> void {
+    $if (cfg.quit_now) { $ret; }
+    $var: bool follow <- cfg.follow_mode == 2 || (cfg.follow_mode == 1 && depth == 0);
+    $var: HostStat st <- h_stat_raw(path, follow);
+    $if (st.kind == H_MISSING && follow) {
+        # dangling symlink under --follow: fall back to lstat
+        st <- h_stat(path);
+    }
+    $if (st.kind == H_MISSING) {
+        $if (!cfg.ignore_race) {
+            h_err("vetra find: '" + path + "': No such file or directory\n");
+            cfg.exit_code <- 1;
+        }
+        $ret;
+    }
+    $var: uint64 rdev <- root_dev;
+    $if (depth == 0) { rdev <- st.dev; }
+    $if (cfg.xdev && depth > 0 && st.dev != rdev) { $ret; }
+
+    $var: bool pruned <- false;
+    $if (!cfg.depth_first) {
+        find_apply(c, cfg, nodes, root_expr, path, &st, depth);
+        pruned <- cfg.prune_this;
+        $if (cfg.quit_now) { $ret; }
+    }
+
+    $var: bool can_descend <- st.kind == H_DIR && !pruned;
+    $if (can_descend && cfg.maxdepth >= 0 && depth >= cfg.maxdepth as uint64) { can_descend <- false; }
+    $if (can_descend && depth >= 128) { can_descend <- false; }
+    $if (can_descend && find_anc_seen(cfg, st.dev, st.ino)) {
+        h_err("vetra find: filesystem loop detected: " + path + "\n");
+        can_descend <- false;
+    }
+
+    $if (can_descend) {
+        cfg.anc_dev.push(st.dev);
+        cfg.anc_ino.push(st.ino);
+        $var: $list[str] entries <- [];
+        $var: bool listed <- false;
+        $if (follow) { listed <- h_list_dir_follow(path, 100000, &mut entries); }
+        $else { listed <- h_list_dir(path, 100000, &mut entries); }
+        $if (listed) {
+            $var: uint64 i <- 0;
+            $while (i < entries.len() && !cfg.quit_now) {
+                $var: str child <- h_join(path, entries[i]);
+                find_walk_expr(c, cfg, nodes, root_expr, child, depth + 1, rdev);
+                i <- i + 1;
+            }
+        }
+        cfg.anc_dev.pop();
+        cfg.anc_ino.pop();
+    }
+
+    $if (cfg.depth_first && !cfg.quit_now) {
+        find_apply(c, cfg, nodes, root_expr, path, &st, depth);
+    }
+}
+
+$fn: vfind_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: $list[str] pl <- [];
+    $var: $list[str] gl <- [];
+    $var: $list[uint64] ad <- [];
+    $var: $list[uint64] ai <- [];
+    $var: int64 now <- $sys_call(201, 0);
+    $var: FindCfg cfg <- FindCfg {
+        maxdepth: 0 - 1, mindepth: 0, follow_mode: 0, xdev: false, depth_first: false,
+        daystart: false, ignore_race: false, regextype: RE_GREP_ERE,
+        now_epoch: now, daystart_epoch: (now / 86400) * 86400 + 86400,
+        has_action: false, quit_now: false, prune_this: false, exit_code: ST_OK,
+        passwd_lines: pl, group_lines: gl, loaded_ug: false, anc_dev: ad, anc_ino: ai
+    };
+
+    $var: $list[str] roots <- [];
+    $var: $list[str] expr_toks <- [];
+    $var: bool in_expr <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (!in_expr) {
+            $if (a == "--follow") { cfg.follow_mode <- 2; i <- i + 1; $continue; }
+            $if (a == "--follow-cli") { cfg.follow_mode <- 1; i <- i + 1; $continue; }
+            $if (a == "--no-follow") { cfg.follow_mode <- 0; i <- i + 1; $continue; }
+            $if (a == "--") {
+                i <- i + 1;
+                $while (i < args.len()) { roots.push(args[i]); i <- i + 1; }
+                $break;
+            }
+            $if (!a.starts_with("-") && a != "(" && a != "!") {
+                roots.push(a);
+                i <- i + 1;
+                $continue;
+            }
+            $var: int64 got <- global_flag(c, args, &mut i);
+            $if (got == 1) { $continue; }
+            $if (got == 2) { $ret ST_USAGE; }
+            in_expr <- true;
+        }
+        expr_toks.push(a);
+        i <- i + 1;
+    }
+
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $if (roots.len() == 0) { roots.push("."); }
+
+    $var: $list[FindNode] nodes <- [];
+    $var: int64 root_expr <- 0 - 1;
+    $if (expr_toks.len() > 0) {
+        $var: uint64 pos <- 0;
+        $var: str err <- "";
+        root_expr <- find_parse_or(c, &mut cfg, &expr_toks, &mut pos, &mut nodes, &mut err);
+        $if (err.length > 0) { $ret bad_flag(c, err); }
+        $if (pos < expr_toks.len()) { $ret bad_flag(c, "unexpected token in find expression: " + expr_toks[pos]); }
+    }
+
+    i <- 0;
+    $while (i < roots.len() && !cfg.quit_now) {
+        find_walk_expr(c, &mut cfg, &mut nodes, root_expr, roots[i], 0, 0);
+        i <- i + 1;
+    }
+    find_flush_batches(c, &mut cfg, &mut nodes);
+    $ret cfg.exit_code;
+}
+
+$export: $all;

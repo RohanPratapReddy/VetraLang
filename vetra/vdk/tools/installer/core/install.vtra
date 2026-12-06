@@ -1,0 +1,172 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# install: Stage 8 installation of the full Vetra ecosystem into --prefix,
+# environment scripts (env.vsh + env.sh), install-manifest.json, --bin-dir
+# atomic symlinks, post-install smoke verification, and uninstall.
+# ============================================================================
+
+$import: ./sys;
+$import: ./bootstrap;
+$import: ./keygen;
+
+$fn: inst_copy_if_exists(ptr cx, ptr src, ptr dst, int64 mode) -> void {
+    $if (in_exists(src)) { in_copy_file(cx, src, dst, mode); }
+}
+
+$fn: inst_deploy(ptr cx, ptr bc, ptr prefix, ptr bin_dir, int64 link_stdlib, int64 do_keygen, ptr pw_file, ptr dl_idx) -> int64 {
+    $var: ptr repo <- in_rdp(bc, BC_REPO);
+    $var: ptr stage_dir <- in_rdp(bc, BC_STAGEDIR);
+    $var: ptr p_bin <- in_join(cx, prefix, "bin");
+    $var: ptr p_libexec <- in_join(cx, p_bin, "vetra_libexec");
+    $var: ptr p_lib <- in_join(cx, prefix, "lib/vetra");
+    $var: ptr p_share <- in_join(cx, prefix, "share/vetra");
+
+    in_log(cx, in_cat2(cx, "Stage 8 (install): deploying Vetra ecosystem to ", prefix));
+    $if (!in_mkdir_p(cx, p_libexec) || !in_mkdir_p(cx, p_lib) || !in_mkdir_p(cx, p_share)) {
+        in_err("[vetra-installer] cannot create prefix directories\n");
+        $ret 1;
+    }
+
+    # 1. Install top-level binaries: vetra, vetrac, mvc-cmd
+    $if (!in_copy_file(cx, in_join(cx, stage_dir, "vetra"), in_join(cx, p_bin, "vetra"), 493)) { $ret 1; }
+    $if (!in_copy_file(cx, in_join(cx, stage_dir, "vetrac"), in_join(cx, p_bin, "vetrac"), 493)) { $ret 1; }
+    $if (!in_copy_file(cx, in_rdp(bc, BC_MVCCMD), in_join(cx, p_bin, "mvc-cmd"), 493)) { $ret 1; }
+
+    # 2. Install vetra_libexec/*
+    $var: ptr s_le <- in_join(cx, stage_dir, "vetra_libexec");
+    inst_copy_if_exists(cx, in_join(cx, s_le, "compl"), in_join(cx, p_libexec, "compl"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "mvc"), in_join(cx, p_libexec, "mvc"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "var"), in_join(cx, p_libexec, "var"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "vpackage"), in_join(cx, p_libexec, "vpackage"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "vfmt"), in_join(cx, p_libexec, "vfmt"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "vlint"), in_join(cx, p_libexec, "vlint"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "vetradoc"), in_join(cx, p_libexec, "vetradoc"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "vtest"), in_join(cx, p_libexec, "vtest"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "vmake"), in_join(cx, p_libexec, "vmake"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "vdigest"), in_join(cx, p_libexec, "vdigest"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "vetra_key"), in_join(cx, p_libexec, "vetra_key"), 493);
+    inst_copy_if_exists(cx, in_join(cx, s_le, "container_run"), in_join(cx, p_libexec, "container_run"), 493);
+
+    # 3. Install lib/vetra/{prelude.vtra, vlib, kernels, mvc_library}
+    $var: ptr src_pre <- in_join(cx, repo, "vetra/vdk/tools/vetrac/compl/prelude.vtra");
+    $var: ptr src_vlib <- in_join(cx, repo, "vetra/vdk/vre/vlib");
+    $var: ptr src_kern <- in_join(cx, repo, "vetra/vdk/tools/vetrac/kernels");
+    $var: ptr src_mvclib <- in_join(cx, repo, "vetra/vdk/tools/vetrac/mvc/library");
+    $if (link_stdlib != 0) {
+        in_symlink_atomic(cx, src_pre, in_join(cx, p_lib, "prelude.vtra"));
+        in_symlink_atomic(cx, src_vlib, in_join(cx, p_lib, "vlib"));
+        in_symlink_atomic(cx, src_kern, in_join(cx, p_lib, "kernels"));
+        in_symlink_atomic(cx, src_mvclib, in_join(cx, p_lib, "mvc_library"));
+    } $else {
+        in_copy_file(cx, src_pre, in_join(cx, p_lib, "prelude.vtra"), 420);
+        in_copy_tree(cx, src_vlib, in_join(cx, p_lib, "vlib"), 0);
+        in_copy_tree(cx, src_kern, in_join(cx, p_lib, "kernels"), 0);
+        in_copy_tree(cx, src_mvclib, in_join(cx, p_lib, "mvc_library"), 0);
+    }
+
+    # 4. Installer-owned ML-DSA-87 key generation (unless --no-keygen)
+    $var: ptr key_id <- "";
+    $if (do_keygen != 0) {
+        $var: ptr id_slot <- in_alloc(cx, 8);
+        in_wrp(id_slot, 0, "");
+        $var: int64 krc <- kg_generate(cx, prefix, pw_file, dl_idx, id_slot);
+        $if (krc != 0) { $ret krc; }
+        key_id <- in_rdp(id_slot, 0);
+    }
+
+    # 5. Write share/vetra/install-manifest.json
+    $var: ptr mf <- in_cat3(cx, "{\n  \"installer\": \"vetra-installer 0.2.0\",\n  \"target\": \"x86_64-linux\",\n  \"prefix\": \"", prefix, "\",\n");
+    mf <- in_cat2(cx, mf, in_cat3(cx, "  \"installed_at\": ", in_i64_str(cx, in_now()), ",\n"));
+    $if (in_len(key_id) > 0) {
+        mf <- in_cat2(cx, mf, in_cat3(cx, "  \"install_key_id\": \"", key_id, "\",\n"));
+        mf <- in_cat2(cx, mf, in_cat3(cx, "  \"key_dir\": \"", in_join(cx, p_share, "key"), "\",\n"));
+    } $else {
+        mf <- in_cat2(cx, mf, "  \"install_key_id\": null,\n");
+    }
+    mf <- in_cat2(cx, mf, "  \"provenance\": \"seed-v0.0.0 -> v0.0.1 -> v0.0.2 -> mvc -> mvc-cmd -> compl -> vcmd\"\n}\n");
+    in_write_file(in_join(cx, p_share, "install-manifest.json"), mf, in_len(mf), 420);
+
+    # 5. Write env.vsh (Vetra-native) and env.sh (POSIX shell)
+    $var: ptr env_vsh <- in_cat3(cx, "; Vetra ecosystem environment (source via vetra vsh or mvc-cmd)\nSETENV VETRA_HOME=", prefix, "\n");
+    env_vsh <- in_cat2(cx, env_vsh, in_cat3(cx, "SETENV VETRA_LIB_PATH=", p_lib, "\n"));
+    env_vsh <- in_cat2(cx, env_vsh, in_cat3(cx, "SETENV PATH=", p_bin, ":#PATH\n"));
+    in_write_file(in_join(cx, prefix, "env.vsh"), env_vsh, in_len(env_vsh), 420);
+
+    $var: ptr env_sh <- in_cat3(cx, "# Vetra ecosystem environment (POSIX sh)\nexport VETRA_HOME=\"", prefix, "\"\n");
+    env_sh <- in_cat2(cx, env_sh, in_cat3(cx, "export VETRA_LIB_PATH=\"", p_lib, "\"\n"));
+    env_sh <- in_cat2(cx, env_sh, in_cat3(cx, "export PATH=\"", p_bin, ":$PATH\"\n"));
+    in_write_file(in_join(cx, prefix, "env.sh"), env_sh, in_len(env_sh), 420);
+
+    # 6. Optional --bin-dir atomic symlinks
+    $if (bin_dir as int64 != 0) {
+        $if (!in_mkdir_p(cx, bin_dir)) { $ret 1; }
+        in_symlink_atomic(cx, in_join(cx, p_bin, "vetra"), in_join(cx, bin_dir, "vetra"));
+        in_symlink_atomic(cx, in_join(cx, p_bin, "vetrac"), in_join(cx, bin_dir, "vetrac"));
+        in_symlink_atomic(cx, in_join(cx, p_bin, "mvc-cmd"), in_join(cx, bin_dir, "mvc-cmd"));
+    }
+    $ret 0;
+}
+
+$fn: inst_verify(ptr cx, ptr prefix, ptr work_dir) -> int64 {
+    $var: ptr p_bin <- in_join(cx, prefix, "bin");
+    $var: ptr vetra_bin <- in_join(cx, p_bin, "vetra");
+    $var: ptr mvccmd_bin <- in_join(cx, p_bin, "mvc-cmd");
+    in_log(cx, in_cat2(cx, "Verifying installed Vetra ecosystem at ", prefix));
+
+    $if (!in_is_exec(vetra_bin) || !in_is_exec(mvccmd_bin)) {
+        in_err("[vetra-installer] verify failed: missing vetra or mvc-cmd in prefix/bin\n");
+        $ret 1;
+    }
+
+    # Check 1: vetra --version
+    $var: ptr av1 <- in_alloc(cx, 32);
+    in_wrp(av1, 0, vetra_bin); in_wrp(av1, 8, "--version"); in_wr(av1, 16, 0);
+    $if (in_spawn(cx, vetra_bin, av1, 0 as ptr, in_join(cx, work_dir, "verify_ver.log")) != 0) {
+        in_err("[vetra-installer] verify failed: vetra --version\n");
+        $ret 1;
+    }
+
+    # Check 2: mvc-cmd vsh --cmd 'echo ok'
+    $var: ptr av2 <- in_alloc(cx, 48);
+    in_wrp(av2, 0, mvccmd_bin); in_wrp(av2, 8, "vsh"); in_wrp(av2, 16, "--cmd"); in_wrp(av2, 24, "echo ok"); in_wr(av2, 32, 0);
+    $if (in_spawn(cx, mvccmd_bin, av2, 0 as ptr, in_join(cx, work_dir, "verify_vsh.log")) != 0) {
+        in_err("[vetra-installer] verify failed: mvc-cmd vsh\n");
+        $ret 1;
+    }
+
+    # Check 3: compile & run hello.vtra with installed vetra
+    $var: ptr hello_src <- in_join(cx, work_dir, "verify_hello.vtra");
+    $var: ptr hello_bin <- in_join(cx, work_dir, "verify_hello");
+    $var: ptr code <- "$lang: 6;\n$fn: main() -> int64 { $ret 0; }\n";
+    in_write_file(hello_src, code, in_len(code), 420);
+    $var: ptr av3 <- in_alloc(cx, 64);
+    in_wrp(av3, 0, vetra_bin); in_wrp(av3, 8, "compile"); in_wrp(av3, 16, hello_src); in_wrp(av3, 24, "-o"); in_wrp(av3, 32, hello_bin); in_wr(av3, 40, 0);
+    $if (in_spawn(cx, vetra_bin, av3, 0 as ptr, in_join(cx, work_dir, "verify_compile.log")) != 0) {
+        in_err("[vetra-installer] verify failed: vetra compile hello.vtra\n");
+        $ret 1;
+    }
+    $var: ptr av4 <- in_alloc(cx, 24);
+    in_wrp(av4, 0, hello_bin); in_wr(av4, 8, 0);
+    $if (in_spawn(cx, hello_bin, av4, 0 as ptr, 0 as ptr) != 0) {
+        in_err("[vetra-installer] verify failed: running compiled hello binary\n");
+        $ret 1;
+    }
+    $if (kg_verify(cx, prefix, work_dir) != 0) { $ret 1; }
+    in_log(cx, "Verification passed: vetra, mvc-cmd, compl, and installation key are operational");
+    $ret 0;
+}
+
+$fn: inst_uninstall(ptr cx, ptr prefix, ptr bin_dir) -> int64 {
+    in_log(cx, in_cat2(cx, "Uninstalling Vetra ecosystem from ", prefix));
+    kg_strip(cx, prefix);
+    $if (bin_dir as int64 != 0) {
+        $sys_call(87, in_join(cx, bin_dir, "vetra"));
+        $sys_call(87, in_join(cx, bin_dir, "vetrac"));
+        $sys_call(87, in_join(cx, bin_dir, "mvc-cmd"));
+    }
+    in_rm_rf(cx, prefix, 0);
+    $ret 0;
+}
+
+$export: $all;

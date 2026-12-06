@@ -1,0 +1,196 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# stages: the 3-stage pure-Vetra bootstrap pipeline of mvc-cmd:
+#   Stage 1: mvc -> core_by_mvc -> full compl (optional fixpoint verification)
+#   Stage 2: compl -> vetra (vcmd) + vetrac + vetra_libexec/*
+#   Stage 3: execve handoff into <out>/vetra
+# ============================================================================
+
+$import: ./sys;
+$import: ./fs;
+
+$fn: mc_run_compl_tool(ptr cx, ptr compl_bin, ptr src_path, ptr out_path) -> int64 {
+    $var: ptr argv <- mc_alloc(cx, 64);
+    mc_wrp(argv, 0, compl_bin);
+    mc_wrp(argv, 8, "--profile=release");
+    mc_wrp(argv, 16, src_path);
+    mc_wrp(argv, 24, "-o");
+    mc_wrp(argv, 32, out_path);
+    mc_wr(argv, 40, 0);
+    $ret mc_spawn(cx, compl_bin, argv);
+}
+
+$fn: stage_build_compl(ptr cx, ptr repo, ptr mvc_bin, ptr work_dir, ptr out_compl, int64 verify_fixpoint) -> int64 {
+    $if (!mc_is_exec(mvc_bin)) {
+        mc_err("[mvc-cmd] mvc binary is not executable: ");
+        mc_err(mvc_bin);
+        mc_err("\n");
+        $ret 2;
+    }
+    $if (!mc_mkdir_p(cx, work_dir)) {
+        mc_err("[mvc-cmd] cannot create work dir: ");
+        mc_err(work_dir);
+        mc_err("\n");
+        $ret 1;
+    }
+    $var: ptr compl_dir <- mc_join(cx, repo, "vetra/vdk/tools/vetrac/compl");
+    $var: ptr boot_vtra <- mc_join(cx, work_dir, "boot.vtra");
+    $var: ptr full_vtra <- mc_join(cx, work_dir, "full.vtra");
+    mc_log(cx, "Stage 1a: assembling boot.vtra & full.vtra from compl/vpi.vtra");
+    $if (!fs_join_compl_unit(cx, compl_dir, 0, boot_vtra)) { $ret 1; }
+    $if (!fs_join_compl_unit(cx, compl_dir, 1, full_vtra)) { $ret 1; }
+
+    $var: ptr core_bin <- mc_join(cx, work_dir, "core_by_mvc");
+    mc_log(cx, "Stage 1b: compiling compl core with mvc");
+    $var: ptr av1 <- mc_alloc(cx, 80);
+    mc_wrp(av1, 0, mvc_bin);
+    mc_wrp(av1, 8, "build");
+    mc_wrp(av1, 16, "--build=production");
+    mc_wrp(av1, 24, "--seed-dialect");
+    mc_wrp(av1, 32, boot_vtra);
+    mc_wrp(av1, 40, "-o");
+    mc_wrp(av1, 48, core_bin);
+    mc_wr(av1, 56, 0);
+    $var: int64 rc <- mc_spawn(cx, mvc_bin, av1);
+    $if (rc != 0) {
+        mc_err("[mvc-cmd] mvc failed to build compl core\n");
+        $ret rc;
+    }
+
+    $var: ptr stage2_bin <- mc_join(cx, work_dir, "compl_stage2");
+    mc_log(cx, "Stage 1c: compiling full compl (stage2) with core_by_mvc");
+    $var: ptr av2 <- mc_alloc(cx, 64);
+    mc_wrp(av2, 0, core_bin);
+    mc_wrp(av2, 8, "--seed-dialect");
+    mc_wrp(av2, 16, "--profile=release");
+    mc_wrp(av2, 24, full_vtra);
+    mc_wrp(av2, 32, "-o");
+    mc_wrp(av2, 40, stage2_bin);
+    mc_wr(av2, 48, 0);
+    rc <- mc_spawn(cx, core_bin, av2);
+    $if (rc != 0) {
+        mc_err("[mvc-cmd] core_by_mvc failed to build stage2 compl\n");
+        $ret rc;
+    }
+
+    mc_log(cx, "Stage 1d: compiling full compl (stage3) with stage2");
+    $var: ptr av3 <- mc_alloc(cx, 64);
+    mc_wrp(av3, 0, stage2_bin);
+    mc_wrp(av3, 8, "--seed-dialect");
+    mc_wrp(av3, 16, "--profile=release");
+    mc_wrp(av3, 24, full_vtra);
+    mc_wrp(av3, 32, "-o");
+    mc_wrp(av3, 40, out_compl);
+    mc_wr(av3, 48, 0);
+    rc <- mc_spawn(cx, stage2_bin, av3);
+    $if (rc != 0) {
+        mc_err("[mvc-cmd] stage2 failed to build stage3 compl\n");
+        $ret rc;
+    }
+
+    $if (verify_fixpoint != 0) {
+        $var: ptr stage4_bin <- mc_join(cx, work_dir, "compl_stage4");
+        mc_log(cx, "Stage 1e: verifying compl self-rebuild fixpoint (stage3 == stage4)");
+        $var: ptr av4 <- mc_alloc(cx, 64);
+        mc_wrp(av4, 0, out_compl);
+        mc_wrp(av4, 8, "--seed-dialect");
+        mc_wrp(av4, 16, "--profile=release");
+        mc_wrp(av4, 24, full_vtra);
+        mc_wrp(av4, 32, "-o");
+        mc_wrp(av4, 40, stage4_bin);
+        mc_wr(av4, 48, 0);
+        rc <- mc_spawn(cx, out_compl, av4);
+        $if (rc != 0) { $ret rc; }
+        $if (!mc_files_equal(cx, out_compl, stage4_bin)) {
+            mc_err("[mvc-cmd] compl fixpoint mismatch (stage3 != stage4)\n");
+            $ret 1;
+        }
+        mc_log(cx, "Stage 1e: fixpoint verified byte-for-byte");
+    }
+    $ret 0;
+}
+
+$fn: stage_build_vcmd(ptr cx, ptr repo, ptr compl_bin, ptr mvc_bin, ptr out_dir, int64 minimal) -> int64 {
+    $if (!mc_is_exec(compl_bin)) {
+        mc_err("[mvc-cmd] compl binary is not executable: ");
+        mc_err(compl_bin);
+        mc_err("\n");
+        $ret 2;
+    }
+    $var: ptr libexec <- mc_join(cx, out_dir, "vetra_libexec");
+    $if (!mc_mkdir_p(cx, libexec)) {
+        mc_err("[mvc-cmd] cannot create output directory: ");
+        mc_err(libexec);
+        mc_err("\n");
+        $ret 1;
+    }
+
+    # Install compl and mvc into vetra_libexec/
+    $var: ptr dst_compl <- mc_join(cx, libexec, "compl");
+    $if (!mc_eq(compl_bin, dst_compl)) {
+        $if (!mc_copy_file(cx, compl_bin, dst_compl, 493)) {
+            mc_err("[mvc-cmd] failed to install compl into vetra_libexec\n");
+            $ret 1;
+        }
+    }
+    $if (mvc_bin as int64 != 0 && mc_is_exec(mvc_bin)) {
+        $var: ptr dst_mvc <- mc_join(cx, libexec, "mvc");
+        $if (!mc_eq(mvc_bin, dst_mvc)) {
+            mc_copy_file(cx, mvc_bin, dst_mvc, 493);
+        }
+    }
+
+    # Build vetra (vcmd) and vetrac
+    $var: ptr vcmd_src <- mc_join(cx, repo, "vetra/vdk/tools/vcmd/matrix/program.vtra");
+    $var: ptr vetra_bin <- mc_join(cx, out_dir, "vetra");
+    $var: ptr vetrac_bin <- mc_join(cx, out_dir, "vetrac");
+    mc_log(cx, "Stage 2a: compiling vetra CLI (vcmd) with compl");
+    $var: int64 rc <- mc_run_compl_tool(cx, dst_compl, vcmd_src, vetra_bin);
+    $if (rc != 0) {
+        mc_err("[mvc-cmd] compl failed to build vetra (vcmd)\n");
+        $ret rc;
+    }
+    $if (!mc_copy_file(cx, vetra_bin, vetrac_bin, 493)) {
+        mc_err("[mvc-cmd] failed to create vetrac beside vetra\n");
+        $ret 1;
+    }
+
+    $var: ptr tools_dir <- mc_join(cx, repo, "vetra/vdk/tools");
+    # vetra_key is always built so installer-owned ML-DSA-87 key generation works in all install modes
+    $if (mc_run_compl_tool(cx, dst_compl, mc_join(cx, tools_dir, "vetrac/seal/program.vtra"), mc_join(cx, libexec, "vetra_key")) != 0) { $ret 1; }
+
+    $if (minimal == 0) {
+        mc_log(cx, "Stage 2b: compiling core vetra_libexec tools with compl");
+        $if (mc_run_compl_tool(cx, dst_compl, mc_join(cx, tools_dir, "var/var.vtra"), mc_join(cx, libexec, "var")) != 0) { $ret 1; }
+        $if (mc_run_compl_tool(cx, dst_compl, mc_join(cx, tools_dir, "vpackage/vpackage.vtra"), mc_join(cx, libexec, "vpackage")) != 0) { $ret 1; }
+        $if (mc_run_compl_tool(cx, dst_compl, mc_join(cx, tools_dir, "vfmt/vfmt.vtra"), mc_join(cx, libexec, "vfmt")) != 0) { $ret 1; }
+        $if (mc_run_compl_tool(cx, dst_compl, mc_join(cx, tools_dir, "vlint/vlint.vtra"), mc_join(cx, libexec, "vlint")) != 0) { $ret 1; }
+        $if (mc_run_compl_tool(cx, dst_compl, mc_join(cx, tools_dir, "vetradoc/vetradoc.vtra"), mc_join(cx, libexec, "vetradoc")) != 0) { $ret 1; }
+        $if (mc_run_compl_tool(cx, dst_compl, mc_join(cx, tools_dir, "vtest/vtest.vtra"), mc_join(cx, libexec, "vtest")) != 0) { $ret 1; }
+        $if (mc_run_compl_tool(cx, dst_compl, mc_join(cx, tools_dir, "vmake/vmake.vtra"), mc_join(cx, libexec, "vmake")) != 0) { $ret 1; }
+        $if (mc_run_compl_tool(cx, dst_compl, mc_join(cx, tools_dir, "vdigest/vdigest.vtra"), mc_join(cx, libexec, "vdigest")) != 0) { $ret 1; }
+    }
+    $ret 0;
+}
+
+$fn: stage_handoff(ptr cx, ptr vetra_bin, int64 fwd_argc, ptr fwd_argv) -> int64 {
+    $if (!mc_is_exec(vetra_bin)) {
+        mc_err("[mvc-cmd] vetra binary not found for handoff: ");
+        mc_err(vetra_bin);
+        mc_err("\n");
+        $ret 127;
+    }
+    mc_log(cx, mc_cat2(cx, "Stage 3: handing off via execve -> ", vetra_bin));
+    $var: ptr argv <- mc_alloc(cx, (fwd_argc + 2) * 8);
+    mc_wrp(argv, 0, vetra_bin);
+    $var: int64 i <- 0;
+    $while (i < fwd_argc) {
+        mc_wrp(argv, (i + 1) * 8, mc_rdp(fwd_argv, i * 8));
+        i <- i + 1;
+    }
+    mc_wr(argv, (fwd_argc + 1) * 8, 0);
+    $ret mc_exec_handoff(cx, vetra_bin, argv);
+}
+
+$export: $all;

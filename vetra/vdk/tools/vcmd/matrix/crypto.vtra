@@ -1,0 +1,142 @@
+$lang: 6;
+# ============================================================================
+# crypto: `vetra crypto` (aliases `vetra encrypt`, `vetra decrypt`, `vetra shred`)
+# backed directly by vetra/vdk/tools/vetrac/seal (vetra_libexec/vetra_key),
+# plus `vetra find` for batch encryption/decryption pipelines.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$fn: crypto_run_op(c: &mut Ctx, op: str, args: &$list[str]) -> int64 {
+    $var: $list[str] pass <- [op];
+    $var: str pass_env_var <- "";
+    $var: str tmp_pw_file <- "";
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (a == "--") {
+            i <- i + 1;
+            $while (i < args.len()) { pass.push(args[i]); i <- i + 1; }
+            $break;
+        }
+        $if (a == "--symmetric" || a == "--batch" || a == "--armor" || a == "--base64" || a == "--unlink") {
+            pass.push(a);
+            i <- i + 1;
+            $continue;
+        }
+        $var: int64 got <- take_value(args, &mut i, "-o", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "--output", &mut v); }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "-o/--output needs a path"); }
+            pass.push("--output=" + v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--password-file", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--password-file needs a file path"); }
+            pass.push("--password-file=" + v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--pass-env", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--pass-env needs an environment variable name"); }
+            pass_env_var <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--recipient", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--recipient needs a public key hex or file"); }
+            pass.push("--recipient=" + v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--identity", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "-k", &mut v); }
+        $if (got == 0) { got <- take_value(args, &mut i, "--key", &mut v); }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--identity (-k) needs a key file"); }
+            pass.push("--identity=" + v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--cipher", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || !(v == "xchacha20" || v == "aes256gcm")) {
+                $ret bad_flag(c, "--cipher takes xchacha20 or aes256gcm");
+            }
+            pass.push("--cipher=" + v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--kdf", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || !(v == "argon2id" || v == "pbkdf2")) {
+                $ret bad_flag(c, "--kdf takes argon2id or pbkdf2");
+            }
+            pass.push("--kdf=" + v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--iter", &mut v);
+        $if (got != 0) {
+            $var: int64 it <- h_parse_count(v);
+            $if (got == 2 || it < 1000) { $ret bad_flag(c, "--iter takes an integer >= 1000"); }
+            pass.push("--iter=" + v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--passes", &mut v);
+        $if (got != 0) {
+            $var: int64 np <- h_parse_count(v);
+            $if (got == 2 || np < 1 || np > 32) { $ret bad_flag(c, "--passes takes 1..32"); }
+            pass.push("--passes=" + v);
+            $continue;
+        }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-") && a != "-") {
+            $ret bad_flag(c, a + ": unknown flag for crypto " + op + " (see vetra crypto --help)");
+        }
+        pass.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $if (pass_env_var.length > 0) {
+        $var: str pval <- session_get(c, pass_env_var);
+        $if (pval.length == 0) {
+            $ret bad_flag(c, "--pass-env=" + pass_env_var + ": variable is unset or empty");
+        }
+        tmp_pw_file <- "/tmp/vetra_pw_" + str_from_i64(h_pid()) + "_" + str_from_i64(h_now());
+        $var: $list[uint8] pb <- h_bytes(pval + "\n");
+        $if (!h_write_new(tmp_pw_file, pb.data, pb.len(), 384)) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "cannot write temporary password file");
+        }
+        pass.push("--password-file=" + tmp_pw_file);
+    }
+    c.passthrough <- 1;
+    $var: int64 rc <- run_tool(c, "vetra_key", &pass, false);
+    $if (tmp_pw_file.length > 0) {
+        h_unlink(tmp_pw_file);
+    }
+    $ret rc;
+}
+
+# `vetra crypto <encrypt|decrypt|keygen|shred> [FLAGS] [ARGS...]`
+$fn: crypto_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $if (args.len() == 0) {
+        $ret bad_flag(c, "crypto needs a subcommand: encrypt, decrypt, keygen, or shred");
+    }
+    $var: str sub <- args[0];
+    $if (!(sub == "encrypt" || sub == "decrypt" || sub == "keygen" || sub == "shred")) {
+        $ret fail(c, "ERR_CLI_UNKNOWN_COMMAND", "unknown crypto subcommand " + sub + " (expected encrypt, decrypt, keygen, or shred)");
+    }
+    $var: $list[str] rest <- [];
+    $var: uint64 i <- 1;
+    $while (i < args.len()) { rest.push(args[i]); i <- i + 1; }
+    $ret crypto_run_op(c, sub, &rest);
+}
+
+
+$export: $all;

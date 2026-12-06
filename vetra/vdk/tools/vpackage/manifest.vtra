@@ -961,14 +961,26 @@ $fn: mf_parse_at(folder: str, src: &$list[uint8], m: &mut Manifest) -> str {
 $fn: mf_parse(src: &$list[uint8], m: &mut Manifest) -> str {
     $ret mf_parse_at("", src, m);
 }
-# reads the manifest of a project folder
+# reads the manifest of a project folder (follows symlinks on local package roots)
 $fn: mf_load(folder: str, m: &mut Manifest) -> str {
-    $var: str path <- h_join(folder, "registrar.pkg.yml");
+    $var: str real_folder <- folder;
+    $var: str resolved <- "";
+    $var: int64 rr <- h_realpath(folder, &mut resolved);
+    $if (rr == 0 - 40) {
+        $ret "ERR_PKG_014: circular symbolic link (ELOOP): " + folder;
+    }
+    $if (rr != 0 && h_stat(folder).kind == H_SYMLINK) {
+        $ret "ERR_PKG_014: broken (dangling) symbolic link: " + folder;
+    }
+    $if (rr == 0) {
+        real_folder <- resolved;
+    }
+    $var: str path <- h_join(real_folder, "registrar.pkg.yml");
     $var: $list[uint8] src <- [];
-    $if (h_read_file(path, MF_MAX_BYTES, &mut src) != H_READ_OK) {
+    $if (h_read_file_follow(path, MF_MAX_BYTES, &mut src) != H_READ_OK) {
         $ret "ERR_PKG_001: cannot read " + path;
     }
-    $var: str at <- folder;
+    $var: str at <- real_folder;
     $if (at.length == 0) {
         at <- ".";
     }

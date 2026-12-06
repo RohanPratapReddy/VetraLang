@@ -1,0 +1,398 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# sys: low-level arena, string/path utilities, file/tree copy, atomic symlinks,
+# and subprocess spawning for vetra-installer (strict mvc subset).
+# ============================================================================
+
+$const: int64 IN_BASE <- 0;
+$const: int64 IN_USED <- 8;
+$const: int64 IN_CAP <- 16;
+$const: int64 IN_ENVP <- 24;
+$const: int64 IN_QUIET <- 32;
+
+$fn: in_rd(ptr p, int64 off) -> int64 { $ret load_i64(p + off); }
+$fn: in_wr(ptr p, int64 off, int64 v) -> void { store_i64(p + off, v); }
+$fn: in_rdp(ptr p, int64 off) -> ptr { $ret load_i64(p + off) as ptr; }
+$fn: in_wrp(ptr p, int64 off, ptr v) -> void { store_i64(p + off, v as int64); }
+
+$fn: in_init(ptr envp) -> ptr {
+    $var: ptr cx <- $sys_mmap(4096) as ptr;
+    $var: int64 cap <- 67108864; # 64 MiB bump arena for large source assemblies
+    $var: ptr mem <- $sys_mmap(cap) as ptr;
+    in_wrp(cx, IN_BASE, mem);
+    in_wr(cx, IN_USED, 0);
+    in_wr(cx, IN_CAP, cap);
+    in_wrp(cx, IN_ENVP, envp);
+    in_wr(cx, IN_QUIET, 0);
+    $ret cx;
+}
+
+$fn: in_alloc(ptr cx, int64 n) -> ptr {
+    $var: int64 aligned <- (n + 7) & (0 - 8);
+    $var: int64 used <- in_rd(cx, IN_USED);
+    $var: int64 cap <- in_rd(cx, IN_CAP);
+    $if (used + aligned > cap) {
+        $var: int64 ncap <- cap * 2;
+        $if (ncap < aligned + 65536) { ncap <- aligned + 65536; }
+        $var: ptr nmem <- $sys_mmap(ncap) as ptr;
+        in_wrp(cx, IN_BASE, nmem);
+        in_wr(cx, IN_USED, aligned);
+        in_wr(cx, IN_CAP, ncap);
+        $ret nmem;
+    }
+    $var: ptr out <- in_rdp(cx, IN_BASE) + used;
+    in_wr(cx, IN_USED, used + aligned);
+    $ret out;
+}
+
+$fn: in_len(ptr s) -> int64 {
+    $if (s as int64 == 0) { $ret 0; }
+    $var: int64 n <- 0;
+    $while (load_u8(s + n) != 0) { n <- n + 1; }
+    $ret n;
+}
+
+$fn: in_copy(ptr dst, ptr src, int64 n) -> void {
+    $var: int64 i <- 0;
+    $while (i < n) { store_u8(dst + i, load_u8(src + i)); i <- i + 1; }
+}
+
+$fn: in_eq(ptr a, ptr b) -> bool {
+    $var: int64 la <- in_len(a);
+    $var: int64 lb <- in_len(b);
+    $if (la != lb) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < la) {
+        $if (load_u8(a + i) != load_u8(b + i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: in_starts(ptr s, ptr pfx) -> bool {
+    $var: int64 lp <- in_len(pfx);
+    $if (in_len(s) < lp) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < lp) {
+        $if (load_u8(s + i) != load_u8(pfx + i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: in_has_char(ptr s, int64 ch) -> bool {
+    $var: int64 i <- 0;
+    $while (load_u8(s + i) != 0) {
+        $if (load_u8(s + i) as int64 == ch) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: in_dup(ptr cx, ptr s, int64 n) -> ptr {
+    $var: ptr out <- in_alloc(cx, n + 1);
+    in_copy(out, s, n);
+    store_u8(out + n, 0);
+    $ret out;
+}
+
+$fn: in_cat2(ptr cx, ptr a, ptr b) -> ptr {
+    $var: int64 la <- in_len(a);
+    $var: int64 lb <- in_len(b);
+    $var: ptr out <- in_alloc(cx, la + lb + 1);
+    in_copy(out, a, la);
+    in_copy(out + la, b, lb);
+    store_u8(out + la + lb, 0);
+    $ret out;
+}
+
+$fn: in_cat3(ptr cx, ptr a, ptr b, ptr c) -> ptr { $ret in_cat2(cx, in_cat2(cx, a, b), c); }
+
+$fn: in_join(ptr cx, ptr dir, ptr name) -> ptr {
+    $var: int64 ld <- in_len(dir);
+    $if (ld == 0) { $ret name; }
+    $if (load_u8(dir + ld - 1) == 47) { $ret in_cat2(cx, dir, name); }
+    $ret in_cat3(cx, dir, "/", name);
+}
+
+$fn: in_write_all(int64 fd, ptr p, int64 n) -> bool {
+    $var: int64 done <- 0;
+    $while (done < n) {
+        $var: int64 w <- $sys_write(fd, p + done, n - done);
+        $if (w <= 0) { $ret false; }
+        done <- done + w;
+    }
+    $ret true;
+}
+
+$fn: in_out(ptr s) -> void { in_write_all(1, s, in_len(s)); }
+$fn: in_err(ptr s) -> void { in_write_all(2, s, in_len(s)); }
+
+$fn: in_log(ptr cx, ptr s) -> void {
+    $if (in_rd(cx, IN_QUIET) == 0) {
+        in_err("[vetra-installer] ");
+        in_err(s);
+        in_err("\n");
+    }
+}
+
+$fn: in_i64_str(ptr cx, int64 v) -> ptr {
+    $var: ptr tmp <- in_alloc(cx, 32);
+    $if (v == 0) { store_u8(tmp, 48); store_u8(tmp + 1, 0); $ret tmp; }
+    $var: int64 neg <- 0;
+    $var: int64 x <- v;
+    $if (x < 0) { neg <- 1; x <- 0 - x; }
+    $var: int64 k <- 0;
+    $while (x > 0) {
+        store_u8(tmp + k, (48 + (x % 10)) as uint8);
+        x <- x // 10;
+        k <- k + 1;
+    }
+    $var: ptr out <- in_alloc(cx, k + neg + 2);
+    $var: int64 o <- 0;
+    $if (neg == 1) { store_u8(out, 45); o <- 1; }
+    $var: int64 i <- 0;
+    $while (i < k) { store_u8(out + o + i, load_u8(tmp + (k - 1 - i))); i <- i + 1; }
+    store_u8(out + o + k, 0);
+    $ret out;
+}
+
+$fn: in_parse_i64(ptr s) -> int64 {
+    $var: int64 i <- 0;
+    $var: int64 v <- 0;
+    $while (load_u8(s + i) >= 48 && load_u8(s + i) <= 57) {
+        v <- v * 10 + (load_u8(s + i) as int64 - 48);
+        i <- i + 1;
+    }
+    $ret v;
+}
+
+$fn: in_cwd(ptr cx) -> ptr {
+    $var: ptr buf <- in_alloc(cx, 4096);
+    $if ($sys_call(79, buf, 4096) <= 1) { $ret "."; }
+    $ret buf;
+}
+
+$fn: in_pid() -> int64 { $ret $sys_call(39); }
+$fn: in_now() -> int64 { $ret $sys_call(201, 0); }
+$fn: in_exists(ptr p) -> bool { $ret $sys_call(21, p, 0) == 0; }
+$fn: in_is_exec(ptr p) -> bool { $ret $sys_call(21, p, 1) == 0; }
+
+$fn: in_lstat_kind(ptr cx, ptr path) -> int64 {
+    # 0=missing, 1=file, 2=dir, 4=symlink, 3=other
+    $var: ptr st <- in_alloc(cx, 256);
+    $if ($sys_call(262, 0 - 100, path, st, 256) != 0) { $ret 0; }
+    $var: int64 ft <- (load_u32(st + 24) as int64) & 61440;
+    $if (ft == 32768) { $ret 1; }
+    $if (ft == 16384) { $ret 2; }
+    $if (ft == 40960) { $ret 4; }
+    $ret 3;
+}
+
+$fn: in_mkdir_p(ptr cx, ptr path) -> bool {
+    $var: int64 n <- in_len(path);
+    $if (n == 0) { $ret false; }
+    $var: int64 i <- 1;
+    $while (i <= n) {
+        $if (i == n || load_u8(path + i) == 47) {
+            $sys_call(83, in_dup(cx, path, i), 493);
+        }
+        i <- i + 1;
+    }
+    $ret in_exists(path);
+}
+
+$fn: in_read_file(ptr cx, ptr path, ptr out_len) -> ptr {
+    $var: int64 fd <- $sys_open(path, 0, 0);
+    $if (fd < 0) { in_wr(out_len, 0, 0); $ret 0 as ptr; }
+    $var: ptr st <- in_alloc(cx, 256);
+    $var: int64 sz <- 65536;
+    $if ($sys_call(5, fd, st) == 0) {
+        $var: int64 fsz <- load_i64(st + 48);
+        $if (fsz >= 0) { sz <- fsz; }
+    }
+    $var: ptr buf <- in_alloc(cx, sz + 16);
+    $var: int64 got <- 0;
+    $loop {
+        $var: int64 rem <- sz - got;
+        $if (rem <= 0) { $break; }
+        $var: int64 r <- $sys_read(fd, buf + got, rem);
+        $if (r <= 0) { $break; }
+        got <- got + r;
+    }
+    $sys_close(fd);
+    store_u8(buf + got, 0);
+    in_wr(out_len, 0, got);
+    $ret buf;
+}
+
+$fn: in_write_file(ptr path, ptr data, int64 n, int64 mode) -> bool {
+    $sys_call(87, path);
+    $var: int64 fd <- $sys_open(path, 577, mode);
+    $if (fd < 0) { $ret false; }
+    $var: bool ok <- in_write_all(fd, data, n);
+    $sys_close(fd);
+    $if (ok) { $sys_call(90, path, mode); }
+    $ret ok;
+}
+
+$fn: in_copy_file(ptr cx, ptr src, ptr dst, int64 mode) -> bool {
+    $var: ptr lb <- in_alloc(cx, 8);
+    $var: ptr d <- in_read_file(cx, src, lb);
+    $if (d as int64 == 0) { $ret false; }
+    $ret in_write_file(dst, d, in_rd(lb, 0), mode);
+}
+
+$fn: in_symlink_atomic(ptr cx, ptr target, ptr link_path) -> bool {
+    $var: ptr tmp <- in_cat3(cx, link_path, ".lnk.", in_i64_str(cx, in_pid()));
+    $sys_call(87, tmp);
+    $if ($sys_call(88, target, tmp) != 0) { $ret false; }
+    $if ($sys_call(82, tmp, link_path) != 0) {
+        $sys_call(87, tmp);
+        $ret false;
+    }
+    $ret true;
+}
+
+$fn: in_files_equal(ptr cx, ptr a, ptr b) -> bool {
+    $var: ptr la <- in_alloc(cx, 8);
+    $var: ptr lb <- in_alloc(cx, 8);
+    $var: ptr da <- in_read_file(cx, a, la);
+    $var: ptr db <- in_read_file(cx, b, lb);
+    $if (da as int64 == 0 || db as int64 == 0) { $ret false; }
+    $var: int64 na <- in_rd(la, 0);
+    $var: int64 nb <- in_rd(lb, 0);
+    $if (na != nb) { $ret false; }
+    $var: int64 i <- 0;
+    $while (i < na) {
+        $if (load_u8(da + i) != load_u8(db + i)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+# Recursive directory copy (skips symlinks, copies regular files & subdirs)
+$fn: in_copy_tree(ptr cx, ptr src, ptr dst, int64 depth) -> bool {
+    $if (depth > 32) { $ret true; }
+    $if (!in_mkdir_p(cx, dst)) { $ret false; }
+    $var: int64 fd <- $sys_open(src, 65536, 0); # O_DIRECTORY
+    $if (fd < 0) { $ret false; }
+    $var: ptr buf <- $sys_mmap(32768) as ptr;
+    $var: bool ok <- true;
+    $loop {
+        $var: int64 n <- $sys_call(217, fd, buf, 32768); # getdents64
+        $if (n <= 0) { $break; }
+        $var: int64 at <- 0;
+        $while (at < n) {
+            $var: ptr rec <- buf + at;
+            $var: int64 rlen <- (load_u8(rec + 16) as int64) | ((load_u8(rec + 17) as int64) <&s 8);
+            $var: ptr name <- rec + 19;
+            $if (!in_eq(name, ".") && !in_eq(name, "..")) {
+                $var: ptr sp <- in_join(cx, src, name);
+                $var: ptr dp <- in_join(cx, dst, name);
+                $var: int64 kind <- in_lstat_kind(cx, sp);
+                $if (kind == 2) {
+                    $if (!in_copy_tree(cx, sp, dp, depth + 1)) { ok <- false; }
+                } $else $if (kind == 1) {
+                    $if (!in_copy_file(cx, sp, dp, 420)) { ok <- false; }
+                }
+            }
+            at <- at + rlen;
+        }
+    }
+    $sys_call(11, buf, 32768);
+    $sys_close(fd);
+    $ret ok;
+}
+
+# Recursive directory removal (does NOT follow symlinks)
+$fn: in_rm_rf(ptr cx, ptr path, int64 depth) -> void {
+    $if (depth > 32) { $ret; }
+    $var: int64 kind <- in_lstat_kind(cx, path);
+    $if (kind == 0) { $ret; }
+    $if (kind != 2) { $sys_call(87, path); $ret; }
+    $var: int64 fd <- $sys_open(path, 196608, 0); # O_DIRECTORY | O_NOFOLLOW
+    $if (fd >= 0) {
+        $var: ptr buf <- $sys_mmap(32768) as ptr;
+        $loop {
+            $var: int64 n <- $sys_call(217, fd, buf, 32768);
+            $if (n <= 0) { $break; }
+            $var: int64 at <- 0;
+            $while (at < n) {
+                $var: ptr rec <- buf + at;
+                $var: int64 rlen <- (load_u8(rec + 16) as int64) | ((load_u8(rec + 17) as int64) <&s 8);
+                $var: ptr name <- rec + 19;
+                $if (!in_eq(name, ".") && !in_eq(name, "..")) {
+                    in_rm_rf(cx, in_join(cx, path, name), depth + 1);
+                }
+                at <- at + rlen;
+            }
+        }
+        $sys_call(11, buf, 32768);
+        $sys_close(fd);
+    }
+    $sys_call(84, path); # rmdir
+}
+
+$fn: in_env_get(ptr cx, ptr name) -> ptr {
+    $var: ptr envp <- in_rdp(cx, IN_ENVP);
+    $var: int64 nl <- in_len(name);
+    $var: int64 i <- 0;
+    $loop {
+        $var: ptr e <- in_rdp(envp, i * 8);
+        $if (e as int64 == 0) { $break; }
+        $if (in_starts(e, name) && load_u8(e + nl) == 61) { $ret e + nl + 1; }
+        i <- i + 1;
+    }
+    $ret 0 as ptr;
+}
+
+$fn: in_resolve_bin(ptr cx, ptr name) -> ptr {
+    $if (in_has_char(name, 47)) { $ret name; }
+    $var: ptr penv <- in_env_get(cx, "PATH");
+    $if (penv as int64 == 0) { penv <- "/usr/local/bin:/usr/bin:/bin"; }
+    $var: int64 n <- in_len(penv);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 s <- i;
+        $while (i < n && load_u8(penv + i) != 58) { i <- i + 1; }
+        $if (i > s) {
+            $var: ptr cand <- in_join(cx, in_dup(cx, penv + s, i - s), name);
+            $if (in_is_exec(cand)) { $ret cand; }
+        }
+        i <- i + 1;
+    }
+    $ret name;
+}
+
+# Spawns prog with argv; optional cwd (0 = inherit) and optional log_path (0 = inherit stdio)
+$fn: in_spawn(ptr cx, ptr prog, ptr argv, ptr cwd, ptr log_path) -> int64 {
+    $var: ptr bin <- in_resolve_bin(cx, prog);
+    $var: int64 pid <- $sys_call(57);
+    $if (pid < 0) { $ret 127; }
+    $if (pid == 0) {
+        $if (cwd as int64 != 0) {
+            $if ($sys_call(80, cwd) != 0) { $sys_exit(127); }
+        }
+        $if (log_path as int64 != 0) {
+            $var: int64 lfd <- $sys_open(log_path, 577, 420);
+            $if (lfd >= 0) {
+                $sys_call(33, lfd, 1);
+                $sys_call(33, lfd, 2);
+                $sys_close(lfd);
+            }
+        }
+        $sys_call(59, bin, argv, in_rdp(cx, IN_ENVP));
+        $sys_exit(127);
+    }
+    $var: ptr stb <- in_alloc(cx, 16);
+    in_wr(stb, 0, 0);
+    $sys_call(61, pid, stb, 0, 0);
+    $var: int64 st <- load_i64(stb);
+    $var: int64 sig <- st & 127;
+    $if (sig != 0) { $ret 128 + sig; }
+    $ret (st >&s 8) & 255;
+}
+
+$export: $all;

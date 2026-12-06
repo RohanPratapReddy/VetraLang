@@ -7,6 +7,7 @@ $lang: 6;
 
 $import: ../../tool_support/host_io::*;
 $import: ./report::*;
+$import: ./session::*;
 $import: ./install::*;
 $import: ./policy::*;
 $import: ./manifests::*;
@@ -152,10 +153,13 @@ $fn: global_flag(c: &mut Ctx, args: &$list[str], at: &mut uint64) -> int64 {
         *at <- *at + 1;
         $ret 1;
     }
-    $if (a == "-v" || a == "--verbose" || a == "-vv") {
+    $if (a == "-v" || a == "--verbose" || a == "-vv" || a == "-vvv") {
         c.verbose <- c.verbose + 1;
         $if (a == "-vv") {
             c.verbose <- c.verbose + 1;
+        }
+        $if (a == "-vvv") {
+            c.verbose <- c.verbose + 2;
         }
         *at <- *at + 1;
         $ret 1;
@@ -206,6 +210,12 @@ $fn: global_flag(c: &mut Ctx, args: &$list[str], at: &mut uint64) -> int64 {
         got <- string_flag(c, args, at, "--threads", "--threads", &mut c.threads);
     }
     $if (got == 0) {
+        got <- string_flag(c, args, at, "-W", "--workers", &mut c.workers);
+    }
+    $if (got == 0) {
+        got <- string_flag(c, args, at, "--workers", "--workers", &mut c.workers);
+    }
+    $if (got == 0) {
         got <- string_flag(c, args, at, "--color", "--color", &mut c.color);
     }
     $if (got == 0) {
@@ -222,6 +232,9 @@ $fn: global_flag(c: &mut Ctx, args: &$list[str], at: &mut uint64) -> int64 {
     }
     $if (got == 0) {
         got <- string_flag(c, args, at, "--cwd", "--cwd", &mut c.folder);
+    }
+    $if (got == 0) {
+        got <- stream_flag(c, args, at);
     }
     $ret got;
 }
@@ -686,6 +699,17 @@ $fn: ctx_finish(c: &mut Ctx) -> int64 {
                 $ret bad_flag(c, "build.jobs takes a count or auto");
             }
         }
+    }
+    $if (c.workers.length > 0) {
+        $if (!thread_value(c.workers, false)) {
+            $ret bad_flag(c, "--workers (-W) takes a positive count or auto");
+        }
+    } $else {
+        $var: str wenv <- ctx_env(c, "VETRA_WORKERS");
+        $if (wenv.length > 0 && !thread_value(wenv, false)) {
+            $ret bad_flag(c, "VETRA_WORKERS takes a positive count or auto");
+        }
+        c.workers <- wenv;
     }
     $if (c.color.length == 0) {
         $if (ctx_env(c, "NO_COLOR").length > 0) {

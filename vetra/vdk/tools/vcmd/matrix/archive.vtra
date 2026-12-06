@@ -1,0 +1,937 @@
+$lang: 6;
+# ============================================================================
+# archive: `vetra var` (aliases: `vetra tar`, `vetra archive`) — conflict-free
+# tar-equivalent CLI backed by vetra/vdk/tools/var/archive.vtra (USTAR) and
+# vetra/vdk/vre/vlib/_base/re/grep.vtra (glob filtering).
+# Zero collisions with vcmd.csv and vetra grep short flags.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ../../tool_support/digest::*;
+$import: ../../var/archive::*;
+$import: ../../../vre/vlib/_base/re/grep::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$struct: VarOpts {
+    str op; # create, extract, list, append, update, catenate, diff, delete, verify, digest
+    str archive_path;
+    str compress; # "", gzip, bzip2, xz, zstd, lzip, lzma, lzop, custom
+    str custom_prog;
+    bool auto_compress;
+    str sha256_want;
+    bool to_stdout;
+    bool keep_old;
+    bool skip_old;
+    bool overwrite;
+    bool totals;
+    int64 progress_every;
+    bool exclude_vcs;
+    bool wildcards;
+    bool no_recursion;
+    bool nul_files;
+    int64 newer_epoch;
+    uint64 strip_components;
+    str transform_pat;
+    str transform_repl;
+    bool preserve_perms;
+    bool dereference;
+    bool one_fs;
+    bool verify_after;
+    str incremental_file;
+    $list[str] excludes;
+    $list[str] files_from;
+}
+
+$fn: var_opts_new() -> VarOpts {
+    $var: $list[str] ex <- [];
+    $var: $list[str] ff <- [];
+    $ret VarOpts { op: "", archive_path: "", compress: "", custom_prog: "", auto_compress: false, sha256_want: "", to_stdout: false, keep_old: false, skip_old: false, overwrite: false, totals: false, progress_every: 0, exclude_vcs: false, wildcards: false, no_recursion: false, nul_files: false, newer_epoch: 0, strip_components: 0, transform_pat: "", transform_repl: "", preserve_perms: false, dereference: false, one_fs: false, verify_after: false, incremental_file: "", excludes: ex, files_from: ff };
+}
+
+# stat helper returning kind, size, mode, dev, mtime
+$struct: VarStat {
+    int64 kind;
+    uint64 size;
+    uint64 mode;
+    uint64 dev;
+    int64 mtime;
+}
+
+$fn: var_full_stat(path: str, follow: bool) -> VarStat {
+    $var: int64 buf <- $sys_mmap(4096);
+    $var: int64 flags <- 256; # AT_SYMLINK_NOFOLLOW
+    $if (follow) { flags <- 0; }
+    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, flags);
+    $var: VarStat st <- VarStat { kind: H_MISSING, size: 0, mode: 0, dev: 0, mtime: 0 };
+    $if (r == 0) {
+        st.dev <- load_i64(buf as ptr) as uint64;
+        $var: uint64 mode <- load_u32((buf as ptr) + 24) as uint64;
+        st.mode <- mode & 4095;
+        st.size <- load_i64((buf as ptr) + 48) as uint64;
+        st.mtime <- load_i64((buf as ptr) + 88);
+        st.kind <- H_OTHER;
+        $if ((mode & 61440) == 32768) { st.kind <- H_FILE; }
+        $if ((mode & 61440) == 16384) { st.kind <- H_DIR; }
+    }
+    $sys_munmap(buf as ptr, 4096);
+    $ret st;
+}
+
+$fn: var_find_prog(c: &Ctx, name: str) -> str {
+    $if (name.contains("/")) {
+        $if ($sys_call(21, h_cstr(name), 1) == 0) { $ret name; }
+        $ret "";
+    }
+    $var: str p <- session_get(c, "PATH");
+    $if (p.length == 0) { p <- "/usr/local/bin:/usr/bin:/bin"; }
+    $var: $list[str] dirs <- h_split(p, 58);
+    $var: uint64 i <- 0;
+    $while (i < dirs.len()) {
+        $var: str cand <- h_join(dirs[i], name);
+        $if ($sys_call(21, h_cstr(cand), 1) == 0) { $ret cand; }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: var_detect_compress_suffix(path: str) -> str {
+    $if (path.ends_with(".gz") || path.ends_with(".tgz")) { $ret "gzip"; }
+    $if (path.ends_with(".bz2") || path.ends_with(".tbz2")) { $ret "bzip2"; }
+    $if (path.ends_with(".xz") || path.ends_with(".txz")) { $ret "xz"; }
+    $if (path.ends_with(".zst") || path.ends_with(".tzst")) { $ret "zstd"; }
+    $if (path.ends_with(".lz")) { $ret "lzip"; }
+    $if (path.ends_with(".lzma")) { $ret "lzma"; }
+    $if (path.ends_with(".lzo")) { $ret "lzop"; }
+    $ret "";
+}
+
+$fn: var_detect_compress_magic(a: &$list[uint8]) -> str {
+    $if (a.len() >= 2 && a[0] == 31 && a[1] == 139) { $ret "gzip"; }
+    $if (a.len() >= 3 && a[0] == 66 && a[1] == 90 && a[2] == 104) { $ret "bzip2"; }
+    $if (a.len() >= 6 && a[0] == 253 && a[1] == 55 && a[2] == 122 && a[3] == 88 && a[4] == 90 && a[5] == 0) { $ret "xz"; }
+    $if (a.len() >= 4 && a[0] == 40 && a[1] == 181 && a[2] == 47 && a[3] == 253) { $ret "zstd"; }
+    $ret "";
+}
+
+# pipe bytes through external compressor/decompressor
+$fn: var_filter_bytes(c: &Ctx, prog_name: str, decompress: bool, input: &$list[uint8], output: &mut $list[uint8]) -> bool {
+    $var: $list[str] argv <- [];
+    $var: $list[str] parts <- h_split(prog_name, 32);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $if (parts[i].length > 0) { argv.push(parts[i]); }
+        i <- i + 1;
+    }
+    $if (argv.len() == 0) { $ret false; }
+    $var: str exe <- var_find_prog(c, argv[0]);
+    $if (exe.length == 0) { $ret false; }
+    $if (decompress) { argv.push("-d"); }
+    argv.push("-c");
+    $var: int64 pbuf <- $sys_mmap(4096);
+    $if ($sys_call(22, pbuf as ptr) != 0) { $sys_munmap(pbuf as ptr, 4096); $ret false; }
+    $var: int64 in_r <- load_u32(pbuf as ptr) as int64;
+    $var: int64 in_w <- load_u32((pbuf as ptr) + 4) as int64;
+    $if ($sys_call(22, pbuf as ptr) != 0) {
+        $sys_close(in_r); $sys_close(in_w);
+        $sys_munmap(pbuf as ptr, 4096);
+        $ret false;
+    }
+    $var: int64 out_r <- load_u32(pbuf as ptr) as int64;
+    $var: int64 out_w <- load_u32((pbuf as ptr) + 4) as int64;
+    $sys_munmap(pbuf as ptr, 4096);
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $sys_close(in_w);
+        $sys_close(out_r);
+        $sys_call(33, in_r, 0);
+        $sys_call(33, out_w, 1);
+        $sys_close(in_r);
+        $sys_close(out_w);
+        $var: $list[str] env <- child_environment(c);
+        $var: int64 block <- $sys_mmap(((argv.len() + env.len() + 2) * 8) as int64);
+        $var: uint64 k <- 0;
+        $while (k < argv.len()) {
+            store_i64((block as ptr) + k * 8, h_cstr(argv[k]) as int64);
+            k <- k + 1;
+        }
+        store_i64((block as ptr) + argv.len() * 8, 0);
+        $var: ptr environment <- (block as ptr) + (argv.len() + 1) * 8;
+        k <- 0;
+        $while (k < env.len()) {
+            store_i64(environment + k * 8, h_cstr(env[k]) as int64);
+            k <- k + 1;
+        }
+        store_i64(environment + env.len() * 8, 0);
+        $sys_call(59, h_cstr(exe), block as ptr, environment);
+        $sys_exit(127);
+    }
+    $sys_close(in_r);
+    $sys_close(out_w);
+    # feeder child writes input to avoid pipe deadlock
+    $var: int64 feeder <- h_fork();
+    $if (feeder == 0) {
+        $sys_close(out_r);
+        $if (input.len() > 0) {
+            h_write_fd(in_w, input.data, input.len());
+        }
+        $sys_close(in_w);
+        $sys_exit(0);
+    }
+    $sys_close(in_w);
+    $var: int64 rbuf <- $sys_mmap(65536);
+    $loop {
+        $var: int64 n <- $sys_read(out_r, rbuf as ptr, 65536);
+        $if (n <= 0) { $break; }
+        $var: int64 j <- 0;
+        $while (j < n && output.len() < VAR_MAX_ARCHIVE) {
+            output.push(load_u8((rbuf as ptr) + j));
+            j <- j + 1;
+        }
+    }
+    $sys_munmap(rbuf as ptr, 65536);
+    $sys_close(out_r);
+    h_wait(feeder);
+    $var: int64 rc <- h_wait(child);
+    $ret rc == 0;
+}
+
+$fn: var_is_vcs_name(name: str) -> bool {
+    $ret name == ".git" || name == ".svn" || name == ".hg" || name == ".bzr" || name == "CVS";
+}
+
+$fn: var_is_excluded(rel: str, base: str, opts: &VarOpts) -> bool {
+    $if (opts.exclude_vcs && var_is_vcs_name(base)) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < opts.excludes.len()) {
+        $if (re_glob_match(opts.excludes[i], base) || re_glob_match(opts.excludes[i], rel)) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: var_apply_transform(name: str, opts: &VarOpts) -> str {
+    $if (opts.transform_pat.length == 0) { $ret name; }
+    $if (opts.transform_pat == "^") {
+        $ret opts.transform_repl + name;
+    }
+    $var: int64 at <- name.find(opts.transform_pat);
+    $if (at < 0) { $ret name; }
+    $ret name.slice(0, at as uint64) + opts.transform_repl + name.slice((at as uint64) + opts.transform_pat.length, name.length);
+}
+
+$fn: var_strip_path(name: str, n: uint64) -> str {
+    $if (n == 0) { $ret name; }
+    $var: uint64 skipped <- 0;
+    $var: uint64 i <- 0;
+    $while (i < name.length && skipped < n) {
+        $if (name.byte_at(i) == 47) {
+            skipped <- skipped + 1;
+        }
+        i <- i + 1;
+    }
+    $if (skipped < n || i >= name.length) { $ret ""; }
+    $ret name.slice(i, name.length);
+}
+
+$fn: var_member_selected(name: str, filters: &$list[str], wildcards: bool) -> bool {
+    $if (filters.len() == 0) { $ret true; }
+    $var: uint64 i <- 0;
+    $while (i < filters.len()) {
+        $var: str f <- filters[i];
+        $if (wildcards) {
+            $if (re_glob_match(f, name)) { $ret true; }
+        } $else {
+            $if (name == f || name.starts_with(f + "/")) { $ret true; }
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: var_read_file_raw(path: str, follow: bool, out: &mut $list[uint8]) -> bool {
+    $if (!follow) {
+        $ret h_read_file(path, VAR_MAX_FILE, out) == H_READ_OK;
+    }
+    $var: int64 fd <- $sys_open(h_cstr(path), 0, 0);
+    $if (fd < 0) { $ret false; }
+    $var: int64 buf <- $sys_mmap(65536);
+    $var: bool ok <- true;
+    $loop {
+        $var: int64 n <- $sys_read(fd, buf as ptr, 65536);
+        $if (n < 0) { ok <- false; $break; }
+        $if (n == 0) { $break; }
+        $var: int64 j <- 0;
+        $while (j < n && out.len() < VAR_MAX_FILE) {
+            out.push(load_u8((buf as ptr) + j));
+            j <- j + 1;
+        }
+    }
+    $sys_munmap(buf as ptr, 65536);
+    $sys_close(fd);
+    $ret ok;
+}
+
+# collect files/dirs into entries + byte pool
+$fn: var_collect_path(c: &Ctx, disk: str, rel: str, root_dev: uint64, depth: uint64, opts: &VarOpts, snap_keys: &$list[str], snap_vals: &$list[str], entries: &mut $list[VarEntry], pool: &mut $list[uint8], processed: &mut uint64) -> str {
+    $if (depth > 32) { $ret "folders nested deeper than 32"; }
+    $var: VarStat st <- var_full_stat(disk, opts.dereference);
+    $if (st.kind == H_MISSING) { $ret "missing path: " + disk; }
+    $if (opts.one_fs && root_dev != 0 && st.dev != root_dev) { $ret ""; }
+    $if (st.kind != H_FILE && st.kind != H_DIR) { $ret "not a regular file or folder: " + disk; }
+    $var: str arc_name <- var_apply_transform(rel, opts);
+    $if (st.kind == H_DIR) {
+        $if (arc_name.length > 0 && arc_name != ".") {
+            $var: str fault <- var_name_fault(arc_name);
+            $if (fault.length > 0) { $ret fault + ": " + arc_name; }
+            entries.push(VarEntry { name: arc_name, folder: 1, mode: 493, offset: 0, size: 0 });
+            *processed <- *processed + 1;
+            $if (c.verbose > 0) { h_err(arc_name + "/\n"); }
+        }
+        $if (opts.no_recursion && depth > 0) { $ret ""; }
+        $var: $list[str] names <- [];
+        $if (!h_list_dir(disk, VAR_MAX_ENTRIES, &mut names)) { $ret "cannot list folder: " + disk; }
+        $var: uint64 i <- 0;
+        $while (i < names.len()) {
+            $var: str ch <- names[i];
+            i <- i + 1;
+            $var: str child_rel <- ch;
+            $if (rel.length > 0 && rel != ".") { child_rel <- rel + "/" + ch; }
+            $if (var_is_excluded(child_rel, ch, opts)) { $continue; }
+            $var: str f <- var_collect_path(c, h_join(disk, ch), child_rel, root_dev, depth + 1, opts, snap_keys, snap_vals, entries, pool, processed);
+            $if (f.length > 0) { $ret f; }
+        }
+        $ret "";
+    }
+    # regular file
+    $if (opts.newer_epoch > 0 && st.mtime < opts.newer_epoch) { $ret ""; }
+    # incremental snapshot check
+    $if (snap_keys.len() > 0) {
+        $var: str sig <- str_from_u64(st.size) + ":" + str_from_i64(st.mtime);
+        $var: uint64 k <- 0;
+        $while (k < snap_keys.len()) {
+            $if (snap_keys[k] == arc_name && snap_vals[k] == sig) {
+                $ret "";
+            }
+            k <- k + 1;
+        }
+    }
+    $var: str fault <- var_name_fault(arc_name);
+    $if (fault.length > 0) { $ret fault + ": " + arc_name; }
+    $var: $list[uint8] fdata <- [];
+    $if (!var_read_file_raw(disk, opts.dereference, &mut fdata)) {
+        $ret "cannot read file: " + disk;
+    }
+    $var: uint64 off <- pool.len();
+    $var: uint64 j <- 0;
+    $while (j < fdata.len()) {
+        pool.push(fdata[j]);
+        j <- j + 1;
+    }
+    $var: uint64 mode <- 420;
+    $if ((st.mode & 73) != 0) { mode <- 493; }
+    entries.push(VarEntry { name: arc_name, folder: 0, mode: mode, offset: off, size: fdata.len() });
+    *processed <- *processed + 1;
+    $if (c.verbose > 0) { h_err(arc_name + "\n"); }
+    $if (opts.progress_every > 0 && (*processed % (opts.progress_every as uint64)) == 0) {
+        h_err("vetra var: processed " + str_from_u64(*processed) + " entries\n");
+    }
+    $ret "";
+}
+
+# load archive bytes from file or stdin ("-") with auto-decompression
+$fn: var_load_archive(c: &mut Ctx, opts: &VarOpts, out: &mut $list[uint8]) -> int64 {
+    $var: $list[uint8] raw <- [];
+    $if (opts.archive_path == "-") {
+        $var: str s <- read_all_fd(0, VAR_MAX_ARCHIVE);
+        raw <- h_bytes(s);
+    } $else {
+        $if (h_read_file(opts.archive_path, VAR_MAX_ARCHIVE, &mut raw) != H_READ_OK) {
+            $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", opts.archive_path + ": cannot read archive");
+        }
+    }
+    $var: str comp <- opts.compress;
+    $if (comp.length == 0) {
+        comp <- var_detect_compress_magic(&raw);
+    }
+    $if (comp.length == 0) {
+        $var: uint64 i <- 0;
+        $while (i < raw.len()) { out.push(raw[i]); i <- i + 1; }
+        $ret ST_OK;
+    }
+    $var: str prog <- comp;
+    $if (comp == "custom") { prog <- opts.custom_prog; }
+    $if (!var_filter_bytes(c, prog, true, &raw, out)) {
+        $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", "decompression failed with " + prog);
+    }
+    $ret ST_OK;
+}
+
+# write archive bytes to file or stdout ("-") with optional compression
+$fn: var_save_archive(c: &mut Ctx, opts: &VarOpts, tar_bytes: &$list[uint8], allow_replace: bool) -> int64 {
+    $var: str comp <- opts.compress;
+    $if (comp.length == 0 && opts.auto_compress && opts.archive_path != "-") {
+        comp <- var_detect_compress_suffix(opts.archive_path);
+    }
+    $var: $list[uint8] final_bytes <- [];
+    $if (comp.length > 0) {
+        $var: str prog <- comp;
+        $if (comp == "custom") { prog <- opts.custom_prog; }
+        $if (!var_filter_bytes(c, prog, false, tar_bytes, &mut final_bytes)) {
+            $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", "compression failed with " + prog);
+        }
+    } $else {
+        $var: uint64 i <- 0;
+        $while (i < tar_bytes.len()) { final_bytes.push(tar_bytes[i]); i <- i + 1; }
+    }
+    $if (opts.archive_path == "-") {
+        h_out_bytes(&final_bytes);
+    } $elif (allow_replace || opts.overwrite) {
+        $if (!h_write_atomic(opts.archive_path, &final_bytes, 420)) {
+            $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", opts.archive_path + ": cannot write archive");
+        }
+    } $else {
+        $if (!h_write_new(opts.archive_path, final_bytes.data, final_bytes.len(), 420)) {
+            $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", opts.archive_path + ": cannot create archive (exists already; pass --overwrite to replace)");
+        }
+    }
+    $if (opts.totals) {
+        h_err("Total bytes written: " + str_from_u64(final_bytes.len()) + "\n");
+    }
+    $ret ST_OK;
+}
+
+# `vetra var <create|extract|list|append|update|catenate|diff|delete|verify|digest> [FLAGS] [ARGS...]`
+$fn: var_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: VarOpts opts <- var_opts_new();
+    $var: $list[str] words <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (a == "--") {
+            i <- i + 1;
+            $while (i < args.len()) { words.push(args[i]); i <- i + 1; }
+            $break;
+        }
+        # Main operations (long forms + non-colliding -u/-d)
+        $if (a == "--create") { opts.op <- "create"; i <- i + 1; $continue; }
+        $if (a == "--extract" || a == "--get") { opts.op <- "extract"; i <- i + 1; $continue; }
+        $if (a == "--list") { opts.op <- "list"; i <- i + 1; $continue; }
+        $if (a == "--append") { opts.op <- "append"; i <- i + 1; $continue; }
+        $if (a == "-u" || a == "--update") { opts.op <- "update"; i <- i + 1; $continue; }
+        $if (a == "--catenate" || a == "--concatenate") { opts.op <- "catenate"; i <- i + 1; $continue; }
+        $if (a == "-d" || a == "--diff" || a == "--compare") { opts.op <- "diff"; i <- i + 1; $continue; }
+        $if (a == "--delete") { opts.op <- "delete"; i <- i + 1; $continue; }
+        # Compression (-z, -J FREE; others long-only)
+        $if (a == "-z" || a == "--gzip" || a == "--gunzip") { opts.compress <- "gzip"; i <- i + 1; $continue; }
+        $if (a == "--bzip2") { opts.compress <- "bzip2"; i <- i + 1; $continue; }
+        $if (a == "-J" || a == "--xz") { opts.compress <- "xz"; i <- i + 1; $continue; }
+        $if (a == "--zstd") { opts.compress <- "zstd"; i <- i + 1; $continue; }
+        $if (a == "--lzip") { opts.compress <- "lzip"; i <- i + 1; $continue; }
+        $if (a == "--lzma") { opts.compress <- "lzma"; i <- i + 1; $continue; }
+        $if (a == "--lzop") { opts.compress <- "lzop"; i <- i + 1; $continue; }
+        $if (a == "--auto-compress") { opts.auto_compress <- true; i <- i + 1; $continue; }
+        $var: int64 got <- take_value(args, &mut i, "--use-compress-program", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--use-compress-program needs a command"); }
+            opts.compress <- "custom";
+            opts.custom_prog <- v;
+            $continue;
+        }
+        # Archive & output
+        got <- take_value(args, &mut i, "--archive", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "--file", &mut v); }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--archive/--file needs a path"); }
+            opts.archive_path <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--directory", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--directory needs a folder"); }
+            c.folder <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--sha256", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || !h_is_hex(v, 64)) { $ret bad_flag(c, "--sha256 takes 64 lowercase hex digits"); }
+            opts.sha256_want <- v;
+            $continue;
+        }
+        $if (a == "--to-stdout") { opts.to_stdout <- true; i <- i + 1; $continue; }
+        $if (a == "--keep-old-files") { opts.keep_old <- true; i <- i + 1; $continue; }
+        $if (a == "--skip-old-files") { opts.skip_old <- true; i <- i + 1; $continue; }
+        $if (a == "--overwrite") { opts.overwrite <- true; i <- i + 1; $continue; }
+        $if (a == "--totals") { opts.totals <- true; i <- i + 1; $continue; }
+        got <- take_value(args, &mut i, "--progress-every", &mut v);
+        $if (got != 0) {
+            $var: int64 n <- h_parse_count(v);
+            $if (got == 2 || n <= 0) { $ret bad_flag(c, "--progress-every takes a positive integer"); }
+            opts.progress_every <- n;
+            $continue;
+        }
+        # Selection & filtering
+        got <- take_value(args, &mut i, "--exclude", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--exclude needs a glob pattern"); }
+            opts.excludes.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "-X", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "--exclude-from", &mut v); }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "-X/--exclude-from needs a file"); }
+            $var: $list[uint8] edata <- [];
+            $if (h_read_file(v, 1048576, &mut edata) != H_READ_OK) { $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", v + ": cannot read exclude file"); }
+            $var: $list[str] elines <- h_split(h_str_range(&edata, 0, edata.len()), 10);
+            $var: uint64 k <- 0;
+            $while (k < elines.len()) {
+                $var: str t <- trim(elines[k]);
+                $if (t.length > 0) { opts.excludes.push(t); }
+                k <- k + 1;
+            }
+            $continue;
+        }
+        $if (a == "--exclude-vcs") { opts.exclude_vcs <- true; i <- i + 1; $continue; }
+        got <- take_value(args, &mut i, "--files-from", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--files-from needs a file"); }
+            opts.files_from.push(v);
+            $continue;
+        }
+        $if (a == "-Z" || a == "--null") { opts.nul_files <- true; i <- i + 1; $continue; }
+        $if (a == "--wildcards") { opts.wildcards <- true; i <- i + 1; $continue; }
+        $if (a == "--no-recursion") { opts.no_recursion <- true; i <- i + 1; $continue; }
+        got <- take_value(args, &mut i, "--newer", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "--after-date", &mut v); }
+        $if (got != 0) {
+            $var: int64 ep <- h_parse_count(v);
+            $if (got == 2 || ep < 0) { $ret bad_flag(c, "--newer takes a Unix epoch timestamp in seconds"); }
+            opts.newer_epoch <- ep;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--strip-components", &mut v);
+        $if (got != 0) {
+            $var: int64 sc <- h_parse_count(v);
+            $if (got == 2 || sc < 0) { $ret bad_flag(c, "--strip-components takes a non-negative integer"); }
+            opts.strip_components <- sc as uint64;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--transform", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "--xform", &mut v); }
+        $if (got != 0) {
+            # expects s<sep>pat<sep>repl<sep>
+            $if (got == 2 || v.length < 4 || !v.starts_with("s")) { $ret bad_flag(c, "--transform expects s/PAT/REPL/"); }
+            $var: uint8 sep <- v.byte_at(1);
+            $var: $list[str] tp <- h_split(v.slice(2, v.length), sep);
+            $if (tp.len() < 2) { $ret bad_flag(c, "--transform expects s/PAT/REPL/"); }
+            opts.transform_pat <- tp[0];
+            opts.transform_repl <- tp[1];
+            $continue;
+        }
+        # Permissions & advanced
+        $if (a == "--preserve-permissions") { opts.preserve_perms <- true; i <- i + 1; $continue; }
+        $if (a == "--same-owner" || a == "--no-same-owner" || a == "--numeric-owner") { i <- i + 1; $continue; }
+        $if (a == "--dereference") { opts.dereference <- true; i <- i + 1; $continue; }
+        $if (a == "--one-file-system") { opts.one_fs <- true; i <- i + 1; $continue; }
+        $if (a == "--verify") { opts.verify_after <- true; i <- i + 1; $continue; }
+        got <- take_value(args, &mut i, "--listed-incremental", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--listed-incremental needs a snapshot file path"); }
+            opts.incremental_file <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--warning", &mut v);
+        $if (got != 0) { $continue; }
+        # Refused unsafe/unsupported flags on deterministic USTAR .var
+        $if (a == "--xattrs" || a == "--acls" || a == "--selinux" || a == "--multi-volume" || a == "--sparse" || a == "--absolute-names") {
+            $ret bad_flag(c, a + ": not supported on deterministic USTAR .var archives");
+        }
+        # Global flags (-v, -C, --json, -q, -0..-7)
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-") && a != "-") {
+            $ret bad_flag(c, a + ": unknown flag for var (conflicting GNU short flags use subcommands or long forms; see vetra var --help)");
+        }
+        words.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    # resolve subcommand from first positional word if op not set by flag
+    $var: uint64 widx <- 0;
+    $if (opts.op.length == 0 && words.len() > 0) {
+        $var: str w0 <- words[0];
+        $if (w0 == "create" || w0 == "extract" || w0 == "list" || w0 == "append" || w0 == "update" || w0 == "catenate" || w0 == "diff" || w0 == "delete" || w0 == "verify" || w0 == "digest") {
+            opts.op <- w0;
+            widx <- 1;
+        }
+    }
+    $if (opts.op.length == 0) {
+        $ret bad_flag(c, "var needs an operation: create, extract, list, append, update, catenate, diff, delete, verify, or digest");
+    }
+    $if (opts.archive_path.length == 0) {
+        $if (widx >= words.len()) {
+            $ret bad_flag(c, "var " + opts.op + " needs an archive path (positional or --archive=FILE)");
+        }
+        opts.archive_path <- words[widx];
+        widx <- widx + 1;
+    }
+    $var: $list[str] targets <- [];
+    $while (widx < words.len()) {
+        targets.push(words[widx]);
+        widx <- widx + 1;
+    }
+    # append paths from --files-from
+    i <- 0;
+    $while (i < opts.files_from.len()) {
+        $var: $list[uint8] fdata <- [];
+        $if (h_read_file(opts.files_from[i], 4194304, &mut fdata) != H_READ_OK) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", opts.files_from[i] + ": cannot read --files-from file");
+        }
+        $var: uint8 delim <- 10;
+        $if (opts.nul_files) { delim <- 0; }
+        $var: $list[str] flines <- h_split(h_str_range(&fdata, 0, fdata.len()), delim);
+        $var: uint64 k <- 0;
+        $while (k < flines.len()) {
+            $var: str t <- trim(flines[k]);
+            $if (t.length > 0) { targets.push(t); }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+
+    # ---- digest ----
+    $if (opts.op == "digest") {
+        $var: $list[uint8] raw <- [];
+        $if (h_read_file(opts.archive_path, VAR_MAX_ARCHIVE, &mut raw) != H_READ_OK) {
+            $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", opts.archive_path + ": cannot read archive");
+        }
+        $var: str dig <- digest_sha256(&raw);
+        $if (c.json == 1) {
+            h_out("{\"event\":\"digest\",\"archive\":" + json_text(opts.archive_path) + ",\"sha256\":" + json_text(dig) + "}\n");
+        } $else {
+            h_out("sha256:" + dig + "\n");
+        }
+        $ret ST_OK;
+    }
+
+    # ---- create ----
+    $if (opts.op == "create") {
+        $if (targets.len() == 0) {
+            $ret bad_flag(c, "var create needs at least one source file or folder");
+        }
+        $var: $list[str] snap_keys <- [];
+        $var: $list[str] snap_vals <- [];
+        $if (opts.incremental_file.length > 0 && h_stat(opts.incremental_file).kind == H_FILE) {
+            $var: $list[uint8] sdata <- [];
+            $if (h_read_file(opts.incremental_file, 4194304, &mut sdata) == H_READ_OK) {
+                $var: $list[str] slines <- h_split(h_str_range(&sdata, 0, sdata.len()), 10);
+                $var: uint64 k <- 0;
+                $while (k < slines.len()) {
+                    $var: int64 tab <- slines[k].find("\t");
+                    $if (tab > 0) {
+                        snap_keys.push(slines[k].slice(0, tab as uint64));
+                        snap_vals.push(slines[k].slice(tab as uint64 + 1, slines[k].length));
+                    }
+                    k <- k + 1;
+                }
+            }
+        }
+        $var: $list[VarEntry] entries <- [];
+        $var: $list[uint8] pool <- [];
+        $var: uint64 processed <- 0;
+        i <- 0;
+        $while (i < targets.len()) {
+            $var: str t <- targets[i];
+            $var: str rel <- t;
+            $while (rel.starts_with("./")) { rel <- rel.slice(2, rel.length); }
+            $if (rel == ".") { rel <- ""; }
+            $var: VarStat rst <- var_full_stat(t, opts.dereference);
+            $var: str fault <- var_collect_path(c, t, rel, rst.dev, 0, &opts, &snap_keys, &snap_vals, &mut entries, &mut pool, &mut processed);
+            $if (fault.length > 0) {
+                $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", fault);
+            }
+            i <- i + 1;
+        }
+        $var: $list[uint8] tar_bytes <- [];
+        $var: str wfault <- var_write_pool(&entries, &pool, &mut tar_bytes);
+        $if (wfault.length > 0) {
+            $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", wfault);
+        }
+        status <- var_save_archive(c, &opts, &tar_bytes, false);
+        $if (status != ST_OK) { $ret status; }
+        $if (opts.verify_after) {
+            $var: $list[VarEntry] vfound <- [];
+            $var: str vfault <- var_scan(&tar_bytes, &mut vfound);
+            $if (vfault.length > 0) { $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", "verify failed: " + vfault); }
+        }
+        $if (opts.incremental_file.length > 0) {
+            $var: str snap_out <- "";
+            i <- 0;
+            $while (i < snap_keys.len()) {
+                snap_out <- snap_out + snap_keys[i] + "\t" + snap_vals[i] + "\n";
+                i <- i + 1;
+            }
+            i <- 0;
+            $while (i < entries.len()) {
+                $if (entries[i].folder == 0) {
+                    $var: VarStat est <- var_full_stat(entries[i].name, opts.dereference);
+                    snap_out <- snap_out + entries[i].name + "\t" + str_from_u64(entries[i].size) + ":" + str_from_i64(est.mtime) + "\n";
+                }
+                i <- i + 1;
+            }
+            $var: $list[uint8] sb <- h_bytes(snap_out);
+            h_write_atomic(opts.incremental_file, &sb, 420);
+        }
+        $var: str dig <- digest_sha256(&tar_bytes);
+        $if (c.json == 1) {
+            h_out("{\"event\":\"archive_created\",\"archive\":" + json_text(opts.archive_path) + ",\"entries\":" + str_from_u64(entries.len()) + ",\"sha256\":" + json_text(dig) + "}\n");
+        } $elif (opts.archive_path != "-" && c.quiet == 0) {
+            h_out("sha256:" + dig + "\n");
+        }
+        $ret ST_OK;
+    }
+
+    # ---- load existing archive for list / verify / extract / diff / append / update / catenate / delete ----
+    $var: $list[uint8] tar_bytes <- [];
+    status <- var_load_archive(c, &opts, &mut tar_bytes);
+    $if (status != ST_OK) { $ret status; }
+    $if (opts.sha256_want.length > 0 && !digest_same(digest_sha256(&tar_bytes), opts.sha256_want)) {
+        $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", "archive SHA-256 mismatch");
+    }
+    $var: $list[VarEntry] found <- [];
+    $var: str sfault <- var_scan(&tar_bytes, &mut found);
+    $if (sfault.length > 0) {
+        $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", sfault);
+    }
+
+    # ---- verify ----
+    $if (opts.op == "verify") {
+        $if (c.json == 1) {
+            h_out("{\"event\":\"archive_verified\",\"archive\":" + json_text(opts.archive_path) + ",\"entries\":" + str_from_u64(found.len()) + ",\"sha256\":" + json_text(digest_sha256(&tar_bytes)) + "}\n");
+        } $elif (c.quiet == 0) {
+            h_out("ok (" + str_from_u64(found.len()) + " entries)\n");
+        }
+        $ret ST_OK;
+    }
+
+    # ---- list ----
+    $if (opts.op == "list") {
+        i <- 0;
+        $while (i < found.len()) {
+            $var: VarEntry e <- found[i];
+            i <- i + 1;
+            $if (!var_member_selected(e.name, &targets, opts.wildcards)) { $continue; }
+            $if (c.json == 1) {
+                h_out("{\"event\":\"entry\",\"name\":" + json_text(e.name) + ",\"dir\":" + str_from_u64(e.folder) + ",\"mode\":" + str_from_u64(e.mode) + ",\"size\":" + str_from_u64(e.size) + "}\n");
+            } $elif (c.verbose > 0) {
+                $var: str kind_s <- "-";
+                $if (e.folder == 1) { kind_s <- "d"; }
+                h_out(kind_s + " " + str_from_u64(e.mode) + " " + str_from_u64(e.size) + "\t" + e.name);
+                $if (e.folder == 1) { h_out("/"); }
+                h_out("\n");
+            } $else {
+                h_out(e.name);
+                $if (e.folder == 1) { h_out("/"); }
+                h_out("\n");
+            }
+        }
+        $ret ST_OK;
+    }
+
+    # ---- extract ----
+    $if (opts.op == "extract") {
+        $var: str dest <- ".";
+        $var: $list[str] member_filters <- [];
+        $if (!opts.to_stdout && targets.len() > 0 && !targets[0].contains("*") && !targets[0].contains("?") && h_stat(targets[0]).kind != H_FILE) {
+            # if first positional looks like destination directory (matches `var extract <archive> <folder>`)
+            $var: bool is_member <- false;
+            $var: uint64 m <- 0;
+            $while (m < found.len()) {
+                $if (found[m].name == targets[0]) { is_member <- true; $break; }
+                m <- m + 1;
+            }
+            $if (!is_member && c.folder.length == 0) {
+                dest <- targets[0];
+                $var: uint64 t <- 1;
+                $while (t < targets.len()) { member_filters.push(targets[t]); t <- t + 1; }
+            } $else {
+                $var: uint64 t <- 0;
+                $while (t < targets.len()) { member_filters.push(targets[t]); t <- t + 1; }
+            }
+        } $else {
+            $var: uint64 t <- 0;
+            $while (t < targets.len()) { member_filters.push(targets[t]); t <- t + 1; }
+        }
+        $if (!opts.to_stdout && dest != ".") {
+            h_mkdir_all(dest);
+        }
+        i <- 0;
+        $while (i < found.len()) {
+            $var: VarEntry e <- found[i];
+            i <- i + 1;
+            $if (!var_member_selected(e.name, &member_filters, opts.wildcards)) { $continue; }
+            $if (opts.to_stdout) {
+                $if (e.folder == 0 && e.size > 0) {
+                    h_write_fd(1, tar_bytes.data + e.offset, e.size);
+                }
+                $continue;
+            }
+            $var: str stripped <- var_strip_path(e.name, opts.strip_components);
+            $if (stripped.length == 0) { $continue; }
+            $var: str out_path <- h_join(dest, stripped);
+            $if (e.folder == 1) {
+                h_mkdir_all(out_path);
+                $if (c.verbose > 0) { h_err(stripped + "/\n"); }
+                $continue;
+            }
+            $var: int64 ex_kind <- h_stat(out_path).kind;
+            $if (ex_kind != H_MISSING) {
+                $if (opts.skip_old) { $continue; }
+                $if (opts.keep_old || !opts.overwrite) {
+                    $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", out_path + ": exists already (pass --overwrite or --skip-old-files)");
+                }
+            }
+            h_mkdir_all(h_parent(out_path));
+            $var: $list[uint8] slice_b <- [];
+            $var: uint64 b <- 0;
+            $while (b < e.size) { slice_b.push(tar_bytes[e.offset + b]); b <- b + 1; }
+            $if (!h_write_atomic(out_path, &slice_b, e.mode as int64)) {
+                $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", "cannot extract " + out_path);
+            }
+            $if (c.verbose > 0) { h_err(stripped + "\n"); }
+        }
+        $ret ST_OK;
+    }
+
+    # ---- diff ----
+    $if (opts.op == "diff") {
+        $var: str base <- ".";
+        $if (targets.len() > 0) { base <- targets[0]; }
+        $var: uint64 diffs <- 0;
+        i <- 0;
+        $while (i < found.len()) {
+            $var: VarEntry e <- found[i];
+            i <- i + 1;
+            $if (e.folder == 1) { $continue; }
+            $var: str live <- h_join(base, e.name);
+            $var: $list[uint8] ldata <- [];
+            $if (h_read_file(live, VAR_MAX_FILE, &mut ldata) != H_READ_OK) {
+                diffs <- diffs + 1;
+                h_out(e.name + ": missing on filesystem\n");
+                $continue;
+            }
+            $if (ldata.len() != e.size) {
+                diffs <- diffs + 1;
+                h_out(e.name + ": size differs\n");
+                $continue;
+            }
+            $var: uint64 b <- 0;
+            $while (b < e.size) {
+                $if (ldata[b] != tar_bytes[e.offset + b]) {
+                    diffs <- diffs + 1;
+                    h_out(e.name + ": contents differ\n");
+                    $break;
+                }
+                b <- b + 1;
+            }
+        }
+        $if (diffs > 0) { $ret ST_FAILURE; }
+        $ret ST_OK;
+    }
+
+    # ---- delete / append / update / catenate (rewrite uncompressed archive) ----
+    $var: $list[VarEntry] next_entries <- [];
+    $var: $list[uint8] pool <- [];
+    $if (opts.op == "delete") {
+        i <- 0;
+        $while (i < found.len()) {
+            $var: VarEntry e <- found[i];
+            i <- i + 1;
+            $if (var_member_selected(e.name, &targets, opts.wildcards)) { $continue; }
+            $var: uint64 off <- pool.len();
+            $var: uint64 b <- 0;
+            $while (b < e.size) { pool.push(tar_bytes[e.offset + b]); b <- b + 1; }
+            next_entries.push(VarEntry { name: e.name, folder: e.folder, mode: e.mode, offset: off, size: e.size });
+        }
+    } $elif (opts.op == "catenate") {
+        i <- 0;
+        $while (i < found.len()) {
+            $var: VarEntry e <- found[i];
+            i <- i + 1;
+            $var: uint64 off <- pool.len();
+            $var: uint64 b <- 0;
+            $while (b < e.size) { pool.push(tar_bytes[e.offset + b]); b <- b + 1; }
+            next_entries.push(VarEntry { name: e.name, folder: e.folder, mode: e.mode, offset: off, size: e.size });
+        }
+        $var: uint64 t <- 0;
+        $while (t < targets.len()) {
+            $var: $list[uint8] other <- [];
+            $if (h_read_file(targets[t], VAR_MAX_ARCHIVE, &mut other) != H_READ_OK) {
+                $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", targets[t] + ": cannot read archive to catenate");
+            }
+            $var: $list[VarEntry] ofound <- [];
+            $var: str ofault <- var_scan(&other, &mut ofound);
+            $if (ofault.length > 0) { $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", ofault); }
+            $var: uint64 k <- 0;
+            $while (k < ofound.len()) {
+                $var: VarEntry oe <- ofound[k];
+                k <- k + 1;
+                $var: uint64 off <- pool.len();
+                $var: uint64 b <- 0;
+                $while (b < oe.size) { pool.push(other[oe.offset + b]); b <- b + 1; }
+                next_entries.push(VarEntry { name: oe.name, folder: oe.folder, mode: oe.mode, offset: off, size: oe.size });
+            }
+            t <- t + 1;
+        }
+    } $else {
+        # append / update: collect new entries first, then keep old entries not replaced
+        $var: $list[VarEntry] added <- [];
+        $var: $list[str] empty_k <- [];
+        $var: $list[str] empty_v <- [];
+        $var: uint64 proc <- 0;
+        $var: uint64 t <- 0;
+        $while (t < targets.len()) {
+            $var: str rel <- targets[t];
+            $while (rel.starts_with("./")) { rel <- rel.slice(2, rel.length); }
+            $var: VarStat rst <- var_full_stat(targets[t], opts.dereference);
+            $var: str cf <- var_collect_path(c, targets[t], rel, rst.dev, 0, &opts, &empty_k, &empty_v, &mut added, &mut pool, &mut proc);
+            $if (cf.length > 0) { $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", cf); }
+            t <- t + 1;
+        }
+        i <- 0;
+        $while (i < found.len()) {
+            $var: VarEntry e <- found[i];
+            i <- i + 1;
+            $var: bool replaced <- false;
+            $var: uint64 a <- 0;
+            $while (a < added.len()) {
+                $if (added[a].name == e.name) { replaced <- true; $break; }
+                a <- a + 1;
+            }
+            $if (replaced) { $continue; }
+            $var: uint64 off <- pool.len();
+            $var: uint64 b <- 0;
+            $while (b < e.size) { pool.push(tar_bytes[e.offset + b]); b <- b + 1; }
+            next_entries.push(VarEntry { name: e.name, folder: e.folder, mode: e.mode, offset: off, size: e.size });
+        }
+        i <- 0;
+        $while (i < added.len()) {
+            next_entries.push(added[i]);
+            i <- i + 1;
+        }
+    }
+    $var: $list[uint8] rewritten <- [];
+    $var: str rfault <- var_write_pool(&next_entries, &pool, &mut rewritten);
+    $if (rfault.length > 0) { $ret fail(c, "ERR_CLI_ARCHIVE_REJECTED", rfault); }
+    $ret var_save_archive(c, &opts, &rewritten, true);
+}
+
+$export: $all;

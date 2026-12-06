@@ -1,0 +1,683 @@
+$lang: 6;
+# ============================================================================
+# file_crypto.vtra : authenticated file encryption/decryption (VENC1), X25519
+# keygen, and secure shred directly inside vetra/vdk/tools/vetrac/seal.
+# Uses stdlib/crypto primitives: Argon2id (lock.vtra), PBKDF2-HMAC-SHA256,
+# HKDF-SHA256, X25519, XChaCha20-Poly1305, AES-256-GCM, and secure_zero_u8.
+# Exit codes: 0 ok, 2 usage, 4 file I/O, 6 entropy, 11 bad keyfile perms,
+#             65 authentication / decryption failure (R9-CLI-14).
+# ============================================================================
+
+$import: ../../../vre/vlib/stdlib/crypto/primitives/hash;
+$import: ../../../vre/vlib/stdlib/crypto/primitives/cipher;
+$import: ../../../vre/vlib/stdlib/crypto/primitives/curve;
+$import: ../../../vre/vlib/stdlib/crypto/core/secret;
+$import: ./recipe;
+$import: ./host;
+$import: ./lock;
+
+$const: uint8 VENC_MODE_ARGON2 <- 1;
+$const: uint8 VENC_MODE_PBKDF2 <- 2;
+$const: uint8 VENC_MODE_X25519 <- 3;
+
+$const: uint8 VENC_CIPHER_XCHACHA <- 1;
+$const: uint8 VENC_CIPHER_AES256GCM <- 2;
+
+$const: uint64 VENC_MAX_BYTES <- 67108864;
+
+$fn: fc_say(int64 fd, str s) -> void {
+    $sys_write(fd, s.as_ptr(), s.len());
+}
+
+$fn: fc_cstr(str s) -> ptr {
+    $var: str c <- str_alloc(s.length + 1);
+    raw_copy(c.data, s.data, s.length);
+    store_u8(c.data + s.length, 0);
+    $ret c.data;
+}
+
+$fn: fc_str(ptr p) -> str {
+    $var: uint64 n <- 0;
+    $while (load_u8(p + n) != 0) { n += 1; }
+    $var: str s <- str_alloc(n);
+    raw_copy(s.data, p, n);
+    s.length <- n;
+    $ret s;
+}
+
+$fn: fc_write_fd(int64 fd, ptr p, uint64 n) -> bool {
+    $var: uint64 done <- 0;
+    $while (done < n) {
+        $var: int64 w <- $sys_write(fd, p + done, (n - done) as int64);
+        $if (w <= 0) { $ret false; }
+        done += w as uint64;
+    }
+    $ret true;
+}
+
+$fn: fc_read_fd(int64 fd, out: &mut $list[uint8]) -> bool {
+    $var: int64 buf <- $sys_mmap(65536);
+    $var: bool ok <- true;
+    $loop {
+        $var: int64 n <- $sys_read(fd, buf as ptr, 65536);
+        $if (n < 0) { ok <- false; $break; }
+        $if (n == 0) { $break; }
+        $if (out.len() + n as uint64 > VENC_MAX_BYTES) { ok <- false; $break; }
+        $var: int64 i <- 0;
+        $while (i < n) {
+            out.push(load_u8((buf as ptr) + i));
+            i += 1;
+        }
+    }
+    $sys_munmap(buf as ptr, 65536);
+    $ret ok;
+}
+
+$fn: fc_read_file(str path, out: &mut $list[uint8]) -> bool {
+    $if (path == "-") { $ret fc_read_fd(0, out); }
+    $var: int64 fd <- $sys_open(fc_cstr(path), 131072, 0);
+    $if (fd < 0) { $ret false; }
+    $var: bool ok <- fc_read_fd(fd, out);
+    $sys_close(fd);
+    $ret ok;
+}
+
+$fn: fc_write_file(str path, data: &$list[uint8], mode: int64) -> bool {
+    $if (path == "-") {
+        $if (data.len() == 0) { $ret true; }
+        $ret fc_write_fd(1, data.data, data.len());
+    }
+    # O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW = 131649
+    $var: int64 fd <- $sys_open(fc_cstr(path), 131649, mode);
+    $if (fd < 0) { $ret false; }
+    $var: bool ok <- true;
+    $if (data.len() > 0) {
+        ok <- fc_write_fd(fd, data.data, data.len());
+    }
+    $if ($sys_call(74, fd) != 0) { ok <- false; }
+    $sys_close(fd);
+    $ret ok;
+}
+
+# verify chmod 600 (no group/other bits) on secret key / password files
+$fn: fc_check_private_file(str path) -> bool {
+    $var: int64 stbuf <- $sys_mmap(4096);
+    $var: int64 r <- $sys_call(262, 0 - 100, fc_cstr(path), stbuf as ptr, 256);
+    $var: bool ok <- false;
+    $if (r == 0) {
+        $var: uint64 mode <- load_u32((stbuf as ptr) + 24) as uint64;
+        $if ((mode & 61440) == 32768 && (mode & 63) == 0) {
+            ok <- true;
+        }
+    }
+    $sys_munmap(stbuf as ptr, 4096);
+    $ret ok;
+}
+
+$fn: fc_parse_u64(str s) -> int64 {
+    $if (s.length == 0 || s.length > 18) { $ret 0 - 1; }
+    $var: int64 v <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b < 48 || b > 57) { $ret 0 - 1; }
+        v <- v * 10 + (b - 48) as int64;
+        i += 1;
+    }
+    $ret v;
+}
+
+$fn: fc_hex_nibble(uint8 b) -> int64 {
+    $if (b >= 48 && b <= 57) { $ret (b - 48) as int64; }
+    $if (b >= 97 && b <= 102) { $ret (b - 87) as int64; }
+    $if (b >= 65 && b <= 70) { $ret (b - 55) as int64; }
+    $ret 0 - 1;
+}
+
+$fn: fc_hex_decode_32(str hex, out: &[uint8]) -> bool {
+    $if (hex.length != 64 || out.len() < 32) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < 32) {
+        $var: int64 hi <- fc_hex_nibble(hex.byte_at(i * 2));
+        $var: int64 lo <- fc_hex_nibble(hex.byte_at(i * 2 + 1));
+        $if (hi < 0 || lo < 0) { $ret false; }
+        out[i] <- (hi * 16 + lo) as uint8;
+        i += 1;
+    }
+    $ret true;
+}
+
+$fn: fc_hex_encode(data: &[uint8]) -> str {
+    $var: str out <- str_alloc(data.len() * 2);
+    $var: uint64 i <- 0;
+    $while (i < data.len()) {
+        $var: uint8 b <- data[i];
+        $var: uint8 hi <- (b >&s 4) & 15;
+        $var: uint8 lo <- b & 15;
+        $if (hi < 10) { store_u8(out.data + i * 2, 48 + hi); } $else { store_u8(out.data + i * 2, 87 + hi); }
+        $if (lo < 10) { store_u8(out.data + i * 2 + 1, 48 + lo); } $else { store_u8(out.data + i * 2 + 1, 87 + lo); }
+        i += 1;
+    }
+    out.length <- data.len() * 2;
+    $ret out;
+}
+
+# ---- Base64 ASCII armor ----
+$fn: fc_b64_char(uint64 v) -> uint8 {
+    $if (v < 26) { $ret (65 + v) as uint8; }
+    $if (v < 52) { $ret (97 + v - 26) as uint8; }
+    $if (v < 62) { $ret (48 + v - 52) as uint8; }
+    $if (v == 62) { $ret 43; }
+    $ret 47;
+}
+
+$fn: fc_b64_val(uint8 c) -> int64 {
+    $if (c >= 65 && c <= 90) { $ret (c - 65) as int64; }
+    $if (c >= 97 && c <= 122) { $ret (c - 71) as int64; }
+    $if (c >= 48 && c <= 57) { $ret (c + 4) as int64; }
+    $if (c == 43) { $ret 62; }
+    $if (c == 47) { $ret 63; }
+    $ret 0 - 1;
+}
+
+$fn: fc_armor_encode(raw: &$list[uint8], out: &mut $list[uint8]) -> void {
+    $var: str hdr <- "-----BEGIN VETRA ENCRYPTED FILE-----\n";
+    $var: uint64 k <- 0;
+    $while (k < hdr.length) { out.push(hdr.byte_at(k)); k += 1; }
+    $var: uint64 col <- 0;
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) {
+        $var: uint64 b0 <- raw[i] as uint64;
+        $var: uint64 b1 <- 0;
+        $var: uint64 b2 <- 0;
+        $var: bool has1 <- i + 1 < raw.len();
+        $var: bool has2 <- i + 2 < raw.len();
+        $if (has1) { b1 <- raw[i + 1] as uint64; }
+        $if (has2) { b2 <- raw[i + 2] as uint64; }
+        $var: uint64 triple <- (b0 * 65536) + (b1 * 256) + b2;
+        out.push(fc_b64_char((triple // 262144) & 63));
+        out.push(fc_b64_char((triple // 4096) & 63));
+        $if (has1) { out.push(fc_b64_char((triple // 64) & 63)); } $else { out.push(61); }
+        $if (has2) { out.push(fc_b64_char(triple & 63)); } $else { out.push(61); }
+        col += 4;
+        $if (col >= 64) { out.push(10); col <- 0; }
+        i += 3;
+    }
+    $if (col > 0) { out.push(10); }
+    $var: str ftr <- "-----END VETRA ENCRYPTED FILE-----\n";
+    k <- 0;
+    $while (k < ftr.length) { out.push(ftr.byte_at(k)); k += 1; }
+}
+
+$fn: fc_armor_decode(raw: &$list[uint8], out: &mut $list[uint8]) -> bool {
+    $var: str text <- str_alloc(raw.len());
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) { store_u8(text.data + i, raw[i]); i += 1; }
+    text.length <- raw.len();
+    $var: int64 bpos <- text.find("-----BEGIN VETRA ENCRYPTED FILE-----");
+    $var: int64 epos <- text.find("-----END VETRA ENCRYPTED FILE-----");
+    $if (bpos < 0 || epos < 0 || epos <= bpos) { $ret false; }
+    $var: uint64 p <- (bpos as uint64) + 36;
+    $var: uint64 end <- epos as uint64;
+    $var: $list[uint8] clean <- [];
+    $while (p < end) {
+        $var: uint8 c <- text.byte_at(p);
+        $if (c != 10 && c != 13 && c != 32 && c != 9) { clean.push(c); }
+        p += 1;
+    }
+    $if (clean.len() % 4 != 0) { $ret false; }
+    i <- 0;
+    $while (i < clean.len()) {
+        $var: int64 v0 <- fc_b64_val(clean[i]);
+        $var: int64 v1 <- fc_b64_val(clean[i + 1]);
+        $var: bool pad2 <- clean[i + 2] == 61;
+        $var: bool pad3 <- clean[i + 3] == 61;
+        $var: int64 v2 <- 0;
+        $var: int64 v3 <- 0;
+        $if (!pad2) { v2 <- fc_b64_val(clean[i + 2]); }
+        $if (!pad3) { v3 <- fc_b64_val(clean[i + 3]); }
+        $if (v0 < 0 || v1 < 0 || v2 < 0 || v3 < 0) { $ret false; }
+        $var: uint64 t <- (v0 as uint64) * 262144 + (v1 as uint64) * 4096 + (v2 as uint64) * 64 + (v3 as uint64);
+        out.push(((t // 65536) & 255) as uint8);
+        $if (!pad2) { out.push(((t // 256) & 255) as uint8); }
+        $if (!pad3) { out.push((t & 255) as uint8); }
+        i += 4;
+    }
+    $ret true;
+}
+
+# read first line of password file (requiring chmod 600)
+$fn: fc_load_password(str pw_file, out: &mut $list[uint8]) -> int64 {
+    $if (!fc_check_private_file(pw_file)) {
+        fc_say(2, "vetra_key: password file must be a regular file with chmod 600\n");
+        $ret 11;
+    }
+    $var: $list[uint8] raw <- [];
+    $if (!fc_read_file(pw_file, &mut raw)) { $ret 4; }
+    $var: uint64 i <- 0;
+    $while (i < raw.len() && raw[i] != 10 && raw[i] != 13) {
+        out.push(raw[i]);
+        i += 1;
+    }
+    $if (out.len() == 0) { $ret 9; }
+    $ret 0;
+}
+
+# load 32-byte X25519 key (hex string or file containing VETRA-X25519-PUBLIC:/SECRET:)
+$fn: fc_load_x25519_key(str spec, str prefix, bool require_private, out: &[uint8]) -> int64 {
+    $if (spec.length == 64 && fc_hex_decode_32(spec, out)) {
+        $ret 0;
+    }
+    $if (require_private && !fc_check_private_file(spec)) {
+        fc_say(2, "vetra_key: identity key file must be chmod 600\n");
+        $ret 11;
+    }
+    $var: $list[uint8] raw <- [];
+    $if (!fc_read_file(spec, &mut raw)) { $ret 4; }
+    $var: str text <- str_alloc(raw.len());
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) { store_u8(text.data + i, raw[i]); i += 1; }
+    text.length <- raw.len();
+    $var: int64 at <- text.find(prefix);
+    $if (at >= 0) {
+        $var: uint64 s <- (at as uint64) + prefix.length;
+        $if (s + 64 <= text.length && fc_hex_decode_32(text.slice(s, s + 64), out)) {
+            $ret 0;
+        }
+    }
+    $if (text.length >= 64 && fc_hex_decode_32(text.slice(0, 64), out)) {
+        $ret 0;
+    }
+    $ret 2;
+}
+
+# ---- keygen ----
+$fn: fc_cmd_keygen(str out_path) -> int64 {
+    $var: Arr[uint8:32] seed;
+    $var: Arr[uint8:32] sk;
+    $var: Arr[uint8:32] pk;
+    $if (rng_os_fill(seed[0:32]) != 0) { $ret 6; }
+    $if (x25519_keypair(seed[0:32], sk[0:32], pk[0:32]) != 0) {
+        secure_zero_u8(seed[0:32]);
+        $ret 8;
+    }
+    $var: str sk_hex <- fc_hex_encode(sk[0:32]);
+    $var: str pk_hex <- fc_hex_encode(pk[0:32]);
+    secure_zero_u8(seed[0:32]);
+    secure_zero_u8(sk[0:32]);
+    $var: str content <- "VETRA-X25519-SECRET:" + sk_hex + "\nVETRA-X25519-PUBLIC:" + pk_hex + "\n";
+    $if (out_path.length > 0) {
+        $var: $list[uint8] bytes <- [];
+        $var: uint64 i <- 0;
+        $while (i < content.length) { bytes.push(content.byte_at(i)); i += 1; }
+        $if (!fc_write_file(out_path, &bytes, 384)) {
+            fc_say(2, "vetra_key: cannot write key file\n");
+            $ret 4;
+        }
+        fc_say(1, "public:" + pk_hex + "\n");
+    } $else {
+        fc_say(1, content);
+    }
+    $ret 0;
+}
+
+# ---- shred ----
+$fn: fc_cmd_shred(files: &$list[str], int64 passes, bool do_unlink) -> int64 {
+    $var: Arr[uint8:4096] rbuf;
+    $var: Arr[uint8:4096] zbuf;
+    $var: uint64 z <- 0;
+    $while (z < 4096) { zbuf[z] <- 0; z += 1; }
+    $var: uint64 i <- 0;
+    $while (i < files.len()) {
+        $var: str f <- files[i];
+        i += 1;
+        $var: int64 stbuf <- $sys_mmap(4096);
+        $var: int64 sr <- $sys_call(262, 0 - 100, fc_cstr(f), stbuf as ptr, 256);
+        $var: uint64 fsize <- 0;
+        $var: bool is_reg <- false;
+        $if (sr == 0) {
+            $var: uint64 mode <- load_u32((stbuf as ptr) + 24) as uint64;
+            is_reg <- (mode & 61440) == 32768;
+            fsize <- load_i64((stbuf as ptr) + 48) as uint64;
+        }
+        $sys_munmap(stbuf as ptr, 4096);
+        $if (!is_reg) {
+            fc_say(2, "vetra_key: shred: not a regular file: " + f + "\n");
+            $ret 4;
+        }
+        # O_RDWR | O_NOFOLLOW = 131074
+        $var: int64 fd <- $sys_open(fc_cstr(f), 131074, 0);
+        $if (fd < 0) {
+            fc_say(2, "vetra_key: shred: cannot open " + f + "\n");
+            $ret 4;
+        }
+        $var: int64 p <- 0;
+        $while (p <= passes) {
+            $sys_call(8, fd, 0, 0); # lseek(fd, 0, SEEK_SET)
+            $var: uint64 rem <- fsize;
+            $while (rem > 0) {
+                $var: uint64 chunk <- rem;
+                $if (chunk > 4096) { chunk <- 4096; }
+                $if (p < passes) {
+                    $if (rng_os_fill(rbuf[0:chunk]) != 0) { $sys_close(fd); $ret 6; }
+                    fc_write_fd(fd, (&rbuf) as ptr, chunk);
+                } $else {
+                    fc_write_fd(fd, (&zbuf) as ptr, chunk);
+                }
+                rem -= chunk;
+            }
+            $sys_call(74, fd); # fsync
+            p += 1;
+        }
+        $sys_close(fd);
+        $if (do_unlink) {
+            $if ($sys_call(87, fc_cstr(f)) != 0) {
+                fc_say(2, "vetra_key: shred: cannot unlink " + f + "\n");
+                $ret 4;
+            }
+        }
+    }
+    $ret 0;
+}
+
+# ---- encrypt (VENC1) ----
+$fn: fc_cmd_encrypt(str in_path, str out_path, uint8 mode, uint8 cipher, uint64 pbkdf_iter, str pw_file, str recipient, bool armor) -> int64 {
+    $var: $list[uint8] pt <- [];
+    $if (!fc_read_file(in_path, &mut pt)) {
+        fc_say(2, "vetra_key: encrypt: cannot read input\n");
+        $ret 4;
+    }
+    $var: Arr[uint8:32] key;
+    $var: Arr[uint8:24] nonce;
+    $var: uint64 nonce_len <- 24;
+    $if (cipher == VENC_CIPHER_AES256GCM) { nonce_len <- 12; }
+    $if (rng_os_fill(nonce[0:nonce_len]) != 0) { $ret 6; }
+
+    # build authenticated VENC1 header
+    $var: $list[uint8] hdr <- [86, 69, 78, 67, 49, 0, mode, cipher];
+    $if (mode == VENC_MODE_ARGON2 || mode == VENC_MODE_PBKDF2) {
+        $var: $list[uint8] pw <- [];
+        $var: int64 pst <- fc_load_password(pw_file, &mut pw);
+        $if (pst != 0) { $ret pst; }
+        $var: Arr[uint8:16] salt;
+        $if (rng_os_fill(salt[0:16]) != 0) { $ret 6; }
+        $var: uint64 k <- 0;
+        $while (k < 16) { hdr.push(salt[k]); k += 1; }
+        $if (mode == VENC_MODE_PBKDF2) {
+            hdr.push(((pbkdf_iter // 16777216) & 255) as uint8);
+            hdr.push(((pbkdf_iter // 65536) & 255) as uint8);
+            hdr.push(((pbkdf_iter // 256) & 255) as uint8);
+            hdr.push((pbkdf_iter & 255) as uint8);
+            $if (pbkdf2(HashAlg::Sha256, &pw[0..pw.len()], salt[0:16], pbkdf_iter, key[0:32]) != 0) {
+                secure_zero_u8(key[0:32]);
+                $ret 8;
+            }
+        } $else {
+            $if (!seal_lock_derive(SEAL_LOCK_STRONG, &pw[0..pw.len()], salt[0:16], key[0:32])) {
+                secure_zero_u8(key[0:32]);
+                $ret 8;
+            }
+        }
+    } $else {
+        # X25519 ephemeral-static key agreement
+        $var: Arr[uint8:32] peer_pk;
+        $var: int64 kst <- fc_load_x25519_key(recipient, "VETRA-X25519-PUBLIC:", false, peer_pk[0:32]);
+        $if (kst != 0) {
+            fc_say(2, "vetra_key: encrypt: invalid recipient public key\n");
+            $ret kst;
+        }
+        $var: Arr[uint8:32] eseed;
+        $var: Arr[uint8:32] esk;
+        $var: Arr[uint8:32] epk;
+        $var: Arr[uint8:32] shared;
+        $if (rng_os_fill(eseed[0:32]) != 0) { $ret 6; }
+        $if (x25519_keypair(eseed[0:32], esk[0:32], epk[0:32]) != 0 || x25519_agree(esk[0:32], peer_pk[0:32], shared[0:32]) != 0) {
+            secure_zero_u8(eseed[0:32]);
+            secure_zero_u8(esk[0:32]);
+            secure_zero_u8(shared[0:32]);
+            $ret 8;
+        }
+        $var: str lbl_s <- "vetra-venc1-x25519";
+        $var: $list[uint8] lbl <- [];
+        $var: uint64 k <- 0;
+        $while (k < lbl_s.length) { lbl.push(lbl_s.byte_at(k)); k += 1; }
+        $var: int64 hst <- hkdf_expand_label(HashAlg::Sha256, shared[0:32], &lbl[0..lbl.len()], epk[0:32], key[0:32]);
+        secure_zero_u8(eseed[0:32]);
+        secure_zero_u8(esk[0:32]);
+        secure_zero_u8(shared[0:32]);
+        $if (hst != 0) { secure_zero_u8(key[0:32]); $ret 8; }
+        k <- 0;
+        $while (k < 32) { hdr.push(epk[k]); k += 1; }
+    }
+    $var: uint64 k <- 0;
+    $while (k < nonce_len) { hdr.push(nonce[k]); k += 1; }
+
+    # encrypt plaintext
+    $var: $list[uint8] ct <- [];
+    k <- 0;
+    $while (k < pt.len()) { ct.push(0); k += 1; }
+    $if (pt.len() == 0) { pt.push(0); pt.pop(); ct.push(0); ct.pop(); }
+    $var: Arr[uint8:16] tag;
+    $var: int64 ast <- 0;
+    $if (cipher == VENC_CIPHER_AES256GCM) {
+        ast <- aes_gcm_seal(key[0:32], nonce[0:12], &hdr[0..hdr.len()], &pt[0..pt.len()], &ct[0..ct.len()], tag[0:16]);
+    } $else {
+        ast <- xchacha_poly_seal(key[0:32], nonce[0:24], &hdr[0..hdr.len()], &pt[0..pt.len()], &ct[0..ct.len()], tag[0:16]);
+    }
+    secure_zero_u8(key[0:32]);
+    $if (ast != 0) { $ret 8; }
+
+    $var: $list[uint8] blob <- [];
+    k <- 0;
+    $while (k < hdr.len()) { blob.push(hdr[k]); k += 1; }
+    k <- 0;
+    $while (k < ct.len()) { blob.push(ct[k]); k += 1; }
+    k <- 0;
+    $while (k < 16) { blob.push(tag[k]); k += 1; }
+
+    $if (armor) {
+        $var: $list[uint8] arm <- [];
+        fc_armor_encode(&blob, &mut arm);
+        $if (!fc_write_file(out_path, &arm, 420)) { $ret 4; }
+    } $else {
+        $if (!fc_write_file(out_path, &blob, 420)) { $ret 4; }
+    }
+    $ret 0;
+}
+
+# ---- decrypt (VENC1) ----
+$fn: fc_cmd_decrypt(str in_path, str out_path, str pw_file, str identity) -> int64 {
+    $var: $list[uint8] raw <- [];
+    $if (!fc_read_file(in_path, &mut raw)) {
+        fc_say(2, "vetra_key: decrypt: cannot read input\n");
+        $ret 4;
+    }
+    $var: $list[uint8] blob <- [];
+    $if (raw.len() >= 10 && raw[0] == 45 && raw[1] == 45 && raw[2] == 45) {
+        $if (!fc_armor_decode(&raw, &mut blob)) {
+            fc_say(2, "vetra_key: decrypt: damaged ASCII armor\n");
+            $ret 65;
+        }
+    } $else {
+        $var: uint64 i <- 0;
+        $while (i < raw.len()) { blob.push(raw[i]); i += 1; }
+    }
+    # check VENC1\0 magic
+    $if (blob.len() < 40 || blob[0] != 86 || blob[1] != 69 || blob[2] != 78 || blob[3] != 67 || blob[4] != 49 || blob[5] != 0) {
+        fc_say(2, "vetra_key: decrypt: not a VENC1 encrypted file\n");
+        $ret 65;
+    }
+    $var: uint8 mode <- blob[6];
+    $var: uint8 cipher <- blob[7];
+    $var: uint64 nonce_len <- 24;
+    $if (cipher == VENC_CIPHER_AES256GCM) { nonce_len <- 12; }
+    $elif (cipher != VENC_CIPHER_XCHACHA) { $ret 65; }
+
+    $var: uint64 pos <- 8;
+    $var: Arr[uint8:32] key;
+    $if (mode == VENC_MODE_ARGON2 || mode == VENC_MODE_PBKDF2) {
+        $if (pw_file.length == 0) {
+            fc_say(2, "vetra_key: decrypt: passphrase-encrypted file requires --password-file=FILE\n");
+            $ret 9;
+        }
+        $var: $list[uint8] pw <- [];
+        $var: int64 pst <- fc_load_password(pw_file, &mut pw);
+        $if (pst != 0) { $ret pst; }
+        $var: Arr[uint8:16] salt;
+        $var: uint64 k <- 0;
+        $while (k < 16) { salt[k] <- blob[pos + k]; k += 1; }
+        pos += 16;
+        $if (mode == VENC_MODE_PBKDF2) {
+            $var: uint64 iters <- (blob[pos] as uint64) * 16777216 + (blob[pos + 1] as uint64) * 65536 + (blob[pos + 2] as uint64) * 256 + (blob[pos + 3] as uint64);
+            pos += 4;
+            $if (iters < 1000 || pbkdf2(HashAlg::Sha256, &pw[0..pw.len()], salt[0:16], iters, key[0:32]) != 0) {
+                secure_zero_u8(key[0:32]);
+                $ret 65;
+            }
+        } $else {
+            $if (!seal_lock_derive(SEAL_LOCK_STRONG, &pw[0..pw.len()], salt[0:16], key[0:32])) {
+                secure_zero_u8(key[0:32]);
+                $ret 65;
+            }
+        }
+    } $elif (mode == VENC_MODE_X25519) {
+        $if (identity.length == 0) {
+            fc_say(2, "vetra_key: decrypt: recipient-encrypted file requires --identity=KEYFILE\n");
+            $ret 9;
+        }
+        $var: Arr[uint8:32] epk;
+        $var: uint64 k <- 0;
+        $while (k < 32) { epk[k] <- blob[pos + k]; k += 1; }
+        pos += 32;
+        $var: Arr[uint8:32] sk;
+        $var: int64 kst <- fc_load_x25519_key(identity, "VETRA-X25519-SECRET:", true, sk[0:32]);
+        $if (kst != 0) { $ret kst; }
+        $var: Arr[uint8:32] shared;
+        $if (x25519_agree(sk[0:32], epk[0:32], shared[0:32]) != 0) {
+            secure_zero_u8(sk[0:32]);
+            secure_zero_u8(shared[0:32]);
+            $ret 65;
+        }
+        $var: str lbl_s <- "vetra-venc1-x25519";
+        $var: $list[uint8] lbl <- [];
+        k <- 0;
+        $while (k < lbl_s.length) { lbl.push(lbl_s.byte_at(k)); k += 1; }
+        $var: int64 hst <- hkdf_expand_label(HashAlg::Sha256, shared[0:32], &lbl[0..lbl.len()], epk[0:32], key[0:32]);
+        secure_zero_u8(sk[0:32]);
+        secure_zero_u8(shared[0:32]);
+        $if (hst != 0) { secure_zero_u8(key[0:32]); $ret 65; }
+    } $else {
+        $ret 65;
+    }
+    $if (pos + nonce_len + 16 > blob.len()) { secure_zero_u8(key[0:32]); $ret 65; }
+    $var: Arr[uint8:24] nonce;
+    $var: uint64 k <- 0;
+    $while (k < nonce_len) { nonce[k] <- blob[pos + k]; k += 1; }
+    $var: uint64 hdr_len <- pos + nonce_len;
+    $var: uint64 ct_len <- blob.len() - hdr_len - 16;
+    $var: $list[uint8] pt <- [];
+    k <- 0;
+    $while (k < ct_len) { pt.push(0); k += 1; }
+    $if (ct_len == 0) { pt.push(0); pt.pop(); }
+    $var: Arr[uint8:16] tag;
+    k <- 0;
+    $while (k < 16) { tag[k] <- blob[hdr_len + ct_len + k]; k += 1; }
+    $var: int64 ost <- 0;
+    $if (cipher == VENC_CIPHER_AES256GCM) {
+        ost <- aes_gcm_open(key[0:32], nonce[0:12], &blob[0..hdr_len], &blob[hdr_len..(hdr_len + ct_len)], tag[0:16], &pt[0..ct_len]);
+    } $else {
+        ost <- xchacha_poly_open(key[0:32], nonce[0:24], &blob[0..hdr_len], &blob[hdr_len..(hdr_len + ct_len)], tag[0:16], &pt[0..ct_len]);
+    }
+    secure_zero_u8(key[0:32]);
+    $if (ost != 0) {
+        fc_say(2, "vetra_key: decrypt: authentication failed (wrong key/passphrase or tampered file)\n");
+        $ret 65;
+    }
+    $if (!fc_write_file(out_path, &pt, 420)) { $ret 4; }
+    $ret 0;
+}
+
+# dispatch for encrypt / decrypt / keygen / shred inside vetra_key
+$fn: seal_file_main(int64 argc, ptr argv) -> int64 {
+    $var: str cmd <- fc_str(load_i64(argv + 8) as ptr);
+    $var: str in_path <- "-";
+    $var: str out_path <- "-";
+    $var: str pw_file <- "";
+    $var: str recipient <- "";
+    $var: str identity <- "";
+    $var: uint8 cipher <- VENC_CIPHER_XCHACHA;
+    $var: uint8 kdf_mode <- VENC_MODE_ARGON2;
+    $var: uint64 pbkdf_iter <- 100000;
+    $var: bool armor <- false;
+    $var: int64 passes <- 3;
+    $var: bool do_unlink <- false;
+    $var: $list[str] pos_args <- [];
+    $var: int64 i <- 2;
+    $while (i < argc) {
+        $var: str a <- fc_str(load_i64(argv + i * 8) as ptr);
+        i += 1;
+        $if (a == "--symmetric" || a == "--batch") { $continue; }
+        $if (a == "--armor" || a == "--base64") { armor <- true; $continue; }
+        $if (a == "--unlink") { do_unlink <- true; $continue; }
+        $if (a == "-o" || a == "--output") {
+            $if (i >= argc) { $ret 2; }
+            out_path <- fc_str(load_i64(argv + i * 8) as ptr);
+            i += 1;
+            $continue;
+        }
+        $if (a.starts_with("--output=")) { out_path <- a.slice(9, a.length); $continue; }
+        $if (a.starts_with("--password-file=")) { pw_file <- a.slice(16, a.length); $continue; }
+        $if (a.starts_with("--recipient=")) { recipient <- a.slice(12, a.length); $continue; }
+        $if (a.starts_with("--identity=")) { identity <- a.slice(11, a.length); $continue; }
+        $if (a.starts_with("--cipher=")) {
+            $var: str cval <- a.slice(9, a.length);
+            $if (cval == "xchacha20") { cipher <- VENC_CIPHER_XCHACHA; }
+            $elif (cval == "aes256gcm") { cipher <- VENC_CIPHER_AES256GCM; }
+            $else { fc_say(2, "vetra_key: unknown --cipher (use xchacha20 or aes256gcm)\n"); $ret 2; }
+            $continue;
+        }
+        $if (a.starts_with("--kdf=")) {
+            $var: str kval <- a.slice(6, a.length);
+            $if (kval == "argon2id") { kdf_mode <- VENC_MODE_ARGON2; }
+            $elif (kval == "pbkdf2") { kdf_mode <- VENC_MODE_PBKDF2; }
+            $else { fc_say(2, "vetra_key: unknown --kdf (use argon2id or pbkdf2)\n"); $ret 2; }
+            $continue;
+        }
+        $if (a.starts_with("--iter=")) {
+            $var: int64 it <- fc_parse_u64(a.slice(7, a.length));
+            $if (it < 1000) { fc_say(2, "vetra_key: --iter must be >= 1000\n"); $ret 2; }
+            pbkdf_iter <- it as uint64;
+            $continue;
+        }
+        $if (a.starts_with("--passes=")) {
+            $var: int64 np <- fc_parse_u64(a.slice(9, a.length));
+            $if (np < 1 || np > 32) { fc_say(2, "vetra_key: --passes takes 1..32\n"); $ret 2; }
+            passes <- np;
+            $continue;
+        }
+        pos_args.push(a);
+    }
+    $if (cmd == "keygen") {
+        $if (out_path == "-") { out_path <- ""; }
+        $if (out_path.length == 0 && pos_args.len() > 0) { out_path <- pos_args[0]; }
+        $ret fc_cmd_keygen(out_path);
+    }
+    $if (cmd == "shred") {
+        $if (pos_args.len() == 0) { fc_say(2, "vetra_key: shred needs at least one file\n"); $ret 2; }
+        $ret fc_cmd_shred(&pos_args, passes, do_unlink);
+    }
+    $if (pos_args.len() > 0) { in_path <- pos_args[0]; }
+    $if (cmd == "encrypt") {
+        $var: uint8 mode <- kdf_mode;
+        $if (recipient.length > 0) { mode <- VENC_MODE_X25519; }
+        $elif (pw_file.length == 0) {
+            fc_say(2, "vetra_key: encrypt requires --password-file=FILE or --recipient=KEY\n");
+            $ret 9;
+        }
+        $ret fc_cmd_encrypt(in_path, out_path, mode, cipher, pbkdf_iter, pw_file, recipient, armor);
+    }
+    $if (cmd == "decrypt") {
+        $ret fc_cmd_decrypt(in_path, out_path, pw_file, identity);
+    }
+    $ret 2;
+}

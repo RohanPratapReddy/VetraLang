@@ -23,6 +23,7 @@ $struct: Ctx {
     str mcpu;
     str tier;
     str threads;
+    str workers;
     str color;
     str format;
     str error_format;
@@ -44,6 +45,9 @@ $struct: Ctx {
     $list[str] keys;
     $list[str] values;
     $list[str] layers;
+    $list[str] session_keys;
+    $list[str] session_vals;
+    $list[str] streams;
 }
 
 $fn: ctx_new() -> Ctx {
@@ -53,7 +57,10 @@ $fn: ctx_new() -> Ctx {
     $var: $list[str] keys <- [];
     $var: $list[str] values <- [];
     $var: $list[str] layers <- [];
-    $ret Ctx { host: host, tools: "", program: "vetra", seen: seen, overrides: overrides, folder: "", workspace: "", profile: "", target: "", mcpu: "", tier: "", threads: "", color: "", format: "", error_format: "", seal: "", seal_given: 0, no_seal: 0, json: 0, sarif: 0, verbose: 0, quiet: 0, offline: 0, locked: 0, frozen: 0, help: 0, errors: 0, warnings: 0, passthrough: 0, root: "", keys: keys, values: values, layers: layers };
+    $var: $list[str] sk <- [];
+    $var: $list[str] sv <- [];
+    $var: $list[str] st <- ["", "", "", "", "", "", "", ""];
+    $ret Ctx { host: host, tools: "", program: "vetra", seen: seen, overrides: overrides, folder: "", workspace: "", profile: "", target: "", mcpu: "", tier: "", threads: "", workers: "", color: "", format: "", error_format: "", seal: "", seal_given: 0, no_seal: 0, json: 0, sarif: 0, verbose: 0, quiet: 0, offline: 0, locked: 0, frozen: 0, help: 0, errors: 0, warnings: 0, passthrough: 0, root: "", keys: keys, values: values, layers: layers, session_keys: sk, session_vals: sv, streams: st };
 }
 
 # a variable of the environment of the caller; empty when it is not set
@@ -102,30 +109,67 @@ $fn: condition(name: str) -> str {
     $if (name == "ERR_CLI_MANIFEST_INVALID") { $ret "E9232 3"; }
     $if (name == "ERR_CLI_BUILD_FILE_MISSING") { $ret "E9233 3"; }
     $if (name == "ERR_CLI_BAD_CODEGEN_OPTION") { $ret "E9234 2"; }
+    $if (name == "ERR_CLI_DEPENDS_CYCLE") { $ret "E9235 1"; }
+    $if (name == "ERR_CLI_INCLUDE_CYCLE") { $ret "E9236 1"; }
     $if (name == "ERR_CLI_RULE_FAILED") { $ret "E9237 1"; }
+    $if (name == "ERR_CLI_RULE_SIGNALED") { $ret "E9238 1"; }
     $if (name == "ERR_CLI_BAD_TARGET_TRIPLE") { $ret "E9239 2"; }
     $if (name == "ERR_CLI_BAD_EMIT_KIND") { $ret "E9240 2"; }
     $if (name == "ERR_CLI_OUTPUT_PATH_INVALID") { $ret "E9241 2"; }
+    $if (name == "ERR_CLI_BOOTSTRAP_STAGE_MISMATCH") { $ret "E9242 7"; }
     $if (name == "ERR_CLI_NONDETERMINISTIC_BUILD") { $ret "E9243 7"; }
     $if (name == "ERR_CLI_WORKSPACE_MEMBER_MISSING") { $ret "E9244 3"; }
     $if (name == "ERR_CLI_UNKNOWN_PRINT_KEY") { $ret "E9245 2"; }
     $if (name == "ERR_CLI_BAD_MESSAGE_FORMAT") { $ret "E9246 2"; }
+    $if (name == "ERR_CLI_SYSROOT_INVALID") { $ret "E9247 3"; }
     $if (name == "ERR_CLI_CKPT_BAD_TARGET") { $ret "E9248 6"; }
+    $if (name == "ERR_CLI_CKPT_SLOT_NOT_FOUND") { $ret "E9249 6"; }
+    $if (name == "ERR_CLI_CKPT_HEADER_INVALID") { $ret "E9250 6"; }
+    $if (name == "ERR_CLI_CKPT_TTL_EXPIRED") { $ret "E9251 6"; }
     $if (name == "ERR_CLI_CKPT_QUOTA_EXCEEDED") { $ret "E9252 6"; }
+    $if (name == "ERR_CLI_CKPT_AEAD_MISMATCH") { $ret "E9253 6"; }
+    $if (name == "ERR_CLI_CKPT_IMPORT_CONFLICT") { $ret "E9254 6"; }
+    $if (name == "ERR_CLI_CKPT_RESTORE_CORRUPT") { $ret "E9255 6"; }
+    $if (name == "ERR_CLI_TTD_TRACE_INVALID") { $ret "E9256 6"; }
+    $if (name == "ERR_CLI_CKPT_MIGRATION_FAILED") { $ret "E9257 6"; }
+    $if (name == "ERR_CLI_TTD_OUT_OF_WINDOW") { $ret "E9258 6"; }
+    $if (name == "ERR_CLI_CKPT_TTL_OUT_OF_BOUNDS") { $ret "E9259 6"; }
+    $if (name == "ERR_CLI_CKPT_TTL_EXTEND_EXCEEDED") { $ret "E9260 6"; }
+    $if (name == "ERR_CLI_TTD_RING_UNAVAILABLE") { $ret "E9261 6"; }
     $if (name == "ERR_CLI_EXEC_BINARY_INVALID") { $ret "E9262 2"; }
+    $if (name == "ERR_CLI_RUN_TARGET_AMBIGUOUS") { $ret "E9263 2"; }
     $if (name == "ERR_CLI_BAREMETAL_NOT_RUNNABLE") { $ret "E9264 2"; }
+    $if (name == "ERR_CLI_TARGET_NO_EMULATION") { $ret "E9265 2"; }
     $if (name == "ERR_CLI_CWD_INVALID") { $ret "E9266 2"; }
+    $if (name == "ERR_CLI_CLONES_OUT_OF_RANGE") { $ret "E9267 2"; }
+    $if (name == "ERR_CLI_COEXEC_UNKNOWN_TOKEN") { $ret "E9268 2"; }
+    $if (name == "ERR_CLI_TC_QOS_INVALID") { $ret "E9269 2"; }
+    $if (name == "ERR_CLI_CKPT_INTERVAL_BELOW_FLOOR") { $ret "E1-923000000 2"; }
+    $if (name == "ERR_CLI_STRICT_DEVICE_ABSENT") { $ret "E1-923000001 1"; }
+    $if (name == "ERR_CLI_STRICT_CKPT_ZONE_ABSENT") { $ret "E1-923000002 5"; }
+    $if (name == "ERR_CLI_STRICT_ECC_UNAVAILABLE") { $ret "E1-923000003 5"; }
     $if (name == "ERR_CLI_DEBUG_SESSION_DENIED") { $ret "E1-923000004 1"; }
     $if (name == "ERR_CLI_PROFILE_CONFIG_INVALID") { $ret "E1-923000005 1"; }
+    $if (name == "ERR_CLI_RESTORE_TIMEOUT") { $ret "E1-923000006 6"; }
+    $if (name == "ERR_CLI_PRUNE_REFUSED_LIVE_SLOT") { $ret "E1-923000007 6"; }
     $if (name == "ERR_CLI_PACKAGE_NAME_INVALID") { $ret "E1-923000008 2"; }
     $if (name == "ERR_CLI_NEW_TARGET_EXISTS") { $ret "E1-923000009 2"; }
+    $if (name == "ERR_CLI_INSTALL_CONFLICT") { $ret "E1-923000010 2"; }
+    $if (name == "ERR_CLI_DIRTY_TREE_REFUSED") { $ret "E1-923000011 2"; }
     $if (name == "ERR_CLI_PUBLISH_REJECTED") { $ret "E1-923000012 3"; }
+    $if (name == "ERR_CLI_PKG_ADD_UNSATISFIABLE") { $ret "E1-923000013 3"; }
+    $if (name == "ERR_CLI_AUDIT_ADVISORY") { $ret "E1-923000014 1"; }
     $if (name == "ERR_CLI_REGISTRY_UNREACHABLE") { $ret "E1-923000015 8"; }
+    $if (name == "ERR_CLI_OFFLINE_CACHE_MISS") { $ret "E1-923000016 8"; }
+    $if (name == "ERR_CLI_LOCKFILE_WOULD_CHANGE") { $ret "E1-923000017 3"; }
+    $if (name == "ERR_CLI_REGISTRY_SIGNATURE_MISMATCH") { $ret "E1-923000018 8"; }
+    $if (name == "ERR_CLI_ARCHIVE_REJECTED") { $ret "E1-923000019 8"; }
     # makefile ids are names without numbers
     $if (name == "ERR_MK_023") { $ret "- 2"; }
-    # seal members are the numbers of the seal set; at build time they exit 1
+    # seal members are the numbers of the seal set; at build time they exit 1; verification/trust rejections exit 65 (R9-CLI-14)
     $if (name == "ERR_SEAL_SCOPE_DENIED") { $ret "E7651 1"; }
     $if (name == "ERR_SEAL_KEYSTORE_UNAVAILABLE") { $ret "E7652 1"; }
+    $if (name == "ERR_SEAL_VERIFICATION_FAILED") { $ret "E7640 65"; }
     $ret "- 2";
 }
 

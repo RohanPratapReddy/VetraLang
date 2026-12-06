@@ -8,6 +8,11 @@ $const: int64 H_MISSING <- 0;
 $const: int64 H_FILE <- 1;
 $const: int64 H_DIR <- 2;
 $const: int64 H_OTHER <- 3;
+$const: int64 H_SYMLINK <- 4;
+$const: int64 H_FIFO <- 5;
+$const: int64 H_CHAR <- 6;
+$const: int64 H_BLOCK <- 7;
+$const: int64 H_SOCK <- 8;
 
 $const: int64 H_READ_OK <- 0;
 $const: int64 H_READ_FAILED <- 1;
@@ -18,6 +23,15 @@ $struct: HostStat {
     int64 kind;
     uint64 size;
     uint64 mode;
+    uint64 dev;
+    uint64 ino;
+    uint64 nlink;
+    uint64 uid;
+    uint64 gid;
+    uint64 blocks;
+    int64 atime;
+    int64 mtime;
+    int64 ctime;
 }
 
 # ---- texts --------------------------------------------------------------------------------------------------
@@ -229,25 +243,268 @@ $fn: h_working_folder() -> str {
 }
 
 # ---- files ---------------------------------------------------------------------------------------------------
-# what is at a path, without following a symbolic link
-$fn: h_stat(path: str) -> HostStat {
+$fn: h_stat_raw(path: str, follow: bool) -> HostStat {
     $var: int64 buf <- $sys_mmap(4096);
-    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 256);
-    $var: HostStat st <- HostStat { kind: H_MISSING, size: 0, mode: 0 };
+    $var: int64 flags <- 256;
+    $if (follow) { flags <- 0; }
+    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, flags);
+    $var: HostStat st <- HostStat { kind: H_MISSING, size: 0, mode: 0, dev: 0, ino: 0, nlink: 0, uid: 0, gid: 0, blocks: 0, atime: 0, mtime: 0, ctime: 0 };
     $if (r == 0) {
+        st.dev <- load_i64(buf as ptr) as uint64;
+        st.ino <- load_i64((buf as ptr) + 8) as uint64;
+        st.nlink <- load_i64((buf as ptr) + 16) as uint64;
         $var: uint64 mode <- load_u32((buf as ptr) + 24) as uint64;
         st.mode <- mode & 4095;
+        st.uid <- load_u32((buf as ptr) + 28) as uint64;
+        st.gid <- load_u32((buf as ptr) + 32) as uint64;
         st.size <- load_i64((buf as ptr) + 48) as uint64;
+        st.blocks <- load_i64((buf as ptr) + 64) as uint64;
+        st.atime <- load_i64((buf as ptr) + 72);
+        st.mtime <- load_i64((buf as ptr) + 88);
+        st.ctime <- load_i64((buf as ptr) + 104);
         st.kind <- H_OTHER;
-        $if ((mode & 61440) == 32768) {
-            st.kind <- H_FILE;
-        }
-        $if ((mode & 61440) == 16384) {
-            st.kind <- H_DIR;
-        }
+        $var: uint64 ft <- mode & 61440;
+        $if (ft == 32768) { st.kind <- H_FILE; }
+        $elif (ft == 16384) { st.kind <- H_DIR; }
+        $elif (ft == 40960) { st.kind <- H_SYMLINK; }
+        $elif (ft == 4096) { st.kind <- H_FIFO; }
+        $elif (ft == 8192) { st.kind <- H_CHAR; }
+        $elif (ft == 24576) { st.kind <- H_BLOCK; }
+        $elif (ft == 49152) { st.kind <- H_SOCK; }
     }
     $sys_munmap(buf as ptr, 4096);
     $ret st;
+}
+$fn: h_access(path: str, mode: int64) -> bool {
+    $ret $sys_call(21, h_cstr(path), mode) == 0;
+}
+$fn: h_rmdir(path: str) -> bool {
+    $ret $sys_call(84, h_cstr(path)) == 0;
+}
+# what is at a path, without following a symbolic link
+$fn: h_stat(path: str) -> HostStat {
+    $ret h_stat_raw(path, false);
+}
+# what is at a path, following symbolic links
+$fn: h_stat_follow(path: str) -> HostStat {
+    $ret h_stat_raw(path, true);
+}
+$fn: h_strip_trailing_slash(path: str) -> str {
+    $var: uint64 n <- path.length;
+    $while (n > 1 && path.byte_at(n - 1) == 47) {
+        n <- n - 1;
+    }
+    $if (n == path.length) { $ret path; }
+    $ret path.slice(0, n);
+}
+$fn: h_readlink(path: str, out: &mut str) -> int64 {
+    $var: str p <- h_strip_trailing_slash(path);
+    $var: int64 buf <- $sys_mmap(4096);
+    $var: int64 r <- $sys_call(89, h_cstr(p), buf as ptr, 4095);
+    $if (r < 0) {
+        $sys_munmap(buf as ptr, 4096);
+        $ret r;
+    }
+    store_u8((buf as ptr) + r, 0);
+    *out <- h_str(buf as ptr);
+    $sys_munmap(buf as ptr, 4096);
+    $ret 0;
+}
+$fn: h_symlink(target: str, link_path: str) -> int64 {
+    $var: str lp <- h_strip_trailing_slash(link_path);
+    $ret $sys_call(88, h_cstr(target), h_cstr(lp));
+}
+$fn: h_hardlink(target: str, link_path: str) -> int64 {
+    $var: str lp <- h_strip_trailing_slash(link_path);
+    $ret $sys_call(86, h_cstr(target), h_cstr(lp));
+}
+$fn: h_symlink_atomic(target: str, link_path: str) -> int64 {
+    $var: str lp <- h_strip_trailing_slash(link_path);
+    $var: str tmp <- lp + ".lnk." + str_from_i64($sys_call(39)) + "." + str_from_i64($sys_call(201, 0));
+    $var: int64 r <- $sys_call(88, h_cstr(target), h_cstr(tmp));
+    $if (r != 0) { $ret r; }
+    $var: int64 rn <- $sys_call(82, h_cstr(tmp), h_cstr(lp));
+    $if (rn != 0) {
+        $sys_call(87, h_cstr(tmp));
+        $ret rn;
+    }
+    $ret 0;
+}
+$fn: h_realpath(path: str, out: &mut str) -> int64 {
+    $if (path.length == 0) { $ret 0 - 2; }
+    $var: str work <- path;
+    $if (!work.starts_with("/")) {
+        $var: str cwd <- h_working_folder();
+        $if (cwd.length > 0) { work <- h_join(cwd, work); }
+    }
+    $var: $list[str] segs <- [];
+    $var: $list[str] raw <- h_split(work, 47);
+    $var: uint64 i <- 0;
+    $while (i < raw.len()) {
+        $if (raw[i].length > 0) { segs.push(raw[i]); }
+        i <- i + 1;
+    }
+    $var: $list[str] resolved <- [];
+    $var: int64 hops <- 0;
+    $var: uint64 idx <- 0;
+    $while (idx < segs.len()) {
+        $var: str seg <- segs[idx];
+        idx <- idx + 1;
+        $if (seg == ".") { $continue; }
+        $if (seg == "..") {
+            $if (resolved.len() > 0) { resolved.pop(); }
+            $continue;
+        }
+        $var: str cur <- "/";
+        $var: uint64 k <- 0;
+        $while (k < resolved.len()) {
+            $if (k > 0) { cur <- cur + "/"; }
+            cur <- cur + resolved[k];
+            k <- k + 1;
+        }
+        $if (resolved.len() > 0) { cur <- cur + "/"; }
+        cur <- cur + seg;
+        $var: HostStat st <- h_stat(cur);
+        $if (st.kind == H_SYMLINK) {
+            hops <- hops + 1;
+            $if (hops > 40) { $ret 0 - 40; }
+            $var: str target <- "";
+            $var: int64 rr <- h_readlink(cur, &mut target);
+            $if (rr != 0) { $ret rr; }
+            $var: $list[str] next_segs <- [];
+            $var: $list[str] tparts <- h_split(target, 47);
+            $var: uint64 ti <- 0;
+            $while (ti < tparts.len()) {
+                $if (tparts[ti].length > 0) { next_segs.push(tparts[ti]); }
+                ti <- ti + 1;
+            }
+            $while (idx < segs.len()) {
+                next_segs.push(segs[idx]);
+                idx <- idx + 1;
+            }
+            $if (target.starts_with("/")) {
+                resolved <- [];
+            }
+            segs <- next_segs;
+            idx <- 0;
+            $continue;
+        }
+        $if (st.kind == H_MISSING) { $ret 0 - 2; }
+        resolved.push(seg);
+    }
+    $var: str final_path <- "/";
+    $var: uint64 fi <- 0;
+    $while (fi < resolved.len()) {
+        $if (fi > 0) { final_path <- final_path + "/"; }
+        final_path <- final_path + resolved[fi];
+        fi <- fi + 1;
+    }
+    *out <- final_path;
+    $ret 0;
+}
+$fn: h_norm_abs(path: str) -> str {
+    $var: str work <- path;
+    $if (!work.starts_with("/")) {
+        $var: str cwd <- h_working_folder();
+        $if (cwd.length > 0) { work <- h_join(cwd, work); }
+    }
+    $var: $list[str] parts <- h_split(work, 47);
+    $var: $list[str] kept <- [];
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: str q <- parts[i];
+        i <- i + 1;
+        $if (q.length == 0 || q == ".") { $continue; }
+        $if (q == "..") {
+            $if (kept.len() > 0) { kept.pop(); }
+            $continue;
+        }
+        kept.push(q);
+    }
+    $var: str out <- "/";
+    i <- 0;
+    $while (i < kept.len()) {
+        $if (i > 0) { out <- out + "/"; }
+        out <- out + kept[i];
+        i <- i + 1;
+    }
+    $ret out;
+}
+$fn: h_relpath(from_dir: str, to_path: str) -> str {
+    $var: str a <- h_norm_abs(from_dir);
+    $var: str b <- h_norm_abs(to_path);
+    $var: $list[str] ap <- [];
+    $var: $list[str] bp <- [];
+    $var: $list[str] ar <- h_split(a, 47);
+    $var: $list[str] br <- h_split(b, 47);
+    $var: uint64 i <- 0;
+    $while (i < ar.len()) { $if (ar[i].length > 0) { ap.push(ar[i]); } i <- i + 1; }
+    i <- 0;
+    $while (i < br.len()) { $if (br[i].length > 0) { bp.push(br[i]); } i <- i + 1; }
+    $var: uint64 common <- 0;
+    $while (common < ap.len() && common < bp.len() && ap[common] == bp[common]) {
+        common <- common + 1;
+    }
+    $var: $list[str] rel <- [];
+    i <- common;
+    $while (i < ap.len()) { rel.push(".."); i <- i + 1; }
+    i <- common;
+    $while (i < bp.len()) { rel.push(bp[i]); i <- i + 1; }
+    $if (rel.len() == 0) { $ret "."; }
+    $var: str out <- "";
+    i <- 0;
+    $while (i < rel.len()) {
+        $if (i > 0) { out <- out + "/"; }
+        out <- out + rel[i];
+        i <- i + 1;
+    }
+    $ret out;
+}
+# reads a regular file following symlinks, up to limit bytes
+$fn: h_read_file_follow(path: str, limit: uint64, out: &mut $list[uint8]) -> int64 {
+    $var: HostStat st <- h_stat_follow(path);
+    $if (st.kind == H_MISSING) { $ret H_READ_FAILED; }
+    $if (st.kind != H_FILE) { $ret H_READ_NOT_REGULAR; }
+    $if (st.size > limit) { $ret H_READ_TOO_LARGE; }
+    $var: int64 fd <- $sys_open(h_cstr(path), 0, 0);
+    $if (fd < 0) { $ret H_READ_FAILED; }
+    $var: int64 buf <- $sys_mmap(65536);
+    $var: int64 status <- H_READ_OK;
+    $loop {
+        $var: int64 n <- $sys_read(fd, buf as ptr, 65536);
+        $if (n < 0) { status <- H_READ_FAILED; $break; }
+        $if (n == 0) { $break; }
+        $if (out.len() + n as uint64 > limit) { status <- H_READ_TOO_LARGE; $break; }
+        $var: int64 i <- 0;
+        $while (i < n) { out.push(load_u8((buf as ptr) + i)); i <- i + 1; }
+    }
+    $sys_munmap(buf as ptr, 65536);
+    $sys_close(fd);
+    $ret status;
+}
+# lists a directory following symlinks (O_DIRECTORY without O_NOFOLLOW)
+$fn: h_list_dir_follow(path: str, limit: uint64, names: &mut $list[str]) -> bool {
+    $var: int64 fd <- $sys_open(h_cstr(path), 65536, 0);
+    $if (fd < 0) { $ret false; }
+    $var: int64 buf <- $sys_mmap(32768);
+    $var: bool ok <- true;
+    $loop {
+        $var: int64 n <- $sys_call(217, fd, buf as ptr, 32768);
+        $if (n <= 0) { ok <- n == 0; $break; }
+        $var: int64 at <- 0;
+        $while (at < n) {
+            $var: ptr rec <- (buf as ptr) + at;
+            $var: int64 len <- (load_u8(rec + 16) as int64) | ((load_u8(rec + 17) as int64) <&s 8);
+            $var: str name <- h_str(rec + 19);
+            $if (!(name == "." || name == "..")) { names.push(name); }
+            at <- at + len;
+        }
+        $if (names.len() > limit) { ok <- false; $break; }
+    }
+    $sys_munmap(buf as ptr, 32768);
+    $sys_close(fd);
+    $if (ok) { h_sort(names); }
+    $ret ok;
 }
 # reads a regular file of at most limit bytes into out
 $fn: h_read_file(path: str, limit: uint64, out: &mut $list[uint8]) -> int64 {

@@ -1,0 +1,161 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# assemble: pure-Vetra unit assemblers for seed v0.0.1, compl, mvc, and vvm.
+# Replaces all shell concatenation scripts (assemble.sh, build_compl.sh, build_mvc.sh).
+# ============================================================================
+
+$import: ./sys;
+
+$fn: asm_has_sync_tag(ptr data, int64 n) -> bool {
+    $if (n >= 17 && in_starts(data, "# [$sync]: [$all]")) { $ret true; }
+    $if (n >= 18 && in_starts(data, "# [$async]: [$all]")) { $ret true; }
+    $ret false;
+}
+
+# 1. Seed v0.0.1: joins <seed_v001_dir>/parts/<name>.vtra in parts.list order -> out_path
+$fn: asm_v001_unit(ptr cx, ptr seed_dir, ptr out_path) -> bool {
+    $var: ptr list_p <- in_join(cx, seed_dir, "parts.list");
+    $var: ptr lb <- in_alloc(cx, 8);
+    $var: ptr txt <- in_read_file(cx, list_p, lb);
+    $if (txt as int64 == 0) { in_err("[vetra-installer] cannot read parts.list\n"); $ret false; }
+    $var: int64 n <- in_rd(lb, 0);
+    $var: int64 ofd <- $sys_open(out_path, 577, 420);
+    $if (ofd < 0) { $ret false; }
+    $var: int64 pos <- 0;
+    $while (pos < n) {
+        $var: int64 ls <- pos;
+        $while (pos < n && load_u8(txt + pos) != 10) { pos <- pos + 1; }
+        $var: int64 le <- pos;
+        $if (pos < n) { pos <- pos + 1; }
+        $while (le > ls && (load_u8(txt + le - 1) == 13 || load_u8(txt + le - 1) == 32)) { le <- le - 1; }
+        $if (le > ls) {
+            $var: ptr name <- in_dup(cx, txt + ls, le - ls);
+            $var: ptr part_p <- in_cat3(cx, in_join(cx, seed_dir, "parts/"), name, ".vtra");
+            $var: ptr plb <- in_alloc(cx, 8);
+            $var: ptr pd <- in_read_file(cx, part_p, plb);
+            $if (pd as int64 == 0) { $sys_close(ofd); in_err("[vetra-installer] missing v0.0.1 part\n"); $ret false; }
+            in_write_all(ofd, pd, in_rd(plb, 0));
+        }
+    }
+    $sys_close(ofd);
+    $ret true;
+}
+
+# 2. compl: joins <compl_dir>/vpi.vtra (# both or # both + # full) + prelude_path() -> out_path
+$fn: asm_compl_unit(ptr cx, ptr compl_dir, int64 include_full, ptr out_path) -> bool {
+    $var: ptr vpi_p <- in_join(cx, compl_dir, "vpi.vtra");
+    $var: ptr lb <- in_alloc(cx, 8);
+    $var: ptr vpi <- in_read_file(cx, vpi_p, lb);
+    $if (vpi as int64 == 0) { in_err("[vetra-installer] cannot read compl/vpi.vtra\n"); $ret false; }
+    $var: int64 vn <- in_rd(lb, 0);
+    $var: int64 ofd <- $sys_open(out_path, 577, 420);
+    $if (ofd < 0) { $ret false; }
+    $var: ptr tag_line <- "# [$sync]: [$all]\n";
+    in_write_all(ofd, tag_line, in_len(tag_line));
+    $var: int64 pos <- 0;
+    $while (pos < vn) {
+        $var: int64 ls <- pos;
+        $while (pos < vn && load_u8(vpi + pos) != 10) { pos <- pos + 1; }
+        $var: int64 le <- pos;
+        $if (pos < vn) { pos <- pos + 1; }
+        $if (le - ls > 10 && in_starts(vpi + ls, "$module: ")) {
+            $var: int64 ms <- ls + 9;
+            $var: int64 me <- ms;
+            $while (me < le && load_u8(vpi + me) != 59) { me <- me + 1; }
+            $if (me < le) {
+                $var: int64 hs <- me + 1;
+                $while (hs < le && load_u8(vpi + hs) != 35) { hs <- hs + 1; }
+                $if (hs < le) {
+                    hs <- hs + 1;
+                    $while (hs < le && (load_u8(vpi + hs) == 32 || load_u8(vpi + hs) == 9)) { hs <- hs + 1; }
+                    $var: int64 he <- le;
+                    $while (he > hs && (load_u8(vpi + he - 1) == 32 || load_u8(vpi + he - 1) == 9 || load_u8(vpi + he - 1) == 13)) { he <- he - 1; }
+                    $var: ptr tag <- in_dup(cx, vpi + hs, he - hs);
+                    $if (in_eq(tag, "both") || (include_full == 0 && in_eq(tag, "boot")) || (include_full != 0 && in_eq(tag, "full"))) {
+                        $var: ptr fp <- in_join(cx, compl_dir, in_dup(cx, vpi + ms, me - ms));
+                        $var: ptr mlb <- in_alloc(cx, 8);
+                        $var: ptr md <- in_read_file(cx, fp, mlb);
+                        $if (md as int64 == 0) { $sys_close(ofd); $ret false; }
+                        $var: int64 mn <- in_rd(mlb, 0);
+                        $if (!asm_has_sync_tag(md, mn)) { in_write_all(ofd, tag_line, in_len(tag_line)); }
+                        in_write_all(ofd, md, mn);
+                        in_write_all(ofd, "\n", 1);
+                    }
+                }
+            }
+        }
+    }
+    $var: ptr pfn <- in_cat3(cx, "$fn: prelude_path() -> ptr { $ret \"", compl_dir, "/prelude.vtra\"; }\n");
+    in_write_all(ofd, pfn, in_len(pfn));
+    $sys_close(ofd);
+    $ret true;
+}
+
+# 3. mvc: recursively expands <dir>/vpi.vtra ($module: name;) into ofd
+$fn: asm_mvc_walk(ptr cx, ptr dir, int64 ofd, int64 depth) -> bool {
+    $if (depth > 16) { $ret false; }
+    $var: ptr vpi_p <- in_join(cx, dir, "vpi.vtra");
+    $var: ptr lb <- in_alloc(cx, 8);
+    $var: ptr vpi <- in_read_file(cx, vpi_p, lb);
+    $if (vpi as int64 == 0) { in_err("[vetra-installer] cannot read mvc vpi.vtra\n"); $ret false; }
+    $var: int64 vn <- in_rd(lb, 0);
+    $var: int64 pos <- 0;
+    $while (pos < vn) {
+        $var: int64 ls <- pos;
+        $while (pos < vn && load_u8(vpi + pos) != 10) { pos <- pos + 1; }
+        $var: int64 le <- pos;
+        $if (pos < vn) { pos <- pos + 1; }
+        $if (le - ls > 10 && in_starts(vpi + ls, "$module: ")) {
+            $var: int64 ms <- ls + 9;
+            $var: int64 me <- ms;
+            $while (me < le && load_u8(vpi + me) != 59) { me <- me + 1; }
+            $if (me < le) {
+                $var: ptr name <- in_dup(cx, vpi + ms, me - ms);
+                $var: ptr file_p <- in_cat2(cx, in_join(cx, dir, name), ".vtra");
+                $var: ptr sub_dir <- in_join(cx, dir, name);
+                $var: ptr sub_vpi <- in_join(cx, sub_dir, "vpi.vtra");
+                $if (in_exists(file_p)) {
+                    $var: ptr mlb <- in_alloc(cx, 8);
+                    $var: ptr md <- in_read_file(cx, file_p, mlb);
+                    $if (md as int64 == 0) { $ret false; }
+                    $var: int64 mn <- in_rd(mlb, 0);
+                    # Strip leading $lang: 6; line after keeping # [$sync]: [$all]
+                    $var: int64 i <- 0;
+                    $while (i < mn) {
+                        $var: int64 a <- i;
+                        $while (i < mn && load_u8(md + i) != 10) { i <- i + 1; }
+                        $var: int64 b <- i;
+                        $if (i < mn) { i <- i + 1; }
+                        $if (!(b - a >= 8 && in_starts(md + a, "$lang: 6"))) {
+                            in_write_all(ofd, md + a, b - a);
+                            in_write_all(ofd, "\n", 1);
+                        }
+                    }
+                } $else $if (in_exists(sub_vpi)) {
+                    $if (!asm_mvc_walk(cx, sub_dir, ofd, depth + 1)) { $ret false; }
+                } $else {
+                    in_err("[vetra-installer] missing mvc module: ");
+                    in_err(name);
+                    in_err("\n");
+                    $ret false;
+                }
+            }
+        }
+    }
+    $ret true;
+}
+
+$fn: asm_mvc_unit(ptr cx, ptr mvc_dir, ptr lib_root, ptr out_path) -> bool {
+    $var: int64 ofd <- $sys_open(out_path, 577, 420);
+    $if (ofd < 0) { $ret false; }
+    $var: ptr hdr <- "# [$sync]: [$all]\n$lang: 6;\n";
+    in_write_all(ofd, hdr, in_len(hdr));
+    $if (!asm_mvc_walk(cx, mvc_dir, ofd, 0)) { $sys_close(ofd); $ret false; }
+    $var: ptr lfn <- in_cat3(cx, "$fn: library_root() -> ptr { $ret \"", lib_root, "\"; }\n");
+    in_write_all(ofd, lfn, in_len(lfn));
+    $sys_close(ofd);
+    $ret true;
+}
+
+$export: $all;

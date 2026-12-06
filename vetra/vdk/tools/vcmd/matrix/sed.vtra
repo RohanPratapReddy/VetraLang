@@ -1,0 +1,642 @@
+$lang: 6;
+# ============================================================================
+# sed: `vetra sed` — conflict-free native stream editor backed by
+# vetra/vdk/engines/re/linear via vetra/vdk/vre/vlib/_base/re/grep.vtra.
+# Supports line/range/step/regex/negated addresses, s/// (any delimiter,
+# g/N/i/I/p/w, & and \1..\9 backrefs), d, p, a, i, c, y, n, N, D, P,
+# h, H, g, G, x, q, Q, :label, b, t, T, {}, r, w, =, l, --in-place.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ../../../vre/vlib/_base/re/grep::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$const: uint64 SED_FILE_LIMIT <- 67108864;
+
+$struct: SedCmd {
+    int64 a1_kind; # 0=none, 1=line, 2=$, 3=regex, 4=step
+    int64 a1_num;
+    int64 a1_step;
+    str a1_pat;
+    int64 a2_kind;
+    int64 a2_num;
+    str a2_pat;
+    bool negated;
+    str op;
+    str pat;
+    str repl;
+    bool flag_g;
+    bool flag_i;
+    bool flag_p;
+    int64 flag_n; # Nth occurrence (0 = first unless flag_g)
+    str wfile;
+    str arg;
+    int64 group_end; # for '{'
+}
+
+$fn: sed_cmd_new() -> SedCmd {
+    $ret SedCmd { a1_kind: 0, a1_num: 0, a1_step: 0, a1_pat: "", a2_kind: 0, a2_num: 0, a2_pat: "", negated: false, op: "", pat: "", repl: "", flag_g: false, flag_i: false, flag_p: false, flag_n: 0, wfile: "", arg: "", group_end: 0 - 1 };
+}
+
+$fn: sed_skip_ws(s: str, at: &mut uint64) -> void {
+    $while (*at < s.length && (s.byte_at(*at) == 32 || s.byte_at(*at) == 9 || s.byte_at(*at) == 13)) {
+        *at <- *at + 1;
+    }
+}
+
+$fn: sed_read_delimited(s: str, at: &mut uint64, delim: uint8, out: &mut str) -> bool {
+    $var: $list[uint8] buf <- [];
+    $while (*at < s.length) {
+        $var: uint8 b <- s.byte_at(*at);
+        *at <- *at + 1;
+        $if (b == delim) {
+            *out <- h_str_range(&buf, 0, buf.len());
+            $ret true;
+        }
+        $if (b == 92 && *at < s.length) {
+            $var: uint8 nxt <- s.byte_at(*at);
+            $if (nxt == delim) {
+                buf.push(delim);
+                *at <- *at + 1;
+                $continue;
+            }
+            buf.push(92);
+            buf.push(nxt);
+            *at <- *at + 1;
+            $continue;
+        }
+        buf.push(b);
+    }
+    $ret false;
+}
+
+$fn: sed_parse_addr(s: str, at: &mut uint64, kind: &mut int64, num: &mut int64, step: &mut int64, pat: &mut str) -> bool {
+    sed_skip_ws(s, at);
+    $if (*at >= s.length) { $ret false; }
+    $var: uint8 b <- s.byte_at(*at);
+    $if (b == 36) {
+        *kind <- 2;
+        *at <- *at + 1;
+        $ret true;
+    }
+    $if (b >= 48 && b <= 57) {
+        $var: uint64 start <- *at;
+        $while (*at < s.length && s.byte_at(*at) >= 48 && s.byte_at(*at) <= 57) { *at <- *at + 1; }
+        *num <- h_parse_count(s.slice(start, *at));
+        $if (*at < s.length && s.byte_at(*at) == 126) {
+            *at <- *at + 1;
+            $var: uint64 ss <- *at;
+            $while (*at < s.length && s.byte_at(*at) >= 48 && s.byte_at(*at) <= 57) { *at <- *at + 1; }
+            *step <- h_parse_count(s.slice(ss, *at));
+            *kind <- 4;
+            $ret true;
+        }
+        *kind <- 1;
+        $ret true;
+    }
+    $if (b == 47) {
+        *at <- *at + 1;
+        $if (!sed_read_delimited(s, at, 47, pat)) { $ret false; }
+        *kind <- 3;
+        $ret true;
+    }
+    $ret false;
+}
+
+$fn: sed_parse_script(script: str, cmds: &mut $list[SedCmd], err: &mut str) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- script.length;
+    $var: $list[uint64] group_stack <- [];
+    $while (i < n) {
+        $while (i < n && (script.byte_at(i) == 32 || script.byte_at(i) == 9 || script.byte_at(i) == 10 || script.byte_at(i) == 13 || script.byte_at(i) == 59)) {
+            i <- i + 1;
+        }
+        $if (i >= n) { $break; }
+        $if (script.byte_at(i) == 35) {
+            $while (i < n && script.byte_at(i) != 10) { i <- i + 1; }
+            $continue;
+        }
+        $if (script.byte_at(i) == 125) {
+            $if (group_stack.len() == 0) {
+                *err <- "unexpected '}' in sed script";
+                $ret false;
+            }
+            $var: uint64 gidx <- group_stack[group_stack.len() - 1];
+            group_stack.pop();
+            cmds[gidx].group_end <- cmds.len() as int64;
+            i <- i + 1;
+            $continue;
+        }
+        $var: SedCmd cmd <- sed_cmd_new();
+        $if (sed_parse_addr(script, &mut i, &mut cmd.a1_kind, &mut cmd.a1_num, &mut cmd.a1_step, &mut cmd.a1_pat)) {
+            sed_skip_ws(script, &mut i);
+            $if (i < n && script.byte_at(i) == 44) {
+                i <- i + 1;
+                $var: int64 dummy_step <- 0;
+                $if (!sed_parse_addr(script, &mut i, &mut cmd.a2_kind, &mut cmd.a2_num, &mut dummy_step, &mut cmd.a2_pat)) {
+                    *err <- "invalid second address after ','";
+                    $ret false;
+                }
+            }
+        }
+        sed_skip_ws(script, &mut i);
+        $if (i < n && script.byte_at(i) == 33) {
+            cmd.negated <- true;
+            i <- i + 1;
+            sed_skip_ws(script, &mut i);
+        }
+        $if (i >= n) {
+            *err <- "missing sed command after address";
+            $ret false;
+        }
+        $var: uint8 opb <- script.byte_at(i);
+        cmd.op <- script.slice(i, i + 1);
+        i <- i + 1;
+        $if (opb == 123) {
+            # '{' group
+            group_stack.push(cmds.len());
+            cmds.push(cmd);
+            $continue;
+        }
+        $if (opb == 115) {
+            # s<delim>pat<delim>repl<delim>flags
+            $if (i >= n) { *err <- "incomplete s/// command"; $ret false; }
+            $var: uint8 delim <- script.byte_at(i);
+            i <- i + 1;
+            $if (!sed_read_delimited(script, &mut i, delim, &mut cmd.pat)) { *err <- "unterminated s/// pattern"; $ret false; }
+            $if (!sed_read_delimited(script, &mut i, delim, &mut cmd.repl)) { *err <- "unterminated s/// replacement"; $ret false; }
+            $while (i < n) {
+                $var: uint8 fb <- script.byte_at(i);
+                $if (fb == 103) { cmd.flag_g <- true; i <- i + 1; }
+                $elif (fb == 105 || fb == 73) { cmd.flag_i <- true; i <- i + 1; }
+                $elif (fb == 112) { cmd.flag_p <- true; i <- i + 1; }
+                $elif (fb >= 49 && fb <= 57) {
+                    $var: uint64 ns <- i;
+                    $while (i < n && script.byte_at(i) >= 48 && script.byte_at(i) <= 57) { i <- i + 1; }
+                    cmd.flag_n <- h_parse_count(script.slice(ns, i));
+                } $elif (fb == 119) {
+                    i <- i + 1;
+                    sed_skip_ws(script, &mut i);
+                    $var: uint64 ws <- i;
+                    $while (i < n && script.byte_at(i) != 10 && script.byte_at(i) != 59) { i <- i + 1; }
+                    cmd.wfile <- trim(script.slice(ws, i));
+                } $else {
+                    $break;
+                }
+            }
+            cmds.push(cmd);
+            $continue;
+        }
+        $if (opb == 121) {
+            # y<delim>src<delim>dst<delim>
+            $if (i >= n) { *err <- "incomplete y/// command"; $ret false; }
+            $var: uint8 delim <- script.byte_at(i);
+            i <- i + 1;
+            $if (!sed_read_delimited(script, &mut i, delim, &mut cmd.pat)) { *err <- "unterminated y/// source"; $ret false; }
+            $if (!sed_read_delimited(script, &mut i, delim, &mut cmd.repl)) { *err <- "unterminated y/// dest"; $ret false; }
+            $if (cmd.pat.length != cmd.repl.length) { *err <- "y/// source and dest lengths differ"; $ret false; }
+            cmds.push(cmd);
+            $continue;
+        }
+        $if (opb == 97 || opb == 105 || opb == 99) {
+            # a\ text, i\ text, c\ text
+            $if (i < n && script.byte_at(i) == 92) { i <- i + 1; }
+            $if (i < n && (script.byte_at(i) == 32 || script.byte_at(i) == 10)) { i <- i + 1; }
+            $var: uint64 ts <- i;
+            $while (i < n && script.byte_at(i) != 10) { i <- i + 1; }
+            cmd.arg <- script.slice(ts, i);
+            cmds.push(cmd);
+            $continue;
+        }
+        $if (opb == 58 || opb == 98 || opb == 116 || opb == 84 || opb == 114 || opb == 119 || opb == 113 || opb == 81) {
+            sed_skip_ws(script, &mut i);
+            $var: uint64 ts <- i;
+            $while (i < n && script.byte_at(i) != 10 && script.byte_at(i) != 59 && script.byte_at(i) != 125) { i <- i + 1; }
+            cmd.arg <- trim(script.slice(ts, i));
+            cmds.push(cmd);
+            $continue;
+        }
+        # single-char commands: d, p, n, N, D, P, h, H, g, G, x, =, l
+        cmds.push(cmd);
+    }
+    $if (group_stack.len() > 0) {
+        *err <- "unclosed '{' in sed script";
+        $ret false;
+    }
+    $ret true;
+}
+
+$fn: sed_regex_hit(pat: str, text: str, mode: int64, icase: bool, w: &mut RxlScratch, m: &mut RxlMatch) -> bool {
+    $var: RxlProgram prog;
+    $if (re_grep_compile(pat, mode, icase, false, false, &mut prog) != 0) { $ret false; }
+    $ret rxl_search(&prog, text.data, text.length as int64, 0, w, m) == 1;
+}
+
+$fn: sed_expand_repl(repl: str, src: str, m: &RxlMatch) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < repl.length) {
+        $var: uint8 b <- repl.byte_at(i);
+        $if (b == 38) {
+            # '&' -> whole match group 0
+            $var: int64 gs <- rxl_group_start(m, 0);
+            $var: int64 ge <- rxl_group_end(m, 0);
+            $if (gs >= 0 && ge > gs) {
+                h_push_str(&mut out, src.slice(gs as uint64, ge as uint64));
+            }
+            i <- i + 1;
+            $continue;
+        }
+        $if (b == 92 && i + 1 < repl.length) {
+            $var: uint8 nxt <- repl.byte_at(i + 1);
+            $if (nxt >= 49 && nxt <= 57) {
+                $var: int64 g <- (nxt - 48) as int64;
+                $var: int64 gs <- rxl_group_start(m, g);
+                $var: int64 ge <- rxl_group_end(m, g);
+                $if (gs >= 0 && ge > gs) {
+                    h_push_str(&mut out, src.slice(gs as uint64, ge as uint64));
+                }
+                i <- i + 2;
+                $continue;
+            }
+            $if (nxt == 110) { out.push(10); i <- i + 2; $continue; }
+            $if (nxt == 116) { out.push(9); i <- i + 2; $continue; }
+            out.push(nxt);
+            i <- i + 2;
+            $continue;
+        }
+        out.push(b);
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$fn: sed_do_subst(pat: str, repl: str, text: str, mode: int64, flag_g: bool, flag_i: bool, flag_n: int64, w: &mut RxlScratch, m: &mut RxlMatch, changed: &mut bool) -> str {
+    $var: RxlProgram prog;
+    $if (re_grep_compile(pat, mode, flag_i, false, false, &mut prog) != 0) {
+        *changed <- false;
+        $ret text;
+    }
+    $var: str out <- "";
+    $var: int64 pos <- 0;
+    $var: int64 search_at <- 0;
+    $var: int64 len <- text.length as int64;
+    $var: int64 occ <- 0;
+    *changed <- false;
+    $while (search_at <= len) {
+        $if (rxl_search(&prog, text.data, len, search_at, w, m) != 1) { $break; }
+        $var: int64 gs <- rxl_group_start(m, 0);
+        $var: int64 ge <- rxl_group_end(m, 0);
+        occ <- occ + 1;
+        $var: bool do_it <- flag_g || (flag_n == 0 && occ == 1) || (flag_n > 0 && occ == flag_n);
+        $if (do_it) {
+            out <- out + text.slice(pos as uint64, gs as uint64) + sed_expand_repl(repl, text, m);
+            pos <- ge;
+            *changed <- true;
+            $if (!flag_g && (flag_n == 0 || occ == flag_n)) { $break; }
+        }
+        $var: int64 nxt <- rxl_next_start(m);
+        $if (nxt <= search_at) { nxt <- search_at + 1; }
+        search_at <- nxt;
+    }
+    $if (!(*changed)) { $ret text; }
+    $if (pos < len) {
+        out <- out + text.slice(pos as uint64, len as uint64);
+    }
+    $ret out;
+}
+
+$fn: sed_do_y(src_chars: str, dst_chars: str, text: str) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < text.length) {
+        $var: uint8 b <- text.byte_at(i);
+        $var: uint64 k <- 0;
+        $while (k < src_chars.length) {
+            $if (src_chars.byte_at(k) == b) {
+                b <- dst_chars.byte_at(k);
+                $break;
+            }
+            k <- k + 1;
+        }
+        out.push(b);
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$fn: sed_addr_match(cmd: &SedCmd, lno: int64, is_last: bool, pat_space: str, mode: int64, range_active: &mut bool, w: &mut RxlScratch, m: &mut RxlMatch) -> bool {
+    $var: bool hit <- true;
+    $if (cmd.a1_kind != 0) {
+        $if (cmd.a2_kind == 0) {
+            $if (cmd.a1_kind == 1) { hit <- lno == cmd.a1_num; }
+            $elif (cmd.a1_kind == 2) { hit <- is_last; }
+            $elif (cmd.a1_kind == 3) { hit <- sed_regex_hit(cmd.a1_pat, pat_space, mode, false, w, m); }
+            $elif (cmd.a1_kind == 4) { hit <- lno >= cmd.a1_num && cmd.a1_step > 0 && ((lno - cmd.a1_num) % cmd.a1_step == 0); }
+        } $else {
+            $if (!(*range_active)) {
+                $var: bool start_hit <- false;
+                $if (cmd.a1_kind == 1) { start_hit <- lno == cmd.a1_num; }
+                $elif (cmd.a1_kind == 2) { start_hit <- is_last; }
+                $elif (cmd.a1_kind == 3) { start_hit <- sed_regex_hit(cmd.a1_pat, pat_space, mode, false, w, m); }
+                $if (start_hit) {
+                    *range_active <- true;
+                    hit <- true;
+                    $if (cmd.a2_kind == 1 && lno >= cmd.a2_num) { *range_active <- false; }
+                } $else {
+                    hit <- false;
+                }
+            } $else {
+                hit <- true;
+                $var: bool end_hit <- false;
+                $if (cmd.a2_kind == 1) { end_hit <- lno >= cmd.a2_num; }
+                $elif (cmd.a2_kind == 2) { end_hit <- is_last; }
+                $elif (cmd.a2_kind == 3) { end_hit <- sed_regex_hit(cmd.a2_pat, pat_space, mode, false, w, m); }
+                $if (end_hit) { *range_active <- false; }
+            }
+        }
+    }
+    $if (cmd.negated) { $ret !hit; }
+    $ret hit;
+}
+
+# `vetra sed [FLAGS] [SCRIPT] [FILE...]`
+$fn: sed_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool quiet <- false;
+    $var: int64 mode <- RE_GREP_BRE;
+    $var: bool in_place <- false;
+    $var: str backup_suf <- "";
+    $var: bool separate <- false;
+    $var: bool nul_data <- false;
+    $var: bool sandbox <- false;
+    $var: $list[str] scripts <- [];
+    $var: $list[str] files <- [];
+    $var: bool after_dd <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (after_dd) {
+            $if (scripts.len() == 0) { scripts.push(a); } $else { files.push(a); }
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--") { after_dd <- true; i <- i + 1; $continue; }
+        $if (a == "--silent") { quiet <- true; i <- i + 1; $continue; }
+        $if (a == "-E" || a == "--regexp-extended") { mode <- RE_GREP_ERE; i <- i + 1; $continue; }
+        $if (a == "--posix") { mode <- RE_GREP_BRE; i <- i + 1; $continue; }
+        $if (a == "--separate") { separate <- true; i <- i + 1; $continue; }
+        $if (a == "-Z" || a == "--null-data") { nul_data <- true; i <- i + 1; $continue; }
+        $if (a == "-u" || a == "--unbuffered" || a == "--follow-symlinks" || a == "--debug") { i <- i + 1; $continue; }
+        $if (a == "--sandbox") { sandbox <- true; i <- i + 1; $continue; }
+        $if (a == "--in-place") { in_place <- true; i <- i + 1; $continue; }
+        $if (a.starts_with("--in-place=")) { in_place <- true; backup_suf <- a.slice(11, a.length); i <- i + 1; $continue; }
+        $var: int64 got <- take_value(args, &mut i, "--expression", &mut v);
+        $if (got != 0) {
+            $if (got == 2) { $ret bad_flag(c, "--expression needs a sed script"); }
+            scripts.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--script-file", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--script-file needs a file"); }
+            $var: $list[uint8] sdata <- [];
+            $if (h_read_file(v, 4194304, &mut sdata) != H_READ_OK) { $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", v + ": cannot read sed script"); }
+            scripts.push(h_str_range(&sdata, 0, sdata.len()));
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--line-length", &mut v);
+        $if (got != 0) { $continue; }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-") && a != "-") {
+            $ret bad_flag(c, a + ": unknown flag for sed (use -q/--quiet, --expression, --in-place, -E; see vetra sed --help)");
+        }
+        $if (scripts.len() == 0) { scripts.push(a); } $else { files.push(a); }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $if (c.quiet == 1) { quiet <- true; }
+    $if (scripts.len() == 0) { $ret bad_flag(c, "sed needs a script"); }
+    $var: str full_script <- "";
+    i <- 0;
+    $while (i < scripts.len()) {
+        $if (i > 0) { full_script <- full_script + "\n"; }
+        full_script <- full_script + scripts[i];
+        i <- i + 1;
+    }
+    $var: $list[SedCmd] cmds <- [];
+    $var: str perr <- "";
+    $if (!sed_parse_script(full_script, &mut cmds, &mut perr)) {
+        $ret bad_flag(c, "sed syntax error: " + perr);
+    }
+    $if (files.len() == 0) { files.push("-"); }
+    $var: uint8 sep_byte <- 10;
+    $if (nul_data) { sep_byte <- 0; }
+    $var: str sep_str <- "\n";
+    $if (nul_data) { sep_str <- "\0"; }
+    $var: RxlScratch scratch;
+    $var: RxlMatch m;
+    $var: int64 global_lno <- 0;
+    $var: int64 exit_code <- ST_OK;
+    $var: bool quit_all <- false;
+    $var: uint64 fi <- 0;
+    $while (fi < files.len() && !quit_all) {
+        $var: str fname <- files[fi];
+        fi <- fi + 1;
+        $var: $list[uint8] fdata <- [];
+        $if (fname == "-") {
+            $var: str s <- read_all_fd(0, SED_FILE_LIMIT);
+            fdata <- h_bytes(s);
+        } $elif (h_read_file(fname, SED_FILE_LIMIT, &mut fdata) != H_READ_OK) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "sed: cannot read " + fname);
+        }
+        $if (separate) { global_lno <- 0; }
+        # split into lines
+        $var: $list[str] lines <- [];
+        $var: uint64 pos <- 0;
+        $while (pos < fdata.len()) {
+            $var: uint64 st <- pos;
+            $while (pos < fdata.len() && fdata[pos] != sep_byte) { pos <- pos + 1; }
+            lines.push(h_str_range(&fdata, st, pos));
+            $if (pos < fdata.len() && fdata[pos] == sep_byte) { pos <- pos + 1; }
+        }
+        $var: $list[bool] range_active <- [];
+        $var: uint64 k <- 0;
+        $while (k < cmds.len()) { range_active.push(false); k <- k + 1; }
+        $var: str hold_space <- "";
+        $var: str file_out <- "";
+        $var: uint64 li <- 0;
+        $while (li < lines.len() && !quit_all) {
+            $var: str pat_space <- lines[li];
+            global_lno <- global_lno + 1;
+            $var: bool is_last <- li + 1 == lines.len() && (separate || fi == files.len());
+            $var: bool deleted <- false;
+            $var: bool did_subst <- false;
+            $var: $list[str] appends <- [];
+            $var: uint64 ci <- 0;
+            $while (ci < cmds.len()) {
+                $var: SedCmd cmd <- cmds[ci];
+                $var: bool active <- range_active[ci];
+                $var: bool run <- sed_addr_match(&cmd, global_lno, is_last, pat_space, mode, &mut active, &mut scratch, &mut m);
+                range_active[ci] <- active;
+                $if (!run) {
+                    $if (cmd.op == "{" && cmd.group_end >= 0) {
+                        ci <- cmd.group_end as uint64;
+                    } $else {
+                        ci <- ci + 1;
+                    }
+                    $continue;
+                }
+                $if (cmd.op == "{") { ci <- ci + 1; $continue; }
+                $if (cmd.op == ":") { ci <- ci + 1; $continue; }
+                $if (cmd.op == "d") { deleted <- true; $break; }
+                $if (cmd.op == "p") { file_out <- file_out + pat_space + sep_str; ci <- ci + 1; $continue; }
+                $if (cmd.op == "=") { file_out <- file_out + str_from_i64(global_lno) + sep_str; ci <- ci + 1; $continue; }
+                $if (cmd.op == "l") { file_out <- file_out + pat_space + "$\n"; ci <- ci + 1; $continue; }
+                $if (cmd.op == "i") { file_out <- file_out + cmd.arg + sep_str; ci <- ci + 1; $continue; }
+                $if (cmd.op == "a") { appends.push(cmd.arg); ci <- ci + 1; $continue; }
+                $if (cmd.op == "c") { file_out <- file_out + cmd.arg + sep_str; deleted <- true; $break; }
+                $if (cmd.op == "y") { pat_space <- sed_do_y(cmd.pat, cmd.repl, pat_space); ci <- ci + 1; $continue; }
+                $if (cmd.op == "h") { hold_space <- pat_space; ci <- ci + 1; $continue; }
+                $if (cmd.op == "H") { hold_space <- hold_space + "\n" + pat_space; ci <- ci + 1; $continue; }
+                $if (cmd.op == "g") { pat_space <- hold_space; ci <- ci + 1; $continue; }
+                $if (cmd.op == "G") { pat_space <- pat_space + "\n" + hold_space; ci <- ci + 1; $continue; }
+                $if (cmd.op == "x") { $var: str tmp <- pat_space; pat_space <- hold_space; hold_space <- tmp; ci <- ci + 1; $continue; }
+                $if (cmd.op == "P") {
+                    $var: int64 nl <- pat_space.find("\n");
+                    $if (nl >= 0) { file_out <- file_out + pat_space.slice(0, nl as uint64) + sep_str; }
+                    $else { file_out <- file_out + pat_space + sep_str; }
+                    ci <- ci + 1;
+                    $continue;
+                }
+                $if (cmd.op == "D") {
+                    $var: int64 nl <- pat_space.find("\n");
+                    $if (nl >= 0) {
+                        pat_space <- pat_space.slice(nl as uint64 + 1, pat_space.length);
+                        ci <- 0;
+                        $continue;
+                    }
+                    deleted <- true;
+                    $break;
+                }
+                $if (cmd.op == "n") {
+                    $if (!quiet) { file_out <- file_out + pat_space + sep_str; }
+                    $if (li + 1 >= lines.len()) { deleted <- true; $break; }
+                    li <- li + 1;
+                    pat_space <- lines[li];
+                    global_lno <- global_lno + 1;
+                    ci <- ci + 1;
+                    $continue;
+                }
+                $if (cmd.op == "N") {
+                    $if (li + 1 >= lines.len()) { $break; }
+                    li <- li + 1;
+                    pat_space <- pat_space + "\n" + lines[li];
+                    global_lno <- global_lno + 1;
+                    is_last <- li + 1 == lines.len() && (separate || fi == files.len());
+                    ci <- ci + 1;
+                    $continue;
+                }
+                $if (cmd.op == "q" || cmd.op == "Q") {
+                    $if (cmd.op == "q" && !quiet) { file_out <- file_out + pat_space + sep_str; }
+                    $if (cmd.arg.length > 0) {
+                        $var: int64 ec <- h_parse_count(cmd.arg);
+                        $if (ec >= 0) { exit_code <- ec; }
+                    }
+                    deleted <- true;
+                    quit_all <- true;
+                    $break;
+                }
+                $if (cmd.op == "r") {
+                    $if (sandbox) { $ret bad_flag(c, "sed --sandbox: r command refused"); }
+                    $var: $list[uint8] rdata <- [];
+                    $if (h_read_file(cmd.arg, 4194304, &mut rdata) == H_READ_OK) {
+                        appends.push(h_str_range(&rdata, 0, rdata.len()));
+                    }
+                    ci <- ci + 1;
+                    $continue;
+                }
+                $if (cmd.op == "w") {
+                    $if (sandbox) { $ret bad_flag(c, "sed --sandbox: w command refused"); }
+                    $var: int64 wfd <- $sys_open(h_cstr(cmd.arg), 132161, 420);
+                    $if (wfd >= 0) {
+                        $var: str wl <- pat_space + sep_str;
+                        h_write_fd(wfd, wl.data, wl.length);
+                        $sys_close(wfd);
+                    }
+                    ci <- ci + 1;
+                    $continue;
+                }
+                $if (cmd.op == "s") {
+                    $var: bool ch <- false;
+                    pat_space <- sed_do_subst(cmd.pat, cmd.repl, pat_space, mode, cmd.flag_g, cmd.flag_i, cmd.flag_n, &mut scratch, &mut m, &mut ch);
+                    $if (ch) {
+                        did_subst <- true;
+                        $if (cmd.flag_p) { file_out <- file_out + pat_space + sep_str; }
+                        $if (cmd.wfile.length > 0 && !sandbox) {
+                            $var: int64 wfd <- $sys_open(h_cstr(cmd.wfile), 132161, 420);
+                            $if (wfd >= 0) {
+                                $var: str wl <- pat_space + sep_str;
+                                h_write_fd(wfd, wl.data, wl.length);
+                                $sys_close(wfd);
+                            }
+                        }
+                    }
+                    ci <- ci + 1;
+                    $continue;
+                }
+                $if (cmd.op == "b" || cmd.op == "t" || cmd.op == "T") {
+                    $var: bool jump <- cmd.op == "b" || (cmd.op == "t" && did_subst) || (cmd.op == "T" && !did_subst);
+                    $if (cmd.op == "t" || cmd.op == "T") { did_subst <- false; }
+                    $if (jump) {
+                        $if (cmd.arg.length == 0) { $break; }
+                        $var: uint64 j <- 0;
+                        $var: bool found_lbl <- false;
+                        $while (j < cmds.len()) {
+                            $if (cmds[j].op == ":" && cmds[j].arg == cmd.arg) {
+                                ci <- j + 1;
+                                found_lbl <- true;
+                                $break;
+                            }
+                            j <- j + 1;
+                        }
+                        $if (found_lbl) { $continue; }
+                        $break;
+                    }
+                    ci <- ci + 1;
+                    $continue;
+                }
+                ci <- ci + 1;
+            }
+            $if (!deleted && !quiet) {
+                file_out <- file_out + pat_space + sep_str;
+            }
+            $var: uint64 a <- 0;
+            $while (a < appends.len()) {
+                file_out <- file_out + appends[a] + sep_str;
+                a <- a + 1;
+            }
+            li <- li + 1;
+        }
+        $if (in_place && fname != "-") {
+            $if (backup_suf.length > 0) {
+                h_write_atomic(fname + backup_suf, &fdata, 420);
+            }
+            $var: $list[uint8] ob <- h_bytes(file_out);
+            $if (!h_write_atomic(fname, &ob, 420)) {
+                $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "sed: cannot write " + fname);
+            }
+        } $else {
+            h_out(file_out);
+        }
+    }
+    $ret exit_code;
+}
+
+$export: $all;

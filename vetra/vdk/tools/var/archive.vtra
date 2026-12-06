@@ -350,4 +350,66 @@ $fn: var_extract(a: &$list[uint8], dest: str) -> str {
     $ret "";
 }
 
+# writes a deterministic USTAR archive from in-memory entries backed by a flat byte pool
+$fn: var_write_pool(entries: &$list[VarEntry], pool: &$list[uint8], out: &mut $list[uint8]) -> str {
+    $var: $list[VarEntry] sorted <- [];
+    $var: uint64 i <- 0;
+    $while (i < entries.len()) {
+        $var: str fault <- var_name_fault(entries[i].name);
+        $if (fault.length > 0) {
+            $ret fault + ": " + entries[i].name;
+        }
+        sorted.push(entries[i]);
+        i <- i + 1;
+    }
+    var_order(&mut sorted);
+    i <- 1;
+    $while (i < sorted.len()) {
+        $if (sorted[i].name == sorted[i - 1].name) {
+            $ret "duplicate entry name: " + sorted[i].name;
+        }
+        i <- i + 1;
+    }
+    $var: uint64 need <- 1024;
+    i <- 0;
+    $while (i < sorted.len()) {
+        need <- need + 512 + ((sorted[i].size + 511) // 512) * 512;
+        i <- i + 1;
+    }
+    $var: uint64 k <- 0;
+    $while (k < need) {
+        out.push(0);
+        k <- k + 1;
+    }
+    $var: TarWriter w;
+    arc_tar_writer(&w, &out[0..out.len()]);
+    i <- 0;
+    $while (i < sorted.len()) {
+        $var: VarEntry e <- sorted[i];
+        $var: $list[uint8] data <- [];
+        data.push(0);
+        data.pop();
+        $if (e.folder == 0 && e.size > 0) {
+            $var: uint64 b <- 0;
+            $while (b < e.size) {
+                data.push(pool[e.offset + b]);
+                b <- b + 1;
+            }
+        }
+        $var: $list[uint8] name <- h_bytes(e.name);
+        $var: uint64 kind <- ARC_FILE;
+        $if (e.folder == 1) {
+            kind <- ARC_DIR;
+        }
+        $if (arc_tar_add(&w, &name[0..name.len()], &data[0..data.len()], kind, e.mode, 0) != ARC_OK) {
+            $ret "the name does not fit a ustar header: " + e.name;
+        }
+        i <- i + 1;
+    }
+    $if (arc_tar_finish(&w) != ARC_OK || w.pos != need) {
+        $ret "the archive size is not the computed one";
+    }
+    $ret "";
+}
+
 $export: $all;

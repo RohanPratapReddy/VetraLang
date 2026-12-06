@@ -1,0 +1,183 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# program: entry point of `mvc-cmd` — minimal mvc-compilable Vetra bootstrap CLI
+# ============================================================================
+
+$import: ./sys;
+$import: ./fs;
+$import: ./stages;
+$import: ./vsh_min;
+
+$fn: print_usage() -> void {
+    mc_out("mvc-cmd 0.1.0 — minimal mvc-compiled Vetra bootstrap CLI\n");
+    mc_out("usage: mvc-cmd <bootstrap|build-compl|build-vcmd|handoff|vsh|SCRIPT.vsh|version|help> [OPTIONS] [-- VETRA_ARGS...]\n\n");
+    mc_out("commands:\n");
+    mc_out("  bootstrap     Build compl with mvc -> build vetra (vcmd) with compl -> hand off if -- ARGS given\n");
+    mc_out("  build-compl   Build full compl from vetra/vdk/tools/vetrac/compl/vpi.vtra using mvc\n");
+    mc_out("  build-vcmd    Use --compl to build vetra, vetrac, and vetra_libexec/ helpers\n");
+    mc_out("  handoff       Hand off directly to <out>/vetra via execve (bootstraps first if missing)\n");
+    mc_out("  vsh           Execute a minimal .vsh script natively (vsh <file.vsh> [args...] | vsh --cmd 'code')\n");
+    mc_out("  SCRIPT.vsh    Shorthand for `mvc-cmd vsh SCRIPT.vsh [args...]`\n");
+    mc_out("  version       Print mvc-cmd version\n");
+    mc_out("  help          Show this help\n\n");
+    mc_out("options:\n");
+    mc_out("  --repo=<DIR>          Vetra repository root (default: current directory)\n");
+    mc_out("  --mvc=<BIN>           Path to mvc compiler binary\n");
+    mc_out("  --compl=<BIN>         Path to existing compl binary\n");
+    mc_out("  --out=<DIR>           Output installation directory (default: ./target/vetra-inst)\n");
+    mc_out("  --work=<DIR>          Scratch directory for concatenated units\n");
+    mc_out("  --minimal             Build only compl + vetra/vetrac (skip optional vetra_libexec tools)\n");
+    mc_out("  --verify-fixpoint     Verify compl stage3 == stage4 byte-for-byte\n");
+    mc_out("  --rebuild             Force rebuild even if <out>/vetra already exists\n");
+    mc_out("  --quiet               Suppress progress messages\n");
+    mc_out("  -- <ARGS...>          Arguments forwarded to <out>/vetra on execve handoff\n");
+}
+
+$fn: opt_val(ptr arg, ptr prefix) -> ptr {
+    $if (!mc_starts(arg, prefix)) { $ret 0 as ptr; }
+    $ret arg + mc_len(prefix);
+}
+
+$fn: main(int64 argc, ptr argv) -> int64 {
+    $var: ptr envp <- argv + (argc + 1) * 8;
+    $var: ptr cx <- mc_init(envp);
+    $if (argc < 2) {
+        print_usage();
+        $ret 2;
+    }
+
+    $var: ptr cmd <- mc_rdp(argv, 8);
+    $if (mc_eq(cmd, "help") || mc_eq(cmd, "--help") || mc_eq(cmd, "-h")) {
+        print_usage();
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "version") || mc_eq(cmd, "--version")) {
+        mc_out("mvc-cmd 0.1.0 (mvc-compiled pure-Vetra bootstrap CLI)\n");
+        $ret 0;
+    }
+    # Direct `.vsh` execution: `mvc-cmd script.vsh [ARGS...]`
+    $if (mc_ends(cmd, ".vsh")) {
+        $ret vsh_min_run_file(cx, cmd, argc - 2, argv + 16);
+    }
+    # Explicit `mvc-cmd vsh [--cmd <CODE> | <FILE.vsh> [ARGS...]]`
+    $if (mc_eq(cmd, "vsh")) {
+        $if (argc < 3) {
+            mc_err("[mvc-cmd] vsh expects <SCRIPT.vsh> [ARGS...] or --cmd <CODE>\n");
+            $ret 2;
+        }
+        $var: ptr a2 <- mc_rdp(argv, 16);
+        $if (mc_eq(a2, "--cmd")) {
+            $if (argc < 4) { mc_err("[mvc-cmd] vsh --cmd needs a command string\n"); $ret 2; }
+            $var: ptr code <- mc_rdp(argv, 24);
+            $ret vsh_min_run_text(cx, code, mc_len(code), "<cmd>", argc - 4, argv + 32);
+        }
+        $var: ptr cv <- opt_val(a2, "--cmd=");
+        $if (cv as int64 != 0) {
+            $ret vsh_min_run_text(cx, cv, mc_len(cv), "<cmd>", argc - 3, argv + 24);
+        }
+        $ret vsh_min_run_file(cx, a2, argc - 3, argv + 24);
+    }
+
+    $var: ptr repo <- mc_cwd(cx);
+    $var: ptr mvc_bin <- 0 as ptr;
+    $var: ptr compl_bin <- 0 as ptr;
+    $var: ptr out_dir <- mc_join(cx, repo, "target/vetra-inst");
+    $var: ptr work_dir <- mc_cat2(cx, "/tmp/mvc_cmd_work_", mc_i64_str(cx, mc_pid()));
+    $var: int64 minimal <- 0;
+    $var: int64 verify_fp <- 0;
+    $var: int64 rebuild <- 0;
+    $var: int64 has_fwd <- 0;
+    $var: int64 fwd_argc <- 0;
+    $var: ptr fwd_argv <- 0 as ptr;
+
+    $var: int64 i <- 2;
+    $while (i < argc) {
+        $var: ptr a <- mc_rdp(argv, i * 8);
+        $if (mc_eq(a, "--")) {
+            has_fwd <- 1;
+            fwd_argc <- argc - (i + 1);
+            fwd_argv <- argv + (i + 1) * 8;
+            $break;
+        }
+        $var: ptr v <- opt_val(a, "--repo=");
+        $if (v as int64 != 0) { repo <- v; i <- i + 1; $continue; }
+        v <- opt_val(a, "--mvc=");
+        $if (v as int64 != 0) { mvc_bin <- v; i <- i + 1; $continue; }
+        v <- opt_val(a, "--compl=");
+        $if (v as int64 != 0) { compl_bin <- v; i <- i + 1; $continue; }
+        v <- opt_val(a, "--out=");
+        $if (v as int64 != 0) { out_dir <- v; i <- i + 1; $continue; }
+        v <- opt_val(a, "--work=");
+        $if (v as int64 != 0) { work_dir <- v; i <- i + 1; $continue; }
+        $if (mc_eq(a, "--minimal")) { minimal <- 1; i <- i + 1; $continue; }
+        $if (mc_eq(a, "--verify-fixpoint")) { verify_fp <- 1; i <- i + 1; $continue; }
+        $if (mc_eq(a, "--rebuild")) { rebuild <- 1; i <- i + 1; $continue; }
+        $if (mc_eq(a, "--quiet")) { mc_wr(cx, MC_QUIET, 1); i <- i + 1; $continue; }
+        $if (mc_eq(a, "--help") || mc_eq(a, "-h")) { print_usage(); $ret 0; }
+        mc_err("[mvc-cmd] unknown option: ");
+        mc_err(a);
+        mc_err("\n");
+        $ret 2;
+    }
+
+    $var: ptr vetra_bin <- mc_join(cx, out_dir, "vetra");
+    $var: ptr libexec_compl <- mc_join(cx, mc_join(cx, out_dir, "vetra_libexec"), "compl");
+
+    $if (mc_eq(cmd, "build-compl")) {
+        $if (mvc_bin as int64 == 0) { mc_err("[mvc-cmd] build-compl requires --mvc=<BIN>\n"); $ret 2; }
+        $if (!mc_mkdir_p(cx, mc_join(cx, out_dir, "vetra_libexec"))) { $ret 1; }
+        $var: ptr target_compl <- libexec_compl;
+        $if (compl_bin as int64 != 0) { target_compl <- compl_bin; }
+        $var: int64 rc <- stage_build_compl(cx, repo, mvc_bin, work_dir, target_compl, verify_fp);
+        $if (rc == 0) { mc_log(cx, mc_cat2(cx, "built compl: ", target_compl)); }
+        $ret rc;
+    }
+
+    $if (mc_eq(cmd, "build-vcmd")) {
+        $var: ptr use_compl <- compl_bin;
+        $if (use_compl as int64 == 0) { use_compl <- libexec_compl; }
+        $var: int64 rc <- stage_build_vcmd(cx, repo, use_compl, mvc_bin, out_dir, minimal);
+        $if (rc == 0) { mc_log(cx, mc_cat2(cx, "built vetra CLI: ", vetra_bin)); }
+        $ret rc;
+    }
+
+    $if (mc_eq(cmd, "handoff")) {
+        $if (rebuild == 0 && mc_is_exec(vetra_bin)) {
+            $ret stage_handoff(cx, vetra_bin, fwd_argc, fwd_argv);
+        }
+        # Fall through to bootstrap if vetra_bin is not built yet
+        cmd <- "bootstrap";
+        has_fwd <- 1;
+    }
+
+    $if (mc_eq(cmd, "bootstrap")) {
+        $if (rebuild == 0 && mc_is_exec(vetra_bin)) {
+            mc_log(cx, mc_cat2(cx, "reusing existing vetra installation: ", vetra_bin));
+        } $else {
+            $var: ptr use_compl <- compl_bin;
+            $if (use_compl as int64 == 0) {
+                $if (mvc_bin as int64 == 0) {
+                    mc_err("[mvc-cmd] bootstrap requires --mvc=<BIN> (or --compl=<BIN>)\n");
+                    $ret 2;
+                }
+                $if (!mc_mkdir_p(cx, mc_join(cx, out_dir, "vetra_libexec"))) { $ret 1; }
+                $var: int64 rc1 <- stage_build_compl(cx, repo, mvc_bin, work_dir, libexec_compl, verify_fp);
+                $if (rc1 != 0) { $ret rc1; }
+                use_compl <- libexec_compl;
+            }
+            $var: int64 rc2 <- stage_build_vcmd(cx, repo, use_compl, mvc_bin, out_dir, minimal);
+            $if (rc2 != 0) { $ret rc2; }
+            mc_log(cx, mc_cat2(cx, "bootstrap complete: ", vetra_bin));
+        }
+        $if (has_fwd != 0) {
+            $ret stage_handoff(cx, vetra_bin, fwd_argc, fwd_argv);
+        }
+        $ret 0;
+    }
+
+    mc_err("[mvc-cmd] unknown command: ");
+    mc_err(cmd);
+    mc_err(" (run 'mvc-cmd help')\n");
+    $ret 2;
+}

@@ -25,6 +25,7 @@ $import: ./host;
 $import: ./keys;
 $import: ./lock;
 $import: ./ask;
+$import: ./file_crypto;
 
 $fn: say(int64 fd, str text) -> void { $sys_write(fd, text.as_ptr(), text.len()); }
 
@@ -197,6 +198,12 @@ $fn: usage() -> int64 {
 }
 
 $fn: main(int64 argc, ptr argv) -> int64 {
+    $if (argc >= 2) {
+        $var: str first_cmd <- argument(argv, 1);
+        $if (first_cmd == "encrypt" || first_cmd == "decrypt" || first_cmd == "keygen" || first_cmd == "shred") {
+            $ret seal_file_main(argc, argv);
+        }
+    }
     $var: str command <- "";
     $var: str target <- "";
     $var: str root <- "";
@@ -231,7 +238,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     $if (root.len() == 0 && (makes || (keyed && folder.len() == 0))) {
         length <- seal_own_root(own[0:4096]);
         $if (length == 0) {
-            say(2, "vetra_key: the installation cannot be determined from where this program lies (<root>/bin with <root>/vetra); give --root=DIR; nothing was done\n");
+            say(2, "vetra_key: the installation cannot be determined from where this program lies (<root>/bin with <root>/share/vetra); give --root=DIR; nothing was done\n");
             $ret 2;
         }
         root <- view((&own) as ptr, length);
@@ -242,7 +249,7 @@ $fn: main(int64 argc, ptr argv) -> int64 {
     r.full <- false;
     $if (keyed && folder.len() == 0) {
         seal_record_text(&r, built[0:4096], root);
-        seal_record_text(&r, built[0:4096], "/vetra/vdk/tools/vetrac/seal/key");
+        seal_record_text(&r, built[0:4096], "/share/vetra/key");
         $if (r.full) { $ret usage(); }
         folder <- view((&built) as ptr, r.used);
     }

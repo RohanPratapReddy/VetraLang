@@ -1,0 +1,186 @@
+$lang: 6;
+# ============================================================================
+# session: SETENV session variable store, -0..-7 stream binding flags, and
+# the portable NULL sink sentinel (vcmd_grammar.md Section 4).
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+
+$fn: is_ident_name(s: str) -> bool {
+    $if (s.length == 0 || s.length > 128) {
+        $ret false;
+    }
+    # anti-dunder: reject names starting with __ (reserved in Vetra)
+    $if (s.starts_with("__")) {
+        $ret false;
+    }
+    $var: uint8 first <- s.byte_at(0);
+    $if (!((first >= 65 && first <= 90) || (first >= 97 && first <= 122) || first == 95)) {
+        $ret false;
+    }
+    $var: uint64 i <- 1;
+    $while (i < s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (!((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95)) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: session_set(c: &mut Ctx, name: str, value: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.session_keys.len()) {
+        $if (c.session_keys[i] == name) {
+            c.session_vals[i] <- value;
+            $ret;
+        }
+        i <- i + 1;
+    }
+    c.session_keys.push(name);
+    c.session_vals.push(value);
+}
+
+$fn: session_has_own(c: &Ctx, name: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < c.session_keys.len()) {
+        $if (c.session_keys[i] == name) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: session_has(c: &Ctx, name: str) -> bool {
+    $if (session_has_own(c, name)) {
+        $ret true;
+    }
+    $var: uint64 i <- 0;
+    $while (i < c.host.len()) {
+        $var: str e <- c.host[i];
+        $if (e.length > name.length && e.starts_with(name) && e.byte_at(name.length) == 61) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: session_get(c: &Ctx, name: str) -> str {
+    $var: uint64 i <- 0;
+    $while (i < c.session_keys.len()) {
+        $if (c.session_keys[i] == name) {
+            $ret c.session_vals[i];
+        }
+        i <- i + 1;
+    }
+    $ret ctx_env(c, name);
+}
+
+# returns the variable name if a stream target refers to a SETENV variable, else ""
+$fn: stream_var_name(c: &Ctx, target: str) -> str {
+    $if (target == "NULL" || target.length == 0) {
+        $ret "";
+    }
+    $if (target.starts_with("var:")) {
+        $ret target.slice(4, target.length);
+    }
+    $if (target.starts_with("#") && is_ident_name(target.slice(1, target.length))) {
+        $ret target.slice(1, target.length);
+    }
+    $if (is_ident_name(target) && session_has_own(c, target)) {
+        $ret target;
+    }
+    $ret "";
+}
+
+$fn: has_stream_bindings(c: &Ctx) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < c.streams.len()) {
+        $if (c.streams[i].length > 0) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: clear_stream_bindings(c: &mut Ctx) -> void {
+    $var: uint64 i <- 0;
+    $while (i < c.streams.len()) {
+        c.streams[i] <- "";
+        i <- i + 1;
+    }
+}
+
+# parses -0..-7 stream flags: 0 not a stream flag, 1 consumed, 2 error
+$fn: stream_flag(c: &mut Ctx, args: &$list[str], at: &mut uint64) -> int64 {
+    $var: str a <- args[*at];
+    $if (a.length < 2 || a.byte_at(0) != 45) {
+        $ret 0;
+    }
+    $var: uint8 d <- a.byte_at(1);
+    $if (d < 48 || d > 55) {
+        $ret 0;
+    }
+    $var: uint64 fd <- (d - 48) as uint64;
+    $var: str val <- "";
+    $if (a.length == 2) {
+        $if (*at + 1 >= args.len()) {
+            bad_flag(c, a + " needs a stream target (file, SETENV variable, or NULL)");
+            $ret 2;
+        }
+        val <- args[*at + 1];
+        *at <- *at + 2;
+    } $elif (a.byte_at(2) == 61) {
+        val <- a.slice(3, a.length);
+        *at <- *at + 1;
+    } $else {
+        $ret 0;
+    }
+    $if (val.length == 0) {
+        bad_flag(c, a + " needs a non-empty stream target");
+        $ret 2;
+    }
+    $if (fd < c.streams.len()) {
+        c.streams[fd] <- val;
+    }
+    $ret 1;
+}
+
+# `vetra SETENV [NAME=VALUE | NAME]`
+$fn: setenv_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $if (args.len() == 0) {
+        $var: uint64 i <- 0;
+        $while (i < c.session_keys.len()) {
+            h_out(c.session_keys[i] + "=" + c.session_vals[i] + "\n");
+            i <- i + 1;
+        }
+        $ret ST_OK;
+    }
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: int64 eq <- a.find("=");
+        $if (eq > 0) {
+            $var: str name <- a.slice(0, eq as uint64);
+            $var: str val <- a.slice(eq as uint64 + 1, a.length);
+            $if (!is_ident_name(name)) {
+                $ret bad_flag(c, "SETENV: invalid variable name " + name);
+            }
+            session_set(c, name, val);
+        } $else {
+            $if (!is_ident_name(a)) {
+                $ret bad_flag(c, "SETENV: invalid variable name " + a);
+            }
+            h_out(session_get(c, a) + "\n");
+        }
+        i <- i + 1;
+    }
+    $ret ST_OK;
+}
+
+$export: $all;

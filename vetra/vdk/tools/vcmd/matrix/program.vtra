@@ -6,6 +6,7 @@ $lang: 6;
 
 $import: ../../tool_support/host_io::*;
 $import: ./report::*;
+$import: ./session::*;
 $import: ./install::*;
 $import: ./policy::*;
 $import: ./globals::*;
@@ -15,6 +16,18 @@ $import: ./project::*;
 $import: ./source::*;
 $import: ./protect::*;
 $import: ./runtime::*;
+$import: ./eval::*;
+$import: ./shell_ops::*;
+$import: ./vsh::*;
+$import: ./grep::*;
+$import: ./archive::*;
+$import: ./text_view::*;
+$import: ./sed::*;
+$import: ./awk::*;
+$import: ./nano::*;
+$import: ./crypto::*;
+$import: ./find::*;
+$import: ./symlink::*;
 $import: ./utility::*;
 
 $const: uint64 ARGUMENT_FILE_LIMIT <- 65536;
@@ -129,6 +142,57 @@ $fn: dispatch(c: &mut Ctx, word: str, rest: &$list[str]) -> int64 {
     $if (word == "env") {
         $ret env_command(c, rest);
     }
+    $if (word == "SETENV") {
+        $ret setenv_command(c, rest);
+    }
+    $if (word == "eval") {
+        $ret eval_command(c, rest);
+    }
+    $if (word == "repl") {
+        $ret repl_command(c, rest);
+    }
+    $if (word == "vsh") {
+        $ret vsh_command(c, rest);
+    }
+    $if (word == "grep" || word == "vgrep") {
+        $ret grep_command(c, rest);
+    }
+    $if (word == "var" || word == "tar" || word == "archive") {
+        $ret var_command(c, rest);
+    }
+    $if (word == "cat") {
+        $ret cat_command(c, rest);
+    }
+    $if (word == "head") {
+        $ret head_command(c, rest);
+    }
+    $if (word == "tail") {
+        $ret tail_command(c, rest);
+    }
+    $if (word == "sed") {
+        $ret sed_command(c, rest);
+    }
+    $if (word == "awk") {
+        $ret awk_command(c, rest);
+    }
+    $if (word == "nano" || word == "edit") {
+        $ret nano_command(c, rest);
+    }
+    $if (word == "crypto" || word == "enc") {
+        $ret crypto_command(c, rest);
+    }
+    $if (word == "encrypt" || word == "decrypt" || word == "shred") {
+        $ret crypto_run_op(c, word, rest);
+    }
+    $if (word == "find") {
+        $ret vfind_command(c, rest);
+    }
+    $if (word == "ln") {
+        $ret ln_command(c, rest);
+    }
+    $if (word == "readlink") {
+        $ret readlink_command(c, rest);
+    }
     $ret waiting_command(c, word, rest);
 }
 
@@ -157,11 +221,28 @@ $fn: argument_file(c: &mut Ctx, path: str, out: &mut $list[str]) -> int64 {
     $ret ST_OK;
 }
 
-# the words before the command are global flags; *at ends at the command word
+# top-level mode flags from vcmd.csv (dual-form aliases for canonical subcommands)
+$fn: is_mode_flag(a: str) -> bool {
+    $if (a == "-c" || a == "-b" || a == "-B" || a == "-V" || a == "--vtra" || a == "-vtra") {
+        $ret true;
+    }
+    $if (a == "--eval" || a.starts_with("--eval=") || a == "--eval-expr" || a.starts_with("--eval-expr=") || a == "--eval-stdin" || a == "--eval-import" || a.starts_with("--eval-import=") || a == "--eval-wrap" || a.starts_with("--eval-wrap=")) {
+        $ret true;
+    }
+    $if (a == "--vsh" || a.starts_with("--vsh=") || a == "--vsh-check" || a == "--vsh-dump-ast" || a == "--vsh-trace" || a == "--vsh-strict" || a == "--vsh-sandbox") {
+        $ret true;
+    }
+    $ret a == "-S" || a == "-U" || a == "-e" || a == "-i" || a == "-T" || a == "-m" || a == "-x";
+}
+
+# the words before the command are global flags; *at ends at the command word (or mode flag)
 $fn: leading_flags(c: &mut Ctx, args: &$list[str], at: &mut uint64, version: &mut bool) -> int64 {
     $while (*at < args.len() && args[*at].starts_with("-")) {
         $var: str a <- args[*at];
-        $if (a == "-V" || a == "--version") {
+        $if (is_mode_flag(a)) {
+            $break;
+        }
+        $if (a == "--version") {
             *version <- true;
             *at <- *at + 1;
             $continue;
@@ -254,6 +335,41 @@ $fn: run_line(c: &mut Ctx, args: &$list[str]) -> int64 {
     }
     $var: str word <- args[at];
     $var: $list[str] rest <- [];
+    # translate top-level mode-flag aliases into canonical subcommands (user vcmd.csv priority)
+    $if (word == "-c") {
+        word <- "compile";
+    } $elif (word == "-b") {
+        word <- "emit-vbf";
+    } $elif (word == "-B") {
+        word <- "emit-dcvbf";
+    } $elif (word == "-V" || word == "--vtra" || word == "-vtra") {
+        word <- "dcvbf";
+        rest.push("decompile");
+    } $elif (word == "-S") {
+        word <- "seal";
+    } $elif (word == "-U") {
+        word <- "seal";
+        rest.push("export");
+    } $elif (word == "-e") {
+        word <- "run";
+    } $elif (word == "-i") {
+        word <- "repl";
+    } $elif (word == "-T") {
+        word <- "translate";
+    } $elif (word == "-m") {
+        word <- "make";
+    } $elif (word == "-x") {
+        word <- "debug";
+    } $elif (word == "--eval" || word.starts_with("--eval=") || word == "--eval-expr" || word.starts_with("--eval-expr=") || word == "--eval-stdin" || word == "--eval-import" || word.starts_with("--eval-import=") || word == "--eval-wrap" || word.starts_with("--eval-wrap=")) {
+        rest.push(word);
+        word <- "eval";
+    } $elif (word == "--vsh" || word.starts_with("--vsh=") || word == "--vsh-check" || word == "--vsh-dump-ast" || word == "--vsh-trace" || word == "--vsh-strict" || word == "--vsh-sandbox") {
+        rest.push(word);
+        word <- "vsh";
+    } $elif (word.ends_with(".vsh")) {
+        rest.push(word);
+        word <- "vsh";
+    }
     $var: uint64 i <- at + 1;
     $while (i < args.len()) {
         rest.push(args[i]);
@@ -301,7 +417,7 @@ $fn: run_line(c: &mut Ctx, args: &$list[str]) -> int64 {
         h_out(help_text(word));
         $ret ST_OK;
     }
-    $if (known && !forwards && word != "pkg" && asks(&rest, "--version", "-V")) {
+    $if (known && !forwards && word != "pkg" && asks(&rest, "--version", "--version")) {
         $ret print_version(c, false);
     }
     $if (known) {

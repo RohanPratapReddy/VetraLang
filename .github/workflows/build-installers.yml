@@ -1,0 +1,233 @@
+# Builds pure-Vetra `vetra-installer` executables for all supported architectures and operating systems
+# into vetra/vdk/tools/installer/bin/<arch>/<os>/ (x86_64 & ARM64 across linux, macos, win, freebsd, netbsd, openbsd).
+#
+# No installation key is ever generated or stored in CI: each user's machine generates its own unique
+# ML-DSA-87 installation keypair automatically when `vetra-installer install` runs.
+name: build-installers
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: Target platform group to build
+        type: choice
+        options: [all, linux, windows, macos, bsd]
+        default: all
+      commit_to_repo:
+        description: Commit built installer binaries into vetra/vdk/tools/installer/bin/
+        type: boolean
+        default: false
+  push:
+    branches: ["v[0-9]*"]
+    paths:
+      - "vetra/vdk/tools/installer/core/**"
+      - ".github/workflows/build-installers.yml"
+  workflow_call:
+    inputs:
+      ref:
+        description: Commit SHA or ref to build
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-installers-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VETRA_ROOT: /opt/vetra
+
+jobs:
+  bootstrap-toolchain:
+    name: Bootstrap compl and mvc from seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - name: Verify no private keys exist in repository
+        run: |
+          found=$(git ls-files | grep -E '\.private$|/vetrac/seal/key/|/share/vetra/key/' || true)
+          text=$(git grep -l -e '^-----BEGIN VETRA PRIVATE KEY-----$') || [ $? = 1 ]
+          if [ -n "$found$text" ]; then
+            echo "::error title=private key in repository::$found $text"
+            exit 1
+          fi
+
+      - name: Prepare install root
+        run: |
+          sudo mkdir -p "$VETRA_ROOT/bin"
+          sudo chown -R "$(id -u):$(id -g)" "$VETRA_ROOT"
+          cp -a vetra "$VETRA_ROOT/"
+          if [ -d .dmp/.scripts ]; then
+            mkdir -p "$VETRA_ROOT/.dmp"
+            cp -a .dmp/.scripts "$VETRA_ROOT/.dmp/"
+          fi
+          sudo sysctl -w vm.overcommit_memory=1
+
+      - name: Bootstrap compl and mvc
+        run: |
+          export TMPDIR="$RUNNER_TEMP/tc"; mkdir -p "$TMPDIR"
+          COMPL_SH="$VETRA_ROOT/.dmp/.scripts/vdk/tools/vcmd/build_compl.sh"
+          [ -f "$COMPL_SH" ] || COMPL_SH="$VETRA_ROOT/vetra/vdk/tools/vcmd/build_compl.sh"
+          MVC_SH="$VETRA_ROOT/.dmp/.scripts/vdk/tools/vetrac/mvc/build_mvc.sh"
+          [ -f "$MVC_SH" ] || MVC_SH="$VETRA_ROOT/vetra/vdk/tools/vetrac/mvc/build_mvc.sh"
+          sh "$COMPL_SH" "$VETRA_ROOT/bin/compl"
+          sh "$MVC_SH" "$VETRA_ROOT/bin/mvc" "$VETRA_ROOT/bin/compl"
+          mkdir -p tc_out
+          cp "$VETRA_ROOT/bin/compl" "$VETRA_ROOT/bin/mvc" tc_out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-toolchain
+          path: tc_out/
+          retention-days: 1
+          if-no-files-found: error
+
+  build-matrix:
+    name: Build vetra-installer (${{ matrix.arch }}/${{ matrix.os_dir }})
+    needs: bootstrap-toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { group: linux,   arch: x86_64, os_dir: linux,   target: x86_64-linux,    compiler: mvc,   mvc_arch: x86_64, mvc_os: linux,   ext: "",     experimental: false }
+          - { group: linux,   arch: ARM64,  os_dir: linux,   target: aarch64-linux,   compiler: mvc,   mvc_arch: arm64,  mvc_os: linux,   ext: "",     experimental: false }
+          - { group: bsd,     arch: x86_64, os_dir: freebsd, target: x86_64-freebsd,  compiler: mvc,   mvc_arch: x86_64, mvc_os: freebsd, ext: "",     experimental: false }
+          - { group: bsd,     arch: ARM64,  os_dir: freebsd, target: aarch64-freebsd, compiler: mvc,   mvc_arch: arm64,  mvc_os: freebsd, ext: "",     experimental: false }
+          - { group: windows, arch: x86_64, os_dir: win,     target: x86_64-windows,  compiler: compl, mvc_arch: "",     mvc_os: "",      ext: ".exe", experimental: true }
+          - { group: windows, arch: ARM64,  os_dir: win,     target: aarch64-windows, compiler: compl, mvc_arch: "",     mvc_os: "",      ext: ".exe", experimental: true }
+          - { group: macos,   arch: x86_64, os_dir: macos,   target: x86_64-macos,    compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
+          - { group: macos,   arch: ARM64,  os_dir: macos,   target: aarch64-macos,   compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
+          - { group: bsd,     arch: x86_64, os_dir: netbsd,  target: x86_64-netbsd,   compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
+          - { group: bsd,     arch: ARM64,  os_dir: netbsd,  target: aarch64-netbsd,  compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
+          - { group: bsd,     arch: x86_64, os_dir: openbsd, target: x86_64-openbsd,  compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
+          - { group: bsd,     arch: ARM64,  os_dir: openbsd, target: aarch64-openbsd, compiler: compl, mvc_arch: "",     mvc_os: "",      ext: "",     experimental: true }
+    if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == matrix.group
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-toolchain
+          path: tc_in
+
+      - name: Install cross-linker for ARM64 targets
+        if: matrix.compiler == 'mvc' && matrix.mvc_arch == 'arm64'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lld
+
+      - name: Compile vetra-installer for ${{ matrix.target }}
+        id: compile
+        continue-on-error: ${{ matrix.experimental }}
+        run: |
+          chmod +x tc_in/compl tc_in/mvc
+          sudo sysctl -w vm.overcommit_memory=1
+          OUT_DIR="dist/${{ matrix.arch }}/${{ matrix.os_dir }}"
+          OUT_BIN="$OUT_DIR/vetra-installer${{ matrix.ext }}"
+          mkdir -p "$OUT_DIR"
+          SRC="vetra/vdk/tools/installer/core/program.vtra"
+          PRELUDE="$PWD/vetra/vdk/tools/vetrac/compl/prelude.vtra"
+          if [ "${{ matrix.compiler }}" = "mvc" ]; then
+            LD_FLAG=""
+            if [ "${{ matrix.mvc_arch }}" = "arm64" ]; then LD_FLAG="--ld=$(command -v ld.lld)"; fi
+            ./tc_in/mvc build --profile=user --os="${{ matrix.mvc_os }}" --target="${{ matrix.mvc_arch }}" --build=production $LD_FLAG "$SRC" -o "$OUT_BIN"
+          else
+            ./tc_in/compl --prelude="$PRELUDE" --target="${{ matrix.target }}" --seed-dialect --profile=release "$SRC" -o "$OUT_BIN"
+          fi
+          chmod +x "$OUT_BIN" || true
+          ls -lh "$OUT_BIN"
+          file "$OUT_BIN" || true
+
+      - uses: actions/upload-artifact@v4
+        if: steps.compile.outcome == 'success'
+        with:
+          name: installer-${{ matrix.arch }}-${{ matrix.os_dir }}
+          path: dist/${{ matrix.arch }}/${{ matrix.os_dir }}/
+          retention-days: 7
+          if-no-files-found: error
+
+  verify-linux-installer:
+    name: Verify full Stage 0->8 bootstrap and installer keygen (x86_64-linux)
+    needs: [bootstrap-toolchain, build-matrix]
+    if: inputs.targets == '' || inputs.targets == 'all' || inputs.targets == 'linux'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: installer-toolchain
+          path: tc_in
+
+      - name: Run full installer bootstrap and keygen test suite
+        run: |
+          chmod +x tc_in/mvc
+          sudo sysctl -w vm.overcommit_memory=1
+          sh tests/vdk/tools/vcmd/run_installer_tests.sh "$PWD/tc_in/mvc" "$RUNNER_TEMP/installer_test"
+
+  assemble-and-publish:
+    name: Assemble vetra/vdk/tools/installer/bin/ and checksums
+    needs: [build-matrix, verify-linux-installer]
+    if: always() && needs.build-matrix.result == 'success' && (needs.verify-linux-installer.result == 'success' || needs.verify-linux-installer.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          path: collected
+
+      - name: Populate vetra/vdk/tools/installer/bin/ layout and SHA256SUMS
+        run: |
+          DEST="vetra/vdk/tools/installer/bin"
+          for dir in collected/installer-*; do
+            [ -d "$dir" ] || continue
+            base=$(basename "$dir")
+            rest=${base#installer-}
+            arch=${rest%%-*}
+            os=${rest#*-}
+            mkdir -p "$DEST/$arch/$os"
+            cp -a "$dir"/* "$DEST/$arch/$os/"
+          done
+          # Guard: ensure zero private keys exist anywhere under installer/bin
+          if find "$DEST" -name '*.private' | grep -q .; then
+            echo "::error title=private key in installer bin::refusing to package private key"
+            exit 1
+          fi
+          (cd "$DEST" && find x86_64 ARM64 -type f -name 'vetra-installer*' | sort | xargs sha256sum > SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vetra-installers
+          path: vetra/vdk/tools/installer/bin/
+          if-no-files-found: error
+
+      - name: Commit built binaries to repository (when requested)
+        if: inputs.commit_to_repo == true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add vetra/vdk/tools/installer/bin/
+          if git diff --cached --quiet; then
+            echo "No changes to installer binaries."
+          else
+            git commit -m "chore(installer): rebuild multi-platform vetra-installer binaries"
+            git push
+          fi

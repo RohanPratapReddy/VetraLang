@@ -9,7 +9,7 @@ $import: ./report::*;
 $import: ./install::*;
 $import: ./globals::*;
 
-$const: str GLOBAL_WORDS <- "--workspace --profile --target --mcpu --vmem-tier --threads --json --sarif --color --quiet --verbose --cwd --offline --locked --frozen --config --message-format --error-format --manifest-path --help --version --seal --no-seal";
+$const: str GLOBAL_WORDS <- "--workspace --profile --target --mcpu --vmem-tier --threads --workers --json --sarif --color --quiet --verbose --cwd --offline --locked --frozen --config --message-format --error-format --manifest-path --help --version --seal --no-seal";
 
 # "<word> <state> <synopsis>" where state is built, partly or waits (waits: refused until a backend exists)
 $fn: command_table() -> $list[str] {
@@ -59,11 +59,28 @@ $fn: command_table() -> $list[str] {
     t.push("clean partly [--target-dir=DIR] [--release|--profile=N] [--cache] [--dry-run]");
     t.push("explain partly CODE");
     t.push("env partly [--list | VARIABLE]");
+    t.push("SETENV built [NAME=VALUE | NAME]");
+    t.push("eval built [CODE | -] [--eval=CODE] [--eval-expr=EXPR] [--eval-stdin] [--eval-import=MODS] [--eval-wrap=auto|stmt|expr|raw] [--interactive-after] [-- APP_ARGS...]");
+    t.push("vsh built SCRIPT.vsh [--vsh-check] [--vsh-dump-ast] [--vsh-trace] [--vsh-errexit] [--vsh-pipefail] [--vsh-nounset] [--vsh-strict] [--vsh-sandbox] [--vsh-arg=KEY=VAL] [-- ARGS...]");
+    t.push("grep built [PATTERN] [FILE|DIR...] [-E|-F|-G|-P] [--ignore-case] [--invert-match] [--word-regexp] [--line-regexp] [--regexp=PAT] [--pattern-file=F] [--max-count=N] [--count] [--files-with-matches] [--files-without-match] [-N|--line-number] [--only-matching] [-q|--quiet] [-H|--with-filename] [--no-filename] [--byte-offset] [--no-messages] [-A N] [--before-context=N] [--context=N] [-r|-R] [--include=G] [--exclude=G] [--exclude-dir=G] [-a|-I|-Z]");
+    t.push("var built create|extract|list|append|update|catenate|diff|delete|verify|digest [ARCHIVE] [PATHS...] [-z|--gzip|--bzip2|-J|--xz|--zstd|--auto-compress|--use-compress-program=P] [--archive=F] [-v] [-C DIR] [--to-stdout] [--overwrite|--keep-old-files|--skip-old-files] [--totals] [--progress-every=N] [--exclude=G] [-X F] [--exclude-vcs] [--files-from=F] [--wildcards] [--no-recursion] [--newer=EPOCH] [--strip-components=N] [--transform=s/P/R/] [--preserve-permissions] [--dereference] [--one-file-system] [--verify] [--listed-incremental=F] [--sha256=HEX]");
+    t.push("cat built [FILE...] [-N|--number] [--number-nonblank] [--squeeze-blank] [--show-all] [--show-ends] [--show-tabs] [--show-nonprinting] [--reverse]");
+    t.push("head built [FILE...] [-N|--lines=NUM] [--bytes=NUM] [-q|--quiet] [-v|--verbose] [-Z|--zero-terminated]");
+    t.push("tail built [FILE...] [-N|--lines=NUM] [--bytes=NUM] [--follow[=name|descriptor]] [--follow-name] [--retry] [--sleep-interval=DUR] [--pid=PID] [-q|--quiet] [-v|--verbose] [-Z|--zero-terminated]");
+    t.push("sed built [SCRIPT] [FILE...] [-q|--quiet] [--expression=S] [--script-file=F] [--in-place[=SUF]] [-E|--regexp-extended] [--separate] [-Z|--null-data] [-u] [--sandbox] [--posix]");
+    t.push("awk built [PROGRAM] [FILE...] [--field-separator=SEP] [--assign=VAR=VAL] [--program-file=F] [--source=P] [--exec=F] [--in-place] [--dump-variables[=F]]");
+    t.push("nano built [+LINE[,COL]] [FILE...] [--linenumbers] [--backup] [--view] [--constantshow] [--autoindent] [--tabsize=N] [--tabstospaces] [--nohelp] [--script-keys=SEQ]");
+    t.push("crypto built encrypt|decrypt|keygen|shred [INPUT|-] [-o OUT|-] [--symmetric|--recipient=KEY] [--identity=KEYFILE|-k F] [--cipher=xchacha20|aes256gcm] [--kdf=argon2id|pbkdf2] [--iter=N] [--password-file=F|--pass-env=VAR] [--armor] [--batch] [--passes=N] [--unlink]");
+    t.push("enc built encrypt|decrypt|keygen|shred [INPUT|-] [-o OUT|-] [FLAGS...]");
+    t.push("encrypt built [INPUT|-] [-o OUT|-] [--symmetric|--recipient=KEY] [--cipher=xchacha20|aes256gcm] [--kdf=argon2id|pbkdf2] [--iter=N] [--password-file=F|--pass-env=VAR] [--armor] [--batch]");
+    t.push("decrypt built [INPUT|-] [-o OUT|-] [--identity=KEYFILE|-k F] [--password-file=F|--pass-env=VAR] [--batch]");
+    t.push("shred built FILE... [--passes=N] [--unlink]");
+    t.push("find built [DIR...] [--maxdepth=N] [--mindepth=N] [--xdev] [--follow|--follow-cli|--no-follow] [--depth] [--daystart] [--regextype=T] [--ignore-readdir-race] [--name|--iname|--not-name|--path|--ipath|--regex|--iregex|--lname|--ilname=PAT] [--samefile=F] [--inum=N] [--type|--xtype=f,d,l,b,c,p,s] [--broken] [--size=[+-]N[ckMGb]] [--empty] [--links=N] [--mtime|--mmin|--atime|--amin|--ctime|--cmin=[+-]N] [--newer=F] [--newermt=DATE] [--perm=[- /]MODE] [--user=U] [--group=G] [--nouser|--nogroup] [--readable|--writable|--executable] [--and|--or|--not|!|( ... )|--prune] [--print|--print0|-Z|--printf=FMT|--ls|--delete|--exec|--execdir|--ok CMD {} ;|+|--quit]");
+    t.push("ln built [-s|--symbolic|--hard] [-f|--force] [-n|--no-dereference] [--relative] [--atomic] TARGET LINK_NAME");
+    t.push("readlink built [-f|--canonicalize|--canonicalize-existing] [-n|--no-newline] [--check-broken] PATH...");
     t.push("version built [--verbose]");
     t.push("metadata waits");
-    t.push("repl waits");
-    t.push("install waits NAME");
-    t.push("uninstall waits NAME");
+    t.push("repl built [FILE.vtra] [--multiline] [--eval-import=MODS] [--interactive-after] [-- APP_ARGS...]");
     $ret t;
 }
 $fn: entry_word(line: str) -> str {

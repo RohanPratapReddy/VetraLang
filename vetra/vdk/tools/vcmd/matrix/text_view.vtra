@@ -1,0 +1,450 @@
+$lang: 6;
+# ============================================================================
+# text_view: `vetra cat`, `vetra head`, and `vetra tail` — conflict-free native
+# implementations of cat_commands_and_flags.xlsx and head_and_tail_commands_and_flags.xlsx.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$const: uint64 TV_FILE_LIMIT <- 67108864;
+
+$fn: tv_read_input(path: str, out: &mut $list[uint8]) -> bool {
+    $if (path == "-") {
+        $var: str s <- read_all_fd(0, TV_FILE_LIMIT);
+        $var: uint64 i <- 0;
+        $while (i < s.length) { out.push(s.byte_at(i)); i <- i + 1; }
+        $ret true;
+    }
+    $ret h_read_file(path, TV_FILE_LIMIT, out) == H_READ_OK;
+}
+
+$fn: tv_pad_num(n: uint64) -> str {
+    $var: str s <- str_from_u64(n);
+    $while (s.length < 6) {
+        s <- " " + s;
+    }
+    $ret s + "\t";
+}
+
+$fn: tv_push_visible(b: uint8, show_tabs: bool, show_nonprint: bool, out: &mut $list[uint8]) -> void {
+    $if (b == 9) {
+        $if (show_tabs) {
+            out.push(94);
+            out.push(73);
+        } $else {
+            out.push(9);
+        }
+        $ret;
+    }
+    $if (!show_nonprint) {
+        out.push(b);
+        $ret;
+    }
+    $if (b < 32) {
+        out.push(94);
+        out.push(b + 64);
+        $ret;
+    }
+    $if (b == 127) {
+        out.push(94);
+        out.push(63);
+        $ret;
+    }
+    $if (b >= 128) {
+        out.push(77);
+        out.push(45);
+        $var: uint8 lo <- b - 128;
+        $if (lo < 32) {
+            out.push(94);
+            out.push(lo + 64);
+        } $elif (lo == 127) {
+            out.push(94);
+            out.push(63);
+        } $else {
+            out.push(lo);
+        }
+        $ret;
+    }
+    out.push(b);
+}
+
+# `vetra cat [FLAGS] [FILE...]`
+$fn: cat_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: bool num_all <- false;
+    $var: bool num_nonblank <- false;
+    $var: bool squeeze <- false;
+    $var: bool show_ends <- false;
+    $var: bool show_tabs <- false;
+    $var: bool show_nonprint <- false;
+    $var: bool reverse <- false;
+    $var: $list[str] files <- [];
+    $var: bool after_dd <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $if (after_dd) {
+            files.push(a);
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--") { after_dd <- true; i <- i + 1; $continue; }
+        $if (a == "-") { files.push("-"); i <- i + 1; $continue; }
+        $if (a == "-N" || a == "--number") { num_all <- true; i <- i + 1; $continue; }
+        $if (a == "--number-nonblank") { num_nonblank <- true; i <- i + 1; $continue; }
+        $if (a == "--squeeze-blank") { squeeze <- true; i <- i + 1; $continue; }
+        $if (a == "--show-all") { show_nonprint <- true; show_ends <- true; show_tabs <- true; i <- i + 1; $continue; }
+        $if (a == "--show-ends") { show_ends <- true; i <- i + 1; $continue; }
+        $if (a == "--show-tabs") { show_tabs <- true; i <- i + 1; $continue; }
+        $if (a == "--show-nonprinting") { show_nonprint <- true; i <- i + 1; $continue; }
+        $if (a == "--show-nonprinting-ends") { show_nonprint <- true; show_ends <- true; i <- i + 1; $continue; }
+        $if (a == "--show-nonprinting-tabs") { show_nonprint <- true; show_tabs <- true; i <- i + 1; $continue; }
+        $if (a == "--reverse") { reverse <- true; i <- i + 1; $continue; }
+        $if (a == "-u") { i <- i + 1; $continue; }
+        $var: int64 got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag for cat (see vetra cat --help)");
+        }
+        files.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $if (files.len() == 0) {
+        files.push("-");
+    }
+    $var: bool plain <- !num_all && !num_nonblank && !squeeze && !show_ends && !show_tabs && !show_nonprint && !reverse;
+    $var: uint64 line_no <- 1;
+    $var: bool prev_blank <- false;
+    $var: bool had_err <- false;
+    i <- 0;
+    $while (i < files.len()) {
+        $var: $list[uint8] data <- [];
+        $if (!tv_read_input(files[i], &mut data)) {
+            h_err("vetra cat: " + files[i] + ": cannot read file\n");
+            had_err <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $if (plain) {
+            h_out_bytes(&data);
+            i <- i + 1;
+            $continue;
+        }
+        # split into lines preserving trailing newline info
+        $var: $list[uint64] lstart <- [];
+        $var: $list[uint64] lend <- [];
+        $var: $list[uint64] lhasnl <- [];
+        $var: uint64 pos <- 0;
+        $while (pos < data.len()) {
+            $var: uint64 s <- pos;
+            $while (pos < data.len() && data[pos] != 10) { pos <- pos + 1; }
+            lstart.push(s);
+            lend.push(pos);
+            $if (pos < data.len() && data[pos] == 10) {
+                lhasnl.push(1);
+                pos <- pos + 1;
+            } $else {
+                lhasnl.push(0);
+            }
+        }
+        $var: uint64 count <- lstart.len();
+        $var: uint64 idx <- 0;
+        $while (idx < count) {
+            $var: uint64 li <- idx;
+            $if (reverse) { li <- count - 1 - idx; }
+            idx <- idx + 1;
+            $var: uint64 s <- lstart[li];
+            $var: uint64 e <- lend[li];
+            $var: bool is_blank <- e == s;
+            $if (squeeze && is_blank && prev_blank) {
+                $continue;
+            }
+            prev_blank <- is_blank;
+            $var: $list[uint8] out <- [];
+            $if (num_nonblank) {
+                $if (!is_blank) {
+                    h_push_str(&mut out, tv_pad_num(line_no));
+                    line_no <- line_no + 1;
+                }
+            } $elif (num_all) {
+                h_push_str(&mut out, tv_pad_num(line_no));
+                line_no <- line_no + 1;
+            }
+            $var: uint64 p <- s;
+            $while (p < e) {
+                tv_push_visible(data[p], show_tabs, show_nonprint, &mut out);
+                p <- p + 1;
+            }
+            $if (show_ends && lhasnl[li] == 1) {
+                out.push(36);
+            }
+            $if (lhasnl[li] == 1) {
+                out.push(10);
+            }
+            h_out_bytes(&out);
+        }
+        i <- i + 1;
+    }
+    $if (had_err) { $ret ST_FAILURE; }
+    $ret ST_OK;
+}
+
+# parse count with optional leading + / - and multiplier suffix (b, kB, K, M, G)
+# sign_out: 0=default, 1=leading '+', 2=leading '-'
+$fn: tv_parse_count(raw: str, sign_out: &mut int64) -> int64 {
+    *sign_out <- 0;
+    $var: str s <- raw;
+    $if (s.starts_with("+")) {
+        *sign_out <- 1;
+        s <- s.slice(1, s.length);
+    } $elif (s.starts_with("-")) {
+        *sign_out <- 2;
+        s <- s.slice(1, s.length);
+    }
+    $var: int64 mult <- 1;
+    $if (s.ends_with("kB")) {
+        mult <- 1000;
+        s <- s.slice(0, s.length - 2);
+    } $elif (s.ends_with("b")) {
+        mult <- 512;
+        s <- s.slice(0, s.length - 1);
+    } $elif (s.ends_with("K")) {
+        mult <- 1024;
+        s <- s.slice(0, s.length - 1);
+    } $elif (s.ends_with("M")) {
+        mult <- 1048576;
+        s <- s.slice(0, s.length - 1);
+    } $elif (s.ends_with("G")) {
+        mult <- 1073741824;
+        s <- s.slice(0, s.length - 1);
+    }
+    $var: int64 n <- h_parse_count(s);
+    $if (n < 0) { $ret 0 - 1; }
+    $ret n * mult;
+}
+
+$fn: tv_sleep_ms(ms: int64) -> void {
+    $var: int64 ts <- $sys_mmap(4096);
+    store_i64(ts as ptr, ms // 1000);
+    store_i64((ts as ptr) + 8, (ms % 1000) * 1000000);
+    $sys_call(35, ts as ptr, 0);
+    $sys_munmap(ts as ptr, 4096);
+}
+
+# shared implementation of `vetra head` (is_tail=false) and `vetra tail` (is_tail=true)
+$fn: head_tail_command(c: &mut Ctx, args: &$list[str], is_tail: bool) -> int64 {
+    $var: bool byte_mode <- false;
+    $var: int64 count <- 10;
+    $var: int64 sign <- 0; # 0=default, 1=+, 2=-
+    $var: bool zero_term <- false;
+    $var: bool force_quiet <- false;
+    $var: bool follow <- false;
+    $var: bool follow_name <- false;
+    $var: bool retry <- false;
+    $var: int64 sleep_ms <- 1000;
+    $var: int64 watch_pid <- 0;
+    $var: int64 max_unchanged <- 5;
+    $var: $list[str] files <- [];
+    $var: bool after_dd <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (after_dd) { files.push(a); i <- i + 1; $continue; }
+        $if (a == "--") { after_dd <- true; i <- i + 1; $continue; }
+        $if (a == "-") { files.push("-"); i <- i + 1; $continue; }
+        $var: int64 got <- take_value(args, &mut i, "-N", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "--lines", &mut v); }
+        $if (got != 0) {
+            $var: int64 n <- tv_parse_count(v, &mut sign);
+            $if (got == 2 || n < 0) { $ret bad_flag(c, "--lines (-N) takes a count (e.g. 10, +2, -5)"); }
+            count <- n;
+            byte_mode <- false;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--bytes", &mut v);
+        $if (got != 0) {
+            $var: int64 n <- tv_parse_count(v, &mut sign);
+            $if (got == 2 || n < 0) { $ret bad_flag(c, "--bytes takes a byte count (e.g. 64, 2K, 1M)"); }
+            count <- n;
+            byte_mode <- true;
+            $continue;
+        }
+        $if (a == "-Z" || a == "--zero-terminated") { zero_term <- true; i <- i + 1; $continue; }
+        $if (a == "--silent") { force_quiet <- true; i <- i + 1; $continue; }
+        $if (is_tail) {
+            $if (a == "--follow") { follow <- true; i <- i + 1; $continue; }
+            $if (a == "--follow=name") { follow <- true; follow_name <- true; i <- i + 1; $continue; }
+            $if (a == "--follow=descriptor") { follow <- true; follow_name <- false; i <- i + 1; $continue; }
+            $if (a == "--follow-name") { follow <- true; follow_name <- true; retry <- true; i <- i + 1; $continue; }
+            $if (a == "--retry") { retry <- true; i <- i + 1; $continue; }
+            got <- take_value(args, &mut i, "--sleep-interval", &mut v);
+            $if (got != 0) {
+                $var: int64 sec <- duration_seconds(v);
+                $if (got == 2 || sec < 0) { $ret bad_flag(c, "--sleep-interval takes a duration (e.g. 1s, 200ms)"); }
+                sleep_ms <- sec * 1000;
+                $if (v.ends_with("ms")) {
+                    $var: int64 raw_ms <- h_parse_count(v.slice(0, v.length - 2));
+                    $if (raw_ms > 0) { sleep_ms <- raw_ms; }
+                }
+                $continue;
+            }
+            got <- take_value(args, &mut i, "--pid", &mut v);
+            $if (got != 0) {
+                $var: int64 p <- h_parse_count(v);
+                $if (got == 2 || p <= 0) { $ret bad_flag(c, "--pid takes a positive PID"); }
+                watch_pid <- p;
+                $continue;
+            }
+            got <- take_value(args, &mut i, "--max-unchanged-stats", &mut v);
+            $if (got != 0) {
+                $var: int64 m <- h_parse_count(v);
+                $if (got == 2 || m <= 0) { $ret bad_flag(c, "--max-unchanged-stats takes a positive integer"); }
+                max_unchanged <- m;
+                $continue;
+            }
+        }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag (use -N/--lines or --bytes; see --help)");
+        }
+        files.push(a);
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $if (files.len() == 0) { files.push("-"); }
+    $var: bool show_hdr <- files.len() > 1;
+    $if (c.quiet == 1 || force_quiet) { show_hdr <- false; }
+    $if (c.verbose > 0) { show_hdr <- true; }
+    $var: uint8 delim <- 10;
+    $if (zero_term) { delim <- 0; }
+    $var: bool had_err <- false;
+    $var: uint64 last_size <- 0;
+    i <- 0;
+    $while (i < files.len()) {
+        $var: str f <- files[i];
+        $var: $list[uint8] data <- [];
+        $if (!tv_read_input(f, &mut data)) {
+            $if (!retry) {
+                h_err("vetra: " + f + ": cannot read file\n");
+                had_err <- true;
+            }
+            i <- i + 1;
+            $continue;
+        }
+        last_size <- data.len();
+        $if (show_hdr) {
+            $if (i > 0) { h_out("\n"); }
+            $var: str label <- f;
+            $if (f == "-") { label <- "standard input"; }
+            h_out("==> " + label + " <==\n");
+        }
+        $if (byte_mode) {
+            $var: uint64 s <- 0;
+            $var: uint64 e <- data.len();
+            $if (!is_tail) {
+                $if (sign == 2) {
+                    $if (count as uint64 >= data.len()) { e <- 0; }
+                    $else { e <- data.len() - count as uint64; }
+                } $else {
+                    $if ((count as uint64) < e) { e <- count as uint64; }
+                }
+            } $else {
+                $if (sign == 1) {
+                    $if (count <= 1) { s <- 0; }
+                    $elif ((count - 1) as uint64 >= data.len()) { s <- data.len(); }
+                    $else { s <- (count - 1) as uint64; }
+                } $else {
+                    $if ((count as uint64) < data.len()) { s <- data.len() - count as uint64; }
+                }
+            }
+            $if (e > s) {
+                h_write_fd(1, data.data + s, e - s);
+            }
+        } $else {
+            # record start/end offsets delimited by delim
+            $var: $list[uint64] rstart <- [];
+            $var: $list[uint64] rend <- [];
+            $var: uint64 pos <- 0;
+            $while (pos < data.len()) {
+                $var: uint64 rs <- pos;
+                $while (pos < data.len() && data[pos] != delim) { pos <- pos + 1; }
+                $if (pos < data.len() && data[pos] == delim) { pos <- pos + 1; }
+                rstart.push(rs);
+                rend.push(pos);
+            }
+            $var: uint64 total <- rstart.len();
+            $var: uint64 from_r <- 0;
+            $var: uint64 to_r <- total;
+            $if (!is_tail) {
+                $if (sign == 2) {
+                    $if (count as uint64 >= total) { to_r <- 0; }
+                    $else { to_r <- total - count as uint64; }
+                } $else {
+                    $if ((count as uint64) < to_r) { to_r <- count as uint64; }
+                }
+            } $else {
+                $if (sign == 1) {
+                    $if (count <= 1) { from_r <- 0; }
+                    $elif ((count - 1) as uint64 >= total) { from_r <- total; }
+                    $else { from_r <- (count - 1) as uint64; }
+                } $else {
+                    $if ((count as uint64) < total) { from_r <- total - count as uint64; }
+                }
+            }
+            $if (to_r > from_r) {
+                $var: uint64 bs <- rstart[from_r];
+                $var: uint64 be <- rend[to_r - 1];
+                h_write_fd(1, data.data + bs, be - bs);
+            }
+        }
+        i <- i + 1;
+    }
+    # tail --follow polling loop (single file)
+    $if (is_tail && follow && files.len() == 1 && files[0] != "-") {
+        $var: str target <- files[0];
+        $var: int64 unchanged <- 0;
+        $loop {
+            $if (watch_pid > 0 && $sys_call(62, watch_pid, 0) != 0) {
+                $break;
+            }
+            tv_sleep_ms(sleep_ms);
+            $var: $list[uint8] cur <- [];
+            $if (h_read_file(target, TV_FILE_LIMIT, &mut cur) == H_READ_OK) {
+                $if (cur.len() > last_size) {
+                    h_write_fd(1, cur.data + last_size, cur.len() - last_size);
+                    last_size <- cur.len();
+                    unchanged <- 0;
+                } $elif (cur.len() < last_size && follow_name) {
+                    h_write_fd(1, cur.data, cur.len());
+                    last_size <- cur.len();
+                    unchanged <- 0;
+                } $else {
+                    unchanged <- unchanged + 1;
+                    $if (unchanged >= max_unchanged) { unchanged <- 0; }
+                }
+            }
+        }
+    }
+    $if (had_err) { $ret ST_FAILURE; }
+    $ret ST_OK;
+}
+
+$fn: head_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $ret head_tail_command(c, args, false);
+}
+
+$fn: tail_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $ret head_tail_command(c, args, true);
+}
+
+$export: $all;

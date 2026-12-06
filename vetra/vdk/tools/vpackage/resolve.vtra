@@ -317,8 +317,20 @@ $fn: rs_select(res: &mut Resolution, queue: &mut $list[Pending], root: str) -> s
                 $ret "ERR_PKG_016: a registry package declares a path dependency: " + d.alias;
             }
             $var: str where <- rs_join_path(p.base, d.path);
+            $var: str full_dir <- h_join(root, where);
+            $var: str canon_dir <- "";
+            $var: int64 crr <- h_realpath(full_dir, &mut canon_dir);
+            $if (crr == 0 - 40) {
+                $ret "ERR_PKG_014: circular symbolic link (ELOOP): " + where;
+            }
+            $if (crr != 0 && h_stat(full_dir).kind == H_SYMLINK) {
+                $ret "ERR_PKG_014: broken (dangling) symbolic link: " + where;
+            }
+            $if (crr != 0) {
+                canon_dir <- full_dir;
+            }
             $var: Manifest m <- mf_empty();
-            $var: str fault <- mf_load(h_join(root, where), &mut m);
+            $var: str fault <- mf_load(canon_dir, &mut m);
             $if (fault.length > 0) {
                 $ret fault;
             }
@@ -329,13 +341,20 @@ $fn: rs_select(res: &mut Resolution, queue: &mut $list[Pending], root: str) -> s
             ver_parse(m.version, &mut v);
             $var: int64 have <- rs_find(res, m.name, ver_class(v));
             $if (have >= 0) {
-                $if (!(res.packages[have as uint64].source == "path+" + where)) {
+                $var: bool same_loc <- res.packages[have as uint64].source == "path+" + where;
+                $if (!same_loc && res.packages[have as uint64].local == 1) {
+                    $var: str existing_canon <- "";
+                    $if (h_realpath(h_join(root, res.packages[have as uint64].folder), &mut existing_canon) == 0 && existing_canon == canon_dir) {
+                        same_loc <- true;
+                    }
+                }
+                $if (!same_loc) {
                     $ret "ERR_PKG_015: " + m.name + " is required from two places";
                 }
                 $continue;
             }
             $var: str hash <- "";
-            fault <- rs_tree_hash(h_join(root, where), &mut hash);
+            fault <- rs_tree_hash(canon_dir, &mut hash);
             $if (fault.length > 0) {
                 $ret fault;
             }

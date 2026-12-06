@@ -1,0 +1,592 @@
+$lang: 6;
+# ============================================================================
+# grep: `vetra grep` — conflict-free, linear-time regex search built directly
+# on vetra/vdk/engines/re/linear via vetra/vdk/vre/vlib/_base/re/grep.vtra.
+# Zero collisions with vcmd.csv global/mode short flags (-h, -v, -C, -e, -o,
+# -c, -B, -i, -x, -m, -f, -n, -l, -L, -b, -w, -s).
+# Exit codes: 0 = match found, 1 = no match, 2 = error / invalid regex.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ../../../vre/vlib/_base/re/grep::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+
+$const: uint64 GREP_FILE_LIMIT <- 67108864;
+
+$struct: GrepOpts {
+    int64 mode;
+    bool ignore_case;
+    bool invert_match;
+    bool word_re;
+    bool line_re;
+    int64 max_count;
+    bool count_only;
+    bool files_with;
+    bool files_without;
+    bool line_number;
+    bool only_matching;
+    bool quiet;
+    int64 filename_mode; # 0=auto, 1=always (-H), 2=never (--no-filename)
+    bool byte_offset;
+    bool no_messages;
+    bool use_color;
+    int64 before_ctx;
+    int64 after_ctx;
+    bool recursive;
+    bool deref_recursive;
+    bool treat_text;
+    bool skip_binary;
+    bool nul_term;
+    $list[str] includes;
+    $list[str] excludes;
+    $list[str] exclude_dirs;
+}
+
+$fn: grep_opts_new() -> GrepOpts {
+    $var: $list[str] inc <- [];
+    $var: $list[str] exc <- [];
+    $var: $list[str] excd <- [];
+    $ret GrepOpts { mode: RE_GREP_ERE, ignore_case: false, invert_match: false, word_re: false, line_re: false, max_count: 0, count_only: false, files_with: false, files_without: false, line_number: false, only_matching: false, quiet: false, filename_mode: 0, byte_offset: false, no_messages: false, use_color: false, before_ctx: 0, after_ctx: 0, recursive: false, deref_recursive: false, treat_text: false, skip_binary: false, nul_term: false, includes: inc, excludes: exc, exclude_dirs: excd };
+}
+
+$fn: grep_basename(path: str) -> str {
+    $var: uint64 i <- path.length;
+    $while (i > 0) {
+        i <- i - 1;
+        $if (path.byte_at(i) == 47) {
+            $ret path.slice(i + 1, path.length);
+        }
+    }
+    $ret path;
+}
+
+$fn: grep_matches_any_glob(globs: &$list[str], name: str) -> bool {
+    $var: uint64 i <- 0;
+    $while (i < globs.len()) {
+        $if (re_glob_match(globs[i], name)) {
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: grep_is_binary(data: &$list[uint8]) -> bool {
+    $var: uint64 limit <- data.len();
+    $if (limit > 8192) { limit <- 8192; }
+    $var: uint64 i <- 0;
+    $while (i < limit) {
+        $if (data[i] == 0) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+# stat following symlinks (for -R)
+$fn: grep_stat_follow(path: str) -> int64 {
+    $var: int64 buf <- $sys_mmap(4096);
+    # newfstatat with flags=0 (follow symlinks)
+    $var: int64 r <- $sys_call(262, 0 - 100, h_cstr(path), buf as ptr, 0);
+    $var: int64 kind <- H_MISSING;
+    $if (r == 0) {
+        $var: uint64 mode <- load_u32((buf as ptr) + 24) as uint64;
+        kind <- H_OTHER;
+        $if ((mode & 61440) == 32768) { kind <- H_FILE; }
+        $if ((mode & 61440) == 16384) { kind <- H_DIR; }
+    }
+    $sys_munmap(buf as ptr, 4096);
+    $ret kind;
+}
+
+$fn: grep_read_file(path: str, follow: bool, out: &mut $list[uint8]) -> bool {
+    $if (!follow) {
+        $ret h_read_file(path, GREP_FILE_LIMIT, out) == H_READ_OK;
+    }
+    $var: int64 fd <- $sys_open(h_cstr(path), 0, 0);
+    $if (fd < 0) { $ret false; }
+    $var: int64 buf <- $sys_mmap(65536);
+    $var: bool ok <- true;
+    $loop {
+        $var: int64 n <- $sys_read(fd, buf as ptr, 65536);
+        $if (n < 0) { ok <- false; $break; }
+        $if (n == 0) { $break; }
+        $if (out.len() + n as uint64 > GREP_FILE_LIMIT) { ok <- false; $break; }
+        $var: int64 i <- 0;
+        $while (i < n) {
+            out.push(load_u8((buf as ptr) + i));
+            i <- i + 1;
+        }
+    }
+    $sys_munmap(buf as ptr, 65536);
+    $sys_close(fd);
+    $ret ok;
+}
+
+# recursively collect files honoring --include, --exclude, --exclude-dir
+$fn: grep_collect_dir(dir: str, opts: &GrepOpts, depth: uint64, out: &mut $list[str]) -> void {
+    $if (depth > 64) { $ret; }
+    $var: $list[str] names <- [];
+    $if (!h_list_dir(dir, 100000, &mut names)) { $ret; }
+    $var: uint64 i <- 0;
+    $while (i < names.len()) {
+        $var: str name <- names[i];
+        $var: str full <- h_join(dir, name);
+        i <- i + 1;
+        $var: int64 kind <- h_stat(full).kind;
+        $if (opts.deref_recursive && kind == H_OTHER) {
+            kind <- grep_stat_follow(full);
+        }
+        $if (kind == H_DIR) {
+            $if (opts.exclude_dirs.len() > 0 && grep_matches_any_glob(&opts.exclude_dirs, name)) {
+                $continue;
+            }
+            grep_collect_dir(full, opts, depth + 1, out);
+        } $elif (kind == H_FILE) {
+            $if (opts.includes.len() > 0 && !grep_matches_any_glob(&opts.includes, name)) {
+                $continue;
+            }
+            $if (opts.excludes.len() > 0 && grep_matches_any_glob(&opts.excludes, name)) {
+                $continue;
+            }
+            out.push(full);
+        }
+    }
+}
+
+$fn: grep_colorize(line: str, starts: &$list[int64], ends: &$list[int64]) -> str {
+    $if (starts.len() == 0) { $ret line; }
+    $var: str out <- "";
+    $var: int64 pos <- 0;
+    $var: uint64 i <- 0;
+    $while (i < starts.len()) {
+        $var: int64 s <- starts[i];
+        $var: int64 e <- ends[i];
+        $if (s >= pos && e > s && e <= line.length as int64) {
+            out <- out + line.slice(pos as uint64, s as uint64) + "\x1b[1;31m" + line.slice(s as uint64, e as uint64) + "\x1b[0m";
+            pos <- e;
+        }
+        i <- i + 1;
+    }
+    $if (pos < line.length as int64) {
+        out <- out + line.slice(pos as uint64, line.length);
+    }
+    $ret out;
+}
+
+$fn: grep_print_prefix(fname: str, show_file: bool, lno: uint64, byte_off: uint64, opts: &GrepOpts, sep: str) -> void {
+    $if (show_file) {
+        h_out(fname);
+        $if (opts.nul_term) {
+            $var: $list[uint8] z <- [0];
+            h_out_bytes(&z);
+        } $else {
+            h_out(sep);
+        }
+    }
+    $if (opts.line_number) {
+        h_out(str_from_u64(lno) + sep);
+    }
+    $if (opts.byte_offset) {
+        h_out(str_from_u64(byte_off) + sep);
+    }
+}
+
+# match a line against all compiled programs (logical OR)
+$fn: grep_eval_line(progs: &$list[RxlProgram], line: str, line_re: bool, w: &mut RxlScratch, m: &mut RxlMatch, starts: &mut $list[int64], ends: &mut $list[int64]) -> bool {
+    $var: bool any <- false;
+    $var: uint64 p <- 0;
+    $while (p < progs.len()) {
+        $if (re_grep_match_line(&progs[p], line, line_re, w, m, starts, ends)) {
+            any <- true;
+        }
+        p <- p + 1;
+    }
+    $ret any;
+}
+
+# search one buffer (from file or stdin); returns number of matching lines
+$fn: grep_search_text(c: &Ctx, fname: str, show_file: bool, text: str, progs: &$list[RxlProgram], opts: &GrepOpts, w: &mut RxlScratch, m: &mut RxlMatch) -> uint64 {
+    $var: $list[str] lines <- [];
+    $var: $list[uint64] offsets <- [];
+    $var: uint64 pos <- 0;
+    $while (pos < text.length) {
+        $var: uint64 start <- pos;
+        $while (pos < text.length && text.byte_at(pos) != 10) {
+            pos <- pos + 1;
+        }
+        $var: uint64 end <- pos;
+        $if (end > start && text.byte_at(end - 1) == 13) {
+            end <- end - 1;
+        }
+        lines.push(text.slice(start, end));
+        offsets.push(start);
+        $if (pos < text.length && text.byte_at(pos) == 10) {
+            pos <- pos + 1;
+        }
+    }
+    $var: uint64 matches <- 0;
+    $var: uint64 last_printed <- 0; # 1-based line number of last printed line
+    $var: int64 after_rem <- 0;
+    $var: bool printed_any <- false;
+    $var: uint64 i <- 0;
+    $while (i < lines.len()) {
+        $var: uint64 lno <- i + 1;
+        $var: str line <- lines[i];
+        $var: $list[int64] starts <- [];
+        $var: $list[int64] ends <- [];
+        $var: bool raw_hit <- grep_eval_line(progs, line, opts.line_re, w, m, &mut starts, &mut ends);
+        $var: bool hit <- raw_hit;
+        $if (opts.invert_match) {
+            hit <- !raw_hit;
+        }
+        $if (hit) {
+            matches <- matches + 1;
+            $if (opts.quiet || opts.files_with || opts.files_without) {
+                $ret matches;
+            }
+            $if (!opts.count_only) {
+                $if (c.json == 1) {
+                    h_out("{\"event\":\"match\",\"file\":" + json_text(fname) + ",\"line\":" + str_from_u64(lno) + ",\"offset\":" + str_from_u64(offsets[i]) + ",\"text\":" + json_text(line) + "}\n");
+                } $elif (opts.only_matching && !opts.invert_match) {
+                    $var: uint64 s <- 0;
+                    $while (s < starts.len()) {
+                        $if (ends[s] > starts[s]) {
+                            grep_print_prefix(fname, show_file, lno, offsets[i] + starts[s] as uint64, opts, ":");
+                            $var: str seg <- line.slice(starts[s] as uint64, ends[s] as uint64);
+                            $if (opts.use_color) {
+                                h_out("\x1b[1;31m" + seg + "\x1b[0m\n");
+                            } $else {
+                                h_out(seg + "\n");
+                            }
+                        }
+                        s <- s + 1;
+                    }
+                } $else {
+                    # before-context lines
+                    $if (opts.before_ctx > 0) {
+                        $var: uint64 ctx_start <- 1;
+                        $if (lno > opts.before_ctx as uint64) {
+                            ctx_start <- lno - opts.before_ctx as uint64;
+                        }
+                        $if (printed_any && ctx_start > last_printed + 1) {
+                            h_out("--\n");
+                        }
+                        $var: uint64 b <- ctx_start;
+                        $if (b <= last_printed) { b <- last_printed + 1; }
+                        $while (b < lno) {
+                            grep_print_prefix(fname, show_file, b, offsets[b - 1], opts, "-");
+                            h_out(lines[b - 1] + "\n");
+                            last_printed <- b;
+                            b <- b + 1;
+                        }
+                    } $elif (opts.after_ctx > 0 && printed_any && lno > last_printed + 1) {
+                        h_out("--\n");
+                    }
+                    grep_print_prefix(fname, show_file, lno, offsets[i], opts, ":");
+                    $if (opts.use_color && !opts.invert_match) {
+                        h_out(grep_colorize(line, &starts, &ends) + "\n");
+                    } $else {
+                        h_out(line + "\n");
+                    }
+                    last_printed <- lno;
+                    printed_any <- true;
+                    after_rem <- opts.after_ctx;
+                }
+            }
+            $if (opts.max_count > 0 && matches >= opts.max_count as uint64) {
+                $break;
+            }
+        } $elif (after_rem > 0 && !opts.count_only && !opts.quiet && !opts.only_matching && c.json == 0) {
+            grep_print_prefix(fname, show_file, lno, offsets[i], opts, "-");
+            h_out(line + "\n");
+            last_printed <- lno;
+            after_rem <- after_rem - 1;
+        }
+        i <- i + 1;
+    }
+    $if (opts.count_only && !opts.quiet) {
+        $if (c.json == 1) {
+            h_out("{\"event\":\"count\",\"file\":" + json_text(fname) + ",\"matches\":" + str_from_u64(matches) + "}\n");
+        } $else {
+            $if (show_file) {
+                h_out(fname);
+                $if (opts.nul_term) {
+                    $var: $list[uint8] z <- [0];
+                    h_out_bytes(&z);
+                } $else {
+                    h_out(":");
+                }
+            }
+            h_out(str_from_u64(matches) + "\n");
+        }
+    }
+    $ret matches;
+}
+
+# `vetra grep [FLAGS] [PATTERN] [FILE|DIR...]`
+$fn: grep_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: GrepOpts opts <- grep_opts_new();
+    $var: $list[str] patterns <- [];
+    $var: $list[str] pat_files <- [];
+    $var: $list[str] paths <- [];
+    $var: bool after_dd <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (after_dd) {
+            $if (patterns.len() == 0 && pat_files.len() == 0) {
+                patterns.push(a);
+            } $else {
+                paths.push(a);
+            }
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--") {
+            after_dd <- true;
+            i <- i + 1;
+            $continue;
+        }
+        # Matching control
+        $if (a == "--ignore-case") { opts.ignore_case <- true; i <- i + 1; $continue; }
+        $if (a == "--invert-match") { opts.invert_match <- true; i <- i + 1; $continue; }
+        $if (a == "--word-regexp") { opts.word_re <- true; i <- i + 1; $continue; }
+        $if (a == "--line-regexp") { opts.line_re <- true; i <- i + 1; $continue; }
+        $var: int64 got <- take_value(args, &mut i, "--regexp", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "--pattern", &mut v); }
+        $if (got != 0) {
+            $if (got == 2) { $ret bad_flag(c, "--regexp needs a pattern"); }
+            patterns.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--pattern-file", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--pattern-file needs a path"); }
+            pat_files.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--max-count", &mut v);
+        $if (got != 0) {
+            $var: int64 mc <- h_parse_count(v);
+            $if (got == 2 || mc <= 0) { $ret bad_flag(c, "--max-count takes a positive integer"); }
+            opts.max_count <- mc;
+            $continue;
+        }
+        # Pattern syntax (all 4 short flags are FREE in vcmd.csv)
+        $if (a == "-E" || a == "--extended-regexp") { opts.mode <- RE_GREP_ERE; i <- i + 1; $continue; }
+        $if (a == "-F" || a == "--fixed-strings") { opts.mode <- RE_GREP_FIXED; i <- i + 1; $continue; }
+        $if (a == "-G" || a == "--basic-regexp") { opts.mode <- RE_GREP_BRE; i <- i + 1; $continue; }
+        $if (a == "-P" || a == "--perl-regexp") { opts.mode <- RE_GREP_PCRE; i <- i + 1; $continue; }
+        # Output control
+        $if (a == "--count") { opts.count_only <- true; i <- i + 1; $continue; }
+        $if (a == "--files-with-matches") { opts.files_with <- true; i <- i + 1; $continue; }
+        $if (a == "--files-without-match") { opts.files_without <- true; i <- i + 1; $continue; }
+        $if (a == "-N" || a == "--line-number") { opts.line_number <- true; i <- i + 1; $continue; }
+        $if (a == "--only-matching") { opts.only_matching <- true; i <- i + 1; $continue; }
+        $if (a == "--silent") { opts.quiet <- true; i <- i + 1; $continue; }
+        $if (a == "-H" || a == "--with-filename") { opts.filename_mode <- 1; i <- i + 1; $continue; }
+        $if (a == "--no-filename") { opts.filename_mode <- 2; i <- i + 1; $continue; }
+        $if (a == "--byte-offset") { opts.byte_offset <- true; i <- i + 1; $continue; }
+        $if (a == "--no-messages") { opts.no_messages <- true; i <- i + 1; $continue; }
+        # Context control (-A is FREE; --before-context & --context are long-only)
+        got <- take_value(args, &mut i, "-A", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "--after-context", &mut v); }
+        $if (got != 0) {
+            $var: int64 n <- h_parse_count(v);
+            $if (got == 2 || n < 0) { $ret bad_flag(c, "-A/--after-context takes a non-negative integer"); }
+            opts.after_ctx <- n;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--before-context", &mut v);
+        $if (got != 0) {
+            $var: int64 n <- h_parse_count(v);
+            $if (got == 2 || n < 0) { $ret bad_flag(c, "--before-context takes a non-negative integer"); }
+            opts.before_ctx <- n;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--context", &mut v);
+        $if (got != 0) {
+            $var: int64 n <- h_parse_count(v);
+            $if (got == 2 || n < 0) { $ret bad_flag(c, "--context takes a non-negative integer"); }
+            opts.before_ctx <- n;
+            opts.after_ctx <- n;
+            $continue;
+        }
+        # File & directory control (all short flags are FREE in vcmd.csv)
+        $if (a == "-r" || a == "--recursive") { opts.recursive <- true; i <- i + 1; $continue; }
+        $if (a == "-R" || a == "--dereference-recursive") { opts.recursive <- true; opts.deref_recursive <- true; i <- i + 1; $continue; }
+        $if (a == "-a" || a == "--text") { opts.treat_text <- true; opts.skip_binary <- false; i <- i + 1; $continue; }
+        $if (a == "-I") { opts.skip_binary <- true; opts.treat_text <- false; i <- i + 1; $continue; }
+        $if (a == "-Z" || a == "--null") { opts.nul_term <- true; i <- i + 1; $continue; }
+        got <- take_value(args, &mut i, "--binary-files", &mut v);
+        $if (got != 0) {
+            $if (v == "without-match") { opts.skip_binary <- true; opts.treat_text <- false; }
+            $elif (v == "text") { opts.treat_text <- true; opts.skip_binary <- false; }
+            $elif (v == "binary") { opts.skip_binary <- false; opts.treat_text <- false; }
+            $else { $ret bad_flag(c, "--binary-files takes without-match, text or binary"); }
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--include", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--include needs a glob"); }
+            opts.includes.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--exclude", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--exclude needs a glob"); }
+            opts.excludes.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--exclude-dir", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--exclude-dir needs a glob"); }
+            opts.exclude_dirs.push(v);
+            $continue;
+        }
+        # Global flags (--json, --color, -q/--quiet, -C/--cwd, -0..-7, etc.)
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag for grep (conflicting GNU short flags use long forms; see vetra grep --help)");
+        }
+        $if (patterns.len() == 0 && pat_files.len() == 0) {
+            patterns.push(a);
+        } $else {
+            paths.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $if (c.quiet == 1) { opts.quiet <- true; }
+    $if (c.color == "always") { opts.use_color <- true; }
+    # load patterns from --pattern-file
+    i <- 0;
+    $while (i < pat_files.len()) {
+        $var: $list[uint8] pdata <- [];
+        $if (h_read_file(pat_files[i], 4194304, &mut pdata) != H_READ_OK) {
+            $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", pat_files[i] + ": cannot read pattern file");
+        }
+        $var: $list[str] plines <- h_split(h_str_range(&pdata, 0, pdata.len()), 10);
+        $var: uint64 k <- 0;
+        $while (k < plines.len()) {
+            $var: str pl <- plines[k];
+            $if (pl.ends_with("\r")) { pl <- pl.slice(0, pl.length - 1); }
+            $if (pl.length > 0) { patterns.push(pl); }
+            k <- k + 1;
+        }
+        i <- i + 1;
+    }
+    $if (patterns.len() == 0) {
+        $ret bad_flag(c, "grep needs a PATTERN (or --regexp / --pattern-file)");
+    }
+    # compile all patterns through vetra/vdk/vre/vlib/_base/re/grep -> vetra/vdk/engines/re/linear
+    $var: $list[RxlProgram] progs <- [];
+    i <- 0;
+    $while (i < patterns.len()) {
+        $var: RxlProgram prog;
+        $var: int32 rc <- re_grep_compile(patterns[i], opts.mode, opts.ignore_case, opts.word_re, opts.line_re, &mut prog);
+        $if (rc != 0) {
+            $ret bad_flag(c, "invalid regex '" + patterns[i] + "' (engine status E" + str_from_i64(rc as int64) + " at byte " + str_from_i64(prog.error_at) + ")");
+        }
+        progs.push(prog);
+        i <- i + 1;
+    }
+    $var: RxlScratch scratch;
+    $var: RxlMatch m;
+    # stdin search when no paths given (and not recursive)
+    $if (paths.len() == 0 && !opts.recursive) {
+        $var: str stdin_text <- read_all_fd(0, GREP_FILE_LIMIT);
+        $var: uint64 hits <- grep_search_text(c, "(standard input)", opts.filename_mode == 1, stdin_text, &progs, &opts, &mut scratch, &mut m);
+        $if (hits > 0) { $ret ST_OK; }
+        $ret ST_FAILURE;
+    }
+    $if (paths.len() == 0 && opts.recursive) {
+        paths.push(".");
+    }
+    # expand directories when -r/-R
+    $var: $list[str] files <- [];
+    $var: bool had_io_err <- false;
+    i <- 0;
+    $while (i < paths.len()) {
+        $var: str p <- paths[i];
+        i <- i + 1;
+        $var: int64 kind <- h_stat(p).kind;
+        $if (opts.deref_recursive && kind == H_OTHER) { kind <- grep_stat_follow(p); }
+        $if (kind == H_MISSING) {
+            had_io_err <- true;
+            $if (!opts.no_messages) {
+                h_err("vetra grep: " + p + ": No such file or directory\n");
+            }
+            $continue;
+        }
+        $if (kind == H_DIR) {
+            $if (opts.recursive) {
+                grep_collect_dir(p, &opts, 0, &mut files);
+            } $else {
+                had_io_err <- true;
+                $if (!opts.no_messages) {
+                    h_err("vetra grep: " + p + ": Is a directory (use -r for recursive)\n");
+                }
+            }
+        } $else {
+            files.push(p);
+        }
+    }
+    $var: bool show_file <- files.len() > 1 || opts.recursive;
+    $if (opts.filename_mode == 1) { show_file <- true; }
+    $if (opts.filename_mode == 2) { show_file <- false; }
+    $var: bool any_match <- false;
+    i <- 0;
+    $while (i < files.len()) {
+        $var: str f <- files[i];
+        i <- i + 1;
+        $var: $list[uint8] fdata <- [];
+        $if (!grep_read_file(f, opts.deref_recursive, &mut fdata)) {
+            had_io_err <- true;
+            $if (!opts.no_messages) {
+                h_err("vetra grep: " + f + ": unreadable\n");
+            }
+            $continue;
+        }
+        $if (!opts.treat_text && grep_is_binary(&fdata)) {
+            $if (opts.skip_binary) {
+                $continue;
+            }
+        }
+        $var: str ftext <- h_str_range(&fdata, 0, fdata.len());
+        $var: uint64 hits <- grep_search_text(c, f, show_file, ftext, &progs, &opts, &mut scratch, &mut m);
+        $if (hits > 0) {
+            any_match <- true;
+            $if (opts.quiet) { $ret ST_OK; }
+            $if (opts.files_with) {
+                h_out(f);
+                $if (opts.nul_term) {
+                    $var: $list[uint8] z <- [0];
+                    h_out_bytes(&z);
+                } $else {
+                    h_out("\n");
+                }
+            }
+        } $elif (opts.files_without && !opts.quiet) {
+            h_out(f);
+            $if (opts.nul_term) {
+                $var: $list[uint8] z <- [0];
+                h_out_bytes(&z);
+            } $else {
+                h_out("\n");
+            }
+        }
+    }
+    $if (any_match) { $ret ST_OK; }
+    $if (had_io_err) { $ret ST_USAGE; }
+    $ret ST_FAILURE;
+}
+
+$export: $all;

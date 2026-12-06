@@ -396,6 +396,15 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             undo <- true;
         } $elif (a == "--frozen-lockfile") {
             frozen_lock <- true;
+        } $elif (a == "--relative" || a == "--absolute" || a == "--force" || a == "-f") {
+            pass.push(a);
+        } $elif (a.starts_with("--as=")) {
+            pass.push(a);
+        } $elif (a == "--as") {
+            $if (i + 1 >= args.len()) { $ret bad_flag(c, "--as needs a package name"); }
+            pass.push("--as=" + args[i + 1]);
+            i <- i + 2;
+            $continue;
         } $elif (a == "--strict-hashes") {
             # every recorded hash is a SHA-256 and is checked
             words.push(a);
@@ -481,6 +490,18 @@ $fn: pkg_command(c: &mut Ctx, args: &$list[str]) -> int64 {
             c.passthrough <- 1;
         }
         $ret run_tool(c, "vpackage", &listing, c.json == 1);
+    }
+    $if (sub == "link" || sub == "unlink") {
+        $if (words.len() != 1) {
+            $ret bad_flag(c, "vetra pkg " + sub + " takes one argument");
+        }
+        $var: str proj <- c.root;
+        $if (proj.length == 0) { proj <- "."; }
+        $var: $list[str] lcmd <- [sub, "--project=" + proj, words[0]];
+        i <- 0;
+        $while (i < pass.len()) { lcmd.push(pass[i]); i <- i + 1; }
+        $if (c.json == 0) { c.passthrough <- 1; }
+        $ret run_tool(c, "vpackage", &lcmd, c.json == 1);
     }
     $var: bool change <- sub == "add" || sub == "remove";
     $var: bool raise <- sub == "update";

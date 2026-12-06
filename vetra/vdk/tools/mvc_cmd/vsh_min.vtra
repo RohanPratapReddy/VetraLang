@@ -1,0 +1,736 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# vsh_min: minimal native `.vsh` script interpreter compiled directly by mvc.
+# Runs Vetra `.vsh` scripts natively before compl/vcmd is built:
+#   - Comments: /* ... */, leading ';', inline ';;', line-1 '#!'
+#   - Expansion: #VAR, #{VAR}, #{VAR:-default}, #?, ##, #0..#9 (anti-dunder __*)
+#   - Vars/Env: NAME=val, SETENV NAME=val, SETOPT +errexit/-errexit +pipefail/-pipefail
+#   - Operators: &&, ||, multi-stage | pipes, <, >, >>, 2>, 2>&1
+#   - Built-ins: echo, cd, pwd, mkdir, rm, cp, mv, cat, test/[, true, false, exit
+#   - Bootstrap built-ins: build-compl, build-vcmd, bootstrap, handoff
+# ============================================================================
+
+$import: ./sys;
+$import: ./fs;
+$import: ./stages;
+
+# VshState offsets (256 bytes)
+$const: int64 VS_KEYS <- 0;      # ptr[256] var names
+$const: int64 VS_VALS <- 8;      # ptr[256] var values
+$const: int64 VS_EXPS <- 16;     # int64[256] 1 if exported via SETENV
+$const: int64 VS_NVAR <- 24;
+$const: int64 VS_LAST <- 32;     # last exit status (#?)
+$const: int64 VS_ERR <- 40;      # errexit (1=on)
+$const: int64 VS_PF <- 48;       # pipefail (1=on)
+$const: int64 VS_EXIT <- 56;     # 1 if exit requested
+$const: int64 VS_ECODE <- 64;    # exit code
+$const: int64 VS_SNAME <- 72;    # #0 script name
+$const: int64 VS_SARGC <- 80;    # ## script arg count
+$const: int64 VS_SARGV <- 88;    # ptr[] script positional args
+
+$fn: vs_new(ptr cx, ptr sname, int64 sargc, ptr sargv) -> ptr {
+    $var: ptr st <- mc_alloc(cx, 128);
+    mc_wrp(st, VS_KEYS, mc_alloc(cx, 256 * 8));
+    mc_wrp(st, VS_VALS, mc_alloc(cx, 256 * 8));
+    mc_wrp(st, VS_EXPS, mc_alloc(cx, 256 * 8));
+    mc_wr(st, VS_NVAR, 0);
+    mc_wr(st, VS_LAST, 0);
+    mc_wr(st, VS_ERR, 0);
+    mc_wr(st, VS_PF, 0);
+    mc_wr(st, VS_EXIT, 0);
+    mc_wr(st, VS_ECODE, 0);
+    mc_wrp(st, VS_SNAME, sname);
+    mc_wr(st, VS_SARGC, sargc);
+    mc_wrp(st, VS_SARGV, sargv);
+    $ret st;
+}
+
+$fn: vs_is_id_ch(int64 b) -> bool {
+    $ret (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95;
+}
+
+$fn: vs_valid_name(ptr name) -> bool {
+    $var: int64 n <- mc_len(name);
+    $if (n == 0) { $ret false; }
+    $if (n >= 2 && load_u8(name) == 95 && load_u8(name + 1) == 95) { $ret false; } # anti-dunder __*
+    $var: int64 b0 <- load_u8(name) as int64;
+    $if (!((b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122) || b0 == 95)) { $ret false; }
+    $var: int64 i <- 1;
+    $while (i < n) {
+        $if (!vs_is_id_ch(load_u8(name + i) as int64)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: vs_set_var(ptr st, ptr k, ptr v, int64 exp) -> bool {
+    $if (!vs_valid_name(k)) {
+        mc_err("[mvc-cmd:vsh] invalid or protected variable name: ");
+        mc_err(k);
+        mc_err("\n");
+        $ret false;
+    }
+    $var: ptr keys <- mc_rdp(st, VS_KEYS);
+    $var: ptr vals <- mc_rdp(st, VS_VALS);
+    $var: ptr exps <- mc_rdp(st, VS_EXPS);
+    $var: int64 n <- mc_rd(st, VS_NVAR);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (mc_eq(mc_rdp(keys, i * 8), k)) {
+            mc_wrp(vals, i * 8, v);
+            $if (exp != 0) { mc_wr(exps, i * 8, 1); }
+            $ret true;
+        }
+        i <- i + 1;
+    }
+    $if (n < 256) {
+        mc_wrp(keys, n * 8, k);
+        mc_wrp(vals, n * 8, v);
+        mc_wr(exps, n * 8, exp);
+        mc_wr(st, VS_NVAR, n + 1);
+    }
+    $ret true;
+}
+
+$fn: vs_get_var(ptr cx, ptr st, ptr k) -> ptr {
+    $if (mc_eq(k, "?")) { $ret mc_i64_str(cx, mc_rd(st, VS_LAST)); }
+    $if (mc_eq(k, "#")) { $ret mc_i64_str(cx, mc_rd(st, VS_SARGC)); }
+    $if (mc_eq(k, "0")) { $ret mc_rdp(st, VS_SNAME); }
+    $if (mc_len(k) == 1 && load_u8(k) >= 49 && load_u8(k) <= 57) {
+        $var: int64 idx <- (load_u8(k) as int64) - 49;
+        $if (idx < mc_rd(st, VS_SARGC)) { $ret mc_rdp(mc_rdp(st, VS_SARGV), idx * 8); }
+        $ret "";
+    }
+    $var: ptr keys <- mc_rdp(st, VS_KEYS);
+    $var: ptr vals <- mc_rdp(st, VS_VALS);
+    $var: int64 n <- mc_rd(st, VS_NVAR);
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $if (mc_eq(mc_rdp(keys, i * 8), k)) { $ret mc_rdp(vals, i * 8); }
+        i <- i + 1;
+    }
+    $var: ptr ev <- mc_env_get(mc_rdp(cx, MC_ENVP), k);
+    $if (ev as int64 != 0) { $ret ev; }
+    $ret "";
+}
+
+$fn: vs_build_envp(ptr cx, ptr st) -> ptr {
+    $var: ptr base <- mc_rdp(cx, MC_ENVP);
+    $var: ptr out <- mc_alloc(cx, 1024 * 8);
+    $var: int64 oc <- 0;
+    $var: int64 i <- 0;
+    $loop {
+        $var: ptr e <- mc_rdp(base, i * 8);
+        $if (e as int64 == 0 || oc >= 760) { $break; }
+        mc_wrp(out, oc * 8, e);
+        oc <- oc + 1;
+        i <- i + 1;
+    }
+    $var: ptr keys <- mc_rdp(st, VS_KEYS);
+    $var: ptr vals <- mc_rdp(st, VS_VALS);
+    $var: ptr exps <- mc_rdp(st, VS_EXPS);
+    $var: int64 nv <- mc_rd(st, VS_NVAR);
+    i <- 0;
+    $while (i < nv && oc < 1020) {
+        $if (mc_rd(exps, i * 8) != 0) {
+            $var: ptr k <- mc_rdp(keys, i * 8);
+            $var: ptr kv <- mc_cat3(cx, k, "=", mc_rdp(vals, i * 8));
+            $var: int64 kl <- mc_len(k);
+            $var: int64 j <- 0;
+            $var: int64 replaced <- 0;
+            $while (j < oc) {
+                $var: ptr cur <- mc_rdp(out, j * 8);
+                $if (mc_starts(cur, k) && load_u8(cur + kl) == 61) {
+                    mc_wrp(out, j * 8, kv);
+                    replaced <- 1;
+                    $break;
+                }
+                j <- j + 1;
+            }
+            $if (replaced == 0) {
+                mc_wrp(out, oc * 8, kv);
+                oc <- oc + 1;
+            }
+        }
+        i <- i + 1;
+    }
+    mc_wr(out, oc * 8, 0);
+    $ret out;
+}
+
+# Strip /* ... */ block comments, line-1 #! shebang, leading ';', and inline ';;' (respecting quotes)
+$fn: vs_strip_comments(ptr cx, ptr src, int64 n) -> ptr {
+    $var: ptr out <- mc_alloc(cx, n + 16);
+    $var: int64 o <- 0;
+    $var: int64 i <- 0;
+    $if (n >= 2 && load_u8(src) == 35 && load_u8(src + 1) == 33) {
+        $while (i < n && load_u8(src + i) != 10) { i <- i + 1; }
+    }
+    $var: int64 q <- 0; # 0=none, 1=single, 2=double
+    $var: int64 at_sol <- 1;
+    $while (i < n) {
+        $var: int64 b <- load_u8(src + i) as int64;
+        $if (q == 0) {
+            $if (b == 47 && i + 1 < n && load_u8(src + i + 1) == 42) {
+                i <- i + 2;
+                $while (i + 1 < n && !(load_u8(src + i) == 42 && load_u8(src + i + 1) == 47)) {
+                    $if (load_u8(src + i) == 10) { store_u8(out + o, 10); o <- o + 1; }
+                    i <- i + 1;
+                }
+                $if (i + 1 < n) { i <- i + 2; }
+                $continue;
+            }
+            $if (at_sol == 1 && b == 59) {
+                $while (i < n && load_u8(src + i) != 10) { i <- i + 1; }
+                $continue;
+            }
+            $if (b == 59 && i + 1 < n && load_u8(src + i + 1) == 59) {
+                $while (i < n && load_u8(src + i) != 10) { i <- i + 1; }
+                $continue;
+            }
+            $if (b == 39) { q <- 1; at_sol <- 0; }
+            $else $if (b == 34) { q <- 2; at_sol <- 0; }
+            $else $if (b == 10) { at_sol <- 1; }
+            $else $if (b != 32 && b != 9 && b != 13) { at_sol <- 0; }
+        } $else $if (q == 1) {
+            $if (b == 39) { q <- 0; }
+        } $else {
+            $if (b == 92 && i + 1 < n) {
+                store_u8(out + o, b as uint8); o <- o + 1;
+                i <- i + 1;
+                store_u8(out + o, load_u8(src + i)); o <- o + 1;
+                i <- i + 1;
+                $continue;
+            }
+            $if (b == 34) { q <- 0; }
+        }
+        store_u8(out + o, b as uint8); o <- o + 1;
+        i <- i + 1;
+    }
+    store_u8(out + o, 0);
+    $ret out;
+}
+
+# Expand #VAR, #{VAR}, #{VAR:-default}, #?, ##, #0..#9 inside a non-single-quoted segment
+$fn: vs_expand_seg(ptr cx, ptr st, ptr s, int64 n) -> ptr {
+    $var: ptr out <- mc_alloc(cx, n * 4 + 256);
+    $var: int64 o <- 0;
+    $var: int64 i <- 0;
+    $while (i < n) {
+        $var: int64 b <- load_u8(s + i) as int64;
+        $if (b == 35 && i + 1 < n) {
+            $var: int64 nx <- load_u8(s + i + 1) as int64;
+            $if (nx == 123) {
+                # #{VAR} or #{VAR:-default}
+                $var: int64 ks <- i + 2;
+                $var: int64 p <- ks;
+                $while (p < n && load_u8(s + p) != 125) { p <- p + 1; }
+                $if (p < n) {
+                    $var: int64 colon <- ks;
+                    $while (colon + 1 < p && !(load_u8(s + colon) == 58 && load_u8(s + colon + 1) == 45)) { colon <- colon + 1; }
+                    $var: ptr val <- "";
+                    $if (colon + 1 < p) {
+                        $var: ptr k <- mc_dup(cx, s + ks, colon - ks);
+                        val <- vs_get_var(cx, st, k);
+                        $if (mc_len(val) == 0) { val <- mc_dup(cx, s + colon + 2, p - (colon + 2)); }
+                    } $else {
+                        val <- vs_get_var(cx, st, mc_dup(cx, s + ks, p - ks));
+                    }
+                    $var: int64 vl <- mc_len(val);
+                    mc_copy(out + o, val, vl); o <- o + vl;
+                    i <- p + 1;
+                    $continue;
+                }
+            } $else $if (nx == 63 || nx == 35 || (nx >= 48 && nx <= 57)) {
+                $var: ptr val <- vs_get_var(cx, st, mc_dup(cx, s + i + 1, 1));
+                $var: int64 vl <- mc_len(val);
+                mc_copy(out + o, val, vl); o <- o + vl;
+                i <- i + 2;
+                $continue;
+            } $else $if ((nx >= 65 && nx <= 90) || (nx >= 97 && nx <= 122) || nx == 95) {
+                $var: int64 ks <- i + 1;
+                $var: int64 ke <- ks;
+                $while (ke < n && vs_is_id_ch(load_u8(s + ke) as int64)) { ke <- ke + 1; }
+                $var: ptr val <- vs_get_var(cx, st, mc_dup(cx, s + ks, ke - ks));
+                $var: int64 vl <- mc_len(val);
+                mc_copy(out + o, val, vl); o <- o + vl;
+                i <- ke;
+                $continue;
+            }
+        }
+        store_u8(out + o, b as uint8); o <- o + 1;
+        i <- i + 1;
+    }
+    store_u8(out + o, 0);
+    $ret out;
+}
+
+# Tokenize a single command line into tokens (toks[] + is_op[] where 1 = operator token)
+# Returns token count
+$fn: vs_tokenize_line(ptr cx, ptr st, ptr line, int64 n, ptr toks, ptr is_op) -> int64 {
+    $var: int64 nt <- 0;
+    $var: int64 i <- 0;
+    $while (i < n && nt < 250) {
+        $while (i < n && (load_u8(line + i) == 32 || load_u8(line + i) == 9 || load_u8(line + i) == 13)) { i <- i + 1; }
+        $if (i >= n) { $break; }
+        $var: int64 b <- load_u8(line + i) as int64;
+        # Two-char operators: &&, ||, >>
+        $if (b == 38 && i + 1 < n && load_u8(line + i + 1) == 38) {
+            mc_wrp(toks, nt * 8, "&&"); mc_wr(is_op, nt * 8, 1); nt <- nt + 1; i <- i + 2; $continue;
+        }
+        $if (b == 124 && i + 1 < n && load_u8(line + i + 1) == 124) {
+            mc_wrp(toks, nt * 8, "||"); mc_wr(is_op, nt * 8, 1); nt <- nt + 1; i <- i + 2; $continue;
+        }
+        $if (b == 62 && i + 1 < n && load_u8(line + i + 1) == 62) {
+            mc_wrp(toks, nt * 8, ">>"); mc_wr(is_op, nt * 8, 1); nt <- nt + 1; i <- i + 2; $continue;
+        }
+        # 2>&1 and 2>
+        $if (b == 50 && i + 3 < n && load_u8(line + i + 1) == 62 && load_u8(line + i + 2) == 38 && load_u8(line + i + 3) == 49) {
+            mc_wrp(toks, nt * 8, "2>&1"); mc_wr(is_op, nt * 8, 1); nt <- nt + 1; i <- i + 4; $continue;
+        }
+        $if (b == 50 && i + 1 < n && load_u8(line + i + 1) == 62) {
+            mc_wrp(toks, nt * 8, "2>"); mc_wr(is_op, nt * 8, 1); nt <- nt + 1; i <- i + 2; $continue;
+        }
+        # Single-char operators: |, >, <
+        $if (b == 124 || b == 62 || b == 60) {
+            mc_wrp(toks, nt * 8, mc_dup(cx, line + i, 1)); mc_wr(is_op, nt * 8, 1); nt <- nt + 1; i <- i + 1; $continue;
+        }
+        # Word (may combine bare, '...', and "..." parts)
+        $var: ptr wbuf <- mc_alloc(cx, n * 4 + 256);
+        $var: int64 wo <- 0;
+        $while (i < n) {
+            $var: int64 ch <- load_u8(line + i) as int64;
+            $if (ch == 32 || ch == 9 || ch == 13 || ch == 124 || ch == 62 || ch == 60) { $break; }
+            $if (ch == 38 && i + 1 < n && load_u8(line + i + 1) == 38) { $break; }
+            $if (ch == 39) {
+                i <- i + 1;
+                $while (i < n && load_u8(line + i) != 39) {
+                    store_u8(wbuf + wo, load_u8(line + i)); wo <- wo + 1;
+                    i <- i + 1;
+                }
+                $if (i < n) { i <- i + 1; }
+                $continue;
+            }
+            $if (ch == 34) {
+                i <- i + 1;
+                $var: ptr dtmp <- mc_alloc(cx, n + 16);
+                $var: int64 dn <- 0;
+                $while (i < n && load_u8(line + i) != 34) {
+                    $if (load_u8(line + i) == 92 && i + 1 < n) {
+                        i <- i + 1;
+                        $var: int64 esc <- load_u8(line + i) as int64;
+                        $if (esc == 110) { store_u8(dtmp + dn, 10); }
+                        $else $if (esc == 116) { store_u8(dtmp + dn, 9); }
+                        $else { store_u8(dtmp + dn, esc as uint8); }
+                        dn <- dn + 1; i <- i + 1;
+                        $continue;
+                    }
+                    store_u8(dtmp + dn, load_u8(line + i)); dn <- dn + 1;
+                    i <- i + 1;
+                }
+                $if (i < n) { i <- i + 1; }
+                $var: ptr exp <- vs_expand_seg(cx, st, dtmp, dn);
+                $var: int64 el <- mc_len(exp);
+                mc_copy(wbuf + wo, exp, el); wo <- wo + el;
+                $continue;
+            }
+            $var: int64 bs <- i;
+            $while (i < n) {
+                $var: int64 c2 <- load_u8(line + i) as int64;
+                $if (c2 == 32 || c2 == 9 || c2 == 13 || c2 == 39 || c2 == 34 || c2 == 124 || c2 == 62 || c2 == 60) { $break; }
+                $if (c2 == 38 && i + 1 < n && load_u8(line + i + 1) == 38) { $break; }
+                i <- i + 1;
+            }
+            $var: ptr bexp <- vs_expand_seg(cx, st, line + bs, i - bs);
+            $var: int64 bl <- mc_len(bexp);
+            mc_copy(wbuf + wo, bexp, bl); wo <- wo + bl;
+        }
+        store_u8(wbuf + wo, 0);
+        mc_wrp(toks, nt * 8, wbuf);
+        mc_wr(is_op, nt * 8, 0);
+        nt <- nt + 1;
+    }
+    $ret nt;
+}
+
+# Built-in command dispatcher; returns -1 if not a built-in, else exit code 0..255
+$fn: vs_run_builtin(ptr cx, ptr st, int64 argc, ptr argv) -> int64 {
+    $if (argc == 0) { $ret 0; }
+    $var: ptr cmd <- mc_rdp(argv, 0);
+
+    # Assignment NAME=val
+    $if (argc == 1) {
+        $var: int64 eq <- 0;
+        $var: int64 cl <- mc_len(cmd);
+        $while (eq < cl && load_u8(cmd + eq) != 61) { eq <- eq + 1; }
+        $if (eq > 0 && eq < cl) {
+            $var: ptr k <- mc_dup(cx, cmd, eq);
+            $var: ptr v <- cmd + eq + 1;
+            $if (!vs_set_var(st, k, v, 0)) { $ret 2; }
+            $ret 0;
+        }
+    }
+
+    $if (mc_eq(cmd, "true")) { $ret 0; }
+    $if (mc_eq(cmd, "false")) { $ret 1; }
+    $if (mc_eq(cmd, "exit")) {
+        $var: int64 code <- 0;
+        $if (argc >= 2) { code <- mc_parse_i64(mc_rdp(argv, 8)); }
+        mc_wr(st, VS_EXIT, 1);
+        mc_wr(st, VS_ECODE, code);
+        $ret code;
+    }
+    $if (mc_eq(cmd, "SETENV")) {
+        $var: int64 i <- 1;
+        $while (i < argc) {
+            $var: ptr arg <- mc_rdp(argv, i * 8);
+            $var: int64 eq <- 0;
+            $var: int64 al <- mc_len(arg);
+            $while (eq < al && load_u8(arg + eq) != 61) { eq <- eq + 1; }
+            $if (eq == 0 || eq >= al) { mc_err("[mvc-cmd:vsh] SETENV expects NAME=VALUE\n"); $ret 2; }
+            $if (!vs_set_var(st, mc_dup(cx, arg, eq), arg + eq + 1, 1)) { $ret 2; }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "SETOPT")) {
+        $var: int64 i <- 1;
+        $while (i < argc) {
+            $var: ptr o <- mc_rdp(argv, i * 8);
+            $if (mc_eq(o, "+errexit")) { mc_wr(st, VS_ERR, 1); }
+            $else $if (mc_eq(o, "-errexit")) { mc_wr(st, VS_ERR, 0); }
+            $else $if (mc_eq(o, "+pipefail")) { mc_wr(st, VS_PF, 1); }
+            $else $if (mc_eq(o, "-pipefail")) { mc_wr(st, VS_PF, 0); }
+            $else { mc_err("[mvc-cmd:vsh] unknown SETOPT option: "); mc_err(o); mc_err("\n"); $ret 2; }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "echo")) {
+        $var: int64 nl <- 1;
+        $var: int64 i <- 1;
+        $if (argc >= 2 && mc_eq(mc_rdp(argv, 8), "-n")) { nl <- 0; i <- 2; }
+        $var: int64 first <- 1;
+        $while (i < argc) {
+            $if (first == 0) { mc_out(" "); }
+            mc_out(mc_rdp(argv, i * 8));
+            first <- 0;
+            i <- i + 1;
+        }
+        $if (nl == 1) { mc_out("\n"); }
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "pwd")) {
+        mc_out(mc_cwd(cx));
+        mc_out("\n");
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "cd")) {
+        $if (argc < 2) { $ret 0; }
+        $if ($sys_call(80, mc_rdp(argv, 8)) != 0) {
+            mc_err("[mvc-cmd:vsh] cd failed: "); mc_err(mc_rdp(argv, 8)); mc_err("\n");
+            $ret 1;
+        }
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "mkdir")) {
+        $var: int64 i <- 1;
+        $var: int64 mkp <- 0;
+        $if (argc >= 2 && mc_eq(mc_rdp(argv, 8), "-p")) { mkp <- 1; i <- 2; }
+        $while (i < argc) {
+            $var: ptr d <- mc_rdp(argv, i * 8);
+            $if (mkp == 1) { $if (!mc_mkdir_p(cx, d)) { $ret 1; } }
+            $else { $if ($sys_call(83, d, 493) != 0) { $ret 1; } }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "rm")) {
+        $var: int64 i <- 1;
+        $var: int64 force <- 0;
+        $if (argc >= 2 && (mc_eq(mc_rdp(argv, 8), "-f") || mc_eq(mc_rdp(argv, 8), "-rf"))) { force <- 1; i <- 2; }
+        $while (i < argc) {
+            $var: ptr p <- mc_rdp(argv, i * 8);
+            $var: int64 r <- $sys_call(87, p);
+            $if (r != 0) { r <- $sys_call(84, p); }
+            $if (r != 0 && force == 0) { $ret 1; }
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "cp")) {
+        $if (argc < 3) { $ret 2; }
+        $if (!mc_copy_file(cx, mc_rdp(argv, 8), mc_rdp(argv, 16), 420)) { $ret 1; }
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "mv")) {
+        $if (argc < 3) { $ret 2; }
+        $if ($sys_call(82, mc_rdp(argv, 8), mc_rdp(argv, 16)) != 0) { $ret 1; }
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "cat")) {
+        $if (argc == 1) {
+            $var: ptr buf <- mc_alloc(cx, 65536);
+            $loop {
+                $var: int64 n <- $sys_read(0, buf, 65536);
+                $if (n <= 0) { $break; }
+                mc_write_all(1, buf, n);
+            }
+            $ret 0;
+        }
+        $var: int64 i <- 1;
+        $while (i < argc) {
+            $var: ptr lb <- mc_alloc(cx, 8);
+            $var: ptr d <- mc_read_file(cx, mc_rdp(argv, i * 8), lb);
+            $if (d as int64 == 0) { $ret 1; }
+            mc_write_all(1, d, mc_rd(lb, 0));
+            i <- i + 1;
+        }
+        $ret 0;
+    }
+    $if (mc_eq(cmd, "test") || mc_eq(cmd, "[")) {
+        $var: int64 end <- argc;
+        $if (mc_eq(cmd, "[") && end > 1 && mc_eq(mc_rdp(argv, (end - 1) * 8), "]")) { end <- end - 1; }
+        $if (end == 3) {
+            $var: ptr op <- mc_rdp(argv, 8);
+            $var: ptr arg <- mc_rdp(argv, 16);
+            $if (mc_eq(op, "-e")) { $if (mc_exists(arg)) { $ret 0; } $ret 1; }
+            $if (mc_eq(op, "-f")) { $if (mc_stat_kind(cx, arg) == 1) { $ret 0; } $ret 1; }
+            $if (mc_eq(op, "-d")) { $if (mc_stat_kind(cx, arg) == 2) { $ret 0; } $ret 1; }
+            $if (mc_eq(op, "-x")) { $if (mc_is_exec(arg)) { $ret 0; } $ret 1; }
+            $if (mc_eq(op, "-z")) { $if (mc_len(arg) == 0) { $ret 0; } $ret 1; }
+            $if (mc_eq(op, "-n")) { $if (mc_len(arg) > 0) { $ret 0; } $ret 1; }
+        }
+        $if (end == 4) {
+            $var: ptr a <- mc_rdp(argv, 8);
+            $var: ptr op <- mc_rdp(argv, 16);
+            $var: ptr b <- mc_rdp(argv, 24);
+            $if (mc_eq(op, "=") || mc_eq(op, "==")) { $if (mc_eq(a, b)) { $ret 0; } $ret 1; }
+            $if (mc_eq(op, "!=")) { $if (!mc_eq(a, b)) { $ret 0; } $ret 1; }
+        }
+        $ret 1;
+    }
+    # Bootstrap built-ins callable natively from .vsh scripts
+    $if (mc_eq(cmd, "handoff") || mc_eq(cmd, "bootstrap") || mc_eq(cmd, "build-compl") || mc_eq(cmd, "build-vcmd")) {
+        $var: ptr self_exe <- mc_alloc(cx, 4096);
+        $var: int64 rl <- $sys_call(89, "/proc/self/exe", self_exe, 4095);
+        $if (rl <= 0) { $ret 127; }
+        store_u8(self_exe + rl, 0);
+        $var: ptr nav <- mc_alloc(cx, (argc + 2) * 8);
+        mc_wrp(nav, 0, self_exe);
+        $var: int64 i <- 0;
+        $while (i < argc) { mc_wrp(nav, (i + 1) * 8, mc_rdp(argv, i * 8)); i <- i + 1; }
+        mc_wr(nav, (argc + 1) * 8, 0);
+        $var: ptr envp <- vs_build_envp(cx, st);
+        $var: int64 pid <- $sys_call(57);
+        $if (pid < 0) { $ret 127; }
+        $if (pid == 0) { $sys_call(59, self_exe, nav, envp); $sys_exit(127); }
+        $var: ptr stb <- mc_alloc(cx, 16);
+        $sys_call(61, pid, stb, 0, 0);
+        $ret (load_i64(stb) >&s 8) & 255;
+    }
+    $ret 0 - 1;
+}
+
+# Execute a single stage [s..e) with optional redirections; in_fd/out_fd = -1 means inherit
+$fn: vs_exec_stage(ptr cx, ptr st, ptr toks, ptr is_op, int64 s, int64 e, int64 in_fd, int64 out_fd, int64 in_pipe) -> int64 {
+    $var: ptr argv <- mc_alloc(cx, 256 * 8);
+    $var: int64 argc <- 0;
+    $var: ptr redir_in <- 0 as ptr;
+    $var: ptr redir_out <- 0 as ptr;
+    $var: int64 redir_app <- 0;
+    $var: ptr redir_err <- 0 as ptr;
+    $var: int64 err_to_out <- 0;
+
+    $var: int64 i <- s;
+    $while (i < e) {
+        $var: ptr tk <- mc_rdp(toks, i * 8);
+        $var: int64 op <- mc_rd(is_op, i * 8);
+        $if (op == 1 && mc_eq(tk, "<") && i + 1 < e) { redir_in <- mc_rdp(toks, (i + 1) * 8); i <- i + 2; $continue; }
+        $if (op == 1 && mc_eq(tk, ">") && i + 1 < e) { redir_out <- mc_rdp(toks, (i + 1) * 8); redir_app <- 0; i <- i + 2; $continue; }
+        $if (op == 1 && mc_eq(tk, ">>") && i + 1 < e) { redir_out <- mc_rdp(toks, (i + 1) * 8); redir_app <- 1; i <- i + 2; $continue; }
+        $if (op == 1 && mc_eq(tk, "2>") && i + 1 < e) { redir_err <- mc_rdp(toks, (i + 1) * 8); i <- i + 2; $continue; }
+        $if (op == 1 && mc_eq(tk, "2>&1")) { err_to_out <- 1; i <- i + 1; $continue; }
+        mc_wrp(argv, argc * 8, tk);
+        argc <- argc + 1;
+        i <- i + 1;
+    }
+    mc_wr(argv, argc * 8, 0);
+    $if (argc == 0) { $ret 0; }
+
+    $var: bool has_redir <- (in_fd >= 0) || (out_fd >= 0) || (redir_in as int64 != 0) || (redir_out as int64 != 0) || (redir_err as int64 != 0) || (err_to_out != 0);
+    # Run stateful built-ins in-process when not piped and no redirection
+    $if (in_pipe == 0 && !has_redir) {
+        $var: int64 br <- vs_run_builtin(cx, st, argc, argv);
+        $if (br >= 0) { $ret br; }
+    }
+
+    # Fork for redirected/piped built-ins or external commands
+    $var: ptr envp <- vs_build_envp(cx, st);
+    $var: int64 pid <- $sys_call(57);
+    $if (pid < 0) { $ret 127; }
+    $if (pid == 0) {
+        $if (in_fd >= 0) { $sys_call(33, in_fd, 0); $sys_close(in_fd); }
+        $if (out_fd >= 0) { $sys_call(33, out_fd, 1); $sys_close(out_fd); }
+        $if (redir_in as int64 != 0) {
+            $var: int64 fd <- $sys_open(redir_in, 0, 0);
+            $if (fd < 0) { $sys_exit(1); }
+            $sys_call(33, fd, 0); $sys_close(fd);
+        }
+        $if (redir_out as int64 != 0) {
+            $var: int64 fl <- 577; # O_WRONLY|O_CREAT|O_TRUNC
+            $if (redir_app == 1) { fl <- 1089; } # O_WRONLY|O_CREAT|O_APPEND
+            $var: int64 fd <- $sys_open(redir_out, fl, 420);
+            $if (fd < 0) { $sys_exit(1); }
+            $sys_call(33, fd, 1); $sys_close(fd);
+        }
+        $if (redir_err as int64 != 0) {
+            $var: int64 fd <- $sys_open(redir_err, 577, 420);
+            $if (fd < 0) { $sys_exit(1); }
+            $sys_call(33, fd, 2); $sys_close(fd);
+        }
+        $if (err_to_out != 0) { $sys_call(33, 1, 2); }
+        $var: int64 br <- vs_run_builtin(cx, st, argc, argv);
+        $if (br >= 0) { $sys_exit(br); }
+        $var: ptr prog <- mc_resolve_bin(cx, envp, mc_rdp(argv, 0));
+        $sys_call(59, prog, argv, envp);
+        $sys_exit(127);
+    }
+    $if (in_pipe != 0) { $ret pid; }
+    $var: ptr stb <- mc_alloc(cx, 16);
+    $sys_call(61, pid, stb, 0, 0);
+    $ret (load_i64(stb) >&s 8) & 255;
+}
+
+# Execute a pipeline [s..e) containing 0 or more '|' operators
+$fn: vs_exec_pipeline(ptr cx, ptr st, ptr toks, ptr is_op, int64 s, int64 e) -> int64 {
+    $var: ptr st_s <- mc_alloc(cx, 64 * 8);
+    $var: ptr st_e <- mc_alloc(cx, 64 * 8);
+    $var: int64 nst <- 0;
+    $var: int64 cur <- s;
+    $var: int64 i <- s;
+    $while (i <= e) {
+        $var: bool is_bar <- (i < e) && (mc_rd(is_op, i * 8) == 1) && mc_eq(mc_rdp(toks, i * 8), "|");
+        $if (i == e || is_bar) {
+            $if (nst < 64) {
+                mc_wr(st_s, nst * 8, cur);
+                mc_wr(st_e, nst * 8, i);
+                nst <- nst + 1;
+            }
+            cur <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $if (nst == 0) { $ret 0; }
+    $if (nst == 1) {
+        $ret vs_exec_stage(cx, st, toks, is_op, mc_rd(st_s, 0), mc_rd(st_e, 0), 0 - 1, 0 - 1, 0);
+    }
+    $var: ptr pids <- mc_alloc(cx, 64 * 8);
+    $var: int64 prev_rd <- 0 - 1;
+    $var: int64 k <- 0;
+    $while (k < nst) {
+        $var: int64 wr_fd <- 0 - 1;
+        $var: int64 next_rd <- 0 - 1;
+        $if (k + 1 < nst) {
+            $var: ptr pfd <- mc_alloc(cx, 16);
+            $if ($sys_call(22, pfd) != 0) { $ret 1; } # pipe(2)
+            next_rd <- load_u32(pfd) as int64;
+            wr_fd <- load_u32(pfd + 4) as int64;
+        }
+        $var: int64 pid <- vs_exec_stage(cx, st, toks, is_op, mc_rd(st_s, k * 8), mc_rd(st_e, k * 8), prev_rd, wr_fd, 1);
+        mc_wr(pids, k * 8, pid);
+        $if (prev_rd >= 0) { $sys_close(prev_rd); }
+        $if (wr_fd >= 0) { $sys_close(wr_fd); }
+        prev_rd <- next_rd;
+        k <- k + 1;
+    }
+    $var: int64 last_rc <- 0;
+    $var: int64 pf_rc <- 0;
+    $var: ptr stb <- mc_alloc(cx, 16);
+    k <- 0;
+    $while (k < nst) {
+        $sys_call(61, mc_rd(pids, k * 8), stb, 0, 0);
+        $var: int64 rc <- (load_i64(stb) >&s 8) & 255;
+        last_rc <- rc;
+        $if (rc != 0) { pf_rc <- rc; }
+        k <- k + 1;
+    }
+    $if (mc_rd(st, VS_PF) != 0 && pf_rc != 0) { $ret pf_rc; }
+    $ret last_rc;
+}
+
+# Execute a single line with && / || short-circuit lists (expanding each clause lazily right before it runs)
+$fn: vs_exec_line(ptr cx, ptr st, ptr line, int64 n) -> int64 {
+    $var: int64 rc <- mc_rd(st, VS_LAST);
+    $var: int64 cond <- 0; # 0=always, 1=after &&, 2=after ||
+    $var: int64 cur <- 0;
+    $var: int64 i <- 0;
+    $var: int64 q <- 0; # 0=none, 1=single, 2=double
+    $while (i <= n) {
+        $var: int64 next_cond <- 0;
+        $if (i < n) {
+            $var: int64 b <- load_u8(line + i) as int64;
+            $if (q == 0) {
+                $if (b == 39) { q <- 1; }
+                $else $if (b == 34) { q <- 2; }
+                $else $if (b == 38 && i + 1 < n && load_u8(line + i + 1) == 38) { next_cond <- 1; }
+                $else $if (b == 124 && i + 1 < n && load_u8(line + i + 1) == 124) { next_cond <- 2; }
+            } $else $if (q == 1) {
+                $if (b == 39) { q <- 0; }
+            } $else {
+                $if (b == 92 && i + 1 < n) { i <- i + 2; $continue; }
+                $if (b == 34) { q <- 0; }
+            }
+        }
+        $if (i == n || next_cond != 0) {
+            $var: bool run_it <- (cond == 0) || (cond == 1 && rc == 0) || (cond == 2 && rc != 0);
+            $if (run_it && i > cur) {
+                $var: ptr toks <- mc_alloc(cx, 256 * 8);
+                $var: ptr is_op <- mc_alloc(cx, 256 * 8);
+                $var: int64 nt <- vs_tokenize_line(cx, st, line + cur, i - cur, toks, is_op);
+                $if (nt > 0) {
+                    rc <- vs_exec_pipeline(cx, st, toks, is_op, 0, nt);
+                    mc_wr(st, VS_LAST, rc);
+                    $if (mc_rd(st, VS_EXIT) != 0) { $ret mc_rd(st, VS_ECODE); }
+                }
+            }
+            cond <- next_cond;
+            $if (next_cond != 0) { i <- i + 2; cur <- i; $continue; }
+        }
+        i <- i + 1;
+    }
+    $ret rc;
+}
+
+$fn: vsh_min_run_text(ptr cx, ptr text, int64 text_len, ptr script_name, int64 s_argc, ptr s_argv) -> int64 {
+    $var: ptr st <- vs_new(cx, script_name, s_argc, s_argv);
+    $var: ptr clean <- vs_strip_comments(cx, text, text_len);
+    $var: int64 cn <- mc_len(clean);
+    $var: int64 rc <- 0;
+    $var: int64 pos <- 0;
+    $while (pos < cn) {
+        $var: int64 ls <- pos;
+        $while (pos < cn && load_u8(clean + pos) != 10) { pos <- pos + 1; }
+        $var: int64 le <- pos;
+        $if (pos < cn) { pos <- pos + 1; }
+        rc <- vs_exec_line(cx, st, clean + ls, le - ls);
+        $if (mc_rd(st, VS_EXIT) != 0) { $ret mc_rd(st, VS_ECODE); }
+        $if (mc_rd(st, VS_ERR) != 0 && rc != 0) { $ret rc; }
+    }
+    $ret rc;
+}
+
+$fn: vsh_min_run_file(ptr cx, ptr path, int64 s_argc, ptr s_argv) -> int64 {
+    $var: ptr lb <- mc_alloc(cx, 8);
+    $var: ptr data <- mc_read_file(cx, path, lb);
+    $if (data as int64 == 0) {
+        mc_err("[mvc-cmd:vsh] cannot read script: ");
+        mc_err(path);
+        mc_err("\n");
+        $ret 2;
+    }
+    $ret vsh_min_run_text(cx, data, mc_rd(lb, 0), path, s_argc, s_argv);
+}
+
+$export: $all;

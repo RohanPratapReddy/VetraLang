@@ -1,0 +1,132 @@
+# [$sync]: [$all]
+$lang: 6;
+# ============================================================================
+# keygen: Installer-owned single ML-DSA-87 (FIPS 204) installation key
+# generation, verification, and stripping during Stage 8 / verify / uninstall.
+# Replaces legacy manual vetra_key init and dual/hybrid key generation.
+# ============================================================================
+
+$import: ./sys;
+
+# Extracts the value of "key_id=<hex>" from install_key.public; returns "" if absent.
+$fn: kg_read_key_id(ptr cx, ptr pub_path) -> ptr {
+    $var: ptr lb <- in_alloc(cx, 8);
+    $var: ptr data <- in_read_file(cx, pub_path, lb);
+    $if (data as int64 == 0) { $ret ""; }
+    $var: int64 n <- in_rd(lb, 0);
+    $var: int64 pos <- 0;
+    $while (pos < n) {
+        $var: int64 ls <- pos;
+        $while (pos < n && load_u8(data + pos) != 10) { pos <- pos + 1; }
+        $var: int64 le <- pos;
+        $if (pos < n) { pos <- pos + 1; }
+        $if (le - ls > 7 && in_starts(data + ls, "key_id=")) {
+            $ret in_dup(cx, data + ls + 7, le - (ls + 7));
+        }
+    }
+    $ret "";
+}
+
+# Generates the unique ML-DSA-87 installation keypair under <prefix>/share/vetra/key.
+# Writes key_id pointer into out_id_slot (if non-null).
+$fn: kg_generate(ptr cx, ptr prefix, ptr pw_file, ptr dl_idx, ptr out_id_slot) -> int64 {
+    $var: ptr vk_bin <- in_join(cx, prefix, "bin/vetra_libexec/vetra_key");
+    $if (!in_is_exec(vk_bin)) {
+        in_log(cx, "Stage 8 (keygen): vetra_key not present (minimal build); skipping installation key");
+        $if (out_id_slot as int64 != 0) { in_wrp(out_id_slot, 0, ""); }
+        $ret 0;
+    }
+
+    $var: ptr key_dir <- in_join(cx, prefix, "share/vetra/key");
+    $if (!in_mkdir_p(cx, key_dir)) {
+        in_err("[vetra-installer] keygen: cannot create key directory\n");
+        $ret 1;
+    }
+    $sys_call(90, key_dir, 448); # chmod 0700
+
+    in_log(cx, in_cat2(cx, "Stage 8 (keygen): generating ML-DSA-87 installation key in ", key_dir));
+    $var: ptr av <- in_alloc(cx, 64);
+    $var: int64 k <- 0;
+    in_wrp(av, k * 8, vk_bin); k <- k + 1;
+    in_wrp(av, k * 8, "init"); k <- k + 1;
+    in_wrp(av, k * 8, in_cat2(cx, "--root=", prefix)); k <- k + 1;
+    in_wrp(av, k * 8, in_cat2(cx, "--keys=", key_dir)); k <- k + 1;
+    $if (dl_idx as int64 != 0) {
+        in_wrp(av, k * 8, in_cat2(cx, "--download-index=", dl_idx)); k <- k + 1;
+    }
+    in_wr(av, k * 8, 0);
+    $var: int64 rc <- in_spawn(cx, vk_bin, av, 0 as ptr, 0 as ptr);
+    $if (rc != 0) {
+        in_err("[vetra-installer] keygen: vetra_key init failed (exit ");
+        in_err(in_i64_str(cx, rc));
+        in_err(")\n");
+        $ret rc;
+    }
+
+    $if (pw_file as int64 != 0) {
+        in_log(cx, "Stage 8 (keygen): encrypting installation private key with password file");
+        $var: ptr avp <- in_alloc(cx, 64);
+        in_wrp(avp, 0, vk_bin);
+        in_wrp(avp, 8, "protect");
+        in_wrp(avp, 16, in_cat2(cx, "--root=", prefix));
+        in_wrp(avp, 24, in_cat2(cx, "--keys=", key_dir));
+        in_wrp(avp, 32, in_cat2(cx, "--password-file=", pw_file));
+        in_wr(avp, 40, 0);
+        rc <- in_spawn(cx, vk_bin, avp, 0 as ptr, 0 as ptr);
+        $if (rc != 0) {
+            in_err("[vetra-installer] keygen: vetra_key protect failed (exit ");
+            in_err(in_i64_str(cx, rc));
+            in_err(")\n");
+            $ret rc;
+        }
+    }
+
+    $var: ptr pub_p <- in_join(cx, key_dir, "install_key.public");
+    $var: ptr priv_p <- in_join(cx, key_dir, "install_key.private");
+    $var: ptr rec_p <- in_join(cx, key_dir, "record.txt");
+    $if (!in_exists(pub_p) || !in_exists(priv_p) || !in_exists(rec_p)) {
+        in_err("[vetra-installer] keygen: expected key files missing after init\n");
+        $ret 1;
+    }
+
+    $var: ptr kid <- kg_read_key_id(cx, pub_p);
+    $if (out_id_slot as int64 != 0) { in_wrp(out_id_slot, 0, kid); }
+    in_log(cx, in_cat2(cx, "Stage 8 (keygen): installation key ready, key_id=", kid));
+    $ret 0;
+}
+
+# Verifies that the installation key (if present) belongs to this host/prefix.
+$fn: kg_verify(ptr cx, ptr prefix, ptr work_dir) -> int64 {
+    $var: ptr vk_bin <- in_join(cx, prefix, "bin/vetra_libexec/vetra_key");
+    $var: ptr key_dir <- in_join(cx, prefix, "share/vetra/key");
+    $var: ptr priv_p <- in_join(cx, key_dir, "install_key.private");
+    $if (!in_is_exec(vk_bin) || !in_exists(priv_p)) { $ret 0; }
+    $var: ptr av <- in_alloc(cx, 48);
+    in_wrp(av, 0, vk_bin);
+    in_wrp(av, 8, "status");
+    in_wrp(av, 16, in_cat2(cx, "--root=", prefix));
+    in_wrp(av, 24, in_cat2(cx, "--keys=", key_dir));
+    in_wr(av, 32, 0);
+    $var: int64 rc <- in_spawn(cx, vk_bin, av, 0 as ptr, in_join(cx, work_dir, "verify_key.log"));
+    $if (rc != 0) {
+        in_err("[vetra-installer] verify failed: installation key status check\n");
+        $ret 1;
+    }
+    $ret 0;
+}
+
+# Strips the private installation key cleanly before uninstalling a prefix.
+$fn: kg_strip(ptr cx, ptr prefix) -> void {
+    $var: ptr vk_bin <- in_join(cx, prefix, "bin/vetra_libexec/vetra_key");
+    $var: ptr key_dir <- in_join(cx, prefix, "share/vetra/key");
+    $if (!in_is_exec(vk_bin) || !in_exists(key_dir)) { $ret; }
+    $var: ptr av <- in_alloc(cx, 48);
+    in_wrp(av, 0, vk_bin);
+    in_wrp(av, 8, "strip");
+    in_wrp(av, 16, in_cat2(cx, "--root=", prefix));
+    in_wrp(av, 24, in_cat2(cx, "--keys=", key_dir));
+    in_wr(av, 32, 0);
+    in_spawn(cx, vk_bin, av, 0 as ptr, 0 as ptr);
+}
+
+$export: $all;

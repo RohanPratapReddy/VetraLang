@@ -22,17 +22,8 @@ env:
   VETRA_ROOT: /opt/vetra
 
 jobs:
-  # installation keys: checked with throwaway keys; a release carries the tool, never a key (see release-key.yml)
-  key:
-    name: installation key
-    if: github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request'
-    uses: ./.github/workflows/release-key.yml
-    with:
-      ref: ${{ github.event.workflow_run.head_sha }}
-
   build:
     name: build and package Vetra
-    needs: key
     if: github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.event != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -42,7 +33,7 @@ jobs:
     outputs:
       tag: ${{ steps.ver.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
 
@@ -55,7 +46,7 @@ jobs:
           case "$version" in *[!0-9A-Za-z._-]*) echo "unsupported version branch name"; exit 1 ;; esac
           echo "tag=vetra-$version-$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v4
         with:
           name: vetra-toolchain
           path: toolchain
@@ -121,8 +112,8 @@ jobs:
         env:
           TAG: ${{ steps.ver.outputs.tag }}
         run: |
-          # every installation makes its own key; none may travel in a package
-          found=$(find "$VETRA_ROOT" \( -name '*.private' -o -path '*/vetrac/seal/key' \) -print)
+          # every installation makes its own key during vetra-installer install; none may travel in a package
+          found=$(find "$VETRA_ROOT" \( -name '*.private' -o -path '*/vetrac/seal/key' -o -path '*/share/vetra/key' \) -print)
           text=$(grep -rIl -x -e '-----BEGIN VETRA PRIVATE KEY-----' "$VETRA_ROOT" || true)
           if [ -n "$found$text" ]; then echo "::error title=key material in the package::$found $text"; exit 1; fi
           mkdir -p out
@@ -130,7 +121,7 @@ jobs:
           tar -C /opt --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner -cf - vetra | gzip -n > "out/$name"
           (cd out && sha256sum "$name" > SHA256SUMS && cat SHA256SUMS)
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v4
         with:
           name: vetra-release
           path: out/
@@ -143,7 +134,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v4
         with:
           name: vetra-release
           path: out
@@ -165,10 +156,9 @@ jobs:
             '' \
             'Install: sha256sum -c SHA256SUMS, then sudo tar -C /opt -xzf vetra-*.tar.gz (the binaries expect /opt/vetra).' \
             '' \
-            'Keys: no key is shipped. Make the installation key with: sudo /opt/vetra/bin/vetra_key init' \
-            'To sign your own libraries and sources, keep a key of your own: /opt/vetra/bin/vetra_key init --keys="$HOME/.vetra/key",' \
-            'then vetra_key sign FILE --keys="$HOME/.vetra/key". Share the output of vetra_key public --keys="$HOME/.vetra/key";' \
-            'others check with vetra_key verify FILE --public=YOURKEY. Never share install_key.private.' \
+            'Keys: no key is shipped. Run vetra-installer install to bootstrap and automatically generate this machine'\''s unique ML-DSA-87 installation key under <prefix>/share/vetra/key.' \
+            'To sign your own libraries and sources, use vetra keys sign FILE (or vetra_key sign FILE --keys="$HOME/.vetra/key"). Share the output of vetra keys public;' \
+            'others check with vetra keys verify FILE --public=YOURKEY. Never share install_key.private.' \
             'A key copied to another system, machine or container is replaced before it signs again. Before handing on a disk, virtual' \
             'machine or image, run vetra_key strip for every key folder: an exact clone of a whole disk cannot be detected.' \
             '' \

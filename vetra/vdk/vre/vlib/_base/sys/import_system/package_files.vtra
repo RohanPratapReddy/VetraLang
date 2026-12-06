@@ -16,6 +16,26 @@ $import: ../../fs/native;
 $import: ../../stdio/direct;
 
 $buf[uint8:16384] imp_res_buf;
+$buf[uint64:64] imp_walk_devs;
+$buf[uint64:64] imp_walk_inos;
+$var: uint64 imp_walk_seen <- 0;
+
+$fn:"imp_walk_mark"(str dir) -> bool {
+    $var: uint64 d <- 0;
+    $var: uint64 ino <- 0;
+    $if (fs_sc_stat_dev_ino(dir, true, &d, &ino) != 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $while (i < imp_walk_seen) {
+        $if (imp_walk_devs[i] == d && imp_walk_inos[i] == ino) { $ret false; }
+        i += 1;
+    }
+    $if (imp_walk_seen < 64) {
+        imp_walk_devs[imp_walk_seen] <- d;
+        imp_walk_inos[imp_walk_seen] <- ino;
+        imp_walk_seen += 1;
+    }
+    $ret true;
+}
 
 $fn:"imp_package_dir"(str dirs, str package, &[uint8] out, &uint64 n) -> int64 {
     $var: FsBackend b;
@@ -147,6 +167,8 @@ $fn:"imp_scan_dir"(str dir, str prefix, &[uint8] out, &uint64 n, bool recurse, u
     $var: uint64 cn <- 0;
     $var: uint64 pl <- 0;
     FsBackend_native(&b);
+    $if (depth == 0) { imp_walk_seen <- 0; }
+    $if (!imp_walk_mark(dir)) { $ret 0; }
     $if (fs_read_dir_sorted(&b, dir, list[0:4096], &total) < 0) { $ret 0; }
     $while (fs_dirent_next(list[0:4096], total, &at, &kind, &ent)) {
         $var: str stem <- ent;
@@ -154,7 +176,7 @@ $fn:"imp_scan_dir"(str dir, str prefix, &[uint8] out, &uint64 n, bool recurse, u
         $var: bool ok <- false;
         $if (imp_ends(ent, ".vtra") && ent.len > 5) {
             stem <- ent[0:ent.len - 5];
-            $if (!imp_same_bytes(stem, "vpi")) { ok <- true; }
+            $if (!imp_same_bytes(stem, "vpi") && imp_join(cand[0:1024], dir, ent, &cn) && fs_is_file(&b, cand[0:cn])) { ok <- true; }
         }
         $if (imp_join(cand[0:1024], dir, ent, &cn) && fs_is_dir(&b, cand[0:cn])) {
             $var: Arr[uint8:1024] unit;
@@ -215,7 +237,11 @@ $fn:"imp_walk_packages"(str dirs, str prefix, &[uint8] out, &uint64 n) -> int64 
 
 $fn:"imp_path_has"(str path, str dir) -> bool {
     $var: uint64 k <- 0;
-    $while (k < imp_path_count(path)) { $if (imp_same_bytes(imp_path_at(path, k), dir)) { $ret true; } k += 1; }
+    $while (k < imp_path_count(path)) {
+        $var: str cur <- imp_path_at(path, k);
+        $if (imp_same_bytes(cur, dir) || fs_sc_same_inode(cur, dir)) { $ret true; }
+        k += 1;
+    }
     $ret false;
 }
 

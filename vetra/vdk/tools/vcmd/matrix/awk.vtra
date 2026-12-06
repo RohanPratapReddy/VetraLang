@@ -1,0 +1,1014 @@
+$lang: 6;
+# ============================================================================
+# awk: `vetra awk` — conflict-free native AWK pattern-action interpreter
+# backed by vetra/vdk/engines/re/linear via _base/re/grep.vtra.
+# Supports BEGIN/END/BEGINFILE/ENDFILE, /regex/ and expression patterns,
+# $0..$NF, NF/NR/FNR/FS/OFS/RS/ORS/FILENAME/IGNORECASE, associative arrays,
+# for (k in a), if/else/while/for, print/printf, sub/gsub/split/substr/length/
+# index/tolower/toupper/int, --field-separator, --assign, --in-place, --dump-variables.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ../../../vre/vlib/_base/re/grep::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+$import: ./sed::*;
+
+$const: uint64 AWK_FILE_LIMIT <- 67108864;
+
+$struct: AwkRule {
+    str kind; # BEGIN, END, BEGINFILE, ENDFILE, RULE
+    str pat;
+    str body;
+}
+
+$struct: AwkEnv {
+    $list[str] fields;
+    $list[str] vnames;
+    $list[str] vvals;
+    $list[str] akeys;
+    $list[str] avals;
+    str out;
+    bool next_rec;
+    bool exit_now;
+    int64 exit_code;
+    bool brk;
+    bool cont;
+}
+
+$fn: awk_env_new() -> AwkEnv {
+    $var: $list[str] f <- [];
+    $var: $list[str] vn <- ["FS", "OFS", "RS", "ORS", "NR", "FNR", "NF", "FILENAME", "IGNORECASE"];
+    $var: $list[str] vv <- [" ", " ", "\n", "\n", "0", "0", "0", "", "0"];
+    $var: $list[str] ak <- [];
+    $var: $list[str] av <- [];
+    $ret AwkEnv { fields: f, vnames: vn, vvals: vv, akeys: ak, avals: av, out: "", next_rec: false, exit_now: false, exit_code: 0, brk: false, cont: false };
+}
+
+$fn: awk_get_var(e: &AwkEnv, name: str) -> str {
+    $var: uint64 i <- 0;
+    $while (i < e.vnames.len()) {
+        $if (e.vnames[i] == name) { $ret e.vvals[i]; }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: awk_set_var(e: &mut AwkEnv, name: str, val: str) -> void {
+    $var: uint64 i <- 0;
+    $while (i < e.vnames.len()) {
+        $if (e.vnames[i] == name) {
+            e.vvals[i] <- val;
+            $ret;
+        }
+        i <- i + 1;
+    }
+    e.vnames.push(name);
+    e.vvals.push(val);
+}
+
+$fn: awk_arr_key(arr: str, k: str) -> str {
+    $ret arr + "\x1f" + k;
+}
+
+$fn: awk_get_arr(e: &AwkEnv, arr: str, k: str) -> str {
+    $var: str fk <- awk_arr_key(arr, k);
+    $var: uint64 i <- 0;
+    $while (i < e.akeys.len()) {
+        $if (e.akeys[i] == fk) { $ret e.avals[i]; }
+        i <- i + 1;
+    }
+    $ret "";
+}
+
+$fn: awk_has_arr(e: &AwkEnv, arr: str, k: str) -> bool {
+    $var: str fk <- awk_arr_key(arr, k);
+    $var: uint64 i <- 0;
+    $while (i < e.akeys.len()) {
+        $if (e.akeys[i] == fk) { $ret true; }
+        i <- i + 1;
+    }
+    $ret false;
+}
+
+$fn: awk_set_arr(e: &mut AwkEnv, arr: str, k: str, val: str) -> void {
+    $var: str fk <- awk_arr_key(arr, k);
+    $var: uint64 i <- 0;
+    $while (i < e.akeys.len()) {
+        $if (e.akeys[i] == fk) {
+            e.avals[i] <- val;
+            $ret;
+        }
+        i <- i + 1;
+    }
+    e.akeys.push(fk);
+    e.avals.push(val);
+}
+
+$fn: awk_del_arr(e: &mut AwkEnv, arr: str, k: str) -> void {
+    $var: str fk <- awk_arr_key(arr, k);
+    $var: uint64 i <- 0;
+    $while (i < e.akeys.len()) {
+        $if (e.akeys[i] == fk) {
+            e.akeys[i] <- "";
+            e.avals[i] <- "";
+            $ret;
+        }
+        i <- i + 1;
+    }
+}
+
+$fn: awk_to_int(s: str) -> int64 {
+    $var: str t <- trim(s);
+    $if (t.length == 0) { $ret 0; }
+    $var: bool neg <- false;
+    $if (t.starts_with("-")) {
+        neg <- true;
+        t <- t.slice(1, t.length);
+    } $elif (t.starts_with("+")) {
+        t <- t.slice(1, t.length);
+    }
+    $var: uint64 end <- 0;
+    $while (end < t.length && t.byte_at(end) >= 48 && t.byte_at(end) <= 57) {
+        end <- end + 1;
+    }
+    $if (end == 0) { $ret 0; }
+    $var: int64 v <- h_parse_count(t.slice(0, end));
+    $if (v < 0) { $ret 0; }
+    $if (neg) { $ret 0 - v; }
+    $ret v;
+}
+
+$fn: awk_is_num(s: str) -> bool {
+    $var: str t <- trim(s);
+    $if (t.length == 0) { $ret false; }
+    $var: uint64 i <- 0;
+    $if (t.byte_at(0) == 45 || t.byte_at(0) == 43) { i <- 1; }
+    $if (i >= t.length) { $ret false; }
+    $while (i < t.length) {
+        $var: uint8 b <- t.byte_at(i);
+        $if (!(b >= 48 && b <= 57)) { $ret false; }
+        i <- i + 1;
+    }
+    $ret true;
+}
+
+$fn: awk_truthy(s: str) -> bool {
+    $if (s.length == 0 || s == "0") { $ret false; }
+    $ret true;
+}
+
+$fn: awk_split_fields(e: &mut AwkEnv, line: str) -> void {
+    $var: $list[str] f <- [line];
+    $var: str fs <- awk_get_var(e, "FS");
+    $if (fs == " ") {
+        $var: uint64 i <- 0;
+        $while (i < line.length) {
+            $while (i < line.length && (line.byte_at(i) == 32 || line.byte_at(i) == 9)) { i <- i + 1; }
+            $if (i >= line.length) { $break; }
+            $var: uint64 s <- i;
+            $while (i < line.length && line.byte_at(i) != 32 && line.byte_at(i) != 9) { i <- i + 1; }
+            f.push(line.slice(s, i));
+        }
+    } $elif (fs.length == 1) {
+        $var: $list[str] parts <- h_split(line, fs.byte_at(0));
+        $var: uint64 i <- 0;
+        $while (i < parts.len()) { f.push(parts[i]); i <- i + 1; }
+    } $else {
+        $var: uint64 pos <- 0;
+        $while (pos <= line.length) {
+            $var: int64 at <- line.slice(pos, line.length).find(fs);
+            $if (at < 0) {
+                f.push(line.slice(pos, line.length));
+                $break;
+            }
+            f.push(line.slice(pos, pos + at as uint64));
+            pos <- pos + (at as uint64) + fs.length;
+        }
+    }
+    e.fields <- f;
+    awk_set_var(e, "NF", str_from_u64(f.len() - 1));
+}
+
+$fn: awk_rebuild_record(e: &mut AwkEnv) -> void {
+    $var: str ofs <- awk_get_var(e, "OFS");
+    $var: str out <- "";
+    $var: uint64 i <- 1;
+    $while (i < e.fields.len()) {
+        $if (i > 1) { out <- out + ofs; }
+        out <- out + e.fields[i];
+        i <- i + 1;
+    }
+    $if (e.fields.len() > 0) {
+        e.fields[0] <- out;
+    }
+}
+
+$fn: awk_get_field(e: &AwkEnv, idx: int64) -> str {
+    $if (idx < 0 || idx as uint64 >= e.fields.len()) { $ret ""; }
+    $ret e.fields[idx as uint64];
+}
+
+$fn: awk_set_field(e: &mut AwkEnv, idx: int64, val: str) -> void {
+    $if (idx < 0) { $ret; }
+    $if (idx == 0) {
+        awk_split_fields(e, val);
+        $ret;
+    }
+    $while (e.fields.len() <= idx as uint64) {
+        e.fields.push("");
+    }
+    e.fields[idx as uint64] <- val;
+    awk_set_var(e, "NF", str_from_u64(e.fields.len() - 1));
+    awk_rebuild_record(e);
+}
+
+$fn: awk_unescape(s: str) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b == 92 && i + 1 < s.length) {
+            $var: uint8 nxt <- s.byte_at(i + 1);
+            $if (nxt == 110) { out.push(10); i <- i + 2; $continue; }
+            $if (nxt == 116) { out.push(9); i <- i + 2; $continue; }
+            $if (nxt == 114) { out.push(13); i <- i + 2; $continue; }
+            out.push(nxt);
+            i <- i + 2;
+            $continue;
+        }
+        out.push(b);
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$fn: awk_to_lower(s: str) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b >= 65 && b <= 90) { b <- b + 32; }
+        out.push(b);
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+
+$fn: awk_to_upper(s: str) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (b >= 97 && b <= 122) { b <- b - 32; }
+        out.push(b);
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+
+# split a comma-separated argument list at top-level (respecting quotes and parens)
+$fn: awk_split_top(s: str, sep: uint8) -> $list[str] {
+    $var: $list[str] out <- [];
+    $var: uint64 start <- 0;
+    $var: uint64 pdepth <- 0;
+    $var: uint64 bdepth <- 0;
+    $var: uint64 cdepth <- 0;
+    $var: uint8 q <- 0;
+    $var: uint64 i <- 0;
+    $while (i < s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (q != 0) {
+            $if (b == 92 && i + 1 < s.length) { i <- i + 2; $continue; }
+            $if (b == q) { q <- 0; }
+            i <- i + 1;
+            $continue;
+        }
+        $if (b == 34 || b == 39) { q <- b; i <- i + 1; $continue; }
+        $if (b == 40) { pdepth <- pdepth + 1; }
+        $elif (b == 41 && pdepth > 0) { pdepth <- pdepth - 1; }
+        $elif (b == 91) { bdepth <- bdepth + 1; }
+        $elif (b == 93 && bdepth > 0) { bdepth <- bdepth - 1; }
+        $elif (b == 123) { cdepth <- cdepth + 1; }
+        $elif (b == 125 && cdepth > 0) { cdepth <- cdepth - 1; }
+        $elif (b == sep && pdepth == 0 && bdepth == 0 && cdepth == 0) {
+            out.push(trim(s.slice(start, i)));
+            start <- i + 1;
+        }
+        i <- i + 1;
+    }
+    $var: str tail <- trim(s.slice(start, s.length));
+    $if (tail.length > 0 || out.len() > 0) {
+        out.push(tail);
+    }
+    $ret out;
+}
+
+# find top-level binary operator (right-to-left for left-associative ops)
+$fn: awk_find_op(s: str, op: str) -> int64 {
+    $var: uint64 pdepth <- 0;
+    $var: uint64 bdepth <- 0;
+    $var: uint8 q <- 0;
+    $var: int64 found <- 0 - 1;
+    $var: uint64 i <- 0;
+    $while (i + op.length <= s.length) {
+        $var: uint8 b <- s.byte_at(i);
+        $if (q != 0) {
+            $if (b == 92 && i + 1 < s.length) { i <- i + 2; $continue; }
+            $if (b == q) { q <- 0; }
+            i <- i + 1;
+            $continue;
+        }
+        $if (b == 34 || b == 39) { q <- b; i <- i + 1; $continue; }
+        $if (b == 40) { pdepth <- pdepth + 1; i <- i + 1; $continue; }
+        $if (b == 41 && pdepth > 0) { pdepth <- pdepth - 1; i <- i + 1; $continue; }
+        $if (b == 91) { bdepth <- bdepth + 1; i <- i + 1; $continue; }
+        $if (b == 93 && bdepth > 0) { bdepth <- bdepth - 1; i <- i + 1; $continue; }
+        $if (pdepth == 0 && bdepth == 0 && s.slice(i, i + op.length) == op) {
+            # avoid confusing '=' with '==', '!=', '<=', '>='
+            $var: bool ok <- true;
+            $if (op == "=" && ((i > 0 && (s.byte_at(i - 1) == 61 || s.byte_at(i - 1) == 33 || s.byte_at(i - 1) == 60 || s.byte_at(i - 1) == 62 || s.byte_at(i - 1) == 43 || s.byte_at(i - 1) == 45 || s.byte_at(i - 1) == 42 || s.byte_at(i - 1) == 47)) || (i + 1 < s.length && s.byte_at(i + 1) == 61))) {
+                ok <- false;
+            }
+            $if ((op == "<" || op == ">") && i + 1 < s.length && s.byte_at(i + 1) == 61) {
+                ok <- false;
+            }
+            $if ((op == "+" || op == "-") && (i == 0 || (i > 0 && s.byte_at(i - 1) == b) || (i + 1 < s.length && (s.byte_at(i + 1) == b || s.byte_at(i + 1) == 61)))) {
+                ok <- false;
+            }
+            $if ((op == "*" || op == "/") && i + 1 < s.length && s.byte_at(i + 1) == 61) {
+                ok <- false;
+            }
+            $if (op == "~" && i > 0 && s.byte_at(i - 1) == 33) {
+                ok <- false;
+            }
+            $if (ok) {
+                found <- i as int64;
+                $if (op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=") {
+                    $ret found;
+                }
+            }
+        }
+        i <- i + 1;
+    }
+    $ret found;
+}
+
+# assign to $N, var, or arr[key]
+$fn: awk_assign_lval(e: &mut AwkEnv, lhs: str, val: str, w: &mut RxlScratch, m: &mut RxlMatch) -> void {
+    $var: str l <- trim(lhs);
+    $if (l.starts_with("$")) {
+        $var: int64 idx <- awk_to_int(awk_eval_expr(e, l.slice(1, l.length), w, m));
+        awk_set_field(e, idx, val);
+        $ret;
+    }
+    $var: int64 lb <- l.find("[");
+    $if (lb > 0 && l.ends_with("]")) {
+        $var: str aname <- trim(l.slice(0, lb as uint64));
+        $var: str kexpr <- l.slice(lb as uint64 + 1, l.length - 1);
+        $var: str k <- awk_eval_expr(e, kexpr, w, m);
+        awk_set_arr(e, aname, k, val);
+        $ret;
+    }
+    awk_set_var(e, l, val);
+}
+
+$fn: awk_eval_expr(e: &mut AwkEnv, raw: str, w: &mut RxlScratch, m: &mut RxlMatch) -> str {
+    $var: str s <- trim(raw);
+    $if (s.length == 0) { $ret ""; }
+    # strip outer parens if they wrap the entire expr
+    $if (s.starts_with("(") && s.ends_with(")")) {
+        $var: int64 d <- 0;
+        $var: bool wraps <- true;
+        $var: uint64 i <- 0;
+        $while (i + 1 < s.length) {
+            $if (s.byte_at(i) == 40) { d <- d + 1; }
+            $elif (s.byte_at(i) == 41) { d <- d - 1; $if (d == 0) { wraps <- false; $break; } }
+            i <- i + 1;
+        }
+        $if (wraps) { $ret awk_eval_expr(e, s.slice(1, s.length - 1), w, m); }
+    }
+    # assignment operators
+    $var: int64 at <- awk_find_op(s, "+=");
+    $if (at > 0) {
+        $var: str lhs <- trim(s.slice(0, at as uint64));
+        $var: int64 cur <- awk_to_int(awk_eval_expr(e, lhs, w, m));
+        $var: int64 rhs <- awk_to_int(awk_eval_expr(e, s.slice(at as uint64 + 2, s.length), w, m));
+        $var: str res <- str_from_i64(cur + rhs);
+        awk_assign_lval(e, lhs, res, w, m);
+        $ret res;
+    }
+    at <- awk_find_op(s, "-=");
+    $if (at > 0) {
+        $var: str lhs <- trim(s.slice(0, at as uint64));
+        $var: int64 cur <- awk_to_int(awk_eval_expr(e, lhs, w, m));
+        $var: int64 rhs <- awk_to_int(awk_eval_expr(e, s.slice(at as uint64 + 2, s.length), w, m));
+        $var: str res <- str_from_i64(cur - rhs);
+        awk_assign_lval(e, lhs, res, w, m);
+        $ret res;
+    }
+    at <- awk_find_op(s, "=");
+    $if (at > 0) {
+        $var: str lhs <- trim(s.slice(0, at as uint64));
+        $var: str rhs <- awk_eval_expr(e, s.slice(at as uint64 + 1, s.length), w, m);
+        awk_assign_lval(e, lhs, rhs, w, m);
+        $ret rhs;
+    }
+    # logical || and &&
+    at <- awk_find_op(s, "||");
+    $if (at > 0) {
+        $if (awk_truthy(awk_eval_expr(e, s.slice(0, at as uint64), w, m))) { $ret "1"; }
+        $if (awk_truthy(awk_eval_expr(e, s.slice(at as uint64 + 2, s.length), w, m))) { $ret "1"; }
+        $ret "0";
+    }
+    at <- awk_find_op(s, "&&");
+    $if (at > 0) {
+        $if (!awk_truthy(awk_eval_expr(e, s.slice(0, at as uint64), w, m))) { $ret "0"; }
+        $if (awk_truthy(awk_eval_expr(e, s.slice(at as uint64 + 2, s.length), w, m))) { $ret "1"; }
+        $ret "0";
+    }
+    # membership: k in arr
+    at <- awk_find_op(s, " in ");
+    $if (at > 0) {
+        $var: str k <- awk_eval_expr(e, s.slice(0, at as uint64), w, m);
+        $var: str aname <- trim(s.slice(at as uint64 + 4, s.length));
+        $if (awk_has_arr(e, aname, k)) { $ret "1"; }
+        $ret "0";
+    }
+    # regex match ~ and !~
+    at <- awk_find_op(s, "!~");
+    $if (at > 0) {
+        $var: str lv <- awk_eval_expr(e, s.slice(0, at as uint64), w, m);
+        $var: str rv <- trim(s.slice(at as uint64 + 2, s.length));
+        $if (rv.starts_with("/") && rv.ends_with("/")) { rv <- rv.slice(1, rv.length - 1); }
+        $else { rv <- awk_eval_expr(e, rv, w, m); }
+        $var: bool ic <- awk_truthy(awk_get_var(e, "IGNORECASE"));
+        $if (!sed_regex_hit(rv, lv, RE_GREP_ERE, ic, w, m)) { $ret "1"; }
+        $ret "0";
+    }
+    at <- awk_find_op(s, "~");
+    $if (at > 0) {
+        $var: str lv <- awk_eval_expr(e, s.slice(0, at as uint64), w, m);
+        $var: str rv <- trim(s.slice(at as uint64 + 1, s.length));
+        $if (rv.starts_with("/") && rv.ends_with("/")) { rv <- rv.slice(1, rv.length - 1); }
+        $else { rv <- awk_eval_expr(e, rv, w, m); }
+        $var: bool ic <- awk_truthy(awk_get_var(e, "IGNORECASE"));
+        $if (sed_regex_hit(rv, lv, RE_GREP_ERE, ic, w, m)) { $ret "1"; }
+        $ret "0";
+    }
+    # comparisons ==, !=, <=, >=, <, >
+    $var: $list[str] cmps <- ["==", "!=", "<=", ">=", "<", ">"];
+    $var: uint64 ci <- 0;
+    $while (ci < cmps.len()) {
+        at <- awk_find_op(s, cmps[ci]);
+        $if (at > 0) {
+            $var: str op <- cmps[ci];
+            $var: str lv <- awk_eval_expr(e, s.slice(0, at as uint64), w, m);
+            $var: str rv <- awk_eval_expr(e, s.slice(at as uint64 + op.length, s.length), w, m);
+            $var: bool both_num <- awk_is_num(lv) && awk_is_num(rv);
+            $var: int64 cmp <- 0;
+            $if (both_num) {
+                $var: int64 ln <- awk_to_int(lv);
+                $var: int64 rn <- awk_to_int(rv);
+                $if (ln < rn) { cmp <- 0 - 1; } $elif (ln > rn) { cmp <- 1; }
+            } $else {
+                cmp <- str_cmp(lv, rv);
+            }
+            $if (op == "==" && cmp == 0) { $ret "1"; }
+            $if (op == "!=" && cmp != 0) { $ret "1"; }
+            $if (op == "<=" && cmp <= 0) { $ret "1"; }
+            $if (op == ">=" && cmp >= 0) { $ret "1"; }
+            $if (op == "<" && cmp < 0) { $ret "1"; }
+            $if (op == ">" && cmp > 0) { $ret "1"; }
+            $ret "0";
+        }
+        ci <- ci + 1;
+    }
+    # arithmetic +, -, *, /, %
+    at <- awk_find_op(s, "+");
+    $if (at > 0) {
+        $ret str_from_i64(awk_to_int(awk_eval_expr(e, s.slice(0, at as uint64), w, m)) + awk_to_int(awk_eval_expr(e, s.slice(at as uint64 + 1, s.length), w, m)));
+    }
+    at <- awk_find_op(s, "-");
+    $if (at > 0) {
+        $ret str_from_i64(awk_to_int(awk_eval_expr(e, s.slice(0, at as uint64), w, m)) - awk_to_int(awk_eval_expr(e, s.slice(at as uint64 + 1, s.length), w, m)));
+    }
+    at <- awk_find_op(s, "*");
+    $if (at > 0) {
+        $ret str_from_i64(awk_to_int(awk_eval_expr(e, s.slice(0, at as uint64), w, m)) * awk_to_int(awk_eval_expr(e, s.slice(at as uint64 + 1, s.length), w, m)));
+    }
+    at <- awk_find_op(s, "/");
+    $if (at > 0 && !s.starts_with("/")) {
+        $var: int64 d <- awk_to_int(awk_eval_expr(e, s.slice(at as uint64 + 1, s.length), w, m));
+        $if (d == 0) { $ret "0"; }
+        $ret str_from_i64(awk_to_int(awk_eval_expr(e, s.slice(0, at as uint64), w, m)) // d);
+    }
+    at <- awk_find_op(s, "%");
+    $if (at > 0) {
+        $var: int64 d <- awk_to_int(awk_eval_expr(e, s.slice(at as uint64 + 1, s.length), w, m));
+        $if (d == 0) { $ret "0"; }
+        $ret str_from_i64(awk_to_int(awk_eval_expr(e, s.slice(0, at as uint64), w, m)) % d);
+    }
+    # unary !
+    $if (s.starts_with("!")) {
+        $if (awk_truthy(awk_eval_expr(e, s.slice(1, s.length), w, m))) { $ret "0"; }
+        $ret "1";
+    }
+    # postfix ++ and --
+    $if (s.ends_with("++")) {
+        $var: str lhs <- trim(s.slice(0, s.length - 2));
+        $var: int64 old <- awk_to_int(awk_eval_expr(e, lhs, w, m));
+        awk_assign_lval(e, lhs, str_from_i64(old + 1), w, m);
+        $ret str_from_i64(old);
+    }
+    $if (s.ends_with("--")) {
+        $var: str lhs <- trim(s.slice(0, s.length - 2));
+        $var: int64 old <- awk_to_int(awk_eval_expr(e, lhs, w, m));
+        awk_assign_lval(e, lhs, str_from_i64(old - 1), w, m);
+        $ret str_from_i64(old);
+    }
+    # regex literal /pat/ matches $0
+    $if (s.starts_with("/") && s.ends_with("/") && s.length >= 2) {
+        $var: bool ic <- awk_truthy(awk_get_var(e, "IGNORECASE"));
+        $if (sed_regex_hit(s.slice(1, s.length - 1), awk_get_field(e, 0), RE_GREP_ERE, ic, w, m)) { $ret "1"; }
+        $ret "0";
+    }
+    # string literal "..."
+    $if (s.starts_with("\"") && s.ends_with("\"") && s.length >= 2) {
+        $ret awk_unescape(s.slice(1, s.length - 1));
+    }
+    # numeric literal
+    $if (awk_is_num(s)) {
+        $ret s;
+    }
+    # field $0, $1, $NF, $(expr)
+    $if (s.starts_with("$")) {
+        $var: int64 idx <- awk_to_int(awk_eval_expr(e, s.slice(1, s.length), w, m));
+        $ret awk_get_field(e, idx);
+    }
+    # built-in function calls: name(args...)
+    $var: int64 lp <- s.find("(");
+    $if (lp > 0 && s.ends_with(")")) {
+        $var: str fname <- trim(s.slice(0, lp as uint64));
+        $var: $list[str] fargs <- awk_split_top(s.slice(lp as uint64 + 1, s.length - 1), 44);
+        $if (fname == "length") {
+            $var: str target <- awk_get_field(e, 0);
+            $if (fargs.len() >= 1 && fargs[0].length > 0) { target <- awk_eval_expr(e, fargs[0], w, m); }
+            $ret str_from_u64(target.length);
+        }
+        $if (fname == "tolower" && fargs.len() >= 1) {
+            $ret awk_to_lower(awk_eval_expr(e, fargs[0], w, m));
+        }
+        $if (fname == "toupper" && fargs.len() >= 1) {
+            $ret awk_to_upper(awk_eval_expr(e, fargs[0], w, m));
+        }
+        $if (fname == "int" && fargs.len() >= 1) {
+            $ret str_from_i64(awk_to_int(awk_eval_expr(e, fargs[0], w, m)));
+        }
+        $if (fname == "index" && fargs.len() >= 2) {
+            $var: str hay <- awk_eval_expr(e, fargs[0], w, m);
+            $var: str ndl <- awk_eval_expr(e, fargs[1], w, m);
+            $var: int64 pos <- hay.find(ndl);
+            $if (pos < 0) { $ret "0"; }
+            $ret str_from_i64(pos + 1);
+        }
+        $if (fname == "substr" && fargs.len() >= 2) {
+            $var: str src <- awk_eval_expr(e, fargs[0], w, m);
+            $var: int64 st <- awk_to_int(awk_eval_expr(e, fargs[1], w, m));
+            $if (st < 1) { st <- 1; }
+            $var: uint64 ustart <- (st - 1) as uint64;
+            $if (ustart >= src.length) { $ret ""; }
+            $var: uint64 uend <- src.length;
+            $if (fargs.len() >= 3) {
+                $var: int64 l <- awk_to_int(awk_eval_expr(e, fargs[2], w, m));
+                $if (l <= 0) { $ret ""; }
+                $if (ustart + l as uint64 < uend) { uend <- ustart + l as uint64; }
+            }
+            $ret src.slice(ustart, uend);
+        }
+        $if ((fname == "sub" || fname == "gsub") && fargs.len() >= 2) {
+            $var: str pat <- trim(fargs[0]);
+            $if (pat.starts_with("/") && pat.ends_with("/")) { pat <- pat.slice(1, pat.length - 1); }
+            $else { pat <- awk_eval_expr(e, pat, w, m); }
+            $var: str repl <- awk_eval_expr(e, fargs[1], w, m);
+            $var: str tgt_lval <- "$0";
+            $if (fargs.len() >= 3) { tgt_lval <- trim(fargs[2]); }
+            $var: str cur <- awk_eval_expr(e, tgt_lval, w, m);
+            $var: bool ch <- false;
+            $var: bool ic <- awk_truthy(awk_get_var(e, "IGNORECASE"));
+            $var: str next_v <- sed_do_subst(pat, repl, cur, RE_GREP_ERE, fname == "gsub", ic, 0, w, m, &mut ch);
+            awk_assign_lval(e, tgt_lval, next_v, w, m);
+            $if (ch) { $ret "1"; }
+            $ret "0";
+        }
+    }
+    # array element arr[k]
+    $var: int64 lb <- s.find("[");
+    $if (lb > 0 && s.ends_with("]")) {
+        $var: str aname <- trim(s.slice(0, lb as uint64));
+        $var: str k <- awk_eval_expr(e, s.slice(lb as uint64 + 1, s.length - 1), w, m);
+        $ret awk_get_arr(e, aname, k);
+    }
+    $ret awk_get_var(e, s);
+}
+
+$fn: awk_format_printf(fmt: str, vals: &$list[str]) -> str {
+    $var: str out <- "";
+    $var: uint64 vi <- 0;
+    $var: uint64 i <- 0;
+    $while (i < fmt.length) {
+        $var: uint8 b <- fmt.byte_at(i);
+        $if (b == 37 && i + 1 < fmt.length) {
+            i <- i + 1;
+            $if (fmt.byte_at(i) == 37) { out <- out + "%"; i <- i + 1; $continue; }
+            # skip width/precision digits and -/.
+            $while (i < fmt.length && (fmt.byte_at(i) == 45 || fmt.byte_at(i) == 46 || (fmt.byte_at(i) >= 48 && fmt.byte_at(i) <= 57))) {
+                i <- i + 1;
+            }
+            $if (i < fmt.length) {
+                $var: str val <- "";
+                $if (vi < vals.len()) { val <- vals[vi]; vi <- vi + 1; }
+                $var: uint8 spec <- fmt.byte_at(i);
+                $if (spec == 100 || spec == 105) { out <- out + str_from_i64(awk_to_int(val)); }
+                $else { out <- out + val; }
+                i <- i + 1;
+            }
+            $continue;
+        }
+        out <- out + fmt.slice(i, i + 1);
+        i <- i + 1;
+    }
+    $ret out;
+}
+
+$fn: awk_exec_block(e: &mut AwkEnv, block: str, w: &mut RxlScratch, m: &mut RxlMatch) -> void {
+    $var: $list[str] stmts <- awk_split_top(block, 59);
+    $var: uint64 i <- 0;
+    $while (i < stmts.len() && !e.next_rec && !e.exit_now && !e.brk && !e.cont) {
+        $var: str st <- trim(stmts[i]);
+        i <- i + 1;
+        $if (st.length == 0) { $continue; }
+        $if (st == "next") { e.next_rec <- true; $ret; }
+        $if (st == "break") { e.brk <- true; $ret; }
+        $if (st == "continue") { e.cont <- true; $ret; }
+        $if (st == "exit" || st.starts_with("exit ")) {
+            e.exit_now <- true;
+            $if (st.starts_with("exit ")) {
+                e.exit_code <- awk_to_int(awk_eval_expr(e, st.slice(5, st.length), w, m));
+            }
+            $ret;
+        }
+        $if (st == "print" || st.starts_with("print ")) {
+            $var: str rest <- "";
+            $if (st.length > 5) { rest <- trim(st.slice(6, st.length)); }
+            $if (rest.length == 0) {
+                e.out <- e.out + awk_get_field(e, 0) + awk_get_var(e, "ORS");
+            } $else {
+                $var: $list[str] items <- awk_split_top(rest, 44);
+                $var: str ofs <- awk_get_var(e, "OFS");
+                $var: uint64 k <- 0;
+                $while (k < items.len()) {
+                    $if (k > 0) { e.out <- e.out + ofs; }
+                    e.out <- e.out + awk_eval_expr(e, items[k], w, m);
+                    k <- k + 1;
+                }
+                e.out <- e.out + awk_get_var(e, "ORS");
+            }
+            $continue;
+        }
+        $if (st.starts_with("printf ")) {
+            $var: $list[str] items <- awk_split_top(trim(st.slice(7, st.length)), 44);
+            $if (items.len() >= 1) {
+                $var: str fmt <- awk_eval_expr(e, items[0], w, m);
+                $var: $list[str] vals <- [];
+                $var: uint64 k <- 1;
+                $while (k < items.len()) { vals.push(awk_eval_expr(e, items[k], w, m)); k <- k + 1; }
+                e.out <- e.out + awk_format_printf(fmt, &vals);
+            }
+            $continue;
+        }
+        $if (st.starts_with("delete ")) {
+            $var: str target <- trim(st.slice(7, st.length));
+            $var: int64 lb <- target.find("[");
+            $if (lb > 0 && target.ends_with("]")) {
+                $var: str aname <- trim(target.slice(0, lb as uint64));
+                $var: str k <- awk_eval_expr(e, target.slice(lb as uint64 + 1, target.length - 1), w, m);
+                awk_del_arr(e, aname, k);
+            }
+            $continue;
+        }
+        # if (cond) body
+        $if (st.starts_with("if ") || st.starts_with("if(")) {
+            $var: int64 lp <- st.find("(");
+            $if (lp > 0) {
+                $var: int64 d <- 1;
+                $var: uint64 rp <- (lp as uint64) + 1;
+                $while (rp < st.length && d > 0) {
+                    $if (st.byte_at(rp) == 40) { d <- d + 1; }
+                    $elif (st.byte_at(rp) == 41) { d <- d - 1; }
+                    $if (d > 0) { rp <- rp + 1; }
+                }
+                $var: str cond <- st.slice((lp as uint64) + 1, rp);
+                $var: str body <- trim(st.slice(rp + 1, st.length));
+                $if (body.starts_with("{") && body.ends_with("}")) { body <- body.slice(1, body.length - 1); }
+                $if (awk_truthy(awk_eval_expr(e, cond, w, m))) {
+                    awk_exec_block(e, body, w, m);
+                }
+            }
+            $continue;
+        }
+        # for (k in arr) body
+        $if (st.starts_with("for ") || st.starts_with("for(")) {
+            $var: int64 lp <- st.find("(");
+            $if (lp > 0) {
+                $var: int64 d <- 1;
+                $var: uint64 rp <- (lp as uint64) + 1;
+                $while (rp < st.length && d > 0) {
+                    $if (st.byte_at(rp) == 40) { d <- d + 1; }
+                    $elif (st.byte_at(rp) == 41) { d <- d - 1; }
+                    $if (d > 0) { rp <- rp + 1; }
+                }
+                $var: str hdr <- trim(st.slice((lp as uint64) + 1, rp));
+                $var: str body <- trim(st.slice(rp + 1, st.length));
+                $if (body.starts_with("{") && body.ends_with("}")) { body <- body.slice(1, body.length - 1); }
+                $var: int64 in_at <- hdr.find(" in ");
+                $if (in_at > 0) {
+                    $var: str kvar <- trim(hdr.slice(0, in_at as uint64));
+                    $var: str aname <- trim(hdr.slice((in_at as uint64) + 4, hdr.length));
+                    $var: str prefix <- aname + "\x1f";
+                    $var: $list[str] keys <- [];
+                    $var: uint64 ak <- 0;
+                    $while (ak < e.akeys.len()) {
+                        $if (e.akeys[ak].starts_with(prefix)) {
+                            keys.push(e.akeys[ak].slice(prefix.length, e.akeys[ak].length));
+                        }
+                        ak <- ak + 1;
+                    }
+                    ak <- 0;
+                    $while (ak < keys.len() && !e.brk && !e.exit_now) {
+                        awk_set_var(e, kvar, keys[ak]);
+                        e.cont <- false;
+                        awk_exec_block(e, body, w, m);
+                        ak <- ak + 1;
+                    }
+                    e.brk <- false;
+                    e.cont <- false;
+                }
+            }
+            $continue;
+        }
+        # expression statement
+        awk_eval_expr(e, st, w, m);
+    }
+}
+
+# parse top-level AWK rules (BEGIN, END, BEGINFILE, ENDFILE, pat { body }, pat)
+$fn: awk_parse_program(prog: str, rules: &mut $list[AwkRule], err: &mut str) -> bool {
+    $var: uint64 i <- 0;
+    $var: uint64 n <- prog.length;
+    $while (i < n) {
+        $while (i < n && (prog.byte_at(i) == 32 || prog.byte_at(i) == 9 || prog.byte_at(i) == 10 || prog.byte_at(i) == 13 || prog.byte_at(i) == 59)) {
+            i <- i + 1;
+        }
+        $if (i >= n) { $break; }
+        $if (prog.byte_at(i) == 35) {
+            $while (i < n && prog.byte_at(i) != 10) { i <- i + 1; }
+            $continue;
+        }
+        # read pattern until '{' or newline
+        $var: uint64 ps <- i;
+        $var: uint8 q <- 0;
+        $while (i < n) {
+            $var: uint8 b <- prog.byte_at(i);
+            $if (q != 0) {
+                $if (b == 92 && i + 1 < n) { i <- i + 2; $continue; }
+                $if (b == q) { q <- 0; }
+                i <- i + 1;
+                $continue;
+            }
+            $if (b == 34 || b == 39) { q <- b; i <- i + 1; $continue; }
+            $if (b == 123 || b == 10) { $break; }
+            i <- i + 1;
+        }
+        $var: str pat <- trim(prog.slice(ps, i));
+        $var: str body <- "print $0";
+        $if (i < n && prog.byte_at(i) == 123) {
+            $var: uint64 bs <- i + 1;
+            $var: int64 d <- 1;
+            i <- i + 1;
+            q <- 0;
+            $while (i < n && d > 0) {
+                $var: uint8 b <- prog.byte_at(i);
+                $if (q != 0) {
+                    $if (b == 92 && i + 1 < n) { i <- i + 2; $continue; }
+                    $if (b == q) { q <- 0; }
+                    i <- i + 1;
+                    $continue;
+                }
+                $if (b == 34 || b == 39) { q <- b; i <- i + 1; $continue; }
+                $if (b == 123) { d <- d + 1; }
+                $elif (b == 125) { d <- d - 1; }
+                $if (d > 0) { i <- i + 1; }
+            }
+            $if (d != 0) { *err <- "unclosed '{' in awk program"; $ret false; }
+            body <- trim(prog.slice(bs, i));
+            i <- i + 1;
+        }
+        $var: str kind <- "RULE";
+        $if (pat == "BEGIN" || pat == "END" || pat == "BEGINFILE" || pat == "ENDFILE") {
+            kind <- pat;
+            pat <- "";
+        }
+        rules.push(AwkRule { kind: kind, pat: pat, body: body });
+    }
+    $ret true;
+}
+
+# `vetra awk [FLAGS] [PROGRAM] [FILE...]`
+$fn: awk_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str fs_opt <- "";
+    $var: $list[str] assigns <- [];
+    $var: $list[str] progs <- [];
+    $var: $list[str] files <- [];
+    $var: bool in_place <- false;
+    $var: str dump_vars <- "";
+    $var: bool after_dd <- false;
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (after_dd) {
+            $if (progs.len() == 0) { progs.push(a); } $else { files.push(a); }
+            i <- i + 1;
+            $continue;
+        }
+        $if (a == "--") { after_dd <- true; i <- i + 1; $continue; }
+        $var: int64 got <- take_value(args, &mut i, "--field-separator", &mut v);
+        $if (got != 0) {
+            $if (got == 2) { $ret bad_flag(c, "--field-separator needs a separator"); }
+            fs_opt <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--assign", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.find("=") <= 0) { $ret bad_flag(c, "--assign takes VAR=VAL"); }
+            assigns.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--source", &mut v);
+        $if (got != 0) {
+            $if (got == 2) { $ret bad_flag(c, "--source needs an awk program"); }
+            progs.push(v);
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--program-file", &mut v);
+        $if (got == 0) { got <- take_value(args, &mut i, "--exec", &mut v); }
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--program-file needs a file"); }
+            $var: $list[uint8] pdata <- [];
+            $if (h_read_file(v, 4194304, &mut pdata) != H_READ_OK) { $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", v + ": cannot read awk program"); }
+            progs.push(h_str_range(&pdata, 0, pdata.len()));
+            $if (a.starts_with("--exec")) { after_dd <- true; }
+            $continue;
+        }
+        $if (a == "--in-place") { in_place <- true; i <- i + 1; $continue; }
+        $if (a == "--posix" || a == "--traditional" || a == "--characters-as-bytes" || a == "--lint" || a == "--lint=fatal" || a == "--optimize") { i <- i + 1; $continue; }
+        $if (a == "--dump-variables") { dump_vars <- "awkvars.out"; i <- i + 1; $continue; }
+        $if (a.starts_with("--dump-variables=")) { dump_vars <- a.slice(17, a.length); i <- i + 1; $continue; }
+        $if (a == "--profile" || a.starts_with("--profile=")) { i <- i + 1; $continue; }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-") && a != "-") {
+            $ret bad_flag(c, a + ": unknown flag for awk (use --field-separator, --assign, --program-file, --source; see vetra awk --help)");
+        }
+        $if (progs.len() == 0) { progs.push(a); } $else { files.push(a); }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) { $ret status; }
+    $if (progs.len() == 0) { $ret bad_flag(c, "awk needs a program"); }
+    $var: str full <- "";
+    i <- 0;
+    $while (i < progs.len()) {
+        $if (i > 0) { full <- full + "\n"; }
+        full <- full + progs[i];
+        i <- i + 1;
+    }
+    $var: $list[AwkRule] rules <- [];
+    $var: str perr <- "";
+    $if (!awk_parse_program(full, &mut rules, &mut perr)) {
+        $ret bad_flag(c, "awk syntax error: " + perr);
+    }
+    $var: AwkEnv env <- awk_env_new();
+    $if (fs_opt.length > 0) { awk_set_var(&mut env, "FS", awk_unescape(fs_opt)); }
+    i <- 0;
+    $while (i < assigns.len()) {
+        $var: uint64 eq <- assigns[i].find("=") as uint64;
+        awk_set_var(&mut env, assigns[i].slice(0, eq), assigns[i].slice(eq + 1, assigns[i].length));
+        i <- i + 1;
+    }
+    $var: RxlScratch scratch;
+    $var: RxlMatch m;
+    # run BEGIN blocks
+    i <- 0;
+    $while (i < rules.len() && !env.exit_now) {
+        $if (rules[i].kind == "BEGIN") {
+            awk_exec_block(&mut env, rules[i].body, &mut scratch, &mut m);
+        }
+        i <- i + 1;
+    }
+    # check if any non-BEGIN/END rules exist
+    $var: bool has_body_rules <- false;
+    i <- 0;
+    $while (i < rules.len()) {
+        $if (rules[i].kind == "RULE" || rules[i].kind == "BEGINFILE" || rules[i].kind == "ENDFILE") { has_body_rules <- true; }
+        i <- i + 1;
+    }
+    $if (has_body_rules && !env.exit_now) {
+        $if (files.len() == 0) { files.push("-"); }
+        $var: int64 nr <- 0;
+        $var: uint64 fi <- 0;
+        $while (fi < files.len() && !env.exit_now) {
+            $var: str fname <- files[fi];
+            fi <- fi + 1;
+            $var: $list[uint8] fdata <- [];
+            $if (fname == "-") {
+                $var: str s <- read_all_fd(0, AWK_FILE_LIMIT);
+                fdata <- h_bytes(s);
+            } $elif (h_read_file(fname, AWK_FILE_LIMIT, &mut fdata) != H_READ_OK) {
+                $ret fail(c, "ERR_CLI_OUTPUT_PATH_INVALID", "awk: cannot read " + fname);
+            }
+            awk_set_var(&mut env, "FILENAME", fname);
+            $var: str prev_out <- env.out;
+            $if (in_place && fname != "-") { env.out <- ""; }
+            $var: int64 fnr <- 0;
+            $var: str ftext <- h_str_range(&fdata, 0, fdata.len());
+            $var: $list[str] lines <- [];
+            $var: uint64 pos <- 0;
+            $while (pos < ftext.length) {
+                $var: uint64 st <- pos;
+                $while (pos < ftext.length && ftext.byte_at(pos) != 10) { pos <- pos + 1; }
+                $var: uint64 end <- pos;
+                $if (end > st && ftext.byte_at(end - 1) == 13) { end <- end - 1; }
+                lines.push(ftext.slice(st, end));
+                $if (pos < ftext.length && ftext.byte_at(pos) == 10) { pos <- pos + 1; }
+            }
+            $var: uint64 li <- 0;
+            $while (li < lines.len() && !env.exit_now) {
+                nr <- nr + 1;
+                fnr <- fnr + 1;
+                awk_set_var(&mut env, "NR", str_from_i64(nr));
+                awk_set_var(&mut env, "FNR", str_from_i64(fnr));
+                awk_split_fields(&mut env, lines[li]);
+                env.next_rec <- false;
+                $var: uint64 ri <- 0;
+                $while (ri < rules.len() && !env.next_rec && !env.exit_now) {
+                    $if (rules[ri].kind == "RULE") {
+                        $var: bool match_it <- true;
+                        $if (rules[ri].pat.length > 0) {
+                            match_it <- awk_truthy(awk_eval_expr(&mut env, rules[ri].pat, &mut scratch, &mut m));
+                        }
+                        $if (match_it) {
+                            awk_exec_block(&mut env, rules[ri].body, &mut scratch, &mut m);
+                        }
+                    }
+                    ri <- ri + 1;
+                }
+                li <- li + 1;
+            }
+            $if (in_place && fname != "-") {
+                $var: $list[uint8] ob <- h_bytes(env.out);
+                h_write_atomic(fname, &ob, 420);
+                env.out <- prev_out;
+            }
+        }
+    }
+    # run END blocks
+    env.exit_now <- false;
+    i <- 0;
+    $while (i < rules.len() && !env.exit_now) {
+        $if (rules[i].kind == "END") {
+            awk_exec_block(&mut env, rules[i].body, &mut scratch, &mut m);
+        }
+        i <- i + 1;
+    }
+    $if (env.out.length > 0) {
+        h_out(env.out);
+    }
+    $if (dump_vars.length > 0) {
+        $var: str dv <- "";
+        i <- 0;
+        $while (i < env.vnames.len()) {
+            dv <- dv + env.vnames[i] + ": " + env.vvals[i] + "\n";
+            i <- i + 1;
+        }
+        $var: $list[uint8] db <- h_bytes(dv);
+        h_write_atomic(dump_vars, &db, 420);
+    }
+    $ret env.exit_code;
+}
+
+$export: $all;

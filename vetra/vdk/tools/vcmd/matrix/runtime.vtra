@@ -11,10 +11,56 @@ $import: ./install::*;
 $import: ./globals::*;
 $import: ./manifests::*;
 
-# flags of the run and debug documents whose values are not examined, because nothing is started
+$fn: valid_coexec(v: str) -> bool {
+    $if (v == "auto") {
+        $ret true;
+    }
+    $var: $list[str] parts <- h_split(v, 44);
+    $var: uint64 i <- 0;
+    $while (i < parts.len()) {
+        $var: str p <- parts[i];
+        $if (!(p == "cpus" || p == "gpus" || p == "mpus")) {
+            $ret false;
+        }
+        i <- i + 1;
+    }
+    $ret parts.len() > 0;
+}
+
+$fn: valid_tc_qos(v: str) -> bool {
+    $var: $list[str] parts <- h_split(v, 58);
+    $if (parts.len() != 3) {
+        $ret false;
+    }
+    $var: int64 p0 <- h_parse_count(parts[0]);
+    $var: int64 p1 <- h_parse_count(parts[1]);
+    $var: int64 p2 <- h_parse_count(parts[2]);
+    $if (p0 < 0 || p1 < 0 || p2 < 0) {
+        $ret false;
+    }
+    $ret p0 + p1 + p2 == 100;
+}
+
+# flags of the run and debug documents whose values are validated before refusing (nothing is started until vvm is built)
 $fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
     $var: str engine <- "";
     $var: str folder <- "";
+    $var: str mem_ctrl <- "";
+    $var: str set_base <- "";
+    $var: str set_max <- "";
+    $var: str set_min <- "";
+    $var: str auto_scaler <- "";
+    $var: str vmem_host_ctrl <- "";
+    $var: str clones <- "";
+    $var: str coexec <- "";
+    $var: str ecc <- "";
+    $var: str tc_qos <- "";
+    $var: str vmem_limit <- "";
+    $var: str tier_budget <- "";
+    $var: str power_cap <- "";
+    $var: str devices <- "";
+    $var: str checkpoint_interval <- "";
+    $var: str backup_time <- "";
     $var: $list[str] words <- [];
     $var: uint64 i <- 0;
     $while (i < args.len()) {
@@ -29,6 +75,25 @@ $fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
         }
         $if (got == 0 && (word == "run" || word == "exec")) {
             got <- string_flag(c, args, &mut i, "--cwd", "--child-folder", &mut folder);
+        }
+        $if (got == 0 && (word == "run" || word == "exec")) {
+            got <- string_flag(c, args, &mut i, "-M", "--mem-ctrl", &mut mem_ctrl);
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--mem-ctrl", "--mem-ctrl", &mut mem_ctrl); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--set-base", "--set-base", &mut set_base); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--set-max", "--set-max", &mut set_max); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--set-min", "--set-min", &mut set_min); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--auto-scaler", "--auto-scaler", &mut auto_scaler); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--vmem-host-ctrl", "--vmem-host-ctrl", &mut vmem_host_ctrl); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--clones", "--clones", &mut clones); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--coexec", "--coexec", &mut coexec); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--ecc", "--ecc", &mut ecc); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--tc-qos", "--tc-qos", &mut tc_qos); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--vmem-limit", "--vmem-limit", &mut vmem_limit); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--tier-budget", "--tier-budget", &mut tier_budget); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--power-cap", "--power-cap", &mut power_cap); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--devices", "--devices", &mut devices); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--checkpoint", "--checkpoint", &mut checkpoint_interval); }
+            $if (got == 0) { got <- string_flag(c, args, &mut i, "--backup-time", "--backup-time", &mut backup_time); }
         }
         $if (got == 0) {
             got <- global_flag(c, args, &mut i);
@@ -47,6 +112,27 @@ $fn: execution_command(c: &mut Ctx, word: str, args: &$list[str]) -> int64 {
     $var: int64 status <- ctx_finish(c);
     $if (status != ST_OK) {
         $ret status;
+    }
+    $if (auto_scaler.length > 0 && !(auto_scaler == "on" || auto_scaler == "off" || auto_scaler == "aggressive" || auto_scaler == "conservative")) {
+        $ret bad_flag(c, "--auto-scaler takes on, off, aggressive or conservative");
+    }
+    $if (clones.length > 0 && clones != "auto") {
+        $var: int64 cn <- h_parse_count(clones);
+        $if (cn < 1 || cn > 1024) {
+            $ret fail(c, "ERR_CLI_CLONES_OUT_OF_RANGE", "--clones takes auto or 1..1024");
+        }
+    }
+    $if (coexec.length > 0 && !valid_coexec(coexec)) {
+        $ret fail(c, "ERR_CLI_COEXEC_UNKNOWN_TOKEN", "--coexec takes auto or a comma list of cpus, gpus, mpus");
+    }
+    $if (ecc.length > 0 && !(ecc == "off" || ecc == "secded" || ecc == "secded+crc32c" || ecc == "rs-parity")) {
+        $ret bad_flag(c, "--ecc takes off, secded, secded+crc32c or rs-parity");
+    }
+    $if (tc_qos.length > 0 && !valid_tc_qos(tc_qos)) {
+        $ret fail(c, "ERR_CLI_TC_QOS_INVALID", "--tc-qos takes P0:P1:P2 summing to 100");
+    }
+    $if (backup_time.length > 0 && duration_seconds(backup_time) < 0) {
+        $ret bad_flag(c, "--backup-time takes a duration (e.g. 60s, 5m, 1h)");
     }
     $if (word == "load_from") {
         $if (words.len() < 2 || words[0] != "checkpoint") {
@@ -107,7 +193,7 @@ $fn: product_command(c: &mut Ctx, product: str, args: &$list[str]) -> int64 {
         $ret bad_flag(c, "-C " + c.folder + ": cannot enter the folder");
     }
     $if (!tool_present(c, product)) {
-        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", product + " is not part of this installation (the virtual machine is not built; vre is built by vcmd/build_front.sh)");
+        $ret fail(c, "ERR_CLI_EXEC_BINARY_INVALID", product + " is not part of this installation (the virtual machine is not built; vre is built by .dmp/.scripts/vdk/tools/vcmd/build_front.sh)");
     }
     # --json goes after the first word: the product reads its flags after its command
     $var: $list[str] full <- [];

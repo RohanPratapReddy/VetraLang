@@ -146,6 +146,16 @@ $fn: process_std_import(ptr cx, int64 m, int64 start) -> void {
         }
     }
     $if (std_names_builtin(cx, list, nn)) { $ret; }
-    $if (dest < 0) { $var: int64 q <- rd(cx, C_QUIET); wr(cx, C_QUIET, 0); diag_emit(cx, E_IMPORT_FAIL, start, "no module of the standard library has this name"); wr(cx, C_QUIET, q); $ret; }
+    $if (dest < 0) {
+        $var: int64 q <- rd(cx, C_QUIET);
+        wr(cx, C_QUIET, 0);
+        $var: int64 serr <- rd(cx, C_TMP_ERR);
+        $if (serr == 0 - 40) { diag_emit(cx, E_IMPORT_FAIL, start, "circular symbolic link (ELOOP) in standard library"); }
+        $else $if (serr == 0 - 98) { diag_emit(cx, E_IMPORT_FAIL, start, "broken (dangling) symbolic link in standard library"); }
+        $else $if (serr == 0 - 99) { diag_emit(cx, E_IMPORT_FAIL, start, "symbolic link refused by --symlink-policy=refuse"); }
+        $else { diag_emit(cx, E_IMPORT_FAIL, start, "no module of the standard library has this name"); }
+        wr(cx, C_QUIET, q);
+        $ret;
+    }
     import_finish(cx, m, dest, glob, list, nn, start, "$std");
 }

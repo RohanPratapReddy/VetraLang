@@ -1,0 +1,755 @@
+$lang: 6;
+# ============================================================================
+# vsh: cross-platform .vsh Vetra CLI script parser, static validator, AST
+# dumper, and executor.
+# - Comments: C-style /* ... */ block comments + assembly-style leading `;`
+#   and inline `;;` single-line comments (`//` reserved for integer division).
+# - Substitution: `#VAR`, `#{VAR:-def}`, `#(...)`, and legacy `` `...` ``
+#   (`$` keywords and `__dunder__` identifiers are protected).
+# - Options: `SETOPT +opt/-opt` (zero-collision alternative to `set -euo pipefail`)
+#   and `@strict` / `@errexit` / `@pipefail` / `@nounset` / `@trace` / `@noclobber`.
+# ============================================================================
+
+$import: ../../tool_support/host_io::*;
+$import: ./report::*;
+$import: ./session::*;
+$import: ./install::*;
+$import: ./globals::*;
+$import: ./shell_ops::*;
+
+$const: uint64 VSH_LIMIT <- 4194304;
+
+$struct: VshProgram {
+    $list[str] lines;
+    $list[str] heredocs;
+    $list[uint64] heredoc_quoted;
+    $list[uint64] lineno;
+    $list[str] fn_names;
+    $list[uint64] fn_starts;
+    $list[uint64] fn_ends;
+}
+
+$fn: vsh_prog_new() -> VshProgram {
+    $var: $list[str] l <- [];
+    $var: $list[str] h <- [];
+    $var: $list[uint64] hq <- [];
+    $var: $list[uint64] n <- [];
+    $var: $list[str] fn_n <- [];
+    $var: $list[uint64] fn_s <- [];
+    $var: $list[uint64] fn_e <- [];
+    $ret VshProgram { lines: l, heredocs: h, heredoc_quoted: hq, lineno: n, fn_names: fn_n, fn_starts: fn_s, fn_ends: fn_e };
+}
+
+# strip leading tabs (byte 9) for <<- indented here-docs
+$fn: vsh_strip_tabs(s: str) -> str {
+    $var: uint64 i <- 0;
+    $while (i < s.length && s.byte_at(i) == 9) {
+        i <- i + 1;
+    }
+    $ret s.slice(i, s.length);
+}
+
+# strip C-style /* ... */ (potentially multi-line via in_block_comment) and assembly-style inline `;;` comments outside quotes
+$fn: vsh_strip_comments(line: str, in_comment: &mut bool) -> str {
+    $var: $list[uint8] out <- [];
+    $var: uint8 q <- 0;
+    $var: uint64 i <- 0;
+    $var: uint64 n <- line.length;
+    $while (i < n) {
+        $if (*in_comment) {
+            $if (i + 1 < n && line.byte_at(i) == 42 && line.byte_at(i + 1) == 47) {
+                *in_comment <- false;
+                i <- i + 2;
+            } $else {
+                i <- i + 1;
+            }
+            $continue;
+        }
+        $var: uint8 b <- line.byte_at(i);
+        $if (q != 0) {
+            $if (b == 92 && q == 34 && i + 1 < n) {
+                out.push(b);
+                out.push(line.byte_at(i + 1));
+                i <- i + 2;
+                $continue;
+            }
+            out.push(b);
+            $if (b == q) { q <- 0; }
+            i <- i + 1;
+            $continue;
+        }
+        $if (b == 34 || b == 39) {
+            q <- b;
+            out.push(b);
+            i <- i + 1;
+            $continue;
+        }
+        # C-style block comment start /*
+        $if (b == 47 && i + 1 < n && line.byte_at(i + 1) == 42) {
+            *in_comment <- true;
+            i <- i + 2;
+            $continue;
+        }
+        # assembly-style inline comment `;;` to end of line
+        $if (b == 59 && i + 1 < n && line.byte_at(i + 1) == 59) {
+            $break;
+        }
+        out.push(b);
+        i <- i + 1;
+    }
+    $ret h_str_range(&out, 0, out.len());
+}
+
+# extract heredoc delimiter from `... << 'DELIM'`, `... << DELIM`, `... <<- 'DELIM'`, or `... <<- DELIM`
+$fn: vsh_find_heredoc(line: str, cmd_part: &mut str, delim: &mut str, strip_tabs: &mut bool, quoted: &mut bool) -> bool {
+    $var: int64 at <- line.find("<<");
+    $if (at < 0) {
+        $ret false;
+    }
+    $var: uint64 u <- at as uint64;
+    # ignore <<< (here-string)
+    $if (u + 2 < line.length && line.byte_at(u + 2) == 60) {
+        $ret false;
+    }
+    *strip_tabs <- false;
+    $var: uint64 after <- u + 2;
+    $if (after < line.length && line.byte_at(after) == 45) {
+        *strip_tabs <- true;
+        after <- after + 1;
+    }
+    *cmd_part <- trim(line.slice(0, u));
+    $var: str rest <- trim(line.slice(after, line.length));
+    $var: int64 sp <- rest.find(" ");
+    $if (sp > 0) {
+        rest <- rest.slice(0, sp as uint64);
+    }
+    *quoted <- (rest.length >= 2 && ((rest.starts_with("'") && rest.ends_with("'")) || (rest.starts_with("\"") && rest.ends_with("\""))));
+    *delim <- unquoted(rest);
+    $ret (*delim).length > 0;
+}
+
+$fn: vsh_preprocess(raw: str, prog: &mut VshProgram, err: &mut str) -> bool {
+    $var: $list[str] rows <- h_split(raw, 10);
+    $var: bool in_comment <- false;
+    $var: uint64 i <- 0;
+    $while (i < rows.len()) {
+        $var: uint64 ln <- i + 1;
+        $var: str line <- rows[i];
+        i <- i + 1;
+        $if (line.ends_with("\r")) {
+            line <- line.slice(0, line.length - 1);
+        }
+        # strip kernel shebang on line 1 only
+        $if (ln == 1 && line.starts_with("#!")) {
+            $continue;
+        }
+        # join backslash continuations when not inside block comment
+        $while (!in_comment && line.ends_with("\\") && i < rows.len()) {
+            $var: str nxt <- rows[i];
+            i <- i + 1;
+            $if (nxt.ends_with("\r")) {
+                nxt <- nxt.slice(0, nxt.length - 1);
+            }
+            line <- line.slice(0, line.length - 1) + nxt;
+        }
+        # strip C-style /* ... */ and inline ;; comments
+        $var: str cleaned <- vsh_strip_comments(line, &mut in_comment);
+        $var: str tr <- trim(cleaned);
+        # assembly-style full-line comment starting with `;`
+        $if (tr.length == 0 || tr.starts_with(";")) {
+            $continue;
+        }
+        $var: str cmd_part <- "";
+        $var: str delim <- "";
+        $var: bool strip_tabs <- false;
+        $var: bool hq <- false;
+        $if (vsh_find_heredoc(tr, &mut cmd_part, &mut delim, &mut strip_tabs, &mut hq)) {
+            $var: str hd <- "";
+            $var: bool closed <- false;
+            $while (i < rows.len()) {
+                $var: str hline <- rows[i];
+                i <- i + 1;
+                $if (hline.ends_with("\r")) {
+                    hline <- hline.slice(0, hline.length - 1);
+                }
+                $if (strip_tabs) {
+                    hline <- vsh_strip_tabs(hline);
+                }
+                $if (trim(hline) == delim) {
+                    closed <- true;
+                    $break;
+                }
+                hd <- hd + hline + "\n";
+            }
+            $if (!closed) {
+                *err <- "line " + str_from_u64(ln) + ": unterminated here-document << " + delim;
+                $ret false;
+            }
+            prog.lines.push(cmd_part);
+            prog.heredocs.push(hd);
+            $if (hq) { prog.heredoc_quoted.push(1); } $else { prog.heredoc_quoted.push(0); }
+            prog.lineno.push(ln);
+            $continue;
+        }
+        prog.lines.push(tr);
+        prog.heredocs.push("");
+        prog.heredoc_quoted.push(0);
+        prog.lineno.push(ln);
+    }
+    $if (in_comment) {
+        *err <- "unterminated /* ... */ block comment at end of .vsh script";
+        $ret false;
+    }
+    $ret true;
+}
+
+# validate syntax, balanced control flow (if/fi, for/done, while/done, fn { }), and quotes/operators
+$fn: vsh_validate(prog: &VshProgram, err: &mut str) -> bool {
+    $var: $list[str] stack <- [];
+    $var: uint64 i <- 0;
+    $while (i < prog.lines.len()) {
+        $var: str s <- prog.lines[i];
+        $var: uint64 ln <- prog.lineno[i];
+        i <- i + 1;
+        $if (s.starts_with("@")) {
+            $if (!(s == "@strict" || s == "@errexit" || s == "@pipefail" || s == "@nounset" || s == "@trace" || s == "@noclobber" || s == "@verbose" || s == "@noexec" || s.starts_with("@include "))) {
+                *err <- "line " + str_from_u64(ln) + ": unknown .vsh directive " + s;
+                $ret false;
+            }
+            $continue;
+        }
+        $if (s.starts_with("if ")) {
+            stack.push("if");
+            $continue;
+        }
+        $if (s == "then" || s.starts_with("elif ") || s == "else") {
+            $if (stack.len() == 0 || stack[stack.len() - 1] != "if") {
+                *err <- "line " + str_from_u64(ln) + ": unexpected " + s + " outside if";
+                $ret false;
+            }
+            $continue;
+        }
+        $if (s == "fi") {
+            $if (stack.len() == 0 || stack[stack.len() - 1] != "if") {
+                *err <- "line " + str_from_u64(ln) + ": unexpected fi without matching if";
+                $ret false;
+            }
+            stack.pop();
+            $continue;
+        }
+        $if (s.starts_with("for ") || s.starts_with("while ")) {
+            stack.push("loop");
+            $continue;
+        }
+        $if (s == "do") {
+            $if (stack.len() == 0 || stack[stack.len() - 1] != "loop") {
+                *err <- "line " + str_from_u64(ln) + ": unexpected do outside for/while";
+                $ret false;
+            }
+            $continue;
+        }
+        $if (s == "done") {
+            $if (stack.len() == 0 || stack[stack.len() - 1] != "loop") {
+                *err <- "line " + str_from_u64(ln) + ": unexpected done without matching for/while";
+                $ret false;
+            }
+            stack.pop();
+            $continue;
+        }
+        $if (s.starts_with("fn ") && s.ends_with("{")) {
+            stack.push("fn");
+            $continue;
+        }
+        $if (s == "}") {
+            $if (stack.len() == 0 || stack[stack.len() - 1] != "fn") {
+                *err <- "line " + str_from_u64(ln) + ": unexpected } without matching fn";
+                $ret false;
+            }
+            stack.pop();
+            $continue;
+        }
+        $var: ShTokens toks <- sh_tokens_new();
+        $var: str lex_err <- "";
+        $if (!sh_lex(s, &mut toks, &mut lex_err)) {
+            *err <- "line " + str_from_u64(ln) + ": " + lex_err;
+            $ret false;
+        }
+    }
+    $if (stack.len() > 0) {
+        *err <- "unclosed " + stack[stack.len() - 1] + " block at end of .vsh script";
+        $ret false;
+    }
+    $ret true;
+}
+
+$fn: vsh_node_kind(s: str) -> str {
+    $if (s.starts_with("@")) { $ret "directive"; }
+    $if (s.starts_with("if ")) { $ret "if"; }
+    $if (s.starts_with("elif ")) { $ret "elif"; }
+    $if (s == "else") { $ret "else"; }
+    $if (s == "fi") { $ret "fi"; }
+    $if (s.starts_with("for ")) { $ret "for"; }
+    $if (s.starts_with("while ")) { $ret "while"; }
+    $if (s == "done") { $ret "done"; }
+    $if (s.starts_with("fn ")) { $ret "fn"; }
+    $if (s == "}") { $ret "fn_end"; }
+    $if (s.starts_with("SETENV ")) { $ret "setenv"; }
+    $if (s == "SETOPT" || s.starts_with("SETOPT ")) { $ret "setopt"; }
+    $if (s.starts_with("return")) { $ret "return"; }
+    $if (s.starts_with("exit")) { $ret "exit"; }
+    $ret "command";
+}
+
+$fn: vsh_dump_ast(c: &Ctx, prog: &VshProgram, path: str) -> void {
+    $if (c.json == 1) {
+        h_out("{\"event\":\"vsh_ast\",\"script\":" + json_text(path) + ",\"nodes\":[");
+        $var: uint64 i <- 0;
+        $while (i < prog.lines.len()) {
+            $if (i > 0) { h_out(","); }
+            h_out("{\"line\":" + str_from_u64(prog.lineno[i]) + ",\"kind\":" + json_text(vsh_node_kind(prog.lines[i])) + ",\"text\":" + json_text(prog.lines[i]) + ",\"has_heredoc\":" + str_from_u64(prog.heredocs[i].length) + "}");
+            i <- i + 1;
+        }
+        h_out("]}\n");
+        $ret;
+    }
+    h_out("vsh AST (" + path + ", " + str_from_u64(prog.lines.len()) + " statements):\n");
+    $var: uint64 i <- 0;
+    $while (i < prog.lines.len()) {
+        h_out("  L" + str_from_u64(prog.lineno[i]) + " [" + vsh_node_kind(prog.lines[i]) + "] " + prog.lines[i] + "\n");
+        i <- i + 1;
+    }
+}
+
+# run a command line with optional heredoc fed into stdin via pipe (expands #VAR when unquoted)
+$fn: vsh_run_stmt(c: &mut Ctx, st: &mut ShState, cmd: str, heredoc: str, hq: uint64) -> int64 {
+    $if (st.verbose) {
+        h_err(cmd + "\n");
+    }
+    $if (st.noexec) {
+        $ret ST_OK;
+    }
+    $if (heredoc.length == 0) {
+        $ret sh_eval_line(c, st, cmd);
+    }
+    $var: str body <- heredoc;
+    $if (hq == 0) {
+        $var: str eerr <- "";
+        body <- sh_expand_word(c, st, heredoc, 0, &mut eerr);
+        $if (eerr.length > 0) {
+            $ret bad_flag(c, eerr);
+        }
+    }
+    $var: int64 pbuf <- $sys_mmap(4096);
+    $if ($sys_call(22, pbuf as ptr) != 0) {
+        $sys_munmap(pbuf as ptr, 4096);
+        $ret ST_FAILURE;
+    }
+    $var: int64 rfd <- load_u32(pbuf as ptr) as int64;
+    $var: int64 wfd <- load_u32((pbuf as ptr) + 4) as int64;
+    $sys_munmap(pbuf as ptr, 4096);
+    $var: int64 child <- h_fork();
+    $if (child == 0) {
+        $sys_close(wfd);
+        $sys_call(33, rfd, 0);
+        $sys_close(rfd);
+        $sys_exit(sh_eval_line(c, st, cmd));
+    }
+    $sys_close(rfd);
+    h_write_fd(wfd, body.data, body.length);
+    $sys_close(wfd);
+    $ret h_wait(child);
+}
+
+$fn: vsh_strip_suffix(s: str, suf: str) -> str {
+    $var: str t <- trim(s);
+    $if (t.ends_with(suf)) {
+        t <- trim(t.slice(0, t.length - suf.length));
+        $if (t.ends_with(";")) {
+            t <- trim(t.slice(0, t.length - 1));
+        }
+    }
+    $ret t;
+}
+
+$fn: vsh_match_fi(prog: &VshProgram, start: uint64) -> uint64 {
+    $var: uint64 depth <- 1;
+    $var: uint64 i <- start + 1;
+    $while (i < prog.lines.len()) {
+        $if (prog.lines[i].starts_with("if ")) { depth <- depth + 1; }
+        $elif (prog.lines[i] == "fi") {
+            depth <- depth - 1;
+            $if (depth == 0) { $ret i; }
+        }
+        i <- i + 1;
+    }
+    $ret prog.lines.len();
+}
+
+$fn: vsh_match_done(prog: &VshProgram, start: uint64) -> uint64 {
+    $var: uint64 depth <- 1;
+    $var: uint64 i <- start + 1;
+    $while (i < prog.lines.len()) {
+        $if (prog.lines[i].starts_with("for ") || prog.lines[i].starts_with("while ")) { depth <- depth + 1; }
+        $elif (prog.lines[i] == "done") {
+            depth <- depth - 1;
+            $if (depth == 0) { $ret i; }
+        }
+        i <- i + 1;
+    }
+    $ret prog.lines.len();
+}
+
+$fn: vsh_match_fn_end(prog: &VshProgram, start: uint64) -> uint64 {
+    $var: uint64 i <- start + 1;
+    $while (i < prog.lines.len()) {
+        $if (prog.lines[i] == "}") { $ret i; }
+        i <- i + 1;
+    }
+    $ret prog.lines.len();
+}
+
+# execute statements prog[from..to); sets *exited = true on `exit` or `return`
+$fn: vsh_exec_range(c: &mut Ctx, st: &mut ShState, prog: &mut VshProgram, from: uint64, to: uint64, exited: &mut bool, depth: uint64) -> int64 {
+    $var: int64 rc <- ST_OK;
+    $var: uint64 i <- from;
+    $while (i < to && !(*exited)) {
+        $var: str s <- prog.lines[i];
+        $var: str hd <- prog.heredocs[i];
+        $var: uint64 hq <- prog.heredoc_quoted[i];
+        # directives
+        $if (s == "@strict") {
+            st.errexit <- true;
+            st.pipefail <- true;
+            st.nounset <- true;
+            i <- i + 1;
+            $continue;
+        }
+        $if (s == "@errexit") { st.errexit <- true; i <- i + 1; $continue; }
+        $if (s == "@pipefail") { st.pipefail <- true; i <- i + 1; $continue; }
+        $if (s == "@nounset") { st.nounset <- true; i <- i + 1; $continue; }
+        $if (s == "@trace") { st.trace <- true; i <- i + 1; $continue; }
+        $if (s == "@noclobber") { st.noclobber <- true; i <- i + 1; $continue; }
+        $if (s == "@verbose") { st.verbose <- true; i <- i + 1; $continue; }
+        $if (s == "@noexec") { st.noexec <- true; i <- i + 1; $continue; }
+        $if (s.starts_with("@include ")) {
+            $if (depth >= 16) {
+                $ret bad_flag(c, "@include nesting limit exceeded");
+            }
+            $var: str inc_path <- unquoted(trim(s.slice(9, s.length)));
+            $var: $list[uint8] idata <- [];
+            $if (h_read_file(inc_path, VSH_LIMIT, &mut idata) != H_READ_OK) {
+                $ret fail(c, "ERR_CLI_BUILD_FILE_MISSING", "@include: cannot read " + inc_path);
+            }
+            $var: VshProgram iprog <- vsh_prog_new();
+            $var: str ierr <- "";
+            $if (!vsh_preprocess(h_str_range(&idata, 0, idata.len()), &mut iprog, &mut ierr) || !vsh_validate(&iprog, &mut ierr)) {
+                $ret bad_flag(c, inc_path + ": " + ierr);
+            }
+            rc <- vsh_exec_range(c, st, &mut iprog, 0, iprog.lines.len(), exited, depth + 1);
+            st.last_exit <- rc;
+            $if (st.errexit && rc != 0) { *exited <- true; $ret rc; }
+            i <- i + 1;
+            $continue;
+        }
+        # exit / return
+        $if (s == "exit" || s.starts_with("exit ")) {
+            $var: int64 code <- st.last_exit;
+            $if (s.starts_with("exit ")) {
+                $var: int64 parsed <- h_parse_count(trim(s.slice(5, s.length)));
+                $if (parsed >= 0) { code <- parsed; }
+            }
+            *exited <- true;
+            $ret code;
+        }
+        $if (s == "return" || s.starts_with("return ")) {
+            $var: int64 code <- st.last_exit;
+            $if (s.starts_with("return ")) {
+                $var: int64 parsed <- h_parse_count(trim(s.slice(7, s.length)));
+                $if (parsed >= 0) { code <- parsed; }
+            }
+            *exited <- true;
+            $ret code;
+        }
+        # function definition: fn name() { ... }
+        $if (s.starts_with("fn ") && s.ends_with("{")) {
+            $var: str rest <- trim(s.slice(3, s.length - 1));
+            $if (rest.ends_with("()")) {
+                rest <- trim(rest.slice(0, rest.length - 2));
+            }
+            $var: uint64 fn_end <- vsh_match_fn_end(prog, i);
+            prog.fn_names.push(rest);
+            prog.fn_starts.push(i + 1);
+            prog.fn_ends.push(fn_end);
+            i <- fn_end + 1;
+            $continue;
+        }
+        # if ... then ... [elif ... then ...] [else ...] fi
+        $if (s.starts_with("if ")) {
+            $var: uint64 fi_pos <- vsh_match_fi(prog, i);
+            $var: $list[str] conds <- [];
+            $var: $list[uint64] b_from <- [];
+            $var: $list[uint64] b_to <- [];
+            $var: str cur_cond <- vsh_strip_suffix(s.slice(3, s.length), "then");
+            $var: uint64 cur_start <- i + 1;
+            $if (cur_start < fi_pos && prog.lines[cur_start] == "then") {
+                cur_start <- cur_start + 1;
+            }
+            $var: uint64 k <- cur_start;
+            $var: uint64 nd <- 0;
+            $while (k < fi_pos) {
+                $var: str lk <- prog.lines[k];
+                $if (lk.starts_with("if ")) { nd <- nd + 1; }
+                $elif (lk == "fi" && nd > 0) { nd <- nd - 1; }
+                $elif (nd == 0 && (lk.starts_with("elif ") || lk == "else")) {
+                    conds.push(cur_cond);
+                    b_from.push(cur_start);
+                    b_to.push(k);
+                    $if (lk.starts_with("elif ")) {
+                        cur_cond <- vsh_strip_suffix(lk.slice(5, lk.length), "then");
+                    } $else {
+                        cur_cond <- "";
+                    }
+                    cur_start <- k + 1;
+                    $if (cur_start < fi_pos && prog.lines[cur_start] == "then") {
+                        cur_start <- cur_start + 1;
+                    }
+                }
+                k <- k + 1;
+            }
+            conds.push(cur_cond);
+            b_from.push(cur_start);
+            b_to.push(fi_pos);
+            $var: uint64 b <- 0;
+            $while (b < conds.len()) {
+                $var: bool take <- false;
+                $if (conds[b].length == 0) {
+                    take <- true;
+                } $else {
+                    $var: int64 crc <- sh_eval_line(c, st, conds[b]);
+                    st.last_exit <- crc;
+                    take <- crc == 0;
+                }
+                $if (take) {
+                    rc <- vsh_exec_range(c, st, prog, b_from[b], b_to[b], exited, depth + 1);
+                    st.last_exit <- rc;
+                    $break;
+                }
+                b <- b + 1;
+            }
+            i <- fi_pos + 1;
+            $continue;
+        }
+        # for <var> in <items...>; do ... done
+        $if (s.starts_with("for ")) {
+            $var: uint64 done_pos <- vsh_match_done(prog, i);
+            $var: str hdr <- vsh_strip_suffix(s.slice(4, s.length), "do");
+            $var: int64 in_at <- hdr.find(" in ");
+            $if (in_at <= 0) {
+                $ret bad_flag(c, "for loop syntax: for <var> in <items...>; do");
+            }
+            $var: str var_name <- trim(hdr.slice(0, in_at as uint64));
+            $if (!is_ident_name(var_name)) {
+                $ret bad_flag(c, "for: invalid or restricted loop variable name " + var_name);
+            }
+            $var: str items_raw <- trim(hdr.slice((in_at as uint64) + 4, hdr.length));
+            $var: ShTokens itoks <- sh_tokens_new();
+            $var: str ierr <- "";
+            sh_lex(items_raw, &mut itoks, &mut ierr);
+            $var: uint64 body_start <- i + 1;
+            $if (body_start < done_pos && prog.lines[body_start] == "do") {
+                body_start <- body_start + 1;
+            }
+            $var: uint64 k <- 0;
+            $while (k < itoks.texts.len() && !(*exited)) {
+                $var: str eerr <- "";
+                $var: str item <- sh_expand_word(c, st, itoks.texts[k], itoks.quotes[k], &mut eerr);
+                $if (eerr.length > 0) { $ret bad_flag(c, eerr); }
+                session_set(c, var_name, item);
+                rc <- vsh_exec_range(c, st, prog, body_start, done_pos, exited, depth + 1);
+                st.last_exit <- rc;
+                $if (st.errexit && rc != 0) { *exited <- true; $ret rc; }
+                k <- k + 1;
+            }
+            i <- done_pos + 1;
+            $continue;
+        }
+        # while <cond>; do ... done
+        $if (s.starts_with("while ")) {
+            $var: uint64 done_pos <- vsh_match_done(prog, i);
+            $var: str cond <- vsh_strip_suffix(s.slice(6, s.length), "do");
+            $var: uint64 body_start <- i + 1;
+            $if (body_start < done_pos && prog.lines[body_start] == "do") {
+                body_start <- body_start + 1;
+            }
+            $var: uint64 guard <- 0;
+            $while (guard < 100000 && !(*exited)) {
+                $var: int64 crc <- sh_eval_line(c, st, cond);
+                st.last_exit <- crc;
+                $if (crc != 0) { $break; }
+                rc <- vsh_exec_range(c, st, prog, body_start, done_pos, exited, depth + 1);
+                st.last_exit <- rc;
+                $if (st.errexit && rc != 0) { *exited <- true; $ret rc; }
+                guard <- guard + 1;
+            }
+            i <- done_pos + 1;
+            $continue;
+        }
+        # check if calling a defined .vsh function
+        $var: bool called_fn <- false;
+        $var: uint64 f <- 0;
+        $while (f < prog.fn_names.len()) {
+            $if (s == prog.fn_names[f]) {
+                $var: bool fn_ret <- false;
+                rc <- vsh_exec_range(c, st, prog, prog.fn_starts[f], prog.fn_ends[f], &mut fn_ret, depth + 1);
+                st.last_exit <- rc;
+                called_fn <- true;
+                $break;
+            }
+            f <- f + 1;
+        }
+        $if (called_fn) {
+            $if (st.errexit && rc != 0) { *exited <- true; $ret rc; }
+            i <- i + 1;
+            $continue;
+        }
+        # normal command / pipeline / SETENV / SETOPT
+        rc <- vsh_run_stmt(c, st, s, hd, hq);
+        st.last_exit <- rc;
+        $if (st.errexit && rc != 0) {
+            *exited <- true;
+            $ret rc;
+        }
+        i <- i + 1;
+    }
+    $ret rc;
+}
+
+# `vetra vsh <script.vsh | --cmd '<pipeline>'> [flags] [-- script_args...]`
+$fn: vsh_command(c: &mut Ctx, args: &$list[str]) -> int64 {
+    $var: str script_path <- "";
+    $var: str inline_cmd <- "";
+    $var: $list[str] script_args <- [];
+    $var: bool opt_check <- false;
+    $var: bool opt_dump_ast <- false;
+    $var: bool opt_trace <- false;
+    $var: bool opt_errexit <- false;
+    $var: bool opt_pipefail <- false;
+    $var: bool opt_nounset <- false;
+    $var: bool opt_noclobber <- false;
+    $var: bool opt_sandbox <- false;
+    $var: $list[str] vsh_kv <- [];
+    $var: uint64 i <- 0;
+    $while (i < args.len()) {
+        $var: str a <- args[i];
+        $var: str v <- "";
+        $if (a == "--") {
+            i <- i + 1;
+            $while (i < args.len()) {
+                script_args.push(args[i]);
+                i <- i + 1;
+            }
+            $break;
+        }
+        $var: int64 got <- take_value(args, &mut i, "--vsh", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.length == 0) { $ret bad_flag(c, "--vsh needs a .vsh script path"); }
+            script_path <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--cmd", &mut v);
+        $if (got != 0) {
+            $if (got == 2) { $ret bad_flag(c, "--cmd needs a pipeline/command string"); }
+            inline_cmd <- v;
+            $continue;
+        }
+        got <- take_value(args, &mut i, "--vsh-arg", &mut v);
+        $if (got != 0) {
+            $if (got == 2 || v.find("=") <= 0) { $ret bad_flag(c, "--vsh-arg takes KEY=VALUE"); }
+            vsh_kv.push(v);
+            $continue;
+        }
+        $if (a == "--vsh-check") { opt_check <- true; i <- i + 1; $continue; }
+        $if (a == "--vsh-dump-ast") { opt_dump_ast <- true; i <- i + 1; $continue; }
+        $if (a == "--vsh-trace") { opt_trace <- true; i <- i + 1; $continue; }
+        $if (a == "--vsh-errexit") { opt_errexit <- true; i <- i + 1; $continue; }
+        $if (a == "--vsh-pipefail") { opt_pipefail <- true; i <- i + 1; $continue; }
+        $if (a == "--vsh-nounset") { opt_nounset <- true; i <- i + 1; $continue; }
+        $if (a == "--vsh-noclobber") { opt_noclobber <- true; i <- i + 1; $continue; }
+        $if (a == "--vsh-strict") { opt_errexit <- true; opt_pipefail <- true; opt_nounset <- true; i <- i + 1; $continue; }
+        $if (a == "--vsh-sandbox") { opt_sandbox <- true; i <- i + 1; $continue; }
+        got <- global_flag(c, args, &mut i);
+        $if (got == 1) { $continue; }
+        $if (got == 2) { $ret ST_USAGE; }
+        $if (a.starts_with("-")) {
+            $ret bad_flag(c, a + ": unknown flag for vsh");
+        }
+        $if (script_path.length == 0 && inline_cmd.length == 0) {
+            script_path <- a;
+        } $else {
+            script_args.push(a);
+        }
+        i <- i + 1;
+    }
+    $var: int64 status <- ctx_finish(c);
+    $if (status != ST_OK) {
+        $ret status;
+    }
+    $var: str raw_src <- "";
+    $var: str label <- script_path;
+    $if (inline_cmd.length > 0) {
+        raw_src <- inline_cmd;
+        label <- "<cmd>";
+    } $else {
+        $if (script_path.length == 0) {
+            $ret bad_flag(c, "vsh needs a .vsh script file or --cmd '<pipeline>'");
+        }
+        $var: $list[uint8] data <- [];
+        $if (h_read_file(script_path, VSH_LIMIT, &mut data) != H_READ_OK) {
+            $ret fail(c, "ERR_CLI_BUILD_FILE_MISSING", script_path + ": cannot read .vsh script");
+        }
+        raw_src <- h_str_range(&data, 0, data.len());
+    }
+    $var: VshProgram prog <- vsh_prog_new();
+    $var: str err <- "";
+    $if (!vsh_preprocess(raw_src, &mut prog, &mut err)) {
+        $ret bad_flag(c, label + ": " + err);
+    }
+    $if (!vsh_validate(&prog, &mut err)) {
+        $ret bad_flag(c, label + ": " + err);
+    }
+    $if (opt_dump_ast) {
+        vsh_dump_ast(c, &prog, label);
+        $ret ST_OK;
+    }
+    $if (opt_check) {
+        $if (c.json == 1) {
+            h_out("{\"event\":\"vsh_check\",\"script\":" + json_text(label) + ",\"statements\":" + str_from_u64(prog.lines.len()) + ",\"ok\":true}\n");
+        } $elif (c.quiet == 0) {
+            h_out(label + ": ok (" + str_from_u64(prog.lines.len()) + " statements)\n");
+        }
+        $ret ST_OK;
+    }
+    # bind --vsh-arg=KEY=VAL into session store (enforcing anti-dunder check)
+    i <- 0;
+    $while (i < vsh_kv.len()) {
+        $var: str kv <- vsh_kv[i];
+        $var: uint64 eq <- kv.find("=") as uint64;
+        $var: str kname <- kv.slice(0, eq);
+        $if (!is_ident_name(kname)) {
+            $ret bad_flag(c, "--vsh-arg: invalid or restricted variable name " + kname);
+        }
+        session_set(c, kname, kv.slice(eq + 1, kv.length));
+        i <- i + 1;
+    }
+    $var: ShState st <- sh_state_new(label, &script_args);
+    st.trace <- opt_trace;
+    st.errexit <- opt_errexit;
+    st.pipefail <- opt_pipefail;
+    st.nounset <- opt_nounset;
+    st.noclobber <- opt_noclobber;
+    st.sandbox <- opt_sandbox;
+    $var: bool exited <- false;
+    $ret vsh_exec_range(c, &mut st, &mut prog, 0, prog.lines.len(), &mut exited, 0);
+}
+
+$export: $all;
